@@ -15,6 +15,9 @@
     "i18n:fill": "node scripts/i18n-fill.js",
     "i18n:wrap": "node scripts/i18n-wrap.js",
     "design:lint": "node scripts/design-lint.js",
+    "test": "electron test/run-tests.js",
+    "verify": "tsc && electron test/run-tests.js && node scripts/i18n-check.js && node scripts/design-lint.js",
+    "hooks:install": "git config core.hooksPath scripts/git-hooks",
     "test:ui": "node test/ui-smoke.js"
   },
   "build": {

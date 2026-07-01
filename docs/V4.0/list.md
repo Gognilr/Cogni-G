@@ -1,60 +1,61 @@
 # V4.0 功能升级任务清单（A/B/C/D · 20 项）
 
-> 对应 [工智策_软件功能说明书_v4.0.0.md](工智策_软件功能说明书_v4.0.0.md)（需求源）/ [PLAN.md](PLAN.md)（战略规划）/ **[PLAN-实现规格.md](PLAN-实现规格.md)（施工图：每项 DDL/签名/前端/算法/验收/测试，拿到即可写代码）**。
+> 对应 [工智策_软件功能说明书_v4.0.0.md](工智策_软件功能说明书_v4.0.0.md)（需求源）/ [PLAN.md](PLAN.md)（战略规划）/ **[PLAN-实现规格.md](PLAN-实现规格.md)（施工图：每项 DDL/签名/前端/算法/验收/测试，拿到即可写代码）** / [V4.0升级合理性评审与详细实施方案-源码复核版.md](V4.0升级合理性评审与详细实施方案-源码复核版.md)（2026-07-02 源码复核 + 勘误，冲突以其 §三勘误为准）。
 > **状态图例**：⬜ 待领 / 🔄 进行中 / ✅ 已完成 / ⏸ 待决策
-> **协作规则**：[PLAN.md](PLAN.md) 是设计源、本文件是状态源；领项即占位（⬜→🔄），完工即更新（🔄→✅）并同步 PLAN.md 完成记录；改完必须 `npm run build` tsc 零错误 + `npx electron test/run-tests.js` 全绿 + `npm run i18n:check` 0 缺失。
+> **模型分工图例（2026-07-02 标注）**：🔴 **Fable 5**（错配引入静默 bug 的代价高于重开会话，勿降配）/ ⚠ **Opus 4.8 及以上**（Fable 5 亦可）/ 无标 = **Sonnet 4.6 可承接**（Opus/Fable 亦可）。分工原则：Fable 5 = 公共底座契约、ML 目标函数、不确定性设计、Python 半盲区兜底；Opus 4.8 = ML 契约实施、安全敏感配置、大文件拆分（有测试网）；Sonnet 4.6 = 规格明确的 CRUD/UI/配置化/编排复用。
+> **协作规则**：[PLAN.md](PLAN.md) 是设计源、本文件是状态源；领项即占位（⬜→🔄），完工即更新（🔄→✅）并同步 PLAN.md 完成记录；改完必须 `npm run verify` 全绿（= tsc 零错误 + `npx electron test/run-tests.js` 全绿 + `npm run i18n:check` 0 缺失 + design:lint，2026-07-02 起已配好门禁与 pre-push 钩子，基线 457/0/7）。
 > **实施波次**见 [PLAN.md](PLAN.md) 第四节。底座核查：A6/A7（DE+Pareto）、B2（SINDy）引擎已存在；`field_economics`/黄金批次/沙箱/行业包/设备健康底座均已就位——详见 PLAN.md 第一节可行性核查。
 >
 > **另**：此前已完成的「ML / 数据导入 / 工艺隔离」9 项修复清单已拆分至 [list-修复-ML与导入与工艺隔离.md](list-修复-ML与导入与工艺隔离.md)。
-> **工程健康度治理**（与本功能路线正交）：第五轮架构审查发现的技术债与整改计划（P0 交付阻断 / P1 健壮化 / P2 演进，含逐项人天估算）见 **[工程健康度审查与技术债治理计划.md](工程健康度审查与技术债治理计划.md)**——其中 W0 两项（git 版本控制 / 剔除机密库）是"可交付甲方"的硬门槛，建议先做（许可证密钥经密码学核验已用真实生产对，无需替换，仅留一处过时注释待清理）。
+> **工程健康度治理**（与本功能路线正交）：技术债与整改计划（含逐项模型分工标注）见 **[工程健康度审查与技术债治理计划.md](工程健康度审查与技术债治理计划.md)**——W0 已收口（git + 门禁就绪），仅剩 W0-3 核对项。
 
 ---
 
 ## 第一阶段 · 经济核算地基
 
-| ID | 功能 | 模块 | 状态 | 落点（建议） |
-|----|------|------|------|------|
-| A3 | 经济数据字典与价格账套管理 | A 新增 | ⬜ | econ_price_books/items 表 + ipc/econ + 账套管理 UI |
-| A2 | 能耗成本核算（分装置分项） | A 新增 | ⬜ | econ_energy_meters 表 + economic-calc-service |
-| A1 | 经济效益核算总览（毛利） | A 新增 | ⬜ | economic-calc-service + page-economics-center + econ_calc_snapshots |
-| C1 | 经济字段脱敏与本地核算 | 保密与审计 | ⬜ | desensitization-pipeline P0 接入 + 审计中心标识 |
-| C2 | 价值优化任务类型 | 分析任务 | ⬜ | analysis_tasks.task_type 增枚举 + 任务向导（零 schema 改） |
+| ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
+|----|------|------|------|------|------|
+| A3 | 经济数据字典与价格账套管理 | A 新增 | ⬜ | Sonnet 4.6 | econ_price_books/items 表 + ipc/econ + 账套管理 UI（建议补 CSV/Excel 导入 + 演示账套种子） |
+| A2 | 能耗成本核算（分装置分项） | A 新增 | ⬜ | 🔴 Fable 5 | econ_energy_meters 语义 + **economic-calc-service（公共底座，接口一变波及 8 处）**；分项 UI 可派 Sonnet 4.6 跟 |
+| A1 | 经济效益核算总览（毛利） | A 新增 | ⬜ | ⚠ Opus 4.8 | economic-calc-service（A2 冻结接口后）+ page-economics-center + econ_calc_snapshots |
+| C1 | 经济字段脱敏与本地核算 | 保密与审计 | ⬜ | ⚠ Opus 4.8 | desensitization-pipeline P0 接入 + 金丝雀扩种 + 审计中心标识（**安全链路：enabled 陷阱**；建议 Fable 5 出包前评审） |
+| C2 | 价值优化任务类型 | 分析任务 | ⬜ | Sonnet 4.6 | analysis_tasks.task_type 增枚举 + 任务向导（零 schema 改） |
 
 ## 第二阶段 · AI 与推演经济化
 
-| ID | 功能 | 模块 | 状态 | 落点（建议） |
-|----|------|------|------|------|
-| C3 | AI 建议经济影响评估 | 决策分析 | ⬜ | page-decision-center + economic-calc（本地 Δ） |
-| A4 | What-if 利润推演 | A 新增 | ⬜ | whatif-service + page-economics-center（参数滑杆） |
-| A5 | 原料替代经济评估 | A 新增 | ⬜ | material-substitution-service + 对比表 UI |
-| C4 | 黄金批次库经济增强 | 黄金批次/案例复盘 | ⬜ | golden_batches 增经济列 + page-case-review 筛选 |
+| ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
+|----|------|------|------|------|------|
+| C3 | AI 建议经济影响评估 | 决策分析 | ⬜ | Sonnet 4.6 | page-decision-center + economic-calc（本地 Δ，契约清晰） |
+| A4 | What-if 利润推演 | A 新增 | ⬜ | ⚠ Opus 4.8 | whatif-service + page-economics-center（**ML 契约敏感：嵌套覆盖路径，严格按实现规格 §0-E**） |
+| A5 | 原料替代经济评估 | A 新增 | ⬜ | Sonnet 4.6 | material-substitution-service（复用 A4 whatif）+ 对比表 UI |
+| C4 | 黄金批次库经济增强 | 黄金批次/案例复盘 | ⬜ | Sonnet 4.6 | 经济值动态计算（不加列）+ page-case-review 筛选 |
 
 ## 第三阶段 · 研发放大推演中心
 
-| ID | 功能 | 模块 | 状态 | 落点（建议） |
-|----|------|------|------|------|
-| B1 | 小试→中试→生产三级数据管理 | B 新增 | ⬜ | scaleup_projects/levels 表 + page-scaleup-center |
-| B2 | 放大推演引擎 | B 新增 | ⬜ | /scaleup_predict + SINDy scale_invariant + scaleup-service（强制置信区间） |
-| B3 | 放大风险量化评估 | B 新增 | ⬜ | scaleup-service 风险段（失败概率/敏感度，复用 DE） |
-| B4 | 放大经济性评估 | B 新增 | ⬜ | scaleup-service 接 economic-calc + 投资回报 |
-| B5 | 三级图谱拓扑差异对比 | 工艺图谱 | ⬜ | graph BFS diff + page-scaleup-center/page-process-graph |
+| ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
+|----|------|------|------|------|------|
+| B1 | 小试→中试→生产三级数据管理 | B 新增 | ⬜ | Sonnet 4.6 | scaleup_projects/levels 表 + page-scaleup-center |
+| B2 | 放大推演引擎 | B 新增 | ⬜ | 🔴 Fable 5 | TS 编排 predictEphemeral + **CI 放大/OOD 判定（模块可信度命门，红线二）** + 公共 CI/OOD UI 组件（A4/B3 共用） |
+| B3 | 放大风险量化评估 | B 新增 | ⬜ | ⚠ Opus 4.8 | scaleup-service 风险段（失败概率/敏感度限流/设备越限读边不读节点） |
+| B4 | 放大经济性评估 | B 新增 | ⬜ | Sonnet 4.6 | scaleup-service 接 economic-calc + 投资回报（编排复用） |
+| B5 | 三级图谱拓扑差异对比 | 工艺图谱 | ⬜ | ⚠ Opus 4.8 | graph BFS diff + 双画布（**含顺手拆 page-process-graph.js 392KB = 技术债 W2-4，带 UI 冒烟**） |
 
 ## 第四阶段 · 寻优与绿色
 
-| ID | 功能 | 模块 | 状态 | 落点（建议） |
-|----|------|------|------|------|
-| A6 | 差分进化经济目标自动寻优 | ML 监控 | ⬜ | econ-optimizer-service + /reverse_infer objective_kind=economic（复用 DE） |
-| A7 | Pareto 多目标优化 | ML 监控 | ⬜ | 复用 reverse_infer num_pareto>=2 三方案模式 + 经济目标 |
-| C5 | 设备健康经济损失诊断 | 工艺图谱/ML 监控/案例复盘 | ⬜ | equipment-loss-service（equipment-health → 货币化） |
-| A8 | 碳排与绿色工厂核算 | A 新增 | ⬜ | econ_carbon_factors 表 + carbon-accounting-service |
+| ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
+|----|------|------|------|------|------|
+| A6 | 差分进化经济目标自动寻优 | ML 监控 | ⬜ | 🔴 Fable 5 | econ-optimizer-service + /reverse_infer objective_kind=economic（**目标函数正确性 + Python 半盲区，须开发者跑 ML 端到端**） |
+| A7 | Pareto 多目标优化 | ML 监控 | ⬜ | 🔴 Fable 5 | 与 A6 一并做（复用 num_pareto>=2 三方案模式 + 经济权重组合） |
+| C5 | 设备健康经济损失诊断 | 工艺图谱/ML 监控/案例复盘 | ⬜ | ⚠ Opus 4.8 | equipment-loss-service（退化代理量选取需工程判断；缺数据不臆测） |
+| A8 | 碳排与绿色工厂核算 | A 新增 | ⬜ | Sonnet 4.6 | econ_carbon_factors 表 + carbon-accounting-service |
 
 ## 同步增强 · 复用能力外壳
 
-| ID | 功能 | 模块 | 状态 | 落点（建议） |
-|----|------|------|------|------|
-| D1 | 操作员虚拟推演培训 | 沙盘培训 | ⬜ | training_sessions 表 + sandbox-mode 外壳 + ipc/training（强制 local_only） |
-| D2 | 行业工艺包管理增强 | 行业包 | ⬜ | industry-pack-service 增经济/放大模板段 + .cgpack 序列化 |
+| ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
+|----|------|------|------|------|------|
+| D1 | 操作员虚拟推演培训 | 沙盘培训 | ⬜ | Sonnet 4.6 | training_sessions 表 + 沙箱门禁断言（isSandboxActive）+ 复用 A4 whatif（照卡施工即可） |
+| D2 | 行业工艺包管理增强 | 行业包 | ⬜ | ⚠ Opus 4.8 | .cgpack payload 增 economics/scaleup_template 两可选段（**导入事务 + 红线"价格绝不入包"**；注意勘误：无 industry_pack_* 三表） |
 
 ---
 
-> **20 项全部 ⬜ 待领。** 开工前先读 PLAN.md 对应阶段设计；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。
+> **20 项全部 ⬜ 待领。** 开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。

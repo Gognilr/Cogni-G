@@ -1,0 +1,20 @@
+#!/bin/sh
+# 工智策推送门禁：tsc 零错误 + 回归测试全绿 + i18n 检查 + 设计 lint
+# 基线（2026-07-02）：457/0/7（跳过均为 ml_server 离线）
+# 紧急绕过（仅限确知无害时）：SKIP_VERIFY=1 git push
+
+if [ "$SKIP_VERIFY" = "1" ]; then
+  echo "[pre-push] SKIP_VERIFY=1，跳过门禁（请确保已人工验证）"
+  exit 0
+fi
+
+echo "[pre-push] 运行 npm run verify（tsc + 回归测试 + i18n + design lint，约 2-3 分钟）..."
+npm run verify
+if [ $? -ne 0 ]; then
+  echo ""
+  echo "[pre-push] ✗ 门禁未通过，推送已阻止。"
+  echo "[pre-push]   修复后重试；紧急绕过：SKIP_VERIFY=1 git push"
+  exit 1
+fi
+echo "[pre-push] ✓ 门禁通过"
+exit 0
