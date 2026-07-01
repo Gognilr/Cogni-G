@@ -1,0 +1,1056 @@
+{
+  "manifest": {
+    "pack_id": "builtin-polyolefin",
+    "pack_name": "高分子聚合牌号切换 PE/PP 标准装置（预制模板）",
+    "industry": "polyolefin_grade",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "polyolefin",
+    "created_at": "2026-06-22T01:09:11.874Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "loop_reactor",
+        "class_name": "环管反应器",
+        "icon": "🔄",
+        "sort_order": 120,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "反应器容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "loop_diameter_m",
+            "label": "环管直径",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "pump_capacity",
+            "label": "循环泵能力",
+            "unit": "m³/h",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "monomer_in",
+          "catalyst_in",
+          "h2_in",
+          "slurry_out"
+        ]
+      },
+      {
+        "class_code": "fluidized_bed_reactor",
+        "class_name": "气相流化床反应器",
+        "icon": "🌬️",
+        "sort_order": 121,
+        "attr_template": [
+          {
+            "key": "bed_diameter_m",
+            "label": "床径",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "bed_height_m",
+            "label": "床高",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "gas_in",
+          "catalyst_in",
+          "powder_out",
+          "gas_recycle"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "POLY-CAT",
+        "area_name": "催化剂配制区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "POLY-RXN",
+        "area_name": "聚合反应区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "POLY-POST",
+        "area_name": "后处理造粒区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "POLY-CAT-PREP",
+        "stage_name": "催化剂配制",
+        "area_code": "POLY-CAT",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "POLY-RXN-LOOP",
+        "stage_name": "环管/气相聚合",
+        "area_code": "POLY-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "POLY-RXN-DEGAS",
+        "stage_name": "脱气",
+        "area_code": "POLY-RXN",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "POLY-POST-PELLET",
+        "stage_name": "挤出造粒",
+        "area_code": "POLY-POST",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-POLY-C2",
+        "material_name": "聚合级乙烯",
+        "material_category": "气体原料",
+        "default_unit": "t",
+        "description": "聚合单体乙烯",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "poly_rm_ethylene_purity",
+            "field_name": "乙烯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-POLY-COMON",
+        "material_name": "共单体(1-丁烯/1-己烯)",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "密度调节共聚单体",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "poly_rm_comonomer_purity",
+            "field_name": "共单体纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-POLY-PE",
+        "product_name": "聚乙烯粒料",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "LLDPE/HDPE 粒料产品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "poly_prod_mi",
+            "field_name": "熔融指数",
+            "unit": "g/10min",
+            "sort_order": 1
+          },
+          {
+            "field_code": "poly_prod_density",
+            "field_name": "密度",
+            "unit": "g/cm³",
+            "sort_order": 2
+          },
+          {
+            "field_code": "poly_prod_ash",
+            "field_name": "灰分",
+            "unit": "μg/g",
+            "sort_order": 3
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "poly_reactor_temp",
+        "field_name": "聚合反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 70,
+        "safe_range_max": 110,
+        "description": "环管/气相反应器温度，影响分子量分布"
+      },
+      {
+        "field_code": "poly_reactor_pressure",
+        "field_name": "聚合反应压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 2.5,
+        "safe_range_max": 4.5,
+        "description": "反应系统压力，维持液相/气相条件"
+      },
+      {
+        "field_code": "poly_h2_c2_ratio",
+        "field_name": "氢气/乙烯比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "critical",
+        "safe_range_min": 0.001,
+        "safe_range_max": 0.05,
+        "description": "氢调剂比，精密控制熔融指数（MI）"
+      },
+      {
+        "field_code": "poly_ethylene_conc",
+        "field_name": "乙烯浓度",
+        "unit": "mol%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 30,
+        "safe_range_max": 60,
+        "description": "反应器内乙烯单体浓度"
+      },
+      {
+        "field_code": "poly_comonomer_ratio",
+        "field_name": "共单体比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 0.15,
+        "description": "共单体(1-丁烯/1-己烯)与乙烯比，调密度"
+      },
+      {
+        "field_code": "poly_catalyst_activity",
+        "field_name": "催化剂活性",
+        "unit": "gPE/gCat",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 5000,
+        "safe_range_max": 30000,
+        "description": "催化剂单位产率，反映催化剂性能"
+      },
+      {
+        "field_code": "poly_residence_time",
+        "field_name": "反应停留时间",
+        "unit": "h",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 1,
+        "safe_range_max": 3,
+        "description": "反应器平均停留时间"
+      },
+      {
+        "field_code": "poly_degassing_temp",
+        "field_name": "脱气温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "safe_range_min": 80,
+        "safe_range_max": 110,
+        "description": "粉料脱气仓温度，去除残余单体"
+      },
+      {
+        "field_code": "poly_rm_ethylene_purity",
+        "field_name": "乙烯纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.9,
+        "safe_range_max": 99.99,
+        "description": "聚合级乙烯纯度"
+      },
+      {
+        "field_code": "poly_rm_catalyst_type",
+        "field_name": "催化剂牌号(Ziegler-Natta/Cr/metallocene)",
+        "unit": "",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 0,
+        "description": "催化剂类型编码"
+      },
+      {
+        "field_code": "poly_rm_comonomer_purity",
+        "field_name": "共单体纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "1-丁烯/1-己烯纯度"
+      },
+      {
+        "field_code": "poly_prod_mi",
+        "field_name": "熔融指数 MI",
+        "unit": "g/10min",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "critical",
+        "safe_range_min": 0.01,
+        "safe_range_max": 50,
+        "description": "熔融指数（190℃/2.16kg），核心产品指标"
+      },
+      {
+        "field_code": "poly_prod_density",
+        "field_name": "产品密度",
+        "unit": "g/cm³",
+        "field_category": "product",
+        "standard_field_type": "density",
+        "sensitivity_level": "high",
+        "safe_range_min": 0.918,
+        "safe_range_max": 0.965,
+        "description": "聚乙烯密度，区分 LLDPE/HDPE"
+      },
+      {
+        "field_code": "poly_prod_ash",
+        "field_name": "灰分",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 200,
+        "description": "聚烯烃灰分（催化剂残余）"
+      },
+      {
+        "field_code": "poly_prod_yellowness",
+        "field_name": "黄度指数",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": -5,
+        "safe_range_max": 5,
+        "description": "产品色泽/黄度指数"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "poly_reactor_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_reactor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_h2_c2_ratio",
+        "field_category": "process",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "poly_ethylene_conc",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_comonomer_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_catalyst_activity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_residence_time",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_degassing_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "poly_rm_ethylene_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "poly_rm_catalyst_type",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "poly_rm_comonomer_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "poly_prod_mi",
+        "field_category": "product",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "poly_prod_density",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "poly_prod_ash",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "poly_prod_yellowness",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "poly_reactor_temp",
+        "param_name": "聚合反应温度",
+        "min_value": 50,
+        "max_value": 130,
+        "unit": "℃"
+      },
+      {
+        "param_code": "poly_reactor_pressure",
+        "param_name": "聚合反应压力",
+        "min_value": 1.5,
+        "max_value": 5,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "poly_h2_c2_ratio",
+        "param_name": "氢气/乙烯比",
+        "min_value": 0,
+        "max_value": 0.1,
+        "unit": ""
+      },
+      {
+        "param_code": "poly_prod_mi",
+        "param_name": "熔融指数",
+        "min_value": 0.001,
+        "max_value": 100,
+        "unit": "g/10min"
+      },
+      {
+        "param_code": "poly_prod_density",
+        "param_name": "产品密度",
+        "min_value": 0.91,
+        "max_value": 0.97,
+        "unit": "g/cm³"
+      },
+      {
+        "param_code": "poly_catalyst_activity",
+        "param_name": "催化剂活性",
+        "min_value": 2000,
+        "max_value": 50000,
+        "unit": "gPE/gCat"
+      },
+      {
+        "param_code": "poly_ethylene_conc",
+        "param_name": "乙烯浓度",
+        "min_value": 20,
+        "max_value": 70,
+        "unit": "mol%"
+      },
+      {
+        "param_code": "poly_comonomer_ratio",
+        "param_name": "共单体比",
+        "min_value": 0,
+        "max_value": 0.2,
+        "unit": ""
+      },
+      {
+        "param_code": "poly_residence_time",
+        "param_name": "反应停留时间",
+        "min_value": 0.5,
+        "max_value": 5,
+        "unit": "h"
+      },
+      {
+        "param_code": "poly_degassing_temp",
+        "param_name": "脱气温度",
+        "min_value": 60,
+        "max_value": 120,
+        "unit": "℃"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "POLY-RULE-TEMP",
+        "rule_name": "聚合反应温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_reactor_temp",
+        "trigger_expression": "poly_reactor_temp < 70 OR poly_reactor_temp > 110",
+        "lower_bound": 70,
+        "upper_bound": 110,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "温度过高引发热失控/聚合物结块/黏壁，过低催化剂活性不足，越限阻断"
+      },
+      {
+        "rule_code": "POLY-RULE-PRESSURE",
+        "rule_name": "聚合反应压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_reactor_pressure",
+        "trigger_expression": "poly_reactor_pressure < 2.5 OR poly_reactor_pressure > 4.5",
+        "lower_bound": 2.5,
+        "upper_bound": 4.5,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "聚合反应系统压力维持液相/气相条件与设备承压安全，越出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "POLY-RULE-H2-C2",
+        "rule_name": "氢烯比牌号窗口约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_h2_c2_ratio",
+        "trigger_expression": "poly_h2_c2_ratio > 0.05",
+        "lower_bound": null,
+        "upper_bound": 0.05,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氢烯比过高 MI 飙升偏离牌号规格，须精密控制"
+      },
+      {
+        "rule_code": "POLY-RULE-ETHYLENE-CONC",
+        "rule_name": "乙烯浓度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_ethylene_conc",
+        "trigger_expression": "poly_ethylene_conc < 30 OR poly_ethylene_conc > 60",
+        "lower_bound": 30,
+        "upper_bound": 60,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "反应器内乙烯单体浓度影响聚合速率与分子量，偏离窗口提示复核进料与循环"
+      },
+      {
+        "rule_code": "POLY-RULE-COMONOMER-RATIO",
+        "rule_name": "共单体比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_comonomer_ratio",
+        "trigger_expression": "poly_comonomer_ratio > 0.15",
+        "lower_bound": null,
+        "upper_bound": 0.15,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "共单体(1-丁烯/1-己烯)比调控产品密度，偏离目标将使密度漂移，提示按牌号复核配比"
+      },
+      {
+        "rule_code": "POLY-RULE-CAT-ACTIVITY",
+        "rule_name": "催化剂活性下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_catalyst_activity",
+        "trigger_expression": "poly_catalyst_activity < 5000",
+        "lower_bound": 5000,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "催化剂单位产率偏低意味催化剂中毒/失活或工况不当，抬升催化剂单耗与灰分"
+      },
+      {
+        "rule_code": "POLY-RULE-RESIDENCE",
+        "rule_name": "反应停留时间限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_residence_time",
+        "trigger_expression": "poly_residence_time < 1 OR poly_residence_time > 3",
+        "lower_bound": 1,
+        "upper_bound": 3,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "反应停留时间偏离影响转化率与分子量分布，提示复核进料量与反应器藏量"
+      },
+      {
+        "rule_code": "POLY-RULE-DEGAS-TEMP",
+        "rule_name": "脱气温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_degassing_temp",
+        "trigger_expression": "poly_degassing_temp < 80 OR poly_degassing_temp > 110",
+        "lower_bound": 80,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "脱气仓温度过低残余单体脱除不彻底（VOC/安全），过高粉料黏结，须维持在工艺窗口"
+      },
+      {
+        "rule_code": "POLY-RULE-MI",
+        "rule_name": "熔融指数牌号约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_prod_mi",
+        "trigger_expression": "poly_prod_mi < 0.01 OR poly_prod_mi > 50",
+        "lower_bound": 0.01,
+        "upper_bound": 50,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "MI 偏离牌号窗口意味产品降等/废料"
+      },
+      {
+        "rule_code": "POLY-RULE-DENSITY",
+        "rule_name": "产品密度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_prod_density",
+        "trigger_expression": "poly_prod_density < 0.918 OR poly_prod_density > 0.965",
+        "lower_bound": 0.918,
+        "upper_bound": 0.965,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "密度偏离目标牌号窗口，须调节共单体比"
+      },
+      {
+        "rule_code": "POLY-RULE-ASH",
+        "rule_name": "产品灰分上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_prod_ash",
+        "trigger_expression": "poly_prod_ash > 200",
+        "lower_bound": null,
+        "upper_bound": 200,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "聚烯烃灰分（催化剂残余）过高影响产品电气/光学性能，提示复核催化剂活性与单耗"
+      },
+      {
+        "rule_code": "POLY-RULE-YELLOWNESS",
+        "rule_name": "产品黄度指数约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_prod_yellowness",
+        "trigger_expression": "poly_prod_yellowness < -5 OR poly_prod_yellowness > 5",
+        "lower_bound": -5,
+        "upper_bound": 5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "产品黄度指数偏离区间影响外观，提示复核添加剂体系与挤出热历史"
+      },
+      {
+        "rule_code": "POLY-RULE-ETHYLENE",
+        "rule_name": "乙烯纯度约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_rm_ethylene_purity",
+        "trigger_expression": "poly_rm_ethylene_purity < 99.9",
+        "lower_bound": 99.9,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "乙烯杂质（CO/O2/硫）会毒化催化剂、降低活性与产品质量，须确保聚合级纯度"
+      },
+      {
+        "rule_code": "POLY-RULE-COMONOMER-PURITY",
+        "rule_name": "共单体纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_rm_comonomer_purity",
+        "trigger_expression": "poly_rm_comonomer_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "共单体纯度偏低带入杂质影响催化剂与密度控制，须关注共单体精制"
+      },
+      {
+        "rule_code": "POLY-RULE-RXN-LOAD",
+        "rule_name": "聚合反应工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "POLY-RXN-LOOP",
+        "trigger_expression": "聚合反应工段单体进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "聚合反应工段（POLY-RXN-LOOP）超载将抬高撤热难度与黏壁/结块风险，缩短停留并扰动牌号控制"
+      },
+      {
+        "rule_code": "POLY-RULE-FORBIDDEN-H2-STEP",
+        "rule_name": "禁止氢烯比单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "metric",
+        "target_scope_code": "poly_h2_c2_ratio",
+        "trigger_expression": "禁止在非牌号切换流程下单次调整氢气/乙烯比超过 ±0.005",
+        "lower_bound": -0.005,
+        "upper_bound": 0.005,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "氢烯比精密控制熔融指数，单次大幅阶跃将使整批 MI 失控、产生大量降等料，须走牌号切换流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "grade_change",
+        "label": "牌号切换",
+        "applies_to_class": null,
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为聚烯烃（PE/PP）牌号切换生产线（催化剂配制 → 环管/气相流化床聚合反应 → 脱气脱单体 → 挤出造粒）。核心是反应温度、氢烯比（H₂/C₂ 控 MI）、共单体比（控密度）对产品牌号规格的精密控制，以及牌号切换期间的过渡料最小化。主要产品为各牌号 LLDPE/HDPE 粒料。请结合 Ziegler-Natta/茂金属催化聚合机理与牌号切换策略给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "poly-f01",
+        "node_type": "source",
+        "display_name": "乙烯进料口",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "POLY-RXN",
+        "parent_stage_code": "POLY-RXN-LOOP",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-f02",
+        "node_type": "source",
+        "display_name": "共单体进料口",
+        "x": 80,
+        "y": 340,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-02",
+        "parent_area_code": "POLY-RXN",
+        "parent_stage_code": "POLY-RXN-LOOP",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-f03",
+        "node_type": "source",
+        "display_name": "催化剂入口",
+        "x": 80,
+        "y": 500,
+        "z": 0,
+        "unit": "kg/h",
+        "node_code": "F-03",
+        "parent_area_code": "POLY-CAT",
+        "parent_stage_code": "POLY-CAT-PREP",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-r101",
+        "node_type": "reactor",
+        "display_name": "环管反应器",
+        "x": 340,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "POLY-RXN",
+        "parent_stage_code": "POLY-RXN-LOOP",
+        "equipment_class": "loop_reactor",
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-r102",
+        "node_type": "reactor",
+        "display_name": "气相流化床反应器",
+        "x": 560,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-102",
+        "parent_area_code": "POLY-RXN",
+        "parent_stage_code": "POLY-RXN-LOOP",
+        "equipment_class": "fluidized_bed_reactor",
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-v101",
+        "node_type": "tank",
+        "display_name": "脱气仓",
+        "x": 760,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "V-101",
+        "parent_area_code": "POLY-RXN",
+        "parent_stage_code": "POLY-RXN-DEGAS",
+        "equipment_class": "drum_vessel",
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-ex01",
+        "node_type": "unit",
+        "display_name": "挤出造粒机",
+        "x": 960,
+        "y": 260,
+        "z": 0,
+        "unit": "",
+        "node_code": "EX-01",
+        "parent_area_code": "POLY-POST",
+        "parent_stage_code": "POLY-POST-PELLET",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-sp01",
+        "node_type": "sample",
+        "display_name": "粒料采样点",
+        "x": 960,
+        "y": 440,
+        "z": 0,
+        "unit": null,
+        "node_code": "SP-01",
+        "parent_area_code": "POLY-POST",
+        "parent_stage_code": "POLY-POST-PELLET",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-s01",
+        "node_type": "sink",
+        "display_name": "粒料成品出口",
+        "x": 1160,
+        "y": 260,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "POLY-POST",
+        "parent_stage_code": "POLY-POST-PELLET",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      },
+      {
+        "node_id": "poly-s02",
+        "node_type": "sink",
+        "display_name": "回收单体出口",
+        "x": 760,
+        "y": 440,
+        "z": 0,
+        "unit": "",
+        "node_code": "S-02",
+        "parent_area_code": "POLY-RXN",
+        "parent_stage_code": "POLY-RXN-DEGAS",
+        "equipment_class": null,
+        "process_code": "polyolefin"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "polye-f01-r101",
+        "from_node": "poly-f01",
+        "to_node": "poly-r101",
+        "edge_type": "material",
+        "medium": "乙烯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-f02-r101",
+        "from_node": "poly-f02",
+        "to_node": "poly-r101",
+        "edge_type": "material",
+        "medium": "共单体",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-f03-r101",
+        "from_node": "poly-f03",
+        "to_node": "poly-r101",
+        "edge_type": "material",
+        "medium": "催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-r101-r102",
+        "from_node": "poly-r101",
+        "to_node": "poly-r102",
+        "edge_type": "material",
+        "medium": "淤浆/粉料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-r102-v101",
+        "from_node": "poly-r102",
+        "to_node": "poly-v101",
+        "edge_type": "material",
+        "medium": "聚合粉料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-v101-ex01",
+        "from_node": "poly-v101",
+        "to_node": "poly-ex01",
+        "edge_type": "material",
+        "medium": "脱气粉料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-v101-s02",
+        "from_node": "poly-v101",
+        "to_node": "poly-s02",
+        "edge_type": "material",
+        "medium": "回收单体",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-s02-r101",
+        "from_node": "poly-s02",
+        "to_node": "poly-r101",
+        "edge_type": "material",
+        "medium": "回收乙烯",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "polye-ex01-sp01",
+        "from_node": "poly-ex01",
+        "to_node": "poly-sp01",
+        "edge_type": "material",
+        "medium": "粒料采样",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "polye-sp01-s01",
+        "from_node": "poly-sp01",
+        "to_node": "poly-s01",
+        "edge_type": "material",
+        "medium": "成品粒料",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "poly-f01",
+        "field_code": "poly_rm_ethylene_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-f02",
+        "field_code": "poly_rm_comonomer_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r101",
+        "field_code": "poly_reactor_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r101",
+        "field_code": "poly_reactor_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r101",
+        "field_code": "poly_h2_c2_ratio",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r101",
+        "field_code": "poly_ethylene_conc",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r101",
+        "field_code": "poly_comonomer_ratio",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r102",
+        "field_code": "poly_catalyst_activity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-r102",
+        "field_code": "poly_residence_time",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-v101",
+        "field_code": "poly_degassing_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-sp01",
+        "field_code": "poly_prod_mi",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-sp01",
+        "field_code": "poly_prod_density",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-sp01",
+        "field_code": "poly_prod_ash",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "poly-sp01",
+        "field_code": "poly_prod_yellowness",
+        "sort_order": 4,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "27779a59fbe269eda4c0c557fd6d4c582dda75deee6aced64a26e2b83dd8f947"
+}

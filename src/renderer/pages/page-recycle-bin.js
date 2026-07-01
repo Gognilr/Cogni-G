@@ -1,0 +1,120 @@
+// ============================================================
+// 任务回收站 — 依赖: app.js 核心工具函数
+// 承载「软归档/移入回收站」的任务（is_archived=1，从活跃列表手动隐藏，可随时恢复）。
+// 与「状态归档(结案)」（analysis_tasks_archive 表）是两回事：
+//   · 回收站 = 不想要/误建的任务，可恢复到移入前状态，【不】参与 ML 训练；
+//   · 状态归档 = 任务生命周期结案，参与 ML 训练。
+// 任意状态的任务都可从分析任务中心 / 反馈结果中心移入回收站，恢复后按 pre_archive_status 回原位。
+// ============================================================
+
+// 回收站列表过滤状态
+var _recycleFilter = { keyword: '', task_type: '', page: 1, pageSize: 20, total: 0 };
+var _recycleFilterTimer = null;
+
+async function renderRecycleBin() {
+  var el = getPageContentEl();
+  if (!el) return;
+  // #3：用户手动选过「条/页」后不再被 calcPageSize 覆盖（否则下拉永远失效）
+  if (!_recycleFilter._pageSizeManual) _recycleFilter.pageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
+
+  el.innerHTML = '<div class="page-container flex-col h-full">' +
+    '<div class="data-panel flex-1 flex flex-col overflow-hidden">' +
+    '<div class="data-table-wrapper flex-1 overflow-auto" id="recycleBinContent"><div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div></div>' +
+    '</div></div>';
+  await _renderRecycleBinList();
+}
+
+async function _renderRecycleBinList() {
+  var container = document.getElementById('recycleBinContent');
+  if (!container) return;
+
+  var offset = (_recycleFilter.page - 1) * _recycleFilter.pageSize;
+  var data = [], total = 0;
+  try {
+    var res = await window.api.task.listSoftArchived({
+      keyword: _recycleFilter.keyword || undefined,
+      task_type: _recycleFilter.task_type || undefined,
+      limit: _recycleFilter.pageSize,
+      offset: offset,
+    });
+    data = res && res.tasks ? res.tasks : [];
+    total = res && res.total != null ? res.total : data.length;
+    _recycleFilter.total = total;
+  } catch (e) {
+    data = [];
+    _recycleFilter.total = 0;
+  }
+
+  var _rbFilters = [
+    '<input class="gw-input" style="width:200px;height:36px;box-sizing:border-box" placeholder="' + escapeHtml(t('搜索任务名/编码...')) + '" ' +
+      'id="rbKw" value="' + escapeHtml(_recycleFilter.keyword) + '" ' +
+      'oninput="clearTimeout(_recycleFilterTimer);_recycleFilterTimer=setTimeout(function(){_recycleFilter.keyword=document.getElementById(\'rbKw\').value;_recycleFilter.page=1;Promise.resolve(_renderRecycleBinList()).then(function(){var e=document.getElementById(\'rbKw\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)" />',
+    '<select class="gw-select" style="width:140px;height:36px;box-sizing:border-box" ' +
+      'onchange="_recycleFilter.task_type=this.value;_recycleFilter.page=1;_renderRecycleBinList()">' +
+      '<option value="">' + t('全部类型') + '</option>' +
+      '<option value="target_achievement"' + (_recycleFilter.task_type==='target_achievement'?' selected':'') + '>' + t('目标达成') + '</option>' +
+      '<option value="current_optimization"' + (_recycleFilter.task_type==='current_optimization'?' selected':'') + '>' + t('当前优化') + '</option>' +
+      '<option value="raw_material_reverse"' + (_recycleFilter.task_type==='raw_material_reverse'?' selected':'') + '>' + t('原料反推') + '</option>' +
+      '<option value="process_reverse"' + (_recycleFilter.task_type==='process_reverse'?' selected':'') + '>' + t('工艺反推') + '</option>' +
+      '<option value="review_diagnosis"' + (_recycleFilter.task_type==='review_diagnosis'?' selected':'') + '>' + t('复盘诊断') + '</option>' +
+    '</select>',
+    '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" onclick="_recycleFilter={keyword:\'\',task_type:\'\',page:1,pageSize:20,total:0};_renderRecycleBinList()">' + t('重置') + '</button>'
+  ];
+  var html = gwToolbar({ filters: _rbFilters, count: _recycleFilter.total });
+
+  if (data.length === 0) {
+    html += gwEmpty({ icon: 'trash', title: t('回收站为空'), desc: t('在任务列表「⋯」菜单中点击「移入回收站」可将任务隐藏至此处，随时可恢复') });
+  } else {
+    html += '<table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      '<th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('类型') + '</th><th>' + t('移入前状态') + '</th><th>' + t('创建人') + '</th><th>' + t('移入时间') + '</th><th>' + t('操作') + '</th>' +
+      '</tr></thead><tbody>';
+    data.forEach(function(t) {
+      var preStatus = t.pre_archive_status || t.task_status || '';
+      var preLabel = window.t(taskStatusLabels[preStatus] || preStatus);
+      var preTag = taskStatusTags[preStatus] || 'tag-draft';
+      var typeLabel = window.t(taskTypeLabels[t.task_type] || t.task_type);
+      html += '<tr>' +
+        '<td class="mono-num text-xs">' + escapeHtml(t.task_code) + '</td>' +
+        '<td>' + escapeHtml(t.task_name) + '</td>' +
+        '<td><span class="tag tag-ready">' + escapeHtml(typeLabel) + '</span></td>' +
+        '<td><span class="tag ' + preTag + '">' + escapeHtml(preLabel) + '</span></td>' +
+        '<td>' + escapeHtml(t.creator_name || '') + '</td>' +
+        '<td class="mono-num text-xs">' + formatDate(t.archived_at || t.updated_at) + '</td>' +
+        '<td style="white-space:nowrap">' +
+          '<button class="btn btn-outline btn-sm" onclick="restoreArchivedTask(' + t.id + ',\'' + escapeHtml(t.task_code) + '\')">' + window.t('恢复') + '</button> ' +
+          '<button class="btn btn-outline btn-sm" onclick="viewTaskDetail(' + t.id + ')" style="margin-left:4px">' + window.t('详情') + '</button> ' +
+          '<button class="btn btn-danger btn-sm" style="margin-left:4px" ' +
+            'onclick="confirmDeleteTask(' + t.id + ',\'' + escapeHtml(t.task_code) + '\',\'' + escapeHtml(t.task_name).replace(/'/g,'\\\'') + '\')">' + window.t('删除') + '</button>' +
+        '</td></tr>';
+    });
+    html += '</tbody></table>';
+
+    var totalPages = Math.max(1, Math.ceil(_recycleFilter.total / _recycleFilter.pageSize));
+    html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
+      '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页', { p: _recycleFilter.page, n: totalPages }) + '</span>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_recycleFilter.page <= 1 ? 'disabled' : 'onclick="_recycleFilter.page--;_renderRecycleBinList()"') + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_recycleFilter.page >= totalPages ? 'disabled' : 'onclick="_recycleFilter.page++;_renderRecycleBinList()"') + '>' + t('下一页') + '</button>' +
+      '<select class="gw-select" style="width:96px;height:34px;font-size:calc(11px * var(--font-scale))" onchange="_recycleFilter.pageSize=parseInt(this.value);_recycleFilter._pageSizeManual=true;_recycleFilter.page=1;_renderRecycleBinList()">' +
+        [10, 20, 50].map(function(n) { return '<option value="' + n + '"' + (_recycleFilter.pageSize===n?' selected':'') + '>' + t('{n} 条/页', { n: n }) + '</option>'; }).join('') +
+      '</select>' +
+    '</div>';
+  }
+
+  container.innerHTML = html;
+}
+
+window.renderRecycleBin = renderRecycleBin;
+window._renderRecycleBinList = _renderRecycleBinList;
+
+// B4: 状态记忆
+window['getPageState_page-recycle-bin'] = function() {
+  return { keyword: _recycleFilter.keyword, task_type: _recycleFilter.task_type, page: _recycleFilter.page, pageSize: _recycleFilter.pageSize };
+};
+window['applyPageState_page-recycle-bin'] = function(s) {
+  if (!s) return;
+  if (s.keyword) _recycleFilter.keyword = s.keyword;
+  if (s.task_type) _recycleFilter.task_type = s.task_type;
+  if (s.page > 1) _recycleFilter.page = s.page;
+  if (s.pageSize) _recycleFilter.pageSize = s.pageSize;
+  _renderRecycleBinList();
+};

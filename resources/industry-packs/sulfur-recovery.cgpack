@@ -1,0 +1,905 @@
+{
+  "manifest": {
+    "pack_id": "builtin-sulfur-recovery",
+    "pack_name": "硫磺回收 SRU 标准装置（预制模板）",
+    "industry": "sulfur_recovery",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "sulfur_recovery",
+    "created_at": "2026-06-22T01:09:11.875Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "claus_furnace",
+        "class_name": "Claus 燃烧炉",
+        "icon": "🔥",
+        "sort_order": 130,
+        "attr_template": [
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "acid_gas_capacity",
+            "label": "酸性气处理量",
+            "unit": "Nm³/h",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "acid_gas_in",
+          "air_in",
+          "process_gas_out"
+        ]
+      },
+      {
+        "class_code": "sulfur_condenser",
+        "class_name": "硫冷凝器",
+        "icon": "💧",
+        "sort_order": 131,
+        "attr_template": [
+          {
+            "key": "cooling_medium",
+            "label": "冷却介质",
+            "unit": "",
+            "type": "text",
+            "required": false
+          },
+          {
+            "key": "tube_area_m2",
+            "label": "换热面积",
+            "unit": "m²",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "gas_in",
+          "gas_out",
+          "liquid_sulfur_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "SRU-THERM",
+        "area_name": "热反应区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "SRU-CAT",
+        "area_name": "催化转化区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "SRU-TAIL",
+        "area_name": "尾气处理区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "SRU-THERM-BURN",
+        "stage_name": "酸性气燃烧",
+        "area_code": "SRU-THERM",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SRU-CAT-CONV",
+        "stage_name": "Claus 催化转化",
+        "area_code": "SRU-CAT",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SRU-TAIL-TREAT",
+        "stage_name": "尾气加氢还原",
+        "area_code": "SRU-TAIL",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-SRU-ACID-GAS",
+        "material_name": "酸性气",
+        "material_category": "气体原料",
+        "default_unit": "Nm³",
+        "description": "含 H₂S 酸性气（来自脱硫/加氢装置）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "sru_rm_acid_gas_h2s",
+            "field_name": "H₂S 含量",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "sru_rm_acid_gas_co2",
+            "field_name": "CO₂ 含量",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-SRU-SULFUR",
+        "product_name": "液态硫/硫磺",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "液态硫产品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "sru_prod_sulfur_purity",
+            "field_name": "硫纯度",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "sru_prod_sulfur_color",
+            "field_name": "颜色等级",
+            "unit": "",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "sru_furnace_temp",
+        "field_name": "酸性气燃烧炉温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 1000,
+        "safe_range_max": 1300,
+        "description": "Claus 燃烧炉温度，须足够高以分解烃类与 NH₃"
+      },
+      {
+        "field_code": "sru_h2s_so2_ratio",
+        "field_name": "H₂S/SO₂ 比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "critical",
+        "safe_range_min": 1.8,
+        "safe_range_max": 2.2,
+        "description": "Claus 尾气 H₂S/SO₂ 摩尔比，理论值 2:1"
+      },
+      {
+        "field_code": "sru_converter1_temp",
+        "field_name": "一级转化器入口温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 220,
+        "safe_range_max": 260,
+        "description": "一级催化转化器入口温度"
+      },
+      {
+        "field_code": "sru_converter2_temp",
+        "field_name": "二级转化器入口温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 190,
+        "safe_range_max": 230,
+        "description": "二级催化转化器入口温度"
+      },
+      {
+        "field_code": "sru_overall_recovery",
+        "field_name": "总硫回收率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "含尾气处理的总硫回收率"
+      },
+      {
+        "field_code": "sru_tail_gas_so2",
+        "field_name": "尾气 SO₂ 排放",
+        "unit": "mg/Nm³",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "critical",
+        "safe_range_min": 0,
+        "safe_range_max": 400,
+        "description": "尾气 SO₂ 排放浓度（排放限值）"
+      },
+      {
+        "field_code": "sru_rm_acid_gas_h2s",
+        "field_name": "酸性气 H₂S 含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 40,
+        "safe_range_max": 95,
+        "description": "酸性气 H₂S 含量"
+      },
+      {
+        "field_code": "sru_rm_acid_gas_co2",
+        "field_name": "酸性气 CO₂ 含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 50,
+        "description": "酸性气 CO₂ 含量"
+      },
+      {
+        "field_code": "sru_prod_sulfur_purity",
+        "field_name": "液态硫纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.99,
+        "description": "液态硫产品纯度"
+      },
+      {
+        "field_code": "sru_prod_sulfur_color",
+        "field_name": "硫磺颜色等级",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 3,
+        "description": "硫磺颜色等级（0=亮黄 3=暗色）"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "sru_furnace_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sru_h2s_so2_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sru_converter1_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sru_converter2_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sru_overall_recovery",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sru_tail_gas_so2",
+        "field_category": "process",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "sru_rm_acid_gas_h2s",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sru_rm_acid_gas_co2",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sru_prod_sulfur_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sru_prod_sulfur_color",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "sru_furnace_temp",
+        "param_name": "Claus 燃烧炉温度",
+        "min_value": 900,
+        "max_value": 1450,
+        "unit": "℃"
+      },
+      {
+        "param_code": "sru_h2s_so2_ratio",
+        "param_name": "H₂S/SO₂ 比",
+        "min_value": 1.5,
+        "max_value": 2.5,
+        "unit": ""
+      },
+      {
+        "param_code": "sru_tail_gas_so2",
+        "param_name": "尾气 SO₂ 排放",
+        "min_value": 0,
+        "max_value": 800,
+        "unit": "mg/Nm³"
+      },
+      {
+        "param_code": "sru_converter1_temp",
+        "param_name": "一级转化器入口温度",
+        "min_value": 200,
+        "max_value": 300,
+        "unit": "℃"
+      },
+      {
+        "param_code": "sru_overall_recovery",
+        "param_name": "总硫回收率",
+        "min_value": 95,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "sru_rm_acid_gas_h2s",
+        "param_name": "酸性气 H₂S 含量",
+        "min_value": 10,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "sru_converter2_temp",
+        "param_name": "二级转化器入口温度",
+        "min_value": 170,
+        "max_value": 250,
+        "unit": "℃"
+      },
+      {
+        "param_code": "sru_prod_sulfur_purity",
+        "param_name": "液态硫纯度",
+        "min_value": 98,
+        "max_value": 100,
+        "unit": "%"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "SRU-RULE-H2S-SO2",
+        "rule_name": "H₂S/SO₂ 比安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_h2s_so2_ratio",
+        "trigger_expression": "sru_h2s_so2_ratio < 1.8 OR sru_h2s_so2_ratio > 2.2",
+        "lower_bound": 1.8,
+        "upper_bound": 2.2,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "H₂S/SO₂ 偏离 2:1 导致硫回收率骤降且尾气超标排放/催化剂硫酸盐化，越限阻断"
+      },
+      {
+        "rule_code": "SRU-RULE-FURNACE-TEMP",
+        "rule_name": "燃烧炉温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_furnace_temp",
+        "trigger_expression": "sru_furnace_temp < 1000 OR sru_furnace_temp > 1300",
+        "lower_bound": 1000,
+        "upper_bound": 1300,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "温度过低烃类/NH₃ 分解不完全致催化剂中毒，过高耐火衬里损伤，越限阻断"
+      },
+      {
+        "rule_code": "SRU-RULE-EMISSION",
+        "rule_name": "尾气 SO₂ 排放约束",
+        "rule_type": "emission_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_tail_gas_so2",
+        "trigger_expression": "sru_tail_gas_so2 > 400",
+        "lower_bound": null,
+        "upper_bound": 400,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "尾气 SO₂ 排放超标违法，须立即调整空气配比或检查催化剂"
+      },
+      {
+        "rule_code": "SRU-RULE-EMISSION-WARN",
+        "rule_name": "尾气 SO₂ 排放预警",
+        "rule_type": "emission_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_tail_gas_so2",
+        "trigger_expression": "sru_tail_gas_so2 > 300",
+        "lower_bound": null,
+        "upper_bound": 300,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "尾气 SO₂ 接近排放限值（早期预警），提示提前调整空气配比/复核 H₂S/SO₂ 比，避免触发硬性超标"
+      },
+      {
+        "rule_code": "SRU-RULE-RECOVERY",
+        "rule_name": "硫回收率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_overall_recovery",
+        "trigger_expression": "sru_overall_recovery < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "硫回收率偏低意味尾气排放压力增大"
+      },
+      {
+        "rule_code": "SRU-RULE-CONV1-TEMP",
+        "rule_name": "一级转化器温度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_converter1_temp",
+        "trigger_expression": "sru_converter1_temp < 220 OR sru_converter1_temp > 260",
+        "lower_bound": 220,
+        "upper_bound": 260,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "入口温度偏低硫蒸气凝结堵床，偏高平衡不利"
+      },
+      {
+        "rule_code": "SRU-RULE-CONV2-TEMP",
+        "rule_name": "二级转化器温度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_converter2_temp",
+        "trigger_expression": "sru_converter2_temp < 190 OR sru_converter2_temp > 230",
+        "lower_bound": 190,
+        "upper_bound": 230,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "二级转化器入口温度偏低硫露点堵床、偏高平衡转化率下降，须维持在硫露点以上且利于平衡的窗口"
+      },
+      {
+        "rule_code": "SRU-RULE-SULFUR-PURITY",
+        "rule_name": "液态硫纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_prod_sulfur_purity",
+        "trigger_expression": "sru_prod_sulfur_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "液态硫纯度偏低（含碳/灰）影响硫磺等级与销售，提示复核燃烧炉烃类分解与脱气"
+      },
+      {
+        "rule_code": "SRU-RULE-SULFUR-COLOR",
+        "rule_name": "硫磺颜色等级上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_prod_sulfur_color",
+        "trigger_expression": "sru_prod_sulfur_color > 2",
+        "lower_bound": null,
+        "upper_bound": 2,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "硫磺颜色等级偏暗（含碳/H₂S）影响产品外观等级，提示复核脱气与燃烧完全性"
+      },
+      {
+        "rule_code": "SRU-RULE-ACID-H2S",
+        "rule_name": "酸性气 H₂S 含量下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_rm_acid_gas_h2s",
+        "trigger_expression": "sru_rm_acid_gas_h2s < 40",
+        "lower_bound": 40,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "酸性气 H₂S 含量偏低（贫酸气）难以维持稳定 Claus 火焰，须关注上游脱硫与可能的分流/富集"
+      },
+      {
+        "rule_code": "SRU-RULE-ACID-CO2",
+        "rule_name": "酸性气 CO₂ 含量上限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_rm_acid_gas_co2",
+        "trigger_expression": "sru_rm_acid_gas_co2 > 50",
+        "lower_bound": null,
+        "upper_bound": 50,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "酸性气 CO₂ 含量过高稀释 H₂S、降低火焰温度并增大装置负荷，须关注上游脱碳/脱硫选择性"
+      },
+      {
+        "rule_code": "SRU-RULE-THERM-LOAD",
+        "rule_name": "热反应工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "SRU-THERM-BURN",
+        "trigger_expression": "酸性气燃烧工段处理量不超过燃烧炉设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "热反应工段（SRU-THERM-BURN）超负荷将缩短停留时间、降低烃类/氨分解完全性并扰动配风"
+      },
+      {
+        "rule_code": "SRU-RULE-CAT-LOAD",
+        "rule_name": "Claus 催化转化工段负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "SRU-CAT-CONV",
+        "trigger_expression": "催化转化工段处理负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "Claus 催化转化工段（SRU-CAT-CONV）超负荷将降低转化率，抬升尾气 SO₂ 排放"
+      },
+      {
+        "rule_code": "SRU-RULE-THERM-ENERGY",
+        "rule_name": "热反应区能量回收约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "SRU-THERM",
+        "trigger_expression": "燃烧炉余热回收（产汽）不低于设计能效下限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "热反应区（SRU-THERM）燃烧炉余热锅炉产汽是装置能效关键，产汽异常提示能源管理人员关注"
+      },
+      {
+        "rule_code": "SRU-RULE-FORBIDDEN-RATIO-STEP",
+        "rule_name": "禁止配风导致 H₂S/SO₂ 比单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "metric",
+        "target_scope_code": "sru_h2s_so2_ratio",
+        "trigger_expression": "禁止在无安全确认流程下经配风单次调整 H₂S/SO₂ 比超过 ±0.2",
+        "lower_bound": -0.2,
+        "upper_bound": 0.2,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "H₂S/SO₂ 比经配风精密控制，单次大幅阶跃将引发硫回收率骤降与尾气 SO₂ 超标，须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为 Claus 硫磺回收生产线（酸性气+空气 → 燃烧炉热反应 → 多级硫冷凝器+催化转化器 → 尾气加氢还原+急冷吸收）。核心是 H₂S/SO₂ 比（2:1 化学计量）、燃烧炉温度、催化转化器温度对硫回收率与尾气排放的影响。主要产品为液态硫/硫磺块。请结合 Claus 反应平衡（2H₂S+SO₂→3S+2H₂O）与尾气处理工艺给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "sru-f01",
+        "node_type": "source",
+        "display_name": "酸性气入口",
+        "x": 80,
+        "y": 200,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-01",
+        "parent_area_code": "SRU-THERM",
+        "parent_stage_code": "SRU-THERM-BURN",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-f02",
+        "node_type": "source",
+        "display_name": "空气入口",
+        "x": 80,
+        "y": 380,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-02",
+        "parent_area_code": "SRU-THERM",
+        "parent_stage_code": "SRU-THERM-BURN",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-h101",
+        "node_type": "furnace",
+        "display_name": "Claus 燃烧炉",
+        "x": 300,
+        "y": 280,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "H-101",
+        "parent_area_code": "SRU-THERM",
+        "parent_stage_code": "SRU-THERM-BURN",
+        "equipment_class": "claus_furnace",
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-e101",
+        "node_type": "heat-exchanger",
+        "display_name": "一级硫冷凝器",
+        "x": 500,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-101",
+        "parent_area_code": "SRU-CAT",
+        "parent_stage_code": "SRU-CAT-CONV",
+        "equipment_class": "sulfur_condenser",
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-r101",
+        "node_type": "reactor",
+        "display_name": "一级转化器",
+        "x": 700,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "SRU-CAT",
+        "parent_stage_code": "SRU-CAT-CONV",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-e102",
+        "node_type": "heat-exchanger",
+        "display_name": "二级硫冷凝器",
+        "x": 900,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-102",
+        "parent_area_code": "SRU-CAT",
+        "parent_stage_code": "SRU-CAT-CONV",
+        "equipment_class": "sulfur_condenser",
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-r102",
+        "node_type": "reactor",
+        "display_name": "二级转化器",
+        "x": 1100,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-102",
+        "parent_area_code": "SRU-CAT",
+        "parent_stage_code": "SRU-CAT-CONV",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-r103",
+        "node_type": "reactor",
+        "display_name": "尾气加氢反应器",
+        "x": 1300,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-103",
+        "parent_area_code": "SRU-TAIL",
+        "parent_stage_code": "SRU-TAIL-TREAT",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-t101",
+        "node_type": "tower",
+        "display_name": "急冷吸收塔",
+        "x": 1300,
+        "y": 400,
+        "z": 0,
+        "unit": "",
+        "node_code": "T-101",
+        "parent_area_code": "SRU-TAIL",
+        "parent_stage_code": "SRU-TAIL-TREAT",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-s01",
+        "node_type": "sink",
+        "display_name": "液态硫出口",
+        "x": 700,
+        "y": 420,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "SRU-CAT",
+        "parent_stage_code": "SRU-CAT-CONV",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      },
+      {
+        "node_id": "sru-s02",
+        "node_type": "sink",
+        "display_name": "净化尾气出口",
+        "x": 1500,
+        "y": 200,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-02",
+        "parent_area_code": "SRU-TAIL",
+        "parent_stage_code": "SRU-TAIL-TREAT",
+        "equipment_class": null,
+        "process_code": "sulfur_recovery"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "srue-f01-h101",
+        "from_node": "sru-f01",
+        "to_node": "sru-h101",
+        "edge_type": "material",
+        "medium": "酸性气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-f02-h101",
+        "from_node": "sru-f02",
+        "to_node": "sru-h101",
+        "edge_type": "material",
+        "medium": "燃烧空气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-h101-e101",
+        "from_node": "sru-h101",
+        "to_node": "sru-e101",
+        "edge_type": "material",
+        "medium": "热反应气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-e101-r101",
+        "from_node": "sru-e101",
+        "to_node": "sru-r101",
+        "edge_type": "material",
+        "medium": "一级再热气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-r101-e102",
+        "from_node": "sru-r101",
+        "to_node": "sru-e102",
+        "edge_type": "material",
+        "medium": "一级反应气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-e102-r102",
+        "from_node": "sru-e102",
+        "to_node": "sru-r102",
+        "edge_type": "material",
+        "medium": "二级再热气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-r102-r103",
+        "from_node": "sru-r102",
+        "to_node": "sru-r103",
+        "edge_type": "material",
+        "medium": "Claus 尾气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-r103-t101",
+        "from_node": "sru-r103",
+        "to_node": "sru-t101",
+        "edge_type": "material",
+        "medium": "加氢尾气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-t101-s02",
+        "from_node": "sru-t101",
+        "to_node": "sru-s02",
+        "edge_type": "material",
+        "medium": "净化尾气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-e101-s01",
+        "from_node": "sru-e101",
+        "to_node": "sru-s01",
+        "edge_type": "material",
+        "medium": "液态硫（一级）",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "srue-e102-s01",
+        "from_node": "sru-e102",
+        "to_node": "sru-s01",
+        "edge_type": "material",
+        "medium": "液态硫（二级）",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "sru-f01",
+        "field_code": "sru_rm_acid_gas_h2s",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-f01",
+        "field_code": "sru_rm_acid_gas_co2",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-h101",
+        "field_code": "sru_furnace_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-h101",
+        "field_code": "sru_h2s_so2_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-r101",
+        "field_code": "sru_converter1_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-r102",
+        "field_code": "sru_converter2_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-t101",
+        "field_code": "sru_tail_gas_so2",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-t101",
+        "field_code": "sru_overall_recovery",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-s01",
+        "field_code": "sru_prod_sulfur_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sru-s01",
+        "field_code": "sru_prod_sulfur_color",
+        "sort_order": 2,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "a641cefb99f6a9ed21a5a52a8c63ed5f540b20642adb796ee9f15d55265787df"
+}

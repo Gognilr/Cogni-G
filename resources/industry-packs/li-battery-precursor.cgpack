@@ -1,0 +1,1277 @@
+{
+  "manifest": {
+    "pack_id": "builtin-li-precursor",
+    "pack_name": "锂电三元前驱体共沉淀标准装置（预制模板）",
+    "industry": "li_battery_precursor",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "li_precursor",
+    "created_at": "2026-06-22T01:09:11.869Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "coprecip_reactor",
+        "class_name": "共沉淀反应釜",
+        "icon": "⚗️",
+        "sort_order": 100,
+        "attr_template": [
+          {
+            "key": "volume_l",
+            "label": "反应釜容积",
+            "unit": "L",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "impeller_type",
+            "label": "搅拌桨型式",
+            "unit": "",
+            "type": "text",
+            "required": false
+          },
+          {
+            "key": "jacket_heating",
+            "label": "夹套加热方式",
+            "unit": "",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "salt_in",
+          "naoh_in",
+          "nh3_in",
+          "slurry_out",
+          "overflow"
+        ]
+      },
+      {
+        "class_code": "aging_tank",
+        "class_name": "陈化罐",
+        "icon": "🪣",
+        "sort_order": 101,
+        "attr_template": [
+          {
+            "key": "volume_l",
+            "label": "容积",
+            "unit": "L",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "stir_rpm_range",
+            "label": "搅拌转速范围",
+            "unit": "rpm",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "slurry_in",
+          "slurry_out"
+        ]
+      },
+      {
+        "class_code": "filter_press",
+        "class_name": "板框/离心过滤机",
+        "icon": "🔲",
+        "sort_order": 102,
+        "attr_template": [
+          {
+            "key": "filter_area_m2",
+            "label": "过滤面积",
+            "unit": "m²",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "filter_type",
+            "label": "过滤方式",
+            "unit": "",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "slurry_in",
+          "filtrate_out",
+          "cake_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "LBP-PREP",
+        "area_name": "配液区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "LBP-RXN",
+        "area_name": "共沉淀反应区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "LBP-WASH",
+        "area_name": "洗涤过滤干燥区",
+        "area_segment": 3,
+        "sort_order": 3
+      },
+      {
+        "area_code": "LBP-POST",
+        "area_name": "后处理区",
+        "area_segment": 4,
+        "sort_order": 4
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "LBP-PREP-MIX",
+        "stage_name": "金属盐配液",
+        "area_code": "LBP-PREP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "LBP-RXN-COPRECIP",
+        "stage_name": "共沉淀反应",
+        "area_code": "LBP-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "LBP-RXN-AGING",
+        "stage_name": "陈化",
+        "area_code": "LBP-RXN",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "LBP-WASH-FILTER",
+        "stage_name": "洗涤过滤",
+        "area_code": "LBP-WASH",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "LBP-WASH-DRY",
+        "stage_name": "干燥",
+        "area_code": "LBP-WASH",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "LBP-POST-SCREEN",
+        "stage_name": "筛分分级",
+        "area_code": "LBP-POST",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-LBP-SALT",
+        "material_name": "镍钴锰混合硫酸盐溶液",
+        "material_category": "液体原料",
+        "default_unit": "m³",
+        "description": "三元前驱体共沉淀金属盐原料（按 NCM 比例配制）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "lbp_rm_nimn_conc",
+            "field_name": "总金属离子浓度",
+            "unit": "mol/L",
+            "sort_order": 1
+          },
+          {
+            "field_code": "lbp_rm_salt_impurity",
+            "field_name": "Ca+Mg 杂质",
+            "unit": "μg/g",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "material_code": "RM-LBP-NAOH",
+        "material_name": "氢氧化钠溶液",
+        "material_category": "液体原料",
+        "default_unit": "m³",
+        "description": "沉淀剂",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "lbp_rm_naoh_conc",
+            "field_name": "NaOH 浓度",
+            "unit": "mol/L",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-LBP-NH3",
+        "material_name": "氨水",
+        "material_category": "液体原料",
+        "default_unit": "m³",
+        "description": "络合剂",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "lbp_rm_nh3_conc",
+            "field_name": "氨水浓度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-LBP-PRECURSOR",
+        "product_name": "NCM 三元前驱体",
+        "product_type": "product",
+        "default_unit": "kg",
+        "description": "三元前驱体 Ni(OH)₂·Co(OH)₂·Mn(OH)₂ 成品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "lbp_prod_d50",
+            "field_name": "D50 中位粒径",
+            "unit": "μm",
+            "sort_order": 1
+          },
+          {
+            "field_code": "lbp_prod_tap_density",
+            "field_name": "振实密度",
+            "unit": "g/cm³",
+            "sort_order": 2
+          },
+          {
+            "field_code": "lbp_prod_ni_ratio",
+            "field_name": "Ni 摩尔比",
+            "unit": "",
+            "sort_order": 3
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-LBP-FILTRATE",
+        "product_name": "母液/洗涤液",
+        "product_type": "intermediate",
+        "default_unit": "m³",
+        "description": "含钠硫酸盐的母液（回收或处理）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "lbp_prod_sulfate",
+            "field_name": "SO₄²⁻ 含量",
+            "unit": "μg/g",
+            "sort_order": 1
+          },
+          {
+            "field_code": "lbp_prod_na_residual",
+            "field_name": "Na⁺ 残留",
+            "unit": "μg/g",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "lbp_coprecip_temp",
+        "field_name": "共沉淀反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 45,
+        "safe_range_max": 60,
+        "description": "共沉淀反应釜温度，影响前驱体形貌与粒度分布"
+      },
+      {
+        "field_code": "lbp_coprecip_ph",
+        "field_name": "共沉淀 pH",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "critical",
+        "safe_range_min": 10.5,
+        "safe_range_max": 12,
+        "description": "反应 pH 值，决定氢氧化物沉淀选择性与球形度"
+      },
+      {
+        "field_code": "lbp_stir_speed",
+        "field_name": "搅拌转速",
+        "unit": "rpm",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 400,
+        "safe_range_max": 1200,
+        "description": "反应釜搅拌转速，影响成核与生长的竞争平衡"
+      },
+      {
+        "field_code": "lbp_ammonia_conc",
+        "field_name": "氨水络合浓度",
+        "unit": "mol/L",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0.3,
+        "safe_range_max": 1,
+        "description": "络合剂氨水浓度，调控颗粒生长速率与球形度"
+      },
+      {
+        "field_code": "lbp_residence_time",
+        "field_name": "反应停留时间",
+        "unit": "h",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 8,
+        "safe_range_max": 24,
+        "description": "浆料在反应釜内平均停留时间，影响粒度"
+      },
+      {
+        "field_code": "lbp_wash_water_temp",
+        "field_name": "洗涤水温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "safe_range_min": 50,
+        "safe_range_max": 80,
+        "description": "洗涤水温度，影响残余碱/硫酸根去除效率"
+      },
+      {
+        "field_code": "lbp_calcination_temp",
+        "field_name": "煅烧温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 400,
+        "safe_range_max": 550,
+        "description": "干燥后煅烧温度（若需要），去除结晶水"
+      },
+      {
+        "field_code": "lbp_feed_flow_ratio",
+        "field_name": "进料金属盐流量比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 0.95,
+        "safe_range_max": 1.05,
+        "description": "Ni:Co:Mn 金属盐溶液摩尔流量配比精度（相对设定值）"
+      },
+      {
+        "field_code": "lbp_rm_nimn_conc",
+        "field_name": "镍锰钴混合盐浓度",
+        "unit": "mol/L",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 1.5,
+        "safe_range_max": 2.5,
+        "description": "镍锰钴硫酸盐混合溶液总金属离子浓度"
+      },
+      {
+        "field_code": "lbp_rm_naoh_conc",
+        "field_name": "氢氧化钠浓度",
+        "unit": "mol/L",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 4,
+        "safe_range_max": 10,
+        "description": "沉淀剂 NaOH 浓度"
+      },
+      {
+        "field_code": "lbp_rm_nh3_conc",
+        "field_name": "氨水浓度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 10,
+        "safe_range_max": 28,
+        "description": "络合剂氨水质量浓度"
+      },
+      {
+        "field_code": "lbp_rm_salt_impurity",
+        "field_name": "金属盐杂质Ca+Mg",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 20,
+        "description": "原料中钙镁等杂质含量，影响电化学性能"
+      },
+      {
+        "field_code": "lbp_prod_d50",
+        "field_name": "前驱体中位粒径 D50",
+        "unit": "μm",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 3,
+        "safe_range_max": 15,
+        "description": "前驱体中位粒径，核心质量指标"
+      },
+      {
+        "field_code": "lbp_prod_tap_density",
+        "field_name": "前驱体振实密度",
+        "unit": "g/cm³",
+        "field_category": "product",
+        "standard_field_type": "density",
+        "sensitivity_level": "high",
+        "safe_range_min": 1.6,
+        "safe_range_max": 2.2,
+        "description": "振实密度，反映球形度与压实性"
+      },
+      {
+        "field_code": "lbp_prod_span",
+        "field_name": "粒度分布宽度 Span",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.8,
+        "safe_range_max": 1.4,
+        "description": "(D90-D10)/D50，窄分布利于电池一致性"
+      },
+      {
+        "field_code": "lbp_prod_sulfate",
+        "field_name": "前驱体硫酸根残余",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 2000,
+        "description": "洗涤后 SO4²⁻ 残余，过高影响烧结与电化学"
+      },
+      {
+        "field_code": "lbp_prod_na_residual",
+        "field_name": "前驱体钠残留",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 500,
+        "description": "洗涤后 Na⁺ 残留，过高导致产气与容量损失"
+      },
+      {
+        "field_code": "lbp_prod_bet",
+        "field_name": "前驱体 BET 比表面积",
+        "unit": "m²/g",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 30,
+        "description": "BET 比表面积，影响后续固相锂化反应性"
+      },
+      {
+        "field_code": "lbp_prod_ni_ratio",
+        "field_name": "前驱体 Ni/(Ni+Co+Mn) 摩尔比",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "critical",
+        "safe_range_min": 0.78,
+        "safe_range_max": 0.82,
+        "description": "镍含量控制精度（以 NCM811 为例）"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "lbp_coprecip_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_coprecip_ph",
+        "field_category": "process",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "lbp_stir_speed",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_ammonia_conc",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_residence_time",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_wash_water_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_calcination_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_feed_flow_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "lbp_rm_nimn_conc",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_rm_naoh_conc",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_rm_nh3_conc",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_rm_salt_impurity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_d50",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_tap_density",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_span",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_sulfate",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_na_residual",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_bet",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "lbp_prod_ni_ratio",
+        "field_category": "product",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "lbp_coprecip_temp",
+        "param_name": "共沉淀反应温度",
+        "min_value": 30,
+        "max_value": 75,
+        "unit": "℃"
+      },
+      {
+        "param_code": "lbp_coprecip_ph",
+        "param_name": "共沉淀 pH",
+        "min_value": 9,
+        "max_value": 13,
+        "unit": ""
+      },
+      {
+        "param_code": "lbp_stir_speed",
+        "param_name": "搅拌转速",
+        "min_value": 200,
+        "max_value": 1500,
+        "unit": "rpm"
+      },
+      {
+        "param_code": "lbp_ammonia_conc",
+        "param_name": "氨水络合浓度",
+        "min_value": 0.1,
+        "max_value": 1.5,
+        "unit": "mol/L"
+      },
+      {
+        "param_code": "lbp_calcination_temp",
+        "param_name": "煅烧温度",
+        "min_value": 300,
+        "max_value": 700,
+        "unit": "℃"
+      },
+      {
+        "param_code": "lbp_prod_d50",
+        "param_name": "前驱体 D50",
+        "min_value": 1,
+        "max_value": 20,
+        "unit": "μm"
+      },
+      {
+        "param_code": "lbp_residence_time",
+        "param_name": "反应停留时间",
+        "min_value": 4,
+        "max_value": 48,
+        "unit": "h"
+      },
+      {
+        "param_code": "lbp_feed_flow_ratio",
+        "param_name": "进料金属盐流量比",
+        "min_value": 0.9,
+        "max_value": 1.1,
+        "unit": ""
+      },
+      {
+        "param_code": "lbp_prod_tap_density",
+        "param_name": "前驱体振实密度",
+        "min_value": 1,
+        "max_value": 2.5,
+        "unit": "g/cm³"
+      },
+      {
+        "param_code": "lbp_prod_na_residual",
+        "param_name": "前驱体钠残留",
+        "min_value": 0,
+        "max_value": 2000,
+        "unit": "μg/g"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "LBP-RULE-PH",
+        "rule_name": "共沉淀 pH 安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_coprecip_ph",
+        "trigger_expression": "lbp_coprecip_ph < 10.5 OR lbp_coprecip_ph > 12.0",
+        "lower_bound": 10.5,
+        "upper_bound": 12,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "pH 偏低导致金属离子沉淀不完全（Mn 优先溶解），偏高导致氢氧化物溶解（锰两性），越限阻断"
+      },
+      {
+        "rule_code": "LBP-RULE-TEMP",
+        "rule_name": "共沉淀温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_coprecip_temp",
+        "trigger_expression": "lbp_coprecip_temp < 45 OR lbp_coprecip_temp > 60",
+        "lower_bound": 45,
+        "upper_bound": 60,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "温度过低成核过快致颗粒偏细/无球形，过高氨挥发严重/pH 失控，越限阻断"
+      },
+      {
+        "rule_code": "LBP-RULE-FEED-RATIO",
+        "rule_name": "金属盐流量配比精度安全约束",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_feed_flow_ratio",
+        "trigger_expression": "lbp_feed_flow_ratio < 0.95 OR lbp_feed_flow_ratio > 1.05",
+        "lower_bound": 0.95,
+        "upper_bound": 1.05,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "Ni:Co:Mn 金属盐流量配比偏差直接决定前驱体 Ni 摩尔比，偏离设定值将批量劣化正极电化学性能，越限阻断"
+      },
+      {
+        "rule_code": "LBP-RULE-STIR-SPEED",
+        "rule_name": "搅拌转速限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_stir_speed",
+        "trigger_expression": "lbp_stir_speed < 400 OR lbp_stir_speed > 1200",
+        "lower_bound": 400,
+        "upper_bound": 1200,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "搅拌转速影响成核与生长竞争，过低球形度差/团聚、过高颗粒破碎，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "LBP-RULE-AMMONIA",
+        "rule_name": "氨水络合浓度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_ammonia_conc",
+        "trigger_expression": "lbp_ammonia_conc < 0.3 OR lbp_ammonia_conc > 1.0",
+        "lower_bound": 0.3,
+        "upper_bound": 1,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氨络合浓度调控颗粒生长速率与球形度，过低难成球、过高溶解损失金属，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "LBP-RULE-RESIDENCE",
+        "rule_name": "反应停留时间限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_residence_time",
+        "trigger_expression": "lbp_residence_time < 8 OR lbp_residence_time > 24",
+        "lower_bound": 8,
+        "upper_bound": 24,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "浆料停留时间影响粒度长大，偏离窗口将使 D50/振实密度漂移，提示复核进料量与釜容"
+      },
+      {
+        "rule_code": "LBP-RULE-CALCINATION",
+        "rule_name": "煅烧温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_calcination_temp",
+        "trigger_expression": "lbp_calcination_temp < 400 OR lbp_calcination_temp > 550",
+        "lower_bound": 400,
+        "upper_bound": 550,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "干燥后煅烧温度过低结晶水脱除不彻底、过高前驱体提前分解团聚，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "LBP-RULE-NI-RATIO",
+        "rule_name": "Ni 摩尔比精度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_prod_ni_ratio",
+        "trigger_expression": "lbp_prod_ni_ratio < 0.78 OR lbp_prod_ni_ratio > 0.82",
+        "lower_bound": 0.78,
+        "upper_bound": 0.82,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "NCM811 Ni 比偏离设计范围将影响电化学容量与循环稳定性"
+      },
+      {
+        "rule_code": "LBP-RULE-D50",
+        "rule_name": "前驱体粒径约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_prod_d50",
+        "trigger_expression": "lbp_prod_d50 < 3 OR lbp_prod_d50 > 15",
+        "lower_bound": 3,
+        "upper_bound": 15,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "D50 过小压实密度低，过大均匀性差，须在客户规格窗口内"
+      },
+      {
+        "rule_code": "LBP-RULE-TAP-DENSITY",
+        "rule_name": "前驱体振实密度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_prod_tap_density",
+        "trigger_expression": "lbp_prod_tap_density < 1.6",
+        "lower_bound": 1.6,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "振实密度偏低反映球形度/压实性差，影响正极极片压实与能量密度，提示复核球形控制"
+      },
+      {
+        "rule_code": "LBP-RULE-SPAN",
+        "rule_name": "粒度分布宽度上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_prod_span",
+        "trigger_expression": "lbp_prod_span > 1.4",
+        "lower_bound": null,
+        "upper_bound": 1.4,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "粒度分布 Span 偏大降低电池一致性，提示复核成核-生长控制与分级"
+      },
+      {
+        "rule_code": "LBP-RULE-SULFATE",
+        "rule_name": "硫酸根残余上限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_prod_sulfate",
+        "trigger_expression": "lbp_prod_sulfate > 2000",
+        "lower_bound": null,
+        "upper_bound": 2000,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "硫酸根残余过高影响后续固相烧结与电池性能"
+      },
+      {
+        "rule_code": "LBP-RULE-NA-RESIDUAL",
+        "rule_name": "钠残留上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_prod_na_residual",
+        "trigger_expression": "lbp_prod_na_residual > 500",
+        "lower_bound": null,
+        "upper_bound": 500,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "钠残留过高导致后续锂化产气与容量损失，提示加强洗涤（提高洗涤水温/水量）"
+      },
+      {
+        "rule_code": "LBP-RULE-IMPURITY",
+        "rule_name": "原料杂质约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_rm_salt_impurity",
+        "trigger_expression": "lbp_rm_salt_impurity > 20",
+        "lower_bound": null,
+        "upper_bound": 20,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "原料 Ca+Mg 杂质超标将沉入产品，劣化电化学循环寿命"
+      },
+      {
+        "rule_code": "LBP-RULE-NIMN-CONC",
+        "rule_name": "混合金属盐浓度限值",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "lbp_rm_nimn_conc",
+        "trigger_expression": "lbp_rm_nimn_conc < 1.5 OR lbp_rm_nimn_conc > 2.5",
+        "lower_bound": 1.5,
+        "upper_bound": 2.5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "镍钴锰混合盐总金属离子浓度偏离设计将影响成核过饱和度与产能，提示复核配液"
+      },
+      {
+        "rule_code": "LBP-RULE-RXN-LOAD",
+        "rule_name": "共沉淀反应工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "LBP-RXN-COPRECIP",
+        "trigger_expression": "共沉淀反应釜进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "共沉淀反应工段（LBP-RXN-COPRECIP）超载将缩短停留时间、扰动 pH/氨平衡并劣化粒度控制"
+      },
+      {
+        "rule_code": "LBP-RULE-WASH-LOAD",
+        "rule_name": "洗涤过滤工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "LBP-WASH-FILTER",
+        "trigger_expression": "洗涤过滤工段浆料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "洗涤过滤工段（LBP-WASH-FILTER）超载将降低洗涤充分性，导致硫酸根/钠残留升高"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "batch",
+        "label": "批次",
+        "applies_to_class": "coprecip_reactor",
+        "sort_order": 1
+      },
+      {
+        "code": "campaign",
+        "label": "连续运行周期",
+        "applies_to_class": null,
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为锂电三元前驱体（NCM）共沉淀生产线（金属盐配液 → 连续共沉淀反应（NaOH沉淀+NH₃络合）→ 陈化 → 洗涤过滤 → 干燥/煅烧 → 筛分分级）。核心是反应釜 pH、温度、氨水浓度、搅拌转速对前驱体球形度、粒度分布（D50/Span）和振实密度的影响；Ni/Co/Mn 摩尔比精度直接决定正极材料电化学性能。主要产品为球形 Ni(OH)₂·Co(OH)₂·Mn(OH)₂ 前驱体（后续与 LiOH 固相烧结为 NCM 正极材料）。请结合共沉淀成核-生长竞争机理与氨络合调控给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "lbp-f01",
+        "node_type": "source",
+        "display_name": "金属盐溶液配液槽",
+        "x": 80,
+        "y": 140,
+        "z": 0,
+        "unit": "m³/h",
+        "node_code": "F-01",
+        "parent_area_code": "LBP-PREP",
+        "parent_stage_code": "LBP-PREP-MIX",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-f02",
+        "node_type": "source",
+        "display_name": "NaOH 溶液入口",
+        "x": 80,
+        "y": 280,
+        "z": 0,
+        "unit": "m³/h",
+        "node_code": "F-02",
+        "parent_area_code": "LBP-RXN",
+        "parent_stage_code": "LBP-RXN-COPRECIP",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-f03",
+        "node_type": "source",
+        "display_name": "氨水入口",
+        "x": 80,
+        "y": 420,
+        "z": 0,
+        "unit": "m³/h",
+        "node_code": "F-03",
+        "parent_area_code": "LBP-RXN",
+        "parent_stage_code": "LBP-RXN-COPRECIP",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-r101",
+        "node_type": "reactor",
+        "display_name": "共沉淀反应釜",
+        "x": 340,
+        "y": 280,
+        "z": 0,
+        "unit": "",
+        "node_code": "R-101",
+        "parent_area_code": "LBP-RXN",
+        "parent_stage_code": "LBP-RXN-COPRECIP",
+        "equipment_class": "coprecip_reactor",
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-v101",
+        "node_type": "tank",
+        "display_name": "陈化罐",
+        "x": 540,
+        "y": 280,
+        "z": 0,
+        "unit": "h",
+        "node_code": "V-101",
+        "parent_area_code": "LBP-RXN",
+        "parent_stage_code": "LBP-RXN-AGING",
+        "equipment_class": "aging_tank",
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-fp01",
+        "node_type": "unit",
+        "display_name": "洗涤过滤机",
+        "x": 740,
+        "y": 200,
+        "z": 0,
+        "unit": "",
+        "node_code": "FP-01",
+        "parent_area_code": "LBP-WASH",
+        "parent_stage_code": "LBP-WASH-FILTER",
+        "equipment_class": "filter_press",
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-d101",
+        "node_type": "furnace",
+        "display_name": "干燥窑",
+        "x": 940,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "D-101",
+        "parent_area_code": "LBP-WASH",
+        "parent_stage_code": "LBP-WASH-DRY",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-sc01",
+        "node_type": "unit",
+        "display_name": "气流分级机",
+        "x": 1140,
+        "y": 200,
+        "z": 0,
+        "unit": "μm",
+        "node_code": "SC-01",
+        "parent_area_code": "LBP-POST",
+        "parent_stage_code": "LBP-POST-SCREEN",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-sp01",
+        "node_type": "sample",
+        "display_name": "前驱体采样点",
+        "x": 1140,
+        "y": 380,
+        "z": 0,
+        "unit": null,
+        "node_code": "SP-01",
+        "parent_area_code": "LBP-POST",
+        "parent_stage_code": "LBP-POST-SCREEN",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-s01",
+        "node_type": "sink",
+        "display_name": "前驱体成品出口",
+        "x": 1340,
+        "y": 200,
+        "z": 0,
+        "unit": "kg/h",
+        "node_code": "S-01",
+        "parent_area_code": "LBP-POST",
+        "parent_stage_code": "LBP-POST-SCREEN",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      },
+      {
+        "node_id": "lbp-s02",
+        "node_type": "sink",
+        "display_name": "母液出口",
+        "x": 740,
+        "y": 420,
+        "z": 0,
+        "unit": "m³/h",
+        "node_code": "S-02",
+        "parent_area_code": "LBP-WASH",
+        "parent_stage_code": "LBP-WASH-FILTER",
+        "equipment_class": null,
+        "process_code": "li_precursor"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "lbpe-f01-r101",
+        "from_node": "lbp-f01",
+        "to_node": "lbp-r101",
+        "edge_type": "material",
+        "medium": "金属盐溶液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-f02-r101",
+        "from_node": "lbp-f02",
+        "to_node": "lbp-r101",
+        "edge_type": "material",
+        "medium": "NaOH 沉淀剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-f03-r101",
+        "from_node": "lbp-f03",
+        "to_node": "lbp-r101",
+        "edge_type": "material",
+        "medium": "氨水络合剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-r101-v101",
+        "from_node": "lbp-r101",
+        "to_node": "lbp-v101",
+        "edge_type": "material",
+        "medium": "反应浆料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-v101-fp01",
+        "from_node": "lbp-v101",
+        "to_node": "lbp-fp01",
+        "edge_type": "material",
+        "medium": "陈化浆料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-fp01-d101",
+        "from_node": "lbp-fp01",
+        "to_node": "lbp-d101",
+        "edge_type": "material",
+        "medium": "洗涤滤饼",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-fp01-s02",
+        "from_node": "lbp-fp01",
+        "to_node": "lbp-s02",
+        "edge_type": "material",
+        "medium": "母液/洗涤液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-d101-sc01",
+        "from_node": "lbp-d101",
+        "to_node": "lbp-sc01",
+        "edge_type": "material",
+        "medium": "干燥物料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-sc01-sp01",
+        "from_node": "lbp-sc01",
+        "to_node": "lbp-sp01",
+        "edge_type": "material",
+        "medium": "前驱体采样",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-sp01-s01",
+        "from_node": "lbp-sp01",
+        "to_node": "lbp-s01",
+        "edge_type": "material",
+        "medium": "前驱体成品",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "lbpe-v101-r101",
+        "from_node": "lbp-v101",
+        "to_node": "lbp-r101",
+        "edge_type": "material",
+        "medium": "溢流母液回用",
+        "is_feedback_loop": 1
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "lbp-f01",
+        "field_code": "lbp_rm_nimn_conc",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-f01",
+        "field_code": "lbp_rm_salt_impurity",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-f02",
+        "field_code": "lbp_rm_naoh_conc",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-f03",
+        "field_code": "lbp_rm_nh3_conc",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-r101",
+        "field_code": "lbp_coprecip_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-r101",
+        "field_code": "lbp_coprecip_ph",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-r101",
+        "field_code": "lbp_stir_speed",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-r101",
+        "field_code": "lbp_ammonia_conc",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-r101",
+        "field_code": "lbp_feed_flow_ratio",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-v101",
+        "field_code": "lbp_residence_time",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-fp01",
+        "field_code": "lbp_wash_water_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-d101",
+        "field_code": "lbp_calcination_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-sp01",
+        "field_code": "lbp_prod_d50",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-sp01",
+        "field_code": "lbp_prod_tap_density",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-sp01",
+        "field_code": "lbp_prod_span",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-sp01",
+        "field_code": "lbp_prod_bet",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-s01",
+        "field_code": "lbp_prod_ni_ratio",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-s02",
+        "field_code": "lbp_prod_sulfate",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "lbp-s02",
+        "field_code": "lbp_prod_na_residual",
+        "sort_order": 2,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "a594198592d24203e64d102acacb58d278ecc41e4f7f7b8629d919c4d0b87720"
+}

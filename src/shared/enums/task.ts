@@ -1,0 +1,35 @@
+export enum TaskType {
+  TARGET_ACHIEVEMENT = 'target_achievement',
+  CURRENT_OPTIMIZATION = 'current_optimization',
+  RAW_MATERIAL_REVERSE = 'raw_material_reverse',
+  PROCESS_REVERSE = 'process_reverse',
+  REVIEW_DIAGNOSIS = 'review_diagnosis',
+}
+
+export enum TaskSource {
+  MANUAL_CREATE = 'manual_create',
+  HISTORY_COPY = 'history_copy',
+  CASE_TRANSFER = 'case_transfer',
+}
+
+export enum TaskStatus {
+  DRAFT = 'draft',
+  READY_FOR_REVIEW = 'ready_for_review',
+  CALLING_MODEL = 'calling_model',
+  AWAITING_OFFLINE_RESULT = 'awaiting_offline_result',
+  ANALYSIS_FAILED = 'analysis_failed',
+  RESULT_GENERATED = 'result_generated',
+  AWAITING_EXPERT_DECISION = 'awaiting_expert_decision',
+  DECISION_FINALIZED = 'decision_finalized',
+  AWAITING_FEEDBACK = 'awaiting_feedback',
+  FEEDBACK_COMPLETED = 'feedback_completed',
+  REVIEWING = 'reviewing',
+  REVIEW_COMPLETED = 'review_completed',
+  ARCHIVED = 'archived',
+}
+
+export enum ConfidentialityLevel {
+  NORMAL = 'normal',
+  SENSITIVE = 'sensitive',
+  CORE = 'core',
+}

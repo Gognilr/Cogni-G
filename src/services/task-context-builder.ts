@@ -1,0 +1,1186 @@
+import { TaskDetail, TaskContextPackage, ProcessMetricValue, StageResultValue, ProductMetricValue } from '../shared/types';
+import { TaskType } from '../shared/enums';
+import { getDatabase } from '../main/database';
+import { processRepository } from '../repositories/process-repository';
+import { cycleRepository } from '../repositories/cycle-repository';
+import { cycleTypeToLabel } from './equipment-health';
+import { recommendationRepository } from '../repositories/recommendation-repository';
+import { goldenBatchRepository } from '../repositories/golden-batch-repository';
+import { eventRepository } from '../repositories/event-repository';
+import { evaluateComputeExpr } from './prop-correlation-service';
+
+/**
+ * 计算无量纲偏差比（实测/基准 - 1），结果四舍五入到 4 位小数。
+ *
+ * 设计依据：化工质量预测中，无量纲数（如偏差率）天然保留物理相对关系，
+ * 且不暴露绝对量级——比脱敏后的绝对数值更利于大模型判断"偏了多少"，
+ * 同时其敏感度不高于现有上下文中已暴露的绝对 deviation_value。
+ *
+ * 仅当分子分母均为有限数且分母非 0 时返回比值，否则返回 null。
+ */
+function deviationRatio(actual: unknown, base: unknown): number | null {
+  const a = typeof actual === 'number' ? actual : parseFloat(String(actual));
+  const b = typeof base === 'number' ? base : parseFloat(String(base));
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b === 0) return null;
+  return Math.round((a / b - 1) * 10000) / 10000;
+}
+
+/**
+ * P0-C：生成计量元数据摘要字符串（供大模型感知数据来源与精度上界）。
+ * 仅当至少有一个有效信息时返回字符串，否则返回 null。
+ * 不暴露绝对量级，只附录来源/采样时刻/精度/方法——均为可见上下文。
+ */
+function buildMetrologyNote(
+  dataSource: string | null,
+  sampledAt: string | null,
+  precisionAbs: number | null,
+  testMethod: string | null,
+): string | null {
+  const parts: string[] = [];
+  if (dataSource && dataSource !== 'manual') {
+    const srcMap: Record<string, string> = {
+      historian: '历史库', ocr: 'OCR识别', lab_report: '化验报告', llm_extract: 'LLM抽取',
+    };
+    parts.push(`来源:${srcMap[dataSource] ?? dataSource}`);
+  }
+  if (sampledAt) {
+    try {
+      const t = new Date(sampledAt);
+      if (!isNaN(t.getTime())) parts.push(`采样:${t.toTimeString().slice(0, 5)}`);
+    } catch (_) { /* ignore */ }
+  }
+  if (precisionAbs != null) parts.push(`精度:±${precisionAbs}`);
+  if (testMethod) parts.push(`方法:${testMethod}`);
+  return parts.length > 0 ? `(${parts.join(', ')})` : null;
+}
+
+export class TaskContextBuilder {
+  build(taskDetail: TaskDetail): TaskContextPackage {
+    const t = taskDetail.task;
+
+    const contextPkg: TaskContextPackage = {
+      task_summary: {
+        task_code: t.task_code,
+        task_name: t.task_name,
+        task_type: t.task_type,
+        target_summary: t.target_summary,
+        constraint_summary: t.constraint_summary,
+        confidentiality_level: t.confidentiality_level,
+        plant_code: t.plant_code,
+      },
+      layer1_static: taskDetail.device_areas.map(area => ({
+        area_code: area.area_code,
+        area_name: area.area_name,
+        constraint_summary: area.constraint_summary,
+        expert_note: area.expert_note,
+      })),
+      layer2_raw_material: taskDetail.raw_materials.map(rm => {
+        const metrics = taskDetail.raw_material_metrics
+          .filter(m => m.task_raw_material_id === rm.id);
+        return {
+          material_type_code: rm.material_type_code,
+          material_type_name: rm.material_type_name,
+          material_batch_code: rm.material_batch_code,
+          supplier_code: rm.supplier_code,
+          is_replaceable: rm.is_replaceable,
+          procurement_constraint: rm.procurement_constraint,
+          metrics: metrics.map(m => ({
+            field_code: m.field_code,
+            field_name: m.field_name,
+            value: m.value_number ?? m.value_text ?? null,
+            unit: m.unit,
+            is_external_send: m.is_external_send,
+            // P0-C：计量元数据摘要
+            metrology_note: buildMetrologyNote(
+              (m as any).data_source ?? null,
+              (m as any).sampled_at  ?? null,
+              null, null,
+            ),
+          })),
+        };
+      }),
+      layer3_process_dynamic: this.buildStageTopology(taskDetail),
+      layer4_intermediate: taskDetail.stage_result_values.map(r => ({
+        result_code: r.result_code,
+        result_name: r.result_name,
+        current_value: r.current_value_number ?? r.current_value_text,
+        target_value: r.target_value_number ?? r.target_value_text,
+        deviation_value: r.deviation_value,
+        // 无量纲偏差比（当前/目标 - 1）：保留相对偏离信息，不暴露绝对量级
+        target_deviation_ratio: deviationRatio(r.current_value_number, r.target_value_number),
+        conclusion_flag: r.conclusion_flag,
+        unit: r.unit,
+        sample_process_state: r.sample_process_state ?? null,
+        sample_time_minutes: r.sample_time_minutes ?? null,
+      })),
+      layer5_product_quality: taskDetail.product_result_values.map(p => ({
+        field_code: p.field_code,
+        field_name: p.field_name,
+        current_value: p.current_value_number ?? p.current_value_text,
+        target_value: p.target_value_number ?? p.target_value_text,
+        actual_value: p.actual_value_number ?? p.actual_value_text,
+        deviation_value: p.deviation_value,
+        // 无量纲偏差比（实际优先，否则当前；相对目标）
+        target_deviation_ratio: deviationRatio(
+          p.actual_value_number ?? p.current_value_number,
+          p.target_value_number,
+        ),
+        grade_result: p.grade_result,
+        unit: p.unit,
+      })),
+      layer6_constraint_boundary: this.buildConstraintBoundary(taskDetail),
+      event_timeline: this.buildEventTimeline(taskDetail.task.id, taskDetail.task.created_at),
+      data_quality: this.buildDataQuality(taskDetail.task.id),
+      lag_config: this.buildLagConfig(),
+      // TabLLM 式语义摘要：把关键异常信号转成自然语言句，提升 LLM 少样本理解力（报告 §5.1）
+      semantic_summary: this.buildSemanticSummary(taskDetail),
+      // 结构因果拓扑：脱敏后的物料/能量/控制流向，供 LLM 沿真实流向反推根因（报告 §2.1/§6）
+      causal_topology: this.buildCausalTopology(),
+    };
+
+    switch (t.task_type as TaskType) {
+      case TaskType.TARGET_ACHIEVEMENT:
+        break;
+      case TaskType.CURRENT_OPTIMIZATION:
+        break;
+      case TaskType.RAW_MATERIAL_REVERSE:
+        break;
+      case TaskType.PROCESS_REVERSE:
+        break;
+      case TaskType.REVIEW_DIAGNOSIS:
+        (contextPkg as unknown as Record<string, unknown>).diagnosis_context = {
+          task_code: t.task_code,
+          historical_note: t.expert_note,
+          deviation_summary: t.constraint_summary,
+        };
+        break;
+    }
+
+    // P0-A3：工况相位上下文（与 ML 训练侧 ml:trainFromArchived 严格同列名：
+    // cycle_phase_hours / run_length_days）。顶层字段，供 _extract_feature_row 提特征 +
+    // LLM 自然语言感知半连续过程相位。无周期/无健康基准时对应键缺省，不注入空块。
+    const cc = cycleRepository.getCycleContext(t.cycle_id, t.cycle_phase_hours);
+    if (Object.keys(cc).length > 0) {
+      const parts: string[] = [];
+      if (cc.cycle_type != null) {
+        const noStr = cc.cycle_no != null ? `第 ${cc.cycle_no} 个` : '';
+        const phaseStr = cc.cycle_phase_hours != null ? `第 ${cc.cycle_phase_hours} 小时` : '';
+        parts.push(`本批数据对应${cycleTypeToLabel(cc.cycle_type)}周期${noStr}${phaseStr ? '，' + phaseStr : ''}`);
+      } else if (cc.cycle_phase_hours != null) {
+        parts.push(`本批数据对应周期第 ${cc.cycle_phase_hours} 小时`);
+      }
+      if (cc.run_length_days != null) {
+        parts.push(`该周期设备自上次烧焦/检修已运行 ${cc.run_length_days} 天`);
+      }
+      // P0-D2：周期轨迹特征（max/min/mean/rise_rate/integral）注入自然语言 + 扁平特征
+      const traj = this.buildCycleTrajectoryFeatures(t.cycle_id);
+      if (traj.sentences.length > 0) parts.push(...traj.sentences);
+      (contextPkg as unknown as Record<string, unknown>).cycle_context = {
+        ...cc,
+        ...traj.flatFeatures,
+        natural_language: parts.join('；'),
+      };
+    }
+
+    // P1-5 负面经验注入：高驳回率 (field+direction) 模式，最多 8 条
+    // 驱动 LLM 主动规避历史失败路径，降低专家重复驳回率
+    const negativeExp = this.buildNegativeExperienceBlock();
+    if (negativeExp.length > 0) {
+      (contextPkg as unknown as Record<string, unknown>).negative_experience_summary = negativeExp;
+    }
+
+    // P1-3 黄金批次对照：当前任务 vs 最优历史批次的字段差异，最多 3 个批次 × Top-10 字段
+    const goldenDeltas = this.buildGoldenDeltaBlock(t.id);
+    if (goldenDeltas.length > 0) {
+      (contextPkg as unknown as Record<string, unknown>).golden_batch_deltas = goldenDeltas;
+    }
+
+    // P1-1 字段历史统计包：为外发数值字段附 {p10,p50,p90,recent_mean,n} 历史包络，
+    // 让大模型知道当前值在本装置历史分布中的相对位置。脱敏阶段统计量随主值同变换（同因子）。
+    this.attachFieldStats(contextPkg);
+
+    // P1-2 因果证据注入：本装置已验证的字段间因果关系（DAG 数据推断 + BBN 专家修正），
+    // 仅取与本任务相关字段两端均命中的边，供 LLM 沿真实因果链推根因。
+    const causalEvidence = this.buildCausalEvidenceBlock(this.collectTaskFieldCodes(contextPkg));
+    if (causalEvidence.length > 0) {
+      (contextPkg as unknown as Record<string, unknown>).causal_evidence = causalEvidence;
+    }
+
+    // G6：派生字段注入（is_computed=1 的字段，evaluate compute_expr）。
+    // 只读操作，不修改原有层级，以 computed_fields 块追加到上下文包末尾。
+    this.injectComputedFields(contextPkg, taskDetail);
+
+    return contextPkg;
+  }
+
+  /** P1-2：收集六层包内出现的全部 field_code（任务相关字段集，作因果边两端的过滤白名单）。 */
+  private collectTaskFieldCodes(contextPkg: TaskContextPackage): Set<string> {
+    const codes = new Set<string>();
+    const add = (v: unknown) => { if (typeof v === 'string' && v) codes.add(v); };
+    try {
+      const l2 = contextPkg.layer2_raw_material as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l2)) for (const mat of l2) {
+        const ms = mat.metrics as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(ms)) for (const m of ms) add(m.field_code);
+      }
+      const l3 = contextPkg.layer3_process_dynamic as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l3)) for (const area of l3) {
+        const stages = area.stages as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(stages)) for (const st of stages) {
+          const units = st.units as Array<Record<string, unknown>> | undefined;
+          if (Array.isArray(units)) for (const u of units) {
+            const ms = u.metrics as Array<Record<string, unknown>> | undefined;
+            if (Array.isArray(ms)) for (const m of ms) add(m.field_code);
+          }
+        }
+      }
+      const l4 = contextPkg.layer4_intermediate as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l4)) for (const r of l4) add(r.result_code);
+      const l5 = contextPkg.layer5_product_quality as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l5)) for (const p of l5) add(p.field_code);
+    } catch { /* ignore */ }
+    return codes;
+  }
+
+  /**
+   * G6：评估 field_dictionary 中 is_computed=1 的派生字段，将结果附加为 computed_fields 块。
+   * 仅使用同步 DB 关联式（不依赖 ML 服务），全程 try/catch 退化空列表不阻断主流程。
+   */
+  private injectComputedFields(contextPkg: TaskContextPackage, taskDetail: TaskDetail): void {
+    try {
+      const db = getDatabase();
+      const computedFields = db.prepare(
+        `SELECT field_code, field_name, unit, compute_expr FROM field_dictionary
+          WHERE is_computed = 1 AND compute_expr IS NOT NULL AND compute_expr != ''`
+      ).all() as Array<{ field_code: string; field_name: string; unit: string | null; compute_expr: string }>;
+
+      if (computedFields.length === 0) return;
+
+      // 收集当前任务所有已知数值字段值（layer2/3/4/5 的数值型字段）
+      const fieldValues: Record<string, number> = {};
+
+      // layer2 原料检验指标
+      for (const rm of (taskDetail.raw_material_metrics || [])) {
+        if (typeof rm.value_number === 'number' && isFinite(rm.value_number)) {
+          fieldValues[rm.field_code] = rm.value_number;
+        }
+      }
+      // layer3 工艺参数（actual_value 优先，否则 current_value，否则 average_value）
+      for (const m of (taskDetail.process_metric_values || [])) {
+        const val = m.actual_value ?? (m as any).current_value ?? m.average_value;
+        if (typeof val === 'number' && isFinite(val)) {
+          fieldValues[m.field_code] = val;
+        }
+      }
+      // layer4 中间产物
+      for (const r of (taskDetail.stage_result_values || [])) {
+        const val = r.current_value_number;
+        if (typeof val === 'number' && isFinite(val)) {
+          fieldValues[r.result_code] = val;
+        }
+      }
+      // layer5 产品质量
+      for (const p of (taskDetail.product_result_values || [])) {
+        const val = (p as any).actual_value_number ?? p.current_value_number;
+        if (typeof val === 'number' && isFinite(val)) {
+          fieldValues[p.field_code] = val;
+        }
+      }
+
+      const results: Array<{ field_code: string; field_name: string; unit: string | null; value: number; expr: string }> = [];
+      for (const cf of computedFields) {
+        const value = evaluateComputeExpr(cf.compute_expr, fieldValues);
+        if (value !== null) {
+          results.push({ field_code: cf.field_code, field_name: cf.field_name, unit: cf.unit, value, expr: cf.compute_expr });
+        }
+      }
+
+      if (results.length > 0) {
+        (contextPkg as unknown as Record<string, unknown>).computed_fields = results;
+      }
+    } catch {
+      // 非阻断
+    }
+  }
+
+  /**
+   * P1-2 因果证据块：把"本装置已验证的字段间因果关系"序列化为 prompt 区块。
+   *
+   * 两源合并（spec §P1-2）：
+   *   ① data_inferred：ml:dagAnalysis 持久化的 PC 算法因果边（app_settings.dag_cached_topology，
+   *      字段级 from→to + strength + n_samples，每次 DAG 重跑覆写 → 验收①缓存更新已由 IPC 侧保证）；
+   *   ② expert_confirmed：causal_edges 表中 edge_type='inferred' 的 BBN 驳回修正边（p_value=强度，
+   *      sample_count=观测次数）。该表多为驳回标签因果空间，**故按相关字段集过滤后自然只保留字段级边**，
+   *      不污染字段因果块。expert_confirmed 优先级高于 data_inferred（同边覆盖）。
+   *
+   * 过滤：两端 field_code 均 ∈ 任务相关字段集（relevantFieldCodes）。上限 15 条
+   * （expert_confirmed 优先，其次按 strength 降序）。无任何命中边 → 返回空数组（验收③：块整体缺省）。
+   *
+   * 伪名一致性（验收②，本项成败关键）：因果块用 **field_code** 作两端标识——与数据块（layer2-5
+   * 同样以 field_code 为字段键）严格同一标识符，确保 LLM 能把因果块和数据块对上。field_code 在数据块
+   * 已同粒度暴露，不引入新泄漏；脱敏阶段无需额外处理（strength/n 为相对量/计数，安全）。
+   */
+  private buildCausalEvidenceBlock(relevantFieldCodes: Set<string>): Array<{
+    from_field: string; to_field: string; strength: number; n: number; source: 'data_inferred' | 'expert_confirmed';
+  }> {
+    try {
+      if (relevantFieldCodes.size === 0) return [];
+      const db = getDatabase();
+      // key=`from→to` → 边（expert_confirmed 覆盖 data_inferred）
+      const merged = new Map<string, { from_field: string; to_field: string; strength: number; n: number; source: 'data_inferred' | 'expert_confirmed' }>();
+
+      // ① data_inferred：DAG 缓存
+      try {
+        const raw = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'dag_cached_topology'").get() as { setting_value: string } | undefined;
+        if (raw?.setting_value) {
+          const cached = JSON.parse(raw.setting_value) as { edges?: Array<{ from: string; to: string; strength?: number; n_samples?: number }>; n_samples?: number };
+          const nSamp = typeof cached.n_samples === 'number' ? cached.n_samples : 0;
+          if (Array.isArray(cached.edges)) {
+            for (const e of cached.edges) {
+              if (!relevantFieldCodes.has(e.from) || !relevantFieldCodes.has(e.to)) continue;
+              merged.set(`${e.from}→${e.to}`, {
+                from_field: e.from, to_field: e.to,
+                strength: typeof e.strength === 'number' ? Math.round(e.strength * 1000) / 1000 : 0,
+                n: typeof e.n_samples === 'number' ? e.n_samples : nSamp,
+                source: 'data_inferred',
+              });
+            }
+          }
+        }
+      } catch { /* DAG 缓存读取失败：仅用 BBN 边 */ }
+
+      // ② expert_confirmed：BBN causal_edges（覆盖同边的 data_inferred）
+      try {
+        const rows = db.prepare(
+          "SELECT parent, child, p_value, sample_count FROM causal_edges WHERE edge_type = 'inferred'"
+        ).all() as Array<{ parent: string; child: string; p_value: number; sample_count: number }>;
+        for (const r of rows) {
+          if (!relevantFieldCodes.has(r.parent) || !relevantFieldCodes.has(r.child)) continue; // 仅字段级边
+          merged.set(`${r.parent}→${r.child}`, {
+            from_field: r.parent, to_field: r.child,
+            strength: Math.round((r.p_value ?? 0) * 1000) / 1000,
+            n: r.sample_count ?? 0,
+            source: 'expert_confirmed',
+          });
+        }
+      } catch { /* causal_edges 读取失败：仅用 DAG 边 */ }
+
+      const all = [...merged.values()];
+      if (all.length === 0) return [];
+      // expert_confirmed 优先，其次 strength 降序；上限 15
+      all.sort((a, b) => {
+        if (a.source !== b.source) return a.source === 'expert_confirmed' ? -1 : 1;
+        return b.strength - a.strength;
+      });
+      return all.slice(0, 15);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * P1-1：为外发数值字段附历史统计包络 hist={p10,p50,p90,recent_mean,n}。
+   *
+   * 仅挂载到走绝对数值脱敏（P2_AFFINE/BUCKINGHAM_PI）的 layer2 原料检验指标 + layer3 工艺参数，
+   * 这两类是统计包"相对位置"语义成立、且脱敏一致性不变量可严格保持的场景。
+   * layer4/layer5 走相对偏差率脱敏（P1_DEVIATION），绝对分位数语义不匹配，不挂。
+   *
+   * 样本不足（getFieldHistoricalPercentiles 返回 null，即 n<10）的字段不带统计包（验收①）。
+   * 仅对 is_external_send 字段挂载（屏蔽字段不外发，无需统计包）。
+   * 任意环节失败静默退化，不阻断主流程。
+   */
+  private attachFieldStats(contextPkg: TaskContextPackage): void {
+    try {
+      const attach = (fieldCode: unknown, isExternal: unknown, mainValue: unknown, target: Record<string, unknown>): void => {
+        if (typeof fieldCode !== 'string' || !fieldCode) return;
+        if (!isExternal) return;
+        // 主值必须是数值（字符串数值也接受），否则统计包无意义
+        const mv = typeof mainValue === 'number' ? mainValue
+          : (typeof mainValue === 'string' && mainValue !== '' && !isNaN(Number(mainValue)) ? Number(mainValue) : null);
+        if (mv === null) return;
+        const stats = processRepository.getFieldHistoricalPercentiles(fieldCode);
+        if (!stats) return;
+        target.hist = { p10: stats.p10, p50: stats.p50, p90: stats.p90, recent_mean: stats.recent_mean, n: stats.n };
+      };
+
+      // layer2 原料检验指标
+      const layer2 = contextPkg.layer2_raw_material as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(layer2)) {
+        for (const mat of layer2) {
+          const metrics = mat.metrics as Array<Record<string, unknown>> | undefined;
+          if (!Array.isArray(metrics)) continue;
+          for (const m of metrics) attach(m.field_code, m.is_external_send, m.value, m);
+        }
+      }
+
+      // layer3 工艺参数（area → stage → unit → metrics）
+      const layer3 = contextPkg.layer3_process_dynamic as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(layer3)) {
+        for (const area of layer3) {
+          const stages = area.stages as Array<Record<string, unknown>> | undefined;
+          if (!Array.isArray(stages)) continue;
+          for (const stage of stages) {
+            const units = stage.units as Array<Record<string, unknown>> | undefined;
+            if (!Array.isArray(units)) continue;
+            for (const unit of units) {
+              const metrics = unit.metrics as Array<Record<string, unknown>> | undefined;
+              if (!Array.isArray(metrics)) continue;
+              for (const m of metrics) attach(m.field_code, m.is_external_send, m.actual_value, m);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[attachFieldStats] 历史统计包注入失败（不阻断）:', e);
+    }
+  }
+
+  /**
+   * P1-5：从历史驳回记录中聚合高驳回率字段/方向组合。
+   * 条件：同一 (field_code, direction) 总建议 ≥3 且驳回率 ≥60%。
+   * 每条格式："字段X 方向减小 ← 历史驳回率82%（11/13次），建议规避此方向调整"。
+   * 仅注入自然语言摘要，不含原始绝对值，脱敏安全。
+   */
+  /**
+   * P0-D2：周期轨迹特征——读取 cycle_features（由 historian-import-service.computeCycleFeatures
+   * 在周期结束时计算并缓存），构造 ①扁平特征 {field_code}__cyc_max/__cyc_min/__cyc_mean/
+   * __cyc_rise_rate/__cyc_integral（与训练侧 ml:trainFromArchived 合并入 features 的列名
+   * 严格一致，特征契约）；②自然语言摘要句子供 LLM 感知整周期轨迹特性。
+   * 无周期/无缓存特征时返回空结果，不注入空块。
+   */
+  private buildCycleTrajectoryFeatures(cycleId: number | null | undefined): { flatFeatures: Record<string, number>; sentences: string[] } {
+    const flatFeatures: Record<string, number> = {};
+    const sentences: string[] = [];
+    if (cycleId == null) return { flatFeatures, sentences };
+    try {
+      const db = getDatabase();
+      const rows = db.prepare(
+        `SELECT cf.field_code, cf.features_json, d.field_name, d.unit
+           FROM cycle_features cf
+           LEFT JOIN field_dictionary d ON d.field_code = cf.field_code
+          WHERE cf.cycle_id = ?`
+      ).all(cycleId) as Array<{ field_code: string; features_json: string; field_name: string | null; unit: string | null }>;
+      for (const r of rows) {
+        let stats: { max?: number; min?: number; mean?: number; rise_rate?: number; integral?: number };
+        try { stats = JSON.parse(r.features_json); } catch { continue; }
+        const unit = r.unit ?? '';
+        const name = r.field_name ?? r.field_code;
+        if (typeof stats.max === 'number') flatFeatures[`${r.field_code}__cyc_max`] = stats.max;
+        if (typeof stats.min === 'number') flatFeatures[`${r.field_code}__cyc_min`] = stats.min;
+        if (typeof stats.mean === 'number') flatFeatures[`${r.field_code}__cyc_mean`] = stats.mean;
+        if (typeof stats.rise_rate === 'number') flatFeatures[`${r.field_code}__cyc_rise_rate`] = stats.rise_rate;
+        if (typeof stats.integral === 'number') flatFeatures[`${r.field_code}__cyc_integral`] = stats.integral;
+        if (typeof stats.max === 'number' && typeof stats.rise_rate === 'number') {
+          sentences.push(`本周期${name}峰值 ${stats.max}${unit}，升温段速率 ${stats.rise_rate}${unit}/h`);
+        }
+      }
+    } catch (e) {
+      console.warn('[buildCycleTrajectoryFeatures] 读取周期轨迹特征失败（不阻断）:', e);
+    }
+    return { flatFeatures, sentences };
+  }
+
+  /**
+   * P1-3：黄金批次对照——当前任务 vs 最多 3 个启用黄金批次（按 pinned_at 倒序）在
+   * 共有字段上的差值，每批次输出偏离度 Top-10。
+   *
+   * 偏离度归一化（P1-1 落地后口径）：优先用历史 IQR（p75−p25，来自
+   * getFieldHistoricalPercentiles）做归一化——偏离度Nx 表示偏离了 N 个 IQR，
+   * 与字段量纲解耦、跨字段可比（spec §P1-3 原口径）。无统计包/IQR≈0 的字段
+   * 退化为相对偏差比 |Δ|/|黄金值|（黄金值≈0 时再退化为绝对 |Δ|）。
+   *
+   * 差值/偏离度均为相对量，可直接外发（与现有 deviation_value 同等敏感度）；
+   * 字段名仅作展示，脱敏阶段沿用主映射对字段编码做伪名替换。
+   * 当前任务自身若被钦定为黄金批次，跳过自我对照。
+   * 任意环节失败均静默退化为空数组，不阻断主流程。
+   */
+  private buildGoldenDeltaBlock(taskId: number): Array<{
+    batch_label: string;
+    deltas: string[];
+    /** P4-1：绝对值元数据，仅供脱敏管线同坐标系重写后删除，绝不直接外发 */
+    _delta_meta?: Array<{ field_code: string; name: string; cur: number; gold: number; delta: number; iqrN: number | null }>;
+  }> {
+    try {
+      const batches = goldenBatchRepository.listActive().slice(0, 3).filter(b => b.task_id !== taskId);
+      if (batches.length === 0) return [];
+      const currentValues = goldenBatchRepository.getFieldValues(taskId);
+      if (currentValues.size === 0) return [];
+
+      // P1-1：缓存各字段历史 IQR（p75−p25），归一化偏离度；查不到则 null（退化相对比）
+      const iqrCache = new Map<string, number | null>();
+      const getIqr = (fc: string): number | null => {
+        if (iqrCache.has(fc)) return iqrCache.get(fc)!;
+        let iqr: number | null = null;
+        try {
+          const s = processRepository.getFieldHistoricalPercentiles(fc);
+          if (s && isFinite(s.p75 - s.p25) && s.p75 - s.p25 > 1e-9) iqr = s.p75 - s.p25;
+        } catch { /* ignore */ }
+        iqrCache.set(fc, iqr);
+        return iqr;
+      };
+
+      const result: ReturnType<TaskContextBuilder['buildGoldenDeltaBlock']> = [];
+      for (const batch of batches) {
+        const goldenValues = goldenBatchRepository.getFieldValues(batch.task_id);
+        if (goldenValues.size === 0) continue;
+
+        // ratio = 排序依据（IQR 归一优先，否则相对偏差比）；iqrN = IQR 倍数（可空）
+        const diffs: Array<{ field_code: string; cur: number; gold: number; delta: number; ratio: number; iqrN: number | null }> = [];
+        for (const [fieldCode, curVal] of currentValues) {
+          const goldVal = goldenValues.get(fieldCode);
+          if (goldVal === undefined) continue;
+          const delta = Math.round((curVal - goldVal) * 10000) / 10000;
+          if (delta === 0) continue;
+          const iqr = getIqr(fieldCode);
+          const iqrN = iqr ? Math.abs(delta) / iqr : null;
+          const ratio = iqrN != null ? iqrN
+            : (Math.abs(goldVal) > 1e-9 ? Math.abs(delta) / Math.abs(goldVal) : Math.abs(delta));
+          diffs.push({ field_code: fieldCode, cur: curVal, gold: goldVal, delta, ratio, iqrN });
+        }
+        if (diffs.length === 0) continue;
+
+        diffs.sort((a, b) => b.ratio - a.ratio);
+        const top10 = diffs.slice(0, 10);
+        const fieldNames = goldenBatchRepository.getFieldNames(top10.map(d => d.field_code));
+
+        const deltas = top10.map(d => {
+          const name = fieldNames.get(d.field_code) || d.field_code;
+          const sign = d.delta > 0 ? '+' : '';
+          // IQR 可用 → "偏离1.4×IQR"（spec 口径）；否则退化 → "偏离P%"
+          const devStr = d.iqrN != null
+            ? `偏离${Math.round(d.iqrN * 10) / 10}×IQR`
+            : `偏离${Math.round(d.ratio * 1000) / 10}%`;
+          return `${name}: 当前${d.cur} vs 黄金${d.gold}（Δ${sign}${d.delta}, ${devStr}）`;
+        });
+
+        const label = batch.label || batch.task_code || `任务#${batch.task_id}`;
+        // P4-1 伴生：结构化元数据（绝对值），供脱敏管线按各字段实际策略映射到同一
+        // 脱敏坐标系后重写 deltas；管线保证 _delta_meta 出包前删除（绝对值绝不外发）。
+        const _delta_meta = top10.map(d => ({
+          field_code: d.field_code,
+          name: fieldNames.get(d.field_code) || d.field_code,
+          cur: d.cur, gold: d.gold, delta: d.delta, iqrN: d.iqrN,
+        }));
+        result.push({ batch_label: label, deltas, _delta_meta });
+      }
+      return result;
+    } catch (e) {
+      console.warn('[buildGoldenDeltaBlock] 黄金批次对照构建失败（不阻断）:', e);
+      return [];
+    }
+  }
+
+  private buildNegativeExperienceBlock(): string[] {
+    try {
+      const patterns = recommendationRepository.aggregateRejectionPatterns(8);
+      return patterns.map(p => {
+        const dirCN = p.action_direction === 'increase' ? '升高'
+          : p.action_direction === 'decrease' ? '降低'
+          : p.action_direction === 'hold' ? '保持不变'
+          : p.action_direction;
+        const ratePct = Math.round(p.rejection_rate * 100);
+        return `字段 ${p.action_target_code} ${dirCN} ← 历史驳回率 ${ratePct}%（${p.rejected_count}/${p.total_count}次），建议规避此方向调整`;
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  private buildStageTopology(taskDetail: TaskDetail): unknown[] {
+    return taskDetail.device_areas.map(area => {
+      const areaStages = taskDetail.process_stages.filter(s => s.task_device_area_id === area.id);
+      return {
+        area_code: area.area_code,
+        area_name: area.area_name,
+        stages: areaStages.map(stage => {
+          const stageUnits = taskDetail.process_units.filter(u => u.task_process_stage_id === stage.id);
+          return {
+            stage_code: stage.stage_code,
+            stage_name: stage.stage_name,
+            stage_goal: stage.stage_goal,
+            stage_constraint: stage.stage_constraint,
+            units: stageUnits.map(unit => {
+              const unitMetrics = taskDetail.process_metric_values
+                .filter(m => m.task_process_unit_id === unit.id)
+                .map(this.formatMetricValue);
+              return {
+                unit_code: unit.unit_code,
+                unit_name: unit.unit_name,
+                unit_type: unit.unit_type,
+                is_key_unit: unit.is_key_unit,
+                constraint_summary: unit.constraint_summary,
+                metrics: unitMetrics,
+              };
+            }),
+          };
+        }),
+      };
+    });
+  }
+
+  private formatMetricValue(m: ProcessMetricValue): Record<string, unknown> {
+    // P0-C：计量摘要注——帮助大模型按方法精度边界推理
+    const dataSource: string | null = (m as any).data_source ?? null;
+    const sampledAt: string | null  = (m as any).sampled_at  ?? null;
+    const metrologyNote = buildMetrologyNote(dataSource, sampledAt, null, null);
+    return {
+      field_code: m.field_code,
+      field_name: m.field_name,
+      setpoint_value: m.setpoint_value,
+      actual_value: m.actual_value,
+      average_value: m.average_value,
+      max_value: m.max_value,
+      min_value: m.min_value,
+      fluctuation_value: m.fluctuation_value,
+      // 无量纲偏差比（实测/设定 - 1）：参数偏离设定值的相对幅度
+      setpoint_deviation_ratio: deviationRatio(m.actual_value, m.setpoint_value),
+      unit: m.unit,
+      is_external_send: m.is_external_send,
+      expert_comment: m.expert_comment,
+      cpk: m.cpk ?? null,
+      exceed_duration_minutes: m.exceed_duration_minutes ?? null,
+      process_state: m.process_state ?? null,
+      // V3.0 P8 时序切片（新增）— 帮助大模型判断参数趋势方向
+      current_value: (m as any).current_value ?? null,
+      t_minus_1: (m as any).value_t_minus_1 ?? null,
+      t_minus_2: (m as any).value_t_minus_2 ?? null,
+      trend: (m as any).operator_trend_tag ?? null,
+      sample_interval_mins: (m as any).sample_interval_mins ?? null,
+      // P0-C：计量元数据摘要（非 null 时让大模型感知数据来源与精度上界）
+      metrology_note: metrologyNote,
+    };
+  }
+
+  private buildConstraintBoundary(taskDetail: TaskDetail): unknown[] {
+    const constraints: unknown[] = [];
+    for (const metric of taskDetail.process_metric_values) {
+      if (metric.is_external_send) {
+        constraints.push({
+          field_code: metric.field_code,
+          field_name: metric.field_name,
+          unit: metric.unit,
+          actual_value: metric.actual_value,
+          safe_range: { min: null, max: null },
+          constraint_type: 'soft',
+        });
+      }
+    }
+    const db = require('../main/database').getDatabase();
+    // E-1 修复：四层表 process_metric_definitions 已在 Phase 5 永久删除，
+    // 移除对其的 LEFT JOIN（死代码哑雷）。layer6 约束边界唯一来源为 field_dictionary。
+    for (const c of constraints as Array<Record<string, unknown>>) {
+      const def = db.prepare(`
+        SELECT
+          fd.safe_range_min  AS safe_range_min,
+          fd.safe_range_max  AS safe_range_max,
+          fd.constraint_type AS constraint_type
+        FROM (SELECT ? AS fc) x
+        LEFT JOIN field_dictionary fd ON fd.field_code = x.fc
+      `).get(c.field_code) as { safe_range_min: number | null; safe_range_max: number | null; constraint_type: string | null } | undefined;
+      if (def && (def.safe_range_min !== null || def.safe_range_max !== null || def.constraint_type)) {
+        c.safe_range = { min: def.safe_range_min ?? null, max: def.safe_range_max ?? null };
+        c.constraint_type = def.constraint_type || 'soft';
+      }
+    }
+    return constraints;
+  }
+
+  /**
+   * P0-A4 事件时间线块：读 process_events（±24h 窗口），生成结构化数组 + 自然语言摘要。
+   * 同时兼容旧表 task_process_events（legacy_id IS NOT NULL 的记录已迁移，legacy 路径仅作回退）。
+   */
+  private buildEventTimeline(taskId: number, referenceTime?: string): {
+    structured: unknown[];
+    natural_language: string;
+  } {
+    try {
+      const EVENT_TYPE_ZH: Record<string, string> = {
+        drum_switch: '切鼓', feed_change: '进料调整', steam_adjust: '蒸汽调节',
+        quench: '急冷', power_dip: '电网波动', shutdown: '停车',
+        startup: '开车', instrument_fault: '仪表故障', other: '其他',
+      };
+      const SEV_ZH: Record<string, string> = { info: '一般', warning: '警告', critical: '严重' };
+
+      // ±24h 窗口：以 referenceTime（任务创建时间）为中心
+      let fromTime: string | undefined;
+      let toTime: string | undefined;
+      if (referenceTime) {
+        const ref = new Date(referenceTime);
+        if (!isNaN(ref.getTime())) {
+          const d24 = 24 * 60 * 60 * 1000;
+          fromTime = new Date(ref.getTime() - d24).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '');
+          toTime   = new Date(ref.getTime() + d24).toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '');
+        }
+      }
+
+      // 任务绑定事件 + 装置级事件（共享）
+      const events = eventRepository.list({
+        taskId,
+        fromTime,
+        toTime,
+        includeDeviceLevel: true,
+      });
+
+      const structured = events.map(e => ({
+        event_id:       e.event_id,
+        event_type:     e.event_type,
+        severity:       e.severity,
+        started_at:     e.started_at,
+        ended_at:       e.ended_at ?? null,
+        affected_nodes: e.affected_node_ids_json ? (() => { try { return JSON.parse(e.affected_node_ids_json!); } catch { return []; } })() : [],
+        description:    e.description ?? '',
+        source:         e.source,
+        is_device_level: e.task_id == null,
+      }));
+
+      // 自然语言摘要（关键事件）
+      const sentences: string[] = [];
+      for (const e of events) {
+        const typeLabel = EVENT_TYPE_ZH[e.event_type] || e.event_type;
+        const sevLabel  = SEV_ZH[e.severity] || e.severity;
+        const time = e.started_at.replace('T', ' ').slice(0, 16);
+        const desc = e.description ? `（${e.description}）` : '';
+        sentences.push(`${time} ${typeLabel}${desc}，严重度：${sevLabel}${e.ended_at ? '，持续至 ' + e.ended_at.slice(0, 16) : ''}`);
+      }
+
+      return {
+        structured,
+        natural_language: sentences.length > 0
+          ? sentences.join('；')
+          : '本批次及前后24h内无工况事件记录',
+      };
+    } catch {
+      return { structured: [], natural_language: '事件时间线加载失败，已跳过' };
+    }
+  }
+
+  private buildDataQuality(taskId: number): { overall_score: number; flags: unknown[] } {
+    const flags = processRepository.listDataQualityFlags(taskId);
+    const total = flags.length;
+    const anomalyCount = flags.filter(f => f.quality_type === 'sensor_anomaly' || f.quality_type === 'missing').length;
+    let score = total > 0 ? Math.max(0, 1 - (anomalyCount / total) * 0.3) : 1.0;
+    const outFlags: unknown[] = flags.map(f => ({
+      field_code: f.field_code,
+      type: f.quality_type,
+      note: f.quality_note || '',
+      affected_duration_minutes: f.affected_duration_minutes,
+    }));
+
+    // G1：MSPC 多变量异常进 data_quality（让大模型知道"这条数据本身在历史多变量分布之外"）。
+    // T²/SPE 为无量纲统计量、贡献仅含 field_code，安全外发；失败不阻断。
+    try {
+      const pred = processRepository.getMLPrediction(taskId);
+      if (pred && pred.prediction_json) {
+        const mspc = (JSON.parse(pred.prediction_json) as { mspc?: { exceeded?: boolean; t2?: number; spe?: number; t2_limit?: number | null; spe_limit?: number | null; contributions?: Array<{ feature: string }> } }).mspc;
+        if (mspc && mspc.exceeded) {
+          const drivers = (mspc.contributions || []).map(c => c.feature).slice(0, 8);
+          outFlags.push({
+            field_code: drivers[0] || '*',
+            type: 'mspc_multivariate_anomaly',
+            note: `多变量统计监控(MSPC)超限：T²=${mspc.t2}（限${mspc.t2_limit ?? '∞'}）/ SPE=${mspc.spe}（限${mspc.spe_limit ?? '∞'}），该工况点在历史多变量分布之外，主要驱动变量：${drivers.join('、') || '—'}。请结合此背景审慎评估预测可信度。`,
+            affected_duration_minutes: null,
+            driver_fields: drivers,
+          });
+          score = Math.min(score, 0.7); // MSPC 超限拉低整体数据质量分
+        }
+      }
+    } catch { /* 无预测/解析失败 → 跳过 MSPC 注入 */ }
+
+    return {
+      overall_score: Math.round(score * 100) / 100,
+      flags: outFlags,
+    };
+  }
+
+  private buildLagConfig(): unknown[] {
+    const configs = processRepository.listLagConfigs();
+    return configs.map(c => ({
+      quality_field: c.quality_field_code,
+      process_field: c.process_field_code,
+      // 展示文本（保留，便于人读）
+      window: `批次前${c.lag_minutes_min}min至${c.lag_minutes_max}min${c.aggregation === 'mean' ? '均值' : c.aggregation}`,
+      // 机器可计算的数值字段（报告 §2.4：让大模型做正确的时间对齐，而非读中文）
+      lag_min_minutes: c.lag_minutes_min,
+      lag_max_minutes: c.lag_minutes_max,
+      aggregation: c.aggregation,
+      note: c.note || '',
+    }));
+  }
+
+  /**
+   * TabLLM 式语义摘要（报告 §5.1）：把关键异常信号转成固定模板自然语言句。
+   * 全部使用 field_code（与包内其余字段一致的脱敏粒度）+ 无量纲/定性/时长量，
+   * 不暴露绝对物理值；CPK 本身即无量纲过程能力指数，安全外发。
+   * 失败不阻断主流程，返回空数组。
+   */
+  private buildSemanticSummary(taskDetail: TaskDetail): string[] {
+    const out: string[] = [];
+    try {
+      const metrics = (taskDetail.process_metric_values || []).filter(m => m.is_external_send);
+
+      // 1. CPK 退化
+      for (const m of metrics) {
+        if (typeof m.cpk === 'number' && m.cpk < 1.33) {
+          const level = m.cpk < 1.0 ? '严重不足' : '偏低';
+          out.push(`参数 ${m.field_code} 的 CPK 为 ${Math.round(m.cpk * 100) / 100}，低于 1.33 临界线，过程能力${level}。`);
+        }
+      }
+
+      // 2. 趋势方向（优先用趋势标签，否则由 t-2→t-1→current 推断；仅给方向，不给数值）
+      for (const m of metrics) {
+        const mm = m as unknown as Record<string, unknown>;
+        const tag = mm['operator_trend_tag'];
+        const t2 = mm['value_t_minus_2'], t1 = mm['value_t_minus_1'];
+        const cur = (mm['current_value'] != null ? mm['current_value'] : m.actual_value);
+        let dir = '';
+        if (tag === 'up' || tag === 'rising') dir = '持续上升';
+        else if (tag === 'down' || tag === 'falling') dir = '持续下降';
+        else if ([t2, t1, cur].every(v => typeof v === 'number')) {
+          const a = t2 as number, b = t1 as number, c = cur as number;
+          if (c > b && b > a) dir = '持续上升';
+          else if (c < b && b < a) dir = '持续下降';
+        }
+        if (dir) out.push(`参数 ${m.field_code} 在近三个采样点呈${dir}趋势。`);
+      }
+
+      // 3. 超限时长
+      for (const m of metrics) {
+        if (typeof m.exceed_duration_minutes === 'number' && m.exceed_duration_minutes > 0) {
+          out.push(`参数 ${m.field_code} 本批次累计超限 ${m.exceed_duration_minutes} 分钟。`);
+        }
+      }
+
+      // 4. 数据质量
+      const flags = processRepository.listDataQualityFlags(taskDetail.task.id);
+      if (flags.length > 0) {
+        const byType: Record<string, number> = {};
+        for (const f of flags) byType[f.quality_type] = (byType[f.quality_type] || 0) + 1;
+        const typeMap: Record<string, string> = {
+          sensor_anomaly: '传感器异常', missing: '缺失', manual_estimate: '人工估算', outlier: '离群',
+        };
+        const parts = Object.entries(byType).map(([t, n]) => `${n} 个${typeMap[t] || t}`);
+        out.push(`本批次共 ${flags.length} 个数据质量标记（${parts.join('、')}），相关字段数值可信度需打折。`);
+      }
+
+      // 5. 事件影响（P0-A4：改从 process_events 读取，±24h 窗口）
+      try {
+        const evTimeline = this.buildEventTimeline(taskDetail.task.id, taskDetail.task.created_at);
+        if (evTimeline.structured.length > 0) {
+          out.push(`工况事件：${evTimeline.natural_language}`);
+        }
+      } catch { /* 失败不阻断 */ }
+    } catch { /* 失败不阻断主流程 */ }
+    return out;
+  }
+
+  /**
+   * 结构因果拓扑（报告 §2.1/§6）：把人工建模的工艺图谱转成脱敏后的因果拓扑，
+   * 供大模型沿真实物料/能量/控制流向做反推根因，而非调整下游无因果贡献的孤立参数。
+   *
+   * 脱敏处理：
+   *   - 节点名（display_name）与位号（node_code）一律不外发，节点用抽象代号 N1/N2…
+   *   - 仅保留 node_type（通用类别）+ linked_field（field_code，已在包内同粒度暴露）
+   *   - 边保留 edge_type（material/energy/control/detection 等通用流类型）
+   *
+   * DAG 融合（联动开关 dag_topology_fusion_enabled='1' 时）：
+   *   - 合并 ml:dagAnalysis 缓存的数据驱动因果边（field_code 级，标注为低置信 inferred_edges）
+   *   - source 标记为 'merged'
+   *
+   * 无图谱时返回 undefined（与"图谱为空硬阻断分析"的现状一致，不产生空拓扑）。
+   */
+  private buildCausalTopology(): TaskContextPackage['causal_topology'] {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
+      const gNodes = graphRepository.listAllNodes();
+      if (!gNodes.length) return undefined;
+      const gEdges = graphRepository.listAllEdges();
+
+      // node_id → 抽象代号映射（不外发真实名/位号）
+      const idMap = new Map<string, string>();
+      gNodes.forEach((n, i) => idMap.set(n.node_id, 'N' + (i + 1)));
+
+      const nodes = gNodes.map((n, i) => ({
+        id: 'N' + (i + 1),
+        type: String(n.node_type),
+        linked_field: n.linked_field_code || null,
+      }));
+      const edges = gEdges
+        .filter(e => idMap.has(e.from_node) && idMap.has(e.to_node))
+        .map(e => ({
+          from: idMap.get(e.from_node) as string,
+          to: idMap.get(e.to_node) as string,
+          type: String(e.edge_type),
+          // P0-A2：端口语义（物料从哪个口出、进哪个口，供 LLM 沿精确流向推理）
+          ...(e.from_port ? { from_port: e.from_port } : {}),
+          ...(e.to_port   ? { to_port:   e.to_port   } : {}),
+        }));
+
+      const topology: NonNullable<TaskContextPackage['causal_topology']> = {
+        nodes, edges, source: 'graph',
+      };
+
+      // ── DAG 融合（联动开关）──────────────────────────────────────────────
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
+        const fusionOn = settingsRepository.get('dag_topology_fusion_enabled') === '1';
+        if (fusionOn) {
+          const cachedRaw = settingsRepository.get('dag_cached_topology');
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as { edges?: Array<{ from: string; to: string; strength: number; direction: string }> };
+            if (Array.isArray(cached.edges) && cached.edges.length > 0) {
+              topology.inferred_edges = cached.edges.map(e => ({
+                from_field: e.from,
+                to_field: e.to,
+                strength: typeof e.strength === 'number' ? e.strength : 0,
+                direction: e.direction || 'undetermined',
+              }));
+              topology.source = 'merged';
+            }
+          }
+        }
+      } catch { /* DAG 缓存读取/解析失败：仅保留人工图谱拓扑 */ }
+
+      return topology;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CogniGraph Phase 3 — 图谱驱动的六层包结构构建器（爆炸半径核心 / 安全锁）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * 从工艺图谱（节点 + 测点绑定 + 字段字典）直接构建六层包"结构骨架"，
+   * 按 node_type 把测点分流到对应层（§数据归位）：
+   *   - source                          → layer2_raw_material（原料质量）
+   *   - sample                          → layer4_intermediate（中间产出）
+   *   - sink                            → layer5_product_quality（产品质量）
+   *   - 设备节点（排除法：非 source/sink/sample 一律设备，含行业包自定义类型如 furnace/coke-drum/fractionator）
+   *                                     → layer3_process_dynamic（按 area/stage 分组）
+   *   - parent_area_code/parent_stage_code 分组 → layer1_static
+   *   - layer6 约束：field_dictionary.safe_range_* + constraint_type
+   *
+   * 【重要设计说明】
+   * 本方法仅构建"结构骨架"，所有数值字段（current_value、setpoint_value、
+   * actual_value、target_value 等）均为 null。这是设计意图，不是 bug！
+   * 
+   * 数据流向：
+   *   图谱 (拓扑结构) + 任务详情 (数值数据) → build(taskDetail) → 完整六层包
+   * 
+   * - buildSixLayerPack()：提供拓扑骨架（null 值）
+   * - build(taskDetail)：通过 field_code 关联，从任务详情填充真实数值
+   * - 二者结合：形成完整的上下文包
+   * 
+   * 图谱为空时返回各层为空数组的合法包，不抛错。
+   */
+  buildSixLayerPack(): TaskContextPackage {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
+    type GNode = import('../repositories/graph-repository').GraphNode;
+    type GMetric = import('../repositories/graph-repository').GraphNodeMetric;
+
+
+    const nodes: GNode[] = graphRepository.listAllNodes();
+    const metricsByNode = new Map<string, GMetric[]>();
+    for (const n of nodes) {
+      metricsByNode.set(n.node_id, graphRepository.listNodeMetrics(n.node_id));
+    }
+
+    const layer2: unknown[] = [];   // 原料质量（source）
+    const layer4: unknown[] = [];   // 中间产出（sample）
+    const layer5: unknown[] = [];   // 产品质量（sink）
+
+    // layer3：area_code → stage_code → 设备节点(unit)，保留工段语义
+    interface UnitNode { unit_code: string; unit_name: string; unit_type: string; equipment_class_desc: string | null; is_key_unit: boolean; node_id: string; metrics: unknown[]; }
+    interface StageGroup { stage_code: string; stage_name: string; units: UnitNode[]; }
+    interface AreaGroup { area_code: string; area_name: string; stages: Map<string, StageGroup>; }
+    const areaMap = new Map<string, AreaGroup>();
+    const getArea = (code: string): AreaGroup => {
+      let a = areaMap.get(code);
+      if (!a) { a = { area_code: code, area_name: code, stages: new Map() }; areaMap.set(code, a); }
+      return a;
+    };
+    const getStage = (a: AreaGroup, code: string): StageGroup => {
+      let s = a.stages.get(code);
+      if (!s) { s = { stage_code: code, stage_name: code, units: [] }; a.stages.set(code, s); }
+      return s;
+    };
+
+    // layer1：跨全部节点（含物料口）收集区域→工段拓扑，保留完整相态层级
+    const areaStageAll = new Map<string, Set<string>>();
+    const recordAreaStage = (n: GNode): void => {
+      const areaCode = n.parent_area_code || '未分区';
+      let set = areaStageAll.get(areaCode);
+      if (!set) { set = new Set(); areaStageAll.set(areaCode, set); }
+      if (n.parent_stage_code) set.add(n.parent_stage_code);
+    };
+
+    // layer6：跨全部节点收集外发字段的安全区间（去重，字典优先）
+    const constraintSeen = new Set<string>();
+    const layer6: unknown[] = [];
+    const pushConstraint = (m: GMetric): void => {
+      if (!m.is_external_send || constraintSeen.has(m.field_code)) return;
+      constraintSeen.add(m.field_code);
+      const def = graphRepository.getField(m.field_code);
+      const min = def?.safe_range_min ?? m.safe_range_min ?? null;
+      const max = def?.safe_range_max ?? m.safe_range_max ?? null;
+      layer6.push({
+        field_code: m.field_code,
+        field_name: m.field_name,
+        unit: m.unit ?? null,
+        actual_value: null,
+        safe_range: { min, max },
+        constraint_type: def?.constraint_type || 'soft',
+      });
+    };
+
+    for (const n of nodes) {
+      const ms = metricsByNode.get(n.node_id) ?? [];
+      for (const m of ms) pushConstraint(m);
+      recordAreaStage(n);
+
+      const nodeCode = n.node_code || n.node_id;
+
+      if (n.node_type === 'source') {
+        layer2.push({
+          material_type_code: nodeCode,
+          material_type_name: n.display_name,
+          material_batch_code: null,
+          supplier_code: null,
+          is_replaceable: null,
+          procurement_constraint: null,
+          node_id: n.node_id,
+          area_code: n.parent_area_code ?? null,
+          metrics: ms.map(m => ({
+            field_code: m.field_code,
+            field_name: m.field_name,
+            value: null,
+            unit: m.unit ?? null,
+            is_external_send: m.is_external_send,
+          })),
+        });
+      } else if (n.node_type === 'sink') {
+        for (const m of ms) {
+          layer5.push({
+            field_code: m.field_code,
+            field_name: m.field_name,
+            current_value: null,
+            target_value: null,
+            actual_value: null,
+            deviation_value: null,
+            target_deviation_ratio: null,
+            grade_result: null,
+            unit: m.unit ?? null,
+            node_id: n.node_id,
+            node_name: n.display_name,
+          });
+        }
+      } else if (n.node_type === 'sample') {
+        for (const m of ms) {
+          layer4.push({
+            result_code: m.field_code,
+            result_name: m.field_name,
+            current_value: null,
+            target_value: null,
+            deviation_value: null,
+            target_deviation_ratio: null,
+            conclusion_flag: null,
+            unit: m.unit ?? null,
+            node_id: n.node_id,
+            node_name: n.display_name,
+          });
+        }
+      } else { // 非 source/sink/sample → 一律工艺设备/操作单元（含行业包自定义类型）
+        const areaCode = n.parent_area_code || '未分区';
+        const stageCode = n.parent_stage_code || '未分段';
+        const stage = getStage(getArea(areaCode), stageCode);
+        // P0-A1：拼入设备类目与关键属性，让大模型看到"一台 800m³ 焦炭塔"而非匿名方块
+        let classDesc: string | undefined;
+        if ((n as GNode & { equipment_class?: string | null; class_attrs_json?: string | null }).equipment_class) {
+          const eqClass = (n as GNode & { equipment_class?: string | null }).equipment_class;
+          const attrsRaw = (n as GNode & { class_attrs_json?: string | null }).class_attrs_json;
+          if (attrsRaw) {
+            try {
+              const attrsObj = JSON.parse(attrsRaw) as Record<string, unknown>;
+              const attrPairs = Object.entries(attrsObj)
+                .filter(([, v]) => v !== null && v !== undefined && v !== '')
+                .map(([k, v]) => `${k}=${v}`)
+                .slice(0, 4)
+                .join('，');
+              classDesc = attrPairs ? `${eqClass}（${attrPairs}）` : eqClass!;
+            } catch { classDesc = eqClass!; }
+          } else {
+            classDesc = eqClass!;
+          }
+        }
+        stage.units.push({
+          unit_code: nodeCode,
+          unit_name: n.display_name,
+          unit_type: n.node_type,
+          equipment_class_desc: classDesc ?? null,
+          is_key_unit: false,
+          node_id: n.node_id,
+          metrics: ms.map(m => ({
+            field_code: m.field_code,
+            field_name: m.field_name,
+            setpoint_value: null,
+            actual_value: null,
+            average_value: null,
+            max_value: null,
+            min_value: null,
+            fluctuation_value: null,
+            setpoint_deviation_ratio: null,
+            unit: m.unit ?? null,
+            is_external_send: m.is_external_send,
+          })),
+        });
+      }
+    }
+
+    const layer3 = Array.from(areaMap.values()).map(a => ({
+      area_code: a.area_code,
+      area_name: a.area_name,
+      stages: Array.from(a.stages.values()).map(s => ({
+        stage_code: s.stage_code,
+        stage_name: s.stage_name,
+        units: s.units,
+      })),
+    }));
+
+    const layer1 = Array.from(areaStageAll.entries()).map(([areaCode, stageSet]) => ({
+      area_code: areaCode,
+      area_name: areaCode,
+      stage_codes: Array.from(stageSet),
+      constraint_summary: null,
+      expert_note: null,
+    }));
+
+    return {
+      task_summary: {
+        task_code: '',
+        task_name: '',
+        task_type: '',
+        target_summary: '',
+        constraint_summary: null,
+        confidentiality_level: 'normal',
+        plant_code: null,
+      },
+      layer1_static: layer1,
+      layer2_raw_material: layer2,
+      layer3_process_dynamic: layer3,
+      layer4_intermediate: layer4,
+      layer5_product_quality: layer5,
+      layer6_constraint_boundary: layer6,
+      events: [],
+      data_quality: { overall_score: 1.0, flags: [] },
+      lag_config: this.buildLagConfig(),
+      semantic_summary: [],
+      causal_topology: this.buildCausalTopology(),
+    };
+  }
+}
+
+export const taskContextBuilder = new TaskContextBuilder();

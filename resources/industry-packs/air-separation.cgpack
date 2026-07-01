@@ -1,0 +1,1108 @@
+{
+  "manifest": {
+    "pack_id": "builtin-air-separation",
+    "pack_name": "空分装置 ASU 标准装置（预制模板）",
+    "industry": "air_separation",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "air_separation",
+    "created_at": "2026-06-22T01:09:11.881Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "main_air_compressor",
+        "class_name": "主空压机",
+        "icon": "🌀",
+        "sort_order": 170,
+        "attr_template": [
+          {
+            "key": "design_flow_nm3h",
+            "label": "设计流量",
+            "unit": "Nm³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "stage_count",
+            "label": "级数",
+            "unit": "级",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "air_in",
+          "compressed_air_out"
+        ]
+      },
+      {
+        "class_code": "cold_box",
+        "class_name": "冷箱（精馏塔系统）",
+        "icon": "❄️",
+        "sort_order": 171,
+        "attr_template": [
+          {
+            "key": "upper_col_trays",
+            "label": "上塔理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "lower_col_trays",
+            "label": "下塔理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "process_air_in",
+          "go2_out",
+          "gn2_out",
+          "gar_out",
+          "waste_n2_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "ASU-COMP",
+        "area_name": "压缩净化区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "ASU-COLD",
+        "area_name": "冷箱精馏区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "ASU-PROD",
+        "area_name": "产品储存输送区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "ASU-COMP-MAC",
+        "stage_name": "空气压缩",
+        "area_code": "ASU-COMP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ASU-COMP-MS",
+        "stage_name": "分子筛纯化",
+        "area_code": "ASU-COMP",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "ASU-COLD-DIST",
+        "stage_name": "低温精馏",
+        "area_code": "ASU-COLD",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ASU-PROD-STORE",
+        "stage_name": "产品储配",
+        "area_code": "ASU-PROD",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-ASU-AIR",
+        "material_name": "大气",
+        "material_category": "气体原料",
+        "default_unit": "Nm³",
+        "description": "环境空气",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "asu_rm_air_temp",
+            "field_name": "大气温度",
+            "unit": "℃",
+            "sort_order": 1
+          },
+          {
+            "field_code": "asu_rm_air_humidity",
+            "field_name": "相对湿度",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-ASU-O2",
+        "product_name": "氧气",
+        "product_type": "product",
+        "default_unit": "Nm³",
+        "description": "产品氧气",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "asu_prod_o2_purity",
+            "field_name": "氧气纯度",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "asu_prod_o2_flow",
+            "field_name": "产量",
+            "unit": "Nm³/h",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-ASU-N2",
+        "product_name": "氮气",
+        "product_type": "product",
+        "default_unit": "Nm³",
+        "description": "产品氮气",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "asu_prod_n2_purity",
+            "field_name": "氮气纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-ASU-AR",
+        "product_name": "氩气",
+        "product_type": "product",
+        "default_unit": "Nm³",
+        "description": "产品氩气",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "asu_prod_ar_purity",
+            "field_name": "氩气纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "asu_mac_discharge_press",
+        "field_name": "主空压机出口压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 0.5,
+        "safe_range_max": 0.7,
+        "description": "主空压机出口压力"
+      },
+      {
+        "field_code": "asu_mac_outlet_temp",
+        "field_name": "主空压机出口温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 50,
+        "description": "主空压机出口温度"
+      },
+      {
+        "field_code": "asu_ms_inlet_temp",
+        "field_name": "分子筛吸附温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 25,
+        "description": "分子筛纯化器进气温度"
+      },
+      {
+        "field_code": "asu_ms_co2_outlet",
+        "field_name": "分子筛出口 CO₂",
+        "unit": "μg/g",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "description": "分子筛出口 CO₂ 残余（须＜1ppm 防冻堵）"
+      },
+      {
+        "field_code": "asu_main_he_cold_end_dt",
+        "field_name": "主换热器冷端温差",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 1,
+        "safe_range_max": 5,
+        "description": "主换热器冷端温差（ΔT），决定冷量利用效率"
+      },
+      {
+        "field_code": "asu_upper_col_pressure",
+        "field_name": "上塔操作压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 0.12,
+        "safe_range_max": 0.16,
+        "description": "上塔（低压塔）操作压力"
+      },
+      {
+        "field_code": "asu_lower_col_pressure",
+        "field_name": "下塔操作压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 0.5,
+        "safe_range_max": 0.6,
+        "description": "下塔（高压塔）操作压力"
+      },
+      {
+        "field_code": "asu_liquid_level_main_cond",
+        "field_name": "主冷凝蒸发器液位",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "critical",
+        "safe_range_min": 40,
+        "safe_range_max": 70,
+        "description": "主冷液位，过低致空侧碳氢浓缩有爆炸风险"
+      },
+      {
+        "field_code": "asu_expander_efficiency",
+        "field_name": "膨胀机效率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 78,
+        "safe_range_max": 90,
+        "description": "透平膨胀机等熵效率"
+      },
+      {
+        "field_code": "asu_rm_air_temp",
+        "field_name": "大气温度",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "safe_range_min": -30,
+        "safe_range_max": 45,
+        "description": "进气大气温度"
+      },
+      {
+        "field_code": "asu_rm_air_humidity",
+        "field_name": "大气相对湿度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 10,
+        "safe_range_max": 100,
+        "description": "大气相对湿度"
+      },
+      {
+        "field_code": "asu_prod_o2_purity",
+        "field_name": "氧气纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.8,
+        "description": "产品氧气纯度"
+      },
+      {
+        "field_code": "asu_prod_n2_purity",
+        "field_name": "氮气纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.99,
+        "safe_range_max": 99.999,
+        "description": "产品氮气纯度"
+      },
+      {
+        "field_code": "asu_prod_ar_purity",
+        "field_name": "氩气纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.99,
+        "safe_range_max": 99.999,
+        "description": "产品氩气纯度"
+      },
+      {
+        "field_code": "asu_prod_o2_flow",
+        "field_name": "氧气产量",
+        "unit": "Nm³/h",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 5000,
+        "safe_range_max": 80000,
+        "description": "氧气产量（装置规模）"
+      },
+      {
+        "field_code": "asu_specific_power",
+        "field_name": "比能耗",
+        "unit": "kWh/Nm³O₂",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.35,
+        "safe_range_max": 0.5,
+        "description": "吨氧比电耗，核心能效指标"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "asu_mac_discharge_press",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_mac_outlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_ms_inlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_ms_co2_outlet",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_main_he_cold_end_dt",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_upper_col_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_lower_col_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_liquid_level_main_cond",
+        "field_category": "process",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "asu_expander_efficiency",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "asu_rm_air_temp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "asu_rm_air_humidity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "asu_prod_o2_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "asu_prod_n2_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "asu_prod_ar_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "asu_prod_o2_flow",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "asu_specific_power",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "asu_mac_discharge_press",
+        "param_name": "主空压机出口压力",
+        "min_value": 0.4,
+        "max_value": 0.9,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "asu_ms_co2_outlet",
+        "param_name": "分子筛出口 CO₂",
+        "min_value": 0,
+        "max_value": 5,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "asu_main_he_cold_end_dt",
+        "param_name": "主换热器冷端温差",
+        "min_value": 0.5,
+        "max_value": 8,
+        "unit": "℃"
+      },
+      {
+        "param_code": "asu_upper_col_pressure",
+        "param_name": "上塔操作压力",
+        "min_value": 0.1,
+        "max_value": 0.2,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "asu_liquid_level_main_cond",
+        "param_name": "主冷凝蒸发器液位",
+        "min_value": 30,
+        "max_value": 80,
+        "unit": "%"
+      },
+      {
+        "param_code": "asu_specific_power",
+        "param_name": "比能耗",
+        "min_value": 0.3,
+        "max_value": 0.6,
+        "unit": "kWh/Nm³O₂"
+      },
+      {
+        "param_code": "asu_lower_col_pressure",
+        "param_name": "下塔操作压力",
+        "min_value": 0.4,
+        "max_value": 0.7,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "asu_mac_outlet_temp",
+        "param_name": "主空压机出口温度",
+        "min_value": 20,
+        "max_value": 60,
+        "unit": "℃"
+      },
+      {
+        "param_code": "asu_ms_inlet_temp",
+        "param_name": "分子筛吸附温度",
+        "min_value": 0,
+        "max_value": 35,
+        "unit": "℃"
+      },
+      {
+        "param_code": "asu_expander_efficiency",
+        "param_name": "膨胀机效率",
+        "min_value": 60,
+        "max_value": 95,
+        "unit": "%"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "ASU-RULE-MAIN-COND-LEVEL",
+        "rule_name": "主冷液位安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_liquid_level_main_cond",
+        "trigger_expression": "asu_liquid_level_main_cond < 40 OR asu_liquid_level_main_cond > 70",
+        "lower_bound": 40,
+        "upper_bound": 70,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "主冷液位过低导致空侧碳氢浓缩有爆炸风险（历史重大事故根因），过高液氧溢出，越限立即阻断"
+      },
+      {
+        "rule_code": "ASU-RULE-MS-CO2",
+        "rule_name": "分子筛出口 CO₂ 约束",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_ms_co2_outlet",
+        "trigger_expression": "asu_ms_co2_outlet > 1",
+        "lower_bound": null,
+        "upper_bound": 1,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "CO₂ 残余超标在冷箱结冰堵塞换热器/分馏塔，引发重大安全事故，越限阻断"
+      },
+      {
+        "rule_code": "ASU-RULE-MAC-PRESS",
+        "rule_name": "主空压机出口压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_mac_discharge_press",
+        "trigger_expression": "asu_mac_discharge_press < 0.5 OR asu_mac_discharge_press > 0.7",
+        "lower_bound": 0.5,
+        "upper_bound": 0.7,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "主空压机出口压力关联精馏塔工况与设备承压安全，越出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "ASU-RULE-LOWER-COL-PRESS",
+        "rule_name": "下塔操作压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_lower_col_pressure",
+        "trigger_expression": "asu_lower_col_pressure < 0.5 OR asu_lower_col_pressure > 0.6",
+        "lower_bound": 0.5,
+        "upper_bound": 0.6,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "下塔（高压塔）压力决定全塔工况与主冷温差，越出安全边界将扰动精馏分离与主冷安全，须阻断"
+      },
+      {
+        "rule_code": "ASU-RULE-UPPER-COL-PRESS",
+        "rule_name": "上塔操作压力限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_upper_col_pressure",
+        "trigger_expression": "asu_upper_col_pressure < 0.12 OR asu_upper_col_pressure > 0.16",
+        "lower_bound": 0.12,
+        "upper_bound": 0.16,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "上塔（低压塔）压力影响氧氮分离精度与产品纯度，偏离窗口提示复核塔工况"
+      },
+      {
+        "rule_code": "ASU-RULE-MAC-OUTLET-TEMP",
+        "rule_name": "主空压机出口温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_mac_outlet_temp",
+        "trigger_expression": "asu_mac_outlet_temp < 30 OR asu_mac_outlet_temp > 50",
+        "lower_bound": 30,
+        "upper_bound": 50,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "主空压机出口温度偏高增加预冷/分子筛负荷，偏离窗口提示复核级间冷却"
+      },
+      {
+        "rule_code": "ASU-RULE-MS-INLET-TEMP",
+        "rule_name": "分子筛吸附温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_ms_inlet_temp",
+        "trigger_expression": "asu_ms_inlet_temp < 5 OR asu_ms_inlet_temp > 25",
+        "lower_bound": 5,
+        "upper_bound": 25,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "分子筛进气温度过高降低 CO₂/H₂O 吸附容量、缩短再生周期，偏离窗口提示复核预冷"
+      },
+      {
+        "rule_code": "ASU-RULE-COLD-END-DT",
+        "rule_name": "主换热器冷端温差约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_main_he_cold_end_dt",
+        "trigger_expression": "asu_main_he_cold_end_dt > 5",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "冷端温差过大意味冷量损失增加、比能耗上升"
+      },
+      {
+        "rule_code": "ASU-RULE-EXPANDER-EFF",
+        "rule_name": "膨胀机效率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_expander_efficiency",
+        "trigger_expression": "asu_expander_efficiency < 78",
+        "lower_bound": 78,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "透平膨胀机等熵效率偏低意味制冷量不足、需补充冷量，抬升比能耗，提示检修膨胀机"
+      },
+      {
+        "rule_code": "ASU-RULE-O2-PURITY",
+        "rule_name": "氧气纯度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_prod_o2_purity",
+        "trigger_expression": "asu_prod_o2_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氧气纯度不达标影响下游用户（气化/焊接/医用）"
+      },
+      {
+        "rule_code": "ASU-RULE-N2-PURITY",
+        "rule_name": "氮气纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_prod_n2_purity",
+        "trigger_expression": "asu_prod_n2_purity < 99.99",
+        "lower_bound": 99.99,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氮气纯度不达标（含氧偏高）影响下游保护气/化工用户，提示复核上塔回流与抽口"
+      },
+      {
+        "rule_code": "ASU-RULE-AR-PURITY",
+        "rule_name": "氩气纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_prod_ar_purity",
+        "trigger_expression": "asu_prod_ar_purity < 99.99",
+        "lower_bound": 99.99,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "氩气纯度不达标影响高端用户（电子/焊接），提示复核粗氩/精氩塔操作"
+      },
+      {
+        "rule_code": "ASU-RULE-SPECIFIC-POWER",
+        "rule_name": "比能耗上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_specific_power",
+        "trigger_expression": "asu_specific_power > 0.50",
+        "lower_bound": null,
+        "upper_bound": 0.5,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "比能耗超出设计值意味系统效率下降，须检查膨胀机/换热器性能"
+      },
+      {
+        "rule_code": "ASU-RULE-AIR-HUMIDITY",
+        "rule_name": "大气相对湿度约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_rm_air_humidity",
+        "trigger_expression": "asu_rm_air_humidity > 90",
+        "lower_bound": null,
+        "upper_bound": 90,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "大气相对湿度过高增加预冷与分子筛除水负荷、缩短再生周期，提示关注季节性工况调整"
+      },
+      {
+        "rule_code": "ASU-RULE-COMP-LOAD",
+        "rule_name": "空气压缩工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "ASU-COMP-MAC",
+        "trigger_expression": "空气压缩工段进气负荷不超过主空压机设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "空气压缩工段（ASU-COMP-MAC）超负荷将抬高出口温度/压力并扰动下游精馏工况"
+      },
+      {
+        "rule_code": "ASU-RULE-COMP-ENERGY",
+        "rule_name": "压缩区电耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "ASU-COMP",
+        "trigger_expression": "压缩区电耗不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "压缩区（ASU-COMP）主空压机是空分装置主导电耗单元，电耗超定额提示能源管理人员关注"
+      },
+      {
+        "rule_code": "ASU-RULE-FORBIDDEN-LOWER-COL-STEP",
+        "rule_name": "禁止下塔压力单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "metric",
+        "target_scope_code": "asu_lower_col_pressure",
+        "trigger_expression": "禁止在无安全确认流程下单次调整下塔操作压力超过 ±0.05MPa",
+        "lower_bound": -0.05,
+        "upper_bound": 0.05,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "下塔压力单次大幅阶跃会扰动全塔物料/热平衡与主冷温差，影响主冷安全，超过 ±0.05MPa 须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "连续运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为空分（ASU）生产线（大气→过滤→主空压机压缩→预冷→分子筛纯化（除 CO₂/H₂O）→主换热器深冷→双塔低温精馏→产品气/液出装置）。核心是精馏塔上下塔压力/回流比、主冷液位安全（防碳氢浓缩爆炸）、分子筛再生周期与主换热器冷端温差对能效的影响。主要产品为氧气、氮气、氩气。请结合空气低温精馏原理与主冷安全控制给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "asu-f01",
+        "node_type": "source",
+        "display_name": "大气进气口",
+        "x": 80,
+        "y": 240,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-01",
+        "parent_area_code": "ASU-COMP",
+        "parent_stage_code": "ASU-COMP-MAC",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-k101",
+        "node_type": "unit",
+        "display_name": "主空压机",
+        "x": 280,
+        "y": 240,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "K-101",
+        "parent_area_code": "ASU-COMP",
+        "parent_stage_code": "ASU-COMP-MAC",
+        "equipment_class": "main_air_compressor",
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-ms01",
+        "node_type": "tower",
+        "display_name": "分子筛纯化器",
+        "x": 480,
+        "y": 240,
+        "z": 0,
+        "unit": "",
+        "node_code": "MS-01",
+        "parent_area_code": "ASU-COMP",
+        "parent_stage_code": "ASU-COMP-MS",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-he01",
+        "node_type": "heat-exchanger",
+        "display_name": "主换热器",
+        "x": 680,
+        "y": 180,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "HE-01",
+        "parent_area_code": "ASU-COLD",
+        "parent_stage_code": "ASU-COLD-DIST",
+        "equipment_class": "heat_exchanger",
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-ex01",
+        "node_type": "unit",
+        "display_name": "透平膨胀机",
+        "x": 680,
+        "y": 380,
+        "z": 0,
+        "unit": "",
+        "node_code": "EX-01",
+        "parent_area_code": "ASU-COLD",
+        "parent_stage_code": "ASU-COLD-DIST",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-cb01",
+        "node_type": "fractionator",
+        "display_name": "精馏冷箱（双塔）",
+        "x": 900,
+        "y": 240,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "CB-01",
+        "parent_area_code": "ASU-COLD",
+        "parent_stage_code": "ASU-COLD-DIST",
+        "equipment_class": "cold_box",
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-s01",
+        "node_type": "sink",
+        "display_name": "氧气出口",
+        "x": 1120,
+        "y": 120,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-01",
+        "parent_area_code": "ASU-PROD",
+        "parent_stage_code": "ASU-PROD-STORE",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-s02",
+        "node_type": "sink",
+        "display_name": "氮气出口",
+        "x": 1120,
+        "y": 240,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-02",
+        "parent_area_code": "ASU-PROD",
+        "parent_stage_code": "ASU-PROD-STORE",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-s03",
+        "node_type": "sink",
+        "display_name": "氩气出口",
+        "x": 1120,
+        "y": 360,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-03",
+        "parent_area_code": "ASU-PROD",
+        "parent_stage_code": "ASU-PROD-STORE",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      },
+      {
+        "node_id": "asu-s04",
+        "node_type": "sink",
+        "display_name": "废氮排放口",
+        "x": 900,
+        "y": 440,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-04",
+        "parent_area_code": "ASU-COLD",
+        "parent_stage_code": "ASU-COLD-DIST",
+        "equipment_class": null,
+        "process_code": "air_separation"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "asue-f01-k101",
+        "from_node": "asu-f01",
+        "to_node": "asu-k101",
+        "edge_type": "material",
+        "medium": "大气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-k101-ms01",
+        "from_node": "asu-k101",
+        "to_node": "asu-ms01",
+        "edge_type": "material",
+        "medium": "压缩空气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-ms01-he01",
+        "from_node": "asu-ms01",
+        "to_node": "asu-he01",
+        "edge_type": "material",
+        "medium": "净化空气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-he01-ex01",
+        "from_node": "asu-he01",
+        "to_node": "asu-ex01",
+        "edge_type": "material",
+        "medium": "部分高压空气→膨胀制冷",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-he01-cb01",
+        "from_node": "asu-he01",
+        "to_node": "asu-cb01",
+        "edge_type": "material",
+        "medium": "冷空气入塔",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-ex01-cb01",
+        "from_node": "asu-ex01",
+        "to_node": "asu-cb01",
+        "edge_type": "energy",
+        "medium": "膨胀冷量",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-cb01-s01",
+        "from_node": "asu-cb01",
+        "to_node": "asu-s01",
+        "edge_type": "material",
+        "medium": "产品氧气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-cb01-s02",
+        "from_node": "asu-cb01",
+        "to_node": "asu-s02",
+        "edge_type": "material",
+        "medium": "产品氮气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-cb01-s03",
+        "from_node": "asu-cb01",
+        "to_node": "asu-s03",
+        "edge_type": "material",
+        "medium": "产品氩气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-cb01-s04",
+        "from_node": "asu-cb01",
+        "to_node": "asu-s04",
+        "edge_type": "material",
+        "medium": "废氮",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "asue-cb01-he01",
+        "from_node": "asu-cb01",
+        "to_node": "asu-he01",
+        "edge_type": "energy",
+        "medium": "返流冷量回收",
+        "is_feedback_loop": 1
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "asu-f01",
+        "field_code": "asu_rm_air_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-f01",
+        "field_code": "asu_rm_air_humidity",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-k101",
+        "field_code": "asu_mac_discharge_press",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-k101",
+        "field_code": "asu_mac_outlet_temp",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-k101",
+        "field_code": "asu_specific_power",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-ms01",
+        "field_code": "asu_ms_inlet_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-ms01",
+        "field_code": "asu_ms_co2_outlet",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-he01",
+        "field_code": "asu_main_he_cold_end_dt",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-ex01",
+        "field_code": "asu_expander_efficiency",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-cb01",
+        "field_code": "asu_upper_col_pressure",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-cb01",
+        "field_code": "asu_lower_col_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-cb01",
+        "field_code": "asu_liquid_level_main_cond",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s01",
+        "field_code": "asu_prod_o2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s01",
+        "field_code": "asu_prod_o2_flow",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s02",
+        "field_code": "asu_prod_n2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "asu-s03",
+        "field_code": "asu_prod_ar_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "57801b36b74fa6280f9759279dfccab89ea6e1cfdeda89a000cbbbfaebfa9470"
+}

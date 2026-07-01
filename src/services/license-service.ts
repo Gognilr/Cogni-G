@@ -1,0 +1,397 @@
+/**
+ * P3-T1: Ed25519 许可证体系
+ *
+ * 许可证格式：{ payload: base64JSON, signature: base64 }
+ * payload JSON：{ version, tier, features, issued_at, expires_at, grace_days,
+ *                  machine_fingerprint?, licensee? }
+ *
+ * 签名验证：Node.js 原生 crypto.verify('ed25519')，无需第三方库。
+ *
+ * 🔑 密钥现状（2026-07-01 密码学核验）：LICENSE_PUBLIC_KEY_B64 已是**正式生产公钥**，
+ *   与离线密钥库 scripts/.keys/license_private.pem 配对（已签发许可证验签通过、链路自洽）。
+ *   ⛔ 切勿重新运行 make-license/license-tool 的 setupKeys 生成新密钥对——那会替换本公钥，
+ *      导致所有【已签发】许可证（含 flagship）立即失效。私钥请离线保管、勿入版本库/云同步。
+ */
+
+import crypto from 'crypto';
+import os from 'os';
+import { settingsRepository } from '../repositories/settings-repository';
+
+/**
+ * 许可证公钥（Ed25519，SPKI DER 格式，Base64 编码）
+ * ✅ 正式生产公钥（非测试密钥）——原始字节 AX4qtSeq… ≠ RFC 8037 测试向量 11qYAY…；
+ *    前缀 MCowBQYDK2Vw 为所有 Ed25519 SPKI 公钥的通用 DER 头，非测试指纹。
+ *    对应私钥在 scripts/.keys/（离线，勿提交）。⛔ 勿改此值，改动即令存量许可证失效。
+ */
+const LICENSE_PUBLIC_KEY_B64 = 'MCowBQYDK2VwAyEAAX4qtSeqIoOJx/vfR5mlCtjsrl5SxVKUsvaZ7pZQDOU=';
+
+export type LicenseTier = 'standard' | 'enterprise' | 'flagship';
+export type LicenseFeature =
+  | 'ml.train'               // 本地 ML 训练与预测
+  | 'offline.cdp'            // CDP 离线数据包导出/导入
+  | 'multi.model.dispatch'   // 多模型并行调度
+  | 'causal.dag'             // 贝叶斯 DAG 因果推断
+  | 'cognigraph.edit'        // CogniGraph 工艺图谱编辑
+  | 'graphrag.inference'     // GraphRAG 子图推理
+  | 'dxf.import'             // DXF/P&ID 图纸导入
+  | 'active.sampling'        // 高级时序分析与主动补采样（功能待实现，门禁预留）
+  | string;
+
+export interface LicensePayload {
+  /** 许可证格式版本，当前为 1 */
+  version: number;
+  /** 版本分层 */
+  tier: LicenseTier;
+  /** 已授权的功能位数组 */
+  features: LicenseFeature[];
+  /** 颁发时间（ISO 8601） */
+  issued_at: string;
+  /** 到期时间（ISO 8601） */
+  expires_at: string;
+  /** 宽限期天数（默认 7 天） */
+  grace_days: number;
+  /** 可选：机器指纹绑定（CPU型号+网卡MD5） */
+  machine_fingerprint?: string;
+  /** 可选：被授权方名称 */
+  licensee?: string;
+  /**
+   * #22 可选：已授权工艺包（process_code 列表，如 ['needle_coke','fcc']）。
+   * - 缺省/为空/含 '*' = 不限制（授权全部工艺包，向后兼容存量许可证）。
+   * - 非空且不含 '*' = 仅允许列出的工艺包导入。
+   */
+  authorized_packs?: string[];
+}
+
+export interface LicenseStatus {
+  valid: boolean;
+  tier: LicenseTier | null;
+  features: LicenseFeature[];
+  expires_at: string | null;
+  /** 距到期天数（负数表示已过期但在宽限期内） */
+  days_remaining: number | null;
+  in_grace_period: boolean;
+  licensee: string | null;
+  /**
+   * #22 已授权工艺包列表（process_code）。空数组 = 不限制（授权全部）。
+   * 含 '*' 也表示不限制。供前端「已授权工艺包」维度展示与 isPackAuthorized 判定。
+   */
+  authorized_packs: string[];
+  error?: string;
+}
+
+interface LicenseCache {
+  payload: LicensePayload;
+  status: LicenseStatus;
+}
+
+export class LicenseService {
+  private _cache: LicenseCache | null = null;
+  private _cacheTime = 0;
+  private readonly CACHE_TTL = 60_000; // 1 分钟缓存
+  // 问题#4：机器指纹/UUID 在进程生命周期内恒定不变，但其底层 _getMachineUuid 会
+  // execSync 同步拉起 PowerShell（冷启动数百毫秒~数秒）阻塞主进程事件循环，造成
+  // 许可证页加载慢 + 全局卡顿。这里做进程级 memoize，昂贵的系统调用最多只发生一次。
+  private _machineUuidCache: string | null = null;
+  private _fingerprintCache: string | null = null;
+  private _fingerprintLegacyCache: string | null = null;
+
+  /**
+   * 从设置库加载已导入许可证并返回状态。
+   * 结果缓存 1 分钟，避免频繁解析。
+   */
+  getLicenseStatus(): LicenseStatus {
+    const now = Date.now();
+    if (this._cache && (now - this._cacheTime) < this.CACHE_TTL) {
+      return this._cache.status;
+    }
+
+    const licenseStr = settingsRepository.get('license_file');
+    if (!licenseStr) {
+      return this._noLicenseStatus();
+    }
+
+    try {
+      const parsed = JSON.parse(licenseStr) as Record<string, unknown>;
+      const result = this._verifyAndParse(parsed);
+      this._cache = result;
+      this._cacheTime = now;
+      return result.status;
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      return { ...this._noLicenseStatus(), error: message };
+    }
+  }
+
+  /**
+   * 导入并验证许可证 JSON 字符串。
+   * 验证通过后存入 app_settings.license_file 并清除缓存。
+   * 失败时抛出含原因的 Error。
+   */
+  importLicense(licenseJson: string): LicenseStatus {
+    this._cache = null;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(licenseJson) as Record<string, unknown>;
+    } catch {
+      throw new Error('许可证格式无效：不是有效的 JSON');
+    }
+    const result = this._verifyAndParse(parsed);
+    if (!result.status.valid && !result.status.in_grace_period) {
+      throw new Error('许可证验证失败：' + (result.status.error || '未知错误'));
+    }
+    settingsRepository.set('license_file', licenseJson);
+    this._cache = result;
+    this._cacheTime = Date.now();
+    return result.status;
+  }
+
+  /**
+   * 清除已导入的许可证（用于重置/更换许可证）。
+   */
+  revokeLicense(): void {
+    settingsRepository.set('license_file', '');
+    this._cache = null;
+    this._cacheTime = 0;
+  }
+
+  /**
+   * 要求许可证包含指定功能。
+   * 不满足时抛出 Error（供 IPC handler 守卫使用）。
+   *
+   * @param feature 需要的功能标识，如 'ml.train'
+   */
+  requireFeature(feature: LicenseFeature): void {
+    const status = this.getLicenseStatus();
+    if (!status.valid && !status.in_grace_period) {
+      throw new Error(`功能 ${feature} 需要有效的许可证（当前未导入许可证）`);
+    }
+    if (!status.features.includes(feature)) {
+      throw new Error(
+        `功能 ${feature} 未在当前许可证中授权（当前版本：${status.tier ?? '未授权'}，` +
+        `已授权功能：${status.features.join('、') || '无'}）`,
+      );
+    }
+  }
+
+  /**
+   * 获取当前机器的指纹（CPU型号 + 主板/系统 UUID 的 MD5）。
+   *
+   * 改用稳定的主板/系统 UUID（Windows: Win32_ComputerSystemProduct.UUID；
+   * Linux: /etc/machine-id；macOS: IOPlatformUUID），不再依赖网卡 MAC——
+   * 避免工控机插拔 USB 网卡或运行 Docker（虚拟网卡）时正版授权被误判失效。
+   * UUID 不可得时回退到 MAC（与旧逻辑一致）。
+   */
+  getMachineFingerprint(): string {
+    if (this._fingerprintCache !== null) return this._fingerprintCache;
+    try {
+      const cpuModel = os.cpus()[0]?.model || 'unknown';
+      let stableId = this._getMachineUuid();
+      if (!stableId || stableId === 'unknown') {
+        stableId = this._getFirstMac();
+      }
+      this._fingerprintCache = crypto.createHash('md5').update(`${cpuModel}|${stableId}`).digest('hex');
+      return this._fingerprintCache;
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /**
+   * 旧版指纹算法（CPU型号 + 首块网卡 MAC）。仅用于向后兼容：
+   * 校验已绑定旧指纹的存量许可证时，新旧指纹任一匹配即通过，避免升级后误判失效。
+   */
+  getMachineFingerprintLegacy(): string {
+    if (this._fingerprintLegacyCache !== null) return this._fingerprintLegacyCache;
+    try {
+      const cpuModel = os.cpus()[0]?.model || 'unknown';
+      this._fingerprintLegacyCache = crypto.createHash('md5').update(`${cpuModel}|${this._getFirstMac()}`).digest('hex');
+      return this._fingerprintLegacyCache;
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** 首块非内部、非全零网卡 MAC（旧指纹用） */
+  private _getFirstMac(): string {
+    const nets = os.networkInterfaces();
+    return Object.values(nets)
+      .flat()
+      .find(n => n && !n.internal && n.mac !== '00:00:00:00:00:00')?.mac || 'unknown';
+  }
+
+  /** 读取主板/系统稳定 UUID（跨平台），失败返回 'unknown'。结果进程级缓存（问题#4）。 */
+  private _getMachineUuid(): string {
+    if (this._machineUuidCache !== null) return this._machineUuidCache;
+    this._machineUuidCache = this._computeMachineUuid();
+    return this._machineUuidCache;
+  }
+
+  private _computeMachineUuid(): string {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { execSync } = require('child_process') as typeof import('child_process');
+      const opts = { timeout: 4000, windowsHide: true, encoding: 'utf-8' as const };
+      if (process.platform === 'win32') {
+        // 优先 PowerShell（wmic 在新版 Windows 已弃用），失败回退 wmic
+        try {
+          const out = execSync('powershell -NoProfile -Command "(Get-CimInstance -ClassName Win32_ComputerSystemProduct).UUID"', opts).toString().trim();
+          if (out && out.toLowerCase() !== 'ffffffff-ffff-ffff-ffff-ffffffffffff') return out;
+        } catch { /* 回退 wmic */ }
+        try {
+          const out = execSync('wmic csproduct get uuid', opts).toString();
+          const line = out.split(/\r?\n/).map(s => s.trim()).filter(s => s && s.toLowerCase() !== 'uuid')[0];
+          if (line && line.toLowerCase() !== 'ffffffff-ffff-ffff-ffff-ffffffffffff') return line;
+        } catch { /* 忽略 */ }
+      } else if (process.platform === 'darwin') {
+        const out = execSync('ioreg -rd1 -c IOPlatformExpertDevice', opts).toString();
+        const m = out.match(/"IOPlatformUUID"\s*=\s*"([^"]+)"/);
+        if (m) return m[1];
+      } else {
+        // Linux: machine-id（稳定、无需 root）
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const fs = require('fs') as typeof import('fs');
+        for (const p of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+          try {
+            if (fs.existsSync(p)) {
+              const id = fs.readFileSync(p, 'utf-8').trim();
+              if (id) return id;
+            }
+          } catch { /* 下一个 */ }
+        }
+      }
+    } catch { /* ignore */ }
+    return 'unknown';
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+
+  private _noLicenseStatus(): LicenseStatus {
+    return {
+      valid: false,
+      tier: null,
+      features: [],
+      expires_at: null,
+      days_remaining: null,
+      in_grace_period: false,
+      licensee: null,
+      authorized_packs: [],
+    };
+  }
+
+  /**
+   * #22 判断某工艺包是否被当前许可证授权导入。
+   * 语义（向后兼容优先，避免误锁）：
+   *  - 无有效许可证（含宽限期）→ 不施加工艺包限制（沿用既有「未授权也可用基础功能」口径）。
+   *  - authorized_packs 缺省/为空/含 '*' → 授权全部。
+   *  - 非空且不含 '*' → 仅列出的 process_code 放行。
+   *  - processCode 为空（老包无 process_code）→ 无从限制，放行。
+   */
+  isPackAuthorized(processCode: string | null | undefined): boolean {
+    if (!processCode) return true;
+    const status = this.getLicenseStatus();
+    if (!status.valid && !status.in_grace_period) return true; // 无许可证不在此处拦截
+    const list = status.authorized_packs || [];
+    if (list.length === 0 || list.includes('*')) return true;
+    return list.includes(processCode);
+  }
+
+  /**
+   * #22 要求某工艺包已授权，否则抛错（供 pack:import / pack:importBundled 守卫）。
+   */
+  requirePack(processCode: string | null | undefined): void {
+    if (this.isPackAuthorized(processCode)) return;
+    const status = this.getLicenseStatus();
+    throw new Error(
+      `工艺包「${processCode}」未在当前许可证授权范围内（已授权工艺包：` +
+      `${(status.authorized_packs || []).join('、') || '无'}）。请联系供应商升级授权。`,
+    );
+  }
+
+  private _verifyAndParse(obj: Record<string, unknown>): LicenseCache {
+    if (!obj || !obj.payload || !obj.signature) {
+      throw new Error('许可证结构无效：缺少 payload 或 signature 字段');
+    }
+
+    const payloadB64 = String(obj.payload);
+    const signatureB64 = String(obj.signature);
+
+    // ── 1. Base64 解码 ──
+    const payloadBuf = Buffer.from(payloadB64, 'base64');
+    const signatureBuf = Buffer.from(signatureB64, 'base64');
+
+    // ── 2. Ed25519 签名验证 ──
+    const publicKeyBuf = Buffer.from(LICENSE_PUBLIC_KEY_B64, 'base64');
+    let publicKey: crypto.KeyObject;
+    try {
+      publicKey = crypto.createPublicKey({
+        key: publicKeyBuf,
+        format: 'der',
+        type: 'spki',
+      });
+    } catch {
+      throw new Error('许可证公钥无效（内部错误），请联系支持人员');
+    }
+
+    const isValid = crypto.verify(null, payloadBuf, publicKey, signatureBuf);
+    if (!isValid) {
+      throw new Error('许可证签名验证失败：文件可能已被篡改或来自不受信任的颁发者');
+    }
+
+    // ── 3. 解析 payload ──
+    let payload: LicensePayload;
+    try {
+      payload = JSON.parse(payloadBuf.toString('utf8')) as LicensePayload;
+    } catch {
+      throw new Error('许可证 payload 解析失败：内容不是有效的 JSON');
+    }
+    if (!payload.version || !payload.tier || !Array.isArray(payload.features) ||
+        !payload.issued_at || !payload.expires_at) {
+      throw new Error('许可证 payload 格式无效：缺少必要字段（version/tier/features/dates）');
+    }
+
+    // ── 4. 机器指纹校验（可选绑定） ──
+    // 新指纹（主板 UUID）与旧指纹（MAC）任一匹配即通过，保证升级后存量许可证不被误判失效。
+    if (payload.machine_fingerprint) {
+      const currentFp = this.getMachineFingerprint();
+      const legacyFp = this.getMachineFingerprintLegacy();
+      const matches = currentFp === payload.machine_fingerprint || legacyFp === payload.machine_fingerprint;
+      if (currentFp !== 'unknown' && !matches) {
+        throw new Error('许可证绑定的机器指纹不匹配：此许可证不适用于当前计算机');
+      }
+    }
+
+    // ── 5. 计算有效期状态 ──
+    const now = new Date();
+    const expiresAt = new Date(payload.expires_at);
+    const graceDays = typeof payload.grace_days === 'number' ? payload.grace_days : 7;
+    const graceExpiry = new Date(expiresAt.getTime() + graceDays * 24 * 3_600_000);
+
+    const hardExpired = now > graceExpiry;
+    const inGrace = now > expiresAt && now <= graceExpiry;
+    const daysRemaining = inGrace
+      ? -Math.ceil((now.getTime() - expiresAt.getTime()) / 86_400_000) // 负数：已过期天数
+      : Math.ceil((expiresAt.getTime() - now.getTime()) / 86_400_000);
+
+    const status: LicenseStatus = {
+      valid: !hardExpired,
+      tier: payload.tier,
+      features: payload.features,
+      expires_at: payload.expires_at,
+      days_remaining: hardExpired ? 0 : daysRemaining,
+      in_grace_period: inGrace,
+      licensee: payload.licensee || null,
+      authorized_packs: Array.isArray(payload.authorized_packs) ? payload.authorized_packs : [],
+    };
+
+    if (hardExpired) {
+      status.error = `许可证已彻底过期（到期：${payload.expires_at}，宽限期 ${graceDays} 天已用尽）`;
+    } else if (inGrace) {
+      const graceLeft = Math.ceil((graceExpiry.getTime() - now.getTime()) / 86_400_000);
+      status.error = `许可证已过期，宽限期剩余 ${graceLeft} 天，请尽快续期`;
+    }
+
+    return { payload, status };
+  }
+}
+
+export const licenseService = new LicenseService();

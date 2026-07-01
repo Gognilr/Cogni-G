@@ -1,0 +1,51 @@
+Understood — completing all remaining Phase 2 i18n. This spans many page files. Let me first map the scope.
+
+This is ~14k lines across 14 files — a large but mechanical task. I'll work through them file by file (wrap → extract → translate → check → build), batching where possible. Let me start with the highest-priority remaining file, the decision center.
+
+Now I'll migrate the deep modals. Starting with the rule-check section:
+
+Now the viewDecisionDetail body content (lines 195-407):
+
+Now the remaining functions (toasts, modals, drawer):
+
+Now the decideRec modal, validation feedback, feedback modal, submit, drawer, similar cases, DPO:
+
+Now the drawer tree HTML (uses `cat.label`/`child.label` which are Chinese constants):
+
+Decision center done. Let me check syntax and move to the next file:
+
+Now feedback-center (list done previously; check for remaining modals/toasts):
+
+The active tab is done; the soft-archived list and error fallback aren't. Let me migrate:
+
+Feedback center done. Let me do the small files. Reading context-view, case-review:
+
+Let me syntax-check the done files and continue with model-results:
+
+Good progress. Let me checkpoint with an extract + translate + build cycle before continuing:
+
+Let me read the newly appended untranslated block:
+
+Checkpoint passed (674 keys, 0 untranslated). Now the next batch. Reading backup:
+
+Backup done. Reading experience-center:
+
+The label maps (`experienceTypeLabels`, `caseTypeLabels`) are variables, so extract won't catch their values. Let me find them in app.js:
+
+Let me add all these label-map values to the dictionary in one block:
+
+Let me continue with prompt-center:
+
+Note: `renderPromptTemplateDetail` has `var t = ...` shadowing, and the list forEach uses `t`. I'll use `window.t()` in those scopes. Migrating:
+
+Let me checkpoint with extract + translate for the batch done (backup, experience, prompt). Syntax check first:
+
+871 keys, 0 untranslated, tsc clean. Continuing with license-center:
+
+model-config: I'll migrate UI strings and the 4 Chinese vendor labels. Let me do the layout/detail sections:
+
+Now the function toasts and modals in model-config:
+
+Now checkpoint: syntax check license + model-config, then extract:
+
+The big replace didn't match (likely a subtle char difference). Let me use a Node script to fill the translations precisely:

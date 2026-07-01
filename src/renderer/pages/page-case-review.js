@@ -1,0 +1,275 @@
+﻿// ============================================================
+// 案例复盘中心 — 依赖: app.js 核心工具函数
+// ============================================================
+
+// 问题3：案例复盘分页
+var _casePage = 1;
+var _casePageSize = 20;
+var _caseKeyword = '';
+var _caseFilterTimer = null;
+
+async function renderCaseReview() {
+  // 动态计算：让内容行填满可视区域
+  _casePageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
+  var el = getPageContentEl();
+  if (!el) return;
+
+  // ── 工艺名映射（process_code → process_name），容错空映射 ──
+  var _processMap = {};
+  try {
+    var _pr = await window.api.graph.listProcesses();
+    var _procs = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
+    _procs.forEach(function(p) { if (p.process_code) _processMap[p.process_code] = p.process_name || p.process_code; });
+  } catch (e) { /* 工艺列表加载失败，工艺列显示 process_code */ }
+
+  // ── 任务 process_code 映射（taskId → process_code），供案例关联任务查工艺 ──
+  var _taskProcessMap = {};
+  try {
+    var _tr = await window.api.task.list({ limit: 9999 });
+    var _tlist = (_tr && _tr.tasks) ? _tr.tasks : (Array.isArray(_tr) ? _tr : []);
+    _tlist.forEach(function(tk) { if (tk.id && tk.process_code) _taskProcessMap[tk.id] = tk.process_code; });
+  } catch (e) { /* 任务列表加载失败，工艺列显示 — */ }
+
+  if (!el.querySelector('.toolbar')) showSkeleton(el, 4);
+  var cases = [];
+  try { cases = await window.api.rule.listCaseReviews(); } catch (e) { /* ignore */ }
+
+  // 关键字过滤（前端；listCaseReviews 全量加载）
+  var filteredCases = _caseKeyword
+    ? cases.filter(function(c) {
+        var kw = _caseKeyword.toLowerCase();
+        return (c.case_name || '').toLowerCase().indexOf(kw) >= 0 ||
+               (c.case_code || '').toLowerCase().indexOf(kw) >= 0;
+      })
+    : cases;
+
+  // 分页
+  var caseTotalPages = Math.max(1, Math.ceil(filteredCases.length / _casePageSize));
+  if (_casePage > caseTotalPages) _casePage = 1;
+  var caseOffset = (_casePage - 1) * _casePageSize;
+  var casesPage = filteredCases.slice(caseOffset, caseOffset + _casePageSize);
+  var html = '<div class="page-container flex-col h-full">' +
+    '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
+    '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
+      '<input id="caseKeywordInput" class="gw-input" style="width:200px" placeholder="' + escapeHtml(t('搜索案例名称/编码…')) + '" value="' + escapeHtml(_caseKeyword) + '" ' +
+        'oninput="clearTimeout(_caseFilterTimer);_caseFilterTimer=setTimeout(function(){var el=document.getElementById(\'caseKeywordInput\');if(el){_caseKeyword=el.value;}  _casePage=1;Promise.resolve(renderCaseReview()).then(function(){var e=document.getElementById(\'caseKeywordInput\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">' +
+      '<button class="gw-btn primary" onclick="showCreateCaseFromTaskModal()">+ ' + t('从任务创建') + '</button>' +
+    '</div>';
+  if (filteredCases.length === 0) {
+    var emptyTitle = (cases.length > 0 && _caseKeyword) ? t('无匹配案例，请调整搜索关键字') : t('暂无案例复盘');
+    html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'chart', title: emptyTitle }) + '</div>';
+  } else {
+    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + t('案例编码') + '</th><th>' + t('案例名称') + '</th><th>' + t('类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('黄金案例') + '</th><th>' + t('状态') + '</th><th>' + t('结果摘要') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>';
+    casesPage.forEach(function(c) {
+      var disabled = (c.enabled === 0 || c.enabled === false);
+      var _cProcCode = _taskProcessMap[c.linked_task_id] || '';
+      html += '<tr' + (disabled ? ' style="opacity:0.5"' : '') + '>' +
+        '<td class="mono-num text-xs">' + escapeHtml(c.case_code) + '</td>' +
+        '<td>' + escapeHtml(c.case_name) + (disabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') + '</td>' +
+        '<td><span class="gw-tag info">' + escapeHtml(t(caseTypeLabels[c.case_type] || c.case_type)) + '</span></td>' +
+        '<td>' + escapeHtml(_processMap[_cProcCode] || _cProcCode || '—') + '</td>' +
+        '<td>' + (c.golden_flag ? '<span class="gw-tag warning">' + t('黄金') + '</span>' : '<span class="text-gray-500">-</span>') + '</td>' +
+        '<td><span class="tag ' + (disabled ? 'tag-draft' : 'tag-success') + '">' + (disabled ? t('禁用') : t('启用')) + '</span></td>' +
+        '<td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.result_summary) + '</td>' +
+        '<td style="white-space:nowrap"><button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="viewCaseDetail(' + c.id + ')">' + t('详情') + '</button>' +
+          (!c.golden_flag ? ' <button class="gw-btn" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));background:rgba(245,158,11,0.15);color:#FBBF24;border:1px solid rgba(245,158,11,0.3)" onclick="markGolden(' + c.id + ')">' + t('标为黄金') + '</button>' : ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="cancelGolden(' + c.id + ')">' + t('取消黄金') + '</button>') +
+          ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="toggleCaseEnabled(' + c.id + ',' + (disabled ? 'true' : 'false') + ')">' + (disabled ? t('启用') : t('停用')) + '</button>' +
+          ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" onclick="deleteCaseReview(' + c.id + ')">' + t('删除') + '</button>' +
+        '</td>' +
+      '</tr>';
+    });
+    html += '</tbody></table></div>';
+    // 分页控件
+    {
+      html += '<div class="pagination p-4 border-t" style="display:flex;justify-content:flex-end;align-items:center;gap:8px">' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _casePage, n: caseTotalPages, total: cases.length }) + '</span>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_casePage <= 1 ? 'disabled' : 'onclick="_casePage--;renderCaseReview()"') + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_casePage >= caseTotalPages ? 'disabled' : 'onclick="_casePage++;renderCaseReview()"') + '>' + t('下一页') + '</button>' +
+      '</div>';
+    }
+  }
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+// 候选任务缓存：供「预览确认」步骤展示所选任务信息（避免再发一次请求）
+var _ccTaskCache = [];
+
+window.showCreateCaseFromTaskModal = async function() {
+  var tasks = [];
+  try {
+    // 问题#4：完成反馈即可复盘——候选任务从「仅复盘完成」放宽到「反馈完成及之后」的全部状态
+    var result = await window.api.task.list({ task_statuses: ['feedback_completed', 'reviewing', 'review_completed', 'archived'], limit: 200, offset: 0 });
+    tasks = result && result.tasks ? result.tasks : (Array.isArray(result) ? result : []);
+  } catch(e) { tasks = []; }
+  // 已复盘任务过滤：已经创建过案例复盘的任务（linked_task_id）从候选中剔除，
+  // 避免对同一任务重复复盘（修复"复盘完成的任务仍可继续复盘"）。
+  try {
+    var existingCases = await window.api.rule.listCaseReviews();
+    var reviewedIds = {};
+    (existingCases || []).forEach(function(c) { if (c.linked_task_id != null) reviewedIds[c.linked_task_id] = true; });
+    tasks = tasks.filter(function(t) { return !reviewedIds[t.id]; });
+  } catch (e) { /* 列举失败时不过滤，保持可用 */ }
+  _ccTaskCache = tasks;
+  var taskOpts = tasks.length === 0
+    ? '<option value="">' + t('暂无可复盘任务（反馈已完成且尚未复盘）') + '</option>'
+    : '<option value="">' + t('请选择任务...') + '</option>' + tasks.map(function(t) {
+        return '<option value="' + t.id + '">[' + escapeHtml(t.task_code) + '] ' + escapeHtml(t.task_name) + '（' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '）</option>';
+      }).join('');
+  var body = '<div class="form-group">' +
+    '<label class="form-label">' + t('关联任务（完成反馈即可复盘）') + '</label>' +
+    '<select class="form-select" id="ccTaskId">' + taskOpts + '</select>' +
+  '</div>' +
+  (tasks.length === 0 ? '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('所有已完成反馈的任务均已复盘，或暂无已完成反馈的任务。') + '</p>' : '');
+  // 4.2：创建前增加「预览确认」一步，避免选完即建少了一层互动
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="previewCaseFromTask()"' + (tasks.length === 0 ? ' disabled' : '') + '>' + t('下一步：预览') + '</button>';
+  showModal(t('从任务创建案例复盘'), body, footer);
+};
+
+// 4.2：第二步——展示将生成的案例复盘概要，确认后再真正创建
+window.previewCaseFromTask = function() {
+  var sel = document.getElementById('ccTaskId');
+  var taskId = sel ? parseInt(sel.value, 10) : 0;
+  if (!taskId) { showToast(t('请选择关联任务'), 'error'); return; }
+  var task = null;
+  for (var i = 0; i < _ccTaskCache.length; i++) { if (_ccTaskCache[i].id === taskId) { task = _ccTaskCache[i]; break; } }
+  if (!task) { showToast(t('未找到该任务，请重新选择'), 'error'); return; }
+  function row(label, value) {
+    return '<div class="detail-item"><div class="label">' + label + '</div><div class="value">' + value + '</div></div>';
+  }
+  var body = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:12px">' +
+      t('将基于下列任务创建一条案例复盘，请确认：') + '</div>' +
+    '<div class="detail-grid">' +
+      row(t('任务编码'), escapeHtml(task.task_code)) +
+      row(t('任务名称'), escapeHtml(task.task_name)) +
+      row(t('任务类型'), escapeHtml(window.t(taskTypeLabels[task.task_type] || task.task_type))) +
+      row(t('任务状态'), escapeHtml(window.t(taskStatusLabels[task.task_status] || task.task_status))) +
+      row(t('案例名称'), escapeHtml(task.task_name) + ' ' + t('案例')) +
+      row(t('案例类型'), t('成功案例') + '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">（' + t('可在创建后于详情中调整') + '）</span>') +
+    '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:10px;line-height:1.6">' +
+      t('结果摘要将取自任务的目标摘要；创建后可标记黄金案例、补充复盘摘要、或启用/停用/删除。') + '</div>';
+  var footer = '<button class="btn btn-outline" onclick="showCreateCaseFromTaskModal()">' + t('← 返回') + '</button>' +
+    '<button class="btn btn-primary" onclick="createCaseFromTask(' + taskId + ')">' + t('确认创建') + '</button>';
+  showModal(t('确认创建案例复盘'), body, footer);
+};
+
+window.createCaseFromTask = async function(taskId) {
+  taskId = parseInt(taskId, 10);
+  if (!taskId) { showToast(t('请选择关联任务'), 'error'); return; }
+  try {
+    await window.api.rule.createCaseReviewFromTask(taskId);
+    closeModal();
+    showToast(t('案例复盘创建成功'), 'success');
+    renderCaseReview();
+  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+};
+
+window.viewCaseDetail = async function(caseId) {
+  try {
+    var c = await window.api.rule.getCaseReviewDetail(caseId);
+    // 元信息紧凑横排（小字号），与专家经验详情 #27 保持一致的规格
+    var body = '<div class="detail-meta-row">' +
+      '<div class="meta-item"><span class="label">' + t('案例编码') + '</span><span class="value">' + escapeHtml(c.case_code) + '</span></div>' +
+      '<div class="meta-item"><span class="label">' + t('案例名称') + '</span><span class="value">' + escapeHtml(c.case_name) + '</span></div>' +
+      '<div class="meta-item"><span class="label">' + t('案例类型') + '</span><span class="value">' + escapeHtml(t(caseTypeLabels[c.case_type] || c.case_type)) + '</span></div>' +
+      '<div class="meta-item"><span class="label">' + t('黄金案例') + '</span><span class="value">' + (c.golden_flag ? t('是') : t('否')) + '</span></div>' +
+      '<div class="meta-item"><span class="label">' + t('关联任务ID') + '</span><span class="value">' + c.linked_task_id + '</span></div>' +
+      '<div class="meta-item"><span class="label">' + t('已生成经验') + '</span><span class="value">' + (c.generated_experience_flag ? t('是') : t('否')) + '</span></div>' +
+    '</div>';
+    // 正文区为主体：复盘摘要置顶作为主体块
+    if (c.review_summary) body += '<div class="detail-body-block is-primary"><div class="block-title">' + t('复盘摘要') + '</div><div class="block-content">' + _renderReviewSummary(c.review_summary) + '</div></div>';
+    if (c.result_summary) body += window._detailBodyBlock(t('结果摘要'), escapeHtml(c.result_summary));
+    if (c.deviation_summary) body += window._detailBodyBlock(t('偏差摘要'), escapeHtml(c.deviation_summary));
+    showModal(t('案例复盘详情'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>', true);
+  } catch (e) { showToast(t('获取案例详情失败'), 'error'); }
+};
+
+// 问题#13：复盘摘要落库时存的是 deviationSummary 的 JSON 字符串（closed-loop-service
+// completeReview: review_summary = JSON.stringify(deviationSummary)），旧代码直接 escapeHtml
+// 整段 JSON 展示，导致"既有字符串又有文字"的难读混排。这里解析为结构化可读视图，
+// 解析失败（历史纯文本数据）时回退为原文展示，保证零回归。
+function _renderReviewSummary(raw) {
+  var s = null;
+  try { s = JSON.parse(raw); } catch (e) { s = null; }
+  if (!s || typeof s !== 'object') {
+    return '<p style="font-size:calc(12px * var(--font-scale));white-space:pre-wrap">' + escapeHtml(String(raw)) + '</p>';
+  }
+  var html = '';
+  if (s.overall_conclusion) {
+    html += '<p style="font-size:calc(12px * var(--font-scale));margin-bottom:8px">' + escapeHtml(s.overall_conclusion) + '</p>';
+  }
+  if (s.total_recommendations != null) {
+    html += '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:calc(12px * var(--font-scale));margin-bottom:8px">' +
+      '<span>' + t('总建议：') + '<b>' + (s.total_recommendations || 0) + '</b></span>' +
+      '<span style="color:var(--success)">' + t('采纳：') + '<b>' + (s.accepted_count || 0) + '</b></span>' +
+      '<span style="color:var(--warning)">' + t('部分采纳：') + '<b>' + (s.partially_accepted_count || 0) + '</b></span>' +
+      '<span style="color:var(--danger)">' + t('驳回：') + '<b>' + (s.rejected_count || 0) + '</b></span>' +
+    '</div>';
+  }
+  if (Array.isArray(s.deviations) && s.deviations.length > 0) {
+    html += '<table class="data-table" style="margin-top:4px;font-size:calc(11px * var(--font-scale))"><thead><tr>' +
+      '<th>' + t('推荐编码') + '</th><th>' + t('目标') + '</th><th>' + t('建议范围') + '</th><th>' + t('执行结果') + '</th></tr></thead><tbody>' +
+      s.deviations.map(function(d) {
+        return '<tr>' +
+          '<td style="font-family:var(--font-mono)">' + escapeHtml(d.recommendation_code || '-') + '</td>' +
+          '<td>' + escapeHtml(String(d.goal_text || '').substring(0, 40)) + '</td>' +
+          '<td>' + escapeHtml(String(d.suggested_range || '')) + '</td>' +
+          '<td>' + escapeHtml(String(d.deviation_description || '').substring(0, 80)) + '</td>' +
+        '</tr>';
+      }).join('') +
+      '</tbody></table>';
+  }
+  return html || '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('（无摘要内容）') + '</p>';
+}
+
+window.markGolden = async function(caseId) {
+  try {
+    await window.api.rule.markCaseAsGoldenTask(caseId);
+    showToast(t('已标记为黄金案例'), 'success');
+    renderCaseReview();
+  } catch (e) { showToast(t('标记失败: ') + (e.message || ''), 'error'); }
+};
+
+window.cancelGolden = async function(caseId) {
+  showConfirmModal(t('确定取消黄金案例标记？'), async function() {
+    try {
+      await window.api.rule.updateCaseReview(caseId, { golden_flag: false });
+      showToast(t('已取消黄金案例标记'), 'success');
+      renderCaseReview();
+    } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  });
+};
+
+// 4.2：启用/停用案例复盘（停用后仍可查看，但从复盘语料/黄金引用中排除）
+window.toggleCaseEnabled = async function(caseId, currentlyDisabled) {
+  try {
+    await window.api.rule.updateCaseReview(caseId, { enabled: !!currentlyDisabled });
+    showToast(currentlyDisabled ? t('已启用') : t('已停用'), 'success');
+    renderCaseReview();
+  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+};
+
+// 4.2：删除案例复盘（带二次确认；案例为派生数据，删除不影响来源任务与已沉淀经验）
+window.deleteCaseReview = function(caseId) {
+  showConfirmModal(t('确定删除该案例复盘？此操作不可撤销（不影响来源任务与已沉淀经验）。'), async function() {
+    try {
+      await window.api.rule.deleteCaseReview(caseId);
+      showToast(t('案例复盘已删除'), 'success');
+      renderCaseReview();
+    } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }
+  });
+};
+
+// B4: 状态记忆
+window['getPageState_page-case-review'] = function() {
+  return { page: _casePage, keyword: _caseKeyword };
+};
+window['applyPageState_page-case-review'] = function(s) {
+  if (!s) return;
+  if (s.page > 1) _casePage = s.page;
+  if (s.keyword) _caseKeyword = s.keyword;
+  renderCaseReview();
+};
+

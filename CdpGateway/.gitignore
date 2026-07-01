@@ -1,0 +1,16 @@
+# 敏感配置（含明文或加密 API Key，禁止提交）
+gateway-config.json
+prompt-template.txt
+*.key
+*.pem
+.env
+.env.local
+.env.*.local
+
+# 依赖与构建产物
+node_modules/
+dist/
+out/
+release/
+.DS_Store
+Thumbs.db

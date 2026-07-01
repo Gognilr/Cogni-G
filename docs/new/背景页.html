@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策·主界面抗疲劳背景矩阵</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  
+  <style>
+    /* ==========================================================================
+       ISA-101 核心系统变量
+       ========================================================================== */
+    :root {
+      /* 基础UI色 */
+      --color-header-bg: #1A1E26;
+      --color-sidebar-bg: #161920;
+      --color-card-bg: rgba(31, 35, 45, 0.85); /* 卡片略微透出背景纹理 */
+      --color-card-border: rgba(255, 255, 255, 0.08);
+      
+      --color-text-primary: #DCE3EC;
+      --color-text-regular: #8F9CAE;
+      --color-text-muted:   #546276;
+
+      --font-base: "Inter", -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", monospace;
+
+      /* Logo 绿橘配 */
+      --logo-green: #10B981;
+      --logo-amber: #F59E0B;
+
+      /* 背景控制变量 (默认: 消光暗房) */
+      --bg-workspace: #0F1217;
+      --bg-pattern: none;
+      --bg-ambient: none;
+    }
+
+    body {
+      background: var(--bg-workspace);
+      color: var(--color-text-primary);
+      font-family: var(--font-base);
+      height: 100vh;
+      overflow: hidden;
+      margin: 0;
+      transition: background-color 0.5s ease;
+    }
+
+    /* ==========================================================================
+       四大背景主题册 (Background Themes)
+       ========================================================================== */
+    
+    /* 1. 消光暗房 (Matte Darkroom) - 极致沉浸，零干扰 */
+    body.theme-matte {
+      --bg-workspace: #0B0D12;
+      --bg-pattern: none;
+      --bg-ambient: radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.02) 0%, transparent 60%);
+    }
+
+    /* 2. 精工蓝图 (Precision Blueprint) - 西门子/CAD质感，冷蓝底+微网格 */
+    body.theme-blueprint {
+      --bg-workspace: #0E141E;
+      --bg-pattern: 
+        linear-gradient(rgba(59, 130, 246, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(59, 130, 246, 0.03) 1px, transparent 1px);
+      background-size: 32px 32px;
+      --bg-ambient: radial-gradient(circle at 100% 100%, rgba(59, 130, 246, 0.04) 0%, transparent 50%);
+    }
+
+    /* 3. 拓扑点阵 (Topology Dot-Matrix) - 现代科技风，适合配合 AntV X6 节点图 */
+    body.theme-dotmatrix {
+      --bg-workspace: #12151C;
+      --bg-pattern: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+      background-size: 20px 20px;
+      background-position: 0 0;
+      --bg-ambient: radial-gradient(circle at 0% 50%, rgba(245, 158, 11, 0.03) 0%, transparent 40%);
+    }
+
+    /* 4. 纸张白皮书 (Paper Light) - 亮色模式，实验室照明充足环境 */
+    body.theme-light {
+      --color-header-bg: #FFFFFF;
+      --color-sidebar-bg: #F4F6F9;
+      --color-card-bg: rgba(255, 255, 255, 0.9);
+      --color-card-border: rgba(0, 0, 0, 0.08);
+      --color-text-primary: #1E232D;
+      --color-text-regular: #5C6A7F;
+      --color-text-muted:   #94A1B5;
+      
+      --bg-workspace: #EBF0F5;
+      --bg-pattern: 
+        linear-gradient(rgba(0, 0, 0, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 0, 0, 0.03) 1px, transparent 1px);
+      background-size: 24px 24px;
+      --bg-ambient: none;
+    }
+
+    /* ==========================================================================
+       界面布局组件
+       ========================================================================== */
+    .app-container {
+      display: flex; flex-direction: column; height: 100vh; position: relative;
+    }
+
+    /* 背景渲染层 */
+    .workspace-bg {
+      position: absolute; top: 56px; left: 240px; right: 0; bottom: 0;
+      background-image: var(--bg-pattern);
+      z-index: 0;
+      pointer-events: none;
+      transition: all 0.5s ease;
+    }
+    .workspace-ambient {
+      position: absolute; top: 56px; left: 240px; right: 0; bottom: 0;
+      background-image: var(--bg-ambient);
+      z-index: 0; pointer-events: none;
+      transition: all 0.5s ease;
+    }
+
+    /* 顶栏 */
+    .sys-header {
+      height: 56px; background: var(--color-header-bg);
+      border-bottom: 1px solid var(--color-card-border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 24px; z-index: 10; transition: background 0.3s;
+    }
+    
+    /* 侧边栏 */
+    .sys-sidebar {
+      width: 240px; background: var(--color-sidebar-bg);
+      border-right: 1px solid var(--color-card-border); padding: 16px 8px;
+      z-index: 10; transition: background 0.3s;
+    }
+    .nav-item {
+      padding: 10px 16px; color: var(--color-text-regular);
+      font-size: 14px; font-weight: 500; border-radius: 6px;
+      margin-bottom: 4px; display: flex; align-items: center; gap: 8px;
+      cursor: pointer;
+    }
+    .nav-item.active {
+      background: rgba(16, 185, 129, 0.08); /* 绿色的激活态 */
+      color: var(--logo-green);
+      border-left: 3px solid var(--logo-green);
+    }
+
+    /* 工作区 */
+    .sys-workspace {
+      flex: 1; padding: 32px; z-index: 5; position: relative;
+      overflow-y: auto;
+    }
+
+    /* 工业卡片 */
+    .gw-card {
+      background: var(--color-card-bg);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--color-card-border);
+      border-radius: 8px; padding: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+      transition: all 0.3s;
+    }
+
+    /* 工业数字 */
+    .industrial-value {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: var(--color-text-primary);
+    }
+
+    /* 控制面板 */
+    .bg-switcher {
+      position: fixed; bottom: 24px; right: 24px; z-index: 100;
+      background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.1); border-radius: 12px;
+      padding: 16px; display: flex; gap: 8px; flex-direction: column;
+    }
+    body.theme-light .bg-switcher {
+      background: rgba(255,255,255,0.9); border-color: rgba(0,0,0,0.1);
+    }
+    .bg-btn {
+      padding: 8px 16px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.05); color: #A0AAB2; border: 1px solid transparent;
+      cursor: pointer; transition: all 0.2s; text-align: left;
+    }
+    body.theme-light .bg-btn { background: rgba(0,0,0,0.05); color: #5C6A7F; }
+    .bg-btn:hover { background: rgba(255,255,255,0.1); color: #FFF; }
+    body.theme-light .bg-btn:hover { background: rgba(0,0,0,0.1); color: #000; }
+    .bg-btn.active { border-color: var(--logo-green); color: var(--logo-green); background: rgba(16, 185, 129, 0.1); }
+  </style>
+</head>
+<body class="theme-dotmatrix">
+
+  <div class="app-container">
+    <!-- 动态背景渲染层 -->
+    <div class="workspace-bg"></div>
+    <div class="workspace-ambient"></div>
+
+    <!-- 顶栏 -->
+    <header class="sys-header">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <!-- Cogni-G 终极版 (绿框橘心) -->
+        <svg viewBox="0 0 120 120" class="w-7 h-7">
+          <defs>
+            <linearGradient id="grad-logo" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#10B981" />
+              <stop offset="100%" stop-color="#059669" />
+            </linearGradient>
+          </defs>
+          <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-logo)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="56" cy="60" r="9.5" fill="#F59E0B" />
+        </svg>
+        <div class="flex flex-col leading-none ml-1">
+          <span class="font-bold text-[15px] tracking-widest" style="color: var(--color-text-primary);">工智策</span>
+          <span class="text-[9px] tracking-widest mt-[2px]" style="font-family: var(--font-mono); color: var(--color-text-muted);">CogniPlant</span>
+        </div>
+      </div>
+      
+      <div class="text-xs" style="font-family: var(--font-mono); color: var(--color-text-muted);">
+        WORKSTATION: NODE-01 | ISOLATED
+      </div>
+    </header>
+
+    <div style="display: flex; flex: 1; overflow: hidden; position: relative;">
+      <!-- 侧边栏 -->
+      <nav class="sys-sidebar">
+        <div class="nav-item">📦 工智策 · 界</div>
+        <div class="nav-item active">📊 工智策 · 衡</div>
+        <div class="nav-item">⚖️ 工智策 · 演</div>
+      </nav>
+
+      <!-- 主工作区 (悬浮卡片) -->
+      <main class="sys-workspace">
+        <div class="flex justify-between items-center mb-6">
+          <h1 class="text-xl font-bold" style="color: var(--color-text-primary);">工艺拓扑实时推演沙盘</h1>
+          <span class="text-xs px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-500 font-bold border border-emerald-500/20">
+            ● 物理引擎在线
+          </span>
+        </div>
+        
+        <!-- 数据大屏卡片 -->
+        <div class="grid grid-cols-3 gap-6 mb-6">
+          <div class="gw-card flex flex-col justify-between">
+            <div class="text-sm font-semibold mb-2" style="color: var(--color-text-regular);">R-101 核心炉温 (T0)</div>
+            <div class="text-3xl industrial-value">485.20 <span class="text-sm" style="color: var(--color-text-muted);">°C</span></div>
+            <div class="text-xs mt-3" style="color: var(--color-text-muted);">趋势: <span class="text-emerald-500">+1.5°C/h (平稳)</span></div>
+          </div>
+          
+          <div class="gw-card flex flex-col justify-between" style="border-left: 3px solid var(--logo-amber);">
+            <div class="text-sm font-semibold mb-2" style="color: var(--color-text-regular);">T-201 预测压差 (T+2)</div>
+            <div class="text-3xl industrial-value" style="color: var(--logo-amber);">+0.82 <span class="text-sm" style="color: var(--color-text-muted);">MPa</span></div>
+            <div class="text-xs mt-3" style="color: var(--color-text-muted);">预警: 逼近物理极值 (Max: 1.0)</div>
+          </div>
+          
+          <div class="gw-card flex flex-col justify-between">
+            <div class="text-sm font-semibold mb-2" style="color: var(--color-text-regular);">GraphRAG 子图节点数</div>
+            <div class="text-3xl industrial-value">1,024 <span class="text-sm" style="color: var(--color-text-muted);">Nodes</span></div>
+            <div class="text-xs mt-3" style="color: var(--color-text-muted);">状态: 已完成 5级 脱敏混淆</div>
+          </div>
+        </div>
+
+        <!-- 模拟 AntV X6 画布的容器 -->
+        <div class="gw-card" style="height: 300px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; border-style: dashed;">
+          <div class="w-12 h-12 rounded-full border-2 border-dashed flex items-center justify-center animate-spin" style="border-color: var(--color-text-muted); border-top-color: var(--logo-green);"></div>
+          <span style="color: var(--color-text-muted); font-size: 13px;">AntV X6 三维拓扑组件挂载区</span>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- 浮动控制台 -->
+  <div class="bg-switcher">
+    <div class="text-[10px] text-center mb-1 uppercase tracking-widest" style="color: var(--color-text-muted);">主工作区背景风格 (Workspace Background)</div>
+    <button class="bg-btn active" id="btn-dotmatrix" onclick="setTheme('dotmatrix')">1. 拓扑点阵 (Topology Dot-Matrix) - 默认推荐</button>
+    <button class="bg-btn" id="btn-blueprint" onclick="setTheme('blueprint')">2. 精工蓝图 (Precision Blueprint)</button>
+    <button class="bg-btn" id="btn-matte" onclick="setTheme('matte')">3. 消光暗房 (Matte Darkroom) - 极简</button>
+    <button class="bg-btn" id="btn-light" onclick="setTheme('light')">4. 极简白皮书 (Paper Light) - 亮色</button>
+  </div>
+
+  <script>
+    function setTheme(theme) {
+      // 1. 修改 body class
+      document.body.className = `theme-${theme}`;
+      
+      // 2. 更新按钮高亮
+      document.querySelectorAll('.bg-btn').forEach(btn => btn.classList.remove('active'));
+      document.getElementById(`btn-${theme}`).classList.add('active');
+    }
+  </script>
+</body>
+</html>

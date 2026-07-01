@@ -1,0 +1,1180 @@
+{
+  "manifest": {
+    "pack_id": "builtin-coal-gasification",
+    "pack_name": "煤气化标准装置（预制模板）",
+    "industry": "coal_gasification",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "coal_gasification",
+    "created_at": "2026-06-22T01:09:11.867Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "entrained_flow_gasifier",
+        "class_name": "气流床气化炉",
+        "icon": "🔥",
+        "sort_order": 95,
+        "attr_template": [
+          {
+            "key": "design_capacity_tpd",
+            "label": "设计处理量",
+            "unit": "t/d",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "burner_type",
+            "label": "烧嘴类型",
+            "unit": "",
+            "type": "string",
+            "required": false
+          }
+        ],
+        "ports": [
+          "coal_in",
+          "oxygen_in",
+          "steam_in",
+          "syngas_out",
+          "slag_out"
+        ]
+      },
+      {
+        "class_code": "shift_converter",
+        "class_name": "CO 变换反应器",
+        "icon": "🔄",
+        "sort_order": 96,
+        "attr_template": [
+          {
+            "key": "catalyst_volume_m3",
+            "label": "催化剂装填量",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "syngas_in",
+          "shifted_gas_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "CG-GASIFY",
+        "area_name": "气化区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "CG-COOL",
+        "area_name": "激冷洗涤区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "CG-SHIFT",
+        "area_name": "变换区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "CG-GASIFY-REACT",
+        "stage_name": "气化反应",
+        "area_code": "CG-GASIFY",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CG-COOL-QUENCH",
+        "stage_name": "激冷除渣洗涤",
+        "area_code": "CG-COOL",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CG-SHIFT-CO",
+        "stage_name": "CO 变换",
+        "area_code": "CG-SHIFT",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-CG-COAL",
+        "material_name": "原料煤",
+        "material_category": "固体原料",
+        "default_unit": "t",
+        "description": "气化原料煤（水煤浆/干煤粉）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "cg_rm_coal_ash",
+            "field_name": "灰分",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "cg_rm_coal_calorific",
+            "field_name": "发热量",
+            "unit": "MJ/kg",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "material_code": "RM-CG-O2",
+        "material_name": "氧气",
+        "material_category": "气体原料",
+        "default_unit": "Nm³",
+        "description": "空分氧气",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "cg_rm_o2_purity",
+            "field_name": "氧气纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-CG-SYNGAS",
+        "product_name": "合成气",
+        "product_type": "product",
+        "default_unit": "Nm³",
+        "description": "CO+H2 合成气",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "cg_prod_syngas_co",
+            "field_name": "CO 含量",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "cg_prod_syngas_h2",
+            "field_name": "H2 含量",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CG-SLAG",
+        "product_name": "灰渣",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "气化灰渣",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "cg_prod_slag_carbon",
+            "field_name": "残碳",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "cg_gasifier_temp",
+        "field_name": "气化炉温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "critical",
+        "safe_range_min": 1200,
+        "safe_range_max": 1500,
+        "description": "气化炉操作温度，决定碳转化率与灰渣熔融状态"
+      },
+      {
+        "field_code": "cg_gasifier_pressure",
+        "field_name": "气化压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 3,
+        "safe_range_max": 8,
+        "description": "气化炉操作压力"
+      },
+      {
+        "field_code": "cg_o2_coal_ratio",
+        "field_name": "氧煤比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 0.5,
+        "safe_range_max": 0.9,
+        "description": "氧气与煤质量比，控制气化温度与组成"
+      },
+      {
+        "field_code": "cg_steam_coal_ratio",
+        "field_name": "汽煤比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.1,
+        "safe_range_max": 0.5,
+        "description": "蒸汽与煤比，调节 H2/CO 比"
+      },
+      {
+        "field_code": "cg_syngas_co_h2",
+        "field_name": "合成气 CO/H2 比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.8,
+        "safe_range_max": 2,
+        "description": "合成气 CO 与 H2 摩尔比"
+      },
+      {
+        "field_code": "cg_carbon_conversion",
+        "field_name": "碳转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 95,
+        "safe_range_max": 99.5,
+        "description": "煤碳转化率"
+      },
+      {
+        "field_code": "cg_cold_gas_efficiency",
+        "field_name": "冷煤气效率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 70,
+        "safe_range_max": 85,
+        "description": "冷煤气效率（合成气化学能/煤化学能）"
+      },
+      {
+        "field_code": "cg_quench_water_ph",
+        "field_name": "激冷水 pH",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 6,
+        "safe_range_max": 9,
+        "description": "激冷水酸碱度（监控腐蚀）"
+      },
+      {
+        "field_code": "cg_shift_co_conv",
+        "field_name": "CO 变换转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 80,
+        "safe_range_max": 98,
+        "description": "CO 变换反应转化率"
+      },
+      {
+        "field_code": "cg_shift_outlet_temp",
+        "field_name": "CO 变换出口温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 200,
+        "safe_range_max": 400,
+        "description": "CO 变换反应器出口温度"
+      },
+      {
+        "field_code": "cg_rm_coal_ash",
+        "field_name": "煤灰分",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 25,
+        "description": "原料煤灰分"
+      },
+      {
+        "field_code": "cg_rm_coal_calorific",
+        "field_name": "煤发热量",
+        "unit": "MJ/kg",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 18,
+        "safe_range_max": 30,
+        "description": "原料煤低位发热量"
+      },
+      {
+        "field_code": "cg_rm_coal_moisture",
+        "field_name": "煤水分",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 30,
+        "description": "原料煤水分含量"
+      },
+      {
+        "field_code": "cg_rm_coal_volatile",
+        "field_name": "煤挥发分",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 20,
+        "safe_range_max": 40,
+        "description": "原料煤挥发分"
+      },
+      {
+        "field_code": "cg_rm_coal_slurry_conc",
+        "field_name": "水煤浆浓度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 58,
+        "safe_range_max": 68,
+        "description": "水煤浆固体浓度（湿法）"
+      },
+      {
+        "field_code": "cg_rm_o2_purity",
+        "field_name": "氧气纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 95,
+        "safe_range_max": 99.6,
+        "description": "气化用氧气纯度"
+      },
+      {
+        "field_code": "cg_prod_syngas_co",
+        "field_name": "合成气 CO 含量",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 60,
+        "description": "合成气 CO 含量"
+      },
+      {
+        "field_code": "cg_prod_syngas_h2",
+        "field_name": "合成气 H2 含量",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 25,
+        "safe_range_max": 45,
+        "description": "合成气 H2 含量"
+      },
+      {
+        "field_code": "cg_prod_syngas_co2",
+        "field_name": "合成气 CO2 含量",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 5,
+        "safe_range_max": 20,
+        "description": "合成气 CO2 含量"
+      },
+      {
+        "field_code": "cg_prod_slag_carbon",
+        "field_name": "灰渣残碳",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "气化灰渣残碳含量"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "cg_gasifier_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_gasifier_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_o2_coal_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_steam_coal_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_syngas_co_h2",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_carbon_conversion",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_cold_gas_efficiency",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_quench_water_ph",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_shift_co_conv",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_shift_outlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "cg_rm_coal_ash",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_rm_coal_calorific",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_rm_coal_moisture",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_rm_coal_volatile",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_rm_coal_slurry_conc",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_rm_o2_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_prod_syngas_co",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_prod_syngas_h2",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_prod_syngas_co2",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "cg_prod_slag_carbon",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "cg_gasifier_temp",
+        "param_name": "气化炉温度",
+        "min_value": 1000,
+        "max_value": 1600,
+        "unit": "℃"
+      },
+      {
+        "param_code": "cg_gasifier_pressure",
+        "param_name": "气化压力",
+        "min_value": 2,
+        "max_value": 10,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "cg_o2_coal_ratio",
+        "param_name": "氧煤比",
+        "min_value": 0.4,
+        "max_value": 1,
+        "unit": ""
+      },
+      {
+        "param_code": "cg_steam_coal_ratio",
+        "param_name": "汽煤比",
+        "min_value": 0,
+        "max_value": 0.8,
+        "unit": ""
+      },
+      {
+        "param_code": "cg_rm_coal_slurry_conc",
+        "param_name": "水煤浆浓度",
+        "min_value": 50,
+        "max_value": 72,
+        "unit": "%"
+      },
+      {
+        "param_code": "cg_cold_gas_efficiency",
+        "param_name": "冷煤气效率",
+        "min_value": 60,
+        "max_value": 90,
+        "unit": "%"
+      },
+      {
+        "param_code": "cg_carbon_conversion",
+        "param_name": "碳转化率",
+        "min_value": 90,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "cg_shift_outlet_temp",
+        "param_name": "CO 变换出口温度",
+        "min_value": 150,
+        "max_value": 450,
+        "unit": "℃"
+      },
+      {
+        "param_code": "cg_quench_water_ph",
+        "param_name": "激冷水 pH",
+        "min_value": 4,
+        "max_value": 11,
+        "unit": ""
+      },
+      {
+        "param_code": "cg_syngas_co_h2",
+        "param_name": "合成气 CO/H2 比",
+        "min_value": 0.5,
+        "max_value": 3,
+        "unit": ""
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "CG-RULE-GASIFIER-TEMP",
+        "rule_name": "气化炉温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_gasifier_temp",
+        "trigger_expression": "cg_gasifier_temp < 1200 OR cg_gasifier_temp > 1500",
+        "lower_bound": 1200,
+        "upper_bound": 1500,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "气化炉温度低于灰熔点会堵渣、过高烧蚀耐火砖，须严格控制在液态排渣窗口内，越限阻断"
+      },
+      {
+        "rule_code": "CG-RULE-GASIFIER-PRESS",
+        "rule_name": "气化压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_gasifier_pressure",
+        "trigger_expression": "cg_gasifier_pressure < 3 OR cg_gasifier_pressure > 8",
+        "lower_bound": 3,
+        "upper_bound": 8,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "气化炉操作压力关联处理量与设备承压安全，越出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "CG-RULE-O2-COAL",
+        "rule_name": "氧煤比安全约束",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_o2_coal_ratio",
+        "trigger_expression": "cg_o2_coal_ratio < 0.5 OR cg_o2_coal_ratio > 0.9",
+        "lower_bound": 0.5,
+        "upper_bound": 0.9,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氧煤比过高超温烧蚀烧嘴/炉膛、过低碳转化率不足，须精确配比"
+      },
+      {
+        "rule_code": "CG-RULE-STEAM-COAL",
+        "rule_name": "汽煤比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_steam_coal_ratio",
+        "trigger_expression": "cg_steam_coal_ratio < 0.1 OR cg_steam_coal_ratio > 0.5",
+        "lower_bound": 0.1,
+        "upper_bound": 0.5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "汽煤比调节 H2/CO 比与炉温，过高降低炉温与冷煤气效率、过低 H2 不足，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "CG-RULE-CARBON-CONV",
+        "rule_name": "碳转化率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_carbon_conversion",
+        "trigger_expression": "cg_carbon_conversion < 95",
+        "lower_bound": 95,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "碳转化率偏低意味气化效率下降、灰渣残碳升高"
+      },
+      {
+        "rule_code": "CG-RULE-COLD-GAS-EFF",
+        "rule_name": "冷煤气效率下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_cold_gas_efficiency",
+        "trigger_expression": "cg_cold_gas_efficiency < 70",
+        "lower_bound": 70,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "冷煤气效率过低说明气化不充分或热损失过大"
+      },
+      {
+        "rule_code": "CG-RULE-SHIFT-CONV",
+        "rule_name": "CO 变换转化率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_shift_co_conv",
+        "trigger_expression": "cg_shift_co_conv < 80",
+        "lower_bound": 80,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "CO 变换转化率偏低影响下游 H2/CO 比与制氢/合成需求，提示复核变换催化剂与汽气比"
+      },
+      {
+        "rule_code": "CG-RULE-SHIFT-TEMP",
+        "rule_name": "CO 变换出口温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_shift_outlet_temp",
+        "trigger_expression": "cg_shift_outlet_temp < 200 OR cg_shift_outlet_temp > 400",
+        "lower_bound": 200,
+        "upper_bound": 400,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "CO 变换为放热反应，出口温度过高催化剂热失活、过低活性不足，须维持在催化剂活性温区"
+      },
+      {
+        "rule_code": "CG-RULE-QUENCH-PH",
+        "rule_name": "激冷水 pH 约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_quench_water_ph",
+        "trigger_expression": "cg_quench_water_ph < 6 OR cg_quench_water_ph > 9",
+        "lower_bound": 6,
+        "upper_bound": 9,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "激冷/黑水系统 pH 偏离中性区将加剧设备腐蚀或结垢，提示复核加碱与水质处理"
+      },
+      {
+        "rule_code": "CG-RULE-CO-H2-RATIO",
+        "rule_name": "合成气 CO/H2 比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_syngas_co_h2",
+        "trigger_expression": "cg_syngas_co_h2 < 0.8 OR cg_syngas_co_h2 > 2.0",
+        "lower_bound": 0.8,
+        "upper_bound": 2,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "合成气 CO/H2 比须匹配下游（甲醇/合成氨/制氢）需求，偏离目标区间提示调整汽煤比与变换深度"
+      },
+      {
+        "rule_code": "CG-RULE-SLAG-CARBON",
+        "rule_name": "灰渣残碳上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_prod_slag_carbon",
+        "trigger_expression": "cg_prod_slag_carbon > 5",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "气化灰渣残碳过高直接反映碳转化不充分、气化损失增加，提示复核炉温与停留时间"
+      },
+      {
+        "rule_code": "CG-RULE-COAL-ASH",
+        "rule_name": "煤灰分约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_rm_coal_ash",
+        "trigger_expression": "cg_rm_coal_ash > 25",
+        "lower_bound": null,
+        "upper_bound": 25,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "原料煤灰分过高增加排渣负荷与热损失、降低冷煤气效率，须关注配煤与灰熔点"
+      },
+      {
+        "rule_code": "CG-RULE-COAL-MOISTURE",
+        "rule_name": "煤水分约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_rm_coal_moisture",
+        "trigger_expression": "cg_rm_coal_moisture > 30",
+        "lower_bound": null,
+        "upper_bound": 30,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "原料煤水分过高（干煤粉法）增加无效蒸发能耗、降低气化温度，须关注煤质与干燥"
+      },
+      {
+        "rule_code": "CG-RULE-O2-PURITY",
+        "rule_name": "氧气纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "cg_rm_o2_purity",
+        "trigger_expression": "cg_rm_o2_purity < 95",
+        "lower_bound": 95,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "气化用氧气纯度偏低带入惰性氮气、稀释合成气并增加压缩负荷，须关注空分供氧质量"
+      },
+      {
+        "rule_code": "CG-RULE-GASIFY-LOAD",
+        "rule_name": "气化工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "CG-GASIFY-REACT",
+        "trigger_expression": "气化炉投煤量不超过设计处理能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "气化工段（CG-GASIFY-REACT）超负荷将缩短停留时间、降低碳转化率并加剧烧嘴/炉膛热负荷"
+      },
+      {
+        "rule_code": "CG-RULE-FORBIDDEN-O2-STEP",
+        "rule_name": "禁止氧煤比单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "R-101",
+        "trigger_expression": "禁止在无安全确认流程下单次调整氧煤比超过 ±0.05",
+        "lower_bound": -0.05,
+        "upper_bound": 0.05,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "氧煤比单次大幅阶跃会引发炉温骤变、超温烧蚀或熄火风险，任何超过 ±0.05 的单次调整须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为煤气化生产线（煤+氧气+蒸汽 → 气化炉（高温部分氧化）→ 激冷除渣洗涤 → CO 变换 → 合成气）。核心是气化炉温度、氧煤比、汽煤比对碳转化率与合成气 H2/CO 比的影响，须维持液态排渣窗口；主要产品为合成气（供下游甲醇/合成氨/制氢）。请结合煤气化部分氧化反应机理给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "cg-f01",
+        "node_type": "source",
+        "display_name": "原料煤进料口",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "CG-GASIFY",
+        "parent_stage_code": "CG-GASIFY-REACT",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-f02",
+        "node_type": "source",
+        "display_name": "氧气入口",
+        "x": 80,
+        "y": 360,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-02",
+        "parent_area_code": "CG-GASIFY",
+        "parent_stage_code": "CG-GASIFY-REACT",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-f03",
+        "node_type": "source",
+        "display_name": "蒸汽入口",
+        "x": 80,
+        "y": 460,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-03",
+        "parent_area_code": "CG-GASIFY",
+        "parent_stage_code": "CG-GASIFY-REACT",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-r101",
+        "node_type": "reactor",
+        "display_name": "气化炉",
+        "x": 320,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "CG-GASIFY",
+        "parent_stage_code": "CG-GASIFY-REACT",
+        "equipment_class": "entrained_flow_gasifier",
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-q101",
+        "node_type": "tower",
+        "display_name": "激冷洗涤塔",
+        "x": 540,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "Q-101",
+        "parent_area_code": "CG-COOL",
+        "parent_stage_code": "CG-COOL-QUENCH",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-v101",
+        "node_type": "tank",
+        "display_name": "黑水闪蒸罐",
+        "x": 540,
+        "y": 400,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-101",
+        "parent_area_code": "CG-COOL",
+        "parent_stage_code": "CG-COOL-QUENCH",
+        "equipment_class": "drum_vessel",
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-r102",
+        "node_type": "reactor",
+        "display_name": "CO 变换反应器",
+        "x": 760,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-102",
+        "parent_area_code": "CG-SHIFT",
+        "parent_stage_code": "CG-SHIFT-CO",
+        "equipment_class": "shift_converter",
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-sp01",
+        "node_type": "sample",
+        "display_name": "合成气采样点",
+        "x": 960,
+        "y": 300,
+        "z": 0,
+        "unit": null,
+        "node_code": "SP-01",
+        "parent_area_code": "CG-SHIFT",
+        "parent_stage_code": "CG-SHIFT-CO",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-s01",
+        "node_type": "sink",
+        "display_name": "合成气出口",
+        "x": 960,
+        "y": 200,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-01",
+        "parent_area_code": "CG-SHIFT",
+        "parent_stage_code": "CG-SHIFT-CO",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-s02",
+        "node_type": "sink",
+        "display_name": "灰渣出口",
+        "x": 320,
+        "y": 440,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "CG-COOL",
+        "parent_stage_code": "CG-COOL-QUENCH",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      },
+      {
+        "node_id": "cg-s03",
+        "node_type": "sink",
+        "display_name": "灰水出口",
+        "x": 540,
+        "y": 500,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "CG-COOL",
+        "parent_stage_code": "CG-COOL-QUENCH",
+        "equipment_class": null,
+        "process_code": "coal_gasification"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "cge-f01-r101",
+        "from_node": "cg-f01",
+        "to_node": "cg-r101",
+        "edge_type": "material",
+        "medium": "原料煤（水煤浆）",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-f02-r101",
+        "from_node": "cg-f02",
+        "to_node": "cg-r101",
+        "edge_type": "material",
+        "medium": "氧气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-f03-r101",
+        "from_node": "cg-f03",
+        "to_node": "cg-r101",
+        "edge_type": "material",
+        "medium": "工艺蒸汽",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-r101-q101",
+        "from_node": "cg-r101",
+        "to_node": "cg-q101",
+        "edge_type": "material",
+        "medium": "粗合成气+熔渣",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-q101-v101",
+        "from_node": "cg-q101",
+        "to_node": "cg-v101",
+        "edge_type": "material",
+        "medium": "黑水",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-q101-r102",
+        "from_node": "cg-q101",
+        "to_node": "cg-r102",
+        "edge_type": "material",
+        "medium": "洗涤后合成气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-q101-s02",
+        "from_node": "cg-q101",
+        "to_node": "cg-s02",
+        "edge_type": "material",
+        "medium": "粗灰渣",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-v101-s03",
+        "from_node": "cg-v101",
+        "to_node": "cg-s03",
+        "edge_type": "material",
+        "medium": "灰水",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-r102-sp01",
+        "from_node": "cg-r102",
+        "to_node": "cg-sp01",
+        "edge_type": "material",
+        "medium": "变换气采样",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cge-sp01-s01",
+        "from_node": "cg-sp01",
+        "to_node": "cg-s01",
+        "edge_type": "material",
+        "medium": "合成气",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "cg-f01",
+        "field_code": "cg_rm_coal_ash",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f01",
+        "field_code": "cg_rm_coal_calorific",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f01",
+        "field_code": "cg_rm_coal_moisture",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f01",
+        "field_code": "cg_rm_coal_volatile",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f01",
+        "field_code": "cg_rm_coal_slurry_conc",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-f02",
+        "field_code": "cg_rm_o2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r101",
+        "field_code": "cg_gasifier_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r101",
+        "field_code": "cg_gasifier_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r101",
+        "field_code": "cg_o2_coal_ratio",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r101",
+        "field_code": "cg_steam_coal_ratio",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r101",
+        "field_code": "cg_carbon_conversion",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r101",
+        "field_code": "cg_cold_gas_efficiency",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-q101",
+        "field_code": "cg_quench_water_ph",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r102",
+        "field_code": "cg_syngas_co_h2",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r102",
+        "field_code": "cg_shift_co_conv",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-r102",
+        "field_code": "cg_shift_outlet_temp",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-s01",
+        "field_code": "cg_prod_syngas_co",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-s01",
+        "field_code": "cg_prod_syngas_h2",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-s01",
+        "field_code": "cg_prod_syngas_co2",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "cg-s02",
+        "field_code": "cg_prod_slag_carbon",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "518fd91ad28c2069e8152c13b6117c9bdd455e2ae98ce34c4e4ce4444fd59639"
+}

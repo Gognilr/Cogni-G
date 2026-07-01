@@ -1,0 +1,1257 @@
+{
+  "manifest": {
+    "pack_id": "builtin-reforming",
+    "pack_name": "催化重整标准装置（预制模板）",
+    "industry": "catalytic_reforming",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "reforming",
+    "created_at": "2026-06-22T01:09:11.846Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "ccr_regenerator",
+        "class_name": "CCR 连续再生器",
+        "icon": "♻️",
+        "sort_order": 83,
+        "attr_template": [
+          {
+            "key": "catalyst_circulation_kgh",
+            "label": "催化剂循环量",
+            "unit": "kg/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "regen_zones",
+            "label": "再生段数",
+            "unit": "段",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "spent_cat_in",
+          "regen_cat_out",
+          "chloride_in",
+          "flue_gas"
+        ]
+      },
+      {
+        "class_code": "radial_reactor",
+        "class_name": "径向反应器",
+        "icon": "🧲",
+        "sort_order": 84,
+        "attr_template": [
+          {
+            "key": "catalyst_volume_m3",
+            "label": "催化剂装填量",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "reactor_stages",
+            "label": "反应器段数",
+            "unit": "段",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "product_out",
+          "cat_in",
+          "cat_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "CRF-PRE",
+        "area_name": "预处理区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "CRF-RXN",
+        "area_name": "重整反应区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "CRF-SEP",
+        "area_name": "分离区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "CRF-PRE-HDS",
+        "stage_name": "原料预加氢",
+        "area_code": "CRF-PRE",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CRF-RXN-REACT",
+        "stage_name": "重整反应",
+        "area_code": "CRF-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CRF-SEP-STAB",
+        "stage_name": "稳定分离",
+        "area_code": "CRF-SEP",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-CRF-NAPHTHA",
+        "material_name": "石脑油",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "重整原料石脑油（深度脱硫后）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "crf_rm_naphtha_density",
+            "field_name": "石脑油密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "crf_rm_naphtha_sulfur",
+            "field_name": "石脑油硫含量",
+            "unit": "μg/g",
+            "sort_order": 2
+          },
+          {
+            "field_code": "crf_rm_naphtha_arene_potential",
+            "field_name": "芳烃潜含量",
+            "unit": "%",
+            "sort_order": 3
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-CRF-REFORMATE",
+        "product_name": "重整生成油",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "高辛烷值重整生成油",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "crf_prod_reformate_ron",
+            "field_name": "辛烷值",
+            "unit": "",
+            "sort_order": 1
+          },
+          {
+            "field_code": "crf_prod_reformate_arene",
+            "field_name": "芳烃含量",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CRF-H2",
+        "product_name": "副产氢气",
+        "product_type": "product",
+        "default_unit": "Nm³",
+        "description": "重整副产氢气",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "crf_prod_h2_purity",
+            "field_name": "氢气纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CRF-LPG",
+        "product_name": "重整液化气",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "重整副产液化气",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "crf_prod_lpg_c3c4",
+            "field_name": "C3+C4",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "crf_reactor_inlet_temp",
+        "field_name": "重整反应器入口温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 490,
+        "safe_range_max": 530,
+        "description": "重整反应器入口温度，决定芳构化深度与辛烷值"
+      },
+      {
+        "field_code": "crf_reactor_pressure",
+        "field_name": "重整反应压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 0.3,
+        "safe_range_max": 1.5,
+        "description": "重整反应系统压力，低压有利于芳烃生成"
+      },
+      {
+        "field_code": "crf_h2_oil_ratio",
+        "field_name": "氢油比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 3,
+        "safe_range_max": 8,
+        "description": "循环氢与进料摩尔比，抑制结焦"
+      },
+      {
+        "field_code": "crf_recycle_h2_purity",
+        "field_name": "循环氢纯度",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 80,
+        "safe_range_max": 92,
+        "description": "循环氢气纯度，影响反应与催化剂寿命"
+      },
+      {
+        "field_code": "crf_space_velocity",
+        "field_name": "体积空速",
+        "unit": "h⁻¹",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 1,
+        "safe_range_max": 3,
+        "description": "进料体积空速，影响转化率"
+      },
+      {
+        "field_code": "crf_stab_top_temp",
+        "field_name": "稳定塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 60,
+        "safe_range_max": 120,
+        "description": "稳定塔顶温度，控制重整生成油蒸气压"
+      },
+      {
+        "field_code": "crf_delta_t_rxn",
+        "field_name": "反应器温降",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 80,
+        "description": "各段反应器进出口温降，反映吸热反应深度"
+      },
+      {
+        "field_code": "crf_ccr_regen_temp",
+        "field_name": "CCR 再生器温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 480,
+        "safe_range_max": 540,
+        "description": "连续催化剂再生器烧焦温度"
+      },
+      {
+        "field_code": "crf_chloride_ppm",
+        "field_name": "再生氯化度",
+        "unit": "μg/g",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.5,
+        "safe_range_max": 2,
+        "description": "再生催化剂氯含量，维持酸性功能"
+      },
+      {
+        "field_code": "crf_rm_naphtha_density",
+        "field_name": "石脑油密度",
+        "unit": "g/cm³",
+        "field_category": "raw_material",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.7,
+        "safe_range_max": 0.78,
+        "description": "重整原料石脑油密度"
+      },
+      {
+        "field_code": "crf_rm_naphtha_sulfur",
+        "field_name": "石脑油硫含量",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 0.5,
+        "description": "原料硫含量，须深度脱硫保护催化剂"
+      },
+      {
+        "field_code": "crf_rm_naphtha_arene_potential",
+        "field_name": "石脑油芳烃潜含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 60,
+        "description": "芳烃潜含量，决定重整辛烷值上限"
+      },
+      {
+        "field_code": "crf_rm_naphtha_nitrogen",
+        "field_name": "石脑油氮含量",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "description": "原料氮含量，须低于 1ppm 保护催化剂"
+      },
+      {
+        "field_code": "crf_rm_naphtha_ibp",
+        "field_name": "石脑油初馏点",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "safe_range_min": 60,
+        "safe_range_max": 90,
+        "description": "石脑油初馏点，影响轻组分含量"
+      },
+      {
+        "field_code": "crf_rm_naphtha_fbp",
+        "field_name": "石脑油终馏点",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 140,
+        "safe_range_max": 190,
+        "description": "石脑油终馏点，过高则重芳烃/结焦风险增大"
+      },
+      {
+        "field_code": "crf_prod_reformate_ron",
+        "field_name": "重整生成油辛烷值",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 90,
+        "safe_range_max": 102,
+        "description": "重整生成油研究法辛烷值，核心产品指标"
+      },
+      {
+        "field_code": "crf_prod_reformate_arene",
+        "field_name": "重整生成油芳烃含量",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 50,
+        "safe_range_max": 75,
+        "description": "重整生成油芳烃含量"
+      },
+      {
+        "field_code": "crf_prod_h2_purity",
+        "field_name": "副产氢气纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 80,
+        "safe_range_max": 95,
+        "description": "重整副产氢气纯度，供下游加氢装置"
+      },
+      {
+        "field_code": "crf_prod_benzene_precursor",
+        "field_name": "苯前驱体含量",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 15,
+        "description": "重整生成油中苯/苯前驱体含量（影响下游芳烃抽提收率）"
+      },
+      {
+        "field_code": "crf_prod_lpg_c3c4",
+        "field_name": "重整液化气 C3+C4",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 5,
+        "safe_range_max": 15,
+        "description": "重整副产液化气中 C3+C4 含量"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "crf_reactor_inlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_reactor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_h2_oil_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_recycle_h2_purity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_space_velocity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_stab_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_delta_t_rxn",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_ccr_regen_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_chloride_ppm",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "crf_rm_naphtha_density",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_rm_naphtha_sulfur",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_rm_naphtha_arene_potential",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_rm_naphtha_nitrogen",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_rm_naphtha_ibp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_rm_naphtha_fbp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_prod_reformate_ron",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_prod_reformate_arene",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_prod_h2_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_prod_benzene_precursor",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_prod_lpg_c3c4",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "crf_reactor_inlet_temp",
+        "param_name": "重整反应器入口温度",
+        "min_value": 400,
+        "max_value": 560,
+        "unit": "℃"
+      },
+      {
+        "param_code": "crf_reactor_pressure",
+        "param_name": "重整反应压力",
+        "min_value": 0.1,
+        "max_value": 2.5,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "crf_recycle_h2_purity",
+        "param_name": "循环氢纯度",
+        "min_value": 60,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "crf_h2_oil_ratio",
+        "param_name": "氢油比",
+        "min_value": 1,
+        "max_value": 12,
+        "unit": ""
+      },
+      {
+        "param_code": "crf_ccr_regen_temp",
+        "param_name": "CCR 再生器温度",
+        "min_value": 420,
+        "max_value": 580,
+        "unit": "℃"
+      },
+      {
+        "param_code": "crf_rm_naphtha_sulfur",
+        "param_name": "石脑油硫含量",
+        "min_value": 0,
+        "max_value": 2,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "crf_space_velocity",
+        "param_name": "体积空速",
+        "min_value": 0.5,
+        "max_value": 5,
+        "unit": "h⁻¹"
+      },
+      {
+        "param_code": "crf_chloride_ppm",
+        "param_name": "再生氯化度",
+        "min_value": 0,
+        "max_value": 5,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "crf_stab_top_temp",
+        "param_name": "稳定塔顶温度",
+        "min_value": 40,
+        "max_value": 160,
+        "unit": "℃"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "CRF-RULE-INLET-TEMP",
+        "rule_name": "重整反应器入口温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_reactor_inlet_temp",
+        "trigger_expression": "crf_reactor_inlet_temp < 490 OR crf_reactor_inlet_temp > 530",
+        "lower_bound": 490,
+        "upper_bound": 530,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "重整反应器入口温度过高加剧裂化与积碳、缩短催化剂寿命，越限阻断"
+      },
+      {
+        "rule_code": "CRF-RULE-PRESSURE",
+        "rule_name": "重整反应压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_reactor_pressure",
+        "trigger_expression": "crf_reactor_pressure < 0.3 OR crf_reactor_pressure > 1.5",
+        "lower_bound": 0.3,
+        "upper_bound": 1.5,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "重整反应系统压力低压有利于芳烃生成但过低影响氢分压与结焦，过高降低芳构化选择性，越出安全边界阻断"
+      },
+      {
+        "rule_code": "CRF-RULE-CCR-TEMP",
+        "rule_name": "CCR 再生器温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_ccr_regen_temp",
+        "trigger_expression": "crf_ccr_regen_temp < 480 OR crf_ccr_regen_temp > 540",
+        "lower_bound": 480,
+        "upper_bound": 540,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "连续催化剂再生器烧焦温度过高会烧损催化剂、过低再生不彻底，须严格控制在安全边界内"
+      },
+      {
+        "rule_code": "CRF-RULE-H2-OIL",
+        "rule_name": "氢油比下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_h2_oil_ratio",
+        "trigger_expression": "crf_h2_oil_ratio < 3",
+        "lower_bound": 3,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氢油比过低显著加剧催化剂结焦，须维持设计下限以上"
+      },
+      {
+        "rule_code": "CRF-RULE-RECYCLE-H2",
+        "rule_name": "循环氢纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_recycle_h2_purity",
+        "trigger_expression": "crf_recycle_h2_purity < 80",
+        "lower_bound": 80,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "循环氢纯度偏低降低氢分压、加剧结焦并影响反应选择性，提示复核氢气提浓与排放"
+      },
+      {
+        "rule_code": "CRF-RULE-SPACE-VEL",
+        "rule_name": "体积空速限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_space_velocity",
+        "trigger_expression": "crf_space_velocity < 1 OR crf_space_velocity > 3",
+        "lower_bound": 1,
+        "upper_bound": 3,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "进料体积空速过高转化率不足、过低副反应加剧，偏离设计窗口提示复核进料量与催化剂装填"
+      },
+      {
+        "rule_code": "CRF-RULE-DELTA-T",
+        "rule_name": "反应器温降限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_delta_t_rxn",
+        "trigger_expression": "crf_delta_t_rxn < 30 OR crf_delta_t_rxn > 80",
+        "lower_bound": 30,
+        "upper_bound": 80,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "各段反应器进出口温降反映吸热反应深度，偏离常规区间提示催化剂活性变化或配温不当"
+      },
+      {
+        "rule_code": "CRF-RULE-CHLORIDE",
+        "rule_name": "再生氯化度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_chloride_ppm",
+        "trigger_expression": "crf_chloride_ppm < 0.5 OR crf_chloride_ppm > 2.0",
+        "lower_bound": 0.5,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "再生催化剂氯含量维持酸性功能，过低酸性不足、过高腐蚀风险与设备结垢，偏离提示复核注氯"
+      },
+      {
+        "rule_code": "CRF-RULE-STAB-TOP",
+        "rule_name": "稳定塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_stab_top_temp",
+        "trigger_expression": "crf_stab_top_temp < 60 OR crf_stab_top_temp > 120",
+        "lower_bound": 60,
+        "upper_bound": 120,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "稳定塔顶温度控制重整生成油蒸气压，偏离窗口将影响产品蒸气压合格与轻烃回收"
+      },
+      {
+        "rule_code": "CRF-RULE-NAPHTHA-S",
+        "rule_name": "原料硫含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_rm_naphtha_sulfur",
+        "trigger_expression": "crf_rm_naphtha_sulfur > 0.5",
+        "lower_bound": null,
+        "upper_bound": 0.5,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "原料硫超标会快速毒化重整催化剂，须确保预加氢深度脱硫"
+      },
+      {
+        "rule_code": "CRF-RULE-NAPHTHA-N",
+        "rule_name": "原料氮含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_rm_naphtha_nitrogen",
+        "trigger_expression": "crf_rm_naphtha_nitrogen > 1",
+        "lower_bound": null,
+        "upper_bound": 1,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氮含量超标毒化重整催化剂酸性中心"
+      },
+      {
+        "rule_code": "CRF-RULE-NAPHTHA-FBP",
+        "rule_name": "原料终馏点约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_rm_naphtha_fbp",
+        "trigger_expression": "crf_rm_naphtha_fbp > 190",
+        "lower_bound": null,
+        "upper_bound": 190,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "石脑油终馏点过高重芳烃增多，结焦风险增大、缩短运行周期，须关注原料切割"
+      },
+      {
+        "rule_code": "CRF-RULE-NAPHTHA-ARENE",
+        "rule_name": "原料芳烃潜含量下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_rm_naphtha_arene_potential",
+        "trigger_expression": "crf_rm_naphtha_arene_potential < 30",
+        "lower_bound": 30,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "石脑油芳烃潜含量决定重整辛烷值上限，偏低提示原料适应性差、需提高苛刻度"
+      },
+      {
+        "rule_code": "CRF-RULE-RON",
+        "rule_name": "重整生成油辛烷值下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_prod_reformate_ron",
+        "trigger_expression": "crf_prod_reformate_ron < 90",
+        "lower_bound": 90,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "辛烷值低于设计目标意味苛刻度不足或催化剂活性下降"
+      },
+      {
+        "rule_code": "CRF-RULE-REFORMATE-ARENE",
+        "rule_name": "重整生成油芳烃含量约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_prod_reformate_arene",
+        "trigger_expression": "crf_prod_reformate_arene < 50 OR crf_prod_reformate_arene > 75",
+        "lower_bound": 50,
+        "upper_bound": 75,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "重整生成油芳烃含量偏离常规区间提示苛刻度或原料结构异常，关联下游芳烃抽提收率"
+      },
+      {
+        "rule_code": "CRF-RULE-H2-PURITY",
+        "rule_name": "副产氢气纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "crf_prod_h2_purity",
+        "trigger_expression": "crf_prod_h2_purity < 80",
+        "lower_bound": 80,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "副产氢气纯度偏低影响下游加氢装置氢耗与氢分压，提示复核重整反应深度与氢气回收"
+      },
+      {
+        "rule_code": "CRF-RULE-RXN-LOAD",
+        "rule_name": "重整反应工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "CRF-RXN-REACT",
+        "trigger_expression": "重整反应工段进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "重整反应工段（CRF-RXN-REACT）超载将导致空速偏高、转化率下降与加热炉负荷紧张"
+      },
+      {
+        "rule_code": "CRF-RULE-FORBIDDEN-INLET-STEP",
+        "rule_name": "禁止反应器入口温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "R-101",
+        "trigger_expression": "禁止在无安全确认流程下单次调整重整反应器入口温度设定值超过 ±8℃",
+        "lower_bound": -8,
+        "upper_bound": 8,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "入口温度单次大幅阶跃会引发反应剧烈波动与积碳速率突变，超过 ±8℃ 的单次调整须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "regen",
+        "label": "催化剂再生",
+        "applies_to_class": null,
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为催化重整生产线（石脑油预加氢脱硫 → 多段重整反应（加热炉+反应器串联）→ 稳定分离）。核心是反应器入口温度、氢油比、循环氢纯度对芳构化深度与辛烷值的影响；主要产品为高辛烷值重整生成油与副产氢气。请结合重整反应机理（脱氢环化/异构化/加氢裂化）给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "crf-f01",
+        "node_type": "source",
+        "display_name": "石脑油进料口",
+        "x": 80,
+        "y": 200,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "CRF-PRE",
+        "parent_stage_code": "CRF-PRE-HDS",
+        "equipment_class": null,
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-r001",
+        "node_type": "reactor",
+        "display_name": "预加氢反应器",
+        "x": 260,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-001",
+        "parent_area_code": "CRF-PRE",
+        "parent_stage_code": "CRF-PRE-HDS",
+        "equipment_class": null,
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-h101",
+        "node_type": "furnace",
+        "display_name": "重整进料加热炉",
+        "x": 440,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "H-101",
+        "parent_area_code": "CRF-RXN",
+        "parent_stage_code": "CRF-RXN-REACT",
+        "equipment_class": "furnace",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-r101",
+        "node_type": "reactor",
+        "display_name": "一段重整反应器",
+        "x": 620,
+        "y": 120,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "R-101",
+        "parent_area_code": "CRF-RXN",
+        "parent_stage_code": "CRF-RXN-REACT",
+        "equipment_class": "radial_reactor",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-r102",
+        "node_type": "reactor",
+        "display_name": "二段重整反应器",
+        "x": 620,
+        "y": 280,
+        "z": 0,
+        "unit": "",
+        "node_code": "R-102",
+        "parent_area_code": "CRF-RXN",
+        "parent_stage_code": "CRF-RXN-REACT",
+        "equipment_class": "radial_reactor",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-r103",
+        "node_type": "reactor",
+        "display_name": "三段重整反应器",
+        "x": 800,
+        "y": 200,
+        "z": 0,
+        "unit": "",
+        "node_code": "R-103",
+        "parent_area_code": "CRF-RXN",
+        "parent_stage_code": "CRF-RXN-REACT",
+        "equipment_class": "radial_reactor",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-rg01",
+        "node_type": "reactor",
+        "display_name": "CCR 催化剂再生器",
+        "x": 800,
+        "y": 400,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "RG-01",
+        "parent_area_code": "CRF-RXN",
+        "parent_stage_code": "CRF-RXN-REACT",
+        "equipment_class": "ccr_regenerator",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-v101",
+        "node_type": "tank",
+        "display_name": "高压分离器",
+        "x": 960,
+        "y": 140,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-101",
+        "parent_area_code": "CRF-SEP",
+        "parent_stage_code": "CRF-SEP-STAB",
+        "equipment_class": "drum_vessel",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-c101",
+        "node_type": "fractionator",
+        "display_name": "稳定塔",
+        "x": 1120,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-101",
+        "parent_area_code": "CRF-SEP",
+        "parent_stage_code": "CRF-SEP-STAB",
+        "equipment_class": "fractionator",
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-s01",
+        "node_type": "sink",
+        "display_name": "重整生成油出口",
+        "x": 1320,
+        "y": 140,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "CRF-SEP",
+        "parent_stage_code": "CRF-SEP-STAB",
+        "equipment_class": null,
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-s02",
+        "node_type": "sink",
+        "display_name": "副产氢气出口",
+        "x": 960,
+        "y": 380,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-02",
+        "parent_area_code": "CRF-SEP",
+        "parent_stage_code": "CRF-SEP-STAB",
+        "equipment_class": null,
+        "process_code": "reforming"
+      },
+      {
+        "node_id": "crf-s03",
+        "node_type": "sink",
+        "display_name": "液化气出口",
+        "x": 1320,
+        "y": 320,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "CRF-SEP",
+        "parent_stage_code": "CRF-SEP-STAB",
+        "equipment_class": null,
+        "process_code": "reforming"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "crfe-f01-r001",
+        "from_node": "crf-f01",
+        "to_node": "crf-r001",
+        "edge_type": "material",
+        "medium": "石脑油原料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-r001-h101",
+        "from_node": "crf-r001",
+        "to_node": "crf-h101",
+        "edge_type": "material",
+        "medium": "精制石脑油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-h101-r101",
+        "from_node": "crf-h101",
+        "to_node": "crf-r101",
+        "edge_type": "material",
+        "medium": "重整进料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-r101-r102",
+        "from_node": "crf-r101",
+        "to_node": "crf-r102",
+        "edge_type": "material",
+        "medium": "一段重整产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-r102-r103",
+        "from_node": "crf-r102",
+        "to_node": "crf-r103",
+        "edge_type": "material",
+        "medium": "二段重整产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-r103-v101",
+        "from_node": "crf-r103",
+        "to_node": "crf-v101",
+        "edge_type": "material",
+        "medium": "重整产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-v101-c101",
+        "from_node": "crf-v101",
+        "to_node": "crf-c101",
+        "edge_type": "material",
+        "medium": "液相产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-v101-s02",
+        "from_node": "crf-v101",
+        "to_node": "crf-s02",
+        "edge_type": "material",
+        "medium": "富氢气体",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-s02-h101",
+        "from_node": "crf-s02",
+        "to_node": "crf-h101",
+        "edge_type": "energy",
+        "medium": "循环氢",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "crfe-c101-s01",
+        "from_node": "crf-c101",
+        "to_node": "crf-s01",
+        "edge_type": "material",
+        "medium": "重整生成油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-c101-s03",
+        "from_node": "crf-c101",
+        "to_node": "crf-s03",
+        "edge_type": "material",
+        "medium": "液化气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-r103-rg01",
+        "from_node": "crf-r103",
+        "to_node": "crf-rg01",
+        "edge_type": "material",
+        "medium": "待生催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "crfe-rg01-r101",
+        "from_node": "crf-rg01",
+        "to_node": "crf-r101",
+        "edge_type": "material",
+        "medium": "再生催化剂",
+        "is_feedback_loop": 1
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_rm_naphtha_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_rm_naphtha_sulfur",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_rm_naphtha_arene_potential",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_rm_naphtha_nitrogen",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_rm_naphtha_ibp",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-f01",
+        "field_code": "crf_rm_naphtha_fbp",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-h101",
+        "field_code": "crf_reactor_inlet_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-h101",
+        "field_code": "crf_h2_oil_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-r101",
+        "field_code": "crf_reactor_pressure",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-r101",
+        "field_code": "crf_recycle_h2_purity",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-r101",
+        "field_code": "crf_delta_t_rxn",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-r102",
+        "field_code": "crf_space_velocity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-rg01",
+        "field_code": "crf_ccr_regen_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-rg01",
+        "field_code": "crf_chloride_ppm",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-c101",
+        "field_code": "crf_stab_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s01",
+        "field_code": "crf_prod_reformate_ron",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s01",
+        "field_code": "crf_prod_reformate_arene",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s01",
+        "field_code": "crf_prod_benzene_precursor",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s02",
+        "field_code": "crf_prod_h2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "crf-s03",
+        "field_code": "crf_prod_lpg_c3c4",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "ea6036628623705ff85ac4808a21de84e550a014d1497fa22e0c8ba2b53e3931"
+}

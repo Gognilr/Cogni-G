@@ -1,0 +1,165 @@
+/**
+ * P0-B3 化验报告（LIMS）模板解析 IPC（labReport:* 命名空间）
+ *
+ * 鉴权：模板写操作（upsert/delete）+ 写入任务/历史库 均需 Capability Token
+ *       (op = historian.import，reusable + 8h TTL，与数据导入中心共用)。
+ *       读操作（list/parse/applyPreview）免 token。
+ */
+import { ipcMain, dialog } from 'electron';
+import type { IpcContext } from '../ipc-context';
+import { labReportService } from '../../services/lab-report-service';
+import type { LabFieldMapping, LabAnchorConfig } from '../../services/lab-report-service';
+import { ipcOk, ipcErr } from '../ipc-result';
+import { capabilityManager } from '../ipc-capabilities';
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function registerLabReportHandlers(_ctx: IpcContext): void {
+
+  function requireImportToken(capabilityToken?: string) {
+    try {
+      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
+      return null;
+    } catch (e) {
+      return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
+    }
+  }
+
+  // ── 文件选择（读操作，免 token）────────────────────────────────────────────
+
+  ipcMain.handle('labReport:pickFile', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择化验报告文件（Excel）',
+      filters: [
+        { name: 'Excel 化验报告', extensions: ['xlsx', 'xls'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return ipcOk(null);
+    return ipcOk(result.filePaths[0]);
+  });
+
+  // ── 模板 CRUD ──────────────────────────────────────────────────────────────
+
+  ipcMain.handle('labReport:listTemplates', async () => {
+    try {
+      return ipcOk(labReportService.listTemplates());
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('labReport:upsertTemplate', async (_event, params: {
+    template_id?: number;
+    template_name: string;
+    file_type?: string;
+    mapping_json: string;
+    anchor_json?: string | null;
+    enabled?: number;
+    capabilityToken?: string;
+  }) => {
+    const guard = requireImportToken(params.capabilityToken);
+    if (guard) return guard;
+    try {
+      const id = labReportService.upsertTemplate(params);
+      return ipcOk({ template_id: id });
+    } catch (e) {
+      return ipcErr('UPSERT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('labReport:deleteTemplate', async (_event, params: {
+    template_id: number;
+    capabilityToken?: string;
+  }) => {
+    const guard = requireImportToken(params.capabilityToken);
+    if (guard) return guard;
+    if (!params.template_id || typeof params.template_id !== 'number') {
+      return ipcErr('INVALID_PARAM', 'template_id 无效');
+    }
+    try {
+      const ok = labReportService.deleteTemplate(params.template_id);
+      return ipcOk({ deleted: ok });
+    } catch (e) {
+      return ipcErr('DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 解析 + 映射预览（读操作，免 token）────────────────────────────────────
+
+  ipcMain.handle('labReport:parseFile', async (_event, filePath: string) => {
+    if (!filePath || typeof filePath !== 'string') {
+      return ipcErr('INVALID_PARAM', 'filePath 不能为空');
+    }
+    try {
+      return ipcOk(await labReportService.parseLabFile(filePath));
+    } catch (e) {
+      return ipcErr('PARSE_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('labReport:applyAndPreview', async (_event, params: {
+    file_path: string;
+    mapping: LabFieldMapping[];
+    anchor?: LabAnchorConfig | null;
+  }) => {
+    if (!params.file_path) return ipcErr('INVALID_PARAM', 'file_path 不能为空');
+    try {
+      const parsed = await labReportService.parseLabFile(params.file_path);
+      const result = labReportService.applyMapping(parsed.cells, params.mapping, params.anchor);
+      return ipcOk(result);
+    } catch (e) {
+      return ipcErr('APPLY_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 写入操作（均需 token）──────────────────────────────────────────────────
+
+  ipcMain.handle('labReport:writeToTask', async (_event, params: {
+    task_id: number;
+    file_path: string;
+    template_id: number;
+    capabilityToken?: string;
+  }) => {
+    const guard = requireImportToken(params.capabilityToken);
+    if (guard) return guard;
+    if (!params.task_id || !params.file_path || !params.template_id) {
+      return ipcErr('INVALID_PARAM', 'task_id / file_path / template_id 均不能为空');
+    }
+    try {
+      const tpl = labReportService.getTemplate(params.template_id);
+      if (!tpl) return ipcErr('NOT_FOUND', `模板 ${params.template_id} 不存在`);
+      const mapping: LabFieldMapping[] = JSON.parse(tpl.mapping_json);
+      const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
+      const parsed = await labReportService.parseLabFile(params.file_path);
+      const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
+      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt);
+      return ipcOk({ ...result, failures: applied.failures });
+    } catch (e) {
+      return ipcErr('WRITE_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('labReport:writeToHistorian', async (_event, params: {
+    file_path: string;
+    template_id: number;
+    capabilityToken?: string;
+  }) => {
+    const guard = requireImportToken(params.capabilityToken);
+    if (guard) return guard;
+    if (!params.file_path || !params.template_id) {
+      return ipcErr('INVALID_PARAM', 'file_path / template_id 不能为空');
+    }
+    try {
+      const tpl = labReportService.getTemplate(params.template_id);
+      if (!tpl) return ipcErr('NOT_FOUND', `模板 ${params.template_id} 不存在`);
+      const mapping: LabFieldMapping[] = JSON.parse(tpl.mapping_json);
+      const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
+      const parsed = await labReportService.parseLabFile(params.file_path);
+      const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
+      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name);
+      return ipcOk({ ...result, failures: applied.failures });
+    } catch (e) {
+      return ipcErr('WRITE_FAILED', (e as Error).message);
+    }
+  });
+}

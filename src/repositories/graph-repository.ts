@@ -1,0 +1,1097 @@
+/**
+ * graph-repository.ts
+ * CogniGraph 工艺图谱节点与边的数据访问层（Phase 5.1）
+ *
+ * 核心特性：
+ *   - 双轨并行：与现有六层 JSON 数据表共存，旧表不删除
+ *   - 软删除：is_active=0 标记删除，保留历史记录用于审计
+ *   - WITH RECURSIVE BFS：getSubgraph() 用 SQLite CTE 实现双向广度优先遍历
+ *     供 Phase 5.4 GraphRAG 提取异常工况子图注入 LLM Prompt
+ *
+ * 架构决议来源：2026-05-28《工智策·CogniGraph 架构重构决议与 Phase 5 演进令》
+ * 白皮书来源：工智策工艺图谱与立体拓扑重构架构白皮书.md
+ */
+import { getDatabase } from '../main/database';
+import { v4 as uuidv4 } from 'uuid';
+
+// ─── 类型定义 ────────────────────────────────────────────────────────────────
+
+export type NodeType =
+  | 'reactor'        // 反应器
+  | 'tank'           // 储罐
+  | 'heat-exchanger' // 换热器
+  | 'pump'           // 泵
+  | 'valve'          // 阀门
+  | 'sensor'         // 传感器/仪表
+  | 'unit'           // 通用操作单元（默认）
+  // CogniGraph Builder P0：物料口节点类型（区分业务数据路由到六层包的哪一层）
+  | 'source'         // 进料口 → layer2_raw_material
+  | 'sink'           // 产品口 → layer5_product_quality
+  | 'sample';        // 中间采样点 → layer4_intermediate
+
+export type EdgeType =
+  | 'material'  // 物料流（实线箭头）
+  | 'energy'    // 能量流（虚线）
+  | 'signal';   // 信号流（点线）
+
+export interface GraphNode {
+  node_id: string;
+  node_type: NodeType;
+  display_name: string;
+  /** Phase 8-T1：物理位号（如 R-101、T-201），供 P&ID 标注和脱敏网关换皮 */
+  node_code: string | null;
+  /** Phase 8-T1：区域归属软属性（如 '反应区'），用于 UI 过滤分组 */
+  parent_area_code: string | null;
+  /** P0：工段归属软属性，保留工艺相态层级供 layer3 拓扑分组（CogniGraph Phase 3） */
+  parent_stage_code: string | null;
+  x: number;
+  y: number;
+  z: number;
+  physical_constraints_json: string | null;
+  unit: string | null;
+  linked_field_code: string | null;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+  /** P0-A3：上次烧焦/检修完成时刻（运行时长 = now − 此值），周期设备使用 */
+  health_baseline_at?: string | null;
+  /** P0-A3：累计处理量（吨，可选人工维护） */
+  cumulative_throughput?: number | null;
+  /** P0-A1：设备类目代码，→ equipment_class_defs.class_code，NULL=未分类 */
+  equipment_class?: string | null;
+  /** P0-A1：设备类属性实例值 JSON {key: value} */
+  class_attrs_json?: string | null;
+  /** 阶段 A：所属工艺标识 → process_defs.process_code，NULL=未分类 */
+  process_code?: string | null;
+}
+
+export interface GraphEdge {
+  edge_id: string;
+  from_node: string;
+  to_node: string;
+  edge_type: EdgeType;
+  /** Phase 8-T1：管线介质名称（如 高压氢气、循环水），供 YAML Prompt 和脱敏洗稿 */
+  medium: string | null;
+  /** Phase 8-T1：额定操作压力（MPa） */
+  design_pressure: number | null;
+  /** Phase 8-T1：额定操作温度（°C） */
+  design_temperature: number | null;
+  flow_quantity: number | null;
+  flow_unit: string | null;
+  design_params_json: string | null;
+  is_feedback_loop: number;
+  /** P0-A2：源节点端口（枚举来自 equipment_class_defs.ports_json） */
+  from_port: string | null;
+  /** P0-A2：目标节点端口 */
+  to_port: string | null;
+  /** P0-D4：边绑定的流量字段（任务中该字段 actual_value=本边实际流量，衡算校正用） */
+  linked_flow_field_code: string | null;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** BFS 子图结果，包含锚节点上游 upDepth 层 + 下游 downDepth 层的全部节点和边 */
+export interface Subgraph {
+  anchor_node_id: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface AddNodeParams {
+  nodeType?: NodeType;
+  displayName: string;
+  /** Phase 8-T1：物理位号，如 R-101 */
+  nodeCode?: string | null;
+  /** Phase 8-T1：区域归属软属性 */
+  parentAreaCode?: string | null;
+  /** P0：工段归属软属性，保留工艺相态层级供 layer3 拓扑分组 */
+  parentStageCode?: string | null;
+  x?: number;
+  y?: number;
+  z?: number;
+  physicalConstraintsJson?: string | null;
+  unit?: string | null;
+  linkedFieldCode?: string | null;
+  /** P0-A1：设备类目代码 */
+  equipmentClass?: string | null;
+  /** P0-A1：设备类属性实例值 JSON 字符串 */
+  classAttrsJson?: string | null;
+  /** 阶段 A：所属工艺标识 */
+  processCode?: string | null;
+}
+
+export interface UpdateNodeParams {
+  nodeType?: NodeType;
+  displayName?: string;
+  /** Phase 8-T1：物理位号 */
+  nodeCode?: string | null;
+  /** Phase 8-T1：区域归属 */
+  parentAreaCode?: string | null;
+  /** P0：工段归属 */
+  parentStageCode?: string | null;
+  x?: number;
+  y?: number;
+  z?: number;
+  physicalConstraintsJson?: string | null;
+  unit?: string | null;
+  linkedFieldCode?: string | null;
+  /** P0-A1：设备类目代码 */
+  equipmentClass?: string | null;
+  /** P0-A1：设备类属性实例值 JSON 字符串 */
+  classAttrsJson?: string | null;
+  /** 阶段 A：所属工艺标识 */
+  processCode?: string | null;
+}
+
+// ── P0-A1：设备类目定义 ──────────────────────────────────────────────────────
+
+export interface EquipmentClassDef {
+  class_code: string;
+  class_name: string;
+  icon: string | null;
+  attr_template_json: string;
+  ports_json: string | null;
+  sort_order: number;
+  is_builtin: number;
+  is_active: number;
+}
+
+export interface UpsertEquipmentClassParams {
+  class_code: string;
+  class_name: string;
+  icon?: string | null;
+  attr_template_json?: string;
+  ports_json?: string | null;
+  sort_order?: number;
+}
+
+// ── P0：字段字典类型 ─────────────────────────────────────────────────────────
+
+export interface FieldDictionaryEntry {
+  field_code: string;
+  field_name: string;
+  unit: string | null;
+  data_type: string;
+  field_category: string | null;          // raw_material/process/intermediate/product
+  standard_field_type: string | null;
+  sensitivity_level: string;
+  masking_required: number;
+  safe_range_min: number | null;
+  safe_range_max: number | null;
+  constraint_type: string;
+  description: string | null;
+  /** P0-B1：1=参与稳态窗判定的关键字段 */
+  is_steady_key: number;
+  /** P0-D3：标签字段相对工艺数据的时滞（分钟，产品/中间产物配置；工艺/原料恒 0） */
+  lag_minutes: number;
+  /** P0-C：绝对精度（仪表精度/化验方法再现性），如 0.5(°C) */
+  precision_abs: number | null;
+  /** P0-C：检测标准号，如 GB/T 8929 */
+  test_method: string | null;
+  /** P0-C：别名 JSON 数组，如 '["TIC-1101","顶温"]' */
+  aliases_json: string | null;
+  /** P6-2：单调约束 JSON '{target_field_code: 1|-1}'（该特征对各目标的单调方向，0/缺失=不约束） */
+  monotonic_json: string | null;
+  /** G6：关联流体名（CoolProp 标准名，如 'Water'/'Propane'） */
+  fluid: string | null;
+  /** G6：已知相态（'liquid'|'vapor'|null），录入时相态校验依据 */
+  phase_hint: string | null;
+  /** G6：1=派生字段（由 compute_expr 计算，不直接录入） */
+  is_computed: number;
+  /** G6：派生表达式，如 'Tsat(Water,{P_field_code})-{T_field_code}' */
+  compute_expr: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpsertFieldParams {
+  field_code: string;
+  field_name: string;
+  unit?: string | null;
+  data_type?: string;
+  field_category?: string | null;
+  standard_field_type?: string | null;
+  sensitivity_level?: string;
+  masking_required?: number;
+  safe_range_min?: number | null;
+  safe_range_max?: number | null;
+  constraint_type?: string;
+  description?: string | null;
+  /** P0-B1：1=参与稳态窗判定的关键字段（历史数据导入网关） */
+  is_steady_key?: number;
+  /** P0-D3：标签字段时滞（分钟，隔离更新，不传不清零） */
+  lag_minutes?: number;
+  /** P0-C：绝对精度 */
+  precision_abs?: number | null;
+  /** P0-C：检测标准号，如 GB/T 8929 */
+  test_method?: string | null;
+  /** P0-C：别名 JSON 数组字符串，如 '["TIC-1101"]' */
+  aliases_json?: string | null;
+  /** P6-2：单调约束 JSON 字符串，如 '{"true_density":1,"CTE_value":-1}'（隔离更新，不传不清零） */
+  monotonic_json?: string | null;
+  /** G6：关联流体名（隔离更新，不传不清零） */
+  fluid?: string | null;
+  /** G6：已知相态（'liquid'|'vapor'|null，隔离更新） */
+  phase_hint?: string | null;
+  /** G6：1=派生字段（隔离更新，不传不清零） */
+  is_computed?: number;
+  /** G6：派生表达式（隔离更新，不传不清零） */
+  compute_expr?: string | null;
+  /** #38-A：字段所属工艺（→ process_defs.process_code，NULL=未分类；隔离更新，不传不清零） */
+  process_code?: string | null;
+}
+
+// ── P0：节点-测点绑定类型 ────────────────────────────────────────────────────
+
+export interface GraphNodeMetric {
+  id: number;
+  node_id: string;
+  field_code: string;
+  // 以下字段由 JOIN field_dictionary 补全
+  field_name: string;
+  unit: string | null;
+  data_type: string;
+  standard_field_type: string | null;
+  sensitivity_level: string;
+  safe_range_min: number | null;
+  safe_range_max: number | null;
+  sort_order: number;
+  is_external_send: number;
+  /** P0-C：上次标定/校验日期（ISO，可空） */
+  calibration_date: string | null;
+  created_at: string;
+}
+
+export interface BindMetricParams {
+  node_id: string;
+  field_code: string;
+  sort_order?: number;
+  is_external_send?: number;
+  /** P0-C：上次标定/校验日期（ISO，可空） */
+  calibration_date?: string | null;
+}
+
+export interface BatchPositionUpdate {
+  node_id: string;
+  x: number;
+  y: number;
+}
+
+export interface AddEdgeParams {
+  fromNode: string;
+  toNode: string;
+  edgeType?: EdgeType;
+  /** Phase 8-T1：管线介质名称 */
+  medium?: string | null;
+  /** Phase 8-T1：额定压力 MPa */
+  designPressure?: number | null;
+  /** Phase 8-T1：额定温度 °C */
+  designTemperature?: number | null;
+  flowQuantity?: number | null;
+  flowUnit?: string | null;
+  designParamsJson?: string | null;
+  isFeedbackLoop?: boolean;
+  /** P0-A2：源节点端口 */
+  fromPort?: string | null;
+  /** P0-A2：目标节点端口 */
+  toPort?: string | null;
+  /** P0-D4：边绑定的流量字段 field_code */
+  linkedFlowFieldCode?: string | null;
+}
+
+export interface UpdateEdgeParams {
+  edgeType?: EdgeType;
+  /** Phase 8-T1：管线介质名称 */
+  medium?: string | null;
+  /** Phase 8-T1：额定压力 MPa */
+  designPressure?: number | null;
+  /** Phase 8-T1：额定温度 °C */
+  designTemperature?: number | null;
+  flowQuantity?: number | null;
+  flowUnit?: string | null;
+  designParamsJson?: string | null;
+  isFeedbackLoop?: boolean;
+  /** P0-A2：源节点端口 */
+  fromPort?: string | null;
+  /** P0-A2：目标节点端口 */
+  toPort?: string | null;
+  /** P0-D4：边绑定的流量字段 field_code */
+  linkedFlowFieldCode?: string | null;
+}
+
+// ─── Repository ──────────────────────────────────────────────────────────────
+
+export class GraphRepository {
+
+  // ── 节点 CRUD ─────────────────────────────────────────────────────────────
+
+  /**
+   * 新增节点，自动生成 UUID node_id。
+   * @returns 已写入的节点完整记录
+   */
+  addNode(params: AddNodeParams): GraphNode {
+    const db = getDatabase();
+    const nodeId = uuidv4();
+    db.prepare(`
+      INSERT INTO cp_graph_nodes
+        (node_id, node_type, display_name, node_code, parent_area_code, parent_stage_code,
+         x, y, z, physical_constraints_json, unit, linked_field_code,
+         equipment_class, class_attrs_json, process_code,
+         is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))
+    `).run(
+      nodeId,
+      params.nodeType ?? 'unit',
+      params.displayName,
+      params.nodeCode ?? null,
+      params.parentAreaCode ?? null,
+      params.parentStageCode ?? null,
+      params.x ?? 0,
+      params.y ?? 0,
+      params.z ?? 0,
+      params.physicalConstraintsJson ?? null,
+      params.unit ?? null,
+      params.linkedFieldCode ?? null,
+      params.equipmentClass ?? null,
+      params.classAttrsJson ?? null,
+      params.processCode ?? null,
+    );
+    return this.getNode(nodeId) as GraphNode;
+  }
+
+  /**
+   * 按 node_id 查询单个节点（含已软删除的记录）。
+   */
+  getNode(nodeId: string): GraphNode | null {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM cp_graph_nodes WHERE node_id = ?'
+    ).get(nodeId) as GraphNode | null;
+  }
+
+  /**
+   * 更新节点字段（仅活跃节点可更新）。
+   * 只更新 params 中非 undefined 的字段，其余保持不变。
+   * @returns 是否成功更新（找不到或已软删除时返回 false）
+   */
+  updateNode(nodeId: string, params: UpdateNodeParams): boolean {
+    const db = getDatabase();
+    const sets: string[] = ["updated_at = datetime('now')"];
+    const vals: unknown[] = [];
+
+    if (params.nodeType !== undefined)                { sets.push('node_type = ?');                vals.push(params.nodeType); }
+    if (params.displayName !== undefined)             { sets.push('display_name = ?');             vals.push(params.displayName); }
+    if (params.nodeCode !== undefined)                { sets.push('node_code = ?');                vals.push(params.nodeCode); }
+    if (params.parentAreaCode !== undefined)          { sets.push('parent_area_code = ?');         vals.push(params.parentAreaCode); }
+    if (params.parentStageCode !== undefined)         { sets.push('parent_stage_code = ?');        vals.push(params.parentStageCode); }
+    if (params.x !== undefined)                       { sets.push('x = ?');                        vals.push(params.x); }
+    if (params.y !== undefined)                       { sets.push('y = ?');                        vals.push(params.y); }
+    if (params.z !== undefined)                       { sets.push('z = ?');                        vals.push(params.z); }
+    if (params.physicalConstraintsJson !== undefined) { sets.push('physical_constraints_json = ?'); vals.push(params.physicalConstraintsJson); }
+    if (params.unit !== undefined)                    { sets.push('unit = ?');                     vals.push(params.unit); }
+    if (params.linkedFieldCode !== undefined)         { sets.push('linked_field_code = ?');        vals.push(params.linkedFieldCode); }
+    if (params.equipmentClass !== undefined)          { sets.push('equipment_class = ?');           vals.push(params.equipmentClass); }
+    if (params.classAttrsJson !== undefined)          { sets.push('class_attrs_json = ?');          vals.push(params.classAttrsJson); }
+    if (params.processCode !== undefined)             { sets.push('process_code = ?');              vals.push(params.processCode); }
+
+    vals.push(nodeId);
+    const result = db.prepare(
+      `UPDATE cp_graph_nodes SET ${sets.join(', ')} WHERE node_id = ? AND is_active = 1`
+    ).run(...vals as Parameters<typeof db.prepare>);
+    return result.changes > 0;
+  }
+
+  /**
+   * 软删除节点（is_active → 0）。关联的边不会被级联软删除，
+   * 但 getSubgraph / listAllEdges 均过滤 is_active=1，故不影响正常查询。
+   */
+  softDeleteNode(nodeId: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      "UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?"
+    ).run(nodeId);
+    return result.changes > 0;
+  }
+
+  /**
+   * 列出活跃节点（is_active=1），按创建时间升序。
+   * @param processCode 可选工艺过滤，不传时返回全量节点。
+   */
+  listAllNodes(processCode?: string): GraphNode[] {
+    const db = getDatabase();
+    if (processCode) {
+      return db.prepare(
+        'SELECT * FROM cp_graph_nodes WHERE is_active = 1 AND process_code = ? ORDER BY created_at ASC'
+      ).all(processCode) as GraphNode[];
+    }
+    return db.prepare(
+      'SELECT * FROM cp_graph_nodes WHERE is_active = 1 ORDER BY created_at ASC'
+    ).all() as GraphNode[];
+  }
+
+  /**
+   * 阶段 A：列出所有已注册工艺定义（process_defs 表），按 sort_order 升序。
+   */
+  listProcesses(): Array<{ process_code: string; process_name: string; industry: string | null; sort_order: number }> {
+    const db = getDatabase();
+    try {
+      return db.prepare(
+        'SELECT process_code, process_name, industry, sort_order FROM process_defs ORDER BY sort_order ASC, process_name ASC'
+      ).all() as Array<{ process_code: string; process_name: string; industry: string | null; sort_order: number }>;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * P0-A2：查询节点所属类目的可用端口列表。
+   * 节点无类目或类目无 ports_json 时返回 null（表示不限制端口）。
+   */
+  getNodePorts(nodeId: string): string[] | null {
+    const db = getDatabase();
+    const row = db.prepare(`
+      SELECT ecd.ports_json
+      FROM cp_graph_nodes n
+      JOIN equipment_class_defs ecd ON ecd.class_code = n.equipment_class
+      WHERE n.node_id = ? AND n.is_active = 1 AND ecd.is_active = 1
+    `).get(nodeId) as { ports_json: string | null } | undefined;
+    if (!row?.ports_json) return null;
+    try {
+      const ports = JSON.parse(row.ports_json);
+      return Array.isArray(ports) ? (ports as string[]) : null;
+    } catch { return null; }
+  }
+
+  // ── 边 CRUD ───────────────────────────────────────────────────────────────
+
+  /**
+   * 新增边，自动生成 UUID edge_id。
+   * @throws 若 from_node 或 to_node 在 cp_graph_nodes 中不存在（外键约束）
+   */
+  addEdge(params: AddEdgeParams): GraphEdge {
+    const db = getDatabase();
+    const edgeId = uuidv4();
+    db.prepare(`
+      INSERT INTO cp_graph_edges
+        (edge_id, from_node, to_node, edge_type,
+         medium, design_pressure, design_temperature,
+         flow_quantity, flow_unit, design_params_json,
+         is_feedback_loop, from_port, to_port, linked_flow_field_code,
+         is_active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))
+    `).run(
+      edgeId,
+      params.fromNode,
+      params.toNode,
+      params.edgeType ?? 'material',
+      params.medium ?? null,
+      params.designPressure ?? null,
+      params.designTemperature ?? null,
+      params.flowQuantity ?? null,
+      params.flowUnit ?? null,
+      params.designParamsJson ?? null,
+      params.isFeedbackLoop ? 1 : 0,
+      params.fromPort ?? null,
+      params.toPort ?? null,
+      params.linkedFlowFieldCode ?? null,
+    );
+    return this.getEdge(edgeId) as GraphEdge;
+  }
+
+  /**
+   * 按 edge_id 查询单条边（含已软删除）。
+   */
+  getEdge(edgeId: string): GraphEdge | null {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM cp_graph_edges WHERE edge_id = ?'
+    ).get(edgeId) as GraphEdge | null;
+  }
+
+  /**
+   * 更新边字段（仅活跃边可更新）。
+   */
+  updateEdge(edgeId: string, params: UpdateEdgeParams): boolean {
+    const db = getDatabase();
+    const sets: string[] = ["updated_at = datetime('now')"];
+    const vals: unknown[] = [];
+
+    if (params.edgeType !== undefined)          { sets.push('edge_type = ?');          vals.push(params.edgeType); }
+    if (params.medium !== undefined)            { sets.push('medium = ?');             vals.push(params.medium); }
+    if (params.designPressure !== undefined)    { sets.push('design_pressure = ?');    vals.push(params.designPressure); }
+    if (params.designTemperature !== undefined) { sets.push('design_temperature = ?'); vals.push(params.designTemperature); }
+    if (params.flowQuantity !== undefined)      { sets.push('flow_quantity = ?');      vals.push(params.flowQuantity); }
+    if (params.flowUnit !== undefined)          { sets.push('flow_unit = ?');          vals.push(params.flowUnit); }
+    if (params.designParamsJson !== undefined)  { sets.push('design_params_json = ?'); vals.push(params.designParamsJson); }
+    if (params.isFeedbackLoop !== undefined)    { sets.push('is_feedback_loop = ?');   vals.push(params.isFeedbackLoop ? 1 : 0); }
+    if (params.fromPort !== undefined)          { sets.push('from_port = ?');          vals.push(params.fromPort); }
+    if (params.toPort !== undefined)            { sets.push('to_port = ?');            vals.push(params.toPort); }
+    if (params.linkedFlowFieldCode !== undefined) { sets.push('linked_flow_field_code = ?'); vals.push(params.linkedFlowFieldCode); }
+
+    vals.push(edgeId);
+    const result = db.prepare(
+      `UPDATE cp_graph_edges SET ${sets.join(', ')} WHERE edge_id = ? AND is_active = 1`
+    ).run(...vals as Parameters<typeof db.prepare>);
+    return result.changes > 0;
+  }
+
+  /**
+   * 软删除边（is_active → 0）。
+   */
+  softDeleteEdge(edgeId: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      "UPDATE cp_graph_edges SET is_active = 0, updated_at = datetime('now') WHERE edge_id = ?"
+    ).run(edgeId);
+    return result.changes > 0;
+  }
+
+  /**
+   * 列出全部活跃边（is_active=1），按创建时间升序。
+   */
+  listAllEdges(): GraphEdge[] {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM cp_graph_edges WHERE is_active = 1 ORDER BY created_at ASC'
+    ).all() as GraphEdge[];
+  }
+
+  // ── 子图 BFS（WITH RECURSIVE CTE）──────────────────────────────────────────
+
+  /**
+   * 提取以 anchorNodeId 为中心的子图：
+   *   - 向上游追溯 upDepth 层（逆边方向，找谁输入到 anchor）
+   *   - 向下游延伸 downDepth 层（顺边方向，找 anchor 输出到哪）
+   *
+   * 使用 SQLite WITH RECURSIVE 双向 BFS，无需 Neo4j 等图数据库。
+   * 适用于 Phase 5.4 GraphRAG：提取异常工况子图序列化为 YAML 注入 LLM。
+   *
+   * @param anchorNodeId  异常节点 ID（BFS 起点）
+   * @param upDepth       上游追溯深度（默认 2，GraphRAG 推荐值）
+   * @param downDepth     下游延伸深度（默认 1，GraphRAG 推荐值）
+   * @returns             Subgraph（含所有子图节点 + 子图内部边）
+   */
+  getSubgraph(anchorNodeId: string, upDepth = 2, downDepth = 1): Subgraph {
+    const db = getDatabase();
+
+    // ── 阶段1：单次 CTE 收集子图节点 ID 集合 ────────────────────────────────
+    //
+    // 关键设计决策：
+    //   1. UNION（非 UNION ALL）：SQLite WITH RECURSIVE + UNION 每轮自动对结果集去重，
+    //      同一 node_id 只会被加入工作表一次，天然实现真 BFS 语义，
+    //      在有回环边（is_feedback_loop=1）的图上不会无限循环，也不会指数级膨胀。
+    //   2. 单次 CTE：原实现需跑两遍相同 CTE（一次取节点、一次取边），
+    //      改为先取 node_id 集合，再用应用层 IN 子句查边，CTE 计算量减半。
+    //   3. depth 上限：IPC 层已将 upDepth/downDepth 限制在 [0, 5]，此处作为双重保障。
+    //
+    // 参数顺序：anchorId, upDepth, anchorId, downDepth, anchorId
+    const nodeIdRows = db.prepare(`
+      WITH RECURSIVE
+        upstream(node_id, depth) AS (
+          SELECT e.from_node, 1
+          FROM cp_graph_edges e
+          WHERE e.to_node = ? AND e.is_active = 1
+          UNION
+          SELECT e.from_node, u.depth + 1
+          FROM cp_graph_edges e
+          JOIN upstream u ON e.to_node = u.node_id
+          WHERE e.is_active = 1 AND u.depth < ?
+        ),
+        downstream(node_id, depth) AS (
+          SELECT e.to_node, 1
+          FROM cp_graph_edges e
+          WHERE e.from_node = ? AND e.is_active = 1
+          UNION
+          SELECT e.to_node, d.depth + 1
+          FROM cp_graph_edges e
+          JOIN downstream d ON e.from_node = d.node_id
+          WHERE e.is_active = 1 AND d.depth < ?
+        ),
+        all_node_ids(node_id) AS (
+          SELECT ? AS node_id
+          UNION SELECT node_id FROM upstream
+          UNION SELECT node_id FROM downstream
+        )
+      SELECT node_id FROM all_node_ids
+    `).all(anchorNodeId, upDepth, anchorNodeId, downDepth, anchorNodeId) as Array<{ node_id: string }>;
+
+    if (nodeIdRows.length === 0) {
+      return { anchor_node_id: anchorNodeId, nodes: [], edges: [] };
+    }
+
+    const nodeIdSet = nodeIdRows.map(r => r.node_id);
+
+    // ── 阶段2：按 node_id 集合批量查节点（活跃节点） ─────────────────────────
+    const placeholders = nodeIdSet.map(() => '?').join(',');
+    const nodes = db.prepare(
+      `SELECT * FROM cp_graph_nodes WHERE node_id IN (${placeholders}) AND is_active = 1`
+    ).all(...nodeIdSet) as GraphNode[];
+
+    // ── 阶段3：查子图内部边（两端均在集合内的活跃边） ────────────────────────
+    // 双 IN 条件直接命中 idx_cp_graph_edges_from + idx_cp_graph_edges_to 复合索引，
+    // 无需重跑 CTE，O(|E_sub|) 扫描。
+    const edges = db.prepare(`
+      SELECT * FROM cp_graph_edges
+      WHERE from_node IN (${placeholders})
+        AND to_node   IN (${placeholders})
+        AND is_active = 1
+    `).all(...nodeIdSet, ...nodeIdSet) as GraphEdge[];
+
+    return { anchor_node_id: anchorNodeId, nodes, edges };
+  }
+
+  // ── Phase 10：DXF 批量导入 ──────────────────────────────────────────────────
+
+  /**
+   * 批量插入节点（用于 DXF 人工确认后一次性写库）。
+   * 在单个事务中执行，全部成功或全部回滚。
+   *
+   * @param nodes 节点参数数组（不包含 node_id，由 addNode 内部生成 UUID）
+   * @returns 成功写入的节点列表（含 node_id）
+   */
+  batchInsertNodes(nodes: AddNodeParams[]): GraphNode[] {
+    const db = getDatabase();
+    const inserted: GraphNode[] = [];
+    const txn = db.transaction(() => {
+      for (const params of nodes) {
+        const node = this.addNode(params);
+        inserted.push(node);
+      }
+    });
+    txn();
+    return inserted;
+  }
+
+  /**
+   * 批量插入边（用于 DXF 人工确认后一次性写库）。
+   * @param edges 边参数数组（fromNode/toNode 使用 batchInsertNodes 返回的 node_id）
+   * @returns 成功写入的边列表
+   */
+  batchInsertEdges(edges: AddEdgeParams[]): GraphEdge[] {
+    const db = getDatabase();
+    const inserted: GraphEdge[] = [];
+    const txn = db.transaction(() => {
+      for (const params of edges) {
+        // 仅插入两端节点均存在的边
+        const fromExists = this.getNode(params.fromNode);
+        const toExists   = this.getNode(params.toNode);
+        if (fromExists && toExists) {
+          const edge = this.addEdge(params);
+          inserted.push(edge);
+        }
+      }
+    });
+    txn();
+    return inserted;
+  }
+
+  /**
+   * DXF 单事务原子提交：节点和边在同一 SQLite 事务中写入，任一失败整体回滚，
+   * 防止节点已提交而边写入失败导致孤立节点的问题。
+   *
+   * @param nodeParams 节点参数数组
+   * @param edgeParams 边参数数组（from_node/to_node 为已解析的真实 node_id）
+   */
+  batchCommitDxf(
+    nodeParams: AddNodeParams[],
+    edgeParams: AddEdgeParams[]
+  ): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    const db = getDatabase();
+    const insertedNodes: GraphNode[] = [];
+    const insertedEdges: GraphEdge[] = [];
+    db.transaction(() => {
+      for (const p of nodeParams) {
+        insertedNodes.push(this.addNode(p));
+      }
+      for (const p of edgeParams) {
+        const fromExists = this.getNode(p.fromNode);
+        const toExists   = this.getNode(p.toNode);
+        if (fromExists && toExists) {
+          insertedEdges.push(this.addEdge(p));
+        }
+      }
+    })();
+    return { nodes: insertedNodes, edges: insertedEdges };
+  }
+
+  // ── 统计信息 ────────────────────────────────────────────────────────────────
+
+  /**
+   * 返回图谱中活跃节点数和活跃边数（供 Phase 5.5 旧表退役条件检查）。
+   */
+  getStats(): { nodeCount: number; edgeCount: number } {
+    const db = getDatabase();
+    const nodeCount = (db.prepare(
+      'SELECT COUNT(*) AS n FROM cp_graph_nodes WHERE is_active = 1'
+    ).get() as { n: number }).n;
+    const edgeCount = (db.prepare(
+      'SELECT COUNT(*) AS n FROM cp_graph_edges WHERE is_active = 1'
+    ).get() as { n: number }).n;
+    return { nodeCount, edgeCount };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CogniGraph Builder Phase 0 — 字段字典 + 节点-测点绑定 + 批量坐标
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // ── 字段字典 CRUD ────────────────────────────────────────────────────────────
+
+  /**
+   * Upsert 字段字典条目。field_code 全局唯一（§3）。
+   * 若 field_code 已存在则更新（除 field_code 本身外所有字段），否则插入。
+   * 在 IPC 层对"rename field_code"场景额外做唯一性校验。
+   */
+  upsertField(params: UpsertFieldParams): FieldDictionaryEntry {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    // ── #38-A Layer 2（方案 B：命名空间前缀；field_code 仍全局唯一，规则 #8 不破）──────
+    // 目标：允许两个工艺各有"同名"字段，又不打破 field_code 全局唯一这条全代码库铁律。
+    // 做法：仅当 raw field_code 已被【另一具体工艺】占用时，把本次新建落为
+    //   `${process_code}__${raw}` 命名空间码——杜绝 ON CONFLICT(field_code) 把另一工艺的
+    //   字段静默劫持/改写（Layer 1 曾在此处把他工艺字段 process_code 覆盖成本工艺）。
+    // 触发条件三者皆备：①本次写入带具体工艺；②该 raw code 已存在；③既有归属为不同的具体工艺。
+    // 不触发的情形（保持既有行为，零回归）：
+    //   · 同工艺再次 upsert（既有.process_code==本工艺，或本就是 `${pc}__` 前缀码）→ 原地更新，无双前缀；
+    //   · 既有为未分类(process_code IS NULL，共享/本厂自建)→ 沿用 Layer 1「编辑即认领」语义；
+    //   · 本次不带工艺（quick-create / 属性编辑 upsert）→ 不命名空间化。
+    if (params.process_code) {
+      const existed = db.prepare(
+        'SELECT process_code FROM field_dictionary WHERE field_code = ?'
+      ).get(params.field_code) as { process_code: string | null } | undefined;
+      if (existed && existed.process_code && existed.process_code !== params.process_code) {
+        params = { ...params, field_code: `${params.process_code}__${params.field_code}` };
+      }
+    }
+    db.prepare(`
+      INSERT INTO field_dictionary
+        (field_code, field_name, unit, data_type, field_category, standard_field_type,
+         sensitivity_level, masking_required, safe_range_min, safe_range_max,
+         constraint_type, description, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(field_code) DO UPDATE SET
+        field_name          = excluded.field_name,
+        unit                = COALESCE(excluded.unit,                field_dictionary.unit),
+        field_category      = COALESCE(excluded.field_category,      field_dictionary.field_category),
+        standard_field_type = COALESCE(excluded.standard_field_type, field_dictionary.standard_field_type),
+        safe_range_min      = COALESCE(excluded.safe_range_min,       field_dictionary.safe_range_min),
+        safe_range_max      = COALESCE(excluded.safe_range_max,       field_dictionary.safe_range_max),
+        description         = COALESCE(excluded.description,          field_dictionary.description),
+        updated_at          = excluded.updated_at
+        -- 注：data_type / sensitivity_level / masking_required / constraint_type 这四列
+        -- 在 INSERT VALUES 里带非空默认（'number'/'medium'/0/'soft'），若仍写进 DO UPDATE SET，
+        -- 任何"不带该参数"的 upsert（统一字段编辑器/quick-create 等）都会把既有值静默重置成默认值
+        -- （敏感度→medium 等，数据丢失）。故移出主语句，改为下方"显式传入才更新"的隔离写法，
+        -- 与 is_steady_key / precision_abs / lag_minutes 等同口径。
+    `).run(
+      params.field_code,
+      params.field_name,
+      params.unit ?? null,
+      params.data_type ?? 'number',
+      params.field_category ?? null,
+      params.standard_field_type ?? null,
+      params.sensitivity_level ?? 'medium',
+      params.masking_required ?? 0,
+      params.safe_range_min ?? null,
+      params.safe_range_max ?? null,
+      params.constraint_type ?? 'soft',
+      params.description ?? null,
+      now, now,
+    );
+    // P0-B1：is_steady_key 不参与上方 upsert（避免"不带该参数的 upsert 把标记
+    // 静默清零"——quick-create 等多处调用 upsertField 不知道此字段的存在）。
+    // 仅在显式传入时单独更新。
+    if (params.is_steady_key !== undefined) {
+      db.prepare('UPDATE field_dictionary SET is_steady_key = ? WHERE field_code = ?')
+        .run(params.is_steady_key ? 1 : 0, params.field_code);
+    }
+    // P0-C：计量元数据三列同样隔离更新，防止 quick-create 路径清零用户已填写的精度/方法。
+    if (params.precision_abs !== undefined) {
+      db.prepare('UPDATE field_dictionary SET precision_abs = ? WHERE field_code = ?')
+        .run(params.precision_abs ?? null, params.field_code);
+    }
+    if (params.test_method !== undefined) {
+      db.prepare('UPDATE field_dictionary SET test_method = ? WHERE field_code = ?')
+        .run(params.test_method ?? null, params.field_code);
+    }
+    if (params.aliases_json !== undefined) {
+      db.prepare('UPDATE field_dictionary SET aliases_json = ? WHERE field_code = ?')
+        .run(params.aliases_json ?? null, params.field_code);
+    }
+    // P6-2：单调约束同样隔离更新，防止不带该参数的 upsert 把已配置的单调方向清零。
+    if (params.monotonic_json !== undefined) {
+      db.prepare('UPDATE field_dictionary SET monotonic_json = ? WHERE field_code = ?')
+        .run(params.monotonic_json ?? null, params.field_code);
+    }
+    // P0-D3：时滞隔离更新，防止 quick-create 路径清零用户已配置的时滞。
+    if (params.lag_minutes !== undefined) {
+      const lag = Math.max(0, Math.round(Number(params.lag_minutes) || 0));
+      db.prepare('UPDATE field_dictionary SET lag_minutes = ? WHERE field_code = ?')
+        .run(lag, params.field_code);
+    }
+    // G6：物性四列隔离更新，防止不带这些参数的 upsert（如 quick-create）清零已配置的物性信息。
+    if (params.fluid !== undefined) {
+      db.prepare('UPDATE field_dictionary SET fluid = ? WHERE field_code = ?')
+        .run(params.fluid ?? null, params.field_code);
+    }
+    if (params.phase_hint !== undefined) {
+      db.prepare('UPDATE field_dictionary SET phase_hint = ? WHERE field_code = ?')
+        .run(params.phase_hint ?? null, params.field_code);
+    }
+    if (params.is_computed !== undefined) {
+      db.prepare('UPDATE field_dictionary SET is_computed = ? WHERE field_code = ?')
+        .run(params.is_computed ? 1 : 0, params.field_code);
+    }
+    if (params.compute_expr !== undefined) {
+      db.prepare('UPDATE field_dictionary SET compute_expr = ? WHERE field_code = ?')
+        .run(params.compute_expr ?? null, params.field_code);
+    }
+    // #38-A：所属工艺隔离更新（不传不清零，与上方各高级属性同语义）。
+    // 新建路径在 INSERT 后随即落 process_code；quick-create 不传则保留原值。
+    if (params.process_code !== undefined) {
+      db.prepare('UPDATE field_dictionary SET process_code = ? WHERE field_code = ?')
+        .run(params.process_code ?? null, params.field_code);
+    }
+    // 这四列带非空默认（见上 ON CONFLICT 注释），编辑时只在"显式传入"才更新，防止静默重置成默认值。
+    if (params.data_type !== undefined) {
+      db.prepare('UPDATE field_dictionary SET data_type = ? WHERE field_code = ?')
+        .run(params.data_type ?? 'number', params.field_code);
+    }
+    if (params.sensitivity_level !== undefined) {
+      db.prepare('UPDATE field_dictionary SET sensitivity_level = ? WHERE field_code = ?')
+        .run(params.sensitivity_level ?? 'medium', params.field_code);
+    }
+    if (params.masking_required !== undefined) {
+      db.prepare('UPDATE field_dictionary SET masking_required = ? WHERE field_code = ?')
+        .run(params.masking_required ? 1 : 0, params.field_code);
+    }
+    if (params.constraint_type !== undefined) {
+      db.prepare('UPDATE field_dictionary SET constraint_type = ? WHERE field_code = ?')
+        .run(params.constraint_type ?? 'soft', params.field_code);
+    }
+    return db.prepare(
+      'SELECT * FROM field_dictionary WHERE field_code = ?'
+    ).get(params.field_code) as FieldDictionaryEntry;
+  }
+
+  /** 读取单个字段字典条目，不存在返回 null。 */
+  getField(fieldCode: string): FieldDictionaryEntry | null {
+    const db = getDatabase();
+    return (db.prepare(
+      'SELECT * FROM field_dictionary WHERE field_code = ?'
+    ).get(fieldCode) as FieldDictionaryEntry | undefined) ?? null;
+  }
+
+  /** 列出全部字段字典条目（可按 field_category 过滤）。 */
+  /**
+   * 列出字段字典条目。
+   * @param category   可选，按 field_category 过滤。
+   * @param processCode #38-A：可选，按所属工艺过滤——返回该工艺字段 + 未分类字段
+   *                    （process_code IS NULL，本厂自建/历史遗留），不传则返回全部。
+   */
+  listFields(category?: string, processCode?: string | null): FieldDictionaryEntry[] {
+    const db = getDatabase();
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (category) { where.push('field_category = ?'); args.push(category); }
+    if (processCode) { where.push('(process_code = ? OR process_code IS NULL)'); args.push(processCode); }
+    const sql = 'SELECT * FROM field_dictionary'
+      + (where.length ? ' WHERE ' + where.join(' AND ') : '')
+      + ' ORDER BY field_code';
+    return db.prepare(sql).all(...args) as FieldDictionaryEntry[];
+  }
+
+  /** 删除字段字典条目（同时解绑所有节点的该字段）。 */
+  deleteField(fieldCode: string): boolean {
+    const db = getDatabase();
+    db.transaction(() => {
+      db.prepare('DELETE FROM cp_graph_node_metrics WHERE field_code = ?').run(fieldCode);
+      db.prepare('DELETE FROM field_dictionary WHERE field_code = ?').run(fieldCode);
+    })();
+    return true;
+  }
+
+  // ── 节点-测点绑定 ────────────────────────────────────────────────────────────
+
+  /**
+   * 绑定字段到节点（upsert）。
+   * field_code 必须已存在于 field_dictionary，否则抛错（外键约束）。
+   */
+  bindMetric(params: BindMetricParams): GraphNodeMetric {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send, calibration_date, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(node_id, field_code) DO UPDATE SET
+        sort_order       = excluded.sort_order,
+        is_external_send = excluded.is_external_send,
+        calibration_date = COALESCE(excluded.calibration_date, cp_graph_node_metrics.calibration_date)
+    `).run(
+      params.node_id,
+      params.field_code,
+      params.sort_order ?? 0,
+      params.is_external_send ?? 1,
+      params.calibration_date ?? null,
+      now,
+    );
+    return this._getNodeMetricRow(params.node_id, params.field_code);
+  }
+
+  /** 解绑节点上的某个字段测点。 */
+  unbindMetric(nodeId: string, fieldCode: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      'DELETE FROM cp_graph_node_metrics WHERE node_id = ? AND field_code = ?'
+    ).run(nodeId, fieldCode);
+    return result.changes > 0;
+  }
+
+  /** 读取节点上所有绑定测点（JOIN field_dictionary 返回完整元数据）。 */
+  listNodeMetrics(nodeId: string): GraphNodeMetric[] {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT
+        m.id, m.node_id, m.field_code, m.sort_order, m.is_external_send, m.calibration_date, m.created_at,
+        d.field_name, d.unit, d.data_type, d.standard_field_type,
+        d.sensitivity_level, d.safe_range_min, d.safe_range_max
+      FROM cp_graph_node_metrics m
+      JOIN field_dictionary d ON d.field_code = m.field_code
+      WHERE m.node_id = ?
+      ORDER BY m.sort_order, m.id
+    `).all(nodeId) as GraphNodeMetric[];
+  }
+
+  /**
+   * 列出全局所有已绑定的 (field_code → node_id)。
+   * 用于绑定选择器筛除/标记"已被其他节点占用"的字段（field_code 全局唯一 §3）。
+   */
+  listAllBoundFieldCodes(): Array<{ field_code: string; node_id: string }> {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT field_code, node_id FROM cp_graph_node_metrics'
+    ).all() as Array<{ field_code: string; node_id: string }>;
+  }
+
+  /** 按 field_code 列出绑定了该字段的所有节点 ID（用于全局唯一性校验提示）。 */
+  listNodesByField(fieldCode: string): string[] {
+    const db = getDatabase();
+    const rows = db.prepare(
+      'SELECT node_id FROM cp_graph_node_metrics WHERE field_code = ?'
+    ).all(fieldCode) as Array<{ node_id: string }>;
+    return rows.map(r => r.node_id);
+  }
+
+  // ── P0-A1：设备类目 CRUD ──────────────────────────────────────────────────────
+
+  /** 列出所有活跃设备类目定义（按 sort_order 升序） */
+  listEquipmentClasses(): EquipmentClassDef[] {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM equipment_class_defs WHERE is_active = 1 ORDER BY sort_order, class_code'
+    ).all() as EquipmentClassDef[];
+  }
+
+  /**
+   * 新增或更新设备类目定义（INSERT OR REPLACE）。
+   * 内置类目（is_builtin=1）可更新 attr_template_json/icon/sort_order 等，
+   * 但 is_builtin 本身不可通过此接口清零（由 IPC 层校验）。
+   */
+  upsertEquipmentClass(params: UpsertEquipmentClassParams): EquipmentClassDef {
+    const db = getDatabase();
+    // 保留 is_builtin（用 COALESCE 不覆盖已有值）
+    db.prepare(`
+      INSERT INTO equipment_class_defs
+        (class_code, class_name, icon, attr_template_json, ports_json, sort_order, is_builtin, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, COALESCE((SELECT is_builtin FROM equipment_class_defs WHERE class_code=?), 0), 1)
+      ON CONFLICT(class_code) DO UPDATE SET
+        class_name         = excluded.class_name,
+        icon               = excluded.icon,
+        attr_template_json = excluded.attr_template_json,
+        ports_json         = excluded.ports_json,
+        sort_order         = excluded.sort_order,
+        is_active          = 1
+    `).run(
+      params.class_code,
+      params.class_name,
+      params.icon ?? null,
+      params.attr_template_json ?? '[]',
+      params.ports_json ?? null,
+      params.sort_order ?? 0,
+      params.class_code,
+    );
+    return db.prepare(
+      'SELECT * FROM equipment_class_defs WHERE class_code = ?'
+    ).get(params.class_code) as EquipmentClassDef;
+  }
+
+  /**
+   * 删除设备类目定义（软删除：is_active→0）。
+   * 内置类目（is_builtin=1）禁止删除，阻断式报错。
+   */
+  deleteEquipmentClass(classCode: string): boolean {
+    const db = getDatabase();
+    const row = db.prepare(
+      'SELECT is_builtin FROM equipment_class_defs WHERE class_code = ?'
+    ).get(classCode) as { is_builtin: number } | undefined;
+    if (!row) return false;
+    if (row.is_builtin === 1) {
+      throw new Error(`设备类目 "${classCode}" 是内置种子，禁止删除（可在字典管理中将其停用）`);
+    }
+    const result = db.prepare(
+      'UPDATE equipment_class_defs SET is_active = 0 WHERE class_code = ?'
+    ).run(classCode);
+    return result.changes > 0;
+  }
+
+  private _getNodeMetricRow(nodeId: string, fieldCode: string): GraphNodeMetric {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT
+        m.id, m.node_id, m.field_code, m.sort_order, m.is_external_send, m.created_at,
+        d.field_name, d.unit, d.data_type, d.standard_field_type,
+        d.sensitivity_level, d.safe_range_min, d.safe_range_max
+      FROM cp_graph_node_metrics m
+      JOIN field_dictionary d ON d.field_code = m.field_code
+      WHERE m.node_id = ? AND m.field_code = ?
+    `).get(nodeId, fieldCode) as GraphNodeMetric;
+  }
+
+  // ── 批量坐标更新（事务，替代逐个 await）──────────────────────────────────────
+
+  /**
+   * 事务批量更新节点坐标。
+   * 拖拽结束后一次性提交，不再 for...await 逐个 IPC（§B 性能改进）。
+   */
+  batchUpdatePositions(updates: BatchPositionUpdate[]): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const stmt = db.prepare(
+      'UPDATE cp_graph_nodes SET x = ?, y = ?, updated_at = ? WHERE node_id = ?'
+    );
+    db.transaction(() => {
+      for (const u of updates) {
+        stmt.run(u.x, u.y, now, u.node_id);
+      }
+    })();
+  }
+
+  /**
+   * P0-A3：设置节点设备健康基准（上次烧焦/检修完成时刻）+ 可选累计处理量。
+   * 用于"重置健康基准"操作（烧焦/检修完成后调用，运行时长 = now − health_baseline_at）。
+   * cumulativeThroughput 传 undefined 时不动该列（仅更新基准时刻）。
+   */
+  setHealthBaseline(nodeId: string, healthBaselineAt: string | null, cumulativeThroughput?: number | null): boolean {
+    const db = getDatabase();
+    const sets: string[] = ["updated_at = datetime('now')", 'health_baseline_at = ?'];
+    const vals: unknown[] = [healthBaselineAt];
+    if (cumulativeThroughput !== undefined) { sets.push('cumulative_throughput = ?'); vals.push(cumulativeThroughput); }
+    vals.push(nodeId);
+    const result = db.prepare(
+      `UPDATE cp_graph_nodes SET ${sets.join(', ')} WHERE node_id = ? AND is_active = 1`
+    ).run(...vals as Parameters<typeof db.prepare>);
+    return result.changes > 0;
+  }
+}
+
+export const graphRepository = new GraphRepository();

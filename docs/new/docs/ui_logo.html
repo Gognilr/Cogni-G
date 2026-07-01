@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策·CogniPlant 高性能人机界面(HMI)预览系统</title>
+  
+  <!-- 预载入 Inter 和 JetBrains Mono 字体，保证在浏览器中渲染出最纯粹的工效学防疲劳效果 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+  <style>
+    /* ==========================================================================
+       1. 工业级设计令牌字典 (Design Tokens) - 永久规范定义
+       ========================================================================== */
+    :root {
+      /* 深色模式：消除光晕效应与视网膜残像的消光微纳冷灰体系 */
+      --color-bg-base:      #14171E; /* 最底层消光吸光碳黑 */
+      --color-bg-surface:   #1C1F2A; /* 标准卡片、面板背景色 */
+      --color-bg-elevated:  #252936; /* 悬停、下拉、弹窗背景色 */
+      
+      --color-border-subtle: rgba(255, 255, 255, 0.04); /* 极弱无感对齐格线 */
+      --color-border-base:   rgba(255, 255, 255, 0.08); /* 标准边界分割线 */
+      
+      --color-text-primary: #DDE3EC; /* 核心工艺数字、重要标题 (消光乳白) */
+      --color-text-regular: #94A1B5; /* 正文、参数描述、键值对标签 */
+      --color-text-muted:   #5C6A7F; /* 占位符、数据单位、非核心注释 */
+
+      /* ISA-101 规范语义状态色：平时一片灰，有事一眼瞅 */
+      --color-status-safe:     #10B981; /* 正常/就绪/执行成功 (静默正绿) */
+      --color-status-warning:  #EAB308; /* 偏离预警/中度风险 (温和琥珀黄) */
+      --color-status-critical: #F43F5E; /* 物理阻断/极高危/P1 (冷调暗红) */
+      --color-status-info:     #3B82F6; /* AI建议/系统提示/配置引导 (消光工业蓝) */
+
+      /* 几何、字体与空间节奏 */
+      --font-family-base: "Inter", -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+      --font-family-mono: "JetBrains Mono", "Roboto Mono", monospace; /* 物理防错觉数字 */
+      
+      --text-xs: 11px;
+      --text-sm: 13px;
+      --text-base: 14px;
+      --text-lg: 16px;
+      --text-xl: 22px;
+      
+      --space-xs: 4px;
+      --space-sm: 8px;
+      --space-md: 16px;
+      --space-lg: 24px;
+      
+      --radius-md: 6px;
+      --shadow-base: 0 4px 16px rgba(0, 0, 0, 0.35); /* 沉稳的吸光重阴影 */
+    }
+
+    /* 浅色模式：仿纸张质感消光浅灰白体系，用于光照充足的科研实验室 */
+    .light-theme {
+      --color-bg-base:      #F3F5F8; /* 纸张质感消光灰白 */
+      --color-bg-surface:   #FFFFFF; /* 亮色面板 */
+      --color-bg-elevated:  #E8ECF2; 
+      
+      --color-border-subtle: rgba(0, 0, 0, 0.04);
+      --color-border-base:   rgba(0, 0, 0, 0.08);
+      
+      --color-text-primary: #1C1F26; /* 深炭灰 */
+      --color-text-regular: #556275; /* 中灰描述 */
+      --color-text-muted:   #8C9BAF; 
+
+      --color-status-safe:     #059669; /* 稍微深一点的绿，保证对比度 */
+      --color-status-warning:  #D97706; 
+      --color-status-critical: #DC2626; 
+      --color-status-info:     #2563EB; 
+
+      --shadow-base: 0 4px 16px rgba(0, 0, 0, 0.08);
+    }
+
+    /* ================= ==========================================
+       2. 基础应用与抗疲劳视觉规约
+       ========================================================== */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--color-bg-base);
+      color: var(--color-text-primary);
+      font-family: var(--font-family-base);
+      -webkit-font-smoothing: antialiased;
+      height: 100vh;
+      overflow: hidden;
+      transition: background 0.2s, color 0.2s;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      outline: none;
+      background: none;
+      font-family: inherit;
+    }
+
+    /* 物理等宽数字类 */
+    .industrial-value {
+      font-family: var(--font-family-mono) !important;
+      font-variant-numeric: tabular-nums lining-nums;
+      letter-spacing: -0.01em;
+      text-align: right;
+    }
+
+    /* ================= ==========================================
+       3. 壳层空间布局 (Dashboard Shell)
+       ========================================================== */
+    .layout-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    /* 顶部状态栏 */
+    .sys-header {
+      height: 56px;
+      background: var(--color-bg-surface);
+      border-bottom: 1px solid var(--color-border-base);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--space-lg);
+      z-index: 10;
+    }
+
+    .brand-container {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    .brand-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 核心苯环 SVG Logo 动画效果 */
+    .brand-icon svg path {
+      transition: stroke-dasharray 0.5s ease;
+    }
+    .brand-icon:hover svg path {
+      stroke-dasharray: 100;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.1;
+    }
+
+    .brand-name {
+      font-size: var(--text-lg);
+      font-weight: 700;
+      color: var(--color-text-primary);
+      letter-spacing: 0.12em;
+    }
+
+    .brand-sub {
+      font-family: var(--font-family-mono);
+      font-size: 9px;
+      font-weight: 600;
+      color: var(--color-text-muted);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: var(--space-md);
+    }
+
+    .global-indicator {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      font-size: var(--text-sm);
+      color: var(--color-text-regular);
+      background: var(--color-bg-elevated);
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-subtle);
+    }
+
+    .indicator-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--color-status-safe);
+    }
+
+    .theme-toggle {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-md);
+      background: var(--color-bg-elevated);
+      border: 1px solid var(--color-border-base);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-text-primary);
+      font-size: 14px;
+      transition: background 0.15s;
+    }
+    .theme-toggle:hover {
+      background: var(--color-border-base);
+    }
+
+    /* 布局主体 */
+    .layout-body {
+      display: flex;
+      flex: 1;
+      height: calc(100vh - 56px);
+      overflow: hidden;
+    }
+
+    /* 左侧垂直导航栏 */
+    .sys-sidebar {
+      width: 220px;
+      background: var(--color-bg-surface);
+      border-right: 1px solid var(--color-border-base);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: var(--space-md) 0;
+    }
+
+    .nav-list {
+      list-style: none;
+    }
+
+    .nav-item {
+      padding: 12px var(--space-lg);
+      font-size: var(--text-sm);
+      color: var(--color-text-regular);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      transition: all 0.15s;
+      border-left: 3px solid transparent;
+      font-weight: 500;
+    }
+    .nav-item:hover {
+      background: var(--color-bg-elevated);
+      color: var(--color-text-primary);
+    }
+    .nav-item.active {
+      background: rgba(59, 130, 246, 0.05);
+      color: var(--color-status-info);
+      border-left-color: var(--color-status-info);
+    }
+
+    /* 动态工作区 */
+    .sys-workspace {
+      flex: 1;
+      padding: var(--space-lg);
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+    }
+
+    /* ================= ==========================================
+       4. 模块视图与卡片组件
+       ========================================================== */
+    .module-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .module-title {
+      font-size: var(--text-lg);
+      font-weight: 700;
+      color: var(--color-text-primary);
+    }
+
+    /* 双列响应式栅格 */
+    .grid-container {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: var(--space-lg);
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .grid-container {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel-card {
+      background: var(--color-bg-surface);
+      border: 1px solid var(--color-border-base);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-base);
+      padding: var(--space-lg);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+    }
+
+    .panel-card-title {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--color-text-muted);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      border-bottom: 1px solid var(--color-border-subtle);
+      padding-bottom: var(--space-sm);
+    }
+
+    /* ================= ==========================================
+       5. 减光级高性能工艺参数表（高防错）
+       ========================================================== */
+    .gw-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .gw-table th {
+      color: var(--color-text-muted);
+      font-size: var(--text-xs);
+      font-weight: 600;
+      text-align: left;
+      padding: var(--space-sm) var(--space-md);
+      border-bottom: 2px solid var(--color-border-base);
+    }
+
+    .gw-table td {
+      padding: 10px var(--space-md);
+      font-size: var(--text-sm);
+      border-bottom: 1px solid var(--color-border-subtle);
+      color: var(--color-text-regular);
+      transition: background-color 0.1s;
+    }
+
+    /* 极弱斑马纹 */
+    .gw-table tr:nth-child(even) td {
+      background-color: rgba(255, 255, 255, 0.01);
+    }
+
+    /* 横向视线微引导导轨 */
+    .gw-table tr:hover td {
+      background-color: rgba(59, 130, 246, 0.06) !important;
+      color: var(--color-text-primary);
+    }
+
+    /* 数据单位视觉降级 */
+    .unit-col {
+      color: var(--color-text-muted);
+      font-size: var(--text-xs);
+      padding-left: var(--space-xs);
+    }
+
+    /* ================= ==========================================
+       6. 符合 ISA-101 规范的 AI 推荐卡片
+       ========================================================== */
+    .rec-card-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+    }
+
+    .gw-rec-card {
+      position: relative;
+      background: var(--color-bg-elevated);
+      border: 1px solid var(--color-border-base);
+      border-radius: var(--radius-md);
+      padding: var(--space-md) var(--space-lg);
+      padding-left: calc(var(--space-lg) + 6px);
+      box-shadow: var(--shadow-base);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+
+    /* 取消大刺眼底色，仅保留左侧 4px 状态指示带 */
+    .gw-rec-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 4px;
+      background: var(--color-status-info); /* 默认工业蓝 */
+    }
+
+    /* 报警、优先级层级色带分发 */
+    .gw-rec-card.p1::before { background: var(--color-status-critical); } /* 高危调控 (暗红) */
+    .gw-rec-card.p2::before { background: var(--color-status-warning); }  /* 预警调控 (琥珀) */
+    .gw-rec-card.p4::before { background: var(--color-status-safe); }     /* 恢复达标 (正绿) */
+
+    .rec-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .rec-tag {
+      font-size: var(--text-xs);
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: var(--radius-md);
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .p1 .rec-tag { color: var(--color-status-critical); background: rgba(244, 63, 94, 0.08); }
+    .p2 .rec-tag { color: var(--color-status-warning); background: rgba(234, 179, 8, 0.08); }
+
+    .rec-title {
+      font-size: var(--text-base);
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+
+    .rec-range {
+      font-size: var(--text-sm);
+      color: var(--color-text-regular);
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    .rec-range strong {
+      font-size: var(--text-lg);
+      color: var(--color-text-primary);
+    }
+
+    .rec-reasoning {
+      background: rgba(0, 0, 0, 0.1);
+      border-left: 2px solid var(--color-border-base);
+      padding: var(--space-sm) var(--space-md);
+      font-size: var(--text-xs);
+      color: var(--color-text-regular);
+      line-height: 1.5;
+    }
+
+    .rec-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--space-sm);
+      margin-top: var(--space-xs);
+    }
+
+    .btn-action {
+      font-size: var(--text-xs);
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-base);
+      transition: all 0.15s;
+    }
+
+    .btn-accept {
+      background: var(--color-status-safe);
+      border-color: var(--color-status-safe);
+      color: #FFFFFF !important;
+    }
+    .btn-accept:hover {
+      opacity: 0.9;
+    }
+
+    .btn-reject {
+      color: var(--color-text-regular);
+      background: var(--color-bg-base);
+    }
+    .btn-reject:hover {
+      background: var(--color-border-base);
+      color: var(--color-text-primary);
+    }
+
+    /* ================= ==========================================
+       7. 交互式驳回弹窗 (Structured Popover Mock)
+       ========================================================== */
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.6);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+
+    .modal-card {
+      background: var(--color-bg-surface);
+      border: 1px solid var(--color-border-base);
+      border-radius: var(--radius-md);
+      padding: var(--space-lg);
+      width: 420px;
+      box-shadow: var(--shadow-base);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+    }
+
+    .modal-title {
+      font-size: var(--text-base);
+      font-weight: 700;
+      color: var(--color-text-primary);
+    }
+
+    .reject-reasons {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+
+    .reason-option {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      font-size: var(--text-sm);
+      color: var(--color-text-regular);
+      cursor: pointer;
+    }
+
+    .reason-option input {
+      cursor: pointer;
+    }
+
+    /* 吐司轻提示 */
+    .toast-container {
+      position: fixed;
+      bottom: var(--space-lg);
+      right: var(--space-lg);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+
+    .toast {
+      background: var(--color-bg-elevated);
+      border: 1px solid var(--color-border-base);
+      border-left: 4px solid var(--color-status-info);
+      padding: 12px var(--space-lg);
+      border-radius: var(--radius-md);
+      font-size: var(--text-sm);
+      color: var(--color-text-primary);
+      box-shadow: var(--shadow-base);
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      animation: slideIn 0.2s ease-out;
+    }
+
+    @keyframes slideIn {
+      from { transform: translateX(100%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="layout-shell">
+    <!-- 顶部状态栏 -->
+    <header class="sys-header">
+      <div class="brand-container">
+        <!-- 苯环第一性原理 SVG Logo (完全由代码原生渲染，零图片损耗) -->
+        <div class="brand-icon">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="28" height="28">
+            <polygon points="60,10 105,36 105,88 60,114 15,88 15,36" fill="none" stroke="#475569" stroke-width="5" stroke-linejoin="round"/>
+            <polygon points="60,20 96,40.8 96,82.4 60,103.2 24,82.4 24,40.8" fill="none" stroke="rgba(255, 255, 255, 0.05)" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M 30,80 C 15,45 60,20 60,60 C 60,100 105,75 90,40" fill="none" stroke="#3B82F6" stroke-width="6" stroke-linecap="round"/>
+            <circle cx="60" cy="60" r="10" fill="#10B981" stroke="#14171E" stroke-width="3"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">工智策</span>
+          <span class="brand-sub">CogniPlant</span>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="global-indicator">
+          <span class="indicator-dot"></span>
+          <span>系统状态：正常运行</span>
+        </div>
+        <button class="theme-toggle" id="btnThemeToggle" title="切换明暗主题">🌙</button>
+      </div>
+    </header>
+
+    <div class="layout-body">
+      <!-- 左侧垂直导航 -->
+      <nav class="sys-sidebar">
+        <ul class="nav-list">
+          <li class="nav-item active" data-view="ce-balance">📊 工智策 · 衡</li>
+          <li class="nav-item" data-view="ce-link">📦 工智策 · 界</li>
+          <li class="nav-item" data-view="ce-causal">⚖️ 工智策 · 演</li>
+        </ul>
+        <div style="padding: 0 var(--space-lg); font-size: var(--text-xs); color: var(--color-text-muted);">
+          内部技术核算版本 V2.0
+        </div>
+      </nav>
+
+      <!-- 动态主工作区 -->
+      <main class="sys-workspace">
+        
+        <!-- 顶层模块名 -->
+        <div class="module-header">
+          <div class="module-title" id="moduleTitle">工智策 · 衡 (物理守恒预测及诊断)</div>
+          <div style="font-size: var(--text-sm); color: var(--color-text-muted);">
+            分析批次: <span class="industrial-value" style="font-size: var(--text-sm);">#20260528-01</span>
+          </div>
+        </div>
+
+        <!-- 双列布局容器 -->
+        <div class="grid-container">
+          
+          <!-- 左侧列：工艺高密测量参数表 (带十字视线引导) -->
+          <div class="panel-card">
+            <h3 class="panel-card-title">工艺现场核心测量参数组</h3>
+            <table class="gw-table">
+              <thead>
+                <tr>
+                  <th style="width: 50%;">物理量参数名称 (脱敏代码)</th>
+                  <th style="text-align: right; width: 30%;">实测工况数值</th>
+                  <th style="text-align: left; padding-left: var(--space-xs); width: 20%;">量纲单位</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>重整反应器一炉入口温度 (VAR-01)</td>
+                  <td class="industrial-value">485.10</td>
+                  <td class="unit-col">°C</td>
+                </tr>
+                <tr>
+                  <td>核心重整催化剂床层温差 (VAR-02)</td>
+                  <td class="industrial-value">12.50</td>
+                  <td class="unit-col">°C</td>
+                </tr>
+                <tr>
+                  <td>重整反应器顶运行压力 (VAR-03)</td>
+                  <td class="industrial-value">1.82</td>
+                  <td class="unit-col">MPa</td>
+                </tr>
+                <tr>
+                  <td>重整反应循环氢流量 (VAR-04)</td>
+                  <td class="industrial-value">132050.00</td>
+                  <td class="unit-col">Nm³/h</td>
+                </tr>
+                <tr>
+                  <td>精制进料杂质相对偏移量 (VAR-05)</td>
+                  <td class="industrial-value">+0.85</td>
+                  <td class="unit-col">无量纲</td>
+                </tr>
+                <tr>
+                  <td>产物重整纯度指标 (VAR-06)</td>
+                  <td class="industrial-value">98.12</td>
+                  <td class="unit-col">%</td>
+                </tr>
+              </tbody>
+            </table>
+            <div style="font-size: var(--text-xs); color: var(--color-text-muted); text-align: right;">
+              * 提示：鼠标划过表格行可自动体验高防错“横向视线引导光轨”。
+            </div>
+          </div>
+
+          <!-- 右侧列：弱化大色块的 HMI 调优推荐卡片 (ISA-101 规范) -->
+          <div class="panel-card" style="gap: var(--space-sm);">
+            <h3 class="panel-card-title">工智策·诊断优化控制方案</h3>
+            
+            <div class="rec-card-list" id="recList">
+              
+              <!-- 推荐卡片 1 (高危级 - P1指示带) -->
+              <div class="gw-rec-card p1" id="rec-card-1">
+                <div class="rec-header">
+                  <span class="rec-tag">P1 紧急安全限制</span>
+                  <span style="font-size: var(--text-xs); color: var(--color-text-muted);">置信度：极高</span>
+                </div>
+                <div class="rec-title">降低重整催化剂床层温差控制上限</div>
+                <div class="rec-range">
+                  建议控制范围: 
+                  <span class="industrial-value">8.00</span> ~ <span class="industrial-value">10.00</span>
+                  <span class="unit-col">°C</span>
+                </div>
+                <div class="rec-reasoning">
+                  【因果推演】：进料杂质相对偏移度已达 +0.85 极限值。继续保持 12.50°C 温差将触发催化剂表面极速结焦积碳，缩短活性寿命 40% 以上。
+                </div>
+                <div class="rec-actions">
+                  <button class="btn-action btn-reject" onclick="openRejectModal(1)">驳回</button>
+                  <button class="btn-action btn-accept" onclick="acceptRecommendation(1)">采纳执行</button>
+                </div>
+              </div>
+
+              <!-- 推荐卡片 2 (中度级 - P2指示带) -->
+              <div class="gw-rec-card p2" id="rec-card-2">
+                <div class="rec-header">
+                  <span class="rec-tag">P2 预警控制对策</span>
+                  <span style="font-size: var(--text-xs); color: var(--color-text-muted);">置信度：中等</span>
+                </div>
+                <div class="rec-title">提高重整反应循环氢流量</div>
+                <div class="rec-range">
+                  建议控制下限: 
+                  <strong>135000.00</strong>
+                  <span class="unit-col">Nm³/h</span>
+                </div>
+                <div class="rec-reasoning">
+                  【物理守恒约束】：通过热动能守恒逆向求解，在当前反应温度下，提升循环氢流量可将杂质结焦副反应发生率稀释 12.3%，并满足床层热力平衡。
+                </div>
+                <div class="rec-actions">
+                  <button class="btn-action btn-reject" onclick="openRejectModal(2)">驳回</button>
+                  <button class="btn-action btn-accept" onclick="acceptRecommendation(2)">采纳执行</button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- 结构化驳回原因对话框 (模拟闭环管教) -->
+  <div class="modal-overlay" id="rejectModal">
+    <div class="modal-card">
+      <div class="modal-title">请勾选驳回该优化建议的物理隐藏约束</div>
+      <div style="font-size: var(--text-xs); color: var(--color-text-muted);">
+        系统将通过贝叶斯有向图学习您的知识，下次大模型调用将自动避免提出此类不切实际的方案。
+      </div>
+      
+      <div class="reject-reasons">
+        <label class="reason-option">
+          <input type="radio" name="reject-reason" value="超越当前机泵物理负荷裕度" checked>
+          <span>超越当前机泵物理负荷裕度</span>
+        </label>
+        <label class="reason-option">
+          <input type="radio" name="reject-reason" value="催化剂已入活性末期，无法承受温度骤变">
+          <span>催化剂已入活性末期，无法承受温度骤变</span>
+        </label>
+        <label class="reason-option">
+          <input type="radio" name="reject-reason" value="与当前的工艺生产排产计划冲突">
+          <span>与当前的工艺生产排产计划冲突</span>
+        </label>
+        <label class="reason-option">
+          <input type="radio" name="reject-reason" value="其它非数字化工艺安全红线约束">
+          <span>其它非数字化工艺安全红线约束</span>
+        </label>
+      </div>
+
+      <div class="rec-actions" style="margin-top: var(--space-sm);">
+        <button class="btn-action btn-reject" onclick="closeRejectModal()">取消</button>
+        <button class="btn-action btn-accept" onclick="submitReject()">提交，反向训练 AI</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示容器 -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    // ==========================================================================
+    // 8. 交互控制逻辑 (主题、路由、模拟专家反馈闭环)
+    // ==========================================================================
+    let currentTheme = 'dark';
+    let activeCardId = null;
+
+    // 主题切换
+    const btnThemeToggle = document.getElementById('btnThemeToggle');
+    btnThemeToggle.addEventListener('click', () => {
+      const body = document.body;
+      if (currentTheme === 'dark') {
+        body.classList.add('light-theme');
+        btnThemeToggle.textContent = '☀️';
+        currentTheme = 'light';
+        showToast('已切换至纸张消光浅色体系（抗雪盲疲劳）', 'info');
+      } else {
+        body.classList.remove('light-theme');
+        btnThemeToggle.textContent = '🌙';
+        currentTheme = 'dark';
+        showToast('已切换至低能耗深炭灰体系（抗眩光疲劳）', 'info');
+      }
+    });
+
+    // 导航栏切换模拟
+    const navItems = document.querySelectorAll('.nav-item');
+    const moduleTitle = document.getElementById('moduleTitle');
+    navItems.forEach(item => {
+      item.addEventListener('click', () => {
+        navItems.forEach(i => i.classList.remove('active'));
+        item.classList.add('active');
+        const viewName = item.textContent;
+        moduleTitle.textContent = viewName + ' (诊断及运行面板)';
+        showToast(`已成功路由至：${viewName}`, 'info');
+      });
+    });
+
+    // 采纳建议模拟
+    function acceptRecommendation(id) {
+      const card = document.getElementById(`rec-card-${id}`);
+      card.style.transition = 'all 0.3s';
+      card.style.opacity = '0.4';
+      card.style.pointerEvents = 'none';
+      showToast(`专家采纳执行成功！正在生成案例复盘数据并反馈归档...`, 'success');
+    }
+
+    // 打开驳回弹窗
+    function openRejectModal(id) {
+      activeCardId = id;
+      document.getElementById('rejectModal').style.display = 'flex';
+    }
+
+    // 关闭驳回弹窗
+    function closeRejectModal() {
+      document.getElementById('rejectModal').style.display = 'none';
+      activeCardId = null;
+    }
+
+    // 提交结构化驳回（模拟贝叶斯图与 dynamic few-shot 训练）
+    function submitReject() {
+      const selectedReason = document.querySelector('input[name="reject-reason"]:checked').value;
+      const card = document.getElementById(`rec-card-${activeCardId}`);
+      
+      // 动画淡出
+      card.style.transition = 'all 0.3s';
+      card.style.transform = 'scale(0.95)';
+      card.style.opacity = '0';
+      setTimeout(() => {
+        card.style.display = 'none';
+      }, 300);
+
+      closeRejectModal();
+      
+      // 模拟反馈闭环：提示已反馈大模型并完成了因果网反哺
+      showToast(`驳回成功！已向 SQLite 专家经验库追加：【${selectedReason}】约束。下次模型调用将自动对此对齐避坑。`, 'warning');
+    }
+
+    // Toast 组件实现
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      toast.className = 'toast';
+      
+      let indicatorColor = 'var(--color-status-info)';
+      if (type === 'success') indicatorColor = 'var(--color-status-safe)';
+      if (type === 'warning') indicatorColor = 'var(--color-status-warning)';
+      
+      toast.style.borderLeftColor = indicatorColor;
+      toast.innerHTML = `
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: ${indicatorColor};"></span>
+        <span>${message}</span>
+      `;
+      
+      container.appendChild(toast);
+      
+      setTimeout(() => {
+        toast.style.transition = 'opacity 0.2s';
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 200);
+      }, 4000);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,1212 @@
+{
+  "manifest": {
+    "pack_id": "builtin-aromatics",
+    "pack_name": "芳烃抽提标准装置（预制模板）",
+    "industry": "aromatics_extraction",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "aromatics",
+    "created_at": "2026-06-22T01:09:11.847Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "rotating_disc_extractor",
+        "class_name": "转盘萃取塔",
+        "icon": "🔄",
+        "sort_order": 85,
+        "attr_template": [
+          {
+            "key": "disc_speed_rpm",
+            "label": "转盘转速",
+            "unit": "rpm",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "theoretical_stages",
+            "label": "理论级数",
+            "unit": "级",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "heavy_feed",
+          "light_feed",
+          "extract",
+          "raffinate"
+        ]
+      },
+      {
+        "class_code": "solvent_regenerator",
+        "class_name": "溶剂再生塔",
+        "icon": "♻️",
+        "sort_order": 86,
+        "attr_template": [
+          {
+            "key": "heat_duty_kw",
+            "label": "加热负荷",
+            "unit": "kW",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "rich_solvent_in",
+          "lean_solvent_out",
+          "aromatics_vapor"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "ARX-EXT",
+        "area_name": "抽提区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "ARX-REC",
+        "area_name": "溶剂回收区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "ARX-DIST",
+        "area_name": "芳烃精馏区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "ARX-EXT-EXTRACT",
+        "stage_name": "液液抽提",
+        "area_code": "ARX-EXT",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ARX-REC-STRIP",
+        "stage_name": "溶剂汽提回收",
+        "area_code": "ARX-REC",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ARX-DIST-BTX",
+        "stage_name": "BTX 精馏",
+        "area_code": "ARX-DIST",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ARX-DIST-MX",
+        "stage_name": "二甲苯分离",
+        "area_code": "ARX-DIST",
+        "sort_order": 2
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-ARX-FEED",
+        "material_name": "重整生成油",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "芳烃抽提原料（重整生成油）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "arx_rm_feed_arene",
+            "field_name": "芳烃含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-ARX-SOLVENT",
+        "material_name": "环丁砜溶剂",
+        "material_category": "公用工程",
+        "default_unit": "t",
+        "description": "芳烃抽提溶剂",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "arx_rm_solvent_purity",
+            "field_name": "溶剂纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-ARX-BENZENE",
+        "product_name": "苯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "苯产品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "arx_prod_benzene_purity",
+            "field_name": "苯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-ARX-TOLUENE",
+        "product_name": "甲苯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "甲苯产品",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "arx_prod_toluene_purity",
+            "field_name": "甲苯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-ARX-RAFFINATE",
+        "product_name": "抽余油",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "抽余非芳烃组分",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "arx_prod_raffinate_arene",
+            "field_name": "芳烃残留",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-ARX-MX",
+        "product_name": "混合二甲苯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "混合二甲苯（含 PX/OX/MX）",
+        "sort_order": 4,
+        "metrics": [
+          {
+            "field_code": "arx_prod_mx_purity",
+            "field_name": "MX 纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-ARX-HEAVY",
+        "product_name": "重芳烃",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "C9+ 重芳烃副产",
+        "sort_order": 5,
+        "metrics": [
+          {
+            "field_code": "arx_prod_heavy_arene",
+            "field_name": "重芳烃",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "arx_extract_temp",
+        "field_name": "抽提温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 60,
+        "safe_range_max": 130,
+        "description": "液液抽提操作温度，影响选择性与收率"
+      },
+      {
+        "field_code": "arx_solvent_ratio",
+        "field_name": "溶剂比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 2,
+        "safe_range_max": 5,
+        "description": "溶剂与进料质量比，影响抽提效果"
+      },
+      {
+        "field_code": "arx_extractor_pressure",
+        "field_name": "抽提塔压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.3,
+        "safe_range_max": 0.8,
+        "description": "抽提塔操作压力"
+      },
+      {
+        "field_code": "arx_benzene_col_top_temp",
+        "field_name": "苯塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 78,
+        "safe_range_max": 95,
+        "description": "苯精馏塔顶温度，控制苯纯度"
+      },
+      {
+        "field_code": "arx_solvent_water",
+        "field_name": "溶剂含水",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 8,
+        "description": "环丁砜溶剂含水量，影响选择性"
+      },
+      {
+        "field_code": "arx_toluene_col_top_temp",
+        "field_name": "甲苯塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 108,
+        "safe_range_max": 115,
+        "description": "甲苯精馏塔顶温度"
+      },
+      {
+        "field_code": "arx_stripper_bottom_temp",
+        "field_name": "汽提塔底温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 160,
+        "safe_range_max": 190,
+        "description": "溶剂汽提塔底温度，回收溶剂"
+      },
+      {
+        "field_code": "arx_extract_yield",
+        "field_name": "芳烃抽出率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 95,
+        "safe_range_max": 99.5,
+        "description": "芳烃从原料中抽出的回收率"
+      },
+      {
+        "field_code": "arx_solvent_loss",
+        "field_name": "溶剂损耗",
+        "unit": "kg/t产品",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.5,
+        "safe_range_max": 3,
+        "description": "溶剂单位消耗量"
+      },
+      {
+        "field_code": "arx_rm_feed_arene",
+        "field_name": "进料芳烃含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 50,
+        "safe_range_max": 75,
+        "description": "重整生成油原料芳烃含量"
+      },
+      {
+        "field_code": "arx_rm_solvent_purity",
+        "field_name": "抽提溶剂纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 95,
+        "safe_range_max": 99.9,
+        "description": "环丁砜溶剂纯度"
+      },
+      {
+        "field_code": "arx_rm_feed_nonarene",
+        "field_name": "进料非芳烃含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 25,
+        "safe_range_max": 50,
+        "description": "非芳烃（烷烃+环烷烃）含量"
+      },
+      {
+        "field_code": "arx_rm_feed_c9plus",
+        "field_name": "进料 C9+ 重芳烃",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "重芳烃含量，过高影响精馏负荷"
+      },
+      {
+        "field_code": "arx_prod_benzene_purity",
+        "field_name": "苯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.95,
+        "description": "苯产品纯度，核心质量指标"
+      },
+      {
+        "field_code": "arx_prod_toluene_purity",
+        "field_name": "甲苯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "甲苯产品纯度"
+      },
+      {
+        "field_code": "arx_prod_mx_purity",
+        "field_name": "混合二甲苯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 95,
+        "safe_range_max": 99,
+        "description": "混合二甲苯（MX）纯度"
+      },
+      {
+        "field_code": "arx_prod_raffinate_arene",
+        "field_name": "抽余油芳烃残留",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 3,
+        "description": "抽余油中残留芳烃含量"
+      },
+      {
+        "field_code": "arx_prod_heavy_arene",
+        "field_name": "重芳烃副产",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "重芳烃（C9+）副产比例"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "arx_extract_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_solvent_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_extractor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_benzene_col_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_solvent_water",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_toluene_col_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_stripper_bottom_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_extract_yield",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_solvent_loss",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "arx_rm_feed_arene",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_rm_solvent_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_rm_feed_nonarene",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_rm_feed_c9plus",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_prod_benzene_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_prod_toluene_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_prod_mx_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_prod_raffinate_arene",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "arx_prod_heavy_arene",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "arx_extract_temp",
+        "param_name": "抽提温度",
+        "min_value": 40,
+        "max_value": 160,
+        "unit": "℃"
+      },
+      {
+        "param_code": "arx_solvent_ratio",
+        "param_name": "溶剂比",
+        "min_value": 1,
+        "max_value": 8,
+        "unit": ""
+      },
+      {
+        "param_code": "arx_benzene_col_top_temp",
+        "param_name": "苯塔顶温度",
+        "min_value": 70,
+        "max_value": 100,
+        "unit": "℃"
+      },
+      {
+        "param_code": "arx_toluene_col_top_temp",
+        "param_name": "甲苯塔顶温度",
+        "min_value": 100,
+        "max_value": 120,
+        "unit": "℃"
+      },
+      {
+        "param_code": "arx_stripper_bottom_temp",
+        "param_name": "汽提塔底温度",
+        "min_value": 140,
+        "max_value": 210,
+        "unit": "℃"
+      },
+      {
+        "param_code": "arx_extractor_pressure",
+        "param_name": "抽提塔压力",
+        "min_value": 0.1,
+        "max_value": 1,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "arx_extract_yield",
+        "param_name": "芳烃抽出率",
+        "min_value": 80,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "arx_solvent_water",
+        "param_name": "溶剂含水",
+        "min_value": 0,
+        "max_value": 15,
+        "unit": "%"
+      },
+      {
+        "param_code": "arx_solvent_loss",
+        "param_name": "溶剂损耗",
+        "min_value": 0,
+        "max_value": 10,
+        "unit": "kg/t产品"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "ARX-RULE-EXTRACT-TEMP",
+        "rule_name": "抽提温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_extract_temp",
+        "trigger_expression": "arx_extract_temp < 60 OR arx_extract_temp > 130",
+        "lower_bound": 60,
+        "upper_bound": 130,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "液液抽提操作温度过高溶剂选择性下降、过低相分离恶化，越出安全边界阻断并复核"
+      },
+      {
+        "rule_code": "ARX-RULE-SOLVENT-RATIO",
+        "rule_name": "溶剂比下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_solvent_ratio",
+        "trigger_expression": "arx_solvent_ratio < 2",
+        "lower_bound": 2,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "溶剂比过低将显著降低芳烃抽提收率与纯度"
+      },
+      {
+        "rule_code": "ARX-RULE-EXTRACTOR-PRESS",
+        "rule_name": "抽提塔压力限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_extractor_pressure",
+        "trigger_expression": "arx_extractor_pressure < 0.3 OR arx_extractor_pressure > 0.8",
+        "lower_bound": 0.3,
+        "upper_bound": 0.8,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "抽提塔操作压力偏离窗口影响相分散与液泛裕度，提示复核操作"
+      },
+      {
+        "rule_code": "ARX-RULE-BENZENE-TOP",
+        "rule_name": "苯塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_benzene_col_top_temp",
+        "trigger_expression": "arx_benzene_col_top_temp < 78 OR arx_benzene_col_top_temp > 95",
+        "lower_bound": 78,
+        "upper_bound": 95,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "苯精馏塔顶温度控制苯纯度，偏离窗口将导致苯纯度下降或回收率降低"
+      },
+      {
+        "rule_code": "ARX-RULE-TOLUENE-TOP",
+        "rule_name": "甲苯塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_toluene_col_top_temp",
+        "trigger_expression": "arx_toluene_col_top_temp < 108 OR arx_toluene_col_top_temp > 115",
+        "lower_bound": 108,
+        "upper_bound": 115,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "甲苯精馏塔顶温度控制甲苯纯度与切割，偏离窗口提示复核回流与进料组成"
+      },
+      {
+        "rule_code": "ARX-RULE-STRIPPER-BOTTOM",
+        "rule_name": "溶剂汽提塔底温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_stripper_bottom_temp",
+        "trigger_expression": "arx_stripper_bottom_temp < 160 OR arx_stripper_bottom_temp > 190",
+        "lower_bound": 160,
+        "upper_bound": 190,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "溶剂汽提塔底温度过低溶剂回收不彻底、过高溶剂热降解，须维持在工艺窗口内"
+      },
+      {
+        "rule_code": "ARX-RULE-BENZENE-PURITY",
+        "rule_name": "苯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_prod_benzene_purity",
+        "trigger_expression": "arx_prod_benzene_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "苯产品纯度须 ≥99.5%（石化级），低于此值不达标"
+      },
+      {
+        "rule_code": "ARX-RULE-TOLUENE-PURITY",
+        "rule_name": "甲苯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_prod_toluene_purity",
+        "trigger_expression": "arx_prod_toluene_purity < 99.0",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "甲苯产品纯度须 ≥99.0%，低于此值提示精馏切割或进料组成异常"
+      },
+      {
+        "rule_code": "ARX-RULE-MX-PURITY",
+        "rule_name": "混合二甲苯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_prod_mx_purity",
+        "trigger_expression": "arx_prod_mx_purity < 95",
+        "lower_bound": 95,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "混合二甲苯纯度偏低影响下游二甲苯分离（PX/OX）收率，提示复核二甲苯塔操作"
+      },
+      {
+        "rule_code": "ARX-RULE-EXTRACT-YIELD",
+        "rule_name": "芳烃抽出率下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_extract_yield",
+        "trigger_expression": "arx_extract_yield < 95",
+        "lower_bound": 95,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "抽出率低于 95% 意味芳烃损失到抽余油中"
+      },
+      {
+        "rule_code": "ARX-RULE-RAFFINATE",
+        "rule_name": "抽余油芳烃残留上限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_prod_raffinate_arene",
+        "trigger_expression": "arx_prod_raffinate_arene > 3",
+        "lower_bound": null,
+        "upper_bound": 3,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "抽余油芳烃残留过高说明抽提不充分"
+      },
+      {
+        "rule_code": "ARX-RULE-SOLVENT-WATER",
+        "rule_name": "溶剂含水上限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_solvent_water",
+        "trigger_expression": "arx_solvent_water > 8",
+        "lower_bound": null,
+        "upper_bound": 8,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "溶剂含水过高降低选择性且增大能耗"
+      },
+      {
+        "rule_code": "ARX-RULE-SOLVENT-LOSS",
+        "rule_name": "溶剂损耗上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_solvent_loss",
+        "trigger_expression": "arx_solvent_loss > 3",
+        "lower_bound": null,
+        "upper_bound": 3,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "溶剂单位消耗过高提示溶剂再生/回收系统泄漏或热降解，关注运行成本"
+      },
+      {
+        "rule_code": "ARX-RULE-SOLVENT-PURITY",
+        "rule_name": "抽提溶剂纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_rm_solvent_purity",
+        "trigger_expression": "arx_rm_solvent_purity < 95",
+        "lower_bound": 95,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "环丁砜溶剂纯度偏低降低选择性与抽提效率，须关注溶剂再生质量"
+      },
+      {
+        "rule_code": "ARX-RULE-FEED-C9",
+        "rule_name": "进料 C9+ 重芳烃上限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "arx_rm_feed_c9plus",
+        "trigger_expression": "arx_rm_feed_c9plus > 5",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "原料 C9+ 重芳烃过高增加精馏负荷并影响产品切割，须关注上游重整切割"
+      },
+      {
+        "rule_code": "ARX-RULE-EXT-LOAD",
+        "rule_name": "抽提工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "ARX-EXT-EXTRACT",
+        "trigger_expression": "抽提塔进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "液液抽提工段（ARX-EXT-EXTRACT）超载将逼近液泛、降低传质效率与抽出率"
+      },
+      {
+        "rule_code": "ARX-RULE-SOLVENT-ENERGY",
+        "rule_name": "溶剂回收区能耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "ARX-REC",
+        "trigger_expression": "溶剂回收区蒸汽消耗不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "溶剂回收区（ARX-REC）汽提再生是主要蒸汽消耗单元，超定额提示能源管理人员关注"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为芳烃抽提生产线（重整生成油 → 环丁砜溶剂液液抽提 → 溶剂汽提回收 → BTX 精馏（苯塔/甲苯塔））。核心是抽提温度、溶剂比、溶剂含水对芳烃选择性与产品纯度的影响；主要产品为苯、甲苯，副产抽余油。请结合液液萃取与精密精馏机理给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "arx-f01",
+        "node_type": "source",
+        "display_name": "重整生成油进料口",
+        "x": 80,
+        "y": 220,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "ARX-EXT",
+        "parent_stage_code": "ARX-EXT-EXTRACT",
+        "equipment_class": null,
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-f02",
+        "node_type": "source",
+        "display_name": "环丁砜溶剂入口",
+        "x": 80,
+        "y": 400,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-02",
+        "parent_area_code": "ARX-EXT",
+        "parent_stage_code": "ARX-EXT-EXTRACT",
+        "equipment_class": null,
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-t101",
+        "node_type": "tower",
+        "display_name": "抽提塔",
+        "x": 280,
+        "y": 220,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "T-101",
+        "parent_area_code": "ARX-EXT",
+        "parent_stage_code": "ARX-EXT-EXTRACT",
+        "equipment_class": "rotating_disc_extractor",
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-t102",
+        "node_type": "tower",
+        "display_name": "溶剂汽提塔",
+        "x": 480,
+        "y": 220,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "T-102",
+        "parent_area_code": "ARX-REC",
+        "parent_stage_code": "ARX-REC-STRIP",
+        "equipment_class": "solvent_regenerator",
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-e101",
+        "node_type": "heat-exchanger",
+        "display_name": "溶剂冷却器",
+        "x": 480,
+        "y": 400,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-101",
+        "parent_area_code": "ARX-REC",
+        "parent_stage_code": "ARX-REC-STRIP",
+        "equipment_class": "heat_exchanger",
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-c101",
+        "node_type": "fractionator",
+        "display_name": "苯塔",
+        "x": 700,
+        "y": 120,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-101",
+        "parent_area_code": "ARX-DIST",
+        "parent_stage_code": "ARX-DIST-BTX",
+        "equipment_class": "fractionator",
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-c102",
+        "node_type": "fractionator",
+        "display_name": "甲苯塔",
+        "x": 700,
+        "y": 320,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-102",
+        "parent_area_code": "ARX-DIST",
+        "parent_stage_code": "ARX-DIST-BTX",
+        "equipment_class": "fractionator",
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-c103",
+        "node_type": "fractionator",
+        "display_name": "二甲苯塔",
+        "x": 900,
+        "y": 320,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-103",
+        "parent_area_code": "ARX-DIST",
+        "parent_stage_code": "ARX-DIST-MX",
+        "equipment_class": "fractionator",
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-s01",
+        "node_type": "sink",
+        "display_name": "苯出口",
+        "x": 900,
+        "y": 80,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "ARX-DIST",
+        "parent_stage_code": "ARX-DIST-BTX",
+        "equipment_class": null,
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-s02",
+        "node_type": "sink",
+        "display_name": "甲苯出口",
+        "x": 1100,
+        "y": 200,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "ARX-DIST",
+        "parent_stage_code": "ARX-DIST-BTX",
+        "equipment_class": null,
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-s03",
+        "node_type": "sink",
+        "display_name": "抽余油出口",
+        "x": 280,
+        "y": 420,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "ARX-EXT",
+        "parent_stage_code": "ARX-EXT-EXTRACT",
+        "equipment_class": null,
+        "process_code": "aromatics"
+      },
+      {
+        "node_id": "arx-s04",
+        "node_type": "sink",
+        "display_name": "混合二甲苯出口",
+        "x": 1100,
+        "y": 360,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-04",
+        "parent_area_code": "ARX-DIST",
+        "parent_stage_code": "ARX-DIST-MX",
+        "equipment_class": null,
+        "process_code": "aromatics"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "arxe-f01-t101",
+        "from_node": "arx-f01",
+        "to_node": "arx-t101",
+        "edge_type": "material",
+        "medium": "重整生成油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-f02-t101",
+        "from_node": "arx-f02",
+        "to_node": "arx-t101",
+        "edge_type": "material",
+        "medium": "贫溶剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-t101-t102",
+        "from_node": "arx-t101",
+        "to_node": "arx-t102",
+        "edge_type": "material",
+        "medium": "富溶剂抽出液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-t101-s03",
+        "from_node": "arx-t101",
+        "to_node": "arx-s03",
+        "edge_type": "material",
+        "medium": "抽余油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-t102-c101",
+        "from_node": "arx-t102",
+        "to_node": "arx-c101",
+        "edge_type": "material",
+        "medium": "回收混合芳烃",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-t102-e101",
+        "from_node": "arx-t102",
+        "to_node": "arx-e101",
+        "edge_type": "material",
+        "medium": "热贫溶剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-e101-t101",
+        "from_node": "arx-e101",
+        "to_node": "arx-t101",
+        "edge_type": "material",
+        "medium": "冷贫溶剂循环",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "arxe-c101-s01",
+        "from_node": "arx-c101",
+        "to_node": "arx-s01",
+        "edge_type": "material",
+        "medium": "苯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-c101-c102",
+        "from_node": "arx-c101",
+        "to_node": "arx-c102",
+        "edge_type": "material",
+        "medium": "塔底 T+ 馏分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-c102-s02",
+        "from_node": "arx-c102",
+        "to_node": "arx-s02",
+        "edge_type": "material",
+        "medium": "甲苯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-c102-c103",
+        "from_node": "arx-c102",
+        "to_node": "arx-c103",
+        "edge_type": "material",
+        "medium": "塔底 X+ 馏分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "arxe-c103-s04",
+        "from_node": "arx-c103",
+        "to_node": "arx-s04",
+        "edge_type": "material",
+        "medium": "混合二甲苯",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "arx-f01",
+        "field_code": "arx_rm_feed_arene",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-f01",
+        "field_code": "arx_rm_feed_nonarene",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-f01",
+        "field_code": "arx_rm_feed_c9plus",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-f02",
+        "field_code": "arx_rm_solvent_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t101",
+        "field_code": "arx_extract_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t101",
+        "field_code": "arx_solvent_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t101",
+        "field_code": "arx_extractor_pressure",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t101",
+        "field_code": "arx_extract_yield",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t102",
+        "field_code": "arx_solvent_water",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t102",
+        "field_code": "arx_stripper_bottom_temp",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-t102",
+        "field_code": "arx_solvent_loss",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-c101",
+        "field_code": "arx_benzene_col_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-c102",
+        "field_code": "arx_toluene_col_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s01",
+        "field_code": "arx_prod_benzene_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s02",
+        "field_code": "arx_prod_toluene_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s03",
+        "field_code": "arx_prod_raffinate_arene",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s04",
+        "field_code": "arx_prod_mx_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "arx-s04",
+        "field_code": "arx_prod_heavy_arene",
+        "sort_order": 2,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "ee7b6486a00167e5260536e43e8a4df1f492022f7e3c4abdd3f10e3f1458da8e"
+}

@@ -1,0 +1,874 @@
+import { ipcMain, dialog } from 'electron';
+import { IpcContext } from '../ipc-context';
+import { graphRepository } from '../../repositories/graph-repository';
+import type { AddNodeParams, UpdateNodeParams, AddEdgeParams, UpdateEdgeParams, UpsertEquipmentClassParams } from '../../repositories/graph-repository';
+import { auditRepository } from '../../repositories/audit-repository';
+import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
+// 【修复】导入 capabilityManager 用于写操作鉴权
+import { capabilityManager } from '../ipc-capabilities';
+import { getDatabase } from '../database';
+
+export function registerGraphHandlers(ctx: IpcContext): void {
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Phase 5.1：CogniGraph 工艺图谱 IPC handlers（graph:* 命名空间）
+  // 架构：双轨并行，旧六层 JSON 表不变；本命名空间操作 cp_graph_nodes / cp_graph_edges
+  // ─────────────────────────────────────────────────────────────────────────
+
+  // 【修复】图谱写操作鉴权辅助函数（含 LIC-1 cognigraph.edit 许可证门禁）
+  function requireGraphEdit(capabilityToken?: string): IpcResult<never> | null {
+    // LIC-1：cognigraph.edit 功能需要 enterprise 及以上许可证
+    try {
+      const { licenseService: _ls } = require('../../services/license-service') as typeof import('../../services/license-service');
+      _ls.requireFeature('cognigraph.edit');
+    } catch (e) {
+      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
+    }
+    try {
+      // 【W-2 修复联动】graph.edit 在 TTL 窗口内允许复用（前端会缓存 token 供连续
+      // 写操作如批量绑定测点复用），不可按一次性消费处理，否则第二次复用必报
+      // "需要有效的 capability token"。reusable:true 仅验证有效性，不删除条目。
+      capabilityManager.verify(capabilityToken || '', 'graph.edit', { reusable: true });
+      return null;
+    } catch (e) {
+      return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
+    }
+  }
+
+  // ── 节点操作 ────────────────────────────────────────────────────────────────
+
+  ipcMain.handle('graph:addNode', (_event, params: AddNodeParams, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!params?.displayName || typeof params.displayName !== 'string') {
+      return ipcErr('INVALID_PARAM', 'displayName 不能为空');
+    }
+    const validTypes = ['reactor', 'tank', 'heat-exchanger', 'pump', 'valve', 'sensor', 'unit', 'source', 'sink', 'sample'];
+    if (params.nodeType && !validTypes.includes(params.nodeType)) {
+      return ipcErr('INVALID_PARAM', `nodeType 必须是 ${validTypes.join('/')} 之一`);
+    }
+    try {
+      const node = graphRepository.addNode(params);
+      auditRepository.writeAuditLog({
+        action_code: 'GRAPH_NODE_ADDED',
+        action_target_type: 'graph_node',
+        action_target_uuid: node.node_id,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ node_id: node.node_id, display_name: node.display_name, node_type: node.node_type }),
+      });
+      return ipcOk(node);
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:getNode', (_event, nodeId: string) => {
+    if (!nodeId) return ipcErr('INVALID_PARAM', 'nodeId 不能为空');
+    const node = graphRepository.getNode(nodeId);
+    return node ? ipcOk(node) : ipcErr('NOT_FOUND', `节点 ${nodeId} 不存在`);
+  });
+
+  ipcMain.handle('graph:updateNode', (_event, nodeId: string, params: UpdateNodeParams, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!nodeId) return ipcErr('INVALID_PARAM', 'nodeId 不能为空');
+    const validTypes = ['reactor', 'tank', 'heat-exchanger', 'pump', 'valve', 'sensor', 'unit', 'source', 'sink', 'sample'];
+    if (params?.nodeType && !validTypes.includes(params.nodeType)) {
+      return ipcErr('INVALID_PARAM', `nodeType 必须是 ${validTypes.join('/')} 之一`);
+    }
+    try {
+      const updated = graphRepository.updateNode(nodeId, params ?? {});
+      return updated ? ipcOk({ nodeId }) : ipcErr('NOT_FOUND', `节点 ${nodeId} 不存在或已删除`);
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:deleteNode', (_event, nodeId: string, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!nodeId) return ipcErr('INVALID_PARAM', 'nodeId 不能为空');
+    const deleted = graphRepository.softDeleteNode(nodeId);
+    if (deleted) {
+      auditRepository.writeAuditLog({
+        action_code: 'GRAPH_NODE_DELETED',
+        action_target_type: 'graph_node',
+        action_target_uuid: nodeId,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ node_id: nodeId }),
+      });
+    }
+    return deleted ? ipcOk({ nodeId }) : ipcErr('NOT_FOUND', `节点 ${nodeId} 不存在`);
+  });
+
+  ipcMain.handle('graph:listNodes', () => {
+    return ipcOk(graphRepository.listAllNodes());
+  });
+
+  // ── 边操作 ──────────────────────────────────────────────────────────────────
+
+  ipcMain.handle('graph:addEdge', (_event, params: AddEdgeParams, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!params?.fromNode || !params?.toNode) {
+      return ipcErr('INVALID_PARAM', 'fromNode 和 toNode 不能为空');
+    }
+    const validEdgeTypes = ['material', 'energy', 'signal'];
+    if (params.edgeType && !validEdgeTypes.includes(params.edgeType)) {
+      return ipcErr('INVALID_PARAM', `edgeType 必须是 ${validEdgeTypes.join('/')} 之一`);
+    }
+    // 校验节点存在
+    if (!graphRepository.getNode(params.fromNode)) {
+      return ipcErr('NOT_FOUND', `源节点 ${params.fromNode} 不存在`);
+    }
+    if (!graphRepository.getNode(params.toNode)) {
+      return ipcErr('NOT_FOUND', `目标节点 ${params.toNode} 不存在`);
+    }
+    // P0-A2：端口校验（节点有类目时，端口必须属于 ports_json 枚举，NULL 表示未指定允许）
+    if (params.fromPort) {
+      const fromPorts = graphRepository.getNodePorts(params.fromNode);
+      if (fromPorts && !fromPorts.includes(params.fromPort)) {
+        return ipcErr('INVALID_PORT', `源端口 "${params.fromPort}" 不属于该节点类目的可用端口`);
+      }
+    }
+    if (params.toPort) {
+      const toPorts = graphRepository.getNodePorts(params.toNode);
+      if (toPorts && !toPorts.includes(params.toPort)) {
+        return ipcErr('INVALID_PORT', `目标端口 "${params.toPort}" 不属于该节点类目的可用端口`);
+      }
+    }
+    try {
+      const edge = graphRepository.addEdge(params);
+      auditRepository.writeAuditLog({
+        action_code: 'GRAPH_EDGE_ADDED',
+        action_target_type: 'graph_edge',
+        action_target_uuid: edge.edge_id,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ edge_id: edge.edge_id, from: params.fromNode, to: params.toNode, type: edge.edge_type, from_port: params.fromPort, to_port: params.toPort }),
+      });
+      return ipcOk(edge);
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:getEdge', (_event, edgeId: string) => {
+    if (!edgeId) return ipcErr('INVALID_PARAM', 'edgeId 不能为空');
+    const edge = graphRepository.getEdge(edgeId);
+    return edge ? ipcOk(edge) : ipcErr('NOT_FOUND', `边 ${edgeId} 不存在`);
+  });
+
+  ipcMain.handle('graph:updateEdge', (_event, edgeId: string, params: UpdateEdgeParams, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!edgeId) return ipcErr('INVALID_PARAM', 'edgeId 不能为空');
+    const validEdgeTypes = ['material', 'energy', 'signal'];
+    if (params?.edgeType && !validEdgeTypes.includes(params.edgeType)) {
+      return ipcErr('INVALID_PARAM', `edgeType 必须是 ${validEdgeTypes.join('/')} 之一`);
+    }
+    // P0-A2：端口校验（更新时同样校验）
+    const existingEdge = graphRepository.getEdge(edgeId);
+    if (existingEdge && params?.fromPort) {
+      const fromPorts = graphRepository.getNodePorts(existingEdge.from_node);
+      if (fromPorts && !fromPorts.includes(params.fromPort)) {
+        return ipcErr('INVALID_PORT', `源端口 "${params.fromPort}" 不属于该节点类目的可用端口`);
+      }
+    }
+    if (existingEdge && params?.toPort) {
+      const toPorts = graphRepository.getNodePorts(existingEdge.to_node);
+      if (toPorts && !toPorts.includes(params.toPort)) {
+        return ipcErr('INVALID_PORT', `目标端口 "${params.toPort}" 不属于该节点类目的可用端口`);
+      }
+    }
+    try {
+      const updated = graphRepository.updateEdge(edgeId, params ?? {});
+      return updated ? ipcOk({ edgeId }) : ipcErr('NOT_FOUND', `边 ${edgeId} 不存在或已删除`);
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:deleteEdge', (_event, edgeId: string, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!edgeId) return ipcErr('INVALID_PARAM', 'edgeId 不能为空');
+    const deleted = graphRepository.softDeleteEdge(edgeId);
+    if (deleted) {
+      auditRepository.writeAuditLog({
+        action_code: 'GRAPH_EDGE_DELETED',
+        action_target_type: 'graph_edge',
+        action_target_uuid: edgeId,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ edge_id: edgeId }),
+      });
+    }
+    return deleted ? ipcOk({ edgeId }) : ipcErr('NOT_FOUND', `边 ${edgeId} 不存在`);
+  });
+
+  ipcMain.handle('graph:listEdges', () => {
+    return ipcOk(graphRepository.listAllEdges());
+  });
+
+  // ── 子图查询（GraphRAG 核心 API）──────────────────────────────────────────
+
+  /**
+   * graph:getSubgraph — BFS 双向子图提取
+   * 用于 Phase 5.4 GraphRAG：提取异常节点周围子图，序列化为 YAML 注入 LLM
+   * @param anchorNodeId  异常节点 ID
+   * @param upDepth       上游追溯层数（默认 2）
+   * @param downDepth     下游延伸层数（默认 1）
+   */
+  ipcMain.handle('graph:getSubgraph', (_event, anchorNodeId: string, upDepth?: number, downDepth?: number) => {
+    // LIC-1：GraphRAG 子图推理需要 enterprise 及以上许可证
+    try {
+      const { licenseService: _ls } = require('../../services/license-service') as typeof import('../../services/license-service');
+      _ls.requireFeature('graphrag.inference');
+    } catch (e) {
+      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
+    }
+    if (!anchorNodeId) return ipcErr('INVALID_PARAM', 'anchorNodeId 不能为空');
+    const up   = typeof upDepth   === 'number' ? Math.max(0, Math.min(upDepth,   5)) : 2;
+    const down = typeof downDepth === 'number' ? Math.max(0, Math.min(downDepth, 5)) : 1;
+    try {
+      const subgraph = graphRepository.getSubgraph(anchorNodeId, up, down);
+      return ipcOk(subgraph);
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  // ── Q1b 区域/工段管理（cp_graph_area_defs / cp_graph_stage_defs）─────────
+
+  ipcMain.handle('graph:listAreaDefs', () => {
+    try {
+      const db = getDatabase();
+      const rows = db.prepare('SELECT * FROM cp_graph_area_defs ORDER BY sort_order ASC, area_code ASC').all();
+      return ipcOk(rows);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:upsertAreaDef', (_event, params: { area_code: string; area_name: string; area_segment?: number; sort_order?: number }, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!params?.area_code || !params?.area_name) return ipcErr('INVALID_PARAM', 'area_code 和 area_name 不能为空');
+    try {
+      const db = getDatabase();
+      db.prepare(`
+        INSERT INTO cp_graph_area_defs (area_code, area_name, area_segment, sort_order)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(area_code) DO UPDATE SET
+          area_name    = excluded.area_name,
+          area_segment = excluded.area_segment,
+          sort_order   = excluded.sort_order
+      `).run(params.area_code, params.area_name, params.area_segment ?? 1, params.sort_order ?? 0);
+      return ipcOk({ area_code: params.area_code });
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:deleteAreaDef', (_event, areaCode: string, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!areaCode) return ipcErr('INVALID_PARAM', 'areaCode 不能为空');
+    try {
+      const db = getDatabase();
+      const changes = db.prepare('DELETE FROM cp_graph_area_defs WHERE area_code = ?').run(areaCode).changes;
+      return changes > 0 ? ipcOk({ areaCode }) : ipcErr('NOT_FOUND', `区域 ${areaCode} 不存在`);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:listStageDefs', (_event, areaCode?: string) => {
+    try {
+      const db = getDatabase();
+      const rows = areaCode
+        ? db.prepare('SELECT * FROM cp_graph_stage_defs WHERE area_code = ? ORDER BY sort_order ASC, stage_code ASC').all(areaCode)
+        : db.prepare('SELECT * FROM cp_graph_stage_defs ORDER BY sort_order ASC, stage_code ASC').all();
+      return ipcOk(rows);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:upsertStageDef', (_event, params: { stage_code: string; stage_name: string; area_code?: string | null; sort_order?: number }, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!params?.stage_code || !params?.stage_name) return ipcErr('INVALID_PARAM', 'stage_code 和 stage_name 不能为空');
+    try {
+      const db = getDatabase();
+      db.prepare(`
+        INSERT INTO cp_graph_stage_defs (stage_code, stage_name, area_code, sort_order)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(stage_code) DO UPDATE SET
+          stage_name = excluded.stage_name,
+          area_code  = excluded.area_code,
+          sort_order = excluded.sort_order
+      `).run(params.stage_code, params.stage_name, params.area_code ?? null, params.sort_order ?? 0);
+      return ipcOk({ stage_code: params.stage_code });
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:deleteStageDef', (_event, stageCode: string, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!stageCode) return ipcErr('INVALID_PARAM', 'stageCode 不能为空');
+    try {
+      const db = getDatabase();
+      const changes = db.prepare('DELETE FROM cp_graph_stage_defs WHERE stage_code = ?').run(stageCode).changes;
+      return changes > 0 ? ipcOk({ stageCode }) : ipcErr('NOT_FOUND', `工段 ${stageCode} 不存在`);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  // ── 产品/中间产物定义（cp_graph_product_defs / cp_graph_product_metrics）──
+
+  ipcMain.handle('graph:listProductDefs', (_event, productType?: string) => {
+    try {
+      const db = getDatabase();
+      const rows = productType
+        ? db.prepare('SELECT * FROM cp_graph_product_defs WHERE product_type = ? ORDER BY sort_order ASC, product_code ASC').all(productType)
+        : db.prepare('SELECT * FROM cp_graph_product_defs ORDER BY sort_order ASC, product_code ASC').all();
+      return ipcOk(rows);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:upsertProductDef', (_event, params: { product_code: string; product_name: string; product_type?: string; default_unit?: string | null; description?: string | null; is_active?: number; sort_order?: number }, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!params?.product_code || !params?.product_name) return ipcErr('INVALID_PARAM', 'product_code 和 product_name 不能为空');
+    try {
+      const db = getDatabase();
+      db.prepare(`
+        INSERT INTO cp_graph_product_defs (product_code, product_name, product_type, default_unit, description, is_active, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(product_code) DO UPDATE SET
+          product_name = excluded.product_name,
+          product_type = excluded.product_type,
+          default_unit = excluded.default_unit,
+          description  = excluded.description,
+          is_active    = excluded.is_active,
+          sort_order   = excluded.sort_order
+      `).run(params.product_code, params.product_name, params.product_type ?? 'product', params.default_unit ?? null, params.description ?? null, params.is_active ?? 1, params.sort_order ?? 0);
+      return ipcOk({ product_code: params.product_code });
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:deleteProductDef', (_event, productCode: string, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!productCode) return ipcErr('INVALID_PARAM', 'productCode 不能为空');
+    try {
+      const db = getDatabase();
+      const def = db.prepare('SELECT id FROM cp_graph_product_defs WHERE product_code = ?').get(productCode) as { id: number } | undefined;
+      if (!def) return ipcErr('NOT_FOUND', `产品 ${productCode} 不存在`);
+      db.prepare('DELETE FROM cp_graph_product_metrics WHERE product_id = ?').run(def.id);
+      db.prepare('DELETE FROM cp_graph_product_defs WHERE product_code = ?').run(productCode);
+      return ipcOk({ productCode });
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:listProductMetrics', (_event, productId: number) => {
+    try {
+      const db = getDatabase();
+      const rows = db.prepare('SELECT * FROM cp_graph_product_metrics WHERE product_id = ? ORDER BY sort_order ASC, field_code ASC').all(productId);
+      return ipcOk(rows);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:upsertProductMetric', (_event, params: { product_id: number; field_code: string; field_name: string; unit?: string | null; data_type?: string; sort_order?: number }, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!params?.product_id || !params?.field_code || !params?.field_name) return ipcErr('INVALID_PARAM', '必填字段不能为空');
+    try {
+      const db = getDatabase();
+      db.prepare(`
+        INSERT INTO cp_graph_product_metrics (product_id, field_code, field_name, unit, data_type, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(product_id, field_code) DO UPDATE SET
+          field_name = excluded.field_name,
+          unit       = excluded.unit,
+          data_type  = excluded.data_type,
+          sort_order = excluded.sort_order
+      `).run(params.product_id, params.field_code, params.field_name, params.unit ?? null, params.data_type ?? 'number', params.sort_order ?? 0);
+      return ipcOk({ product_id: params.product_id, field_code: params.field_code });
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  ipcMain.handle('graph:deleteProductMetric', (_event, id: number, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    try {
+      const db = getDatabase();
+      const changes = db.prepare('DELETE FROM cp_graph_product_metrics WHERE id = ?').run(id).changes;
+      return changes > 0 ? ipcOk({ id }) : ipcErr('NOT_FOUND', `指标 ${id} 不存在`);
+    } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
+  });
+
+  // ── 全量列表 + 统计（画布初始化/状态监控用）────────────────────────────
+
+  ipcMain.handle('graph:listAll', (_event, processCode?: string) => {
+    const pc = processCode || undefined;
+    const nodes = graphRepository.listAllNodes(pc);
+    let edges = graphRepository.listAllEdges();
+    // 按工艺过滤时只保留两端节点均在结果集内的边
+    if (pc) {
+      const nodeSet = new Set(nodes.map(n => n.node_id));
+      edges = edges.filter(e => nodeSet.has(e.from_node) && nodeSet.has(e.to_node));
+    }
+    return ipcOk({ nodes, edges });
+  });
+
+  // 阶段 A：列出已注册工艺定义（免令牌，读操作）
+  ipcMain.handle('graph:listProcesses', () => {
+    return ipcOk(graphRepository.listProcesses());
+  });
+
+  // 全局已绑定的 field_code → node_id（绑定选择器用于筛除已被占用字段，§3 全局唯一）
+  ipcMain.handle('graph:listAllBoundMetrics', () => {
+    return ipcOk(graphRepository.listAllBoundFieldCodes());
+  });
+
+  ipcMain.handle('graph:getStats', () => {
+    return ipcOk(graphRepository.getStats());
+  });
+
+  // ── Phase 10：DXF 蓝图导入 ──────────────────────────────────────────────────
+
+  /**
+   * blueprint:pickDxfFile
+   * 打开文件选择对话框，用户选择 .dxf 文件，返回文件路径。
+   */
+  ipcMain.handle('blueprint:pickDxfFile', async (_event) => {
+    const result = await dialog.showOpenDialog({
+      title: '选择 P&ID 图纸文件',
+      filters: [
+        { name: 'AutoCAD DXF 图纸', extensions: ['dxf'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return ipcOk({ canceled: true, filePath: null });
+    }
+    return ipcOk({ canceled: false, filePath: result.filePaths[0] });
+  });
+
+  /**
+   * blueprint:parseDxf
+   * 解析 .dxf 文件，返回节点和边候选列表（不写库，供人工确认）。
+   */
+  ipcMain.handle('blueprint:parseDxf', async (_event, filePath: string) => {
+    // LIC-1：DXF/P&ID 图纸导入需要 enterprise 及以上许可证
+    try {
+      const { licenseService: _ls } = require('../../services/license-service') as typeof import('../../services/license-service');
+      _ls.requireFeature('dxf.import');
+    } catch (e) {
+      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
+    }
+    if (!filePath || typeof filePath !== 'string') {
+      return ipcErr('INVALID_PARAM', '文件路径不能为空');
+    }
+    try {
+      // 文件大小护栏：parseDxf 为同步解析，超大图纸会阻塞主线程冻结界面。
+      // 工艺 P&ID 通常仅数 MB，20MB 为宽松上限；超限直接拒绝并提示。
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require('fs') as typeof import('fs');
+      const MAX_DXF_MB = 20;
+      let sizeMB = 0;
+      try { sizeMB = fs.statSync(filePath).size / (1024 * 1024); } catch { /* stat 失败交由 parseDxf 报错 */ }
+      if (sizeMB > MAX_DXF_MB) {
+        return ipcErr('DXF_TOO_LARGE', `DXF 文件过大（${sizeMB.toFixed(1)}MB，上限 ${MAX_DXF_MB}MB）。超大图纸会阻塞界面，请拆分或精简后再导入。`);
+      }
+      const { parseDxf } = require('../../services/dxf-parser') as typeof import('../../services/dxf-parser');
+      const result = parseDxf(filePath);
+      return ipcOk(result);
+    } catch (e) {
+      return ipcErr('DXF_PARSE_FAILED', (e as Error).message);
+    }
+  });
+
+  /**
+   * blueprint:commitDxfImport
+   * 将专家校对后的候选节点/边批量写入图谱库。
+   *
+   * 前端在人工确认画布上微调后调用，传入最终确定的节点和边参数列表。
+   * 节点先批量插入（取得真实 node_id），再按 temp_id → node_id 映射插入边。
+   */
+  ipcMain.handle('blueprint:commitDxfImport', async (_event, payload: {
+    nodes: Array<{
+      display_name: string; node_type?: string;
+      x: number; y: number; z?: number;
+      node_code?: string; parent_area_code?: string;
+    }>;
+    edges: Array<{
+      from_temp_id: string; to_temp_id: string;
+      edge_type?: string; from_node?: string; to_node?: string;
+    }>;
+    /** temp_id → 最终 display_name 映射（前端微调后的名称） */
+    tempIdToNodeId?: Record<string, string>;
+  }) => {
+    if (!payload || !Array.isArray(payload.nodes)) {
+      return ipcErr('INVALID_PARAM', 'payload.nodes 不能为空');
+    }
+    try {
+      // 单事务原子提交：节点 + 边在同一 SQLite 事务中写入，任一失败整体回滚
+      const nodeParams = payload.nodes.map(n => ({
+        displayName:     n.display_name,
+        nodeType:        (n.node_type as 'unit' | 'reactor' | 'tank' | 'heat-exchanger' | 'pump' | 'valve' | 'sensor') ?? 'unit',
+        x:               n.x,
+        y:               n.y,
+        z:               n.z ?? 0,
+        nodeCode:        n.node_code ?? null,
+        parentAreaCode:  n.parent_area_code ?? null,
+        linkedFieldCode: null,
+      }));
+      const edgeParams = (payload.edges || [])
+        .filter(e => e.from_node && e.to_node)
+        .map(e => ({
+          fromNode: e.from_node!,
+          toNode:   e.to_node!,
+          edgeType: (e.edge_type as 'material' | 'energy' | 'signal') ?? 'material',
+        }));
+
+      const { nodes: insertedNodes, edges: insertedEdges } =
+        graphRepository.batchCommitDxf(nodeParams, edgeParams);
+
+      auditRepository.writeAuditLog({
+        action_code: 'DXF_IMPORT_COMMITTED',
+        action_target_type: 'graph_node',
+        action_target_id: 0,
+        operator_name: '系统',
+        detail_json: JSON.stringify({
+          node_count: insertedNodes.length,
+          edge_count: insertedEdges.length,
+        }),
+      });
+
+      return ipcOk({
+        inserted_nodes: insertedNodes.length,
+        inserted_edges: insertedEdges.length,
+        node_ids:       insertedNodes.map(n => n.node_id),
+      });
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  // Phase 5.4 GraphRAG ─────────────────────────────────────────────────────
+
+  /**
+   * graph:validatePhysics
+   * 纯预览模式物理验证（不写审计日志），供工艺图谱页面展示质量守恒 + 液压头结果。
+   */
+  ipcMain.handle('graph:validatePhysics', () => {
+    try {
+      const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
+      return ipcOk(graphRagService.runValidationPreview());
+    } catch (err) {
+      return ipcErr('GRAPH_VALIDATION_FAILED', `物理验证失败: ${err}`);
+    }
+  });
+
+  /**
+   * P0-D4：graph:validateTaskBalance
+   * 对任务实际数据做物料衡算校正（DVR gross error 检测）。只读校验；
+   * writeFlags=true 时把违规字段写入 task_data_quality_flags（提交审核前/手动按钮）。
+   * 只警告不阻断——读操作，无需 Capability Token。
+   */
+  ipcMain.handle('graph:validateTaskBalance', (_event, taskId: number, writeFlags?: boolean) => {
+    try {
+      const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
+      return ipcOk(graphRagService.validateTaskBalance(taskId, { writeFlags: !!writeFlags }));
+    } catch (err) {
+      return ipcErr('TASK_BALANCE_FAILED', `衡算校正失败: ${err}`);
+    }
+  });
+
+  // ── Phase 5.5：旧表退役条件检查 + 执行 ──────────────────────────────────
+
+  ipcMain.handle('graph:getRetirementStatus', () => {
+    try {
+      const { settingsRepository: sr } = require('../../repositories/settings-repository') as typeof import('../../repositories/settings-repository');
+      const stats = graphRepository.getStats();
+      const callCountStr = sr.get('graph_rag_call_count');
+      const graphRagCallCount = parseInt(callCountStr ?? '0', 10);
+      // 【修复】删除 is_graph_mode 运行时开关，永远使用图谱模式
+      return ipcOk({
+        node_count: stats.nodeCount,
+        edge_count: stats.edgeCount,
+        graph_rag_call_count: isNaN(graphRagCallCount) ? 0 : graphRagCallCount,
+        // 删除 is_retired 字段，永久使用图谱模式（Clean-cut 原则）
+        conditions: {
+          nodes_ok: stats.nodeCount >= 10,
+          calls_ok: (!isNaN(graphRagCallCount) && graphRagCallCount >= 5),
+        },
+      });
+    } catch (err) {
+      return ipcErr('RETIREMENT_STATUS_FAILED', `状态查询失败: ${err}`);
+    }
+  });
+
+  ipcMain.handle('graph:retireOldTables', async (_event, capabilityToken?: string) => {
+    // C-2 加固：退役操作不可逆且破坏性极强，在 license 守卫基础上额外要求 Capability Token 二次确认
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+
+    // license 守卫：须具备 flagship license
+    try {
+      const { licenseService: ls } = require('../../services/license-service') as typeof import('../../services/license-service');
+      ls.requireFeature('graph.retire');
+    } catch (e) {
+      return ipcErr('FEATURE_NOT_LICENSED', `功能 graph.retire 未授权：${(e as Error).message}`);
+    }
+
+    try {
+      const { settingsRepository: sr } = require('../../repositories/settings-repository') as typeof import('../../repositories/settings-repository');
+      const stats = graphRepository.getStats();
+      if (stats.nodeCount < 10) {
+        return ipcErr('RETIREMENT_CONDITION_FAILED', `节点数（${stats.nodeCount}）不足 10，暂不满足退役条件`);
+      }
+      const callCount = parseInt(sr.get('graph_rag_call_count') ?? '0', 10);
+      if (isNaN(callCount) || callCount < 5) {
+        return ipcErr('RETIREMENT_CONDITION_FAILED', `GraphRAG 调用次数（${isNaN(callCount) ? 0 : callCount}）不足 5，暂不满足退役条件`);
+      }
+
+      const { archiveMaintenanceService: ams } = require('../../services/archive-maintenance-service') as typeof import('../../services/archive-maintenance-service');
+      const archiveResult = ams.archiveContextSnapshots();
+
+      // 【修复】删除 is_graph_mode 设置，永久使用图谱模式，不再有运行时切换
+
+      const { auditRepository: ar } = require('../../repositories/audit-repository') as typeof import('../../repositories/audit-repository');
+      ar.writeAuditLog({
+        action_code: 'GRAPH_MODE_ACTIVATED',
+        action_target_type: 'system',
+        action_target_id: 0,
+        operator_name: 'admin',
+        detail_json: JSON.stringify({
+          archived_tasks: archiveResult.archived,
+          total_tasks: archiveResult.total,
+          node_count: stats.nodeCount,
+          graph_rag_call_count: callCount,
+          activated_at: new Date().toISOString(),
+        }),
+      });
+
+      return ipcOk({
+        archived_tasks: archiveResult.archived,
+        total_tasks: archiveResult.total,
+        is_graph_mode: true,
+      });
+    } catch (err) {
+      return ipcErr('RETIREMENT_FAILED', `退役操作失败: ${err}`);
+    }
+  });
+
+  // #10 配套：管理员「重置为内置工艺图谱」——#1 按工艺范围隔离：仅重置内置针状焦+未分类节点，
+  // 保留其它已导入工艺包（FCC/乙烯等），重新播种内置针状焦完整拓扑。
+  // 破坏性、不可撤销：requireAdmin + Capability Token（op='graph.reset'，一次性消费）双重守卫。
+  ipcMain.handle('graph:resetToBuiltin', async (_event, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try {
+      capabilityManager.consume(capabilityToken || '', 'graph.reset');
+    } catch (e) {
+      return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
+    }
+    try {
+      const { resetBuiltinGraphTopology } = require('../database') as typeof import('../database');
+      const result = resetBuiltinGraphTopology(getDatabase());
+      auditRepository.writeAuditLog({
+        action_code: 'GRAPH_RESET_TO_BUILTIN',
+        action_target_type: 'system',
+        action_target_id: 0,
+        operator_name: 'admin',
+        detail_json: JSON.stringify({ ...result, reset_at: new Date().toISOString() }),
+      });
+      return ipcOk(result);
+    } catch (err) {
+      return ipcErr('GRAPH_RESET_FAILED', `图谱重置失败: ${err}`);
+    }
+  });
+
+  ipcMain.handle('graph:extractSubgraph', (_event, anchorNodeId: string, upDepth = 2, downDepth = 1) => {
+    if (!anchorNodeId || typeof anchorNodeId !== 'string') {
+      return ipcErr('INVALID_PARAM', 'anchorNodeId 不能为空');
+    }
+    try {
+      const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
+      const yaml = graphRagService.extractSubgraph(
+        anchorNodeId,
+        Math.min(Math.max(parseInt(String(upDepth), 10) || 2, 0), 5),
+        Math.min(Math.max(parseInt(String(downDepth), 10) || 1, 0), 5),
+      );
+      return ipcOk({ yaml });
+    } catch (err) {
+      return ipcErr('GRAPH_EXTRACT_FAILED', `子图提取失败: ${err}`);
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CogniGraph Builder Phase 0 — 字段字典 + 节点-测点绑定 + 批量坐标
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // ── 字段字典 IPC ────────────────────────────────────────────────────────────
+
+  ipcMain.handle('dict:upsertField', (_event, params: import('../../repositories/graph-repository').UpsertFieldParams, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!params?.field_code?.trim() || !params?.field_name?.trim()) {
+      return ipcErr('INVALID_PARAM', 'field_code 和 field_name 不能为空');
+    }
+    try {
+      const entry = graphRepository.upsertField(params);
+      return ipcOk(entry);
+    } catch (e) {
+      return ipcErr('DICT_UPSERT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('dict:getField', (_event, fieldCode: string) => {
+    if (!fieldCode) return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
+    try {
+      const entry = graphRepository.getField(fieldCode);
+      if (!entry) return ipcErr('DICT_NOT_FOUND', `字段 ${fieldCode} 不存在`);
+      return ipcOk(entry);
+    } catch (e) {
+      return ipcErr('DICT_GET_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('dict:listFields', (_event, category?: string, processCode?: string | null) => {
+    try {
+      return ipcOk(graphRepository.listFields(category, processCode));
+    } catch (e) {
+      return ipcErr('DICT_LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('dict:deleteField', (_event, fieldCode: string, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!fieldCode) return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
+    try {
+      graphRepository.deleteField(fieldCode);
+      return ipcOk(undefined);
+    } catch (e) {
+      return ipcErr('DICT_DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 节点-测点绑定 IPC ────────────────────────────────────────────────────────
+
+  ipcMain.handle('graph:listNodeMetrics', (_event, nodeId: string) => {
+    if (!nodeId) return ipcErr('INVALID_PARAM', 'nodeId 不能为空');
+    try {
+      return ipcOk(graphRepository.listNodeMetrics(nodeId));
+    } catch (e) {
+      return ipcErr('GRAPH_METRICS_LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:bindMetric', (_event, params: import('../../repositories/graph-repository').BindMetricParams, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!params?.node_id || !params?.field_code) {
+      return ipcErr('INVALID_PARAM', 'node_id 和 field_code 不能为空');
+    }
+    // 【修复】§3 全局唯一性：若该 field_code 已绑定在其他节点，直接阻断（不再仅警告）
+    try {
+      const existingNodes = graphRepository.listNodesByField(params.field_code);
+      const otherNodes = existingNodes.filter(n => n !== params.node_id);
+      
+      if (otherNodes.length > 0) {
+        // 阻断式错误：不再执行绑定
+        return ipcErr('FIELD_ALREADY_BOUND', 
+          `field_code ${params.field_code} 已绑定到其他节点 [${otherNodes.join(', ')}]，请先解绑后再绑定`);
+      }
+      
+      const metric = graphRepository.bindMetric(params);
+      return ipcOk({ metric });
+    } catch (e) {
+      return ipcErr('GRAPH_BIND_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:unbindMetric', (_event, nodeId: string, fieldCode: string, capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    
+    if (!nodeId || !fieldCode) return ipcErr('INVALID_PARAM', 'nodeId 和 fieldCode 不能为空');
+    try {
+      const ok = graphRepository.unbindMetric(nodeId, fieldCode);
+      return ipcOk({ removed: ok });
+    } catch (e) {
+      return ipcErr('GRAPH_UNBIND_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 批量坐标更新 IPC ─────────────────────────────────────────────────────────
+
+  ipcMain.handle('graph:batchUpdatePositions', (_event, updates: import('../../repositories/graph-repository').BatchPositionUpdate[], capabilityToken?: string) => {
+    // 【修复】写操作需要鉴权
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+
+    if (!Array.isArray(updates) || updates.length === 0) {
+      return ipcErr('INVALID_PARAM', 'updates 不能为空数组');
+    }
+    try {
+      graphRepository.batchUpdatePositions(updates);
+      return ipcOk({ updated: updates.length });
+    } catch (e) {
+      return ipcErr('GRAPH_BATCH_POS_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── P0-A1：设备类目 CRUD ──────────────────────────────────────────────────────
+
+  ipcMain.handle('graph:listEquipmentClasses', () => {
+    try {
+      return ipcOk(graphRepository.listEquipmentClasses());
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:upsertEquipmentClass', (_event, params: UpsertEquipmentClassParams, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!params?.class_code || !params?.class_name) {
+      return ipcErr('INVALID_PARAM', 'class_code 和 class_name 不能为空');
+    }
+    try {
+      const def = graphRepository.upsertEquipmentClass(params);
+      return ipcOk(def);
+    } catch (e) {
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('graph:deleteEquipmentClass', (_event, classCode: string, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    if (!classCode) return ipcErr('INVALID_PARAM', 'classCode 不能为空');
+    try {
+      const ok = graphRepository.deleteEquipmentClass(classCode);
+      return ipcOk({ removed: ok });
+    } catch (e) {
+      return ipcErr('BUILTIN_CLASS_DELETE_FORBIDDEN', (e as Error).message);
+    }
+  });
+}

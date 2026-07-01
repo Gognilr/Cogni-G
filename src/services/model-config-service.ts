@@ -1,0 +1,695 @@
+import { settingsRepository } from '../repositories/settings-repository';
+import crypto from 'crypto';
+import os from 'os';
+
+export type ModelProviderType = 'local' | 'cloud';
+
+export interface ModelProviderConfig {
+  id: string;
+  name: string;
+  provider_type: ModelProviderType;
+  vendor: string;
+  endpoint_url: string;
+  api_key: string;
+  model_name: string;
+  temperature: number;
+  max_tokens: number;
+  input_token_limit: number;
+  top_p: number;
+  frequency_penalty: number;
+  presence_penalty: number;
+  timeout_ms: number;
+  system_prompt_prefix: string;
+  enabled: boolean;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+
+  // ── Phase 8 Stage 4 · GD-7 热插拔字段（全部可选，缺省=现状）──────────────
+  // 微调模型注册时填写；基础模型无需填写（缺省即为基础模型行为）
+  /** 模型角色：interactive=交互14B / deep=离线32B / finetuned=微调版 / cloud=云端 */
+  model_role?: 'interactive' | 'deep' | 'finetuned' | 'cloud';
+  /** 是否为微调模型（true 时编排器在血缘中标注 finetune_info） */
+  is_finetuned?: boolean;
+  /** 微调基础模型名称（如 'qwen2.5-14b-instruct'） */
+  base_model?: string;
+  /** 微调方法（lora / sft / dpo） */
+  finetune_method?: 'lora' | 'sft' | 'dpo' | null;
+  /** 训练语料范围（如 'corpus_uuid#1-#5000'，用于溯源） */
+  finetune_corpus_range?: string;
+  /** 微调完成日期 ISO8601 */
+  finetune_date?: string;
+}
+
+export const PRESET_PROVIDERS: Omit<ModelProviderConfig, 'id' | 'api_key' | 'created_at' | 'updated_at'>[] = [
+  {
+    name: 'Ollama (本地 / Local)',
+    provider_type: 'local',
+    vendor: 'ollama',
+    endpoint_url: 'http://localhost:11434/v1/chat/completions',
+    model_name: 'qwen2.5:7b',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 32768,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 60000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'LM Studio (本地 / Local)',
+    provider_type: 'local',
+    vendor: 'lmstudio',
+    endpoint_url: 'http://localhost:1234/v1/chat/completions',
+    model_name: 'local-model',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 32768,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 60000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'LocalAI (本地 / Local)',
+    provider_type: 'local',
+    vendor: 'localai',
+    endpoint_url: 'http://localhost:8080/v1/chat/completions',
+    model_name: 'ggml-model',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 32768,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 60000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'vLLM (自托管)',
+    provider_type: 'local',
+    vendor: 'vllm',
+    endpoint_url: 'http://localhost:8000/v1/chat/completions',
+    model_name: 'default',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 32768,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 120000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'OpenAI GPT-4o',
+    provider_type: 'cloud',
+    vendor: 'openai',
+    endpoint_url: 'https://api.openai.com/v1/chat/completions',
+    model_name: 'gpt-4o',
+    temperature: 0.7,
+    max_tokens: 8192,
+    input_token_limit: 128000,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'OpenAI GPT-4o-mini',
+    provider_type: 'cloud',
+    vendor: 'openai',
+    endpoint_url: 'https://api.openai.com/v1/chat/completions',
+    model_name: 'gpt-4o-mini',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 128000,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'Anthropic Claude 3.5 Sonnet',
+    provider_type: 'cloud',
+    vendor: 'anthropic',
+    endpoint_url: 'https://api.anthropic.com/v1/messages',
+    model_name: 'claude-3-5-sonnet-20241022',
+    temperature: 0.7,
+    max_tokens: 8192,
+    input_token_limit: 200000,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'Anthropic Claude 3 Opus',
+    provider_type: 'cloud',
+    vendor: 'anthropic',
+    endpoint_url: 'https://api.anthropic.com/v1/messages',
+    model_name: 'claude-3-opus-20240229',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 200000,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 180000, // Opus 是 Claude 系列中最慢的，需要长超时
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'DeepSeek-V4-Pro',
+    provider_type: 'cloud',
+    vendor: 'deepseek',
+    // 官方原生端点（新版模型 v4-pro/v4-flash 仅在此路径可用）
+    endpoint_url: 'https://api.deepseek.com/chat/completions',
+    model_name: 'deepseek-v4-pro',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 65536,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 180000, // V4-Pro 推理较慢，stream:false 需等全部 token 生成完才返回
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'DeepSeek-V4-Flash',
+    provider_type: 'cloud',
+    vendor: 'deepseek',
+    endpoint_url: 'https://api.deepseek.com/chat/completions',
+    model_name: 'deepseek-v4-flash', // 轻量快速版，适合高并发低延迟场景
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 65536,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 90000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'DeepSeek-R1 (推理模式)',
+    provider_type: 'cloud',
+    vendor: 'deepseek',
+    endpoint_url: 'https://api.deepseek.com/chat/completions',
+    model_name: 'deepseek-reasoner', // 思维链推理模型
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 65536,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 300000, // R1 是 CoT 思维链模型，输出前会先产生大量推理 token，5 分钟保险
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: 'Moonshot Kimi',
+    provider_type: 'cloud',
+    vendor: 'moonshot',
+    endpoint_url: 'https://api.moonshot.cn/v1/chat/completions',
+    model_name: 'moonshot-v1-8k',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 8000,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: '智谱 GLM-4',
+    provider_type: 'cloud',
+    vendor: 'zhipu',
+    endpoint_url: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+    model_name: 'glm-4',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 128000,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: '通义千问 Qwen-Max',
+    provider_type: 'cloud',
+    vendor: 'qwen',
+    endpoint_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    model_name: 'qwen-max',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 32768,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+  {
+    name: '百度文心 ERNIE-4.0',
+    provider_type: 'cloud',
+    vendor: 'baidu',
+    endpoint_url: 'https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions_pro',
+    model_name: 'ernie-4.0-8k',
+    temperature: 0.7,
+    max_tokens: 4096,
+    input_token_limit: 8192,
+    top_p: 0.9,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    timeout_ms: 30000,
+    system_prompt_prefix: '',
+    enabled: false,
+    is_default: false,
+  },
+];
+
+const STORAGE_KEY = 'model_providers_config';
+
+export class ModelConfigService {
+  private providers: ModelProviderConfig[] = [];
+  private initialized = false;
+
+  private loadFromStorage(): void {
+    try {
+      const stored = settingsRepository.get(STORAGE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          // 加载时解密API Key
+          this.providers = parsed.map((p: ModelProviderConfig) => ({
+            ...p,
+            api_key: this.decryptApiKey(p.api_key),
+          }));
+
+          // 迁移：更新已保存的 DeepSeek 旧版配置
+          let needsSave = false;
+          this.providers = this.providers.map(p => {
+            if (p.vendor !== 'deepseek') return p;
+            let updated = { ...p };
+            // 名称迁移：DeepSeek-V3 → DeepSeek-V4-Pro
+            if (updated.name === 'DeepSeek-V3') {
+              updated = { ...updated, name: 'DeepSeek-V4-Pro' };
+              needsSave = true;
+            }
+            // model_name 迁移：DeepSeek-V4-Pro 使用的 deepseek-chat 迁移至正式名 deepseek-v4-pro
+            // 仅限 V4-Pro，不影响 R1（deepseek-reasoner）等其他 DeepSeek 供应商
+            if (updated.name === 'DeepSeek-V4-Pro' && updated.model_name === 'deepseek-chat') {
+              updated = { ...updated, model_name: 'deepseek-v4-pro' };
+              needsSave = true;
+            }
+            // endpoint_url 迁移：/v1/chat/completions → /chat/completions
+            // 新版模型（v4-pro/v4-flash）只在官方原生端点注册，/v1 兼容层返回 404
+            if (updated.endpoint_url === 'https://api.deepseek.com/v1/chat/completions') {
+              updated = { ...updated, endpoint_url: 'https://api.deepseek.com/chat/completions' };
+              needsSave = true;
+            }
+            return updated;
+          });
+
+          // 名称双语化迁移（幂等）：本地预设 provider 名称末尾的「(本地)」补成「(本地 / Local)」，
+          // 使英文界面也能看懂（此处刻意不走 i18n，直接双语硬编码，因为是极少改动的预设名）。
+          this.providers = this.providers.map(p => {
+            if (p.provider_type === 'local' && typeof p.name === 'string' && /\(本地\)$/.test(p.name)) {
+              needsSave = true;
+              return { ...p, name: p.name.replace(/\(本地\)$/, '(本地 / Local)') };
+            }
+            return p;
+          });
+
+          if (needsSave) {
+            this.saveToStorage();
+          }
+
+          return;
+        }
+      }
+    } catch {
+      // 首次使用，初始化预设
+    }
+    this.initPresets();
+  }
+
+  private initPresets(): void {
+    const now = new Date().toISOString();
+    this.providers = PRESET_PROVIDERS.map((p, i) => ({
+      ...p,
+      id: `provider_${p.vendor}_${i}`,
+      api_key: '',
+      created_at: now,
+      updated_at: now,
+    }));
+    this.saveToStorage();
+  }
+
+  private saveToStorage(): void {
+    // 严重问题1.3：保存前加密 API Key
+    const toSave = this.providers.map(p => ({
+      ...p,
+      api_key: this.encryptApiKey(p.api_key),
+    }));
+    settingsRepository.set(STORAGE_KEY, JSON.stringify(toSave));
+  }
+
+  /** 严重问题1.3：API Key加密 */
+  /**
+   * P2 加固：API key 不再以裸明文落库。
+   * 首选 OS keystore（safeStorage/DPAPI，前缀 `enc:`）；当其不可用时**回退到机器绑定的
+   * AES-256-GCM 混淆**（前缀 `aes:`），而非旧的裸明文。说明：回退密钥派生自本机标识，
+   * 在同机有代码访问者面前并非强加密（与 DPAPI 的 OS 级保护不同），但能消除"DB 里
+   * grep 即得 API key"的明文落盘问题，是无 UX 代价的纯增益。解密向后兼容历史无前缀明文。
+   */
+  private fallbackKey(): Buffer {
+    return crypto.createHash('sha256')
+      .update('gongzhice-apikey-fallback-v1|' + os.hostname() + '|' + (os.userInfo().username || ''))
+      .digest();
+  }
+
+  private encryptApiKey(plain: string): string {
+    if (!plain) return '';
+    try {
+      const { safeStorage } = require('electron');
+      if (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) {
+        return 'enc:' + safeStorage.encryptString(plain).toString('base64');
+      }
+    } catch (e) {
+      console.warn('[ModelConfigService] safeStorage 不可用，回退机器绑定 AES 混淆:', (e as Error).message);
+    }
+    // 回退：机器绑定 AES-256-GCM（绝不裸明文落库）
+    try {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', this.fallbackKey(), iv);
+      const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return 'aes:' + Buffer.concat([iv, tag, enc]).toString('base64');
+    } catch (e) {
+      console.error('[ModelConfigService] AES 回退加密失败，拒绝以明文落库:', (e as Error).message);
+      return ''; // 宁可不保存（用户需重输），也不裸明文落库
+    }
+  }
+
+  private decryptApiKey(stored: string): string {
+    if (!stored) return '';
+    if (stored.startsWith('enc:')) {
+      try {
+        const { safeStorage } = require('electron');
+        return safeStorage.decryptString(Buffer.from(stored.substring(4), 'base64'));
+      } catch (e) {
+        console.error('[ModelConfigService] safeStorage 解密失败:', (e as Error).message);
+        return '';
+      }
+    }
+    if (stored.startsWith('aes:')) {
+      try {
+        const buf = Buffer.from(stored.substring(4), 'base64');
+        const iv = buf.subarray(0, 12);
+        const tag = buf.subarray(12, 28);
+        const enc = buf.subarray(28);
+        const decipher = crypto.createDecipheriv('aes-256-gcm', this.fallbackKey(), iv);
+        decipher.setAuthTag(tag);
+        return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+      } catch (e) {
+        console.error('[ModelConfigService] AES 回退解密失败:', (e as Error).message);
+        return '';
+      }
+    }
+    return stored; // 向后兼容：历史无前缀明文
+  }
+
+  private ensureInitialized(): void {
+    if (!this.initialized) {
+      this.loadFromStorage();
+      this.initialized = true;
+    }
+  }
+
+  listProviders(): ModelProviderConfig[] {
+    this.ensureInitialized();
+    return [...this.providers];
+  }
+
+  getProvider(id: string): ModelProviderConfig | null {
+    this.ensureInitialized();
+    return this.providers.find(p => p.id === id) || null;
+  }
+
+  getDefaultProvider(): ModelProviderConfig | null {
+    this.ensureInitialized();
+    return this.providers.find(p => p.enabled && p.is_default) ||
+           this.providers.find(p => p.enabled) ||
+           null;
+  }
+
+  saveProvider(config: Partial<ModelProviderConfig> & { id?: string }): ModelProviderConfig {
+    this.ensureInitialized();
+    const now = new Date().toISOString();
+
+    if (config.id) {
+      const idx = this.providers.findIndex(p => p.id === config.id);
+      if (idx >= 0) {
+        if (config.is_default) {
+          this.providers.forEach(p => { if (p.id !== config.id) p.is_default = false; });
+        }
+        this.providers[idx] = { ...this.providers[idx], ...config, updated_at: now };
+        this.saveToStorage();
+        return { ...this.providers[idx] };
+      }
+    }
+
+    const id = config.id || `provider_custom_${Date.now()}`;
+    const newProvider: ModelProviderConfig = {
+      id,
+      name: config.name || '自定义模型',
+      provider_type: config.provider_type || 'cloud',
+      vendor: config.vendor || 'custom',
+      endpoint_url: config.endpoint_url || '',
+      api_key: config.api_key || '',
+      model_name: config.model_name || '',
+      temperature: config.temperature ?? 0.7,
+      max_tokens: config.max_tokens ?? 4096,
+      input_token_limit: config.input_token_limit ?? 32768,
+      top_p: config.top_p ?? 0.9,
+      frequency_penalty: config.frequency_penalty ?? 0,
+      presence_penalty: config.presence_penalty ?? 0,
+      timeout_ms: config.timeout_ms ?? 30000,
+      system_prompt_prefix: config.system_prompt_prefix || '',
+      enabled: config.enabled ?? false,
+      is_default: config.is_default ?? false,
+      created_at: now,
+      updated_at: now,
+      // GD-7 微调热插拔可选字段（全部 undefined 时不出现在 JSON 中）
+      ...(config.model_role !== undefined       && { model_role:            config.model_role }),
+      ...(config.is_finetuned !== undefined     && { is_finetuned:          config.is_finetuned }),
+      ...(config.base_model !== undefined       && { base_model:            config.base_model }),
+      ...(config.finetune_method !== undefined  && { finetune_method:       config.finetune_method }),
+      ...(config.finetune_corpus_range !== undefined && { finetune_corpus_range: config.finetune_corpus_range }),
+      ...(config.finetune_date !== undefined    && { finetune_date:         config.finetune_date }),
+    };
+
+    if (newProvider.is_default) {
+      this.providers.forEach(p => { p.is_default = false; });
+    }
+
+    this.providers.push(newProvider);
+    this.saveToStorage();
+    return { ...newProvider };
+  }
+
+  deleteProvider(id: string): boolean {
+    this.ensureInitialized();
+    const idx = this.providers.findIndex(p => p.id === id);
+    if (idx < 0) return false;
+    if (this.providers[idx].vendor !== 'custom') return false;
+    this.providers.splice(idx, 1);
+    this.saveToStorage();
+    return true;
+  }
+
+  setDefaultProvider(id: string): boolean {
+    this.ensureInitialized();
+    const provider = this.providers.find(p => p.id === id);
+    if (!provider) return false;
+    this.providers.forEach(p => { p.is_default = (p.id === id); });
+    this.saveToStorage();
+    return true;
+  }
+
+  async testConnection(id: string): Promise<{ success: boolean; message: string; latency_ms?: number }> {
+    this.ensureInitialized();
+    const provider = this.providers.find(p => p.id === id);
+    if (!provider) {
+      return { success: false, message: '供应商不存在' };
+    }
+    if (!provider.endpoint_url) {
+      return { success: false, message: '未配置端点URL' };
+    }
+
+    const startTime = Date.now();
+    // #26⑤：测试超时此前硬编码 10s，无视 provider.timeout_ms（本地模型预设 60–120s）。
+    // 本地模型首次「ping」常因冷启动/加载权重 >10s → 误报「连接超时」。改为尊重配置超时，
+    // 下限 10s 保证云端快速失败、上限 60s 避免测试卡死（实际推理仍用各自 timeout_ms）。
+    const testTimeoutMs = Math.max(10000, Math.min(provider.timeout_ms || 30000, 60000));
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), testTimeoutMs);
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (provider.api_key) {
+        if (provider.vendor === 'anthropic') {
+          headers['x-api-key'] = provider.api_key;
+          headers['anthropic-version'] = '2023-06-01';
+        } else if (provider.vendor === 'baidu') {
+          headers['Authorization'] = `Bearer ${provider.api_key}`;
+        } else {
+          headers['Authorization'] = `Bearer ${provider.api_key}`;
+        }
+      }
+
+      let body: string;
+      if (provider.vendor === 'anthropic') {
+        body = JSON.stringify({
+          model: provider.model_name,
+          max_tokens: 10,
+          messages: [{ role: 'user', content: 'ping' }],
+        });
+      } else {
+        body = JSON.stringify({
+          model: provider.model_name,
+          max_tokens: 10,
+          messages: [{ role: 'user', content: 'ping' }],
+          temperature: provider.temperature,
+        });
+      }
+
+      // #27①：本地模型（Ollama 等）的 endpoint 常配成基址或 /v1（与「服务检测」探活同源），
+      // 直接 POST chat 报文会命中非 chat 路径 → HTTP 405。这里把本地 endpoint 规整到 OpenAI
+      // 兼容的 chat/completions 路径再发；已含该路径则原样用。云端不受影响。
+      let testUrl = provider.endpoint_url;
+      if (provider.provider_type === 'local' && !/chat\/completions/.test(testUrl)) {
+        const base = testUrl.replace(/\/+$/, '');
+        testUrl = /\/v\d+$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
+      }
+      const response = await fetch(testUrl, {
+        method: 'POST',
+        headers,
+        body,
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+      const latency = Date.now() - startTime;
+
+      if (response.ok) {
+        return { success: true, message: `连接成功 (${response.status})`, latency_ms: latency };
+      }
+
+      const errText = await response.text().catch(() => '');
+      const errPreview = errText.length > 200 ? errText.slice(0, 200) + '...' : errText;
+      return { success: false, message: `HTTP ${response.status}: ${errPreview}`, latency_ms: latency };
+    } catch (err) {
+      const latency = Date.now() - startTime;
+      if ((err as Error).name === 'AbortError') {
+        return { success: false, message: `连接超时 (${Math.round(testTimeoutMs / 1000)}s)`, latency_ms: latency };
+      }
+      return { success: false, message: `连接失败: ${(err as Error).message}`, latency_ms: latency };
+    }
+  }
+
+  /**
+   * 将任意 Provider 映射为 callExternalModel 使用的 ModelCallConfig 形状。
+   * GD-3：编排器路由决策后，用此方法为本次调用绑定指定 provider（不改全局默认）。
+   */
+  buildProviderCallConfig(provider: ModelProviderConfig): {
+    endpoint_url: string;
+    api_key?: string;
+    timeout_ms: number;
+    model_type?: string;
+    temperature?: number;
+    max_tokens?: number;
+    input_token_limit?: number;
+    system_prompt_prefix?: string;
+  } {
+    return {
+      endpoint_url: provider.endpoint_url,
+      api_key: provider.api_key || undefined,
+      timeout_ms: provider.timeout_ms,
+      model_type: `${provider.vendor}:${provider.model_name}`,
+      temperature: provider.temperature,
+      max_tokens: provider.max_tokens,
+      input_token_limit: provider.input_token_limit || 32768,
+      system_prompt_prefix: provider.system_prompt_prefix || undefined,
+    };
+  }
+
+  getActiveProviderConfig(): ReturnType<ModelConfigService['buildProviderCallConfig']> | null {
+    this.ensureInitialized();
+    const provider = this.getDefaultProvider();
+    if (!provider) return null;
+    return this.buildProviderCallConfig(provider);
+  }
+
+  /** GD-3：按 id 取指定 provider 的调用配置（供编排器绑定本次调用）。 */
+  getProviderCallConfig(id: string): ReturnType<ModelConfigService['buildProviderCallConfig']> | null {
+    this.ensureInitialized();
+    const provider = this.getProvider(id);
+    if (!provider) return null;
+    return this.buildProviderCallConfig(provider);
+  }
+
+  /**
+   * GD-3：按类型查找一个启用的 provider（默认 provider 优先）。
+   * 当 ai_routing_config 未显式指定本地/云端 provider id 时用作回退，
+   * 使「只要有启用的本地模型，选 local_only 即可用」无需额外配置。
+   */
+  findEnabledProviderByType(type: ModelProviderType): ModelProviderConfig | null {
+    this.ensureInitialized();
+    return this.providers.find(p => p.enabled && p.is_default && p.provider_type === type) ||
+           this.providers.find(p => p.enabled && p.provider_type === type) ||
+           null;
+  }
+
+  resetToPresets(): void {
+    this.initialized = false;
+    settingsRepository.set(STORAGE_KEY, '');
+    this.initPresets();
+    this.initialized = true;
+  }
+}
+
+export const modelConfigService = new ModelConfigService();

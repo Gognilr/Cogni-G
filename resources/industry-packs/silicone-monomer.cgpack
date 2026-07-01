@@ -1,0 +1,1022 @@
+{
+  "manifest": {
+    "pack_id": "builtin-silicone-monomer",
+    "pack_name": "有机硅单体合成标准装置（预制模板）",
+    "industry": "silicone_monomer",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "silicone_monomer",
+    "created_at": "2026-06-22T01:09:11.877Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "rochow_reactor",
+        "class_name": "直接法流化床反应器",
+        "icon": "⚗️",
+        "sort_order": 140,
+        "attr_template": [
+          {
+            "key": "bed_diameter_m",
+            "label": "床径",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "bed_height_m",
+            "label": "床高",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "si_charge_t",
+            "label": "硅粉装量",
+            "unit": "t",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "mecl_in",
+          "si_charge",
+          "crude_monomer_out",
+          "dust_out"
+        ]
+      },
+      {
+        "class_code": "monomer_distillation",
+        "class_name": "单体精馏塔",
+        "icon": "🧪",
+        "sort_order": 141,
+        "attr_template": [
+          {
+            "key": "tray_count",
+            "label": "理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "column_diameter_m",
+            "label": "塔径",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "overhead",
+          "bottoms",
+          "reflux"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "SI-RXN",
+        "area_name": "合成反应区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "SI-SEP",
+        "area_name": "粗单体分离区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "SI-DIST",
+        "area_name": "单体精馏区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "SI-RXN-ROCHOW",
+        "stage_name": "直接法合成",
+        "area_code": "SI-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SI-SEP-CRUDE",
+        "stage_name": "粗单体冷凝分离",
+        "area_code": "SI-SEP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SI-DIST-M2",
+        "stage_name": "M2 精馏",
+        "area_code": "SI-DIST",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SI-DIST-M1",
+        "stage_name": "M1 分馏",
+        "area_code": "SI-DIST",
+        "sort_order": 2
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-SI-POWDER",
+        "material_name": "工业硅粉",
+        "material_category": "固体原料",
+        "default_unit": "t",
+        "description": "直接法硅粉原料（含铜催化剂）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "si_rm_si_purity",
+            "field_name": "硅粉纯度",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "si_rm_si_particle_size",
+            "field_name": "粒径",
+            "unit": "μm",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "material_code": "RM-SI-MECL",
+        "material_name": "氯甲烷",
+        "material_category": "气体原料",
+        "default_unit": "t",
+        "description": "直接法反应气氯甲烷",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "si_rm_mecl_purity",
+            "field_name": "纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-SI-M2",
+        "product_name": "二甲基二氯硅烷 M2",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "有机硅核心单体",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "si_prod_m2_purity",
+            "field_name": "M2 纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-SI-M1",
+        "product_name": "甲基三氯硅烷 M1",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "M1 副产物（偶联剂/气相白炭黑原料）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "si_prod_m1_content",
+            "field_name": "M1 含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-SI-M3",
+        "product_name": "三甲基氯硅烷 M3",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "M3 副产物（封端剂）",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "si_prod_m3_content",
+            "field_name": "M3 含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "si_reactor_temp",
+        "field_name": "流化床反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 260,
+        "safe_range_max": 310,
+        "description": "直接法流化床反应温度（Rochow 反应）"
+      },
+      {
+        "field_code": "si_reactor_pressure",
+        "field_name": "反应器压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.1,
+        "safe_range_max": 0.4,
+        "description": "流化床操作压力"
+      },
+      {
+        "field_code": "si_mcs_selectivity",
+        "field_name": "二甲基二氯硅烷选择性",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "critical",
+        "safe_range_min": 80,
+        "safe_range_max": 92,
+        "description": "M2 选择性，核心指标（越高越好）"
+      },
+      {
+        "field_code": "si_si_conversion",
+        "field_name": "硅粉转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 30,
+        "safe_range_max": 60,
+        "description": "硅粉单程转化率"
+      },
+      {
+        "field_code": "si_cu_catalyst_content",
+        "field_name": "铜催化剂含量",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 2,
+        "safe_range_max": 8,
+        "description": "硅粉中铜催化剂质量含量"
+      },
+      {
+        "field_code": "si_gas_velocity",
+        "field_name": "气体表观速度",
+        "unit": "m/s",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.05,
+        "safe_range_max": 0.2,
+        "description": "流化床表观气速，控制流化质量"
+      },
+      {
+        "field_code": "si_distill_top_temp",
+        "field_name": "精馏塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 68,
+        "safe_range_max": 72,
+        "description": "M2 精馏塔顶温度（M2 沸点70.3℃）"
+      },
+      {
+        "field_code": "si_rm_si_purity",
+        "field_name": "硅粉纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 98,
+        "safe_range_max": 99.5,
+        "description": "工业硅粉纯度（Fe/Al/Ca 杂质影响选择性）"
+      },
+      {
+        "field_code": "si_rm_mecl_purity",
+        "field_name": "氯甲烷纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "氯甲烷原料纯度"
+      },
+      {
+        "field_code": "si_rm_si_particle_size",
+        "field_name": "硅粉粒径",
+        "unit": "μm",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 40,
+        "safe_range_max": 200,
+        "description": "硅粉粒度分布中位径"
+      },
+      {
+        "field_code": "si_prod_m2_purity",
+        "field_name": "M2（二甲基二氯硅烷）纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "M2 产品纯度"
+      },
+      {
+        "field_code": "si_prod_m1_content",
+        "field_name": "M1（甲基三氯硅烷）含量",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 3,
+        "safe_range_max": 10,
+        "description": "M1 副产物含量"
+      },
+      {
+        "field_code": "si_prod_m3_content",
+        "field_name": "M3（三甲基氯硅烷）含量",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 1,
+        "safe_range_max": 5,
+        "description": "M3 副产物含量"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "si_reactor_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "si_reactor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "si_mcs_selectivity",
+        "field_category": "process",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "si_si_conversion",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "si_cu_catalyst_content",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "si_gas_velocity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "si_distill_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "si_rm_si_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "si_rm_mecl_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "si_rm_si_particle_size",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "si_prod_m2_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "si_prod_m1_content",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "si_prod_m3_content",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "si_reactor_temp",
+        "param_name": "流化床反应温度",
+        "min_value": 230,
+        "max_value": 350,
+        "unit": "℃"
+      },
+      {
+        "param_code": "si_mcs_selectivity",
+        "param_name": "M2 选择性",
+        "min_value": 60,
+        "max_value": 98,
+        "unit": "%"
+      },
+      {
+        "param_code": "si_cu_catalyst_content",
+        "param_name": "铜催化剂含量",
+        "min_value": 1,
+        "max_value": 12,
+        "unit": "%"
+      },
+      {
+        "param_code": "si_rm_si_purity",
+        "param_name": "硅粉纯度",
+        "min_value": 95,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "si_distill_top_temp",
+        "param_name": "精馏塔顶温度",
+        "min_value": 60,
+        "max_value": 80,
+        "unit": "℃"
+      },
+      {
+        "param_code": "si_gas_velocity",
+        "param_name": "气体表观速度",
+        "min_value": 0.02,
+        "max_value": 0.3,
+        "unit": "m/s"
+      },
+      {
+        "param_code": "si_si_conversion",
+        "param_name": "硅粉转化率",
+        "min_value": 20,
+        "max_value": 70,
+        "unit": "%"
+      },
+      {
+        "param_code": "si_prod_m2_purity",
+        "param_name": "M2 纯度",
+        "min_value": 98,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "si_rm_mecl_purity",
+        "param_name": "氯甲烷纯度",
+        "min_value": 98,
+        "max_value": 100,
+        "unit": "%"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "SI-RULE-TEMP",
+        "rule_name": "流化床反应温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_reactor_temp",
+        "trigger_expression": "si_reactor_temp < 260 OR si_reactor_temp > 310",
+        "lower_bound": 260,
+        "upper_bound": 310,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "温度过低反应速率不足/诱导期过长，过高烧结结块/M2 选择性骤降，越限阻断"
+      },
+      {
+        "rule_code": "SI-RULE-PRESSURE",
+        "rule_name": "流化床反应器压力限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_reactor_pressure",
+        "trigger_expression": "si_reactor_pressure < 0.1 OR si_reactor_pressure > 0.4",
+        "lower_bound": 0.1,
+        "upper_bound": 0.4,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "流化床操作压力偏离窗口影响流化质量与停留时间，偏离提示复核进气与床层"
+      },
+      {
+        "rule_code": "SI-RULE-SELECTIVITY",
+        "rule_name": "M2 选择性下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_mcs_selectivity",
+        "trigger_expression": "si_mcs_selectivity < 80",
+        "lower_bound": 80,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "M2 选择性低于 80% 意味催化剂活性衰退或原料杂质影响，须检查铜含量与硅粉质量"
+      },
+      {
+        "rule_code": "SI-RULE-SI-CONVERSION",
+        "rule_name": "硅粉转化率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_si_conversion",
+        "trigger_expression": "si_si_conversion < 30",
+        "lower_bound": 30,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "硅粉单程转化率偏低意味催化体系活性下降或流化不佳，抬升硅耗与排渣，提示复核"
+      },
+      {
+        "rule_code": "SI-RULE-CU-CONTENT",
+        "rule_name": "铜催化剂含量约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_cu_catalyst_content",
+        "trigger_expression": "si_cu_catalyst_content < 2 OR si_cu_catalyst_content > 8",
+        "lower_bound": 2,
+        "upper_bound": 8,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "铜含量过低活性不足，过高成本浪费且可能促进非目标反应"
+      },
+      {
+        "rule_code": "SI-RULE-GAS-VELOCITY",
+        "rule_name": "气速约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_gas_velocity",
+        "trigger_expression": "si_gas_velocity < 0.05 OR si_gas_velocity > 0.2",
+        "lower_bound": 0.05,
+        "upper_bound": 0.2,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "气速过低不流化，过高带出粉末/短路"
+      },
+      {
+        "rule_code": "SI-RULE-DISTILL-TOP",
+        "rule_name": "M2 精馏塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_distill_top_temp",
+        "trigger_expression": "si_distill_top_temp < 68 OR si_distill_top_temp > 72",
+        "lower_bound": 68,
+        "upper_bound": 72,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "M2 沸点 70.3℃，精馏塔顶温度偏离将影响 M2 与邻近组分切割纯度，提示复核回流"
+      },
+      {
+        "rule_code": "SI-RULE-M2-PURITY",
+        "rule_name": "M2 产品纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_prod_m2_purity",
+        "trigger_expression": "si_prod_m2_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "M2（二甲基二氯硅烷）产品纯度须 ≥99%，低于此值影响下游硅氧烷水解聚合，提示复核精馏"
+      },
+      {
+        "rule_code": "SI-RULE-M1-CONTENT",
+        "rule_name": "M1 副产含量上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_prod_m1_content",
+        "trigger_expression": "si_prod_m1_content > 10",
+        "lower_bound": null,
+        "upper_bound": 10,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "M1（甲基三氯硅烷）副产含量偏高反映选择性下降，提示复核催化体系与反应温度"
+      },
+      {
+        "rule_code": "SI-RULE-SI-PURITY",
+        "rule_name": "硅粉纯度约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_rm_si_purity",
+        "trigger_expression": "si_rm_si_purity < 98",
+        "lower_bound": 98,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "硅粉 Fe/Al/Ca 杂质降低 M2 选择性"
+      },
+      {
+        "rule_code": "SI-RULE-MECL-PURITY",
+        "rule_name": "氯甲烷纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_rm_mecl_purity",
+        "trigger_expression": "si_rm_mecl_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "氯甲烷原料纯度偏低带入杂质影响反应与产品质量，须关注氯甲烷回收精制"
+      },
+      {
+        "rule_code": "SI-RULE-SI-PARTICLE",
+        "rule_name": "硅粉粒径范围约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_rm_si_particle_size",
+        "trigger_expression": "si_rm_si_particle_size < 40 OR si_rm_si_particle_size > 200",
+        "lower_bound": 40,
+        "upper_bound": 200,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "硅粉粒度过细带出/扬尘、过粗反应面积不足，偏离窗口提示复核磨粉粒度分布"
+      },
+      {
+        "rule_code": "SI-RULE-RXN-LOAD",
+        "rule_name": "直接法合成工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "SI-RXN-ROCHOW",
+        "trigger_expression": "合成反应工段氯甲烷进气负荷不超过流化床设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "直接法合成工段（SI-RXN-ROCHOW）超负荷将破坏流化质量、降低选择性并加剧粉末带出"
+      },
+      {
+        "rule_code": "SI-RULE-DIST-LOAD",
+        "rule_name": "M2 精馏工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "SI-DIST-M2",
+        "trigger_expression": "M2 精馏工段进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "M2 精馏工段（SI-DIST-M2）超负荷将降低切割精度、拉低 M2 纯度"
+      },
+      {
+        "rule_code": "SI-RULE-FORBIDDEN-TEMP-STEP",
+        "rule_name": "禁止流化床反应温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "metric",
+        "target_scope_code": "si_reactor_temp",
+        "trigger_expression": "禁止在无安全确认流程下单次调整流化床反应温度设定值超过 ±5℃",
+        "lower_bound": -5,
+        "upper_bound": 5,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "反应温度对 M2 选择性极敏感且过高易烧结结块，单次大幅阶跃风险高，超过 ±5℃ 须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "batch",
+        "label": "反应批次",
+        "applies_to_class": "rochow_reactor",
+        "sort_order": 1
+      },
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为有机硅单体直接法合成生产线（硅粉+氯甲烷 → Cu催化流化床Rochow反应 → 粗单体冷凝 → M2/M1/M3/高沸物精馏分离）。核心是反应温度、铜催化剂含量、气速对 M2（二甲基二氯硅烷）选择性的影响；M2 是有机硅产业链核心单体。请结合 Rochow 直接法反应机理（Si+2CH₃Cl→(CH₃)₂SiCl₂）与催化剂活性调控给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "si-f01",
+        "node_type": "source",
+        "display_name": "硅粉料仓",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "SI-RXN",
+        "parent_stage_code": "SI-RXN-ROCHOW",
+        "equipment_class": null,
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-f02",
+        "node_type": "source",
+        "display_name": "氯甲烷入口",
+        "x": 80,
+        "y": 380,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-02",
+        "parent_area_code": "SI-RXN",
+        "parent_stage_code": "SI-RXN-ROCHOW",
+        "equipment_class": null,
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-r101",
+        "node_type": "reactor",
+        "display_name": "流化床反应器",
+        "x": 320,
+        "y": 280,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "SI-RXN",
+        "parent_stage_code": "SI-RXN-ROCHOW",
+        "equipment_class": "rochow_reactor",
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-e101",
+        "node_type": "heat-exchanger",
+        "display_name": "粗单体冷凝器",
+        "x": 540,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-101",
+        "parent_area_code": "SI-SEP",
+        "parent_stage_code": "SI-SEP-CRUDE",
+        "equipment_class": "heat_exchanger",
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-v101",
+        "node_type": "tank",
+        "display_name": "粗单体贮槽",
+        "x": 540,
+        "y": 380,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-101",
+        "parent_area_code": "SI-SEP",
+        "parent_stage_code": "SI-SEP-CRUDE",
+        "equipment_class": "drum_vessel",
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-c101",
+        "node_type": "fractionator",
+        "display_name": "M1 分馏塔",
+        "x": 760,
+        "y": 120,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-101",
+        "parent_area_code": "SI-DIST",
+        "parent_stage_code": "SI-DIST-M1",
+        "equipment_class": "monomer_distillation",
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-c102",
+        "node_type": "fractionator",
+        "display_name": "M2 精馏塔",
+        "x": 760,
+        "y": 320,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-102",
+        "parent_area_code": "SI-DIST",
+        "parent_stage_code": "SI-DIST-M2",
+        "equipment_class": "monomer_distillation",
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-s01",
+        "node_type": "sink",
+        "display_name": "M2 产品出口",
+        "x": 960,
+        "y": 320,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "SI-DIST",
+        "parent_stage_code": "SI-DIST-M2",
+        "equipment_class": null,
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-s02",
+        "node_type": "sink",
+        "display_name": "M1 出口",
+        "x": 960,
+        "y": 120,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "SI-DIST",
+        "parent_stage_code": "SI-DIST-M1",
+        "equipment_class": null,
+        "process_code": "silicone_monomer"
+      },
+      {
+        "node_id": "si-s03",
+        "node_type": "sink",
+        "display_name": "高沸物/残渣出口",
+        "x": 540,
+        "y": 500,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "SI-SEP",
+        "parent_stage_code": "SI-SEP-CRUDE",
+        "equipment_class": null,
+        "process_code": "silicone_monomer"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "sie-f01-r101",
+        "from_node": "si-f01",
+        "to_node": "si-r101",
+        "edge_type": "material",
+        "medium": "硅粉+催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-f02-r101",
+        "from_node": "si-f02",
+        "to_node": "si-r101",
+        "edge_type": "material",
+        "medium": "氯甲烷",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-r101-e101",
+        "from_node": "si-r101",
+        "to_node": "si-e101",
+        "edge_type": "material",
+        "medium": "粗单体气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-e101-v101",
+        "from_node": "si-e101",
+        "to_node": "si-v101",
+        "edge_type": "material",
+        "medium": "冷凝粗单体",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-v101-c101",
+        "from_node": "si-v101",
+        "to_node": "si-c101",
+        "edge_type": "material",
+        "medium": "粗单体液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-c101-c102",
+        "from_node": "si-c101",
+        "to_node": "si-c102",
+        "edge_type": "material",
+        "medium": "M2+重组分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-c101-s02",
+        "from_node": "si-c101",
+        "to_node": "si-s02",
+        "edge_type": "material",
+        "medium": "M1 轻组分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-c102-s01",
+        "from_node": "si-c102",
+        "to_node": "si-s01",
+        "edge_type": "material",
+        "medium": "M2 产品",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-v101-s03",
+        "from_node": "si-v101",
+        "to_node": "si-s03",
+        "edge_type": "material",
+        "medium": "高沸物残渣",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sie-e101-r101",
+        "from_node": "si-e101",
+        "to_node": "si-r101",
+        "edge_type": "material",
+        "medium": "未冷凝氯甲烷回用",
+        "is_feedback_loop": 1
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "si-f01",
+        "field_code": "si_rm_si_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-f01",
+        "field_code": "si_rm_si_particle_size",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-f02",
+        "field_code": "si_rm_mecl_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-r101",
+        "field_code": "si_reactor_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-r101",
+        "field_code": "si_reactor_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-r101",
+        "field_code": "si_cu_catalyst_content",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-r101",
+        "field_code": "si_gas_velocity",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-r101",
+        "field_code": "si_si_conversion",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-r101",
+        "field_code": "si_mcs_selectivity",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-c102",
+        "field_code": "si_distill_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-s01",
+        "field_code": "si_prod_m2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-s02",
+        "field_code": "si_prod_m1_content",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "si-s03",
+        "field_code": "si_prod_m3_content",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "ac54183b291bc66af94024f9a79a312e365c7e993982e50eac1d215ac6abfea8"
+}

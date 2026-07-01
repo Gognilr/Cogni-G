@@ -1,0 +1,1358 @@
+{
+  "manifest": {
+    "pack_id": "builtin-fcc",
+    "pack_name": "催化裂化 FCC 标准装置（预制模板）",
+    "industry": "fcc_catalytic_cracking",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "fcc",
+    "created_at": "2026-06-22T01:09:11.839Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "riser_reactor",
+        "class_name": "提升管反应器",
+        "icon": "🚀",
+        "sort_order": 80,
+        "attr_template": [
+          {
+            "key": "riser_height_m",
+            "label": "提升管高度",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_rot_c",
+            "label": "设计反应温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "cat_to_oil_design",
+            "label": "设计剂油比",
+            "unit": "",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "cat_in",
+          "reaction_out"
+        ]
+      },
+      {
+        "class_code": "regenerator",
+        "class_name": "再生器",
+        "icon": "♻️",
+        "sort_order": 81,
+        "attr_template": [
+          {
+            "key": "dense_temp_c",
+            "label": "密相设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "air_rate_nm3h",
+            "label": "主风量",
+            "unit": "Nm³/h",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "spent_cat_in",
+          "air_in",
+          "regen_cat_out",
+          "flue_gas"
+        ]
+      },
+      {
+        "class_code": "absorber_tower",
+        "class_name": "吸收/稳定塔",
+        "icon": "🗼",
+        "sort_order": 82,
+        "attr_template": [
+          {
+            "key": "tray_count",
+            "label": "理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "operating_pressure",
+            "label": "操作压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "overhead",
+          "bottoms",
+          "reflux"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "FCC-RXN",
+        "area_name": "反应-再生区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "FCC-FRAC",
+        "area_name": "主分馏区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "FCC-ABS",
+        "area_name": "吸收稳定区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "FCC-RXN-RISER",
+        "stage_name": "提升管反应",
+        "area_code": "FCC-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "FCC-RXN-REGEN",
+        "stage_name": "催化剂再生",
+        "area_code": "FCC-RXN",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "FCC-FRAC-MAIN",
+        "stage_name": "主分馏",
+        "area_code": "FCC-FRAC",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "FCC-ABS-STAB",
+        "stage_name": "吸收稳定",
+        "area_code": "FCC-ABS",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-FCC-VGO",
+        "material_name": "减压蜡油 VGO",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "减压蜡油（含部分掺炼渣油），FCC 主原料（对应图谱 F-01 → E-101）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "fcc_rm_vgo_density",
+            "field_name": "VGO 20℃密度",
+            "unit": "g/cm³",
+            "sort_order": 1,
+            "description": "VGO 原料20℃密度，反映族组成与可裂化性"
+          },
+          {
+            "field_code": "fcc_rm_vgo_ccr",
+            "field_name": "VGO 残炭值",
+            "unit": "%",
+            "sort_order": 2,
+            "description": "康氏残炭值，关联再生器烧焦负荷"
+          },
+          {
+            "field_code": "fcc_rm_vgo_sulfur",
+            "field_name": "VGO 硫含量",
+            "unit": "%",
+            "sort_order": 3,
+            "description": "原料硫含量，影响产品硫分与烟气SOx"
+          },
+          {
+            "field_code": "fcc_rm_vgo_metal",
+            "field_name": "VGO 重金属(Ni+V)",
+            "unit": "μg/g",
+            "sort_order": 4,
+            "description": "镍钒等重金属含量，毒化催化剂活性"
+          }
+        ]
+      },
+      {
+        "material_code": "RM-FCC-AIR",
+        "material_name": "再生主风",
+        "material_category": "公用工程",
+        "default_unit": "Nm³",
+        "description": "再生器烧焦用主风（对应图谱 F-02 → RG-101）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "fcc_rm_air_o2",
+            "field_name": "主风氧含量",
+            "unit": "%",
+            "sort_order": 1,
+            "description": "主风氧含量，决定烧焦强度"
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-FCC-GASOLINE",
+        "product_name": "催化汽油",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "主分馏+吸收稳定后的催化汽油产品（对应图谱 T-201 → S-01）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "fcc_prod_gasoline_ron",
+            "field_name": "研究法辛烷值 RON",
+            "unit": "",
+            "sort_order": 1
+          },
+          {
+            "field_code": "fcc_prod_gasoline_sulfur",
+            "field_name": "汽油硫含量",
+            "unit": "μg/g",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-FCC-LCO",
+        "product_name": "轻循环油 LCO",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "轻循环油（柴油调合组分）（对应图谱 C-101 侧线 → S-02）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "fcc_prod_lco_density",
+            "field_name": "LCO 密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "fcc_prod_lco_cetane",
+            "field_name": "LCO 十六烷指数",
+            "unit": "",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-FCC-LPG",
+        "product_name": "液化气 LPG",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "吸收稳定塔顶液化气产品（对应图谱 T-201 → S-03）",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "fcc_prod_lpg_c3c4",
+            "field_name": "液化气 C3+C4 含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-FCC-SLURRY",
+        "product_name": "油浆",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "主分馏塔底油浆（外甩或回炼，对应图谱 C-101 塔底 → SP-01）",
+        "sort_order": 4,
+        "metrics": [
+          {
+            "field_code": "fcc_prod_slurry_density",
+            "field_name": "油浆密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "fcc_prod_slurry_ash",
+            "field_name": "油浆灰分",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "fcc_feed_preheat_temp",
+        "field_name": "VGO 原料预热温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 200,
+        "safe_range_max": 280,
+        "description": "原料换热器（E-101）出口预热温度，影响提升管进料雾化"
+      },
+      {
+        "field_code": "fcc_riser_outlet_temp",
+        "field_name": "提升管出口温度 ROT",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 500,
+        "safe_range_max": 540,
+        "description": "提升管反应器（R-101）出口温度（ROT），是裂化深度的核心控制参数"
+      },
+      {
+        "field_code": "fcc_rxn_temp",
+        "field_name": "反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 490,
+        "safe_range_max": 530,
+        "description": "反应区温度，与 ROT 联动控制产品分布"
+      },
+      {
+        "field_code": "fcc_cat_to_oil",
+        "field_name": "剂油比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 9,
+        "description": "催化剂循环量与进料量之比，影响转化率与焦炭产率"
+      },
+      {
+        "field_code": "fcc_regen_dense_temp",
+        "field_name": "再生器密相温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 680,
+        "safe_range_max": 720,
+        "description": "再生器（RG-101）密相床层温度，决定催化剂烧焦再生程度"
+      },
+      {
+        "field_code": "fcc_main_frac_top_temp",
+        "field_name": "主分馏塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 90,
+        "safe_range_max": 130,
+        "description": "主分馏塔（C-101）塔顶温度，控制汽油干点"
+      },
+      {
+        "field_code": "fcc_stab_pressure",
+        "field_name": "稳定塔操作压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.8,
+        "safe_range_max": 1.4,
+        "description": "吸收稳定塔（T-201）操作压力，影响液化气回收率"
+      },
+      {
+        "field_code": "fcc_recycle_ratio",
+        "field_name": "油浆回炼比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 0.3,
+        "description": "油浆回炼量与新鲜进料之比"
+      },
+      {
+        "field_code": "fcc_rm_vgo_density",
+        "field_name": "VGO 20℃密度",
+        "unit": "g/cm³",
+        "field_category": "raw_material",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.88,
+        "safe_range_max": 0.95,
+        "description": "VGO 原料20℃密度检验值"
+      },
+      {
+        "field_code": "fcc_rm_vgo_ccr",
+        "field_name": "VGO 残炭值",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 6,
+        "description": "VGO 康氏残炭值，关联再生烧焦负荷"
+      },
+      {
+        "field_code": "fcc_rm_vgo_sulfur",
+        "field_name": "VGO 硫含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 2,
+        "description": "VGO 硫含量，影响产品硫分与烟气SOx"
+      },
+      {
+        "field_code": "fcc_rm_vgo_metal",
+        "field_name": "VGO 重金属(Ni+V)",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 30,
+        "description": "镍钒含量，毒化催化剂活性"
+      },
+      {
+        "field_code": "fcc_rm_air_o2",
+        "field_name": "再生主风氧含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 18,
+        "safe_range_max": 23,
+        "description": "再生主风氧含量"
+      },
+      {
+        "field_code": "fcc_prod_gasoline_ron",
+        "field_name": "催化汽油 RON",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 88,
+        "safe_range_max": 95,
+        "description": "催化汽油研究法辛烷值，核心产品质量指标"
+      },
+      {
+        "field_code": "fcc_prod_gasoline_sulfur",
+        "field_name": "催化汽油硫含量",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 50,
+        "description": "催化汽油硫含量，国VI排放约束"
+      },
+      {
+        "field_code": "fcc_prod_lco_density",
+        "field_name": "LCO 密度",
+        "unit": "g/cm³",
+        "field_category": "product",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.9,
+        "safe_range_max": 0.96,
+        "description": "轻循环油密度"
+      },
+      {
+        "field_code": "fcc_prod_lco_cetane",
+        "field_name": "LCO 十六烷指数",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 18,
+        "safe_range_max": 30,
+        "description": "轻循环油十六烷指数"
+      },
+      {
+        "field_code": "fcc_prod_lpg_c3c4",
+        "field_name": "液化气 C3+C4 含量",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 90,
+        "safe_range_max": 99,
+        "description": "液化气中 C3+C4 组分含量"
+      },
+      {
+        "field_code": "fcc_prod_slurry_density",
+        "field_name": "油浆密度",
+        "unit": "g/cm³",
+        "field_category": "intermediate",
+        "standard_field_type": "density",
+        "sensitivity_level": "low",
+        "safe_range_min": 1,
+        "safe_range_max": 1.15,
+        "description": "主分馏塔底油浆密度"
+      },
+      {
+        "field_code": "fcc_prod_slurry_ash",
+        "field_name": "油浆灰分",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 0.3,
+        "description": "油浆灰分（催化剂细粉含量）"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "fcc_feed_preheat_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_riser_outlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_rxn_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_cat_to_oil",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_regen_dense_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_main_frac_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_stab_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_recycle_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "fcc_rm_vgo_density",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_rm_vgo_ccr",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_rm_vgo_sulfur",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_rm_vgo_metal",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_rm_air_o2",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_gasoline_ron",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_gasoline_sulfur",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_lco_density",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_lco_cetane",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_lpg_c3c4",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_slurry_density",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "fcc_prod_slurry_ash",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "fcc_feed_preheat_temp",
+        "param_name": "VGO 原料预热温度",
+        "min_value": 100,
+        "max_value": 350,
+        "unit": "℃"
+      },
+      {
+        "param_code": "fcc_riser_outlet_temp",
+        "param_name": "提升管出口温度 ROT",
+        "min_value": 400,
+        "max_value": 570,
+        "unit": "℃"
+      },
+      {
+        "param_code": "fcc_rxn_temp",
+        "param_name": "反应温度",
+        "min_value": 400,
+        "max_value": 560,
+        "unit": "℃"
+      },
+      {
+        "param_code": "fcc_regen_dense_temp",
+        "param_name": "再生器密相温度",
+        "min_value": 600,
+        "max_value": 760,
+        "unit": "℃"
+      },
+      {
+        "param_code": "fcc_main_frac_top_temp",
+        "param_name": "主分馏塔顶温度",
+        "min_value": 60,
+        "max_value": 180,
+        "unit": "℃"
+      },
+      {
+        "param_code": "fcc_stab_pressure",
+        "param_name": "稳定塔操作压力",
+        "min_value": 0.4,
+        "max_value": 2,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "fcc_cat_to_oil",
+        "param_name": "剂油比",
+        "min_value": 2,
+        "max_value": 14,
+        "unit": ""
+      },
+      {
+        "param_code": "fcc_recycle_ratio",
+        "param_name": "油浆回炼比",
+        "min_value": 0,
+        "max_value": 1,
+        "unit": ""
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "FCC-RULE-ROT",
+        "rule_name": "提升管出口温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_riser_outlet_temp",
+        "trigger_expression": "fcc_riser_outlet_temp < 500 OR fcc_riser_outlet_temp > 540",
+        "lower_bound": 500,
+        "upper_bound": 540,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "提升管出口温度（ROT）是裂化深度核心控制参数，越限将导致产品分布剧烈偏离并危及反应-再生热平衡，命中后阻断"
+      },
+      {
+        "rule_code": "FCC-RULE-REGEN-TEMP",
+        "rule_name": "再生器密相温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_regen_dense_temp",
+        "trigger_expression": "fcc_regen_dense_temp < 680 OR fcc_regen_dense_temp > 720",
+        "lower_bound": 680,
+        "upper_bound": 720,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "再生器密相温度过高会导致催化剂水热失活/烧坏，过低则再生不彻底，须严格控制在安全边界内"
+      },
+      {
+        "rule_code": "FCC-RULE-STAB-PRESSURE",
+        "rule_name": "吸收稳定塔操作压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_stab_pressure",
+        "trigger_expression": "fcc_stab_pressure < 0.8 OR fcc_stab_pressure > 1.4",
+        "lower_bound": 0.8,
+        "upper_bound": 1.4,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "吸收稳定系统压力关联液化气回收率与系统安全，超出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "FCC-RULE-CAT-OIL",
+        "rule_name": "剂油比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_cat_to_oil",
+        "trigger_expression": "fcc_cat_to_oil < 5 OR fcc_cat_to_oil > 9",
+        "lower_bound": 5,
+        "upper_bound": 9,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "剂油比影响转化率与焦炭产率，超出常规范围提示复核操作"
+      },
+      {
+        "rule_code": "FCC-RULE-FEED-PREHEAT",
+        "rule_name": "VGO 原料预热温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_feed_preheat_temp",
+        "trigger_expression": "fcc_feed_preheat_temp < 200 OR fcc_feed_preheat_temp > 280",
+        "lower_bound": 200,
+        "upper_bound": 280,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "原料换热器出口预热温度影响提升管进料雾化效果，过低雾化差、过高易结焦，偏离工艺窗口提示复核"
+      },
+      {
+        "rule_code": "FCC-RULE-RXN-TEMP",
+        "rule_name": "反应温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_rxn_temp",
+        "trigger_expression": "fcc_rxn_temp < 490 OR fcc_rxn_temp > 530",
+        "lower_bound": 490,
+        "upper_bound": 530,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "反应区温度与 ROT 联动控制产品分布，越限将导致汽油/柴油/液化气收率结构偏移"
+      },
+      {
+        "rule_code": "FCC-RULE-FRAC-TOP-TEMP",
+        "rule_name": "主分馏塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_main_frac_top_temp",
+        "trigger_expression": "fcc_main_frac_top_temp < 90 OR fcc_main_frac_top_temp > 130",
+        "lower_bound": 90,
+        "upper_bound": 130,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "主分馏塔顶温度控制汽油干点，过高汽油变重、过低汽油收率下降，偏离窗口提示调整回流"
+      },
+      {
+        "rule_code": "FCC-RULE-RECYCLE-RATIO",
+        "rule_name": "油浆回炼比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_recycle_ratio",
+        "trigger_expression": "fcc_recycle_ratio < 0 OR fcc_recycle_ratio > 0.3",
+        "lower_bound": 0,
+        "upper_bound": 0.3,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "油浆回炼比影响重油转化与生焦量，超出常规区间提示复核回炼策略与再生热平衡"
+      },
+      {
+        "rule_code": "FCC-RULE-AIR-O2",
+        "rule_name": "再生主风氧含量限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_rm_air_o2",
+        "trigger_expression": "fcc_rm_air_o2 < 18 OR fcc_rm_air_o2 > 23",
+        "lower_bound": 18,
+        "upper_bound": 23,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "再生主风氧含量决定烧焦强度，过低再生不彻底、过高易超温，偏离提示复核风量与配风"
+      },
+      {
+        "rule_code": "FCC-RULE-GASOLINE-SULFUR",
+        "rule_name": "催化汽油硫含量排放约束",
+        "rule_type": "emission_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_prod_gasoline_sulfur",
+        "trigger_expression": "fcc_prod_gasoline_sulfur > 50",
+        "lower_bound": null,
+        "upper_bound": 50,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "催化汽油硫含量须满足国VI（≤10~50 μg/g）排放约束，超标须后续精制处理"
+      },
+      {
+        "rule_code": "FCC-RULE-GASOLINE-RON",
+        "rule_name": "催化汽油辛烷值下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_prod_gasoline_ron",
+        "trigger_expression": "fcc_prod_gasoline_ron < 88",
+        "lower_bound": 88,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "催化汽油研究法辛烷值是核心产品质量指标，低于 88 提示提高反应深度或复核催化剂活性"
+      },
+      {
+        "rule_code": "FCC-RULE-LCO-CETANE",
+        "rule_name": "LCO 十六烷指数下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_prod_lco_cetane",
+        "trigger_expression": "fcc_prod_lco_cetane < 18",
+        "lower_bound": 18,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "轻循环油十六烷指数偏低影响其作为柴油调合组分的价值，提示复核切割与反应深度"
+      },
+      {
+        "rule_code": "FCC-RULE-LPG-C3C4",
+        "rule_name": "液化气 C3+C4 收率约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_prod_lpg_c3c4",
+        "trigger_expression": "fcc_prod_lpg_c3c4 < 90",
+        "lower_bound": 90,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "液化气 C3+C4 组分含量偏低提示吸收稳定系统操作（压力/温度/吸收剂量）需优化"
+      },
+      {
+        "rule_code": "FCC-RULE-VGO-CCR",
+        "rule_name": "VGO 残炭值约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_rm_vgo_ccr",
+        "trigger_expression": "fcc_rm_vgo_ccr > 6",
+        "lower_bound": null,
+        "upper_bound": 6,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "VGO 康氏残炭值过高直接加重再生器烧焦负荷与生焦量，须关注掺渣比例与采购批次"
+      },
+      {
+        "rule_code": "FCC-RULE-VGO-SULFUR",
+        "rule_name": "VGO 硫含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_rm_vgo_sulfur",
+        "trigger_expression": "fcc_rm_vgo_sulfur > 2",
+        "lower_bound": null,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "VGO 硫含量过高传导至产品硫分并增加再生烟气 SOx 排放，须关注原料硫与脱硫负荷"
+      },
+      {
+        "rule_code": "FCC-RULE-VGO-METAL",
+        "rule_name": "VGO 重金属约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_rm_vgo_metal",
+        "trigger_expression": "fcc_rm_vgo_metal > 30",
+        "lower_bound": null,
+        "upper_bound": 30,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "原料重金属（Ni+V）过高会毒化催化剂活性，须关注采购批次或增加新鲜催化剂补充"
+      },
+      {
+        "rule_code": "FCC-RULE-SLURRY-ASH",
+        "rule_name": "油浆灰分约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "fcc_prod_slurry_ash",
+        "trigger_expression": "fcc_prod_slurry_ash > 0.3",
+        "lower_bound": null,
+        "upper_bound": 0.3,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "主分馏塔底油浆灰分（催化剂细粉）过高提示三旋/油浆系统跑剂，须关注催化剂损耗与外甩油浆品质"
+      },
+      {
+        "rule_code": "FCC-RULE-REGEN-LOAD",
+        "rule_name": "催化剂再生工段烧焦负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "FCC-RXN-REGEN",
+        "trigger_expression": "再生器烧焦负荷不超过设计取热/烧焦能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "催化剂再生工段（FCC-RXN-REGEN）烧焦放热须与取热能力匹配，焦炭产率偏高导致烧焦负荷超额将引发再生器超温"
+      },
+      {
+        "rule_code": "FCC-RULE-FORBIDDEN-ROT-STEP",
+        "rule_name": "禁止提升管出口温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "R-101",
+        "trigger_expression": "禁止在无安全确认流程下单次调整提升管出口温度设定值超过 ±10℃",
+        "lower_bound": -10,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "ROT 单次大幅阶跃会引发反应-再生热平衡剧烈波动与产品质量突变，任何超过 ±10℃ 的单次调整须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "regen",
+        "label": "再生",
+        "applies_to_class": "regenerator",
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为催化裂化（FCC）生产线（VGO进料预热 → 提升管催化裂化反应 → 沉降汽提 → 催化剂再生烧焦 → 主分馏 → 吸收稳定）。核心是反应-再生系统的热平衡与剂油比控制；关键操作参数包括提升管出口温度(ROT)、再生器密相温度、剂油比、主分馏塔顶温度、稳定塔压力等。主要产品为催化汽油、液化气、轻循环油(LCO)、油浆。请结合催化裂化反应机理（碳正离子裂化）与反应-再生热平衡给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "fcc-f01",
+        "node_type": "source",
+        "display_name": "VGO 原料进料口",
+        "x": 80,
+        "y": 200,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "FCC-RXN",
+        "parent_stage_code": "FCC-RXN-RISER",
+        "equipment_class": null,
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-e01",
+        "node_type": "heat-exchanger",
+        "display_name": "原料换热器",
+        "x": 240,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-101",
+        "parent_area_code": "FCC-RXN",
+        "parent_stage_code": "FCC-RXN-RISER",
+        "equipment_class": "heat_exchanger",
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-r101",
+        "node_type": "reactor",
+        "display_name": "提升管反应器",
+        "x": 420,
+        "y": 140,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "FCC-RXN",
+        "parent_stage_code": "FCC-RXN-RISER",
+        "equipment_class": "riser_reactor",
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-f02",
+        "node_type": "source",
+        "display_name": "再生主风入口",
+        "x": 240,
+        "y": 420,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-02",
+        "parent_area_code": "FCC-RXN",
+        "parent_stage_code": "FCC-RXN-REGEN",
+        "equipment_class": null,
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-rg101",
+        "node_type": "reactor",
+        "display_name": "再生器",
+        "x": 420,
+        "y": 380,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "RG-101",
+        "parent_area_code": "FCC-RXN",
+        "parent_stage_code": "FCC-RXN-REGEN",
+        "equipment_class": "regenerator",
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-c101",
+        "node_type": "fractionator",
+        "display_name": "主分馏塔",
+        "x": 640,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-101",
+        "parent_area_code": "FCC-FRAC",
+        "parent_stage_code": "FCC-FRAC-MAIN",
+        "equipment_class": "fractionator",
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-sp01",
+        "node_type": "sample",
+        "display_name": "油浆采样点",
+        "x": 640,
+        "y": 400,
+        "z": 0,
+        "unit": null,
+        "node_code": "SP-01",
+        "parent_area_code": "FCC-FRAC",
+        "parent_stage_code": "FCC-FRAC-MAIN",
+        "equipment_class": null,
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-s02",
+        "node_type": "sink",
+        "display_name": "LCO 产品出口",
+        "x": 860,
+        "y": 300,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "FCC-FRAC",
+        "parent_stage_code": "FCC-FRAC-MAIN",
+        "equipment_class": null,
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-t201",
+        "node_type": "tower",
+        "display_name": "吸收稳定塔",
+        "x": 860,
+        "y": 120,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "T-201",
+        "parent_area_code": "FCC-ABS",
+        "parent_stage_code": "FCC-ABS-STAB",
+        "equipment_class": "absorber_tower",
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-s01",
+        "node_type": "sink",
+        "display_name": "催化汽油出口",
+        "x": 1060,
+        "y": 80,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "FCC-ABS",
+        "parent_stage_code": "FCC-ABS-STAB",
+        "equipment_class": null,
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-s03",
+        "node_type": "sink",
+        "display_name": "液化气出口",
+        "x": 1060,
+        "y": 200,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "FCC-ABS",
+        "parent_stage_code": "FCC-ABS-STAB",
+        "equipment_class": null,
+        "process_code": "fcc"
+      },
+      {
+        "node_id": "fcc-s04",
+        "node_type": "sink",
+        "display_name": "油浆出口",
+        "x": 860,
+        "y": 480,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-04",
+        "parent_area_code": "FCC-FRAC",
+        "parent_stage_code": "FCC-FRAC-MAIN",
+        "equipment_class": null,
+        "process_code": "fcc"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "fcce-f01-e01",
+        "from_node": "fcc-f01",
+        "to_node": "fcc-e01",
+        "edge_type": "material",
+        "medium": "VGO 原料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-e01-r101",
+        "from_node": "fcc-e01",
+        "to_node": "fcc-r101",
+        "edge_type": "material",
+        "medium": "预热 VGO",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-f02-rg101",
+        "from_node": "fcc-f02",
+        "to_node": "fcc-rg101",
+        "edge_type": "material",
+        "medium": "再生主风",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-r101-rg101",
+        "from_node": "fcc-r101",
+        "to_node": "fcc-rg101",
+        "edge_type": "material",
+        "medium": "待生催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-rg101-r101",
+        "from_node": "fcc-rg101",
+        "to_node": "fcc-r101",
+        "edge_type": "material",
+        "medium": "再生催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-r101-c101",
+        "from_node": "fcc-r101",
+        "to_node": "fcc-c101",
+        "edge_type": "material",
+        "medium": "反应油气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-c101-t201",
+        "from_node": "fcc-c101",
+        "to_node": "fcc-t201",
+        "edge_type": "material",
+        "medium": "粗汽油+富气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-c101-s02",
+        "from_node": "fcc-c101",
+        "to_node": "fcc-s02",
+        "edge_type": "material",
+        "medium": "轻循环油 LCO",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-c101-sp01",
+        "from_node": "fcc-c101",
+        "to_node": "fcc-sp01",
+        "edge_type": "material",
+        "medium": "塔底油浆采样",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-sp01-s04",
+        "from_node": "fcc-sp01",
+        "to_node": "fcc-s04",
+        "edge_type": "material",
+        "medium": "外甩油浆",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-sp01-r101",
+        "from_node": "fcc-sp01",
+        "to_node": "fcc-r101",
+        "edge_type": "material",
+        "medium": "油浆回炼",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "fcce-t201-s01",
+        "from_node": "fcc-t201",
+        "to_node": "fcc-s01",
+        "edge_type": "material",
+        "medium": "稳定催化汽油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "fcce-t201-s03",
+        "from_node": "fcc-t201",
+        "to_node": "fcc-s03",
+        "edge_type": "material",
+        "medium": "液化气",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "fcc-f01",
+        "field_code": "fcc_rm_vgo_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-f01",
+        "field_code": "fcc_rm_vgo_ccr",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-f01",
+        "field_code": "fcc_rm_vgo_sulfur",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-f01",
+        "field_code": "fcc_rm_vgo_metal",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-e01",
+        "field_code": "fcc_feed_preheat_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-r101",
+        "field_code": "fcc_riser_outlet_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-r101",
+        "field_code": "fcc_rxn_temp",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-r101",
+        "field_code": "fcc_cat_to_oil",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-f02",
+        "field_code": "fcc_rm_air_o2",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-rg101",
+        "field_code": "fcc_regen_dense_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-c101",
+        "field_code": "fcc_main_frac_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-t201",
+        "field_code": "fcc_stab_pressure",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-sp01",
+        "field_code": "fcc_prod_slurry_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-sp01",
+        "field_code": "fcc_prod_slurry_ash",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-sp01",
+        "field_code": "fcc_recycle_ratio",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s01",
+        "field_code": "fcc_prod_gasoline_ron",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s01",
+        "field_code": "fcc_prod_gasoline_sulfur",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s02",
+        "field_code": "fcc_prod_lco_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s02",
+        "field_code": "fcc_prod_lco_cetane",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "fcc-s03",
+        "field_code": "fcc_prod_lpg_c3c4",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "71d5bf8f8a96b9c5dccfdf6f964812ac03716fe583bfddc1d6f095e597069855"
+}

@@ -1,0 +1,510 @@
+import { app } from 'electron';
+import path from 'path';
+import crypto from 'crypto';
+import fs from 'fs';
+import { spawn, ChildProcess, execSync, spawnSync } from 'child_process';
+import { initDatabase, getDatabase } from './database';
+import { auditRepository } from '../repositories/audit-repository';
+import { settingsRepository } from '../repositories/settings-repository';
+import { initializeSeedData } from '../services/seed-data';
+import { mlBridgeService } from '../services/ml-bridge-service';
+import { archiveMaintenanceService, MAINTENANCE_INTERVAL_MS } from '../services/archive-maintenance-service';
+import { backupService } from '../services/backup-service';
+import { getIsQuitting } from './ipc-context';
+import { isSandboxActive } from './sandbox-mode';
+
+// ── 首次启动自动配置（许可证 + 模型 Provider）────────────────────────────────────
+// 读取随包 resources/auto-config.json，仅在 auto_config_applied 标记缺失时执行一次。
+// 此机制用于免配置分发：测试人员安装后直接可用，无需手动导入许可证或填写 API Key。
+function applyAutoConfigIfNeeded(): void {
+  try {
+    if (settingsRepository.get('auto_config_applied') === '1') return;
+
+    const configPath = app.isPackaged
+      ? path.join(process.resourcesPath, 'auto-config.json')
+      : path.join(__dirname, '..', '..', 'resources', 'auto-config.json');
+
+    if (!fs.existsSync(configPath)) return;
+
+    const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
+      version?: number;
+      license?: Record<string, unknown>;
+      model_providers?: Array<Record<string, unknown>>;
+    };
+
+    if (cfg.license && typeof cfg.license === 'object') {
+      settingsRepository.set('license_file', JSON.stringify(cfg.license));
+      console.log('[AutoConfig] 许可证已自动导入');
+    }
+
+    if (Array.isArray(cfg.model_providers) && cfg.model_providers.length > 0) {
+      const { modelConfigService } = require('../services/model-config-service') as typeof import('../services/model-config-service');
+      for (const p of cfg.model_providers) {
+        modelConfigService.saveProvider(p as Parameters<typeof modelConfigService.saveProvider>[0]);
+      }
+      console.log('[AutoConfig] 已导入', cfg.model_providers.length, '个模型配置');
+    }
+
+    // 打包模式下将随包 ML 模型复制到 userData/ml/models/（供 ML Server 运行时加载）
+    if (app.isPackaged) {
+      const srcModels = path.join(process.resourcesPath, 'ml_models');
+      const dstModels = path.join(app.getPath('userData'), 'ml', 'models');
+      if (fs.existsSync(srcModels) && !fs.existsSync(dstModels)) {
+        fs.mkdirSync(path.dirname(dstModels), { recursive: true });
+        fs.cpSync(srcModels, dstModels, { recursive: true });
+        console.log('[AutoConfig] ML 模型已复制到 userData');
+      }
+    }
+
+    settingsRepository.set('auto_config_applied', '1');
+    console.log('[AutoConfig] 首次自动配置完成');
+  } catch (err) {
+    console.error('[AutoConfig] 自动配置失败（不阻断启动）:', err);
+  }
+}
+
+// ── ML 服务进程管理 ───────────────────────────────────────────────────────────
+let mlProcess: ChildProcess | null = null;
+let mlRestartCount = 0;
+let mlRestartTimer: NodeJS.Timeout | null = null;
+let mlBuildInProgress = false; // 打包期间禁止自动重启（避免新进程锁住 dist\ exe）
+// 跨模式兜底：脚本模式（python server.py）启动失败后置位，强制下次改用随包 exe。
+// 背景：dev 下若 server.py 比 exe 新会优先走脚本模式取最新代码，但脚本模式可能因
+// Python 环境/依赖/端口等原因起不来；此前重启循环只会反复重选脚本模式、永不回退 exe。
+let mlForcePackaged = false;
+const ML_MIN_STABLE_MS = 10000; // 运行不足此时长即退出，视为"没起来"，触发跨模式兜底
+const ML_MAX_RESTARTS = 5;
+const ML_RESTART_BASE_DELAY_MS = 2000; // 首次重启等待 2 秒，指数退避最长 30 秒
+
+export function setMlBuildInProgress(v: boolean): void {
+  mlBuildInProgress = v;
+}
+export function resetMlRestartCount(): void {
+  mlRestartCount = 0;
+}
+
+/**
+ * ML 服务"实际运行模式"——供 UI 真实展示（而非仅凭 exe 文件是否存在猜测）。
+ *  - 'packaged'：使用随包 ml_server.exe
+ *  - 'script'  ：直接运行 server.py（dev 脚本模式 / exe 陈旧自愈回退）
+ *  - 'none'    ：尚未启动或启动失败
+ * 每次 startMlService() 进入对应分支时更新。
+ */
+export type MlRunMode = 'packaged' | 'script' | 'none';
+let mlRunMode: MlRunMode = 'none';
+let mlRunCommand = ''; // 实际启动命令（exe 路径 或 python 路径），供 UI 展示
+export function getMlRunMode(): { mode: MlRunMode; command: string } {
+  return { mode: mlRunMode, command: mlRunCommand };
+}
+
+export function getMlBundlePath(): string {
+  const exeName = process.platform === 'win32' ? 'ml_server.exe' : 'ml_server';
+  if (app.isPackaged) {
+    // onedir：electron-builder 将 dist/ml_server/ 内容复制到 resources/ml_server/，
+    // exe 与依赖并排，入口即 resources/ml_server/ml_server.exe
+    return path.join(process.resourcesPath, 'ml_server', exeName);
+  }
+  // 开发模式：onedir 打包输出到 ml/dist/ml_server/ml_server.exe（exe 与 _internal 依赖同目录）
+  return path.join(__dirname, '..', '..', 'ml', 'dist', 'ml_server', exeName);
+}
+
+/**
+ * 解析用户配置的 Python 可执行文件路径。
+ * 支持两种写法：
+ *   - 目录路径：C:\Python311          → 自动补全为 C:\Python311\python.exe
+ *   - 完整路径：C:\Python311\python.exe → 原样返回
+ * 未配置时返回系统默认命令（python / python3）。
+ */
+export function resolvePythonExe(): string {
+  const isWin = process.platform === 'win32';
+  const raw = (settingsRepository.get('ml_python_path') as string | null || '').trim();
+  if (!raw) return isWin ? 'python' : 'python3';
+  try {
+    if (fs.statSync(raw).isDirectory()) {
+      return path.join(raw, isWin ? 'python.exe' : 'python');
+    }
+  } catch (_e) { /* 路径不存在，原样使用，由调用方报错 */ }
+  return raw;
+}
+
+/**
+ * 自愈清理：杀掉残留的同路径 ml_server.exe 孤儿进程。
+ *
+ * 背景：Python http.server 默认开启 SO_REUSEADDR，Windows 下该选项允许多个进程
+ * "成功"绑定同一端口并互相静默抢占连接——上次会话遗留的孤儿进程会让本次启动看似
+ * 绑定成功，实际请求被随机分发到僵尸实例，导致健康检查时灵时不灵、陷入永久重启
+ * 死循环（"ML 服务一直启动失败"）。仅按"命令行精确包含本应用打包的 ml_server.exe
+ * 完整路径"匹配，不会误杀同名的其他无关程序。
+ */
+/** H7：体检页可调用的公开版本（正常启动前也会调用此函数） */
+export function killOrphanMlProcessesByPath(bundledExePath: string): void {
+  killOrphanMlProcesses(bundledExePath);
+}
+
+/** H7：获取 ML models 目录（开发模式 = ml/models，打包模式 = resources/ml/models） */
+export function getMlModelsDir(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'ml', 'models');
+  }
+  return path.join(__dirname, '..', '..', 'ml', 'models');
+}
+
+function killOrphanMlProcesses(bundledExePath: string): void {
+  if (process.platform !== 'win32') return;
+  try {
+    const escaped = bundledExePath.replace(/'/g, "''");
+    const psCmd =
+      `Get-CimInstance Win32_Process -Filter "Name='ml_server.exe'" | ` +
+      `Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${escaped}') } | ` +
+      `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ` +
+      `Start-Sleep -Milliseconds 500`;
+    // P2 加固：spawnSync 数组传参，去掉 cmd.exe 外层 shell 与双引号转义（escaped 已对 PS 单引号转义）
+    spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
+      stdio: 'ignore',
+      timeout: 8000,
+    });
+  } catch (_e) {
+    // 静默失败：找不到 PowerShell / 无权限 / 超时均不应阻塞 ML 服务启动流程
+  }
+}
+
+/**
+ * 开发模式下检测打包 exe 是否已"陈旧"（server.py 比 dist/ml_server.exe 更新）。
+ *
+ * 背景（修复"因果分析报 404 / ML 新功能不可用"的根因）：dist/ml_server.exe 是 PyInstaller
+ * 在某个时间点对 server.py 的快照。若之后 server.py 新增了路由（如 /dag_analysis）却没有重新
+ * 打包，运行中的 exe 仍是旧快照、缺少新路由 → 对新端点返回 404，但旧端点（/predict 等）照常
+ * 工作，于是表现为"ML 在跑，但因果分析 404"这一极具迷惑性的现象。
+ *
+ * 策略：仅在【开发模式】（非 app.isPackaged，此时 server.py 存在且为权威源）下，
+ *   当 server.py 比 exe 更新时，再快速探测所解析的 Python 是否具备 ML 依赖：
+ *     - 依赖齐全 → 返回 server.py 路径，改用"脚本模式"直接运行最新权威源（彻底规避陈旧 exe）
+ *     - 依赖缺失 → 返回 null（继续用 exe），但由调用方打印醒目的"exe 已陈旧"告警，提示用户
+ *       重新打包（系统设置 > ML > 打包 exe）或配置含依赖的 Python 路径
+ * 打包模式（生产）下无 server.py，永远使用随包 exe，本函数直接返回 null。
+ *
+ * @returns server.py 的绝对路径（应改用脚本模式时）；否则 null（继续用 exe）
+ */
+function detectStaleExeNeedsSourceMode(bundledExePath: string): { serverPath: string } | null | 'stale-no-deps' {
+  if (app.isPackaged) return null; // 生产模式无源码，永远用随包 exe
+  const serverPath = path.join(__dirname, '..', '..', 'ml', 'server.py');
+  try {
+    if (!fs.existsSync(serverPath) || !fs.existsSync(bundledExePath)) return null;
+    const exeMtime = fs.statSync(bundledExePath).mtimeMs;
+    const srcMtime = fs.statSync(serverPath).mtimeMs;
+    if (srcMtime <= exeMtime) return null; // exe 不旧于源码，正常用 exe
+    // exe 已陈旧：探测 Python 依赖是否齐全（齐全才敢改用脚本模式，避免 import 失败重启死循环）
+    const py = resolvePythonExe();
+    // P2 加固：用 spawnSync 数组传参（py 来自 ml_python_path 设置，避免 shell 字符串拼接的注入面）
+    const probe = spawnSync(py, ['-c', 'import xgboost,sklearn,shap,scipy,pandas,numpy,openpyxl,joblib'], {
+      stdio: 'ignore',
+      timeout: 15000,
+    });
+    if (!probe.error && probe.status === 0) {
+      return { serverPath }; // 依赖齐全 → 改用权威源
+    }
+    return 'stale-no-deps'; // 依赖缺失/无法执行 → 仍用陈旧 exe，但告警
+  } catch {
+    return null;
+  }
+}
+
+export function startMlService(isRestart = false): void {
+  if (mlProcess) return; // 已在运行
+
+  // 初次启动时自愈：清理上次会话遗留的同路径孤儿进程，避免端口被僵尸实例占用。
+  // 重启时跳过：崩溃退出事件触发重启时，上次实例已退出、端口已释放，
+  // 无需再次 spawnSync 阻塞主进程事件循环（否则会导致动画结束后 IPC 积压、页面空白）。
+  if (!isRestart) {
+    const cleanupTargetPath = getMlBundlePath();
+    if (fs.existsSync(cleanupTargetPath)) {
+      killOrphanMlProcesses(cleanupTargetPath);
+    }
+  }
+
+  // 生成新的鉴权 token（每次启动/重启均轮换）
+  const mlToken = crypto.randomBytes(32).toString('hex');
+  mlBridgeService.setAuthToken(mlToken);
+
+  // 优先使用 PyInstaller 打包的独立可执行文件
+  const bundledExePath = getMlBundlePath();
+  let command: string;
+  let args: string[];
+  let spawnCwd: string;
+
+  // 陈旧 exe 自愈：dev 模式下若 server.py 比 exe 新且 Python 依赖齐全，改用权威源（脚本模式）
+  const staleCheck = detectStaleExeNeedsSourceMode(bundledExePath);
+
+  if (mlForcePackaged && fs.existsSync(bundledExePath)) {
+    // 兜底分支：脚本模式此前起不来，强制改用随包 exe（端口由注入的 ML_PORT 决定，
+    // 即便 exe 内容陈旧也至少能把服务拉起来，避免 ML 长期不可用）。
+    command = bundledExePath;
+    args = [];
+    mlRunMode = 'packaged';
+    mlRunCommand = bundledExePath;
+    if (app.isPackaged) {
+      const mlDataDir = path.join(app.getPath('userData'), 'ml');
+      fs.mkdirSync(mlDataDir, { recursive: true });
+      spawnCwd = mlDataDir;
+    } else {
+      spawnCwd = path.dirname(bundledExePath);
+    }
+    console.warn(`[ML] 兜底模式：脚本模式启动失败，改用随包 exe: ${bundledExePath}`);
+  } else if (staleCheck && staleCheck !== 'stale-no-deps') {
+    command = resolvePythonExe();
+    args = [staleCheck.serverPath];
+    spawnCwd = path.join(__dirname, '..', '..', 'ml');
+    mlRunMode = 'script';
+    mlRunCommand = command;
+    console.warn(`[ML] 检测到 dist/ml_server.exe 已陈旧（server.py 更新），改用最新源码脚本模式: ${command} ${staleCheck.serverPath}`);
+  } else if (fs.existsSync(bundledExePath)) {
+    if (staleCheck === 'stale-no-deps') {
+      console.warn(
+        '[ML] ⚠ 警告：dist/ml_server.exe 已陈旧（server.py 比它更新），但当前 Python 缺少 ML 依赖无法改用源码。\n' +
+        '       运行中的旧 exe 可能缺少新增端点（如 /dag_analysis 因果分析），表现为 404。\n' +
+        '       修复：在「系统设置 > ML」重新打包 exe，或配置一个已安装 requirements.txt 依赖的 Python 路径。'
+      );
+    }
+    command = bundledExePath;
+    args = [];
+    mlRunMode = 'packaged';
+    mlRunCommand = bundledExePath;
+    // 打包模式：用 userData/ml 作为工作目录（可写，模型文件存于此）
+    // 开发模式：直接用 dist 目录（与 server.py 的 models/ 相对路径一致）
+    if (app.isPackaged) {
+      const mlDataDir = path.join(app.getPath('userData'), 'ml');
+      fs.mkdirSync(mlDataDir, { recursive: true });
+      spawnCwd = mlDataDir;
+    } else {
+      spawnCwd = path.dirname(bundledExePath);
+    }
+    console.log(`[ML] 使用打包模式: ${bundledExePath}`);
+  } else {
+    const serverPath = path.join(__dirname, '..', '..', 'ml', 'server.py');
+    command = resolvePythonExe();
+    args = [serverPath];
+    spawnCwd = path.join(__dirname, '..', '..', 'ml');
+    mlRunMode = 'script';
+    mlRunCommand = command;
+    console.log(`[ML] 使用脚本模式: ${command} ${serverPath}`);
+  }
+
+  try {
+    mlProcess = spawn(command, args, {
+      cwd: spawnCwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: false,
+      // 注入父进程 PID：ML 服务据此做存活看门狗，主进程被强杀时自毁，防僵尸进程
+      // 注入 ML_PORT：统一钉死 17765，避开 Windows 动态/Hyper-V 保留端口段（旧默认 7765 落在
+      // 6944–8380 保留区，bind 报 WinError 10013）。env 覆盖打包 exe 内的默认值，无需重新打包。
+      env: { ...process.env, ML_AUTH_TOKEN: mlToken, ML_PARENT_PID: String(process.pid), ML_PORT: '17765' },
+    });
+
+    // 稳定运行 30 秒后重置重启计数
+    const stableTimer = setTimeout(() => { mlRestartCount = 0; }, 30000);
+    // 记录本次启动模式与时刻，供 exit 判定"是否没起来"→ 触发跨模式兜底
+    const startedMode = mlRunMode;
+    const startedAt = Date.now();
+
+    mlProcess.stdout?.on('data', (data: Buffer) => {
+      console.log('[ML]', data.toString().trimEnd());
+    });
+
+    mlProcess.stderr?.on('data', (data: Buffer) => {
+      // Python 标准库日志默认走 stderr，不代表错误
+      console.log('[ML]', data.toString().trimEnd());
+    });
+
+    mlProcess.on('exit', (code, signal) => {
+      clearTimeout(stableTimer);
+      mlProcess = null;
+      if (getIsQuitting()) return; // 应用退出时不重启
+      if (mlBuildInProgress) return; // 打包期间不重启，避免新进程锁住 dist\ exe
+
+      // 跨模式兜底：脚本模式没运行起来（不足 ML_MIN_STABLE_MS 即退出）且有随包 exe →
+      // 置位 mlForcePackaged，并清零重启计数给 exe 一个干净的重试预算，下次切到 exe。
+      const uptime = Date.now() - startedAt;
+      if (uptime < ML_MIN_STABLE_MS && startedMode === 'script' && !mlForcePackaged
+          && fs.existsSync(getMlBundlePath())) {
+        mlForcePackaged = true;
+        mlRestartCount = 0;
+        console.warn(`[ML] 脚本模式启动失败（运行 ${uptime}ms < ${ML_MIN_STABLE_MS}ms），下次重启回退随包 exe`);
+      }
+
+      if (mlRestartCount >= ML_MAX_RESTARTS) {
+        console.error(`[ML] 已连续重启 ${ML_MAX_RESTARTS} 次，停止自动重启`);
+        return;
+      }
+
+      const delay = Math.min(ML_RESTART_BASE_DELAY_MS * (2 ** mlRestartCount), 30000);
+      mlRestartCount++;
+      console.warn(`[ML] 进程退出 (code=${code ?? 'null'} signal=${signal ?? 'null'})，${delay}ms 后重启（第 ${mlRestartCount} 次）`);
+
+      mlRestartTimer = setTimeout(() => {
+        mlRestartTimer = null;
+        startMlService(true); // isRestart=true：跳过孤儿进程清理（上次实例已退出）
+      }, delay);
+    });
+
+    mlProcess.on('error', (err: Error) => {
+      clearTimeout(stableTimer);
+      console.error('[ML] 启动失败:', err.message);
+      mlProcess = null;
+      // spawn error 也触发 exit，由 exit 处理重启逻辑
+    });
+
+    console.log(`[ML] 已启动 (pid=${mlProcess.pid}) cmd=${command} ${args.join(' ')}`);
+  } catch (err) {
+    console.error('[ML] spawn 异常:', (err as Error).message);
+    mlProcess = null;
+  }
+}
+
+export function stopMlService(): void {
+  if (mlRestartTimer) {
+    clearTimeout(mlRestartTimer);
+    mlRestartTimer = null;
+  }
+  if (mlProcess) {
+    const pid = mlProcess.pid;
+    try {
+      mlProcess.kill('SIGTERM');
+    } catch {
+      // 忽略已退出的进程
+    }
+    // Windows 下 child_process.kill() 有时无法可靠终止 PyInstaller onefile 解包出的
+    // 子进程树，残留进程会继续占用 8765 端口导致下次启动失败。用 taskkill /T 强制
+    // 连同子树一并结束，确保不留孤儿（修复"ML 服务一直启动失败"的根因之一）。
+    if (process.platform === 'win32' && typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+      // P2 加固：spawnSync 数组传参 + pid 已校验为正整数（杜绝任何注入面）
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 5000 });
+    }
+    mlProcess = null;
+    mlRunMode = 'none';
+    mlRunCommand = '';
+  }
+}
+
+/**
+ * Watchdog：应用启动时扫描并修复僵死在 calling_model 的任务。
+ *
+ * 触发场景：Node 进程在 calling_model 期间被强制 kill（断电/OOM/强制关闭），
+ * 此时 ANALYSIS_FAILED 的正常 catch 路径未执行，任务永远卡住。
+ *
+ * 策略：updated_at 超过 WATCHDOG_TIMEOUT_MS 的 calling_model 任务
+ *       视为僵死，回拨至 analysis_failed，允许用户自行重试。
+ * 阈值取 max(model_timeout_ms + 60s, 10min)，确保正常分析不被误判。
+ */
+export function runCallingModelWatchdog(): void {
+  try {
+    const db = getDatabase();
+    const configuredTimeoutMs = parseInt(settingsRepository.get('model_timeout_ms') || '60000', 10) || 60000;
+    const watchdogMs = Math.max(configuredTimeoutMs + 60_000, 10 * 60_000); // 最少 10 分钟
+    const thresholdIso = new Date(Date.now() - watchdogMs).toISOString();
+
+    const stuckTasks = db.prepare(
+      `SELECT id, task_code FROM analysis_tasks
+       WHERE task_status = 'calling_model' AND updated_at < ?`
+    ).all(thresholdIso) as Array<{ id: number; task_code: string }>;
+
+    if (stuckTasks.length === 0) return;
+
+    console.warn(`[Watchdog] 发现 ${stuckTasks.length} 个僵死的 calling_model 任务，自动回拨为 analysis_failed`);
+    const updateStmt = db.prepare(
+      `UPDATE analysis_tasks
+       SET task_status = 'analysis_failed', updated_at = datetime('now')
+       WHERE id = ?`
+    );
+    for (const task of stuckTasks) {
+      updateStmt.run(task.id);
+      auditRepository.writeAuditLog({
+        action_code: 'WATCHDOG_RESET' as any,
+        action_target_type: 'analysis_task',
+        action_target_id: task.id,
+        operator_name: 'system_watchdog',
+        detail_json: JSON.stringify({
+          reason: `calling_model 状态超过阈值 ${watchdogMs / 1000}s，Watchdog 自动回拨`,
+          task_code: task.task_code,
+          threshold_iso: thresholdIso,
+        }),
+      });
+      console.warn(`[Watchdog] 任务 ${task.task_code} (id=${task.id}) 已回拨至 analysis_failed`);
+    }
+  } catch (err) {
+    // Watchdog 本身不能拖垮启动流程
+    console.warn('[Watchdog] 执行失败（跳过）:', (err as Error).message);
+  }
+}
+
+/**
+ * 初始化数据库、种子数据、Watchdog、ML 服务、归档维护定时器。
+ * 由 index.ts 在 app.whenReady() 中调用。
+ */
+export function bootstrapApp(): void {
+  try {
+    initDatabase();
+    initializeSeedData();
+    applyAutoConfigIfNeeded();
+    // 工艺隔离根治：回填存量稳态窗的 process_code（仅触 NULL 行，幂等，失败不阻断）
+    try {
+      const { historianImportService } = require('../services/historian-import-service') as typeof import('../services/historian-import-service');
+      historianImportService.backfillSteadyWindowProcess();
+    } catch { /* 回填失败不阻断启动 */ }
+    runCallingModelWatchdog(); // 启动时一次性扫描并修复僵死任务
+  } catch (err) {
+    console.error('Database initialization failed:', err);
+  }
+
+  // H5 UI 冒烟：GZT_SMOKE=1 时跳过 ML 服务启动——冒烟实例若启动 ML 会
+  // ①抢占 8765 端口 ②killOrphanMlProcesses 按命令行匹配误杀生产实例的 ML 进程。
+  if (process.env.GZT_SMOKE === '1') {
+    console.log('[Smoke] GZT_SMOKE=1：跳过 ML 服务启动');
+  } else {
+    startMlService(); // 自动启动 ML 服务（含崩溃自动重启）
+  }
+
+  // P2-T10 冷热分离：启动数据库维护服务（每 4 小时归档 + 空闲门控的 WAL/VACUUM）
+  setTimeout(() => {
+    archiveMaintenanceService.runMaintenance(); // 启动后延迟 5 分钟首次运行（避免启动抖动）
+  }, 5 * 60 * 1000);
+  setInterval(() => {
+    archiveMaintenanceService.runMaintenance();
+  }, MAINTENANCE_INTERVAL_MS);
+
+  // P1：高频空闲扫描——仅跑"重维护"（WAL TRUNCATE / VACUUM，内部按空闲门控）。
+  // 使重维护在用户离开后约一个扫描周期（10 分钟）内完成，而非苦等下一个 4h 节拍；
+  // 活跃中则各方法内部自动跳过，绝不在会话中途冻结 UI。
+  const HEAVY_IDLE_SWEEP_MS = 10 * 60 * 1000;
+  setInterval(() => {
+    if (isSandboxActive()) return; // 沙箱模式不对生产库做重维护
+    archiveMaintenanceService.runHeavyMaintenanceIfIdle();
+  }, HEAVY_IDLE_SWEEP_MS);
+
+  // 问题#16：自动备份调度器（此前 auto_backup_hours 设置仅前端可配但后端无人执行）。
+  // 每小时检查一次：若启用（auto_backup_hours>0）且已到下次备份时间且已设置统一备份密码，
+  // 则用存储的密码静默创建一次加密备份并按保留数量清理旧快照。
+  const AUTO_BACKUP_CHECK_MS = 60 * 60 * 1000; // 每小时检查一次
+  const runAutoBackupTick = async () => {
+    try {
+      if (isSandboxActive()) return; // H6：沙箱模式禁用自动备份调度（防污染生产备份目录/消耗资源）
+      const hours = parseInt(settingsRepository.get('auto_backup_hours') || '0', 10) || 0;
+      if (hours <= 0) return; // 未启用
+      if (!backupService.hasStoredPassword()) return; // 未设置统一密码，跳过
+      const lastStr = settingsRepository.get('auto_backup_last_at');
+      const last = lastStr ? Date.parse(lastStr) : 0;
+      const dueMs = hours * 60 * 60 * 1000;
+      if (last && Date.now() - last < dueMs) return; // 未到下次备份时间
+      const res = await backupService.createAutoBackup();
+      if (res.success) {
+        settingsRepository.set('auto_backup_last_at', new Date().toISOString());
+        console.log('[AutoBackup] 自动备份完成:', res.filePath);
+      } else if (!res.skipped) {
+        console.warn('[AutoBackup] 自动备份失败:', res.error);
+      }
+    } catch (e) {
+      console.warn('[AutoBackup] 调度异常:', (e as Error).message);
+    }
+  };
+  setTimeout(runAutoBackupTick, 6 * 60 * 1000);      // 启动 6 分钟后首检（错开 ML/维护启动抖动）
+  setInterval(runAutoBackupTick, AUTO_BACKUP_CHECK_MS); // 此后每小时检查一次
+}

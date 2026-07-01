@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策·新一代工艺组态画布</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  
+  <style>
+    /* ==========================================================================
+       工智策 V6.0 工业级设计令牌
+       ========================================================================== */
+    :root {
+      --bg-base: #0B0D12;
+      --bg-surface: #161920;
+      --bg-elevated: #1D222B;
+      --bg-panel: rgba(22, 25, 32, 0.85); /* 毛玻璃侧板 */
+      
+      --border-subtle: rgba(255, 255, 255, 0.04);
+      --border-base: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.2);
+      
+      --text-main: #DCE3EC;
+      --text-regular: #8F9CAE;
+      --text-muted: #546276;
+      
+      --accent: #3B82F6;
+      --success: #10B981;
+      --warning: #F59E0B;
+      
+      --font-base: 'Inter', sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    body {
+      background: var(--bg-base); color: var(--text-main); font-family: var(--font-base);
+      margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    
+    /* 顶栏 */
+    .top-bar { height: 56px; background: var(--bg-surface); border-bottom: 1px solid var(--border-base); display: flex; justify-content: space-between; align-items: center; padding: 0 24px; z-index: 100; }
+    
+    /* 核心布局：三栏结构 */
+    .editor-workspace { flex: 1; display: flex; position: relative; overflow: hidden; }
+
+    /* ==========================================================================
+       左侧：组件坞 (Stencil / Component Library)
+       ========================================================================== */
+    .stencil-panel {
+      width: 260px; background: var(--bg-panel); backdrop-filter: blur(12px);
+      border-right: 1px solid var(--border-base); display: flex; flex-direction: column;
+      z-index: 10; box-shadow: 10px 0 30px rgba(0,0,0,0.3);
+    }
+    .panel-header { padding: 16px 20px; font-weight: 700; font-size: 13px; border-bottom: 1px solid var(--border-base); color: #FFF; text-transform: uppercase; letter-spacing: 0.05em; display: flex; justify-content: space-between; align-items: center;}
+    
+    .stencil-group { padding: 16px 20px; border-bottom: 1px solid var(--border-subtle); }
+    .stencil-group-title { font-size: 11px; color: var(--text-muted); font-weight: 600; margin-bottom: 12px; }
+    
+    .stencil-item {
+      display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+      background: rgba(0,0,0,0.2); border: 1px solid var(--border-base); border-radius: 6px;
+      margin-bottom: 8px; cursor: grab; transition: all 0.2s;
+    }
+    .stencil-item:hover { border-color: var(--accent); background: rgba(59,130,246,0.1); transform: translateY(-1px); }
+    .stencil-icon { font-size: 18px; width: 24px; text-align: center; }
+
+    /* ==========================================================================
+       中间：无限组态画布 (Infinite Canvas)
+       ========================================================================== */
+    .canvas-area {
+      flex: 1; position: relative; overflow: hidden; cursor: grab;
+      /* 工业蓝图网格 */
+      background-image: 
+        linear-gradient(var(--border-subtle) 1px, transparent 1px),
+        linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px),
+        linear-gradient(rgba(255,255,255,0.02) 2px, transparent 2px),
+        linear-gradient(90deg, rgba(255,255,255,0.02) 2px, transparent 2px);
+      background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+      background-position: center;
+    }
+    .canvas-area:active { cursor: grabbing; }
+
+    /* 悬浮工具栏 */
+    .canvas-toolbar {
+      position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      padding: 6px; border-radius: 8px; display: flex; gap: 4px; z-index: 20;
+      box-shadow: 0 10px 20px rgba(0,0,0,0.4);
+    }
+    .tool-btn { width: 32px; height: 32px; display: flex; items-center; justify-content: center; border-radius: 4px; color: var(--text-regular); border: none; background: transparent; cursor: pointer; transition: 0.2s; }
+    .tool-btn:hover { background: rgba(255,255,255,0.1); color: #FFF; }
+
+    /* 模拟图元节点 (Graph Nodes) */
+    .graph-node {
+      position: absolute; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+      border-radius: 6px; padding: 12px 16px; min-width: 140px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      display: flex; align-items: center; gap: 10px; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .graph-node:hover { border-color: var(--accent); box-shadow: 0 4px 15px rgba(59,130,246,0.3); }
+    .graph-node.active { border-color: var(--success); box-shadow: 0 0 0 2px rgba(16,185,129,0.3); }
+    
+    /* 端口 (Ports) */
+    .port { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--bg-base); border: 2px solid var(--text-muted); }
+    .port-in { left: -4px; top: 50%; transform: translateY(-50%); }
+    .port-out { right: -4px; top: 50%; transform: translateY(-50%); }
+    .port-out-bottom { bottom: -4px; left: 50%; transform: translateX(-50%); }
+    
+    /* 连线与物流动画 (SVG Edges) */
+    .svg-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+    .edge-path { fill: none; stroke: var(--text-muted); stroke-width: 2; }
+    .edge-flow { fill: none; stroke: var(--success); stroke-width: 2; stroke-dasharray: 6 6; animation: flow 1s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -12; } }
+
+    /* ==========================================================================
+       右侧：属性配置面板 (Property Inspector)
+       ========================================================================== */
+    .inspector-panel {
+      width: 320px; background: var(--bg-panel); backdrop-filter: blur(12px);
+      border-left: 1px solid var(--border-base); display: flex; flex-direction: column;
+      z-index: 10; box-shadow: -10px 0 30px rgba(0,0,0,0.3); transform: translateX(0); transition: 0.3s;
+    }
+    
+    .prop-group { padding: 20px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 16px; }
+    .form-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px; display: block; }
+    .gw-input, .gw-select {
+      width: 100%; background: #05070A; border: 1px solid var(--border-strong); color: #FFF;
+      padding: 8px 12px; border-radius: 4px; font-size: 13px; font-family: var(--font-base);
+      outline: none; box-shadow: inset 0 2px 4px rgba(0,0,0,0.4);
+    }
+    .gw-input:focus { border-color: var(--accent); }
+
+    /* 测点徽章 */
+    .metric-badge {
+      display: flex; justify-content: space-between; align-items: center;
+      background: rgba(255,255,255,0.03); border: 1px solid var(--border-base);
+      padding: 8px 12px; border-radius: 4px; margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶栏 -->
+  <header class="top-bar">
+    <div class="flex items-center gap-4">
+      <div class="w-8 h-8 rounded bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 font-bold">G</div>
+      <div>
+        <h1 class="text-[15px] font-bold text-white tracking-widest">可视化工艺组态中心</h1>
+        <span class="text-[10px] text-gray-500 font-mono tracking-widest">COGNIGRAPH BUILDER V2.0</span>
+      </div>
+    </div>
+    <div class="flex gap-3">
+      <span class="px-3 py-1.5 bg-emerald-500/10 text-emerald-400 text-xs font-bold rounded border border-emerald-500/20 flex items-center gap-2">
+        <span class="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span> 自动保存开启
+      </span>
+      <button class="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded shadow-lg transition">发布运行态</button>
+    </div>
+  </header>
+
+  <main class="editor-workspace">
+    
+    <!-- 左侧：图元组件库 -->
+    <aside class="stencil-panel">
+      <div class="panel-header">
+        <span>组件坞 (Stencils)</span>
+        <button class="text-gray-500 hover:text-white">🔍</button>
+      </div>
+      <div class="flex-1 overflow-y-auto">
+        <div class="stencil-group">
+          <div class="stencil-group-title">核心反应与分离</div>
+          <div class="stencil-item"><span class="stencil-icon">🧪</span><span class="text-sm">反应器 (Reactor)</span></div>
+          <div class="stencil-item"><span class="stencil-icon">🗼</span><span class="text-sm">精馏塔 (Tower)</span></div>
+          <div class="stencil-item"><span class="stencil-icon">🛢️</span><span class="text-sm">储罐 (Vessel)</span></div>
+        </div>
+        <div class="stencil-group">
+          <div class="stencil-group-title">动力与热交换</div>
+          <div class="stencil-item"><span class="stencil-icon">⚙️</span><span class="text-sm">机泵 (Pump)</span></div>
+          <div class="stencil-item"><span class="stencil-icon">🌡️</span><span class="text-sm">换热器 (Exchanger)</span></div>
+        </div>
+        <div class="stencil-group">
+          <div class="stencil-group-title">控制与仪表</div>
+          <div class="stencil-item"><span class="stencil-icon">🔧</span><span class="text-sm">控制阀 (Valve)</span></div>
+          <div class="stencil-item"><span class="stencil-icon">📟</span><span class="text-sm">传感器 (Sensor)</span></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 中间：无限画布区域 -->
+    <section class="canvas-area">
+      <!-- SVG 连线层 -->
+      <svg class="svg-layer">
+        <!-- V-101 到 R-101 -->
+        <path d="M 280 200 C 350 200, 350 260, 420 260" class="edge-path" />
+        <path d="M 280 200 C 350 200, 350 260, 420 260" class="edge-flow" />
+        <!-- R-101 到 T-201 -->
+        <path d="M 580 260 L 680 260" class="edge-path" />
+        <path d="M 580 260 L 680 260" class="edge-flow" />
+        <!-- T-201 底部回流至 R-101 -->
+        <path d="M 750 290 C 750 380, 500 380, 500 290" class="edge-path" stroke-dasharray="4 4" />
+      </svg>
+
+      <!-- 拖拽生成的图元节点 -->
+      <!-- 节点 1 -->
+      <div class="graph-node" style="top: 176px; left: 140px;">
+        <div class="port port-out"></div>
+        <span class="text-2xl">🛢️</span>
+        <div class="flex flex-col">
+          <span class="text-sm font-bold text-white">进料缓冲罐</span>
+          <span class="text-[10px] mono text-gray-500">UNIT: V-101</span>
+        </div>
+      </div>
+
+      <!-- 节点 2 (当前选中) -->
+      <div class="graph-node active" style="top: 236px; left: 420px; transform: scale(1.05); z-index: 10;">
+        <div class="port port-in"></div>
+        <div class="port port-out"></div>
+        <div class="port port-out-bottom"></div>
+        <span class="text-2xl drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]">🧪</span>
+        <div class="flex flex-col">
+          <span class="text-sm font-bold text-emerald-400">一号重整反应器</span>
+          <span class="text-[10px] mono text-gray-400">UNIT: R-101</span>
+        </div>
+        <!-- 悬浮报警角标 -->
+        <div class="absolute -top-2 -right-2 bg-amber-500 text-black text-[9px] font-bold px-1.5 rounded">3 测点</div>
+      </div>
+
+      <!-- 节点 3 -->
+      <div class="graph-node" style="top: 236px; left: 680px;">
+        <div class="port port-in"></div>
+        <div class="port port-out-bottom"></div>
+        <span class="text-2xl">🗼</span>
+        <div class="flex flex-col">
+          <span class="text-sm font-bold text-white">分离塔</span>
+          <span class="text-[10px] mono text-gray-500">UNIT: T-201</span>
+        </div>
+      </div>
+
+      <!-- 底部工具栏 -->
+      <div class="canvas-toolbar">
+        <button class="tool-btn" title="撤销">↩</button>
+        <button class="tool-btn" title="重做">↪</button>
+        <div class="w-px bg-white/10 mx-1 my-1"></div>
+        <button class="tool-btn text-blue-400" title="框选模式">⬚</button>
+        <button class="tool-btn" title="连线模式">↘</button>
+        <div class="w-px bg-white/10 mx-1 my-1"></div>
+        <button class="tool-btn" title="缩小">➖</button>
+        <div class="text-xs font-mono flex items-center justify-center w-12 text-gray-400">100%</div>
+        <button class="tool-btn" title="放大">➕</button>
+      </div>
+    </section>
+
+    <!-- ==========================================================================
+       右侧：属性配置器 (根据选中的节点动态变化)
+       ========================================================================== -->
+    <aside class="inspector-panel">
+      <div class="panel-header bg-[#10B981]/10 border-b border-[#10B981]/20">
+        <div class="flex items-center gap-2 text-emerald-400">
+          <span class="w-2 h-2 bg-emerald-500 rounded-full"></span> 节点属性配置
+        </div>
+      </div>
+      
+      <div class="flex-1 overflow-y-auto">
+        <!-- 基础信息 -->
+        <div class="prop-group">
+          <div>
+            <label class="form-label">物理设备位号 <span class="text-rose-500">*</span></label>
+            <input type="text" class="gw-input mono text-emerald-400 font-bold" value="R-101">
+          </div>
+          <div>
+            <label class="form-label">展示名称</label>
+            <input type="text" class="gw-input" value="一号重整反应器">
+          </div>
+          <div>
+            <label class="form-label">设备归属区域</label>
+            <select class="gw-select"><option>AREA-A 核心反应区</option></select>
+          </div>
+        </div>
+
+        <!-- 三维数字孪生锚点 (极度重要，大模型判定的基础) -->
+        <div class="prop-group bg-blue-500/5">
+          <label class="form-label text-blue-400 flex justify-between">
+            <span>物理空间坐标 (Z轴标高)</span>
+            <span class="cursor-help" title="用于大模型计算重力流与倒流风险">ℹ️</span>
+          </label>
+          <div class="flex gap-2">
+            <div class="flex-1">
+              <span class="text-[10px] text-gray-500 mono mb-1 block">X 坐标</span>
+              <input type="number" class="gw-input mono text-center" value="120.5">
+            </div>
+            <div class="flex-1">
+              <span class="text-[10px] text-gray-500 mono mb-1 block">Y 坐标</span>
+              <input type="number" class="gw-input mono text-center" value="45.0">
+            </div>
+            <div class="flex-1">
+              <span class="text-[10px] text-emerald-500 font-bold mono mb-1 block">Z 标高</span>
+              <input type="number" class="gw-input mono text-center border-emerald-500/50" value="15.0">
+            </div>
+          </div>
+        </div>
+
+        <!-- 挂载的测点 (Metrics) -->
+        <div class="prop-group">
+          <div class="flex justify-between items-center mb-2">
+            <label class="form-label mb-0">已挂载测点 (Metrics)</label>
+            <button class="text-xs text-blue-400 hover:text-blue-300 font-bold">+ 绑定测点</button>
+          </div>
+          
+          <div class="metric-badge border-l-2 border-l-blue-500">
+            <div>
+              <div class="text-xs text-white font-bold">反应器入口温度</div>
+              <div class="text-[10px] text-gray-500 mono mt-1">TEMP_R101_IN</div>
+            </div>
+            <span class="text-[10px] bg-gray-800 px-1.5 py-0.5 rounded mono">°C</span>
+          </div>
+          
+          <div class="metric-badge border-l-2 border-l-amber-500">
+            <div>
+              <div class="text-xs text-white font-bold">操作总压</div>
+              <div class="text-[10px] text-gray-500 mono mt-1">PRES_R101</div>
+            </div>
+            <span class="text-[10px] bg-gray-800 px-1.5 py-0.5 rounded mono">MPa</span>
+          </div>
+        </div>
+        
+        <div class="p-4">
+          <button class="w-full py-2 bg-rose-500/10 text-rose-500 border border-rose-500/30 rounded text-xs font-bold hover:bg-rose-500/20 transition">删除该图元</button>
+        </div>
+      </div>
+    </aside>
+
+  </main>
+
+</body>
+</html>

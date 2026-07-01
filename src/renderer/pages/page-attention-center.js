@@ -1,0 +1,181 @@
+// ============================================================
+// B1 分析发现汇聚 / 风险待办中心 — 依赖: app.js 核心工具 + ui-components.js
+//
+// 把散落在决策中心/任务/校正多页的「任务级发现」收口到一处：物理拦截 / ML 交叉验证
+// 存疑 / 模型自检告警 / 待专家决策。按严重度排序 + 确认/静默/认领状态机（持久化）。
+//
+// ⚠ 单机·非实时红线（[[product-positioning-standalone-offline]]）：这里的每条发现都是
+// 「任务派生的静态快照」（来自 recommendations 表，跑任务时落库），不是实时告警。
+// 刷新时机 = 进入本页 / 处置后，绝无轮询、无 ticking、无活数。
+// ============================================================
+
+// 过滤态（本地，单页）
+var _attnFilter = { severity: '', showMuted: false };
+var _attnCache = null; // 最近一次聚合结果（findings + counts）
+
+// 严重度 → 标签类/语义词/图标（语义图标系统，一概念=一词=一图标）
+var _ATTN_SEV = {
+  critical: { tag: 'tag-high',   label: '物理拦截', icon: 'alert' },
+  high:     { tag: 'tag-medium', label: '验证存疑', icon: 'alert' },
+  medium:   { tag: 'tag-normal', label: '待决策',   icon: 'clock' },
+};
+
+async function renderAttentionCenter() {
+  var el = getPageContentEl();
+  if (!el) return;
+  el.innerHTML = '<div class="page-container flex-col h-full">' +
+    '<div id="attnToolbarHost"></div>' +
+    '<div class="data-panel flex-1 flex flex-col overflow-hidden">' +
+      '<div class="data-table-wrapper flex-1 overflow-auto" id="attnContent">' +
+        '<div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div>' +
+      '</div>' +
+    '</div></div>';
+  await _renderAttentionList();
+}
+
+async function _renderAttentionList() {
+  var host = document.getElementById('attnContent');
+  if (!host) return;
+  try {
+    var res = await window.api.attention.getOutstanding();
+    _attnCache = (res && res.ok !== false) ? (res.data || res) : { findings: [], counts: {} };
+  } catch (e) {
+    _attnCache = { findings: [], counts: {} };
+  }
+  var findings = (_attnCache && _attnCache.findings) || [];
+  var counts = (_attnCache && _attnCache.counts) || { total: 0, critical: 0, high: 0, medium: 0, muted: 0 };
+
+  // 工具条：标题 + 严重度筛选 chips + 显示静默开关 + 计数
+  var host2 = document.getElementById('attnToolbarHost');
+  if (host2) {
+    function chip(val, label, n) {
+      var on = _attnFilter.severity === val;
+      return '<button class="btn ' + (on ? 'btn-primary' : 'btn-outline') + ' btn-sm" ' +
+        'onclick="_attnSetSeverity(\'' + val + '\')">' + escapeHtml(t(label)) +
+        (n != null ? ' <span class="num">' + n + '</span>' : '') + '</button>';
+    }
+    var filters = [
+      chip('', '全部', counts.total),
+      chip('critical', '物理拦截', counts.critical),
+      chip('high', '验证存疑', counts.high),
+      chip('medium', '待决策', counts.medium),
+    ];
+    var actions = [
+      '<label class="attn-muted-toggle" title="' + escapeHtml(t('显示已静默的发现')) + '">' +
+        '<input type="checkbox"' + (_attnFilter.showMuted ? ' checked' : '') +
+        ' onchange="_attnFilter.showMuted=this.checked;_renderAttentionList()"> ' +
+        escapeHtml(t('显示静默')) + (counts.muted ? ' (' + counts.muted + ')' : '') + '</label>',
+    ];
+    host2.innerHTML = gwToolbar({
+      subtitle: t('任务派生 · 按严重度排序 · 非实时快照'),
+      filters: filters, actions: actions,
+      count: counts.total, countLabel: t('待办'),
+    });
+  }
+
+  // 过滤：严重度 + 是否显示静默
+  var list = findings.filter(function (f) {
+    if (!_attnFilter.showMuted && f.ackState === 'muted') return false;
+    if (_attnFilter.severity && f.severity !== _attnFilter.severity) return false;
+    return true;
+  });
+
+  if (!list.length) {
+    host.innerHTML = gwEmpty({
+      icon: 'check-circle',
+      title: t('当前无待办发现'),
+      desc: t('物理拦截、验证存疑与待决策建议都会汇聚到这里。跑一个分析任务后，发现会在此出现。'),
+      action: '<button class="btn btn-primary" onclick="switchPage(\'page-task-center\')">' + escapeHtml(t('前往任务中心')) + '</button>',
+    });
+    return;
+  }
+
+  var rows = list.map(_attnRowHtml).join('');
+  host.innerHTML = '<div class="attn-list">' + rows + '</div>';
+}
+
+function _attnRowHtml(f) {
+  var sev = _ATTN_SEV[f.severity] || _ATTN_SEV.medium;
+  var muted = f.ackState === 'muted';
+  var acked = f.ackState === 'acknowledged';
+  var claimed = f.ackState === 'claimed';
+  var key = escapeHtml(f.findingKey);
+
+  // 状态标记（认领人 / 已确认 / 已静默）——多通道：文字 + 形
+  var stateBadge = '';
+  if (claimed) stateBadge = '<span class="gw-tag tag-ready"><span class="dot"></span>' + escapeHtml(t('已认领') + (f.ackUserName ? '：' + f.ackUserName : '')) + '</span>'; // 名字在 t() 外拼，保 key 干净
+  else if (acked) stateBadge = '<span class="gw-tag tag-success"><span class="dot"></span>' + escapeHtml(t('已确认')) + '</span>';
+  else if (muted) stateBadge = '<span class="gw-tag tag-default"><span class="dot"></span>' + escapeHtml(t('已静默')) + '</span>';
+
+  // 动作按钮（克制的色调按钮；一键前往为主操作）
+  var btns = [];
+  btns.push('<button class="btn btn-outline btn-sm" onclick="_attnGoto(' + f.taskId + ')">' + escapeHtml(t('前往决策')) + '</button>');
+  if (muted || acked) {
+    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + key + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>');
+  } else {
+    if (!claimed) btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + key + '\',\'claimed\')">' + escapeHtml(t('认领')) + '</button>');
+    btns.push('<button class="btn btn-success btn-sm" onclick="_attnSetAck(\'' + key + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>');
+    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + key + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
+  }
+
+  return '<div class="attn-row attn-sev-' + f.severity + (muted || acked ? ' is-resolved' : '') + '">' +
+    '<span class="gw-tag ' + sev.tag + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
+    '<div class="attn-main" style="cursor:pointer" title="' + escapeHtml(t('查看详情')) + '" onclick="event.stopPropagation();_attnOpenDrawer(\'' + key + '\')">' +
+      '<div class="attn-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
+      '<div class="attn-sub txt-1line"><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' +
+        escapeHtml(f.taskName || '') + (f.detail ? ' · ' + escapeHtml(f.detail) : '') + '</div>' +
+    '</div>' +
+    (stateBadge ? '<div class="attn-state">' + stateBadge + '</div>' : '') +
+    '<div class="attn-actions">' + btns.join('') + '</div>' +
+    '</div>';
+}
+
+// B5 接入示范：点发现行打开统一右侧抽屉看详情 + 处置（保上下文不跳页）
+function _attnOpenDrawer(findingKey) {
+  var findings = (_attnCache && _attnCache.findings) || [];
+  var f = findings.filter(function (x) { return x.findingKey === findingKey; })[0];
+  if (!f || !window.gwDrawer) return;
+  var sev = _ATTN_SEV[f.severity] || _ATTN_SEV.medium;
+  var body =
+    '<div class="attn-drawer-sev"><span class="gw-tag ' + sev.tag + '">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span></div>' +
+    '<p class="attn-drawer-title">' + escapeHtml(t(f.title)) + '</p>' +
+    '<dl class="attn-drawer-meta">' +
+      '<dt>' + escapeHtml(t('任务')) + '</dt><dd><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' + escapeHtml(f.taskName || '') + '</dd>' +
+      (f.detail ? '<dt>' + escapeHtml(t('详情')) + '</dt><dd>' + escapeHtml(f.detail) + '</dd>' : '') +
+      '<dt>' + escapeHtml(t('生成时间')) + '</dt><dd class="mono">' + escapeHtml((f.createdAt || '').slice(0, 19)) + '</dd>' +
+      (f.ackUserName ? '<dt>' + escapeHtml(t('认领人')) + '</dt><dd>' + escapeHtml(f.ackUserName) + '</dd>' : '') +
+    '</dl>';
+  var actions =
+    '<button class="btn btn-outline" onclick="_attnGoto(' + f.taskId + ')">' + escapeHtml(t('前往决策')) + '</button>' +
+    (f.ackState === 'muted' || f.ackState === 'acknowledged'
+      ? '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + findingKey + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>'
+      : '<button class="btn btn-success" onclick="_attnDrawerAck(\'' + findingKey + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>' +
+        '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + findingKey + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
+  window._attnDrawerHandle = window.gwDrawer({ title: t('发现详情'), subtitle: t('任务派生 · 静态快照'), icon: sev.icon, body: body, actions: actions, width: '440px' });
+}
+
+async function _attnDrawerAck(findingKey, state) {
+  if (window._attnDrawerHandle) { try { window._attnDrawerHandle.close(); } catch (e) {} }
+  await _attnSetAck(findingKey, state);
+}
+
+// 严重度 chip 切换
+function _attnSetSeverity(val) {
+  _attnFilter.severity = val;
+  _renderAttentionList();
+}
+
+// 一键前往来源页（决策中心）。带任务上下文供决策中心定位（若其支持）。
+function _attnGoto(taskId) {
+  try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }
+  switchPage('page-decision-center');
+}
+
+// 处置：确认 / 静默 / 认领 / 恢复
+async function _attnSetAck(findingKey, state) {
+  try {
+    await window.api.attention.setAck({ findingKey: findingKey, state: state });
+  } catch (e) { /* 失败静默：下次进页重算 */ }
+  await _renderAttentionList();
+  if (window.refreshAttentionBadge) window.refreshAttentionBadge();
+}

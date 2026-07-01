@@ -1,0 +1,1936 @@
+﻿// ============================================================
+// 决策分析中心 — 依赖: app.js 核心工具函数
+// ============================================================
+
+var _decisionPage = 1;
+var _decisionPageSize = 20;
+
+// P2-T7: 驳回原因树形结构常量（顶层分类 + 3-4 个子项）
+var REJECTION_REASON_TREE = [
+  {
+    id: 'equipment', label: '设备限制', children: [
+      { id: 'equipment.capacity',    label: '设备产能受限' },
+      { id: 'equipment.maintenance', label: '设备维护/检修中' },
+      { id: 'equipment.precision',   label: '控制精度不足' },
+      { id: 'equipment.failure',     label: '设备临时故障' },
+    ]
+  },
+  {
+    id: 'scheduling', label: '排产计划', children: [
+      { id: 'scheduling.conflict',  label: '排产计划冲突' },
+      { id: 'scheduling.timeline',  label: '执行时间窗口不足' },
+      { id: 'scheduling.priority',  label: '其他优先任务插队' },
+    ]
+  },
+  {
+    id: 'material', label: '原料供应', children: [
+      { id: 'material.shortage',      label: '原料库存不足' },
+      { id: 'material.quality',       label: '原料质量不达标' },
+      { id: 'material.substitution',  label: '需切换原料批次' },
+      { id: 'material.supplier',      label: '供应商交货延迟' },
+    ]
+  },
+  {
+    id: 'safety', label: t('安全合规'), children: [
+      { id: 'safety.risk',        label: '操作安全风险过高' },
+      { id: 'safety.regulation',  label: '违反安全规程' },
+      { id: 'safety.environment', label: '环保排放超限' },
+    ]
+  },
+  {
+    id: 'other', label: t('其他原因'), children: [
+      { id: 'other.experience', label: '专家经验判断不适用' },
+      { id: 'other.data',       label: '数据质量存疑' },
+    ]
+  }
+];
+
+// 决策分析中心只显示「待决策」的任务（待审结果、待专家决策）
+// 2026-06-09 问题#1：移除 decision_finalized——决策完成后任务即流转到反馈结果中心，
+// 不应再滞留在决策中心列表（否则会在两个中心同时出现）。
+var DECISION_TASK_STATUSES = ['result_generated', 'awaiting_expert_decision'];
+
+async function renderDecisionCenter() {
+  // 动态计算：让内容行填满可视区域
+  _decisionPageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
+  var el = getPageContentEl();
+  if (!el) return;
+  await ensureFieldMeta();
+
+  // ── 工艺名映射（process_code → process_name），容错空映射 ──
+  var _processMap = {};
+  try {
+    var _pr = await window.api.graph.listProcesses();
+    var _procs = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
+    _procs.forEach(function(p) { if (p.process_code) _processMap[p.process_code] = p.process_name || p.process_code; });
+  } catch (e) { /* 工艺列表加载失败，工艺列显示 process_code */ }
+
+  showSkeleton(el, 4);
+  var tasks = [];
+  try {
+    var result = await window.api.task.list({ task_statuses: DECISION_TASK_STATUSES, limit: 500 });
+    tasks = result && result.tasks ? result.tasks : (Array.isArray(result) ? result : []);
+  } catch (e) { tasks = []; }
+
+  var totalDecision = tasks.length;
+  var totalDecisionPages = Math.max(1, Math.ceil(totalDecision / _decisionPageSize));
+  if (_decisionPage > totalDecisionPages) _decisionPage = 1;
+  var decisionOffset = (_decisionPage - 1) * _decisionPageSize;
+  var decisionDisplay = tasks.slice(decisionOffset, decisionOffset + _decisionPageSize);
+
+  var html = '<div class="page-container flex-col h-full">' +
+    '<div class="gw-card flex-1 flex flex-col overflow-hidden">';
+  if (totalDecision === 0) {
+    html += '<div class="table-wrapper flex-1 overflow-auto"><div class="ui-empty"><div class="ui-empty-icon">' + icon('target') + '</div><div class="ui-empty-title">' + t('暂无待决策任务，请先完成模型调用') + '</div></div></div>';
+  } else {
+    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('任务类型') + '</th><th>所属工艺</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('分析完成时间') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>';
+    decisionDisplay.forEach(function(t) {
+      var completedAt = t.analysis_completed_at ? formatDate(t.analysis_completed_at) : '<span class="text-gray-500">—</span>';
+      html += '<tr>' +
+        '<td class="mono-num text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + '</td>' +
+        '<td>' + escapeHtml(t.task_name) + '</td>' +
+        '<td><span class="gw-tag tag-draft">' + escapeHtml(window.t(taskTypeLabels[t.task_type] || t.task_type || '—')) + '</span></td>' +
+        '<td>' + escapeHtml(_processMap[t.process_code] || t.process_code || '—') + '</td>' +
+        '<td><span class="gw-tag ' + (taskStatusTags[t.task_status] || 'tag-draft') + '"><span class="dot"></span>' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '</span></td>' +
+        '<td>' + (window.routingModeTagHtml ? window.routingModeTagHtml(t) : '—') + '</td>' +
+        '<td class="mono-num text-xs">' + completedAt + '</td>' +
+        '<td><button class="gw-btn primary" style="padding:5px 12px;font-size:calc(12px * var(--font-scale))" onclick="viewDecisionDetail(' + t.id + ')">' + window.t('查看推荐') + '</button></td>' +
+      '</tr>';
+    });
+    html += '</tbody></table></div>';
+    if (totalDecisionPages > 1) {
+      html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
+        '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页，共 {total} 条', { p: _decisionPage, n: totalDecisionPages, total: totalDecision }) + '</span>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_decisionPage <= 1 ? 'disabled' : 'onclick="_decisionPage--;renderDecisionCenter()"') + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_decisionPage >= totalDecisionPages ? 'disabled' : 'onclick="_decisionPage++;renderDecisionCenter()"') + '>' + t('下一页') + '</button>' +
+      '</div>';
+    }
+  }
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+// B-4: 规则检验结果渲染（两道检验：ML输出 + 还原结果）
+function renderDecisionRuleCheckSection(ruleResult1, ruleResult2) {
+  function renderOneBlock(label, result) {
+    if (!result) {
+      return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(label) + t('：未执行') + '</span>' +
+      '</div>';
+    }
+    var passed = result.passed;
+    var statusColor = passed ? 'var(--success)' : 'var(--danger)';
+    var statusIcon = passed ? icon('check', { size: 12, color: 'var(--success)' }) : icon('alert', { size: 12, color: 'var(--danger)' });
+    var out = '<div style="margin-bottom:10px">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">' +
+        '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + escapeHtml(label) + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;background:' + statusColor + '22;color:' + statusColor + ';font-weight:600">' + statusIcon + ' ' + (passed ? t('通过') : t('未通过')) + '</span>' +
+        (result.summary ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(result.summary) + '</span>' : '') +
+      '</div>';
+    var violations = (result.violations || []).filter(function(v) { return v.violation_level !== 'PASS'; });
+    if (violations.length > 0) {
+      out += '<table style="width:100%;font-size:calc(11px * var(--font-scale));border-collapse:collapse;margin-top:4px">' +
+        '<thead><tr style="background:var(--bg-hover)">' +
+          '<th style="padding:3px 8px;text-align:left;color:var(--text-secondary);font-weight:500">' + t('字段') + '</th>' +
+          '<th style="padding:3px 8px;text-align:left;color:var(--text-secondary);font-weight:500">' + t('级别') + '</th>' +
+          '<th style="padding:3px 8px;text-align:left;color:var(--text-secondary);font-weight:500">' + t('规则说明') + '</th>' +
+          '<th style="padding:3px 8px;text-align:left;color:var(--text-secondary);font-weight:500">' + t('实际值') + '</th>' +
+          '<th style="padding:3px 8px;text-align:left;color:var(--text-secondary);font-weight:500">' + t('限值') + '</th>' +
+        '</tr></thead><tbody>';
+      violations.forEach(function(v) {
+        var vColor = v.violation_level === 'HARD_VIOLATION' ? 'var(--danger)' : 'var(--warning)';
+        var vLabel = v.violation_level === 'HARD_VIOLATION' ? t('硬违规') : t('软警告');
+        out += '<tr style="border-bottom:1px solid var(--border)">' +
+          '<td style="padding:3px 8px">' + (v.field_code ? fieldLabel(v.field_code) : '-') + '</td>' +
+          '<td style="padding:3px 8px"><span style="color:' + vColor + ';font-weight:600">' + vLabel + '</span></td>' +
+          '<td style="padding:3px 8px">' + escapeHtml(v.rule_description || '-') + '</td>' +
+          '<td style="padding:3px 8px">' + (v.actual_value !== undefined && v.actual_value !== null ? escapeHtml(String(v.actual_value)) : '-') + '</td>' +
+          '<td style="padding:3px 8px">' + (v.limit_value !== undefined && v.limit_value !== null ? escapeHtml(String(v.limit_value)) : '-') + '</td>' +
+        '</tr>';
+      });
+      out += '</tbody></table>';
+    }
+    out += '</div>';
+    return out;
+  }
+  return '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
+    '<div style="font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.6px;margin-bottom:10px;display:flex;align-items:center;gap:6px">' + icon('list', { size: 14 }) + t('规则检验结果') + '</div>' +
+    renderOneBlock(t('ML 输出检验（第一道）'), ruleResult1) +
+    renderOneBlock(t('还原结果检验（第二道）'), ruleResult2) +
+  '</div>';
+}
+
+window.viewDecisionDetail = async function(taskId) {
+  window._currentDecisionTaskId = taskId;
+  // #12：点开即清未读（决策中心落点）。fire-and-forget，列表返回时按新状态重渲。
+  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
+  await ensureFieldMeta();
+  try {
+    var _fetched = await Promise.all([
+      window.api.recommendation.listByTask(taskId),
+      window.api.task.getById(taskId),
+      window.api.ml.getPrediction(taskId).catch(function() { return null; }),
+      // H4：加载经济系数（C 级商业机密，仅本地展示，静默失败）
+      (window.api.economics ? window.api.economics.list().catch(function() { return null; }) : Promise.resolve(null)),
+      // P3-1：加载分析快照（取两段式诊断结论 diagnosis_json，静默失败）
+      window.api.audit.listDecisionSnapshots(taskId).catch(function() { return null; })
+    ]);
+    var recs = _fetched[0];
+    var taskObj = _fetched[1];
+    var mlPredRaw = _fetched[2];
+    var _econRaw = _fetched[3];
+    var _snapshots = _fetched[4];
+    // 构建 field_code → economics 映射（本地展示用，绝不进任何外发路径）
+    var _econMap = {};
+    if (_econRaw) {
+      var _econRows = (_econRaw.data || _econRaw);
+      if (Array.isArray(_econRows)) _econRows.forEach(function(e) { _econMap[e.field_code] = e; });
+    }
+    var taskStatus = taskObj ? taskObj.task_status : '';
+    window._currentDecisionRecs = recs || [];
+    var pendingRecs = window._currentDecisionRecs.filter(function(r) { return r.expert_decision_status === 'pending'; });
+    var pendingCount = pendingRecs.length;
+
+    // ── F 真·多模型主流程：加载每模型仲裁 meta，判定是否分组视图 ──────────────────
+    var _arbRows = [];
+    try { _arbRows = (await window.api.model.listArbitration(taskId)) || []; } catch (_ae) { _arbRows = []; }
+    var _modelMeta = {};          // source_model_name → { arb, breakdown, status, recCount, error, rank, best }
+    var _hasMulti = false;
+    var _bestModel = null;
+    (function() {
+      var names = {};
+      (recs || []).forEach(function(r) { if (r.source_model_name) names[r.source_model_name] = true; });
+      _arbRows.forEach(function(a) { if (a.model_name) names[a.model_name] = true; });
+      _hasMulti = Object.keys(names).length >= 2 || _arbRows.length >= 2;
+      _arbRows.forEach(function(a, i) {
+        var bd = null; try { bd = a.arb_breakdown_json ? JSON.parse(a.arb_breakdown_json) : null; } catch (_e) {}
+        _modelMeta[a.model_name] = { arb: a.arbitration_score, breakdown: bd, status: a.status, recCount: a.recommendation_count, error: a.error_message, rank: i };
+      });
+      var bestArb = -1;
+      _arbRows.forEach(function(a) {
+        if ((a.recommendation_count || 0) > 0 && a.arbitration_score != null && a.arbitration_score > bestArb) { bestArb = a.arbitration_score; _bestModel = a.model_name; }
+      });
+      if (!_bestModel) { var f = _arbRows.filter(function(a) { return (a.recommendation_count || 0) > 0; })[0]; if (f) _bestModel = f.model_name; }
+      if (_bestModel && _modelMeta[_bestModel]) _modelMeta[_bestModel].best = true;
+    })();
+    window._decisionBestModel = _bestModel;
+    // 分组视图：把建议按模型仲裁排名重排（最佳模型在前），同模型内按 id
+    if (_hasMulti) {
+      recs = (recs || []).slice().sort(function(a, b) {
+        var ra = _modelMeta[a.source_model_name] ? _modelMeta[a.source_model_name].rank : 999;
+        var rb = _modelMeta[b.source_model_name] ? _modelMeta[b.source_model_name].rank : 999;
+        if (ra !== rb) return ra - rb;
+        return (a.id || 0) - (b.id || 0);
+      });
+      window._currentDecisionRecs = recs;
+    }
+
+    // 并行执行两道规则检验（不阻塞推荐渲染，失败时静默处理）
+    var ruleResult1 = null, ruleResult2 = null;
+    var _ruleChecks = await Promise.allSettled([
+      (async function() {
+        try {
+          if (mlPredRaw && mlPredRaw.prediction_json) {
+            var predData = JSON.parse(mlPredRaw.prediction_json);
+            return await window.api.rulecheck.checkMLOutput(taskId, { predictions: predData.predictions || [] });
+          }
+        } catch (_e) { /* ML 预测不存在时跳过 */ }
+        return null;
+      })(),
+      (recs && recs.length > 0 ?
+        window.api.rulecheck.checkRestored(taskId, {
+          recommendations: recs.map(function(r) {
+            return { field_code: r.action_target_code, suggested_range_min: r.suggested_range_min, suggested_range_max: r.suggested_range_max };
+          })
+        }).catch(function() { return null; }) :
+        Promise.resolve(null))
+    ]);
+    if (_ruleChecks[0].status === 'fulfilled') ruleResult1 = _ruleChecks[0].value;
+    if (_ruleChecks[1].status === 'fulfilled') ruleResult2 = _ruleChecks[1].value;
+
+    var body = '';
+
+    // 分析完成时间信息行
+    if (taskObj && taskObj.analysis_completed_at) {
+      body += '<div style="display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--bg-hover);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+        '<span style="display:inline-flex;align-items:center;gap:4px">' + icon('clock', { size: 13 }) + t('分析完成时间：') + '</span>' +
+        '<strong style="color:var(--text-primary)">' + escapeHtml(formatDate(taskObj.analysis_completed_at)) + '</strong>' +
+      '</div>';
+    }
+
+    // B2：推理血缘卡（Phase 8 GD-5）
+    try {
+      var lineageRows = null;
+      if (window.api.lineage) {
+        var lr = await window.api.lineage.getByTask(taskId).catch(function() { return null; });
+        lineageRows = lr && (lr.data || lr);
+        if (Array.isArray(lineageRows) && lineageRows.length > 0) {
+          var latest = lineageRows[0];
+          var routeIcons = { cloud_only: t('纯云端'), local_only: t('纯本地'), hybrid: t('混合') };
+          var brains = [];
+          try { brains = JSON.parse(latest.brains_used_json || '[]'); } catch(_e){ /* ignore */ }
+          body += '<div style="padding:8px 12px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;margin-bottom:10px;font-size:calc(11px * var(--font-scale))">' +
+            '<span style="font-weight:600;color:var(--text-secondary)">' + t('推理血缘：') + '</span>' +
+            '<span style="color:var(--text-primary)">' + escapeHtml(routeIcons[latest.routing_mode] || latest.routing_mode) + '</span>' +
+            (latest.escalated ? ' <span style="color:var(--warning)">↑ ' + t('已升级') + '</span>' : '') +
+            ' · ' + t('最终大脑：') + '<span style="color:var(--primary)">' + escapeHtml(latest.final_brain || '—') + '</span>' +
+            (brains.length > 0 ? ' · ' + t('参与：') + brains.map(function(b) { return escapeHtml(String(b.model_id||b.kind||'')); }).join(', ') : '') +
+            (latest.total_latency_ms ? ' · ' + t('耗时 {ms}ms', { ms: latest.total_latency_ms }) : '') +
+          '</div>';
+        }
+      }
+    } catch (_lineageErr) { /* 血缘查询失败不影响主流程 */ }
+
+    // ML 量化预测卡（若该任务有 ML 预测结果）—— P1 母本：出处/可信度 = 一等视觉公民（§11.2）
+    if (mlPredRaw && mlPredRaw.prediction_json) {
+      try {
+        var _mlPredData = JSON.parse(mlPredRaw.prediction_json || '{}');
+        var _mlPreds = _mlPredData.predictions || [];
+        if (_mlPreds.length > 0) {
+          // 字段分级 → 脱敏档映射（A 核心=P0 屏蔽 / B 敏感=P1 扰动 / C 普通=P3 直传），真实数据源
+          var _gradeMap = {};
+          try {
+            var _gradeRows = await window.api.field.listAll();
+            var _gr = (_gradeRows && _gradeRows.data) ? _gradeRows.data : (Array.isArray(_gradeRows) ? _gradeRows : []);
+            _gr.forEach(function(g) { if (g && g.field_code) _gradeMap[g.field_code] = g.classification; });
+          } catch (_ge) { /* 离线：留空，逐条不显脱敏徽标 */ }
+          var _gradeToP = { A: 'P0', B: 'P1', C: 'P3' };
+
+          var _mlSrcBadge = _mlPredData.source === 'xgboost'
+            ? '<span class="gw-tag tag-success">XGBoost</span>'
+            : '<span class="gw-tag tag-draft">' + t('公式推算') + '</span>';
+          body += '<div class="data-panel" style="margin-bottom:12px">' +
+            '<div class="data-panel-head" style="flex-wrap:wrap;gap:6px">' +
+              '<div class="data-panel-title">' + icon('activity', { size: 14, cls: 'data-panel-title-icon' }) + t('ML 量化预测') + '</div>' +
+              '<div class="data-panel-actions" style="flex-wrap:wrap;gap:6px">' +
+                _mlSrcBadge + provBadge('ml') + oodBadge(_mlPredData.ood_status) + freshness('T₀', t('本次预测时点')) +
+                '<span style="font-size:var(--text-xs);color:var(--text-muted)">' + t('模型版本：') + escapeHtml(mlPredRaw.model_version || 'N/A') + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="data-panel-body" style="display:flex;flex-wrap:wrap;gap:8px">';
+          _mlPreds.slice(0, 8).forEach(function(p) {
+            var hasCI = p.q10 != null && p.q90 != null;
+            var grade = _gradeMap[p.field_code];
+            var pBadge = grade ? desensBadge(_gradeToP[grade] || 'P3') : '';
+            body += '<div style="background:var(--color-bg-base);border:1px solid var(--color-border-base);border-radius:var(--radius-sm);padding:8px 12px;min-width:160px;flex:1 0 160px">' +
+              '<div class="txt-1line" style="font-size:var(--text-xs);color:var(--text-muted);margin-bottom:4px" title="' + escapeHtml(p.field_name || p.field_code) + '">' + escapeHtml(p.field_name || p.field_code) + '</div>' +
+              '<div style="font-size:16px;font-weight:700;color:var(--accent)">' + fmtNum(p.predicted_value, { unit: p.unit }) + '</div>' +
+              (p.current_value != null ? '<div style="font-size:var(--text-xs);color:var(--text-muted)">' + t('当前：') + fmtNum(p.current_value, { unit: p.unit }) + '</div>' : '') +
+              (hasCI ? '<div style="margin-top:6px">' + confWhisker({ q10: p.q10, q50: p.predicted_value, q90: p.q90, unit: p.unit }) + '</div>' : '') +
+              (pBadge ? '<div style="margin-top:6px">' + pBadge + '</div>' : '') +
+            '</div>';
+          });
+          body += '</div></div>';
+        }
+      } catch (_e2) { /* ML预测解析失败时静默跳过 */ }
+    }
+
+    // P3-1：两段式诊断结论卡（在建议列表上方）。取最近一条含 diagnosis_json 的快照。
+    try {
+      var _snapRows = _snapshots && (_snapshots.data || _snapshots);
+      if (Array.isArray(_snapRows)) {
+        var _diagSnap = _snapRows.filter(function(s) { return s && s.diagnosis_json; })[0];
+        if (_diagSnap) {
+          var _diag = null;
+          try { _diag = JSON.parse(_diagSnap.diagnosis_json); } catch (_de) { _diag = null; }
+          if (_diag) {
+            var _anoms = Array.isArray(_diag.anomalies) ? _diag.anomalies : [];
+            var _rcr = Array.isArray(_diag.root_cause_ranking) ? _diag.root_cause_ranking : [];
+            var _sevColor = { high: 'var(--danger)', medium: 'var(--warning)', low: 'var(--text-secondary)' };
+            var _diagHtml = '<div style="padding:10px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:6px;margin-bottom:12px">' +
+              '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:8px;display:flex;align-items:center;gap:6px">' + icon('search', { size: 14 }) + t('两段式诊断结论') + '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);font-weight:400;margin-left:8px">' + t('第一阶段工况诊断（建议已据此生成）') + '</span></div>';
+            if (_diag.summary) {
+              _diagHtml += '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-primary);margin-bottom:8px">' + escapeHtml(String(_diag.summary)) + '</div>';
+            }
+            if (_rcr.length > 0) {
+              _diagHtml += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + t('根因排序（按置信度）：') + '</div><ol style="margin:0 0 8px 18px;padding:0">';
+              _rcr.slice(0, 5).forEach(function(r) {
+                var _rf = Array.isArray(r.related_fields) ? r.related_fields.join('、') : '';
+                _diagHtml += '<li style="font-size:calc(11px * var(--font-scale));color:var(--text-primary);margin-bottom:2px">' + escapeHtml(String(r.cause || '')) +
+                  (r.confidence != null ? ' <span style="color:var(--text-muted)">(' + escapeHtml(String(r.confidence)) + ')</span>' : '') +
+                  (_rf ? ' <span style="color:var(--text-muted)">— ' + escapeHtml(_rf) + '</span>' : '') + '</li>';
+              });
+              _diagHtml += '</ol>';
+            }
+            if (_anoms.length > 0) {
+              _diagHtml += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
+              _anoms.slice(0, 10).forEach(function(a) {
+                var _c = _sevColor[a.severity] || 'var(--text-secondary)';
+                _diagHtml += '<span style="font-size:calc(10px * var(--font-scale));padding:2px 8px;border-radius:8px;background:var(--bg-primary);border:1px solid ' + _c + ';color:' + _c + '" title="' + escapeHtml(String(a.field || '') + (a.observation ? '：' + a.observation : '')) + '">' + (a.field ? escapeHtml(fieldText(a.field, { unit: false })) : '?') + '</span>';
+              });
+              _diagHtml += '</div>';
+            }
+            _diagHtml += '</div>';
+            body += _diagHtml;
+          }
+        }
+      }
+    } catch (_diagErr) { /* 诊断卡渲染失败不影响主流程 */ }
+
+    // G7：工具调用轨迹折叠区（模型作答前请求了哪些本地只读工具、回了什么——可信度证据）
+    try {
+      var _snapRows2 = _snapshots && (_snapshots.data || _snapshots);
+      if (Array.isArray(_snapRows2)) {
+        var _toolSnap = _snapRows2.filter(function(s) { return s && s.tool_trace_json; })[0];
+        if (_toolSnap) {
+          var _trace = null;
+          try { _trace = JSON.parse(_toolSnap.tool_trace_json); } catch (_te) { _trace = null; }
+          if (Array.isArray(_trace) && _trace.length > 0) {
+            var _toolHtml = '<details style="margin-bottom:12px;border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:6px;background:var(--bg-secondary)">' +
+              '<summary style="padding:8px 14px;cursor:pointer;font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + icon('wrench', { size: 12 }) + ' ' + t('工具调用轨迹') +
+              '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);font-weight:400;margin-left:8px">' + t('模型作答前请求了 {n} 轮本地只读工具（结果已脱敏）', { n: _trace.length }) + '</span></summary>' +
+              '<div style="padding:4px 14px 10px">';
+            _trace.forEach(function(rd) {
+              _toolHtml += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin:6px 0 2px">' + t('第 {n} 轮：', { n: escapeHtml(String(rd.round)) }) + '</div>';
+              var _results = Array.isArray(rd.results) ? rd.results : [];
+              _results.forEach(function(rr) {
+                var _payload = rr.ok ? JSON.stringify(rr.result) : (t('错误：') + (rr.error || ''));
+                _toolHtml += '<div style="font-family:var(--font-mono);font-size:calc(10px * var(--font-scale));color:var(--text-primary);margin:2px 0;word-break:break-all">' +
+                  '<span style="color:' + (rr.ok ? 'var(--success)' : 'var(--danger)') + '">' + escapeHtml(String(rr.tool || '?')) + '</span> → ' + escapeHtml(String(_payload)) + '</div>';
+              });
+            });
+            _toolHtml += '</div></details>';
+            body += _toolHtml;
+          }
+        }
+      }
+    } catch (_toolErr) { /* 工具轨迹渲染失败不影响主流程 */ }
+
+    // 分析结论上图：把拦截/违规/动作目标/依据字段按严重度着色叠加到工艺图谱（只读）
+    try { body += await _buildDecisionGraphOverlaySection(taskId, taskObj, recs, ruleResult1, ruleResult2, _snapshots, mlPredRaw); }
+    catch (_ovErr) { /* 叠加图构建失败不影响主决策流程 */ }
+
+    // ── F 多模型：仲裁排名总览（≥2 个模型参与时显示）────────────────────────────
+    if (_hasMulti && _arbRows.length > 0) {
+      var _hasArb = _arbRows.some(function(a) { return a.arbitration_score != null; });
+      var _arbTbl = '<div class="data-panel" style="margin-bottom:12px">' +
+        '<div class="data-panel-head" style="flex-wrap:wrap;gap:6px">' +
+          '<div class="data-panel-title">' + icon('scale', { size: 14, cls: 'data-panel-title-icon' }) + t('多模型仲裁排名') +
+            '<span style="font-size:calc(10px * var(--font-scale));font-weight:400;color:var(--text-muted);margin-left:8px">' + t('每个模型各走完整安全链路独立分析') + '</span>' +
+          '</div>' +
+          (_bestModel && pendingCount > 0
+            ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));display:inline-flex;align-items:center;gap:4px" onclick="adoptBestRejectRest(' + taskId + ')" title="' + escapeHtml(t('采纳仲裁最佳模型的全部待决建议，并驳回其余模型的待决建议')) + '">' + icon('check', { size: 13 }) + t('采纳最佳模型，驳回其余') + '</button>'
+            : '') +
+        '</div>' +
+        '<div class="data-panel-body" style="overflow-x:auto">' +
+        '<table class="gw-table w-full text-left" style="font-size:calc(12px * var(--font-scale))"><thead class="sticky-head"><tr>' +
+          '<th>#</th><th>' + t('模型') + '</th>' +
+          (_hasArb ? '<th>' + t('仲裁分') + '</th><th>' + t('相似度') + '</th><th>' + t('安全合规') + '</th><th>' + t('可信度') + '</th>' : '') +
+          '<th>' + t('建议数') + '</th><th>' + t('状态') + '</th></tr></thead><tbody>';
+      _arbRows.forEach(function(a, i) {
+        var bd = _modelMeta[a.model_name] ? _modelMeta[a.model_name].breakdown : null;
+        var isBest = a.model_name === _bestModel;
+        var arbStr = a.arbitration_score != null ? (a.arbitration_score * 5).toFixed(2) + '/5' : '—';
+        var arbColor = a.arbitration_score != null
+          ? (a.arbitration_score >= 0.7 ? 'var(--success)' : (a.arbitration_score >= 0.4 ? 'var(--warning)' : 'var(--danger)'))
+          : 'var(--text-muted)';
+        var okFail = (a.status === 'success' && (a.recommendation_count || 0) > 0);
+        _arbTbl += '<tr' + (isBest ? ' style="background:rgba(16,185,129,0.06)"' : '') + '>' +
+          '<td class="mono-num">' + (i + 1) + '</td>' +
+          '<td>' + escapeHtml(a.model_name) + (isBest ? ' <span class="gw-tag tag-success" style="font-size:calc(10px * var(--font-scale))"><span class="dot"></span>' + t('最佳') + '</span>' : '') + '</td>' +
+          (_hasArb
+            ? '<td class="mono-num"><strong style="color:' + arbColor + '">' + arbStr + '</strong></td>' +
+              '<td class="mono-num">' + (bd && bd.d1_similarity != null ? Math.round(bd.d1_similarity * 100) + '%' : '—') + '</td>' +
+              '<td class="mono-num">' + (bd && bd.d2_safety != null ? Math.round(bd.d2_safety * 100) + '%' : '—') + '</td>' +
+              '<td class="mono-num">' + (bd && bd.d3_trust != null ? Math.round(bd.d3_trust * 100) + '%' : '—') + '</td>'
+            : '') +
+          '<td class="mono-num">' + (a.recommendation_count || 0) + '</td>' +
+          '<td>' + (okFail
+            ? '<span class="gw-tag tag-success"><span class="dot"></span>' + t('成功') + '</span>'
+            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)" title="' + escapeHtml(a.error_message) + '">ⓘ</span>' : '')) +
+          '</td></tr>';
+      });
+      _arbTbl += '</tbody></table>';
+      if (!_hasArb) {
+        _arbTbl += '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px;display:flex;align-items:center;gap:4px">' + icon('info', { size: 12 }) + t('仅当 ≥2 个模型成功产出建议且 multi.model.dispatch 许可证有效时计算仲裁分') + '</div>';
+      }
+      _arbTbl += '</div></div>';
+      body += _arbTbl;
+    }
+
+    // B18: batch buttons + B3 DPO 对比
+    if (pendingCount > 0) {
+      body += '<div style="display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--border)">' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);flex:1">' + t('{n} 条待决策', { n: pendingCount }) + '</span>' +
+        (recs && recs.length >= 2 && window.api.dpo
+          ? '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:4px" title="' + escapeHtml(t('DPO 偏好对比：由云端大模型作为裁判，对两条候选建议做优劣评判，结果用于沉淀人工偏好语料（DPO 微调用），不影响你的采纳/驳回决策')) + '" onclick="_launchDpoJudge(' + taskId + ')">' + icon('scale',{size:13}) + ' ' + t('方案优选对比') + '</button>'
+          : '') +
+        '<button class="btn btn-primary btn-sm" onclick="batchDecideAll(\'accepted\',' + taskId + ')">' + t('全部采纳') + '</button>' +
+        '<button class="btn btn-danger btn-sm" onclick="batchDecideAll(\'rejected\',' + taskId + ')">' + t('全部驳回') + '</button>' +
+      '</div>';
+    }
+
+    if (!recs || recs.length === 0) {
+      body += '<div class="empty-state"><p>' + t('暂无推荐结果') + '</p></div>';
+    } else {
+      // H4：经济性标注摘要栏（仅在有至少一条建议配置了系数时显示）
+      var _econConfigCount = recs.filter(function(r) { return r.action_target_code && _econMap[r.action_target_code]; }).length;
+      if (_econConfigCount > 0) {
+        var _econNote = _econConfigCount < recs.length
+          ? t('基于 ') + _econConfigCount + '/' + recs.length + t(' 个建议字段的系数（未配字段经济影响未计入）')
+          : t('全部 ') + recs.length + t(' 个建议字段均已配置经济系数');
+        body += '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.18);border-radius:6px;margin-bottom:10px">' +
+          '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,#3B82F6);font-weight:600">¥ ' + t('经济性标注') + '</span>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + escapeHtml(_econNote) + '</span>' +
+          '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.7">' + t('系数仅本地可见，不出境') + '</span>' +
+        '</div>';
+      }
+      var _lastGroupModel = null;
+      recs.forEach(function(r) {
+        // F 多模型：模型分组头（仲裁分 + 最佳标记 + 本模型批量决策）
+        if (_hasMulti && r.source_model_name && r.source_model_name !== _lastGroupModel) {
+          _lastGroupModel = r.source_model_name;
+          var _gm = _modelMeta[r.source_model_name] || {};
+          var _gArb = _gm.arb != null ? (_gm.arb * 5).toFixed(2) + '/5' : null;
+          var _gIsBest = r.source_model_name === _bestModel;
+          var _gPending = (window._currentDecisionRecs || []).filter(function(x) { return x.source_model_name === r.source_model_name && x.expert_decision_status === 'pending'; }).length;
+          body += '<div style="display:flex;align-items:center;gap:8px;margin:14px 0 8px;padding:6px 10px;background:var(--bg-secondary);border-left:3px solid ' + (_gIsBest ? 'var(--success)' : 'var(--accent)') + ';border-radius:4px">' +
+            '<span style="font-size:calc(13px * var(--font-scale));font-weight:700;color:var(--text-primary);display:inline-flex;align-items:center;gap:5px">' + icon('cpu', { size: 14 }) + escapeHtml(r.source_model_name) + '</span>' +
+            (_gIsBest ? '<span class="gw-tag tag-success" style="font-size:calc(10px * var(--font-scale))"><span class="dot"></span>' + t('最佳') + '</span>' : '') +
+            (_gArb ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('仲裁分 ') + _gArb + '</span>' : '') +
+            '<span style="flex:1"></span>' +
+            (_gPending > 0
+              ? '<button class="btn btn-primary btn-sm" style="padding:3px 9px" onclick="acceptModelGroup(' + taskId + ',decodeURIComponent(\'' + encodeURIComponent(r.source_model_name) + '\'))">' + t('采纳本模型') + '</button>' +
+                '<button class="btn btn-danger btn-sm" style="padding:3px 9px" onclick="rejectModelGroup(' + taskId + ',decodeURIComponent(\'' + encodeURIComponent(r.source_model_name) + '\'))">' + t('驳回本模型') + '</button>'
+              : '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('已全部决策') + '</span>') +
+          '</div>';
+        }
+        var statusLabel = r.expert_decision_status === 'pending' ? t('待决策') :
+          (r.expert_decision_status === 'accepted' ? t('已采纳') :
+          (r.expert_decision_status === 'partially_accepted' ? t('部分采纳') :
+          (r.expert_decision_status === 'rejected' ? t('已拒绝') : r.expert_decision_status)));
+        var unitStr = r.unit ? ' (' + escapeHtml(r.unit) + ')' : '';
+        // B17: confidence bar（P2-4 聚合置信度优先展示，回退 ML 置信度等级）
+        var confPct = r.confidence_level === 'high' ? 90 : (r.confidence_level === 'medium' ? 55 : 20);
+        var confColor = r.confidence_level === 'high' ? 'var(--success)' : (r.confidence_level === 'medium' ? 'var(--warning)' : 'var(--danger)');
+        var confLabel = r.confidence_level === 'high' ? t('高') : (r.confidence_level === 'medium' ? t('中') : t('低'));
+        // P2-4: 使用 aggregated_confidence（聚合值）替换单维 ML 置信度百分比
+        var _aggConf = (r.aggregated_confidence != null && Number.isFinite(r.aggregated_confidence)) ? r.aggregated_confidence : null;
+        if (_aggConf !== null) {
+          confPct = Math.round(_aggConf * 100);
+          confColor = confPct >= 70 ? 'var(--success)' : (confPct >= 40 ? 'var(--warning)' : 'var(--danger)');
+          confLabel = confPct >= 70 ? t('高') : (confPct >= 40 ? t('中') : t('低'));
+        }
+        // P2-4: 分量明细 tooltip（悬浮显示 ML/验证/SHAP/自检四分量）
+        var _verifyData = null;
+        try { _verifyData = r.local_verification_json ? JSON.parse(r.local_verification_json) : null; } catch(_e) {}
+        var _shapPct = (_verifyData && _verifyData.shap_consistency != null) ? Math.round(_verifyData.shap_consistency * 100) + '%' : t('待更新');
+        var _mlPct = (r.confidence_score != null && Number.isFinite(r.confidence_score)) ? Math.round(r.confidence_score * 100) + '%' : t('待更新');
+        // P2-2：ML 交叉验证裁判"复核章"（四级判级）
+        var _VERDICT_META = {
+          corroborated:    { svgIcon: icon('check', { size: 12, color: 'var(--success)' }),  label: t('本地佐证'),     color: 'var(--success)' },
+          magnitude_doubt: { svgIcon: icon('alert', { size: 12, color: 'var(--warning)' }),  label: t('幅度存疑'),     color: 'var(--warning)' },
+          contradicted:    { svgIcon: icon('alert', { size: 12, color: 'var(--danger)' }),   label: t('本地数据不支持'), color: 'var(--danger)' },
+          unverifiable:    { svgIcon: '',                                                     label: t('无法佐证'),     color: 'var(--text-muted)' }
+        };
+        var _vd = r.verification_verdict && _VERDICT_META[r.verification_verdict] ? _VERDICT_META[r.verification_verdict] : null;
+        var _verifyTip = _vd ? _vd.label : t('待更新');
+        var _confTooltip = t('ML置信度') + ':' + _mlPct + ' | ' + t('影响集中度') + ':' + _shapPct + ' | ' + t('本地验证') + ':' + _verifyTip + ' | ' + t('自检') + ':' + t('待更新');
+        var verifyBadge = _vd
+          ? '<span title="' + escapeHtml(t('ML 本地交叉验证：把本建议动作反事实复算，核对效果方向是否朝目标收敛')) + '" style="display:inline-flex;align-items:center;gap:3px;font-size:calc(10px * var(--font-scale));font-weight:600;color:' + _vd.color + ';border:1px solid ' + _vd.color + ';border-radius:3px;padding:1px 6px;white-space:nowrap">' + (_vd.svgIcon || '') + escapeHtml(_vd.label) + '</span>'
+          : '';
+        var confBar = '<div style="display:flex;align-items:center;gap:8px;padding:5px 12px;background:var(--bg-hover);border-bottom:1px solid var(--border)">' +
+          (verifyBadge ? verifyBadge : '') +
+          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);white-space:nowrap" title="' + escapeHtml(_confTooltip) + '">' + t('置信度') + (_aggConf !== null ? ' ⊕' : '') + '</span>' +
+          '<div style="flex:1;height:5px;background:var(--border);border-radius:3px;overflow:hidden">' +
+            '<div style="height:100%;width:' + confPct + '%;background:' + confColor + ';border-radius:3px"></div>' +
+          '</div>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:' + confColor + ';font-weight:600;white-space:nowrap" title="' + escapeHtml(_confTooltip) + '">' + confLabel + ' ' + confPct + '%</span>' +
+        '</div>';
+        // 部分采纳内联表单：预填建议范围中间值
+        var partialMidVal = '';
+        if (r.suggested_range_min !== null && r.suggested_range_max !== null) {
+          partialMidVal = ((r.suggested_range_min + r.suggested_range_max) / 2);
+        } else if (r.suggested_range_min !== null) {
+          partialMidVal = r.suggested_range_min;
+        } else if (r.suggested_range_max !== null) {
+          partialMidVal = r.suggested_range_max;
+        }
+        var partialRangeHint = (r.suggested_range_min !== null || r.suggested_range_max !== null)
+          ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + t('建议范围：') +
+              (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' +
+              (r.suggested_range_max !== null ? r.suggested_range_max : '?') + escapeHtml(r.unit ? ' ' + r.unit : '') +
+            '</div>'
+          : '';
+        // ── Phase 11-T2：ISA-101 P1/P4 双模态告警卡 ──────────────────────────
+        // physics_check_passed 字段仅在 Phase 9 图谱模式路径下写入（旧记录为 null → 不显示告警）
+        var _physicsChecked = (r.physics_check_passed !== null && r.physics_check_passed !== undefined);
+        var _p1Blocked = _physicsChecked && (r.physics_check_passed === 0 || r.physics_check_passed === '0');
+        var _p4Passed  = _physicsChecked && !_p1Blocked;
+        // P1：红光边框；P4：蓝边灰卡；默认：原样式
+        var _cardExtraStyle = _p1Blocked
+          ? 'border:1px solid rgba(225,29,72,0.4);box-shadow:inset 0 0 0 1px rgba(225,29,72,0.3),0 0 8px rgba(225,29,72,0.12);'
+          : (_p4Passed ? 'border-left:4px solid var(--accent);' : '');
+        // P1 拦截横幅（插在卡片最顶部）
+        var _p1Banner = _p1Blocked
+          ? '<div style="padding:6px 12px;background:rgba(225,29,72,0.12);border-bottom:1px solid rgba(225,29,72,0.3);display:flex;align-items:center;gap:6px">' +
+              '<span style="font-size:calc(12px * var(--font-scale));font-weight:700;color:var(--danger,#e11d48);display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--danger,#e11d48)' }) + t('拦截警告') + '</span>' +
+              '<span style="font-size:calc(11px * var(--font-scale));color:var(--danger,#e11d48);flex:1">' + escapeHtml(r.block_reason || 'PHYSICS_CONSTRAINT_VIOLATION') + '</span>' +
+            '</div>'
+          : '';
+        // P4 通过角标（插在卡片最底部 body 之后，操作区之前）
+        var _p4Footnote = _p4Passed
+          ? '<div style="padding:5px 12px;border-top:1px solid var(--border);background:rgba(79,195,247,0.04)">' +
+              '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(10px * var(--font-scale));color:var(--accent)">' + icon('check', { size: 12, color: 'var(--accent)' }) + t('已通过图谱时序回溯与质量守恒校验') + '</span>' +
+            '</div>'
+          : '';
+        // P2-1: 证据字段 chips（依据了哪些测点）
+        var _efItems = null;
+        try { _efItems = r.evidence_fields_json ? JSON.parse(r.evidence_fields_json) : null; } catch (_e) {}
+        var _evidenceRow = '';
+        if (_efItems && _efItems.length > 0) {
+          var _efChips = _efItems.map(function(ef) {
+            var _dirIcon = ef.direction === 'high' ? '↑' : (ef.direction === 'low' ? '↓' : '~');
+            var _dirColor = ef.direction === 'high' ? 'var(--success,#22c55e)' : (ef.direction === 'low' ? 'var(--danger,#e11d48)' : 'var(--text-muted)');
+            var _tipAttr = ' title="' + escapeHtml(String(ef.field_code || '') + (ef.note ? '：' + ef.note : '')) + '"';
+            return '<span' + _tipAttr + ' style="display:inline-flex;align-items:center;gap:2px;padding:1px 6px;background:var(--bg-hover);border:1px solid var(--border);border-radius:10px;font-size:calc(10px * var(--font-scale));cursor:default;white-space:nowrap">' +
+              escapeHtml(fieldText(ef.field_code, { unit: false })) +
+              '<span style="color:' + _dirColor + ';font-weight:700">' + _dirIcon + '</span>' +
+            '</span>';
+          }).join(' ');
+          _evidenceRow = '<div style="padding:4px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+            '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);white-space:nowrap">' + t('依据字段') + '</span>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:4px">' + _efChips + '</div>' +
+          '</div>';
+        } else {
+          _evidenceRow = '<div style="padding:3px 12px;border-bottom:1px solid var(--border)">' +
+            '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.5;font-style:italic">' + t('未声明依据') + '</span>' +
+          '</div>';
+        }
+        // P3-2：模型自检警告行（非空 violations 时显示琥珀色提示，不自动驳回）
+        var _selfCheckWarn = '';
+        if (r.self_check_flag === 1 || r.self_check_flag === '1') {
+          var _scViolDetail = r.self_check_violation ? '：' + r.self_check_violation : '';
+          _selfCheckWarn = '<div style="padding:4px 12px;background:rgba(245,158,11,0.1);border-bottom:1px solid rgba(245,158,11,0.3);display:flex;align-items:center;gap:6px">' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--warning,#f59e0b)">' + icon('alert', { size: 13, color: 'var(--warning,#f59e0b)' }) + t('模型自检发现潜在违规') + '</span>' +
+            '<span style="font-size:calc(10px * var(--font-scale));color:var(--warning,#f59e0b);opacity:.85">' + escapeHtml(_scViolDetail) + '</span>' +
+          '</div>';
+        }
+        // H4 经济性标注芯片（C 级商业机密，仅本地展示，绝不出境）
+        var _ec = r.action_target_code ? _econMap[r.action_target_code] : null;
+        var _econChip = '';
+        if (_ec) {
+          var _ecSign = _ec.value >= 0 ? '+' : '';
+          var _ecUnitLabel = r.unit ? '/' + r.unit : t('/单位变化');
+          _econChip = '<div style="padding:4px 12px;background:rgba(59,130,246,0.06);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px">' +
+            '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">¥ ' + t('经济影响系数') + '</span>' +
+            '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,#3B82F6);font-weight:600;font-family:var(--font-mono,monospace)">' + escapeHtml(_ecSign + _ec.value + ' ' + (_ec.currency||'CNY') + _ecUnitLabel) + '</span>' +
+            (_ec.note ? '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.8">· ' + escapeHtml(_ec.note) + '</span>' : '') +
+          '</div>';
+        }
+        // G9 知识引用脚注
+        var _citationsBlock = '';
+        var _cits = null;
+        try { _cits = r.citations_json ? JSON.parse(r.citations_json) : null; } catch (_e) {}
+        if (_cits && _cits.length > 0) {
+          var _citLines = _cits.map(function(c, idx) {
+            return '<div style="display:flex;gap:6px;align-items:baseline">' +
+              '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);min-width:1.4em;text-align:right">[' + (idx + 1) + ']</span>' +
+              '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">《' + escapeHtml(c.doc||'') + '》' +
+                (c.fragment ? '— <span style="font-style:italic">"' + escapeHtml(c.fragment) + '"</span>' : '') +
+              '</span>' +
+            '</div>';
+          }).join('');
+          _citationsBlock = '<div style="padding:5px 12px 6px;border-top:1px solid var(--border);background:rgba(var(--primary-rgb,59,130,246),0.03)">' +
+            '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);font-weight:600;margin-bottom:3px">' + t('知识引用：') + '</div>' +
+            _citLines +
+          '</div>';
+        }
+        body += '<div class="five-part-card" id="rec-card-' + r.id + '" style="margin-bottom:12px;' + _cardExtraStyle + '">' +
+          _p1Banner +
+          '<div class="five-part-header">' +
+            '<span>' + escapeHtml(r.action_target_name || r.recommendation_code) + '</span>' +
+            '<span class="gw-tag ' + (r.priority_level === 'high' ? 'tag-danger' : r.priority_level === 'low' ? 'tag-success' : 'tag-warning') + '"><span class="dot"></span>' + (r.priority_level === 'high' ? t('高优先') : (r.priority_level === 'low' ? t('低优先') : t('中优先'))) + '</span>' +
+          '</div>' +
+          confBar +
+          _selfCheckWarn +
+          _evidenceRow +
+          _econChip +
+          _citationsBlock +
+          '<div class="five-part-body">' +
+            '<div class="five-part-section"><h4>' + t('目标') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.goal_text || '-') + '</p></div>' +
+            '<div class="five-part-section"><h4>' + t('动作方向') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.action_direction || '-') + unitStr + '</p></div>' +
+            (r.suggested_range_min !== null || r.suggested_range_max !== null ? '<div class="five-part-section"><h4>' + t('建议范围') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + unitStr + '</p></div>' : '') +
+            (r.constraint_notes ? '<div class="five-part-section"><h4>' + t('约束') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--warning)">' + escapeHtml(r.constraint_notes) + '</p></div>' : '') +
+            (r.risk_notes ? '<div class="five-part-section"><h4>' + t('风险') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--danger)">' + escapeHtml(r.risk_notes) + '</p></div>' : '') +
+            '<div class="five-part-section"><h4>' + t('决策状态') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(statusLabel) +
+              (r.final_execution_value !== null ? t('，执行值：') + r.final_execution_value + unitStr : '') +
+            '</p></div>' +
+            (r.expert_decision_status === 'rejected' && r.rejection_tags_json ? '<div class="five-part-section"><h4>' + t('驳回原因') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + _renderRejectionTagBadges(r.rejection_tags_json) + '</p></div>' : '') +
+          '</div>' +
+          _p4Footnote +
+          (r.expert_decision_status === 'pending' ?
+            // 三按钮区（默认显示）
+            '<div id="rec-actions-' + r.id + '" style="padding:8px 12px;border-top:1px solid var(--border)">' +
+              '<button class="btn btn-primary btn-sm" onclick="decideRec(' + r.id + ',\'accepted\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 13 }) + t('采纳') + '</button> ' +
+              '<button class="btn btn-outline btn-sm" onclick="showPartialInline(' + r.id + ')">' + t('部分采纳') + '</button> ' +
+              '<button class="btn btn-danger btn-sm" onclick="decideRec(' + r.id + ',\'rejected\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 13 }) + t('驳回') + '</button>' +
+            '</div>' +
+            // 部分采纳内联表单（默认隐藏，点「部分采纳」后展开）
+            '<div id="rec-partial-' + r.id + '" style="display:none;padding:10px 12px;border-top:1px solid var(--border);background:var(--bg-hover)">' +
+              partialRangeHint +
+              '<div style="display:flex;align-items:center;gap:8px">' +
+                '<input type="number" id="partial-val-' + r.id + '" class="form-input" style="flex:1;height:30px;font-size:calc(12px * var(--font-scale))" step="any" ' +
+                  (partialMidVal !== '' ? 'value="' + partialMidVal + '"' : 'placeholder="' + escapeHtml(t('实际执行值（留空=采纳建议值）')) + '"') + '>' +
+                '<button class="btn btn-primary btn-sm" onclick="confirmPartialInline(' + r.id + ')">' + t('确认') + '</button>' +
+                '<button class="btn btn-outline btn-sm" onclick="cancelPartialInline(' + r.id + ')">' + t('取消') + '</button>' +
+              '</div>' +
+            '</div>'
+            : '') +
+        '</div>';
+      });
+    }
+    body += renderDecisionRuleCheckSection(ruleResult1, ruleResult2);
+    // 反馈按钮：已完成反馈后改为只读提示，不允许再次提交
+    var _feedbackDone = ['feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(taskStatus) >= 0;
+    body += '<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">' +
+      (_feedbackDone
+        ? '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--font-scale));color:var(--success);font-weight:500">' + icon('check', { size: 13, color: 'var(--success)' }) + t('执行反馈已完成') + '</span>'
+        : '<button class="btn btn-outline btn-sm" onclick="showFeedbackModal(' + taskId + ')">' + t('提交反馈') + '</button>') +
+    '</div>';
+    var _decisionDone = ['decision_finalized', 'awaiting_feedback', 'feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(taskStatus) >= 0;
+
+    // ── UI-2：全页沉浸式决策视图（替代 showModal）──
+    var el = getPageContentEl();
+    if (!el) return;
+    var taskName = taskObj ? escapeHtml(taskObj.task_name || taskObj.task_code || '') : '';
+    var taskStatusTag = taskObj ? '<span class="tag ' + (taskStatusTags[taskObj.task_status] || '') + '" style="flex-shrink:0">' + escapeHtml(t(taskStatusLabels[taskObj.task_status] || taskObj.task_status)) + '</span>' : '';
+
+    el.innerHTML =
+      '<div class="page-container flex-col h-full">' +
+      // ── 沉浸式顶栏（sticky，含返回 + 任务信息 + 决策完成按钮）──
+      '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px rgba(0,0,0,0.12);flex-shrink:0">' +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:0">' +
+          '<button class="btn btn-outline btn-sm" onclick="closeDecisionDetail()" style="flex-shrink:0;white-space:nowrap">← ' + t('返回决策列表') + '</button>' +
+          '<div style="width:1px;height:16px;background:var(--border);flex-shrink:0"></div>' +
+          '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));white-space:nowrap;flex-shrink:0">' + t('专家决策') + '</div>' +
+          '<div style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">' + taskName + '</div>' +
+          taskStatusTag +
+          '<div style="flex-shrink:0;margin-left:auto">' +
+            (_decisionDone
+              ? '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));color:var(--success);font-weight:500">' + icon('check', { size: 13, color: 'var(--success)' }) + t('决策已完成') + '</span>'
+              : (pendingCount > 0
+                  // 问题#24：必须对每条建议（采纳/部分采纳/驳回）都做出决策后才激活按钮
+                  ? '<button class="btn btn-primary btn-sm" disabled style="opacity:.5;cursor:not-allowed" title="' + escapeHtml(t('还有 {n} 条建议未处理，请先逐条采纳或驳回', { n: pendingCount })) + '">' + t('完成决策（还剩 {n} 条）', { n: pendingCount }) + '</button>'
+                  : '<button class="btn btn-primary btn-sm" onclick="confirmCompleteDecision(' + taskId + ',' + pendingCount + ')">' + t('完成决策 →') + '</button>')) +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      // ── 主内容区（可滚动）──
+      '<div class="gw-card flex-1 overflow-y-auto p-4" id="decisionDetailContent">' +
+        body +
+      '</div>' +
+      '</div>';
+
+    // 内容落地后初始化结论叠加画布（X6 需容器已有尺寸）
+    _initDecisionGraphOverlay();
+  } catch (e) { showToast(t('获取推荐结果失败'), 'error'); }
+};
+
+/** UI-2：关闭决策详情页，返回决策列表 */
+window.closeDecisionDetail = function() {
+  window._currentDecisionTaskId = null;
+  _destroyDecisionGraphOverlay();
+  renderDecisionCenter();
+};
+
+// P2-T7: 增加第4参数 rejectionTagsJson（驳回时必须传入）
+async function _doDecideRec(recId, decision, execVal, rejectionTagsJson) {
+  try {
+    await window.api.recommendation.decide({
+      recommendation_id: recId,
+      expert_decision_status: decision,
+      final_execution_value: execVal,
+      rejection_tags_json: rejectionTagsJson || null,
+      decided_by: currentOperatorName
+    });
+    var labels = { accepted: t('已采纳'), rejected: t('已驳回'), partially_accepted: t('部分采纳') };
+    showToast(t('决策已保存：') + (labels[decision] || decision), 'success');
+    var taskId = window._currentDecisionTaskId;
+    if (taskId) viewDecisionDetail(taskId);
+  } catch(e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+}
+
+// ── 建议采纳/驳回决策 ──
+// B19: 完成决策前检查 pending 数量（必须全部决策，不允许跳过）
+window.confirmCompleteDecision = function(taskId, pendingCount) {
+  if (pendingCount > 0) {
+    // 改为阻止：强制要求每条建议都有明确决策（采纳/部分采纳/驳回）
+    showModal(
+      t('还有未决策的建议'),
+      '<div style="line-height:1.8">' +
+        '<p style="margin:0 0 10px;font-size:calc(14px * var(--font-scale))">' + t('仍有 <strong style="color:var(--warning)">{n} 条建议</strong>未做决策。', { n: pendingCount }) + '</p>' +
+        '<p style="margin:0 0 8px;font-size:calc(13px * var(--font-scale));color:var(--text-secondary)">' + t('请对每条建议选择：') + '</p>' +
+        '<ul style="margin:0;padding-left:20px;font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:2">' +
+          '<li><strong>' + t('采纳') + '</strong> — ' + t('认可并计划执行') + '</li>' +
+          '<li><strong>' + t('部分采纳') + '</strong> — ' + t('部分认可，执行有所调整') + '</li>' +
+          '<li><strong>' + t('驳回') + '</strong> — ' + t('不适用，需填写驳回原因') + '</li>' +
+        '</ul>' +
+      '</div>',
+      '<button class="btn btn-primary" onclick="closeModal()">' + t('返回继续决策') + '</button>'
+    );
+    return;
+  }
+  _finalizeDecisionWithRecovery(taskId);
+};
+
+// D2：result_generated 死局恢复——状态机里 result_generated 不能直达 decision_finalized
+// （只有 awaiting_expert_decision 能）。在线分析正常会 result_generated→awaiting_expert_decision
+// 连跳，但崩溃/种子等可能把任务留在 result_generated。这里先幂等推进一步：
+//   · result_generated → awaiting_expert_decision（true，前进）
+//   · 已是 awaiting_expert_decision → 该流转非法返回 false，忽略即可
+// 再交给 transitionTask 做 decision_finalized（含返回值校验 + 关弹窗 + 跳反馈中心）。
+async function _finalizeDecisionWithRecovery(taskId) {
+  try {
+    await window.api.task.transition(taskId, 'awaiting_expert_decision', currentOperatorName);
+  } catch (_e) { /* 忽略：可能已在 awaiting_expert_decision 或更高态 */ }
+  transitionTask(taskId, 'decision_finalized');
+}
+
+// B18: 批量采纳/驳回
+// P2-T7: 批量驳回时改为先选择驳回原因（Drawer），采纳路径不变
+window.batchDecideAll = function(decision, taskId) {
+  var pendingRecs = (window._currentDecisionRecs || []).filter(function(r) { return r.expert_decision_status === 'pending'; });
+  if (pendingRecs.length === 0) { showToast(t('无待决策建议'), 'info'); return; }
+
+  if (decision === 'rejected') {
+    // 批量驳回：先打开 Drawer 选择原因，选完后统一提交
+    window._batchRejectTaskId = taskId;
+    window._batchRejectPendingRecs = pendingRecs;
+    openRejectionDrawer(null, true);
+    return;
+  }
+
+  var label = t('采纳');
+  showConfirmModal(t('确定批量采纳 {n} 条建议吗？', { n: pendingRecs.length }), async function() {
+    try {
+      for (var i = 0; i < pendingRecs.length; i++) {
+        await window.api.recommendation.decide({
+          recommendation_id: pendingRecs[i].id,
+          expert_decision_status: decision,
+          final_execution_value: null,
+          decided_by: currentOperatorName
+        });
+      }
+      // 采纳已在上方循环完成。不再弹"第二个确认框"（用户反馈易误认为重复确认，
+      // 且点「返回查看明细」会看到全部已采纳、误以为是该操作触发的 —— issue #5）。
+      // 改为：toast 告知 + 刷新明细视图。明细底部「完成决策」按钮在 pending=0 时
+      // 自动启用，用户可自行点击进入下一流程，路径不丢失。
+      showToast(t('已批量{label} {n} 条建议，可点击「完成决策」进入下一步', { label: label, n: pendingRecs.length }), 'success');
+      if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
+    } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
+  });
+};
+
+// ── F 多模型：按模型分组的批量决策 ──────────────────────────────────────────────
+function _pendingRecsOfModel(modelName) {
+  return (window._currentDecisionRecs || []).filter(function(r) {
+    return r.source_model_name === modelName && r.expert_decision_status === 'pending';
+  });
+}
+
+// 采纳某模型的全部待决建议
+window.acceptModelGroup = function(taskId, modelName) {
+  var group = _pendingRecsOfModel(modelName);
+  if (group.length === 0) { showToast(t('该模型无待决策建议'), 'info'); return; }
+  showConfirmModal(t('确定采纳模型「{m}」的 {n} 条建议吗？', { m: modelName, n: group.length }), async function() {
+    try {
+      for (var i = 0; i < group.length; i++) {
+        await window.api.recommendation.decide({ recommendation_id: group[i].id, expert_decision_status: 'accepted', final_execution_value: null, decided_by: currentOperatorName });
+      }
+      showToast(t('已采纳模型「{m}」的 {n} 条建议', { m: modelName, n: group.length }), 'success');
+      if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
+    } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
+  });
+};
+
+// 驳回某模型的全部待决建议（复用驳回原因 Drawer 批量路径）
+window.rejectModelGroup = function(taskId, modelName) {
+  var group = _pendingRecsOfModel(modelName);
+  if (group.length === 0) { showToast(t('该模型无待决策建议'), 'info'); return; }
+  window._batchRejectTaskId = taskId;
+  window._batchRejectPendingRecs = group;
+  openRejectionDrawer(null, true);
+};
+
+// 采纳仲裁最佳模型，驳回其余模型（先采纳最佳，再对其余开驳回原因 Drawer）
+window.adoptBestRejectRest = async function(taskId) {
+  var best = window._decisionBestModel;
+  if (!best) { showToast(t('无最佳模型可采纳'), 'info'); return; }
+  var bestPending = _pendingRecsOfModel(best);
+  var rest = (window._currentDecisionRecs || []).filter(function(r) {
+    return r.expert_decision_status === 'pending' && r.source_model_name && r.source_model_name !== best;
+  });
+  showConfirmModal(
+    t('将采纳最佳模型「{m}」的 {n} 条建议，并驳回其余 {k} 条建议。继续？', { m: best, n: bestPending.length, k: rest.length }),
+    async function() {
+      try {
+        for (var i = 0; i < bestPending.length; i++) {
+          await window.api.recommendation.decide({ recommendation_id: bestPending[i].id, expert_decision_status: 'accepted', final_execution_value: null, decided_by: currentOperatorName });
+        }
+        if (rest.length > 0) {
+          // 其余模型走驳回原因 Drawer（需填原因）
+          window._batchRejectTaskId = taskId;
+          window._batchRejectPendingRecs = rest;
+          openRejectionDrawer(null, true);
+        } else {
+          showToast(t('已采纳最佳模型建议'), 'success');
+          if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
+        }
+      } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
+    }
+  );
+};
+
+// 问题2：部分采纳内联展开/收起/确认
+window.showPartialInline = function(recId) {
+  var actionsEl = document.getElementById('rec-actions-' + recId);
+  var partialEl = document.getElementById('rec-partial-' + recId);
+  if (actionsEl) actionsEl.style.display = 'none';
+  if (partialEl) partialEl.style.display = 'block';
+  var input = document.getElementById('partial-val-' + recId);
+  if (input) setTimeout(function() { input.focus(); input.select(); }, 50);
+};
+
+window.cancelPartialInline = function(recId) {
+  var partialEl = document.getElementById('rec-partial-' + recId);
+  var actionsEl = document.getElementById('rec-actions-' + recId);
+  if (partialEl) partialEl.style.display = 'none';
+  if (actionsEl) actionsEl.style.display = '';
+};
+
+window.confirmPartialInline = async function(recId) {
+  var input = document.getElementById('partial-val-' + recId);
+  var val = input ? input.value.trim() : '';
+  var execVal = val !== '' ? parseFloat(val) : null;
+  cancelPartialInline(recId);
+  await _doDecideRec(recId, 'partially_accepted', execVal);
+};
+
+// B10: 采纳时使用自定义 Modal（数值框 + 单位 + 备注）
+// P2-T7: 驳回时改为打开驳回原因 Drawer
+// P3-T4: 增加实时物理安全区间校验（越界时提交按钮 disabled）
+window.decideRec = function(recId, decision) {
+  if (decision === 'rejected') {
+    openRejectionDrawer(recId, false);
+    return;
+  }
+  var rec = (window._currentDecisionRecs || []).find(function(r) { return r.id === recId; });
+  var unitLabel = rec && rec.unit ? ' (' + escapeHtml(rec.unit) + ')' : '';
+  var titleLabel = decision === 'accepted' ? t('采纳建议') : t('部分采纳建议');
+
+  // 物理安全区间来自 suggested_range_min/max
+  var rangeMin = (rec && rec.suggested_range_min !== null && rec.suggested_range_min !== undefined)
+    ? parseFloat(rec.suggested_range_min) : null;
+  var rangeMax = (rec && rec.suggested_range_max !== null && rec.suggested_range_max !== undefined)
+    ? parseFloat(rec.suggested_range_max) : null;
+  var hasRange = rangeMin !== null && rangeMax !== null && !isNaN(rangeMin) && !isNaN(rangeMax);
+
+  var rangeHintHtml = hasRange
+    ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:8px;padding:5px 8px;' +
+        'background:var(--bg-tertiary);border-radius:4px;border-left:3px solid var(--accent)">' +
+        t('物理安全区间：') + '<strong style="font-family:var(--font-mono)">' + rangeMin + ' ~ ' + rangeMax + '</strong>' +
+        escapeHtml(rec && rec.unit ? ' ' + rec.unit : '') +
+        t('，超出区间则无法提交') +
+      '</div>'
+    : '';
+
+  var body = rangeHintHtml +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('实际执行值') + unitLabel + '</label>' +
+      '<div style="position:relative">' +
+        '<input class="form-input" type="number" id="decideExecVal" placeholder="' + escapeHtml(t('留空表示采纳建议值')) + '" step="any"' +
+          (hasRange
+            ? ' data-range-min="' + rangeMin + '" data-range-max="' + rangeMax + '"' +
+              ' oninput="_validateExecValRange(this)"'
+            : '') +
+        '>' +
+        '<span id="decideExecValFeedback" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:calc(12px * var(--font-scale))"></span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('决策备注（可选）') + '</label>' +
+      '<textarea class="form-textarea" id="decideNote" rows="2" placeholder="' + escapeHtml(t('说明采纳原因或执行要点')) + '"></textarea>' +
+    '</div>';
+
+  window._pendingDecideRecId = recId;
+  window._pendingDecideDecision = decision;
+  window._pendingDecideHasRange = hasRange;
+  showModal(titleLabel, body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" id="confirmDecideBtn" onclick="confirmDecideRec()">' +
+      (decision === 'accepted' ? t('确认采纳') : t('确认部分采纳')) + '</button>'
+  );
+};
+
+/**
+ * P3-T4: 实时校验实际执行值是否在物理安全区间内
+ */
+window._validateExecValRange = function(input) {
+  var val = input.value.trim();
+  var btn = document.getElementById('confirmDecideBtn');
+  var feedback = document.getElementById('decideExecValFeedback');
+  if (val === '') {
+    // 留空 = 采纳建议值，合法
+    if (feedback) feedback.textContent = '';
+    if (btn) btn.disabled = false;
+    return;
+  }
+  var num = parseFloat(val);
+  if (isNaN(num)) {
+    if (feedback) { feedback.innerHTML = icon('alert', { size: 12, color: 'var(--danger)' }) + ' ' + t('请输入数字'); feedback.style.color = 'var(--danger)'; }
+    if (btn) btn.disabled = true;
+    return;
+  }
+  var rangeMin = parseFloat(input.getAttribute('data-range-min'));
+  var rangeMax = parseFloat(input.getAttribute('data-range-max'));
+  if (num < rangeMin || num > rangeMax) {
+    if (feedback) {
+      feedback.innerHTML = icon('alert', { size: 12, color: 'var(--danger)' }) + ' ' + t('超出安全区间');
+      feedback.style.color = 'var(--danger)';
+    }
+    if (btn) btn.disabled = true;
+  } else {
+    var nearEdge = (num - rangeMin) / (rangeMax - rangeMin);
+    if (nearEdge < 0.05 || nearEdge > 0.95) {
+      if (feedback) { feedback.innerHTML = icon('zap', { size: 12, color: 'var(--warning)' }) + ' ' + t('接近边界'); feedback.style.color = 'var(--warning)'; }
+    } else {
+      if (feedback) { feedback.textContent = '✓ ' + t('区间内'); feedback.style.color = 'var(--success)'; }
+    }
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.confirmDecideRec = async function() {
+  var val = document.getElementById('decideExecVal').value.trim();
+  var execVal = val !== '' ? parseFloat(val) : null;
+  var recId = window._pendingDecideRecId;
+  var decision = window._pendingDecideDecision;
+  closeModal();
+  await _doDecideRec(recId, decision, execVal);
+};
+
+// P6-11：记录本次反馈弹窗的目标字段列表（field_code → {unit, pred, q10, q90}），供 submitFeedback 采集
+var _fbPredTargets = {};
+
+// #9：ML 产品标签 code → 中文名兜底映射（镜像 ml/server.py:CN_LABEL_NAMES 的成品质量段）。
+// 这些是模型 label 列名，多数不在 field_dictionary 里（field_code 体系不同），resolveField 解析不出，
+// 故对字典外的 label code 用此兜底，使反馈弹窗目标列显示中文而非英文代号。
+var _FB_ML_LABEL_CN = {
+  true_density: '真密度', sulfur_content_product: '产品硫含量', CTE_value: 'CTE值',
+  microstrength: '微强度', ash_content: '灰分', volatile_matter: '挥发分',
+};
+// 目标 code → 友好中文名：优先字典（resolveField 命中真名）、再 ML 标签兜底、再预测自带 field_name、最后回退 code。
+function _fbResolveTargetLabel(fc, predFieldName) {
+  var rf = (typeof resolveField === 'function') ? resolveField(fc) : { name: fc };
+  if (rf && rf.name && rf.name !== fc) return rf.name;
+  if (_FB_ML_LABEL_CN[fc]) return _FB_ML_LABEL_CN[fc];
+  if (predFieldName && predFieldName !== fc) return predFieldName;
+  return fc;
+}
+
+window.showFeedbackModal = async function(taskId) {
+  // #12：填写/再次反馈即清未读（反馈中心落点）
+  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
+  // 尝试加载任务已有的 ML 预测结果（含 q10/q90），用于实绩录入（不触发新预测）
+  _fbPredTargets = {};
+  var targetHtml = '';
+  try {
+    if (typeof ensureFieldMeta === 'function') { try { await ensureFieldMeta(); } catch (_me) { /* 离线回退代号 */ } }
+    var storedPred = await window.api.ml.getPrediction(taskId);
+    var predictions = null;
+    if (storedPred && storedPred.prediction_json) {
+      try {
+        var parsed = JSON.parse(storedPred.prediction_json);
+        predictions = parsed.predictions || parsed || null;
+      } catch (_pe) {}
+    }
+    // P6-11：predictions 与「ML 量化预测卡」同源，是数组，元素含 field_code/field_name/predicted_value/q10/q90/unit
+    var predList = Array.isArray(predictions) ? predictions
+                 : (predictions && Array.isArray(predictions.predictions)) ? predictions.predictions
+                 : [];
+    if (predList.length > 0) {
+      predList.forEach(function(p) {
+        var fc = p.field_code || p.field_name;
+        if (!fc) return;
+        // 点估计兼容历史字段名；区间保证 [min, max] 顺序（避免出现 [0.5262, 0.5] 高低颠倒）
+        var pv = (p.predicted_value != null) ? p.predicted_value : (p.value != null ? p.value : null);
+        var lo = p.q10, hi = p.q90;
+        if (lo != null && hi != null && Number(lo) > Number(hi)) { var _sw = lo; lo = hi; hi = _sw; }
+        _fbPredTargets[fc] = { pred: pv, q10: lo, q90: hi, unit: p.unit || '', label: _fbResolveTargetLabel(fc, p.field_name) };
+      });
+      // 渲染实绩输入表格
+      var rows = Object.keys(_fbPredTargets).map(function(fc) {
+        var p = _fbPredTargets[fc];
+        var rangeHint = (p.q10 != null && p.q90 != null)
+          ? '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale));margin-left:6px">[' + p.q10 + ', ' + p.q90 + ']</span>'
+          : '';
+        var predStr = (p.pred != null) ? p.pred : '—';
+        return '<tr>' +
+          '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);white-space:nowrap">' + escapeHtml(p.label) + '</td>' +
+          '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);text-align:right">' + predStr + (p.unit ? ' ' + p.unit : '') + rangeHint + '</td>' +
+          '<td style="padding:4px 6px"><input class="form-input" id="fbActual_' + escapeHtml(fc) + '" type="number" step="any" placeholder="—" style="width:100%;padding:3px 6px;height:26px;font-size:calc(11px * var(--font-scale))"></td>' +
+        '</tr>';
+      }).join('');
+      targetHtml =
+        '<div class="form-group" style="margin-bottom:14px">' +
+          '<label class="form-label" style="margin-bottom:6px">' + t('实际目标指标值') + ' <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + t('（选填，用于 ML 预测精度审计）') + '</span></label>' +
+          '<table style="width:100%;border-collapse:collapse">' +
+            '<thead><tr style="border-bottom:1px solid var(--border-light)">' +
+              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:left;color:var(--text-muted);white-space:nowrap">' + t('目标字段') + '</th>' +
+              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:right;color:var(--text-muted);white-space:nowrap">' + t('预测值 [90%区间]') + '</th>' +
+              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:left;color:var(--text-muted);white-space:nowrap">' + t('实际值') + '</th>' +
+            '</tr></thead>' +
+            '<tbody>' + rows + '</tbody>' +
+          '</table>' +
+        '</div>';
+    }
+  } catch (_e) { /* ML 离线或无预测结果时静默跳过，不影响主流程 */ }
+
+  var body =
+    '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:14px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
+      t('请记录本次 AI 建议的实际执行情况与效果，便于后续复盘优化。') +
+    '</div>' +
+    targetHtml +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('实际执行情况') + ' <span style="color:var(--danger)">*</span></label>' +
+      '<textarea class="form-textarea" id="fbNote" rows="3" placeholder="' + escapeHtml(t('例如：已按建议调整进料量至 82 t/h，操作人员同步跟进…')) + '" style="resize:vertical"></textarea>' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('实际结果摘要') + ' <span style="color:var(--danger)">*</span></label>' +
+      '<textarea class="form-textarea" id="fbResult" rows="3" placeholder="' + escapeHtml(t('例如：产品收率提升约 1.2%，反应温度稳定在目标区间…')) + '" style="resize:vertical"></textarea>' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label" style="display:flex;align-items:center;gap:6px">' + t('偏差原因') + ' <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + t('（若与建议不符，请说明原因）') + '</span></label>' +
+      '<input class="form-input" id="fbDeviation" placeholder="' + escapeHtml(t('例如：受设备限制，无法完全达到建议值…')) + '">' +
+    '</div>';
+  showModal(t('提交执行反馈'), body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" id="fbSubmitBtn" onclick="submitFeedback(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('提交反馈') + '</button>',
+    true
+  );
+  // #17：回车在 input 间跳转（不影响 textarea）
+  var _modal = document.getElementById('modal');
+  if (_modal) {
+    _modal.addEventListener('keydown', function _fbEnterNav(ev) {
+      if (ev.key !== 'Enter' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'BUTTON') return;
+      ev.preventDefault();
+      var inputs = Array.from(_modal.querySelectorAll('input:not([disabled]):not([type=hidden])'));
+      var idx = inputs.indexOf(ev.target);
+      if (idx >= 0 && idx < inputs.length - 1) {
+        inputs[idx + 1].focus();
+      } else {
+        var sub = document.getElementById('fbSubmitBtn');
+        if (sub) sub.focus();
+      }
+    }, { once: false, capture: false });
+  }
+};
+
+window.submitFeedback = async function(taskId) {
+  // B5修复：防止多次点击
+  var _submitBtn = document.querySelector('[onclick="submitFeedback(' + taskId + ')"]');
+  if (_submitBtn && _submitBtn.disabled) return;
+  // 必填校验：「实际执行情况」「实际结果摘要」为标 * 的必填项，空值阻断提交
+  var _noteEl = document.getElementById('fbNote');
+  var _resultEl = document.getElementById('fbResult');
+  var _note = _noteEl ? _noteEl.value.trim() : '';
+  var _result = _resultEl ? _resultEl.value.trim() : '';
+  if (!_note) {
+    showToast(t('请填写「实际执行情况」'), 'error');
+    if (_noteEl) _noteEl.focus();
+    return;
+  }
+  if (!_result) {
+    showToast(t('请填写「实际结果摘要」'), 'error');
+    if (_resultEl) _resultEl.focus();
+    return;
+  }
+  if (_submitBtn) { _submitBtn.disabled = true; _submitBtn.textContent = t('提交中…'); }
+  // P6-11：采集实绩目标值输入框
+  var actualValues = {};
+  Object.keys(_fbPredTargets).forEach(function(fc) {
+    var el = document.getElementById('fbActual_' + fc);
+    if (el && el.value.trim() !== '') {
+      var v = parseFloat(el.value);
+      if (isFinite(v)) actualValues[fc] = v;
+    }
+  });
+  var data = {
+    task_id: taskId,
+    actual_execution_note: _note,
+    actual_result_summary: _result,
+    deviation_reason: document.getElementById('fbDeviation').value.trim() || null,
+    feedback_user: currentOperatorName,
+    actual_values_json: Object.keys(actualValues).length > 0 ? JSON.stringify(actualValues) : undefined
+  };
+  try {
+    await window.api.recommendation.saveFeedback(data);
+    // 提交反馈表单时已经一并填写了"实际执行情况/实际结果摘要"，即代表反馈数据已经完整——
+    // 用户反馈"提交反馈→完成反馈"是连续两次点击且第二步不再产生任何新数据，体感重复。
+    // 这里在提交成功后直接连续流转 decision_finalized → awaiting_feedback → feedback_completed，
+    // 不再需要用户额外点击"完成反馈"按钮（该按钮仍保留，用于兼容历史遗留在 awaiting_feedback 的任务）。
+    try {
+      await window.api.task.transition(taskId, 'awaiting_feedback', currentOperatorName);
+    } catch (_e) { /* 已处于更高状态时忽略（如已是 awaiting_feedback / feedback_completed）*/ }
+    try {
+      await window.api.task.transition(taskId, 'feedback_completed', currentOperatorName);
+    } catch (_e) { /* 已处于更高状态时忽略（如已是 feedback_completed 及之后）*/ }
+    showToast(t('反馈提交成功'), 'success');
+    // 经验沉淀闭环：反馈完成即「案例闭环」时刻——弹「沉淀为专家经验」卡（正/反双向候选）。
+    // 有候选→供专家勾选沉淀；无候选→直接前往反馈结果中心（旧行为）。
+    await showExperienceHarvestCard(taskId);
+  } catch (e) {
+    if (_submitBtn) { _submitBtn.disabled = false; _submitBtn.innerHTML = icon('check', { size: 14 }) + ' ' + t('提交反馈'); }
+    showToast(t('提交失败: ') + (e.message || ''), 'error');
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════
+// 经验沉淀闭环：反馈完成后的「沉淀为专家经验」卡片
+// 正/反双向候选由 closed-loop-service.generateExperienceDrafts 生成（采纳→推荐动作/成功信号；
+// 驳回→禁止动作/风险信号）。专家勾选+可就地编辑→convertDraftToExperience 存为 enabled 经验
+// （带 source_task_id），下次同类分析经 prompt-rendering-service 自动注入大模型。
+// ═══════════════════════════════════════════════════════════════
+window._expHarvestDrafts = [];
+
+async function showExperienceHarvestCard(taskId) {
+  var drafts = [];
+  try { drafts = (await window.api.loop.generateExperienceDrafts(taskId)) || []; } catch (_e) { drafts = []; }
+  // 无候选（如全 pending / 无决策）→ 维持旧行为：直接前往反馈结果中心
+  if (!drafts.length) {
+    closeModal();
+    setTimeout(function() { switchPage('page-feedback-center'); }, 200);
+    return;
+  }
+  window._expHarvestDrafts = drafts;
+  var rows = drafts.map(function(d, i) {
+    var isNeg = d.polarity === 'negative';
+    var accent = isNeg ? 'var(--danger)' : 'var(--success)';
+    var tag = isNeg ? t('禁忌（禁止动作）') : t('经验（推荐动作）');
+    var actionLabel = isNeg ? t('禁止动作') : t('推荐动作');
+    var actionVal = isNeg ? (d.forbidden_action || '') : (d.recommended_action || '');
+    var signalLabel = isNeg ? t('风险信号') : t('成功信号');
+    var signalVal = isNeg ? (d.risk_signal || '') : (d.success_signal || '');
+    return '<div style="border:1px solid var(--border-light);border-left:3px solid ' + accent + ';border-radius:6px;padding:10px 12px;margin-bottom:10px">' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:8px">' +
+          '<input type="checkbox" id="expHarvChk_' + i + '" checked>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:' + accent + ';font-weight:700;white-space:nowrap">' + tag + '</span>' +
+          '<input class="form-input" id="expHarvTitle_' + i + '" value="' + escapeHtml(d.experience_title || '') + '" style="flex:1;height:26px;font-size:calc(12px * var(--font-scale))">' +
+        '</label>' +
+        '<div style="display:flex;flex-direction:column;gap:6px">' +
+          '<div><div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + actionLabel + '</div>' +
+            '<textarea class="form-textarea" id="expHarvAction_' + i + '" rows="2" style="font-size:calc(11px * var(--font-scale));resize:vertical">' + escapeHtml(actionVal) + '</textarea></div>' +
+          '<div><div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + signalLabel + '</div>' +
+            '<input class="form-input" id="expHarvSignal_' + i + '" value="' + escapeHtml(signalVal) + '" style="height:26px;font-size:calc(11px * var(--font-scale))"></div>' +
+        '</div>' +
+      '</div>';
+  }).join('');
+  var body =
+    '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
+      t('系统已根据本任务的决策与反馈生成以下经验候选。勾选的将存入专家经验库，并在今后同类分析中自动提示给大模型。可就地编辑，不需要的取消勾选即可。') +
+    '</div>' + rows;
+  showModal(t('沉淀为专家经验'), body,
+    '<button class="btn btn-outline" onclick="skipExperienceHarvest()">' + t('跳过') + '</button>' +
+    '<button class="btn btn-primary" onclick="saveExperienceHarvest(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('保存并完成') + '</button>',
+    true
+  );
+}
+
+window.skipExperienceHarvest = function() {
+  closeModal();
+  setTimeout(function() { switchPage('page-feedback-center'); }, 200);
+};
+
+window.saveExperienceHarvest = async function(taskId) {
+  var _btn = document.querySelector('[onclick="saveExperienceHarvest(' + taskId + ')"]');
+  if (_btn) { _btn.disabled = true; _btn.textContent = t('保存中…'); }
+  var drafts = window._expHarvestDrafts || [];
+  var saved = 0, failed = 0;
+  for (var i = 0; i < drafts.length; i++) {
+    var chk = document.getElementById('expHarvChk_' + i);
+    if (!chk || !chk.checked) continue;
+    // 浅拷贝候选 + 覆盖专家就地编辑值
+    var d = {};
+    for (var k in drafts[i]) { if (Object.prototype.hasOwnProperty.call(drafts[i], k)) d[k] = drafts[i][k]; }
+    var titleEl = document.getElementById('expHarvTitle_' + i);
+    var actionEl = document.getElementById('expHarvAction_' + i);
+    var signalEl = document.getElementById('expHarvSignal_' + i);
+    if (titleEl && titleEl.value.trim()) d.experience_title = titleEl.value.trim();
+    if (d.polarity === 'negative') {
+      if (actionEl) d.forbidden_action = actionEl.value.trim() || null;
+      if (signalEl) d.risk_signal = signalEl.value.trim() || null;
+    } else {
+      if (actionEl && actionEl.value.trim()) d.recommended_action = actionEl.value.trim();
+      if (signalEl) d.success_signal = signalEl.value.trim() || null;
+    }
+    try {
+      var ok = await window.api.loop.convertDraftToExperience(d, currentOperatorName);
+      if (ok) { saved++; } else { failed++; }
+    } catch (_e) { failed++; }
+  }
+  closeModal();
+  if (saved > 0) {
+    showToast(t('已沉淀 {n} 条专家经验', { n: saved }) + (failed ? t('（{n} 条失败/重复）', { n: failed }) : ''), 'success');
+  } else if (failed > 0) {
+    showToast(t('经验沉淀失败（可能编码重复）'), 'error');
+  } else {
+    showToast(t('未选择任何经验'), 'info');
+  }
+  setTimeout(function() { switchPage('page-feedback-center'); }, 300);
+};
+
+// ═══════════════════════════════════════════════════════════════
+// P2-T7：驳回原因 Drawer（树状多级选择 + CSS translateX 过渡）
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * 将 rejection_tags_json 字符串渲染为彩色标签徽章（用于卡片显示）
+ */
+function _renderRejectionTagBadges(tagsJson) {
+  try {
+    var tags = JSON.parse(tagsJson);
+    if (!Array.isArray(tags) || tags.length === 0) return '';
+    return tags.map(function(tag) {
+      return '<span style="display:inline-block;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;' +
+        'background:rgba(211,47,47,0.12);color:var(--danger);margin:2px 2px 2px 0;border:1px solid rgba(211,47,47,0.25)">' +
+        escapeHtml(window.t(tag.label || tag.id)) + '</span>';
+    }).join('');
+  } catch (_e) { return escapeHtml(tagsJson || ''); }
+}
+
+/**
+ * 批量驳回：所有 pending 建议统一写入相同的驳回标签
+ */
+async function _doBatchReject(tags) {
+  var taskId = window._batchRejectTaskId;
+  var pendingRecs = window._batchRejectPendingRecs || [];
+  var tagsJson = JSON.stringify(tags);
+  try {
+    for (var i = 0; i < pendingRecs.length; i++) {
+      await window.api.recommendation.decide({
+        recommendation_id: pendingRecs[i].id,
+        expert_decision_status: 'rejected',
+        final_execution_value: null,
+        rejection_tags_json: tagsJson,
+        decided_by: currentOperatorName
+      });
+    }
+    // 与批量采纳一致：不再弹第二个确认框，toast 告知 + 刷新明细（issue #5）
+    showToast(t('已批量驳回 {n} 条建议，可点击「完成决策」进入下一步', { n: pendingRecs.length }), 'success');
+    if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
+  } catch (e) { showToast(t('批量驳回失败: ') + (e.message || ''), 'error'); }
+}
+
+/**
+ * 打开驳回原因 Drawer
+ * @param {number|null} recId   — 单条建议 ID；批量模式传 null
+ * @param {boolean} batchMode  — true = 批量驳回模式
+ */
+window.openRejectionDrawer = function(recId, batchMode) {
+  // 移除已有 Drawer（防止重复）
+  var existing = document.getElementById('rejection-drawer-overlay');
+  if (existing) existing.parentNode && existing.parentNode.removeChild(existing);
+
+  var overlay = document.createElement('div');
+  overlay.id = 'rejection-drawer-overlay';
+  overlay.style.cssText = [
+    'position:fixed;top:0;left:0;width:100%;height:100%;z-index:2000',
+    'background:rgba(0,0,0,0.42);opacity:0;transition:opacity 0.25s ease',
+  ].join(';');
+  overlay.addEventListener('click', function(e) {
+    if (e.target === overlay) closeRejectionDrawer();
+  });
+
+  var drawer = document.createElement('div');
+  drawer.id = 'rejection-drawer';
+  drawer.style.cssText = [
+    'position:fixed;top:0;right:0;width:380px;height:100%;',
+    'background:var(--bg-secondary);border-left:1px solid var(--border);',
+    'display:flex;flex-direction:column;',
+    'transform:translateX(100%);transition:transform 0.28s cubic-bezier(0.4,0,0.2,1);',
+    'overflow:hidden;z-index:2001;',
+  ].join('');
+
+  // 构建树形选择器 HTML
+  var treeHtml = REJECTION_REASON_TREE.map(function(cat) {
+    var childrenHtml = cat.children.map(function(child) {
+      return '<label style="display:flex;align-items:center;gap:9px;padding:5px 12px 5px 32px;' +
+        'cursor:pointer;border-radius:4px;transition:background 0.15s;" ' +
+        'onmouseover="this.style.background=\'var(--bg-hover)\'" ' +
+        'onmouseout="this.style.background=\'\'">' +
+        '<input type="checkbox" class="rejection-tag-cb" ' +
+        'value="' + escapeHtml(child.id) + '" ' +
+        'data-label="' + escapeHtml(child.label) + '" ' +
+        'onchange="_updateRejectionSubmitBtn()" ' +
+        'style="accent-color:var(--danger);width:14px;height:14px;flex-shrink:0">' +
+        '<span style="font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t(child.label)) + '</span>' +
+      '</label>';
+    }).join('');
+
+    return '<div style="margin-bottom:2px">' +
+      '<div style="padding:8px 12px;font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);' +
+        'letter-spacing:.4px;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none" ' +
+        'onclick="var b=this.nextElementSibling;b.style.display=b.style.display===\'none\'?\'block\':\'none\';">' +
+        '<span>' + escapeHtml(t(cat.label)) + '</span>' +
+        '<span style="margin-left:auto;font-size:calc(10px * var(--font-scale));opacity:.6">▼</span>' +
+      '</div>' +
+      '<div class="rejection-category-body">' + childrenHtml + '</div>' +
+    '</div>';
+  }).join('<div style="height:1px;background:var(--border);margin:3px 0"></div>');
+
+  var headerTitle = batchMode
+    ? t('批量驳回 — 选择原因')
+    : t('选择驳回原因');
+
+  drawer.innerHTML =
+    '<div style="padding:14px 16px;border-bottom:1px solid var(--border);' +
+      'display:flex;align-items:center;gap:10px;flex-shrink:0">' +
+      '<span style="font-size:15px;font-weight:600;color:var(--text-primary);flex:1">' +
+        escapeHtml(headerTitle) +
+      '</span>' +
+      '<button onclick="closeRejectionDrawer()" ' +
+        'style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:18px;padding:2px 4px;line-height:1">' +
+        '✕' +
+      '</button>' +
+    '</div>' +
+    // P3-T4: 历史相似案例双视窗（异步加载）
+    '<div id="rejection-similar-panel" style="margin:8px 8px 0;padding:8px 10px;' +
+      'background:var(--bg-secondary);border-radius:6px;border:1px solid var(--border);' +
+      'font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+      '<div style="font-weight:600;color:var(--text-secondary);margin-bottom:4px;display:flex;align-items:center;gap:4px">' + icon('list', { size: 14 }) + t('相似案例驳回记录') + '</div>' +
+      '<div id="rejection-similar-content" style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('加载中…') + '</div>' +
+    '</div>' +
+    '<div style="flex:1;overflow-y:auto;padding:10px 4px">' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin:4px 8px 10px;padding:6px 10px;' +
+        'background:var(--bg-hover);border-radius:4px;border-left:3px solid var(--warning)">' +
+        t('请至少选择一个驳回原因，选择后方可提交') +
+      '</div>' +
+      treeHtml +
+    '</div>' +
+    '<div style="padding:12px 16px;border-top:1px solid var(--border);' +
+      'display:flex;align-items:center;gap:8px;flex-shrink:0">' +
+      '<button class="btn btn-outline btn-sm" onclick="closeRejectionDrawer()">' + t('取消') + '</button>' +
+      '<span style="flex:1"></span>' +
+      '<button id="rejection-submit-btn" class="btn btn-danger btn-sm" disabled ' +
+        'onclick="_submitRejectionDrawer(' + (recId !== null ? recId : 'null') + ',' + (batchMode ? 'true' : 'false') + ')">' +
+        t('确认驳回') +
+      '</button>' +
+    '</div>';
+
+  overlay.appendChild(drawer);
+  // 关键修复：挂到 <dialog> 内部（而非 document.body），
+  // 确保 Drawer 继承 dialog.showModal() 的 Top Layer 上下文，
+  // 否则任何 z-index 都无法覆盖 Top Layer，Drawer 会被压在弹窗背后。
+  var dialogEl = document.getElementById('globalModal') || document.body;
+  dialogEl.appendChild(overlay);
+
+  // 触发 CSS 过渡动画（rAF 确保 display 已渲染）
+  requestAnimationFrame(function() {
+    requestAnimationFrame(function() {
+      overlay.style.opacity = '1';
+      drawer.style.transform = 'translateX(0)';
+    });
+  });
+
+  // P3-T4: 异步加载相似案例驳回记录（非阻塞）
+  _loadRejectionSimilarCases();
+};
+
+window.closeRejectionDrawer = function() {
+  var overlay = document.getElementById('rejection-drawer-overlay');
+  var drawer  = document.getElementById('rejection-drawer');
+  if (!overlay) return;
+  if (drawer) drawer.style.transform = 'translateX(100%)';
+  overlay.style.opacity = '0';
+  setTimeout(function() {
+    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+  }, 300);
+};
+
+/**
+ * P3-T4: 在驳回 Drawer 中加载相似案例的驳回记录（历史经验参考）
+ */
+async function _loadRejectionSimilarCases() {
+  var contentEl = document.getElementById('rejection-similar-content');
+  if (!contentEl) return;
+  var taskId = window._currentDecisionTaskId;
+  if (!taskId) {
+    contentEl.textContent = t('无关联任务，跳过相似案例查询');
+    return;
+  }
+  try {
+    var res = await window.api.ml.findSimilarArchived(taskId, 3);
+    var similar = (res && res.ok && res.similar) ? res.similar : [];
+    if (!similar.length) {
+      contentEl.textContent = t('暂无相似历史案例');
+      return;
+    }
+    var html = similar.map(function(s) {
+      var simPct = Math.round((s.similarity || 0) * 100);
+      return '<div style="margin-bottom:6px;padding:5px 8px;background:var(--bg-hover);border-radius:4px">' +
+        '<div style="display:flex;justify-content:space-between;margin-bottom:2px">' +
+          '<span style="font-weight:600;color:var(--text-primary);font-size:calc(11px * var(--font-scale))">' + escapeHtml(s.task_name || ('#' + s.task_id)) + '</span>' +
+          '<span style="font-size:calc(10px * var(--font-scale));color:var(--accent)">' + t('{n}% 相似', { n: simPct }) + '</span>' +
+        '</div>' +
+        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(s.task_code || '') + '</div>' +
+      '</div>';
+    }).join('');
+    contentEl.innerHTML = html;
+  } catch (e) {
+    contentEl.textContent = t('加载失败');
+  }
+}
+
+window._updateRejectionSubmitBtn = function() {
+  var btn = document.getElementById('rejection-submit-btn');
+  if (!btn) return;
+  var checked = document.querySelectorAll('#rejection-drawer .rejection-tag-cb:checked');
+  btn.disabled = (checked.length === 0);
+};
+
+window._submitRejectionDrawer = async function(recId, batchMode) {
+  var checked = document.querySelectorAll('#rejection-drawer .rejection-tag-cb:checked');
+  if (checked.length === 0) { showToast(t('请至少选择一个驳回原因'), 'warning'); return; }
+  var tags = Array.from(checked).map(function(cb) {
+    return { id: cb.value, label: cb.dataset.label || cb.value };
+  });
+  closeRejectionDrawer();
+  if (batchMode) {
+    await _doBatchReject(tags);
+  } else {
+    await _doDecideRec(recId, 'rejected', null, JSON.stringify(tags));
+  }
+};
+
+// UI-5: leave_ 生命周期钩子 — 离开决策分析页时自动关闭驳回 Drawer
+window['leave_page-decision-center'] = function() {
+  var overlay = document.getElementById('rejection-drawer-overlay');
+  if (overlay) {
+    // 直接移除（跳过动画），避免跨页面残留
+    overlay.parentNode && overlay.parentNode.removeChild(overlay);
+  }
+  _destroyDecisionGraphOverlay();
+};
+
+// ── B3 / #33：方案优选对比（云端裁判）——重设计为「预览选择 → 发送 → 结果留痕」──────
+// 旧版直接取前 2 条、用通用提示词发送、只 toast 优选字母后无痕。现改为：①弹预览框，>2 条可选
+// 哪两条对比、展示将发送的方案文本 + 提示词、确认才发；②返回内联展示优选方案+裁判理由+留痕说明
+// （结果已沉淀到反哺语料，可在审计中心回看）。
+function _dpoCandText(r) {
+  var s = ((r && (r.action_target_name || '')) + ' ' + (r && (r.suggestion_summary || r.goal_text) || '')).trim();
+  return s || window.t('（空建议）');
+}
+window._launchDpoJudge = function(taskId) {
+  var recs = window._currentDecisionRecs || [];
+  if (recs.length < 2) { showToast(t('至少需要 2 条建议才能发起方案优选对比'), 'warning'); return; }
+  var optHtml = function(selIdx) {
+    return recs.map(function(r, i) {
+      var label = '#' + (i + 1) + ' ' + _dpoCandText(r);
+      if (label.length > 90) label = label.slice(0, 90) + '…';
+      return '<option value="' + i + '"' + (i === selIdx ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+    }).join('');
+  };
+  var body = '<div style="display:flex;flex-direction:column;gap:12px;font-size:calc(12px * var(--font-scale))">' +
+    '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;color:var(--text-secondary);line-height:1.6">' +
+      t('把两条候选建议交给云端大模型当裁判，判定哪条更优；结果沉淀为「优劣偏好对」语料（供 DPO 微调，可在「保密与审计中心 → 反哺语料」回看），不影响你的采纳/驳回决策。') +
+    '</div>' +
+    '<div><label class="form-label">' + t('方案 A') + '</label><select id="dpoSelA" class="form-select" style="width:100%">' + optHtml(0) + '</select></div>' +
+    '<div><label class="form-label">' + t('方案 B') + '</label><select id="dpoSelB" class="form-select" style="width:100%">' + optHtml(1) + '</select></div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('将发送两方案的文本摘要（已脱敏）由裁判模型评判。') + '</div>' +
+  '</div>';
+  showModal(t('方案优选对比'), body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" onclick="_doDpoJudge(' + taskId + ')">' + t('发送对比') + '</button>');
+};
+
+window._doDpoJudge = async function(taskId) {
+  var recs = window._currentDecisionRecs || [];
+  var ia = parseInt((document.getElementById('dpoSelA') || {}).value, 10);
+  var ib = parseInt((document.getElementById('dpoSelB') || {}).value, 10);
+  if (isNaN(ia) || isNaN(ib) || ia === ib) { showToast(t('请选择两条不同的方案'), 'warning'); return; }
+  var aText = _dpoCandText(recs[ia]), bText = _dpoCandText(recs[ib]);
+  closeModal();
+  showToast(t('正在发起裁判，请稍候…'), 'info');
+  try {
+    var r = await window.api.dpo.judgeAndStore({
+      task_id: taskId,
+      task_type: '',
+      desensitized_prompt: t('任务 #{id} 方案 A/B 优选对比', { id: taskId }),
+      candidate_a: aText,
+      candidate_b: bText,
+    }, currentOperatorName || t('操作员'));
+    var data = (r && r.data) ? r.data : r;
+    if (data && data.ok) {
+      var win = (String(data.preferred || '').toLowerCase() === 'b') ? 'B' : 'A';
+      var winText = (win === 'A') ? aText : bText;
+      var resBody = '<div style="display:flex;flex-direction:column;gap:12px;font-size:calc(12px * var(--font-scale))">' +
+        '<div style="display:flex;align-items:center;gap:8px"><span class="gw-tag tag-done">' + t('优选方案') + ' ' + win + '</span></div>' +
+        '<div><div class="form-label">' + t('优选方案内容') + '</div><div style="padding:8px 10px;background:var(--bg-secondary);border-radius:6px;line-height:1.6">' + escapeHtml(winText) + '</div></div>' +
+        (data.preference_reason ? '<div><div class="form-label">' + t('裁判理由') + '</div><div style="padding:8px 10px;background:var(--bg-secondary);border-radius:6px;line-height:1.7;white-space:pre-wrap">' + escapeHtml(data.preference_reason) + '</div></div>' : '') +
+        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('本次对比已存入「保密与审计中心 → 反哺语料」，可随时回看。') + '</div>' +
+      '</div>';
+      showModal(t('方案优选对比结果'), resBody, '<button class="btn btn-primary" onclick="closeModal()">' + t('知道了') + '</button>');
+    } else {
+      showToast(t('裁判失败：') + ((data && data.error) || ''), 'error');
+    }
+  } catch (e) { showToast(t('裁判异常：') + (e.message || ''), 'error'); }
+};
+
+// ════════════════════════════════════════════════════════════════════════════
+// 分析结论上图（P&ID 结论叠加）
+// 把决策中心的结论——拦截(block_reason/physics_check)、规则违规(硬/软)、动作目标、
+// 依据字段——按 field_code 映射回工艺图谱节点，在只读 X6 画布上按严重度着色叠加。
+// 复用 pid-symbols.js 符号库（单一事实来源）；点击受影响节点定位到对应建议卡。
+// 严重度等级（rank）：-1 上下文 / 0 依据 / 1 动作目标 / 2 软警告 / 3 拦截·硬违规。
+// ════════════════════════════════════════════════════════════════════════════
+var _decisionOverlayGraph = null;
+
+var _DECISION_OVERLAY_SEV = {
+  '-1': { color: '#3A4150', width: 1.1, op: 0.4,  label: '上下文设备' },
+  '0':  { color: '#14B8A6', width: 1.8, op: 1,    label: '依据字段' },
+  '1':  { color: '#3B82F6', width: 2.2, op: 1,    label: '动作目标' },
+  '2':  { color: '#F59E0B', width: 2.5, op: 1,    label: '软警告' },
+  '3':  { color: '#F43F5E', width: 3,   op: 1,    label: '拦截 / 硬违规' }
+};
+
+/**
+ * 从建议 + 两道规则检验 + 两段式诊断 anomalies 提炼 field_code → {rank, recIds[]} 严重度图。
+ * anomalies 为字段级诊断发现（high/medium→软警告 2、low→依据 0）；OOD 是任务级全局信号，
+ * 不在此着色（由面板横幅单独提示）。
+ */
+function _computeDecisionFieldSeverity(recs, rr1, rr2, anomalies) {
+  var map = {};
+  function bump(fc, rank, recId) {
+    if (!fc) return;
+    if (!map[fc]) map[fc] = { rank: -1, recIds: [] };
+    if (rank > map[fc].rank) map[fc].rank = rank;
+    if (recId != null && map[fc].recIds.indexOf(recId) < 0) map[fc].recIds.push(recId);
+  }
+  (recs || []).forEach(function(r) {
+    var blocked = (r.physics_check_passed === 0 || r.physics_check_passed === '0');
+    if (r.action_target_code) bump(r.action_target_code, blocked ? 3 : 1, r.id);
+    if ((r.self_check_flag === 1 || r.self_check_flag === '1') && r.action_target_code) bump(r.action_target_code, 2, r.id);
+    var ef = null;
+    try { ef = r.evidence_fields_json ? JSON.parse(r.evidence_fields_json) : null; } catch (_e) { ef = null; }
+    if (ef && ef.length) ef.forEach(function(e) { bump(e.field_code, 0, r.id); });
+  });
+  [rr1, rr2].forEach(function(rr) {
+    if (!rr || !Array.isArray(rr.violations)) return;
+    rr.violations.forEach(function(v) {
+      if (v.violation_level === 'HARD_VIOLATION') bump(v.field_code, 3, null);
+      else if (v.violation_level === 'SOFT_WARNING') bump(v.field_code, 2, null);
+    });
+  });
+  (anomalies || []).forEach(function(a) {
+    if (!a || !a.field) return;
+    bump(a.field, (a.severity === 'high' || a.severity === 'medium') ? 2 : 0, null);
+  });
+  return map;
+}
+
+/** 构建结论叠加面板 HTML（异步取图谱拓扑 + 绑定），模型挂 window._decisionOverlayModel；无可叠加内容返回 '' */
+async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2, snapshots, mlPredRaw) {
+  window._decisionOverlayModel = null;
+  if (typeof window.X6 === 'undefined' || !window.X6.Graph) return '';
+
+  // 两段式诊断 anomalies（字段级）→ 并入着色；OOD（任务级）→ 面板横幅
+  var anomalies = [];
+  try {
+    var snapRows = snapshots && (snapshots.data || snapshots);
+    if (Array.isArray(snapRows)) {
+      var diagSnap = snapRows.filter(function(s) { return s && s.diagnosis_json; })[0];
+      if (diagSnap) { var dg = JSON.parse(diagSnap.diagnosis_json); if (dg && Array.isArray(dg.anomalies)) anomalies = dg.anomalies; }
+    }
+  } catch (_ae) { anomalies = []; }
+  var oodStatus = '';
+  try { if (mlPredRaw && mlPredRaw.prediction_json) { oodStatus = (JSON.parse(mlPredRaw.prediction_json) || {}).ood_status || ''; } } catch (_oe) { oodStatus = ''; }
+
+  var fieldSev = _computeDecisionFieldSeverity(recs, rr1, rr2, anomalies);
+  var involvedFields = Object.keys(fieldSev);
+
+  // 衡算残差（DVR gross error，节点级；参与物料流在边的 linked_flow_field_code 上）
+  var balViol = [];
+  try {
+    var bal = await window.api.graph.validateTaskBalance(taskId);
+    var balData = (bal && bal.ok && bal.data) ? bal.data : (bal && bal.violations ? bal : null);
+    if (balData && Array.isArray(balData.violations)) balViol = balData.violations;
+  } catch (_be) { balViol = []; }
+
+  if (involvedFields.length === 0 && balViol.length === 0) return '';
+
+  // field_code → node_id（全局绑定表）
+  var bm = await window.api.graph.listAllBoundMetrics();
+  var bmRows = (bm && bm.ok && bm.data) ? bm.data : (Array.isArray(bm) ? bm : []);
+  var fieldToNodes = {};
+  bmRows.forEach(function(b) { (fieldToNodes[b.field_code] = fieldToNodes[b.field_code] || []).push(b.node_id); });
+
+  // 受影响节点：node_id → {rank, recIds[]}
+  var involved = {};
+  involvedFields.forEach(function(fc) {
+    (fieldToNodes[fc] || []).forEach(function(nid) {
+      if (!involved[nid]) involved[nid] = { rank: -1, recIds: [] };
+      if (fieldSev[fc].rank > involved[nid].rank) involved[nid].rank = fieldSev[fc].rank;
+      fieldSev[fc].recIds.forEach(function(id) { if (involved[nid].recIds.indexOf(id) < 0) involved[nid].recIds.push(id); });
+    });
+  });
+
+  // 合并衡算失衡：失衡节点至少软警告(2)并记残差；参与流量字段记下供边标注
+  var imbalNodeResidual = {};
+  var imbalFlowFields = {};
+  balViol.forEach(function(v) {
+    if (!v || !v.node_id) return;
+    imbalNodeResidual[v.node_id] = v.residual;
+    if (!involved[v.node_id]) involved[v.node_id] = { rank: -1, recIds: [] };
+    if (involved[v.node_id].rank < 2) involved[v.node_id].rank = 2;
+    (v.fields || []).forEach(function(f) { if (f && f.field_code) imbalFlowFields[f.field_code] = { value: f.value, direction: f.direction }; });
+  });
+
+  if (Object.keys(involved).length === 0) return '';
+
+  // 取图谱拓扑（优先按任务工艺过滤；若过滤后缺失受影响节点则回退全图）
+  var pc = (taskObj && taskObj.process_code) ? taskObj.process_code : undefined;
+  async function fetchGraph(code) {
+    var g = await window.api.graph.listAll(code);
+    var d = (g && g.ok && g.data) ? g.data : (g && g.nodes ? g : { nodes: [], edges: [] });
+    return { nodes: d.nodes || [], edges: d.edges || [] };
+  }
+  var graph = await fetchGraph(pc);
+  var nodeById = {}; graph.nodes.forEach(function(n) { nodeById[n.node_id] = n; });
+  var missing = Object.keys(involved).some(function(id) { return !nodeById[id]; });
+  if (!graph.nodes.length || missing) {
+    graph = await fetchGraph(undefined);
+    nodeById = {}; graph.nodes.forEach(function(n) { nodeById[n.node_id] = n; });
+  }
+
+  // #15：显示整张工艺图谱（全局整图）——受影响节点按严重度着色，其余节点作为上下文降透明展示，
+  //   使专家能在完整 P&ID 拓扑里定位问题位置（旧版仅画受影响节点+一跳邻居的聚焦子图，缺全局观感）。
+  //   仍保留"无任何受影响节点则不出面板"的门控（上方 involved 为空已 return）。
+  var seeds = Object.keys(involved).filter(function(id) { return nodeById[id]; });
+  if (seeds.length === 0) return '';
+  var display = {};
+  graph.nodes.forEach(function(n) { if (n && n.node_id) display[n.node_id] = true; });
+
+  var modelNodes = [];
+  Object.keys(display).forEach(function(id) {
+    var n = nodeById[id];
+    var inv = involved[id];
+    modelNodes.push({
+      id: id, node_type: n.node_type,
+      x: typeof n.x === 'number' ? n.x : 0,
+      y: typeof n.y === 'number' ? n.y : 0,
+      label: n.display_name || n.node_code || id,
+      node_code: n.node_code || id,
+      display_name: n.display_name || n.node_code || id,
+      medium: n.medium || '',
+      rank: inv ? inv.rank : -1,
+      recIds: inv ? inv.recIds : [],
+      residual: (imbalNodeResidual[id] != null) ? imbalNodeResidual[id] : null
+    });
+  });
+  var modelEdges = [];
+  graph.edges.forEach(function(e) {
+    if (display[e.from_node] && display[e.to_node]) {
+      var flow = e.linked_flow_field_code ? imbalFlowFields[e.linked_flow_field_code] : null;
+      modelEdges.push({
+        source: e.from_node, target: e.to_node, edge_type: e.edge_type, feedback: !!e.is_feedback_loop,
+        imbalanced: !!flow, flowVal: flow ? flow.value : null
+      });
+    }
+  });
+  window._decisionOverlayModel = { nodes: modelNodes, edges: modelEdges };
+
+  // 统计各级数量（仅受影响节点）
+  var counts = { 3: 0, 2: 0, 1: 0, 0: 0 };
+  modelNodes.forEach(function(n) { if (n.rank >= 0) counts[n.rank] = (counts[n.rank] || 0) + 1; });
+  var legendOrder = ['3', '2', '1', '0'];
+  var legendHtml = legendOrder.map(function(k) {
+    var meta = _DECISION_OVERLAY_SEV[k];
+    var dim = counts[k] ? '' : 'opacity:.4;';
+    return '<span style="display:inline-flex;align-items:center;gap:5px;' + dim + '">' +
+      '<span style="width:11px;height:11px;border-radius:3px;border:2px solid ' + meta.color + ';flex-shrink:0"></span>' +
+      '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t(meta.label) + (counts[k] ? ' · ' + counts[k] : '') + '</span>' +
+    '</span>';
+  }).join('');
+
+  // OOD 任务级横幅（模型预测分布外/边界 → 整体置信度下降；非字段级，不着色单点）
+  var oodBanner = '';
+  if (oodStatus === 'out_of_dist' || oodStatus === 'near_boundary') {
+    var _oodColor = oodStatus === 'out_of_dist' ? '#F43F5E' : '#F59E0B';
+    var _oodTxt = oodStatus === 'out_of_dist' ? t('模型预测处于分布外') : t('模型预测处于边界区域');
+    oodBanner = '<div style="display:flex;align-items:center;gap:7px;padding:5px 14px;border-bottom:1px solid var(--border);background:' + _oodColor + '14">' +
+      '<span style="width:8px;height:8px;border-radius:50%;background:' + _oodColor + ';flex-shrink:0"></span>' +
+      '<span style="font-size:calc(11px * var(--font-scale));color:' + _oodColor + ';font-weight:600">' + _oodTxt + '</span>' +
+      '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">· ' + t('整体结论置信度下降，请结合本地证据审慎采纳') + '</span>' +
+    '</div>';
+  }
+
+  // 衡算失衡提示（节点标残差%，参与物料流以虚线标出）
+  var balNote = balViol.length
+    ? '<span style="font-size:calc(10px * var(--font-scale));color:#F59E0B">' + t('含 {n} 处物料失衡（残差超阈值）', { n: balViol.length }) + '</span>'
+    : '';
+
+  return '<div style="margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-secondary);overflow:hidden">' +
+    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--border)">' +
+      '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + t('分析结论上图') + '</span>' +
+      '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('完整工艺图谱：受影响设备按严重度着色，其余为上下文；点受影响设备定位到对应建议') + '</span>' +
+      balNote +
+      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-left:auto">' + legendHtml + '</div>' +
+      '<button class="btn btn-outline btn-sm" onclick="_exportDecisionOverlay()" title="' + t('把结论叠加图导出为 PNG 图片（用于存档或嵌入报告）') + '" style="flex-shrink:0">' + t('导出结论图') + '</button>' +
+    '</div>' +
+    oodBanner +
+    '<div id="decisionOverlayCanvasWrap" style="position:relative;height:300px;background:var(--bg-primary)">' +
+      '<div id="decisionOverlayCanvas" style="width:100%;height:100%"></div>' +
+    '</div>' +
+  '</div>';
+}
+
+// X6 渲染成 SVG，fill 写 var(--css) 浏览器不解析→回退黑色（节点黑底看不清字根因）。解析成具体色值。
+function _decisionCssColor(name, fallback) {
+  try { var v = (getComputedStyle(document.body).getPropertyValue(name) || '').trim(); return v || fallback; }
+  catch (e) { return fallback; }
+}
+
+/** 单个叠加节点的 X6 配置（按 rank 着色，复用 P&ID 符号；上下文节点降透明度） */
+function _buildDecisionOverlayNodeCfg(nd) {
+  var meta = _DECISION_OVERLAY_SEV[String(nd.rank)] || _DECISION_OVERLAY_SEV['-1'];
+  var sym = (typeof pidSymbolFor === 'function') ? pidSymbolFor(nd.node_type) : null;
+  var bodyFill = _decisionCssColor('--bg-secondary', '#1C1F2A');
+  var labelColor = nd.rank >= 0 ? _decisionCssColor('--text-primary', '#DDE3EC') : _decisionCssColor('--text-muted', '#5C6A7F');
+  // 失衡节点：标题后缀残差%
+  var nodeLabel = nd.label + (nd.residual != null ? ' · ' + t('失衡') + Math.round(nd.residual * 100) + '%' : '');
+  var base = {
+    id: nd.id, x: nd.x, y: nd.y, zIndex: nd.rank >= 0 ? 12 : 8,
+    label: nodeLabel, data: { recIds: nd.recIds, rank: nd.rank, node_code: nd.node_code, display_name: nd.display_name, medium: nd.medium }
+  };
+  if (sym) {
+    base.width = sym.w; base.height = sym.h; base.shape = 'pid';
+    base.attrs = {
+      body: { d: sym.d, fill: bodyFill, stroke: meta.color, strokeWidth: meta.width, opacity: meta.op, cursor: nd.recIds.length ? 'pointer' : 'default' },
+      label: { fill: labelColor, fontSize: 11, opacity: meta.op, textWrap: { width: Math.max(sym.w, 72), ellipsis: true } }
+    };
+  } else {
+    base.width = 84; base.height = 44; base.shape = 'rect';
+    base.attrs = {
+      body: { fill: bodyFill, stroke: meta.color, strokeWidth: meta.width, opacity: meta.op, rx: 8, ry: 8, cursor: nd.recIds.length ? 'pointer' : 'default' },
+      label: { fill: labelColor, fontSize: 11, opacity: meta.op, textWrap: { width: 74, ellipsis: true } }
+    };
+  }
+  return base;
+}
+
+// Q10：介质流向动画开关（默认开；setting=graph_flow_animation，'0'=关；系统「减少动态」强制关）。
+var _decisionFlowAnim = true;
+async function _loadDecisionFlowAnim() {
+  var rm = false;
+  try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+  try { var v = await window.api.setting.get('graph_flow_animation'); _decisionFlowAnim = (v !== '0') && !rm; }
+  catch (e) { _decisionFlowAnim = !rm; }
+}
+
+/** 在内容落地后初始化只读叠加画布 */
+async function _initDecisionGraphOverlay() {
+  _destroyDecisionGraphOverlay();
+  var container = document.getElementById('decisionOverlayCanvas');
+  var model = window._decisionOverlayModel;
+  if (!container || !model || !model.nodes || model.nodes.length === 0) return;
+  if (typeof window.X6 === 'undefined' || !window.X6.Graph) return;
+  await _loadDecisionFlowAnim();   // Q10：渲染前刷新流向动画开关
+  if (typeof registerPidSymbols === 'function') registerPidSymbols();
+  var wrap = document.getElementById('decisionOverlayCanvasWrap');
+  var w = wrap ? wrap.clientWidth : 600;
+  var h = wrap ? wrap.clientHeight : 300;
+  try {
+    _decisionOverlayGraph = new window.X6.Graph({
+      container: container, width: w, height: h, autoResize: true,
+      background: { color: _decisionCssColor('--bg-primary', '#12151C') },
+      grid: { visible: false },
+      interacting: { nodeMovable: false, edgeMovable: false, edgeLabelMovable: false, arrowheadMovable: false, vertexMovable: false },
+      panning: { enabled: true, eventTypes: ['leftMouseDown'] },
+      mousewheel: { enabled: true, zoomAtMousePosition: true, modifiers: null, minScale: 0.3, maxScale: 3 },
+      connecting: { enabled: false }, selecting: { enabled: false }
+    });
+    model.nodes.forEach(function(nd) { _decisionOverlayGraph.addNode(_buildDecisionOverlayNodeCfg(nd)); });
+    model.edges.forEach(function(ed) {
+      var color = ed.feedback ? '#F43F5E' : ((ed.edge_type === 'energy' || ed.edge_type === 'signal') ? '#94A1B5' : '#10B981');
+      var dash = ed.edge_type === 'energy' ? '6 4' : ed.edge_type === 'signal' ? '2 4' : null;
+      var line = { stroke: color, strokeWidth: 1.3, opacity: 0.7, targetMarker: { name: 'block', width: 9, height: 7, fill: color } };
+      if (dash) line.strokeDasharray = dash;
+      // Q10：物料流边（非能量/信号）介质流向动画——虚线沿 source→target 流动（仅在未触发失衡专样式时）。
+      if (_decisionFlowAnim && ed.edge_type !== 'energy' && ed.edge_type !== 'signal' && !ed.imbalanced) {
+        line.strokeDasharray = '6 4';
+        line.style = { animation: 'pgFlowDash 0.6s linear infinite' };
+      }
+      // 衡算失衡：参与该失衡的物料流以琥珀虚线 + 流量值标注，优先于常规样式
+      if (ed.imbalanced) {
+        line.stroke = '#F59E0B'; line.strokeWidth = 2; line.opacity = 1;
+        line.strokeDasharray = '5 3'; line.targetMarker.fill = '#F59E0B';
+      }
+      var edgeCfg = {
+        source: ed.source, target: ed.target, zIndex: ed.imbalanced ? 6 : 5,
+        router: { name: 'manhattan', args: { padding: 10 } },
+        connector: { name: 'jumpover', args: { type: 'arc', size: 4 } },
+        attrs: { line: line }
+      };
+      if (ed.imbalanced && ed.flowVal != null) {
+        edgeCfg.labels = [{ attrs: {
+          label: { text: String(ed.flowVal), fontSize: 10, fill: '#F59E0B' },
+          body: { fill: _decisionCssColor('--bg-primary', '#12151C'), stroke: 'none' }
+        } }];
+      }
+      _decisionOverlayGraph.addEdge(edgeCfg);
+    });
+    _decisionOverlayGraph.centerContent();
+    _decisionOverlayGraph.zoomToFit({ padding: 24, maxScale: 1.4 });
+    _decisionOverlayGraph.on('node:click', function(params) {
+      var d = (params.node && params.node.getData()) || {};
+      if (d.recIds && d.recIds.length) {
+        var card = document.getElementById('rec-card-' + d.recIds[0]);
+        if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); _flashDecisionRecCard(card); }
+      }
+    });
+    _decisionOverlayGraph.on('node:mouseenter', function(params) {
+      var d = (params.node && params.node.getData()) || {};
+      if (typeof window.gwShowNodeTooltip === 'function') window.gwShowNodeTooltip(d, params.e);
+    });
+    _decisionOverlayGraph.on('node:mousemove', function(params) {
+      if (typeof window.gwMoveNodeTooltip === 'function') window.gwMoveNodeTooltip(params.e);
+    });
+    _decisionOverlayGraph.on('node:mouseleave', function() {
+      if (typeof window.gwHideNodeTooltip === 'function') window.gwHideNodeTooltip();
+    });
+  } catch (_e) { _destroyDecisionGraphOverlay(); }
+}
+
+function _destroyDecisionGraphOverlay() {
+  if (_decisionOverlayGraph) {
+    try { _decisionOverlayGraph.dispose(); } catch (_e) { /* ignore */ }
+    _decisionOverlayGraph = null;
+  }
+  if (typeof window.gwHideNodeTooltip === 'function') window.gwHideNodeTooltip();
+}
+
+// 导出结论叠加图为 PNG（复用 pid-symbols.js 的共享导出助手）
+window._exportDecisionOverlay = function () {
+  window.exportX6Graph(_decisionOverlayGraph, t('分析结论图'), 'png');
+};
+
+/** 定位到建议卡时的短暂高亮 */
+function _flashDecisionRecCard(card) {
+  var prev = card.style.boxShadow;
+  card.style.transition = 'box-shadow .2s';
+  card.style.boxShadow = '0 0 0 2px var(--accent, #4FC3F7)';
+  setTimeout(function() { card.style.boxShadow = prev || ''; }, 1100);
+}
+
+// B4: 状态记忆
+window['getPageState_page-decision-center'] = function() {
+  return { page: _decisionPage, pageSize: _decisionPageSize };
+};
+window['applyPageState_page-decision-center'] = function(s) {
+  if (!s) return;
+  if (s.page > 1) _decisionPage = s.page;
+  if (s.pageSize) _decisionPageSize = s.pageSize;
+  renderDecisionCenter();
+};
+

@@ -1,0 +1,374 @@
+工智策（工业 AI 决策系统）V2.0 落地规划与系统优化规范书 (深度执行版)
+💡 系统建设愿景与核心架构哲学
+“工智策”V2.0的整体研发理念紧扣二十字方针：“本地主控、规则先行、ML定量、LLM解释、专家闭环”。
+本文档将全景蓝图下钻至代码级实现、表结构设计与算法推演层面，作为研发团队的绝对执行标准。
+一、 系统工程解耦与底座加固（代码级规范）
+1. IPC 统一网关：限流与门面拦截器实现
+彻底废弃直接的 ipcRenderer.send。在 Electron 主进程中建立带有令牌桶限流（Token Bucket）的网关。
+A. 全局统一错误码枚举 (TypeScript)
+// types/ipc_errors.ts
+export enum SysErrorCode {
+  IPC_RATE_LIMIT_EXCEEDED = 'E1001', // 触发调用限流
+  VAL_SCHEMA_INVALID = 'E2001',      // 入参契约校验失败
+  MODEL_OOD_BLOCKED = 'E3001',       // 分布外数据(OOD)硬阻断
+  PHYSICS_SOLVER_FAIL = 'E3002',     // 物理守恒算子无可行解
+  DB_SANDBOX_OVERFLOW = 'E4001',     // 逆向恢复越过物理边界
+}
+B. 主进程安全网关拦截器 (Node.js / Electron)
+// main/ipcGateway.js
+const { ipcMain } = require('electron');
+const { RateLimiter } = require('./utils/rateLimiter');
+const crypto = require('crypto');
+const db = require('./db/sqliteStore');
+
+// 令牌桶：单窗口每分钟最多调用 30 次敏感接口
+const limiter = new RateLimiter({ tokensPerInterval: 30, interval: 'minute' });
+
+ipcMain.handle('secure:modelCall', async (event, payload) => {
+  const windowId = event.sender.id;
+  const auditId = `trc-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  
+  try {
+    // 1. 速率拦截
+    if (!limiter.tryRemoveTokens(1)) {
+      throw new Error(SysErrorCode.IPC_RATE_LIMIT_EXCEEDED);
+    }
+
+    // 2. 强类型校验 (基于 JSON Schema)
+    validatePayloadSchema(payload);
+
+    // 3. 路由到具体算法控制器
+    const result = await ModelController.dispatch(payload.action, payload.data);
+
+    // 4. 审计打点入库 (异步不阻塞)
+    db.run(`INSERT INTO audit_logs (audit_id, window_id, action, status) VALUES (?, ?, ?, ?)`, 
+           [auditId, windowId, payload.action, 'SUCCESS']);
+
+    return { success: true, data: result, errorCode: null, auditId, timestamp: Date.now() };
+
+  } catch (error) {
+    db.run(`INSERT INTO audit_logs (audit_id, window_id, action, status, error) VALUES (?, ?, ?, ?, ?)`, 
+           [auditId, windowId, payload.action, 'FAILED', error.message]);
+    
+    return { success: false, data: null, errorCode: error.message, auditId, timestamp: Date.now() };
+  }
+});
+2. SQLite 高性能存储与物理表结构 (DDL)
+A. 核心表结构设计 (SQLite DDL)
+为支持决策快照和双重沙箱，必须建立以下核心表结构：
+-- 1. 决策链快照表 (不可篡改证据链)
+CREATE TABLE decision_snapshots (
+    snapshot_id VARCHAR(64) PRIMARY KEY,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+    raw_input_hash VARCHAR(128) NOT NULL,    -- 原始输入的 SHA256，用于防篡改
+    ood_score REAL NOT NULL,                 -- 异常检测得分
+    xgb_pred_value REAL,                     -- ML原始预测值
+    xgb_conf_lower REAL,                     -- 置信区间下界
+    xgb_conf_upper REAL,                     -- 置信区间上界
+    physics_corrected_value REAL NOT NULL,   -- SLSQP 物理纠偏后的最终推荐值
+    triggered_rules TEXT,                    -- JSON数组: 触发的强制红线规则
+    llm_explanation TEXT                     -- LLM 生成的解释文本
+);
+CREATE INDEX idx_snapshot_time ON decision_snapshots(timestamp);
+
+-- 2. 逆向恢复物理极值沙箱表 (Double-Gatekeeper 强依赖)
+CREATE TABLE industrial_limits (
+    param_code VARCHAR(32) PRIMARY KEY,      -- 如 'TEMP_REACT_01'
+    param_name VARCHAR(64) NOT NULL,
+    min_value REAL NOT NULL,                 -- 物理极限下界
+    max_value REAL NOT NULL,                 -- 物理极限上界
+    unit VARCHAR(16)                         -- 物理单位 (如 MPa, ℃)
+);
+
+-- 3. FPE 格式保留加密映射表 (最高机密，仅内部只读)
+CREATE TABLE desens_uuid_map (
+    uuid_anchor VARCHAR(64) PRIMARY KEY,     -- 如 'DEV-9c8b'
+    raw_value VARCHAR(128) NOT NULL,         -- 真实设备号 'D-RE-1002-A'
+    fpe_cipher VARCHAR(128) NOT NULL,        -- 加密密文 'X-AB-4819-Y'
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+B. Daemon 维护进程守护配置
+在 main.js 中利用 setInterval 注册闲时维护任务：
+// 每日凌晨 02:00 触发 SQLite 物理调优
+schedule.scheduleJob('0 2 * * *', async () => {
+    // 强制合并 WAL 文件
+    await db.run('PRAGMA wal_checkpoint(TRUNCATE);');
+    // 检查空闲页，超过阈值执行物理空间回收
+    const pageInfo = await db.get('PRAGMA freelist_count;');
+    if (pageInfo.freelist_count > 1000) {
+        await db.run('VACUUM;');
+        await db.run('REINDEX;');
+    }
+});
+二、 算法硬核重构：算子级伪代码与模型集成
+1. 物理守恒算子 (Python / SciPy 实现)
+将 XGBoost 的“纯统计推断”强行匡正在“物理方程”之内。
+# solvers/physics_optimizer.py
+import numpy as np
+from scipy.optimize import minimize
+
+class ConstrainedPhysicsSolver:
+    def __init__(self, xgb_preds, std_devs, limits):
+        """
+        xgb_preds: ML预测值向量 [v_in, v_out, temp_out]
+        std_devs: 预测标准差 (用于构建置信区间惩罚权重)
+        limits: 物理边界 [(min1, max1), (min2, max2)]
+        """
+        self.xgb_preds = np.array(xgb_preds)
+        self.weights = 1.0 / (np.array(std_devs) + 1e-6) # 标准差越小，权重越大
+        self.bounds = limits
+        
+    def objective_function(self, x):
+        # 目标：最小化修正值与XGB预测值的加权距离
+        return np.sum(self.weights * (x - self.xgb_preds)**2)
+        
+    def mass_conservation(self, x):
+        # 约束1：质量守恒。假设入料质量(x[0]) = 出料质量(x[1])
+        return x[0] - x[1] 
+
+    def energy_conservation(self, x):
+        # 约束2：能量守恒 (简化版)。Q_in = C * M * Delta_T
+        return x[0] * 4.18 * (x[2] - 25.0) - 5000 # 5000为假设热损失
+        
+    def solve(self):
+        # 定义等式约束
+        constraints = [
+            {'type': 'eq', 'fun': self.mass_conservation},
+            {'type': 'eq', 'fun': self.energy_conservation}
+        ]
+        
+        # 初始猜测值为 XGBoost 的输出
+        x0 = self.xgb_preds
+        
+        # 调用 SLSQP 算法求解
+        res = minimize(self.objective_function, x0, method='SLSQP', 
+                       bounds=self.bounds, constraints=constraints, 
+                       options={'maxiter': 100, 'ftol': 1e-4})
+                       
+        if res.success:
+            return res.x # 返回满足物理定律的修正推荐值
+        else:
+            raise ValueError("SYS_ERR_PHYSICS_VIOLATION") # 无解，触发物理阻断报警
+2. OOD 异常检测边界引擎
+# models/ood_detector.py
+from sklearn.ensemble import IsolationForest
+import joblib
+
+class TopologyOODDetector:
+    def __init__(self):
+        # contamination=0.01 表示允许历史数据中有 1% 的噪声
+        self.model = IsolationForest(n_estimators=200, contamination=0.01, random_state=42)
+        
+    def train(self, X_historical_normal):
+        self.model.fit(X_historical_normal)
+        joblib.dump(self.model, 'artifacts/ood_iso_forest.pkl')
+        
+    def evaluate(self, x_current):
+        # score_samples 返回负的异常分数，值越小越异常。我们将其归一化到 [0, 1]
+        raw_score = self.model.score_samples([x_current])[0]
+        # 归一化逻辑 (需根据实际数据分布调整 base_min, base_max)
+        normalized_score = (raw_score - (-1.0)) / (0.5 - (-1.0)) 
+        normalized_score = max(0.0, min(1.0, normalized_score))
+        
+        is_ood = normalized_score < 0.35 # 阈值拦截
+        return {
+            "ood_score": normalized_score,
+            "is_blocked": is_ood,
+            "status_color": "green" if normalized_score > 0.65 else ("yellow" if normalized_score > 0.35 else "red")
+        }
+三、 数据脱敏与逆向恢复双重沙箱 (安全层实现)
+1. 白金汉  定理无量纲同构化 (Python)
+将绝对物理量映射为大模型可见的“相对偏离系数”。
+# security/buckingham_pi.py
+class DimensionlessTransformer:
+    def __init__(self, db_conn):
+        self.db = db_conn # SQLite 连接
+
+    def encode(self, param_code, raw_value):
+        # 获取物理极值
+        cursor = self.db.execute("SELECT min_value, max_value FROM industrial_limits WHERE param_code=?", (param_code,))
+        row = cursor.fetchone()
+        min_v, max_v = row[0], row[1]
+        mean_v = (max_v + min_v) / 2.0
+        
+        # Pi定理同构化: [-1.0, 1.0] 之间的偏离度
+        pi_value = (raw_value - mean_v) / ((max_v - min_v) / 2.0)
+        return round(pi_value, 4)
+
+    def decode(self, param_code, pi_value):
+        # LLM 解析返回后的逆向运算 (仅限本地安全网关执行)
+        cursor = self.db.execute("SELECT min_value, max_value FROM industrial_limits WHERE param_code=?", (param_code,))
+        row = cursor.fetchone()
+        min_v, max_v = row[0], row[1]
+        mean_v = (max_v + min_v) / 2.0
+        
+        raw_restored = pi_value * ((max_v - min_v) / 2.0) + mean_v
+        return raw_restored
+2. SQLite 物理沙箱 (Double-Gatekeeper 恢复拦截层)
+对 decode() 之后的值进行最终硬拦截：
+# security/gatekeeper.py
+def double_gatekeeper_restore(param_code, llm_pi_value, db_conn):
+    transformer = DimensionlessTransformer(db_conn)
+    
+    # 1. 第一道门控：逆向解码并捕获 NaN 或无穷大
+    try:
+        restored_val = transformer.decode(param_code, float(llm_pi_value))
+    except ValueError:
+        raise Exception(SysErrorCode.VAL_SCHEMA_INVALID)
+        
+    # 2. 第二道门控：强制物理 SQL 截断查验
+    cursor = db_conn.execute("SELECT min_value, max_value FROM industrial_limits WHERE param_code=?", (param_code,))
+    row = cursor.fetchone()
+    
+    if restored_val > row[1]:
+        # 记录高危拦截日志
+        db_conn.execute("INSERT INTO audit_logs (action, status) VALUES ('GATEKEEPER', 'OVERFLOW_MAX')")
+        return row[1] # 强制截断为 max_value
+    elif restored_val < row[0]:
+        db_conn.execute("INSERT INTO audit_logs (action, status) VALUES ('GATEKEEPER', 'OVERFLOW_MIN')")
+        return row[0] # 强制截断为 min_value
+        
+    return restored_val
+四、 专家反馈与贝叶斯 DAG 引擎 (全闭环实现)
+1. 结构化驳回的 JSON Schema (供前端渲染动态表单)
+废弃文本框，强制使用该 Schema 渲染树状联动表单：
+// schema/rejection_tree.json
+{
+  "type": "object",
+  "properties": {
+    "corrected_value": {
+      "type": "number",
+      "description": "专家的物理修正值"
+    },
+    "rejection_root_cause": {
+      "type": "string",
+      "enum": ["HARDWARE_FAULT", "MATERIAL_ISSUE", "SCHEDULE_CHANGE"],
+      "title": "一级驳回原因"
+    },
+    "rejection_sub_cause": {
+      "type": "string",
+      "title": "二级子节点原因"
+    }
+  },
+  "dependencies": {
+    "rejection_root_cause": {
+      "oneOf": [
+        {
+          "properties": {
+            "rejection_root_cause": { "const": "HARDWARE_FAULT" },
+            "rejection_sub_cause": { "enum": ["SENSOR_DRIFT", "VALVE_LAG", "PUMP_WEAR"] }
+          }
+        },
+        {
+          "properties": {
+            "rejection_root_cause": { "const": "MATERIAL_ISSUE" },
+            "rejection_sub_cause": { "enum": ["VISCOSITY_HIGH", "IMPURITY_EXCEED"] }
+          }
+        }
+      ]
+    }
+  },
+  "required": ["corrected_value", "rejection_root_cause", "rejection_sub_cause"]
+}
+2. 贝叶斯 BBN 条件概率增量更新伪代码
+利用专家提交的修正记录，自动调整因果图谱中节点的权重：
+# models/bayesian_dag.py
+class BayesianBeliefUpdater:
+    def __init__(self, db_conn):
+        self.db = db_conn
+        
+    def update_cpt(self, parent_node, child_node, expert_rejection_type):
+        """
+        基于拉普拉斯平滑的条件概率增量更新 (Laplace Smoothing)
+        例如: 当专家频繁提交 "SENSOR_DRIFT" (传感器漂移) 时，
+        提升 P(温度误差 | 传感器漂移) 的先验概率。
+        """
+        # 1. 获取当前概率
+        cursor = self.db.execute("SELECT p_value, sample_count FROM causal_edges WHERE parent=? AND child=?", 
+                                 (parent_node, child_node))
+        row = cursor.fetchone()
+        current_p, count = row[0], row[1]
+        
+        # 2. 贝叶斯增量更新 (权重衰减机制，近期样本权重大)
+        alpha = 1.0 # 平滑系数
+        new_count = count + 1
+        # 如果专家操作符合该因果边，累加成功观察次数；此处简化为直接增强该边权重
+        new_p = (current_p * count + 1.0 + alpha) / (new_count + 2 * alpha)
+        
+        # 3. 回写 SQLite 数据库
+        self.db.execute("UPDATE causal_edges SET p_value=?, sample_count=? WHERE parent=? AND child=?",
+                        (new_p, new_count, parent_node, child_node))
+        
+        # 该更新后的概率将在下一次生成 LLM Prompt 时，作为知识图谱的上下文被检索
+五、 UI/UX 像素级工程规范与配置
+1. Tailwind CSS 工业级定制配置 (tailwind.config.js)
+确保全系统色彩一致性，严格遵循工业人机界面标准 (HMI)。
+// tailwind.config.js
+module.exports = {
+  content: ["./src/renderers/**/*.{html,js,ts}"],
+  theme: {
+    extend: {
+      colors: {
+        industrial: {
+          black: '#0E1116',     // 极暗背景 (基础底盘)
+          steel: '#1C2026',     // 边框面板 (钢性灰色)
+        },
+        status: {
+          safe: '#00E676',      // 电子氟绿 (OOD正常/预测区间内)
+          warn: '#FFD600',      // 警戒金黄 (OOD边缘/性能降级)
+          critical: '#D50000',  // 防火安全红 (物理阻断/越界)
+        },
+        text: {
+          primary: '#FFFFFF',   // 核心数据 (高亮纯白)
+          secondary: '#90A4AE', // 计量单位/辅助 (哑光雾灰)
+        }
+      },
+      fontFamily: {
+        // 强制使用等宽字体以对齐所有工艺数据
+        mono: ['"JetBrains Mono"', '"SF Mono"', 'Consolas', 'monospace'],
+      },
+      boxShadow: {
+        'glow-safe': '0 0 10px rgba(0, 230, 118, 0.5)',
+        'glow-critical': '0 0 15px rgba(213, 0, 0, 0.8)',
+      }
+    },
+  },
+  plugins: [],
+}
+2. OOD 状态指示灯与预测置信带组件状态机 (React / Vanilla JS)
+控制右上角物理灯泡动画的状态映射字典：
+// utils/ui_state_machine.js
+const UI_STATE_MACHINE = {
+  NORMAL: {
+    indicatorClass: 'bg-status-safe shadow-glow-safe animate-pulse',
+    textClass: 'text-status-safe',
+    label: '[🟢 正常工况流形区]',
+    allowAutoExecution: true
+  },
+  WARNING: {
+    indicatorClass: 'bg-status-warn',
+    textClass: 'text-status-warn',
+    label: '[🟡 超出经验边缘 (OOD)]',
+    allowAutoExecution: false // 降级：要求人工点击确认
+  },
+  CRITICAL: {
+    indicatorClass: 'bg-status-critical shadow-glow-critical animate-bounce',
+    textClass: 'text-status-critical font-bold',
+    label: '[🔴 物理守恒严重违背 - 锁定]',
+    allowAutoExecution: false
+  }
+};
+
+export function renderIndicator(oodScore, isPhysicsFailed) {
+  if (isPhysicsFailed) return UI_STATE_MACHINE.CRITICAL;
+  if (oodScore > 0.65) return UI_STATE_MACHINE.NORMAL;
+  return UI_STATE_MACHINE.WARNING;
+}
+🚀 最终交付与研发启动动作指示
+该文件不仅是蓝图，更是验收测试（UAT）的剧本。
+启动会动作要求：
+DBA / 后端： 立即在开发环境执行 [一、2] 中的 SQLite DDL 语句，初始化核心表。
+AI / 算法： 将 [二、1] 的 ConstrainedPhysicsSolver 伪代码封装入 Python 微服务/进程中，并进行 Mock 数据单元测试，验证无解状态下是否抛出 SYS_ERR_PHYSICS_VIOLATION。
+安全工程师： 实现 [三、1] 的白金汉  定理类，对接至门面拦截器中。
+前端组： 将 [五、1] 的 Tailwind 配置覆盖至 tailwind.config.js，基于等宽字体渲染仪表盘 Demo。
+严格按照此标准施工，V2.0 将在性能、算法可解释性与工业安全性上取得断代式领先。

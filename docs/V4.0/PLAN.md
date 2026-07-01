@@ -1,0 +1,250 @@
+# 工智策 V4.0 升级 · 总体开发规划（PLAN）
+
+> **创建时间**：2026-06-30
+> **依据**：[工智策_软件功能说明书_v4.0.0.md](工智策_软件功能说明书_v4.0.0.md)（定稿）
+> **范围**：A 经济效益推演中心（A1–A8）+ B 研发放大推演中心（B1–B5）+ C 经济能力嵌入增强（C1–C5）+ D 平台能力复用增强（D1–D2），共 20 项
+> **基线**：V2.3.1 / V3.0（CogniGraph Builder Phase 0-6 全完成）+ V4.0 ML/导入/工艺隔离修复 9 项全完成（465/0/1）
+> **协作规则**：遵守 CLAUDE.md 永久规则；任务状态唯一源 = [list.md](list.md)（V4.0 功能升级 20 项）；领项即占位（⬜→🔄），完工即更新（🔄→✅）并在本文件追加完成记录。
+> **相关**：此前已完成的 ML/导入/工艺隔离 9 项修复见 [list-修复-ML与导入与工艺隔离.md](list-修复-ML与导入与工艺隔离.md)。
+>
+> ## 📐 施工图在哪？
+> 本文件是**战略规划**（为什么做、做什么、分几波）。**逐功能"拿到即可写代码落地"的实现规格**（可粘贴的 DDL、精确函数/IPC/preload 签名、前端落点、算法步骤、验收 DoD、测试段）见 **[PLAN-实现规格.md](PLAN-实现规格.md)**。开发者领项后**直接读实现规格书对应卡片**施工；本文件读一遍建立全局即可。
+
+> ## 📕 权威事实底座：[系统架构书-源码核验版.md](系统架构书-源码核验版.md)
+> 第四轮审查**亲自逐表读源码**产出了一份源码核验的系统架构书——V4.0 一切 DDL/JOIN/FK/列名/ML 契约**以它为唯一权威**（每条附 file:line）。它取代了 [PROJECT_ARCHITECT_REPORT.md](../../PROJECT_ARCHITECT_REPORT.md)（逆向稿）在 schema 上的地位。
+> **本轮还发现并修复了一个真实缺陷 BUG-1（✅ 已修复 2026-06-30）**：`goldenBatchRepository.getFieldValues` 对 raw/product 两表用了不存在的 `actual_value` 列（真实列分别是 `value_number`/`actual_value_number`），`db.prepare()` 编译期即抛错，被 `buildGoldenDeltaBlock` 的 try/catch 静默吞掉 → 黄金批次对照块恒空、该功能从未生效。**已按正确三列修正**（golden-batch-repository.ts:61），`tsc` 零错误 + 测试 **455/0/7** 无回归，且已核脱敏管线 `processGoldenDeltas` 出包前删 `_delta_meta`、剔除 P0/C 类字段 → 对照块复活不引入泄漏。详情见架构书 §10。
+
+> ## ✅ 已与架构说明书对齐（第三轮审查，2026-06-30）
+> 本规划已对照 [PROJECT_ARCHITECT_REPORT.md](../../PROJECT_ARCHITECT_REPORT.md) 全文核对，并以**源码为准**解决了文档与源码的冲突。**架构报告勘误登记**（开发时勿轻信报告的逐列 schema，完整版见架构书 §9）：
+> | 报告位置 | 报告写法 | 源码实际（以此为准） |
+> |---|---|---|
+> | 3.5 task_process_metric_values | `value/time_dim` | **`actual_value`**（golden-batch-repo:64、ml.ts:162） |
+> | 3.5 field_economics | `cost_per_unit` | **`value`**（database.ts:2264 DDL） |
+> | 3.5 golden_batches | 含 `quality_score/batch_label` | **`label/is_active`，无 quality_score**（database.ts:2276）——C4 故用动态计算 |
+> | 5.3/7.1 external_send_allowed | 在 `field_dictionary` | **在 `field_classification`**（database.ts:1585、audit-repo:467），且仅 `enabled=1` 行生效（见 C1 enabled 陷阱） |
+> | 4.1 命名空间表 | 漏列 `api.economics` | 实际存在（preload.ts:489，decision-center 在用） |
+> | 5.1 六层"Layer 1–6"命名 | 概念名 | 真实 JSON key 为 `layer3_process_dynamic` 等，以 builder 实产为准 |
+>
+> 报告在**大局**（三轨闭环全链路、四层安全闸、金丝雀=dimensionless_refs、权限矩阵=二元 admin/operator、.cgpack 12 段结构、ML 端点）准确可信，已据此校准本规划。
+
+---
+
+## 一、可行性总评（结论先行）
+
+**结论：V4.0 说明书整体高度可行，且对系统是一次"质的提升"。** 它不是推翻重建，而是在已稳固的底座上做**价值层（经济）+ 场景层（研发放大）**两个维度的纵向延伸。核查实际代码后，说明书声称"已有"的能力全部属实，且部分 V4.0 功能的底层引擎已经存在，只缺"经济目标 + 业务外壳"。
+
+### 1.1 核查实证（说明书声称已有 vs 代码实际）
+
+| 说明书引用的现有能力 | 代码实证 | 结论 |
+|---|---|---|
+| 工艺图谱 CogniGraph | `cp_graph_nodes/edges/node_metrics` + `graph-repository.ts` + `page-process-graph.js` | ✅ 属实 |
+| ML 预测 + OOD + 不确定性 | `ml/server.py` PredictionEngine | ✅ 属实 |
+| **差分进化反推 / Pareto 多目标**（A6/A7 底座） | `ml/server.py:3491` `scipy.optimize.differential_evolution` + `:3825` `num_pareto>=2` 三方案模式 | ✅ **引擎已存在**，缺"经济目标函数" |
+| **SINDy 符号回归**（B2 底座） | `ml/server.py:478` `/discover_correlations`（LASSO/BIC 稀疏拟合） | ✅ **引擎已存在** |
+| 规则引擎 / 物理验证 | `rule-repository.ts` + GraphRAG 物理验证器 | ✅ 属实 |
+| 脱敏管线（C1 底座） | `desensitization-pipeline.ts` 四级 P0/P1/P2/P3 + 字段分级 A/B/C | ✅ 属实，经济字段可挂 P0 |
+| **字段级经济系数**（A1/C3 底座） | **`field_economics` 表（H4）已存在** + `ipc/economics.ts`（list/upsert/delete，写需 Capability Token，value 标 C 级永不出境） | ✅ **已有雏形**，缺核算引擎与 UI |
+| 黄金批次（C4 底座） | `golden_batches` 表 + `golden-batch-repository.ts` + `ipc/golden-batch.ts` | ✅ 属实，缺经济列 |
+| 设备健康派生（C5 底座） | `equipment-health.ts`（运行时长/周期相位派生） | ✅ 属实，缺"损失货币化" |
+| H6 训练沙箱（D1 底座） | `sandbox-mode.ts` + `ipc/sandbox.ts`（独立库/模型隔离/不耗 ε/强制 local_only） | ✅ 属实 |
+| 行业包三表 + IPC（D2 底座） | `industry-pack-service.ts` + 12 个 `.cgpack`（resources/industry-packs/） | ✅ 属实，缺经济/放大模板段 |
+
+> **关键判断**：A6/A7/B2 这三项看似最难（优化、多目标、符号回归），其算法引擎**已在 ml/server.py 落地并久经测试**，V4.0 的工作量集中在"接经济目标函数 + 业务编排 + 前端"，而非从零造算法。这显著降低了实施风险。
+
+### 1.2 为什么是"质的提升"
+
+当前系统回答的是 **"工况是否正常、参数怎么调更优、是否违规"**（物理/质量维度）。V4.0 让系统额外回答 **"这样调值不值钱、换原料省不省、放大会不会赔"**（经济/决策维度），并把"小试→中试→生产"这条研发主线纳入推演。这是从 **"工艺助手"** 到 **"工艺-经济决策平台"** 的定位跃迁，对目标客户（中小化工/研究院/中试基地）是直接的付费价值点，而非锦上添花。
+
+### 1.3 主要风险与缓解（详见第六节）
+
+1. **经济核算的口径风险**——边际测算 ≠ 财务核算，必须在 UI/报告显著声明边界（说明书红线一已明确）。
+2. **放大推演的外推风险**——SINDy/相似准则在外推区不确定性陡增，B 模块必须强制输出置信区间 + OOD 警示，禁止给"点估计即真值"的错觉。
+3. **经济敏感数据外泄风险**——价格/成本/利润是 C 级机密，C1 必须做到"本地计算、永不进 prompt/外发"，复用现有 P0 屏蔽 + 现有 `field_economics` 的"永不出境"约束（已在 ipc/economics.ts 注释固化）。
+
+---
+
+## 二、现状底座盘点（V4.0 可直接复用的资产）
+
+| 能力域 | 复用资产 | V4.0 用途 |
+|---|---|---|
+| 经济系数 | `field_economics`(field_code/coeff_type/value/currency) + economics IPC | A1 核算的字段级单价/系数来源 |
+| 优化引擎 | `/reverse_infer` DE + Pareto 三方案 | A6/A7 经济寻优直接复用，仅换目标函数 |
+| 机理发现 | `/discover_correlations` SINDy | B2 从小试/中试数据提动力学 |
+| 预测 | `/predict`（质量/收率/能耗） | A4 What-if、B2 放大后预测 |
+| 图谱 | GraphRepository + BFS 子图 | B1 三级图谱、B5 拓扑差异、C5 设备定位 |
+| 脱敏 | desensitization-pipeline 四级 + 字段分级 | C1 经济字段 P0 屏蔽 |
+| 任务 | `analysis_tasks.task_type`(自由 TEXT) + 策略模板按 task_type 激活 | C2 新任务类型零 schema 改动 |
+| 黄金批次 | golden_batches + repo | C4 经济列扩展 |
+| 设备健康 | equipment-health.ts | C5 损失货币化 |
+| 沙箱 | sandbox-mode.ts | D1 培训外壳 |
+| 行业包 | industry-pack-service + 12 包 | D2 经济/放大模板段 |
+| 单位换算 | `unit_conversions`(G7) | 能耗/价格跨单位归一 |
+
+---
+
+## 三、总体架构设计（新增物 / 改动面）
+
+### 3.1 新增数据库表（追加到 `database.ts` SQL_MIGRATIONS 末尾，幂等）
+
+| 表名 | 用途 | 关键列 |
+|---|---|---|
+| `econ_price_books` | A3 价格账套（多套切换） | id, name, currency, is_active, effective_from, note |
+| `econ_price_items` | A3 账套明细：原料/产品/能源单价 | book_id, item_type(raw/product/energy), item_code, unit_price, unit |
+| `econ_energy_meters` | A2 能耗项定义（电/蒸汽/循环水/燃料气/氮气/压缩空气） | code, name, energy_type, default_unit, node_code(可空，分装置) |
+| `econ_calc_snapshots` | A1 核算结果快照（可追溯，SHA256 防篡改，复用 decision_snapshots 模式） | task_id, book_id, raw_cost, energy_cost, product_revenue, gross_margin, breakdown_json |
+| `econ_carbon_factors` | A8 能耗→碳排折算因子（平台级，pack 可提供） | energy_type, kg_co2_per_unit, unit, source |
+| `scaleup_projects` | B1 放大项目（绑定三级图谱） | id, name, lab_graph_set, pilot_graph_set, prod_graph_set, status |
+| `scaleup_levels` | B1 三级数据档案 | project_id, level(lab/pilot/prod), graph_node_set_json, dataset_ref |
+| `scaleup_runs` | B2/B3/B4 推演记录 | project_id, from_level, to_level, predict_json, risk_json, econ_json, sindy_model_json |
+| `training_sessions` | D1 沙盘演练记录（沙箱内） | sandbox_id, case_ref, score_json, report_json, created_at |
+
+> **红线遵守**：所有"价值"列（unit_price/cost/margin）继承 `field_economics.value` 的 C 级定级——**永不进 prompt/外发**，仅本地展示与核算。新表均挂 `pack_id` 概念时复用 builtin 单一事实来源约定。
+
+### 3.2 新增服务（`src/services/`）
+
+| 服务 | 职责 | 复用 |
+|---|---|---|
+| `economic-calc-service.ts` | A1/A2 核算引擎：原料成本+能耗成本+产品收入→毛利；分装置分项 | field_economics + econ_price_* + unit_conversions |
+| `whatif-service.ts` | A4 What-if 编排：参数→ML 预测→经济核算→差量 | ml-bridge predict + economic-calc |
+| `material-substitution-service.ts` | A5 原料替代综合经济评估 | economic-calc + 原料目录 |
+| `econ-optimizer-service.ts` | A6/A7 编排：构造经济目标函数 → 调 /reverse_infer（DE/Pareto） | 现有 reverse_infer |
+| `carbon-accounting-service.ts` | A8 碳排核算 | econ_carbon_factors + 能耗 |
+| `scaleup-service.ts` | B1–B5 编排：三级数据、放大推演、风险、经济、拓扑差异 | SINDy + predict + graph BFS + economic-calc |
+| `equipment-loss-service.ts` | C5 设备健康→每日经济损失货币化 | equipment-health + economic-calc |
+
+### 3.3 ML 服务改动（`ml/server.py`）
+
+| 端点 | 改动 | 优先级 |
+|---|---|---|
+| `/reverse_infer` | 新增 `objective_kind: 'economic'`，目标函数 = Σ(field_economics 系数 × ΔX) − 罚项；复用现有 DE/Pareto 框架，**不新造优化器**。payload **必带 `process_code`**；feature/target/econ_coeffs 键须真实 field_code；前置=该工艺已训 XGBoost | A6/A7 |
+| `/discover_correlations`（SINDy） | **可选**：增 `scale_invariant` 选项（Buckingham π 无量纲化，复用 `field_type_dimensions`），仅 B2 需跨尺度物理校正时 | B2 |
+| B2 放大预测 | **首选 TS 编排**：用 from_level 工艺已训模型 `predictEphemeral`（嵌套 override，见规格 §0-E）+ TS 侧 CI 随 scale_ratio 放大 + OOD。**不新增 `/scaleup_predict` 整端点**（降风险，便于单测/回滚） | B2/B3 |
+
+### 3.4 新增 IPC 命名空间（`preload.ts` + `ipc/`）
+
+```
+window.api.econ.*       // A1-A8：核算、价格账套、What-if、替代、寻优、碳排（写需 econ.edit token，admin-only 编辑）
+window.api.scaleup.*    // B1-B5：放大项目、三级数据、推演、风险、经济、拓扑差异（写需 scaleup.edit token）
+window.api.training.*   // D1：沙盘演练会话、评分、报告（仅 isSandboxActive() 时可用，强制 local_only）
+```
+> **不动既有 economics: 命名空间**（源码排查：其 upsert/delete 全部 4 处写调用都在工艺组态中心页 `page-process-graph.js`，与字段编辑共用 graph.edit，**现状无 bug**，强行迁移反会弄坏该页）。`econ.*` 是 V4.0 **新表**的并存命名空间，写操作用**新增** `econ.edit` op（仅在新页 `page-economics-center` 取得）；`field_economics` 逐字段系数编辑继续留在工艺组态中心页（graph.edit），新页只读。
+
+### 3.5 新增前端页面（`src/renderer/pages/` + index.html + app.js 路由）
+
+| 页面模块 | 菜单 | 承载 |
+|---|---|---|
+| `page-economics-center.js` | 经济效益推演中心（新增） | A1–A8 |
+| `page-scaleup-center.js` | 研发放大推演中心（新增） | B1–B5 |
+| （增强既有）`page-task-center.js` | 分析任务中心 | C2 价值优化任务类型 |
+| （增强既有）`page-decision-center.js` | 决策分析中心 | C3 AI 建议经济影响 |
+| （增强既有）`page-audit-center.js` | 保密与审计中心 | C1 经济字段脱敏标识 |
+| （增强既有）`page-case-review.js` | 黄金批次/案例复盘 | C4 经济列 + D1 入口 |
+| （增强既有）`page-process-graph.js` + `page-ml-monitor.js` | 工艺图谱/ML 监控 | B5/C5 |
+| （增强既有）行业包管理 UI | 行业包 | D2 经济/放大模板段 |
+
+> 前端铁律（详见实现规格书 §0-D）：Vanilla JS 无框架；只用 `styles.css` CSS 变量不写死色值；图标走 `window.icon()` **无 emoji**；字号走 `--text-*`、数字等宽（JetBrains Mono + tabular-nums）；escapeHtml 兜底；新文案即时 i18n（`t('中文')` + 同步 en.js，遮蔽作用域用 `window.t()`，禁 `\n` 作 key）；**单机·非实时**：不引入轮询/流式/在线遥测，数值皆任务派生静态快照。
+
+---
+
+## 四、分阶段实施波次（对齐说明书第九节四阶段）
+
+> 每阶段完工门：`npm run build` tsc 零错误 + `npx electron test/run-tests.js` 全绿 + `npm run i18n:check` 0 缺失。
+
+### 第一阶段 · 经济核算地基（A1、A2、A3、C1、C2）
+**目标**：打通"工艺数据→经济数据"，建价格账套，经济字段脱敏，新增价值任务类型。
+- A3 价格账套表 + IPC + 管理 UI（多账套切换、生效期）
+- A2 能耗项定义 + 分装置分项
+- A1 `economic-calc-service` 核算引擎 + 当前工况毛利总览卡 + econ_calc_snapshots 落库
+- C1 经济字段并入脱敏管线 P0 屏蔽 + 审计中心标识
+- C2 `analysis_tasks.task_type` 增"利润最大化/能耗最小化/成本最低化"枚举值（零 schema 改动）+ 任务向导选项
+
+### 第二阶段 · AI 与推演经济化（C3、A4、A5、C4）
+- C3 决策中心每条 AI 建议挂"预计收益/成本变化/风险等级"（由 economic-calc 算 Δ，**本地**）
+- A4 `whatif-service` What-if 利润推演（参数滑杆→实时质量/收率/能耗/利润）
+- A5 原料替代经济评估（不同供应商/品质/价格对比表）
+- C4 golden_batches 增经济列（毛利/单位能耗成本/单位原料成本/综合经济评分）+ 筛选
+
+### 第三阶段 · 研发放大推演中心（B1–B5）
+- B1 scaleup_projects/levels 表 + 三级数据档案 + 各绑对应图谱
+- B2 `/scaleup_predict` + SINDy scale_invariant + `scaleup-service` 推演引擎（**强制输出置信区间**）
+- B3 放大风险量化（失败概率/设备风险/原料时间损失/参数敏感度，复用 DE 敏感度）
+- B4 放大经济性评估（接经济核算 + 投资回报 + 风险损失）
+- B5 三级图谱拓扑差异对比（graph BFS diff，标注新增/缺失/变化）
+
+### 第四阶段 · 寻优与绿色（A6、A7、C5、A8）
+- A6 `econ-optimizer-service` 经济目标 + `/reverse_infer objective_kind=economic`（利润最大/能耗最低/成本最低）
+- A7 Pareto 多目标（利润/质量/能耗前沿，复用现有三方案模式）
+- C5 `equipment-loss-service` 结垢/失活/效率下降→每日经济损失（货币化）
+- A8 `carbon-accounting-service` 能耗折碳排 + 节能改造效益 + 碳成本
+
+### 同步增强 · 复用能力外壳（D1、D2）
+- D1 沙箱培训外壳：案例训练模式/参数演练/后果推演/评分/培训报告（沙箱内，强制 local_only、不耗 ε）
+- D2 行业包增"经济模型模板"段 + "放大推演模板"段；导入导出/安装/升级/卸载（复用现有 .cgpack 机制）
+
+---
+
+## 五、依赖与建设顺序（关键路径）
+
+```
+field_economics(已有) ─┐
+econ_price_books/items ─┼─→ economic-calc-service ─┬─→ A1 核算总览
+econ_energy_meters     ─┘                          ├─→ A4 What-if ──→ C3 建议经济影响
+                                                    ├─→ A5 原料替代
+                                                    ├─→ A6/A7 寻优(复用 DE/Pareto)
+                                                    ├─→ C4 黄金批次经济列
+                                                    ├─→ C5 设备损失
+                                                    ├─→ A8 碳排
+                                                    └─→ B4 放大经济性
+scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5 拓扑差异
+```
+**核心路径**：`economic-calc-service` 是 A 模块与 C/B4 的公共底座，必须第一阶段先稳。B 模块可与 A 后半段并行（不同开发者）。
+
+---
+
+## 六、风险与红线（强制约束）
+
+| 风险 | 约束 / 缓解 |
+|---|---|
+| 经济核算被当成财务核算 | 所有核算 UI/报告固定声明"工艺优化边际测算，不替代 ERP/财务正式利润核算"（红线一） |
+| 放大推演被当确定性真值 | B2/B3 **强制**输出置信区间 + OOD 警示；外推区高不确定性醒目标红；禁止隐藏 epistemic 不确定性 |
+| 经济敏感数据外泄 | 价格/成本/利润 = C 级，C1 走 P0 屏蔽，**永不进 prompt/外发**（沿用 field_economics 既有约束 + 脱敏管线）；外发前由现有出境校验兜底 |
+| field_code 全局唯一 | 经济系数挂 field_code，沿用现有阻断式唯一性闸，不破坏铁律 #8 |
+| 写操作鉴权（**审查修正**） | V4.0 **新表**写 IPC 用**新增**独立会话级 op `econ.edit` / `scaleup.edit`（仿 `event.edit`，在各自新页取得），不复用离页即失效的 `graph.edit`。**既有 H4 economics: 保持 graph.edit 不动**——排查确认其写调用全在工艺组态中心页内、现状无 bug，迁移反会破坏 [page-process-graph.js:5509](../../src/renderer/pages/page-process-graph.js) |
+| 角色越权（**审查修正**） | 系统**仅二元角色 admin/操作员，无"专家"**；价格账套/碳因子/行业包编辑 = admin-only，分析/What-if/放大/沙盘 = 操作员可用 |
+| 沙箱机制误解（**审查修正**） | H6 沙箱=**userData 整体重定向 + 重启**（非独立 DB、非进程内热切换）；`training_sessions` 正常进 SQL_MIGRATIONS，运行期落当前 userData；D1 仅在 `isSandboxActive()` 时可用，否则引导去设置进沙箱 |
+| UI/字体/令牌不合规（**审查修正**） | 强制 §0-D：**无 emoji**（`window.icon()`）、CSS 变量不写死色值、`--text-*` 字号、数字等宽（JetBrains Mono/tabular-nums）、标准页面外壳、escapeHtml |
+| 暗示在线/实时 | **单机·非实时红线**：不引入轮询/ticking/流式/遥测；经济/放大数值=任务派生静态快照；What-if/沙盘的"即时重算"是用户驱动本地计算，文案动效不得暗示活数据 |
+| 不引入禁止技术 | 仅用已批准栈（scipy/xgboost/AntV X6）；联邦学习/同态加密/完整数字孪生永久禁止；不引入 React/Vue |
+
+---
+
+## 七、验收门（每项功能 DoD）
+
+1. tsc 零错误 + 现有测试套件全绿（回归防线，不可省）。
+2. 新功能在 `test/run-tests.js` 末尾追加 `section('S...')`（或登记到待测试追踪表）。
+3. 新增 UI 文案即时 i18n（en.js 同步，i18n:check 0 缺失）。
+4. 写 IPC 经 Capability Token 校验；经济敏感字段经脱敏路径验证（不外发）。
+5. 经济/放大输出带边界声明与不确定性（红线）。
+6. 完工后在本文件追加完成记录，并把 list.md 对应项 🔄→✅。
+
+---
+
+## 八、工作量与建议节奏（粗估）
+
+| 阶段 | 主要交付 | 粗估规模 | 模型建议 |
+|---|---|---|---|
+| 一 | 5 表 + economic-calc + 1 新页 + 脱敏接入 | 中 | Opus 主导地基，Sonnet 跟 UI |
+| 二 | 4 服务编排 + What-if UI + 黄金批次列 | 中 | 可并行 |
+| 三 | B 模块全栈（新页 + ML 端点 + 4 服务） | 大 | Opus 主导 ML 端点与不确定性 |
+| 四 | 寻优目标函数 + 碳排 + 设备损失 | 中 | Opus 兜底目标函数正确性 |
+| D | 沙箱外壳 + 行业包模板段 | 小-中 | Sonnet 可承接 |
+
+> 落地遵循说明书四阶段顺序；A 模块地基稳后，B 可并线推进。每阶段独立可交付、可回归，不做"大爆炸"合并。
+
+---
+
+## 完成记录
+
+> 按 CLAUDE.md Rule 7：每完成一项在此追加（功能编号 + 改动文件 + 验证结果 + 遗留），并同步 list.md 状态。
+
+（待开工后追加）

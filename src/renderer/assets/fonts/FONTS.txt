@@ -1,0 +1,13 @@
+本目录用于存放本地字体文件（离线部署使用）。
+
+所需文件：
+  Inter-Variable.woff2        — Inter 可变字体（正文）
+  JetBrainsMono-Variable.woff2 — JetBrains Mono 可变字体（代码/等宽）
+
+下载来源：
+  Inter:         https://github.com/rsms/inter/releases
+                 https://fonts.gstatic.com/s/inter/v13/UcCO3FwrK3iLTeHuS_fvQtMwCp50KnMw2boKoduKmMEVuLyfAZ9hiJ-Ek-_EeA.woff2
+  JetBrains Mono: https://github.com/JetBrains/JetBrainsMono/releases
+
+将下载的 woff2 文件重命名后放入本目录，重启应用即可生效。
+若文件不存在，CSS 会 fallback 至系统字体（-apple-system / Segoe UI / Microsoft YaHei）。

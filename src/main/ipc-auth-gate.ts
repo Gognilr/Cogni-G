@@ -1,0 +1,60 @@
+/**
+ * P0 安全网关：全局 IPC 认证闸（纵深防御）。
+ *
+ * 背景：本应用有 ~393 个 ipcMain.handle，此前仅约 35 个显式 requireAuth。
+ * 整个 task / process / graph / rule / historian 等业务命名空间在未认证（登录前
+ * 或已锁屏）状态下也可被触达——若渲染进程被注入恶意代码（如某处漏过 escapeHtml
+ * 导致 XSS），登录前即可读写业务数据。
+ *
+ * 本网关在注册阶段临时包裹 ipcMain.handle，对【非白名单】通道统一注入认证检查：
+ * 未认证时直接返回结构化 ipcErr（而非抛出，避免未捕获的 promise rejection，符合
+ * 代码库"IPC 不跨进程抛异常"的既有风格）。注册完成后恢复原始 ipcMain.handle。
+ *
+ * 注意：本闸只解决"是否已登录"。任务级归属（operator 仅能访问自己的任务）由
+ * ctx.assertTaskAccess 在各 handler 内单独把关。
+ */
+
+import { ipcMain } from 'electron';
+import { getIsAuthenticated } from './ipc-context';
+import { ipcErr, IPC_ERROR_CODES } from './ipc-result';
+import { markActivity } from './activity-monitor';
+
+/** 登录前必需的通道前缀：登录流程 / 无边框窗口控制 / UI 偏好读写（主题·语言·侧栏） */
+const PRE_AUTH_PREFIXES = ['auth:', 'window:', 'setting:'];
+
+/** 登录前允许的只读状态通道（登录页许可证徽标 / 沙箱横幅 / 路由徽标） */
+const PRE_AUTH_EXACT = new Set<string>(['sandbox:getStatus', 'orchestrator:getStatus']);
+
+function isPreAuthAllowed(channel: string): boolean {
+  if (PRE_AUTH_EXACT.has(channel)) return true;
+  return PRE_AUTH_PREFIXES.some((p) => channel.startsWith(p));
+}
+
+type InvokeListener = (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown;
+
+/**
+ * 在 register() 执行期间临时替换 ipcMain.handle 为"带认证闸"的版本，
+ * 注册结束后恢复原始实现。所有非白名单通道在未认证时返回 UNAUTHORIZED。
+ */
+export function withAuthGate(register: () => void): void {
+  const orig = ipcMain.handle.bind(ipcMain);
+  const patched = (channel: string, listener: InvokeListener) => {
+    const preAuth = isPreAuthAllowed(channel);
+    const wrapped: InvokeListener = (event, ...args) => {
+      // P1：任何 IPC 调用都算"用户活跃"——供重维护避开活跃期（见 activity-monitor）。
+      markActivity();
+      if (!preAuth && !getIsAuthenticated()) {
+        return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '未认证，请先登录');
+      }
+      return listener(event, ...args);
+    };
+    return orig(channel, wrapped as Parameters<typeof orig>[1]);
+  };
+  // 临时替换（仅注册期间）
+  (ipcMain as unknown as { handle: typeof patched }).handle = patched;
+  try {
+    register();
+  } finally {
+    (ipcMain as unknown as { handle: typeof orig }).handle = orig;
+  }
+}

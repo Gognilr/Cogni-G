@@ -1,0 +1,709 @@
+<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex" xmlns:cx2="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex" xmlns:cx3="http://schemas.microsoft.com/office/drawing/2016/5/9/chartex" xmlns:cx4="http://schemas.microsoft.com/office/drawing/2016/5/10/chartex" xmlns:cx5="http://schemas.microsoft.com/office/drawing/2016/5/11/chartex" xmlns:cx6="http://schemas.microsoft.com/office/drawing/2016/5/12/chartex" xmlns:cx7="http://schemas.microsoft.com/office/drawing/2016/5/13/chartex" xmlns:cx8="http://schemas.microsoft.com/office/drawing/2016/5/14/chartex" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" xmlns:am3d="http://schemas.microsoft.com/office/drawing/2017/model3d" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:oel="http://schemas.microsoft.com/office/2019/extlst" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" xmlns:w16cex="http://schemas.microsoft.com/office/word/2018/wordml/cex" xmlns:w16cid="http://schemas.microsoft.com/office/word/2016/wordml/cid" xmlns:w16="http://schemas.microsoft.com/office/word/2018/wordml" xmlns:w16du="http://schemas.microsoft.com/office/word/2023/wordml/word16du" xmlns:w16sdtdh="http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash" xmlns:w16sdtfl="http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock" xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk" xmlns:wne="http://schemas.microsoft.com/office/word/2006/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" mc:Ignorable="w14 w15 w16se w16cid w16 w16cex w16sdtdh w16sdtfl w16du wp14">
+  <w:body>
+    <w:p w14:paraId="39FA876F" w14:textId="6F2CC023" w:rsidR="00D55103" w:rsidRDefault="00D55103" w:rsidP="00D55103">
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>一、分析任务中心：</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="1717CFF9" w14:textId="08447CD6" w:rsidR="00E70D4A" w:rsidRDefault="007D2D0C" w:rsidP="00D55103">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>新建任务，数据录入界面：添加原料窗口  变形</w:t>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:noProof/>
+        </w:rPr>
+        <w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0" wp14:anchorId="6555E47B" wp14:editId="2B2B400A">
+            <wp:extent cx="2400300" cy="4057650"/>
+            <wp:effectExtent l="0" t="0" r="0" b="0"/>
+            <wp:docPr id="806768583" name="图片 1"/>
+            <wp:cNvGraphicFramePr>
+              <a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>
+            </wp:cNvGraphicFramePr>
+            <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                  <pic:nvPicPr>
+                    <pic:cNvPr id="806768583" name=""/>
+                    <pic:cNvPicPr/>
+                  </pic:nvPicPr>
+                  <pic:blipFill>
+                    <a:blip r:embed="rId7"/>
+                    <a:stretch>
+                      <a:fillRect/>
+                    </a:stretch>
+                  </pic:blipFill>
+                  <pic:spPr>
+                    <a:xfrm>
+                      <a:off x="0" y="0"/>
+                      <a:ext cx="2400300" cy="4057650"/>
+                    </a:xfrm>
+                    <a:prstGeom prst="rect">
+                      <a:avLst/>
+                    </a:prstGeom>
+                  </pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="34D320BD" w14:textId="5846FC84" w:rsidR="007D2D0C" w:rsidRDefault="007D2D0C" w:rsidP="007D2D0C">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:ascii="Segoe UI Emoji" w:hAnsi="Segoe UI Emoji" w:cs="Segoe UI Emoji" w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>选择 本地模式后 仍沿用前期离线在线使用模式，</w:t>
+      </w:r>
+      
+      
+      
+      
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:ascii="Segoe UI Emoji" w:hAnsi="Segoe UI Emoji" w:cs="Segoe UI Emoji"/>
+        </w:rPr>
+        <w:t>🔴</w:t>
+      </w:r>
+      <w:r>
+        <w:t> </w:t>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:b/>
+          <w:bCs/>
+        </w:rPr>
+        <w:t>离线模式已启用</w:t>
+      </w:r>
+      <w:r>
+        <w:t> — 仅允许导出 .cdp 文件，在线调用已全部屏蔽。如需在线调用，请先在顶栏切换为联网模式</w:t>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>，本地模式流程未成功启用；混合模式下，保存完数据，提交进入的下一个流程现在仍然是之前的脱敏预览，而没有先走本地模式。</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="3680563B" w14:textId="45CE4281" w:rsidR="00D55103" w:rsidRDefault="00D55103" w:rsidP="007D2D0C">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>调用模型后 应用左上角 分析队列窗口</w:t>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:noProof/>
+        </w:rPr>
+        <w:lastRenderedPageBreak/>
+        <w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0" wp14:anchorId="3AFF2401" wp14:editId="6915152D">
+            <wp:extent cx="3009900" cy="2924175"/>
+            <wp:effectExtent l="0" t="0" r="0" b="9525"/>
+            <wp:docPr id="606828576" name="图片 1"/>
+            <wp:cNvGraphicFramePr>
+              <a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>
+            </wp:cNvGraphicFramePr>
+            <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                  <pic:nvPicPr>
+                    <pic:cNvPr id="606828576" name=""/>
+                    <pic:cNvPicPr/>
+                  </pic:nvPicPr>
+                  <pic:blipFill>
+                    <a:blip r:embed="rId8"/>
+                    <a:stretch>
+                      <a:fillRect/>
+                    </a:stretch>
+                  </pic:blipFill>
+                  <pic:spPr>
+                    <a:xfrm>
+                      <a:off x="0" y="0"/>
+                      <a:ext cx="3009900" cy="2924175"/>
+                    </a:xfrm>
+                    <a:prstGeom prst="rect">
+                      <a:avLst/>
+                    </a:prstGeom>
+                  </pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>变形，需调整；</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="0ED72465" w14:textId="52C93295" w:rsidR="00986B9A" w:rsidRDefault="00986B9A" w:rsidP="007D2D0C">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>选择本地模型后仍走的云端模型</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="0B6C2A06" w14:textId="2ED2407F" w:rsidR="00986B9A" w:rsidRDefault="00986B9A" w:rsidP="007D2D0C">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>点击完成决策后窗口不关闭；</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="6B819C83" w14:textId="7515F1D5" w:rsidR="00986B9A" w:rsidRDefault="00986B9A" w:rsidP="007D2D0C">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>点击完成反馈这个地方好像是有问题，需要点击两三次，状态才变更为复盘中。请排查；点击复盘完成后页面跳转的不对，跳到分析任务中心去了，但是上面标题还是反馈结果中心，点击归档后页面也是同样的情况，页面内容显示的是分析任务中心的内容，但是菜单在反馈结果中心，请排查所有的同类问题；校验任务名称</w:t>
+      </w:r>
+      
+      
+    </w:p>
+    <w:p w14:paraId="540CF3D7" w14:textId="7E17DFB1" w:rsidR="00E7150C" w:rsidRDefault="00E7150C" w:rsidP="007D2D0C">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:numPr>
+          <w:ilvl w:val="0"/>
+          <w:numId w:val="1"/>
+        </w:numPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>导入离线分析结果不校验，任何结果都可以导入。</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="3545BCFD" w14:textId="64FB4AAE" w:rsidR="00616221" w:rsidRDefault="00616221" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>二、决策分析中心：现在有遗留的任务卡在这里了，请清理掉；</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="5C495D45" w14:textId="77777777" w:rsidR="00D03D70" w:rsidRDefault="000E305F" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>三、反馈结果中心：</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="1F7C3A43" w14:textId="6A68B820" w:rsidR="000E305F" w:rsidRDefault="00D03D70" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>1、点击填写反馈弹出的窗口，</w:t>
+      </w:r>
+      
+      <w:r>
+        <w:rPr>
+          <w:noProof/>
+        </w:rPr>
+        <w:lastRenderedPageBreak/>
+        <w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0" wp14:anchorId="091B0D7F" wp14:editId="6DE16985">
+            <wp:extent cx="3886200" cy="5219700"/>
+            <wp:effectExtent l="0" t="0" r="0" b="0"/>
+            <wp:docPr id="191610196" name="图片 1"/>
+            <wp:cNvGraphicFramePr>
+              <a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>
+            </wp:cNvGraphicFramePr>
+            <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                  <pic:nvPicPr>
+                    <pic:cNvPr id="191610196" name=""/>
+                    <pic:cNvPicPr/>
+                  </pic:nvPicPr>
+                  <pic:blipFill>
+                    <a:blip r:embed="rId9"/>
+                    <a:stretch>
+                      <a:fillRect/>
+                    </a:stretch>
+                  </pic:blipFill>
+                  <pic:spPr>
+                    <a:xfrm>
+                      <a:off x="0" y="0"/>
+                      <a:ext cx="3886200" cy="5219700"/>
+                    </a:xfrm>
+                    <a:prstGeom prst="rect">
+                      <a:avLst/>
+                    </a:prstGeom>
+                  </pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>填到实际结果摘要的时候，整个页面数据会刷新到未填写的状态，然后再把数据带进来，请排查所有的这种问题；</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="37857CD2" w14:textId="54082CFD" w:rsidR="00D03D70" w:rsidRDefault="00D03D70" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>2、复盘是自动进行的吗？</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="4B26E813" w14:textId="77777777" w:rsidR="000C2927" w:rsidRDefault="00D03D70" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>3工艺建模中心</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="5EDCFE9D" w14:textId="3A28D2AC" w:rsidR="00D03D70" w:rsidRDefault="000C2927" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>1、还是装置区域结构这占的地方太小了，全展开就是一锅粥啊。</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="36C0A554" w14:textId="3EB8C43D" w:rsidR="00D74F06" w:rsidRDefault="000C2927" w:rsidP="00D74F06">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>2、成品质量指标，点击新增后，从模板填入，第一次选择的选择后填入新建列后，再选择不变化；字段列里没有禁用启用按钮；</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="1A4D329F" w14:textId="02869D1F" w:rsidR="00D74F06" w:rsidRDefault="00D74F06" w:rsidP="00D74F06">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t xml:space="preserve">3、原料目录 列中没有编辑按钮，应该与成品质量指标列统一；点击停用 报错 </w:t>
+      </w:r>
+      <w:r>
+        <w:t>操作失败: Error invoking remote method 'process:updateRawMaterialCatalog': TypeError: SQLite3 can only bind numbers, strings, bigints, buffers, and null</w:t>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>；这里成品质量指标、原料目录尽量做到统一，业务相似就要保持页面一致性；</w:t>
+      </w:r>
+      
+      
+      
+    </w:p>
+    <w:p w14:paraId="2D8E1BCE" w14:textId="77777777" w:rsidR="00465C20" w:rsidRDefault="00437914" w:rsidP="00437914">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>四、工艺图谱：</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="731F5DB7" w14:textId="3FCD6A61" w:rsidR="00437914" w:rsidRPr="00437914" w:rsidRDefault="00465C20" w:rsidP="00437914">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>1、点击编辑图谱；安全验证界面 输入密码提示：</w:t>
+      </w:r>
+      
+      <w:r>
+        <w:t>未知的高危操作: graph.edit</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="5C1A14E8" w14:textId="6DB96DE4" w:rsidR="00437914" w:rsidRPr="00465C20" w:rsidRDefault="00465C20" w:rsidP="00D74F06">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>2、在图谱上点击选择一个节点，无法再点击其他节点，并且点击后无任何反应</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="494A810C" w14:textId="267E3D66" w:rsidR="00D03D70" w:rsidRDefault="00465C20" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>五、规则与约束中心：</w:t>
+      </w:r>
+      
+      <w:r>
+        <w:rPr>
+          <w:noProof/>
+        </w:rPr>
+        <w:lastRenderedPageBreak/>
+        <w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0" wp14:anchorId="72C79DF4" wp14:editId="6F038A1B">
+            <wp:extent cx="4029075" cy="7210425"/>
+            <wp:effectExtent l="0" t="0" r="9525" b="9525"/>
+            <wp:docPr id="96835951" name="图片 1"/>
+            <wp:cNvGraphicFramePr>
+              <a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>
+            </wp:cNvGraphicFramePr>
+            <a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                  <pic:nvPicPr>
+                    <pic:cNvPr id="96835951" name=""/>
+                    <pic:cNvPicPr/>
+                  </pic:nvPicPr>
+                  <pic:blipFill>
+                    <a:blip r:embed="rId10"/>
+                    <a:stretch>
+                      <a:fillRect/>
+                    </a:stretch>
+                  </pic:blipFill>
+                  <pic:spPr>
+                    <a:xfrm>
+                      <a:off x="0" y="0"/>
+                      <a:ext cx="4029075" cy="7210425"/>
+                    </a:xfrm>
+                    <a:prstGeom prst="rect">
+                      <a:avLst/>
+                    </a:prstGeom>
+                  </pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="7A9C2C44" w14:textId="5AD3A86C" w:rsidR="00D03D70" w:rsidRDefault="00D03D70" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>1、创建规则的时候 我记得规则编码，像系统里这些编码我们要求是可以自动默认生成的，这里要在讨论一下使用什么方法，因为牵扯选择哪种类型或者作用域；</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="33E30121" w14:textId="10B7D7D6" w:rsidR="00465C20" w:rsidRDefault="00465C20" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>2、作用域编码在这里让输入，应该是选择吧，还有触发表达式，用户不可能会填写；</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="64E37DB9" w14:textId="77777777" w:rsidR="00465C20" w:rsidRDefault="00465C20" w:rsidP="00465C20">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>六、专家经验中心：1、状态 不能改变；</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="11918637" w14:textId="4DA8EEF1" w:rsidR="00465C20" w:rsidRPr="00465C20" w:rsidRDefault="00465C20" w:rsidP="00465C20">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>2、创建经验最后点击的时候</w:t>
+      </w:r>
+      <w:r>
+        <w:t xml:space="preserve">创建失败: Error invoking remote method </w:t>
+      <w:lastRenderedPageBreak/><w:t>'rule:createExpertExperience': SqliteError: NOT NULL constraint failed: expert_experiences.experience_code</w:t></w:r>
+      
+    </w:p>
+    <w:p w14:paraId="0B701D5B" w14:textId="5779C4FD" w:rsidR="00465C20" w:rsidRDefault="00465C20" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>3、案例复盘中心的内容如何不合适了怎么办？是删掉还是禁用？</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="458F5A2F" w14:textId="77777777" w:rsidR="006C61F8" w:rsidRDefault="00465C20" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>七、保密与审计中心：</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="55BBB3D8" w14:textId="6513D997" w:rsidR="00465C20" w:rsidRDefault="006C61F8" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t xml:space="preserve">1、脱敏规则 里 列表里的状态 启用禁用，应该设置成在列表直接点击切换状态；新建里面 </w:t>
+      </w:r>
+      
+      <w:r>
+        <w:t>字段编码 </w:t>
+      </w:r>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>应该选择；别名在流程中起作用了吗？</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="7F807252" w14:textId="12DF2FEF" w:rsidR="006C61F8" w:rsidRDefault="006C61F8" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>2、策略模板，这里我还有点不明白，激活的只有一个，但是他是根据任务分类的，我现在选择的通用的，要是我进行原料反推任务，却用不了原料分析模板，这个地方我们是不是设计的有问题?新增创建规则模板下面的关联规则ID，应该选择。</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="6C00343F" w14:textId="6D0FAFE7" w:rsidR="006C61F8" w:rsidRDefault="006C61F8" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>3、隐私度量，组合重识别风险是做什么的，点击无反应。再就是这个隐私度量我们不是内嵌到任务流程了吗，一直没看到在哪。</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="4FAF0E1D" w14:textId="466ED458" w:rsidR="006C61F8" w:rsidRDefault="006C61F8" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>4、本地知识库，功能不完善，只有删除，预览等功能都没有。新增文档时选择关联设备无法选择。同时我们这里不能增加附件吗，评估一下可以增加附件吗，</w:t>
+      </w:r>
+      
+      
+      
+    </w:p>
+    <w:p w14:paraId="53B2F34F" w14:textId="1583EF25" w:rsidR="00965BE8" w:rsidRDefault="00965BE8" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>5、反哺语料为什么是脱敏状态，也不能查看详细内容，? 暂无已验证语料（validated=1）。点击条目「验证」按钮标记高质量语料，然后再导出训练集。没有看到验证按钮，功能严重缺失，请根据实际需要增加功能。</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="4694CD6F" w14:textId="50EA552C" w:rsidR="00EB062C" w:rsidRDefault="00EB062C" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>八、模型接口中心。Ollama是标准的吗，官方设置只设置IP端口就行，我们需要加这么多后缀?http://172.16.11.11:11434/v1/chat/completions</w:t>
+      </w:r>
+      
+    </w:p>
+    <w:p w14:paraId="49050BB6" w14:textId="57FE48F4" w:rsidR="00C4319A" w:rsidRDefault="00E93E9A" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>九、ML服务监控，点击页签，选中状态不对。页签底部选择状态紊乱。</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="5C66814D" w14:textId="5C54645E" w:rsidR="00E93E9A" w:rsidRDefault="00E93E9A" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>十、系统设置里面 ?? AI 混合推理策略交互主力，离线深度保存不了，报告水印，设置里面 时间什么的应该让用户选择，用户不知道字段怎么写。</w:t>
+      </w:r>
+    </w:p>
+    <w:p w14:paraId="62898071" w14:textId="74622669" w:rsidR="0067101F" w:rsidRPr="00965BE8" w:rsidRDefault="0067101F" w:rsidP="00616221">
+      <w:pPr>
+        <w:pStyle w:val="a9"/>
+        <w:ind w:left="360"/>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+      </w:pPr>
+      <w:r>
+        <w:rPr>
+          <w:rFonts w:hint="eastAsia"/>
+        </w:rPr>
+        <w:t>许可证状态，导入许可证不可用，并且没有更换或者升级许可证。</w:t>
+      </w:r>
+    </w:p>
+    <w:sectPr w:rsidR="0067101F" w:rsidRPr="00965BE8">
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800" w:header="851" w:footer="992" w:gutter="0"/>
+      <w:cols w:space="425"/>
+      <w:docGrid w:type="lines" w:linePitch="312"/>
+    </w:sectPr>
+  </w:body>
+</w:document>

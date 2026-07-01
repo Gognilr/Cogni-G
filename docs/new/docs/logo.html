@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策·CogniPlant Logo 几何重构与工程蓝图演示系统</title>
+  
+  <!-- 引入抗疲劳专业屏显字体 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  
+  <!-- 引入 Tailwind CSS 进行极简、严谨的网格布局 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <script>
+    // Tailwind 自定义主题配置，完全契合工效学消光冷灰色调
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            blueprint: {
+              dark: '#0B0E14',   // 极致吸光的深蓝黑底色
+              surface: '#131722',// 面板底色
+              grid: '#1D2432',   // 网格网格
+              accent: '#3B82F6', // 工业蓝
+              green: '#10B981',  // 安定绿
+              red: '#E11D48',    // 暗红
+              metal: '#475569',  // 钛灰色
+              slate: '#94A3B8'   // 浅灰文字
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, sans-serif;
+      background-color: #0B0E14;
+      color: #E2E8F0;
+      overflow-x: hidden;
+    }
+
+    /* 精准等宽数字 */
+    .mono-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 蓝图背景网格图案 (Grid Layer) */
+    .blueprint-grid {
+      background-image: 
+        linear-gradient(to right, rgba(0, 245, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(0, 245, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(to right, rgba(0, 245, 255, 0.07) 10px, transparent 10px),
+        linear-gradient(to bottom, rgba(0, 245, 255, 0.07) 10px, transparent 10px);
+      background-size: 10px 10px, 10px 10px, 100px 100px, 100px 100px;
+      background-position: center;
+    }
+
+    /* 动画：AI 控制曲线（蓝色部分）顺时针平滑阻尼旋转动画，代表数据中转 */
+    @keyframes smooth-sweep {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .animating-path {
+      transform-origin: 60px 60px;
+      animation: smooth-sweep 12s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    /* 悬停微动反馈 */
+    .concept-item {
+      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .concept-item:hover {
+      background-color: rgba(59, 130, 246, 0.08);
+      border-color: rgba(59, 130, 246, 0.3);
+    }
+
+    /* 控制滑条统一样式 */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1D2432;
+      border-radius: 9999px;
+      height: 6px;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #3B82F6;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+    }
+  </style>
+</head>
+<body class="p-6 md:p-12 min-h-screen flex flex-col justify-between">
+
+  <!-- 顶部状态栏 -->
+  <header class="border-b border-blueprint-grid pb-6 mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+    <div>
+      <div class="flex items-center gap-3">
+        <span class="px-2 py-1 text-xs font-bold uppercase tracking-wider bg-blueprint-accent/10 text-blueprint-accent border border-blueprint-accent/20 rounded">
+          High-Fi Rendering
+        </span>
+        <h1 class="text-xl font-bold tracking-wide">工智策·CogniPlant Logo 几何重构系统</h1>
+      </div>
+      <p class="text-xs text-blueprint-slate mt-1">底座、流线、焦点与贝塞尔锚点定位分析</p>
+    </div>
+    <div class="flex items-center gap-4 text-xs text-blueprint-slate">
+      <span class="mono-num">RESOLUTION: Infinite (Vector SVG)</span>
+      <span class="h-4 w-px bg-blueprint-grid"></span>
+      <span class="mono-num">STANDARDS: ISA-101 HMI</span>
+    </div>
+  </header>
+
+  <!-- 主交互工作区 (双列网格) -->
+  <main class="grid grid-cols-1 lg:grid-cols-12 gap-8 flex-1 items-stretch">
+    
+    <!-- 左侧：蓝图级高清放大展示区 (占 7 列) -->
+    <section class="lg:col-span-7 flex flex-col bg-blueprint-surface border border-blueprint-grid rounded-xl overflow-hidden relative shadow-2xl">
+      <!-- 视口顶部工具条 -->
+      <div class="bg-blueprint-dark/50 border-b border-blueprint-grid px-4 py-3 flex justify-between items-center z-10">
+        <span class="text-xs font-bold tracking-wider text-blueprint-slate">CAD VECTOR BLUEPRINT DISPLAY</span>
+        <div class="flex items-center gap-3">
+          <button id="btnReset" class="px-2.5 py-1 text-xs border border-blueprint-grid hover:border-blueprint-accent/50 hover:text-white rounded transition">
+            重置视图
+          </button>
+        </div>
+      </div>
+
+      <!-- 蓝图渲染画布 -->
+      <div id="blueprintContainer" class="blueprint-grid flex-1 relative flex items-center justify-center min-h-[400px] md:min-h-[500px] overflow-hidden cursor-grab active:cursor-grabbing">
+        
+        <!-- 实时缩放变形容器 -->
+        <div id="zoomWrapper" class="transition-transform duration-100 ease-out origin-center" style="transform: scale(3.5);">
+          <!-- 核心 SVG Logo -->
+          <svg id="blueprintSvg" viewBox="0 0 120 120" width="120" height="120" class="overflow-visible select-none pointer-events-none">
+            
+            <!-- A. 网格辅助背景线 (可在面板切换开关) -->
+            <g id="assistGrid" class="stroke-cyan-500/10" stroke-width="0.3">
+              <!-- 十字中心对称参考线 -->
+              <line x1="60" y1="0" x2="60" y2="120" stroke="rgba(0, 245, 255, 0.4)" stroke-dasharray="2 2" stroke-width="0.5" />
+              <line x1="0" y1="60" x2="120" y2="60" stroke="rgba(0, 245, 255, 0.4)" stroke-dasharray="2 2" stroke-width="0.5" />
+              <!-- 圆形同心基准网格 -->
+              <circle cx="60" cy="60" r="20" fill="none" stroke="rgba(0, 245, 255, 0.15)" stroke-dasharray="2 2" />
+              <circle cx="60" cy="60" r="40" fill="none" stroke="rgba(0, 245, 255, 0.1)" stroke-dasharray="2 2" />
+              <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(0, 245, 255, 0.05)" stroke-dasharray="2 2" />
+            </g>
+
+            <!-- B. 苯环外框 (Hexagon Frame) -->
+            <polygon 
+              id="geoHexagon" 
+              points="60,10 105,36 105,88 60,114 15,88 15,36" 
+              fill="none" 
+              stroke="#475569" 
+              stroke-width="5" 
+              stroke-linejoin="round"
+              class="transition-all duration-300"
+            />
+            <polygon 
+              points="60,20 96,40.8 96,82.4 60,103.2 24,82.4 24,40.8" 
+              fill="none" 
+              stroke="rgba(255, 255, 255, 0.05)" 
+              stroke-width="1.5" 
+              stroke-linejoin="round"
+            />
+
+            <!-- C. 贝塞尔调控流线 (Bezier Flow Curve) -->
+            <path 
+              id="geoCurve" 
+              d="M 30,80 C 15,45 60,20 60,60 C 60,100 105,75 90,40" 
+              fill="none" 
+              stroke="#3B82F6" 
+              stroke-width="6" 
+              stroke-linecap="round"
+              class="transition-all duration-300"
+            />
+
+            <!-- D. 物理平衡焦点 (Equilibrium Core) -->
+            <circle 
+              id="geoCenter" 
+              cx="60" 
+              cy="60" 
+              r="10" 
+              fill="#10B981" 
+              stroke="#131722" 
+              stroke-width="3"
+              class="transition-all duration-300"
+            />
+
+            <!-- E. 贝塞尔控制点、切线和手柄 (可在控制面板切换开关) -->
+            <g id="assistBezier" class="opacity-100 transition-opacity duration-300">
+              <!-- 手柄 1 (起点 30,80 控制点 15,45) -->
+              <line x1="30" y1="80" x2="15" y2="45" stroke="#EC4899" stroke-width="0.5" stroke-dasharray="1 1" />
+              <circle cx="15" cy="45" r="2.5" fill="#EC4899" />
+              
+              <!-- 手柄 2 (过渡 60,60 控制点 60,20) -->
+              <line x1="60" y1="60" x2="60" y2="20" stroke="#EC4899" stroke-width="0.5" stroke-dasharray="1 1" />
+              <circle cx="60" cy="20" r="2.5" fill="#EC4899" />
+
+              <!-- 手柄 3 (过渡 60,60 控制点 60,100) -->
+              <line x1="60" y1="60" x2="60" y2="100" stroke="#EC4899" stroke-width="0.5" stroke-dasharray="1 1" />
+              <circle cx="60" cy="100" r="2.5" fill="#EC4899" />
+
+              <!-- 手柄 4 (终点 90,40 控制点 105,75) -->
+              <line x1="90" y1="40" x2="105" y2="75" stroke="#EC4899" stroke-width="0.5" stroke-dasharray="1 1" />
+              <circle cx="105" cy="75" r="2.5" fill="#EC4899" />
+
+              <!-- 四个端点骨架圆 -->
+              <circle cx="30" cy="80" r="2" fill="#E2E8F0" />
+              <circle cx="60" cy="60" r="2" fill="#E2E8F0" />
+              <circle cx="90" cy="40" r="2" fill="#E2E8F0" />
+            </g>
+
+            <!-- F. 顶点座标标记 (可在控制面板切换开关) -->
+            <g id="assistCoordinates" class="text-[3px] select-none font-mono opacity-80" fill="#94A3B8">
+              <!-- 顶点 -->
+              <text x="60" y="8" text-anchor="middle">A(60,10)</text>
+              <text x="108" y="36" text-anchor="start">B(105,36)</text>
+              <text x="108" y="88" text-anchor="start">C(105,88)</text>
+              <text x="60" y="119" text-anchor="middle">D(60,114)</text>
+              <text x="12" y="88" text-anchor="end">E(15,88)</text>
+              <text x="12" y="36" text-anchor="end">F(15,36)</text>
+              <!-- 中心点 -->
+              <text x="60" y="55" text-anchor="middle" font-weight="bold" fill="#10B981">O(60,60)</text>
+            </g>
+          </svg>
+        </div>
+
+        <!-- 悬停即时坐标坐标探针 -->
+        <div id="coordinateProbe" class="absolute bottom-4 left-4 bg-blueprint-dark/80 px-3 py-1.5 border border-blueprint-grid rounded-md text-xs font-mono text-blueprint-slate flex items-center gap-2 pointer-events-none select-none">
+          <span class="text-blue-400">POS:</span>
+          <span>X=</span><span id="probeX" class="text-white w-8 text-right">00</span>
+          <span>Y=</span><span id="probeY" class="text-white w-8 text-right">00</span>
+        </div>
+      </div>
+
+      <!-- 视口底部参数调节面板 -->
+      <div class="bg-blueprint-dark/50 border-t border-blueprint-grid p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- 1. 缩放滑条 -->
+        <div class="flex items-center gap-4">
+          <span class="text-xs text-blueprint-slate w-12 font-bold uppercase">ZOOM</span>
+          <input type="range" id="zoomRange" min="1" max="8" step="0.1" value="3.5" class="flex-1">
+          <span class="mono-num text-xs w-10 text-right font-bold text-blueprint-accent" id="zoomVal">350%</span>
+        </div>
+        <!-- 2. 网格开关 -->
+        <div class="flex flex-wrap items-center gap-3 md:justify-end">
+          <label class="flex items-center gap-2 text-xs text-blueprint-slate cursor-pointer">
+            <input type="checkbox" id="chkGrid" checked class="accent-blueprint-accent">
+            <span>坐标网格</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-blueprint-slate cursor-pointer">
+            <input type="checkbox" id="chkBezier" checked class="accent-blueprint-accent">
+            <span>控制手柄</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-blueprint-slate cursor-pointer">
+            <input type="checkbox" id="chkCoords" checked class="accent-blueprint-accent">
+            <span>坐标标记</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-blueprint-slate cursor-pointer">
+            <input type="checkbox" id="chkAnim">
+            <span class="text-blue-400">过渡动效测试</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右侧：设计原理、数学常数拆解及物理释义 (占 5 列) -->
+    <section class="lg:col-span-5 flex flex-col gap-6">
+      
+      <!-- 卡片 1: 几何解构与物理学隐喻 -->
+      <div class="bg-blueprint-surface border border-blueprint-grid p-6 rounded-xl flex flex-col gap-4">
+        <h2 class="text-sm font-bold tracking-wider text-blueprint-slate border-b border-blueprint-grid pb-2 uppercase">
+          DESIGN ANATOMY (设计解构)
+        </h2>
+        
+        <div class="flex flex-col gap-3">
+          <!-- 概念 1 -->
+          <div class="concept-item p-3 border border-blueprint-grid/50 rounded-lg cursor-pointer" id="conceptHex">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 border border-slate-400 rounded-sm"></span>
+              <span class="text-sm font-semibold text-white">苯环外框 (六边形边界)</span>
+            </div>
+            <p class="text-xs text-blueprint-slate mt-1.5 leading-relaxed">
+              采用外切 <span class="mono-num">120px</span> 绝对正方形，以标准 <span class="mono-num">30°/60°</span> 夹角构建正六边形。
+            </p>
+            <p class="text-[11px] text-blue-400 mt-1 font-mono">
+              [物理象征]：代表装置物理承压极限边界、高分子晶胞与化工行业第一性物理公理底座。
+            </p>
+          </div>
+
+          <!-- 概念 2 -->
+          <div class="concept-item p-3 border border-blueprint-grid/50 rounded-lg cursor-pointer" id="conceptCurve">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-0.5 bg-blue-500 rounded"></span>
+              <span class="text-sm font-semibold text-white">贝塞尔控制流线 (C² 连续过渡)</span>
+            </div>
+            <p class="text-xs text-blueprint-slate mt-1.5 leading-relaxed">
+              在起点 <span class="mono-num">(30,80)</span> 到终点 <span class="mono-num">(90,40)</span> 之间，通过 4 个控制点拉扯出一条具有 <span class="mono-num">C²</span> 高阶连续性的三次贝塞尔曲线。
+            </p>
+            <p class="text-[11px] text-blue-400 mt-1 font-mono">
+              [物理象征]：模拟物料在复杂管道阀门中的流动阻尼收敛态、AI 闭环决策的调优轨迹。
+            </p>
+          </div>
+
+          <!-- 概念 3 -->
+          <div class="concept-item p-3 border border-blueprint-grid/50 rounded-lg cursor-pointer" id="conceptCenter">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 bg-blueprint-green rounded-full"></span>
+              <span class="text-sm font-semibold text-white">质量守恒核心 (安定绿物理焦点)</span>
+            </div>
+            <p class="text-xs text-blueprint-slate mt-1.5 leading-relaxed">
+              严格固定于高维相态空间的圆心坐标 <span class="mono-num">(60,60)</span>，半径固定为 <span class="mono-num">10px</span>。
+            </p>
+            <p class="text-[11px] text-blue-400 mt-1 font-mono">
+              [物理象征]：守恒约束下的绝对平衡焦点，代表系统在多目标调控下的稳态寻优解。
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 卡片 2: SVG 代码导出面板 -->
+      <div class="bg-blueprint-surface border border-blueprint-grid p-6 rounded-xl flex flex-col gap-3">
+        <h3 class="text-sm font-bold tracking-wider text-blueprint-slate border-b border-blueprint-grid pb-2 uppercase">
+          RAW SVG EXPORTER (矢量源码导出)
+        </h3>
+        <p class="text-xs text-blueprint-slate">
+          该矢量代码为 100% 本地纯净矢量资源，不需要加载任何外部图片，支持在客户端无限无损放大。
+        </p>
+        <div class="relative bg-blueprint-dark border border-blueprint-grid rounded-lg p-3">
+          <pre class="text-[11px] font-mono text-emerald-400 overflow-x-auto max-h-[140px] leading-relaxed select-all" id="svgCode">
+&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="28" height="28"&gt;
+  &lt;polygon points="60,10 105,36 105,88 60,114 15,88 15,36" fill="none" stroke="#475569" stroke-width="5" stroke-linejoin="round"/&gt;
+  &lt;polygon points="60,20 96,40.8 96,82.4 60,103.2 24,82.4 24,40.8" fill="none" stroke="rgba(255, 255, 255, 0.05)" stroke-width="1.5" stroke-linejoin="round"/&gt;
+  &lt;path d="M 30,80 C 15,45 60,20 60,60 C 60,100 105,75 90,40" fill="none" stroke="#3B82F6" stroke-width="6" stroke-linecap="round"/&gt;
+  &lt;circle cx="60" cy="60" r="10" fill="#10B981" stroke="#161920" stroke-width="3"/&gt;
+&lt;/svg&gt;</pre>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- 页脚版权与审计标志 -->
+  <footer class="border-t border-blueprint-grid pt-4 mt-8 flex flex-col md:flex-row justify-between items-center text-xs text-blueprint-slate">
+    <span>工智策·CogniPlant 全案视觉资产设计委员会</span>
+    <span class="mono-num mt-2 md:mt-0">SPEC_HASH: SHA256-CP9F20260528A</span>
+  </footer>
+
+  <!-- 交互逻辑控制 -->
+  <script>
+    // 视图状态控制变量
+    let scale = 3.5;
+    let isDragging = false;
+    let startX, startY;
+    let translateX = 0, translateY = 0;
+
+    // DOM 元素引用获取
+    const zoomWrapper = document.getElementById('zoomWrapper');
+    const zoomRange = document.getElementById('zoomRange');
+    const zoomVal = document.getElementById('zoomVal');
+    const blueprintContainer = document.getElementById('blueprintContainer');
+    const btnReset = document.getElementById('btnReset');
+
+    // 辅助特征线 DOM
+    const assistGrid = document.getElementById('assistGrid');
+    const assistBezier = document.getElementById('assistBezier');
+    const assistCoords = document.getElementById('assistCoordinates');
+    const geoCurve = document.getElementById('geoCurve');
+
+    // 多边形图元高亮组
+    const geoHexagon = document.getElementById('geoHexagon');
+    const geoCenter = document.getElementById('geoCenter');
+
+    // 坐标探针组件
+    const probeX = document.getElementById('probeX');
+    const probeY = document.getElementById('probeY');
+
+    // 1. 无级自由缩放与拖拽重绘控制
+    function updateTransform() {
+      zoomWrapper.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
+    }
+
+    // 监听拖拽条改变缩放值
+    zoomRange.addEventListener('input', (e) => {
+      scale = parseFloat(e.target.value);
+      zoomVal.textContent = `${Math.round(scale * 100)}%`;
+      updateTransform();
+    });
+
+    // 鼠标画布内拖拽行为注册 (Pan & Tilt Mock)
+    blueprintContainer.addEventListener('mousedown', (e) => {
+      isDragging = true;
+      startX = e.clientX - translateX;
+      startY = e.clientY - translateY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      translateX = e.clientX - startX;
+      translateY = e.clientY - startY;
+      updateTransform();
+    });
+
+    window.addEventListener('mouseup', () => {
+      isDragging = false;
+    });
+
+    // 探针位置追踪
+    blueprintContainer.addEventListener('mousemove', (e) => {
+      const rect = blueprintContainer.getBoundingClientRect();
+      const relativeX = e.clientX - rect.left;
+      const relativeY = e.clientY - rect.top;
+      
+      // 逆变换求得在 120x120 视口坐标系中的绝对坐标点
+      const centerOffsetX = relativeX - rect.width / 2;
+      const centerOffsetY = relativeY - rect.height / 2;
+      
+      const realX = Math.round(60 + (centerOffsetX - translateX) / (scale * (rect.width / 240)));
+      const realY = Math.round(60 + (centerOffsetY - translateY) / (scale * (rect.height / 240)));
+
+      if (realX >= 0 && realX <= 120 && realY >= 0 && realY <= 120) {
+        probeX.textContent = String(realX).padStart(2, '0');
+        probeY.textContent = String(realY).padStart(2, '0');
+      }
+    });
+
+    // 重置画板
+    btnReset.addEventListener('click', () => {
+      scale = 3.5;
+      translateX = 0;
+      translateY = 0;
+      zoomRange.value = 3.5;
+      zoomVal.textContent = '350%';
+      updateTransform();
+    });
+
+    // 2. 辅助图层开关切换
+    document.getElementById('chkGrid').addEventListener('change', (e) => {
+      assistGrid.style.opacity = e.target.checked ? '1' : '0';
+    });
+    document.getElementById('chkBezier').addEventListener('change', (e) => {
+      assistBezier.style.opacity = e.target.checked ? '1' : '0';
+    });
+    document.getElementById('chkCoords').addEventListener('change', (e) => {
+      assistCoords.style.opacity = e.target.checked ? '1' : '0';
+    });
+    document.getElementById('chkAnim').addEventListener('change', (e) => {
+      if (e.target.checked) {
+        geoCurve.classList.add('animating-path');
+      } else {
+        geoCurve.classList.remove('animating-path');
+      }
+    });
+
+    // 3. 右侧卡片悬停联动
+    function setupConceptHover(elementId, targetSvgElement, hoverStrokeColor) {
+      const element = document.getElementById(elementId);
+      const originalStroke = targetSvgElement.getAttribute('stroke');
+      const originalStrokeWidth = targetSvgElement.getAttribute('stroke-width');
+
+      element.addEventListener('mouseenter', () => {
+        targetSvgElement.setAttribute('stroke', hoverStrokeColor);
+        targetSvgElement.setAttribute('stroke-width', parseFloat(originalStrokeWidth) + 1.5);
+      });
+
+      element.addEventListener('mouseleave', () => {
+        targetSvgElement.setAttribute('stroke', originalStroke);
+        targetSvgElement.setAttribute('stroke-width', originalStrokeWidth);
+      });
+    }
+
+    setupConceptHover('conceptHex', geoHexagon, '#F43F5E'); // 悬停苯环：框变暗红
+    setupConceptHover('conceptCurve', geoCurve, '#10B981');  // 悬停曲线：流线变绿
+    setupConceptHover('conceptCenter', geoCenter, '#F59E0B'); // 悬停焦点：圆心变琥珀
+  </script>
+</body>
+</html>

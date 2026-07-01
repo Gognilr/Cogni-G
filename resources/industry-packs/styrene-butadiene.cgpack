@@ -1,0 +1,1002 @@
+{
+  "manifest": {
+    "pack_id": "builtin-styrene-butadiene",
+    "pack_name": "苯乙烯/丁二烯抽提标准装置（预制模板）",
+    "industry": "styrene_butadiene",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "styrene_butadiene",
+    "created_at": "2026-06-22T01:09:11.879Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "dehydrogenation_reactor",
+        "class_name": "脱氢反应器",
+        "icon": "🔬",
+        "sort_order": 150,
+        "attr_template": [
+          {
+            "key": "catalyst_volume_m3",
+            "label": "催化剂装填量",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "catalyst_type",
+            "label": "催化剂类型",
+            "unit": "",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "steam_in",
+          "product_out"
+        ]
+      },
+      {
+        "class_code": "extractive_distillation",
+        "class_name": "萃取精馏塔（丁二烯抽提）",
+        "icon": "🔮",
+        "sort_order": 151,
+        "attr_template": [
+          {
+            "key": "solvent_type",
+            "label": "萃取溶剂",
+            "unit": "",
+            "type": "text",
+            "required": false
+          },
+          {
+            "key": "tray_count",
+            "label": "理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "c4_feed",
+          "solvent_in",
+          "bd_overhead",
+          "raffinate_out",
+          "solvent_recycle"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "SBX-EB",
+        "area_name": "乙苯脱氢区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "SBX-SM",
+        "area_name": "苯乙烯精馏区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "SBX-BD",
+        "area_name": "丁二烯抽提区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "SBX-EB-DEHYDRO",
+        "stage_name": "乙苯脱氢",
+        "area_code": "SBX-EB",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SBX-SM-DIST",
+        "stage_name": "苯乙烯精馏",
+        "area_code": "SBX-SM",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "SBX-BD-EXTRACT",
+        "stage_name": "丁二烯萃取精馏",
+        "area_code": "SBX-BD",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-SBX-EB",
+        "material_name": "乙苯",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "苯乙烯原料乙苯（苯烷基化产物）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "sbx_rm_eb_purity",
+            "field_name": "乙苯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-SBX-C4",
+        "material_name": "裂解 C4 馏分",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "含丁二烯的裂解 C4",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "sbx_rm_bd_c4_content",
+            "field_name": "丁二烯含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-SBX-SM",
+        "product_name": "苯乙烯单体 SM",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "聚合级苯乙烯",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "sbx_prod_sm_purity",
+            "field_name": "纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-SBX-BD",
+        "product_name": "丁二烯 BD",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "聚合级丁二烯",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "sbx_prod_bd_purity",
+            "field_name": "纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-SBX-TOL",
+        "product_name": "副产甲苯",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "脱氢副产甲苯",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "sbx_prod_toluene_byprod",
+            "field_name": "甲苯含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "sbx_eb_dehydro_temp",
+        "field_name": "EB 脱氢反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 580,
+        "safe_range_max": 640,
+        "description": "乙苯脱氢反应器温度，决定苯乙烯转化率"
+      },
+      {
+        "field_code": "sbx_eb_dehydro_pressure",
+        "field_name": "脱氢反应压力",
+        "unit": "kPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": -50,
+        "safe_range_max": 50,
+        "description": "脱氢反应器表压（微负/常压操作）"
+      },
+      {
+        "field_code": "sbx_steam_eb_ratio",
+        "field_name": "水/乙苯摩尔比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 6,
+        "safe_range_max": 12,
+        "description": "稀释蒸汽与乙苯摩尔比，降低分压提高转化率"
+      },
+      {
+        "field_code": "sbx_eb_conversion",
+        "field_name": "乙苯单程转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 60,
+        "safe_range_max": 75,
+        "description": "乙苯脱氢单程转化率"
+      },
+      {
+        "field_code": "sbx_sm_selectivity",
+        "field_name": "苯乙烯选择性",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 92,
+        "safe_range_max": 97,
+        "description": "苯乙烯选择性（相对乙苯转化量）"
+      },
+      {
+        "field_code": "sbx_sm_distill_vac",
+        "field_name": "精馏真空度",
+        "unit": "kPa(a)",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 3,
+        "safe_range_max": 10,
+        "description": "苯乙烯精馏塔真空操作压力（防聚合）"
+      },
+      {
+        "field_code": "sbx_inhibitor_dose",
+        "field_name": "阻聚剂加注量",
+        "unit": "μg/g",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 50,
+        "description": "TBC/DNP 阻聚剂投加量"
+      },
+      {
+        "field_code": "sbx_rm_eb_purity",
+        "field_name": "乙苯纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "乙苯原料纯度"
+      },
+      {
+        "field_code": "sbx_rm_bd_c4_content",
+        "field_name": "C4 馏分丁二烯含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 40,
+        "safe_range_max": 60,
+        "description": "裂解 C4 中丁二烯含量（抽提进料）"
+      },
+      {
+        "field_code": "sbx_prod_sm_purity",
+        "field_name": "苯乙烯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.9,
+        "description": "苯乙烯单体纯度"
+      },
+      {
+        "field_code": "sbx_prod_bd_purity",
+        "field_name": "丁二烯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 99.7,
+        "description": "丁二烯产品纯度"
+      },
+      {
+        "field_code": "sbx_prod_toluene_byprod",
+        "field_name": "副产甲苯",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "脱氢副产甲苯含量"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "sbx_eb_dehydro_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_eb_dehydro_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_steam_eb_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_eb_conversion",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_sm_selectivity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_sm_distill_vac",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_inhibitor_dose",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "sbx_rm_eb_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sbx_rm_bd_c4_content",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sbx_prod_sm_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sbx_prod_bd_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sbx_prod_toluene_byprod",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "sbx_eb_dehydro_temp",
+        "param_name": "EB 脱氢反应温度",
+        "min_value": 550,
+        "max_value": 680,
+        "unit": "℃"
+      },
+      {
+        "param_code": "sbx_eb_conversion",
+        "param_name": "乙苯转化率",
+        "min_value": 40,
+        "max_value": 85,
+        "unit": "%"
+      },
+      {
+        "param_code": "sbx_sm_selectivity",
+        "param_name": "苯乙烯选择性",
+        "min_value": 85,
+        "max_value": 99,
+        "unit": "%"
+      },
+      {
+        "param_code": "sbx_sm_distill_vac",
+        "param_name": "精馏真空度",
+        "min_value": 1,
+        "max_value": 15,
+        "unit": "kPa(a)"
+      },
+      {
+        "param_code": "sbx_prod_sm_purity",
+        "param_name": "苯乙烯纯度",
+        "min_value": 99,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "sbx_prod_bd_purity",
+        "param_name": "丁二烯纯度",
+        "min_value": 98,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "sbx_steam_eb_ratio",
+        "param_name": "水/乙苯摩尔比",
+        "min_value": 4,
+        "max_value": 15,
+        "unit": ""
+      },
+      {
+        "param_code": "sbx_inhibitor_dose",
+        "param_name": "阻聚剂加注量",
+        "min_value": 0,
+        "max_value": 100,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "sbx_eb_dehydro_pressure",
+        "param_name": "脱氢反应压力",
+        "min_value": -80,
+        "max_value": 80,
+        "unit": "kPa"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "SBX-RULE-DEHYDRO-TEMP",
+        "rule_name": "EB 脱氢反应温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_eb_dehydro_temp",
+        "trigger_expression": "sbx_eb_dehydro_temp < 580 OR sbx_eb_dehydro_temp > 640",
+        "lower_bound": 580,
+        "upper_bound": 640,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "脱氢温度过高催化剂烧结/深度裂化生焦，过低转化率不足，越限阻断"
+      },
+      {
+        "rule_code": "SBX-RULE-DISTILL-VAC",
+        "rule_name": "苯乙烯精馏真空度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_sm_distill_vac",
+        "trigger_expression": "sbx_sm_distill_vac < 3 OR sbx_sm_distill_vac > 10",
+        "lower_bound": 3,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "苯乙烯须真空精馏以降低塔温防自聚，真空度破坏（压力升高）将使塔温上升触发苯乙烯爆聚堵塔，越限阻断"
+      },
+      {
+        "rule_code": "SBX-RULE-STEAM-RATIO",
+        "rule_name": "水/乙苯比下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_steam_eb_ratio",
+        "trigger_expression": "sbx_steam_eb_ratio < 6",
+        "lower_bound": 6,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "蒸汽比过低加剧结焦和催化剂失活"
+      },
+      {
+        "rule_code": "SBX-RULE-EB-CONVERSION",
+        "rule_name": "乙苯单程转化率范围约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_eb_conversion",
+        "trigger_expression": "sbx_eb_conversion < 60 OR sbx_eb_conversion > 75",
+        "lower_bound": 60,
+        "upper_bound": 75,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "乙苯转化率过低产能不足、过高选择性下降并加剧副反应，须维持在工艺窗口内"
+      },
+      {
+        "rule_code": "SBX-RULE-SM-SELECTIVITY",
+        "rule_name": "苯乙烯选择性下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_sm_selectivity",
+        "trigger_expression": "sbx_sm_selectivity < 92",
+        "lower_bound": 92,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "苯乙烯选择性偏低意味催化剂老化或温度过高致深度裂化，抬升副产甲苯/苯，提示复核"
+      },
+      {
+        "rule_code": "SBX-RULE-INHIBITOR",
+        "rule_name": "阻聚剂用量下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_inhibitor_dose",
+        "trigger_expression": "sbx_inhibitor_dose < 5",
+        "lower_bound": 5,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "阻聚剂投加不足有苯乙烯/丁二烯自聚堵塔与安全风险，须维持在下限以上"
+      },
+      {
+        "rule_code": "SBX-RULE-INHIBITOR-HIGH",
+        "rule_name": "阻聚剂过量约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_inhibitor_dose",
+        "trigger_expression": "sbx_inhibitor_dose > 50",
+        "lower_bound": null,
+        "upper_bound": 50,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "阻聚剂投加过量抬升成本并影响产品色度，提示复核投加量与塔温"
+      },
+      {
+        "rule_code": "SBX-RULE-SM-PURITY",
+        "rule_name": "苯乙烯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_prod_sm_purity",
+        "trigger_expression": "sbx_prod_sm_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "苯乙烯纯度须 ≥99.5%（聚合级），低于此值影响下游 PS/ABS/SBR 聚合"
+      },
+      {
+        "rule_code": "SBX-RULE-BD-PURITY",
+        "rule_name": "丁二烯纯度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_prod_bd_purity",
+        "trigger_expression": "sbx_prod_bd_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "丁二烯纯度须 ≥99%（聚合级）"
+      },
+      {
+        "rule_code": "SBX-RULE-TOLUENE",
+        "rule_name": "副产甲苯含量上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_prod_toluene_byprod",
+        "trigger_expression": "sbx_prod_toluene_byprod > 5",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "脱氢副产甲苯含量偏高反映深度裂化加剧（温度过高/选择性下降），提示复核反应温度"
+      },
+      {
+        "rule_code": "SBX-RULE-EB-PURITY",
+        "rule_name": "乙苯纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_rm_eb_purity",
+        "trigger_expression": "sbx_rm_eb_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "乙苯原料纯度偏低带入杂质影响脱氢选择性与苯乙烯纯度，须关注上游烷基化质量"
+      },
+      {
+        "rule_code": "SBX-RULE-BD-C4",
+        "rule_name": "C4 馏分丁二烯含量下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_rm_bd_c4_content",
+        "trigger_expression": "sbx_rm_bd_c4_content < 40",
+        "lower_bound": 40,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "裂解 C4 中丁二烯含量偏低降低抽提收率与经济性，须关注上游裂解 C4 来源"
+      },
+      {
+        "rule_code": "SBX-RULE-EB-LOAD",
+        "rule_name": "乙苯脱氢工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "SBX-EB-DEHYDRO",
+        "trigger_expression": "乙苯脱氢工段进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "乙苯脱氢工段（SBX-EB-DEHYDRO）超负荷将缩短停留时间、降低转化率并加大蒸汽消耗"
+      },
+      {
+        "rule_code": "SBX-RULE-EB-ENERGY",
+        "rule_name": "乙苯脱氢区蒸汽能耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "SBX-EB",
+        "trigger_expression": "脱氢区稀释蒸汽与过热蒸汽消耗不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "乙苯脱氢区（SBX-EB）高水/烃比导致蒸汽消耗大，超定额提示能源管理人员关注蒸汽系统与热回收"
+      },
+      {
+        "rule_code": "SBX-RULE-FORBIDDEN-TEMP-STEP",
+        "rule_name": "禁止脱氢反应温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "metric",
+        "target_scope_code": "sbx_eb_dehydro_temp",
+        "trigger_expression": "禁止在无安全确认流程下单次调整 EB 脱氢反应温度设定值超过 ±10℃",
+        "lower_bound": -10,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "脱氢温度单次大幅阶跃会引发催化剂热应力与选择性/生焦速率突变，超过 ±10℃ 须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "regen",
+        "label": "催化剂再生",
+        "applies_to_class": "dehydrogenation_reactor",
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为苯乙烯/丁二烯联合生产线。苯乙烯段：乙苯+过热蒸汽 → 脱氢反应器（Fe-K-Cr催化）→ 冷凝分离 → 真空精馏（苯乙烯/乙苯/甲苯）。丁二烯段：裂解C4 → NMP/DMF萃取精馏 → 脱溶剂 → 聚合级丁二烯。核心是脱氢温度/蒸汽比对转化率-选择性的权衡，以及苯乙烯精馏防聚合控制。主要产品为聚合级苯乙烯单体与丁二烯。请结合乙苯脱氢平衡与萃取精馏机理给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "sbx-f01",
+        "node_type": "source",
+        "display_name": "乙苯进料口",
+        "x": 80,
+        "y": 160,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "SBX-EB",
+        "parent_stage_code": "SBX-EB-DEHYDRO",
+        "equipment_class": null,
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-f02",
+        "node_type": "source",
+        "display_name": "裂解C4进料口",
+        "x": 80,
+        "y": 400,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-02",
+        "parent_area_code": "SBX-BD",
+        "parent_stage_code": "SBX-BD-EXTRACT",
+        "equipment_class": null,
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-r101",
+        "node_type": "reactor",
+        "display_name": "EB 脱氢反应器",
+        "x": 320,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "SBX-EB",
+        "parent_stage_code": "SBX-EB-DEHYDRO",
+        "equipment_class": "dehydrogenation_reactor",
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-e101",
+        "node_type": "heat-exchanger",
+        "display_name": "脱氢产物冷凝器",
+        "x": 520,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-101",
+        "parent_area_code": "SBX-EB",
+        "parent_stage_code": "SBX-EB-DEHYDRO",
+        "equipment_class": "heat_exchanger",
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-c101",
+        "node_type": "fractionator",
+        "display_name": "苯乙烯精馏塔",
+        "x": 720,
+        "y": 100,
+        "z": 0,
+        "unit": "kPa",
+        "node_code": "C-101",
+        "parent_area_code": "SBX-SM",
+        "parent_stage_code": "SBX-SM-DIST",
+        "equipment_class": "fractionator",
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-c102",
+        "node_type": "fractionator",
+        "display_name": "乙苯回收塔",
+        "x": 720,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-102",
+        "parent_area_code": "SBX-SM",
+        "parent_stage_code": "SBX-SM-DIST",
+        "equipment_class": "fractionator",
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-t201",
+        "node_type": "tower",
+        "display_name": "丁二烯萃取精馏塔",
+        "x": 320,
+        "y": 400,
+        "z": 0,
+        "unit": "",
+        "node_code": "T-201",
+        "parent_area_code": "SBX-BD",
+        "parent_stage_code": "SBX-BD-EXTRACT",
+        "equipment_class": "extractive_distillation",
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-c201",
+        "node_type": "fractionator",
+        "display_name": "丁二烯脱溶塔",
+        "x": 520,
+        "y": 400,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-201",
+        "parent_area_code": "SBX-BD",
+        "parent_stage_code": "SBX-BD-EXTRACT",
+        "equipment_class": "fractionator",
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-s01",
+        "node_type": "sink",
+        "display_name": "苯乙烯产品出口",
+        "x": 920,
+        "y": 100,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "SBX-SM",
+        "parent_stage_code": "SBX-SM-DIST",
+        "equipment_class": null,
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-s02",
+        "node_type": "sink",
+        "display_name": "丁二烯产品出口",
+        "x": 720,
+        "y": 400,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "SBX-BD",
+        "parent_stage_code": "SBX-BD-EXTRACT",
+        "equipment_class": null,
+        "process_code": "styrene_butadiene"
+      },
+      {
+        "node_id": "sbx-s03",
+        "node_type": "sink",
+        "display_name": "甲苯/重组分出口",
+        "x": 920,
+        "y": 260,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "SBX-SM",
+        "parent_stage_code": "SBX-SM-DIST",
+        "equipment_class": null,
+        "process_code": "styrene_butadiene"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "sbxe-f01-r101",
+        "from_node": "sbx-f01",
+        "to_node": "sbx-r101",
+        "edge_type": "material",
+        "medium": "乙苯+蒸汽",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-r101-e101",
+        "from_node": "sbx-r101",
+        "to_node": "sbx-e101",
+        "edge_type": "material",
+        "medium": "脱氢产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-e101-c101",
+        "from_node": "sbx-e101",
+        "to_node": "sbx-c101",
+        "edge_type": "material",
+        "medium": "冷凝液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-c101-s01",
+        "from_node": "sbx-c101",
+        "to_node": "sbx-s01",
+        "edge_type": "material",
+        "medium": "苯乙烯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-c101-c102",
+        "from_node": "sbx-c101",
+        "to_node": "sbx-c102",
+        "edge_type": "material",
+        "medium": "乙苯+甲苯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-c102-r101",
+        "from_node": "sbx-c102",
+        "to_node": "sbx-r101",
+        "edge_type": "material",
+        "medium": "回收乙苯",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "sbxe-c102-s03",
+        "from_node": "sbx-c102",
+        "to_node": "sbx-s03",
+        "edge_type": "material",
+        "medium": "甲苯/重组分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-f02-t201",
+        "from_node": "sbx-f02",
+        "to_node": "sbx-t201",
+        "edge_type": "material",
+        "medium": "裂解C4",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-t201-c201",
+        "from_node": "sbx-t201",
+        "to_node": "sbx-c201",
+        "edge_type": "material",
+        "medium": "粗丁二烯+溶剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-c201-s02",
+        "from_node": "sbx-c201",
+        "to_node": "sbx-s02",
+        "edge_type": "material",
+        "medium": "丁二烯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "sbxe-c201-t201",
+        "from_node": "sbx-c201",
+        "to_node": "sbx-t201",
+        "edge_type": "material",
+        "medium": "贫溶剂回用",
+        "is_feedback_loop": 1
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "sbx-f01",
+        "field_code": "sbx_rm_eb_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-f02",
+        "field_code": "sbx_rm_bd_c4_content",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-r101",
+        "field_code": "sbx_eb_dehydro_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-r101",
+        "field_code": "sbx_eb_dehydro_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-r101",
+        "field_code": "sbx_steam_eb_ratio",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-r101",
+        "field_code": "sbx_eb_conversion",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-r101",
+        "field_code": "sbx_sm_selectivity",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-c101",
+        "field_code": "sbx_sm_distill_vac",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-c101",
+        "field_code": "sbx_inhibitor_dose",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-s01",
+        "field_code": "sbx_prod_sm_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-s02",
+        "field_code": "sbx_prod_bd_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "sbx-s03",
+        "field_code": "sbx_prod_toluene_byprod",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "a692a4475a6e748a23b8e9ace1118b6c7c9f9d51d3c381bc189e38927730f851"
+}

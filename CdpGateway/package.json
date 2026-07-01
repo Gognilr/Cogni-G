@@ -1,0 +1,51 @@
+{
+  "name": "cdp-gateway",
+  "version": "1.0.0",
+  "description": "工智策·外发网关 — CDP 离线分析外发程序",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "dev": "concurrently \"tsc -w -p tsconfig.main.json\" \"electron .\"",
+    "build": "tsc -p tsconfig.main.json && electron-builder",
+    "start": "electron .",
+    "test": "echo \"No tests configured\" && exit 0",
+    "build:icon": "electron-icon-builder --input=./logo.png --output=./assets --flatten && copy assets\\icons\\1024x1024.png assets\\icons\\icon.png"
+  },
+  "build": {
+    "appId": "com.gongzhice.cdp-gateway",
+    "productName": "工智策·外发网关",
+    "directories": {
+      "output": "dist-build",
+      "buildResources": "assets/icons"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icons/icon.ico"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "assets/icons/icon.icns"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/icons/icon.ico",
+      "uninstallerIcon": "assets/icons/icon.ico"
+    },
+    "files": [
+      "dist/**/*",
+      "src/renderer/**/*",
+      "assets/icons/**/*"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "concurrently": "^8.0.0",
+    "electron": "^28.0.0",
+    "electron-builder": "^24.0.0",
+    "electron-icon-builder": "^2.0.1",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "electron-store": "^8.1.0"
+  }
+}

@@ -1,0 +1,230 @@
+工智策·本地离线抗疲劳字体操作手册 (全栈离线打包版)
+一、 工效学设计背景与收益
+在化工装置高负荷运转及事故预警阶段，工艺总工、研究人员需要长时间注视密集的温、压、流量数值。若使用系统默认字体，极易引发以下工效学痛点：
+数字视觉错觉：由于传统字形中，0 与大写字母 O、1 与小写字母 l、3 与 8 过于相似，高频扫视下极易读错或看漏小数点。
+光晕效应与残像：高对比度的暗色背景下，笔画过粗的常规文字会产生边缘光晕发散（Halation），引发眼球晶状体频繁调焦，进而导致视觉疲劳。
+数字抖动疲劳：非等宽数字在数据刷新或横向比对时，小数点位置会发生微弱的水平左右抖动，引起视疲劳。
+1.1 本规范采用的“Latin 字符子集”技术
+极小体积 (56KB)：传统的全中文字体包通常在 8MB ~ 20MB 之间，这会导致断网单机软件加载极慢、拖慢 Electron 启动速度。本手册采用 Fontsource Latin 子集 woff2 技术，将四个核心字体包合并压缩至 56KB。
+分工回退表现：
+英文与数字：强制应用 Inter 与 JetBrains Mono（保证数字绝对等宽、0 带斜线、1 带底托，从根本上解决数字混淆与抖动）。
+中文汉字：自动回退并应用 Windows 系统自带的、支持 DirectWrite 硬件加速的 微软雅黑 (Microsoft YaHei)，完美平衡性能与阅读体验。
+二、 自动化下载脚本代码 (download-fonts.js)
+为了让你免去手动下载 Woff2 格式文件的繁琐，此脚本包含双通道 HTTPS 容灾机制，在执行时会自动探路：若主通道（UNPKG）连接超时或受阻，将自动切换到备用通道（jsDelivr-Fastly CDN）进行下载。
+请在工智策项目的根目录（即 package.json 所在目录）下新建一个名为 download-fonts.js 的文件，并将以下完整生产级代码复制进去：
+/**
+ * 工智策离线字体自动化部署脚本 (download-fonts.js)
+ * 特性：双镜像冗余备用通道，HTTPS 重定向自动追踪，纯原生无外部依赖
+ * 用法：在项目根目录下执行 `node download-fonts.js`
+ */
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+
+// 确定字体保存的目标静态目录 (与项目 renderer 路径一致)
+const TARGET_DIR = path.join(__dirname, 'src', 'renderer', 'assets', 'fonts');
+
+// 字体配置组 (Fontsource 精简版 Latin 字符集 woff2 规范)
+const FONTS_CONFIG = [
+  {
+    name: 'Inter-Regular.woff2',
+    primary: '[https://unpkg.com/@fontsource/inter@5.0.17/files/inter-latin-400-normal.woff2](https://unpkg.com/@fontsource/inter@5.0.17/files/inter-latin-400-normal.woff2)',
+    backup: '[https://fastly.jsdelivr.net/npm/@fontsource/inter@5.0.17/files/inter-latin-400-normal.woff2](https://fastly.jsdelivr.net/npm/@fontsource/inter@5.0.17/files/inter-latin-400-normal.woff2)'
+  },
+  {
+    name: 'Inter-SemiBold.woff2',
+    primary: '[https://unpkg.com/@fontsource/inter@5.0.17/files/inter-latin-600-normal.woff2](https://unpkg.com/@fontsource/inter@5.0.17/files/inter-latin-600-normal.woff2)',
+    backup: '[https://fastly.jsdelivr.net/npm/@fontsource/inter@5.0.17/files/inter-latin-600-normal.woff2](https://fastly.jsdelivr.net/npm/@fontsource/inter@5.0.17/files/inter-latin-600-normal.woff2)'
+  },
+  {
+    name: 'JetBrainsMono-Regular.woff2',
+    primary: '[https://unpkg.com/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-400-normal.woff2](https://unpkg.com/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-400-normal.woff2)',
+    backup: '[https://fastly.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-400-normal.woff2](https://fastly.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-400-normal.woff2)'
+  },
+  {
+    name: 'JetBrainsMono-Bold.woff2',
+    primary: '[https://unpkg.com/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-700-normal.woff2](https://unpkg.com/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-700-normal.woff2)',
+    backup: '[https://fastly.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-700-normal.woff2](https://fastly.jsdelivr.net/npm/@fontsource/jetbrains-mono@5.0.17/files/jetbrains-mono-latin-700-normal.woff2)'
+  }
+];
+
+// 递归确保目录存在
+if (!fs.existsSync(TARGET_DIR)) {
+  fs.mkdirSync(TARGET_DIR, { recursive: true });
+  console.log(`[INFO] 成功建立离线存储资产夹: ${TARGET_DIR}`);
+}
+
+/**
+ * 核心：支持自动重定向和超时机制的 HTTPS 下载函数
+ */
+function download(url, dest) {
+  return new Promise((resolve, reject) => {
+    const file = fs.createWriteStream(dest);
+    
+    const request = https.get(url, { timeout: 15000 }, (response) => {
+      // 追踪 HTTP 301/302 重定向
+      if (response.statusCode === 301 || response.statusCode === 302) {
+        file.close();
+        fs.unlinkSync(dest); // 清理临时空文件
+        return download(response.headers.location, dest).then(resolve).catch(reject);
+      }
+
+      if (response.statusCode !== 200) {
+        file.close();
+        fs.unlink(dest, () => {});
+        return reject(new Error(`HTTP STATUS ${response.statusCode}`));
+      }
+
+      response.pipe(file);
+      
+      file.on('finish', () => {
+        file.close();
+        resolve();
+      });
+    });
+
+    request.on('error', (err) => {
+      file.close();
+      fs.unlink(dest, () => {});
+      reject(err);
+    });
+
+    request.on('timeout', () => {
+      request.destroy();
+      file.close();
+      fs.unlink(dest, () => {});
+      reject(new Error('请求超时'));
+    });
+  });
+}
+
+/**
+ * 带有备用镜像机制的下载流控制
+ */
+async function run() {
+  console.log('====================================================');
+  console.log('  工智策 100% 离线抗疲劳字体抓取服务 (联网开发端)  ');
+  console.log('====================================================\n');
+  
+  let successCount = 0;
+
+  for (const font of FONTS_CONFIG) {
+    const destPath = path.join(TARGET_DIR, font.name);
+    console.log(`[抓取中] 正在获取 ${font.name}...`);
+    
+    try {
+      // 优先从主源 (UNPKG) 下载
+      await download(font.primary, destPath);
+      console.log(`[✓ 成功] 已通过主通道载入: ${font.name}`);
+      successCount++;
+    } catch (primaryError) {
+      console.warn(`[⚠️ 提示] 主通道获取 ${font.name} 失败，正在切换至容灾备用源...`);
+      try {
+        // 备用源 (jsDelivr / Fastly)
+        await download(font.backup, destPath);
+        console.log(`[✓ 成功] 已通过备用通道成功救灾: ${font.name}`);
+        successCount++;
+      } catch (backupError) {
+        console.error(`[❌ 失败] 字体 ${font.name} 离线下载失败。`);
+        console.error(`       主通道异常: ${primaryError.message}`);
+        console.error(`       备用通道异常: ${backupError.message}`);
+      }
+    }
+  }
+
+  console.log('\n====================================================');
+  if (successCount === FONTS_CONFIG.length) {
+    console.log('  [SUCCESS] 所有离线抗疲劳字体已安全落盘并就绪！ ');
+    console.log('  请运行 `npm run build` 进行离线安装包编译打包。');
+  } else {
+    console.log(`  [WARNING] 抓取未全部完成 (${successCount}/${FONTS_CONFIG.length})`);
+    console.log('  请检查本地开发机代理设置或网络后重新运行。');
+  }
+  console.log('====================================================');
+}
+
+run();
+三、 本地 CSS 配置注入
+在离线字体拉取完成后，请打开 src/renderer/styles.css，在最顶端引入以下注册规约代码：
+/* ==========================================================================
+   工智策本地离线抗疲劳字体载入（无需系统安装，100% 离线完美渲染）
+   ========================================================================== */
+
+/* 1. 基础文字体 Inter Regular (常规阅读，消光防疲劳) */
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 2. 基础文字体 Inter SemiBold (中粗体，标题/卡片头) */
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 3. 防视觉错觉等宽数字 JetBrains Mono Regular (常规数值表格) */
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./assets/fonts/JetBrainsMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 4. 防视觉错觉等宽数字 JetBrains Mono Bold (核心数据大屏/超警戒值数值) */
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./assets/fonts/JetBrainsMono-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* --- 修改全局字体链绑定 --- */
+:root {
+  /* 基础文字：优先使用本地 Inter，汉字回退至微软雅黑 */
+  --font-family-base: "Inter", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 数字与等宽：优先使用本地 JetBrains Mono，防错觉 */
+  --font-family-mono: "JetBrains Mono", "Roboto Mono", monospace;
+}
+四、 静态打包校验规约 (package.json)
+在打包工智策单机安装程序时，必须确保新增加的 src/renderer/assets/fonts 静态资源被完整复制打包进客户端沙箱中。
+打开项目的 package.json 文件，定位到 "build" 配置项，核实 "files" 部分是否包含该目录（由于默认配置已包含通配符 "src/renderer//*"，因此新创建的资产将自动被打包带走）：
+"build": {
+    "appId": "com.gongzhice.cdp-gateway",
+    "productName": "工智策·外发网关",
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "files": [
+      "dist/**/*",
+      "src/renderer/**/*",      // <-- 包含 renderer 下的所有层级，woff2 静态资产将自动打包
+      "assets/**/*"
+    ]
+  }
+五、 部署、验证与调试
+5.1 本地部署三步走（在开发机上）
+打开终端运行脚本：node download-fonts.js
+将第三节中的 CSS 追加到 src/renderer/styles.css 的最顶部。
+执行打包命令：npm run build。此时，带有内置字体的 .exe 文件将被编译出来。
+5.2 离线客户端验证（在完全断网的工控机上）
+安装并启动“工智策·外发网关”程序。
+检查数值表格（如 process_metric_values）：
+观察所有的数字（如 0 是否中间带斜线、1 的下方是否有小横托），如果是，说明 JetBrains Mono 加载成功。
+横向比对多行数据的数值，当数值变化刷新时，小数点是否保持在同一垂直直线上（不左右发生微弱抖动），如果是，说明等宽属性 tabular-nums 运行成功。
+若加载未生效，可在开发环境（npm run dev）中按快捷键 Ctrl + Shift + I（或 F12）呼出 Chromium 开发者工具：
+切换到 Network -> Font 面板，检查本地 Inter-*.woff2 与 JetBrainsMono-*.woff2 的加载状态是否为 200 (from disk cache)。
+查看 Elements -> Computed -> Rendered Fonts，确认英文与数字渲染所调用的是否为本地 JetBrains Mono。
+规范版本 | 密级 | 涉及模块 | 核心收益
+V2.1 (生产级) | 内部核心技术资产 | Renderer / styles.css / package.json | 消光防疲劳、杜绝高密数据视觉错觉、100% 离线完美加载

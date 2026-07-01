@@ -1,0 +1,246 @@
+import { ipcMain, BrowserWindow, dialog } from 'electron';
+import path from 'path';
+import os from 'os';
+import fs from 'fs';
+import crypto from 'crypto';
+import { IpcContext } from '../ipc-context';
+import { externalModelCallService } from '../../services/external-model-call-service';
+import { modelConfigService } from '../../services/model-config-service';
+import { cdpExportService } from '../../services/cdp-export-service';
+import { taskRepository } from '../../repositories/task-repository';
+import { settingsRepository } from '../../repositories/settings-repository';
+import { auditRepository } from '../../repositories/audit-repository';
+import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
+import { consumeCapabilityOrErr } from '../ipc-capability-guard';
+import { licenseService } from '../../services/license-service';
+import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+import { mqEnqueue, mqGetStatus } from '../model-queue';
+
+export function registerModelHandlers(ctx: IpcContext): void {
+
+  ipcMain.handle('model:setConfig', (_event, config: any) => {
+    externalModelCallService.setConfig(config);
+    return externalModelCallService.getConfig();
+  });
+
+  ipcMain.handle('model:getConfig', () => {
+    return externalModelCallService.getConfig();
+  });
+
+  ipcMain.handle('model:callExternalModel', async (event, taskId: number, operatorName: string, capabilityToken?: string) => {
+    // DR-10：IPC 窗口 ID 来源校验
+    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'model:callExternalModel', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
+      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源，请求已拒绝');
+    }
+    ctx.requireAuth();
+    // T4 Capability 强制验证（B-4：统一守卫）
+    const capErr1 = consumeCapabilityOrErr(capabilityToken, 'model:callExternalModel', { targetType: 'analysis_task', targetId: taskId, operatorName });
+    if (capErr1) return capErr1;
+    // DR-4：令牌桶限流
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'model:callExternalModel' }) });
+      return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁，请稍后再试（每分钟最多 30 次）');
+    }
+    const activeConfig = modelConfigService.getActiveProviderConfig();
+    if (activeConfig) {
+      externalModelCallService.setConfig(activeConfig);
+    }
+    return externalModelCallService.callExternalModel(taskId, operatorName);
+  });
+
+  ipcMain.handle('model:enqueue', (_event, taskId: number, operatorName: string, capabilityToken?: string, providerIds?: string[]) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    // T4 Capability 强制验证（model:enqueue 是前端实际使用的模型调用入口）（B-4：统一守卫）
+    const capErr2 = consumeCapabilityOrErr(capabilityToken, 'model:enqueue', { targetType: 'analysis_task', targetId: taskId, operatorName });
+    if (capErr2) return capErr2;
+    // F 多模型：仅当勾选 ≥2 个 provider（并行仲裁）时校验许可证；
+    // 基础单模型分析不受限制，确保标准版用户可正常使用核心分析功能。
+    const _pids = Array.isArray(providerIds) ? providerIds.filter(p => typeof p === 'string' && p) : [];
+    if (_pids.length >= 2) {
+      try { licenseService.requireFeature('multi.model.dispatch'); } catch (e) {
+        return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
+      }
+    }
+    // DR-4：令牌桶限流
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'model:enqueue' }) });
+      return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁，请稍后再试（每分钟最多 30 次）');
+    }
+    return mqEnqueue(taskId, operatorName, _pids.length >= 2 ? _pids : undefined);
+  });
+  ipcMain.handle('model:queueStatus', () => mqGetStatus());
+
+  // 安全修复：向渲染层返回 provider 时永远剥离 api_key 明文。
+  // 前端只需知道密钥"是否已配置"，不需要明文——测试连接和实际调用均在主进程完成。
+  const maskProvider = (p: unknown) => {
+    if (!p) return p;
+    const rec = p as Record<string, unknown>;
+    const { api_key, ...safe } = rec;
+    return { ...safe, api_key_configured: !!(api_key && String(api_key).length > 4) };
+  };
+
+  ipcMain.handle('model:listProviders', () => {
+    return (modelConfigService.listProviders() as unknown as Array<unknown>).map(maskProvider);
+  });
+
+  ipcMain.handle('model:getProvider', (_event, id: string) => {
+    return maskProvider(modelConfigService.getProvider(id) as unknown);
+  });
+
+  ipcMain.handle('model:saveProvider', (_event, config: any) => {
+    // 如果前端没有传入新 api_key（字段缺失或为占位符），保留原来存储的密钥
+    const existing = modelConfigService.getProvider(config.id) as Record<string, unknown> | null;
+    if (!config.api_key || config.api_key === '••••••••' || config.api_key === '') {
+      if (existing && existing['api_key']) {
+        config.api_key = existing['api_key'];
+      }
+    }
+    return modelConfigService.saveProvider(config);
+  });
+
+  ipcMain.handle('model:deleteProvider', (_event, id: string) => {
+    return modelConfigService.deleteProvider(id);
+  });
+
+  ipcMain.handle('model:setDefaultProvider', (_event, id: string) => {
+    return modelConfigService.setDefaultProvider(id);
+  });
+
+  ipcMain.handle('model:testConnection', async (_event, id: string) => {
+    return modelConfigService.testConnection(id);
+  });
+
+  ipcMain.handle('model:getActiveConfig', () => {
+    return modelConfigService.getActiveProviderConfig();
+  });
+
+  ipcMain.handle('model:resetProviders', () => {
+    modelConfigService.resetToPresets();
+    return (modelConfigService.listProviders() as unknown as Array<unknown>).map(maskProvider);
+  });
+
+  ipcMain.handle('model:listConfigs', () => {
+    return settingsRepository.listModelConfigs();
+  });
+
+  ipcMain.handle('model:upsertConfig', (_event, config: any) => {
+    settingsRepository.upsertModelConfig(config);
+    return true;
+  });
+
+  ipcMain.handle('model:deleteConfig', (_event, id: number) => {
+    settingsRepository.deleteModelConfig(id);
+    return true;
+  });
+
+  // F 真·多模型主流程：每模型仲裁 meta（决策中心分组视图读取）
+  ipcMain.handle('model:listArbitration', (_event, taskId: number) => {
+    return taskRepository.listModelArbitration(taskId);
+  });
+
+  // ── CDP 离线数据包 IPC ────────────────────────────────────────────────────
+
+  ipcMain.handle('cdp:export', async (event, taskId: number, _exportDir: string, options: any, capabilityToken?: string) => {
+    // DR-10：IPC 窗口 ID 来源校验
+    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: '未知', detail_json: JSON.stringify({ op: 'cdp:export', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
+      return { ok: false, errorCode: 'IPC_UNAUTHORIZED_SENDER', error: '非法渲染进程来源，请求已拒绝' };
+    }
+    ctx.requireAuth();
+    // P3-T1: 许可证功能守卫
+    try { licenseService.requireFeature('offline.cdp'); } catch (e) {
+      return { ok: false, errorCode: 'FEATURE_NOT_LICENSED', error: (e as Error).message };
+    }
+    // T4 Capability 强制验证
+    try { capabilityManager.consume(capabilityToken || '', 'cdp:export'); } catch (e) {
+      const err = e as CapabilityError | CapabilityExpiredError;
+      auditRepository.writeAuditLog({ action_code: 'capability_rejected', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: '未知', detail_json: JSON.stringify({ op: 'cdp:export', reason: err.message }) });
+      return { ok: false, errorCode: err.errorCode || IPC_ERROR_CODES.CAPABILITY_REQUIRED, error: err.message };
+    }
+    // DR-4：令牌桶限流
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: '未知', detail_json: JSON.stringify({ op: 'cdp:export' }) });
+      return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', error: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
+    }
+    try {
+      const task = taskRepository.getTaskById(taskId);
+      const safeCode = task
+        ? task.task_code.replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_')
+        : `task_${taskId}`;
+      const defaultName = `${safeCode}.cdp`;
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: '导出 CDP 离线文件',
+        defaultPath: path.join(os.homedir(), 'Desktop', defaultName),
+        filters: [{ name: 'CDP 离线数据包', extensions: ['cdp'] }],
+      });
+      if (canceled || !filePath) return { canceled: true };
+      const result = cdpExportService.exportTaskToPath(taskId, filePath, options || {});
+      return { ok: true, filePath: result.filePath, fileHash: result.fileHash };
+    } catch (e: any) {
+      return { ok: false, error: (e as Error).message || '导出失败' };
+    }
+  });
+
+  ipcMain.handle('cdp:import', (_event, filePath: string) => {
+    ctx.requireAuth();
+    ctx.assertSafeFilePath(filePath);
+    return cdpExportService.importTask(filePath);
+  });
+
+  ipcMain.handle('cdp:verify', (_event, filePath: string) => {
+    ctx.assertSafeFilePath(filePath);
+    return cdpExportService.verifyFile(filePath);
+  });
+
+  ipcMain.handle('cdp:listExports', (_event, taskId: number) => {
+    return taskRepository.listExportLogs(taskId);
+  });
+
+  // 多选文件版：每个文件单独解析验证，返回 { ok, files:[{fileName,jsonText}], errors:[{fileName,error}] }
+  ipcMain.handle('cdp:pickResultFile', async () => {
+    try {
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: '选择离线分析结果文件（可多选）',
+        filters: [{ name: 'CDP 离线数据包 / JSON 结果', extensions: ['cdp', 'json'] }],
+        properties: ['openFile', 'multiSelections'],
+      });
+      if (canceled || !filePaths || filePaths.length === 0) return { canceled: true };
+
+      const files: Array<{ fileName: string; jsonText: string }> = [];
+      const errors: Array<{ fileName: string; error: string }> = [];
+
+      for (const fp of filePaths) {
+        const fileName = path.basename(fp);
+        try {
+          const buffer = fs.readFileSync(fp);
+          let jsonText: string;
+          // 检测 CDP1 magic bytes（4B magic + 32B SHA-256 + UTF-8 JSON）
+          if (buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === 'CDP1') {
+            if (buffer.length < 36) { errors.push({ fileName, error: 'CDP 文件损坏：长度不足' }); continue; }
+            const checksum = buffer.subarray(4, 36);
+            const payload = buffer.subarray(36);
+            const expectedHash = crypto.createHash('sha256').update(payload).digest();
+            if (!checksum.equals(expectedHash)) { errors.push({ fileName, error: 'CDP 文件校验失败：内容已被篡改' }); continue; }
+            jsonText = payload.toString('utf-8');
+          } else {
+            jsonText = buffer.toString('utf-8');
+          }
+          JSON.parse(jsonText); // 验证是否为合法 JSON
+          files.push({ fileName, jsonText });
+        } catch (e: any) {
+          console.error('[cdp:pickResultFile] 读取文件失败:', e);
+          errors.push({ fileName, error: '文件读取或解析失败，请确认文件格式正确' });
+        }
+      }
+
+      if (files.length === 0) {
+        return { ok: false, error: errors.length > 0 ? errors[0].error : '未读取到有效文件', errors };
+      }
+      return { ok: true, files, errors };
+    } catch (e: any) {
+      console.error('[cdp:pickResultFile]', e);
+      return { ok: false, error: '文件选择失败，请重试' };
+    }
+  });
+}

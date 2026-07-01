@@ -1,0 +1,345 @@
+import { getDatabase } from '../main/database';
+import { Recommendation, ExecutionFeedback } from '../shared/types';
+import { ExpertDecisionStatus, FeedbackStatus } from '../shared/enums';
+
+export class RecommendationRepository {
+  listRecommendationsByTask(taskId: number): Recommendation[] {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM recommendations WHERE task_id = ? ORDER BY priority_level DESC, id ASC'
+    ).all(taskId) as Recommendation[];
+  }
+
+  getRecommendationDetail(recommendationId: number): Recommendation | null {
+    const db = getDatabase();
+    return (db.prepare('SELECT * FROM recommendations WHERE id = ?').get(recommendationId) as Recommendation) || null;
+  }
+
+  saveRecommendations(taskId: number, recommendations: Omit<Recommendation, 'id' | 'created_at' | 'updated_at'>[]): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const stmt = db.prepare(`
+      INSERT INTO recommendations (task_id, recommendation_code, recommendation_type, goal_type, goal_text,
+        action_target_type, action_target_code, action_target_name, action_direction,
+        suggested_range_min, suggested_range_max, unit, priority_level, risk_level,
+        constraint_notes, risk_notes, evidence_rules_json, evidence_experiences_json,
+        evidence_cases_json, evidence_fields_json, model_reasoning_summary, confidence_level,
+        expert_decision_status, final_execution_value, expert_feedback_note,
+        block_reason, physics_check_passed,
+        self_check_flag, self_check_violation,
+        template_version_id, citations_json,
+        source_provider_id, source_model_name,
+        created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertMany = db.transaction((items: typeof recommendations) => {
+      for (const r of items) {
+        stmt.run(
+          taskId, r.recommendation_code, r.recommendation_type, r.goal_type, r.goal_text,
+          r.action_target_type, r.action_target_code, r.action_target_name, r.action_direction,
+          r.suggested_range_min ?? null, r.suggested_range_max ?? null, r.unit ?? null,
+          r.priority_level, r.risk_level,
+          r.constraint_notes ?? null, r.risk_notes ?? null,
+          r.evidence_rules_json ?? null, r.evidence_experiences_json ?? null,
+          r.evidence_cases_json ?? null, (r as any).evidence_fields_json ?? null,
+          r.model_reasoning_summary ?? null,
+          r.confidence_level, ExpertDecisionStatus.PENDING,
+          null, null,
+          (r as any).block_reason ?? null,
+          // 默认写 NULL（非图谱模式建议不显示 P1/P4 卡）；图谱模式由 setPhysicsCheckResult 显式回写 0/1
+          (r as any).physics_check_passed ?? null,
+          // P3-2：模型自检标记（0/1）+ 违规描述
+          (r as any).self_check_flag ?? 0,
+          (r as any).self_check_violation ?? null,
+          // P5-1：模板版本号埋点
+          (r as any).template_version_id ?? null,
+          // G9：知识引用脚注
+          (r as any).citations_json ?? null,
+          // F 多模型：建议来源模型维度（单发为 NULL → 决策中心维持单视图）
+          (r as any).source_provider_id ?? null,
+          (r as any).source_model_name ?? null,
+          now, now
+        );
+      }
+    });
+    insertMany(recommendations);
+  }
+
+  /**
+   * Phase 11-T3：写入单条建议的物理校验结果（P1/P4 双模态）。
+   * block_reason 非空 → P1 拦截；为 null → P4 通过。
+   * 由 ExternalModelCallService 图谱模式路径在保存建议后调用。
+   */
+  setPhysicsCheckResult(recommendationId: number, passed: boolean, blockReason: string | null): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE recommendations SET physics_check_passed = ?, block_reason = ?, updated_at = ? WHERE id = ?'
+    ).run(passed ? 1 : 0, blockReason ?? null, now, recommendationId);
+  }
+
+  /**
+   * 批量更新任务下所有建议的置信度等级。
+   * 在模型调用完成后，由 ExternalModelCallService 根据多维算法统一回写。
+   */
+  bulkUpdateConfidence(taskId: number, confidenceLevel: 'high' | 'medium' | 'low'): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE recommendations SET confidence_level = ?, updated_at = ? WHERE task_id = ?'
+    ).run(confidenceLevel, now, taskId);
+  }
+
+  /**
+   * P2-T2 批量写入任务下所有建议的综合可信度数值评分（0-1）。
+   * ML 预测完成后由 ExternalModelCallService 调用，与 confidence_level 并存。
+   */
+  bulkUpdateConfidenceScore(taskId: number, confidenceScore: number): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const clamped = Math.max(0, Math.min(1, confidenceScore));
+    db.prepare(
+      'UPDATE recommendations SET confidence_score = ?, updated_at = ? WHERE task_id = ?'
+    ).run(clamped, now, taskId);
+  }
+
+  /**
+   * ADV-1 批量写入任务下所有建议的 5 维 TrustScore 及维度明细。
+   * ML 预测完成后由 ExternalModelCallService 调用。
+   */
+  bulkUpdateTrustScore(taskId: number, trustScore: number, breakdownJson: string): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const clamped = Math.max(0, Math.min(1, trustScore));
+    db.prepare(
+      'UPDATE recommendations SET trust_score = ?, trust_score_breakdown_json = ?, updated_at = ? WHERE task_id = ?'
+    ).run(clamped, breakdownJson, now, taskId);
+  }
+
+  /**
+   * P2-T7：驳回时强制要求 rejection_tags_json 非空（至少一条标签）。
+   * 更新 expert_decision_status / final_execution_value / expert_feedback_note / rejection_tags_json。
+   */
+  decideRecommendation(recommendationId: number, params: {
+    expert_decision_status: ExpertDecisionStatus;
+    final_execution_value?: number;
+    expert_feedback_note?: string;
+    rejection_tags_json?: string | null;
+  }): Recommendation | null {
+    // 驳回时强制校验驳回原因非空
+    if (params.expert_decision_status === ExpertDecisionStatus.REJECTED) {
+      const tagsStr = params.rejection_tags_json;
+      if (!tagsStr) {
+        throw new Error('驳回建议时必须提供驳回原因标签（rejection_tags_json 不得为空）');
+      }
+      try {
+        const tags = JSON.parse(tagsStr);
+        if (!Array.isArray(tags) || tags.length === 0) {
+          throw new Error('驳回原因标签数组不得为空');
+        }
+      } catch (e: unknown) {
+        const message = e instanceof Error ? e.message : String(e);
+        throw new Error('驳回原因标签格式无效：' + message);
+      }
+    }
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE recommendations
+      SET expert_decision_status = ?, final_execution_value = ?, expert_feedback_note = ?,
+          rejection_tags_json = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      params.expert_decision_status,
+      params.final_execution_value ?? null,
+      params.expert_feedback_note ?? null,
+      params.rejection_tags_json ?? null,
+      now,
+      recommendationId,
+    );
+    return this.getRecommendationDetail(recommendationId);
+  }
+
+  saveExecutionFeedback(params: {
+    task_id: number;
+    recommendation_id?: number;
+    actual_execution_note?: string;
+    actual_result_summary?: string;
+    deviation_reason?: string;
+    feedback_user: string;
+    actual_values_json?: string;
+  }): ExecutionFeedback {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const result = db.prepare(`
+      INSERT INTO execution_feedbacks (task_id, recommendation_id, feedback_status, actual_execution_note,
+        actual_result_summary, deviation_reason, feedback_user, feedback_time, actual_values_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(params.task_id, params.recommendation_id || null, FeedbackStatus.COMPLETED,
+      params.actual_execution_note || null, params.actual_result_summary || null,
+      params.deviation_reason || null, params.feedback_user, now,
+      params.actual_values_json || null, now, now);
+    return db.prepare('SELECT * FROM execution_feedbacks WHERE id = ?').get(result.lastInsertRowid) as ExecutionFeedback;
+  }
+
+  getExecutionFeedbacksByTask(taskId: number): ExecutionFeedback[] {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM execution_feedbacks WHERE task_id = ? ORDER BY created_at DESC').all(taskId) as ExecutionFeedback[];
+  }
+
+  /**
+   * P2-T9 反馈样本权重分层：写入该任务所有执行反馈的 sample_class 和 sample_weight。
+   * 由 closedLoopService.completeReview() 根据偏差摘要统计结果自动调用。
+   *
+   * 分类规则：
+   *   A（正样本，weight=1.0）: rejected_count === 0
+   *   C（负样本，weight=2.0）: rejected_count / total >= 0.8
+   *   B（混合，weight=0.5）:   介于两者之间
+   */
+  updateTaskFeedbackSampleClass(taskId: number, sampleClass: 'A' | 'B' | 'C', sampleWeight: number): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE execution_feedbacks SET sample_class = ?, sample_weight = ?, updated_at = ? WHERE task_id = ?',
+    ).run(sampleClass, sampleWeight, now, taskId);
+  }
+
+  /**
+   * P2-T9 样本分层统计：按 sample_class 聚合执行反馈的样本数与平均权重。
+   * 供 ML 监控训练卡展示 A/B/C 三类样本分布。
+   */
+  getSampleClassStats(): Array<{
+    sample_class: 'A' | 'B' | 'C';
+    sample_count: number;
+    avg_weight: number;
+  }> {
+    const db = getDatabase();
+    return db
+      .prepare(
+        `SELECT sample_class, COUNT(*) AS sample_count, AVG(sample_weight) AS avg_weight
+         FROM execution_feedbacks
+         WHERE sample_class IS NOT NULL
+         GROUP BY sample_class
+         ORDER BY sample_class`,
+      )
+      .all() as Array<{ sample_class: 'A' | 'B' | 'C'; sample_count: number; avg_weight: number }>;
+  }
+
+  /**
+   * P2-T8 Few-Shot 注入：按任务 ID 列表查询已驳回且有标签的建议。
+   * 用于向 System Prompt 注入历史失败教训（rejection_history 占位符）。
+   *
+   * @param taskIds 目标任务 ID 数组（通常来自 CBR 相似案例）
+   * @param limit   最多返回记录数（上层再取前 3 格式化）
+   */
+  getRejectedRecommendationsForTasks(
+    taskIds: number[],
+    limit = 10,
+  ): Array<{
+    task_id: number;
+    task_name: string;
+    task_code: string;
+    action_target_name: string | null;
+    goal_text: string | null;
+    action_direction: string | null;
+    rejection_tags_json: string | null;
+    expert_feedback_note: string | null;
+  }> {
+    if (taskIds.length === 0) return [];
+    const db = getDatabase();
+    const placeholders = taskIds.map(() => '?').join(',');
+    return db.prepare(`
+      SELECT r.task_id, t.task_name, t.task_code,
+             r.action_target_name, r.goal_text, r.action_direction,
+             r.rejection_tags_json, r.expert_feedback_note
+      FROM recommendations r
+      JOIN analysis_tasks t ON t.id = r.task_id
+      WHERE r.task_id IN (${placeholders})
+        AND r.expert_decision_status = 'rejected'
+        AND r.rejection_tags_json IS NOT NULL
+      ORDER BY r.updated_at DESC
+      LIMIT ?
+    `).all([...taskIds, limit]) as Array<{
+      task_id: number;
+      task_name: string;
+      task_code: string;
+      action_target_name: string | null;
+      goal_text: string | null;
+      action_direction: string | null;
+      rejection_tags_json: string | null;
+      expert_feedback_note: string | null;
+    }>;
+  }
+
+  /**
+   * P1-5 负面经验注入：聚合高驳回率 (field+direction) 组合。
+   * 条件：同一 (action_target_code, action_direction) 总建议数 ≥ 3，驳回率 ≥ 60%。
+   * 返回按驳回率降序排列，上限 limit 条，供 buildNegativeExperienceBlock() 格式化注入。
+   */
+  aggregateRejectionPatterns(limit = 8): Array<{
+    action_target_code: string;
+    action_direction: string;
+    total_count: number;
+    rejected_count: number;
+    rejection_rate: number;
+  }> {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT
+        action_target_code,
+        action_direction,
+        COUNT(*) AS total_count,
+        SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END) AS rejected_count,
+        CAST(SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END) AS REAL) / COUNT(*) AS rejection_rate
+      FROM recommendations
+      GROUP BY action_target_code, action_direction
+      HAVING total_count >= 3 AND rejection_rate >= 0.6
+      ORDER BY rejection_rate DESC, total_count DESC
+      LIMIT ?
+    `).all(limit) as Array<{
+      action_target_code: string;
+      action_direction: string;
+      total_count: number;
+      rejected_count: number;
+      rejection_rate: number;
+    }>;
+  }
+
+  /**
+   * P2-3 SHAP 一致性：批量更新任务下所有建议的 shap_consistency + local_verification_json。
+   * consistency 为 null 时（E 集合为空）仅写入 local_verification_json（top_shap_fields 仍有价值）。
+   */
+  bulkUpdateShapConsistency(taskId: number, consistency: number | null, localVerificationJson: string): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE recommendations SET shap_consistency = ?, local_verification_json = ?, updated_at = ? WHERE task_id = ?'
+    ).run(consistency ?? null, localVerificationJson, now, taskId);
+  }
+
+  /**
+   * P2-2 ML 交叉验证裁判：批量写入任务下所有建议的本地裁判结论（"复核章"）。
+   * verdict 写入独立列便于 UI 查询；明细随 local_verification_json（与 P2-3 SHAP 合并存储）。
+   */
+  bulkUpdateVerificationVerdict(taskId: number, verdict: string): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE recommendations SET verification_verdict = ?, updated_at = ? WHERE task_id = ?'
+    ).run(verdict, now, taskId);
+  }
+
+  /**
+   * P2-4 可信度聚合：批量写入任务下所有建议的四分量加权聚合置信度。
+   */
+  bulkUpdateAggregatedConfidence(taskId: number, score: number): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const clamped = Math.max(0, Math.min(1, score));
+    db.prepare(
+      'UPDATE recommendations SET aggregated_confidence = ?, updated_at = ? WHERE task_id = ?'
+    ).run(clamped, now, taskId);
+  }
+}
+
+export const recommendationRepository = new RecommendationRepository();

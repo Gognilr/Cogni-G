@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策 · 全场景登录页风格矩阵</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  
+  <style>
+    /* ==========================================================================
+       CSS 变量动态主题系统 (Theme Variables)
+       ========================================================================== */
+    :root {
+      /* 默认主题：1. 深渊蓝图 (Abyssal Blueprint) - 毛玻璃+网格 */
+      --bg-page: #090C10;
+      --bg-card: rgba(20, 25, 32, 0.6);
+      --card-blur: blur(20px);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --card-radius: 16px;
+      --card-shadow: 0 30px 60px rgba(0, 0, 0, 0.6);
+      
+      --text-main: #FFFFFF;
+      --text-sub: #94A3B8;
+      
+      --input-bg: rgba(0, 0, 0, 0.3);
+      --input-border: rgba(255, 255, 255, 0.08);
+      --input-text: #E2E8F0;
+      --input-focus: #10B981;
+      
+      --btn-bg: #F59E0B;
+      --btn-text: #000000;
+      --btn-shadow: 0 4px 15px rgba(245, 158, 11, 0.2);
+      
+      --grid-dark-opacity: 1;
+      --grid-light-opacity: 0;
+      --ambient-glow: radial-gradient(circle, rgba(16, 185, 129, 0.06) 0%, transparent 60%);
+    }
+
+    /* 主题 2：极简白皮书 (Clinical Light) - 纯白+实验室风格 */
+    .theme-light {
+      --bg-page: #F4F6F9;
+      --bg-card: #FFFFFF;
+      --card-blur: none;
+      --card-border: #E2E8F0;
+      --card-radius: 12px;
+      --card-shadow: 0 20px 40px rgba(0, 0, 0, 0.08);
+      
+      --text-main: #0F172A;
+      --text-sub: #64748B;
+      
+      --input-bg: #F8FAFC;
+      --input-border: #CBD5E1;
+      --input-text: #0F172A;
+      --input-focus: #10B981;
+      
+      --btn-bg: #0F172A; /* 深炭灰按钮，对比极强 */
+      --btn-text: #FFFFFF;
+      --btn-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+      
+      --grid-dark-opacity: 0;
+      --grid-light-opacity: 1;
+      --ambient-glow: none;
+    }
+
+    /* 主题 3：硬核装甲 (Hardcore Armor) - 纯固态+无圆角 DCS 风格 */
+    .theme-armor {
+      --bg-page: #1E293B;
+      --bg-card: #0F172A;
+      --card-blur: none;
+      --card-border: #334155;
+      --card-radius: 0px; /* 极致硬朗，无圆角 */
+      --card-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+      
+      --text-main: #F8FAFC;
+      --text-sub: #64748B;
+      
+      --input-bg: #0B0F19; /* 凹陷感内阴影 */
+      --input-border: #1E293B;
+      --input-text: #10B981; /* 录入文字为终端绿 */
+      --input-focus: #F59E0B;
+      
+      --btn-bg: #334155;
+      --btn-text: #F59E0B;
+      --btn-shadow: none;
+      
+      --grid-dark-opacity: 0;
+      --grid-light-opacity: 0;
+      --ambient-glow: none;
+    }
+
+    /* 主题 4：全息矩阵 (Holo Matrix) - 纯黑+霓虹线框 */
+    .theme-matrix {
+      --bg-page: #000000;
+      --bg-card: transparent;
+      --card-blur: none;
+      --card-border: rgba(16, 185, 129, 0.3);
+      --card-radius: 8px;
+      --card-shadow: inset 0 0 20px rgba(16, 185, 129, 0.05), 0 0 20px rgba(16, 185, 129, 0.1);
+      
+      --text-main: #10B981;
+      --text-sub: #059669;
+      
+      --input-bg: rgba(16, 185, 129, 0.02);
+      --input-border: rgba(16, 185, 129, 0.2);
+      --input-text: #34D399;
+      --input-focus: #10B981;
+      
+      --btn-bg: transparent;
+      --btn-text: #F59E0B;
+      --btn-shadow: none;
+      --border-override: 1px solid #F59E0B;
+      
+      --grid-dark-opacity: 0.5;
+      --grid-light-opacity: 0;
+      --ambient-glow: radial-gradient(circle, rgba(16, 185, 129, 0.1) 0%, transparent 50%);
+    }
+
+    /* ==========================================================================
+       基础结构样式
+       ========================================================================== */
+    body {
+      margin: 0; height: 100vh;
+      background-color: var(--bg-page);
+      font-family: 'Inter', sans-serif;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; position: relative;
+      transition: background-color 0.4s ease;
+    }
+
+    /* 深色 CAD 网格 */
+    .grid-dark {
+      position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+      background-image: 
+        linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(rgba(255,255,255,0.015) 2px, transparent 2px),
+        linear-gradient(90deg, rgba(255,255,255,0.015) 2px, transparent 2px);
+      background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+      opacity: var(--grid-dark-opacity); transition: opacity 0.4s; z-index: 1;
+    }
+
+    /* 浅色点阵网格 */
+    .grid-light {
+      position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+      background-image: radial-gradient(#CBD5E1 1px, transparent 1px);
+      background-size: 24px 24px;
+      opacity: var(--grid-light-opacity); transition: opacity 0.4s; z-index: 1;
+    }
+
+    .ambient-glow {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 800px; height: 800px;
+      background: var(--ambient-glow);
+      pointer-events: none; z-index: 2; transition: background 0.4s;
+    }
+
+    .login-card {
+      position: relative; z-index: 10; width: 420px;
+      background: var(--bg-card);
+      backdrop-filter: var(--card-blur); -webkit-backdrop-filter: var(--card-blur);
+      border: 1px solid var(--card-border);
+      border-radius: var(--card-radius);
+      padding: 48px 40px;
+      box-shadow: var(--card-shadow);
+      display: flex; flex-direction: column; align-items: center;
+      transition: all 0.4s ease;
+    }
+
+    .input-field {
+      width: 100%;
+      background: var(--input-bg);
+      border: 1px solid var(--input-border);
+      border-radius: var(--card-radius);
+      padding: 14px 16px;
+      color: var(--input-text);
+      font-size: 14px; outline: none; margin-bottom: 20px;
+      transition: all 0.3s ease;
+    }
+    .input-field:focus {
+      border-color: var(--input-focus);
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.2);
+    }
+    .theme-armor .input-field { border-radius: 0; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5); }
+    .theme-matrix .input-field { border-radius: 4px; font-family: 'JetBrains Mono', monospace; }
+
+    .btn-submit {
+      width: 100%;
+      background: var(--btn-bg);
+      color: var(--btn-text);
+      border: var(--border-override, none);
+      border-radius: var(--card-radius);
+      padding: 14px; font-size: 15px; font-weight: 800;
+      letter-spacing: 0.1em; cursor: pointer; transition: all 0.2s;
+      margin-top: 12px;
+      box-shadow: var(--btn-shadow);
+    }
+    .btn-submit:hover { transform: translateY(-1px); filter: brightness(1.1); }
+    .theme-armor .btn-submit { border-radius: 0; border: 1px solid #475569; }
+    .theme-matrix .btn-submit { border-radius: 4px; }
+
+    /* 控制面板 */
+    .controls {
+      position: fixed; bottom: 30px; right: 30px; z-index: 100;
+      background: rgba(0,0,0,0.8); backdrop-filter: blur(10px);
+      border: 1px solid #334; border-radius: 12px; padding: 20px;
+      color: white; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    .btn-theme {
+      display: block; width: 100%; text-align: left; padding: 10px 16px;
+      background: transparent; border: 1px solid #445; border-radius: 6px;
+      color: #A0AAB2; margin-bottom: 8px; cursor: pointer; transition: all 0.2s;
+      font-size: 13px; font-weight: 600;
+    }
+    .btn-theme:hover { background: #222; color: white; }
+    .btn-theme.active { background: #10B981; color: #000; border-color: #10B981; }
+  </style>
+</head>
+<body>
+
+  <!-- 动态背景 -->
+  <div class="grid-dark"></div>
+  <div class="grid-light"></div>
+  <div class="ambient-glow"></div>
+
+  <!-- 登录卡片 -->
+  <div class="login-card">
+    
+    <!-- 统一的核心 Logo (绿 + 橘黄) -->
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 16px; margin-bottom: 40px;">
+      <svg viewBox="0 0 120 120" class="w-20 h-20" style="filter: drop-shadow(0 0 12px rgba(16, 185, 129, 0.2));">
+        <defs>
+          <linearGradient id="grad-cogni" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#10B981" />
+            <stop offset="100%" stop-color="#059669" />
+          </linearGradient>
+        </defs>
+        <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" 
+              fill="none" stroke="url(#grad-cogni)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="56" cy="60" r="9.5" fill="#F59E0B" />
+      </svg>
+      <div class="text-center">
+        <h2 class="text-2xl font-bold tracking-[0.2em] mb-1" style="color: var(--text-main); transition: color 0.4s;">工智策</h2>
+        <span class="font-mono text-[10px] tracking-widest" style="color: var(--text-sub); transition: color 0.4s;">COGNI-PLANT GATEWAY</span>
+      </div>
+    </div>
+
+    <!-- 表单区域 -->
+    <div class="w-full">
+      <label class="block text-[11px] font-bold mb-2 uppercase tracking-wider" style="color: var(--text-sub); transition: color 0.4s;">系统通行密钥 / Access Key</label>
+      <input type="password" class="input-field" placeholder="••••••••••••" value="admin123456">
+    </div>
+
+    <!-- 登录按钮 -->
+    <button class="btn-submit">挂载预测沙箱</button>
+    
+    <div class="mt-8 flex items-center justify-center gap-2 font-mono text-[10px] w-full" style="color: var(--text-sub); transition: color 0.4s;">
+      <div class="w-1.5 h-1.5 rounded-full animate-pulse" style="background: var(--input-focus);"></div>
+      SECURE OFFLINE TERMINAL
+    </div>
+  </div>
+
+  <!-- 浮动控制台 -->
+  <div class="controls">
+    <div class="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider border-b border-gray-700 pb-2">风格切换矩阵</div>
+    <button class="btn-theme active" onclick="setTheme('', this)">1. 深渊蓝图 (毛玻璃 + CAD网格)</button>
+    <button class="btn-theme" onclick="setTheme('theme-light', this)">2. 极简白皮书 (实验室明亮风)</button>
+    <button class="btn-theme" onclick="setTheme('theme-armor', this)">3. 硬核装甲 (DCS 操作台质感)</button>
+    <button class="btn-theme" onclick="setTheme('theme-matrix', this)">4. 全息矩阵 (极客线框风)</button>
+  </div>
+
+  <script>
+    function setTheme(themeClass, btn) {
+      // 移除旧主题
+      document.body.className = '';
+      if (themeClass) {
+        document.body.classList.add(themeClass);
+      }
+      
+      // 更新按钮状态
+      document.querySelectorAll('.btn-theme').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

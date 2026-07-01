@@ -1,0 +1,1145 @@
+{
+  "manifest": {
+    "pack_id": "builtin-mto",
+    "pack_name": "甲醇制烯烃 MTO 标准装置（预制模板）",
+    "industry": "methanol_to_olefins",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "mto",
+    "created_at": "2026-06-22T01:09:11.859Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "mto_fluidized_bed",
+        "class_name": "MTO 流化床反应器",
+        "icon": "🌋",
+        "sort_order": 93,
+        "attr_template": [
+          {
+            "key": "catalyst_inventory_t",
+            "label": "催化剂藏量",
+            "unit": "t",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "bed_height_m",
+            "label": "流化床高度",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "methanol_in",
+          "product_gas_out",
+          "spent_cat",
+          "regen_cat"
+        ]
+      },
+      {
+        "class_code": "mto_regenerator",
+        "class_name": "MTO 再生器",
+        "icon": "🔥",
+        "sort_order": 94,
+        "attr_template": [
+          {
+            "key": "coke_burn_capacity_kgh",
+            "label": "烧焦能力",
+            "unit": "kg/h",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "spent_cat_in",
+          "regen_cat_out",
+          "flue_gas"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "MTO-RXN",
+        "area_name": "反应-再生区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "MTO-QUENCH",
+        "area_name": "急冷洗涤区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "MTO-SEP",
+        "area_name": "分离精馏区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "MTO-RXN-REACT",
+        "stage_name": "MTO 反应",
+        "area_code": "MTO-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "MTO-RXN-REGEN",
+        "stage_name": "催化剂再生",
+        "area_code": "MTO-RXN",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "MTO-QUENCH-COOL",
+        "stage_name": "急冷洗涤",
+        "area_code": "MTO-QUENCH",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "MTO-SEP-FRAC",
+        "stage_name": "烯烃分离",
+        "area_code": "MTO-SEP",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-MTO-METHANOL",
+        "material_name": "甲醇",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "MTO 原料甲醇",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "mto_rm_methanol_purity",
+            "field_name": "甲醇纯度",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "mto_rm_methanol_water",
+            "field_name": "含水",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-MTO-ETHYLENE",
+        "product_name": "乙烯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "聚合级乙烯",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "mto_prod_ethylene_purity",
+            "field_name": "乙烯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-MTO-PROPYLENE",
+        "product_name": "丙烯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "聚合级丙烯",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "mto_prod_propylene_purity",
+            "field_name": "丙烯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "mto_reactor_temp",
+        "field_name": "MTO 反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 450,
+        "safe_range_max": 500,
+        "description": "MTO 流化床反应温度，影响烯烃选择性"
+      },
+      {
+        "field_code": "mto_reactor_pressure",
+        "field_name": "反应压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.1,
+        "safe_range_max": 0.3,
+        "description": "反应器操作压力，低压有利烯烃生成"
+      },
+      {
+        "field_code": "mto_methanol_conversion",
+        "field_name": "甲醇转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 100,
+        "description": "甲醇单程转化率"
+      },
+      {
+        "field_code": "mto_p_e_ratio",
+        "field_name": "丙烯乙烯比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.8,
+        "safe_range_max": 1.3,
+        "description": "丙烯/乙烯产率比，可调产品分布"
+      },
+      {
+        "field_code": "mto_regen_temp",
+        "field_name": "再生器温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 600,
+        "safe_range_max": 700,
+        "description": "催化剂再生烧焦温度"
+      },
+      {
+        "field_code": "mto_coke_rate",
+        "field_name": "催化剂积碳速率",
+        "unit": "%/h",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.5,
+        "safe_range_max": 3,
+        "description": "催化剂积碳速率，决定循环速率"
+      },
+      {
+        "field_code": "mto_cat_circ_rate",
+        "field_name": "催化剂循环量",
+        "unit": "t/h",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 50,
+        "safe_range_max": 500,
+        "description": "反应器-再生器催化剂循环量"
+      },
+      {
+        "field_code": "mto_quench_temp",
+        "field_name": "急冷塔出口温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 60,
+        "description": "急冷塔出口气体温度"
+      },
+      {
+        "field_code": "mto_c2_selectivity",
+        "field_name": "乙烯选择性",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 35,
+        "safe_range_max": 50,
+        "description": "C2= 选择性（干基）"
+      },
+      {
+        "field_code": "mto_c3_selectivity",
+        "field_name": "丙烯选择性",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 35,
+        "safe_range_max": 50,
+        "description": "C3= 选择性（干基）"
+      },
+      {
+        "field_code": "mto_c4plus_yield",
+        "field_name": "C4+ 副产收率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 5,
+        "safe_range_max": 20,
+        "description": "C4+ 副产收率"
+      },
+      {
+        "field_code": "mto_rm_methanol_purity",
+        "field_name": "甲醇纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "原料甲醇纯度"
+      },
+      {
+        "field_code": "mto_rm_methanol_water",
+        "field_name": "甲醇含水",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "原料甲醇含水量"
+      },
+      {
+        "field_code": "mto_rm_methanol_dmether",
+        "field_name": "原料二甲醚含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "原料中二甲醚（MTO 可接受的中间体）"
+      },
+      {
+        "field_code": "mto_prod_ethylene_purity",
+        "field_name": "乙烯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.95,
+        "description": "聚合级乙烯纯度"
+      },
+      {
+        "field_code": "mto_prod_propylene_purity",
+        "field_name": "丙烯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.8,
+        "description": "聚合级丙烯纯度"
+      },
+      {
+        "field_code": "mto_prod_c4_olefin",
+        "field_name": "C4 烯烃含量",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 30,
+        "safe_range_max": 70,
+        "description": "C4+ 馏分中烯烃含量"
+      },
+      {
+        "field_code": "mto_prod_mixed_c4",
+        "field_name": "混合 C4 产量",
+        "unit": "t/h",
+        "field_category": "intermediate",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 50,
+        "description": "混合 C4 副产产量"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "mto_reactor_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_reactor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_methanol_conversion",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_p_e_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_regen_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_coke_rate",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_cat_circ_rate",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_quench_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_c2_selectivity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_c3_selectivity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_c4plus_yield",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "mto_rm_methanol_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_rm_methanol_water",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_rm_methanol_dmether",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_prod_ethylene_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_prod_propylene_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_prod_c4_olefin",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_prod_mixed_c4",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "mto_reactor_temp",
+        "param_name": "MTO 反应温度",
+        "min_value": 400,
+        "max_value": 550,
+        "unit": "℃"
+      },
+      {
+        "param_code": "mto_regen_temp",
+        "param_name": "再生器温度",
+        "min_value": 550,
+        "max_value": 750,
+        "unit": "℃"
+      },
+      {
+        "param_code": "mto_reactor_pressure",
+        "param_name": "反应压力",
+        "min_value": 0.05,
+        "max_value": 0.5,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "mto_coke_rate",
+        "param_name": "催化剂积碳速率",
+        "min_value": 0,
+        "max_value": 5,
+        "unit": "%/h"
+      },
+      {
+        "param_code": "mto_c2_selectivity",
+        "param_name": "乙烯选择性",
+        "min_value": 20,
+        "max_value": 60,
+        "unit": "%"
+      },
+      {
+        "param_code": "mto_c3_selectivity",
+        "param_name": "丙烯选择性",
+        "min_value": 20,
+        "max_value": 60,
+        "unit": "%"
+      },
+      {
+        "param_code": "mto_p_e_ratio",
+        "param_name": "丙烯乙烯比",
+        "min_value": 0.5,
+        "max_value": 2,
+        "unit": ""
+      },
+      {
+        "param_code": "mto_cat_circ_rate",
+        "param_name": "催化剂循环量",
+        "min_value": 0,
+        "max_value": 800,
+        "unit": "t/h"
+      },
+      {
+        "param_code": "mto_quench_temp",
+        "param_name": "急冷塔出口温度",
+        "min_value": 20,
+        "max_value": 80,
+        "unit": "℃"
+      },
+      {
+        "param_code": "mto_methanol_conversion",
+        "param_name": "甲醇转化率",
+        "min_value": 95,
+        "max_value": 100,
+        "unit": "%"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "MTO-RULE-REACTOR-TEMP",
+        "rule_name": "MTO 反应温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_reactor_temp",
+        "trigger_expression": "mto_reactor_temp < 450 OR mto_reactor_temp > 500",
+        "lower_bound": 450,
+        "upper_bound": 500,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "MTO 反应温度过高加剧深度反应（积碳/低值副产），过低降低甲醇转化率，越限阻断"
+      },
+      {
+        "rule_code": "MTO-RULE-REGEN-TEMP",
+        "rule_name": "再生器温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_regen_temp",
+        "trigger_expression": "mto_regen_temp < 600 OR mto_regen_temp > 700",
+        "lower_bound": 600,
+        "upper_bound": 700,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "再生温度过低烧焦不充分、过高破坏 SAPO-34 晶体结构"
+      },
+      {
+        "rule_code": "MTO-RULE-REACTOR-PRESS",
+        "rule_name": "反应压力限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_reactor_pressure",
+        "trigger_expression": "mto_reactor_pressure < 0.1 OR mto_reactor_pressure > 0.3",
+        "lower_bound": 0.1,
+        "upper_bound": 0.3,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "反应器低压有利烯烃生成，压力过高降低烯烃选择性、过低影响处理量与流化，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "MTO-RULE-CONVERSION",
+        "rule_name": "甲醇转化率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_methanol_conversion",
+        "trigger_expression": "mto_methanol_conversion < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "甲醇转化率偏低意味催化剂活性下降，须关注再生"
+      },
+      {
+        "rule_code": "MTO-RULE-C2-SELECTIVITY",
+        "rule_name": "乙烯选择性下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_c2_selectivity",
+        "trigger_expression": "mto_c2_selectivity < 35",
+        "lower_bound": 35,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "乙烯选择性低说明催化剂老化或工况偏移"
+      },
+      {
+        "rule_code": "MTO-RULE-C3-SELECTIVITY",
+        "rule_name": "丙烯选择性下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_c3_selectivity",
+        "trigger_expression": "mto_c3_selectivity < 35",
+        "lower_bound": 35,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "丙烯选择性偏低说明催化剂老化或反应温度/压力偏移，提示复核工况"
+      },
+      {
+        "rule_code": "MTO-RULE-P-E-RATIO",
+        "rule_name": "丙烯乙烯比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_p_e_ratio",
+        "trigger_expression": "mto_p_e_ratio < 0.8 OR mto_p_e_ratio > 1.3",
+        "lower_bound": 0.8,
+        "upper_bound": 1.3,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "丙烯/乙烯产率比可调产品分布，偏离目标区间提示按市场需求复核反应苛刻度"
+      },
+      {
+        "rule_code": "MTO-RULE-COKE-RATE",
+        "rule_name": "积碳速率上限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_coke_rate",
+        "trigger_expression": "mto_coke_rate > 3",
+        "lower_bound": null,
+        "upper_bound": 3,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "积碳速率过高需加快循环或检查原料杂质"
+      },
+      {
+        "rule_code": "MTO-RULE-CAT-CIRC",
+        "rule_name": "催化剂循环量限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_cat_circ_rate",
+        "trigger_expression": "mto_cat_circ_rate < 50 OR mto_cat_circ_rate > 500",
+        "lower_bound": 50,
+        "upper_bound": 500,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "反应-再生催化剂循环量须与积碳速率匹配，偏离窗口提示复核藏量与再生强度"
+      },
+      {
+        "rule_code": "MTO-RULE-QUENCH-TEMP",
+        "rule_name": "急冷塔出口温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_quench_temp",
+        "trigger_expression": "mto_quench_temp < 30 OR mto_quench_temp > 60",
+        "lower_bound": 30,
+        "upper_bound": 60,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "急冷塔出口气体温度过高带水带重组分进入压缩、过低能耗增加，偏离窗口提示复核急冷水循环"
+      },
+      {
+        "rule_code": "MTO-RULE-ETHYLENE-PURITY",
+        "rule_name": "乙烯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_prod_ethylene_purity",
+        "trigger_expression": "mto_prod_ethylene_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "聚合级乙烯纯度须 ≥99.5%，低于此值无法满足下游聚合要求"
+      },
+      {
+        "rule_code": "MTO-RULE-PROPYLENE-PURITY",
+        "rule_name": "丙烯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_prod_propylene_purity",
+        "trigger_expression": "mto_prod_propylene_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "聚合级丙烯纯度须 ≥99.5%，低于此值无法满足下游聚丙烯要求"
+      },
+      {
+        "rule_code": "MTO-RULE-METHANOL-PURITY",
+        "rule_name": "甲醇纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_rm_methanol_purity",
+        "trigger_expression": "mto_rm_methanol_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "原料甲醇纯度偏低稀释进料并可能带入杂质，提示复核上游甲醇质量"
+      },
+      {
+        "rule_code": "MTO-RULE-METHANOL-WATER",
+        "rule_name": "甲醇含水上限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "mto_rm_methanol_water",
+        "trigger_expression": "mto_rm_methanol_water > 5",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "原料甲醇含水过高增加汽化与急冷负荷（MTO 本身产水），提示复核甲醇规格"
+      },
+      {
+        "rule_code": "MTO-RULE-RXN-LOAD",
+        "rule_name": "MTO 反应工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "MTO-RXN-REACT",
+        "trigger_expression": "MTO 反应工段甲醇进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "MTO 反应工段（MTO-RXN-REACT）超载将缩短停留时间、降低甲醇转化率并加快积碳"
+      },
+      {
+        "rule_code": "MTO-RULE-REGEN-LOAD",
+        "rule_name": "催化剂再生烧焦负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "MTO-RXN-REGEN",
+        "trigger_expression": "再生器烧焦负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "催化剂再生工段（MTO-RXN-REGEN）烧焦负荷须与积碳速率匹配，超额将导致再生不彻底或超温"
+      },
+      {
+        "rule_code": "MTO-RULE-FORBIDDEN-TEMP-STEP",
+        "rule_name": "禁止反应温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "R-101",
+        "trigger_expression": "禁止在无安全确认流程下单次调整 MTO 反应温度设定值超过 ±10℃",
+        "lower_bound": -10,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "MTO 反应温度单次大幅阶跃会引发选择性与积碳速率突变及反应-再生热失衡，超过 ±10℃ 须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "regen",
+        "label": "催化剂再生",
+        "applies_to_class": null,
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为甲醇制烯烃 MTO 生产线（甲醇 → 流化床 MTO 反应器（SAPO-34 分子筛）⇄ 催化剂再生器 → 急冷 → 烯烃分离精馏）。核心是反应温度、压力对乙烯/丙烯选择性与甲醇转化率的影响，以及反应-再生连续循环；主要产品为聚合级乙烯、丙烯。请结合甲醇制烯烃反应机理给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "mto-f01",
+        "node_type": "source",
+        "display_name": "甲醇进料口",
+        "x": 80,
+        "y": 240,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "MTO-RXN",
+        "parent_stage_code": "MTO-RXN-REACT",
+        "equipment_class": null,
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-r101",
+        "node_type": "reactor",
+        "display_name": "MTO 反应器",
+        "x": 300,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "MTO-RXN",
+        "parent_stage_code": "MTO-RXN-REACT",
+        "equipment_class": "mto_fluidized_bed",
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-rg101",
+        "node_type": "reactor",
+        "display_name": "催化剂再生器",
+        "x": 300,
+        "y": 380,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "RG-101",
+        "parent_area_code": "MTO-RXN",
+        "parent_stage_code": "MTO-RXN-REGEN",
+        "equipment_class": "mto_regenerator",
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-q101",
+        "node_type": "tower",
+        "display_name": "急冷塔",
+        "x": 500,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "Q-101",
+        "parent_area_code": "MTO-QUENCH",
+        "parent_stage_code": "MTO-QUENCH-COOL",
+        "equipment_class": null,
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-k101",
+        "node_type": "unit",
+        "display_name": "裂解气压缩机",
+        "x": 500,
+        "y": 320,
+        "z": 0,
+        "unit": "",
+        "node_code": "K-101",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": null,
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-c101",
+        "node_type": "fractionator",
+        "display_name": "脱甲烷塔",
+        "x": 680,
+        "y": 100,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-100",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": "fractionator",
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-c102",
+        "node_type": "fractionator",
+        "display_name": "乙烯精馏塔",
+        "x": 860,
+        "y": 100,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-101",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": "fractionator",
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-c103",
+        "node_type": "fractionator",
+        "display_name": "丙烯精馏塔",
+        "x": 860,
+        "y": 300,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-102",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": "fractionator",
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-s01",
+        "node_type": "sink",
+        "display_name": "乙烯出口",
+        "x": 1060,
+        "y": 100,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": null,
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-s02",
+        "node_type": "sink",
+        "display_name": "丙烯出口",
+        "x": 1060,
+        "y": 300,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": null,
+        "process_code": "mto"
+      },
+      {
+        "node_id": "mto-s03",
+        "node_type": "sink",
+        "display_name": "混合 C4 出口",
+        "x": 860,
+        "y": 460,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "MTO-SEP",
+        "parent_stage_code": "MTO-SEP-FRAC",
+        "equipment_class": null,
+        "process_code": "mto"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "mtoe-f01-r101",
+        "from_node": "mto-f01",
+        "to_node": "mto-r101",
+        "edge_type": "material",
+        "medium": "甲醇",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-r101-rg101",
+        "from_node": "mto-r101",
+        "to_node": "mto-rg101",
+        "edge_type": "material",
+        "medium": "待生催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-rg101-r101",
+        "from_node": "mto-rg101",
+        "to_node": "mto-r101",
+        "edge_type": "material",
+        "medium": "再生催化剂",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "mtoe-r101-q101",
+        "from_node": "mto-r101",
+        "to_node": "mto-q101",
+        "edge_type": "material",
+        "medium": "反应产物气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-q101-k101",
+        "from_node": "mto-q101",
+        "to_node": "mto-k101",
+        "edge_type": "material",
+        "medium": "冷却裂解气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-k101-c101",
+        "from_node": "mto-k101",
+        "to_node": "mto-c101",
+        "edge_type": "material",
+        "medium": "压缩裂解气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-c101-c102",
+        "from_node": "mto-c101",
+        "to_node": "mto-c102",
+        "edge_type": "material",
+        "medium": "C2 馏分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-c101-c103",
+        "from_node": "mto-c101",
+        "to_node": "mto-c103",
+        "edge_type": "material",
+        "medium": "C3+ 馏分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-c102-s01",
+        "from_node": "mto-c102",
+        "to_node": "mto-s01",
+        "edge_type": "material",
+        "medium": "乙烯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-c103-s02",
+        "from_node": "mto-c103",
+        "to_node": "mto-s02",
+        "edge_type": "material",
+        "medium": "丙烯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "mtoe-c103-s03",
+        "from_node": "mto-c103",
+        "to_node": "mto-s03",
+        "edge_type": "material",
+        "medium": "混合 C4",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "mto-f01",
+        "field_code": "mto_rm_methanol_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-f01",
+        "field_code": "mto_rm_methanol_water",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-f01",
+        "field_code": "mto_rm_methanol_dmether",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_reactor_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_reactor_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_methanol_conversion",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_p_e_ratio",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_coke_rate",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_cat_circ_rate",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_c2_selectivity",
+        "sort_order": 7,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_c3_selectivity",
+        "sort_order": 8,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-r101",
+        "field_code": "mto_c4plus_yield",
+        "sort_order": 9,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-rg101",
+        "field_code": "mto_regen_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-q101",
+        "field_code": "mto_quench_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-s01",
+        "field_code": "mto_prod_ethylene_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-s02",
+        "field_code": "mto_prod_propylene_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-s03",
+        "field_code": "mto_prod_c4_olefin",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "mto-s03",
+        "field_code": "mto_prod_mixed_c4",
+        "sort_order": 2,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "e84ca39e24be7159d4848eeb45dbed9e3ef98d633bef10fe55446d0eb983aba4"
+}

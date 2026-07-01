@@ -1,0 +1,887 @@
+﻿// ============================================================
+// 规则与约束中心 — 依赖: app.js 核心工具函数
+// ============================================================
+
+var _rulesPage = 1;
+var _rulesPageSize = 20;
+var _rulesCenterTab = 'rules'; // 'rules' | 'industrial_limits'（2026-06-09 物理极值管理从保密与审计中心迁入）
+var _ilPage = 1, _ilPageSize = 20;
+var _ilKeyword = ''; // #5① 物理极值检索关键词
+var _rulesDraftCount = 0; // P5-3：待确认草稿规则数量（Tab 徽标）
+var _rulesScopeMap = null; // scope_type+scope_code → display_name 缓存
+
+async function _ensureRulesScopeMap() {
+  if (_rulesScopeMap) return;
+  _rulesScopeMap = {};
+  try {
+    var [ar, sr, fr, nr] = await Promise.all([
+      window.api.graph.listAreaDefs().catch(function() { return []; }),
+      window.api.graph.listStageDefs().catch(function() { return []; }),
+      window.api.dict.listFields().catch(function() { return []; }),
+      window.api.graph.listNodes().catch(function() { return []; })
+    ]);
+    var areaDefs = (ar && ar.data) ? ar.data : (Array.isArray(ar) ? ar : []);
+    var stageDefs = (sr && sr.data) ? sr.data : (Array.isArray(sr) ? sr : []);
+    var fields = (fr && fr.data) ? fr.data : (Array.isArray(fr) ? fr : []);
+    var nodes = (nr && nr.data) ? nr.data : (Array.isArray(nr) ? nr : []);
+    areaDefs.forEach(function(a) { _rulesScopeMap['area:' + a.area_code] = a.area_name; });
+    stageDefs.forEach(function(s) { _rulesScopeMap['stage:' + s.stage_code] = s.stage_name; });
+    fields.forEach(function(f) { _rulesScopeMap['metric:' + f.field_code] = f.field_name; });
+    nodes.forEach(function(n) { _rulesScopeMap['unit:' + (n.node_code || n.node_id)] = n.display_name; });
+  } catch (e) { /* ignore */ }
+}
+
+function _resolveScopeName(scopeType, scopeCode) {
+  if (!scopeCode || scopeCode === '*' || scopeType === 'global') return '';
+  var name = _rulesScopeMap && _rulesScopeMap[scopeType + ':' + scopeCode];
+  return name || scopeCode;
+}
+
+function _rulesCenterTabBar() {
+  function btn(key, label) {
+    return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" onclick="_rulesCenterTab=\'' + key + '\';renderRulesCenter()">' + label + '</div>';
+  }
+  var rulesLabel = t('约束规则') + (_rulesDraftCount > 0 ? ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));padding:1px 5px;vertical-align:middle">' + _rulesDraftCount + ' ' + t('待确认') + '</span>' : '');
+  return '<div class="audit-tabs">' + btn('rules', rulesLabel) + btn('industrial_limits', t('物理极值管理')) + '</div>';
+}
+
+async function renderRulesCenter() {
+  if (_rulesCenterTab === 'industrial_limits') {
+    return _renderIndustrialLimitsTab();
+  }
+  return _renderRulesListTab();
+}
+
+// 草稿规则判定（自动从驳回生成且未启用）—— 渲染与行样式共用单一事实来源
+function _ruleIsDraft(r) { return r.source === 'auto_from_rejection' && !r.enabled; }
+
+async function _renderRulesListTab() {
+  // 动态计算：让内容行填满可视区域
+  _rulesPageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
+  var el = getPageContentEl();
+  if (!el) return;
+  if (!el.querySelector('#rlKeyword')) showSkeleton(el, 5);
+  if (!_rulesFilter) _rulesFilter = { keyword: '', rule_type: '', priority_level: '', enabled: '' };
+  var allRules = [];
+  try {
+    var [rulesRes, draftRes] = await Promise.all([
+      window.api.rule.listConstraintRules(),
+      window.api.rule.countDraftRules().catch(function() { return { ok: false }; }),
+      _ensureRulesScopeMap()
+    ]);
+    allRules = rulesRes || [];
+    _rulesDraftCount = (draftRes && draftRes.ok) ? (draftRes.count || 0) : 0;
+  } catch (e) { /* ignore */ }
+
+  var rules = allRules.filter(function(r) {
+    if (_rulesFilter.keyword) {
+      var kw = _rulesFilter.keyword.toLowerCase();
+      if (r.rule_name.toLowerCase().indexOf(kw) < 0 && r.rule_code.toLowerCase().indexOf(kw) < 0) return false;
+    }
+    if (_rulesFilter.rule_type && r.rule_type !== _rulesFilter.rule_type) return false;
+    if (_rulesFilter.priority_level && r.priority_level !== _rulesFilter.priority_level) return false;
+    if (_rulesFilter.enabled === 'true' && !r.enabled) return false;
+    if (_rulesFilter.enabled === 'false' && r.enabled) return false;
+    return true;
+  });
+
+  var totalRules = rules.length;
+  var totalRulePages = Math.max(1, Math.ceil(totalRules / _rulesPageSize));
+  if (_rulesPage > totalRulePages) _rulesPage = 1;
+  var rulesPageOffset = (_rulesPage - 1) * _rulesPageSize;
+  var rulesDisplay = rules.slice(rulesPageOffset, rulesPageOffset + _rulesPageSize);
+
+  // P1 母本：过滤条 + 操作统一走 gwToolbar（filters 数组 / actions 仅一个实色主 CTA）
+  var rlFilters = [
+    '<input class="gw-input" style="width:180px" placeholder="' + t('搜索编码/名称...') + '" ' +
+      'id="rlKeyword" value="' + escapeHtml(_rulesFilter.keyword) + '" ' +
+      'oninput="clearTimeout(_rulesFilterTimer);_rulesFilterTimer=setTimeout(function(){_rulesFilter.keyword=document.getElementById(\'rlKeyword\').value;_rulesPage=1;Promise.resolve(renderRulesCenter()).then(function(){var e=document.getElementById(\'rlKeyword\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">',
+    '<select class="gw-select" style="width:130px" ' +
+      'onchange="_rulesFilter.rule_type=this.value;_rulesPage=1;renderRulesCenter()">' +
+      '<option value="">' + t('全部类型') + '</option>' +
+      Object.keys(ruleTypeLabels).map(function(k) {
+        return '<option value="' + k + '"' + (_rulesFilter.rule_type === k ? ' selected' : '') + '>' + t(ruleTypeLabels[k]) + '</option>';
+      }).join('') +
+    '</select>',
+    '<select class="gw-select" style="width:130px" ' +
+      'onchange="_rulesFilter.priority_level=this.value;_rulesPage=1;renderRulesCenter()">' +
+      '<option value="">' + t('全部优先级') + '</option>' +
+      '<option value="high"' + (_rulesFilter.priority_level === 'high' ? ' selected' : '') + '>' + t('高') + '</option>' +
+      '<option value="medium"' + (_rulesFilter.priority_level === 'medium' ? ' selected' : '') + '>' + t('中') + '</option>' +
+      '<option value="low"' + (_rulesFilter.priority_level === 'low' ? ' selected' : '') + '>' + t('低') + '</option>' +
+    '</select>',
+    '<select class="gw-select" style="width:120px" ' +
+      'onchange="_rulesFilter.enabled=this.value;_rulesPage=1;renderRulesCenter()">' +
+      '<option value="">' + t('全部状态') + '</option>' +
+      '<option value="true"' + (_rulesFilter.enabled === 'true' ? ' selected' : '') + '>' + t('启用') + '</option>' +
+      '<option value="false"' + (_rulesFilter.enabled === 'false' ? ' selected' : '') + '>' + t('禁用') + '</option>' +
+    '</select>',
+    '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" ' +
+      'onclick="_rulesFilter={keyword:\'\',rule_type:\'\',priority_level:\'\',enabled:\'\'};_rulesPage=1;renderRulesCenter()">' + t('重置') + '</button>'
+  ];
+  var rlActions = [
+    '<button class="gw-btn-outline" onclick="exportConstraintRules()" title="' + t('导出全部规则为 Excel') + '">' + t('导出') + '</button>',
+    '<button class="gw-btn-outline" onclick="importConstraintRules()" title="' + t('从 Excel 批量导入规则') + '">' + t('导入') + '</button>',
+    '<button class="gw-btn primary" onclick="showCreateRuleModal()">+ ' + t('创建规则') + '</button>'
+  ];
+  var toolbarHtml = gwToolbar({ filters: rlFilters, actions: rlActions, count: totalRules + ' / ' + allRules.length });
+
+  var html = '<div class="page-container flex-col h-full">' +
+    '<div class="data-panel flex-1 flex flex-col overflow-hidden">' +
+    '<div class="toolbar p-3 border-b">' + _rulesCenterTabBar() + '</div>' +
+    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('可视化构建触发条件→动作规则，条件命中时自动拦截/告警；Draft 草稿需人工审核确认后生效。') + '</span></div>' +
+    '<div class="p-4 border-b">' + toolbarHtml + '</div>';
+
+  if (totalRules === 0) {
+    html += '<div class="flex-1 overflow-auto" style="min-height:0">' + gwEmpty({
+      icon: 'shield',
+      title: allRules.length > 0 ? t('无匹配规则，请调整过滤条件') : t('暂无约束规则'),
+      desc: allRules.length > 0 ? '' : t('点击右上角「创建规则」添加第一条触发条件→动作约束'),
+      action: allRules.length > 0 ? '' : '<button class="gw-btn primary" onclick="showCreateRuleModal()">+ ' + t('创建规则') + '</button>'
+    }) + '</div>';
+  } else {
+    // P1 母本：仪表表格（数字纪律：下限/上限右对齐 + tabular + 定 2 位小数对齐；优先级=告警纪律 gwTag）
+    html += gwDataTable({
+      columns: [
+        { key: 'rule_code', label: t('规则编码'), mono: true, render: function(r) {
+          return '<span class="mono-num" style="color:var(--accent);font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.rule_code || '') + '</span>';
+        } },
+        { key: 'rule_name', label: t('规则名称'), render: function(r) {
+          return '<span class="txt-1line" title="' + escapeHtml(r.rule_name) + '">' + escapeHtml(r.rule_name) + '</span>' +
+            (_ruleIsDraft(r) ? ' <span class="gw-tag tag-warning">' + t('待确认草稿') + '</span>' : '');
+        } },
+        { key: 'rule_type', label: t('规则类型'), align: 'center', render: function(r) {
+          return '<span class="gw-tag tag-calling">' + escapeHtml(t(ruleTypeLabels[r.rule_type] || r.rule_type)) + '</span>';
+        } },
+        { key: 'scope', label: t('作用域'), render: function(r) {
+          return '<span class="txt-1line">' + escapeHtml(t(window.scopeTypeLabels && window.scopeTypeLabels[r.target_scope_type] || r.target_scope_type || '—') + (r.target_scope_type === 'global' || r.target_scope_code === '*' || !r.target_scope_code ? '' : ' / ' + _resolveScopeName(r.target_scope_type, r.target_scope_code))) + '</span>';
+        } },
+        { key: 'lower_bound', label: t('下限'), numeric: true, decimals: 2 },
+        { key: 'upper_bound', label: t('上限'), numeric: true, decimals: 2 },
+        { key: 'priority', label: t('优先级'), align: 'center', render: function(r) {
+          return gwTag('priority', r.priority_level || 'medium');
+        } },
+        { key: 'hit_action', label: t('触发动作'), align: 'center', render: function(r) {
+          return escapeHtml(r.hit_action === 'block' ? t('阻断') : (r.hit_action === 'warn' ? t('警告') : t('通知')));
+        } },
+        { key: 'status', label: t('状态'), align: 'center', render: function(r) {
+          return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : (_ruleIsDraft(r) ? 'tag-warning' : 'tag-draft')) + '"><span class="dot"></span>' + (r.enabled ? t('启用') : (_ruleIsDraft(r) ? t('草稿') : t('禁用'))) + '</span>';
+        } },
+        { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
+          return _ruleIsDraft(r)
+            ? '<button class="btn btn-success btn-sm" onclick="confirmDraftRule(' + r.id + ')">' + t('确认启用') + '</button> ' +
+              '<button class="btn btn-outline btn-sm" onclick="ignoreDraftRule(' + r.id + ')">' + t('忽略') + '</button>'
+            : '<button class="btn btn-outline btn-sm" onclick="viewRuleDetail(' + r.id + ')">' + t('详情') + '</button> ' +
+              '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" onclick="toggleRuleEnabled(' + r.id + ',' + !!r.enabled + ')">' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
+              '<button class="btn btn-danger btn-sm" onclick="deleteConstraintRule(' + r.id + ',\'' + escapeHtml(String(r.rule_code || '')).replace(/'/g, '\\\'') + '\')">' + t('删除') + '</button>';
+        } }
+      ],
+      rows: rulesDisplay,
+      opts: {
+        minWidth: 920,
+        wrapCls: 'flex-1',
+        wrapStyle: 'overflow:auto;min-height:0',
+        rowAttr: function(r) {
+          return _ruleIsDraft(r)
+            ? 'style="background:color-mix(in srgb, var(--warning) 8%, transparent)"'
+            : (!r.enabled ? 'style="opacity:0.5"' : '');
+        }
+      }
+    });
+    if (totalRulePages > 1) {
+      html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
+        '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页，共 {total} 条', { p: _rulesPage, n: totalRulePages, total: totalRules }) + '</span>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_rulesPage <= 1 ? 'disabled' : 'onclick="_rulesPage--;renderRulesCenter()"') + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_rulesPage >= totalRulePages ? 'disabled' : 'onclick="_rulesPage++;renderRulesCenter()"') + '>' + t('下一页') + '</button>' +
+      '</div>';
+    }
+  }
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+// 加载作用域来源（区域/工段/字段/单元节点）→ 填充 window._crScopeSources，创建/编辑弹窗共用
+async function _loadScopeSources() {
+  var areaDefs = [], stageDefs = [], fields = [], nodes = [];
+  try { var ar = await window.api.graph.listAreaDefs(); areaDefs = (ar && ar.data) ? ar.data : (Array.isArray(ar) ? ar : []); } catch (e) {}
+  try { var sr = await window.api.graph.listStageDefs(); stageDefs = (sr && sr.data) ? sr.data : (Array.isArray(sr) ? sr : []); } catch (e) {}
+  try { var fr = await window.api.dict.listFields(); fields = (fr && fr.data) ? fr.data : (Array.isArray(fr) ? fr : []); } catch (e) {}
+  try { var nr = await window.api.graph.listNodes(); nodes = (nr && nr.data) ? nr.data : (Array.isArray(nr) ? nr : []); } catch (e) {}
+  window._crScopeSources = {
+    area:   areaDefs.map(function(a){ return { code: a.area_code, name: a.area_name }; }),
+    stage:  stageDefs.map(function(s){ return { code: s.stage_code, name: s.stage_name }; }),
+    metric: fields.map(function(f){ return { code: f.field_code, name: f.field_name, unit: f.unit }; }),
+    unit:   nodes.map(function(n){ return { code: n.node_code || n.node_id, name: n.display_name }; }),
+  };
+  return window._crScopeSources;
+}
+
+// 通用：按作用域类型把「编码（名称）」下拉填进指定 select，并可预选当前值
+window._populateScopeCodeSelect = function(scopeSelId, codeSelId, selectedCode, onChangeFn) {
+  var typeEl = document.getElementById(scopeSelId);
+  var sel = document.getElementById(codeSelId);
+  if (!typeEl || !sel) return;
+  var type = typeEl.value;
+  var list = (window._crScopeSources && window._crScopeSources[type]) || [];
+  var hasSelected = selectedCode && list.some(function(it){ return it.code === selectedCode; });
+  sel.innerHTML = '<option value="">' + t('— 请选择 —') + '</option>' + list.map(function(it) {
+    var sel2 = (it.code === selectedCode) ? ' selected' : '';
+    return '<option value="' + escapeHtml(it.code) + '"' + sel2 + '>' + escapeHtml(it.code) + (it.name ? '（' + escapeHtml(it.name) + '）' : '') + '</option>';
+  }).join('') +
+  // 当前编码不在来源列表中（如历史/命名空间码），仍保留可选，避免编辑时丢值
+  (selectedCode && !hasSelected ? '<option value="' + escapeHtml(selectedCode) + '" selected>' + escapeHtml(selectedCode) + '</option>' : '');
+  if (typeof onChangeFn === 'function') onChangeFn();
+};
+
+window.showCreateRuleModal = async function() {
+  // 问题#11：加载作用域来源（区域/工段/字段/单元节点）+ 已有规则编码（自动生成用）
+  var existingCodes = [];
+  await _loadScopeSources();
+  try { var rr = await window.api.rule.listConstraintRules(); var rules = (rr && rr.data) ? rr.data : (Array.isArray(rr) ? rr : []); existingCodes = rules.map(function(r){ return r.rule_code; }); } catch (e) {}
+
+  var autoCode = window.genSequentialCode('RULE_', existingCodes);
+
+  var body =
+    '<div class="form-group"><label class="form-label">' + t('规则编码') + '</label>' +
+      '<div style="display:flex;gap:8px;align-items:center">' +
+        '<input class="form-input" id="crCode" value="' + escapeHtml(autoCode) + '" readonly style="flex:1;background:var(--bg-secondary)">' +
+        '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);cursor:pointer"><input type="checkbox" id="crCodeCustom" onchange="document.getElementById(\'crCode\').readOnly=!this.checked;document.getElementById(\'crCode\').style.background=this.checked?\'\':\'var(--bg-secondary)\'">' + t('自定义') + '</label>' +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('默认按序自动生成，如需手填请勾选「自定义」') + '</div>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="form-input" id="crName" placeholder="' + t('如 反应温度上限') + '"></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('规则类型') + '</label><select class="form-select" id="crType">' +
+        Object.keys(ruleTypeLabels).map(function(k) { return '<option value="' + k + '">' + t(ruleTypeLabels[k]) + '</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('优先级') + '</label><select class="form-select" id="crPriority"><option value="high">' + t('高') + '</option><option value="medium" selected>' + t('中') + '</option><option value="low">' + t('低') + '</option></select></div>' +
+    '</div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('触发动作') + '</label><select class="form-select" id="crAction"><option value="block">' + t('阻断') + '</option><option value="warn">' + t('警告') + '</option><option value="notify">' + t('通知') + '</option></select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="crScope" onchange="_crUpdateScopeCodeOptions()"><option value="area">' + t('区域') + '</option><option value="stage">' + t('阶段') + '</option><option value="unit">' + t('单元') + '</option><option value="metric">' + t('指标') + '</option></select></div>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="crScopeCode" onchange="_crSyncExprPreview()"></select></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="crLower" type="number" placeholder="' + t('可选') + '" oninput="(document.getElementById(\'crExprLo\')||{}).value=this.value;_crSyncExprPreview()"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="crUpper" type="number" placeholder="' + t('可选') + '" oninput="(document.getElementById(\'crExprHi\')||{}).value=this.value;_crSyncExprPreview()"></div>' +
+    '</div>' +
+    // 问题#11③：触发表达式可视化构建器（运算符 + 数值），自动合成可读表达式
+    '<div class="form-group"><label class="form-label">' + t('触发条件（可视化构建）') + '</label>' +
+      '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+        '<span id="crExprField" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('（选择作用域）') + '</span>' +
+        '<select class="form-select" id="crExprOp" style="width:140px" onchange="_crToggleExprMode()">' +
+          '<option value="gt">' + t('大于 >') + '</option>' +
+          '<option value="lt">' + t('小于 <') + '</option>' +
+          '<option value="gte">' + t('大于等于 ≥') + '</option>' +
+          '<option value="lte">' + t('小于等于 ≤') + '</option>' +
+          '<option value="eq">' + t('等于 =') + '</option>' +
+          '<option value="between" selected>' + t('在区间内 [下限, 上限]') + '</option>' +
+        '</select>' +
+        '<input class="form-input" id="crExprValue" type="number" placeholder="' + t('阈值（非区间时）') + '" style="width:120px;display:none" oninput="_crSyncExprPreview()">' +
+        // #5②：「在区间内」时就地显示两个独立框（下限/上限），与下方「下限/上限」字段双向同步
+        '<span id="crBetweenBox" style="display:inline-flex;gap:6px;align-items:center">' +
+          '<input class="form-input" id="crExprLo" type="number" placeholder="' + t('下限') + '" style="width:96px" oninput="_crBetweenSync(\'lo\')">' +
+          '<span style="color:var(--text-secondary)">~</span>' +
+          '<input class="form-input" id="crExprHi" type="number" placeholder="' + t('上限') + '" style="width:96px" oninput="_crBetweenSync(\'hi\')">' +
+        '</span>' +
+      '</div>' +
+      '<div style="margin-top:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('表达式预览：') + '<code id="crExprPreview" style="color:var(--text-primary)">—</code></div>' +
+      '<input type="hidden" id="crExpr">' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('规则描述（可选）') + '</label><textarea class="form-textarea" id="crDesc" placeholder="' + t('描述规则含义') + '"></textarea></div>';
+  showModal(t('创建约束规则'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button><button class="btn btn-primary" onclick="createRule()">' + t('创建') + '</button>', true);
+  _crUpdateScopeCodeOptions();
+  _crToggleExprMode(); // #5②：按默认运算符（between）设置区间/单值框初始可见性
+};
+
+// 问题#11②：按作用域类型刷新「作用域编码」下拉
+window._crUpdateScopeCodeOptions = function() {
+  var type = document.getElementById('crScope').value;
+  var list = (window._crScopeSources && window._crScopeSources[type]) || [];
+  var sel = document.getElementById('crScopeCode');
+  sel.innerHTML = '<option value="">' + t('— 请选择 —') + '</option>' + list.map(function(it) {
+    return '<option value="' + escapeHtml(it.code) + '">' + escapeHtml(it.code) + (it.name ? '（' + escapeHtml(it.name) + '）' : '') + '</option>';
+  }).join('');
+  _crSyncExprPreview();
+};
+
+// #5②：运算符切换 → 区间用两个独立框、非区间用单阈值框
+window._crToggleExprMode = function() {
+  var op = document.getElementById('crExprOp').value;
+  var between = (op === 'between');
+  var single = document.getElementById('crExprValue');
+  var box = document.getElementById('crBetweenBox');
+  if (single) single.style.display = between ? 'none' : '';
+  if (box) box.style.display = between ? 'inline-flex' : 'none';
+  // 进入区间模式时，用下方「下限/上限」字段回填就地框
+  if (between) {
+    var lo = document.getElementById('crLower'), hi = document.getElementById('crUpper');
+    var eLo = document.getElementById('crExprLo'), eHi = document.getElementById('crExprHi');
+    if (eLo && lo) eLo.value = lo.value;
+    if (eHi && hi) eHi.value = hi.value;
+  }
+  _crSyncExprPreview();
+};
+
+// #5②：就地区间框 ↔ 下方「下限/上限」字段双向同步（单一事实来源仍是 crLower/crUpper）
+window._crBetweenSync = function(which) {
+  if (which === 'lo') {
+    var eLo = document.getElementById('crExprLo'), lo = document.getElementById('crLower');
+    if (eLo && lo) lo.value = eLo.value;
+  } else {
+    var eHi = document.getElementById('crExprHi'), hi = document.getElementById('crUpper');
+    if (eHi && hi) hi.value = eHi.value;
+  }
+  _crSyncExprPreview();
+};
+
+// 问题#11③：根据作用域 + 运算符 + 数值合成可读触发表达式（仅作描述/LLM 上下文，非机器解析）
+window._crSyncExprPreview = function() {
+  var scopeSel = document.getElementById('crScopeCode');
+  var opt = scopeSel && scopeSel.selectedIndex >= 0 ? scopeSel.options[scopeSel.selectedIndex] : null;
+  var label = (opt && opt.value) ? opt.text : t('指标值');
+  var fieldEl = document.getElementById('crExprField'); if (fieldEl) fieldEl.textContent = label;
+  var op = document.getElementById('crExprOp').value;
+  var v = document.getElementById('crExprValue').value;
+  var lo = document.getElementById('crLower').value;
+  var hi = document.getElementById('crUpper').value;
+  var opMap = { gt: '>', lt: '<', gte: '≥', lte: '≤', eq: '=' };
+  var expr;
+  if (op === 'between') {
+    expr = t('{label} 应在区间 [{lo}, {hi}]', { label: label, lo: (lo !== '' ? lo : '?'), hi: (hi !== '' ? hi : '?') });
+  } else {
+    expr = label + ' ' + (opMap[op] || '>') + ' ' + (v !== '' ? v : '?');
+  }
+  var prev = document.getElementById('crExprPreview'); if (prev) prev.textContent = expr;
+  var hidden = document.getElementById('crExpr'); if (hidden) hidden.value = expr;
+};
+
+window.createRule = async function() {
+  var code = document.getElementById('crCode').value.trim();
+  var name = document.getElementById('crName').value.trim();
+  if (!code || !name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
+  var scopeCode = document.getElementById('crScopeCode').value.trim();
+  if (!scopeCode) { showToast(t('请选择作用域编码'), 'error'); return; }
+  var data = {
+    rule_code: code,
+    rule_name: name,
+    rule_type: document.getElementById('crType').value,
+    target_scope_type: document.getElementById('crScope').value,
+    target_scope_code: scopeCode,
+    trigger_expression: document.getElementById('crExpr').value.trim(),
+    lower_bound: safeParseFloat(document.getElementById('crLower').value),
+    upper_bound: safeParseFloat(document.getElementById('crUpper').value),
+    priority_level: document.getElementById('crPriority').value,
+    hit_action: document.getElementById('crAction').value,
+    rule_description: document.getElementById('crDesc').value.trim() || null,
+    enabled: true
+  };
+  try {
+    await window.api.rule.createConstraintRule(data);
+    closeModal();
+    showToast(t('规则创建成功'), 'success');
+    renderRulesCenter();
+  } catch (e) { showToast(t('创建失败: ') + (e.message || ''), 'error'); }
+};
+
+window.viewRuleDetail = async function(ruleId) {
+  try {
+    await _ensureRulesScopeMap();
+    var rule = await window.api.rule.getConstraintRuleDetail(ruleId);
+    var body = '<div class="detail-grid">' +
+      '<div class="detail-item"><div class="label">' + t('规则编码') + '</div><div class="value">' + escapeHtml(rule.rule_code) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('规则名称') + '</div><div class="value">' + escapeHtml(rule.rule_name) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('规则类型') + '</div><div class="value">' + escapeHtml(t(ruleTypeLabels[rule.rule_type] || rule.rule_type)) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('优先级') + '</div><div class="value">' + escapeHtml(rule.priority_level === 'high' ? t('高') : rule.priority_level === 'low' ? t('低') : t('中')) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('触发动作') + '</div><div class="value">' + escapeHtml(rule.hit_action === 'block' ? t('阻断') : rule.hit_action === 'warn' ? t('警告') : t('通知')) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('作用域') + '</div><div class="value">' + escapeHtml(t(window.scopeTypeLabels && window.scopeTypeLabels[rule.target_scope_type] || rule.target_scope_type) + (rule.target_scope_type === 'global' || rule.target_scope_code === '*' ? '' : ' / ' + _resolveScopeName(rule.target_scope_type, rule.target_scope_code))) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('下限') + '</div><div class="value">' + (rule.lower_bound !== null ? rule.lower_bound : '-') + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('上限') + '</div><div class="value">' + (rule.upper_bound !== null ? rule.upper_bound : '-') + '</div></div>' +
+    '</div>';
+    if (rule.rule_description) {
+      body += '<div style="margin-top:12px;padding:10px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(rule.rule_description) + '</div>';
+    }
+    var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
+      '<button class="btn btn-primary btn-sm" onclick="closeModal();showEditRuleModal(' + rule.id + ')">' + t('编辑') + '</button>';
+    showModal(t('规则详情'), body, footer);
+  } catch (e) { showToast(t('获取规则详情失败'), 'error'); }
+};
+
+window.showEditRuleModal = async function(ruleId) {
+  var rule;
+  try { rule = await window.api.rule.getConstraintRuleDetail(ruleId); } catch(e) { showToast(t('获取规则失败'), 'error'); return; }
+  await _loadScopeSources();
+  var body = '<div class="form-group"><label class="form-label">' + t('规则编码') + '</label><input class="form-input" id="erCode" value="' + escapeHtml(rule.rule_code) + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="form-input" id="erName" value="' + escapeHtml(rule.rule_name) + '"></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('规则类型') + '</label><select class="form-select" id="erType">' +
+        Object.keys(ruleTypeLabels).map(function(k) { return '<option value="' + k + '"' + (rule.rule_type === k ? ' selected' : '') + '>' + t(ruleTypeLabels[k]) + '</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('优先级') + '</label><select class="form-select" id="erPriority">' +
+        ['high','medium','low'].map(function(v) { return '<option value="' + v + '"' + (rule.priority_level === v ? ' selected' : '') + '>' + (v === 'high' ? t('高') : v === 'low' ? t('低') : t('中')) + '</option>'; }).join('') +
+      '</select></div>' +
+    '</div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('触发动作') + '</label><select class="form-select" id="erAction">' +
+        ['block','warn','notify'].map(function(v) { return '<option value="' + v + '"' + (rule.hit_action === v ? ' selected' : '') + '>' + (v === 'block' ? t('阻断') : v === 'warn' ? t('警告') : t('通知')) + '</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="erScope" onchange="_populateScopeCodeSelect(\'erScope\',\'erScopeCode\')">' +
+        ['area','stage','unit','metric'].map(function(v) { return '<option value="' + v + '"' + (rule.target_scope_type === v ? ' selected' : '') + '>' + (v === 'area' ? t('区域') : v === 'stage' ? t('阶段') : v === 'unit' ? t('单元') : t('指标')) + '</option>'; }).join('') +
+      '</select></div>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="erScopeCode"></select></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="erLower" type="number" value="' + (rule.lower_bound !== null ? rule.lower_bound : '') + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="erUpper" type="number" value="' + (rule.upper_bound !== null ? rule.upper_bound : '') + '"></div>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('触发表达式') + '</label><input class="form-input" id="erExpr" value="' + escapeHtml(rule.trigger_expression || '') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('规则描述') + '</label><textarea class="form-textarea" id="erDesc">' + escapeHtml(rule.rule_description || '') + '</textarea></div>' +
+    '<div class="form-group"><label class="form-label">' + t('状态') + '</label><div class="form-check"><input type="checkbox" id="erEnabled" ' + (rule.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>';
+  showModal(t('编辑规则 — ') + escapeHtml(rule.rule_name), body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="saveEditRule(' + ruleId + ')">' + t('保存') + '</button>');
+  // 按当前作用域类型填充「编码（名称）」下拉并预选当前值
+  _populateScopeCodeSelect('erScope', 'erScopeCode', rule.target_scope_code || '');
+};
+
+window.saveEditRule = async function(ruleId) {
+  var data = {
+    rule_code: document.getElementById('erCode').value.trim(),
+    rule_name: document.getElementById('erName').value.trim(),
+    rule_type: document.getElementById('erType').value,
+    target_scope_type: document.getElementById('erScope').value,
+    target_scope_code: document.getElementById('erScopeCode').value.trim(),
+    trigger_expression: document.getElementById('erExpr').value.trim(),
+    lower_bound: safeParseFloat(document.getElementById('erLower').value),
+    upper_bound: safeParseFloat(document.getElementById('erUpper').value),
+    priority_level: document.getElementById('erPriority').value,
+    hit_action: document.getElementById('erAction').value,
+    rule_description: document.getElementById('erDesc').value.trim() || null,
+    enabled: document.getElementById('erEnabled').checked
+  };
+  if (!data.rule_code || !data.rule_name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
+  try {
+    await window.api.rule.updateConstraintRule(ruleId, data);
+    closeModal();
+    showToast(t('规则保存成功'), 'success');
+    renderRulesCenter();
+  } catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
+};
+
+window.toggleRuleEnabled = async function(ruleId, currentEnabled) {
+  try {
+    await window.api.rule.updateConstraintRule(ruleId, { enabled: !currentEnabled });
+    renderRulesCenter();
+  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+};
+
+// 问题#9：删除约束规则（需 Capability Token 二次确认）
+window.deleteConstraintRule = async function(ruleId, ruleCode) {
+  showConfirmModal(t('确定删除约束规则「{code}」？\n\n删除后该规则将不再参与规则引擎的违规拦截，且不可恢复。', { code: ruleCode }), async function() {
+    var token = await requestCapabilityToken('rule:deleteConstraintRule', t('删除约束规则会影响规则引擎的违规拦截，请二次验证'));
+    if (!token) return; // 用户取消验证
+    try {
+      var res = await window.api.rule.deleteConstraintRule(ruleId, token);
+      if (res && res.ok === false) { showToast(t('删除失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      showToast(t('已删除规则：') + ruleCode, 'success');
+      renderRulesCenter();
+    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+  });
+};
+
+// P5-3 驳回沉淀：确认激活草稿规则（需 Capability Token）
+window.confirmDraftRule = async function(ruleId) {
+  showConfirmModal(t('确认启用此草稿规则？\n\n该规则由驳回沉淀机制自动生成，启用后将参与规则引擎的违规拦截，请确认工艺知识正确后再启用。'), async function() {
+    var token = await requestCapabilityToken('rule:confirmDraftRule', t('启用草稿约束规则会影响规则引擎拦截，请二次验证'));
+    if (!token) return;
+    try {
+      var res = await window.api.rule.confirmDraftRule(ruleId, token);
+      if (res && res.ok === false) { showToast(t('确认失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      showToast(t('草稿规则已确认启用'), 'success');
+      renderRulesCenter();
+    } catch (e) { showToast(t('确认失败：') + (e.message || ''), 'error'); }
+  });
+};
+
+// P5-3 驳回沉淀：忽略草稿规则（指纹入忽略表，不再重复生成）
+window.ignoreDraftRule = async function(ruleId) {
+  showConfirmModal(t('忽略此草稿规则？\n\n忽略后该驳回模式不会再自动生成规则草稿，你可以稍后在「创建规则」中手动添加。'), async function() {
+    try {
+      var res = await window.api.rule.ignoreDraftRule(ruleId);
+      if (res && res.ok === false) { showToast(t('操作失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      showToast(t('已忽略该草稿规则'), 'success');
+      renderRulesCenter();
+    } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+  });
+};
+
+window.exportConstraintRules = async function() {
+  try {
+    var result = await window.api.rule.exportConstraintRules();
+    if (result && result.ok) {
+      showToast(t('已导出 {count} 条规则到 {path}', { count: result.count, path: result.filePath }), 'success');
+    } else if (result && !result.canceled) {
+      showToast(t('导出失败: ') + (result.error || t('未知错误')), 'error');
+    }
+  } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); }
+};
+
+window.importConstraintRules = async function() {
+  try {
+    var result = await window.api.rule.importConstraintRules();
+    if (result && result.ok) {
+      showToast(t('导入完成：成功 {imported} 条，跳过 {skipped} 条', { imported: result.imported, skipped: result.skipped }), 'success');
+      _rulesPage = 1;
+      renderRulesCenter();
+    } else if (result && !result.canceled) {
+      showToast(t('导入失败: ') + (result.error || t('未知错误')), 'error');
+    }
+  } catch (e) { showToast(t('导入失败: ') + (e.message || ''), 'error'); }
+};
+
+// ============================================================
+// 物理极值管理（industrial_limits）— 2026-06-09 从「保密与审计中心」迁入
+// 规范来源：深度执行版 §一.B.2 + §三.1 DimensionlessTransformer
+// 与工艺设计值（field_dictionary.safe_range）区别：此处为设备/物质的绝对物理上下界，
+// 用于 Double-Gatekeeper 拦截和 Buckingham π 无量纲化，本质上是物理约束表，与本中心的
+// 约束规则（constraint_rules）同属"规则与约束"范畴，故并入本中心管理。
+// ============================================================
+
+async function _renderIndustrialLimitsTab() {
+  var el = getPageContentEl();
+  if (!el) return;
+  if (!el.querySelector('#ilKeywordInput')) showSkeleton(el, 5);
+
+  // 问题#12：加载字段字典，供「参数编码」下拉（与 field_code 对应，不再手填）
+  try {
+    var _dr = await window.api.dict.listFields();
+    window._ilDictFields = (_dr && _dr.data) ? _dr.data : (Array.isArray(_dr) ? _dr : []);
+  } catch (e) { window._ilDictFields = []; }
+  var _ilFieldOpts = '<option value="">' + t('— 请选择字段 —') + '</option>' +
+    (window._ilDictFields || []).map(function(f) {
+      return '<option value="' + escapeHtml(f.field_code) + '" data-name="' + escapeHtml(f.field_name || '') + '" data-unit="' + escapeHtml(f.unit || '') + '">' +
+        escapeHtml(f.field_code) + (f.field_name ? '（' + escapeHtml(f.field_name) + '）' : '') + '</option>';
+    }).join('');
+
+  el.innerHTML =
+    '<div class="page-container flex-col h-full">' +
+    '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
+    '<div class="toolbar p-3 border-b">' + _rulesCenterTabBar() + '</div>' +
+    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('定义各字段的绝对物理安全极限，用于 Double-Gatekeeper 拦截和 Buckingham π 无量纲化。与工艺设计值区别：此处为设备/物质的绝对上下界，不可逾越。') + '</span></div>' +
+    '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:10px">' +
+      '<input class="gw-input" id="ilKeywordInput" style="width:200px" placeholder="' + t('搜索字段名/编码…') + '" value="' + escapeHtml(_ilKeyword) + '" ' +
+        'oninput="clearTimeout(_ilFilterTimer);_ilFilterTimer=setTimeout(function(){_ilKeyword=document.getElementById(\'ilKeywordInput\').value;_ilPage=1;Promise.resolve(_loadIndustrialLimitsTable()).then(function(){var e=document.getElementById(\'ilKeywordInput\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">' +
+      '<span style="flex:1"></span>' +
+      '<button class="gw-btn primary" style="flex-shrink:0" onclick="openIndustrialLimitForm()">+ ' + t('新增极值记录') + '</button>' +
+    '</div>' +
+    '<div id="industrialLimitsTable" class="table-wrapper flex-1 overflow-auto">' +
+      '<div class="loading"><div class="spinner"></div><p>' + t('正在加载物理极值数据…') + '</p></div>' +
+    '</div>' +
+    '</div></div>';
+
+  _loadIndustrialLimitsTable();
+}
+
+async function _loadIndustrialLimitsTable() {
+  var el = document.getElementById('industrialLimitsTable');
+  if (!el) return;
+  try {
+    var allLimits = await window.api.industrialLimits.list();
+    var kw = (_ilKeyword || '').trim().toLowerCase();
+    var limits = kw
+      ? (allLimits || []).filter(function(r) {
+          return (r.param_code || '').toLowerCase().indexOf(kw) >= 0 ||
+                 (r.param_name || '').toLowerCase().indexOf(kw) >= 0;
+        })
+      : (allLimits || []);
+    if (!limits || limits.length === 0) {
+      el.innerHTML = '<div class="empty-state" style="padding:32px;text-align:center;color:var(--text-secondary)">' +
+        '<p style="margin-bottom:8px">' + t('暂无物理极值记录') + '</p>' +
+        '<p style="font-size:calc(12px * var(--font-scale));opacity:0.7">' + t('点击右上角"+ 新增极值记录"录入各字段的绝对物理安全极限。') + '</p>' +
+      '</div>';
+      return;
+    }
+    var ilTotal = limits.length;
+    var ilTotalPages = Math.max(1, Math.ceil(ilTotal / _ilPageSize));
+    if (_ilPage > ilTotalPages) _ilPage = 1;
+    var ilPaged = limits.slice((_ilPage - 1) * _ilPageSize, _ilPage * _ilPageSize);
+    // 问题#10 修复：旧代码用 JSON.stringify(escapeHtml(...)) 把带双引号的值嵌入 onclick="..."
+    // 双引号属性，首个 " 会提前闭合属性 → 编辑/删除按钮 onclick 失效（点不动）。
+    // 改为缓存当前页行对象，onclick 仅传纯数字下标，彻底规避引号嵌套。
+    window._ilRowCache = ilPaged;
+    var rows = ilPaged.map(function(row, idx) {
+      var halfRange = ((row.max_value - row.min_value) / 2).toFixed(4);
+      var meanV = ((row.max_value + row.min_value) / 2).toFixed(4);
+      var rowStyle = row.enabled === 0 ? ' style="opacity:0.5"' : '';
+      return '<tr' + rowStyle + '>' +
+        '<td class="mono-num text-xs" style="color:var(--accent)">' + escapeHtml(row.param_code) + '</td>' +
+        '<td>' + escapeHtml(row.param_name) + '</td>' +
+        '<td class="mono-num" style="text-align:right">' + row.min_value + '</td>' +
+        '<td class="mono-num" style="text-align:right">' + row.max_value + '</td>' +
+        '<td class="mono-num" style="text-align:right;color:var(--text-secondary)">' + meanV + '</td>' +
+        '<td class="mono-num" style="text-align:right;color:var(--text-muted)">' + halfRange + '</td>' +
+        '<td>' + escapeHtml(row.unit || '—') + '</td>' +
+        '<td><span class="tag ' + (row.enabled === 0 ? 'tag-draft' : 'tag-success') + '">' + (row.enabled === 0 ? t('禁用') : t('启用')) + '</span></td>' +
+        '<td style="white-space:nowrap">' +
+          '<button class="btn btn-outline btn-xs" style="margin-right:4px" onclick="editIndustrialLimitByIdx(' + idx + ')">' + t('编辑') + '</button>' +
+          '<button class="btn btn-xs btn-' + (row.enabled === 0 ? 'outline' : 'warning') + '" style="margin-right:4px" onclick="toggleIndustrialLimitByIdx(' + idx + ')">' + (row.enabled === 0 ? t('启用') : t('禁用')) + '</button>' +
+          '<button class="btn btn-xs btn-danger" onclick="deleteIndustrialLimitByIdx(' + idx + ')">' + t('删除') + '</button>' +
+        '</td>' +
+      '</tr>';
+    }).join('');
+    el.innerHTML = gwDataTable({
+      columns: [
+        { key: 'param_code', label: t('参数编码'), mono: true, render: function(r) {
+          return '<span class="mono-num" style="color:var(--accent);font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.param_code || '') + '</span>';
+        } },
+        { key: 'param_name', label: t('名称'), render: function(r) {
+          return escapeHtml(r.param_name || '');
+        } },
+        { key: '_range', label: t('上 / 下限'), numeric: false, render: function(r) {
+          return '<span class="mono-num" style="font-size:calc(12px * var(--font-scale))">' + r.min_value + '<span style="color:var(--text-muted);margin:0 4px">~</span>' + r.max_value + '</span>';
+        } },
+        { key: 'unit', label: t('单位'), render: function(r) { return escapeHtml(r.unit || '—'); } },
+        { key: 'enabled', label: t('状态'), align: 'center', render: function(r) {
+          return '<span class="tag ' + (r.enabled === 0 ? 'tag-draft' : 'tag-success') + '">' + (r.enabled === 0 ? t('禁用') : t('启用')) + '</span>';
+        } },
+        { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
+          var i = r._idx;
+          return '<button class="btn btn-outline btn-xs" style="margin-right:4px" onclick="editIndustrialLimitByIdx(' + i + ')">' + t('编辑') + '</button>' +
+            '<button class="btn btn-xs btn-' + (r.enabled === 0 ? 'outline' : 'warning') + '" style="margin-right:4px" onclick="toggleIndustrialLimitByIdx(' + i + ')">' + (r.enabled === 0 ? t('启用') : t('禁用')) + '</button>' +
+            '<button class="btn btn-xs btn-danger" onclick="deleteIndustrialLimitByIdx(' + i + ')">' + t('删除') + '</button>';
+        } }
+      ],
+      rows: ilPaged.map(function(r, i) { return Object.assign({}, r, { _idx: i }); }),
+      opts: {
+        minWidth: 700,
+        wrapCls: '',
+        wrapStyle: '',
+        rowAttr: function(r) { return r.enabled === 0 ? 'style="opacity:0.5"' : ''; }
+      }
+    }) +
+    (ilTotal > _ilPageSize ?
+      '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
+      '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页，共 {total} 条', { p: _ilPage, n: ilTotalPages, total: ilTotal }) + '</span>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage <= 1 ? 'disabled' : 'onclick="_ilPage--;_loadIndustrialLimitsTable()"') + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage >= ilTotalPages ? 'disabled' : 'onclick="_ilPage++;_loadIndustrialLimitsTable()"') + '>' + t('下一页') + '</button>' +
+      '</div>' : '') +
+    '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('mean_v = (max+min)/2 · scale = (max-min)/2 — 即 Buckingham π 无量纲化的归一化基准，由规范书公式自动推导，无需手动录入') + '</p>';
+  } catch (e) {
+    el.innerHTML = '<div class="error-state" style="padding:16px;color:var(--danger,#F43F5E)">' + t('加载失败：') + escapeHtml(e.message || '') + '</div>';
+  }
+}
+
+window.openIndustrialLimitForm = function() {
+  var _ilFieldOpts = '<option value="">' + t('— 请选择字段 —') + '</option>' +
+    (window._ilDictFields || []).map(function(f) {
+      return '<option value="' + escapeHtml(f.field_code) + '" data-name="' + escapeHtml(f.field_name || '') + '" data-unit="' + escapeHtml(f.unit || '') + '">' +
+        escapeHtml(f.field_code) + (f.field_name ? '（' + escapeHtml(f.field_name) + '）' : '') + '</option>';
+    }).join('');
+  var body =
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('参数编码（从字段字典选择）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+      '<select class="form-select" id="ilParamCode" onchange="_ilOnParamCodeChange()">' + _ilFieldOpts + '</select>' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('可读名称') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+      '<input class="form-input" id="ilParamName" placeholder="' + t('选择字段后自动带入，可修改') + '">' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('单位（可选）') + '</label>' +
+      window.unitSelectHtml('ilUnit', '', '') +
+    '</div>' +
+    '<div class="form-row">' +
+      '<div class="form-group">' +
+        '<label class="form-label">' + t('物理极限下界（绝对最低安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+        '<input class="form-input" id="ilMinValue" type="number" step="any" placeholder="' + t('如 -50') + '" oninput="validateIndustrialLimitForm()">' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">' + t('物理极限上界（绝对最高安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+        '<input class="form-input" id="ilMaxValue" type="number" step="any" placeholder="' + t('如 500') + '" oninput="validateIndustrialLimitForm()">' +
+      '</div>' +
+    '</div>' +
+    '<div id="ilFormError" style="color:var(--danger,#F43F5E);font-size:calc(12px * var(--font-scale));margin-bottom:4px;display:none"></div>';
+  var footer =
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button id="ilSubmitBtn" class="btn btn-primary" onclick="submitIndustrialLimit()">' + t('保存') + '</button>';
+  showModal(t('新增极值记录'), body, footer, true);
+};
+
+// 问题#12：选择参数编码（字段）后，自动带入名称与单位
+window._ilOnParamCodeChange = function() {
+  var sel = document.getElementById('ilParamCode');
+  if (!sel || !sel.value) return;
+  var opt = sel.options[sel.selectedIndex];
+  var name = opt ? (opt.getAttribute('data-name') || '') : '';
+  var unit = opt ? (opt.getAttribute('data-unit') || '') : '';
+  var nameEl = document.getElementById('ilParamName');
+  if (nameEl && name && !nameEl.value) nameEl.value = name;
+  var unitEl = document.getElementById('ilUnit');
+  if (unitEl && unit) {
+    // 若单位在下拉选项中则选中，否则忽略（保留当前）
+    for (var i = 0; i < unitEl.options.length; i++) {
+      if (unitEl.options[i].value === unit) { unitEl.selectedIndex = i; break; }
+    }
+  }
+};
+
+window.closeIndustrialLimitForm = function() {
+  closeModal();
+};
+
+// 问题#10：从当前页缓存按下标取行，再委托给原有编辑/删除函数（避免 onclick 引号嵌套）
+window.editIndustrialLimitByIdx = function(idx) {
+  var row = (window._ilRowCache || [])[idx];
+  if (!row) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
+  window.editIndustrialLimit(row.param_code, row.param_name, row.min_value, row.max_value, row.unit || '');
+};
+window.deleteIndustrialLimitByIdx = function(idx) {
+  var row = (window._ilRowCache || [])[idx];
+  if (!row) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
+  window.deleteIndustrialLimit(row.param_code);
+};
+// 问题#9：启用/禁用物理极值（禁用=脱敏网关视同未配置，回退历史统计）
+window.toggleIndustrialLimitByIdx = async function(idx) {
+  var row = (window._ilRowCache || [])[idx];
+  if (!row) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
+  var next = row.enabled === 0; // 当前禁用→启用；当前启用→禁用
+  try {
+    var res = await window.api.industrialLimits.setEnabled(row.param_code, next);
+    if (res && res.ok === false) { showToast(t('操作失败：') + (res.errorMsg || ''), 'error'); return; }
+    showToast((next ? t('已启用：') : t('已禁用：')) + row.param_code, 'success');
+    _loadIndustrialLimitsTable();
+  } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+};
+
+window.editIndustrialLimit = function(paramCode, paramName, minVal, maxVal, unit) {
+  // 编辑时参数编码为主键，只读显示；构建选项时确保历史 code（可能不在字典）也能选中
+  var opts = '<option value="' + escapeHtml(paramCode) + '" selected>' + escapeHtml(paramCode) + '</option>';
+  (window._ilDictFields || []).forEach(function(f) {
+    if (f.field_code !== paramCode) {
+      opts += '<option value="' + escapeHtml(f.field_code) + '" data-name="' + escapeHtml(f.field_name || '') + '" data-unit="' + escapeHtml(f.unit || '') + '">' +
+        escapeHtml(f.field_code) + (f.field_name ? '（' + escapeHtml(f.field_name) + '）' : '') + '</option>';
+    }
+  });
+  var body =
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('参数编码') + '</label>' +
+      '<select class="form-select" id="ilParamCode" disabled>' + opts + '</select>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('编辑时参数编码（主键）不可修改') + '</div>' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('可读名称') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+      '<input class="form-input" id="ilParamName" value="' + escapeHtml(paramName) + '">' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('单位（可选）') + '</label>' +
+      window.unitSelectHtml('ilUnit', unit || '', '') +
+    '</div>' +
+    '<div class="form-row">' +
+      '<div class="form-group">' +
+        '<label class="form-label">' + t('物理极限下界（绝对最低安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+        '<input class="form-input" id="ilMinValue" type="number" step="any" value="' + escapeHtml(String(minVal)) + '" oninput="validateIndustrialLimitForm()">' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">' + t('物理极限上界（绝对最高安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
+        '<input class="form-input" id="ilMaxValue" type="number" step="any" value="' + escapeHtml(String(maxVal)) + '" oninput="validateIndustrialLimitForm()">' +
+      '</div>' +
+    '</div>' +
+    '<div id="ilFormError" style="color:var(--danger,#F43F5E);font-size:calc(12px * var(--font-scale));margin-bottom:4px;display:none"></div>';
+  var footer =
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button id="ilSubmitBtn" class="btn btn-primary" onclick="submitIndustrialLimit()">' + t('保存') + '</button>';
+  showModal(t('编辑极值记录 — ') + escapeHtml(paramCode), body, footer, true);
+  // 若单位在下拉中不存在则追加（自定义单位兼容）
+  setTimeout(function() {
+    var unitEl = document.getElementById('ilUnit');
+    if (!unitEl || !unit) return;
+    var uFound = false;
+    for (var j = 0; j < unitEl.options.length; j++) { if (unitEl.options[j].value === unit) { unitEl.selectedIndex = j; uFound = true; break; } }
+    if (!uFound) { var uo = document.createElement('option'); uo.value = unit; uo.textContent = unit + t('（自定义）'); unitEl.appendChild(uo); unitEl.value = unit; }
+  }, 0);
+};
+
+window.validateIndustrialLimitForm = function() {
+  var minV = parseFloat(document.getElementById('ilMinValue').value);
+  var maxV = parseFloat(document.getElementById('ilMaxValue').value);
+  var errEl = document.getElementById('ilFormError');
+  var submitBtn = document.getElementById('ilSubmitBtn');
+  if (!isNaN(minV) && !isNaN(maxV) && minV >= maxV) {
+    errEl.textContent = t('极限下界必须小于极限上界（min_value < max_value）');
+    errEl.style.display = 'block';
+    submitBtn.disabled = true;
+  } else {
+    errEl.style.display = 'none';
+    submitBtn.disabled = false;
+  }
+};
+
+window.submitIndustrialLimit = async function() {
+  var paramCode = (document.getElementById('ilParamCode').value || '').trim();
+  var paramName = (document.getElementById('ilParamName').value || '').trim();
+  var minV = parseFloat(document.getElementById('ilMinValue').value);
+  var maxV = parseFloat(document.getElementById('ilMaxValue').value);
+  var unit = (document.getElementById('ilUnit').value || '').trim();
+  var errEl = document.getElementById('ilFormError');
+  if (!paramCode || !paramName) {
+    errEl.textContent = t('参数编码和名称不能为空'); errEl.style.display = 'block'; return;
+  }
+  if (isNaN(minV) || isNaN(maxV)) {
+    errEl.textContent = t('极限值必须为数字'); errEl.style.display = 'block'; return;
+  }
+  if (minV >= maxV) {
+    errEl.textContent = t('极限下界必须小于极限上界'); errEl.style.display = 'block'; return;
+  }
+  try {
+    var res = await window.api.industrialLimits.upsert({
+      param_code: paramCode, param_name: paramName,
+      min_value: minV, max_value: maxV,
+      unit: unit || undefined
+    });
+    if (res && res.ok === false) {
+      errEl.textContent = res.errorMsg || t('保存失败'); errEl.style.display = 'block'; return;
+    }
+    showToast(t('物理极值已保存：') + paramCode, 'success');
+    closeModal();
+    _loadIndustrialLimitsTable();
+  } catch (e) {
+    errEl.textContent = t('保存失败：') + (e.message || t('未知错误')); errEl.style.display = 'block';
+  }
+};
+
+window.deleteIndustrialLimit = function(paramCode) {
+  showConfirmModal(t('确定删除参数编码为 "{code}" 的物理极值记录？\n\n注意：删除后，依赖此记录的 Buckingham π 脱敏将回退为历史统计模式。', { code: paramCode }), async function() {
+    try {
+      var res = await window.api.industrialLimits.delete(paramCode);
+      if (res && res.ok === false) {
+        showToast(t('删除失败：') + (res.errorMsg || ''), 'error'); return;
+      }
+      showToast(t('已删除：') + paramCode, 'success');
+      _loadIndustrialLimitsTable();
+    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+  }, true);
+};
+
+// B4: 状态记忆
+window['getPageState_page-rules-center'] = function() {
+  return {
+    tab: _rulesCenterTab,
+    rulesPage: _rulesPage,
+    rulesFilter: _rulesFilter ? { keyword: _rulesFilter.keyword, rule_type: _rulesFilter.rule_type, priority_level: _rulesFilter.priority_level, enabled: _rulesFilter.enabled } : null,
+    ilPage: _ilPage, ilKeyword: _ilKeyword
+  };
+};
+window['applyPageState_page-rules-center'] = function(s) {
+  if (!s) return;
+  if (s.tab) _rulesCenterTab = s.tab;
+  if (s.rulesPage > 1) _rulesPage = s.rulesPage;
+  if (s.rulesFilter && _rulesFilter) {
+    if (s.rulesFilter.keyword) _rulesFilter.keyword = s.rulesFilter.keyword;
+    if (s.rulesFilter.rule_type) _rulesFilter.rule_type = s.rulesFilter.rule_type;
+    if (s.rulesFilter.priority_level) _rulesFilter.priority_level = s.rulesFilter.priority_level;
+    if (s.rulesFilter.enabled) _rulesFilter.enabled = s.rulesFilter.enabled;
+  }
+  if (s.ilPage > 1) _ilPage = s.ilPage;
+  if (s.ilKeyword) _ilKeyword = s.ilKeyword;
+  renderRulesCenter();
+};

@@ -1,0 +1,257 @@
+import { ipcMain, app } from 'electron';
+import crypto from 'crypto';
+import { argon2id, argon2Verify } from 'hash-wasm';
+import { IpcContext } from '../ipc-context';
+import { setIsAuthenticated, setCurrentUser, getCurrentUser, setIsQuitting } from '../ipc-context';
+import { settingsRepository } from '../../repositories/settings-repository';
+import { auditRepository } from '../../repositories/audit-repository';
+import { capabilityManager } from '../ipc-capabilities';
+import { licenseService } from '../../services/license-service';
+import { isSandboxActive } from '../sandbox-mode';
+import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+import { HIGH_RISK_OPS } from '../ipc-capabilities';
+import { userRepository } from '../../repositories/user-repository';
+
+// Argon2id 参数常量（OWASP 推荐）
+const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 } as const;
+
+// ── 辅助：对密码进行 Argon2id 哈希 ──────────────────────────────────────────
+async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16);
+  return argon2id({ password, salt, ...ARGON2_PARAMS, outputType: 'encoded' });
+}
+
+// ── 辅助：迁移旧版单密码到 admin 用户 ────────────────────────────────────────
+async function migrateOldPasswordToAdmin(): Promise<void> {
+  if (userRepository.countAll() > 0) return; // 已有用户，无需迁移
+
+  const hashV2 = settingsRepository.get('password_hash_v2');
+  const hashV1 = settingsRepository.get('password_hash');
+  const saltV1 = settingsRepository.get('password_salt');
+
+  if (hashV2 || hashV1) {
+    // 旧密码存在，创建默认 admin 用户，保留哈希（兼容旧认证）
+    const passwordHash = hashV2 || await (async () => {
+      // 旧 PBKDF2 不能直接复用，用临时随机密码创建 admin，强制用户重置
+      return await hashPassword(crypto.randomBytes(16).toString('hex'));
+    })();
+    userRepository.create({ username: 'admin', display_name: '管理员', password_hash: passwordHash, role: 'admin' });
+    console.log('[Auth] 已将旧密码迁移为 admin 用户');
+    // 清理旧键
+    settingsRepository.delete('password_hash_v2');
+    settingsRepository.delete('password_hash');
+    settingsRepository.delete('password_salt');
+  }
+  // 若既无用户也无旧密码：首次安装，等待前端调用 auth:createInitialAdmin
+}
+
+export function registerAuthHandlers(ctx: IpcContext): void {
+
+  // 启动时自动迁移
+  migrateOldPasswordToAdmin().catch(e => console.error('[Auth] 迁移失败:', e));
+
+  // ── W-33 新接口 ─────────────────────────────────────────────────────────
+
+  /** 检查系统是否已有用户（决定显示登录页还是初始化页） */
+  ipcMain.handle('auth:hasUsers', () => userRepository.countAll() > 0);
+
+  /** 首次安装：创建初始管理员账户 */
+  ipcMain.handle('auth:createInitialAdmin', async (_event, params: { username: string; displayName: string; password: string }) => {
+    if (userRepository.countAll() > 0) return ipcErr('ALREADY_EXISTS', '系统已有用户，不能重复初始化');
+    if (!params?.username || !params?.displayName || !params?.password) return ipcErr('INVALID_PARAM', '参数不完整');
+    if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码长度至少 8 位');
+    const hash = await hashPassword(params.password);
+    const user = userRepository.create({ username: params.username, display_name: params.displayName, password_hash: hash, role: 'admin' });
+    setCurrentUser({ id: user.id, username: user.username, display_name: user.display_name, role: 'admin' });
+    return ipcOk({ id: user.id, username: user.username, display_name: user.display_name, role: user.role });
+  });
+
+  /** 用户名 + 密码登录 */
+  ipcMain.handle('auth:login', async (_event, username: string, password: string) => {
+    if (!username || !password) return ipcErr('INVALID_PARAM', '用户名和密码不能为空');
+    const user = userRepository.findByUsername(username);
+    if (!user) return ipcErr('UNAUTHORIZED', '用户名或密码错误');
+    const ok = await argon2Verify({ password, hash: user.password_hash });
+    if (!ok) {
+      auditRepository.writeAuditLog({ action_code: 'LOGIN_FAILED', action_target_type: 'user', action_target_id: user.id, operator_name: username });
+      return ipcErr('UNAUTHORIZED', '用户名或密码错误');
+    }
+    userRepository.touchLastLogin(user.id);
+    const currentUser = { id: user.id, username: user.username, display_name: user.display_name, role: user.role };
+    setCurrentUser(currentUser);
+    auditRepository.writeAuditLog({ action_code: 'LOGIN_SUCCESS', action_target_type: 'user', action_target_id: user.id, operator_name: user.display_name });
+    return ipcOk(currentUser);
+  });
+
+  /** 获取当前登录用户信息 */
+  ipcMain.handle('auth:getCurrentUser', () => {
+    const u = getCurrentUser();
+    return u ? ipcOk(u) : ipcErr('UNAUTHORIZED', '未登录');
+  });
+
+  /** 注销（锁屏）*/
+  ipcMain.handle('auth:lock', () => {
+    setCurrentUser(null);
+    setIsAuthenticated(false);
+    // 注意：不再回发 'app:lock' 给渲染进程。该 IPC 的唯一调用方是渲染进程的
+    // lockApp()，它已自行锁定 UI；若再回发 app:lock，渲染进程 onLockApp 监听器
+    // 会再次调用 lockApp() → 再调 auth:lock → 再回发 …… 形成无限锁屏回环，
+    // 导致登录框「光标闪但打不进字」。主进程主动锁屏（空闲超时，index.ts）走独立
+    // 的 webContents.send('app:lock') 路径，不受影响。
+    return true;
+  });
+
+  /** 修改自己的密码 */
+  ipcMain.handle('auth:changeOwnPassword', async (_event, oldPassword: string, newPassword: string) => {
+    const cu = getCurrentUser();
+    if (!cu) return ipcErr('UNAUTHORIZED', '未登录');
+    const user = userRepository.findById(cu.id);
+    if (!user) return ipcErr('NOT_FOUND', '用户不存在');
+    const ok = await argon2Verify({ password: oldPassword, hash: user.password_hash });
+    if (!ok) return ipcErr('UNAUTHORIZED', '旧密码错误');
+    if (newPassword.length < 8) return ipcErr('WEAK_PASSWORD', '新密码至少 8 位');
+    const newHash = await hashPassword(newPassword);
+    userRepository.updatePasswordHash(cu.id, newHash);
+    return ipcOk(true);
+  });
+
+  // ── 用户管理（管理员专用）────────────────────────────────────────────────
+
+  ipcMain.handle('auth:listUsers', () => {
+    try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    return ipcOk(userRepository.listAll());
+  });
+
+  ipcMain.handle('auth:createUser', async (_event, params: { username: string; displayName: string; password: string; role: 'admin' | 'operator' }) => {
+    try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    if (!params?.username || !params?.displayName || !params?.password) return ipcErr('INVALID_PARAM', '参数不完整');
+    if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码至少 8 位');
+    if (userRepository.findByUsername(params.username)) return ipcErr('ALREADY_EXISTS', '用户名已存在');
+    const hash = await hashPassword(params.password);
+    const user = userRepository.create({ username: params.username, display_name: params.displayName, password_hash: hash, role: params.role ?? 'operator' });
+    return ipcOk({ id: user.id, username: user.username, display_name: user.display_name, role: user.role });
+  });
+
+  ipcMain.handle('auth:updateUser', (_event, id: number, data: { display_name?: string; role?: 'admin' | 'operator' }) => {
+    try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    if (!id) return ipcErr('INVALID_PARAM', 'id 不能为空');
+    // 不允许降级最后一个 admin
+    if (data.role === 'operator' && userRepository.countAdmins() <= 1) {
+      const u = userRepository.findById(id);
+      if (u?.role === 'admin') return ipcErr('FORBIDDEN', '系统至少需要保留一个管理员');
+    }
+    const ok = userRepository.updateProfile(id, data);
+    return ok ? ipcOk({ id }) : ipcErr('NOT_FOUND', '用户不存在');
+  });
+
+  ipcMain.handle('auth:resetPassword', async (_event, id: number, newPassword: string) => {
+    try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    if (!id || !newPassword) return ipcErr('INVALID_PARAM', '参数不完整');
+    if (newPassword.length < 8) return ipcErr('WEAK_PASSWORD', '密码至少 8 位');
+    const hash = await hashPassword(newPassword);
+    userRepository.updatePasswordHash(id, hash);
+    return ipcOk(true);
+  });
+
+  ipcMain.handle('auth:setUserActive', (_event, id: number, active: boolean) => {
+    try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    if (!id) return ipcErr('INVALID_PARAM', 'id 不能为空');
+    // 不允许停用最后一个 admin
+    if (!active && userRepository.countAdmins() <= 1) {
+      const u = userRepository.findById(id);
+      if (u?.role === 'admin') return ipcErr('FORBIDDEN', '系统至少需要保留一个活跃管理员');
+    }
+    const ok = userRepository.setActive(id, active);
+    return ok ? ipcOk({ id, active }) : ipcErr('NOT_FOUND', '用户不存在');
+  });
+
+  // ── 向后兼容：旧接口保留 ─────────────────────────────────────────────────
+  ipcMain.handle('auth:hasPassword', () => userRepository.countAll() > 0);
+  ipcMain.handle('auth:setPassword', async () => false);  // 已废弃
+  // verifyPassword：验证当前登录用户的密码（供前端 adminAuthPwd 守卫使用）
+  ipcMain.handle('auth:verifyPassword', async (_event, password: string) => {
+    const cu = getCurrentUser();
+    if (!cu || !password) return false;
+    const user = userRepository.findById(cu.id);
+    if (!user) return false;
+    try { return await argon2Verify({ password, hash: user.password_hash }); } catch { return false; }
+  });
+  ipcMain.handle('auth:changePassword', async () => false);  // 已废弃，由 changeOwnPassword 替代
+
+  // P3-T1: 许可证管理 IPC
+  ipcMain.handle('auth:getLicenseStatus', () => {
+    return licenseService.getLicenseStatus();
+  });
+
+  ipcMain.handle('auth:importLicense', (_event, licenseJson: string) => {
+    if (isSandboxActive()) {
+      return { ok: false, error: '沙箱模式下禁止许可证写操作' };
+    }
+    if (!licenseJson || typeof licenseJson !== 'string') {
+      return { ok: false, error: '许可证内容不能为空' };
+    }
+    try {
+      const status = licenseService.importLicense(licenseJson);
+      return { ok: true, status };
+    } catch (e: unknown) {
+      return { ok: false, error: (e as Error).message };
+    }
+  });
+
+  ipcMain.handle('auth:revokeLicense', () => {
+    if (isSandboxActive()) {
+      return { ok: false, error: '沙箱模式下禁止许可证写操作' };
+    }
+    licenseService.revokeLicense();
+    return { ok: true };
+  });
+
+  ipcMain.handle('auth:getMachineFingerprint', () => {
+    return { fingerprint: licenseService.getMachineFingerprint() };
+  });
+
+  // T4 Capability Token：二次验证当前用户密码后签发一次性 capability token（30s TTL）
+  ipcMain.handle('auth:requestCapability', async (_event, password: string, op: string) => {
+    if (!HIGH_RISK_OPS.has(op)) {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, `未知的高危操作: ${op}`);
+    }
+    const cu = getCurrentUser();
+    if (!cu) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '未登录，无法申请 capability token');
+    const user = userRepository.findById(cu.id);
+    if (!user) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '用户不存在');
+    const passwordOk = await argon2Verify({ password, hash: user.password_hash });
+    if (!passwordOk) {
+      auditRepository.writeAuditLog({
+        action_code: 'capability_request_failed',
+        action_target_type: 'user',
+        action_target_id: cu.id,
+        operator_name: cu.display_name,
+        detail_json: JSON.stringify({ op, reason: 'wrong_password' }),
+      });
+      return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '密码错误，capability token 签发失败');
+    }
+    // P0-#5：token 绑定签发用户（会话切换/登出时整体作废），并如实回报该 op 的真实 TTL
+    const token = capabilityManager.issue(op, cu.id);
+    return ipcOk({ token, op, expires_in_ms: capabilityManager.ttlFor(op) });
+  });
+
+  // ── UI-4：无边框窗口控制 ─────────────────────────────────────────────────
+
+  ipcMain.handle('window:minimize', () => { ctx.getMainWindow()?.minimize(); });
+  ipcMain.handle('window:maximize', () => { const w = ctx.getMainWindow(); w?.isMaximized() ? w.restore() : w?.maximize(); });
+  // 修复：不预先 setIsQuitting(true)，让 index.ts 的 close 事件读取 tray_on_close 设置
+  // 若 tray_on_close=minimize（默认）→ e.preventDefault() + hide() 最小化到托盘
+  // 若 tray_on_close=exit → index.ts 里 setIsQuitting(true) + return 真正退出
+  ipcMain.handle('window:close',    () => { ctx.getMainWindow()?.close(); });
+
+  // ML 引擎打包完成后的「自动重启应用」。延迟一拍让本次 IPC 回执先刷出，
+  // 再走优雅退出钩子（stopMlService + closeDatabase），与沙箱切换重启同一范式。
+  ipcMain.handle('app:relaunch', () => {
+    setTimeout(() => {
+      try { setIsQuitting(true); } catch { /* 忽略 */ }
+      try { app.relaunch(); } catch { /* 忽略 */ }
+      try { app.quit(); } catch { /* 忽略 */ }
+    }, 400);
+    return ipcOk({ relaunching: true });
+  });
+}

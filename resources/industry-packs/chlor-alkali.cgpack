@@ -1,0 +1,1202 @@
+{
+  "manifest": {
+    "pack_id": "builtin-chlor-alkali",
+    "pack_name": "氯碱工艺标准装置（预制模板）",
+    "industry": "chlor_alkali",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "chlor_alkali",
+    "created_at": "2026-06-22T01:09:11.870Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "membrane_cell",
+        "class_name": "离子膜电解槽",
+        "icon": "⚡",
+        "sort_order": 110,
+        "attr_template": [
+          {
+            "key": "membrane_area_m2",
+            "label": "单元膜面积",
+            "unit": "m²",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "cell_count",
+            "label": "电解槽数",
+            "unit": "个",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "membrane_vendor",
+            "label": "膜材质/供应商",
+            "unit": "",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "brine_in",
+          "water_in",
+          "cl2_out",
+          "h2_out",
+          "naoh_out",
+          "depleted_brine_out"
+        ]
+      },
+      {
+        "class_code": "evaporator",
+        "class_name": "蒸发器",
+        "icon": "♨️",
+        "sort_order": 111,
+        "attr_template": [
+          {
+            "key": "effect_count",
+            "label": "效数",
+            "unit": "效",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "capacity_tph",
+            "label": "蒸发量",
+            "unit": "t/h",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "steam_in",
+          "concentrate_out",
+          "condensate_out"
+        ]
+      },
+      {
+        "class_code": "cl2_compressor",
+        "class_name": "氯气压缩机",
+        "icon": "🌀",
+        "sort_order": 112,
+        "attr_template": [
+          {
+            "key": "discharge_pressure_mpa",
+            "label": "出口压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "suction",
+          "discharge"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "CA-BRINE",
+        "area_name": "盐水精制区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "CA-CELL",
+        "area_name": "电解区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "CA-NAOH",
+        "area_name": "碱液蒸发区",
+        "area_segment": 3,
+        "sort_order": 3
+      },
+      {
+        "area_code": "CA-CL2",
+        "area_name": "氯气处理区",
+        "area_segment": 4,
+        "sort_order": 4
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "CA-BRINE-PURIFY",
+        "stage_name": "盐水精制",
+        "area_code": "CA-BRINE",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CA-CELL-ELECTRO",
+        "stage_name": "离子膜电解",
+        "area_code": "CA-CELL",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CA-NAOH-EVAP",
+        "stage_name": "碱液蒸发浓缩",
+        "area_code": "CA-NAOH",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CA-CL2-DRY",
+        "stage_name": "氯气干燥压缩",
+        "area_code": "CA-CL2",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "CA-CL2-HCL",
+        "stage_name": "盐酸合成",
+        "area_code": "CA-CL2",
+        "sort_order": 2
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-CA-SALT",
+        "material_name": "精制食盐",
+        "material_category": "固体原料",
+        "default_unit": "t",
+        "description": "电解用精制 NaCl（卤水/矿盐）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "ca_rm_nacl_purity",
+            "field_name": "纯度",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "ca_rm_brine_ca_mg",
+            "field_name": "Ca+Mg",
+            "unit": "μg/g",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "material_code": "RM-CA-POWER",
+        "material_name": "直流电",
+        "material_category": "公用工程",
+        "default_unit": "kWh",
+        "description": "电解直流电能",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "ca_rm_power_dc",
+            "field_name": "直流电耗",
+            "unit": "kWh/tNaOH",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-CA-NAOH",
+        "product_name": "液碱（32%/50%）",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "烧碱产品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "ca_prod_naoh_purity",
+            "field_name": "液碱浓度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CA-CL2",
+        "product_name": "液氯/氯气",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "氯气产品",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "ca_prod_cl2_purity",
+            "field_name": "氯气纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CA-HCL",
+        "product_name": "盐酸",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "合成盐酸",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "ca_prod_hcl_conc",
+            "field_name": "盐酸浓度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CA-H2",
+        "product_name": "副产氢气",
+        "product_type": "product",
+        "default_unit": "Nm³",
+        "description": "电解副产氢气",
+        "sort_order": 4,
+        "metrics": [
+          {
+            "field_code": "ca_prod_h2_purity",
+            "field_name": "氢气纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "ca_cell_voltage",
+        "field_name": "电解槽电压",
+        "unit": "V",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 3,
+        "safe_range_max": 3.6,
+        "description": "离子膜电解槽单槽电压，影响能耗与产能"
+      },
+      {
+        "field_code": "ca_current_density",
+        "field_name": "电流密度",
+        "unit": "kA/m²",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 4,
+        "safe_range_max": 7,
+        "description": "电解槽电流密度，决定产量与能效"
+      },
+      {
+        "field_code": "ca_brine_conc",
+        "field_name": "进槽盐水浓度",
+        "unit": "g/L",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 300,
+        "safe_range_max": 315,
+        "description": "电解进料精盐水浓度"
+      },
+      {
+        "field_code": "ca_cell_temp",
+        "field_name": "电解槽温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 80,
+        "safe_range_max": 90,
+        "description": "电解槽操作温度"
+      },
+      {
+        "field_code": "ca_anolyte_ph",
+        "field_name": "阳极液 pH",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 2,
+        "safe_range_max": 4,
+        "description": "阳极液 pH，维持氯气纯度"
+      },
+      {
+        "field_code": "ca_catholyte_naoh",
+        "field_name": "阴极液 NaOH 浓度",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 30,
+        "safe_range_max": 35,
+        "description": "阴极室出口碱液浓度"
+      },
+      {
+        "field_code": "ca_evap_naoh",
+        "field_name": "蒸发烧碱浓度",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 48,
+        "safe_range_max": 50,
+        "description": "蒸发器出口液碱浓度（50%烧碱产品）"
+      },
+      {
+        "field_code": "ca_cl2_drying_moisture",
+        "field_name": "氯气含水",
+        "unit": "μg/g",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 50,
+        "description": "干燥后氯气含水量"
+      },
+      {
+        "field_code": "ca_rm_nacl_purity",
+        "field_name": "精盐纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "精制食盐纯度"
+      },
+      {
+        "field_code": "ca_rm_brine_ca_mg",
+        "field_name": "盐水 Ca+Mg",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 20,
+        "description": "盐水中钙镁总含量，超标损伤离子膜"
+      },
+      {
+        "field_code": "ca_rm_power_dc",
+        "field_name": "直流电耗",
+        "unit": "kWh/tNaOH",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 2000,
+        "safe_range_max": 2400,
+        "description": "吨碱直流电耗"
+      },
+      {
+        "field_code": "ca_prod_naoh_purity",
+        "field_name": "液碱纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 30,
+        "safe_range_max": 50,
+        "description": "液碱（32%或50%）产品纯度"
+      },
+      {
+        "field_code": "ca_prod_cl2_purity",
+        "field_name": "氯气纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 97,
+        "safe_range_max": 99.5,
+        "description": "氯气纯度"
+      },
+      {
+        "field_code": "ca_prod_h2_purity",
+        "field_name": "副产氢气纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "副产氢气纯度"
+      },
+      {
+        "field_code": "ca_prod_hcl_conc",
+        "field_name": "盐酸浓度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 36,
+        "description": "合成盐酸浓度"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "ca_cell_voltage",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_current_density",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_brine_conc",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_cell_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_anolyte_ph",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_catholyte_naoh",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_evap_naoh",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_cl2_drying_moisture",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ca_rm_nacl_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_rm_brine_ca_mg",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_rm_power_dc",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_prod_naoh_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_prod_cl2_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_prod_h2_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_prod_hcl_conc",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "ca_cell_voltage",
+        "param_name": "电解槽电压",
+        "min_value": 2.5,
+        "max_value": 4.5,
+        "unit": "V"
+      },
+      {
+        "param_code": "ca_current_density",
+        "param_name": "电流密度",
+        "min_value": 2,
+        "max_value": 8,
+        "unit": "kA/m²"
+      },
+      {
+        "param_code": "ca_brine_conc",
+        "param_name": "进槽盐水浓度",
+        "min_value": 280,
+        "max_value": 330,
+        "unit": "g/L"
+      },
+      {
+        "param_code": "ca_cell_temp",
+        "param_name": "电解槽温度",
+        "min_value": 70,
+        "max_value": 95,
+        "unit": "℃"
+      },
+      {
+        "param_code": "ca_rm_brine_ca_mg",
+        "param_name": "盐水 Ca+Mg",
+        "min_value": 0,
+        "max_value": 50,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "ca_prod_cl2_purity",
+        "param_name": "氯气纯度",
+        "min_value": 90,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "ca_anolyte_ph",
+        "param_name": "阳极液 pH",
+        "min_value": 1,
+        "max_value": 6,
+        "unit": ""
+      },
+      {
+        "param_code": "ca_catholyte_naoh",
+        "param_name": "阴极液 NaOH 浓度",
+        "min_value": 28,
+        "max_value": 36,
+        "unit": "%"
+      },
+      {
+        "param_code": "ca_evap_naoh",
+        "param_name": "蒸发烧碱浓度",
+        "min_value": 45,
+        "max_value": 52,
+        "unit": "%"
+      },
+      {
+        "param_code": "ca_rm_power_dc",
+        "param_name": "直流电耗",
+        "min_value": 1800,
+        "max_value": 2600,
+        "unit": "kWh/tNaOH"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "CA-RULE-BRINE-CAMG",
+        "rule_name": "盐水 Ca+Mg 离子膜保护约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_rm_brine_ca_mg",
+        "trigger_expression": "ca_rm_brine_ca_mg > 20",
+        "lower_bound": null,
+        "upper_bound": 20,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "盐水 Ca+Mg 超标将沉积在离子膜表面导致膜损伤（百万元级损失），命中阻断电解进料"
+      },
+      {
+        "rule_code": "CA-RULE-CELL-VOLTAGE",
+        "rule_name": "电解槽电压安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_cell_voltage",
+        "trigger_expression": "ca_cell_voltage < 3.0 OR ca_cell_voltage > 3.6",
+        "lower_bound": 3,
+        "upper_bound": 3.6,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "电压过高膜过热损伤/能耗飙升，过低产量不足/膜反扩散，越限阻断"
+      },
+      {
+        "rule_code": "CA-RULE-CURRENT-DENSITY-SAFE",
+        "rule_name": "电流密度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_current_density",
+        "trigger_expression": "ca_current_density < 4 OR ca_current_density > 7",
+        "lower_bound": 4,
+        "upper_bound": 7,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "电流密度过高膜局部过热与机械损伤、过低产能严重不足且电流效率低，越出安全边界须阻断并复核"
+      },
+      {
+        "rule_code": "CA-RULE-CATHOLYTE",
+        "rule_name": "阴极液 NaOH 浓度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_catholyte_naoh",
+        "trigger_expression": "ca_catholyte_naoh < 30 OR ca_catholyte_naoh > 35",
+        "lower_bound": 30,
+        "upper_bound": 35,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "阴极液碱浓度偏离范围导致膜反扩散增加/碱质量下降"
+      },
+      {
+        "rule_code": "CA-RULE-BRINE-CONC",
+        "rule_name": "进槽盐水浓度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_brine_conc",
+        "trigger_expression": "ca_brine_conc < 300 OR ca_brine_conc > 315",
+        "lower_bound": 300,
+        "upper_bound": 315,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "进槽盐水浓度偏低降低电流效率与产量、偏高析盐堵塞，偏离窗口提示复核盐水精制"
+      },
+      {
+        "rule_code": "CA-RULE-CELL-TEMP",
+        "rule_name": "电解槽温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_cell_temp",
+        "trigger_expression": "ca_cell_temp < 80 OR ca_cell_temp > 90",
+        "lower_bound": 80,
+        "upper_bound": 90,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "电解槽温度过高加速膜老化、过低槽电压升高能耗增加，偏离窗口提示复核温控"
+      },
+      {
+        "rule_code": "CA-RULE-ANOLYTE-PH",
+        "rule_name": "阳极液 pH 限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_anolyte_ph",
+        "trigger_expression": "ca_anolyte_ph < 2 OR ca_anolyte_ph > 4",
+        "lower_bound": 2,
+        "upper_bound": 4,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "阳极液 pH 偏离会降低氯气纯度（含氧上升）并影响膜性能，偏离窗口提示复核加酸"
+      },
+      {
+        "rule_code": "CA-RULE-CL2-MOISTURE",
+        "rule_name": "氯气含水约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_cl2_drying_moisture",
+        "trigger_expression": "ca_cl2_drying_moisture > 50",
+        "lower_bound": null,
+        "upper_bound": 50,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氯气含水过高加剧下游设备（湿氯腐蚀极强）腐蚀，须确保干燥充分"
+      },
+      {
+        "rule_code": "CA-RULE-CURRENT",
+        "rule_name": "电流密度上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_current_density",
+        "trigger_expression": "ca_current_density > 7",
+        "lower_bound": null,
+        "upper_bound": 7,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "电流密度过高缩短膜寿命并增加单位能耗"
+      },
+      {
+        "rule_code": "CA-RULE-EVAP-NAOH",
+        "rule_name": "蒸发烧碱浓度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_evap_naoh",
+        "trigger_expression": "ca_evap_naoh < 48 OR ca_evap_naoh > 50",
+        "lower_bound": 48,
+        "upper_bound": 50,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "蒸发器出口 50% 烧碱浓度偏离影响产品规格与析碱风险，提示复核蒸发器效数与蒸汽"
+      },
+      {
+        "rule_code": "CA-RULE-CL2-PURITY",
+        "rule_name": "氯气纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_prod_cl2_purity",
+        "trigger_expression": "ca_prod_cl2_purity < 97",
+        "lower_bound": 97,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氯气纯度偏低（含氧/氢上升）影响下游使用且氢氯混合存在爆炸风险，须复核阳极液 pH 与系统密封"
+      },
+      {
+        "rule_code": "CA-RULE-H2-PURITY",
+        "rule_name": "副产氢气纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_prod_h2_purity",
+        "trigger_expression": "ca_prod_h2_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "副产氢气纯度偏低提示阴极系统串气或含氧，影响氢气利用并关注安全，须复核系统"
+      },
+      {
+        "rule_code": "CA-RULE-HCL-CONC",
+        "rule_name": "合成盐酸浓度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_prod_hcl_conc",
+        "trigger_expression": "ca_prod_hcl_conc < 30 OR ca_prod_hcl_conc > 36",
+        "lower_bound": 30,
+        "upper_bound": 36,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "合成盐酸浓度偏离常规区间提示氯氢配比或吸收操作异常"
+      },
+      {
+        "rule_code": "CA-RULE-NACL-PURITY",
+        "rule_name": "精盐纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_rm_nacl_purity",
+        "trigger_expression": "ca_rm_nacl_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "精制食盐纯度偏低带入杂质增加盐水精制负荷与膜污染风险，须关注原盐质量"
+      },
+      {
+        "rule_code": "CA-RULE-POWER-DC",
+        "rule_name": "吨碱直流电耗上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ca_rm_power_dc",
+        "trigger_expression": "ca_rm_power_dc > 2400",
+        "lower_bound": null,
+        "upper_bound": 2400,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "吨碱直流电耗偏高直接抬升成本（电费占氯碱成本主导），提示复核槽电压、电流效率与膜状态"
+      },
+      {
+        "rule_code": "CA-RULE-CELL-LOAD",
+        "rule_name": "离子膜电解工段负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "CA-CELL-ELECTRO",
+        "trigger_expression": "电解工段电流负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "离子膜电解工段（CA-CELL-ELECTRO）超负荷将抬高电流密度、加速膜损伤与槽温上升"
+      },
+      {
+        "rule_code": "CA-RULE-CELL-ENERGY",
+        "rule_name": "电解区电耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "CA-CELL",
+        "trigger_expression": "电解区直流电耗不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "电解区（CA-CELL）是氯碱装置主导电耗单元，电耗超定额提示能源管理人员关注电流效率与膜性能"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "membrane_change",
+        "label": "换膜",
+        "applies_to_class": "membrane_cell",
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为离子膜法氯碱生产线（精制盐水 → 离子膜电解槽（阳极产 Cl₂/阴极产 NaOH+H₂）→ 氯气干燥压缩/液化 → 碱液蒸发浓缩 → 盐酸合成）。核心是电解槽电压、电流密度、盐水纯度（Ca+Mg 保膜）与阴极液碱浓度对能耗与膜寿命的影响。主要产品为液碱（32%/50%）、氯气/液氯、副产氢气、合成盐酸。请结合离子膜电解电化学原理与盐水精制要求给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "ca-f01",
+        "node_type": "source",
+        "display_name": "原盐进料口",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "CA-BRINE",
+        "parent_stage_code": "CA-BRINE-PURIFY",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-t101",
+        "node_type": "tower",
+        "display_name": "盐水精制槽",
+        "x": 280,
+        "y": 180,
+        "z": 0,
+        "unit": "g/L",
+        "node_code": "T-101",
+        "parent_area_code": "CA-BRINE",
+        "parent_stage_code": "CA-BRINE-PURIFY",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-e101",
+        "node_type": "reactor",
+        "display_name": "离子膜电解槽",
+        "x": 500,
+        "y": 180,
+        "z": 0,
+        "unit": "V",
+        "node_code": "E-101",
+        "parent_area_code": "CA-CELL",
+        "parent_stage_code": "CA-CELL-ELECTRO",
+        "equipment_class": "membrane_cell",
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-c101",
+        "node_type": "tower",
+        "display_name": "氯气干燥塔",
+        "x": 720,
+        "y": 100,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-101",
+        "parent_area_code": "CA-CL2",
+        "parent_stage_code": "CA-CL2-DRY",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-k101",
+        "node_type": "unit",
+        "display_name": "氯气压缩机",
+        "x": 920,
+        "y": 100,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "K-101",
+        "parent_area_code": "CA-CL2",
+        "parent_stage_code": "CA-CL2-DRY",
+        "equipment_class": "cl2_compressor",
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-r101",
+        "node_type": "reactor",
+        "display_name": "盐酸合成炉",
+        "x": 920,
+        "y": 280,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "CA-CL2",
+        "parent_stage_code": "CA-CL2-HCL",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-ev01",
+        "node_type": "heat-exchanger",
+        "display_name": "碱液蒸发器",
+        "x": 720,
+        "y": 360,
+        "z": 0,
+        "unit": "%",
+        "node_code": "EV-01",
+        "parent_area_code": "CA-NAOH",
+        "parent_stage_code": "CA-NAOH-EVAP",
+        "equipment_class": "evaporator",
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-s01",
+        "node_type": "sink",
+        "display_name": "液碱出口",
+        "x": 920,
+        "y": 360,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "CA-NAOH",
+        "parent_stage_code": "CA-NAOH-EVAP",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-s02",
+        "node_type": "sink",
+        "display_name": "氯气/液氯出口",
+        "x": 1120,
+        "y": 100,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "CA-CL2",
+        "parent_stage_code": "CA-CL2-DRY",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-s03",
+        "node_type": "sink",
+        "display_name": "盐酸出口",
+        "x": 1120,
+        "y": 280,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "CA-CL2",
+        "parent_stage_code": "CA-CL2-HCL",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-s04",
+        "node_type": "sink",
+        "display_name": "氢气出口",
+        "x": 500,
+        "y": 380,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-04",
+        "parent_area_code": "CA-CELL",
+        "parent_stage_code": "CA-CELL-ELECTRO",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      },
+      {
+        "node_id": "ca-sp01",
+        "node_type": "sample",
+        "display_name": "淡盐水回用口",
+        "x": 280,
+        "y": 380,
+        "z": 0,
+        "unit": "",
+        "node_code": "SP-01",
+        "parent_area_code": "CA-BRINE",
+        "parent_stage_code": "CA-BRINE-PURIFY",
+        "equipment_class": null,
+        "process_code": "chlor_alkali"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "cae-f01-t101",
+        "from_node": "ca-f01",
+        "to_node": "ca-t101",
+        "edge_type": "material",
+        "medium": "原盐",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-t101-e101",
+        "from_node": "ca-t101",
+        "to_node": "ca-e101",
+        "edge_type": "material",
+        "medium": "精盐水",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-e101-c101",
+        "from_node": "ca-e101",
+        "to_node": "ca-c101",
+        "edge_type": "material",
+        "medium": "湿氯气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-e101-ev01",
+        "from_node": "ca-e101",
+        "to_node": "ca-ev01",
+        "edge_type": "material",
+        "medium": "稀碱液（32%）",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-e101-s04",
+        "from_node": "ca-e101",
+        "to_node": "ca-s04",
+        "edge_type": "material",
+        "medium": "副产氢气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-e101-sp01",
+        "from_node": "ca-e101",
+        "to_node": "ca-sp01",
+        "edge_type": "material",
+        "medium": "淡盐水",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-sp01-t101",
+        "from_node": "ca-sp01",
+        "to_node": "ca-t101",
+        "edge_type": "material",
+        "medium": "淡盐水回用",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "cae-c101-k101",
+        "from_node": "ca-c101",
+        "to_node": "ca-k101",
+        "edge_type": "material",
+        "medium": "干燥氯气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-k101-s02",
+        "from_node": "ca-k101",
+        "to_node": "ca-s02",
+        "edge_type": "material",
+        "medium": "压缩氯气/液氯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-k101-r101",
+        "from_node": "ca-k101",
+        "to_node": "ca-r101",
+        "edge_type": "material",
+        "medium": "氯气→合成",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-s04-r101",
+        "from_node": "ca-s04",
+        "to_node": "ca-r101",
+        "edge_type": "material",
+        "medium": "氢气→合成",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-r101-s03",
+        "from_node": "ca-r101",
+        "to_node": "ca-s03",
+        "edge_type": "material",
+        "medium": "合成盐酸",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "cae-ev01-s01",
+        "from_node": "ca-ev01",
+        "to_node": "ca-s01",
+        "edge_type": "material",
+        "medium": "50%液碱",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "ca-f01",
+        "field_code": "ca_rm_nacl_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-t101",
+        "field_code": "ca_brine_conc",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-t101",
+        "field_code": "ca_rm_brine_ca_mg",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-e101",
+        "field_code": "ca_cell_voltage",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-e101",
+        "field_code": "ca_current_density",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-e101",
+        "field_code": "ca_cell_temp",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-e101",
+        "field_code": "ca_anolyte_ph",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-e101",
+        "field_code": "ca_catholyte_naoh",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-c101",
+        "field_code": "ca_cl2_drying_moisture",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-ev01",
+        "field_code": "ca_evap_naoh",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-ev01",
+        "field_code": "ca_rm_power_dc",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s01",
+        "field_code": "ca_prod_naoh_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s02",
+        "field_code": "ca_prod_cl2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s03",
+        "field_code": "ca_prod_hcl_conc",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ca-s04",
+        "field_code": "ca_prod_h2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "b5dcd3b4b28e59ba7ea6752ac44da05616f6ecbcf079cdb233723cc0ce65dc65"
+}

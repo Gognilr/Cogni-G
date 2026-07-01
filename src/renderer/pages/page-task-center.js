@@ -1,0 +1,2082 @@
+﻿// ============================================================
+// 分析任务中心 — 依赖: app.js 核心工具函数
+// ============================================================
+
+// 分析任务中心只显示「分析阶段」状态的任务
+// D3：result_generated 移出本列表——结果一生成即归「决策分析中心」（DECISION_TASK_STATUSES），
+// 避免同一任务在分析任务中心与决策中心双现（#10）。result_generated 仍由决策中心收口处置。
+var ANALYSIS_TASK_STATUSES = [
+  'draft', 'ready_for_review', 'calling_model',
+  'awaiting_offline_result', 'analysis_failed',
+];
+
+async function renderTaskCenter() {
+  var el = getPageContentEl();
+  if (!el) return;
+
+  // ── 工艺名映射（process_code → process_name），容错空映射 ──
+  var _processMap = {};
+  try {
+    var _pr = await window.api.graph.listProcesses();
+    var _procs = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
+    _procs.forEach(function(p) { if (p.process_code) _processMap[p.process_code] = p.process_name || p.process_code; });
+  } catch (e) { /* 工艺列表加载失败，工艺列显示 process_code */ }
+
+  // ── 活跃任务 ──
+  if (!el.querySelector('.filters')) showSkeleton(el, 6);
+  var offset = (taskListFilter.page - 1) * taskListFilter.pageSize;
+  try {
+    var listParams = {
+      keyword: taskListFilter.keyword || undefined,
+      task_type: taskListFilter.task_type || undefined,
+      limit: taskListFilter.pageSize,
+      offset: offset,
+    };
+    // 优先级：阶段多状态过滤（驾驶舱跳入，如「分析中」=调用中+分析失败）> 单状态下拉 > 默认分析阶段。
+    if (taskListFilter.task_statuses && taskListFilter.task_statuses.length) {
+      listParams.task_statuses = taskListFilter.task_statuses;
+    } else if (taskListFilter.task_status) {
+      listParams.task_status = taskListFilter.task_status;
+    } else {
+      listParams.task_statuses = ANALYSIS_TASK_STATUSES;
+    }
+    var result = await window.api.task.list(listParams);
+    taskListData = result && result.tasks ? result.tasks : (Array.isArray(result) ? result : []);
+    taskListFilter.total = result && result.total != null ? result.total : taskListData.length;
+  } catch (e) {
+    taskListData = [];
+    taskListFilter.total = 0;
+  }
+
+  // ── 过滤栏 ──
+  var filterBar = '<div class="filters">' +
+    '<input class="gw-input" style="width:180px" placeholder="' + t('搜索任务名/编码...') + '" ' +
+      'id="tlKeyword" value="' + escapeHtml(taskListFilter.keyword) + '" ' +
+      'oninput="clearTimeout(_taskFilterTimer);_taskFilterTimer=setTimeout(function(){taskListFilter.keyword=document.getElementById(\'tlKeyword\').value;taskListFilter.page=1;Promise.resolve(renderTaskCenter()).then(function(){var e=document.getElementById(\'tlKeyword\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)" />' +
+    '<select class="gw-select" style="width:130px" id="tlType" ' +
+      'onchange="taskListFilter.task_type=this.value;taskListFilter.page=1;renderTaskCenter()">' +
+      '<option value="">' + t('全部类型') + '</option>' +
+      // 任务类型选项由 app.js 权威 taskTypeLabels 生成（单一事实来源），不再本地硬编码，杜绝漂移
+      Object.keys(taskTypeLabels).map(function(k){
+        return '<option value="' + k + '"' + (taskListFilter.task_type===k?' selected':'') + '>' + t(taskTypeLabels[k]) + '</option>';
+      }).join('') +
+    '</select>' +
+    '<select class="gw-select" style="width:150px" id="tlStatus" ' +
+      'onchange="taskListFilter.task_statuses=null;taskListFilter.stageLabel=\'\';taskListFilter.task_status=this.value;taskListFilter.page=1;renderTaskCenter()">' +
+      '<option value="">' + t('全部分析阶段') + '</option>' +
+      '<option value="draft"' + (taskListFilter.task_status==='draft'?' selected':'') + '>' + t('草稿') + '</option>' +
+      '<option value="ready_for_review"' + (taskListFilter.task_status==='ready_for_review'?' selected':'') + '>' + t('待审查') + '</option>' +
+      '<option value="calling_model"' + (taskListFilter.task_status==='calling_model'?' selected':'') + '>' + t('调用中') + '</option>' +
+      '<option value="awaiting_offline_result"' + (taskListFilter.task_status==='awaiting_offline_result'?' selected':'') + '>' + t('等待离线结果') + '</option>' +
+      '<option value="result_generated"' + (taskListFilter.task_status==='result_generated'?' selected':'') + '>' + t('已生成') + '</option>' +
+      '<option value="analysis_failed"' + (taskListFilter.task_status==='analysis_failed'?' selected':'') + '>' + t('分析失败') + '</option>' +
+    '</select>' +
+    // 驾驶舱阶段跳入时的当前阶段标签（可点 ✕ 清除，回到默认分析阶段视图）
+    (taskListFilter.stageLabel
+      ? '<span class="gw-tag tag-draft" style="display:inline-flex;align-items:center;gap:6px">' +
+          t('阶段：') + escapeHtml(taskListFilter.stageLabel) +
+          '<span style="cursor:pointer;font-weight:700" title="' + t('清除阶段筛选') + '" ' +
+          'onclick="taskListFilter.task_statuses=null;taskListFilter.stageLabel=\'\';taskListFilter.page=1;renderTaskCenter()">✕</span>' +
+        '</span>'
+      : '') +
+    '<span class="text-sm text-gray-400">' + t('共 {n} 条', { n: taskListFilter.total }) + '</span>' +
+    '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" onclick="taskListFilter={keyword:\'\',task_type:\'\',task_status:\'\',task_statuses:null,stageLabel:\'\',page:1,pageSize:currentPageSize||20,total:0};renderTaskCenter()">' + t('重置') + '</button>' +
+  '</div>';
+
+  var html = '<div class="page-container flex-col h-full">' +
+    '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
+    '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between">' +
+    filterBar +
+    '<button class="gw-btn primary" onclick="showCreateTaskModal()">' + t('+ 创建任务') + '</button>' +
+  '</div>';
+
+  if (taskListData.length === 0) {
+    html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'list', title: t('暂无匹配的分析任务') }) + '</div>';
+  } else {
+    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      '<th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('类型') + '</th><th>所属工艺</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('保密级别') + '</th><th>' + t('创建人') + '</th><th>' + t('创建时间') + '</th><th>' + t('操作') + '</th>' +
+      '</tr></thead><tbody>';
+    taskListData.forEach(function(t) {
+      var statusTag = taskStatusTags[t.task_status] || 'tag-draft';
+      var statusLabel = window.t(taskStatusLabels[t.task_status] || t.task_status);
+      var typeLabel = window.t(taskTypeLabels[t.task_type] || t.task_type);
+      var confTag = t.confidentiality_level === 'core' ? 'tag-core' : (t.confidentiality_level === 'sensitive' ? 'tag-sensitive' : 'tag-normal');
+      var confLabel = t.confidentiality_level === 'core' ? window.t('核心') : (t.confidentiality_level === 'sensitive' ? window.t('敏感') : window.t('普通'));
+      var confTagClass = t.confidentiality_level === 'core' ? 'tag-danger' : (t.confidentiality_level === 'sensitive' ? 'tag-warning' : 'tag-draft');
+
+      // 运行模式标签
+      var routingMode = t.routing_mode || 'cloud_only';
+      var routingLabel = routingMode === 'cloud_only' ? icon('upload',{size:12}) + ' ' + window.t('云端脱敏') : (routingMode === 'local_only' ? icon('settings',{size:12}) + ' ' + window.t('本地原始') : icon('refresh',{size:12}) + ' ' + window.t('混合路由'));
+      var routingTagClass = routingMode === 'cloud_only' ? 'tag-cloud' : (routingMode === 'local_only' ? 'tag-local' : 'tag-hybrid');
+      // 2026-06-09：任务级锁定标记——锁定的策略不受全局开关影响
+      var routingLockTitle = escapeHtml(routingMode) + (t.forced_routing_policy ? window.t('（已锁定为 {policy}，不受全局设置影响）', { policy: escapeHtml(t.forced_routing_policy) }) : window.t('（跟随全局默认）'));
+      var routingLockBadge = t.forced_routing_policy ? ' ' + icon('lock',{size:11}) : '';
+
+      html += '<tr>' +
+        '<td class="mono-num text-xs">' + escapeHtml(t.task_code) + '</td>' +
+        '<td>' + escapeHtml(t.task_name) + '</td>' +
+        '<td><span class="gw-tag tag-success"><span class="dot"></span>' + escapeHtml(typeLabel) + '</span></td>' +
+        '<td>' + escapeHtml(_processMap[t.process_code] || t.process_code || '—') + '</td>' +
+        '<td><span class="gw-tag ' + statusTag + '"><span class="dot"></span>' + escapeHtml(statusLabel) + '</span></td>' +
+        '<td><span class="gw-tag ' + routingTagClass + '" title="' + routingLockTitle + '"><span class="dot"></span>' + routingLabel + routingLockBadge + '</span></td>' +
+        '<td><span class="gw-tag ' + confTagClass + '"><span class="dot"></span>' + escapeHtml(confLabel) + '</span></td>' +
+        '<td>' + escapeHtml(t.creator_name) + '</td>' +
+        '<td class="mono-num text-xs">' + formatDate(t.created_at) + '</td>' +
+        '<td style="white-space:nowrap">' + (function(){
+          var tid = t.id; var st = t.task_status; var tcode = t.task_code;
+          var primary = '';
+          if (st === 'draft') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openTaskDataEditor(' + tid + ')">' + window.t('录入数据') + '</button>';
+          else if (st === 'ready_for_review') {
+            // GD-3：按当前路由策略分支动作（本地不脱敏、云端/混合走脱敏预览）
+            var _pol = (typeof currentRoutingPolicy !== 'undefined') ? currentRoutingPolicy : 'cloud_only';
+            if (_pol === 'local_only') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="startLocalAnalysis(' + tid + ')" title="' + window.t('本地模型推理，原始数据不出本机') + '">' + icon('settings',{size:12}) + window.t('本地分析') + '</button>';
+            else if (_pol === 'hybrid') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="openDesensPreview(' + tid + ')" title="' + window.t('本地优先；若触发升级才脱敏外发') + '">' + icon('refresh',{size:12}) + window.t('分析预览') + '</button>';
+            else primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openDesensPreview(' + tid + ')">' + window.t('脱敏预览') + '</button>';
+          }
+          else if (st === 'calling_model') primary = '<span class="gw-tag tag-calling"><span class="dot"></span>' + window.t('调用中…') + '</span>';
+          else if (st === 'awaiting_offline_result') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showReceiveOfflineResultModal(' + tid + ')">' + window.t('导入结果') + '</button>';
+          else if (st === 'analysis_failed') primary = '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="retryCallModel(' + tid + ')">' + window.t('重试') + '</button>';
+          else if (st === 'result_generated' || st === 'awaiting_expert_decision') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openExpertDecision(' + tid + ')">' + window.t('专家决策') + '</button>';
+          else if (st === 'decision_finalized') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showFeedbackModal(' + tid + ')">' + window.t('填写反馈') + '</button>';
+          else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="completeFeedback(' + tid + ')">' + window.t('完成反馈') + '</button>';
+          else if (st === 'feedback_completed') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="archiveTask(' + tid + ')">' + icon('archive',{size:12}) + window.t('直接归档') + '</button>';
+          else if (st === 'reviewing') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openReviewModal(' + tid + ')">' + window.t('生成复盘报告') + '</button>';
+          else if (st === 'review_completed') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="archiveTask(' + tid + ')">' + icon('archive',{size:12}) + window.t('归档') + '</button>';
+          var menuItems = '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
+            '<div class="task-dropdown-item" onclick="cloneTask(' + tid + ');closeTaskMenu()">' + window.t('克隆') + '</div>' +
+            (st !== 'draft' ? '<div class="task-dropdown-item" onclick="openContextView(' + tid + ');closeTaskMenu()">' + window.t('上下文预览') + '</div>' : '') +
+            (st === 'feedback_completed' ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();startReview(' + tid + ')" title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + icon('search',{size:12}) + window.t('发起复盘（可选）') + '</div>' : '') +
+            (['review_completed','archived'].indexOf(st) >= 0 ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="openTaskReport(' + tid + ');closeTaskMenu()">' + icon('chart',{size:12}) + window.t('查看报告') + '</div>' : '') +
+            (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + escapeHtml(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
+            '<div class="task-dropdown-item danger" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + escapeHtml(tcode) + '\',\'' + escapeHtml(t.task_name).replace(/'/g,'\\\'') + '\')">' + icon('trash',{size:12}) + window.t('彻底删除') + '</div>';
+          return (primary ? primary + ' ' : '') +
+            '<div class="task-action-menu">' +
+              '<button class="btn-more" onclick="toggleTaskMenu(' + tid + ',event)" title="' + window.t('更多操作') + '">⋯</button>' +
+              '<div class="task-dropdown" id="tm-' + tid + '" style="display:none">' + menuItems + '</div>' +
+            '</div>';
+        })() +
+        '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+
+    // ── 分页控件 ──
+    var totalPages = Math.max(1, Math.ceil(taskListFilter.total / taskListFilter.pageSize));
+    var paginationHtml = '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
+      '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('第 {p} / {n} 页', { p: taskListFilter.page, n: totalPages }) + '</span>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (taskListFilter.page <= 1 ? 'disabled' : 'onclick="taskListFilter.page--;renderTaskCenter()"') + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (taskListFilter.page >= totalPages ? 'disabled' : 'onclick="taskListFilter.page++;renderTaskCenter()"') + '>' + t('下一页') + '</button>' +
+      '<select class="gw-select" style="width:auto;min-width:120px;height:34px;font-size:calc(11px * var(--font-scale))" onchange="taskListFilter.pageSize=parseInt(this.value);taskListFilter.page=1;renderTaskCenter()">' +
+        [10, 20, 50].map(function(n) { return '<option value="' + n + '"' + (taskListFilter.pageSize===n?' selected':'') + '>' + t('{n} 条/页', { n: n }) + '</option>'; }).join('') +
+      '</select>' +
+    '</div>';
+    html += paginationHtml;
+  }
+
+  html += '</div></div>';
+  el.innerHTML = html;
+}
+
+// 各任务类型的说明与字段提示
+var _taskTypeGuide = {
+  target_achievement: {
+    desc: '已知当前工况，目标是让某项产品指标达到设定值，AI给出操作建议。',
+    targetLabel: '达成目标 ★',
+    targetPlaceholder: '要达成什么？如：将产品收率从当前85%提升至90%以上',
+    constraintLabel: '当前状态与瓶颈',
+    constraintPlaceholder: '当前工况、限制条件，如：催化剂已运行2000小时，反应温度偏高，受装置约束不能超185℃'
+  },
+  current_optimization: {
+    desc: '当前生产运行正常，希望在满足约束前提下进一步挖潜降耗、提质增效。',
+    targetLabel: '优化方向 ★',
+    targetPlaceholder: '想优化什么？如：在保证纯度≥99%的前提下降低原料A的单耗',
+    constraintLabel: '固定约束（不可调整的条件）',
+    constraintPlaceholder: '哪些参数绝对不能动？如：3号反应器温度不超180℃；日产量不低于当前值'
+  },
+  raw_material_reverse: {
+    desc: '工艺条件已确定，目标产品质量已知，反推需要什么规格的原料。',
+    targetLabel: '目标产品规格 ★',
+    targetPlaceholder: '要生产什么质量的产品？如：纯度≥99.5%，水分≤0.05%，色度≤10',
+    constraintLabel: '已固定的工艺条件',
+    constraintPlaceholder: '不变的工艺参数，如：反应温度160℃，停留时间4h，催化剂用量0.3%'
+  },
+  process_reverse: {
+    desc: '原料规格已确定，目标产品质量已知，反推应该采用什么工艺参数。',
+    targetLabel: '目标产品规格 ★',
+    targetPlaceholder: '要生产什么质量的产品？如：纯度≥99.5%，黏度18-22 mPa·s',
+    constraintLabel: '固定原料条件',
+    constraintPlaceholder: '原料已知规格，如：A料纯度99.2%，B料含水0.08%，配比固定3:1'
+  },
+  review_diagnosis: {
+    desc: '针对某次异常或生产波动，输入历史数据让AI诊断原因并给出改进建议。',
+    targetLabel: '问题描述 ★',
+    targetPlaceholder: '出现了什么问题？如：2026-05-20下午产品出现黄变，收率下降约3%，持续约4小时',
+    constraintLabel: '背景与时间范围',
+    constraintPlaceholder: '相关背景，如：事发前2天换了一批新原料；该班次进行了设备清洗；气温骤降'
+  }
+};
+
+function _buildTaskTypeFields(type) {
+  var g = _taskTypeGuide[type] || _taskTypeGuide.target_achievement;
+  return '<div class="form-group" style="margin-bottom:8px;padding:8px 10px;background:var(--bg-secondary);border-radius:6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' +
+    icon('bulb',{size:13}) + ' ' + t(g.desc) +
+  '</div>' +
+  '<div class="form-group"><label class="form-label">' + t(g.targetLabel) + '</label>' +
+    '<textarea class="form-textarea" id="ctTarget" rows="2" placeholder="' + escapeHtml(t(g.targetPlaceholder)) + '"></textarea>' +
+  '</div>' +
+  '<div class="form-group"><label class="form-label">' + t(g.constraintLabel) + ' <span style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">（' + t('选填') + '）</span></label>' +
+    '<textarea class="form-textarea" id="ctConstraint" rows="2" placeholder="' + escapeHtml(t(g.constraintPlaceholder)) + '"></textarea>' +
+  '</div>';
+}
+
+window.updateCreateTaskTypeFields = function(type) {
+  var el = document.getElementById('ctTypeFields');
+  if (el) el.innerHTML = _buildTaskTypeFields(type);
+};
+
+// 保密级别与运行模式两个字段完全独立，不互相联动（用户自主决策路由策略）
+// _ctSyncRoutingHint 已移除
+
+window.showCreateTaskModal = async function() {
+  var defaultType = 'target_achievement';
+  // P0-A3：关联周期（可选）—— 仅当存在进行中周期时才显示该区块，避免无周期图谱的用户被打扰
+  var cycleSectionHtml = '';
+  try {
+    var cyclesRes = await window.api.cycle.listInProgress();
+    if (cyclesRes && cyclesRes.ok && Array.isArray(cyclesRes.data) && cyclesRes.data.length > 0) {
+      var graphRes = await window.api.graph.listAll();
+      var nodeMap = {};
+      if (graphRes && graphRes.ok && graphRes.data && Array.isArray(graphRes.data.nodes)) {
+        graphRes.data.nodes.forEach(function(n) { nodeMap[n.node_id] = n; });
+      }
+      var cycleOptions = cyclesRes.data.map(function(c) {
+        var nd = nodeMap[c.node_id] || {};
+        var nodeLabel = (nd.display_name || c.node_id) + (nd.node_code ? ' (' + nd.node_code + ')' : '');
+        var hours = isoHoursDiff(c.started_at, null);
+        var hoursLabel = hours != null ? (' · ' + t('已运行 {h} 小时', { h: hours })) : '';
+        var optLabel = nodeLabel + ' · ' + cycleTypeLabel(c.cycle_type) + ' #' + (c.cycle_no != null ? c.cycle_no : '—') + hoursLabel;
+        return '<option value="' + c.cycle_id + '" data-started="' + escapeHtml(c.started_at) + '">' + escapeHtml(optLabel) + '</option>';
+      }).join('');
+      cycleSectionHtml =
+        '<div class="form-row">' +
+          '<div class="form-group">' +
+            '<label class="form-label">' + t('关联周期（可选）') + '</label>' +
+            '<select class="form-select" id="ctCycle" onchange="updateCreateTaskCycleHours(this)">' +
+              '<option value="">' + t('不关联') + '</option>' +
+              cycleOptions +
+            '</select>' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label">' + t('周期内时长 (h)') + '</label>' +
+            '<input class="form-input" id="ctCyclePhaseHours" type="number" min="0" step="0.01" placeholder="' + escapeHtml(t('选择周期后自动计算，可编辑')) + '">' +
+          '</div>' +
+        '</div>';
+    }
+  } catch (e) {
+    // 周期数据获取失败不阻断建任务（降级哲学：不显示该可选区块）
+  }
+  var body =
+    '<div class="form-group"><label class="form-label">' + t('任务名称 ★') + '</label><input class="form-input" id="ctName" placeholder="' + escapeHtml(t('简洁描述本次分析的主题，如：5月反应炉收率异常诊断')) + '"></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group">' +
+        '<label class="form-label">' + t('任务类型 ★') + '</label>' +
+        '<select class="form-select" id="ctType" onchange="updateCreateTaskTypeFields(this.value)">' +
+          '<option value="target_achievement">' + t('目标达成 — 已知现状，求操作方案') + '</option>' +
+          '<option value="current_optimization">' + t('当前优化 — 满足约束前提下挖潜') + '</option>' +
+          '<option value="raw_material_reverse">' + t('原料反推 — 已知工艺，求原料规格') + '</option>' +
+          '<option value="process_reverse">' + t('工艺反推 — 已知原料，求工艺参数') + '</option>' +
+          '<option value="review_diagnosis">' + t('复盘诊断 — 历史异常原因分析') + '</option>' +
+        '</select>' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">' + t('保密级别') + '</label>' +
+        '<select class="form-select" id="ctConf">' +
+          '<option value="normal">' + t('普通') + '</option>' +
+          '<option value="sensitive">' + t('敏感') + '</option>' +
+          '<option value="core">' + t('核心') + '</option>' +
+        '</select>' +
+      '</div>' +
+    '</div>' +
+    '<div class="form-group">' +
+      '<label class="form-label">' + t('运行模式（数据外发路径）') + '</label>' +
+      '<select class="form-select" id="ctRouting">' +
+        '<option value="">' + t('跟随全局默认（设置中心可调）') + '</option>' +
+        '<option value="cloud_only">' + t('锁定为纯云端') + '</option>' +
+        '<option value="local_only">' + t('锁定为纯本地（断网可用，数据不出网）') + '</option>' +
+        '<option value="hybrid">' + t('锁定为混合路由（本地优先，必要时升级云端）') + '</option>' +
+      '</select>' +
+      '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' +
+        t('不锁定则跟随「系统设置」的全局路由配置；锁定后此任务的外发路径不受全局开关影响。') +
+      '</div>' +
+    '</div>' +
+    cycleSectionHtml +
+    '<div id="ctTypeFields">' + _buildTaskTypeFields(defaultType) + '</div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="createTask()">' + t('创建并进入录入') + '</button>';
+  // modal-form-compact：创建任务表单字号比全局表单小一档（用户反馈窄弹窗里偏大）
+  // 问题#13：任务类型下拉项文案较长（如「目标达成 — 已知现状，求操作方案」），
+  // 700px 窄弹窗里两列布局会把下拉文字截断，故用 wide=true（960px）让任务类型完整显示。
+  showModal(t('创建分析任务'), '<div class="modal-form-compact">' + body + '</div>', footer, true);
+};
+
+// P0-A3：选择关联周期后自动估算"周期内时长"（按周期 started_at 到当前时刻），用户可编辑覆盖
+window.updateCreateTaskCycleHours = function(selectEl) {
+  var hoursInput = document.getElementById('ctCyclePhaseHours');
+  if (!hoursInput || !selectEl) return;
+  var opt = selectEl.options[selectEl.selectedIndex];
+  var startedAt = opt ? opt.getAttribute('data-started') : '';
+  if (!startedAt) { hoursInput.value = ''; return; }
+  var hours = isoHoursDiff(startedAt, null);
+  hoursInput.value = (hours != null) ? hours : '';
+};
+
+window.createTask = async function() {
+  var name = document.getElementById('ctName').value.trim();
+  var type = document.getElementById('ctType').value;
+  var conf = document.getElementById('ctConf').value;
+  var routingEl = document.getElementById('ctRouting');
+  var forcedRoutingPolicy = (routingEl && routingEl.value) ? routingEl.value : null;
+  var target = document.getElementById('ctTarget') ? document.getElementById('ctTarget').value.trim() : '';
+  var constraint = document.getElementById('ctConstraint') ? document.getElementById('ctConstraint').value.trim() : '';
+  // P0-A3：关联周期（可选区块不存在时两元素均为 null，cycle_id/cycle_phase_hours 落 NULL）
+  var cycleEl = document.getElementById('ctCycle');
+  var cycleId = (cycleEl && cycleEl.value) ? parseInt(cycleEl.value, 10) : null;
+  var cycleHoursEl = document.getElementById('ctCyclePhaseHours');
+  var cyclePhaseHours = (cycleId != null && cycleHoursEl && cycleHoursEl.value !== '') ? parseFloat(cycleHoursEl.value) : null;
+  if (!name) {
+    showToast(t('请填写任务名称'), 'error');
+    return;
+  }
+  // 输入长度校验：防止超长文本冲击数据层和渲染链
+  if (name.length > 100) {
+    showToast(t('任务名称不超过 100 个字符（当前 {n}）', { n: name.length }), 'error');
+    return;
+  }
+  if (!target) {
+    showToast(t('请填写目标/描述'), 'error');
+    return;
+  }
+  if (target.length > 1000) {
+    showToast(t('目标摘要不超过 1000 个字符（当前 {n}）', { n: target.length }), 'error');
+    return;
+  }
+  if (constraint && constraint.length > 500) {
+    showToast(t('约束摘要不超过 500 个字符（当前 {n}）', { n: constraint.length }), 'error');
+    return;
+  }
+  try {
+    var created = await window.api.task.create({
+      task_name: name,
+      task_type: type,
+      confidentiality_level: conf,
+      creator_name: currentOperatorName,
+      plant_code: null,
+      target_summary: target,
+      constraint_summary: constraint || null,
+      task_source: 'manual_create',
+      forced_routing_policy: forcedRoutingPolicy,
+      cycle_id: cycleId,
+      cycle_phase_hours: cyclePhaseHours
+    });
+    closeModal();
+    showToast(t('任务创建成功，请录入数据'), 'success');
+    // 创建后自动跳转到数据编辑器
+    if (created && created.id) {
+      currentEditTaskId = created.id;
+      switchPage('page-task-data-editor');
+    } else {
+      // 若返回值无id，刷新任务列表
+      renderTaskCenter();
+    }
+  } catch (e) {
+    showToast(t('创建失败: ') + (e.message || ''), 'error');
+  }
+};
+
+window.viewTaskDetail = async function(taskId) {
+  // #12：点开任务详情即清未读（每次流转到新中心会重新置位，故任意点开清零是安全的）
+  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
+  try {
+    await ensureFieldMeta();
+    // B-Perf：并行发起任务详情 / ML 结果 / k-匿名性三个独立请求，消除串行等待
+    var _parallel = await Promise.all([
+      window.api.task.getDetail(taskId),
+      (window.api.ml && window.api.ml.getPrediction ? window.api.ml.getPrediction(taskId).catch(function(){return null;}) : Promise.resolve(null)),
+      (window.api.audit && window.api.audit.computeKAnonymity ? window.api.audit.computeKAnonymity(taskId).catch(function(){return null;}) : Promise.resolve(null)),
+    ]);
+    var detail = _parallel[0];
+    var _prefetchedMl = _parallel[1];
+    var _prefetchedKa = _parallel[2];
+    var t = detail.task;
+    var body = '<div class="detail-grid">' +
+      '<div class="detail-item"><div class="label">' + window.t('任务编码') + '</div><div class="value">' + escapeHtml(t.task_code) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('任务名称') + '</div><div class="value">' + escapeHtml(t.task_name) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('任务类型') + '</div><div class="value">' + escapeHtml(window.t(taskTypeLabels[t.task_type] || t.task_type)) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('任务状态') + '</div><div class="value"><span class="gw-tag ' + (taskStatusTags[t.task_status] || 'tag-draft') + '"><span class="dot"></span>' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '</span></div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('保密级别') + '</div><div class="value">' + escapeHtml(t.confidentiality_level === 'core' ? window.t('核心') : (t.confidentiality_level === 'sensitive' ? window.t('敏感') : window.t('普通'))) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('运行模式') + '</div><div class="value">' + (function(){
+        var fp = t.forced_routing_policy;
+        var labels = { cloud_only: window.t('纯云端'), local_only: window.t('纯本地'), hybrid: window.t('混合路由') };
+        if (fp && labels[fp]) return escapeHtml(labels[fp]) + ' <span title="' + escapeHtml(window.t('任务创建时锁定，不受全局设置变动影响')) + '" style="opacity:.7;display:inline-flex;align-items:center;gap:3px">' + icon('lock',{size:11}) + ' ' + window.t('已锁定') + '</span>';
+        return window.t('跟随全局默认') + ' <span style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + window.t('（未锁定，会随「系统设置」全局路由切换而变化）') + '</span>';
+      })() + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('创建人') + '</div><div class="value">' + escapeHtml(t.creator_name) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('创建时间') + '</div><div class="value">' + formatDate(t.created_at) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('更新时间') + '</div><div class="value">' + formatDate(t.updated_at) + '</div></div>' +
+    '</div>';
+    if (t.target_summary) {
+      body += '<div class="five-part-section" style="margin-top:16px"><h4>' + window.t('目标摘要') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t.target_summary) + '</p></div>';
+    }
+    if (t.constraint_summary) {
+      body += '<div class="five-part-section" style="margin-top:12px"><h4>' + window.t('约束摘要') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t.constraint_summary) + '</p></div>';
+    }
+    if (detail.raw_materials && detail.raw_materials.length > 0) {
+      body += '<div class="five-part-section" style="margin-top:16px"><h4>' + window.t('原料条件') + '</h4>';
+      detail.raw_materials.forEach(function(rm) {
+        body += '<div class="five-part-card" style="margin-bottom:8px"><div class="five-part-header">' + escapeHtml(rm.material_type_name) + ' (' + escapeHtml(rm.material_type_code) + ')</div><div class="five-part-body">';
+        var rmMetrics = (detail.raw_material_metrics || []).filter(function(m) { return m.task_raw_material_id === rm.id; });
+        if (rmMetrics.length > 0) {
+          body += '<table class="data-table metric-table"><thead><tr><th>' + window.t('字段') + '</th><th>' + window.t('数值') + '</th><th>' + window.t('单位') + '</th><th>' + window.t('外发') + '</th></tr></thead><tbody>';
+          rmMetrics.forEach(function(m) {
+            body += '<tr><td>' + escapeHtml(m.field_name) + '</td><td>' + escapeHtml(m.value_number !== null ? m.value_number : (m.value_text || '-')) + '</td><td>' + escapeHtml(m.unit || '-') + '</td><td>' + (m.is_external_send ? window.t('是') : window.t('否')) + '</td></tr>';
+          });
+          body += '</tbody></table>';
+        }
+        body += '</div></div>';
+      });
+      body += '</div>';
+    }
+    if (detail.device_areas && detail.device_areas.length > 0) {
+      body += '<div class="five-part-section" style="margin-top:16px"><h4>' + window.t('装置区域（图谱结构）') + '</h4>';
+      detail.device_areas.forEach(function(area) {
+        body += '<div class="five-part-card" style="margin-bottom:8px">' +
+          '<div class="five-part-header">' + escapeHtml(area.area_name) + ' <span style="font-size:calc(11px * var(--font-scale));opacity:.6">(' + escapeHtml(area.area_code) + ')</span></div>' +
+          '<div class="five-part-body">';
+        var areaStages = (detail.process_stages || []).filter(function(s) { return s.task_device_area_id === area.id; });
+        areaStages.forEach(function(stage) {
+          var stageUnits = (detail.process_units || []).filter(function(u) { return u.task_process_stage_id === stage.id; });
+          var stageResults = (detail.stage_result_values || []).filter(function(r) { return r.task_process_stage_id === stage.id; });
+          body += '<div style="margin-bottom:8px;padding:8px;background:var(--bg-tertiary);border-radius:4px">' +
+            '<div style="font-weight:600;font-size:calc(12px * var(--font-scale));margin-bottom:4px">' + escapeHtml(stage.stage_name) + '</div>';
+          if (stageUnits.length > 0) {
+            body += '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px">';
+            stageUnits.forEach(function(u) {
+              var unitSym = window.pidMiniSymbol(u.unit_type, { size: 13 });
+              var metrics = (detail.process_metric_values || []).filter(function(m) { return m.task_process_unit_id === u.id; });
+              body += '<span style="display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:10px;' +
+                'font-size:calc(11px * var(--font-scale));border:1px solid var(--border);background:var(--bg-secondary)" ' +
+                'title="' + window.t('{n} 个测点', { n: metrics.length }) + '">' +
+                unitSym + escapeHtml(u.unit_name) +
+                (metrics.length > 0 ? '<span style="opacity:.5;font-size:calc(10px * var(--font-scale))">×' + metrics.length + '</span>' : '') +
+                '</span>';
+            });
+            body += '</div>';
+          }
+          if (stageResults.length > 0) {
+            body += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + icon('activity',{size:12}) + ' ' + window.t('中间产出：');
+            body += stageResults.map(function(r) { return escapeHtml(r.result_name); }).join('、');
+            body += '</div>';
+          }
+          body += '</div>';
+        });
+        // 展示本区域的原料（source 节点）
+        var areaMaterials = (detail.raw_materials || []);
+        if (areaMaterials.length > 0 && area === detail.device_areas[0]) {
+          body += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:4px">⬇ ' + window.t('原料：') +
+            areaMaterials.map(function(m) { return escapeHtml(m.material_type_name); }).join('、') + '</div>';
+        }
+        body += '</div></div>';
+      });
+      // 产品质量概览（所有区域共用）
+      var products = detail.product_result_values || [];
+      if (products.length > 0) {
+        body += '<div style="margin-top:6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">⬆ ' + window.t('产品口：') +
+          products.map(function(p) { return escapeHtml(p.field_name); }).slice(0, 6).join('、') +
+          (products.length > 6 ? window.t('…等{n}项', { n: products.length }) : '') +
+          '</div>';
+      }
+      body += '</div>';
+    }
+    // ── ML 预测结果展示（使用并行预取结果）──
+    try {
+      var mlResult = _prefetchedMl;
+      if (mlResult) {
+        var mlHtml = '<div class="five-part-section" style="margin-top:16px">' +
+          '<h4 style="display:flex;align-items:center;gap:8px">' + icon('activity') + ' ' + window.t('ML 预测结果') +
+          (mlResult.model_version ? '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + window.t('模型版本: ') + escapeHtml(mlResult.model_version) + '</span>' : '') +
+          '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + formatDate(mlResult.computed_at) + '</span>' +
+          '</h4>';
+
+        // 预测值表格
+        var predictions = [];
+        try { predictions = (JSON.parse(mlResult.prediction_json || '{}').predictions) || []; } catch(e2) {}
+        if (predictions.length > 0) {
+          mlHtml += '<div style="margin-bottom:12px"><div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);margin-bottom:4px">' + window.t('预测值') + '</div>' +
+            '<table class="data-table metric-table"><thead><tr>' +
+            '<th>' + window.t('字段编码') + '</th><th>' + window.t('预测值') + '</th><th>' + window.t('当前值') + '</th><th>' + window.t('置信区间') + '</th>' +
+            '</tr></thead><tbody>';
+          predictions.forEach(function(p) {
+            var confLow = p.confidence_interval_low != null ? p.confidence_interval_low.toFixed(3) : '-';
+            var confHigh = p.confidence_interval_high != null ? p.confidence_interval_high.toFixed(3) : '-';
+            mlHtml += '<tr>' +
+              '<td style="text-align:left">' + (p.field_code ? fieldLabel(p.field_code) : '-') + '</td>' +
+              '<td class="mono" style="font-weight:600">' + (p.predicted_value != null ? Number(p.predicted_value).toFixed(4) : '-') + '</td>' +
+              '<td class="mono">' + (p.current_value != null ? Number(p.current_value).toFixed(4) : '-') + '</td>' +
+              '<td class="mono" style="color:var(--text-secondary)">[' + confLow + ', ' + confHigh + ']</td>' +
+            '</tr>';
+          });
+          mlHtml += '</tbody></table></div>';
+        }
+
+        // SHAP 贡献度表格
+        var shapData = null;
+        try { shapData = mlResult.shap_json ? JSON.parse(mlResult.shap_json) : null; } catch(e3) {}
+        var shapRows = shapData && shapData.shap_values ? shapData.shap_values : (Array.isArray(shapData) ? shapData : []);
+        if (shapRows.length > 0) {
+          // 按 |shap_value| 降序排序，只展示前 10 个
+          shapRows = shapRows.slice().sort(function(a, b) { return Math.abs(b.shap_value || 0) - Math.abs(a.shap_value || 0); }).slice(0, 10);
+          mlHtml += '<div><div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);margin-bottom:4px">' + window.t('SHAP 特征贡献度（Top 10）') + '</div>' +
+            '<table class="data-table metric-table"><thead><tr>' +
+            '<th>' + window.t('特征字段') + '</th><th>' + window.t('贡献值') + '</th><th>' + window.t('特征值') + '</th><th>' + window.t('影响方向') + '</th>' +
+            '</tr></thead><tbody>';
+          shapRows.forEach(function(s) {
+            var sv = s.shap_value != null ? Number(s.shap_value) : 0;
+            var direction = sv > 0 ? '<span style="color:var(--success,#4CAF50)">↑ ' + window.t('正向') + '</span>' : '<span style="color:var(--danger,#E24B4A)">↓ ' + window.t('负向') + '</span>';
+            mlHtml += '<tr>' +
+              '<td style="font-size:calc(11px * var(--font-scale))">' + ((s.feature || s.field_code) ? fieldLabel(s.feature || s.field_code) : '-') + '</td>' +
+              '<td style="font-weight:600;font-family:var(--font-mono)">' + sv.toFixed(4) + '</td>' +
+              '<td style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))">' + (s.feature_value != null ? Number(s.feature_value).toFixed(3) : '-') + '</td>' +
+              '<td>' + direction + '</td>' +
+            '</tr>';
+          });
+          mlHtml += '</tbody></table></div>';
+        }
+
+        // 异常标记
+        var anomalies = [];
+        try { anomalies = mlResult.anomaly_flags_json ? JSON.parse(mlResult.anomaly_flags_json) : []; } catch(e4) {}
+        if (anomalies.length > 0) {
+          mlHtml += '<div style="margin-top:8px;padding:8px;background:rgba(239,159,39,0.1);border-left:3px solid var(--warning);border-radius:4px">' +
+            '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning);display:inline-flex;align-items:center;gap:4px">' + icon('alert',{color:'var(--warning)'}) + window.t('异常标记：') + '</span>' +
+            anomalies.map(function(a) { return '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-left:8px">' + escapeHtml(typeof a === 'string' ? a : JSON.stringify(a)) + '</span>'; }).join('') +
+          '</div>';
+        }
+
+        mlHtml += '</div>';
+        body += mlHtml;
+      }
+    } catch(mlErr) { /* ML 数据加载失败不影响整体详情展示 */ }
+
+    // ── k-匿名性隐私度量（自动计算，无需手动输入 ID）──
+    try {
+      var kaRes = _prefetchedKa;
+      if (kaRes && kaRes.total_fields > 0) {
+        var k = kaRes.k;
+        var kColor = k >= 5 ? 'var(--success)' : (k >= 2 ? 'var(--warning)' : 'var(--danger)');
+        var kLabel = k >= 5 ? window.t('达标（高隐私）') : (k >= 2 ? window.t('可接受') : window.t('风险'));
+        body += '<div class="five-part-section" style="margin-top:16px">' +
+          '<h4 style="display:flex;align-items:center;gap:6px">' + icon('lock') + window.t('脱敏隐私度量（k-匿名性）') + '</h4>' +
+          '<div class="detail-grid" style="margin-bottom:8px">' +
+            '<div class="detail-item"><div class="label">' + window.t('k 值') + '</div><div class="value" style="font-size:calc(15px * var(--font-scale));font-weight:700;color:' + kColor + '">' + k + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('隐私等级') + '</div><div class="value" style="font-weight:600;color:' + kColor + '">' + kLabel + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('脱敏字段总数') + '</div><div class="value">' + kaRes.total_fields + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('高风险字段') + '</div><div class="value" style="color:' + (kaRes.vulnerable_fields.length > 0 ? 'var(--danger)' : 'var(--success)') + '">' + window.t('{n} 个', { n: kaRes.vulnerable_fields.length }) + '</div></div>' +
+          '</div>' +
+          (kaRes.vulnerable_fields.length > 0
+            ? '<div style="padding:7px 10px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(11px * var(--font-scale))">' +
+              '<span style="font-weight:600;color:var(--danger);display:inline-flex;align-items:center;gap:4px">' + icon('alert',{color:'var(--danger)'}) + window.t('唯一可识别字段：') + '</span>' +
+              kaRes.vulnerable_fields.map(escapeHtml).join('、') +
+              '</div>'
+            : '') +
+          '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + window.t('k ≥ 5 为推荐达标。该指标基于脱敏映射表自动计算。') + '</div>' +
+        '</div>';
+      }
+    } catch (kaErr) { /* k-匿名性计算失败不影响整体详情展示 */ }
+
+    // ── 分析快照版本（决策可追溯）──
+    try {
+      var snaps = await window.api.audit.listDecisionSnapshots(taskId);
+      if (snaps && snaps.length > 0) {
+        var snap = snaps[0]; // 最近一次
+        body += '<div class="five-part-section" style="margin-top:16px">' +
+          '<h4 style="display:flex;align-items:center;gap:8px">' + icon('activity') + ' ' + window.t('分析快照版本') +
+            (snaps.length > 1 ? '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + window.t('共 {n} 次分析，下方为最近一次', { n: snaps.length }) + '</span>' : '') +
+            (snap.created_at ? '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + formatDate(snap.created_at) + '</span>' : '') +
+          '</h4>' +
+          '<div class="detail-grid">' +
+            '<div class="detail-item"><div class="label">' + window.t('脱敏版本') + '</div><div class="value" style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(snap.desens_version || '—') + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('提示词模板') + '</div><div class="value" style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml((snap.prompt_template_code || '—') + (snap.prompt_version_no != null ? ' v' + snap.prompt_version_no : '')) + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('规则版本') + '</div><div class="value" style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(snap.rule_version || '—') + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('ML 模型版本') + '</div><div class="value" style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(snap.ml_model_version || '—') + '</div></div>' +
+            (snap.ood_status ? '<div class="detail-item"><div class="label">' + window.t('OOD 工况') + '</div><div class="value">' + escapeHtml(snap.ood_status) + '</div></div>' : '') +
+            (snap.confidence_score != null ? '<div class="detail-item"><div class="label">' + window.t('综合可信度') + '</div><div class="value" style="font-weight:600">' + Number(snap.confidence_score).toFixed(3) + '</div></div>' : '') +
+          '</div>' +
+          '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + window.t('快照锁定本次分析所用的脱敏/提示词/规则/模型版本，确保结论可复现、可追溯。') + '</div>' +
+        '</div>';
+      }
+    } catch (snapErr) { /* 快照加载失败不影响整体详情展示 */ }
+
+    // ── 审计报告导出按钮 ──
+    var footerBtns = '<button class="btn btn-outline" onclick="closeModal()">' + window.t('关闭') + '</button>' +
+      '<button class="btn btn-outline btn-sm" onclick="exportAuditPdf(' + taskId + ')" style="margin-left:8px;display:inline-flex;align-items:center;gap:6px">' + icon('list',{size:12}) + window.t('导出审计PDF') + '</button>';
+
+    showModal(window.t('任务详情 - ') + escapeHtml(t.task_name), body, footerBtns);
+  } catch (e) {
+    showToast(window.t('获取任务详情失败: ') + (e.message || ''), 'error');
+  }
+};
+
+// 审计 PDF 导出处理
+window.exportAuditPdf = async function(taskId) {
+  showProgress(t('正在生成审计报告'));
+  updateProgress(15, t('收集审计数据...'));
+  try {
+    updateProgress(45, t('渲染 PDF 文档...'));
+    var result = await window.api.audit.exportPdf(taskId, '', currentOperatorName);
+    updateProgress(95, t('写入文件...'));
+    if (result && result.success) {
+      hideProgress();
+      showToast(t('审计报告已导出：') + (result.filePath || ''), 'success');
+    } else if (result && result.canceled) {
+      hideProgress();
+    } else {
+      hideProgress();
+      showToast(t('导出失败：') + (result && result.error ? result.error : t('未知错误')), 'error');
+    }
+  } catch (e) {
+    hideProgress();
+    showToast(t('导出失败：') + (e.message || ''), 'error');
+  }
+};
+
+window.cloneTask = async function(taskId) {
+  try {
+    await window.api.task.clone(taskId, currentOperatorName);
+    showToast(t('任务克隆成功'), 'success');
+    renderTaskCenter();
+  } catch (e) {
+    showToast(t('克隆失败: ') + (e.message || ''), 'error');
+  }
+};
+
+window.transitionTask = async function(taskId, toStatus) {
+  try {
+    // D1：task:transition 返回裸布尔（false=状态机拒绝该流转）。必须校验——
+    // 否则非法流转返回 false 时旧代码照样 toast「成功」并跳页，库里状态没变（#4 死局）。
+    var ok = await window.api.task.transition(taskId, toStatus, currentOperatorName);
+    if (!ok) {
+      showToast(t('状态变更失败：当前任务状态不允许此操作（可能已被他处改动），请刷新后重试'), 'error');
+      return false;
+    }
+    showToast(t('状态变更成功'), 'success');
+    if (toStatus === 'decision_finalized') {
+      closeModal(); // 先关闭决策弹窗，再跳转
+      switchPage('page-feedback-center');
+    } else {
+      renderTaskCenter();
+    }
+    return true;
+  } catch (e) {
+    showToast(t('状态变更失败: ') + (e.message || ''), 'error');
+    return false;
+  }
+};
+
+// ── 一键存档（软归档）——从活跃列表隐藏，数据完整保留可随时恢复 ──
+window.softArchiveTask = async function(taskId, taskCode) {
+  var body =
+    '<div style="display:flex;flex-direction:column;gap:12px">' +
+      '<div style="padding:12px;background:var(--bg-secondary);border-radius:8px;border-left:4px solid var(--accent);font-size:calc(13px * var(--font-scale));line-height:1.7">' +
+        t('<b>移入回收站</b>将把任务从活跃列表中隐藏，但<b>完整保留所有数据</b>（工艺参数、AI建议、审计日志均不删除）。') + '<br>' +
+        t('之后可在左侧「任务回收站」中查看，并随时恢复到移入前的状态。') + '<br>' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('任务编码：') + escapeHtml(taskCode) + '</span>' +
+      '</div>' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('提示：回收站里的任务【不】参与 ML 模型训练。若任务已完成反馈、希望它继续用于模型训练，请勿移入回收站。彻底删除才不可恢复。') + '</div>' +
+    '</div>';
+  showModal(t('移入回收站'), body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="closeModal();_doSoftArchive(' + taskId + ')">' + t('确认移入回收站') + '</button>'
+  );
+};
+
+window._doSoftArchive = async function(taskId) {
+  try {
+    var r = await window.api.task.softArchive(taskId);
+    if (r && r.success) {
+      showToast(t('任务已移入回收站，可在左侧「任务回收站」查看和恢复'), 'success');
+      // 按当前所在页面刷新对应列表，停留在原页（不跳转回分析任务中心）：
+      //   - 任务回收站：刷新回收站列表（被移入的任务会出现在这里）
+      //   - 反馈结果中心：刷新反馈列表
+      //   - 分析任务中心（及其他）：刷新任务中心列表
+      if (typeof currentPage !== 'undefined' && currentPage === 'page-recycle-bin' && typeof _renderRecycleBinList === 'function') {
+        _renderRecycleBinList();
+      } else if (typeof currentPage !== 'undefined' && currentPage === 'page-feedback-center' && typeof renderFeedbackCenter === 'function') {
+        renderFeedbackCenter();
+      } else {
+        renderTaskCenter();
+      }
+    } else {
+      showToast(t('移入回收站失败：') + (r && r.error ? r.error : t('未知错误')), 'error');
+    }
+  } catch (e) {
+    showToast(t('移入回收站失败：') + (e.message || ''), 'error');
+  }
+};
+
+// ── 彻底删除（需复制粘贴任务编码验证） ──
+window.confirmDeleteTask = function(taskId, taskCode, taskName) {
+  var body =
+    '<div style="display:flex;flex-direction:column;gap:14px">' +
+      '<div style="padding:12px;background:rgba(220,38,38,0.08);border-radius:8px;border-left:4px solid var(--danger,#E24B4A);font-size:calc(13px * var(--font-scale));color:var(--danger,#c0392b);line-height:1.7">' +
+        icon('alert',{color:'var(--danger)'}) + ' <b>' + t('此操作不可恢复！') + '</b><br>' +
+        t('将永久删除任务「{name}」及其<b>全部关联数据</b>（工艺数据、AI建议、审计日志、ML预测等）。', { name: escapeHtml(taskName) }) +
+      '</div>' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);padding:8px 12px;background:var(--bg-secondary);border-radius:6px">' +
+        t('建议改用<b>「移入回收站」</b>代替删除，回收站可随时恢复且保留数据链。') +
+      '</div>' +
+      '<div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + t('请复制并粘贴以下任务编码以确认删除：') + '</div>' +
+        '<div style="font-family:var(--font-mono);font-size:calc(14px * var(--font-scale));font-weight:700;color:var(--accent);' +
+          'padding:8px 12px;background:var(--bg-secondary);border-radius:6px;letter-spacing:0.05em;user-select:all;cursor:text">' +
+          escapeHtml(taskCode) +
+        '</div>' +
+      '</div>' +
+      '<div>' +
+        '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);display:block;margin-bottom:4px">' + t('在此输入任务编码确认：') + '</label>' +
+        '<input class="form-input" id="deleteConfirmCode" placeholder="' + escapeHtml(t('粘贴任务编码...')) + '" style="width:100%;font-family:var(--font-mono);font-size:calc(13px * var(--font-scale))" ' +
+          'oninput="var btn=document.getElementById(\'btnDoDelete\');if(btn)btn.disabled=(this.value!==\'' + escapeHtml(taskCode) + '\');" />' +
+      '</div>' +
+    '</div>';
+  showModal(t('彻底删除任务'),
+    body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-outline btn-sm" onclick="closeModal();softArchiveTask(' + taskId + ',\'' + escapeHtml(taskCode) + '\')">' + t('改为移入回收站') + '</button>' +
+    '<button class="btn btn-danger" id="btnDoDelete" disabled onclick="closeModal();_doDeleteWithCascade(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('trash') + t('确认永久删除') + '</button>'
+  );
+};
+
+window._doDeleteWithCascade = async function(taskId) {
+  var capToken = await requestCapabilityToken('task:deleteWithCascade', t('永久删除任务将同时移除所有关联数据且不可恢复'));
+  if (!capToken) return;
+  try {
+    var r = await window.api.task.deleteWithCascade(taskId, capToken);
+    if (r && r.success) {
+      showToast(t('任务已永久删除'), 'success');
+      // 延迟 220ms 让关闭动画结束后再刷新列表：
+      //   ① 避免 toast-container 仍在关闭中的 dialog 内时被随 dialog 移位
+      //   ② 避免 renderFeedbackCenter() 的 B6 防抖保护（globalModal 仍在 DOM 中）拦截本次刷新
+      // 彻底删除可从分析任务中心或反馈结果中心发起，按当前所在页面刷新对应列表：
+      //   - 分析任务中心：刷新 renderTaskCenter()
+      //   - 反馈结果中心（及其他页面）：刷新 renderFeedbackCenter()
+      setTimeout(function() {
+        // 彻底删除可从分析任务中心 / 反馈结果中心 / 回收站发起，按当前页刷新对应列表：
+        if (typeof currentPage !== 'undefined' && currentPage === 'page-recycle-bin' && typeof _renderRecycleBinList === 'function') {
+          _renderRecycleBinList();
+        } else if (typeof currentPage !== 'undefined' && currentPage === 'page-task-center') {
+          renderTaskCenter();
+        } else if (typeof renderFeedbackCenter === 'function') {
+          renderFeedbackCenter();
+        } else {
+          renderTaskCenter();
+        }
+      }, 220);
+    } else {
+      // ipcErr 返回 {ok,errorCode,errorMsg}，兼容旧式 {success,error} 两种形状
+      var errMsg = (r && (r.errorMsg || r.error)) || t('未知错误');
+      showToast(t('删除失败：') + errMsg, 'error');
+    }
+  } catch (e) {
+    showToast(t('删除失败：') + (e.message || ''), 'error');
+  }
+};
+
+// ── 恢复软归档任务 ──
+window.restoreArchivedTask = async function(taskId, taskCode) {
+  try {
+    var r = await window.api.task.restoreArchived(taskId);
+    if (r && r.success) {
+      showToast(t('任务「{code}」已恢复到活跃列表', { code: escapeHtml(taskCode) }), 'success');
+      // 若当前在「任务回收站」页（_renderRecycleBinList 存在且容器可见），则刷新回收站列表；
+      // 否则刷新任务中心主列表（从任务中心调用的场景）。
+      if (document.getElementById('recycleBinContent') && typeof _renderRecycleBinList === 'function') {
+        _renderRecycleBinList();
+      } else {
+        renderTaskCenter();
+      }
+    } else {
+      showToast(t('恢复失败：') + (r && r.error ? r.error : t('未知错误')), 'error');
+    }
+  } catch (e) {
+    showToast(t('恢复失败：') + (e.message || ''), 'error');
+  }
+};
+
+// ── 大模型调用中：全屏遮罩 + 旋转动画 + 计时器 ──
+function showModelCallingOverlay() {
+  if (document.getElementById('mcOverlay')) return;
+
+  // 注入 spin 关键帧（只注一次）
+  if (!document.getElementById('mcSpinStyle')) {
+    var style = document.createElement('style');
+    style.id = 'mcSpinStyle';
+    style.textContent = '@keyframes mcSpin{to{transform:rotate(360deg)}}';
+    document.head.appendChild(style);
+  }
+
+  var overlay = document.createElement('div');
+  overlay.id = 'mcOverlay';
+  overlay.style.cssText = [
+    'position:fixed;inset:0;z-index:9000',
+    'background:rgba(0,0,0,0.55)',
+    'backdrop-filter:blur(4px)',
+    'display:flex;align-items:center;justify-content:center',
+  ].join(';');
+
+  overlay.innerHTML =
+    '<div style="background:var(--bg-secondary);border-radius:16px;padding:44px 52px;' +
+      'text-align:center;max-width:380px;width:88%;box-shadow:0 24px 64px rgba(0,0,0,0.35)">' +
+      // 旋转环
+      '<div style="width:60px;height:60px;margin:0 auto 22px;' +
+        'border:5px solid var(--border);border-top-color:var(--accent);' +
+        'border-radius:50%;animation:mcSpin 0.9s linear infinite"></div>' +
+      // 标题
+      '<div style="font-size:17px;font-weight:700;color:var(--text-primary);margin-bottom:10px">' +
+        t('大模型分析中…') +
+      '</div>' +
+      // 说明
+      '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        t('正在将脱敏数据包发送至大模型进行分析') + '<br>' +
+        t('通常需要 <b>15 ~ 60 秒</b>，请耐心等候') +
+      '</div>' +
+      // 计时器
+      '<div id="mcElapsed" style="margin-top:18px;font-size:calc(12px * var(--font-scale));color:var(--text-muted);' +
+        'font-family:var(--font-mono);letter-spacing:0.05em">' + t('已等待 00:00') + '</div>' +
+    '</div>';
+
+  document.body.appendChild(overlay);
+
+  // 启动秒表
+  var started = Date.now();
+  var timer = setInterval(function() {
+    var el = document.getElementById('mcElapsed');
+    if (!el) { clearInterval(timer); return; }
+    var sec = Math.floor((Date.now() - started) / 1000);
+    var mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    var ss = String(sec % 60).padStart(2, '0');
+    el.textContent = t('已等待 ') + mm + ':' + ss;
+  }, 1000);
+
+  overlay._mcTimer = timer;
+}
+
+function hideModelCallingOverlay() {
+  var overlay = document.getElementById('mcOverlay');
+  if (!overlay) return;
+  if (overlay._mcTimer) clearInterval(overlay._mcTimer);
+  // 淡出后移除
+  overlay.style.transition = 'opacity 0.25s';
+  overlay.style.opacity = '0';
+  setTimeout(function() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }, 280);
+}
+
+// B5：发起分析前显示路由预告（Phase 8 编排器）
+async function _showRoutePreview(taskId) {
+  if (!window.api.orchestrator) return null;
+  try {
+    var r = await window.api.orchestrator.preview(taskId, true).catch(function() { return null; });
+    var d = r && (r.data || r);
+    if (!d) return null;
+    // 五.3：本返回值会被拼进安全验证弹窗的 hint 纯文本（弹窗按文本转义渲染），
+    // 故此处只能给纯文字标签——若拼 icon() 的 SVG 串会被原样当文本显示（"<svg…>纯云端"）。
+    var modeLabels = { cloud_only: t('纯云端'), local_only: t('纯本地'), hybrid: t('混合') };
+    return modeLabels[d.routing_mode] || d.routing_mode;
+  } catch (e) { return null; }
+}
+
+// 加入异步队列（立即返回，后台处理，完成后主进程推送通知）
+window.callModel = async function(taskId, providerIds) {
+  // F 多模型：providerIds 为勾选 ≥2 个 provider 的 id 列表；缺省/单个 → 现有单发主链路
+  var isMulti = Array.isArray(providerIds) && providerIds.length >= 2;
+  // B5 路由预告：向用户展示本次分析将走哪条路径
+  var routeHint = await _showRoutePreview(taskId);
+  var hint = isMulti
+    ? t('将并行调用所选 {n} 个大模型分析（各走完整安全链路），完成后在决策中心按模型分组对比', { n: providerIds.length })
+    : t('调用外部大模型进行分析，请确认已完成脱敏预览') + (routeHint ? t('（路由：{r}）', { r: routeHint }) : '');
+  var capToken = await requestCapabilityToken('model:enqueue', hint);
+  if (!capToken) return;
+  try {
+    var res = await window.api.model.enqueue(taskId, currentOperatorName, capToken, isMulti ? providerIds : undefined);
+    if (!res || !res.success) {
+      showToast((res && res.error ? res.error : t('加入队列失败')), 'warning');
+      return;
+    }
+    // 立即将任务状态推进到 calling_model，避免 renderTaskCenter() 刷新时仍显示
+    // "重试"按钮（状态机在 callExternalModel 内异步更新，有时间差）。
+    // 状态机允许 ready_for_review / analysis_failed → calling_model。
+    try {
+      await window.api.task.transition(taskId, 'calling_model', currentOperatorName);
+    } catch (_e) { /* 若已处于 calling_model 则跳过，不阻断主流程 */ }
+    if (res.position === 0) {
+      showToast(t('分析任务已开始，可在工作台继续其他工作'), 'info');
+    } else {
+      showToast(t('已加入队列，当前排第 {n} 位，完成后自动通知', { n: res.position }), 'info');
+    }
+    renderTaskCenter();
+  } catch (e) {
+    showToast(t('加入队列失败: ') + (e.message || ''), 'error');
+  }
+};
+
+// 直接重新调用（不重置状态），供失败后"重试"按钮使用
+window.retryCallModelDirect = async function(taskId) {
+  await callModel(taskId);
+};
+
+// ── GD-3 本地分析：local_only 模式直接走本地推理，无脱敏预览、无外发确认 ──
+window.startLocalAnalysis = function(taskId) {
+  var body = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
+      icon('settings',{size:22}) +
+      '<b style="color:var(--text-primary);font-size:calc(14px * var(--font-scale))">' + t('本地模型分析（纯本地模式）') + '</b>' +
+    '</div>' +
+    '<div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);border-radius:8px;padding:12px;margin-bottom:8px">' +
+      icon('lock',{size:13}) + ' ' + t('原始工艺数据<strong>直接送入本地大模型</strong>，全程<strong>不脱敏、不出本机</strong>，无需外发确认。') +
+    '</div>' +
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('分析将加入后台队列，完成后自动通知。如需改用云端或混合模式，请点击顶栏路由切换。') + '</div>' +
+  '</div>';
+  showModal(icon('settings',{size:16}) + ' ' + t('本地分析确认'), body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="closeModal();callModel(' + taskId + ')">' + t('开始本地分析') + '</button>');
+};
+
+// ── 脱敏预览确认弹窗（大窗口，双Tab） ──
+window.openDesensPreview = async function(taskId) {
+  // 把所有"脱敏预览"按钮改成加载态，防止重复点击
+  // #B3-5b：spinner 内容会让按钮略微变高、行高随之增大，致 .table-wrapper 纵向滚动条出现/消失，
+  // 表现为任务列表「往左收缩晃一下」。根治在 CSS（.table-wrapper { scrollbar-gutter: stable }，
+  // 预留滚动槽使内容宽度恒定）。此处仅锁按钮尺寸，进一步避免行高跳动。
+  var previewBtns = document.querySelectorAll('button[onclick^="openDesensPreview"]');
+  previewBtns.forEach(function(btn) {
+    btn.style.minWidth = btn.offsetWidth + 'px';
+    btn.style.height = btn.offsetHeight + 'px';
+    btn.style.boxSizing = 'border-box';
+    btn.disabled = true;
+    btn.dataset.origText = btn.textContent;
+    btn.innerHTML = '<span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.4);border-top-color:#fff;border-radius:50%;animation:mcSpin 0.8s linear infinite;vertical-align:middle;margin-right:4px"></span>' + t('加载中…');
+  });
+  var restoreBtns = function() {
+    previewBtns.forEach(function(btn) {
+      btn.disabled = false;
+      btn.textContent = btn.dataset.origText || t('脱敏预览');
+      btn.style.minWidth = '';
+      btn.style.height = '';
+      btn.style.boxSizing = '';
+    });
+  };
+  var preview;
+  try {
+    preview = await window.api.desensitization.previewFull(taskId);
+  } catch (e) {
+    restoreBtns();
+    showToast(t('脱敏预览失败: ') + (e.message || ''), 'error');
+    return;
+  }
+  // 恢复按钮（弹窗打开后自然不需要再点了，但还是恢复以防弹窗关闭后继续使用）
+  restoreBtns();
+  if (!preview || !preview.fields || preview.fields.length === 0) {
+    showToast(t('暂无可外发字段，请先录入工艺数据并勾选允许外发'), 'warning');
+    return;
+  }
+
+  // P3-1：读取调用模式，两段式时在预览窗顶部注明（共 2 次外发，内容相同脱敏口径）
+  var _twoStageNote = '';
+  try {
+    var _rc = await window.api.routing.getConfig();
+    var _rcData = _rc && (_rc.data || _rc);
+    if (_rcData && _rcData.call_mode === 'two_stage') {
+      _twoStageNote = '<div style="margin-bottom:10px;padding:8px 12px;background:rgba(46,117,182,0.10);border-left:3px solid var(--color-status-info,#2E75B6);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' +
+        icon('refresh', { size: 13 }) + ' ' + t('两段式调用：将分两次外发（① 工况诊断 ② 据诊断开方），两次内容相同脱敏口径，差分隐私预算计 2 次。') +
+      '</div>';
+    }
+  } catch (_rcErr) { /* 读取失败按单段展示 */ }
+
+  var levelColors = { P0: '#E24B4A', P1: '#EF9F27', P2: '#2E75B6', P3: '#6c757d', DIMLESS: '#7C5CBF' };
+  var levelLabels = { P0: t('已屏蔽'), P1: t('扰动处理'), P2: t('区间裁剪'), P3: t('原值直传'), DIMLESS: t('无量纲化') };
+  var levelBg    = { P0: '#fdecea', P1: '#fef9ec', P2: '#eaf2fb', P3: '#f5f5f5', DIMLESS: '#f1ecfa' };
+  var categoryLabels = { raw_material: t('原料指标'), metric: t('工艺指标'), result: t('阶段结果'), product: t('产品指标') };
+
+  // ── Tab 1：字段脱敏明细 ──
+  var statsBar = '<div style="display:flex;gap:16px;padding:8px 12px;background:var(--bg-tertiary);border-radius:6px;font-size:calc(12px * var(--font-scale));margin-bottom:10px;flex-wrap:wrap;align-items:center">' +
+    '<span>' + t('共 <b>{n}</b> 个外发字段', { n: preview.fields.length }) + '</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger,#E24B4A)"><span class="status-light is-off"></span>' + t('屏蔽 {n}', { n: (preview.p0_count || 0) }) + '</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning,#EF9F27)"><span class="status-light is-warn"></span>' + t('扰动 {n}', { n: (preview.p1_count || 0) }) + '</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--color-status-info,#2E75B6)"><span class="status-light is-idle"></span>' + t('变换 {n}', { n: (preview.p2_count || 0) }) + '</span>' +
+    ((preview.dimless_count || 0) > 0 ? '<span style="display:inline-flex;align-items:center;gap:4px;color:#7C5CBF"><span class="status-light" style="background:#7C5CBF"></span>' + t('无量纲化 {n}', { n: preview.dimless_count }) + '</span>' : '') +
+    '<span style="color:var(--text-muted,#6c757d)">⚪ ' + t('直传 {n}', { n: (preview.p3_count || 0) }) + '</span>' +
+    '<span style="margin-left:auto">' +
+      '<button onclick="showDesensStrategyExplain()" ' +
+        'style="background:none;border:1px solid var(--border);color:var(--text-secondary);padding:2px 10px;border-radius:10px;cursor:pointer;font-size:calc(11px * var(--font-scale))">ⓘ ' + t('策略说明') + '</button>' +
+    '</span>' +
+  '</div>';
+
+  var fieldRows = preview.fields.map(function(f) {
+    var lv = f.level || 'P3';
+    var clr = levelColors[lv] || '#6c757d';
+    var bg  = levelBg[lv] || '#f5f5f5';
+    var origStr = f.original_value != null ? String(f.original_value) : '—';
+    var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
+    // 策略下拉选择器 — 用于交互修改字段脱敏级别
+    var cat = (f.category || '').replace(/'/g, "\\'");
+    var code = (f.field_code || '').replace(/'/g, "\\'");
+    var selectHtml =
+      '<select onchange="changeFieldDesensLevel(\'' + cat + '\',\'' + code + '\',this.value,' + taskId + ')" ' +
+        'style="font-size:calc(11px * var(--font-scale));padding:2px 6px;border-radius:4px;border:1px solid ' + clr + ';' +
+               'background:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
+        '<option value="P0"' + (lv === 'P0' ? ' selected' : '') + '>' + t('不外发 (P0)') + '</option>' +
+        '<option value="P1"' + (lv === 'P1' ? ' selected' : '') + '>' + t('统计扰动 (P1)') + '</option>' +
+        '<option value="P2"' + (lv === 'P2' ? ' selected' : '') + '>' + t('区间裁剪 (P2)') + '</option>' +
+        '<option value="DIMLESS"' + (lv === 'DIMLESS' ? ' selected' : '') + '>' + t('无量纲化（比值）') + '</option>' +
+        '<option value="P3"' + (lv === 'P3' ? ' selected' : '') + '>' + t('原值直传 (P3)') + '</option>' +
+      '</select>';
+    return '<tr style="background:' + bg + '">' +
+      '<td>' + escapeHtml(f.field_name || f.field_code || '') + '</td>' +
+      '<td style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(categoryLabels[f.category] || f.category || '') + '</td>' +
+      '<td style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(origStr) + '</td>' +
+      '<td style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale));color:' + clr + '">' + escapeHtml(desStr) + '</td>' +
+      '<td>' + selectHtml + '</td>' +
+    '</tr>';
+  }).join('');
+
+  // 三个页签统一容器尺寸（与"发送给AI的完整文本"页签对齐）：固定 height + 单层滚动，
+  // 避免各页签因内部小标题/统计条等额外元素导致 max-height 计算基准不一致、切换页签时画面跳动/大小不一。
+  var _DESENS_TAB_BODY_H = 'calc(70vh - 120px)';
+  var _desensTabBodyOpen = 'height:' + _DESENS_TAB_BODY_H + ';overflow-y:auto';
+
+  // P4-2: 保真度评分徽章
+  var fidelityBadge = '';
+  if (preview.fidelity && preview.fidelity.n_fields > 0) {
+    var fi = preview.fidelity;
+    var fiPct = Math.round(fi.score * 100);
+    var fiColor = fiPct >= 80 ? 'var(--success,#34A853)' : fiPct >= 70 ? 'var(--warning,#EF9F27)' : 'var(--danger,#E24B4A)';
+    var fiLossHtml = '';
+    if (fi.loss_details.rank_losses.length > 0) {
+      fiLossHtml += '<div style="margin-top:6px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('排序损失单位：') +
+        fi.loss_details.rank_losses.map(function(r) { return escapeHtml(r.unit||t('无单位')) + t('（一致率 {pct}%）', { pct: Math.round(r.concordance_rate * 100) }); }).join('、') + '</div>';
+    }
+    if (fi.loss_details.trend_losses.length > 0) {
+      fiLossHtml += '<div style="margin-top:4px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('趋势反转字段：') +
+        fi.loss_details.trend_losses.slice(0,5).map(function(r) { return fieldText(r.field_code, { unit: false }); }).map(escapeHtml).join('、') + '</div>';
+    }
+    var fiWarning = fiPct < 70 ?
+      '<div style="margin-top:8px;padding:8px 12px;background:rgba(226,75,74,0.12);border-left:3px solid var(--danger,#E24B4A);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--danger,#E24B4A)">' +
+        icon('alert',{color:'var(--warning)'}) + ' ' + t('保真度较低，大模型推理证据可能受损。建议对关键字段在脱敏规则中改用更高精度策略（如直传 P3 或无量纲化）。') +
+      '</div>' : '';
+    fidelityBadge =
+      '<div style="margin-bottom:10px;padding:10px 14px;border:1px solid var(--border-color,rgba(255,255,255,.1));border-radius:6px;background:var(--bg-tertiary)">' +
+        '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+          '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:' + fiColor + ';display:inline-flex;align-items:center;gap:4px">' + icon('chart',{size:13}) + t('脱敏保真度 {pct}%', { pct: fiPct }) + '</span>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+            t('排序 {pct}%', { pct: Math.round(fi.rank_score * 100) }) + ' &nbsp;·&nbsp; ' +
+            t('比值 {pct}%', { pct: Math.round(fi.ratio_score * 100) }) + ' &nbsp;·&nbsp; ' +
+            t('趋势 {pct}%', { pct: Math.round(fi.trend_score * 100) }) +
+          '</span>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('{n} 个字段参与评分', { n: fi.n_fields }) + '</span>' +
+        '</div>' +
+        fiLossHtml +
+        fiWarning +
+      '</div>';
+  }
+
+  var tab1Html =
+    '<div style="' + _desensTabBodyOpen + '">' +
+      fidelityBadge +
+      statsBar +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px;padding:0 2px">' +
+        icon('bulb',{size:12}) + ' ' + t('可通过下拉菜单调整每个字段的处理策略，修改后预览自动刷新') +
+      '</div>' +
+      '<table class="data-table" style="font-size:calc(12px * var(--font-scale))">' +
+        '<thead><tr><th>' + t('字段名称') + '</th><th>' + t('类别') + '</th><th>' + t('原始值') + '</th><th>' + t('发送给AI的值') + '</th><th>' + t('处理策略（可调整）') + '</th></tr></thead>' +
+        '<tbody>' + fieldRows + '</tbody>' +
+      '</table>' +
+    '</div>';
+
+  // ── Tab 2：完整发送文本 ──
+  var tab2Html;
+  if (preview.prompt_text) {
+    var templateInfo = preview.template_name ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + t('模板：') + escapeHtml(preview.template_name) + ' &nbsp;|&nbsp; ' + t('以下为实际发送给大模型的完整文本') + '</div>' : '';
+    tab2Html =
+      '<div style="' + _desensTabBodyOpen + '">' +
+        templateInfo +
+        '<pre style="white-space:pre-wrap;word-break:break-word;font-size:calc(12px * var(--font-scale));font-family:var(--font-mono);background:var(--bg-tertiary);padding:16px;border-radius:6px;line-height:1.6;margin:0">' +
+          escapeHtml(preview.prompt_text) +
+        '</pre>' +
+      '</div>';
+  } else {
+    tab2Html = '<div style="' + _desensTabBodyOpen + '">' + gwEmpty({ icon: 'list', title: t('暂无可用的提示词模板'), desc: t('请先在「提示词中心」配置并启用适合此任务类型的模板') }) + '</div>';
+  }
+
+  // ── Tab 3：易读摘要视图 ──
+  var p0Fields = preview.fields.filter(function(f) { return f.level === 'P0'; });
+  var grouped = { raw_material: [], metric: [], result: [], product: [] };
+  preview.fields.filter(function(f) { return f.level !== 'P0'; }).forEach(function(f) {
+    (grouped[f.category] || grouped['metric']).push(f);
+  });
+  var tab3Parts = [];
+  var catOrder = ['raw_material', 'metric', 'result', 'product'];
+  catOrder.forEach(function(cat) {
+    var fields = grouped[cat] || [];
+    if (!fields.length) return;
+    var catLabel = categoryLabels[cat] || t(cat);
+    var rows = fields.map(function(f) {
+      var lv = f.level || 'P3';
+      var clr = levelColors[lv] || '#6c757d';
+      var origStr = f.original_value != null ? String(f.original_value) : '—';
+      var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
+      var arrow = lv !== 'P3' ? ' → <span style="color:' + clr + ';font-weight:600">' + escapeHtml(desStr) + '</span>' : '';
+      return '<div style="padding:4px 0;display:flex;gap:8px;align-items:baseline;border-bottom:1px solid var(--border)">' +
+        '<span style="flex:0 0 140px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.field_name || f.field_code) + '</span>' +
+        '<span style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(origStr) + arrow + '</span>' +
+        '<span style="margin-left:auto;font-size:calc(11px * var(--font-scale));color:' + clr + '">[' + (levelLabels[lv] || lv) + ']</span>' +
+      '</div>';
+    }).join('');
+    tab3Parts.push('<div style="margin-bottom:16px">' +
+      '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));margin-bottom:6px;color:var(--accent)">' + escapeHtml(catLabel) + '</div>' +
+      rows +
+    '</div>');
+  });
+  var tab3BlockedNote = '';
+  if (p0Fields.length > 0) {
+    tab3BlockedNote = '<div style="margin-bottom:16px;padding:10px 14px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger,#E24B4A);border-radius:4px;font-size:calc(12px * var(--font-scale))">' +
+      '<div style="font-weight:600;color:var(--danger,#E24B4A);margin-bottom:4px;display:flex;align-items:center;gap:4px"><span class="status-light is-off"></span>' + t('以下 {n} 个字段已屏蔽，AI 看不到：', { n: p0Fields.length }) + '</div>' +
+      '<div style="color:var(--text-secondary)">' + p0Fields.map(function(f) { return escapeHtml(f.field_name || f.field_code); }).join('　|　') + '</div>' +
+    '</div>';
+  }
+  var tab3Html = '<div style="' + _desensTabBodyOpen + ';padding:4px 2px">' +
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-bottom:12px;line-height:1.6">' +
+      t('以下是 AI 实际将收到的字段数据（P1扰动值为示例，P0字段不在此列）：') +
+    '</div>' +
+    tab3BlockedNote +
+    tab3Parts.join('') +
+  '</div>';
+
+  // ── 三 Tab 容器 ──
+  var tabBtnStyle = 'padding:8px 20px;cursor:pointer;font-size:calc(12px * var(--font-scale));border:none;background:none;';
+  var tabBtnActive = tabBtnStyle + 'font-weight:500;color:var(--accent);border-bottom:2px solid var(--accent);margin-bottom:-2px';
+  var tabBtnInactive = tabBtnStyle + 'font-weight:400;color:var(--text-secondary)';
+  // #15a：给整个预览体设固定宽度容器，避免「统计扰动 ↔ 无量纲化」等策略切换导致
+  //        统计条多/少一个色块、保真度徽章出现/消失时内容宽度变化 → 弹窗尺寸抖动。
+  var bodyHtml =
+    '<div class="desens-preview-wrap">' +
+    _twoStageNote +
+    '<div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:12px">' +
+      '<div id="dpTab1Btn" onclick="switchDesensTab(1)" style="' + tabBtnActive + ';display:inline-flex;align-items:center;gap:5px">' + icon('chart') + t('字段脱敏明细') + '</div>' +
+      '<div id="dpTab2Btn" onclick="switchDesensTab(2)" style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('发送给AI的完整文本') + '</div>' +
+      '<div id="dpTab3Btn" onclick="switchDesensTab(3)" style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('eye',{size:13}) + ' ' + t('数据摘要（易读）') + '</div>' +
+    '</div>' +
+    '<div id="dpTab1Content">' + tab1Html + '</div>' +
+    '<div id="dpTab2Content" style="display:none">' + tab2Html + '</div>' +
+    '<div id="dpTab3Content" style="display:none">' + tab3Html + '</div>' +
+    '</div>';
+
+  var footer =
+    '<button class="btn btn-outline" onclick="desensGoBackToEdit(' + taskId + ')">← ' + t('返回修改') + '</button>' +
+    '<div style="flex:1"></div>' +
+    '<button class="btn btn-primary" onclick="confirmOutboundAndSend(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('check',{size:14,color:'var(--success)'}) + t('确认无误，授权外发 →') + '</button>';
+
+  showModal(t('脱敏预览 & 发送确认'), bodyHtml, footer, true);
+};
+
+// ── Tab 切换（3个Tab）──
+window.switchDesensTab = function(n) {
+  var tabs = [
+    { c: document.getElementById('dpTab1Content'), b: document.getElementById('dpTab1Btn') },
+    { c: document.getElementById('dpTab2Content'), b: document.getElementById('dpTab2Btn') },
+    { c: document.getElementById('dpTab3Content'), b: document.getElementById('dpTab3Btn') },
+  ];
+  tabs.forEach(function(t, i) {
+    var isActive = (i + 1) === n;
+    if (t.c) t.c.style.display = isActive ? '' : 'none';
+    if (t.b) {
+      t.b.style.color = isActive ? 'var(--accent)' : 'var(--text-secondary)';
+      t.b.style.fontWeight = isActive ? '600' : 'normal';
+      t.b.style.borderBottom = isActive ? '2px solid var(--accent)' : 'none';
+      t.b.style.marginBottom = isActive ? '-2px' : '';
+    }
+  });
+};
+
+// ── 脱敏策略说明弹窗 ──
+window.showDesensStrategyExplain = function() {
+  var body =
+    '<div style="font-size:calc(12px * var(--font-scale));line-height:1.8">' +
+      '<div style="margin-bottom:10px;color:var(--text-secondary)">' + t('本系统将字段保护分为四个等级，控制哪些数据发送给AI及如何处理：') + '</div>' +
+      '<table style="width:100%;border-collapse:collapse">' +
+        '<thead><tr style="background:var(--bg-tertiary)">' +
+          '<th style="padding:7px 10px;text-align:left;font-size:calc(11px * var(--font-scale));border-bottom:2px solid var(--border)">' + t('级别') + '</th>' +
+          '<th style="padding:7px 10px;text-align:left;font-size:calc(11px * var(--font-scale));border-bottom:2px solid var(--border)">' + t('名称') + '</th>' +
+          '<th style="padding:7px 10px;text-align:left;font-size:calc(11px * var(--font-scale));border-bottom:2px solid var(--border)">' + t('行为说明') + '</th>' +
+          '<th style="padding:7px 10px;text-align:left;font-size:calc(11px * var(--font-scale));border-bottom:2px solid var(--border)">' + t('适用场景') + '</th>' +
+        '</tr></thead>' +
+        '<tbody>' +
+          '<tr style="border-bottom:1px solid var(--border)">' +
+            '<td style="padding:8px 10px"><span style="color:var(--danger,#E24B4A);font-weight:700;font-size:calc(14px * var(--font-scale))">P0</span></td>' +
+            '<td style="padding:8px 10px;white-space:nowrap">' + t('完全屏蔽') + '</td>' +
+            '<td style="padding:8px 10px">' + t('字段完全不发送给AI，在内容中以 <code style="background:var(--bg-tertiary);padding:1px 4px">***</code> 替代') + '</td>' +
+            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('价格、供应商、批次号、客户编码等商业机密') + '</td>' +
+          '</tr>' +
+          '<tr style="border-bottom:1px solid var(--border)">' +
+            '<td style="padding:8px 10px"><span style="color:var(--warning,#EF9F27);font-weight:700;font-size:calc(14px * var(--font-scale))">P1</span></td>' +
+            '<td style="padding:8px 10px;white-space:nowrap">' + t('统计扰动') + '</td>' +
+            '<td style="padding:8px 10px">' + t('在原值基础上叠加 ±X% 随机噪声（如 200°C → 197.4°C），数量级/趋势不变，精确值被模糊') + '</td>' +
+            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('温度、流量、压力、浓度等连续型工艺参数') + '</td>' +
+          '</tr>' +
+          '<tr style="border-bottom:1px solid var(--border)">' +
+            '<td style="padding:8px 10px"><span style="color:var(--color-status-info,#2E75B6);font-weight:700;font-size:calc(14px * var(--font-scale))">P2</span></td>' +
+            '<td style="padding:8px 10px;white-space:nowrap">' + t('区间裁剪') + '</td>' +
+            '<td style="padding:8px 10px">' + t('将精确数值替换为历史范围字符串 [最小值, 最大值]，隐藏真实数值同时保留工艺区间信息') + '</td>' +
+            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('收率、转化率、催化剂比例等关键比例指标') + '</td>' +
+          '</tr>' +
+          '<tr>' +
+            '<td style="padding:8px 10px"><span style="color:var(--text-muted,#6c757d);font-weight:700;font-size:calc(14px * var(--font-scale))">P3</span></td>' +
+            '<td style="padding:8px 10px;white-space:nowrap">' + t('原值直传') + '</td>' +
+            '<td style="padding:8px 10px">' + t('不做任何处理，原始值直接发送给AI') + '</td>' +
+            '<td style="padding:8px 10px;color:var(--text-secondary)">' + t('颜色、外观、气味等非敏感描述性字段') + '</td>' +
+          '</tr>' +
+        '</tbody>' +
+      '</table>' +
+      '<div style="margin-top:12px;padding:8px 12px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+        icon('bulb',{size:12}) + ' ' + t('预览中"发送给AI的值"（P1）为计算示例，使用固定随机种子以便查看效果，实际发送时每次随机不同。') +
+        '&nbsp;&nbsp;' + t('可在预览界面通过下拉菜单随时调整字段的处理级别。') +
+      '</div>' +
+    '</div>';
+  showModal(t('脱敏策略说明'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+};
+
+// ── 返回修改：撤回 ready_for_review → draft，跳回编辑器 ──
+// 状态变更走 task:transition（ready_for_review → draft 为状态机合法流转）；
+// 不再用 task:update 直改 task_status——后者已在服务端被剥离（状态机是唯一状态源）。
+window.desensGoBackToEdit = async function(taskId) {
+  closeModal();
+  try {
+    await window.api.task.transition(taskId, 'draft', currentOperatorName);
+  } catch (e) { /* ignore, 尝试继续打开编辑器 */ }
+  openTaskDataEditor(taskId);
+};
+
+// ── 交互调整字段脱敏策略 ──
+window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, taskId) {
+  var strategyMap = {
+    P0: { allow: false, strategy: 'mask' },
+    P1: { allow: true,  strategy: 'statistical_perturbation' },
+    P2: { allow: true,  strategy: 'range_clipping' },
+    DIMLESS: { allow: true, strategy: 'dimensionless' }, // P4-1：无量纲化（基准来源默认 auto 级联）
+    P3: { allow: true,  strategy: 'no_change' }
+  };
+  var cfg = strategyMap[newLevel] || strategyMap['P1'];
+  try {
+    await window.api.audit.upsertRuleForField(category, fieldCode, cfg.strategy, cfg.allow);
+    // 刷新预览 Modal（重新打开即刷新内容）
+    await window.openDesensPreview(taskId);
+  } catch (e) {
+    showToast(t('更新脱敏策略失败: ') + (e.message || ''), 'error');
+  }
+};
+
+// ── 授权外发 + 发送方式选择弹窗 ──
+window.confirmOutboundAndSend = async function(taskId) {
+  closeModal();
+  try { await window.api.task.update(taskId, { outbound_permission: true }); } catch(e) {}
+  var providers = [];
+  try { providers = await window.api.model.listProviders(); } catch(e) {}
+  var enabledProviders = (providers || []).filter(function(p) { return p.enabled; });
+  var hasProviders = enabledProviders.length > 0;
+
+  // ── 在线直发：模型列表子区域 ──
+  var modelListHtml;
+  if (hasProviders) {
+    modelListHtml =
+      '<div id="sendOnlineModelList" style="margin-top:8px;border:1px solid var(--border);border-radius:6px;overflow:hidden">' +
+      enabledProviders.map(function(p, i) {
+        var borderTop = i > 0 ? 'border-top:1px solid var(--border);' : '';
+        return '<label style="display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer;' + borderTop + '">' +
+          '<input type="checkbox" class="provider-cb" value="' + escapeHtml(p.id) + '" checked>' +
+          '<span style="flex:1;font-size:calc(12px * var(--font-scale));font-weight:500">' + escapeHtml(p.name || t('未命名')) + '</span>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-family:var(--font-mono)">' + escapeHtml(p.model_name || '') + '</span>' +
+          (p.is_default ? '<span class="gw-tag tag-success" style="font-size:calc(10px * var(--font-scale))"><span class="dot"></span>' + t('默认') + '</span>' : '') +
+        '</label>';
+      }).join('') +
+      '</div>';
+  } else {
+    modelListHtml =
+      '<div id="sendOnlineModelList" style="margin-top:8px;padding:10px 12px;background:var(--bg-secondary);border-radius:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);display:flex;align-items:center;gap:10px">' +
+        '<span style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--warning)' }) + t('暂无已启用的大模型') + '</span>' +
+        '<button class="btn btn-outline btn-sm" onclick="closeModal();switchPage(\'page-settings\');setTimeout(function(){ if (typeof switchSettingsTab===\'function\') switchSettingsTab(\'model_config\'); }, 80)">' + t('前往模型配置 →') + '</button>' +
+      '</div>';
+  }
+
+  var _pol = (typeof currentRoutingPolicy !== 'undefined') ? currentRoutingPolicy : 'cloud_only';
+
+  // ── 方式一：在线直发 ──
+  var onlineDisabled = !hasProviders;
+  var onlineDisabledReason = !hasProviders ? '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('未配置模型') + '</span>' : '';
+  var onlineBoxStyle = 'border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px';
+
+  // H6：沙箱模式——禁止数据外发（离线导出灰掉；在线直发由后端强制 local_only 本地分析）
+  var _sandboxOn = !!window._sandboxActive;
+  var sandboxBanner = _sandboxOn
+    ? '<div style="display:flex;align-items:flex-start;gap:7px;padding:8px 12px;background:rgba(245,158,11,0.12);border:1px solid var(--warning,#f59e0b);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+        icon('shield', { size: 14, color: 'var(--warning,#f59e0b)' }) + '<span>' + t('沙箱模式：已禁止数据外发——离线导出不可用，「在线直发」将强制走本地分析（不消耗云端额度、不污染反哺语料）。') + '</span>' +
+      '</div>'
+    : '';
+
+  // ── 路由模式提示（混合模式说明本地优先 / 升级才外发）──
+  var routeBanner = _pol === 'hybrid'
+    ? '<div style="padding:8px 12px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+        icon('shuffle',{size:13}) + ' ' + t('<strong>混合模式</strong> — 本地模型优先分析；仅当 ML 信号触发升级时，才将<strong>脱敏后</strong>数据外发云端。下方"在线直发"用于升级路径。') +
+      '</div>'
+    : '';
+
+  var body = sandboxBanner + routeBanner +
+    // ── 方式一：在线直发 ──
+    '<div style="' + onlineBoxStyle + '">' +
+      '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin-bottom:4px">' +
+        // 问题#20：改为单选（radio），与方式二互斥——两者对应不同的状态机分支，不可同时选择
+        '<input type="radio" name="sendMethod" id="chkDoOnline" value="online"' +
+          (onlineDisabled ? ' disabled' : (hasProviders ? ' checked' : '')) +
+          ' onchange="toggleSendMethod()" style="width:16px;height:16px;flex-shrink:0">' +
+        '<div style="flex:1">' +
+          '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + t('方式一：在线直发') + '</div>' +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('通过已配置的大模型 API 直接发送脱敏数据包 → 任务进入「调用中 → 已生成」，由大模型自动产出建议') + '</div>' +
+        '</div>' +
+        onlineDisabledReason +
+      '</label>' +
+      modelListHtml +
+    '</div>' +
+
+    // ── 方式二：离线导出（与方式一互斥；H6 沙箱模式下灰掉禁用）──
+    '<div style="border:1px solid var(--border);border-radius:8px;padding:14px' + (_sandboxOn ? ';opacity:0.5' : '') + '">' +
+      '<label style="display:flex;align-items:center;gap:10px;cursor:' + (_sandboxOn ? 'not-allowed' : 'pointer') + ';margin-bottom:4px">' +
+        '<input type="radio" name="sendMethod" id="chkExportCDP" value="offline"' + ((hasProviders || _sandboxOn) ? '' : ' checked') + (_sandboxOn ? ' disabled' : '') + ' onchange="toggleSendMethod()" style="width:16px;height:16px;flex-shrink:0">' +
+        '<div>' +
+          '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + t('方式二：导出 .cdp 离线文件') + (_sandboxOn ? ' <span style="color:var(--text-muted);font-weight:400;font-size:calc(11px * var(--font-scale))">' + t('（沙箱模式禁用）') + '</span>' : '') + '</div>' +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('生成加密数据包，通过独立外发网关程序联网分析 → 任务进入「等待离线结果」，需稍后回到任务中心导入处理结果文件') + '</div>' +
+        '</div>' +
+      '</label>' +
+    '</div>' +
+
+    '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('两种外发方式二选一：分别对应「大模型自动处理」与「离线导入处理结果」两条状态机路径') + '</div>';
+
+  var footer =
+    '<button class="btn btn-outline btn-sm" style="margin-right:auto" onclick="openDesensPreview(' + taskId + ')">← ' + t('返回脱敏预览') + '</button>' +
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="executeSubmitTask(' + taskId + ')">' + t('确认') + '</button>';
+
+  showModal(t('选择外发方式'), body, footer);
+};
+
+// 问题#20：两种外发方式互斥（radio）——切换时联动模型列表可用性
+window.toggleSendMethod = function() {
+  var online = document.getElementById('chkDoOnline');
+  var isOnline = !!(online && online.checked);
+  var list = document.getElementById('sendOnlineModelList');
+  if (list) list.style.opacity = isOnline ? '1' : '0.4';
+  document.querySelectorAll('.provider-cb').forEach(function(cb) { cb.checked = isOnline; });
+};
+
+// ── 执行提交（在线 / 离线 二选一） ──
+window.executeSubmitTask = async function(taskId) {
+  var chkOnline = document.getElementById('chkDoOnline');
+  var chkExport = document.getElementById('chkExportCDP');
+  var doOnline = chkOnline && chkOnline.checked;
+  var doExport = chkExport && chkExport.checked;
+
+  if (!doOnline && !doExport) {
+    showToast(t('请选择一种外发方式（二选一）'), 'warning');
+    return;
+  }
+
+  // F 多模型：在线直发时读取勾选的 provider id 列表（0 拦截 / 1 单发 / ≥2 并行分发）
+  var selectedProviderIds = [];
+  if (doOnline) {
+    document.querySelectorAll('.provider-cb:checked').forEach(function(cb) {
+      if (cb.value) selectedProviderIds.push(cb.value);
+    });
+    if (selectedProviderIds.length === 0) {
+      showToast(t('请至少勾选一个大模型'), 'warning');
+      return;
+    }
+  }
+
+  closeModal();
+
+  if (doExport) {
+    var cdpCapToken = await requestCapabilityToken('cdp:export', t('导出 CDP 数据包将包含脱敏后的任务完整数据'));
+    if (!cdpCapToken) { doExport = false; }
+    if (cdpCapToken) {
+      try {
+        var exportResult = await window.api.cdp.export(taskId, '', {
+          includeStrategyJson: true, includeMetrics: true,
+          includeStageResults: true, includeProductResults: true
+        }, cdpCapToken);
+        if (exportResult && exportResult.canceled) {
+          showToast(t('已取消导出'), 'info');
+          doExport = false; // 取消时不推进状态
+        } else if (exportResult && exportResult.ok) {
+          showToast(t('.cdp 文件已导出：') + exportResult.filePath, 'success');
+          if (!doOnline) {
+            // 仅离线导出：将任务推进到"等待离线结果"状态
+            try { await window.api.task.transition(taskId, 'awaiting_offline_result', currentOperatorName); } catch (_e) {}
+            renderTaskCenter();
+          }
+        } else {
+          var errMsg = (exportResult && exportResult.error) ? exportResult.error : t('未知错误');
+          showToast(t('导出失败: ') + errMsg, 'error');
+          doExport = false;
+        }
+      } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); doExport = false; }
+    }
+  }
+
+  if (doOnline) {
+    // ≥2 个 → 多模型并行分发；否则现有单发主链路（providerIds 留空）
+    await callModel(taskId, selectedProviderIds.length >= 2 ? selectedProviderIds : undefined);
+  }
+};
+
+// ── 重试失败任务 ──
+window.retryCallModel = async function(taskId) {
+  showModal(
+    t('选择重试方式'),
+    '<div style="font-size:calc(13px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">' +
+      '<div style="margin-bottom:8px"><b style="color:var(--text-primary)">' + t('直接重调') + '</b>' + t('：保持现有数据不变，立即重新调用大模型') + '</div>' +
+      '<div><b style="color:var(--text-primary)">' + t('重新审核') + '</b>' + t('：将任务退回至脱敏预览阶段，可检查/修改数据后重新外发') + '</div>' +
+    '</div>',
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-warning" style="margin-left:8px" onclick="closeModal();retryCallModelDirect(' + taskId + ')">' + t('直接重调') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" onclick="closeModal();resetTaskToReview(' + taskId + ')">' + t('重新审核') + '</button>'
+  );
+};
+
+// 重置任务回脱敏预览阶段（analysis_failed → ready_for_review）
+window.resetTaskToReview = async function(taskId) {
+  try {
+    var ok = await window.api.task.transition(taskId, 'ready_for_review', currentOperatorName);
+    if (ok) {
+      showToast(t('已重置为待审核，请重新走脱敏预览流程'), 'info');
+    } else {
+      showToast(t('重置失败，请刷新页面后重试'), 'error');
+    }
+    renderTaskCenter();
+  } catch (e) {
+    showToast(t('重置失败: ') + (e.message || ''), 'error');
+    renderTaskCenter();
+  }
+};
+
+// ── 完成反馈 ──
+window.completeFeedback = async function(taskId) {
+  // #12：点开/操作反馈即清未读
+  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
+  // 防重点击：找到触发按钮并禁用
+  var _btn = document.querySelector('[onclick="completeFeedback(' + taskId + ')"]');
+  if (_btn) { _btn.disabled = true; _btn.textContent = t('处理中…'); }
+  try {
+    // D4：校验返回值，非法流转（false）不再静默当成功
+    var ok = await window.api.task.transition(taskId, 'feedback_completed', currentOperatorName);
+    if (!ok) {
+      if (_btn) { _btn.disabled = false; _btn.textContent = t('完成反馈'); }
+      showToast(t('操作失败：当前任务状态不允许完成反馈，请刷新后重试'), 'error');
+      return;
+    }
+    showToast(t('反馈已完成'), 'success');
+    if (typeof renderFeedbackCenter === 'function') renderFeedbackCenter();
+    else switchPage('page-feedback-center');
+  } catch (e) {
+    if (_btn) { _btn.disabled = false; _btn.textContent = t('完成反馈'); }
+    showToast(t('操作失败: ') + (e.message || ''), 'error');
+  }
+};
+
+// ── 开始复盘 ──
+// 用户反馈"开始复盘→生成复盘报告"是两次连续点击且中间一步（开始复盘）只是
+// 纯状态流转、无任何数据产出，体感重复。这里合并为一次点击：
+// 状态流转 feedback_completed→reviewing 成功后立即直接打开复盘报告生成弹窗
+// （generateDeviationSummary/generateExperienceDrafts 不依赖 task_status，合并安全）。
+// 仍保留 reviewing 中间态本身（审计日志 REVIEW_STARTED 照常写入），只是不再需要用户
+// 单独点开它——这样既消除了多余点击，又不破坏状态机/审计链路的完整性。
+window.startReview = async function(taskId) {
+  // 2026-06-09：触发入口已从主操作按钮移入"…"下拉菜单（onclick="closeTaskMenu();startReview(N)"），
+  // 用 *= 子串匹配替代精确匹配，使"处理中…"禁用反馈在新位置仍生效（找不到也不影响主流程）。
+  var _btn = document.querySelector('[onclick*="startReview(' + taskId + ')"]');
+  var _btnOriginalText = _btn ? _btn.textContent : '';
+  if (_btn) { _btn.style.pointerEvents = 'none'; _btn.style.opacity = '0.6'; _btn.textContent = t('处理中…'); }
+  try {
+    // D4：校验返回值，非法流转（false）不再静默开复盘弹窗
+    var ok = await window.api.task.transition(taskId, 'reviewing', currentOperatorName);
+    if (!ok) {
+      if (_btn) { _btn.style.pointerEvents = ''; _btn.style.opacity = ''; _btn.textContent = _btnOriginalText; }
+      showToast(t('操作失败：当前任务状态不允许开始复盘，请刷新后重试'), 'error');
+      return;
+    }
+    openReviewModal(taskId);
+  } catch (e) {
+    if (_btn) { _btn.style.pointerEvents = ''; _btn.style.opacity = ''; _btn.textContent = _btnOriginalText; }
+    showToast(t('操作失败: ') + (e.message || ''), 'error');
+  }
+};
+
+// ── 复盘报告 Modal ──
+window.openReviewModal = async function(taskId) {
+  var body = '<div class="loading" style="padding:24px"><div class="spinner"></div></div>';
+  showModal(t('任务 #{id} — 复盘报告', { id: taskId }), body,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  try {
+    var summary = await window.api.loop.generateDeviationSummary(taskId);
+    var drafts = await window.api.loop.generateExperienceDrafts(taskId);
+
+    var html = '';
+    // 偏差摘要
+    if (summary) {
+      var resultColor = summary.rejected_count === summary.total_recommendations ? 'var(--danger)' :
+        summary.rejected_count > 0 ? 'var(--warning)' : 'var(--success)';
+      html += '<div style="padding:12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:16px">' +
+        '<div style="font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:6px">' + icon('chart', { size: 15 }) + t('偏差摘要') + '</div>' +
+        '<div style="display:flex;gap:24px;font-size:calc(12px * var(--font-scale));margin-bottom:8px">' +
+          '<span>' + t('总建议：') + '<b>' + summary.total_recommendations + '</b></span>' +
+          '<span style="color:var(--success)">' + t('采纳：') + '<b>' + summary.accepted_count + '</b></span>' +
+          '<span style="color:var(--warning)">' + t('部分：') + '<b>' + summary.partially_accepted_count + '</b></span>' +
+          '<span style="color:var(--danger)">' + t('驳回：') + '<b>' + summary.rejected_count + '</b></span>' +
+        '</div>' +
+        '<p style="font-size:calc(12px * var(--font-scale));color:' + resultColor + '">' + escapeHtml(summary.overall_conclusion) + '</p>' +
+        (summary.deviations.length > 0 ?
+          '<details style="margin-top:8px"><summary style="font-size:calc(11px * var(--font-scale));cursor:pointer;color:var(--text-secondary)">' + t('查看偏差明细（{n}条）', { n: summary.deviations.length }) + '</summary>' +
+          '<table class="data-table" style="margin-top:6px;font-size:calc(11px * var(--font-scale))"><thead><tr><th>' + t('推荐编码') + '</th><th>' + t('目标') + '</th><th>' + t('建议范围') + '</th><th>' + t('执行结果') + '</th></tr></thead><tbody>' +
+          summary.deviations.map(function(d) {
+            return '<tr>' +
+              '<td style="font-family:var(--font-mono)">' + escapeHtml(d.recommendation_code) + '</td>' +
+              '<td>' + escapeHtml((d.goal_text || '').substring(0, 40)) + '</td>' +
+              '<td>' + escapeHtml(d.suggested_range) + '</td>' +
+              '<td>' + escapeHtml(d.deviation_description.substring(0, 60)) + '</td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></details>' : '') +
+      '</div>';
+    } else {
+      html += '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale));margin-bottom:12px">' + t('暂无偏差摘要数据（可能没有已决策的建议）') + '</div>';
+    }
+
+    // 经验草稿
+    if (drafts && drafts.length > 0) {
+      html += '<div style="font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:6px">' + icon('bulb', { size: 15 }) + t('经验草稿（{n}条，可一键转为专家经验）', { n: drafts.length }) + '</div>';
+      drafts.forEach(function(d, idx) {
+        html += '<div style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px">' +
+          '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
+            '<span style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(d.experience_title) + '</span>' +
+            '<button class="btn btn-primary btn-xs" onclick="convertDraftToExp(' + idx + ',' + taskId + ')">' + t('转为专家经验') + '</button>' +
+          '</div>' +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' +
+            '<b>' + t('推荐动作：') + '</b>' + escapeHtml(d.recommended_action || '-') + '<br>' +
+            (d.risk_signal ? '<b>' + t('风险信号：') + '</b><span style="color:var(--danger)">' + escapeHtml(d.risk_signal) + '</span><br>' : '') +
+            '<b>' + t('来源：') + '</b>' + escapeHtml(d.experience_code) +
+          '</div>' +
+        '</div>';
+      });
+    } else {
+      html += '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('暂无可转化的经验草稿（需有已采纳建议）') + '</div>';
+    }
+
+    // 保存草稿到全局以供 convertDraftToExp 使用
+    window._reviewDrafts = drafts || [];
+    window._reviewTaskId = taskId;
+
+    // 更新 modal body
+    var modalBody = document.querySelector('.modal-body');
+    if (modalBody) modalBody.innerHTML = html;
+    // 更新 footer
+    var modalFooter = document.querySelector('.modal-footer');
+    if (modalFooter) {
+      modalFooter.innerHTML = '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
+        '<button class="btn btn-primary" onclick="doCompleteReview(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('完成复盘（进入review_completed）') + '</button>';
+    }
+  } catch (e) {
+    var modalBody2 = document.querySelector('.modal-body');
+    if (modalBody2) modalBody2.innerHTML = '<div style="color:var(--danger)">' + t('生成报告失败: ') + escapeHtml(e.message || '') + '</div>';
+  }
+};
+
+window.doCompleteReview = async function(taskId) {
+  showConfirmModal(t('确认完成复盘？此操作将把任务状态变更为「复盘完成」，并自动创建案例复盘记录。'), async function() {
+    try {
+      var result = await window.api.loop.completeReview(taskId, currentOperatorName);
+      closeModal();
+      showToast(t('复盘完成！') + (result && result.case_review_id ? t('案例复盘 #{id} 已创建。', { id: result.case_review_id }) : ''), 'success');
+      // W-?修复：closeModal() 播放 0.18s 关闭动画后才会把 #globalModal 从 DOM 移除，
+      // renderFeedbackCenter() 顶部有「全局模态框显示中则跳过渲染」的防抖保护（B6），
+      // 若在动画结束前同步调用会被该保护拦截 → 页面停留在旧状态，造成"复盘完成后状态不更新/晚更新"的错觉。
+      // 延迟 220ms（> 0.18s 动画时长）再渲染，确保 dialog 已从 DOM 移除。
+      setTimeout(function() {
+        if (typeof renderFeedbackCenter === 'function') renderFeedbackCenter();
+        else switchPage('page-feedback-center');
+      }, 220);
+    } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+  });
+};
+
+// ── 归档（feedback_completed/review_completed → archived，状态机终态）──────────
+// 架构说明（2026-06-22 拆分后）：
+//   「归档」= task_status → 'archived'（状态机终态/结案，不可逆，作为 ML 训练数据源①）
+//   「移入回收站」= is_archived=1（软隐藏标记，可恢复）——与结案彻底解耦，互不写入。
+// 结案任务【不再】软归档：留在反馈结果中心，默认活跃列表剔除 archived（不混在待反馈里），
+// 选「已归档」筛选项即可查看，报告/ML 记录照常从行菜单看。回收站只装手动「移入回收站」的任务。
+window.archiveTask = function(taskId) {
+  showConfirmModal(
+    t('确认将此任务归档（结案）？归档后任务进入终态（不可逆）。之后可在「反馈结果中心 → 已归档」页签查看，并从行菜单查看报告/ML 归档记录。'),
+    async function() {
+      try {
+        // D1/D4 同口径：校验流转返回值，非法流转（false）不再静默当成功
+        var ok = await window.api.task.transition(taskId, 'archived', currentOperatorName);
+        if (!ok) {
+          showToast(t('归档失败：当前任务状态不允许归档，请刷新后重试'), 'error');
+          return;
+        }
+        showToast(t('任务已归档（结案），可在「反馈结果中心 → 已归档」查看'), 'success');
+        // 延迟渲染以避开 closeModal() 0.18s 关闭动画期间 #globalModal 仍在 DOM 中
+        // 导致 renderFeedbackCenter() 的 B6 防抖保护误判为"模态框显示中"而跳过渲染的竞态。
+        // 归档从分析任务中心 / 反馈结果中心均可发起，按当前页刷新对应列表（任务已从活跃列表隐藏）。
+        setTimeout(function() {
+          if (typeof currentPage !== 'undefined' && currentPage === 'page-task-center') {
+            renderTaskCenter();
+          } else if (typeof renderFeedbackCenter === 'function') {
+            renderFeedbackCenter();
+          } else {
+            renderTaskCenter();
+          }
+        }, 220);
+      } catch (e) { showToast(t('归档失败: ') + (e.message || ''), 'error'); }
+    }
+  );
+};
+
+window.convertDraftToExp = async function(draftIdx, taskId) {
+  var draft = (window._reviewDrafts || [])[draftIdx];
+  if (!draft) { showToast(t('找不到草稿数据'), 'error'); return; }
+  try {
+    var ok = await window.api.loop.convertDraftToExperience(draft, currentOperatorName);
+    if (ok) {
+      showToast(t('已转为专家经验：') + escapeHtml(draft.experience_title), 'success');
+    } else {
+      showToast(t('转化失败（可能编码重复）'), 'error');
+    }
+  } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
+};
+
+// ── 专家决策入口 ──
+window.openExpertDecision = function(taskId) {
+  currentDecisionTaskId = taskId;
+  switchPage('page-decision-center');
+};
+
+// ── 离线结果接收 Modal（多文件选择版）───────────────────────────────────────
+window.showReceiveOfflineResultModal = function(taskId) {
+  var body =
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:14px">' +
+      t('选择网关程序返回的结果文件（支持 <code>.cdp</code> / <code>.json</code>，<strong>可同时选择多个</strong>对应不同模型的返回文件）。') +
+      t('系统将合并全部推荐记录，每条建议自动标注来源模型。') +
+    '</div>' +
+    '<div id="offlineFilePickArea" ' +
+      'style="border:2px dashed var(--border-color,var(--border));border-radius:8px;padding:28px;' +
+             'text-align:center;cursor:pointer;transition:border-color 0.2s,background 0.2s" ' +
+      'onclick="pickOfflineResultFile(' + taskId + ')" ' +
+      'onmouseover="this.style.background=\'var(--bg-secondary)\'" ' +
+      'onmouseout="this.style.background=\'\'">' +
+      '<div style="margin-bottom:8px;color:var(--text-muted)">' + icon('folder',{size:30}) + '</div>' +
+      '<div style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + t('点击选择结果文件（可多选）') + '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('支持 .cdp（离线数据包）和 .json（标准结果）· 按住 Ctrl/Shift 多选') + '</div>' +
+    '</div>' +
+    '<div id="offlineFileStatus" style="margin-top:10px;display:none"></div>';
+
+  var footer =
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-warning" style="margin-left:8px" onclick="cancelOfflineExport(' + taskId + ')">' + t('撤销导出（退回审核）') + '</button>' +
+    '<button id="offlineSubmitBtn" class="btn btn-primary" style="margin-left:8px;display:none" ' +
+      'onclick="submitOfflineResult(' + taskId + ')">' + t('导入结果') + '</button>';
+
+  showModal(t('导入离线分析结果 — 任务 #{id}', { id: taskId }), body, footer);
+  window._offlineResultFiles = []; // 存储 [{fileName, jsonText}, ...]
+};
+
+window.pickOfflineResultFile = async function(taskId) {
+  var pickArea = document.getElementById('offlineFilePickArea');
+  var statusEl = document.getElementById('offlineFileStatus');
+  var submitBtn = document.getElementById('offlineSubmitBtn');
+  if (pickArea) { pickArea.style.pointerEvents = 'none'; pickArea.style.borderColor = 'var(--accent-color,var(--accent))'; }
+  try {
+    var res = await window.api.cdp.pickResultFile();
+    if (!res || res.canceled) {
+      if (pickArea) { pickArea.style.pointerEvents = ''; pickArea.style.borderColor = ''; }
+      return;
+    }
+
+    if (res.ok && res.files && res.files.length > 0) {
+      // 合并新选文件（避免重复文件名）
+      var existing = window._offlineResultFiles || [];
+      res.files.forEach(function(f) {
+        if (!existing.find(function(e) { return e.fileName === f.fileName; })) {
+          existing.push(f);
+        }
+      });
+      window._offlineResultFiles = existing;
+
+      // 构建文件列表展示
+      var listHtml = '';
+      existing.forEach(function(f) {
+        listHtml += '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;' +
+          'border-bottom:1px solid var(--border);font-size:calc(12px * var(--font-scale))">' +
+          icon('check', { size: 14, color: 'var(--success,#27ae60)' }) +
+          '<span style="flex:1;color:var(--text-primary);font-weight:500">' + escapeHtml(f.fileName) + '</span>' +
+          '</div>';
+      });
+      // 若有解析失败的文件也展示
+      if (res.errors && res.errors.length > 0) {
+        res.errors.forEach(function(e) {
+          listHtml += '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;' +
+            'border-bottom:1px solid var(--border);font-size:calc(12px * var(--font-scale))">' +
+            icon('alert', { size: 14, color: 'var(--danger,#e74c3c)' }) +
+            '<span style="flex:1;color:var(--text-primary)">' + escapeHtml(e.fileName) + '</span>' +
+            '<span style="color:var(--danger,#e74c3c);font-size:calc(11px * var(--font-scale))">' + escapeHtml(e.error) + '</span>' +
+            '</div>';
+        });
+      }
+
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.innerHTML =
+          '<div style="border:1px solid var(--border);border-radius:6px;overflow:hidden">' +
+            '<div style="padding:8px 10px;background:var(--bg-secondary);font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--text-secondary);' +
+              'display:flex;justify-content:space-between;align-items:center">' +
+              '<span>' + t('已选 {n} 个文件', { n: existing.length }) + '</span>' +
+              '<span style="cursor:pointer;color:var(--accent);font-size:calc(11px * var(--font-scale))" ' +
+                'onclick="window._offlineResultFiles=[];document.getElementById(\'offlineFileStatus\').style.display=\'none\';' +
+                'document.getElementById(\'offlineSubmitBtn\').style.display=\'none\';' +
+                'document.getElementById(\'offlineFilePickArea\').style.borderColor=\'\'">' + t('清空重选') + '</span>' +
+            '</div>' +
+            listHtml +
+          '</div>' +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px;text-align:center">' +
+            t('再次点击上方区域可继续追加文件 · 确认无误后点击「导入结果」') +
+          '</div>';
+      }
+      if (pickArea) { pickArea.style.borderColor = '#27ae60'; pickArea.style.pointerEvents = ''; }
+      if (submitBtn) submitBtn.style.display = '';
+
+    } else {
+      // 所有文件都解析失败
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        var errMsg = res.errors && res.errors.length > 0
+          ? res.errors.map(function(e) { return escapeHtml(e.fileName) + '：' + escapeHtml(e.error); }).join('<br>')
+          : escapeHtml(res.error || t('文件读取失败'));
+        statusEl.innerHTML =
+          '<div style="padding:10px 14px;background:rgba(220,38,38,0.08);border:1px solid var(--danger,#e74c3c);border-radius:6px;font-size:calc(12px * var(--font-scale));color:var(--danger,#e74c3c)">' +
+            '<strong style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--danger,#e74c3c)' }) + t('以下文件解析失败：') + '</strong><br>' + errMsg +
+          '</div>';
+      }
+      if (pickArea) { pickArea.style.borderColor = '#e74c3c'; pickArea.style.pointerEvents = ''; }
+    }
+  } catch (e) {
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.innerHTML = '<div style="font-size:calc(12px * var(--font-scale));color:var(--danger,#e74c3c);padding:8px">' + t('操作失败：') + escapeHtml(e.message || '') + '</div>';
+    }
+    if (pickArea) { pickArea.style.pointerEvents = ''; pickArea.style.borderColor = ''; }
+  }
+};
+
+window.submitOfflineResult = async function(taskId) {
+  var files = window._offlineResultFiles || [];
+  if (!files.length) { showToast(t('请先选择结果文件'), 'error'); return; }
+  var btn = document.getElementById('offlineSubmitBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
+  try {
+    var jsonTexts = files.map(function(f) { return f.jsonText; });
+    var res = await window.api.task.receiveOfflineResult(taskId, jsonTexts, currentOperatorName);
+    if (res && res.ok) {
+      closeModal();
+      window._offlineResultFiles = [];
+      showToast(
+        t('已合并 {fc} 个模型文件，共导入 {rc} 条推荐，任务进入专家决策阶段', { fc: res.file_count, rc: res.rec_count }),
+        'success'
+      );
+      renderTaskCenter();
+    } else {
+      showToast(t('导入失败：') + (res && res.error ? res.error : t('格式错误')), 'error');
+      if (btn) { btn.disabled = false; btn.textContent = t('导入结果'); }
+    }
+  } catch (e) {
+    showToast(t('导入失败：') + (e.message || ''), 'error');
+    if (btn) { btn.disabled = false; btn.textContent = t('导入结果'); }
+  }
+};
+
+window.cancelOfflineExport = async function(taskId) {
+  showConfirmModal(t('确定撤销离线导出，将任务退回至"待审核"状态重新处理？'), async function() {
+    try {
+      await window.api.task.transition(taskId, 'ready_for_review', currentOperatorName);
+      closeModal();
+      showToast(t('已退回待审核阶段'), 'info');
+      renderTaskCenter();
+    } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+  }, false);
+};
+
+// ── 分析报告 ────────────────────────────────────────────────────────────────
+window.openTaskReport = async function(taskId) {
+  // #12：查看报告即清未读
+  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
+  // 显示加载提示
+  showToast(t('正在生成报告…'), 'info');
+  try {
+    var task = await window.api.task.getById(taskId);
+    if (!task) { showToast(t('任务不存在'), 'error'); return; }
+    var detail = await window.api.task.getDetail(taskId);
+    var recs = await window.api.recommendation.listByTask(taskId);
+    var feedbacks = await window.api.recommendation.getFeedbacks(taskId);
+    var wmSetting = await window.api.setting.get('watermark_text');
+    var wmDateFmt  = await window.api.setting.get('watermark_date_format');
+    var operatorName = currentOperatorName || '—';
+    // F9：按选定格式生成日期字符串
+    var _d = new Date();
+    var _pad = function(n) { return String(n).padStart(2, '0'); };
+    var _y = _d.getFullYear(), _m = _d.getMonth()+1, _dd = _d.getDate();
+    var _dateFmtMap = {
+      cn_short: _pad(_m) + t('月') + _pad(_dd) + t('日'),
+      iso:      _y + '-' + _pad(_m) + '-' + _pad(_dd),
+      slash:    _y + '/' + _pad(_m) + '/' + _pad(_dd),
+      compact:  '' + _y + _pad(_m) + _pad(_dd),
+      full_cn:  _y + t('年') + _pad(_m) + t('月') + _pad(_dd) + t('日'),
+    };
+    var today = _dateFmtMap[wmDateFmt] || _dateFmtMap['cn_short'];
+    // 解析水印文字
+    var wmRaw = wmSetting || t('内部资料·{operator}·{date}');
+    var wmText = wmRaw.replace(/\{operator\}/g, operatorName).replace(/\{date\}/g, today);
+
+    // 创建全屏覆盖层
+    var overlay = document.createElement('div');
+    overlay.id = 'taskReportOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:white;overflow-y:auto;font-family:Microsoft YaHei,sans-serif';
+    // 构建报告内容 HTML
+    overlay.innerHTML = _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today);
+    document.body.appendChild(overlay);
+  } catch (e) {
+    showToast(t('报告生成失败：') + (e.message || ''), 'error');
+  }
+};
+
+window.closeTaskReport = function() {
+  var overlay = document.getElementById('taskReportOverlay');
+  if (overlay) overlay.remove();
+};
+
+window.printTaskReport = function() {
+  window.print();
+};
+
+window.exportReportPdf = async function(taskCode) {
+  var overlay = document.getElementById('taskReportOverlay');
+  if (!overlay) return;
+  // 提取报告内容区的纯 HTML（不含工具栏和遮罩）
+  var contentDiv = overlay.querySelector('.report-content-wrap');
+  var html = _buildPrintableHtml(contentDiv ? contentDiv.innerHTML : overlay.innerHTML, taskCode);
+  var btn = document.getElementById('reportPdfBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
+  try {
+    var res = await window.api.report.exportPdf(html, taskCode);
+    if (res && res.ok) {
+      showToast(t('PDF 已保存至：') + res.filePath, 'success');
+    } else if (res && !res.canceled) {
+      showToast(t('PDF 导出失败：') + (res.error || ''), 'error');
+    }
+  } catch (e) { showToast(t('PDF 导出失败：') + (e.message || ''), 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.innerHTML = icon('file',{size:13}) + ' ' + t('导出 PDF'); } }
+};
+
+window.exportReportDoc = async function(taskCode) {
+  var overlay = document.getElementById('taskReportOverlay');
+  if (!overlay) return;
+  var contentDiv = overlay.querySelector('.report-content-wrap');
+  var html = _buildPrintableHtml(contentDiv ? contentDiv.innerHTML : overlay.innerHTML, taskCode);
+  var btn = document.getElementById('reportDocBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
+  try {
+    var res = await window.api.report.exportDoc(html, taskCode);
+    if (res && res.ok) {
+      showToast(t('Word 文档已保存至：') + res.filePath, 'success');
+    } else if (res && !res.canceled) {
+      showToast(t('Word 导出失败：') + (res.error || ''), 'error');
+    }
+  } catch (e) { showToast(t('Word 导出失败：') + (e.message || ''), 'error'); }
+  finally { if (btn) { btn.disabled = false; btn.innerHTML = icon('edit',{size:13}) + ' ' + t('导出 Word'); } }
+};
+
+function _buildPrintableHtml(bodyHtml, taskCode) {
+  return '<!DOCTYPE html><html><head><meta charset="utf-8">' +
+    '<title>' + t('分析报告 — ') + escapeHtml(taskCode || '') + '</title>' +
+    '<style>' +
+      'body{font-family:"Microsoft YaHei","微软雅黑",SimSun,sans-serif;font-size:12pt;line-height:1.7;margin:0;padding:20px;color:#1a1a1a;}' +
+      'h1{font-size:18pt;margin:0 0 8px}h2{font-size:14pt;margin:20px 0 8px;border-bottom:1px solid #ccc;padding-bottom:4px}' +
+      'h3{font-size:12pt;margin:12px 0 6px}' +
+      'table{border-collapse:collapse;width:100%;margin:8px 0;font-size:11pt;}' +
+      'td,th{border:1px solid #ccc;padding:5px 8px;}th{background:#f5f5f5;font-weight:600;}' +
+      '.rec-card{border:1px solid #ccc;border-radius:4px;padding:10px;margin:8px 0;}' +
+      '.tag{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10pt;}' +
+      '.meta-row{color:#555;font-size:10pt;margin-bottom:4px;}' +
+    '</style>' +
+    '</head><body>' + bodyHtml + '</body></html>';
+}
+
+function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today) {
+  var typeLabel = t(taskTypeLabels[task.task_type] || task.task_type);  // 复用权威 taskTypeLabels（单一事实来源）
+  var confLabel = t({'core':'核心','sensitive':'敏感','normal':'普通'}[task.task_confidentiality_level || task.confidentiality_level] || t('普通'));
+  var statusLabel = t({'archived':'已归档','review_completed':'复盘完成','reviewing':'复盘中','feedback_completed':'反馈完成','awaiting_feedback':'待反馈','decision_finalized':'决策完成'}[task.task_status] || task.task_status);
+
+  // 推荐建议区
+  var recsHtml = '';
+  if (recs && recs.length > 0) {
+    recs.forEach(function(r, i) {
+      var decisionLabel = t({'accepted':'已采纳','rejected':'已驳回','pending':'待决策','deferred':'暂缓'}[r.expert_decision_status] || r.expert_decision_status);
+      var confColor = r.confidence_level === 'high' ? '#27ae60' : (r.confidence_level === 'medium' ? '#f39c12' : '#e74c3c');
+      var rangeStr = '';
+      if (r.suggested_range_min != null && r.suggested_range_max != null) {
+        rangeStr = r.suggested_range_min + ' ~ ' + r.suggested_range_max + (r.unit ? ' ' + r.unit : '');
+      } else if (r.suggested_range_min != null) {
+        rangeStr = '≥ ' + r.suggested_range_min + (r.unit ? ' ' + r.unit : '');
+      } else if (r.suggested_range_max != null) {
+        rangeStr = '≤ ' + r.suggested_range_max + (r.unit ? ' ' + r.unit : '');
+      }
+      recsHtml +=
+        '<div class="rec-card">' +
+          '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">' +
+            '<strong style="font-size:calc(13px * var(--font-scale))">' + (i+1) + '. ' + escapeHtml(r.goal_text || '—') + '</strong>' +
+            '<span style="color:' + confColor + ';font-size:calc(11px * var(--font-scale));font-weight:600">' + escapeHtml(decisionLabel) + '</span>' +
+          '</div>' +
+          '<div class="meta-row">' + t('操作对象：') + escapeHtml(r.action_target_name || '—') + (r.action_direction ? '（' + escapeHtml(r.action_direction) + '）' : '') + (rangeStr ? t('，建议范围：') + escapeHtml(rangeStr) : '') + '</div>' +
+          (r.model_reasoning_summary ? '<div class="meta-row">' + t('推理依据：') + escapeHtml(r.model_reasoning_summary) + '</div>' : '') +
+          (r.expert_feedback_note ? '<div class="meta-row">' + t('专家备注：') + escapeHtml(r.expert_feedback_note) + '</div>' : '') +
+          (r.final_execution_value != null ? '<div class="meta-row">' + t('执行值：') + escapeHtml(String(r.final_execution_value)) + (r.unit ? ' ' + escapeHtml(r.unit) : '') + '</div>' : '') +
+        '</div>';
+    });
+  } else {
+    recsHtml = '<div style="color:var(--text-muted,#999);font-size:calc(12px * var(--font-scale))">' + t('暂无推荐建议记录') + '</div>';
+  }
+
+  // 反馈区
+  var fbHtml = '';
+  if (feedbacks && feedbacks.length > 0) {
+    // 反馈为任务级记录（execution_feedbacks 列：actual_execution_note / actual_result_summary /
+    // deviation_reason / feedback_time）。旧版误读 recommendation_code / execution_result 两个
+    // 不存在的列，导致整列恒为"—"（看似无信息）。此处改用真实列名。
+    fbHtml = '<table><thead><tr><th>#</th><th>' + t('实际执行情况') + '</th><th>' + t('实际结果摘要') + '</th><th>' + t('偏差原因') + '</th><th>' + t('反馈时间') + '</th></tr></thead><tbody>';
+    feedbacks.forEach(function(fb, i) {
+      var fbTime = fb.feedback_time || fb.created_at;
+      fbHtml += '<tr><td>' + (i+1) + '</td>' +
+        '<td>' + escapeHtml(fb.actual_execution_note || '—') + '</td>' +
+        '<td>' + escapeHtml(fb.actual_result_summary || '—') + '</td>' +
+        '<td>' + escapeHtml(fb.deviation_reason || '—') + '</td>' +
+        '<td style="font-size:calc(11px * var(--font-scale))">' + (fbTime ? new Date(fbTime).toLocaleDateString('zh-CN') : '—') + '</td></tr>';
+    });
+    fbHtml += '</tbody></table>';
+  } else {
+    fbHtml = '<div style="color:var(--text-muted,#999);font-size:calc(12px * var(--font-scale))">' + t('暂无反馈记录') + '</div>';
+  }
+
+  // 水印 SVG
+  var wmSvg = encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="260" height="180">' +
+    '<text x="10" y="80" font-family="Microsoft YaHei,sans-serif" font-size="18" fill="rgba(180,180,180,0.55)" ' +
+    'transform="rotate(-30 130 90)">' + wmText + '</text></svg>'
+  );
+
+  return '' +
+    // 水印层（position:fixed，打印时也生效）
+    '<div style="position:fixed;inset:0;pointer-events:none;z-index:1;' +
+         'background-image:url(\'data:image/svg+xml,' + wmSvg + '\');' +
+         'background-repeat:repeat;background-size:260px 180px"></div>' +
+    // 工具栏
+    '<div style="position:sticky;top:0;z-index:10;background:rgba(255,255,255,0.95);' +
+         'border-bottom:1px solid #e0e0e0;padding:10px 24px;display:flex;align-items:center;gap:10px;' +
+         'backdrop-filter:blur(4px);box-shadow:0 1px 4px rgba(0,0,0,0.08)">' +
+      '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:#333;flex:1;display:inline-flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + t('分析报告 — ') + escapeHtml(task.task_name || '') + '</span>' +
+      '<button onclick="printTaskReport()" style="padding:5px 12px;border:1px solid #ccc;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
+      '<button id="reportPdfBtn" onclick="exportReportPdf(\'' + escapeHtml(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #3498db;border-radius:4px;background:#3498db;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
+      '<button id="reportDocBtn" onclick="exportReportDoc(\'' + escapeHtml(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #27ae60;border-radius:4px;background:#27ae60;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
+      '<button onclick="closeTaskReport()" style="padding:5px 12px;border:1px solid #ccc;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
+    '</div>' +
+    // 报告正文
+    '<div class="report-content-wrap" style="position:relative;z-index:2;max-width:900px;margin:0 auto;padding:32px 40px 60px">' +
+      // 报告标题
+      '<div style="text-align:center;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #1a1a1a">' +
+        '<h1 style="font-size:22px;font-weight:700;margin:0 0 6px;color:#1a1a1a">' + t('工艺分析报告') + '</h1>' +
+        '<div style="font-size:calc(13px * var(--font-scale));color:#666">' + escapeHtml(task.task_name || '') + '</div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:#999;margin-top:4px">' + t('生成时间：') + today + ' · ' + t('生成人：') + escapeHtml(operatorName) + '</div>' +
+      '</div>' +
+      // 任务基本信息
+      '<h2 style="font-size:15px;font-weight:700;border-left:4px solid #3498db;padding-left:10px;margin:20px 0 10px">' + t('一、任务基本信息') + '</h2>' +
+      '<table style="border-collapse:collapse;width:100%;font-size:calc(12px * var(--font-scale))">' +
+        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;width:20%;text-align:left">' + t('任务编码') + '</th>' +
+          '<td style="border:1px solid #ddd;padding:6px 10px;font-family:monospace">' + escapeHtml(task.task_code || '—') + '</td>' +
+          '<th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;width:20%;text-align:left">' + t('任务类型') + '</th>' +
+          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(typeLabel) + '</td></tr>' +
+        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('任务状态') + '</th>' +
+          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(statusLabel) + '</td>' +
+          '<th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('保密级别') + '</th>' +
+          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(confLabel) + '</td></tr>' +
+        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('创建人') + '</th>' +
+          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(task.creator_name || '—') + '</td>' +
+          '<th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('创建时间') + '</th>' +
+          '<td style="border:1px solid #ddd;padding:6px 10px;font-size:calc(11px * var(--font-scale))">' + (task.created_at ? new Date(task.created_at).toLocaleString('zh-CN') : '—') + '</td></tr>' +
+        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('分析目标') + '</th>' +
+          '<td colspan="3" style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(task.target_summary || '—') + '</td></tr>' +
+        (task.constraint_summary ? '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('约束条件') + '</th>' +
+          '<td colspan="3" style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(task.constraint_summary) + '</td></tr>' : '') +
+      '</table>' +
+      // 推荐建议
+      '<h2 style="font-size:15px;font-weight:700;border-left:4px solid #3498db;padding-left:10px;margin:28px 0 10px">' + t('二、AI 推荐建议') + '</h2>' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:#888;margin-bottom:8px">' + t('共 {n} 条推荐', { n: (recs ? recs.length : 0) }) + '</div>' +
+      recsHtml +
+      // 执行反馈
+      '<h2 style="font-size:15px;font-weight:700;border-left:4px solid #27ae60;padding-left:10px;margin:28px 0 10px">' + t('三、执行反馈记录') + '</h2>' +
+      fbHtml +
+      // 声明
+      '<div style="margin-top:40px;padding:12px 16px;background:#f9f9f9;border:1px solid #e0e0e0;border-radius:4px;font-size:calc(11px * var(--font-scale));color:#999;text-align:center">' +
+        t('本报告由工智策系统自动生成 · 内部资料 · 请勿外传') +
+      '</div>' +
+    '</div>';
+}
+
+// UI-5: leave_ 生命周期钩子 — 离开任务中心时取消搜索防抖定时器
+window['leave_page-task-center'] = function() {
+  if (typeof _taskFilterTimer !== 'undefined' && _taskFilterTimer) {
+    clearTimeout(_taskFilterTimer);
+    _taskFilterTimer = null;
+  }
+};
+
+// B4: 状态记忆
+window['getPageState_page-task-center'] = function() {
+  return {
+    keyword: taskListFilter.keyword,
+    task_type: taskListFilter.task_type,
+    task_status: taskListFilter.task_status,
+    page: taskListFilter.page,
+    pageSize: taskListFilter.pageSize
+  };
+};
+window['applyPageState_page-task-center'] = function(s) {
+  if (!s) return;
+  if (s.keyword) taskListFilter.keyword = s.keyword;
+  if (s.task_type) taskListFilter.task_type = s.task_type;
+  if (s.task_status) taskListFilter.task_status = s.task_status;
+  if (s.page > 1) taskListFilter.page = s.page;
+  if (s.pageSize) taskListFilter.pageSize = s.pageSize;
+  renderTaskCenter();
+};
+

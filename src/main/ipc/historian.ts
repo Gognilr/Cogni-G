@@ -1,0 +1,397 @@
+/**
+ * P0-B1：历史数据离线文件导入网关 IPC（historian:* 命名空间）
+ *
+ * 鉴权：全部写操作要求 Capability Token（op = historian.import，reusable + 8h
+ * 会话级 TTL，与 graph.edit 同语义——前端进入数据导入中心验证一次，停留期间
+ * 复用，离开页面清缓存）。读操作免 token。
+ *
+ * 审计：导入/删除批次写 audit_logs（HISTORIAN_IMPORT / HISTORIAN_DELETE，
+ * 记 file_sha256 与行数）。
+ */
+import { ipcMain, dialog } from 'electron';
+import { IpcContext } from '../ipc-context';
+import { historianImportService } from '../../services/historian-import-service';
+import type { ImportOptions, SteadyWindowOptions } from '../../services/historian-import-service';
+import { taskRepository } from '../../repositories/task-repository';
+import { TaskType, TaskSource, ConfidentialityLevel } from '../../shared/enums';
+import { auditRepository } from '../../repositories/audit-repository';
+import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
+import { capabilityManager } from '../ipc-capabilities';
+import { getDatabase } from '../database';
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function registerHistorianHandlers(_ctx: IpcContext): void {
+
+  function requireImportToken(capabilityToken?: string): IpcResult<never> | null {
+    try {
+      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
+      return null;
+    } catch (e) {
+      return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
+    }
+  }
+
+  // ── 文件选择 + 预览（读操作，免 token）─────────────────────────────────────
+
+  ipcMain.handle('historian:pickFile', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择 DCS 历史导出文件',
+      filters: [
+        { name: 'DCS 历史导出 (CSV / Excel)', extensions: ['csv', 'xlsx', 'xls'] },
+      ],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return ipcOk(null);
+    return ipcOk(result.filePaths[0]);
+  });
+
+  ipcMain.handle('historian:pickMappingCsv', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择位号映射 CSV（列：tag_name, field_code[, scale_factor, offset_value]）',
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return ipcOk(null);
+    return ipcOk(result.filePaths[0]);
+  });
+
+  ipcMain.handle('historian:previewFile', async (_event, filePath: string) => {
+    if (!filePath || typeof filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
+    try {
+      return ipcOk(await historianImportService.previewFile(filePath));
+    } catch (e) {
+      return ipcErr('PREVIEW_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 导入（写操作，token）──────────────────────────────────────────────────
+
+  ipcMain.handle('historian:importFile', async (_event, opts: ImportOptions, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    if (!opts?.filePath || typeof opts.filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
+    if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
+    try {
+      const report = await historianImportService.importFile(opts);
+      auditRepository.writeAuditLog({
+        action_code: 'HISTORIAN_IMPORT',
+        action_target_type: 'historian_batch',
+        action_target_id: report.batchId,
+        operator_name: opts.operatorName || '系统',
+        detail_json: JSON.stringify({
+          batch_id: report.batchId,
+          file_name: opts.filePath.split(/[\\/]/).pop(),
+          total_rows: report.totalDataRows,
+          inserted: report.insertedSamples,
+          unmapped_tags: report.unmappedTags.length,
+          bad_rows: report.badRows,
+        }),
+      });
+      return ipcOk(report);
+    } catch (e) {
+      return ipcErr('IMPORT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:reprocessUnmapped', (_event, batchId: number | undefined, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    try {
+      return ipcOk(historianImportService.reprocessUnmapped(batchId ? parseInt(String(batchId), 10) : undefined));
+    } catch (e) {
+      return ipcErr('REPROCESS_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 批次管理 ──────────────────────────────────────────────────────────────
+
+  ipcMain.handle('historian:listBatches', () => {
+    try {
+      return ipcOk(historianImportService.listBatches());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:getBatchDetail', (_event, batchId: number) => {
+    const id = parseInt(String(batchId), 10);
+    if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
+    try {
+      const db = getDatabase();
+      const batch = db.prepare('SELECT * FROM historian_import_batches WHERE batch_id = ?').get(id) as Record<string, unknown> | undefined;
+      if (!batch) return ipcErr('NOT_FOUND', '批次不存在');
+      const fields = db.prepare(
+        `SELECT hs.field_code,
+                COALESCE(fd.field_name, '') AS field_name,
+                COUNT(*) AS sample_count,
+                MIN(hs.sampled_at) AS time_from,
+                MAX(hs.sampled_at) AS time_to
+         FROM historian_samples hs
+         LEFT JOIN field_dictionary fd ON fd.field_code = hs.field_code
+         WHERE hs.batch_id = ?
+         GROUP BY hs.field_code
+         ORDER BY sample_count DESC`
+      ).all(id) as { field_code: string; field_name: string; sample_count: number; time_from: string; time_to: string }[];
+      const unmapped = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(id) as { n: number } | undefined)?.n ?? 0;
+      return ipcOk({ batch, fields, unmapped_count: unmapped });
+    } catch (e) {
+      return ipcErr('DETAIL_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:deleteBatch', (_event, batchId: number, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    const id = parseInt(String(batchId), 10);
+    if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
+    try {
+      const res = historianImportService.deleteBatch(id);
+      auditRepository.writeAuditLog({
+        action_code: 'HISTORIAN_DELETE',
+        action_target_type: 'historian_batch',
+        action_target_id: id,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ batch_id: id, deleted_samples: res.deletedSamples }),
+      });
+      return ipcOk(res);
+    } catch (e) {
+      return ipcErr('DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 位号映射 CRUD ─────────────────────────────────────────────────────────
+
+  ipcMain.handle('historian:listMappings', () => {
+    try {
+      return ipcOk(historianImportService.listMappings());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:listUnmappedTags', () => {
+    try {
+      return ipcOk(historianImportService.listUnmappedTags());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:upsertMapping', (_event, params: { tag_name: string; field_code: string; scale_factor?: number; offset_value?: number; enabled?: number }, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    if (!params?.tag_name?.trim() || !params?.field_code?.trim()) {
+      return ipcErr('INVALID_PARAM', 'tag_name 和 field_code 不能为空');
+    }
+    try {
+      return ipcOk(historianImportService.upsertMapping(params));
+    } catch (e) {
+      return ipcErr('MAPPING_UPSERT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:deleteMapping', (_event, id: number, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    const mid = parseInt(String(id), 10);
+    if (!mid || mid <= 0) return ipcErr('INVALID_PARAM', 'id 无效');
+    try {
+      const ok = historianImportService.deleteMapping(mid);
+      return ok ? ipcOk({ id: mid }) : ipcErr('NOT_FOUND', `映射 #${mid} 不存在`);
+    } catch (e) {
+      return ipcErr('MAPPING_DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:importMappingsCsv', (_event, filePath: string, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    if (!filePath || typeof filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
+    try {
+      return ipcOk(historianImportService.importMappingsCsv(filePath));
+    } catch (e) {
+      return ipcErr('MAPPING_CSV_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 稳态窗 ────────────────────────────────────────────────────────────────
+
+  ipcMain.handle('historian:detectWindows', (_event, batchId: number, opts: SteadyWindowOptions | undefined, capabilityToken?: string, processScope?: string | null) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    const id = parseInt(String(batchId), 10);
+    if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
+    try {
+      return ipcOk(historianImportService.detectSteadyWindows(id, opts, processScope ?? null));
+    } catch (e) {
+      return ipcErr('DETECT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:listWindows', (_event, batchId?: number, status?: string, processCode?: string | null) => {
+    try {
+      return ipcOk(historianImportService.listWindows(
+        batchId ? parseInt(String(batchId), 10) : undefined,
+        status && typeof status === 'string' ? status : undefined,
+        processCode && typeof processCode === 'string' ? processCode : undefined,
+      ));
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:confirmWindows', async (_event, windowIds: number[], mode: 'ml_pool' | 'task', extra: { labels?: Record<number, Record<string, number>>; operatorName?: string } | undefined, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    if (!Array.isArray(windowIds) || windowIds.length === 0) return ipcErr('INVALID_PARAM', 'windowIds 不能为空');
+    if (mode !== 'ml_pool' && mode !== 'task') return ipcErr('INVALID_PARAM', 'mode 必须是 ml_pool 或 task');
+    try {
+      const ids = windowIds.map(i => parseInt(String(i), 10)).filter(i => i > 0);
+      // P0-#2：归属服务端权威——注入当前用户 id/display_name（覆盖渲染进程传入）
+      const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
+      const extraAuth = { ...(extra || {}), operatorName: cu?.display_name || extra?.operatorName, operatorUserId: cu?.id ?? null };
+      const res = await historianImportService.confirmWindows(ids, mode, extraAuth);
+      auditRepository.writeAuditLog({
+        action_code: 'HISTORIAN_WINDOW_CONFIRMED',
+        action_target_type: 'steady_window',
+        operator_name: extra?.operatorName || '系统',
+        detail_json: JSON.stringify({ window_ids: ids, mode, confirmed: res.confirmed, task_ids: res.taskIds ?? null }),
+      });
+      return ipcOk(res);
+    } catch (e) {
+      return ipcErr('CONFIRM_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:rejectWindow', (_event, windowId: number, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    const id = parseInt(String(windowId), 10);
+    if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'windowId 无效');
+    try {
+      const ok = historianImportService.rejectWindow(id);
+      return ok ? ipcOk({ windowId: id }) : ipcErr('NOT_FOUND', `稳态窗 #${id} 不存在或已处理`);
+    } catch (e) {
+      return ipcErr('REJECT_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── 时序回填 + 数据浏览（读操作，免 token）─────────────────────────────────
+
+  ipcMain.handle('historian:queryTemporal', (_event, fieldCodes: string[], t0Iso: string, intervalMins: number) => {
+    if (!Array.isArray(fieldCodes) || fieldCodes.length === 0) return ipcErr('INVALID_PARAM', 'fieldCodes 不能为空');
+    if (!t0Iso || typeof t0Iso !== 'string') return ipcErr('INVALID_PARAM', 't0 不能为空');
+    try {
+      return ipcOk(historianImportService.queryTemporal(fieldCodes, t0Iso, parseFloat(String(intervalMins)) || 120));
+    } catch (e) {
+      return ipcErr('TEMPORAL_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:querySamples', (_event, fieldCode: string, fromIso?: string, toIso?: string, limit?: number) => {
+    if (!fieldCode || typeof fieldCode !== 'string') return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
+    try {
+      return ipcOk(historianImportService.querySamples(fieldCode, fromIso, toIso, limit));
+    } catch (e) {
+      return ipcErr('QUERY_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:listSampleFields', () => {
+    try {
+      return ipcOk(historianImportService.listSampleFields());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── H3 越限回放 ────────────────────────────────────────────────────────────
+
+  ipcMain.handle('historian:replayViolations', (_event, opts: unknown) => {
+    try {
+      const o = (opts && typeof opts === 'object' ? opts : {}) as {
+        batchId?: number; fromIso?: string; toIso?: string;
+        fieldCodes?: string[]; gapMins?: number;
+      };
+      return ipcOk(historianImportService.replayViolations(o));
+    } catch (e) {
+      return ipcErr('REPLAY_FAILED', (e as Error).message);
+    }
+  });
+
+  /** 从越限摘要一键生成 review_diagnosis 草稿任务（不需要 token，仅创建 draft） */
+  ipcMain.handle('historian:createViolationTask', (_event, params: unknown) => {
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    const p = params as { task_name?: string; target_summary?: string; creator_name?: string };
+    if (!p.task_name) return ipcErr('INVALID_PARAM', 'task_name 不能为空');
+    // P0-#2：归属一律服务端权威——user_id 主键 + display_name 展示（不信任渲染进程传入）
+    const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
+    try {
+      const task = taskRepository.createTask({
+        task_name: String(p.task_name),
+        task_type: TaskType.REVIEW_DIAGNOSIS,
+        task_source: TaskSource.MANUAL_CREATE,
+        confidentiality_level: ConfidentialityLevel.SENSITIVE,
+        target_summary: p.target_summary ? String(p.target_summary) : '',
+        constraint_summary: '',
+        expert_note: '',
+        creator_name: cu?.display_name || (p.creator_name ? String(p.creator_name) : 'system'),
+        creator_user_id: cu?.id ?? null,
+        forced_routing_policy: null,
+      });
+      return ipcOk(task);
+    } catch (e) {
+      return ipcErr('CREATE_TASK_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── P0-D3 多速率时滞对齐 ────────────────────────────────────────────────────
+
+  // 预览配对（只读，无副作用）：返回 paired / unpaired 队列
+  ipcMain.handle('historian:previewLabelPairing', async () => {
+    try {
+      return ipcOk(await historianImportService.pairLabelsWithFeatures({ commit: false }));
+    } catch (e) {
+      return ipcErr('PAIR_PREVIEW_FAILED', (e as Error).message);
+    }
+  });
+
+  // 提交配对（写数据池 + label_pairings）：需 Capability Token（同历史导入写操作语义）
+  ipcMain.handle('historian:commitLabelPairing', async (_event, capabilityToken?: string, selected?: Array<{ field_code: string; sampled_at: string }>) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    try {
+      const res = await historianImportService.pairLabelsWithFeatures({ commit: true, selected });
+      auditRepository.writeAuditLog({
+        action_code: 'HISTORIAN_LABELS_PAIRED',
+        action_target_type: 'ml_pool',
+        operator_name: '系统',
+        detail_json: JSON.stringify({ committed: res.committed, ml_total: res.mlTotal ?? null, unpaired: res.unpaired.length }),
+      });
+      return ipcOk(res);
+    } catch (e) {
+      return ipcErr('PAIR_COMMIT_FAILED', (e as Error).message);
+    }
+  });
+
+  // 滞留时间估算（只读）：供字典 lag 输入旁一键填入
+  ipcMain.handle('historian:estimateResidence', (_event, fieldCode: string) => {
+    if (!fieldCode || typeof fieldCode !== 'string') return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
+    try {
+      return ipcOk(historianImportService.estimateResidenceTime(fieldCode));
+    } catch (e) {
+      return ipcErr('ESTIMATE_FAILED', (e as Error).message);
+    }
+  });
+
+  // G8 历史相似工况检索（只读，需 ML 在线做 MASS）
+  ipcMain.handle('historian:findSimilarEpisodes', async (_event, fieldCode: string, tFrom: string, tTo: string, topK?: number) => {
+    if (!fieldCode || !tFrom || !tTo) return ipcErr('INVALID_PARAM', 'fieldCode/tFrom/tTo 不能为空');
+    try {
+      const k = Math.min(Math.max(parseInt(String(topK ?? 3), 10) || 3, 1), 10);
+      return ipcOk(await historianImportService.findSimilarEpisodes(fieldCode, tFrom, tTo, k));
+    } catch (e) {
+      return ipcErr('SIMILAR_FAILED', (e as Error).message);
+    }
+  });
+}

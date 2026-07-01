@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策 · 1024x1024 透明源图生成工厂</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background-color: #0F172A; color: #E2E8F0; font-family: -apple-system, sans-serif; }
+    /* 透明网格背景，用于清晰展示透明底和安全边距 */
+    .transparent-grid {
+      background-image: 
+        linear-gradient(45deg, #1E293B 25%, transparent 25%), 
+        linear-gradient(-45deg, #1E293B 25%, transparent 25%), 
+        linear-gradient(45deg, transparent 75%, #1E293B 75%), 
+        linear-gradient(-45deg, transparent 75%, #1E293B 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+      background-color: #0F172A;
+    }
+    
+    /* 隐藏用于生成的真实尺寸 SVG，只在屏幕上展示缩放版 */
+    .hidden-svg { display: none; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-8">
+
+  <div class="max-w-4xl w-full text-center mb-8">
+    <h1 class="text-3xl font-bold tracking-widest text-white mb-2">1024x1024 透明源图生成引擎</h1>
+    <p class="text-sm text-slate-400">已自动计算并锁定 14.7% 的安全边距，完美适配 Windows 各种裁剪框</p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-10 w-full max-w-4xl">
+    
+    <!-- 主程序 (工业绿) -->
+    <div class="flex flex-col items-center bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl">
+      <div class="text-center mb-4">
+        <h2 class="text-emerald-400 font-bold text-lg tracking-wider">主程序 (CogniPlant Main)</h2>
+        <span class="text-xs text-slate-500 font-mono">logo-main.png</span>
+      </div>
+      
+      <!-- 预览区 -->
+      <div class="w-64 h-64 transparent-grid rounded-xl border border-slate-600 mb-6 flex items-center justify-center relative overflow-hidden shadow-inner">
+        <!-- 这里的 viewBox="0 0 170 170" 模拟了真实 1024 的相对比例留白 -->
+        <svg viewBox="-25 -25 170 170" class="w-full h-full pointer-events-none">
+          <defs>
+            <linearGradient id="grad-main-preview" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#10B981" />
+              <stop offset="100%" stop-color="#059669" />
+            </linearGradient>
+          </defs>
+          <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-main-preview)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="56" cy="60" r="9.5" fill="#F59E0B" />
+        </svg>
+        <div class="absolute inset-0 border-[4px] border-rose-500/30 border-dashed pointer-events-none rounded-xl" title="这是操作系统可能会切断的安全边界"></div>
+      </div>
+
+      <button onclick="downloadPNG('main')" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition-all shadow-lg flex items-center justify-center gap-2" id="btn-main">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+        下载主程序 1024x1024 PNG
+      </button>
+    </div>
+
+    <!-- 网关程序 (工业蓝) -->
+    <div class="flex flex-col items-center bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl">
+      <div class="text-center mb-4">
+        <h2 class="text-blue-400 font-bold text-lg tracking-wider">网关程序 (CDP Gateway)</h2>
+        <span class="text-xs text-slate-500 font-mono">logo-gateway.png</span>
+      </div>
+      
+      <!-- 预览区 -->
+      <div class="w-64 h-64 transparent-grid rounded-xl border border-slate-600 mb-6 flex items-center justify-center relative overflow-hidden shadow-inner">
+        <svg viewBox="-25 -25 170 170" class="w-full h-full pointer-events-none">
+          <defs>
+            <linearGradient id="grad-gateway-preview" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#00F5FF" />
+              <stop offset="100%" stop-color="#3B82F6" />
+            </linearGradient>
+          </defs>
+          <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-gateway-preview)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="56" cy="60" r="9.5" fill="#F59E0B" />
+        </svg>
+        <div class="absolute inset-0 border-[4px] border-rose-500/30 border-dashed pointer-events-none rounded-xl" title="这是操作系统可能会切断的安全边界"></div>
+      </div>
+
+      <button onclick="downloadPNG('gateway')" class="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-all shadow-lg flex items-center justify-center gap-2" id="btn-gateway">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+        下载网关程序 1024x1024 PNG
+      </button>
+    </div>
+
+  </div>
+
+  <div class="mt-8 text-slate-500 text-xs font-mono max-w-2xl text-center leading-relaxed">
+    * 提示：下载的图片完全符合 "1024x1024 尺寸" 与 "透明背景" 规范。<br>由于已通过 SVG 的 ViewBox 属性 (-25 -25 170 170) 内置了完美边距，<br>您可以直接将下载的图片丢给 electron-icon-builder 进行打包，无需再次裁剪。
+  </div>
+
+  <!-- ================= 真实的渲染级隐藏 SVG 资源 ================= -->
+  
+  <svg id="svg-main" class="hidden-svg" xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 170 170" width="1024" height="1024">
+    <defs>
+      <linearGradient id="grad-main" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#10B981" />
+        <stop offset="100%" stop-color="#059669" />
+      </linearGradient>
+    </defs>
+    <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-main)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="56" cy="60" r="9.5" fill="#F59E0B" />
+  </svg>
+
+  <svg id="svg-gateway" class="hidden-svg" xmlns="http://www.w3.org/2000/svg" viewBox="-25 -25 170 170" width="1024" height="1024">
+    <defs>
+      <linearGradient id="grad-gateway" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#00F5FF" />
+        <stop offset="100%" stop-color="#3B82F6" />
+      </linearGradient>
+    </defs>
+    <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-gateway)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="56" cy="60" r="9.5" fill="#F59E0B" />
+  </svg>
+
+  <script>
+    /**
+     * 将指定的内联 SVG 抓取并利用 HTML5 Canvas 原生转为超高清 PNG 并触发下载
+     */
+    function downloadPNG(type) {
+      const btnId = `btn-${type}`;
+      const btn = document.getElementById(btnId);
+      const originalHtml = btn.innerHTML;
+      
+      btn.innerHTML = `<svg class="w-5 h-5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg> 渲染中...`;
+
+      // 提取目标 SVG 元素的源码
+      const svgElement = document.getElementById(`svg-${type}`);
+      const svgData = new XMLSerializer().serializeToString(svgElement);
+      
+      // 创建离屏 Canvas
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+      
+      // 使用 Image 对象挂载 SVG
+      const img = new Image();
+      
+      img.onload = function() {
+        // 清理透明底
+        ctx.clearRect(0, 0, 1024, 1024);
+        // 将 SVG 绘制到 1024x1024 的 Canvas 上
+        ctx.drawImage(img, 0, 0, 1024, 1024);
+        
+        // 提取 PNG 的 Base64 URL 并触发 a 标签下载
+        const pngUrl = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.download = type === 'main' ? 'logo.png' : 'logo-gateway.png';
+        a.href = pngUrl;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        
+        // 恢复按钮状态
+        btn.innerHTML = '✅ 下载成功！';
+        setTimeout(() => { btn.innerHTML = originalHtml; }, 2000);
+      };
+      
+      // 安全地将 SVG 源码转为 Data URL
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgData);
+    }
+  </script>
+</body>
+</html>

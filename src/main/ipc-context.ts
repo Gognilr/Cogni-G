@@ -1,0 +1,204 @@
+import { BrowserWindow } from 'electron';
+import path from 'path';
+import { RateLimiter } from './utils/rate-limiter';
+import { capabilityManager } from './ipc-capabilities';
+
+// ── 共享上下文接口 ────────────────────────────────────────────────────────────
+export interface IpcContext {
+  requireAuth(): void;
+  /** W-33：要求当前用户为管理员，否则抛出 UNAUTHORIZED */
+  requireAdmin(): void;
+  /** W-33：返回当前登录用户，未登录时抛出 */
+  currentUser(): CurrentUser;
+  /**
+   * P0 越权修复：校验当前用户是否有权访问指定任务。
+   * admin 放行；operator 仅可访问自己创建的任务（creator_name === display_name）。
+   * 任务不存在时放行（交由下游返回 not-found，不在此泄露存在性）。
+   * 无权时抛出 Error（与 assertPositiveInt 等守卫一致，IPC 层捕获为 rejection）。
+   */
+  assertTaskAccess(taskId: number): void;
+  getMainWindow(): BrowserWindow | null;
+  getIsQuitting(): boolean;
+  setIsQuitting(v: boolean): void;
+  sensitiveIpcLimiter: RateLimiter;
+  mainWindowId: number | null;
+  assertSafeFilePath(p: unknown): asserts p is string;
+  assertPositiveInt(v: unknown, name?: string): asserts v is number;
+  assertString(v: unknown, name?: string): asserts v is string;
+  assertNonEmptyString(v: unknown, name?: string): asserts v is string;
+  validateShape<T>(v: unknown, schema: Record<string, (x: unknown) => boolean>, name: string): T;
+  runBackground<T>(fn: () => T): Promise<T>;
+}
+
+// ── 模块级可变状态 ────────────────────────────────────────────────────────────
+
+/** 主进程端会话状态：只有成功通过密码验证后才为 true */
+let _isAuthenticated = false;
+let _mainWindow: BrowserWindow | null = null;
+let _isQuitting = false;
+let _mainWindowId: number | null = null;
+
+// W-33：当前登录用户（null = 未登录）
+export interface CurrentUser {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'operator';
+}
+let _currentUser: CurrentUser | null = null;
+
+// DR-4：敏感 IPC 令牌桶限流器（30 次/分钟，整窗口共享）
+export const sensitiveIpcLimiter = new RateLimiter({ tokensPerInterval: 30 });
+
+// ── 状态访问器（供 index.ts / bootstrap.ts 使用）─────────────────────────────
+
+export function setIsAuthenticated(v: boolean): void {
+  _isAuthenticated = v;
+}
+
+export function getIsAuthenticated(): boolean {
+  return _isAuthenticated;
+}
+
+export function setMainWindow(win: BrowserWindow | null): void {
+  _mainWindow = win;
+  _mainWindowId = win ? win.webContents.id : null;
+}
+
+export function getMainWindow(): BrowserWindow | null {
+  return _mainWindow;
+}
+
+export function getIsQuitting(): boolean {
+  return _isQuitting;
+}
+
+export function setIsQuitting(v: boolean): void {
+  _isQuitting = v;
+}
+
+export function getMainWindowId(): number | null {
+  return _mainWindowId;
+}
+
+// W-33：当前用户访问器
+export function setCurrentUser(user: CurrentUser | null): void {
+  // P0-#5：用户切换或登出时，作废全部高危 capability token（防跨会话存活）。
+  const changed = (_currentUser?.id ?? null) !== (user?.id ?? null);
+  _currentUser = user;
+  if (user) _isAuthenticated = true;
+  else _isAuthenticated = false;
+  if (changed) capabilityManager.clearAll();
+}
+
+export function getCurrentUser(): CurrentUser | null {
+  return _currentUser;
+}
+
+// ── 校验 / 工具函数（也以独立导出形式保留，供 handler 文件直接用）────────────
+
+/** 校验渲染进程传入的文件路径：必须是绝对路径且不含路径穿越序列 */
+export function assertSafeFilePath(filePath: unknown): asserts filePath is string {
+  if (!filePath || typeof filePath !== 'string') throw new Error('无效的文件路径');
+  const normalized = path.normalize(filePath);
+  if (!path.isAbsolute(normalized)) throw new Error('文件路径必须是绝对路径');
+  // path.normalize 在 Windows 会把 ..\ 保留，需额外检查
+  const parts = normalized.split(path.sep);
+  if (parts.includes('..')) throw new Error('文件路径包含非法的路径穿越字符');
+}
+
+export function assertPositiveInt(val: unknown, name = '参数'): asserts val is number {
+  if (typeof val !== 'number' || !Number.isInteger(val) || val <= 0) {
+    throw new Error(`${name} 必须是正整数，收到：${val}`);
+  }
+}
+
+export function assertString(val: unknown, name = '参数'): asserts val is string {
+  if (typeof val !== 'string') throw new Error(`${name} 必须是字符串，收到：${typeof val}`);
+}
+
+export function assertNonEmptyString(val: unknown, name = '参数'): asserts val is string {
+  assertString(val, name);
+  if (val.trim().length === 0) throw new Error(`${name} 不能为空字符串`);
+}
+
+/**
+ * 通用对象结构校验：传入 schema 描述符（字段名 → 检查函数），不满足则抛出错误。
+ * 用于替代针对每个 handler 手写类型守卫的重复代码。
+ */
+export function validateShape<T>(val: unknown, schema: Record<string, (v: unknown) => boolean>, name: string): T {
+  if (typeof val !== 'object' || val === null || Array.isArray(val)) {
+    throw new Error(`${name} 必须是对象`);
+  }
+  for (const [key, check] of Object.entries(schema)) {
+    if (!check((val as Record<string, unknown>)[key])) {
+      throw new Error(`${name}.${key} 类型或值不合法`);
+    }
+  }
+  return val as T;
+}
+
+/**
+ * 将同步的重型数据库查询包裹在 setImmediate 中，使主线程 IPC 消息循环有机会在查询前处理
+ * 其他待处理的渲染进程消息，减少 UI 卡顿感。
+ */
+export function runBackground<T>(fn: () => T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    setImmediate(() => {
+      try { resolve(fn()); } catch (e) { reject(e); }
+    });
+  });
+}
+
+// ── 工厂函数 ──────────────────────────────────────────────────────────────────
+
+/** 创建 IpcContext 的具体实例（绑定到模块级状态） */
+export function createIpcContext(): IpcContext {
+  return {
+    requireAuth(): void {
+      if (!_isAuthenticated) throw new Error('未认证，请先登录');
+    },
+    requireAdmin(): void {
+      if (!_currentUser) throw new Error('未认证，请先登录');
+      if (_currentUser.role !== 'admin') throw new Error('权限不足：此操作需要管理员权限');
+    },
+    currentUser(): CurrentUser {
+      if (!_currentUser) throw new Error('未认证，请先登录');
+      return _currentUser;
+    },
+    assertTaskAccess(taskId: number): void {
+      if (!_currentUser) throw new Error('未认证，请先登录');
+      if (_currentUser.role === 'admin') return;
+      // 延迟 require 避免与 repository 的加载顺序耦合
+      const { taskRepository } = require('../repositories/task-repository') as typeof import('../repositories/task-repository');
+      // P0-#2：归属判定改用稳定主键 creator_user_id（不再用可变/非唯一的 display_name）。
+      const { exists, creatorUserId } = taskRepository.getTaskCreatorUserId(taskId);
+      if (!exists) return; // 任务不存在：放行，下游自然返回 not-found（不泄露存在性）
+      // 无主任务（creatorUserId == null）→ operator 拒绝（仅 admin，fail-closed）
+      if (creatorUserId == null || creatorUserId !== _currentUser.id) {
+        throw new Error('权限不足：无权访问他人任务');
+      }
+    },
+    getMainWindow(): BrowserWindow | null {
+      return _mainWindow;
+    },
+    getIsQuitting(): boolean {
+      return _isQuitting;
+    },
+    setIsQuitting(v: boolean): void {
+      _isQuitting = v;
+    },
+    get sensitiveIpcLimiter() {
+      return sensitiveIpcLimiter;
+    },
+    get mainWindowId() {
+      return _mainWindowId;
+    },
+    assertSafeFilePath,
+    assertPositiveInt,
+    assertString,
+    assertNonEmptyString,
+    validateShape,
+    runBackground,
+  };
+}

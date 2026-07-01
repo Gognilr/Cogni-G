@@ -1,0 +1,553 @@
+import { getDatabase } from '../main/database';
+import { RuleCheckResult } from '../shared/types';
+
+interface ConstraintRule {
+  field_code: string;
+  field_name: string;
+  safe_range_min: number | null;
+  safe_range_max: number | null;
+  constraint_type: string;
+}
+
+export class RuleEngineService {
+  checkMLOutput(taskId: number, mlPrediction: { predictions?: Array<{ field_code: string; predicted_value: number }> } | null): RuleCheckResult {
+    const constraints = this.loadConstraints(taskId);
+    const violations: RuleCheckResult['violations'] = [];
+    const result: RuleCheckResult = {
+      passed: true,
+      violations: [],
+      summary: '',
+    };
+    if (!mlPrediction || !mlPrediction.predictions) {
+      result.summary = '无ML预测数据，跳过第一道规则拦截';
+      return result;
+    }
+    for (const pred of mlPrediction.predictions) {
+      const rule = constraints.find(c => c.field_code === pred.field_code);
+      if (!rule) continue;
+      if (rule.constraint_type === 'hard') {
+        const level = this.checkHardConstraints(pred.predicted_value, rule);
+        if (level !== 'PASS') {
+          result.passed = false;
+          violations.push({
+            field_code: pred.field_code,
+            violation_level: level,
+            rule_description: `${rule.field_name}(${rule.field_code}) 硬约束: [${rule.safe_range_min ?? '-∞'}, ${rule.safe_range_max ?? '+∞'}]`,
+            actual_value: pred.predicted_value,
+            limit_value: rule.safe_range_max ?? rule.safe_range_min ?? 0,
+          });
+        }
+      } else {
+        const level = this.checkSoftConstraints(pred.predicted_value, rule);
+        if (level !== 'PASS') {
+          violations.push({
+            field_code: pred.field_code,
+            violation_level: level,
+            rule_description: `${rule.field_name}(${rule.field_code}) 软约束警告`,
+            actual_value: pred.predicted_value,
+            limit_value: rule.safe_range_max ?? rule.safe_range_min ?? 0,
+          });
+        }
+      }
+    }
+    result.violations = violations;
+    result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
+    this.saveRuleCheckLog(taskId, 'first', result);
+    return result;
+  }
+
+  checkRestoredRecommendations(taskId: number, restoredResult: { recommendations?: Array<{ field_code?: string; suggested_range_min?: number; suggested_range_max?: number }> }): RuleCheckResult {
+    const constraints = this.loadConstraints(taskId);
+    const violations: RuleCheckResult['violations'] = [];
+    const result: RuleCheckResult = { passed: true, violations: [], summary: '' };
+    if (!restoredResult.recommendations) {
+      result.summary = '无推荐建议，跳过第二道规则拦截';
+      return result;
+    }
+    for (const rec of restoredResult.recommendations) {
+      if (!rec.field_code) continue;
+      const rule = constraints.find(c => c.field_code === rec.field_code);
+      if (!rule) continue;
+      const checkValue = rec.suggested_range_max ?? rec.suggested_range_min;
+      if (checkValue === undefined) continue;
+      // P1-4 埋点：能匹配到约束规则（rule）即说明该字段约束已进入前置披露块
+      if (rule.constraint_type === 'hard') {
+        const level = this.checkHardConstraints(checkValue, rule);
+        if (level !== 'PASS') {
+          result.passed = false;
+          violations.push({
+            field_code: rec.field_code,
+            violation_level: 'HARD_VIOLATION',
+            rule_description: `${rule.field_name} 还原后建议值违反硬约束`,
+            actual_value: checkValue,
+            limit_value: rule.safe_range_max ?? rule.safe_range_min ?? 0,
+            was_predisclosed: true,
+          });
+        }
+      } else {
+        const level = this.checkSoftConstraints(checkValue, rule);
+        if (level !== 'PASS') {
+          violations.push({
+            field_code: rec.field_code,
+            violation_level: level,
+            rule_description: `${rule.field_name} 软约束警告`,
+            actual_value: checkValue,
+            limit_value: rule.safe_range_max ?? rule.safe_range_min ?? 0,
+            was_predisclosed: true,
+          });
+        }
+      }
+    }
+    // G1：通用「单次调整幅度」元规则——建议值相对当前值的调整幅度（占量程百分比）
+    try {
+      const stepViolations = this.evaluateStepChange(taskId, restoredResult.recommendations);
+      for (const sv of stepViolations) {
+        violations.push(sv);
+        if (sv.violation_level === 'HARD_VIOLATION') result.passed = false;
+      }
+    } catch { /* G1 异常不影响第二道拦截主逻辑 */ }
+
+    result.violations = violations;
+    result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
+    this.saveRuleCheckLog(taskId, 'second', result);
+    return result;
+  }
+
+  // ════════════════════════════════════════════════════════════════════════
+  // 通用元规则（global 作用域）评估 —— 跟具体工厂/图谱/参数无关（G1-G5）
+  // 种子见 database.ts seedUniversalConstraintRules；按 rule_code 分派评估逻辑。
+  // 全程 try/catch 保护：任何异常都退化为"无违规"，绝不阻断主分析管线。
+  // ════════════════════════════════════════════════════════════════════════
+
+  /** 读取启用中的 global 作用域规则（rule_code → 规则行）。 */
+  private loadGlobalRules(): Map<string, { rule_name: string; upper_bound: number | null; hit_action: string }> {
+    const map = new Map<string, { rule_name: string; upper_bound: number | null; hit_action: string }>();
+    try {
+      const db = getDatabase();
+      const rows = db.prepare(
+        `SELECT rule_code, rule_name, upper_bound, hit_action FROM constraint_rules
+         WHERE target_scope_type = 'global' AND enabled = 1`
+      ).all() as Array<{ rule_code: string; rule_name: string; upper_bound: number | null; hit_action: string }>;
+      for (const r of rows) map.set(r.rule_code, { rule_name: r.rule_name, upper_bound: r.upper_bound, hit_action: r.hit_action });
+    } catch { /* 无表/异常 → 空 */ }
+    return map;
+  }
+
+  private _actionToLevel(action: string): 'HARD_VIOLATION' | 'SOFT_WARNING' {
+    return action === 'block' ? 'HARD_VIOLATION' : 'SOFT_WARNING';
+  }
+
+  /**
+   * 评估输入数据 + 图谱层面的通用元规则（G2 偏差 / G3 持续越限 / G4 物料平衡 / G5 物理合理性）。
+   * G1（单次调整幅度）依赖建议值，在 checkRestoredRecommendations 第二道拦截中评估。
+   */
+  evaluateGlobalConstraints(taskId: number): RuleCheckResult {
+    const result: RuleCheckResult = { passed: true, violations: [], summary: '' };
+    const rules = this.loadGlobalRules();
+    if (rules.size === 0) { result.summary = '无启用的全局规则'; return result; }
+
+    try {
+      const db = getDatabase();
+      const metrics = db.prepare(`
+        SELECT m.field_code AS field_code, m.field_name AS field_name,
+               m.setpoint_value AS setpoint_value, m.actual_value AS actual_value,
+               m.current_value AS t0, m.value_t_minus_1 AS t1, m.value_t_minus_2 AS t2,
+               m.unit AS unit,
+               fd.safe_range_min AS smin, fd.safe_range_max AS smax
+        FROM task_process_metric_values m
+        LEFT JOIN field_dictionary fd ON fd.field_code = m.field_code
+        WHERE m.task_id = ?
+      `).all(taskId) as Array<{
+        field_code: string; field_name: string;
+        setpoint_value: number | null; actual_value: number | null;
+        t0: number | null; t1: number | null; t2: number | null;
+        unit: string | null; smin: number | null; smax: number | null;
+      }>;
+
+      // 本任务所属工艺：图谱拓扑类规则（燃爆/能量）按此隔离子图，避免跨工艺误报。
+      // NULL（未分类）= 无可定位子图 → 拓扑类规则静默跳过（fail-safe，不误报）。
+      const _taskProcRow = db.prepare(`SELECT process_code FROM analysis_tasks WHERE id = ?`).get(taskId) as { process_code: string | null } | undefined;
+      const taskProcCode = _taskProcRow?.process_code ?? null;
+
+      // ── G2：设定值-实际值偏差（占量程百分比）──────────────────────────
+      const g2 = rules.get('GLOBAL-SP-DEVIATION');
+      if (g2) {
+        const thr = (g2.upper_bound ?? 15) / 100;
+        for (const m of metrics) {
+          if (m.setpoint_value == null || m.actual_value == null) continue;
+          if (m.smin == null || m.smax == null) continue;
+          const span = m.smax - m.smin;
+          if (!(span > 0)) continue;
+          const dev = Math.abs(m.actual_value - m.setpoint_value) / span;
+          if (dev > thr) {
+            result.violations.push({
+              field_code: m.field_code,
+              violation_level: this._actionToLevel(g2.hit_action),
+              rule_description: `[通用·设定-实际偏差] ${m.field_name} 实际值偏离设定值 ${(dev * 100).toFixed(1)}%（>${(thr * 100).toFixed(0)}% 量程）`,
+              actual_value: m.actual_value,
+              limit_value: m.setpoint_value,
+            });
+          }
+        }
+      }
+
+      // ── G3：持续越限升级（T-2/T-1/T0 连续越限）──────────────────────────
+      const g3 = rules.get('GLOBAL-SUSTAINED-VIOLATION');
+      if (g3) {
+        const need = Math.max(2, Math.round(g3.upper_bound ?? 3));
+        for (const m of metrics) {
+          if (m.smin == null && m.smax == null) continue;
+          const series = [m.t0, m.t1, m.t2].slice(0, need);
+          if (series.some(v => v == null)) continue; // 时序不全 → 跳过
+          const allOut = series.every(v =>
+            (m.smin != null && (v as number) < m.smin) || (m.smax != null && (v as number) > m.smax));
+          if (allOut) {
+            result.violations.push({
+              field_code: m.field_code,
+              violation_level: this._actionToLevel(g3.hit_action),
+              rule_description: `[通用·持续越限] ${m.field_name} 连续 ${need} 个时间点均超出安全区间 [${m.smin ?? '-∞'}, ${m.smax ?? '+∞'}]`,
+              actual_value: m.t0 as number,
+              limit_value: m.smax ?? m.smin ?? 0,
+            });
+          }
+        }
+      }
+
+      // ── G5：物理合理性（百分比 0-100；浓度/密度/流量/质量 非负）──────────
+      const g5 = rules.get('GLOBAL-PHYSICAL-SANITY');
+      if (g5) {
+        const nonNegKw = ['密度', '流量', '浓度', '含量', '质量', '重量', 'density', 'flow', 'concentr', 'mass'];
+        for (const m of metrics) {
+          const v = m.actual_value ?? m.t0;
+          if (v == null) continue;
+          const unit = (m.unit || '').toLowerCase();
+          const name = (m.field_name || '');
+          const isPct = unit.includes('%') || name.includes('率') || name.includes('百分');
+          const isNonNeg = nonNegKw.some(k => unit.includes(k.toLowerCase()) || name.includes(k));
+          let bad = '';
+          if (isPct && (v < 0 || v > 100)) bad = `百分比类应在 0–100，当前 ${v}`;
+          else if (isNonNeg && v < 0) bad = `该类指标不应为负，当前 ${v}`;
+          if (bad) {
+            result.violations.push({
+              field_code: m.field_code,
+              violation_level: this._actionToLevel(g5.hit_action),
+              rule_description: `[通用·物理合理性] ${m.field_name}：${bad}`,
+              actual_value: v,
+              limit_value: 0,
+            });
+          }
+        }
+      }
+
+      // ── G4：物料平衡闭合（按图谱边 flow_quantity 核算各节点进出）──────────
+      const g4 = rules.get('GLOBAL-MASS-BALANCE');
+      if (g4) {
+        try {
+          const thr = (g4.upper_bound ?? 5) / 100;
+          const edges = db.prepare(
+            `SELECT from_node_id AS f, to_node_id AS t, flow_quantity AS q
+             FROM cp_graph_edges WHERE flow_quantity IS NOT NULL`
+          ).all() as Array<{ f: string; t: string; q: number | null }>;
+          const inSum = new Map<string, number>(), outSum = new Map<string, number>();
+          for (const e of edges) {
+            if (e.q == null || !(e.q > 0)) continue;
+            outSum.set(e.f, (outSum.get(e.f) ?? 0) + e.q);
+            inSum.set(e.t, (inSum.get(e.t) ?? 0) + e.q);
+          }
+          const nodes = new Set<string>([...inSum.keys(), ...outSum.keys()]);
+          for (const n of nodes) {
+            const i = inSum.get(n) ?? 0, o = outSum.get(n) ?? 0;
+            if (i <= 0 || o <= 0) continue; // 仅对既有进、又有出的中间节点核算
+            const imbalance = Math.abs(i - o) / Math.max(i, o);
+            if (imbalance > thr) {
+              result.violations.push({
+                field_code: 'node:' + n.slice(0, 8),
+                violation_level: this._actionToLevel(g4.hit_action),
+                rule_description: `[通用·物料平衡] 节点进出物料偏差 ${(imbalance * 100).toFixed(1)}%（进 ${i} / 出 ${o}，>${(thr * 100).toFixed(0)}%）`,
+                actual_value: o,
+                limit_value: i,
+              });
+            }
+          }
+        } catch { /* 无 flow_quantity 列/数据 → 跳过 */ }
+      }
+
+      // ── 燃爆裕度（平台安全网·阶段一）：按图谱边介质归一匹配燃爆属性库 ──────
+      const gFlam = rules.get('GLOBAL-FLAMMABILITY-MARGIN');
+      if (gFlam) {
+        try {
+          // 1) 载入可燃物质（hazard_class 含 flammable/both）及其别名
+          const subs = db.prepare(
+            `SELECT fluid, aliases_json, lel_vol_pct AS lel, uel_vol_pct AS uel,
+                    autoignition_c AS autoign
+             FROM substance_safety_props
+             WHERE enabled = 1 AND (hazard_class LIKE '%flammable%' OR hazard_class = 'both')`
+          ).all() as Array<{ fluid: string; aliases_json: string | null; lel: number | null; uel: number | null; autoign: number | null }>;
+
+          if (subs.length > 0) {
+            // 归一索引：别名/标准名（小写、去空白）→ 物质行
+            const normKey = (s: string): string => s.toLowerCase().replace(/\s+/g, '');
+            const aliasIndex = new Map<string, typeof subs[number]>();
+            for (const s of subs) {
+              aliasIndex.set(normKey(s.fluid), s);
+              let aliases: string[] = [];
+              try { const a = JSON.parse(s.aliases_json || '[]'); if (Array.isArray(a)) aliases = a; } catch { /* 损坏别名忽略 */ }
+              for (const al of aliases) if (al) aliasIndex.set(normKey(String(al)), s);
+            }
+            // free-text medium → 物质：先整串命中，再子串包含命中（如"高压氢气"含"氢气"）
+            const matchMedium = (medium: string): typeof subs[number] | null => {
+              const k = normKey(medium);
+              if (!k) return null;
+              if (aliasIndex.has(k)) return aliasIndex.get(k)!;
+              for (const [ak, row] of aliasIndex) { if (ak.length >= 2 && k.includes(ak)) return row; }
+              return null;
+            };
+
+            // 2) 图谱边介质 → 命中的可燃物质集合（按 fluid 去重）。
+            //    ⚠ 按「本任务图谱」隔离：仅取端点节点属于本任务工艺(process_code)的边，避免
+            //    跨工艺误报（与 #18/#25/#38-A 多工艺隔离一致）。任务无 process_code → 无可定位
+            //    子图，静默跳过（不误报）。
+            let edges: Array<{ medium: string }> = [];
+            if (taskProcCode) {
+              edges = db.prepare(
+                `SELECT DISTINCT e.medium AS medium
+                 FROM cp_graph_edges e
+                 JOIN cp_graph_nodes n ON (n.node_id = e.from_node OR n.node_id = e.to_node)
+                 WHERE e.medium IS NOT NULL AND TRIM(e.medium) <> ''
+                   AND n.process_code = ?`
+              ).all(taskProcCode) as Array<{ medium: string }>;
+            }
+            const hitSubs = new Map<string, typeof subs[number]>();
+            for (const e of edges) { const m = matchMedium(e.medium); if (m) hitSubs.set(m.fluid, m); }
+
+            if (hitSubs.size > 0) {
+              const thr = (gFlam.upper_bound ?? 20) / 100; // 距 LEL/UEL 边界的相对裕度
+              // 3) 任务侧氧含量 metric / 温度 metric 抽取
+              const oxyMetrics = metrics.filter(m => {
+                const name = m.field_name || '', unit = (m.unit || '').toLowerCase();
+                const isOxy = name.includes('氧') || /\bo2\b/.test(unit) || unit.includes('oxygen') || name.toLowerCase().includes('o2');
+                const isPctLike = unit.includes('%') || unit.includes('vol') || name.includes('含量') || name.includes('浓度');
+                return isOxy && isPctLike;
+              });
+              const tempMetrics = metrics.filter(m => {
+                const name = m.field_name || '', unit = (m.unit || '').toLowerCase();
+                return unit.includes('℃') || unit.includes('°c') || unit === 'c' || name.includes('温度') || name.toLowerCase().includes('temp');
+              });
+
+              for (const sub of hitSubs.values()) {
+                let warned = false;
+                // (a) 有氧含量 + 该物质有 LEL/UEL → 落入区间或接近边界即预警
+                if (sub.lel != null && sub.uel != null) {
+                  for (const m of oxyMetrics) {
+                    const v = m.actual_value ?? m.t0;
+                    if (v == null) continue;
+                    const inRange = v >= sub.lel && v <= sub.uel;
+                    const nearLel = v < sub.lel && v >= sub.lel * (1 - thr);
+                    const nearUel = v > sub.uel && v <= sub.uel * (1 + thr);
+                    if (inRange || nearLel || nearUel) {
+                      const why = inRange ? `落入爆炸区间 [${sub.lel}, ${sub.uel}] vol%`
+                        : `接近爆炸${nearLel ? '下限' : '上限'}（裕度 < ${(thr * 100).toFixed(0)}%，界 ${nearLel ? sub.lel : sub.uel} vol%）`;
+                      result.violations.push({
+                        field_code: m.field_code,
+                        violation_level: this._actionToLevel(gFlam.hit_action),
+                        rule_description: `[平台·燃爆裕度] 可燃介质 ${sub.fluid} 环境下 ${m.field_name}=${v} ${why}`,
+                        actual_value: v,
+                        limit_value: sub.lel,
+                      });
+                      warned = true;
+                    }
+                  }
+                }
+                // (b) 无氧含量命中时兜底：可燃介质温度 ≥ 自燃点
+                if (!warned && sub.autoign != null) {
+                  for (const m of tempMetrics) {
+                    const v = m.actual_value ?? m.t0;
+                    if (v == null) continue;
+                    if (v >= sub.autoign) {
+                      result.violations.push({
+                        field_code: m.field_code,
+                        violation_level: this._actionToLevel(gFlam.hit_action),
+                        rule_description: `[平台·燃爆裕度] 可燃介质 ${sub.fluid} 工况 ${m.field_name}=${v}℃ 已达/超过自燃点 ${sub.autoign}℃`,
+                        actual_value: v,
+                        limit_value: sub.autoign,
+                      });
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } catch { /* 无表/无 medium 列/无匹配 → 静默跳过（与 G4 一致） */ }
+      }
+
+      // ── 能量平衡闭合（平台安全网·阶段二，与 G4 物料平衡对称）────────────────
+      // 按图谱能量边(edge_type='energy' 的 flow_quantity)核算各节点进出能量流偏差。
+      // 按本任务 process_code 隔离子图（与燃爆裕度一致）；无 process_code → 跳过（不误报）。
+      const gEnergy = rules.get('GLOBAL-ENERGY-BALANCE');
+      if (gEnergy && taskProcCode) {
+        try {
+          const thr = (gEnergy.upper_bound ?? 5) / 100;
+          const edges = db.prepare(
+            `SELECT DISTINCT e.edge_id AS id, e.from_node AS f, e.to_node AS t, e.flow_quantity AS q
+             FROM cp_graph_edges e
+             JOIN cp_graph_nodes n ON (n.node_id = e.from_node OR n.node_id = e.to_node)
+             WHERE e.edge_type = 'energy' AND e.flow_quantity IS NOT NULL AND e.is_active = 1
+               AND n.process_code = ?`
+          ).all(taskProcCode) as Array<{ id: string; f: string; t: string; q: number | null }>;
+          const inSum = new Map<string, number>(), outSum = new Map<string, number>();
+          for (const e of edges) {
+            if (e.q == null || !(e.q > 0)) continue;
+            outSum.set(e.f, (outSum.get(e.f) ?? 0) + e.q);
+            inSum.set(e.t, (inSum.get(e.t) ?? 0) + e.q);
+          }
+          const nodes = new Set<string>([...inSum.keys(), ...outSum.keys()]);
+          for (const n of nodes) {
+            const i = inSum.get(n) ?? 0, o = outSum.get(n) ?? 0;
+            if (i <= 0 || o <= 0) continue; // 仅对既有进、又有出的中间节点核算
+            const imbalance = Math.abs(i - o) / Math.max(i, o);
+            if (imbalance > thr) {
+              result.violations.push({
+                field_code: 'node:' + n.slice(0, 8),
+                violation_level: this._actionToLevel(gEnergy.hit_action),
+                rule_description: `[通用·能量平衡] 节点进出能量流偏差 ${(imbalance * 100).toFixed(1)}%（进 ${i} / 出 ${o}，>${(thr * 100).toFixed(0)}%）`,
+                actual_value: o,
+                limit_value: i,
+              });
+            }
+          }
+        } catch { /* 无 energy 边/数据 → 跳过 */ }
+      }
+
+      // ── 变化率突变（平台安全网·阶段二，运行数据侧，复用时序导数）──────────────
+      // 对每个参数计算相邻时间点(T₀ vs T-1)变化幅度占量程百分比，超阈值预警；
+      // 是 GLOBAL-STEP-CHANGE（建议侧调整幅度）在真实运行数据侧的补充。
+      const gRate = rules.get('GLOBAL-RATE-SPIKE');
+      if (gRate) {
+        const thr = (gRate.upper_bound ?? 30) / 100;
+        for (const m of metrics) {
+          if (m.t0 == null || m.t1 == null) continue;     // 时序不全 → 跳过
+          if (m.smin == null || m.smax == null) continue; // 无量程基准 → 跳过
+          const span = m.smax - m.smin;
+          if (!(span > 0)) continue;
+          const rate = Math.abs(m.t0 - m.t1) / span;
+          if (rate > thr) {
+            result.violations.push({
+              field_code: m.field_code,
+              violation_level: this._actionToLevel(gRate.hit_action),
+              rule_description: `[通用·变化率突变] ${m.field_name} 相邻时间点变化 ${(rate * 100).toFixed(1)}%（T-1=${m.t1} → T₀=${m.t0}，>${(thr * 100).toFixed(0)}% 量程）`,
+              actual_value: m.t0,
+              limit_value: m.t1,
+            });
+          }
+        }
+      }
+
+      if (result.violations.some(v => v.violation_level === 'HARD_VIOLATION')) result.passed = false;
+      result.summary = result.violations.length === 0 ? '通用规则全部通过' : `通用规则 ${result.violations.length} 项违规`;
+      this.saveRuleCheckLog(taskId, 'global', result);
+    } catch {
+      // 任何异常退化为通过，绝不阻断主管线
+      return { passed: true, violations: [], summary: '通用规则评估异常，已跳过' };
+    }
+    return result;
+  }
+
+  /** G1：单次调整幅度——建议值相对当前值的调整幅度是否超过量程百分比。 */
+  private evaluateStepChange(taskId: number, recommendations: Array<{ field_code?: string; suggested_range_min?: number; suggested_range_max?: number }>): RuleCheckResult['violations'] {
+    const out: RuleCheckResult['violations'] = [];
+    const rules = this.loadGlobalRules();
+    const g1 = rules.get('GLOBAL-STEP-CHANGE');
+    if (!g1) return out;
+    try {
+      const db = getDatabase();
+      const thr = (g1.upper_bound ?? 20) / 100;
+      const level = this._actionToLevel(g1.hit_action);
+      for (const rec of recommendations) {
+        if (!rec.field_code) continue;
+        const target = rec.suggested_range_max ?? rec.suggested_range_min;
+        if (target == null) continue;
+        const row = db.prepare(`
+          SELECT m.actual_value AS actual, m.setpoint_value AS sp, fd.safe_range_min AS smin, fd.safe_range_max AS smax, m.field_name AS fn
+          FROM task_process_metric_values m
+          LEFT JOIN field_dictionary fd ON fd.field_code = m.field_code
+          WHERE m.task_id = ? AND m.field_code = ? LIMIT 1
+        `).get(taskId, rec.field_code) as { actual: number | null; sp: number | null; smin: number | null; smax: number | null; fn: string | null } | undefined;
+        if (!row) continue;
+        const current = row.actual ?? row.sp;
+        if (current == null || row.smin == null || row.smax == null) continue;
+        const span = row.smax - row.smin;
+        if (!(span > 0)) continue;
+        const step = Math.abs(target - current) / span;
+        if (step > thr) {
+          out.push({
+            field_code: rec.field_code,
+            violation_level: level,
+            rule_description: `[通用·单次调整幅度] ${row.fn || rec.field_code} 建议调整幅度 ${(step * 100).toFixed(1)}%（${current}→${target}，>${(thr * 100).toFixed(0)}% 量程，须安全确认）`,
+            actual_value: target,
+            limit_value: current,
+          });
+        }
+      }
+    } catch { /* 异常退化为空 */ }
+    return out;
+  }
+
+  private loadConstraints(taskId: number): ConstraintRule[] {
+    const db = getDatabase();
+    // E-1 修复：四层表 process_metric_definitions 已在 Phase 5 永久删除，
+    // 移除对其的 LEFT JOIN（死代码哑雷）。安全区间唯一来源为 field_dictionary。
+    const rows = db.prepare(`
+      SELECT DISTINCT
+        tpmv.field_code AS field_code,
+        fd.field_name              AS field_name,
+        fd.safe_range_min          AS safe_range_min,
+        fd.safe_range_max          AS safe_range_max,
+        COALESCE(fd.constraint_type, 'soft') AS constraint_type
+      FROM task_process_metric_values tpmv
+      INNER JOIN field_dictionary fd ON fd.field_code = tpmv.field_code
+      WHERE tpmv.task_id = ?
+        AND tpmv.is_external_send = 1
+    `).all(taskId) as ConstraintRule[];
+    return rows;
+  }
+
+  private checkHardConstraints(value: number, rule: ConstraintRule): 'HARD_VIOLATION' | 'PASS' {
+    if (rule.safe_range_min !== null && value < rule.safe_range_min) return 'HARD_VIOLATION';
+    if (rule.safe_range_max !== null && value > rule.safe_range_max) return 'HARD_VIOLATION';
+    return 'PASS';
+  }
+
+  private checkSoftConstraints(value: number, rule: ConstraintRule): 'SOFT_WARNING' | 'PASS' {
+    if (rule.safe_range_min !== null && value < rule.safe_range_min) return 'SOFT_WARNING';
+    if (rule.safe_range_max !== null && value > rule.safe_range_max) return 'SOFT_WARNING';
+    // 中优先级3.4：margin 从 settings 读取，无配置时回退到 0.08
+    const margin = this.getSoftConstraintMargin();
+    if (rule.safe_range_max !== null && value > rule.safe_range_max * (1 - margin)) return 'SOFT_WARNING';
+    if (rule.safe_range_min !== null && value < rule.safe_range_min * (1 + margin)) return 'SOFT_WARNING';
+    return 'PASS';
+  }
+
+  /** 中优先级3.4：软约束阈值可配置，避免硬编码 */
+  private getSoftConstraintMargin(): number {
+    try {
+      const { settingsRepository } = require('../repositories/settings-repository');
+      const value = settingsRepository.getSetting?.('rule_engine_soft_margin');
+      if (value) {
+        const parsed = parseFloat(value);
+        if (!isNaN(parsed) && parsed >= 0 && parsed <= 0.5) return parsed;
+      }
+    } catch {}
+    return 0.08; // 默认值
+  }
+
+  private saveRuleCheckLog(taskId: number, stage: string, result: RuleCheckResult): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO rule_check_logs (task_id, check_stage, passed, violations_json, checked_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(taskId, stage, result.passed ? 1 : 0, JSON.stringify(result.violations), now);
+  }
+}
+
+export const ruleEngineService = new RuleEngineService();

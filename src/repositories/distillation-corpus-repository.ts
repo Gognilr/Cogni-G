@@ -1,0 +1,428 @@
+/**
+ * distillation-corpus-repository.ts — T4 distillation_corpus 数据访问层
+ *
+ * Phase 8 Stage 0 · GD-4：反哺语料超集
+ *
+ * 一张表服务四种下游：RAG 规则蒸馏 / Few-Shot 范例银行 / SFT 监督微调 / DPO 偏好优化。
+ * 从第一天全保真采集，将来微调零字段缺失。
+ *
+ * contains_raw_check：系统自动扫描疑似原始敏感词（应为 0；> 0 需人工复核才可入训练集）。
+ * validated：经人工审核，可进入训练集（导出时强制 validated=1 的过滤）。
+ * rule_vector_id = corpus_uuid，指向 Python 向量库（向量与明文分离）。
+ */
+import crypto from 'crypto';
+import { getDatabase } from '../main/database';
+
+export interface CorpusEntry {
+  id: number;
+  corpus_uuid: string;
+  task_id: number | null;
+  snapshot_id: string | null;
+  outbound_approval_uuid: string | null;
+  usable_for_rag: number;
+  usable_for_fewshot: number;
+  usable_for_sft: number;
+  usable_for_dpo: number;
+  system_prompt: string | null;
+  desensitized_prompt: string | null;
+  logic_skeleton: string | null;
+  cloud_response_full: string | null;
+  cloud_cot: string | null;
+  candidate_a: string | null;
+  candidate_b: string | null;
+  preferred_label: string | null;
+  preference_reason: string | null;
+  preference_judge: string | null;
+  distilled_rule: string | null;
+  rule_vector_id: string | null;
+  rule_category: string | null;
+  fewshot_question: string | null;
+  fewshot_answer: string | null;
+  fewshot_task_type: string | null;
+  cloud_model_id: string | null;
+  cloud_model_version: string | null;
+  local_model_id: string | null;
+  local_model_version: string | null;
+  prompt_template_code: string | null;
+  prompt_version_no: number | null;
+  desens_state: string;
+  contains_raw_check: number;
+  quality_score: number | null;
+  validated: number;
+  validated_by: string | null;
+  validated_at: string | null;
+  task_type: string | null;
+  /** P3-1：调用阶段标记。single=单段；diagnosis=两段式诊断段；solution=两段式开方段。 */
+  call_stage: string | null;
+  /** P5-2：源任务过程参数归一化余弦向量 JSON，入库时计算存储，检索时用余弦相似度匹配。NULL=旧条目，回退排序策略。 */
+  feature_vector_json: string | null;
+  created_at: string;
+}
+
+export interface CreateCorpusParams {
+  task_id?: number;
+  snapshot_id?: string;
+  outbound_approval_uuid?: string;
+  usable_for_rag?: boolean;
+  usable_for_fewshot?: boolean;
+  usable_for_sft?: boolean;
+  usable_for_dpo?: boolean;
+  system_prompt?: string;
+  desensitized_prompt?: string;
+  logic_skeleton?: string;
+  cloud_response_full?: string;
+  cloud_cot?: string;
+  candidate_a?: string;
+  candidate_b?: string;
+  preferred_label?: 'a' | 'b';
+  preference_reason?: string;
+  preference_judge?: string;
+  distilled_rule?: string;
+  rule_category?: string;
+  fewshot_question?: string;
+  fewshot_answer?: string;
+  fewshot_task_type?: string;
+  cloud_model_id?: string;
+  cloud_model_version?: string;
+  local_model_id?: string;
+  local_model_version?: string;
+  prompt_template_code?: string;
+  prompt_version_no?: number;
+  desens_state?: string;
+  task_type?: string;
+  quality_score?: number;
+  /** P3-1：'single' | 'diagnosis' | 'solution'（默认 single）。 */
+  call_stage?: string;
+}
+
+export interface CorpusFilter {
+  usable_for_rag?: boolean;
+  usable_for_fewshot?: boolean;
+  usable_for_sft?: boolean;
+  usable_for_dpo?: boolean;
+  validated_only?: boolean;
+  task_type?: string;
+  limit?: number;
+  offset?: number;
+  /**
+   * B4 工艺隔离：传入对象即启用按源任务工艺过滤（仅召回源任务 process_code 与 code 一致的语料，
+   * null-safe；NULL 查询只配 NULL 源任务，task_id 无法解析工艺的语料一律排除——安全侧）。
+   * 不传 = 不隔离（语料管理 UI 等场景全量）。
+   */
+  process_isolation?: { code: string | null };
+}
+
+/** SFT 导出行（LlamaFactory instruction-response 格式） */
+export interface SFTExportRow {
+  corpus_uuid: string;
+  instruction: string;   // system_prompt + desensitized_prompt
+  input: string;         // 恒为空（CoT 在 output 中）
+  output: string;        // cloud_response_full（含 CoT）
+}
+
+/** DPO 导出行 */
+export interface DPOExportRow {
+  corpus_uuid: string;
+  prompt: string;
+  chosen: string;
+  rejected: string;
+}
+
+export class DistillationCorpusRepository {
+  /**
+   * 新增语料条目（全保真采集，corpus_uuid 自动生成）。
+   */
+  create(params: CreateCorpusParams): CorpusEntry {
+    const db = getDatabase();
+    const uuid = crypto.randomUUID();
+    db.prepare(`
+      INSERT INTO distillation_corpus
+        (corpus_uuid, task_id, snapshot_id, outbound_approval_uuid,
+         usable_for_rag, usable_for_fewshot, usable_for_sft, usable_for_dpo,
+         system_prompt, desensitized_prompt, logic_skeleton, cloud_response_full, cloud_cot,
+         candidate_a, candidate_b, preferred_label, preference_reason, preference_judge,
+         distilled_rule, rule_vector_id, rule_category,
+         fewshot_question, fewshot_answer, fewshot_task_type,
+         cloud_model_id, cloud_model_version, local_model_id, local_model_version,
+         prompt_template_code, prompt_version_no,
+         desens_state, contains_raw_check, quality_score, task_type, call_stage, created_at)
+      VALUES
+        (?, ?, ?, ?,
+         ?, ?, ?, ?,
+         ?, ?, ?, ?, ?,
+         ?, ?, ?, ?, ?,
+         ?, ?, ?,
+         ?, ?, ?,
+         ?, ?, ?, ?,
+         ?, ?,
+         ?, 0, ?, ?, ?, datetime('now'))
+    `).run(
+      uuid,
+      params.task_id ?? null,
+      params.snapshot_id ?? null,
+      params.outbound_approval_uuid ?? null,
+      params.usable_for_rag ? 1 : 0,
+      params.usable_for_fewshot ? 1 : 0,
+      params.usable_for_sft ? 1 : 0,
+      params.usable_for_dpo ? 1 : 0,
+      params.system_prompt ?? null,
+      params.desensitized_prompt ?? null,
+      params.logic_skeleton ?? null,
+      params.cloud_response_full ?? null,
+      params.cloud_cot ?? null,
+      params.candidate_a ?? null,
+      params.candidate_b ?? null,
+      params.preferred_label ?? null,
+      params.preference_reason ?? null,
+      params.preference_judge ?? null,
+      params.distilled_rule ?? null,
+      uuid,                              // rule_vector_id = corpus_uuid（Python 侧引用）
+      params.rule_category ?? null,
+      params.fewshot_question ?? null,
+      params.fewshot_answer ?? null,
+      params.fewshot_task_type ?? null,
+      params.cloud_model_id ?? null,
+      params.cloud_model_version ?? null,
+      params.local_model_id ?? null,
+      params.local_model_version ?? null,
+      params.prompt_template_code ?? null,
+      params.prompt_version_no ?? null,
+      params.desens_state ?? 'desensitized',
+      params.quality_score ?? null,
+      params.task_type ?? null,
+      params.call_stage ?? 'single',
+    );
+    return this.getByUuid(uuid)!;
+  }
+
+  /** 按 corpus_uuid 查询单条。 */
+  getByUuid(corpusUuid: string): CorpusEntry | null {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM distillation_corpus WHERE corpus_uuid = ?'
+    ).get(corpusUuid) as CorpusEntry | null;
+  }
+
+  /** 带过滤的列表查询（默认不含 full-text 字段，减少内存）。 */
+  list(filter: CorpusFilter = {}): { entries: CorpusEntry[]; total: number } {
+    const db = getDatabase();
+    const conds: string[] = [];
+    const vals: unknown[] = [];
+    if (filter.usable_for_rag)    { conds.push('usable_for_rag=1'); }
+    if (filter.usable_for_fewshot){ conds.push('usable_for_fewshot=1'); }
+    if (filter.usable_for_sft)    { conds.push('usable_for_sft=1'); }
+    if (filter.usable_for_dpo)    { conds.push('usable_for_dpo=1'); }
+    if (filter.validated_only)    { conds.push('validated=1'); }
+    if (filter.task_type)         { conds.push('task_type=?'); vals.push(filter.task_type); }
+    // B4 工艺隔离：源任务 process_code 须与目标工艺一致（null-safe IS）
+    if (filter.process_isolation) {
+      conds.push('EXISTS (SELECT 1 FROM analysis_tasks at WHERE at.id = distillation_corpus.task_id AND at.process_code IS ?)');
+      vals.push(filter.process_isolation.code);
+    }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const total = (db.prepare(`SELECT COUNT(*) as n FROM distillation_corpus ${where}`).get(...vals) as { n: number }).n;
+    const limit = filter.limit ?? 50;
+    const offset = filter.offset ?? 0;
+    const entries = db.prepare(
+      `SELECT * FROM distillation_corpus ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+    ).all(...vals, limit, offset) as CorpusEntry[];
+    return { entries, total };
+  }
+
+  /**
+   * 人工标注为已验证（validated=1），允许进入训练集。
+   * 操作人记录在 validated_by。
+   */
+  validate(corpusUuid: string, operator: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      `UPDATE distillation_corpus
+       SET validated=1, validated_by=?, validated_at=datetime('now')
+       WHERE corpus_uuid=?`
+    ).run(operator, corpusUuid);
+    return result.changes > 0;
+  }
+
+  /**
+   * Python 侧嵌入后回写向量 ID（通常 = corpus_uuid，但允许覆盖）。
+   */
+  updateVectorId(corpusUuid: string, vectorId: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      'UPDATE distillation_corpus SET rule_vector_id=? WHERE corpus_uuid=?'
+    ).run(vectorId, corpusUuid);
+    return result.changes > 0;
+  }
+
+  /**
+   * P5-2：存储源任务特征向量（JSON 序列化的 {field_code: normalized_value} 映射）。
+   * 在 validateEntry 时由 few-shot-bank-service 调用，计算一次持久存储，检索时无需重算。
+   */
+  setFeatureVector(corpusUuid: string, vectorJson: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      'UPDATE distillation_corpus SET feature_vector_json=? WHERE corpus_uuid=?'
+    ).run(vectorJson, corpusUuid);
+    return result.changes > 0;
+  }
+
+  /**
+   * P5-2：读取所有 usable_for_fewshot=1 AND validated=1 且有特征向量的条目
+   * （仅返回余弦检索所需的最小字段集，减少内存传输）。
+   */
+  listFewShotWithVectors(processIsolation?: { code: string | null }): Array<{
+    corpus_uuid: string;
+    task_type: string | null;
+    fewshot_question: string | null;
+    fewshot_answer: string | null;
+    quality_score: number | null;
+    feature_vector_json: string;
+    created_at: string;
+  }> {
+    const db = getDatabase();
+    // B4 工艺隔离：传入即按源任务 process_code 过滤（null-safe IS）；不传 = 全量（兼容旧调用）。
+    const isoClause = processIsolation
+      ? 'AND EXISTS (SELECT 1 FROM analysis_tasks at WHERE at.id = distillation_corpus.task_id AND at.process_code IS ?)'
+      : '';
+    const stmt = db.prepare(`
+      SELECT corpus_uuid, task_type, fewshot_question, fewshot_answer,
+             quality_score, feature_vector_json, created_at
+      FROM distillation_corpus
+      WHERE usable_for_fewshot=1 AND validated=1
+        AND feature_vector_json IS NOT NULL
+        ${isoClause}
+      ORDER BY created_at DESC
+    `);
+    const rows = processIsolation ? stmt.all(processIsolation.code) : stmt.all();
+    return rows as Array<{
+      corpus_uuid: string;
+      task_type: string | null;
+      fewshot_question: string | null;
+      fewshot_answer: string | null;
+      quality_score: number | null;
+      feature_vector_json: string;
+      created_at: string;
+    }>;
+  }
+
+  /**
+   * 导出 SFT 训练集（usable_for_sft=1 AND validated=1）。
+   * 格式兼容 LlamaFactory instruction-response。
+   */
+  exportSFT(): SFTExportRow[] {
+    const db = getDatabase();
+    const rows = db.prepare(
+      `SELECT corpus_uuid, system_prompt, desensitized_prompt, cloud_response_full
+       FROM distillation_corpus WHERE usable_for_sft=1 AND validated=1
+       AND cloud_response_full IS NOT NULL ORDER BY created_at`
+    ).all() as Array<{
+      corpus_uuid: string;
+      system_prompt: string | null;
+      desensitized_prompt: string | null;
+      cloud_response_full: string;
+    }>;
+    return rows.map(r => ({
+      corpus_uuid: r.corpus_uuid,
+      instruction: [r.system_prompt, r.desensitized_prompt].filter(Boolean).join('\n\n'),
+      input: '',
+      output: r.cloud_response_full,
+    }));
+  }
+
+  /**
+   * 导出 DPO 偏好对（usable_for_dpo=1 AND validated=1 AND preferred_label IS NOT NULL）。
+   */
+  exportDPO(): DPOExportRow[] {
+    const db = getDatabase();
+    const rows = db.prepare(
+      `SELECT corpus_uuid, desensitized_prompt, candidate_a, candidate_b, preferred_label
+       FROM distillation_corpus
+       WHERE usable_for_dpo=1 AND validated=1
+         AND preferred_label IS NOT NULL
+         AND candidate_a IS NOT NULL AND candidate_b IS NOT NULL
+       ORDER BY created_at`
+    ).all() as Array<{
+      corpus_uuid: string;
+      desensitized_prompt: string | null;
+      candidate_a: string;
+      candidate_b: string;
+      preferred_label: string;
+    }>;
+    return rows.map(r => {
+      const chosen   = r.preferred_label === 'a' ? r.candidate_a : r.candidate_b;
+      const rejected = r.preferred_label === 'a' ? r.candidate_b : r.candidate_a;
+      return { corpus_uuid: r.corpus_uuid, prompt: r.desensitized_prompt ?? '', chosen, rejected };
+    });
+  }
+
+  /**
+   * 标记一条条目为 RAG 规则（usable_for_rag=1），并写入规则文本和类别。
+   * 由 RuleDistillationService.distillRule() 在嵌入成功后调用。
+   */
+  markAsRagRule(corpusUuid: string, ruleText: string, category: string): boolean {
+    const db = getDatabase();
+    const result = db.prepare(`
+      UPDATE distillation_corpus
+      SET usable_for_rag=1, distilled_rule=?, rule_category=?, rule_vector_id=?
+      WHERE corpus_uuid=?
+    `).run(ruleText, category, corpusUuid, corpusUuid);
+    return result.changes > 0;
+  }
+
+  /**
+   * 人工标注 DPO 偏好对：设置 preferred_label（'a' 或 'b'），可选原因。
+   * 仅对 usable_for_dpo=1 的条目生效，返回 true 表示更新成功。
+   */
+  updatePreference(
+    corpusUuid: string,
+    label: 'a' | 'b',
+    reason?: string,
+    judge?: string,
+  ): boolean {
+    const db = getDatabase();
+    const result = db.prepare(
+      `UPDATE distillation_corpus
+       SET preferred_label=?, preference_reason=?, preference_judge=?
+       WHERE corpus_uuid=? AND usable_for_dpo=1`
+    ).run(label, reason ?? null, judge ?? null, corpusUuid);
+    return result.changes > 0;
+  }
+
+  /** 按任务查询该任务的语料条目。 */
+  listByTask(taskId: number): CorpusEntry[] {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM distillation_corpus WHERE task_id=? ORDER BY created_at DESC'
+    ).all(taskId) as CorpusEntry[];
+  }
+
+  /** 统计各用途的语料数量（供 UI 展示）。 */
+  getStats(): {
+    total: number;
+    rag: number;
+    fewshot: number;
+    sft: number;
+    sft_validated: number;
+    dpo: number;
+    dpo_validated: number;
+  } {
+    const db = getDatabase();
+    const r = db.prepare(`
+      SELECT
+        COUNT(*) as total,
+        SUM(usable_for_rag) as rag,
+        SUM(usable_for_fewshot) as fewshot,
+        SUM(usable_for_sft) as sft,
+        SUM(CASE WHEN usable_for_sft=1 AND validated=1 THEN 1 ELSE 0 END) as sft_validated,
+        SUM(usable_for_dpo) as dpo,
+        SUM(CASE WHEN usable_for_dpo=1 AND validated=1 THEN 1 ELSE 0 END) as dpo_validated
+      FROM distillation_corpus
+    `).get() as {
+      total: number; rag: number; fewshot: number;
+      sft: number; sft_validated: number; dpo: number; dpo_validated: number;
+    };
+    return r;
+  }
+}
+
+export const distillationCorpusRepository = new DistillationCorpusRepository();

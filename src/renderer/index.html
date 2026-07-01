@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- CSP：script-src/style-src 暂保留 'unsafe-inline'（渲染层现有 936 处内联 on*= 事件 + 3609 处内联 style=，
+       去除需先把内联事件迁 addEventListener、内联样式改 class，属大重构，见治理计划 W1-2）。
+       但 object-src/base-uri/form-action 可即刻收紧且零风险：禁插件、禁 base 标签注入、禁表单外发。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>工智策 - 离线质量预测与工艺智能决策系统</title>
+  <link rel="stylesheet" href="styles.css">
+  <!-- 主题预判脚本：在 CSS 加载后、JS 初始化前同步应用主题类，消除 system 主题的冷启动闪烁 -->
+  <script>
+    (function() {
+      try {
+        // 只能用 localStorage 做同步预读（IPC 异步不可用）
+        // 注意：app_settings 存在 SQLite，这里只做最轻量的预判
+        var theme = null;
+        // Electron 渲染进程没有 localStorage 持久化问题，用它做一次性主题提示
+        try { theme = localStorage.getItem('__theme_hint'); } catch(_e) {}
+        if (theme === 'light') {
+          document.documentElement.classList.add('light-theme-pre');
+          document.body && document.body.classList.add('light-theme');
+        } else if (theme === 'system') {
+          if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+            document.documentElement.classList.add('light-theme-pre');
+            document.body && document.body.classList.add('light-theme');
+          }
+        }
+        // 若 body 尚未存在（脚本在 head 运行），用 MutationObserver 补一次
+        if (!document.body) {
+          document.addEventListener('DOMContentLoaded', function() {
+            try {
+              var t = localStorage.getItem('__theme_hint');
+              if (t === 'light' || (t === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches)) {
+                document.body.classList.add('light-theme');
+              }
+            } catch(_e) {}
+          }, { once: true });
+        }
+      } catch(_e) { /* 失败时静默降级为深色，不影响功能 */ }
+    })();
+  </script>
+</head>
+<body>
+  <!-- 冷启动防闪：body 已存在，同步补加 light-theme 类，确保亮色在首帧前生效（head 脚本运行时 body 尚不存在） -->
+  <script>
+    (function() {
+      try {
+        var t = localStorage.getItem('__theme_hint');
+        var light = t === 'light' ||
+          (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+        if (light) document.body.classList.add('light-theme');
+      } catch (_e) { /* 静默降级为深色 */ }
+    })();
+  </script>
+  <!-- H6：训练沙箱模式常驻警示横幅（默认隐藏；body.sandbox-active 时显示，覆盖全部页面，不可关闭）-->
+  <div id="sandboxBanner" class="sandbox-banner">🧪 沙箱模式 — 所有改动不影响生产数据</div>
+  <div id="app" class="layout-shell">
+    <div class="sidebar sys-sidebar">
+      <!-- 侧边栏品牌面板：点击任意区域折叠/展开 -->
+      <div class="sidebar-header brand-panel" id="brandPanel" onclick="toggleSidebar()" title="点击折叠/展开菜单">
+        <div class="brand-logo-box">
+          <svg class="brand-logo cogni-logo-container" id="logo-svg" viewBox="0 0 120 120" width="28" height="28" xmlns="http://www.w3.org/2000/svg" aria-label="工智策 Cogni-G" role="img" style="filter:drop-shadow(0 0 8px rgba(16,185,129,0.4))">
+            <defs>
+              <linearGradient id="grad-cogni-green" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#10B981"/>
+                <stop offset="100%" stop-color="#059669"/>
+              </linearGradient>
+            </defs>
+            <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-cogni-green)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="56" cy="60" r="9.5" fill="#F59E0B"/>
+          </svg>
+        </div>
+        <!-- 品牌文字：中文态显示「工智策」，英文态显示「CogniPlant」（由 en.js 映射），不再显示副标题 -->
+        <div class="brand-text-group">
+          <span class="sidebar-brand-text" data-i18n="工智策">工智策</span>
+        </div>
+        <!-- 精工折叠触发器：空间视窗 SVG 动效 -->
+        <button class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="折叠/展开侧边栏" onclick="event.stopPropagation();toggleSidebar()">
+          <svg class="collapse-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <!-- 外层视窗轮廓 -->
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" class="panel-box"></rect>
+            <!-- 侧边栏分割线（折叠时向左位移） -->
+            <line x1="9" y1="3" x2="9" y2="21" class="panel-divider"></line>
+            <!-- 指示箭头（折叠时淡出） -->
+            <path d="M14 15l-3-3 3-3" class="panel-arrow"></path>
+          </svg>
+        </button>
+      </div>
+      <!-- 改造二：精工 SVG 图标矩阵（无背景方块，stroke 线框风格） -->
+      <div class="nav-menu">
+        <!-- Q8：驾驶舱总览首页（置顶导航入口） -->
+        <div class="nav-section">
+          <div class="nav-item active" data-page="page-dashboard">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+            <span data-i18n="驾驶舱">驾驶舱</span>
+          </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="业务分析">业务分析</div>
+          <div class="nav-item" data-page="page-task-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m20 12 2 0"/><path d="m2 12 2 0"/></svg>
+            <span data-i18n="分析任务中心">分析任务中心</span>
+          </div>
+          <div class="nav-item" data-page="page-decision-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9h-4.5M12 21v-4.5M3 12a9 9 0 0 1 9-9m-9 9h4.5M12 3v4.5"/></svg>
+            <span data-i18n="决策分析中心">决策分析中心</span>
+          </div>
+          <div class="nav-item" data-page="page-feedback-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 0 0 4.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 0 1-15.357-2m15.357 2H15"/></svg>
+            <span data-i18n="反馈结果中心">反馈结果中心</span>
+          </div>
+          <div class="nav-item" data-page="page-recycle-bin">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>
+            <span data-i18n="任务回收站">任务回收站</span>
+          </div>
+          <div class="nav-item" data-page="page-process-graph">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 0 0-5.656 0l-4 4a4 4 0 1 0 5.656 5.656l1.102-1.101m-.758-4.899a4 4 0 0 0 5.656 0l4-4a4 4 0 0 0-5.656-5.656l-1.1 1.1"/></svg>
+            <span data-i18n="工艺组态中心">工艺组态中心</span>
+          </div>
+          <div class="nav-item" data-page="page-rules-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4h8z"/></svg>
+            <span data-i18n="规则与约束中心">规则与约束中心</span>
+          </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="数据管理">数据管理</div>
+          <div class="nav-item" data-page="page-data-gateway">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <span data-i18n="数据导入中心">数据导入中心</span>
+          </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="经验沉淀">经验沉淀</div>
+          <div class="nav-item" data-page="page-experience-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16 2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>
+            <span data-i18n="专家经验中心">专家经验中心</span>
+          </div>
+          <div class="nav-item" data-page="page-case-review">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></svg>
+            <span data-i18n="案例复盘中心">案例复盘中心</span>
+          </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="AI 与数据安全">AI 与数据安全</div>
+          <div class="nav-item" data-page="page-audit-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span data-i18n="保密与审计中心">保密与审计中心</span>
+          </div>
+          <div class="nav-item" data-page="page-ml-monitor">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            <span data-i18n="ML 服务监控中心">ML 服务监控中心</span>
+          </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="系统维护">系统维护</div>
+          <!-- 6.2：数据备份中心已迁入「系统设置 › 数据备份」Tab，移除独立导航入口 -->
+          <div class="nav-item" data-page="page-settings">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>
+            <span data-i18n="系统设置">系统设置</span>
+          </div>
+        </div>
+      </div>
+      <div class="sidebar-footer">
+        <div class="footer-line sidebar-footer-text" style="cursor:pointer" onclick="switchPage('page-settings')" title="点击前往 AI 路由策略设置">
+          <span data-i18n="运行模式">运行模式</span>
+          <strong id="sidebarRoutingMode">加载中…</strong>
+        </div>
+        <div class="footer-line sidebar-footer-text"><span data-i18n="数据库">数据库</span><strong>SQLite WAL</strong></div>
+      </div>
+    </div>
+    <div class="main-area sys-main">
+      <!-- 顶栏：-webkit-app-region:drag 已在 CSS 设置，交互元素为 no-drag -->
+      <div class="top-bar sys-top-bar">
+        <!-- 改造三：全息页面上下文（主标题 + 徽章 + 竖线分割 + 动态副标题） -->
+        <div class="topbar-page-context">
+          <span class="page-title" id="pageTitle">分析任务中心</span>
+          <span class="badge" data-i18n="本地保密模式">本地保密模式</span>
+          <div class="topbar-divider"></div>
+          <span class="page-subtitle" id="pageSubtitle">草稿 · 待审查 · 调用中 · 已生成 · 分析失败</span>
+        </div>
+        <div class="topbar-spacer"></div>
+        <div class="topbar-quick-actions">
+          <!-- B1：分析发现汇聚徽标——计数为任务派生静态快照（非实时），点击进汇聚中心。常驻可见保证 0 时仍可达。 -->
+          <button id="attnBadge" class="attn-badge" onclick="switchPage('page-attention-center')" title="分析发现待办" data-i18n-title="分析发现待办">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span id="attnBadgeCount" class="attn-badge-count">0</span>
+          </button>
+          <div id="mqIndicator" class="mq-indicator" style="display:none" onclick="showQueueStatus()" title="点击查看队列详情">
+            <span class="mq-spinner"></span>
+            <span id="mqIndicatorText">队列</span>
+          </div>
+          <!-- #3 顶栏切换器工业化：三按钮合并为「显示」下拉菜单 -->
+          <div style="position:relative">
+            <button class="topbar-icon-btn" id="btnDisplayMenu" onclick="toggleDisplayMenu(event)" title="显示偏好">
+              <svg width="15" height="14" viewBox="0 0 15 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <line x1="1" y1="2.5" x2="14" y2="2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                <circle cx="5" cy="2.5" r="1.7" fill="var(--bg-secondary,#1e2430)" stroke="currentColor" stroke-width="1.4"/>
+                <line x1="1" y1="7" x2="14" y2="7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                <circle cx="10" cy="7" r="1.7" fill="var(--bg-secondary,#1e2430)" stroke="currentColor" stroke-width="1.4"/>
+                <line x1="1" y1="11.5" x2="14" y2="11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                <circle cx="4" cy="11.5" r="1.7" fill="var(--bg-secondary,#1e2430)" stroke="currentColor" stroke-width="1.4"/>
+              </svg>
+            </button>
+            <div id="displayMenuPopover" class="display-menu-popover" style="display:none"></div>
+          </div>
+          <!-- W-33：当前用户徽章 -->
+          <span id="topbarUserBadge" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);white-space:nowrap;display:none"></span>
+          <button class="topbar-lock-btn" id="btnLock" onclick="lockApp()" style="display:none" data-i18n="退出登录">退出登录</button>
+        </div>
+        <!-- 窗口控制按钮（从侧边栏移至顶栏最右侧） -->
+        <div class="topbar-window-controls">
+          <!-- SVG 图标：不依赖字体渲染，三个按钮视觉重量统一 -->
+          <button class="topbar-wc-btn wc-min" onclick="window.api.window.minimize()" title="最小化">
+            <svg width="12" height="2" viewBox="0 0 12 2" style="overflow:visible"><line x1="0" y1="1" x2="12" y2="1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+          <button class="topbar-wc-btn wc-max" id="btnMaxRestore" onclick="window.api.window.maximize()" title="最大化/还原">
+            <svg width="12" height="12" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10" rx="0.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          </button>
+          <button class="topbar-wc-btn close" onclick="window.api.window.close()" title="关闭">
+            <svg width="12" height="12" viewBox="0 0 12 12"><line x1="1.5" y1="1.5" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="10.5" y1="1.5" x2="1.5" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 全流程总向导条（操作员一条龙引导：建任务→录数→提交→看建议→反馈）。仅操作员、相关页面显示 -->
+      <div id="flowGuideBar" class="flow-guide-bar" style="display:none"></div>
+
+      <!-- Q8：驾驶舱总览首页 -->
+      <div id="page-dashboard" class="page active">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-task-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-rules-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-experience-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-case-review" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-decision-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-feedback-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-recycle-bin" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-audit-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-prompt-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-backup" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <div id="page-settings" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+      <div id="page-task-data-editor" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+      <div id="page-context-view" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+      <div id="page-ml-monitor" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+
+      <div id="page-license-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <!-- Phase 5.2 CogniGraph：工艺图谱画布页面（AntV X6 只读模式） -->
+      <div id="page-process-graph" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <!-- P0-B1：数据导入中心（历史数据离线文件导入网关） -->
+      <div id="page-data-gateway" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <!-- B1：分析发现汇聚 / 风险待办中心（任务派生静态快照，非实时） -->
+      <div id="page-attention-center" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <!-- B7：组件画廊（管理工具，公共组件全状态设计基准） -->
+      <div id="page-design-gallery" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <!-- P2（V3）常驻底部状态栏：模式 · DB · ML健康 · 模型 · 许可证；每项状态点(色)+文字+语义词，三通道冗余（总方案 §11.5）。
+           单机·非实时红线：均为服务/配置/许可证「就绪态」静态快照，刷新走登录/进页/既有心跳，无遥测、无活数。 -->
+      <div class="status-bar">
+        <!-- 运行模式（AI 路由策略）：本地优先 / 纯本地 / 纯云端 -->
+        <span id="statusMode" class="sb-item" style="cursor:pointer" onclick="switchPage('page-settings')" title="点击前往 AI 路由策略设置"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="模式: 加载中…">模式: 加载中…</span></span>
+        <span class="sb-sep"></span>
+        <!-- 数据库：内嵌 SQLite WAL，单机常驻恒在线 -->
+        <span class="sb-item"><i class="sb-dot sb-dot--ok"></i><span class="sb-txt" data-i18n="数据库: SQLite WAL">数据库: SQLite WAL</span></span>
+        <span class="sb-sep"></span>
+        <!-- 问题#3：ML 服务状态监测（离线/异常红点 + 文字） -->
+        <span id="statusMl" class="sb-item"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt">ML服务: 检测中…</span></span>
+        <!-- 问题#2：外部模型状态改为动态读取实际配置（id=statusModel） -->
+        <span id="statusModel" class="sb-item"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt">外部模型: 待配置</span></span>
+        <!-- 本地 LLM Provider 状态（探测默认/首个本地 provider 连通性） -->
+        <span id="statusLocalModel" class="sb-item"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="本地模型: 检测中…">本地模型: 检测中…</span></span>
+        <span id="statusPromptCount">提示词模板: 加载中…</span>
+        <span class="sb-sep"></span>
+        <span id="statusLicense" style="cursor:pointer" onclick="switchPage('page-license-center')" title="点击查看许可证详情" data-i18n="未激活">未激活</span>
+        <span id="statusVersion">v2.3.1</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="auth-overlay" id="authOverlay">
+    <div class="auth-bg-overlay"></div>
+    <div class="auth-box">
+      <!-- Cogni-G 规范内联 SVG Logo（无外链依赖，无级缩放不模糊） -->
+      <svg class="auth-cogni-logo" viewBox="0 0 120 120" width="72" height="72" xmlns="http://www.w3.org/2000/svg" aria-label="工智策 Cogni-G" role="img">
+        <defs>
+          <linearGradient id="grad-auth-green" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#10B981"/>
+            <stop offset="100%" stop-color="#059669"/>
+          </linearGradient>
+        </defs>
+        <path d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5" fill="none" stroke="url(#grad-auth-green)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="56" cy="60" r="9.5" fill="#F59E0B"/>
+      </svg>
+      <h2 id="authTitle">登录</h2>
+      <p id="authDesc" style="color:var(--text-secondary);font-size:12px;margin-bottom:16px">请输入用户名和密码</p>
+      <!-- 登录表单（多用户模式） -->
+      <div id="authLoginForm">
+        <input type="text" class="auth-input" id="authUsername" placeholder="用户名" data-i18n-ph="用户名" autocomplete="username"
+          style="margin-bottom:10px" onkeydown="if(event.key==='Enter')document.getElementById('authPassword').focus()">
+        <div style="position:relative">
+          <input type="password" class="auth-input" id="authPassword" placeholder="密码" data-i18n-ph="密码" autocomplete="current-password"
+            oninput="this.value=this.value.replace(/[^\x20-\x7E]/g,'')"
+            onkeydown="if(event.key==='Enter')submitAuth()">
+          <span class="auth-toggle-pwd" onclick="toggleAuthPassword()" title="显示密码">👁️</span>
+        </div>
+      </div>
+      <!-- 初始化表单（首次安装，无用户时显示） -->
+      <div id="authInitForm" style="display:none">
+        <input type="text" class="auth-input" id="initDisplayName" placeholder="姓名（如：张工）" data-i18n-ph="姓名（如：张工）"
+          style="margin-bottom:10px">
+        <input type="text" class="auth-input" id="initUsername" placeholder="用户名（如：admin）" data-i18n-ph="用户名（如：admin）"
+          style="margin-bottom:10px" autocomplete="username">
+        <div style="position:relative;margin-bottom:10px">
+          <input type="password" class="auth-input" id="initPassword" placeholder="密码（至少8位，含大小写+数字）" data-i18n-ph="密码（至少8位，含大小写+数字）"
+            autocomplete="new-password" oninput="this.value=this.value.replace(/[^\x20-\x7E]/g,'')" style="padding-right:36px">
+          <span class="auth-toggle-pwd" onclick="togglePwdVisibility('initPassword')" title="显示密码">👁</span>
+        </div>
+        <div style="position:relative">
+          <input type="password" class="auth-input" id="initPasswordConfirm" placeholder="确认密码" data-i18n-ph="确认密码"
+            autocomplete="new-password" oninput="this.value=this.value.replace(/[^\x20-\x7E]/g,'')" onkeydown="if(event.key==='Enter')submitAuth()" style="padding-right:36px">
+          <span class="auth-toggle-pwd" onclick="togglePwdVisibility('initPasswordConfirm')" title="显示密码">👁</span>
+        </div>
+      </div>
+      <p id="authError" style="color:var(--danger);font-size:11px;margin-top:8px;display:none"></p>
+      <div style="margin-top:10px">
+        <button class="btn btn-primary" id="authSubmitBtn" onclick="submitAuth()" style="width:100%">登录</button>
+      </div>
+      <div style="margin-top:12px;text-align:center;display:flex;align-items:center;justify-content:center;gap:10px">
+        <button onclick="window.api.window.close()" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:4px 8px;border-radius:4px;transition:color 0.15s" onmouseover="this.style.color='var(--text-secondary)'" onmouseout="this.style.color='var(--text-muted)'" data-i18n="退出程序">退出程序</button>
+        <span style="color:var(--border);font-size:11px">|</span>
+        <button onclick="setLang(getLang()==='en'?'zh':'en')" title="语言 / Language" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:4px 8px;border-radius:4px;transition:color 0.15s" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--text-muted)'">中文 / English</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- A7: 启动大秀（图谱点亮 V3.5 §6） -->
+  <div id="startupOverlay">
+    <!-- Cogni-G SVG 一笔画 Logo -->
+    <svg class="startup-cogni-svg" viewBox="0 0 120 120" width="120" height="120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="grad-startup-green" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#10B981"/>
+          <stop offset="100%" stop-color="#059669"/>
+        </linearGradient>
+      </defs>
+      <path id="startupCogniPath" class="startup-cogni-path"
+        d="M 96.4 39 L 60 18 L 23.6 39 L 23.6 81 L 60 102 L 96.4 81 L 78.2 70.5"
+        fill="none" stroke="url(#grad-startup-green)" stroke-width="14"
+        stroke-linecap="round" stroke-linejoin="round"/>
+      <circle id="startupCogniDot" class="startup-cogni-dot" cx="56" cy="60" r="9.5" fill="#F59E0B"/>
+    </svg>
+    <div class="startup-title">工智策</div>
+    <div class="startup-subtitle">离线质量预测 · 工艺智能决策</div>
+    <!-- 节点进度条（10 节点 · 9 连接线） -->
+    <div class="startup-nodes" id="startupNodes">
+      <div class="startup-node" id="sn0"></div>
+      <div class="startup-node-connector" id="sc0"></div>
+      <div class="startup-node" id="sn1"></div>
+      <div class="startup-node-connector" id="sc1"></div>
+      <div class="startup-node" id="sn2"></div>
+      <div class="startup-node-connector" id="sc2"></div>
+      <div class="startup-node" id="sn3"></div>
+      <div class="startup-node-connector" id="sc3"></div>
+      <div class="startup-node" id="sn4"></div>
+      <div class="startup-node-connector" id="sc4"></div>
+      <div class="startup-node" id="sn5"></div>
+      <div class="startup-node-connector" id="sc5"></div>
+      <div class="startup-node" id="sn6"></div>
+      <div class="startup-node-connector" id="sc6"></div>
+      <div class="startup-node" id="sn7"></div>
+      <div class="startup-node-connector" id="sc7"></div>
+      <div class="startup-node" id="sn8"></div>
+      <div class="startup-node-connector" id="sc8"></div>
+      <div class="startup-node" id="sn9"></div>
+    </div>
+    <div id="startupStep" class="startup-step"></div>
+  </div>
+
+  <!-- A14/A8: 操作进度浮层 -->
+  <div id="progressToast" class="progress-toast">
+    <div class="progress-toast-inner">
+      <div class="progress-toast-title" id="progressToastTitle"></div>
+      <div class="progress-toast-bar-wrap">
+        <div class="progress-toast-bar"><div id="progressToastFill" class="progress-toast-fill"></div></div>
+        <span class="progress-toast-pct" id="progressToastPct">0%</span>
+      </div>
+      <div class="progress-toast-msg" id="progressToastMsg"></div>
+    </div>
+  </div>
+
+  <!-- Toast 容器（施工图 §3.3） -->
+  <div id="toast-container"></div>
+
+  <!-- P2-T11: 轻量状态总线（须在 app.js 之前加载） -->
+  <script src="eventBus.js"></script>
+  <script src="store.js"></script>
+  <!-- i18n：英文字典 + 运行时（须在 app.js 之前加载，使 t() 全局可用） -->
+  <script src="locales/en.js"></script>
+  <script src="i18n.js"></script>
+  <!-- 核心：工具函数、路由、认证、主题/字号助手 -->
+  <script src="app.js"></script>
+  <!-- 统一线性图标系统 window.icon()（须在各 page-*.js 之前，全系统复用） -->
+  <script src="pages/ui-icons.js"></script>
+  <script src="pages/ui-components.js"></script>
+  <!-- 全局 ML 引擎打包胶囊（后台打包·跨页可见·完成提示重启） -->
+  <script src="pages/ml-build-capsule.js"></script>
+  <!-- 页面模块（按页面导航顺序加载） -->
+  <script src="pages/page-dashboard.js"></script>
+  <script src="pages/page-task-center.js"></script>
+  <script src="pages/page-rules-center.js"></script>
+  <script src="pages/page-experience-center.js"></script>
+  <script src="pages/page-case-review.js"></script>
+  <script src="pages/page-decision-center.js"></script>
+  <script src="pages/page-feedback-center.js"></script>
+  <script src="pages/page-recycle-bin.js"></script>
+  <script src="pages/page-audit-center.js"></script>
+  <script src="pages/page-prompt-center.js"></script>
+  <script src="pages/page-model-config.js"></script>
+  <script src="pages/page-backup.js"></script>
+  <script src="pages/page-context-view.js"></script>
+  <script src="pages/page-ml-monitor.js"></script>
+  <script src="pages/page-data-gateway.js"></script>
+  <script src="pages/page-attention-center.js"></script>
+  <script src="pages/command-palette.js"></script>
+  <script src="pages/page-design-gallery.js"></script>
+  <script src="pages/page-task-data-editor.js"></script>
+  <script src="pages/page-settings.js"></script>
+  <script src="pages/page-license-center.js"></script>
+  <!-- Phase 5.2 CogniGraph：AntV X6 UMD 库（从 node_modules 加载，离线可用） -->
+  <!-- 安装命令：npm install @antv/x6@^2.18.1 -->
+  <!-- 路径从 src/renderer/ 上溯两级到项目根目录再进 node_modules -->
+  <script src="../../node_modules/@antv/x6/dist/index.js"></script>
+  <!-- X6 导出插件（PNG/SVG 工程图纸导出，离线可用）：npm install @antv/x6-plugin-export -->
+  <script src="../../node_modules/@antv/x6-plugin-export/dist/index.js"></script>
+  <script src="pages/pid-symbols.js"></script>
+  <script src="pages/page-process-graph.js"></script>
+
+  <!--
+    DR-9：HTML5 <template> 原生组件工厂声明区
+    规范来源：架构规范书 §3.4 "原生组件化工程实现（Native Template Factory）"
+    规则：所有新增 UI 组件必须使用 createFromTemplate() 工厂函数，
+          严禁 innerHTML 拼接含变量的 HTML（XSS 风险 + 全量重绘）。
+    存量页面不要求回头修改（避免回归风险）。
+  -->
+
+  <!-- 工艺参数表格行（metric 三列：参数名 / 数值 / 单位） -->
+  <template id="tpl-metric-row">
+    <tr>
+      <td class="metric-name" style="text-align:left;color:var(--color-text-regular);font-weight:500;"></td>
+      <td class="metric-value industrial-value" style="color:var(--color-text-primary);"></td>
+      <td class="metric-unit" style="color:var(--color-text-muted);font-size:var(--text-xs);text-align:right;"></td>
+    </tr>
+  </template>
+
+  <!-- 审计日志表格行（时间 / 操作码 / 目标类型 / 目标 ID / 操作人） -->
+  <template id="tpl-audit-log-row">
+    <tr>
+      <td class="log-created-at" style="color:var(--color-text-muted);font-size:var(--text-xs);white-space:nowrap;"></td>
+      <td class="log-action-code" style="font-family:var(--font-family-mono);font-size:var(--text-xs);color:var(--color-text-regular);"></td>
+      <td class="log-target-type" style="color:var(--color-text-muted);font-size:var(--text-xs);"></td>
+      <td class="log-target-id" style="font-family:var(--font-family-mono);text-align:right;color:var(--color-text-muted);font-size:var(--text-xs);"></td>
+      <td class="log-operator" style="color:var(--color-text-regular);font-size:var(--text-xs);"></td>
+    </tr>
+  </template>
+
+  <!-- 推荐建议卡片外壳（左侧 4px 指示条，内容区自定义填充） -->
+  <template id="tpl-rec-card">
+    <div class="gw-rec-card">
+      <div class="rec-card-header" style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+        <span class="rec-priority-badge" style="font-size:var(--text-xs);padding:2px 6px;border-radius:4px;font-weight:600;"></span>
+        <span class="rec-operation-target" style="color:var(--color-text-primary);font-weight:500;flex:1;"></span>
+      </div>
+      <div class="rec-card-body"></div>
+    </div>
+  </template>
+
+  <!-- BBN 因果边行（DR-8：parent / child / p_value / sample_count） -->
+  <template id="tpl-causal-edge-row">
+    <tr>
+      <td class="edge-parent" style="color:var(--color-text-regular);font-size:var(--text-sm);"></td>
+      <td class="edge-child"  style="color:var(--color-text-primary);font-size:var(--text-sm);"></td>
+      <td class="edge-p-value industrial-value" style="font-size:var(--text-sm);"></td>
+      <td class="edge-count"  style="color:var(--color-text-muted);font-size:var(--text-xs);text-align:right;"></td>
+    </tr>
+  </template>
+</body>
+</html>

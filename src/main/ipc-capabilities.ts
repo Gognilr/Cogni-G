@@ -1,0 +1,181 @@
+/**
+ * T4 高风险 IPC Capability 控制
+ *
+ * 工作原理：
+ * 1. 前端通过 `auth:requestCapability(password, op)` 二次验证密码后获取一次性 capability token
+ * 2. 高危 handler 消费 token（`requireCapability(token, op)`）：
+ *    - 无效 token → 抛出 CapabilityError → 拒绝并记审计日志
+ *    - 有效 token → 消费（删除）后放行
+ * 3. Token 有效期 30 秒，同一 op 的 token 同时只允许一个（前端再次申请时旧 token 作废）
+ *
+ * 高危操作（op）列表：
+ *   task:delete / task:deleteWithCascade / backup:restore /
+ *   model:callExternalModel / model:enqueue /
+ *   desensitization:restore / cdp:export / ml:trainFromArchived
+ */
+
+import { v4 as uuidv4 } from 'uuid';
+
+const TOKEN_TTL_MS = 30 * 1000; // 默认 30 秒
+
+/**
+ * 按操作覆盖 token 有效期。
+ * graph.edit：工艺组态中心内的图谱/字典编辑为"连续高频写操作"，用户要求
+ * "验证一次后，只要不退出工艺组态中心就不再重复验证"。该 token 已是 reusable
+ * （验证通过不消费），此处给一个工作会话级长 TTL；前端在离开工艺组态中心页面时
+ * 主动清除缓存的 token，因此"离开再进入"仍需重新验证，安全语义不被削弱。
+ */
+const OP_TTL_OVERRIDES: Record<string, number> = {
+  'graph.edit': 8 * 60 * 60 * 1000, // 8 小时（覆盖一个工作会话）
+  // P0-B1：数据导入中心的写操作（导入/映射/确认窗）同属"连续高频写操作"
+  // 场景，复用 graph.edit 的会话级语义：验证一次，停留期间复用，离开页面清缓存。
+  'historian.import': 8 * 60 * 60 * 1000,
+  // #11：工况事件记录（创建/编辑/删除）是日常高频轻量写操作，不应复用 graph.edit
+  // 这一图谱拓扑级高危 token。给独立会话级 TTL：验证一次，停留期间复用。
+  'event.edit': 8 * 60 * 60 * 1000,
+};
+
+interface CapabilityEntry {
+  token: string;
+  op: string;
+  expiresAt: number;
+  /** P0-#5：签发该 token 的用户 id，绑定会话（锁屏/登出/换人时整体作废）*/
+  userId: number | null;
+}
+
+/** 高危操作白名单（仅此列表中的 op 可申请 capability token）*/
+export const HIGH_RISK_OPS = new Set([
+  'task:delete',
+  'task:deleteWithCascade',
+  'backup:restore',
+  'model:callExternalModel',
+  'model:enqueue',
+  'desensitization:restore',
+  'cdp:export',
+  'ml:trainFromArchived',
+  'graph.edit',          // 工艺图谱拓扑编辑（修改节点/边影响分析结果）
+  'graph.reset',         // #3：重置为内置图谱（破坏性，graph:resetToBuiltin 消费，一次性）
+  'event.edit',          // #11：工况事件记录写操作（轻量，独立于 graph.edit，会话级 reusable）
+  'rule:deleteConstraintRule', // 问题#9：删除约束规则（影响规则引擎拦截，需二次确认）
+  'rule:confirmDraftRule',     // P5-3：确认激活驳回沉淀草稿规则（激活后影响规则拦截）
+  'rule:deleteExpertExperience', // 问题#12：删除专家经验（影响经验复用与建议生成，需二次确认）
+  'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
+  'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
+  'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）
+  'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
+  'setting.setSuperDevPassword', // #14：设置/更改超级开发者密码（高危，影响清库权限）
+  'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
+]);
+
+export class CapabilityError extends Error {
+  readonly errorCode = 'CAPABILITY_REQUIRED';
+  constructor(op: string) {
+    super(`操作 "${op}" 需要有效的 capability token，请先通过二次验证`);
+    this.name = 'CapabilityError';
+  }
+}
+
+export class CapabilityExpiredError extends Error {
+  readonly errorCode = 'CAPABILITY_EXPIRED';
+  constructor(op: string) {
+    super(`操作 "${op}" 的 capability token 已过期或无效，请重新验证`);
+    this.name = 'CapabilityExpiredError';
+  }
+}
+
+class CapabilityManager {
+  /** key = op，value = token 条目（同一 op 同时只有一个有效 token）*/
+  private store = new Map<string, CapabilityEntry>();
+
+  /**
+   * 签发一次性 capability token（签发新 token 时旧 token 自动作废）
+   * @param op 操作名称（必须在 HIGH_RISK_OPS 中）
+   * @returns UUID token 字符串
+   */
+  issue(op: string, userId: number | null = null): string {
+    if (!HIGH_RISK_OPS.has(op)) {
+      throw new Error(`未知的高危操作: ${op}`);
+    }
+    const token = uuidv4();
+    const ttl = OP_TTL_OVERRIDES[op] ?? TOKEN_TTL_MS;
+    this.store.set(op, {
+      token,
+      op,
+      expiresAt: Date.now() + ttl,
+      userId,
+    });
+    return token;
+  }
+
+  /** 该 op 的有效 TTL（毫秒）——供 auth:requestCapability 如实回报前端，避免 TTL 失配。*/
+  ttlFor(op: string): number {
+    return OP_TTL_OVERRIDES[op] ?? TOKEN_TTL_MS;
+  }
+
+  /**
+   * P0-#5：清空全部 capability token。锁屏 / 登出 / 切换用户时调用，
+   * 确保高危令牌绝不跨会话存活（尤其 graph.edit / historian.import 的 8h reusable 长 TTL）。
+   */
+  clearAll(): void {
+    this.store.clear();
+  }
+
+  /**
+   * 消费 capability token（消费后立即删除，防止重放攻击）
+   * 验证失败时抛出 CapabilityError 或 CapabilityExpiredError
+   */
+  consume(token: string, op: string): void {
+    this.verify(token, op, { reusable: false });
+  }
+
+  /**
+   * 验证 capability token，可选是否在通过后立即删除（一次性消费）。
+   *
+   * 背景（W-2 / 图谱编辑会话复用修复）：前端对 graph.edit 这类"连续高频写操作"
+   * 场景（如批量绑定测点）会在 TTL 窗口内缓存并复用同一个 token（见
+   * page-process-graph.js `_pgRequestEditToken`，缓存 25 秒，留 5 秒余量对齐后端
+   * 30 秒 TTL），避免逐次弹窗输入密码的体验灾难。若仍按一次性消费处理，第二次
+   * 复用时 store 中条目已被删除，会抛出 "需要有效的 capability token" 的误报。
+   * 因此对显式声明 reusable=true 的操作（目前仅 graph.edit），验证通过后保留
+   * 条目直到自然过期，在 TTL 窗口内允许多次复用；其余高危操作（task:delete 等）
+   * 维持严格一次性消费语义不变。
+   *
+   * 验证失败时抛出 CapabilityError 或 CapabilityExpiredError。
+   */
+  verify(token: string, op: string, opts?: { reusable?: boolean }): void {
+    const entry = this.store.get(op);
+    if (!entry || entry.token !== token) {
+      throw new CapabilityError(op);
+    }
+    if (Date.now() > entry.expiresAt) {
+      this.store.delete(op);
+      throw new CapabilityExpiredError(op);
+    }
+    if (!opts?.reusable) {
+      this.store.delete(op); // 一次性操作：验证通过后立即删除，防重放
+    }
+  }
+
+  /**
+   * 检查 token 是否有效（不消费，供前端状态查询使用）
+   */
+  isValid(token: string, op: string): boolean {
+    const entry = this.store.get(op);
+    return !!(entry && entry.token === token && Date.now() <= entry.expiresAt);
+  }
+
+  /**
+   * 清理所有过期 token（可定期调用，防内存泄漏）
+   */
+  purgeExpired(): void {
+    const now = Date.now();
+    for (const [op, entry] of this.store) {
+      if (now > entry.expiresAt) this.store.delete(op);
+    }
+  }
+}
+
+export const capabilityManager = new CapabilityManager();
+
+// 每 60 秒清理一次过期 token（防内存泄漏）
+setInterval(() => capabilityManager.purgeExpired(), 60 * 1000);

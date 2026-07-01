@@ -1,0 +1,215 @@
+import { TaskStatus } from '../shared/enums';
+import { taskRepository } from '../repositories/task-repository';
+import { auditRepository } from '../repositories/audit-repository';
+import { AuditActionCode } from '../shared/enums';
+import { Notification, BrowserWindow } from 'electron';
+
+export class TaskStateMachine {
+  private transitions: Map<TaskStatus, TaskStatus[]> = new Map([
+    [TaskStatus.DRAFT, [TaskStatus.READY_FOR_REVIEW]],
+    [TaskStatus.READY_FOR_REVIEW, [TaskStatus.CALLING_MODEL, TaskStatus.AWAITING_OFFLINE_RESULT, TaskStatus.DRAFT]],
+    [TaskStatus.CALLING_MODEL, [TaskStatus.RESULT_GENERATED, TaskStatus.ANALYSIS_FAILED]],
+    [TaskStatus.AWAITING_OFFLINE_RESULT, [TaskStatus.AWAITING_EXPERT_DECISION, TaskStatus.READY_FOR_REVIEW]],
+    [TaskStatus.ANALYSIS_FAILED, [TaskStatus.CALLING_MODEL, TaskStatus.READY_FOR_REVIEW]],
+    [TaskStatus.RESULT_GENERATED, [TaskStatus.AWAITING_EXPERT_DECISION]],
+    [TaskStatus.AWAITING_EXPERT_DECISION, [TaskStatus.DECISION_FINALIZED]],
+    [TaskStatus.DECISION_FINALIZED, [TaskStatus.AWAITING_FEEDBACK]],
+    [TaskStatus.AWAITING_FEEDBACK, [TaskStatus.FEEDBACK_COMPLETED]],
+    // 2026-06-09：案例复盘改为可选——专家可直接归档（跳过复盘），也可发起复盘后再归档
+    [TaskStatus.FEEDBACK_COMPLETED, [TaskStatus.REVIEWING, TaskStatus.ARCHIVED]],
+    [TaskStatus.REVIEWING, [TaskStatus.REVIEW_COMPLETED]],
+    [TaskStatus.REVIEW_COMPLETED, [TaskStatus.ARCHIVED]],
+    // D-3 设计意图：归档≠永久删除，允许"复活"回草稿重新编辑；
+    // 历史快照/反馈/审计日志均保留，不受影响。如需禁止复活请删除此行。
+    [TaskStatus.ARCHIVED, [TaskStatus.DRAFT]],
+  ]);
+
+  canTransition(from: TaskStatus, to: TaskStatus): boolean {
+    const allowed = this.transitions.get(from);
+    return allowed ? allowed.includes(to) : false;
+  }
+
+  transition(taskId: number, toStatus: TaskStatus, operatorName: string): boolean {
+    const task = taskRepository.getTaskById(taskId);
+    if (!task) return false;
+    if (!this.canTransition(task.task_status, toStatus)) return false;
+
+    // 高优先级2.7：转到 ready_for_review 时做数据完整性校验
+    if (toStatus === TaskStatus.READY_FOR_REVIEW) {
+      const validation = this.validateTaskForSubmission(taskId, task.task_type);
+      if (!validation.passed) {
+        throw new Error(`数据不完整无法提交：${validation.errors.join('；')}`);
+      }
+    }
+
+    taskRepository.updateTaskStatus(taskId, toStatus);
+
+    // #12/#22：任务流转到「新中心」的落点时置未读（用户点开对应中心的该任务即清零）。
+    // 决策中心落点：RESULT_GENERATED / AWAITING_EXPERT_DECISION（在线/离线/多模型三链路）；
+    // 反馈中心落点：DECISION_FINALIZED。其余流转不影响未读。替代旧「队列完成强制跳转」打扰式交互。
+    if (toStatus === TaskStatus.RESULT_GENERATED ||
+        toStatus === TaskStatus.AWAITING_EXPERT_DECISION ||
+        toStatus === TaskStatus.DECISION_FINALIZED) {
+      try { taskRepository.setUnread(taskId, true); } catch { /* 未读标记失败不阻断流转 */ }
+    }
+
+    // 复活（archived → draft）：清理归档表残留行，避免被复活、正在重做的任务
+    // 仍以旧快照被 trainFromArchived 计入 ML 训练。重新走完流程归档时会重新落最新行。
+    if (task.task_status === TaskStatus.ARCHIVED && toStatus === TaskStatus.DRAFT) {
+      try { taskRepository.removeArchivedRecord(taskId); } catch (err) {
+        console.warn('[TaskStateMachine] 复活清理归档行失败（忽略）:', (err as Error).message);
+      }
+    }
+
+    // 关键状态变更发送桌面通知
+    this.sendStateNotification(task.task_name || task.task_code || `任务#${taskId}`, toStatus);
+
+    const actionMap: Record<string, AuditActionCode> = {
+      [TaskStatus.CALLING_MODEL]: AuditActionCode.TASK_SUBMITTED,
+      [TaskStatus.AWAITING_OFFLINE_RESULT]: AuditActionCode.OFFLINE_CDP_EXPORTED,
+      [TaskStatus.DECISION_FINALIZED]: AuditActionCode.EXECUTION_VALUE_CONFIRMED,
+      [TaskStatus.FEEDBACK_COMPLETED]: AuditActionCode.FEEDBACK_COMPLETED,
+      [TaskStatus.REVIEWING]: AuditActionCode.REVIEW_STARTED,
+      [TaskStatus.REVIEW_COMPLETED]: AuditActionCode.REVIEW_COMPLETED,
+      [TaskStatus.ARCHIVED]: AuditActionCode.TASK_ARCHIVED,
+    };
+
+    const actionCode = actionMap[toStatus];
+    if (actionCode) {
+      auditRepository.writeAuditLog({
+        action_code: actionCode,
+        action_target_type: 'analysis_task',
+        action_target_id: taskId,
+        operator_name: operatorName,
+        detail_json: JSON.stringify({ from: task.task_status, to: toStatus }),
+      });
+    }
+
+    return true;
+  }
+
+  /**
+   * 桌面通知（OS 级）：仅限后台异步事件。
+   * - RESULT_GENERATED：模型分析完成（用户可能已离开界面）
+   * - ANALYSIS_FAILED：分析失败（同上，需要唤醒用户关注）
+   * 其余状态（DECISION_FINALIZED / REVIEW_COMPLETED / ARCHIVED）均为用户主动操作，
+   * 应用内 Toast 已提供反馈，不再叠加 OS 级通知。
+   */
+  /**
+   * 桌面通知设计原则：
+   * 只在用户可能不盯着屏幕的「后台异步事件」发通知。
+   * 用户主动操作（决策、复盘、归档）时应用内 Toast 已足够，不重复弹 OS 级提示。
+   */
+  private sendStateNotification(taskName: string, toStatus: TaskStatus): void {
+    const notifyMap: Partial<Record<TaskStatus, { title: string; body: string }>> = {
+      // 模型调用是后台异步任务，用户可能已切换到其他程序 → 需要 OS 级唤醒
+      [TaskStatus.RESULT_GENERATED]: {
+        title: '✅ 模型分析完成',
+        body: `「${taskName}」已生成建议，请进行专家决策`,
+      },
+      [TaskStatus.ANALYSIS_FAILED]: {
+        title: '❌ 模型分析失败',
+        body: `「${taskName}」分析失败，请检查配置后重试`,
+      },
+      // decision_finalized / review_completed / archived：
+      // 用户正在主动操作，应用内 Toast 已给出反馈，不再叠加桌面通知。
+    };
+
+    const notify = notifyMap[toStatus];
+    if (!notify) return;
+
+    try {
+      if (Notification.isSupported()) {
+        new Notification({
+          title: notify.title,
+          body: notify.body,
+          silent: false,
+        }).show();
+      }
+    } catch (err) {
+      // 通知发送失败不影响主流程
+      console.warn('[TaskStateMachine] 桌面通知发送失败:', (err as Error).message);
+    }
+
+    // #8：后台异步事件完成（云端返回/分析完成或失败）时，让任务栏图标闪烁吸引注意。
+    //   · 窗口未聚焦（最小化/在后台）：持续闪烁，直到用户聚焦窗口才停（once('focus')）。
+    //   · 窗口已在前台：闪一下即止（短暂提示，避免无意义长闪）。
+    this.flashWindowForAttention();
+  }
+
+  /** #8 任务栏闪烁提示（仅 Windows/Linux 有视觉效果；macOS dock 弹跳，无害） */
+  private flashWindowForAttention(): void {
+    try {
+      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed());
+      if (!win) return;
+      if (win.isFocused()) {
+        // 已在前台：闪一下即停
+        win.flashFrame(true);
+        setTimeout(() => { try { if (!win.isDestroyed()) win.flashFrame(false); } catch { /* ignore */ } }, 1500);
+      } else {
+        // 后台/最小化：持续闪烁，用户聚焦窗口时停
+        win.flashFrame(true);
+        win.once('focus', () => { try { if (!win.isDestroyed()) win.flashFrame(false); } catch { /* ignore */ } });
+      }
+    } catch (err) {
+      console.warn('[TaskStateMachine] 任务栏闪烁失败:', (err as Error).message);
+    }
+  }
+
+  /**
+   * 高优先级2.7：数据完整性校验
+   * 不同任务类型有不同必填项，提交前需校验避免API额度浪费
+   */
+  private validateTaskForSubmission(taskId: number, taskType: string): { passed: boolean; errors: string[] } {
+    const errors: string[] = [];
+    try {
+      const { processRepository } = require('../repositories/process-repository');
+      const detail = processRepository.getTaskDetail(taskId);
+      if (!detail) {
+        return { passed: false, errors: ['任务数据加载失败'] };
+      }
+      const hasRaw = (detail.raw_materials || []).length > 0;
+      const hasProcess = (detail.device_areas || []).length > 0 &&
+        (detail.process_metric_values || []).filter((v: { actual_value: number | null }) => v.actual_value != null).length > 0;
+      const hasStage = (detail.stage_result_values || []).filter((v: { current_value_number: number | null }) => v.current_value_number != null).length > 0;
+      const hasProduct = (detail.product_result_values || []).filter((v: { target_value_number: number | null }) => v.target_value_number != null).length > 0;
+      // 工艺反推等任务 process_metric_values 可能为空；同时检查原料检验指标外发标记，
+      // 确保 source 节点的 is_external_send 也能满足"至少一个字段允许外发"的通用校验
+      const hasExternalSend = (detail.process_metric_values || []).some((v: { is_external_send: number }) => v.is_external_send === 1) ||
+        (detail.raw_material_metrics || []).some((v: { is_external_send: number }) => v.is_external_send === 1);
+      // 按任务类型校验必填项
+      switch (taskType) {
+        case 'target_achievement':
+          if (!hasRaw) errors.push('原料条件未录入');
+          if (!hasProcess) errors.push('工艺参数未录入');
+          if (!hasProduct) errors.push('成品质量目标值未录入');
+          break;
+        case 'current_optimization':
+          if (!hasProcess) errors.push('工艺参数未录入（必填，需含实际值）');
+          break;
+        case 'raw_material_reverse':
+          if (!hasProcess) errors.push('工艺参数未录入（固定工艺条件）');
+          if (!hasProduct) errors.push('目标产品质量未录入');
+          break;
+        case 'process_reverse':
+          if (!hasRaw) errors.push('原料条件未录入（固定原料）');
+          if (!hasProduct) errors.push('目标产品质量未录入');
+          break;
+        case 'review_diagnosis':
+          if (!hasProcess) errors.push('工艺参数未录入（需含实测值）');
+          if (!hasProduct) errors.push('成品质量未录入（需含实测值）');
+          if (!hasStage) errors.push('中间检测结果未录入');
+          break;
+      }
+      // 通用校验：至少有一个字段允许外发
+      if (!hasExternalSend) {
+        errors.push('没有任何字段勾选"允许外发"，将无法获得有效分析结果');
+      }
+    } catch (err) {
+      errors.push(`数据校验异常: ${(err as Error).message}`);
+    }
+    return { passed: errors.length === 0, errors };
+  }
+}
+
+export const taskStateMachine = new TaskStateMachine();

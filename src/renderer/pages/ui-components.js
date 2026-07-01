@@ -1,0 +1,503 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// ui-components.js — 公共 UI 组件与数字纪律工具（P1 定调母本，仿 ui-icons.js）
+//
+// 设计契约见 docs/V3.0/视觉精装修-分阶段施工清单.md §3。本文件是「专业工业软件」
+// 设计语言的单一事实来源：P3 全系统照抄，不得各页另发明。
+//
+// 全部为「返回 HTML 字符串」的全局函数（无 DOM 副作用），用法仿 window.icon()：
+//   gwToolbar({...}) / gwPanel({...}) / gwDataTable({...}) / fmtNum(v,{...}) ...
+//
+// 加载顺序：index.html 中置于 ui-icons.js 之后、各 page-*.js 之前。
+// 铁律：
+//   - 一切颜色走 CSS 变量（样式在 styles.css，本文件只产出 class）。
+//   - 数字纪律：负号 U+2212、℃ 用 U+2103、定小数补零、tabular-nums、单位弱化。
+//   - i18n：文案用 window.t()（防 forEach(function(t)) 等遮蔽作用域，见永久规则 #9）。
+//   - 所有用户/数据文本经 escapeHtml() 再拼入 HTML（永久规则 #5）。
+// ─────────────────────────────────────────────────────────────────────────────
+(function () {
+  'use strict';
+
+  var _t = function (s, p) { return (typeof window.t === 'function') ? window.t(s, p) : s; };
+  var _esc = function (s) { return (typeof window.escapeHtml === 'function') ? window.escapeHtml(String(s == null ? '' : s)) : String(s == null ? '' : s); };
+  var _icon = function (n, o) { return (typeof window.icon === 'function') ? window.icon(n, o) : ''; };
+
+  var MINUS = '−';   // U+2212 真减号
+  var ENDASH = '–';  // U+2013 区间连接号
+  var DEG_C = '℃';   // U+2103 摄氏度字形
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.1 数字纪律工具（总方案 §11.4）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * 单位字形归一：连字符/ASCII 减号 → U+2212；°C / degC → ℃。
+   * @param {string} s
+   * @returns {string}
+   */
+  function normSign(s) {
+    if (s == null) return '';
+    return String(s)
+      .replace(/(?<=\d)\s*-\s*(?=\d)/g, ' ' + ENDASH + ' ')  // 数字区间 1-2 → 1 – 2
+      .replace(/(?<![\d.])-(?=\d)/g, MINUS)                    // 前导负号 → U+2212
+      .replace(/°\s*C/g, DEG_C)                           // °C → ℃
+      .replace(/degC/g, DEG_C);
+  }
+  window.normSign = normSign;
+
+  // 把一个数值格式化为「定小数位 + 千分位」纯文本（含真减号），不含 HTML。
+  function _fmtRaw(value, decimals) {
+    var n = (typeof value === 'number') ? value : parseFloat(value);
+    if (value == null || !Number.isFinite(n)) return null;
+    var neg = n < 0;
+    var abs = Math.abs(n);
+    var s = (decimals != null && decimals >= 0) ? abs.toFixed(decimals) : String(abs);
+    // 千分位（仅整数部分）
+    var parts = s.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    s = parts.join('.');
+    return (neg ? MINUS : '') + s;
+  }
+
+  /**
+   * 工业数值呈现：定小数补零 + 千分位 + tabular-nums + U+2212 负号 + 弱化单位后缀。
+   * @param {number|string} value
+   * @param {{decimals?:number, unit?:string}} [opts]
+   * @returns {string} <span class="num">…<span class="num-unit">℃</span></span>；空值 → 弱化「—」
+   */
+  function fmtNum(value, opts) {
+    opts = opts || {};
+    var raw = _fmtRaw(value, opts.decimals);
+    if (raw == null) return '<span class="num num-empty">' + ENDASH + '</span>';
+    var unit = opts.unit ? '<span class="num-unit">' + _esc(normSign(opts.unit)) + '</span>' : '';
+    return '<span class="num">' + raw + unit + '</span>';
+  }
+  window.fmtNum = fmtNum;
+
+  /**
+   * 千分位整数。
+   * @param {number|string} value
+   * @returns {string}
+   */
+  function fmtInt(value) {
+    var raw = _fmtRaw(value, 0);
+    if (raw == null) return '<span class="num num-empty">' + ENDASH + '</span>';
+    return '<span class="num">' + raw + '</span>';
+  }
+  window.fmtInt = fmtInt;
+
+  /**
+   * 区间呈现：「[518.0 – 531.0] ℃」，端点同小数位，单位弱化后缀。
+   * @param {number} q10
+   * @param {number} q90
+   * @param {string} [unit]
+   * @param {{decimals?:number}} [opts]
+   * @returns {string}
+   */
+  function fmtRange(q10, q90, unit, opts) {
+    opts = opts || {};
+    var lo = _fmtRaw(q10, opts.decimals != null ? opts.decimals : 1);
+    var hi = _fmtRaw(q90, opts.decimals != null ? opts.decimals : 1);
+    if (lo == null || hi == null) return '<span class="num num-empty">' + ENDASH + '</span>';
+    var unitTxt = unit ? ' <span class="num-unit">' + _esc(normSign(unit)) + '</span>' : '';
+    return '<span class="num">[' + lo + ' ' + ENDASH + ' ' + hi + ']' + unitTxt + '</span>';
+  }
+  window.fmtRange = fmtRange;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.2 gwToolbar — 统一工具条（复用/扩展旧 .toolbar/.page-header，禁起第三套命名）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * @param {{title?:string, subtitle?:string, filters?:string[], actions?:string[], count?:string|number, countLabel?:string}} opts
+   *   filters/actions 为已组装好的 HTML 片段数组（调用方负责 escape）。
+   *   主 CTA 仅一个 .btn-primary，其余用色调按钮（[[button-tonal-design-language]]）。
+   * @returns {string} <div class="gw-toolbar toolbar">…</div>
+   */
+  function gwToolbar(opts) {
+    opts = opts || {};
+    var left = '';
+    if (opts.title) {
+      left += '<div class="gw-toolbar-titles"><div class="gw-toolbar-title txt-1line">' + _esc(opts.title) + '</div>' +
+        (opts.subtitle ? '<div class="gw-toolbar-subtitle txt-1line">' + _esc(opts.subtitle) + '</div>' : '') + '</div>';
+    }
+    var filters = (opts.filters && opts.filters.length)
+      ? '<div class="filters">' + opts.filters.join('') + '</div>' : '';
+    var count = '';
+    if (opts.count != null && opts.count !== '') {
+      var cl = opts.countLabel || _t('共');
+      count = '<span class="gw-toolbar-count">' + _esc(cl) + ' <span class="num">' + _esc(String(opts.count)) + '</span></span>';
+    }
+    var actions = (opts.actions && opts.actions.length)
+      ? '<div class="gw-toolbar-actions">' + opts.actions.join('') + '</div>' : '';
+    return '<div class="gw-toolbar toolbar">' +
+      '<div class="gw-toolbar-left">' + left + filters + '</div>' +
+      '<div class="gw-toolbar-right">' + count + actions + '</div>' +
+      '</div>';
+  }
+  window.gwToolbar = gwToolbar;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.3 gwPanel — 扁平仪表面板（取代散落 gw-card；发丝线分隔、阴影 ≤ §1.4）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * @param {{title?:string, body?:string, actions?:string, icon?:string, cls?:string, flush?:boolean}} opts
+   *   flush=true 时内容区无内边距（用于贴边表格）。
+   * @returns {string}
+   */
+  function gwPanel(opts) {
+    opts = opts || {};
+    var head = '';
+    if (opts.title || opts.actions) {
+      head = '<div class="data-panel-head">' +
+        '<div class="data-panel-title txt-1line">' +
+          (opts.icon ? _icon(opts.icon, { size: 14, cls: 'data-panel-title-icon' }) : '') +
+          _esc(opts.title || '') + '</div>' +
+        (opts.actions ? '<div class="data-panel-actions">' + opts.actions + '</div>' : '') +
+        '</div>';
+    }
+    var bodyCls = 'data-panel-body' + (opts.flush ? ' is-flush' : '');
+    return '<div class="data-panel' + (opts.cls ? ' ' + opts.cls : '') + '">' +
+      head + '<div class="' + bodyCls + '">' + (opts.body || '') + '</div>' +
+      '</div>';
+  }
+  window.gwPanel = gwPanel;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.4 gwDataTable — 仪表表格（数字纪律 + 表头吸顶 + 行十字光标，复用 .data-table）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * @param {{
+   *   columns: Array<{key:string,label:string,align?:'left'|'right'|'center',numeric?:boolean,
+   *                   mono?:boolean,unit?:string,decimals?:number,render?:Function,thStyle?:string}>,
+   *   rows: object[],
+   *   opts?: {empty?:string, rowAttr?:Function, sticky?:boolean, minWidth?:number}
+   * }} cfg
+   *   - numeric 列：自动右对齐 + tabular-nums + 小数点对齐 + fmtNum，单位提到表头。
+   *   - mono 列：等宽（位号/编码/ID），左对齐。
+   *   - render(row,col)：返回单元 HTML（覆盖默认数字纪律渲染）。
+   * @returns {string}
+   */
+  function gwDataTable(cfg) {
+    cfg = cfg || {};
+    var cols = cfg.columns || [];
+    var rows = cfg.rows || [];
+    var o = cfg.opts || {};
+    // 外层滚动容器：调用方可把 flex-1 / overflow 交给它（取代另包 .table-wrapper），
+    // 保证 .sticky-head 的 top:0 相对此容器生效。
+    var wrapCls = 'data-table-wrapper' + (o.wrapCls ? ' ' + o.wrapCls : '');
+    var wrapAttr = '<div class="' + wrapCls + '"' + (o.wrapStyle ? ' style="' + o.wrapStyle + '"' : '') + '>';
+    if (!rows.length) {
+      return wrapAttr + '<div class="gw-table-empty">' + _esc(o.empty || _t('暂无数据')) + '</div></div>';
+    }
+    // 表头：numeric 列把单位提到表头「温度 (℃)」
+    var thead = '<thead class="' + (o.sticky === false ? '' : 'sticky-head') + '"><tr>';
+    cols.forEach(function (c) {
+      var align = c.align || (c.numeric ? 'right' : (c.mono ? 'left' : 'left'));
+      var unitSuffix = (c.numeric && c.unit) ? ' <span class="th-unit">(' + _esc(normSign(c.unit)) + ')</span>' : '';
+      thead += '<th class="col-' + align + '"' + (c.thStyle ? ' style="' + c.thStyle + '"' : '') + '>' +
+        _esc(c.label) + unitSuffix + '</th>';
+    });
+    thead += '</tr></thead>';
+    // 行
+    var tbody = '<tbody>';
+    rows.forEach(function (row) {
+      var attr = (typeof o.rowAttr === 'function') ? (o.rowAttr(row) || '') : '';
+      tbody += '<tr' + (attr ? ' ' + attr : '') + '>';
+      cols.forEach(function (c) {
+        var align = c.align || (c.numeric ? 'right' : (c.mono ? 'left' : 'left'));
+        var tdCls = 'col-' + align + (c.numeric ? ' numeric' : '') + (c.mono ? ' mono' : '');
+        var cell;
+        if (typeof c.render === 'function') {
+          cell = c.render(row, c);
+        } else if (c.numeric) {
+          // 单位已在表头 → 单元格留纯数字
+          cell = fmtNum(row[c.key], { decimals: c.decimals });
+        } else {
+          var v = row[c.key];
+          cell = (v == null || v === '') ? '<span class="cell-empty">' + ENDASH + '</span>' : _esc(v);
+        }
+        tbody += '<td class="' + tdCls + '">' + cell + '</td>';
+      });
+      tbody += '</tr>';
+    });
+    tbody += '</tbody>';
+    var style = 'min-width:' + (o.minWidth || 600) + 'px';
+    return wrapAttr + '<table class="data-table" style="' + style + '">' + thead + tbody + '</table></div>';
+  }
+  window.gwDataTable = gwDataTable;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.5 出处 / 可信度（总方案 §11.2）— 本系统差异化核心
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // 数据来源：人工录入 / 历史导入 / ML 推断（各异色形）。
+  var _PROV = {
+    manual: { tag: 'tag-success', icon: 'edit',   label: '人工录入' },
+    import: { tag: 'tag-calling', icon: 'download', label: '历史导入' },
+    ml:     { tag: 'tag-draft',   icon: 'activity', label: 'ML 推断' }
+  };
+  /**
+   * @param {'manual'|'import'|'ml'|string} source
+   * @returns {string}
+   */
+  function provBadge(source) {
+    var d = _PROV[source] || _PROV.ml;
+    return '<span class="gw-tag prov-badge ' + d.tag + '" title="' + _esc(_t('数据来源')) + '">' +
+      _icon(d.icon, { size: 11 }) + _esc(_t(d.label)) + '</span>';
+  }
+  window.provBadge = provBadge;
+
+  /**
+   * 置信须线（轨道 + q10–q90 区间填充 + q50 中位刻度）。单机离线：表达「这批数据的离散度」。
+   * @param {{q10:number, q50?:number, q90:number, unit?:string, decimals?:number}} o
+   * @returns {string}
+   */
+  function confWhisker(o) {
+    o = o || {};
+    var lo = parseFloat(o.q10), hi = parseFloat(o.q90);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
+      return '<span class="num num-empty" title="' + _esc(_t('无置信区间')) + '">' + ENDASH + '</span>';
+    }
+    var mid = parseFloat(o.q50);
+    var midPct = Number.isFinite(mid) ? Math.max(0, Math.min(100, ((mid - lo) / (hi - lo)) * 100)) : 50;
+    var tip = _t('置信区间') + ' q10–q90: ' + lo + ' – ' + hi + (o.unit ? ' ' + normSign(o.unit) : '');
+    return '<span class="conf-whisker" title="' + _esc(tip) + '" aria-label="' + _esc(tip) + '">' +
+      '<span class="cw-track"><span class="cw-fill"></span>' +
+        '<span class="cw-mid" style="left:' + midPct.toFixed(1) + '%"></span></span>' +
+      '<span class="cw-range">' + fmtRange(lo, hi, o.unit, { decimals: o.decimals }) + '</span>' +
+      '</span>';
+  }
+  window.confWhisker = confWhisker;
+
+  /**
+   * OOD 分布内/外徽标（多通道：色 + 图标 + 文字）。
+   * @param {boolean|string} state  true / 'in_dist' = 内；false / 'out_of_dist' / 'near_boundary' = 外/边界
+   * @returns {string}
+   */
+  function oodBadge(state) {
+    if (state == null || state === '') return '';  // 未知 → 不显示（避免误判分布外）
+    var s = (state === true || state === 'in_dist' || state === 'in') ? 'in'
+          : (state === 'near_boundary') ? 'boundary' : 'out';
+    if (s === 'in') {
+      return '<span class="gw-tag ood-badge tag-success" title="' + _esc(_t('模型预测处于分布内')) + '">' +
+        _icon('check', { size: 11 }) + _esc(_t('分布内')) + '</span>';
+    }
+    if (s === 'boundary') {
+      return '<span class="gw-tag ood-badge tag-warning" title="' + _esc(_t('模型预测处于边界区域')) + '">' +
+        _icon('zap', { size: 11 }) + _esc(_t('边界')) + '</span>';
+    }
+    return '<span class="gw-tag ood-badge tag-warning" title="' + _esc(_t('模型预测处于分布外')) + '">' +
+      _icon('alert', { size: 11 }) + _esc(_t('分布外')) + '</span>';
+  }
+  window.oodBadge = oodBadge;
+
+  /**
+   * 数据新鲜度点：「基于 T₀ · 历史导入」——单机离线表达「这批数据的时点」，非实时遥测。
+   * @param {string} basisLabel  如 'T₀' / 'T₋₁'
+   * @param {string} [note]      如来源/时点说明
+   * @returns {string}
+   */
+  function freshness(basisLabel, note) {
+    return '<span class="freshness" title="' + _esc(_t('数据时点')) + '">' +
+      '<span class="freshness-dot"></span>' +
+      '<span class="freshness-basis mono">' + _esc(basisLabel || 'T₀') + '</span>' +
+      (note ? '<span class="freshness-note"> · ' + _esc(note) + '</span>' : '') +
+      '</span>';
+  }
+  window.freshness = freshness;
+
+  // 脱敏级别徽标 P0 屏蔽 / P1 扰动 / P2 裁剪 / P3 直传。
+  var _DESENS = {
+    P0: { tag: 'tag-danger',  label: 'P0 屏蔽' },
+    P1: { tag: 'tag-warning', label: 'P1 扰动' },
+    P2: { tag: 'tag-calling', label: 'P2 裁剪' },
+    P3: { tag: 'tag-draft',   label: 'P3 直传' }
+  };
+  /**
+   * @param {'P0'|'P1'|'P2'|'P3'|string} level
+   * @returns {string}
+   */
+  function desensBadge(level) {
+    var key = String(level || '').toUpperCase();
+    var d = _DESENS[key];
+    if (!d) return '';
+    return '<span class="gw-tag desens-badge ' + d.tag + '" title="' + _esc(_t('脱敏级别')) + '">' +
+      _icon('shield', { size: 11 }) + _esc(_t(d.label)) + '</span>';
+  }
+  window.desensBadge = desensBadge;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.6 gwTag — 状态/分级/优先级统一标签（硬约束映射，P3 套用不另发明）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // 优先级：高=红 / 中=琥珀 / 低=灰（告警纪律，总方案 §3.2/§4.4）。
+  var _PRIORITY = {
+    high:   { tag: 'tag-danger',  label: '高' },
+    medium: { tag: 'tag-warning', label: '中' },
+    low:    { tag: 'tag-draft',   label: '低' }
+  };
+  // 字段分级矩阵 A/B/C。
+  var _GRADE = {
+    A: { tag: 'tag-danger',  label: 'A（核心）' },
+    B: { tag: 'tag-warning', label: 'B（敏感）' },
+    C: { tag: 'tag-success', label: 'C（普通）' }
+  };
+  // 启用/禁用。
+  var _ENABLED = {
+    on:  { tag: 'tag-success', label: '启用' },
+    off: { tag: 'tag-draft',   label: '禁用' }
+  };
+
+  /**
+   * 统一标签。任务状态复用 app.js 的 taskStatusLabels/taskStatusTags（单一事实来源）。
+   * @param {'status'|'priority'|'grade'|'enabled'} kind
+   * @param {string|boolean} value
+   * @returns {string} <span class="gw-tag …"><span class="dot"></span>label</span>
+   */
+  function gwTag(kind, value) {
+    var tagCls = 'tag-draft', label = String(value == null ? '' : value), dot = true;
+    if (kind === 'status') {
+      var sl = (typeof taskStatusLabels !== 'undefined') ? taskStatusLabels : {};
+      var st = (typeof taskStatusTags !== 'undefined') ? taskStatusTags : {};
+      tagCls = st[value] || 'tag-draft';
+      label = _t(sl[value] || value);
+    } else if (kind === 'priority') {
+      var p = _PRIORITY[value] || _PRIORITY.medium;
+      tagCls = p.tag; label = _t(p.label);
+    } else if (kind === 'grade') {
+      var g = _GRADE[String(value || '').toUpperCase()];
+      if (g) { tagCls = g.tag; label = _t(g.label); }
+    } else if (kind === 'enabled') {
+      var e = (value === true || value === 1 || value === 'on') ? _ENABLED.on : _ENABLED.off;
+      tagCls = e.tag; label = _t(e.label);
+    }
+    return '<span class="gw-tag ' + tagCls + '">' + (dot ? '<span class="dot"></span>' : '') + _esc(label) + '</span>';
+  }
+  window.gwTag = gwTag;
+
+  /**
+   * 空态 = 引导动作（标题 + 一句话 + 主按钮），不裸「暂无数据」。
+   * @param {{icon?:string, title?:string, desc?:string, action?:string}} opts
+   *   action 为已组装的按钮 HTML。
+   * @returns {string}
+   */
+  function gwEmpty(opts) {
+    opts = opts || {};
+    return '<div class="gw-empty">' +
+      '<div class="gw-empty-icon">' + _icon(opts.icon || 'info', { size: 28 }) + '</div>' +
+      '<div class="gw-empty-title">' + _esc(opts.title || _t('暂无数据')) + '</div>' +
+      (opts.desc ? '<div class="gw-empty-desc">' + _esc(opts.desc) + '</div>' : '') +
+      (opts.action ? '<div class="gw-empty-action">' + opts.action + '</div>' : '') +
+      '</div>';
+  }
+  window.gwEmpty = gwEmpty;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 3.6 gwDrawer — 统一右侧详情抽屉范式（B5）：保上下文不整页跳转。
+  //     focus-trap + Esc 关 + 关闭后焦点返回触发元素；右滑入场；宽度档位统一。
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * @param {{title?:string, subtitle?:string, body?:string, actions?:string, width?:string,
+   *          icon?:string, onClose?:Function}} opts  body/actions 为已 escape 的 HTML。
+   * @returns {{close:Function, el:HTMLElement}}
+   */
+  function gwDrawer(opts) {
+    opts = opts || {};
+    var prevFocus = document.activeElement;
+    var overlay = document.createElement('div');
+    overlay.className = 'gw-drawer-overlay';
+    var w = opts.width || '480px';
+    overlay.innerHTML =
+      '<div class="gw-drawer" role="dialog" aria-modal="true" style="width:' + _esc(w) + ';max-width:92vw" tabindex="-1">' +
+        '<div class="gw-drawer-head">' +
+          '<div class="gw-drawer-titles">' +
+            '<div class="gw-drawer-title txt-1line">' +
+              (opts.icon ? _icon(opts.icon, { size: 16, cls: 'gw-drawer-title-icon' }) : '') + _esc(opts.title || '') + '</div>' +
+            (opts.subtitle ? '<div class="gw-drawer-subtitle txt-1line">' + _esc(opts.subtitle) + '</div>' : '') +
+          '</div>' +
+          '<button class="gw-drawer-close" aria-label="' + _esc(_t('关闭')) + '">' + _icon('close', { size: 16 }) + '</button>' +
+        '</div>' +
+        '<div class="gw-drawer-body">' + (opts.body || '') + '</div>' +
+        (opts.actions ? '<div class="gw-drawer-foot">' + opts.actions + '</div>' : '') +
+      '</div>';
+    document.body.appendChild(overlay);
+    var drawer = overlay.querySelector('.gw-drawer');
+
+    function close() {
+      document.removeEventListener('keydown', onKey, true);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (prevFocus && typeof prevFocus.focus === 'function') { try { prevFocus.focus(); } catch (e) {} }
+      if (typeof opts.onClose === 'function') { try { opts.onClose(); } catch (e) {} }
+    }
+    function focusables() {
+      return Array.prototype.slice.call(drawer.querySelectorAll(
+        'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+      )).filter(function (el) { return el.offsetParent !== null; });
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+      if (e.key === 'Tab') {
+        var f = focusables(); if (!f.length) { e.preventDefault(); drawer.focus(); return; }
+        var first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    }
+    var _closeGuard = true;
+    setTimeout(function() { _closeGuard = false; }, 150);
+    overlay.addEventListener('mousedown', function (e) { if (!_closeGuard && e.target === overlay) close(); });
+    overlay.querySelector('.gw-drawer-close').addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    // 入场后把焦点移进抽屉（focus-trap 起点）
+    setTimeout(function () { var f = focusables(); (f[0] || drawer).focus(); }, 30);
+    return { close: close, el: drawer };
+  }
+  window.gwDrawer = gwDrawer;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 共享：图谱节点悬停胶囊（决策中心 + 任务编辑图 共用，与工艺图谱中心保持一致）
+  // ═══════════════════════════════════════════════════════════════════════════
+  var _gwNodeTooltipEl = null;
+  function _gwEnsureNodeTooltip() {
+    if (_gwNodeTooltipEl && document.body.contains(_gwNodeTooltipEl)) return _gwNodeTooltipEl;
+    var el = document.createElement('div');
+    el.id = 'gwSharedNodeTooltip';
+    el.style.cssText =
+      'position:fixed;z-index:9999;pointer-events:none;display:none;max-width:280px;' +
+      'background:var(--color-bg-elevated,#232733);color:var(--text-primary,#DDE3EC);' +
+      'border:1px solid var(--border);border-radius:6px;padding:8px 10px;' +
+      'font-size:calc(12px * var(--font-scale));line-height:1.5;' +
+      'box-shadow:var(--shadow,0 4px 16px rgba(0,0,0,0.35))';
+    document.body.appendChild(el);
+    _gwNodeTooltipEl = el;
+    return el;
+  }
+  function _gwShowNodeTooltip(nd, evt) {
+    var el = _gwEnsureNodeTooltip();
+    var name = nd.display_name || nd.node_id || nd.node_code || '';
+    var rows =
+      '<div style="font-weight:600;margin-bottom:2px">' + _esc(name) + '</div>' +
+      '<div style="font-family:var(--font-mono);color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + _esc(nd.node_code || '') + '</div>';
+    if (nd.medium) rows += '<div style="color:var(--text-secondary)">' + _t('介质：') + _esc(nd.medium) + '</div>';
+    el.innerHTML = rows;
+    el.style.display = 'block';
+    _gwMoveNodeTooltip(evt);
+  }
+  function _gwMoveNodeTooltip(evt) {
+    if (!_gwNodeTooltipEl || _gwNodeTooltipEl.style.display === 'none') return;
+    var x = (evt && typeof evt.clientX === 'number') ? evt.clientX : 0;
+    var y = (evt && typeof evt.clientY === 'number') ? evt.clientY : 0;
+    _gwNodeTooltipEl.style.left = (x + 14) + 'px';
+    _gwNodeTooltipEl.style.top = (y + 14) + 'px';
+  }
+  function _gwHideNodeTooltip() {
+    if (_gwNodeTooltipEl) _gwNodeTooltipEl.style.display = 'none';
+  }
+  window.gwShowNodeTooltip = _gwShowNodeTooltip;
+  window.gwMoveNodeTooltip = _gwMoveNodeTooltip;
+  window.gwHideNodeTooltip = _gwHideNodeTooltip;
+
+})();

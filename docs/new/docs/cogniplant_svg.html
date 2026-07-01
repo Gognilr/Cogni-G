@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>工智策 (CogniPlant) 图标预览</title>
+    <style>
+        body {
+            background-color: #1a1e21; /* ISA-101 标准消光灰背景 */
+            color: #a0aab2;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .icon-container {
+            display: flex;
+            gap: 40px;
+            margin-bottom: 40px;
+            align-items: flex-end;
+        }
+        .icon-preview {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+        .preview-box {
+            background: #252a2e;
+            border: 1px solid #363d43;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+        }
+        .size-lg { width: 256px; height: 256px; }
+        .size-md { width: 64px; height: 64px; border-radius: 8px;}
+        .size-sm { width: 32px; height: 32px; border-radius: 6px;}
+        
+        .code-box {
+            background: #0f1214;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #2a3136;
+            width: 80%;
+            max-width: 600px;
+            position: relative;
+        }
+        textarea {
+            width: 100%;
+            height: 200px;
+            background: transparent;
+            color: #4CAF50;
+            border: none;
+            outline: none;
+            resize: none;
+            font-family: monospace;
+            font-size: 13px;
+        }
+        .btn {
+            background: #007A8A; /* 工业青色 */
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 10px;
+            transition: background 0.2s;
+        }
+        .btn:hover { background: #0093a6; }
+    </style>
+</head>
+<body>
+
+    <h2>工智策 (CogniPlant) 官方矢量标识</h2>
+    <p>设计语言：苯环拓扑 (化工底座) + 神经节点 (AI大脑) + 守恒射线 (物理规则)</p>
+
+    <div class="icon-container">
+        <!-- 大图标预览 (桌面快捷方式级别) -->
+        <div class="icon-preview">
+            <div class="preview-box size-lg" id="svg-lg"></div>
+            <span>256x256 (桌面)</span>
+        </div>
+        <!-- 中图标预览 (任务栏级别) -->
+        <div class="icon-preview">
+            <div class="preview-box size-md" id="svg-md"></div>
+            <span>64x64 (任务栏)</span>
+        </div>
+        <!-- 小图标预览 (网页/标题栏级别) -->
+        <div class="icon-preview">
+            <div class="preview-box size-sm" id="svg-sm"></div>
+            <span>32x32 (UI内嵌)</span>
+        </div>
+    </div>
+
+    <div class="code-box">
+        <!-- 核心 SVG 源代码 -->
+        <textarea id="svg-code" readonly>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="100%" height="100%">
+  <!-- ISA-101 工业底色背景 (消光深灰) -->
+  <rect width="120" height="120" rx="24" fill="#1E2327"/>
+  
+  <g transform="translate(60, 60)">
+    <!-- 1. 苯环结构 (代表化工流程底座与图谱六边形) -->
+    <!-- 顶点坐标基于 R=40 的六边形 -->
+    <polygon points="0,-40 34.64,-20 34.64,20 0,40 -34.64,20 -34.64,-20" 
+             fill="none" stroke="#4A5B66" stroke-width="4" stroke-linejoin="round"/>
+    
+    <!-- 2. 图谱连线 (Edges) 代表物流与能量的守恒汇聚 -->
+    <line x1="-34.64" y1="-20" x2="0" y2="0" stroke="#007A8A" stroke-width="2.5" stroke-dasharray="4 4" opacity="0.8"/>
+    <line x1="34.64" y1="-20" x2="0" y2="0" stroke="#007A8A" stroke-width="2.5" stroke-dasharray="4 4" opacity="0.8"/>
+    <line x1="0" y1="40" x2="0" y2="0" stroke="#007A8A" stroke-width="2.5" />
+    
+    <!-- 3. 外围节点 (Nodes) 代表设备单元 -->
+    <circle cx="-34.64" cy="-20" r="4" fill="#6A808C"/>
+    <circle cx="34.64" cy="-20" r="4" fill="#6A808C"/>
+    <circle cx="0" cy="40" r="4" fill="#00A6B4"/>
+    
+    <!-- 4. 中央守恒焦点 (AI Brain) 代表神经枢纽与计算核心 -->
+    <circle cx="0" cy="0" r="10" fill="#00A6B4" />
+    <!-- 核心内部的纯白呼吸点 -->
+    <circle cx="0" cy="0" r="3" fill="#FFFFFF"/>
+  </g>
+</svg>
+        </textarea>
+        <button class="btn" onclick="copyCode()">复制 SVG 源代码</button>
+    </div>
+
+    <script>
+        // 将 textarea 中的 SVG 代码渲染到预览框中
+        const svgCode = document.getElementById('svg-code').value;
+        document.getElementById('svg-lg').innerHTML = svgCode;
+        document.getElementById('svg-md').innerHTML = svgCode;
+        document.getElementById('svg-sm').innerHTML = svgCode;
+
+        function copyCode() {
+            const textarea = document.getElementById('svg-code');
+            textarea.select();
+            document.execCommand('copy');
+            const btn = document.querySelector('.btn');
+            btn.innerText = '复制成功！';
+            setTimeout(() => btn.innerText = '复制 SVG 源代码', 2000);
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,3819 @@
+{
+  "manifest": {
+    "pack_id": "export-1782699649872",
+    "pack_name": "本厂配置导出包",
+    "industry": "custom",
+    "version": "1.0.0",
+    "created_by": "admin",
+    "schema_version": 1,
+    "created_at": "2026-06-29T02:20:49.872Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "furnace",
+        "class_name": "加热炉",
+        "icon": "🔥",
+        "attr_template": [
+          {
+            "key": "heat_duty_mw",
+            "label": "设计热负荷",
+            "unit": "MW",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "tube_pass_count",
+            "label": "炉管组数",
+            "unit": "组",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "outlet_temp_design",
+            "label": "设计出口温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "inlet_pressure",
+            "label": "进口压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "outlet",
+          "flue_gas"
+        ],
+        "sort_order": 10
+      },
+      {
+        "class_code": "coke_drum",
+        "class_name": "焦炭塔",
+        "icon": "🏭",
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "coking_cycle_h",
+            "label": "设计生焦周期",
+            "unit": "h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "max_level_pct",
+            "label": "最大料位",
+            "unit": "%",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "overhead",
+          "coke_out",
+          "steam_in"
+        ],
+        "sort_order": 20
+      },
+      {
+        "class_code": "fractionator",
+        "class_name": "分馏塔",
+        "icon": "🗼",
+        "attr_template": [
+          {
+            "key": "tray_count",
+            "label": "理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "packing_height_m",
+            "label": "填料高度",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "side_draw_count",
+            "label": "侧线数",
+            "unit": "个",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "diameter_m",
+            "label": "塔径",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "top_vapor",
+          "side_draw_1",
+          "side_draw_2",
+          "side_draw_3",
+          "bottoms",
+          "reflux"
+        ],
+        "sort_order": 30
+      },
+      {
+        "class_code": "heat_exchanger",
+        "class_name": "换热器",
+        "icon": "🌡️",
+        "attr_template": [
+          {
+            "key": "heat_area_m2",
+            "label": "换热面积",
+            "unit": "m²",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "heat_duty_kw",
+            "label": "设计热负荷",
+            "unit": "kW",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "hot_inlet",
+          "hot_outlet",
+          "cold_inlet",
+          "cold_outlet"
+        ],
+        "sort_order": 40
+      },
+      {
+        "class_code": "pump",
+        "class_name": "泵",
+        "icon": "⚙️",
+        "attr_template": [
+          {
+            "key": "flow_m3h",
+            "label": "设计流量",
+            "unit": "m³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "head_m",
+            "label": "扬程",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet"
+        ],
+        "sort_order": 50
+      },
+      {
+        "class_code": "drum_vessel",
+        "class_name": "罐/缓冲罐",
+        "icon": "🛢️",
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "retention_time_min",
+            "label": "滞留时间设计值",
+            "unit": "min",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet",
+          "vent"
+        ],
+        "sort_order": 60
+      },
+      {
+        "class_code": "calciner",
+        "class_name": "煅烧炉",
+        "icon": "🔆",
+        "attr_template": [
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "rotation_rpm",
+            "label": "转速",
+            "unit": "rpm",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "length_m",
+            "label": "长度",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "product_out",
+          "flue_gas"
+        ],
+        "sort_order": 70
+      },
+      {
+        "class_code": "other",
+        "class_name": "其他设备",
+        "icon": "⬜",
+        "attr_template": [],
+        "ports": [
+          "inlet",
+          "outlet"
+        ],
+        "sort_order": 99
+      },
+      {
+        "class_code": "reactor",
+        "class_name": "反应器（通用）",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "residence_time_min",
+            "label": "停留时间",
+            "unit": "min",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "product",
+          "vent",
+          "jacket_in",
+          "jacket_out"
+        ],
+        "sort_order": 110
+      },
+      {
+        "class_code": "fixed_bed",
+        "class_name": "固定床反应器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "bed_volume_m3",
+            "label": "床层体积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "catalyst_type",
+            "label": "催化剂类型",
+            "type": "text",
+            "required": false
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "product"
+        ],
+        "sort_order": 112
+      },
+      {
+        "class_code": "fluidized_bed",
+        "class_name": "流化床反应器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "bed_diameter_m",
+            "label": "床径",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "gas_velocity_ms",
+            "label": "气速",
+            "unit": "m/s",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "gas_in",
+          "product",
+          "flue_gas"
+        ],
+        "sort_order": 114
+      },
+      {
+        "class_code": "tubular_reactor",
+        "class_name": "管式反应器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "tube_length_m",
+            "label": "管长",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "tube_count",
+            "label": "管数",
+            "unit": "根",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet"
+        ],
+        "sort_order": 116
+      },
+      {
+        "class_code": "packed_column",
+        "class_name": "填料塔 / 吸收塔",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "diameter_m",
+            "label": "塔径",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "packing_height_m",
+            "label": "填料高度",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "top_vapor",
+          "bottoms",
+          "solvent_in"
+        ],
+        "sort_order": 120
+      },
+      {
+        "class_code": "separator",
+        "class_name": "分离器 / 闪蒸罐",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "gas_out",
+          "liquid_out"
+        ],
+        "sort_order": 130
+      },
+      {
+        "class_code": "cyclone",
+        "class_name": "旋风分离器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "gas_flow_nm3h",
+            "label": "处理气量",
+            "unit": "Nm³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "cut_size_um",
+            "label": "切割粒径",
+            "unit": "µm",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet",
+          "gas_out",
+          "solids_out"
+        ],
+        "sort_order": 132
+      },
+      {
+        "class_code": "centrifuge",
+        "class_name": "离心机",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "capacity_m3h",
+            "label": "处理量",
+            "unit": "m³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "speed_rpm",
+            "label": "转速",
+            "unit": "rpm",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "light_phase",
+          "heavy_phase"
+        ],
+        "sort_order": 134
+      },
+      {
+        "class_code": "filter",
+        "class_name": "过滤器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "filter_area_m2",
+            "label": "过滤面积",
+            "unit": "m²",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet",
+          "filtrate_out"
+        ],
+        "sort_order": 136
+      },
+      {
+        "class_code": "compressor",
+        "class_name": "压缩机",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "flow_nm3h",
+            "label": "设计流量",
+            "unit": "Nm³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "discharge_pressure",
+            "label": "排气压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "power_kw",
+            "label": "轴功率",
+            "unit": "kW",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "suction",
+          "discharge"
+        ],
+        "sort_order": 140
+      },
+      {
+        "class_code": "turbine",
+        "class_name": "透平 / 膨胀机",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "power_kw",
+            "label": "功率",
+            "unit": "kW",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "inlet_pressure",
+            "label": "进口压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet"
+        ],
+        "sort_order": 142
+      },
+      {
+        "class_code": "cooling_tower",
+        "class_name": "冷却塔",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "circulation_m3h",
+            "label": "循环水量",
+            "unit": "m³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "approach_c",
+            "label": "逼近温差",
+            "unit": "°C",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "hot_water_in",
+          "cold_water_out",
+          "air_in"
+        ],
+        "sort_order": 150
+      },
+      {
+        "class_code": "mixer",
+        "class_name": "混合器 / 搅拌罐",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "power_kw",
+            "label": "搅拌功率",
+            "unit": "kW",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet_a",
+          "inlet_b",
+          "outlet"
+        ],
+        "sort_order": 152
+      },
+      {
+        "class_code": "crystallizer",
+        "class_name": "结晶器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "feed",
+          "product",
+          "vent"
+        ],
+        "sort_order": 154
+      },
+      {
+        "class_code": "dryer",
+        "class_name": "干燥器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "evaporation_kgh",
+            "label": "蒸发量",
+            "unit": "kg/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "wet_feed",
+          "dry_product",
+          "exhaust"
+        ],
+        "sort_order": 156
+      },
+      {
+        "class_code": "storage_tank",
+        "class_name": "储罐 / 储槽",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "design_temp_c",
+            "label": "设计温度",
+            "unit": "°C",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet",
+          "vent"
+        ],
+        "sort_order": 160
+      },
+      {
+        "class_code": "sphere",
+        "class_name": "球罐",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet",
+          "vent"
+        ],
+        "sort_order": 162
+      },
+      {
+        "class_code": "silo",
+        "class_name": "料仓 / 料斗",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "max_level_pct",
+            "label": "最大料位",
+            "unit": "%",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "discharge"
+        ],
+        "sort_order": 164
+      },
+      {
+        "class_code": "conveyor",
+        "class_name": "输送机",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "capacity_th",
+            "label": "输送能力",
+            "unit": "t/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "length_m",
+            "label": "长度",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "discharge"
+        ],
+        "sort_order": 166
+      },
+      {
+        "class_code": "control_valve",
+        "class_name": "调节阀",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "cv_value",
+            "label": "流通系数 Cv",
+            "unit": "",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "design_pressure",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet"
+        ],
+        "sort_order": 170
+      },
+      {
+        "class_code": "relief_valve",
+        "class_name": "安全阀 / 泄压阀",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "set_pressure",
+            "label": "整定压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "orifice_area_mm2",
+            "label": "喉部面积",
+            "unit": "mm²",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet",
+          "outlet"
+        ],
+        "sort_order": 172
+      },
+      {
+        "class_code": "flare",
+        "class_name": "火炬 / 烟囱",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "max_flow_kgh",
+            "label": "最大排放量",
+            "unit": "kg/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "height_m",
+            "label": "高度",
+            "unit": "m",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "inlet"
+        ],
+        "sort_order": 180
+      },
+      {
+        "class_code": "sensor",
+        "class_name": "仪表 / 传感器",
+        "icon": null,
+        "attr_template": [
+          {
+            "key": "measure_type",
+            "label": "测量类型",
+            "type": "text",
+            "required": false
+          },
+          {
+            "key": "range_low",
+            "label": "量程下限",
+            "unit": "",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "range_high",
+            "label": "量程上限",
+            "unit": "",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "process"
+        ],
+        "sort_order": 190
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "PREP",
+        "area_name": "原料预处理区",
+        "area_segment": 1,
+        "sort_order": 1,
+        "process_code": "needle_coke"
+      },
+      {
+        "area_code": "COKE",
+        "area_name": "延迟焦化区",
+        "area_segment": 2,
+        "sort_order": 2,
+        "process_code": "needle_coke"
+      },
+      {
+        "area_code": "FRAC",
+        "area_name": "分馏稳定区",
+        "area_segment": 3,
+        "sort_order": 3,
+        "process_code": "needle_coke"
+      },
+      {
+        "area_code": "CALC",
+        "area_name": "煅烧成型区",
+        "area_segment": 4,
+        "sort_order": 4,
+        "process_code": "needle_coke"
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "CALC-KILN",
+        "stage_name": "高温煅烧",
+        "area_code": "CALC",
+        "sort_order": 1,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "COKE-HEAT",
+        "stage_name": "原料加热",
+        "area_code": "COKE",
+        "sort_order": 1,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "FRAC-SEP",
+        "stage_name": "焦化产物分馏",
+        "area_code": "FRAC",
+        "sort_order": 1,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "PREP-SETTLE",
+        "stage_name": "原料沉降澄清",
+        "area_code": "PREP",
+        "sort_order": 1,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "CALC-COOL",
+        "stage_name": "冷却输送",
+        "area_code": "CALC",
+        "sort_order": 2,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "COKE-REACT",
+        "stage_name": "延迟焦化反应",
+        "area_code": "COKE",
+        "sort_order": 2,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "FRAC-COMP",
+        "stage_name": "气体压缩稳定",
+        "area_code": "FRAC",
+        "sort_order": 2,
+        "process_code": "needle_coke"
+      },
+      {
+        "stage_code": "PREP-BLEND",
+        "stage_name": "原料调合",
+        "area_code": "PREP",
+        "sort_order": 2,
+        "process_code": "needle_coke"
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "c101_top_temp",
+        "field_name": "焦化分馏塔塔顶温度",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 80,
+        "safe_range_max": 200,
+        "constraint_type": "soft",
+        "description": "焦化分馏塔（C-101）塔顶操作温度，影响轻重组分切割精度",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "calcination_temp",
+        "field_name": "回转窑煅烧温度",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "critical",
+        "masking_required": 0,
+        "safe_range_min": 1250,
+        "safe_range_max": 1450,
+        "constraint_type": "soft",
+        "description": "回转窑（K-201）煅烧温度，直接决定成品针状焦真密度与晶粒结构",
+        "is_steady_key": 1,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "dc101_top_pressure",
+        "field_name": "一号焦炭塔塔顶压力",
+        "unit": "MPa",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "constraint_type": "soft",
+        "description": "一号焦炭塔（DC-101）塔顶操作压力，关联生焦质量与操作安全裕度",
+        "is_steady_key": 1,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "dc102_top_pressure",
+        "field_name": "二号焦炭塔塔顶压力",
+        "unit": "MPa",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "constraint_type": "soft",
+        "description": "二号焦炭塔（DC-102）塔顶操作压力",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "dc103_top_pressure",
+        "field_name": "三号焦炭塔塔顶压力",
+        "unit": "MPa",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "constraint_type": "soft",
+        "description": "三号焦炭塔（DC-103）塔顶操作压力",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "density_20",
+        "field_name": "原料调合罐20℃密度",
+        "unit": "g/cm³",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0.95,
+        "safe_range_max": 1.05,
+        "constraint_type": "soft",
+        "description": "原料调合罐（T-102）出口物料20℃密度，反映原料调合配比",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "h101_outlet_temp",
+        "field_name": "一号加热炉出口温度",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 480,
+        "safe_range_max": 510,
+        "constraint_type": "soft",
+        "description": "一号加热炉（H-101）出口温度，是焦化反应深度的关键控制参数",
+        "is_steady_key": 1,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "h102_outlet_temp",
+        "field_name": "二号加热炉出口温度",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 480,
+        "safe_range_max": 510,
+        "constraint_type": "soft",
+        "description": "二号加热炉（H-102）出口温度",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_circ_oil_ccr",
+        "field_name": "焦化循环油残炭值",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 10,
+        "constraint_type": "soft",
+        "description": "焦化循环油（蜡油）残炭值",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_circ_oil_density_20",
+        "field_name": "焦化循环油密度（20℃）",
+        "unit": "g/cm³",
+        "data_type": "number",
+        "field_category": "intermediate",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0.9,
+        "safe_range_max": 1.05,
+        "constraint_type": "soft",
+        "description": "焦化循环油（蜡油）中间产物（对应图谱 SP-01 采样点）20℃密度",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_green_coke_moisture",
+        "field_name": "生针状焦水分",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "intermediate",
+        "standard_field_type": "moisture_content",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 8,
+        "constraint_type": "soft",
+        "description": "生针状焦中间产物水分含量",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_green_coke_volatile",
+        "field_name": "生针状焦挥发分",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 5,
+        "safe_range_max": 14,
+        "constraint_type": "soft",
+        "description": "生针状焦中间产物（对应图谱 SP-02 采样点）挥发分",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_light_hc_density_20",
+        "field_name": "焦化轻烃密度（20℃）",
+        "unit": "g/cm³",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0.7,
+        "safe_range_max": 0.85,
+        "constraint_type": "soft",
+        "description": "焦化轻烃产品（对应图谱 S-02 出口）20℃密度",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_light_hc_distillation",
+        "field_name": "焦化轻烃馏程范围",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "constraint_type": "soft",
+        "description": "焦化轻烃产品馏程范围（初馏点—终馏点）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_needle_coke_crystallite_size",
+        "field_name": "煅烧针状焦晶粒尺寸Lc",
+        "unit": "nm",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 25,
+        "safe_range_max": 50,
+        "constraint_type": "soft",
+        "description": "成品煅烧针状焦晶粒尺寸 Lc，决定石墨化性能（规格窗 [25,50]nm 为初始种子，待专家审核校准）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_needle_coke_cte",
+        "field_name": "煅烧针状焦热膨胀系数",
+        "unit": "10⁻⁶/℃",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "critical",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 2.5,
+        "constraint_type": "soft",
+        "description": "成品煅烧针状焦热膨胀系数 CTE，石墨电极关键性能指标（高度商业敏感；规格窗 [0,2.5]×10⁻⁶/℃ 为初始种子，待专家审核校准）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_needle_coke_sulfur",
+        "field_name": "煅烧针状焦硫含量",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "constraint_type": "soft",
+        "description": "成品煅烧针状焦硫含量",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "prod_needle_coke_true_density",
+        "field_name": "煅烧针状焦真密度",
+        "unit": "g/cm³",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": "density",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 2.12,
+        "safe_range_max": 2.18,
+        "constraint_type": "soft",
+        "description": "成品煅烧针状焦（对应图谱 S-01 出口）真密度，核心出厂质量指标",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "120.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "recycle_ratio",
+        "field_name": "循环油缓冲罐循环比",
+        "unit": null,
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "constraint_type": "soft",
+        "description": "循环油缓冲罐（T-103）回炼循环比，影响装置整体物料平衡",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fcc_slurry_ash",
+        "field_name": "FCC油浆灰分",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 0.5,
+        "constraint_type": "soft",
+        "description": "FCC油浆原料灰分检验值，反映催化剂细粉残留水平",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fcc_slurry_ccr",
+        "field_name": "FCC油浆残炭值",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 15,
+        "constraint_type": "soft",
+        "description": "FCC油浆原料康氏残炭值检验值，关联生焦产率",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fcc_slurry_density_20",
+        "field_name": "FCC油浆20℃密度",
+        "unit": "g/cm³",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0.92,
+        "safe_range_max": 1.02,
+        "constraint_type": "soft",
+        "description": "FCC油浆原料20℃密度检验值（对应图谱 F-01 进料口）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fcc_slurry_sulfur",
+        "field_name": "FCC油浆硫含量",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 3,
+        "constraint_type": "soft",
+        "description": "FCC油浆原料硫含量检验值，影响产品硫分及环保排放",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fuel_gas_h2s",
+        "field_name": "燃料气硫化氢含量",
+        "unit": "mg/Nm³",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 0,
+        "safe_range_max": 200,
+        "constraint_type": "soft",
+        "description": "加热炉燃料气硫化氢含量检验值，环保排放监控指标",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "rm_fuel_gas_heat_value",
+        "field_name": "燃料气低位发热值",
+        "unit": "MJ/Nm³",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 30,
+        "safe_range_max": 50,
+        "constraint_type": "soft",
+        "description": "加热炉燃料气低位发热值检验值（对应图谱 F-02 燃料气接入口）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": "0.0",
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "t101_interface_level",
+        "field_name": "澄清沉降罐油渣界位",
+        "unit": "%",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": 10,
+        "safe_range_max": 60,
+        "constraint_type": "soft",
+        "description": "澄清沉降罐（T-101）油渣界位，控制沉降脱固效果与底渣排放（界位过高催化剂细粉夹带、过低有效容积浪费）",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "t101_settling_temp",
+        "field_name": "澄清沉降罐温度",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": 80,
+        "safe_range_max": 120,
+        "constraint_type": "soft",
+        "description": "澄清沉降罐（T-101）操作温度，影响油浆黏度与重力沉降脱固速率",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "true_density",
+        "field_name": "针状焦冷却仓真密度",
+        "unit": "g/cm³",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "density",
+        "sensitivity_level": "high",
+        "masking_required": 0,
+        "safe_range_min": 2.1,
+        "safe_range_max": 2.2,
+        "constraint_type": "soft",
+        "description": "针状焦冷却输送仓（T-201）下料真密度抽检值",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "v101_discharge_press",
+        "field_name": "气体压缩稳定出口压力",
+        "unit": "MPa",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "masking_required": 0,
+        "safe_range_min": 1,
+        "safe_range_max": 1.6,
+        "constraint_type": "soft",
+        "description": "气体压缩稳定单元（V-101）出口压力，为焦化富气稳定分离与轻烃回收提供压力条件",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "field_code": "v101_interstage_temp",
+        "field_name": "气体压缩稳定级间温度",
+        "unit": "℃",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "masking_required": 0,
+        "safe_range_min": 40,
+        "safe_range_max": 90,
+        "constraint_type": "soft",
+        "description": "气体压缩稳定单元（V-101）压缩级间温度，过高影响压缩效率与设备安全、过低易凝液带液",
+        "is_steady_key": 0,
+        "precision_abs": null,
+        "test_method": null,
+        "aliases_json": null,
+        "monotonic_json": null,
+        "process_code": "needle_coke"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "c101_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "焦化分馏塔塔顶温度——专家据此调节切割精度，需可逆还原"
+      },
+      {
+        "field_code": "calcination_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "回转窑煅烧温度——核心工艺调节参数，需可逆还原"
+      },
+      {
+        "field_code": "dc101_top_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "一号焦炭塔塔顶压力——操作调节参数，需可逆还原"
+      },
+      {
+        "field_code": "dc102_top_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "二号焦炭塔塔顶压力——操作调节参数，需可逆还原"
+      },
+      {
+        "field_code": "dc103_top_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "三号焦炭塔塔顶压力——操作调节参数，需可逆还原"
+      },
+      {
+        "field_code": "density_20",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "原料调合罐20℃密度——调合配比反馈参数，需可逆还原"
+      },
+      {
+        "field_code": "h101_outlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "一号加热炉出口温度——焦化反应深度关键调节参数，需可逆还原"
+      },
+      {
+        "field_code": "h102_outlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "二号加热炉出口温度——焦化反应深度关键调节参数，需可逆还原"
+      },
+      {
+        "field_code": "prod_circ_oil_ccr",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "焦化循环油残炭值——中间产物指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_circ_oil_density_20",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "焦化循环油密度（20℃）——中间产物指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_green_coke_moisture",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "生针状焦水分——中间产物指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_green_coke_volatile",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "生针状焦挥发分——中间产物指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_light_hc_density_20",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "焦化轻烃密度（20℃）——常规质量指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_light_hc_distillation",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "焦化轻烃馏程范围——常规质量指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_needle_coke_crystallite_size",
+        "field_category": "product",
+        "classification": "C",
+        "notes": "煅烧针状焦晶粒尺寸 Lc——决定石墨化性能的机密规格，绝不外发"
+      },
+      {
+        "field_code": "prod_needle_coke_cte",
+        "field_category": "product",
+        "classification": "C",
+        "notes": "煅烧针状焦热膨胀系数 CTE——石墨电极关键性能机密，绝不外发"
+      },
+      {
+        "field_code": "prod_needle_coke_sulfur",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "煅烧针状焦硫含量——常规质量指标，可脱敏外发"
+      },
+      {
+        "field_code": "prod_needle_coke_true_density",
+        "field_category": "product",
+        "classification": "C",
+        "notes": "煅烧针状焦真密度——核心出厂质量机密，绝不外发给外部大模型"
+      },
+      {
+        "field_code": "recycle_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "循环油缓冲罐循环比——物料平衡调节参数，需可逆还原"
+      },
+      {
+        "field_code": "rm_fcc_slurry_ash",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "FCC油浆灰分——可脱敏外发，仅保留代号"
+      },
+      {
+        "field_code": "rm_fcc_slurry_ccr",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "FCC油浆残炭值——可脱敏外发，仅保留代号"
+      },
+      {
+        "field_code": "rm_fcc_slurry_density_20",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "FCC油浆20℃密度——可脱敏外发，仅保留代号"
+      },
+      {
+        "field_code": "rm_fcc_slurry_sulfur",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "FCC油浆硫含量——可脱敏外发，仅保留代号"
+      },
+      {
+        "field_code": "rm_fuel_gas_h2s",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "燃料气硫化氢含量——可脱敏外发，仅保留代号"
+      },
+      {
+        "field_code": "rm_fuel_gas_heat_value",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "燃料气低位发热值——可脱敏外发，仅保留代号"
+      },
+      {
+        "field_code": "t101_interface_level",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "澄清沉降罐油渣界位——沉降脱固调节参数，需可逆还原"
+      },
+      {
+        "field_code": "t101_settling_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "澄清沉降罐温度——沉降工况调节参数，需可逆还原"
+      },
+      {
+        "field_code": "true_density",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "针状焦冷却仓真密度（在线抽检）——质量调控反馈，需可逆还原"
+      },
+      {
+        "field_code": "v101_discharge_press",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "气体压缩稳定出口压力——压缩稳定操作调节参数，需可逆还原"
+      },
+      {
+        "field_code": "v101_interstage_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "气体压缩稳定级间温度——压缩工况调节参数，需可逆还原"
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-NEEDLE-COKE",
+        "product_name": "煅烧针状焦",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "经回转窑（K-201）高温煅烧后的成品针状焦，是石墨电极的关键原料（对应图谱 T-201 → S-01）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "prod_needle_coke_true_density",
+            "field_name": "真密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "prod_needle_coke_crystallite_size",
+            "field_name": "晶粒尺寸Lc",
+            "unit": "nm",
+            "sort_order": 2
+          },
+          {
+            "field_code": "prod_needle_coke_cte",
+            "field_name": "热膨胀系数CTE",
+            "unit": "10⁻⁶/℃",
+            "sort_order": 3
+          },
+          {
+            "field_code": "prod_needle_coke_sulfur",
+            "field_name": "硫含量",
+            "unit": "%",
+            "sort_order": 4
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-LIGHT-HC",
+        "product_name": "焦化轻烃（汽柴油组分）",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "气体压缩稳定单元（V-101）产出的轻烃组分，外送至下游加工装置（对应图谱 V-101 → S-02）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "prod_light_hc_density_20",
+            "field_name": "密度（20℃）",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "prod_light_hc_distillation",
+            "field_name": "馏程范围",
+            "unit": "℃",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-CIRC-OIL",
+        "product_name": "焦化循环油（蜡油）",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "焦化分馏塔（C-101）塔底循环油/蜡油，部分回炼至加热炉、部分作为中间产物外送（对应图谱 T-103 → SP-01）",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "prod_circ_oil_density_20",
+            "field_name": "密度（20℃）",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "prod_circ_oil_ccr",
+            "field_name": "残炭值",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-GREEN-COKE",
+        "product_name": "生针状焦",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "焦炭塔（DC-101/102/103）生成的生针状焦（含挥发分），煅烧前的中间产物（对应图谱 DC-103 → SP-02）",
+        "sort_order": 4,
+        "metrics": [
+          {
+            "field_code": "prod_green_coke_volatile",
+            "field_name": "挥发分",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "prod_green_coke_moisture",
+            "field_name": "水分",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-FCC-SLURRY",
+        "material_name": "FCC油浆（催化裂化油浆）",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "催化裂化装置副产油浆，经沉降脱除催化剂细粉后作为针状焦生产主原料（对应图谱 F-01 → T-101）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "rm_fcc_slurry_density_20",
+            "field_name": "20℃密度",
+            "unit": "g/cm³",
+            "sort_order": 1,
+            "description": "原料油浆在20℃下的密度，反映原料族组成"
+          },
+          {
+            "field_code": "rm_fcc_slurry_sulfur",
+            "field_name": "硫含量",
+            "unit": "%",
+            "sort_order": 2,
+            "description": "原料硫含量，影响产品硫分及环保排放"
+          },
+          {
+            "field_code": "rm_fcc_slurry_ccr",
+            "field_name": "残炭值",
+            "unit": "%",
+            "sort_order": 3,
+            "description": "康氏残炭值，关联生焦产率"
+          },
+          {
+            "field_code": "rm_fcc_slurry_ash",
+            "field_name": "灰分",
+            "unit": "%",
+            "sort_order": 4,
+            "description": "催化剂细粉残留水平，影响成品焦灰分"
+          }
+        ]
+      },
+      {
+        "material_code": "RM-FUEL-GAS",
+        "material_name": "燃料气",
+        "material_category": "燃料/公用工程",
+        "default_unit": "Nm³",
+        "description": "加热炉燃烧用燃料气，维持原料加热炉出口温度（对应图谱 F-02 → H-101/H-102）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "rm_fuel_gas_heat_value",
+            "field_name": "低位发热值",
+            "unit": "MJ/Nm³",
+            "sort_order": 1,
+            "description": "燃料气热值，影响加热炉燃烧效率与出口温度稳定性"
+          },
+          {
+            "field_code": "rm_fuel_gas_h2s",
+            "field_name": "硫化氢含量",
+            "unit": "mg/Nm³",
+            "sort_order": 2,
+            "description": "燃料气中H2S含量，环保排放监控指标"
+          }
+        ]
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "GLOBAL-ENERGY-BALANCE",
+        "rule_name": "能量平衡闭合约束",
+        "rule_type": "energy_balance",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "任一节点进出能量流偏差 > ±5% 视为能量不守恒",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "通用安全网：按图谱能量边(edge_type=energy 的 flow_quantity)对每个节点核算进出能量流，偏差超过 ±5% 时预警(能量守恒)，与物料平衡对称。能量流数据稀疏时静默跳过，与具体介质无关。"
+      },
+      {
+        "rule_code": "GLOBAL-FLAMMABILITY-MARGIN",
+        "rule_name": "燃爆裕度约束",
+        "rule_type": "flammability_margin",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "可燃介质环境下氧含量接近其爆炸区间(LEL/UEL) 或落入区间时预警；可燃介质温度≥自燃点时预警",
+        "lower_bound": null,
+        "upper_bound": 20,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "平台安全网：按图谱边介质(medium)归一匹配燃爆属性库——若任务含氧含量类指标且其值落入该可燃介质 [LEL, UEL] 体积%区间或距边界 < 20%(可配)即预警；无氧含量数据时以\"可燃介质 + 温度≥自燃点\"兜底。按物质危险性自动生效，与具体装置无关。"
+      },
+      {
+        "rule_code": "GLOBAL-MASS-BALANCE",
+        "rule_name": "物料平衡闭合约束",
+        "rule_type": "mass_balance",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "任一节点进出物料流量偏差 > ±5% 视为质量不守恒",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "通用安全网：按图谱边 flow_quantity 对每个节点核算进出物料流量，偏差超过 ±5% 时预警(质量守恒)。与具体介质无关。"
+      },
+      {
+        "rule_code": "GLOBAL-PHYSICAL-SANITY",
+        "rule_name": "物理合理性约束",
+        "rule_type": "physical_sanity",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "百分比类指标须 0–100；浓度/密度/流量/绝对压力须非负",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "通用安全网：按字段单位做物理合理性兜底——百分比(%)类指标必须落在 0–100，浓度/密度/流量/绝对压力类不得为负。与具体参数无关。"
+      },
+      {
+        "rule_code": "GLOBAL-RATE-SPIKE",
+        "rule_name": "变化率突变约束",
+        "rule_type": "rate_spike",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "任一参数相邻时间点变化幅度 > 其量程的 30% 视为突变",
+        "lower_bound": null,
+        "upper_bound": 30,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "通用安全网：复用时序导数，对每个参数计算相邻时间点(T₀ vs T-1)变化幅度占量程(safe_range 跨度)百分比，超过 30% 时预警，是 GLOBAL-STEP-CHANGE(建议侧)在真实运行数据侧的补充。时序不全时静默跳过，与具体参数无关。"
+      },
+      {
+        "rule_code": "GLOBAL-SP-DEVIATION",
+        "rule_name": "设定值-实际值偏差约束",
+        "rule_type": "deviation_control",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "实际值偏离设定值 > 量程的 15% 提示控制回路异常",
+        "lower_bound": null,
+        "upper_bound": 15,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "通用安全网：实际值与设定值之差超过该参数量程的 15% 时预警，提示控制回路可能异常。纯相对量，与具体参数无关。"
+      },
+      {
+        "rule_code": "GLOBAL-STEP-CHANGE",
+        "rule_name": "单次调整幅度约束",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "任一参数单次设定值调整幅度 > 其量程(安全区间跨度)的 20% 须经安全确认",
+        "lower_bound": null,
+        "upper_bound": 20,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "通用安全网：建议值相对当前值的调整幅度超过该参数量程(safe_range 上下界之差)的 20% 时阻断，防止大阶跃引发工艺/设备风险。用占量程百分比判定，与具体参数无关。"
+      },
+      {
+        "rule_code": "GLOBAL-SUSTAINED-VIOLATION",
+        "rule_name": "持续越限升级约束",
+        "rule_type": "sustained_violation",
+        "target_scope_type": "global",
+        "target_scope_code": "*",
+        "trigger_expression": "某参数在 T-2/T-1/T₀ 连续 3 个时间点均超出其安全区间 → 由预警升级为阻断",
+        "lower_bound": null,
+        "upper_bound": 3,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "通用安全网：参数在最近连续 3 个时间点(T-2/T-1/T₀)都超出其自身 safe_range 时升级为阻断。结合时序与各字段自带区间，与具体参数无关。"
+      },
+      {
+        "rule_code": "RULE-EMISSION-FUELGAS-H2S",
+        "rule_name": "燃料气硫化氢含量排放约束",
+        "rule_type": "emission_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "rm_fuel_gas_h2s",
+        "trigger_expression": "rm_fuel_gas_h2s > 200",
+        "lower_bound": null,
+        "upper_bound": 200,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "加热炉燃料气中硫化氢含量是环保排放监控指标，超标将导致烟气污染物超标排放风险"
+      },
+      {
+        "rule_code": "RULE-ENERGY-FUELGAS-COKE",
+        "rule_name": "延迟焦化区燃料气消耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "COKE",
+        "trigger_expression": "燃料气消耗量不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "延迟焦化区（COKE）加热炉为主要燃料气消耗单元，超定额消耗提示能源管理人员关注"
+      },
+      {
+        "rule_code": "RULE-FORBIDDEN-CALC-TEMP-STEP",
+        "rule_name": "煅烧温度禁止单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "K-201",
+        "trigger_expression": "禁止在无安全确认流程的情况下，单次调整回转窑煅烧温度设定值超过 20℃",
+        "lower_bound": -20,
+        "upper_bound": 20,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "煅烧温度大幅阶跃调整易引发窑内热应力骤变及产品批次质量剧烈波动，任何超过 ±20℃ 的单次调整须先走安全确认流程"
+      },
+      {
+        "rule_code": "RULE-LIMIT-C101-TOP-TEMP",
+        "rule_name": "焦化分馏塔塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "c101_top_temp",
+        "trigger_expression": "c101_top_temp < 80 OR c101_top_temp > 200",
+        "lower_bound": 80,
+        "upper_bound": 200,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "焦化分馏塔（C-101）塔顶操作温度影响轻重组分切割精度，越限将导致馏分质量波动"
+      },
+      {
+        "rule_code": "RULE-LIMIT-DENSITY-20",
+        "rule_name": "原料调合罐20℃密度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "density_20",
+        "trigger_expression": "density_20 < 0.95 OR density_20 > 1.05",
+        "lower_bound": 0.95,
+        "upper_bound": 1.05,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "原料调合罐（T-102）出口物料20℃密度反映原料调合配比，偏离工艺窗口提示调合策略需复核，将传导至焦化反应深度与生焦质量"
+      },
+      {
+        "rule_code": "RULE-LIMIT-GREEN-COKE-VOLATILE",
+        "rule_name": "生针状焦挥发分限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "prod_green_coke_volatile",
+        "trigger_expression": "prod_green_coke_volatile < 5 OR prod_green_coke_volatile > 14",
+        "lower_bound": 5,
+        "upper_bound": 14,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "生针状焦（焦炭塔产出）挥发分是煅烧前的关键中间质量指标，过高将加剧煅烧失重与窑内热负荷波动，过低提示焦化反应过深"
+      },
+      {
+        "rule_code": "RULE-LIMIT-H101-OUTLET-TEMP",
+        "rule_name": "一号加热炉出口温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "h101_outlet_temp",
+        "trigger_expression": "h101_outlet_temp < 480 OR h101_outlet_temp > 510",
+        "lower_bound": 480,
+        "upper_bound": 510,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "一号加热炉（H-101）出口温度是焦化反应深度的关键控制参数，超出工艺限值将影响转化率与产品分布"
+      },
+      {
+        "rule_code": "RULE-LIMIT-H102-OUTLET-TEMP",
+        "rule_name": "二号加热炉出口温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "h102_outlet_temp",
+        "trigger_expression": "h102_outlet_temp < 480 OR h102_outlet_temp > 510",
+        "lower_bound": 480,
+        "upper_bound": 510,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "二号加热炉（H-102）出口温度限值，与一号炉联动控制焦化反应深度"
+      },
+      {
+        "rule_code": "RULE-LIMIT-NEEDLE-COKE-SULFUR",
+        "rule_name": "煅烧针状焦硫含量限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "prod_needle_coke_sulfur",
+        "trigger_expression": "prod_needle_coke_sulfur > 1",
+        "lower_bound": null,
+        "upper_bound": 1,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "成品煅烧针状焦硫含量超过1%将影响石墨电极性能并提升下游石墨化产气风险，超限提示复检并回溯原料硫分"
+      },
+      {
+        "rule_code": "RULE-LIMIT-RECYCLE-RATIO",
+        "rule_name": "循环油缓冲罐循环比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "recycle_ratio",
+        "trigger_expression": "recycle_ratio < 0 OR recycle_ratio > 5",
+        "lower_bound": 0,
+        "upper_bound": 5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "循环油缓冲罐（T-103）回炼循环比影响装置整体物料平衡与焦化深度，超出常规操作区间提示复核回炼策略"
+      },
+      {
+        "rule_code": "RULE-LIMIT-T101-INTERFACE",
+        "rule_name": "澄清沉降罐油渣界位限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "t101_interface_level",
+        "trigger_expression": "t101_interface_level < 10 OR t101_interface_level > 60",
+        "lower_bound": 10,
+        "upper_bound": 60,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "澄清沉降罐（T-101）油渣界位过高催化剂细粉夹带进调合罐（传导至成品灰分）、过低有效沉降容积浪费，偏离窗口提示复核排渣"
+      },
+      {
+        "rule_code": "RULE-LIMIT-T101-SETTLE-TEMP",
+        "rule_name": "澄清沉降罐温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "t101_settling_temp",
+        "trigger_expression": "t101_settling_temp < 80 OR t101_settling_temp > 120",
+        "lower_bound": 80,
+        "upper_bound": 120,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "澄清沉降罐（T-101）温度影响油浆黏度与重力沉降脱固速率，偏离窗口将降低脱固效果，提示复核保温/加热"
+      },
+      {
+        "rule_code": "RULE-LIMIT-T201-TRUE-DENSITY",
+        "rule_name": "针状焦冷却仓真密度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "true_density",
+        "trigger_expression": "true_density < 2.10 OR true_density > 2.20",
+        "lower_bound": 2.1,
+        "upper_bound": 2.2,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "针状焦冷却输送仓（T-201）下料真密度抽检值是出厂质量的核心前置指标，超限提示需复检"
+      },
+      {
+        "rule_code": "RULE-LIMIT-V101-INTERSTAGE",
+        "rule_name": "气体压缩稳定级间温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "v101_interstage_temp",
+        "trigger_expression": "v101_interstage_temp < 40 OR v101_interstage_temp > 90",
+        "lower_bound": 40,
+        "upper_bound": 90,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "气体压缩稳定单元（V-101）压缩级间温度过高降低压缩效率并威胁设备安全、过低易凝液带液，偏离窗口提示复核级间冷却"
+      },
+      {
+        "rule_code": "RULE-LOAD-CALC-KILN",
+        "rule_name": "高温煅烧工段负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "CALC-KILN",
+        "trigger_expression": "回转窑投料量不超过设计能力的 105%",
+        "lower_bound": null,
+        "upper_bound": 105,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "高温煅烧工段（CALC-KILN）投料超载将导致窑内停留时间不足、煅烧不充分"
+      },
+      {
+        "rule_code": "RULE-LOAD-COKE-HEAT",
+        "rule_name": "原料加热工段负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "COKE-HEAT",
+        "trigger_expression": "加热炉总进料负荷不超过设计额定值的 110%",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "原料加热工段（COKE-HEAT）两台加热炉并行运行，总负荷超额定值将导致出口温度难以稳定控制"
+      },
+      {
+        "rule_code": "RULE-RAWMAT-FCC-ASH",
+        "rule_name": "FCC油浆灰分约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "rm_fcc_slurry_ash",
+        "trigger_expression": "rm_fcc_slurry_ash > 0.5",
+        "lower_bound": null,
+        "upper_bound": 0.5,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "FCC油浆灰分反映催化剂细粉残留水平，超标将直接传导至成品针状焦灰分指标，需关注沉降脱固效果与采购批次质量"
+      },
+      {
+        "rule_code": "RULE-RAWMAT-FCC-CCR",
+        "rule_name": "FCC油浆残炭值约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "rm_fcc_slurry_ccr",
+        "trigger_expression": "rm_fcc_slurry_ccr < 0 OR rm_fcc_slurry_ccr > 15",
+        "lower_bound": 0,
+        "upper_bound": 15,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "FCC油浆康氏残炭值关联生焦产率，超出常规波动范围时建议结合调合策略复核配比"
+      },
+      {
+        "rule_code": "RULE-RAWMAT-FCC-SULFUR",
+        "rule_name": "FCC油浆硫含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "rm_fcc_slurry_sulfur",
+        "trigger_expression": "rm_fcc_slurry_sulfur > 3",
+        "lower_bound": null,
+        "upper_bound": 3,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "FCC油浆原料硫含量过高将直接传导至成品针状焦硫分及装置环保排放，需关注采购批次质量"
+      },
+      {
+        "rule_code": "RULE-SAFETY-CALC-TEMP",
+        "rule_name": "回转窑煅烧温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "calcination_temp",
+        "trigger_expression": "calcination_temp < 1250 OR calcination_temp > 1450",
+        "lower_bound": 1250,
+        "upper_bound": 1450,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "回转窑（K-201）煅烧温度直接决定成品针状焦真密度与晶粒结构，越限将导致批次报废甚至设备安全风险，命中后阻断分析流程并要求人工确认"
+      },
+      {
+        "rule_code": "RULE-SAFETY-DC101-PRESSURE",
+        "rule_name": "一号焦炭塔塔顶压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "dc101_top_pressure",
+        "trigger_expression": "dc101_top_pressure < 0 OR dc101_top_pressure > 1",
+        "lower_bound": 0,
+        "upper_bound": 1,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "一号焦炭塔（DC-101）塔顶操作压力关联生焦质量与操作安全裕度，超出设计安全边界须立即阻断并人工复核"
+      },
+      {
+        "rule_code": "RULE-SAFETY-DC102-PRESSURE",
+        "rule_name": "二号焦炭塔塔顶压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "dc102_top_pressure",
+        "trigger_expression": "dc102_top_pressure < 0 OR dc102_top_pressure > 1",
+        "lower_bound": 0,
+        "upper_bound": 1,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "二号焦炭塔（DC-102）塔顶操作压力关联生焦质量与操作安全裕度，与 DC-101 同构并行运行，超出设计安全边界须立即阻断并人工复核"
+      },
+      {
+        "rule_code": "RULE-SAFETY-DC103-PRESSURE",
+        "rule_name": "三号焦炭塔塔顶压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "dc103_top_pressure",
+        "trigger_expression": "dc103_top_pressure < 0 OR dc103_top_pressure > 1",
+        "lower_bound": 0,
+        "upper_bound": 1,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "三号焦炭塔（DC-103）塔顶操作压力关联生焦质量与操作安全裕度，与 DC-101 同构并行运行，超出设计安全边界须立即阻断并人工复核"
+      },
+      {
+        "rule_code": "RULE-SAFETY-V101-DISCHARGE",
+        "rule_name": "气体压缩稳定出口压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "v101_discharge_press",
+        "trigger_expression": "v101_discharge_press < 1.0 OR v101_discharge_press > 1.6",
+        "lower_bound": 1,
+        "upper_bound": 1.6,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "气体压缩稳定单元（V-101）出口压力为焦化富气稳定分离提供压力条件并关联压缩机/容器承压安全，越出设计安全边界须阻断并人工复核"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "c101_top_temp",
+        "param_name": "焦化分馏塔塔顶温度",
+        "min_value": 0,
+        "max_value": 280,
+        "unit": "℃"
+      },
+      {
+        "param_code": "calcination_temp",
+        "param_name": "回转窑煅烧温度",
+        "min_value": 600,
+        "max_value": 1500,
+        "unit": "℃"
+      },
+      {
+        "param_code": "dc101_top_pressure",
+        "param_name": "一号焦炭塔塔顶压力",
+        "min_value": 0,
+        "max_value": 1.6,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "dc102_top_pressure",
+        "param_name": "二号焦炭塔塔顶压力",
+        "min_value": 0,
+        "max_value": 1.6,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "dc103_top_pressure",
+        "param_name": "三号焦炭塔塔顶压力",
+        "min_value": 0,
+        "max_value": 1.6,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "density_20",
+        "param_name": "原料调合罐20℃密度",
+        "min_value": 0.8,
+        "max_value": 1.2,
+        "unit": "g/cm³"
+      },
+      {
+        "param_code": "h101_outlet_temp",
+        "param_name": "一号加热炉出口温度",
+        "min_value": 200,
+        "max_value": 540,
+        "unit": "℃"
+      },
+      {
+        "param_code": "h102_outlet_temp",
+        "param_name": "二号加热炉出口温度",
+        "min_value": 200,
+        "max_value": 540,
+        "unit": "℃"
+      },
+      {
+        "param_code": "recycle_ratio",
+        "param_name": "循环油缓冲罐循环比",
+        "min_value": 0,
+        "max_value": 8,
+        "unit": ""
+      },
+      {
+        "param_code": "t101_interface_level",
+        "param_name": "澄清沉降罐油渣界位",
+        "min_value": 0,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "t101_settling_temp",
+        "param_name": "澄清沉降罐温度",
+        "min_value": 40,
+        "max_value": 160,
+        "unit": "℃"
+      },
+      {
+        "param_code": "true_density",
+        "param_name": "针状焦冷却仓真密度",
+        "min_value": 1.9,
+        "max_value": 2.3,
+        "unit": "g/cm³"
+      },
+      {
+        "param_code": "v101_discharge_press",
+        "param_name": "气体压缩稳定出口压力",
+        "min_value": 0,
+        "max_value": 2.5,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "v101_interstage_temp",
+        "param_name": "气体压缩稳定级间温度",
+        "min_value": 0,
+        "max_value": 150,
+        "unit": "℃"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "coking",
+        "label": "生焦",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "decoking",
+        "label": "除焦/烧焦",
+        "applies_to_class": null,
+        "sort_order": 2
+      },
+      {
+        "code": "steam_strip",
+        "label": "汽提",
+        "applies_to_class": null,
+        "sort_order": 3
+      },
+      {
+        "code": "cooldown",
+        "label": "冷却",
+        "applies_to_class": null,
+        "sort_order": 4
+      },
+      {
+        "code": "maintenance",
+        "label": "检修",
+        "applies_to_class": null,
+        "sort_order": 5
+      },
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 6
+      }
+    ],
+    "graph_nodes": [
+      {
+        "node_id": "alk-f01",
+        "node_type": "source",
+        "display_name": "异丁烷进料口",
+        "node_code": "F-01",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "x": 80,
+        "y": 160,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "t/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-f02",
+        "node_type": "source",
+        "display_name": "混合C4烯烃进料口",
+        "node_code": "F-02",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "x": 80,
+        "y": 340,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "t/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-r101",
+        "node_type": "reactor",
+        "display_name": "烷基化反应器",
+        "node_code": "R-101",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "x": 320,
+        "y": 250,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "℃",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-v101",
+        "node_type": "tank",
+        "display_name": "酸沉降罐",
+        "node_code": "V-101",
+        "parent_area_code": "ALK-SEP",
+        "parent_stage_code": "ALK-SEP-SETTLE",
+        "x": 540,
+        "y": 250,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "",
+        "linked_field_code": null,
+        "equipment_class": "drum_vessel",
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-c101",
+        "node_type": "fractionator",
+        "display_name": "脱异丁烷塔",
+        "node_code": "C-101",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "x": 760,
+        "y": 250,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "℃",
+        "linked_field_code": null,
+        "equipment_class": "fractionator",
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-sp01",
+        "node_type": "sample",
+        "display_name": "烷基化油采样点",
+        "node_code": "SP-01",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "x": 760,
+        "y": 440,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": null,
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-s01",
+        "node_type": "sink",
+        "display_name": "烷基化油出口",
+        "node_code": "S-01",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "x": 980,
+        "y": 250,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "t/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "nc-f01",
+        "node_type": "source",
+        "display_name": "FCC油浆进料口",
+        "node_code": "F-01",
+        "parent_area_code": "PREP",
+        "parent_stage_code": "PREP-SETTLE",
+        "x": 80,
+        "y": 200,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "t/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-t101",
+        "node_type": "tank",
+        "display_name": "澄清沉降罐",
+        "node_code": "T-101",
+        "parent_area_code": "PREP",
+        "parent_stage_code": "PREP-SETTLE",
+        "x": 260,
+        "y": 200,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": null,
+        "linked_field_code": null,
+        "equipment_class": "drum_vessel",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-t102",
+        "node_type": "tank",
+        "display_name": "原料调合罐",
+        "node_code": "T-102",
+        "parent_area_code": "PREP",
+        "parent_stage_code": "PREP-BLEND",
+        "x": 440,
+        "y": 200,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "g/cm³",
+        "linked_field_code": null,
+        "equipment_class": "drum_vessel",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-f02",
+        "node_type": "source",
+        "display_name": "燃料气接入口",
+        "node_code": "F-02",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-HEAT",
+        "x": 260,
+        "y": 440,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "Nm³/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-h101",
+        "node_type": "furnace",
+        "display_name": "一号加热炉",
+        "node_code": "H-101",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-HEAT",
+        "x": 620,
+        "y": 120,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "℃",
+        "linked_field_code": null,
+        "equipment_class": "furnace",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-h102",
+        "node_type": "furnace",
+        "display_name": "二号加热炉",
+        "node_code": "H-102",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-HEAT",
+        "x": 620,
+        "y": 320,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "℃",
+        "linked_field_code": null,
+        "equipment_class": "furnace",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-dc101",
+        "node_type": "coke-drum",
+        "display_name": "一号焦炭塔",
+        "node_code": "DC-101",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-REACT",
+        "x": 820,
+        "y": 60,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "MPa",
+        "linked_field_code": null,
+        "equipment_class": "coke_drum",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-dc102",
+        "node_type": "coke-drum",
+        "display_name": "二号焦炭塔",
+        "node_code": "DC-102",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-REACT",
+        "x": 820,
+        "y": 220,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "MPa",
+        "linked_field_code": null,
+        "equipment_class": "coke_drum",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-dc103",
+        "node_type": "coke-drum",
+        "display_name": "三号焦炭塔",
+        "node_code": "DC-103",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-REACT",
+        "x": 820,
+        "y": 380,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "MPa",
+        "linked_field_code": null,
+        "equipment_class": "coke_drum",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-sp02",
+        "node_type": "sample",
+        "display_name": "生针状焦采样点",
+        "node_code": "SP-02",
+        "parent_area_code": "COKE",
+        "parent_stage_code": "COKE-REACT",
+        "x": 820,
+        "y": 520,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": null,
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-c101",
+        "node_type": "fractionator",
+        "display_name": "焦化分馏塔",
+        "node_code": "C-101",
+        "parent_area_code": "FRAC",
+        "parent_stage_code": "FRAC-SEP",
+        "x": 1040,
+        "y": 160,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "℃",
+        "linked_field_code": null,
+        "equipment_class": "fractionator",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-t103",
+        "node_type": "tank",
+        "display_name": "循环油缓冲罐",
+        "node_code": "T-103",
+        "parent_area_code": "FRAC",
+        "parent_stage_code": "FRAC-SEP",
+        "x": 1040,
+        "y": 380,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": null,
+        "linked_field_code": null,
+        "equipment_class": "drum_vessel",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-v101",
+        "node_type": "unit",
+        "display_name": "气体压缩稳定单元",
+        "node_code": "V-101",
+        "parent_area_code": "FRAC",
+        "parent_stage_code": "FRAC-COMP",
+        "x": 1240,
+        "y": 120,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": null,
+        "linked_field_code": null,
+        "equipment_class": "other",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-sp01",
+        "node_type": "sample",
+        "display_name": "循环油采样点",
+        "node_code": "SP-01",
+        "parent_area_code": "FRAC",
+        "parent_stage_code": "FRAC-SEP",
+        "x": 1240,
+        "y": 380,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": null,
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-s02",
+        "node_type": "sink",
+        "display_name": "焦化轻烃产品出口",
+        "node_code": "S-02",
+        "parent_area_code": "FRAC",
+        "parent_stage_code": "FRAC-COMP",
+        "x": 1440,
+        "y": 120,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "t/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-k201",
+        "node_type": "furnace",
+        "display_name": "回转窑煅烧炉",
+        "node_code": "K-201",
+        "parent_area_code": "CALC",
+        "parent_stage_code": "CALC-KILN",
+        "x": 1040,
+        "y": 560,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "℃",
+        "linked_field_code": null,
+        "equipment_class": "calciner",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-t201",
+        "node_type": "tank",
+        "display_name": "针状焦冷却输送仓",
+        "node_code": "T-201",
+        "parent_area_code": "CALC",
+        "parent_stage_code": "CALC-COOL",
+        "x": 1240,
+        "y": 560,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "g/cm³",
+        "linked_field_code": null,
+        "equipment_class": "drum_vessel",
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      },
+      {
+        "node_id": "nc-s01",
+        "node_type": "sink",
+        "display_name": "针状焦成品出口",
+        "node_code": "S-01",
+        "parent_area_code": "CALC",
+        "parent_stage_code": "CALC-COOL",
+        "x": 1440,
+        "y": 560,
+        "z": 0,
+        "physical_constraints_json": null,
+        "unit": "t/h",
+        "linked_field_code": null,
+        "equipment_class": null,
+        "class_attrs_json": null,
+        "process_code": "needle_coke"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "alke-f01-r101",
+        "from_node": "alk-f01",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "异丁烷",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-f02-r101",
+        "from_node": "alk-f02",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "混合C4烯烃",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-r101-v101",
+        "from_node": "alk-r101",
+        "to_node": "alk-v101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "酸烃乳化液",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-v101-r101",
+        "from_node": "alk-v101",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "循环硫酸",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 1,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-v101-c101",
+        "from_node": "alk-v101",
+        "to_node": "alk-c101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "烃相产物",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-c101-r101",
+        "from_node": "alk-c101",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "循环异丁烷",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 1,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-c101-sp01",
+        "from_node": "alk-c101",
+        "to_node": "alk-sp01",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "烷基化油采样",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "alke-sp01-s01",
+        "from_node": "alk-sp01",
+        "to_node": "alk-s01",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "烷基化油",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-f01-t101",
+        "from_node": "nc-f01",
+        "to_node": "nc-t101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "FCC油浆（催化裂化油浆）原料",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-t101-t102",
+        "from_node": "nc-t101",
+        "to_node": "nc-t102",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "澄清脱固后油浆",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-t102-h101",
+        "from_node": "nc-t102",
+        "to_node": "nc-h101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "调合原料油",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-t102-h102",
+        "from_node": "nc-t102",
+        "to_node": "nc-h102",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "调合原料油",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-f02-h101",
+        "from_node": "nc-f02",
+        "to_node": "nc-h101",
+        "edge_type": "energy",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "燃料气",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-f02-h102",
+        "from_node": "nc-f02",
+        "to_node": "nc-h102",
+        "edge_type": "energy",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "燃料气",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-h101-dc101",
+        "from_node": "nc-h101",
+        "to_node": "nc-dc101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "高温重油（约495℃）",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-h102-dc102",
+        "from_node": "nc-h102",
+        "to_node": "nc-dc102",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "高温重油（约495℃）",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-h102-dc103",
+        "from_node": "nc-h102",
+        "to_node": "nc-dc103",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "高温重油（约495℃）",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc101-c101",
+        "from_node": "nc-dc101",
+        "to_node": "nc-c101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "焦化油气",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc102-c101",
+        "from_node": "nc-dc102",
+        "to_node": "nc-c101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "焦化油气",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc103-c101",
+        "from_node": "nc-dc103",
+        "to_node": "nc-c101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "焦化油气",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc101-k201",
+        "from_node": "nc-dc101",
+        "to_node": "nc-k201",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "生针状焦",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc102-k201",
+        "from_node": "nc-dc102",
+        "to_node": "nc-k201",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "生针状焦",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc103-k201",
+        "from_node": "nc-dc103",
+        "to_node": "nc-k201",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "生针状焦",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-dc103-sp02",
+        "from_node": "nc-dc103",
+        "to_node": "nc-sp02",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "生针状焦采样",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-c101-t103",
+        "from_node": "nc-c101",
+        "to_node": "nc-t103",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "塔底循环油（蜡油）",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-t103-h101",
+        "from_node": "nc-t103",
+        "to_node": "nc-h101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "循环油回炼",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 1,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-t103-sp01",
+        "from_node": "nc-t103",
+        "to_node": "nc-sp01",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "循环油采样",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-c101-v101",
+        "from_node": "nc-c101",
+        "to_node": "nc-v101",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "塔顶油气",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-v101-s02",
+        "from_node": "nc-v101",
+        "to_node": "nc-s02",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "焦化轻烃产品",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-k201-t201",
+        "from_node": "nc-k201",
+        "to_node": "nc-t201",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "煅烧针状焦",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      },
+      {
+        "edge_id": "nce-t201-s01",
+        "from_node": "nc-t201",
+        "to_node": "nc-s01",
+        "edge_type": "material",
+        "flow_quantity": null,
+        "flow_unit": null,
+        "medium": "成品针状焦",
+        "design_pressure": null,
+        "design_temperature": null,
+        "is_feedback_loop": 0,
+        "from_port": null,
+        "to_port": null,
+        "linked_flow_field_code": null
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "alk-f01",
+        "field_code": "alk_rm_ic4_purity",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-f02",
+        "field_code": "alk_rm_olefin_content",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_reactor_temp",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_iso_olefin_ratio",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_reactor_pressure",
+        "sort_order": 3,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_contact_time",
+        "sort_order": 4,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-s01",
+        "field_code": "alk_prod_alkylate_ron",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-s01",
+        "field_code": "alk_prod_alkylate_rvp",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-v101",
+        "field_code": "alk_acid_strength",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "alk-v101",
+        "field_code": "alk_rm_acid_strength",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-c101",
+        "field_code": "c101_top_temp",
+        "sort_order": 0,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-dc101",
+        "field_code": "dc101_top_pressure",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-dc102",
+        "field_code": "dc102_top_pressure",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-dc103",
+        "field_code": "dc103_top_pressure",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-f01",
+        "field_code": "rm_fcc_slurry_density_20",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-f01",
+        "field_code": "rm_fcc_slurry_sulfur",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-f01",
+        "field_code": "rm_fcc_slurry_ccr",
+        "sort_order": 3,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-f01",
+        "field_code": "rm_fcc_slurry_ash",
+        "sort_order": 4,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-f02",
+        "field_code": "rm_fuel_gas_heat_value",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-f02",
+        "field_code": "rm_fuel_gas_h2s",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-h101",
+        "field_code": "h101_outlet_temp",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-h102",
+        "field_code": "h102_outlet_temp",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-k201",
+        "field_code": "calcination_temp",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-s01",
+        "field_code": "prod_needle_coke_true_density",
+        "sort_order": 1,
+        "is_external_send": 0,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-s01",
+        "field_code": "prod_needle_coke_crystallite_size",
+        "sort_order": 2,
+        "is_external_send": 0,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-s01",
+        "field_code": "prod_needle_coke_cte",
+        "sort_order": 3,
+        "is_external_send": 0,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-s01",
+        "field_code": "prod_needle_coke_sulfur",
+        "sort_order": 4,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-s02",
+        "field_code": "prod_light_hc_density_20",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-s02",
+        "field_code": "prod_light_hc_distillation",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-sp01",
+        "field_code": "prod_circ_oil_density_20",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-sp01",
+        "field_code": "prod_circ_oil_ccr",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-sp02",
+        "field_code": "prod_green_coke_volatile",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-sp02",
+        "field_code": "prod_green_coke_moisture",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-t101",
+        "field_code": "t101_interface_level",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-t101",
+        "field_code": "t101_settling_temp",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-t102",
+        "field_code": "density_20",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-t103",
+        "field_code": "recycle_ratio",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-t201",
+        "field_code": "true_density",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-v101",
+        "field_code": "v101_discharge_press",
+        "sort_order": 1,
+        "is_external_send": 1,
+        "calibration_date": null
+      },
+      {
+        "node_id": "nc-v101",
+        "field_code": "v101_interstage_temp",
+        "sort_order": 2,
+        "is_external_send": 1,
+        "calibration_date": null
+      }
+    ],
+    "unit_enums": [
+      {
+        "group": "温度",
+        "units": [
+          "℃",
+          "K",
+          "°F"
+        ]
+      },
+      {
+        "group": "压力",
+        "units": [
+          "MPa",
+          "kPa",
+          "Pa",
+          "bar",
+          "atm",
+          "mmHg"
+        ]
+      },
+      {
+        "group": "流量",
+        "units": [
+          "t/h",
+          "kg/h",
+          "kg/s",
+          "m³/h",
+          "L/min",
+          "Nm³/h"
+        ]
+      },
+      {
+        "group": "质量/比例",
+        "units": [
+          "%",
+          "ppm",
+          "ppb",
+          "wt%",
+          "mol%"
+        ]
+      },
+      {
+        "group": "质量/重量",
+        "units": [
+          "kg",
+          "t",
+          "g",
+          "mg"
+        ]
+      },
+      {
+        "group": "密度",
+        "units": [
+          "kg/m³",
+          "g/cm³",
+          "g/mL"
+        ]
+      },
+      {
+        "group": "长度/尺寸",
+        "units": [
+          "m",
+          "cm",
+          "mm",
+          "μm",
+          "nm"
+        ]
+      },
+      {
+        "group": "时间",
+        "units": [
+          "h",
+          "min",
+          "s",
+          "d"
+        ]
+      },
+      {
+        "group": "黏度/其他",
+        "units": [
+          "mPa·s",
+          "cP",
+          "pH",
+          "S/m",
+          "kJ/kg",
+          "kW",
+          "rpm"
+        ]
+      }
+    ],
+    "baseline_formulas": [],
+    "lag_defaults": []
+  },
+  "sha256": "b172fa0f0c77a9f49eb3c39394b6f9a40bd6c5a387c265b388b43c223c98e795"
+}

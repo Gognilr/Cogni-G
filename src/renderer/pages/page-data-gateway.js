@@ -1,0 +1,2269 @@
+// ============================================================
+// 数据导入中心（P0-B1 历史数据离线文件导入网关 + P0-B3 化验报告模板解析）
+// 六个 Tab：文件导入 / 位号映射 / 稳态样本 / 数据浏览 / 越限回放 / 化验报告
+// 鉴权：写操作 historian.import capability token（会话级缓存，
+//       离开页面清除——与工艺组态中心 graph.edit 同语义）
+// ============================================================
+
+var _dgActiveTab = 'import';        // import | mapping | steady | browse | violation | lab
+var _dgCachedToken = null;
+// ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
+var _dgAdvancedMode = false;
+var DG_BASIC_TABS = ['import', 'mapping', 'browse'];
+window.dgToggleAdvanced = function() {
+  _dgAdvancedMode = !_dgAdvancedMode;
+  if (!_dgAdvancedMode && DG_BASIC_TABS.indexOf(_dgActiveTab) === -1) _dgActiveTab = 'import';
+  renderDataGateway();
+};
+var _dgCachedTokenAt = 0;
+var _DG_TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 与后端 historian.import 8h TTL 对齐
+// 工艺隔离根治：导入中心顶层「工艺范围」。''=全部工艺；否则限定该 process_code。
+// 贯穿：映射字段下拉 / 稳态识别·列表 / 数据浏览字段 / 时滞配对展示，与任务中心分工艺对齐。
+var _dgProcess = '';
+var _dgProcessList = null;          // [{process_code, process_name}]，懒加载
+async function _dgEnsureProcesses() {
+  if (_dgProcessList !== null) return _dgProcessList;
+  try { var r = await window.api.graph.listProcesses(); _dgProcessList = (r && r.ok && r.data) ? r.data : []; }
+  catch (e) { _dgProcessList = []; }
+  return _dgProcessList;
+}
+// 顶部工艺范围下拉（多工艺时才显示；单/零工艺无需选择）
+function _dgProcessSelectorHtml() {
+  var list = _dgProcessList || [];
+  if (list.length <= 1) return '';
+  var opts = '<option value="">' + escapeHtml(t('全部工艺')) + '</option>' +
+    list.map(function (p) {
+      return '<option value="' + escapeHtml(p.process_code) + '"' + (p.process_code === _dgProcess ? ' selected' : '') + '>' + escapeHtml(p.process_name || p.process_code) + '</option>';
+    }).join('');
+  return '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-shrink:0">' +
+    '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('工艺范围')) + '</span>' +
+    '<select class="form-input" style="height:28px;padding:2px 8px;font-size:calc(12px * var(--font-scale))" onchange="dgSetProcess(this.value)" title="' + escapeHtml(t('限定本中心各功能只处理所选工艺的字段（与任务中心图谱分工艺一致）')) + '">' + opts + '</select>' +
+  '</span>';
+}
+window.dgSetProcess = function (pc) {
+  _dgProcess = pc || '';
+  _dgDictFields = [];     // 工艺切换 → 失效字段缓存，按新范围重拉
+  _dgPairResult = null; _dgPairSel = null; // 配对结果与范围相关，重置
+  renderDataGateway();
+};
+var _dgPreview = null;              // 当前预览结果 {filePath, rows, inferredLayout, columnCount}
+var _dgDictFields = [];             // 字段字典缓存（映射下拉用）
+var _dgWindowCache = {};            // window_id -> window 对象（确认/详情用）
+var _dgBrowseChartData = null;
+var _dgMapPage = 1;
+var _DG_MAP_PAGE_SIZE = 20;
+
+// 离开页面：清 token 缓存（重入需重新验证，安全语义与工艺组态中心一致）
+window['leave_page-data-gateway'] = function () {
+  _dgCachedToken = null;
+  _dgCachedTokenAt = 0;
+};
+
+async function _dgRequestToken() {
+  if (_dgCachedToken && (Date.now() - _dgCachedTokenAt) < _DG_TOKEN_TTL_MS) return _dgCachedToken;
+  var token = null;
+  try {
+    token = await requestCapabilityToken('historian.import', t('历史数据导入会写入生产数据库，请输入密码确认'));
+  } catch (e) { /* 用户取消 */ }
+  if (token) { _dgCachedToken = token; _dgCachedTokenAt = Date.now(); }
+  return token;
+}
+
+// ── §A 四段式首屏卡（每个 Tab 顶部常驻说明）────────────────────────────────
+function _dgIntroCard(opts) {
+  var row = function(k, v) {
+    return '<div style="display:flex;gap:8px;margin-bottom:4px">' +
+      '<span style="flex-shrink:0;width:64px;color:var(--text-muted);font-size:calc(11px*var(--font-scale))">' + k + '</span>' +
+      '<span style="color:var(--text-secondary);font-size:calc(12px*var(--font-scale));line-height:1.5">' + escapeHtml(v) + '</span>' +
+    '</div>';
+  };
+  var btns = (opts.next || []).map(function(b) {
+    return '<button class="btn btn-outline btn-sm" onclick="' + b.onclick + '">' + escapeHtml(b.label) + '</button>';
+  }).join(' ');
+  return '<div class="data-panel" style="margin-bottom:12px;padding:12px 14px">' +
+    row(t('这是什么'), opts.what) +
+    row(t('输入要求'), opts.input) +
+    row(t('产出去向'), opts.output) +
+    (btns ? '<div style="margin-top:8px">' + btns + '</div>' : '') +
+  '</div>';
+}
+
+// ── 页面入口 ─────────────────────────────────────────────────────────────────
+
+async function renderDataGateway() {
+  var el = getPageContentEl();
+  if (!el) return;
+  showSkeleton(el, 4);
+  await ensureFieldMeta();
+  await _dgEnsureProcesses();
+  el.innerHTML =
+    '<div class="data-panel" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden">' +
+      '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap;flex-shrink:0">' +
+        _dgTabBtn('import', t('文件导入')) +
+        _dgTabBtn('mapping', t('位号映射')) +
+        _dgTabBtn('browse', t('数据浏览')) +
+        '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" onclick="dgToggleAdvanced()" title="' + t('展开/收起稳态样本、越限回放、化验报告、时滞配对等高级功能') + '">' + (_dgAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
+        (_dgAdvancedMode ?
+          _dgTabBtn('steady', t('稳态样本')) +
+          _dgTabBtn('violation', t('越限回放')) +
+          _dgTabBtn('lab', t('化验报告')) +
+          _dgTabBtn('pairing', t('时滞配对'))
+          : '') +
+        _dgProcessSelectorHtml() +
+      '</div>' +
+      '<div id="dgTabContent" style="flex:1;overflow:auto"></div>' +
+    '</div>';
+  _dgLoadTab(_dgActiveTab);
+}
+
+function _dgTabBtn(key, label) {
+  var active = _dgActiveTab === key;
+  // 与保密与审计中心一致：复用 .audit-tab / .active 样式（高亮 = var(--accent) 下划线 + 文字色）
+  return '<div class="audit-tab' + (active ? ' active' : '') + '" onclick="dgSwitchTab(\'' + key + '\')">' +
+    escapeHtml(label) + '</div>';
+}
+
+window.dgSwitchTab = function (key) {
+  _dgActiveTab = key;
+  renderDataGateway();
+};
+
+function _dgLoadTab(key) {
+  if (key === 'import') _dgRenderImportTab();
+  else if (key === 'mapping') _dgRenderMappingTab();
+  else if (key === 'steady') _dgRenderSteadyTab();
+  else if (key === 'browse') _dgRenderBrowseTab();
+  else if (key === 'violation') _dgRenderViolationTab();
+  else if (key === 'lab') _dgRenderLabTab();
+  else if (key === 'pairing') _dgRenderPairingTab();
+}
+
+function _dgContent() { return document.getElementById('dgTabContent'); }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 1：文件导入
+// ═══════════════════════════════════════════════════════════════════════════
+
+// 文件格式说明卡片（按 historian-import-service 真实解析逻辑撰写，勿编造）
+function _dgFormatHelpHtml() {
+  var cell = 'padding:5px 8px;border:1px solid var(--border);text-align:left;white-space:nowrap';
+  var thBase = cell + ';background:var(--bg-secondary);font-weight:600';
+  var box = 'flex:1;min-width:300px;border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--bg-primary);text-align:left;overflow-x:auto';
+  var title = 'font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:4px';
+  var hint = 'font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.5;margin-bottom:8px';
+  var tableStyle = 'border-collapse:collapse;font-size:calc(11px * var(--font-scale));font-variant-numeric:tabular-nums';
+  return '' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;max-width:960px;margin:0 auto 16px;text-align:left">' +
+      // 宽表
+      '<div style="' + box + '">' +
+        '<div style="' + title + '">' + escapeHtml(t('宽表（推荐）')) + '</div>' +
+        '<div style="' + hint + '">' + escapeHtml(t('第一列为时间戳，其余每一列为一个位号，表头即位号名。空单元格会自动跳过。')) + '</div>' +
+        '<table style="' + tableStyle + '"><thead><tr>' +
+          '<th style="' + thBase + '">' + escapeHtml(t('时间')) + '</th>' +
+          '<th style="' + thBase + '">TIC-1101.PV</th>' +
+          '<th style="' + thBase + '">FIC-2002.PV</th>' +
+        '</tr></thead><tbody>' +
+          '<tr><td style="' + cell + '">2026-06-01 08:00:00</td><td style="' + cell + '">512.3</td><td style="' + cell + '">87.6</td></tr>' +
+          '<tr><td style="' + cell + '">2026-06-01 08:01:00</td><td style="' + cell + '">512.1</td><td style="' + cell + '">87.8</td></tr>' +
+        '</tbody></table>' +
+      '</div>' +
+      // 长表
+      '<div style="' + box + '">' +
+        '<div style="' + title + '">' + escapeHtml(t('长表')) + '</div>' +
+        '<div style="' + hint + '">' + escapeHtml(t('恰好三列，依次为：时间 / 位号 / 数值。适合按位号逐行导出的历史站。')) + '</div>' +
+        '<table style="' + tableStyle + '"><thead><tr>' +
+          '<th style="' + thBase + '">' + escapeHtml(t('时间')) + '</th>' +
+          '<th style="' + thBase + '">' + escapeHtml(t('位号')) + '</th>' +
+          '<th style="' + thBase + '">' + escapeHtml(t('数值')) + '</th>' +
+        '</tr></thead><tbody>' +
+          '<tr><td style="' + cell + '">2026-06-01 08:00:00</td><td style="' + cell + '">TIC-1101.PV</td><td style="' + cell + '">512.3</td></tr>' +
+          '<tr><td style="' + cell + '">2026-06-01 08:00:00</td><td style="' + cell + '">FIC-2002.PV</td><td style="' + cell + '">87.6</td></tr>' +
+        '</tbody></table>' +
+      '</div>' +
+    '</div>' +
+    '<ul style="max-width:960px;margin:0 auto 16px;text-align:left;padding-left:18px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+      '<li>' + escapeHtml(t('首行均视为表头；时间戳支持 2026-06-01 08:00:00、2026/6/1 8:00、2026-06-01T08:00:00 等格式（按本地时间，不做时区换算）。')) + '</li>' +
+      '<li>' + escapeHtml(t('位号需先在「位号映射」页签绑定到字段字典，未绑定的位号会作为「未映射」暂存、不会丢弃，可补录映射后重跑。')) + '</li>' +
+      '<li>' + escapeHtml(t('同一字段同一时刻的重复点会自动去重；整份文件按内容防重，重复导入会被拦截。')) + '</li>' +
+    '</ul>';
+}
+
+async function _dgRenderImportTab() {
+  var el = _dgContent();
+  if (!el) return;
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('批量导入 DCS/PLC 历史时序数据，积累训练样本'),
+      input: t('CSV / Excel（.csv / .xlsx / .xls），DCS 历史站导出，单文件上限 50 万行'),
+      output: t('写入历史训练库 → 供 ML 模型训练、相似工况检索'),
+      next: [{ label: t('去位号映射'), onclick: "dgSwitchTab('mapping')" }]
+    }) +
+    // 问题#6：把朴素的文件选择行美化为带图标的上传卡片（虚线投放区样式，更直观）
+    '<div style="border:2px dashed var(--border);border-radius:12px;padding:26px 20px;text-align:center;background:var(--bg-secondary);margin-bottom:16px">' +
+      '<div style="font-size:38px;line-height:1;margin-bottom:10px">' + icon('download', { size: 38 }) + '</div>' +
+      '<div style="font-size:calc(15px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:6px">' + escapeHtml(t('导入 DCS 历史数据')) + '</div>' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);max-width:560px;margin:0 auto 14px;line-height:1.6">' +
+        escapeHtml(t('支持 CSV / Excel（.csv / .xlsx / .xls，DCS 历史站导出，单文件上限 50 万行）。下方为支持的两种表格结构，选择文件后系统会自动判断，导入前可手动改正。')) +
+      '</div>' +
+      _dgFormatHelpHtml() +
+      '<button class="gw-btn gw-btn-primary" onclick="dgPickFile()" style="padding:10px 28px;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('选择文件')) + '</button>' +
+    '</div>' +
+    '<div id="dgPreviewArea"></div>' +
+    '<div id="dgReportArea"></div>' +
+    '<div style="margin-top:18px;font-weight:600;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('导入批次')) + '</div>' +
+    '<div id="dgBatchList" style="margin-top:8px">' + escapeHtml(t('加载中…')) + '</div>';
+  _dgLoadBatches();
+}
+
+var _dgPicking = false;
+window.dgPickFile = async function () {
+  if (_dgPicking) return;
+  _dgPicking = true;
+  try {
+    var r = await window.api.historian.pickFile();
+    if (!r || !r.ok || !r.data) return;
+    var filePath = r.data;
+    var pv = await window.api.historian.previewFile(filePath);
+    if (!pv.ok) { showToast(pv.errorMsg || pv.error || t('预览失败'), 'error'); return; }
+    _dgPreview = { filePath: filePath, rows: pv.data.rows, inferredLayout: pv.data.inferredLayout, columnCount: pv.data.columnCount };
+    _dgRenderPreview();
+  } finally {
+    _dgPicking = false;
+  }
+};
+
+function _dgRenderPreview() {
+  var area = document.getElementById('dgPreviewArea');
+  if (!area || !_dgPreview) return;
+  var p = _dgPreview;
+  var maxCols = Math.min(p.columnCount, 8);
+  var headHtml = '';
+  var bodyHtml = '';
+  var showRows = p.rows.slice(0, 8);
+  for (var ri = 0; ri < showRows.length; ri++) {
+    var cells = '';
+    for (var ci = 0; ci < maxCols; ci++) {
+      var v = showRows[ri][ci];
+      cells += (ri === 0 ? '<th>' : '<td class="mono">') + escapeHtml(v == null ? '' : String(v).slice(0, 24)) + (ri === 0 ? '</th>' : '</td>');
+    }
+    if (p.columnCount > maxCols) cells += (ri === 0 ? '<th>…</th>' : '<td>…</td>');
+    if (ri === 0) headHtml = '<tr>' + cells + '</tr>';
+    else bodyHtml += '<tr>' + cells + '</tr>';
+  }
+  area.innerHTML =
+    '<div style="border:1px solid var(--border-color);border-radius:6px;padding:12px;margin-bottom:12px">' +
+      '<div style="display:flex;gap:16px;align-items:center;margin-bottom:10px;flex-wrap:wrap">' +
+        '<span style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(p.filePath.split(/[\\/]/).pop()) + '</span>' +
+        '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('共 {n} 列', { n: p.columnCount })) + '</span>' +
+        '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' +
+          '<input type="radio" name="dgLayout" value="wide" ' + (p.inferredLayout === 'wide' ? 'checked' : '') + '> ' + escapeHtml(t('宽表（首列时间，其余列=位号）')) +
+        '</label>' +
+        '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' +
+          '<input type="radio" name="dgLayout" value="long" ' + (p.inferredLayout === 'long' ? 'checked' : '') + '> ' + escapeHtml(t('长表（时间/位号/数值三列）')) +
+        '</label>' +
+        '<button class="gw-btn gw-btn-primary" id="dgImportBtn" onclick="dgDoImport()">' + escapeHtml(t('开始导入')) + '</button>' +
+      '</div>' +
+      '<div class="table-wrapper" style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+        '<table class="gw-table w-full text-left"><thead class="sticky-head">' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table>' +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + escapeHtml(t('预览前 8 行。请确认布局判断正确后再导入。')) + '</div>' +
+    '</div>';
+}
+
+window.dgDoImport = async function () {
+  if (!_dgPreview) return;
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var layoutEl = document.querySelector('input[name="dgLayout"]:checked');
+  var layout = layoutEl ? layoutEl.value : _dgPreview.inferredLayout;
+  var btn = document.getElementById('dgImportBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
+  var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
+  var r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator }, token);
+  if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); }
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('导入失败'), 'error'); return; }
+  var rep = r.data;
+  _dgPreview = null;
+  var area = document.getElementById('dgPreviewArea');
+  if (area) area.innerHTML = '';
+  _dgRenderReport(rep);
+  _dgLoadBatches();
+  showToast(t('导入完成：入库 {n} 个样本点', { n: rep.insertedSamples }), 'success');
+};
+
+function _dgRenderReport(rep) {
+  var area = document.getElementById('dgReportArea');
+  if (!area) return;
+  var unmappedHtml = '';
+  if (rep.unmappedTags.length > 0) {
+    var tags = rep.unmappedTags.slice(0, 30).map(function (u) {
+      return '<span class="gw-tag tag-draft" style="margin:2px">' + escapeHtml(u.tag) + ' ×' + u.count + '</span>';
+    }).join('');
+    unmappedHtml =
+      '<div style="margin-top:8px;padding:8px;background:var(--bg-secondary);border-radius:4px">' +
+        '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,#d97706)">' +
+          escapeHtml(t('未映射位号 {n} 个（行已暂存，不丢弃）', { n: rep.unmappedTags.length })) + '</div>' +
+        '<div style="margin-top:4px">' + tags + (rep.unmappedTags.length > 30 ? ' …' : '') + '</div>' +
+        '<button class="gw-btn" style="margin-top:6px" onclick="dgSwitchTab(\'mapping\')">' + escapeHtml(t('去补录映射')) + '</button>' +
+        '<button class="gw-btn" style="margin-top:6px;margin-left:6px" onclick="dgReprocessUnmapped(' + rep.batchId + ')">' + escapeHtml(t('仅重跑映射（补录后）')) + '</button>' +
+      '</div>';
+  }
+  var badHtml = '';
+  if (rep.badRows > 0) {
+    badHtml =
+      '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--danger,#dc2626)">' +
+        escapeHtml(t('解析失败 {n} 行（时间戳/数值无法识别）：', { n: rep.badRows })) +
+        '<div class="mono" style="margin-top:2px;color:var(--text-secondary)">' + rep.badRowExamples.slice(0, 5).map(function (s) { return escapeHtml(s); }).join('<br>') + '</div>' +
+      '</div>';
+  }
+  area.innerHTML =
+    '<div style="border:1px solid var(--success,#16a34a);border-radius:6px;padding:12px;margin-bottom:12px">' +
+      '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));color:var(--success,#16a34a)">' + escapeHtml(t('导入完成（批次 #{id}）', { id: rep.batchId })) + '</div>' +
+      '<div style="display:flex;gap:18px;margin-top:8px;font-size:calc(12px * var(--font-scale));flex-wrap:wrap">' +
+        '<span>' + escapeHtml(t('数据行')) + ': <strong class="mono">' + rep.totalDataRows + '</strong></span>' +
+        '<span>' + escapeHtml(t('入库样本点')) + ': <strong class="mono">' + rep.insertedSamples + '</strong></span>' +
+        '<span>' + escapeHtml(t('重复跳过')) + ': <strong class="mono">' + rep.duplicateSamples + '</strong></span>' +
+        '<span>' + escapeHtml(t('时间范围')) + ': <span class="mono">' + escapeHtml((rep.timeFrom || '-') + ' ~ ' + (rep.timeTo || '-')) + '</span></span>' +
+        // P2-02：数据质量评分（映射覆盖率 × 行有效率），颜色随分高低
+        (function () {
+          var q = typeof rep.qualityScore === 'number' ? rep.qualityScore : null;
+          if (q == null) return '';
+          var col = q >= 0.9 ? 'var(--success,#16a34a)' : (q >= 0.7 ? 'var(--warning,#d97706)' : 'var(--danger,#dc2626)');
+          var bd = rep.qualityBreakdown || {};
+          var tip = t('映射覆盖率') + ' ' + Math.round((bd.mappingCoverage != null ? bd.mappingCoverage : 0) * 100) + '% × ' +
+                    t('行有效率') + ' ' + Math.round((bd.rowValidity != null ? bd.rowValidity : 0) * 100) + '%';
+          return '<span title="' + escapeHtml(tip) + '">' + escapeHtml(t('数据质量分')) + ': <strong class="mono" style="color:' + col + '">' + Math.round(q * 100) + '%</strong></span>';
+        })() +
+      '</div>' +
+      unmappedHtml + badHtml +
+    '</div>';
+}
+
+window.dgReprocessUnmapped = async function (batchId) {
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var r = await window.api.historian.reprocessUnmapped(batchId || undefined, token);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('重跑失败'), 'error'); return; }
+  showToast(t('重跑映射完成：匹配 {m} 行，入库 {i} 个样本点，剩余未映射 {r} 行', { m: r.data.matched, i: r.data.inserted, r: r.data.remaining }), 'success');
+  _dgLoadBatches();
+};
+
+async function _dgLoadBatches() {
+  var el = document.getElementById('dgBatchList');
+  if (!el) return;
+  var r = await window.api.historian.listBatches();
+  if (!r.ok) { el.innerHTML = '<span style="color:var(--danger,#dc2626)">' + escapeHtml(r.errorMsg || r.error || t('加载失败')) + '</span>'; return; }
+  var batches = r.data || [];
+  if (batches.length === 0) {
+    el.innerHTML = '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));padding:12px 0">' + escapeHtml(t('暂无导入批次。点击上方「选择文件」导入第一份 DCS 历史导出文件。')) + '</div>';
+    return;
+  }
+  var rows = batches.map(function (b) {
+    return '<tr>' +
+      '<td class="mono">#' + b.batch_id + '</td>' +
+      '<td>' + escapeHtml(b.file_name) + '</td>' +
+      '<td class="mono">' + b.sample_count + '</td>' +
+      '<td class="mono">' + b.unmapped_count + '</td>' +
+      '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml((b.time_from || '-') + '<br>~ ' + (b.time_to || '-')).replace('&lt;br&gt;', '<br>') + '</td>' +
+      '<td><span class="gw-tag ' + (b.status === 'processed' ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(b.status === 'processed' ? t('已识别稳态') : t('已导入')) + '</span></td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="gw-btn" onclick="dgGotoSteady(' + b.batch_id + ')">' + escapeHtml(t('识别稳态窗')) + '</button> ' +
+        (b.unmapped_count > 0 ? '<button class="gw-btn" onclick="dgReprocessUnmapped(' + b.batch_id + ')">' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
+        '<button class="gw-btn" onclick="dgDeleteBatch(' + b.batch_id + ')" style="color:var(--danger,#dc2626)">' + escapeHtml(t('删除')) + '</button>' +
+      '</td>' +
+    '</tr>';
+  }).join('');
+  el.innerHTML =
+    '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left">' +
+      '<thead class="sticky-head"><tr>' +
+        '<th>' + escapeHtml(t('批次')) + '</th><th>' + escapeHtml(t('文件名')) + '</th>' +
+        '<th>' + escapeHtml(t('样本点')) + '</th><th>' + escapeHtml(t('未映射行')) + '</th>' +
+        '<th>' + escapeHtml(t('时间范围')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th>' + escapeHtml(t('操作')) + '</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+window.dgGotoSteady = function (batchId) {
+  _dgActiveTab = 'steady';
+  window._dgSteadyBatchId = batchId;
+  renderDataGateway();
+};
+
+window.dgDeleteBatch = function (batchId) {
+  showConfirmModal(
+    t('将级联删除批次 #{id} 的全部样本点与未映射暂存行（已确认的稳态窗记录保留）。此操作不可恢复，确定删除？', { id: batchId }),
+    async function () {
+      var token = await _dgRequestToken();
+      if (!token) return;
+      var r = await window.api.historian.deleteBatch(batchId, token);
+      if (!r.ok) { showToast(r.errorMsg || r.error || t('删除失败'), 'error'); return; }
+      showToast(t('批次已删除（清除 {n} 个样本点）', { n: r.data.deletedSamples }), 'success');
+      _dgLoadBatches();
+    },
+    true
+  );
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 2：位号映射
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function _dgRenderMappingTab() {
+  var el = _dgContent();
+  if (!el) return;
+  // 字段字典（下拉）
+  var fr = await window.api.dict.listFields(undefined, _dgProcess || undefined);
+  _dgDictFields = (fr && fr.ok && fr.data) ? fr.data : [];
+  var fieldOpts = '<option value="">' + escapeHtml(t('— 选择绑定字段 —')) + '</option>' +
+    _dgDictFields.map(function (f) {
+      return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml(f.field_name + ' (' + f.field_code + ')' + (f.unit ? ' · ' + f.unit : '')) + '</option>';
+    }).join('');
+  // 未映射位号（来自已导入但尚未绑定的暂存行）供快速下拉选择，免逐字手敲
+  var unmappedTags = [];
+  try {
+    var ur = await window.api.historian.listUnmappedTags();
+    unmappedTags = (ur && ur.ok && ur.data) ? ur.data : [];
+  } catch (e) { unmappedTags = []; }
+  var tagDataList = unmappedTags.length
+    ? '<datalist id="dgUnmappedTagList">' + unmappedTags.map(function (u) {
+        return '<option value="' + escapeHtml(u.tag_name) + '">' + escapeHtml(t('已导入 ') + u.count + t(' 行未映射')) + '</option>';
+      }).join('') + '</datalist>'
+    : '';
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('把 DCS 位号与字段字典绑定，让导入数据落到正确字段'),
+      input: t('已导入批次（含位号列）+ 字段字典（已配置工艺图谱后自动填充）'),
+      output: t('位号→字段映射关系 → 解锁历史数据进入 ML 特征矩阵'),
+      next: [{ label: t('去数据浏览'), onclick: "dgSwitchTab('browse')" }]
+    }) +
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
+      '<input id="dgMapTag" class="gw-input" list="dgUnmappedTagList" placeholder="' + escapeHtml(unmappedTags.length ? t('选择/输入 DCS 位号（下拉为待映射位号）') : t('DCS 位号，如 TIC-1101.PV')) + '" style="width:240px" onfocus="this.select()" ' +
+        'title="' + escapeHtml(t('与导入文件表头/位号列中的文字逐字一致（区分大小写与符号）；下拉列出已导入但未映射的位号')) + '">' + tagDataList +
+      '<select id="dgMapField" class="gw-select" style="width:280px" onchange="_dgLocateMappingRow(this.value)" title="' + escapeHtml(t('该位号入库后归属的字段字典编码')) + '">' + fieldOpts + '</select>' +
+      '<input id="dgMapScale" class="gw-input mono" placeholder="×1" style="width:80px" onfocus="this.select()" ' +
+        'title="' + escapeHtml(t('线性变换倍率：真实工程值 = 原始值 × 倍率 + 偏置。单位一致时填 1（默认）')) + '">' +
+      '<input id="dgMapOffset" class="gw-input mono" placeholder="+0" style="width:80px" onfocus="this.select()" ' +
+        'title="' + escapeHtml(t('线性变换偏置：真实工程值 = 原始值 × 倍率 + 偏置。无需平移时填 0（默认）')) + '">' +
+      '<button class="gw-btn gw-btn-primary" onclick="dgSaveMapping()">' + escapeHtml(t('保存映射')) + '</button>' +
+      '<button class="gw-btn" onclick="dgImportMappingCsv()" title="' + escapeHtml(t('上传 CSV 一次性建立大量映射，免去逐条手填')) + '">' + escapeHtml(t('CSV 批量导入')) + '</button>' +
+    '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px;line-height:1.6;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:8px 10px">' +
+      '<div><strong>' + escapeHtml(t('倍率 / 偏置（scale / offset）')) + '</strong>：' +
+        escapeHtml(t('用于把 DCS 原始值线性换算为入库的真实工程值，公式 入库值 = 原始值 × 倍率 + 偏置。单位与量纲一致时倍率填 1、偏置填 0（默认即可，留空等同默认）。')) + '</div>' +
+      '<div style="margin-top:4px">' + escapeHtml(t('示例：原始 0–100% 开度换算为 0–1 → 倍率 0.01、偏置 0；摄氏度换算为开尔文 → 倍率 1、偏置 273.15。')) + '</div>' +
+      '<div style="margin-top:4px">' + escapeHtml(t('位号很多时，建议用「CSV 批量导入」：每行 tag_name, field_code[, scale_factor, offset_value]，首行可为表头，一次性导入全部映射。')) + '</div>' +
+    '</div>' +
+    '<div id="dgMappingList">' + escapeHtml(t('加载中…')) + '</div>';
+  _dgLoadMappings();
+}
+
+async function _dgLoadMappings() {
+  var el = document.getElementById('dgMappingList');
+  if (!el) return;
+  var r = await window.api.historian.listMappings();
+  if (!r.ok) { el.innerHTML = escapeHtml(r.errorMsg || r.error || t('加载失败')); return; }
+  var maps = r.data || [];
+  window._dgMappingCache = maps;
+  _dgRenderMappingList(el, maps);
+}
+
+window._dgRenderMappingList = function _dgRenderMappingList(el, maps) {
+  if (!el) el = document.getElementById('dgMappingList');
+  if (!el) return;
+  if (!maps) maps = window._dgMappingCache || [];
+  if (maps.length === 0) {
+    el.innerHTML = '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));padding:12px 0">' + escapeHtml(t('暂无位号映射。请先添加映射（DCS 位号 → 字段字典编码），导入文件时位号才能落到对应字段。')) + '</div>';
+    return;
+  }
+  var totalPages = Math.max(1, Math.ceil(maps.length / _DG_MAP_PAGE_SIZE));
+  if (_dgMapPage > totalPages) _dgMapPage = totalPages;
+  var pageItems = maps.slice((_dgMapPage - 1) * _DG_MAP_PAGE_SIZE, _dgMapPage * _DG_MAP_PAGE_SIZE);
+  var dictByCode = {};
+  _dgDictFields.forEach(function (f) { dictByCode[f.field_code] = f; });
+  var rows = pageItems.map(function (m) {
+    var fd = dictByCode[m.field_code];
+    return '<tr data-fieldcode="' + escapeHtml(m.field_code) + '">' +
+      '<td class="mono">' + escapeHtml(m.tag_name) + '</td>' +
+      '<td>' + escapeHtml(fd ? fd.field_name : '') + ' <span class="mono" style="color:var(--text-secondary)">' + escapeHtml(m.field_code) + '</span></td>' +
+      '<td class="mono">' + m.scale_factor + ' / ' + m.offset_value + '</td>' +
+      '<td><span class="gw-tag ' + (m.enabled ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(m.enabled ? t('启用') : t('禁用')) + '</span></td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="gw-btn" onclick="dgToggleMapping(' + m.id + ')">' + escapeHtml(m.enabled ? t('禁用') : t('启用')) + '</button> ' +
+        '<button class="gw-btn" onclick="dgDeleteMapping(' + m.id + ')" style="color:var(--danger,#dc2626)">' + escapeHtml(t('删除')) + '</button>' +
+      '</td>' +
+    '</tr>';
+  }).join('');
+  var pagination = maps.length > _DG_MAP_PAGE_SIZE
+    ? '<div class="pagination p-3 border-t" style="display:flex;justify-content:flex-end;align-items:center;gap:8px">' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _dgMapPage, n: totalPages, total: maps.length }) + '</span>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_dgMapPage <= 1 ? 'disabled' : 'onclick="_dgMapPage--;_dgRenderMappingList(null,null)"') + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_dgMapPage >= totalPages ? 'disabled' : 'onclick="_dgMapPage++;_dgRenderMappingList(null,null)"') + '>' + t('下一页') + '</button>' +
+      '</div>'
+    : '';
+  el.innerHTML =
+    // max-height + overflow 让 .table-wrapper 成为限高滚动容器，sticky-head 才能真正吸顶（否则容器随内容长高、永不滚动）
+    '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px;max-height:52vh;overflow:auto"><table class="gw-table w-full text-left">' +
+      '<thead class="sticky-head"><tr>' +
+        '<th>' + escapeHtml(t('DCS 位号')) + '</th><th>' + escapeHtml(t('绑定字段')) + '</th>' +
+        '<th title="' + escapeHtml(t('线性变换：入库值 = 原始值 × 倍率 + 偏置')) + '">' + escapeHtml(t('倍率 / 偏置')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th>' + escapeHtml(t('操作')) + '</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>' + pagination;
+};
+
+// 二.1：在绑定字段下拉选中后，若该字段已有映射，自动翻到所在页并滚动定位+高亮对应行
+window._dgLocateMappingRow = function (fieldCode) {
+  if (!fieldCode) return;
+  var maps = window._dgMappingCache || [];
+  var idx = -1;
+  for (var i = 0; i < maps.length; i++) { if (maps[i].field_code === fieldCode) { idx = i; break; } }
+  if (idx < 0) return; // 该字段尚未映射，无行可定位
+  var targetPage = Math.floor(idx / _DG_MAP_PAGE_SIZE) + 1;
+  if (targetPage !== _dgMapPage) { _dgMapPage = targetPage; window._dgRenderMappingList(null, null); }
+  // 等本次渲染落定后再定位
+  setTimeout(function () {
+    var listEl = document.getElementById('dgMappingList');
+    if (!listEl) return;
+    var row = listEl.querySelector('tr[data-fieldcode="' + (window.CSS && CSS.escape ? CSS.escape(fieldCode) : fieldCode) + '"]');
+    if (!row) return;
+    try { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { row.scrollIntoView(); }
+    var prev = row.style.background;
+    row.style.transition = 'background .3s';
+    row.style.background = 'var(--accent-translucent, rgba(59,130,246,0.22))';
+    setTimeout(function () { row.style.background = prev || ''; }, 1500);
+  }, 30);
+};
+
+window.dgSaveMapping = async function () {
+  var tag = (document.getElementById('dgMapTag') || {}).value || '';
+  var fieldCode = (document.getElementById('dgMapField') || {}).value || '';
+  if (!tag.trim() || !fieldCode) { showToast(t('请填写位号并选择绑定字段'), 'error'); return; }
+  var scaleRaw = (document.getElementById('dgMapScale') || {}).value || '';
+  var offsetRaw = (document.getElementById('dgMapOffset') || {}).value || '';
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var r = await window.api.historian.upsertMapping({
+    tag_name: tag.trim(),
+    field_code: fieldCode,
+    scale_factor: scaleRaw !== '' ? parseFloat(scaleRaw) : 1,
+    offset_value: offsetRaw !== '' ? parseFloat(offsetRaw) : 0,
+  }, token);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('保存失败'), 'error'); return; }
+  showToast(t('映射已保存'), 'success');
+  var tagEl = document.getElementById('dgMapTag');
+  if (tagEl) tagEl.value = '';
+  _dgMapPage = 1;
+  _dgLoadMappings();
+};
+
+window.dgToggleMapping = async function (id) {
+  var maps = window._dgMappingCache || [];
+  var m = null;
+  for (var i = 0; i < maps.length; i++) { if (maps[i].id === id) { m = maps[i]; break; } }
+  if (!m) return;
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var r = await window.api.historian.upsertMapping({
+    tag_name: m.tag_name, field_code: m.field_code,
+    scale_factor: m.scale_factor, offset_value: m.offset_value,
+    enabled: m.enabled ? 0 : 1,
+  }, token);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('操作失败'), 'error'); return; }
+  _dgLoadMappings();
+};
+
+window.dgDeleteMapping = function (id) {
+  showConfirmModal(t('删除后该位号的后续导入将进入未映射暂存。确定删除该映射？'), async function () {
+    var token = await _dgRequestToken();
+    if (!token) return;
+    var r = await window.api.historian.deleteMapping(id, token);
+    if (!r.ok) { showToast(r.errorMsg || r.error || t('删除失败'), 'error'); return; }
+    showToast(t('映射已删除'), 'success');
+    _dgMapPage = 1;
+    _dgLoadMappings();
+  }, true);
+};
+
+window.dgImportMappingCsv = async function () {
+  var pick = await window.api.historian.pickMappingCsv();
+  if (!pick || !pick.ok || !pick.data) return;
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var r = await window.api.historian.importMappingsCsv(pick.data, token);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('导入失败'), 'error'); return; }
+  var msg = t('批量导入完成：成功 {n} 条', { n: r.data.imported });
+  if (r.data.errors.length > 0) msg += t('，失败 {n} 条', { n: r.data.errors.length });
+  showToast(msg, r.data.errors.length > 0 ? 'info' : 'success');
+  if (r.data.errors.length > 0) console.warn('[映射CSV导入] 失败明细:', r.data.errors);
+  _dgMapPage = 1;
+  _dgLoadMappings();
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 3：稳态样本
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function _dgRenderSteadyTab() {
+  var el = _dgContent();
+  if (!el) return;
+  // 批次下拉
+  var br = await window.api.historian.listBatches();
+  var batches = (br && br.ok && br.data) ? br.data : [];
+  var pre = window._dgSteadyBatchId || (batches.length > 0 ? batches[0].batch_id : null);
+  var batchOpts = batches.map(function (b) {
+    return '<option value="' + b.batch_id + '" ' + (b.batch_id === pre ? 'selected' : '') + '>#' + b.batch_id + ' · ' + escapeHtml(b.file_name) + ' (' + b.sample_count + ')</option>';
+  }).join('');
+  // 参数（读 app_settings 持久值）
+  var sr = await window.api.setting.getAll();
+  var st = (sr && sr.ok && sr.data) ? sr.data : {};
+  var winH = st.steady_window_hours || '2';
+  var stepM = st.steady_step_minutes || '30';
+  var slopeT = st.steady_slope_tol || '0.5';
+  var stdT = st.steady_std_tol || '1.0';
+
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('从历史时序中自动识别「稳态运行窗口」，提取高质量训练样本'),
+      input: t('已导入并绑定的历史批次（建议 ≥1000 行）'),
+      output: t('稳态窗口 → 写入历史训练库 → ML 训练样本质量大幅提升'),
+      next: [{ label: t('去文件导入'), onclick: "dgSwitchTab('import')" }]
+    }) +
+    '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:12px;flex-wrap:wrap">' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('批次')) + '</label>' +
+        '<select id="dgSteadyBatch" class="gw-select" style="min-width:260px">' + (batchOpts || '<option value="">' + escapeHtml(t('暂无批次')) + '</option>') + '</select></div>' +
+      _dgParamInput('dgWinHours', t('窗长(小时)'), winH) +
+      _dgParamInput('dgStepMins', t('步进(分钟)'), stepM) +
+      _dgParamInput('dgSlopeTol', t('斜率容差(×MAD/h)'), slopeT) +
+      _dgParamInput('dgStdTol', t('波动容差(×MAD)'), stdT) +
+      '<button class="gw-btn gw-btn-primary" id="dgDetectBtn" onclick="dgDetectWindows()">' + escapeHtml(t('识别稳态窗')) + '</button>' +
+    '</div>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
+      escapeHtml(t('判据：所有关键字段（字典管理中勾选「参与稳态判定」）窗内 |斜率| ≤ 容差×MAD 且标准差 ≤ 容差×MAD（MAD=全批次中位绝对偏差，量纲无关）。相邻稳态窗自动合并。')) +
+    '</div>' +
+    // 二.4：未识别出稳态窗候选前，三个操作按钮 + 全选默认锁定（_dgLoadWindows 按候选数解锁）
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">' +
+      '<label style="font-size:calc(12px * var(--font-scale))"><input type="checkbox" id="dgSelectAllWin" onclick="dgToggleAllWindows(this.checked)" disabled> ' + escapeHtml(t('全选')) + '</label>' +
+      '<button class="gw-btn" id="dgConfirmMlBtn" onclick="dgConfirmSelected(\'ml_pool\')" disabled>' + escapeHtml(t('确认为训练样本')) + '</button>' +
+      '<button class="gw-btn" id="dgConfirmTaskBtn" onclick="dgConfirmSelected(\'task\')" disabled>' + escapeHtml(t('生成分析任务')) + '</button>' +
+      '<button class="gw-btn" id="dgRejectBtn" onclick="dgRejectSelected()" style="color:var(--danger,#dc2626)" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
+    '</div>' +
+    '<div id="dgWindowList">' + escapeHtml(t('加载中…')) + '</div>';
+  _dgLoadWindows();
+}
+
+function _dgParamInput(id, label, val) {
+  return '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(label) + '</label>' +
+    '<input id="' + id + '" class="gw-input mono" value="' + escapeHtml(String(val)) + '" style="width:110px" onfocus="this.select()"></div>';
+}
+
+window.dgDetectWindows = async function () {
+  var batchId = parseInt((document.getElementById('dgSteadyBatch') || {}).value || '0', 10);
+  if (!batchId) { showToast(t('请先选择批次'), 'error'); return; }
+  var opts = {
+    windowHours: parseFloat((document.getElementById('dgWinHours') || {}).value || '2'),
+    stepMinutes: parseFloat((document.getElementById('dgStepMins') || {}).value || '30'),
+    slopeTol: parseFloat((document.getElementById('dgSlopeTol') || {}).value || '0.5'),
+    stdTol: parseFloat((document.getElementById('dgStdTol') || {}).value || '1.0'),
+  };
+  if (!(opts.windowHours > 0) || !(opts.stepMinutes > 0)) { showToast(t('窗长/步进必须大于 0'), 'error'); return; }
+  var token = await _dgRequestToken();
+  if (!token) return;
+  // 持久化参数
+  try {
+    await window.api.setting.setMultiple({
+      steady_window_hours: String(opts.windowHours),
+      steady_step_minutes: String(opts.stepMinutes),
+      steady_slope_tol: String(opts.slopeTol),
+      steady_std_tol: String(opts.stdTol),
+    });
+  } catch (e) { /* 参数持久化失败不阻断 */ }
+  var btn = document.getElementById('dgDetectBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('识别中…'); }
+  var r = await window.api.historian.detectWindows(batchId, opts, token, _dgProcess || undefined);
+  if (btn) { btn.disabled = false; btn.textContent = t('识别稳态窗'); }
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('识别失败'), 'error'); return; }
+  var _wins = (r.data && r.data.windows) || [];
+  if (_wins.length > 0) {
+    showToast(t('识别完成：{n} 个稳态窗候选（关键字段：{k}）', { n: _wins.length, k: r.data.keyFields.join('、') }), 'success');
+    _dgLoadWindows();
+  } else {
+    // 0 候选不再让用户猜——把后端结构化诊断渲染成「瓶颈字段 + 可执行建议」
+    showToast(t('识别完成：0 个稳态窗候选'), 'warning');
+    _dgRenderNoWindowDiagnostics(r.data && r.data.diagnostics);
+  }
+};
+
+// 0 候选诊断面板：指认是哪个关键字段卡住、为何卡住（采样过稀 vs 波动超容差）、怎么改
+function _dgRenderNoWindowDiagnostics(diag) {
+  var el = document.getElementById('dgWindowList');
+  if (!el) return;
+  if (!diag) {
+    el.innerHTML = '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));padding:12px 0">' + escapeHtml(t('暂无稳态窗。请先选择批次并点击「识别稳态窗」。')) + '</div>';
+    return;
+  }
+  var M = diag.min_window_points;
+  var _labels = diag.field_labels || {};
+  var _diagDictByCode = {};
+  (_dgDictFields || []).forEach(function (fd) { _diagDictByCode[fd.field_code] = fd; });
+  // 提示前缀只显示人话名（中文显示名）：优先后端随诊断带来的 field_labels，其次前端字典缓存，
+  // 都没有（字段字典未填中文名）才退回原始编码。不再拼接 (code)，免得机器码污染人语提示。
+  var _fLabel = function (code) {
+    var name = _labels[code];
+    if (name && name !== code) return name;
+    var fd = _diagDictByCode[code];
+    if (fd && fd.field_name && fd.field_name !== code) return fd.field_name;
+    return code;
+  };
+  var rows = [];
+  (diag.missing_keys || []).forEach(function (k) {
+    rows.push({ field: _fLabel(k), reason: t('该批次无任何数据'), action: t('确认该字段已导入并完成位号映射，或在字段字典取消其「参与稳态判定」勾选') });
+  });
+  (diag.fields || []).forEach(function (f) {
+    if (!f.is_blocker) return;
+    if (f.fail_insufficient >= f.fail_volatile) {
+      rows.push({
+        field: _fLabel(f.field_code),
+        reason: t('数据点太少：{h} 小时内只采到 {p} 个点，平均每个稳态窗约 {e} 个点（每窗至少要 {m} 个才能判稳）', { p: f.points, h: f.span_hours, e: f.est_points_per_window, m: M }),
+        action: t('如果它是化验值/产品指标（本来就采得稀），请在字段字典取消它的「参与稳态判定」；否则把窗长调大或提高采样密度')
+      });
+    } else {
+      rows.push({
+        field: _fLabel(f.field_code),
+        reason: t('数值一直在波动：检查的 {wt} 个时间窗里有 {fv} 个没稳下来（数值忽高忽低或持续涨跌，超出容差）', { fv: f.fail_volatile, wt: diag.windows_total }),
+        action: t('把波动容差放宽，或把窗长调短（窗越短越容易找到一段平稳）')
+      });
+    }
+  });
+  if (rows.length === 0) {
+    rows.push({ field: t('（字段组合）'), reason: t('各关键字段各自都有稳态窗，但不存在所有字段同时稳态的同一时间窗'), action: t('缩短窗长以放宽对齐要求，或减少关键字段数量') });
+  }
+  var html = '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,#EF9F27);padding:8px 0 4px">' + escapeHtml(t('未生成稳态窗候选，瓶颈如下：')) + '</div>';
+  html += rows.map(function (r) {
+    return '<div style="border-left:3px solid var(--warning,#EF9F27);background:var(--bg-tertiary);border-radius:4px;padding:8px 12px;margin-bottom:6px">' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-primary)"><strong>' + escapeHtml(r.field) + '</strong> — ' + escapeHtml(r.reason) + '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:3px">' + escapeHtml(t('建议：')) + escapeHtml(r.action) + '</div>' +
+    '</div>';
+  }).join('');
+  el.innerHTML = html;
+}
+
+// 二.4：按是否存在「候选」稳态窗联动锁定/解锁三操作按钮 + 全选
+function _dgSetSteadyActionsEnabled(hasCandidates) {
+  var lockTip = t('请先识别出稳态窗候选');
+  ['dgConfirmMlBtn', 'dgConfirmTaskBtn', 'dgRejectBtn'].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (b) { b.disabled = !hasCandidates; b.title = hasCandidates ? '' : lockTip; }
+  });
+  var sa = document.getElementById('dgSelectAllWin');
+  if (sa) { sa.disabled = !hasCandidates; if (!hasCandidates) sa.checked = false; }
+}
+
+async function _dgLoadWindows() {
+  var el = document.getElementById('dgWindowList');
+  if (!el) return;
+  // 字段均值摘要需把 field_code 映射成中文名；_dgDictFields 仅在映射 Tab 填充，
+  // 用户直接进稳态样本 Tab 时缓存为空 → 摘要回退成机器码。此处兜底拉取（同 #B3-1 口径）。
+  if (!_dgDictFields || _dgDictFields.length === 0) {
+    try { var _fr0 = await window.api.dict.listFields(undefined, _dgProcess || undefined); _dgDictFields = (_fr0 && _fr0.ok && _fr0.data) ? _fr0.data : (_dgDictFields || []); } catch (e) { /* 离线留空 */ }
+  }
+  var batchId = parseInt((document.getElementById('dgSteadyBatch') || {}).value || '0', 10) || undefined;
+  var r = await window.api.historian.listWindows(batchId, undefined, _dgProcess || undefined);
+  if (!r.ok) { el.innerHTML = escapeHtml(r.errorMsg || r.error || t('加载失败')); _dgSetSteadyActionsEnabled(false); return; }
+  var wins = r.data || [];
+  _dgWindowCache = {};
+  if (wins.length === 0) {
+    el.innerHTML = '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));padding:12px 0">' + escapeHtml(t('暂无稳态窗。请先选择批次并点击「识别稳态窗」。')) + '</div>';
+    _dgSetSteadyActionsEnabled(false);
+    return;
+  }
+  // 仅当存在 status==='candidate' 的窗（带勾选框、可操作）时才解锁三按钮
+  _dgSetSteadyActionsEnabled(wins.some(function (w) { return w.status === 'candidate'; }));
+  var statusTag = function (s) {
+    if (s === 'confirmed') return '<span class="gw-tag tag-done">' + escapeHtml(t('已确认')) + '</span>';
+    if (s === 'rejected') return '<span class="gw-tag" style="opacity:.6">' + escapeHtml(t('已拒绝')) + '</span>';
+    return '<span class="gw-tag tag-draft">' + escapeHtml(t('候选')) + '</span>';
+  };
+  var rows = wins.map(function (w) {
+    _dgWindowCache[w.window_id] = w;
+    var stats = {};
+    try { stats = JSON.parse(w.stats_json) || {}; } catch (e) { /* 忽略坏 JSON */ }
+    var codes = Object.keys(stats);
+    var _dgDictByCode = {};
+    (_dgDictFields || []).forEach(function (f) { _dgDictByCode[f.field_code] = f; });
+    var summary = codes.slice(0, 4).map(function (c) {
+      var fd = _dgDictByCode[c];
+      var label = (fd && fd.field_name && fd.field_name !== c) ? fd.field_name : c;
+      return label + '=' + (stats[c].mean != null ? Number(stats[c].mean).toPrecision(5) : '-');
+    }).join('  ');
+    if (codes.length > 4) summary += '  …(' + codes.length + ')';
+    return '<tr>' +
+      '<td>' + (w.status === 'candidate' ? '<input type="checkbox" class="dg-win-cb" value="' + w.window_id + '">' : '') + '</td>' +
+      '<td class="mono">#' + w.window_id + '</td>' +
+      '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(w.win_start.replace('T', ' ') + '<br>~ ' + w.win_end.replace('T', ' ')).replace('&lt;br&gt;', '<br>') + '</td>' +
+      '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(summary) + '</td>' +
+      '<td>' + statusTag(w.status) + (w.task_id ? ' <span class="mono" style="font-size:calc(11px * var(--font-scale))">task#' + w.task_id + '</span>' : '') + '</td>' +
+    '</tr>';
+  }).join('');
+  el.innerHTML =
+    '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left">' +
+      '<thead class="sticky-head"><tr><th></th><th>ID</th><th>' + escapeHtml(t('时间段')) + '</th><th>' + escapeHtml(t('字段均值摘要')) + '</th><th>' + escapeHtml(t('状态')) + '</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div>';
+}
+
+window.dgToggleAllWindows = function (checked) {
+  var cbs = document.querySelectorAll('.dg-win-cb');
+  for (var i = 0; i < cbs.length; i++) cbs[i].checked = checked;
+};
+
+function _dgSelectedWindowIds() {
+  var cbs = document.querySelectorAll('.dg-win-cb:checked');
+  var ids = [];
+  for (var i = 0; i < cbs.length; i++) ids.push(parseInt(cbs[i].value, 10));
+  return ids;
+}
+
+window.dgConfirmSelected = async function (mode) {
+  var ids = _dgSelectedWindowIds();
+  if (ids.length === 0) { showToast(t('请先勾选候选稳态窗'), 'error'); return; }
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
+  var r = await window.api.historian.confirmWindows(ids, mode, { operatorName: operator }, token);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('确认失败'), 'error'); return; }
+  if (mode === 'ml_pool') {
+    showToast(t('已确认 {n} 个窗为训练样本（数据池总量 {total}）。标签列待化验数据配对或在 ML 监控中心补录。', { n: r.data.confirmed, total: r.data.mlTotal != null ? r.data.mlTotal : '-' }), 'success');
+    // P2-03：无标签时入池只有特征、训不出目标模型，醒目警示用户先做时滞配对
+    if (r.data.warning) { showToast(r.data.warning, 'warning'); }
+  } else {
+    showToast(t('已生成 {n} 条草稿任务（任务中心可见）', { n: (r.data.taskIds || []).length }), 'success');
+  }
+  _dgLoadWindows();
+};
+
+window.dgRejectSelected = async function () {
+  var ids = _dgSelectedWindowIds();
+  if (ids.length === 0) { showToast(t('请先勾选候选稳态窗'), 'error'); return; }
+  var token = await _dgRequestToken();
+  if (!token) return;
+  for (var i = 0; i < ids.length; i++) {
+    await window.api.historian.rejectWindow(ids[i], token);
+  }
+  showToast(t('已拒绝 {n} 个候选窗（记录保留可复核）', { n: ids.length }), 'success');
+  _dgLoadWindows();
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 4：数据浏览
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function _dgRenderBrowseTab() {
+  var el = _dgContent();
+  if (!el) return;
+  var fr = await window.api.historian.listSampleFields();
+  var fields = (fr && fr.ok && fr.data) ? fr.data : [];
+  if (fields.length === 0) {
+    el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「文件导入」Tab，导入 DCS 历史导出文件，即可在此浏览或检索历史数据。') });
+    return;
+  }
+  var opts = fields.map(function (f) {
+    return '<option value="' + escapeHtml(f.field_code) + '" data-from="' + escapeHtml(f.time_from) + '" data-to="' + escapeHtml(f.time_to) + '">' +
+      escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ') · ' + f.sample_count + ' ' + t('点')) + '</option>';
+  }).join('');
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('查看已导入的历史时序曲线，并检索形态相似的历史工况片段'),
+      input: t('已导入并绑定的字段数据，可按时间段查询'),
+      output: t('相似工况片段 → 可导入当前任务实测值，用于决策对照'),
+      next: [{ label: t('去稳态样本'), onclick: "dgSwitchTab('steady')" }]
+    }) +
+    // #8：曲线包进独立 gw-card
+    '<div class="data-panel" style="padding:12px 14px;margin-bottom:14px">' +
+      '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:8px;flex-wrap:wrap">' +
+        '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('字段')) + '</label>' +
+          '<select id="dgBrowseField" class="gw-select" style="min-width:300px" onchange="dgBrowseResetWindow()">' + opts + '</select></div>' +
+        '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('起始')) + '</label>' +
+          '<input id="dgBrowseFrom" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
+        '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('结束')) + '</label>' +
+          '<input id="dgBrowseTo" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
+        '<button class="gw-btn gw-btn-primary" onclick="dgBrowseQuery()">' + escapeHtml(t('查询')) + '</button>' +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(t('默认显示近 30 天，可修改时段后点「查询」。')) + '</div>' +
+      '<div id="dgBrowseStats" style="font-size:calc(12px * var(--font-scale));margin-bottom:8px"></div>' +
+      '<canvas id="dgBrowseChart" width="900" height="260" style="width:100%;max-height:260px;border:1px solid var(--border-color);border-radius:6px"></canvas>' +
+    '</div>' +
+    // #8：相似工况片段单独成框、常驻；「找相似工况」按钮移入本框内
+    '<div class="data-panel" style="padding:12px 14px">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">' +
+        '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('相似工况片段')) + '</div>' +
+        '<button class="gw-btn" onclick="dgBrowseFindSimilar()" title="' + escapeHtml(t('以当前「起始~结束」为查询窗，在该字段全历史中检索最相似的历史片段（MASS z-规格化）')) + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('search', { size: 14 }) + escapeHtml(t('找相似工况')) + '</button>' +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(t('粗线=查询窗；彩色线=历史相似片段。z-规格化消除了幅度/偏置差异，只比形状。以上方「起始~结束」为查询窗，点「找相似工况」检索。')) + '</div>' +
+      '<div id="dgSimilarArea"></div>' +
+    '</div>';
+  window.dgBrowseResetWindow();
+}
+
+// #8：选字段后默认按「近 30 天」预填时间窗（以该字段数据末点为锚，确保有数据），再查询
+window.dgBrowseResetWindow = function () {
+  var sel = document.getElementById('dgBrowseField');
+  var fromEl = document.getElementById('dgBrowseFrom');
+  var toEl = document.getElementById('dgBrowseTo');
+  if (!sel || !fromEl || !toEl) return;
+  var opt = sel.options[sel.selectedIndex];
+  var dataTo = opt && opt.getAttribute('data-to');
+  var dataFrom = opt && opt.getAttribute('data-from');
+  // 锚点：字段数据末点（无则用当前时间）
+  var anchor = dataTo ? new Date(dataTo.replace(' ', 'T')) : new Date();
+  if (isNaN(anchor.getTime())) anchor = new Date();
+  var start = new Date(anchor.getTime() - 30 * 24 * 3600 * 1000);
+  // 不早于该字段数据起点
+  if (dataFrom) {
+    var df = new Date(dataFrom.replace(' ', 'T'));
+    if (!isNaN(df.getTime()) && df.getTime() > start.getTime()) start = df;
+  }
+  var fmt = function (d) {
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  };
+  fromEl.value = fmt(start);
+  toEl.value = fmt(anchor);
+  window.dgBrowseQuery();
+};
+
+// G8：历史相似工况检索（MASS）
+window.dgBrowseFindSimilar = async function () {
+  var sel = document.getElementById('dgBrowseField');
+  var fromEl = document.getElementById('dgBrowseFrom');
+  var toEl = document.getElementById('dgBrowseTo');
+  var area = document.getElementById('dgSimilarArea');
+  if (!sel || !sel.value) return;
+  if (!fromEl || !fromEl.value || !toEl || !toEl.value) {
+    showToast(t('请先设置「起始」和「结束」作为查询窗'), 'warning'); return;
+  }
+  if (area) area.innerHTML = '<div style="color:var(--text-muted);padding:12px 0">' + t('MASS 检索中…（需 ML 服务在线）') + '</div>';
+  try {
+    var r = await window.api.historian.findSimilarEpisodes(sel.value, fromEl.value + ':00', toEl.value + ':59', 3);
+    var d = (r && r.ok) ? r.data : null;
+    if (!d || !d.ok) { if (area) area.innerHTML = '<div style="color:var(--danger);padding:12px 0">' + escapeHtml((d && d.error) || (r && r.errorMsg) || t('检索失败')) + '</div>'; return; }
+    _dgRenderSimilar(d);
+  } catch (e) { if (area) area.innerHTML = '<div style="color:var(--danger);padding:12px 0">' + t('检索失败：') + escapeHtml(e.message || '') + '</div>'; }
+};
+
+function _dgRenderSimilar(d) {
+  var area = document.getElementById('dgSimilarArea');
+  if (!area) return;
+  var EVT = { drum_switch: '切鼓', feed_change: '换料', steam_adjust: '蒸汽调节', quench: '激冷', power_dip: '掉电', shutdown: '停车', startup: '开车', instrument_fault: '仪表故障', other: '其他' };
+  var palette = ['#3B82F6', '#10B981', '#F59E0B'];
+  var rows = (d.episodes || []).map(function (ep, i) {
+    var evHtml = (ep.events && ep.events.length)
+      ? ep.events.slice(0, 5).map(function (e) {
+          var sev = e.severity === 'critical' ? 'var(--danger)' : (e.severity === 'warning' ? 'var(--warning,#f59e0b)' : 'var(--text-secondary)');
+          return '<span style="color:' + sev + ';margin-right:10px">● ' + escapeHtml(t(EVT[e.event_type] || e.event_type)) + (e.description ? '（' + escapeHtml(e.description) + '）' : '') + '</span>';
+        }).join('')
+      : '<span style="color:var(--text-muted)">' + t('当期无登记事件') + '</span>';
+    return '<div style="border:1px solid var(--border-color);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">' +
+        '<span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:' + palette[i % 3] + '"></span>' +
+        '<strong class="mono" style="font-size:calc(12px * var(--font-scale))">' + escapeHtml((ep.win_start || '').replace('T', ' ')) + ' ~ ' + escapeHtml((ep.win_end || '').slice(11, 16)) + '</strong>' +
+        '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('z-规格化距离') + ' <strong class="mono">' + Number(ep.distance).toFixed(3) + '</strong></span>' +
+        '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + (i === 0 ? t('最相似') : ('Top ' + (i + 1))) + '</span>' +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale))">' + t('当期事件：') + evHtml + '</div>' +
+    '</div>';
+  }).join('');
+  area.innerHTML =
+    '<canvas id="dgSimChart" width="900" height="200" style="width:100%;max-height:200px;border:1px solid var(--border-color);border-radius:6px;margin-bottom:10px"></canvas>' +
+    rows;
+  _dgDrawSimilarOverlay(d);
+}
+
+// z-规格化叠加：查询窗（粗）+ 各相似片段（细彩）
+// DPI 辅助：按 devicePixelRatio 放大位图尺寸，CSS 尺寸不变
+function _dgSetupHiDpiCanvas(canvas) {
+  var dpr = window.devicePixelRatio || 1;
+  var cssW = canvas.clientWidth || canvas.offsetWidth || 900;
+  var cssH = canvas.clientHeight || canvas.offsetHeight || parseInt(canvas.style.maxHeight) || 200;
+  canvas.width  = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  var ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx: ctx, W: cssW, H: cssH, dpr: dpr };
+}
+
+function _dgDrawSimilarOverlay(d) {
+  var canvas = document.getElementById('dgSimChart');
+  if (!canvas) return;
+  var setup = _dgSetupHiDpiCanvas(canvas);
+  var ctx = setup.ctx, W = setup.W, H = setup.H;
+  var padL = 36, padR = 8, padT = 28, padB = 24;
+  ctx.clearRect(0, 0, W, H);
+  function znorm(a) {
+    if (!a || !a.length) return [];
+    var mu = a.reduce(function (s, v) { return s + v; }, 0) / a.length;
+    var sd = Math.sqrt(a.reduce(function (s, v) { return s + (v - mu) * (v - mu); }, 0) / a.length) || 1e-8;
+    return a.map(function (v) { return (v - mu) / sd; });
+  }
+  var css = getComputedStyle(document.documentElement);
+  var _qColor = (css.getPropertyValue('--text-primary') || '#222').trim();
+  var textMuted = (css.getPropertyValue('--text-muted') || '#888').trim();
+  var borderColor = (css.getPropertyValue('--border-color') || css.getPropertyValue('--border') || '#444').trim();
+  var palette = ['#3B82F6', '#10B981', '#F59E0B'];
+  var seriesList = [{ vals: znorm(d.query_values || []), color: _qColor, w: 2.4, query: true }];
+  (d.episodes || []).forEach(function (ep, i) { seriesList.push({ vals: znorm(ep.values || []), color: palette[i % 3], w: 1.6 }); });
+  var allv = []; seriesList.forEach(function (s) { allv = allv.concat(s.vals); });
+  // 标题
+  ctx.fillStyle = textMuted;
+  ctx.font = 'bold ' + Math.round(11 * (setup.dpr > 1 ? 1 : 1)) + 'px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(t('相似工况波形（z-规格化叠加）'), W / 2, 15);
+  ctx.textAlign = 'left';
+  if (!allv.length) return;
+  var mn = Math.min.apply(null, allv), mx = Math.max.apply(null, allv), rng = (mx - mn) || 1;
+  // 坐标轴
+  ctx.strokeStyle = borderColor; ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(padL, H - padB); ctx.lineTo(W - padR, H - padB); ctx.stroke();
+  // Y 轴标注
+  ctx.fillStyle = textMuted; ctx.font = '9px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText('z', padL - 3, padT + 4);
+  ctx.fillText(mx.toFixed(1), padL - 3, padT + 6);
+  ctx.fillText(mn.toFixed(1), padL - 3, H - padB + 4);
+  // X 轴标注
+  ctx.textAlign = 'left'; ctx.fillText(t('时间序→'), padL + 2, H - padB + 13);
+  ctx.textAlign = 'left';
+  // 曲线
+  seriesList.forEach(function (s) {
+    if (!s.vals.length) return;
+    ctx.beginPath(); ctx.strokeStyle = s.color; ctx.lineWidth = s.w; ctx.globalAlpha = s.query ? 1 : 0.9;
+    s.vals.forEach(function (v, j) {
+      var x = padL + (W - padL - padR) * (s.vals.length > 1 ? j / (s.vals.length - 1) : 0);
+      var y = padT + (H - padT - padB) * (1 - (v - mn) / rng);
+      if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+  // 图例
+  var legendX = padL + 4, legendY = padT + 6;
+  var legendItems = [{ color: _qColor, w: 2.4, label: t('查询窗') }];
+  (d.episodes || []).forEach(function(ep, i) { legendItems.push({ color: palette[i % 3], w: 1.6, label: 'Top' + (i + 1) }); });
+  legendItems.forEach(function(item, i) {
+    var lx = legendX + i * 68;
+    if (lx + 60 > W) return;
+    ctx.strokeStyle = item.color; ctx.lineWidth = item.w; ctx.globalAlpha = 0.9;
+    ctx.beginPath(); ctx.moveTo(lx, legendY); ctx.lineTo(lx + 20, legendY); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = textMuted; ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(item.label, lx + 23, legendY + 3);
+  });
+}
+
+window.dgBrowseQuery = async function () {
+  var sel = document.getElementById('dgBrowseField');
+  if (!sel || !sel.value) return;
+  var fromEl = document.getElementById('dgBrowseFrom');
+  var toEl = document.getElementById('dgBrowseTo');
+  var fromIso = fromEl && fromEl.value ? fromEl.value + ':00' : undefined;
+  var toIso = toEl && toEl.value ? toEl.value + ':59' : undefined;
+  var r = await window.api.historian.querySamples(sel.value, fromIso, toIso, 10000);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('查询失败'), 'error'); return; }
+  var pts = r.data || [];
+  var statsEl = document.getElementById('dgBrowseStats');
+  if (pts.length === 0) {
+    if (statsEl) statsEl.textContent = t('该时间范围内无数据');
+    _dgDrawChart([]);
+    return;
+  }
+  var vals = pts.map(function (p) { return p.value; });
+  var mn = Math.min.apply(null, vals);
+  var mx = Math.max.apply(null, vals);
+  var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+  if (statsEl) {
+    statsEl.innerHTML =
+      '<span>' + escapeHtml(t('样本数')) + ': <strong class="mono">' + pts.length + '</strong></span>' +
+      '<span style="margin-left:16px">' + escapeHtml(t('均值')) + ': <strong class="mono">' + avg.toPrecision(6) + '</strong></span>' +
+      '<span style="margin-left:16px">' + escapeHtml(t('最小')) + ': <strong class="mono">' + mn.toPrecision(6) + '</strong></span>' +
+      '<span style="margin-left:16px">' + escapeHtml(t('最大')) + ': <strong class="mono">' + mx.toPrecision(6) + '</strong></span>' +
+      '<span style="margin-left:16px;color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + escapeHtml(pts[0].sampled_at.replace('T', ' ') + ' ~ ' + pts[pts.length - 1].sampled_at.replace('T', ' ')) + '</span>';
+  }
+  _dgDrawChart(pts);
+};
+
+function _dgDrawChart(pts) {
+  var canvas = document.getElementById('dgBrowseChart');
+  if (!canvas) return;
+  var setup = _dgSetupHiDpiCanvas(canvas);
+  var ctx = setup.ctx, W = setup.W, H = setup.H;
+  ctx.clearRect(0, 0, W, H);
+  if (pts.length === 0) return;
+  var css = getComputedStyle(document.documentElement);
+  var lineColor = (css.getPropertyValue('--accent-blue') || '#3b82f6').trim();
+  var gridColor = (css.getPropertyValue('--border-color') || '#444').trim();
+  var pad = 36;
+  var vals = pts.map(function (p) { return p.value; });
+  var mn = Math.min.apply(null, vals);
+  var mx = Math.max.apply(null, vals);
+  if (mx === mn) { mx += 1; mn -= 1; }
+  var t0 = new Date(pts[0].sampled_at).getTime();
+  var t1 = new Date(pts[pts.length - 1].sampled_at).getTime();
+  if (t1 === t0) t1 = t0 + 1;
+  // 网格
+  ctx.strokeStyle = gridColor;
+  ctx.lineWidth = 0.5;
+  for (var g = 0; g <= 4; g++) {
+    var gy = pad + (H - 2 * pad) * g / 4;
+    ctx.beginPath(); ctx.moveTo(pad, gy); ctx.lineTo(W - pad, gy); ctx.stroke();
+  }
+  // 曲线（二.2：加粗 1.2→1.9，消除"虚化"观感）
+  ctx.strokeStyle = lineColor;
+  ctx.lineWidth = 1.9;
+  ctx.beginPath();
+  for (var i = 0; i < pts.length; i++) {
+    var x = pad + (W - 2 * pad) * (new Date(pts[i].sampled_at).getTime() - t0) / (t1 - t0);
+    var y = H - pad - (H - 2 * pad) * (pts[i].value - mn) / (mx - mn);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  // Y 轴标注（二.2：改用 --text-primary，原 --text-secondary 在浅色画布上太浅）
+  var textColor = (css.getPropertyValue('--text-primary') || '#222').trim();
+  ctx.fillStyle = textColor;
+  ctx.font = 'bold 11px JetBrains Mono, monospace';
+  ctx.fillText(mx.toPrecision(5), 2, pad + 4);
+  ctx.fillText(mn.toPrecision(5), 2, H - pad + 4);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 5：越限回放（H3，离线回放，禁止演化为实时推送）
+// ═══════════════════════════════════════════════════════════════════════════
+
+var _dgViolationReports = [];    // 当前回放结果
+var _dgViolDetailField = null;   // 当前详情展开的 field_code
+
+async function _dgRenderViolationTab() {
+  var el = _dgContent();
+  if (!el) return;
+
+  // 先拉字段列表（判断是否有数据）
+  var fr = await window.api.historian.listSampleFields();
+  var fields = (fr && fr.ok && fr.data) ? fr.data : [];
+  if (fields.length === 0) {
+    el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「文件导入」Tab，导入 DCS 历史导出文件，即可在此检索和回放历史数据。') });
+    return;
+  }
+
+  var fieldOpts = '<option value="">' + escapeHtml(t('全部字段（首次可先全量扫描）')) + '</option>' +
+    fields.map(function (f) {
+      return '<option value="' + escapeHtml(f.field_code) + '">' +
+        escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ')') + '</option>';
+    }).join('');
+
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('按时间范围扫描历史数据中的越限事件，辅助分析偶发异常根因'),
+      input: t('已导入并绑定的字段 + 规则中心配置的工艺限值（越限判定依据）'),
+      output: t('越限事件列表 → 可结合决策中心案例复盘回顾操作记录'),
+      next: []
+    }) +
+    '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px">' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('字段（可选）') + '</label>' +
+        '<select id="dgVioField" class="gw-select" style="min-width:280px">' + fieldOpts + '</select></div>' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('起始') + '</label>' +
+        '<input id="dgVioFrom" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('结束') + '</label>' +
+        '<input id="dgVioTo" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('段间隔 (min)') + '</label>' +
+        '<input id="dgVioGap" type="number" class="gw-input mono" value="60" min="1" max="1440" style="width:80px"></div>' +
+      '<button class="gw-btn gw-btn-primary" onclick="dgVioReplay()">' + t('回放越限') + '</button>' +
+    '</div>' +
+    '<div id="dgVioSummary"></div>' +
+    '<div id="dgVioTable"></div>' +
+    '<canvas id="dgVioChart" width="900" height="220" style="display:none;width:100%;max-height:220px;border:1px solid var(--border-color);border-radius:6px;margin-top:12px"></canvas>' +
+    '<div id="dgVioSegments"></div>';
+}
+
+window.dgVioReplay = async function () {
+  var fieldEl  = document.getElementById('dgVioField');
+  var fromEl   = document.getElementById('dgVioFrom');
+  var toEl     = document.getElementById('dgVioTo');
+  var gapEl    = document.getElementById('dgVioGap');
+  var summaryEl = document.getElementById('dgVioSummary');
+  var tableEl  = document.getElementById('dgVioTable');
+  if (!summaryEl || !tableEl) return;
+
+  summaryEl.innerHTML = '<span style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + t('正在分析...') + '</span>';
+  tableEl.innerHTML = '';
+  _dgViolationReports = [];
+  _dgViolDetailField = null;
+
+  var opts = {};
+  if (fieldEl && fieldEl.value) opts.fieldCodes = [fieldEl.value];
+  if (fromEl && fromEl.value) opts.fromIso = fromEl.value + ':00';
+  if (toEl && toEl.value) opts.toIso = toEl.value + ':59';
+  if (gapEl && gapEl.value) opts.gapMins = parseInt(gapEl.value, 10) || 60;
+
+  var r = await window.api.historian.replayViolations(opts);
+  if (!r.ok) { showToast(r.errorMsg || r.error || t('回放失败'), 'error'); summaryEl.innerHTML = ''; return; }
+
+  _dgViolationReports = r.data || [];
+  _dgRenderViolationResults();
+};
+
+function _dgRenderViolationResults() {
+  var summaryEl = document.getElementById('dgVioSummary');
+  var tableEl   = document.getElementById('dgVioTable');
+  var chartEl   = document.getElementById('dgVioChart');
+  var segsEl    = document.getElementById('dgVioSegments');
+  if (!summaryEl || !tableEl) return;
+
+  if (chartEl) chartEl.style.display = 'none';
+  if (segsEl) segsEl.innerHTML = '';
+
+  var reports = _dgViolationReports;
+  if (reports.length === 0) {
+    summaryEl.innerHTML =
+      '<div style="color:var(--success-color,#22c55e);font-size:calc(13px * var(--font-scale));padding:8px 0">' +
+      '✓ ' + t('未检测到越限。所选范围内全部样本均在设计操作区间（safe_range）与物理极值（industrial_limits）以内。') + '</div>';
+    tableEl.innerHTML = '';
+    return;
+  }
+
+  var hardFields = reports.filter(function (r) { return r.segments.some(function (s) { return s.type === 'hard'; }); });
+  var softOnly   = reports.filter(function (r) { return !r.segments.some(function (s) { return s.type === 'hard'; }); });
+
+  summaryEl.innerHTML =
+    '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:calc(12px * var(--font-scale))">' +
+      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--error-color,#ef4444)"><span class="status-light is-off"></span>' + t('硬越限字段: ') + '<strong>' + hardFields.length + '</strong> ' + t('个') + '</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning-color,#f59e0b)"><span class="status-light is-warn"></span>' + t('软越限字段: ') + '<strong>' + softOnly.length + '</strong> ' + t('个') + '</span>' +
+      '<span>' + t('越限字段合计: ') + '<strong>' + reports.length + '</strong> ' + t('个') + '</span>' +
+      '<span style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + t('（离线回放统计，非实时报警）') + '</span>' +
+    '</div>';
+
+  // 汇总表格
+  var rows = reports.map(function (rep) {
+    var hasHard = rep.segments.some(function (s) { return s.type === 'hard'; });
+    var badgeColor = hasHard ? 'var(--error-color,#ef4444)' : 'var(--warning-color,#f59e0b)';
+    var badge = hasHard ? t('硬越限') : t('软越限');
+    return '<tr style="cursor:pointer" onclick="dgVioShowDetail(\'' + escapeHtml(rep.field_code) + '\')">' +
+      '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
+        '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
+      '<td><span class="gw-tag" style="background:' + badgeColor + ';color:#fff">' + escapeHtml(badge) + '</span></td>' +
+      '<td class="mono">' + rep.violation_count + '</td>' +
+      '<td class="mono">' + rep.violation_duration_mins + ' min</td>' +
+      '<td class="mono">' + (rep.max_deviation > 0 ? '±' + rep.max_deviation : '—') + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
+      '<td>' + rep.segments.length + ' ' + t('段') + '</td>' +
+    '</tr>';
+  }).join('');
+
+  tableEl.innerHTML =
+    '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      '<th>' + t('字段') + '</th><th>' + t('类型') + '</th><th>' + t('越限点数') + '</th><th>' + t('累计时长') + '</th><th>' + t('最大偏离') + '</th><th>' + t('段数') + '</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div style="margin-top:12px;display:flex;gap:8px">' +
+      '<button class="gw-btn gw-btn-primary" onclick="dgVioCreateTask()" style="display:inline-flex;align-items:center;gap:6px">' + icon('alert', { size: 14, color: 'currentColor' }) + t('生成复盘诊断任务') + '</button>' +
+      '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);align-self:center">' + t('将越限摘要自动写入任务目标摘要') + '</span>' +
+    '</div>';
+}
+
+window.dgVioShowDetail = function (fieldCode) {
+  var rep = _dgViolationReports.find(function (r) { return r.field_code === fieldCode; });
+  if (!rep) return;
+  _dgViolDetailField = fieldCode;
+
+  var chartEl = document.getElementById('dgVioChart');
+  var segsEl  = document.getElementById('dgVioSegments');
+  if (!segsEl) return;
+
+  // 绘制折线 + 越限区间高亮（需重新查样本数据）
+  _dgVioDrawDetail(rep);
+
+  // 越限段详情列表
+  var segRows = rep.segments.map(function (seg) {
+    var isHard = seg.type === 'hard';
+    var color = isHard ? 'var(--error-color,#ef4444)' : 'var(--warning-color,#f59e0b)';
+    var dirLabel = seg.direction === 'low' ? ('↓ ' + t('低越')) : ('↑ ' + t('高越'));
+    var durMs = new Date(seg.end).getTime() - new Date(seg.start).getTime();
+    var durMin = Math.round(durMs / 60000 * 10) / 10;
+    return '<tr>' +
+      '<td style="color:' + color + ';display:flex;align-items:center;gap:4px"><span class="status-light ' + (isHard ? 'is-off' : 'is-warn') + '"></span>' + escapeHtml((isHard ? t('硬') : t('软')) + dirLabel) + '</td>' +
+      '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(seg.start.replace('T', ' ').slice(0, 19)) + '</td>' +
+      '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(seg.end.replace('T', ' ').slice(0, 19)) + '</td>' +
+      '<td class="mono">' + durMin + ' min</td>' +
+      '<td class="mono">' + seg.sample_count + '</td>' +
+      '<td class="mono">' + seg.max_val.toPrecision(5) + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
+      '<td class="mono" style="color:' + color + '">±' + seg.max_deviation.toPrecision(4) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  segsEl.innerHTML =
+    '<div style="font-size:calc(13px * var(--font-scale));font-weight:600;margin:14px 0 6px">' +
+      escapeHtml((rep.field_name || rep.field_code) + t(' 越限段明细')) +
+      (rep.unit ? ' <span style="font-weight:400;color:var(--text-secondary)">[' + escapeHtml(rep.unit) + ']' +
+        (rep.safe_min != null ? t('  安全区间: [') + rep.safe_min + ', ' + rep.safe_max + ']' : '') +
+        (rep.hard_min != null ? t('  物理极值: [') + rep.hard_min + ', ' + rep.hard_max + ']' : '') + '</span>' : '') +
+    '</div>' +
+    '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      '<th>' + t('类型') + '</th><th>' + t('开始') + '</th><th>' + t('结束') + '</th><th>' + t('时长') + '</th><th>' + t('点数') + '</th><th>' + t('峰值') + '</th><th>' + t('最大偏离') + '</th>' +
+    '</tr></thead><tbody>' + segRows + '</tbody></table></div>';
+};
+
+async function _dgVioDrawDetail(rep) {
+  var chartEl = document.getElementById('dgVioChart');
+  if (!chartEl) return;
+
+  // 拉取该字段全量样本（限 20000 点，按时间范围自动限制）
+  var fromIso, toIso;
+  if (rep.segments.length > 0) {
+    // 前后各扩展 1 小时展示上下文
+    var pad = 60 * 60 * 1000;
+    fromIso = new Date(new Date(rep.segments[0].start).getTime() - pad).toISOString().slice(0, 19);
+    toIso   = new Date(new Date(rep.segments[rep.segments.length - 1].end).getTime() + pad).toISOString().slice(0, 19);
+  }
+  var qr = await window.api.historian.querySamples(rep.field_code, fromIso, toIso, 20000);
+  if (!qr.ok || !qr.data || qr.data.length === 0) { chartEl.style.display = 'none'; return; }
+  chartEl.style.display = 'block';
+
+  var pts = qr.data;
+  var css = getComputedStyle(document.documentElement);
+  var ctx = chartEl.getContext('2d');
+  var W = chartEl.width, H = chartEl.height;
+  ctx.clearRect(0, 0, W, H);
+
+  var pad = 40;
+  var vals = pts.map(function (p) { return p.value; });
+  var mn = Math.min.apply(null, vals);
+  var mx = Math.max.apply(null, vals);
+  // 把限制线也纳入 Y 轴范围
+  if (rep.safe_min != null) mn = Math.min(mn, rep.safe_min);
+  if (rep.safe_max != null) mx = Math.max(mx, rep.safe_max);
+  if (rep.hard_min != null) mn = Math.min(mn, rep.hard_min);
+  if (rep.hard_max != null) mx = Math.max(mx, rep.hard_max);
+  var margin = (mx - mn) * 0.08 || 1;
+  mn -= margin; mx += margin;
+
+  var t0 = new Date(pts[0].sampled_at).getTime();
+  var t1 = new Date(pts[pts.length - 1].sampled_at).getTime();
+  if (t1 === t0) t1 = t0 + 1;
+
+  function toX(iso) { return pad + (W - 2 * pad) * (new Date(iso).getTime() - t0) / (t1 - t0); }
+  function toY(v) { return H - pad - (H - 2 * pad) * (v - mn) / (mx - mn); }
+
+  var gridColor   = (css.getPropertyValue('--border-color') || '#444').trim();
+  var lineColor   = (css.getPropertyValue('--accent-blue') || '#3b82f6').trim();
+  var softColor   = 'rgba(245,158,11,0.15)';
+  var hardColor   = 'rgba(239,68,68,0.20)';
+  var textColor   = (css.getPropertyValue('--text-secondary') || '#888').trim();
+
+  // 网格
+  ctx.strokeStyle = gridColor; ctx.lineWidth = 0.5;
+  for (var g = 0; g <= 4; g++) {
+    var gy = pad + (H - 2 * pad) * g / 4;
+    ctx.beginPath(); ctx.moveTo(pad, gy); ctx.lineTo(W - pad, gy); ctx.stroke();
+  }
+
+  // 越限区间底色
+  for (var si = 0; si < rep.segments.length; si++) {
+    var seg = rep.segments[si];
+    var sx1 = toX(seg.start); var sx2 = toX(seg.end);
+    if (sx2 <= sx1) sx2 = sx1 + 2;
+    ctx.fillStyle = seg.type === 'hard' ? hardColor : softColor;
+    ctx.fillRect(sx1, pad, sx2 - sx1, H - 2 * pad);
+  }
+
+  // 安全区间线（虚线，琥珀）
+  ctx.setLineDash([4, 3]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(245,158,11,0.7)';
+  if (rep.safe_min != null) { ctx.beginPath(); ctx.moveTo(pad, toY(rep.safe_min)); ctx.lineTo(W - pad, toY(rep.safe_min)); ctx.stroke(); }
+  if (rep.safe_max != null) { ctx.beginPath(); ctx.moveTo(pad, toY(rep.safe_max)); ctx.lineTo(W - pad, toY(rep.safe_max)); ctx.stroke(); }
+
+  // 物理极值线（实线，红）
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(239,68,68,0.85)';
+  if (rep.hard_min != null) { ctx.beginPath(); ctx.moveTo(pad, toY(rep.hard_min)); ctx.lineTo(W - pad, toY(rep.hard_min)); ctx.stroke(); }
+  if (rep.hard_max != null) { ctx.beginPath(); ctx.moveTo(pad, toY(rep.hard_max)); ctx.lineTo(W - pad, toY(rep.hard_max)); ctx.stroke(); }
+  ctx.setLineDash([]);
+
+  // 数据折线
+  ctx.strokeStyle = lineColor; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (var i = 0; i < pts.length; i++) {
+    var px = toX(pts[i].sampled_at);
+    var py = toY(pts[i].value);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Y 轴标注
+  ctx.fillStyle = textColor; ctx.font = '10px JetBrains Mono, monospace';
+  ctx.fillText(mx.toPrecision(5), 2, pad + 4);
+  ctx.fillText(mn.toPrecision(5), 2, H - pad + 4);
+}
+
+window.dgVioCreateTask = async function () {
+  var reports = _dgViolationReports;
+  if (!reports || reports.length === 0) { showToast(t('无越限数据可生成任务'), 'warn'); return; }
+
+  var hardList = reports.filter(function (r) { return r.segments.some(function (s) { return s.type === 'hard'; }); });
+  var softList = reports.filter(function (r) { return !r.segments.some(function (s) { return s.type === 'hard'; }); });
+
+  var summaryLines = [t('【历史越限回放诊断】')];
+  if (hardList.length > 0) {
+    summaryLines.push(t('硬越限（物理极值）字段 ') + hardList.length + t(' 个：') +
+      hardList.map(function (r) { return (r.field_name || r.field_code) + '（' + r.violation_count + t('点/') + r.violation_duration_mins + 'min）'; }).join('、'));
+  }
+  if (softList.length > 0) {
+    summaryLines.push(t('软越限（安全操作区间）字段 ') + softList.length + t(' 个：') +
+      softList.map(function (r) { return (r.field_name || r.field_code) + '（' + r.violation_count + t('点/') + r.violation_duration_mins + 'min）'; }).join('、'));
+  }
+  summaryLines.push(t('请诊断越限原因并给出优化建议。'));
+
+  var today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  var taskName = t('历史越限诊断_') + today;
+
+  var r = await window.api.historian.createViolationTask({
+    task_name: taskName,
+    target_summary: summaryLines.join('\n'),
+    creator_name: (window._currentUser && window._currentUser.username) || 'system',
+  });
+
+  if (r.ok) {
+    showToast(t('复盘诊断任务已创建，请到任务中心填写数据后分析'), 'success');
+  } else {
+    showToast(r.errorMsg || r.error || t('创建任务失败'), 'error');
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 7：时滞配对（P0-D3 多速率时滞对齐）— 中文明文（延迟 i18n）
+// ═══════════════════════════════════════════════════════════════════════════
+var _dgPairResult = null;
+var _dgPairedPage = 1;       // 时滞配对·可配对表当前页
+var _dgUnpairedPage = 1;     // 时滞配对·未配对表当前页
+var _DG_PAIR_PAGE_SIZE = 50;
+var _dgPairSel = null;       // 入池勾选集（Set，键=field_code|sampled_at，跨页保持；null=未初始化）
+
+// 可配对行稳定标识：field_code|sampled_at（与后端 selected 标识一致）
+function _dgPairKey(p) { return p.field_code + '|' + p.label_sampled_at; }
+// 当前勾选数量
+function _dgPairSelCount() { return _dgPairSel ? _dgPairSel.size : 0; }
+// 渲染后同步表头全选框的半选态（indeterminate 非 HTML 属性，须 JS 设）+ 提交按钮
+function _dgPairAfterRender() {
+  var all = document.getElementById('dgPairSelAll');
+  if (all && _dgPairResult) {
+    var total = (_dgPairResult.paired || []).length;
+    var n = _dgPairSelCount();
+    all.checked = n === total && total > 0;
+    all.indeterminate = n > 0 && n < total;
+  }
+  _dgPairSyncCommitBtn();
+}
+// 同步「提交配对入池」按钮的可用态与计数文案
+function _dgPairSyncCommitBtn() {
+  var btn = document.getElementById('dgPairCommitBtn');
+  if (!btn) return;
+  var n = _dgPairSelCount();
+  btn.disabled = n === 0;
+  btn.textContent = n > 0 ? t('提交入池（{n} 条）', { n: n }) : t('提交配对入池');
+}
+// 勾选单条
+window.dgPairToggleOne = function (key, checked) {
+  if (!_dgPairSel) _dgPairSel = new Set();
+  if (checked) _dgPairSel.add(key); else _dgPairSel.delete(key);
+  _dgPairSyncCommitBtn();
+  // 同步表头全选框态（全选/半选/全不选）
+  var all = document.getElementById('dgPairSelAll');
+  if (all && _dgPairResult) {
+    var total = (_dgPairResult.paired || []).length;
+    all.checked = _dgPairSelCount() === total && total > 0;
+    all.indeterminate = _dgPairSelCount() > 0 && _dgPairSelCount() < total;
+  }
+};
+// 全选 / 全不选（跨页对全部可配对生效）
+window.dgPairToggleAll = function (checked) {
+  if (!_dgPairResult) return;
+  _dgPairSel = new Set(checked ? (_dgPairResult.paired || []).map(_dgPairKey) : []);
+  var area = document.getElementById('dgPairArea');
+  if (area) area.innerHTML = _dgPairResultHtml(_dgPairResult);
+  _dgPairAfterRender();
+};
+// 时滞配对翻页：仅切页码并就地重渲染（数据已在 _dgPairResult 内存中，无需重算）
+window._dgPairTurnPage = function (which, delta) {
+  if (which === 'paired') _dgPairedPage = Math.max(1, _dgPairedPage + delta);
+  else _dgUnpairedPage = Math.max(1, _dgUnpairedPage + delta);
+  var area = document.getElementById('dgPairArea');
+  if (area && _dgPairResult) { area.innerHTML = _dgPairResultHtml(_dgPairResult); _dgPairAfterRender(); }
+};
+// 分页脚（与位号映射同口径）：第 p/n 页，共 total 条 + 上/下一页
+function _dgPairPagerHtml(which, page, total, totalPages) {
+  if (total <= _DG_PAIR_PAGE_SIZE) return '';
+  return '<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 2px;font-size:calc(12px * var(--font-scale))">' +
+    '<span style="color:var(--text-muted)">' + t('第 {p} / {n} 页，共 {total} 条', { p: page, n: totalPages, total: total }) + '</span>' +
+    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page <= 1 ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + which + '\',-1)"') + '>' + t('上一页') + '</button>' +
+    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page >= totalPages ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + which + '\',1)"') + '>' + t('下一页') + '</button>' +
+  '</div>';
+}
+
+async function _dgRenderPairingTab() {
+  var el = _dgContent();
+  if (!el) return;
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('把化验值（稀疏标签）与过程值（致密特征）按时滞配对，生成完整训练样本'),
+      input: t('已确认的稳态窗口 + 已导入的化验值（需 ML 服务在线）'),
+      output: t('配对样本 → 写入数据池 → ML 训练飞轮'),
+      next: [{ label: t('去化验报告'), onclick: "dgSwitchTab('lab')" }]
+    }) +
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7;margin-bottom:12px">' +
+      t('把<strong>化验值（稀疏标签）</strong>与<strong>过程值（致密特征）</strong>按滞留时间错位配对：对每条带采样时间的化验值，取 <code>t_feat = 采样时间 − 时滞(lag)</code>，在<strong>已确认稳态窗</strong>中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。') +
+    '</div>' +
+    '<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
+      '<button class="gw-btn gw-btn-primary" onclick="dgPairPreview()">' + t('预览配对') + '</button>' +
+      '<button class="gw-btn" onclick="dgPairCommit()" id="dgPairCommitBtn" disabled title="' + t('先预览，确认有可配对样本后再入池') + '">' + t('提交配对入池') + '</button>' +
+      '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('入池需 ML 服务在线（与稳态样本入池同口径）') + '</span>' +
+    '</div>' +
+    '<div id="dgPairArea">' + (_dgPairResult ? _dgPairResultHtml(_dgPairResult) : '<div style="color:var(--text-muted);padding:20px 0">' + t('点击「预览配对」查看可配对与未配对的化验值') + '</div>') + '</div>';
+  if (_dgPairResult) _dgPairAfterRender();
+}
+
+function _dgPairResultHtml(r) {
+  // 「对应工况时刻」列表头：t_feat = 化验采样时间 − 时滞，即该化验值真正对应的过程工况时刻，应落在某稳态窗内才可配对
+  var tFeatHead = '<th title="' + escapeHtml(t('对应工况时刻 = 化验采样时间 − 时滞，即这条化验值真正对应的过程工况发生时刻；它需落在某个稳态窗内才能配对')) + '">' + escapeHtml(t('对应工况时刻')) + '</th>';
+  var pairedAll = r.paired || [];
+  var unpairedAll = r.unpaired || [];
+  var pairedTotalPages = Math.max(1, Math.ceil(pairedAll.length / _DG_PAIR_PAGE_SIZE));
+  if (_dgPairedPage > pairedTotalPages) _dgPairedPage = 1;
+  var unpairedTotalPages = Math.max(1, Math.ceil(unpairedAll.length / _DG_PAIR_PAGE_SIZE));
+  if (_dgUnpairedPage > unpairedTotalPages) _dgUnpairedPage = 1;
+  // 入池勾选集：未初始化（刚预览）默认全选；后续保持用户跨页选择
+  if (_dgPairSel === null) _dgPairSel = new Set(pairedAll.map(_dgPairKey));
+  var pairedRows = pairedAll.slice((_dgPairedPage - 1) * _DG_PAIR_PAGE_SIZE, _dgPairedPage * _DG_PAIR_PAGE_SIZE).map(function (p) {
+    var key = _dgPairKey(p);
+    var ck = _dgPairSel.has(key) ? ' checked' : '';
+    var cbAttr = ' data-k="' + escapeHtml(key) + '"';
+    return '<tr>' +
+      '<td><input type="checkbox" class="dg-pair-cb"' + cbAttr + ck + ' onclick="dgPairToggleOne(this.getAttribute(\'data-k\'), this.checked)"></td>' +
+      '<td class="mono">' + escapeHtml(p.field_code) + '</td><td>' + escapeHtml(p.field_name) + '</td>' +
+      '<td class="mono">' + escapeHtml(String(p.label_value)) + '</td>' +
+      '<td class="mono">' + escapeHtml((p.label_sampled_at || '').replace('T', ' ')) + '</td>' +
+      '<td class="mono">' + p.lag_minutes + '</td>' +
+      '<td class="mono">' + escapeHtml((p.win_start || '').replace('T', ' ').slice(5)) + ' ~ ' + escapeHtml((p.win_end || '').slice(11, 16)) + '</td></tr>';
+  }).join('');
+  var unpairedRows = unpairedAll.slice((_dgUnpairedPage - 1) * _DG_PAIR_PAGE_SIZE, _dgUnpairedPage * _DG_PAIR_PAGE_SIZE).map(function (u) {
+    return '<tr><td class="mono">' + escapeHtml(u.field_code) + '</td><td>' + escapeHtml(u.field_name) + '</td>' +
+      '<td class="mono">' + escapeHtml(String(u.label_value)) + '</td>' +
+      '<td class="mono">' + escapeHtml((u.label_sampled_at || '').replace('T', ' ')) + '</td>' +
+      '<td class="mono">' + u.lag_minutes + '</td>' +
+      '<td class="mono">' + escapeHtml((u.t_feat || '').replace('T', ' ').slice(0, 16)) + '</td></tr>';
+  }).join('');
+  var html = '<div style="display:flex;gap:16px;margin-bottom:10px;font-size:calc(12px * var(--font-scale));flex-wrap:wrap">' +
+    '<span style="color:var(--success)">✓ ' + t('可配对 {n}', { n: pairedAll.length }) + '</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning,#f59e0b)">' + icon('alert', { size: 12, color: 'var(--warning,#f59e0b)' }) + t('未配对 {n}', { n: unpairedAll.length }) + '</span>' +
+    '<span style="color:var(--text-muted)">' + t('已配对(跳过) {n}', { n: (r.already_paired || 0) }) + '</span>' +
+    (r.committed ? '<span style="color:var(--accent-blue)">' + t('本次入池 {n}（池总 {total}）', { n: r.committed, total: (r.mlTotal != null ? r.mlTotal : '?') }) + '</span>' : '') +
+    '</div>';
+  if (pairedRows) {
+    var selCount = _dgPairSelCount();
+    var selAllCk = (selCount === pairedAll.length && pairedAll.length > 0) ? ' checked' : '';
+    html += '<div style="display:flex;align-items:center;gap:8px;margin:8px 0 4px">' +
+        '<span style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + t('可配对化验值') + '</span>' +
+        '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('（勾选要入池的，未勾选的本次不入、下次仍可配对）') + '</span>' +
+      '</div>' +
+      '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px;max-height:38vh;overflow:auto"><table class="gw-table"><thead class="sticky-head"><tr>' +
+      '<th style="width:34px"><input type="checkbox" id="dgPairSelAll"' + selAllCk + ' title="' + t('全选 / 全不选（对全部可配对生效）') + '" onclick="dgPairToggleAll(this.checked)"></th>' +
+      '<th>' + t('字段') + '</th><th>' + t('名称') + '</th><th>' + t('化验值') + '</th><th>' + t('采样时间') + '</th><th>' + t('时滞(min)') + '</th><th>' + t('命中稳态窗') + '</th></tr></thead><tbody>' + pairedRows + '</tbody></table></div>' +
+      _dgPairPagerHtml('paired', _dgPairedPage, pairedAll.length, pairedTotalPages);
+  }
+  if (unpairedRows) {
+    html += '<div style="font-weight:600;font-size:calc(12px * var(--font-scale));margin:12px 0 4px">' + t('未配对化验值（对应工况时刻无覆盖稳态窗——可补采过程数据/重识别稳态窗，或核对时滞）') + '</div>' +
+      '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px;max-height:38vh;overflow:auto"><table class="gw-table"><thead class="sticky-head"><tr>' +
+      '<th>' + t('字段') + '</th><th>' + t('名称') + '</th><th>' + t('化验值') + '</th><th>' + t('采样时间') + '</th><th>' + t('时滞(min)') + '</th>' + tFeatHead + '</tr></thead><tbody>' + unpairedRows + '</tbody></table></div>' +
+      _dgPairPagerHtml('unpaired', _dgUnpairedPage, unpairedAll.length, unpairedTotalPages);
+  }
+  if (!pairedRows && !unpairedRows) {
+    html += '<div style="color:var(--text-muted);padding:16px 0">' + t('无化验值可配对。请先为产品/中间产物字段配置时滞，并经「化验报告」导入带采样时间的化验值。') + '</div>';
+  }
+  return html;
+}
+
+window.dgPairPreview = async function () {
+  var area = document.getElementById('dgPairArea');
+  if (area) area.innerHTML = '<div style="color:var(--text-muted);padding:16px 0">' + t('配对计算中…') + '</div>';
+  try {
+    var r = await window.api.historian.previewLabelPairing();
+    _dgPairResult = (r && r.ok) ? r.data : null;
+    if (!_dgPairResult) { showToast((r && r.errorMsg) || t('预览失败'), 'error'); return; }
+    // 工艺范围过滤：仅展示所选工艺的化验字段（按字段字典 process_code 过滤；全部工艺则不过滤）。
+    // 后端 commit 仍按字段工艺各自路由入对应池，前端过滤只是把视图收敛到当前工艺。
+    if (_dgProcess) {
+      try {
+        if (!_dgDictFields || _dgDictFields.length === 0) {
+          var _fp = await window.api.dict.listFields(undefined, _dgProcess); _dgDictFields = (_fp && _fp.ok && _fp.data) ? _fp.data : (_dgDictFields || []);
+        }
+        var inScope = {}; (_dgDictFields || []).forEach(function (f) { inScope[f.field_code] = true; });
+        var keep = function (x) { return inScope[x.field_code]; };
+        _dgPairResult = Object.assign({}, _dgPairResult, {
+          paired: (_dgPairResult.paired || []).filter(keep),
+          unpaired: (_dgPairResult.unpaired || []).filter(keep),
+        });
+      } catch (e) { /* 过滤失败则展示全量，不阻断 */ }
+    }
+    _dgPairedPage = 1; _dgUnpairedPage = 1;  // 新预览结果，页码归位
+    _dgPairSel = null;                        // 勾选集重置 → 渲染时默认全选
+    if (area) area.innerHTML = _dgPairResultHtml(_dgPairResult);
+    _dgPairAfterRender();
+  } catch (e) { showToast(t('预览失败：') + (e.message || ''), 'error'); }
+};
+
+window.dgPairCommit = async function () {
+  if (!_dgPairResult || !_dgPairResult.paired || _dgPairResult.paired.length === 0) {
+    showToast(t('请先预览并确认有可配对样本'), 'warning'); return;
+  }
+  var n = _dgPairSelCount();
+  if (n === 0) { showToast(t('请先勾选要入池的化验值'), 'warning'); return; }
+  // 全选时传 null（= 入池全部，向后兼容）；部分选择时传具体子集
+  var selected = (n === (_dgPairResult.paired || []).length)
+    ? null
+    : (_dgPairResult.paired || []).filter(function (p) { return _dgPairSel.has(_dgPairKey(p)); })
+        .map(function (p) { return { field_code: p.field_code, sampled_at: p.label_sampled_at }; });
+  var token = await requestCapabilityToken('historian.import', t('将 {n} 条配对样本写入 ML 数据池，请输入密码确认', { n: n }));
+  if (!token) return;
+  try {
+    var r = await window.api.historian.commitLabelPairing(token, selected);
+    var d = (r && r.ok) ? r.data : null;
+    if (!d) { showToast((r && r.errorMsg) || t('入池失败'), 'error'); return; }
+    showToast(t('已入池 ') + d.committed + t(' 条配对样本') + (d.mlTotal != null ? t('（数据池总 ') + d.mlTotal + '）' : ''), 'success');
+    // 入池后刷新：已入池者下次预览归入「已配对(跳过)」，未入选者仍留在可配对队列
+    await window.dgPairPreview();
+  } catch (e) { showToast(t('入池失败：') + (e.message || ''), 'error'); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 6：化验报告（LIMS）模板解析 — P0-B3
+// ═══════════════════════════════════════════════════════════════════════════
+// 模块状态
+var _labTemplates = [];           // 模板列表
+var _labSelectedTemplateId = null;
+var _labPreviewCells = [];        // 当前解析的单元格坐标（配置期预览用）
+var _labPreviewRows = 0;
+var _labPreviewCols = 0;
+var _labSelectedFilePath = null;  // 当前已选化验文件路径
+
+async function _dgRenderLabTab() {
+  var el = _dgContent();
+  if (!el) return;
+  el.innerHTML = '<p style="color:var(--text-secondary);font-size:calc(12px*var(--font-scale))">' + t('加载中…') + '</p>';
+  try {
+    var r = await window.api.labReport.listTemplates();
+    _labTemplates = (r.ok ? r.data : []) || [];
+  } catch (e) {
+    _labTemplates = [];
+  }
+  // 提前载入字段字典缓存，确保映射规则面板显示字段名称而非编码
+  await ensureFieldMeta();
+  _labRenderTabContent(el);
+}
+
+function _labRenderTabContent(el) {
+  var html =
+    // 外层 flex 列撑满 Tab 高度：说明区固定、两卡区 flex:1 拉伸到底部，左右卡各自内部滚动
+    '<div style="display:flex;flex-direction:column;height:100%">' +
+    '<div style="flex-shrink:0">' +
+    _dgIntroCard({
+      what: t('导入 Excel 化验分析报告，将指标值写入历史库或当前任务实测值'),
+      input: t('Excel 化验报告（.xlsx/.xls）+ 预先配置的解析模板（声明指标与单元格对应关系）'),
+      output: t('写入历史训练库（ML 飞轮）或当前任务实测值（决策中心对照）'),
+      next: [{ label: t('去时滞配对'), onclick: "dgSwitchTab('pairing')" }]
+    }) +
+    '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.6;margin-bottom:14px;max-width:760px">' +
+      escapeHtml(t('化验报告导入：先为某种化验单格式配置一个「模板」（声明每个指标取自哪个单元格或表头列），之后即可一键解析同格式的报告并写入历史库或当前任务。')) +
+    '</div>' +
+    '</div>' +
+    '<div style="display:flex;gap:16px;align-items:stretch;flex:1;min-height:0">' +
+      // 左侧：模板列表卡片（撑到底，列表区内部滚动）
+      // 二.5：左卡加宽（260→320）避免「从预制模板」按钮折成两行；标题降一档为次级色（不再过深）
+      '<div style="flex:0 0 320px;min-width:280px;border:1px solid var(--border);border-radius:8px;background:var(--bg-primary);overflow:hidden;display:flex;flex-direction:column;min-height:0">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--bg-secondary);flex-shrink:0">' +
+          '<span style="font-weight:600;font-size:calc(13px*var(--font-scale));color:var(--text-secondary);white-space:nowrap">' + escapeHtml(t('化验模板')) + '</span>' +
+          '<div style="display:flex;gap:6px;flex-shrink:0">' +
+            '<button class="gw-btn gw-btn-sm" style="white-space:nowrap" onclick="_labOpenPresetMenu()" title="' + escapeHtml(t('从内置开箱模板复制一份再改')) + '">' + escapeHtml(t('从预制模板')) + '</button>' +
+            '<button class="gw-btn gw-btn-primary gw-btn-sm" style="white-space:nowrap" onclick="_labOpenCreateModal()">+ ' + escapeHtml(t('新建')) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="padding:10px 12px;flex:1;overflow:auto;min-height:0">' + _labTemplateListHtml() + '</div>' +
+      '</div>' +
+      // 右侧：操作面板卡片（撑到底，内部滚动）
+      '<div style="flex:1;min-width:320px;border:1px solid var(--border);border-radius:8px;background:var(--bg-primary);padding:14px 16px;overflow:auto;min-height:0" id="labDetailPanel">' +
+        _labDetailPanelHtml() +
+      '</div>' +
+    '</div>' +
+    '</div>';
+  el.innerHTML = html;
+  _labLoadImportHistory(_labSelectedTemplateId);  // #8：有选中模板时只显示该模板历史，否则显示全部
+}
+
+// #8：化验/历史数据导入历史（化验 writeToHistorian 与 DCS 导入写同一 historian_import_batches 表）。
+// templateId 不为 null 时只显示该模板的导入记录
+async function _labLoadImportHistory(templateId) {
+  var box = document.getElementById('labImportHistory');
+  if (!box) return;
+  box.innerHTML = '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' + t('加载导入历史…') + '</div>';
+  var list = [];
+  try {
+    var r = await window.api.historian.listBatches();
+    list = (r && r.ok && Array.isArray(r.data)) ? r.data : (Array.isArray(r) ? r : []);
+  } catch (e) { box.innerHTML = '<div style="font-size:calc(12px*var(--font-scale));color:var(--danger)">' + t('导入历史加载失败') + '</div>'; return; }
+  // 有选中模板时只显示属于该模板的导入记录
+  var filtered = (templateId != null) ? list.filter(function(b) { return b.template_id === templateId; }) : list;
+  var titleSuffix = templateId != null ? '' : '';
+  var title = '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:8px;display:flex;align-items:center;gap:6px">' + icon('clock', { size: 13 }) + t('导入历史') + ' <span style="color:var(--text-secondary);font-weight:400">(' + filtered.length + ')</span></div>';
+  if (!filtered.length) {
+    var emptyMsg = templateId != null
+      ? t('该模板尚无导入记录。点击「选文件并导入」将化验报告写入历史库。')
+      : t('暂无导入记录。用上方模板「选文件并导入」写入历史库后，记录将出现在此（与「文件导入」Tab 的 DCS 导入合并展示）。');
+    box.innerHTML = title + '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.6">' + emptyMsg + '</div>';
+    return;
+  }
+  // 无模板过滤时显示模板名称列
+  var showTplCol = (templateId == null);
+  var rows = filtered.slice(0, 30).map(function(b) {
+    var n = (b.sample_count != null ? b.sample_count : b.row_count) || 0;
+    var when = (b.imported_at || '').replace('T', ' ').slice(0, 16);
+    var tplCell = showTplCol
+      ? ('<td style="padding:4px 8px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)" title="' + escapeHtml(b.template_name || '') + '">' + escapeHtml(b.template_name || t('无')) + '</td>')
+      : '';
+    return '<tr>' +
+      '<td style="padding:4px 8px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escapeHtml(b.file_name || '') + '">' + escapeHtml(b.file_name || '—') + '</td>' +
+      tplCell +
+      '<td class="mono" style="padding:4px 8px;text-align:right">' + n + '</td>' +
+      '<td class="mono" style="padding:4px 8px;color:var(--text-secondary)">' + escapeHtml(when) + '</td>' +
+      '<td style="padding:4px 8px"><button class="gw-btn gw-btn-xs" onclick="labShowBatchDetail(' + (b.batch_id || 0) + ',\'' + escapeHtml(b.file_name || '') + '\')">' + window.t('明细') + '</button></td>' +
+    '</tr>';
+  }).join('');
+  var tplTh = showTplCol ? ('<th style="padding:4px 8px">' + t('模板') + '</th>') : '';
+  box.innerHTML = title +
+    '<div style="max-height:220px;overflow:auto"><table class="gw-table w-full text-left" style="font-size:calc(11px*var(--font-scale))">' +
+      '<thead class="sticky-head"><tr>' +
+        '<th style="padding:4px 8px">' + t('文件') + '</th>' +
+        tplTh +
+        '<th style="padding:4px 8px;text-align:right">' + t('样本数') + '</th>' +
+        '<th style="padding:4px 8px">' + t('导入时间') + '</th>' +
+        '<th style="padding:4px 8px"></th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+window.labShowBatchDetail = async function(batchId, fileName) {
+  if (!batchId) return;
+  var r;
+  try {
+    r = await window.api.historian.getBatchDetail(batchId);
+  } catch (e) {
+    showToast(t('加载失败：') + escapeHtml(e && e.message || ''), 'error'); return;
+  }
+  if (!r || !r.ok) { showToast(t('加载失败'), 'error'); return; }
+  var d = r.data;
+  var batch = d.batch;
+  var fields = d.fields || [];
+  var unmapped = d.unmapped_count || 0;
+  var infoHtml =
+    '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:calc(12px*var(--font-scale));color:var(--text-secondary);padding-bottom:10px;border-bottom:1px solid var(--border-light)">' +
+      '<span>' + t('样本总数') + '：<strong style="color:var(--text-primary)">' + (batch.row_count || 0) + '</strong></span>' +
+      (batch.time_from ? '<span>' + t('时间范围') + '：<strong style="color:var(--text-primary);font-family:var(--font-mono);font-size:calc(11px*var(--font-scale))">' + escapeHtml((batch.time_from || '').slice(0,16) + ' ~ ' + (batch.time_to || '').slice(0,16)) + '</strong></span>' : '') +
+      (unmapped > 0 ? '<span style="color:var(--warning)">' + t('未映射行') + '：<strong>' + unmapped + '</strong></span>' : '') +
+    '</div>';
+  var fieldRows = fields.length === 0
+    ? '<tr><td colspan="5" style="text-align:center;padding:12px;color:var(--text-muted)">' + t('暂无字段样本') + '</td></tr>'
+    : fields.map(function(f) {
+        return '<tr>' +
+          '<td style="padding:5px 8px;font-size:calc(12px*var(--font-scale));font-weight:500">' + escapeHtml(f.field_name || '—') + '</td>' +
+          '<td style="padding:5px 8px;font-family:var(--font-mono);font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(f.field_code) + '</td>' +
+          '<td style="padding:5px 8px;text-align:right">' + f.sample_count + '</td>' +
+          '<td style="padding:5px 8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml((f.time_from || '').slice(0,16)) + '</td>' +
+          '<td style="padding:5px 8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml((f.time_to || '').slice(0,16)) + '</td>' +
+        '</tr>';
+      }).join('');
+  var tableHtml =
+    '<div style="max-height:420px;overflow:auto">' +
+      '<table class="gw-table w-full text-left" style="font-size:calc(12px*var(--font-scale))">' +
+        '<thead><tr>' +
+          '<th style="padding:5px 8px">' + t('字段名称') + '</th>' +
+          '<th style="padding:5px 8px">' + t('字段编码') + '</th>' +
+          '<th style="padding:5px 8px;text-align:right">' + t('样本数') + '</th>' +
+          '<th style="padding:5px 8px">' + t('最早采样') + '</th>' +
+          '<th style="padding:5px 8px">' + t('最晚采样') + '</th>' +
+        '</tr></thead>' +
+        '<tbody>' + fieldRows + '</tbody>' +
+      '</table>' +
+    '</div>';
+  showModal(t('导入明细') + '：' + escapeHtml(fileName), infoHtml + tableHtml, null, true);
+};
+
+function _labTemplateListHtml() {
+  if (!_labTemplates.length) {
+    return '<p style="color:var(--text-secondary);font-size:calc(11px*var(--font-scale));line-height:1.6;margin:4px 0">' + escapeHtml(t('暂无模板，点击「+ 新建」配置一个化验报告格式')) + '</p>';
+  }
+  var rows = '';
+  for (var i = 0; i < _labTemplates.length; i++) {
+    var tpl = _labTemplates[i];
+    var active = _labSelectedTemplateId === tpl.template_id;
+    rows +=
+      '<div onclick="_labSelectTemplate(' + tpl.template_id + ')" style="padding:9px 10px;border-radius:6px;cursor:pointer;margin-bottom:6px;transition:background .12s;' +
+        'background:' + (active ? 'var(--bg-active,var(--bg-secondary))' : 'transparent') + ';' +
+        'border:1px solid ' + (active ? 'var(--accent-color,var(--border))' : 'var(--border)') + '">' +
+        '<div style="font-size:calc(12px*var(--font-scale));font-weight:' + (active ? '600' : '500') + ';color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</div>' +
+        '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(tpl.file_type) +
+          (tpl.enabled ? '' : ' · <span style="color:var(--danger,#dc2626)">' + escapeHtml(t('已禁用')) + '</span>') + '</div>' +
+      '</div>';
+  }
+  return rows;
+}
+
+function _labDetailPanelHtml() {
+  var historyDiv = '<div id="labImportHistory" style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px"></div>';
+  if (!_labSelectedTemplateId) {
+    return '<div style="display:flex;align-items:center;justify-content:center;min-height:160px;color:var(--text-secondary);font-size:calc(12px*var(--font-scale))">' +
+      escapeHtml(t('← 选择左侧模板查看详情，或点击「新建」配置一个模板')) + '</div>' + historyDiv;
+  }
+  var tpl = _labTemplates.find(function(t) { return t.template_id === _labSelectedTemplateId; });
+  if (!tpl) return historyDiv;
+  var mapping = [];
+  try { mapping = JSON.parse(tpl.mapping_json); } catch(e) { /* ignore */ }
+  var anchor = null;
+  if (tpl.anchor_json) { try { anchor = JSON.parse(tpl.anchor_json); } catch(e) { /* ignore */ } }
+  var timeCell = (anchor && anchor.sample_time && anchor.sample_time.cell) || '';
+  var pointCell = (anchor && anchor.sample_point && anchor.sample_point.cell) || '';
+
+  var anchorHtml = (timeCell || pointCell) ?
+    ('<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:12px">' +
+      (timeCell ? escapeHtml(t('采样时间单元格')) + '：<span class="mono">' + escapeHtml(timeCell) + '</span>　' : '') +
+      (pointCell ? escapeHtml(t('采样点单元格')) + '：<span class="mono">' + escapeHtml(pointCell) + '</span>' : '') +
+    '</div>') : '';
+
+  return (
+    // 标题 + 操作按钮
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<span style="font-weight:600;font-size:calc(14px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</span>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        '<button class="gw-btn gw-btn-primary gw-btn-sm" onclick="_labPickAndApply(' + tpl.template_id + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" onclick="_labOpenEditModal(' + tpl.template_id + ')">✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,#dc2626)" onclick="_labDeleteTemplate(' + tpl.template_id + ')">' + escapeHtml(t('删除')) + '</button>' +
+      '</div>' +
+    '</div>' +
+    anchorHtml +
+    '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:6px">' + escapeHtml(t('映射规则')) + ' <span style="color:var(--text-secondary);font-weight:400">(' + mapping.length + ')</span></div>' +
+    _labMappingTableHtml(mapping) +
+    historyDiv
+  );
+}
+
+function _labMappingTableHtml(mapping) {
+  if (!mapping.length) return '<p style="color:var(--text-secondary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('尚未配置字段映射')) + '</p>';
+  var rows = '';
+  for (var i = 0; i < mapping.length; i++) {
+    var m = mapping[i];
+    var modeLabel = m.mode === 'cell' ? t('固定坐标') : t('表头定位');
+    rows +=
+      '<tr>' +
+        '<td>' + fieldLabel(m.field_code) + '</td>' +
+        '<td>' + escapeHtml(modeLabel) + '</td>' +
+        '<td class="mono">' + escapeHtml(m.mode === 'cell' ? (m.cell || '') : (m.header || '')) + '</td>' +
+      '</tr>';
+  }
+  return (
+    '<div class="table-wrapper">' +
+      '<table class="gw-table w-full text-left" style="font-size:calc(11px*var(--font-scale))">' +
+        '<thead><tr><th>' + escapeHtml(t('绑定字段')) + '</th><th>' + escapeHtml(t('模式')) + '</th><th>' + escapeHtml(t('坐标 / 表头')) + '</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody>' +
+      '</table>' +
+    '</div>'
+  );
+}
+
+window._labSelectTemplate = function(templateId) {
+  _labSelectedTemplateId = templateId;
+  // 刷新整个 Tab（左列高亮 + 右侧详情 + 该模板导入历史）
+  var el = _dgContent();
+  if (el) _labRenderTabContent(el);
+};
+
+// ── 新建/编辑模板 Modal ────────────────────────────────────────────────────
+
+window._labOpenCreateModal = function() {
+  _labOpenTemplateModal(null);
+};
+
+window._labOpenEditModal = function(templateId) {
+  var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
+  _labOpenTemplateModal(tpl || null);
+};
+
+// #10 A4①：内置开箱化验模板（声明常见指标 + 单元格/表头映射）。用户「从预制模板」复制一份再按实际报告改。
+// 映射坐标为常见示例，须按实际化验单调整；field_code 须已存在于字段字典。
+var _LAB_PRESET_TEMPLATES = [
+  {
+    template_name: '针状焦原料化验报告（开箱模板）',
+    file_type: 'xlsx',
+    mapping_json: JSON.stringify([
+      { field_code: 'feed_density_20', mode: 'cell', cell: 'B5' },
+      { field_code: 'feed_sulfur_content', mode: 'cell', cell: 'B6' },
+      { field_code: 'feed_ash_content', mode: 'cell', cell: 'B7' },
+      { field_code: 'feed_asphaltene', mode: 'cell', cell: 'B8' }
+    ]),
+    anchor_json: JSON.stringify({ sample_time: { mode: 'cell', cell: 'C2' }, sample_point: { mode: 'cell', cell: 'C3' } })
+  },
+  {
+    template_name: '成品质量报告（开箱模板）',
+    file_type: 'xlsx',
+    mapping_json: JSON.stringify([
+      { field_code: 'CTE_value', mode: 'cell', cell: 'B5' },
+      { field_code: 'true_density', mode: 'cell', cell: 'B6' },
+      { field_code: 'sulfur_content_product', mode: 'cell', cell: 'B7' },
+      { field_code: 'ash_content', mode: 'cell', cell: 'B8' }
+    ]),
+    anchor_json: JSON.stringify({ sample_time: { mode: 'cell', cell: 'C2' }, sample_point: { mode: 'cell', cell: 'C3' } })
+  }
+];
+
+window._labOpenPresetMenu = function() {
+  var rows = _LAB_PRESET_TEMPLATES.map(function(p, i) {
+    var n = 0; try { n = JSON.parse(p.mapping_json).length; } catch (e) { /* ignore */ }
+    return '<div onclick="_labCreateFromPreset(' + i + ')" style="padding:10px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;margin-bottom:8px" ' +
+      'onmouseenter="this.style.background=\'var(--bg-secondary)\'" onmouseleave="this.style.background=\'transparent\'">' +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;color:var(--text-primary)">' + escapeHtml(t(p.template_name)) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(p.file_type) + ' · ' + t('{n} 个指标映射', { n: n }) + '</div>' +
+    '</div>';
+  }).join('');
+  var body = '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' +
+    escapeHtml(t('选择一个开箱模板复制为新模板，坐标为常见示例，请按实际化验单的单元格/表头调整后保存。')) + '</div>' + rows;
+  showModal(t('从预制模板创建'), body, '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>', true);
+};
+
+window._labCreateFromPreset = function(idx) {
+  var p = _LAB_PRESET_TEMPLATES[idx];
+  if (!p) return;
+  closeModal();
+  // 传入伪 tpl（无 template_id → 走「创建」），预填映射后用户复核保存
+  _labOpenTemplateModal({ template_name: t(p.template_name), mapping_json: p.mapping_json, anchor_json: p.anchor_json });
+};
+
+// #B3-1：字段编码下拉——从字段字典渲染「字段名 (field_code)·单位」选项，取代手填。
+// 已存映射码若不在当前字典里则补一条保留项，编辑时不丢值。
+function _labFieldCodeSelect(selectedCode) {
+  var sel = selectedCode || '';
+  var found = false;
+  var opts = '<option value="">' + escapeHtml(t('— 选择字段 —')) + '</option>';
+  (_dgDictFields || []).forEach(function (f) {
+    if (f.field_code === sel) found = true;
+    opts += '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === sel ? ' selected' : '') + '>' +
+      escapeHtml(f.field_name + ' (' + f.field_code + ')' + (f.unit ? ' · ' + f.unit : '')) + '</option>';
+  });
+  if (sel && !found) {
+    opts += '<option value="' + escapeHtml(sel) + '" selected>' + escapeHtml(sel + ' ' + t('（未在字段字典）')) + '</option>';
+  }
+  return '<select class="form-input" data-lab-fc style="width:220px" title="' + escapeHtml(t('选择字段字典中的字段（须已存在）')) + '">' + opts + '</select>';
+}
+
+async function _labOpenTemplateModal(tpl) {
+  var isEdit = !!(tpl && tpl.template_id);
+  // #B3-1：确保字段字典缓存已载（化验 Tab 进入时已 ensureFieldMeta，但 _dgDictFields 仅在映射 Tab 填充），
+  // 这里兜底拉取，保证下拉有选项。
+  if (!_dgDictFields || _dgDictFields.length === 0) {
+    try { var _fr = await window.api.dict.listFields(undefined, _dgProcess || undefined); _dgDictFields = (_fr && _fr.ok && _fr.data) ? _fr.data : (_dgDictFields || []); } catch (e) { /* 离线留空 */ }
+  }
+  var mapping = [];
+  var anchor = { sample_time: { mode: 'cell', cell: '' }, sample_point: { mode: 'cell', cell: '' } };
+  if (tpl) {
+    try { mapping = JSON.parse(tpl.mapping_json); } catch(e) { /* ignore */ }
+    if (tpl.anchor_json) { try { anchor = JSON.parse(tpl.anchor_json); } catch(e) { /* ignore */ } }
+  }
+
+  // 每行映射条目 HTML（列宽与下方表头图例对齐）
+  function rowHtml(m, idx) {
+    return (
+      '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px" data-lab-row="' + idx + '">' +
+        _labFieldCodeSelect(m && m.field_code) +
+        '<select class="form-input" data-lab-mode style="width:104px">' +
+          '<option value="cell"' + ((!m || m.mode === 'cell') ? ' selected' : '') + '>' + escapeHtml(t('固定坐标')) + '</option>' +
+          '<option value="header"' + ((m && m.mode === 'header') ? ' selected' : '') + '>' + escapeHtml(t('表头定位')) + '</option>' +
+        '</select>' +
+        '<input class="form-input" placeholder="' + escapeHtml(t('如 B5 或 表头文字')) + '" value="' + escapeHtml((m && (m.cell || m.header)) || '') + '" data-lab-ref style="flex:1;min-width:120px">' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,#dc2626);padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
+      '</div>'
+    );
+  }
+
+  var rowsHtml = '';
+  for (var i = 0; i < mapping.length; i++) rowsHtml += rowHtml(mapping[i], i);
+
+  var labelStyle = 'display:block;font-size:calc(12px*var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:5px';
+  var sectionStyle = 'margin-bottom:16px';
+  var colHeadStyle = 'font-size:calc(11px*var(--font-scale));color:var(--text-secondary)';
+
+  var bodyHtml =
+    '<div style="' + sectionStyle + '">' +
+      '<label style="' + labelStyle + '">' + escapeHtml(t('模板名称')) + '</label>' +
+      '<input id="labTplName" class="form-input" value="' + escapeHtml((tpl && tpl.template_name) || '') + '" placeholder="' + escapeHtml(t('如：FCC 油浆原料化验报告')) + '" style="width:100%">' +
+    '</div>' +
+    '<div style="' + sectionStyle + '">' +
+      '<label style="' + labelStyle + '">' + escapeHtml(t('字段映射')) + '</label>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.6;margin-bottom:8px">' +
+        escapeHtml(t('为每个化验指标声明取值位置：固定坐标＝按单元格如 B5 取值；表头定位＝按列标题文字匹配整列、取该列首个有效数值。')) +
+      '</div>' +
+      // 列头图例（与行内输入框列宽对齐）
+      '<div style="display:flex;gap:8px;align-items:center;margin-bottom:4px;padding:0 2px">' +
+        '<span style="width:220px;' + colHeadStyle + '">' + escapeHtml(t('字段编码')) + '</span>' +
+        '<span style="width:104px;' + colHeadStyle + '">' + escapeHtml(t('模式')) + '</span>' +
+        '<span style="flex:1;' + colHeadStyle + '">' + escapeHtml(t('坐标 / 表头文字')) + '</span>' +
+        '<span style="width:30px"></span>' +
+      '</div>' +
+      '<div id="labMappingRows">' + rowsHtml + '</div>' +
+      '<button class="gw-btn gw-btn-sm" style="margin-top:6px" onclick="_labAddMappingRow()">+ ' + escapeHtml(t('添加字段')) + '</button>' +
+    '</div>' +
+    '<div style="' + sectionStyle + ';margin-bottom:4px">' +
+      '<label style="' + labelStyle + '">' + escapeHtml(t('锚点（可选）')) + '</label>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.6;margin-bottom:8px">' +
+        escapeHtml(t('指定记录采样时间 / 采样点的单元格，写入历史库时作为该批样本的时间与来源标识。')) +
+      '</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
+        '<div style="display:flex;align-items:center;gap:8px">' +
+          '<span style="' + colHeadStyle + '">' + escapeHtml(t('采样时间单元格')) + '</span>' +
+          '<input id="labAnchorTime" class="form-input" value="' + escapeHtml((anchor.sample_time && anchor.sample_time.cell) || '') + '" placeholder="' + escapeHtml(t('如 C2')) + '" style="width:90px">' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:8px">' +
+          '<span style="' + colHeadStyle + '">' + escapeHtml(t('采样点单元格')) + '</span>' +
+          '<input id="labAnchorPoint" class="form-input" value="' + escapeHtml((anchor.sample_point && anchor.sample_point.cell) || '') + '" placeholder="' + escapeHtml(t('如 C3')) + '" style="width:90px">' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  var footerHtml =
+    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="gw-btn gw-btn-primary" onclick="_labSaveTemplate(' + (isEdit ? tpl.template_id : 'null') + ')">' + (isEdit ? t('保存') : t('创建')) + '</button>';
+
+  showModal((isEdit ? t('编辑化验模板') : t('新建化验模板')), bodyHtml, footerHtml, true);
+}
+
+window._labAddMappingRow = function() {
+  var container = document.getElementById('labMappingRows');
+  if (!container) return;
+  var idx = container.children.length;
+  var div = document.createElement('div');
+  div.innerHTML = (
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px" data-lab-row="' + idx + '">' +
+      _labFieldCodeSelect('') +
+      '<select class="form-input" data-lab-mode style="width:104px">' +
+        '<option value="cell" selected>' + escapeHtml(t('固定坐标')) + '</option>' +
+        '<option value="header">' + escapeHtml(t('表头定位')) + '</option>' +
+      '</select>' +
+      '<input class="form-input" placeholder="' + escapeHtml(t('如 B5 或 表头文字')) + '" data-lab-ref style="flex:1;min-width:120px">' +
+      '<button class="gw-btn gw-btn-sm" style="color:var(--danger,#dc2626);padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
+    '</div>'
+  );
+  container.appendChild(div.firstChild);
+};
+
+window._labSaveTemplate = async function(templateId) {
+  var nameEl = document.getElementById('labTplName');
+  if (!nameEl || !nameEl.value.trim()) { showToast(t('请填写模板名称'), 'error'); return; }
+
+  var rows = document.querySelectorAll('#labMappingRows [data-lab-row]');
+  var mapping = [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    var fc = row.querySelector('[data-lab-fc]').value.trim();
+    var mode = row.querySelector('[data-lab-mode]').value;
+    var ref = row.querySelector('[data-lab-ref]').value.trim();
+    if (!fc || !ref) continue;
+    var entry = { mode: mode, field_code: fc };
+    if (mode === 'cell') { entry.cell = ref.toUpperCase(); } else { entry.header = ref; }
+    mapping.push(entry);
+  }
+
+  var timeCell = (document.getElementById('labAnchorTime') || {}).value || '';
+  var pointCell = (document.getElementById('labAnchorPoint') || {}).value || '';
+  var anchor = {
+    sample_time: { mode: 'cell', cell: timeCell.trim().toUpperCase() },
+    sample_point: { mode: 'cell', cell: pointCell.trim().toUpperCase() },
+  };
+
+  var token = await _dgRequestToken();
+  if (!token) return;
+
+  var params = {
+    template_name: nameEl.value.trim(),
+    mapping_json: JSON.stringify(mapping),
+    anchor_json: JSON.stringify(anchor),
+    enabled: 1,
+  };
+  if (templateId) params.template_id = templateId;
+
+  var r = await window.api.labReport.upsertTemplate(params, token);
+  if (r.ok) {
+    showToast(templateId ? t('模板已保存') : t('模板已创建'), 'success');
+    closeModal();
+    await _dgRenderLabTab();
+  } else {
+    showToast(r.errorMsg || r.error || t('保存失败'), 'error');
+  }
+};
+
+// ── 删除模板 ────────────────────────────────────────────────────────────────
+
+window._labDeleteTemplate = async function(templateId) {
+  var token = await _dgRequestToken();
+  if (!token) return;
+  showConfirmModal(
+    t('删除该化验模板后无法恢复，确认删除？'),
+    async function() {
+      var r = await window.api.labReport.deleteTemplate(templateId, token);
+      if (r.ok) {
+        showToast(t('已删除'), 'success');
+        if (_labSelectedTemplateId === templateId) _labSelectedTemplateId = null;
+        await _dgRenderLabTab();
+      } else {
+        showToast(r.errorMsg || r.error || t('删除失败'), 'error');
+      }
+    },
+    true
+  );
+};
+
+// ── 选文件并解析导入 ────────────────────────────────────────────────────────
+
+window._labPickAndApply = async function(templateId) {
+  var r = await window.api.labReport.pickFile();
+  if (!r.ok || !r.data) return;
+  var filePath = r.data;
+  _labSelectedFilePath = filePath;
+
+  // 先预览解析结果
+  showToast(t('正在解析化验报告…'), 'info');
+  var pr = await window.api.labReport.applyAndPreview(filePath, _labGetTemplateMappingById(templateId), _labGetTemplateAnchorById(templateId));
+  if (!pr.ok) { showToast(pr.errorMsg || pr.error || t('解析失败'), 'error'); return; }
+
+  var applied = pr.data;
+  _labShowApplyPreviewModal(filePath, templateId, applied);
+};
+
+function _labGetTemplateMappingById(templateId) {
+  var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
+  if (!tpl) return [];
+  try { return JSON.parse(tpl.mapping_json); } catch(e) { return []; }
+}
+
+function _labGetTemplateAnchorById(templateId) {
+  var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
+  if (!tpl || !tpl.anchor_json) return null;
+  try { return JSON.parse(tpl.anchor_json); } catch(e) { return null; }
+}
+
+function _labShowApplyPreviewModal(filePath, templateId, applied) {
+  var valRows = '';
+  for (var i = 0; i < applied.fieldValues.length; i++) {
+    var fv = applied.fieldValues[i];
+    valRows += '<tr><td>' + fieldLabel(fv.field_code) + '</td><td class="mono">' + fv.value + '</td></tr>';
+  }
+  var failRows = '';
+  for (var j = 0; j < applied.failures.length; j++) {
+    var fl = applied.failures[j];
+    failRows += '<tr><td>' + fieldLabel(fl.field_code) + '</td><td style="color:var(--error)">' + escapeHtml(fl.reason) + '</td></tr>';
+  }
+
+  var bodyHtml =
+    '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
+      t('文件：') + escapeHtml(filePath) +
+      (applied.sampledAt ? '　' + t('采样时间：') + escapeHtml(applied.sampledAt) : '') +
+    '</div>' +
+    '<div style="font-weight:600;font-size:calc(12px*var(--font-scale));margin-bottom:4px">' + t('成功解析 {n} 个字段', { n: applied.fieldValues.length }) + '</div>' +
+    '<div style="max-height:200px;overflow-y:auto;margin-bottom:10px">' +
+      '<table class="gw-table w-full text-left" style="font-size:calc(11px*var(--font-scale))">' +
+        // 二.6：表头固定，仅数据区随容器滚动
+        '<thead class="sticky-head"><tr><th>' + t('字段') + '</th><th>' + t('值') + '</th></tr></thead>' +
+        '<tbody>' + valRows + '</tbody>' +
+      '</table>' +
+    '</div>' +
+    (applied.failures.length ? (
+      '<div style="font-weight:600;font-size:calc(12px*var(--font-scale));color:var(--warning);margin-bottom:4px;display:flex;align-items:center;gap:4px">' + icon('alert', { size: 13, color: 'var(--warning)' }) + t('解析失败 {n} 个字段', { n: applied.failures.length }) + '</div>' +
+      '<div style="max-height:120px;overflow-y:auto;margin-bottom:10px">' +
+        '<table class="gw-table w-full text-left" style="font-size:calc(11px*var(--font-scale))">' +
+          '<thead class="sticky-head"><tr><th>' + t('字段') + '</th><th>' + t('原因') + '</th></tr></thead>' +
+          '<tbody>' + failRows + '</tbody>' +
+        '</table>' +
+      '</div>'
+    ) : '') +
+    // #10 A4②：写入去向显式化 + 下游用途说明
+    '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + t('选择写入目标：') + '</div>' +
+    '<ul style="margin:0 0 4px;padding-left:18px;font-size:calc(11px*var(--font-scale));color:var(--text-muted);line-height:1.6">' +
+      '<li>' + t('写入历史库 → 进入 ML 训练数据池，驱动模型训练飞轮与相似工况检索。') + '</li>' +
+      '<li>' + t('写入当前任务 → 作为该任务的实测值，供决策中心与预测值对照。') + '</li>' +
+    '</ul>';
+
+  var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
+  var footerHtml =
+    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="gw-btn" onclick="_labDoWriteHistorian(\'' + escapeHtml(filePath).replace(/'/g,'\\\'') + '\',' + templateId + ')">' + t('写入历史库') + '</button>' +
+    '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTaskModal(\'' + escapeHtml(filePath).replace(/'/g,'\\\'') + '\',' + templateId + ')">' + t('写入当前任务') + '</button>';
+
+  showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
+}
+
+window._labDoWriteHistorian = async function(filePath, templateId) {
+  var token = await _dgRequestToken();
+  if (!token) return;
+  closeModal();
+  var r = await window.api.labReport.writeToHistorian(filePath, templateId, token);
+  if (r.ok) {
+    showToast(window.t('已写入历史库，batch_id=') + r.data.batchId + window.t('，共 ') + r.data.count + window.t(' 条'), 'success');
+    _labLoadImportHistory(templateId);  // 刷新该模板的导入历史
+  } else {
+    showToast(r.errorMsg || r.error || window.t('写入历史库失败'), 'error');
+  }
+};
+
+window._labDoWriteTaskModal = function(filePath, templateId) {
+  // 先关闭预览 modal，再弹任务选择
+  closeModal();
+  setTimeout(async function() {
+    var taskRes = await window.api.task.list({ page: 1, pageSize: 20, status: 'draft' });
+    var tasks = (taskRes.ok ? taskRes.data.items : []) || [];
+    if (!tasks.length) {
+      showToast(window.t('没有处于「草稿」状态的任务，请先创建任务'), 'error');
+      return;
+    }
+    var opts = '<option value="">' + t('-- 请选择 --') + '</option>';
+    for (var i = 0; i < tasks.length; i++) {
+      opts += '<option value="' + tasks[i].task_id + '">[' + escapeHtml(tasks[i].task_code) + '] ' + escapeHtml(tasks[i].task_name) + '</option>';
+    }
+    showModal(
+      t('写入任务'),
+      '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + t('选择要写入数据的任务（仅显示草稿任务）') + '</div>' +
+      '<select id="labWriteTaskSel" class="form-input" style="width:100%">' + opts + '</select>',
+      '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
+      '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTask(\'' + escapeHtml(filePath).replace(/'/g,'\\\'') + '\',' + templateId + ')">' + t('确认写入') + '</button>'
+    );
+  }, 220);
+};
+
+window._labDoWriteTask = async function(filePath, templateId) {
+  var sel = document.getElementById('labWriteTaskSel');
+  var taskId = sel && parseInt(sel.value, 10);
+  if (!taskId) { showToast(window.t('请选择任务'), 'error'); return; }
+  var token = await _dgRequestToken();
+  if (!token) return;
+  closeModal();
+  var r = await window.api.labReport.writeToTask(taskId, filePath, templateId, token);
+  if (r.ok) {
+    var msg = window.t('已写入 ') + r.data.written + window.t(' 个字段');
+    if (r.data.notFound && r.data.notFound.length) msg += '；' + r.data.notFound.length + window.t(' 个字段在任务中未找到');
+    if (r.data.failures && r.data.failures.length) msg += '；' + r.data.failures.length + window.t(' 个字段解析失败');
+    showToast(msg, 'success');
+  } else {
+    showToast(r.errorMsg || r.error || window.t('写入任务失败'), 'error');
+  }
+};
+
+// B4: 状态记忆
+window['getPageState_page-data-gateway'] = function() {
+  return { tab: _dgActiveTab };
+};
+window['applyPageState_page-data-gateway'] = function(s) {
+  if (!s) return;
+  if (s.tab) { _dgActiveTab = s.tab; renderDataGateway(); }
+};

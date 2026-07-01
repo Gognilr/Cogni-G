@@ -1,0 +1,1163 @@
+{
+  "manifest": {
+    "pack_id": "builtin-ethylene",
+    "pack_name": "乙烯裂解标准装置（预制模板）",
+    "industry": "ethylene_cracking",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "ethylene",
+    "created_at": "2026-06-22T01:09:11.845Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "cracking_furnace",
+        "class_name": "裂解炉",
+        "icon": "🔥",
+        "sort_order": 90,
+        "attr_template": [
+          {
+            "key": "design_cot_c",
+            "label": "设计出口温度 COT",
+            "unit": "°C",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "coil_count",
+            "label": "炉管组数",
+            "unit": "组",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "design_steam_ratio",
+            "label": "设计汽烃比",
+            "unit": "",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "steam_in",
+          "cracked_gas_out",
+          "flue_gas"
+        ]
+      },
+      {
+        "class_code": "quench_tower",
+        "class_name": "急冷塔",
+        "icon": "💧",
+        "sort_order": 91,
+        "attr_template": [
+          {
+            "key": "diameter_m",
+            "label": "塔径",
+            "unit": "m",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "quench_medium",
+            "label": "急冷介质",
+            "unit": "",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "gas_in",
+          "gas_out",
+          "oil_out",
+          "water_out"
+        ]
+      },
+      {
+        "class_code": "gas_compressor",
+        "class_name": "裂解气压缩机",
+        "icon": "🌀",
+        "sort_order": 92,
+        "attr_template": [
+          {
+            "key": "stage_count",
+            "label": "压缩级数",
+            "unit": "级",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "discharge_pressure",
+            "label": "出口压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "suction",
+          "discharge"
+        ]
+      },
+      {
+        "class_code": "splitter_column",
+        "class_name": "精馏塔（分离）",
+        "icon": "🧊",
+        "sort_order": 93,
+        "attr_template": [
+          {
+            "key": "tray_count",
+            "label": "理论板数",
+            "unit": "块",
+            "type": "number",
+            "required": false
+          },
+          {
+            "key": "operating_temp",
+            "label": "操作温度",
+            "unit": "°C",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "overhead",
+          "bottoms",
+          "reflux"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "EC-FURN",
+        "area_name": "裂解炉区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "EC-QUENCH",
+        "area_name": "急冷区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "EC-COMP",
+        "area_name": "压缩区",
+        "area_segment": 3,
+        "sort_order": 3
+      },
+      {
+        "area_code": "EC-SEP",
+        "area_name": "分离精馏区",
+        "area_segment": 4,
+        "sort_order": 4
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "EC-FURN-CRACK",
+        "stage_name": "裂解反应",
+        "area_code": "EC-FURN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "EC-QUENCH-OIL",
+        "stage_name": "油急冷",
+        "area_code": "EC-QUENCH",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "EC-COMP-GAS",
+        "stage_name": "裂解气压缩",
+        "area_code": "EC-COMP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "EC-SEP-COLD",
+        "stage_name": "深冷分离",
+        "area_code": "EC-SEP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "EC-SEP-C2",
+        "stage_name": "乙烯精馏",
+        "area_code": "EC-SEP",
+        "sort_order": 2
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-EC-NAPHTHA",
+        "material_name": "石脑油",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "裂解原料石脑油（对应图谱 F-01 → H-101）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "ec_rm_naphtha_density",
+            "field_name": "石脑油密度",
+            "unit": "g/cm³",
+            "sort_order": 1,
+            "description": "石脑油原料密度"
+          },
+          {
+            "field_code": "ec_rm_naphtha_pona_p",
+            "field_name": "石脑油正构烷烃含量",
+            "unit": "%",
+            "sort_order": 2,
+            "description": "正构烷烃(P)含量，影响乙烯收率"
+          },
+          {
+            "field_code": "ec_rm_naphtha_final_bp",
+            "field_name": "石脑油终馏点",
+            "unit": "℃",
+            "sort_order": 3,
+            "description": "终馏点，影响裂解结焦倾向"
+          }
+        ]
+      },
+      {
+        "material_code": "RM-EC-STEAM",
+        "material_name": "稀释蒸汽",
+        "material_category": "公用工程",
+        "default_unit": "t",
+        "description": "裂解炉稀释蒸汽（对应图谱 F-02 → H-101）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "ec_rm_steam_temp",
+            "field_name": "稀释蒸汽温度",
+            "unit": "℃",
+            "sort_order": 1,
+            "description": "稀释蒸汽过热温度"
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-EC-ETHYLENE",
+        "product_name": "乙烯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "乙烯精馏塔顶聚合级乙烯产品（对应图谱 C-301 → S-01）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "ec_prod_ethylene_purity",
+            "field_name": "乙烯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-EC-PROPYLENE",
+        "product_name": "丙烯",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "丙烯精馏塔顶聚合级丙烯产品（对应图谱 C-302 → S-02）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "ec_prod_propylene_purity",
+            "field_name": "丙烯纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-EC-PYGAS",
+        "product_name": "裂解汽油",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "急冷塔底裂解汽油（对应图谱 Q-101 → SP-01）",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "ec_prod_pygas_density",
+            "field_name": "裂解汽油密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "ec_col_outlet_temp",
+        "field_name": "裂解炉出口温度 COT",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "critical",
+        "safe_range_min": 820,
+        "safe_range_max": 870,
+        "description": "裂解炉（H-101）出口温度（COT），决定裂解深度与乙烯/丙烯比，核心控制参数"
+      },
+      {
+        "field_code": "ec_steam_ratio",
+        "field_name": "汽烃比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 0.4,
+        "safe_range_max": 0.8,
+        "description": "稀释蒸汽与原料烃质量比，抑制结焦并提高烯烃收率"
+      },
+      {
+        "field_code": "ec_residence_time",
+        "field_name": "炉管停留时间",
+        "unit": "s",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.1,
+        "safe_range_max": 0.5,
+        "description": "裂解炉管内停留时间，短停留有利于乙烯收率"
+      },
+      {
+        "field_code": "ec_quench_oil_temp",
+        "field_name": "急冷油温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 160,
+        "safe_range_max": 200,
+        "description": "油急冷塔（Q-101）急冷油温度，控制裂解气快速降温终止反应"
+      },
+      {
+        "field_code": "ec_comp_discharge_press",
+        "field_name": "裂解气压缩机出口压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 3,
+        "safe_range_max": 4,
+        "description": "裂解气压缩机（K-201）出口压力，为深冷分离提供压力条件"
+      },
+      {
+        "field_code": "ec_demethanizer_temp",
+        "field_name": "脱甲烷塔温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": -100,
+        "safe_range_max": -90,
+        "description": "脱甲烷塔（C-201）操作温度，深冷分离甲烷/氢气"
+      },
+      {
+        "field_code": "ec_c2_splitter_reflux",
+        "field_name": "乙烯精馏塔回流比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 3,
+        "safe_range_max": 6,
+        "description": "乙烯精馏塔（C-301）回流比，决定乙烯产品纯度"
+      },
+      {
+        "field_code": "ec_rm_naphtha_density",
+        "field_name": "石脑油密度",
+        "unit": "g/cm³",
+        "field_category": "raw_material",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.65,
+        "safe_range_max": 0.75,
+        "description": "石脑油原料密度检验值"
+      },
+      {
+        "field_code": "ec_rm_naphtha_pona_p",
+        "field_name": "石脑油正构烷烃含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 30,
+        "safe_range_max": 80,
+        "description": "正构烷烃(P)含量，影响乙烯收率"
+      },
+      {
+        "field_code": "ec_rm_naphtha_final_bp",
+        "field_name": "石脑油终馏点",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 150,
+        "safe_range_max": 200,
+        "description": "终馏点，影响裂解结焦倾向"
+      },
+      {
+        "field_code": "ec_rm_steam_temp",
+        "field_name": "稀释蒸汽温度",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "safe_range_min": 180,
+        "safe_range_max": 220,
+        "description": "稀释蒸汽过热温度"
+      },
+      {
+        "field_code": "ec_prod_ethylene_purity",
+        "field_name": "乙烯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.9,
+        "safe_range_max": 99.99,
+        "description": "聚合级乙烯纯度，核心产品质量指标"
+      },
+      {
+        "field_code": "ec_prod_propylene_purity",
+        "field_name": "丙烯纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.8,
+        "description": "聚合级丙烯纯度"
+      },
+      {
+        "field_code": "ec_prod_pygas_density",
+        "field_name": "裂解汽油密度",
+        "unit": "g/cm³",
+        "field_category": "intermediate",
+        "standard_field_type": "density",
+        "sensitivity_level": "low",
+        "safe_range_min": 0.78,
+        "safe_range_max": 0.88,
+        "description": "急冷塔底裂解汽油密度"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "ec_col_outlet_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_steam_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_residence_time",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_quench_oil_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_comp_discharge_press",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_demethanizer_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_c2_splitter_reflux",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ec_rm_naphtha_density",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_rm_naphtha_pona_p",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_rm_naphtha_final_bp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_rm_steam_temp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_prod_ethylene_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_prod_propylene_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_prod_pygas_density",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "ec_col_outlet_temp",
+        "param_name": "裂解炉出口温度 COT",
+        "min_value": 700,
+        "max_value": 900,
+        "unit": "℃"
+      },
+      {
+        "param_code": "ec_steam_ratio",
+        "param_name": "汽烃比",
+        "min_value": 0.2,
+        "max_value": 1.2,
+        "unit": ""
+      },
+      {
+        "param_code": "ec_quench_oil_temp",
+        "param_name": "急冷油温度",
+        "min_value": 120,
+        "max_value": 240,
+        "unit": "℃"
+      },
+      {
+        "param_code": "ec_comp_discharge_press",
+        "param_name": "裂解气压缩机出口压力",
+        "min_value": 2,
+        "max_value": 4.5,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "ec_demethanizer_temp",
+        "param_name": "脱甲烷塔温度",
+        "min_value": -120,
+        "max_value": -70,
+        "unit": "℃"
+      },
+      {
+        "param_code": "ec_residence_time",
+        "param_name": "炉管停留时间",
+        "min_value": 0.05,
+        "max_value": 1,
+        "unit": "s"
+      },
+      {
+        "param_code": "ec_c2_splitter_reflux",
+        "param_name": "乙烯精馏塔回流比",
+        "min_value": 1,
+        "max_value": 10,
+        "unit": ""
+      },
+      {
+        "param_code": "ec_rm_steam_temp",
+        "param_name": "稀释蒸汽温度",
+        "min_value": 150,
+        "max_value": 250,
+        "unit": "℃"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "EC-RULE-COT",
+        "rule_name": "裂解炉出口温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_col_outlet_temp",
+        "trigger_expression": "ec_col_outlet_temp < 820 OR ec_col_outlet_temp > 870",
+        "lower_bound": 820,
+        "upper_bound": 870,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "裂解炉出口温度（COT）是裂解深度核心参数，过高加剧结焦/缩短炉管寿命，过低降低烯烃收率，越限阻断"
+      },
+      {
+        "rule_code": "EC-RULE-DEMETH-TEMP",
+        "rule_name": "脱甲烷塔温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_demethanizer_temp",
+        "trigger_expression": "ec_demethanizer_temp < -100 OR ec_demethanizer_temp > -90",
+        "lower_bound": -100,
+        "upper_bound": -90,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "脱甲烷塔深冷分离温度偏离将导致甲烷/氢气与乙烯分离恶化、乙烯损失或带甲烷，越限阻断并复核冷箱"
+      },
+      {
+        "rule_code": "EC-RULE-STEAM-RATIO",
+        "rule_name": "汽烃比下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_steam_ratio",
+        "trigger_expression": "ec_steam_ratio < 0.4",
+        "lower_bound": 0.4,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "汽烃比过低将显著加剧炉管结焦，须维持在设计下限以上"
+      },
+      {
+        "rule_code": "EC-RULE-RESIDENCE",
+        "rule_name": "炉管停留时间限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_residence_time",
+        "trigger_expression": "ec_residence_time < 0.1 OR ec_residence_time > 0.5",
+        "lower_bound": 0.1,
+        "upper_bound": 0.5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "炉管停留时间过长二次反应加剧、乙烯收率下降并结焦，过短则裂解不足，须维持在设计窗口"
+      },
+      {
+        "rule_code": "EC-RULE-QUENCH-TEMP",
+        "rule_name": "急冷油温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_quench_oil_temp",
+        "trigger_expression": "ec_quench_oil_temp < 160 OR ec_quench_oil_temp > 200",
+        "lower_bound": 160,
+        "upper_bound": 200,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "油急冷温度控制裂解气快速终止反应，过高二次反应继续、过低急冷油黏度上升，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "EC-RULE-COMP-PRESS",
+        "rule_name": "裂解气压缩机出口压力限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_comp_discharge_press",
+        "trigger_expression": "ec_comp_discharge_press < 3.0 OR ec_comp_discharge_press > 4.0",
+        "lower_bound": 3,
+        "upper_bound": 4,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "压缩机出口压力为深冷分离提供压力条件，超出范围影响分离效率与能耗"
+      },
+      {
+        "rule_code": "EC-RULE-C2-REFLUX",
+        "rule_name": "乙烯精馏塔回流比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_c2_splitter_reflux",
+        "trigger_expression": "ec_c2_splitter_reflux < 3 OR ec_c2_splitter_reflux > 6",
+        "lower_bound": 3,
+        "upper_bound": 6,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "乙烯精馏塔回流比决定产品纯度与能耗，过低纯度不达标、过高能耗激增，偏离窗口提示优化"
+      },
+      {
+        "rule_code": "EC-RULE-STEAM-TEMP",
+        "rule_name": "稀释蒸汽温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_rm_steam_temp",
+        "trigger_expression": "ec_rm_steam_temp < 180 OR ec_rm_steam_temp > 220",
+        "lower_bound": 180,
+        "upper_bound": 220,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "稀释蒸汽过热温度偏离影响炉管入口工况与汽烃混合，提示复核蒸汽系统"
+      },
+      {
+        "rule_code": "EC-RULE-ETHYLENE-PURITY",
+        "rule_name": "乙烯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_prod_ethylene_purity",
+        "trigger_expression": "ec_prod_ethylene_purity < 99.9",
+        "lower_bound": 99.9,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "聚合级乙烯纯度须 ≥99.9%，低于此值无法满足下游聚合装置要求"
+      },
+      {
+        "rule_code": "EC-RULE-PROPYLENE-PURITY",
+        "rule_name": "丙烯纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_prod_propylene_purity",
+        "trigger_expression": "ec_prod_propylene_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "聚合级丙烯纯度须 ≥99.5%，低于此值无法满足下游聚丙烯装置要求"
+      },
+      {
+        "rule_code": "EC-RULE-PYGAS-DENSITY",
+        "rule_name": "裂解汽油密度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_prod_pygas_density",
+        "trigger_expression": "ec_prod_pygas_density < 0.78 OR ec_prod_pygas_density > 0.88",
+        "lower_bound": 0.78,
+        "upper_bound": 0.88,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "急冷塔底裂解汽油密度反映裂解深度与重组分含量，偏离常规区间提示复核裂解工况"
+      },
+      {
+        "rule_code": "EC-RULE-NAPHTHA-PONA",
+        "rule_name": "石脑油正构烷烃含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_rm_naphtha_pona_p",
+        "trigger_expression": "ec_rm_naphtha_pona_p < 30",
+        "lower_bound": 30,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "石脑油正构烷烃(P)含量决定乙烯收率上限，偏低将显著降低乙烯产率，须关注原料结构"
+      },
+      {
+        "rule_code": "EC-RULE-NAPHTHA-FBP",
+        "rule_name": "石脑油终馏点约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ec_rm_naphtha_final_bp",
+        "trigger_expression": "ec_rm_naphtha_final_bp > 200",
+        "lower_bound": null,
+        "upper_bound": 200,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "石脑油终馏点过高重组分增多，裂解结焦倾向上升、缩短运行周期，须关注原料切割"
+      },
+      {
+        "rule_code": "EC-RULE-FURN-LOAD",
+        "rule_name": "裂解炉处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "EC-FURN-CRACK",
+        "trigger_expression": "裂解炉进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "裂解反应工段（EC-FURN-CRACK）进料超载将导致 COT 难以维持、停留时间偏移与结焦加速"
+      },
+      {
+        "rule_code": "EC-RULE-FUEL-ENERGY",
+        "rule_name": "裂解炉区燃料消耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "EC-FURN",
+        "trigger_expression": "裂解炉燃料消耗不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "裂解炉区（EC-FURN）是主要燃料消耗单元，超定额消耗提示能源管理人员关注炉效与结焦状况"
+      },
+      {
+        "rule_code": "EC-RULE-FORBIDDEN-COT-STEP",
+        "rule_name": "禁止裂解炉出口温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "H-101",
+        "trigger_expression": "禁止在无安全确认流程下单次调整裂解炉出口温度设定值超过 ±15℃",
+        "lower_bound": -15,
+        "upper_bound": 15,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "COT 单次大幅阶跃会引发炉管热应力骤变与产品分布剧烈波动，超过 ±15℃ 的单次调整须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      },
+      {
+        "code": "decoking",
+        "label": "清焦",
+        "applies_to_class": "cracking_furnace",
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为乙烯裂解生产线（石脑油+稀释蒸汽 → 裂解炉高温裂解 → 油/水急冷 → 裂解气压缩 → 深冷分离 → 乙烯/丙烯精馏）。核心是裂解炉出口温度(COT)、汽烃比与停留时间对裂解深度与烯烃收率的影响，以及深冷分离的精馏纯度控制。主要产品为聚合级乙烯、丙烯，副产裂解汽油。请结合自由基裂解机理与急冷-压缩-深冷分离流程给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "ec-f01",
+        "node_type": "source",
+        "display_name": "石脑油进料口",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "EC-FURN",
+        "parent_stage_code": "EC-FURN-CRACK",
+        "equipment_class": null,
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-f02",
+        "node_type": "source",
+        "display_name": "稀释蒸汽入口",
+        "x": 80,
+        "y": 360,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-02",
+        "parent_area_code": "EC-FURN",
+        "parent_stage_code": "EC-FURN-CRACK",
+        "equipment_class": null,
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-h101",
+        "node_type": "furnace",
+        "display_name": "裂解炉",
+        "x": 300,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "H-101",
+        "parent_area_code": "EC-FURN",
+        "parent_stage_code": "EC-FURN-CRACK",
+        "equipment_class": "cracking_furnace",
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-q101",
+        "node_type": "tower",
+        "display_name": "油急冷塔",
+        "x": 520,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "Q-101",
+        "parent_area_code": "EC-QUENCH",
+        "parent_stage_code": "EC-QUENCH-OIL",
+        "equipment_class": "quench_tower",
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-sp01",
+        "node_type": "sample",
+        "display_name": "裂解汽油采样点",
+        "x": 520,
+        "y": 420,
+        "z": 0,
+        "unit": null,
+        "node_code": "SP-01",
+        "parent_area_code": "EC-QUENCH",
+        "parent_stage_code": "EC-QUENCH-OIL",
+        "equipment_class": null,
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-k201",
+        "node_type": "unit",
+        "display_name": "裂解气压缩机",
+        "x": 740,
+        "y": 200,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "K-201",
+        "parent_area_code": "EC-COMP",
+        "parent_stage_code": "EC-COMP-GAS",
+        "equipment_class": "gas_compressor",
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-c201",
+        "node_type": "fractionator",
+        "display_name": "脱甲烷塔",
+        "x": 940,
+        "y": 120,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-201",
+        "parent_area_code": "EC-SEP",
+        "parent_stage_code": "EC-SEP-COLD",
+        "equipment_class": "splitter_column",
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-c301",
+        "node_type": "fractionator",
+        "display_name": "乙烯精馏塔",
+        "x": 1140,
+        "y": 80,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-301",
+        "parent_area_code": "EC-SEP",
+        "parent_stage_code": "EC-SEP-C2",
+        "equipment_class": "splitter_column",
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-c302",
+        "node_type": "fractionator",
+        "display_name": "丙烯精馏塔",
+        "x": 1140,
+        "y": 240,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-302",
+        "parent_area_code": "EC-SEP",
+        "parent_stage_code": "EC-SEP-C2",
+        "equipment_class": "splitter_column",
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-s01",
+        "node_type": "sink",
+        "display_name": "乙烯产品出口",
+        "x": 1340,
+        "y": 80,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "EC-SEP",
+        "parent_stage_code": "EC-SEP-C2",
+        "equipment_class": null,
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-s02",
+        "node_type": "sink",
+        "display_name": "丙烯产品出口",
+        "x": 1340,
+        "y": 240,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "EC-SEP",
+        "parent_stage_code": "EC-SEP-C2",
+        "equipment_class": null,
+        "process_code": "ethylene"
+      },
+      {
+        "node_id": "ec-s03",
+        "node_type": "sink",
+        "display_name": "裂解汽油出口",
+        "x": 740,
+        "y": 420,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "EC-QUENCH",
+        "parent_stage_code": "EC-QUENCH-OIL",
+        "equipment_class": null,
+        "process_code": "ethylene"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "ece-f01-h101",
+        "from_node": "ec-f01",
+        "to_node": "ec-h101",
+        "edge_type": "material",
+        "medium": "石脑油原料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-f02-h101",
+        "from_node": "ec-f02",
+        "to_node": "ec-h101",
+        "edge_type": "energy",
+        "medium": "稀释蒸汽",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-h101-q101",
+        "from_node": "ec-h101",
+        "to_node": "ec-q101",
+        "edge_type": "material",
+        "medium": "裂解气（约840℃）",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-q101-k201",
+        "from_node": "ec-q101",
+        "to_node": "ec-k201",
+        "edge_type": "material",
+        "medium": "急冷后裂解气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-q101-sp01",
+        "from_node": "ec-q101",
+        "to_node": "ec-sp01",
+        "edge_type": "material",
+        "medium": "塔底裂解汽油采样",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-sp01-s03",
+        "from_node": "ec-sp01",
+        "to_node": "ec-s03",
+        "edge_type": "material",
+        "medium": "裂解汽油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-k201-c201",
+        "from_node": "ec-k201",
+        "to_node": "ec-c201",
+        "edge_type": "material",
+        "medium": "加压裂解气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-c201-c301",
+        "from_node": "ec-c201",
+        "to_node": "ec-c301",
+        "edge_type": "material",
+        "medium": "C2 馏分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-c201-c302",
+        "from_node": "ec-c201",
+        "to_node": "ec-c302",
+        "edge_type": "material",
+        "medium": "C3 馏分",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-c301-s01",
+        "from_node": "ec-c301",
+        "to_node": "ec-s01",
+        "edge_type": "material",
+        "medium": "聚合级乙烯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ece-c302-s02",
+        "from_node": "ec-c302",
+        "to_node": "ec-s02",
+        "edge_type": "material",
+        "medium": "聚合级丙烯",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "ec-f01",
+        "field_code": "ec_rm_naphtha_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-f01",
+        "field_code": "ec_rm_naphtha_pona_p",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-f01",
+        "field_code": "ec_rm_naphtha_final_bp",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-f02",
+        "field_code": "ec_rm_steam_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-h101",
+        "field_code": "ec_col_outlet_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-h101",
+        "field_code": "ec_steam_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-h101",
+        "field_code": "ec_residence_time",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-q101",
+        "field_code": "ec_quench_oil_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-sp01",
+        "field_code": "ec_prod_pygas_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-k201",
+        "field_code": "ec_comp_discharge_press",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-c201",
+        "field_code": "ec_demethanizer_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-c301",
+        "field_code": "ec_c2_splitter_reflux",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-c301",
+        "field_code": "ec_prod_ethylene_purity",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ec-s02",
+        "field_code": "ec_prod_propylene_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "abf9479edb996df19f8b6abee1f3b5a1468e8204ac24eadadd832e6ed450fd51"
+}

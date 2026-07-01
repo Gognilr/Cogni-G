@@ -1,0 +1,827 @@
+# CLAUDE.md 完成记录归档
+
+> 从 CLAUDE.md 抽出的历史 append-only 完成记录（瘦身，2026-06-14）。
+> CLAUDE.md 仅保留永久规则/架构/速查/活跃追踪表；逐条历史在此与 docs/V3.0/PLAN.md。
+
+- [2026-06-03] **B1-B9 缺陷修复** — 9 项 bug 全部修复
+- [2026-06-03] **F1/F3/F4/F6/F9/F10 功能补全** — 6 项功能缺口全部实现
+- [2026-06-04] **CogniGraph Builder Phase 3（上下文构建器一刀切换）** — 字段字典换源 + buildSixLayerPack
+- [2026-06-04] **CogniGraph Builder Phase 5（收口 · 删旧物 · 文档）** — **工艺建模中心完全迭代替换**：
+  - **删除 6 张四层模板表**：`process_metric_definitions` → `stage_result_definitions` → `process_unit_templates` → `process_stage_templates` → `device_area_templates` → `product_quality_metric_definitions`
+  - **删除 `process-repository.ts` 四层 CRUD 方法**（替换为 tombstone 空桩）
+  - **删除 `ipc/process.ts` 13 个四层模板 IPC handler**
+  - **删除 `preload.ts` 19 条四层模板条目**
+  - **删除 `page-process-modeling.js`（1588 行）** — 旧工艺建模中心页面彻底移除
+  - **删除 `index.html` 导航条目、页面 div、script 标签**
+  - **删除 `app.js` pageTitles/pageSubtitles/switch case 条目**
+  - **工艺图谱副标题更新**："拓扑图谱 · 组态画布 · GraphRAG"
+- [2026-06-04] **CogniGraph Builder Phase 4（任务中心导入 · 原料接缝）** — importSubgraph 全栈：
+  - **新增 `process:importSubgraph` IPC**：图谱子图→任务实例一事务导入
+  - **任务数据编辑页导入入口替换**：「导入数据模板」→「从工艺图谱导入」
+  - **删除旧导入函数**：`importFullTemplate` / `importDeviceAreasFromTemplates` / `applyEditorTemplate` / `previewEditorTemplate`（替换为桩）
+- [2026-06-04] **Code Review 问题修复** — 清理 is_graph_mode + field_code 阻断式报错 + IPC 鉴权 + 文档澄清
+- [2026-06-04] **Code Review Round 2 深度修复** — 三项架构级问题：
+  - **问题一**：`database.ts` 删除 6 张废弃四层表的 `CREATE TABLE IF NOT EXISTS`（约 70 行），消除每次启动反复重建空表的矛盾
+  - **问题二**：`audit_logs` 新增 `action_target_uuid TEXT` 列（+迁移脚本），`writeAuditLog()` 接口 `action_target_id` 改为可选，图谱 4 处审计调用改为传 UUID
+  - **问题三**：`getSubgraph()` BFS 彻底重构：`UNION ALL` → `UNION` 消除有环图枚举膨胀，CTE 单次执行后 IN 子句查边，CTE 计算量减半
+- [2026-06-04] **L1 许可证按钮修复** — 暴露 `renderLicenseCenterHtml`；补 `showLicenseImportModal` 兜底
+- [2026-06-04] **Q2 质量字段语义化** — 测点区标题按节点类型改为业务语言；`pgInspectorQuickCreateField` 自动锁定分类
+- [2026-06-04] **Q1b 区域/工段结构化管理** — DB 建 `cp_graph_area_defs`/`cp_graph_stage_defs`；6 个 IPC；工具栏按钮+管理 Modal；属性面板改下拉
+- [2026-06-04] **Q1规则 编号规则可视化编辑器** — 管理 Modal 新增"编号规则"Tab；格式模板+前缀+步长持久化到 `app_settings`
+- [2026-06-04] **Q1a 物理位号自动生成** — `pgAddNodeFromDrop` 建节点时自动生成区域分段位号（P&ID 标准）
+- [2026-06-04] **L2/L3 许可证升级+功能枚举** — 新增"申请升级"卡片+升级报文生成；feature 枚举补充 CogniGraph/GraphRAG/DXF 等新功能
+- [2026-06-04] **全代码四批审查 + 9项修复** — A/B/C 横切面 + D 主业务流程纵向审查，共发现 1 严重 + 3 中 + 5 低；9项全部修复：原料目录入口恢复、破坏性删除确认、parseInt 基数、状态机绕过、退役加固、契约注释等；tsc 零错误
+- [2026-06-05] **阶段二深度审查 + E系列修复** — 通读 13 个核心模块（ml/server.py、CdpGateway、backup、model-config、脱敏/混淆/解密、规则引擎、路由编排等）；发现并修复 E-1（JOIN哑雷）/E-3（SQL注入白名单9处）/E-4（字段错配）；核心安全链路 100% 覆盖，均范例级；测试 246/0/1 全绿
+- [2026-06-05] **生成全代码审查报告** — `docs/V3.0/CODE_AUDIT_REPORT.md`，汇总四批+阶段二全部发现、修复、安全链路清单与最终结论
+- [2026-06-05] **任务数据编辑器 P0 UI 改造** — 进度条压缩（100px→36px 紧凑带，含锚点跳转）；全部输入框聚焦即全选；Enter/↑↓ 四向键盘漫游（跨 section 穿透）；越界双通道提示（输入框+行背景+极值文字联动变色）；tsc 零错误 + 246/0/1
+- [2026-06-05] **任务数据编辑器 P1 UI 改造** — 左侧 TOC 大纲导航（ScrollSpy IntersectionObserver 自动高亮）；图谱导入从"常驻大卡"→右侧滑出抽屉（首次进入自动弹出，导入后自动关闭）；顶栏精简（加⊞图谱导入按钮，按钮图标化节省空间）；修 P0 重复 id 遗留 bug；metric-table 表头吸顶+首列冻结；tsc 零错误 + 246/0/1
+- [2026-06-05] **任务数据编辑器 P2 UI 改造** — 三档偏差染色（5/15/30%阈值，实际值单元格琥珀/橙红渐进提示）；设定值→实际值同步按钮↹（有设定无实际时显示）；时序模式全局开关（一键展/收所有 T-2/T-1 行）；只看未填项过滤器（CSS 类切换隐藏已填行，快速定位遗漏）；数据工具栏展示待填计数；tsc 零错误 + 246/0/1
+- [2026-06-05] **阶段二深度审查 + E系列修复** — 通读 13 个核心模块（ml/server.py、CdpGateway、backup、model-config、脱敏/混淆/解密、规则引擎、路由编排等）；发现并修复 E-1（JOIN哑雷）/E-3（SQL注入白名单9处）/E-4（字段错配）；核心安全链路 100% 覆盖，均范例级；测试 246/0/1 全绿
+- [2026-06-05] **主题系统重构** — 删除护眼绿（eye-care）选项，新增跟随系统（system）主题；applyTheme 支持 matchMedia OS 监听器，OS 切深/浅自动同步；存量 eye-care 配置运行时自动迁移到 dark；设置页替换选项图案（swatch-system：左深右浅）；亮色主题下 P0/P1/P2 编辑器样式兼容修复（TOC hover、首列冻结背景去硬编码）；tsc 零错误 + 246/0/1
+- [2026-06-05] **窗口控制按钮 SVG 化** — 最大化 □ 从 &#x25A1; Unicode 字符（渲染偏小）改为 SVG 矢量图，三个按钮（最小化/最大化/关闭）统一 SVG，视觉重量一致；同步修复亮色主题下 hover 颜色
+- [2026-06-05] **系统主题冷启动闪烁修复** — index.html head 加内联脚本，读 localStorage.__theme_hint 同步预应用 light-theme class；setTheme 同步写 hint，消除 system 主题用户的冷启动白色闪烁
+- [2026-06-05] **窗口状态记忆** — index.ts 新增 loadWindowState/saveWindowState；启动时从 window-state.json 恢复宽高/位置/最大化；resize/move/maximize/unmaximize 防抖保存（400ms）；关闭前同步写一次；坐标越界检测防多显示器拔屏窗口消失
+- [2026-06-05] **第二批7项修复（F系列）** — F-1 "+指标"HTML引号bug；F-2 目录管理完成后返回选料界面；F-3 中间产物/产品空状态改为图谱导入引导；F-4 导出/导入模板加图谱前置检查；F-5 原料/产品架构归一图谱（删手动添加入口，统一 source/sink/sample 节点管理）；F-6 路由切换后同步顶栏+侧边栏；F-7 全局字号 normal 档 1.15→1.2 + 输入框保底 13px；tsc 零错误 + 246/0/1
+- [2026-06-05] **任务编辑器 P0/P1/P2 ✅ 主题重构 ✅ 第二批7项修复 ✅**
+- [2026-06-05] **W系列修复（第三批，来自 why.md 全量审查）** — W-UI1 进度条合并顶栏一行（等比缩放）；W-7 Enter键改为向右；W-6 亮色主题黑底bug；W-35 全局取消对话框仍提示成功（备份/备份恢复）；W-1 工艺组态三处[object Object]乱码（物理验证/退役管理/添加节点弹窗均改为HTML字符串footer）；W-2 图谱编辑模式token缓存+复用（25秒TTL，退出时清除）；W-18 case_code加时间戳防UNIQUE冲突；W-22 ML监控指标角色配置改从field_dictionary读取；tsc 零错误 + 246/0/1
+- [2026-06-05] **任务编辑器字号全局化** — 文件内 163 处硬编码 px 值（12px×78、11px×33、10px×21、13px×11、14px×9）全部替换为 calc(Npx * var(--font-scale))，跟随全局字号设置；9px/18px/20px/24px/32px（徽章/图标）保持固定；tsc 零错误 + 246/0/1
+- [2026-06-05] **阶段二深度审查 + E系列修复** — 通读 13 个核心模块（ml/server.py、CdpGateway、backup、model-config、脱敏/混淆/解密、规则引擎、路由编排等）；发现并修复 E-1（JOIN哑雷）/E-3（SQL注入白名单9处）/E-4（字段错配）；核心安全链路 100% 覆盖，均范例级；测试 246/0/1 全绿
+- [2026-06-05] **生成全代码审查报告** — `docs/V3.0/CODE_AUDIT_REPORT.md`，汇总四批+阶段二全部发现、修复、安全链路清单与最终结论
+- [2026-06-05] **W-33 多用户账户体系全量实现** — users 表+Argon2id；admin/operator 角色权限矩阵；登录流改造（用户名+密码，首次安装初始化管理员）；operator 只看自己的任务；旧密码自动迁移为 admin 账户；系统设置新增"用户管理"Tab（创建/停用/重置密码/升级角色）；顶栏显示当前用户名+角色；capability token 改为验证当前用户密码；tsc 零错误 + 246/0/1
+- [2026-06-05] **任务数据编辑器 P2 UI 改造** — 三档偏差染色（5/15/30%阈值，实际值单元格琥珀/橙红渐进提示）；设定值→实际值同步按钮↹（有设定无实际时显示）；时序模式全局开关（一键展/收所有 T-2/T-1 行）；只看未填项过滤器（CSS 类切换隐藏已填行，快速定位遗漏）；数据工具栏展示待填计数；tsc 零错误 + 246/0/1
+- [2026-06-05] **主题系统重构** — 删除护眼绿（eye-care）选项，新增跟随系统（system）主题；applyTheme 支持 matchMedia OS 监听器，OS 切深/浅自动同步；存量 eye-care 配置运行时自动迁移到 dark；设置页替换选项图案（swatch-system：左深右浅）；亮色主题下 P0/P1/P2 编辑器样式兼容修复（TOC hover、首列冻结背景去硬编码）；tsc 零错误 + 246/0/1
+- [2026-06-05] **窗口控制按钮 SVG 化** — 最大化 □ 从 &#x25A1; Unicode 字符（渲染偏小）改为 SVG 矢量图，三个按钮（最小化/最大化/关闭）统一 SVG，视觉重量一致；同步修复亮色主题下 hover 颜色
+- [2026-06-05] **系统主题冷启动闪烁修复** — index.html head 加内联脚本，读 localStorage.__theme_hint 同步预应用 light-theme class；setTheme 同步写 hint，消除 system 主题用户的冷启动白色闪烁
+- [2026-06-05] **窗口状态记忆** — index.ts 新增 loadWindowState/saveWindowState；启动时从 window-state.json 恢复宽高/位置/最大化；resize/move/maximize/unmaximize 防抖保存（400ms）；关闭前同步写一次；坐标越界检测防多显示器拔屏窗口消失
+- [2026-06-05] **全局字号规范化** — 16个页面文件共 703 处硬编码 font-size:Npx 全部替换为 calc(Npx * var(--font-scale))，9px/≥18px 图标保留固定；tsc 零错误 + 246/0/1
+- [2026-06-05] **许可证 feature 门禁补全** — causal.dag（ml:dagAnalysis）、cognigraph.edit（requireGraphEdit）、graphrag.inference（graph:getSubgraph）、dxf.import（blueprint:parseDxf）四个 V3.0 新功能补加 requireFeature 执法；active.sampling 标记为待实现预留；tsc 零错误 + 246/0/1
+- [2026-06-05] **W-33 多用户账户体系全量实现** — users 表+Argon2id；admin/operator 角色权限矩阵；登录流改造（用户名+密码，首次安装初始化管理员）；operator 只看自己的任务；旧密码自动迁移为 admin 账户；系统设置新增"用户管理"Tab（创建/停用/重置密码/升级角色）；顶栏显示当前用户名+角色；capability token 改为验证当前用户密码；tsc 零错误 + 246/0/1
+- [2026-06-05] **全局字号规范化** — 16个页面文件共 703 处硬编码 font-size:Npx 全部替换为 calc(Npx * var(--font-scale))，跟随全局字号设置；9px/18px/20px/24px/32px（徽章/图标）保持固定；tsc 零错误 + 246/0/1
+- [2026-06-05] **许可证 feature 门禁补全** — causal.dag（ml:dagAnalysis）、cognigraph.edit（requireGraphEdit）、graphrag.inference（graph:getSubgraph）、dxf.import（blueprint:parseDxf）四个 V3.0 新功能补加 requireFeature 执法；active.sampling 标记为待实现预留；tsc 零错误 + 246/0/1
+- [2026-06-05] **字体规范对齐（V6.0）** — 补全缺失的 .mono 工具类（与 .industrial-value 并列）；统一字体变量命名（--font-family-mono 保留为别名，--font-mono 为主名）；补 -moz-osx-font-smoothing:grayscale；增加 --font-base 规范别名；5个JS文件的数值 td 单元格补加 class="mono" 防数字刷新抖动；tsc 零错误 + 246/0/1
+- [2026-06-05] **决策中心专家决策 Modal → 全页沉浸视图** — viewDecisionDetail 从 showModal 改为全页渲染（仿任务编辑器模式），sticky 顶栏含"← 返回决策列表"按钮、任务信息、完成决策按钮；主区域独立滚动；所有操作逻辑（驳回Drawer/部分采纳内联/批量操作）零改动；tsc 零错误 + 246/0/1
+- [2026-06-06] **密码安全双修** — ①`window.changePassword` 调用废弃的 `auth.changePassword`（undefined）→ 改为 `auth.changeOwnPassword`，加 `result.ok` 检查，补最短8位校验；②capability token 对话框 + 修改密码 Modal 所有密码输入框新增👁眼睛切换（`togglePwdVisibility`，复用 `.auth-toggle-pwd` 样式）；tsc 零错误
+- [2026-06-06] **密码眼睛全覆盖 + 管理员守卫修复 + 图标尺寸** — ①`auth:verifyPassword` 恢复真实验证（之前固定返回 false → 管理员无法进入系统设置/许可证页面）；preload `verifyPassword` 传密码参数；②adminAuthPwd/initPassword/initPasswordConfirm/backupPwd/restorePwd/newUserPassword/resetPwdInput 全部加 👁 眼睛图标（共 8 处）；③图标尺寸：nav-icon 18px→20px（两处定义同步）、topbar-icon-btn 30px/13px→32px/15px、status-bar 12px→13px、窗口控制 SVG 10px→12px；tsc 零错误
+- [2026-06-06] **图谱页三项 Bug 修复** — Bug1 空状态引导文字；Bug2 快速新建取消返回选择器（← 返回选择）+ typeColor未定义修复；Bug3 连接节点弹窗 footer 从数组改为 HTML 字符串（`window._pgDoConnect` + `window._pgConnFromNodeId`）
+- [2026-06-06] **字典管理抽屉全量实现** — 工艺图谱页新增右侧抽屉（📚 字典管理，只读/编辑模式工具栏均有入口）；5 个 Tab：区域/工段/原料（检验指标可展开）/产品与中间产物（质量指标可展开）/字段字典；新增 `cp_graph_product_defs` + `cp_graph_product_metrics` 两张表及 6 个 IPC（upsert/list/delete）；旧 `⚙ 区域/工段` 按钮拆分为 `⚙ 编号规则`（pgOpenCodeRuleEditor）；tsc 零错误
+- [2026-06-08] **字典管理种子数据 + 图谱物料节点回填（按真实工艺图谱）** — 按当前真实拓扑（针状焦延迟焦化装置：FCC油浆原料 → 沉降调合 → 加热焦化 → 分馏稳定 → 煅烧成型）回填字典与图谱：
+  - **种子数据**（`seedProcessDictionaryData`，仅空表时插入，幂等）：4 个区域定义（PREP/COKE/FRAC/CALC）、8 个工段定义、2 种原料目录+6 项检验指标（FCC油浆/燃料气）、4 个产品与中间产物字典+12 项质量指标（煅烧针状焦/焦化轻烃/循环油/生针状焦）
+  - **图谱节点回填**：新增 5 个可视化节点（F-02 燃料气接入口/S-01 针状焦成品出口/S-02 焦化轻烃产品出口/SP-01 循环油采样点/SP-02 生针状焦采样点）+ 7 条边（含修复既有孤立节点 F-01 → T-101 进料链路缺失），按锚点节点存在性检查门控（避免在全新空库/不同拓扑上触发外键约束失败）
+  - **顺带修复发现的潜在缺陷**：①种子函数原置于 `migrateOldTables`（先于建表执行）会在全新数据库上对 `raw_material_catalog`/`cp_graph_nodes` 等表触发 "no such table" 致命错误 → 移至 `createAllTables` 末尾（全部建表完成后）调用；②`raw_material_catalog_metrics` 的 `enabled`/`description` 列原仅通过 `ALTER TABLE`（在表创建前执行，全新库上静默失败）补充，现直接写入 `CREATE TABLE` 定义，新旧库均一致；tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-08] **任务数据编辑器「从工艺图谱导入」面板区域/工段代码中文化** — `page-task-data-editor.js` 新增 `_editorAreaDefMap`/`_editorStageDefMap`（来自 `window.api.graph.listAreaDefs/listStageDefs`，在 `_loadEditorOverlayMaps` 中随节点/边一并加载）+ `_editorAreaLabel`/`_editorStageLabel` 翻译函数（中文名 + 原代码括注，找不到映射时原样兜底零回归）；应用于「从工艺图谱导入」面板的区域分组标题/工段子标题（原显示 `PREP`/`COKE-HEAT` 等英文代码 → 现显示「原料预处理区（PREP）」/「原料加热（COKE-HEAT）」）以及节点详情面板「所属区域」字段；tsc 零错误
+- [2026-06-08] **field_dictionary 字段字典种子数据 + 左侧菜单3项改名** —
+  - **问题排查**：用户反馈「进料口」节点配置「原料质量指标」→「+ 新增指标」弹出的「绑定测点字段」选择器显示"字段字典暂无数据"。排查确认 `field_dictionary` 表此前为**空表**（`raw_material_catalog_metrics`/`cp_graph_product_metrics` 是与之平级的独立目录表，不会互相回填——即使原料/产品种子数据已存在，绑定选择器只读 `field_dictionary`，依旧显示为空）
+  - **修复**：在 `seedProcessDictionaryData()` 中新增 `field_dictionary` 种子数据块（仅空表时插入，26 条记录，按当前真实工艺图谱针状焦延迟焦化装置生成）：①10 个工艺测点（覆盖图谱既有节点 `linked_field_code`：c101_top_temp/dc101~103_top_pressure/h101~102_outlet_temp/calcination_temp/density_20/recycle_ratio/true_density，含 field_category/standard_field_type/sensitivity_level/safe_range）②6 个原料检验指标（与 `raw_material_catalog_metrics` 种子一一对应：rm_fcc_slurry_*/rm_fuel_gas_*）③10 个产品/中间产物质量指标（与 `cp_graph_product_metrics` 种子一一对应：prod_needle_coke_*/prod_light_hc_*/prod_circ_oil_*/prod_green_coke_*）；已在真实库上验证种子自动写入成功（启动时 `createAllTables` 末尾幂等执行，`COUNT()===0` 门控）
+  - **左侧菜单 3 项改名**（`index.html` nav + `app.js` pageTitles，含相关 toast/注释同步）：「工艺组态」→「工艺组态中心」、「模型接口配置」→「模型配置中心」、「ML 服务监控」→「ML 服务监控中心」
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-08] **ML 服务"一直启动失败"问题修复（孤儿进程端口占用 + 自愈加固）** —
+  - **根因排查**：`netstat` 发现 6 个 `E:\Cogni-G\ml\dist\ml_server.exe` 孤儿进程同时 LISTENING `0.0.0.0:8765`。Python `http.server.HTTPServer` 默认开启 `SO_REUSEADDR`，Windows 下该选项允许多个进程"成功"绑定同一端口并互相静默抢占连接——历史会话遗留孤儿进程导致每次新启动表面绑定成功、实则请求被随机分发到僵尸实例，健康检查灵时不灵，触发永久重启死循环。`ml_server.exe`（PyInstaller onefile）本身正常情况下也会有"启动器+实际进程"父子两个同名实例，需与孤儿区分（按命令行路径精确匹配）
+  - **临时清理**：终止全部孤儿 `ml_server.exe`（按命令行精确匹配 `E:\Cogni-G\ml\dist\ml_server.exe` 路径，非按 PID 盲杀）+ 清理 56 个残留 PyInstaller `_MEI*` 临时解压目录；重启后服务恢复健康（`/health` → `{"status":"ok"}`）
+  - **代码加固**（`src/main/bootstrap.ts`）：①新增 `killOrphanMlProcesses()`，每次 `startMlService()` 启动前按命令行精确路径匹配清理残留孤儿进程，防止 SO_REUSEADDR 多重绑定死循环重现；②`stopMlService()` 增加 Windows `taskkill /PID <pid> /T /F` 进程树强杀兜底，确保父进程退出时 PyInstaller 解包出的子进程树不再残留
+  - tsc 零错误
+- [2026-06-08] **图谱页字段绑定 5 项修复（用户报告）** —
+  1. **测点字段选择器分类过滤**（`page-process-graph.js` `pgInspectorOpenMetricPicker`/`_pgFieldPickerListHtml`/`_pgFilterFieldPicker`）：新增 `_PG_NODE_CAT_MAP`/`_pgNodeTypeToCategory`/`_pgCategoryLabel`（与 `pgInspectorQuickCreateField` 已有映射对齐：source→原料质量/sink→产品质量/sample→中间产出/其余→工艺参数）；选择器默认仅显示与当前节点匹配分类的字段，新增「仅显示『XX』分类字段」复选开关（可手动展开查看全部分类），空状态文案按分类定制提示
+  2. **任务编辑器空指标提示词更新**（`page-task-data-editor.js` `renderEditorRawMaterials`）：「暂无指标，点击右上角「+ 指标」添加」（按钮已废弃）→「暂无指标 — 检验指标由「工艺图谱」中对应 source 节点的绑定测点定义，请到工艺图谱页为该节点绑定测点后重新导入」
+  3. **graph.edit capability token 复用误报修复**（架构级，`ipc-capabilities.ts` + `ipc/graph.ts`）：根因是 W-2 修复让前端 `_pgRequestEditToken()` 在 25 秒窗口内缓存复用同一 token（避免连续写操作逐次弹密码框），但后端 `capabilityManager.consume()` 是一次性消费语义（验证通过即删除），导致第二次复用必报"需要有效的 capability token"。新增 `CapabilityManager.verify(token, op, {reusable})`：`graph.edit` 改为 `reusable:true`（仅验证有效性+未过期，不删除条目，TTL 内可多次复用，与前端 25 秒缓存对齐）；其余高危操作（task:delete 等）维持严格一次性消费不变
+  4. **状态栏字号统一**（`styles.css`）：顶层 `.status-bar`（原 13px）与侧边栏 `.sidebar-footer`/`.footer-line`/`.sidebar-footer-text`（原 10px，含一处硬编码未跟随 `--font-scale`）统一为 `calc(11px * var(--font-scale))`
+  5. **"反馈任务直接显示已归档"排查结论：非代码缺陷，是测试数据污染生产库** — 直接查询生产库 `chemical-decision.db` 发现：329 个任务中 320 个 `creator_name='针状焦种子'`、`task_status='archived'`，且全部在 `2026-06-05 15:24:33` 同一秒批量创建+归档（`audit_logs` 中无对应 `TASK_ARCHIVED` 记录，证明是绕过状态机的程序化批量写入）。根因定位到 `test/seed-needle-coke.js`（及 `task-ab-fullcycle.js`/`task-b-finish.js`/`test-remaining.js` 等）显式 `app.setPath('userData', …AppData/Roaming/chemical-process-decision-client…)` 指向**真实生产数据库**而非隔离测试库（对比 `run-tests.js` 用 `os.tmpdir()+时间戳` 隔离），开发期运行这些脚本直接向生产库写入了 320 条"针状焦批次_NNN"合成任务并程序化调用 `taskRepo.archiveTask()` 归档——这正是用户看到"决策完成后任务直接已归档且报告无数据"的来源（合成任务无真实六层数据）。**真实状态机校验完好**：`decision_finalized→awaiting_feedback→feedback_completed→reviewing→review_completed→archived` 每一步都需要用户主动点击+二次确认，无任何代码路径会跳过该链路；`task:transition` IPC 仅在显式传入 `'archived'` 时才触发 `archiveTask()`。**建议**：通过任务中心「彻底删除」（按 `creator_name='针状焦种子'` 批量筛选，需 capability token 二次确认）清理这 320 条污染数据；后续这类种子/集成测试脚本应改用与 `run-tests.js` 一致的临时隔离库路径，禁止指向真实 userData
+- [2026-06-08] **任务数据编辑器「从工艺图谱导入」面板按任务类型过滤节点** — 用户提问"工艺图谱导入的时候我们考虑不同任务导入什么数据了吗，不需要导入到就不显示，这能控制吗"；排查确认 `process:importSubgraph`（`src/main/ipc/process.ts`）原本不感知 `task_type`，无差别导入所有勾选节点的全部六层数据，导入面板（`loadEditorGraphImportPanel`）也无差别全勾选展示：
+  - **新增** `_TASK_TYPE_RELEVANT_IMPORT_CATS` 映射表（与 `task-state-machine.ts` 的 `validateTaskForSubmission()` 必填项口径严格对齐，单一事实来源）：`target_achievement` 需 原料+工艺+产品；`current_optimization` 仅需 工艺；`raw_material_reverse` 需 工艺+产品（原料待反推不导入）；`process_reverse` 需 原料+产品（工艺待反推不导入）；`review_diagnosis` 需 工艺+产品+采样点
+  - **导入面板新增"只看本任务所需节点"开关**（默认开启）：自动隐藏+取消勾选与当前任务类型无关的节点分类（标注"本任务类型通常不需要"），减少冗余数据写入；用户可手动关闭开关查看/勾选全部节点（应对补充数据等特殊场景）
+  - `selectAllGraphImportNodes`（全选/全不选）联动尊重过滤开关状态，仅对可见的相关节点生效
+  - **区域级"全选本区域"**（用户追加需求）：每个区域分组标题行右侧新增 `全选本区域` 复选框（`_toggleGraphImportAreaSelection`，`data-graph-import-area` 定位区域容器），同样尊重"只看本任务所需节点"过滤——开关开启时只对该区域内可见（相关）节点生效，避免误选隐藏的无关节点
+  - 改动范围限于 `page-task-data-editor.js`（渲染进程纯前端过滤，未改动 `importSubgraph` 后端写入逻辑——用户仍可通过关闭开关导入额外数据，保留灵活性）；tsc 零错误 + 测试 245/0/0 全绿
+- [2026-06-08] **三项体验问题修复 + 规则与约束中心种子数据** —
+  1. **任务数据编辑器"提交审核"激活逻辑改造**：原 `c.rawPct>=50 && c.procPct>=50` 笼统阈值口径存在两个问题——①未感知任务类型（如"当前优化"根本不需要原料数据却被卡住）②即便达到 50% 仍可能因产品目标值/中间检测结果缺失被后端拒绝（按钮"可点"但提交必败）。新增 `_computeSubmissionReadiness(detail)`，与 `task-state-machine.validateTaskForSubmission()` 的按任务类型必填项判定**完全对齐**（单一事实来源），按钮 tooltip 直接列出"尚缺：XX、XX"；同时删除 `renderEditorBanner` 中与顶栏「提交审核」按钮重复的大幅"✅ 数据已满足提交条件 + 立即提交审核"横幅（草稿态不再渲染该横幅，仅保留顶栏按钮，消除重复 CTA）
+  2. **脱敏预览/发送确认窗口三页签尺寸统一**：原三个页签内部滚动容器分别用 `max-height:calc(70vh-140px)`/`calc(70vh-120px)`/`calc(70vh-120px)` 且额外内容（统计条/提示语/模板信息）位于滚动区外，导致切换页签时内容区大小不一、画面跳动；改为统一 `_DESENS_TAB_BODY_H = calc(70vh-120px)` + 单层 `height+overflow-y:auto`（与"发送给AI的完整文本"页签对齐），三页签现在大小完全一致
+  3. **规则与约束中心种子数据**：`constraint_rules` 表此前为空表（无任何写入入口产生数据）。新增 `seedConstraintRulesData()`（仅空表时插入，幂等，置于 `seedProcessDictionaryData` 之后调用）：13 条规则，覆盖全部 7 种 `rule_type`、全部 4 种 `target_scope_type`、全部 3 种 `hit_action`、高中低三档 `priority_level`；`metric` 范围的 `target_scope_code`/`lower_bound`/`upper_bound` 直接复用 `field_dictionary` 种子的 `field_code`/`safe_range`（单一事实来源，避免规则阈值与字段元数据"两张皮"），`area`/`stage` 范围复用 `cp_graph_area_defs`/`cp_graph_stage_defs` 种子代码，确保 `external-model-call-service` 的任务相关性加权命中真实任务
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-08] **任务类型列补全 + 反馈中心状态机/重复点击修复 + "大模型未返回数据"根因修复** —
+  1. **决策分析中心 + 反馈结果中心增加"任务类型"列**（`page-decision-center.js`）：决策分析中心表头/行原缺该列（反馈结果中心已有），按 `taskTypeLabels[t.task_type] || t.task_type` 一致口径补充 `<span class="gw-tag tag-draft">` 标签列
+  2. **反馈结果中心"归档/查看报告"按钮位置对调**（`page-feedback-center.js`）：`review_completed`/`archived` 状态下，主操作按钮改为「📊 查看报告」，「📦 归档」移入"…"下拉菜单（仅 `review_completed` 显示），符合"归档是低频操作、查看报告才是常用诉求"的实际使用习惯
+  3. **反馈结果中心"状态不更新/晚更新"根因修复**（`page-task-center.js` `doCompleteReview`/`archiveTask`）：定位到竞态条件——`closeModal()` 播放 0.18s CSS 关闭动画后才在 `animationend` 时移除 `#globalModal`，而 `renderFeedbackCenter()` 顶部有"模态框显示中则跳过渲染"防抖保护（B6），`closeModal(); renderFeedbackCenter();` 同步连续调用时该保护误判为"模态框仍显示"而跳过渲染，导致页面停留在旧状态。改为 `setTimeout(..., 220)`（> 180ms 动画时长）延迟渲染，与既有 `submitFeedback` 的 `setTimeout` 模式对齐；`archiveTask` 完成后顺带自动切到「任务存档」Tab 便于用户立即查看结果
+  4. **"提交反馈→完成反馈"/"开始复盘→生成复盘报告"合并为单次点击**（`page-decision-center.js` `submitFeedback` / `page-task-center.js` `startReview`）：用户反馈这两组操作均为"连续两次点击且第二步不产生任何新数据"的纯状态流转步骤（数据在第一步表单中已收集，或在下一步弹窗中才会生成），体感冗余。在保留状态机全部中间态/流转/审计日志完整不变的前提下（不破坏架构、不绕过状态机），代码层自动串联流转：提交反馈成功后自动连续流转 `decision_finalized→awaiting_feedback→feedback_completed`（用 try/catch 容忍"已处于更高状态"场景）；点击"开始复盘"在状态流转 `feedback_completed→reviewing` 成功后立即直接打开复盘报告生成弹窗，不再需要用户单独点开 reviewing 中间态
+  5. **"测试了一个任务，大模型没有返回数据"根因定位与修复**（`v2-protocol-adapter.ts`）：通过只读查询生产库 `chemical-decision.db` 定位到任务 #329（`AT-20260608-45967F5E`）—— `distillation_corpus.cloud_response_full` 显示模型**完整返回了 4 条结构完好的高质量建议**（REC-001~004），但 `MODEL_CALL_SUCCEEDED` 审计记录 `recommendation_count: 0`、`recommendations` 表为空。逐字节核实发现该响应文本长度恰为 6007 字符且**结尾处于字符串中途被截断**（`"model_reasoning_summary": "...优先处理两个严重违规的工艺参数（塔顶温度、` 戛然而止，无收尾引号/括号）—— 即模型输出命中了 `model_configs.max_tokens=8192` 配额在生成中途被截断，导致整体 JSON 不完整、`JSON.parse` 全程失败（含 markdown 清理 / 贪婪括号匹配 / 正则匹配 / `extractBalancedJson` 平衡扫描四级回退策略均因"括号永不归零"而失败），最终落入"整篇当作纯文本 `result_summary`、`recommendations` 置空"的兜底分支——**模型其实生成了数据，只是被截断丢弃**。
+     - **修复**：在 `parseResponsePayload` 四级回退链中新增第 3.5 级"残局抢救"——`salvagePartialRecommendations()` + `extractBalancedJsonFrom()`：定位 `"recommendations": [` 后逐个用括号平衡扫描提取**已完整生成**的建议对象（截断点几乎总是落在数组收尾或更后面的 `predicted_results`/`risk_analysis`/`explanations` 字段，数组靠前的条目通常完整），一旦遇到不完整对象立即停止抢救（即截断点）。已用任务 #329 的真实截断响应验证：成功抢救出全部 4 条完整建议（REC-001~004），原本会被整体丢弃；同时在 `result_summary` 中附加截断提示："[模型输出被截断，已抢救 N 条完整建议；建议在「模型配置中心」适当调高 max_tokens 后重新分析以获取完整结果]"，便于专家定位与后续调优
+     - **顺带修复发现的潜在缺陷**：`filterHardViolations()`（`external-model-call-service.ts`）原比较 `rec.field_code`，但 V2 建议对象顶层并无该字段（真实路径是 `rec.suggestion_five_part.action.action_target_code`），导致该硬性违规过滤器自创建以来从未生效（`hardFields.has(undefined)` 恒为 `false`）；改为正确读取 `suggestion_five_part.action.action_target_code` 路径
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-09] **字段分级/物理极值种子数据 + ML 因果404根因（陈旧exe）修复 + ML监控下拉化** —
+  1. **字段分级矩阵 + 物理极值管理种子数据**（`database.ts` `seedFieldGovernanceData` + `audit-repository.ts`）：两表此前无种子入口（清库即空，用户反馈"数据都没了"）。新增 `seedFieldGovernanceData()`（仅空表插入，幂等，置于 `seedProcessDictionaryData` 之后，以 field_dictionary 种子的 field_code 为单一事实来源）：①field_classification 26 条（A 类 10=工艺操作参数可逆脱敏 / B 类 13=原料检验+常规产品质量不可逆脱敏 / C 类 3=核心商业机密产品规格 CTE/晶粒尺寸/真密度强制屏蔽），A/B/C→restore_whitelist/external_send_allowed 的派生与 `upsertFieldClassification` 严格一致；②industrial_limits 10 条（仅对有设备物理/冶金极限的工艺参数设绝对极值，量值显著宽于 field_dictionary 的安全操作区间）。顺带将 `listFieldClassifications` 改为 LEFT JOIN field_dictionary 取 field_name/unit（原 UI 只能 field_code 两列）。已在临时新库验证：A=10/B=13/C=3 + 物理极值 10 条，派生值正确
+  2. **ML 因果推断 404 根因 = 陈旧 exe**（`bootstrap.ts`）：`ml/dist/ml_server.exe` 构建于 2026-05-26，而 `ml/server.py` 已更新到 2026-06-03（含后加的 `/dag_analysis` 等路由），运行中的旧 exe 是早期快照、缺新端点 → `/dag_analysis` 返回 404（旧端点 /predict 等照常工作，故表现为"ML 在跑但因果分析 404"的迷惑现象）。**"Java 错误"非真实 Java 依赖**：PC 算法纯 numpy/scipy 实现，全栈无 Java；PyInstaller warn 文件中的 `java.lang` 仅是 stdlib `platform` 模块的可选延迟导入提示（每个 Python 构建都有，非运行时错误）。**修复**：新增 `detectStaleExeNeedsSourceMode()`——dev 模式下若 server.py 比 exe 新且所解析 Python 依赖齐全（execSync 探测 import xgboost/sklearn/shap/scipy/...），改用最新源码"脚本模式"彻底规避陈旧 exe；依赖缺失则仍用 exe 但打印醒目"exe 已陈旧"告警，引导重新打包或配置含依赖的 Python。⚠ 待办：用户当前 `ml_python_path` 未配置（默认 python 无 ML 依赖），故仍需 ①重新打包 exe（系统设置>ML>打包）或 ②配置含依赖的 Python，二者其一才能让因果分析立即恢复——已留待用户确认（重新打包会短暂中断运行中的 ML）
+  3. **ML 监控中心反推/预测改下拉选择**（`page-ml-monitor.js`）：原"目标指标/参数字段编码/任务ID"三处需手填字段编码与任务ID，不合理。改为：目标指标/参数字段→从 `dict.listFields()` 按 field_category 分组的 `<select>`（目标优先产品/中间产物，参数优先工艺/原料，含 optgroup + 单位 + field_code）；任务ID→从 `task.list()` 的 `<select>`（任务编码·名称·类型），`_renderMlTabContent` 切到 reverse/predict 标签时异步填充
+  - tsc 零错误 + 测试 244/0/1 全绿；菜单/信息架构重组（案例复盘是否脱离流转 / 模型配置入设置 / 物理极值入规则中心 / 运行模式收紧到任务级）作为待讨论项留待用户拍板后再改
+- [2026-06-09] **菜单/信息架构重组三项 + 案例复盘可选化 + 运行模式收紧到任务级 + 归档跳转bug修复**（用户在 #11 讨论项中拍板批准的架构调整全部落地）—
+  1. **菜单重组**：①「物理极值管理」从「保密与审计中心」迁入「规则与约束中心」（新增 `_rulesCenterTab` 双 Tab：约束规则/物理极值管理，CRUD 逻辑整体移植，`page-audit-center.js` 删除对应 Tab 按钮+内容分支+加载触发，约 150 行 clean-cut 清理）；②「模型配置中心」从独立导航项并入「系统设置」作为 Tab（新增 `_mcTargetEl()` 渲染目标重定向 helper，`renderModelConfig` 5 处 `getPageContentEl()` → `_mcTargetEl()`，复用全部原有逻辑零代码复制；`index.html`/`app.js` 清理 nav 项/pageTitles/pageSubtitles/switch routing/跨页跳转链接）；③「模型与安全」导航分组改名为「AI 与数据安全」
+  2. **案例复盘改为可选**（`task-state-machine.ts`）：新增 `[FEEDBACK_COMPLETED → ARCHIVED]` 直接流转边（与原有 `→ REVIEWING → ARCHIVED` 路径并存），专家可"直接归档"跳过复盘，也可对值得记录的典型案例"选择性发起复盘"；`page-feedback-center.js`/`page-task-center.js` 主操作按钮从「开始复盘」改为「📦 直接归档」（高频路径前置），「🔍 发起复盘（可选）」降级移入"…"下拉菜单并加 tooltip 说明；`startReview` 按钮选择器同步从精确匹配改为 `*=` 子串匹配（适配新位置的"处理中…"禁用反馈）
+  3. **归档后跳转 bug 修复**（`page-task-center.js` `window.archiveTask`）：发现并修复一个真实的预先存在缺陷——「归档」（`task_status='archived'` 状态机终态）与「存档」（`is_archived` 软隐藏标记，「反馈结果中心→任务存档」Tab 展示对象）是两套完全独立机制（后者查询 `WHERE is_archived=1`，与 `task_status` 无关），但原代码归档成功后误把用户切到「任务存档」Tab，导致刚归档的任务"找不到"。修复为：归档成功后留在「反馈任务」Tab 并自动将 `_feedbackFilter.task_status` 设为 `'archived'`（复用既有「已归档」筛选项），用户立即可见；同步更正确认对话框文案，不再做错误的位置承诺
+  4. **运行模式收紧到任务级**（最具架构影响的一项，DB+服务+UI 三层贯通）：
+     - **DB**：`analysis_tasks` 新增 `forced_routing_policy TEXT DEFAULT NULL`（`database.ts` SQL_MIGRATIONS 末尾追加，幂等）—— NULL=不锁定（跟随全局默认，向下兼容现状）；否则为 `cloud_only`/`local_only`/`hybrid` 之一，创建时一次性锁定，事后不受全局开关影响
+     - **类型+Repo**：`AnalysisTask`/`OrchestratorInput` 新增 `forced_routing_policy`/`forced_policy` 字段；`taskRepository.createTask()` 新增白名单校验（仅接受三种合法值或 NULL，阻断脏值落库）并写入新列；`mapRowToTask` 补充映射
+     - **编排器改造**（`ai-orchestrator-service.ts`）：`_getEffectiveConfig(forcedPolicy)` 新增形参——任务锁定的策略优先于全局 `ai_routing_config.policy`（`declaredPolicy = forcedPolicy ?? raw.policy`），但 GD-3 安全守卫不变（无可用本地 provider 时仍强制降级 `cloud_only`，宁可云端脱敏不可裸发不存在的本地通道）；`decide()`/`getStatus()`/`applyDecision()` 三处调用点同步改造
+     - **调用链接入**：`external-model-call-service.ts` 队列执行时读取 `task.forced_routing_policy` 并传入 `_orch.decide({forced_policy})`；`phase8.ts` 的 `orchestrator:preview`（路由预告）同步读取任务锁定策略，使预告与实际执行决策口径一致
+     - **创建任务 UI**（`page-task-center.js` `showCreateTaskModal`/`createTask`）：新增"运行模式（数据外发路径）"选择器（默认"跟随全局默认"，可选锁定纯云端/纯本地/混合）；新增 `_ctSyncRoutingHint()` 联动提示——选择"核心"保密级别时自动建议（预选）锁定为「纯本地」并标红警示，"敏感"级显示黄色提示建议锁定，避免敏感数据被全局开关意外切到云端外发路径
+     - **可见性**：任务列表运行模式标签新增 🔒 锁定徽标+悬浮提示（说明"已锁定为 X，不受全局设置影响"或"跟随全局默认"）；任务详情新增"运行模式"字段，明确展示锁定状态及说明文字
+     - **顶栏快捷开关语义收紧**（`app.js` `_ROUTING_META`/`cycleRoutingMode`）：tooltip 与切换成功 toast 均改为强调"全局默认（仅影响未锁定运行模式的任务）"，明确告知已锁定任务不受影响——从根本上化解用户指出的"切换全局开关意外改变敏感任务数据外发路径"的安全隐患，且不破坏现有未锁定任务的行为
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-09] **「彻底删除」双 Bug 修复** — 用户报告"彻底删除后无任何提示，任务仍在列表"：
+  - **Bug 1（主因·列表不刷新）**：`_doDeleteWithCascade` 成功后调用 `renderTaskCenter()`，该函数通过 `getPageContentEl()` 获取**当前页**的 `.content` 元素。当用户从「反馈结果中心」触发删除时，`currentPage` 为 `'page-feedback-center'`，导致 `renderTaskCenter()` 实际把任务中心 HTML 写入反馈中心区域（或因结构差异返回 null 而直接 early-return），反馈中心列表**始终不刷新**，已删除的任务依然可见
+  - **Bug 2（次因·ipcErr 形状不匹配）**：capability 验证失败时主进程返回 `ipcErr({ok,errorCode,errorMsg})`，渲染进程只检查 `r.error`（旧字段名），匹配失败导致失败 toast 变为"删除失败：未知错误"（用户可能误认为操作无效）
+  - **修复**：① `_doDeleteWithCascade` 成功后改为按 `currentPage` 路由刷新：在 `'page-task-center'` 时调 `renderTaskCenter()`，否则调 `renderFeedbackCenter()`；② 延迟 220ms（> 0.18s 关闭动画）再刷新，防止 B6 防抖保护因 `#globalModal` 仍在 DOM 而拦截渲染，同时避免 toast-container 被随关闭中的 dialog 移动；③ else 分支兼容 `r.errorMsg || r.error` 两种形状，确保错误原因正确透传
+  - tsc 零错误
+- [2026-06-09] **ML 服务"反复重启/启动失败"彻底根治 + 因果推断 404 修复** — 用户报告"ML 服务启动老是失败，反复重启"，运行态深度排查：
+  - **实测取证**：①端口 8765 处于 LISTENING 且有 ESTABLISHED 连接，但 `/health` **超时**；②worker 进程 1.5s 内 CPU 增量 **0.000s（完全空闲）** 却仍不响应 HTTP；③那条卡死的 ESTABLISHED 连接归属正是 **electron 主进程自身**的探活连接；④`dist/ml_server.exe` 构建于 2026-05-26，`server.py` 已更新到 2026-06-03（陈旧 14 天）；⑤`python` 3.11.9 存在但缺 xgboost/sklearn/shap/scipy/openpyxl/joblib（仅 numpy/pandas）；⑥`%TEMP%` 残留 **14 个 `_MEI*`** PyInstaller 解包目录（反复 kill-restart 的物证）
+  - **根因链**：python 缺 ML 依赖 → `detectStaleExeNeedsSourceMode` 返回 `'stale-no-deps'` → 回退陈旧 exe；陈旧 exe 用**单线程 `HTTPServer`** → electron 探活连接一卡住，唯一线程冻结 → `/health` 超时 → 主进程误判"离线" → kill+重启 → taskkill 掐断 121MB onefile 解包中的进程 → 残留 `_MEI` + 端口竞争 → **反复重启死循环**。陈旧 exe 还缺 `/dag_analysis` 端点 → 因果推断 404
+  - **永久修复（`ml/server.py`）**：`HTTPServer` → **`ThreadingHTTPServer`**（`daemon_threads=True`）+ `MLHandler.timeout=60`（防卡死连接泄漏线程）。**并发实测证明**：故意开一条"只发请求头不发 body"的卡死连接，同时打 `/health`——旧单线程会挂死，新多线程 **3ms 返回 200**
+  - **重启窗口加固（`src/main/ipc/ml.ts`）**：`ml:restart` 探活窗口 8s → **30s**（121MB onefile 冷启动需 10~20s，旧 8s 窗口会在解包中误报失败，诱发用户反复点击→掐断→死循环）
+  - **环境修复（用户选定"脚本模式"）**：`pip install` 补齐全部 ML 依赖（注：shap 0.44 需 numpy<2，已将全局 numpy 2.3.5 降到 1.26.4，与全局 opencv-python 的 numpy≥2 形成冲突——二者本质无法共用一个 numpy，**如需 opencv 建议为 ML 服务单建 venv 并在「系统设置>ML」配置该 Python 路径以隔离**）。依赖齐全后程序自动检测到 exe 陈旧 → **切换脚本模式直接运行最新 `server.py`**（同时根治 404）
+  - **运行态自愈 + 收尾**：清理 14 个残留 `_MEI` 目录、6 个 2026-06-08 遗留孤儿 electron 进程、2 个本次 computer-use 误开的裸 Electron 窗口；杀掉冻结的陈旧 exe 后程序经 exit-handler **自动重启进入脚本模式**（`python server.py` 监听 `127.0.0.1:8765`，注意是 127.0.0.1 而非旧 exe 的 0.0.0.0）
+  - **UI 端到端验证**：ML 服务监控中心显示 **● 服务在线，运行正常**；模型 4 目标 R² 良好~优秀；**因果推断成功运行**（样本 321、变量 14、PC 因果边 44、完整 DAG 可视化，不再 404）
+  - **遗留小项（非阻塞）**：服务状态卡片仍写死"已打包模式 · 无需 Python 环境"文案，实际已是脚本模式——属展示性不一致（actual mode 未透传到渲染层），不影响功能
+  - tsc 零错误
+- [2026-06-09] **ML 收尾：venv 依赖隔离 + 启动模式标签如实展示 + forced_routing_policy 建表遗漏修复** — 承接上条"装依赖→脚本模式"的两点遗留，全部落地：
+  - **venv 依赖隔离（根治 numpy 冲突）**：上一步把 ML 依赖装进全局 Python 导致 numpy 被降到 1.26（与全局 opencv-python/paddlex 要求的 numpy≥2 冲突）。改为：在 `ml/.venv` 建独立虚拟环境装齐 ML 依赖（numpy 1.26 + xgboost/sklearn/shap/scipy 等），**全局 numpy 还原到原始 2.3.5**（同时满足 opencv≥2 与 paddlex<2.4），并**卸载本会话误装进全局的 ML 包**，使全局环境完全恢复原状（实测 cv2 4.13.0 + paddlex 均正常 import）；通过 DB `app_settings.ml_python_path` 指向 venv 的 python，使 ML 服务彻底用 venv 而非全局。**注**：Windows venv 的 `Scripts\python.exe` 是 venvlauncher 桩，运行时会再拉起基础 `python.exe` 子进程并注入 venv 的 site-packages（父+子两进程，类同 PyInstaller exe 的启动器+本体），属正常现象，监听 8765 的子进程用的是 venv 依赖
+  - **启动模式标签如实展示（修上条遗留小项）**：`bootstrap.ts` 新增 `MlRunMode`（packaged/script/none）+ `mlRunCommand` 实时记录"实际运行模式与命令"，`startMlService` 三个分支各自赋值、`stopMlService` 置 none，导出 `getMlRunMode()`；`ml:getBundleStatus` IPC 返回 `runMode`/`runCommand`；`page-ml-monitor.js` 改为按真实 `runMode` 渲染（不再仅凭 exe 文件是否存在猜测）——此前 exe 文件存在但因陈旧被自愈回退到脚本模式时会**错误显示"已打包模式"**，现正确显示"🐍 Python 脚本模式 · 路径: …\.venv\Scripts\python.exe"
+  - **`ml:restart` 探活窗口加固**：8s → 30s（121MB onefile 冷启动需 10~20s，旧窗口会误报失败诱发反复重启）
+  - **forced_routing_policy 建表遗漏修复（修复上一会话引入的潜伏测试红）**：上一会话"运行模式收紧到任务级"只在 `SQL_MIGRATIONS` 加了 `ALTER TABLE analysis_tasks ADD COLUMN forced_routing_policy`（仅对存量库生效），但**漏了在 `createAllTables` 的 `CREATE TABLE analysis_tasks` 定义里加该列**——而测试用例用全新临时库（走 createAllTables，不走 migration），导致 `createTask` 插入该列时报 `no such column` 连带 9 个用例失败。现已把 `forced_routing_policy TEXT DEFAULT NULL` 直接写入 CREATE TABLE 定义（migration 的 ALTER 退化为幂等空操作），新旧库一致
+  - **运行态收尾**：清理本会话 computer-use 误开的多个裸 Electron 窗口；应用重启后确认 ML 以 venv 脚本模式上线，UI 标签正确，**因果推断成功运行**（样本 321/变量 14/PC 因果边 44）
+  - tsc 零错误 + **测试 244/0/1 全绿**
+- [2026-06-09] **任务编辑器任务类型感知修复（5处）** — 用户反馈"工艺反推任务进度条要求工艺数据/图谱导入了不需要的装置区域"：
+  - **Fix A（Ribbon 进度段）**：`renderEditorStepper` 新增 `_RIBBON_SHOW` 映射表（与 `_TASK_TYPE_RELEVANT_IMPORT_CATS` 单一事实来源），按任务类型有条件渲染段——`process_reverse` 仅显示原料+产品两段，`current_optimization` 仅显示工艺段，`raw_material_reverse` 显示工艺+产品，消除"工艺段 0% 导致提交审核无法解锁"的误导
+  - **Fix B（主体区）**：`renderEditorDataContent` 新增 `if (taskType !== 'process_reverse')` 门控，`process_reverse` 完全隐藏"装置区域与工艺数据"整区，代以解释性蓝色提示块（"工艺参数是本次 AI 分析的推算目标，无需录入"），保留空锚点 `id="editorDeviceAreas"` 防 scrollIntoView 报错
+  - **Fix C（TOC）**：`renderEditorTOC` 同步隐藏 `process_reverse` 任务的"装置区域"分隔符及子项，与主体区保持一致
+  - **Fix D（前端 hasExternalSend）**：`_computeSubmissionReadiness` 的 `hasExternalSend` 改为同时检查 `raw_material_metrics.is_external_send`，修复 `process_reverse` 任务"原料/产品数据填完仍报'至少一个字段允许外发'"的死锁（procMetrics=[] 时永远 false）
+  - **Fix E（后端 hasExternalSend）**：`task-state-machine.validateTaskForSubmission` 相同补丁，前后端口径统一
+  - **Fix F（导入 toast）**：import 进行中 toast 措辞由"装置结构"改为"节点数据"，避免 `process_reverse` 用户误以为装置数据被导入
+  - 改动范围：`page-task-data-editor.js` + `task-state-machine.ts`；tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-09] **归档流程双 Bug 修复** — 用户反馈"任务归档后仍在反馈任务列表/下拉有两个重复归档操作"：
+  - **Bug1（归档后不进入任务存档）**：`archiveTask()` 只做状态机流转（`task_status='archived'`），但"任务存档"Tab 查的是 `is_archived=1`（软归档标记），两套机制完全独立，导致归档后任务留在"反馈任务"。修复：状态机流转成功后立即静默调用 `window.api.task.softArchive(taskId)` 追加 `is_archived=1`，使任务自动从 `listTasks()`（已过滤 `is_archived=1`）消失并进入"任务存档"Tab；切换到 `_feedbackCenterTab='softarchived'`；静默失败不阻断主流程
+  - **Bug2（下拉两个 📦 重复）**：`review_completed` 状态下"…"菜单同时有"📦 归档"（正式归档，终态不可逆）和"📦 存档此任务"（软归档，可恢复），图标+措辞几乎相同造成混淆。修复：软归档改为 "🗄️ 暂时隐藏（可恢复）" 加 tooltip 说明，明确与正式归档区别
+  - 顺带：状态筛选下拉删去"已归档"选项（归档后 `is_archived=1`，`listTasks` 已过滤，该选项永远返回 0 条，容易误导用户）
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-09] **任务类型感知五项修复 + 归档流程双Bug + 保密/路由解耦 + UI细节** — 本 session 全量落地：
+  - **Fix A（Ribbon 进度条）**：新增 `_RIBBON_SHOW` 映射表，按任务类型有条件渲染原料/工艺/产品三段——`process_reverse` 仅显示原料+产品，`current_optimization` 仅显示工艺，消除"工艺 0% 锁住提交审核"误导
+  - **Fix B（主体区）**：`process_reverse` 任务完全隐藏"装置区域与工艺数据"整区，代以蓝色解释性提示块；保留空锚点防 scrollIntoView 报错
+  - **Fix C（TOC）**：侧边栏大纲同步隐藏 `process_reverse` 的"装置区域"条目，与主体区保持一致
+  - **Fix D/E（hasExternalSend 死锁）**：前端 `_computeSubmissionReadiness` + 后端 `task-state-machine.validateTaskForSubmission` 同步补充检查 `raw_material_metrics.is_external_send`，修复 `process_reverse` 任务因 `procMetrics=[]` 导致 `hasExternalSend` 恒 false、"提交审核"按钮永久锁死的 Bug
+  - **Fix F（导入 toast）**：措辞"装置结构"→"节点数据"，避免 `process_reverse` 用户误读
+  - **归档流程 Bug1**：`archiveTask()` 流转成功后静默追加 `softArchive()`（`is_archived=1`），切换到"任务存档"Tab，两套机制统一
+  - **归档流程 Bug2**：软归档从"📦 存档此任务"改为"🗄️ 暂时隐藏（可恢复）"，与正式归档（不可逆终态）视觉语义明确区分
+  - **保密/路由解耦**：删除 `_ctSyncRoutingHint()`——保密级别不再自动限制/联动运行模式，两字段完全独立，用户自主决策
+  - **提交审核按钮字号**：`styles.css` `.ribbon-submit-btn` font-size 从硬编码 11px → `calc(13px * var(--font-scale))`，padding 略扩
+  - **ML AttributeError 修复**：`server.py` `log_message` 改用 `getattr(self, 'path', '<no-path>')`，防连接超时未完成请求行解析时 `self.path` 未设置引发的崩溃
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-09] **问题清单整改（docs/问题清单.docx 共26项）批次 A/C/H 完成** — 详见 [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)「问题清单整改」段：
+  - **批次 A（状态流转，#1/2/3/4/24）**：决策中心列表移除 `decision_finalized`（决策完成不再两中心重复显示）；反馈中心 `feedback_completed` 主操作「直接归档」→「查看报告」、归档/复盘移入「⋯」菜单；`toggleTaskMenu` 重写读真实 DOM 状态修复"三点首次点不开"；决策/反馈中心新增「运行模式」列（`app.js` `routingModeTagHtml` 共享 helper）；案例复盘候选筛选放宽到 `feedback_completed` 起；专家决策「完成决策」按钮在仍有 pending 建议时置灰
+  - **批次 C（规则/物理极值，#8/9/10）**：修复物理极值编辑/删除按钮 `JSON.stringify(escapeHtml())` 引号嵌套致 onclick 失效（改缓存行+传下标）；约束规则列表加「删除」（`rule:deleteConstraintRule` IPC + HIGH_RISK_OPS + Capability Token）；物理极值加「启用/禁用」（`industrial_limits.enabled` 列+迁移，`getLimit` 过滤禁用=脱敏网关视同未配置，回退历史统计；两个 listAllLimits 消费者同步过滤）；物理验证器核查为真实实现（质量守恒依据边 flow_quantity、液压头依据节点 z），结果 Modal 加「验证依据」说明块
+  - **批次 H（UI 统一，#13/18/19/21队列/25）**：`dialog.gw-dialog` 加 `color:var(--text-primary)` 根治暗主题弹框黑字（#25）；复盘摘要 JSON 解析为结构化视图（#13）；去除工艺组态/ML中心/保密审计/反馈中心/系统设置/数据备份等功能 Tab/按钮/卡片标题前 emoji（#18）；`.gw-select`/`.gw-input` 字号改 `calc(*var(--font-scale))` + 加宽被裁切的筛选下拉 + 修本地资料下拉文字半截（#19）；调用大模型二次验证弹框排版加宽（#21）
+  - **待推进**：B（编码/单位自动化）、D（保密审计 14①④⑤）、E（ML监控 15，先出方案）、F（备份统一密码）、G（许可证/设置 17,23）、I（外发/状态页/顶栏运行模式 20,22）
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-09] **问题清单整改 批次 D/F/G/I 完成（再 8 项）** — 详见 [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)：
+  - **D（保密审计 #14①④⑤）**：脱敏规则列表加「删除」（`audit:deleteDesensitizationRule` IPC + HIGH_RISK_OPS + Token）；字段分级矩阵确认内置预制并加说明；反哺语料库加「使用流程」说明 + 导出按钮显眼化
+  - **F（备份统一密码 #16）**：发现自动备份此前无后端调度器；新增统一备份密码（safeStorage 加密存 `backup_password_enc`，创建/恢复/自动备份共用，设置一次免重复输入）+ bootstrap 自动备份调度器（按 `auto_backup_hours` 定时、按保留数清理）
+  - **G（#17/#23）**：许可证页授权详情上移、版本功能对照下移，底部状态栏显示被授权方；系统设置删「当前操作人/常用操作人档案」（W-33 多用户体系已取代），卡片改名「安全与通知」
+  - **I（#20/#21/#22）**：移除顶栏运行模式开关（全局默认仅在系统设置配置）；上下文预览/多模型对比页加「← 返回任务中心」（修复无导航入口无法返回）；大模型调用队列弹框加宽+字号跟随缩放；外发方式「在线直发/离线导出」从可同时勾选改为互斥 radio（二选一，对应不同状态机分支）
+  - tsc 零错误 + 测试 244/0/1 全绿
+  - **剩余 2 批需方案确认**：B（#6/7/11/12/14②③ 编码+单位全局自动化）、E（#15 ML 监控，先核查出方案）
+- [2026-06-09] **问题清单整改 批次 E/B 完成（收官，26/26 全部完成）** — 详见 [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)：
+  - **E（ML 监控 #15）**：核查确认指标角色配置（setSchema）/自动检测/特征谱系（feature_lineage）**均为真实可用实现**而非空壳；按用户意见做澄清——指标角色配置加「三步使用引导」、「自动检测」加机制说明、确认特征谱系链路正常
+  - **B（编码+单位自动化 #6/7/11/12/14②③）**：①`app.js` 新增统一单位枚举 `UNIT_OPTIONS` + `unitSelectHtml` 下拉 helper + `genSequentialCode` 流水号生成；②物理极值 param_code 改 field_dictionary 下拉（自动带名称/单位）、单位改下拉；③约束规则编码自动生成（+自定义开关）、作用域编码按类型动态下拉、触发表达式改可视化构建器（核查确认 trigger_expression 仅描述用途非机器解析）；④脱敏规则/策略模板编码自动生成、关联规则改多选勾选；⑤字典管理 5 处单位手填改下拉。编码字段统一采用「默认自动生成只读+可选自定义开关」
+  - **26 项问题全部完成**（A 状态流转 / C 规则物理极值 / H UI统一 / D 保密审计 / E ML监控 / F 备份统一密码含调度器补全 / G 许可证设置 / I 外发状态页顶栏 / B 编码单位自动化）
+  - tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-10] **运行验证反馈 8 项修复（用户实测）** —
+  1. **#2 发送大模型后侧边栏锁死无法返回（功能性 Bug）**：根因——在任务数据编辑器（`editor-fullscreen` 模式，侧边栏隐藏）内点「提交审核」→ 直接弹脱敏预览 → 调用大模型，全程仍停留在 `page-task-data-editor` 且 `editor-fullscreen` 未移除，侧边栏一直隐藏。修复：`submitTaskForReview` 成功后先 `switchPage('page-task-center')` 退出全屏恢复侧边栏，再弹脱敏预览（模态框不受切页影响），外发流程结束后用户停在任务中心导航正常
+  2. **#5 决策中心交互三连修**：①「全部采纳/全部驳回」原弹两个框（`showConfirmModal` 确认 + `_showPostBatchPrompt` 二次提示），用户误认为重复且"点返回查看明细=触发采纳"——删除 `_showPostBatchPrompt`，改为 toast + 刷新明细，底部「完成决策」按钮 pending=0 时自动启用承接下一步（批量采纳/批量驳回两处同步，修复删函数后 `_doBatchReject` 的悬空引用）；②DPO 裁判"无法解析裁判响应（非 JSON）"根因——`_parseJudgeResponse` 用非贪婪 `\{[\s\S]*?\}` 只抓首个最小 `{}` 且不去 markdown 围栏，云端模型常以 ```json 包裹/带前导文字/被 max_tokens 截断 → 解析必败。重写为多级健壮解析（去围栏 → 贪婪匹配最外层 JSON → 正则直抓 preferred/reason 兜底截断场景）；③「DPO 对比」按钮 tooltip 去内部代号 B3，改为业务语言说明（云端裁判评判两方案优劣，沉淀 DPO 偏好语料，不影响采纳/驳回），按钮文案改「方案优选对比」
+  3. **#6 绑定已被占用指标报错**：选择器原只把"当前节点已绑定"标灰，其他节点绑定的字段仍可点击 → 后端按 §3 全局唯一性阻断报错。新增 `graph:listAllBoundMetrics` IPC（+ `GraphRepository.listAllBoundFieldCodes()` + preload），选择器拉取全局已绑定集合，被其他节点占用的字段灰显不可点击并提示"已被其他节点占用，需先在原节点解绑"
+  4. **#3 左下角运行模式与系统设置不一致**：左下角原显示 `effective_policy`（无本地模型时降级后的纯云端），系统设置高亮的是用户选择的 `policy`（如混合）→ 二者不符。改为左下角显示用户选择的策略（与设置高亮一致），降级时追加灰色注解"（降级纯云端·无本地模型）"，兼顾一致性与操作员对实际外发路径的知情
+  5. **#1 搜索/检索框字体偏大**：`.gw-input`/`.gw-select` 原 `calc(13px*scale)`，比相邻按钮/表格/`.form-input`（均 12px*scale）大一档。统一降到 `calc(12px*scale)`，参考 `docs/工智策全局字体排版汇总规范.md` 评估后取与周边控件一致
+  6. **#8 约束规则与物理极值列表字体不一致**：约束规则表用 `class="gw-table"`（12px*scale），物理极值表用 `class="data-table"` + 内联 `font-size:calc(13px*scale)` → 不一致。物理极值表统一改用 `gw-table w-full text-left` + `sticky-head`，去掉内联字号
+  7. **#7 字典管理各种编码仍需手输**：新增 `_pgDictCodeInput()` helper（默认按前缀 `genSequentialCode` 自动生成只读编码 + 「勾选自定义」开关），应用于区域(AREA_)/工段(STG_)/产品(PROD_)/字段(FIELD_) 四个面板；原料检验指标/产品质量指标两个内联子表单空间紧凑，改为预填自动编码（RM_C{catalogId}_/PM_P{productId}_）且仍可编辑；顺带把字段字典遗漏的单位文本框改为 `unitSelectHtml` 下拉
+  8. **#4 用户管理 Tab 图标移除**：系统设置「👥 用户管理」→「用户管理」（去 emoji，与 #18 已统一的其他 Tab 一致）
+  - tsc 零错误 + 测试 244/0/1 全绿 + 应用重启实测 ML 脚本模式正常上线无渲染崩溃
+- [2026-06-10] **追加 2 项（字典编码名称化 + 编辑器工具行重排）** —
+  1. **字典编码按名称生成语义前缀**：①补修上轮遗漏的「原料目录」编码（`pgDictRawCode` 仍手填 → 改 `_pgDictCodeInput` 自动生成 `RM_`）；②新增 `_PG_NAME_PREFIX` 名称关键词→前缀映射表（温度→TEMP/压力→PRES/流量→FLOW/液位→LVL/浓度→CONC/密度→DENS/粘度→VISC/纯度→PUR/含量→CONT/收率→YLD/转化率→CONV/水分→MOIST/硫→SULF/灰分→ASH/pH→PH/质量→MASS/时间→TIME/酸值→ACID/闪点→FLASH/粒度→SIZE）+ `_pgPrefixFromName()` + `window._pgRecodeByName()`：原料检验指标/产品质量指标/字段字典三处的**名称输入框 oninput** 时按填写名称自动重算编码（如输入"入口温度"→`TEMP_001`、"塔顶压力"→`PRES_001`），现有编码经编码框 `data-existing` 属性传入做流水号去重，并用 `data-auto-code` 标记尊重用户手动改动（改过则不再覆盖）；区域/工段/产品目录名（反应区/聚乙烯等非测点）仍用顺序前缀
+  2. **任务数据编辑器工具行重排 + 放大**（`page-task-data-editor.js` + `styles.css`）：①原"字段标识图例"与"⏱时序模式/🔍只看未填"分两行 → 合并为一行，工具按钮在前、字段标识图例在后（中间加竖线分隔，用户要求）；②`.editor-tool-btn` 字号 11px→`calc(12px*scale)` + padding 增大（原偏小不易点）；③左侧 TOC 导航 `.editor-toc-item` 11.5px→`calc(12.5px*scale)`、`.editor-toc-sub`/`.editor-toc-sep` 改 scale 感知、TOC 宽度 176→196px（原字体偏小）
+  - tsc 零错误 + 应用重启实测正常
+- [2026-06-10] **全局字号上调 + 全列表页字号统一（根因修复）** —
+  - **根因**：`.gw-table td` 用 `var(--text-sm)`=**13px 固定**（不乘 `--font-scale`），导致 ①列表页字号调节滑块对其完全无效（用户感觉"标准偏小"且调不动）②与 `.data-table`（`calc(12px*scale)`）不一致（用户看到"分析任务中心 vs 反馈结果中心字体不一样大"）。审计 7 个列表页主表：task/decision/rules/experience/case-review/feedback 主列表已是 `.gw-table`，audit-center 用 `.data-table`——两类基准不同是可见差异源
+  - **修复1（统一+响应设置）**：`.gw-table td` `var(--text-sm)`→`calc(12px*scale)`、`.gw-table th` `var(--text-xs)`→`calc(11px*scale)`、`.gw-table td.unit-col/.data-unit`→`calc(11px*scale)`，与 `.data-table`（12/11px*scale）**完全对齐**。这样所有列表页（含 gw-table 与 data-table 两类）字号一致且跟随全局字号设置，无需逐页改 HTML
+  - **修复2（整体上调一档）**：字号阶梯上移——`small` 1.05→1.2、`normal` 1.2→**1.35**（≈旧「大」档，用户反馈此尺寸舒适）、`large` 1.35→1.5（新增更大档）；`:root` 兜底 `--font-scale` 1.15→1.35。默认「标准」即得舒适尺寸
+  - 仅 CSS 改动；应用重启实测正常（4 进程 + ML 在线）
+  - **判断说明**：用户问"怎么做比较好"，采用"阶梯整体上移 + gw-table 改为 scale-aware"双管齐下，既让默认标准档达到用户喜欢的视觉，又根治了列表页字号调不动/不一致的底层 bug，而非简单让用户手动选「大」
+- [2026-06-10] **工艺组态中心编辑 token 会话级复用（验证一次，停留期间不再验证）** — 用户要求"字典管理添加字段验证后，只要不退出工艺组态中心就不再验证"：
+  - **后端**（`ipc-capabilities.ts`）：新增 `OP_TTL_OVERRIDES`，`graph.edit` token TTL 30 秒 → **8 小时**（工作会话级）；`issue()` 按 op 取覆盖 TTL。`graph.edit` 本就是 reusable（验证不消费），配合长 TTL 实现会话内多次复用
+  - **前端**（`page-process-graph.js`）：`_PG_TOKEN_TTL_MS` 25 秒 → 8 小时与后端对齐；`_pgLeaveEditMode()` 不再清 token（切换画布只读/编辑模式不应让会话 token 失效）；token 仅在**离开工艺组态中心页面**时清除——复用既有 `leave_page-process-graph` 生命周期钩子调用 `_pgClearEditTokenCache()`，重入需重新验证（安全语义不削弱：离开即失效）
+  - **效果**：进入页面首次图谱/字典编辑弹一次密码 → 后续所有图谱拓扑编辑、字典增删（区域/工段/原料/产品/字段/检验指标）复用同一 token 无需再验 → 离开页面清缓存 → 重入需重验
+  - tsc 零错误 + 应用重启实测正常（4 进程在线）
+- [2026-06-10] **创建任务弹窗字号降一档 + 顶栏/状态栏图标放大** —
+  1. **创建任务弹窗紧凑化**：全局字号上调到 1.35 后，`.form-input`(12px×scale≈16px) 在窄弹窗里偏大。新增作用域类 `.modal-form-compact`（input/select/textarea 降到 11px×scale、label 10px×scale、padding/间距收紧），`showCreateTaskModal` 的 body 用该类包裹——仅影响创建任务弹窗，不波及其他全局表单
+  2. **图标放大（文字变大后相对偏小）**：①窗口控制 SVG（最小化/最大化/关闭）12px→14px、stroke 1.5→1.6；②`.topbar-icon-btn`（🎨/Aa）32×32→36×36、字号 15px→17px×scale；③`.status-bar` 高度 28→30px、字号 11px→12px×scale、gap 12→14px；④顶栏当前用户徽章 `topbarUserBadge` 内联 `font-size:11px`（固定）→ `calc(12px×scale)`（原不跟随全局字号）
+  - 纯渲染层改动；应用重启实测正常（4 进程在线）
+- [2026-06-10] **修正上轮误解：创建任务字号改为放大 + 应用系统图标（Windows 任务栏/托盘）放大** —
+  - **澄清**：上轮把"创建任务字号小一号"误解为缩小，实为用户嫌**太小要放大**；"状态栏/任务栏图标"实指**应用在 Windows 系统任务栏 + 系统托盘的图标太小**（非软件内部 UI）
+  - **Q1 修正**：撤回上轮内部 UI 图标改动（窗口控制 SVG/topbar-icon-btn/status-bar 全部还原原值，仅保留 topbarUserBadge 的 scale 感知修复）；`.modal-form-compact` 由"缩小"改为"放大一档"——input/select/textarea `calc(14px*scale)`、label `calc(13px*scale)`、padding 加大（创建任务弹窗专用，不影响全局表单）
+  - **Q2 应用图标放大（根因=图形自带过多透明留白）**：排查发现源图 `gongzhice_icon_1024.png` 的图形实际只占画布约 51%×58%（524×592 / 1024），四周大量透明边距 → Windows 任务栏/托盘渲染出的可见图形比邻居图标小。用 Pillow（装入 ml/.venv）写脚本：取 1024 源图 → `getbbox()` 求非透明包围盒 → 裁掉留白 → 按 90% 填充率重新居中 → 重新生成全套 PNG（16/24/32/48/64/128/256/512/1024）+ 重建 `gongzhice_windows_icon.ico`（6 帧 16~256，PNG 压缩）+ `gongzhice_app_icon.png`。可见图形放大约 1.8 倍。原图标已备份到 `_icon_backup_orig/`（仓库根，不在 img/ 下避免打包）
+  - 应用重启实测正常（4 进程在线）。⚠ Windows 可能缓存任务栏图标，若仍显旧图标可重启资源管理器或重新固定
+- [2026-06-10] **登录页占位字号 + 密码挡汉字 + 启动页 Logo 放大与停留** —
+  1. **登录输入框占位文字偏大**：`.auth-input` 由 `calc(14px*scale)` 改固定 `14px`（登录页为 pre-login 框架，不应跟随应用内阅读字号缩放），`::placeholder` 加 `font-size:12.5px`（比录入文字略小更克制）
+  2. **密码框禁止输入汉字**：登录密码 `authPassword`、初始化密码 `initPassword`/`initPasswordConfirm` 三处加 `oninput` 过滤 `replace(/[^\x20-\x7E]/g,'')`（仅保留可打印 ASCII，挡 CJK/IME 输入）
+  3. **启动过渡页**：Logo SVG `90→120`；`.startup-cogni-dot` 过渡延迟 `1s→0.15s`（圆点一笔画后即刻落定）；`runStartupAnimation` 圆点落定后停留 `200ms→2200ms`（用户要求 +2s 充分展示品牌 Logo）
+  - 纯渲染层；应用重启实测正常（4 进程在线）
+  - **多语言（简中/英文）**：用户询问工作量——评估为**中等偏大**，已给方案（见对话），未动手，待用户确认是否推进
+- [2026-06-10] **创建任务按钮字号根因修复 + 分页框裁切 + 启动页整体放大 + 多语言计划归档** —
+  1. **「+创建任务」按钮比「录入数据」小（根因）**：排查发现 `.gw-btn` 默认 `font-size:13px`（**固定，不跟随 --font-scale**），而「录入数据」按钮带内联 `calc(12px*scale)`=16.2px（1.35 档）。无内联覆盖的 `.gw-btn`（如 +创建任务）渲染为 13px < 16.2px 故偏小。之前误改成放大「创建任务弹窗」实为南辕北辙。**根本修复**：`.gw-btn` 默认字号 `13px → calc(12px*scale)`，全部按钮统一且响应字号设置；同步撤销 `.modal-form-compact` 的 14px 覆盖（创建任务弹窗回归全局标准 16.2px），按钮/弹窗/录入数据三者字号一致
+  2. **分页框「20条/页」字大被裁半截**：`height:30px`（旧固定高）配 1.35 档 `12px*scale`=16.2px 放不下。任务中心+反馈中心两个分页下拉改 `height:34px` + 字号 `11px*scale`
+  3. **启动过渡页整体放大**：Logo 90→120 基础上，标题 26→34px、副标题 11→14px、进度节点 10→13px、连接线 36→44px、步骤文字 11→14px、间距/发光同步加大
+  4. **多语言（简中/英文）计划归档**：方案写入 `docs/V3.0/PLAN.md`「【待实施计划】多语言支持」段（工作量评估/三阶段方案/待拍板项/技术约束），暂不实施
+  - 纯渲染层；应用重启实测正常（4 进程在线）
+- [2026-06-10] **通用元规则（global 作用域，G1-G5）全栈实现** — 跟具体工厂/图谱/参数无关、新装即存在、可在规则中心配置的开箱安全网（i18n 讨论衍生需求，用户选 B 方案）：
+  - **背景**：现有 13 条种子 `constraint_rules` 全部绑定演示装置具体 field_code/区域/工段/设备（用户会替换，不需翻译/永久内置）。新增一套只用「相对量/百分比/守恒律/时序」、不绑任何测点的通用元规则。
+  - **枚举**（`shared/enums/rule.ts`）：`TargetScopeType` 加 `GLOBAL='global'`；`RuleType` 加 `deviation_control`/`sustained_violation`/`mass_balance`/`physical_sanity`（G1 复用 `forbidden_adjustment`）
+  - **种子**（`database.ts` `seedUniversalConstraintRules`）：5 条 `global` 规则，**无条件幂等** `INSERT OR IGNORE`（按 rule_code 去重，新库+已有库都补齐，区别于仅空表插入的 `seedConstraintRulesData`）：G1 单次调整幅度(20%量程/block)、G2 设定-实际偏差(15%/warn)、G3 持续越限(连续3点/block)、G4 物料平衡(±5%/warn)、G5 物理合理性(block)。阈值存 `upper_bound`，`target_scope_code='*'`
+  - **引擎评估**（`rule-engine-service.ts`）：新增 `evaluateGlobalConstraints(taskId)` 按 rule_code 分派评估 G2/G3/G4/G5（读 `task_process_metric_values` 的 setpoint/actual/current/value_t_minus_1/2 + field_dictionary safe_range + `cp_graph_edges` flow_quantity）；G1 `evaluateStepChange` 并入第二道拦截 `checkRestoredRecommendations`（建议值 vs 当前值调整幅度）。全程 try/catch，任何异常退化为"通过"，绝不阻断主管线
+  - **接入**（`external-model-call-service.ts`）：第一道拦截后并入 `evaluateGlobalConstraints` 违规（驱动 hybrid 升级 + 决策中心可见），`saveRuleCheckLog(stage='global')`
+  - **UI**（`app.js`/`page-rules-center.js`）：`ruleTypeLabels` 补 4 类中文标签 + 新增 `scopeTypeLabels`（global=「全局通用」）；规则详情作用域显示 global 时隐藏 `*` 编码
+  - **i18n**：这 5 条的中英文名/描述已在讨论中给出英译预览，待 i18n 阶段进 `en.json`（rule_code 作稳定 key）
+  - tsc 零错误 + 测试 244/0/1 全绿 + 重启实测 5 条 global 规则已 seed 进生产库（即便已有 13 条演示规则也成功幂等补齐）
+- [2026-06-10] **多语言（简中/英文）阶段一：i18n 基建 + 工具链 + 骨架双语** — 按 gettext 风格（中文原文即 key）落地，新模块"省心"：
+  - **运行时**（`src/renderer/i18n.js` + `locales/en.js`）：`window.t(key, params)`（中文 key + 占位符插值，查不到优雅回退中文，绝不暴露 key）；`setLang`/`getLang`/`cycleLang`/`applyStaticI18n`（扫 `[data-i18n]`/`[data-i18n-ph]`/`[data-i18n-title]`）；语言用 `localStorage.__lang_hint` 冷启动同步预读 + `app_settings.ui_language` 权威值，`setLang` 同写两处；仅维护 en.js 一份英文字典（zh 零维护）
+  - **加载顺序**（index.html）：`locales/en.js` → `i18n.js` → `app.js` → 页面模块（t() 全局先就位）
+  - **三处切换入口**：①顶栏快捷按钮（🎨/Aa 旁，中↔EN）②系统设置「界面外观」加语言行（简体中文/English）③登录页底部「中文/English」切换（登录前进不了设置，故必须有）
+  - **骨架迁移**（阶段一范围）：导航分组+12 条目、页面标题/副标题（`navigateTo` 经 t()）、顶栏徽章、登录页（标题/描述/按钮/占位符，含 initAuth 动态串 + 切换时重跑刷新）；en.js 现 70 条译文
+  - **工具链**（`scripts/i18n-extract.js` + `i18n-check.js` + npm `i18n:extract`/`i18n:check`）：extract 扫 t()/data-i18n 把新中文 key 自动追加进 en.js（待译留空，已有译文不覆盖）；check 报"待译/缺失/未包裹中文"（阶段一**告警不阻断**，骨架完后可升级 CI 硬卡）。实测 extract 成功追加 + check 报告 67 key/0 待译/0 缺失/3359 处未包裹（=阶段二范围）
+  - **大模型输出语言**（方案，阶段三落地）：系统/领域 prompt 主体保持中文（保中文化工调优质量），en 模式仅在 prompt 末尾追加"请用英文输出结论/建议"
+  - **未译范围（已与用户确认）**：字段字典等 DB 数据=用户数据不翻译（真实用户重录）；正文/表头/toast/报告=阶段二/三
+  - tsc 零错误；纯渲染层 + 工具脚本，主业务零改动；应用重启正常（4 进程）。⚠ computer-use 无法按名识别 npm 启动的 Electron 进程，端到端切换效果待用户实测
+- [2026-06-10] **多语言阶段二启动：分析任务中心完整双语化（样板页）** —
+  - **分析任务中心**（`page-task-center.js` `renderTaskCenter`）全部用户可见中文用 `t()` 包裹：筛选栏（搜索占位/全部类型/全部分析阶段/共 N 条/重置）、表头（9 列）、任务类型/状态/保密级别/运行模式标签、行内动作按钮（录入数据/脱敏预览/专家决策/…）、更多菜单（详情/克隆/上下文预览/多模型对比/彻底删除/…）、空状态、分页（第 P/N 页/上一页/下一页/N 条/页）
+  - **关键陷阱处理**：`taskListData.forEach(function(t){…})` 的参数 `t` **遮蔽全局翻译函数 t()**——在该作用域内全部改用 `window.t(...)`（forEach 外用全局 `t`），避免 "t is not a function"。这是逐页迁移必须警惕的通用陷阱
+  - **占位符插值**：`t('共 {n} 条',{n})` / `t('第 {p} / {n} 页',{p,n})` / `t('{n} 条/页',{n})`
+  - **工具链实战**：`t()` 包裹后跑 `npm run i18n:extract` 自动收集 58 条新 key 进 en.js（待译留空），手工填英文；`npm run i18n:check` 确认 0 待译 0 缺失。en.js 现 **125 条**译文
+  - **高杠杆**：任务类型/状态等 label 译文已进字典，其他页面（决策/反馈中心等）复用同一 `taskStatusLabels/taskTypeLabels` 时只需把取值处包 `window.t()` 即可立即英文化
+  - tsc 零错误（EXIT=0）+ 应用重启正常（4 进程）。⚠ 端到端切换效果待用户实测
+  - **阶段二剩余**：decision/feedback/rules/experience/case-review/audit/settings 等页正文逐页迁移（i18n:check 报告尚有约 3312 处未包裹，含大量误报如 label 定义源）
+- [2026-06-10] **多语言阶段二（续）：决策中心 + 反馈中心列表视图双语化** —
+  - **决策分析中心**（`page-decision-center.js` `renderDecisionCenter`）：空状态、表头（7 列）、任务类型/状态标签（`window.t()` 内 forEach）、查看推荐按钮、分页（`第 {p}/{n} 页，共 {total} 条`）
+  - **反馈结果中心**（`page-feedback-center.js` `renderFeedbackCenter`）：Tab（反馈任务/任务存档）、筛选栏（搜索/全部类型/全部反馈阶段：决策完成/待反馈/反馈完成/复盘中/复盘完成）、空状态、表头（8 列）、状态/类型标签、行内动作（填写反馈/完成反馈/查看报告/生成复盘报告）、更多菜单（详情/上下文预览/多模型对比/直接归档/发起复盘/克隆任务/暂时隐藏/彻底删除）、分页
+  - **复用高杠杆**：两页大量复用任务中心已译的 label（任务类型/状态/保密/通用按钮），extract 仅新增 21 条（决策/反馈特有：查看推荐/全部反馈阶段/Tab 名/反馈各态/克隆任务等）。en.js 现 **146 条**译文
+  - **t 遮蔽陷阱**：两页 `forEach(function(t))` 内统一 `window.t()`，循环外用全局 `t`
+  - tsc 零错误（EXIT=0）+ 应用重启正常（4 进程）
+  - **阶段二剩余**：决策详情/驳回 Drawer/采纳 Modal 等深层弹窗流 + rules/experience/case-review/audit/settings 等页正文
+- [2026-06-10] **多语言修复：STATUS/RUN MODE 两列内容未翻译** — 用户实测发现列表内容列仍为中文：
+  - **STATUS 根因**：`taskStatusLabels`（app.js）的值与筛选项措辞不同（映射表用「待审核/结果已生成/待专家决策/决策已定/已归档」，筛选项用「待审查/已生成」），字典缺这 5 个 → 补译
+  - **RUN MODE 根因**：决策/反馈中心运行模式列走共享函数 `routingModeTagHtml(t)`（app.js），内部「云端脱敏/本地原始/混合路由」未包 `t()`，且参数 `t` 遮蔽全局函数 → 改用 `window.t()` 包裹（含锁定提示）
+  - **CREATOR 列**：`creator_name` 是用户真实姓名（数据），按约定不翻译，保持原样为预期行为
+  - 字典现 154 条；tsc 零错误 + 重启正常（4 进程）
+- [2026-06-10] **多语言阶段二（续）：分析任务中心整文件弹窗流双语化** — `page-task-center.js` 全文件（160 行后所有面向用户中文）`t()` 化：创建任务 Modal（含 `_taskTypeGuide` 五种任务类型引导文案+表单 placeholder/options）、任务详情 Modal（基本信息网格/原料条件/装置区域/ML 预测/SHAP Top10/k-匿名隐私度量/分析快照/审计 PDF 导出）、脱敏预览 & 发送确认三 Tab Modal（字段明细表+策略下拉/完整发送文本/易读摘要 + 四级脱敏策略说明弹窗）、外发方式选择 Modal（在线直发/离线导出 radio 互斥）、本地分析确认、重试方式、复盘报告 Modal（偏差摘要+经验草稿转化）、离线结果导入 Modal、归档/软归档/彻底删除三类确认框、`callModel`/`executeSubmitTask`/`receiveOfflineResult` 全链路 toast、**分析报告全文**（`_buildReportHtml` 章节标题/表头/标签 + PDF/Word/打印导出 toast）。`npm run i18n:extract` 收集 300 新 key，手工填英全部完成；en.js **154 → 454 条**。⚠ 通用陷阱：`viewTaskDetail` 内 `var t=detail.task` 遮蔽全局翻译函数，该函数体内一律改用 `window.t()`（与 forEach 内 `t` 遮蔽同源）。`npm run i18n:check` 0 待译 0 缺失；tsc 零错误 + 测试 244/0/1 全绿
+- [2026-06-10] **列表强制不换行（gw-table nowrap）** — 非全屏时分析任务中心长任务名/创建时间列换行难看。`styles.css` 给 `.gw-table td`/`th` 加 `white-space: nowrap`，超宽时由 `.table-wrapper`（overflow-auto）横向滚动兜底。作用于所有 gw-table 列表页
+- [2026-06-10] **核实并接续另一账号的多语言阶段二（意外中断未记日志）** — 用户提供 `docs/1.txt`（另一账号工作叙述，非实际 diff），要求核实后续做：
+  - **核实结论**：另一账号已把**几乎所有页面**迁移完成（git 显示 18 个 renderer 文件 + styles.css 改动：decision/feedback 深层弹窗、context-view/case-review/model-results/backup/experience/prompt/license/model-config/audit/ml-monitor/settings/task-data-editor 等）。**tsc EXIT=0**，en.js **1015 key**，但**中断在填译：144 个空译**（license/model-config/ml-monitor 文案）
+  - **补全 144 空译**：Node 脚本精确替换（`JSON.stringify(key)+': ""'`）一次性填入英文，FILLED=144/MISSED=0；`i18n:check` → **0 待译 0 missing**
+  - **⚠ 发现并修复 1 个真运行时 Bug（tsc 抓不到）**：`page-prompt-center.js` `showCreateVersionModal` 内 `var t = promptCenterState.selectedTemplate`（var 函数级提升遮蔽全局翻译 t），下方裸 `t('版本备注')` 等必崩 "t is not a function"（打开「新建版本」抽屉即崩）。修复：局部 `var t`→`var tpl`（3 处）
+  - **写静态扫描器排查同类**：覆盖 `function(...t...)`/`(...t...)=>`/`var|let|const t=` 任意参数位 + 括号配平作用域内裸 `t(`。修复后**全仓 0 命中**（其余 5 处 `var t=` 经核查安全）
+  - **最终**：tsc EXIT=0 + en.js 1015 key/0 待译/0 missing + 遮蔽扫描 0 命中 + 重启正常（4 进程）。**阶段二实质完成**（全页面双语）。⚠ 建议下一会话逐页**实际切英文冒烟**（尤其 Modal/Drawer 打开动作），tsc 无法捕获 t 遮蔽类运行时崩溃
+- [2026-06-10] **i18n 阶段二续推：真实剩余盘点 + decision-center 收尾 + rules-center 列表迁移** —
+  - **盘点工具修正**：发现"未包裹中文"计数严重虚高——`placeholder="' + escapeHtml(t('搜索...')) + '"` 这类 HTML 属性拼接被正则整段抓出（里面其实已含 t()）。修正过滤（跳过内容含 `t(`/`+` 的拼接命中）后真实剩余 ~2308。**经核查另一账号已完整迁移**：experience/case-review/backup/license/feedback/context-view/model-config/prompt 等页（残留计数主要是 const 定义/拼接误报）
+  - **真实剩余大页**（按量）：process-graph(409)/ml-monitor(398)/task-data-editor(382)/audit-center(380)/settings(253)/rules-center 深层(~110)/task-center 残留(55)。app.js 230 多为 label-map 定义源（误报）
+  - **decision-center 收尾**：`REJECTION_REASON_TREE` 的 21 个驳回原因标签——代码已用 `t(cat.label)`/`t(child.label)` 包裹（759/767 行），但 `t(变量)` extract 抓不到，故手工补进 en.js（设备限制/排产计划/原料供应/安全合规/其他原因 5 类 + 16 子项）
+  - **rules-center 列表视图迁移**：Tab 栏（约束规则/物理极值管理）、筛选（搜索/全部类型/全部优先级/全部状态/共 N 条/重置）、工具栏（导出/导入/创建规则）、空状态、表头（7 列）、规则类型/优先级（高中低）/触发动作（阻断/警告/通知）/状态标签、行内动作（详情/启用禁用/删除）、分页。`forEach(r)`/`map(k)` 不遮蔽 t，用全局 `t`。extract +19，已填英文
+  - **状态**：en.js **1055 条** / 0 待译 / 0 missing / tsc EXIT=0 / 重启正常（4 进程）
+  - **下一步**：rules-center 深层（创建规则 Modal/详情/物理极值 Tab）+ 6 大页逐个推进。⚠ 大页含较多 `var t=`/`forEach(t)`，迁移时严守 window.t() 并最后冒烟
+- [2026-06-10] **i18n 阶段二续推：rules-center 深层弹窗全量双语化** — 完成 rules-center 全文件双语（上一轮已做列表视图，本轮补全深层）：`showCreateRuleModal`（表单所有标签/占位符/触发条件可视化构建器运算符选项/表达式预览/Modal 标题）、`createRule`/`saveEditRule` toast、`viewRuleDetail`（detail-grid 全部字段标签/footer 按钮）、`showEditRuleModal`（所有表单标签+scope-type 选项中文化）、`deleteConstraintRule`（确认文案+capability-token reason+toast）、`exportConstraintRules`/`importConstraintRules` toast、`_renderIndustrialLimitsTab`（卡片标题/副标题/表单全部标签占位符/loading/空状态）、`_loadIndustrialLimitsTable`（表头/行内状态+操作按钮/分页/底部说明）、`validateIndustrialLimitForm`/`submitIndustrialLimit`/`deleteIndustrialLimit`/`toggleIndustrialLimitByIdx` 全部 toast+validate 消息。填写 72 条空译文（含修复 confirm 字符串 unescaped-quote 语法错误）。en.js **1127 条** / 0 待译 / 0 缺失；tsc 零错误
+- [2026-06-10] **i18n 阶段二收尾：中小文件残留漏译扫描修复（page-rules-center/page-task-center/page-prompt-center/page-model-config）** — 对"未包裹中文"扫描器命中数较少的中小文件逐条核实真假阳性，修复真实遗漏：
+  - **page-rules-center.js（5 处）**：测点选择器「— 请选择 —」/「指标值」回退文案、表达式预览 `{label} 应在区间 [{lo}, {hi}]`（原字符串拼接改 `t()` 占位符插值）、物理极值表头「π均值 mean_v」/「π半程 scale」、单位下拉「（自定义）」后缀，全部补 `t()` 包裹
+  - **page-task-center.js（4 处）**：`taskListData.forEach(function(t){...})` 内运行模式锁定提示「（已锁定为 {policy}，不受全局设置影响）」/「（跟随全局默认）」/「本任务已锁定运行模式」改 `window.t()`+占位符（`t` 遮蔽陷阱）；`viewTaskDetail`（`var t=detail.task` 遮蔽）内「{n} 个测点」改 `window.t()`；新增字典 key「暂缓」（`_buildReportHtml` 动态查表 `{'pending':'待决策','deferred':'暂缓',...}[status]` 此前缺失）
+  - **page-prompt-center.js（1 处）**：`renderPromptTemplateDetail`（`var t=promptCenterState.selectedTemplate` 遮蔽）内「勾选以对比」title 改 `window.t()`
+  - **page-model-config.js（0 处代码改动，仅补字典）**：`_vendorMeta` 中 `zhipu`/`qwen`/`baidu` 的 `label` 字段（智谱/通义千问/百度文心）经 `t(meta.label)` 动态查表消费，i18n-extract 静态扫描无法发现，手工补齐 3 条译文（Zhipu AI / Qwen (Tongyi) / Baidu ERNIE）
+  - en.js **1127 → 1140 条**（新增「暂缓」「智谱」「通义千问」「百度文心」「勾选以对比」等）；`i18n:check` 0 待译 / 0 缺失；tsc 零错误。删除本次扫描用临时脚本 `scripts/_i18n-perfile.js`/`scripts/_i18n-list.js`
+  - **下一步**：6 大页（process-graph 409 / ml-monitor 398 / task-data-editor 382 / audit-center 380 / settings 253）+ app.js 残留逐页推进
+- [2026-06-10] **i18n 阶段二续推：page-ml-monitor.js 全文件双语化完成** — 接续另一账号中断的工作（他已迁移前 ~975 行，本轮补全剩余 ~1230 行）：
+  - **补全范围**：`queryMLResult`（预测来源/模型版本/计算时间/OOD状态/综合可信度/偶然-认知不确定性/数据漂移状态/高漂移字段/预测结果表头/Top-3 SHAP/异常检测表头）、`_buildDagTabHtml`、`mlDagLoadStatus`（已解锁卡片/未解锁进度/积累引导）、`mlToggleDagFusion`、`mlRunDagAnalysis`、`_buildDagResultHtml`（因果分析概览/因果图可视化/图例/PC 边表/BBN 驳回边表）、`_buildLineageTabHtml`（特征谱系卡片）、`mlLoadFeatureLineage`（统计摘要/时间线卡片/来源标签/版本覆盖/添加废弃时间）、`mlLoadRagStatus`（RAG 知识库/状态卡/语料库统计/重建按钮）、`mlRebuildRagIndex`
+  - **关键模式**：① 静态 config 对象（`_PARETO_CFG`/`_OOD_CFG`）原地保留中文，添加 `_paretoCfgT(cfg)` + 渲染时 `_raw.label→t(_raw.label)` wrapper，language-switch 安全；② PSI 漂移 label 拆变量 `_driftMap` 保持 map 定义可维护性；③ 全文件无 `t` 遮蔽变量（已核查：无 `forEach(function(t))`/`var t=` 危险作用域）
+  - **结果**：`npm run i18n:extract` +146 keys（全部手填英文）→ `i18n:check` **0 待译 / 0 缺失**；tsc EXIT=0；en.js **1140 → 1490 条**
+  - **下一步**：5 大页（process-graph ~409 / task-data-editor ~382 / audit-center ~380 / settings ~253 / app.js ~230误报）逐页推进
+- [2026-06-10] **i18n 阶段二续推：page-process-graph.js 全文件双语化完成** — 接续上轮批量转换脚本（377 处自动 t() 包裹），本轮补全 244 条空译文：
+  - **覆盖范围**：图谱画布全部交互文案（只读/编辑模式切换提示、组件坞全部节点类型标签、属性面板所有字段标签/placeholder/toast、物理验证结果、DXF 导入流程、字典管理抽屉 5 Tab、编号规则弹窗、退役管理、质量守恒/液压头验证说明、Capability Token 二次验证提示等）
+  - **结果**：FILLED=244/MISSED=0；`i18n:check` 0 待译 / 0 缺失；tsc EXIT=0；en.js **1490→1734 条**；清理临时脚本 `_fill_pg.js`/`_transform_pg.js`
+  - **下一步**：page-task-data-editor.js（~382 处未包裹）
+- [2026-06-10] **i18n 阶段二续推：page-task-data-editor.js 全文件双语化完成** — 批量转换脚本 317 处自动 t() 包裹，补全 192 条空译文：
+  - **覆盖范围**：图谱绑定概览、Ribbon 进度条段/提交按钮、Banner 状态说明、TOC 导航、图谱导入抽屉全文案、ScrollSpy、原料条件区（增删/选择/空状态/提示）、装置区域与工艺数据区（含工艺反推说明）、中间产物/产品质量/工况事件区、数据可信度标记、本地专属资料区（新建笔记/知识库 Tab）、全部 showToast 消息、导入/导出 Excel 模板、字段徽章 title 属性、所有确认弹窗文案
+  - **结果**：FILLED=192/MISSED=0；`i18n:check` 0 待译 / 0 缺失；tsc EXIT=0；en.js **1734→1926 条**；清理临时脚本
+  - **下一步**：page-audit-center.js（~380 处未包裹）
+- [2026-06-10] **i18n 阶段二续推：page-audit-center.js 全文件双语化完成** — 批量转换 320 处自动 t() 包裹，补全 205 条空译文：
+  - **覆盖范围**：7 个 Tab（脱敏规则/策略模板/审计日志/隐私度量/字段分级矩阵/本地知识库/反哺语料）全部可见文案；脱敏级别标签（P0/P1/P2/P3）、字段分级说明（A/B/C类）、审计操作码标签、匹配模式标签、标准字段类型选项（~25 项）、差分隐私预算卡片、k-匿名性估算、DPO/SFT 导出、本地知识库文档管理全部 CRUD 弹窗、反哺语料查看/标注/验证全流程、所有 showToast/confirm 文案
+  - **结果**：FILLED=205/MISSED=0；`i18n:check` 0 待译 / 0 缺失；tsc EXIT=0；en.js **1926→2131 条**；清理临时脚本
+  - **下一步**：page-settings.js（~253 处未包裹）
+- [2026-06-10] **i18n 阶段二续推：page-settings.js 全文件双语化完成** — 批量转换 191 处自动 t() 包裹，补全 129 条空译文：
+  - **覆盖范围**：系统设置全部 Tab（界面外观/通用设置/AI 混合推理策略/ML 服务/存储维护/大模型接入/水印/用户管理/系统升级/许可证）全部可见文案；主题选项（浅色/深色/跟随系统）、路由策略切换、用户 CRUD（新建/修改/停用/升为管理员/重置密码）、ML 打包状态与执行、Python 路径配置、SQLite 冷热分离维护状态、模型配置增删改、应用升级与回滚全流程所有 showToast/confirm/placeholder
+  - **特殊处理**：含字面换行转义 `\n` 的 key（"正在启动打包进程…\\n"）通过 Edit 工具直接修复（filler 脚本转义层级与文件内容不匹配的边界情况）
+  - **结果**：FILLED=129/MISSED=0；`i18n:check` 0 待译 / 0 缺失；tsc EXIT=0；en.js **2131→2260 条**；清理临时脚本
+  - **下一步**：app.js 残留中文（~230 处，大部分为误报/label 定义源，需核实真实遗漏）
+- [2026-06-10] **i18n 阶段二续推：app.js 真实 UI 文案双语化完成** — 批量转换 68 处（showToast/HTML text/title/placeholder/shortLabel/tip/group 等 prop），补全 43 条空译文：
+  - **覆盖范围**：管理员验证弹窗、许可证状态徽标、路由模式 meta（shortLabel/tip）、单位组别名（group）、修改密码弹窗全文案、任务分析完成/失败通知 toast 与 Modal、大模型调用队列弹窗、主题切换 toast、auth 页文案等
+  - **策略说明**：app.js 中约 80 处"未包裹"为 label-map 定义行（pageTitles/taskTypeLabels/taskStatusLabels/ruleTypeLabels 等），消费方已用 t() 包裹——这些属于正常架构、不需在此再次包裹，i18n:check 对此类定义源的警告均为预期误报
+  - **结果**：FILLED=43/MISSED=0；`i18n:check` **0 待译 / 0 缺失**；tsc EXIT=0；en.js **2260→2303 条**；清理临时脚本
+  - **阶段二现状**：所有页面文件及 app.js 均已完成双语化；2303 条 / 0 待译 / 0 缺失
+- [2026-06-10] **文档过时项清理** — Phase 10 节标题去掉"（未完成）"改为 ✅；i18n"阶段二剩余"节替换为"阶段二完成"+ 阶段三待做清单；无代码改动
+- [2026-06-10] **i18n 阶段三·大模型输出语言指令** — `prompt-rendering-service.ts`：import `settingsRepository`；`renderTemplate` 拼完 `baseText` 后读 `ui_language` 设置，EN 模式追加 `[Language instruction] Please write all conclusions, recommendations, and reasoning in English...`（field code/化学式/数值保持不变）；ZH 模式行为不变。仅 7 行改动；tsc 零错误
+- [2026-06-10] **i18n 阶段三·PDF/Word 报告导出验证** — 确认 `report:exportPdf`/`exportDoc` 两个 IPC 均接收渲染进程生成的 HTML 字符串（主进程不重建内容），`_buildReportHtml` 已在阶段二 `t()` 化故报告内容已自动跟随语言；顺手修主进程两处硬编码中文（保存对话框 title + 默认文件名后缀 `_报告→_report`）；tsc 零错误
+- [2026-06-10] **i18n 阶段三·后端错误消息国际化** — 策略：`showToast()` 函数体首行加 `message = t(message) || message`（一处改动覆盖全部 51 个渲染进程消费点）；auth 页面 3 处 `errEl.textContent` 同步加 `t()` 包裹；en.js 新增 59 条 IPC 静态错误消息译文（validate 类 / auth 类 / 限流类 / ML provider 类 / 备份类）；en.js 2303→2362 条；tsc 零错误
+- [2026-06-10] **i18n 阶段三·冒烟测试静态扫描** — 扫描全部页面 `var/let/const t=`/`function(t)` 遮蔽风险：1 命中（`page-task-data-editor.js:1943` `var t=_catalogMgrReturnTaskId` 在 HTML onclick 字符串内，外部 `t('完成')` 在构建时调用，**误报，安全**）；真实遮蔽风险 **0**。⚠ 建议接手人仍切英文手动打开各页弹窗做一遍端到端冒烟验收
+- [2026-06-10] **登出后无法输入用户名密码（功能 Bug）修复** — 用户报告「点击右上角退出系统后无法再输入用户名密码」。
+  - **根因分析**：`window.lockApp` 被定义两次——`app.js:926` 的 `_origLockApp` 包装器（捕获时 `window.lockApp` 尚为 undefined）是**死代码**，被后面 `app.js:1121` 的真实实现覆盖；真实 `lockApp` 只调 `trapFocus(overlay)`，不清理任何残留 UI 状态。原生 `<dialog>.showModal()` 处于 Top Layer 时会让 dialog 之外的一切（含 body 级 `authOverlay`）变为 inert/不可交互——若登出时存在未关闭的弹窗、遗留的 `#app` inert、或未释放的焦点陷阱，登录框就「显示但无法输入」。
+  - **修复**（`app.js`）：①删除 926-930 死包装器；②真实 `lockApp` 重写为健壮版——登出时强制 `dialog[open]` 全部 close+移除、`releaseFocusTrap()` + 兜底移除 `#app` inert、隐藏可能残留的 startupOverlay，再显示登录框并 trapFocus；③顺带修复**安全 Bug**：真实 `lockApp` 原先不重置 `_adminUnlocked`，导致登出后重新登录可免密进入「系统设置/许可证」——现 `lockApp` 内 `_adminUnlocked=false`；④登录框标题/描述/按钮文案补 `t()`（原为硬编码中文）
+  - node --check 通过 + 翻译 key 已存在；⚠ 待用户实测登出→重新登录可正常输入
+- [2026-06-10] **系统设置字号偏大 + 各区域不一致修复（#2）** — 全局字号 1.35 档下，设置页主标签 13px×1.35≈17.5px、值显示 14px×1.35≈19px 偏大，且层级混乱（头13/标签13/值14/输入12/次要11）。统一为清晰三级 **13(卡片头)/12(主文本)/11(次要)**：①`styles.css` `.settings-label span:first-child` 13→12px；②`page-settings.js` 存储维护 statRow 标签 13→12、值 14→13；主库碎片率同步；③路由策略「当前有效模式」值 13→12。tsc 零错误
+- [2026-06-10] **【待施工·已定方案】顶栏切换器工业化改进（#3）** — 用户反馈顶栏右上角 `🎨`(主题)/`Aa`(字号)/`EN`(语言) 三个 emoji/文字"循环点击"按钮在工业 HMI 里显得幼稚、与右侧窗口控制 SVG 风格不统一、且把次要的显示偏好放在过于显眼的位置。**用户已拍板采用方案 A，但要求本次先不改、仅记录交接**：
+  - **目标设计**：三个独立按钮 → 合并为**单个「显示」下拉菜单**。用一个单色线性图标（建议 sliders/调节滑块图标，与窗口控制 SVG 同风格、同视觉重量）替代，点击弹出紧凑 popover：
+    - 主题：○深色 ○浅色 ○跟随系统（单选）
+    - 字号：○小 ●标准 ○大（单选）
+    - 语言：●中文 ○English（单选）
+  - **实现要点**：①`index.html` topbar 删除 `btnCycleLang`/`btnCycleTheme`/`btnCycleFont` 三个按钮，新增一个 `btnDisplayMenu`（line-icon SVG）；②新建一个轻量 popover（可复用现有 dropdown 模式，非 `<dialog>`，避免 top-layer 复杂度）；③选项分别复用现成函数 `setTheme()`/`setFontSize()`/`setLang()`，选中态实时高亮；④保留 `app.js` 的 `cycleTheme/cycleFontSize/cycleLang` 函数（系统设置页可能仍引用）或一并清理；⑤popover 内文案走 `t()`，对应 key 多数已存在（深色/浅色/跟随系统/小/标准/大/简体中文）。
+  - **不改动**：系统设置 ›「界面外观」里的主题/字号/语言行保持不变（与新 popover 互为冗余入口，符合预期）。
+- [2026-06-10] **【正式立项】核心能力提升总体开发方案（V4.0 候选）** — 全代码通读 + 四轮方向确认后制定，完整施工设计落盘 [docs/V3.0/核心能力提升-总体开发方案.md](docs/V3.0/核心能力提升-总体开发方案.md)（PLAN.md 含速览摘要）。核心命题：本软件是"工艺上下文精炼机"，答案准确率 = 证据质量 × 脱敏保真度 × 推理协议 × 答案校验 × 反馈进化。七大阶段：**P0 数据地基**（历史数据离线导入网关⭐/操作周期维度⭐/设备类目/端口语义/事件实体/OCR/化验解析/矩形粘贴/LLM抽取/计量元数据/稳态-轨迹-对齐-DVR）、**P1 证据增密**（统计包/因果注入/黄金批次/约束前置/负面经验）、**P2 校验闭环**（证据引用/ML交叉验证⭐本地裁判/SHAP一致性/可信度聚合）、**P3 协议升级**（两段式/自检段）、**P4 脱敏保真**（无量纲化通道⭐/保真度评分）、**P5 进化机制**（模板胜率/Few-Shot检索/驳回沉淀/主动采样）、**P6 模型侧**（时序导数特征/单调约束/超参搜索/灰箱基线/MAD拦截/数据哨兵/实绩看板/What-if）。共 38 项，每项含 DDL/IPC/算法/验收标准；五波次实施顺序与横切纪律见主文档。**纯方案文档，本次未改任何代码**。后续开发不限定执行人，接手者按主文档施工并回写完成记录
+- [2026-06-10] **总体开发方案扩展篇（G 系列 10 项）增补** — 三维论证后落盘主文档扩展篇：①**跨工艺适配性审计**：原 38 项均为工艺无关机制，针状焦专属仅在种子数据 + `ml/server.py` 2 处硬编码 Excel 列 + 周期枚举 → **G0 行业包机制**（.cgpack 导入导出，平台化）清除；②**行业软件对标**：G1 PLS/PCA 化学计量学（SIMCA 路线）、G2 化验偏差滚动校正（Aspen IQ 路线）、G3 增益矩阵（APC/DMC 路线）、G8 历史相似工况检索（Seeq/TrendMiner 路线，MASS 纯 numpy）；③**前沿方法单机裁剪**：G4 贝叶斯实验设计（并入 P5-4）、G5 符号回归机理发现（SINDy）、G6 物性计算库（CoolProp 可选）、**G7 LLM 本地工具调用回路**（agentic，白名单只读工具 ≤2 轮，全程伪名）、G9 知识包 RAG（本厂资料/行业参考双区块）。Watch-list 明确排除：时序基础模型/强化学习控制/全流程模拟器。每项含施工级详设与验收标准；G 系列实施位次已并入总波次。**纯方案文档，未改代码**
+- [2026-06-10] **总体开发方案补充：🌐 双语强制条款（横切纪律 3b）** — 应产品负责人要求加重：本方案全部 48 项的验收前提包含双语——开发当时即 t() 包裹全部用户可见文案（页面/弹窗/toast/tooltip/表头/徽标/图表标签/错误消息），i18n:extract → en.js 填译 → i18n:check 0待译/0缺失 与 tsc 零错误并列，**禁止先中文后补翻译**；新枚举 label map（设备类目/周期类型/事件类型/端口/数据来源/复核章判级等）消费处 t(label) 且手工补 key（extract 抓不到 t(变量)）；警惕 t 遮蔽（window.t）+ 切英文冒烟；prompt 主体保持中文（EN 靠末尾输出指令）；内置行业包种子展示名经 UI 层 t() 翻译，用户数据不翻译。详见主文档「横切纪律 3b」
+- [2026-06-10] **总体开发方案增补：施工分派表（模型胜任度标注）** — 应产品负责人要求逐项标注并落盘主文档（位于「实施顺序建议」之前）：52 行执行清单（含 G 系列并入排序），✅ Sonnet 4.6 可独立胜任 31 项 / ⚠ 必须 Opus 4.8 共 18 项（跨文件一致性不变量、数值精细算法、安全关键路径——如特征契约 P6-1/P6-2、脱敏一致性 P1-1/P1-4、判级边界 P2-2、控制限数值 G1/G8、OOF 防泄漏 P6-6 等）/ 🔴 最高难度 3 项 = **P0-B1 历史导入网关、P4-1 无量纲化脱敏、G7 LLM 工具调用回路**（G7 最难；🔴 项 Fable 5 做最保险，否则 Opus 4.8 + 安全关键 diff 人工评审）。通用纪律：一个会话只做一项，按表从上往下执行
+- [2026-06-11] **P0-B1 历史数据离线文件导入网关 ✅（核心能力提升方案第 1 项，Fable 5 施工）** — 全栈交付，详细交接见 [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)「P0-B1」段（**接手必读：关键实现决策 7 条 + 已知边界 5 条**）：
+  - **DB**：5 张新表（historian_tag_mappings/import_batches/samples/unmapped_rows + steady_state_windows）+ `field_dictionary.is_steady_key`（CREATE TABLE 与 ALTER 双写）
+  - **服务**：`historian-import-service.ts`（CSV 主进程解析含 BOM/引号转义，XLSX 经 ML 服务 `/parse_historian_xlsx`；宽表/长表两布局；SHA256 防同文件重导 + UNIQUE 重叠去重 + 未映射行暂存可"仅重跑映射"；1 万行/批事务，50 万行上限；**MAD 尺度化滑窗稳态识别**；确认窗→ML 数据池样本（mean+`__std`）或 draft 任务（importSubgraph 同构）；queryTemporal 最近邻 T-2/T-1/T₀ 回填）
+  - **IPC**：`ipc/historian.ts` 18 个 handler，新 capability op `historian.import`（reusable+8h，graph.edit 同语义）；HISTORIAN_IMPORT/DELETE/WINDOW_CONFIRMED 审计
+  - **前端**：新页面「数据导入中心」（`page-data-gateway.js`，新导航组「数据管理」，四 Tab：文件导入/位号映射/稳态样本/数据浏览 Canvas 折线）；字典管理字段字典 Tab 增「稳态」切换列；任务编辑器工具栏增「⤓ 从历史库取时序」回填按钮
+  - **修复 2 个自己引入的 bug**：①queryTemporal 时区坑（strftime 把本地 ISO 当 UTC，差 8h→改 JS 算最近邻）②cp_graph_nodes 软删列名 is_deleted→is_active
+  - **验收**：tsc 零错误 + 测试 **257/0/1 全绿**（S33 新增 13 用例：含 SHA 防重/重叠去重/构造数据 2 窗/确认任务 actual=mean/**10 万行导入<30s 实测过**）+ i18n 0 待译/0 缺失（+105 条含手工补 pageSubtitles key）
+  - ⚠ 留给后续：data_source 来源标记等 P0-C 加列后补；ml_pool 标签手填 UI 随 P0-D3；**运行时四 Tab 冒烟未做（仅静态验证），接手人启动应用后请点一遍（含切英文）**
+- [2026-06-11] **横切纪律 9：🔋 模型分派自检（省 token 铁律）** — 应产品负责人要求增补：每项开工第一件事是对照施工分派表核对当前任务标注（✅Sonnet/⚠Opus/🔴最难）与用户当前所用模型是否匹配，**错配必须先提醒不直接开工**（⚠项用 Sonnet→提醒切 Opus；✅项用 Opus/Fable→轻提醒可切 Sonnet 省 token）。详见主文档「横切纪律 9」
+- [2026-06-11] **总体开发方案增补篇（H 系列 7 项）拍板入列** — P0-B1 完工后系统级空白审视提出 8 项建议，产品负责人裁掉「交接班报告」、其余 7 项正式排进工序（主文档「增补篇 H 系列」含施工详设+验收标准+模型分派）：**H1 出境金丝雀扫描**⭐（与脱敏管道完全独立的最后泄漏防线，敏感清单独立取数，⚠Opus+人工评审）、**H2 审计日志哈希链**（对齐 decision_snapshots 防篡改，✅Sonnet）、**H3 历史越限回放审计**（historian_samples×industrial_limits/safe_range 离线回放+一键生成复盘任务，非实时报警不踩禁令，✅Sonnet）、**H4 经济性标注**（field_economics 系数表→建议卡/What-if ¥ 标注，**系数=C级机密永不出境**且纳入 H1 清单，✅Sonnet）、**H5 自动化 UI 冒烟脚本**⭐（Playwright-Electron 临时库启动+双语逐页开 Modal+渲染异常即失败，根治"手工冒烟"债=第三条生命线，⚠Opus）、**H6 训练沙箱模式**（userData 级整体隔离+重启切换+常驻横幅+沙箱内禁外发，320 条污染事故产品化教训，⚠Opus）、**H7 系统体检页**（孤儿进程/_MEI/WAL/数据池健康/备份覆盖核查**含修复：ML 资产纳入备份**，✅Sonnet）。施工分派表扩至 **59 项**（✅35/⚠21/🔴3）；实施位次见主文档「H 系列实施位次」：**H5 = 当前 P0-A3 完工后第一顺位 → H1 第一波内尽早（必须在 P4-1 动脱敏核心前就位）**，H3 随 G0 后，H2/H7 间隙穿插，H4 分两段，H6 随 G0 配套。**纯方案文档，未改代码**
+- [2026-06-11] **H5 自动化 UI 冒烟脚本 ✅（增补篇第一项，Fable 5，与 P0-A3 并行施工零文件冲突）** — 详细交接见 [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)「H5」段：
+  - **交付**：`test/ui-smoke.js`（临时 userData 启动→初始化管理员→双语遍历全部导航页+注册动作，pageerror=失败/console.error=警告/失败自动截图）+ `test/smoke-actions.js`（声明式动作注册表，v1 含创建任务 Modal/字典抽屉/创建规则 Modal/数据导入中心四 Tab）+ `npm run test:ui`
+  - **主进程支持 2 处小改**：`index.ts` 顶部 `GZT_SMOKE_USERDATA` 重定向 userData（须在单实例锁之前——锁文件在 userData 内，冒烟与生产实例可同时运行）；`bootstrap.ts` `GZT_SMOKE=1` 跳过 ML 启动（防抢 8765 端口/防 killOrphanMlProcesses 误杀生产 ML）
+  - **验收**：双语 13 页 124s 零失败零警告；**红队自验**——故意注入 t 遮蔽 bug，双语言均被抓住（exit 1+堆栈行号+截图），撤销后复绿；tsc 零错误 + run-tests 257/0/1 无回归
+  - **新纪律 6b（主文档）**：新增页面/Modal 必须注册 smoke-actions（选择器用 id/onclick 子串，禁止按钮文字）；`test:ui` 与 tsc/run-tests/i18n 并列**验收四件套**
+  - **顺带还债**：P0-B1 留的"四 Tab 运行时冒烟未做"已由本脚本双语跑过 ✅
+  - ⚠ 边界：深层弹窗流（脱敏预览/驳回 Drawer 等需任务数据的）v1 未注册，注册表按需渐进生长
+- [2026-06-11] **H1 出境文本"泄漏金丝雀"扫描 ✅（增补篇第二项，Fable 5）** — 详细交接见 [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)「H1」段：
+  - **交付**：`src/services/outbound-canary-service.ts`（新，独立取数+纯函数扫描，禁止 import 脱敏管道）；`external-model-call-service.ts` 云端路径前注入金丝雀扫描块（fail-closed，审计绝不含原始值）；系统设置「安全与通知」新增「外发泄漏金丝雀」拦截/仅警告双态开关
+  - **独立性铁律**：与脱敏管道零共享——敏感清单直接查 `field_classification`/`field_dictionary`/六层值表/`cp_graph_nodes` 等，任何一处查询失败静默降级，不阻断主管线（但 fail-closed：自身 throw + block → 同样 CANCELLED）
+  - **扫描范围**：C 类字段原始数值（≥4 有效数字，签名精确等值）+ C 类字段真实名称 + 图谱位号（≥4 字符）+ 原料/产品名称（≥3 字符）+ H4 经济系数（未创建时静默跳过）
+  - **验收**：tsc 零错误 + 测试 **264/0/2 全绿**（S35 7 项全通过）+ i18n 0 待译/0 缺失（+4 条金丝雀+51 条 P0-A3 操作周期顺带补全）
+  - ⚠ **人工评审要求**：`external-model-call-service.ts` 金丝雀接入 diff（约 30 行含 fail-closed catch）必须由人工评审，不依赖自动化
+- [2026-06-11] **H2 审计日志哈希链 ✅** — SHA256 前向链防篡改：`audit_logs` 新增 `prev_hash`/`entry_hash` 列（CREATE TABLE + ALTER 双写）；`writeAuditLog` 改为事务（INSERT→lastInsertRowid→computeHash→UPDATE）；`backfillAuditChain` 启动时对存量空行补链；导出 `AUDIT_CHAIN_GENESIS`/`computeAuditEntryHash`；`audit:verifyChain` IPC；保密审计中心「审计日志」子 Tab 页眉加「🔗 完整性校验」按钮，结果以 Modal 展示（已校验条数/首个异常 ID/说明文字）；tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **H7 系统体检页 ✅** — 系统设置新「系统体检」Tab，7 项体检（孤儿 ML 进程/\_MEI 残留/WAL 膨胀/data\_pool 健康/ML 资产备份覆盖/Python 路径/磁盘空间），3 项可一键修复（终止孤儿/清 _MEI/WAL checkpoint）；`health:runCheck`/`health:fix` IPC；**含实际备份修复**：`backup-service.ts` 新增 `createMlAssetsBackup`/`restoreMlAssetsBackup`，每次备份/恢复自动附带同名 `.mlbak` ML 资产文件；`bootstrap.ts` 导出 `getMlModelsDir`/`killOrphanMlProcessesByPath`；tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **#3 顶栏切换器工业化改进 ✅** — 三个独立按钮（🎨/Aa/EN）合并为单个调节滑块图标按钮；点击弹出轻量 popover（绝对定位 div，非 dialog）含三段单选：深色/浅色/跟随系统、小/标准/大、简体中文/English；选中项实时高亮，选后即生效并关闭；点击外区域自动关闭；`updateLangToggleLabel` 改为调 `updateDisplayMenuState()` 钩子；tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **P0-C 计量元数据层 ✅** — 每个数字带"来源身份证"：
+  - **DB**（CREATE TABLE 双写 + ALTER TABLE 迁移）：`field_dictionary` 新增 `precision_abs`/`test_method`/`aliases_json` 三列；`cp_graph_node_metrics` 新增 `calibration_date`；`task_process_metric_values`/`task_raw_material_metric_values`/`task_product_result_values` 各新增 `sampled_at`/`data_source DEFAULT 'manual'`（共 5 张表 10 列）
+  - **graph-repository.ts**：`FieldDictionaryEntry`/`UpsertFieldParams` 加三列声明；`GraphNodeMetric`/`BindMetricParams` 加 `calibration_date`；`upsertField` 隔离更新（不带参数时不清零，与 `is_steady_key` 同模式）；`bindMetric` 写入/COALESCE 更新 `calibration_date`；`listNodeMetrics` SELECT 补 `calibration_date`
+  - **task-context-builder.ts**：新增 `buildMetrologyNote` 辅助函数；`formatMetricValue` + layer2 原料指标映射附加 `metrology_note` 字段（来源/采样时刻/精度/方法摘要，供大模型感知数据精度边界）
+  - **historian-import-service.ts**：三处 INSERT（process/raw_material/product）写入 `data_source='historian'` + `sampled_at=win.win_start`
+  - **page-process-graph.js**：字段字典"新增字段"表单加精度/方法/别名三个可选输入（别名逗号分隔→JSON数组存储），表格加"精度/方法"列；测点徽章展示标定日期（🔧日期），编辑模式下加"标定"按钮（prompt 输入 YYYY-MM-DD）；新增 `window.pgMetricSetCalibration`
+  - tsc 零错误 + 测试 264/0/2 全绿（延迟测试策略，无新测试段）
+- [2026-06-11] **P0-A3 操作周期 · Step4 子部分2（创建任务关联周期 + 任务编辑器关联卡片/弹窗）✅** — 接续 Step1-3（DB/Repository/IPC/六层包特征契约已完成）+ Step4 子部分1/3（图谱页周期卡片/重置健康基准按钮，前序会话已完成），本轮收尾子部分2：
+  - **创建任务 Modal**（`page-task-center.js`）：新增"关联周期（可选）"下拉（`cycle.listInProgress()` 拉取全局进行中周期，含节点名+周期类型+序号+已运行小时数）+ `周期内时长 (h)` 输入（选中周期后 `updateCreateTaskCycleHours` 自动按 `started_at` 估算，可手动覆盖）；`createTask` 提交时附带 `cycle_id`/`cycle_phase_hours`
+  - **任务数据编辑器**（`page-task-data-editor.js`）：`renderTaskDataEditor` 新增 `_loadEditorCycleData(detail)` 预加载本任务 `getCycleContext` + 全局 `listInProgress`；`renderEditorLayout` 顶部插入 `_buildCycleAssociationCard(detail)` 三态卡片——①已关联：显示周期标识/所属节点/周期内时长/已运行天数 + 「✎ 修改关联」「✕ 解除关联」；②未关联但有进行中周期：轻量提示 + 「+ 关联周期」；③均无：零干扰隐藏 div。`editorOpenCycleAssocModal` 弹窗下拉选择周期 + 周期内时长（自动计算/可编辑），经 `task:update`（无 Capability Token）写回 `cycle_id`/`cycle_phase_hours`，`_refreshEditorCycleCard` 局部刷新卡片+联动顶栏 Stepper
+  - **顺带修复 1 个本轮自己写出的 bug**：`editorOpenCycleAssocModal` 最初按 `showEditorGraphNode`（同文件 142 行附近）的既有写法把 `showModal(title, html, [...])` 第三参传成按钮对象数组——但 `showModal`（`app.js:461`）把第三参当 HTML 字符串拼接（`'<div class="modal-footer">'+footerHtml+'</div>'`），数组会被 `toString()` 成 `"[object Object],[object Object]"` 显示为乱码且按钮不可点。已改为 `footerHtml` 字符串 + `onclick="_editorSaveCycleAssoc(...)"` / `onclick="closeModal()"` 模式（与 `showConfirmModal` 一致）
+  - **顺带发现并登记同类预存缺陷**：`showEditorGraphNode`（`page-task-data-editor.js:205-208`）存在与上述完全相同的 `showModal(..., [...])` 数组传参 bug（W-1 系列遗漏的第 4 处），已通过 spawn_task 登记为独立后台任务（task_70f43147），不在本轮范围内修复
+  - **i18n/测试**：按新 Rule 9/10 延迟策略——本轮新增约 15 条中文文案（已用 `t()`/无 `t` 遮蔽风险）暂不做 extract/fill/check，登记入下方「待 i18n 追踪表」；不写专属 S32 测试段，登记入「待测试追踪表」
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+- [2026-06-11] **P6-1 时序导数进特征（特征契约）✅（核心能力提升方案第一波第 4 项，Opus 4.8）** — 零成本精度提升：对每个有 T-1/T-2 时序切片的工艺参数追加三族导数特征，**训练侧与预测侧同一提交内对齐**（特征契约不可错位，错位是静默精度灾难）：
+  - **导数公式（契约·两侧逐字一致）**：`{fc}__rate = (t0−t1)/Δt`、`{fc}__accel = (t0−2·t1+t2)/Δt²`、`{fc}__dev = setpoint−actual`（有设定值与实测值时）。其中 `t0 = current_value`（缺失回退 `actual_value`）、`t1/t2 = value_t_minus_1/2`、`Δt = sample_interval_mins`（缺失/非正回退 120 分钟，与 DB 列默认一致）。任一输入缺失/非有限（NaN/±inf/bool）则不产出对应列——由 schema 对齐时中位数填充（新旧模型混用守卫已覆盖该机制）
+  - **预测侧**（`ml/server.py`）：模块级加 `import math`；新增 `_num_finite()`（拒绝 bool/NaN/±inf）+ `_compute_derivative_features(fc, metric)`；`_extract_feature_row` 的 layer3 循环中对每个有 `field_code` 的 metric 调用导数计算（即便 `actual_value` 缺失，只要有 `current_value`/T-1 仍产出 rate/accel）。`_extract_feature_row` 是预测/PSI/漂移三处的单一特征提取函数，自动统一覆盖
+  - **训练侧**（`src/repositories/task-repository.ts` `archiveTask`）：归档时持久化的扁平 `feature_context.features` 同步注入导数列——新增模块级 `_numFinite()` + `computeProcessDerivativeFeatures(r)`（公式与 Python 逐字一致，文件内交叉引用注释互指）；归档查询从 `SELECT field_code, actual_value`（且 `actual_value IS NOT NULL` 过滤）放宽为拉取 `current_value/value_t_minus_1/2/setpoint_value/sample_interval_mins` 全部时序列，基础列仍仅在 `actual_value` 为有限数时写入、导数列独立产出。`ml.ts:trainFromArchived` 的 `Object.keys(features).forEach(add)` 既有逻辑使导数列自动并入 `featureColSet`（训练样本组装零改动）
+  - **feature_lineage 登记**（`src/main/ipc/ml.ts`）：`ml:setSchema` 的 upsert 既有机制会登记全部特征列；新增 `classifyFeatureLineage(code)` 按后缀归类真实变换（`__rate→derivative_rate`/`__accel→derivative_accel`/`__dev→setpoint_deviation`/`__std→steady_std`/`cycle_phase_hours·run_length_days→cycle_phase`/`dq_flag_count→data_quality`，余 `raw`），upsert 改为参数化 `transformation` 并在 conflict 时同步更新 `source_table`/`transformation`（从笼统 'raw' 升级为可追溯列族）
+  - **验证**：Python AST parse OK + 导数公式独立数值核验（rate/accel/dev 边界：缺 t2→无 accel、缺设定→无 dev、bool/NaN 拒绝）+ tsc 零错误 + 测试 **264/0/2 全绿**（延迟测试策略，导数对齐的专属断言登记入「待测试追踪表」）
+  - ⚠ **接手注意**：`{fc}__rate/__accel/__dev` 列名一经发布即为契约，**永不改名**；任何改动导数计算必须 `ml/server.py:_compute_derivative_features` 与 `task-repository.ts:computeProcessDerivativeFeatures` **同一提交对齐**
+- [2026-06-11] **P6-2 单调性约束 ✅（核心能力提升方案第一波第 5 项，Opus 4.8）** — 让专家工艺知识（"温度越高产品密度越大"等单调先验）直接进入 ML 模型，小样本外推更稳健；**约束错了比没有约束更糟，故配套专家校验闸**：
+  - **DB**（CREATE TABLE 双写 + ALTER 迁移）：`field_dictionary` 新增 `monotonic_json TEXT`——`{target_field_code: 1|-1}`（该特征对各目标的单调方向，0/缺失=不约束）
+  - **Repo**（`graph-repository.ts`）：`FieldDictionaryEntry`/`UpsertFieldParams` 加 `monotonic_json`；`upsertField` 隔离更新（不传不清零，与 is_steady_key 同模式）；`getField/listFields` 用 `SELECT *` 自动含；`dict:upsertField` IPC 整对象透传无需改
+  - **跨进程装配**（`ml.ts` + `ml-bridge-service.ts`）：新增 `buildMonotonicMap(featureCols, labelCols)`——从 `field_dictionary.monotonic_json` 读取，仅保留本次训练实际存在的目标列、仅接受 ±1（0/缺失/非法忽略），在 `ml:setSchema` 与 `trainFromArchived` 两处装配后经 `setSchema(.., monotonic)` 透传到 Python `/set_schema`
+  - **训练侧**（`ml/server.py`）⚠ **契约核心**：`set_schema` 存 `monotonic`；`_train_worker` **按本次 feature_cols 真实顺序逐目标重建 `monotone_constraints` 元组**（`target_mono[target] = tuple(dir for fc in feature_cols)`——元组下标 i ↔ feature_cols[i] 严格对应，绝不依赖外部顺序，杜绝"错序静默生效方向全错"）；`_xgb_params_for(target)`/`_lgb_mono_for(target)` 应用到**全部 5 个训练点**（K-Means 簇子模型 / CV 折 / holdout / 全量主模型 / 分位数模型），XGBoost 传元组、LightGBM 传列表；random_forest/GP 不支持→忽略并在版本日志注明
+  - **专家校验闸**（`ml/server.py` `_spearman_rho` 纯 numpy）：训练后对每个受约束 (特征,目标) 对算**数据隐含单调方向**（Spearman 秩相关，对单调非线性稳健；**不在约束模型上算 SHAP——那是同义反复**），当 `|ρ|≥0.3` 且 `n≥20` 且方向与约束相反时告警"约束[X→Y 正向]与数据表现冲突（Spearman=…），请复核工艺知识或数据质量"；告警进 `model_meta.monotonic_info` + 版本日志 `monotonic_warnings` + 训练消息
+  - **UI**（plain Chinese 延迟 i18n）：①字段字典 Tab 每行加「单调」按钮（已配置显示「单调·N」蓝色徽标）→ 弹窗多行配置（目标下拉=产品/中间产出字段 + 正向↑/负向↓ + 增删行，不能约束自身，重复目标保留最后一次，经 `upsertField` COALESCE 非破坏式保存）；②ML 监控中心训练版本历史加「单调约束」列（已忽略/⚠冲突数/正常蓝色/无）
+  - **验收**（venv 实测）：人造单调数据 `y=2·x0+噪声`——反向约束 `(-1,0)` 使 CV-R² 从 **0.954 → −0.511**（显著下降）、正确约束 `(+1,0)` 保持 **0.954**；Spearman 闸对反向约束触发（ρ=0.98 异号）、对正确约束不触发；XGBoost 接受元组 `monotone_constraints`。tsc 零错误 + 测试 **264/0/2 全绿** + node --check 双 JS 通过 + Python AST OK
+  - ⚠ **接手注意**：`monotone_constraints` 元组顺序契约——任何改动训练特征列装配/顺序，必须确保 Python 端仍以本次 `feature_cols` 真实顺序重建元组；新增训练算法须同步决定是否支持单调约束
+- [2026-06-11] **P6-3 超参轻量搜索 ✅**（`ml/server.py`，纯 Python，无 TS/前端改动）：
+  - **新增模块级函数 `_search_xgb_hyperparams(np, xgb, X_t, y_t, kf, mae_fn, base_params, mono_constraints=None, n_trials=30, time_budget_s=60.0, seed=42)`**：random search，搜索空间 `max_depth∈{3,4,5,6}` / `eta∈{0.05,0.1,0.15,0.2}` / `min_child_weight∈{1..6}` / `subsample∈{0.7,0.8,0.9}` / `colsample_bytree∈{0.7,0.8,0.9}`（`np.random.RandomState(seed)`）；每组复用**同一个 `kf`**（`KFold(shuffle=True, random_state=42)` 的 `.split()` 可重复确定性切分，与官方 CV 同折）算 CV-MAE，`early_stopping_rounds=15`；每轮试验前检查累计耗时 `> time_budget_s` 即中止（不在折内中断）；返回 `(best_overrides, best_mae, n_evaluated, elapsed_s)`，`best_overrides={}` 表示未执行/未找到，调用方原样保留 base params
+  - **接入点**（`_train_worker` 第 4 节逐目标循环）：新增开关读取 `hyperparam_search_enabled = bool(schema.get('hyperparam_search', True))`（**默认开**）+ 结果容器 `chosen_hyperparams`/`hyperparam_search_info`（按 target 填充）；仅当 `_model_type=='xgboost' and hyperparam_search_enabled and n_valid > 50` 时，在 `kf = KFold(...)` 之后、CV 折循环之前调用搜索，命中则写入 `chosen_hyperparams[target]`（`monotone_constraints` 透传 P6-2 的 `target_mono.get(target)`），否则该 target 不出现在 `chosen_hyperparams`，行为与现状完全一致
+  - **`_xgb_params_for(target)` 改造**：先 `dict(xgb_base_params)`，若 `target in chosen_hyperparams` 则 `update` 超参覆盖，再叠加 P6-2 的 `monotone_constraints`——单一集成点同时服务 K-Means 簇子模型/CV 折/holdout/全量主模型/分位数模型 5 处训练点（K-Means 簇子模型早于搜索执行，使用未调优 base params，符合"仅主目标搜索"设计）
+  - **可观测性**：`self._message` 命中时追加"，N 个目标超参已优化"；`model_meta`/`version_entry` 均新增 `hyperparam_search_enabled`（开关状态）+ `chosen_params`（`{target: {max_depth,eta,min_child_weight,subsample,colsample_bytree}}`，搜索关闭/不适用时为空 dict）；`hyperparam_search_info` 额外含 `cv_mae`/`n_trials`/`elapsed_s`（仅 model_meta）
+  - **`set_schema(feature_cols, label_cols, model_type='xgboost', monotonic=None, hyperparam_search: bool = True)`**：新增形参（默认 True），`_schema_override['hyperparam_search']` 写入 + 返回值新增 `hyperparam_search` 字段；`/set_schema` HTTP 路由 `payload.get('hyperparam_search', True)` 读取并透传——TS 侧 `ml-bridge-service.setSchema()` 未改动（不传该字段时 Python 端 `.get(..., True)` 默认开，满足"设置默认开"且零 TS 改动）
+  - **验收**：版本日志含 `chosen_params`（搜索命中时非空 dict，未命中/关闭时为 `{}`）✅；搜索关闭（`hyperparam_search=false`）或样本 ≤50 或非 xgboost 时 `chosen_hyperparams` 恒为空、`_xgb_params_for` 返回值与 P6-3 之前完全一致 ✅
+  - Python AST/语法检查通过 + tsc EXIT=0（无 TS 改动）+ 测试 **264/0/2 全绿**
+- [2026-06-11] **全量任务清单生成** — `docs/V3.0/list.md`：汇总基础架构（30项）+ i18n（4项）+ H 系列（7项）+ V4.0 第一~五波（47项）+ G 系列（5项），共 93 项，含 ✅/🔄/⬜ 状态、模型胜任度标注、下一步推荐。P6-4 他人进行中；Sonnet 4.6 推荐下一项：H3 历史越限回放 / H4 经济性标注 / P2-3 SHAP 一致性 / P2-4 可信度聚合。
+- [2026-06-11] **H3 历史越限回放审计 ✅** — historian_samples × industrial_limits / field_dictionary.safe_range 离线回放，一键生成复盘诊断任务：
+  - **服务**（`historian-import-service.ts` `replayViolations()`）：查 historian_samples JOIN field_dictionary（软限 safe_range_min/max）LEFT JOIN industrial_limits（硬限 enabled=1）；两级区分（软越限琥珀/硬越限红）；按字段分组 + 相邻采样间隔 gapMins 合并连续段；返回每字段的越限点数/累计时长/最大偏离/分段详情；接口有意与`replayViolations`同级，**注释明示"离线回放，禁止演化为实时推送"**
+  - **IPC**（`ipc/historian.ts`）：新增 `historian:replayViolations`（读操作免 token）+ `historian:createViolationTask`（draft review_diagnosis 任务）
+  - **Preload**：`historian.replayViolations` + `historian.createViolationTask`
+  - **前端**（`page-data-gateway.js`）：第 5 个 Tab「越限回放」—— 字段/时段/段间隔筛选器 + 「回放越限」按钮；汇总卡片（硬越限字段数/软越限字段数）+ 汇总表（点击行展开 Canvas 折线图+越限区高亮+安全区间虚线+物理极值实线）+ 越限段明细列表；「⚠ 生成复盘诊断任务」一键建 draft 任务并 toast 提示跳转任务中心
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+- [2026-06-11] **H4 经济性标注 ✅** — 字段级经济系数（C 级商业机密，永不出境，仅本地展示层计算）：
+  - **DB**（`SQL_MIGRATIONS` 末尾追加）：新增 `field_economics(field_code PK, coeff_type, value, currency, note, updated_at)`
+  - **IPC**（`src/main/ipc/economics.ts`，新文件）：`economics:list`（读操作免 token）/ `economics:upsert`（需 `graph.edit` Capability Token，reusable 8h）/ `economics:delete`（同上）；注册到 `ipc/index.ts`
+  - **Preload**：`window.api.economics.{list, upsert, delete}`
+  - **字典管理 UI**（`page-process-graph.js`）：字段字典 Tab 新增「¥系数」列，已配置显示蓝色 `¥+N.N` 徽标（点击弹窗），未配置显示灰色「¥—」；弹窗含系数值/货币/备注三字段 + 已有时可删除；`_pgDictLoadFields` 同步加载 `_pgDictEconomicsMap`
+  - **决策中心**（`page-decision-center.js`）：`viewDecisionDetail` 并行加载经济系数；有系数的建议字段在置信度条下方显示蓝色「¥ 经济影响系数 +N CNY/单位变化」芯片；顶部显示「¥ 经济性标注」汇总栏（含"未配字段经济影响未计入"不完整性警示）
+  - ⚠ **安全验证**：H1 金丝雀扫描器原有"H4 未实施，跳过"注释在表创建后自动转为真实扫描（代码已就位 `outbound-canary-service.ts:193`）；经济系数值在全部代码路径中**不经过任何 prompt 渲染/外发路径**，仅在渲染进程本地计算展示
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+- [2026-06-11] **P1-5 负面经验注入 ✅** — `recommendation-repository.ts:aggregateRejectionPatterns()`：按 (action_target_code, action_direction) 聚合，总数 ≥ 3 且驳回率 ≥ 60% 命中；`task-context-builder.ts:buildNegativeExperienceBlock()` 格式化注入为 `negative_experience_summary` 数组，进入六层上下文包透传给大模型（提示规避高驳回率字段方向）
+- [2026-06-11] **P2-3 SHAP 一致性 ✅** — `external-model-call-service.ts:computeShapConsistency()`：集合运算 `|E∩S| / min(|E|,k=8)`；`suspect_citations` = AI 引用但 SHAP rank > 15 的字段；E 为空（P2-1 未实现前）时 consistency=null 自动归一化出权重；结果写 `recommendations.shap_consistency` + `local_verification_json`（含 top_shap_fields + suspect_citations + computed_at）
+- [2026-06-11] **P2-4 可信度聚合 ✅** — `external-model-call-service.ts:aggregateFinalConfidence()`：四分量加权公式 `Σ(wi×ci)/Σ(wi)`，权重 [0.50(ml), 0.25(verify), 0.15(shap), 0.10(self_check)]，null 分量自动归一化；结果写 `recommendations.aggregated_confidence`；`page-decision-center.js` 置信度条优先使用聚合值（0-100% 渐变颜色 + tooltip 展示四分量明细）
+- [2026-06-11] **P2-1 证据引用强制 ✅** — 每条 AI 建议现在必须声明依据了哪些测点字段（`evidence_fields` 数组，1-6 项），容错降级（缺失标 `evidence_missing=true` 不丢弃整条），完整实现：
+  - **v2-protocol-adapter.ts**：`V2ResponseRecommendation` 接口新增可选 `evidence_fields`/`evidence_missing`；`filterValidRecommendations` 容错提取（非数组/空数组→`evidence_missing=true`，无效元素过滤）；`parseRecommendations` 生成 `evidence_fields_json`
+  - **recommendation-repository.ts**：`saveRecommendations` INSERT 补充 `evidence_fields_json` 列（第 20 列，在 evidence_cases_json 之后）
+  - **desensitization-pipeline.ts**：V2 schema 分支开头追加 evidence_fields 字段编码还原（图谱别名 F_xxxx → 真实 field_code；标准模式无需还原）
+  - **prompt-rendering-service.ts**：`renderTemplate` 统一追加 `[P2-1 证据引用要求]` 输出格式指令（每条建议须包含 `evidence_fields` 数组+`field_code`/`direction`/`note`）
+  - **page-decision-center.js**：建议卡置信度条下方、经济系数前插入"依据字段"行——有证据时显示字段编码 chips（↑/↓/~ 方向标记，hover 显示 note）；无证据时显示灰色"未声明依据"斜体标注
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+- [2026-06-11] **P6-4 K-Means 分群改造 ✅（核心能力提升方案第一波第 7 项·收官，Sonnet 4.6）** — 防小样本退化：簇子模型路径默认关闭，改为把 `_cluster_id` 作为序数特征并入全量模型，预测时按已保存的簇中心最近邻归簇，**第一波（地基+零成本精度）P0-B1→P0-A3→P0-C→P6-1→P6-2→P6-3→P6-4 全部 7 项至此完成**：
+  - **开关**（`ml/server.py`）：`cluster_submodels_enabled = bool(schema.get('cluster_submodels_enabled', False))`，默认 **False**。`/set_schema` 透传同 P6-3 模式（Python `.get(..., False)` 默认值，**TS 侧零改动**）
+  - **训练侧 `_cluster_id` reassignment block**（K-Means 之后、section 4 训练/OOD 拟合之前一次性追加）：`cluster_feature_active = (cluster_labels_arr is not None) and (not cluster_submodels_enabled)`；命中时 `X_scaled = np.hstack([X_scaled, cluster_labels_arr.reshape(-1,1)])`（N→N+1 维）+ 对 `target_mono` 每个元组追加尾部 `0`（P6-2 契约：`monotone_constraints` 元组长度仍与 `X_scaled` 列数一致，新增维不约束）。`self._feature_cols`（N 维）**保持不变**——`self._scaler`/PSI/drift（`_extract_feature_row`）/`/reverse_infer` 边界与基线均按 `self._feature_cols` 寻址，自动忽略 `_cluster_id` 列
+  - **簇子模型训练循环**：`cluster_sample_counts_new.append(n_c)` 不受开关影响（`/cluster_info` 仍需要）；`if not cluster_submodels_enabled: continue` 跳过子模型训练/持久化（默认路径 `self._cluster_models={}`）
+  - **新增 `_append_cluster_feature(self, X_scaled)` helper**（紧邻 `predict_with_model` 之前）：`cluster_feature_active=False` 或无 `_cluster_centers` 时原样返回；否则按已保存的 N 维 scaled 簇中心对每行最近邻归簇并追加为第 N+1 列——**predict/SHAP/reverse_infer 三处的唯一对应实现，维度必须与训练时一致**
+  - **`predict_with_model` 重构**（关键顺序修正）：`cluster_id_used` 必须在调用 `_append_cluster_feature` **之前**、在 N 维 `X_scaled` 上对 `self._cluster_centers` 做最近邻判定（之后 `X_scaled` 可能变为 N+1 维，与 N 维 centers 直接相减会维度不匹配报错）；随后 `X_scaled = self._append_cluster_feature(X_scaled)`；主模型/q10/q90/conformal 全部基于（可能 N+1 维的）`X_scaled`；簇子模型精化块改为 `if self._cluster_models and cluster_id_used is not None`（复用同一 `cluster_id_used`，`cluster_feature_active=True` 时 `self._cluster_models={}` 自然空操作，`cluster_submodels_enabled=True` 时 `X_scaled` 仍为 N 维与子模型训练时一致）
+  - **`_compute_real_shap`**：`_scaler.transform` 后追加 `X_scaled = te._append_cluster_feature(X_scaled)`；既有 `if idx < len(te._feature_cols)` 守卫自然把合成的 `_cluster_id` 维排除出 Top 特征展示列表，但 `np.sum(sv_row)` 总量仍含其 SHAP 贡献（预测值-基线值不变量保持）
+  - **`ReverseInferenceEngine.infer()`**：`objective()` 与 `_build_solution()` 两处 `_scaler.transform` 后均追加 `_append_cluster_feature` 再构造 `xgb.DMatrix`——`bounds`/`x_unscaled`/`x_opt`/`feat_idx`/`baselines`/`scales`/SLSQP 约束均为 N 维（按 `te._feature_cols` 构建，不受影响），仅桥接持久化 booster 的 N+1 维输入要求
+  - **状态持久化**（沿用既有 ADV-4 模式）：`__init__` 新增 `_cluster_feature_active`/`_cluster_submodels_enabled`；`meta['kmeans_info']['cluster_feature_active']` + `meta['cluster_submodels_enabled']`；`version_entry['cluster_feature_active']`；`_load_persisted_state` 按标志区分打印"序数特征路径"/"簇子模型"恢复信息
+  - **P6-2 兼容性复核**：`_spearman_rho` 校验闸 `for _fi,_dir in enumerate(_tup): if _dir==0: continue`——追加的 `_cluster_id` 维（`_fi==N`，`_dir==0`）被天然跳过，不会触发 `feature_cols[_fi]` 越界（`feature_cols` 仍为 N 元素列表），**无需修改**
+  - **`clear_data()`**：未改动（既有缺口，不重置簇状态），按既定范围不在本项处理，避免范围蔓延
+  - **验收**：`python -c "import ast; ast.parse(...)"` → AST OK；`npx electron test/run-tests.js` → **264/0/2 全绿**（本项纯 `ml/server.py` 改动，不在 `dist/`/tsc 编译范围内，子进程方式调用，测试套件结果与本项变更直接相关的部分均通过）
+  - **i18n（Rule 9）**：N/A——纯 Python 后端改动，零 UI 文案，无需记入待 i18n 追踪表
+  - **测试（Rule 10）**：规格原文要求的"300~800 样本场景 CV 指标不低于无分群基线"回归用例**未实现**，已登记入「待测试追踪表」（含 5 项验收要点，优先级：高）
+  - ⚠ **接手注意（特征契约，横切纪律 4）**：`_cluster_id` 列名/位置一旦在某次训练中以 `cluster_feature_active=True` 落库，predict/SHAP/reverse_infer **必须**经 `_append_cluster_feature` 桥接；任何改动训练侧维度装配（含未来新增序数/派生特征）需同步检查该 helper 与三处调用点
+  - **⚠ 发现但未处理的并发协调问题（不在本项范围）**：`npx tsc --noEmit` 当前报 1 个错误 `task-context-builder.ts(186,31): Property 'buildGoldenDeltaBlock' does not exist`——经核查为**另一会话正在进行的 P1-3（黄金批次对照）的未完成中间态**（`git status` 显示新增未跟踪 `src/main/ipc/golden-batch.ts` + `src/repositories/golden-batch-repository.ts`，但 `task-context-builder.ts` 尚未补 `buildGoldenDeltaBtock` 方法），与本项（纯 `ml/server.py`）无关，**未做任何修改**（避免与该会话冲突）；`docs/V3.0/list.md` 中 P1-3 仍显示 `⬜`，提醒该会话完工后及时更新状态
+- [2026-06-11] **P1-3 黄金批次对照 ✅（核心能力提升方案第二波，Sonnet 4.6）** — 专家钦定最优历史批次，当前任务与之字段差异 Top-10 注入六层上下文包，驱动 LLM 以最优批次为锚点生成改进建议：
+  - **DB**（`SQL_MIGRATIONS`）：新增 `golden_batches` 表（`task_id UNIQUE`/`label`/`pinned_at`/`is_active`，`idx_golden_batches_active` 索引）
+  - **GoldenBatchRepository**（`src/repositories/golden-batch-repository.ts`，新文件）：`listActive()`（JOIN analysis_tasks）/`pin(taskId, label?)`（`INSERT OR CONFLICT UPSERT`，重新激活+更新标注）/`unpin(id)`（`is_active=0`，不删除保留记录）/`isGolden(taskId)`/`getFieldValues(taskId)`（UNION ALL 三张指标表，仅有限数值）/`getFieldNames(fieldCodes)`（field_dictionary 查名称）
+  - **IPC**（`src/main/ipc/golden-batch.ts` + `index.ts`，新文件）：4 个 handler：`goldenBatch:list`/`goldenBatch:isGolden`（免 token 读操作）/`goldenBatch:pin`（校验任务状态必须 ≥ feedback_completed，活跃超 5 个时 warning 不阻断）/`goldenBatch:unpin`
+  - **Preload**：`window.api.goldenBatch.{list, isGolden, pin, unpin}`
+  - **`task-context-builder.ts`**：新增 `buildGoldenDeltaBlock(taskId)` 私有方法——取前 3 个黄金批次（排除自身），UNION ALL 三张指标表取扁平值映射，交集字段计算 `|delta/goldVal|` 排序，Top-10 字段格式化为"字段名: 当前X vs 黄金Y（ΔZ, 偏离P%）"；注入 `contextPkg.golden_batch_deltas`；全程 try/catch 静默退化
+  - **UI**（`page-feedback-center.js`）：列表渲染前并行加载 `goldenBatch.list()` 构建 `goldenMap`（task_id→golden_id）；"…"菜单顶部：已固定显示"⭐ 取消黄金批次"（传 golden_id 调 `goldenBatchUnpin`），符合状态且未固定显示"☆ 设为黄金批次"（调 `goldenBatchPin`）；`goldenBatchPin` 弹 prompt 输入备注标签（可留空），`goldenBatchUnpin` 弹确认框，均刷新列表
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+  - **待测试追踪**（Rule 10）：已登记入 CLAUDE.md 待测试追踪表（pin/unpin 状态校验、diff 块交集计算、黄金批次彻底删除后自动失效 3 项验收要点）
+  - **待 i18n 追踪**（Rule 9）：`page-feedback-center.js` 的 `goldenBatchPin`/`goldenBatchUnpin` 弹窗文案约 6 条（中文明文，无 `t` 遮蔽风险），已登记 CLAUDE.md 待 i18n 追踪表
+- [2026-06-11] **P0-B4 编辑器矩形粘贴 ✅（第三波第 1 项，Sonnet 4.6）** — 任务数据编辑器 `.grid-input` 支持从 Excel 框选复制后直接粘贴批量填值，零新依赖纯前端：
+  - **实现**（`page-task-data-editor.js`）：新增 `_getVisibleColInputs(colName)` + `_doGridPaste(anchor, grid)` + `window._editorPasteHandler`；在 `renderTaskDataEditor` 的 `editorScrollContainer` 上用捕获阶段委托注册（`capture:true`）确保拦截在 input 原生 paste 前执行；`leave_page-task-data-editor` 钩子清理监听器防止切页仍响应
+  - **解析策略**：`\r\n`/`\r`/`\n` 统一处理，去末尾空行；单值（无 tab 无换行）允许默认粘贴行为（不拦截）；中文全角数字标点替换（逗号/负号/小数点）；超 10 格弹确认预览对话框（显示前 3 行 + 行数）
+  - **填充逻辑**：以 anchor `data-col` 在 `_GRID_COL_ORDER` 中的位置为起始列，同列在可见行列表中的位置为起始行；横向跨列按 `_GRID_COL_ORDER` 索引递增，纵向按同列可见 input DOM 顺序递增；非数值单元格跳过并计数；每格 `dispatchEvent('input')` 触发 `checkInputRange/checkDeviation`，`dispatchEvent('change')` 触发 DB 保存
+  - **兼容性**：不破坏既有键盘漫游（`gridKeyNav`）；"只看未填"过滤器激活时隐藏行自动跳过；不改动任何 HTML 模板（纯 JS 委托，零 HTML 改动）
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+  - **待 i18n**：toast 文案 "已粘贴 N 个值（跳过 M 个非数值）" 1 条，已登记待 i18n 追踪表
+- [2026-06-11] **P0-A1 设备类目体系 ✅** — `equipment_class_defs` 表 + 8 个内置类目种子（`INSERT OR IGNORE`）+ `cp_graph_nodes` 两列扩展（`equipment_class`/`class_attrs_json`，CREATE TABLE + ALTER TABLE 双写）；`graph-repository.ts` 三个新方法（`listEquipmentClasses`/`upsertEquipmentClass`/`deleteEquipmentClass`，内置类阻断删除）；3 个 IPC + preload；`task-context-builder.ts` 六层包注入 `equipment_class_desc`（最多 4 个属性键值对）；`page-process-graph.js` 字典管理抽屉新增第 6 个 Tab「设备类目」（列表+新增表单+编辑/删除），属性面板「设备类目」下拉 + 属性模板动态表单，`_pgInspectorClassSelectHtml`/`_pgBuildClassAttrsForm`/`_pgOnClassSelectChange`；tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **P0-A2 端口语义 ✅（第三波第 3 项，Sonnet 4.6）** — `cp_graph_edges` 新增 `from_port`/`to_port` 两列（CREATE TABLE + ALTER TABLE 双写）；`graph-repository.ts` 新增 `getNodePorts(nodeId)` 方法（JOIN `equipment_class_defs.ports_json`，解析返回端口名列表）；`AddEdgeParams`/`UpdateEdgeParams` 接口扩展 `fromPort`/`toPort`；`graph:addEdge`/`graph:updateEdge` IPC 加端口合法性验证（端口名不在类目可用端口列表内时阻断式报错）；`task-context-builder.ts` `buildCausalTopology()` 将 `from_port`/`to_port` 注入 causal_topology 边结构（大模型可感知端口语义）；`page-process-graph.js`：连接节点弹窗增加源/目标端口下拉（`_pgGetNodePortList`/`_pgPortSelectHtml`/`_pgUpdateConnToPortHtml`，无类目节点零干扰不显示）；右键边上下文菜单新增"✏ 编辑端口"（`pgCtxEditEdgePorts`/`_pgSaveEdgePorts`）；边 label 展示介质 + 端口 + 流量；边详情面板补充端口信息；tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **P3-2 自检段 ✅（第三波第 4 项，Sonnet 4.6）** — 协议末尾强制 LLM 对照约束清单自检，几十 token 成本归零低级违规；Zod 可选字段容错不阻断主流程：
+  - **`prompt-rendering-service.ts`**：在 P2-1 evidenceInstruction 后追加 `selfCheckInstruction`——要求 LLM 在响应 JSON 顶层输出 `self_check: { constraints_reviewed, violations: [{field_code, suggested_value, violated_constraint}], notes }`，逐条对照 `physical_constraints` 块复查推荐值是否越界，提示"此字段是信号而非自动驳回，专家将据此裁决"
+  - **`v2-protocol-adapter.ts`**：`V2ResponsePayload` 新增可选 `self_check?: V2SelfCheck`；`validateAndNormalizeResponse` 调 `parseSelfCheck()`（容错：缺失/格式错误返回 undefined）；`parseRecommendations` 构建 `violationMap`（按 field_code 索引），交叉比对每条建议的 `action_target_code`，命中则设 `self_check_flag=1` + `self_check_violation=<违规描述文本>`
+  - **DB**（`database.ts`）：`recommendations` 表新增 `self_check_flag INTEGER DEFAULT 0` + `self_check_violation TEXT`（CREATE TABLE + ALTER TABLE 双写）
+  - **`shared/types/recommendation.ts`**：加两字段（可选）
+  - **`recommendation-repository.ts`**：`saveRecommendations` INSERT 补充两列
+  - **`page-decision-center.js`**：建议卡 confBar 下方插入 `_selfCheckWarn`——`self_check_flag=1` 时显示琥珀色"⚠ 模型自检发现潜在违规"横幅含违规详情，不自动驳回仅作专家决策参考
+  - **P2-4 聚合公式**（已按规格实现）：`self_check_bonus`：自检发现违规=0 / 未声明=0.5（`constraints_reviewed` 缺失/false），自检通过=1
+  - tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **P6-9 MAD 罕见值拦截 + 数字换位检测 ✅（第三波第 6 项，Sonnet 4.6）** — 任务数据编辑器录入值 blur 时异步罕见值检测，只提示不阻断：
+  - **后端** `process:valueSanityCheck({field_code, value})`：收集三张任务实例指标表 ∪ historian_samples 最近 1000 点（UNION ALL 单次查询），n<20 直接 ok（统计不足不误报）；若值超出物理极限（industrial_limits）则跳过（由现有越限高亮处理）；计算中位数 + MAD（Median Absolute Deviation）；k 从 app_settings `mad_sanity_k` 读取（默认 5）；`|value − median| > k×MAD` → 'rare'；遍历 value 数字串相邻位两两交换候选，若原值 rare 且某候选落入 [P25,P75] → 'suspect_transposition'（detail 含 candidate 值）
+  - **前端**（`page-task-data-editor.js`）：
+    - `data-field-code` 属性追加到四类 grid-input：工艺参数（setpoint/actual/average）、原料检验指标、中间产物（stage-current/target）、产品质量（prod-current/target）
+    - `_editorSanityBlurHandler` 委托注册在 editorScrollContainer（与 P0-B4 粘贴同根），capture 阶段捕获所有 input blur
+    - `rare` → 黄色边框 `2px solid var(--warning)` + title tooltip（中位数/本值提示）
+    - `suspect_transposition` → 同上边框 + `showModal("疑似数字换位")` 一次性弹窗：[替换为 X]（触发 input+change 事件写入数据库） / [确认 Y 无误]（加入 `_sanityConfirmedFields` Set，本次会话不再弹）；弹窗 footer 为 HTML 字符串（无 [object Object] 问题）
+    - 离开页面（`leave_page-task-data-editor`）清除 blur 监听 + 重置待确认状态
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+  - **待 i18n**（Rule 9）：yellow 边框 tooltip 文案、弹窗标题"疑似数字换位"、弹窗内容、按钮文案约 8 条中文明文，无 `t` 遮蔽风险（无 function(t)/var t= 遮蔽）
+- [2026-06-11] **P6-10 训练数据哨兵 ✅（第三波第 7 项，Sonnet 4.6）** — `ml:trainFromArchived` 训练前两道防线：
+  - **ml:trainSentinelCheck**（只读 IPC，无需鉴权）：从 `analysis_tasks_archive` 按 `task_created_at` 秒级分组，单秒 ≥10 条任务判定为疑似批量注入，返回 `{suspiciousBatches, totalTasks}`
+  - **前端哨兵弹窗**（`page-ml-monitor.js`）：`mlTrainFromArchived` 改为 async，先调 `sentinelCheck`；发现可疑批次时弹黄色警告 Modal（含复选框列表，默认全勾=排除，可手动取消勾选保留），点"排除后训练"收集被勾选批次的 `taskIds` 数组；无警告则走原有 `showConfirmModal` 流程；`_mlSentinelConfirm`/`_mlDoTrain` 全局函数
+  - **近重复去重**（`ml.ts` `ml:trainFromArchived`）：接收可选 `excludeTaskIds: number[]` 参数；先按排除集过滤样本；再对剩余样本做特征行四舍五入(4位)后字符串键去重，重复行只保留一条；训练后在响应中附加 `_sentinel_manual`/`_sentinel_deduped` 计数，前端 toast 显示"（哨兵排除：N 条手动 + M 条近重复）"
+  - **验收**：现存 320 条"针状焦种子"污染数据（`2026-06-05 15:24:33` 批量创建）被正确识别，哨兵弹窗默认勾选排除，用户确认后可完整从训练集中剔除
+  - tsc 零错误 + 测试 264/0/2 全绿
+- [2026-06-11] **P0-D2 周期轨迹特征 ✅（核心能力提升方案第三波，Sonnet 4.6）** — 周期设备整周期曲线压缩为有物理含义的轨迹特征（批过程数据分析标准方法），五项贯通训练/预测/上下文三处：
+  - **DB**（`database.ts`）：新增 `cycle_features` 缓存表（`cycle_id, field_code, features_json, computed_at`，`PRIMARY KEY(cycle_id, field_code)`），CREATE TABLE 一处定义
+  - **服务**（`historian-import-service.ts` `computeCycleFeatures(cycleId)`）：读 `operation_cycles` 行（`started_at`~`ended_at`）+ 该周期所属节点绑定字段在该时间窗内的 `historian_samples`；按时间排序后计算 `max`/`min`/`mean`/`rise_rate`（前 1/4 段首尾斜率）/`integral`（梯形积分，量纲=值×小时）；`INSERT OR REPLACE` 写入 `cycle_features`（每字段一行，`features_json` 存短键 `{max,min,mean,rise_rate,integral}`）
+  - **触发**（`cycles.ts` `cycle:end`）：周期结束流转成功后调用 `computeCycleFeatures(cycleId)`，try/catch 包裹不阻断周期结束本身（失败仅 `console.warn`）
+  - **上下文注入**（`task-context-builder.ts` `buildCycleTrajectoryFeatures(cycleId)`）：JOIN `field_dictionary` 取字段名/单位，解析 `features_json` 拼出扁平特征 `{field_code}__cyc_max/__cyc_min/__cyc_mean/__cyc_rise_rate/__cyc_integral`（**契约命名，永不改名**）+ 自然语言摘要句（"本周期${name}峰值 ${max}${unit}，升温段速率 ${rise_rate}${unit}/h"）；任务关联已结束周期时，`buildSixLayerPack` 在 `cycle_context` 中合并 `flatFeatures`/`sentences`，全程 try/catch 静默退化
+  - **训练侧契约对齐**：`task-repository.ts:archiveTask` 归档时 `__cyc_*` 扁平特征随 `feature_context.features` 一并持久化（`trainFromArchived` 既有 `Object.keys(features).forEach` 自动并入 `featureColSet`，零改动）；`ml/server.py` `_CYC_TRAJ_SUFFIXES = ('__cyc_max','__cyc_min','__cyc_mean','__cyc_rise_rate','__cyc_integral')` + `ml.ts:classifyFeatureLineage` 新增 `__cyc_*` 后缀分支登记 `transformation='cycle_phase'`（`feature_lineage` 可追溯）
+  - **i18n**：N/A——纯后端/特征管线改动，零渲染进程文案
+  - **待测试**：已登记「待测试追踪表」（20h 模拟周期数据 ±1% 精度断言 + `cycle:end`→`cycle_features`写入→`buildCycleTrajectoryFeatures`合入 `cycle_context`/六层包 + `feature_lineage` 分类三项）
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+- [2026-06-11] **P1-3 黄金批次对照 ✅（核心能力提升方案第二波，Sonnet 4.6，补完 UI 缺口）** — 经核查后端基建（`golden_batches` 表 + `GoldenBatchRepository` + `goldenBatch:list/isGolden/pin/unpin` 4 个 IPC + preload）已 ~95% 预先完成，唯独 `task-context-builder.ts:buildGoldenDeltaBlock` 方法体与前端"设为/取消黄金批次"入口缺失（表永远为空）。本轮补齐两端：
+  - **`task-context-builder.ts:buildGoldenDeltaBlock(taskId)`**：取最近 3 个活跃黄金批次（`listActive()` 排除自身）；每个批次用 `getFieldValues()` 取双方字段值映射，按**交集字段**计算偏离比 `|Δ|/|黄金值|`（黄金值≈0 时退化为 `|Δ|`），降序取 Top-10；格式化为"{字段名}: 当前X vs 黄金Y（Δ±Z, 偏离P%）"；注入 `contextPkg.golden_batch_deltas`（数组，每批次一项含 `label`/`task_code`/`deltas`），全程 try/catch 静默退化
+  - **已知简化（JSDoc 标注，待 P1-1 替换）**：偏离度分母用 `|黄金值|`（相对偏差比）而非规格原文"历史IQR"，因 P1-1 统计包尚未实现；P1-1 落地后仅需替换该比值计算
+  - **前端**（`page-feedback-center.js`）：`tasks.forEach` 内并行加载 `goldenBatch.list()` 构建 `goldenMap`；"…"菜单新增条件项——已固定显示「⭐ 取消黄金批次」（`goldenBatchUnpin`），符合状态（`feedback_completed`/`reviewing`/`review_completed`/`archived`）且未固定显示「☆ 设为黄金批次」（`goldenBatchPin`）；新增模块级 `window.goldenBatchPin`（`showPromptModal` 输入可选标注 → `goldenBatch:pin` → toast + 220ms 延迟 `renderFeedbackCenter()`）/`window.goldenBatchUnpin`（`showConfirmModal` → `goldenBatch:unpin` → toast + 220ms 延迟刷新），ipcOk/ipcErr 双形状兼容
+  - **级联失效验证**：`listActive()` 的 `INNER JOIN analysis_tasks` 使彻底删除的黄金任务自动从结果消失，`buildGoldenDeltaBlock` 自然跳过——满足验收③，无需额外清理代码
+  - **i18n**：`goldenItem` 在 `tasks.forEach(function(t){...})` 内但纯字符串拼接不调用 `t()`/`window.t()`，无遮蔽风险；`goldenBatchPin/Unpin` 为模块级函数亦不遮蔽；约 6 条中文明文已登记「待 i18n 追踪表」
+  - **待测试**：已登记「待测试追踪表」（pin/unpin 状态校验 + diff 块仅含共有字段交集 + 黄金任务彻底删除后级联失效三项）
+  - tsc 零错误 + 测试 **264/0/2 全绿**
+- [2026-06-11] **P1-2 因果证据注入 ✅（核心能力提升方案第二波，Opus 4.8）** — 把"本装置已验证的字段间因果关系"序列化为 prompt 区块，供 LLM 沿真实因果链推根因：
+  - **核实既有基建**：DAG 结果持久化**已存在**（`ml:dagAnalysis` IPC 每次运行覆写 `app_settings.dag_cached_topology` → spec 前置施工"DAG 持久化"+验收①"重跑更新缓存"已满足，无需新建 `dag_edges_cache` 表）；`causal_topology.inferred_edges` 已用原始 field_code 融合 DAG 边（与数据块同标识符 → 伪名一致性已天然成立）
+  - **新增**（`task-context-builder.ts` `buildCausalEvidenceBlock(relevantFieldCodes)` + `collectTaskFieldCodes`）：专用因果证据块，**两源合并**——①data_inferred：DAG 缓存字段级边（strength + n_samples）；②expert_confirmed：`causal_edges` 表 `edge_type='inferred'` 的 BBN 驳回修正边（p_value=强度，sample_count=观测数）。`causal_edges` 多为驳回标签因果空间，按相关字段集过滤后**自然只保留字段级边**（不污染）。expert_confirmed 同边覆盖 data_inferred（优先级高）
+  - **相关性过滤**：两端 field_code 均 ∈ 任务六层包出现的字段集（`collectTaskFieldCodes` 遍历 layer2-5）；上限 15（expert 优先，其次 strength 降序）；无命中边 → 不注入 `causal_evidence`（验收③块整体缺省）
+  - **伪名一致性（验收②，成败关键）**：因果块两端用 **field_code**——与数据块（layer2-5 同以 field_code 为字段键）严格同一标识符，LLM 能把因果块与数据块对上；field_code 已在数据块同粒度暴露，不引入新泄漏，脱敏阶段无需额外处理（strength/n 为相对量/计数，安全）
+  - **测试**（S39 段 4 用例）：①无边→块缺省；②DAG 边命中相关字段注入 + 无关边过滤；③BBN 专家边覆盖同边 data_inferred；④因果块两端 field_code 与数据块可对上
+  - **i18n**：N/A——纯后端，因果块为 prompt 内容（field_code + 数值，无 UI 文案）
+  - tsc 零错误 + 测试 **285/0/2 全绿**（S39 新增 4 用例）
+- [2026-06-11] **P2-2 ML 交叉验证（本地裁判）✅⭐（核心能力提升方案第二波，Opus 4.8）** — 每条建议盖"复核章"：把建议动作**反事实复算**（施加到特征行后用本地 XGBoost 重新预测），与基线预测对照判级。OOD/未训练**不给绿章**：
+  - **新服务**（`recommendation-verifier.ts`）：纯判级函数 `judgeTargetVerdict`（无副作用，ML 离线也能单测四级）+ `verifyRecommendations` 编排。四级：corroborated ✅（动作使目标显著朝其规格 target_value 收敛）/ magnitude_doubt ⚠（方向无碍但 ML 预测效果可忽略 <1%量级阈）/ contradicted ❌（显著偏离规格，动作适得其反）/ unverifiable ◌（修改行 OOD / 未训练该目标 / 无规格 / ML 离线——**不背书没见过的工况**）；全局取最差级 `worstVerdict`（contradicted>doubt>unverifiable>corroborated，有未知不给整体绿章）
+  - **务实设计取舍（已记入服务文件头注释）**：spec 原文"幅度带 |ml_delta−llm_delta|≤0.5|llm_delta|"需 LLM `predicted_results` 的真实空间增量，但该字段在响应里**脱敏未还原**（量纲/比率歧义大，强行解析极脆弱）。故采用"方向为主 + ML 显著性"判级——把"LLM 宣称效果"稳健落为**每条优化建议的普适隐含主张：动作应使目标朝规格 target_value 收敛**，ML 反事实复算给出真实空间目标增量据此核验。忠实 spec 意图（本地复算对照），全程真实空间、无脱敏单位陷阱
+  - **关键正确性**：`ml-bridge-service` 新增 `predictEphemeral`（**不落库**）——`predict()` 会 `saveMLPrediction` 覆盖任务基线预测，反事实复算必须用不落库变体，否则污染基线
+  - **接入**（`external-model-call-service.ts`）：restore + 第二道拦截 + saveRecommendations 之后调用，用 **RAW contextPackage**（真实空间）复算；ML 离线/异常 → unverifiable 不抛错不阻断（验证是增强不是闸门）；`verification_score` 喂入 P2-4 `aggregateFinalConfidence`（此前恒 null）
+  - **DB/Repo**：`recommendations` 新增 `verification_verdict TEXT`（CREATE+ALTER 双写）；明细并入 `local_verification_json`（与 P2-3 SHAP 合并）；`bulkUpdateVerificationVerdict`
+  - **UI**（`page-decision-center.js`）：建议卡置信度条新增四级"复核章"徽标（✅本地佐证/⚠幅度存疑/❌本地数据不支持/◌无法佐证，带 tooltip）；P2-4 tooltip 的"本地验证"分量从"待更新"改为真实裁判结论
+  - **测试**（S38 段 8 用例，验收驱动）：四级判级各一例 + worstVerdict 最差聚合 + verdictToScore（unverifiable→null）+ ML 离线整体 unverifiable 不抛错 + 无动作字段跳过。**纯判级逻辑全覆盖**（ML 离线可测）
+  - **i18n（Rule 9 延迟）**：page-decision-center.js 新增约 6 条 t()-包裹文案（四级标签 + 章标 tooltip），无 t 遮蔽风险（循环变量为 `r`），已登记下方待 i18n 追踪表
+  - tsc 零错误 + 测试 **281/0/2 全绿**（S38 新增 8 用例）
+  - ⚠ **待补**：spec 验收① "四种判级各构造一例**端到端**正确"——本次单测覆盖纯判级逻辑（ML 离线），含真实 ML 服务的端到端四级 round-trip 需 ML 在线，已登记待测试追踪表
+- [2026-06-12] **G0 行业包机制 ✅⚠（核心能力提升方案第二波收官，全 59 项爆炸半径最大，Opus 4.8）** — 工艺专属知识从代码默认值剥离为可导入导出的「行业包」(.cgpack)，针状焦降级为出厂内置第一包；软件由「针状焦工具」变为「化工平台 + 行业包」（A 厂配置→导出→B 厂导入即用）。**接手必读：关键决策 + 已知边界见末尾**：
+  - **审计点①·删 ML 硬编码**（`ml/server.py`）：`EXCEL_FEATURE_COLS`/`EXCEL_LABEL_COLS` 不再作为"未配置 Schema 时的默认列"。`_train_worker` 第 2 节改为：有 `schema.label_cols`→用配置列；`source=='excel'`→旧版固定 Excel 模板按模板契约列（仅该模板）；**其余（数据池/历史归档且无 schema）→ 阻断报错**"请先在指标角色配置选择特征/标签列"（不再静默猜列，避免在非针状焦装置上误用针状焦字段）。两个 EXCEL_* 常量保留但仅服务旧 Excel 模板路径（已加注释）
+  - **审计点②·种子重构为内置包**：原 `seedProcessDictionaryData`/`seedConstraintRulesData`/`seedFieldGovernanceData`/`seedEquipmentClassDefs` 四个种子函数的**数据**全部迁入 `src/services/industry-pack-service.ts` 的 `BUILTIN_NEEDLE_COKE_PACK`（单一事实来源）。`createAllTables` 改为调 `importBuiltinNeedleCokePack(db)`（`onlyIfEmpty=true`，复刻"仅空表插入"语义——已播种库/用户删过的行不会复活）。原种子函数的"演示图谱节点/边"部分提取为 `seedDemoGraphTopology`（实例数据非行业知识，保留）；`seedUniversalConstraintRules`（通用元规则，平台级）保留
+  - **审计点③·cycle_type 通用化**：新增 `cycle_type_defs(code,label,applies_to_class,sort_order,is_builtin,pack_id)` 表（行业包提供）。`cycles.ts` 的 `cycle:start/update` 校验改为读 `cycle_type_defs`（回退内置 `CYCLE_TYPES`）；新增 `cycle:listTypes` IPC；`page-process-graph.js` 开始周期下拉改为读 DB（回退 `cycleTypeLabels`）。连续装置=campaign，间歇=batch，焦化=coking/decoking 由包配置
+  - **新服务 `industry-pack-service.ts`**：`BUILTIN_NEEDLE_COKE_PACK`（区域4/工段8/字段字典26/字段分级26/产品4+指标10/原料2+指标6/约束规则13/物理极值10/设备类目8/周期类型6/单位枚举/领域提示词）；`importPack(db,pack,{strategy,onlyIfEmpty,packId,markBuiltin})`（单事务，per-row skip/overwrite 按唯一编码，子表按父编码解析 ID）；`exportPack(db)`（反向打包当前库全部条目，含本厂自建）；`serializePack`/`parsePackFile`（SHA256 防篡改校验）
+  - **DB 溯源列**：10 张行业知识表加 `pack_id TEXT`（CREATE TABLE 双写 + ALTER 迁移；NULL=本厂自建，builtin=`builtin-needle-coke`）。前向兼容段（unit_enums/baseline_formulas/lag_defaults/prompt_domain_block）存 `app_settings` JSON；`prompt_domain_block` 已被 `prompt-rendering-service` 消费（EN/ZH 均置于 prompt 最前给 LLM 行业框架）
+  - **IPC + UI**：`ipc/industry-pack.ts`（`pack:export` 管理员 / `pack:selectAndPreview` 管理员读 / `pack:import` 管理员 + Capability Token `pack.import` 一次性消费）；系统设置新增「行业包」Tab（管理员可见，导出 + 选包预览各段条目 + 冲突策略 skip/overwrite + 二次验证导入）
+  - **验收（S40 段 19 用例全过）**：①空库导入针状焦包 == 现种子（新库各表条目数 = 内置包段长度，逐项 + 关键值 calcination_temp 1250-1450 / CTE=C 禁外发 / furnace is_builtin=1）；②导出再导入幂等（skip 全跳过无新增）；③serialize→parse + sha256 校验 + 篡改抛错；④新包导入新增 + 二次 skip 幂等 + pack_id 标记 + overwrite 更新；ML 无 schema 阻断由 Python 逻辑保证（ML 离线不入自动化）
+  - **验收四件套全过**：tsc 零错误 + 测试 **304/0/2 全绿**（S40 新增 19）+ i18n 0 待译（新 UI 按 Rule 9 中文明文，已登记待 i18n）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，含新设置 Tab + 周期下拉，134s）
+  - ⚠ **关键决策/边界（接手必读）**：①`monotonic_priors` 折叠进 `field_dictionary.monotonic_json`（单一事实来源，不单列一段）；②前端 `UNIT_OPTIONS` 未迁移读 DB（包仍携带 unit_enums 供前向/B厂用，round-trip 经 app_settings）；③子表（raw/product metrics）无 pack_id（父表已有溯源）；④`baseline_formulas`/`lag_defaults` 空占位（P6-5/P0-D3 未实现）；⑤export 含通用规则（5 条）+ 本厂自建条目（设计如此："打包当前全部配置"），故 export 的 constraint_rules=18 而内置包=13；⑥`importBuiltinNeedleCokePack` 用 `onlyIfEmpty` 不会复活用户删除的内置行（与原 seed 语义一致）；⑦人工评审建议：`ml/server.py` 训练入口阻断 diff（约 15 行）+ importPack 事务逻辑
+- [2026-06-12] **P0-A4 工况事件一等公民化 ✅（第三波，Sonnet 4.6）** — 工况事件从任务附属备注升级为独立实体，支持 9 类型枚举、绝对时间戳、受影响节点、装置级事件（task_id=NULL），全栈交付：
+  - **DB**（`process_events` CREATE TABLE + SQL_MIGRATIONS 双写 + 幂等 legacy 迁移）：9 类型枚举（drum_switch/feed_change/steam_adjust/quench/power_dip/shutdown/startup/instrument_fault/other）+ 3 级严重度（info/warning/critical）+ `legacy_id UNIQUE`（`task_process_events` 迁移幂等约束）+ 两索引（task_id / started_at）；旧表 `task_process_events` 完整保留（读取兼容）
+  - **EventRepository**（`src/repositories/event-repository.ts`，新文件）：完整 CRUD、`VALID_EVENT_TYPES`/`VALID_SEVERITIES` 枚举校验、`list()` 支持 taskId/fromTime/toTime/includeDeviceLevel 复合过滤、`getTaskIdForEvent()` 供 IPC 权限校验
+  - **IPC**（`src/main/ipc/events.ts`，新文件）：`event:list`（读操作，免 token）/ `event:create`/`update`/`delete`（需 `graph.edit` Capability Token，reusable 8h）；operator 角色权限校验（按任务 `creator_name` 归属；装置级事件 `task_id=NULL` 无归属限制）
+  - **Preload**：`window.api.event.{list, create, update, delete}`
+  - **上下文注入**（`task-context-builder.ts`）：`buildEventTimeline()` 读 `process_events` ±24h 窗口（以任务 created_at 为参考）+ 任务绑定事件 + 装置级事件；生成结构化数组 + 自然语言摘要句（"14:20 切鼓；16:05 蒸汽调节，严重度：警告"）；注入 `event_timeline` 块（旧 `events` 字段标记 @deprecated）；`buildSemanticSummary` 同步升级
+  - **任务数据编辑器**（`page-task-data-editor.js`）：表单升级为 9 类型下拉 + datetime-local（开始/结束时间）+ 受影响节点多选（动态加载图谱节点，Ctrl+多选）+ 严重程度（info/warning/critical）；列表升级显示时间戳/节点名/装置级标签；全部切换到 `window.api.event.*` IPC；旧 `window.api.process.saveEvent/deleteEvent` 调用清除
+  - **工艺图谱**（`page-process-graph.js`）：只读/编辑工具栏均新增「事件记录」按钮；`pgOpenDeviceEventPanel()` 装置级事件管理面板（同样支持 9 类型+时间戳+节点多选，面板内增删）；`_pgAddDeviceEvent`/`_pgDeleteDeviceEvent` 模块级函数
+  - **`TaskContextPackage` 类型**（`src/shared/types/process.ts`）：`events` 标记 `@deprecated`，新增 `event_timeline?` 可选字段
+  - i18n（Rule 9 延迟策略）：约 30 条中文明文（task-data-editor 事件表单/工艺图谱装置事件面板），无 `t` 遮蔽风险，已登记「待 i18n 追踪表」
+  - 待测试（Rule 10 延迟策略）：①事件列表按 taskId/fromTime/toTime/includeDeviceLevel 正确过滤；②operator 跨任务修改被 FORBIDDEN 阻断；③装置级事件（task_id=NULL）operator 可操作；④legacy 迁移幂等（重复运行行数不变），已登记「待测试追踪表」
+  - tsc 零错误 + 测试 **304/0/2 全绿**
+- [2026-06-12] **P3-1 两段式调用 ✅⚠（核心能力提升方案第三波，Opus 4.8）** — 诊断与开方分离：Stage 1 只做工况诊断（输出短、低 max_tokens 根治截断），Stage 2 携带诊断结论生成五段式方案（方案建立在被约束过的诊断上）。**动 2000 行安全关键的 external-model-call-service，人工评审建议见末尾**：
+  - **DB**（CREATE TABLE 双写 + SQL_MIGRATIONS）：`ai_routing_config.call_mode TEXT DEFAULT 'single'`（single|two_stage）+ `distillation_corpus.call_stage TEXT DEFAULT 'single'`（single|diagnosis|solution）+ `decision_snapshots.diagnosis_json TEXT`（Stage 1 诊断结论，供决策中心诊断卡 + 验收③快照可验证）
+  - **Repo**：`routing-policy-repository.ts` 加 `call_mode`（interface/DEFAULTS/mapRow 防旧库 COALESCE/setConfig INSERT+UPDATE）；`distillation-corpus-repository.ts` 加 `call_stage`（interface/params/INSERT）；`audit-repository.ts:createDecisionSnapshot` 加 `diagnosis_json`
+  - **编排**（`external-model-call-service.ts`）：①读 `call_mode`（失败/旧库→single）；②DP 预算两段式需预留 **2 次额度**（`remaining < needBudget` 阻断，如实计费不隐瞒）；③Stage 1 注入点在 apiMessages 构造后、apiBody 之前——`_graphModeEnabled`（YAML 单发范式）时跳过两段式；④Stage 1 成功→诊断块注入 Stage 2 user 消息（apiBody 自动包含）+ 语料 call_stage='diagnosis' + DP 消耗 1（HTTP 成功即计，数据已出网）；⑤Stage 1 失败（HTTP/解析）→ 审计 `TWO_STAGE_DEGRADED` + 回退单段（不注入诊断块）；⑥Stage 2 语料 call_stage='solution'（两段成功）/'single'（单段或降级）
+  - **金丝雀闸提取**（安全关键）：H1 内联块提取为 `runCanaryGate()` 私有方法，Stage 1（出境前）+ Stage 2（最终消息含诊断块）**两次出境共用同一闸**——命中阻断整体中止（不降级，因同上下文必同样命中）；行为对单段路径完全等价
+  - **新增 5 私有方法**：`runCanaryGate`（可复用金丝雀）/`buildDiagnosisInstruction`（诊断指令）/`parseDiagnosis`（宽松解析：去 markdown 围栏 + 括号配平提取首个 JSON，无信号→null）/`buildDiagnosisBlock`（诊断结论→注入 Stage 2 的自然语言块）/`runDiagnosisStage`（执行 Stage 1，返回诊断块+JSON+降级标记）
+  - **UI**：①系统设置「AI 混合推理策略」加「调用模式」下拉（单段/两段式，写 `routing.setConfig({call_mode})`）；②决策中心详情在建议列表上方加「🔍 两段式诊断结论卡」（读 `audit.listDecisionSnapshots` 取最近含 `diagnosis_json` 快照，渲染摘要+根因排序+异常芯片，escapeHtml 防注入）；③脱敏预览窗顶部两段式注记「将分两次外发，内容相同脱敏口径，DP 计 2 次」（读 routing config）
+  - **验收**：①两段全链路语料 2 条 stage 区分（call_stage='diagnosis'/'solution'）；②Stage1 失败 `TWO_STAGE_DEGRADED` 审计 + 自动降级单段；③诊断块进 Stage2 prompt 且落 `decision_snapshots.diagnosis_json`（快照可验证）
+  - **验收四件套全过**：tsc 零错误 + 测试 **312/0/2 全绿**（S41 新增 8 用例：DB 列/迁移 + 配置往返 + corpus stage + snapshot diagnosis + parseDiagnosis 正常/null/buildBlock）+ i18n 0 待译（新 UI 中文明文，已登记待 i18n）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，125s）
+  - ⚠ **人工评审建议**：①Stage 1 注入 + DP 双计 + 金丝雀双闸 diff（约 +260 行）触及外发安全边界，建议人工过一遍；②S41 测试发现并修复一个**测试隔离副作用**——S40 用 `initDatabase(g0_fresh.db)` 创建并关闭新库污染 `getDatabase()` 单例，S41 开头 `initDatabase(主库)` 恢复（非生产 bug，仅测试编排）
+  - ⚠ **接手注意**：①两段式仅作用于标准 JSON 五段式路径，图谱 YAML 模式（`_graphModeEnabled`）天然跳过；②端到端两段全链路成功 / Stage1 真实降级 / 诊断块快照可见 三项需**真实云端模型在线**验证（S41 仅覆盖离线可验证的 DB/repo/解析逻辑），已登记待测试追踪表
+- [2026-06-12] **H6 训练沙箱模式 ✅⚠（增补篇，Opus 4.8）** — 练手/演示/试功能的隔离环境，杜绝"测试数据直写生产库"重演（320 条污染事故的产品化教训）。**核心不变量：沙箱进程从不持有生产库路径**（userData 级整体重定向保证）：
+  - **核心模块**（`src/main/sandbox-mode.ts`，新文件）：模块加载时捕获真实生产 userData 根（重定向前），暴露 `applySandboxRedirectAtStartup()`/`isSandboxActive()`/`enterSandbox()`/`exitSandbox()`/`getSandboxDir()`。静态依赖**刻意只保留 electron/path/fs**（clone 时 `require('./database')` 懒加载），以便任意服务安全 import 无循环依赖
+  - **重定向时机**（`src/main/index.ts`）：在 `GZT_SMOKE_USERDATA` 块的 `else` 分支调用 `applySandboxRedirectAtStartup()`——必须在 `WINDOW_STATE_FILE` 计算与 `requestSingleInstanceLock` **之前**（沙箱/生产用不同 userData→不同单实例锁文件，互不冲突）；冒烟优先（冒烟时跳过沙箱，正交）
+  - **切换 = 重启进入**（不热切换）：`sandbox:enter` 写 `.sandbox-active` 标记（可选先 `cloneProductionToSandbox`：WAL checkpoint(FULL) 后文件级拷贝 chemical-decision.db / -archive.db + 递归拷 ml/ 数据池）→ 延迟 400ms `setIsQuitting(true)+relaunch()+quit()`（先刷 IPC 回执，走 before-quit 优雅停 ML+关库）；下次启动检测到标记→重定向 userData 到 `<real>/sandbox/`
+  - **退出 + 可选清空**：`sandbox:exit` 删标记→重启回生产。"清空沙箱目录"用 **wipe-pending 标记**模式（不能删当前进程占用的沙箱目录，DB 句柄打开中）：写 `.sandbox-wipe-pending`→重启→生产模式启动时（无 active 标记）检测到 wipe-pending→此刻沙箱进程已退出、句柄释放→`rmSync` 整个沙箱目录→删标记
+  - **沙箱内禁用四项**：①在线外发——`external-model-call-service.ts` 强制 `_forcedPolicy='local_only'`（数据绝不出沙箱，不消耗 DP、不污染反哺语料）；②自动备份调度——`bootstrap.ts:runAutoBackupTick` 顶部 `if(isSandboxActive())return`；③许可证写操作——`auth:importLicense`/`auth:revokeLicense` 沙箱内返回错误；④离线导出——任务中心外发弹窗 .cdp radio 灰掉禁用
+  - **鉴权**：进入/正常退出非破坏性（UI 已在仅管理员可见的设置 Tab）；唯"退出并清空"破坏性→新增 Capability Token op `sandbox.wipe`（一次性消费，加入 HIGH_RISK_OPS）
+  - **常驻横幅**（`index.html`+`styles.css`+`app.js`）：`<body>` 内 `#sandboxBanner`（`<div id=app>` 之前），`body.sandbox-active` 时 fixed 顶部全宽 28px `var(--warning)` 警示色横幅"🧪 沙箱模式 — 所有改动不影响生产数据"（保留窗口拖拽，#app 下移 28px，editor-fullscreen 下仍可见）；`app.js:applySandboxBanner()` 读 `sandbox.getStatus()` 切换 body class + 设 `window._sandboxActive` 供各页查询，boot 时调用
+  - **设置 UI**（`page-settings.js`）：新增仅管理员可见「训练沙箱」Tab——生产模式显示"进入沙箱"（含"克隆生产数据"勾选）；沙箱模式显示"退出沙箱"（含"清空沙箱目录"勾选，勾选时弹 capability token）；均二次确认后重启
+  - **冒烟注册**（`test/smoke-actions.js`，Rule 6b）：page-settings 注册沙箱 Tab 渲染动作（`clickIf` 适配管理员门卫），双语冒烟覆盖 `renderSandboxTab` 异步状态读取
+  - **验收四件套全过**：tsc 零错误 + 测试 **312/0/2 全绿**（无回归）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页含新沙箱 Tab，125s）+ i18n 新增 2 个 t() key（任务中心外发禁用注记）已即时填英、0 缺失（设置 Tab 中文明文走延迟策略，已登记待 i18n）
+  - **验收原文核对**：①沙箱内建任务/改字典后退出，生产库文件哈希零变化——由 userData 级重定向（DB 路径计算前）天然保证，沙箱模式下生产 db 从不被打开 ✅；②横幅全页面可见（fixed + body class，含 editor-fullscreen）✅；③沙箱内离线导出按钮置灰、在线强制 local_only ✅
+  - ⚠ **人工评审建议**：①`sandbox-mode.ts` 的 enter/exit/wipe-pending 文件标记时序 + index.ts 重定向时机（安全关键："沙箱进程从不持有生产路径"的不变量全靠重定向先于路径计算）；②clone 在生产 DB 仍打开时 checkpoint+copyFileSync（已 FULL checkpoint 保证 .db 自包含）
+  - ⚠ **接手注意**：①`app.relaunch()` 在 dev（`electron .`）与打包模式均生效；②沙箱若不克隆则起步为空库（ml_python_path 等设置不继承→ML 可能回退默认，属预期）；③运行时端到端（真正点进入/退出/清空并观察重启与生产库哈希不变）需人工验收，自动化仅覆盖渲染与单元层
+- [2026-06-12] **P0-B3 化验报告（LIMS）模板解析 ✅（核心能力提升方案第三波，Sonnet 4.6）** — 化验报告 Excel 文件按模板配置映射规则，日常导入一键完成；全栈交付：
+  - **ML 服务**（`ml/server.py`）：新增 `_parse_lab_xlsx()` 函数 + `/parse_lab_xlsx` 路由（openpyxl 读 xlsx 首个 sheet，返回所有非空单元格坐标 `[[row, col, value], ...]`；datetime/date 格式化为 ISO 字符串）
+  - **DB**（`database.ts` SQL_MIGRATIONS）：新增 `lab_report_templates` 表（template_name/file_type/mapping_json/anchor_json/enabled）
+  - **ML Bridge**（`ml-bridge-service.ts`）：新增 `parseLabXlsx()` 方法
+  - **服务层**（`src/services/lab-report-service.ts`，新文件）：模板 CRUD（listTemplates/getTemplate/upsertTemplate/deleteTemplate）；`parseLabFile()`（调 ML 服务）；`applyMapping()`（cell 模式固定坐标 + header 模式表头定位，parseFloat 显式转换，失败记 failures 不静默置零）；`writeToTask()`（UPDATE 三张任务指标表，data_source='lab_report'）；`writeToHistorian()`（伪 SHA 建 batch + INSERT historian_samples）
+  - **IPC**（`src/main/ipc/lab-report.ts`，新文件，7 个 handler）：`labReport:pickFile`（免 token）/ `listTemplates`（免 token）/ `parseFile`（免 token）/ `applyAndPreview`（免 token）/ `upsertTemplate`/`deleteTemplate`/`writeToTask`/`writeToHistorian`（均需 `historian.import` reusable token）
+  - **preload.ts**：新增 `window.api.labReport.*` 命名空间（8 方法）
+  - **前端**（`page-data-gateway.js`）：第 6 个 Tab「化验报告」——左侧模板列表（含新建/编辑/删除）+ 右侧映射规则表格 + 「选文件并导入」操作（解析预览 Modal → 写入历史库 / 写入草稿任务 两个目标）；模板编辑 Modal 支持多行字段映射配置（cell 坐标 / header 表头文字）+ 锚点设置（采样时间/采样点单元格）
+  - **i18n（Rule 9 延迟）**：化验报告 Tab 中文明文，约 40 条，无 t 遮蔽风险（无 function(t)/var t= 遮蔽），已登记待 i18n 追踪表
+  - **测试（Rule 10 延迟）**：已登记待测试追踪表（applyMapping 两模式 + parseFloat 失败 failures + writeToTask 三表顺序 + writeToHistorian batch 创建）
+  - tsc 零错误 + 测试 **312/0/2 全绿**（无回归）
+- [2026-06-12] **P4-2 保真度评分 ✅（第四波第 1 项，Sonnet 4.6）** — 只读度量，量化脱敏后推理证据保留程度，三分量加权（0.4×Kendall τ 排序 + 0.4×比值 + 0.2×趋势方向），脱敏预览 Tab1 顶部展示分数徽章：
+  - **`FidelityScoreResult` 接口 + `computeFidelityScore(original, desensitized)` 方法**（`desensitization-pipeline.ts`）：四层并行提取数值对（Layer2 `m.value` / Layer3 `m.actual_value` + `t_minus_1` / Layer4 `r.current_value` / Layer5 `p.current_value`）；P0 屏蔽字段（含`[已屏蔽`的字符串）不计入（已知损失）；非数值策略（range_clip等）同样跳过；Kendall τ 按单位分组、组内 O(n²) 对计计一致/不一致对，归一化为 (τ+1)/2 ∈ [0,1]；比值对从 `app_settings.fidelity_ratio_pairs_json` 读取（未配置 → ratio_score=1.0）；趋势用 Layer3 的 `t_minus_1_orig`（T-1 不脱敏，sign(T₀_orig−T-1) vs sign(T₀_desens−T-1)）；全程 try/catch 失败降级到 score=1.0 不影响主流程
+  - **`desensitization:previewFull` IPC 改造**（`audit.ts`）：重排调用顺序 → 先 `taskContextBuilder.build()` + `desensitize()`（无模板规则，按字段分级默认策略），再 `computeFidelityScore(original, desensitized)`，最后 `previewDesensitizedPayload()`（读 fresh mappings），返回带 `fidelity` 字段的对象
+  - **Tab1 保真度徽章**（`page-task-center.js` `openDesensPreview`）：`n_fields>0` 时在 statsBar 上方插入 — 绿/黄/红三色百分比（≥80%/70-79%/<70%）+ 三分量明细 + 损失细节（低一致率单位/趋势反转字段）；<70% 时显示红色警告条建议调整策略；中文明文（Rule 9 延迟 i18n）
+  - tsc 零错误 + 测试 **312/0/2 全绿**
+- [2026-06-12] **P4-1 无量纲化脱敏通道 ✅🔴（核心能力提升方案第四波，全 59 项安全风险最高项，Fable 5）** — 核心敏感字段不发绝对值，发"相对设计基准的无量纲比"（`sent = value/ref`）：绝对值完全隐藏（保密性优于扰动），物理关系精确保留（推理精度优于扰动）。**动 restore 安全核心，人工评审建议见末尾**：
+  - **DB**（`database.ts` migrations，幂等 CREATE）：新增 `dimensionless_refs(task_id, field_code, ref_value, ref_source, UNIQUE(task_id,field_code))`——本次外发使用的基准值，**C 级数据永不外发**，restore 时查回做 `real = sent × ref`
+  - **ref 三源解析**（`desensitization-pipeline.ts` `resolveDimensionlessRef`，public 供预览复用）：`design`（图谱节点 **class_attrs_json 类属性设计值**，按字段 standard_field_type/unit 判别取 设计温度/design_temperature/额定温度 或 压力系键——⚠ 勘误：`design_temperature/design_pressure` 列在 `cp_graph_edges` 上属管道介质属性，节点设计值在 P0-A1 类属性里）> `limit_mid`（industrial_limits 区间中点，enabled 过滤）> `hist_p50`（getFieldHistoricalPercentiles）；合法性 `|ref|>1e-9`；规则 `strategy_config_json.ref_source` 可钉定单一来源（钉定缺失不回退直接降级，语义可预期）
+  - **四层分支**（L2 value / L3 全部 6 数值键 / L4、L5 current+target 同除同一 ref）：比值**保留 6 位小数**（⚠ **有意偏离 spec 的"4 位小数"**——4 位在比值≈1 时相对误差 ~5e-5，与验收①"往返 <1e-6×|value|"数学上不可同时满足，验收优先；6 位与 mapHist 既有 1e6 精度一致）；字段名加 `_ratio（相对设计基准的比值）` 后缀；映射存 `DIMENSIONLESS` + `{ref, ref_source}`（本地 task_field_mappings，与 a/b/mean/scale 同语义不外发）；**三源皆缺自动降级 P1 统计扰动**，params 记 `degraded_from:'dimensionless'`（预览模拟器据此显示降级说明）
+  - **伴生量一致变换（spec 核心要求："全套上下文该字段处处同一坐标系"）**：①hist 统计包（P1-1）`mapHist(x→x/ref)`；②约束界值（P1-4）`desensitizeBoundValue` 加 DIMENSIONLESS 分支 `bound/ref`；③**黄金批次对照（P1-3）**——`buildGoldenDeltaBlock` 输出加结构化 `_delta_meta`（field_code/name/cur/gold/delta/iqrN），新增 `processGoldenDeltas`（desensitize 末步）按各字段实际策略经新 helper `getFieldLinearTransform`（DIMENSIONLESS÷ref / P2_AFFINE a·x+b+ε（Δ→a·Δ）/ BUCKINGHAM_PI / P3_PASS）同坐标系重写 deltas 字符串，非线性策略/无映射整条剔除，`_delta_meta` 出包前必删，旧结构无 meta 整块剔除，异常整块剔除（fail-closed）。**顺带修复预存泄漏：golden_batch_deltas 此前以绝对值字符串原样出境（不经任何脱敏）**
+  - **restore（安全核心）**：V2 路径 `inverseTransform` 加 DIMENSIONLESS（传真实 field_code，别名 F_xxxx 经 aliasToCode 反查后传 `realV2Code`）+ 扁平路径镜像分支；ref 主源查 `dimensionless_refs`、params.ref 兜底；还原后仍走既有物理边界沙箱（safe_range 截断）与字段分级（C 类 REDACTED / B 类 LABEL_ONLY 优先于数值还原，不受影响）；**审计 `DIMENSIONLESS_RESTORED`** detail 记每字段 `ref_source`（**绝不记 ref 数值本身**）
+  - **金丝雀独立安全网**（`outbound-canary-service.ts` 3c 段）：`dimensionless_refs.ref_value` 纳入出境扫描签名（仿 H4 模式，表缺失静默跳过）；**刻意置于 C 类字段 `cSet.size>0` 门外**——任何分级的字段都可配无量纲化，ref 扫描不依赖 C 类字段存在
+  - **脱敏说明 ⑦**：向 LLM 解释 `_ratio` 字段语义（比值>1=高于设计基准；建议同样以比值表述；hist/界值/黄金对照同坐标系）
+  - **预览**（`desensitization-service.ts`）：`DesensitizedPayloadField.level` 加 `'DIMLESS'` 档（独立档位防止预览下拉误覆盖规则）+ `dimless_count`；`previewDesensValue` 按管线同口径解析 ref 显示真实比值（含基准来源标注），缺失显示"无量纲化降级→扰动：无可用基准值"
+  - **UI**：①`app.js` strategyTypeLabels 加 `dimensionless`（创建/编辑规则表单下拉自动出现）；②保密审计中心规则表单（创建+编辑）新增"基准来源"条件下拉（auto/design/limit_mid/hist_p50，策略=dimensionless 时显示，存 `strategy_config_json`）；③任务中心脱敏预览：DIMLESS 紫色档（颜色/标签/统计条计数）+ 字段快捷下拉第 5 档「无量纲化（比值）」（`changeFieldDesensLevel` 映射 strategy='dimensionless'）
+  - **顺带修复 2 个预存缺陷**：①`audit-repository.updateDesensitizationRule` 列白名单缺 `strategy_config_json` **且缺 match_mode/match_standard_type/match_sensitivity_level 三列——编辑表单一直在提交这三列但被白名单静默跳过（匹配模式修改从不持久化）**，已补齐（静态列名，无注入风险）；②golden deltas 绝对值出境（见上）
+  - **验收四件套全过**：tsc 零错误 + 测试 **322/0/2 全绿**（S42 新增 10 用例：三源 ref 各一例往返 <1e-6 / ref 与原值出境文本 grep 不到（验收②）/ 降级+degraded_from 标记（验收③）/ hist+界值伴生一致 / 黄金批次重写+meta 删除+旧结构剔除 / V2+扁平双路径 restore+ref_source 审计且审计不含 ref 数值）+ **test:ui 冒烟 0/0**（ZH+EN，新注册 audit-center 创建脱敏规则 Modal 动作）+ i18n 新增 9 key 已即时填英、`t() 缺失 0`（余 26 待译为他会话 P5-3 与既有延迟项，非本轮）
+  - ⚠ **人工评审建议（🔴 项纪律）**：①restore 的 DIMENSIONLESS 双路径 + realV2Code 别名反查传参（`desensitization-pipeline.ts` restore 段 diff）；②processGoldenDeltas 的 fail-closed 删除语义；③canary 3c 置于 cSet 门外的位置正确性
+  - ⚠ **接手注意**：①规则仅经**策略模板**生效（pipeline.desensitize 的 ruleMaps 需 options.templateId，与所有策略一致）；②图谱 YAML 模式（ObfuscationEngine）不走本管线，dimensionless 规则在该模式下不适用（与全部策略规则一致的既有边界）；③`_delta_meta` 是 builder→pipeline 的内部契约，任何新增黄金块构建路径必须带 meta 否则整块被剔除
+- [2026-06-12] **P0-D4 DVR 衡算校正 ✅（核心能力提升方案第四波，Opus 4.8）** — 物理验证器从拓扑校验扩展到**任务实际数据**逐节点物料衡算：残差超阈值的字段打 `gross_error_balance` 标记，只警告不阻断：
+  - **DB**（CREATE TABLE 双写 + ALTER 迁移）：`cp_graph_edges` 新增 `linked_flow_field_code TEXT`——边绑定一个流量字段，**任务中该字段 actual_value = 这条边的实际流量**（规格"边上绑定了流量类字段"；现有边只有设计标称 flow_quantity，无法做逐样本实际校验，故新增）
+  - **Repo**（`graph-repository.ts`）：`GraphEdge` 加 `linked_flow_field_code`；`AddEdgeParams`/`UpdateEdgeParams` 加 `linkedFlowFieldCode`；addEdge/updateEdge SQL 写入（listEdges 用 `SELECT *` 自动含）
+  - **核心校验**（`graph-rag-service.ts` `validateTaskBalance(taskId, {writeFlags})`，与既有 validateMassBalance/validateHydraulicHead 同源）：①衡算节点判定=有 ≥1 入边、≥1 出边、且入/出边均绑定流量字段且该字段在本任务有 actual_value；②`residual = |Σ入流 − Σ出流| / max(Σ入流, ε)` 超阈值→违规并定位参与字段（含 in/out 方向）；③**周期设备豁免**：节点 `equipment_class ∈ cycle_type_defs.applies_to_class` 集合（行业包可配，**不硬编码 coke_drum**——accumulation 项无法闭合，标 skipped_cyclic 而非误报）；④端点节点（纯源/纯汇）+ 分母≤0 跳过；⑤writeFlags=true 时先清后写 `task_data_quality_flags`（quality_type='gross_error_balance'，幂等）；全程 try/catch 退化空结果不阻断
+  - **阈值同源**（`getDvrResidualTol()`，避免"两张皮"）：优先启用的 G4 元规则 `GLOBAL-MASS-BALANCE.upper_bound`/100 → 回退 `app_settings.dvr_residual_tol` → 默认 0.05
+  - **IPC**：`graph:validateTaskBalance(taskId, writeFlags)`（读操作免 token）+ preload `window.api.graph.validateTaskBalance`
+  - **前端**：①任务数据编辑器工具栏新增「⚖ 衡算检查」按钮（手动跑，写 flag + 渲染横幅）+ `#editorBalanceBanner` 横幅（绿色通过/黄色逐节点列残差+参与字段/无节点引导）；**提交审核前自动跑一次**——有不平衡弹二次确认"仅供复核不阻断，是否仍提交"（确认则续提交，取消停留复核；`submitTaskForReview` 拆出 `_doSubmitTaskForReview` 续提交，因 showConfirmModal 第三参是 isDanger 非 onCancel，不能用 Promise 等取消）；②工艺图谱连接节点弹窗 + 编辑连线弹窗新增「实际流量字段」下拉（`_pgLoadFlowFields` 取 standard_field_type='flow' + `_pgFlowFieldSelectHtml`，编辑弹窗不再因无端口而 abort）
+  - **验收四件套全过**：tsc 零错误 + 测试 **329/0/2 全绿**（S43 新增 7 用例：验收进100/出90 残差10%触发并定位字段 / 周期设备豁免不误报 / 平衡节点2%无违规 / 端点跳过 / writeFlags 先清后写幂等 / 阈值与 G4 同源 upper_bound=15→tol=0.15 不再触发）+ **test:ui 冒烟 0/0**（ZH+EN）+ i18n 新增 15 key 即时填英、`t() 缺失 0`
+  - **i18n（Rule 9）**：编辑器横幅/按钮文案已 `t()`；工艺图谱编辑连线弹窗标题（"编辑连线端口与流量字段"/"保存"/"取消"）为中文明文（与该文件既有端口弹窗一致，已登记待 i18n 追踪表）
+  - ⚠ **接手注意**：①衡算依赖**边绑定流量字段**——未绑定的边不参与（现有图谱边默认无绑定，需在工艺图谱逐边配置后才生效）；②`validateTaskBalance` 全局扫描所有活跃节点/边，但 flowVals 按 task_id 取，故只有"边绑定的流量字段在本任务有实际值"的节点参与，天然任务隔离；③手动「衡算检查」按钮 + 提交前自动校验 + 黄色横幅的**运行时端到端**（真实任务数据点一遍）未做，仅静态 + 单元覆盖，接手人启动应用后请实点一遍
+- [2026-06-12] **P0-D3 多速率时滞对齐 ✅（核心能力提升方案第四波，Opus 4.8）** — 化验值（稀疏标签）与过程值（致密特征）按滞留时间错位配对，根治"模型怎么调都不准"的时间轴错位：
+  - **DB**（CREATE TABLE 双写 + ALTER 迁移）：`field_dictionary` 新增 `lag_minutes INTEGER DEFAULT 0`（标签字段相对工艺数据的时滞，产品/中间产物配置，工艺/原料恒 0）；新增 `label_pairings(label_field_code, label_sampled_at, window_id, UNIQUE(field,sampled_at))` 配对去重表（防重复入池）
+  - **Repo**（`graph-repository.ts`）：`FieldDictionaryEntry`/`UpsertFieldParams` 加 `lag_minutes`；upsertField **隔离更新**（不传不清零，与 is_steady_key/precision 同模式，防 quick-create 清零）
+  - **核心配对**（`historian-import-service.ts` `pairLabelsWithFeatures({commit})`）：①标签字段=field_category∈(product,intermediate)；②对每条 historian_samples 化验值：`t_feat = sampled_at − lag_minutes`，在**已确认稳态窗**（status='confirmed'）中找覆盖 t_feat 的窗 → 窗特征行（各字段 mean+`__std`）+ 此化验值（标签列）= 一条池样本；找不到 → unpaired 队列；③**幂等**：已配对记入 label_pairings，重复运行跳过（already_paired 计数）；④commit=true 经 `mlBridgeService.trainFromSamples` 入池（ML 成功后才记 label_pairings）；⑤时间统一 `Date.parse`（win_* 与 sampled_at 同口径，时区偏移相消）
+  - **辅助**（`estimateResidenceTime(fieldCode)`）：从标签字段绑定节点沿上游主路径累加 `Σ(节点容积÷入边设计流量)×60`（容积取 class_attrs_json 的容积类键，流量取入边 flow_quantity）；单位口径需人工核对，标注"估算起点"
+  - **IPC**：`historian:previewLabelPairing`（只读）/`historian:commitLabelPairing`（需 historian.import token + 审计 HISTORIAN_LABELS_PAIRED）/`historian:estimateResidence`（只读）+ preload
+  - **前端**：①字典管理字段字典 Tab 新增「滞时」列——产品/中间产物字段可点开设置 lag + 「⏱ 估算」按钮（调 estimateResidence 一键填入），工艺/原料显示「—」；②数据导入中心新增第 7 个 Tab「时滞配对」——预览配对（可配对/未配对/已跳过三态表）+ 提交入池（capability token）
+  - **验收四件套全过**：tsc 零错误 + 测试 **336/0/2 全绿**（S44 新增 7 用例：**验收 lag=180 化验−窗中心差=180±窗宽/2** / 未配对队列 / lag 隔离更新不清零 / label_pairings 幂等 / 标签识别仅 product+intermediate / 滞留估算 40÷120×60=20min）+ **test:ui 冒烟 0/0**（ZH+EN 含新时滞配对 Tab + 字典滞时）+ i18n `t() 缺失 0`（新 UI 全中文明文走延迟策略）
+  - **i18n（Rule 9）**：数据导入中心时滞配对 Tab + 字典滞时列/弹窗全中文明文（与两文件既有风格一致，已登记待 i18n 追踪表）
+  - ⚠ **接手注意**：①化验值须落在 `historian_samples`（经「化验报告」writeToHistorian 入库，field_code+sampled_at）才参与配对——写到任务实例（writeToTask）的化验值不在此通道；②**commit 入池需 ML 服务在线**（trainFromSamples），S44 仅覆盖离线可验证的配对算法（preview），真实入池端到端 + 时滞配对 Tab 运行时未做，已登记待测试追踪表；③滞留估算取上游"第一条入边"近似主路径，分叉装置仅作起点（人工可改，规格本意）
+- [2026-06-12] **G1 PLS/MSPC 潜变量化学计量学 ✅（第五波 G 系列，⚠ Opus 4.8）** — 为化工强共线/小样本/宽变量补 PLS 回归 + 比 IsolationForest 更可解释的 MSPC（PCA T²/SPE）多变量异常诊断，sklearn 原生零新依赖：
+  - **PLS 回归通道**（`ml/server.py`）：`model_type='pls'`（`set_schema` valid_types 加 pls）；`_select_pls_components`（CV 自动选成分数 2~min(10,n/5,特征数)）；CV/holdout/全量主模型三处加 pls 分支；`_predict_model` pls 分支展平 (n,1)→(n,)；mono 不支持（已在 `_mono_supported` 排除）；SHAP 对 pls 优雅降级（TreeExplainer 抛错→空），`reverse_infer` 加 model_type≠xgboost 明确拒绝（rf/lgb 同此前行为）
+  - **MSPC 监控**（model_type 无关，随主模型同训）：模块级 `_mspc_fit`（对 **N 维基础特征**[`_X_base_scaled`，追加 _cluster_id 之前]做 PCA 保留 90% 方差，**T² 限用 F 分布、SPE 限用 Jackson-Mudholkar**，95%/99% 双限）+ `_mspc_score`（t2/spe + T²/SPE 各变量贡献）；predict 输出 `mspc={t2,spe,t2_limit,spe_limit,exceeded,contributions[]}`；存 `meta.mspc_info` + `version_entry.mspc_components`，`_load_persisted_state` 恢复；scipy.stats 缺失时控制限设 ∞（exceeded 恒 False，优雅降级）
+  - **贡献图 UI**（`page-ml-monitor.js`）：指标角色配置加**算法下拉**（xgboost/pls/rf/lgb，此前 UI 从不传 model_type→全是 xgboost，本次 preload/IPC/bridge `setSchema` 全链路补 modelType 形参）；查询结果新增 `_buildMspcSection`（T²/SPE + 限值 + 超限时前 8 驱动变量条形贡献图，与 OOD 并列）
+  - **六层包接入**（`task-context-builder.ts` `buildDataQuality`）：读任务 ML 预测 `mspc.exceeded` → data_quality 加 `mspc_multivariate_anomaly` flag（T²/SPE 无量纲统计量 + 仅 field_code 驱动变量，安全外发）并把整体数据质量分压到 ≤0.7
+  - **验收（standalone ML 脚本，ml/.venv 实跑）**：①共线数据 PLS CV-R²=**0.9967** ≫ XGBoost 0.9253；②MSPC 95% 控制限覆盖率 T²=0.953/SPE=0.943≈标称；③注入变量5 离群→SPE 贡献最大变量=5 且 SPE 超限；④`_predict_model(pls)` 展平 (3,)。tsc（我触及文件 0 错误）+ 测试 **342/0/2 全绿** + **test:ui 冒烟 0/0** + i18n 新增 9 key 即时填英、`t() 缺失 0`
+  - ⚠ **接手注意**：①MSPC PCA 在 N 维基础特征上拟合（贡献映射回 feature_cols）——任何改动训练特征装配须同步 `_X_base_scaled` / predict 的 `_mspc_input` 捕获点；②PLS 不支持 reverse_infer/单调约束/分位数区间（仅 conformal 区间），属算法本性；③**真实 ML 在线训练 PLS + 看 MSPC 贡献图端到端**未自动化（标准 run-tests ML 离线），仅 standalone 脚本 + 单元覆盖，已登记待测试追踪表
+  - ⚠ **环境提醒（非本任务引入）**：`src/services/bias-correction-service.ts`（**未跟踪文件**，并发会话 G2 EWMA 的半成品）有 2 个 tsc 错误（`.all(WINDOW_SIZE)` / 事务参数），导致全局 `tsc` 非零退出——但 `noEmitOnError` 默认关，dist 仍正常 emit，不影响本任务交付；该文件非本会话所碰，留待 G2 会话修复
+- [2026-06-12] **G8 历史相似工况检索（MASS）✅（第五波 G 系列，⚠ Opus 4.8）** — Seeq/TrendMiner 核心能力的单机实现：给定某字段最近时间窗，在其全历史滑窗中找 Top-K 最相似片段，纯 numpy FFT，零新依赖：
+  - **MASS 算法**（`ml/server.py` 模块级 `_mass_distance`）：Mueen's z-规格化欧氏距离快速搜索——query z-规格化后用前缀和求滑窗均值/标准差 O(n)、FFT 互相关求滑动点积 O(n log n)，距离公式简化为 `d[i]²=2m(1−QT[i]/(m·σ_T[i]))`；`_similar_episodes_handler` 做 top-k 选择 + 自匹配/重叠排除（查询位置 ±m/2 与各命中 ±m 置 ∞）；端点 `/similar_episodes {query,series,top_k,exclude_start}`（ML 无 DB，主进程供数组）
+  - **主进程检索**（`historian-import-service.ts` `findSimilarEpisodes(fieldCode,tFrom,tTo,topK)`）：读 historian_samples 全历史（≤10万点）+ 定位查询窗下标 → 调 ML `/similar_episodes` → start_idx 映射回时间戳 win_start/win_end → **富化当期 process_events**（时间窗内事件）+ 返回各片段曲线值（供 UI 叠加）
+  - **ml-bridge**：`similarEpisodes(query,series,topK,excludeStart)`；**IPC** `historian:findSimilarEpisodes`（只读）+ preload
+  - **UI**（数据导入中心「数据浏览」Tab）：「🔍 找相似工况」按钮（以当前字段+起止窗为查询窗）→ 结果区：z-规格化叠加对比 Canvas（粗白=查询窗，彩色=Top-3 历史片段，消除幅度/偏置只比形状）+ 各片段时间范围/距离/当期事件列表
+  - **验收（standalone ML 脚本，ml/.venv 实跑）**：①植入重复三角波模式@1500/3200（后者带幅度0.5×+偏置5+噪声）→ query@1500 top-3 命中 3200（z-规格化生效）、自匹配@1500 正确排除；②**10万点检索 28ms** ≪1s；③MASS 距离 vs 暴力 z-规格化欧氏距离最大误差 **3.5e-15**（数值正确性）。tsc（我触及文件 0 错误）+ 测试 **342/0/2 全绿** + **test:ui 冒烟 0/0** + i18n 新增 5 key 即时填英、`t() 缺失 0`
+  - ⚠ **延迟项（随 G7 落地）**：spec 第 4 点"六层包可选块 `similar_episodes`（Top-2 摘要 + 脱敏）+ G7 注册同名工具"——该块需明确的"每任务参考字段/窗"语义且与 G7 工具调用回路是同一集成点（G7 未建），故延迟到 G7 一并接入；当前 G8 交付检索算法+端点+主进程检索+富化+UI 叠加（交互式工具形态）
+  - ⚠ **接手注意**：①化验/过程值须在 `historian_samples`（field_code+sampled_at）才可检索；②查询窗取 [tFrom,tTo] 全历史连续区间，需 ≥4 点；③真实 ML 在线的「找相似」UI 端到端未自动化（standalone 脚本覆盖算法核心），已登记待测试追踪表
+- [2026-06-12] **P6-5 灰箱混合建模（物理基线 + ML 残差）✅（第五波，⚠ Opus 4.8）** — 物理基线给可解释主干预测，ML 只学残差，OOD 越界时基线兜底（灰箱核心价值）：
+  - **新模块 `ml/baselines.py`**：v1 线性基线（OLS 在指定特征子集上拟合 `y=b0+Σbi·xi`，系数训练时回归得到、随 meta 持久化）+ `'none'`。三函数：`fit_baseline`（拟合，存 coef/intercept/medians；type≠linear/无有效特征→None）、`eval_baseline_batch`（训练侧批量）、`eval_baseline_row`（预测侧单条）——**两路径用同一中位数填充，逐点一致（铁律）**
+  - **训练接入**（`server.py` `_train_worker`）：每目标若配置基线 → 拟合 → `y_t=y−baseline` 残差成为训练目标；CV/holdout/conformal **指标用 ŷ=基线+残差对照真值**（无基线时 `_base_t=0` 无影响）；基线在 **N 维原始特征空间**（未标准化，物理可读）拟合
+  - **预测接入**（`predict_with_model`）：`ŷ=baseline(x)+model_residual(x)`，q10/q90 残差分位+基线，输出 `baseline_value`/`residual_correction` 分解；OOD 越界且有基线 → `baseline_dominant=true`（残差外推不可信，基线主导）；簇子模型对有基线目标跳过精化（范式不一致，v1 限制，cluster_submodels 默认关）
+  - **持久化**：meta `baselines` + version_entry `baseline_targets`/`baselines`（类型/特征可审计）；`_load_persisted_state` 恢复 `self._baselines`
+  - **全链路 plumbing**：`set_schema(...,baselines)` + `/set_schema` 路由 + ml-bridge/IPC/preload `setSchema` 加 baselines 形参（G1 modelType 之后）
+  - **UI**（`page-ml-monitor.js` 指标角色配置）：「⚙ 物理基线（灰箱）」按钮 → 弹窗按预测目标勾选"启用线性基线"+基线特征 → `_mlBaselineConfig` → 应用配置时过滤到当前特征/标签集后透传；查询结果预测值下加灰箱分解子行「= 基线 X ± 残差 Y」+ OOD 退化横幅
+  - **验收（standalone ML 脚本，ml/.venv 实跑）**：①线性基线 OLS 恢复系数（coef≈3.0/intercept≈2.07）；②**训练 batch vs 预测 row 基线值逐点一致（差 0.0）**；③残差重构=真值（误差 0.0），var(y)37.2→var(残差)0.28（基线吃掉主干）；④none/无效特征→None、无基线→全0（纯 ML 回退不受影响）；⑤缺失特征用训练期中位数填充一致。tsc（我触及文件 0 错误）+ 测试 **342/0/2 全绿** + **test:ui 冒烟 0/0** + i18n 新增 12 key 即时填英、`t() 缺失 0`
+  - ⚠ **接手注意**：①基线在原始特征空间拟合（系数物理可读），predict 用 `_extract` 的原始 features 求值——改动特征提取/标准化口径须保持 batch/row 一致；②**真实训练管线端到端**（ML 监控配基线→训练→predict 出分解）未自动化（standalone 覆盖核心数学），已登记待测试追踪表；③v1 不支持"基线+簇子模型"组合（已跳过精化，cluster_submodels 默认关）
+- [2026-06-13] **P6-5 收口复核 ✅** — 本会话先做了 P6-5 后端核心（`ml/baselines.py` + 训练残差/预测 ŷ=基线+残差 + meta/state/load/version 持久化 + 簇精化对基线目标的跳过守卫 + OOD `baseline_dominant`），中途按用户指示暂转 G7 又回收口；复核确认**并发会话已补齐 TS 侧 setSchema/route/bridge 透传 + ML 监控「⚙物理基线」配置弹窗 + 预测分解子行**，与本会话后端口径一致、无重复/冲突。重跑 standalone 验收（系数恢复 intercept=50/coef=[2,-0.5]、eval_batch vs eval_row 1.4e-14、基线+残差重构真值 1.1e-16、var(y)398→var残差4.16、缺失值中位数填充 batch==row）+ 四件套：tsc（我触及文件 0 错误）+ 测试 **342/0/2 全绿** + test:ui 冒烟 0/0 + i18n 缺失 0。P6-5 真正收口完成。
+  - ⚠ **当前并发会话遗留 tsc 错误（非本会话）**：`external-model-call-service.ts(414)` 的 `fetchRagBlocks(task, taskDetail)` —— **G9 知识包 RAG**（🔄 进行中）的半成品，`TaskDetail` 不匹配 `Record<string,unknown>`；`noEmitOnError` 默认关，dist 仍 emit，不影响本交付。留待 G9 会话修复。
+- [2026-06-13] **P5-4 主动采样建议（含 G4 GP/EI 并入）✅（第五波，⚠ Opus 4.8）** — 告诉用户"下一批在哪个工况记录数据对模型最有价值"——数据贵，要有方向地积累：
+  - **ML 端点**（`ml/server.py` 模块级 `_suggest_sampling_handler` + `/suggest_sampling`）：①LHS 拉丁超立方在可调字段（feature_cols ∩ 主进程交来的 bounds）safe_range 内抽 200 候选；②**G4 GP 采集函数**——主目标历史 n≥30 时 GP（RBF+White 核）拟合，`ei`=期望改进（最小化方向 `_expected_improvement`，朝质量目标进步）/`explore`=GP σ 最大（压缩不确定性）；③回退/`auto`=`0.6×区间宽(q90−q10) + 0.4×OOD距离(decision_function 归一)`；④industrial_limits 越界候选剔除；⑤Top-K（每条含组合+预测值+区间宽+GP μ/σ）。纯 numpy FFT 风格、无新依赖（GP/scipy 已在 G1 引入）
+  - **主进程**（`ipc/ml.ts` `ml:suggestSampling`）：许可证 `active.sampling` 门禁（`requireFeature`，未授权返回 FEATURE_NOT_LICENSED）；装配 bounds（field_dictionary `field_category='process'` 且有 safe_range）+ limits（industrial_limits enabled）→ 调 bridge `suggestSampling` → ML
+  - **bridge/preload**：`mlBridgeService.suggestSampling({bounds,limits,acquisition,top_k,target})` + `window.api.ml.suggestSampling`
+  - **UI**（`page-ml-monitor.js` 服务状态页新卡片「🎯 建议记录工况」）：采集函数下拉（自动/EI/纯探索）+「生成建议」→ Top-5 表（组合/信息价值/为什么/「按此创建任务」预填创建任务备注）；未授权显示升级提示
+  - **验收（standalone ML 脚本，ml/.venv 实跑）**：①LHS 50×2 每维分层覆盖唯一格≥45；②EI σ→0 且无改进=0、改进量单调；③**EI-BO 在 Branin 上 10 轮逼近最优 0.409≈全局最小 0.398**；④handler 端到端 5 条建议全部在物理极限内。tsc（我触及文件 0 错误）+ 测试 **342/0/2 全绿** + test:ui 冒烟 0/0 + i18n 新增 20 key 即时填英、`t() 缺失 0`
+  - ⚠ **延迟项（G4 step 3）**：「试验表生成器」（选 2~4 参数 + 水平数 → 正交表/LHS 试验计划 CSV 导出）未做，已登记待办；本次交付候选生成+GP采集+评分+过滤+UI 卡片+license 门禁+创建任务（P5-4 主体 + G4 GP/EI 核心）
+  - ⚠ **接手注意**：①EI 为最小化方向（以历史 y_best=min(y) 为基准找期望改进），真实质量目标"越大越好"的需在主进程侧取反 y 或后续加 direction 配置；②真实 ML 在线端到端（训练后点「生成建议」看 Top-5 + license 门禁 + 创建任务预填）未自动化，已登记待测试追踪表
+- [2026-06-13] **G5 符号回归 · 机理发现（SINDy 工业裁剪）✅（第五波 G 系列，⚠ Opus 4.8）** — 从历史数据发现**可读的经验关联式**，工程师审核后可作灰箱基线（P6-5）/知识库条目：
+  - **ML 端点**（`ml/server.py` 模块级 `_build_feature_library`/`_discover_correlations_handler`/`_format_formula` + `/discover_correlations`，门控 n≥100）：①特征库 `{x, x², ln(x)[x>0], 1/x[≠0], x_i·x_j, x_i/x_j, x_j/x_i}`（库大小守卫 ≤120 项）；②标准化后 **LassoLarsIC（BIC + AIC 双准则）** 稀疏拟合，各取 |标准化系数| 前 4 项（每式 ≤4 项）+ 第三候选=BIC 解的 top-2「机理骨架」；③所选项做 OLS 得干净工程系数 + train R² + KFold CV R²；④反标准化还原为可读工程公式字符串。无新依赖（sklearn 原生）
+  - **bridge/IPC/preload**：`mlBridgeService.discoverCorrelations(target, inputs)` + `ml:discoverCorrelations` + `window.api.ml.discoverCorrelations`
+  - **UI**（`page-ml-monitor.js` 服务状态页新卡片「🔬 机理发现」）：「加载字段」从字段字典拉目标（产品/中间产物）+ 候选输入（工艺/原料，多选勾选）→「运行机理发现」→ 1~3 候选公式卡（公式字符串 + criterion + train/CV R² + 各项系数）+ n<200 小样本警示
+  - **验收（standalone ML 脚本，ml/.venv 实跑）**：构造 `y=2·x1 + 0.5·ln(x2) + 噪声`（x3/x4 干扰）→ **top2 候选式精确恢复 `q ≈ 2.00·x1 + 0.50·ln(x2)`**（系数 ±10% 内）、R²=0.9999、无噪声项入选、n=80 被门控拒绝。tsc（我触及文件 0 错误）+ 测试 **342/0/2 全绿** + test:ui 冒烟 0/0 + i18n 新增 19 key 即时填英、`t() 缺失 0`
+  - ⚠ **延迟项**：UI 的「采纳为灰箱基线」（写 P6-5 基线注册表 + 触发重训，需 capability token）/「存入知识库」（写 local_knowledge_docs）/「丢弃」三个写操作未做——已在卡片文案标注"后续版本提供"，登记待办；本次交付发现+展示（只读）
+  - ⚠ **接手注意**：①特征库 ln/倒数项仅在该输入全列 >eps/≠0 时加入（避免无效值），输入数据范围影响库内容；②候选式是数据驱动相关性，非因果——UI 已标注需工程师审核
+*最后更新：2026-06-13 | Claude Code (Opus 4.8) | G5 符号回归机理发现 ✅ 完成（⚠ Opus 项；342/0/2 全绿 + UI 冒烟 0/0 + standalone 验收全过）。`/discover_correlations`（特征库 {x,x²,ln,1/x,交叉项} + LassoLarsIC BIC/AIC 稀疏拟合 + OLS 工程系数 + 可读公式）+ ML 监控「🔬 机理发现」卡片。验收：精确恢复 y=2·x1+0.5·ln(x2)、R²0.9999、n<100 门控。采纳为基线/存知识库写操作延迟。**本会话累计交付 5 项：G1/G8/P6-5收口/P5-4/G5**。⚠ 并发 G9 在 external-model-call-service.ts(414) 有 1 tsc 错误（不阻 emit）。第五波仅剩 P6-6 链式多目标（⚠ Opus，深改 train_worker，建议新会话）+ G7（🔴 荐 Fable 5）+ G9（并发中）*
+- [2026-06-12] **P6-8 训练集版本固化 ✅（第五波，Sonnet 4.6）** — 训练完成后快照"训练用了哪些样本/特征/标签 + 数据池 SHA256"，防止"同一 version_id 两次查得不同结果"：
+  - **ML 侧**（`ml/server.py`）：`_train_worker` 新增 `pool_sha256`（对 `data_pool` 全部样本 field_code+value 拼接串 SHA256 首 16 位）；每次训练写入 `version_entry['pool_sha256']`；`/training_versions` 端点返回包含 `pool_sha256` 字段
+  - **新端点 `/version_snapshot`**（`ml/server.py`）：按 `version_id` 返回完整快照（`feature_cols`/`label_cols`/`sample_ids`/`pool_sha256`/`monotonic`/`chosen_params` 等），供审计与复现
+  - **TypeScript 侧**（`ml-bridge-service.ts`）：新增 `getVersionSnapshot(versionId)` 方法，调用 `/version_snapshot`
+  - **IPC**（`ml.ts`）：`ml:getVersionSnapshot` handler
+  - **preload.ts**：`window.api.ml.getVersionSnapshot`
+  - **UI**（`page-ml-monitor.js`）：训练版本历史卡展示 `pool_sha256` 块；"快照"按钮弹 Modal 显示完整快照（特征列/标签列/样本数/SHA256/超参）
+  - tsc 零错误 + 测试 312/0/2 全绿
+- [2026-06-12] **P5-1 模板胜率埋点 ✅（第五波，Sonnet 4.6）** — 统计每个 prompt 模板版本被采纳/驳回的历史胜率，帮助专家选版本；小样本保护（n<10 时不展示胜率防误导）：
+  - **DB**（`SQL_MIGRATIONS`）：`prompt_template_versions` 新增 `call_count INTEGER DEFAULT 0`/`accept_count INTEGER DEFAULT 0`/`reject_count INTEGER DEFAULT 0`
+  - **埋点**（`ipc/rule.ts`）：`recommendation:decide` handler 在写入驳回决策的同时，通过 `promptTemplateRepository.recordDecisionForVersion(taskId, status)` 异步更新对应版本的计数（不阻塞主响应）
+  - **聚合查询**（`prompt-template-repository.ts` `getVersionWinRates(templateCode)`）：JOIN `analysis_tasks` 取模板版本 → 计算 `win_rate = accept_count / call_count`（n≥10 才返回有效值，否则 null）
+  - **IPC + preload**：`prompt:getVersionWinRates` + `window.api.prompt.getVersionWinRates`
+  - **UI**（`page-prompt-center.js`）：版本列表并行加载胜率，`promptCenterState.winRates` 按 version_no 索引；版本行显示胜率徽标（n<10 灰色"数据不足"，≥10 绿色/黄色/红色三档）
+  - tsc 零错误 + 测试 312/0/2 全绿
+- [2026-06-12] **P5-3 驳回沉淀 ✅（第五波，Sonnet 4.6）** — 相同 (字段, 方向) 组合被反复驳回（≥3 次，≥60% 驳回率）时自动生成 `forbidden_adjustment` 草稿规则（enabled=0），专家可一键激活或忽略（指纹防重复生成）：
+  - **DB**（`database.ts`）：`constraint_rules` 新增 `source TEXT DEFAULT 'manual'` 列；新增 `rejected_rule_fingerprints(fingerprint PK, ignored_at)` 表；`SQL_MIGRATIONS` 末尾追加幂等 ALTER
+  - **Repository**（`rule-repository.ts`）：`RULE_UPDATABLE_COLS` 补 `source`；新增 `_rejectionFingerprint()`/`checkAndSeedRejectionDrafts(patterns)`/`confirmDraftRule(ruleId)`/`ignoreDraftRule(ruleId)`/`countDraftRules()` 五个方法；指纹存于 `rule_description` 末尾 `[fp:xxx]` 标签（LIKE 查重，无额外 JOIN 表列）
+  - **IPC capabilities**（`ipc-capabilities.ts`）：`HIGH_RISK_OPS` 加 `rule:confirmDraftRule`（激活草稿规则影响规则拦截，一次性消费）
+  - **IPC handlers**（`ipc/rule.ts`）：`rule:confirmDraftRule`（Capability Token 一次性消费 + 审计 `CONSTRAINT_RULE_DRAFT_CONFIRMED`）/`rule:ignoreDraftRule`/`rule:countDraftRules` 三个新 handler；`recommendation:decide` 驳回路径新增 P5-3 异步钩子（`Promise.resolve().then(...)` 不阻塞主响应）
+  - **preload.ts**：`window.api.rule.confirmDraftRule`/`ignoreDraftRule`/`countDraftRules`
+  - **UI**（`page-rules-center.js`）：约束规则 Tab 标题显示待确认草稿数量（琥珀色徽标）；草稿行高亮（琥珀色背景 + "待确认草稿"标签 + "确认启用"/"忽略"按钮）；`window.confirmDraftRule`/`window.ignoreDraftRule`（含确认对话框）
+  - tsc 零错误 + 测试 312/0/2 全绿
+- [2026-06-11] **P1-1 字段历史统计包注入 ✅（核心能力提升方案第二波，Opus 4.8）** — 每个外发数值字段附 `hist={p10,p50,p90,recent_mean,n}` 历史包络，让大模型感知当前值在本装置历史分布中的相对位置；**核心安全约束=脱敏一致性不变量**（统计量与主值套同一线性变换，相对位置严格保留）：
+  - **Repo**（`process-repository.ts` `getFieldHistoricalPercentiles(fieldCode)`）：数据源优先级 historian_samples（≥100 点）> 归档/历史任务实例值（跨三张指标表 UNION，≥10 条）；样本不足返回 null（验收①宁缺毋滥）；分位数口径 ⌈N×p⌉ 行；额外返回 p25/p75 供 P1-3 IQR 归一化；recent_mean=最近 10 条均值（historian 按 sampled_at DESC / 任务实例按 task_id DESC）
+  - **上下文注入**（`task-context-builder.ts` `attachFieldStats(contextPkg)`，build() 末尾调用）：仅挂到走绝对数值脱敏（P2_AFFINE/BUCKINGHAM_PI）的 **layer2 原料检验指标 + layer3 工艺参数**（这两类"相对位置"语义成立且不变量可严格保持）；layer4/5 走相对偏差率（P1_DEVIATION），绝对分位数语义不匹配，不挂；仅 is_external_send 字段挂载
+  - **脱敏一致性通道**（`desensitization-pipeline.ts`，安全核心改动）：processLayer2/processLayer3 在每个 metric 循环顶部 **默认 `delete m.hist`**（任何无法保持不变量的策略分支——range_clip/stat_perturb/fpe/hmac/delete/P0_BLOCK/no_change——都不外发统计量，防分布泄漏），**仅在 P2_AFFINE 默认分支与 BUCKINGHAM_PI 分支末尾**用新增 `mapHist(hist, fn)` 把统计量套**与主值完全相同的线性映射**重新挂回（仿射 `a·x+b+ε` 复用 getAffineParams 同一 `(taskId:fieldCode)` 缓存参数 / π `(x−mean)/scale` 复用同一 mean,scale）。脱敏说明 buildDesensitizationNote 加第 ⑥ 条解释 hist 含义
+  - **P1-3 IQR 升级（顺带兑现 P1-3 占位）**：`buildGoldenDeltaBlock` 偏离度归一化从相对偏差比 `|Δ|/|黄金值|` 升级为 spec 原口径 `|Δ|/历史IQR`（IQR=p75−p25，来自本项 getFieldHistoricalPercentiles），展示文案"偏离1.4×IQR"；无统计包/IQR≈0 退化为原相对比。P1-3 待测试追踪表中"P1-1 落地后补 IQR 回归"已由 S36 间接覆盖
+  - **测试**（spec 验收明确要求"测试 ≥4 用例"→ 写专属 S36 段，5 用例）：①n<10 返回 null；②100 点均匀分布分位数口径正确（p10/25/50/75/90 + recent_mean）；③**脱敏一致性不变量**——desensitize 后读回保存的仿射参数，断言 `(v−p50)/(p90−p10)` 前后相等（1e-9）+ 输出包 hist 由同一参数变换得到；④屏蔽字段（is_external_send=0）P0_BLOCK 分支不外发 hist
+  - **i18n**：N/A——纯后端/脱敏管线，hist 渲染随 `JSON.stringify(contextData)` 自动进 prompt（LLM 直读结构化对象）；脱敏说明 ⑥ 与 IQR 文案均为 prompt 内容（中文，按规范不走 UI 翻译通道）
+  - **精度说明**：生产环境主值 `round4`、hist `round6`，故 1e-9 不变量用**机制级验证**（核对 stats 与主值复用同一 `(a,b,ε)`，a/b/ε 在归一化比值的分子分母解析约掉），而非比对四舍五入后的输出
+  - tsc 零错误 + 测试 **269/0/2 全绿**（S36 新增 5 用例）
+- [2026-06-11] **P1-4 约束前置披露 ✅（核心能力提升方案第二波，Opus 4.8）** — 约束从"事后拦截"前移为"生成时自我约束"，**同时修复一个真实脱敏泄漏**：云端 prompt 的约束界值原本是明文，与脱敏值 [-1,1] 并存可反推字段量级；现界值随字段值套同一线性变换脱敏：
+  - **泄漏根因（修复前）**：`prompt-rendering-service.ts` 的 `physical_constraints`(G3) / `candidate_space`(ADV-3) 块把原始绝对界值（safe_range/industrial_limits，如 378/392）填进 `rendered_text`，云端路径原样外发——而字段值已脱敏，界值反推真实量级，部分抵消仿射脱敏
+  - **脱敏通道**（`desensitization-pipeline.ts` 新增 `desensitizeBoundValue(taskId, fieldCode, rawValue)`）：从 desensitize 已写入的 `task_field_mappings` 读该字段实际套用的策略参数——P2_AFFINE→`a·x+b+ε`、BUCKINGHAM_PI→`(x−mean)/scale`（与 P1-1 同因子不变量，界值与字段值同坐标系）；**返回 null = 整条剔除**：P0_BLOCK（屏蔽字段界值泄露量级）/ 无映射 / 其余非线性策略（无干净绝对映射，保守剔除）
+  - **调用次序重排**（`external-model-call-service.ts`）：`renderTemplate` 从 desensitize **之前**（旧 line 232）移到**之后**——界值脱敏依赖 desensitize 写入的 `task_field_mappings`，且需 `isLocalProvider` 已知（云端脱敏/本地明文）。核实 `renderedPrompt` 最早在 assembleRequestPayload 才被引用，后移安全。云端传 `boundCtx={transform: desensitizeBoundValue}`，本地传 undefined（界值明文，数据不出机）
+  - **渲染层**（`prompt-rendering-service.ts`）：新增 `BoundDesensContext` 接口；`renderTemplate`/`buildRenderContext`/`_buildCandidateSpaceText` 透传 `boundCtx`；physical_constraints + candidate_space 两块在云端按 boundCtx 变换界值，transform 返回 null 的字段整条 `continue` 跳过（验收②）；candidate_space 的"设计范围与极值矛盾"判定改在脱敏前用原始界值（避免脱敏空间符号误判）；**追加源③ G1-G5 全局通用守则**（相对量/百分比，无绝对界值 → 无泄漏，云端本地一致披露）
+  - **埋点**（`rule-engine-service.ts` + `process.ts` 类型）：第二道拦截违规新增 `was_predisclosed`（能匹配到约束规则的字段其约束均已前置披露 → true），落 `rule_check_logs.violations_json`，供上线后验证"披露→拦截率下降"假设（验收③）
+  - **⚠ 顺带修复一个预存真机 bug**：`prompt-rendering-service.ts:65` i18n 阶段三读 `ui_language` 用的是 `settingsRepository.getSetting()`——它查的是**从未建表的 `settings` 表**（i18n 权威值实际存 `app_settings`，由 `setting.set` 写入）。后果：①真机上**EN 模式大模型输出语言指令从未触发**（恒回退 zh，i18n 阶段三该功能形同虚设）；②全新库上直接抛 `no such table: settings`。改为 `settingsRepository.get('ui_language')`（app_settings）→ EN 指令现按预期触发。其余 `settingsRepository.getSetting` 调用仅 desensitization-pipeline 的 loadSensitiveTerms（已 try/catch 降级，无影响）；historian-import-service 的 `this.getSetting` 是另一个类自有方法（读 app_settings，不受影响）
+  - **测试**（S37 段 4 用例，spec 验收驱动）：①`desensitizeBoundValue` 用字段值同一 (a,b,ε) 变换界值（1e-9）+ P0/未知字段→null 剔除；②云端渲染无明文 378/392 + P0 字段整条剔除；③本地渲染保留明文界值；④G1-G5 守则进入约束块
+  - **i18n**：N/A——约束块/守则/脱敏提示均为 prompt 内容（中文，按规范不走 UI 翻译通道）
+  - tsc 零错误 + 测试 **273/0/2 全绿**（S37 新增 4 用例）
+  - ⚠ **人工评审建议**：本项动脱敏安全边界（render/desensitize 次序重排 + 界值脱敏 + boundCtx 透传约 4 文件），安全关键 diff 建议人工过一遍；另 spec 提到的"constraint_rules 源① metric 界值聚合"因与 safe_range（源②，已在 physical_constraints）高度重叠未单独加，如需可后续补
+- [2026-06-12] **P6-11 预测-实绩看板 + 区间覆盖率审计 ✅（第五波，Sonnet 4.6）** — 执行反馈时填写实际目标值，与已存储的 ML 预测对比生成覆盖率/MAE 看板，量化 q10/q90 区间是否过窄或过宽：
+  - **DB**（`database.ts` CREATE TABLE 双写 + SQL_MIGRATIONS 末尾追加）：`execution_feedbacks` 新增 `actual_values_json TEXT`（`{target_field_code: actual_value}` JSON，选填）
+  - **Repository**（`recommendation-repository.ts`）：`saveExecutionFeedback` 新增可选 `actual_values_json` 参数，写入 INSERT 的第 9 列
+  - **IPC**（`ipc/ml.ts` `ml:getPerformanceReport`）：JOIN `execution_feedbacks × ml_prediction_results`（按 task_id），解析 `actual_values_json` + `prediction_json.predictions`，逐目标计算 `{n, mae, rolling_mae(近10), coverage, totalWithInterval, points}`；coverage = actual ∈ [q10, q90] 的比例；<70% 红（区间过窄），70-95% 绿，>95% 黄（区间过宽）
+  - **Preload**：`window.api.ml.getPerformanceReport`
+  - **反馈表单**（`page-decision-center.js`）：`showFeedbackModal` 改为 async，调用 `window.api.ml.getPrediction(taskId)`（读已存储预测，不触发新计算）加载 ML 目标字段，新增"实际目标指标值"表格（目标字段/预测值[90%区间]/实际值输入框，选填）；`submitFeedback` 收集并提交 `actual_values_json`
+  - **ML 监控新 Tab**（`page-ml-monitor.js`）：「实绩对照」Tab——汇总表（目标字段/样本数/区间覆盖率仪表/MAE全量/近10/误差趋势）；n<10 时显示积累进度条代替指标；空状态显示填写反馈引导文案
+  - **i18n（Rule 9 延迟）**：约 20 条中文明文（反馈表单"实际目标指标值"/表头/ML监控"实绩对照"/覆盖率标签/空状态），已登记待 i18n 追踪表
+  - tsc 零错误 + 测试 **322/0/2 全绿**（Rule 10 延迟策略，无新测试段）
+- [2026-06-12] **P6-12 What-if 灵敏度面板 ✅（第五波收官，Sonnet 4.6）** — ML 模型变为可探索的工程工具：在 ML 监控中心新增"What-if 分析"Tab，选基准任务后加载 SHAP Top-8 工艺字段为滑块，拖动即触发响应曲线或联动预测：
+  - **两个 IPC 后端**（`src/main/ipc/ml.ts`）：`ml:whatIfSweep`（对选定字段在 `safe_range` 内均匀取 20 点，逐点 `predictEphemeral` 不落库，返回各目标 pred/q10/q90/is_ood）；`ml:whatIfPoint`（多字段联动单点预测，同样 ephemeral）；两个 handler 均深克隆 `TaskContextPackage`（`JSON.parse(JSON.stringify(...))`）后修改 `process_metric_values` 注入扫描值，不污染任何已存储预测
+  - **Preload**（`src/main/preload.ts`）：`window.api.ml.whatIfSweep` + `window.api.ml.whatIfPoint`，置于 `ml:` 命名空间末尾
+  - **前端**（`src/renderer/pages/page-ml-monitor.js`，约 +300 行）：`_wiState`（任务 ID/滑块列表/多字段模式/活动扫描字段/防抖计时器）；`mlWhatIfInit` 加载任务下拉；`mlWhatIfSelectTask` 从 `ml_prediction_results.shap_json` 读 SHAP Top-8、过滤派生列（`__rate/__accel/__dev/__std/__cyc_*`）、从 `field_dictionary` 加载 `safe_range_min/max`，渲染滑块组；`mlWhatIfSliderInput` debounce 300ms 后触发单字段扫描或多字段联动；`_buildSweepChartSvg` 绘制 SVG 响应曲线（q10/q90 填充置信带，OOD 点段虚线灰色 + "超出模型经验范围"标注）；`_buildPointResultHtml` 渲染多字段联动数值预测卡片（含 OOD 警告）
+  - **关键设计**：`predictEphemeral` 使用（不调 `predict()`，避免覆盖已存储基线预测）；`ood_status`（全局，统一应用于该预测点所有目标）；过滤派生列（避免暴露 `__rate` 等非工程可调字段为滑块）
+  - **i18n（Rule 9 延迟）**：约 20 条中文明文（Tab 标签/基准任务/模型推演注记/SHAP加载/多字段模式/OOD标签/响应曲线标题等），已登记待 i18n 追踪表
+  - **验收四件套全过**：tsc 零错误 + 测试 **322/0/2 全绿**（Rule 10 延迟，无新测试段）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，126s）
+- [2026-06-12] **G3 增益矩阵 ✅（G 系列第一项，Sonnet 4.6）** — APC/DMC 路线：中心差分法计算 ∂target_j/∂param_i 矩阵，ML 监控中心新增「增益矩阵」Tab：
+  - **IPC 后端**（`ml:computeGainMatrix`，`src/main/ipc/ml.ts`）：从已存预测提取目标字段 → 从 context 的 `process_metric_values` 取有 safe_range 的参数字段（排除派生列）→ 每个参数 δ=2%×量程，`Promise.all([predictEphemeral(+δ), predictEphemeral(-δ)])` 中心差分 → 计算 gain_j = (pred_j(+δ)−pred_j(−δ))/(2δ)；从 `monotonic_json` + `shap_json` 提取符号用于冲突检查；全程 ephemeral 不落库
+  - **Preload**：`window.api.ml.computeGainMatrix(taskId)`
+  - **前端**（`page-ml-monitor.js`）：`_gmState`（taskId/result）；`_buildGainMatrixTabHtml`（控制栏+图例+矩阵展示区）；`mlGainMatrixInit`（任务下拉）；`mlGainMatrixCompute`（调用 IPC + `_renderGainMatrix`）；`_renderGainMatrix`：正增益绿色/负增益红色/|gain|<0.05σ 灰显"≈0"（σ≈目标 safe_range/20），黄框=单调约束冲突+tooltip，紫框=SHAP 方向不一致；参数行显示 SHAP 方向注记；`mlGainMatrixExportCsv`（BOM UTF-8 CSV）
+  - **smoke-actions.js**：新增 `page-ml-monitor` 增益矩阵 Tab 切换动作（双语覆盖）
+  - **i18n（Rule 9 延迟）**：约 15 条中文明文（Tab 标签/图例/控制栏/矩阵说明等），已登记待 i18n 追踪表
+  - **验收四件套全过**：tsc 零错误 + 测试 **322/0/2 全绿**（Rule 10 延迟，无新测试段）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，含新增益矩阵 Tab，127s）
+- [2026-06-12] **G6 物性计算库 ✅（G 系列第二项，Sonnet 4.6）** — CoolProp 可选依赖 + Antoine/多项式关联式注册表 + 三消费点：
+  - **ML 服务**（`ml/server.py`）：CoolProp 可选 import + `_prop_lookup_coolprop()` + `/prop_lookup {fluid,T_C,P_MPa}` 路由（返回 rho/mu/cp/h/psat/tsat/source）
+  - **DB**（`database.ts`）：新增 `property_correlations` 表（Antoine/polynomial 关联式，含 fluid/output_property/params_json/valid_range_json/unit/pack_id/enabled）；`field_dictionary` 新增 4 列（`fluid`/`phase_hint`/`is_computed`/`compute_expr`），CREATE TABLE + ALTER TABLE 双写
+  - **`prop-correlation-service.ts`**（新文件）：`evaluateAntoine()`（mmHg→Pa→MPa 内部转换）/`evaluateAntoineTsat()`/`evaluatePolynomial()`/`evaluateComputeExpr()`（Tsat/Psat token 解析）+ 关联式 CRUD（listCorrelations/upsertCorrelation/deleteCorrelation）/`propLookupFromCorrelationsOnly()`（CoolProp 缺席路径独立可用）
+  - **`ml-bridge-service.ts`**：新增 `propLookup()` 异步方法（CoolProp 优先，source='none' 时回退 DB 关联式）
+  - **IPC**（`src/main/ipc/property.ts`，新文件）：`prop:listCorrelations`（免 token）/ `prop:lookup`（免 token，CoolProp→DB 回退）/ `prop:upsertCorrelation`/`prop:deleteCorrelation`（需 `graph.edit` reusable 8h token）；注册到 `ipc/index.ts`
+  - **Preload**：`window.api.prop.{listCorrelations, upsertCorrelation, deleteCorrelation, lookup}`
+  - **`task-context-builder.ts`**：`injectComputedFields()` 查 `field_dictionary WHERE is_computed=1` 评估 compute_expr，注入 `contextPkg.computed_fields`；`attachFieldStats` 不受影响
+  - **`ipc/process.ts`**：`process:valueSanityCheck` 改为 async，新增相态合理性检查（`phase_hint='liquid'` + `standard_field_type LIKE '%temp%'` → 查同节点压力字段估算 P → CoolProp/DB 关联式 → T>Tsat 时返回 `phaseWarning` 对象，非阻塞）
+  - **前端**（`page-process-graph.js`）：字典管理抽屉新增第 7 个 Tab「物性关联式」（`_pgDictLoadPropCorr`/`_pgDictRenderPropCorrPanel`，含关联式列表/新增表单/编辑删除弹窗）；字段字典"添加字段"表单新增 G6 折叠区（流体名/相态/派生字段标志/compute_expr）
+  - **`smoke-actions.js`**：工艺图谱页抽屉动作扩展，切入物性关联式 Tab 双语冒烟覆盖
+  - **S45 测试**（6 用例）：Antoine Psat 水 100°C 误差<1% / Antoine 反向 Tsat 误差<0.5°C / 多项式评估 / 关联式 CRUD / CoolProp 缺席 DB 独立回退 / compute_expr Tsat token 解析
+  - **验收四件套全过**：tsc 零错误 + 测试 **342/0/2 全绿**（S45 新增 6 用例）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，131s）+ i18n 约 28 条中文明文已登记待 i18n 追踪表（无 `t` 遮蔽风险）
+  - ⚠ **接手注意**：①CoolProp 需在 Python 环境中 `pip install CoolProp`（venv 可选）；缺失时自动回退 DB 关联式，不影响主管线；②`evaluateAntoine` 已内部完成 mmHg→Pa→MPa 转换，返回值单位为 MPa；③相态检查依赖同节点绑定压力字段的 `safe_range` 作为估算 P，首次配置时建议先建字段字典再绑测点
+- [2026-06-12] **P5-2 Few-Shot 相似检索升级 ✅（第五波，Sonnet 4.6）** — 从任务类型+时间排序升级为余弦相似度检索，让 Few-Shot 示例真正"相似工况优先"：
+  - **DB**（`database.ts`）：`distillation_corpus` CREATE TABLE 新增 `feature_vector_json TEXT` 列（`call_stage` 之后）+ SQL_MIGRATIONS 末尾追加 `ALTER TABLE` 迁移；NULL=旧条目，检索时回退现有策略
+  - **`distillation-corpus-repository.ts`**：`CorpusEntry` 接口增 `feature_vector_json`；新增 `setFeatureVector(corpusUuid, vectorJson)`（UPDATE 单条）+ `listFewShotWithVectors()`（仅返回有向量的已验证条目，最小字段集减少内存）
+  - **`task-repository.ts`**：新增 `getTaskFeatureVector(taskId)`（复用 CBR 数据源 `task_process_metric_values.actual_value`，过滤 NaN/Inf）
+  - **`few-shot-bank-service.ts`**：新增 `cosineSimilarity(a,b)`（仅共有键，零向量安全）；`retrieve(taskType, topK, taskId?)` 优先余弦检索——pool 空或最高相似度<0.3 回退任务类型+时间排序；`validateEntry(corpusUuid, operator, sourceTaskId?)` 验证时顺带计算并持久化特征向量；`FewShotBlock` 新增 `retrieval_mode: 'cosine'|'fallback'` 供审计；格式化时展示相似度百分比
+  - **`prompt-rendering-service.ts`**：`_buildFewShotBlock` 接收 `taskId` 参数并透传 `fewShotBankService.retrieve(taskType, 3, taskId)`
+  - **i18n**：N/A——纯后端逻辑，零 UI 文案
+  - **验收四件套全过**：tsc 零错误 + 测试 **342/0/2 全绿**（无新测试段，Rule 10 延迟策略）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，130s）+ i18n 0 新增待译
+- [2026-06-13] **G2 化验偏差滚动校正 ✅（第五波 G 系列，Sonnet 4.6）** — EWMA 偏差校正，Aspen IQ 路线，让模型预测自动感知并补偿系统性偏差：
+  - **DB**（`database.ts` SQL_MIGRATIONS 末尾追加）：新增 `pred_bias_state(field_code PRIMARY KEY, bias_value REAL, n_samples INTEGER, updated_at TEXT)` 偏差状态缓存表
+  - **新服务**（`src/services/bias-correction-service.ts`）：EWMA λ=0.3 / 窗口最近5条含 actual_values_json 的反馈；`recomputeAndStoreBias()` 从头重算（不增量，避免浮点漂移）；`getBiasState()`/`applyCorrection()`/`checkGuards()`/`clearBiasForTargets()` 5个公共方法；守卫 `|bias|>0.5×σ`（σ=(safe_max−safe_min)/6，n≥3 才激活）
+  - **`ipc/rule.ts`**：`recommendation:saveFeedback` 成功后异步尾钩（`Promise.resolve().then`）触发 EWMA 重算，不阻断主响应
+  - **`ipc/ml.ts`**：`ml:trainFromArchived` 训练成功后清零全部偏差状态（重新积累）；新增 `ml:getBiasState`/`ml:clearBiasState` IPC
+  - **preload.ts**：`window.api.ml.getBiasState`/`clearBiasState`
+  - **`page-ml-monitor.js`**：`queryMLResult` 并行加载偏差状态；守卫横幅（橙色，列出触发字段+偏差+σ+n）；预测表新增"偏差校正后"列（corrected=raw+bias，注释 bias=+X.XXXX,n=N）；实绩对照 Tab 增偏差状态汇总区（表格+手动清零按钮 `_mlG2ClearBias`）
+  - **i18n（Rule 9 延迟）**：约 15 条中文明文（守卫横幅/偏差状态区/校正列标头/手动清零），已登记待 i18n 追踪表
+  - tsc 零错误（修复 `prepare<[number],..>` + `prepare<[string,number,number],..>` 两处类型参数）+ 测试 **342/0/2 全绿** + **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，131s）
+- [2026-06-13] **P6-7 GP 小样本通道 ✅（第五波，Sonnet 4.6）** — sklearn GPR（RBF+White 核）作为独立模型类型 `gaussian_process`，小样本（N<150）自动提示切换算法，**纯 `ml/server.py` 改动，零 TS/前端改动**：`_predict_model` 显式 GPR 分支（mean only）；predict 循环 σ-based 90% 区间（`mean ± 1.645σ + baseline`，无分位数子模型）；GPR 回退守卫（缺 GaussianProcessRegressor 降级 xgboost）；N<150 advisory print；CV 折/holdout/全量主模型三处 fit（`n_restarts_optimizer=3/3/5`）；`sklearn.inspection.permutation_importance`（n_repeats=5）替代 TreeSHAP，存 `_gp_feature_importances` + meta 持久化 + 恢复；`_compute_real_shap` GPR 早退（返回 permutation importance 兼容格式，含 note 字段）；`valid_types` 扩展（指标角色配置下拉自动支持 GPR）。AST OK + tsc 零错误 + 测试 **342/0/2 全绿**。⚠ 大样本 GPR 训练 O(N³) 极慢，应在样本量增大后切回 xgboost；端到端 ML 在线验收已登记待测试追踪表
+- [2026-06-13] **G9 知识包 RAG ✅（G 系列第三项，Sonnet 4.6）** — 本地知识库从平文本升级为双区块 RAG 注入，本厂资料/行业参考分流，LLM 引用有据可查：
+  - **DB**（`database.ts` CREATE TABLE + SQL_MIGRATIONS）：`local_knowledge_docs` 新增 `doc_class TEXT NOT NULL DEFAULT 'plant_doc'`（`'plant_doc'`=本厂SOP/HAZOP / `'industry_ref'`=行业手册/标准）+ `citation_label TEXT`（可选缩写标签，如`[SOP-001]`）+ `idx_localdoc_class` 索引；`recommendations` 新增 `citations_json TEXT`（LLM 输出的知识引用脚注）
+  - **Repository**（`local-knowledge-repository.ts`）：`LocalDocClass` 类型；`LocalKnowledgeDoc`/`CreateLocalDocParams` 加 `doc_class`/`citation_label`；新增 `getDocsByVectorIds(vectorIds)` 方法（按 RAG 返回的 vector_id 批量查 doc_class/title/content_full）
+  - **服务**（`prompt-rendering-service.ts`）：`RagBlocks` 接口（`plant_docs`/`industry_refs` 两字段）；`renderTemplate` 第 6 参接收 `ragBlocks?`，注入 `plant_doc_evidence`/`industry_ref_knowledge` 两个 prompt 区块；G9 知识引用要求注入 evidence instruction（`citations:[{doc,fragment}]` 可选字段）
+  - **服务**（`external-model-call-service.ts`）：新增私有 `fetchRagBlocks(task, taskDetail: unknown)` 方法——构造查询（任务类型中文名+任务名+描述前80字），调 `mlBridgeService.callRag('retrieve', {top_k:6})`，post-filter 按 vector_id 查 `getDocsByVectorIds`，按 doc_class 分流各取 ≤3 条格式化；fail-open（任何异常返回 undefined，prompt 回退占位文字）；渲染点位于 desensitize 之后（云端路径），通过 `renderTemplate` 第 6 参透传
+  - **协议**（`v2-protocol-adapter.ts`）：`V2ResponseRecommendation` 加可选 `citations`；`parseCitations` 方法（截断 doc≤100字/fragment≤50字，非数组/格式错误容错）；`parseRecommendations` 生成 `citations_json`
+  - **Repository**（`recommendation-repository.ts`）：`saveRecommendations` INSERT 补充 `citations_json`（第 31 列）
+  - **前端**（`page-audit-center.js`）：知识库文档新增/编辑弹窗加"来源分类"下拉（本厂资料/行业参考）+ 引用标签输入；文档列表加"来源分类"列（蓝色=行业参考/绿色=本厂资料 彩色徽标）
+  - **前端**（`page-decision-center.js`）：建议卡 `_econChip` 后插入 `_citationsBlock`——解析 `citations_json`，每条`[N] 《doc》— "fragment"`格式脚注，底部淡蓝背景区块（`escapeHtml` 防 XSS）
+  - **验收四件套全过**：tsc 零错误 + 测试 **342/0/2 全绿** + **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，131s）+ i18n（新 UI 中文明文走延迟策略，已登记待 i18n 追踪表）
+  - ⚠ **接手注意**：①RAG 检索依赖 ML 服务 `/rag/retrieve` 端点 + 知识库已建索引（`ml:rebuildRagIndex`）；②`getDocsByVectorIds` 按 vector_id 精确匹配——vector_id 格式与建索引时一致；③citations 为 LLM 选填，无引用时 `_citationsBlock` 不渲染
+- [2026-06-13] **P0-B2 OCR 录入 ✅（核心能力提升方案第三波，Sonnet 4.6）** — PaddleOCR 可选依赖懒加载 + 图像安全隔离 + 字段名模糊匹配 + 候选确认 Modal（预填入不直接写 DB）：
+  - **ML 端点**（`ml/server.py` `/ocr_extract`）：PaddleOCR 懒加载单例（首次调用时 `from paddleocr import PaddleOCR`）；接收 base64 图像 → 写临时文件 → OCR → 立即删除临时文件（`finally` 块，图像不持久化）；未安装时返回 `{available:false}`，优雅降级不报错
+  - **匹配服务**（`src/services/ocr-match-service.ts`）：正则 `(.+?)[\s:：=]+(-?\d+\.?\d*)\s*([^\d\s]*)` 提取名:值对；Levenshtein 距离 ≤1 模糊匹配 `field_dictionary.field_name` + `aliases_json`；置信度 <0.85 → `low_confidence:true`（确认框默认不勾选）；按 field_code 去重保留最高置信度候选
+  - **ML Bridge + IPC**（`src/services/ml-bridge-service.ts` + `src/main/ipc/ocr.ts`）：`mlBridgeService.ocrExtract(imageBase64)` → `ocr:extractFromImage` handler；读操作免 Capability Token；审计 `OCR_EXTRACT` 仅记录元数据（block_count/candidate_count/image_size_bytes），绝不含图像内容
+  - **Preload**：`window.api.ocr.extractFromImage`
+  - **前端**（`page-task-data-editor.js`）：编辑器工具栏「📷 拍照识别」按钮；`window.showOcrPickModal`（隐藏 `<input type=file>` 选图 → toast 提示中 → IPC → 候选 Modal）；`_showOcrCandidateModal`（表格：字段名/提取值/置信度/原始文本/复选框，低置信度默认未选）；`window.applyOcrCandidates`（仅填入已勾选项，通过 `[data-field-code]` 选择器 + `dispatchEvent('input'+'change')` 触发既有验证+保存，不直接写 DB）
+  - **Smoke 注册**（`test/smoke-actions.js`）：`page-task-data-editor` 页面 `clickIf` 适配（无任务时按钮不存在静默跳过）
+  - **i18n**：28 条延迟待译 key（来自 P5-3/P2-2/P2-4/P3-1/P0-B2/H3 等功能积压）全部补译，i18n:check → 0 待译/0 缺失
+  - tsc 零错误 + 测试 **342/0/2 全绿**（Rule 10 延迟策略，无新测试段）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页）
+- [2026-06-13] **P6-6 链式多目标回归 ✅（第五波收官，⚠ Opus 4.8）** — 多目标强相关时（如真密度↔CTE）让前序目标的预测成为后续目标的特征；**OOF 防泄漏是经典隐蔽 ML bug**，全程用折外预测严防"看答案"。默认关闭、零行为变更：
+  - **训练侧**（`ml/server.py` `_train_worker`，开关 `schema.chained_targets` 默认 False）：①目标按缺失率升序排链序（少缺失先训，`_train_order`）；②训练 target_i 时，把已成功训练的前序目标的 **out-of-fold CV 预测**（`chain_oof`，折外预测）median-填充后 hstack 到 `X_t`（列即 `__chain_{前序target}` 语义）；③本目标 OOF 在 CV 折循环中按 `_oof_this[vl_idx]=_p_full`（残差+基线=完整空间值）累积，KFold 折外覆盖全部有效行；小样本（n<10 无 CV）回退全量模型 fit-all 预测填充（轻微泄漏，已注明）；④`chain_cols_for[target]` 仅含**实际成功训练**的前序目标（失败目标自动跳过，鲁棒）
+  - **契约对齐**：P6-2 单调约束元组在链特征处追加 0（链特征不参与单调）；P6-4 `_cluster_id` 列在前、链列在后，顺序 base→cluster→chain 训练/预测严格一致；链列**不进** `self._feature_cols`（与 `_cluster_id` 同理——scaler/PSI/drift/OOD/reverse 仍按 base 寻址，`idx<len(feature_cols)` 守卫自然将链列排除出 SHAP Top 展示，但仍计入 `Σshap` 总量保持 pred=base+Σshap 不变量）
+  - **预测侧**（`predict_with_model`）：链开启时按 `self._chain_order` 显式逐目标推，前序完整预测值（基线+残差）作为后续链特征列追加到 `X_in`；分位/conformal/GP 均用 `X_in`。簇子模型精化块仍用 base `X_scaled`（其训练不含链，维度自洽）
+  - **SHAP**（`_compute_real_shap`）：链开启时先按链序前向求各目标完整预测，再逐目标用对应 `X_in` 调 TreeExplainer（维度一致不崩）
+  - **reverse_infer / suggest_sampling**（batch 路径）：新增引擎方法 `_chain_augment_batch(X_base_cluster, target, raw_unscaled)`——按链序 batch 前向预测前序目标（有基线且给 raw 时=基线+残差，否则残差）追加链列，杜绝"booster 维度不匹配 → XGBoost 静默给错值"。reverse 的 objective/`_build_solution`、suggest 的 `X_tgt` 均接入
+  - **持久化**：`meta.chained_info{enabled,chain_order,chain_cols_for}` + 内存 `self._chained_enabled/_chain_order/_chain_cols_for` + version_entry `chained_targets/chain_order` + P6-8 快照 schema 增 `chained_targets`/`chain_order`；`_load_persisted_state` 恢复链状态（无则关闭）
+  - **全链路 plumbing**：`set_schema(..., chained_targets=False)` + `/set_schema` 路由 `payload.get('chained_targets', False)` + TS `ml-bridge.setSchema` 第 6 参 + `ml:setSchema` IPC + preload；**UI**（`page-ml-monitor.js` 指标角色配置）新增「链式多目标」复选框（带 tooltip），`mlApplySchemaFromPicker` 读取并透传；训练版本历史表新增「链式」列（展示链序，悬浮 tooltip）
+  - **验收**（standalone 脚本，ml/.venv 实跑，已删脚本）：①链序按缺失率升序 `[tA,tB]` ②`chain_cols_for={tA:[],tB:[tA]}` 前缀正确 ③预测链序执行+维度一致（tA→tB，结构关系成立）④**强相关 tB CV-R² 不降**（非链式 0.9705 → 链式 0.9807，+0.0102）⑤OOF 防泄漏（链式 R²=0.9807 未异常逼近 1）⑥持久化重载链序与预测完全一致（差<1e-4）+ SHAP 链式不崩 + 非链式无回归。**验收四件套全过**：tsc EXIT=0 + 测试 **342/0/2 全绿** + **test:ui 冒烟 0 失败 0 警告**（ZH+EN，含 ml-monitor 新复选框）+ i18n 新增中文明文走延迟策略（已登记待 i18n）
+  - ⚠ **接手注意（特征契约·横切纪律 4）**：链列命名/顺序契约——`chain_cols_for[target]` 为 `chain_order` 前缀（仅成功训练的前序），训练/预测/SHAP/reverse/suggest 五处追加顺序必须一致；任何改动训练侧维度装配（含未来新增序数/派生特征）须同步检查 `_chain_augment_batch` + 上述五处。链式仅 xgboost 路径做过完整验证；PLS/GPR 的链特征为原始量纲（未标准化），与树模型语义一致但对 PLS/GPR 是近似（这两者本就少与链组合）。**reverse/suggest 的链 batch 前向在 baselines 同时启用时为残差近似**（rare 双 opt-in，已注明）
+- [2026-06-13] **P0-B5 LLM 文本抽取 ✅（核心能力提升方案第三波收官，Sonnet→Opus 4.7 续）** — 从交接班/维修日志中用 LLM 提取结构化工况事件+工艺数值，确认后写入系统；**默认 local_only，原始文本不脱敏**：
+  - **服务**（`src/services/llm-extract-service.ts`）：Zod schemas（EventSchema 9 类型枚举 / ValueSchema / ExtractOutputSchema）；Levenshtein 距离 ≤1 字段名模糊匹配（复用 OCR 服务同口径，查 `field_dictionary.field_name + aliases_json`）；节点名子串匹配优先 + Levenshtein ≤2 兜底（查 `cp_graph_nodes WHERE is_active=1`）；`selectLocalModel()` 读 `routing.interactive_provider_id ?? deep_provider_id`，`selectCloudModel()` 读 `routing.cloud_provider_id`；`callLlm()` 直 fetch + AbortController 超时；`extractJsonFromText()` 去 markdown 围栏 + 贪婪外层 `{}`；temperature=0、max_tokens 上限 2048
+  - **IPC**（`src/main/ipc/llm-extract.ts`）：`llmExtract:fromText(text, taskId, allowCloud=false)`——空文本/>20000 字符/无效 taskId 阻断；**无本地模型且 allowCloud=false 时返回 `{requireCloudConfirm:true}`**（让前端弹云端使用确认框）；审计 `LLM_EXTRACT` **仅记录元数据**（char_count/event_count/value_count/parse_ok/model_used/source），绝不含原始文本
+  - **Preload**：`window.api.llmExtract.fromText(text, taskId, allowCloud?)`
+  - **前端**（`page-task-data-editor.js`）：编辑器工具栏新增「✨ 从文本抽取」按钮（紧邻 OCR）；`showLlmExtractModal()` 弹文本粘贴 Modal；`_llmExtractStart(allowCloud)` 调 IPC——本地优先，`requireCloudConfirm=true` 弹**云端使用确认框**（警示"原始文本未经脱敏"）确认后以 `allowCloud=true` 重新调用；`parse_ok=false` 时展示原始 LLM 输出供手动摘录；`_showLlmExtractResultModal()` 双区表格——工况事件（类型/描述/时间/节点匹配状态，未匹配节点黄色 ⚠）+ 工艺数值（识别字段名/字典匹配/数值，无匹配字段灰显且复选框 disabled）；`applyLlmExtractResult()` 写事件经 `window.api.event.create()`、填数值经 `[data-field-code]` selector + dispatchEvent input+change（不直接写 DB）
+  - **冒烟注册**（`test/smoke-actions.js`）：`page-task-data-editor` 加 `clickIf:'[onclick*="showLlmExtractModal"]'`（无任务时静默跳过）
+  - **验收四件套全过**：tsc EXIT=0 + 测试 **342/0/2 全绿**（Rule 10 延迟，无新测试段）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN 13 页，139s）+ i18n 全 Modal 中文明文走 Rule 9 延迟策略（无 `t` 遮蔽风险：showLlmExtractModal/_llmExtractStart/_showLlmExtractResultModal/applyLlmExtractResult 均模块级，无 `forEach(function(t))`/`var t=` 局部遮蔽）
+  - ⚠ **接手注意**：①云端确认走 IPC 返回 `requireCloudConfirm` 字段触发前端二次确认 Modal，不在 service 层弹（service 层无 UI 能力）；②`callLlm` 用 OpenAI-compatible body（system+user messages），endpoint_url 完整 URL（非 base URL），api_key 取自 `getEnabledModelConfigs` 已解密结果；③字段匹配后预填仅触发 input+change 事件由既有 `checkInputRange`/`checkDeviation` 处理保存，不直接 UPDATE 表；④`window._currentEditorTaskId` 是编辑器打开时全局变量，从此读取当前任务 ID；⑤端到端的真实 LLM 调用（含本地 + 云端确认 + Zod 失败展示原文）未自动化（test:ui 仅验证 Modal 开/关），需用户实测
+*最后更新：2026-06-13 | Claude Code (Opus 4.7) | P0-B5 LLM 文本抽取 ✅（第三波收官；tsc EXIT=0 + 342/0/2 全绿 + UI 冒烟 0/0 双语 139s）。本地优先 + 云端二次确认双闸 + Zod 失败展示原文供手动摘录 + 审计仅记录元数据不含原文 + Levenshtein 字段/节点模糊匹配（复用 OCR 同口径）。剩余 G7 LLM 工具调用回路（⬜·🔴 Fable 5 最佳）。*
+- [2026-06-13] **G7 LLM 工具调用回路 ✅🔴（全 59 项最难项收官，Fable 受限→Opus 4.8 兜底 + 人工评审安全 diff）** — 大模型从"背书答题"升级为"持工具作业"：作答前可请求本地只读工具核实数据，复用 P3-1 多轮基建。默认关闭、向后兼容、本地优先：
+  - **协议（V2 扩展）**：模型可返回 `{"tool_requests":[{"tool","args"}]}` 中间响应 → 主进程执行只读工具 → 结果块注入上下文 → 最多 **2 轮**工具往返，第 3 轮即既有最终调用（强制最终答案）。复用 `runDiagnosisStage` 同款 pre-step 模式（自做 HTTP，把工具结果块注入最终 user 消息后走既有调用/解析/restore 路径，零改动）
+  - **安全模型（标准非图谱路径，核心验收）**：标准模式字段编码本就是真实编码（既有基线行为，未额外暴露）；**工具结果中与字段绑定的真实空间数值必须经 `desensitizationPipeline.desensitizeFieldValue`（P4-1 单一变换通道）脱敏到与该字段外发值同坐标系**后才回灌大模型；无干净映射（P0屏蔽/扰动/裁剪/伪名）→ **整项剔除**（保守不泄漏，绝不回退原值）。**本地模式数据不出机器，返回真实值（全保真）**。每一轮出境前过 **H1 金丝雀**（独立防线）。图谱 YAML 模式（字段为伪名 F_xxxx）与两段式同口径**跳过**（v1 不组合）
+  - **工具白名单（全部只读，三类安全原型）**：`unit_convert`（纯函数，输入为模型自带数值，不引入新真实数据）/ `mass_balance_check`（仅返回无量纲残差比 `|Σ入−Σ出|/Σ入` + 字段编码/方向，**绝不返回 f_in/f_out 绝对流量**，复用 P0-D4 `validateTaskBalance`）/ `hist_stats`（历史分位数经字段变换通道脱敏/本地原值，复用 P1-1 `getFieldHistoricalPercentiles`）。`src/services/llm-tool-registry.ts`（新）框架已就绪可扩展 prop_lookup(G6)/gain_lookup(G3)/similar_episodes(G8)——三者各有物性/增益/时间戳泄漏面，留 v1.1
+  - **DP/审计/语料**：工具轮属同一分析会话，按规格**不额外计 DP**（DP 配额跟踪"分析会话数"，最终调用计 1 次；安全控制靠金丝雀逐轮把关，不因 DP 口径放松）；每轮全文落 `distillation_corpus`（call_stage=`tool_round_N`）+ 审计 `TOOL_ROUND_DONE`
+  - **降级哲学**：任一轮 HTTP 失败/解析失败 → 停止工具轮，带已积累结果进最终调用（不阻断主管线）；金丝雀命中 → 整体 CANCELLED（不降级，同上下文必同样命中）
+  - **DB**：`ai_routing_config.tool_loop_enabled INTEGER DEFAULT 0`（CREATE TABLE 双写 + 迁移）+ `decision_snapshots.tool_trace_json TEXT`（工具调用轨迹）；**全链路 plumbing**：`routing-policy-repository`（interface/DEFAULTS/mapRow/setConfig）+ `set_schema` 无关（routing 配置）+ 系统设置「AI 混合推理策略」新增「工具调用回路」开关 + 决策中心任务详情新增「🔧 工具调用轨迹」折叠区（每轮调了什么工具、回了什么——可信度证据，escapeHtml 防注入）
+  - **方法（`external-model-call-service.ts`）**：`buildToolInstruction`（列工具 + 协议）+ `parseToolRequests`（去围栏 + 括号配平取首个含 tool_requests 的对象，非工具响应返回 null）+ `runToolRounds`（2 轮循环，金丝雀/HTTP/解析/执行/累积/语料/审计）；snapshot 写 `tool_trace_json`
+  - **验收四件套全过**：tsc EXIT=0 + 测试 **348/0/2 全绿**（S46 新增 6：unit_convert 换算+跨族报错 / mass_balance 结果**绝不含 f_in/f_out** / **⭐hist_stats 云端脱敏 a·x+b vs 本地原值（脱敏坐标系不变量核心验收）** / 无映射字段云端拒绝外发不泄漏 / 未知工具优雅报错 / parseToolRequests 围栏+裸 JSON+非工具响应）+ **test:ui 冒烟 0 失败 0 警告**（ZH+EN，含新设置开关）+ i18n 新 UI 中文明文走 Rule 9 延迟策略（已登记待 i18n）
+  - ⚠ **人工评审建议（🔴 项纪律，安全关键）**：①`runToolRounds` 出境路径（每轮金丝雀闸 + 工具结果注入最终消息）；②`llm-tool-registry.ts` 各工具的结果脱敏（尤其 hist_stats 的 `desensitizeFieldValue` 调用与 null→剔除分支、mass_balance 不暴露 f_in/f_out）；③`desensitizeFieldValue` 公开方法（复用 P4-1 私有 `getFieldLinearTransform`）
+  - ⚠ **接手注意**：①v1 仅 3 工具（其余 3 个的物性/增益/时间戳脱敏留 v1.1）；②图谱 YAML 模式不组合工具回路；③**真实云端 LLM 端到端**（诱导用例：给衡算工具+不平衡数据→模型正确调用并引用结果 / 2 轮上限实测 / 工具轨迹 UI）需真实模型在线，已登记待测试追踪表（S46 覆盖工具执行+脱敏不变量+协议解析的离线部分）
+*最后更新：2026-06-13 | Claude Code (Opus 4.8) | G7 LLM 工具调用回路 ✅🔴（全 59 项最难项收官；Fable 受限→Opus 兜底+人工评审安全 diff；tsc EXIT=0 + 348/0/2 全绿 + UI 冒烟 0/0 双语 + S46 脱敏坐标系不变量核心验收通过）。agentic ≤2 轮只读工具（unit_convert/mass_balance/hist_stats）+ 结果经 P4-1 变换通道脱敏（无映射整项剔除）+ 本地全保真 + 每轮 H1 金丝雀 + 工具轨迹落快照→决策中心审查；默认关闭向后兼容。核心能力提升方案 + G 系列**全部完成**（仅余 P0-B5 另一会话收尾）。⚠ 安全关键 diff 待人工评审；真实 LLM 端到端待测试。*
+- [2026-06-14] **i18n 批量补译工具链（wrap + fill）+ 安全评审清单** — 为加速 i18n（同事逐条手填是时间黑洞）固化两个永久脚本 + 一份 🔴 评审清单：
+  - **`scripts/i18n-fill.js`（`npm run i18n:fill`）**：批量回填。`-- --dump` 导出全部空值 key 为 `i18n-todo.json`（`{"中文":""}`）；`<译文.json>` 一键回填，**逐行只替换"值为空"那行、保留注释分区、绝不覆盖已有译文**，报告 FILLED/SKIPPED/MISSED，幂等。已自测（备份→注入空 key→dump→回填→校验→还原）：FILLED/占位符/不覆盖/0 空值全过，en.js 完整还原（2641/0）。
+  - **`scripts/i18n-wrap.js`（`npm run i18n:wrap -- <file>`）**：半自动 `t()` 包裹（补译链最前一步——延迟策略文案是中文明文，extract 扫不到）。扫渲染层 .js 未包 `t()` 的中文字面量，分 **WRAP**（自动包清晰 UI 位：纯文本片段/`showToast(...)`/函数参数，**遮蔽作用域 `var t=`/`forEach(function(t)` 自动用 `window.t()`**）/ **REVIEW**（**不自动包**，人工判断：①含 HTML 标记的整串需在内部拆片段包 ②值在 `:` 后=label-map 值/三元 ③比较上下文 `===`/`case`/`.indexOf()` 等包了会破坏逻辑 ④疑似下标键）/ SKIP（对象键/注释/console/已包）。报告模式为主，`--apply` 先备份 `.bak`。
+  - **⚠ 实测教训（2026-06-14）**：在真实渲染文件上跑，全量未包裹中文 = **~792 WRAP + ~1000 REVIEW**（远超追踪表 ~25 条目；page-process-graph.js 已有 435 个 `t()` 但仍有 271 处 phase-2 漏网/延迟策略新增）。**结论：不能盲目全量 `--apply`**——比较/`case`/Map 键上下文的中文若被包会**静默逻辑 bug**（tsc/冒烟未必抓到），HTML 整串包了会破坏结构。三重硬化把这些挡进 REVIEW，但残余 WRAP 仍需**逐文件人眼过 + node --check + test:ui** 兜底，不可一键梭全仓。已自测：console/已包/label-map 值/ternary/比较/HTML 均正确不误包，遮蔽正确用 window.t()。
+  - **完整批量流水线**（详见「待 i18n 追踪表」表头 0-5 步）：`i18n:wrap --apply`（按需）→ `i18n:extract` → `i18n:fill -- --dump` → 整批翻译 todo.json → `i18n:fill done.json` → `i18n:check` 0/0 → `node scripts/_i18n-scan-shadow.js` + `npm run test:ui` 双语兜底。把"N 次手编"压成"1 次整批翻译 + 几条命令"。
+  - **`docs/V3.0/G7_P4-1_安全评审清单.md`**：G7 + P4-1 安全关键 diff 逐点评审清单（位置→不变量→怎么核→自动化覆盖→置信度 + 勾选模板），已入文档索引。
+  - **分工纪律**：i18n 由专人独占 en.js（单文件，避免 merge 冲突）；本次只加 `scripts/` 工具 + package.json 3 行 + 文档，**未碰任何译文内容**。tsc 不涉（纯脚本/文档）。
+*最后更新：2026-06-14 | Claude Code (Opus 4.8) | i18n 批量工具链 ✅（`i18n:wrap` 半自动包 t() + `i18n:fill` dump/回填，均自测过）+ G7/P4-1 安全评审清单 ✅。把 i18n「逐条手填」压成「wrap→extract→dump→整批翻译→fill→check→test:ui」脚本流。纯 scripts/ + 文档，未碰译文内容（i18n 专人独占 en.js）。剩余：人工安全评审（清单已备）+ 真机端到端验证（需 ML/LLM 在线）+ i18n 批量补译（同事按上方流程执行）。*

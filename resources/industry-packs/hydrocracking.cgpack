@@ -1,0 +1,1262 @@
+{
+  "manifest": {
+    "pack_id": "builtin-hydrocracking",
+    "pack_name": "加氢裂化标准装置（预制模板）",
+    "industry": "hydrocracking",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "hydrocracking",
+    "created_at": "2026-06-22T01:09:11.855Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "trickle_bed_reactor",
+        "class_name": "滴流床反应器",
+        "icon": "🧪",
+        "sort_order": 87,
+        "attr_template": [
+          {
+            "key": "catalyst_volume_m3",
+            "label": "催化剂装填量",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "beds_count",
+            "label": "催化剂床层数",
+            "unit": "层",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "feed",
+          "quench_h2",
+          "product_out"
+        ]
+      },
+      {
+        "class_code": "high_pressure_separator",
+        "class_name": "高压分离器",
+        "icon": "⚡",
+        "sort_order": 88,
+        "attr_template": [
+          {
+            "key": "design_pressure_mpa",
+            "label": "设计压力",
+            "unit": "MPa",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "mixed_in",
+          "vapor_out",
+          "liquid_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "HC-RXN",
+        "area_name": "反应区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "HC-SEP",
+        "area_name": "分离区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "HC-FRAC",
+        "area_name": "分馏区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "HC-RXN-HDT",
+        "stage_name": "加氢精制",
+        "area_code": "HC-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "HC-RXN-HCK",
+        "stage_name": "加氢裂化",
+        "area_code": "HC-RXN",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "HC-SEP-HPS",
+        "stage_name": "高压分离",
+        "area_code": "HC-SEP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "HC-FRAC-PROD",
+        "stage_name": "产品分馏",
+        "area_code": "HC-FRAC",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-HC-VGO",
+        "material_name": "减压蜡油 VGO",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "加氢裂化原料",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "hc_rm_vgo_density",
+            "field_name": "VGO 密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          },
+          {
+            "field_code": "hc_rm_vgo_sulfur",
+            "field_name": "VGO 硫含量",
+            "unit": "%",
+            "sort_order": 2
+          },
+          {
+            "field_code": "hc_rm_vgo_nitrogen",
+            "field_name": "VGO 氮含量",
+            "unit": "μg/g",
+            "sort_order": 3
+          }
+        ]
+      },
+      {
+        "material_code": "RM-HC-H2",
+        "material_name": "新氢",
+        "material_category": "公用工程",
+        "default_unit": "Nm³",
+        "description": "加氢裂化新氢",
+        "sort_order": 2,
+        "metrics": []
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-HC-JET",
+        "product_name": "航空煤油",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "航空煤油",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "hc_prod_jet_smoke",
+            "field_name": "烟点",
+            "unit": "mm",
+            "sort_order": 1
+          },
+          {
+            "field_code": "hc_prod_jet_freeze",
+            "field_name": "冰点",
+            "unit": "℃",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-HC-DIESEL",
+        "product_name": "柴油",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "清洁柴油",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "hc_prod_diesel_cetane",
+            "field_name": "十六烷值",
+            "unit": "",
+            "sort_order": 1
+          },
+          {
+            "field_code": "hc_prod_diesel_sulfur",
+            "field_name": "硫含量",
+            "unit": "μg/g",
+            "sort_order": 2
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-HC-NAPHTHA",
+        "product_name": "加氢石脑油",
+        "product_type": "intermediate",
+        "default_unit": "t",
+        "description": "重整原料石脑油",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "hc_prod_naphtha_density",
+            "field_name": "密度",
+            "unit": "g/cm³",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "hc_reactor_temp",
+        "field_name": "反应器床层温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 360,
+        "safe_range_max": 420,
+        "description": "加氢裂化反应器床层温度，控制转化率"
+      },
+      {
+        "field_code": "hc_reactor_pressure",
+        "field_name": "反应系统压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 12,
+        "safe_range_max": 18,
+        "description": "加氢裂化高压反应系统压力"
+      },
+      {
+        "field_code": "hc_h2_partial_press",
+        "field_name": "氢分压",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 10,
+        "safe_range_max": 16,
+        "description": "反应器氢分压，影响脱硫脱氮与饱和深度"
+      },
+      {
+        "field_code": "hc_lhsv",
+        "field_name": "体积空速",
+        "unit": "h⁻¹",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.5,
+        "safe_range_max": 2,
+        "description": "液时体积空速，影响转化深度"
+      },
+      {
+        "field_code": "hc_conversion",
+        "field_name": "单程转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 60,
+        "safe_range_max": 90,
+        "description": "加氢裂化单程转化率"
+      },
+      {
+        "field_code": "hc_h2_oil_ratio",
+        "field_name": "氢油比",
+        "unit": "Nm³/m³",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 600,
+        "safe_range_max": 1500,
+        "description": "氢油体积比，维持氢分压与抑制结焦"
+      },
+      {
+        "field_code": "hc_delta_t_bed",
+        "field_name": "催化剂床层温升",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 5,
+        "safe_range_max": 40,
+        "description": "各段催化剂床层温升，监控放热反应"
+      },
+      {
+        "field_code": "hc_recycle_h2_purity",
+        "field_name": "循环氢纯度",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 80,
+        "safe_range_max": 95,
+        "description": "循环氢纯度，影响氢分压"
+      },
+      {
+        "field_code": "hc_fractionator_top_temp",
+        "field_name": "分馏塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 100,
+        "safe_range_max": 160,
+        "description": "产品分馏塔顶温度"
+      },
+      {
+        "field_code": "hc_rm_vgo_density",
+        "field_name": "VGO 密度",
+        "unit": "g/cm³",
+        "field_category": "raw_material",
+        "standard_field_type": "density",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.88,
+        "safe_range_max": 0.93,
+        "description": "加氢裂化原料 VGO 密度"
+      },
+      {
+        "field_code": "hc_rm_vgo_sulfur",
+        "field_name": "VGO 硫含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 3,
+        "description": "VGO 硫含量"
+      },
+      {
+        "field_code": "hc_rm_vgo_nitrogen",
+        "field_name": "VGO 氮含量",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 2000,
+        "description": "VGO 氮含量，强抑制裂化催化剂活性"
+      },
+      {
+        "field_code": "hc_rm_vgo_ccr",
+        "field_name": "VGO 残炭值",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 0.5,
+        "description": "康氏残炭，过高加速催化剂失活"
+      },
+      {
+        "field_code": "hc_rm_vgo_ibp",
+        "field_name": "VGO 初馏点",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "low",
+        "safe_range_min": 300,
+        "safe_range_max": 380,
+        "description": "VGO 初馏点"
+      },
+      {
+        "field_code": "hc_rm_vgo_fbp",
+        "field_name": "VGO 终馏点",
+        "unit": "℃",
+        "field_category": "raw_material",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 500,
+        "safe_range_max": 570,
+        "description": "VGO 终馏点"
+      },
+      {
+        "field_code": "hc_prod_jet_smoke",
+        "field_name": "航煤烟点",
+        "unit": "mm",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 20,
+        "safe_range_max": 30,
+        "description": "航空煤油烟点，核心质量指标"
+      },
+      {
+        "field_code": "hc_prod_jet_freeze",
+        "field_name": "航煤冰点",
+        "unit": "℃",
+        "field_category": "product",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": -60,
+        "safe_range_max": -47,
+        "description": "航空煤油冰点"
+      },
+      {
+        "field_code": "hc_prod_diesel_cetane",
+        "field_name": "柴油十六烷值",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 50,
+        "safe_range_max": 65,
+        "description": "柴油十六烷值"
+      },
+      {
+        "field_code": "hc_prod_diesel_sulfur",
+        "field_name": "柴油硫含量",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 10,
+        "description": "柴油硫含量（国VI）"
+      },
+      {
+        "field_code": "hc_prod_naphtha_density",
+        "field_name": "石脑油密度",
+        "unit": "g/cm³",
+        "field_category": "intermediate",
+        "standard_field_type": "density",
+        "sensitivity_level": "low",
+        "safe_range_min": 0.68,
+        "safe_range_max": 0.74,
+        "description": "加氢裂化石脑油密度"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "hc_reactor_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_reactor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_h2_partial_press",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_lhsv",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_conversion",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_h2_oil_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_delta_t_bed",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_recycle_h2_purity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_fractionator_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "hc_rm_vgo_density",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_rm_vgo_sulfur",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_rm_vgo_nitrogen",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_rm_vgo_ccr",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_rm_vgo_ibp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_rm_vgo_fbp",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_prod_jet_smoke",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_prod_jet_freeze",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_prod_diesel_cetane",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_prod_diesel_sulfur",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_prod_naphtha_density",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "hc_reactor_temp",
+        "param_name": "反应器床层温度",
+        "min_value": 300,
+        "max_value": 440,
+        "unit": "℃"
+      },
+      {
+        "param_code": "hc_reactor_pressure",
+        "param_name": "反应系统压力",
+        "min_value": 8,
+        "max_value": 20,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "hc_h2_partial_press",
+        "param_name": "氢分压",
+        "min_value": 8,
+        "max_value": 18,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "hc_h2_oil_ratio",
+        "param_name": "氢油比",
+        "min_value": 400,
+        "max_value": 2000,
+        "unit": "Nm³/m³"
+      },
+      {
+        "param_code": "hc_delta_t_bed",
+        "param_name": "催化剂床层温升",
+        "min_value": 0,
+        "max_value": 60,
+        "unit": "℃"
+      },
+      {
+        "param_code": "hc_rm_vgo_nitrogen",
+        "param_name": "VGO 氮含量",
+        "min_value": 0,
+        "max_value": 3000,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "hc_lhsv",
+        "param_name": "体积空速",
+        "min_value": 0.2,
+        "max_value": 3,
+        "unit": "h⁻¹"
+      },
+      {
+        "param_code": "hc_conversion",
+        "param_name": "单程转化率",
+        "min_value": 40,
+        "max_value": 95,
+        "unit": "%"
+      },
+      {
+        "param_code": "hc_recycle_h2_purity",
+        "param_name": "循环氢纯度",
+        "min_value": 60,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "hc_fractionator_top_temp",
+        "param_name": "分馏塔顶温度",
+        "min_value": 80,
+        "max_value": 200,
+        "unit": "℃"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "HC-RULE-REACTOR-TEMP",
+        "rule_name": "反应器床层温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_reactor_temp",
+        "trigger_expression": "hc_reactor_temp < 360 OR hc_reactor_temp > 420",
+        "lower_bound": 360,
+        "upper_bound": 420,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "加氢裂化为强放热反应，床层温度越限易引发温度飞升（temperature runaway），越限阻断"
+      },
+      {
+        "rule_code": "HC-RULE-REACTOR-PRESS",
+        "rule_name": "反应系统压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_reactor_pressure",
+        "trigger_expression": "hc_reactor_pressure < 12 OR hc_reactor_pressure > 18",
+        "lower_bound": 12,
+        "upper_bound": 18,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "加氢裂化高压反应系统压力关联氢分压与设备承压安全，越出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "HC-RULE-DELTA-T",
+        "rule_name": "催化剂床层温升安全约束",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_delta_t_bed",
+        "trigger_expression": "hc_delta_t_bed > 40",
+        "lower_bound": null,
+        "upper_bound": 40,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "床层温升过大存在温度飞升风险，须立即急冷氢注入"
+      },
+      {
+        "rule_code": "HC-RULE-H2-PARTIAL",
+        "rule_name": "氢分压下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_h2_partial_press",
+        "trigger_expression": "hc_h2_partial_press < 10",
+        "lower_bound": 10,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氢分压过低将加剧结焦并降低脱硫脱氮深度"
+      },
+      {
+        "rule_code": "HC-RULE-LHSV",
+        "rule_name": "体积空速限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_lhsv",
+        "trigger_expression": "hc_lhsv < 0.5 OR hc_lhsv > 2",
+        "lower_bound": 0.5,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "液时体积空速过高转化率不足、过低过度裂化与床层温升加剧，偏离窗口提示复核进料量"
+      },
+      {
+        "rule_code": "HC-RULE-CONVERSION",
+        "rule_name": "单程转化率限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_conversion",
+        "trigger_expression": "hc_conversion < 60 OR hc_conversion > 90",
+        "lower_bound": 60,
+        "upper_bound": 90,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "单程转化率过低产品收率不足、过高加剧轻质化与气体产率，偏离窗口提示调整反应苛刻度"
+      },
+      {
+        "rule_code": "HC-RULE-H2-OIL",
+        "rule_name": "氢油比下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_h2_oil_ratio",
+        "trigger_expression": "hc_h2_oil_ratio < 600",
+        "lower_bound": 600,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氢油比过低降低氢分压、加剧结焦与催化剂失活，须维持设计下限以上"
+      },
+      {
+        "rule_code": "HC-RULE-RECYCLE-H2",
+        "rule_name": "循环氢纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_recycle_h2_purity",
+        "trigger_expression": "hc_recycle_h2_purity < 80",
+        "lower_bound": 80,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "循环氢纯度偏低降低氢分压，提示复核氢气提浓与排放（高压排放气）"
+      },
+      {
+        "rule_code": "HC-RULE-FRAC-TOP",
+        "rule_name": "产品分馏塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_fractionator_top_temp",
+        "trigger_expression": "hc_fractionator_top_temp < 100 OR hc_fractionator_top_temp > 160",
+        "lower_bound": 100,
+        "upper_bound": 160,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "产品分馏塔顶温度控制石脑油/航煤切割，偏离窗口将影响产品初馏点与收率分布"
+      },
+      {
+        "rule_code": "HC-RULE-JET-SMOKE",
+        "rule_name": "航煤烟点下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_prod_jet_smoke",
+        "trigger_expression": "hc_prod_jet_smoke < 20",
+        "lower_bound": 20,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "航煤烟点低于标准下限，品质不合格"
+      },
+      {
+        "rule_code": "HC-RULE-JET-FREEZE",
+        "rule_name": "航煤冰点上限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_prod_jet_freeze",
+        "trigger_expression": "hc_prod_jet_freeze > -47",
+        "lower_bound": null,
+        "upper_bound": -47,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "航空煤油冰点须 ≤ -47℃，偏高（不够冷）不合格，提示复核切割点与反应深度"
+      },
+      {
+        "rule_code": "HC-RULE-DIESEL-CETANE",
+        "rule_name": "柴油十六烷值下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_prod_diesel_cetane",
+        "trigger_expression": "hc_prod_diesel_cetane < 50",
+        "lower_bound": 50,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "柴油十六烷值低于 50 不满足清洁柴油标准，提示提高加氢饱和深度"
+      },
+      {
+        "rule_code": "HC-RULE-DIESEL-SULFUR",
+        "rule_name": "柴油硫含量排放约束",
+        "rule_type": "emission_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_prod_diesel_sulfur",
+        "trigger_expression": "hc_prod_diesel_sulfur > 10",
+        "lower_bound": null,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "柴油硫含量须满足国VI（≤10 μg/g）"
+      },
+      {
+        "rule_code": "HC-RULE-VGO-NITROGEN",
+        "rule_name": "VGO 氮含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_rm_vgo_nitrogen",
+        "trigger_expression": "hc_rm_vgo_nitrogen > 2000",
+        "lower_bound": null,
+        "upper_bound": 2000,
+        "priority_level": "high",
+        "hit_action": "notify",
+        "rule_description": "VGO 氮含量强抑制裂化催化剂酸性中心，过高须提高精制段苛刻度或关注原料结构"
+      },
+      {
+        "rule_code": "HC-RULE-VGO-SULFUR",
+        "rule_name": "VGO 硫含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_rm_vgo_sulfur",
+        "trigger_expression": "hc_rm_vgo_sulfur > 3",
+        "lower_bound": null,
+        "upper_bound": 3,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "VGO 硫含量过高增加精制段氢耗与脱硫负荷，须关注原料硫与氢气供应"
+      },
+      {
+        "rule_code": "HC-RULE-VGO-CCR",
+        "rule_name": "VGO 残炭值约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "hc_rm_vgo_ccr",
+        "trigger_expression": "hc_rm_vgo_ccr > 0.5",
+        "lower_bound": null,
+        "upper_bound": 0.5,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "VGO 康氏残炭过高加速催化剂结焦失活，须关注掺渣比例与原料品质"
+      },
+      {
+        "rule_code": "HC-RULE-RXN-LOAD",
+        "rule_name": "加氢裂化工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "HC-RXN-HCK",
+        "trigger_expression": "加氢裂化反应工段进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "加氢裂化工段（HC-RXN-HCK）超载将逼近床层温升上限与氢气供应瓶颈，须复核取热与急冷裕度"
+      },
+      {
+        "rule_code": "HC-RULE-FORBIDDEN-TEMP-STEP",
+        "rule_name": "禁止反应器床层温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "R-101",
+        "trigger_expression": "禁止在无安全确认流程下单次提高反应器床层温度设定值超过 +5℃",
+        "lower_bound": -5,
+        "upper_bound": 5,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "加氢裂化强放热，床层温度单次大幅提温极易触发温度飞升，任何超过 ±5℃ 的单次调整须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为加氢裂化生产线（VGO+氢气 → 加氢精制反应器（脱硫脱氮）→ 加氢裂化反应器 → 高压分离 → 产品分馏（石脑油/航煤/柴油））。核心是反应器床层温度、氢分压、空速对转化率与产品质量的影响，以及强放热反应的温升控制；主要产品为航空煤油、清洁柴油。请结合加氢精制与加氢裂化反应机理给出分析与建议，特别关注温度飞升风险。",
+    "graph_nodes": [
+      {
+        "node_id": "hc-f01",
+        "node_type": "source",
+        "display_name": "VGO 原料进料口",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "HC-RXN",
+        "parent_stage_code": "HC-RXN-HDT",
+        "equipment_class": null,
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-f02",
+        "node_type": "source",
+        "display_name": "新氢入口",
+        "x": 80,
+        "y": 360,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-02",
+        "parent_area_code": "HC-RXN",
+        "parent_stage_code": "HC-RXN-HDT",
+        "equipment_class": null,
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-h101",
+        "node_type": "furnace",
+        "display_name": "反应进料加热炉",
+        "x": 280,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "H-101",
+        "parent_area_code": "HC-RXN",
+        "parent_stage_code": "HC-RXN-HDT",
+        "equipment_class": "furnace",
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-r101",
+        "node_type": "reactor",
+        "display_name": "加氢精制反应器",
+        "x": 480,
+        "y": 180,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "HC-RXN",
+        "parent_stage_code": "HC-RXN-HDT",
+        "equipment_class": "trickle_bed_reactor",
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-r102",
+        "node_type": "reactor",
+        "display_name": "加氢裂化反应器",
+        "x": 480,
+        "y": 360,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-102",
+        "parent_area_code": "HC-RXN",
+        "parent_stage_code": "HC-RXN-HCK",
+        "equipment_class": "trickle_bed_reactor",
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-v101",
+        "node_type": "tank",
+        "display_name": "高压分离器",
+        "x": 680,
+        "y": 180,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "V-101",
+        "parent_area_code": "HC-SEP",
+        "parent_stage_code": "HC-SEP-HPS",
+        "equipment_class": "high_pressure_separator",
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-v102",
+        "node_type": "tank",
+        "display_name": "低压分离器",
+        "x": 680,
+        "y": 360,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-102",
+        "parent_area_code": "HC-SEP",
+        "parent_stage_code": "HC-SEP-HPS",
+        "equipment_class": "drum_vessel",
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-c101",
+        "node_type": "fractionator",
+        "display_name": "产品分馏塔",
+        "x": 880,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-101",
+        "parent_area_code": "HC-FRAC",
+        "parent_stage_code": "HC-FRAC-PROD",
+        "equipment_class": "fractionator",
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-s01",
+        "node_type": "sink",
+        "display_name": "航空煤油出口",
+        "x": 1080,
+        "y": 140,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "HC-FRAC",
+        "parent_stage_code": "HC-FRAC-PROD",
+        "equipment_class": null,
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-s02",
+        "node_type": "sink",
+        "display_name": "柴油出口",
+        "x": 1080,
+        "y": 280,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-02",
+        "parent_area_code": "HC-FRAC",
+        "parent_stage_code": "HC-FRAC-PROD",
+        "equipment_class": null,
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-s03",
+        "node_type": "sink",
+        "display_name": "石脑油出口",
+        "x": 1080,
+        "y": 420,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "HC-FRAC",
+        "parent_stage_code": "HC-FRAC-PROD",
+        "equipment_class": null,
+        "process_code": "hydrocracking"
+      },
+      {
+        "node_id": "hc-s04",
+        "node_type": "sink",
+        "display_name": "尾油出口",
+        "x": 880,
+        "y": 440,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-04",
+        "parent_area_code": "HC-FRAC",
+        "parent_stage_code": "HC-FRAC-PROD",
+        "equipment_class": null,
+        "process_code": "hydrocracking"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "hce-f01-h101",
+        "from_node": "hc-f01",
+        "to_node": "hc-h101",
+        "edge_type": "material",
+        "medium": "VGO 原料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-f02-h101",
+        "from_node": "hc-f02",
+        "to_node": "hc-h101",
+        "edge_type": "material",
+        "medium": "新氢",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-h101-r101",
+        "from_node": "hc-h101",
+        "to_node": "hc-r101",
+        "edge_type": "material",
+        "medium": "混合进料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-r101-r102",
+        "from_node": "hc-r101",
+        "to_node": "hc-r102",
+        "edge_type": "material",
+        "medium": "精制油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-r102-v101",
+        "from_node": "hc-r102",
+        "to_node": "hc-v101",
+        "edge_type": "material",
+        "medium": "反应产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-v101-v102",
+        "from_node": "hc-v101",
+        "to_node": "hc-v102",
+        "edge_type": "material",
+        "medium": "低压闪蒸",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-v101-h101",
+        "from_node": "hc-v101",
+        "to_node": "hc-h101",
+        "edge_type": "energy",
+        "medium": "循环氢",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "hce-v102-c101",
+        "from_node": "hc-v102",
+        "to_node": "hc-c101",
+        "edge_type": "material",
+        "medium": "液相产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-c101-s01",
+        "from_node": "hc-c101",
+        "to_node": "hc-s01",
+        "edge_type": "material",
+        "medium": "航空煤油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-c101-s02",
+        "from_node": "hc-c101",
+        "to_node": "hc-s02",
+        "edge_type": "material",
+        "medium": "柴油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-c101-s03",
+        "from_node": "hc-c101",
+        "to_node": "hc-s03",
+        "edge_type": "material",
+        "medium": "石脑油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "hce-c101-s04",
+        "from_node": "hc-c101",
+        "to_node": "hc-s04",
+        "edge_type": "material",
+        "medium": "尾油",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_rm_vgo_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_rm_vgo_sulfur",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_rm_vgo_nitrogen",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_rm_vgo_ccr",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_rm_vgo_ibp",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-f01",
+        "field_code": "hc_rm_vgo_fbp",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-h101",
+        "field_code": "hc_h2_oil_ratio",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-r101",
+        "field_code": "hc_reactor_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-r101",
+        "field_code": "hc_h2_partial_press",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-r101",
+        "field_code": "hc_delta_t_bed",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-r102",
+        "field_code": "hc_reactor_pressure",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-r102",
+        "field_code": "hc_lhsv",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-r102",
+        "field_code": "hc_conversion",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-v101",
+        "field_code": "hc_recycle_h2_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-c101",
+        "field_code": "hc_fractionator_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s01",
+        "field_code": "hc_prod_jet_smoke",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s01",
+        "field_code": "hc_prod_jet_freeze",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s02",
+        "field_code": "hc_prod_diesel_cetane",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s02",
+        "field_code": "hc_prod_diesel_sulfur",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "hc-s03",
+        "field_code": "hc_prod_naphtha_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "3f488bfe272b97bfd59bcd77e2f0e3739d6f883c3446c7fc198fa657e311e67f"
+}

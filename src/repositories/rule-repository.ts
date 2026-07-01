@@ -1,0 +1,260 @@
+import crypto from 'crypto';
+import { getDatabase } from '../main/database';
+import { ConstraintRule, ExpertExperience, CaseReview } from '../shared/types';
+import { RuleType, TargetScopeType, HitAction, ExperienceType, CaseType } from '../shared/enums';
+
+// E-3 安全修复：动态 UPDATE 列名白名单（防 SQL 注入），对齐各表 schema（排除主键 id）
+const RULE_UPDATABLE_COLS: Record<string, Set<string>> = {
+  constraint_rules: new Set([
+    'rule_code', 'rule_name', 'rule_type', 'target_scope_type', 'target_scope_code',
+    'trigger_expression', 'lower_bound', 'upper_bound', 'priority_level', 'hit_action', 'rule_description', 'enabled', 'source',
+  ]),
+  expert_experiences: new Set([
+    'enabled', 'experience_title', 'experience_body', 'recommended_action',
+    'forbidden_action', 'success_signal', 'risk_signal', 'trigger_condition',
+  ]),
+};
+
+function buildSafeRuleUpdate(table: string, data: Record<string, unknown>): { fields: string[]; values: unknown[] } | null {
+  const allowed = RULE_UPDATABLE_COLS[table];
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  for (const [key, val] of Object.entries(data)) {
+    if (!allowed || !allowed.has(key)) continue;
+    fields.push(`${key} = ?`);
+    values.push(typeof val === 'boolean' ? (val ? 1 : 0) : val);
+  }
+  return fields.length > 0 ? { fields, values } : null;
+}
+
+export class RuleRepository {
+  createConstraintRule(data: Omit<ConstraintRule, 'id'>): ConstraintRule {
+    const db = getDatabase();
+    const result = db.prepare(`
+      INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code,
+        trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, enabled)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(data.rule_code, data.rule_name, data.rule_type, data.target_scope_type, data.target_scope_code,
+      data.trigger_expression, data.lower_bound ?? null, data.upper_bound ?? null,
+      data.priority_level, data.hit_action, data.rule_description ?? null, data.enabled ? 1 : 0);
+    return db.prepare('SELECT * FROM constraint_rules WHERE id = ?').get(result.lastInsertRowid) as ConstraintRule;
+  }
+
+  listConstraintRules(params?: { rule_type?: RuleType; enabled?: boolean }): ConstraintRule[] {
+    const db = getDatabase();
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (params?.rule_type) { conditions.push('rule_type = ?'); values.push(params.rule_type); }
+    if (params?.enabled !== undefined) { conditions.push('enabled = ?'); values.push(params.enabled ? 1 : 0); }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return db.prepare(`SELECT * FROM constraint_rules ${whereClause} ORDER BY priority_level DESC`).all(...values) as ConstraintRule[];
+  }
+
+  getConstraintRuleDetail(ruleId: number): ConstraintRule | null {
+    const db = getDatabase();
+    return (db.prepare('SELECT * FROM constraint_rules WHERE id = ?').get(ruleId) as ConstraintRule) || null;
+  }
+
+  updateConstraintRule(ruleId: number, data: Partial<ConstraintRule>): ConstraintRule | null {
+    const db = getDatabase();
+    const safe = buildSafeRuleUpdate('constraint_rules', data as Record<string, unknown>);
+    if (!safe) return this.getConstraintRuleDetail(ruleId);
+    safe.values.push(ruleId);
+    db.prepare(`UPDATE constraint_rules SET ${safe.fields.join(', ')} WHERE id = ?`).run(...safe.values);
+    return this.getConstraintRuleDetail(ruleId);
+  }
+
+  // 问题#9：删除约束规则（与脱敏规则/物理极值页的删除操作对齐，需 Capability Token 二次确认）
+  deleteConstraintRule(ruleId: number): boolean {
+    const db = getDatabase();
+    const result = db.prepare('DELETE FROM constraint_rules WHERE id = ?').run(ruleId);
+    return result.changes > 0;
+  }
+
+  createExpertExperience(data: Omit<ExpertExperience, 'id'>): ExpertExperience {
+    const db = getDatabase();
+    const result = db.prepare(`
+      INSERT INTO expert_experiences (experience_code, experience_title, experience_type,
+        applicable_goal_type, applicable_area_code, applicable_stage_code, applicable_unit_code,
+        trigger_condition, recommended_action, forbidden_action, success_signal, risk_signal,
+        experience_body, owner_expert_name, enabled, source_task_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(data.experience_code, data.experience_title, data.experience_type,
+      data.applicable_goal_type ?? null, data.applicable_area_code ?? null,
+      data.applicable_stage_code ?? null, data.applicable_unit_code ?? null,
+      data.trigger_condition ?? null, data.recommended_action, data.forbidden_action ?? null,
+      data.success_signal ?? null, data.risk_signal ?? null,
+      data.experience_body, data.owner_expert_name, data.enabled ? 1 : 0,
+      // 经验沉淀闭环：回填来源任务 id（手工录入/存量为 null）
+      data.source_task_id ?? null,
+      // S-12c：新建经验写入创建时间（存量行 created_at 为 NULL，前端显示「—」）
+      new Date().toISOString());
+    return db.prepare('SELECT * FROM expert_experiences WHERE id = ?').get(result.lastInsertRowid) as ExpertExperience;
+  }
+
+  listExpertExperiences(params?: { experience_type?: ExperienceType; enabled?: boolean }): ExpertExperience[] {
+    const db = getDatabase();
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (params?.experience_type) { conditions.push('experience_type = ?'); values.push(params.experience_type); }
+    if (params?.enabled !== undefined) { conditions.push('enabled = ?'); values.push(params.enabled ? 1 : 0); }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return db.prepare(`SELECT * FROM expert_experiences ${whereClause} ORDER BY id DESC`).all(...values) as ExpertExperience[];
+  }
+
+  getExpertExperienceDetail(expId: number): ExpertExperience | null {
+    const db = getDatabase();
+    return (db.prepare('SELECT * FROM expert_experiences WHERE id = ?').get(expId) as ExpertExperience) || null;
+  }
+
+  /** 更新专家经验（支持启用/禁用、编辑内容）*/
+  updateExpertExperience(expId: number, data: Partial<Pick<ExpertExperience, 'enabled' | 'experience_title' | 'experience_body' | 'recommended_action' | 'forbidden_action' | 'success_signal' | 'risk_signal' | 'trigger_condition'>>): boolean {
+    const db = getDatabase();
+    const safe = buildSafeRuleUpdate('expert_experiences', data as Record<string, unknown>);
+    if (!safe) return false;
+    safe.values.push(expId);
+    const result = db.prepare(`UPDATE expert_experiences SET ${safe.fields.join(', ')} WHERE id = ?`).run(...safe.values);
+    return result.changes > 0;
+  }
+
+  /** 删除专家经验（硬删除；经验为辅助数据，删除不影响已生成的分析任务与建议）。 */
+  deleteExpertExperience(expId: number): boolean {
+    const db = getDatabase();
+    const result = db.prepare('DELETE FROM expert_experiences WHERE id = ?').run(expId);
+    return result.changes > 0;
+  }
+
+  createCaseReviewFromTask(taskId: number): CaseReview | null {
+    const db = getDatabase();
+    const task = db.prepare('SELECT * FROM analysis_tasks WHERE id = ?').get(taskId) as Record<string, unknown> | undefined;
+    if (!task) return null;
+
+    // W-18 修复：追加时间戳后缀防止 UNIQUE constraint 冲突（同一任务可多次创建复盘）
+    const caseCode = `CASE-${(task.task_code as string).replace('AT-', '')}-${Date.now().toString(36).toUpperCase()}`;
+    const result = db.prepare(`
+      INSERT INTO case_reviews (linked_task_id, case_code, case_name, case_type, golden_flag, result_summary)
+      VALUES (?, ?, ?, ?, 0, ?)
+    `).run(taskId, caseCode, `${task.task_name} 案例`, CaseType.SUCCESS, task.target_summary as string);
+    return db.prepare('SELECT * FROM case_reviews WHERE id = ?').get(result.lastInsertRowid) as CaseReview;
+  }
+
+  updateCaseReview(caseId: number, data: { review_summary?: string; deviation_summary?: string; case_type?: CaseType; golden_flag?: boolean; enabled?: boolean }): CaseReview | null {
+    const db = getDatabase();
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    if (data.review_summary !== undefined) { fields.push('review_summary = ?'); values.push(data.review_summary); }
+    if (data.deviation_summary !== undefined) { fields.push('deviation_summary = ?'); values.push(data.deviation_summary); }
+    if (data.case_type !== undefined) { fields.push('case_type = ?'); values.push(data.case_type); }
+    // 此前 golden_flag 未被处理（渲染层「取消黄金」实际不生效），一并补上；enabled 供启用/停用。
+    if (data.golden_flag !== undefined) { fields.push('golden_flag = ?'); values.push(data.golden_flag ? 1 : 0); }
+    if (data.enabled !== undefined) { fields.push('enabled = ?'); values.push(data.enabled ? 1 : 0); }
+    if (fields.length === 0) return db.prepare('SELECT * FROM case_reviews WHERE id = ?').get(caseId) as CaseReview;
+    values.push(caseId);
+    db.prepare(`UPDATE case_reviews SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+    return db.prepare('SELECT * FROM case_reviews WHERE id = ?').get(caseId) as CaseReview;
+  }
+
+  /** 删除案例复盘（硬删除；案例为派生数据，删除不影响来源任务与已沉淀经验）。 */
+  deleteCaseReview(caseId: number): { ok: boolean } {
+    const db = getDatabase();
+    db.prepare('DELETE FROM case_reviews WHERE id = ?').run(caseId);
+    return { ok: true };
+  }
+
+  listCaseReviews(params?: { case_type?: CaseType; golden_flag?: boolean }): CaseReview[] {
+    const db = getDatabase();
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (params?.case_type) { conditions.push('case_type = ?'); values.push(params.case_type); }
+    if (params?.golden_flag !== undefined) { conditions.push('golden_flag = ?'); values.push(params.golden_flag ? 1 : 0); }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return db.prepare(`SELECT * FROM case_reviews ${whereClause} ORDER BY id DESC`).all(...values) as CaseReview[];
+  }
+
+  getCaseReviewDetail(caseId: number): CaseReview | null {
+    const db = getDatabase();
+    return (db.prepare('SELECT * FROM case_reviews WHERE id = ?').get(caseId) as CaseReview) || null;
+  }
+
+  markCaseAsGoldenTask(caseId: number): CaseReview | null {
+    const db = getDatabase();
+    db.prepare('UPDATE case_reviews SET golden_flag = 1 WHERE id = ?').run(caseId);
+    return this.getCaseReviewDetail(caseId);
+  }
+
+  // ── P5-3 驳回沉淀 ────────────────────────────────────────────────────────────
+
+  /** P5-3：指纹 = sha256(action_target_code + '|' + action_direction)，用于去重。 */
+  private _rejectionFingerprint(actionTargetCode: string, actionDirection: string): string {
+    return crypto.createHash('sha256').update(`${actionTargetCode}|${actionDirection}`).digest('hex').slice(0, 16);
+  }
+
+  /**
+   * P5-3：驳回保存后触发。检查 aggregateRejectionPatterns 中新出现的达标模式
+   * （≥3 次且 ≥60%，复用 recommendation-repository 的单一事实来源），若该指纹：
+   * 1. constraint_rules 中无 source='auto_from_rejection' 的同指纹规则（tag 存 rule_description）
+   * 2. rejected_rule_fingerprints 中未被忽略
+   * → 创建 enabled=0 草稿约束规则。
+   */
+  checkAndSeedRejectionDrafts(patterns: Array<{ action_target_code: string; action_direction: string; total_count: number; rejected_count: number; rejection_rate: number; }>): number {
+    const db = getDatabase();
+    let created = 0;
+    for (const pat of patterns) {
+      const fp = this._rejectionFingerprint(pat.action_target_code, pat.action_direction);
+
+      // 已忽略？
+      const ignored = db.prepare('SELECT 1 FROM rejected_rule_fingerprints WHERE fingerprint = ?').get(fp);
+      if (ignored) continue;
+
+      // 已有草稿/激活规则？（指纹写在 rule_description 中以 [fp:xxx] 标记）
+      const existing = db.prepare(`SELECT 1 FROM constraint_rules WHERE source = 'auto_from_rejection' AND rule_description LIKE ?`).get(`%[fp:${fp}]%`);
+      if (existing) continue;
+
+      // 生成唯一 rule_code
+      const ruleCode = `AUTO_${fp.slice(0, 8).toUpperCase()}_${Date.now()}`;
+      const dirLabel = pat.action_direction === 'increase' ? '升高' : pat.action_direction === 'decrease' ? '降低' : pat.action_direction;
+      const desc = `根据 ${pat.total_count} 条历史建议（驳回率 ${Math.round(pat.rejection_rate * 100)}%）自动生成：对字段 ${pat.action_target_code} 的"${dirLabel}"操作建议历史上多次被专家驳回，请确认是否激活此约束。[fp:${fp}]`;
+
+      try {
+        db.prepare(`
+          INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code,
+            trigger_expression, priority_level, hit_action, rule_description, enabled, source)
+          VALUES (?, ?, 'forbidden_adjustment', 'metric', ?, '', 'medium', 'warn', ?, 0, 'auto_from_rejection')
+        `).run(ruleCode, `[草稿] ${pat.action_target_code} ${dirLabel}方向历史高驳回`, pat.action_target_code, desc);
+        created++;
+      } catch (e) {
+        console.warn('[P5-3] 创建驳回草稿规则失败（忽略）:', e);
+      }
+    }
+    return created;
+  }
+
+  /** P5-3：确认草稿规则（将 enabled=0 的草稿激活，source 改为 manual 表明专家已确认）。 */
+  confirmDraftRule(ruleId: number): ConstraintRule | null {
+    const db = getDatabase();
+    db.prepare(`UPDATE constraint_rules SET enabled = 1, source = 'manual' WHERE id = ? AND source = 'auto_from_rejection'`).run(ruleId);
+    return this.getConstraintRuleDetail(ruleId);
+  }
+
+  /** P5-3：忽略草稿规则。将指纹写入 rejected_rule_fingerprints，删除草稿。 */
+  ignoreDraftRule(ruleId: number): boolean {
+    const db = getDatabase();
+    const rule = db.prepare(`SELECT rule_description FROM constraint_rules WHERE id = ? AND source = 'auto_from_rejection'`).get(ruleId) as { rule_description: string } | undefined;
+    if (!rule) return false;
+
+    const fpMatch = rule.rule_description?.match(/\[fp:([0-9a-f]+)\]/);
+    if (fpMatch) {
+      db.prepare(`INSERT OR IGNORE INTO rejected_rule_fingerprints (fingerprint) VALUES (?)`).run(fpMatch[1]);
+    }
+    const result = db.prepare(`DELETE FROM constraint_rules WHERE id = ?`).run(ruleId);
+    return result.changes > 0;
+  }
+
+  /** P5-3：统计待确认草稿数量（source='auto_from_rejection' AND enabled=0）。 */
+  countDraftRules(): number {
+    const db = getDatabase();
+    return (db.prepare(`SELECT COUNT(*) AS n FROM constraint_rules WHERE source = 'auto_from_rejection' AND enabled = 0`).get() as { n: number }).n;
+  }
+}
+
+export const ruleRepository = new RuleRepository();

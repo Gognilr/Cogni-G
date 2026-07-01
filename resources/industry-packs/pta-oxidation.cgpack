@@ -1,0 +1,1159 @@
+{
+  "manifest": {
+    "pack_id": "builtin-pta",
+    "pack_name": "PTA 氧化标准装置（预制模板）",
+    "industry": "pta_oxidation",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "pta",
+    "created_at": "2026-06-22T01:09:11.868Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "oxidation_reactor",
+        "class_name": "氧化反应器",
+        "icon": "⚗️",
+        "sort_order": 97,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "反应器容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "agitator_power_kw",
+            "label": "搅拌功率",
+            "unit": "kW",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "px_in",
+          "air_in",
+          "catalyst_in",
+          "slurry_out",
+          "off_gas"
+        ]
+      },
+      {
+        "class_code": "rotary_filter",
+        "class_name": "旋转真空过滤机",
+        "icon": "🔄",
+        "sort_order": 98,
+        "attr_template": [
+          {
+            "key": "filter_area_m2",
+            "label": "过滤面积",
+            "unit": "m²",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "slurry_in",
+          "cake_out",
+          "filtrate_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "PTA-OXI",
+        "area_name": "氧化区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "PTA-CRYS",
+        "area_name": "结晶分离区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "PTA-PURE",
+        "area_name": "精制区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "PTA-OXI-REACT",
+        "stage_name": "液相氧化",
+        "area_code": "PTA-OXI",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "PTA-CRYS-SEP",
+        "stage_name": "结晶过滤干燥",
+        "area_code": "PTA-CRYS",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "PTA-PURE-HYD",
+        "stage_name": "加氢精制",
+        "area_code": "PTA-PURE",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-PTA-PX",
+        "material_name": "对二甲苯 PX",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "PTA 氧化原料对二甲苯",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "pta_rm_px_purity",
+            "field_name": "PX 纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-PTA-HAC",
+        "material_name": "醋酸",
+        "material_category": "公用工程",
+        "default_unit": "t",
+        "description": "氧化反应溶剂醋酸",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "pta_rm_hac_purity",
+            "field_name": "醋酸纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-PTA-PTA",
+        "product_name": "精对苯二甲酸 PTA",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "聚酯级 PTA 成品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "pta_prod_4cba",
+            "field_name": "4-CBA 含量",
+            "unit": "μg/g",
+            "sort_order": 1
+          },
+          {
+            "field_code": "pta_prod_purity",
+            "field_name": "PTA 纯度",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "pta_oxi_temp",
+        "field_name": "氧化反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 180,
+        "safe_range_max": 210,
+        "description": "PX 液相氧化反应温度，影响转化率与燃烧损失"
+      },
+      {
+        "field_code": "pta_oxi_pressure",
+        "field_name": "氧化反应压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 1,
+        "safe_range_max": 2,
+        "description": "氧化反应器压力，维持液相与供氧"
+      },
+      {
+        "field_code": "pta_o2_content",
+        "field_name": "尾气氧含量",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "critical",
+        "safe_range_min": 0,
+        "safe_range_max": 8,
+        "description": "反应器尾气氧含量，须控制在爆炸下限以下"
+      },
+      {
+        "field_code": "pta_residence_time",
+        "field_name": "反应停留时间",
+        "unit": "min",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 90,
+        "description": "氧化反应停留时间"
+      },
+      {
+        "field_code": "pta_solvent_ratio",
+        "field_name": "溶剂比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 2,
+        "safe_range_max": 5,
+        "description": "醋酸溶剂与 PX 质量比"
+      },
+      {
+        "field_code": "pta_hyd_temp",
+        "field_name": "加氢精制温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 260,
+        "safe_range_max": 290,
+        "description": "CTA 加氢精制温度"
+      },
+      {
+        "field_code": "pta_hyd_pressure",
+        "field_name": "加氢精制压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 5,
+        "safe_range_max": 9,
+        "description": "加氢精制反应压力"
+      },
+      {
+        "field_code": "pta_catalyst_co_mn",
+        "field_name": "Co/Mn 催化剂摩尔比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.3,
+        "safe_range_max": 0.6,
+        "description": "钴锰催化剂摩尔比，影响选择性"
+      },
+      {
+        "field_code": "pta_hbr_ratio",
+        "field_name": "HBr/Co 比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 1,
+        "safe_range_max": 3,
+        "description": "溴化氢助催化剂与钴比，引发自由基链"
+      },
+      {
+        "field_code": "pta_crystal_temp",
+        "field_name": "结晶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 80,
+        "safe_range_max": 150,
+        "description": "CTA 结晶析出温度"
+      },
+      {
+        "field_code": "pta_px_conversion",
+        "field_name": "PX 转化率",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 95,
+        "safe_range_max": 99.5,
+        "description": "对二甲苯转化率"
+      },
+      {
+        "field_code": "pta_rm_px_purity",
+        "field_name": "PX 纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99,
+        "safe_range_max": 99.9,
+        "description": "对二甲苯原料纯度"
+      },
+      {
+        "field_code": "pta_rm_hac_purity",
+        "field_name": "醋酸纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 95,
+        "safe_range_max": 99.5,
+        "description": "醋酸溶剂纯度"
+      },
+      {
+        "field_code": "pta_rm_px_eth_content",
+        "field_name": "PX 中乙苯杂质",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 0.5,
+        "description": "PX 中乙苯杂质含量"
+      },
+      {
+        "field_code": "pta_rm_air_flow",
+        "field_name": "压缩空气流量",
+        "unit": "Nm³/h",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 1000,
+        "safe_range_max": 50000,
+        "description": "供氧用压缩空气流量"
+      },
+      {
+        "field_code": "pta_prod_4cba",
+        "field_name": "PTA 4-CBA 含量",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 25,
+        "description": "4-羧基苯甲醛杂质含量，核心质量指标（越低越好）"
+      },
+      {
+        "field_code": "pta_prod_purity",
+        "field_name": "PTA 纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.95,
+        "safe_range_max": 99.99,
+        "description": "精对苯二甲酸纯度"
+      },
+      {
+        "field_code": "pta_prod_b_value",
+        "field_name": "PTA b* 色值",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 2,
+        "description": "PTA 色值 b*（Hunter 色度），越低越好"
+      },
+      {
+        "field_code": "pta_prod_hac_loss",
+        "field_name": "醋酸燃烧损失",
+        "unit": "kg/t",
+        "field_category": "intermediate",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 20,
+        "safe_range_max": 50,
+        "description": "每吨 PTA 的醋酸燃烧损失"
+      },
+      {
+        "field_code": "pta_prod_cta_yield",
+        "field_name": "CTA 收率",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 95,
+        "safe_range_max": 98,
+        "description": "粗对苯二甲酸（CTA）氧化收率"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "pta_oxi_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_oxi_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_o2_content",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_residence_time",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_solvent_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_hyd_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_hyd_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_catalyst_co_mn",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_hbr_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_crystal_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_px_conversion",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "pta_rm_px_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_rm_hac_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_rm_px_eth_content",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_rm_air_flow",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_prod_4cba",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_prod_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_prod_b_value",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_prod_hac_loss",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_prod_cta_yield",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "pta_oxi_temp",
+        "param_name": "氧化反应温度",
+        "min_value": 150,
+        "max_value": 230,
+        "unit": "℃"
+      },
+      {
+        "param_code": "pta_oxi_pressure",
+        "param_name": "氧化反应压力",
+        "min_value": 0.5,
+        "max_value": 2.5,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "pta_o2_content",
+        "param_name": "尾气氧含量",
+        "min_value": 0,
+        "max_value": 12,
+        "unit": "%"
+      },
+      {
+        "param_code": "pta_hyd_temp",
+        "param_name": "加氢精制温度",
+        "min_value": 240,
+        "max_value": 310,
+        "unit": "℃"
+      },
+      {
+        "param_code": "pta_hyd_pressure",
+        "param_name": "加氢精制压力",
+        "min_value": 4,
+        "max_value": 12,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "pta_px_conversion",
+        "param_name": "PX 转化率",
+        "min_value": 90,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "pta_residence_time",
+        "param_name": "反应停留时间",
+        "min_value": 15,
+        "max_value": 120,
+        "unit": "min"
+      },
+      {
+        "param_code": "pta_solvent_ratio",
+        "param_name": "溶剂比",
+        "min_value": 1,
+        "max_value": 8,
+        "unit": ""
+      },
+      {
+        "param_code": "pta_prod_4cba",
+        "param_name": "PTA 4-CBA 含量",
+        "min_value": 0,
+        "max_value": 100,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "pta_crystal_temp",
+        "param_name": "结晶温度",
+        "min_value": 60,
+        "max_value": 180,
+        "unit": "℃"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "PTA-RULE-O2-CONTENT",
+        "rule_name": "尾气氧含量爆炸边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_o2_content",
+        "trigger_expression": "pta_o2_content > 8",
+        "lower_bound": null,
+        "upper_bound": 8,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "反应器尾气氧含量超过安全限（接近爆炸下限）将引发燃爆风险，命中立即阻断并联锁处理"
+      },
+      {
+        "rule_code": "PTA-RULE-OXI-PRESS",
+        "rule_name": "氧化反应压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_oxi_pressure",
+        "trigger_expression": "pta_oxi_pressure < 1.0 OR pta_oxi_pressure > 2.0",
+        "lower_bound": 1,
+        "upper_bound": 2,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "氧化反应器压力须维持液相与供氧，越出设计安全边界影响反应与设备承压安全，须阻断并人工复核"
+      },
+      {
+        "rule_code": "PTA-RULE-HYD-PRESS",
+        "rule_name": "加氢精制压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_hyd_pressure",
+        "trigger_expression": "pta_hyd_pressure < 5 OR pta_hyd_pressure > 9",
+        "lower_bound": 5,
+        "upper_bound": 9,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "加氢精制高压系统压力关联氢分压与设备承压安全，越出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "PTA-RULE-OXI-TEMP",
+        "rule_name": "氧化反应温度边界",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_oxi_temp",
+        "trigger_expression": "pta_oxi_temp < 180 OR pta_oxi_temp > 210",
+        "lower_bound": 180,
+        "upper_bound": 210,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氧化温度过高加剧醋酸燃烧损失，过低则 4-CBA 杂质升高"
+      },
+      {
+        "rule_code": "PTA-RULE-RESIDENCE",
+        "rule_name": "氧化反应停留时间限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_residence_time",
+        "trigger_expression": "pta_residence_time < 30 OR pta_residence_time > 90",
+        "lower_bound": 30,
+        "upper_bound": 90,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氧化停留时间过短转化不充分（4-CBA 升高）、过长加剧醋酸燃烧损失，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "PTA-RULE-SOLVENT-RATIO",
+        "rule_name": "醋酸溶剂比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_solvent_ratio",
+        "trigger_expression": "pta_solvent_ratio < 2 OR pta_solvent_ratio > 5",
+        "lower_bound": 2,
+        "upper_bound": 5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "醋酸溶剂比过低浆料黏稠传质差、过高增加溶剂回收与燃烧损失，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "PTA-RULE-CO-MN",
+        "rule_name": "Co/Mn 催化剂摩尔比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_catalyst_co_mn",
+        "trigger_expression": "pta_catalyst_co_mn < 0.3 OR pta_catalyst_co_mn > 0.6",
+        "lower_bound": 0.3,
+        "upper_bound": 0.6,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "钴锰催化剂摩尔比影响氧化选择性与 4-CBA 生成，偏离窗口提示复核催化剂配比"
+      },
+      {
+        "rule_code": "PTA-RULE-HBR",
+        "rule_name": "HBr/Co 比限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_hbr_ratio",
+        "trigger_expression": "pta_hbr_ratio < 1 OR pta_hbr_ratio > 3",
+        "lower_bound": 1,
+        "upper_bound": 3,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "溴化氢助催化剂比过低引发不足、过高加剧设备溴腐蚀，偏离窗口提示复核注溴与材质监控"
+      },
+      {
+        "rule_code": "PTA-RULE-4CBA",
+        "rule_name": "4-CBA 杂质上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_prod_4cba",
+        "trigger_expression": "pta_prod_4cba > 25",
+        "lower_bound": null,
+        "upper_bound": 25,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "4-CBA 杂质超标影响聚酯聚合，须加强加氢精制"
+      },
+      {
+        "rule_code": "PTA-RULE-HYD-TEMP",
+        "rule_name": "加氢精制温度约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_hyd_temp",
+        "trigger_expression": "pta_hyd_temp < 260 OR pta_hyd_temp > 290",
+        "lower_bound": 260,
+        "upper_bound": 290,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "加氢温度过高导致过还原、色值升高，过低 4-CBA 去除不充分"
+      },
+      {
+        "rule_code": "PTA-RULE-PURITY",
+        "rule_name": "PTA 纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_prod_purity",
+        "trigger_expression": "pta_prod_purity < 99.95",
+        "lower_bound": 99.95,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "聚酯级 PTA 纯度须 ≥99.95%，低于此值影响下游聚酯聚合，提示复核精制深度"
+      },
+      {
+        "rule_code": "PTA-RULE-B-VALUE",
+        "rule_name": "PTA b* 色值上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_prod_b_value",
+        "trigger_expression": "pta_prod_b_value > 2",
+        "lower_bound": null,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "PTA 色值 b* 偏高（偏黄）影响聚酯外观，提示复核加氢精制深度与金属离子控制"
+      },
+      {
+        "rule_code": "PTA-RULE-HAC-LOSS",
+        "rule_name": "醋酸燃烧损失上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_prod_hac_loss",
+        "trigger_expression": "pta_prod_hac_loss > 50",
+        "lower_bound": null,
+        "upper_bound": 50,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "醋酸燃烧损失过高直接抬升单耗与成本，提示复核氧化温度与停留时间"
+      },
+      {
+        "rule_code": "PTA-RULE-PX-PURITY",
+        "rule_name": "PX 纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_rm_px_purity",
+        "trigger_expression": "pta_rm_px_purity < 99",
+        "lower_bound": 99,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "对二甲苯原料纯度偏低带入杂质、增加 4-CBA 与副产，须关注上游芳烃分离质量"
+      },
+      {
+        "rule_code": "PTA-RULE-PX-ETH",
+        "rule_name": "PX 中乙苯杂质上限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "pta_rm_px_eth_content",
+        "trigger_expression": "pta_rm_px_eth_content > 0.5",
+        "lower_bound": null,
+        "upper_bound": 0.5,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "PX 中乙苯杂质氧化生成苯甲酸等副产，影响产品质量，须关注上游 PX 规格"
+      },
+      {
+        "rule_code": "PTA-RULE-OXI-LOAD",
+        "rule_name": "液相氧化工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "PTA-OXI-REACT",
+        "trigger_expression": "氧化工段 PX 进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "液相氧化工段（PTA-OXI-REACT）超载将缩短停留时间、升高 4-CBA 并加大尾气氧含量控制难度"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为 PTA 氧化生产线（对二甲苯 PX + 空气 + 醋酸溶剂 → 液相氧化反应器（钴锰溴催化）→ 结晶过滤干燥 → 加氢精制脱 4-CBA）。核心是氧化温度、压力、尾气氧含量（爆炸安全）对转化率与 4-CBA 杂质的影响；产品为聚酯级精对苯二甲酸。请结合 PX 液相氧化机理与尾气氧含量安全控制给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "pta-f01",
+        "node_type": "source",
+        "display_name": "PX 进料口",
+        "x": 80,
+        "y": 180,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "PTA-OXI",
+        "parent_stage_code": "PTA-OXI-REACT",
+        "equipment_class": null,
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-f02",
+        "node_type": "source",
+        "display_name": "压缩空气入口",
+        "x": 80,
+        "y": 360,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-02",
+        "parent_area_code": "PTA-OXI",
+        "parent_stage_code": "PTA-OXI-REACT",
+        "equipment_class": null,
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-f03",
+        "node_type": "source",
+        "display_name": "醋酸/催化剂入口",
+        "x": 80,
+        "y": 480,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-03",
+        "parent_area_code": "PTA-OXI",
+        "parent_stage_code": "PTA-OXI-REACT",
+        "equipment_class": null,
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-r101",
+        "node_type": "reactor",
+        "display_name": "氧化反应器",
+        "x": 320,
+        "y": 260,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "PTA-OXI",
+        "parent_stage_code": "PTA-OXI-REACT",
+        "equipment_class": "oxidation_reactor",
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-v101",
+        "node_type": "tank",
+        "display_name": "结晶器",
+        "x": 540,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "V-101",
+        "parent_area_code": "PTA-CRYS",
+        "parent_stage_code": "PTA-CRYS-SEP",
+        "equipment_class": "drum_vessel",
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-v102",
+        "node_type": "unit",
+        "display_name": "旋转过滤机",
+        "x": 740,
+        "y": 200,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-102",
+        "parent_area_code": "PTA-CRYS",
+        "parent_stage_code": "PTA-CRYS-SEP",
+        "equipment_class": "rotary_filter",
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-d101",
+        "node_type": "unit",
+        "display_name": "干燥机",
+        "x": 740,
+        "y": 380,
+        "z": 0,
+        "unit": "",
+        "node_code": "D-101",
+        "parent_area_code": "PTA-CRYS",
+        "parent_stage_code": "PTA-CRYS-SEP",
+        "equipment_class": null,
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-r102",
+        "node_type": "reactor",
+        "display_name": "加氢精制反应器",
+        "x": 940,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-102",
+        "parent_area_code": "PTA-PURE",
+        "parent_stage_code": "PTA-PURE-HYD",
+        "equipment_class": null,
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-v103",
+        "node_type": "unit",
+        "display_name": "精制结晶过滤",
+        "x": 1120,
+        "y": 200,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-103",
+        "parent_area_code": "PTA-PURE",
+        "parent_stage_code": "PTA-PURE-HYD",
+        "equipment_class": "rotary_filter",
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-s01",
+        "node_type": "sink",
+        "display_name": "PTA 成品出口",
+        "x": 1320,
+        "y": 200,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "PTA-PURE",
+        "parent_stage_code": "PTA-PURE-HYD",
+        "equipment_class": null,
+        "process_code": "pta"
+      },
+      {
+        "node_id": "pta-s02",
+        "node_type": "sink",
+        "display_name": "尾气排放口",
+        "x": 320,
+        "y": 80,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-02",
+        "parent_area_code": "PTA-OXI",
+        "parent_stage_code": "PTA-OXI-REACT",
+        "equipment_class": null,
+        "process_code": "pta"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "ptae-f01-r101",
+        "from_node": "pta-f01",
+        "to_node": "pta-r101",
+        "edge_type": "material",
+        "medium": "对二甲苯",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-f02-r101",
+        "from_node": "pta-f02",
+        "to_node": "pta-r101",
+        "edge_type": "material",
+        "medium": "压缩空气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-f03-r101",
+        "from_node": "pta-f03",
+        "to_node": "pta-r101",
+        "edge_type": "material",
+        "medium": "醋酸+催化剂",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-r101-s02",
+        "from_node": "pta-r101",
+        "to_node": "pta-s02",
+        "edge_type": "material",
+        "medium": "反应尾气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-r101-v101",
+        "from_node": "pta-r101",
+        "to_node": "pta-v101",
+        "edge_type": "material",
+        "medium": "氧化浆料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-v101-v102",
+        "from_node": "pta-v101",
+        "to_node": "pta-v102",
+        "edge_type": "material",
+        "medium": "CTA 结晶浆",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-v102-d101",
+        "from_node": "pta-v102",
+        "to_node": "pta-d101",
+        "edge_type": "material",
+        "medium": "CTA 滤饼",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-d101-r102",
+        "from_node": "pta-d101",
+        "to_node": "pta-r102",
+        "edge_type": "material",
+        "medium": "干燥 CTA",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-r102-v103",
+        "from_node": "pta-r102",
+        "to_node": "pta-v103",
+        "edge_type": "material",
+        "medium": "精制 PTA 浆料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ptae-v103-s01",
+        "from_node": "pta-v103",
+        "to_node": "pta-s01",
+        "edge_type": "material",
+        "medium": "PTA 成品",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "pta-f01",
+        "field_code": "pta_rm_px_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-f01",
+        "field_code": "pta_rm_px_eth_content",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-f02",
+        "field_code": "pta_rm_air_flow",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-f03",
+        "field_code": "pta_rm_hac_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-f03",
+        "field_code": "pta_catalyst_co_mn",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-f03",
+        "field_code": "pta_hbr_ratio",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r101",
+        "field_code": "pta_oxi_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r101",
+        "field_code": "pta_oxi_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r101",
+        "field_code": "pta_residence_time",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r101",
+        "field_code": "pta_solvent_ratio",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r101",
+        "field_code": "pta_px_conversion",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-s02",
+        "field_code": "pta_o2_content",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-v101",
+        "field_code": "pta_crystal_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-v101",
+        "field_code": "pta_prod_cta_yield",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r102",
+        "field_code": "pta_hyd_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-r102",
+        "field_code": "pta_hyd_pressure",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-s01",
+        "field_code": "pta_prod_4cba",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-s01",
+        "field_code": "pta_prod_purity",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-s01",
+        "field_code": "pta_prod_b_value",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "pta-d101",
+        "field_code": "pta_prod_hac_loss",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "43f9870a996abdc20c99b06b5109cdc8c40d0a2998ded550b987f7150577265a"
+}

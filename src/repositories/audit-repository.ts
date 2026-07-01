@@ -1,0 +1,762 @@
+import { getDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';
+import { AuditLog, ExternalCallAudit, DesensitizationRule, DesensitizationStrategyTemplate, TaskFieldMapping } from '../shared/types';
+import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCategory, TaskType } from '../shared/enums';
+
+/** 策略模板可激活的合法 task_type 白名单 = 权威 TaskType 5 类 ∪ 'global'（全局兜底）。
+ *  与 app.js taskTypeLabels / 前端激活面板对齐，越界值阻断式报错，杜绝脏 task_type 落库。 */
+const VALID_ACTIVATION_TASK_TYPES: ReadonlySet<string> = new Set<string>([...Object.values(TaskType), 'global']);
+
+export class AuditRepository {
+  writeAuditLog(params: {
+    action_code: AuditActionCode | string;
+    action_target_type: string;
+    /** 整数型实体传入真实 ID；UUID 实体（如图谱节点/边）可省略，默认 0 */
+    action_target_id?: number;
+    /** UUID 实体的标识符（图谱节点/边等用 UUID 作主键的对象） */
+    action_target_uuid?: string | null;
+    operator_name: string;
+    detail_json?: string;
+  }): AuditLog {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const action_target_id = params.action_target_id ?? 0;
+    const action_target_uuid = params.action_target_uuid ?? null;
+    const detail_json = params.detail_json || null;
+
+    // H2 哈希链：在事务内原子性获取 prev_hash 并写入，better-sqlite3 同步串行天然无竞态
+    const writeWithHash = db.transaction(() => {
+      const lastRow = db.prepare(
+        'SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1'
+      ).get() as { entry_hash: string | null } | undefined;
+      const prevHash = lastRow?.entry_hash ?? AUDIT_CHAIN_GENESIS;
+
+      // AUTOINCREMENT 让 id 未知，先插入再查 id 计算 hash，最后回填
+      const ins = db.prepare(`
+        INSERT INTO audit_logs
+          (action_code, action_target_type, action_target_id, action_target_uuid,
+           operator_name, detail_json, created_at, prev_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        params.action_code, params.action_target_type, action_target_id,
+        action_target_uuid, params.operator_name, detail_json, now, prevHash,
+      );
+      const newId = ins.lastInsertRowid as number;
+      const entryHash = computeAuditEntryHash(
+        prevHash, newId, params.action_code, params.action_target_type,
+        action_target_id, action_target_uuid, params.operator_name, detail_json, now,
+      );
+      db.prepare('UPDATE audit_logs SET entry_hash = ? WHERE id = ?').run(entryHash, newId);
+      return db.prepare('SELECT * FROM audit_logs WHERE id = ?').get(newId) as AuditLog;
+    });
+    return writeWithHash();
+  }
+
+  /** H2：全链校验，返回首个断裂点（正常则 first_broken_id = null） */
+  verifyChain(): { ok: boolean; first_broken_id: number | null; total: number; verified: number } {
+    const db = getDatabase();
+    const rows = db.prepare(
+      'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id ASC'
+    ).all() as AuditLog[];
+
+    let prevHash = AUDIT_CHAIN_GENESIS;
+    let verified = 0;
+    for (const row of rows) {
+      // prev_hash 字段本身也需要一致
+      if (row.prev_hash !== prevHash) {
+        return { ok: false, first_broken_id: row.id, total: rows.length, verified };
+      }
+      const expected = computeAuditEntryHash(
+        prevHash, row.id, row.action_code, row.action_target_type,
+        row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at,
+      );
+      if (row.entry_hash !== expected) {
+        return { ok: false, first_broken_id: row.id, total: rows.length, verified };
+      }
+      prevHash = row.entry_hash as string;
+      verified++;
+    }
+    return { ok: true, first_broken_id: null, total: rows.length, verified };
+  }
+
+  listAuditLogsByTask(taskId: number): AuditLog[] {
+    const db = getDatabase();
+    return db.prepare(
+      "SELECT * FROM audit_logs WHERE action_target_type = 'analysis_task' AND action_target_id = ? ORDER BY created_at DESC"
+    ).all(taskId) as AuditLog[];
+  }
+
+  listAuditLogs(params: {
+    limit?: number;
+    offset?: number;
+    action_code?: string;
+    operator_name?: string;
+  }): { logs: AuditLog[]; total: number } {
+    const db = getDatabase();
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+    if (params.action_code) { conditions.push('action_code = ?'); values.push(params.action_code); }
+    if (params.operator_name && params.operator_name.trim()) {
+      conditions.push('operator_name LIKE ?');
+      values.push('%' + params.operator_name.trim() + '%');
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const limit = params.limit || 30;
+    const offset = params.offset || 0;
+    const countRow = db.prepare(`SELECT COUNT(*) as count FROM audit_logs ${where}`).get(...values) as { count: number };
+    const rows = db.prepare(`SELECT * FROM audit_logs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...values, limit, offset) as AuditLog[];
+    return { logs: rows, total: countRow.count };
+  }
+
+  listBackupHistory(limit = 1000): Array<{ event: string; file: string; operator: string; created_at: string }> {
+    const db = getDatabase();
+    // 取全量备份事件（按时间倒序），再在内存里施加保留策略，避免 SQL LIMIT 过早截断手动备份。
+    const rows = db.prepare(
+      "SELECT operator_name, detail_json, created_at FROM audit_logs WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%' ORDER BY created_at DESC LIMIT ?"
+    ).all(limit) as Array<{ operator_name: string; detail_json: string; created_at: string }>;
+    const mapped = rows.map(r => {
+      try {
+        const d = JSON.parse(r.detail_json || '{}');
+        return { event: d.event || 'backup', file: d.backup_file || '-', operator: r.operator_name, created_at: r.created_at };
+      } catch {
+        return { event: 'backup', file: '-', operator: r.operator_name, created_at: r.created_at };
+      }
+    });
+    // 【#B3-2 保留策略】自动备份（文件名前缀 auto-backup- 或操作人含「自动备份」）仅保留最新 10 条；
+    // 手动备份/恢复事件全保留。mapped 已按 created_at 倒序，顺序扫描即保留最近的自动备份。
+    const AUTO_BACKUP_KEEP = 10;
+    let autoSeen = 0;
+    const result: Array<{ event: string; file: string; operator: string; created_at: string }> = [];
+    for (const r of mapped) {
+      const isAuto = (typeof r.file === 'string' && r.file.startsWith('auto-backup-')) ||
+                     (typeof r.operator === 'string' && r.operator.indexOf('自动备份') >= 0);
+      if (isAuto) {
+        if (autoSeen >= AUTO_BACKUP_KEEP) continue;
+        autoSeen++;
+      }
+      result.push(r);
+    }
+    return result;
+  }
+
+  createExternalCallAudit(params: {
+    task_id: number;
+    request_id: string;
+    endpoint_name: string;
+    request_payload_hash: string;
+    request_payload_preview?: string;
+    call_status: CallStatus;
+    prompt_template_code?: string;
+    prompt_template_version?: string;
+    rendered_prompt_hash?: string;
+  }): ExternalCallAudit {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const result = db.prepare(`
+      INSERT INTO external_call_audits (task_id, request_id, endpoint_name, request_payload_hash,
+        request_payload_preview, call_status, prompt_template_code, prompt_template_version, rendered_prompt_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      params.task_id, params.request_id, params.endpoint_name, params.request_payload_hash,
+      params.request_payload_preview || null, params.call_status,
+      params.prompt_template_code || null, params.prompt_template_version || null,
+      params.rendered_prompt_hash || null, now
+    );
+    return db.prepare('SELECT * FROM external_call_audits WHERE id = ?').get(result.lastInsertRowid) as ExternalCallAudit;
+  }
+
+  updateExternalCallAudit(auditId: number, updates: {
+    response_payload_preview?: string;
+    http_status?: number;
+    call_status?: CallStatus;
+    error_message?: string;
+    duration_ms?: number;
+  }): ExternalCallAudit | null {
+    const db = getDatabase();
+    const fields: string[] = [];
+    const values: unknown[] = [];
+
+    if (updates.response_payload_preview !== undefined) { fields.push('response_payload_preview = ?'); values.push(updates.response_payload_preview); }
+    if (updates.http_status !== undefined) { fields.push('http_status = ?'); values.push(updates.http_status); }
+    if (updates.call_status !== undefined) { fields.push('call_status = ?'); values.push(updates.call_status); }
+    if (updates.error_message !== undefined) { fields.push('error_message = ?'); values.push(updates.error_message); }
+    if (updates.duration_ms !== undefined) { fields.push('duration_ms = ?'); values.push(updates.duration_ms); }
+
+    if (fields.length === 0) return db.prepare('SELECT * FROM external_call_audits WHERE id = ?').get(auditId) as ExternalCallAudit;
+    values.push(auditId);
+    db.prepare(`UPDATE external_call_audits SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+    return db.prepare('SELECT * FROM external_call_audits WHERE id = ?').get(auditId) as ExternalCallAudit;
+  }
+
+  listExternalCallAudits(params: {
+    task_id?: number;
+    call_status?: CallStatus;
+    date_from?: string;
+    date_to?: string;
+    limit?: number;
+    offset?: number;
+  }): { audits: Array<ExternalCallAudit & { task_code: string | null }>; total: number } {
+    const db = getDatabase();
+    const conditions: string[] = [];
+    const values: unknown[] = [];
+
+    // #15②：JOIN analysis_tasks 以回带 task_code（用户在任务中心只见 task_code，内部自增 id 无法核对）。
+    if (params.task_id) { conditions.push('a.task_id = ?'); values.push(params.task_id); }
+    if (params.call_status) { conditions.push('a.call_status = ?'); values.push(params.call_status); }
+    if (params.date_from) { conditions.push('a.created_at >= ?'); values.push(params.date_from); }
+    if (params.date_to) { conditions.push('a.created_at <= ?'); values.push(params.date_to); }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const limit = params.limit || 50;
+    const offset = params.offset || 0;
+
+    const countRow = db.prepare(`SELECT COUNT(*) as count FROM external_call_audits a ${whereClause}`).get(...values) as { count: number };
+    const rows = db.prepare(
+      `SELECT a.*, t.task_code AS task_code
+         FROM external_call_audits a
+         LEFT JOIN analysis_tasks t ON t.id = a.task_id
+         ${whereClause} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`
+    ).all(...values, limit, offset) as Array<ExternalCallAudit & { task_code: string | null }>;
+
+    return { audits: rows, total: countRow.count };
+  }
+
+  getExternalCallAuditDetail(auditId: number): ExternalCallAudit | null {
+    const db = getDatabase();
+    return (db.prepare('SELECT * FROM external_call_audits WHERE id = ?').get(auditId) as ExternalCallAudit) || null;
+  }
+
+  createDesensitizationRule(data: Omit<DesensitizationRule, 'id' | 'created_at' | 'updated_at'> & { match_mode?: string; match_standard_type?: string; match_sensitivity_level?: string }): DesensitizationRule {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const result = db.prepare(`
+      INSERT INTO desensitization_rules (rule_code, target_field_code, target_field_category, alias_field_name,
+        strategy_type, allow_external_send, strategy_config_json, enabled, created_at, updated_at,
+        match_mode, match_standard_type, match_sensitivity_level)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(data.rule_code, data.target_field_code || '', data.target_field_category || '',
+      data.alias_field_name || null, data.strategy_type,
+      data.allow_external_send ? 1 : 0, data.strategy_config_json || null, data.enabled ? 1 : 0, now, now,
+      data.match_mode || 'field_exact', data.match_standard_type || null, data.match_sensitivity_level || null);
+    return db.prepare('SELECT * FROM desensitization_rules WHERE id = ?').get(result.lastInsertRowid) as DesensitizationRule;
+  }
+
+  listDesensitizationRules(): DesensitizationRule[] {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM desensitization_rules ORDER BY target_field_category, target_field_code').all() as DesensitizationRule[];
+  }
+
+  updateDesensitizationRule(id: number, data: Partial<DesensitizationRule>): DesensitizationRule | null {
+    // 安全修复：显式字段白名单，防止动态列名注入（审计报告 #8）
+    // P4-1 增补 strategy_config_json（基准来源等策略配置）；同时补齐 match_mode 三列——
+    // 编辑表单一直在提交这三列但此前被白名单静默跳过（匹配模式修改不持久化的预存缺陷）
+    const ALLOWED_RULE_COLS = new Set([
+      'target_field_category', 'target_field_code', 'alias_field_name',
+      'strategy_type', 'replacement_value', 'allow_external_send', 'enabled', 'notes',
+      'strategy_config_json', 'match_mode', 'match_standard_type', 'match_sensitivity_level',
+    ]);
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, val] of Object.entries(data)) {
+      if (!ALLOWED_RULE_COLS.has(key)) continue;  // 非白名单列直接跳过
+      fields.push(`${key} = ?`);
+      values.push(['allow_external_send', 'enabled'].includes(key) ? (val ? 1 : 0) : val);
+    }
+    if (fields.length === 0) return db.prepare('SELECT * FROM desensitization_rules WHERE id = ?').get(id) as DesensitizationRule;
+    fields.push('updated_at = ?');
+    values.push(now, id);
+    db.prepare(`UPDATE desensitization_rules SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+    return db.prepare('SELECT * FROM desensitization_rules WHERE id = ?').get(id) as DesensitizationRule;
+  }
+
+  // 问题#14①：删除脱敏规则（列表新增删除按钮，需 Capability Token 二次确认在 IPC 层校验）
+  deleteDesensitizationRule(id: number): boolean {
+    const db = getDatabase();
+    const result = db.prepare('DELETE FROM desensitization_rules WHERE id = ?').run(id);
+    return result.changes > 0;
+  }
+
+  createStrategyTemplate(data: Omit<DesensitizationStrategyTemplate, 'id' | 'created_at' | 'updated_at'>): DesensitizationStrategyTemplate {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const result = db.prepare(`
+      INSERT INTO desensitization_strategy_templates (template_code, template_name, scenario_type, description, enabled, rule_ids_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      data.template_code, data.template_name, data.scenario_type, data.description,
+      data.enabled ? 1 : 0, JSON.stringify(data.rule_ids), now, now
+    );
+    const row = db.prepare('SELECT * FROM desensitization_strategy_templates WHERE id = ?').get(result.lastInsertRowid) as any;
+    return {
+      ...row,
+      rule_ids: JSON.parse(row.rule_ids_json || '[]'),
+      enabled: !!row.enabled
+    };
+  }
+
+  getStrategyTemplateById(id: number): DesensitizationStrategyTemplate | null {
+    const db = getDatabase();
+    const row = db.prepare('SELECT * FROM desensitization_strategy_templates WHERE id = ?').get(id) as any;
+    if (!row) return null;
+    return { ...row, rule_ids: JSON.parse(row.rule_ids_json || '[]'), enabled: !!row.enabled };
+  }
+
+  listStrategyTemplates(): DesensitizationStrategyTemplate[] {
+    const db = getDatabase();
+    const rows = db.prepare('SELECT * FROM desensitization_strategy_templates ORDER BY template_name').all() as any[];
+    return rows.map(row => ({
+      ...row,
+      rule_ids: JSON.parse(row.rule_ids_json || '[]'),
+      enabled: !!row.enabled
+    }));
+  }
+
+  updateStrategyTemplate(id: number, data: Partial<Omit<DesensitizationStrategyTemplate, 'id' | 'created_at' | 'updated_at'>>): DesensitizationStrategyTemplate | null {
+    // 安全修复：显式字段白名单，防止动态列名注入（审计报告 #8）
+    const ALLOWED_TMPL_COLS = new Set([
+      'template_code', 'template_name', 'scenario_type', 'description', 'enabled', 'rule_ids',
+    ]);
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    for (const [key, val] of Object.entries(data)) {
+      if (!ALLOWED_TMPL_COLS.has(key)) continue;  // 非白名单列直接跳过
+      if (key === 'rule_ids') {
+        fields.push('rule_ids_json = ?');
+        values.push(JSON.stringify(val));
+      } else if (key === 'enabled') {
+        fields.push('enabled = ?');
+        values.push(val ? 1 : 0);
+      } else {
+        fields.push(`${key} = ?`);
+        values.push(val);
+      }
+    }
+    if (fields.length === 0) {
+      const row = db.prepare('SELECT * FROM desensitization_strategy_templates WHERE id = ?').get(id) as any;
+      return row ? { ...row, rule_ids: JSON.parse(row.rule_ids_json || '[]'), enabled: !!row.enabled } : null;
+    }
+    fields.push('updated_at = ?');
+    values.push(now, id);
+    db.prepare(`UPDATE desensitization_strategy_templates SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+    const row = db.prepare('SELECT * FROM desensitization_strategy_templates WHERE id = ?').get(id) as any;
+    return row ? { ...row, rule_ids: JSON.parse(row.rule_ids_json || '[]'), enabled: !!row.enabled } : null;
+  }
+
+  /**
+   * 按字段 upsert 脱敏规则：已存在则更新策略，不存在则新建
+   */
+  upsertRuleForField(
+    category: string,
+    fieldCode: string,
+    strategyType: string,
+    allowExternalSend: boolean,
+    configJson?: string
+  ): DesensitizationRule {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const existing = db.prepare(
+      'SELECT * FROM desensitization_rules WHERE target_field_category = ? AND target_field_code = ?'
+    ).get(category, fieldCode) as DesensitizationRule | undefined;
+
+    if (existing) {
+      db.prepare(
+        `UPDATE desensitization_rules SET strategy_type = ?, allow_external_send = ?, strategy_config_json = ?, enabled = 1, updated_at = ? WHERE id = ?`
+      ).run(strategyType, allowExternalSend ? 1 : 0, configJson || null, now, existing.id);
+      return db.prepare('SELECT * FROM desensitization_rules WHERE id = ?').get(existing.id) as DesensitizationRule;
+    } else {
+      const ruleCode = `field_${category}_${fieldCode}`;
+      const result = db.prepare(`
+        INSERT INTO desensitization_rules (rule_code, target_field_code, target_field_category, alias_field_name,
+          strategy_type, allow_external_send, strategy_config_json, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `).run(ruleCode, fieldCode, category, null, strategyType, allowExternalSend ? 1 : 0, configJson || null, now, now);
+      return db.prepare('SELECT * FROM desensitization_rules WHERE id = ?').get(result.lastInsertRowid) as DesensitizationRule;
+    }
+  }
+
+  createTaskFieldMapping(data: Omit<TaskFieldMapping, 'id' | 'created_at'>): TaskFieldMapping {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const result = db.prepare(`
+      INSERT INTO task_field_mappings (task_id, external_call_id, target_field_category, original_field_code,
+        original_field_name, original_value, desensitized_value, strategy_type, strategy_params_json, correlation_group_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      data.task_id, data.external_call_id, data.target_field_category, data.original_field_code,
+      data.original_field_name, data.original_value, data.desensitized_value, data.strategy_type,
+      data.strategy_params_json, data.correlation_group_id, now
+    );
+    return db.prepare('SELECT * FROM task_field_mappings WHERE id = ?').get(result.lastInsertRowid) as TaskFieldMapping;
+  }
+
+  createTaskFieldMappings(mappings: Omit<TaskFieldMapping, 'id' | 'created_at'>[]): void {
+    const db = getDatabase();
+    const stmt = db.prepare(`
+      INSERT INTO task_field_mappings (task_id, external_call_id, target_field_category, original_field_code,
+        original_field_name, original_value, desensitized_value, strategy_type, strategy_params_json, correlation_group_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const now = new Date().toISOString();
+    for (const data of mappings) {
+      stmt.run(
+        data.task_id, data.external_call_id, data.target_field_category, data.original_field_code,
+        data.original_field_name, data.original_value, data.desensitized_value, data.strategy_type,
+        data.strategy_params_json, data.correlation_group_id, now
+      );
+    }
+  }
+
+  listTaskFieldMappings(taskId: number): TaskFieldMapping[] {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM task_field_mappings WHERE task_id = ? ORDER BY created_at DESC'
+    ).all(taskId) as TaskFieldMapping[];
+  }
+
+  deleteTaskFieldMappings(taskId: number): void {
+    const db = getDatabase();
+    db.prepare('DELETE FROM task_field_mappings WHERE task_id = ?').run(taskId);
+  }
+
+  /**
+   * 严重问题1.2：清理同任务的旧映射记录
+   * @param taskId 任务ID
+   * @param externalCallId 指定调用ID则只清理该调用产生的；不指定则清理 external_call_id IS NULL 的（即新一轮调用前的孤儿记录）
+   */
+  clearTaskFieldMappings(taskId: number, externalCallId?: number): void {
+    const db = getDatabase();
+    if (externalCallId !== undefined && externalCallId !== null) {
+      db.prepare('DELETE FROM task_field_mappings WHERE task_id = ? AND external_call_id = ?').run(taskId, externalCallId);
+    } else {
+      // 清理本任务下尚未关联到具体调用的映射（即上次失败/中途残留的）
+      db.prepare('DELETE FROM task_field_mappings WHERE task_id = ? AND external_call_id IS NULL').run(taskId);
+    }
+  }
+  // ─── 字段分级矩阵（field_classification）────────────────────────────────
+
+  listFieldClassifications(): Array<{
+    id: number; field_code: string; field_category: string;
+    classification: string; restore_whitelist: number;
+    external_send_allowed: number; notes: string | null; updated_at: string;
+    enabled: number;
+    field_name?: string | null; unit?: string | null;
+  }> {
+    const db = getDatabase();
+    // LEFT JOIN field_dictionary 取可读字段名/单位（字段分级矩阵 UI 用 field_name 展示，
+    // 否则只能回退显示 field_code 两列；JOIN 不影响无字典记录的字段，name 为 null 即回退）
+    return db.prepare(`
+      SELECT fc.*, fd.field_name AS field_name, fd.unit AS unit
+      FROM field_classification fc
+      LEFT JOIN field_dictionary fd ON fd.field_code = fc.field_code
+      ORDER BY fc.field_code
+    `).all() as any[];
+  }
+
+  getFieldClassification(fieldCode: string): {
+    id: number; field_code: string; field_category: string;
+    classification: string; restore_whitelist: number;
+    external_send_allowed: number; notes: string | null; updated_at: string;
+    enabled: number;
+  } | null {
+    const db = getDatabase();
+    // 仅返回启用中的分级：禁用行在脱敏管道里视为"未配置"，回退默认策略
+    //（与脱敏规则禁用语义一致）。UI 列表用 listFieldClassifications 仍可见禁用行。
+    return (db.prepare('SELECT * FROM field_classification WHERE field_code = ? AND (enabled IS NULL OR enabled = 1)').get(fieldCode) as any) || null;
+  }
+
+  /** 启用/禁用某字段分级。返回是否真的更新了一行。 */
+  setFieldClassificationEnabled(fieldCode: string, enabled: boolean): boolean {
+    const db = getDatabase();
+    const info = db.prepare('UPDATE field_classification SET enabled = ?, updated_at = ? WHERE field_code = ?')
+      .run(enabled ? 1 : 0, new Date().toISOString(), fieldCode);
+    return info.changes > 0;
+  }
+
+  upsertFieldClassification(params: {
+    field_code: string;
+    field_category: string;
+    classification: 'A' | 'B' | 'C';
+    notes?: string;
+  }): void {
+    const db = getDatabase();
+    // A: 必须可还原，可外发 | B: 仅标签，可外发 | C: 绝不外发
+    const restoreWhitelist = params.classification === 'A' ? 1 : 0;
+    const externalSendAllowed = params.classification === 'C' ? 0 : 1;
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(field_code) DO UPDATE SET
+        field_category = excluded.field_category,
+        classification = excluded.classification,
+        restore_whitelist = excluded.restore_whitelist,
+        external_send_allowed = excluded.external_send_allowed,
+        notes = excluded.notes,
+        updated_at = excluded.updated_at
+    `).run(
+      params.field_code, params.field_category, params.classification,
+      restoreWhitelist, externalSendAllowed, params.notes || null, now
+    );
+  }
+
+  batchUpsertFieldClassifications(items: Array<{
+    field_code: string;
+    field_category: string;
+    classification: 'A' | 'B' | 'C';
+    notes?: string;
+  }>): void {
+    const db = getDatabase();
+    const stmt = db.prepare(`
+      INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(field_code) DO UPDATE SET
+        field_category = excluded.field_category,
+        classification = excluded.classification,
+        restore_whitelist = excluded.restore_whitelist,
+        external_send_allowed = excluded.external_send_allowed,
+        notes = excluded.notes,
+        updated_at = excluded.updated_at
+    `);
+    const insertMany = db.transaction((rows: typeof items) => {
+      const now = new Date().toISOString();
+      for (const p of rows) {
+        const restoreWhitelist = p.classification === 'A' ? 1 : 0;
+        const externalSendAllowed = p.classification === 'C' ? 0 : 1;
+        stmt.run(p.field_code, p.field_category, p.classification, restoreWhitelist, externalSendAllowed, p.notes || null, now);
+      }
+    });
+    insertMany(items);
+  }
+
+  /** 删除单条字段分级（#29 可编辑：增删改的「删」）。返回是否真的删除了一行。 */
+  deleteFieldClassification(fieldCode: string): boolean {
+    const db = getDatabase();
+    const info = db.prepare('DELETE FROM field_classification WHERE field_code = ?').run(fieldCode);
+    return info.changes > 0;
+  }
+
+  /** 查询字段是否允许外发（供脱敏管道使用） */
+  isExternalSendAllowed(fieldCode: string): boolean {
+    const row = this.getFieldClassification(fieldCode);
+    if (!row) return true; // 未配置视为允许
+    return row.external_send_allowed === 1;
+  }
+
+  /** 查询字段是否在还原白名单（供 restore 使用） */
+  isRestoreWhitelisted(fieldCode: string): boolean {
+    const row = this.getFieldClassification(fieldCode);
+    if (!row) return false; // 未配置视为不还原
+    return row.restore_whitelist === 1;
+  }
+
+  // ─── T10 逐字段恢复审计日志（restore_audit_logs）────────────────────────
+
+  writeRestoreAuditLog(params: {
+    task_id: number;
+    snapshot_id?: string;
+    field_code: string;
+    restore_mode: 'FULL_RESTORE' | 'LABEL_ONLY' | 'REDACTED';
+    operator_name?: string;
+  }): void {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO restore_audit_logs (task_id, snapshot_id, field_code, restore_mode, operator_name, restored_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      params.task_id,
+      params.snapshot_id || null,
+      params.field_code,
+      params.restore_mode,
+      params.operator_name || '系统',
+      now
+    );
+  }
+
+  batchWriteRestoreAuditLogs(logs: Array<{
+    task_id: number;
+    snapshot_id?: string;
+    field_code: string;
+    restore_mode: 'FULL_RESTORE' | 'LABEL_ONLY' | 'REDACTED';
+    operator_name?: string;
+  }>): void {
+    const db = getDatabase();
+    const stmt = db.prepare(`
+      INSERT INTO restore_audit_logs (task_id, snapshot_id, field_code, restore_mode, operator_name, restored_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const insertMany = db.transaction((rows: typeof logs) => {
+      const now = new Date().toISOString();
+      for (const p of rows) {
+        stmt.run(p.task_id, p.snapshot_id || null, p.field_code, p.restore_mode, p.operator_name || '系统', now);
+      }
+    });
+    insertMany(logs);
+  }
+
+  listRestoreAuditLogs(taskId: number): Array<{
+    id: number; task_id: number; snapshot_id: string | null;
+    field_code: string; restore_mode: string; operator_name: string; restored_at: string;
+  }> {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM restore_audit_logs WHERE task_id = ? ORDER BY restored_at DESC'
+    ).all(taskId) as any[];
+  }
+
+  // ── P2-T5 分析快照 CRUD ───────────────────────────────────────────────────
+
+  createDecisionSnapshot(params: {
+    snapshot_id: string;
+    task_id: number;
+    desens_version?: string | null;
+    prompt_template_code?: string | null;
+    prompt_version_no?: number | null;
+    rule_version?: string | null;
+    ml_model_version?: string | null;
+    ood_status?: string | null;
+    confidence_score?: number | null;
+    // DR-7：规范书 §一.A.1 补充字段
+    raw_input_hash?: string | null;
+    physics_corrected_value?: number | null;
+    triggered_rules?: string | null;        // JSON 数组字符串
+    llm_explanation?: string | null;
+    // P3-1：两段式调用的诊断结论 JSON（Stage 1 输出，供决策中心诊断卡 + 快照验证）
+    diagnosis_json?: string | null;
+    // G7：LLM 工具调用轨迹 JSON（每轮调了什么工具、回了什么，供决策中心审查）
+    tool_trace_json?: string | null;
+  }): void {
+    const db = getDatabase();
+    db.prepare(`
+      INSERT INTO decision_snapshots
+        (snapshot_id, task_id, desens_version, prompt_template_code, prompt_version_no,
+         rule_version, ml_model_version, ood_status, confidence_score,
+         raw_input_hash, physics_corrected_value, triggered_rules, llm_explanation,
+         diagnosis_json, tool_trace_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `).run(
+      params.snapshot_id,
+      params.task_id,
+      params.desens_version ?? null,
+      params.prompt_template_code ?? null,
+      params.prompt_version_no ?? null,
+      params.rule_version ?? null,
+      params.ml_model_version ?? null,
+      params.ood_status ?? null,
+      params.confidence_score ?? null,
+      params.raw_input_hash ?? null,
+      params.physics_corrected_value ?? null,
+      params.triggered_rules ?? null,
+      params.llm_explanation ?? null,
+      params.diagnosis_json ?? null,
+      params.tool_trace_json ?? null,
+    );
+  }
+
+  /**
+   * DR-7：更新已创建快照的后置字段（triggered_rules / llm_explanation 等）。
+   * 用于 callExternalModel() 获得 LLM 响应后回填快照记录。
+   */
+  updateDecisionSnapshot(snapshotId: string, updates: {
+    raw_input_hash?: string | null;
+    physics_corrected_value?: number | null;
+    triggered_rules?: string | null;
+    llm_explanation?: string | null;
+  }): void {
+    const db = getDatabase();
+    const setClauses: string[] = [];
+    const values: unknown[] = [];
+
+    if (updates.raw_input_hash !== undefined) {
+      setClauses.push('raw_input_hash = ?');
+      values.push(updates.raw_input_hash ?? null);
+    }
+    if (updates.physics_corrected_value !== undefined) {
+      setClauses.push('physics_corrected_value = ?');
+      values.push(updates.physics_corrected_value ?? null);
+    }
+    if (updates.triggered_rules !== undefined) {
+      setClauses.push('triggered_rules = ?');
+      values.push(updates.triggered_rules ?? null);
+    }
+    if (updates.llm_explanation !== undefined) {
+      setClauses.push('llm_explanation = ?');
+      values.push(updates.llm_explanation ?? null);
+    }
+    if (setClauses.length === 0) return;
+
+    values.push(snapshotId);
+    db.prepare(
+      `UPDATE decision_snapshots SET ${setClauses.join(', ')} WHERE snapshot_id = ?`
+    ).run(...values);
+  }
+
+  getDecisionSnapshot(snapshotId: string): Record<string, unknown> | null {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM decision_snapshots WHERE snapshot_id = ?'
+    ).get(snapshotId) as Record<string, unknown> | null;
+  }
+
+  listDecisionSnapshotsByTask(taskId: number): Array<Record<string, unknown>> {
+    const db = getDatabase();
+    return db.prepare(
+      'SELECT * FROM decision_snapshots WHERE task_id = ? ORDER BY created_at DESC'
+    ).all(taskId) as Array<Record<string, unknown>>;
+  }
+
+  // ── F6：策略模板按任务类型激活映射 ────────────────────────────────────────────
+
+  /** 获取全部激活映射（JOIN 模板名称） */
+  listTemplateActivations(): Array<{task_type: string; template_id: number; template_name: string; template_code: string; activated_at: string; activated_by: string | null}> {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT a.task_type, a.template_id, a.activated_at, a.activated_by,
+             t.template_name, t.template_code
+      FROM strategy_template_activations a
+      JOIN desensitization_strategy_templates t ON t.id = a.template_id
+      ORDER BY a.task_type
+    `).all() as any[];
+  }
+
+  /** 激活某任务类型（UPSERT），task_type = 'global' 时为全局兜底 */
+  activateTemplateForTaskType(taskType: string, templateId: number, operator: string): void {
+    // 白名单阻断：只允许激活给权威 5 类任务类型或 global，非法值直接报错（不静默落库脏数据）
+    if (!VALID_ACTIVATION_TASK_TYPES.has(taskType)) {
+      throw new Error(`非法任务类型「${taskType}」：策略模板仅能激活给 ${[...VALID_ACTIVATION_TASK_TYPES].join('、')} 之一`);
+    }
+    const db = getDatabase();
+    db.prepare(`
+      INSERT INTO strategy_template_activations (task_type, template_id, activated_at, activated_by)
+      VALUES (?, ?, datetime('now'), ?)
+      ON CONFLICT(task_type) DO UPDATE SET
+        template_id  = excluded.template_id,
+        activated_at = excluded.activated_at,
+        activated_by = excluded.activated_by
+    `).run(taskType, templateId, operator);
+  }
+
+  /** 停用某任务类型的激活映射 */
+  deactivateTemplateForTaskType(taskType: string): boolean {
+    const db = getDatabase();
+    return db.prepare('DELETE FROM strategy_template_activations WHERE task_type = ?').run(taskType).changes > 0;
+  }
+
+  /** 查询某任务类型当前激活的模板 ID（先精确匹配，再回退 global 全局兜底） */
+  getActiveTemplateIdForTaskType(taskType: string): number | null {
+    const db = getDatabase();
+    const exact = db.prepare(
+      'SELECT template_id FROM strategy_template_activations WHERE task_type = ?'
+    ).get(taskType) as {template_id: number} | undefined;
+    if (exact) return exact.template_id;
+    const global = db.prepare(
+      "SELECT template_id FROM strategy_template_activations WHERE task_type = 'global'"
+    ).get() as {template_id: number} | undefined;
+    return global ? global.template_id : null;
+  }
+}
+
+export const auditRepository = new AuditRepository();

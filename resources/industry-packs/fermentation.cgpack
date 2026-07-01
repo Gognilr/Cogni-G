@@ -1,0 +1,1054 @@
+{
+  "manifest": {
+    "pack_id": "builtin-fermentation",
+    "pack_name": "大型工业发酵标准装置（预制模板）",
+    "industry": "industrial_fermentation",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "fermentation",
+    "created_at": "2026-06-22T01:09:11.880Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "bioreactor",
+        "class_name": "发酵罐/生物反应器",
+        "icon": "🦠",
+        "sort_order": 160,
+        "attr_template": [
+          {
+            "key": "volume_m3",
+            "label": "有效容积",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "impeller_type",
+            "label": "搅拌桨型式",
+            "unit": "",
+            "type": "text",
+            "required": false
+          },
+          {
+            "key": "sterilization_method",
+            "label": "灭菌方式",
+            "unit": "",
+            "type": "text",
+            "required": false
+          }
+        ],
+        "ports": [
+          "media_in",
+          "air_in",
+          "seed_in",
+          "feed_in",
+          "broth_out",
+          "exhaust_out"
+        ]
+      },
+      {
+        "class_code": "centrifuge",
+        "class_name": "离心分离机",
+        "icon": "🌀",
+        "sort_order": 161,
+        "attr_template": [
+          {
+            "key": "capacity_m3h",
+            "label": "处理量",
+            "unit": "m³/h",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "separation_factor",
+            "label": "分离因素",
+            "unit": "",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "broth_in",
+          "solids_out",
+          "supernatant_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "FERM-PREP",
+        "area_name": "培养基制备区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "FERM-RXN",
+        "area_name": "发酵区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "FERM-DSP",
+        "area_name": "下游纯化区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "FERM-PREP-MEDIA",
+        "stage_name": "配料灭菌",
+        "area_code": "FERM-PREP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "FERM-RXN-SEED",
+        "stage_name": "种子培养",
+        "area_code": "FERM-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "FERM-RXN-PROD",
+        "stage_name": "生产发酵",
+        "area_code": "FERM-RXN",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "FERM-DSP-HARVEST",
+        "stage_name": "收获分离",
+        "area_code": "FERM-DSP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "FERM-DSP-PURIFY",
+        "stage_name": "提取纯化",
+        "area_code": "FERM-DSP",
+        "sort_order": 2
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-FERM-CARBON",
+        "material_name": "碳源（葡萄糖/糖蜜）",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "发酵碳源",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "ferm_rm_glucose_conc",
+            "field_name": "补料糖浓度",
+            "unit": "g/L",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-FERM-NITROGEN",
+        "material_name": "氮源（硫酸铵/酵母粉）",
+        "material_category": "固体原料",
+        "default_unit": "kg",
+        "description": "发酵氮源",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "ferm_rm_nitrogen_source",
+            "field_name": "氮源浓度",
+            "unit": "g/L",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-FERM-PRODUCT",
+        "product_name": "发酵产品（氨基酸/有机酸/酶制剂/抗生素）",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "目标发酵产品",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "ferm_prod_titer",
+            "field_name": "效价",
+            "unit": "g/L",
+            "sort_order": 1
+          },
+          {
+            "field_code": "ferm_prod_purity",
+            "field_name": "纯度",
+            "unit": "%",
+            "sort_order": 2
+          },
+          {
+            "field_code": "ferm_prod_yield",
+            "field_name": "转化率",
+            "unit": "g/g",
+            "sort_order": 3
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-FERM-BIOMASS",
+        "product_name": "菌体",
+        "product_type": "intermediate",
+        "default_unit": "kg",
+        "description": "菌体/废菌体（饲料/肥料）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "ferm_prod_cell_density",
+            "field_name": "菌体密度 OD",
+            "unit": "",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "ferm_temp",
+        "field_name": "发酵温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 28,
+        "safe_range_max": 37,
+        "description": "发酵罐培养温度，菌种最适生长温度窗口"
+      },
+      {
+        "field_code": "ferm_ph",
+        "field_name": "发酵 pH",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 5.5,
+        "safe_range_max": 7.5,
+        "description": "发酵液 pH，影响菌种代谢与产物稳定性"
+      },
+      {
+        "field_code": "ferm_do",
+        "field_name": "溶解氧 DO",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "critical",
+        "safe_range_min": 20,
+        "safe_range_max": 60,
+        "description": "溶解氧饱和度，好氧发酵核心控制参数"
+      },
+      {
+        "field_code": "ferm_agitation",
+        "field_name": "搅拌功率",
+        "unit": "W/m³",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 500,
+        "safe_range_max": 5000,
+        "description": "搅拌功率密度，影响氧传质与菌体分散"
+      },
+      {
+        "field_code": "ferm_aeration",
+        "field_name": "通气量",
+        "unit": "vvm",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.3,
+        "safe_range_max": 2,
+        "description": "体积通气比（体积空气/体积培养液/分钟）"
+      },
+      {
+        "field_code": "ferm_feed_rate",
+        "field_name": "补料速率",
+        "unit": "g/L/h",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 15,
+        "description": "碳源补料速率（Fed-batch），防止底物抑制"
+      },
+      {
+        "field_code": "ferm_pressure",
+        "field_name": "罐压",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "low",
+        "safe_range_min": 0.03,
+        "safe_range_max": 0.1,
+        "description": "发酵罐正压（维持无菌环境）"
+      },
+      {
+        "field_code": "ferm_rm_glucose_conc",
+        "field_name": "补料糖浓度",
+        "unit": "g/L",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 400,
+        "safe_range_max": 700,
+        "description": "补料葡萄糖/糖蜜浓度"
+      },
+      {
+        "field_code": "ferm_rm_nitrogen_source",
+        "field_name": "氮源浓度",
+        "unit": "g/L",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 5,
+        "safe_range_max": 30,
+        "description": "硫酸铵/酵母粉等氮源浓度"
+      },
+      {
+        "field_code": "ferm_rm_sterility",
+        "field_name": "培养基灭菌 F₀",
+        "unit": "min",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 15,
+        "safe_range_max": 30,
+        "description": "灭菌效果（121℃等效时间 F₀）"
+      },
+      {
+        "field_code": "ferm_prod_titer",
+        "field_name": "产物效价",
+        "unit": "g/L",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "critical",
+        "safe_range_min": 0.5,
+        "safe_range_max": 200,
+        "description": "产物浓度/效价，核心产出指标"
+      },
+      {
+        "field_code": "ferm_prod_purity",
+        "field_name": "产品纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 95,
+        "safe_range_max": 99.9,
+        "description": "精制后产品纯度"
+      },
+      {
+        "field_code": "ferm_prod_cell_density",
+        "field_name": "菌体密度 OD",
+        "unit": "",
+        "field_category": "intermediate",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 10,
+        "safe_range_max": 200,
+        "description": "发酵终点菌体光密度 OD600"
+      },
+      {
+        "field_code": "ferm_prod_yield",
+        "field_name": "转化率",
+        "unit": "g/g",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.1,
+        "safe_range_max": 0.5,
+        "description": "产物/底物质量转化率"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "ferm_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_ph",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_do",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_agitation",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_aeration",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_feed_rate",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "ferm_rm_glucose_conc",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ferm_rm_nitrogen_source",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ferm_rm_sterility",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ferm_prod_titer",
+        "field_category": "product",
+        "classification": "C",
+        "notes": "核心机密——强制屏蔽，绝不外发"
+      },
+      {
+        "field_code": "ferm_prod_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ferm_prod_cell_density",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ferm_prod_yield",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "ferm_temp",
+        "param_name": "发酵温度",
+        "min_value": 20,
+        "max_value": 45,
+        "unit": "℃"
+      },
+      {
+        "param_code": "ferm_ph",
+        "param_name": "发酵 pH",
+        "min_value": 4,
+        "max_value": 9,
+        "unit": ""
+      },
+      {
+        "param_code": "ferm_do",
+        "param_name": "溶解氧 DO",
+        "min_value": 0,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "ferm_pressure",
+        "param_name": "罐压",
+        "min_value": 0,
+        "max_value": 0.2,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "ferm_agitation",
+        "param_name": "搅拌功率",
+        "min_value": 100,
+        "max_value": 8000,
+        "unit": "W/m³"
+      },
+      {
+        "param_code": "ferm_rm_sterility",
+        "param_name": "灭菌 F₀",
+        "min_value": 10,
+        "max_value": 60,
+        "unit": "min"
+      },
+      {
+        "param_code": "ferm_aeration",
+        "param_name": "通气量",
+        "min_value": 0.1,
+        "max_value": 3,
+        "unit": "vvm"
+      },
+      {
+        "param_code": "ferm_feed_rate",
+        "param_name": "补料速率",
+        "min_value": 0,
+        "max_value": 30,
+        "unit": "g/L/h"
+      },
+      {
+        "param_code": "ferm_prod_purity",
+        "param_name": "产品纯度",
+        "min_value": 90,
+        "max_value": 100,
+        "unit": "%"
+      },
+      {
+        "param_code": "ferm_rm_glucose_conc",
+        "param_name": "补料糖浓度",
+        "min_value": 300,
+        "max_value": 800,
+        "unit": "g/L"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "FERM-RULE-TEMP",
+        "rule_name": "发酵温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_temp",
+        "trigger_expression": "ferm_temp < 28 OR ferm_temp > 37",
+        "lower_bound": 28,
+        "upper_bound": 37,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "温度偏离菌种最适窗口导致代谢异常/杂菌污染风险/产物降解，越限阻断"
+      },
+      {
+        "rule_code": "FERM-RULE-DO",
+        "rule_name": "溶解氧下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_do",
+        "trigger_expression": "ferm_do < 20",
+        "lower_bound": 20,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "好氧发酵 DO 过低导致菌种氧饥饿/代谢途径切换/产物质量下降，越限阻断"
+      },
+      {
+        "rule_code": "FERM-RULE-PRESSURE",
+        "rule_name": "发酵罐压安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_pressure",
+        "trigger_expression": "ferm_pressure < 0.03 OR ferm_pressure > 0.1",
+        "lower_bound": 0.03,
+        "upper_bound": 0.1,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "发酵罐须维持正压以保无菌环境，罐压过低易倒吸染菌、过高超罐体设计，越出安全边界阻断"
+      },
+      {
+        "rule_code": "FERM-RULE-PH",
+        "rule_name": "发酵 pH 约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_ph",
+        "trigger_expression": "ferm_ph < 5.5 OR ferm_ph > 7.5",
+        "lower_bound": 5.5,
+        "upper_bound": 7.5,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "pH 偏离最适值影响酶活性与细胞膜完整性"
+      },
+      {
+        "rule_code": "FERM-RULE-AGITATION",
+        "rule_name": "搅拌功率限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_agitation",
+        "trigger_expression": "ferm_agitation < 500 OR ferm_agitation > 5000",
+        "lower_bound": 500,
+        "upper_bound": 5000,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "搅拌功率密度影响氧传质与剪切，过低供氧不足、过高剪切损伤菌体，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "FERM-RULE-AERATION",
+        "rule_name": "通气量限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_aeration",
+        "trigger_expression": "ferm_aeration < 0.3 OR ferm_aeration > 2.0",
+        "lower_bound": 0.3,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "体积通气比影响供氧与泡沫，过低 DO 难维持、过高夹带与逃液，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "FERM-RULE-FEED-RATE",
+        "rule_name": "补料速率上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_feed_rate",
+        "trigger_expression": "ferm_feed_rate > 15",
+        "lower_bound": null,
+        "upper_bound": 15,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "补料过快导致底物抑制/代谢溢流（乙酸积累）"
+      },
+      {
+        "rule_code": "FERM-RULE-YIELD",
+        "rule_name": "产物转化率下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_prod_yield",
+        "trigger_expression": "ferm_prod_yield < 0.1",
+        "lower_bound": 0.1,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "产物/底物转化率偏低意味碳源大量用于菌体增殖或溢流代谢，抬升单耗，提示复核补料策略"
+      },
+      {
+        "rule_code": "FERM-RULE-PURITY",
+        "rule_name": "产品纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_prod_purity",
+        "trigger_expression": "ferm_prod_purity < 95",
+        "lower_bound": 95,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "精制后产品纯度偏低不达标，提示复核下游提取纯化（离心/膜/层析/结晶）操作"
+      },
+      {
+        "rule_code": "FERM-RULE-STERILITY",
+        "rule_name": "灭菌 F₀ 下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_rm_sterility",
+        "trigger_expression": "ferm_rm_sterility < 15",
+        "lower_bound": 15,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "灭菌不彻底引发染菌（倒罐），F₀ 须 ≥15min"
+      },
+      {
+        "rule_code": "FERM-RULE-GLUCOSE-CONC",
+        "rule_name": "补料糖浓度限值",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_rm_glucose_conc",
+        "trigger_expression": "ferm_rm_glucose_conc < 400 OR ferm_rm_glucose_conc > 700",
+        "lower_bound": 400,
+        "upper_bound": 700,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "补料糖浓度偏离将影响补料体积与底物控制精度，提示复核配料"
+      },
+      {
+        "rule_code": "FERM-RULE-NITROGEN",
+        "rule_name": "氮源浓度限值",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_rm_nitrogen_source",
+        "trigger_expression": "ferm_rm_nitrogen_source < 5 OR ferm_rm_nitrogen_source > 30",
+        "lower_bound": 5,
+        "upper_bound": 30,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "氮源浓度影响菌体生长与产物合成的碳氮平衡，偏离窗口提示复核培养基配方"
+      },
+      {
+        "rule_code": "FERM-RULE-CELL-DENSITY",
+        "rule_name": "菌体密度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_prod_cell_density",
+        "trigger_expression": "ferm_prod_cell_density < 10",
+        "lower_bound": 10,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "发酵终点菌体密度（OD）偏低意味生长不足或染菌，提示复核种子质量与培养条件"
+      },
+      {
+        "rule_code": "FERM-RULE-PROD-LOAD",
+        "rule_name": "生产发酵工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "FERM-RXN-PROD",
+        "trigger_expression": "生产发酵工段投料/通气负荷不超过发酵罐设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "生产发酵工段（FERM-RXN-PROD）超负荷将使供氧/撤热不足、DO 难维持并加剧泡沫"
+      },
+      {
+        "rule_code": "FERM-RULE-AERATION-ENERGY",
+        "rule_name": "发酵区通气搅拌能耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "FERM-RXN",
+        "trigger_expression": "发酵区空压/搅拌电耗不超过装置能耗定额上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "发酵区（FERM-RXN）通气与搅拌是主要电耗单元，超定额提示能源管理人员关注供氧效率"
+      },
+      {
+        "rule_code": "FERM-RULE-FORBIDDEN-TEMP-STEP",
+        "rule_name": "禁止发酵温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "metric",
+        "target_scope_code": "ferm_temp",
+        "trigger_expression": "禁止在无工艺确认下单次调整发酵温度设定值超过 ±2℃",
+        "lower_bound": -2,
+        "upper_bound": 2,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "发酵温度对菌种代谢极敏感，单次大幅阶跃会冲击菌群活性与产物合成，超过 ±2℃ 须先走工艺确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "batch",
+        "label": "发酵批次",
+        "applies_to_class": "bioreactor",
+        "sort_order": 1
+      },
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 2
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为大型工业发酵生产线（培养基配料灭菌 → 种子罐逐级放大 → 生产发酵罐（Fed-batch补料）→ 离心/膜分离收获 → 提取/层析/结晶纯化）。核心是发酵温度、pH、溶解氧(DO)、补料策略对菌种代谢与产物效价的影响。主要产品因菌种而异（氨基酸/有机酸/酶/抗生素）。请结合微生物代谢工程与补料分批策略给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "ferm-f01",
+        "node_type": "source",
+        "display_name": "培养基配料罐",
+        "x": 80,
+        "y": 200,
+        "z": 0,
+        "unit": "m³",
+        "node_code": "F-01",
+        "parent_area_code": "FERM-PREP",
+        "parent_stage_code": "FERM-PREP-MEDIA",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-f02",
+        "node_type": "source",
+        "display_name": "补料罐",
+        "x": 80,
+        "y": 400,
+        "z": 0,
+        "unit": "g/L/h",
+        "node_code": "F-02",
+        "parent_area_code": "FERM-RXN",
+        "parent_stage_code": "FERM-RXN-PROD",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-st01",
+        "node_type": "furnace",
+        "display_name": "灭菌器",
+        "x": 280,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "ST-01",
+        "parent_area_code": "FERM-PREP",
+        "parent_stage_code": "FERM-PREP-MEDIA",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-r001",
+        "node_type": "reactor",
+        "display_name": "种子罐",
+        "x": 480,
+        "y": 120,
+        "z": 0,
+        "unit": "",
+        "node_code": "R-001",
+        "parent_area_code": "FERM-RXN",
+        "parent_stage_code": "FERM-RXN-SEED",
+        "equipment_class": "bioreactor",
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-r101",
+        "node_type": "reactor",
+        "display_name": "生产发酵罐",
+        "x": 680,
+        "y": 260,
+        "z": 0,
+        "unit": "",
+        "node_code": "R-101",
+        "parent_area_code": "FERM-RXN",
+        "parent_stage_code": "FERM-RXN-PROD",
+        "equipment_class": "bioreactor",
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-v101",
+        "node_type": "unit",
+        "display_name": "离心机",
+        "x": 900,
+        "y": 200,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-101",
+        "parent_area_code": "FERM-DSP",
+        "parent_stage_code": "FERM-DSP-HARVEST",
+        "equipment_class": "centrifuge",
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-c101",
+        "node_type": "tower",
+        "display_name": "提取/层析柱",
+        "x": 1100,
+        "y": 200,
+        "z": 0,
+        "unit": "",
+        "node_code": "C-101",
+        "parent_area_code": "FERM-DSP",
+        "parent_stage_code": "FERM-DSP-PURIFY",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-sp01",
+        "node_type": "sample",
+        "display_name": "成品采样点",
+        "x": 1100,
+        "y": 400,
+        "z": 0,
+        "unit": null,
+        "node_code": "SP-01",
+        "parent_area_code": "FERM-DSP",
+        "parent_stage_code": "FERM-DSP-PURIFY",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-s01",
+        "node_type": "sink",
+        "display_name": "产品出口",
+        "x": 1300,
+        "y": 200,
+        "z": 0,
+        "unit": "kg/h",
+        "node_code": "S-01",
+        "parent_area_code": "FERM-DSP",
+        "parent_stage_code": "FERM-DSP-PURIFY",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      },
+      {
+        "node_id": "ferm-s02",
+        "node_type": "sink",
+        "display_name": "废菌体出口",
+        "x": 900,
+        "y": 400,
+        "z": 0,
+        "unit": "kg/h",
+        "node_code": "S-02",
+        "parent_area_code": "FERM-DSP",
+        "parent_stage_code": "FERM-DSP-HARVEST",
+        "equipment_class": null,
+        "process_code": "fermentation"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "ferme-f01-st01",
+        "from_node": "ferm-f01",
+        "to_node": "ferm-st01",
+        "edge_type": "material",
+        "medium": "培养基",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-st01-r001",
+        "from_node": "ferm-st01",
+        "to_node": "ferm-r001",
+        "edge_type": "material",
+        "medium": "灭菌培养基",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-r001-r101",
+        "from_node": "ferm-r001",
+        "to_node": "ferm-r101",
+        "edge_type": "material",
+        "medium": "种子液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-f02-r101",
+        "from_node": "ferm-f02",
+        "to_node": "ferm-r101",
+        "edge_type": "material",
+        "medium": "补料",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-r101-v101",
+        "from_node": "ferm-r101",
+        "to_node": "ferm-v101",
+        "edge_type": "material",
+        "medium": "发酵液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-v101-c101",
+        "from_node": "ferm-v101",
+        "to_node": "ferm-c101",
+        "edge_type": "material",
+        "medium": "上清液/菌体",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-v101-s02",
+        "from_node": "ferm-v101",
+        "to_node": "ferm-s02",
+        "edge_type": "material",
+        "medium": "废菌体",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-c101-sp01",
+        "from_node": "ferm-c101",
+        "to_node": "ferm-sp01",
+        "edge_type": "material",
+        "medium": "纯化产品采样",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "ferme-sp01-s01",
+        "from_node": "ferm-sp01",
+        "to_node": "ferm-s01",
+        "edge_type": "material",
+        "medium": "精制产品",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "ferm-f01",
+        "field_code": "ferm_rm_glucose_conc",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-f01",
+        "field_code": "ferm_rm_nitrogen_source",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-st01",
+        "field_code": "ferm_rm_sterility",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_ph",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_do",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_agitation",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_aeration",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_feed_rate",
+        "sort_order": 6,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-r101",
+        "field_code": "ferm_pressure",
+        "sort_order": 7,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-v101",
+        "field_code": "ferm_prod_cell_density",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-sp01",
+        "field_code": "ferm_prod_titer",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-sp01",
+        "field_code": "ferm_prod_yield",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "ferm-s01",
+        "field_code": "ferm_prod_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "0c098558da831b7e03e903e404f0919dc9e9e24043f467aa67d1a678cdabcd61"
+}

@@ -1,0 +1,387 @@
+import { app, BrowserWindow, Menu, Tray, nativeImage, screen, nativeTheme } from 'electron';
+import path from 'path';
+import fs from 'fs';
+import { closeDatabase } from './database';
+import { mqInit } from './model-queue';
+import { bootstrapApp, stopMlService } from './bootstrap';
+import {
+  createIpcContext,
+  setMainWindow,
+  setIsQuitting,
+  setIsAuthenticated,
+} from './ipc-context';
+import { registerAllIpcHandlers } from './ipc/index';
+import { applySandboxRedirectAtStartup } from './sandbox-mode';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let _renderCrashCount = 0; // 渲染进程崩溃自愈计数（防重载风暴，成功加载后归零）
+
+// ── 防止非聚焦 / 被遮挡窗口冻结合成帧与定时器（必须在 app ready 前设置）─────────
+// 根因（CDP 实测确认）：登录后启动动画在 DOM 层已正常跑完并把遮罩置 display:none，
+// 但当窗口未获 OS 焦点 / 被其他窗口遮挡时，Chromium 会暂停该渲染进程的合成帧输出，
+// 屏幕便停留在"进度条"那一帧；用户点一下窗口（触发重绘 + 取得焦点）才"进得去"。
+// 这三个开关从源头关闭：渲染进程后台化、被遮挡窗口后台化、定时器后台节流，
+// 确保桌面工控应用的画面始终实时刷新（比单窗口的 backgroundThrottling:false 更彻底）。
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+
+// ── H5 UI 冒烟支持：userData 重定向 ───────────────────────────────────────────
+// 冒烟脚本（test/ui-smoke.js）通过 GZT_SMOKE_USERDATA 指定临时目录，使冒烟实例
+// 用完全隔离的数据库。必须在 WINDOW_STATE_FILE 计算与 requestSingleInstanceLock
+// 之前执行（单实例锁文件位于 userData 内，重定向后冒烟实例与生产实例互不冲突）。
+if (process.env.GZT_SMOKE_USERDATA) {
+  try { app.setPath('userData', process.env.GZT_SMOKE_USERDATA); } catch { /* 忽略 */ }
+} else {
+  // ── H6 训练沙箱模式：userData 级重定向（与冒烟正交，冒烟优先时跳过沙箱）──────
+  // 必须同样在 WINDOW_STATE_FILE 计算与单实例锁之前执行：沙箱进程与生产进程使用
+  // 不同的 userData（亦即不同的单实例锁文件），互不冲突；核心不变量"沙箱进程从不
+  // 持有生产库路径"由此处的 userData 整体重定向保证。
+  applySandboxRedirectAtStartup();
+}
+
+// ── 窗口状态持久化 ─────────────────────────────────────────────────────────────
+interface WindowState { width: number; height: number; x?: number; y?: number; maximized: boolean; }
+const WINDOW_STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
+const WINDOW_STATE_SAVE_DELAY_MS = 400;  // 防抖延迟，避免频繁写磁盘
+let _windowStateSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function loadWindowState(): WindowState {
+  try {
+    const raw = fs.readFileSync(WINDOW_STATE_FILE, 'utf-8');
+    const s = JSON.parse(raw) as WindowState;
+    // 坐标合法性校验：防止多显示器拔屏后窗口跑出可见区域
+    if (typeof s.width === 'number' && typeof s.height === 'number') {
+      if (typeof s.x === 'number' && typeof s.y === 'number') {
+        const displays = screen.getAllDisplays();
+        const visible = displays.some(d => {
+          const b = d.bounds;
+          return s.x! >= b.x - 50 && s.y! >= b.y - 50
+              && s.x! < b.x + b.width - 50 && s.y! < b.y + b.height - 50;
+        });
+        if (!visible) { s.x = undefined; s.y = undefined; }
+      }
+      return s;
+    }
+  } catch { /* 文件不存在或解析失败，使用默认值 */ }
+  return { width: 1440, height: 900, maximized: false };
+}
+
+// 实际写盘（同步）：最大化时保存还原尺寸，用 getNormalBounds()。
+function _writeWindowState(win: BrowserWindow): void {
+  try {
+    if (win.isDestroyed()) return;
+    const maximized = win.isMaximized();
+    const b = maximized ? win.getNormalBounds() : win.getBounds();
+    const state: WindowState = { width: b.width, height: b.height, x: b.x, y: b.y, maximized };
+    fs.writeFileSync(WINDOW_STATE_FILE, JSON.stringify(state), 'utf-8');
+  } catch { /* 写入失败静默忽略 */ }
+}
+
+// 防抖保存：用于 resize / move / maximize 等高频事件，避免频繁写磁盘。
+function saveWindowState(win: BrowserWindow): void {
+  if (_windowStateSaveTimer) clearTimeout(_windowStateSaveTimer);
+  _windowStateSaveTimer = setTimeout(() => _writeWindowState(win), WINDOW_STATE_SAVE_DELAY_MS);
+}
+
+// 同步保存：用于 close / 退出路径——进程随后可能立即结束，不能依赖防抖 setTimeout
+// （否则 tray_on_close=exit 或真正 Quit 时，最后一次尺寸/最大化状态会丢失）。
+function saveWindowStateSync(win: BrowserWindow): void {
+  if (_windowStateSaveTimer) { clearTimeout(_windowStateSaveTimer); _windowStateSaveTimer = null; }
+  _writeWindowState(win);
+}
+
+// ── 单实例锁：阻止多开 ────────────────────────────────────────────────────────
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  // 已有实例在运行，直接退出
+  app.quit();
+} else {
+  // 第二个实例启动时，激活并聚焦已有窗口
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+// ── 全局 EPIPE 防崩溃 ─────────────────────────────────────────────────────────
+// 生产环境 stdout/stderr 管道断开后，Electron 的 replyWithError 调用 console.warn
+// 会同步抛出 EPIPE（而非异步 error 事件），绕过流 error 监听器直接成为 uncaughtException。
+// 方案一：包装 console 方法，在写入层拦截 EPIPE（最精准）
+const _wrapForEpipe = (fn: (...a: any[]) => void) => function(this: any, ...a: any[]) {
+  try { fn.apply(this, a); } catch (e: any) { if ((e as NodeJS.ErrnoException)?.code !== 'EPIPE') throw e; }
+};
+console.warn  = _wrapForEpipe(console.warn.bind(console));
+console.log   = _wrapForEpipe(console.log.bind(console));
+console.error = _wrapForEpipe(console.error.bind(console));
+// 方案二：流层兜底（某些路径仍走异步 error 事件）
+process.stdout.on('error', (err: NodeJS.ErrnoException) => { if (err.code !== 'EPIPE') throw err; });
+process.stderr.on('error', (err: NodeJS.ErrnoException) => { if (err.code !== 'EPIPE') throw err; });
+// ── #B3-8 崩溃落盘：把未捕获异常 / 未处理 Promise 拒绝写入 userData/logs/main-error.log ──
+// 此前 uncaughtException 仅静默 EPIPE、其余直接 re-throw 弹原生框即退出，不留任何可回溯证据，
+// 导致「软件突然闪退」无从排查。现在在 re-throw（保持原崩溃行为）之前先把时间+栈追加落盘。
+function appendCrashLog(kind: string, err: unknown): void {
+  try {
+    const logDir = path.join(app.getPath('userData'), 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const e = err as Error | NodeJS.ErrnoException | undefined;
+    const line =
+      `\n===== ${new Date().toISOString()} · ${kind} =====\n` +
+      `message: ${(e && (e as Error).message) || String(err)}\n` +
+      `stack: ${(e && (e as Error).stack) || '(no stack)'}\n`;
+    fs.appendFileSync(path.join(logDir, 'main-error.log'), line, 'utf8');
+  } catch { /* 落盘失败不得反过来引发新的崩溃 */ }
+}
+
+// 方案三：最终兜底 —— 任何漏网的 EPIPE uncaughtException 一律静默忽略
+process.on('uncaughtException', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EPIPE') return; // 静默：管道断开不是真正的错误
+  appendCrashLog('uncaughtException', err);
+  // 非 EPIPE 的未处理异常：重新抛出让 Electron 弹出原生错误框（保持既有崩溃行为，仅多了落盘）
+  throw err;
+});
+
+// 未处理的 Promise 拒绝：不直接崩溃，但落盘留证（异步链路的静默失败往往是闪退诱因）
+process.on('unhandledRejection', (reason: unknown) => {
+  appendCrashLog('unhandledRejection', reason);
+});
+
+// ── 创建共享上下文实例 ────────────────────────────────────────────────────────
+const ctx = createIpcContext();
+
+function createWindow(): void {
+  const ws = loadWindowState();
+
+  // 问题#2：消除「亮色用户登录页出现前先闪一下深色」。
+  // 原生窗口 backgroundColor 此前写死深色 #12151C，亮色主题用户在 show() 合成首帧前
+  // 会看到这一帧深色底。改为按上次保存的主题设置（DB settings.theme）动态取色，
+  // 与 index.html 预判脚本对 body 应用的主题一致 → 原生底色与首帧同色，杜绝闪屏。
+  let _startupBg = '#12151C';
+  try {
+    const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
+    const themePref = (settingsRepository.get('theme') as string | null) || 'dark';
+    const useLight = themePref === 'light' || (themePref === 'system' && !nativeTheme.shouldUseDarkColors);
+    _startupBg = useLight ? '#F4F6FA' : '#12151C'; // 亮色基底 / 深色基底（与 styles.css --color-bg-base 对齐）
+  } catch { /* DB 未就绪等情形：深色兜底，渲染层仍会异步应用真实主题 */ }
+
+  mainWindow = new BrowserWindow({
+    width:  ws.width,
+    height: ws.height,
+    ...(ws.x !== undefined && ws.y !== undefined ? { x: ws.x, y: ws.y } : {}),
+    minWidth: 1200,
+    minHeight: 720,
+    title: '工智策 - 化工工艺智能决策客户端',
+    icon: path.join(__dirname, '..', '..', 'img', 'gongzhice_windows_icon.ico'),
+    autoHideMenuBar: true,
+    frame: false,
+    // 问题#1：消除登录页出现前的暗色空窗闪烁。
+    // 不设 show:false 时窗口以默认状态立即可见（先是空白无框窗 → 再加载内容 → did-finish-load 二次 show），
+    // 表现为"暗色页面闪一下"。改为创建即隐藏 + 首帧绘制完成（ready-to-show）才显示，
+    // 并预置与当前主题一致的底色（见上方 _startupBg），杜绝任何中间态空窗与深色闪屏。
+    show: false,
+    backgroundColor: _startupBg,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+      // 桌面工控应用：窗口失焦/被遮挡时不节流定时器与渲染，
+      // 否则启动动画的 setTimeout 链会被 Chromium 后台节流卡住（表现为"要点一下才继续"）
+      backgroundThrottling: false,
+    },
+  });
+
+  // 恢复最大化状态（必须在 loadFile 之后，否则部分系统上可能闪烁）
+  mainWindow.loadFile(path.join(__dirname, '..', '..', 'src', 'renderer', 'index.html'));
+
+  // 恢复最大化状态（loadFile 之后执行，避免部分系统上的闪烁）
+  if (ws.maximized) mainWindow.maximize();
+
+  // 首帧绘制完成才显示窗口（配合 show:false + backgroundColor），消除空窗闪烁；
+  // 主动取得焦点：确保启动/登录动画期间窗口处于前台聚焦态，触发合成器持续输出帧，
+  // 避免"DOM 已更新但屏幕停在进度条那一帧"。
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+  });
+  // 兜底：极少数环境 ready-to-show 可能不触发，用 did-finish-load 保证窗口最终一定可见。
+  mainWindow.webContents.once('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) { mainWindow.show(); mainWindow.focus(); }
+  });
+
+  // ── 导航加固（纵深防御）─────────────────────────────────────────────────────
+  // 本应用是单窗口本地页面（file:// 加载 index.html），SPA 路由全在内存、从不真实跳转，
+  // 也从不打开新窗口。若渲染层被注入（如某处漏 escapeHtml），下面两道闸阻止攻击者：
+  //   ① setWindowOpenHandler → 一律 deny：杜绝 window.open / target=_blank 弹出无沙箱新窗；
+  //   ② will-navigate → 只放行 file:// 本地页面，拦截任何外部 URL 跳转（防数据外带/钓鱼）。
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) {
+      e.preventDefault();
+      console.warn('[Nav] 已拦截非本地导航:', url.slice(0, 120));
+    }
+  });
+
+  // ── 渲染进程崩溃自愈 ────────────────────────────────────────────────────────
+  // 此前渲染进程崩溃只会白屏、需用户手动重启。现落盘留证 + 自动重载首页；
+  // 用计数器防"崩溃→重载→再崩溃"风暴，超过 3 次放弃自愈（白屏但已留日志）。
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    appendCrashLog('render-process-gone', new Error(details?.reason || 'unknown'));
+    if (details?.reason !== 'clean-exit' && _renderCrashCount < 3 && mainWindow && !mainWindow.isDestroyed()) {
+      _renderCrashCount++;
+      try { mainWindow.reload(); } catch { /* ignore */ }
+    }
+  });
+  // 成功加载后归零计数（每次 did-finish-load 都重置，区别于上方 once 的首帧显示逻辑）。
+  mainWindow.webContents.on('did-finish-load', () => { _renderCrashCount = 0; });
+
+  // ── 窗口状态保存事件：resize / move / maximize / unmaximize ─────────────────
+  const _saveState = () => { if (mainWindow) saveWindowState(mainWindow); };
+  mainWindow.on('resize',      _saveState);
+  mainWindow.on('move',        _saveState);
+  mainWindow.on('maximize',    _saveState);
+  mainWindow.on('unmaximize',  _saveState);
+
+  mainWindow.on('close', (e) => {
+    // 关闭前最后保存一次：必须同步落盘（退出路径不能依赖防抖 timer，否则状态丢失）
+    if (mainWindow) {
+      saveWindowStateSync(mainWindow);
+    }
+    if (!ctx.getIsQuitting()) {
+      // 读取用户设置：tray_on_close=exit 则直接退出，默认最小化到托盘
+      let trayOnClose = 'minimize';
+      try {
+        const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
+        trayOnClose = (settingsRepository.get('tray_on_close') as string | null) ?? 'minimize';
+      } catch { /* default */ }
+      if (trayOnClose === 'exit') {
+        ctx.setIsQuitting(true);
+        return;
+      }
+      e.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    setMainWindow(null);
+  });
+
+  // 同步到 ipc-context 共享状态
+  setMainWindow(mainWindow);
+
+  mqInit(mainWindow); // 初始化后台队列管理器
+}
+
+function createTray(): void {
+  // Q2：托盘使用 32px 图标，HiDPI 显示更清晰
+  const iconPath = path.join(__dirname, '..', '..', 'img', 'png', 'gongzhice_icon_32.png');
+  try {
+    tray = new Tray(iconPath);
+  } catch {
+    try {
+      tray = new Tray(nativeImage.createEmpty());
+    } catch {
+      tray = null;
+      return; // 托盘在当前环境不可用，静默跳过
+    }
+  }
+  tray.setToolTip('工智策');
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: '显示',
+      click: () => { mainWindow?.show(); },
+    },
+    {
+      label: '锁定',
+      click: () => {
+        setIsAuthenticated(false);
+        mainWindow?.show();
+        mainWindow?.webContents.send('app:lock');
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => { setIsQuitting(true); app.quit(); },
+    },
+  ]);
+  tray.setContextMenu(contextMenu);
+  tray.on('click', () => { mainWindow?.show(); });
+}
+
+function createAppMenu(): void {
+  const isProd = !process.env['ELECTRON_IS_DEV'];
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: '应用',
+      submenu: [
+        { label: '关于工智策', role: 'about' },
+        { type: 'separator' },
+        { label: '隐藏到托盘', accelerator: 'CmdOrCtrl+W', click: () => { mainWindow?.hide(); } },
+        { type: 'separator' },
+        { label: '退出', accelerator: 'Alt+F4', click: () => { setIsQuitting(true); app.quit(); } },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { label: '撤销', accelerator: 'CmdOrCtrl+Z', role: 'undo' },
+        { label: '重做', accelerator: 'Shift+CmdOrCtrl+Z', role: 'redo' },
+        { type: 'separator' },
+        { label: '剪切', accelerator: 'CmdOrCtrl+X', role: 'cut' },
+        { label: '复制', accelerator: 'CmdOrCtrl+C', role: 'copy' },
+        { label: '粘贴', accelerator: 'CmdOrCtrl+V', role: 'paste' },
+        { label: '全选', accelerator: 'CmdOrCtrl+A', role: 'selectAll' },
+      ],
+    },
+    ...(!isProd ? [{
+      label: '开发',
+      submenu: [
+        { label: '开发者工具', accelerator: 'F12', role: 'toggleDevTools' as const },
+        { label: '重新加载', accelerator: 'CmdOrCtrl+R', role: 'reload' as const },
+      ],
+    }] : []),
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ── 应用生命周期 ──────────────────────────────────────────────────────────────
+
+app.whenReady().then(() => {
+  bootstrapApp(); // initDatabase + seed + watchdog + ML + archiveMaintenance
+
+  createAppMenu();
+  createWindow();
+  createTray();
+  registerAllIpcHandlers(ctx);
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    } else {
+      mainWindow?.show();
+    }
+  });
+}).catch((err) => {
+  console.error('App initialization failed:', err);
+});
+
+app.on('before-quit', () => {
+  setIsQuitting(true);
+  stopMlService(); // 优雅关闭 ML 服务
+});
+
+app.on('window-all-closed', () => {
+  if (ctx.getIsQuitting()) {
+    closeDatabase();
+    tray?.destroy();
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  }
+});

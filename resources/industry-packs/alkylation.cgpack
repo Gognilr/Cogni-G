@@ -1,0 +1,1215 @@
+{
+  "manifest": {
+    "pack_id": "builtin-alkylation",
+    "pack_name": "烷基化标准装置（预制模板）",
+    "industry": "alkylation",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "alkylation",
+    "created_at": "2026-06-22T01:09:11.857Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "contactor_reactor",
+        "class_name": "接触式反应器",
+        "icon": "🌀",
+        "sort_order": 89,
+        "attr_template": [
+          {
+            "key": "mixing_speed_rpm",
+            "label": "搅拌速度",
+            "unit": "rpm",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "contact_zones",
+            "label": "接触段数",
+            "unit": "段",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "hydrocarbon_in",
+          "acid_in",
+          "emulsion_out",
+          "coolant"
+        ]
+      },
+      {
+        "class_code": "acid_settler",
+        "class_name": "酸沉降罐",
+        "icon": "⚗️",
+        "sort_order": 90,
+        "attr_template": [
+          {
+            "key": "settling_time_min",
+            "label": "沉降时间",
+            "unit": "min",
+            "type": "number",
+            "required": true
+          }
+        ],
+        "ports": [
+          "emulsion_in",
+          "acid_out",
+          "hydrocarbon_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "ALK-RXN",
+        "area_name": "反应区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "ALK-SEP",
+        "area_name": "酸烃分离区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "ALK-FRAC",
+        "area_name": "分馏区",
+        "area_segment": 3,
+        "sort_order": 3
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "ALK-RXN-ALKY",
+        "stage_name": "烷基化反应",
+        "area_code": "ALK-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ALK-SEP-SETTLE",
+        "stage_name": "酸沉降分离",
+        "area_code": "ALK-SEP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "ALK-SEP-WASH",
+        "stage_name": "碱洗中和",
+        "area_code": "ALK-SEP",
+        "sort_order": 2
+      },
+      {
+        "stage_code": "ALK-FRAC-PROD",
+        "stage_name": "产品分馏",
+        "area_code": "ALK-FRAC",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-ALK-IC4",
+        "material_name": "异丁烷",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "烷基化原料异丁烷",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "alk_rm_ic4_purity",
+            "field_name": "异丁烷纯度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-ALK-OLEFIN",
+        "material_name": "混合 C4 烯烃",
+        "material_category": "液体原料",
+        "default_unit": "t",
+        "description": "烷基化烯烃原料",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "alk_rm_olefin_content",
+            "field_name": "烯烃含量",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      },
+      {
+        "material_code": "RM-ALK-ACID",
+        "material_name": "硫酸",
+        "material_category": "公用工程",
+        "default_unit": "t",
+        "description": "烷基化催化剂硫酸",
+        "sort_order": 3,
+        "metrics": [
+          {
+            "field_code": "alk_rm_acid_strength",
+            "field_name": "硫酸浓度",
+            "unit": "%",
+            "sort_order": 1
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-ALK-ALKYLATE",
+        "product_name": "烷基化油",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "高辛烷值清洁汽油调合组分",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "alk_prod_alkylate_ron",
+            "field_name": "辛烷值",
+            "unit": "",
+            "sort_order": 1
+          },
+          {
+            "field_code": "alk_prod_alkylate_rvp",
+            "field_name": "蒸气压",
+            "unit": "kPa",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "alk_reactor_temp",
+        "field_name": "烷基化反应温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 4,
+        "safe_range_max": 15,
+        "description": "硫酸法烷基化反应温度，低温抑制副反应"
+      },
+      {
+        "field_code": "alk_acid_strength",
+        "field_name": "酸浓度",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 88,
+        "safe_range_max": 95,
+        "description": "循环硫酸浓度，决定烷基化油质量"
+      },
+      {
+        "field_code": "alk_iso_olefin_ratio",
+        "field_name": "烷烯比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 8,
+        "safe_range_max": 15,
+        "description": "异丁烷与烯烃比，高比抑制聚合副反应"
+      },
+      {
+        "field_code": "alk_reactor_pressure",
+        "field_name": "反应器压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0.3,
+        "safe_range_max": 0.6,
+        "description": "反应器操作压力，维持液相"
+      },
+      {
+        "field_code": "alk_contact_time",
+        "field_name": "接触时间",
+        "unit": "min",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 10,
+        "safe_range_max": 30,
+        "description": "酸烃接触时间"
+      },
+      {
+        "field_code": "alk_acid_consumption",
+        "field_name": "酸耗",
+        "unit": "kg/t产品",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 50,
+        "safe_range_max": 120,
+        "description": "硫酸单位消耗量，影响运行成本"
+      },
+      {
+        "field_code": "alk_emulsion_quality",
+        "field_name": "酸烃乳化度",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 1,
+        "description": "乳化分散质量评分（0 差 ~ 1 好）"
+      },
+      {
+        "field_code": "alk_deiso_top_temp",
+        "field_name": "脱异丁烷塔顶温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 45,
+        "safe_range_max": 65,
+        "description": "脱异丁烷塔顶温度"
+      },
+      {
+        "field_code": "alk_deiso_reflux_ratio",
+        "field_name": "脱异丁烷塔回流比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 1,
+        "safe_range_max": 5,
+        "description": "脱异丁烷塔回流比"
+      },
+      {
+        "field_code": "alk_chiller_duty",
+        "field_name": "制冷负荷",
+        "unit": "kW",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 500,
+        "safe_range_max": 5000,
+        "description": "反应器制冷系统总负荷"
+      },
+      {
+        "field_code": "alk_rm_ic4_purity",
+        "field_name": "异丁烷纯度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 90,
+        "safe_range_max": 99,
+        "description": "异丁烷原料纯度"
+      },
+      {
+        "field_code": "alk_rm_olefin_content",
+        "field_name": "混合C4烯烃含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 40,
+        "safe_range_max": 70,
+        "description": "混合 C4 中烯烃含量"
+      },
+      {
+        "field_code": "alk_rm_acid_strength",
+        "field_name": "新鲜硫酸浓度",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 98,
+        "safe_range_max": 99.5,
+        "description": "补充新鲜硫酸浓度"
+      },
+      {
+        "field_code": "alk_rm_olefin_c3",
+        "field_name": "C3 烯烃含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 20,
+        "description": "混合 C4 中丙烯含量"
+      },
+      {
+        "field_code": "alk_rm_diolefin",
+        "field_name": "二烯烃含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 2,
+        "description": "二烯烃含量（增加酸耗，须预处理）"
+      },
+      {
+        "field_code": "alk_prod_alkylate_ron",
+        "field_name": "烷基化油辛烷值",
+        "unit": "",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 92,
+        "safe_range_max": 98,
+        "description": "烷基化油辛烷值（RON），核心质量指标"
+      },
+      {
+        "field_code": "alk_prod_alkylate_rvp",
+        "field_name": "烷基化油蒸气压",
+        "unit": "kPa",
+        "field_category": "product",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "medium",
+        "safe_range_min": 30,
+        "safe_range_max": 60,
+        "description": "烷基化油雷德蒸气压"
+      },
+      {
+        "field_code": "alk_prod_alkylate_density",
+        "field_name": "烷基化油密度",
+        "unit": "g/cm³",
+        "field_category": "product",
+        "standard_field_type": "density",
+        "sensitivity_level": "low",
+        "safe_range_min": 0.69,
+        "safe_range_max": 0.72,
+        "description": "烷基化油密度"
+      },
+      {
+        "field_code": "alk_prod_spent_acid",
+        "field_name": "废酸浓度",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 85,
+        "safe_range_max": 90,
+        "description": "排出废酸浓度（送再生装置）"
+      },
+      {
+        "field_code": "alk_prod_nc4_residual",
+        "field_name": "正丁烷残留",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "烷基化油中正丁烷残留"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "alk_reactor_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_acid_strength",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_iso_olefin_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_reactor_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_contact_time",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_acid_consumption",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_emulsion_quality",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_deiso_top_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_deiso_reflux_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_chiller_duty",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "alk_rm_ic4_purity",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_rm_olefin_content",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_rm_acid_strength",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_rm_olefin_c3",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_rm_diolefin",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_prod_alkylate_ron",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_prod_alkylate_rvp",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_prod_alkylate_density",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_prod_spent_acid",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "alk_prod_nc4_residual",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "alk_reactor_temp",
+        "param_name": "烷基化反应温度",
+        "min_value": -5,
+        "max_value": 25,
+        "unit": "℃"
+      },
+      {
+        "param_code": "alk_acid_strength",
+        "param_name": "酸浓度",
+        "min_value": 85,
+        "max_value": 99,
+        "unit": "%"
+      },
+      {
+        "param_code": "alk_iso_olefin_ratio",
+        "param_name": "烷烯比",
+        "min_value": 5,
+        "max_value": 25,
+        "unit": ""
+      },
+      {
+        "param_code": "alk_contact_time",
+        "param_name": "接触时间",
+        "min_value": 5,
+        "max_value": 60,
+        "unit": "min"
+      },
+      {
+        "param_code": "alk_rm_diolefin",
+        "param_name": "二烯烃含量",
+        "min_value": 0,
+        "max_value": 5,
+        "unit": "%"
+      },
+      {
+        "param_code": "alk_reactor_pressure",
+        "param_name": "反应器压力",
+        "min_value": 0.2,
+        "max_value": 1,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "alk_acid_consumption",
+        "param_name": "酸耗",
+        "min_value": 0,
+        "max_value": 200,
+        "unit": "kg/t产品"
+      },
+      {
+        "param_code": "alk_deiso_top_temp",
+        "param_name": "脱异丁烷塔顶温度",
+        "min_value": 30,
+        "max_value": 90,
+        "unit": "℃"
+      },
+      {
+        "param_code": "alk_rm_olefin_c3",
+        "param_name": "C3 烯烃含量",
+        "min_value": 0,
+        "max_value": 40,
+        "unit": "%"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "ALK-RULE-ACID-STRENGTH",
+        "rule_name": "酸浓度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_acid_strength",
+        "trigger_expression": "alk_acid_strength < 88 OR alk_acid_strength > 95",
+        "lower_bound": 88,
+        "upper_bound": 95,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "硫酸浓度过低会导致烃类聚合、酸耗剧增甚至酸油乳化（runaway acid consumption），过高增加腐蚀，越限阻断"
+      },
+      {
+        "rule_code": "ALK-RULE-REACTOR-TEMP-SAFE",
+        "rule_name": "烷基化反应温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_reactor_temp",
+        "trigger_expression": "alk_reactor_temp < 4 OR alk_reactor_temp > 15",
+        "lower_bound": 4,
+        "upper_bound": 15,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "硫酸法烷基化须低温操作，过高加剧副反应/酸耗、过低酸相黏度上升传质恶化，越出安全边界阻断"
+      },
+      {
+        "rule_code": "ALK-RULE-ISO-OLEFIN",
+        "rule_name": "烷烯比下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_iso_olefin_ratio",
+        "trigger_expression": "alk_iso_olefin_ratio < 8",
+        "lower_bound": 8,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "烷烯比过低加剧烯烃聚合副反应，降低烷基化油辛烷值"
+      },
+      {
+        "rule_code": "ALK-RULE-REACTOR-TEMP",
+        "rule_name": "反应温度上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_reactor_temp",
+        "trigger_expression": "alk_reactor_temp > 15",
+        "lower_bound": null,
+        "upper_bound": 15,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "反应温度过高加剧副反应与酸耗，须维持低温操作"
+      },
+      {
+        "rule_code": "ALK-RULE-CONTACT-TIME",
+        "rule_name": "酸烃接触时间限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_contact_time",
+        "trigger_expression": "alk_contact_time < 10 OR alk_contact_time > 30",
+        "lower_bound": 10,
+        "upper_bound": 30,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "酸烃接触时间过短反应不充分、过长副反应与酸耗增加，偏离窗口提示复核搅拌与停留"
+      },
+      {
+        "rule_code": "ALK-RULE-REACTOR-PRESS",
+        "rule_name": "反应器压力限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_reactor_pressure",
+        "trigger_expression": "alk_reactor_pressure < 0.3 OR alk_reactor_pressure > 0.6",
+        "lower_bound": 0.3,
+        "upper_bound": 0.6,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "反应器压力须维持反应物系液相，偏低可能气化、偏高增加能耗，偏离窗口提示复核"
+      },
+      {
+        "rule_code": "ALK-RULE-ACID-CONSUMPTION",
+        "rule_name": "酸耗上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_acid_consumption",
+        "trigger_expression": "alk_acid_consumption > 120",
+        "lower_bound": null,
+        "upper_bound": 120,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "硫酸单位消耗过高直接抬升运行成本，提示复核原料二烯烃/丙烯含量、反应温度与酸浓度"
+      },
+      {
+        "rule_code": "ALK-RULE-EMULSION",
+        "rule_name": "酸烃乳化度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_emulsion_quality",
+        "trigger_expression": "alk_emulsion_quality < 0.5",
+        "lower_bound": 0.5,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "酸烃乳化分散质量偏低传质效率下降、烷基化油质量变差，提示复核搅拌强度与酸烃比"
+      },
+      {
+        "rule_code": "ALK-RULE-DEISO-TOP",
+        "rule_name": "脱异丁烷塔顶温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_deiso_top_temp",
+        "trigger_expression": "alk_deiso_top_temp < 45 OR alk_deiso_top_temp > 65",
+        "lower_bound": 45,
+        "upper_bound": 65,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "脱异丁烷塔顶温度控制异丁烷回收与循环，偏离窗口影响烷烯比维持与产品轻组分"
+      },
+      {
+        "rule_code": "ALK-RULE-DIOLEFIN",
+        "rule_name": "二烯烃上限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_rm_diolefin",
+        "trigger_expression": "alk_rm_diolefin > 2",
+        "lower_bound": null,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "二烯烃含量过高大幅增加酸耗，须预选择加氢脱除"
+      },
+      {
+        "rule_code": "ALK-RULE-IC4-PURITY",
+        "rule_name": "异丁烷纯度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_rm_ic4_purity",
+        "trigger_expression": "alk_rm_ic4_purity < 90",
+        "lower_bound": 90,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "异丁烷原料纯度偏低稀释反应物、降低烷烯比有效值，提示复核上游分离"
+      },
+      {
+        "rule_code": "ALK-RULE-OLEFIN-C3",
+        "rule_name": "C3 烯烃含量上限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_rm_olefin_c3",
+        "trigger_expression": "alk_rm_olefin_c3 > 20",
+        "lower_bound": null,
+        "upper_bound": 20,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "混合 C4 中丙烯含量过高增加酸耗并降低产品辛烷值，提示复核上游分离"
+      },
+      {
+        "rule_code": "ALK-RULE-FRESH-ACID",
+        "rule_name": "新鲜硫酸浓度下限约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_rm_acid_strength",
+        "trigger_expression": "alk_rm_acid_strength < 98",
+        "lower_bound": 98,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "补充新鲜硫酸浓度偏低拉低循环酸浓度，提示复核酸供应质量"
+      },
+      {
+        "rule_code": "ALK-RULE-RON",
+        "rule_name": "烷基化油辛烷值下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_prod_alkylate_ron",
+        "trigger_expression": "alk_prod_alkylate_ron < 92",
+        "lower_bound": 92,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "辛烷值低于设计目标说明工况需调整"
+      },
+      {
+        "rule_code": "ALK-RULE-RVP",
+        "rule_name": "烷基化油蒸气压上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_prod_alkylate_rvp",
+        "trigger_expression": "alk_prod_alkylate_rvp > 60",
+        "lower_bound": null,
+        "upper_bound": 60,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "烷基化油雷德蒸气压过高影响汽油调合蒸发性指标，提示复核脱异丁烷塔操作"
+      },
+      {
+        "rule_code": "ALK-RULE-SPENT-ACID",
+        "rule_name": "废酸浓度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "alk_prod_spent_acid",
+        "trigger_expression": "alk_prod_spent_acid < 85",
+        "lower_bound": 85,
+        "upper_bound": null,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "排出废酸浓度过低意味酸已失活、催化效率下降，提示及时换酸并送再生装置"
+      },
+      {
+        "rule_code": "ALK-RULE-RXN-LOAD",
+        "rule_name": "烷基化反应工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "ALK-RXN-ALKY",
+        "trigger_expression": "烷基化反应工段进料负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "烷基化反应工段（ALK-RXN-ALKY）超载将缩短酸烃接触时间、加剧酸耗与产品质量波动"
+      },
+      {
+        "rule_code": "ALK-RULE-CHILLER-ENERGY",
+        "rule_name": "反应区制冷能耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "ALK-RXN",
+        "trigger_expression": "反应区制冷负荷不超过制冷系统能力上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "反应区（ALK-RXN）低温操作依赖制冷系统，制冷负荷超额提示能源管理人员关注压缩机与换热"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为硫酸法烷基化生产线（异丁烷+混合C4烯烃 → 低温烷基化反应 → 酸烃沉降分离 → 中和 → 脱异丁烷分馏）。核心是反应温度、酸浓度、烷烯比对烷基化油辛烷值与酸耗的影响；主要产品为高辛烷值烷基化油（清洁汽油调合组分）。请结合烷基化反应机理（碳正离子）与酸耗控制给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "alk-f01",
+        "node_type": "source",
+        "display_name": "异丁烷进料口",
+        "x": 80,
+        "y": 160,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-01",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-f02",
+        "node_type": "source",
+        "display_name": "混合C4烯烃进料口",
+        "x": 80,
+        "y": 340,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "F-02",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-f03",
+        "node_type": "source",
+        "display_name": "新鲜硫酸入口",
+        "x": 80,
+        "y": 500,
+        "z": 0,
+        "unit": "t",
+        "node_code": "F-03",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-r101",
+        "node_type": "reactor",
+        "display_name": "烷基化反应器",
+        "x": 320,
+        "y": 250,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "ALK-RXN",
+        "parent_stage_code": "ALK-RXN-ALKY",
+        "equipment_class": "contactor_reactor",
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-v101",
+        "node_type": "tank",
+        "display_name": "酸沉降罐",
+        "x": 540,
+        "y": 250,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-101",
+        "parent_area_code": "ALK-SEP",
+        "parent_stage_code": "ALK-SEP-SETTLE",
+        "equipment_class": "acid_settler",
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-w101",
+        "node_type": "unit",
+        "display_name": "碱洗罐",
+        "x": 540,
+        "y": 420,
+        "z": 0,
+        "unit": "",
+        "node_code": "W-101",
+        "parent_area_code": "ALK-SEP",
+        "parent_stage_code": "ALK-SEP-WASH",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-c101",
+        "node_type": "fractionator",
+        "display_name": "脱异丁烷塔",
+        "x": 760,
+        "y": 200,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-101",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "equipment_class": "fractionator",
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-c102",
+        "node_type": "fractionator",
+        "display_name": "脱丁烷塔",
+        "x": 760,
+        "y": 380,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "C-102",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "equipment_class": "fractionator",
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-s01",
+        "node_type": "sink",
+        "display_name": "烷基化油出口",
+        "x": 980,
+        "y": 200,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-s02",
+        "node_type": "sink",
+        "display_name": "废酸出口",
+        "x": 540,
+        "y": 100,
+        "z": 0,
+        "unit": "t",
+        "node_code": "S-02",
+        "parent_area_code": "ALK-SEP",
+        "parent_stage_code": "ALK-SEP-SETTLE",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      },
+      {
+        "node_id": "alk-s03",
+        "node_type": "sink",
+        "display_name": "正丁烷出口",
+        "x": 980,
+        "y": 380,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-03",
+        "parent_area_code": "ALK-FRAC",
+        "parent_stage_code": "ALK-FRAC-PROD",
+        "equipment_class": null,
+        "process_code": "alkylation"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "alke-f01-r101",
+        "from_node": "alk-f01",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "medium": "异丁烷",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-f02-r101",
+        "from_node": "alk-f02",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "medium": "混合C4烯烃",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-f03-r101",
+        "from_node": "alk-f03",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "medium": "新鲜硫酸",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-r101-v101",
+        "from_node": "alk-r101",
+        "to_node": "alk-v101",
+        "edge_type": "material",
+        "medium": "酸烃乳化液",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-v101-r101",
+        "from_node": "alk-v101",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "medium": "循环硫酸",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "alke-v101-s02",
+        "from_node": "alk-v101",
+        "to_node": "alk-s02",
+        "edge_type": "material",
+        "medium": "废酸",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-v101-w101",
+        "from_node": "alk-v101",
+        "to_node": "alk-w101",
+        "edge_type": "material",
+        "medium": "酸性烃相",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-w101-c101",
+        "from_node": "alk-w101",
+        "to_node": "alk-c101",
+        "edge_type": "material",
+        "medium": "中和后烃相",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-c101-r101",
+        "from_node": "alk-c101",
+        "to_node": "alk-r101",
+        "edge_type": "material",
+        "medium": "循环异丁烷",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "alke-c101-c102",
+        "from_node": "alk-c101",
+        "to_node": "alk-c102",
+        "edge_type": "material",
+        "medium": "塔底产物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-c102-s01",
+        "from_node": "alk-c102",
+        "to_node": "alk-s01",
+        "edge_type": "material",
+        "medium": "烷基化油",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "alke-c102-s03",
+        "from_node": "alk-c102",
+        "to_node": "alk-s03",
+        "edge_type": "material",
+        "medium": "正丁烷",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "alk-f01",
+        "field_code": "alk_rm_ic4_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f02",
+        "field_code": "alk_rm_olefin_content",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f02",
+        "field_code": "alk_rm_olefin_c3",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f02",
+        "field_code": "alk_rm_diolefin",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-f03",
+        "field_code": "alk_rm_acid_strength",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_reactor_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_iso_olefin_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_reactor_pressure",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_contact_time",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_emulsion_quality",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-v101",
+        "field_code": "alk_acid_strength",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-v101",
+        "field_code": "alk_acid_consumption",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-c101",
+        "field_code": "alk_deiso_top_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-c101",
+        "field_code": "alk_deiso_reflux_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-s01",
+        "field_code": "alk_prod_alkylate_ron",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-s01",
+        "field_code": "alk_prod_alkylate_rvp",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-s01",
+        "field_code": "alk_prod_alkylate_density",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-s02",
+        "field_code": "alk_prod_spent_acid",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-s03",
+        "field_code": "alk_prod_nc4_residual",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "alk-r101",
+        "field_code": "alk_chiller_duty",
+        "sort_order": 6,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "68f707a40453b1e82c6b877065048eca776e6b0c8ba96d7eb80d70393c69c2b3"
+}

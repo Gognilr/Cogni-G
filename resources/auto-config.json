@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "_comment": "首次启动自动配置：许可证 + 模型 Provider。此文件由 bootstrap 读取一次后标记 auto_config_applied=1，之后不再重复读取。",
+  "license": {
+    "payload": "eyJ2ZXJzaW9uIjoxLCJ0aWVyIjoiZmxhZ3NoaXAiLCJsaWNlbnNlZSI6IuW3peaZuuetlumXreeOr+a1i+ivleaOiOadgyIsImZlYXR1cmVzIjpbIm1sLnRyYWluIiwib2ZmbGluZS5jZHAiLCJtdWx0aS5tb2RlbC5kaXNwYXRjaCIsImNhdXNhbC5kYWciLCJjb2duaWdyYXBoLmVkaXQiLCJncmFwaHJhZy5pbmZlcmVuY2UiLCJkeGYuaW1wb3J0IiwiYWN0aXZlLnNhbXBsaW5nIl0sImlzc3VlZF9hdCI6IjIwMjYtMDYtMDVUMTU6MjI6MjcuNjY1WiIsImV4cGlyZXNfYXQiOiIyMDI3LTA2LTA1VDIzOjU5OjU5LjAwMFoiLCJncmFjZV9kYXlzIjozMH0=",
+    "signature": "A8DfoYc/zw8J52AW85Q6rgq+LOMWfqlTL6J5dQXIEsU76kqxd3sUwTl3432zCZgj94HlhencST6wZK9Glv+WDg=="
+  },
+  "model_providers": [
+    {
+      "id": "provider_deepseek_0",
+      "name": "DeepSeek V4 Pro",
+      "provider_type": "cloud",
+      "vendor": "deepseek",
+      "endpoint_url": "https://api.deepseek.com/chat/completions",
+      "api_key": "sk-c61afeab1581456e8f88109dce0f7410",
+      "model_name": "deepseek-v4-pro",
+      "temperature": 0.7,
+      "max_tokens": 8192,
+      "input_token_limit": 64000,
+      "top_p": 0.9,
+      "frequency_penalty": 0,
+      "presence_penalty": 0,
+      "timeout_ms": 60000,
+      "system_prompt_prefix": "",
+      "enabled": true,
+      "is_default": true,
+      "model_role": "cloud"
+    },
+    {
+      "id": "provider_ollama_1",
+      "name": "Ollama (本地 / Local)",
+      "provider_type": "local",
+      "vendor": "ollama",
+      "endpoint_url": "http://localhost:11434/v1/chat/completions",
+      "api_key": "",
+      "model_name": "qwen2.5:7b",
+      "temperature": 0.7,
+      "max_tokens": 4096,
+      "input_token_limit": 32768,
+      "top_p": 0.9,
+      "frequency_penalty": 0,
+      "presence_penalty": 0,
+      "timeout_ms": 60000,
+      "system_prompt_prefix": "",
+      "enabled": false,
+      "is_default": false,
+      "model_role": "interactive"
+    }
+  ]
+}

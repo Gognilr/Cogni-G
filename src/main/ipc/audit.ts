@@ -1,0 +1,574 @@
+import { ipcMain, dialog } from 'electron';
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import { IpcContext } from '../ipc-context';
+import { getDatabase } from '../database';
+import { auditRepository } from '../../repositories/audit-repository';
+import { auditPdfService } from '../../services/audit-pdf-service';
+import { desensitizationService } from '../../services/desensitization-service';
+import { desensitizationPipeline } from '../../services/desensitization-pipeline';
+import { taskRepository } from '../../repositories/task-repository';
+import { processRepository } from '../../repositories/process-repository';
+import { promptTemplateRepository } from '../../repositories/prompt-template-repository';
+import { settingsRepository } from '../../repositories/settings-repository';
+import { industrialLimitsRepository } from '../../repositories/industrial-limits-repository';
+import { promptRenderingService } from '../../services/prompt-rendering-service';
+import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
+import { consumeCapabilityOrErr } from '../ipc-capability-guard';
+import { v2ProtocolAdapter, V2SchemaValidationError } from '../../services/v2-protocol-adapter';
+import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+
+export function registerAuditHandlers(ctx: IpcContext): void {
+
+  ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, operatorName: string) => {
+    // 让用户选择保存位置（与报告导出 report:exportPdf 一致），不再静默落到文档目录
+    const task = taskRepository.getTaskById(taskId);
+    const safeCode = (task?.task_code || 'task').replace(/[^a-zA-Z0-9一-鿿\-_]/g, '_');
+    const timestamp = new Date().toISOString().slice(0, 10);
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: '导出审计报告（PDF）',
+      defaultPath: path.join(os.homedir(), 'Documents', `AuditReport_${safeCode}_${timestamp}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (canceled || !filePath) return { success: false, canceled: true };
+    return auditPdfService.exportTaskAuditPdf(taskId, outputDir || undefined, operatorName || '系统', filePath);
+  });
+
+  ipcMain.handle('audit:listExternalCallAudits', (_event, params: any) => {
+    return auditRepository.listExternalCallAudits(params);
+  });
+
+  ipcMain.handle('audit:getExternalCallAuditDetail', (_event, auditId: number) => {
+    return auditRepository.getExternalCallAuditDetail(auditId);
+  });
+
+  ipcMain.handle('audit:listAuditLogsByTask', (_event, taskId: number) => {
+    return auditRepository.listAuditLogsByTask(taskId);
+  });
+
+  // 全局操作日志分页查询（审计中心"操作日志"Tab；后端方法早已存在，此处补注册）
+  ipcMain.handle('audit:listAuditLogs', (_event, params: { limit?: number; offset?: number } = {}) => {
+    return auditRepository.listAuditLogs(params || {});
+  });
+
+  // H2 审计哈希链完整性校验
+  ipcMain.handle('audit:verifyChain', () => {
+    return ipcOk(auditRepository.verifyChain());
+  });
+
+  ipcMain.handle('audit:listDesensitizationRules', () => {
+    return auditRepository.listDesensitizationRules();
+  });
+
+  ipcMain.handle('audit:createDesensitizationRule', (_event, data: any) => {
+    ctx.validateShape<typeof data>(data, {
+      rule_code:    v => typeof v === 'string' && (v as string).length > 0,
+      target_field_code: v => typeof v === 'string',
+      target_field_category: v => typeof v === 'string',
+      strategy_type: v => typeof v === 'string' && (v as string).length > 0,
+    }, 'desensitizationRule');
+    return auditRepository.createDesensitizationRule(data);
+  });
+
+  ipcMain.handle('audit:updateDesensitizationRule', (_event, id: number, data: any) => {
+    ctx.assertPositiveInt(id, 'id');
+    return auditRepository.updateDesensitizationRule(id, data);
+  });
+
+  // 问题#14①：删除脱敏规则（需 Capability Token 二次确认）
+  ipcMain.handle('audit:deleteDesensitizationRule', (_event, id: number, capabilityToken?: string) => {
+    ctx.assertPositiveInt(id, 'id');
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'audit:deleteDesensitizationRule', { targetType: 'desensitization_rule', targetId: id });
+    if (capErr) return capErr;
+    const ok = auditRepository.deleteDesensitizationRule(id);
+    if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${id} 的脱敏规则`);
+    auditRepository.writeAuditLog({ action_code: 'DESEN_RULE_DELETED', action_target_type: 'desensitization_rule', action_target_id: id, operator_name: '操作员', detail_json: JSON.stringify({ id }) });
+    return ipcOk({ deleted: true });
+  });
+
+  ipcMain.handle('audit:upsertRuleForField', (_event, category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string) => {
+    return auditRepository.upsertRuleForField(category, fieldCode, strategyType, allowExternalSend, configJson);
+  });
+
+  ipcMain.handle('audit:listStrategyTemplates', () => {
+    return auditRepository.listStrategyTemplates();
+  });
+
+  ipcMain.handle('audit:createStrategyTemplate', (_event, data: any) => {
+    return auditRepository.createStrategyTemplate(data);
+  });
+
+  ipcMain.handle('audit:updateStrategyTemplate', (_event, id: number, data: any) => {
+    return auditRepository.updateStrategyTemplate(id, data);
+  });
+
+  // F6：策略模板按任务类型激活映射 IPC
+  ipcMain.handle('audit:listTemplateActivations', () => {
+    return auditRepository.listTemplateActivations();
+  });
+
+  ipcMain.handle('audit:activateTemplateForTaskType', (_event, taskType: string, templateId: number, operator: string) => {
+    ctx.requireAuth();
+    auditRepository.activateTemplateForTaskType(taskType, templateId, operator || '');
+    auditRepository.writeAuditLog({
+      action_code: 'STRATEGY_TEMPLATE_ACTIVATED',
+      action_target_type: 'system', action_target_id: 0, operator_name: operator || '未知',
+      detail_json: JSON.stringify({ task_type: taskType, template_id: templateId }),
+    });
+    return { ok: true };
+  });
+
+  ipcMain.handle('audit:deactivateTemplateForTaskType', (_event, taskType: string, operator: string) => {
+    ctx.requireAuth();
+    const changed = auditRepository.deactivateTemplateForTaskType(taskType);
+    if (changed) auditRepository.writeAuditLog({
+      action_code: 'STRATEGY_TEMPLATE_DEACTIVATED',
+      action_target_type: 'system', action_target_id: 0, operator_name: operator || '未知',
+      detail_json: JSON.stringify({ task_type: taskType }),
+    });
+    return { ok: true, changed };
+  });
+
+  ipcMain.handle('audit:getActiveTemplateForTaskType', (_event, taskType: string) => {
+    return { template_id: auditRepository.getActiveTemplateIdForTaskType(taskType) };
+  });
+
+  ipcMain.handle('audit:listTaskFieldMappings', (_event, taskId: number) => {
+    return auditRepository.listTaskFieldMappings(taskId);
+  });
+
+  // 分析快照版本（决策可追溯）：返回某任务的全部 decision_snapshots
+  ipcMain.handle('audit:listDecisionSnapshots', (_event, taskId: number) => {
+    return auditRepository.listDecisionSnapshotsByTask(taskId);
+  });
+
+  ipcMain.handle('audit:computeKAnonymity', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    return ctx.runBackground(() => desensitizationPipeline.computeKAnonymity(taskId));
+  });
+
+  // G6: DP 预算查询与管理
+  ipcMain.handle('audit:getDpBudget', (_event) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const lastDate = (settingsRepository.get('dp_budget_last_date') as string | null) || '';
+    let used = parseInt((settingsRepository.get('dp_budget_used_today') as string | null) || '0', 10);
+    if (isNaN(used) || lastDate !== today) used = 0;
+    const limit = parseInt((settingsRepository.get('dp_budget_daily_limit') as string | null) || '100', 10);
+    const safeLimit = isNaN(limit) || limit <= 0 ? 100 : limit;
+    return { used, limit: safeLimit, remaining: Math.max(0, safeLimit - used), reset_date: today };
+  });
+
+  ipcMain.handle('audit:setDpBudgetLimit', (_event, newLimit: number) => {
+    const n = parseInt(String(newLimit), 10);
+    if (isNaN(n) || n < 1 || n > 10000) throw new Error('预算上限必须为 1-10000 的整数');
+    settingsRepository.set('dp_budget_daily_limit', String(n));
+    return { ok: true, new_limit: n };
+  });
+
+  ipcMain.handle('audit:resetDpBudgetToday', (_event) => {
+    settingsRepository.set('dp_budget_used_today', '0');
+    settingsRepository.set('dp_budget_last_date', new Date().toISOString().slice(0, 10));
+    return { ok: true };
+  });
+
+  // G7: 组合重识别风险计算（基于外发字段数的 k-匿名性估算）
+  ipcMain.handle('audit:computeReidentificationRisk', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    try {
+      const { auditRepository: ar } = require('../../repositories/audit-repository');
+      const mappings = ar.listTaskFieldMappings(taskId) as Array<{ strategy_type: string }>;
+      // 外发字段数 = 非 P0_BLOCK 的映射数
+      const externalCount = mappings.filter(m => m.strategy_type !== 'P0_BLOCK').length;
+      return desensitizationPipeline.computeReidentificationRisk(taskId, externalCount);
+    } catch (e) {
+      return { risk_score: 0, risk_level: 'low', quasi_id_count: 0, k_anonymity_estimate: 99, explanation: String(e) };
+    }
+  });
+
+  // ─── 脱敏 IPC ──────────────────────────────────────────────────────────────
+
+  ipcMain.handle('desensitization:preview', (_event, taskId: number) => {
+    return desensitizationService.previewDesensitizedPayload(taskId);
+  });
+
+  ipcMain.handle('desensitization:previewFull', (_event, taskId: number) => {
+    const task = taskRepository.getTaskById(taskId);
+    const taskDetail = processRepository.getTaskDetail(taskId);
+
+    let promptText: string | null = null;
+    let templateName: string | null = null;
+
+    if (task && taskDetail) {
+      const activeTemplate = promptTemplateRepository.getActiveTemplate(task.task_type as any);
+      if (activeTemplate) {
+        templateName = (activeTemplate as any).template_name || activeTemplate.template_code;
+        const activeVersion = promptTemplateRepository.getPromptTemplateVersionDetail(
+          activeTemplate.template_code,
+          activeTemplate.active_version_no
+        );
+        if (activeVersion) {
+          try {
+            const rendered = promptRenderingService.renderTemplate(activeVersion, taskDetail);
+            promptText = rendered.rendered_text;
+          } catch { /* ignore */ }
+        }
+      }
+    }
+
+    // P4-2: 保真度评分 — 构建上下文包、运行脱敏、计算三分量保真度分
+    let fidelity: import('../../services/desensitization-pipeline').FidelityScoreResult | null = null;
+    if (taskDetail) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { taskContextBuilder } = require('../../services/task-context-builder') as
+          { taskContextBuilder: { build(d: typeof taskDetail): import('../../shared/types').TaskContextPackage } };
+        const contextPkg = taskContextBuilder.build(taskDetail);
+        const desensitizedPkg = desensitizationPipeline.desensitize(taskId, contextPkg);
+        fidelity = desensitizationPipeline.computeFidelityScore(contextPkg, desensitizedPkg);
+      } catch { /* ignore — fidelity 是增强信息，不影响主流程 */ }
+    }
+
+    // previewDesensitizedPayload 读取 task_field_mappings，需在 desensitize 之后调用
+    const fieldPreview = desensitizationService.previewDesensitizedPayload(taskId);
+    return fieldPreview ? { ...fieldPreview, prompt_text: promptText, template_name: templateName, fidelity } : null;
+  });
+
+  ipcMain.handle('desensitization:confirmOutboundFields', (_event, taskId: number, confirmations: any[]) => {
+    desensitizationService.confirmOutboundFields(taskId, confirmations);
+    return true;
+  });
+
+  ipcMain.handle('desensitization:process', (_event, taskId: number, operatorName: string, externalCallId?: number) => {
+    return desensitizationService.desensitizeTaskForExternalCall(taskId, operatorName, externalCallId);
+  });
+
+  ipcMain.handle('desensitization:restore', (event, taskId: number, desensitizedResult: any, operatorName: string, capabilityToken?: string) => {
+    // DR-10：IPC 窗口 ID 来源校验
+    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'desensitization:restore', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
+      return { ok: false, errorCode: 'IPC_UNAUTHORIZED_SENDER', errorMsg: '非法渲染进程来源，请求已拒绝' };
+    }
+    // T4 Capability 强制验证（B-4：统一守卫）
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'desensitization:restore', { targetType: 'analysis_task', targetId: taskId, operatorName });
+    if (capErr) return capErr;
+    // DR-4：令牌桶限流
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
+      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'desensitization:restore' }) });
+      return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', errorMsg: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
+    }
+    // T2：AJV Schema 强校验 — 还原操作的输入必须符合 V2 响应结构
+    try {
+      v2ProtocolAdapter.assertValidSchema(desensitizedResult);
+    } catch (e) {
+      if (e instanceof V2SchemaValidationError) {
+        return { ok: false, errorCode: 'SCHEMA_VALIDATION_FAILED', errorMsg: e.message };
+      }
+      throw e;
+    }
+    return desensitizationService.restoreDesensitizedValues(taskId, desensitizedResult, operatorName);
+  });
+
+  ipcMain.handle('desensitization:getMappings', (_event, taskId: number) => {
+    return desensitizationService.getFieldMappingsForTask(taskId);
+  });
+
+  ipcMain.handle('desensitization:pipelineProcess', (_event, taskId: number) => {
+    const { taskContextBuilder } = require('../../services/task-context-builder');
+    const { settingsRepository: sr } = require('../../repositories/settings-repository');
+    const taskDetail = processRepository.getTaskDetail(taskId);
+    if (!taskDetail) throw new Error('任务详情获取失败');
+    const contextPkg = taskContextBuilder.build(taskDetail);
+    // 读取激活的脱敏策略模板
+    const storedTemplateId = sr.get('active_strategy_template_id');
+    const templateId = (storedTemplateId && storedTemplateId.trim() !== '')
+      ? parseInt(storedTemplateId, 10) || undefined
+      : undefined;
+    return desensitizationPipeline.desensitize(taskId, contextPkg, { templateId });
+  });
+
+  ipcMain.handle('desensitization:pipelineRestore', (_event, taskId: number, modelResult: any, operatorName?: string) => {
+    return desensitizationPipeline.restore(taskId, modelResult, operatorName);
+  });
+
+  // ─── 字段分级矩阵 IPC ──────────────────────────────────────────────────────
+  ipcMain.handle('field:listAll', () => {
+    return auditRepository.listFieldClassifications();
+  });
+
+  ipcMain.handle('field:getByCode', (_event, fieldCode: string) => {
+    if (!fieldCode || typeof fieldCode !== 'string') throw new Error('fieldCode 必须为非空字符串');
+    return auditRepository.getFieldClassification(fieldCode);
+  });
+
+  ipcMain.handle('field:setClassification', (_event, params: {
+    field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string;
+  }) => {
+    if (!params.field_code) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
+    if (!['A', 'B', 'C'].includes(params.classification)) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'classification 必须为 A、B 或 C');
+    try {
+      auditRepository.upsertFieldClassification(params);
+      return ipcOk({ field_code: params.field_code, classification: params.classification });
+    } catch (e: any) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级设置失败');
+    }
+  });
+
+  ipcMain.handle('field:batchSet', (_event, items: Array<{
+    field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string;
+  }>) => {
+    if (!Array.isArray(items) || items.length === 0) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'items 不能为空数组');
+    for (const item of items) {
+      if (!item.field_code) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '每项 field_code 不能为空');
+      if (!['A', 'B', 'C'].includes(item.classification)) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, `field_code=${item.field_code} 的 classification 必须为 A、B 或 C`);
+    }
+    try {
+      auditRepository.batchUpsertFieldClassifications(items);
+      return ipcOk({ count: items.length });
+    } catch (e: any) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '批量字段分级设置失败');
+    }
+  });
+
+  ipcMain.handle('field:deleteClassification', (_event, fieldCode: string) => {
+    if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
+    try {
+      const deleted = auditRepository.deleteFieldClassification(fieldCode);
+      if (!deleted) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, '未找到该字段分级记录');
+      return ipcOk({ field_code: fieldCode });
+    } catch (e: any) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级删除失败');
+    }
+  });
+
+  ipcMain.handle('field:toggleClassificationEnabled', (_event, fieldCode: string, enabled: boolean) => {
+    if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
+    try {
+      const ok = auditRepository.setFieldClassificationEnabled(fieldCode, !!enabled);
+      if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, '未找到该字段分级记录');
+      return ipcOk({ field_code: fieldCode, enabled: !!enabled });
+    } catch (e: any) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级启用状态切换失败');
+    }
+  });
+
+  // T10 还原审计日志 IPC
+  ipcMain.handle('field:listRestoreAuditLogs', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    return auditRepository.listRestoreAuditLogs(taskId);
+  });
+
+  // ─── 「填表批量导入」工具：字段分级(A/B/C) + 物理极值 一次性导入 ────────────────
+  // 目的：专家用 Excel/CSV 批量填，免去 UI 里逐条点。校验对齐架构铁律——field_code 必须
+  // 已存在于 field_dictionary（分级/极值是字段的卫星数据，不允许给不存在字段挂分级/极值）。
+  // 全部行先校验、有任一错误整体不写（fail-closed），给非技术用户一份"哪几行要改"的报告。
+  const SAFETY_CSV_HEADERS = ['field_code', 'field_name', 'process_code', 'unit', 'classification(A/B/C)', 'limit_min', 'limit_max', 'notes'];
+
+  function csvCell(v: unknown): string {
+    const s = v == null ? '' : String(v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  /** 极简 CSV 解析（支持双引号包裹、引号内逗号/换行、转义双引号）。返回非全空行。 */
+  function parseCsvText(text: string): string[][] {
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // 剥 BOM
+    const rows: string[][] = [];
+    let cur: string[] = [];
+    let field = '';
+    let inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (inQuotes) {
+        if (c === '"') {
+          if (text[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+        } else field += c;
+      } else if (c === '"') inQuotes = true;
+      else if (c === ',') { cur.push(field); field = ''; }
+      else if (c === '\n') { cur.push(field); rows.push(cur); cur = []; field = ''; }
+      else if (c !== '\r') field += c;
+    }
+    if (field !== '' || cur.length) { cur.push(field); rows.push(cur); }
+    return rows.filter(r => r.some(c => c.trim() !== ''));
+  }
+
+  // 导出「字段分级 + 物理极值」填表模板：每个字典字段一行，已配置的预填，留空待填。
+  ipcMain.handle('field:exportSafetyTemplate', async () => {
+    try {
+      const db = getDatabase();
+      const rows = db.prepare(`
+        SELECT d.field_code, d.field_name, d.process_code, d.unit,
+               c.classification AS classification,
+               l.min_value AS limit_min, l.max_value AS limit_max
+          FROM field_dictionary d
+          LEFT JOIN field_classification c ON c.field_code = d.field_code
+          LEFT JOIN industrial_limits   l ON l.param_code  = d.field_code
+         ORDER BY d.process_code, d.field_code
+      `).all() as any[];
+      const lines = [SAFETY_CSV_HEADERS.join(',')];
+      for (const r of rows) {
+        lines.push([
+          csvCell(r.field_code), csvCell(r.field_name), csvCell(r.process_code), csvCell(r.unit),
+          csvCell(r.classification), csvCell(r.limit_min), csvCell(r.limit_max), '',
+        ].join(','));
+      }
+      const text = '﻿' + lines.join('\r\n'); // BOM：Excel 正确识别 UTF-8 中文
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: '导出「字段分级 + 物理极值」填表模板',
+        defaultPath: path.join(os.homedir(), 'Desktop', '字段分级与物理极值_填表模板.csv'),
+        filters: [{ name: 'CSV 表格', extensions: ['csv'] }],
+      });
+      if (canceled || !filePath) return ipcOk({ canceled: true });
+      fs.writeFileSync(filePath, text, 'utf-8');
+      return ipcOk({ filePath, rowCount: rows.length });
+    } catch (e) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, (e as Error).message || '导出模板失败');
+    }
+  });
+
+  // 选择已填好的 CSV → 校验 → 批量写入分级 + 物理极值（全行先校验，有错整体不写）。
+  ipcMain.handle('field:importSafetyCsv', async () => {
+    try {
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: '选择已填好的「字段分级 + 物理极值」CSV',
+        filters: [{ name: 'CSV 表格', extensions: ['csv'] }],
+        properties: ['openFile'],
+      });
+      if (canceled || !filePaths.length) return ipcOk({ canceled: true });
+      ctx.assertSafeFilePath(filePaths[0]);
+      const csv = parseCsvText(fs.readFileSync(filePaths[0], 'utf-8'));
+      if (csv.length < 2) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'CSV 为空或仅有表头，无数据行');
+
+      const db = getDatabase();
+      const dictMap = new Map<string, { field_name: string; field_category: string; unit: string | null }>();
+      for (const d of db.prepare('SELECT field_code, field_name, field_category, unit FROM field_dictionary').all() as any[]) {
+        dictMap.set(String(d.field_code), { field_name: d.field_name, field_category: d.field_category || 'process', unit: d.unit ?? null });
+      }
+
+      const errors: string[] = [];
+      const classRows: Array<{ field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string }> = [];
+      const limitRows: Array<{ paramCode: string; paramName: string; minValue: number; maxValue: number; unit?: string }> = [];
+      for (let i = 1; i < csv.length; i++) { // 跳过表头
+        const r = csv[i];
+        const ln = i + 1;
+        const code = (r[0] || '').trim();
+        if (!code) continue; // 容忍空行
+        const dict = dictMap.get(code);
+        if (!dict) { errors.push(`第 ${ln} 行：字段「${code}」不在字段字典中（请先在工艺图谱/字典创建该字段）`); continue; }
+        const cls = (r[4] || '').trim().toUpperCase();
+        const minRaw = (r[5] || '').trim();
+        const maxRaw = (r[6] || '').trim();
+        const notes = (r[7] || '').trim();
+        // 字段分级（留空=不动该字段分级）
+        if (cls) {
+          if (!['A', 'B', 'C'].includes(cls)) errors.push(`第 ${ln} 行：分级「${cls}」非法（只能填 A / B / C 或留空）`);
+          else classRows.push({ field_code: code, field_category: dict.field_category, classification: cls as 'A' | 'B' | 'C', notes: notes || undefined });
+        }
+        // 物理极值（上下限必须同时填或同时空）
+        if (minRaw || maxRaw) {
+          if (!minRaw || !maxRaw) errors.push(`第 ${ln} 行：物理极值的下限/上限必须同时填写，或都留空`);
+          else {
+            const mn = parseFloat(minRaw), mx = parseFloat(maxRaw);
+            if (isNaN(mn) || isNaN(mx)) errors.push(`第 ${ln} 行：极值上下限必须是数字`);
+            else if (mn >= mx) errors.push(`第 ${ln} 行：极值下限(${mn}) 必须小于上限(${mx})`);
+            else limitRows.push({ paramCode: code, paramName: dict.field_name, minValue: mn, maxValue: mx, unit: (r[3] || '').trim() || dict.unit || undefined });
+          }
+        }
+      }
+      if (errors.length) {
+        const shown = errors.slice(0, 30).join('\n');
+        return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '导入校验未通过，未写入任何数据：\n' + shown + (errors.length > 30 ? `\n…共 ${errors.length} 处错误` : ''));
+      }
+      if (classRows.length) auditRepository.batchUpsertFieldClassifications(classRows);
+      const limitCount = limitRows.length ? industrialLimitsRepository.batchUpsert(limitRows) : 0;
+      let operator = '系统';
+      try { operator = ctx.currentUser().username; } catch { /* 未登录回落 */ }
+      auditRepository.writeAuditLog({
+        action_code: 'SAFETY_BATCH_IMPORTED',
+        action_target_type: 'field_classification',
+        action_target_id: 0,
+        operator_name: operator,
+        detail_json: JSON.stringify({ classifications: classRows.length, limits: limitCount }),
+      });
+      return ipcOk({ classifications: classRows.length, limits: limitCount });
+    } catch (e) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, (e as Error).message || '批量导入失败');
+    }
+  });
+
+  // ─── DR-2：绝对物理极值表（industrial_limits）IPC ───────────────────────────
+  // 规范来源：深度执行版 §一.B.2 + §三.1 DimensionlessTransformer
+  ipcMain.handle('industrialLimits:list', () => {
+    return industrialLimitsRepository.listAllLimits();
+  });
+
+  ipcMain.handle('industrialLimits:upsert', (_event, params: {
+    param_code: string;
+    param_name: string;
+    min_value: number;
+    max_value: number;
+    unit?: string;
+  }) => {
+    if (!params.param_code || typeof params.param_code !== 'string') {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'param_code 必须为非空字符串');
+    }
+    if (typeof params.min_value !== 'number' || typeof params.max_value !== 'number') {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'min_value 和 max_value 必须为数值');
+    }
+    if (params.min_value >= params.max_value) {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, `min_value(${params.min_value}) 必须小于 max_value(${params.max_value})`);
+    }
+    try {
+      const result = industrialLimitsRepository.upsertLimit(
+        params.param_code, params.param_name,
+        params.min_value, params.max_value, params.unit
+      );
+      auditRepository.writeAuditLog({
+        action_code: 'INDUSTRIAL_LIMIT_UPSERT',
+        action_target_type: 'industrial_limits',
+        action_target_id: 0,
+        operator_name: '操作员',
+        detail_json: JSON.stringify({ param_code: params.param_code, min: params.min_value, max: params.max_value }),
+      });
+      return ipcOk(result);
+    } catch (e) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('industrialLimits:delete', (_event, paramCode: string) => {
+    if (!paramCode || typeof paramCode !== 'string') {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
+    }
+    const deleted = industrialLimitsRepository.deleteLimit(paramCode);
+    if (!deleted) {
+      return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${paramCode} 的记录`);
+    }
+    auditRepository.writeAuditLog({
+      action_code: 'INDUSTRIAL_LIMIT_DELETE',
+      action_target_type: 'industrial_limits',
+      action_target_id: 0,
+      operator_name: '操作员',
+      detail_json: JSON.stringify({ param_code: paramCode }),
+    });
+    return ipcOk({ deleted: true });
+  });
+
+  // 问题#9：物理极值启用/禁用（软删除语义，与约束规则页操作对齐）
+  ipcMain.handle('industrialLimits:setEnabled', (_event, paramCode: string, enabled: boolean) => {
+    if (!paramCode || typeof paramCode !== 'string') {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
+    }
+    const ok = industrialLimitsRepository.setEnabled(paramCode, !!enabled);
+    if (!ok) {
+      return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${paramCode} 的记录`);
+    }
+    auditRepository.writeAuditLog({
+      action_code: 'INDUSTRIAL_LIMIT_UPSERT',
+      action_target_type: 'industrial_limits',
+      action_target_id: 0,
+      operator_name: '操作员',
+      detail_json: JSON.stringify({ param_code: paramCode, enabled: !!enabled }),
+    });
+    return ipcOk({ enabled: !!enabled });
+  });
+}

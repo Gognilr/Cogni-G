@@ -1,0 +1,621 @@
+import { net } from 'electron';
+import { processRepository } from '../repositories/process-repository';
+
+// 端口 17765：避开 Windows 动态/Hyper-V 保留端口段（6944–8380 等会令 bind 报 WinError 10013），
+// 落在 8381–41702 的空闲区间。与 bootstrap.ts 注入的 ML_PORT、server.py 默认值保持一致。
+const ML_SERVICE_URL = 'http://localhost:17765';
+const ML_SERVICE_TIMEOUT = 120000;
+
+interface MLPredictionOutput {
+  prediction_json: string;
+  shap_json: string | null;
+  anomaly_flags_json: string | null;
+  model_version: string | null;
+  /** P2-T1 OOD 检测结果（顶层暴露，无需解析 prediction_json）*/
+  ood_status?: 'in_dist' | 'near_boundary' | 'out_of_dist' | 'unknown';
+  ood_score?: number | null;
+  /** P2-T2 综合可信度评分（0-1），综合 OOD + 区间宽度 + SHAP 集中度（3 维兼容） */
+  confidence_score?: number | null;
+  /** ADV-1: 5 维 TrustScore 加权几何平均（0-1） */
+  trust_score?: number | null;
+  /** ADV-1: TrustScore 各维度明细 {d1_ood, d2_interval, d3_shap, d4_physics, d5_feedback} */
+  trust_score_breakdown?: Record<string, number> | null;
+  /** G4: 偶然不确定性（数据噪声，0-1，分位数区间宽度估计）*/
+  aleatoric_uncertainty?: number | null;
+  /** G4: 认知不确定性（模型知识缺口，0-1，OOD 偏离度估计）*/
+  epistemic_uncertainty?: number | null;
+}
+
+export class MLBridgeService {
+  private healthChecked = false;
+  private healthAvailable = false;
+  private healthCheckTime = 0;
+  private readonly HEALTH_CACHE_MS = 30000; // 30秒缓存
+  private authToken = ''; // ML 服务本地鉴权 token（由主进程注入）
+
+  /**
+   * 由主进程 startMlService() 调用，每次进程启动/重启时更新 token。
+   * token 更新后使健康检查缓存失效，确保下次重新验证连通性。
+   */
+  setAuthToken(token: string): void {
+    this.authToken = token;
+    this.healthChecked = false;
+  }
+
+  /**
+   * 中优先级3.2：快速健康检查（带缓存）
+   * 避免每次调用都重复检查
+   */
+  async isHealthy(): Promise<boolean> {
+    const now = Date.now();
+    if (this.healthChecked && (now - this.healthCheckTime) < this.HEALTH_CACHE_MS) {
+      return this.healthAvailable;
+    }
+    try {
+      await this.callMLService<{ status: string }>('/health', {}, 3000);
+      this.healthAvailable = true;
+    } catch {
+      this.healthAvailable = false;
+    }
+    this.healthChecked = true;
+    this.healthCheckTime = now;
+    return this.healthAvailable;
+  }
+
+  async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
+    // 中优先级3.2：先快速检查健康
+    const healthy = await this.isHealthy();
+    if (!healthy) {
+      throw new Error('ML 服务不可用（健康检查失败）');
+    }
+
+    const payload: Record<string, unknown> = {
+      task_id: context.task_id,
+      task_context: context.context_json,
+      // #18/#25 P4：按任务所属工艺路由到对应工艺模型（缺省→默认工艺 needle_coke）
+      process_code: this.processCodeForTask(context.task_id),
+    };
+
+    const output = await this.callMLService<MLPredictionOutput>('/predict', payload);
+
+    processRepository.saveMLPrediction(context.task_id, {
+      task_id: context.task_id,
+      prediction_json: output.prediction_json,
+      shap_json: output.shap_json ?? null,
+      anomaly_flags_json: output.anomaly_flags_json ?? null,
+      model_version: output.model_version ?? null,
+    });
+
+    return output;
+  }
+
+  /**
+   * P2-2：临时预测（不落库）。用于"反事实复算"——把建议动作施加到特征行后重新预测，
+   * 与基线预测对照。**绝不调用 saveMLPrediction**，避免覆盖任务已保存的基线预测（predict() 会落库）。
+   * 健康检查失败时抛错，由调用方降级为 unverifiable（不阻断主管线）。
+   */
+  async predictEphemeral(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
+    const healthy = await this.isHealthy();
+    if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
+    return this.callMLService<MLPredictionOutput>('/predict', {
+      task_id: context.task_id,
+      task_context: context.context_json,
+      process_code: this.processCodeForTask(context.task_id),
+    });
+  }
+
+  /**
+   * #18/#25 P4：查任务所属工艺（→ analysis_tasks.process_code），供 ML 按工艺路由模型。
+   * 查不到返回 undefined（JSON 序列化时自动省略 → ML 端缺省回退默认工艺 needle_coke，向后兼容）。
+   */
+  private processCodeForTask(taskId: number): string | undefined {
+    try {
+      const { getDatabase } = require('../main/database') as typeof import('../main/database');
+      const row = getDatabase()
+        .prepare('SELECT process_code FROM analysis_tasks WHERE id = ?')
+        .get(taskId) as { process_code?: string | null } | undefined;
+      return (row && row.process_code) ? row.process_code : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // 审查 P3-01：findSimilarTasks（/similar）+ computeAnomaly（/anomaly）为假数据端点，已删除。
+  //   相似案例用真实 CBR（taskRepository.findSimilarArchivedTasks）；异常用 OOD/MSPC。
+
+  /**
+   * G8：MASS 历史相似工况检索。query/series 为同字段的数值序列（主进程从 historian 取），
+   * 返回 series 中与 query 最相似的 top-k 片段起始下标 + z-规格化距离。
+   * excludeStart=查询窗在 series 中的起始下标（排除自匹配）。
+   */
+  async similarEpisodes(
+    query: number[], series: number[], topK: number, excludeStart?: number,
+  ): Promise<{ ok: boolean; episodes?: Array<{ start_idx: number; distance: number }>; m?: number; n?: number; error?: string }> {
+    return this.callMLService('/similar_episodes', {
+      query, series, top_k: topK,
+      ...(excludeStart !== undefined ? { exclude_start: excludeStart } : {}),
+    });
+  }
+
+  /**
+   * P5-4/G4：主动采样建议。主进程供 bounds(safe_range)/limits(industrial_limits)/采集函数，
+   * ML 端做 LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤 + Top-K。
+   */
+  async suggestSampling(payload: {
+    bounds: Record<string, [number, number]>;
+    limits: Record<string, [number, number]>;
+    acquisition?: 'ei' | 'explore' | 'auto';
+    top_k?: number;
+    target?: string;
+  }): Promise<{
+    ok: boolean;
+    suggestions?: Array<{ combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null }>;
+    acquisition_used?: string; target?: string | null; n_candidates?: number; adjustable?: string[]; note?: string; error?: string;
+  }> {
+    return this.callMLService('/suggest_sampling', payload);
+  }
+
+  /**
+   * G5：符号回归机理发现（SINDy）。从数据池取 (target, inputs)，候选项库 + LASSO/BIC 稀疏拟合，
+   * 返回 1~3 个可读工程公式候选（每个 ≤4 项）+ train/CV R²。门控 n≥100。
+   */
+  async discoverCorrelations(target: string, inputs: string[]): Promise<{
+    ok: boolean;
+    target?: string; n_samples?: number; library_size?: number; small_sample_warning?: boolean;
+    candidates?: Array<{ criterion: string; formula: string; intercept: number; train_r2: number; cv_r2: number | null; terms: Array<{ term: string; coef: number }> }>;
+    error?: string;
+  }> {
+    return this.callMLService('/discover_correlations', { target, inputs });
+  }
+
+  /**
+   * 从 JSON 样本列表训练模型（异步，立即返回）
+   */
+  async trainFromSamples(samples: Record<string, unknown>[], processCode?: string): Promise<{ ok: boolean; added?: number; total?: number; error?: string }> {
+    // #18/#25 P4b：按工艺路由训练池（缺省 → Python 端默认 needle_coke 引擎束）
+    const payload: Record<string, unknown> = { samples };
+    if (processCode) payload.process_code = processCode;
+    return this.callMLService('/train', payload, ML_SERVICE_TIMEOUT);
+  }
+
+  /**
+   * 从 Excel 文件路径训练模型（异步，立即返回）
+   */
+  async trainFromExcel(filePath: string): Promise<{ ok: boolean; message?: string; error?: string }> {
+    return this.callMLService('/train_from_excel', { file_path: filePath }, ML_SERVICE_TIMEOUT);
+  }
+
+  /**
+   * 训练前只读预检：返回列匹配 / 行级有效性 / 与池内重复统计（不写数据池、不触发训练）。
+   */
+  async validateExcel(filePath: string): Promise<{
+    ok: boolean; error?: string;
+    total?: number; trainable?: number; missing_label_rows?: number; missing_feature_rows?: number;
+    dup_in_file?: number; dup_in_pool?: number; new_trainable?: number;
+    feat_cols?: string[]; label_cols?: string[]; missing_features?: string[]; missing_labels?: string[];
+    fuzzy_applied?: string[]; pool_size?: number; enough?: boolean;
+  }> {
+    return this.callMLService('/validate_excel', { file_path: filePath }, 30000);
+  }
+
+  /**
+   * 导出训练样本 Excel 模板（带列名/中文标签/格式提示/示例数据/使用说明）
+   */
+  async exportTemplate(
+    outputPath: string,
+    opts?: {
+      processCode?: string;
+      featureCols?: string[];
+      labelCols?: string[];
+      colMeta?: Record<string, { cn?: string; unit?: string }>;
+    },
+  ): Promise<{ ok: boolean; file_path?: string; feature_count?: number; label_count?: number; error?: string }> {
+    return this.callMLService('/export_template', {
+      output_path: outputPath,
+      process_code: opts?.processCode || undefined,
+      feature_cols: opts?.featureCols || undefined,
+      label_cols: opts?.labelCols || undefined,
+      col_meta: opts?.colMeta || undefined,
+    }, 30000);
+  }
+
+  /**
+   * P0-B1：解析 DCS 历史导出 XLSX（openpyxl 读首个 sheet → 行数组）。
+   * max_rows 限制返回行数（预览用 50，正式导入用 500001 以便检测超限）。
+   */
+  async parseHistorianXlsx(filePath: string, maxRows?: number): Promise<{ ok: boolean; rows?: (string | number | null)[][]; total_rows?: number; error?: string }> {
+    return this.callMLService('/parse_historian_xlsx', { file_path: filePath, max_rows: maxRows ?? 0 }, ML_SERVICE_TIMEOUT);
+  }
+
+  /**
+   * P0-B3：解析化验报告 XLSX（openpyxl 读首个 sheet → 所有非空单元格坐标）。
+   * 返回 [[row_idx, col_idx, value], ...] 供主进程做模板映射。
+   */
+  async parseLabXlsx(filePath: string): Promise<{ ok: boolean; cells?: [number, number, string | number][]; row_count?: number; col_count?: number; error?: string }> {
+    return this.callMLService('/parse_lab_xlsx', { file_path: filePath }, ML_SERVICE_TIMEOUT);
+  }
+
+  /**
+   * P0-B2：OCR 图像文字识别（PaddleOCR 可选依赖）。
+   * PaddleOCR 未安装时返回 {available:false, error}，主进程据此优雅降级。
+   * 接收 base64 编码图像数据（PNG/JPG），返回识别文本块列表。
+   */
+  async ocrExtract(imageBase64: string): Promise<{
+    available: boolean;
+    results?: Array<{ text: string; box: number[][]; confidence: number }>;
+    error?: string;
+  }> {
+    const healthy = await this.isHealthy().catch(() => false);
+    if (!healthy) return { available: false, error: 'ML 服务离线' };
+    // 首次调用会触发 PaddleOCR 模型下载 + 初始化（CPU 上常需 1~2 分钟），30s 远不够 → 冷启动必超时。
+    // 放宽到 180s 覆盖冷启动；模型常驻后单张识别仍是秒级，不影响正常路径。
+    return this.callMLService('/ocr_extract', { image_base64: imageBase64 }, 180000);
+  }
+
+  /**
+   * G6：物性查询（CoolProp）。
+   * ML 服务离线或 CoolProp 不可用时返回 {ok:true, source:'none'}。
+   * 调用方应在 source='none' 时回退 prop-correlation-service 关联式。
+   */
+  async propLookup(fluid: string, T_C: number, P_MPa: number): Promise<{
+    ok: boolean;
+    source: string;
+    coolprop_available?: boolean;
+    rho?: number | null;
+    mu?: number | null;
+    cp?: number | null;
+    h?: number | null;
+    psat?: number | null;
+    tsat?: number | null;
+    error?: string;
+  }> {
+    const healthy = await this.isHealthy().catch(() => false);
+    if (!healthy) return { ok: true, source: 'none', coolprop_available: false };
+    return (this.callMLService('/prop_lookup', { fluid, T_C, P_MPa }) as Promise<{
+      ok: boolean; source: string; coolprop_available?: boolean;
+      rho?: number | null; mu?: number | null; cp?: number | null;
+      h?: number | null; psat?: number | null; tsat?: number | null; error?: string;
+    }>).catch(() => ({
+      ok: true, source: 'none', coolprop_available: false,
+    }));
+  }
+
+  /**
+   * 动态设置训练特征列和标签列（优先级高于 Python 侧硬编码列表）
+   *
+   * P6-2：可选携带单调约束 monotonic = {feature_code: {target_field_code: 1|-1}}。
+   * Python 侧训练时按 feature_cols 顺序逐目标构造 monotone_constraints 元组
+   * （顺序对齐由 Python 端依据本次 feature_cols 重建，元组下标 ↔ 特征列严格对应）。
+   */
+  async setSchema(
+    featureCols: string[],
+    labelCols: string[],
+    monotonic?: Record<string, Record<string, number>>,
+    modelType?: string,
+    baselines?: Record<string, { type: string; features: string[] }>,
+    chainedTargets?: boolean,
+    processCode?: string,
+  ): Promise<{ ok: boolean; feature_count?: number; label_count?: number; error?: string }> {
+    const payload: Record<string, unknown> = { feature_cols: featureCols, label_cols: labelCols };
+    // #18/#25 P4b：按工艺路由 schema（缺省 → Python 端默认 needle_coke 引擎束）
+    if (processCode) payload.process_code = processCode;
+    if (monotonic && Object.keys(monotonic).length > 0) payload.monotonic = monotonic;
+    // G1：算法选择（xgboost 默认 / random_forest / lightgbm / pls）。仅在显式指定时透传，
+    // 不传则 Python 端默认 xgboost（向后兼容）。
+    if (modelType) payload.model_type = modelType;
+    // P6-5：灰箱物理基线 {target: {type:'linear', features:[...]}}（仅启用的目标）
+    if (baselines && Object.keys(baselines).length > 0) payload.baselines = baselines;
+    // P6-6：链式多目标开关（仅在显式开启时透传，Python 端默认 false 向后兼容）
+    if (chainedTargets) payload.chained_targets = true;
+    return this.callMLService('/set_schema', payload);
+  }
+
+  /**
+   * 原料反推：给定目标产品质量，反推最优原料配方（scipy 差分进化优化 + SLSQP 精化）
+   * P2-T3：物理约束 physical_constraints（质量守恒/单调性）
+   * P2-T6：Pareto 多目标，num_pareto_solutions >= 2 时返回 pareto_solutions 数组
+   */
+  async reverseInfer(payload: {
+    target_values: Record<string, number>;
+    feature_bounds?: Record<string, [number, number]>;
+    fixed_features?: Record<string, number>;
+    method?: 'differential_evolution' | 'minimize';
+    /** P2-T3：物理约束 */
+    physical_constraints?: {
+      mass_balance?: { indices: number[]; total: number; tolerance: number };
+      monotone_pairs?: Array<[number, number]>;
+    };
+    /** P2-T6：Pareto 方案数量（>= 2 时启用多目标模式，返回 pareto_solutions） */
+    num_pareto_solutions?: number;
+  }): Promise<{
+    ok: boolean;
+    /** 单目标模式字段 */
+    converged?: boolean;
+    refinement_converged?: boolean;
+    optimization_loss?: number;
+    feature_recommendations?: Array<{
+      feature: string;
+      recommended_value: number;
+      bound_min: number;
+      bound_max: number;
+      is_fixed: boolean;
+      baseline: number;
+      deviation_from_baseline: number;
+    }>;
+    predicted_at_optimum?: Record<string, number>;
+    interval_at_optimum?: Record<string, { value: number; q10: number | null; q90: number | null }>;
+    target_requested?: Record<string, number>;
+    expected_gain_score?: number;
+    risk_score?: number;
+    execution_complexity?: number;
+    /** P2-T6：Pareto 多目标模式字段（num_pareto_solutions >= 2 时） */
+    pareto_solutions?: Array<{
+      solution_type: 'conservative' | 'balanced' | 'aggressive';
+      converged: boolean;
+      refinement_converged: boolean;
+      optimization_loss: number;
+      expected_gain_score: number;
+      risk_score: number;
+      execution_complexity: number;
+      feature_recommendations: Array<{
+        feature: string;
+        recommended_value: number;
+        bound_min: number;
+        bound_max: number;
+        is_fixed: boolean;
+        baseline: number;
+        deviation_from_baseline: number;
+      }>;
+      predicted_at_optimum: Record<string, number>;
+      interval_at_optimum: Record<string, { value: number; q10: number | null; q90: number | null }>;
+      target_requested: Record<string, number>;
+    }>;
+    error?: string;
+  }> {
+    return this.callMLService('/reverse_infer', payload, 120000);
+  }
+
+  /**
+   * #24 异步反算：提交任务，立即返回 job_id（真正计算在 ML 服务端后台线程进行）。
+   * 配合 reverseInferStatus 轮询、reverseInferCancel 取消，支持进度条 / 可中断 / 离开页面再回来可回看。
+   */
+  async reverseInferSubmit(payload: Record<string, unknown>): Promise<{
+    ok: boolean; job_id?: string; status?: string; error?: string; errorCode?: string;
+  }> {
+    return this.callMLService('/reverse_infer_submit', payload, 8000);
+  }
+
+  /**
+   * #24：轮询反算任务状态。status: idle/running/done/failed/cancelled。
+   * done 时 result 字段携带与 reverseInfer 同构的结果；failed 时携带 error/errorCode。
+   */
+  async reverseInferStatus(processCode?: string): Promise<{
+    ok: boolean;
+    status?: 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
+    job_id?: string;
+    progress?: number;
+    message?: string;
+    mode?: string;
+    target_values?: Record<string, number>;
+    constraints?: Record<string, [number, number]>;
+    result?: Record<string, unknown>;
+    error?: string;
+    errorCode?: string;
+  }> {
+    return this.callMLService('/reverse_infer_status', { process_code: processCode }, 8000);
+  }
+
+  /**
+   * #24：请求中断当前反算（下一次进度回调时退栈）。
+   */
+  async reverseInferCancel(processCode?: string): Promise<{ ok: boolean; status?: string }> {
+    return this.callMLService('/reverse_infer_cancel', { process_code: processCode }, 8000);
+  }
+
+  /**
+   * 数据漂移检测（PSI）：当前任务上下文 vs 训练集分布
+   */
+  async driftStatus(context: Record<string, unknown>, processCode?: string): Promise<{
+    ok: boolean;
+    psi_scores?: Record<string, number>;
+    drift_flags?: Record<string, string>;
+    overall_drift?: string;
+    high_drift_features?: string[];
+    error?: string;
+  }> {
+    // 必须按工艺路由：PSI 参考分布存于各工艺引擎的 training_ref_stats，缺省 process_code 会恒取默认工艺
+    // （needle_coke）参考分布，非默认工艺任务的漂移结论将错误（与 trainingVersions/getVersionSnapshot 同理）
+    return this.callMLService('/drift_status', processCode ? { context, process_code: processCode } : { context }, 10000);
+  }
+
+  /**
+   * 获取训练版本历史（最近 20 次）
+   */
+  async trainingVersions(processCode?: string): Promise<{ ok: boolean; versions: Array<{ version_id: number; trained_at: string; source: string; sample_count: number; target_count: number; avg_r2: number; pool_sha256?: string }> }> {
+    // 必须按工艺路由：训练版本历史存于 models/<process_code>/version_log.json，缺省 process_code 会恒查默认工艺、看不到其它工艺已训练历史
+    return this.callMLService('/training_versions', processCode ? { process_code: processCode } : {}, 5000);
+  }
+
+  /**
+   * P6-8：获取训练集版本快照（特征列/标签列/样本 ID 列表/pool_sha256）
+   */
+  async getVersionSnapshot(versionId: number, processCode?: string): Promise<{ ok: boolean; snapshot?: Record<string, unknown>; error?: string }> {
+    // 快照文件同样按工艺隔离（models/<process_code>/version_snapshots/），须带 process_code 才能命中
+    return this.callMLService('/get_version_snapshot', processCode ? { version_id: versionId, process_code: processCode } : { version_id: versionId }, 5000);
+  }
+
+  /**
+   * 贝叶斯 DAG 因果推断：由主进程传入特征矩阵，ML 服务运行 PC 算法
+   * 返回因果边列表（from/to/strength/direction）和节点列表
+   */
+  async dagAnalysis(payload: {
+    col_names: string[];
+    data: number[][];
+  }): Promise<{
+    ok: boolean;
+    nodes?: string[];
+    edges?: Array<{ from: string; to: string; strength: number; direction: 'causal' | 'undetermined' }>;
+    n_edges_total?: number;
+    n_samples?: number;
+    algorithm?: string;
+    error?: string;
+  }> {
+    return this.callMLService('/dag_analysis', payload as unknown as Record<string, unknown>, 60000);
+  }
+
+  /**
+   * DR-8：贝叶斯 BBN 条件概率增量更新（Laplace 平滑计算）。
+   * Python 服务只做纯数学计算并返回新值；持久化由调用方（TypeScript）负责。
+   *
+   * @param parent         - 父节点标签（驳回大类，如 '设备限制'）
+   * @param child          - 子节点标签（驳回细项，如 '物理损坏'）
+   * @param rejectionType  - 驳回类型字符串（用于记录，不影响计算）
+   * @param currentPValue  - 当前条件概率（首次默认 0.5）
+   * @param currentCount   - 当前累积样本数（首次默认 0）
+   */
+  async updateBbn(
+    parent: string,
+    child: string,
+    rejectionType: string,
+    currentPValue: number = 0.5,
+    currentCount: number = 0,
+  ): Promise<{
+    ok: boolean;
+    parent?: string;
+    child?: string;
+    new_p_value?: number;
+    new_sample_count?: number;
+    delta_p?: number;
+    rejection_type?: string;
+    error?: string;
+  }> {
+    return this.callMLService('/update_bbn', {
+      parent,
+      child,
+      rejection_type: rejectionType,
+      current_p_value: currentPValue,
+      current_sample_count: currentCount,
+    }, 10000);
+  }
+
+  /**
+   * ADV-4：获取 K-Means 工况分群信息（簇数量、样本分布、簇中心向量）
+   */
+  async clusterInfo(processCode?: string): Promise<{
+    ok: boolean;
+    n_clusters: number;
+    cluster_sample_counts: number[];
+    cluster_centers: number[][] | null;
+    has_cluster_models: boolean;
+    min_samples_required: number;
+    current_sample_count: number;
+    error?: string;
+  }> {
+    // 必须按工艺路由：K-Means 簇是各工艺引擎独立训练的状态，缺省 process_code 会恒取默认工艺分群
+    return this.callMLService('/cluster_info', processCode ? { process_code: processCode } : {}, 5000);
+  }
+
+  /**
+   * 清空数据池并删除所有模型
+   */
+  async clearMLData(processCode?: string): Promise<{ ok: boolean; message?: string; error?: string }> {
+    // #18/#25 P4b：仅清指定工艺池（缺省 → Python 端默认 needle_coke）
+    return this.callMLService('/clear_data', processCode ? { process_code: processCode } : {});
+  }
+
+  /**
+   * 查询训练状态（轮询用）
+   */
+  async getTrainStatus(processCode?: string): Promise<{
+    status: string;
+    progress: number;
+    message: string;
+    sample_count: number;
+    model_loaded: boolean;
+    targets: string[];
+    feature_count: number;
+    metrics: Record<string, unknown>;
+    ml_available: boolean;
+  }> {
+    // #18/#25 P4b：按工艺查训练状态（缺省 → Python 端默认 needle_coke）
+    return this.callMLService('/train_status', processCode ? { process_code: processCode } : {}, 5000);
+  }
+
+  /**
+   * Phase 8 Stage 3 · 8.9 RAG 端点通用调用（支持 GET/POST）。
+   * path 示例：'embed' → '/rag/embed'，'retrieve' → '/rag/retrieve'，'status' → '/rag/status'（GET）
+   */
+  callRag<T = unknown>(
+    endpoint: string,
+    payload: Record<string, unknown> | null,
+    method: 'POST' | 'GET' = 'POST',
+    timeoutMs = 30_000,
+  ): Promise<T> {
+    const fullPath = `/rag/${endpoint}`;
+    if (method === 'GET') {
+      return new Promise((resolve, reject) => {
+        const request = net.request({ method: 'GET', url: ML_SERVICE_URL + fullPath });
+        if (this.authToken) request.setHeader('X-ML-Token', this.authToken);
+        const timer = setTimeout(() => { request.abort(); reject(new Error(`RAG GET timeout (${timeoutMs}ms)`)); }, timeoutMs);
+        request.on('response', (response) => {
+          clearTimeout(timer);
+          let data = '';
+          response.on('data', (chunk) => { data += chunk.toString(); });
+          response.on('end', () => {
+            try { resolve(JSON.parse(data) as T); }
+            catch { reject(new Error(`RAG GET parse error: ${data}`)); }
+          });
+        });
+        request.on('error', (err) => { clearTimeout(timer); reject(err); });
+        request.end();
+      });
+    }
+    return this.callMLService<T>(fullPath, payload ?? {}, timeoutMs);
+  }
+
+  private callMLService<T>(path: string, payload: Record<string, unknown>, customTimeout?: number): Promise<T> {
+    const timeout_ms = customTimeout || ML_SERVICE_TIMEOUT;
+    return new Promise((resolve, reject) => {
+      const request = net.request({
+        method: 'POST',
+        url: ML_SERVICE_URL + path,
+      });
+
+      request.setHeader('Content-Type', 'application/json');
+      if (this.authToken) {
+        request.setHeader('X-ML-Token', this.authToken);
+      }
+      const timeout = setTimeout(() => {
+        request.abort();
+        reject(new Error(`ML Service timeout after ${timeout_ms}ms`));
+      }, timeout_ms);
+
+      request.on('response', (response) => {
+        clearTimeout(timeout);
+        let data = '';
+        response.on('data', (chunk) => { data += chunk.toString(); });
+        response.on('end', () => {
+          try {
+            if (response.statusCode !== 200) {
+              reject(new Error(`ML Service error ${response.statusCode}: ${data}`));
+            } else {
+              resolve(JSON.parse(data) as T);
+            }
+          } catch (e) {
+            reject(new Error(`ML Service response parse error: ${data}`));
+          }
+        });
+      });
+
+      request.on('error', (err) => {
+        clearTimeout(timeout);
+        reject(new Error(`ML Service connection error: ${err.message}`));
+      });
+
+      request.write(JSON.stringify(payload));
+      request.end();
+    });
+  }
+}
+
+export const mlBridgeService = new MLBridgeService();

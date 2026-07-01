@@ -1,0 +1,2775 @@
+﻿// ============================================================
+// app.js — 核心模块
+// 包含：全局工具函数、状态变量、路由、认证、主题/字号助手
+// 页面级代码已拆分至 pages/ 目录
+// ============================================================
+
+const pageTitles = {
+  'page-dashboard': '驾驶舱',
+  'page-task-center': '分析任务中心',
+  'page-rules-center': '规则与约束中心',
+  'page-experience-center': '专家经验中心',
+  'page-case-review': '案例复盘中心',
+  'page-decision-center': '决策分析中心',
+  'page-feedback-center': '反馈结果中心',
+  'page-audit-center': '保密与审计中心',
+  'page-prompt-center': '提示词中心',
+  'page-backup': '数据备份中心',
+  'page-settings': '系统设置',
+  'page-context-view': '上下文数据预览',
+  'page-ml-monitor': 'ML 服务监控中心',
+  'page-task-data-editor': '任务数据编辑',
+  'page-license-center': '许可证管理',
+  'page-process-graph': '工艺图谱',
+  'page-data-gateway': '数据导入中心',
+  'page-recycle-bin': '任务回收站',
+  'page-attention-center': '分析发现汇聚',
+  'page-design-gallery': '组件画廊'
+};
+
+// 改造三：页面副标题 Map（描述当前页面的上下文状态/功能定位）
+const pageSubtitles = {
+  'page-dashboard':        '全局总览 · 任务流转 · AI 状态 · 风险待办',
+  'page-task-center':      '草稿 · 待审查 · 调用中 · 已生成 · 分析失败',
+  'page-decision-center':  '待决策建议 · 人工二次博弈审批',
+  'page-feedback-center':  '执行反馈 · 任务闭环确认',
+  'page-process-graph':    '拓扑图谱 · P&ID · 组态画布 · GraphRAG',
+  'page-rules-center':     '约束规则 · 安全红线 · 规则引擎',
+  'page-experience-center':'专家知识 · 工艺沉淀 · 知识管理',
+  'page-case-review':      '历史复盘 · 经验提炼 · CBR 检索',
+  'page-prompt-center':    '提示词模板 · 版本管理 · Diff 对比',
+  'page-audit-center':     '脱敏策略 · 字段分级 · 审计日志',
+  'page-ml-monitor':       'XGBoost · SHAP · OOD · 特征谱系',
+  'page-backup':           '加密备份 · 数据恢复 · 完整性校验',
+  'page-settings':         '模型配置 · AI 路由策略 · 界面偏好 · 系统参数',
+  'page-task-data-editor': '工况录入 · 原料 · 过程 · 产品指标',
+  'page-license-center':   '许可证激活 · 机器码 · 功能权限',
+  'page-context-view':     '脱敏上下文预览 · 外发内容核验',
+  'page-data-gateway':     '历史数据导入 · 位号映射 · 稳态样本',
+  'page-recycle-bin':      '软归档任务 · 随时恢复 · 彻底删除',
+  'page-attention-center': '物理拦截 · 验证存疑 · 待决策 · 严重度排序',
+  'page-design-gallery':   '公共组件全状态 · 设计基准（管理工具）',
+};
+
+const taskTypeLabels = {
+  target_achievement: '目标达成',
+  current_optimization: '当前优化',
+  raw_material_reverse: '原料反推',
+  process_reverse: '工艺反推',
+  review_diagnosis: '复盘诊断'
+};
+
+const taskStatusLabels = {
+  draft: '草稿',
+  ready_for_review: '待审核',
+  calling_model: '调用中',
+  awaiting_offline_result: '等待离线结果',
+  analysis_failed: '分析失败',
+  result_generated: '结果已生成',
+  awaiting_expert_decision: '待专家决策',
+  decision_finalized: '决策已定',
+  awaiting_feedback: '待反馈',
+  feedback_completed: '反馈完成',
+  reviewing: '复盘中',
+  review_completed: '复盘完成',
+  archived: '已归档'
+};
+
+// ISA-101 语义映射（对应 styles.css .gw-tag.tag-* 变体）
+const taskStatusTags = {
+  draft:                    'tag-draft',
+  ready_for_review:         'tag-warning',
+  calling_model:            'tag-calling',
+  awaiting_offline_result:  'tag-warning',
+  analysis_failed:          'tag-danger',
+  result_generated:         'tag-success',
+  awaiting_expert_decision: 'tag-warning',
+  decision_finalized:       'tag-success',
+  awaiting_feedback:        'tag-warning',
+  feedback_completed:       'tag-success',
+  reviewing:                'tag-calling',
+  review_completed:         'tag-success',
+  archived:                 'tag-draft'
+};
+
+const ruleTypeLabels = {
+  safety_boundary: '安全边界',
+  parameter_limit: '参数限值',
+  equipment_load: '设备负荷',
+  energy_constraint: '能源约束',
+  emission_constraint: '排放约束',
+  raw_material_constraint: '原料约束',
+  forbidden_adjustment: '禁止调整',
+  // 通用元规则类型（global 作用域）
+  deviation_control: '偏差控制',
+  sustained_violation: '持续越限',
+  mass_balance: '物料平衡',
+  physical_sanity: '物理合理性'
+};
+
+// 作用域类型标签（含 global 通用作用域）
+const scopeTypeLabels = {
+  area: '区域', stage: '工段', unit: '设备', metric: '测点', global: '全局通用'
+};
+window.scopeTypeLabels = scopeTypeLabels;
+
+const experienceTypeLabels = {
+  // 后端枚举标准类型
+  raw_material:          '原料经验',
+  stage:                 '阶段经验',
+  equipment:             '设备经验',
+  tuning:                '调优经验',
+  abnormal:              '异常经验',
+  strategy:              '策略经验',
+  // 扩展类型（种子数据/手动创建时使用）
+  process_optimization:  '工艺优化',
+  operating_experience:  '操作经验',
+  fault_diagnosis:       '故障诊断',
+  safety_warning:        '安全预警',
+  quality_control:       '质量管控',
+  energy_saving:         '节能降耗',
+};
+
+const caseTypeLabels = {
+  success: '成功案例',
+  failure: '失败案例',
+  deviation: '偏差案例'
+};
+
+const strategyTypeLabels = {
+  delete: '删除',
+  mapping: '映射替换',
+  range: '范围缩放',
+  standardize: '标准化',
+  no_change: '不处理',
+  statistical_perturbation: '统计扰动',
+  range_clipping: '范围裁剪',
+  mask: '掩码',
+  dimensionless: '无量纲化（推荐用于核心工艺参数）'
+};
+
+const fieldCategoryLabels = {
+  process: '工艺参数',
+  raw_material: '原料字段',
+  intermediate: '中间产物',
+  product: '产品字段',
+  metric: '指标字段',
+  result: '结果字段'
+};
+
+const scenarioTypeLabels = {
+  quality_prediction: '质量预测',
+  process_adjustment: '工艺调整',
+  raw_material_analysis: '原料分析',
+  general: '通用'
+};
+
+// P0-A3：操作周期类型标签（工艺组态/任务中心/任务编辑器共用，单一事实来源）
+const cycleTypeLabels = {
+  coking: '生焦周期',
+  decoking: '除焦/检修周期',
+  steam_strip: '蒸汽吹扫周期',
+  cooldown: '降温周期',
+  maintenance: '维护周期',
+  campaign: '运行周期'
+};
+function cycleTypeLabel(ct) { return t(cycleTypeLabels[ct] || ct || ''); }
+
+let currentPage = 'page-dashboard';
+let taskListData = [];
+let currentEditTaskId = null;
+// 任务列表分页/过滤状态
+let taskListFilter = { keyword: '', task_type: '', task_status: '', task_statuses: null, stageLabel: '', page: 1, pageSize: 20, total: 0 };
+let processModelingState = {
+  areaTemplates: [],
+  stagesByArea: {},
+  unitsByStage: {},
+  metricsByUnit: {},
+  stageResultsByStage: {},
+  expandedAreas: {},
+  expandedStages: {},
+  expandedUnits: {},
+  editType: null,
+  editId: null,
+  createType: null,
+  createParentId: null,
+  productMetricDefs: [],
+  lagConfigs: [],
+  rawMaterialCatalog: [],
+  catalogMetricsByRaw: {},     // F10②：catalog_id → 字段定义数组
+  expandedCatalogRaws: {},     // F10②：catalog_id → 是否展开字段列表
+  globalTab: 'product',
+  dragItem: null,
+};
+let promptCenterState = {
+  templates: [],
+  selectedTemplate: null,
+  versions: [],
+  diffVersions: []
+};
+
+var currentOperatorName = t('当前用户');
+var currentNetworkMode = 'online';   // 'online' | 'offline'（向下兼容 page-task-center.js）
+var currentRoutingPolicy = 'cloud_only'; // 'cloud_only' | 'local_only' | 'hybrid'
+var currentDateFormat = 'iso';    // 'iso' | 'cn' | 'short'
+var _confirmCallback = null;
+var _promptCallback = null;
+var _taskFilterTimer = null;
+var _openTaskMenuId = null;
+var auditCenterTab = 'rules';
+var auditLogPage = 1;
+var auditLogSubTab = 'external';  // 'external' | 'operation'
+var auditOpLogPage = 1;
+var _desenFilterText = '';
+var _desenFilterCategory = '';
+var mlMonitorTab = 'status';      // 'status' | 'history' | 'reverse' | 'predict' | 'dag'
+var _rulesFilter = null;
+var _rulesFilterTimer = null;
+var _expFilter = null;
+var _expFilterTimer = null;
+
+// ── 任务操作下拉菜单 ──
+window.toggleTaskMenu = function(id, event) {
+  if (event) event.stopPropagation();
+  var dropdown = document.getElementById('tm-' + id);
+  if (!dropdown) return;
+  // 2026-06-09 问题#2：不再依赖可能跨页面残留的 _openTaskMenuId（旧逻辑会导致
+  // 重新进入页面后首次点击因陈旧状态判断错误而点不开）。改为读取目标菜单的真实
+  // display 状态，并先关闭页面上所有已展开的菜单，确保每次点击行为确定。
+  var willOpen = dropdown.style.display === 'none' || dropdown.style.display === '';
+  var all = document.querySelectorAll('.task-dropdown');
+  for (var i = 0; i < all.length; i++) all[i].style.display = 'none';
+  dropdown.style.display = willOpen ? 'block' : 'none';
+  _openTaskMenuId = willOpen ? id : null;
+};
+window.closeTaskMenu = function() {
+  if (_openTaskMenuId) {
+    var d = document.getElementById('tm-' + _openTaskMenuId);
+    if (d) d.style.display = 'none';
+    _openTaskMenuId = null;
+  }
+};
+document.addEventListener('click', function() { window.closeTaskMenu(); });
+
+// ── 侧边 Drawer ──
+function showDrawer(title, bodyHtml, footerHtml) {
+  closeDrawer();
+  var overlay = document.createElement('div');
+  overlay.className = 'drawer-overlay';
+  overlay.id = 'drawerOverlay';
+  overlay.onclick = closeDrawer;
+  var drawer = document.createElement('div');
+  drawer.className = 'drawer';
+  drawer.id = 'mainDrawer';
+  drawer.innerHTML =
+    '<div class="drawer-header"><span class="drawer-title">' + escapeHtml(title) + '</span><button class="drawer-close" onclick="closeDrawer()">✕</button></div>' +
+    '<div class="drawer-body">' + bodyHtml + '</div>' +
+    '<div class="drawer-footer">' + footerHtml + '</div>';
+  drawer.addEventListener('click', function(e) { e.stopPropagation(); });
+  document.body.appendChild(overlay);
+  document.body.appendChild(drawer);
+}
+function closeDrawer() {
+  var o = document.getElementById('drawerOverlay');
+  var d = document.getElementById('mainDrawer');
+  if (o) o.remove();
+  if (d) d.remove();
+}
+
+// =============================================================
+// V3.5 §14.1 — 机械阻尼数字翻滚（easeOutExpo，600ms）
+// 用法：animateNumber(el, 0, 95.6, 1, '%')
+// =============================================================
+function animateNumber(el, from, to, decimals, suffix) {
+  decimals = decimals || 0;
+  suffix = suffix || '';
+  var startTime = null;
+  var duration = 600;
+  function step(ts) {
+    if (!startTime) startTime = ts;
+    var progress = Math.min((ts - startTime) / duration, 1);
+    var eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+    var current = from + (to - from) * eased;
+    el.textContent = current.toFixed(decimals) + suffix;
+    if (progress < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// =============================================================
+// V3.5 §14.2 — Sparkline Tooltip 全局初始化
+// 在 .gw-table td[data-history="v1,v2,v3"] 上自动挂载悬停
+// =============================================================
+(function initSparkline() {
+  var tip = document.createElement('div');
+  tip.className = 'gw-sparkline-tooltip';
+  tip.innerHTML =
+    '<div class="gw-sparkline-label" id="spkLabel"></div>' +
+    '<svg class="gw-sparkline-svg" id="spkSvg" width="110" height="36" viewBox="0 0 110 36"></svg>' +
+    '<div class="gw-sparkline-value" id="spkValue"></div>';
+  document.body.appendChild(tip);
+
+  document.addEventListener('mouseover', function(e) {
+    var td = e.target.closest('.gw-table td[data-history]');
+    if (!td) return;
+    var raw = td.getAttribute('data-history');
+    if (!raw) return;
+    var vals = raw.split(',').map(Number).filter(function(v) { return !isNaN(v); });
+    if (vals.length < 2) return;
+
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+    var range = mx - mn || 1;
+    var W = 110, H = 36, pad = 4;
+    var pts = vals.map(function(v, i) {
+      var x = pad + i * (W - 2 * pad) / (vals.length - 1);
+      var y = H - pad - (v - mn) / range * (H - 2 * pad);
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    }).join(' ');
+
+    document.getElementById('spkSvg').innerHTML =
+      '<polyline points="' + pts + '" fill="none" stroke="#10B981" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '<circle cx="' + pts.split(' ').pop().split(',')[0] + '" cy="' +
+        pts.split(' ').pop().split(',')[1] + '" r="3" fill="#F59E0B"/>';
+    document.getElementById('spkLabel').textContent = 'T-' + (vals.length - 1) + ' → T0';
+    document.getElementById('spkValue').textContent = t('当前: ') + vals[vals.length - 1];
+
+    var rect = td.getBoundingClientRect();
+    tip.style.left = (rect.left + rect.width / 2 - 65) + 'px';
+    tip.style.top  = (rect.top - 84) + 'px';
+    tip.classList.add('visible');
+  });
+
+  document.addEventListener('mouseout', function(e) {
+    var td = e.target.closest('.gw-table td[data-history]');
+    if (!td) return;
+    tip.classList.remove('visible');
+  });
+})();
+
+function showToast(message, type) {
+  type = type || 'info';
+  // i18n 阶段三：自动翻译 IPC 返回的中文错误消息（t() 查不到时原样返回中文，零回归）
+  if (message && typeof message === 'string') message = t(message) || message;
+  // 优先使用施工图 toast-container；回退到旧 toastContainer（保持向后兼容）
+  var container = document.getElementById('toast-container') || document.getElementById('toastContainer');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toast-container';
+    document.body.appendChild(container);
+  }
+  // B9 无障碍：toast 区为 live region，屏幕阅读器自动播报（错误用 assertive 抢读，其余 polite）
+  container.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
+  container.setAttribute('role', type === 'error' ? 'alert' : 'status');
+
+  // 原生 <dialog> 使用 Top Layer，比任何 z-index 都高，toast 会被遮住。
+  // 检测当前是否有打开的 dialog，有则把 toast-container 移入 dialog 保证可见。
+  var openDialog = document.querySelector('dialog[open]');
+  if (openDialog && container.parentNode !== openDialog) {
+    openDialog.appendChild(container);
+  } else if (!openDialog && container.parentNode !== document.body) {
+    document.body.appendChild(container);
+  }
+  // 最多同时显示 3 条，超出则移除最早一条
+  var existing = container.querySelectorAll('.gw-toast');
+  if (existing.length >= 3) existing[0].remove();
+
+  var dot = document.createElement('span');
+  dot.className = 'gw-toast-dot';
+
+  var text = document.createElement('span');
+  text.style.flex = '1';
+  text.textContent = message;
+
+  var toast = document.createElement('div');
+  toast.className = 'gw-toast ' + type;
+  toast.appendChild(dot);
+  toast.appendChild(text);
+  container.appendChild(toast);
+
+  // 3 秒后淡出销毁；悬停时暂停计时
+  var dismissed = false;
+  var remaining = 3000;
+  var startTime;
+
+  function startTimer(ms) {
+    startTime = Date.now();
+    return setTimeout(function() {
+      if (dismissed) return;
+      dismissed = true;
+      toast.style.opacity = '0';
+      setTimeout(function() { if (toast.parentNode) toast.remove(); }, 320);
+    }, ms);
+  }
+
+  var timer = startTimer(remaining);
+
+  toast.addEventListener('mouseenter', function() {
+    clearTimeout(timer);
+    remaining -= (Date.now() - startTime);
+  });
+  toast.addEventListener('mouseleave', function() {
+    if (!dismissed) timer = startTimer(Math.max(remaining, 800));
+  });
+}
+
+var _modalEscHandler = null;
+
+// ── 焦点陷阱（Focus Trap）系统 ─────────────────────────────────────────────
+// 弹窗/认证遮罩打开时，将键盘焦点锁定在容器内部，防止误触底层元素。
+
+var _focusTrapEl = null;
+var _focusTrapLastEl = null;
+
+var FOCUSABLE_SELECTORS = [
+  'button:not([disabled])',
+  '[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(',');
+
+function trapFocus(containerEl) {
+  if (!containerEl) return;
+  _focusTrapLastEl = document.activeElement;
+  _focusTrapEl = containerEl;
+  var app = document.getElementById('app');
+  if (app) app.setAttribute('inert', '');
+  var focusables = containerEl.querySelectorAll(FOCUSABLE_SELECTORS);
+  if (focusables.length > 0) setTimeout(function(){ focusables[0].focus(); }, 50);
+  containerEl.addEventListener('keydown', _focusTrapKeyHandler);
+}
+
+function releaseFocusTrap() {
+  if (!_focusTrapEl) return;
+  _focusTrapEl.removeEventListener('keydown', _focusTrapKeyHandler);
+  _focusTrapEl = null;
+  var app = document.getElementById('app');
+  if (app) app.removeAttribute('inert');
+  if (_focusTrapLastEl && typeof _focusTrapLastEl.focus === 'function') {
+    try { _focusTrapLastEl.focus(); } catch(e) {}
+  }
+  _focusTrapLastEl = null;
+}
+
+function _focusTrapKeyHandler(e) {
+  var focusables = Array.prototype.slice.call(
+    _focusTrapEl.querySelectorAll(FOCUSABLE_SELECTORS)
+  ).filter(function(el) { return !el.closest('[hidden]'); });
+  if (!focusables.length) return;
+  var first = focusables[0];
+  var last  = focusables[focusables.length - 1];
+  if (e.key === 'Tab') {
+    if (e.shiftKey) {
+      if (document.activeElement === first) { e.preventDefault(); last.focus(); }
+    } else {
+      if (document.activeElement === last)  { e.preventDefault(); first.focus(); }
+    }
+  }
+}
+
+// ── 原生 <dialog> showModal（视觉保持不变，底层升级为 Top Layer）─────────────
+
+function showModal(title, bodyHtml, footerHtml, wide) {
+  closeModal();
+
+  var dialog = document.createElement('dialog');
+  dialog.className = 'gw-dialog';
+  dialog.id = 'globalModal';
+  dialog.innerHTML =
+    '<div class="modal' + (wide ? ' modal-lg' : '') + '">' +
+      '<div class="modal-header">' +
+        '<h3>' + title + '</h3>' +
+        '<button class="modal-close" onclick="closeModal()" aria-label="' + t('关闭') + '">&times;</button>' +
+      '</div>' +
+      '<div class="modal-body">' + bodyHtml + '</div>' +
+      (footerHtml ? '<div class="modal-footer">' + footerHtml + '</div>' : '') +
+    '</div>';
+
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  trapFocus(dialog);
+
+  // 原生 cancel 事件（Esc 键）→ 走动画关闭
+  dialog.addEventListener('cancel', function(e) {
+    e.preventDefault();
+    closeModal();
+  });
+  // 点击 backdrop 关闭
+  dialog.addEventListener('click', function(e) {
+    if (e.target === dialog) closeModal();
+  });
+
+  if (_modalEscHandler) document.removeEventListener('keydown', _modalEscHandler);
+  _modalEscHandler = function(e) {
+    if (e.key === 'Escape') { e.preventDefault(); closeModal(); }
+  };
+  document.addEventListener('keydown', _modalEscHandler);
+}
+
+function closeModal() {
+  releaseFocusTrap();
+  if (_modalEscHandler) {
+    document.removeEventListener('keydown', _modalEscHandler);
+    _modalEscHandler = null;
+  }
+  var dialog = document.getElementById('globalModal');
+  if (!dialog) return;
+  // 播放关闭动画后再销毁，同时把 toast-container 移回 body（脱离 Top Layer 已不再需要）
+  dialog.classList.add('closing');
+  dialog.addEventListener('animationend', function handler() {
+    dialog.removeEventListener('animationend', handler);
+    if (dialog.parentNode) {
+      try { dialog.close(); } catch(e) {}
+      dialog.parentNode.removeChild(dialog);
+    }
+    // toast-container 归位 body（dialog 销毁后它会自动脱离 Top Layer）
+    var tc = document.getElementById('toast-container');
+    if (tc && tc.parentNode !== document.body) {
+      document.body.appendChild(tc);
+    }
+  }, { once: true });
+}
+
+function showConfirmModal(message, onConfirm, isDanger) {
+  _confirmCallback = onConfirm;
+  var footerHtml =
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn ' + (isDanger ? 'btn-danger' : 'btn-primary') + '" onclick="_executeConfirm()">' + t('确认') + '</button>';
+  // 先 escapeHtml 防注入，再把换行符转成 <br>，保留多行确认文案（如「\n\n注意：…」）的可读性
+  var safeBody = escapeHtml(message).replace(/\r?\n/g, '<br>');
+  showModal(t('确认操作'), '<p style="margin:0;line-height:1.6">' + safeBody + '</p>', footerHtml);
+}
+
+window._executeConfirm = function() {
+  var cb = _confirmCallback;
+  _confirmCallback = null;
+  closeModal();
+  if (cb) cb();
+};
+
+function showPromptModal(message, placeholder, onConfirm, defaultValue) {
+  _promptCallback = onConfirm;
+  var body = '<p style="margin-bottom:12px">' + escapeHtml(message) + '</p>' +
+    '<input class="form-input" id="promptModalInput" placeholder="' + escapeHtml(placeholder || '') + '"' +
+    (defaultValue != null && defaultValue !== '' ? ' value="' + escapeHtml(defaultValue) + '"' : '') + '>';
+  var footer =
+    '<button class="btn btn-outline" onclick="_cancelPrompt()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="_executePrompt()">' + t('确认') + '</button>';
+  showModal(t('输入'), body, footer);
+  setTimeout(function() {
+    var el = document.getElementById('promptModalInput');
+    if (el) {
+      el.focus();
+      // 预填值时把光标移到末尾，便于直接续编辑（等价原生 prompt 的体验）
+      try { var _len = el.value.length; el.setSelectionRange(_len, _len); } catch (_e) { /* ignore */ }
+      el.addEventListener('keydown', function(e) { if (e.key === 'Enter') window._executePrompt(); });
+    }
+  }, 50);
+}
+
+window._cancelPrompt = function() {
+  _promptCallback = null;
+  closeModal();
+};
+
+window._executePrompt = function() {
+  var cb = _promptCallback;
+  _promptCallback = null;
+  var el = document.getElementById('promptModalInput');
+  var val = el ? el.value : '';
+  closeModal();
+  if (cb) cb(val);
+};
+
+function formatDate(dateStr) {
+  if (!dateStr) return '-';
+  var d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '-';
+  var hh = String(d.getHours()).padStart(2, '0');
+  var mm = String(d.getMinutes()).padStart(2, '0');
+  if (currentDateFormat === 'cn') {
+    return (d.getMonth() + 1) + t('月') + d.getDate() + t('日 ') + hh + ':' + mm;
+  }
+  if (currentDateFormat === 'short') {
+    return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + hh + ':' + mm;
+  }
+  // iso (default)
+  return d.getFullYear() + '-' +
+    String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0') + ' ' + hh + ':' + mm;
+}
+
+// P0-A3：ISO 时间戳差值（小时/天），输入缺失/非法/为负时返回 null（降级哲学：不臆造）
+function isoHoursDiff(fromIso, toIso) {
+  if (!fromIso) return null;
+  var from = new Date(fromIso);
+  var to = toIso ? new Date(toIso) : new Date();
+  if (isNaN(from.getTime()) || isNaN(to.getTime())) return null;
+  var diffMs = to.getTime() - from.getTime();
+  if (diffMs < 0) return null;
+  return Math.round((diffMs / 3600000) * 100) / 100;
+}
+function isoDaysDiff(fromIso, toIso) {
+  var hours = isoHoursDiff(fromIso, toIso);
+  if (hours === null) return null;
+  return Math.round((hours / 24) * 100) / 100;
+}
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  // 安全修复：补充单引号转义，防止 onclick="...escapeHtml(val)..." 上下文中的单引号注入
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;');
+}
+
+// ── 全局字段代号 → 中文名 翻译（字段字典缓存，全应用共享）────────────────────────
+// ML 服务 / 历史库 / 子图导入等多处响应均以 field_code（如 c101_top_temp）为键，
+// 直接展示用户无法阅读。此处缓存一次字段字典，提供「代号 → 中文名（单位）」翻译，
+// 原始代号放 title 悬浮（既可读又保留代号便于对照 Excel/字典）。
+// 派生特征（__rate/__cyc_* 等）先剥后缀译基名再补中文后缀。
+var _fieldMetaCache = null; // { field_code: { name, unit, safe_min, safe_max } }
+// 后缀按"长在前"匹配，避免短缀误截
+var _FIELD_DERIV_SUFFIX = [
+  ['__cyc_rise_rate', t('·周期升速')], ['__cyc_integral', t('·周期累积')],
+  ['__cyc_max', t('·周期峰值')], ['__cyc_min', t('·周期谷值')], ['__cyc_mean', t('·周期均值')],
+  ['__rate', t('·变化率')], ['__accel', t('·加速度')], ['__dev', t('·设定偏差')], ['__std', t('·波动')]
+];
+// #18b：ML 训练特征/标签列名 → 中文（含单位）。这些是模型 feature_cols/label_cols 的命名空间
+// （来源：ml/server.py CN_LABEL_NAMES / test-data 种子），与 field_dictionary.field_code 不同源、
+// 多不在字典里；作 resolveField 的【最后兜底】，使 SHAP / 预测目标显示中文而非英文代号。
+// 字典命中优先（不会被本表覆盖），故 density_20 等仍按字典的装置专名显示。
+var _ML_DEFAULT_FIELD_CN = {
+  density_20: { name: '20℃密度', unit: 'g/cm³' }, sulfur_content: { name: '硫含量', unit: '%' },
+  nitrogen_content: { name: '氮含量', unit: '%' }, acid_value: { name: '酸值', unit: 'mgKOH/g' },
+  flash_point: { name: '闪点', unit: '℃' }, viscosity_50: { name: '50℃黏度', unit: 'mm²/s' },
+  distillation_ibp: { name: '初馏点', unit: '℃' }, distillation_50pct: { name: '50%馏出温度', unit: '℃' },
+  distillation_ep: { name: '终馏点', unit: '℃' }, metal_ni: { name: '镍含量', unit: 'mg/kg' },
+  metal_v: { name: '钒含量', unit: 'mg/kg' }, carbon_residue: { name: '残炭值', unit: '%' },
+  wax_content: { name: '蜡含量', unit: '%' }, true_density: { name: '真密度', unit: 'g/cm³' },
+  sulfur_content_product: { name: '产品硫含量', unit: '%' }, CTE_value: { name: 'CTE值', unit: '×10⁻⁶/℃' },
+  microstrength: { name: '微强度', unit: '%' }, ash_content: { name: '灰分', unit: '%' },
+  volatile_matter: { name: '挥发分', unit: '%' },
+  // 训练数据简写变体（与上等价，兼容历史 / 自定义训练集列名）
+  nitrogen: { name: '氮含量', unit: '%' }, sulfur_c: { name: '硫含量', unit: '%' }, acid_val: { name: '酸值', unit: 'mgKOH/g' }
+};
+async function ensureFieldMeta(force) {
+  if (_fieldMetaCache && !force) return _fieldMetaCache;
+  var map = {};
+  try {
+    var r = await window.api.dict.listFields();
+    var fields = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+    fields.forEach(function(f) {
+      if (f && f.field_code) map[f.field_code] = {
+        name: f.field_name || f.field_code, unit: f.unit || '',
+        // S-5b：缓存安全区间，供 fieldSafeRange() 在字段名后展示上下限（原料/产品/工艺通用）
+        safe_min: (typeof f.safe_range_min === 'number') ? f.safe_range_min : null,
+        safe_max: (typeof f.safe_range_max === 'number') ? f.safe_range_max : null,
+      };
+    });
+  } catch (e) { /* 离线：留空映射，全部回退代号显示 */ }
+  _fieldMetaCache = map;
+  return _fieldMetaCache;
+}
+// 字典变更（绑测点/改字段名）后调用，强制下次重新拉取
+function invalidateFieldMeta() { _fieldMetaCache = null; }
+// 解析单个代号 → { name, unit, code }；命中字典用中文名，派生特征剥后缀译基名+补中文后缀，未命中回退代号
+function resolveField(code) {
+  var raw = String(code == null ? '' : code);
+  var map = _fieldMetaCache || {};
+  if (map[raw]) return { name: map[raw].name, unit: map[raw].unit, code: raw };
+  for (var i = 0; i < _FIELD_DERIV_SUFFIX.length; i++) {
+    var s = _FIELD_DERIV_SUFFIX[i][0];
+    if (raw.length > s.length && raw.slice(-s.length) === s) {
+      var base = raw.slice(0, -s.length);
+      if (map[base]) return { name: map[base].name + _FIELD_DERIV_SUFFIX[i][1], unit: map[base].unit, code: raw };
+      break;
+    }
+  }
+  // #18b：字典 + 派生后缀都未命中 → 退到 ML 默认特征/标签名表（SHAP feature code 等）
+  if (_ML_DEFAULT_FIELD_CN[raw]) return { name: _ML_DEFAULT_FIELD_CN[raw].name, unit: _ML_DEFAULT_FIELD_CN[raw].unit, code: raw };
+  return { name: raw, unit: '', code: raw };
+}
+// S-5b：返回字段安全区间 { min, max }（取自字段字典缓存；未命中/缓存未就绪 → null）。
+// 调用前页面通常已 ensureFieldMeta()；供任务数据编辑器在字段名后展示上下限等用途。
+function fieldSafeRange(code) {
+  var m = (_fieldMetaCache || {})[String(code == null ? '' : code)];
+  return { min: (m && m.safe_min != null) ? m.safe_min : null, max: (m && m.safe_max != null) ? m.safe_max : null };
+}
+// 返回「中文名（单位）」HTML，原始代号放 title 悬浮。opts.unit=false 则不带单位。
+function fieldLabel(code, opts) {
+  opts = opts || {};
+  var f = resolveField(code);
+  var txt = escapeHtml(f.name) + (opts.unit !== false && f.unit ? '（' + escapeHtml(f.unit) + '）' : '');
+  return '<span title="' + escapeHtml(f.code) + '">' + txt + '</span>';
+}
+// 纯文本版（用于 SVG <text> / CSV / 不能放 HTML 标签处）
+function fieldText(code, opts) {
+  opts = opts || {};
+  var f = resolveField(code);
+  return f.name + (opts.unit !== false && f.unit ? '（' + f.unit + '）' : '');
+}
+
+// ── DR-9 HTML5 <template> 原生组件工厂 ─────────────────────────────────────
+// 规范来源：架构规范书 §3.4 "原生组件化工程实现（Native Template Factory）"
+// 强制使用 textContent 赋值，杜绝 innerHTML 拼接带来的 XSS 风险和全量重绘。
+// 用法：
+//   const row = createFromTemplate('tpl-metric-row', (el) => {
+//     el.querySelector('.metric-name').textContent  = name;
+//     el.querySelector('.metric-value').textContent = value;
+//     el.querySelector('.metric-unit').textContent  = unit;
+//   });
+//   tableBody.appendChild(row);
+/**
+ * 克隆指定 template 元素并通过 fillFn 填充内容，返回 DocumentFragment。
+ * @param {string}   tplId  - <template id="..."> 的 id（不含 '#'）
+ * @param {Function} fillFn - 接收克隆后的 DocumentFragment，负责填充 textContent
+ * @returns {DocumentFragment}
+ */
+function createFromTemplate(tplId, fillFn) {
+  var tpl = document.getElementById(tplId);
+  if (!tpl || !(tpl instanceof HTMLTemplateElement)) {
+    console.error('[createFromTemplate] 未找到 template:', tplId);
+    return document.createDocumentFragment();
+  }
+  var clone = tpl.content.cloneNode(true);
+  if (typeof fillFn === 'function') {
+    try { fillFn(clone); } catch (e) { console.error('[createFromTemplate] fillFn 异常:', e); }
+  }
+  return clone;
+}
+
+// 安全数值解析：NaN 时返回 defaultVal（默认 null），避免 NaN 透传给 API
+function safeParseFloat(val, defaultVal) {
+  if (defaultVal === undefined) defaultVal = null;
+  if (val === null || val === undefined || val === '') return defaultVal;
+  var n = parseFloat(val);
+  return isNaN(n) ? defaultVal : n;
+}
+function safeParseInt(val, defaultVal, radix) {
+  if (defaultVal === undefined) defaultVal = null;
+  if (val === null || val === undefined || val === '') return defaultVal;
+  var n = parseInt(val, radix || 10);
+  return isNaN(n) ? defaultVal : n;
+}
+
+// ── 防抖 / 节流（全局工具，所有搜索/滚动事件统一调用）──────────────────────
+
+/**
+ * 防抖：等用户停止操作后再执行（适合搜索输入、过滤器）
+ * @param {Function} fn    要延迟执行的函数
+ * @param {number}   delay 等待时间（ms），默认 300
+ */
+function debounce(fn, delay) {
+  delay = delay || 300;
+  var timer = null;
+  return function() {
+    var ctx = this, args = arguments;
+    clearTimeout(timer);
+    timer = setTimeout(function() { fn.apply(ctx, args); }, delay);
+  };
+}
+
+/**
+ * 节流：保证函数在时间窗口内最多执行一次（适合 scroll、resize）
+ * @param {Function} fn       要限频执行的函数
+ * @param {number}   interval 最小间隔（ms），默认 100
+ */
+function throttle(fn, interval) {
+  interval = interval || 100;
+  var last = 0;
+  return function() {
+    var now = Date.now();
+    if (now - last >= interval) {
+      last = now;
+      fn.apply(this, arguments);
+    }
+  };
+}
+
+// ── 虚拟列表引擎（Virtual List，Vanilla JS 原生实现）──────────────────────────
+/**
+ * 创建虚拟列表，适用于大数据量日志/记录列表渲染。
+ * DOM 节点数始终等于视口行数+缓冲，不随数据量增长。
+ *
+ * @param {Object}   opts
+ * @param {HTMLElement} opts.container  外部滚动容器（固定高度 + overflow-y:auto）
+ * @param {number}   opts.itemHeight    每行固定高度（px）
+ * @param {Array}    opts.data          完整数据数组
+ * @param {Function} opts.renderRow     (item, index) => HTML string
+ * @param {number}   [opts.buffer=5]    视口外缓冲行数
+ * @returns {{ update(newData) }}       可更新数据的控制句柄
+ */
+function createVirtualList(opts) {
+  var container  = opts.container;
+  var itemHeight = opts.itemHeight || 40;
+  var data       = opts.data       || [];
+  var renderRow  = opts.renderRow;
+  var buffer     = opts.buffer     || 5;
+
+  var inner = document.createElement('div');
+  inner.style.cssText = 'position:relative;width:100%;';
+  inner.style.height  = (data.length * itemHeight) + 'px';
+  container.innerHTML = '';
+  container.appendChild(inner);
+
+  function render() {
+    var scrollTop  = container.scrollTop;
+    var viewHeight = container.clientHeight;
+    var startIdx = Math.max(0, Math.floor(scrollTop / itemHeight) - buffer);
+    var endIdx   = Math.min(data.length - 1,
+                    Math.ceil((scrollTop + viewHeight) / itemHeight) + buffer);
+
+    var frag = document.createDocumentFragment();
+    for (var i = startIdx; i <= endIdx; i++) {
+      var row = document.createElement('div');
+      row.style.cssText = 'position:absolute;left:0;right:0;' +
+                          'top:' + (i * itemHeight) + 'px;' +
+                          'height:' + itemHeight + 'px;';
+      row.innerHTML = renderRow(data[i], i);
+      frag.appendChild(row);
+    }
+    while (inner.firstChild) inner.removeChild(inner.firstChild);
+    inner.appendChild(frag);
+  }
+
+  container.addEventListener('scroll', throttle(render, 16));
+  render();
+
+  return {
+    update: function(newData) {
+      data = newData;
+      inner.style.height = (data.length * itemHeight) + 'px';
+      render();
+    }
+  };
+}
+
+// B32: 带复制按钮的代码块
+function codeBlockWithCopy(text) {
+  var id = 'cb_' + Math.random().toString(36).slice(2);
+  return '<div class="code-block-wrapper">' +
+    '<button class="code-copy-btn" onclick="copyCodeBlock(\'' + id + '\',this)" title="' + t('复制') + '">' + t('复制') + '</button>' +
+    '<div class="code-block" id="' + id + '" style="max-height:200px">' + escapeHtml(text) + '</div>' +
+  '</div>';
+}
+window.copyCodeBlock = function(id, btn) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  navigator.clipboard.writeText(el.textContent || '').then(function() {
+    var orig = btn.textContent;
+    btn.textContent = t('已复制');
+    setTimeout(function() { btn.textContent = orig; }, 1500);
+  }).catch(function() { showToast(t('复制失败'), 'error'); });
+};
+
+// ── A13: 骨架屏占位 ──
+function showSkeleton(el, rows) {
+  if (!el) return;
+  rows = rows || 5;
+  // 顶部标题行骨架
+  var html = '<div style="padding:24px 0 16px">' +
+    '<div class="skeleton h-4" style="width:160px;margin-bottom:10px"></div>' +
+    '<div class="skeleton h-3" style="width:240px"></div>' +
+  '</div>';
+  // 工具栏骨架
+  html += '<div style="display:flex;gap:8px;margin-bottom:16px">' +
+    '<div class="skeleton h-8" style="width:180px;border-radius:6px"></div>' +
+    '<div class="skeleton h-8" style="width:130px;border-radius:6px"></div>' +
+    '<div class="skeleton h-8" style="width:80px;border-radius:6px"></div>' +
+  '</div>';
+  // 表格行骨架（shimmer 动画，延迟错开）
+  for (var i = 0; i < rows; i++) {
+    var delay = (i * 0.08) + 's';
+    html += '<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.05);animation-delay:' + delay + '">' +
+      '<div class="skeleton h-3" style="width:90px;flex-shrink:0"></div>' +
+      '<div class="skeleton h-3" style="flex:1"></div>' +
+      '<div class="skeleton h-3" style="width:70px;flex-shrink:0"></div>' +
+      '<div class="skeleton h-3" style="width:55px;flex-shrink:0"></div>' +
+      '<div class="skeleton h-6" style="width:40px;border-radius:4px;flex-shrink:0"></div>' +
+    '</div>';
+  }
+  el.innerHTML = html;
+}
+
+// ── A14: 通用进度条组件 ──
+function showProgress(title) {
+  var el = document.getElementById('progressToast');
+  if (!el) return;
+  el.classList.remove('progress-done', 'progress-toast-hide');
+  document.getElementById('progressToastTitle').textContent = title;
+  document.getElementById('progressToastMsg').textContent = '';
+  document.getElementById('progressToastFill').style.width = '0%';
+  document.getElementById('progressToastPct').textContent = '0%';
+  el.style.display = 'block';
+  void el.offsetWidth;
+  el.classList.add('progress-toast-show');
+}
+
+function updateProgress(pct, msg) {
+  var p = Math.min(100, Math.max(0, pct));
+  var fill = document.getElementById('progressToastFill');
+  var pctEl = document.getElementById('progressToastPct');
+  var msgEl = document.getElementById('progressToastMsg');
+  if (fill) fill.style.width = p + '%';
+  if (pctEl) pctEl.textContent = Math.round(p) + '%';
+  if (msgEl && msg !== undefined) msgEl.textContent = msg;
+}
+
+function hideProgress() {
+  updateProgress(100, t('完成'));
+  var el = document.getElementById('progressToast');
+  if (!el) return;
+  el.classList.add('progress-done');
+  setTimeout(function() {
+    el.classList.remove('progress-toast-show');
+    el.classList.add('progress-toast-hide');
+    setTimeout(function() {
+      el.style.display = 'none';
+      el.classList.remove('progress-toast-hide', 'progress-done');
+    }, 380);
+  }, 750);
+}
+
+// ── T4 Capability Token：高危操作二次验证辅助函数 ──
+/**
+ * 弹出密码输入框，向主进程申请 capability token。
+ * 申请成功后返回 token 字符串；用户取消或验证失败返回 null。
+ * @param {string} op - 高危操作名称（如 'task:delete'）
+ * @param {string} [hint] - 操作说明（显示在对话框中）
+ * @returns {Promise<string|null>}
+ */
+async function requestCapabilityToken(op, hint) {
+  return new Promise(function(resolve) {
+    var opHint = hint || t('此操作需要二次验证');
+    // 问题#21：弹框文字排版更大气——提示块独立卡片、加大行高与内边距，避免局促换行
+    var bodyHtml = '<div style="margin-bottom:14px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.7;word-break:break-word">' + escapeHtml(opHint) + '</div>' +
+      '<div style="position:relative">' +
+        '<input type="password" id="capabilityPasswordInput" class="form-control" placeholder="' + t('请输入密码') + '" autocomplete="current-password" ' +
+        'style="font-size:calc(12px * var(--font-scale));padding:8px 36px 8px 12px;border-radius:6px;border:1px solid var(--border);background:var(--color-bg-elevated);color:var(--text-primary);width:100%;box-sizing:border-box;" />' +
+        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'capabilityPasswordInput\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+      '</div>' +
+      '<div id="capabilityError" style="color:var(--error-color,#f56565);font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
+    var footerHtml = '<button class="btn btn-secondary" onclick="closeModal();window._capResolve(null);">' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" id="capabilitySubmitBtn" onclick="window._capabilitySubmit(\'' + escapeHtml(op) + '\');">' + t('验证') + '</button>';
+    window._capResolve = resolve;
+    window._capabilitySubmit = async function(submittedOp) {
+      var pw = document.getElementById('capabilityPasswordInput');
+      var errEl = document.getElementById('capabilityError');
+      var btn = document.getElementById('capabilitySubmitBtn');
+      if (!pw || !pw.value.trim()) { if (errEl) { errEl.textContent = t('请输入密码'); errEl.style.display = 'block'; } return; }
+      if (btn) { btn.disabled = true; btn.textContent = t('验证中…'); }
+      try {
+        var result = await window.api.auth.requestCapability(pw.value, submittedOp);
+        if (result && result.ok && result.data && result.data.token) {
+          closeModal();
+          resolve(result.data.token);
+        } else {
+          if (errEl) { errEl.textContent = t((result && result.errorMsg) || t('密码错误，请重试')); errEl.style.display = 'block'; }
+          if (btn) { btn.disabled = false; btn.textContent = t('验证'); }
+        }
+      } catch(e) {
+        if (errEl) { errEl.textContent = t('验证失败：') + (e.message || t('未知错误')); errEl.style.display = 'block'; }
+        if (btn) { btn.disabled = false; btn.textContent = t('验证'); }
+      }
+    };
+    showModal(t('安全验证'), bodyHtml, footerHtml, false);
+    setTimeout(function() {
+      var inp = document.getElementById('capabilityPasswordInput');
+      if (inp) {
+        inp.focus();
+        inp.addEventListener('keydown', function(e) { if (e.key === 'Enter') { window._capabilitySubmit(op); } });
+      }
+    }, 100);
+  });
+}
+
+// ── #11: 工况事件写操作的轻量会话级 token（独立于图谱 graph.edit）──
+// 验证一次后在会话窗口内复用，避免每记一条事件都弹密码框；后端 event.edit TTL 8h。
+var _eventEditToken = null;
+var _eventEditTokenAt = 0;
+var _EVENT_TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 与后端 event.edit TTL 对齐
+async function requestEventEditToken() {
+  var now = Date.now();
+  if (_eventEditToken && (now - _eventEditTokenAt) < _EVENT_TOKEN_TTL_MS) {
+    return _eventEditToken;
+  }
+  try {
+    var tok = await requestCapabilityToken('event.edit', t('记录工况事件需要二次验证（本次会话内仅需验证一次）'));
+    if (tok) { _eventEditToken = tok; _eventEditTokenAt = Date.now(); }
+    return tok;
+  } catch (e) {
+    _eventEditToken = null;
+    return null;
+  }
+}
+// 缓存的 token 失效（CAPABILITY_REQUIRED/EXPIRED）时清除，下次重新验证。
+function clearEventEditTokenCache() { _eventEditToken = null; _eventEditTokenAt = 0; }
+window.requestEventEditToken = requestEventEditToken;
+window.clearEventEditTokenCache = clearEventEditTokenCache;
+
+// ── #8: 导入同名工艺冲突——让用户选择 阻断 / 覆盖 / 改名导入 ──
+// 返回 Promise，解析为 { action:'overwrite' } | { action:'rename', renameTo:{process_code,process_name} } | null（阻断/取消）。
+function chooseProcessConflictResolution(processCode, processName) {
+  return new Promise(function(resolve) {
+    var pcLabel = escapeHtml(processName || processCode || '');
+    var body =
+      '<div style="margin-bottom:14px;padding:12px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;line-height:1.8;font-size:calc(13px * var(--font-scale))">' +
+        t('工艺「') + '<strong>' + pcLabel + '</strong>' + t('」已存在于本系统。请选择导入方式：') +
+        '<div style="margin-top:8px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' +
+          '· <strong>' + t('覆盖') + '</strong>' + t('：用包内容更新现有工艺的同码条目。') + '<br>' +
+          '· <strong>' + t('改名导入') + '</strong>' + t('：为新副本指定独立工艺标识，所有字段/节点自动加前缀，与原工艺并存互不影响。') + '<br>' +
+          '· <strong>' + t('阻断') + '</strong>' + t('：取消本次导入。') +
+        '</div>' +
+      '</div>' +
+      '<div id="pcRenameBox" style="display:none;margin-top:4px">' +
+        '<label style="display:block;margin-bottom:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('新工艺标识（字母/数字/下划线）') + '</label>' +
+        '<input class="form-input" id="pcRenameCode" placeholder="例如 ' + escapeHtml(processCode || 'process') + '_copy" style="margin-bottom:8px">' +
+        '<label style="display:block;margin-bottom:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('新工艺名称') + '</label>' +
+        '<input class="form-input" id="pcRenameName" placeholder="例如 ' + pcLabel + t('（副本）') + '">' +
+      '</div>';
+    var footer =
+      '<button class="btn btn-outline" onclick="window._pcConflictResolve(null)">' + t('阻断（取消）') + '</button>' +
+      '<button class="btn btn-outline" onclick="window._pcConflictResolve({action:\'overwrite\'})">' + t('覆盖') + '</button>' +
+      '<button class="btn btn-primary" id="pcRenameBtn" onclick="window._pcConflictRename()">' + t('改名导入…') + '</button>';
+    window._pcConflictResolve = function(val) { closeModal(); var r = resolve; window._pcConflictResolve = null; window._pcConflictRename = null; r(val); };
+    window._pcConflictRename = function() {
+      var box = document.getElementById('pcRenameBox');
+      var btn = document.getElementById('pcRenameBtn');
+      if (box && box.style.display === 'none') {
+        // 第一次点击：展开输入框，按钮变「确认改名导入」
+        box.style.display = 'block';
+        if (btn) btn.textContent = t('确认改名导入');
+        var ci = document.getElementById('pcRenameCode'); if (ci) ci.focus();
+        return;
+      }
+      var code = (document.getElementById('pcRenameCode').value || '').trim();
+      var name = (document.getElementById('pcRenameName').value || '').trim();
+      if (!code) { showToast(t('请填写新工艺标识'), 'error'); return; }
+      if (!/^[A-Za-z0-9_]+$/.test(code)) { showToast(t('工艺标识仅允许字母、数字、下划线'), 'error'); return; }
+      window._pcConflictResolve({ action: 'rename', renameTo: { process_code: code, process_name: name || code } });
+    };
+    showModal(t('工艺已存在 · 选择导入方式'), body, footer);
+  });
+}
+window.chooseProcessConflictResolution = chooseProcessConflictResolution;
+
+// ── A7: 启动大秀（V3.5 §6：图谱点亮 + 节点进度条）──
+async function runStartupAnimation() {
+  var overlay = document.getElementById('startupOverlay');
+  if (!overlay) return;
+  var stepEl = document.getElementById('startupStep');
+
+  var svgEl = document.querySelector('.startup-cogni-svg');
+  // 兜底：无论动画是否中途出错，遮罩都必须自动消失（绝不让用户卡在遮罩上需要点击）
+  function dismissOverlay() {
+    overlay.classList.add('startup-fadeout');
+    setTimeout(function() {
+      overlay.style.display = 'none';
+      overlay.classList.remove('startup-visible', 'startup-fadeout');
+      if (svgEl) svgEl.classList.remove('burst');
+    }, 300);
+  }
+
+  try {
+    // 显示遮罩
+    if (overlay.style.display !== 'flex') {
+      overlay.style.display = 'flex';
+      void overlay.offsetWidth;
+      overlay.classList.add('startup-visible');
+    }
+
+    // ★ 重置上一轮残留状态：退出后重新登录时，节点/连接线/logo 仍带着上次点亮的
+    //   class（active/lit/drawing/visible/burst），不清掉会"一下子全亮"而非逐个走。
+    var svgPath = document.getElementById('startupCogniPath');
+    var svgDot  = document.getElementById('startupCogniDot');
+    if (svgPath) svgPath.classList.remove('drawing');
+    if (svgDot)  svgDot.classList.remove('visible');
+    if (svgEl)   svgEl.classList.remove('burst');
+    for (var ri = 0; ri < 10; ri++) {
+      var rn = document.getElementById('sn' + ri);
+      if (rn) rn.classList.remove('active');
+      var rc = document.getElementById('sc' + ri);
+      if (rc) rc.classList.remove('lit');
+    }
+    if (stepEl) stepEl.textContent = '';
+    // 启动遮罩标题/副标题按当前语言翻译（静态 HTML 写死中文，EN 模式下需 t() 刷新）
+    var titleEl = overlay.querySelector('.startup-title');
+    var subEl   = overlay.querySelector('.startup-subtitle');
+    if (titleEl) titleEl.textContent = t('工智策');
+    if (subEl)   subEl.textContent   = t('离线质量预测 · 工艺智能决策');
+    void overlay.offsetWidth; // 强制重排，确保移除 class 生效后再重新触发动画
+
+    // ① SVG 一笔画（触发 CSS animation）
+    if (svgPath) {
+      await new Promise(function(r) { setTimeout(r, 80); });
+      svgPath.classList.add('drawing');
+    }
+    if (svgDot) {
+      await new Promise(function(r) { setTimeout(r, 400); });
+      svgDot.classList.add('visible');
+    }
+    // ② 节点进度条：10 步骤依次点亮节点 + 连接线（每步约 180ms，进度条匀速可见地走完）
+    var steps = [
+      { msg: t('正在连接本地数据库...'),    delay: 260 },
+      { msg: t('校验许可证授权...'),        delay: 260 },
+      { msg: t('加载工艺图谱拓扑...'),      delay: 260 },
+      { msg: t('初始化脱敏管道...'),        delay: 260 },
+      { msg: t('加载提示词模板...'),        delay: 260 },
+      { msg: t('初始化工艺规则引擎...'),    delay: 260 },
+      { msg: t('加载专家经验库...'),        delay: 260 },
+      { msg: t('连接 ML 预测服务...'),      delay: 280 },
+      { msg: t('装配六层上下文构建器...'),  delay: 300 },
+      { msg: t('准备就绪'),                 delay: 340 }
+    ];
+
+    for (var i = 0; i < steps.length; i++) {
+      var node = document.getElementById('sn' + i);
+      if (node) node.classList.add('active');
+      if (i > 0) {
+        var conn = document.getElementById('sc' + (i - 1));
+        if (conn) conn.classList.add('lit');
+      }
+      if (stepEl) stepEl.textContent = steps[i].msg;
+      await new Promise(function(r) { setTimeout(r, steps[i].delay); });
+    }
+
+    // ③ Logo 爆发光晕（全部节点点亮后：绿色+橙色双色爆发）
+    if (svgEl) svgEl.classList.add('burst');
+    await new Promise(function(r) { setTimeout(r, 250); });
+  } catch (e) {
+    console.error('[startup] 动画异常，强制收尾:', e);
+  } finally {
+    dismissOverlay();
+  }
+}
+
+function initNavigation() {
+  var navItems = document.querySelectorAll('.nav-item');
+  navItems.forEach(function(item) {
+    item.addEventListener('click', function() {
+      var page = this.getAttribute('data-page');
+      if (page) switchPage(page);
+    });
+  });
+}
+
+// 管理员页面列表（需要密码验证才能进入）
+var ADMIN_PAGES = ['page-settings', 'page-license-center', 'page-design-gallery'];
+var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，见 lockApp）
+
+// ── 角色分层（操作员瘦身）：操作员只见日常作业页，配置类页面隐藏并阻断直达 ──────
+// 配置层（工艺组态/规则/专家经验/审计/ML 监控/数据导入/系统设置/许可证…）仅管理员可见可入；
+// 操作员白名单仅含「任务 → 录数 → 分析结果 → 决策 → 反馈」作业闭环 + 复盘/上下文只读。
+// 注：这是 UX 导航闸；真正的写操作安全边界仍由主进程 IPC（Capability Token / requireAdmin /
+// operator fail-closed）把关，本闸不替代它，仅降低操作员的认知负担与误入。
+var OPERATOR_VISIBLE_PAGES = [
+  'page-dashboard', 'page-task-center', 'page-decision-center', 'page-feedback-center',
+  'page-case-review', 'page-task-data-editor', 'page-context-view',
+  'page-recycle-bin'
+];
+function isOperatorRole() { return !!currentUserInfo && currentUserInfo.role !== 'admin'; }
+function isPageAllowedForCurrentRole(pageId) {
+  return !isOperatorRole() || OPERATOR_VISIBLE_PAGES.indexOf(pageId) !== -1;
+}
+// 按当前角色显隐导航项；整组都不可见时连分组标题一并隐藏；操作员隐藏底部「设置」快捷入口。
+function applyRoleVisibility() {
+  var operator = isOperatorRole();
+  document.querySelectorAll('.nav-item').forEach(function(item) {
+    var page = item.getAttribute('data-page');
+    item.style.display = (!operator || OPERATOR_VISIBLE_PAGES.indexOf(page) !== -1) ? '' : 'none';
+  });
+  document.querySelectorAll('.nav-section').forEach(function(sec) {
+    var items = sec.querySelectorAll('.nav-item');
+    if (!items.length) return;
+    var anyVisible = Array.prototype.some.call(items, function(it) { return it.style.display !== 'none'; });
+    sec.style.display = anyVisible ? '' : 'none';
+  });
+  var footerMode = document.querySelector('.sidebar-footer .footer-line[onclick]');
+  if (footerMode) footerMode.style.display = operator ? 'none' : '';
+}
+window.applyRoleVisibility = applyRoleVisibility;
+window.isOperatorRole = isOperatorRole; // 供任务向导按角色默认开启
+
+function switchPage(pageId) {
+  // 角色分层闸：操作员直达配置页 → 友好阻断（不导航、不报错）
+  if (!isPageAllowedForCurrentRole(pageId)) {
+    var nm = (typeof t === 'function' ? t(pageTitles[pageId] || pageId) : (pageTitles[pageId] || pageId));
+    showModal(
+      t('需要管理员权限'),
+      '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">「' + escapeHtml(nm) + '」' +
+        t('属于系统配置功能，仅管理员可访问。如需调整请联系管理员。') + '</div>',
+      '<button class="btn btn-primary" onclick="closeModal()">' + t('我知道了') + '</button>', false);
+    return;
+  }
+  // 管理员页面门卫：未解锁时弹密码验证
+  if (ADMIN_PAGES.includes(pageId) && !_adminUnlocked) {
+    var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' + t('「系统设置」仅管理员可访问，请输入登录密码验证') + '</div>' +
+      '<div style="position:relative">' +
+        '<input type="password" id="adminAuthPwd" placeholder="' + t('输入登录密码') + '" class="form-input" autofocus' +
+          ' style="padding:8px 36px 8px 12px;background:var(--color-bg-elevated);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);font-size:calc(12px * var(--font-scale));outline:none;width:100%;box-sizing:border-box"' +
+          ' onkeydown="if(event.key===\'Enter\')window._adminAuthSubmit(\''+pageId+'\')">' +
+        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'adminAuthPwd\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+      '</div>' +
+      '<div id="adminAuthErr" style="color:var(--danger,#E11D48);font-size:calc(12px * var(--font-scale));display:none">' + t('密码错误，请重试') + '</div>' +
+    '</div>';
+    var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" onclick="window._adminAuthSubmit(\''+pageId+'\')">' + t('验证') + '</button>';
+    showModal(t('管理员验证'), body, footer, false);
+    setTimeout(function() { var el=document.getElementById('adminAuthPwd'); if(el)el.focus(); }, 100);
+    window._adminAuthSubmit = async function(target) {
+      var pwd = (document.getElementById('adminAuthPwd') || {}).value || '';
+      if (!pwd) return;
+      try {
+        var ok = await window.api.auth.verifyPassword(pwd);
+        if (ok) {
+          _adminUnlocked = true;
+          closeModal();
+          switchPage(target);
+        } else {
+          var errEl = document.getElementById('adminAuthErr');
+          if (errEl) { errEl.style.display='block'; errEl.textContent=t('密码错误，请重试'); }
+          var inp = document.getElementById('adminAuthPwd');
+          if (inp) inp.value = '';
+        }
+      } catch(e) { var errEl=document.getElementById('adminAuthErr'); if(errEl){errEl.style.display='block';errEl.textContent=String(e.message||e);} }
+    };
+    return;
+  }
+
+  // UI-5: 统一 leave_ 生命周期钩子 — 离开当前页时调用对应 leave_ 函数
+  if (currentPage && currentPage !== pageId) {
+    // B4: 离页前保存页面状态
+    if (typeof window.savePageState === 'function') window.savePageState(currentPage);
+    var leaveFn = window['leave_' + currentPage];
+    if (typeof leaveFn === 'function') {
+      try { leaveFn(); } catch (e) { console.warn('[leave_] hook error on ' + currentPage + ':', e); }
+    }
+  }
+  currentPage = pageId;
+  document.querySelectorAll('.nav-item').forEach(function(item) {
+    item.classList.toggle('active', item.getAttribute('data-page') === pageId);
+  });
+  document.querySelectorAll('.page').forEach(function(page) {
+    page.classList.toggle('active', page.id === pageId);
+  });
+  document.getElementById('pageTitle').textContent = (typeof t === 'function' ? t(pageTitles[pageId] || pageId) : (pageTitles[pageId] || pageId));
+  // 改造三：同步更新顶栏副标题
+  var subEl = document.getElementById('pageSubtitle');
+  if (subEl) subEl.textContent = (typeof t === 'function' ? t(pageSubtitles[pageId] || '') : (pageSubtitles[pageId] || ''));
+
+  // 改造四：任务数据编辑器全屏模式
+  var appEl = document.getElementById('app');
+  if (appEl) {
+    if (pageId === 'page-task-data-editor') {
+      appEl.classList.add('editor-fullscreen');
+    } else {
+      appEl.classList.remove('editor-fullscreen');
+    }
+  }
+
+  // B6: 切页时同步注入骨架屏，消除异步渲染前的空白闪烁
+  // 编辑器/画布页保留内容（它们维护自己的状态），其余页重渲染前先注入骨架
+  var _B6_KEEP_PAGES = { 'page-task-data-editor': 1, 'page-process-graph': 1 };
+  if (!_B6_KEEP_PAGES[pageId]) {
+    var _pageContent = document.getElementById(pageId);
+    if (_pageContent) {
+      var _contentEl = _pageContent.querySelector('.content');
+      if (_contentEl) showSkeleton(_contentEl, 5);
+    }
+  }
+  renderCurrentPage();
+  // B4: 进页后恢复页面状态 + 记录最后访问页
+  if (typeof window.restorePageState === 'function') window.restorePageState(pageId);
+  _saveLastPage(pageId);
+  if (typeof renderFlowGuide === 'function') renderFlowGuide(); // 全流程总向导条（操作员）
+  // B1：每次进页顺手刷新「分析发现」顶栏徽标（任务派生静态快照，非实时；进页即重算）
+  if (typeof window.refreshAttentionBadge === 'function') window.refreshAttentionBadge();
+}
+
+// ── 全流程总向导（操作员一条龙：建任务→录入数据→提交分析→查看建议→执行反馈）──────
+// 自动追踪"操作员最近在办的一项任务"，按其状态高亮当前步并给「继续」一键跳到正确页面。
+// 复用任务中心既有跳转（currentEditTaskId / openExpertDecision / openDesensPreview / 反馈列表页），零新增 IPC。
+var FLOW_GUIDE_PAGES = ['page-task-center', 'page-decision-center', 'page-feedback-center'];
+var _FLOW_STAGES = [
+  { key: 1, label: '建任务' }, { key: 2, label: '录入数据' }, { key: 3, label: '提交分析' },
+  { key: 4, label: '查看建议' }, { key: 5, label: '执行反馈' }
+];
+// 任务状态 → { stage, next 文案, act 动作, wait 是否等待态 }
+function _flowStageOf(status) {
+  switch (status) {
+    case 'draft':                    return { stage: 2, next: '继续录入数据', act: 'editor', wait: false };
+    case 'ready_for_review':         return { stage: 3, next: '去脱敏预览并发送分析', act: 'desens', wait: false };
+    case 'calling_model':            return { stage: 3, next: 'AI 分析中，请稍候', act: '', wait: true };
+    case 'result_generated':         return { stage: 4, next: '查看分析建议', act: 'decision', wait: false };
+    case 'awaiting_expert_decision': return { stage: 4, next: '查看建议并决策', act: 'decision', wait: false };
+    case 'decision_finalized':       return { stage: 5, next: '填写执行反馈', act: 'feedback', wait: false };
+    case 'awaiting_feedback':        return { stage: 5, next: '填写执行反馈', act: 'feedback', wait: false };
+    default: return null; // 已完成/复盘/归档 → 不在向导范围
+  }
+}
+
+window.renderFlowGuide = async function() {
+  var bar = document.getElementById('flowGuideBar');
+  if (!bar) return;
+  // 仅操作员 + 三个作业页显示（编辑器全屏、配置页不显示）
+  var show = (typeof isOperatorRole === 'function' && isOperatorRole()) && FLOW_GUIDE_PAGES.indexOf(currentPage) !== -1;
+  if (!show) { bar.style.display = 'none'; return; }
+
+  var focus = null;
+  try {
+    var res = await window.api.task.list({
+      task_statuses: ['draft', 'ready_for_review', 'calling_model', 'result_generated', 'awaiting_expert_decision', 'decision_finalized', 'awaiting_feedback'],
+      limit: 50, offset: 0
+    });
+    var tasks = (res && res.tasks) ? res.tasks : (Array.isArray(res) ? res : []);
+    tasks.sort(function(a, b) { return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')); });
+    focus = tasks[0] || null;
+  } catch (e) { /* 离线/失败：退化为建任务引导 */ }
+
+  var curStage, nextLabel, act, taskId, taskName, waiting;
+  if (!focus) {
+    curStage = 1; nextLabel = t('新建一个分析任务'); act = 'create'; taskId = 0; taskName = ''; waiting = false;
+  } else {
+    var info = _flowStageOf(focus.task_status);
+    if (!info) { bar.style.display = 'none'; return; } // 焦点任务已完成 → 不打扰
+    curStage = info.stage; nextLabel = t(info.next); act = info.act; waiting = info.wait;
+    taskId = focus.id; taskName = focus.task_name || focus.task_code || ('#' + focus.id);
+  }
+
+  var steps = _FLOW_STAGES.map(function(s) {
+    var state = s.key < curStage ? 'done' : (s.key === curStage ? 'active' : 'todo');
+    return '<div class="flow-step flow-' + state + '">' +
+      '<span class="flow-step-no">' + (state === 'done' ? '✓' : s.key) + '</span>' +
+      '<span class="flow-step-label">' + t(s.label) + '</span>' +
+    '</div>';
+  }).join('<span class="flow-arrow">›</span>');
+
+  var ctx = focus
+    ? '<span class="flow-ctx">' + t('当前任务：') + escapeHtml(taskName) + '</span>'
+    : '<span class="flow-ctx">' + t('还没有进行中的任务') + '</span>';
+  var btn = waiting
+    ? '<button class="btn btn-outline btn-sm" disabled>' + nextLabel + '</button>'
+    : '<button class="btn btn-primary btn-sm" onclick="flowGuideContinue(' + taskId + ',\'' + act + '\')">' + nextLabel + ' ›</button>';
+
+  bar.innerHTML = '<div class="flow-guide-inner"><div class="flow-steps">' + steps + '</div><div class="flow-spacer"></div>' + ctx + btn + '</div>';
+  bar.style.display = 'block';
+};
+
+window.flowGuideContinue = function(taskId, act) {
+  switch (act) {
+    case 'create':   if (typeof showCreateTaskModal === 'function') showCreateTaskModal(); else switchPage('page-task-center'); break;
+    case 'editor':   currentEditTaskId = taskId; switchPage('page-task-data-editor'); break;
+    case 'desens':   switchPage('page-task-center'); if (typeof openDesensPreview === 'function') setTimeout(function() { openDesensPreview(taskId); }, 60); break;
+    case 'decision': if (typeof openExpertDecision === 'function') openExpertDecision(taskId); else switchPage('page-decision-center'); break;
+    case 'feedback': switchPage('page-feedback-center'); break;
+    default: break;
+  }
+};
+
+// i18n：语言切换后重渲染顶栏标题/副标题（供 setLang 调用）
+window.refreshTopbarTitles = function () {
+  var el = document.getElementById('pageTitle');
+  if (el && currentPage) el.textContent = (typeof t === 'function' ? t(pageTitles[currentPage] || currentPage) : (pageTitles[currentPage] || currentPage));
+  var sub = document.getElementById('pageSubtitle');
+  if (sub && currentPage) sub.textContent = (typeof t === 'function' ? t(pageSubtitles[currentPage] || '') : (pageSubtitles[currentPage] || ''));
+};
+
+function renderCurrentPage() {
+  switch (currentPage) {
+    case 'page-dashboard': renderDashboard(); break;
+    case 'page-task-center': renderTaskCenter(); break;
+    case 'page-rules-center': renderRulesCenter(); break;
+    case 'page-experience-center': renderExperienceCenter(); break;
+    case 'page-case-review': renderCaseReview(); break;
+    case 'page-decision-center': renderDecisionCenter(); break;
+    case 'page-feedback-center': renderFeedbackCenter(); break;
+    case 'page-audit-center': renderAuditCenter(); break;
+    case 'page-prompt-center': renderPromptCenter(); break;
+    case 'page-backup': renderBackup(); break;
+    case 'page-settings': renderSettings(); break;
+    case 'page-context-view': renderContextView(); break;
+    case 'page-ml-monitor': renderMLMonitor(); break;
+    case 'page-task-data-editor': renderTaskDataEditor(); break;
+    case 'page-license-center': renderLicenseCenter(); break;
+    case 'page-process-graph': renderProcessGraph(); break;
+    case 'page-data-gateway': renderDataGateway(); break;
+    case 'page-recycle-bin': renderRecycleBin(); break;
+    case 'page-attention-center': renderAttentionCenter(); break;
+    case 'page-design-gallery': renderDesignGallery(); break;
+  }
+}
+
+function getPageContentEl() {
+  var page = document.getElementById(currentPage);
+  return page ? page.querySelector('.content') : null;
+}
+
+async function loadOperatorName() {
+  try {
+    var s = await window.api.setting.getAll();
+    if (s && s.operator_name) currentOperatorName = s.operator_name;
+  } catch (e) { /* ignore */ }
+}
+
+// B1：刷新顶栏「分析发现」徽标计数 + 严重度配色。任务派生静态快照，进页/处置后调用，非轮询。
+window.refreshAttentionBadge = function() {
+  (async function() {
+    var badge = document.getElementById('attnBadge');
+    var cntEl = document.getElementById('attnBadgeCount');
+    if (!badge || !cntEl) return;
+    try {
+      var res = await window.api.attention.getOutstanding();
+      var data = (res && res.ok !== false) ? (res.data || res) : null;
+      var c = (data && data.counts) || { total: 0, critical: 0, high: 0 };
+      cntEl.textContent = c.total > 99 ? '99+' : String(c.total || 0);
+      // 多通道：徽标整体类承载严重度（最高优先级决定色），文字数字恒在
+      badge.classList.remove('attn-sev-critical', 'attn-sev-high', 'attn-sev-medium', 'is-clear');
+      if (!c.total) badge.classList.add('is-clear');
+      else if (c.critical) badge.classList.add('attn-sev-critical');
+      else if (c.high) badge.classList.add('attn-sev-high');
+      else badge.classList.add('attn-sev-medium');
+    } catch (e) {
+      cntEl.textContent = '0';
+      badge.classList.add('is-clear');
+    }
+  })();
+};
+
+// 全局：刷新状态栏动态项（提示词模板数量 + 运行模式标签），登录后和语言切换后调用
+window.refreshStatusBar = function() {
+  (async function() {
+    try {
+      var templates = await window.api.prompt.listTemplates();
+      var count = Array.isArray(templates) ? templates.length :
+                  (templates && typeof templates.total === 'number' ? templates.total : 0);
+      var el = document.getElementById('statusPromptCount');
+      if (el) el.textContent = t('提示词模板: ') + count + t(' 套');
+    } catch (e) {
+      var el = document.getElementById('statusPromptCount');
+      if (el) el.textContent = t('提示词模板: —');
+    }
+  })();
+  var labels = { cloud_only: t('纯云端'), local_only: t('纯本地'), hybrid: t('混合') };
+  var policy = (typeof currentRoutingPolicy !== 'undefined' && currentRoutingPolicy) ? currentRoutingPolicy : null;
+  var sideEl = document.getElementById('sidebarRoutingMode');
+  if (sideEl && policy) sideEl.textContent = labels[policy] || policy;
+  // P2（V3）：运行模式同步进常驻状态栏（与侧栏页脚同源），状态点为中性信息态
+  var modeEl = document.getElementById('statusMode');
+  if (modeEl) window.setSbItem(modeEl, t('模式: ') + (policy ? (labels[policy] || policy) : t('加载中…')), 'idle');
+  // 问题#2/#3：刷新外部模型配置状态 + ML 服务状态（语言切换/登录都会经此重渲染文案）
+  window.refreshRuntimeStatus();
+};
+
+// P2（V3）状态栏多通道项渲染：状态点(色) + 文字 + 语义词，三通道冗余不只靠颜色（总方案 §11.5）。
+// text 须已本地化；level ∈ ok|warn|bad|idle。结构容错：span 未预置 dot/txt 时自动补建。
+window.setSbItem = function(el, text, level) {
+  if (!el) return;
+  if (!el.classList.contains('sb-item')) el.classList.add('sb-item');
+  var dot = el.querySelector('.sb-dot');
+  var txt = el.querySelector('.sb-txt');
+  if (!dot || !txt) {
+    el.innerHTML = '<i class="sb-dot"></i><span class="sb-txt"></span>';
+    dot = el.querySelector('.sb-dot'); txt = el.querySelector('.sb-txt');
+  }
+  dot.className = 'sb-dot sb-dot--' + (level || 'idle');
+  txt.textContent = text;
+  el.style.color = ''; // 颜色由状态点承载，文字保持中性以利可读（ISA-101 低噪）
+};
+
+// 问题#2：外部模型状态 —— 读取实际激活的 Provider 配置，区分「已配置 / 待配置」
+// 问题#3：ML 服务状态 —— 探测 ml:health，离线/异常时红点报警
+window.refreshRuntimeStatus = function() {
+  (async function() {
+    var el = document.getElementById('statusModel');
+    if (!el) return;
+    try {
+      // #9：外部模型状态必须**按类型(cloud)+enabled**判断。旧逻辑用 getActiveConfig→
+      // getDefaultProvider（不分类型，返回"默认/首个启用"provider），会漏掉未设默认的云端
+      // → 配了 DeepSeek 却显示「待配置」。改为：存在启用的 cloud provider 即「已配置」。
+      var providers = await window.api.model.listProviders();
+      var clouds = (providers || []).filter(function(p) { return p && p.provider_type === 'cloud' && p.enabled; });
+      if (clouds.length) {
+        window.setSbItem(el, t('外部模型: 已配置'), 'ok');
+      } else {
+        window.setSbItem(el, t('外部模型: 待配置'), 'idle');
+      }
+    } catch (e) { window.setSbItem(el, t('外部模型: 待配置'), 'idle'); }
+  })();
+  (async function() {
+    var el = document.getElementById('statusMl');
+    if (!el) return;
+    try {
+      var h = await window.api.ml.health();
+      if (h && h.healthy) {
+        window.setSbItem(el, t('ML服务: 在线'), 'ok');
+      } else {
+        window.setSbItem(el, t('ML服务: 离线'), 'bad');
+      }
+    } catch (e) { window.setSbItem(el, t('ML服务: 异常'), 'bad'); }
+  })();
+  // 本地 LLM Provider 状态：探测默认（或首个启用）本地 provider 的连通性
+  (async function() {
+    var el = document.getElementById('statusLocalModel');
+    if (!el) return;
+    try {
+      var providers = await window.api.model.listProviders();
+      // #9：本地状态必须**只看启用的** local provider。旧逻辑漏了 enabled 过滤，兜底取
+      // locals[0]=禁用的 ollama 预设照样 ping → 没配本地却显示「在线·qwen2.5」。
+      var locals = (providers || []).filter(function(p) { return p && p.provider_type === 'local' && p.enabled; });
+      if (!locals.length) {
+        window.setSbItem(el, t('本地模型: 未配置'), 'idle'); return;
+      }
+      // 优先默认 provider，否则首个启用的
+      var target = locals.filter(function(p){ return p.is_default; })[0] || locals[0];
+      var res = await window.api.local.ping(target.id, target.endpoint_url || '');
+      var info = (res && res.ok) ? res.data : res; // 兼容 ipcOk 包装
+      if (info && info.reachable) {
+        var mname = (info.loaded_models && info.loaded_models[0] && info.loaded_models[0].model_name) || target.model_name || '';
+        window.setSbItem(el, t('本地模型: 在线') + (mname ? ' · ' + mname : ''), 'ok');
+      } else {
+        window.setSbItem(el, t('本地模型: 离线'), 'bad');
+      }
+    } catch (e) { window.setSbItem(el, t('本地模型: 离线'), 'bad'); }
+  })();
+};
+
+// 定时轮询 ML/外部模型状态（ML 服务可能运行中崩溃/被重启），登录后启动一次
+var _runtimeStatusTimer = null;
+window.startRuntimeStatusPolling = function() {
+  if (_runtimeStatusTimer) return;
+  _runtimeStatusTimer = setInterval(function() {
+    if (document.visibilityState !== 'hidden') window.refreshRuntimeStatus();
+  }, 30000);
+};
+
+// ── 全局 ML 训练进度芯片（后台训练，跨页面可见，不阻塞操作）──────────────────────
+// 训练跑在 ML 服务端（后台），用户可继续在其它页面工作；本芯片自适应轮询训练状态，
+// 训练中右下角浮动显示进度，完成/失败短暂提示后自动消失，点击跳回 ML 监控状态卡。
+var _mlTrainWatchTimer = null;
+var _mlTrainWatchProcess = '';     // 当前追踪的工艺（训练发起时由 ML 页设置）
+var _mlTrainWatchPrev = null;      // 上次状态，用于检测 training→done/failed 转换
+var _mlChipHideT = null;
+
+function _ensureMlTrainChip() {
+  if (document.getElementById('mlTrainChip')) return;
+  var style = document.createElement('style');
+  style.textContent =
+    '#mlTrainChip{position:fixed;right:20px;bottom:20px;z-index:4000;min-width:210px;max-width:300px;' +
+    'background:var(--color-bg-elevated,var(--card,#fff));border:1px solid var(--border);border-radius:10px;' +
+    'box-shadow:0 8px 28px rgba(0,0,0,0.20);padding:12px 14px;cursor:pointer;' +
+    'font-size:calc(12px * var(--font-scale,1));color:var(--text-primary,var(--text));' +
+    'transform:translateY(10px);opacity:0;transition:opacity .25s ease,transform .25s ease;}' +
+    '#mlTrainChip.mltc-show{transform:translateY(0);opacity:1;}' +
+    '#mlTrainChip:hover{box-shadow:0 10px 34px rgba(0,0,0,0.28);}' +
+    '.mltc-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;}' +
+    '.mltc-spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--border);' +
+    'border-top-color:var(--primary,#3B82F6);animation:mltcSpin .8s linear infinite;flex-shrink:0;}' +
+    '@keyframes mltcSpin{to{transform:rotate(360deg);}}' +
+    '.mltc-track{height:6px;border-radius:3px;background:var(--border);overflow:hidden;position:relative;}' +
+    '.mltc-fill{height:100%;width:0;border-radius:3px;transition:width .4s ease;' +
+    'background:linear-gradient(90deg,var(--primary,#3B82F6),var(--accent,#60A5FA));' +
+    'background-size:200% 100%;animation:mltcFlow 1.6s linear infinite;}' +
+    '@keyframes mltcFlow{0%{background-position:200% 0;}100%{background-position:-200% 0;}}' +
+    '.mltc-sub{margin-top:6px;font-size:calc(10px * var(--font-scale,1));color:var(--text-muted,#6b7280);' +
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}';
+  document.head.appendChild(style);
+
+  var chip = document.createElement('div');
+  chip.id = 'mlTrainChip';
+  chip.style.display = 'none';
+  chip.title = t('点击查看训练详情');
+  chip.onclick = function() {
+    switchPage('page-ml-monitor');
+    setTimeout(function() { if (typeof window.mlSwitchTab === 'function') window.mlSwitchTab('status'); }, 60);
+  };
+  chip.innerHTML =
+    '<div class="mltc-head"><span class="mltc-spin" id="mlTrainChipSpin"></span>' +
+    '<span id="mlTrainChipText">' + t('ML 训练中') + '</span></div>' +
+    '<div class="mltc-track"><div class="mltc-fill" id="mlTrainChipFill"></div></div>' +
+    '<div class="mltc-sub" id="mlTrainChipSub"></div>';
+  document.body.appendChild(chip);
+}
+
+function _showMlTrainChip() {
+  _ensureMlTrainChip();
+  var c = document.getElementById('mlTrainChip');
+  if (c) { c.style.display = 'block'; void c.offsetWidth; c.classList.add('mltc-show'); }
+}
+function _hideMlTrainChip() {
+  var c = document.getElementById('mlTrainChip');
+  if (!c) return;
+  c.classList.remove('mltc-show');
+  setTimeout(function() { if (c && !c.classList.contains('mltc-show')) c.style.display = 'none'; }, 300);
+}
+
+function _renderMlTrainChip(s) {
+  _ensureMlTrainChip();
+  var txt = document.getElementById('mlTrainChipText');
+  var fill = document.getElementById('mlTrainChipFill');
+  var sub = document.getElementById('mlTrainChipSub');
+  var spin = document.getElementById('mlTrainChipSpin');
+  var pct = (typeof s.progress === 'number') ? Math.max(0, Math.min(100, Math.round(s.progress))) : 0;
+  if (s.status === 'training') {
+    if (spin) { spin.style.display = ''; }
+    if (fill) { fill.style.background = ''; fill.style.animation = ''; fill.style.width = (pct || 4) + '%'; }
+    if (txt) txt.textContent = t('ML 训练中') + ' ' + pct + '%';
+    if (sub) sub.textContent = s.message || '';
+    if (_mlChipHideT) { clearTimeout(_mlChipHideT); _mlChipHideT = null; }
+    _showMlTrainChip();
+  } else if (s.status === 'done') {
+    if (spin) spin.style.display = 'none';
+    if (fill) { fill.style.animation = 'none'; fill.style.width = '100%'; }
+    if (txt) txt.textContent = t('训练完成');
+    if (sub) sub.textContent = t('点击查看模型指标');
+    _showMlTrainChip();
+    if (_mlChipHideT) clearTimeout(_mlChipHideT);
+    _mlChipHideT = setTimeout(_hideMlTrainChip, 5000);
+  } else if (s.status === 'failed') {
+    if (spin) spin.style.display = 'none';
+    if (fill) { fill.style.animation = 'none'; fill.style.width = '100%'; fill.style.background = 'var(--danger,#dc2626)'; }
+    if (txt) txt.textContent = t('✗ 训练失败');
+    if (sub) sub.textContent = s.message || t('点击查看详情');
+    _showMlTrainChip();
+    if (_mlChipHideT) clearTimeout(_mlChipHideT);
+    _mlChipHideT = setTimeout(_hideMlTrainChip, 9000);
+  }
+}
+
+async function _mlTrainWatchTick() {
+  var nextDelay = 20000;
+  try {
+    var s = await window.api.ml.trainStatus(_mlTrainWatchProcess || undefined);
+    if (s && s.status === 'training') {
+      _renderMlTrainChip(s);
+      nextDelay = 2000;
+    } else if (s) {
+      // 仅在「上次还在训练、这次结束」时弹完成/失败芯片 + toast（避免重复提示）
+      if (_mlTrainWatchPrev === 'training') {
+        _renderMlTrainChip(s);
+        if (s.status === 'done') showToast(t('ML 模型训练完成'), 'success');
+        else if (s.status === 'failed') showToast(s.message || t('ML 模型训练失败'), 'error');
+      }
+      nextDelay = 20000;
+    }
+    if (s) _mlTrainWatchPrev = s.status;
+  } catch (e) {
+    // ML 服务离线/不可达：放慢轮询，芯片维持现状（不强行隐藏，避免闪烁）
+    nextDelay = 30000;
+  }
+  _mlTrainWatchTimer = setTimeout(_mlTrainWatchTick, nextDelay);
+}
+
+// 启动/重启训练监视：发起训练时由 ML 页调用并传入当前工艺，立即查一次（不等下次轮询）。
+window.startMlTrainingWatch = function(processCode) {
+  if (typeof processCode === 'string') _mlTrainWatchProcess = processCode;
+  if (_mlTrainWatchTimer) { clearTimeout(_mlTrainWatchTimer); _mlTrainWatchTimer = null; }
+  _mlTrainWatchTick();
+};
+
+// 全局：刷新状态栏许可证信息（启动时、导入成功后调用）
+window.refreshLicenseStatus = async function() {
+  var el = document.getElementById('statusLicense');
+  if (!el) return;
+  // 问题#17：底部状态栏版本号后显示当前实际被授权方
+  // 版本号动态读取 package.json（app.getVersion），不再硬编码
+  var verEl = document.getElementById('statusVersion');
+  var verStr = 'v' + (window._appVersion || '2.3.1');
+  function setLicensee(name) {
+    if (!verEl) return;
+    verEl.textContent = name ? (verStr + t(' · 授权：') + name) : verStr;
+  }
+  try {
+    var s = await window.api.license.getStatus();
+    if (s && s.valid && s.tier) {
+      var tierMap = { standard: '标准版', enterprise: '企业版', flagship: '旗舰版' };
+      var tierLabel = t(tierMap[s.tier]) || s.tier;
+      var expiry = (s.expires_at || '').slice(0, 10);
+      var days   = s.days_remaining;
+      var daysStr = days != null ? (days > 30 ? t('剩 ') + days + ' 天' : days > 0 ? (icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('剩 ') + days + ' 天') : t('宽限期')) : '';
+      el.innerHTML = escapeHtml(tierLabel + (expiry ? ' · ' + expiry : '')) + (daysStr ? ' (' + daysStr + ')' : '');
+      el.style.color = days != null && days <= 30 ? 'var(--warning,#F59E0B)' : 'var(--success,#10B981)';
+      setLicensee(s.licensee || '');
+    } else if (s && s.in_grace_period) {
+      el.innerHTML = icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('宽限期'); el.style.color = 'var(--warning,#F59E0B)';
+      setLicensee(s.licensee || '');
+    } else {
+      el.textContent = t('未激活'); el.style.color = '';
+      setLicensee('');
+    }
+  } catch (e) { el.textContent = t('未激活'); el.style.color = ''; setLicensee(''); }
+};
+
+
+// W-33：全局当前用户状态（登录后设置，注销时清除）
+var currentUserInfo = null; // { id, username, display_name, role }
+
+// H6：训练沙箱模式——读取主进程状态，切换全页常驻横幅并暴露全局标志供各页面查询
+// （如任务中心外发弹窗据此置灰离线导出）。进程级状态，与登录无关。
+window._sandboxActive = false;
+window.applySandboxBanner = async function() {
+  try {
+    var r = await window.api.sandbox.getStatus();
+    var active = !!(r && r.ok && r.data && r.data.active);
+    window._sandboxActive = active;
+    if (active) document.body.classList.add('sandbox-active');
+    else document.body.classList.remove('sandbox-active');
+  } catch (_e) { /* 主进程未就绪或异常时按非沙箱处理，不影响主流程 */ }
+};
+
+async function initAuth() {
+  try {
+    var overlay = document.getElementById('authOverlay');
+    var title   = document.getElementById('authTitle');
+    var desc    = document.getElementById('authDesc');
+    var btn     = document.getElementById('authSubmitBtn');
+    var loginForm = document.getElementById('authLoginForm');
+    var initForm  = document.getElementById('authInitForm');
+    var lockBtn = document.getElementById('btnLock');
+
+    var hasUsers = await window.api.auth.hasUsers();
+    if (hasUsers) {
+      // 正常登录模式
+      overlay.style.display = 'flex';
+      if (loginForm) loginForm.style.display = 'block';
+      if (initForm)  initForm.style.display  = 'none';
+      title.textContent = t('登录');
+      desc.textContent  = t('请输入用户名和密码');
+      btn.textContent   = t('登录');
+      lockBtn.style.display = 'inline-flex';
+      setTimeout(function() {
+        var u = document.getElementById('authUsername');
+        if (u) u.focus();
+      }, 100);
+    } else {
+      // 首次安装：创建管理员
+      overlay.style.display = 'flex';
+      if (loginForm) loginForm.style.display = 'none';
+      if (initForm)  initForm.style.display  = 'block';
+      title.textContent = t('初始化系统');
+      desc.textContent  = t('首次使用，请创建管理员账户');
+      btn.textContent   = t('创建并登录');
+      lockBtn.style.display = 'none';
+      setTimeout(function() {
+        var d = document.getElementById('initDisplayName');
+        if (d) d.focus();
+      }, 100);
+    }
+    trapFocus(overlay);
+  } catch (e) {
+    console.error('initAuth error:', e);
+  }
+}
+
+var _appLockActive = false; // 重入守卫：防止 lockApp 被回环/重复触发（见下）
+window.lockApp = function() {
+  // ── 【关键修复·锁屏回环】──────────────────────────────────────────────
+  // lockApp() 会调 window.api.auth.lock()（IPC）。主进程 auth:lock 处理器会回发
+  // 'app:lock' 事件，渲染进程的 onLockApp 监听器收到后又调 lockApp() → 再调
+  // auth.lock() → 再回发 app:lock …… 形成无限回环。每隔一个 IPC round-trip 就重跑
+  // 一次 lockApp（重置 trapFocus/重新聚焦/切 inert），把用户正在输入的焦点反复打断，
+  // 表现为登录框「光标在闪但打不进字」。此守卫使回环中的二次 lockApp 成为 no-op；
+  // 登录成功时（submitAuth）复位，空闲超时锁屏路径（主进程主动发 app:lock）仍可正常锁一次。
+  if (_appLockActive) return;
+  _appLockActive = true;
+
+  currentUserInfo = null;
+  _adminUnlocked = false;  // 安全：登出后再次进入「系统设置/许可证」须重新验证密码
+  try { window.api.auth.lock().catch(function() {}); } catch (e) {}
+
+  // ── 健壮性清理：清除任何会让登录框无法交互的残留 UI 状态 ──
+  // 根因：原生 <dialog>.showModal() 处于 Top Layer 时，会让 dialog 之外的一切
+  // （包括 body 级的 authOverlay）变为 inert/不可交互。若登出时仍有未关闭的弹窗
+  // 或遗留的 #app inert / 未释放的焦点陷阱，登录框就会“显示但无法输入”。
+  // 0) 【关键修复·僵尸焦点】用户点「退出登录」(btnLock) 时焦点落在该按钮上；
+  //    紧接着 trapFocus 给 #app 加 inert，btnLock 连同焦点一起被困在 inert 子树里。
+  //    Chromium 在“焦点元素位于 inert 内”这种 limbo 态下，后续点击/ focus() 无法把
+  //    焦点真正交给 authUsername —— 表现为“光标在闪但打不进字”。故必须在加 inert 前，
+  //    先隐藏并 blur btnLock（登出后本就该隐藏），并兜底 blur 任何 #app 内的活动元素。
+  try {
+    var _lockBtn0 = document.getElementById('btnLock');
+    if (_lockBtn0) { try { _lockBtn0.blur(); } catch (e) {} _lockBtn0.style.display = 'none'; }
+    var _ae = document.activeElement;
+    var _appEl0 = document.getElementById('app');
+    if (_ae && _ae !== document.body && _appEl0 && _appEl0.contains(_ae) && typeof _ae.blur === 'function') {
+      _ae.blur();
+    }
+  } catch (e) {}
+  // 1) 强制关闭并移除所有仍打开的原生 <dialog>（globalModal 等）
+  try {
+    var openDialogs = document.querySelectorAll('dialog[open]');
+    for (var di = 0; di < openDialogs.length; di++) {
+      var dlg = openDialogs[di];
+      try { dlg.close(); } catch (e) {}
+      if (dlg.parentNode) dlg.parentNode.removeChild(dlg);
+    }
+  } catch (e) {}
+  // 2) 释放焦点陷阱并硬复位其内部状态（防止 releaseFocusTrap 早退导致残留）
+  try { releaseFocusTrap(); } catch (e) {}
+  _focusTrapEl = null;
+  _focusTrapLastEl = null;
+  // 2b) 移除“任何”元素上残留的 inert（不止 #app）——top-layer dialog 关闭后仍可能有遗留
+  try {
+    var inertEls = document.querySelectorAll('[inert]');
+    for (var ii = 0; ii < inertEls.length; ii++) inertEls[ii].removeAttribute('inert');
+  } catch (e) {}
+  // 2c) 关闭仍可能挂在 DOM 里的自定义抽屉/遮罩（如任务数据编辑页的图谱导入抽屉），
+  //     这些 backdrop 若 pointer-events:auto 会拦截登录框交互
+  try {
+    var bd = document.getElementById('editorImportBackdrop');
+    if (bd) { bd.style.opacity = '0'; bd.style.pointerEvents = 'none'; }
+    var dw = document.getElementById('editorImportDrawer');
+    if (dw) dw.style.transform = 'translateX(100%)';
+  } catch (e) {}
+  // 2d) 兜底复位 body 上可能被弹窗设置的滚动/指针锁定
+  try { document.body.style.overflow = ''; document.body.style.pointerEvents = ''; } catch (e) {}
+  // 2e) 清除任务数据编辑器全屏 class（否则 editor-fullscreen 样式规则覆盖 authOverlay 内 input 交互）
+  try { var appEl2 = document.getElementById('app'); if (appEl2) appEl2.classList.remove('editor-fullscreen'); } catch (e) {}
+  // 3) 隐藏可能仍在显示的启动动画遮罩
+  var so = document.getElementById('startupOverlay');
+  if (so) { so.style.display = 'none'; so.classList.remove('startup-visible', 'startup-fadeout'); }
+
+  var overlay = document.getElementById('authOverlay');
+  var loginForm = document.getElementById('authLoginForm');
+  var initForm  = document.getElementById('authInitForm');
+  if (overlay) overlay.style.display = 'flex';
+  if (loginForm) loginForm.style.display = 'block';
+  if (initForm)  initForm.style.display  = 'none';
+  var titleEl = document.getElementById('authTitle');     if (titleEl) titleEl.textContent = t('登录');
+  var descEl  = document.getElementById('authDesc');      if (descEl)  descEl.textContent  = t('请输入用户名和密码');
+  var subBtn  = document.getElementById('authSubmitBtn'); if (subBtn)  subBtn.textContent  = t('登录');
+  var u = document.getElementById('authUsername');
+  var p = document.getElementById('authPassword');
+  if (u) u.value = '';
+  if (p) p.value = '';
+  var errEl = document.getElementById('authError'); if (errEl) errEl.style.display = 'none';
+  if (overlay) trapFocus(overlay);
+  // 确定性聚焦用户名输入框（不依赖 trapFocus 的 50ms 通用首元素聚焦，避免竞态导致“光标闪但无法输入”）
+  setTimeout(function() { var uu = document.getElementById('authUsername'); if (uu) { try { uu.focus(); } catch (e) {} } }, 60);
+};
+
+// W-33：登录/初始化统一入口
+window.submitAuth = async function() {
+  var errEl = document.getElementById('authError');
+  errEl.style.display = 'none';
+
+  var initForm = document.getElementById('authInitForm');
+  var isInitMode = initForm && initForm.style.display !== 'none';
+
+  try {
+    if (isInitMode) {
+      // 初始化管理员账户
+      var displayName = (document.getElementById('initDisplayName') || {}).value;
+      var username    = (document.getElementById('initUsername')    || {}).value;
+      var pwd1        = (document.getElementById('initPassword')    || {}).value;
+      var pwd2        = (document.getElementById('initPasswordConfirm') || {}).value;
+      if (!displayName || !username || !pwd1) { errEl.textContent = t('请填写所有字段'); errEl.style.display = 'block'; return; }
+      if (pwd1 !== pwd2) { errEl.textContent = t('两次密码不一致'); errEl.style.display = 'block'; return; }
+      var res = await window.api.auth.createInitialAdmin({ username: username, displayName: displayName, password: pwd1 });
+      if (!res || res.ok === false) { errEl.textContent = t((res && res.errorMsg) || t('创建失败')); errEl.style.display = 'block'; return; }
+      currentUserInfo = res.data;
+    } else {
+      // 正常登录
+      var uname = (document.getElementById('authUsername') || {}).value;
+      var upwd  = (document.getElementById('authPassword') || {}).value;
+      if (!uname || !upwd) { errEl.textContent = t('请输入用户名和密码'); errEl.style.display = 'block'; return; }
+      var res = await window.api.auth.login(uname, upwd);
+      if (!res || res.ok === false) { errEl.textContent = t((res && res.errorMsg) || t('用户名或密码错误')); errEl.style.display = 'block'; return; }
+      currentUserInfo = res.data;
+    }
+
+    // 登录成功：同步 currentOperatorName，更新顶栏
+    if (currentUserInfo) {
+      _appLockActive = false; // 复位锁屏重入守卫，允许下次登出再次锁屏
+      currentOperatorName = currentUserInfo.display_name;
+      var lockBtn = document.getElementById('btnLock');
+      if (lockBtn) lockBtn.style.display = 'inline-flex';
+      // 更新顶栏显示用户信息
+      _updateUserBadge();
+      // 角色分层：按 admin/operator 显隐配置类导航
+      applyRoleVisibility();
+      // 操作员若当前停留在配置页（理论上默认 task-center，稳妥兜底），拉回任务中心
+      if (!isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
+    }
+
+    // 显示启动动画
+    var _so = document.getElementById('startupOverlay');
+    if (_so) {
+      _so.style.transition = 'none';
+      _so.style.display = 'flex';
+      _so.style.opacity = '1';
+      _so.classList.add('startup-visible');
+      void _so.offsetWidth;
+      _so.style.transition = '';
+    }
+    releaseFocusTrap();
+    document.getElementById('authOverlay').style.display = 'none';
+    errEl.style.display = 'none';
+    // 一次性读取应用版本号（package.json），供状态栏动态显示
+    try { window._appVersion = await window.api.update.getVersion(); } catch (e) { /* 回退默认 */ }
+    // 方案B：用 DB units 主表水合录入单位下拉（含行业包自带单位族）；失败保留硬编码 fallback
+    await _hydrateUnitOptions();
+    refreshLicenseStatus();
+    refreshStatusBar();
+    if (window.refreshAttentionBadge) window.refreshAttentionBadge(); // B1：登录后初次点亮发现徽标
+    window.startRuntimeStatusPolling(); // 问题#3：启动 ML/外部模型状态轮询
+    window.startMlTrainingWatch();       // 全局训练进度芯片：捕获已在跑/后续发起的训练
+    // B4: 恢复用户上次停留的页面
+    try {
+      var lastPage = await window._restoreLastPage();
+      if (lastPage && lastPage !== currentPage && isPageAllowedForCurrentRole(lastPage)) {
+        currentPage = lastPage;
+        document.querySelectorAll('.nav-item').forEach(function(item) {
+          item.classList.toggle('active', item.getAttribute('data-page') === lastPage);
+        });
+        document.querySelectorAll('.page').forEach(function(page) {
+          page.classList.toggle('active', page.id === lastPage);
+        });
+        document.getElementById('pageTitle').textContent = (typeof t === 'function' ? t(pageTitles[lastPage] || lastPage) : (pageTitles[lastPage] || lastPage));
+        var subEl = document.getElementById('pageSubtitle');
+        if (subEl) subEl.textContent = (typeof t === 'function' ? t(pageSubtitles[lastPage] || '') : (pageSubtitles[lastPage] || ''));
+      }
+    } catch (_e) { /* 恢复失败使用默认页 */ }
+    // 登录成功后必须用已登录身份重新渲染首屏
+    renderCurrentPage();
+    if (typeof window.restorePageState === 'function') window.restorePageState(currentPage);
+    runStartupAnimation();
+  } catch (e) {
+    errEl.textContent = (e && e.message) || t('操作失败');
+    errEl.style.display = 'block';
+  }
+};
+
+// 更新顶栏用户徽章
+function _updateUserBadge() {
+  var badge = document.getElementById('topbarUserBadge');
+  if (!badge || !currentUserInfo) return;
+  var roleLabel = currentUserInfo.role === 'admin' ? t('管理员') : t('操作员');
+  badge.textContent = currentUserInfo.display_name + ' (' + roleLabel + ')';
+  badge.title = t('当前登录：') + currentUserInfo.username + ' · ' + roleLabel;
+}
+
+window.toggleAuthPassword = function() {
+  var input = document.getElementById('authPassword');
+  input.type = input.type === 'password' ? 'text' : 'password';
+};
+
+
+// ── 虚拟列表（大数据量渲染优化）────────────────────────────────────────────────
+/**
+ * 在 container 内渲染一个只渲染可视区行的虚拟滚动列表。
+ * 适用于单页内有数百行、但分页后依然较多的场景（如参数详情表）。
+ *
+ * @param {HTMLElement} container  - 设置了固定 height 和 overflow:auto 的容器
+ * @param {Array}       items      - 完整数据数组
+ * @param {number}      rowHeight  - 每行像素高度（须保持一致）
+ * @param {Function}    renderItem - (item, index) => HTML字符串
+ */
+window.renderVirtualList = function(container, items, rowHeight, renderItem) {
+  if (!container || !items) return;
+  var total = items.length;
+  var containerHeight = container.clientHeight || 400;
+  var visibleCount = Math.ceil(containerHeight / rowHeight) + 4; // +4 上下各预渲染2行
+
+  var inner = document.createElement('div');
+  inner.style.position = 'relative';
+  inner.style.height = (total * rowHeight) + 'px';
+  container.innerHTML = '';
+  container.appendChild(inner);
+
+  function render(scrollTop) {
+    var startIdx = Math.max(0, Math.floor(scrollTop / rowHeight) - 2);
+    var endIdx   = Math.min(total, startIdx + visibleCount);
+    var html = '';
+    for (var i = startIdx; i < endIdx; i++) {
+      html += '<div style="position:absolute;top:' + (i * rowHeight) + 'px;left:0;right:0;height:' + rowHeight + 'px">' +
+        renderItem(items[i], i) + '</div>';
+    }
+    inner.innerHTML = html;
+  }
+
+  render(0);
+  container.addEventListener('scroll', function() { render(container.scrollTop); });
+};
+
+// ── 主题 / 字号 / 操作员设置助手（顶栏按钮 & 启动时调用，须在核心中）──
+// ── OS 颜色方案变化监听器（只在 theme=system 时启用）────────────────────────
+var _systemThemeMediaQuery = null;
+var _systemThemeListener  = null;
+
+function _detachSystemThemeWatcher() {
+  if (_systemThemeMediaQuery && _systemThemeListener) {
+    try { _systemThemeMediaQuery.removeEventListener('change', _systemThemeListener); } catch (_e) {
+      try { _systemThemeMediaQuery.removeListener(_systemThemeListener); } catch (_e2) { /* ignore */ }
+    }
+  }
+  _systemThemeMediaQuery = null;
+  _systemThemeListener  = null;
+}
+
+function applyTheme(theme) {
+  // 若切换到非 system 主题，撤销 OS 监听
+  if (theme !== 'system') _detachSystemThemeWatcher();
+
+  if (theme === 'system') {
+    // 跟随系统：读取当前 OS 偏好，递归应用真实主题
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    applyTheme(mq.matches ? 'dark' : 'light');
+
+    // 注册 OS 变化监听（OS 切换深/浅时自动同步）
+    _detachSystemThemeWatcher();   // 防重复
+    _systemThemeMediaQuery = mq;
+    _systemThemeListener = function(e) {
+      // 只在当前存储主题仍为 system 时响应（用户可能已手动切换）
+      applyTheme(e.matches ? 'dark' : 'light');
+    };
+    try { mq.addEventListener('change', _systemThemeListener); } catch (_e) {
+      try { mq.addListener(_systemThemeListener); } catch (_e2) { /* ignore */ }
+    }
+    return;
+  }
+
+  document.body.classList.toggle('light-theme',     theme === 'light');
+  document.body.classList.toggle('eye-care-theme',  false);   // 彻底关闭绿色主题（向后兼容 CSS 保留）
+
+  // 工艺图节点/画布色是建图时按主题烘焙的具体值（X6 SVG 不认 var()），切主题后即时重着色
+  if (typeof window.pgOnThemeChange === 'function') { try { window.pgOnThemeChange(); } catch (e) { /* ignore */ } }
+
+  updateDisplayMenuState();
+}
+
+// #26②：工作区底纹功能已移除（鸡肋 + 主题不兼容，2026-06-25 决断删除）。
+
+function applyFontSize(size) {
+  document.body.style.zoom = '';  // 清除旧的 zoom（如有残留）
+  document.body.setAttribute('data-font-size', size || 'normal');
+  updateDisplayMenuState();
+}
+
+// S2（V8）密度模式：comfortable（默认/舒适）/ compact（紧凑）。挂 body data-density，CSS 重映射间距/控件高。
+function applyDensity(density) {
+  document.body.setAttribute('data-density', density === 'compact' ? 'compact' : 'comfortable');
+}
+window.applyDensity = applyDensity;
+window.setDensity = function(density) {
+  var d = density === 'compact' ? 'compact' : 'comfortable';
+  applyDensity(d);
+  try { saveSetting('density', d); } catch (e) { /* 持久化失败不阻断即时生效 */ }
+};
+
+async function applyStoredSettings() {
+  try {
+    var s = await window.api.setting.getAll();
+    if (s) {
+      // 存量迁移：eye-care 已废弃，自动降级为 dark（不回写存储，下次手动设置时覆盖）
+      var storedTheme = s.theme || 'dark';
+      if (storedTheme === 'eye-care') storedTheme = 'dark';
+      applyTheme(storedTheme);
+      // 冷启动防闪：把权威主题同步回 localStorage hint，保证下次启动 index.html 预判脚本判断正确
+      // （hint 此前仅在 setTheme 时写入，存量/未手动切换过的用户 hint 缺失会导致先暗后亮闪烁）
+      try { localStorage.setItem('__theme_hint', storedTheme); } catch (_e) { /* ignore */ }
+      // i18n：以 app_settings.ui_language 为权威值同步语言（localStorage hint 已在 i18n.js 冷启动预读）
+      try {
+        var storedLang = (s.ui_language === 'en') ? 'en' : 'zh';
+        window.__lang = storedLang;
+        try { localStorage.setItem('__lang_hint', storedLang); } catch (_e) {}
+        if (typeof applyStaticI18n === 'function') applyStaticI18n();
+        if (typeof updateLangToggleLabel === 'function') updateLangToggleLabel();
+        if (typeof refreshTopbarTitles === 'function') refreshTopbarTitles();
+      } catch (_e) { /* ignore */ }
+      // W-33：尝试恢复已登录用户状态（刷新页面时保持登录）
+      try {
+        var cuRes = await window.api.auth.getCurrentUser();
+        if (cuRes && cuRes.ok && cuRes.data) {
+          currentUserInfo = cuRes.data;
+          currentOperatorName = cuRes.data.display_name;
+          var lockBtn = document.getElementById('btnLock');
+          if (lockBtn) lockBtn.style.display = 'inline-flex';
+          var badge = document.getElementById('topbarUserBadge');
+          if (badge) badge.style.display = 'inline';
+          _updateUserBadge();
+          // 角色分层：刷新/恢复登录态后同样按角色显隐导航
+          applyRoleVisibility();
+          if (!isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
+        }
+      } catch (_e) { /* 未登录，忽略 */ }
+      applyFontSize(s.font_size || 'normal');
+      applyDensity(s.density || 'comfortable'); // S2：恢复密度偏好
+      if (typeof window.applySandboxBanner === 'function') window.applySandboxBanner(); // H6：常驻沙箱横幅
+      if (s.operator_name) currentOperatorName = s.operator_name;
+      // Phase 8：立即以旧 network_mode 为初始值更新侧边栏（同步，不依赖 IPC）
+      applyNetworkMode(s.network_mode || 'online');
+      // 异步从编排器读取更精确的路由策略（有超时兜底，失败不影响初始化）
+      (async function _updateRoutingMode() {
+        try {
+          if (!window.api.orchestrator) return;
+          var rs = await Promise.race([
+            window.api.orchestrator.getStatus(),
+            new Promise(function(_, rej) { setTimeout(function() { rej(new Error('timeout')); }, 3000); })
+          ]);
+          var rd = rs && (rs.data || rs);
+          if (rd && rd.effective_policy) {
+            applyRoutingMode(rd.effective_policy, !!rd.local_available);
+          }
+        } catch (_e) { /* 超时或失败时保留已有显示，不报错 */ }
+      })();
+      // 日期格式
+      if (s.date_format) currentDateFormat = s.date_format;
+      // 每页条数
+      if (s.page_size) {
+        var ps = parseInt(s.page_size) || 20;
+        taskListFilter.pageSize = ps;
+        if (typeof _feedbackFilter !== 'undefined') _feedbackFilter.pageSize = ps;
+      }
+    }
+  } catch (e) { /* ignore */ }
+}
+
+// ── Phase 8 统一路由模式（替代旧的 online/offline 二元切换）────────────────────
+// 2026-06-09：运行模式收紧到任务级——本顶栏开关现仅作为"未锁定任务"的全局默认值，
+// 已在创建时锁定运行策略的任务（analysis_tasks.forced_routing_policy 非空）不受此开关影响，
+// 从根本上避免"切换全局开关后敏感任务被意外改变数据外发路径"的安全隐患。
+var _ROUTING_META = {
+  cloud_only: { cls: 'routing-cloud', icon: 'cloud',   label: t('云端'),  shortLabel: t('纯云端'),  tip: t('AI 路由全局默认：纯云端（仅影响未锁定运行模式的任务，点击切换）') },
+  local_only:  { cls: 'routing-local', icon: 'monitor', label: t('本地'),  shortLabel: t('纯本地'),  tip: t('AI 路由全局默认：纯本地，断网可用（仅影响未锁定运行模式的任务，点击切换）') },
+  hybrid:      { cls: 'routing-hybrid',icon: 'shuffle', label: t('混合'),  shortLabel: t('混合'),    tip: t('AI 路由全局默认：混合，本地优先难题升级云端（仅影响未锁定运行模式的任务，点击切换）') },
+};
+
+// #12/#22：任务未读小红点（流转到新中心未点开）。返回 <span> 串供任务编码前缀；
+// 参数为任务对象（可能在遮蔽 t 的 forEach 内调用，故内部用 window.t）。
+window.unreadDotHtml = function(task) {
+  if (!task || !task.unread) return '';
+  return '<span title="' + escapeHtml(window.t('未读 · 新流转到此，点开后消失')) + '" ' +
+    'style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);' +
+    'margin-right:6px;vertical-align:middle;flex-shrink:0"></span>';
+};
+
+// 运行模式标签（决策分析中心 / 反馈结果中心列表复用，与任务中心口径一致）
+// 返回纯 <span>' + t(' 标签（不含 ') + '<td>），调用方自行包裹单元格。
+window.routingModeTagHtml = function(t) {
+  var routingMode = t.routing_mode || 'cloud_only';
+  // 注：参数 t 遮蔽全局翻译函数，标签翻译用 window.t()
+  var routingLabel = routingMode === 'cloud_only' ? window.t('云端脱敏') : (routingMode === 'local_only' ? window.t('本地原始') : window.t('混合路由'));
+  var routingTagClass = routingMode === 'cloud_only' ? 'tag-cloud' : (routingMode === 'local_only' ? 'tag-local' : 'tag-hybrid');
+  var lockTitle = routingMode + (t.forced_routing_policy ? window.t('（已锁定为 {p}，不受全局设置影响）', { p: t.forced_routing_policy }) : window.t('（跟随全局默认）'));
+  var lockBadge = t.forced_routing_policy ? ' <span title="' + window.t('本任务已锁定运行模式') + '" style="opacity:.75">' + icon('lock', { size: 12 }) + '</span>' : '';
+  return '<span class="gw-tag ' + routingTagClass + '" title="' + escapeHtml(lockTitle) + '"><span class="dot"></span>' + routingLabel + lockBadge + '</span>';
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 问题#6/#7/#12：统一单位枚举 + 编码自动生成（批次 B 基础设施）
+// ═══════════════════════════════════════════════════════════════════════════
+// 统一单位枚举（单一事实来源）——按物理量分组，所有手填单位处改为下拉选择
+window.UNIT_OPTIONS = [
+  { group: t('温度'), units: ['℃', 'K', '°F'] },
+  { group: t('压力'), units: ['MPa', 'kPa', 'Pa', 'bar', 'atm', 'mmHg'] },
+  { group: t('流量'), units: ['t/h', 'kg/h', 'kg/s', 'm³/h', 'L/min', 'Nm³/h'] },
+  { group: t('质量/比例'), units: ['%', 'ppm', 'ppb', 'wt%', 'mol%'] },
+  { group: t('质量/重量'), units: ['kg', 't', 'g', 'mg'] },
+  { group: t('密度'), units: ['kg/m³', 'g/cm³', 'g/mL'] },
+  { group: t('长度/尺寸'), units: ['m', 'cm', 'mm', 'μm', 'nm'] },
+  { group: t('时间'), units: ['h', 'min', 's', 'd'] },
+  { group: t('黏度'), units: ['mPa·s', 'cP'] },
+  { group: t('能量'), units: ['kJ', 'kJ/kg', 'kJ/mol', 'kcal', 'kcal/mol', 'MJ', 'GJ'] },
+  { group: t('功率'), units: ['kW', 'MW', 'kW·h', 'MWh'] },
+  { group: t('电/信号'), units: ['A', 'V', 'mA', 'mV'] },
+  { group: t('体积'), units: ['m³', 'L', 'mL', 'cm³'] },
+  { group: t('面积'), units: ['m²', 'cm²', 'mm²'] },
+  { group: t('其他'), units: ['pH', 'S/m', 'rpm', 'Hz', 'mol/L'] },
+];
+
+// 方案B：登录后用 DB units 主表覆盖 window.UNIT_OPTIONS（含行业包自带单位族）。
+// 失败（IPC 异常 / 表空）则保留上方硬编码常量做离线 fallback，零回归。
+// unitSelectHtml 保持同步读 window.UNIT_OPTIONS，无需改签名；水合在登录后、首屏渲染前完成。
+async function _hydrateUnitOptions() {
+  try {
+    var r = await window.api.unit.listForSelect();
+    if (r && r.ok && Array.isArray(r.data) && r.data.length) {
+      var tr = (typeof window.t === 'function') ? window.t : function(s) { return s; };
+      window.UNIT_OPTIONS = r.data.map(function(g) {
+        // group_label 为中文 gettext key（温度/压力…已在 en.js），翻译后供 optgroup 显示
+        return { group: tr(g.group_label), units: (g.units || []).map(function(u) { return u.display_label; }) };
+      });
+    }
+  } catch (e) { /* 保留硬编码 fallback */ }
+}
+window._hydrateUnitOptions = _hydrateUnitOptions;
+
+// 生成单位下拉 <select> 的 HTML。current 为当前值（不在枚举内时作为「其他」选项保留，零回归）。
+window.unitSelectHtml = function(id, current, attrs) {
+  current = current || '';
+  var inList = false;
+  var groupsHtml = window.UNIT_OPTIONS.map(function(g) {
+    var opts = g.units.map(function(u) {
+      var sel = (u === current) ? ' selected' : '';
+      if (u === current) inList = true;
+      return '<option value="' + escapeHtml(u) + '"' + sel + '>' + escapeHtml(u) + '</option>';
+    }).join('');
+    return '<optgroup label="' + escapeHtml(g.group) + '">' + opts + '</optgroup>';
+  }).join('');
+  var noneSel = current === '' ? ' selected' : '';
+  var customOpt = (!inList && current !== '') ? '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + t('（自定义）') + '</option>' : '';
+  return '<select id="' + id + '" class="form-select" onchange="window.unitSelectOnChange(this)" ' + (attrs || '') + '>' +
+    '<option value=""' + noneSel + '>' + t('— 无 / 请选择 —') + '</option>' +
+    customOpt + groupsHtml +
+    '<option value="__custom__">' + t('＋ 自定义…') + '</option>' +
+  '</select>';
+};
+
+// 处理单位下拉选择「＋ 自定义…」分支，回填用户输入值
+window.unitSelectOnChange = function(selectEl) {
+  if (!selectEl || selectEl.value !== '__custom__') return;
+  showPromptModal(t('输入自定义单位'), t('例：μS/cm'), function(val) {
+    val = (val || '').trim();
+    if (!val) { selectEl.value = ''; return; }
+    var existing = selectEl.querySelector('option[data-custom]');
+    if (existing) { existing.value = val; existing.textContent = val; }
+    else {
+      var opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = val;
+      opt.setAttribute('data-custom', '1');
+      selectEl.insertBefore(opt, selectEl.querySelector('option[value="__custom__"]'));
+    }
+    selectEl.value = val;
+  }, '');
+};
+
+// 编码自动生成：在已有编码集合中按前缀生成下一个流水号，如 RULE_001 → RULE_002
+window.genSequentialCode = function(prefix, existingCodes) {
+  var max = 0;
+  var re = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$');
+  (existingCodes || []).forEach(function(c) {
+    var m = re.exec(String(c || ''));
+    if (m) { var n = parseInt(m[1], 10); if (n > max) max = n; }
+  });
+  var next = max + 1;
+  return prefix + (next < 100 ? ('00' + next).slice(-3) : String(next));
+};
+
+function applyRoutingMode(policy, localAvailable) {
+  currentRoutingPolicy = policy || 'cloud_only';
+  var effective = (!localAvailable && policy !== 'cloud_only') ? 'cloud_only' : policy;
+
+  // 更新旧的 network_mode（向下兼容 page-task-center.js 的离线检测逻辑）
+  currentNetworkMode = (effective === 'local_only') ? 'offline' : 'online';
+
+  var meta = _ROUTING_META[effective] || _ROUTING_META.cloud_only;
+  var btn   = document.getElementById('btnNetworkMode');
+  var label = document.getElementById('networkModeLabel');
+  var sideEl = document.getElementById('sidebarRoutingMode');
+
+  if (btn) {
+    btn.className = 'topbar-network-btn ' + meta.cls;
+    btn.title = meta.tip + (effective !== policy ? '（已降级：无本地 provider）' : '');
+  }
+  if (label) label.textContent = meta.label;
+
+  // 侧边栏底部：显示「用户选择的策略」（与系统设置高亮的模式保持一致 —— issue #3），
+  // 降级时追加灰色注解，兼顾"与设置一致"与"操作员知晓实际外发路径"。
+  if (sideEl) {
+    var storedMeta = _ROUTING_META[policy] || _ROUTING_META.cloud_only;
+    if (effective !== policy) {
+      sideEl.innerHTML = storedMeta.shortLabel +
+        ' <span style="color:var(--text-muted);font-size:9px;font-weight:400">' + t('（降级纯云端·无本地模型）') + '</span>';
+    } else {
+      sideEl.textContent = storedMeta.shortLabel;
+    }
+  }
+}
+
+// 旧函数名保持，调用新函数（向下兼容）
+function applyNetworkMode(mode) {
+  // 旧 online/offline → 对应到路由策略
+  var policy = mode === 'offline' ? 'local_only' : 'cloud_only';
+  applyRoutingMode(policy, false);
+}
+
+window.cycleRoutingMode = async function() {
+  // 先获取可用状态
+  var localAvailable = false;
+  try {
+    var s = await window.api.orchestrator.getStatus();
+    localAvailable = (s && (s.data || s)) ? !!(s.data || s).local_available : false;
+  } catch (e) { /* ignore */ }
+
+  if (!localAvailable) {
+    showToast(t('当前无可用的本地 LLM，请先在「模型配置中心」页添加本地模型'), 'warning');
+    return;
+  }
+
+  var order = ['cloud_only', 'local_only', 'hybrid'];
+  var idx = order.indexOf(currentRoutingPolicy);
+  var next = order[(idx + 1) % order.length];
+  var meta = _ROUTING_META[next];
+
+  try {
+    await window.api.routing.setConfig({ policy: next }, currentOperatorName || t('操作员'));
+    applyRoutingMode(next, true);
+    showToast(t('全局默认路由模式已切换为 ') + meta.shortLabel + t('（已锁定运行模式的任务不受影响）'), 'success');
+  } catch (e) { showToast(t('切换失败：') + (e.message || ''), 'error'); }
+};
+
+// 保持旧的 toggleNetworkMode 名称（向下兼容任何可能的调用）
+window.toggleNetworkMode = window.cycleRoutingMode;
+
+window.setTheme = async function(theme) {
+  applyTheme(theme);
+  // 同步写 localStorage hint，供下次冷启动的内联脚本消除闪烁
+  try { localStorage.setItem('__theme_hint', theme); } catch (_e) { /* ignore */ }
+  try { await window.api.setting.set('theme', theme); } catch (e) { /* ignore */ }
+  if (currentPage === 'page-settings') renderSettings();
+};
+
+window.setFontSize = async function(size) {
+  applyFontSize(size);
+  try { await window.api.setting.set('font_size', size); } catch (e) { /* ignore */ }
+};
+
+// ── 改造二：侧边栏折叠/展开 ──────────────────────────────────────────────────
+window.toggleSidebar = function() {
+  var app = document.getElementById('app');
+  if (!app) return;
+  var collapsed = app.classList.toggle('sidebar-collapsed');
+  try { window.api.setting.set('sidebar_collapsed', collapsed ? '1' : '0'); } catch(e) {}
+};
+
+// 启动时恢复折叠状态
+(async function restoreSidebarState() {
+  try {
+    var v = await window.api.setting.get('sidebar_collapsed');
+    if (v === '1') {
+      var app = document.getElementById('app');
+      if (app) app.classList.add('sidebar-collapsed');
+    }
+  } catch(e) {}
+})();
+
+// ── 动态分页大小计算（让表格刚好填满可视区域，不出现滚动条）───────────────────
+/**
+ * calcPageSize(rowH, extraOverhead)
+ *   rowH         — 每行像素高度（默认 40px，gw-table padding:8px 上下）
+ *   extraOverhead — 额外固定高度（如 Tab 栏、额外标题等）
+ *
+ * 固定扣除：
+ *   顶栏 56 + 状态栏 28 + 内容区 padding 32 + 工具栏 54 + 表头 36 + 分页控件 48 = 254px
+ */
+window.calcPageSize = function(rowH, extraOverhead) {
+  var FIXED_OVERHEAD = 56   // .top-bar
+                     + 28   // .status-bar
+                     + 32   // sys-workspace padding
+                     + 54   // toolbar (filter bar)
+                     + 36   // table thead
+                     + 48   // pagination controls
+                     + (extraOverhead || 0);
+  var available = Math.max(200, window.innerHeight - FIXED_OVERHEAD);
+  return Math.max(10, Math.floor(available / (rowH || 40)));
+};
+
+// ── 改造四：全屏编辑器返回函数 ───────────────────────────────────────────────
+window.exitEditorFullscreen = function() {
+  switchPage('page-task-center');
+};
+
+window.cycleTheme = async function() {
+  var themes = ['dark', 'light', 'system'];
+  // 读当前存储值（比 classList 更可靠，能识别 system）
+  var current = 'dark';
+  try {
+    var stored = await window.api.setting.get('theme');
+    if (stored === 'light' || stored === 'system') current = stored;
+    else if (stored === 'eye-care') current = 'dark';  // 存量迁移
+  } catch (_e) { /* 降级为 dark */ }
+  var next = themes[(themes.indexOf(current) + 1) % themes.length];
+  await window.setTheme(next);
+  var names = { dark: '深色', light: '浅色', system: '跟随系统' };
+  showToast(t('主题切换为：') + t(names[next]), 'info');
+};
+
+window.cycleFontSize = async function() {
+  var sizes = ['normal', 'small', 'large'];
+  var current = document.body.getAttribute('data-font-size') || 'normal';
+  var next = sizes[(sizes.indexOf(current) + 1) % sizes.length];
+  await window.setFontSize(next);
+};
+
+// ── #3 顶栏显示偏好下拉菜单 ────────────────────────────────────────────────
+
+function _buildDisplayMenuHtml() {
+  var themeVal = (function() {
+    if (document.body.classList.contains('light-theme')) return 'light';
+    try { return localStorage.getItem('__theme_hint') || 'dark'; } catch(_e) { return 'dark'; }
+  })();
+  var fontVal  = document.body.getAttribute('data-font-size') || 'normal';
+  var langVal  = (typeof window.__lang !== 'undefined' ? window.__lang : 'zh') || 'zh';
+
+  function row(val, cur, label) {
+    var sel = val === cur;
+    return '<div class="dmp-row' + (sel ? ' selected' : '') + '" onclick="' +
+      (arguments[3] || '') + '">' +
+      '<div class="dmp-dot' + (sel ? ' filled' : '') + '"></div>' +
+      label + '</div>';
+  }
+
+  return '<div class="dmp-section">' + t('主题') + '</div>' +
+    row('dark',   themeVal, t('深色'),     "window.setTheme('dark');closeDisplayMenu()") +
+    row('light',  themeVal, t('浅色'),     "window.setTheme('light');closeDisplayMenu()") +
+    row('system', themeVal, t('跟随系统'), "window.setTheme('system');closeDisplayMenu()") +
+    '<hr class="dmp-divider">' +
+    '<div class="dmp-section">' + t('字号') + '</div>' +
+    row('small',  fontVal, t('小'),   "window.setFontSize('small');closeDisplayMenu()") +
+    row('normal', fontVal, t('标准'), "window.setFontSize('normal');closeDisplayMenu()") +
+    row('large',  fontVal, t('大'),   "window.setFontSize('large');closeDisplayMenu()") +
+    '<hr class="dmp-divider">' +
+    '<div class="dmp-section">' + t('语言') + '</div>' +
+    row('zh', langVal, t('简体中文'), "window.setLang('zh');closeDisplayMenu()") +
+    row('en', langVal, 'English',  "window.setLang('en');closeDisplayMenu()");
+}
+
+window.toggleDisplayMenu = function(e) {
+  if (e) e.stopPropagation();
+  var pop = document.getElementById('displayMenuPopover');
+  var btn = document.getElementById('btnDisplayMenu');
+  if (!pop) return;
+  var isOpen = pop.style.display !== 'none';
+  if (isOpen) {
+    pop.style.display = 'none';
+    if (btn) btn.classList.remove('active');
+  } else {
+    pop.innerHTML = _buildDisplayMenuHtml();
+    pop.style.display = 'block';
+    if (btn) btn.classList.add('active');
+  }
+};
+
+window.closeDisplayMenu = function() {
+  var pop = document.getElementById('displayMenuPopover');
+  var btn = document.getElementById('btnDisplayMenu');
+  if (pop) pop.style.display = 'none';
+  if (btn) btn.classList.remove('active');
+};
+
+// 刷新已打开的下拉菜单选中状态（主题/字号/语言变化时调用）
+function updateDisplayMenuState() {
+  var pop = document.getElementById('displayMenuPopover');
+  if (!pop || pop.style.display === 'none') return;
+  pop.innerHTML = _buildDisplayMenuHtml();
+}
+
+// 点击菜单外区域时关闭
+document.addEventListener('click', function(e) {
+  var pop = document.getElementById('displayMenuPopover');
+  var btn = document.getElementById('btnDisplayMenu');
+  if (!pop || pop.style.display === 'none') return;
+  if (!pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) {
+    window.closeDisplayMenu();
+  }
+});
+
+// UI 偏好类 key：保存失败不打断用户（视觉效果已即时生效），静默降级为 console.warn
+var _silentSettingKeys = new Set([
+  'theme', 'font_size',
+  'tray_on_close', 'desktop_notifications', 'page_size', 'date_format',
+  'sidebar_collapsed',
+]);
+window.saveSetting = async function(key, value, inputEl) {
+  try {
+    await window.api.setting.set(key, value);
+    if (key === 'operator_name') currentOperatorName = value || t('当前用户');
+    if (inputEl) inputEl.classList.remove('setting-modified');
+    return true;  // 调用方可 await 并判断成功
+  } catch (e) {
+    if (_silentSettingKeys.has(key)) {
+      // 低频路径：UI 偏好已在本地生效，持久化失败不影响当前使用，静默忽略
+      console.warn('[setting] save failed (silent):', key, e);
+    } else {
+      showToast(t('保存失败'), 'error');
+    }
+    return false;
+  }
+};
+
+// ── B4：页面状态记忆持久化 ──────────────────────────────────────────────────
+// 每页可定义 getPageState_xxx() 返回可序列化状态、applyPageState_xxx(state) 恢复状态。
+// switchPage 离开时自动 save、进入时自动 restore。key 按用户隔离。
+var _pageStateCache = {};
+
+function _pageStateKey(pageId) {
+  var uid = currentUserInfo ? currentUserInfo.id : 0;
+  return 'ui_state:' + uid + ':' + pageId;
+}
+
+window.savePageState = function(pageId) {
+  var getter = window['getPageState_' + pageId];
+  if (typeof getter !== 'function') return;
+  try {
+    var state = getter();
+    if (!state) return;
+    var json = JSON.stringify(state);
+    var key = _pageStateKey(pageId);
+    _pageStateCache[key] = json;
+    window.api.setting.set(key, json).catch(function() {});
+  } catch (e) { console.warn('[pageState] save error', pageId, e); }
+};
+
+window.restorePageState = async function(pageId) {
+  var applier = window['applyPageState_' + pageId];
+  if (typeof applier !== 'function') return;
+  try {
+    var key = _pageStateKey(pageId);
+    var json = _pageStateCache[key];
+    if (!json) {
+      json = await window.api.setting.get(key);
+      if (json) _pageStateCache[key] = json;
+    }
+    if (!json) return;
+    var state = JSON.parse(json);
+    applier(state);
+  } catch (e) { console.warn('[pageState] restore error', pageId, e); }
+};
+
+function _saveLastPage(pageId) {
+  if (!currentUserInfo) return;
+  var key = 'ui_last_page:' + currentUserInfo.id;
+  window.api.setting.set(key, pageId).catch(function() {});
+}
+
+window._restoreLastPage = async function() {
+  if (!currentUserInfo) return null;
+  try {
+    var key = 'ui_last_page:' + currentUserInfo.id;
+    return await window.api.setting.get(key);
+  } catch (e) { return null; }
+};
+
+window.togglePwdVisibility = function(inputId) {
+  var inp = document.getElementById(inputId);
+  if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+};
+
+window.showChangePasswordModal = function() {
+  var pwField = function(id, label, placeholder) {
+    return '<div class="form-group"><label class="form-label">' + label + '</label>' +
+      '<div style="position:relative">' +
+        '<input class="form-input" id="' + id + '" type="password" placeholder="' + placeholder + '" style="padding-right:36px">' +
+        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'' + id + '\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+      '</div></div>';
+  };
+  var body = pwField('cpOldPwd', t('当前密码'), t('输入当前密码')) +
+    pwField('cpNewPwd', t('新密码'), t('输入新密码（至少 8 位）')) +
+    pwField('cpConfirmPwd', t('确认新密码'), t('再次输入新密码'));
+  showModal(t('修改密码'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button><button class="btn btn-primary" onclick="changePassword()">' + t('确认修改') + '</button>');
+};
+
+window.changePassword = async function() {
+  var oldPwd = document.getElementById('cpOldPwd').value;
+  var newPwd = document.getElementById('cpNewPwd').value;
+  var confirmPwd = document.getElementById('cpConfirmPwd').value;
+  if (!oldPwd || !newPwd) { showToast(t('请填写密码'), 'error'); return; }
+  if (newPwd !== confirmPwd) { showToast(t('两次输入的新密码不一致'), 'error'); return; }
+  if (newPwd.length < 8) { showToast(t('新密码至少 8 位'), 'error'); return; }
+  try {
+    var result = await window.api.auth.changeOwnPassword(oldPwd, newPwd);
+    if (result && result.ok) {
+      closeModal();
+      showToast(t('密码修改成功'), 'success');
+    } else {
+      showToast((result && result.errorMsg) || t('旧密码错误，修改失败'), 'error');
+    }
+  } catch (e) { showToast(t('密码修改失败: ') + (e.message || ''), 'error'); }
+};
+
+window.switchPage = switchPage;
+
+// ── 大模型队列状态指示器 ─────────────────────────────────────────────────────
+
+// 更新顶栏队列气泡
+function updateMqIndicator(status) {
+  var el = document.getElementById('mqIndicator');
+  var txt = document.getElementById('mqIndicatorText');
+  if (!el || !txt) return;
+  var processing = status && status.processing;
+  var waiting = (status && status.waiting) ? status.waiting.length : 0;
+  if (!processing && waiting === 0) {
+    el.style.display = 'none';
+    return;
+  }
+  el.style.display = 'flex';
+  if (processing) {
+    txt.textContent = waiting > 0
+      ? t('分析中 · 排队 ') + waiting
+      : t('分析中');
+  } else {
+    txt.textContent = t('排队 ') + waiting;
+  }
+}
+
+// 主进程通知任务完成
+function onModelCallComplete(result) {
+  if (!result) return;
+  var taskId = result.taskId;
+  // 刷新当前页任务列表（如果在任务中心）
+  if (typeof renderTaskCenter === 'function' && currentPage === 'page-task-center') {
+    renderTaskCenter();
+  }
+  if (result.success) {
+    // #22：不再无条件强制跳转决策中心（不管在哪页都跳，很打扰）。任务已由状态机置「未读」，
+    // 决策分析中心列表会显示未读点提醒；这里只给非打扰式 toast，由用户自行前往。
+    showToast(t('任务 #') + taskId + t(' 分析完成，已在决策分析中心待决策'), 'success', 4000);
+    // 若用户当前正停在决策/任务中心，刷新让未读点即时显现
+    if (typeof renderDecisionCenter === 'function' && currentPage === 'page-decision-center') {
+      renderDecisionCenter();
+    }
+  } else {
+    var errMsg = result.error_message || t('未知错误');
+    showToast(t('任务 #') + taskId + t(' 分析失败'), 'error', 4000);
+    showModal(
+      t('模型分析失败 — 任务 #') + taskId,
+      '<div style="display:flex;flex-direction:column;gap:12px">' +
+        '<div style="padding:12px;background:rgba(220,38,38,0.08);border-radius:8px;border-left:4px solid var(--danger,#E24B4A);' +
+          'font-size:13px;color:var(--danger,#c0392b);line-height:1.7;word-break:break-all">' +
+          escapeHtml(errMsg) +
+        '</div>' +
+        '<div style="font-size:12px;color:var(--text-secondary);line-height:1.7">' +
+          '<b>' + t('排查思路：') + '</b><br>' +
+          t('① 确认「模型配置中心」中已配置并启用大模型') + '<br>' +
+          t('② 确认「提示词中心」中对应任务类型有已启用的模板') + '<br>' +
+          t('③ 确认 API Key 正确且账户有余额') + '<br>' +
+          t('④ 若提示"响应解析失败"，请检查提示词输出格式要求') +
+        '</div>' +
+      '</div>',
+      '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
+      '<button class="btn btn-primary" onclick="closeModal();retryCallModelDirect(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('refresh', { size: 14 }) + t('重新加入队列') + '</button>'
+    );
+  }
+}
+
+// 点击队列指示器显示当前队列详情
+window.showQueueStatus = async function() {
+  try {
+    var status = await window.api.model.queueStatus();
+    var processing = status && status.processing;
+    var waiting = (status && status.waiting) ? status.waiting : [];
+    var body = '<div style="font-size:calc(13px * var(--font-scale))">';
+    if (processing) {
+      body +=
+        '<div style="margin-bottom:16px;padding:14px 16px;background:color-mix(in srgb,var(--accent) 8%,var(--bg-secondary));' +
+        'border-radius:var(--radius-md,8px);border:1px solid color-mix(in srgb,var(--accent) 35%,var(--border))">' +
+          '<div style="display:flex;align-items:center;gap:8px;font-size:calc(11px * var(--font-scale));font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--accent);margin-bottom:10px">' +
+            '<span class="spinner" style="width:12px;height:12px;border-width:2px;margin:0;flex-shrink:0"></span>' + t('正在处理') +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(14px * var(--font-scale));font-weight:700;font-family:var(--font-mono);color:var(--accent)">' + icon('activity',{size:14}) + t('任务 #') + processing.taskId + '</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + icon('user',{size:12}) + escapeHtml(processing.operatorName) + '</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + icon('clock',{size:11}) + formatDate(processing.addedAt) + '</span>' +
+          '</div>' +
+        '</div>';
+    }
+    if (waiting.length > 0) {
+      body += '<div style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border)">' +
+        icon('list',{size:13}) + t('等待队列') + ' <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);background:var(--bg-tertiary);padding:0 6px;border-radius:10px">' + waiting.length + '</span></div>';
+      waiting.forEach(function(item, idx) {
+        body +=
+          '<div style="padding:8px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-sm,6px);margin-bottom:6px;display:flex;align-items:center;gap:10px">' +
+            '<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--bg-tertiary);color:var(--text-muted);font-size:calc(11px * var(--font-scale));font-family:var(--font-mono);flex-shrink:0">' + (idx + 1) + '</span>' +
+            '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;font-family:var(--font-mono);color:var(--text-primary)">' + t('任务 #') + item.taskId + '</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-left:auto">' + icon('user',{size:11}) + escapeHtml(item.operatorName) + '</span>' +
+          '</div>';
+      });
+    }
+    if (!processing && waiting.length === 0) {
+      body += '<div style="padding:32px 16px;text-align:center">' +
+        '<div style="color:var(--success);margin-bottom:10px">' + icon('check',{size:32,color:'var(--success)'}) + '</div>' +
+        '<div style="font-weight:600;font-size:calc(14px * var(--font-scale));margin-bottom:4px">' + t('队列空闲') + '</div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('当前无大模型调用任务在排队') + '</div>' +
+        '</div>';
+    }
+    body += '</div>';
+    showModal(t('大模型调用队列'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>', true);
+  } catch (e) {
+    showToast(t('获取队列状态失败'), 'error');
+  }
+};
+// ────────────────────────────────────────────────────────────────────────────
+
+// ── issue 2.2：列表表格横向滚动统一兜底 ──────────────────────────────────────
+// 很多页面的 .gw-table/.data-table 未像「分析任务中心」那样套 .table-wrapper，窄窗口下
+// 单元格换行、且没有左右滚动轴。此处集中用 MutationObserver 监听页面区新加入的列表表格，
+// 若其祖先链上没有横向滚动容器，则自动用 .data-table-wrapper 包裹一层（幂等，带标记防重入）。
+(function installTableScrollAutowrap() {
+  function alreadyScrollable(tableEl) {
+    var p = tableEl.parentElement, depth = 0;
+    while (p && depth < 4) {
+      if (p.classList && (p.classList.contains('table-wrapper') || p.classList.contains('data-table-wrapper'))) return true;
+      var ovx = '';
+      try { ovx = getComputedStyle(p).overflowX; } catch (e) {}
+      if (ovx === 'auto' || ovx === 'scroll') return true;
+      p = p.parentElement; depth++;
+    }
+    return false;
+  }
+  function wrapTable(tableEl) {
+    if (!tableEl || tableEl.getAttribute('data-scroll-wrapped') === '1') return;
+    if (!tableEl.parentNode) return;
+    if (alreadyScrollable(tableEl)) { tableEl.setAttribute('data-scroll-wrapped', '1'); return; }
+    var wrap = document.createElement('div');
+    wrap.className = 'data-table-wrapper';
+    wrap.setAttribute('data-auto-table-wrap', '1');
+    tableEl.parentNode.insertBefore(wrap, tableEl);
+    wrap.appendChild(tableEl);
+    tableEl.setAttribute('data-scroll-wrapped', '1');
+  }
+  function scan(root) {
+    if (!root.querySelectorAll) return;
+    var tables = root.querySelectorAll('table.gw-table, table.data-table');
+    for (var i = 0; i < tables.length; i++) wrapTable(tables[i]);
+  }
+  function start() {
+    var host = document.getElementById('app') || document.body;
+    if (!host) return;
+    scan(document);
+    var mo = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var added = muts[i].addedNodes;
+        for (var j = 0; j < added.length; j++) {
+          var n = added[j];
+          if (!n || n.nodeType !== 1) continue;
+          if (n.matches && (n.matches('table.gw-table') || n.matches('table.data-table'))) wrapTable(n);
+          else scan(n);
+        }
+      }
+    });
+    mo.observe(host, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+
+// ── 全局数值归一化：失焦时自动补前导 0（".5"→"0.5"，"-.5"→"-0.5"）──────────────
+(function() {
+  document.addEventListener('focusout', function(e) {
+    var el = e.target;
+    if (!el || el.tagName !== 'INPUT') return;
+    var isNumericInput =
+      el.getAttribute('inputmode') === 'decimal' ||
+      el.type === 'number' ||
+      el.classList.contains('grid-input') ||
+      (el.parentElement && el.parentElement.classList.contains('value-unit-box'));
+    if (!isNumericInput) return;
+    var v = el.value;
+    if (!v) return;
+    var changed = false;
+    if (/^\./.test(v)) { el.value = '0' + v; changed = true; }
+    else if (/^-\./.test(v)) { el.value = '-0' + v.slice(1); changed = true; }
+    if (changed) {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      if (typeof window.checkInputRange === 'function') window.checkInputRange(el);
+    }
+  }, true);
+})();
+// ────────────────────────────────────────────────────────────────────────────

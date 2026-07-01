@@ -1,0 +1,261 @@
+工智策·系统全栈架构优化与工业工效学 UI 设计永久规范书
+目录
+引言与规范愿景
+第一部分：后端架构级深度优化蓝图
+2.1 预测可信度重构（物理守恒算子与 OOD 检测）
+2.2 脱敏恢复边界加固（无量纲化同构与 FPE 沙箱）
+2.3 专家反馈闭环深化（动态 Few-Shot 与贝叶斯 DAG）
+第二部分：前端工业工效学 UI 设计系统
+3.1 空间布局架构（Dashboard Shell）
+3.2 工业级设计令牌字典（Design Tokens）
+3.3 抗疲劳与防错觉视觉公理（CSS 规约）
+3.4 原生组件化工程实现（Native Template Factory）
+第三部分：演进路线与研发落地优先级
+1. 引言与规范愿景
+在化工、制药等重资产、高危实体工业场景中，AI 辅助决策系统不仅要解决“算得快、算得准”的问题，更要解决“算错了如何安全拦截”和“如何保障高负荷下人类操作员的读取零失误”的问题。
+本系统架构规范书旨在提供一套零新增硬件成本、利用现有单机算力（CPU）和轻量存储（SQLite）的终极加固方案。
+在后端，我们跨越统计学的“相关性”黑盒，引入物理学的第一性原理与密码学的数学同构，建立坚不可摧的逻辑边界。
+在前端，我们摒弃市面上轻浮、高发光的“AI 味演示特效”，全面落实 ISA-101 高性能人机界面标准，针对研究人员和总工的长期注视需求进行无光晕、防视觉错觉的纯净重构。
+2. 第一部分：后端架构级深度优化蓝图
+2.1 预测可信度重构（物理守恒算子与 OOD 检测）
+2.1.1 物理守恒算子约束 (Physics-Informed Constraints)
+机器学习模型（如多目标 XGBoost）天生缺乏对客观世界的物理感知，容易输出“质量不守恒”或违背热力学定律的荒谬预测值。
+核心算法机制：在 Python 端（ml_server.py）预测模块中，引入一个基于 scipy.optimize 的轻量级物理边界校验器。
+数学边界约束定义：
+在系统建模时，允许工艺研究人员在 process_metric_definitions 表中预定义节点参数的守恒方程式。例如，某化学反应单元必须严格满足：
+工程执行链路：
+XGBoost 模型预测输出基础数值以及基于分位数回归的置信区间 。
+预测值不直接回传，而是作为约束求解器的边界条件（Bounds）。
+求解器在此置信区间内执行二次规划或非线性优化，寻找严格满足守恒方程的最优折中点作为最终预测值。若置信区间内无法找到满足守恒律的物理点，直接触发“物理阻断”，系统报警并拒绝本次预测。
+2.1.2 拓扑流形边界与 OOD (分布外) 检测
+为了防止系统对完全未经历过的极端未知工况强行进行“高置信度插值预测”，系统必须具备“知道自己不知道”的能力。
+工程落地：在本地 Python 端执行模型训练（/train）时，系统利用 scikit-learn 自动并行训练一个孤立森林 (Isolation Forest) 算子，用于勾勒当前训练数据集的高维特征空间流形拓扑边界。
+拦截机制：当进行实时工艺推断（/predict）时，输入参数向量首先经过孤立森林检测。若判定为异常点（OOD 数据），系统立即硬拦截，拒绝后续的 XGBoost 计算与 LLM 调用，并向前端发送核心报警信息，告知操作员系统已处于未知工况区，自动切回人工经验控制模式。
+2.2 脱敏恢复边界加固（无量纲化同构与 FPE 沙箱）
+2.2.1 基于白金汉  定理的无量纲化同构脱敏
+传统的仿射变换 () 存在重大缺陷：化工装置物理极值范围有限（如纯度必定 ），攻击者通过联立多次外发的数据包极易反推破解出偏移盐。更致命的是，完全抹去数值尺度的大范围加密会使 LLM 丧失化工工艺常识，降低诊断质量。
+核心算法机制：引入流体力学与热物理学中经典的白金汉  定理（Buckingham  Theorem）。在 DesensitizationPipeline 管道中，将绝对物理参数转换为无量纲特征数或相对偏离度。
+脱敏转化公式：
+运行机制：外发给外部大模型的数据不包含任何绝对温度和压力，而是呈现为无量纲的相对偏移值（例如：VAR-9A2F（核心反应单元热力学偏移度）：+0.85）。
+业务价值：在数学上达到单向抗哈希的极高安全性（缺乏设计目标与极限基准值，外部截获者绝无可能还原出真实工况）；同时，LLM 能够完美理解 “ 意味着该工艺点已逼近临界高危上限”，诊断推理的专业度和精准度不发生任何衰减。
+2.2.2 格式保留加密 (FPE) 与物理极值沙箱
+FPE 字符加固：针对设备位号、物料编码等（如 R-102A），引入 FF3 格式保留加密算法。密文形式依然严格保持为 X-945K 等相同字符格式。网关还原时，采用严格的 UUID 强锚点机制，只认 ID，绝不依赖大模型返回的文本拼写，从根本上杜绝大模型格式幻觉引发的还原崩溃。
+本地物理沙箱拦截：当大模型返回的推荐优化动作经过还原管道还原为真实参数后，必须通过 RuleEngineService.checkPostRecommendation() 机制。系统查询 SQLite 本地库 process_metric_definitions 中该字段设计的最大物理安全极值。一旦还原值越界，立即自动将该推荐卡片的 risk_level 强制变更为 high，并在界面挂载物理红线告警，阻止事故发生。
+2.3 专家反馈闭环深化（动态 Few-Shot 与贝叶斯 DAG）
+2.3.1 结构化驳回原因与动态 Few-Shot 注入
+机制设计：在不增加本地 GPU 算力微调模型的底线条件下，通过廉价的本地文本检索，实现对私有或共有大模型行为的定向“纠偏”。
+执行链路：
+专家在 page-decision-center 点击驳回某条 AI 推荐动作时，前端弹窗强制其勾选结构化原因（如：超越当前机泵安全裕度、催化剂已进入活性末期，无法承受此温差、排产周期限制）。
+驳回记录连同其工况参数作为“对齐偏好数据”存入 SQLite 的 case_reviews 库。
+当下一次再次触发大模型调用（model.callModel）时，主程序根据相似度检索，提取相似工况下曾被专家驳回的历史教训。
+系统将这些历史教训动态拼装为 System Prompt 的额外约束条件（Few-Shot）发送。例如：“警告：在历史上类似工况下，曾有模型建议【提高进料量】，被工艺总工以【泵体老化安全裕度不足】为由驳回。请在本次分析中严禁给出提升进料量的动作，改为从温差和配比维度进行优化。”
+2.3.2 贝叶斯有向无环图 (DAG) 因果引擎
+图论架构：在本地 SQLite 中，建立因果拓扑关系表 causal_graph_edges。初始化基于厂区 P&ID 管道仪表流程图建立物理因果链。
+贝叶斯信念更新 (Bayesian Belief Updating)：每一次专家的“采纳”或“驳回”，都会反向更新因果图中关联边的概率权重。多次被驳回的调控通路，其因果权重会被强行下调并生成“工艺阻断规则”，直接从规则引擎层面在推荐输出前予以拦截，实现系统越用越像厂区“老总工”的自我进化特征。
+3. 第二部分：前端工业工效学 UI 设计系统
+长时间、高强度的工业参数核对与决策分析，极易引发工程师的“晶状体调节疲劳”、“视线跳行误读”和“数字识别错觉”（如误将 0 认作 O，将 8 认作 B，或因高对比度荧光字在视网膜残留余像）。
+本 UI 系统严格依据 ISA-101 工业高性能人机界面规范 重构。
+3.1 空间布局架构（Dashboard Shell）
+为了适应后续不断叠加的业务模块（如能耗监控、安全审计、催化剂活性预测等），彻底废弃横向顶部 Tab。全局升级为左侧垂直导航（Sidebar，可折叠） + 顶部状态栏（Header） + 独立工作容器（Workspace） 的经典自适应壳层架构。
++-----------------------------------------------------------------------+
+|  LOGO  工智策·决策网关 V2.0            [系统状态: 正常]   🌙 ☀️  |  <-- Header
++--------+--------------------------------------------------------------+
+| 📦 发包|                                                              |
+| ⚖️ 决策|                                                              |
+| ⚙️ 配置|                                                              |
+| 📝 模板|                  动态工作区（Workspace）                     |
+|        |                                                              |
+| ⚡ 能耗|             (所有模块在此独立渲染，互不影响)                 |
+| 🛡️ 审计|                                                              |
+|        |                                                              |
++--------+--------------------------------------------------------------+
+  ^
+Sidebar (宽度 240px / 折叠 64px)
+3.2 工业级设计令牌字典（Design Tokens）
+本字典为前端系统的“黄金宪法”。后续任何模块开发，必须统一调用以下 CSS 变量，严禁写死数值或硬编码色值。
+:root {
+  /* --- 色彩令牌：消除光晕效应与视网膜残像的消光微纳冷灰体系 --- */
+  --color-bg-base:      #14171E; /* 最底层消光吸光碳黑 */
+  --color-bg-surface:   #1C1F2A; /* 标准卡片、面板背景色 */
+  --color-bg-elevated:  #252936; /* 悬停、下拉、弹窗背景色 */
+  
+  --color-border-subtle: rgba(255, 255, 255, 0.04); /* 极弱无感对齐格线 */
+  --color-border-base:   rgba(255, 255, 255, 0.08); /* 标准边界分割线 */
+  
+  --color-text-primary: #DDE3EC; /* 核心工艺数字、重要标题 (消光乳白) */
+  --color-text-regular: #94A1B5; /* 正文、参数描述、键值对标签 */
+  --color-text-muted:   #5C6A7F; /* 占位符、数据单位、非核心注释 */
+
+  /* --- ISA-101 规范语义状态色：平时一片灰，有事一眼瞅 --- */
+  --color-status-safe:     #10B981; /* 正常/就绪/执行成功 (静默正绿) */
+  --color-status-warning:  #EAB308; /* 偏离预警/中度风险/P2-P3 (温和琥珀黄) */
+  --color-status-critical: #F43F5E; /* 物理阻断/极高危/P1 (冷调暗红) */
+  --color-status-info:     #3B82F6; /* AI建议/系统提示/配置引导 (消光工业蓝) */
+
+  /* --- 几何、字体与空间节奏 --- */
+  --font-family-base: "Inter", -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  --font-family-mono: "JetBrains Mono", "Roboto Mono", "Courier New", monospace; /* 物理防错觉数字 */
+  
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 22px;
+  
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  
+  --radius-md: 6px;
+  --shadow-base: 0 4px 16px rgba(0, 0, 0, 0.35); /* 沉稳的吸光重阴影，绝无多余外发光 */
+}
+3.3 抗疲劳与防错觉视觉公理（CSS 规约）
+研究人员长时间注视密集工艺参数表时，视线极易发生横向或纵向跳行。
+/* --- 1. 基础应用 --- */
+body {
+  background: var(--color-bg-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-base);
+  -webkit-font-smoothing: antialiased; /* 保证边缘在低分辨显示器下绝对锐利 */
+}
+
+/* --- 2. 核心数字及参数数值区强制等宽对齐规约 --- */
+.industrial-value {
+  font-family: var(--font-family-mono);
+  font-variant-numeric: tabular-nums lining-nums; /* 彻底锁定字符宽度与基线，防止数值刷新时抖动 */
+  letter-spacing: -0.01em;
+  text-align: right; /* 所有表格、卡片数值强制右对齐，便于快速肉眼扫描量级差别 */
+}
+
+/* --- 3. 表格斑马纹与十字交叉追踪 (High-Performance Table) --- */
+.gw-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.gw-table tr:nth-child(even) td {
+  background-color: rgba(255, 255, 255, 0.01); /* 极低对比度斑马纹，防视觉疲劳 */
+}
+
+.gw-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+  transition: background-color 0.1s ease;
+}
+
+/* 悬停时淡淡微光，为眼球晶状体提供天然的横向视线对齐导轨 */
+.gw-table tr:hover td {
+  background-color: rgba(59, 130, 246, 0.08) !important;
+  color: #FFFFFF;
+}
+
+/* 单位视觉降级：防止单位字符宽度喧宾夺主 */
+.gw-table td.unit-col,
+.data-unit {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  text-align: left;
+}
+
+/* --- 4. 工艺推荐卡片规范 (ISA-101 报警弱化) --- */
+.gw-rec-card {
+  position: relative;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  box-shadow: var(--shadow-base);
+  margin-bottom: var(--space-sm);
+  overflow: hidden;
+}
+
+/* 废弃全红、全黄等刺眼的大卡片色块。卡片一律保持中性冷灰底，仅在左侧保留 4px 指示条 */
+.gw-rec-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--color-status-info); /* 默认常规优化建议 */
+}
+
+.gw-rec-card.p1::before { background: var(--color-status-critical); } /* 高危调控 */
+.gw-rec-card.p2::before { background: var(--color-status-warning); }  /* 预警调控 */
+.gw-rec-card.p4::before { background: var(--color-status-safe); }     /* 达标恢复 */
+3.4 原生组件化工程实现（Native Template Factory）
+在大数据量频繁刷新的渲染场景下，禁止在 JavaScript 中手写拼凑长串 innerHTML（极易导致页面重绘抖动、内存泄漏与 DOM 错乱）。必须强制套用 HTML5 <template> 实例化工厂方案。
+步骤 1：在 index.html 底部隐蔽区声明组件模板
+<!-- 核心工艺参数表格行模板 -->
+<template id="tpl-metric-row">
+  <tr>
+    <td class="metric-name" style="text-align: left; color: var(--color-text-regular); font-weight: 500;"></td>
+    <td class="metric-value industrial-value" style="color: var(--color-text-primary);"></td>
+    <td class="metric-unit unit-col"></td>
+  </tr>
+</template>
+步骤 2：在 app.js 中构建统一实例化工厂函数
+/**
+ * 永久可复用的工艺参数表格行实例化工厂
+ * @param {string} name - 工艺参数脱敏或真实物理名
+ * @param {string|number} value - 实测参数数值
+ * @param {string} unit - 物理量单位 (如 °C, MPa, kg/h)
+ * @returns {HTMLElement} 标准 DOM 节点，可直接 appendChild 挂载
+ */
+function createMetricRow(name, value, unit) {
+  const tpl = document.getElementById('tpl-metric-row');
+  // 克隆模板内部片段
+  const clone = tpl.content.cloneNode(true); 
+  
+  // 安全填充文本，彻底阻断任何 XSS 注入风险
+  clone.querySelector('.metric-name').textContent = name;
+  clone.querySelector('.metric-value').textContent = value;
+  clone.querySelector('.metric-unit').textContent = unit;
+  
+  return clone;
+}
+
+// 业务模块调用样例：
+// const row = createMetricRow('重整反应器一炉入口温度', '318.5', '°C');
+// document.querySelector('#metrics-table-body').appendChild(row);
+4. 第三部分：演进路线与研发落地优先级
+由于本技术白皮书规划的全部优化方案均基于底层数学与密码学同构、第一性原理解析求解器、以及纯 CSS/原生 JS 组件重构，因此项目落地不需要采购任何额外的 GPU 或高配服务器。
+开发团队应按照以下优先度（Phase）稳步推进系统升级：
+规范编制完毕。 遵循本技术标准书，将使《工智策》系统拥有可与西门子、横河等顶级工业仪表终端并肩的严谨度、安全度与极佳的工业美学呈现。
+文档版本 | 机密层级 | 编制部门 | 适用范围
+V2.0 (全栈演进终版) | 企业内部核心技术资产 | 系统架构与工业工效学联合研究组 | 工智策主程序、CdpGateway 及后续扩展模块
+开发阶段 | 优化改造项 | 影响的核心模块 | 硬件增量成本 | 核心护城河价值
+Phase 1
+
+(立即执行) | UUID 强锚点分离加密
+
++ SQLite 物理极值沙箱 | CdpGateway
+
+DesensitizationPipeline
+
+RuleEngineService | 0 | 彻底斩断大模型拼写幻觉对系统还原管道造成的脆性破坏，系统可用率达 99.99%。
+Phase 1
+
+(立即执行) | 结构化驳回原因
+
++ 动态 Few-Shot 历史注入 | page-decision-center
+
+TaskContextBuilder | 0 | 免算力微调实现大模型对车间老专家控制偏好、设备隐藏约束的动态学习。
+Phase 2
+
+(中期迭代) | 无量纲特征转换脱敏 | DesensitizationPipeline
+
+提示词模板库 | 0 | 攻克密码学中“统计反推破解”这一核心痛点，达到极佳的化工配方级保密水平。
+Phase 2
+
+(中期迭代) | 孤立森林 (OOD) 分布外检测 | Python 算法服务端 (ml_server.py) | 0 | 建立系统安全硬拦截机制，使得 AI 具备“在极端未知工况下主动拒绝推断”的健全理性。
+Phase 3
+
+(长期壁垒) | 物理守恒算子 (SciPy)
+
++ 因果 DAG 引擎 | Python 算法服务端
+
+SQLite 拓扑图关系表 | 0 | 跨越“黑盒相关性统计”盲区，使系统具备极强的物理第一性原理壁垒，确立同行难以逾越的核心竞争优势。

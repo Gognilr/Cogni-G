@@ -1,0 +1,1200 @@
+{
+  "manifest": {
+    "pack_id": "builtin-ammonia",
+    "pack_name": "合成氨标准装置（预制模板）",
+    "industry": "ammonia_synthesis",
+    "version": "1.0.0",
+    "created_by": "CogniGraph 预制",
+    "schema_version": 1,
+    "process_code": "ammonia",
+    "created_at": "2026-06-22T01:09:11.858Z"
+  },
+  "payload": {
+    "equipment_classes": [
+      {
+        "class_code": "ammonia_converter",
+        "class_name": "氨合成塔",
+        "icon": "🏗️",
+        "sort_order": 91,
+        "attr_template": [
+          {
+            "key": "catalyst_volume_m3",
+            "label": "催化剂装填量",
+            "unit": "m³",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "beds_count",
+            "label": "催化床层数",
+            "unit": "层",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "syngas_in",
+          "product_out",
+          "quench_gas"
+        ]
+      },
+      {
+        "class_code": "syngas_compressor",
+        "class_name": "合成气压缩机",
+        "icon": "⚙️",
+        "sort_order": 92,
+        "attr_template": [
+          {
+            "key": "rated_power_kw",
+            "label": "额定功率",
+            "unit": "kW",
+            "type": "number",
+            "required": true
+          },
+          {
+            "key": "stages",
+            "label": "压缩段数",
+            "unit": "段",
+            "type": "number",
+            "required": false
+          }
+        ],
+        "ports": [
+          "gas_in",
+          "gas_out"
+        ]
+      }
+    ],
+    "area_defs": [
+      {
+        "area_code": "NH3-SYN",
+        "area_name": "合成气制备区",
+        "area_segment": 1,
+        "sort_order": 1
+      },
+      {
+        "area_code": "NH3-RXN",
+        "area_name": "氨合成区",
+        "area_segment": 2,
+        "sort_order": 2
+      },
+      {
+        "area_code": "NH3-SEP",
+        "area_name": "冷凝分离区",
+        "area_segment": 3,
+        "sort_order": 3
+      },
+      {
+        "area_code": "NH3-PURGE",
+        "area_name": "弛放气回收区",
+        "area_segment": 4,
+        "sort_order": 4
+      }
+    ],
+    "stage_defs": [
+      {
+        "stage_code": "NH3-SYN-COMP",
+        "stage_name": "合成气压缩",
+        "area_code": "NH3-SYN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "NH3-RXN-CONV",
+        "stage_name": "氨合成",
+        "area_code": "NH3-RXN",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "NH3-SEP-COND",
+        "stage_name": "氨冷凝分离",
+        "area_code": "NH3-SEP",
+        "sort_order": 1
+      },
+      {
+        "stage_code": "NH3-PURGE-REC",
+        "stage_name": "弛放气回收",
+        "area_code": "NH3-PURGE",
+        "sort_order": 1
+      }
+    ],
+    "raw_material_catalog": [
+      {
+        "material_code": "RM-NH3-SYNGAS",
+        "material_name": "精制合成气",
+        "material_category": "气体原料",
+        "default_unit": "Nm³",
+        "description": "氢氮合成气（脱碳甲烷化后）",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "nh3_rm_syngas_h2",
+            "field_name": "氢含量",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "nh3_rm_syngas_ch4",
+            "field_name": "甲烷残留",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "product_defs": [
+      {
+        "product_code": "PROD-NH3-LIQUID",
+        "product_name": "液氨",
+        "product_type": "product",
+        "default_unit": "t",
+        "description": "产品液氨",
+        "sort_order": 1,
+        "metrics": [
+          {
+            "field_code": "nh3_prod_liquid_purity",
+            "field_name": "液氨纯度",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "nh3_prod_liquid_water",
+            "field_name": "含水",
+            "unit": "μg/g",
+            "sort_order": 2
+          },
+          {
+            "field_code": "nh3_prod_liquid_oil",
+            "field_name": "含油",
+            "unit": "μg/g",
+            "sort_order": 3
+          }
+        ]
+      },
+      {
+        "product_code": "PROD-NH3-PURGE",
+        "product_name": "弛放气",
+        "product_type": "intermediate",
+        "default_unit": "Nm³",
+        "description": "排出弛放气（含 H2/Ar 可回收）",
+        "sort_order": 2,
+        "metrics": [
+          {
+            "field_code": "nh3_prod_purge_h2",
+            "field_name": "H2 含量",
+            "unit": "%",
+            "sort_order": 1
+          },
+          {
+            "field_code": "nh3_prod_purge_ar",
+            "field_name": "Ar 含量",
+            "unit": "%",
+            "sort_order": 2
+          }
+        ]
+      }
+    ],
+    "field_dictionary": [
+      {
+        "field_code": "nh3_synth_temp",
+        "field_name": "氨合成塔温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "high",
+        "safe_range_min": 400,
+        "safe_range_max": 500,
+        "description": "氨合成塔催化床层温度，平衡转化率与催化剂寿命"
+      },
+      {
+        "field_code": "nh3_synth_pressure",
+        "field_name": "氨合成压力",
+        "unit": "MPa",
+        "field_category": "process",
+        "standard_field_type": "pressure",
+        "sensitivity_level": "high",
+        "safe_range_min": 15,
+        "safe_range_max": 30,
+        "description": "氨合成系统高压，高压有利于平衡正向"
+      },
+      {
+        "field_code": "nh3_h2_n2_ratio",
+        "field_name": "氢氮比",
+        "unit": "",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "high",
+        "safe_range_min": 2.8,
+        "safe_range_max": 3.2,
+        "description": "合成气氢氮摩尔比，理论值 3:1"
+      },
+      {
+        "field_code": "nh3_space_velocity",
+        "field_name": "空速",
+        "unit": "h⁻¹",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 8000,
+        "safe_range_max": 20000,
+        "description": "合成塔空速"
+      },
+      {
+        "field_code": "nh3_recycle_inert",
+        "field_name": "循环气惰性气含量",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 15,
+        "description": "循环气中甲烷/氩等惰性气含量，过高需放空"
+      },
+      {
+        "field_code": "nh3_converter_outlet_nh3",
+        "field_name": "合成塔出口氨浓度",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 12,
+        "safe_range_max": 20,
+        "description": "合成塔出口气氨含量"
+      },
+      {
+        "field_code": "nh3_ammonia_net",
+        "field_name": "氨净值",
+        "unit": "%",
+        "field_category": "process",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 10,
+        "safe_range_max": 18,
+        "description": "单程氨净值（出口-入口氨浓度差），核心效率指标"
+      },
+      {
+        "field_code": "nh3_cat_bed_temp_spread",
+        "field_name": "各段催化剂床层温差",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": 20,
+        "safe_range_max": 80,
+        "description": "段间温差反映催化剂活性分布"
+      },
+      {
+        "field_code": "nh3_compressor_power",
+        "field_name": "压缩机功率",
+        "unit": "kW",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "low",
+        "safe_range_min": 2000,
+        "safe_range_max": 20000,
+        "description": "合成气压缩机功率消耗"
+      },
+      {
+        "field_code": "nh3_condenser_temp",
+        "field_name": "氨冷凝温度",
+        "unit": "℃",
+        "field_category": "process",
+        "standard_field_type": "temperature",
+        "sensitivity_level": "medium",
+        "safe_range_min": -20,
+        "safe_range_max": -5,
+        "description": "氨冷凝器出口温度"
+      },
+      {
+        "field_code": "nh3_purge_rate",
+        "field_name": "弛放气量",
+        "unit": "Nm³/h",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": 100,
+        "safe_range_max": 2000,
+        "description": "弛放气放空量（排惰性气）"
+      },
+      {
+        "field_code": "nh3_rm_syngas_h2",
+        "field_name": "合成气氢含量",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 70,
+        "safe_range_max": 76,
+        "description": "精制合成气氢含量"
+      },
+      {
+        "field_code": "nh3_rm_syngas_ch4",
+        "field_name": "合成气甲烷残留",
+        "unit": "%",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 2,
+        "description": "合成气甲烷残留（惰性）"
+      },
+      {
+        "field_code": "nh3_rm_syngas_co",
+        "field_name": "合成气 CO 残留",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 0,
+        "safe_range_max": 10,
+        "description": "甲烷化后合成气 CO 残留（毒化催化剂）"
+      },
+      {
+        "field_code": "nh3_rm_syngas_h2o",
+        "field_name": "合成气水含量",
+        "unit": "μg/g",
+        "field_category": "raw_material",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "合成气脱水后水分残留"
+      },
+      {
+        "field_code": "nh3_prod_liquid_purity",
+        "field_name": "液氨纯度",
+        "unit": "%",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "high",
+        "safe_range_min": 99.5,
+        "safe_range_max": 99.9,
+        "description": "产品液氨纯度，核心质量指标"
+      },
+      {
+        "field_code": "nh3_prod_liquid_water",
+        "field_name": "液氨含水",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 500,
+        "description": "液氨中水分含量"
+      },
+      {
+        "field_code": "nh3_prod_liquid_oil",
+        "field_name": "液氨含油",
+        "unit": "μg/g",
+        "field_category": "product",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "medium",
+        "safe_range_min": 0,
+        "safe_range_max": 5,
+        "description": "液氨中油含量"
+      },
+      {
+        "field_code": "nh3_prod_purge_h2",
+        "field_name": "弛放气氢含量",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 40,
+        "safe_range_max": 65,
+        "description": "弛放气中残余氢含量（可回收）"
+      },
+      {
+        "field_code": "nh3_prod_purge_ar",
+        "field_name": "弛放气氩含量",
+        "unit": "%",
+        "field_category": "intermediate",
+        "standard_field_type": "concentration",
+        "sensitivity_level": "low",
+        "safe_range_min": 5,
+        "safe_range_max": 15,
+        "description": "弛放气中氩含量"
+      }
+    ],
+    "field_classification": [
+      {
+        "field_code": "nh3_synth_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_synth_pressure",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_h2_n2_ratio",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_space_velocity",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_recycle_inert",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_converter_outlet_nh3",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_ammonia_net",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_cat_bed_temp_spread",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_compressor_power",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_condenser_temp",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_purge_rate",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "工艺操作参数——可逆脱敏"
+      },
+      {
+        "field_code": "nh3_rm_syngas_h2",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_rm_syngas_ch4",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_rm_syngas_co",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_rm_syngas_h2o",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_prod_liquid_purity",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_prod_liquid_water",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_prod_liquid_oil",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_prod_purge_h2",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "nh3_prod_purge_ar",
+        "field_category": "intermediate",
+        "classification": "B",
+        "notes": "检验/质量指标——可脱敏外发"
+      }
+    ],
+    "industrial_limits": [
+      {
+        "param_code": "nh3_synth_temp",
+        "param_name": "氨合成塔温度",
+        "min_value": 350,
+        "max_value": 550,
+        "unit": "℃"
+      },
+      {
+        "param_code": "nh3_synth_pressure",
+        "param_name": "氨合成压力",
+        "min_value": 10,
+        "max_value": 35,
+        "unit": "MPa"
+      },
+      {
+        "param_code": "nh3_h2_n2_ratio",
+        "param_name": "氢氮比",
+        "min_value": 2.5,
+        "max_value": 3.5,
+        "unit": ""
+      },
+      {
+        "param_code": "nh3_recycle_inert",
+        "param_name": "循环气惰性气含量",
+        "min_value": 0,
+        "max_value": 20,
+        "unit": "%"
+      },
+      {
+        "param_code": "nh3_condenser_temp",
+        "param_name": "氨冷凝温度",
+        "min_value": -35,
+        "max_value": 0,
+        "unit": "℃"
+      },
+      {
+        "param_code": "nh3_rm_syngas_co",
+        "param_name": "合成气 CO 残留",
+        "min_value": 0,
+        "max_value": 20,
+        "unit": "μg/g"
+      },
+      {
+        "param_code": "nh3_ammonia_net",
+        "param_name": "氨净值",
+        "min_value": 5,
+        "max_value": 25,
+        "unit": "%"
+      },
+      {
+        "param_code": "nh3_space_velocity",
+        "param_name": "空速",
+        "min_value": 5000,
+        "max_value": 25000,
+        "unit": "h⁻¹"
+      },
+      {
+        "param_code": "nh3_cat_bed_temp_spread",
+        "param_name": "各段催化剂床层温差",
+        "min_value": 0,
+        "max_value": 120,
+        "unit": "℃"
+      },
+      {
+        "param_code": "nh3_rm_syngas_h2o",
+        "param_name": "合成气水含量",
+        "min_value": 0,
+        "max_value": 10,
+        "unit": "μg/g"
+      }
+    ],
+    "constraint_rules": [
+      {
+        "rule_code": "NH3-RULE-SYNTH-TEMP",
+        "rule_name": "氨合成塔温度安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_synth_temp",
+        "trigger_expression": "nh3_synth_temp < 400 OR nh3_synth_temp > 500",
+        "lower_bound": 400,
+        "upper_bound": 500,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "氨合成塔温度过高会烧结催化剂、过低则反应熄火（活性不足），越限阻断"
+      },
+      {
+        "rule_code": "NH3-RULE-SYNTH-PRESS",
+        "rule_name": "氨合成压力安全边界",
+        "rule_type": "safety_boundary",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_synth_pressure",
+        "trigger_expression": "nh3_synth_pressure < 15 OR nh3_synth_pressure > 30",
+        "lower_bound": 15,
+        "upper_bound": 30,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "氨合成系统高压关联平衡转化率与设备承压安全，越出设计安全边界须阻断并人工复核"
+      },
+      {
+        "rule_code": "NH3-RULE-H2N2",
+        "rule_name": "氢氮比偏离约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_h2_n2_ratio",
+        "trigger_expression": "nh3_h2_n2_ratio < 2.8 OR nh3_h2_n2_ratio > 3.2",
+        "lower_bound": 2.8,
+        "upper_bound": 3.2,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "氢氮比偏离 3:1 化学计量比将降低氨净值与转化率"
+      },
+      {
+        "rule_code": "NH3-RULE-SPACE-VEL",
+        "rule_name": "合成塔空速限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_space_velocity",
+        "trigger_expression": "nh3_space_velocity < 8000 OR nh3_space_velocity > 20000",
+        "lower_bound": 8000,
+        "upper_bound": 20000,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "空速过高单程转化率不足、过低产能受限并影响床层温度分布，偏离窗口提示复核循环量"
+      },
+      {
+        "rule_code": "NH3-RULE-OUTLET-NH3",
+        "rule_name": "合成塔出口氨浓度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_converter_outlet_nh3",
+        "trigger_expression": "nh3_converter_outlet_nh3 < 12 OR nh3_converter_outlet_nh3 > 20",
+        "lower_bound": 12,
+        "upper_bound": 20,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "合成塔出口氨浓度反映单程转化效果，偏离常规区间提示催化剂活性或工况变化"
+      },
+      {
+        "rule_code": "NH3-RULE-BED-SPREAD",
+        "rule_name": "催化剂床层温差限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_cat_bed_temp_spread",
+        "trigger_expression": "nh3_cat_bed_temp_spread < 20 OR nh3_cat_bed_temp_spread > 80",
+        "lower_bound": 20,
+        "upper_bound": 80,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "段间温差反映催化剂活性分布与配气，偏离窗口提示复核冷激配比与催化剂状态"
+      },
+      {
+        "rule_code": "NH3-RULE-COND-TEMP",
+        "rule_name": "氨冷凝温度限值",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_condenser_temp",
+        "trigger_expression": "nh3_condenser_temp < -20 OR nh3_condenser_temp > -5",
+        "lower_bound": -20,
+        "upper_bound": -5,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氨冷凝温度过高氨分离不彻底、过低增加制冷能耗，偏离窗口提示复核制冷系统"
+      },
+      {
+        "rule_code": "NH3-RULE-INERT",
+        "rule_name": "循环气惰性气上限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_recycle_inert",
+        "trigger_expression": "nh3_recycle_inert > 15",
+        "lower_bound": null,
+        "upper_bound": 15,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "循环气惰性气积累过高降低有效分压，须及时放空"
+      },
+      {
+        "rule_code": "NH3-RULE-PURGE-RATE",
+        "rule_name": "弛放气量约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_purge_rate",
+        "trigger_expression": "nh3_purge_rate > 2000",
+        "lower_bound": null,
+        "upper_bound": 2000,
+        "priority_level": "low",
+        "hit_action": "notify",
+        "rule_description": "弛放气放空量过大意味氢气损失增加，提示复核惰性气积累与弛放气回收（氢回收膜/PSA）"
+      },
+      {
+        "rule_code": "NH3-RULE-CO-POISON",
+        "rule_name": "合成气 CO 残留约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_rm_syngas_co",
+        "trigger_expression": "nh3_rm_syngas_co > 10",
+        "lower_bound": null,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "CO 残留会毒化铁触媒催化剂，须确保甲烷化充分"
+      },
+      {
+        "rule_code": "NH3-RULE-SYNGAS-CH4",
+        "rule_name": "合成气甲烷残留约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_rm_syngas_ch4",
+        "trigger_expression": "nh3_rm_syngas_ch4 > 2",
+        "lower_bound": null,
+        "upper_bound": 2,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "合成气甲烷残留为惰性气，过高加剧循环气惰性积累与弛放损失，须关注甲烷化与净化"
+      },
+      {
+        "rule_code": "NH3-RULE-SYNGAS-H2O",
+        "rule_name": "合成气水含量约束",
+        "rule_type": "raw_material_constraint",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_rm_syngas_h2o",
+        "trigger_expression": "nh3_rm_syngas_h2o > 5",
+        "lower_bound": null,
+        "upper_bound": 5,
+        "priority_level": "high",
+        "hit_action": "notify",
+        "rule_description": "合成气水分（含 CO2）是铁触媒的暂时性毒物，过高降低活性，须确保脱水/脱碳充分"
+      },
+      {
+        "rule_code": "NH3-RULE-NET-VALUE",
+        "rule_name": "氨净值下限",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_ammonia_net",
+        "trigger_expression": "nh3_ammonia_net < 10",
+        "lower_bound": 10,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氨净值低于 10% 意味催化剂活性严重下降或工况失调"
+      },
+      {
+        "rule_code": "NH3-RULE-LIQUID-PURITY",
+        "rule_name": "液氨纯度下限约束",
+        "rule_type": "parameter_limit",
+        "target_scope_type": "metric",
+        "target_scope_code": "nh3_prod_liquid_purity",
+        "trigger_expression": "nh3_prod_liquid_purity < 99.5",
+        "lower_bound": 99.5,
+        "upper_bound": null,
+        "priority_level": "high",
+        "hit_action": "warn",
+        "rule_description": "产品液氨纯度须 ≥99.5%，低于此值提示冷凝分离不彻底或带油带水，影响下游使用"
+      },
+      {
+        "rule_code": "NH3-RULE-RXN-LOAD",
+        "rule_name": "氨合成工段处理负荷约束",
+        "rule_type": "equipment_load",
+        "target_scope_type": "stage",
+        "target_scope_code": "NH3-RXN-CONV",
+        "trigger_expression": "氨合成工段循环气负荷不超过设计能力上限",
+        "lower_bound": null,
+        "upper_bound": 110,
+        "priority_level": "medium",
+        "hit_action": "warn",
+        "rule_description": "氨合成工段（NH3-RXN-CONV）超载将抬高空速、降低单程氨净值并加大压缩机负荷"
+      },
+      {
+        "rule_code": "NH3-RULE-COMP-ENERGY",
+        "rule_name": "合成气压缩区能耗约束",
+        "rule_type": "energy_constraint",
+        "target_scope_type": "area",
+        "target_scope_code": "NH3-SYN",
+        "trigger_expression": "合成气压缩功率不超过压缩机能力上限",
+        "lower_bound": null,
+        "upper_bound": null,
+        "priority_level": "medium",
+        "hit_action": "notify",
+        "rule_description": "合成气压缩区（NH3-SYN）是装置主要电耗/汽耗单元，压缩功率超额提示能源管理人员关注"
+      },
+      {
+        "rule_code": "NH3-RULE-FORBIDDEN-TEMP-STEP",
+        "rule_name": "禁止合成塔温度单次大幅调整",
+        "rule_type": "forbidden_adjustment",
+        "target_scope_type": "unit",
+        "target_scope_code": "R-101",
+        "trigger_expression": "禁止在无安全确认流程下单次调整氨合成塔温度设定值超过 ±10℃",
+        "lower_bound": -10,
+        "upper_bound": 10,
+        "priority_level": "high",
+        "hit_action": "block",
+        "rule_description": "合成塔温度单次大幅阶跃会引发热点漂移与催化剂热应力，超过 ±10℃ 的单次调整须先走安全确认流程"
+      }
+    ],
+    "cycle_types": [
+      {
+        "code": "campaign",
+        "label": "运行周期",
+        "applies_to_class": null,
+        "sort_order": 1
+      }
+    ],
+    "prompt_domain_block": "【行业领域背景】本装置为合成氨生产线（精制合成气压缩 → 氨合成塔（铁触媒高温高压）→ 氨冷凝分离 → 循环未反应气）。核心是合成塔温度、压力、氢氮比、惰性气含量对氨净值的影响；产品为液氨。请结合 Haber-Bosch 平衡（高压低温有利、动力学需高温折中）给出分析与建议。",
+    "graph_nodes": [
+      {
+        "node_id": "nh3-f01",
+        "node_type": "source",
+        "display_name": "合成气进料口",
+        "x": 80,
+        "y": 240,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "F-01",
+        "parent_area_code": "NH3-SYN",
+        "parent_stage_code": "NH3-SYN-COMP",
+        "equipment_class": null,
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-k101",
+        "node_type": "unit",
+        "display_name": "合成气压缩机",
+        "x": 280,
+        "y": 240,
+        "z": 0,
+        "unit": "MPa",
+        "node_code": "K-101",
+        "parent_area_code": "NH3-SYN",
+        "parent_stage_code": "NH3-SYN-COMP",
+        "equipment_class": "syngas_compressor",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-e100",
+        "node_type": "heat-exchanger",
+        "display_name": "进料-出口换热器",
+        "x": 420,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-100",
+        "parent_area_code": "NH3-RXN",
+        "parent_stage_code": "NH3-RXN-CONV",
+        "equipment_class": "heat_exchanger",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-r101",
+        "node_type": "reactor",
+        "display_name": "氨合成塔",
+        "x": 580,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "R-101",
+        "parent_area_code": "NH3-RXN",
+        "parent_stage_code": "NH3-RXN-CONV",
+        "equipment_class": "ammonia_converter",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-e101",
+        "node_type": "heat-exchanger",
+        "display_name": "废热锅炉",
+        "x": 740,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-101",
+        "parent_area_code": "NH3-SEP",
+        "parent_stage_code": "NH3-SEP-COND",
+        "equipment_class": "heat_exchanger",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-e102",
+        "node_type": "heat-exchanger",
+        "display_name": "氨冷凝器",
+        "x": 900,
+        "y": 160,
+        "z": 0,
+        "unit": "℃",
+        "node_code": "E-102",
+        "parent_area_code": "NH3-SEP",
+        "parent_stage_code": "NH3-SEP-COND",
+        "equipment_class": "heat_exchanger",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-v101",
+        "node_type": "tank",
+        "display_name": "氨分离器",
+        "x": 1060,
+        "y": 160,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-101",
+        "parent_area_code": "NH3-SEP",
+        "parent_stage_code": "NH3-SEP-COND",
+        "equipment_class": "drum_vessel",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-s01",
+        "node_type": "sink",
+        "display_name": "液氨出口",
+        "x": 1060,
+        "y": 360,
+        "z": 0,
+        "unit": "t/h",
+        "node_code": "S-01",
+        "parent_area_code": "NH3-SEP",
+        "parent_stage_code": "NH3-SEP-COND",
+        "equipment_class": null,
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-v102",
+        "node_type": "tank",
+        "display_name": "弛放气分离罐",
+        "x": 1060,
+        "y": 40,
+        "z": 0,
+        "unit": "",
+        "node_code": "V-102",
+        "parent_area_code": "NH3-PURGE",
+        "parent_stage_code": "NH3-PURGE-REC",
+        "equipment_class": "drum_vessel",
+        "process_code": "ammonia"
+      },
+      {
+        "node_id": "nh3-s02",
+        "node_type": "sink",
+        "display_name": "弛放气出口",
+        "x": 1220,
+        "y": 40,
+        "z": 0,
+        "unit": "Nm³/h",
+        "node_code": "S-02",
+        "parent_area_code": "NH3-PURGE",
+        "parent_stage_code": "NH3-PURGE-REC",
+        "equipment_class": null,
+        "process_code": "ammonia"
+      }
+    ],
+    "graph_edges": [
+      {
+        "edge_id": "nh3e-f01-k101",
+        "from_node": "nh3-f01",
+        "to_node": "nh3-k101",
+        "edge_type": "material",
+        "medium": "合成气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-k101-e100",
+        "from_node": "nh3-k101",
+        "to_node": "nh3-e100",
+        "edge_type": "material",
+        "medium": "高压合成气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-e100-r101",
+        "from_node": "nh3-e100",
+        "to_node": "nh3-r101",
+        "edge_type": "material",
+        "medium": "预热合成气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-r101-e100",
+        "from_node": "nh3-r101",
+        "to_node": "nh3-e100",
+        "edge_type": "energy",
+        "medium": "热反应气换热",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "nh3e-r101-e101",
+        "from_node": "nh3-r101",
+        "to_node": "nh3-e101",
+        "edge_type": "material",
+        "medium": "含氨反应气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-e101-e102",
+        "from_node": "nh3-e101",
+        "to_node": "nh3-e102",
+        "edge_type": "material",
+        "medium": "冷却反应气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-e102-v101",
+        "from_node": "nh3-e102",
+        "to_node": "nh3-v101",
+        "edge_type": "material",
+        "medium": "气液混合物",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-v101-s01",
+        "from_node": "nh3-v101",
+        "to_node": "nh3-s01",
+        "edge_type": "material",
+        "medium": "液氨",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-v101-k101",
+        "from_node": "nh3-v101",
+        "to_node": "nh3-k101",
+        "edge_type": "material",
+        "medium": "循环未反应气",
+        "is_feedback_loop": 1
+      },
+      {
+        "edge_id": "nh3e-v101-v102",
+        "from_node": "nh3-v101",
+        "to_node": "nh3-v102",
+        "edge_type": "material",
+        "medium": "弛放气",
+        "is_feedback_loop": 0
+      },
+      {
+        "edge_id": "nh3e-v102-s02",
+        "from_node": "nh3-v102",
+        "to_node": "nh3-s02",
+        "edge_type": "material",
+        "medium": "弛放气排出",
+        "is_feedback_loop": 0
+      }
+    ],
+    "node_metrics": [
+      {
+        "node_id": "nh3-f01",
+        "field_code": "nh3_rm_syngas_h2",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-f01",
+        "field_code": "nh3_rm_syngas_ch4",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-f01",
+        "field_code": "nh3_rm_syngas_co",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-f01",
+        "field_code": "nh3_rm_syngas_h2o",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-k101",
+        "field_code": "nh3_synth_pressure",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-k101",
+        "field_code": "nh3_h2_n2_ratio",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-k101",
+        "field_code": "nh3_compressor_power",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-r101",
+        "field_code": "nh3_synth_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-r101",
+        "field_code": "nh3_space_velocity",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-r101",
+        "field_code": "nh3_converter_outlet_nh3",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-r101",
+        "field_code": "nh3_ammonia_net",
+        "sort_order": 4,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-r101",
+        "field_code": "nh3_cat_bed_temp_spread",
+        "sort_order": 5,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-e102",
+        "field_code": "nh3_condenser_temp",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-v101",
+        "field_code": "nh3_recycle_inert",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-v102",
+        "field_code": "nh3_purge_rate",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s01",
+        "field_code": "nh3_prod_liquid_purity",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s01",
+        "field_code": "nh3_prod_liquid_water",
+        "sort_order": 2,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s01",
+        "field_code": "nh3_prod_liquid_oil",
+        "sort_order": 3,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s02",
+        "field_code": "nh3_prod_purge_h2",
+        "sort_order": 1,
+        "is_external_send": 1
+      },
+      {
+        "node_id": "nh3-s02",
+        "field_code": "nh3_prod_purge_ar",
+        "sort_order": 2,
+        "is_external_send": 1
+      }
+    ]
+  },
+  "sha256": "b9dbae12620bf08a7af6cd701611e3b6387e9529057f06427188261c403e062f"
+}

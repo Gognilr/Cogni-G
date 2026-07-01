@@ -1,0 +1,98 @@
+请你作为资深工业软件代码审查专家，基于我提供的真实源码，严格审查 ML 服务监控中心、数据导入中心、任务中心三者之间的功能完整性、代码 bug、数据交互、业务闭环和工艺组态隔离情况。
+
+审查重点：
+
+1. ML 服务监控中心
+- ML 服务启动、健康检查、重启、异常处理是否真实可用。
+- 训练、预测、模型管理、模型评估、SHAP、OOD、MSPC、置信区间、反馈再训练等功能是否完整。
+- 各 ML 功能是否有前端入口、后端接口、IPC 通道、Python 实现、数据库落库、任务中心调用。
+- 指标是否真实计算，是否存在假数据、写死数据、死代码。
+- 任务中心调用 ML 时，输入数据是否完整，模型选择是否正确，返回结果是否被任务分析、建议生成、可信度评分真实使用。
+- 执行反馈是否进入训练样本并影响后续训练。
+
+2. 数据导入中心
+- 位号映射、CSV/Excel/Historian 导入、导入批次、历史样本入库、未匹配位号处理、重复导入防护、数据质量评分是否完整。
+- 稳态窗口识别是否真实实现，是否使用稳态关键字段和时滞字段。
+- 稳态窗口是否能生成 ML 训练样本。
+- 导入数据是否能对接任务中心，是否能辅助生成任务或填充任务数据。
+- 导入数据是否能对接 ML 训练，是否存在导入成功但训练样本为空的问题。
+
+3. 工艺组态隔离
+请重点检查 field_dictionary、cp_graph_nodes、cp_graph_edges、historian_tag_mappings、historian_samples、steady_state_windows、ml_training_samples、ml_models、analysis_tasks、task_process_metric_values 等对象之间是否有明确的工艺关联。
+
+必须判断：
+- 字段是否绑定工艺图谱节点。
+- 位号是否绑定装置、工段、设备或工艺节点。
+- 历史样本是否带工艺标识。
+- 稳态窗口是否按工艺识别。
+- 训练样本是否按工艺隔离。
+- ML 模型是否绑定任务类型、产品、装置、工段、工艺路线。
+- 任务中心调用 ML 时是否按工艺选择模型。
+- 是否存在不同工艺、不同产品、不同装置的数据混训。
+- 是否存在同名位号或同名字段跨工艺误用。
+- 是否存在任务中心调用错误模型的风险。
+
+审查要求：
+- 必须基于真实源码。
+- 每个结论必须提供文件路径、函数名、IPC、数据库表、字段或调用链证据。
+- 找不到证据时必须写“源码未发现对应实现”。
+- 不允许用“应该、可能、看起来”作为最终判断。
+- 不允许把页面、接口名、表名当成功能完成证据。
+- 所有跨工艺污染、模型误用、字段错位、位号误映射问题一律按高风险标注。
+
+输出格式：
+1. 已审查文件清单。
+2. 总体评级：ML 服务监控中心、数据导入中心、任务中心与 ML 交互、工艺组态隔离分别给 A/B/C/D。
+3. ML 功能完整性表。
+4. ML 能力 × 任务中心接入矩阵。
+5. 任务中心调用 ML 的完整数据流。
+6. 数据导入中心功能完整性表。
+7. 数据导入中心 → ML 训练 → 任务中心的数据流。
+8. 工艺组态隔离审查表。
+9. Bug 清单，按 P0/P1/P2/P3 分类。
+10. 修复建议，按数据库层、后端层、IPC 层、Python ML 层、前端层、业务逻辑层、工艺隔离层分别给出。
+11. 必须补充的测试用例。
+12. 最终上线判断：是否可上线、是否需阻断上线、上线前必须修复的问题。
+
+请分三轮进行，不要一次性完成
+第一轮：只审 ML 服务监控中心
+重点文件：
+ml/server.py
+src/services/*ml*.ts
+src/main/ipc/*ml*.ts
+src/renderer/pages/*ml*
+ml_models
+ml_training_samples
+model_retrain_records
+feedback_sample_grades
+
+目标：确认 训练、预测、SHAP、OOD、MSPC、模型管理、反馈再训练是否真实完整
+
+第二轮：只审数据导入中心
+重点文件：
+src/main/ipc/*historian*.ts
+src/main/ipc/*import*.ts
+src/services/*historian*.ts
+src/repositories/*historian*.ts
+src/renderer/pages/*data-import*
+historian_tag_mappings
+historian_import_batches
+historian_samples
+historian_unmapped_rows
+steady_state_windows
+field_dictionary
+ml_training_samples
+
+目标：确认 导入、映射、入库、稳态识别、生成训练样本是否闭环。
+第三轮：审任务中心、ML、数据导入三者联动
+重点文件：analysis_tasks
+task_* 表
+recommendations
+execution_feedbacks
+src/services/task-context-builder.ts
+src/services/external-model-call-service.ts
+src/services/rule-engine-service.ts
+src/services/ml-bridge-service.ts
+src/main/ipc/*task*.ts
+
+目标：确认 任务中心是否真正调用 ML，数据是否完整，ML 结果是否参与可信度评分，执行反馈是否回流训练样本，并且全过程是否严格按工艺隔离。

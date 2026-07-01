@@ -1,0 +1,81 @@
+import { IpcContext } from '../ipc-context';
+import { registerTaskHandlers } from './task';
+import { registerProcessHandlers } from './process';
+import { registerMlHandlers } from './ml';
+import { registerAuditHandlers } from './audit';
+import { registerModelHandlers } from './model';
+import { registerGraphHandlers } from './graph';
+import { registerRuleHandlers } from './rule';
+import { registerPromptHandlers } from './prompt';
+import { registerAuthHandlers } from './auth';
+import { registerSystemHandlers } from './system';
+import { registerPhase8Handlers } from './phase8';
+import { registerHistorianHandlers } from './historian';
+import { registerCycleHandlers } from './cycles';
+import { registerHealthHandlers } from './health';
+import { registerEconomicsHandlers } from './economics';
+import { registerGoldenBatchHandlers } from './golden-batch';
+import { registerIndustryPackHandlers } from './industry-pack';
+import { registerEventHandlers } from './events';
+import { registerSandboxHandlers } from './sandbox';
+import { registerLabReportHandlers } from './lab-report';
+import { registerPropertyHandlers } from './property';
+import { registerOcrHandlers } from './ocr';
+import { registerLlmExtractHandlers } from './llm-extract';
+import { registerDashboardHandlers } from './dashboard';
+import { registerUnitHandlers } from './unit';
+import { withAuthGate } from '../ipc-auth-gate';
+
+/**
+ * 统一注册所有 IPC handlers。
+ * 在 index.ts 的 app.whenReady() 中调用一次。
+ *
+ * P0 安全网关：全部注册包裹在 withAuthGate 内——除登录/窗口控制/UI 偏好等少数
+ * 白名单通道外，所有 handler 在未认证时返回 UNAUTHORIZED（纵深防御）。
+ */
+export function registerAllIpcHandlers(ctx: IpcContext): void {
+  withAuthGate(() => registerAllIpcHandlersInner(ctx));
+}
+
+function registerAllIpcHandlersInner(ctx: IpcContext): void {
+  registerTaskHandlers(ctx);
+  registerProcessHandlers(ctx);
+  registerMlHandlers(ctx);
+  registerAuditHandlers(ctx);
+  registerModelHandlers(ctx);
+  registerGraphHandlers(ctx);
+  registerRuleHandlers(ctx);
+  registerPromptHandlers(ctx);
+  registerAuthHandlers(ctx);
+  registerSystemHandlers(ctx);
+  // Phase 8 Stage 0：全局契约层（routing / outbound / corpus / knowledge / lineage）
+  registerPhase8Handlers(ctx);
+  // P0-B1：历史数据离线文件导入网关（historian:* 命名空间）
+  registerHistorianHandlers(ctx);
+  // P0-A3：操作周期维度（cycle:* 命名空间）
+  registerCycleHandlers(ctx);
+  // H7：系统体检页
+  registerHealthHandlers(ctx);
+  // H4：经济性标注（economics:* 命名空间，系数属 C 级商业机密，永不出境）
+  registerEconomicsHandlers(ctx);
+  // P1-3：黄金批次对照（goldenBatch:* 命名空间）
+  registerGoldenBatchHandlers(ctx);
+  // G0：行业包导入导出（pack:* 命名空间）
+  registerIndustryPackHandlers(ctx);
+  // P0-A4：工况事件实体（event:* 命名空间）
+  registerEventHandlers(ctx);
+  // H6：训练沙箱模式（sandbox:* 命名空间）
+  registerSandboxHandlers(ctx);
+  // P0-B3：化验报告（LIMS）模板解析（labReport:* 命名空间）
+  registerLabReportHandlers(ctx);
+  // G6：物性计算库（prop:* 命名空间）
+  registerPropertyHandlers(ctx);
+  // P0-B2：OCR 录入（ocr:* 命名空间，读操作免 token）
+  registerOcrHandlers(ctx);
+  // P0-B5：LLM 文本抽取（llmExtract:* 命名空间，读操作免 token，默认 local_only）
+  registerLlmExtractHandlers(ctx);
+  // W3 §B：驾驶舱能力解锁进度聚合（dashboard:* 命名空间，只读免 token）
+  registerDashboardHandlers(ctx);
+  // 方案B：单位录入主表（unit:* 命名空间，只读免 token）
+  registerUnitHandlers(ctx);
+}
