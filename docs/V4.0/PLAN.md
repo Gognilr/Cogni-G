@@ -247,4 +247,19 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 
 > 按 CLAUDE.md Rule 7：每完成一项在此追加（功能编号 + 改动文件 + 验证结果 + 遗留），并同步 list.md 状态。
 
-（待开工后追加）
+### 2026-07-02 · A2 + A6/A7 + B2（🔴 Fable 5 四项一次交付）
+
+**改动文件**：
+- DDL：`src/main/database.ts` SQL_MIGRATIONS 末尾追加 7 张新表（`econ_items/econ_price_books/econ_prices/econ_field_links`（A3 计价底座，供 A2 使用）+ `scaleup_projects/scaleup_levels/scaleup_runs`），全部 `CREATE TABLE IF NOT EXISTS`、零 ALTER。
+- **A2**：新建 `src/services/economic-calc-service.ts`（**EconCalcResult 接口已冻结**，A1/A4/A5/C3/C4/C5/B4 消费方勿改字段；三表三正确列 UNION 取值、unit_conversions base 域单位对齐、缺账套/缺价/跨量纲全降级 warnings 不抛错、能耗行经 cp_graph_node_metrics→cp_graph_nodes 上卷 node/area）；`ipc/econ.ts` 新命名空间（calcTask/energyByArea 只读免 token）。
+- **A6/A7**：`ml/server.py` `ReverseInferenceEngine.infer` 增 `objective_kind='economic'` 分支（econ_coeffs 键校验 + 经济价值目标函数 + 归一尺度使 Pareto 权重有效 + `econ_value_at_optimum` 回报；target 模式行为零改动，`expected_gain` 对负 loss clamp）；新建 `src/services/econ-optimizer-service.ts`（buildEconomicPayload 三口径：profit 全系数 maximize / energy 能耗绑定系数 minimize / cost 负系数 minimize；前置已训模型门 + P1-01 空工艺阻断）；`econ:optimizeSubmit` IPC；`page-ml-monitor.js` 反算 Tab 增「③ 经济目标寻优」（复用 #24 异步轮询，单/Pareto 结果卡显示预期经济价值 + 边界声明）。
+- **B2**：新建 `src/services/scaleup-service.ts`（runScaleup：from 级最近任务六层包 + 工况点**嵌套 layer3 覆盖**（§0-E.2）+ predictEphemeral + TS 侧 `ci_width=base×(1+k·ln(ratio))` 放大 + OOD/外推双判定 + 公式回退明确拒绝 + predict_json 强制含 CI 落库；设置键 `scaleup_ci_k`=0.5 / `scaleup_extrapolation_ratio`=10）；`ipc/scaleup.ts`（run ✔ scaleup.edit / listRuns 免）；`ui-components.js` 新增公共组件 `renderCIBadge/renderOODBanner`（A4/B2/B3 统一口径，红线二）。
+- 基建：`ipc-capabilities.ts` 增 `econ.edit`/`scaleup.edit`（8h 会话级 reusable）；`preload.ts` 增 `window.api.econ.*`/`window.api.scaleup.*`；`ipc/index.ts` 注册；`en.js` 19 条新 key。
+- 测试：`test/run-tests.js` 末尾追加 S71（A2 离线 5 例）/ S78（A6/A7：1 例离线 payload 组装 + 2 例 ML 在线）/ S81（B2：4 例 ML 在线）。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **463/0/13**（基线 457/0/7；新增 6 过 = S71×5 + S78-1，新增 6 skip 均为 ml_server 离线自动跳过）+ i18n:check 0 缺失 + design:lint 通过；`py_compile server.py` 通过。
+
+**遗留**：
+1. S78-2/3、S81-1~4 为 ML 在线段，本机无 xgboost 跑不起——**须开发者装 ml 依赖后跑 `npx electron test/run-tests.js` 转绿**（已登记待测试追踪表，含手测清单：DE 精确模式收敛 / ECON_COEFFS_EMPTY 结构化错误 / target 模式零回归 / 嵌套覆盖生效）。
+2. A2 分项 UI（page-economics-center Tab「能耗成本」）随 A3/A1 页面落地；B2 推演 Tab UI 随 B1 建 page-scaleup-center 后加薄层——两者均为消费既有 IPC + 公共组件的 Sonnet 级工作。
+3. A6 红线"寻优解须过规则引擎/物理验证二次校验才提示可执行"目前以 UI 常驻声明落实；待 C3/决策链路接入后改为程序化校验闸。

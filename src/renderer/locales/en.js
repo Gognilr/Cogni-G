@@ -9,6 +9,26 @@
  * 正文、表头、提示等留待阶段二逐页迁移。
  */
 window.__I18N_EN = {
+  // ── V4.0 A6/A7 经济目标寻优（page-ml-monitor 反算 Tab）──
+  '③ 经济目标寻优（可选）': '③ Economic Objective Optimization (optional)',
+  '以利润最大 / 能耗成本最低 / 成本最低为目标自动反推参数，无需设定目标值（经济系数取自工艺组态中心的字段经济标注，仅本地计算不出境）。第 ② 步的参数范围同样生效。寻优解须经规则引擎与物理验证二次校验后方可执行，本结果为工艺优化边际测算，不替代财务核算。': 'Automatically back-solve parameters to maximize profit / minimize energy cost / minimize cost, no target values needed (economic coefficients come from field economics in Process Builder; computed locally, never sent out). Parameter bounds from step ② also apply. Solutions must pass rule-engine and physics re-validation before execution; results are marginal estimates for process optimization, not a substitute for financial accounting.',
+  '经济目标': 'Economic Objective',
+  '利润最大化': 'Maximize Profit',
+  '能耗成本最低': 'Minimize Energy Cost',
+  '成本最低': 'Minimize Cost',
+  '方案数': 'Solutions',
+  '单方案': 'Single solution',
+  'Pareto 三方案（保守/均衡/激进）': 'Pareto ×3 (conservative/balanced/aggressive)',
+  '开始经济寻优': 'Start Economic Optimization',
+  '请先在顶部选择具体工艺（经济寻优不使用默认工艺）': 'Please select a specific process at the top first (economic optimization does not fall back to the default process)',
+  '正在提交经济寻优…': 'Submitting economic optimization…',
+  '提交经济寻优失败': 'Failed to submit economic optimization',
+  '经济寻优失败: ': 'Economic optimization failed: ',
+  '预期经济价值（边际估算）': 'Expected Economic Value (marginal estimate)',
+  '预期经济价值': 'Expected Economic Value',
+  '经济寻优结果为工艺优化边际测算，须经规则引擎与物理验证二次校验后方可执行，不替代财务核算。': 'Economic optimization results are marginal estimates for process optimization; they must pass rule-engine and physics re-validation before execution, and do not replace financial accounting.',
+  // ── V4.0 B2 不确定性公共组件（ui-components.js）──
+  '工况已超出模型训练域（OOD），预测结果仅供参考，不可作为执行依据': 'Operating point is outside the model training domain (OOD); predictions are for reference only and must not be used as an execution basis',
   // ── 审查 P2-02 数据导入质量评分 ──
   '数据质量分': 'Data Quality',
   '映射覆盖率': 'Mapping Coverage',

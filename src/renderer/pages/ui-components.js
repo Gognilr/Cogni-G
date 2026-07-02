@@ -395,6 +395,46 @@
   window.gwEmpty = gwEmpty;
 
   // ═══════════════════════════════════════════════════════════════════════════
+  // V4.0 不确定性公共组件（B2 红线二，A4/B2/B3 三处共用同一口径，不得各页另造）
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * 置信区间徽标：`均值 [下界 – 上界]`，等宽数字。放大/What-if 预测值展示的唯一口径——
+   * 禁止只显示 mean（红线二）。
+   * @param {number} mean @param {number} lo @param {number} hi
+   * @param {{decimals?:number, unit?:string}} [opts]
+   * @returns {string}
+   */
+  function renderCIBadge(mean, lo, hi, opts) {
+    opts = opts || {};
+    var d = (opts.decimals != null) ? opts.decimals : 2;
+    var f = function (v) { var s = _fmtRaw(v, d); return s == null ? '−' : s; };
+    return '<span class="num" style="font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap">' +
+      '<b>' + f(mean) + '</b>' +
+      '<span style="color:var(--text-muted);font-size:0.85em;margin-left:4px">[' + f(lo) + ' ' + ENDASH + ' ' + f(hi) + ']</span>' +
+      (opts.unit ? '<span style="color:var(--text-muted);font-size:0.85em;margin-left:3px">' + _esc(normSign(opts.unit)) + '</span>' : '') +
+      '</span>';
+  }
+  window.renderCIBadge = renderCIBadge;
+
+  /**
+   * OOD/外推警示横幅：status !== 'in_dist'（或显式 warn=true）时返回醒目红条，否则空串。
+   * @param {string} status  in_dist / near_boundary / out_of_dist / unknown
+   * @param {{message?:string}} [opts]
+   * @returns {string}
+   */
+  function renderOODBanner(status, opts) {
+    opts = opts || {};
+    if (status === 'in_dist') return '';
+    var msg = opts.message || _t('工况已超出模型训练域（OOD），预测结果仅供参考，不可作为执行依据');
+    return '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;margin:8px 0;' +
+      'border:1px solid var(--color-status-critical, var(--danger));border-left-width:4px;border-radius:6px;' +
+      'color:var(--color-status-critical, var(--danger));font-size:calc(12px * var(--font-scale));line-height:1.6">' +
+      _icon('alert', { size: 14 }) + '<span>' + _esc(msg) + '</span></div>';
+  }
+  window.renderOODBanner = renderOODBanner;
+
+  // ═══════════════════════════════════════════════════════════════════════════
   // 3.6 gwDrawer — 统一右侧详情抽屉范式（B5）：保上下文不整页跳转。
   //     focus-trap + Esc 关 + 关闭后焦点返回触发元素；右滑入场；宽度档位统一。
   // ═══════════════════════════════════════════════════════════════════════════

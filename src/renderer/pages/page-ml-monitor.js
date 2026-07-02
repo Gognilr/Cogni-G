@@ -444,6 +444,28 @@ function _buildReverseTabHtml() {
         '</div>' +
         '<div id="mlRevConstraintList" style="display:flex;flex-direction:column;gap:4px;margin-bottom:4px"></div>' +
       '</div>' +
+      '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));margin:14px 0 10px">' + t('③ 经济目标寻优（可选）') + '</div>' +
+      '<div style="padding:10px 14px;background:var(--bg-secondary);border-radius:6px;margin-bottom:10px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        t('以利润最大 / 能耗成本最低 / 成本最低为目标自动反推参数，无需设定目标值（经济系数取自工艺组态中心的字段经济标注，仅本地计算不出境）。第 ② 步的参数范围同样生效。寻优解须经规则引擎与物理验证二次校验后方可执行，本结果为工艺优化边际测算，不替代财务核算。') +
+      '</div>' +
+      '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:4px">' +
+        '<div class="form-group" style="flex:2;margin:0;min-width:180px">' +
+          '<label class="form-label">' + t('经济目标') + '</label>' +
+          '<select class="form-input" id="mlEconTargetMetric">' +
+            '<option value="profit">' + t('利润最大化') + '</option>' +
+            '<option value="energy">' + t('能耗成本最低') + '</option>' +
+            '<option value="cost">' + t('成本最低') + '</option>' +
+          '</select>' +
+        '</div>' +
+        '<div class="form-group" style="flex:1;margin:0;min-width:140px">' +
+          '<label class="form-label">' + t('方案数') + '</label>' +
+          '<select class="form-input" id="mlEconNumPareto">' +
+            '<option value="1">' + t('单方案') + '</option>' +
+            '<option value="3">' + t('Pareto 三方案（保守/均衡/激进）') + '</option>' +
+          '</select>' +
+        '</div>' +
+        '<button class="btn btn-primary" id="btnEconOptimize" style="flex-shrink:0;height:36px;display:inline-flex;align-items:center;gap:6px" onclick="mlRunEconOptimize()">' + icon('trend-up',{size:14}) + t('开始经济寻优') + '</button>' +
+      '</div>' +
       '<div style="display:flex;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);flex-wrap:wrap">' +
         '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRunReverseInferForm()" id="btnReverseInfer">' + icon('search',{size:14}) + t('开始反算（差分进化·精确）') + '</button>' +
         '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRunReverseInferForm(\'minimize\')" id="btnReverseInfer2">' + icon('activity',{size:14}) + t('快速反算（L-BFGS-B）') + '</button>' +
@@ -1909,7 +1931,7 @@ function _mlReverseProcessCode() { return _mlCurrentProcessCode || undefined; }
 // #24：运行中时禁用三个反算按钮（避免重复提交；状态列单一真相在服务端）
 function _mlSetReverseRunning(running) {
   _mlRevJobRunning = running;
-  ['btnReverseInfer', 'btnReverseInfer2', 'btnReverseInferPareto'].forEach(function(id) {
+  ['btnReverseInfer', 'btnReverseInfer2', 'btnReverseInferPareto', 'btnEconOptimize'].forEach(function(id) {
     var b = document.getElementById(id);
     if (b) b.disabled = running;
   });
@@ -1959,6 +1981,41 @@ window.mlRunReverseInferForm = function(method) {
  */
 window.mlRunParetoInfer = function() {
   return _mlSubmitReverse({ num_pareto_solutions: 3 });
+};
+
+/**
+ * V4.0 A6/A7：经济目标寻优——主进程从 field_economics 组系数（C 级，仅 localhost），
+ * 复用 #24 异步轮询。process_code 为空时阻断（P1-01：不落默认工艺）。
+ */
+window.mlRunEconOptimize = async function() {
+  var pc = _mlReverseProcessCode();
+  if (!pc) { showToast(t('请先在顶部选择具体工艺（经济寻优不使用默认工艺）'), 'error'); return; }
+  var metricEl = document.getElementById('mlEconTargetMetric');
+  var npEl = document.getElementById('mlEconNumPareto');
+  var metric = metricEl ? metricEl.value : 'profit';
+  var numPareto = (npEl && npEl.value === '3') ? 3 : 1;
+  var constraintsPayload = {};
+  Object.keys(_mlRevConstraints).forEach(function(key) {
+    constraintsPayload[key] = [_mlRevConstraints[key].min, _mlRevConstraints[key].max];
+  });
+  var resultEl = document.getElementById('mlReverseResult');
+  _mlSetReverseRunning(true);
+  if (resultEl) resultEl.innerHTML = _mlRenderReverseProgress({ progress: 0, message: t('正在提交经济寻优…') });
+  try {
+    var params = { process_code: pc, targetMetric: metric, numPareto: numPareto };
+    if (Object.keys(constraintsPayload).length) params.constraints = constraintsPayload;
+    var sub = await window.api.econ.optimizeSubmit(params);
+    if (!sub || !sub.ok) {
+      _mlSetReverseRunning(false);
+      var emsg = (sub && (sub.errorMsg || sub.error)) ? (sub.errorMsg || sub.error) : t('提交经济寻优失败');
+      if (resultEl) resultEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + escapeHtml(emsg) + '</p></div>';
+      return;
+    }
+    _mlStartReversePoll();
+  } catch (e) {
+    _mlSetReverseRunning(false);
+    if (resultEl) resultEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('经济寻优失败: ') + escapeHtml(e.message || '') + '</p></div>';
+  }
 };
 
 // #24：渲染反算进度条 + 取消按钮（运行中态，每秒轮询刷新）
@@ -2102,7 +2159,13 @@ function _buildReverseResultHtml(res) {
     '<div class="detail-item"><div class="label">' + t('优化损失') + '</div><div class="value mono">' + fmtNum(res.optimization_loss, { decimals: 6 }) + '</div></div>' +
     '<div class="detail-item"><div class="label">' + t('迭代次数') + '</div><div class="value">' + (res.iterations || '−') + '</div></div>' +
     '<div class="detail-item"><div class="label">' + t('方法') + '</div><div class="value">' + escapeHtml(res.method_used || '−') + '</div></div>' +
-    '</div>';
+    (typeof res.econ_value_at_optimum === 'number'
+      ? '<div class="detail-item"><div class="label">' + t('预期经济价值（边际估算）') + '</div><div class="value mono" style="color:' + (res.econ_value_at_optimum >= 0 ? 'var(--success)' : 'var(--danger)') + '">' + fmtNum(res.econ_value_at_optimum, { decimals: 2 }) + ' CNY</div></div>'
+      : '') +
+    '</div>' +
+    (typeof res.econ_value_at_optimum === 'number'
+      ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin:-6px 0 10px">' + t('经济寻优结果为工艺优化边际测算，须经规则引擎与物理验证二次校验后方可执行，不替代财务核算。') + '</div>'
+      : '');
   if (res.feature_recommendations && res.feature_recommendations.length > 0) {
     bodyHtml += _buildSingleRecommendationsTable(res.feature_recommendations);
   }
@@ -2196,6 +2259,13 @@ function _buildParetoCardsHtml(solutions) {
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('执行难度') + '</span>' +
           '<span style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));color:' + starsColor + ';letter-spacing:1px">' + starsHtml + '</span>' +
         '</div>' +
+        // V4.0 经济寻优：预期经济价值（边际估算，CNY）
+        (typeof sol.econ_value_at_optimum === 'number'
+          ? '<div style="display:flex;justify-content:space-between;align-items:center">' +
+              '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + window.t('预期经济价值') + '</span>' +
+              '<span style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));font-weight:700;color:' + (sol.econ_value_at_optimum >= 0 ? 'var(--success,#00E676)' : 'var(--danger,#D50000)') + '">' + fmtNum(sol.econ_value_at_optimum, { decimals: 2 }) + ' CNY</span>' +
+            '</div>'
+          : '') +
       '</div>' +
       // 推荐参数列表
       '<div style="padding:6px 14px 10px;border-top:1px solid var(--border);flex:1">' +

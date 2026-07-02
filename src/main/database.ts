@@ -2456,6 +2456,74 @@ function migrateOldTables(database: Database.Database): void {
     `ALTER TABLE steady_state_windows ADD COLUMN process_code TEXT`,
     `ALTER TABLE historian_import_batches ADD COLUMN process_code TEXT`,
     `CREATE INDEX IF NOT EXISTS idx_steady_process ON steady_state_windows(process_code)`,
+
+    // ── V4.0 A3/A2：经济数据字典与价格账套（绝对经济模型底座）──────────────────
+    // 红线：econ_prices.unit_price 及一切派生成本/毛利属 C 级商业机密，永不进 prompt/外发，
+    // 仅本地核算与展示（economic-calc-service）。V4.0 迁移纪律：只建新表，零 ALTER 既有表。
+    `CREATE TABLE IF NOT EXISTS econ_items (
+      item_code    TEXT PRIMARY KEY,
+      item_type    TEXT NOT NULL,
+      name         TEXT NOT NULL,
+      default_unit TEXT,
+      note         TEXT,
+      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS econ_price_books (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      name           TEXT NOT NULL,
+      currency       TEXT NOT NULL DEFAULT 'CNY',
+      is_active      INTEGER NOT NULL DEFAULT 0,
+      effective_from TEXT,
+      note           TEXT,
+      updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS econ_prices (
+      book_id    INTEGER NOT NULL,
+      item_code  TEXT NOT NULL,
+      unit_price REAL NOT NULL,
+      unit       TEXT,
+      PRIMARY KEY (book_id, item_code)
+    )`,
+    `CREATE TABLE IF NOT EXISTS econ_field_links (
+      field_code TEXT PRIMARY KEY,
+      item_code  TEXT NOT NULL,
+      link_role  TEXT NOT NULL DEFAULT 'consume',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // ── V4.0 B1/B2：研发放大推演（三级项目档案 + 推演记录）─────────────────────
+    // scaleup_runs.predict_json 强制含 CI（{col:{mean,ci_low,ci_high}}），红线二：
+    // 放大预测禁止点估计当真值，OOD/外推警示必须持久化可回看。
+    `CREATE TABLE IF NOT EXISTS scaleup_projects (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      description TEXT,
+      status      TEXT NOT NULL DEFAULT 'active',
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS scaleup_levels (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id    INTEGER NOT NULL,
+      level         TEXT NOT NULL,
+      process_code  TEXT,
+      scale_basis_json TEXT,
+      dataset_note  TEXT,
+      created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(project_id, level)
+    )`,
+    `CREATE TABLE IF NOT EXISTS scaleup_runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id  INTEGER NOT NULL,
+      from_level  TEXT NOT NULL,
+      to_level    TEXT NOT NULL,
+      scale_ratio REAL,
+      predict_json TEXT,
+      risk_json   TEXT,
+      econ_json   TEXT,
+      ood         INTEGER NOT NULL DEFAULT 0,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_scaleup_runs_project ON scaleup_runs(project_id, created_at)`,
   ];
   for (const sql of migrations) {
     try {

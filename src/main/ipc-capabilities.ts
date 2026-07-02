@@ -33,6 +33,10 @@ const OP_TTL_OVERRIDES: Record<string, number> = {
   // #11：工况事件记录（创建/编辑/删除）是日常高频轻量写操作，不应复用 graph.edit
   // 这一图谱拓扑级高危 token。给独立会话级 TTL：验证一次，停留期间复用。
   'event.edit': 8 * 60 * 60 * 1000,
+  // V4.0：经济中心/放大中心的新表写操作——独立于 graph.edit（离开工艺组态中心即失效），
+  // 各自在新页取得、停留期间复用、离页清缓存（复核方案 §5.0.2）。
+  'econ.edit': 8 * 60 * 60 * 1000,
+  'scaleup.edit': 8 * 60 * 60 * 1000,
 };
 
 interface CapabilityEntry {
@@ -65,6 +69,8 @@ export const HIGH_RISK_OPS = new Set([
   'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
   'setting.setSuperDevPassword', // #14：设置/更改超级开发者密码（高危，影响清库权限）
   'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
+  'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）
+  'scaleup.edit',        // V4.0 B 模块：放大项目/推演写操作（会话级 reusable）
 ]);
 
 export class CapabilityError extends Error {

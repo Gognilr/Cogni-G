@@ -4258,6 +4258,275 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S71 V4.0 A2 经济核算底座 ══════════════════════════════════════════════
+  // economic-calc-service：计价四表 / 三表三正确列取值 / 单位对齐 / 分装置聚合 / 缺价降级。
+  section('S71 V4.0 A2 经济核算底座（calcForTask / energyByArea / 缺价与换算降级）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let econCalc71 = null;
+    try { ({ economicCalcService: econCalc71 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !econCalc71 || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 5; _i++) skip('S71 依赖缺失');
+    } else {
+      let tid71 = null, book71 = null;
+
+      await t('S71-1 计价四表就绪 + 账套/条目/价格/字段绑定种子', () => {
+        for (const tb of ['econ_items', 'econ_price_books', 'econ_prices', 'econ_field_links']) {
+          assertNotNull(zdb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(tb), `表 ${tb} 应存在`);
+        }
+        const insItem = zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)');
+        insItem.run('s71_raw', 'raw', 'S71原料', 't');
+        insItem.run('s71_prod', 'product', 'S71产品', 't');
+        insItem.run('s71_elec', 'energy', 'S71电力', 'kWh');
+        book71 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S71账套','CNY',1)").run().lastInsertRowid;
+        const insPrice = zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)');
+        insPrice.run(book71, 's71_raw', 3000, 't');
+        insPrice.run(book71, 's71_prod', 8000, 't');
+        insPrice.run(book71, 's71_elec', 0.6, 'kWh');
+        const insLink = zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)');
+        insLink.run('s71_raw_qty', 's71_raw', 'consume');
+        insLink.run('s71_prod_qty', 's71_prod', 'output');
+        insLink.run('s71_elec_kwh', 's71_elec', 'consume');
+        graphRepo.upsertField({ field_code: 's71_raw_qty', field_name: 'S71原料量', field_category: 'raw_material', unit: 't' });
+        graphRepo.upsertField({ field_code: 's71_prod_qty', field_name: 'S71产量', field_category: 'product', unit: 't' });
+        graphRepo.upsertField({ field_code: 's71_elec_kwh', field_name: 'S71电耗', field_category: 'process', unit: 'kWh' });
+      });
+
+      await t('S71-2 calcForTask：三表三列取值 + 三分量与毛利正确', () => {
+        const tk = taskRepo.createTask({ task_name: 'S71核算', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'econ' });
+        tid71 = tk.id;
+        // 原料 2t（value_number）/ 产品 1.5t（actual_value_number）/ 电耗 1000kWh（actual_value 四层链）
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tid71, 's71_rm', 'S71原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number) VALUES (?,?,?,?,?)').run(tid71, rm.lastInsertRowid, 's71_raw_qty', 'S71原料量', 2);
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)').run(tid71, 's71_prod_qty', 'S71产量', 1.5);
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tid71, 'S71A', 'S71装置区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tid71, da.lastInsertRowid, 'S71S', 'S71工段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tid71, sg.lastInsertRowid, 'S71U', 'S71单元', 'reactor', 0);
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tid71, sg.lastInsertRowid, un.lastInsertRowid, 's71_elec_kwh', 'S71电耗', 1000);
+        const res = econCalc71.calcForTask(tid71);
+        assertEq(res.raw_cost, 6000, '原料成本 2t×3000');
+        assertEq(res.energy_cost, 600, '能耗成本 1000kWh×0.6');
+        assertEq(res.product_revenue, 12000, '产品收入 1.5t×8000');
+        assertEq(res.gross_margin, 5400, '毛利 = 收入−原料−能耗');
+        assertEq(res.book_id, Number(book71), '应命中激活账套');
+      });
+
+      await t('S71-3 energyByArea：能耗行带 node/area 归属并按装置区聚合', () => {
+        const n = graphRepo.addNode({ displayName: 'S71电表', nodeType: 'unit', nodeCode: 'E-101', parentAreaCode: 'S71区', x: 0, y: 0 });
+        zdb.prepare('INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code) VALUES (?,?)').run(n.node_id, 's71_elec_kwh');
+        const calc = econCalc71.calcForTask(tid71);
+        const eline = calc.energy_lines.find(l => l.field_code === 's71_elec_kwh');
+        assertNotNull(eline, '应有电耗分项行');
+        assertEq(eline.node_code, 'E-101', '能耗行应带 node_code');
+        assertEq(eline.area_code, 'S71区', '能耗行应带 area_code');
+        const byArea = econCalc71.energyByArea(tid71);
+        const row = byArea.find(r => r.area_code === 'S71区');
+        assertNotNull(row, '应有 S71区 聚合行');
+        assertEq(row.cost, 600, '装置区能耗小计');
+      });
+
+      await t('S71-4 缺价降级：无价条目 cost=0 + warning，不抛错', () => {
+        zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s71_steam','energy','S71蒸汽','t')").run();
+        zdb.prepare("INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES ('s71_steam_qty','s71_steam','consume')").run();
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)').run(tid71, 's71_steam_qty', 'S71蒸汽量', 3);
+        const res = econCalc71.calcForTask(tid71);
+        const sline = res.energy_lines.find(l => l.field_code === 's71_steam_qty');
+        assertNotNull(sline, '缺价行仍应出现在分项中');
+        assertEq(sline.cost, 0, '缺价行成本按 0');
+        assert(res.warnings.some(w => w.indexOf('s71_steam') >= 0), '应有缺价 warning');
+        assertEq(res.gross_margin, 5400, '缺价行不影响其余分量');
+      });
+
+      await t('S71-5 单位对齐：字段 kg × 计价 CNY/t 经 unit_conversions 折算', () => {
+        zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s71_raw2','raw','S71辅料','t')").run();
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book71, 's71_raw2', 1000, 't');
+        zdb.prepare("INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES ('s71_raw2_kg','s71_raw2','consume')").run();
+        graphRepo.upsertField({ field_code: 's71_raw2_kg', field_name: 'S71辅料量', field_category: 'raw_material', unit: 'kg' });
+        const rm2 = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tid71, 's71_rm2', 'S71辅料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number) VALUES (?,?,?,?,?)').run(tid71, rm2.lastInsertRowid, 's71_raw2_kg', 'S71辅料量', 500);
+        const res = econCalc71.calcForTask(tid71);
+        const line = res.raw_lines.find(l => l.field_code === 's71_raw2_kg');
+        assertNotNull(line, '应有辅料分项行');
+        assert(Math.abs(line.cost - 500) < 1e-6, `500kg=0.5t×1000 应=500，实 ${line.cost}`);
+        assertEq(res.raw_cost, 6500, '原料成本合计 6000+500');
+      });
+    }
+  }
+
+  // ══ S78 V4.0 A6/A7 经济寻优 ══════════════════════════════════════════════
+  // econ-optimizer payload 组装（离线）+ /reverse_infer objective_kind=economic（ML 在线）。
+  section('S78 V4.0 A6/A7 经济寻优（economic 目标函数 / Pareto / payload 组装）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let econOpt78 = null;
+    try { ({ econOptimizerService: econOpt78 } = require(path.join(R, 'dist/services/econ-optimizer-service'))); } catch (e) { /* skip */ }
+    const mlOnline78 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
+    if (!zdb || !econOpt78 || !mlBridge) {
+      for (let _i = 0; _i < 3; _i++) skip('S78 依赖缺失');
+    } else {
+      const insFe = zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES (?, 'per_unit_change', ?, 'CNY')");
+
+      await t('S78-1 payload 组装：空工艺阻断 / profit 全系数 / cost 只取负系数并转 minimize', () => {
+        const r0 = econOpt78.buildEconomicPayload('', { targetMetric: 'profit' });
+        assert(!r0.ok, 'process_code 为空应阻断（P1-01）');
+        insFe.run('s78_y', 5);     // 目标收益 5 CNY/单位
+        insFe.run('s78_x1', 3);    // 特征收益
+        insFe.run('s78_x2', -1);   // 特征成本
+        const r1 = econOpt78.buildEconomicPayload('S78_PC', { targetMetric: 'profit', constraints: { s78_x1: [0, 10] }, numPareto: 3 });
+        assert(r1.ok, 'profit payload 应组装成功');
+        assertEq(r1.payload.process_code, 'S78_PC', '必带 process_code');
+        assertEq(r1.payload.objective_kind, 'economic', 'objective_kind=economic');
+        assertEq(r1.payload.econ_sense, 'maximize', 'profit 默认 maximize');
+        assertEq(r1.payload.econ_coeffs.s78_y, 5, '目标系数原样');
+        assertEq(r1.payload.econ_coeffs.s78_x2, -1, '成本系数保留符号');
+        assertEq(r1.payload.num_pareto_solutions, 3, 'Pareto 方案数');
+        const r2 = econOpt78.buildEconomicPayload('S78_PC', { targetMetric: 'cost' });
+        assert(r2.ok, 'cost payload 应组装成功');
+        assertEq(r2.payload.econ_sense, 'minimize', 'cost 强制 minimize');
+        assertEq(r2.payload.econ_coeffs.s78_x2, 1, 'cost 模式取 |负系数|');
+        assert(!('s78_y' in r2.payload.econ_coeffs), 'cost 模式不应含收益系数');
+      });
+
+      if (!mlOnline78) {
+        for (let _i = 0; _i < 2; _i++) skip('ml_server 离线，跳过 S78 economic 端到端');
+      } else {
+        const sleep78 = ms => new Promise(r => setTimeout(r, ms));
+        const PC = 'S78_PC';
+        await mlBridge.clearMLData(PC).catch(() => {});
+        await mlBridge.setSchema(['s78_x1', 's78_x2'], ['s78_y'], undefined, undefined, undefined, undefined, PC);
+        const samples78 = [];
+        for (let i = 0; i < 40; i++) samples78.push({ s78_x1: i % 10, s78_x2: i % 5, s78_y: 2 * (i % 10) + (i % 5) });
+        await mlBridge.trainFromSamples(samples78, PC);
+        {
+          const t0 = Date.now();
+          while (Date.now() - t0 < 60000) {
+            const st = await mlBridge.getTrainStatus(PC);
+            if (st && st.status !== 'training' && st.model_loaded) break;
+            await sleep78(1000);
+          }
+        }
+
+        await t('S78-2 economic 单方案：解守界、直系数方向正确、返回预期经济价值', async () => {
+          const built = econOpt78.buildEconomicPayload(PC, { targetMetric: 'profit', constraints: { s78_x1: [0, 10], s78_x2: [0, 5] } });
+          assert(built.ok, built.error || 'payload 组装失败');
+          const res = await mlBridge.reverseInfer(Object.assign({}, built.payload, { feature_bounds: built.payload.constraints, method: 'minimize' }));
+          assert(res.ok, `economic 反算应成功：${res.error || ''}`);
+          assertEq(res.objective_kind, 'economic', '返回应标注 objective_kind');
+          assert(typeof res.econ_value_at_optimum === 'number' && isFinite(res.econ_value_at_optimum), '应返回最优点经济价值');
+          const rec1 = (res.feature_recommendations || []).find(r => r.feature === 's78_x1');
+          assertNotNull(rec1, '应有 s78_x1 推荐');
+          assert(rec1.recommended_value >= -1e-6 && rec1.recommended_value <= 10 + 1e-6, '解应在 bounds 内');
+          assert(rec1.recommended_value > 8, `maximize 利润应把正收益特征推向上界，实 ${rec1.recommended_value}`);
+        });
+
+        await t('S78-3 economic Pareto：返回多组差异化方案且均带经济价值', async () => {
+          const built = econOpt78.buildEconomicPayload(PC, { targetMetric: 'profit', constraints: { s78_x1: [0, 10], s78_x2: [0, 5] }, numPareto: 3 });
+          const res = await mlBridge.reverseInfer(Object.assign({}, built.payload, { feature_bounds: built.payload.constraints, method: 'minimize' }));
+          assert(res.ok, `Pareto economic 反算应成功：${res.error || ''}`);
+          assert(Array.isArray(res.pareto_solutions) && res.pareto_solutions.length >= 2, `应返回 ≥2 组方案，实 ${(res.pareto_solutions || []).length}`);
+          for (const sol of res.pareto_solutions) {
+            assert(typeof sol.econ_value_at_optimum === 'number', `${sol.solution_type} 方案应带经济价值`);
+            for (const r of sol.feature_recommendations) {
+              assert(r.recommended_value >= r.bound_min - 1e-6 && r.recommended_value <= r.bound_max + 1e-6, `${sol.solution_type}/${r.feature} 应守界`);
+            }
+          }
+        });
+
+        await mlBridge.clearMLData(PC).catch(() => {});
+      }
+    }
+  }
+
+  // ══ S81 V4.0 B2 放大推演 ══════════════════════════════════════════════════
+  // scaleup-service：CI 强制输出 / ratio↑→CI 变宽 / 超外推域 ood=1 / 未绑工艺阻断（红线二）。
+  section('S81 V4.0 B2 放大推演（CI 放大 / OOD 外推警示 / 落库回看）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleupSvc81 = null;
+    try { ({ scaleupService: scaleupSvc81 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    const mlOnline81 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
+    if (!zdb || !scaleupSvc81 || !mlBridge || !taskRepo) {
+      for (let _i = 0; _i < 4; _i++) skip('S81 依赖缺失');
+    } else if (!mlOnline81) {
+      for (let _i = 0; _i < 4; _i++) skip('ml_server 离线，跳过 S81 端到端');
+    } else {
+      const sleep81 = ms => new Promise(r => setTimeout(r, ms));
+      const PC = 'S81_PC';
+      await mlBridge.clearMLData(PC).catch(() => {});
+      await mlBridge.setSchema(['s81_x1', 's81_x2'], ['s81_y'], undefined, undefined, undefined, undefined, PC);
+      const samples81 = [];
+      for (let i = 0; i < 40; i++) samples81.push({ s81_x1: i % 10, s81_x2: i % 5, s81_y: 2 * (i % 10) + (i % 5) });
+      await mlBridge.trainFromSamples(samples81, PC);
+      {
+        const t0 = Date.now();
+        while (Date.now() - t0 < 60000) {
+          const st = await mlBridge.getTrainStatus(PC);
+          if (st && st.status !== 'training' && st.model_loaded) break;
+          await sleep81(1000);
+        }
+      }
+      // from 级任务（四层链带两个特征值）
+      const tk81 = taskRepo.createTask({ task_name: 'S81放大', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'scaleup' });
+      zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk81.id);
+      const da81 = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk81.id, 'S81A', 'S81装置区', 0);
+      const sg81 = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk81.id, da81.lastInsertRowid, 'S81S', 'S81工段', 0);
+      const un81 = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk81.id, sg81.lastInsertRowid, 'S81U', 'S81单元', 'reactor', 0);
+      const insMv81 = zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)');
+      insMv81.run(tk81.id, sg81.lastInsertRowid, un81.lastInsertRowid, 's81_x1', 'S81特征1', 5);
+      insMv81.run(tk81.id, sg81.lastInsertRowid, un81.lastInsertRowid, 's81_x2', 'S81特征2', 2);
+      // 项目 + 三级档案（lab 1m³ → pilot 5m³ → prod 100m³，prod 超 10× 外推域）
+      const pj81 = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S81项目')").run().lastInsertRowid;
+      const insLv81 = zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json) VALUES (?,?,?,?)');
+      insLv81.run(pj81, 'lab', PC, JSON.stringify({ volume_m3: 1 }));
+      insLv81.run(pj81, 'pilot', PC, JSON.stringify({ volume_m3: 5 }));
+      insLv81.run(pj81, 'prod', PC, JSON.stringify({ volume_m3: 100 }));
+
+      let runPilot = null, runProd = null;
+
+      await t('S81-1 runScaleup：强制输出 CI、predict_json 落库可回看', async () => {
+        runPilot = await scaleupSvc81.runScaleup(Number(pj81), 'lab', 'pilot', { s81_x1: 6 });
+        assert(runPilot.ok, `推演应成功：${runPilot.error || ''}`);
+        assert(Math.abs(runPilot.scale_ratio - 5) < 1e-9, 'scale_ratio = 5/1');
+        const p = runPilot.predictions.s81_y;
+        assertNotNull(p, '应有目标 s81_y 预测');
+        assert(p.ci_low <= p.mean && p.mean <= p.ci_high, 'CI 必须包住均值');
+        assert(p.ci_high > p.ci_low, 'CI 宽度必须 > 0（禁止点估计）');
+        const row = zdb.prepare('SELECT * FROM scaleup_runs WHERE id=?').get(runPilot.run_id);
+        assertNotNull(row, '推演记录应落库');
+        const pj = JSON.parse(row.predict_json);
+        assert(pj.s81_y && typeof pj.s81_y.ci_low === 'number' && typeof pj.s81_y.ci_high === 'number', '落库 predict_json 必须含 CI');
+        const listed = scaleupSvc81.listRuns(Number(pj81));
+        assert(listed.some(r => r.id === runPilot.run_id), 'listRuns 应可回看');
+      });
+
+      await t('S81-2 scale_ratio 增大 → CI 变宽', async () => {
+        runProd = await scaleupSvc81.runScaleup(Number(pj81), 'lab', 'prod', { s81_x1: 6 });
+        assert(runProd.ok, `prod 级推演应成功：${runProd.error || ''}`);
+        const w1 = runPilot.predictions.s81_y.ci_high - runPilot.predictions.s81_y.ci_low;
+        const w2 = runProd.predictions.s81_y.ci_high - runProd.predictions.s81_y.ci_low;
+        assertGt(w2, w1, `ratio 100 的 CI 应宽于 ratio 5（${w2} vs ${w1}）`);
+      });
+
+      await t('S81-3 超可信外推域（100×>10×）→ ood=1 + 外推警示', async () => {
+        assert(runProd.ood === true, '超外推域应置 OOD');
+        assert((runProd.warnings || []).some(w => /外推|超出/.test(w)), '应有外推警示文案');
+        const row = zdb.prepare('SELECT ood FROM scaleup_runs WHERE id=?').get(runProd.run_id);
+        assertEq(row.ood, 1, '落库 ood=1');
+      });
+
+      await t('S81-4 未绑定工艺的级别 → 阻断（不静默落默认工艺）', async () => {
+        const pj2 = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S81无工艺')").run().lastInsertRowid;
+        insLv81.run(pj2, 'lab', null, JSON.stringify({ volume_m3: 1 }));
+        insLv81.run(pj2, 'pilot', PC, JSON.stringify({ volume_m3: 5 }));
+        const res = await scaleupSvc81.runScaleup(Number(pj2), 'lab', 'pilot', {});
+        assert(!res.ok, '未绑定工艺应失败');
+        assert(/未绑定工艺|阻断/.test(res.error || ''), '错误信息应明示阻断原因');
+      });
+
+      await mlBridge.clearMLData(PC).catch(() => {});
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

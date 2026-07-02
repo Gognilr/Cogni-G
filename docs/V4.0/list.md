@@ -16,7 +16,7 @@
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
 | A3 | 经济数据字典与价格账套管理 | A 新增 | ⬜ | Sonnet 4.6 | econ_price_books/items 表 + ipc/econ + 账套管理 UI（建议补 CSV/Excel 导入 + 演示账套种子） |
-| A2 | 能耗成本核算（分装置分项） | A 新增 | ⬜ | 🔴 Fable 5 | econ_energy_meters 语义 + **economic-calc-service（公共底座，接口一变波及 8 处）**；分项 UI 可派 Sonnet 4.6 跟 |
+| A2 | 能耗成本核算（分装置分项） | A 新增 | ✅ | 🔴 Fable 5 | economic-calc-service 公共底座 + econ:calcTask/energyByArea IPC 已落（2026-07-02 Fable 5，EconCalcResult 接口已冻结）；**遗留：分项 UI**（page-economics-center Tab「能耗成本」，随 A3/A1 页面落地，Sonnet 4.6 可承接） |
 | A1 | 经济效益核算总览（毛利） | A 新增 | ⬜ | ⚠ Opus 4.8 | economic-calc-service（A2 冻结接口后）+ page-economics-center + econ_calc_snapshots |
 | C1 | 经济字段脱敏与本地核算 | 保密与审计 | ⬜ | ⚠ Opus 4.8 | desensitization-pipeline P0 接入 + 金丝雀扩种 + 审计中心标识（**安全链路：enabled 陷阱**；建议 Fable 5 出包前评审） |
 | C2 | 价值优化任务类型 | 分析任务 | ⬜ | Sonnet 4.6 | analysis_tasks.task_type 增枚举 + 任务向导（零 schema 改） |
@@ -35,7 +35,7 @@
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
 | B1 | 小试→中试→生产三级数据管理 | B 新增 | ⬜ | Sonnet 4.6 | scaleup_projects/levels 表 + page-scaleup-center |
-| B2 | 放大推演引擎 | B 新增 | ⬜ | 🔴 Fable 5 | TS 编排 predictEphemeral + **CI 放大/OOD 判定（模块可信度命门，红线二）** + 公共 CI/OOD UI 组件（A4/B3 共用） |
+| B2 | 放大推演引擎 | B 新增 | ✅ | 🔴 Fable 5 | scaleup-service.runScaleup（CI 放大/OOD/外推判定）+ scaleup:run IPC + scaleup.edit op + renderCIBadge/renderOODBanner 公共组件已落（2026-07-02 Fable 5）；**遗留：推演 Tab UI**（随 B1 建 page-scaleup-center 后加薄层，消费 scaleup.run + 公共组件即可） |
 | B3 | 放大风险量化评估 | B 新增 | ⬜ | ⚠ Opus 4.8 | scaleup-service 风险段（失败概率/敏感度限流/设备越限读边不读节点） |
 | B4 | 放大经济性评估 | B 新增 | ⬜ | Sonnet 4.6 | scaleup-service 接 economic-calc + 投资回报（编排复用） |
 | B5 | 三级图谱拓扑差异对比 | 工艺图谱 | ⬜ | ⚠ Opus 4.8 | graph BFS diff + 双画布（**含顺手拆 page-process-graph.js 392KB = 技术债 W2-4，带 UI 冒烟**） |
@@ -44,8 +44,8 @@
 
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
-| A6 | 差分进化经济目标自动寻优 | ML 监控 | ⬜ | 🔴 Fable 5 | econ-optimizer-service + /reverse_infer objective_kind=economic（**目标函数正确性 + Python 半盲区，须开发者跑 ML 端到端**） |
-| A7 | Pareto 多目标优化 | ML 监控 | ⬜ | 🔴 Fable 5 | 与 A6 一并做（复用 num_pareto>=2 三方案模式 + 经济权重组合） |
+| A6 | 差分进化经济目标自动寻优 | ML 监控 | ✅ | 🔴 Fable 5 | 全栈已落（2026-07-02 Fable 5：server.py economic 目标分支 + econ-optimizer-service + econ:optimizeSubmit + ML 监控经济寻优 UI）；**遗留：S78-2/3 ML 在线段须开发者端到端跑绿**（见待测试追踪表） |
+| A7 | Pareto 多目标优化 | ML 监控 | ✅ | 🔴 Fable 5 | 与 A6 一并落地（economic 模式复用 num_pareto>=2 三方案框架 + 经济归一尺度使保守/均衡/激进权重有效；方案卡带预期经济价值）；遗留同 A6 | 
 | C5 | 设备健康经济损失诊断 | 工艺图谱/ML 监控/案例复盘 | ⬜ | ⚠ Opus 4.8 | equipment-loss-service（退化代理量选取需工程判断；缺数据不臆测） |
 | A8 | 碳排与绿色工厂核算 | A 新增 | ⬜ | Sonnet 4.6 | econ_carbon_factors 表 + carbon-accounting-service |
 
@@ -58,4 +58,4 @@
 
 ---
 
-> **20 项全部 ⬜ 待领。** 开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。
+> **进度（2026-07-02）**：✅ 4 项（A2/A6/A7/B2，Fable 5 全部 🔴 项已完成，遗留 UI 薄层与 ML 在线补测见各行备注）/ ⬜ 16 项待领。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。

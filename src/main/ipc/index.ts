@@ -24,6 +24,8 @@ import { registerOcrHandlers } from './ocr';
 import { registerLlmExtractHandlers } from './llm-extract';
 import { registerDashboardHandlers } from './dashboard';
 import { registerUnitHandlers } from './unit';
+import { registerEconHandlers } from './econ';
+import { registerScaleupHandlers } from './scaleup';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -78,4 +80,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerDashboardHandlers(ctx);
   // 方案B：单位录入主表（unit:* 命名空间，只读免 token）
   registerUnitHandlers(ctx);
+  // V4.0 A 模块：经济效益推演（econ:* 命名空间，写走 econ.edit token，与既有 economics:* 并存）
+  registerEconHandlers(ctx);
+  // V4.0 B 模块：研发放大推演（scaleup:* 命名空间，写走 scaleup.edit token）
+  registerScaleupHandlers(ctx);
 }

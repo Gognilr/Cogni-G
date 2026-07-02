@@ -491,6 +491,17 @@ contextBridge.exposeInMainWorld('api', {
     upsert: (params: unknown, token?: string)    => ipcRenderer.invoke('economics:upsert', params, token),
     delete: (fieldCode: string, token?: string)  => ipcRenderer.invoke('economics:delete', fieldCode, token),
   },
+  // V4.0 A 模块：经济效益推演（新表命名空间，与既有 economics: 并存不合并；核算结果 C 级仅本地）
+  econ: {
+    calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
+    energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
+    optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
+  },
+  // V4.0 B 模块：研发放大推演（写操作需 Capability Token op=scaleup.edit）
+  scaleup: {
+    run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
+    listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
+  },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {
     export:           (manifest?: unknown)                              => ipcRenderer.invoke('pack:export', manifest),

@@ -3622,15 +3622,39 @@ class ReverseInferenceEngine:
         if sp_optimize is None:
             return {'ok': False, 'error': 'scipy 未安装，请执行: pip install scipy'}
 
-        target_values        = payload.get('target_values', {})
+        target_values        = payload.get('target_values', {}) or {}
         feature_bounds_input = payload.get('feature_bounds', {})
         fixed_features       = payload.get('fixed_features', {})
         method               = payload.get('method', 'differential_evolution')
         # P2-T3: 物理约束（质量守恒 / 单调性对）
         physical_constraints = payload.get('physical_constraints', {})
 
+        # ── V4.0 A6/A7 经济目标模式 ─────────────────────────────────────────
+        # objective_kind='economic' 时目标函数替换为经济价值（利润最大/能耗成本最低），
+        # econ_coeffs 来自主进程本地 field_economics（C 级，仅 localhost 传输不出境），
+        # 键必须是真实 field_code（与训练列一致）；'target'（默认）保持原行为完全不变。
+        objective_kind = payload.get('objective_kind') or 'target'
+        econ_sense     = payload.get('econ_sense') or 'maximize'
+        econ_coeffs = {}
+        for _k, _v in (payload.get('econ_coeffs') or {}).items():
+            try:
+                _fv = float(_v)
+            except (TypeError, ValueError):
+                continue
+            if _fv != 0 and (_k in te._feature_cols or _k in te._models):
+                econ_coeffs[_k] = _fv
+
         valid_targets = {k: float(v) for k, v in target_values.items() if k in te._models}
-        if not valid_targets:
+        if objective_kind == 'economic':
+            if not econ_coeffs:
+                return {
+                    'ok': False,
+                    'error': '经济寻优缺少有效经济系数（econ_coeffs 的键必须是已训练模型的特征/目标列名）',
+                    'errorCode': 'ECON_COEFFS_EMPTY',
+                    'known_features': list(te._feature_cols),
+                    'known_targets': list(te._target_cols),
+                }
+        elif not valid_targets:
             return {
                 'ok': False,
                 'error': f'目标指标不在模型覆盖范围内，可反推目标: {te._target_cols}',
@@ -3664,6 +3688,20 @@ class ReverseInferenceEngine:
         # ── 各特征归一化尺度（用于计算偏差惩罚）──
         scales = [max(abs(b[1] - b[0]) * 0.1, 1e-6) for b in bounds]
 
+        # ── V4.0 economic：经济项拆解 + 归一尺度（把 CNY 量级折到 O(1)，与偏差惩罚
+        #    可比，Pareto 三组权重 2.0/0.5/0.0 才有真实的保守/均衡/激进语义）──
+        econ_feat_terms   = [(i, econ_coeffs[col]) for i, col in enumerate(te._feature_cols) if col in econ_coeffs]
+        econ_target_terms = [(t, econ_coeffs[t]) for t in te._target_cols if t in econ_coeffs and t in te._models]
+        if objective_kind == 'economic':
+            _scale_acc = 0.0
+            for _i, _c in econ_feat_terms:
+                _scale_acc += abs(_c) * abs(bounds[_i][1] - bounds[_i][0])
+            for _t, _c in econ_target_terms:
+                _scale_acc += abs(_c) * (te._last_metrics.get(_t, {}).get('mae', 1.0) or 1.0)
+            econ_scale = max(_scale_acc, 1e-6)
+        else:
+            econ_scale = 1.0
+
         def make_objective(deviation_penalty_weight: float):
             """生成带偏差惩罚权重的目标函数"""
             def objective(x_unscaled):
@@ -3672,14 +3710,26 @@ class ReverseInferenceEngine:
                 x_sc = te._append_cluster_feature(x_sc)
                 dmat = xgb.DMatrix(x_sc)   # 非链式：所有目标共用
                 target_loss = 0.0
-                for t_col, t_val in valid_targets.items():
-                    if t_col in te._models:
-                        # P6-6：链式时该目标输入需追加前序链特征（按当前 x 前向推算）
+                if objective_kind == 'economic':
+                    # 经济价值 = Σ coeff[target]×预测值 + Σ coeff[feature]×x[i]
+                    econ_value = 0.0
+                    for t_col, coeff in econ_target_terms:
                         _dm_t = (xgb.DMatrix(te._chain_augment_batch(x_sc, t_col, raw_unscaled=x))
                                  if te._chained_enabled else dmat)
-                        pred = float(te._models[t_col].predict(_dm_t)[0])
-                        mae_ref = te._last_metrics.get(t_col, {}).get('mae', 1.0) or 1.0
-                        target_loss += ((pred - t_val) / mae_ref) ** 2
+                        econ_value += coeff * float(te._models[t_col].predict(_dm_t)[0])
+                    for _fi, coeff in econ_feat_terms:
+                        econ_value += coeff * float(x_unscaled[_fi])
+                    # maximize（利润）→ 最小化 −value；minimize（能耗/成本，系数为正代价）→ 最小化 +value
+                    target_loss = (-econ_value if econ_sense == 'maximize' else econ_value) / econ_scale
+                else:
+                    for t_col, t_val in valid_targets.items():
+                        if t_col in te._models:
+                            # P6-6：链式时该目标输入需追加前序链特征（按当前 x 前向推算）
+                            _dm_t = (xgb.DMatrix(te._chain_augment_batch(x_sc, t_col, raw_unscaled=x))
+                                     if te._chained_enabled else dmat)
+                            pred = float(te._models[t_col].predict(_dm_t)[0])
+                            mae_ref = te._last_metrics.get(t_col, {}).get('mae', 1.0) or 1.0
+                            target_loss += ((pred - t_val) / mae_ref) ** 2
                 if deviation_penalty_weight > 0:
                     dev_penalty = sum(
                         ((float(x_unscaled[i]) - baselines[i]) / scales[i]) ** 2
@@ -3794,9 +3844,10 @@ class ReverseInferenceEngine:
                 }
                 for col, v, b in zip(te._feature_cols, x_opt.tolist(), bounds)
             ]
-            # 计算 Pareto 指标
+            # 计算 Pareto 指标（economic 模式 loss 可为负——利润越高越负，clamp 到 0 防止分母失真；
+            # target 模式 loss 恒 ≥0，行为不变）
             raw_target_loss = target_loss_fn(x_opt.tolist())
-            expected_gain_score = round(1.0 / (1.0 + raw_target_loss), 4)
+            expected_gain_score = round(1.0 / (1.0 + max(raw_target_loss, 0.0)), 4)
             avg_rel_dev = sum(
                 abs(float(r['deviation_from_baseline'])) / max(scales[i], 1e-6)
                 for i, r in enumerate(recommendations)
@@ -3822,6 +3873,21 @@ class ReverseInferenceEngine:
             # 纯目标损失函数（用于计算指标）
             pure_loss_fn = make_objective(0.0)
 
+            # V4.0 economic：最优点经济价值（CNY 原量纲，供前端展示"预期毛利/成本"）
+            def _econ_value_at(x_list):
+                x = np.array([x_list], dtype=np.float32)
+                x_sc = te._scaler.transform(x)
+                x_sc = te._append_cluster_feature(x_sc)
+                dmat = xgb.DMatrix(x_sc)
+                val = 0.0
+                for t_col, coeff in econ_target_terms:
+                    _dm_t = (xgb.DMatrix(te._chain_augment_batch(x_sc, t_col, raw_unscaled=x))
+                             if te._chained_enabled else dmat)
+                    val += coeff * float(te._models[t_col].predict(_dm_t)[0])
+                for _fi, coeff in econ_feat_terms:
+                    val += coeff * float(x_list[_fi])
+                return val
+
             if num_pareto >= 2:
                 # ── P2-T6 Pareto 三方案模式 ──
                 configs = [
@@ -3839,6 +3905,9 @@ class ReverseInferenceEngine:
                     try:
                         x_opt_s, res_s, refined_s = _run_opt(obj_fn, seed=seed, prog_band=_band)
                         sol = _build_solution(x_opt_s, res_s, refined_s, sol_type, pure_loss_fn)
+                        if objective_kind == 'economic':
+                            sol['econ_value_at_optimum'] = round(_econ_value_at(x_opt_s.tolist()), 2)
+                            sol['econ_sense'] = econ_sense
                         pareto_solutions.append(sol)
                     except _ReverseCancelled:
                         raise
@@ -3850,6 +3919,7 @@ class ReverseInferenceEngine:
                     'pareto_solutions': pareto_solutions,
                     'target_requested': valid_targets,
                     'method_used': method,
+                    'objective_kind': objective_kind,
                 }
             else:
                 # ── 原有单方案模式 ──
@@ -3858,10 +3928,14 @@ class ReverseInferenceEngine:
                 x_opt, result, refinement_converged = _run_opt(obj_fn, seed=42, prog_band=(8, 62))
                 _prog(92, '生成参数建议…')
                 sol = _build_solution(x_opt, result, refinement_converged, 'single', pure_loss_fn)
+                if objective_kind == 'economic':
+                    sol['econ_value_at_optimum'] = round(_econ_value_at(x_opt.tolist()), 2)
+                    sol['econ_sense'] = econ_sense
                 return {
                     'ok': True,
                     **sol,
                     'iterations': int(getattr(result, 'nit', 0) or getattr(result, 'nfev', 0)),
+                    'objective_kind': objective_kind,
                 }
 
         except _ReverseCancelled:
