@@ -16,7 +16,25 @@ interface VersionedMigration {
 }
 
 const VERSIONED_MIGRATIONS: VersionedMigration[] = [
-  // 示例：{ version: 2, label: 'xxx 表新增', statements: ['CREATE TABLE IF NOT EXISTS ...'] },
+  {
+    version: 2,
+    label: 'V4.0 A1 经济核算快照表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS econ_calc_snapshots (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id         INTEGER NOT NULL,
+        book_id         INTEGER,
+        raw_cost        REAL NOT NULL,
+        energy_cost     REAL NOT NULL,
+        product_revenue REAL NOT NULL,
+        gross_margin    REAL NOT NULL,
+        breakdown_json  TEXT NOT NULL,
+        sha256          TEXT NOT NULL,
+        created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_econ_snap_task ON econ_calc_snapshots(task_id, created_at)`,
+    ],
+  },
 ];
 
 /**

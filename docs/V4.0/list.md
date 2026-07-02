@@ -17,9 +17,9 @@
 |----|------|------|------|------|------|
 | A3 | 经济数据字典与价格账套管理 | A 新增 | ✅ | Opus 4.8（承接 Sonnet 项） | econ IPC 12 handler（读免 token / 写 econ.edit）+ preload econ.* 扩展 + page-economics-center（价格账套 / 条目与绑定两 Tab）已落（2026-07-02）；S70 5 例全绿。**遗留（建议项，非阻塞）**：CSV/Excel 导入 + 演示账套种子未做 |
 | A2 | 能耗成本核算（分装置分项） | A 新增 | ✅ | 🔴 Fable 5 | economic-calc-service 公共底座 + econ:calcTask/energyByArea IPC 已落（2026-07-02 Fable 5，EconCalcResult 接口已冻结）；**遗留：分项 UI**（page-economics-center Tab「能耗成本」，随 A3/A1 页面落地，Sonnet 4.6 可承接） |
-| A1 | 经济效益核算总览（毛利） | A 新增 | ⬜ | ⚠ Opus 4.8 | economic-calc-service（A2 冻结接口后）+ page-economics-center + econ_calc_snapshots |
+| A1 | 经济效益核算总览（毛利） | A 新增 | ✅ | ⚠ Opus 4.8 | econ_calc_snapshots v2 迁移 + economic-calc-service snapshot/listSnapshots + econ:snapshot/listSnapshots + page-economics-center 默认「核算总览」/「能耗成本」Tab + S72 3 例全绿（2026-07-02） |
 | C1 | 经济字段脱敏与本地核算 | 保密与审计 | ⬜ | ⚠ Opus 4.8 | desensitization-pipeline P0 接入 + 金丝雀扩种 + 审计中心标识（**安全链路：enabled 陷阱**；建议 Fable 5 出包前评审） |
-| C2 | 价值优化任务类型 | 分析任务 | ⬜ | Sonnet 4.6 | analysis_tasks.task_type 增枚举 + 任务向导（零 schema 改） |
+| C2 | 价值优化任务类型 | 分析任务 | 🔄 | Opus 4.8（承接 Sonnet 项） | analysis_tasks.task_type 增枚举 + 任务向导（零 schema 改） |
 
 ## 第二阶段 · AI 与推演经济化
 
@@ -58,4 +58,4 @@
 
 ---
 
-> **进度（2026-07-02）**：✅ 5 项（A2/A3/A6/A7/B2）/ ⬜ 15 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI（page-economics-center 页壳已建，A1/A2 分析 Tab 可续加）。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。
+> **进度（2026-07-02）**：✅ 6 项（A1/A2/A3/A6/A7/B2）/ ⬜ 14 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。

@@ -3,8 +3,9 @@
  *
  * 本文件当前承载：
  *   A2 经济核算（calcTask / energyByArea，只读免 token，本地计算）
+ *   A1 经济核算快照（snapshot 写需 econ.edit；listSnapshots 只读）
  *   A6/A7 经济寻优提交（optimizeSubmit，进度轮询复用现有 ml:reverseInferStatus|Cancel）
- * A3 账套 CRUD / A1 快照等写操作由后续卡片在此文件续写（写操作统一走 econ.edit token）。
+ *   A3 账套 CRUD（写操作统一走 econ.edit token）
  *
  * ⚠️ 与既有 economics:*（H4 字段系数，graph.edit）并存不合并——见复核方案 §5.0.2 三条禁令。
  * ⚠️ 安全红线：核算结果（成本/毛利/价格）属 C 级，只经本命名空间只读返回前端本地展示，
@@ -347,6 +348,34 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       return ipcOk(economicCalcService.energyByArea(tid, bid));
     } catch (e) {
       return ipcErr('CALC_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A1：保存一次经济核算快照（写本地库，需 econ.edit token） */
+  ipcMain.handle('econ:snapshot', (_event, taskId: unknown, bookId?: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    const tid = parseInt(String(taskId), 10);
+    if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
+    if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    try {
+      return ipcOk(economicCalcService.snapshot(tid, bid));
+    } catch (e) {
+      return ipcErr('SNAPSHOT_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A1：查询任务经济核算快照（只读，免 token） */
+  ipcMain.handle('econ:listSnapshots', (_event, taskId: unknown, limit?: unknown) => {
+    const tid = parseInt(String(taskId), 10);
+    if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    const lim = (limit === undefined || limit === null || limit === '') ? undefined : parseInt(String(limit), 10);
+    if (lim !== undefined && !isFinite(lim)) return ipcErr('INVALID_PARAM', 'limit 不合法');
+    try {
+      return ipcOk(economicCalcService.listSnapshots(tid, lim));
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
     }
   });
 

@@ -495,6 +495,8 @@ contextBridge.exposeInMainWorld('api', {
   econ: {
     calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
     energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
+    snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
+    listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
     optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
     // A3 经济数据字典与价格账套（写需 econ.edit token；unit_price 属 C 级机密不外发）
     listItems:       (itemType?: string)                        => ipcRenderer.invoke('econ:listItems', itemType),

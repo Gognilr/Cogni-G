@@ -4433,6 +4433,82 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S72 V4.0 A1 经济核算总览（快照 / sha256 / 回看）═════════════════════════
+  // A1 在 A2 calcForTask 上锁定一次本地经济核算结果，写 econ_calc_snapshots。
+  // sha256 覆盖 breakdown_json，价格/成本/利润只留本地库，不进入外发链路。
+  section('S72 V4.0 A1 经济核算总览（snapshot 落库 / SHA256 / listSnapshots）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let econCalc72 = null;
+    try { ({ economicCalcService: econCalc72 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !econCalc72 || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 3; _i++) skip('S72 依赖缺失');
+    } else {
+      let tid72 = null, book72 = null;
+
+      await t('S72-1 econ_calc_snapshots 表与索引存在', () => {
+        assertNotNull(zdb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='econ_calc_snapshots'").get(), 'econ_calc_snapshots 表应存在');
+        assertNotNull(zdb.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_econ_snap_task'").get(), 'idx_econ_snap_task 索引应存在');
+      });
+
+      await t('S72-2 snapshot：落库列值与 calcForTask 一致，sha256 覆盖 breakdown_json', () => {
+        const insItem = zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)');
+        insItem.run('s72_raw', 'raw', 'S72原料', 't');
+        insItem.run('s72_prod', 'product', 'S72产品', 't');
+        insItem.run('s72_elec', 'energy', 'S72电力', 'kWh');
+        book72 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S72账套','CNY',0)").run().lastInsertRowid;
+        const insPrice = zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)');
+        insPrice.run(book72, 's72_raw', 2000, 't');
+        insPrice.run(book72, 's72_prod', 7000, 't');
+        insPrice.run(book72, 's72_elec', 0.5, 'kWh');
+        const insLink = zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)');
+        insLink.run('s72_raw_qty', 's72_raw', 'consume');
+        insLink.run('s72_prod_qty', 's72_prod', 'output');
+        insLink.run('s72_elec_kwh', 's72_elec', 'consume');
+        graphRepo.upsertField({ field_code: 's72_raw_qty', field_name: 'S72原料量', field_category: 'raw_material', unit: 't' });
+        graphRepo.upsertField({ field_code: 's72_prod_qty', field_name: 'S72产量', field_category: 'product', unit: 't' });
+        graphRepo.upsertField({ field_code: 's72_elec_kwh', field_name: 'S72电耗', field_category: 'process', unit: 'kWh' });
+
+        const tk = taskRepo.createTask({ task_name: 'S72核算总览', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'snapshot' });
+        tid72 = tk.id;
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tid72, 's72_rm', 'S72原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number) VALUES (?,?,?,?,?)').run(tid72, rm.lastInsertRowid, 's72_raw_qty', 'S72原料量', 3);
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)').run(tid72, 's72_prod_qty', 'S72产量', 2);
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tid72, 'S72A', 'S72装置区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tid72, da.lastInsertRowid, 'S72S', 'S72工段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tid72, sg.lastInsertRowid, 'S72U', 'S72单元', 'reactor', 0);
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tid72, sg.lastInsertRowid, un.lastInsertRowid, 's72_elec_kwh', 'S72电耗', 400);
+
+        const calc = econCalc72.calcForTask(tid72, Number(book72));
+        assertEq(calc.raw_cost, 6000, '原料成本 3t×2000');
+        assertEq(calc.energy_cost, 200, '电耗成本 400kWh×0.5');
+        assertEq(calc.product_revenue, 14000, '产品收入 2t×7000');
+        assertEq(calc.gross_margin, 7800, '毛利');
+        const ref = econCalc72.snapshot(tid72, Number(book72));
+        assertGt(ref.id, 0, 'snapshot 返回 id');
+        const row = zdb.prepare('SELECT * FROM econ_calc_snapshots WHERE id=?').get(ref.id);
+        assertNotNull(row, '快照应落库');
+        assertEq(row.task_id, tid72, 'task_id 正确');
+        assertEq(row.book_id, Number(book72), 'book_id 正确');
+        assertEq(row.raw_cost, calc.raw_cost, 'raw_cost 一致');
+        assertEq(row.energy_cost, calc.energy_cost, 'energy_cost 一致');
+        assertEq(row.product_revenue, calc.product_revenue, 'product_revenue 一致');
+        assertEq(row.gross_margin, calc.gross_margin, 'gross_margin 一致');
+        const expectedHash = crypto.createHash('sha256').update(row.breakdown_json, 'utf8').digest('hex');
+        assertEq(row.sha256, expectedHash, 'sha256 应覆盖 breakdown_json');
+        assertEq(ref.sha256, expectedHash, '返回 sha256 与落库一致');
+      });
+
+      await t('S72-3 listSnapshots：按任务回看且新快照排前', () => {
+        const second = econCalc72.snapshot(tid72, Number(book72));
+        const rows = econCalc72.listSnapshots(tid72, 5);
+        assert(rows.length >= 2, '应至少回看两条快照');
+        assertEq(rows[0].id, second.id, '最新快照应排在最前');
+        assert(rows.every(r => r.task_id === tid72), 'listSnapshots 只返回当前任务快照');
+      });
+    }
+  }
+
   // ══ S78 V4.0 A6/A7 经济寻优 ══════════════════════════════════════════════
   // econ-optimizer payload 组装（离线）+ /reverse_infer objective_kind=economic（ML 在线）。
   section('S78 V4.0 A6/A7 经济寻优（economic 目标函数 / Pareto / payload 组装）');

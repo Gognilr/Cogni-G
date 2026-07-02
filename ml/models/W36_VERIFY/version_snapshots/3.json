@@ -1,0 +1,983 @@
+{
+  "version_id": 3,
+  "trained_at": "2026-07-02T14:18:29.739842+00:00",
+  "source": "json_samples",
+  "pool_sha256": "82fc07432a8dd16321f0e2126cf4bd895973c375817f61cf3bff3aea3b59c8f2",
+  "sample_count": 240,
+  "sample_ids": [
+    {
+      "_sid": 1,
+      "_task_id": null
+    },
+    {
+      "_sid": 2,
+      "_task_id": null
+    },
+    {
+      "_sid": 3,
+      "_task_id": null
+    },
+    {
+      "_sid": 4,
+      "_task_id": null
+    },
+    {
+      "_sid": 5,
+      "_task_id": null
+    },
+    {
+      "_sid": 6,
+      "_task_id": null
+    },
+    {
+      "_sid": 7,
+      "_task_id": null
+    },
+    {
+      "_sid": 8,
+      "_task_id": null
+    },
+    {
+      "_sid": 9,
+      "_task_id": null
+    },
+    {
+      "_sid": 10,
+      "_task_id": null
+    },
+    {
+      "_sid": 11,
+      "_task_id": null
+    },
+    {
+      "_sid": 12,
+      "_task_id": null
+    },
+    {
+      "_sid": 13,
+      "_task_id": null
+    },
+    {
+      "_sid": 14,
+      "_task_id": null
+    },
+    {
+      "_sid": 15,
+      "_task_id": null
+    },
+    {
+      "_sid": 16,
+      "_task_id": null
+    },
+    {
+      "_sid": 17,
+      "_task_id": null
+    },
+    {
+      "_sid": 18,
+      "_task_id": null
+    },
+    {
+      "_sid": 19,
+      "_task_id": null
+    },
+    {
+      "_sid": 20,
+      "_task_id": null
+    },
+    {
+      "_sid": 21,
+      "_task_id": null
+    },
+    {
+      "_sid": 22,
+      "_task_id": null
+    },
+    {
+      "_sid": 23,
+      "_task_id": null
+    },
+    {
+      "_sid": 24,
+      "_task_id": null
+    },
+    {
+      "_sid": 25,
+      "_task_id": null
+    },
+    {
+      "_sid": 26,
+      "_task_id": null
+    },
+    {
+      "_sid": 27,
+      "_task_id": null
+    },
+    {
+      "_sid": 28,
+      "_task_id": null
+    },
+    {
+      "_sid": 29,
+      "_task_id": null
+    },
+    {
+      "_sid": 30,
+      "_task_id": null
+    },
+    {
+      "_sid": 31,
+      "_task_id": null
+    },
+    {
+      "_sid": 32,
+      "_task_id": null
+    },
+    {
+      "_sid": 33,
+      "_task_id": null
+    },
+    {
+      "_sid": 34,
+      "_task_id": null
+    },
+    {
+      "_sid": 35,
+      "_task_id": null
+    },
+    {
+      "_sid": 36,
+      "_task_id": null
+    },
+    {
+      "_sid": 37,
+      "_task_id": null
+    },
+    {
+      "_sid": 38,
+      "_task_id": null
+    },
+    {
+      "_sid": 39,
+      "_task_id": null
+    },
+    {
+      "_sid": 40,
+      "_task_id": null
+    },
+    {
+      "_sid": 41,
+      "_task_id": null
+    },
+    {
+      "_sid": 42,
+      "_task_id": null
+    },
+    {
+      "_sid": 43,
+      "_task_id": null
+    },
+    {
+      "_sid": 44,
+      "_task_id": null
+    },
+    {
+      "_sid": 45,
+      "_task_id": null
+    },
+    {
+      "_sid": 46,
+      "_task_id": null
+    },
+    {
+      "_sid": 47,
+      "_task_id": null
+    },
+    {
+      "_sid": 48,
+      "_task_id": null
+    },
+    {
+      "_sid": 49,
+      "_task_id": null
+    },
+    {
+      "_sid": 50,
+      "_task_id": null
+    },
+    {
+      "_sid": 51,
+      "_task_id": null
+    },
+    {
+      "_sid": 52,
+      "_task_id": null
+    },
+    {
+      "_sid": 53,
+      "_task_id": null
+    },
+    {
+      "_sid": 54,
+      "_task_id": null
+    },
+    {
+      "_sid": 55,
+      "_task_id": null
+    },
+    {
+      "_sid": 56,
+      "_task_id": null
+    },
+    {
+      "_sid": 57,
+      "_task_id": null
+    },
+    {
+      "_sid": 58,
+      "_task_id": null
+    },
+    {
+      "_sid": 59,
+      "_task_id": null
+    },
+    {
+      "_sid": 60,
+      "_task_id": null
+    },
+    {
+      "_sid": 61,
+      "_task_id": null
+    },
+    {
+      "_sid": 62,
+      "_task_id": null
+    },
+    {
+      "_sid": 63,
+      "_task_id": null
+    },
+    {
+      "_sid": 64,
+      "_task_id": null
+    },
+    {
+      "_sid": 65,
+      "_task_id": null
+    },
+    {
+      "_sid": 66,
+      "_task_id": null
+    },
+    {
+      "_sid": 67,
+      "_task_id": null
+    },
+    {
+      "_sid": 68,
+      "_task_id": null
+    },
+    {
+      "_sid": 69,
+      "_task_id": null
+    },
+    {
+      "_sid": 70,
+      "_task_id": null
+    },
+    {
+      "_sid": 71,
+      "_task_id": null
+    },
+    {
+      "_sid": 72,
+      "_task_id": null
+    },
+    {
+      "_sid": 73,
+      "_task_id": null
+    },
+    {
+      "_sid": 74,
+      "_task_id": null
+    },
+    {
+      "_sid": 75,
+      "_task_id": null
+    },
+    {
+      "_sid": 76,
+      "_task_id": null
+    },
+    {
+      "_sid": 77,
+      "_task_id": null
+    },
+    {
+      "_sid": 78,
+      "_task_id": null
+    },
+    {
+      "_sid": 79,
+      "_task_id": null
+    },
+    {
+      "_sid": 80,
+      "_task_id": null
+    },
+    {
+      "_sid": 81,
+      "_task_id": null
+    },
+    {
+      "_sid": 82,
+      "_task_id": null
+    },
+    {
+      "_sid": 83,
+      "_task_id": null
+    },
+    {
+      "_sid": 84,
+      "_task_id": null
+    },
+    {
+      "_sid": 85,
+      "_task_id": null
+    },
+    {
+      "_sid": 86,
+      "_task_id": null
+    },
+    {
+      "_sid": 87,
+      "_task_id": null
+    },
+    {
+      "_sid": 88,
+      "_task_id": null
+    },
+    {
+      "_sid": 89,
+      "_task_id": null
+    },
+    {
+      "_sid": 90,
+      "_task_id": null
+    },
+    {
+      "_sid": 91,
+      "_task_id": null
+    },
+    {
+      "_sid": 92,
+      "_task_id": null
+    },
+    {
+      "_sid": 93,
+      "_task_id": null
+    },
+    {
+      "_sid": 94,
+      "_task_id": null
+    },
+    {
+      "_sid": 95,
+      "_task_id": null
+    },
+    {
+      "_sid": 96,
+      "_task_id": null
+    },
+    {
+      "_sid": 97,
+      "_task_id": null
+    },
+    {
+      "_sid": 98,
+      "_task_id": null
+    },
+    {
+      "_sid": 99,
+      "_task_id": null
+    },
+    {
+      "_sid": 100,
+      "_task_id": null
+    },
+    {
+      "_sid": 101,
+      "_task_id": null
+    },
+    {
+      "_sid": 102,
+      "_task_id": null
+    },
+    {
+      "_sid": 103,
+      "_task_id": null
+    },
+    {
+      "_sid": 104,
+      "_task_id": null
+    },
+    {
+      "_sid": 105,
+      "_task_id": null
+    },
+    {
+      "_sid": 106,
+      "_task_id": null
+    },
+    {
+      "_sid": 107,
+      "_task_id": null
+    },
+    {
+      "_sid": 108,
+      "_task_id": null
+    },
+    {
+      "_sid": 109,
+      "_task_id": null
+    },
+    {
+      "_sid": 110,
+      "_task_id": null
+    },
+    {
+      "_sid": 111,
+      "_task_id": null
+    },
+    {
+      "_sid": 112,
+      "_task_id": null
+    },
+    {
+      "_sid": 113,
+      "_task_id": null
+    },
+    {
+      "_sid": 114,
+      "_task_id": null
+    },
+    {
+      "_sid": 115,
+      "_task_id": null
+    },
+    {
+      "_sid": 116,
+      "_task_id": null
+    },
+    {
+      "_sid": 117,
+      "_task_id": null
+    },
+    {
+      "_sid": 118,
+      "_task_id": null
+    },
+    {
+      "_sid": 119,
+      "_task_id": null
+    },
+    {
+      "_sid": 120,
+      "_task_id": null
+    },
+    {
+      "_sid": 121,
+      "_task_id": null
+    },
+    {
+      "_sid": 122,
+      "_task_id": null
+    },
+    {
+      "_sid": 123,
+      "_task_id": null
+    },
+    {
+      "_sid": 124,
+      "_task_id": null
+    },
+    {
+      "_sid": 125,
+      "_task_id": null
+    },
+    {
+      "_sid": 126,
+      "_task_id": null
+    },
+    {
+      "_sid": 127,
+      "_task_id": null
+    },
+    {
+      "_sid": 128,
+      "_task_id": null
+    },
+    {
+      "_sid": 129,
+      "_task_id": null
+    },
+    {
+      "_sid": 130,
+      "_task_id": null
+    },
+    {
+      "_sid": 131,
+      "_task_id": null
+    },
+    {
+      "_sid": 132,
+      "_task_id": null
+    },
+    {
+      "_sid": 133,
+      "_task_id": null
+    },
+    {
+      "_sid": 134,
+      "_task_id": null
+    },
+    {
+      "_sid": 135,
+      "_task_id": null
+    },
+    {
+      "_sid": 136,
+      "_task_id": null
+    },
+    {
+      "_sid": 137,
+      "_task_id": null
+    },
+    {
+      "_sid": 138,
+      "_task_id": null
+    },
+    {
+      "_sid": 139,
+      "_task_id": null
+    },
+    {
+      "_sid": 140,
+      "_task_id": null
+    },
+    {
+      "_sid": 141,
+      "_task_id": null
+    },
+    {
+      "_sid": 142,
+      "_task_id": null
+    },
+    {
+      "_sid": 143,
+      "_task_id": null
+    },
+    {
+      "_sid": 144,
+      "_task_id": null
+    },
+    {
+      "_sid": 145,
+      "_task_id": null
+    },
+    {
+      "_sid": 146,
+      "_task_id": null
+    },
+    {
+      "_sid": 147,
+      "_task_id": null
+    },
+    {
+      "_sid": 148,
+      "_task_id": null
+    },
+    {
+      "_sid": 149,
+      "_task_id": null
+    },
+    {
+      "_sid": 150,
+      "_task_id": null
+    },
+    {
+      "_sid": 151,
+      "_task_id": null
+    },
+    {
+      "_sid": 152,
+      "_task_id": null
+    },
+    {
+      "_sid": 153,
+      "_task_id": null
+    },
+    {
+      "_sid": 154,
+      "_task_id": null
+    },
+    {
+      "_sid": 155,
+      "_task_id": null
+    },
+    {
+      "_sid": 156,
+      "_task_id": null
+    },
+    {
+      "_sid": 157,
+      "_task_id": null
+    },
+    {
+      "_sid": 158,
+      "_task_id": null
+    },
+    {
+      "_sid": 159,
+      "_task_id": null
+    },
+    {
+      "_sid": 160,
+      "_task_id": null
+    },
+    {
+      "_sid": 161,
+      "_task_id": null
+    },
+    {
+      "_sid": 162,
+      "_task_id": null
+    },
+    {
+      "_sid": 163,
+      "_task_id": null
+    },
+    {
+      "_sid": 164,
+      "_task_id": null
+    },
+    {
+      "_sid": 165,
+      "_task_id": null
+    },
+    {
+      "_sid": 166,
+      "_task_id": null
+    },
+    {
+      "_sid": 167,
+      "_task_id": null
+    },
+    {
+      "_sid": 168,
+      "_task_id": null
+    },
+    {
+      "_sid": 169,
+      "_task_id": null
+    },
+    {
+      "_sid": 170,
+      "_task_id": null
+    },
+    {
+      "_sid": 171,
+      "_task_id": null
+    },
+    {
+      "_sid": 172,
+      "_task_id": null
+    },
+    {
+      "_sid": 173,
+      "_task_id": null
+    },
+    {
+      "_sid": 174,
+      "_task_id": null
+    },
+    {
+      "_sid": 175,
+      "_task_id": null
+    },
+    {
+      "_sid": 176,
+      "_task_id": null
+    },
+    {
+      "_sid": 177,
+      "_task_id": null
+    },
+    {
+      "_sid": 178,
+      "_task_id": null
+    },
+    {
+      "_sid": 179,
+      "_task_id": null
+    },
+    {
+      "_sid": 180,
+      "_task_id": null
+    },
+    {
+      "_sid": 181,
+      "_task_id": null
+    },
+    {
+      "_sid": 182,
+      "_task_id": null
+    },
+    {
+      "_sid": 183,
+      "_task_id": null
+    },
+    {
+      "_sid": 184,
+      "_task_id": null
+    },
+    {
+      "_sid": 185,
+      "_task_id": null
+    },
+    {
+      "_sid": 186,
+      "_task_id": null
+    },
+    {
+      "_sid": 187,
+      "_task_id": null
+    },
+    {
+      "_sid": 188,
+      "_task_id": null
+    },
+    {
+      "_sid": 189,
+      "_task_id": null
+    },
+    {
+      "_sid": 190,
+      "_task_id": null
+    },
+    {
+      "_sid": 191,
+      "_task_id": null
+    },
+    {
+      "_sid": 192,
+      "_task_id": null
+    },
+    {
+      "_sid": 193,
+      "_task_id": null
+    },
+    {
+      "_sid": 194,
+      "_task_id": null
+    },
+    {
+      "_sid": 195,
+      "_task_id": null
+    },
+    {
+      "_sid": 196,
+      "_task_id": null
+    },
+    {
+      "_sid": 197,
+      "_task_id": null
+    },
+    {
+      "_sid": 198,
+      "_task_id": null
+    },
+    {
+      "_sid": 199,
+      "_task_id": null
+    },
+    {
+      "_sid": 200,
+      "_task_id": null
+    },
+    {
+      "_sid": 201,
+      "_task_id": null
+    },
+    {
+      "_sid": 202,
+      "_task_id": null
+    },
+    {
+      "_sid": 203,
+      "_task_id": null
+    },
+    {
+      "_sid": 204,
+      "_task_id": null
+    },
+    {
+      "_sid": 205,
+      "_task_id": null
+    },
+    {
+      "_sid": 206,
+      "_task_id": null
+    },
+    {
+      "_sid": 207,
+      "_task_id": null
+    },
+    {
+      "_sid": 208,
+      "_task_id": null
+    },
+    {
+      "_sid": 209,
+      "_task_id": null
+    },
+    {
+      "_sid": 210,
+      "_task_id": null
+    },
+    {
+      "_sid": 211,
+      "_task_id": null
+    },
+    {
+      "_sid": 212,
+      "_task_id": null
+    },
+    {
+      "_sid": 213,
+      "_task_id": null
+    },
+    {
+      "_sid": 214,
+      "_task_id": null
+    },
+    {
+      "_sid": 215,
+      "_task_id": null
+    },
+    {
+      "_sid": 216,
+      "_task_id": null
+    },
+    {
+      "_sid": 217,
+      "_task_id": null
+    },
+    {
+      "_sid": 218,
+      "_task_id": null
+    },
+    {
+      "_sid": 219,
+      "_task_id": null
+    },
+    {
+      "_sid": 220,
+      "_task_id": null
+    },
+    {
+      "_sid": 221,
+      "_task_id": null
+    },
+    {
+      "_sid": 222,
+      "_task_id": null
+    },
+    {
+      "_sid": 223,
+      "_task_id": null
+    },
+    {
+      "_sid": 224,
+      "_task_id": null
+    },
+    {
+      "_sid": 225,
+      "_task_id": null
+    },
+    {
+      "_sid": 226,
+      "_task_id": null
+    },
+    {
+      "_sid": 227,
+      "_task_id": null
+    },
+    {
+      "_sid": 228,
+      "_task_id": null
+    },
+    {
+      "_sid": 229,
+      "_task_id": null
+    },
+    {
+      "_sid": 230,
+      "_task_id": null
+    },
+    {
+      "_sid": 231,
+      "_task_id": null
+    },
+    {
+      "_sid": 232,
+      "_task_id": null
+    },
+    {
+      "_sid": 233,
+      "_task_id": null
+    },
+    {
+      "_sid": 234,
+      "_task_id": null
+    },
+    {
+      "_sid": 235,
+      "_task_id": null
+    },
+    {
+      "_sid": 236,
+      "_task_id": null
+    },
+    {
+      "_sid": 237,
+      "_task_id": null
+    },
+    {
+      "_sid": 238,
+      "_task_id": null
+    },
+    {
+      "_sid": 239,
+      "_task_id": null
+    },
+    {
+      "_sid": 240,
+      "_task_id": null
+    }
+  ],
+  "feature_cols": [
+    "w36_x1",
+    "w36_x2"
+  ],
+  "label_cols": [
+    "w36_y"
+  ],
+  "chosen_params": {},
+  "schema": {
+    "model_type": "xgboost",
+    "hyperparam_search": false,
+    "chained_targets": false
+  },
+  "chain_order": []
+}

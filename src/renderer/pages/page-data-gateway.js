@@ -2158,7 +2158,7 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
   var valRows = '';
   for (var i = 0; i < applied.fieldValues.length; i++) {
     var fv = applied.fieldValues[i];
-    valRows += '<tr><td>' + fieldLabel(fv.field_code) + '</td><td class="mono">' + fv.value + '</td></tr>';
+    valRows += '<tr><td>' + fieldLabel(fv.field_code) + '</td><td class="mono">' + escapeHtml(fv.value) + '</td></tr>';
   }
   var failRows = '';
   for (var j = 0; j < applied.failures.length; j++) {

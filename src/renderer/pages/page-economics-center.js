@@ -1,5 +1,5 @@
 // ============================================================
-// 经济效益推演中心 — 承载 A1–A8（本文件当前实现 A3 价格账套地基）
+// 经济效益推演中心 — 承载 A1–A8（当前实现 A1/A2/A3 地基）
 // 依赖: app.js 核心工具（t / escapeHtml / icon / showToast / showModal /
 //       closeModal / requestCapabilityToken / getPageContentEl）
 // ⚠ 安全红线：econ_prices.unit_price 及派生成本/毛利属 C 级商业机密，仅本地展示，绝不外发。
@@ -22,7 +22,8 @@ async function ensureEconToken() {
 }
 
 // ── 页面状态 ──
-var _econTab = 'books';        // books（价格账套） / items（条目与绑定）
+var _econTab = 'overview';     // overview（核算总览） / energy（能耗成本） / books（价格账套） / items（条目与绑定）
+var _econTaskId = null;        // 当前核算任务
 var _econActiveBookId = null;  // 当前选中的账套（价格明细面板）
 
 // econ IPC 统一解包：{ok,data} 或裸值皆容错
@@ -41,11 +42,19 @@ var ECON_LINK_ROLES = { consume: '消耗量', output: '产出量' };
 async function renderEconomicsCenter() {
   var el = getPageContentEl();
   if (!el) return;
+  if (window.currentEconTaskId) _econTaskId = parseInt(String(window.currentEconTaskId), 10);
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
 
   var tabs = [
-    { id: 'books', label: t('价格账套') },
-    { id: 'items', label: t('条目与绑定') },
+    { id: 'overview', label: t('核算总览') },
+    { id: 'energy', label: t('能耗成本') },
   ];
+  if (canManage) {
+    tabs.push({ id: 'books', label: t('价格账套') });
+    tabs.push({ id: 'items', label: t('条目与绑定') });
+  } else if (_econTab === 'books' || _econTab === 'items') {
+    _econTab = 'overview';
+  }
   var tabBar = '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
   tabs.forEach(function (tb) {
     tabBar += '<button class="gw-btn' + (_econTab === tb.id ? ' primary' : '') + '" ' +
@@ -60,7 +69,9 @@ async function renderEconomicsCenter() {
   el.innerHTML = '<div class="page-container flex-col h-full">' +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' + tabBar + body + '</div></div>';
 
-  if (_econTab === 'books') await _econRenderBooks();
+  if (_econTab === 'overview') await _econRenderOverview();
+  else if (_econTab === 'energy') await _econRenderEnergy();
+  else if (_econTab === 'books') await _econRenderBooks();
   else await _econRenderItems();
 }
 
@@ -68,6 +79,269 @@ window._econSwitchTab = function (tab) {
   _econTab = tab;
   renderEconomicsCenter();
 };
+
+window.openEconCalc = function (taskId) {
+  var tid = parseInt(String(taskId), 10);
+  if (isFinite(tid)) {
+    _econTaskId = tid;
+    window.currentEconTaskId = tid;
+  }
+  _econTab = 'overview';
+  switchPage('page-economics-center');
+};
+
+// ════════════════════════════════════════════════════════════════════════════
+// Tab 0 · 核算总览（A1：毛利门面 + 快照）
+// ════════════════════════════════════════════════════════════════════════════
+async function _econLoadTasks() {
+  try {
+    var res = await window.api.task.list({ limit: 100, offset: 0 });
+    var rows = res && res.tasks ? res.tasks : (Array.isArray(res) ? res : []);
+    return rows || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _econTaskOptionLabel(task) {
+  return (task.task_code || ('#' + task.id)) + ' · ' + (task.task_name || t('未命名任务'));
+}
+
+function _econTaskPickerHtml(tasks) {
+  if (!tasks.length) return '';
+  if (!_econTaskId || !tasks.some(function (task) { return task.id === _econTaskId; })) {
+    _econTaskId = tasks[0].id;
+    window.currentEconTaskId = _econTaskId;
+  }
+  var opts = tasks.map(function (task) {
+    return '<option value="' + task.id + '"' + (task.id === _econTaskId ? ' selected' : '') + '>' +
+      escapeHtml(_econTaskOptionLabel(task)) + '</option>';
+  }).join('');
+  return '<select class="gw-input" style="min-width:320px;max-width:520px" onchange="_econSelectCalcTask(this.value)">' + opts + '</select>';
+}
+
+window._econSelectCalcTask = function (value) {
+  var tid = parseInt(String(value), 10);
+  if (isFinite(tid)) {
+    _econTaskId = tid;
+    window.currentEconTaskId = tid;
+  }
+  renderEconomicsCenter();
+};
+
+window._econRefreshAnalysis = function () {
+  renderEconomicsCenter();
+};
+
+function _econMoney(value, currency) {
+  var n = parseFloat(String(value || 0));
+  if (!isFinite(n)) n = 0;
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + escapeHtml(currency || 'CNY');
+}
+
+function _econQty(value) {
+  var n = parseFloat(String(value || 0));
+  if (!isFinite(n)) n = 0;
+  return n.toLocaleString(undefined, { maximumFractionDigits: 4 });
+}
+
+function _econShortHash(hash) {
+  return (hash || '').slice(0, 12);
+}
+
+function _econBoundaryNotice() {
+  return '<div class="gw-tag warning" style="display:inline-flex;align-items:center;gap:6px">' +
+    icon('alert', { size: 12 }) + ' ' +
+    escapeHtml(t('工艺优化边际测算，不替代 ERP/财务正式利润核算')) +
+  '</div>';
+}
+
+function _econKpiCard(label, valueHtml, subText, tagClass) {
+  return '<div style="border:1px solid var(--border);border-radius:6px;padding:14px;background:var(--bg-secondary);min-width:0">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(label) + '</div>' +
+      (tagClass ? '<span class="gw-tag ' + tagClass + '"><span class="dot"></span>' + escapeHtml(subText || '') + '</span>' : '') +
+    '</div>' +
+    '<div class="mono-num" style="font-size:calc(24px * var(--font-scale));font-weight:700;color:var(--text-primary);margin-top:10px;line-height:1.2">' + valueHtml + '</div>' +
+    (!tagClass && subText ? '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + escapeHtml(subText) + '</div>' : '') +
+  '</div>';
+}
+
+function _econLineRows(lines, currency, includeEnergyMeta) {
+  if (!lines || !lines.length) {
+    return '<tr><td colspan="' + (includeEnergyMeta ? 8 : 6) + '" class="gw-table-empty">' + escapeHtml(t('暂无可核算分项')) + '</td></tr>';
+  }
+  return lines.map(function (line) {
+    return '<tr>' +
+      '<td>' + escapeHtml(line.name || line.item_code || '—') + '</td>' +
+      '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '—') + '</td>' +
+      (includeEnergyMeta ? '<td>' + escapeHtml(line.area_code || '—') + '</td><td>' + escapeHtml(line.node_code || '—') + '</td>' : '') +
+      '<td class="mono-num" style="text-align:right">' + _econQty(line.qty) + '</td>' +
+      '<td>' + escapeHtml(line.unit || '—') + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(line.unit_price, currency) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(line.cost, currency) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function _econCostTable(title, lines, currency, includeEnergyMeta) {
+  var headers = '<th>' + t('条目') + '</th><th>' + t('字段编码') + '</th>' +
+    (includeEnergyMeta ? '<th>' + t('装置区') + '</th><th>' + t('节点') + '</th>' : '') +
+    '<th style="text-align:right">' + t('数量') + '</th><th>' + t('单位') + '</th>' +
+    '<th style="text-align:right">' + t('单价') + '</th><th style="text-align:right">' + t('金额') + '</th>';
+  return '<div style="margin-top:16px">' +
+    '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(title) + '</div>' +
+    '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      headers + '</tr></thead><tbody>' + _econLineRows(lines, currency, includeEnergyMeta) + '</tbody></table></div>' +
+  '</div>';
+}
+
+function _econWarningsHtml(warnings) {
+  if (!warnings || !warnings.length) return '';
+  return '<div style="margin-top:12px;border:1px solid var(--warning);border-radius:6px;padding:10px;background:var(--bg-secondary)">' +
+    '<div style="font-weight:600;margin-bottom:6px;color:var(--warning)">' + escapeHtml(t('核算降级提示')) + '</div>' +
+    '<ul style="margin:0;padding-left:18px;color:var(--text-secondary);line-height:1.7">' +
+      warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('') +
+    '</ul></div>';
+}
+
+function _econSnapshotsHtml(rows, currency) {
+  if (!rows || !rows.length) {
+    return gwEmpty({ icon: 'archive', title: t('暂无核算快照'), desc: t('保存快照后可回看当时账套、成本、收入和毛利') });
+  }
+  var body = rows.map(function (row) {
+    return '<tr>' +
+      '<td class="mono-num">#' + row.id + '</td>' +
+      '<td class="mono-num text-xs">' + escapeHtml(formatDate(row.created_at)) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(row.product_revenue, currency) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(row.raw_cost + row.energy_cost, currency) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(row.gross_margin, currency) + '</td>' +
+      '<td class="mono-num text-xs">' + escapeHtml(_econShortHash(row.sha256)) + '</td>' +
+    '</tr>';
+  }).join('');
+  return '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+    '<th>ID</th><th>' + t('时间') + '</th><th style="text-align:right">' + t('收入') + '</th>' +
+    '<th style="text-align:right">' + t('成本') + '</th><th style="text-align:right">' + t('毛利') + '</th><th>SHA256</th>' +
+    '</tr></thead><tbody>' + body + '</tbody></table></div>';
+}
+
+async function _econRenderOverview() {
+  var host = document.getElementById('econTabBody');
+  if (!host) return;
+  var tasks = await _econLoadTasks();
+  if (!tasks.length) {
+    host.innerHTML = gwEmpty({ icon: 'list', title: t('暂无可核算任务'), desc: t('先在分析任务中心创建并录入任务数据') });
+    return;
+  }
+
+  var picker = _econTaskPickerHtml(tasks);
+  var calcRes = null, snaps = [];
+  try { calcRes = await window.api.econ.calcTask(_econTaskId); } catch (e) { calcRes = null; }
+  var calc = _econUnwrap(calcRes);
+  if (!calc) {
+    host.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + picker +
+      '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button></div>' +
+      gwEmpty({ icon: 'alert', title: t('核算失败'), desc: _econErrMsg(calcRes, t('无法读取经济核算结果')) });
+    return;
+  }
+  try { snaps = _econUnwrap(await window.api.econ.listSnapshots(_econTaskId, 20)) || []; } catch (e) { snaps = []; }
+
+  var currency = calc.currency || 'CNY';
+  var totalCost = (calc.raw_cost || 0) + (calc.energy_cost || 0);
+  var marginRate = calc.product_revenue ? (calc.gross_margin / calc.product_revenue * 100) : 0;
+  var marginTag = calc.gross_margin >= 0 ? 'success' : 'danger';
+  var marginText = (isFinite(marginRate) ? marginRate.toFixed(1) : '0.0') + '%';
+
+  host.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + picker +
+        '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
+        '<button class="gw-btn primary" onclick="_econSaveSnapshot()">' + icon('archive', { size: 12 }) + ' ' + t('保存核算快照') + '</button>' +
+      '</div>' + _econBoundaryNotice() +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">' +
+      _econKpiCard(t('产品收入'), _econMoney(calc.product_revenue, currency), t('按当前账套折算'), '') +
+      _econKpiCard(t('原料成本'), _econMoney(calc.raw_cost, currency), t('原料消耗量 × 单价'), '') +
+      _econKpiCard(t('能耗成本'), _econMoney(calc.energy_cost, currency), t('按装置分项可下钻'), '') +
+      _econKpiCard(t('毛利'), _econMoney(calc.gross_margin, currency), marginText, marginTag) +
+    '</div>' +
+    _econWarningsHtml(calc.warnings) +
+    '<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,0.8fr);gap:16px;margin-top:16px;align-items:start">' +
+      '<div>' +
+        _econCostTable(t('收入分项'), calc.product_lines, currency, false) +
+        _econCostTable(t('原料成本分项'), calc.raw_lines, currency, false) +
+        _econCostTable(t('能耗成本分项'), calc.energy_lines, currency, true) +
+      '</div>' +
+      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);min-width:0">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+          '<div style="font-weight:600">' + escapeHtml(t('核算快照')) + '</div>' +
+          '<span class="gw-tag neutral">' + escapeHtml(t('本地留痕')) + '</span>' +
+        '</div>' +
+        _econSnapshotsHtml(snaps, currency) +
+      '</div>' +
+    '</div>';
+}
+
+window._econSaveSnapshot = async function () {
+  if (!_econTaskId) { showToast(t('请选择任务'), 'error'); return; }
+  var tok = await ensureEconToken();
+  if (!tok) { showToast(t('需要二次验证'), 'error'); return; }
+  var res = await window.api.econ.snapshot(_econTaskId, null, tok);
+  var data = _econUnwrap(res);
+  if (!data) { showToast(_econErrMsg(res, t('保存快照失败')), 'error'); return; }
+  showToast(t('核算快照已保存'), 'success');
+  renderEconomicsCenter();
+};
+
+// ════════════════════════════════════════════════════════════════════════════
+// Tab 0b · 能耗成本（A2 UI 消费既有 IPC）
+// ════════════════════════════════════════════════════════════════════════════
+async function _econRenderEnergy() {
+  var host = document.getElementById('econTabBody');
+  if (!host) return;
+  var tasks = await _econLoadTasks();
+  if (!tasks.length) {
+    host.innerHTML = gwEmpty({ icon: 'list', title: t('暂无可核算任务'), desc: t('先在分析任务中心创建并录入任务数据') });
+    return;
+  }
+  var picker = _econTaskPickerHtml(tasks);
+  var calcRes = null, byAreaRes = null;
+  try { calcRes = await window.api.econ.calcTask(_econTaskId); } catch (e) { calcRes = null; }
+  try { byAreaRes = await window.api.econ.energyByArea(_econTaskId); } catch (e) { byAreaRes = null; }
+  var calc = _econUnwrap(calcRes);
+  var byArea = _econUnwrap(byAreaRes) || [];
+  if (!calc) {
+    host.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + picker +
+      '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button></div>' +
+      gwEmpty({ icon: 'alert', title: t('核算失败'), desc: _econErrMsg(calcRes, t('无法读取经济核算结果')) });
+    return;
+  }
+  var currency = calc.currency || 'CNY';
+  var maxCost = byArea.reduce(function (m, row) { return Math.max(m, row.cost || 0); }, 0);
+  var areaRows = byArea.length ? byArea.map(function (row) {
+    var pct = maxCost > 0 ? Math.max(4, Math.round((row.cost || 0) / maxCost * 100)) : 0;
+    return '<tr><td>' + escapeHtml(row.area_code || t('未归属装置区')) + '</td>' +
+      '<td style="min-width:160px"><div style="height:8px;border-radius:4px;background:var(--bg-tertiary);overflow:hidden">' +
+        '<div style="height:8px;width:' + pct + '%;background:var(--accent)"></div></div></td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(row.cost, currency) + '</td></tr>';
+  }).join('') : '<tr><td colspan="3" class="gw-table-empty">' + escapeHtml(t('暂无能耗分项')) + '</td></tr>';
+
+  host.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + picker +
+        '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
+      '</div>' + _econBoundaryNotice() +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:minmax(260px,0.8fr) minmax(0,1.2fr);gap:16px;align-items:start">' +
+      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary)">' +
+        '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('装置区能耗成本')) + '</div>' +
+        '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+          '<th>' + t('装置区') + '</th><th>' + t('占比') + '</th><th style="text-align:right">' + t('成本') + '</th>' +
+        '</tr></thead><tbody>' + areaRows + '</tbody></table></div>' +
+      '</div>' +
+      '<div>' + _econCostTable(t('能耗分项明细'), calc.energy_lines, currency, true) + _econWarningsHtml(calc.warnings) + '</div>' +
+    '</div>';
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // Tab 1 · 价格账套（账套列表 + 选中账套价格明细）

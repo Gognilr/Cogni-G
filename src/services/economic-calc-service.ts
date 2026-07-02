@@ -18,6 +18,7 @@
  *   task_process_metric_values.actual_value / task_raw_material_metric_values.value_number /
  *   task_product_result_values.actual_value_number。不得复用其他仓库的取值函数。
  */
+import crypto from 'crypto';
 import { getDatabase } from '../main/database';
 
 export interface CostLine {
@@ -46,6 +47,24 @@ export interface EconCalcResult {
   energy_lines: EnergyCostLine[];
   product_lines: CostLine[];
   warnings: string[];
+}
+
+export interface EconCalcSnapshotRef {
+  id: number;
+  sha256: string;
+}
+
+export interface EconCalcSnapshotRow {
+  id: number;
+  task_id: number;
+  book_id: number | null;
+  raw_cost: number;
+  energy_cost: number;
+  product_revenue: number;
+  gross_margin: number;
+  breakdown_json: string;
+  sha256: string;
+  created_at: string;
 }
 
 interface PriceRow { item_code: string; unit_price: number; unit: string | null }
@@ -176,6 +195,46 @@ export class EconomicCalcService {
     result.product_revenue = Math.round(result.product_revenue * 100) / 100;
     result.gross_margin = Math.round((result.product_revenue - result.raw_cost - result.energy_cost) * 100) / 100;
     return result;
+  }
+
+  /**
+   * A1：锁定一次本地经济核算结果，写入防篡改快照。
+   * sha256 覆盖 breakdown_json；价格/成本/利润仍只在本地库中保存，不进入外发链路。
+   */
+  snapshot(taskId: number, bookId?: number): EconCalcSnapshotRef {
+    const db = getDatabase();
+    const calc = this.calcForTask(taskId, bookId);
+    const breakdownJson = JSON.stringify(calc);
+    const sha256 = crypto.createHash('sha256').update(breakdownJson, 'utf8').digest('hex');
+    const r = db.prepare(`
+      INSERT INTO econ_calc_snapshots
+        (task_id, book_id, raw_cost, energy_cost, product_revenue, gross_margin, breakdown_json, sha256)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      taskId,
+      calc.book_id,
+      calc.raw_cost,
+      calc.energy_cost,
+      calc.product_revenue,
+      calc.gross_margin,
+      breakdownJson,
+      sha256,
+    );
+    return { id: Number(r.lastInsertRowid), sha256 };
+  }
+
+  /** A1：按任务回看最近的经济核算快照。 */
+  listSnapshots(taskId: number, limit = 20): EconCalcSnapshotRow[] {
+    const db = getDatabase();
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    return db.prepare(`
+      SELECT id, task_id, book_id, raw_cost, energy_cost, product_revenue, gross_margin,
+             breakdown_json, sha256, created_at
+        FROM econ_calc_snapshots
+       WHERE task_id = ?
+    ORDER BY created_at DESC, id DESC
+       LIMIT ?
+    `).all(taskId, safeLimit) as EconCalcSnapshotRow[];
   }
 
   /** 仅能耗分项按装置区二次聚合（A2 分装置视图用）。area_code 为空的归入 null 组。 */

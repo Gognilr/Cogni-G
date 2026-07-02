@@ -628,6 +628,34 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#x27;');
 }
+window.escapeHtml = escapeHtml; // 供 `var t=`/forEach 遮蔽作用域及各 page-*.js 显式引用
+
+// ── W1-3 XSS 系统化：safeHtml 标签模板（插值默认自动 escapeHtml）──────────────────
+// 用法：el.innerHTML = safeHtml`<div class="x">${userValue}</div>`;
+//   · 所有 ${...} 插值默认经 escapeHtml，杜绝"漏一处 escapeHtml 即注入"的纪律风险；
+//   · 已知安全的 HTML 片段（图标 SVG、已转义的子模板）用 safeHtml.trust(html) 显式放行；
+//   · 嵌套组合天然安全：safeHtml`...${ safeHtml`<b>${x}</b>` }...` 内层不会被二次转义；
+//   · 数组插值逐项处理（rows.map(r => safeHtml`<tr>...`) 直接插值即可）。
+// 返回"可信字符串包装对象"（带 toString），赋给 innerHTML/insertAdjacentHTML 会自动取值；
+// 与 window.icon()/t() 一致，全局函数声明即跨 page-*.js 可见，另挂 window.safeHtml 供遮蔽作用域。
+function safeHtml(strings, ...values) {
+  var out = strings[0];
+  for (var i = 0; i < values.length; i++) {
+    out += _safeHtmlPart(values[i]) + strings[i + 1];
+  }
+  return { __safeHtml: true, value: out, toString: function () { return out; } };
+}
+function _safeHtmlPart(v) {
+  if (v === null || v === undefined) return '';
+  if (v && v.__safeHtml === true) return v.value;            // 嵌套 safeHtml / trust：原样
+  if (Array.isArray(v)) return v.map(_safeHtmlPart).join(''); // 数组：逐项（各自转义/放行）
+  return escapeHtml(v);
+}
+// 显式放行已知安全的原始 HTML（图标、已自行转义的片段）。滥用即引回注入风险，仅用于确证安全处。
+safeHtml.trust = function (html) {
+  return { __safeHtml: true, value: String(html === null || html === undefined ? '' : html) };
+};
+window.safeHtml = safeHtml;
 
 // ── 全局字段代号 → 中文名 翻译（字段字典缓存，全应用共享）────────────────────────
 // ML 服务 / 历史库 / 子图导入等多处响应均以 field_code（如 c101_top_temp）为键，
@@ -1171,7 +1199,7 @@ var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，
 // operator fail-closed）把关，本闸不替代它，仅降低操作员的认知负担与误入。
 var OPERATOR_VISIBLE_PAGES = [
   'page-dashboard', 'page-task-center', 'page-decision-center', 'page-feedback-center',
-  'page-case-review', 'page-task-data-editor', 'page-context-view',
+  'page-case-review', 'page-economics-center', 'page-task-data-editor', 'page-context-view',
   'page-recycle-bin'
 ];
 function isOperatorRole() { return !!currentUserInfo && currentUserInfo.role !== 'admin'; }

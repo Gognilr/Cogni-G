@@ -33,7 +33,131 @@ function listJs(dir) {
     .map(f => path.join(dir, f));
 }
 
-const findings = { barePxFont: [], hardcodedColor: [] };
+const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [] };
+
+// ── W1-3 XSS 系统化：HTML 模板里"未转义插值"扫描（启发式，报告模式）─────────────────
+// 目标：把"漏一处 escapeHtml 即注入"从纯人工纪律，变成有静态雷达的长期防线。
+// 只看【含 HTML 标签的模板字面量】里的 ${...} 插值；插值未经已知安全包装即计一处。
+// 已知安全包装（前缀白名单）：escapeHtml/ safeHtml / esc / _esc / escAttr / icon / t / tr
+//   （含 window. 前缀），以及纯数字/布尔/引号字面量、safeHtml.trust(...) 内的原始片段。
+// 说明：这是"降噪到可行动"的启发式census，非精确 AST；报告模式不阻断，团队增量清零。
+const SAFE_INTERP_PREFIX = /^(?:window\.)?(?:escapeHtml|safeHtml|esc|_esc|escAttr|escapeAttr|icon|t|tr|numberFmt|fmtNum)\s*[(`]/;
+const PURE_LITERAL = /^(?:-?\d+(?:\.\d+)?|true|false|null|undefined|(['"]).*\1)$/;
+
+// 判断某个 ${...} 内层表达式是否"安全"（无需再转义）
+function isSafeInterp(expr) {
+  const e = expr.trim();
+  if (e === '') return true;
+  if (SAFE_INTERP_PREFIX.test(e)) return true;      // escapeHtml(x) / safeHtml`...` / icon(...) / t(...)
+  if (PURE_LITERAL.test(e)) return true;            // 42 / 'x' / "y" / true
+  // 三元：两分支皆字面量（如 ${ok ? '✓' : '✗'}）视为安全
+  const tern = e.match(/\?([^:]+):(.+)$/);
+  if (tern && PURE_LITERAL.test(tern[1].trim()) && PURE_LITERAL.test(tern[2].trim())) return true;
+  return false;
+}
+
+// 极简状态机：抽取文件里所有模板字面量（含起始行号 + 内容 + 各 ${..} 插值及其行号），
+// 跳过 // 行注释、/* */ 块注释、'..' ".." 普通字符串；模板可嵌套 ${ `...` }。
+function extractTemplates(src) {
+  const templates = [];
+  let line = 1;
+  let i = 0;
+  const n = src.length;
+  // 模板栈：每层 { startLine, buf, interps:[{expr,line}] }；exprDepth>0 表示在 ${} 表达式内
+  const stack = [];
+  let mode = 'code'; // code | line | block | sq | dq
+  function cur() { return stack[stack.length - 1]; }
+  while (i < n) {
+    const c = src[i];
+    const c2 = src[i + 1];
+    if (c === '\n') line++;
+    if (mode === 'line') { if (c === '\n') mode = 'code'; i++; continue; }
+    if (mode === 'block') { if (c === '*' && c2 === '/') { mode = 'code'; i += 2; continue; } i++; continue; }
+    if (mode === 'sq') { if (c === '\\') { i += 2; continue; } if (c === "'") mode = 'code'; i++; continue; }
+    if (mode === 'dq') { if (c === '\\') { i += 2; continue; } if (c === '"') mode = 'code'; i++; continue; }
+    const inExpr = stack.length && cur().exprDepth > 0;
+    // 在模板文本内（非表达式）：处理 ` 结束、${ 起始、\ 转义
+    if (stack.length && !inExpr) {
+      const t = cur();
+      if (c === '\\') { t.buf += src.substr(i, 2); i += 2; continue; }
+      if (c === '`') { templates.push(t); stack.pop(); i++; continue; }
+      if (c === '$' && c2 === '{') { t.exprDepth = 1; t.curExpr = ''; t.curExprLine = line; i += 2; continue; }
+      t.buf += c; i++; continue;
+    }
+    // 在表达式内（${...}）或在纯 code：字符串/注释/嵌套模板/花括号计数
+    if (c === '/' && c2 === '/') { mode = 'line'; i += 2; continue; }
+    if (c === '/' && c2 === '*') { mode = 'block'; i += 2; continue; }
+    if (c === "'") { mode = 'sq'; if (inExpr) cur().curExpr += c; i++; continue; }
+    if (c === '"') { mode = 'dq'; if (inExpr) cur().curExpr += c; i++; continue; }
+    if (c === '`') { stack.push({ startLine: line, buf: '', interps: [], exprDepth: 0, curExpr: '', curExprLine: 0 }); i++; continue; }
+    if (inExpr) {
+      const t = cur();
+      if (c === '{') { t.exprDepth++; t.curExpr += c; i++; continue; }
+      if (c === '}') {
+        t.exprDepth--;
+        if (t.exprDepth === 0) { t.interps.push({ expr: t.curExpr, line: t.curExprLine }); t.curExpr = ''; }
+        else t.curExpr += c;
+        i++; continue;
+      }
+      t.curExpr += c; i++; continue;
+    }
+    i++;
+  }
+  return templates;
+}
+const RE_HTML_TAG = /<\/?[a-zA-Z][\w-]*|\/>/;
+
+// 本代码库 HTML 主要靠【字符串拼接】（'<div>' + x + '</div>'）而非模板字面量，故补一条
+// 拼接式扫描：在"HTML 拼接上下文"的行里，找 `+ 变量 +` / `+ 变量;` 这类把动态值嵌进标记的操作数，
+// 未经 escapeHtml()/icon()/t()/数字化 即计一处。启发式、报告模式，配合 safeHtml`` 作长期防线。
+// HTML 拼接上下文行：含"字符串字面量里带 HTML 标签"，或 innerHTML/outerHTML/insertAdjacentHTML 汇。
+const RE_HTML_CTX_LINE = /(['"])[^'"]*<\/?[a-zA-Z][^'"]*\1|\.(?:inner|outer)HTML\s*\+?=|insertAdjacentHTML/;
+// 拼接操作数：`+ 标识符.链/下标/调用 +?`（前后须有 + 或行末，避免误吞算术）。捕获前导标识符表达式。
+const RE_CONCAT_OPERAND = /\+\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\]|\([^)]*\))*)\s*(?=\+|;|\)|,|$)/g;
+// 拼接操作数额外安全：常见"数字化/样式尺寸"前缀（不产生 XSS 的纯数值/单位）
+const SAFE_CONCAT = /^(?:window\.)?(?:escapeHtml|safeHtml|esc|_esc|escAttr|escapeAttr|icon|t|tr|fmtNum|numberFmt|String\(Number|Number|parseInt|parseFloat)\b/;
+
+// 数值/枚举型属性名（.length/.total/.id 等）产出非 XSS 载体，尾段名命中即豁免——降噪到"可行动"。
+const NUMERIC_PROP = /\.(?:length|size|count|total|used|limit|remaining|n|num|idx|index|id|width|height|deg|pct|percent|opacity|min|max|value_number|actual_value)$/;
+const RE_ESCAPER_CALL = /(?:window\.)?(?:escapeHtml|esc|_esc|escAttr|escapeAttr|safeHtml|t|tr|icon)\s*\(/g;
+// 计算行内"已被 escapeHtml(...)/t(...)/icon(...) 等包裹"的字符区间——落在其中的拼接操作数已安全（如
+// `escapeHtml(a + ' (' + b + ')')` 里的 +b）。括号配平近似（够用），显著削 field_code 类误报。
+function escaperSpans(line) {
+  const spans = [];
+  let m;
+  RE_ESCAPER_CALL.lastIndex = 0;
+  while ((m = RE_ESCAPER_CALL.exec(line))) {
+    let depth = 1, k = RE_ESCAPER_CALL.lastIndex;
+    for (; k < line.length && depth > 0; k++) {
+      if (line[k] === '(') depth++;
+      else if (line[k] === ')') depth--;
+    }
+    spans.push([m.index, k]);
+  }
+  return spans;
+}
+function scanHtmlConcat(rel, base, lines) {
+  if (base === 'ui-icons.js') return;
+  lines.forEach((line, i) => {
+    if (!RE_HTML_CTX_LINE.test(line)) return;
+    const spans = escaperSpans(line);
+    let m;
+    RE_CONCAT_OPERAND.lastIndex = 0;
+    while ((m = RE_CONCAT_OPERAND.exec(line))) {
+      const operand = m[1].trim();
+      if (SAFE_CONCAT.test(operand)) continue;          // escapeHtml(x)/icon()/t()/Number... 安全
+      if (/^\d/.test(operand)) continue;                // 数字字面量起头
+      // 精确到"最可能承载用户数据"的形态：成员/下标访问（user 数据多以对象属性从 DB/API 抵达）。
+      // 裸局部变量（rows/html/note/key 等）绝大多数是已构建片段或循环键，噪声大，故不计。
+      if (!/\.[A-Za-z_$]|\[/.test(operand)) continue;
+      if (/\)$/.test(operand)) continue;                // 以调用结尾（多已格式化/转义）先略
+      if (NUMERIC_PROP.test(operand)) continue;         // .length/.id 等数值枚举属性豁免
+      if (spans.some(s => m.index >= s[0] && m.index < s[1])) continue; // 已在 escapeHtml(...) 内
+      findings.unescapedInterp.push(`${rel}:${i + 1}  + ${operand.slice(0, 60)}`);
+    }
+  });
+}
+
 
 // 裸 px 字号：font-size: 14px（容忍 calc(...) 与 var(...)）
 const RE_PX_FONT = /font-size\s*:\s*\d+px/gi;
@@ -43,7 +167,20 @@ const RE_HEX = /#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\b/g;
 function scanJsFile(file) {
   const rel = path.relative(ROOT, file);
   const base = path.basename(file);
-  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  const src = fs.readFileSync(file, 'utf8');
+  // W1-3：HTML 模板未转义插值扫描（ui-icons.js 为 SVG 几何，跳过）
+  if (base !== 'ui-icons.js') {
+    extractTemplates(src).forEach(tpl => {
+      if (!RE_HTML_TAG.test(tpl.buf)) return; // 只查含 HTML 标签的模板
+      tpl.interps.forEach(it => {
+        if (!isSafeInterp(it.expr)) {
+          findings.unescapedInterp.push(`${rel}:${it.line}  \${${it.expr.trim().slice(0, 70)}}`);
+        }
+      });
+    });
+  }
+  const lines = src.split(/\r?\n/);
+  scanHtmlConcat(rel, base, lines); // W1-3：拼接式 HTML 未转义操作数
   lines.forEach((line, i) => {
     if (RE_PX_FONT.test(line)) findings.barePxFont.push(`${rel}:${i + 1}  ${line.trim().slice(0, 90)}`);
     RE_PX_FONT.lastIndex = 0;
@@ -73,6 +210,11 @@ console.log('═══ 设计 lint（渲染层令牌违例扫描）═══');
 report('裸 px 字号（应走 --text-*/calc(*var(--font-scale))）', findings.barePxFont);
 report('硬编码颜色（应走 var(--color-*) 令牌）', findings.hardcodedColor);
 console.log(`\n合计违例：${total} 处（增量门槛：新代码不得新增，存量逐步清）`);
+
+// W1-3：XSS 未转义插值为独立报告（不计入上方 total、不参与 strict/max 阻断——
+// 存量基数大，作长期防线：新写 HTML 用 safeHtml`` / escapeHtml() 让此数只降不升）。
+report('XSS·HTML 模板未转义插值（应走 safeHtml`` 或 escapeHtml()）', findings.unescapedInterp);
+console.log(`\nXSS 未转义插值：${findings.unescapedInterp.length} 处（启发式 census，报告模式不阻断）`);
 
 let fail = false;
 if (STRICT && total > 0) fail = true;
