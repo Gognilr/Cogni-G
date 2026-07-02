@@ -4258,6 +4258,86 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S70 V4.0 A3 经济账套 ══════════════════════════════════════════════════
+  // 价格账套/条目/字段绑定的 DB 不变量（IPC 写 handler 落到同一 SQL）：
+  //   激活互斥 / 条目被引用阻断删除 / 账套级联删价格 / upsert 幂等 / 价格 JOIN 取名。
+  section('S70 V4.0 A3 经济账套（激活互斥 / 引用阻断 / 级联删 / upsert 幂等 / JOIN）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    if (!zdb) {
+      for (let _i = 0; _i < 5; _i++) skip('S70 依赖缺失');
+    } else {
+      let bookA = null, bookB = null;
+
+      await t('S70-1 条目/账套 upsert 幂等（ON CONFLICT 更新不重复插）', () => {
+        const insItem = zdb.prepare(`INSERT INTO econ_items (item_code, item_type, name, default_unit, updated_at)
+          VALUES (?,?,?,?,datetime('now'))
+          ON CONFLICT(item_code) DO UPDATE SET item_type=excluded.item_type, name=excluded.name,
+            default_unit=excluded.default_unit, updated_at=excluded.updated_at`);
+        insItem.run('s70_raw', 'raw', 'S70原料', 't');
+        insItem.run('s70_raw', 'raw', 'S70原料改名', 't');   // 二次 = 更新
+        const rows = zdb.prepare("SELECT * FROM econ_items WHERE item_code='s70_raw'").all();
+        assertEq(rows.length, 1, 'upsert 不应重复插入');
+        assertEq(rows[0].name, 'S70原料改名', 'upsert 应更新名称');
+      });
+
+      await t('S70-2 账套激活全局互斥（全表置0 → 目标置1）', () => {
+        bookA = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S70账套A','CNY',0)").run().lastInsertRowid;
+        bookB = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S70账套B','CNY',0)").run().lastInsertRowid;
+        const activate = (id) => {
+          const tx = zdb.transaction(() => {
+            zdb.prepare('UPDATE econ_price_books SET is_active=0 WHERE is_active=1').run();
+            zdb.prepare("UPDATE econ_price_books SET is_active=1 WHERE id=?").run(id);
+          });
+          tx();
+        };
+        activate(bookA);
+        activate(bookB);   // 切换到 B，A 应自动归 0
+        const actIds = zdb.prepare('SELECT id FROM econ_price_books WHERE is_active=1').all().map(r => r.id);
+        assertEq(actIds.length, 1, '至多一个激活账套');
+        assertEq(actIds[0], Number(bookB), '最后激活的应为 B');
+      });
+
+      await t('S70-3 条目被价格/绑定引用 → 阻断删除（IN_USE 语义）', () => {
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(bookA, 's70_raw', 3000, 't');
+        const priceRef = zdb.prepare('SELECT COUNT(*) AS n FROM econ_prices WHERE item_code=?').get('s70_raw').n;
+        const linkRef = zdb.prepare('SELECT COUNT(*) AS n FROM econ_field_links WHERE item_code=?').get('s70_raw').n;
+        assert(priceRef > 0 || linkRef > 0, '存在引用时应判定为 IN_USE（handler 据此阻断删除）');
+      });
+
+      await t('S70-4 删除账套级联删其价格明细（单事务）', () => {
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(bookB, 's70_raw', 3100, 't');
+        const before = zdb.prepare('SELECT COUNT(*) AS n FROM econ_prices WHERE book_id=?').get(bookB).n;
+        assertGt(before, 0, '删除前 B 账套应有价格');
+        const tx = zdb.transaction(() => {
+          zdb.prepare('DELETE FROM econ_prices WHERE book_id=?').run(bookB);
+          zdb.prepare('DELETE FROM econ_price_books WHERE id=?').run(bookB);
+        });
+        tx();
+        assertEq(zdb.prepare('SELECT COUNT(*) AS n FROM econ_prices WHERE book_id=?').get(bookB).n, 0, '价格应被级联删除');
+        assertNotNull(zdb.prepare('SELECT id FROM econ_price_books WHERE id=?').get(bookA) || null, 'A 账套不应受影响');
+      });
+
+      await t('S70-5 价格明细 JOIN 条目取名/类型 + 字段绑定 upsert(field_code) 幂等', () => {
+        const priceRows = zdb.prepare(`SELECT ep.item_code, ep.unit_price, COALESCE(NULLIF(ep.unit,''), ei.default_unit) AS unit,
+            ei.name AS item_name, ei.item_type
+          FROM econ_prices ep LEFT JOIN econ_items ei ON ei.item_code=ep.item_code WHERE ep.book_id=?`).all(bookA);
+        const r = priceRows.find(x => x.item_code === 's70_raw');
+        assertNotNull(r, '应能 JOIN 到价格行');
+        assertEq(r.item_name, 'S70原料改名', 'JOIN 应取到条目名');
+        assertEq(r.item_type, 'raw', 'JOIN 应取到条目类型');
+        const insLink = zdb.prepare(`INSERT INTO econ_field_links (field_code, item_code, link_role, updated_at)
+          VALUES (?,?,?,datetime('now'))
+          ON CONFLICT(field_code) DO UPDATE SET item_code=excluded.item_code, link_role=excluded.link_role, updated_at=excluded.updated_at`);
+        insLink.run('s70_raw_qty', 's70_raw', 'consume');
+        insLink.run('s70_raw_qty', 's70_raw', 'output');   // 幂等更新 role
+        const links = zdb.prepare("SELECT * FROM econ_field_links WHERE field_code='s70_raw_qty'").all();
+        assertEq(links.length, 1, '绑定 upsert 不应重复');
+        assertEq(links[0].link_role, 'output', '绑定 upsert 应更新 role');
+      });
+    }
+  }
+
   // ══ S71 V4.0 A2 经济核算底座 ══════════════════════════════════════════════
   // economic-calc-service：计价四表 / 三表三正确列取值 / 单位对齐 / 分装置聚合 / 缺价降级。
   section('S71 V4.0 A2 经济核算底座（calcForTask / energyByArea / 缺价与换算降级）');

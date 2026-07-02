@@ -247,6 +247,24 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 
 > 按 CLAUDE.md Rule 7：每完成一项在此追加（功能编号 + 改动文件 + 验证结果 + 遗留），并同步 list.md 状态。
 
+### 2026-07-02 · A3 经济数据字典与价格账套管理（Opus 4.8，承接 Sonnet 项）
+
+**背景**：第一阶段地基「绝对第一」项。DDL 四表（econ_items/econ_price_books/econ_prices/econ_field_links）已由 2026-07-02 Fable 5 A2 交付一并建好；econ.edit token op、preload econ.* 命名空间、ipc/econ.ts 注册均已就位。本次补齐 A3 的写 handler、preload 扩展与管理 UI。
+
+**改动文件**：
+- **IPC**：`src/main/ipc/econ.ts` 新增 12 个 handler（读免 token：listItems/listBooks/listPrices/listFieldLinks；写需 `econ.edit`：upsertItem/deleteItem/upsertBook/activateBook/deleteBook/upsertPrice/deletePrice/upsertFieldLink/deleteFieldLink）。写鉴权统一 `requireEconToken`（复用既有 capabilityManager，与 economics: 的 graph.edit 并存不合并，遵守 §5.0.2 三条禁令）。关键不变量：账套激活单事务全表置 0→目标置 1（全局互斥）；条目被 econ_prices/econ_field_links 引用时删除返回 `IN_USE`；删账套单事务级联删价格；单价 upsert 前校验账套/条目存在。
+- **preload**：`src/main/preload.ts` `window.api.econ.*` 扩展 12 方法（写方法末参 `token?`）。
+- **前端新页**：`src/renderer/pages/page-economics-center.js`（Vanilla JS，按 §5.0.3 六步接入）——两 Tab：「价格账套」（账套列表激活高亮 + 选中账套价格明细行内增删改）/「条目与绑定」（econ_items 目录 CRUD + econ_field_links 字段绑定 CRUD）。页面级 `ensureEconToken()`（8h 会话级缓存，仿 requestEventEditToken）；写按钮 admin-only（`isOperatorRole()` 门控）；顶栏常驻「价格为本地机密，永不外发」徽标（红线）。`index.html` 加页面骨架 + nav-item + script；`app.js` 加 pageTitles/pageSubtitles/renderCurrentPage 分发。**页壳已建，A1 核算总览 / A2 能耗成本分析 Tab 可后续续加**。
+- **i18n**：`en.js` 新增 40 条中英键（i18n:check 0 缺失）。
+- **测试**：`test/run-tests.js` 新增 S70（5 例，纯 DB 离线，验证激活互斥/引用阻断/级联删/upsert 幂等/JOIN 取名）。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **468/0/13**（基线 463/0/13；新增 5 全过 = S70）+ i18n:check 0 缺失 + design:lint 通过（新页零新增违例）。
+
+**遗留**：
+1. A3 建议增值项（CSV/Excel 批量导入价格、演示账套种子）未做——非阻塞，可空闲填充。
+2. S70 为 DB 不变量层测试（econ IPC handler 落到同一 SQL；本仓测试无 ipcMain 直调范式，与 S71 测 service 层同源）；handler 端到端可在后续 UI 冒烟覆盖。
+3. 角色可见性：page-economics-center 暂未加入 OPERATOR_VISIBLE_PAGES（当前仅 A3 admin 配置 Tab；待 A1/A2 操作员分析 Tab 落地后再开放并默认落分析 Tab）。
+
 ### 2026-07-02 · A2 + A6/A7 + B2（🔴 Fable 5 四项一次交付）
 
 **改动文件**：

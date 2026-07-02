@@ -496,6 +496,20 @@ contextBridge.exposeInMainWorld('api', {
     calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
     energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
     optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
+    // A3 经济数据字典与价格账套（写需 econ.edit token；unit_price 属 C 级机密不外发）
+    listItems:       (itemType?: string)                        => ipcRenderer.invoke('econ:listItems', itemType),
+    upsertItem:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertItem', params, token),
+    deleteItem:      (itemCode: string, token?: string)         => ipcRenderer.invoke('econ:deleteItem', itemCode, token),
+    listBooks:       ()                                         => ipcRenderer.invoke('econ:listBooks'),
+    upsertBook:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertBook', params, token),
+    activateBook:    (bookId: number, token?: string)           => ipcRenderer.invoke('econ:activateBook', bookId, token),
+    deleteBook:      (bookId: number, token?: string)           => ipcRenderer.invoke('econ:deleteBook', bookId, token),
+    listPrices:      (bookId: number)                           => ipcRenderer.invoke('econ:listPrices', bookId),
+    upsertPrice:     (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertPrice', params, token),
+    deletePrice:     (bookId: number, itemCode: string, token?: string) => ipcRenderer.invoke('econ:deletePrice', bookId, itemCode, token),
+    listFieldLinks:  ()                                         => ipcRenderer.invoke('econ:listFieldLinks'),
+    upsertFieldLink: (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertFieldLink', params, token),
+    deleteFieldLink: (fieldCode: string, token?: string)        => ipcRenderer.invoke('econ:deleteFieldLink', fieldCode, token),
   },
   // V4.0 B 模块：研发放大推演（写操作需 Capability Token op=scaleup.edit）
   scaleup: {

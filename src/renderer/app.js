@@ -12,6 +12,7 @@ const pageTitles = {
   'page-case-review': '案例复盘中心',
   'page-decision-center': '决策分析中心',
   'page-feedback-center': '反馈结果中心',
+  'page-economics-center': '经济效益推演中心',
   'page-audit-center': '保密与审计中心',
   'page-prompt-center': '提示词中心',
   'page-backup': '数据备份中心',
@@ -33,6 +34,7 @@ const pageSubtitles = {
   'page-task-center':      '草稿 · 待审查 · 调用中 · 已生成 · 分析失败',
   'page-decision-center':  '待决策建议 · 人工二次博弈审批',
   'page-feedback-center':  '执行反馈 · 任务闭环确认',
+  'page-economics-center': '价格账套 · 能耗核算 · 毛利总览 · What-if 推演',
   'page-process-graph':    '拓扑图谱 · P&ID · 组态画布 · GraphRAG',
   'page-rules-center':     '约束规则 · 安全红线 · 规则引擎',
   'page-experience-center':'专家知识 · 工艺沉淀 · 知识管理',
@@ -1387,6 +1389,7 @@ function renderCurrentPage() {
     case 'page-rules-center': renderRulesCenter(); break;
     case 'page-experience-center': renderExperienceCenter(); break;
     case 'page-case-review': renderCaseReview(); break;
+    case 'page-economics-center': renderEconomicsCenter(); break;
     case 'page-decision-center': renderDecisionCenter(); break;
     case 'page-feedback-center': renderFeedbackCenter(); break;
     case 'page-audit-center': renderAuditCenter(); break;
