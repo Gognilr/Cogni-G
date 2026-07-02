@@ -281,3 +281,18 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 1. S78-2/3、S81-1~4 为 ML 在线段，本机无 xgboost 跑不起——**须开发者装 ml 依赖后跑 `npx electron test/run-tests.js` 转绿**（已登记待测试追踪表，含手测清单：DE 精确模式收敛 / ECON_COEFFS_EMPTY 结构化错误 / target 模式零回归 / 嵌套覆盖生效）。
 2. A2 分项 UI（page-economics-center Tab「能耗成本」）随 A3/A1 页面落地；B2 推演 Tab UI 随 B1 建 page-scaleup-center 后加薄层——两者均为消费既有 IPC + 公共组件的 Sonnet 级工作。
 3. A6 红线"寻优解须过规则引擎/物理验证二次校验才提示可执行"目前以 UI 常驻声明落实；待 C3/决策链路接入后改为程序化校验闸。
+
+### 2026-07-02 · A1 经济效益核算总览（毛利）（Codex）
+
+**改动文件**：
+- **DDL**：`src/main/db-migrations.ts` 在 `VERSIONED_MIGRATIONS` 新增 v2 `econ_calc_snapshots` 与 `idx_econ_snap_task`，遵守 W1-1 迁移规则，不再追加 legacy 基线。
+- **服务**：`src/services/economic-calc-service.ts` 新增 `snapshot()` / `listSnapshots()`；复用 A2 冻结的 `calcForTask()` 结果，`breakdown_json` 做 SHA256 留痕，不改 `EconCalcResult` 字段契约。
+- **IPC/preload**：`src/main/ipc/econ.ts` + `src/main/preload.ts` 新增 `econ:snapshot`（写需 `econ.edit`）/ `econ:listSnapshots`（只读免 token）。
+- **前端**：`src/renderer/pages/page-economics-center.js` 默认落「核算总览」，新增「能耗成本」分析 Tab；操作员仅开放分析 Tab，管理员保留 A3 价格账套/条目绑定管理 Tab；页面常驻「工艺优化边际测算，不替代 ERP/财务正式利润核算」边界声明。`src/renderer/pages/page-task-center.js` 增任务行入口「经济核算」；`src/renderer/app.js` 开放操作员访问经济中心分析视图。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 A1/A2 新文案；`test/run-tests.js` 新增 S72（3 例，纯 DB/service 离线）。
+
+**验证结果**：开工基线 `npm run build` 通过、`npx electron test/run-tests.js` = **468/0/13**；完成后 `npm run build` 通过、`npm run i18n:check` 0 缺失/0 待译、`npm run design:lint` 通过（报告模式）、`npx electron test/run-tests.js` = **471/0/13**（S72 三例全绿）。
+
+**遗留**：
+1. C1 经济字段脱敏安全链路未启动，下一项应单独领 C1。
+2. 报告导出页脚声明尚未接 PDF/Word 导出；A1 页面常驻边界声明已落，报告联动随报告链路单独补。
