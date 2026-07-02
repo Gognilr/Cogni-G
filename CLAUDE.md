@@ -51,7 +51,7 @@ ML 服务：Python HTTP（127.0.0.1:8765，X-ML-Token 鉴权），XGBoost + SHAP
 | `src/services/industry-pack-service.ts` | G0 行业包（.cgpack 序列化/SHA256/pack_id 溯源；**无 industry_pack_* 表**） |
 | `src/renderer/app.js` | 路由/认证/主题（前端只改 pages/，勿动此层除非加路由） |
 | `src/renderer/pages/` | 独立页面模块（每页一文件） |
-| `ml/server.py` | Python ML 引擎（4800+ 行，拆分中；测试环境离线跑不起，改动须开发者端到端验证） |
+| `ml/server.py` + `ml/engines/` | Python ML 引擎（W2-2 已拆：server.py=路由/注册表 721 行，引擎实现在 engines/ 11 模块）。**本机可自测**：`ml/.venv/Scripts/python.exe ml/server.py` 启动（17765，空 token 免鉴权）→ 13 个 ML 在线测试段激活（在线基线 483/1/1，S78-2 既有失败）；pyflakes 已在 venv | 
 
 ---
 

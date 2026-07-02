@@ -1,0 +1,2058 @@
+# W2-2 拆分自 server.py（2026-07-02 逐字搬运，行为不变）。
+# 训练引擎：数据管理/训练/漂移/版本/黄金批次等。
+import os
+import json
+import math
+import time
+import threading
+import traceback
+import baselines as _baselines
+from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_model, _num_finite,
+    _compute_derivative_features, _spearman_rho, _select_pls_components,
+    _search_xgb_hyperparams, _extract_feature_row)
+from engines.ood import _mspc_fit, _mspc_score
+
+# ─────────────────────────────────────────────
+# 训练引擎
+# ─────────────────────────────────────────────
+class TrainingEngine:
+    """XGBoost 多目标回归训练引擎，支持从 JSON 样本或 Excel 文件训练"""
+
+    # 训练状态
+    STATUS_IDLE = 'idle'
+    STATUS_TRAINING = 'training'
+    STATUS_DONE = 'done'
+    STATUS_FAILED = 'failed'
+
+    # #18/#25 P2：每个 TrainingEngine 实例的持久化路径在 __init__ 中按工艺子目录
+    # （models/<process_code>/）设置为实例属性（self.DATA_POOL_FILE 等）。以下 LEGACY_*
+    # 类常量是旧版"扁平"路径（models/ 根目录下，工艺隔离前的单池单模型），仅用于
+    # __init__ 中把存量文件一次性迁入 needle_coke 子目录（_migrate_legacy_flat_files）。
+    LEGACY_DATA_POOL_FILE = os.path.join(ML_MODEL_DIR, 'data_pool.json')
+    LEGACY_VERSION_SNAPSHOTS_DIR = os.path.join(ML_MODEL_DIR, 'version_snapshots')
+    LEGACY_MODEL_FILE_PREFIX = os.path.join(ML_MODEL_DIR, 'xgb_model_')
+    LEGACY_SCALER_FILE = os.path.join(ML_MODEL_DIR, 'feature_scaler.pkl')
+    LEGACY_META_FILE = os.path.join(ML_MODEL_DIR, 'model_meta.json')
+    LEGACY_OOD_DETECTOR_FILE = os.path.join(ML_MODEL_DIR, 'ood_detector.pkl')
+    LEGACY_CLUSTER_DIR = os.path.join(ML_MODEL_DIR, 'clusters')
+
+    # 工艺隔离前的默认工艺（存量单池单模型归属此工艺）
+    DEFAULT_PROCESS_CODE = 'needle_coke'
+
+    # ADV-4: K-Means 分群最小样本量门控
+    KMEANS_MIN_SAMPLES = 300
+
+    # ⚠ G0 行业包平台化（2026-06-12）：以下两个列表【仅】用于旧版"固定 Excel 模板"
+    # 导入路径（train_from_excel / _load_excel，针状焦专属模板，按列位置重命名）。
+    # 平台主路径（数据池 / 历史归档训练）【不再】把它们当作"未配置 Schema 时的默认列"——
+    # 见 _train_worker 第 2 节：无 schema 的数据池/归档训练已改为阻断报错，不静默猜测列，
+    # 避免在其它装置（非针状焦）上误用针状焦字段。请通过 /set_schema 配置特征/标签列。
+    # Excel 固定模板期望的特征列（原料 + 工艺参数）
+    EXCEL_FEATURE_COLS = [
+        'density_20', 'sulfur_content', 'nitrogen_content', 'acid_value',
+        'flash_point', 'viscosity_50', 'distillation_ibp', 'distillation_50pct',
+        'distillation_ep', 'metal_ni', 'metal_v', 'carbon_residue', 'wax_content',
+    ]
+    # Excel 固定模板期望的标签列（成品质量）
+    EXCEL_LABEL_COLS = [
+        'true_density', 'sulfur_content_product', 'CTE_value',
+        'microstrength', 'ash_content', 'volatile_matter',
+    ]
+    # #9：特征/标签列 code → 中文名的单一映射（预测 field_name 与 Excel 导出共用）。
+    # 预测路径（XGBoost）此前把 field_name 直接设成英文 label code（如 CTE_value），
+    # 致前端反馈弹窗/SHAP 目标列显示英文代号难分辨；此处统一供 field_name 解析（缺失回退 code）。
+    CN_LABEL_NAMES = {
+        'density_20': '20℃密度', 'sulfur_content': '硫含量', 'nitrogen_content': '氮含量',
+        'acid_value': '酸值', 'flash_point': '闪点', 'viscosity_50': '50℃黏度',
+        'distillation_ibp': '初馏点', 'distillation_50pct': '50%馏出温度', 'distillation_ep': '终馏点',
+        'metal_ni': '镍含量', 'metal_v': '钒含量', 'carbon_residue': '残炭值', 'wax_content': '蜡含量',
+        'true_density': '真密度', 'sulfur_content_product': '产品硫含量',
+        'CTE_value': 'CTE值', 'microstrength': '微强度', 'ash_content': '灰分', 'volatile_matter': '挥发分',
+    }
+
+    def __init__(self, process_code: str = None):
+        # #18/#25 P2：工艺隔离——每个工艺一个独立引擎实例 + 独立 models/<process_code>/ 目录。
+        self._process_code = process_code or self.DEFAULT_PROCESS_CODE
+        self._model_dir = os.path.join(ML_MODEL_DIR, self._process_code)
+        os.makedirs(self._model_dir, exist_ok=True)
+        # 实例级持久化路径（覆盖旧扁平路径，按工艺隔离）
+        self.DATA_POOL_FILE = os.path.join(self._model_dir, 'data_pool.json')
+        self.VERSION_LOG_FILE = os.path.join(self._model_dir, 'version_log.json')
+        self.VERSION_SNAPSHOTS_DIR = os.path.join(self._model_dir, 'version_snapshots')
+        self.MODEL_FILE_PREFIX = os.path.join(self._model_dir, 'xgb_model_')
+        self.SCALER_FILE = os.path.join(self._model_dir, 'feature_scaler.pkl')
+        self.META_FILE = os.path.join(self._model_dir, 'model_meta.json')
+        self.OOD_DETECTOR_FILE = os.path.join(self._model_dir, 'ood_detector.pkl')
+        self.CLUSTER_DIR = os.path.join(self._model_dir, 'clusters')
+        # 存量扁平文件一次性迁入默认工艺子目录（幂等：已迁移/无源文件则跳过）
+        self._migrate_legacy_flat_files()
+        self._lock = threading.Lock()
+        self._status = self.STATUS_IDLE
+        self._progress = 0          # 0-100
+        self._message = ''
+        self._last_metrics = {}     # 最新训练指标
+        self._models = {}           # target_name -> xgb.Booster
+        self._scaler = None
+        self._feature_cols = []
+        self._target_cols = []
+        self._data_pool = []        # list of sample dicts
+        self._next_sid = 1          # P6-8：数据池样本稳定自增 ID（_sid），入池时分配
+        self._ml_available = None   # None=未检测, True/False
+        self._ml_modules = {}
+        self._q10_models = {}             # target -> q10 booster（预测区间下界）
+        self._q90_models = {}             # target -> q90 booster（预测区间上界）
+        self._feature_medians = {}        # feature -> median（缺失值中位数填充）
+        self._calibration_residuals = {}  # target -> sorted residuals（Conformal 校准）
+        self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
+        self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
+        self._model_type = 'xgboost'      # 当前训练使用的算法：xgboost | random_forest | lightgbm
+        self._version_log = []            # 训练版本历史（最近 20 条）
+        self._ood_detector = None         # IsolationForest OOD 检测器（随主模型同时训练）
+        self._mspc = None                 # G1：MSPC（PCA T²/SPE 控制限），随主模型同时训练，model_type 无关
+        self._baselines = {}              # P6-5：{target: baseline 字典}（灰箱物理基线，预测时 ŷ=baseline+残差）
+        # ADV-4: K-Means 工况分群
+        self._cluster_centers = None      # list of lists（K×F，scaled 空间，F=feature_cols 维度，不含 _cluster_id）
+        self._cluster_models = {}         # {cluster_id: {target: xgb.Booster}}（仅 cluster_submodels_enabled=True 时非空）
+        self._n_clusters = 0             # 当前启用的簇数（0=未分群）
+        self._cluster_sample_counts = [] # 各簇样本量
+        # P6-4: K-Means 分群改造（防小样本退化）
+        self._cluster_feature_active = False     # _cluster_id 是否已作为序数特征训练进全量模型（默认路径）
+        self._cluster_submodels_enabled = False  # 簇子模型开关（默认 False；True=旧版 ADV-4 簇子模型路径）
+        self._gp_feature_importances = {}        # P6-7：{target: {importances_mean, feature_cols}}（GPR permutation importance）
+        # P6-6: 链式多目标（默认关闭）。开启后训练按缺失率升序链式，前序目标的 OOF 预测
+        # 作为后续目标的附加特征（列名 __chain_{target}）；预测/SHAP/反推按链序逐目标推。
+        self._chained_enabled = False     # 是否启用链式多目标
+        self._chain_order = []            # 实际训练成功的目标链序（预测时按此顺序）
+        self._chain_cols_for = {}         # target -> [其训练时实际使用的前序链特征目标名]
+        self._load_persisted_state()
+
+    def _migrate_legacy_flat_files(self):
+        """#18/#25 P2：把工艺隔离前的扁平持久化文件（models/ 根目录）一次性迁入默认工艺子目录。
+        仅默认工艺（needle_coke）执行；幂等——目标已存在或源不存在则跳过，绝不覆盖已隔离文件。"""
+        if self._process_code != self.DEFAULT_PROCESS_CODE:
+            return
+        try:
+            import shutil
+            for src, dst in [
+                (self.LEGACY_DATA_POOL_FILE, self.DATA_POOL_FILE),
+                (self.LEGACY_SCALER_FILE, self.SCALER_FILE),
+                (self.LEGACY_META_FILE, self.META_FILE),
+                (self.LEGACY_OOD_DETECTOR_FILE, self.OOD_DETECTOR_FILE),
+            ]:
+                if os.path.exists(src) and not os.path.exists(dst):
+                    shutil.move(src, dst)
+            for f in os.listdir(ML_MODEL_DIR):
+                if f.startswith('xgb_model_') and f.endswith('.pkl'):
+                    s = os.path.join(ML_MODEL_DIR, f)
+                    d = os.path.join(self._model_dir, f)
+                    if os.path.isfile(s) and not os.path.exists(d):
+                        shutil.move(s, d)
+            for src_dir, dst_dir in [
+                (self.LEGACY_CLUSTER_DIR, self.CLUSTER_DIR),
+                (self.LEGACY_VERSION_SNAPSHOTS_DIR, self.VERSION_SNAPSHOTS_DIR),
+            ]:
+                if os.path.isdir(src_dir) and not os.path.exists(dst_dir):
+                    shutil.move(src_dir, dst_dir)
+        except Exception as e:
+            print(f'[ML] 旧模型文件迁移跳过（非致命）: {e}')
+
+    # ── 公开接口 ──────────────────────────────
+
+    def check_ml_available(self) -> bool:
+        if self._ml_available is None:
+            ok, modules = _try_import_ml()
+            self._ml_available = ok
+            self._ml_modules = modules
+        return self._ml_available
+
+    def get_status(self) -> dict:
+        with self._lock:
+            return {
+                'status': self._status,
+                'progress': self._progress,
+                'message': self._message,
+                'sample_count': len(self._data_pool),
+                'model_loaded': len(self._models) > 0,
+                'targets': self._target_cols,
+                'feature_count': len(self._feature_cols),
+                'metrics': self._last_metrics,
+                'ml_available': self._ml_available if self._ml_available is not None else self.check_ml_available(),
+            }
+
+    def add_samples(self, samples: list) -> dict:
+        """追加 JSON 样本到数据池，异步触发训练"""
+        if not samples:
+            return {'ok': False, 'error': '样本列表为空'}
+        # 时间衰减：为每条新样本打上采集时间戳（_recorded_at），供训练时计算权重衰减
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat()
+        stamped = []
+        for s in samples:
+            if '_recorded_at' not in s:
+                s = dict(s)
+                s['_recorded_at'] = now_iso
+            stamped.append(s)
+        with self._lock:
+            # 按 _task_id 去重：带任务 ID 的样本覆盖池中同 ID 旧样本，使"从归档训练"幂等，
+            # 避免重复点击导致同一归档任务样本不断累积、污染训练分布。
+            # （Excel 样本无 _task_id，不参与去重，原样保留。）
+            incoming_ids = {s.get('_task_id') for s in stamped if s.get('_task_id') is not None}
+            if incoming_ids:
+                self._data_pool = [p for p in self._data_pool if p.get('_task_id') not in incoming_ids]
+            # P6-8：为没有 _sid 的新样本分配稳定自增 ID（入池时唯一，快照可复现）
+            for s in stamped:
+                if '_sid' not in s:
+                    s['_sid'] = self._next_sid
+                    self._next_sid += 1
+            self._data_pool.extend(stamped)
+            self._save_data_pool()
+            count = len(self._data_pool)
+        self._start_training_async('json_samples')
+        return {'ok': True, 'added': len(samples), 'total': count}
+
+    def train_from_excel(self, file_path: str) -> dict:
+        """从 Excel 文件加载样本并异步训练"""
+        if not self.check_ml_available():
+            return {'ok': False, 'error': f'ML 依赖未安装: {self._ml_modules.get("error", "unknown")}'}
+        if not os.path.exists(file_path):
+            return {'ok': False, 'error': f'文件不存在: {file_path}'}
+        with self._lock:
+            if self._status == self.STATUS_TRAINING:
+                return {'ok': False, 'error': '正在训练中，请稍后'}
+        self._start_training_async('excel', file_path=file_path)
+        return {'ok': True, 'message': '已启动 Excel 训练任务'}
+
+    def clear_data(self) -> dict:
+        """清空数据池并删除所有模型文件"""
+        with self._lock:
+            if self._status == self.STATUS_TRAINING:
+                return {'ok': False, 'error': '训练进行中，无法清空'}
+            self._data_pool = []
+            self._models = {}
+            self._scaler = None
+            self._feature_cols = []
+            self._target_cols = []
+            self._last_metrics = {}
+            self._status = self.STATUS_IDLE
+            self._progress = 0
+            self._message = '数据池已清空'
+            # 同步清空训练版本历史（否则会残留指向已删除模型的过期记录）
+            self._version_log = []
+        # 清空内存中的 OOD 检测器
+        self._ood_detector = None
+        # 删除持久化文件
+        for path in [self.DATA_POOL_FILE, self.VERSION_LOG_FILE, self.SCALER_FILE, self.META_FILE, self.OOD_DETECTOR_FILE]:
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+            except Exception:
+                pass
+        # 删除本工艺模型文件（#18/#25 P2：仅清本工艺子目录，不影响其它工艺）
+        try:
+            for f in os.listdir(self._model_dir):
+                if f.startswith('xgb_model_') and f.endswith('.pkl'):
+                    try:
+                        os.remove(os.path.join(self._model_dir, f))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return {'ok': True, 'message': '数据池和模型已全部清空'}
+
+    def export_template(self, output_path: str, feature_cols=None, label_cols=None, col_meta=None) -> dict:
+        """生成训练样本 Excel 模板文件。
+
+        #4：模板列按当前工艺动态生成。主进程按该工艺 field_dictionary 传入
+        feature_cols/label_cols 与 col_meta（{field_code:{cn,unit}}）。缺省则回退针状焦硬编码模板。
+        """
+        if not self.check_ml_available():
+            return {'ok': False, 'error': f'ML 依赖未安装: {self._ml_modules.get("error", "unknown")}'}
+
+        try:
+            from openpyxl import Workbook
+            from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+            from openpyxl.utils import get_column_letter
+
+            cn_labels = {
+                'density_20': '20℃密度', 'sulfur_content': '硫含量', 'nitrogen_content': '氮含量',
+                'acid_value': '酸值', 'flash_point': '闪点', 'viscosity_50': '50℃黏度',
+                'distillation_ibp': '初馏点', 'distillation_50pct': '50%馏出温度', 'distillation_ep': '终馏点',
+                'metal_ni': '镍含量', 'metal_v': '钒含量', 'carbon_residue': '残炭值', 'wax_content': '蜡含量',
+                'true_density': '真密度', 'sulfur_content_product': '产品硫含量',
+                'CTE_value': 'CTE值', 'microstrength': '微强度', 'ash_content': '灰分', 'volatile_matter': '挥发分',
+            }
+            format_hints = {
+                'density_20': 'g/cm³（如 1.02）', 'sulfur_content': '%（如 0.5）',
+                'nitrogen_content': '%（如 0.3）', 'acid_value': 'mgKOH/g（如 1.2）',
+                'flash_point': '℃（如 95）', 'viscosity_50': 'mm²/s（如 50）',
+                'distillation_ibp': '℃（如 280）', 'distillation_50pct': '℃（如 380）',
+                'distillation_ep': '℃（如 520）', 'metal_ni': 'mg/kg（如 5）',
+                'metal_v': 'mg/kg（如 8）', 'carbon_residue': '%（如 12）',
+                'wax_content': '%（如 4）', 'true_density': 'g/cm³（如 2.08）',
+                'sulfur_content_product': '%（如 0.4）', 'CTE_value': '×10⁻⁶/℃（如 4.5）',
+                'microstrength': '%（如 95）', 'ash_content': '%（如 0.3）', 'volatile_matter': '%（如 8）',
+            }
+            sample_rows = [
+                [1.02, 0.5, 0.3, 1.2, 95, 50, 280, 380, 520, 5, 8, 12, 4, 2.08, 0.4, 4.5, 95, 0.3, 8],
+                [1.01, 0.6, 0.35, 1.5, 92, 55, 285, 385, 525, 6, 9, 13, 4.5, 2.07, 0.45, 4.4, 94, 0.32, 8.5],
+                [1.03, 0.45, 0.28, 1.1, 98, 48, 275, 375, 515, 4.5, 7.5, 11.5, 3.8, 2.09, 0.38, 4.6, 95.5, 0.28, 7.5],
+            ]
+
+            # ── #4：有效列（优先级：已应用 schema_override > 调用方传入 field_dictionary 列 > 针状焦硬编码）──
+            # 若该工艺尚未应用 schema 但传入了动态列，则顺带写入 _schema_override，
+            # 保证「导出模板→填数→train_from_excel」往返时 _load_excel / 训练用同一套列。
+            _ov = self._schema_override or {}
+            if _ov.get('feature_cols') or _ov.get('label_cols'):
+                eff_features = list(_ov.get('feature_cols') or [])
+                eff_labels = list(_ov.get('label_cols') or [])
+                is_dynamic = True
+            elif feature_cols or label_cols:
+                eff_features = list(feature_cols or [])
+                eff_labels = list(label_cols or [])
+                is_dynamic = True
+                self._schema_override = {
+                    'feature_cols': eff_features, 'label_cols': eff_labels, 'model_type': 'xgboost',
+                }
+            else:
+                eff_features = list(self.EXCEL_FEATURE_COLS)
+                eff_labels = list(self.EXCEL_LABEL_COLS)
+                is_dynamic = False
+
+            # 中文名/单位提示：内置针状焦表打底，调用方 col_meta 覆盖（动态列据此显示中文名/单位）
+            if col_meta:
+                for _fc, _m in col_meta.items():
+                    if not isinstance(_m, dict):
+                        continue
+                    if _m.get('cn'):
+                        cn_labels[_fc] = _m['cn']
+                    _u = _m.get('unit')
+                    if _u:
+                        format_hints[_fc] = str(_u) + '（数值）'
+
+            # 动态列无法编造合理示例 → 仅保留表头 3 行；针状焦默认模板保留示例数据
+            if is_dynamic:
+                sample_rows = []
+
+            wb = Workbook()
+            ws = wb.active
+            ws.title = '训练样本模板'
+
+            all_cols = eff_features + eff_labels
+            n_feat = len(eff_features)
+
+            header_font = Font(bold=True, color='FFFFFF', size=11)
+            feature_fill = PatternFill('solid', fgColor='1976D2')
+            label_fill = PatternFill('solid', fgColor='66BB6A')
+            cn_fill = PatternFill('solid', fgColor='E3F2FD')
+            hint_font = Font(italic=True, color='666666', size=10)
+            hint_fill = PatternFill('solid', fgColor='FFF8E1')
+            sample_font = Font(color='9E9E9E', size=10, italic=True)
+            border = Border(
+                left=Side(style='thin', color='CCCCCC'),
+                right=Side(style='thin', color='CCCCCC'),
+                top=Side(style='thin', color='CCCCCC'),
+                bottom=Side(style='thin', color='CCCCCC'),
+            )
+            center = Alignment(horizontal='center', vertical='center')
+
+            # 第1行: 英文字段名
+            for i, col in enumerate(all_cols):
+                cell = ws.cell(row=1, column=i + 1, value=col)
+                cell.font = header_font
+                cell.fill = feature_fill if i < n_feat else label_fill
+                cell.alignment = center
+                cell.border = border
+
+            # 第2行: 中文标签
+            for i, col in enumerate(all_cols):
+                cell = ws.cell(row=2, column=i + 1, value=cn_labels.get(col, col))
+                cell.fill = cn_fill
+                cell.alignment = center
+                cell.border = border
+                cell.font = Font(bold=True, size=10)
+
+            # 第3行: 格式提示
+            for i, col in enumerate(all_cols):
+                cell = ws.cell(row=3, column=i + 1, value=format_hints.get(col, '数值'))
+                cell.font = hint_font
+                cell.fill = hint_fill
+                cell.alignment = center
+                cell.border = border
+
+            # 第4-6行: 示例数据
+            for row_idx, sample in enumerate(sample_rows):
+                for col_idx, val in enumerate(sample):
+                    cell = ws.cell(row=4 + row_idx, column=col_idx + 1, value=val)
+                    cell.font = sample_font
+                    cell.alignment = center
+                    cell.border = border
+
+            # 标记示例行（仅当有示例数据时）
+            if sample_rows:
+                ws.cell(row=4, column=len(all_cols) + 1, value='← 示例数据，请删除后填入真实数据').font = Font(color='F44336', italic=True, size=10)
+
+            # 列宽自适应
+            for i, col in enumerate(all_cols):
+                ws.column_dimensions[get_column_letter(i + 1)].width = max(14, len(cn_labels.get(col, col)) + 4)
+            ws.column_dimensions[get_column_letter(len(all_cols) + 1)].width = 32
+
+            # 冻结前 3 行
+            ws.freeze_panes = 'A4'
+
+            # 第二个 sheet: 使用说明
+            ws2 = wb.create_sheet('使用说明')
+            instructions = [
+                ['工智策 — ML 训练样本模板使用说明'],
+                [''],
+                ['一、文件结构'],
+                ['  第 1 行 (蓝/绿底)：英文字段名（导入时按此识别，请勿修改）'],
+                ['  第 2 行 (浅蓝底)：中文标签（仅供阅读，导入时跳过）'],
+                ['  第 3 行 (浅黄底)：数据格式提示（仅供阅读，导入时跳过）'],
+                ['  第 4 行起：训练样本数据（示例数据请删除后填入真实数据）'],
+                [''],
+                ['二、列含义'],
+                ['  前 ' + str(n_feat) + ' 列（蓝色表头）：特征列 — 原料指标 + 工艺参数 = 模型输入'],
+                ['  后 ' + str(len(eff_labels)) + ' 列（绿色表头）：标签列 — 产品质量指标 = 模型输出'],
+                [''],
+                ['三、数据要求'],
+                ['  1. 至少 5 条有效样本才能启动训练'],
+                ['  2. 建议 30 条以上以获得稳定的模型（R² ≥ 0.7）'],
+                ['  3. 推荐 100 条以上以获得高质量模型（R² ≥ 0.85）'],
+                ['  4. 缺失值留空即可（系统将按训练集中位数填充）'],
+                ['  5. 单位需与"格式提示"一致，否则模型将产生量纲错误'],
+                [''],
+                ['四、特征列详细说明'],
+            ]
+            for k in eff_features:
+                instructions.append(['  ' + k + '  =  ' + cn_labels.get(k, k) + '  (' + format_hints.get(k, '数值') + ')'])
+            instructions.append([''])
+            instructions.append(['五、标签列详细说明'])
+            for k in eff_labels:
+                instructions.append(['  ' + k + '  =  ' + cn_labels.get(k, k) + '  (' + format_hints.get(k, '数值') + ')'])
+            instructions.append([''])
+            instructions.append(['六、保存格式'])
+            instructions.append(['  请保存为 .xlsx 格式（Excel 2007+）'])
+            instructions.append(['  不要修改第 1 行的英文字段名，否则导入会失败'])
+
+            for row in instructions:
+                ws2.append(row)
+            ws2.column_dimensions['A'].width = 80
+            ws2.cell(row=1, column=1).font = Font(bold=True, size=14, color='1976D2')
+
+            # 保存
+            output_dir = os.path.dirname(output_path)
+            if output_dir:
+                os.makedirs(output_dir, exist_ok=True)
+            wb.save(output_path)
+
+            return {
+                'ok': True,
+                'file_path': output_path,
+                'feature_count': n_feat,
+                'label_count': len(eff_labels),
+                'sample_count': len(sample_rows),
+                'message': '模板已生成',
+            }
+        except Exception as e:
+            traceback.print_exc()
+            return {'ok': False, 'error': f'模板生成失败: {str(e)}'}
+
+    def _append_cluster_feature(self, X_scaled):
+        """P6-4：若训练时已将 _cluster_id 作为序数特征加入（cluster_feature_active），
+        按已保存的簇中心（self._cluster_centers，N 维 scaled 空间，N=len(self._feature_cols)）
+        为每行最近邻归簇，追加为第 N+1 列；否则原样返回（向后兼容：未分群 / 簇子模型路径无需此列）。
+        ⚠ 契约：训练侧 X_scaled 在 K-Means 之后、section 4 训练与 OOD 拟合之前完成同样的列追加，
+        本方法是 predict/SHAP/reverse_infer 三处的唯一对应实现，维度必须与训练时一致。"""
+        if not self._cluster_feature_active or not self._cluster_centers:
+            return X_scaled
+        np = self._ml_modules['np']
+        centers = np.array(self._cluster_centers, dtype=np.float32)
+        cluster_ids = np.array([
+            [float(np.argmin(np.sum((centers - row) ** 2, axis=1)))]
+            for row in X_scaled
+        ], dtype=np.float32)
+        return np.hstack([np.asarray(X_scaled, dtype=np.float32), cluster_ids])
+
+    def _chain_augment_batch(self, X_base_cluster, target, raw_unscaled=None):
+        """P6-6：为 batch 矩阵 X_base_cluster（M×D=base(+cluster) 维）按链序前向预测 target
+        所需的 chain 特征列并追加，返回 (M×(D+k)) 矩阵（k=该 target 的前序链特征数）。
+        chain 值 = 前序目标的完整预测（残差 + 基线，raw_unscaled 提供且该前序目标有基线时）。
+        仅 _chained_enabled 时有意义；非链式或无前序时原样返回。
+        ⚠ 契约：列追加顺序必须与训练侧 chain_cols_for[target] 一致（均为 chain_order 前缀）。
+        供 reverse_infer / suggest_sampling 等 batch 路径使用（predict/SHAP 走各自的单行实现）。"""
+        if not self._chained_enabled or not self._chain_order:
+            return X_base_cluster
+        cc = self._chain_cols_for.get(target, [])
+        if not cc:
+            return X_base_cluster
+        np = self._ml_modules['np']
+        xgb = self._ml_modules.get('xgb')
+        base = np.asarray(X_base_cluster, dtype=np.float32)
+        raw = np.asarray(raw_unscaled, dtype=np.float32) if raw_unscaled is not None else None
+        vals = {}   # earlier target -> np.array(M) 完整预测值
+        for et in self._chain_order:
+            if et == target:
+                break
+            if et not in self._models:
+                continue
+            et_cc = self._chain_cols_for.get(et, [])
+            if et_cc and all(c in vals for c in et_cc):
+                extra = np.column_stack([vals[c] for c in et_cc]).astype(np.float32)
+                X_et = np.hstack([base, extra])
+            else:
+                X_et = base
+            resid = np.asarray(_predict_model(self._models[et], X_et, self._model_type, xgb), dtype=np.float32)
+            bl = self._baselines.get(et)
+            if bl and raw is not None:
+                try:
+                    bvals = _baselines.eval_baseline_batch(np, bl, self._feature_cols, raw)
+                    resid = resid + np.asarray(bvals, dtype=np.float32)
+                except Exception:
+                    pass
+            vals[et] = resid
+        usable = [c for c in cc if c in vals]
+        if not usable:
+            return base
+        extra_t = np.column_stack([vals[c] for c in usable]).astype(np.float32)
+        return np.hstack([base, extra_t])
+
+    def predict_with_model(self, context: dict):
+        """使用已训练模型预测，包含分位数区间和 Conformal 置信区间"""
+        if not self._models or not self._scaler or not self._feature_cols:
+            return None
+        try:
+            np  = self._ml_modules['np']
+            xgb = self._ml_modules['xgb']
+            features = self._extract_features_from_context(context)
+            if features is None:
+                return None
+            X_scaled = self._scaler.transform(np.array([features]))
+            _mspc_input = X_scaled[0].copy()  # G1：N 维基础特征（追加 _cluster_id 之前），供 MSPC 评分
+
+            # ── ADV-4/P6-4: 最近邻工况簇判定（基于追加 _cluster_id 列前的 N 维 scaled 特征）──
+            cluster_id_used = None
+            if self._cluster_centers:
+                try:
+                    x_vec = X_scaled[0]
+                    dists_to_centers = [
+                        float(np.sum((x_vec - np.array(c)) ** 2))
+                        for c in self._cluster_centers
+                    ]
+                    cluster_id_used = int(np.argmin(dists_to_centers))
+                except Exception:
+                    cluster_id_used = None
+
+            # P6-4: 若训练时 _cluster_id 已作为序数特征加入全量模型，此处追加该列（N -> N+1 维）
+            X_scaled = self._append_cluster_feature(X_scaled)
+
+            # P6-5：基线求值用的原始特征字典（基线在原始空间拟合）
+            _feat_dict = {self._feature_cols[i]: features[i] for i in range(len(self._feature_cols))} if features is not None else {}
+            _baseline_active = False
+
+            results = {}
+            # ── P6-6 链式多目标：按链序逐目标推，前序目标预测值作为后续 chain 特征 ──
+            _chain_on = bool(self._chained_enabled and self._chain_order)
+            _chain_vals = {}   # target -> 完整预测值（供后续链特征）
+            if _chain_on:
+                _iter_targets = [(t, self._models[t]) for t in self._chain_order if t in self._models]
+                # 兜底：未在链序中的模型（理论不应出现）追加在末尾，不参与链
+                for _t, _b in self._models.items():
+                    if _t not in self._chain_order:
+                        _iter_targets.append((_t, _b))
+            else:
+                _iter_targets = list(self._models.items())
+            for target, booster in _iter_targets:
+                # P6-6：构造该目标的输入（base+cluster 后追加前序链特征列）
+                if _chain_on:
+                    _cc = self._chain_cols_for.get(target, [])
+                    if _cc:
+                        _extra = np.array([[_chain_vals.get(et, 0.0) for et in _cc]], dtype=np.float32)
+                        X_in = np.hstack([np.asarray(X_scaled, dtype=np.float32), _extra])
+                    else:
+                        X_in = X_scaled
+                else:
+                    X_in = X_scaled
+                _residual = float(_predict_model(booster, X_in, self._model_type, xgb)[0])
+                # ── P6-5 灰箱：ŷ = 物理基线(x) + ML 残差(x) ──
+                _bl = self._baselines.get(target)
+                _baseline_val = float(_baselines.eval_baseline_row(_bl, _feat_dict)) if _bl else 0.0
+                if _bl:
+                    _baseline_active = True
+                pred = _baseline_val + _residual
+                if _chain_on:
+                    _chain_vals[target] = pred   # 完整预测值供后续目标作为链特征
+                # 分位数区间（仅 XGBoost 有分位数子模型）；残差空间 → 加回基线
+                q10 = q90 = None
+                if self._model_type == 'xgboost':
+                    dmat = xgb.DMatrix(X_in)
+                    if target in self._q10_models:
+                        q10 = float(self._q10_models[target].predict(dmat)[0]) + _baseline_val
+                    if target in self._q90_models:
+                        q90 = float(self._q90_models[target].predict(dmat)[0]) + _baseline_val
+                elif self._model_type == 'gaussian_process':
+                    # P6-7：GPR σ 直接生成 90% 预测区间（mean ± 1.645σ，残差空间 → 加回基线）
+                    try:
+                        _gp_mean, _gp_std = booster.predict(X_in, return_std=True)
+                        _gp_std_val = float(_gp_std[0])
+                        q10 = round(_residual - 1.645 * _gp_std_val + _baseline_val, 4)
+                        q90 = round(_residual + 1.645 * _gp_std_val + _baseline_val, 4)
+                    except Exception:
+                        pass  # 保留 q10/q90=None，由 conformal 兜底
+                # Conformal prediction 区间（margin 基于完整预测误差校准，pred 已含基线）
+                cal = self._calibration_residuals.get(target, [])
+                if cal:
+                    n_cal = len(cal)
+                    idx = min(int(__import__('math').ceil((n_cal + 1) * 0.9)), n_cal) - 1
+                    margin = cal[idx]
+                    conf_lo = round(pred - margin, 4)
+                    conf_hi = round(pred + margin, 4)
+                else:
+                    conf_lo = conf_hi = None
+                results[target] = {
+                    'value':   round(pred, 4),
+                    'q10':     round(q10, 4) if q10 is not None else None,
+                    'q90':     round(q90, 4) if q90 is not None else None,
+                    'conf_lo': conf_lo,
+                    'conf_hi': conf_hi,
+                    # P6-5：灰箱分解（无基线时 null）
+                    'baseline_value':      round(_baseline_val, 4) if _bl else None,
+                    'residual_correction': round(_residual, 4) if _bl else None,
+                }
+
+            # ── ADV-4: 工况簇子模型精化点预测（仅 cluster_submodels_enabled=True 时 self._cluster_models 非空）──
+            if self._cluster_models and cluster_id_used is not None:
+                try:
+                    c_models = self._cluster_models.get(cluster_id_used, {})
+                    for target, c_booster in c_models.items():
+                        # P6-5：簇子模型在原始 y 上训练，与灰箱残差路径范式不一致 → 该目标跳过精化
+                        if target in self._baselines:
+                            continue
+                        if target in results:
+                            c_pred = float(c_booster.predict(xgb.DMatrix(X_scaled))[0])
+                            # 使用簇模型的预测值（点估计），保留全局模型的分位数区间
+                            results[target]['value'] = round(c_pred, 4)
+                            results[target]['cluster_refined'] = True
+                except Exception as _ce:
+                    pass  # 簇预测失败时保留全局模型结果
+
+            # ── OOD 检测 ──
+            ood_status = 'unknown'
+            ood_score = None
+            if self._ood_detector is not None:
+                try:
+                    score = float(self._ood_detector.score_samples(X_scaled)[0])
+                    ood_score = round(score, 4)
+                    # 阈值分类：score_samples 越大越正常（最大约 0），越小越异常（最小约 -0.7）
+                    if score >= -0.1:
+                        ood_status = 'in_dist'
+                    elif score >= -0.3:
+                        ood_status = 'near_boundary'
+                    else:
+                        ood_status = 'out_of_dist'
+                except Exception as e:
+                    print(f'[ML OOD] 评分失败: {e}')
+
+            # ── G1 MSPC：T²/SPE 多变量监控 + 超限贡献图（与 OOD 并列，线性可解释口径）──
+            mspc_result = None
+            if self._mspc is not None:
+                try:
+                    t2, spe, t2c, spec = _mspc_score(np, self._mspc, _mspc_input)
+                    t2_lim = float(self._mspc.get('t2_limit_95', float('inf')))
+                    spe_lim = float(self._mspc.get('spe_limit_95', float('inf')))
+                    t2_exc = t2 > t2_lim
+                    spe_exc = spe > spe_lim
+                    contributions = []
+                    if t2_exc or spe_exc:
+                        # 超限时输出各变量贡献排序（SPE 超限用残差贡献，否则用 T² 贡献）
+                        base = spec if spe_exc else t2c
+                        fcols = self._mspc.get('feature_cols') or self._feature_cols
+                        order = sorted(range(min(len(base), len(fcols))), key=lambda j: -abs(base[j]))[:8]
+                        contributions = [{'feature': fcols[j], 'contribution': round(float(base[j]), 4)} for j in order]
+                    mspc_result = {
+                        't2': round(t2, 4), 'spe': round(spe, 4),
+                        't2_limit': (round(t2_lim, 4) if math.isfinite(t2_lim) else None),
+                        'spe_limit': (round(spe_lim, 4) if math.isfinite(spe_lim) else None),
+                        't2_limit_99': (round(float(self._mspc.get('t2_limit_99', float('inf'))), 4)
+                                        if math.isfinite(float(self._mspc.get('t2_limit_99', float('inf')))) else None),
+                        'spe_limit_99': (round(float(self._mspc.get('spe_limit_99', float('inf'))), 4)
+                                         if math.isfinite(float(self._mspc.get('spe_limit_99', float('inf')))) else None),
+                        't2_exceeded': bool(t2_exc), 'spe_exceeded': bool(spe_exc),
+                        'exceeded': bool(t2_exc or spe_exc),
+                        'n_components': self._mspc.get('n_components'),
+                        'contributions': contributions,
+                    }
+                except Exception as _me:
+                    print(f'[ML MSPC] 评分失败: {_me}')
+
+            # ── G4: 认知 vs 偶然不确定性分解 ──────────────────────────
+            # aleatoric = 数据自身不可消除的噪声，用分位数区间宽度估计
+            # epistemic = 模型知识缺口，用 OOD 偏离程度估计
+            aleatoric_uncertainty = None
+            epistemic_uncertainty = None
+            try:
+                widths = []
+                for t_data in results.values():
+                    q10v, q90v, val = t_data.get('q10'), t_data.get('q90'), t_data.get('value', 0.0)
+                    if q10v is not None and q90v is not None:
+                        scale = max(abs(val), 1e-6)
+                        widths.append((q90v - q10v) / scale)
+                if widths:
+                    # 相对区间宽度映射到 [0,1]：宽度 >= 0.5 表示高偶然不确定性
+                    aleatoric_uncertainty = round(min(1.0, float(np.mean(widths)) / 0.5), 4)
+                if ood_score is not None:
+                    # OOD score 范围约 [-0.7, 0]；分数越小认知不确定性越高
+                    # score = 0 → epi=0，score = -0.5 → epi=1
+                    epistemic_uncertainty = round(min(1.0, max(0.0, -ood_score / 0.5)), 4)
+                else:
+                    # 回退：从 ood_status 映射
+                    _epi_map = {'in_dist': 0.1, 'near_boundary': 0.5, 'out_of_dist': 0.9, 'unknown': 0.5}
+                    epistemic_uncertainty = _epi_map.get(ood_status, 0.5)
+            except Exception as _ue:
+                print(f'[ML Uncertainty] 分解计算失败: {_ue}')
+
+            return {
+                'predictions': results,
+                'ood_status': ood_status,
+                'ood_score': ood_score,
+                'aleatoric_uncertainty': aleatoric_uncertainty,  # G4: 偶然不确定性
+                'epistemic_uncertainty': epistemic_uncertainty,  # G4: 认知不确定性
+                'cluster_id': cluster_id_used,                  # ADV-4: 所属工况簇（None=未分群）
+                'n_clusters': self._n_clusters,                 # ADV-4: 训练时的总簇数
+                'mspc': mspc_result,                            # G1: MSPC T²/SPE + 贡献图（None=未拟合）
+                # P6-5: 灰箱退化语义——OOD 越界且有基线时，残差外推不可信，物理基线主导
+                'baseline_dominant': bool(_baseline_active and ood_status == 'out_of_dist'),
+            }
+        except Exception as e:
+            print(f'[ML Predict] {e}')
+            return None
+
+    # ── 异步训练 ──────────────────────────────
+
+    def _start_training_async(self, source: str, **kwargs):
+        # 并发门：已在训练时不再 spawn 第二个 worker 线程，避免两线程同时改
+        # self._models/_scaler/_progress 等共享态导致竞争、卡死或模型损坏。
+        with self._lock:
+            if self._status == self.STATUS_TRAINING:
+                self._message = '已有训练进行中，本次追加样本将在下次训练时纳入'
+                return
+            self._status = self.STATUS_TRAINING  # 抢占状态，防止并发 spawn 竞态
+        t = threading.Thread(target=self._train_worker, args=(source,), kwargs=kwargs, daemon=True)
+        t.start()
+
+    def _train_worker(self, source: str, file_path: str = None):
+        with self._lock:
+            self._status = self.STATUS_TRAINING
+            self._progress = 0
+            self._message = '准备训练数据…'
+
+        try:
+            if not self.check_ml_available():
+                raise RuntimeError(f'ML 依赖未安装: {self._ml_modules.get("error", "")}')
+
+            pd  = self._ml_modules['pd']
+            np  = self._ml_modules['np']
+            joblib = self._ml_modules['joblib']
+            xgb = self._ml_modules['xgb']
+            lgb = self._ml_modules.get('lgb')  # 可能为 None
+            RandomForestRegressor = self._ml_modules.get('RandomForestRegressor')
+            PLSRegression = self._ml_modules.get('PLSRegression')  # G1
+            sp_stats = self._ml_modules.get('sp_stats')            # G1（MSPC 控制限，可选）
+            StandardScaler = self._ml_modules['StandardScaler']
+            KFold   = self._ml_modules.get('KFold')
+            mae_fn  = self._ml_modules['mae']
+            r2_fn   = self._ml_modules['r2']
+
+            # 读取本次训练使用的算法
+            schema = self._schema_override or {}
+            _model_type = schema.get('model_type', 'xgboost')
+            if _model_type == 'lightgbm' and lgb is None:
+                print('[ML] LightGBM 未安装，降级为 XGBoost')
+                _model_type = 'xgboost'
+            if _model_type == 'random_forest' and RandomForestRegressor is None:
+                print('[ML] RandomForestRegressor 未找到，降级为 XGBoost')
+                _model_type = 'xgboost'
+            if _model_type == 'pls' and PLSRegression is None:
+                print('[ML] PLSRegression 未找到，降级为 XGBoost')
+                _model_type = 'xgboost'
+            GaussianProcessRegressor = self._ml_modules.get('GaussianProcessRegressor')
+            # 修复既有潜在 NameError：三个 kernel 与 GPR 同源（sklearn.gaussian_process），原文件从未解包
+            RBF = self._ml_modules.get('RBF')
+            ConstantKernel = self._ml_modules.get('ConstantKernel')
+            WhiteKernel = self._ml_modules.get('WhiteKernel')
+            if _model_type == 'gaussian_process' and GaussianProcessRegressor is None:
+                print('[ML] GaussianProcessRegressor 未找到，降级为 XGBoost')
+                _model_type = 'xgboost'
+
+            # ── 1. 加载数据 ──
+            self._set_progress(5, '加载数据…')
+            # P6-8：训练开始时对当前数据池做快照 SHA256（用于版本可复现性审计）
+            import hashlib as _hashlib
+            _pool_snapshot_list = sorted(self._data_pool, key=lambda s: s.get('_sid', 0))
+            _pool_bytes = json.dumps(_pool_snapshot_list, sort_keys=True, ensure_ascii=False).encode('utf-8')
+            _pool_sha256 = _hashlib.sha256(_pool_bytes).hexdigest()
+            # 轻量化样本 ID 列表（_sid + _task_id），供快照文件记录，避免写入完整样本数据
+            _snap_sample_ids = [{'_sid': s.get('_sid'), '_task_id': s.get('_task_id')}
+                                 for s in self._data_pool]
+            if source == 'excel' and file_path:
+                df = self._load_excel(file_path, pd)
+            else:
+                df = self._pool_to_dataframe(pd)
+
+            if df is None or len(df) < 5:
+                raise ValueError(f'有效样本不足（当前 {len(df) if df is not None else 0} 条，至少需要 5 条）')
+
+            self._set_progress(15, f'已加载 {len(df)} 条样本，提取特征…')
+
+            # ── 2. 特征 / 标签分离（支持动态 schema 覆盖）──
+            # G0 行业包平台化：删除"未配置 schema 时静默回退针状焦专属硬编码列"的行为。
+            #   · 已配置 schema.label_cols → 用配置列（平台主路径，set_schema 写入）
+            #   · source=='excel' 且无 schema → 旧版固定 Excel 模板（针状焦专属）按模板契约列解析
+            #   · 其余（数据池/历史归档且无 schema）→ 阻断，不静默猜测标签列（避免误用其它装置的列）
+            schema = self._schema_override or {}  # noqa: F841（已在上方重新赋值）
+            # 容错：已配置 schema 但其列与本次数据完全不匹配（如用字段字典 schema 训练内置/导出模板 Excel，
+            # 两套列名不同）→ 本次训练视为无 schema，回退自动检测，避免 0 特征/0 标签崩溃。
+            _schema_fell_back = False   # 是否发生「Schema 与数据不匹配 → 回退自动检测」（供完成消息提示用户）
+            if schema and source == 'excel':
+                _sf = [c for c in (schema.get('feature_cols') or []) if c in df.columns]
+                _sl = [c for c in (schema.get('label_cols') or []) if c in df.columns]
+                if not _sf or not _sl:
+                    print('[ML] 已配置的 Schema 与本次 Excel 列不匹配，本次训练回退自动检测（不改动已保存 Schema）')
+                    schema = {}
+                    _schema_fell_back = True
+            if schema.get('label_cols'):
+                label_cols = [c for c in schema['label_cols'] if c in df.columns]
+            elif source == 'excel':
+                label_cols = [c for c in self.EXCEL_LABEL_COLS if c in df.columns]
+            else:
+                raise ValueError(
+                    '未配置 Schema（特征/标签列）。请先在「ML 服务监控 → 指标角色配置」中'
+                    '选择标签列（产品/中间产物质量指标）与特征列后再训练——本平台不再使用'
+                    '任何装置专属的硬编码默认列，以免在非针状焦装置上误用针状焦字段。'
+                )
+
+            if schema.get('feature_cols'):
+                feature_cols = [c for c in schema['feature_cols'] if c in df.columns]
+            else:
+                # 仅 excel 固定模板路径会走到这里（数据池/归档无 schema 已在上方阻断）
+                feature_cols = [c for c in df.columns if c not in label_cols and not c.startswith('_')]
+
+            if not label_cols:
+                raise ValueError('未找到任何标签列：本次数据的列与已配置的「指标 Schema」不匹配。'
+                                 '若用内置或导出的训练模板，请到「ML 服务监控 → 高级分析 → 指标 Schema」点'
+                                 '「恢复自动检测」清除手动 Schema 后重试；或改用与该 Schema 字段一致的数据。')
+            if not feature_cols:
+                raise ValueError('未找到任何特征列：本次数据的列与已配置的「指标 Schema」不匹配。'
+                                 '若用内置或导出的训练模板，请到「ML 服务监控 → 高级分析 → 指标 Schema」点'
+                                 '「恢复自动检测」清除手动 Schema 后重试；或改用与该 Schema 字段一致的数据。')
+
+            # P2-T9: 提取样本权重（_sample_weight 列，以 _ 开头不会被当成特征）
+            if '_sample_weight' in df.columns:
+                sample_weights_raw = df['_sample_weight'].fillna(1.0).values.astype(np.float32)
+            else:
+                sample_weights_raw = None
+
+            X_raw = df[feature_cols].values.astype(np.float32)
+
+            # ── 3. 中位数填充 + 标准化 ──
+            self._set_progress(22, '计算中位数填充缺失值，标准化特征…')
+            feature_medians = {}
+            for i, col in enumerate(feature_cols):
+                col_vals = X_raw[:, i]
+                valid = col_vals[~np.isnan(col_vals)]
+                median = float(np.median(valid)) if len(valid) > 0 else 0.0
+                feature_medians[col] = median
+                X_raw[np.isnan(X_raw[:, i]), i] = median
+
+            scaler = StandardScaler()
+            X_scaled = scaler.fit_transform(X_raw)
+            # G1 MSPC：在 N 维基础特征（标准化、追加 _cluster_id 之前）上拟合，
+            # 保证 T²/SPE 贡献可一一映射回 feature_cols。下方 P6-4 簇块会 reassign
+            # X_scaled 为 N+1 维（hstack 新数组），_X_base_scaled 仍引用 N 维原矩阵。
+            _X_base_scaled = X_scaled
+
+            # PSI 参考分布（用于漂移检测）
+            psi_ref_stats = {}
+            for i, col in enumerate(feature_cols):
+                col_sc = X_scaled[:, i]
+                psi_ref_stats[col] = {
+                    'mean': float(np.mean(col_sc)),
+                    'std': float(np.std(col_sc)),
+                    'percentiles': [float(np.percentile(col_sc, p)) for p in [10, 25, 50, 75, 90]],
+                }
+
+            # XGBoost 基础超参（K-Means 簇子模型与逐目标全量模型共用，须在 K-Means 块之前定义）
+            xgb_base_params = {
+                'objective': 'reg:squarederror',
+                'max_depth': 4, 'eta': 0.1,
+                'subsample': 0.8, 'colsample_bytree': 0.8,
+                'min_child_weight': 3, 'eval_metric': 'mae',
+                'verbosity': 0, 'seed': 42,
+            }
+
+            # ── P6-2 单调性约束：按 feature_cols 顺序逐目标构造 monotone_constraints 元组 ──
+            # ⚠ 契约不变量：元组下标 i ↔ feature_cols[i]，错序会"静默生效且方向全错"。
+            #   故一律以本次 feature_cols 的真实顺序重建，绝不依赖任何外部顺序。
+            #   mono_map = {feature_code: {target_field_code: 1|-1}}（主进程从 field_dictionary 装配）。
+            mono_map = (schema.get('monotonic') or {}) if isinstance(schema, dict) else {}
+            _mono_supported = _model_type in ('xgboost', 'lightgbm')  # rf/GP 不支持→忽略并在版本日志注明
+            target_mono = {}          # target -> tuple(int)（仅含非零方向的目标才入表）
+            target_mono_count = {}    # target -> 非零约束数
+            for _t in label_cols:
+                _tup = tuple(
+                    (1 if mono_map.get(fc, {}).get(_t, 0) == 1
+                     else -1 if mono_map.get(fc, {}).get(_t, 0) == -1
+                     else 0)
+                    for fc in feature_cols
+                )
+                _nz = sum(1 for v in _tup if v != 0)
+                if _nz > 0:
+                    target_mono[_t] = _tup
+                    target_mono_count[_t] = _nz
+            total_mono_constraints = sum(target_mono_count.values())
+
+            # ── P6-3 超参轻量搜索：开关读取 + 结果容器（按目标填充，搜索关闭/不适用时保持为空）──
+            hyperparam_search_enabled = bool(schema.get('hyperparam_search', True))
+            chosen_hyperparams = {}    # target -> {max_depth/eta/min_child_weight/subsample/colsample_bytree}
+            hyperparam_search_info = {}  # target -> {chosen, cv_mae, n_trials, elapsed_s}
+
+            # ── P6-5 灰箱混合建模：物理基线配置 {target: {type, features}} ──
+            # 启用的目标：先拟合基线，ML 改为拟合残差 y−baseline(X)，预测时再加回。
+            baseline_specs = (schema.get('baselines') or {}) if isinstance(schema, dict) else {}
+            target_baselines = {}      # target -> 已拟合基线字典（仅成功拟合的目标入表）
+
+            # ── P6-4 K-Means 分群改造：簇子模型开关读取（默认 False）──
+            # False（默认）：_cluster_id 作为序数特征加入全量模型（防小样本退化）
+            # True：保留 ADV-4 旧版簇子模型路径（样本 >1500 时可人工开启）
+            cluster_submodels_enabled = bool(schema.get('cluster_submodels_enabled', False))
+
+            def _xgb_params_for(target):
+                """返回某目标的 XGBoost 参数（P6-3 超参覆盖 + 按 feature_cols 对齐的单调约束元组）。"""
+                p = dict(xgb_base_params)
+                if target in chosen_hyperparams:
+                    p.update(chosen_hyperparams[target])
+                if target in target_mono:
+                    p['monotone_constraints'] = target_mono[target]
+                return p
+
+            def _lgb_mono_for(target):
+                """返回某目标的 LightGBM monotone_constraints 列表（无约束返回 None）。"""
+                return list(target_mono[target]) if target in target_mono else None
+
+            if total_mono_constraints > 0:
+                print(f'[ML] P6-2 单调约束：{len(target_mono)} 个目标共 {total_mono_constraints} 项'
+                      + ('' if _mono_supported else f'（当前算法 {_model_type} 不支持，将忽略）'))
+
+            # ── 3.5 ADV-4: K-Means 工况分群（≥ KMEANS_MIN_SAMPLES 样本启用）──
+            cluster_models_new = {}
+            cluster_centers_new = None
+            cluster_labels_arr = None
+            n_clusters_new = 0
+            cluster_sample_counts_new = []
+            if len(df) >= self.KMEANS_MIN_SAMPLES:
+                try:
+                    from sklearn.cluster import KMeans as _KMeans
+                    self._set_progress(28, f'ADV-4 K-Means 自适应分群（样本量={len(df)}）…')
+                    os.makedirs(self.CLUSTER_DIR, exist_ok=True)
+
+                    # 肘部法则自动选 K（范围 3-8，上限 sqrt(N/30)）
+                    k_max = min(8, max(3, int((len(df) / 30) ** 0.5)))
+                    k_range = list(range(3, k_max + 1))
+                    inertias = []
+                    for k in k_range:
+                        km_test = _KMeans(n_clusters=k, random_state=42, n_init=5, max_iter=100)
+                        km_test.fit(X_scaled)
+                        inertias.append(km_test.inertia_)
+
+                    # 找到边际收益 < 15% 的拐点
+                    best_k = k_range[0]
+                    for idx in range(1, len(inertias)):
+                        if inertias[0] < 1e-9:
+                            break
+                        reduction = (inertias[idx - 1] - inertias[idx]) / inertias[0]
+                        if reduction < 0.15:
+                            break
+                        best_k = k_range[idx]
+
+                    # 最终 K-Means 拟合
+                    kmeans = _KMeans(n_clusters=best_k, random_state=42, n_init=10, max_iter=300)
+                    cluster_labels_arr = kmeans.fit_predict(X_scaled)
+                    cluster_centers_new = kmeans.cluster_centers_.tolist()
+                    n_clusters_new = best_k
+
+                    # P6-4：簇子模型训练默认关闭（cluster_submodels_enabled=False）——
+                    # cluster_sample_counts_new 仍对全部簇采集（/cluster_info 展示用），
+                    # 但子模型训练循环体仅在显式开启时执行（样本 >1500 时可人工开启）。
+                    if cluster_submodels_enabled:
+                        self._set_progress(35, f'ADV-4 为 {best_k} 个工况簇分别训练子模型…')
+                    else:
+                        self._set_progress(35, f'P6-4 已识别 {best_k} 个工况簇，将作为序数特征加入全量模型…')
+                    for c in range(best_k):
+                        mask = cluster_labels_arr == c
+                        n_c = int(mask.sum())
+                        cluster_sample_counts_new.append(n_c)
+                        if not cluster_submodels_enabled:
+                            continue
+                        if n_c < 10:
+                            print(f'[ML] ADV-4 簇 {c} 样本量不足 ({n_c} < 10)，跳过子模型')
+                            continue
+                        X_c = X_scaled[mask]
+                        cluster_models_new[c] = {}
+                        for target in label_cols:
+                            y_c = df[target].values.astype(np.float32)[mask]
+                            valid_c = ~np.isnan(y_c)
+                            if valid_c.sum() < 5:
+                                continue
+                            w_c = sample_weights_raw[mask][valid_c] if sample_weights_raw is not None else None
+                            dm_c = xgb.DMatrix(X_c[valid_c], label=y_c[valid_c], weight=w_c)
+                            # P6-2：簇子模型恒用 xgb，按目标施加单调约束（feature_cols 顺序对齐）
+                            m_c = xgb.train(_xgb_params_for(target), dm_c, num_boost_round=60, verbose_eval=False)
+                            cluster_models_new[c][target] = m_c
+                            # 持久化到 clusters/ 目录
+                            joblib.dump(m_c, os.path.join(self.CLUSTER_DIR, f'c{c}_{target}.pkl'))
+
+                    print(f'[ML] ADV-4 K-Means: {best_k} 簇，各簇样本量: {cluster_sample_counts_new}'
+                          + ('（子模型已训练）' if cluster_submodels_enabled else '（子模型未训练，按 P6-4 走特征路径）'))
+                except Exception as _e:
+                    print(f'[ML] ADV-4 K-Means 分群失败，使用全局模型: {_e}')
+                    cluster_models_new = {}
+                    cluster_centers_new = None
+                    cluster_labels_arr = None
+                    n_clusters_new = 0
+                    cluster_sample_counts_new = []
+
+            # ── P6-4 默认路径（cluster_submodels_enabled=False）：_cluster_id 序数特征 ──
+            # ⚠ 契约：必须在此处（K-Means 之后、section 4 训练 / OOD 训练之前）一次性追加，
+            #   使训练矩阵 X_t（含 OOD fit）与 predict 侧 _append_cluster_feature() 维度严格一致。
+            #   self._feature_cols（N 维）保持不变——scaler/PSI/drift/reverse_infer 均按
+            #   self._feature_cols 寻址，_cluster_id 列不在其中，自动被各处忽略。
+            cluster_feature_active = (cluster_labels_arr is not None) and (not cluster_submodels_enabled)
+            if cluster_feature_active:
+                X_scaled = np.hstack([X_scaled, cluster_labels_arr.reshape(-1, 1).astype(np.float32)])
+                # target_mono 元组同步追加 0（_cluster_id 不参与单调约束，P6-2 契约：长度=特征维度）
+                for _t in list(target_mono.keys()):
+                    target_mono[_t] = target_mono[_t] + (0,)
+                print(f'[ML] P6-4: _cluster_id 序数特征已加入（{n_clusters_new} 簇），'
+                      f'训练特征维度 {len(feature_cols)} -> {X_scaled.shape[1]}')
+
+            # ── 4. 逐目标训练（K-Fold CV 评估 + 全量最终模型 + 分位数模型）──
+            models = {}
+            q10_models = {}
+            q90_models = {}
+            calibration_residuals = {}
+            metrics = {}
+            gp_feature_importances = {}  # P6-7：GPR permutation importance，{target: {importances_mean, feature_cols}}
+            n_targets = len(label_cols)
+
+            # ── P6-6 链式多目标：开关 + 链序（按缺失率升序，少缺失先训）+ OOF 容器 ──
+            # ⚠ 防泄漏铁律：链特征用的是前序目标的 out-of-fold CV 预测（折外预测），
+            #   绝不能用 in-sample 预测——否则后续目标会"看到答案"，CV 指标虚高、上线崩盘。
+            chained_targets_enabled = bool(schema.get('chained_targets', False))
+            chain_oof = {}          # target -> np.array(len(df))，完整空间 OOF 预测（无效行 NaN）
+            chain_cols_for = {}     # target -> [其实际使用的前序链特征目标名（仅成功训练的）]
+            _chain_done = []        # 已成功训练的目标（链序），后续目标取其为链特征
+            if chained_targets_enabled:
+                _miss = {}
+                for _t in label_cols:
+                    _yv = df[_t].values.astype(np.float32)
+                    _miss[_t] = float(np.isnan(_yv).mean())
+                _train_order = sorted(label_cols, key=lambda c: (_miss[c], label_cols.index(c)))
+                print(f'[ML] P6-6 链式多目标已启用，链序（缺失率升序）= {_train_order}')
+            else:
+                _train_order = list(label_cols)
+
+            for i, target in enumerate(_train_order):
+                y = df[target].values.astype(np.float32)
+                valid_mask = ~np.isnan(y)
+                n_valid = int(valid_mask.sum())
+                if n_valid < 5:
+                    continue
+
+                X_t = X_scaled[valid_mask]
+                y_t = y[valid_mask]
+                # ── P6-6 链式多目标：追加前序目标的 OOF 预测列（防泄漏，列名 __chain_{target}）──
+                # ⚠ 契约：追加顺序 = _chain_cols_used（chain_order 前缀，仅含已成功训练的前序目标），
+                #   与预测/SHAP/反推侧 _chain_cols_for[target] 严格一致。
+                _chain_cols_used = []
+                _oof_this = None
+                if chained_targets_enabled:
+                    _chain_cols_used = list(_chain_done)   # 前序已训练目标
+                    if _chain_cols_used:
+                        _cm = np.zeros((n_valid, len(_chain_cols_used)), dtype=np.float32)
+                        for _ci, _et in enumerate(_chain_cols_used):
+                            _col = chain_oof[_et][valid_mask]            # 该目标有效行上的前序 OOF
+                            _vv = _col[~np.isnan(_col)]
+                            _med = float(np.median(_vv)) if _vv.size else 0.0  # 前序无值的行用中位数填充
+                            _cm[:, _ci] = np.where(np.isnan(_col), _med, _col)
+                        X_t = np.hstack([X_t, _cm]).astype(np.float32)
+                        # P6-2 契约：单调约束元组追加 0（链特征不参与单调约束）
+                        if target in target_mono:
+                            target_mono[target] = target_mono[target] + (0,) * len(_chain_cols_used)
+                    _oof_this = np.full(n_valid, np.nan, dtype=np.float32)   # 本目标 OOF 累积器
+                # ── P6-5 灰箱：若该目标配置物理基线，拟合基线 → 训练改为拟合残差 ──
+                # _y_eval_t 保留真值（CV/holdout/conformal 用 ŷ=baseline+残差 对照真值）；
+                # _base_t 为各样本基线值（无基线时全 0），y_t 改写为残差。
+                _y_eval_t = y_t
+                _base_t = np.zeros(n_valid, dtype=np.float32)
+                if target in baseline_specs:
+                    _bl = _baselines.fit_baseline(np, baseline_specs[target], feature_cols, X_raw[valid_mask], y_t)
+                    if _bl is not None:
+                        target_baselines[target] = _bl
+                        _base_t = _baselines.eval_baseline_batch(np, _bl, feature_cols, X_raw[valid_mask]).astype(np.float32)
+                        y_t = (y_t - _base_t).astype(np.float32)   # 残差成为训练目标
+                # G1：PLS 成分数（CV 自动选 2~min(10, n/5, 特征数)）
+                _pls_ncomp = _select_pls_components(np, PLSRegression, KFold, mae_fn, X_t, y_t) if _model_type == 'pls' else None
+                self._set_progress(25 + int(55 * i / n_targets),
+                                   f'[{_model_type}] 训练目标 [{i+1}/{n_targets}]: {target}（{n_valid} 样本）'
+                                   + (f'，PLS 成分 {_pls_ncomp}' if _pls_ncomp else ''))
+                # P6-7：小样本提示（n<150 且非 GPR 时建议切换算法）
+                if n_valid < 150 and _model_type != 'gaussian_process':
+                    print(f'[ML] P6-7 提示：目标 {target} 样本量 {n_valid} < 150，'
+                          f'可考虑在指标角色配置中切换为 gaussian_process 算法以获得更好的小样本性能')
+
+                # ── K-Fold CV 评估（算法无关）──
+                n_folds = min(5, max(2, n_valid // 3))
+                cv_maes, cv_r2s = [], []
+                if KFold and n_valid >= 10:
+                    kf = KFold(n_splits=n_folds, shuffle=True, random_state=42)
+
+                    # ── P6-3：超参轻量搜索（仅 xgboost，样本 > 50，hyperparam_search 默认开）──
+                    if _model_type == 'xgboost' and hyperparam_search_enabled and n_valid > 50:
+                        try:
+                            _ov, _best_mae, _n_eval, _elapsed = _search_xgb_hyperparams(
+                                np, xgb, X_t, y_t, kf, mae_fn, xgb_base_params,
+                                mono_constraints=target_mono.get(target),
+                                n_trials=30, time_budget_s=60.0, seed=42,
+                            )
+                            if _ov:
+                                chosen_hyperparams[target] = _ov
+                                hyperparam_search_info[target] = {
+                                    'chosen': _ov, 'cv_mae': round(_best_mae, 4),
+                                    'n_trials': _n_eval, 'elapsed_s': round(_elapsed, 1),
+                                }
+                                print(f'[ML] P6-3 超参搜索[{target}]: {_ov}'
+                                      f'（CV-MAE={round(_best_mae, 4)}, {_n_eval} 组, {round(_elapsed, 1)}s）')
+                        except Exception as _se:
+                            print(f'[ML] P6-3 超参搜索[{target}]失败（跳过，使用默认参数）: {_se}')
+
+                    for tr_idx, vl_idx in kf.split(X_t):
+                        if _model_type == 'xgboost':
+                            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx])
+                            _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
+                            # P6-2：CV 折也施加约束，使 CV-R² 如实反映"约束 vs 数据"匹配度（验收依据）
+                            _b = xgb.train(_xgb_params_for(target), _dtr, num_boost_round=200,
+                                           evals=[(_dtr, 'tr'), (_dvl, 'vl')],
+                                           early_stopping_rounds=20, verbose_eval=False)
+                            _p = _b.predict(_dvl)
+                        elif _model_type == 'random_forest':
+                            _b = RandomForestRegressor(n_estimators=100, max_depth=8, random_state=42, n_jobs=-1)
+                            _b.fit(X_t[tr_idx], y_t[tr_idx])
+                            _p = _b.predict(X_t[vl_idx])
+                        elif _model_type == 'lightgbm':
+                            _b = lgb.LGBMRegressor(n_estimators=200, max_depth=4, learning_rate=0.1,
+                                                    subsample=0.8, colsample_bytree=0.8, random_state=42, verbose=-1,
+                                                    monotone_constraints=_lgb_mono_for(target))
+                            _b.fit(X_t[tr_idx], y_t[tr_idx])
+                            _p = _b.predict(X_t[vl_idx])
+                        elif _model_type == 'pls':
+                            _k = min(_pls_ncomp or 2, max(1, len(tr_idx) - 1))
+                            _b = PLSRegression(n_components=max(1, _k))
+                            _b.fit(X_t[tr_idx], y_t[tr_idx])
+                            _p = np.asarray(_b.predict(X_t[vl_idx])).ravel()
+                        elif _model_type == 'gaussian_process':
+                            # P6-7：GPR CV 折（n_restarts_optimizer=3 兼顾速度与精度）
+                            _b = GaussianProcessRegressor(
+                                kernel=ConstantKernel(1.0) * RBF(length_scale=1.0) + WhiteKernel(noise_level=0.1),
+                                normalize_y=True, random_state=42, n_restarts_optimizer=3,
+                            )
+                            _b.fit(X_t[tr_idx], y_t[tr_idx])
+                            _p = _b.predict(X_t[vl_idx])
+                        else:
+                            break
+                        # P6-5：残差预测 + 基线 = 完整预测，对照真值算 CV 指标（无基线时 _base_t=0）
+                        _p_full = _p + _base_t[vl_idx]
+                        # P6-6：折外预测累积为本目标 OOF（供后续链目标作为防泄漏特征）
+                        if _oof_this is not None:
+                            _oof_this[vl_idx] = _p_full
+                        cv_maes.append(float(mae_fn(_y_eval_t[vl_idx], _p_full)))
+                        cv_r2s.append(float(r2_fn(_y_eval_t[vl_idx], _p_full)))
+                    if cv_maes:
+                        metrics[target] = {
+                            'mae': round(float(np.mean(cv_maes)), 4),
+                            'mae_std': round(float(np.std(cv_maes)), 4),
+                            'r2':  round(float(np.mean(cv_r2s)), 4),
+                            'r2_std': round(float(np.std(cv_r2s)), 4),
+                            'samples': n_valid, 'cv_folds': n_folds,
+                            'model_type': _model_type,
+                        }
+                if target not in metrics:
+                    split = max(1, int(n_valid * 0.2))
+                    if _model_type == 'xgboost':
+                        _dtr = xgb.DMatrix(X_t[:-split], label=y_t[:-split])
+                        _dvl = xgb.DMatrix(X_t[-split:], label=y_t[-split:])
+                        _b2 = xgb.train(_xgb_params_for(target), _dtr, num_boost_round=100,
+                                        evals=[(_dtr, 'tr'), (_dvl, 'vl')],
+                                        early_stopping_rounds=15, verbose_eval=False)
+                        _p2 = _b2.predict(_dvl)
+                    elif _model_type == 'random_forest':
+                        _b2 = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
+                        _b2.fit(X_t[:-split], y_t[:-split])
+                        _p2 = _b2.predict(X_t[-split:])
+                    elif _model_type == 'pls':
+                        _k = min(_pls_ncomp or 2, max(1, (n_valid - split) - 1))
+                        _b2 = PLSRegression(n_components=max(1, _k))
+                        _b2.fit(X_t[:-split], y_t[:-split])
+                        _p2 = np.asarray(_b2.predict(X_t[-split:])).ravel()
+                    elif _model_type == 'gaussian_process':
+                        # P6-7：GPR holdout 回退（样本不足 KFold 时）
+                        _b2 = GaussianProcessRegressor(
+                            kernel=ConstantKernel(1.0) * RBF(length_scale=1.0) + WhiteKernel(noise_level=0.1),
+                            normalize_y=True, random_state=42, n_restarts_optimizer=3,
+                        )
+                        _b2.fit(X_t[:-split], y_t[:-split])
+                        _p2 = _b2.predict(X_t[-split:])
+                    else:
+                        _b2 = lgb.LGBMRegressor(n_estimators=100, random_state=42, verbose=-1,
+                                                monotone_constraints=_lgb_mono_for(target))
+                        _b2.fit(X_t[:-split], y_t[:-split])
+                        _p2 = _b2.predict(X_t[-split:])
+                    metrics[target] = {
+                        'mae': round(float(mae_fn(_y_eval_t[-split:], _p2 + _base_t[-split:])), 4), 'mae_std': 0.0,
+                        'r2':  round(float(r2_fn(_y_eval_t[-split:],  _p2 + _base_t[-split:])), 4), 'r2_std': 0.0,
+                        'samples': n_valid, 'cv_folds': 1, 'model_type': _model_type,
+                    }
+
+                # ── 全量最终主模型 ──
+                if _model_type == 'xgboost':
+                    # P2-T9: 样本权重分层（有效掩码下的权重子集）
+                    _w_all = sample_weights_raw[valid_mask] if sample_weights_raw is not None else None
+                    dtrain_all = xgb.DMatrix(X_t, label=y_t, weight=_w_all)
+                    # P6-2：持久化的全量主模型施加单调约束（预测路径以此为准）
+                    booster = xgb.train(_xgb_params_for(target), dtrain_all, num_boost_round=200, verbose_eval=False)
+                    # 分位数模型（仅 XGBoost 支持 quantileerror）——同施约束保持区间单调一致
+                    for q_alpha, q_label, q_dict in [(0.1, 'q10', q10_models), (0.9, 'q90', q90_models)]:
+                        try:
+                            q_params = {**_xgb_params_for(target), 'objective': 'reg:quantileerror',
+                                        'quantile_alpha': q_alpha, 'eval_metric': 'quantile'}
+                            q_dict[target] = xgb.train(q_params, dtrain_all, num_boost_round=200, verbose_eval=False)
+                        except Exception as qe:
+                            print(f'[ML] 分位数模型跳过 ({q_label}/{target}): {qe}')
+                    # Conformal calibration
+                    cal_n = max(3, int(n_valid * 0.2))
+                    d_cal = xgb.DMatrix(X_t[-cal_n:])
+                    p_cal = booster.predict(d_cal)
+                elif _model_type == 'random_forest':
+                    booster = RandomForestRegressor(n_estimators=200, max_depth=8, random_state=42, n_jobs=-1)
+                    booster.fit(X_t, y_t)
+                    cal_n = max(3, int(n_valid * 0.2))
+                    p_cal = booster.predict(X_t[-cal_n:])
+                elif _model_type == 'pls':
+                    # G1：全量 PLS 主模型（成分数 CV 选定，≤样本-1）
+                    _k = min(_pls_ncomp or 2, max(1, n_valid - 1))
+                    booster = PLSRegression(n_components=max(1, _k))
+                    booster.fit(X_t, y_t)
+                    cal_n = max(3, int(n_valid * 0.2))
+                    p_cal = np.asarray(booster.predict(X_t[-cal_n:])).ravel()
+                elif _model_type == 'gaussian_process':
+                    # P6-7：全量 GPR 主模型（n_restarts_optimizer=5 更充分优化核超参）
+                    booster = GaussianProcessRegressor(
+                        kernel=ConstantKernel(1.0) * RBF(length_scale=1.0) + WhiteKernel(noise_level=0.1),
+                        normalize_y=True, random_state=42, n_restarts_optimizer=5,
+                    )
+                    booster.fit(X_t, y_t)
+                    # GPR σ 直接生成预测区间，无需分位数子模型（q10/q90_models 保持空）
+                    cal_n = max(3, int(n_valid * 0.2))
+                    p_cal = booster.predict(X_t[-cal_n:])
+                    # P6-7：permutation importance 替代 SHAP（GPR 不支持 TreeSHAP）
+                    try:
+                        from sklearn.inspection import permutation_importance as _pi_fn
+                        _pi_result = _pi_fn(booster, X_t, y_t, n_repeats=5, random_state=42)
+                        gp_feature_importances[target] = {
+                            'importances_mean': _pi_result.importances_mean.tolist(),
+                            'feature_cols': list(feature_cols),
+                        }
+                    except Exception as _pie:
+                        print(f'[ML] P6-7 GPR permutation importance 计算失败（{target}）: {_pie}')
+                else:  # lightgbm
+                    booster = lgb.LGBMRegressor(n_estimators=200, max_depth=4, learning_rate=0.1,
+                                                subsample=0.8, colsample_bytree=0.8, random_state=42, verbose=-1,
+                                                monotone_constraints=_lgb_mono_for(target))
+                    booster.fit(X_t, y_t)
+                    cal_n = max(3, int(n_valid * 0.2))
+                    p_cal = booster.predict(X_t[-cal_n:])
+
+                models[target] = booster
+                # Conformal prediction 校准残差（算法无关）；P6-5：用完整预测(残差+基线)对照真值
+                calibration_residuals[target] = sorted(
+                    [abs(float(_y_eval_t[-cal_n + j]) - float(p_cal[j] + _base_t[-cal_n + j])) for j in range(cal_n)])
+
+                # ── P6-6 链式：固化本目标 OOF（完整空间）+ 登记链特征列，供后续目标使用 ──
+                if chained_targets_enabled:
+                    _oof_full = np.full(len(df), np.nan, dtype=np.float32)
+                    if _oof_this is not None and bool(np.any(~np.isnan(_oof_this))):
+                        # KFold 折外预测覆盖全部有效行
+                        _oof_full[valid_mask] = _oof_this
+                    else:
+                        # 小样本（n<10）未跑 CV：用全量模型预测填充（轻微泄漏，小样本可接受，已注明）
+                        try:
+                            _fp = np.asarray(_predict_model(booster, X_t, _model_type, xgb), dtype=np.float32)
+                            _oof_full[valid_mask] = _fp + _base_t
+                        except Exception as _oe:
+                            print(f'[ML] P6-6 OOF 回退填充失败（{target}）: {_oe}')
+                    chain_oof[target] = _oof_full
+                    chain_cols_for[target] = _chain_cols_used
+                    _chain_done.append(target)
+
+            if not models:
+                raise ValueError('所有目标训练失败，请检查数据质量')
+
+            # ── P6-2 专家校验闸：数据隐含单调方向 vs 专家约束方向冲突告警 ──
+            # 约束错了比没有约束更糟——若数据强烈表现为相反方向，必须显式告警让专家复核。
+            monotonic_warnings = []
+            try:
+                _GATE_RHO = 0.3      # Spearman 强度阈值（弱于此不告警，避免噪声误报）
+                _GATE_MIN_N = 20     # 样本下限（小样本秩相关不稳，不告警）
+                for _t, _tup in target_mono.items():
+                    if _t not in models:
+                        continue
+                    _yv = df[_t].values.astype(np.float32)
+                    _vm = ~np.isnan(_yv)
+                    if int(_vm.sum()) < _GATE_MIN_N:
+                        continue
+                    _yvalid = _yv[_vm]
+                    for _fi, _dir in enumerate(_tup):
+                        if _dir == 0:
+                            continue
+                        _rho, _n = _spearman_rho(np, X_scaled[_vm, _fi], _yvalid)
+                        # 数据方向与约束方向显著相反（rho 与 dir 异号且强度达阈值）
+                        if _n >= _GATE_MIN_N and abs(_rho) >= _GATE_RHO and (_rho > 0) != (_dir > 0):
+                            _arrow = '正向' if _dir > 0 else '负向'
+                            monotonic_warnings.append(
+                                f'约束[{feature_cols[_fi]} → {_t} {_arrow}]与数据表现冲突'
+                                f'（Spearman={round(_rho, 2)}，方向相反），请复核工艺知识或数据质量'
+                            )
+            except Exception as _ge:
+                print(f'[ML] P6-2 单调约束校验闸异常（跳过）: {_ge}')
+            for _w in monotonic_warnings:
+                print(f'[ML] ⚠ P6-2 {_w}')
+
+            # ── 4.5 训练 OOD 异常检测器 (IsolationForest) ──
+            self._set_progress(85, '训练 OOD 异常检测器…')
+            ood_detector = None
+            try:
+                IsolationForest = self._ml_modules.get('IsolationForest')
+                if IsolationForest is not None:
+                    ood_detector = IsolationForest(
+                        n_estimators=100,
+                        contamination=0.05,
+                        random_state=42,
+                        n_jobs=-1,
+                    )
+                    ood_detector.fit(X_scaled)
+            except Exception as ood_err:
+                print(f'[ML] OOD 检测器训练失败（跳过）: {ood_err}')
+                ood_detector = None
+
+            # ── 4.6 G1 MSPC：在 N 维基础特征上拟合 PCA T²/SPE 控制限（model_type 无关）──
+            self._set_progress(87, '拟合 MSPC 多变量控制限…')
+            mspc_model = _mspc_fit(np, _X_base_scaled, var_keep=0.90, sp_stats=sp_stats)
+            if mspc_model is not None:
+                mspc_model['feature_cols'] = list(feature_cols)  # 贡献图变量名映射
+                print(f'[ML] G1 MSPC 已拟合：{mspc_model["n_components"]} 主成分'
+                      f'（解释 {mspc_model["var_explained"]*100:.0f}% 方差）')
+
+            # ── 5. 持久化 ──
+            self._set_progress(88, '保存模型文件…')
+            for target, b in models.items():
+                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '.pkl')
+            for target, b in q10_models.items():
+                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '_q10.pkl')
+            for target, b in q90_models.items():
+                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '_q90.pkl')
+            joblib.dump(scaler, self.SCALER_FILE)
+            if ood_detector is not None:
+                try:
+                    joblib.dump(ood_detector, self.OOD_DETECTOR_FILE)
+                except Exception as e:
+                    print(f'[ML] OOD 检测器保存失败: {e}')
+
+            avg_r2 = round(sum(m['r2'] for m in metrics.values()) / len(metrics), 4)
+            meta = {
+                'feature_cols': feature_cols,
+                'target_cols': list(models.keys()),
+                'metrics': metrics,
+                'sample_count': len(df),
+                'trained_at': _now_iso(),
+                'feature_medians': feature_medians,
+                'psi_ref_stats': psi_ref_stats,
+                'calibration_residuals': calibration_residuals,
+                'model_type': _model_type,
+                # ADV-4: 簇信息（可选，无分群时 null）
+                'kmeans_info': {
+                    'n_clusters': n_clusters_new,
+                    'cluster_centers': cluster_centers_new,
+                    'cluster_sample_counts': cluster_sample_counts_new,
+                    'cluster_feature_active': cluster_feature_active,  # P6-4: _cluster_id 是否已作为序数特征训练
+                } if cluster_centers_new is not None else None,
+                # P6-4: 簇子模型开关状态（独立于 kmeans_info，分群失败时仍需恢复该开关）
+                'cluster_submodels_enabled': cluster_submodels_enabled,
+                # P6-2：单调约束信息（无约束时 null）
+                'monotonic_info': {
+                    'total_constraints': total_mono_constraints,
+                    'constrained_targets': target_mono_count,      # {target: 非零约束数}
+                    'supported': _mono_supported,
+                    'ignored_model_type': (None if _mono_supported else _model_type),
+                    'warnings': monotonic_warnings,
+                } if total_mono_constraints > 0 else None,
+                # P6-3：超参轻量搜索（开关状态 + 各目标最优超参覆盖 + 搜索过程信息）
+                'hyperparam_search_enabled': hyperparam_search_enabled,
+                'chosen_params': chosen_hyperparams,
+                'hyperparam_search_info': hyperparam_search_info,
+                # G1：MSPC 多变量控制限（载荷/特征值/T²/SPE 限，无则 null）
+                'mspc_info': mspc_model,
+                # P6-5：灰箱物理基线（系数/形式可审计，无则空 dict）
+                'baselines': target_baselines,
+                # P6-7：GPR permutation importance（GPR 算法时各目标特征重要性，其余算法为空 dict）
+                'gp_feature_importances': gp_feature_importances,
+                # P6-6：链式多目标（链序 + 各目标使用的前序链特征列），未启用时 None
+                'chained_info': ({
+                    'enabled': True,
+                    'chain_order': list(_chain_done),
+                    'chain_cols_for': {t: list(chain_cols_for.get(t, [])) for t in _chain_done},
+                } if chained_targets_enabled and _chain_done else None),
+            }
+            with open(self.META_FILE, 'w', encoding='utf-8') as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+
+            # ── 6. 更新内存状态 + 版本日志 ──
+            with self._lock:
+                self._models       = models
+                self._q10_models   = q10_models
+                self._q90_models   = q90_models
+                self._scaler       = scaler
+                self._feature_cols = feature_cols
+                self._target_cols  = list(models.keys())
+                self._last_metrics = metrics
+                self._feature_medians     = feature_medians
+                self._training_ref_stats  = psi_ref_stats
+                self._calibration_residuals = calibration_residuals
+                self._model_type = _model_type
+                if ood_detector is not None:
+                    self._ood_detector = ood_detector
+                self._mspc = mspc_model  # G1：MSPC 控制限（None=未拟合）
+                self._baselines = target_baselines  # P6-5：灰箱物理基线
+                # ADV-4: 更新簇状态
+                if cluster_centers_new is not None:
+                    self._cluster_centers = cluster_centers_new
+                    self._cluster_models = cluster_models_new
+                    self._n_clusters = n_clusters_new
+                    self._cluster_sample_counts = cluster_sample_counts_new
+                else:
+                    self._cluster_centers = None
+                    self._cluster_models = {}
+                    self._n_clusters = 0
+                    self._cluster_sample_counts = []
+                # P6-4: 更新分群特征/子模型开关状态
+                self._cluster_feature_active = cluster_feature_active
+                self._cluster_submodels_enabled = cluster_submodels_enabled
+                self._gp_feature_importances = gp_feature_importances  # P6-7：GPR permutation importance
+                # P6-6：链式多目标状态（预测/SHAP/反推按此链序与列定义推断）
+                if chained_targets_enabled and _chain_done:
+                    self._chained_enabled = True
+                    self._chain_order = list(_chain_done)
+                    self._chain_cols_for = {t: list(chain_cols_for.get(t, [])) for t in _chain_done}
+                else:
+                    self._chained_enabled = False
+                    self._chain_order = []
+                    self._chain_cols_for = {}
+                self._status   = self.STATUS_DONE
+                self._progress = 100
+                self._message  = (f'[{_model_type}] 训练完成，{len(models)} 个目标，'
+                                  f'CV-R²={avg_r2}（±{round(sum(m.get("r2_std",0) for m in metrics.values())/len(metrics),3)}）'
+                                  + (f'，{n_clusters_new} 个工况簇' if n_clusters_new > 0 else ''))
+                # P6-2：训练消息附加单调约束生效情况
+                if total_mono_constraints > 0:
+                    if _mono_supported:
+                        self._message += f'，单调约束 {total_mono_constraints} 项'
+                        if monotonic_warnings:
+                            self._message += f'（⚠{len(monotonic_warnings)} 项与数据冲突）'
+                    else:
+                        self._message += f'，单调约束 {total_mono_constraints} 项（当前算法 {_model_type} 不支持，已忽略）'
+                # P6-3：训练消息附加超参搜索生效情况
+                if chosen_hyperparams:
+                    self._message += f'，{len(chosen_hyperparams)} 个目标超参已优化'
+                # P6-6：训练消息附加链式多目标生效情况
+                if chained_targets_enabled and _chain_done:
+                    self._message += f'，链式多目标（链序 {len(_chain_done)} 项）'
+                # 提示用户：已配置的 Schema 与本数据列不匹配，本次按数据自动检测训练（Schema 未改动）
+                if _schema_fell_back:
+                    self._message += '（⚠ 已配置的「指标 Schema」与本数据列不匹配，本次已按数据列自动检测训练；如需改用该 Schema，请用与其字段一致的数据）'
+                _vid = len(self._version_log) + 1
+                version_entry = {
+                    'version_id': _vid,
+                    'trained_at': _now_iso(),
+                    'source': source,
+                    'sample_count': len(df),
+                    'target_count': len(models),
+                    'avg_r2': avg_r2,
+                    'model_type': _model_type,
+                    'n_clusters': n_clusters_new,  # ADV-4
+                    'cluster_feature_active': cluster_feature_active,  # P6-4
+                    # P6-2：单调约束（生效项数 / 涉及目标数 / 冲突告警 / 是否因算法不支持被忽略）
+                    'monotonic_constraints': total_mono_constraints,
+                    'monotonic_targets': len(target_mono_count),
+                    'monotonic_warnings': monotonic_warnings,
+                    'monotonic_ignored': (not _mono_supported) and total_mono_constraints > 0,
+                    # P6-3：超参轻量搜索（开关状态 + 各目标最优超参覆盖）
+                    'hyperparam_search_enabled': hyperparam_search_enabled,
+                    'chosen_params': chosen_hyperparams,
+                    # P6-8：数据池哈希（可复现性审计）
+                    'pool_sha256': _pool_sha256,
+                    # G1：MSPC 主成分数（无则 0）
+                    'mspc_components': (mspc_model['n_components'] if mspc_model else 0),
+                    # P6-5：启用灰箱基线的目标数 + 各目标基线类型（可审计）
+                    'baseline_targets': len(target_baselines),
+                    'baselines': {t: {'type': b.get('type'), 'features': b.get('features', [])} for t, b in target_baselines.items()},
+                    # P6-6：链式多目标（链序，未启用时空）
+                    'chained_targets': bool(chained_targets_enabled and _chain_done),
+                    'chain_order': list(_chain_done) if (chained_targets_enabled and _chain_done) else [],
+                }
+                self._version_log.append(version_entry)
+                if len(self._version_log) > 20:
+                    self._version_log = self._version_log[-20:]
+                # 持久化训练版本历史：ML 服务重启后不再丢失（仿 _save_data_pool）
+                self._save_version_log()
+                # P6-8：写训练集版本快照文件（轻量化，只含 ID/哈希/特征列/标签列/超参）
+                try:
+                    os.makedirs(self.VERSION_SNAPSHOTS_DIR, exist_ok=True)
+                    _snap = {
+                        'version_id': _vid,
+                        'trained_at': version_entry['trained_at'],
+                        'source': source,
+                        'pool_sha256': _pool_sha256,
+                        'sample_count': len(df),
+                        'sample_ids': _snap_sample_ids,
+                        'feature_cols': list(feature_cols),
+                        'label_cols': list(label_cols),
+                        'chosen_params': chosen_hyperparams,
+                        'schema': {k: v for k, v in (schema or {}).items()
+                                   if k in ('model_type', 'hyperparam_search',
+                                            'cluster_submodels_enabled', 'chained_targets')},
+                        'chain_order': list(_chain_done) if (chained_targets_enabled and _chain_done) else [],
+                    }
+                    _snap_path = os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json')
+                    with open(_snap_path, 'w', encoding='utf-8') as _sf:
+                        json.dump(_snap, _sf, ensure_ascii=False, indent=2)
+                except Exception as _se:
+                    print(f'[ML] P6-8 写快照文件失败（不影响训练）: {_se}')
+
+            # 五.6 修复：数据池持久化不得只限 json_samples 源。
+            # excel / 种子文件等源训练时 _data_pool 已在加载阶段被填充（见 _load_excel 末尾
+            # self._data_pool.extend(pool_records)），但此前仅 json_samples 落盘，导致 excel/种子
+            # 训练后一旦重启 ML 服务，data_pool.json 缺失 → sample_count=0 → 工况分群/机理发现/
+            # 主动采样等"按样本量解锁"的功能被误锁（用户现象：训练当时解锁、重启后又锁）。
+            # 改为无条件持久化当前内存数据池（写盘幂等，内容恒为本次训练实际使用的样本）。
+            self._save_data_pool()
+
+            print(f'[ML] 训练完成: {list(models.keys())} 样本={len(df)} CV-R²={avg_r2}')
+
+        except Exception as e:
+            print(f'[ML Training] 失败: {e}')
+            traceback.print_exc()
+            with self._lock:
+                self._status  = self.STATUS_FAILED
+                self._message = f'训练失败: {e}'
+
+    # ── Excel 加载 ────────────────────────────
+
+    def _parse_excel_df(self, file_path: str, pd):
+        """
+        纯解析样本 Excel（【无副作用】——不写数据池；供 _load_excel 与 validate_excel 共用）：
+          Row 0 = 英文字段名（header）
+          Row 1 = 中文标签（跳过）
+          Row 2 = 格式提示（跳过）
+          Row 3+ = 数据
+        返回 (df, report)；report 含列匹配诊断与 df 内的特征/标签列名，供校验做行级判定。
+        """
+        try:
+            # 读取所有行，用第 0 行作为列名
+            df_raw = pd.read_excel(file_path, header=0, skiprows=[1, 2])
+            df_raw.columns = [str(c).strip() for c in df_raw.columns]
+
+            # ── #4：期望列按 schema 感知（有 _schema_override 用其列，否则针状焦硬编码）──
+            # 与 export_template 同源，保证「动态模板导出→填数→导入」表头按工艺对齐。
+            # ⚠ Excel 自描述优先：仅当 schema 列与本 Excel 表头确有交集时才采用 schema；
+            #   否则（如用「字段字典 schema」去训练「内置/导出模板 Excel」，两套列名不同）
+            #   回退用模板固定列，避免 schema 列与表头全不匹配导致后续 0 特征。
+            _ov = self._schema_override or {}
+            _ov_feats = list(_ov.get('feature_cols') or [])
+            _ov_labels = list(_ov.get('label_cols') or [])
+            _hdr = set(str(c).strip() for c in df_raw.columns)
+            if (any(c in _hdr for c in _ov_feats)) or (any(c in _hdr for c in _ov_labels)):
+                exp_features = _ov_feats or list(self.EXCEL_FEATURE_COLS)
+                exp_labels = _ov_labels or list(self.EXCEL_LABEL_COLS)
+            else:
+                exp_features = list(self.EXCEL_FEATURE_COLS)
+                exp_labels = list(self.EXCEL_LABEL_COLS)
+            _n_feat_exp = len(exp_features)
+            _n_all_exp = _n_feat_exp + len(exp_labels)
+
+            # ── 列名匹配（三级容错策略）──────────────────────────────────────────
+            # Level-1：精确匹配
+            available_features = [c for c in exp_features if c in df_raw.columns]
+            available_labels   = [c for c in exp_labels   if c in df_raw.columns]
+
+            # Level-2：模糊匹配——对期望列中尚未命中的列，
+            #   尝试去掉尾部 _数字 后缀再匹配（如 density_20 → density）。
+            #   目的：兼容任务实际 field_code 命名（density）与 Excel 模板命名（density_20）
+            #   之间的惯用差异，无需强制用户改表头。
+            import re as _re
+            col_set = set(df_raw.columns)
+            rename_fuzzy: dict = {}   # Excel列名 → 标准列名
+            matched_fuzzy_features = []
+            for std in exp_features:
+                if std in col_set:
+                    continue  # 已精确命中，跳过
+                stem = _re.sub(r'_\d+$', '', std)   # density_20 → density
+                if stem != std and stem in col_set:
+                    rename_fuzzy[stem] = std          # 将 Excel 列 'density' 重命名为 'density_20'
+                    matched_fuzzy_features.append(std)
+            matched_fuzzy_labels = []
+            for std in exp_labels:
+                if std in col_set:
+                    continue
+                stem = _re.sub(r'_\d+$', '', std)
+                if stem != std and stem in col_set:
+                    rename_fuzzy[stem] = std
+                    matched_fuzzy_labels.append(std)
+            if rename_fuzzy:
+                df_raw = df_raw.rename(columns=rename_fuzzy)
+                col_set = set(df_raw.columns)
+                available_features = [c for c in exp_features if c in col_set]
+                available_labels   = [c for c in exp_labels   if c in col_set]
+
+            # Level-3：列名完全不匹配时按位置推断（最后兜底，按期望列数切分）
+            if not available_features:
+                numeric_cols = df_raw.select_dtypes(include='number').columns.tolist()
+                available_features = numeric_cols[:_n_feat_exp]
+                available_labels = numeric_cols[_n_feat_exp:_n_all_exp] if len(numeric_cols) > _n_feat_exp else []
+
+            # ── 匹配报告（方便用户诊断契约问题）───────────────────────────────────
+            missing_features = [c for c in exp_features if c not in col_set]
+            missing_labels   = [c for c in exp_labels   if c not in col_set]
+            fuzzy_applied = list(rename_fuzzy.values())
+            if missing_features or missing_labels:
+                print(f'[ML] Excel 列名匹配报告 — 精确命中特征: {available_features}, '
+                      f'精确命中标签: {available_labels}, '
+                      f'模糊匹配（去尾缀）: {fuzzy_applied}, '
+                      f'未匹配特征（将被忽略）: {missing_features}, '
+                      f'未匹配标签（将被忽略）: {missing_labels}')
+                print(f'[ML] 提示: 如未匹配列较多，请检查 Excel 表头是否使用了以下期望名称（或其去掉_数字后缀的形式）:')
+                print(f'  特征列期望: {exp_features}')
+                print(f'  标签列期望: {exp_labels}')
+
+            keep_cols = available_features + available_labels
+            df = df_raw[keep_cols].copy()
+
+            # 重命名到标准标签列名（仅位置兜底命中时需要；精确/模糊命中时 orig 已是标准名）
+            rename_map = {}
+            for i, orig in enumerate(available_labels):
+                if i < len(exp_labels):
+                    rename_map[orig] = exp_labels[i]
+            df.rename(columns=rename_map, inplace=True)
+
+            # 数值化，删除全空行
+            df = df.apply(pd.to_numeric, errors='coerce')
+            df.dropna(how='all', inplace=True)
+
+            # df 内最终的特征/标签列名（标签已 rename 到标准名；特征保持原名）
+            feat_cols_in_df = list(available_features)
+            label_cols_in_df = [rename_map.get(c, c) for c in available_labels]
+            report = {
+                'feat_cols': feat_cols_in_df,
+                'label_cols': label_cols_in_df,
+                'missing_features': missing_features,
+                'missing_labels': missing_labels,
+                'fuzzy_applied': fuzzy_applied,
+            }
+            return df, report
+
+        except Exception as e:
+            raise ValueError(f'Excel 解析失败: {e}')
+
+    def _load_excel(self, file_path: str, pd):
+        """解析 Excel 并【写入数据池】（训练路径用）；解析逻辑复用 _parse_excel_df。"""
+        df, _report = self._parse_excel_df(file_path, pd)
+        with self._lock:
+            self._data_pool.extend(df.to_dict(orient='records'))
+        return df
+
+    def validate_excel(self, file_path: str) -> dict:
+        """
+        训练前【只读】预检：解析 Excel（不写数据池），返回列匹配 + 行级有效性 + 与池内重复统计，
+        供前端在真正训练前弹确认卡。任何缺列/无标签/全重复都不在此阻断，由用户看清后决定是否训。
+        """
+        if not self.check_ml_available():
+            return {'ok': False, 'error': f'ML 依赖未安装: {self._ml_modules.get("error", "unknown")}'}
+        if not os.path.exists(file_path):
+            return {'ok': False, 'error': f'文件不存在: {file_path}'}
+        try:
+            pd = self._ml_modules['pd']
+            df, report = self._parse_excel_df(file_path, pd)
+            df = df.reset_index(drop=True)   # dropna 后索引可能不连续，重置以对齐回退 Series
+            feat_cols = report['feat_cols']
+            label_cols = report['label_cols']
+            total = int(len(df))
+
+            # 行级有效性：可训练 = 至少 1 个特征值 + 至少 1 个标签值（非 NaN）
+            if total > 0 and feat_cols:
+                feat_has = df[feat_cols].notna().any(axis=1)
+            else:
+                feat_has = pd.Series([False] * total)
+            if total > 0 and label_cols:
+                label_has = df[label_cols].notna().any(axis=1)
+            else:
+                label_has = pd.Series([False] * total)
+            trainable_mask = (feat_has & label_has)
+            trainable = int(trainable_mask.sum())
+            missing_label_rows = int((~label_has).sum())
+            missing_feature_rows = int((feat_has.eq(False) & label_has).sum())  # 有标签但无特征
+
+            # 文件内重复（按特征+标签列签名）
+            sig_cols = feat_cols + label_cols
+            dup_in_file = int(df[sig_cols].duplicated().sum()) if (total > 0 and sig_cols) else 0
+
+            # 与池内重复：按相同列签名比对当前数据池
+            dup_in_pool = 0
+            if total > 0 and sig_cols:
+                def _sig(rec):
+                    vals = []
+                    for c in sig_cols:
+                        v = rec.get(c, None)
+                        try:
+                            v = round(float(v), 6)
+                        except (TypeError, ValueError):
+                            v = None
+                        vals.append(v)
+                    return tuple(vals)
+                with self._lock:
+                    pool_sigs = set()
+                    for s in self._data_pool:
+                        pool_sigs.add(_sig(s))
+                for rec in df.to_dict(orient='records'):
+                    if _sig(rec) in pool_sigs:
+                        dup_in_pool += 1
+
+            # 新样本估算（可训练且不与池内重复）
+            new_trainable = max(0, trainable - dup_in_pool)
+            return {
+                'ok': True,
+                'total': total,
+                'trainable': trainable,
+                'missing_label_rows': missing_label_rows,
+                'missing_feature_rows': missing_feature_rows,
+                'dup_in_file': dup_in_file,
+                'dup_in_pool': dup_in_pool,
+                'new_trainable': new_trainable,
+                'feat_cols': feat_cols,
+                'label_cols': label_cols,
+                'missing_features': report['missing_features'],
+                'missing_labels': report['missing_labels'],
+                'fuzzy_applied': report['fuzzy_applied'],
+                'pool_size': len(self._data_pool),
+                'enough': trainable >= 5,
+            }
+        except Exception as e:
+            return {'ok': False, 'error': f'预检失败: {e}'}
+
+    # ── 数据池 <-> DataFrame ──────────────────
+
+    def _pool_to_dataframe(self, pd):
+        with self._lock:
+            pool = list(self._data_pool)
+        if not pool:
+            return None
+
+        # ── 时间衰减权重：半衰期 180 天，叠加到 _sample_weight ──────────────
+        # 逻辑：新样本权重不变（decay≈1.0），180 天前的样本权重减半，360 天前减为 0.25。
+        # 向后兼容：旧样本无 _recorded_at 时 decay=1.0（不惩罚），逐步过渡。
+        import math
+        from datetime import datetime, timezone
+        HALF_LIFE_DAYS = 180.0
+        DECAY_K = math.log(2.0) / HALF_LIFE_DAYS  # λ = ln2 / T½
+        now_utc = datetime.now(timezone.utc)
+
+        processed = []
+        for s in pool:
+            s = dict(s)
+            recorded_at_str = s.pop('_recorded_at', None)
+            time_decay = 1.0
+            if recorded_at_str:
+                try:
+                    recorded_dt = datetime.fromisoformat(recorded_at_str)
+                    if recorded_dt.tzinfo is None:
+                        recorded_dt = recorded_dt.replace(tzinfo=timezone.utc)
+                    days_old = max(0.0, (now_utc - recorded_dt).total_seconds() / 86400.0)
+                    time_decay = math.exp(-DECAY_K * days_old)
+                except Exception:
+                    pass  # 时间戳解析失败时退化为无衰减
+            # 将衰减因子叠加到现有采纳权重（_sample_weight 由 P2-T9 按 A/B/C 类设置）
+            base_w = float(s.get('_sample_weight', 1.0) or 1.0)
+            s['_sample_weight'] = round(base_w * time_decay, 6)
+            processed.append(s)
+
+        df = pd.DataFrame(processed)
+        df = df.apply(pd.to_numeric, errors='coerce')
+        df.dropna(how='all', inplace=True)
+        return df
+
+    # ── 特征提取（从 context JSON）────────────
+
+    def _extract_features_from_context(self, context: dict):
+        """从运行时 context JSON 中提取与训练时相同的特征向量"""
+        if not self._feature_cols:
+            return None
+        np = self._ml_modules['np']
+        # 统一特征提取（原料扁平+嵌套、工艺参数 actual_value、数据质量计数），与训练列对齐
+        row = _extract_feature_row(context)
+
+        # 按训练时的列顺序组装
+        import math
+        features = []
+        for col in self._feature_cols:
+            val = row.get(col)
+            if isinstance(val, (int, float)) and not math.isnan(float(val)):
+                features.append(float(val))
+            else:
+                features.append(self._feature_medians.get(col, 0.0))
+        return features
+
+    # ── 持久化辅助 ────────────────────────────
+
+    def _load_persisted_state(self):
+        """启动时恢复已训练的模型（如果存在）"""
+        # 【修复 #23】数据池加载必须独立于模型存在性：机理发现 / 采样建议 / DAG 等只需数据池、
+        #   不需已训练模型。此前数据池加载放在本方法末尾，而方法开头「无 META_FILE / 无 SCALER_FILE」
+        #   会 return 整个方法 → 有 data_pool.json 但尚未训练模型的工艺，其 324 条样本永不入内存，
+        #   机理发现误报「数据池为空」。故先无条件加载数据池，再恢复模型。
+        try:
+            if os.path.exists(self.DATA_POOL_FILE):
+                with open(self.DATA_POOL_FILE, 'r', encoding='utf-8') as f:
+                    self._data_pool = json.load(f)
+                print(f'[ML] 已恢复数据池: {len(self._data_pool)} 条')
+                existing_sids = [s['_sid'] for s in self._data_pool if isinstance(s.get('_sid'), int)]
+                if existing_sids:
+                    self._next_sid = max(existing_sids) + 1
+        except Exception:
+            pass
+
+        # 恢复训练版本历史（重启后不再清零；仅保留最近 20 条）
+        try:
+            if os.path.exists(self.VERSION_LOG_FILE):
+                with open(self.VERSION_LOG_FILE, 'r', encoding='utf-8') as f:
+                    _vlog = json.load(f)
+                if isinstance(_vlog, list):
+                    self._version_log = _vlog[-20:]
+                    print(f'[ML] 已恢复训练版本历史: {len(self._version_log)} 条')
+        except Exception as e:
+            print(f'[ML] 恢复训练版本历史失败（跳过）: {e}')
+        try:
+            if not os.path.exists(self.META_FILE):
+                return
+            with open(self.META_FILE, 'r', encoding='utf-8') as f:
+                meta = json.load(f)
+
+            ok, modules = _try_import_ml()
+            if not ok:
+                return
+            self._ml_available = True
+            self._ml_modules = modules
+            joblib = modules['joblib']
+
+            if not os.path.exists(self.SCALER_FILE):
+                return
+            scaler = joblib.load(self.SCALER_FILE)
+
+            models = {}
+            for target in meta.get('target_cols', []):
+                model_path = self.MODEL_FILE_PREFIX + target + '.pkl'
+                if os.path.exists(model_path):
+                    models[target] = joblib.load(model_path)
+
+            if models:
+                self._models = models
+                self._scaler = scaler
+                self._feature_cols = meta.get('feature_cols', [])
+                self._target_cols = meta.get('target_cols', [])
+                self._last_metrics = meta.get('metrics', {})
+                self._feature_medians = meta.get('feature_medians', {})
+                self._training_ref_stats = meta.get('psi_ref_stats', {})
+                self._calibration_residuals = meta.get('calibration_residuals', {})
+                # Load quantile models
+                q10_models = {}
+                q90_models = {}
+                for target in meta.get('target_cols', []):
+                    q10_path = self.MODEL_FILE_PREFIX + target + '_q10.pkl'
+                    q90_path = self.MODEL_FILE_PREFIX + target + '_q90.pkl'
+                    if os.path.exists(q10_path):
+                        q10_models[target] = joblib.load(q10_path)
+                    if os.path.exists(q90_path):
+                        q90_models[target] = joblib.load(q90_path)
+                self._q10_models = q10_models
+                self._q90_models = q90_models
+                self._model_type = meta.get('model_type', 'xgboost')
+                # G1：恢复 MSPC 控制限（存于 meta，无需独立文件）
+                self._mspc = meta.get('mspc_info')
+                if self._mspc:
+                    print(f'[ML] G1 已恢复 MSPC（{self._mspc.get("n_components")} 主成分）')
+                # P6-5：恢复灰箱物理基线（系数随 meta 持久化）
+                self._baselines = meta.get('baselines') or {}
+                if self._baselines:
+                    print(f'[ML] P6-5 已恢复 {len(self._baselines)} 个目标的物理基线')
+                # 加载 OOD 检测器（可选）
+                if os.path.exists(self.OOD_DETECTOR_FILE):
+                    try:
+                        self._ood_detector = joblib.load(self.OOD_DETECTOR_FILE)
+                        print('[ML] 已恢复 OOD 检测器')
+                    except Exception as e:
+                        print(f'[ML] OOD 检测器加载失败（跳过）: {e}')
+                # ADV-4: 恢复 K-Means 分群信息
+                kmeans_info = meta.get('kmeans_info')
+                # P6-4: 恢复簇特征/子模型开关状态（cluster_centers/n_clusters/sample_counts 由下方既有逻辑恢复）
+                self._cluster_submodels_enabled = bool(meta.get('cluster_submodels_enabled', False))
+                self._cluster_feature_active = bool(kmeans_info.get('cluster_feature_active', False)) if kmeans_info else False
+                if kmeans_info and kmeans_info.get('n_clusters', 0) > 0:
+                    try:
+                        n_c = kmeans_info['n_clusters']
+                        self._cluster_centers = kmeans_info.get('cluster_centers')
+                        self._cluster_sample_counts = kmeans_info.get('cluster_sample_counts', [])
+                        self._n_clusters = n_c
+                        if os.path.exists(self.CLUSTER_DIR):
+                            for c in range(n_c):
+                                c_models = {}
+                                for target in meta.get('target_cols', []):
+                                    c_path = os.path.join(self.CLUSTER_DIR, f'c{c}_{target}.pkl')
+                                    if os.path.exists(c_path):
+                                        c_models[target] = joblib.load(c_path)
+                                if c_models:
+                                    self._cluster_models[c] = c_models
+                        if self._cluster_feature_active:
+                            print(f'[ML] P6-4 已恢复 {n_c} 个工况簇中心（_cluster_id 序数特征路径）')
+                        else:
+                            print(f'[ML] ADV-4 已恢复 {n_c} 个工况簇子模型')
+                    except Exception as _ce:
+                        print(f'[ML] ADV-4/P6-4 簇信息恢复失败（跳过）: {_ce}')
+                # P6-7：恢复 GPR permutation importance（存于 meta）
+                self._gp_feature_importances = meta.get('gp_feature_importances') or {}
+                if self._gp_feature_importances:
+                    print(f'[ML] P6-7 已恢复 GPR permutation importance（{len(self._gp_feature_importances)} 个目标）')
+                # P6-6：恢复链式多目标链序与链特征列定义（meta.chained_info）
+                _ci = meta.get('chained_info')
+                if _ci and _ci.get('enabled') and _ci.get('chain_order'):
+                    self._chained_enabled = True
+                    self._chain_order = list(_ci.get('chain_order') or [])
+                    self._chain_cols_for = {k: list(v) for k, v in (_ci.get('chain_cols_for') or {}).items()}
+                    print(f'[ML] P6-6 已恢复链式多目标（链序 {len(self._chain_order)} 项）')
+                else:
+                    self._chained_enabled = False
+                    self._chain_order = []
+                    self._chain_cols_for = {}
+                self._status = self.STATUS_DONE
+                self._message = f'已恢复 [{self._model_type}] 模型（训练于 {meta.get("trained_at", "未知")}）'
+                print(f'[ML] 已恢复 {len(models)} 个 {self._model_type} 模型: {list(models.keys())}')
+        except Exception as e:
+            print(f'[ML] 恢复模型失败（跳过）: {e}')
+        # 数据池已在方法开头无条件加载（修复 #23），此处不再重复加载。
+
+    def _save_data_pool(self):
+        try:
+            with open(self.DATA_POOL_FILE, 'w', encoding='utf-8') as f:
+                json.dump(self._data_pool, f, ensure_ascii=False)
+        except Exception as e:
+            print(f'[ML] 保存数据池失败: {e}')
+
+    def _save_version_log(self):
+        """持久化训练版本历史（最近 20 条）。调用方已持有 self._lock，本方法不再重入加锁。"""
+        try:
+            with open(self.VERSION_LOG_FILE, 'w', encoding='utf-8') as f:
+                json.dump(self._version_log, f, ensure_ascii=False)
+        except Exception as e:
+            print(f'[ML] 保存训练版本历史失败: {e}')
+
+    def _set_progress(self, pct: int, msg: str):
+        with self._lock:
+            self._progress = pct
+            self._message = msg
+
+    def set_schema(self, feature_cols: list, label_cols: list, model_type: str = 'xgboost',
+                   monotonic: dict = None, hyperparam_search: bool = True, baselines: dict = None,
+                   chained_targets: bool = False) -> dict:
+        """
+        动态设置训练特征、标签列和算法类型。
+        model_type 可选值：xgboost（默认）| random_forest | lightgbm | pls（G1 潜变量回归）
+        两者均为空则恢复自动检测并重置为 xgboost。
+
+        P6-2：monotonic = {feature_code: {target_field_code: 1|-1}}（单调约束）。
+        训练时由 _train_worker 按本次 feature_cols 顺序逐目标重建 monotone_constraints
+        元组（元组下标 ↔ 特征列严格对应，由本函数透传、训练侧重建以保证顺序对齐）。
+
+        P6-3：hyperparam_search（默认 True）控制是否在训练时对每个目标做
+        XGBoost 随机搜索（仅样本 > 50 时实际执行，60s 时间预算/目标）。
+        """
+        valid_types = {'xgboost', 'random_forest', 'lightgbm', 'pls', 'gaussian_process'}
+        if model_type not in valid_types:
+            return {'ok': False, 'error': f'不支持的 model_type: {model_type}，可选: {sorted(valid_types)}'}
+        with self._lock:
+            if not feature_cols or not label_cols:
+                self._schema_override = None
+                self._model_type = 'xgboost'
+            else:
+                self._schema_override = {
+                    'feature_cols': feature_cols,
+                    'label_cols': label_cols,
+                    'model_type': model_type,
+                    'monotonic': monotonic or {},
+                    'hyperparam_search': bool(hyperparam_search),
+                    'baselines': baselines or {},   # P6-5：{target: {type, features}}
+                    'chained_targets': bool(chained_targets),   # P6-6：链式多目标开关
+                }
+                self._model_type = model_type
+        return {'ok': True, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
+                'model_type': model_type,
+                'monotonic_features': len(monotonic or {}),
+                'hyperparam_search': bool(hyperparam_search),
+                'baseline_targets': len(baselines or {}),
+                'chained_targets': bool(chained_targets)}
+
+    def get_versions(self) -> list:
+        """获取训练版本历史"""
+        with self._lock:
+            return list(self._version_log)
+
+    def compute_drift_status(self, context: dict) -> dict:
+        """计算数据漂移状态（独立调用接口）"""
+        if not self._training_ref_stats:
+            return {'ok': False, 'error': '尚未训练模型', 'drift': 'unknown'}
+        try:
+            row = _extract_feature_row(context)
+            scores = {}
+            flags = {}
+            for col in self._feature_cols:
+                ref = self._training_ref_stats.get(col)
+                val = row.get(col)
+                if ref is None or val is None:
+                    continue
+                std = max(ref.get('std', 1.0), 1e-6)
+                z = abs(float(val) - ref.get('mean', 0.0)) / std
+                scores[col] = round(float(z), 3)
+                flags[col] = 'high' if z > 3 else ('medium' if z > 2 else 'low')
+            max_z = max(scores.values()) if scores else 0.0
+            return {
+                'ok': True,
+                'psi_scores': scores,
+                'drift_flags': flags,
+                'overall_drift': 'high' if max_z > 3 else ('medium' if max_z > 2 else 'low'),
+                'high_drift_features': [k for k, v in flags.items() if v == 'high'],
+                'feature_count_checked': len(scores),
+            }
+        except Exception as e:
+            return {'ok': False, 'error': str(e), 'drift': 'unknown'}
