@@ -484,6 +484,7 @@ CREATE TABLE IF NOT EXISTS scaleup_runs (
 ### B5 · 三级图谱拓扑差异对比
 
 **目标**：对比三级图谱，标注新增/缺失/变化的设备与管线。
+**⚠ 架构要求（2026-07-02 追加，V5.0 MOC 复用）**：diff 核心必须写成**纯函数** `diffGraphSets(setA, setB)`（输入两份 `{nodes, edges, metrics}` 集合，不感知 project/level），放独立模块（如 `src/services/graph-diff-util.ts`）；`diffTopology` 只做"取两级数据 → 调纯函数"的薄封装。V5.0 的 MOC 变更管理（同 process 跨时间快照 diff，见 [../V5.0/PLAN-实现规格.md](../V5.0/PLAN-实现规格.md) V5-2）将直接复用该纯函数。
 **后端**（scaleup-service B5 段；列归属见 [系统架构书 §4.3/4.4](系统架构书-源码核验版.md)）：`diffTopology(projectId, levelA, levelB): { addedNodes, removedNodes, changedNodes, addedEdges, removedEdges, changedEdges }` —— 各级 `process_code` 调 `graphRepository.listAll(processCode)` 取节点/边：**节点**按 `node_code` 求集合差，changedNodes 比 `physical_constraints_json/class_attrs_json/equipment_class/node_type`；**边**按 `(from_node,to_node,medium)` 求集合差，changedEdges 比 `design_pressure/design_temperature/flow_quantity`。
 **IPC**：`scaleup:diffTopology(projectId, levelA, levelB)` 免 token（只读）。
 **前端**（"拓扑差异" Tab，也可挂 page-process-graph）：左右双画布（AntV X6，复用现有只读画布渲染）+ 差异高亮（新增绿/缺失红/变化黄）+ 差异清单表。
