@@ -75,17 +75,19 @@ class PredictionEngine:
                 q90     = result.get('q90')
                 conf_lo = result.get('conf_lo')
                 conf_hi = result.get('conf_hi')
+                conf_method = result.get('conf_method')   # W3-6：cv_oof（覆盖保证）| in_sample（回退）
                 baseline_value = result.get('baseline_value')          # P6-5
                 residual_correction = result.get('residual_correction')  # P6-5
             else:
                 value = result
-                q10 = q90 = conf_lo = conf_hi = None
+                q10 = q90 = conf_lo = conf_hi = conf_method = None
                 baseline_value = residual_correction = None
             predictions.append({
                 'field_code': target, 'field_name': self._training.CN_LABEL_NAMES.get(target, target),
                 'predicted_value': value,
                 'q10': q10, 'q90': q90,
                 'conf_lo': conf_lo, 'conf_hi': conf_hi,
+                'conf_method': conf_method,   # W3-6
                 'current_value': None, 'unit': '',
                 # XGBoost 路径：预测目标是产品质量指标（训练时的 label_cols）
                 'prediction_target_type': 'product_quality',

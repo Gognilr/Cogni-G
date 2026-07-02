@@ -449,7 +449,8 @@ class MLHandler(BaseHTTPRequestHandler):
 
             elif self.path == '/drift_status':
                 context = payload.get('context', payload)
-                result  = _te.compute_drift_status(context)
+                # W3-6：可选 error_stream = 按时间序的绝对误差数组（实时误差漂移检测）
+                result  = _te.compute_drift_status(context, error_stream=payload.get('error_stream'))
 
             elif self.path == '/training_versions':
                 result = {'ok': True, 'versions': _te.get_versions()}

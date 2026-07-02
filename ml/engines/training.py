@@ -11,6 +11,7 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
     _compute_derivative_features, _spearman_rho, _select_pls_components,
     _search_xgb_hyperparams, _extract_feature_row)
 from engines.ood import _mspc_fit, _mspc_score
+from engines.drift import detect_error_drift
 
 # ─────────────────────────────────────────────
 # 训练引擎
@@ -103,6 +104,8 @@ class TrainingEngine:
         self._q90_models = {}             # target -> q90 booster（预测区间上界）
         self._feature_medians = {}        # feature -> median（缺失值中位数填充）
         self._calibration_residuals = {}  # target -> sorted residuals（Conformal 校准）
+        self._conformal_method = {}       # W3-6：target -> 'cv_oof' | 'in_sample'
+        self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
         self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
         self._model_type = 'xgboost'      # 当前训练使用的算法：xgboost | random_forest | lightgbm
@@ -614,6 +617,8 @@ class TrainingEngine:
                     'q90':     round(q90, 4) if q90 is not None else None,
                     'conf_lo': conf_lo,
                     'conf_hi': conf_hi,
+                    # W3-6：'cv_oof'=CV 袋外校准（90% 覆盖保证成立）；'in_sample'=小样本回退（区间偏窄）
+                    'conf_method': self._conformal_method.get(target),
                     # P6-5：灰箱分解（无基线时 null）
                     'baseline_value':      round(_baseline_val, 4) if _bl else None,
                     'residual_correction': round(_residual, 4) if _bl else None,
@@ -1039,6 +1044,8 @@ class TrainingEngine:
             q10_models = {}
             q90_models = {}
             calibration_residuals = {}
+            conformal_method = {}    # W3-6：target -> 'cv_oof'（有效覆盖）| 'in_sample'（小样本回退，区间偏窄）
+            error_drift = {}         # W3-6：target -> ADWIN 误差漂移结论（OOF 残差按行序）
             metrics = {}
             gp_feature_importances = {}  # P6-7：GPR permutation importance，{target: {importances_mean, feature_cols}}
             n_targets = len(label_cols)
@@ -1073,7 +1080,9 @@ class TrainingEngine:
                 # ⚠ 契约：追加顺序 = _chain_cols_used（chain_order 前缀，仅含已成功训练的前序目标），
                 #   与预测/SHAP/反推侧 _chain_cols_for[target] 严格一致。
                 _chain_cols_used = []
-                _oof_this = None
+                # W3-6：OOF 累积器改为无条件分配——折外预测除链特征外，还供
+                # Conformal 校准（有效覆盖保证）与 ADWIN 误差漂移检测使用
+                _oof_this = np.full(n_valid, np.nan, dtype=np.float32)
                 if chained_targets_enabled:
                     _chain_cols_used = list(_chain_done)   # 前序已训练目标
                     if _chain_cols_used:
@@ -1087,7 +1096,7 @@ class TrainingEngine:
                         # P6-2 契约：单调约束元组追加 0（链特征不参与单调约束）
                         if target in target_mono:
                             target_mono[target] = target_mono[target] + (0,) * len(_chain_cols_used)
-                    _oof_this = np.full(n_valid, np.nan, dtype=np.float32)   # 本目标 OOF 累积器
+                    # （_oof_this 已在上方无条件分配）
                 # ── P6-5 灰箱：若该目标配置物理基线，拟合基线 → 训练改为拟合残差 ──
                 # _y_eval_t 保留真值（CV/holdout/conformal 用 ŷ=baseline+残差 对照真值）；
                 # _base_t 为各样本基线值（无基线时全 0），y_t 改写为残差。
@@ -1281,9 +1290,25 @@ class TrainingEngine:
                     p_cal = booster.predict(X_t[-cal_n:])
 
                 models[target] = booster
-                # Conformal prediction 校准残差（算法无关）；P6-5：用完整预测(残差+基线)对照真值
-                calibration_residuals[target] = sorted(
-                    [abs(float(_y_eval_t[-cal_n + j]) - float(p_cal[j] + _base_t[-cal_n + j])) for j in range(cal_n)])
+                # W3-6：Conformal 校准优先用 CV 袋外（OOF）残差——旧实现取训练集末 20% 且
+                # 模型已在含这 20% 的全量上拟合（in-sample 校准），残差系统性偏小 → 区间
+                # 偏窄、覆盖率无保证；OOF 残差与未来样本近似可交换，90% 覆盖保证成立。
+                # 小样本（n<10 未跑 CV，OOF 全 NaN）回退旧 in-sample 校准并打标。
+                _oof_m = ~np.isnan(_oof_this)
+                if bool(np.any(_oof_m)):
+                    calibration_residuals[target] = sorted(
+                        float(abs(a - b)) for a, b in zip(_y_eval_t[_oof_m], _oof_this[_oof_m]))
+                    conformal_method[target] = 'cv_oof'
+                    # W3-6：ADWIN 误差漂移——OOF 绝对残差按样本行序（≈时间序）检测误差水平突变
+                    try:
+                        error_drift[target] = detect_error_drift(
+                            [float(abs(a - b)) for a, b in zip(_y_eval_t[_oof_m], _oof_this[_oof_m])])
+                    except Exception as _de:
+                        print(f'[ML] W3-6 误差漂移检测失败（{target}，不阻断训练）: {_de}')
+                else:
+                    calibration_residuals[target] = sorted(
+                        [abs(float(_y_eval_t[-cal_n + j]) - float(p_cal[j] + _base_t[-cal_n + j])) for j in range(cal_n)])
+                    conformal_method[target] = 'in_sample'
 
                 # ── P6-6 链式：固化本目标 OOF（完整空间）+ 登记链特征列，供后续目标使用 ──
                 if chained_targets_enabled:
@@ -1385,6 +1410,8 @@ class TrainingEngine:
                 'feature_medians': feature_medians,
                 'psi_ref_stats': psi_ref_stats,
                 'calibration_residuals': calibration_residuals,
+                'conformal_method': conformal_method,   # W3-6
+                'error_drift': error_drift,             # W3-6
                 'model_type': _model_type,
                 # ADV-4: 簇信息（可选，无分群时 null）
                 'kmeans_info': {
@@ -1435,6 +1462,8 @@ class TrainingEngine:
                 self._feature_medians     = feature_medians
                 self._training_ref_stats  = psi_ref_stats
                 self._calibration_residuals = calibration_residuals
+                self._conformal_method = conformal_method   # W3-6
+                self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
                 if ood_detector is not None:
                     self._ood_detector = ood_detector
@@ -1887,6 +1916,8 @@ class TrainingEngine:
                 self._feature_medians = meta.get('feature_medians', {})
                 self._training_ref_stats = meta.get('psi_ref_stats', {})
                 self._calibration_residuals = meta.get('calibration_residuals', {})
+                self._conformal_method = meta.get('conformal_method', {})   # W3-6
+                self._error_drift = meta.get('error_drift', {})             # W3-6
                 # Load quantile models
                 q10_models = {}
                 q90_models = {}
@@ -2028,8 +2059,13 @@ class TrainingEngine:
         with self._lock:
             return list(self._version_log)
 
-    def compute_drift_status(self, context: dict) -> dict:
-        """计算数据漂移状态（独立调用接口）"""
+    def compute_drift_status(self, context: dict, error_stream=None) -> dict:
+        """计算数据漂移状态（独立调用接口）。
+
+        W3-6 扩展：除特征分布 z-score（输入漂移）外，附带训练期 ADWIN 误差漂移结论
+        （error_drift，OOF 残差按行序检测）；调用方可选传 error_stream（按时间序的
+        绝对误差数值数组，如执行反馈的 |预测-实际|）做实时误差漂移检测（live_error_drift）。
+        """
         if not self._training_ref_stats:
             return {'ok': False, 'error': '尚未训练模型', 'drift': 'unknown'}
         try:
@@ -2046,7 +2082,7 @@ class TrainingEngine:
                 scores[col] = round(float(z), 3)
                 flags[col] = 'high' if z > 3 else ('medium' if z > 2 else 'low')
             max_z = max(scores.values()) if scores else 0.0
-            return {
+            result = {
                 'ok': True,
                 'psi_scores': scores,
                 'drift_flags': flags,
@@ -2054,5 +2090,17 @@ class TrainingEngine:
                 'high_drift_features': [k for k, v in flags.items() if v == 'high'],
                 'feature_count_checked': len(scores),
             }
+            # W3-6：训练期误差漂移结论（模型元数据随训练固化）
+            if self._error_drift:
+                result['error_drift'] = self._error_drift
+                result['error_drift_detected_targets'] = [
+                    t for t, d in self._error_drift.items() if d.get('drift_detected')]
+            # W3-6：实时误差流检测（调用方提供按时间序的绝对误差数组）
+            if error_stream:
+                try:
+                    result['live_error_drift'] = detect_error_drift(error_stream)
+                except Exception as le:
+                    result['live_error_drift'] = {'ok': False, 'error': str(le)}
+            return result
         except Exception as e:
             return {'ok': False, 'error': str(e), 'drift': 'unknown'}
