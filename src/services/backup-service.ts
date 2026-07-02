@@ -62,13 +62,26 @@ export class BackupService {
     return crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, KEY_LENGTH, PBKDF2_DIGEST);
   }
 
-  private getDbFileInfo(): { filePath: string; fileName: string; size: number; checksum: string } {
-    const filePath = getDatabasePath();
-    const fileName = path.basename(filePath);
-    const stat = fs.statSync(filePath);
-    const fileBuffer = fs.readFileSync(filePath);
-    const checksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-    return { filePath, fileName, size: stat.size, checksum };
+  /**
+   * W4-2：用 better-sqlite3 在线备份 API（db.backup）取得活库的原子一致快照。
+   * WAL 模式下直接 fs 读主库文件会丢失未检查点的 -wal 数据且非原子（撕裂快照）。
+   * 快照落临时文件，读入内存后立即删除。
+   */
+  private async snapshotDatabase(): Promise<{ fileName: string; size: number; checksum: string; buffer: Buffer }> {
+    const dbPath = getDatabasePath();
+    const fileName = path.basename(dbPath);
+    const tmpPath = path.join(
+      app.getPath('temp'),
+      `cdb-snapshot-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`
+    );
+    try {
+      await getDatabase().backup(tmpPath);
+      const buffer = fs.readFileSync(tmpPath);
+      const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
+      return { fileName, size: buffer.length, checksum, buffer };
+    } finally {
+      try { fs.unlinkSync(tmpPath); } catch { /* 临时快照清理失败不阻断 */ }
+    }
   }
 
   async createBackup(password: string, operatorName: string): Promise<{ success: boolean; filePath?: string; error?: string }> {
@@ -105,7 +118,7 @@ export class BackupService {
         return { success: false, error: '用户取消了备份操作' };
       }
 
-      this.writeEncryptedBackup(result.filePath, password, operatorName);
+      await this.writeEncryptedBackup(result.filePath, password, operatorName);
       return { success: true, filePath: result.filePath };
     } catch (err) {
       return { success: false, error: `备份失败: ${(err as Error).message}` };
@@ -115,9 +128,8 @@ export class BackupService {
   /**
    * 问题#16：将当前数据库加密写入指定文件（无对话框），供交互式备份与自动备份共用。
    */
-  private writeEncryptedBackup(targetFilePath: string, password: string, operatorName: string): void {
-    const { filePath: dbPath, fileName, size, checksum } = this.getDbFileInfo();
-    const dbBuffer = fs.readFileSync(dbPath);
+  private async writeEncryptedBackup(targetFilePath: string, password: string, operatorName: string): Promise<void> {
+    const { fileName, size, checksum, buffer: dbBuffer } = await this.snapshotDatabase();
 
     const salt = crypto.randomBytes(SALT_LENGTH);
     const iv = crypto.randomBytes(IV_LENGTH);
@@ -239,7 +251,7 @@ export class BackupService {
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const targetFile = path.join(dir, `auto-backup-${timestamp}${BACKUP_FILE_EXTENSION}`);
-      this.writeEncryptedBackup(targetFile, password, operatorName);
+      await this.writeEncryptedBackup(targetFile, password, operatorName);
 
       // 保留数量清理：仅清理本目录下的 auto-backup-*.cdbenc，按修改时间保留最新 N 个
       const retention = Math.max(1, parseInt(settingsRepository.get('backup_retention_count') || '10', 10) || 10);

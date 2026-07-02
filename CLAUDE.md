@@ -1,7 +1,7 @@
 # 工智策 · Claude Code 工作交接文档
 
 > **最后瘦身**：2026-07-02（第二轮；历史段落见文末「归档索引」，按需再读，勿默认加载）
-> **当前基线**：git `main`，tsc 零错误，测试 **457/0/7**（跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）
+> **当前基线**：git `main`，tsc 零错误，测试 **468/0/13**（跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）
 > **当前活跃战线**：① V4.0 功能升级 20 项（[docs/V4.0/list.md](docs/V4.0/list.md)）② 技术债治理（[docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md)）③ V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」「八」）④ V5.0 功能池 9 项已规划待启动（[docs/V5.0/list.md](docs/V5.0/list.md)，V4.0 优先；速赢项可作空闲填充）
 
 ---
@@ -40,7 +40,8 @@ ML 服务：Python HTTP（127.0.0.1:8765，X-ML-Token 鉴权），XGBoost + SHAP
 |------|------|
 | `src/main/index.ts` | Electron 主进程，IPC 注册（400+ handle） |
 | `src/main/preload.ts` | contextBridge 暴露 `window.api` |
-| `src/main/database.ts` | 建表 + SQL_MIGRATIONS（新表追加末尾，幂等；seed 已开始拆到 `db-seeds-*.ts`） |
+| `src/main/database.ts` | 建表编排（1752 行；seed 已拆 `db-seeds-*.ts`，迁移已拆 `db-migrations.ts`） |
+| `src/main/db-migrations.ts` | W1-1 迁移框架：`user_version` 版本化，legacy 基线（v1，已冻结勿追加）+ `VERSIONED_MIGRATIONS` 注册表（**新迁移唯一入口**，v2 起连续递增，每包独立事务） |
 | `src/main/ipc-capabilities.ts` | Capability Token（HIGH_RISK_OPS + OP_TTL_OVERRIDES） |
 | `src/main/sandbox-mode.ts` | H6 训练沙箱（userData 整体重定向 + 重启，非热切换） |
 | `src/services/task-context-builder.ts` | 六层包构建器（buildSixLayerPack 图谱驱动） |
@@ -162,7 +163,7 @@ window.api.window.*      // 窗口控制
 ## 测试与完工
 
 - **命令**：`npm test`（回归套件，~2 分钟）/ `npm run verify`（完工门四连）。
-- **当前基线**：457/0/7（2026-07-02；跳过均为 ml_server 离线，ML 在线段离线自动 skip 不 fail）。
+- **当前基线**：468/0/13（2026-07-02；跳过均为 ml_server 离线，ML 在线段离线自动 skip 不 fail）。
 - **补测流程**：读 [docs/V3.0/待测试追踪表.md](docs/V3.0/待测试追踪表.md) → 在 `test/run-tests.js` 末尾追加 `section('S...')`（V4.0 新段建议拆独立文件 require 进来）→ 完工后从归档表划掉。
 
 ## 开发建议
@@ -170,7 +171,7 @@ window.api.window.*      // 窗口控制
 1. 开工前 `npm run build` 确认零错误起点；完工过 `npm run verify`。
 2. **核实优先**：先读源码再写代码，避免重复实现（文档行号会漂移，以当日 grep 为准）。
 3. **前端只改 `pages/*.js`**，勿动 app.js 路由核心层（加新页面路由除外）。
-4. **DB 迁移**：`SQL_MIGRATIONS` 末尾追加、幂等；**V4.0 新功能只用 `CREATE TABLE IF NOT EXISTS`，不 ALTER 既有表**（现迁移机制会静默吞错，W1-1 重构前 ALTER 高危）。
+4. **DB 迁移（2026-07-02 W1-1 重构后）**：新迁移只进 `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS`（版本从当前最大值 +1 连续递增，每包独立事务、错误直接抛、成功 stamp `user_version`）；**legacy 基线数组已冻结，勿再追加**（已 stamp 的库不会重跑该数组，追加 = 升级库上静默丢失）。ALTER 既有表现已安全（失败整包回滚并报错）。
 5. **写 IPC 必鉴权**：graph/dict/econ/scaleup 等写操作必须传递并校验 Capability Token。
 6. **ML 调用契约**：predict 入参=原始六层包（非脱敏包）；What-if 覆盖改嵌套 `layer3...metrics[].actual_value`（改扁平数组=静默空转）；临时预测用 `predictEphemeral`；反推 payload 必带 `process_code`；feature/target 键=真实 field_code。完整六条见 [V4.0 实现规格 §0-E](docs/V4.0/PLAN-实现规格.md)。
 

@@ -1,0 +1,1471 @@
+import Database from 'better-sqlite3';
+
+// ── W1-1 迁移机制（2026-07-02 重构）──────────────────────────────────────────
+// PRAGMA user_version 单调版本化：
+//   v0 → v1：legacy 基线（runLegacyBaseline 内的 migrations 数组，幂等，整包一个事务，
+//            每库只跑一次，不再每次启动重复执行+吞错）
+//   v1 → vN：VERSIONED_MIGRATIONS 注册表，每包独立事务，错误不吞、失败回滚并抛出
+// ⚠ 追加新迁移的唯一入口 = VERSIONED_MIGRATIONS（legacy 数组已冻结，勿再追加——
+//   已 stamp 到 v1 的库不会重跑该数组，追加进去的语句在升级库上会被静默跳过）。
+const LEGACY_BASELINE_VERSION = 1;
+
+interface VersionedMigration {
+  version: number;   // 必须从 LEGACY_BASELINE_VERSION+1 起连续递增
+  label: string;     // 一句话描述，进启动日志
+  statements: string[];
+}
+
+const VERSIONED_MIGRATIONS: VersionedMigration[] = [
+  // 示例：{ version: 2, label: 'xxx 表新增', statements: ['CREATE TABLE IF NOT EXISTS ...'] },
+];
+
+/**
+ * 基线第一遍（createAllTables 的第一步，主 schema CREATE 之前）：
+ * 存量库在此补列/改造旧表。此时不 stamp——部分列只存在于基线数组的 ALTER 中
+ * （主 CREATE 块没有），全新库须等主 CREATE 建完表后由第二遍
+ * finalizeMigrationBaseline 补齐这些列，两遍都过了才 stamp v1。
+ */
+export function migrateOldTables(database: Database.Database): void {
+  // 全新库判定必须在任何建表之前做（migrateOldTables 是 createAllTables 的第一步）
+  const tableCount = (database.prepare(
+    "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'"
+  ).get() as { n: number }).n;
+  const isFreshDb = tableCount === 0;
+
+  const currentVersion = database.pragma('user_version', { simple: true }) as number;
+
+  if (currentVersion < LEGACY_BASELINE_VERSION) {
+    database.transaction(() => {
+      runLegacyBaseline(database, isFreshDb);
+    })();
+  }
+
+  // 模板种子保持"每次启动、空表才插"语义（不随版本 stamp 跳过）
+  seedLegacyTemplateData(database);
+}
+
+/**
+ * 基线第二遍 + stamp + 版本化迁移（主 schema CREATE 之后调用）：
+ * 补齐"目标表刚由主 CREATE 建出"的 ALTER 类语句（此遍 no such table 一律静默——
+ * 缺表即真不在 schema 中，第一遍已对存量库告警过），随后 stamp v1；
+ * v2+ 的 VERSIONED_MIGRATIONS 在完整 schema 上逐包执行。
+ */
+export function finalizeMigrationBaseline(database: Database.Database): void {
+  let currentVersion = database.pragma('user_version', { simple: true }) as number;
+
+  if (currentVersion < LEGACY_BASELINE_VERSION) {
+    database.transaction(() => {
+      runLegacyBaseline(database, true);
+      database.pragma(`user_version = ${LEGACY_BASELINE_VERSION}`);
+    })();
+    currentVersion = LEGACY_BASELINE_VERSION;
+  }
+
+  for (const m of VERSIONED_MIGRATIONS) {
+    if (m.version <= currentVersion) continue;
+    if (m.version !== currentVersion + 1) {
+      throw new Error(
+        `[DB Migration] 迁移版本不连续：库在 v${currentVersion}，下一包却是 v${m.version}（${m.label}）`
+      );
+    }
+    // 每包独立事务：失败整包回滚、user_version 不前进，异常上抛阻止半迁移库继续运行
+    database.transaction(() => {
+      for (const sql of m.statements) database.exec(sql);
+      database.pragma(`user_version = ${m.version}`);
+    })();
+    currentVersion = m.version;
+    console.log(`[DB Migration] 已应用 v${m.version}：${m.label}`);
+  }
+}
+
+/**
+ * v0→v1 legacy 基线：历史累积的幂等迁移数组。已冻结，新迁移走 VERSIONED_MIGRATIONS。
+ * 错误策略：duplicate column / already exists = 幂等预期，静默；
+ * no such table = 全新库预期（ALTER 排在主 schema CREATE 之前）静默，存量库记录告警；
+ * 其余 = 告警（带语句头，可审计）。
+ */
+function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): void {
+  const tableExists = (tableName: string): boolean => {
+    const row = database.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
+    ).get(tableName);
+    return !!row;
+  };
+
+  const columnExists = (tableName: string, columnName: string): boolean => {
+    const rows = database.prepare(`PRAGMA table_info(${tableName})`).all() as { name: string }[];
+    return rows.some(r => r.name === columnName);
+  };
+
+  if (tableExists('task_field_mappings') && !columnExists('task_field_mappings', 'external_call_id')) {
+    database.exec(`DROP TABLE IF EXISTS task_field_mappings`);
+  }
+
+  const migrations = [
+    'ALTER TABLE process_metric_definitions ADD COLUMN safe_range_min REAL',
+    'ALTER TABLE process_metric_definitions ADD COLUMN safe_range_max REAL',
+    'ALTER TABLE process_metric_definitions ADD COLUMN constraint_type TEXT DEFAULT \'soft\'',
+    'ALTER TABLE process_metric_definitions ADD COLUMN unit_type_group TEXT',
+    'ALTER TABLE task_process_metric_values ADD COLUMN cpk REAL',
+    'ALTER TABLE task_process_metric_values ADD COLUMN exceed_duration_minutes REAL',
+    'ALTER TABLE task_process_metric_values ADD COLUMN process_state TEXT',
+    'ALTER TABLE task_stage_result_values ADD COLUMN sample_process_state TEXT',
+    'ALTER TABLE task_stage_result_values ADD COLUMN sample_time_minutes REAL',
+    // 软归档字段：is_archived=1 时从活跃列表隐藏，支持随时恢复
+    'ALTER TABLE analysis_tasks ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE analysis_tasks ADD COLUMN archived_at TEXT',
+    'ALTER TABLE analysis_tasks ADD COLUMN pre_archive_status TEXT',
+    // 分析完成时间：模型调用完成进入 result_generated 状态时记录
+    'ALTER TABLE analysis_tasks ADD COLUMN analysis_completed_at TEXT',
+    // 回填：对 analysis_completed_at 为 NULL 但已处于分析完成后状态的历史任务，
+    // 用 updated_at 作近似值（updated_at 与 analysis_completed_at 在同一事务内设置，误差极小）
+    `UPDATE analysis_tasks SET analysis_completed_at = updated_at
+     WHERE analysis_completed_at IS NULL
+       AND task_status IN ('result_generated','awaiting_expert_decision','decision_finalized',
+                           'awaiting_feedback','feedback_completed','reviewing',
+                           'review_completed','archived')`,
+
+    // ── 字段元数据扩展：支持多级脱敏匹配 ────────────────────────────────
+    // process_metric_definitions（工序过程指标）
+    'ALTER TABLE process_metric_definitions ADD COLUMN standard_field_type TEXT',
+    'ALTER TABLE process_metric_definitions ADD COLUMN sensitivity_level TEXT DEFAULT \'medium\'',
+    'ALTER TABLE process_metric_definitions ADD COLUMN masking_required INTEGER DEFAULT 0',
+    // raw_material_metric_definitions（原料指标）
+    'ALTER TABLE raw_material_metric_definitions ADD COLUMN standard_field_type TEXT',
+    'ALTER TABLE raw_material_metric_definitions ADD COLUMN sensitivity_level TEXT DEFAULT \'medium\'',
+    'ALTER TABLE raw_material_metric_definitions ADD COLUMN masking_required INTEGER DEFAULT 0',
+    // stage_result_definitions（中间检测结果）
+    'ALTER TABLE stage_result_definitions ADD COLUMN standard_field_type TEXT',
+    'ALTER TABLE stage_result_definitions ADD COLUMN sensitivity_level TEXT DEFAULT \'medium\'',
+    'ALTER TABLE stage_result_definitions ADD COLUMN masking_required INTEGER DEFAULT 0',
+    // product_quality_metric_definitions（成品质量指标）
+    'ALTER TABLE product_quality_metric_definitions ADD COLUMN standard_field_type TEXT',
+    'ALTER TABLE product_quality_metric_definitions ADD COLUMN sensitivity_level TEXT DEFAULT \'medium\'',
+    'ALTER TABLE product_quality_metric_definitions ADD COLUMN masking_required INTEGER DEFAULT 0',
+
+    // F10②：raw_material_catalog_metrics 新增 enabled + description 字段
+    'ALTER TABLE raw_material_catalog_metrics ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE raw_material_catalog_metrics ADD COLUMN description TEXT',
+
+    // F6：策略模板按任务类型激活映射表
+    `CREATE TABLE IF NOT EXISTS strategy_template_activations (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_type    TEXT NOT NULL UNIQUE,
+      template_id  INTEGER NOT NULL,
+      activated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      activated_by TEXT,
+      FOREIGN KEY (template_id) REFERENCES desensitization_strategy_templates(id) ON DELETE CASCADE
+    )`,
+    'CREATE INDEX IF NOT EXISTS idx_sta_task_type ON strategy_template_activations(task_type)',
+
+    // ── desensitization_rules 扩展：支持多级匹配模式 ─────────────────────
+    // match_mode: field_exact | standard_type | sensitivity | category_default | system_default
+    // 现有规则默认 field_exact，行为与改动前完全一致
+    'ALTER TABLE desensitization_rules ADD COLUMN match_mode TEXT DEFAULT \'field_exact\'',
+    // 当 match_mode = standard_type 时，用此字段匹配（如 temperature/pressure/purity）
+    'ALTER TABLE desensitization_rules ADD COLUMN match_standard_type TEXT',
+    // 当 match_mode = sensitivity 时，用此字段匹配（如 low/medium/high/critical）
+    'ALTER TABLE desensitization_rules ADD COLUMN match_sensitivity_level TEXT',
+
+    // ── 标准字段模板库 ────────────────────────────────────────────
+    `CREATE TABLE IF NOT EXISTS standard_field_templates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      template_name TEXT NOT NULL,
+      standard_field_type TEXT NOT NULL,
+      sensitivity_level TEXT NOT NULL DEFAULT 'medium',
+      default_unit TEXT,
+      description TEXT,
+      typical_range_min REAL,
+      typical_range_max REAL
+    )`,
+
+    // ── V2.0 P1-T7：字段分级矩阵 ────────────────────────────────────────
+    // classification: A=必须可逆（restore 白名单） / B=仅标签（保留脱敏代号） / C=永不外发
+    // restore_whitelist: 是否允许 pipelineRestore() 还原（1=允许，0=不允许）
+    // external_send_allowed: 是否允许外发给大模型（C类强制0）
+    `CREATE TABLE IF NOT EXISTS field_classification (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      field_code TEXT NOT NULL UNIQUE,
+      field_category TEXT NOT NULL DEFAULT 'process_metric',
+      classification TEXT NOT NULL DEFAULT 'B',
+      restore_whitelist INTEGER NOT NULL DEFAULT 0,
+      external_send_allowed INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      pack_id TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_field_classification_code ON field_classification(field_code)`,
+    // T10 逐字段恢复审计表
+    `CREATE TABLE IF NOT EXISTS restore_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      snapshot_id TEXT,
+      field_code TEXT NOT NULL,
+      restore_mode TEXT NOT NULL,
+      operator_name TEXT NOT NULL DEFAULT '系统',
+      restored_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_restore_audit_task ON restore_audit_logs(task_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_restore_audit_field ON restore_audit_logs(field_code)`,
+
+    // ── V2.0 P2-T2：综合可信度评分 ─────────────────────────────────────────
+    // confidence_score: 0-1 数值，综合 OOD 状态 + 预测区间宽度 + SHAP 集中度
+    // 保留原有 confidence_level（high/medium/low）字段，两者并存
+    'ALTER TABLE recommendations ADD COLUMN confidence_score REAL',
+
+    // ── ADV-1：5 维 TrustScore 几何平均 ──────────────────────────────────────
+    // trust_score: 5 维加权几何平均（OOD+区间+SHAP+物理+反馈），范围 [0,1]
+    // trust_score_breakdown_json: 各维度明细 JSON（d1_ood/d2_interval/d3_shap/d4_physics/d5_feedback）
+    'ALTER TABLE recommendations ADD COLUMN trust_score REAL',
+    'ALTER TABLE recommendations ADD COLUMN trust_score_breakdown_json TEXT',
+
+    // ── V2.0 P2-T7：结构化驳回原因 ─────────────────────────────────────────
+    // rejection_tags_json: 多级驳回标签数组的 JSON 字符串（驳回时强制非空）
+    'ALTER TABLE recommendations ADD COLUMN rejection_tags_json TEXT',
+
+    // ── V2.0 P2-T9：反馈样本权重分层 ───────────────────────────────────────
+    // sample_class: A（全采纳/正样本）/ B（混合/部分采纳）/ C（全驳回/负样本）
+    // sample_weight: 训练权重（A=1.0, B=0.5, C=2.0），由 completeReview() 自动写入
+    'ALTER TABLE execution_feedbacks ADD COLUMN sample_class TEXT',
+    'ALTER TABLE execution_feedbacks ADD COLUMN sample_weight REAL',
+
+    // ── V2.0 P2-T5：分析快照机制 ────────────────────────────────────────────
+    // 每次 callExternalModel() 生成一条快照，用于追溯当时的版本状态
+    `CREATE TABLE IF NOT EXISTS decision_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      snapshot_id TEXT NOT NULL UNIQUE,
+      task_id INTEGER NOT NULL,
+      desens_version TEXT,
+      prompt_template_code TEXT,
+      prompt_version_no INTEGER,
+      rule_version TEXT,
+      ml_model_version TEXT,
+      ood_status TEXT,
+      confidence_score REAL,
+      raw_input_hash TEXT,
+      physics_corrected_value REAL,
+      triggered_rules TEXT,
+      llm_explanation TEXT,
+      diagnosis_json TEXT,
+      tool_trace_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (task_id) REFERENCES analysis_tasks(id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_decision_snapshots_task ON decision_snapshots(task_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_decision_snapshots_snapshot ON decision_snapshots(snapshot_id)`,
+
+    // ── DR-8（Phase 4）：贝叶斯 BBN 因果边条件概率表 ───────────────────────
+    // 规范来源：深度执行版 §四.2 + 架构书 §2.3.2 "贝叶斯 DAG 因果引擎"
+    // 每次专家驳回后通过 Laplace 平滑增量更新，实现"越用越像老总工"的特征
+    `CREATE TABLE IF NOT EXISTS causal_edges (
+      parent       VARCHAR(64) NOT NULL,          -- 父节点（如 '设备限制'、'传感器漂移'）
+      child        VARCHAR(64) NOT NULL,           -- 子节点（如 '物理损坏'、'温度异常'）
+      p_value      REAL NOT NULL DEFAULT 0.5,     -- 条件概率权重 P(child|parent)
+      sample_count INTEGER NOT NULL DEFAULT 0,    -- 累积观测次数
+      edge_type    TEXT DEFAULT 'inferred',       -- 'initial'（P&ID 导入）/ 'inferred'（PC 算法）
+      updated_at   DATETIME DEFAULT (datetime('now')),
+      PRIMARY KEY (parent, child)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_causal_edges_parent ON causal_edges(parent)`,
+    `CREATE INDEX IF NOT EXISTS idx_causal_edges_child ON causal_edges(child)`,
+
+    // ── DR-7（Phase 4）：decision_snapshots 缺失字段补全 ────────────────────
+    // 规范来源：深度执行版 §一.A.1 "决策链快照表" DDL
+    // 补充 4 个规范书要求的字段，构建不可篡改的完整证据链
+    `ALTER TABLE decision_snapshots ADD COLUMN raw_input_hash TEXT`,
+    `ALTER TABLE decision_snapshots ADD COLUMN physics_corrected_value REAL`,
+    `ALTER TABLE decision_snapshots ADD COLUMN triggered_rules TEXT`,
+    `ALTER TABLE decision_snapshots ADD COLUMN llm_explanation TEXT`,
+
+    // ── DR-1（Phase 4）：跨任务持久 FPE UUID 锚点映射表 ────────────────────
+    // 规范来源：深度执行版 §二.A "FPE 格式保留加密映射表"
+    // 与 task_field_mappings（按任务隔离）不同，此表全局共享，保证同一设备位号
+    // 在不同任务中始终映射为同一 FPE 密文，支持跨任务归档溯源
+    `CREATE TABLE IF NOT EXISTS desens_uuid_map (
+      uuid_anchor VARCHAR(64) PRIMARY KEY,     -- FPE 输出密文，如 'X-AB-4819-Y'
+      raw_value   VARCHAR(128) NOT NULL,       -- 真实原始值，如 'R-102A'
+      fpe_cipher  VARCHAR(128) NOT NULL,       -- 与 uuid_anchor 一致（规范书冗余字段）
+      created_at  DATETIME DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_desens_map_raw ON desens_uuid_map(raw_value)`,
+
+    // ── DR-2（Phase 4）：绝对物理极值沙箱表（Double-Gatekeeper 强依赖）────
+    // 规范来源：深度执行版 §一.B.2 DDL + §三.1 DimensionlessTransformer
+    // 与 process_metric_definitions 中的设计值不同，此表存储设备/物质的绝对安全极限
+    // Buckingham π 公式和 Double-Gatekeeper restore 拦截均从此表读取极值
+    `CREATE TABLE IF NOT EXISTS industrial_limits (
+      param_code  VARCHAR(32) PRIMARY KEY,     -- 与 field_code 对应，如 'TEMP_REACT_01'
+      param_name  VARCHAR(64) NOT NULL,        -- 可读名称，如 '一号反应器温度'
+      min_value   REAL NOT NULL,               -- 物理极限下界（绝对安全最低值）
+      max_value   REAL NOT NULL,               -- 物理极限上界（绝对安全最高值）
+      unit        VARCHAR(16),                 -- 物理单位，如 '℃'、'MPa'、'kg/h'
+      enabled     INTEGER NOT NULL DEFAULT 1,  -- 问题#9：启用/禁用（禁用=对脱敏网关视同未配置，回退历史统计）
+      updated_at  DATETIME DEFAULT (datetime('now')),
+      pack_id     TEXT                          -- G0：行业包来源标记
+    )`,
+
+    // ── Phase 5.1（CogniGraph）：工艺拓扑图谱节点表 ─────────────────────────
+    // 与现有六层 JSON 数据表双轨并行，旧表不删除，渐进迁移
+    // node_type: reactor/tank/heat-exchanger/pump/valve/sensor/unit
+    // z 坐标用于液压头单调性验证（Phase 5.4 物理验证器）
+    // linked_field_code: 可选关联到 field_classification.field_code（同一物理位置的工艺指标）
+    `CREATE TABLE IF NOT EXISTS cp_graph_nodes (
+      node_id      TEXT PRIMARY KEY,                           -- UUID
+      node_type    TEXT NOT NULL DEFAULT 'unit',              -- 节点类型
+      display_name TEXT NOT NULL,                              -- 可读名称，如 '一号反应器'
+      x            REAL NOT NULL DEFAULT 0,                   -- 画布 X 坐标（像素）
+      y            REAL NOT NULL DEFAULT 0,                   -- 画布 Y 坐标（像素）
+      z            REAL NOT NULL DEFAULT 0,                   -- 高程（米），用于液压头验证
+      physical_constraints_json TEXT,                         -- 物理约束 JSON，如 {"max_temp":250}
+      unit         VARCHAR(16),                               -- 主要工程单位（辅助标注）
+      linked_field_code TEXT,                                 -- 关联 field_code（可选）
+      node_code    TEXT,                                       -- 物理位号，如 R-101、T-201
+      parent_area_code TEXT,                                   -- 区域归属（软属性，UI 过滤分组用）
+      health_baseline_at TEXT,                                 -- P0-A3：上次烧焦/检修完成时刻（运行时长=now-此值）
+      cumulative_throughput REAL,                              -- P0-A3：累计处理量（吨，可选人工维护）
+      equipment_class TEXT,                                    -- P0-A1：设备类目（→ equipment_class_defs.class_code，NULL=未分类）
+      class_attrs_json TEXT,                                   -- P0-A1：设备类属性实例值 JSON {key: value}
+      is_active    INTEGER NOT NULL DEFAULT 1,               -- 软删除标记（0=已删除）
+      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_nodes_type ON cp_graph_nodes(node_type)`,
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_nodes_active ON cp_graph_nodes(is_active)`,
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_nodes_field ON cp_graph_nodes(linked_field_code)`,
+
+    // ── Phase 5.1（CogniGraph）：工艺拓扑图谱边表 ────────────────────────────
+    // edge_type: material（物料流）/ energy（能量流）/ signal（信号流）
+    // is_feedback_loop: 标记反馈回路（Phase 5.4 液压头验证器特殊处理）
+    `CREATE TABLE IF NOT EXISTS cp_graph_edges (
+      edge_id      TEXT PRIMARY KEY,                           -- UUID
+      from_node    TEXT NOT NULL,                              -- 源节点 node_id
+      to_node      TEXT NOT NULL,                              -- 目标节点 node_id
+      edge_type    TEXT NOT NULL DEFAULT 'material',          -- 边类型
+      flow_quantity REAL,                                     -- 设计流量值（数值）
+      flow_unit    TEXT,                                       -- 流量单位，如 'kg/h'
+      design_params_json TEXT,                                -- 其他设计参数 JSON
+      medium       TEXT,                                       -- 介质名称，如 高压氢气、循环水
+      design_pressure REAL,                                   -- 额定操作压力（MPa）
+      design_temperature REAL,                                -- 额定操作温度（°C）
+      is_feedback_loop INTEGER NOT NULL DEFAULT 0,           -- 是否为反馈回路（1=是）
+      from_port    TEXT,                                     -- P0-A2：源节点端口（枚举来自 equipment_class_defs.ports_json）
+      to_port      TEXT,                                     -- P0-A2：目标节点端口
+      linked_flow_field_code TEXT,                           -- P0-D4：边绑定的流量字段（任务中该字段 actual_value=本边实际流量，DVR 衡算校正用）
+      is_active    INTEGER NOT NULL DEFAULT 1,               -- 软删除标记
+      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (from_node) REFERENCES cp_graph_nodes(node_id),
+      FOREIGN KEY (to_node) REFERENCES cp_graph_nodes(node_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_edges_from ON cp_graph_edges(from_node)`,
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_edges_to ON cp_graph_edges(to_node)`,
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_edges_active ON cp_graph_edges(is_active)`,
+
+    // ── Phase 8-T1（V3.0）：图谱 Schema 精化 ────────────────────────────────
+    // cp_graph_nodes 补全：物理位号 + 区域归属软属性
+    `ALTER TABLE cp_graph_nodes ADD COLUMN node_code TEXT`,           // 物理位号，如 R-101、T-201
+    `ALTER TABLE cp_graph_nodes ADD COLUMN parent_area_code TEXT`,    // 区域归属（软属性，UI 过滤分组用）
+    `CREATE INDEX IF NOT EXISTS idx_cp_graph_nodes_code ON cp_graph_nodes(node_code)`,
+    // cp_graph_edges 补全：介质 + 设计压力 + 设计温度（从 design_params_json 提升为独立列）
+    `ALTER TABLE cp_graph_edges ADD COLUMN medium TEXT`,              // 介质名称，如 高压氢气、循环水
+    `ALTER TABLE cp_graph_edges ADD COLUMN design_pressure REAL`,     // 额定操作压力（MPa）
+    `ALTER TABLE cp_graph_edges ADD COLUMN design_temperature REAL`,  // 额定操作温度（°C）
+
+    // ── Phase 8-T2（V3.0）：四维时空时序切片 ───────────────────────────────────
+    // 在工艺参数值表追加 T-2/T-1/T₀ 历史切片 + 采样间隔 + 操作员趋势判断标签
+    // current_value: T₀ 当前值（等同于旧 value_number，提供命名别名语义）
+    // value_t_minus_1: T-1 时刻值（默认 2 小时前，由 sample_interval_mins 定义）
+    // value_t_minus_2: T-2 时刻值（默认 4 小时前）
+    // operator_trend_tag: 操作员判断趋势（RAPID_UP/SLOW_UP/STABLE/SLOW_DOWN/RAPID_DOWN）
+    `ALTER TABLE task_process_metric_values ADD COLUMN current_value REAL`,
+    `ALTER TABLE task_process_metric_values ADD COLUMN value_t_minus_1 REAL`,
+    `ALTER TABLE task_process_metric_values ADD COLUMN value_t_minus_2 REAL`,
+    `ALTER TABLE task_process_metric_values ADD COLUMN sample_interval_mins INTEGER DEFAULT 120`,
+    `ALTER TABLE task_process_metric_values ADD COLUMN operator_trend_tag TEXT`,
+
+    // ── ADV-4：K-Means 工况分群标签缓存表 ──────────────────────────────────
+    // 记录每次预测时路由到的工况簇，用于离线回溯和分布分析
+    // feature_hash: 输入特征向量的 MD5 指纹（区分不同工况组合）
+    // cluster_id: 归属簇编号（0-based）
+    // distance_to_center: 特征点到簇中心的欧氏距离（标准化空间）
+    `CREATE TABLE IF NOT EXISTS cp_cluster_labels (
+      id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+      feature_hash       TEXT NOT NULL,
+      cluster_id         INTEGER NOT NULL,
+      distance_to_center REAL,
+      n_clusters_total   INTEGER NOT NULL,
+      assigned_at        TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_cplabel_hash ON cp_cluster_labels(feature_hash)`,
+    `CREATE INDEX IF NOT EXISTS idx_cplabel_cluster ON cp_cluster_labels(cluster_id)`,
+
+    // ── ADV-5：特征谱系表 ────────────────────────────────────────────────────
+    // 记录每个特征字段的来源、变换方式和适用版本，供模型解释性分析
+    // source_table: 原始来源表名（如 task_process_metric_values）
+    // transformation: 特征工程变换描述（如 'lag_1'、'rolling_mean_3'、'raw'）
+    // model_version_range: 该特征生效的 ML 模型版本区间，JSON {from, to}
+    // deprecated_at: 若非空表示该特征已废弃（不影响旧模型历史）
+    `CREATE TABLE IF NOT EXISTS feature_lineage (
+      id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+      feature_code        TEXT NOT NULL UNIQUE,
+      feature_name        TEXT NOT NULL,
+      source_table        TEXT NOT NULL,
+      transformation      TEXT NOT NULL DEFAULT 'raw',
+      added_at            TEXT NOT NULL DEFAULT (datetime('now')),
+      deprecated_at       TEXT,
+      model_version_range TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_feature_lineage_code ON feature_lineage(feature_code)`,
+
+    // ── Phase 11-T3（V3.0）：ISA-101 物理拦截字段落库 ───────────────────────
+    // block_reason: 物理验证拦截原因（如 HYDRAULIC_HEAD_VIOLATION / MASS_BALANCE_VIOLATION）
+    //   为空表示已通过校验（P4 状态），非空表示被拦截（P1 状态）
+    // physics_check_passed: NULL=无图谱模式不展示卡，1=通过（P4 蓝边灰卡），0=被拦截（P1 红光卡）
+    // 注意：原迁移用 DEFAULT 1，导致历史记录误触 P4；下方 fixup 更正旧数据
+    `ALTER TABLE recommendations ADD COLUMN block_reason TEXT`,
+    `ALTER TABLE recommendations ADD COLUMN physics_check_passed INTEGER`,
+    // Fixup：将因旧 DEFAULT 1 被误设为 1 的非图谱建议（无 GR- 前缀、无 block_reason）清零为 NULL
+    `UPDATE recommendations SET physics_check_passed = NULL WHERE physics_check_passed = 1 AND block_reason IS NULL AND recommendation_code NOT LIKE 'GR-%'`,
+
+    // ══════════════════════════════════════════════════════════════════════
+    // Phase 8 Stage 0 — 全局契约层（GD-1~7）五张新表
+    // 设计文档：PHASE8_DESIGN.md（冻结版）
+    // 非破坏：全部 CREATE TABLE IF NOT EXISTS；不 ALTER 任何现有表
+    // ══════════════════════════════════════════════════════════════════════
+
+    // ── T1：ai_routing_config（GD-3 路由策略=数据）──────────────────────────
+    // 单活动行（config_key='active'），所有路由决策在代码外可配。
+    // policy: cloud_only（现状默认） | local_only | hybrid
+    // 无 local provider 注册时 effectivePolicy() 强制返回 cloud_only（代码层守卫）。
+    `CREATE TABLE IF NOT EXISTS ai_routing_config (
+      id                              INTEGER PRIMARY KEY AUTOINCREMENT,
+      config_key                      TEXT NOT NULL UNIQUE DEFAULT 'active',
+      policy                          TEXT NOT NULL DEFAULT 'cloud_only',
+      trust_escalation_threshold      REAL NOT NULL DEFAULT 0.60,
+      confidence_escalation_threshold REAL NOT NULL DEFAULT 0.50,
+      ood_escalation_states           TEXT NOT NULL DEFAULT 'out_of_dist',
+      escalate_on_rule_violation      INTEGER NOT NULL DEFAULT 1,
+      interactive_provider_id         TEXT,
+      deep_provider_id                TEXT,
+      cloud_provider_id               TEXT,
+      require_outbound_approval       INTEGER NOT NULL DEFAULT 1,
+      local_timeout_ms                INTEGER NOT NULL DEFAULT 120000,
+      call_mode                       TEXT NOT NULL DEFAULT 'single',
+      tool_loop_enabled               INTEGER NOT NULL DEFAULT 0,
+      updated_at                      DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_by                      TEXT
+    )`,
+
+    // ── T2：local_knowledge_docs（本地上下文层：SOP/HAZOP 全文等）────────────
+    // is_local_only 恒为 1：绝不外发、永不进脱敏管道。
+    // vector_id 为 Python RAG 向量库的引用（corpus_uuid 或自定义 ID）。
+    `CREATE TABLE IF NOT EXISTS local_knowledge_docs (
+      id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+      doc_uuid            TEXT NOT NULL UNIQUE,
+      doc_type            TEXT NOT NULL,
+      title               TEXT NOT NULL,
+      content_full        TEXT NOT NULL,
+      related_device_codes TEXT,
+      related_field_codes TEXT,
+      vector_id           TEXT,
+      is_local_only       INTEGER NOT NULL DEFAULT 1,
+      doc_class           TEXT NOT NULL DEFAULT 'plant_doc', -- G9: plant_doc=本厂资料(SOP/HAZOP/事故复盘) | industry_ref=行业参考(手册/设计规范/标准)
+      citation_label      TEXT,                              -- G9: 引用标注文字（"[1] GB/T 1234"），供建议卡脚注
+      created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_localdoc_uuid   ON local_knowledge_docs(doc_uuid)`,
+    `CREATE INDEX IF NOT EXISTS idx_localdoc_type   ON local_knowledge_docs(doc_type)`,
+    `CREATE INDEX IF NOT EXISTS idx_localdoc_vector ON local_knowledge_docs(vector_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_localdoc_class  ON local_knowledge_docs(doc_class)`,
+
+    // ── T3：outbound_security_audits（GD-2 脱敏安全闸 + 独立出站审批）────────
+    // 独立出站审批机制（非 Capability Token）：pending→approved→sent→completed。
+    // 状态机守卫：cloud 发送前必须 consume(approval_uuid).allowed===true；
+    //   超过 expires_at 的 approved 单视为 expired，需重新 prepare。
+    // system_sign = sha256(决策内容)，实现系统侧双签；operator_approved 是人工侧签。
+    // desens_field_map_json = [{real_label,alias,class}] 快照，供审批弹窗展示。
+    `CREATE TABLE IF NOT EXISTS outbound_security_audits (
+      id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+      approval_uuid           TEXT NOT NULL UNIQUE,
+      task_id                 INTEGER NOT NULL,
+      snapshot_id             TEXT,
+      target_provider_id      TEXT NOT NULL,
+      target_provider_type    TEXT NOT NULL DEFAULT 'cloud',
+      target_endpoint         TEXT,
+      desensitization_required INTEGER NOT NULL DEFAULT 1,
+      desensitization_applied  INTEGER NOT NULL DEFAULT 0,
+      field_total_count        INTEGER,
+      field_a_count            INTEGER,
+      field_b_count            INTEGER,
+      field_c_blocked_count    INTEGER,
+      desens_field_map_json    TEXT,
+      payload_hash             TEXT NOT NULL,
+      payload_token_estimate   INTEGER,
+      payload_cost_estimate    REAL,
+      skeleton_included        INTEGER NOT NULL DEFAULT 0,
+      skeleton_text            TEXT,
+      escalation_reason        TEXT,
+      escalation_detail_json   TEXT,
+      system_sign              TEXT NOT NULL,
+      status                   TEXT NOT NULL DEFAULT 'pending',
+      operator_name            TEXT,
+      operator_approved        INTEGER,
+      approval_at              DATETIME,
+      approval_note            TEXT,
+      sent_at                  DATETIME,
+      send_result              TEXT,
+      expires_at               DATETIME,
+      created_at               DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_outbound_audit_task   ON outbound_security_audits(task_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_outbound_audit_status ON outbound_security_audits(status)`,
+    `CREATE INDEX IF NOT EXISTS idx_outbound_audit_uuid   ON outbound_security_audits(approval_uuid)`,
+
+    // ── T4：distillation_corpus（GD-4 反哺语料超集）────────────────────────────
+    // 一张表同时服务 RAG / Few-Shot / SFT / DPO 四种下游，用途位图标记。
+    // 从第一天全保真采集（CoT / 偏好对 / 脱敏态 / 血缘），将来微调零字段缺失。
+    // contains_raw_check：系统自动扫描疑似原始敏感词（应为0；>0 需人工复核后才可训练）。
+    // validated：经人工审核，可进入训练集。
+    // rule_vector_id = corpus_uuid，指向 Python 向量库（向量与明文分离）。
+    `CREATE TABLE IF NOT EXISTS distillation_corpus (
+      id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+      corpus_uuid             TEXT NOT NULL UNIQUE,
+      task_id                 INTEGER,
+      snapshot_id             TEXT,
+      outbound_approval_uuid  TEXT,
+      usable_for_rag          INTEGER NOT NULL DEFAULT 0,
+      usable_for_fewshot      INTEGER NOT NULL DEFAULT 0,
+      usable_for_sft          INTEGER NOT NULL DEFAULT 0,
+      usable_for_dpo          INTEGER NOT NULL DEFAULT 0,
+      system_prompt           TEXT,
+      desensitized_prompt     TEXT,
+      logic_skeleton          TEXT,
+      cloud_response_full     TEXT,
+      cloud_cot               TEXT,
+      candidate_a             TEXT,
+      candidate_b             TEXT,
+      preferred_label         TEXT,
+      preference_reason       TEXT,
+      preference_judge        TEXT,
+      distilled_rule          TEXT,
+      rule_vector_id          TEXT,
+      rule_category           TEXT,
+      fewshot_question        TEXT,
+      fewshot_answer          TEXT,
+      fewshot_task_type       TEXT,
+      cloud_model_id          TEXT,
+      cloud_model_version     TEXT,
+      local_model_id          TEXT,
+      local_model_version     TEXT,
+      prompt_template_code    TEXT,
+      prompt_version_no       INTEGER,
+      desens_state            TEXT NOT NULL DEFAULT 'desensitized',
+      contains_raw_check      INTEGER NOT NULL DEFAULT 0,
+      quality_score           REAL,
+      validated               INTEGER NOT NULL DEFAULT 0,
+      validated_by            TEXT,
+      validated_at            DATETIME,
+      task_type               TEXT,
+      call_stage              TEXT DEFAULT 'single',
+      feature_vector_json     TEXT,                -- P5-2：源任务过程参数归一化余弦向量 {field_code: normalized_value}
+      created_at              DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_corpus_uuid    ON distillation_corpus(corpus_uuid)`,
+    `CREATE INDEX IF NOT EXISTS idx_corpus_task    ON distillation_corpus(task_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_corpus_sft     ON distillation_corpus(usable_for_sft, validated)`,
+    `CREATE INDEX IF NOT EXISTS idx_corpus_dpo     ON distillation_corpus(usable_for_dpo, validated)`,
+    `CREATE INDEX IF NOT EXISTS idx_corpus_rag     ON distillation_corpus(usable_for_rag)`,
+    `CREATE INDEX IF NOT EXISTS idx_corpus_vector  ON distillation_corpus(rule_vector_id)`,
+
+    // ── T5：ai_inference_lineage（GD-5 模型血缘）─────────────────────────────
+    // 与 decision_snapshots 互补不重复：
+    //   snapshots  记"用了哪个模板/规则/ML 版本"
+    //   lineage    记"走了哪条路由、哪些大脑、是否升级、谁产出最终结果"
+    // 两者经 snapshot_id 关联。
+    // route_path_json = ["xgboost","local_llm","cloud_llm"]（执行顺序）
+    // brains_used_json = [{model_id, version, kind, trust_score}]（所有参与大脑）
+    `CREATE TABLE IF NOT EXISTS ai_inference_lineage (
+      id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id                 INTEGER NOT NULL,
+      snapshot_id             TEXT,
+      recommendation_id       INTEGER,
+      routing_mode            TEXT NOT NULL,
+      route_path_json         TEXT,
+      brains_used_json        TEXT,
+      final_brain             TEXT,
+      escalated               INTEGER NOT NULL DEFAULT 0,
+      escalation_reason       TEXT,
+      outbound_approval_uuid  TEXT,
+      desens_state            TEXT,
+      total_latency_ms        INTEGER,
+      created_at              DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_lineage_task ON ai_inference_lineage(task_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_lineage_snap ON ai_inference_lineage(snapshot_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_lineage_rec  ON ai_inference_lineage(recommendation_id)`,
+
+    // ══════════════════════════════════════════════════════════════════════
+    // CogniGraph Builder Phase 0 — 数据地基
+    // 目标：把"字段元数据"从四层定义表解耦、支持节点挂多测点、补全节点软属性
+    // ══════════════════════════════════════════════════════════════════════
+
+    // ── P0-1：字段字典表（field_dictionary）─────────────────────────────────
+    // 唯一真相源：以 field_code 为全局主键存储字段元数据。
+    // 解耦前：rule-engine/脱敏/layer6 从四层定义表读 safe_range/sensitivity 等。
+    // 解耦后：全部改查此表，四层结构表才能安全删除（Phase 5）。
+    `CREATE TABLE IF NOT EXISTS field_dictionary (
+      field_code          TEXT PRIMARY KEY,        -- 全局唯一（校验在 IPC 层）
+      field_name          TEXT NOT NULL,
+      unit                TEXT,
+      data_type           TEXT NOT NULL DEFAULT 'number',
+      field_category      TEXT,                    -- raw_material/process/intermediate/product
+      standard_field_type TEXT,                    -- 与脱敏规则 match_standard_type 对齐
+      sensitivity_level   TEXT NOT NULL DEFAULT 'medium', -- low/medium/high/critical
+      masking_required    INTEGER NOT NULL DEFAULT 0,     -- 1=强制脱敏，0=按规则
+      safe_range_min      REAL,                    -- 规则引擎软/硬约束下界
+      safe_range_max      REAL,                    -- 规则引擎软/硬约束上界
+      constraint_type     TEXT NOT NULL DEFAULT 'soft',  -- soft/hard
+      description         TEXT,                   -- 字段说明（可选）
+      is_steady_key       INTEGER NOT NULL DEFAULT 0,    -- P0-B1：1=参与稳态窗判定的关键字段
+      precision_abs       REAL,                    -- P0-C：绝对精度（仪表精度/化验方法再现性），如 0.5(°C)
+      test_method         TEXT,                    -- P0-C：检测标准号，如 GB/T 8929
+      aliases_json        TEXT,                    -- P0-C：别名 JSON 数组，如 ["TIC-1101","顶温"]
+      monotonic_json      TEXT,                    -- P6-2：单调约束 JSON {target_field_code: 1|-1}（该特征对各目标的单调方向，0/缺失=不约束）
+      lag_minutes         INTEGER NOT NULL DEFAULT 0, -- P0-D3：标签字段相对工艺数据的时滞（分钟，产品/中间产物配置；工艺/原料恒 0）
+      fluid               TEXT,                    -- G6：关联流体名（CoolProp/关联式通用，如 'Water'/'Propane'/'CO2'）
+      phase_hint          TEXT,                    -- G6：已知相态（'liquid'|'vapor'|null），录入时校验相合理性
+      is_computed         INTEGER NOT NULL DEFAULT 0, -- G6：1=派生字段（由 compute_expr 计算，不直接录入）
+      compute_expr        TEXT,                    -- G6：派生表达式，如 'Tsat(Water,{P_field_code})-{T_field_code}'
+      pack_id             TEXT,                    -- G0：行业包来源标记（NULL=本厂自建）
+      created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_field_dict_category ON field_dictionary(field_category)`,
+    `CREATE INDEX IF NOT EXISTS idx_field_dict_std_type ON field_dictionary(standard_field_type)`,
+
+    // ── P0-2：节点-测点绑定表（cp_graph_node_metrics）─────────────────────
+    // 一个图谱节点可挂多个测点（原 linked_field_code 单字段语义不够用）。
+    // 只引用 field_code，元数据全查 field_dictionary（JOIN），不冗余存。
+    `CREATE TABLE IF NOT EXISTS cp_graph_node_metrics (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id          TEXT NOT NULL,              -- → cp_graph_nodes.node_id
+      field_code       TEXT NOT NULL,              -- → field_dictionary.field_code
+      sort_order       INTEGER NOT NULL DEFAULT 0,
+      is_external_send INTEGER NOT NULL DEFAULT 1, -- 1=允许外发（脱敏后），0=屏蔽
+      calibration_date TEXT,                       -- P0-C：上次标定/校验日期（ISO，可空）
+      created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (node_id) REFERENCES cp_graph_nodes(node_id),
+      UNIQUE(node_id, field_code)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_node_metrics_node  ON cp_graph_node_metrics(node_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_node_metrics_field ON cp_graph_node_metrics(field_code)`,
+
+    // ── P0-3：cp_graph_nodes 补列（工段软属性 + 新节点类型支持）────────────
+    // parent_stage_code：工段归属（与 parent_area_code 并列），保留工艺相态层级，
+    //   Phase 3 构建器按 parent_stage_code 分组渲染 layer3 拓扑，LLM 感知工艺相态。
+    `ALTER TABLE cp_graph_nodes ADD COLUMN parent_stage_code TEXT`,
+
+    // ── Phase 5 clean-cut：DROP 四层模板表 ─────────────────────────────────
+    // 前置条件（全部在 Phase 3 完成）：
+    //   - field_dictionary 已由迁移脚本从四层表灌入字段元数据
+    //   - rule-engine / 脱敏管道 / layer6 的查询已全部换源到 field_dictionary
+    //   - 任务实例表（task_device_areas / task_process_* / task_raw_materials 等）永久保留
+    // DROP 顺序：先删有外键依赖的子表，再删父表。
+    `DROP TABLE IF EXISTS process_metric_definitions`,
+    `DROP TABLE IF EXISTS stage_result_definitions`,
+    `DROP TABLE IF EXISTS process_unit_templates`,
+    `DROP TABLE IF EXISTS process_stage_templates`,
+    `DROP TABLE IF EXISTS device_area_templates`,
+    `DROP TABLE IF EXISTS product_quality_metric_definitions`,
+
+    // audit_logs 新增 action_target_uuid 列（存量数据库迁移）
+    `ALTER TABLE audit_logs ADD COLUMN action_target_uuid TEXT`,
+
+    // W-33 多用户体系：users 表
+    `CREATE TABLE IF NOT EXISTS users (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      username      TEXT NOT NULL UNIQUE,
+      display_name  TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role          TEXT NOT NULL DEFAULT 'operator',
+      is_active     INTEGER NOT NULL DEFAULT 1,
+      created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+      last_login_at TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)`,
+    `CREATE INDEX IF NOT EXISTS idx_users_role     ON users(role)`,
+
+    // Q1b：区域/工段结构化管理表
+    `CREATE TABLE IF NOT EXISTS cp_graph_area_defs (
+      area_code    TEXT PRIMARY KEY,
+      area_name    TEXT NOT NULL,
+      area_segment INTEGER NOT NULL DEFAULT 1,
+      sort_order   INTEGER NOT NULL DEFAULT 0,
+      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+      pack_id      TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS cp_graph_stage_defs (
+      stage_code TEXT PRIMARY KEY,
+      stage_name TEXT NOT NULL,
+      area_code  TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      pack_id    TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_stage_defs_area ON cp_graph_stage_defs(area_code)`,
+
+    // 字典管理：产品/中间产物定义表
+    `CREATE TABLE IF NOT EXISTS cp_graph_product_defs (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_code TEXT NOT NULL UNIQUE,
+      product_name TEXT NOT NULL,
+      product_type TEXT NOT NULL DEFAULT 'product',
+      default_unit TEXT,
+      description  TEXT,
+      is_active    INTEGER NOT NULL DEFAULT 1,
+      sort_order   INTEGER NOT NULL DEFAULT 0,
+      created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+      pack_id      TEXT
+    )`,
+    `CREATE TABLE IF NOT EXISTS cp_graph_product_metrics (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      field_code TEXT NOT NULL,
+      field_name TEXT NOT NULL,
+      unit       TEXT,
+      data_type  TEXT NOT NULL DEFAULT 'number',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (product_id) REFERENCES cp_graph_product_defs(id),
+      UNIQUE(product_id, field_code)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_product_metrics_pid ON cp_graph_product_metrics(product_id)`,
+
+    // 三种运行模式追踪：为 analysis_tasks 添加 routing_mode 列记录任务使用的模式
+    `ALTER TABLE analysis_tasks ADD COLUMN routing_mode TEXT DEFAULT 'cloud_only'`,
+
+    // 2026-06-09：运行模式收紧到任务级——创建任务时可"锁定"专属路由策略
+    // （cloud_only/local_only/hybrid），锁定后编排器优先采用本字段而非全局
+    // ai_routing_config.policy，杜绝他人事后切换全局开关而意外改变敏感任务的
+    // 数据外发路径；NULL = 不锁定，沿用全局策略（向下兼容现状默认行为）。
+    `ALTER TABLE analysis_tasks ADD COLUMN forced_routing_policy TEXT DEFAULT NULL`,
+
+    // 2026-06-09 问题#9：物理极值启用/禁用列（存量库迁移；新库由 CREATE TABLE 定义）。
+    // 禁用 = 对脱敏网关（getLimit）视同未配置，自动回退历史统计模式，等价于软删除。
+    `ALTER TABLE industrial_limits ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+
+    // ══════════════════════════════════════════════════════════════════════
+    // P0-B1：历史数据离线文件导入网关（核心能力提升总体开发方案）
+    // DCS 历史站人工导出 CSV/Excel → 位号映射 → 批量入库 → 稳态窗识别 → 候选样本
+    // ══════════════════════════════════════════════════════════════════════
+
+    // 位号映射表：DCS 位号（TIC-1101.PV）→ field_dictionary.field_code，
+    // 含线性单位换算 y = x*scale + offset。
+    `CREATE TABLE IF NOT EXISTS historian_tag_mappings (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      tag_name     TEXT NOT NULL UNIQUE,
+      field_code   TEXT NOT NULL,
+      scale_factor REAL NOT NULL DEFAULT 1,
+      offset_value REAL NOT NULL DEFAULT 0,
+      enabled      INTEGER NOT NULL DEFAULT 1,
+      created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // 导入批次表：file_sha256 UNIQUE 防同文件重复导入（冲突→阻断报错并提示已导入时间）
+    `CREATE TABLE IF NOT EXISTS historian_import_batches (
+      batch_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      file_name   TEXT NOT NULL,
+      file_sha256 TEXT NOT NULL UNIQUE,
+      row_count   INTEGER NOT NULL DEFAULT 0,
+      time_from   TEXT,
+      time_to     TEXT,
+      status      TEXT NOT NULL DEFAULT 'imported',
+      imported_by TEXT,
+      imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // 时序样本表：UNIQUE(field_code, sampled_at) 使重叠时间段导入自动幂等去重
+    `CREATE TABLE IF NOT EXISTS historian_samples (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id   INTEGER NOT NULL,
+      field_code TEXT NOT NULL,
+      sampled_at TEXT NOT NULL,
+      value      REAL NOT NULL,
+      UNIQUE(field_code, sampled_at),
+      FOREIGN KEY (batch_id) REFERENCES historian_import_batches(batch_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_hist_field_time ON historian_samples(field_code, sampled_at)`,
+
+    // 未映射行暂存表：位号无映射的行先存这里（不静默丢弃），
+    // 补录映射后可"仅重跑映射"二次入库（同文件 SHA 重导被阻断的替代通道）。
+    `CREATE TABLE IF NOT EXISTS historian_unmapped_rows (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id   INTEGER NOT NULL,
+      tag_name   TEXT NOT NULL,
+      sampled_at TEXT NOT NULL,
+      value      REAL NOT NULL,
+      FOREIGN KEY (batch_id) REFERENCES historian_import_batches(batch_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_hist_unmapped_batch ON historian_unmapped_rows(batch_id)`,
+
+    // 稳态窗候选表：detectSteadyWindows 输出，candidate → confirmed/rejected；
+    // 确认后回链生成的任务（task_id）或 ML 样本批次。
+    `CREATE TABLE IF NOT EXISTS steady_state_windows (
+      window_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id   INTEGER,
+      win_start  TEXT NOT NULL,
+      win_end    TEXT NOT NULL,
+      stats_json TEXT NOT NULL,
+      status     TEXT NOT NULL DEFAULT 'candidate',
+      task_id    INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_steady_batch ON steady_state_windows(batch_id)`,
+
+    // 存量库迁移：field_dictionary 增加稳态判据参与标记（新库由上方 CREATE TABLE 定义）
+    `ALTER TABLE field_dictionary ADD COLUMN is_steady_key INTEGER NOT NULL DEFAULT 0`,
+
+    // ── P0-A3：操作周期维度（半连续过程时间维）──────────────────────────────
+    // operation_cycles：周期实体（生焦/烧焦/检修…），关联周期设备节点。
+    // 新表用 CREATE TABLE IF NOT EXISTS（cp_graph 先例，新库/存量库均经此建表）。
+    `CREATE TABLE IF NOT EXISTS operation_cycles (
+      cycle_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id     TEXT NOT NULL,                 -- → cp_graph_nodes（焦炭塔/加热炉等周期设备）
+      cycle_type  TEXT NOT NULL,                 -- coking|decoking|steam_strip|cooldown|maintenance|campaign
+      cycle_no    INTEGER,                       -- 周期序号（同节点内递增，Repository 取 MAX+1）
+      started_at  TEXT NOT NULL,                 -- ISO 时间
+      ended_at    TEXT,                          -- NULL=进行中
+      notes       TEXT,
+      created_by  TEXT,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (node_id) REFERENCES cp_graph_nodes(node_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_op_cycles_node ON operation_cycles(node_id, started_at)`,
+    // 设备健康慢变量锚点（cp_graph_nodes）+ 任务关联周期（analysis_tasks）。
+    // 两表的新库定义已分别写入各自 CREATE TABLE（cp_graph_nodes 在迁移数组建表 / analysis_tasks 在 createAllTables）；
+    // 此处 ALTER 为存量库迁移，新库上幂等静默跳过（duplicate column）。
+    `ALTER TABLE cp_graph_nodes ADD COLUMN health_baseline_at TEXT`,
+    `ALTER TABLE cp_graph_nodes ADD COLUMN cumulative_throughput REAL`,
+    `ALTER TABLE analysis_tasks ADD COLUMN cycle_id INTEGER`,
+    `ALTER TABLE analysis_tasks ADD COLUMN cycle_phase_hours REAL`,
+
+    // ── H2 审计哈希链（存量库迁移；新库由 CREATE TABLE 定义含这两列）──────────
+    `ALTER TABLE audit_logs ADD COLUMN prev_hash TEXT`,
+    `ALTER TABLE audit_logs ADD COLUMN entry_hash TEXT`,
+
+    // ── P0-C 计量元数据层（存量库迁移；新库由 CREATE TABLE 定义含这些列）───────
+    `ALTER TABLE field_dictionary ADD COLUMN precision_abs REAL`,
+    `ALTER TABLE field_dictionary ADD COLUMN test_method TEXT`,
+    `ALTER TABLE field_dictionary ADD COLUMN aliases_json TEXT`,
+    `ALTER TABLE cp_graph_node_metrics ADD COLUMN calibration_date TEXT`,
+    `ALTER TABLE task_process_metric_values ADD COLUMN sampled_at TEXT`,
+    `ALTER TABLE task_process_metric_values ADD COLUMN data_source TEXT DEFAULT 'manual'`,
+    `ALTER TABLE task_raw_material_metric_values ADD COLUMN sampled_at TEXT`,
+    `ALTER TABLE task_raw_material_metric_values ADD COLUMN data_source TEXT DEFAULT 'manual'`,
+    `ALTER TABLE task_product_result_values ADD COLUMN sampled_at TEXT`,
+    `ALTER TABLE task_product_result_values ADD COLUMN data_source TEXT DEFAULT 'manual'`,
+    // ── P6-2 单调性约束（存量库迁移；新库由 CREATE TABLE 定义含此列）─────────────
+    `ALTER TABLE field_dictionary ADD COLUMN monotonic_json TEXT`,
+
+    // ── H4 经济性标注：字段级经济系数（C 级商业机密，永不出境，仅本地展示层计算）──
+    `CREATE TABLE IF NOT EXISTS field_economics (
+      field_code   TEXT PRIMARY KEY,          -- → field_dictionary.field_code
+      coeff_type   TEXT NOT NULL DEFAULT 'per_unit_change',
+                                              -- per_unit_change: 每单位变化量对应的经济收益/成本
+      value        REAL NOT NULL,             -- 系数值（正=收益，负=成本，CNY/unit）
+      currency     TEXT NOT NULL DEFAULT 'CNY',
+      note         TEXT,                      -- 备注（仅内部可见）
+      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // ── P1-3 黄金批次对照：人工钦定的最优历史任务，用于当前任务的参照对比 ─────
+    // task_id 唯一（一个任务只能作一次黄金批次），is_active=0 表示停用（保留记录）
+    `CREATE TABLE IF NOT EXISTS golden_batches (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id    INTEGER NOT NULL UNIQUE,   -- → analysis_tasks.id
+      label      TEXT,                      -- 批次自定义标注，如"2026Q2最优"
+      pinned_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      is_active  INTEGER NOT NULL DEFAULT 1 -- 1=启用，0=停用
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_golden_batches_active ON golden_batches(is_active, pinned_at)`,
+
+    // ── P2-3/P2-4：可信度增强列（recommendations 表）──────────────────────────
+    // evidence_fields_json：AI 实际引用字段编码集合，P2-1 实现后由 parseRecommendations() 填充
+    `ALTER TABLE recommendations ADD COLUMN evidence_fields_json TEXT`,
+    // local_verification_json：SHAP 一致性 + P2-2 本地裁判明细（JSON 对象，per-task 级）
+    `ALTER TABLE recommendations ADD COLUMN local_verification_json TEXT`,
+    // P2-2：ML 交叉验证裁判结论
+    `ALTER TABLE recommendations ADD COLUMN verification_verdict TEXT`,
+    // shap_consistency：SHAP 归因一致性得分 0-1（E 集合为空时 NULL）
+    `ALTER TABLE recommendations ADD COLUMN shap_consistency REAL`,
+    // aggregated_confidence：四分量加权聚合最终置信度 0-1
+    `ALTER TABLE recommendations ADD COLUMN aggregated_confidence REAL`,
+    // P3-2：模型自检标记 + 违规描述
+    `ALTER TABLE recommendations ADD COLUMN self_check_flag INTEGER DEFAULT 0`,
+    `ALTER TABLE recommendations ADD COLUMN self_check_violation TEXT`,
+
+    // ── P0-D2 周期轨迹特征：缓存每个(周期,字段)的 max/min/mean/rise_rate/integral ──
+    `CREATE TABLE IF NOT EXISTS cycle_features (
+      cycle_id     INTEGER NOT NULL,
+      field_code   TEXT NOT NULL,
+      features_json TEXT NOT NULL,
+      computed_at  TEXT NOT NULL,
+      PRIMARY KEY (cycle_id, field_code)
+    )`,
+
+    // ── P0-A1 设备类目体系：定义表 + cp_graph_nodes 新列 ────────────────────────
+    // class_code 全小写下划线；attr_template_json 为属性模板 JSON 数组，每项含
+    // {key, label, unit?, type:'number'|'text'|'enum', options?:[string], required:bool}
+    // is_builtin=1 的内置种子禁止删除，仅允许停用（通过 upsert 修改 icon/sort_order 等）
+    `CREATE TABLE IF NOT EXISTS equipment_class_defs (
+      class_code          TEXT PRIMARY KEY,
+      class_name          TEXT NOT NULL,
+      icon                TEXT,
+      attr_template_json  TEXT NOT NULL DEFAULT '[]',
+      ports_json          TEXT,
+      sort_order          INTEGER NOT NULL DEFAULT 0,
+      is_builtin          INTEGER NOT NULL DEFAULT 0,
+      is_active           INTEGER NOT NULL DEFAULT 1,
+      pack_id             TEXT
+    )`,
+    `ALTER TABLE cp_graph_nodes ADD COLUMN equipment_class TEXT`,
+    `ALTER TABLE cp_graph_nodes ADD COLUMN class_attrs_json TEXT`,
+
+    // ── P0-A2 端口语义：cp_graph_edges 追加端口列 ───────────────────────────────
+    `ALTER TABLE cp_graph_edges ADD COLUMN from_port TEXT`,   // 源端口，枚举来自源节点类目 ports_json
+    `ALTER TABLE cp_graph_edges ADD COLUMN to_port   TEXT`,   // 目标端口
+
+    // ── P0-D4 DVR 衡算校正：cp_graph_edges 追加流量字段绑定列（存量库迁移）──────────
+    `ALTER TABLE cp_graph_edges ADD COLUMN linked_flow_field_code TEXT`,  // 边绑定的流量字段（任务实际值=本边实际流量）
+
+    // ── P0-D3 多速率时滞对齐：field_dictionary 追加时滞列（存量库迁移）+ 配对去重表 ──────
+    `ALTER TABLE field_dictionary ADD COLUMN lag_minutes INTEGER NOT NULL DEFAULT 0`,  // 标签字段相对工艺数据的时滞（分钟）
+    // label_pairings：记录已配对的化验值（防重复入池）。UNIQUE(label_field_code, label_sampled_at)
+    `CREATE TABLE IF NOT EXISTS label_pairings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      label_field_code  TEXT NOT NULL,
+      label_sampled_at  TEXT NOT NULL,
+      window_id         INTEGER NOT NULL,
+      paired_at         TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(label_field_code, label_sampled_at)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_label_pairings_field ON label_pairings(label_field_code)`,
+
+    // ── G0 行业包机制：周期类型枚举表（cycle_type 通用化，由行业包提供）────────────
+    // 审计点③：P0-A3 的 cycle_type 原写死焦化专属（coking/decoking…）→ 改为枚举表，
+    // 连续装置=campaign 运行周期；间歇装置=ISA-88 batch；焦化=coking/decoking。
+    // applies_to_class：可空，限定该周期类型适用的设备类目（equipment_class_defs.class_code）。
+    `CREATE TABLE IF NOT EXISTS cycle_type_defs (
+      code             TEXT PRIMARY KEY,
+      label            TEXT NOT NULL,
+      applies_to_class TEXT,                      -- 可空：适用的设备类目（NULL=通用）
+      sort_order       INTEGER NOT NULL DEFAULT 0,
+      is_builtin       INTEGER NOT NULL DEFAULT 0,
+      is_active        INTEGER NOT NULL DEFAULT 1,
+      pack_id          TEXT
+    )`,
+
+    // ── G0 行业包来源标记：各行业知识表追加 pack_id 溯源列（存量库迁移）───────────
+    // 新库由各自 CREATE TABLE 定义含此列（双写）；ALTER 在存量库补列，幂等静默跳过。
+    `ALTER TABLE constraint_rules     ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE raw_material_catalog ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE field_classification ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE industrial_limits    ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE field_dictionary     ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE cp_graph_area_defs   ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE cp_graph_stage_defs  ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE cp_graph_product_defs ADD COLUMN pack_id TEXT`,
+    `ALTER TABLE equipment_class_defs ADD COLUMN pack_id TEXT`,
+    // P0-A4 工况事件实体：新表 + 索引 + 旧表数据幂等迁移
+    `CREATE TABLE IF NOT EXISTS process_events (
+      event_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id     INTEGER,
+      event_type  TEXT NOT NULL,
+      severity    TEXT NOT NULL DEFAULT 'info',
+      started_at  TEXT NOT NULL,
+      ended_at    TEXT,
+      affected_node_ids_json TEXT,
+      description TEXT,
+      source      TEXT NOT NULL DEFAULT 'manual',
+      created_by  TEXT,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      legacy_id   INTEGER UNIQUE
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_events_task ON process_events(task_id)`,
+    `CREATE INDEX IF NOT EXISTS idx_events_time ON process_events(started_at)`,
+    `INSERT OR IGNORE INTO process_events
+       (legacy_id, task_id, event_type, severity, started_at, description, source, created_at)
+     SELECT
+       id,
+       task_id,
+       'other',
+       CASE severity WHEN 'high' THEN 'critical' WHEN 'low' THEN 'info' ELSE 'info' END,
+       datetime('now'),
+       COALESCE(event_type,'') || CASE WHEN event_description IS NOT NULL AND event_description != '' THEN ': ' || event_description ELSE '' END,
+       'import',
+       datetime('now')
+     FROM task_process_events`,
+    // P3-1 两段式调用：路由配置 call_mode + 语料分段标记 + 快照诊断块
+    `ALTER TABLE ai_routing_config ADD COLUMN call_mode TEXT NOT NULL DEFAULT 'single'`,
+    `ALTER TABLE distillation_corpus ADD COLUMN call_stage TEXT DEFAULT 'single'`,
+    `ALTER TABLE decision_snapshots ADD COLUMN diagnosis_json TEXT`,
+    // P0-B3 化验报告（LIMS）模板解析：模板定义表
+    `CREATE TABLE IF NOT EXISTS lab_report_templates (
+      template_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+      template_name TEXT NOT NULL,
+      file_type     TEXT NOT NULL DEFAULT 'xlsx',
+      mapping_json  TEXT NOT NULL DEFAULT '[]',
+      anchor_json   TEXT,
+      enabled       INTEGER NOT NULL DEFAULT 1,
+      created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // ── P5-1 Prompt 模板胜率追踪：recommendations 增 template_version_id ──────
+    `ALTER TABLE recommendations ADD COLUMN template_version_id TEXT`,
+
+    // ── P5-3 驳回沉淀：constraint_rules 增 source 列（存量库迁移）──────────────
+    `ALTER TABLE constraint_rules ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'`,
+
+    // ── P4-1 无量纲化脱敏通道：本次外发使用的基准值（C 级数据，永不外发，
+    //    不参与任何外发包；restore 时按 (task_id, field_code) 查回 ref 做 sent×ref 还原）──
+    `CREATE TABLE IF NOT EXISTS dimensionless_refs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      field_code TEXT NOT NULL,
+      ref_value REAL NOT NULL,
+      ref_source TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(task_id, field_code)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_dimensionless_refs_task ON dimensionless_refs(task_id)`,
+
+    // ── P6-11 预测-实绩看板：execution_feedbacks 追加结构化实绩列 ──────────────
+    // 存储 {target_field_code: actual_value} 键值对 JSON，供区间覆盖率审计与 MAE 计算
+    `ALTER TABLE execution_feedbacks ADD COLUMN actual_values_json TEXT`,
+
+    // ── G6 物性计算库：关联式注册表 + field_dictionary 扩列 ──────────────────
+    `CREATE TABLE IF NOT EXISTS property_correlations (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      name           TEXT NOT NULL,
+      formula_type   TEXT NOT NULL DEFAULT 'antoine',  -- 'antoine' | 'polynomial'
+      params_json    TEXT NOT NULL DEFAULT '{}',        -- Antoine:{A,B,C} / polynomial:{coeffs:[a0,a1,...],x_var:'T_C'|'P_MPa'}
+      valid_range_json TEXT,                            -- {T_min_C,T_max_C} 或 {P_min_MPa,P_max_MPa}
+      fluid          TEXT NOT NULL,                     -- CoolProp 流体名或通用标识
+      output_property TEXT NOT NULL DEFAULT 'psat',     -- 'psat'|'tsat'|'rho'|'mu'|'cp'
+      unit           TEXT,                              -- 输出单位说明
+      pack_id        TEXT,                              -- G0：行业包来源
+      enabled        INTEGER NOT NULL DEFAULT 1,
+      created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_prop_corr_fluid ON property_correlations(fluid, output_property)`,
+    // field_dictionary G6 新列（已在 createAllTables 定义，ALTER 为存量库补列）
+    `ALTER TABLE field_dictionary ADD COLUMN fluid TEXT`,
+    `ALTER TABLE field_dictionary ADD COLUMN phase_hint TEXT`,
+    `ALTER TABLE field_dictionary ADD COLUMN is_computed INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE field_dictionary ADD COLUMN compute_expr TEXT`,
+
+    // ── P5-2 Few-Shot 相似检索升级：distillation_corpus 追加特征向量列 ──────────
+    // 入库时计算（来源任务的过程参数归一化余弦向量），检索时与当前任务向量做余弦相似度。
+    // NULL = 旧条目（入库前此功能未上线），回退到现有任务类型+时间排序。
+    `ALTER TABLE distillation_corpus ADD COLUMN feature_vector_json TEXT`,
+
+    // ── G2 化验偏差滚动校正：EWMA 偏差状态表 ─────────────────────────────────────
+    // 每目标字段存储当前 EWMA 偏差值（bias_value）与参与计算的样本数（n_samples）。
+    // 重训后由 biasCorrectionService.clearBiasForTargets() 清零重积累。
+    `CREATE TABLE IF NOT EXISTS pred_bias_state (
+      field_code   TEXT PRIMARY KEY,
+      bias_value   REAL NOT NULL DEFAULT 0,
+      n_samples    INTEGER NOT NULL DEFAULT 0,
+      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    // ── G9 知识包 RAG：doc_class 分流 + 引用标注 + 建议卡脚注 ─────────────────
+    `ALTER TABLE local_knowledge_docs ADD COLUMN doc_class TEXT NOT NULL DEFAULT 'plant_doc'`,
+    `ALTER TABLE local_knowledge_docs ADD COLUMN citation_label TEXT`,
+    `CREATE INDEX IF NOT EXISTS idx_localdoc_class ON local_knowledge_docs(doc_class)`,
+    `ALTER TABLE recommendations ADD COLUMN citations_json TEXT`,
+    // G7 LLM 工具调用回路：路由配置开关 + 快照工具调用轨迹
+    `ALTER TABLE ai_routing_config ADD COLUMN tool_loop_enabled INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE decision_snapshots ADD COLUMN tool_trace_json TEXT`,
+    // P0-#2 任务归属键迁移：creator_name(display_name) → creator_user_id(users.id 稳定主键)
+    // 列在存量库由此 ALTER 补充；全新库由 CREATE TABLE 直接含。回填见 backfillTaskCreatorUserId。
+    `ALTER TABLE analysis_tasks ADD COLUMN creator_user_id INTEGER`,
+    `ALTER TABLE analysis_tasks_archive ADD COLUMN creator_user_id INTEGER`,
+    // 4.2 案例复盘启用/停用：默认启用，停用后从复盘语料/黄金引用中排除（仍可查看/重新启用）
+    `ALTER TABLE case_reviews ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+
+    // ── 阶段 A：多工艺维度地基（process_defs + process_code 列）──────────────
+    `CREATE TABLE IF NOT EXISTS process_defs (
+      process_code        TEXT PRIMARY KEY,
+      process_name        TEXT NOT NULL,
+      industry            TEXT,
+      prompt_domain_block TEXT,
+      sort_order          INTEGER DEFAULT 0,
+      is_builtin          INTEGER DEFAULT 0,
+      pack_id             TEXT,
+      created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at          TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `ALTER TABLE cp_graph_nodes    ADD COLUMN process_code TEXT`,
+    `ALTER TABLE cp_graph_area_defs  ADD COLUMN process_code TEXT`,
+    `ALTER TABLE cp_graph_stage_defs ADD COLUMN process_code TEXT`,
+    `ALTER TABLE field_dictionary   ADD COLUMN process_code TEXT`,
+    `ALTER TABLE analysis_tasks     ADD COLUMN process_code TEXT`,
+    `CREATE INDEX IF NOT EXISTS idx_nodes_process ON cp_graph_nodes(process_code)`,
+    `CREATE INDEX IF NOT EXISTS idx_area_process  ON cp_graph_area_defs(process_code)`,
+    `CREATE INDEX IF NOT EXISTS idx_field_process ON field_dictionary(process_code)`,
+
+    // ── #18/#25 P4b：归档任务按工艺隔离训练（存量库升级路径）──────────────
+    // 全新库由上方 CREATE TABLE 直接含 process_code 列 + idx_archive_process；
+    // 存量库（表已存在、无此列）由以下 ALTER 补列。注意：SQL_MIGRATIONS 在主 schema
+    // CREATE 之前执行，故全新库这条 ALTER 会"no such table"静默跳过（与 creator_user_id 同模式）。
+    // 归档后 getTaskById 仍能取到主表行，故存量归档行从主表 original_task_id 回填 process_code，
+    // 推不出的留 NULL，由 trainFromArchived 分组时归 needle_coke。
+    `ALTER TABLE analysis_tasks_archive ADD COLUMN process_code TEXT`,
+    `UPDATE analysis_tasks_archive
+        SET process_code = (SELECT t.process_code FROM analysis_tasks t WHERE t.id = analysis_tasks_archive.original_task_id)
+      WHERE process_code IS NULL`,
+
+    // ── 平台级安全网 · 阶段一：物质燃爆/毒性安全属性库（装置无关，恒真物性）──────
+    // 与 property_correlations.fluid 对齐，aliases_json 用于 cp_graph_edges.medium free-text 匹配。
+    // 纯平台级数据，pack_id='builtin'，种子见 seedSubstanceSafetyProps（按 lower(fluid) 幂等）。
+    `CREATE TABLE IF NOT EXISTS substance_safety_props (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fluid TEXT NOT NULL,
+      aliases_json TEXT,
+      lel_vol_pct REAL,
+      uel_vol_pct REAL,
+      flash_point_c REAL,
+      autoignition_c REAL,
+      tlv_ppm REAL,
+      idlh_ppm REAL,
+      hazard_class TEXT,
+      pack_id TEXT DEFAULT 'builtin',
+      enabled INTEGER NOT NULL DEFAULT 1
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_substance_safety_fluid ON substance_safety_props(fluid)`,
+
+    // ── 平台级安全网 · 阶段三：单位换算因子表（同族线性，base 单位归一）──────────
+    // 语义：base_value = from_unit_value * factor + offset（to_unit 恒为该 dimension 的 base 单位）。
+    // 跨 dimension 不可换算（unit_convert 报错）。温度族用 offset（℃/K/°F），其余族 offset=0。
+    `CREATE TABLE IF NOT EXISTS unit_conversions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_unit TEXT NOT NULL,
+      to_unit TEXT NOT NULL,
+      factor REAL NOT NULL,
+      offset REAL NOT NULL DEFAULT 0,
+      dimension TEXT NOT NULL,
+      pack_id TEXT DEFAULT 'builtin',
+      UNIQUE(from_unit, dimension, pack_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_unit_conv_from ON unit_conversions(from_unit, dimension)`,
+
+    // ── 平台级安全网 · 阶段三：物质分子量基础表（与 substance_safety_props.fluid 对齐）──
+    `CREATE TABLE IF NOT EXISTS substance_molar_mass (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fluid TEXT NOT NULL,
+      molar_mass_g_mol REAL NOT NULL,
+      pack_id TEXT DEFAULT 'builtin',
+      UNIQUE(fluid, pack_id)
+    )`,
+
+    // ── 平台级安全网 · 量纲注册表：standard_field_type → M/L/T/Θ 维度指数 ───────────
+    // 定义性数据（非经验常数）：支撑 Buckingham π 无量纲化的量纲齐性判断 / 字段分组。
+    // dimensionless=1 表示纯无量纲量（百分比/比率/收率等），各指数均 0。
+    `CREATE TABLE IF NOT EXISTS field_type_dimensions (
+      standard_field_type TEXT NOT NULL,
+      m_exp REAL NOT NULL DEFAULT 0,
+      l_exp REAL NOT NULL DEFAULT 0,
+      t_exp REAL NOT NULL DEFAULT 0,
+      theta_exp REAL NOT NULL DEFAULT 0,
+      dimensionless INTEGER NOT NULL DEFAULT 0,
+      pack_id TEXT DEFAULT 'builtin',
+      UNIQUE(standard_field_type, pack_id)
+    )`,
+
+    // ── 方案B：单位录入主表 units（录入下拉单一事实源）─────────────────────────────
+    // 与 unit_conversions（换算因子表，仅可线性换算单位）分工：units 装全部录入单位（含
+    // %/ppm/pH 等无换算关系的，convertible=0/dimension=NULL）；可换算单位 convertible=1 且
+    // 在 unit_conversions 有匹配行（一致性契约，见 seedUnits）。pack_id 支撑行业包自带单位族。
+    `CREATE TABLE IF NOT EXISTS units (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      unit_code TEXT NOT NULL,
+      display_label TEXT NOT NULL,
+      group_label TEXT NOT NULL,
+      dimension TEXT,
+      convertible INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      pack_id TEXT DEFAULT 'builtin',
+      UNIQUE(unit_code, pack_id)
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_units_group ON units(group_label, sort_order)`,
+
+    // ── 字段分级矩阵启用/禁用（与脱敏规则/物理极值/约束规则保持一致的 enabled 语义）──────
+    // 默认启用。禁用后该字段分级在脱敏管道中视为"未配置"（getFieldClassification 跳过禁用行），
+    // 回退到全局/类目默认脱敏策略。禁用 C 类（external_send_allowed=0）字段会放开其外发，
+    // 故前端 toggle 对 C 类强制安全二次确认。
+    `ALTER TABLE field_classification ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+
+    // ── 结案/回收站解耦（2026-06-22）：历史上「状态归档(结案)」会顺带软归档(is_archived=1)，
+    // 使结案任务落入「任务回收站」。拆分后结案任务留在反馈中心「已归档」筛选项、不再软归档。
+    // 此一次性回填把【既是结案又被软归档】的存量任务清出回收站（仅命中 double-write 产物，
+    // 手动「移入回收站」的非 archived 任务不受影响）。幂等：跑过后无行匹配。
+    `UPDATE analysis_tasks SET is_archived = 0, archived_at = NULL, pre_archive_status = NULL
+        WHERE is_archived = 1 AND task_status = 'archived'`,
+
+    // ── #1：补内置针状焦包两个产品质量出参的安全区间初始种子（存量库回填）──────────
+    // 全新库由 BUILTIN 包种子直接含值；存量库（onlyIfEmpty 跳过重导）此前 safe_range 为 NULL，
+    // 由以下幂等 UPDATE 补上。**仅当当前仍为 NULL 时回填**，绝不覆盖专家后续审核修改的值；
+    // 跑过后无行匹配（幂等）。值为初始种子（Lc∈[25,50]nm、CTE∈[0,2.5]×10⁻⁶/℃），待专家校准。
+    `UPDATE field_dictionary SET safe_range_min = 25, safe_range_max = 50
+        WHERE field_code = 'prod_needle_coke_crystallite_size'
+          AND safe_range_min IS NULL AND safe_range_max IS NULL`,
+    `UPDATE field_dictionary SET safe_range_min = 0, safe_range_max = 2.5
+        WHERE field_code = 'prod_needle_coke_cte'
+          AND safe_range_min IS NULL AND safe_range_max IS NULL`,
+
+    // ── S-12c：专家经验中心「日期」列——expert_experiences 原无时间戳列，补 created_at。──────
+    // SQLite ADD COLUMN 不支持非常量默认（不能用 datetime('now')），故加普通可空列；
+    // 新建经验由 createExpertExperience 写入 now，存量行留 NULL（前端显示「—」）。
+    `ALTER TABLE expert_experiences ADD COLUMN created_at TEXT`,
+
+    // ── 策略模板激活：清理历史漂移 task_type 幽灵激活行 ─────────────────────────────
+    // 旧版曾把策略模板激活给 abnormal_analysis / optimization_suggestion 等任务中心从未产出的
+    // 漂移类型，这些行残留在 strategy_template_activations 里、新激活面板不再渲染其槽位 →
+    // 成「幽灵激活」（UI 看不到也删不掉）。此处幂等清理：删除不属于权威 5 类 ∪ 'global' 的行。
+    // 与 audit-repository.VALID_ACTIVATION_TASK_TYPES、app.js taskTypeLabels 同口径；跑过后无行匹配。
+    `DELETE FROM strategy_template_activations
+        WHERE task_type NOT IN ('global','target_achievement','current_optimization','raw_material_reverse','process_reverse','review_diagnosis')`,
+
+    // ── B1 分析发现汇聚中心：发现「确认/静默/认领」状态机持久化 ────────────────────
+    // 发现本体是任务派生的（recommendations 的待决策/物理拦截/自检/裁判结论），非实时；
+    // 本表只存「用户对某条发现的处置态」，按稳定指纹 finding_key（如 'rec:123'）键控。
+    // ack_state ∈ acknowledged|muted|claimed；恢复为 open 时直接删行（无行=open 默认态）。
+    `CREATE TABLE IF NOT EXISTS attention_acks (
+      finding_key   TEXT PRIMARY KEY,
+      ack_state     TEXT NOT NULL,
+      ack_user_id   INTEGER,
+      ack_user_name TEXT,
+      note          TEXT,
+      updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // ── F 真·多模型主流程：建议的模型来源维度 ─────────────────────────────────────
+    // 多模型并行分发（callMultiModel）时，N 个 provider 各走完整安全链路、各自落 recommendations，
+    // 用以下两列标注来源模型（单发时为 NULL → 决策中心维持单视图，完全向后兼容）。
+    `ALTER TABLE recommendations ADD COLUMN source_provider_id TEXT`,
+    `ALTER TABLE recommendations ADD COLUMN source_model_name TEXT`,
+    // 每模型 meta + 3 维仲裁分（D1 相似度×0.35 + D2 安全×0.40 + D3 可信×0.25）。
+    // 独立表、无外键（provider 来自 modelConfigService 的字符串 id，非 model_configs 数字主键）。
+    `CREATE TABLE IF NOT EXISTS task_model_arbitration (
+      id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id              INTEGER NOT NULL,
+      provider_id          TEXT,
+      model_name           TEXT NOT NULL,
+      status               TEXT NOT NULL DEFAULT 'pending',
+      recommendation_count INTEGER DEFAULT 0,
+      arbitration_score    REAL,
+      arb_breakdown_json   TEXT,
+      error_message        TEXT,
+      dispatch_round       TEXT,
+      created_at           TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_tma_task ON task_model_arbitration(task_id)`,
+
+    // ── 经验沉淀闭环：专家经验回溯来源任务 ─────────────────────────────────────────
+    // 反馈完成后「沉淀经验」卡（正/反双向）转出的专家经验，记录其来源任务 id，
+    // 使「哪些经验来自任务 X」可程序化查询（旧逻辑仅在 experience_body 文本里留 task_code）。
+    // 手工录入（经验中心）/ 存量行留 NULL。
+    `ALTER TABLE expert_experiences ADD COLUMN source_task_id INTEGER`,
+    `CREATE INDEX IF NOT EXISTS idx_expexp_source_task ON expert_experiences(source_task_id)`,
+
+    // #12/#22（2026-06-29）：任务流转未读提醒。任务分析完成进入决策中心、决策完成进入反馈中心时
+    // 置 unread=1，用户点开对应中心的该任务即清零。替代「队列完成强制跳转决策中心」的打扰式交互。
+    `ALTER TABLE analysis_tasks ADD COLUMN unread INTEGER NOT NULL DEFAULT 0`,
+
+    // 化验报告导入批次关联模板（存量行留 NULL = 历史批次无模板信息）
+    `ALTER TABLE historian_import_batches ADD COLUMN template_id INTEGER`,
+    `ALTER TABLE historian_import_batches ADD COLUMN template_name TEXT`,
+
+    // ── 工艺隔离根治（2026-06-30）：把 process_code 提升为贯穿数据导入管道的一等维度。──
+    // 此前工艺仅长在 field_dictionary（字段级），稳态窗（唯一聚合多字段的产物）无工艺列 →
+    // 跨工艺串味只能在末端 #13 反查重建。现让稳态窗按工艺切分、携带 process_code，从结构上消除串味。
+    // 存量窗的 process_code 由 backfillSteadyWindowProcess() 据 stats_json 字段工艺反推回填（启动时）。
+    `ALTER TABLE steady_state_windows ADD COLUMN process_code TEXT`,
+    `ALTER TABLE historian_import_batches ADD COLUMN process_code TEXT`,
+    `CREATE INDEX IF NOT EXISTS idx_steady_process ON steady_state_windows(process_code)`,
+
+    // ── V4.0 A3/A2：经济数据字典与价格账套（绝对经济模型底座）──────────────────
+    // 红线：econ_prices.unit_price 及一切派生成本/毛利属 C 级商业机密，永不进 prompt/外发，
+    // 仅本地核算与展示（economic-calc-service）。V4.0 迁移纪律：只建新表，零 ALTER 既有表。
+    `CREATE TABLE IF NOT EXISTS econ_items (
+      item_code    TEXT PRIMARY KEY,
+      item_type    TEXT NOT NULL,
+      name         TEXT NOT NULL,
+      default_unit TEXT,
+      note         TEXT,
+      updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS econ_price_books (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      name           TEXT NOT NULL,
+      currency       TEXT NOT NULL DEFAULT 'CNY',
+      is_active      INTEGER NOT NULL DEFAULT 0,
+      effective_from TEXT,
+      note           TEXT,
+      updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS econ_prices (
+      book_id    INTEGER NOT NULL,
+      item_code  TEXT NOT NULL,
+      unit_price REAL NOT NULL,
+      unit       TEXT,
+      PRIMARY KEY (book_id, item_code)
+    )`,
+    `CREATE TABLE IF NOT EXISTS econ_field_links (
+      field_code TEXT PRIMARY KEY,
+      item_code  TEXT NOT NULL,
+      link_role  TEXT NOT NULL DEFAULT 'consume',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+
+    // ── V4.0 B1/B2：研发放大推演（三级项目档案 + 推演记录）─────────────────────
+    // scaleup_runs.predict_json 强制含 CI（{col:{mean,ci_low,ci_high}}），红线二：
+    // 放大预测禁止点估计当真值，OOD/外推警示必须持久化可回看。
+    `CREATE TABLE IF NOT EXISTS scaleup_projects (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      name        TEXT NOT NULL,
+      description TEXT,
+      status      TEXT NOT NULL DEFAULT 'active',
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE TABLE IF NOT EXISTS scaleup_levels (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id    INTEGER NOT NULL,
+      level         TEXT NOT NULL,
+      process_code  TEXT,
+      scale_basis_json TEXT,
+      dataset_note  TEXT,
+      created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(project_id, level)
+    )`,
+    `CREATE TABLE IF NOT EXISTS scaleup_runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id  INTEGER NOT NULL,
+      from_level  TEXT NOT NULL,
+      to_level    TEXT NOT NULL,
+      scale_ratio REAL,
+      predict_json TEXT,
+      risk_json   TEXT,
+      econ_json   TEXT,
+      ood         INTEGER NOT NULL DEFAULT 0,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    `CREATE INDEX IF NOT EXISTS idx_scaleup_runs_project ON scaleup_runs(project_id, created_at)`,
+  ];
+  const noSuchTableOnExisting: string[] = [];
+  for (const sql of migrations) {
+    try {
+      database.exec(sql);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // 「列已存在」或「表/索引已存在」是幂等迁移的正常情况，静默跳过
+      if (
+        msg.includes('already has column') ||
+        msg.includes('already exists') ||
+        msg.includes('duplicate column name')
+      ) continue;
+      if (msg.includes('no such table')) {
+        // 全新库：ALTER/UPDATE 排在主 schema CREATE 之前，目标表尚不存在，属预期，静默；
+        // 存量库：目标表可能晚于该库版本引入（由主 CREATE 补齐列到位），可容忍但不再静默——
+        // 逐条记录并汇总告警，真实迁移失败不被掩盖。
+        if (!isFreshDb) {
+          noSuchTableOnExisting.push(`${msg.slice(0, 120)} ← ${sql.replace(/\s+/g, ' ').slice(0, 100)}`);
+        }
+        continue;
+      }
+      console.warn(
+        '[DB Migration] 非预期迁移错误:', msg.slice(0, 200),
+        '←', sql.replace(/\s+/g, ' ').slice(0, 120)
+      );
+    }
+  }
+  if (noSuchTableOnExisting.length > 0) {
+    console.warn(
+      `[DB Migration] 存量库基线迁移出现 ${noSuchTableOnExisting.length} 条 "no such table"（目标表由主 schema CREATE 补齐则无害，否则需排查）：`
+    );
+    for (const line of noSuchTableOnExisting) console.warn('  -', line);
+  }
+}
+
+/** 模板类种子（标准字段模板 + 预制脱敏策略模板）：每次启动执行，空表才插，与版本 stamp 解耦 */
+function seedLegacyTemplateData(database: Database.Database): void {
+  // ── 标准字段模板库种子数据（只在表为空时插入） ──────────────────
+  const seedCount = (database.prepare('SELECT COUNT(*) AS n FROM standard_field_templates').get() as any).n;
+  if (seedCount === 0) {
+    const seedInsert = database.prepare(`
+      INSERT INTO standard_field_templates (template_name, standard_field_type, sensitivity_level, default_unit, description, typical_range_min, typical_range_max)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    const seeds: [string, string, string, string|null, string|null, number|null, number|null][] = [
+      ['反应温度',     'temperature',         'high',     '℃',      '反应器内温度',       0,    500],
+      ['反应压力',     'pressure',            'high',     'MPa',    '反应器操作压力',      0,    30],
+      ['进料流量',     'flow_rate',           'medium',   'L/h',    '原料/产品进出流量',   0,    null],
+      ['液位',         'level',               'medium',   '%',      '容器液位高度',        0,    100],
+      ['原料浓度',     'concentration',       'high',     '%',      '关键原料的质量分数',  0,    100],
+      ['产品纯度',     'purity',              'critical', '%',      '目标产品纯度指标',    0,    100],
+      ['反应时间',     'reaction_time',       'medium',   'min',    '批次或停留时间',      0,    null],
+      ['催化剂用量',   'catalyst_amount',     'critical', 'kg',     '催化剂投入量',        0,    null],
+      ['溶剂用量',     'solvent_volume',      'medium',   'L',      '工艺溶剂使用量',      0,    null],
+      ['温差',         'temperature_delta',   'low',      '℃',      '传热温差/进出口温差', null, null],
+      ['pH值',         'ph_value',            'medium',   null,     '料液酸碱度',          0,    14],
+      ['密度',         'density',             'medium',   'g/cm³',  '物料密度',            null, null],
+      ['粘度',         'viscosity',           'low',      'mPa·s',  '物料动力粘度',        null, null],
+      ['湿度',         'humidity',            'low',      '%RH',    '环境或物料湿度',      0,    100],
+      ['含氧量',       'oxygen_content',      'medium',   '%',      '气相或液相含氧量',    0,    100],
+      ['含水量',       'moisture_content',    'medium',   '%',      '物料含水质量分数',    0,    100],
+      ['收率',         'yield_rate',          'critical', '%',      '目标产品实际收率',    0,    100],
+      ['转化率',       'conversion_rate',     'critical', '%',      '限制反应物转化百分比',0,    100],
+      ['选择性',       'selectivity',         'high',     '%',      '目标产物选择性',      0,    100],
+      ['能耗',         'energy_consumption',  'medium',   'kWh',    '单批次/单位产品能耗', 0,    null],
+    ];
+    for (const row of seeds) {
+      seedInsert.run(...row);
+    }
+  }
+
+  // ── 预制脱敏策略模板种子（只在表为空时插入）──────────────────────────────
+  // 注意：本 seed 位于 migrateOldTables() 内，该函数在 createAllTables() 的大建表
+  // exec（含 desensitization_strategy_templates 的规范 CREATE）之前执行。故必须在此
+  // 先幂等建表，否则全新数据库上 SELECT COUNT 会因「no such table」致命中断初始化。
+  // 此处 CREATE IF NOT EXISTS 与后续大 exec 中的同名建表等价，幂等无副作用。
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS desensitization_strategy_templates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      template_code TEXT NOT NULL UNIQUE,
+      template_name TEXT NOT NULL,
+      scenario_type TEXT NOT NULL,
+      description TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      rule_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+  const stCount = (database.prepare('SELECT COUNT(*) AS n FROM desensitization_strategy_templates').get() as any).n;
+  if (stCount === 0) {
+    const stInsert = database.prepare(`
+      INSERT OR IGNORE INTO desensitization_strategy_templates
+        (template_code, template_name, scenario_type, description, enabled, rule_ids_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 1, '[]', datetime('now'), datetime('now'))
+    `);
+    const stSeeds: [string, string, string, string][] = [
+      ['tpl_general_desens',    '云端外发通用模板',   'general',              '适用于大多数云端外发场景的通用脱敏配置，按字段敏感度分级处理'],
+      ['tpl_quality_pred',      '质量预测外发模板',   'quality_prediction',   '聚焦产品质量指标预测任务，对核心质量数据进行严格脱敏后外发'],
+      ['tpl_process_adj',       '工艺调整外发模板',   'process_adjustment',   '工艺参数调整优化任务专用，保留关键控制变量的结构信息'],
+      ['tpl_raw_material',      '原料分析外发模板',   'raw_material_analysis','原料质量分析场景，对批次/供应商等商业敏感信息进行全面屏蔽'],
+    ];
+    for (const row of stSeeds) {
+      stInsert.run(...row);
+    }
+  }
+}
