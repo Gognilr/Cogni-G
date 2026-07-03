@@ -278,6 +278,21 @@ app.whenReady().then(async () => {
     await t('getSubgraph 2跳', ()=>{ const s=graphRepo.getSubgraph(nid1,2,1); assert(s.nodes.length>0); });
     await t('getStats 正确',   ()=>{ const s=graphRepo.getStats(); assertGt(s.nodeCount,0); assertGt(s.edgeCount,0); });
     await t('linkedFieldCode 绑定', ()=>assertEq(graphRepo.getNode(nid1).linked_field_code,'TEMP_01'));
+    // W3-7：field_code 全局唯一 DB 约束 backstop（铁律#8 从应用层固化到 DB 层）
+    await t('W3-7 idx_node_metrics_field 为 UNIQUE 索引', ()=>{
+      const idx=db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_node_metrics_field'").get();
+      assert(idx && /UNIQUE/i.test(idx.sql||''),'预期 idx_node_metrics_field 为 UNIQUE 索引（v3 迁移创建）');
+    });
+    await t('W3-7 同 field_code 跨节点绑定被 DB 阻断', ()=>{
+      graphRepo.upsertField({field_code:'w37_uniq_probe',field_name:'W37唯一性探针'});
+      graphRepo.bindMetric({node_id:nid1,field_code:'w37_uniq_probe'});
+      let threw=false;
+      try{ graphRepo.bindMetric({node_id:nid2,field_code:'w37_uniq_probe'}); }catch(e){ threw=true; }
+      // 清理（无论是否抛错都还原，避免污染后续段）
+      try{ db.prepare("DELETE FROM cp_graph_node_metrics WHERE field_code='w37_uniq_probe'").run(); }catch(e){}
+      try{ db.prepare("DELETE FROM field_dictionary WHERE field_code='w37_uniq_probe'").run(); }catch(e){}
+      assert(threw,'跨节点重复 field_code 应被 DB 全局唯一索引阻断');
+    });
   }
   if(!graphRag||!graphRepo){ skip('graphRag 未加载'); }
   else{
@@ -4338,6 +4353,54 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S74 V4.0 C2 价值优化任务类型 ══════════════════════════════════════════
+  // 零 schema：task_type 增 profit_max/energy_min/cost_min → 任务可建 / 提示词按类型命中 /
+  // 策略脱敏模板激活白名单随 TaskType 枚举自动接纳（VALID_ACTIVATION_TASK_TYPES）。
+  section('S74 V4.0 C2 价值优化任务类型（三类可建 / 提示词命中 / 激活白名单接纳）');
+  {
+    const ECON_TYPES = ['profit_max', 'energy_min', 'cost_min'];
+    if (!taskRepo || !promptRepo || !auditRepo) {
+      for (let _i = 0; _i < 3; _i++) skip('S74 依赖缺失');
+    } else {
+      await t('S74-1 三类经济任务可创建且 task_type 正确落库', () => {
+        for (const tt of ECON_TYPES) {
+          const tk = taskRepo.createTask({ task_name: 'S74-' + tt, task_type: tt, task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'econ opt' });
+          assertNotNull(tk && tk.id, tt + ' 任务应创建');
+          const got = taskRepo.getTaskById(tk.id);
+          assertEq(got.task_type, tt, 'task_type 应原样落库（自由 TEXT）');
+        }
+      });
+
+      await t('S74-2 提示词按 task_type 命中三类经济领域 seed 模板', () => {
+        // 测试环境默认不跑 initializeSeedData（S17 内置模板 0 个）；此处显式载入验证 C2 三条 seed。
+        try { require(path.join(R, 'dist/services/seed-data')).initializeSeedData(); } catch (e) { /* 幂等，忽略 */ }
+        for (const tt of ECON_TYPES) {
+          const tpls = promptRepo.listPromptTemplates({ task_type: tt });
+          assertArr(tpls, 1, tt + ' 应有至少一条提示词模板');
+          assert(tpls.some(x => x.template_code === tt), tt + ' 应命中同名 seed 模板');
+        }
+      });
+
+      await t('S74-3 策略模板激活白名单接纳经济类型、拒绝非法类型', () => {
+        // 建真实脱敏策略模板供 FK（strategy_template_activations.template_id → desensitization_strategy_templates.id）
+        const tpl = auditRepo.createStrategyTemplate({
+          template_code: 'S74_TPL', template_name: 'S74脱敏模板', scenario_type: 'general',
+          description: 'C2 白名单测试', enabled: true, rule_ids: [],
+        });
+        assertNotNull(tpl && tpl.id, '应建出策略模板');
+        // 合法：经济类型通过白名单并 UPSERT 成功
+        auditRepo.activateTemplateForTaskType('profit_max', tpl.id, 'S74');
+        assertEq(auditRepo.getActiveTemplateIdForTaskType('profit_max'), tpl.id, 'profit_max 激活应生效');
+        auditRepo.deactivateTemplateForTaskType('profit_max');
+        // 非法：越界 task_type 阻断式报错（不静默落库）
+        let threw = false;
+        try { auditRepo.activateTemplateForTaskType('bogus_type_x', tpl.id, 'S74'); }
+        catch (e) { threw = /非法任务类型/.test(String(e.message)); }
+        assert(threw, '非法 task_type 应抛白名单错误');
+      });
+    }
+  }
+
   // ══ S71 V4.0 A2 经济核算底座 ══════════════════════════════════════════════
   // economic-calc-service：计价四表 / 三表三正确列取值 / 单位对齐 / 分装置聚合 / 缺价降级。
   section('S71 V4.0 A2 经济核算底座（calcForTask / energyByArea / 缺价与换算降级）');
@@ -4505,6 +4568,414 @@ app.whenReady().then(async () => {
         assert(rows.length >= 2, '应至少回看两条快照');
         assertEq(rows[0].id, second.id, '最新快照应排在最前');
         assert(rows.every(r => r.task_id === tid72), 'listSnapshots 只返回当前任务快照');
+      });
+    }
+  }
+
+  // ══ S73 V4.0 C1 经济脱敏（定级 / P0 屏蔽 / 金丝雀扩种）══════════════════════
+  section('S73 V4.0 C1 经济脱敏（C 类定级 / P0 屏蔽 / 金丝雀扩种）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let pl73 = null, canary73 = null;
+    try { ({ desensitizationPipeline: pl73 } = require(path.join(R, 'dist/services/desensitization-pipeline'))); } catch (_) { /* skip */ }
+    try { canary73 = require(path.join(R, 'dist/services/outbound-canary-service')); } catch (_) { /* skip */ }
+    if (!zdb || !pl73 || !canary73) {
+      for (let _i = 0; _i < 3; _i++) skip('S73 desensitizationPipeline / outbound-canary-service 不可用');
+    } else {
+      const stamp73 = Date.now();
+      const econField73 = 'S73_ECON_' + stamp73;
+      const linkField73 = 'S73_LINK_' + stamp73;
+      const normalField73 = 'S73_NORMAL_' + stamp73;
+      const activePrice73 = 730001.23;
+      const inactivePrice73 = 730002.34;
+      const latestMargin73 = 730003.45;
+      const oldMargin73 = 730004.56;
+      let task73;
+
+      await t('S73-1 一键经济字段定级：field_economics/econ_field_links → C 类 + enabled=1，禁用被阻断', () => {
+        const insDict73 = zdb.prepare(`
+          INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, updated_at)
+          VALUES (?, ?, ?, ?, datetime('now'))
+        `);
+        insDict73.run(econField73, '经济系数字段', 'process', 'CNY/t');
+        insDict73.run(linkField73, '价格绑定字段', 'raw_material', 'kg');
+        insDict73.run(normalField73, '普通字段', 'process', 'kg');
+        zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES (?, 'per_unit_change', ?, 'CNY')").run(econField73, 730000.12);
+        zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, 'raw', ?, 'kg')").run('s73_raw', 'S73原料');
+        zdb.prepare("INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, 's73_raw', 'consume')").run(linkField73);
+        zdb.prepare(`
+          INSERT INTO field_classification
+            (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled)
+          VALUES (?, 'process', 'B', 0, 1, 'pre-disabled', datetime('now'), 0)
+          ON CONFLICT(field_code) DO UPDATE SET classification='B', external_send_allowed=1, enabled=0
+        `).run(econField73);
+
+        const marked = auditRepo.markEconomicFieldsConfidential();
+        assert(marked.field_codes.includes(econField73), 'field_economics 字段应被标记');
+        assert(marked.field_codes.includes(linkField73), 'econ_field_links 字段应被标记');
+        const econCls = auditRepo.getFieldClassification(econField73);
+        const linkCls = auditRepo.getFieldClassification(linkField73);
+        assertEq(econCls.classification, 'C', '经济系数字段应为 C 类');
+        assertEq(econCls.external_send_allowed, 0, '经济系数字段应禁止外发');
+        assertEq(econCls.enabled, 1, '经济系数字段必须保持 enabled=1');
+        assertEq(linkCls.classification, 'C', '价格绑定字段应为 C 类');
+        assertEq(linkCls.enabled, 1, '价格绑定字段必须保持 enabled=1');
+        const listRow = auditRepo.listFieldClassifications().find(r => r.field_code === econField73);
+        assert(listRow && listRow.is_economic_secret === 1, '列表应带 is_economic_secret 标识');
+        let blocked = false;
+        try { auditRepo.setFieldClassificationEnabled(econField73, false); } catch (e) { blocked = /经济机密字段/.test(String(e.message || e)); }
+        assert(blocked, '禁用经济机密字段应被服务端阻断');
+      });
+
+      await t('S73-2 经济 C 类字段进入任务包 → P0_BLOCK，原值不出现在脱敏输出', () => {
+        const tr = taskRepo.createTask({ task_name: 'S73经济脱敏', task_type: 'current_optimization', task_source: 'manual_create', confidentiality_level: 'normal', target_summary: 't', creator_name: 'S73' });
+        task73 = tr.id;
+        const pkg = { layer3_process_dynamic: [{ area_code: 'A', stages: [{ stage_code: 'S', units: [{ unit_code: 'U', metrics: [
+          { field_code: econField73, field_name: '经济机密', actual_value: 731234.56, setpoint_value: 731235.56, average_value: 731236.56, max_value: 731237.56, min_value: 731238.56, is_external_send: 1 },
+          { field_code: normalField73, field_name: '普通字段', actual_value: 12.34, is_external_send: 1 },
+        ]}]}]}]};
+        const out = pl73.desensitize(task73, pkg, {});
+        const txt = JSON.stringify(out);
+        assert(!txt.includes('731234.56'), '经济字段原值不应出现在脱敏输出');
+        const m = out.layer3_process_dynamic[0].stages[0].units[0].metrics[0];
+        assertEq(m.actual_value, '[已屏蔽-核心机密]', '经济字段 actual_value 应 P0 屏蔽');
+        const row = zdb.prepare("SELECT strategy_type FROM task_field_mappings WHERE task_id=? AND original_field_code=? ORDER BY id DESC LIMIT 1").get(task73, econField73);
+        assertNotNull(row); assertEq(row.strategy_type, 'P0_BLOCK', '映射应记录 P0_BLOCK');
+      });
+
+      await t('S73-3 金丝雀扩种：激活账套价格 + 最近5条快照分量命中，非激活/旧快照不命中', () => {
+        const bookActive = Number(zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S73 active', 'CNY', 1)").run().lastInsertRowid);
+        const bookInactive = Number(zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S73 inactive', 'CNY', 0)").run().lastInsertRowid);
+        zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s73_price_active', 'raw', 'S73活跃价格', 'kg')").run();
+        zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s73_price_inactive', 'raw', 'S73非活跃价格', 'kg')").run();
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(bookActive, 's73_price_active', activePrice73, 'kg');
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(bookInactive, 's73_price_inactive', inactivePrice73, 'kg');
+
+        for (let i = 0; i < 6; i++) {
+          zdb.prepare(`
+            INSERT INTO econ_calc_snapshots
+              (task_id, book_id, raw_cost, energy_cost, product_revenue, gross_margin, breakdown_json, sha256, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+          `).run(
+            task73, bookActive,
+            1000 + i, 2000 + i, 3000 + i,
+            i === 0 ? oldMargin73 : (latestMargin73 + i),
+            '{}', 's73hash' + i, '-' + (6 - i) + ' minutes'
+          );
+        }
+
+        const inv = canary73.buildInventory(task73);
+        const activeHit = canary73.scanOutboundText('active price ' + activePrice73, inv);
+        assert(!activeHit.clean && activeHit.hits.some(h => h.field_code === 'econ_price:s73_price_active'), '激活账套价格应命中金丝雀');
+        const inactiveHit = canary73.scanOutboundText('inactive price ' + inactivePrice73, inv);
+        assert(inactiveHit.clean, '非激活账套价格不应播种');
+        const latestHit = canary73.scanOutboundText('latest margin ' + (latestMargin73 + 5), inv);
+        assert(!latestHit.clean && latestHit.hits.some(h => String(h.field_code).indexOf('gross_margin') !== -1), '最近快照毛利应命中');
+        const oldHit = canary73.scanOutboundText('old margin ' + oldMargin73, inv);
+        assert(oldHit.clean, '超过最近5条的旧快照分量不应播种');
+      });
+    }
+  }
+
+  // ══ S75 V4.0 C3 AI 建议经济影响评估 ═══════════════════════════════════════
+  section('S75 V4.0 C3 AI 建议经济影响评估（边际收益 / 成本变化 / 风险等级）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let econCalc75 = null;
+    try { ({ economicCalcService: econCalc75 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !econCalc75 || !taskRepo || !recommendRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S75 依赖缺失');
+    } else {
+      const stamp75 = Date.now();
+      const field75 = 'S75_YIELD_' + stamp75;
+      const noCoeff75 = 'S75_NOCOEFF_' + stamp75;
+
+      function mkS75Task(name, fieldCode, actualValue) {
+        const tk = taskRepo.createTask({ task_name: name, task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S75', target_summary: 'econ impact' });
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'S75A', 'S75装置区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'S75S', 'S75工段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'S75U', 'S75单元', 'reactor', 0);
+        zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, updated_at) VALUES (?,?,?,?,datetime(\'now\'))').run(fieldCode, fieldCode, 'process', 'pct');
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, fieldCode, fieldCode, actualValue);
+        return tk.id;
+      }
+
+      await t('S75-1 建议幅度 × 字段经济系数 → 预计收益/成本变化，低风险通过', () => {
+        const tid = mkS75Task('S75边际收益', field75, 10);
+        zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES (?, 'per_unit_change', ?, 'CNY')").run(field75, 25);
+        recommendRepo.saveRecommendations(tid, [{
+          recommendation_code: 'S75-R1', recommendation_type: 'process_adjustment', goal_type: 'efficiency_target',
+          goal_text: '提升收率', action_target_type: 'metric', action_target_code: field75, action_target_name: 'S75收率',
+          action_direction: 'increase', suggested_range_min: 12, suggested_range_max: 14, unit: 'pct',
+          priority_level: 'high', risk_level: 'low', model_reasoning_summary: 'S75', confidence_level: 'high',
+          physics_check_passed: 1
+        }]);
+        const rec = recommendRepo.listRecommendationsByTask(tid).find(r => r.recommendation_code === 'S75-R1');
+        assertNotNull(rec, '建议应已保存');
+        const impact = econCalc75.marginalImpact(rec.id);
+        assertEq(impact.deltaProfit, 75, '中点 13 - 当前 10 = 3；3×25=75');
+        assertEq(impact.deltaCost, -75, '成本变化与收益变化反向');
+        assertEq(impact.riskLevel, 'low', '物理校验通过且 low 风险 → low');
+        assertEq(impact.fieldImpacts[0].delta, 3, '字段 delta 正确');
+      });
+
+      await t('S75-2 未配置经济系数 → 影响待量化，不伪造收益', () => {
+        const tid = mkS75Task('S75待标注', noCoeff75, 50);
+        recommendRepo.saveRecommendations(tid, [{
+          recommendation_code: 'S75-R2', recommendation_type: 'process_adjustment', goal_type: 'cost_target',
+          goal_text: '降低消耗', action_target_type: 'metric', action_target_code: noCoeff75, action_target_name: 'S75未配字段',
+          action_direction: 'decrease', suggested_range_min: 45, suggested_range_max: 45, unit: 'pct',
+          priority_level: 'medium', risk_level: 'medium', model_reasoning_summary: 'S75', confidence_level: 'medium'
+        }]);
+        const rec = recommendRepo.listRecommendationsByTask(tid).find(r => r.recommendation_code === 'S75-R2');
+        assertNotNull(rec, '建议应已保存');
+        const impact = econCalc75.marginalImpact(rec.id);
+        assertEq(impact.deltaProfit, null, '缺系数时不返回伪收益');
+        assertEq(impact.deltaCost, null, '缺系数时不返回伪成本');
+        assert(impact.basis.some(x => x.indexOf('未配置经济系数') >= 0), 'basis 应指出缺少经济系数');
+        assertEq(impact.riskLevel, 'mid', 'medium/未知物理校验 → mid');
+      });
+    }
+  }
+
+  // ══ S76 V4.0 A4 What-if 利润推演 ═════════════════════════════════════════════
+  section('S76 V4.0 A4 What-if 利润推演（虚拟覆盖 / 系数降级 / ML 嵌套覆盖）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let whatIf76 = null, econCalc76 = null;
+    try { ({ whatIfService: whatIf76 } = require(path.join(R, 'dist/services/whatif-service'))); } catch (e) { /* skip */ }
+    try { ({ economicCalcService: econCalc76 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !whatIf76 || !econCalc76 || !taskRepo) {
+      for (let _i = 0; _i < 4; _i++) skip('S76 依赖缺失');
+    } else {
+      const stamp76 = Date.now();
+      const book76 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S76账套','CNY',1)").run().lastInsertRowid;
+      zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s76_prod','product','S76产品','t')").run();
+      zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s76_energy','energy','S76电力','kWh')").run();
+      zdb.prepare("INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, 's76_prod', 100, 't')").run(book76);
+      zdb.prepare("INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, 's76_energy', 0.5, 'kWh')").run(book76);
+      zdb.prepare("INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES ('s76_y','s76_prod','output')").run();
+      zdb.prepare("INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES ('s76_energy_kwh','s76_energy','consume')").run();
+      zdb.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, safe_range_min, safe_range_max, updated_at) VALUES ('s76_x1','S76温度','process','C',0,20,datetime('now'))").run();
+      zdb.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, updated_at) VALUES ('s76_y','S76产量','product','t',datetime('now'))").run();
+      zdb.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, updated_at) VALUES ('s76_energy_kwh','S76电耗','process','kWh',datetime('now'))").run();
+      zdb.prepare("INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES ('s76_x1','S76温度',0,20,'C',1)").run();
+      zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES ('s76_x1','per_unit_change',40,'CNY')").run();
+
+      function mkS76Task(name, processCode) {
+        const tk = taskRepo.createTask({ task_name: name, task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S76', target_summary: 'whatif' });
+        if (processCode) zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(processCode, tk.id);
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'S76A', 'S76装置区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'S76S', 'S76工段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'S76U', 'S76单元', 'reactor', 0);
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, 's76_x1', 'S76温度', 5, 'C');
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, 's76_energy_kwh', 'S76电耗', 100, 'kWh');
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)').run(tk.id, 's76_y', 'S76产量', 10, 't');
+        return tk.id;
+      }
+
+      await t('S76-1 calcWithOverrides：虚拟覆盖重算经济值且不写回任务值', () => {
+        const tid = mkS76Task('S76虚拟核算', null);
+        const base = econCalc76.calcForTask(tid, Number(book76));
+        assertEq(base.product_revenue, 1000, 'base 产品收入 10t*100');
+        assertEq(base.energy_cost, 50, 'base 电耗 100kWh*0.5');
+        const next = econCalc76.calcWithOverrides(tid, { s76_y: 12, s76_energy_kwh: 80 }, Number(book76));
+        assertEq(next.product_revenue, 1200, '虚拟产品收入 12t*100');
+        assertEq(next.energy_cost, 40, '虚拟电耗 80kWh*0.5');
+        assertEq(next.gross_margin - base.gross_margin, 210, '利润差 = +200 收入 +10 能耗节约');
+        const row = zdb.prepare("SELECT actual_value FROM task_process_metric_values WHERE task_id=? AND field_code='s76_energy_kwh'").get(tid);
+        assertEq(row.actual_value, 100, '任务实测值不得被 What-if 写回');
+      });
+
+      await t('S76-2 无 process_code：不调 ML，按 field_economics 系数估算利润差', async () => {
+        const tid = mkS76Task('S76系数降级', null);
+        const res = await whatIf76.run({ taskId: tid, overrides: { s76_x1: 8 }, bookId: Number(book76) });
+        assertEq(res.deltaProfit, 120, '(8-5)*40 = 120');
+        assertEq(Object.keys(res.predicted).length, 0, '无工艺模型时不应伪造预测目标');
+        assert(res.warnings.some(w => /无工艺模型/.test(w)), '应提示系数估算降级');
+      });
+
+      await t('S76-3 whatifFields：滑杆范围优先取 industrial_limits', () => {
+        const tid = mkS76Task('S76字段范围', null);
+        const fields = whatIf76.listAdjustableFields(tid);
+        const f = fields.find(x => x.fieldCode === 's76_x1');
+        assertNotNull(f, '应返回可调工艺字段');
+        assertEq(f.minValue, 0, 'min 取 industrial_limits');
+        assertEq(f.maxValue, 20, 'max 取 industrial_limits');
+        assertEq(f.rangeSource, 'industrial_limits', 'rangeSource 标记');
+      });
+
+      const mlOnline76 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
+      if (!mlBridge || !mlOnline76) {
+        skip('ml_server 离线，跳过 S76 What-if ML 端到端');
+      } else {
+        const PC = 'S76_PC_' + stamp76;
+        const sleep76 = ms => new Promise(r => setTimeout(r, ms));
+        await mlBridge.clearMLData(PC).catch(() => {});
+        await mlBridge.setSchema(['s76_x1'], ['s76_y'], undefined, undefined, undefined, undefined, PC);
+        const samples76 = [];
+        for (let i = 0; i < 50; i++) samples76.push({ s76_x1: i % 20, s76_y: 2 * (i % 20) });
+        await mlBridge.trainFromSamples(samples76, PC);
+        {
+          const t0 = Date.now();
+          while (Date.now() - t0 < 60000) {
+            const st = await mlBridge.getTrainStatus(PC);
+            if (st && st.status !== 'training' && st.model_loaded) break;
+            await sleep76(1000);
+          }
+        }
+
+        await t('S76-4 ML 在线：嵌套 layer3 覆盖 + predictEphemeral 产出经济差量', async () => {
+          const tid = mkS76Task('S76ML推演', PC);
+          const res = await whatIf76.run({ taskId: tid, overrides: { s76_x1: 8 }, bookId: Number(book76) });
+          assert(typeof res.predicted.s76_y === 'number' && isFinite(res.predicted.s76_y), '应返回 s76_y 预测');
+          assert(res.predicted.s76_y > 12, `覆盖 s76_x1=8 后预测应明显高于基线，实际 ${res.predicted.s76_y}`);
+          assert(res.deltaProfit > 100, `预测产量进入经济核算后应带来正利润差，实际 ${res.deltaProfit}`);
+          const saved = zdb.prepare('SELECT COUNT(*) AS n FROM ml_prediction_results WHERE task_id=?').get(tid);
+          assertEq(saved.n, 0, 'predictEphemeral 不应落库覆盖任务基线预测');
+        });
+        await mlBridge.clearMLData(PC).catch(() => {});
+      }
+    }
+  }
+
+  // ══ S77 V4.0 A5 原料替代经济评估（候选 CRUD / 单价替换 / 品质惩罚）══════
+  section('S77 V4.0 A5 原料替代经济评估（候选 CRUD / 单价替换 / 品质惩罚）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let material77 = null;
+    try { ({ materialSubstitutionService: material77 } = require(path.join(R, 'dist/services/material-substitution-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !material77 || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S77 依赖缺失');
+    } else {
+      const stamp77 = Date.now();
+      const rawItem77 = 's77_raw_' + stamp77;
+      const prodItem77 = 's77_prod_' + stamp77;
+      const rawField77 = 's77_raw_qty_' + stamp77;
+      const prodField77 = 's77_prod_qty_' + stamp77;
+      const qualityField77 = 's77_quality_' + stamp77;
+      const book77 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S77账套','CNY',1)").run().lastInsertRowid;
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(rawItem77, 'raw', 'S77原料', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(prodItem77, 'product', 'S77产品', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(book77, rawItem77, 100, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(book77, prodItem77, 200, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(rawField77, rawItem77, 'consume');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(prodField77, prodItem77, 'output');
+      graphRepo.upsertField({ field_code: rawField77, field_name: 'S77原料量', field_category: 'raw_material', unit: 't' });
+      graphRepo.upsertField({ field_code: prodField77, field_name: 'S77产量', field_category: 'product', unit: 't' });
+      graphRepo.upsertField({ field_code: qualityField77, field_name: 'S77品质代理', field_category: 'process', unit: 'score' });
+      zdb.prepare('INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES (?, ?, ?, ?)').run(qualityField77, 'per_unit_change', 20, 'CNY');
+
+      function mkS77Task() {
+        const tk = taskRepo.createTask({ task_name: 'S77原料替代', task_type: 'cost_min', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S77', target_summary: 'material substitution' });
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tk.id, rawItem77, 'S77原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit) VALUES (?,?,?,?,?,?)').run(tk.id, rm.lastInsertRowid, rawField77, 'S77原料量', 10, 't');
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)').run(tk.id, prodField77, 'S77产量', 10, 't');
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'S77A', 'S77装置区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'S77S', 'S77工段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'S77U', 'S77单元', 'reactor', 0);
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, qualityField77, 'S77品质代理', 10, 'score');
+        return tk.id;
+      }
+
+      let altId77 = null;
+      await t('S77-1 候选原料 CRUD：只允许 raw 条目，品质 JSON 归一化', () => {
+        altId77 = material77.upsertAlternative({
+          item_code: rawItem77,
+          alt_name: 'S77低价低质候选',
+          unit_price: 95,
+          quality_json: JSON.stringify({ [qualityField77]: 5, ignored_text: 'bad' }),
+          note: 'S77',
+        }).id;
+        const rows = material77.listAlternatives(rawItem77);
+        const row = rows.find(x => x.id === altId77);
+        assertNotNull(row, '应能读回候选原料');
+        assertEq(row.quality_fields_count, 1, '非数值品质字段应被过滤');
+        let rejected = false;
+        try {
+          material77.upsertAlternative({ item_code: prodItem77, alt_name: '错误候选', unit_price: 1, quality_json: null });
+        } catch (_e) {
+          rejected = true;
+        }
+        assert(rejected, '非 raw 条目不得作为原料替代对象');
+      });
+
+      await t('S77-2 evaluate：候选单价降低但品质惩罚后毛利符号正确', async () => {
+        const tid = mkS77Task();
+        const res = await material77.evaluate(tid, altId77, Number(book77));
+        assertEq(res.base.raw_cost, 1000, '基线原料成本 10t*100');
+        assertEq(res.base.product_revenue, 2000, '基线产品收入 10t*200');
+        assertEq(res.base.gross_margin, 1000, '基线毛利 2000-1000');
+        assertEq(res.alt.raw_cost, 950, '候选单价替换后原料成本 10t*95');
+        assertEq(res.deltaMargin, -50, '低价节约 50 但品质惩罚 -100 → 毛利 -50');
+        assertEq(res.verdict, 'worse', '综合差量为负应判定更差');
+        assertEq(res.predictedQualityDelta[qualityField77], -5, '品质覆盖变化应保留');
+      });
+    }
+  }
+
+  // ══ S85 V4.0 C4 黄金批次经济增强（动态经济列 / 切账套变值）═══════════════
+  section('S85 V4.0 C4 黄金批次经济增强（动态经济列 / 切账套变值）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let econCalc85 = null, gbRepo85 = null;
+    try { ({ economicCalcService: econCalc85 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    try { ({ goldenBatchRepository: gbRepo85 } = require(path.join(R, 'dist/repositories/golden-batch-repository'))); } catch (e) { /* skip */ }
+    if (!zdb || !econCalc85 || !gbRepo85 || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S85 依赖缺失');
+    } else {
+      const stamp85 = Date.now();
+      const rawItem85 = 's85_raw_' + stamp85;
+      const prodItem85 = 's85_prod_' + stamp85;
+      const rawField85 = 's85_raw_qty_' + stamp85;
+      const prodField85 = 's85_prod_qty_' + stamp85;
+      const bookA85 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S85账套A','CNY',1)").run().lastInsertRowid;
+      const bookB85 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S85账套B','CNY',0)").run().lastInsertRowid;
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(rawItem85, 'raw', 'S85原料', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(prodItem85, 'product', 'S85产品', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(bookA85, rawItem85, 20, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(bookA85, prodItem85, 50, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(bookB85, rawItem85, 30, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(bookB85, prodItem85, 60, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(rawField85, rawItem85, 'consume');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(prodField85, prodItem85, 'output');
+      graphRepo.upsertField({ field_code: rawField85, field_name: 'S85原料量', field_category: 'raw_material', unit: 't' });
+      graphRepo.upsertField({ field_code: prodField85, field_name: 'S85产量', field_category: 'product', unit: 't' });
+
+      function mkS85Task(name, rawQty, prodQty) {
+        const tk = taskRepo.createTask({ task_name: name, task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S85', target_summary: 'golden econ' });
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tk.id, rawItem85, 'S85原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit) VALUES (?,?,?,?,?,?)').run(tk.id, rm.lastInsertRowid, rawField85, 'S85原料量', rawQty, 't');
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)').run(tk.id, prodField85, 'S85产量', prodQty, 't');
+        return tk;
+      }
+
+      const good85 = mkS85Task('S85高毛利黄金批次', 5, 10);
+      const low85 = mkS85Task('S85低毛利黄金批次', 8, 10);
+      gbRepo85.pin(good85.id, 'S85优');
+      gbRepo85.pin(low85.id, 'S85低');
+
+      await t('S85-1 goldenEconRows：附加毛利、单位成本、经济评分', () => {
+        const rows = econCalc85.goldenEconRows(Number(bookA85));
+        const good = rows.find(x => x.task_id === good85.id);
+        const low = rows.find(x => x.task_id === low85.id);
+        assertNotNull(good, '应返回高毛利黄金批次');
+        assertNotNull(low, '应返回低毛利黄金批次');
+        assertEq(good.gross_margin, 400, '高毛利：收入 500 - 原料 100');
+        assertEq(good.unit_raw_cost, 10, '单位原料成本 100/10');
+        assertEq(good.unit_energy_cost, 0, '无能耗绑定时单位能耗为 0');
+        assert(good.economic_score > low.economic_score, '单位毛利更高的批次经济评分应更高');
+      });
+
+      await t('S85-2 切换账套：经济值按需重算，不写 golden_batches 冗余列', () => {
+        const rowsB = econCalc85.goldenEconRows(Number(bookB85));
+        const good = rowsB.find(x => x.task_id === good85.id);
+        assertNotNull(good, '应返回切账套后的黄金批次');
+        assertEq(good.book_id, Number(bookB85), '返回所选账套 id');
+        assertEq(good.gross_margin, 450, '账套B：收入 600 - 原料 150');
+        assertEq(good.unit_raw_cost, 15, '账套B 单位原料成本 150/10');
+        const cols = zdb.prepare("PRAGMA table_info('golden_batches')").all().map(x => x.name);
+        assert(!cols.includes('gross_margin') && !cols.includes('economic_score'), 'golden_batches 不应新增冗余经济列');
       });
     }
   }

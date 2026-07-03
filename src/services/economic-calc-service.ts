@@ -20,6 +20,7 @@
  */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { goldenBatchRepository, GoldenBatch } from '../repositories/golden-batch-repository';
 
 export interface CostLine {
   item_code: string;
@@ -67,10 +68,56 @@ export interface EconCalcSnapshotRow {
   created_at: string;
 }
 
+export type EconImpactRiskLevel = 'low' | 'mid' | 'high';
+
+export interface MarginalImpactField {
+  fieldCode: string;
+  fieldName: string | null;
+  currentValue: number | null;
+  suggestedValue: number | null;
+  delta: number | null;
+  coefficient: number | null;
+  currency: string;
+  impact: number | null;
+  basis: string[];
+}
+
+export interface MarginalImpactResult {
+  recommendationId: number;
+  taskId: number;
+  deltaProfit: number | null;
+  deltaCost: number | null;
+  riskLevel: EconImpactRiskLevel;
+  basis: string[];
+  fieldImpacts: MarginalImpactField[];
+}
+
+export interface GoldenBatchEconRow extends GoldenBatch {
+  book_id: number | null;
+  currency: string;
+  raw_cost: number | null;
+  energy_cost: number | null;
+  product_revenue: number | null;
+  gross_margin: number | null;
+  output_qty: number | null;
+  unit_raw_cost: number | null;
+  unit_energy_cost: number | null;
+  gross_margin_per_output: number | null;
+  economic_score: number | null;
+  warnings: string[];
+}
+
 interface PriceRow { item_code: string; unit_price: number; unit: string | null }
 interface LinkRow {
   field_code: string; item_code: string; link_role: string;
   item_type: string; name: string; default_unit: string | null;
+}
+interface TaskValueRow { field_code: string; v: number | null }
+interface CoeffRow { value: number; currency: string | null }
+interface MarginalTarget {
+  fieldCode: string;
+  currentValue: number | null;
+  suggestedValue: number | null;
 }
 
 /** 单位归一（与 llm-tool-registry.normUnit 同口径）：小写、去空白、℃→c、去 °、²³→23 */
@@ -198,6 +245,122 @@ export class EconomicCalcService {
   }
 
   /**
+   * Recalculate economics for a task using in-memory field overrides.
+   * This is used by A4 What-if and never writes task values back to SQLite.
+   */
+  calcWithOverrides(taskId: number, overrides: Record<string, number>, bookId?: number): EconCalcResult {
+    const db = getDatabase();
+    const base = this.calcForTask(taskId, bookId);
+    const result: EconCalcResult = {
+      ...base,
+      raw_lines: base.raw_lines.map((x) => ({ ...x })),
+      energy_lines: base.energy_lines.map((x) => ({ ...x })),
+      product_lines: base.product_lines.map((x) => ({ ...x })),
+      warnings: [...base.warnings],
+    };
+
+    let book: { id: number; currency: string } | undefined;
+    if (bookId !== undefined && bookId !== null) {
+      book = db.prepare('SELECT id, currency FROM econ_price_books WHERE id = ?').get(bookId) as typeof book;
+    } else if (base.book_id !== null) {
+      book = db.prepare('SELECT id, currency FROM econ_price_books WHERE id = ?').get(base.book_id) as typeof book;
+    }
+
+    const linkStmt = db.prepare(`
+      SELECT l.field_code, l.item_code, l.link_role, i.item_type, i.name, i.default_unit
+        FROM econ_field_links l
+        JOIN econ_items i ON i.item_code = l.item_code
+       WHERE l.field_code = ?
+       LIMIT 1
+    `);
+    const priceStmt = db.prepare('SELECT item_code, unit_price, unit FROM econ_prices WHERE book_id = ? AND item_code = ?');
+    const fieldUnitStmt = db.prepare('SELECT unit FROM field_dictionary WHERE field_code = ?');
+    const nodeStmt = db.prepare(`
+      SELECT n.node_code, n.parent_area_code
+        FROM cp_graph_node_metrics m
+        JOIN cp_graph_nodes n ON n.node_id = m.node_id AND n.is_active = 1
+       WHERE m.field_code = ?
+       LIMIT 1
+    `);
+
+    for (const [fieldCode, rawValue] of Object.entries(overrides || {})) {
+      const qtyRaw = parseFloat(String(rawValue));
+      if (!fieldCode || !isFinite(qtyRaw)) continue;
+      const link = linkStmt.get(fieldCode) as LinkRow | undefined;
+      if (!link) continue;
+
+      const price = book ? (priceStmt.get(book.id, link.item_code) as PriceRow | undefined) : undefined;
+      const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null } | undefined;
+      const fieldUnit = (fieldUnitRow && fieldUnitRow.unit) ? fieldUnitRow.unit : '';
+      const priceUnit = (price && price.unit) ? price.unit : (link.default_unit || fieldUnit);
+
+      let unitPrice = 0;
+      let qty = qtyRaw;
+      if (!price) {
+        if (book) result.warnings.push(`条目「${link.name}」(${link.item_code}) 在当前账套无价格，按 0 计`);
+      } else {
+        unitPrice = price.unit_price;
+        if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
+          const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
+          if (converted === null) {
+            result.warnings.push(`字段 ${link.field_code} 单位 ${fieldUnit} 与计价单位 ${priceUnit} 不可换算，该行成本按 0 计`);
+            unitPrice = 0;
+          } else {
+            qty = converted;
+          }
+        }
+      }
+
+      const cost = this.roundMoney(qty * unitPrice);
+      const line: CostLine = {
+        item_code: link.item_code,
+        name: link.name,
+        field_code: link.field_code,
+        qty,
+        unit: priceUnit || fieldUnit,
+        unit_price: unitPrice,
+        cost,
+      };
+
+      if (link.link_role === 'output') {
+        const idx = result.product_lines.findIndex((x) => x.field_code === fieldCode);
+        const oldCost = idx >= 0 ? result.product_lines[idx].cost : 0;
+        if (idx >= 0) result.product_lines.splice(idx, 1);
+        result.product_lines.push(line);
+        result.product_revenue = this.roundMoney(result.product_revenue - oldCost + cost);
+      } else if (link.item_type === 'energy') {
+        const idx = result.energy_lines.findIndex((x) => x.field_code === fieldCode);
+        const oldCost = idx >= 0 ? result.energy_lines[idx].cost : 0;
+        if (idx >= 0) result.energy_lines.splice(idx, 1);
+        const nodeRow = nodeStmt.get(link.field_code) as { node_code: string | null; parent_area_code: string | null } | undefined;
+        result.energy_lines.push({
+          ...line,
+          node_code: nodeRow ? (nodeRow.node_code || null) : null,
+          area_code: nodeRow ? (nodeRow.parent_area_code || null) : null,
+        });
+        result.energy_cost = this.roundMoney(result.energy_cost - oldCost + cost);
+      } else {
+        const idx = result.raw_lines.findIndex((x) => x.field_code === fieldCode);
+        const oldCost = idx >= 0 ? result.raw_lines[idx].cost : 0;
+        if (idx >= 0) result.raw_lines.splice(idx, 1);
+        result.raw_lines.push(line);
+        result.raw_cost = this.roundMoney(result.raw_cost - oldCost + cost);
+      }
+    }
+
+    result.gross_margin = this.roundMoney(result.product_revenue - result.raw_cost - result.energy_cost);
+    return result;
+  }
+
+  readTaskNumericValues(taskId: number): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [fieldCode, value] of this.readTaskValues(taskId).entries()) {
+      out[fieldCode] = value;
+    }
+    return out;
+  }
+
+  /**
    * A1：锁定一次本地经济核算结果，写入防篡改快照。
    * sha256 覆盖 breakdown_json；价格/成本/利润仍只在本地库中保存，不进入外发链路。
    */
@@ -237,6 +400,76 @@ export class EconomicCalcService {
     `).all(taskId, safeLimit) as EconCalcSnapshotRow[];
   }
 
+  marginalImpact(recommendationId: number): MarginalImpactResult {
+    const db = getDatabase();
+    const rid = parseInt(String(recommendationId), 10);
+    if (!isFinite(rid)) throw new Error('recommendationId 不合法');
+
+    const rec = db.prepare('SELECT * FROM recommendations WHERE id = ?').get(rid) as any;
+    if (!rec) throw new Error(`建议 ${rid} 不存在`);
+
+    const basis: string[] = [];
+    const targets = this.extractMarginalTargets(rec);
+    if (targets.length === 0) basis.push('未找到结构化调整字段');
+
+    const taskId = parseInt(String(rec.task_id), 10);
+    const taskValues = this.readTaskValues(taskId);
+    const fieldNameStmt = db.prepare('SELECT field_name FROM field_dictionary WHERE field_code = ?');
+    const coeffStmt = db.prepare('SELECT value, currency FROM field_economics WHERE field_code = ?');
+    const fieldImpacts: MarginalImpactField[] = [];
+
+    for (const target of targets) {
+      const fieldBasis: string[] = [];
+      const currentValue = target.currentValue !== null ? target.currentValue : (taskValues.get(target.fieldCode) ?? null);
+      const suggestedValue = target.suggestedValue;
+      const coeff = coeffStmt.get(target.fieldCode) as CoeffRow | undefined;
+      const fieldRow = fieldNameStmt.get(target.fieldCode) as { field_name: string | null } | undefined;
+
+      let delta: number | null = null;
+      let impact: number | null = null;
+      if (currentValue === null) fieldBasis.push(`字段 ${target.fieldCode} 缺少当前任务值`);
+      if (suggestedValue === null) fieldBasis.push(`字段 ${target.fieldCode} 缺少建议目标值`);
+      if (!coeff) fieldBasis.push(`字段 ${target.fieldCode} 未配置经济系数`);
+
+      if (currentValue !== null && suggestedValue !== null && coeff) {
+        delta = this.roundMoney(suggestedValue - currentValue);
+        impact = this.roundMoney(delta * coeff.value);
+        fieldBasis.push(`字段 ${target.fieldCode}: Δ=${delta} × 系数=${coeff.value}`);
+      }
+
+      fieldImpacts.push({
+        fieldCode: target.fieldCode,
+        fieldName: fieldRow ? (fieldRow.field_name || null) : null,
+        currentValue,
+        suggestedValue,
+        delta,
+        coefficient: coeff ? coeff.value : null,
+        currency: coeff ? (coeff.currency || 'CNY') : 'CNY',
+        impact,
+        basis: fieldBasis,
+      });
+      basis.push(...fieldBasis);
+    }
+
+    const measurable = fieldImpacts.filter(f => f.impact !== null);
+    let deltaProfit: number | null = null;
+    let deltaCost: number | null = null;
+    if (measurable.length > 0) {
+      deltaProfit = this.roundMoney(measurable.reduce((sum, f) => sum + (f.impact || 0), 0));
+      deltaCost = this.roundMoney(-deltaProfit);
+    }
+
+    return {
+      recommendationId: rid,
+      taskId,
+      deltaProfit,
+      deltaCost,
+      riskLevel: this.estimateImpactRisk(rec, basis),
+      basis,
+      fieldImpacts,
+    };
+  }
+
   /** 仅能耗分项按装置区二次聚合（A2 分装置视图用）。area_code 为空的归入 null 组。 */
   energyByArea(taskId: number, bookId?: number): Array<{ area_code: string | null; cost: number }> {
     const calc = this.calcForTask(taskId, bookId);
@@ -248,6 +481,219 @@ export class EconomicCalcService {
     return Array.from(byArea.entries())
       .map(([area_code, cost]) => ({ area_code, cost: Math.round(cost * 100) / 100 }))
       .sort((a, b) => b.cost - a.cost);
+  }
+
+  /**
+   * C4：黄金批次经济增强。经济值按需动态计算，不写回 golden_batches，
+   * 因此切换价格账套后不会出现冗余列陈旧。
+   */
+  goldenEconRows(bookId?: number): GoldenBatchEconRow[] {
+    const batches = goldenBatchRepository.listActive();
+    const rows: Array<GoldenBatchEconRow & { _scoreBasis: number | null }> = batches.map((batch) => {
+      try {
+        const calc = this.calcForTask(batch.task_id, bookId);
+        const outputQty = this.roundQty(calc.product_lines.reduce((sum, line) => sum + line.qty, 0));
+        const hasOutput = outputQty > 0;
+        const warnings = [...calc.warnings];
+        if (!hasOutput) warnings.push('产品产出量缺失，单位成本与经济评分不可计算');
+        const unitRaw = hasOutput ? this.roundMoney(calc.raw_cost / outputQty) : null;
+        const unitEnergy = hasOutput ? this.roundMoney(calc.energy_cost / outputQty) : null;
+        const marginPerOutput = hasOutput ? this.roundMoney(calc.gross_margin / outputQty) : null;
+        return {
+          ...batch,
+          book_id: calc.book_id,
+          currency: calc.currency,
+          raw_cost: calc.raw_cost,
+          energy_cost: calc.energy_cost,
+          product_revenue: calc.product_revenue,
+          gross_margin: calc.gross_margin,
+          output_qty: hasOutput ? outputQty : null,
+          unit_raw_cost: unitRaw,
+          unit_energy_cost: unitEnergy,
+          gross_margin_per_output: marginPerOutput,
+          economic_score: null,
+          warnings,
+          _scoreBasis: marginPerOutput,
+        };
+      } catch (e) {
+        return {
+          ...batch,
+          book_id: bookId ?? null,
+          currency: 'CNY',
+          raw_cost: null,
+          energy_cost: null,
+          product_revenue: null,
+          gross_margin: null,
+          output_qty: null,
+          unit_raw_cost: null,
+          unit_energy_cost: null,
+          gross_margin_per_output: null,
+          economic_score: null,
+          warnings: [(e as Error).message],
+          _scoreBasis: null,
+        };
+      }
+    });
+
+    const basis = rows
+      .map(r => r._scoreBasis)
+      .filter((v): v is number => typeof v === 'number' && isFinite(v));
+    if (basis.length > 0) {
+      const min = Math.min(...basis);
+      const max = Math.max(...basis);
+      for (const row of rows) {
+        if (row._scoreBasis === null || !isFinite(row._scoreBasis)) {
+          row.economic_score = null;
+        } else if (max === min) {
+          row.economic_score = 100;
+        } else {
+          row.economic_score = this.roundScore(((row._scoreBasis - min) / (max - min)) * 100);
+        }
+      }
+    }
+
+    return rows.map(({ _scoreBasis, ...row }) => row);
+  }
+
+  private extractMarginalTargets(rec: any): MarginalTarget[] {
+    const targets = new Map<string, MarginalTarget>();
+    const actionField = (typeof rec.action_target_code === 'string') ? rec.action_target_code.trim() : '';
+    if (actionField) {
+      targets.set(actionField, {
+        fieldCode: actionField,
+        currentValue: null,
+        suggestedValue: this.midpoint(rec.suggested_range_min, rec.suggested_range_max),
+      });
+    }
+
+    let evidence: unknown = null;
+    try {
+      evidence = rec.evidence_fields_json ? JSON.parse(rec.evidence_fields_json) : null;
+    } catch (_e) {
+      evidence = null;
+    }
+    if (Array.isArray(evidence)) {
+      for (const item of evidence) {
+        const target = this.targetFromEvidenceItem(item);
+        if (!target) continue;
+        const existing = targets.get(target.fieldCode);
+        if (existing) {
+          if (existing.currentValue === null && target.currentValue !== null) existing.currentValue = target.currentValue;
+          if (existing.suggestedValue === null && target.suggestedValue !== null) existing.suggestedValue = target.suggestedValue;
+        } else if (target.currentValue !== null || target.suggestedValue !== null) {
+          targets.set(target.fieldCode, target);
+        }
+      }
+    }
+    return Array.from(targets.values());
+  }
+
+  private targetFromEvidenceItem(item: unknown): MarginalTarget | null {
+    if (typeof item === 'string') {
+      const fc = item.trim();
+      return fc ? { fieldCode: fc, currentValue: null, suggestedValue: null } : null;
+    }
+    if (!item || typeof item !== 'object') return null;
+    const row = item as Record<string, unknown>;
+    const fieldCode = this.firstString(row.field_code, row.fieldCode, row.code, row.field);
+    if (!fieldCode) return null;
+    const suggestedValue = this.firstNumber(
+      row.suggested_value, row.suggestedValue,
+      row.recommended_value, row.recommendedValue,
+      row.target_value, row.targetValue,
+      row.new_value, row.newValue,
+    ) ?? this.midpoint(row.suggested_range_min, row.suggested_range_max);
+    return {
+      fieldCode,
+      currentValue: this.firstNumber(
+        row.current_value, row.currentValue,
+        row.actual_value, row.actualValue,
+        row.value_number, row.valueNumber,
+        row.value,
+      ),
+      suggestedValue,
+    };
+  }
+
+  private readTaskValues(taskId: number): Map<string, number> {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT field_code, actual_value AS v
+        FROM task_process_metric_values
+       WHERE task_id = ? AND actual_value IS NOT NULL
+      UNION ALL
+      SELECT field_code, value_number AS v
+        FROM task_raw_material_metric_values
+       WHERE task_id = ? AND value_number IS NOT NULL
+      UNION ALL
+      SELECT field_code, COALESCE(actual_value_number, current_value_number) AS v
+        FROM task_product_result_values
+       WHERE task_id = ? AND COALESCE(actual_value_number, current_value_number) IS NOT NULL
+    `).all(taskId, taskId, taskId) as TaskValueRow[];
+    const out = new Map<string, number>();
+    for (const row of rows) {
+      const v = this.firstNumber(row.v);
+      if (v !== null) out.set(row.field_code, v);
+    }
+    return out;
+  }
+
+  private estimateImpactRisk(rec: any, basis: string[]): EconImpactRiskLevel {
+    const risk = (typeof rec.risk_level === 'string') ? rec.risk_level.toLowerCase() : '';
+    const verdict = (typeof rec.verification_verdict === 'string') ? rec.verification_verdict : '';
+    const physics = rec.physics_check_passed;
+    const blocked = !!(rec.block_reason && String(rec.block_reason).trim());
+    if (blocked || physics === 0 || physics === '0' || risk === 'high' || verdict === 'contradicted') {
+      basis.push('规则/物理校验存在高风险信号');
+      return 'high';
+    }
+    if (physics === null || physics === undefined || risk === 'medium' || risk === 'mid' ||
+        verdict === 'magnitude_doubt' || verdict === 'unverifiable' ||
+        rec.self_check_flag === 1 || rec.self_check_flag === '1') {
+      basis.push('规则/物理校验信号待复核');
+      return 'mid';
+    }
+    basis.push('规则/物理校验通过或未见高风险信号');
+    return 'low';
+  }
+
+  private midpoint(min: unknown, max: unknown): number | null {
+    const lo = this.firstNumber(min);
+    const hi = this.firstNumber(max);
+    if (lo !== null && hi !== null) return (lo + hi) / 2;
+    if (lo !== null) return lo;
+    if (hi !== null) return hi;
+    return null;
+  }
+
+  private firstNumber(...values: unknown[]): number | null {
+    for (const value of values) {
+      if (value === undefined || value === null || value === '') continue;
+      const n = parseFloat(String(value));
+      if (isFinite(n)) return n;
+    }
+    return null;
+  }
+
+  private firstString(...values: unknown[]): string | null {
+    for (const value of values) {
+      if (typeof value !== 'string') continue;
+      const trimmed = value.trim();
+      if (trimmed) return trimmed;
+    }
+    return null;
+  }
+
+  private roundMoney(value: number): number {
+    return Math.round(value * 100) / 100;
+  }
+
+  private roundQty(value: number): number {
+    return Math.round(value * 1000000) / 1000000;
+  }
+
+  private roundScore(value: number): number {
+    return Math.round(value * 100) / 100;
   }
 
   /**

@@ -58,7 +58,11 @@ const taskTypeLabels = {
   current_optimization: '当前优化',
   raw_material_reverse: '原料反推',
   process_reverse: '工艺反推',
-  review_diagnosis: '复盘诊断'
+  review_diagnosis: '复盘诊断',
+  // V4.0 C2 · 价值优化任务类型（经济目标，与 TaskType 枚举 / VALID_ACTIVATION_TASK_TYPES 同口径）
+  profit_max: '利润最大化',
+  energy_min: '能耗最小化',
+  cost_min: '成本最低化'
 };
 
 const taskStatusLabels = {

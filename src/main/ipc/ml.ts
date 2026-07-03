@@ -14,7 +14,7 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { getDatabase } from '../database';
-import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMlRunMode, setMlBuildInProgress, resetMlRestartCount } from '../bootstrap';
+import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMlRunMode, setMlBuildInProgress, resetMlRestartCount, setMlUserStopped, getMlStatus } from '../bootstrap';
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 
@@ -555,9 +555,20 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
+  // W4-1：查询 ML 进程状态（运行中 / 用户停止 / 重启次数 / 已达上限）
+  ipcMain.handle('ml:getStatus', () => getMlStatus());
+
+  // W4-1：用户主动停止 ML 服务（设置停止锁，exit 事件不自动拉起）
+  ipcMain.handle('ml:stop', () => {
+    setMlUserStopped(true);
+    stopMlService();
+    return { ok: true };
+  });
+
   // 手动重启 ML 服务
   ipcMain.handle('ml:restart', async () => {
     try {
+      setMlUserStopped(false); // W4-1：清除停止锁
       stopMlService();
       await new Promise(r => setTimeout(r, 800)); // 等待进程退出
       startMlService();

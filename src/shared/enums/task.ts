@@ -4,6 +4,12 @@ export enum TaskType {
   RAW_MATERIAL_REVERSE = 'raw_material_reverse',
   PROCESS_REVERSE = 'process_reverse',
   REVIEW_DIAGNOSIS = 'review_diagnosis',
+  // V4.0 C2 · 价值优化任务类型（经济目标；task_type 为自由 TEXT，零 schema 改动）。
+  // 加入本枚举即自动纳入 audit-repository.VALID_ACTIVATION_TASK_TYPES 白名单，
+  // 使策略脱敏模板可按类型激活（复核方案 C2 步骤 2「机制自动覆盖新类型」）。
+  PROFIT_MAX = 'profit_max',
+  ENERGY_MIN = 'energy_min',
+  COST_MIN = 'cost_min',
 }
 
 export enum TaskSource {

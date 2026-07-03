@@ -13,7 +13,7 @@ async function renderBackup() {
   var s = {};
   try { s = await window.api.setting.getAll(); } catch (e) { /* ignore */ }
   var autoBackupHours = s.auto_backup_hours || '0';
-  var backupRetention = s.backup_retention_count || '10';
+  var backupRetention = s.backup_retention_count || '7';
   var backupPath      = s.backup_path || '';
   // 问题#16：统一备份密码是否已设置
   var hasBackupPwd = false;
@@ -92,15 +92,12 @@ async function renderBackup() {
       bkTabHtml2('autoconfig', [{ id: 'autoconfig', label: t('自动备份配置') }, { id: 'password', label: t('备份密码') }]) +
       // 自动备份配置 panel
       '<div id="bkPanel2_autoconfig">' +
-        '<div class="card-subtitle" style="margin-bottom:10px">' + t('定时快照数据库，使用统一备份密码加密，存放于备份目录，用于防止意外数据丢失（需先设置备份密码）') + '</div>' +
+        '<div class="card-subtitle" style="margin-bottom:10px">' + t('事件驱动快照：启用后在每日首次启动和退出应用时自动备份，无需轮询定时器（需先设置备份密码）') + '</div>' +
         '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border)">' +
-          '<div class="settings-label"><span>' + t('自动备份间隔') + '</span><span>' + t('0 表示不启用；启用后每隔指定时间自动备份一次') + '</span></div>' +
+          '<div class="settings-label"><span>' + t('自动备份') + '</span><span>' + t('启用后每日首启和退出时自动备份一次') + '</span></div>' +
           '<select class="form-select" style="width:140px" onchange="saveSetting(\'auto_backup_hours\',this.value)">' +
             backupSelOpt('0',  autoBackupHours, t('不启用')) +
-            backupSelOpt('1',  autoBackupHours, t('每 1 小时')) +
-            backupSelOpt('6',  autoBackupHours, t('每 6 小时')) +
-            backupSelOpt('12', autoBackupHours, t('每 12 小时')) +
-            backupSelOpt('24', autoBackupHours, t('每天')) +
+            backupSelOpt('1',  autoBackupHours, t('启用')) +
           '</select>' +
         '</div>' +
         '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border)">' +

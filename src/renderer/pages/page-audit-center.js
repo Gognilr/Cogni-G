@@ -383,6 +383,7 @@ async function renderAuditCenter() {
           '<div class="card-subtitle" style="margin-top:4px;color:var(--text-muted)">' + t('本矩阵已随系统内置预制（新装自动写入，无需手动填写）；如需为自定义字段调整分级可直接在下表编辑。') + '</div>' +
         '</div>' +
         '<div style="display:flex;gap:8px">' +
+          '<button class="btn btn-outline btn-sm" onclick="markEconomicFieldsConfidential()" title="' + t('将经济系数和价格账套绑定字段批量标为 C 类，不允许外发') + '">' + icon('lock', { size: 13 }) + ' ' + t('标记经济字段') + '</button>' +
           '<button class="btn btn-outline btn-sm" onclick="suggestFieldClassifications()" title="' + t('按字段类目与标准类型自动推断 A/B/C 分级，专家复核后一键应用') + '">' + t('智能推断分级') + '</button>' +
           '<button class="btn btn-outline btn-sm" onclick="exportFieldSafetyTemplate()" title="' + t('导出含全部字典字段的 CSV，用 Excel 批量填分级与物理极值后再导入') + '">' + t('导出填表模板') + '</button>' +
           '<button class="btn btn-outline btn-sm" onclick="importFieldSafetyCsv()" title="' + t('选择已填好的 CSV，批量写入字段分级 + 物理极值') + '">' + t('批量导入') + '</button>' +
@@ -651,6 +652,10 @@ function _renderClsMatrix() {
           var extColor = f.external_send_allowed ? 'var(--success)' : 'var(--danger)';
           var restoreOk = f.restore_whitelist ? '✓' : '—';
           var restoreColor = f.restore_whitelist ? 'var(--success)' : 'var(--text-muted)';
+          var isEconomicSecret = f.is_economic_secret === 1 || f.is_economic_secret === true;
+          var economicBadge = isEconomicSecret
+            ? '<span class="tag tag-danger" style="display:inline-flex;align-items:center;gap:4px;font-size:calc(10px * var(--font-scale))">' + icon('lock', { size: 11 }) + t('经济机密·永不出境') + '</span>'
+            : '';
           var viewBtn = cls === 'C'
             ? '<button class="btn btn-outline btn-sm" onclick="viewCFieldOriginalValue(' + JSON.stringify(f.field_code) + ')" ' +
               'style="font-size:calc(10px * var(--font-scale));padding:2px 8px;border-color:var(--danger);color:var(--danger)">' + t('查看原值') + '</button>'
@@ -660,7 +665,7 @@ function _renderClsMatrix() {
             'style="font-size:calc(10px * var(--font-scale));padding:2px 8px">' + t('编辑') + '</button>';
           // 启用/禁用切换（与脱敏规则一致）：禁用后该分级在脱敏管道中视为未配置、回退默认策略
           var toggleBtn = '<button class="btn btn-' + (isEnabled ? 'outline' : 'primary') + ' btn-sm" ' +
-            'onclick="toggleFieldClassificationEnabled(' + fJson + ',' + (isEnabled ? 1 : 0) + ',' + (f.external_send_allowed ? 1 : 0) + ')" ' +
+            'onclick="toggleFieldClassificationEnabled(' + fJson + ',' + (isEnabled ? 1 : 0) + ',' + (f.external_send_allowed ? 1 : 0) + ',' + (isEconomicSecret ? 1 : 0) + ')" ' +
             'style="font-size:calc(10px * var(--font-scale));padding:2px 8px">' + (isEnabled ? t('禁用') : t('启用')) + '</button>';
           var delBtn = '<button class="btn btn-danger btn-sm" onclick="deleteFieldClassificationRow(' + fJson + ')" ' +
             'style="font-size:calc(10px * var(--font-scale));padding:2px 8px">' + t('删除') + '</button>';
@@ -669,7 +674,7 @@ function _renderClsMatrix() {
           var disabledTag = isEnabled ? '' : '<span style="margin-left:6px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('（已禁用）') + '</span>';
           html += '<tr' + rowStyle + '>' +
             '<td style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.field_code) + disabledTag + '</td>' +
-            '<td>' + escapeHtml(f.field_name || f.field_code) + '</td>' +
+            '<td><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + escapeHtml(f.field_name || f.field_code) + economicBadge + '</div></td>' +
             '<td>' + escapeHtml(t(fieldCategoryLabels[f.field_category]) || f.field_category || '—') + '</td>' +
             '<td style="color:' + extColor + ';font-weight:600">' + extAllowed + '</td>' +
             '<td style="color:' + restoreColor + '">' + restoreOk + '</td>' +
@@ -780,6 +785,24 @@ window._saveFieldClassification = async function() {
   }
 };
 
+window.markEconomicFieldsConfidential = function() {
+  showConfirmModal(
+    t('将把字段经济系数和价格账套绑定字段批量标为 C 类，并强制保持启用。价格、成本、毛利等经济值将进入本地 P0 屏蔽与金丝雀兜底。确定执行吗？'),
+    async function() {
+      try {
+        var res = await window.api.field.markEconomicConfidential();
+        if (res && res.ok === false) { showToast(res.errorMsg || res.error || t('经济字段定级失败'), 'error'); return; }
+        var d = (res && res.data) || {};
+        showToast(t('经济字段已标记：') + (d.count || 0) + t(' 个字段'), 'success', 6000);
+        _loadFieldClassificationMatrix();
+      } catch (e) {
+        showToast(t('经济字段定级失败：') + String(e), 'error');
+      }
+    },
+    true
+  );
+};
+
 window.deleteFieldClassificationRow = function(fieldCode) {
   showConfirmModal(t('确定删除字段「') + fieldCode + t('」的分级配置？删除后该字段将按默认 B 类处理。'), async function() {
     try {
@@ -796,7 +819,7 @@ window.deleteFieldClassificationRow = function(fieldCode) {
 // 字段分级启用/禁用切换（与脱敏规则一致）。禁用后该分级在脱敏管道中视为"未配置"、回退默认策略。
 // 安全闸：禁用一条「不可外发」（external_send_allowed=0，即 C 类强制屏蔽）的分级，会使该字段
 // 失去强制屏蔽、按默认策略放开外发——故对这种情况强制二次确认警告。
-window.toggleFieldClassificationEnabled = function(fieldCode, currentEnabled, externalSendAllowed) {
+window.toggleFieldClassificationEnabled = function(fieldCode, currentEnabled, externalSendAllowed, isEconomicSecret) {
   var newEnabled = currentEnabled ? 0 : 1;
   var doToggle = async function() {
     try {
@@ -808,6 +831,17 @@ window.toggleFieldClassificationEnabled = function(fieldCode, currentEnabled, ex
       showToast(t('切换失败：') + String(e), 'error');
     }
   };
+  if (!newEnabled && isEconomicSecret) {
+    showModal(
+      t('经济机密字段不可禁用'),
+      '<div style="padding:12px 14px;border:1px solid var(--color-status-critical);border-radius:8px;color:var(--color-status-critical);line-height:1.7">' +
+        icon('lock', { size: 14 }) + ' ' +
+        t('该字段参与经济核算或价格账套绑定，必须保持 C 类启用状态。禁用会绕过 P0 强制屏蔽，系统已阻断此操作。') +
+      '</div>',
+      '<button class="btn btn-primary" onclick="closeModal()">' + t('我知道了') + '</button>'
+    );
+    return;
+  }
   // 仅在「禁用一条强制屏蔽（不可外发）字段」时弹安全警告
   if (!newEnabled && externalSendAllowed === 0) {
     showConfirmModal(

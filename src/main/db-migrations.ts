@@ -13,6 +13,9 @@ interface VersionedMigration {
   version: number;   // 必须从 LEGACY_BASELINE_VERSION+1 起连续递增
   label: string;     // 一句话描述，进启动日志
   statements: string[];
+  // 可选：需条件逻辑的迁移（如加唯一约束前先探测/去重、按存量数据分支），在同一事务内、
+  // statements 之后执行；抛错则整包回滚。纯 DDL 迁移不用填。
+  run?: (db: Database.Database) => void;
 }
 
 const VERSIONED_MIGRATIONS: VersionedMigration[] = [
@@ -33,6 +36,53 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         created_at      TEXT NOT NULL DEFAULT (datetime('now'))
       )`,
       `CREATE INDEX IF NOT EXISTS idx_econ_snap_task ON econ_calc_snapshots(task_id, created_at)`,
+    ],
+  },
+  {
+    version: 3,
+    label: 'W3-7 field_code 全局唯一 DB 约束（cp_graph_node_metrics backstop）',
+    statements: [],
+    run: (db) => {
+      // 铁律#8：field_code 在 cp_graph_node_metrics 中全系统全局唯一（一字段仅绑一节点，
+      // 跨工艺同名由 pc__ 命名空间前缀解决）。原表仅 UNIQUE(node_id, field_code)（每节点级）+
+      // 非唯一 idx_node_metrics_field，全局唯一此前只靠应用层 graph:bindMetric 阻断式校验。
+      // 本迁移把它固化为 DB 层唯一索引 backstop（替换同名非唯一索引，兼顾唯一约束 + field_code 查找）。
+      //
+      // 稳健性（不 brick 启动）：存量库若存在历史跨节点重复（违反铁律#8的旧脏数据 / 早期 pack 导入
+      // 未去重），不抛错阻断——保留数据、跳过唯一索引、loud warn；应用层阻断仍生效。人工解绑重复后
+      // 重启不会重跑本包（已 stamp v3），如需补建索引可手动执行同名 CREATE UNIQUE INDEX。
+      const dups = db.prepare(
+        `SELECT field_code, COUNT(DISTINCT node_id) AS nodes
+         FROM cp_graph_node_metrics
+         GROUP BY field_code HAVING COUNT(DISTINCT node_id) > 1`
+      ).all() as Array<{ field_code: string; nodes: number }>;
+      if (dups.length > 0) {
+        console.warn(
+          `[DB Migration v3] 检测到 ${dups.length} 个 field_code 跨节点重复（违反铁律#8的历史脏数据）：`
+          + dups.map(d => `${d.field_code}(${d.nodes} 节点)`).join('、')
+          + ' —— 已跳过全局唯一索引创建以避免启动阻断；应用层阻断仍生效，'
+          + '请手动解绑重复绑定后执行 `CREATE UNIQUE INDEX idx_node_metrics_field ON cp_graph_node_metrics(field_code)` 启用 DB 层约束。'
+        );
+        return; // 保留原非唯一索引，优雅降级
+      }
+      db.exec('DROP INDEX IF EXISTS idx_node_metrics_field');
+      db.exec('CREATE UNIQUE INDEX idx_node_metrics_field ON cp_graph_node_metrics(field_code)');
+    },
+  },
+  {
+    version: 4,
+    label: 'V4.0 A5 原料替代候选表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS econ_material_alternatives (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_code    TEXT NOT NULL,
+        alt_name     TEXT NOT NULL,
+        unit_price   REAL NOT NULL,
+        quality_json TEXT,
+        note         TEXT,
+        updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_econ_material_alt_item ON econ_material_alternatives(item_code, updated_at)`,
     ],
   },
 ];
@@ -89,6 +139,7 @@ export function finalizeMigrationBaseline(database: Database.Database): void {
     // 每包独立事务：失败整包回滚、user_version 不前进，异常上抛阻止半迁移库继续运行
     database.transaction(() => {
       for (const sql of m.statements) database.exec(sql);
+      if (m.run) m.run(database);
       database.pragma(`user_version = ${m.version}`);
     })();
     currentVersion = m.version;
@@ -1249,10 +1300,12 @@ function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): voi
     // ── 策略模板激活：清理历史漂移 task_type 幽灵激活行 ─────────────────────────────
     // 旧版曾把策略模板激活给 abnormal_analysis / optimization_suggestion 等任务中心从未产出的
     // 漂移类型，这些行残留在 strategy_template_activations 里、新激活面板不再渲染其槽位 →
-    // 成「幽灵激活」（UI 看不到也删不掉）。此处幂等清理：删除不属于权威 5 类 ∪ 'global' 的行。
+    // 成「幽灵激活」（UI 看不到也删不掉）。此处幂等清理：删除不属于权威类型 ∪ 'global' 的行。
     // 与 audit-repository.VALID_ACTIVATION_TASK_TYPES、app.js taskTypeLabels 同口径；跑过后无行匹配。
+    // V4.0 C2：权威类型从 5 类扩为 8 类（新增 profit_max/energy_min/cost_min 价值优化类），
+    // 一并列入白名单避免误删（本包为 v0→v1 一次性基线，用户后建的经济类激活不受影响）。
     `DELETE FROM strategy_template_activations
-        WHERE task_type NOT IN ('global','target_achievement','current_optimization','raw_material_reverse','process_reverse','review_diagnosis')`,
+        WHERE task_type NOT IN ('global','target_achievement','current_optimization','raw_material_reverse','process_reverse','review_diagnosis','profit_max','energy_min','cost_min')`,
 
     // ── B1 分析发现汇聚中心：发现「确认/静默/认领」状态机持久化 ────────────────────
     // 发现本体是任务派生的（recommendations 的待决策/物理拦截/自检/裁判结论），非实时；

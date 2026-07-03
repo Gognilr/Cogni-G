@@ -6,6 +6,8 @@
  *   A1 经济核算快照（snapshot 写需 econ.edit；listSnapshots 只读）
  *   A6/A7 经济寻优提交（optimizeSubmit，进度轮询复用现有 ml:reverseInferStatus|Cancel）
  *   A3 账套 CRUD（写操作统一走 econ.edit token）
+ *   A5 原料替代候选 CRUD + 经济评估（候选价格 C 级，仅本地）
+ *   C4 黄金批次经济增强（动态计算，不改 golden_batches 表结构）
  *
  * ⚠️ 与既有 economics:*（H4 字段系数，graph.edit）并存不合并——见复核方案 §5.0.2 三条禁令。
  * ⚠️ 安全红线：核算结果（成本/毛利/价格）属 C 级，只经本命名空间只读返回前端本地展示，
@@ -17,6 +19,8 @@ import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
 import { economicCalcService } from '../../services/economic-calc-service';
 import { econOptimizerService, EconOptimizeOptions } from '../../services/econ-optimizer-service';
+import { whatIfService } from '../../services/whatif-service';
+import { materialSubstitutionService } from '../../services/material-substitution-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -325,6 +329,94 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /** C3：AI 建议经济影响边际估算（只读，本地计算，免 token） */
+  ipcMain.handle('econ:marginalImpact', (_event, recommendationId: unknown) => {
+    const rid = parseInt(String(recommendationId), 10);
+    if (!isFinite(rid)) return ipcErr('INVALID_PARAM', 'recommendationId 不合法');
+    try {
+      return ipcOk(economicCalcService.marginalImpact(rid));
+    } catch (e) {
+      return ipcErr('CALC_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A4：What-if 利润推演（只读本地计算 + predictEphemeral，不落库，免 token） */
+  ipcMain.handle('econ:whatif', async (_event, input: unknown) => {
+    if (!input || typeof input !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(await whatIfService.run(input as { taskId: number; overrides: Record<string, number>; bookId?: number }));
+    } catch (e) {
+      return ipcErr('WHATIF_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A4：What-if 可调字段与滑杆范围（只读，前端不构造六层包） */
+  ipcMain.handle('econ:whatifFields', (_event, taskId: unknown) => {
+    const tid = parseInt(String(taskId), 10);
+    if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    try {
+      return ipcOk(whatIfService.listAdjustableFields(tid));
+    } catch (e) {
+      return ipcErr('WHATIF_FIELDS_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A5：候选原料列表（只读，免 token；itemCode 为空时返回全部候选） */
+  ipcMain.handle('econ:listAlternatives', (_event, itemCode?: unknown) => {
+    const code = typeof itemCode === 'string' && itemCode.trim() ? itemCode.trim() : undefined;
+    try {
+      return ipcOk(materialSubstitutionService.listAlternatives(code));
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A5：新建/更新候选原料（需 econ.edit；unit_price 属 C 级机密） */
+  ipcMain.handle('econ:upsertAlternative', (_event, params: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(materialSubstitutionService.upsertAlternative(params as {
+        id?: number;
+        item_code: string;
+        alt_name: string;
+        unit_price: number;
+        quality_json?: string | Record<string, unknown> | null;
+        note?: string | null;
+      }));
+    } catch (e) {
+      return ipcErr('UPSERT_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A5：删除候选原料（需 econ.edit） */
+  ipcMain.handle('econ:deleteAlternative', (_event, alternativeId: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    const id = parseInt(String(alternativeId), 10);
+    if (!isFinite(id)) return ipcErr('INVALID_PARAM', 'alternativeId 不合法');
+    try {
+      return ipcOk(materialSubstitutionService.deleteAlternative(id));
+    } catch (e) {
+      return ipcErr('DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  /** A5：原料替代经济评估（只读本地计算 + A4 predictEphemeral，不落库，免 token） */
+  ipcMain.handle('econ:evaluateAlternative', async (_event, taskId: unknown, alternativeId: unknown, bookId?: unknown) => {
+    const tid = parseInt(String(taskId), 10);
+    const aid = parseInt(String(alternativeId), 10);
+    if (!isFinite(tid) || !isFinite(aid)) return ipcErr('INVALID_PARAM', '参数不合法');
+    const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
+    if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    try {
+      return ipcOk(await materialSubstitutionService.evaluate(tid, aid, bid));
+    } catch (e) {
+      return ipcErr('EVALUATE_FAILED', (e as Error).message);
+    }
+  });
+
   /** A2/A1：任务经济核算（只读，本地，免 token） */
   ipcMain.handle('econ:calcTask', (_event, taskId: unknown, bookId?: unknown) => {
     const tid = parseInt(String(taskId), 10);
@@ -348,6 +440,17 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       return ipcOk(economicCalcService.energyByArea(tid, bid));
     } catch (e) {
       return ipcErr('CALC_FAILED', (e as Error).message);
+    }
+  });
+
+  /** C4：黄金批次经济列（只读动态计算，免 token；不写回 golden_batches） */
+  ipcMain.handle('econ:goldenEconRows', (_event, bookId?: unknown) => {
+    const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
+    if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    try {
+      return ipcOk(economicCalcService.goldenEconRows(bid));
+    } catch (e) {
+      return ipcErr('GOLDEN_ECON_FAILED', (e as Error).message);
     }
   });
 

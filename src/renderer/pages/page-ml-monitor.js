@@ -105,7 +105,8 @@ async function renderMLMonitor() {
       title: t('ML 服务状态'),
       actions: '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlCheckHealth()" id="btnMlCheck">' + icon('search',{size:14}) + t('检测') + '</button>' +
         '<button class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlStartService()" id="btnMlStart">' + icon('rocket',{size:14}) + t('启动服务') + '</button>' +
-        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRestartService()" id="btnMlRestart">' + icon('refresh',{size:14}) + t('重启服务') + '</button>',
+        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRestartService()" id="btnMlRestart">' + icon('refresh',{size:14}) + t('重启服务') + '</button>' +
+        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlStopService()" id="btnMlStop" disabled title="' + t('停止 ML 服务后不自动拉起，需手动重启') + '">' + icon('square',{size:14}) + t('停止服务') + '</button>',
       body: '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
           '<span id="mlServiceDot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--text-muted);flex-shrink:0"></span>' +
           '<span id="mlServiceLabel" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('检测中…') + '</span>' +
@@ -1112,6 +1113,7 @@ window.mlCheckHealth = async function() {
   var btn = document.getElementById('btnMlCheck');
   var startBtn = document.getElementById('btnMlStart');
   var restartBtn = document.getElementById('btnMlRestart');
+  var stopBtn = document.getElementById('btnMlStop');
   if (btn) { btn.disabled = true; }
   if (dot) dot.style.background = 'var(--text-muted)';
   if (label) label.textContent = t('检测中…');
@@ -1119,20 +1121,38 @@ window.mlCheckHealth = async function() {
   if (restartBtn) { restartBtn.disabled = false; restartBtn.title = t('重启服务（如修改了 ML 代码或配置需重载生效）'); }
   try {
     var res = await window.api.ml.health();
+    // W4-1：同时拉取进程状态（用户停止锁 / 最大重启已达 / 重启计数）
+    var st = null;
+    try { st = await window.api.ml.getStatus(); } catch (_e) { /* 旧版本降级 */ }
     if (res && res.healthy) {
       if (dot) dot.style.background = 'var(--success)';
       if (label) { label.style.color = 'var(--success)'; label.textContent = t('服务在线，运行正常'); }
       // 服务在线时仅锁定「启动服务」（无需重复启动）；「重启服务」保持可用
       if (startBtn) { startBtn.disabled = true; startBtn.title = t('服务已在线，无需启动'); }
+      if (stopBtn) { stopBtn.disabled = false; }
+    } else if (st && st.userStopped) {
+      // W4-1：用户手动停止
+      if (dot) dot.style.background = 'var(--warning)';
+      if (label) { label.style.color = 'var(--warning)'; label.textContent = t('服务已手动停止（不自动拉起）'); }
+      if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
+      if (stopBtn) { stopBtn.disabled = true; }
+    } else if (st && st.maxRestartsHit) {
+      // W4-1：已达最大自动重启次数
+      if (dot) dot.style.background = 'var(--danger)';
+      if (label) { label.style.color = 'var(--danger)'; label.textContent = t('自动重启已达上限，请手动重启'); }
+      if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
+      if (stopBtn) { stopBtn.disabled = true; }
     } else {
       if (dot) dot.style.background = 'var(--danger)';
       if (label) { label.style.color = 'var(--danger)'; label.textContent = t('服务离线 — 点击「启动服务」'); }
       if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
+      if (stopBtn) { stopBtn.disabled = true; }
     }
   } catch (e) {
     if (dot) dot.style.background = 'var(--danger)';
     if (label) { label.style.color = 'var(--danger)'; label.textContent = t('检测失败: ') + escapeHtml(e.message || ''); }
     if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
+    if (stopBtn) { stopBtn.disabled = true; }
   } finally {
     if (btn) { btn.disabled = false; }
   }
@@ -1147,6 +1167,35 @@ var _mlUpdateServiceOffline = function() {
   if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
   var restartBtn = document.getElementById('btnMlRestart');
   if (restartBtn) { restartBtn.disabled = false; restartBtn.title = ''; }
+  var stopBtn = document.getElementById('btnMlStop');
+  if (stopBtn) { stopBtn.disabled = true; }
+};
+
+// W4-1：手动停止 ML 服务（设置停止锁，exit 事件不自动拉起）
+window.mlStopService = async function() {
+  var startBtn = document.getElementById('btnMlStart');
+  var restartBtn = document.getElementById('btnMlRestart');
+  var stopBtn = document.getElementById('btnMlStop');
+  var dot = document.getElementById('mlServiceDot');
+  var label = document.getElementById('mlServiceLabel');
+  if (stopBtn) { stopBtn.disabled = true; }
+  if (restartBtn) { restartBtn.disabled = true; }
+  if (dot) dot.style.background = 'var(--warning)';
+  if (label) { label.style.color = 'var(--warning)'; label.textContent = t('正在停止 ML 服务…'); }
+  try {
+    await window.api.ml.stop();
+    if (dot) dot.style.background = 'var(--warning)';
+    if (label) { label.style.color = 'var(--warning)'; label.textContent = t('服务已手动停止（不自动拉起）'); }
+    if (startBtn) { startBtn.disabled = false; startBtn.title = ''; }
+    if (restartBtn) { restartBtn.disabled = false; restartBtn.title = t('重启服务（如修改了 ML 代码或配置需重载生效）'); }
+    if (stopBtn) { stopBtn.disabled = true; }
+    showToast(t('ML 服务已停止'), 'info');
+  } catch (e) {
+    if (dot) dot.style.background = 'var(--danger)';
+    if (label) { label.style.color = 'var(--danger)'; label.textContent = t('停止失败: ') + escapeHtml(e.message || ''); }
+    if (stopBtn) { stopBtn.disabled = false; }
+    if (restartBtn) { restartBtn.disabled = false; }
+  }
 };
 
 // ── ML 服务启动 / 重启 ────────────────────────────────────────────────────────

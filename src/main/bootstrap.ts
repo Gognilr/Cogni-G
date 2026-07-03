@@ -75,12 +75,40 @@ let mlForcePackaged = false;
 const ML_MIN_STABLE_MS = 10000; // 运行不足此时长即退出，视为"没起来"，触发跨模式兜底
 const ML_MAX_RESTARTS = 5;
 const ML_RESTART_BASE_DELAY_MS = 2000; // 首次重启等待 2 秒，指数退避最长 30 秒
+// W4-1：用户手动停止锁（防止用户停止后自动拉起）、最大重启已达标志、健康探针失败计数
+let mlUserStopped = false;
+let mlMaxRestartsHit = false;
+let mlHealthFailCount = 0;
+// W4-1：崩溃日志流（延迟初始化，首次写入时创建）
+let mlLogStream: fs.WriteStream | null = null;
 
 export function setMlBuildInProgress(v: boolean): void {
   mlBuildInProgress = v;
 }
 export function resetMlRestartCount(): void {
   mlRestartCount = 0;
+}
+
+// W4-1：用户停止锁 + 状态查询
+export function setMlUserStopped(v: boolean): void {
+  mlUserStopped = v;
+}
+export function getMlStatus(): { running: boolean; userStopped: boolean; restartCount: number; maxRestartsHit: boolean } {
+  return { running: mlProcess !== null, userStopped: mlUserStopped, restartCount: mlRestartCount, maxRestartsHit: mlMaxRestartsHit };
+}
+
+// W4-1：崩溃日志写入（超 5MB 自动轮转 → .bak）
+function writeMlLog(line: string): void {
+  try {
+    if (!mlLogStream) {
+      const logsDir = path.join(app.getPath('userData'), 'logs');
+      fs.mkdirSync(logsDir, { recursive: true });
+      const logPath = path.join(logsDir, 'ml.log');
+      try { const s = fs.statSync(logPath); if (s.size > 5 * 1024 * 1024) fs.renameSync(logPath, logPath + '.bak'); } catch { /* 文件不存在，正常 */ }
+      mlLogStream = fs.createWriteStream(logPath, { flags: 'a' });
+    }
+    mlLogStream.write(`[${new Date().toISOString()}] ${line}\n`);
+  } catch { /* 日志写入失败不得影响主流程 */ }
 }
 
 /**
@@ -211,6 +239,9 @@ function detectStaleExeNeedsSourceMode(bundledExePath: string): { serverPath: st
 
 export function startMlService(isRestart = false): void {
   if (mlProcess) return; // 已在运行
+  // W4-1：用户主动启动/重启时清除停止锁和最大重启标志
+  mlUserStopped = false;
+  mlMaxRestartsHit = false;
 
   // 初次启动时自愈：清理上次会话遗留的同路径孤儿进程，避免端口被僵尸实例占用。
   // 重启时跳过：崩溃退出事件触发重启时，上次实例已退出、端口已释放，
@@ -307,19 +338,25 @@ export function startMlService(isRestart = false): void {
     const startedAt = Date.now();
 
     mlProcess.stdout?.on('data', (data: Buffer) => {
-      console.log('[ML]', data.toString().trimEnd());
+      const line = data.toString().trimEnd();
+      console.log('[ML]', line);
+      writeMlLog(line); // W4-1：落盘
     });
 
     mlProcess.stderr?.on('data', (data: Buffer) => {
       // Python 标准库日志默认走 stderr，不代表错误
-      console.log('[ML]', data.toString().trimEnd());
+      const line = data.toString().trimEnd();
+      console.log('[ML]', line);
+      writeMlLog(line); // W4-1：落盘
     });
 
     mlProcess.on('exit', (code, signal) => {
       clearTimeout(stableTimer);
+      writeMlLog(`[EXIT] code=${code ?? 'null'} signal=${signal ?? 'null'}`); // W4-1
       mlProcess = null;
       if (getIsQuitting()) return; // 应用退出时不重启
       if (mlBuildInProgress) return; // 打包期间不重启，避免新进程锁住 dist\ exe
+      if (mlUserStopped) return;    // W4-1：用户手动停止，不自动拉起
 
       // 跨模式兜底：脚本模式没运行起来（不足 ML_MIN_STABLE_MS 即退出）且有随包 exe →
       // 置位 mlForcePackaged，并清零重启计数给 exe 一个干净的重试预算，下次切到 exe。
@@ -332,12 +369,15 @@ export function startMlService(isRestart = false): void {
       }
 
       if (mlRestartCount >= ML_MAX_RESTARTS) {
+        mlMaxRestartsHit = true; // W4-1：标记已达上限
+        writeMlLog(`[MAX_RESTARTS] 已连续重启 ${ML_MAX_RESTARTS} 次，停止自动重启`);
         console.error(`[ML] 已连续重启 ${ML_MAX_RESTARTS} 次，停止自动重启`);
         return;
       }
 
       const delay = Math.min(ML_RESTART_BASE_DELAY_MS * (2 ** mlRestartCount), 30000);
       mlRestartCount++;
+      writeMlLog(`[RESTART] 第 ${mlRestartCount} 次，延迟 ${delay}ms`);
       console.warn(`[ML] 进程退出 (code=${code ?? 'null'} signal=${signal ?? 'null'})，${delay}ms 后重启（第 ${mlRestartCount} 次）`);
 
       mlRestartTimer = setTimeout(() => {
@@ -353,9 +393,12 @@ export function startMlService(isRestart = false): void {
       // spawn error 也触发 exit，由 exit 处理重启逻辑
     });
 
+    writeMlLog(`[START] pid=${mlProcess.pid} cmd=${command} ${args.join(' ')}`); // W4-1
     console.log(`[ML] 已启动 (pid=${mlProcess.pid}) cmd=${command} ${args.join(' ')}`);
   } catch (err) {
-    console.error('[ML] spawn 异常:', (err as Error).message);
+    const msg = (err as Error).message;
+    writeMlLog(`[SPAWN_ERROR] ${msg}`);
+    console.error('[ML] spawn 异常:', msg);
     mlProcess = null;
   }
 }
@@ -366,6 +409,7 @@ export function stopMlService(): void {
     mlRestartTimer = null;
   }
   if (mlProcess) {
+    writeMlLog('[STOP] 主动停止'); // W4-1
     const pid = mlProcess.pid;
     try {
       mlProcess.kill('SIGTERM');
@@ -463,6 +507,35 @@ export function bootstrapApp(): void {
     startMlService(); // 自动启动 ML 服务（含崩溃自动重启）
   }
 
+  // W4-1 健康探针：启动 2 分钟后生效，每 60 秒检测一次；连续 3 次失败视为僵死进程，强制重启
+  const ML_HEALTH_PROBE_START_DELAY_MS = 2 * 60 * 1000;
+  const ML_HEALTH_PROBE_INTERVAL_MS = 60 * 1000;
+  setTimeout(() => {
+    setInterval(async () => {
+      if (!mlProcess || mlUserStopped || getIsQuitting() || mlBuildInProgress) return;
+      try {
+        const healthy = await mlBridgeService.isHealthy();
+        if (healthy) {
+          mlHealthFailCount = 0;
+          return;
+        }
+        mlHealthFailCount++;
+        writeMlLog(`[PROBE] unhealthy (${mlHealthFailCount}/3)`);
+        if (mlHealthFailCount < 3) return;
+        // 连续 3 次失败 → 僵死进程，触发强制重启（不经 stopMlService，保留 mlUserStopped=false）
+        mlHealthFailCount = 0;
+        console.error('[ML] 健康探针连续 3 次失败，强制重启僵死进程');
+        writeMlLog('[PROBE] zombie detected, forcing restart');
+        const pid = mlProcess?.pid;
+        try { mlProcess?.kill('SIGTERM'); } catch { /* 忽略 */ }
+        if (process.platform === 'win32' && typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
+          spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 3000 });
+        }
+        // 注意：此处不手动置 mlProcess=null，由 exit 事件处理器负责（保持逻辑单一）
+      } catch { /* 探针本身报错不影响主流程 */ }
+    }, ML_HEALTH_PROBE_INTERVAL_MS);
+  }, ML_HEALTH_PROBE_START_DELAY_MS);
+
   // P2-T10 冷热分离：启动数据库维护服务（每 4 小时归档 + 空闲门控的 WAL/VACUUM）
   setTimeout(() => {
     archiveMaintenanceService.runMaintenance(); // 启动后延迟 5 分钟首次运行（避免启动抖动）
@@ -480,31 +553,58 @@ export function bootstrapApp(): void {
     archiveMaintenanceService.runHeavyMaintenanceIfIdle();
   }, HEAVY_IDLE_SWEEP_MS);
 
-  // 问题#16：自动备份调度器（此前 auto_backup_hours 设置仅前端可配但后端无人执行）。
-  // 每小时检查一次：若启用（auto_backup_hours>0）且已到下次备份时间且已设置统一备份密码，
-  // 则用存储的密码静默创建一次加密备份并按保留数量清理旧快照。
-  const AUTO_BACKUP_CHECK_MS = 60 * 60 * 1000; // 每小时检查一次
-  const runAutoBackupTick = async () => {
+  // W4-3：每日首启自动备份（事件驱动，替代旧 hourly timer）
+  // 条件：auto_backup_hours > 0（已启用）+ 已设置统一密码 + 今日日期与上次备份日期不同
+  // 延迟 5 分钟，错开 ML 启动/维护/DB 初始化的抖动期，避免并发写冲突
+  setTimeout(async () => {
     try {
-      if (isSandboxActive()) return; // H6：沙箱模式禁用自动备份调度（防污染生产备份目录/消耗资源）
+      if (isSandboxActive()) return; // H6：沙箱模式禁用
       const hours = parseInt(settingsRepository.get('auto_backup_hours') || '0', 10) || 0;
-      if (hours <= 0) return; // 未启用
-      if (!backupService.hasStoredPassword()) return; // 未设置统一密码，跳过
-      const lastStr = settingsRepository.get('auto_backup_last_at');
-      const last = lastStr ? Date.parse(lastStr) : 0;
-      const dueMs = hours * 60 * 60 * 1000;
-      if (last && Date.now() - last < dueMs) return; // 未到下次备份时间
-      const res = await backupService.createAutoBackup();
+      if (hours <= 0 || !backupService.hasStoredPassword()) return;
+      const today = new Date().toISOString().slice(0, 10);
+      const lastDate = settingsRepository.get('auto_backup_daily_date') || '';
+      if (lastDate === today) return; // 今日已备份，跳过
+      const res = await backupService.createAutoBackup('系统(每日首启备份)');
       if (res.success) {
-        settingsRepository.set('auto_backup_last_at', new Date().toISOString());
-        console.log('[AutoBackup] 自动备份完成:', res.filePath);
+        settingsRepository.set('auto_backup_daily_date', today);
+        console.log('[AutoBackup] 每日首启备份完成:', res.filePath);
       } else if (!res.skipped) {
-        console.warn('[AutoBackup] 自动备份失败:', res.error);
+        console.warn('[AutoBackup] 每日首启备份失败:', res.error);
       }
     } catch (e) {
-      console.warn('[AutoBackup] 调度异常:', (e as Error).message);
+      console.warn('[AutoBackup] 每日首启备份异常:', (e as Error).message);
     }
-  };
-  setTimeout(runAutoBackupTick, 6 * 60 * 1000);      // 启动 6 分钟后首检（错开 ML/维护启动抖动）
-  setInterval(runAutoBackupTick, AUTO_BACKUP_CHECK_MS); // 此后每小时检查一次
+  }, 5 * 60 * 1000);
+}
+
+/**
+ * W4-3：退出时最优努力备份。
+ * 调用方在 `before-quit` 中先 `event.preventDefault()`，再调用此函数；
+ * 备份完成或超时（5s）后，`onDone` 回调执行退出清理（stopMlService / closeDatabase / app.exit）。
+ * @returns true 如果已触发备份（调用方应 preventDefault），false 如果跳过（不需要 preventDefault）
+ */
+export function scheduleQuitBackup(onDone: () => void): boolean {
+  try {
+    if (isSandboxActive()) return false;
+    const hours = parseInt(settingsRepository.get('auto_backup_hours') || '0', 10) || 0;
+    if (hours <= 0 || !backupService.hasStoredPassword()) return false;
+    const timeout = setTimeout(() => {
+      console.warn('[QuitBackup] 超时（5s），强制退出');
+      onDone();
+    }, 5000);
+    backupService.createAutoBackup('系统(退出备份)')
+      .then((res) => {
+        if (res.success) console.log('[QuitBackup] 退出备份完成:', res.filePath);
+        else if (!res.skipped) console.warn('[QuitBackup] 失败:', res.error);
+      })
+      .catch((e) => console.warn('[QuitBackup] 异常:', (e as Error).message))
+      .finally(() => {
+        clearTimeout(timeout);
+        onDone();
+      });
+    return true;
+  } catch (e) {
+    console.warn('[QuitBackup] 配置读取失败:', (e as Error).message);
+    return false;
+  }
 }

@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld('api', {
     getByCode: (fieldCode: string) => ipcRenderer.invoke('field:getByCode', fieldCode),
     setClassification: (params: unknown) => ipcRenderer.invoke('field:setClassification', params),
     batchSet: (items: unknown[]) => ipcRenderer.invoke('field:batchSet', items),
+    markEconomicConfidential: () => ipcRenderer.invoke('field:markEconomicConfidential'),
     deleteClassification: (fieldCode: string) => ipcRenderer.invoke('field:deleteClassification', fieldCode),
     toggleClassificationEnabled: (fieldCode: string, enabled: boolean) => ipcRenderer.invoke('field:toggleClassificationEnabled', fieldCode, enabled),
     listRestoreAuditLogs: (taskId: number) => ipcRenderer.invoke('field:listRestoreAuditLogs', taskId),
@@ -385,6 +386,8 @@ contextBridge.exposeInMainWorld('api', {
     getFeatureLineage: () => ipcRenderer.invoke('ml:getFeatureLineage'),
     health: () => ipcRenderer.invoke('ml:health'),
     restart: () => ipcRenderer.invoke('ml:restart'),
+    stop: () => ipcRenderer.invoke('ml:stop'),           // W4-1
+    getStatus: () => ipcRenderer.invoke('ml:getStatus'), // W4-1
     getPythonPath: () => ipcRenderer.invoke('ml:getPythonPath'),
     setPythonPath: (p: string) => ipcRenderer.invoke('ml:setPythonPath', p),
     browsePythonPath: () => ipcRenderer.invoke('ml:browsePythonPath'),
@@ -495,8 +498,16 @@ contextBridge.exposeInMainWorld('api', {
   econ: {
     calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
     energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
+    goldenEconRows: (bookId?: number) => ipcRenderer.invoke('econ:goldenEconRows', bookId),
     snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
     listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
+    marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
+    whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
+    whatifFields:   (taskId: number) => ipcRenderer.invoke('econ:whatifFields', taskId),
+    listAlternatives:     (itemCode?: string) => ipcRenderer.invoke('econ:listAlternatives', itemCode),
+    upsertAlternative:    (params: unknown, token?: string) => ipcRenderer.invoke('econ:upsertAlternative', params, token),
+    deleteAlternative:    (alternativeId: number, token?: string) => ipcRenderer.invoke('econ:deleteAlternative', alternativeId, token),
+    evaluateAlternative:  (taskId: number, alternativeId: number, bookId?: number) => ipcRenderer.invoke('econ:evaluateAlternative', taskId, alternativeId, bookId),
     optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
     // A3 经济数据字典与价格账套（写需 econ.edit token；unit_price 属 C 级机密不外发）
     listItems:       (itemType?: string)                        => ipcRenderer.invoke('econ:listItems', itemType),

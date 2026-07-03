@@ -254,7 +254,7 @@ export class BackupService {
       await this.writeEncryptedBackup(targetFile, password, operatorName);
 
       // 保留数量清理：仅清理本目录下的 auto-backup-*.cdbenc，按修改时间保留最新 N 个
-      const retention = Math.max(1, parseInt(settingsRepository.get('backup_retention_count') || '10', 10) || 10);
+      const retention = Math.max(1, parseInt(settingsRepository.get('backup_retention_count') || '7', 10) || 7);
       try {
         const files = fs.readdirSync(dir)
           .filter((f) => f.startsWith('auto-backup-') && f.endsWith(BACKUP_FILE_EXTENSION))

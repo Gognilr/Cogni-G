@@ -247,6 +247,62 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 
 > 按 CLAUDE.md Rule 7：每完成一项在此追加（功能编号 + 改动文件 + 验证结果 + 遗留），并同步 list.md 状态。
 
+### 2026-07-03 · C4 黄金批次库经济增强（Codex）
+
+**改动文件**：
+- **服务**：`src/services/economic-calc-service.ts` 新增 `goldenEconRows(bookId?)`，对 `goldenBatchRepository.listActive()` 每条黄金批次按需调用 `calcForTask()`，动态附加毛利、原料成本、能耗成本、产品收入、产出量、单位原料成本、单位能耗成本、单位毛利与 0–100 经济评分；不改 `EconCalcResult` 既有字段语义。
+- **IPC/preload**：`src/main/ipc/econ.ts` 新增 `econ:goldenEconRows` 只读 handler，`src/main/preload.ts` 暴露 `window.api.econ.goldenEconRows()`；接口免 token，仅本地返回经济敏感派生值，不进入外发链路。
+- **前端**：`src/renderer/pages/page-case-review.js` 在案例复盘页新增「黄金批次经济」面板，支持账套切换、最低评分筛选、按经济评分/毛利/单位原料成本/单位能耗成本排序，并展示毛利、单位原料成本、单位能耗成本、经济评分、账套与 warnings。页面只消费 `econ:goldenEconRows()`，不自行拼经济核算逻辑。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 C4 文案；`test/run-tests.js` 新增 S85，覆盖动态经济列、评分排序关系、切换账套后值变化，以及 `golden_batches` 不新增冗余经济列。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误；Electron 测试 **488/0/14**（S85-1~2 全过，跳过项均为 ml_server 离线在线段）；i18n:check 0 缺失/0 空；design:lint 通过（报告模式）。
+
+**遗留**：C4 当前为服务层 + 页面层闭环，未额外做浏览器视觉冒烟；黄金批次经济评分口径为“单位毛利在当前黄金批次集合内归一化到 0–100”，适合本页排序筛选，不作为财务评分。
+
+### 2026-07-03 · A5 原料替代经济评估（Codex）
+
+**改动文件**：
+- **DDL**：`src/main/db-migrations.ts` 在 `VERSIONED_MIGRATIONS` 新增 v4 `econ_material_alternatives` 与 `idx_econ_material_alt_item`，按 W1-1 规则独立事务升级，不改 legacy 基线。
+- **服务**：新建 `src/services/material-substitution-service.ts`，提供候选原料 CRUD 与 `evaluate()`；候选只允许绑定 `econ_items.item_type='raw'`，`quality_json` 归一化为数值对象；评估时复用 `whatIfService.run()`，在内存中替换候选单价与品质覆盖，不写回价格账套或任务值表，并保留 What-if 降级路径的品质影响。
+- **IPC/preload**：`src/main/ipc/econ.ts` 新增 `econ:listAlternatives` / `econ:upsertAlternative` / `econ:deleteAlternative` / `econ:evaluateAlternative`；写操作统一 `econ.edit` token，读与评估免 token；`src/main/preload.ts` 暴露 `window.api.econ.*` 对应方法。
+- **前端**：`src/renderer/pages/page-economics-center.js` 新增操作员可用 Tab「原料替代」，支持任务与原料筛选、候选维护（admin-only）、对比当前/替代的原料成本、产品收入、能耗成本、毛利、品质变化与结论（更优/持平/更差）。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 A5 文案；`test/run-tests.js` 新增 S77，覆盖候选 CRUD 原料类型约束、品质 JSON 数值化、候选单价降低但品质惩罚后毛利符号正确。
+
+**验证结果**：`npm run verify` 全绿：tsc 零错误；Electron 测试 **486/0/14**（S77-1~2 全过，跳过项均为 ml_server 离线在线段）；i18n:check 0 缺失/0 空；design:lint 通过（报告模式）。
+
+**遗留**：A5 当前完成离线/本地 What-if 评估闭环；ML 在线品质预测会随 A4/S76 在线段在 ml_server 可用时一并端到端转绿。候选单价仅参与本次内存推演，不落库覆盖正式账套价格。
+
+### 2026-07-03 · A4 What-if 利润推演（Codex）
+
+**改动文件**：
+- **服务**：`src/services/whatif-service.ts` 新增 `WhatIfService.run()` / `listAdjustableFields()`；按任务 `taskId` 做最新请求序列治理，过期响应标记 `stale`；构造六层包后只覆盖 `layer3_process_dynamic[].stages[].units[].metrics[].actual_value/current_value`，调用 `mlBridgeService.predictEphemeral()`，不落库、不覆盖任务基线预测；`process_code` 为空或 ML 调用失败时退化为 `field_economics` 系数估算并给出 warning。
+- **经济核算底座**：`src/services/economic-calc-service.ts` 新增 `calcWithOverrides()` 与 `readTaskNumericValues()`，支持虚拟字段值重算原料/能耗/产品分项与毛利，不写回三张任务值表。
+- **IPC/preload**：`src/main/ipc/econ.ts` 新增 `econ:whatif` / `econ:whatifFields`（只读免 token）；`src/main/preload.ts` 暴露 `window.api.econ.whatif()` / `whatifFields()`。
+- **前端**：`src/renderer/pages/page-economics-center.js` 新增操作员可用 Tab「What-if」，滑杆范围优先 `industrial_limits`，再退到字段安全范围/历史 3σ/本地窗口；250ms 防抖触发本地 IPC，右侧显示质量/收率变化、能耗成本变化、利润变化、预测目标表、OOD 红条和降级提示；前端不拼 `context_json`。
+- **i18n/测试**：`src/renderer/locales/en.js` 补 A4 文案；`test/run-tests.js` 新增 S76，覆盖虚拟覆盖不写库、无工艺模型系数降级、whatifFields 范围来源、ML 在线嵌套覆盖端到端（离线自动 skip）。
+
+**验证结果**：`npm run build` 通过；`npm test` = **484/0/14**（S76-1~3 通过，S76-4 因 ml_server 离线 skip）；`npm run i18n:check` 0 缺失/0 空；`node scripts/design-lint.js` 通过（报告模式）。
+
+**遗留**：S76-4 需在 ml_server 在线且训练依赖可用时转绿；A5 原料替代经济评估可复用 `whatIfService.run()`。
+
+### 2026-07-03 · C2 价值优化任务类型（Opus 4.8，承接 Sonnet 项，零 schema 改动）
+
+**背景**：`analysis_tasks.task_type` 为自由 TEXT，本项只增枚举值 + 向导 + 提示词 seed，不动任何表结构。
+
+**改动文件**：
+- **枚举**：`src/shared/enums/task.ts` `TaskType` 增 `PROFIT_MAX/ENERGY_MIN/COST_MIN`。关键联动：`audit-repository.VALID_ACTIVATION_TASK_TYPES = new Set([...Object.values(TaskType),'global'])` **随枚举自动扩展** → 策略脱敏模板可按经济类型激活（复核方案 C2 步骤 2「机制自动覆盖新类型」自动落实）。
+- **迁移白名单同口径**：`src/main/db-migrations.ts` 的「幽灵激活」一次性清理 DELETE（v0→v1 基线）白名单从 5 类扩为 8 类，与 VALID_ACTIVATION_TASK_TYPES / taskTypeLabels 三处同口径（该 DELETE 仅基线期跑一次，用户后建的经济类激活不受影响，此改仅防注释口径漂移）。`audit-repository.ts` 两处「5 类」注释同步更新为「随枚举全集」。
+- **前端**：`app.js` `taskTypeLabels` 增 3 短标签（筛选/列表/详情单一事实来源）；`page-task-center.js` 创建向导 `<select id="ctType">` 增 3 选项 + `_taskTypeGuide` 增 3 条目标/约束引导文案（经济定量核算归口经济效益推演中心，向导只收集意图）。
+- **提示词 seed**：`src/services/seed-data.ts` 增 3 条经济领域提示词模板（profit_max/energy_min/cost_min），指示 LLM 关注收率/能耗/成本权衡方向，**红线：明确禁止喂入/编造任何价格金额**（价格属 C 级本地机密）。
+- **i18n**：`en.js` 增 18 条中英键（含向导选项/引导文案/短标签）。
+- **测试**：`test/run-tests.js` 新增 S74（3 例：三类任务可建且 task_type 正确落库 / 提示词按类型命中 seed / 策略激活白名单接纳经济类型且拒绝非法类型）。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误（枚举扩展无 exhaustive switch 破坏）+ 测试 **479/0/13** + i18n:check 0 缺失 + design:lint 通过。
+
+**遗留**：
+1. C2 步骤 4「下游识别」：决策中心识别三类 → 触发 C3 经济影响展示——C3 已由并行交付落地，后续可在其中对三类经济任务做针对性展示强化（非阻塞）。
+2. S74-2 需显式 `initializeSeedData()`（测试环境默认不跑 seed）；属测试自足处理，非生产路径问题。
+
 ### 2026-07-02 · A3 经济数据字典与价格账套管理（Opus 4.8，承接 Sonnet 项）
 
 **背景**：第一阶段地基「绝对第一」项。DDL 四表（econ_items/econ_price_books/econ_prices/econ_field_links）已由 2026-07-02 Fable 5 A2 交付一并建好；econ.edit token op、preload econ.* 命名空间、ipc/econ.ts 注册均已就位。本次补齐 A3 的写 handler、preload 扩展与管理 UI。
@@ -296,3 +352,32 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. C1 经济字段脱敏安全链路未启动，下一项应单独领 C1。
 2. 报告导出页脚声明尚未接 PDF/Word 导出；A1 页面常驻边界声明已落，报告联动随报告链路单独补。
+
+### 2026-07-03 · C1 经济字段脱敏与本地核算（Codex）
+
+**改动文件**：
+- **字段分级**：`src/repositories/audit-repository.ts` 新增经济字段识别（`field_economics` / `econ_field_links`）、`markEconomicFieldsConfidential()` 一键标 C，并强制 `enabled=1`；服务端阻断禁用经济机密字段，防止 enabled 陷阱绕过 P0 屏蔽。
+- **IPC/preload**：`src/main/ipc/audit.ts` + `src/main/preload.ts` 新增 `field:markEconomicConfidential` / `window.api.field.markEconomicConfidential()`，用于审计中心一键定级。
+- **金丝雀**：`src/services/outbound-canary-service.ts` 扩种经济敏感值：`field_economics`、仅激活账套的 `econ_prices.unit_price`、最近 5 条 `econ_calc_snapshots` 分量（raw_cost/energy_cost/product_revenue/gross_margin）。
+- **前端**：`src/renderer/pages/page-audit-center.js` 字段分级矩阵新增「标记经济字段」按钮、经济机密锁形徽标、经济字段禁用红色阻断提示；`src/renderer/locales/en.js` 补齐新文案。
+- **测试**：`test/run-tests.js` 新增 S73 三例，覆盖经济字段定级、P0_BLOCK 脱敏、金丝雀扩种控量。
+
+**验证结果**：开工基线 `npm run build` 通过；完成后 `npm run build` 通过、`npm run i18n:check` 0 缺失/0 待译、`npx electron test/run-tests.js` = **474/0/13**（S73 三例全绿）。
+
+**遗留**：
+1. C1 未做 Fable 5 二次人工安全评审；出包前建议按 list.md 原备注补一次安全 diff 复核。
+2. 经济字段脱敏链路已收口；第一阶段剩余 C2 已在 list.md 占位，避免并行覆盖。
+
+### 2026-07-03 · C3 AI 建议经济影响评估（Codex）
+
+**改动文件**：
+- **服务**：`src/services/economic-calc-service.ts` 新增 `marginalImpact()`，按建议目标字段/建议区间中点、任务三张值表当前值、`field_economics` 字段系数计算 `deltaProfit` / `deltaCost`；兼容 `evidence_fields_json` 中带 current/suggested 的结构化字段，缺当前值/缺建议值/缺经济系数时降级为 null 并写明 `basis`，不伪造金额。
+- **IPC/preload**：`src/main/ipc/econ.ts` 新增 `econ:marginalImpact` 只读免 token；`src/main/preload.ts` 暴露 `window.api.econ.marginalImpact()`。
+- **前端**：`src/renderer/pages/page-decision-center.js` 在每条建议卡新增本地经济影响行，显示「预计收益 / 成本 Δ / 风险」和常驻脚注「边际估算，非财务核算」；缺系数时显示「待标注经济系数（去 A3/H4 补）」。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 C3 文案；`test/run-tests.js` 新增 S75 两例，覆盖边际收益/成本变化/风险等级与缺系数降级。
+
+**验证结果**：`npm run build` 通过；`npm run i18n:check` 0 缺失/0 待译；`npx electron test/run-tests.js` = **476/0/13**（S75 两例全绿）。
+
+**遗留**：
+1. C3 为本地边际估算，不替代 ERP/财务正式核算；页面已常驻脚注。
+2. 当前 UI 按建议列表逐条读 `econ:marginalImpact`，后续如建议量显著增大，可补批量 IPC 优化。

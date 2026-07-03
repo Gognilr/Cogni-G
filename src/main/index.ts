@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { closeDatabase } from './database';
 import { mqInit } from './model-queue';
-import { bootstrapApp, stopMlService } from './bootstrap';
+import { bootstrapApp, stopMlService, scheduleQuitBackup } from './bootstrap';
 import {
   createIpcContext,
   setMainWindow,
@@ -16,6 +16,7 @@ import { applySandboxRedirectAtStartup } from './sandbox-mode';
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let _renderCrashCount = 0; // 渲染进程崩溃自愈计数（防重载风暴，成功加载后归零）
+let _quitBackupAttempted = false; // W4-3：退出备份仅触发一次
 
 // ── 防止非聚焦 / 被遮挡窗口冻结合成帧与定时器（必须在 app ready 前设置）─────────
 // 根因（CDP 实测确认）：登录后启动动画在 DOM 层已正常跑完并把遮罩置 display:none，
@@ -371,9 +372,23 @@ app.whenReady().then(() => {
   console.error('App initialization failed:', err);
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   setIsQuitting(true);
-  stopMlService(); // 优雅关闭 ML 服务
+  // W4-3：退出时触发最优努力备份（最多等 5s，完成后再 app.exit）
+  if (!_quitBackupAttempted) {
+    _quitBackupAttempted = true;
+    const triggered = scheduleQuitBackup(() => {
+      stopMlService();
+      closeDatabase();
+      tray?.destroy();
+      app.exit(0);
+    });
+    if (triggered) {
+      event.preventDefault(); // 暂停退出，等待备份回调
+      return;
+    }
+  }
+  stopMlService(); // 优雅关闭 ML 服务（无备份或备份已完成时）
 });
 
 app.on('window-all-closed', () => {

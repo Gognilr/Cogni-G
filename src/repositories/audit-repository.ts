@@ -2,7 +2,8 @@ import { getDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main
 import { AuditLog, ExternalCallAudit, DesensitizationRule, DesensitizationStrategyTemplate, TaskFieldMapping } from '../shared/types';
 import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCategory, TaskType } from '../shared/enums';
 
-/** 策略模板可激活的合法 task_type 白名单 = 权威 TaskType 5 类 ∪ 'global'（全局兜底）。
+/** 策略模板可激活的合法 task_type 白名单 = 权威 TaskType 全集 ∪ 'global'（全局兜底）。
+ *  随 TaskType 枚举自动扩展（V4.0 C2 起含 profit_max/energy_min/cost_min 价值优化 3 类）；
  *  与 app.js taskTypeLabels / 前端激活面板对齐，越界值阻断式报错，杜绝脏 task_type 落库。 */
 const VALID_ACTIVATION_TASK_TYPES: ReadonlySet<string> = new Set<string>([...Object.values(TaskType), 'global']);
 
@@ -442,13 +443,18 @@ export class AuditRepository {
     classification: string; restore_whitelist: number;
     external_send_allowed: number; notes: string | null; updated_at: string;
     enabled: number;
+    is_economic_secret: number;
     field_name?: string | null; unit?: string | null;
   }> {
     const db = getDatabase();
     // LEFT JOIN field_dictionary 取可读字段名/单位（字段分级矩阵 UI 用 field_name 展示，
     // 否则只能回退显示 field_code 两列；JOIN 不影响无字典记录的字段，name 为 null 即回退）
     return db.prepare(`
-      SELECT fc.*, fd.field_name AS field_name, fd.unit AS unit
+      SELECT fc.*, fd.field_name AS field_name, fd.unit AS unit,
+             CASE WHEN
+               EXISTS (SELECT 1 FROM field_economics fe WHERE fe.field_code = fc.field_code)
+               OR EXISTS (SELECT 1 FROM econ_field_links efl WHERE efl.field_code = fc.field_code)
+             THEN 1 ELSE 0 END AS is_economic_secret
       FROM field_classification fc
       LEFT JOIN field_dictionary fd ON fd.field_code = fc.field_code
       ORDER BY fc.field_code
@@ -470,9 +476,69 @@ export class AuditRepository {
   /** 启用/禁用某字段分级。返回是否真的更新了一行。 */
   setFieldClassificationEnabled(fieldCode: string, enabled: boolean): boolean {
     const db = getDatabase();
+    if (!enabled && this.isEconomicConfidentialField(fieldCode)) {
+      throw new Error('经济机密字段必须保持启用，禁用会绕过 P0 强制屏蔽');
+    }
     const info = db.prepare('UPDATE field_classification SET enabled = ?, updated_at = ? WHERE field_code = ?')
       .run(enabled ? 1 : 0, new Date().toISOString(), fieldCode);
     return info.changes > 0;
+  }
+
+  /** C1：field_economics / econ_field_links 涉及字段均视为经济机密字段。 */
+  isEconomicConfidentialField(fieldCode: string): boolean {
+    if (!fieldCode) return false;
+    const db = getDatabase();
+    try {
+      const row = db.prepare(`
+        SELECT 1 AS hit
+        WHERE EXISTS (SELECT 1 FROM field_economics WHERE field_code = ?)
+           OR EXISTS (SELECT 1 FROM econ_field_links WHERE field_code = ?)
+      `).get(fieldCode, fieldCode) as { hit: number } | undefined;
+      return !!row;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * C1：一键把经济字段标为 C 类并强制 enabled=1。
+   * 来源包括字段级经济系数（field_economics）与价格账套字段绑定（econ_field_links）。
+   */
+  markEconomicFieldsConfidential(): { count: number; field_codes: string[] } {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT DISTINCT src.field_code,
+             COALESCE(NULLIF(fd.field_category, ''), 'process_metric') AS field_category
+      FROM (
+        SELECT field_code FROM field_economics
+        UNION
+        SELECT field_code FROM econ_field_links
+      ) src
+      LEFT JOIN field_dictionary fd ON fd.field_code = src.field_code
+      WHERE src.field_code IS NOT NULL AND trim(src.field_code) <> ''
+      ORDER BY src.field_code
+    `).all() as Array<{ field_code: string; field_category: string }>;
+
+    const stmt = db.prepare(`
+      INSERT INTO field_classification
+        (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled)
+      VALUES (?, ?, 'C', 0, 0, ?, ?, 1)
+      ON CONFLICT(field_code) DO UPDATE SET
+        field_category = excluded.field_category,
+        classification = 'C',
+        restore_whitelist = 0,
+        external_send_allowed = 0,
+        notes = excluded.notes,
+        updated_at = excluded.updated_at,
+        enabled = 1
+    `);
+    const note = 'V4.0 C1：经济字段，本地核算，永不出境';
+    const now = new Date().toISOString();
+    const tx = db.transaction((items: typeof rows) => {
+      for (const r of items) stmt.run(r.field_code, r.field_category || 'process_metric', note, now);
+    });
+    tx(rows);
+    return { count: rows.length, field_codes: rows.map(r => r.field_code) };
   }
 
   upsertFieldClassification(params: {
@@ -487,15 +553,16 @@ export class AuditRepository {
     const externalSendAllowed = params.classification === 'C' ? 0 : 1;
     const now = new Date().toISOString();
     db.prepare(`
-      INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
       ON CONFLICT(field_code) DO UPDATE SET
         field_category = excluded.field_category,
         classification = excluded.classification,
         restore_whitelist = excluded.restore_whitelist,
         external_send_allowed = excluded.external_send_allowed,
         notes = excluded.notes,
-        updated_at = excluded.updated_at
+        updated_at = excluded.updated_at,
+        enabled = CASE WHEN excluded.external_send_allowed = 0 THEN 1 ELSE field_classification.enabled END
     `).run(
       params.field_code, params.field_category, params.classification,
       restoreWhitelist, externalSendAllowed, params.notes || null, now
@@ -510,15 +577,16 @@ export class AuditRepository {
   }>): void {
     const db = getDatabase();
     const stmt = db.prepare(`
-      INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
       ON CONFLICT(field_code) DO UPDATE SET
         field_category = excluded.field_category,
         classification = excluded.classification,
         restore_whitelist = excluded.restore_whitelist,
         external_send_allowed = excluded.external_send_allowed,
         notes = excluded.notes,
-        updated_at = excluded.updated_at
+        updated_at = excluded.updated_at,
+        enabled = CASE WHEN excluded.external_send_allowed = 0 THEN 1 ELSE field_classification.enabled END
     `);
     const insertMany = db.transaction((rows: typeof items) => {
       const now = new Date().toISOString();
@@ -724,7 +792,8 @@ export class AuditRepository {
 
   /** 激活某任务类型（UPSERT），task_type = 'global' 时为全局兜底 */
   activateTemplateForTaskType(taskType: string, templateId: number, operator: string): void {
-    // 白名单阻断：只允许激活给权威 5 类任务类型或 global，非法值直接报错（不静默落库脏数据）
+    // 白名单阻断：只允许激活给权威任务类型（TaskType 枚举全集，V4.0 C2 起含价值优化 3 类）或 global，
+    // 非法值直接报错（不静默落库脏数据）。白名单随 TaskType 枚举自动扩展。
     if (!VALID_ACTIVATION_TASK_TYPES.has(taskType)) {
       throw new Error(`非法任务类型「${taskType}」：策略模板仅能激活给 ${[...VALID_ACTIVATION_TASK_TYPES].join('、')} 之一`);
     }

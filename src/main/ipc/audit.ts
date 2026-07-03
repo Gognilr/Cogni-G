@@ -330,6 +330,22 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     }
   });
 
+  ipcMain.handle('field:markEconomicConfidential', () => {
+    try {
+      const result = auditRepository.markEconomicFieldsConfidential();
+      auditRepository.writeAuditLog({
+        action_code: 'ECON_FIELD_CONFIDENTIAL_MARKED',
+        action_target_type: 'field_classification',
+        action_target_id: 0,
+        operator_name: '操作员',
+        detail_json: JSON.stringify({ count: result.count, field_codes: result.field_codes }),
+      });
+      return ipcOk(result);
+    } catch (e: any) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '经济字段定级失败');
+    }
+  });
+
   ipcMain.handle('field:deleteClassification', (_event, fieldCode: string) => {
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     try {

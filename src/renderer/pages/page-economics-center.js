@@ -1,5 +1,5 @@
 // ============================================================
-// 经济效益推演中心 — 承载 A1–A8（当前实现 A1/A2/A3 地基）
+// 经济效益推演中心 — 承载 A1–A8（当前实现 A1/A2/A3/A4/A5 地基）
 // 依赖: app.js 核心工具（t / escapeHtml / icon / showToast / showModal /
 //       closeModal / requestCapabilityToken / getPageContentEl）
 // ⚠ 安全红线：econ_prices.unit_price 及派生成本/毛利属 C 级商业机密，仅本地展示，绝不外发。
@@ -22,9 +22,15 @@ async function ensureEconToken() {
 }
 
 // ── 页面状态 ──
-var _econTab = 'overview';     // overview（核算总览） / energy（能耗成本） / books（价格账套） / items（条目与绑定）
+var _econTab = 'overview';     // overview / energy / whatif / substitution / books / items
 var _econTaskId = null;        // 当前核算任务
 var _econActiveBookId = null;  // 当前选中的账套（价格明细面板）
+var _econWhatIfFields = [];
+var _econWhatIfOverrides = {};
+var _econWhatIfTimer = null;
+var _econWhatIfSeq = 0;
+var _econAltItemCode = null;
+var _econAltSeq = 0;
 
 // econ IPC 统一解包：{ok,data} 或裸值皆容错
 function _econUnwrap(res) {
@@ -48,6 +54,8 @@ async function renderEconomicsCenter() {
   var tabs = [
     { id: 'overview', label: t('核算总览') },
     { id: 'energy', label: t('能耗成本') },
+    { id: 'whatif', label: t('What-if') },
+    { id: 'substitution', label: t('原料替代') },
   ];
   if (canManage) {
     tabs.push({ id: 'books', label: t('价格账套') });
@@ -71,6 +79,8 @@ async function renderEconomicsCenter() {
 
   if (_econTab === 'overview') await _econRenderOverview();
   else if (_econTab === 'energy') await _econRenderEnergy();
+  else if (_econTab === 'whatif') await _econRenderWhatIf();
+  else if (_econTab === 'substitution') await _econRenderSubstitution();
   else if (_econTab === 'books') await _econRenderBooks();
   else await _econRenderItems();
 }
@@ -85,6 +95,7 @@ window.openEconCalc = function (taskId) {
   if (isFinite(tid)) {
     _econTaskId = tid;
     window.currentEconTaskId = tid;
+    _econWhatIfOverrides = {};
   }
   _econTab = 'overview';
   switchPage('page-economics-center');
@@ -125,6 +136,7 @@ window._econSelectCalcTask = function (value) {
   if (isFinite(tid)) {
     _econTaskId = tid;
     window.currentEconTaskId = tid;
+    _econWhatIfOverrides = {};
   }
   renderEconomicsCenter();
 };
@@ -342,6 +354,435 @@ async function _econRenderEnergy() {
       '<div>' + _econCostTable(t('能耗分项明细'), calc.energy_lines, currency, true) + _econWarningsHtml(calc.warnings) + '</div>' +
     '</div>';
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Tab 0c · What-if 利润推演（A4）
+// ════════════════════════════════════════════════════════════════════════════
+async function _econRenderWhatIf() {
+  var host = document.getElementById('econTabBody');
+  if (!host) return;
+  var tasks = await _econLoadTasks();
+  if (!tasks.length) {
+    host.innerHTML = gwEmpty({ icon: 'list', title: t('暂无可推演任务'), desc: t('先在分析任务中心创建并录入任务数据') });
+    return;
+  }
+  var picker = _econTaskPickerHtml(tasks);
+  var fieldsRes = null, calcRes = null;
+  try { fieldsRes = await window.api.econ.whatifFields(_econTaskId); } catch (e) { fieldsRes = null; }
+  try { calcRes = await window.api.econ.calcTask(_econTaskId); } catch (e) { calcRes = null; }
+  _econWhatIfFields = _econUnwrap(fieldsRes) || [];
+  var calc = _econUnwrap(calcRes);
+  if (!calc) {
+    host.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + picker +
+      '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button></div>' +
+      gwEmpty({ icon: 'alert', title: t('核算失败'), desc: _econErrMsg(calcRes, t('无法读取经济核算结果')) });
+    return;
+  }
+  if (!_econWhatIfFields.length) {
+    host.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + picker +
+      '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button></div>' +
+      gwEmpty({ icon: 'settings', title: t('暂无可调工艺参数'), desc: t('当前任务未录入带数值的工艺参数') });
+    return;
+  }
+
+  _econWhatIfFields.forEach(function (field) {
+    if (!Object.prototype.hasOwnProperty.call(_econWhatIfOverrides, field.fieldCode)) {
+      _econWhatIfOverrides[field.fieldCode] = field.currentValue;
+    }
+  });
+  var controls = _econWhatIfFields.map(function (field, idx) {
+    var value = parseFloat(String(_econWhatIfOverrides[field.fieldCode]));
+    if (!isFinite(value)) value = field.currentValue;
+    var rangeText = _econQty(field.minValue) + ' - ' + _econQty(field.maxValue) + (field.unit ? ' ' + field.unit : '');
+    return '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);min-width:0">' +
+      '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px">' +
+        '<div style="min-width:0">' +
+          '<div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(field.fieldName || field.fieldCode) + '</div>' +
+          '<div class="mono-num text-xs" style="color:var(--text-muted);margin-top:2px">' + escapeHtml(field.fieldCode) + '</div>' +
+        '</div>' +
+        '<span class="gw-tag neutral mono-num" id="econWhatIfVal' + idx + '">' + escapeHtml(_econQty(value)) + '</span>' +
+      '</div>' +
+      '<input type="range" class="gw-input" data-index="' + idx + '" min="' + escapeHtml(String(field.minValue)) + '" max="' + escapeHtml(String(field.maxValue)) + '" step="' + escapeHtml(String(field.step || 0.0001)) + '" value="' + escapeHtml(String(value)) + '" oninput="_econWhatIfSliderInput(this)" style="width:100%;padding:0">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
+        '<input id="econWhatIfNum' + idx + '" class="gw-input mono-num" data-index="' + idx + '" value="' + escapeHtml(String(value)) + '" onchange="_econWhatIfNumberInput(this)" style="width:120px">' +
+        '<span class="text-xs" style="color:var(--text-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(rangeText) + '</span>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  host.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + picker +
+        '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
+        '<button class="gw-btn" onclick="_econResetWhatIf()">' + icon('refresh', { size: 12 }) + ' ' + t('重置') + '</button>' +
+      '</div>' + _econBoundaryNotice() +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:minmax(260px,0.9fr) minmax(0,1.1fr);gap:16px;align-items:start">' +
+      '<div style="display:flex;flex-direction:column;gap:10px">' + controls + '</div>' +
+      '<div id="econWhatIfResult" style="min-width:0">' +
+        gwEmpty({ icon: 'chart', title: t('推演准备中'), desc: t('本地模型计算中') }) +
+      '</div>' +
+    '</div>';
+
+  _econScheduleWhatIf(0);
+}
+
+window._econWhatIfSliderInput = function (el) {
+  var idx = parseInt(String(el.getAttribute('data-index')), 10);
+  var field = _econWhatIfFields[idx];
+  if (!field) return;
+  var value = parseFloat(String(el.value));
+  if (!isFinite(value)) return;
+  _econWhatIfOverrides[field.fieldCode] = value;
+  var label = document.getElementById('econWhatIfVal' + idx);
+  if (label) label.textContent = _econQty(value);
+  var num = document.getElementById('econWhatIfNum' + idx);
+  if (num) num.value = String(value);
+  _econScheduleWhatIf(250);
+};
+
+window._econWhatIfNumberInput = function (el) {
+  var idx = parseInt(String(el.getAttribute('data-index')), 10);
+  var field = _econWhatIfFields[idx];
+  if (!field) return;
+  var value = parseFloat(String(el.value));
+  if (!isFinite(value)) { showToast(t('请输入有效数字'), 'error'); return; }
+  value = Math.max(field.minValue, Math.min(field.maxValue, value));
+  _econWhatIfOverrides[field.fieldCode] = value;
+  el.value = String(value);
+  var label = document.getElementById('econWhatIfVal' + idx);
+  if (label) label.textContent = _econQty(value);
+  var slider = document.querySelector('input[type="range"][data-index="' + idx + '"]');
+  if (slider) slider.value = String(value);
+  _econScheduleWhatIf(0);
+};
+
+window._econResetWhatIf = function () {
+  _econWhatIfOverrides = {};
+  renderEconomicsCenter();
+};
+
+function _econScheduleWhatIf(delay) {
+  if (_econWhatIfTimer) clearTimeout(_econWhatIfTimer);
+  _econWhatIfTimer = setTimeout(function () { _econRunWhatIf(); }, delay);
+}
+
+async function _econRunWhatIf() {
+  if (!_econTaskId || !_econWhatIfFields.length) return;
+  var panel = document.getElementById('econWhatIfResult');
+  if (!panel) return;
+  var seq = ++_econWhatIfSeq;
+  var payload = { taskId: _econTaskId, overrides: {} };
+  _econWhatIfFields.forEach(function (field) {
+    var value = parseFloat(String(_econWhatIfOverrides[field.fieldCode]));
+    if (isFinite(value)) payload.overrides[field.fieldCode] = value;
+  });
+  panel.innerHTML = gwEmpty({ icon: 'refresh', title: t('推演中'), desc: t('本地模型计算中') });
+  var res = null;
+  try { res = await window.api.econ.whatif(payload); } catch (e) { res = null; }
+  if (seq !== _econWhatIfSeq) return;
+  var data = _econUnwrap(res);
+  if (!data) {
+    panel.innerHTML = gwEmpty({ icon: 'alert', title: t('推演失败'), desc: _econErrMsg(res, t('无法完成 What-if 推演')) });
+    return;
+  }
+  if (data.stale) return;
+  panel.innerHTML = _econWhatIfResultHtml(data);
+}
+
+function _econSignedMoney(value, currency) {
+  var n = parseFloat(String(value || 0));
+  if (!isFinite(n)) n = 0;
+  return (n > 0 ? '+' : '') + _econMoney(n, currency);
+}
+
+function _econDeltaTag(value, positiveGood) {
+  var n = parseFloat(String(value || 0));
+  if (!isFinite(n) || Math.abs(n) < 1e-9) return 'neutral';
+  return (positiveGood ? n > 0 : n < 0) ? 'success' : 'danger';
+}
+
+function _econWhatIfDeltaSummary(deltaYield) {
+  var entries = Object.entries(deltaYield || {});
+  if (!entries.length) return '<span style="font-size:calc(14px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('待模型输出')) + '</span>';
+  return entries.slice(0, 3).map(function (entry) {
+    var v = parseFloat(String(entry[1] || 0));
+    return '<div class="mono-num" style="font-size:calc(14px * var(--font-scale));line-height:1.5">' +
+      escapeHtml(entry[0]) + ': ' + escapeHtml((v > 0 ? '+' : '') + _econQty(v)) +
+    '</div>';
+  }).join('');
+}
+
+function _econWhatIfPredRows(predicted, deltaYield) {
+  var entries = Object.entries(predicted || {});
+  if (!entries.length) {
+    return '<tr><td colspan="3" class="gw-table-empty">' + escapeHtml(t('暂无模型预测目标')) + '</td></tr>';
+  }
+  return entries.map(function (entry) {
+    var fc = entry[0];
+    var value = parseFloat(String(entry[1] || 0));
+    var delta = Object.prototype.hasOwnProperty.call(deltaYield || {}, fc) ? parseFloat(String(deltaYield[fc])) : null;
+    return '<tr>' +
+      '<td class="mono-num text-xs">' + escapeHtml(fc) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + escapeHtml(_econQty(value)) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + escapeHtml(delta === null || !isFinite(delta) ? '—' : ((delta > 0 ? '+' : '') + _econQty(delta))) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+function _econWhatIfResultHtml(data) {
+  var currency = (data.newEcon && data.newEcon.currency) || (data.baseEcon && data.baseEcon.currency) || 'CNY';
+  var predictedCount = Object.keys(data.predicted || {}).length;
+  var warn = _econWarningsHtml(data.warnings || []);
+  var ood = data.oodFlag ? '<div style="border:1px solid var(--color-status-critical);border-radius:6px;padding:10px;margin-bottom:12px;color:var(--color-status-critical);background:var(--bg-secondary)">' +
+    escapeHtml(t('已超出模型训练域，推演仅供参考')) + '</div>' : '';
+  return ood +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">' +
+      _econKpiCard(t('质量预测'), escapeHtml(String(predictedCount)), t('模型输出字段'), '') +
+      _econKpiCard(t('收率/质量变化'), _econWhatIfDeltaSummary(data.deltaYield || {}), t('相对当前任务'), '') +
+      _econKpiCard(t('能耗成本变化'), _econSignedMoney(data.deltaEnergyCost, currency), t('成本变化'), _econDeltaTag(data.deltaEnergyCost, false)) +
+      _econKpiCard(t('利润变化'), _econSignedMoney(data.deltaProfit, currency), t('毛利变化'), _econDeltaTag(data.deltaProfit, true)) +
+    '</div>' +
+    '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);margin-top:16px">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">' +
+        '<div style="font-weight:600">' + escapeHtml(t('预测目标')) + '</div>' +
+        '<span class="gw-tag neutral">' + escapeHtml(data.confidence == null ? t('置信度待定') : (t('置信度') + ' ' + Math.round(data.confidence * 100) + '%')) + '</span>' +
+      '</div>' +
+      '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+        '<th>' + t('字段编码') + '</th><th style="text-align:right">' + t('预测值') + '</th><th style="text-align:right">' + t('变化量') + '</th>' +
+      '</tr></thead><tbody>' + _econWhatIfPredRows(data.predicted || {}, data.deltaYield || {}) + '</tbody></table></div>' +
+    '</div>' + warn;
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Tab 0d · 原料替代经济评估（A5）
+// ════════════════════════════════════════════════════════════════════════════
+async function _econRenderSubstitution() {
+  var host = document.getElementById('econTabBody');
+  if (!host) return;
+  var canEdit = !window.isOperatorRole || !window.isOperatorRole();
+  var tasks = await _econLoadTasks();
+  if (!tasks.length) {
+    host.innerHTML = gwEmpty({ icon: 'list', title: t('暂无可评估任务'), desc: t('先在分析任务中心创建并录入任务数据') });
+    return;
+  }
+
+  var rawItems = [];
+  try { rawItems = _econUnwrap(await window.api.econ.listItems('raw')) || []; } catch (e) { rawItems = []; }
+  if (!rawItems.length) {
+    host.innerHTML =
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + _econTaskPickerHtml(tasks) + '</div>' +
+      gwEmpty({ icon: 'material', title: t('暂无原料条目'), desc: t('先在「条目与绑定」创建原料条目，再维护候选供应商或品质方案') });
+    return;
+  }
+  if (!_econAltItemCode || !rawItems.some(function (it) { return it.item_code === _econAltItemCode; })) {
+    _econAltItemCode = rawItems[0].item_code;
+  }
+
+  var alternatives = [];
+  try { alternatives = _econUnwrap(await window.api.econ.listAlternatives(_econAltItemCode)) || []; } catch (e) { alternatives = []; }
+
+  var itemOptions = rawItems.map(function (it) {
+    return '<option value="' + escapeHtml(it.item_code) + '"' + (it.item_code === _econAltItemCode ? ' selected' : '') + '>' +
+      escapeHtml((it.name || it.item_code) + ' [' + it.item_code + ']') + '</option>';
+  }).join('');
+
+  var rows = alternatives.length ? alternatives.map(function (alt) {
+    var actions = '<button class="gw-btn" onclick="_econEvaluateAlternative(' + alt.id + ')">' + icon('scale', { size: 12 }) + ' ' + t('对比当前') + '</button>';
+    if (canEdit) {
+      actions += '<button class="gw-btn" onclick="_econEditAlternative(' + alt.id + ')">' + icon('edit', { size: 12 }) + '</button>' +
+        '<button class="gw-btn danger" onclick="_econDeleteAlternative(' + alt.id + ')">' + icon('trash', { size: 12 }) + '</button>';
+    }
+    return '<tr>' +
+      '<td>' + escapeHtml(alt.alt_name) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + escapeHtml(_econQty(alt.unit_price)) + '</td>' +
+      '<td>' + escapeHtml(alt.default_unit || '—') + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + escapeHtml(String(alt.quality_fields_count || 0)) + '</td>' +
+      '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' + actions + '</div></td>' +
+    '</tr>';
+  }).join('') : '<tr><td colspan="5" class="gw-table-empty">' + escapeHtml(t('暂无候选原料')) + '</td></tr>';
+
+  host.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+        _econTaskPickerHtml(tasks) +
+        '<select class="gw-input" style="min-width:260px;max-width:420px" onchange="_econSelectAltItem(this.value)">' + itemOptions + '</select>' +
+        '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
+        (canEdit ? '<button class="gw-btn primary" onclick="_econEditAlternative(null)">' + icon('plus', { size: 12 }) + ' ' + t('新增候选') + '</button>' : '') +
+      '</div>' + _econBoundaryNotice() +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:minmax(360px,0.95fr) minmax(0,1.05fr);gap:16px;align-items:start">' +
+      '<div style="border:1px solid var(--border);border-radius:6px;background:var(--bg-secondary);padding:12px;min-width:0">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px">' +
+          '<div style="font-weight:600">' + escapeHtml(t('候选原料')) + '</div>' +
+          '<span class="gw-tag neutral">' + escapeHtml(t('候选价格仅本地参与测算')) + '</span>' +
+        '</div>' +
+        '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+          '<th>' + t('候选名称') + '</th><th style="text-align:right">' + t('候选单价') + '</th><th>' + t('单位') + '</th><th style="text-align:right">' + t('品质字段') + '</th><th>' + t('操作') + '</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '</div>' +
+      '<div id="econAltResult" style="min-width:0">' +
+        gwEmpty({ icon: 'scale', title: t('选择候选并对比'), desc: t('系统将复用 What-if 推演品质影响，并以内存方式替换候选单价') }) +
+      '</div>' +
+    '</div>';
+}
+
+window._econSelectAltItem = function (value) {
+  _econAltItemCode = String(value || '').trim();
+  renderEconomicsCenter();
+};
+
+window._econEvaluateAlternative = async function (id) {
+  if (!_econTaskId) { showToast(t('请先选择任务'), 'error'); return; }
+  var panel = document.getElementById('econAltResult');
+  if (!panel) return;
+  var seq = ++_econAltSeq;
+  panel.innerHTML = gwEmpty({ icon: 'refresh', title: t('评估中'), desc: t('本地模型计算中') });
+  var res = null;
+  try { res = await window.api.econ.evaluateAlternative(_econTaskId, id); } catch (e) { res = null; }
+  if (seq !== _econAltSeq) return;
+  var data = _econUnwrap(res);
+  if (!data) {
+    panel.innerHTML = gwEmpty({ icon: 'alert', title: t('评估失败'), desc: _econErrMsg(res, t('无法完成原料替代评估')) });
+    return;
+  }
+  panel.innerHTML = _econAlternativeResultHtml(data);
+};
+
+function _econAlternativeResultHtml(data) {
+  var currency = (data.alt && data.alt.currency) || (data.base && data.base.currency) || 'CNY';
+  var warn = _econWarningsHtml(data.warnings || []);
+  var qualityEntries = Object.entries(data.predictedQualityDelta || {});
+  var qRows = qualityEntries.length ? qualityEntries.slice(0, 8).map(function (entry) {
+    var v = parseFloat(String(entry[1] || 0));
+    return '<tr><td class="mono-num text-xs">' + escapeHtml(entry[0]) + '</td><td class="mono-num" style="text-align:right">' +
+      escapeHtml((v > 0 ? '+' : '') + _econQty(v)) + '</td></tr>';
+  }).join('') : '<tr><td colspan="2" class="gw-table-empty">' + escapeHtml(t('暂无品质预测变化')) + '</td></tr>';
+
+  return '<div style="display:flex;flex-direction:column;gap:12px">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
+      '<div style="font-weight:600">' + escapeHtml(data.alternative ? data.alternative.alt_name : t('候选原料')) + '</div>' +
+      '<span class="gw-tag ' + _econAltVerdictTag(data.verdict) + '">' + escapeHtml(_econAltVerdictLabel(data.verdict)) + '</span>' +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px">' +
+      _econKpiCard(t('当前毛利'), _econMoney(data.base.gross_margin, currency), t('当前任务'), '') +
+      _econKpiCard(t('替代后毛利'), _econMoney(data.alt.gross_margin, currency), t('候选方案'), '') +
+      _econKpiCard(t('毛利变化'), _econSignedMoney(data.deltaMargin, currency), t('综合差量'), _econDeltaTag(data.deltaMargin, true)) +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);min-width:0">' +
+        '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('经济对比')) + '</div>' +
+        '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead><tr><th>' + t('项目') + '</th><th style="text-align:right">' + t('当前') + '</th><th style="text-align:right">' + t('替代后') + '</th></tr></thead><tbody>' +
+          _econAltCompareRow(t('原料成本'), data.base.raw_cost, data.alt.raw_cost, currency) +
+          _econAltCompareRow(t('能耗成本'), data.base.energy_cost, data.alt.energy_cost, currency) +
+          _econAltCompareRow(t('产品收入'), data.base.product_revenue, data.alt.product_revenue, currency) +
+          _econAltCompareRow(t('毛利'), data.base.gross_margin, data.alt.gross_margin, currency) +
+        '</tbody></table></div>' +
+      '</div>' +
+      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);min-width:0">' +
+        '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('品质/收率变化')) + '</div>' +
+        '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead><tr><th>' + t('字段编码') + '</th><th style="text-align:right">' + t('变化量') + '</th></tr></thead><tbody>' + qRows + '</tbody></table></div>' +
+      '</div>' +
+    '</div>' + warn +
+  '</div>';
+}
+
+function _econAltCompareRow(label, baseValue, altValue, currency) {
+  return '<tr><td>' + escapeHtml(label) + '</td>' +
+    '<td class="mono-num" style="text-align:right">' + escapeHtml(_econMoney(baseValue, currency)) + '</td>' +
+    '<td class="mono-num" style="text-align:right">' + escapeHtml(_econMoney(altValue, currency)) + '</td></tr>';
+}
+
+function _econAltVerdictLabel(verdict) {
+  if (verdict === 'better') return t('更优');
+  if (verdict === 'worse') return t('更差');
+  return t('持平');
+}
+
+function _econAltVerdictTag(verdict) {
+  if (verdict === 'better') return 'success';
+  if (verdict === 'worse') return 'danger';
+  return 'neutral';
+}
+
+window._econEditAlternative = async function (id) {
+  var canEdit = !window.isOperatorRole || !window.isOperatorRole();
+  if (!canEdit) return;
+  var rawItems = [];
+  var alternatives = [];
+  try { rawItems = _econUnwrap(await window.api.econ.listItems('raw')) || []; } catch (e) { rawItems = []; }
+  try { alternatives = _econUnwrap(await window.api.econ.listAlternatives(_econAltItemCode || undefined)) || []; } catch (e) { alternatives = []; }
+  if (!rawItems.length) {
+    showModal(t('新增候选'), gwEmpty({ icon: 'material', title: t('暂无原料条目'), desc: t('先在「条目与绑定」创建原料条目') }),
+      '<button class="gw-btn primary" onclick="closeModal()">' + t('我知道了') + '</button>', false);
+    return;
+  }
+  var alt = id == null ? null : alternatives.filter(function (x) { return x.id === id; })[0];
+  var itemCode = alt ? alt.item_code : (_econAltItemCode || rawItems[0].item_code);
+  var opts = rawItems.map(function (it) {
+    return '<option value="' + escapeHtml(it.item_code) + '"' + (it.item_code === itemCode ? ' selected' : '') + '>' +
+      escapeHtml((it.name || it.item_code) + ' [' + it.item_code + ']') + '</option>';
+  }).join('');
+  var quality = alt && alt.quality_json ? alt.quality_json : '';
+  var body = '<div style="display:grid;gap:12px">' +
+    _econField(t('被替代原料'), '<select id="emaItem" class="gw-input" style="width:100%">' + opts + '</select>') +
+    _econField(t('候选名称'), '<input id="emaName" class="gw-input" style="width:100%" value="' + escapeHtml(alt ? alt.alt_name : '') + '">') +
+    _econField(t('候选单价（C 级机密，仅本地）'), '<input id="emaPrice" class="gw-input mono-num" style="width:100%" value="' + escapeHtml(alt ? String(alt.unit_price) : '') + '">') +
+    _econField(t('品质字段覆盖 JSON'), '<textarea id="emaQuality" class="gw-input mono-num" style="width:100%;min-height:110px;resize:vertical" placeholder="{&quot;moisture&quot;:0.2}">' + escapeHtml(quality) + '</textarea>') +
+    _econField(t('备注'), '<input id="emaNote" class="gw-input" style="width:100%" value="' + escapeHtml(alt && alt.note ? alt.note : '') + '">') +
+  '</div>';
+  var footer = '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="gw-btn primary" onclick="_econSaveAlternative(' + (id != null ? id : 'null') + ')">' + t('保存') + '</button>';
+  showModal(id != null ? t('编辑候选') : t('新增候选'), body, footer, false);
+};
+
+window._econSaveAlternative = async function (id) {
+  var itemEl = document.getElementById('emaItem');
+  var nameEl = document.getElementById('emaName');
+  var priceEl = document.getElementById('emaPrice');
+  var qualityEl = document.getElementById('emaQuality');
+  var noteEl = document.getElementById('emaNote');
+  var price = parseFloat(String(priceEl ? priceEl.value : ''));
+  if (!isFinite(price)) { showToast(t('请输入有效数字'), 'error'); return; }
+  var quality = qualityEl ? qualityEl.value.trim() : '';
+  if (quality) {
+    try { JSON.parse(quality); } catch (e) { showToast(t('品质字段覆盖必须是合法 JSON'), 'error'); return; }
+  }
+  var tok = await ensureEconToken();
+  if (!tok) { showToast(t('需要二次验证'), 'error'); return; }
+  var params = {
+    id: id == null ? undefined : id,
+    item_code: itemEl ? itemEl.value : '',
+    alt_name: nameEl ? nameEl.value.trim() : '',
+    unit_price: price,
+    quality_json: quality || null,
+    note: noteEl ? noteEl.value.trim() : '',
+  };
+  var res = await window.api.econ.upsertAlternative(params, tok);
+  if (_econUnwrap(res) == null) { showToast(_econErrMsg(res, t('保存失败')), 'error'); return; }
+  _econAltItemCode = params.item_code;
+  closeModal();
+  showToast(t('已保存'), 'success');
+  renderEconomicsCenter();
+};
+
+window._econDeleteAlternative = async function (id) {
+  var tok = await ensureEconToken();
+  if (!tok) { showToast(t('需要二次验证'), 'error'); return; }
+  showModal(t('删除候选'),
+    '<div style="line-height:1.7;color:var(--text-secondary)">' + escapeHtml(t('确定删除该候选原料吗？')) + '</div>',
+    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="gw-btn danger" onclick="_econConfirmDeleteAlternative(' + id + ', \'' + escapeHtml(tok).replace(/'/g, '\\\'') + '\')">' + t('删除') + '</button>',
+    false);
+};
+
+window._econConfirmDeleteAlternative = async function (id, tok) {
+  var res = await window.api.econ.deleteAlternative(id, tok);
+  if (_econUnwrap(res) == null) { showToast(_econErrMsg(res, t('删除失败')), 'error'); return; }
+  closeModal();
+  showToast(t('已删除'), 'success');
+  renderEconomicsCenter();
+};
 
 // ════════════════════════════════════════════════════════════════════════════
 // Tab 1 · 价格账套（账套列表 + 选中账套价格明细）

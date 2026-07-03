@@ -7,6 +7,113 @@ var _casePage = 1;
 var _casePageSize = 20;
 var _caseKeyword = '';
 var _caseFilterTimer = null;
+var _caseGoldenSort = 'score_desc';
+var _caseGoldenMinScore = '';
+var _caseGoldenBookId = '';
+
+function _caseUnwrap(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+  return res;
+}
+
+function _caseNum(v) {
+  var n = parseFloat(String(v));
+  return isFinite(n) ? n : null;
+}
+
+function _caseFmtMoney(v, currency) {
+  var n = _caseNum(v);
+  if (n === null) return '-';
+  return escapeHtml((currency || 'CNY') + ' ' + n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
+}
+
+function _caseFmtScore(v) {
+  var n = _caseNum(v);
+  if (n === null) return '-';
+  return escapeHtml(n.toFixed(2));
+}
+
+function _caseSortGoldenRows(rows) {
+  rows.sort(function(a, b) {
+    function val(row, key, fallback) {
+      var n = _caseNum(row[key]);
+      return n === null ? fallback : n;
+    }
+    if (_caseGoldenSort === 'margin_desc') return val(b, 'gross_margin', -Infinity) - val(a, 'gross_margin', -Infinity);
+    if (_caseGoldenSort === 'unit_raw_asc') return val(a, 'unit_raw_cost', Infinity) - val(b, 'unit_raw_cost', Infinity);
+    if (_caseGoldenSort === 'unit_energy_asc') return val(a, 'unit_energy_cost', Infinity) - val(b, 'unit_energy_cost', Infinity);
+    return val(b, 'economic_score', -Infinity) - val(a, 'economic_score', -Infinity);
+  });
+  return rows;
+}
+
+function _renderGoldenEconPanel(goldenRows, econBooks) {
+  var rows = Array.isArray(goldenRows) ? goldenRows.slice() : [];
+  var minScore = _caseNum(_caseGoldenMinScore);
+  if (minScore !== null) {
+    rows = rows.filter(function(row) {
+      var score = _caseNum(row.economic_score);
+      return score !== null && score >= minScore;
+    });
+  }
+  _caseSortGoldenRows(rows);
+
+  var bookOptions = '<option value="">' + t('当前激活账套') + '</option>';
+  (econBooks || []).forEach(function(book) {
+    var id = String(book.id);
+    bookOptions += '<option value="' + escapeHtml(id) + '"' + (_caseGoldenBookId === id ? ' selected' : '') + '>' +
+      escapeHtml((book.name || ('#' + id)) + (book.is_active ? ' · ' + t('当前') : '')) +
+      '</option>';
+  });
+
+  var html = '<div class="gw-card" style="flex:0 0 auto;overflow:hidden">' +
+    '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '<div style="font-weight:700">' + escapeHtml(t('黄金批次经济')) + '</div>' +
+      '<select class="gw-select" style="width:180px" onchange="caseGoldenSetBook(this.value)">' + bookOptions + '</select>' +
+      '<select class="gw-select" style="width:170px" onchange="caseGoldenSetSort(this.value)">' +
+        '<option value="score_desc"' + (_caseGoldenSort === 'score_desc' ? ' selected' : '') + '>' + t('经济评分高到低') + '</option>' +
+        '<option value="margin_desc"' + (_caseGoldenSort === 'margin_desc' ? ' selected' : '') + '>' + t('毛利高到低') + '</option>' +
+        '<option value="unit_raw_asc"' + (_caseGoldenSort === 'unit_raw_asc' ? ' selected' : '') + '>' + t('单位原料成本低到高') + '</option>' +
+        '<option value="unit_energy_asc"' + (_caseGoldenSort === 'unit_energy_asc' ? ' selected' : '') + '>' + t('单位能耗成本低到高') + '</option>' +
+      '</select>' +
+      '<input class="gw-input" style="width:120px" type="number" step="0.01" placeholder="' + escapeHtml(t('最低评分')) + '" value="' + escapeHtml(_caseGoldenMinScore) + '" onchange="caseGoldenSetMinScore(this.value)">' +
+      '<button class="gw-btn-outline" onclick="caseGoldenRefresh()">' + icon('refresh-cw', { size: 14 }) + ' ' + t('刷新经济列') + '</button>' +
+      '<span style="flex:1"></span>' +
+      '<span class="gw-tag">' + escapeHtml(t('经济值动态计算，不写入黄金批次表')) + '</span>' +
+    '</div>';
+
+  if (rows.length === 0) {
+    html += '<div style="padding:14px">' + gwEmpty({
+      icon: 'star',
+      title: t('暂无黄金批次经济数据'),
+      desc: t('在反馈结果中心将完成任务设为黄金批次后，这里会按当前账套动态计算经济指标')
+    }) + '</div>';
+  } else {
+    html += '<div class="table-wrapper" style="max-height:260px;overflow:auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      '<th>' + t('任务编码') + '</th><th>' + t('标签') + '</th><th>' + t('毛利') + '</th><th>' + t('单位原料成本') + '</th>' +
+      '<th>' + t('单位能耗成本') + '</th><th>' + t('经济评分') + '</th><th>' + t('账套') + '</th><th>' + t('提示') + '</th>' +
+    '</tr></thead><tbody>';
+    rows.forEach(function(row) {
+      var warnings = Array.isArray(row.warnings) ? row.warnings : [];
+      html += '<tr>' +
+        '<td class="mono-num text-xs">' + escapeHtml(row.task_code || ('#' + row.task_id)) + '</td>' +
+        '<td>' + escapeHtml(row.label || row.task_name || '-') + '</td>' +
+        '<td class="mono-num">' + _caseFmtMoney(row.gross_margin, row.currency) + '</td>' +
+        '<td class="mono-num">' + _caseFmtMoney(row.unit_raw_cost, row.currency) + '</td>' +
+        '<td class="mono-num">' + _caseFmtMoney(row.unit_energy_cost, row.currency) + '</td>' +
+        '<td class="mono-num">' + _caseFmtScore(row.economic_score) + '</td>' +
+        '<td class="mono-num">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
+        '<td>' + (warnings.length ? '<span class="gw-tag warning">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
+      '</tr>';
+    });
+    html += '</tbody></table></div>';
+    html += '<div style="padding:8px 14px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+      escapeHtml(t('本结果为工艺优化边际测算，不替代 ERP/财务正式利润核算')) +
+    '</div>';
+  }
+  html += '</div>';
+  return html;
+}
 
 async function renderCaseReview() {
   // 动态计算：让内容行填满可视区域
@@ -33,6 +140,13 @@ async function renderCaseReview() {
   if (!el.querySelector('.toolbar')) showSkeleton(el, 4);
   var cases = [];
   try { cases = await window.api.rule.listCaseReviews(); } catch (e) { /* ignore */ }
+  var goldenRows = [];
+  var econBooks = [];
+  try {
+    var selectedBookId = _caseGoldenBookId ? parseInt(String(_caseGoldenBookId), 10) : undefined;
+    goldenRows = _caseUnwrap(await window.api.econ.goldenEconRows(isFinite(selectedBookId) ? selectedBookId : undefined)) || [];
+  } catch (e) { goldenRows = []; }
+  try { econBooks = _caseUnwrap(await window.api.econ.listBooks()) || []; } catch (e) { econBooks = []; }
 
   // 关键字过滤（前端；listCaseReviews 全量加载）
   var filteredCases = _caseKeyword
@@ -48,7 +162,8 @@ async function renderCaseReview() {
   if (_casePage > caseTotalPages) _casePage = 1;
   var caseOffset = (_casePage - 1) * _casePageSize;
   var casesPage = filteredCases.slice(caseOffset, caseOffset + _casePageSize);
-  var html = '<div class="page-container flex-col h-full">' +
+  var html = '<div class="page-container flex-col h-full" style="gap:12px">' +
+    _renderGoldenEconPanel(goldenRows, econBooks) +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
       '<input id="caseKeywordInput" class="gw-input" style="width:200px" placeholder="' + escapeHtml(t('搜索案例名称/编码…')) + '" value="' + escapeHtml(_caseKeyword) + '" ' +
@@ -262,14 +377,37 @@ window.deleteCaseReview = function(caseId) {
   });
 };
 
+window.caseGoldenSetBook = function(value) {
+  var id = parseInt(String(value), 10);
+  _caseGoldenBookId = isFinite(id) ? String(id) : '';
+  renderCaseReview();
+};
+
+window.caseGoldenSetSort = function(value) {
+  _caseGoldenSort = String(value || 'score_desc');
+  renderCaseReview();
+};
+
+window.caseGoldenSetMinScore = function(value) {
+  var n = parseFloat(String(value));
+  _caseGoldenMinScore = isFinite(n) ? String(n) : '';
+  renderCaseReview();
+};
+
+window.caseGoldenRefresh = function() {
+  renderCaseReview();
+};
+
 // B4: 状态记忆
 window['getPageState_page-case-review'] = function() {
-  return { page: _casePage, keyword: _caseKeyword };
+  return { page: _casePage, keyword: _caseKeyword, goldenSort: _caseGoldenSort, goldenMinScore: _caseGoldenMinScore, goldenBookId: _caseGoldenBookId };
 };
 window['applyPageState_page-case-review'] = function(s) {
   if (!s) return;
   if (s.page > 1) _casePage = s.page;
   if (s.keyword) _caseKeyword = s.keyword;
+  if (s.goldenSort) _caseGoldenSort = s.goldenSort;
+  if (s.goldenMinScore) _caseGoldenMinScore = s.goldenMinScore;
+  if (s.goldenBookId) _caseGoldenBookId = s.goldenBookId;
   renderCaseReview();
 };
-

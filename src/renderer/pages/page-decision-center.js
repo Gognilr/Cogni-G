@@ -160,6 +160,48 @@ function renderDecisionRuleCheckSection(ruleResult1, ruleResult2) {
   '</div>';
 }
 
+function _fmtEconMoneyDelta(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  var n = parseFloat(String(value));
+  if (!isFinite(n)) return '—';
+  var sign = n > 0 ? '+' : (n < 0 ? '-' : '');
+  return sign + '¥' + Math.abs(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+}
+
+function _renderRecommendationEconImpact(impact) {
+  if (!impact) return '';
+  var basis = Array.isArray(impact.basis) ? impact.basis.join('；') : '';
+  var title = basis ? ' title="' + escapeHtml(basis) + '"' : '';
+  if (impact.deltaProfit === null || impact.deltaProfit === undefined) {
+    var missingCoeff = basis.indexOf('经济系数') >= 0 || basis.indexOf('未配置') >= 0;
+    var pendingText = missingCoeff ? t('待标注经济系数（去 A3/H4 补）') : t('经济影响待量化');
+    return '<div' + title + ' style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:7px;background:var(--bg-hover);color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
+      icon('info', { size: 13 }) +
+      '<span style="font-weight:600">' + escapeHtml(pendingText) + '</span>' +
+      '<span style="margin-left:auto;opacity:.75">' + t('边际估算，非财务核算') + '</span>' +
+    '</div>';
+  }
+  var profit = parseFloat(String(impact.deltaProfit));
+  var cost = parseFloat(String(impact.deltaCost));
+  var profitColor = profit >= 0 ? 'var(--success)' : 'var(--danger)';
+  var costColor = cost <= 0 ? 'var(--success)' : 'var(--danger)';
+  var riskMeta = {
+    high: { label: t('高') },
+    mid:  { label: t('中') },
+    low:  { label: t('低') }
+  };
+  var risk = riskMeta[impact.riskLevel] || riskMeta.mid;
+  return '<div' + title + ' style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(34,197,94,0.05);font-size:calc(11px * var(--font-scale))">' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--text-secondary)">' + icon('trend', { size: 13 }) + t('预计收益') +
+      ' <span style="font-family:var(--font-mono,monospace);font-weight:700;color:' + profitColor + '">' + escapeHtml(_fmtEconMoneyDelta(profit)) + t('/批') + '</span></span>' +
+    '<span style="color:var(--text-muted)">·</span>' +
+    '<span style="color:var(--text-secondary)">' + t('成本 Δ') + ' <span style="font-family:var(--font-mono,monospace);font-weight:700;color:' + costColor + '">' + escapeHtml(_fmtEconMoneyDelta(cost)) + '</span></span>' +
+    '<span style="color:var(--text-muted)">·</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--text-secondary)">' + icon('shield', { size: 13 }) + t('风险') + ' ' + escapeHtml(risk.label) + '</span>' +
+    '<span style="margin-left:auto;color:var(--text-muted);opacity:.75">' + t('边际估算，非财务核算') + '</span>' +
+  '</div>';
+}
+
 window.viewDecisionDetail = async function(taskId) {
   window._currentDecisionTaskId = taskId;
   // #12：点开即清未读（决策中心落点）。fire-and-forget，列表返回时按新状态重渲。
@@ -185,6 +227,18 @@ window.viewDecisionDetail = async function(taskId) {
     if (_econRaw) {
       var _econRows = (_econRaw.data || _econRaw);
       if (Array.isArray(_econRows)) _econRows.forEach(function(e) { _econMap[e.field_code] = e; });
+    }
+    var _econImpactMap = {};
+    if (window.api.econ && window.api.econ.marginalImpact && recs && recs.length > 0) {
+      try {
+        var _impactRows = await Promise.all(recs.map(function(r) {
+          return window.api.econ.marginalImpact(r.id).catch(function() { return null; });
+        }));
+        _impactRows.forEach(function(resp) {
+          var data = resp && resp.ok ? resp.data : (resp && resp.recommendationId ? resp : null);
+          if (data && data.recommendationId !== undefined) _econImpactMap[data.recommendationId] = data;
+        });
+      } catch (_eImpact) { _econImpactMap = {}; }
     }
     var taskStatus = taskObj ? taskObj.task_status : '';
     window._currentDecisionRecs = recs || [];
@@ -618,6 +672,7 @@ window.viewDecisionDetail = async function(taskId) {
             (_ec.note ? '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.8">· ' + escapeHtml(_ec.note) + '</span>' : '') +
           '</div>';
         }
+        var _econImpactRow = _renderRecommendationEconImpact(_econImpactMap[r.id]);
         // G9 知识引用脚注
         var _citationsBlock = '';
         var _cits = null;
@@ -646,6 +701,7 @@ window.viewDecisionDetail = async function(taskId) {
           _selfCheckWarn +
           _evidenceRow +
           _econChip +
+          _econImpactRow +
           _citationsBlock +
           '<div class="five-part-body">' +
             '<div class="five-part-section"><h4>' + t('目标') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.goal_text || '-') + '</p></div>' +
@@ -1933,4 +1989,3 @@ window['applyPageState_page-decision-center'] = function(s) {
   if (s.pageSize) _decisionPageSize = s.pageSize;
   renderDecisionCenter();
 };
-

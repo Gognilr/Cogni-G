@@ -213,6 +213,28 @@ var _taskTypeGuide = {
     targetPlaceholder: '出现了什么问题？如：2026-05-20下午产品出现黄变，收率下降约3%，持续约4小时',
     constraintLabel: '背景与时间范围',
     constraintPlaceholder: '相关背景，如：事发前2天换了一批新原料；该班次进行了设备清洗；气温骤降'
+  },
+  // V4.0 C2 · 价值优化三类（经济目标，落在经济效益推演中心做定量核算/寻优；此处仅收集意图）
+  profit_max: {
+    desc: '在满足质量与安全约束前提下，以毛利最大化为目标寻找操作方案（经济定量核算在经济效益推演中心）。',
+    targetLabel: '利润目标 ★',
+    targetPlaceholder: '想提升什么？如：在保证纯度≥99%前提下最大化本装置综合毛利',
+    constraintLabel: '固定约束（不可调整的条件）',
+    constraintPlaceholder: '哪些参数绝对不能动？如：产品纯度≥99%；日产量不低于当前值；温度不超185℃'
+  },
+  energy_min: {
+    desc: '在保证产量与质量前提下，以综合能耗最小化为目标寻找操作方案。',
+    targetLabel: '降耗目标 ★',
+    targetPlaceholder: '想降低哪类能耗？如：在维持收率的前提下降低蒸汽与电力综合单耗',
+    constraintLabel: '固定约束（不可调整的条件）',
+    constraintPlaceholder: '不可牺牲的指标，如：收率不低于88%；产品合格率100%'
+  },
+  cost_min: {
+    desc: '在满足质量与产量约束前提下，以单位成本最低为目标寻找操作方案。',
+    targetLabel: '降本目标 ★',
+    targetPlaceholder: '想降低哪部分成本？如：在保证质量前提下降低单位产品的原料+能耗成本',
+    constraintLabel: '固定约束（不可调整的条件）',
+    constraintPlaceholder: '不可突破的边界，如：产品指标须达标；关键原料替代须经审批'
   }
 };
 
@@ -286,6 +308,9 @@ window.showCreateTaskModal = async function() {
           '<option value="raw_material_reverse">' + t('原料反推 — 已知工艺，求原料规格') + '</option>' +
           '<option value="process_reverse">' + t('工艺反推 — 已知原料，求工艺参数') + '</option>' +
           '<option value="review_diagnosis">' + t('复盘诊断 — 历史异常原因分析') + '</option>' +
+          '<option value="profit_max">' + t('利润最大化 — 满足约束下毛利最优') + '</option>' +
+          '<option value="energy_min">' + t('能耗最小化 — 保产保质下降耗') + '</option>' +
+          '<option value="cost_min">' + t('成本最低化 — 达标前提下降本') + '</option>' +
         '</select>' +
       '</div>' +
       '<div class="form-group">' +

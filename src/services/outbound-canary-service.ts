@@ -195,7 +195,42 @@ export function buildInventory(taskId: number): CanaryInventory {
     } catch { /* H4 未实施，跳过 */ }
   }
 
-  // 3c. P4-1 无量纲化基准值（ref 为 C 级数据，绝不出境——外发包只应含 value/ref 比值）。
+  // 3c. V4.0 C1 经济金丝雀扩种：经济值是本地机密，即便未进入任务六层包也要兜底扫描。
+  try {
+    const addEconomicVal = (code: string, v: unknown) => {
+      if (v === null || v === undefined) return;
+      const sig = numberSignature(v as number | string);
+      if (sig && !CONSTANT_SIGNATURES.has(sig)) inv.valueSignatures.set(sig, code);
+    };
+
+    const econRows = db.prepare('SELECT field_code, value FROM field_economics').all() as { field_code: string; value: number }[];
+    for (const r of econRows) addEconomicVal(`economics:${r.field_code}`, r.value);
+
+    // 只播激活账套价格，避免历史账套无限膨胀导致每次外发扫描变慢。
+    const priceRows = db.prepare(`
+      SELECT ep.item_code, ep.unit_price
+      FROM econ_prices ep
+      JOIN econ_price_books b ON b.id = ep.book_id
+      WHERE b.is_active = 1
+    `).all() as { item_code: string; unit_price: number }[];
+    for (const r of priceRows) addEconomicVal(`econ_price:${r.item_code}`, r.unit_price);
+
+    // 仅最近 5 条快照，按勘误 §4.3-3 控量。
+    const snapRows = db.prepare(`
+      SELECT id, raw_cost, energy_cost, product_revenue, gross_margin
+      FROM econ_calc_snapshots
+      ORDER BY datetime(created_at) DESC, id DESC
+      LIMIT 5
+    `).all() as Array<{ id: number; raw_cost: number; energy_cost: number; product_revenue: number; gross_margin: number }>;
+    for (const r of snapRows) {
+      addEconomicVal(`econ_snapshot:${r.id}:raw_cost`, r.raw_cost);
+      addEconomicVal(`econ_snapshot:${r.id}:energy_cost`, r.energy_cost);
+      addEconomicVal(`econ_snapshot:${r.id}:product_revenue`, r.product_revenue);
+      addEconomicVal(`econ_snapshot:${r.id}:gross_margin`, r.gross_margin);
+    }
+  } catch { /* V4.0 经济表未建/查询失败时跳过，不影响主金丝雀 */ }
+
+  // 3d. P4-1 无量纲化基准值（ref 为 C 级数据，绝不出境——外发包只应含 value/ref 比值）。
   // 与 C 类字段集合无关（任何分级的字段都可配无量纲化），故置于 cSet 门外独立扫描。
   try {
     const addRefVal = (code: string, v: unknown) => {

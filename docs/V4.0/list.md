@@ -18,17 +18,17 @@
 | A3 | 经济数据字典与价格账套管理 | A 新增 | ✅ | Opus 4.8（承接 Sonnet 项） | econ IPC 12 handler（读免 token / 写 econ.edit）+ preload econ.* 扩展 + page-economics-center（价格账套 / 条目与绑定两 Tab）已落（2026-07-02）；S70 5 例全绿。**遗留（建议项，非阻塞）**：CSV/Excel 导入 + 演示账套种子未做 |
 | A2 | 能耗成本核算（分装置分项） | A 新增 | ✅ | 🔴 Fable 5 | economic-calc-service 公共底座 + econ:calcTask/energyByArea IPC 已落（2026-07-02 Fable 5，EconCalcResult 接口已冻结）；**遗留：分项 UI**（page-economics-center Tab「能耗成本」，随 A3/A1 页面落地，Sonnet 4.6 可承接） |
 | A1 | 经济效益核算总览（毛利） | A 新增 | ✅ | ⚠ Opus 4.8 | econ_calc_snapshots v2 迁移 + economic-calc-service snapshot/listSnapshots + econ:snapshot/listSnapshots + page-economics-center 默认「核算总览」/「能耗成本」Tab + S72 3 例全绿（2026-07-02） |
-| C1 | 经济字段脱敏与本地核算 | 保密与审计 | ⬜ | ⚠ Opus 4.8 | desensitization-pipeline P0 接入 + 金丝雀扩种 + 审计中心标识（**安全链路：enabled 陷阱**；建议 Fable 5 出包前评审） |
-| C2 | 价值优化任务类型 | 分析任务 | 🔄 | Opus 4.8（承接 Sonnet 项） | analysis_tasks.task_type 增枚举 + 任务向导（零 schema 改） |
+| C1 | 经济字段脱敏与本地核算 | 保密与审计 | ✅ | ⚠ Opus 4.8 | auditRepository 一键标 C + enabled=1 防陷阱 + 服务端阻断经济字段禁用；outbound-canary 扩种激活账套价格/最近 5 条快照分量；审计中心锁形徽标与批量按钮；S73 3 例全绿（2026-07-03） |
+| C2 | 价值优化任务类型 | 分析任务 | ✅ | Opus 4.8（承接 Sonnet 项） | TaskType 枚举增 profit_max/energy_min/cost_min（VALID_ACTIVATION_TASK_TYPES 随枚举自动扩、迁移白名单同口径扩为 8 类）+ 任务向导下拉/引导 + taskTypeLabels + 三类经济领域提示词 seed（不喂价格）；S74 3 例全绿（2026-07-02，零 schema 改） |
 
 ## 第二阶段 · AI 与推演经济化
 
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
-| C3 | AI 建议经济影响评估 | 决策分析 | ⬜ | Sonnet 4.6 | page-decision-center + economic-calc（本地 Δ，契约清晰） |
-| A4 | What-if 利润推演 | A 新增 | ⬜ | ⚠ Opus 4.8 | whatif-service + page-economics-center（**ML 契约敏感：嵌套覆盖路径，严格按实现规格 §0-E**） |
-| A5 | 原料替代经济评估 | A 新增 | ⬜ | Sonnet 4.6 | material-substitution-service（复用 A4 whatif）+ 对比表 UI |
-| C4 | 黄金批次库经济增强 | 黄金批次/案例复盘 | ⬜ | Sonnet 4.6 | 经济值动态计算（不加列）+ page-case-review 筛选 |
+| C3 | AI 建议经济影响评估 | 决策分析 | ✅ | Sonnet 4.6 | economic-calc-service marginalImpact + econ:marginalImpact 只读 IPC + 决策中心建议卡预计收益/成本变化/风险等级本地展示；S75 2 例全绿（2026-07-03） |
+| A4 | What-if 利润推演 | A 新增 | ✅ | ⚠ Opus 4.8 | whatif-service + page-economics-center（**ML 契约敏感：嵌套覆盖路径，严格按实现规格 §0-E**） |
+| A5 | 原料替代经济评估 | A 新增 | ✅ | Sonnet 4.6 | material-substitution-service + econ_material_alternatives v4 迁移 + econ:* 候选 CRUD/evaluate + page-economics-center「原料替代」Tab；S77 2 例全绿（2026-07-03） |
+| C4 | 黄金批次库经济增强 | 黄金批次/案例复盘 | ✅ | Sonnet 4.6 | economic-calc-service.goldenEconRows + econ:goldenEconRows 只读 IPC + page-case-review 黄金批次经济列/排序/筛选；S85 2 例全绿（2026-07-03，不改 golden_batches 表结构） |
 
 ## 第三阶段 · 研发放大推演中心
 
@@ -58,4 +58,4 @@
 
 ---
 
-> **进度（2026-07-02）**：✅ 6 项（A1/A2/A3/A6/A7/B2）/ ⬜ 14 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。
+> **进度（2026-07-03）**：✅ 12 项（A1/A2/A3/A4/A5/A6/A7/B2/C1/C2/C3/C4）/ ⬜ 8 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图；C1 已补齐经济字段 P0 屏蔽定级、金丝雀扩种与审计中心标识；C3 已把 AI 建议的本地边际经济影响接入决策中心；A4 已补齐 What-if 本地利润推演、嵌套 layer3 覆盖契约和经济中心页签；A5 已补齐候选原料 CRUD、候选单价内存替换、品质覆盖 What-if 评估和经济中心对比表；C4 已补齐黄金批次经济列动态计算、账套切换变值、排序筛选与案例复盘页展示。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1→C1→C2）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。
