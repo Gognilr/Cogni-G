@@ -1,3 +1,5 @@
+﻿import { makeLogger } from '../logger';
+const log = makeLogger('IPC/ML');
 import { ipcMain, BrowserWindow, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -469,7 +471,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       }
     }
     if (manualExcludeCount > 0 || dedupeCount > 0) {
-      console.log(`[P6-10] 哨兵: 手动排除 ${manualExcludeCount} 条，去重 ${dedupeCount} 条近重复，剩余 ${dedupedBuilt.length} 条用于训练`);
+      log.info(`[P6-10] 哨兵: 手动排除 ${manualExcludeCount} 条，去重 ${dedupeCount} 条近重复，剩余 ${dedupedBuilt.length} 条用于训练`);
     }
 
     if (dedupedBuilt.length === 0) {
@@ -504,7 +506,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
           undefined, undefined, undefined, pc
         );
       } catch (e) {
-        console.warn(`[ml:trainFromArchived] 工艺 ${pc} setSchema 失败，将回退默认 schema:`, e);
+        log.warn(`[ml:trainFromArchived] 工艺 ${pc} setSchema 失败，将回退默认 schema: ${e}`);
       }
       const r = await mlBridgeService.trainFromSamples(groupSamples, pc);
       const ok = !!(r && typeof r === 'object' && (r as any).status !== 'error' && (r as any).ok !== false);
@@ -517,7 +519,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
       try {
         biasCorrectionService.clearBiasForTargets(); // 清全部目标字段
       } catch (e) {
-        console.warn('[G2] 清零 EWMA 偏差失败（忽略）:', e);
+        log.warn(`[G2] 清零 EWMA 偏差失败（忽略）: ${e}`);
       }
     }
 

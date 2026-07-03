@@ -1,3 +1,5 @@
+import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/service');
 import { settingsRepository } from '../repositories/settings-repository';
 import crypto from 'crypto';
 import os from 'os';
@@ -409,7 +411,7 @@ export class ModelConfigService {
         return 'enc:' + safeStorage.encryptString(plain).toString('base64');
       }
     } catch (e) {
-      console.warn('[ModelConfigService] safeStorage 不可用，回退机器绑定 AES 混淆:', (e as Error).message);
+      log.warn(`[ModelConfigService] safeStorage 不可用，回退机器绑定 AES 混淆: ${(e as Error).message}`);
     }
     // 回退：机器绑定 AES-256-GCM（绝不裸明文落库）
     try {
@@ -419,7 +421,7 @@ export class ModelConfigService {
       const tag = cipher.getAuthTag();
       return 'aes:' + Buffer.concat([iv, tag, enc]).toString('base64');
     } catch (e) {
-      console.error('[ModelConfigService] AES 回退加密失败，拒绝以明文落库:', (e as Error).message);
+      log.error(`[ModelConfigService] AES 回退加密失败，拒绝以明文落库: ${(e as Error).message}`);
       return ''; // 宁可不保存（用户需重输），也不裸明文落库
     }
   }
@@ -431,7 +433,7 @@ export class ModelConfigService {
         const { safeStorage } = require('electron');
         return safeStorage.decryptString(Buffer.from(stored.substring(4), 'base64'));
       } catch (e) {
-        console.error('[ModelConfigService] safeStorage 解密失败:', (e as Error).message);
+        log.error(`[ModelConfigService] safeStorage 解密失败: ${(e as Error).message}`);
         return '';
       }
     }
@@ -445,7 +447,7 @@ export class ModelConfigService {
         decipher.setAuthTag(tag);
         return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
       } catch (e) {
-        console.error('[ModelConfigService] AES 回退解密失败:', (e as Error).message);
+        log.error(`[ModelConfigService] AES 回退解密失败: ${(e as Error).message}`);
         return '';
       }
     }

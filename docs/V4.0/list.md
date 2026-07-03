@@ -34,10 +34,10 @@
 
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
-| B1 | 小试→中试→生产三级数据管理 | B 新增 | ⬜ | Sonnet 4.6 | scaleup_projects/levels 表 + page-scaleup-center |
+| B1 | 小试→中试→生产三级数据管理 | B 新增 | ✅ | Sonnet 4.6 | scaleup-service 项目/三级档案 CRUD + scaleup:* IPC/preload + page-scaleup-center（项目列表、三级卡片、B2 推演记录薄 UI）+ S80 3 例全绿（2026-07-03） |
 | B2 | 放大推演引擎 | B 新增 | ✅ | 🔴 Fable 5 | scaleup-service.runScaleup（CI 放大/OOD/外推判定）+ scaleup:run IPC + scaleup.edit op + renderCIBadge/renderOODBanner 公共组件已落（2026-07-02 Fable 5）；**遗留：推演 Tab UI**（随 B1 建 page-scaleup-center 后加薄层，消费 scaleup.run + 公共组件即可） |
 | B3 | 放大风险量化评估 | B 新增 | ⬜ | ⚠ Opus 4.8 | scaleup-service 风险段（失败概率/敏感度限流/设备越限读边不读节点） |
-| B4 | 放大经济性评估 | B 新增 | ⬜ | Sonnet 4.6 | scaleup-service 接 economic-calc + 投资回报（编排复用） |
+| B4 | 放大经济性评估 | B 新增 | 🔄 | Sonnet 4.6 | scaleup-service 接 economic-calc + 投资回报（编排复用） |
 | B5 | 三级图谱拓扑差异对比 | 工艺图谱 | ⬜ | ⚠ Opus 4.8 | graph BFS diff + 双画布（**含顺手拆 page-process-graph.js 392KB = 技术债 W2-4，带 UI 冒烟**） |
 
 ## 第四阶段 · 寻优与绿色
@@ -58,4 +58,4 @@
 
 ---
 
-> **进度（2026-07-03）**：✅ 12 项（A1/A2/A3/A4/A5/A6/A7/B2/C1/C2/C3/C4）/ ⬜ 8 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图；C1 已补齐经济字段 P0 屏蔽定级、金丝雀扩种与审计中心标识；C3 已把 AI 建议的本地边际经济影响接入决策中心；A4 已补齐 What-if 本地利润推演、嵌套 layer3 覆盖契约和经济中心页签；A5 已补齐候选原料 CRUD、候选单价内存替换、品质覆盖 What-if 评估和经济中心对比表；C4 已补齐黄金批次经济列动态计算、账套切换变值、排序筛选与案例复盘页展示。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1→C1→C2）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。
+> **进度（2026-07-03）**：✅ 13 项（A1/A2/A3/A4/A5/A6/A7/B1/B2/C1/C2/C3/C4）/ ⬜ 7 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图；C1 已补齐经济字段 P0 屏蔽定级、金丝雀扩种与审计中心标识；C3 已把 AI 建议的本地边际经济影响接入决策中心；A4 已补齐 What-if 本地利润推演、嵌套 layer3 覆盖契约和经济中心页签；A5 已补齐候选原料 CRUD、候选单价内存替换、品质覆盖 What-if 评估和经济中心对比表；C4 已补齐黄金批次经济列动态计算、账套切换变值、排序筛选与案例复盘页展示；B1 已补齐研发放大项目/三级档案管理页，并把 B2 推演记录薄层 UI 接入。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1→C1→C2）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。

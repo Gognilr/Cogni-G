@@ -12,6 +12,9 @@ import {
 } from './db-seeds-platform';
 import { migrateOldTables, finalizeMigrationBaseline } from './db-migrations';
 import { createCoreSchema } from './db-schema';
+import { makeLogger } from './logger';
+
+const log = makeLogger('DB');
 export {
   seedSubstanceSafetyProps, seedUnitConversions, seedUnits,
   seedSubstanceMolarMass, seedFieldTypeDimensions,
@@ -119,9 +122,9 @@ function _takeRollingSnapshot(dbPath: string): void {
     for (const old of _listSnapshots(dir).slice(DB_SNAPSHOT_KEEP)) {
       try { fs.unlinkSync(old); } catch { /* ignore */ }
     }
-    console.log(`[DB-Guard] 已生成健康快照 ${path.basename(tmp)}（保留最近 ${DB_SNAPSHOT_KEEP} 份）`);
+    log.info(`[DB-Guard] 已生成健康快照 ${path.basename(tmp)}（保留最近 ${DB_SNAPSHOT_KEEP} 份）`);
   } catch (e) {
-    console.warn('[DB-Guard] 生成快照失败（不阻断启动）:', (e as Error).message);
+    log.warn(`[DB-Guard] 生成快照失败（不阻断启动）: ${(e as Error).message}`);
   }
 }
 function _restoreFromSnapshot(dbPath: string): void {
@@ -135,17 +138,17 @@ function _restoreFromSnapshot(dbPath: string): void {
       try { if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext); } catch { /* ignore */ }
     }
   } catch (e) {
-    console.error('[DB-Guard] 损坏库改名封存失败:', (e as Error).message);
+    log.error(`[DB-Guard] 损坏库改名封存失败: ${(e as Error).message}`);
   }
   if (newest && fs.existsSync(newest)) {
     try {
       fs.copyFileSync(newest, dbPath);
-      console.warn(`[DB-Guard] ⚠ 检测到主库损坏，已自动回滚到最近健康快照 ${path.basename(newest)}；损坏库封存为 *.corrupt-${ts}`);
+      log.warn(`[DB-Guard] ⚠ 检测到主库损坏，已自动回滚到最近健康快照 ${path.basename(newest)}；损坏库封存为 *.corrupt-${ts}`);
     } catch (e) {
-      console.error('[DB-Guard] 从快照恢复失败:', (e as Error).message);
+      log.error(`[DB-Guard] 从快照恢复失败: ${(e as Error).message}`);
     }
   } else {
-    console.error(`[DB-Guard] ⚠ 主库损坏且无可用快照，已封存为 *.corrupt-${ts}，将以全新库启动（请用历史备份或联系支持人工恢复）`);
+    log.error(`[DB-Guard] ⚠ 主库损坏且无可用快照，已封存为 *.corrupt-${ts}，将以全新库启动（请用历史备份或联系支持人工恢复）`);
   }
 }
 /** 开主库前调用：健康→快照；损坏→回滚。任何异常都不得阻断启动。 */
@@ -166,7 +169,7 @@ function guardDatabaseHealth(dbPath: string): void {
     if (healthy) _takeRollingSnapshot(dbPath);
     else _restoreFromSnapshot(dbPath);
   } catch (e) {
-    console.warn('[DB-Guard] 自检流程异常（跳过，不阻断启动）:', (e as Error).message);
+    log.warn(`[DB-Guard] 自检流程异常（跳过，不阻断启动）: ${(e as Error).message}`);
   }
 }
 
@@ -189,10 +192,10 @@ export function initDatabase(dbPath?: string): Database.Database {
     createAllTables(db);
     return db;
   } catch (err) {
-    console.error(`Failed to init database at ${resolvedPath}:`, err);
+    log.error(`Failed to init database at ${resolvedPath}: ${err}`);
     const fallbackPath = path.join(process.cwd(), 'chemical-decision.db');
     if (fallbackPath !== resolvedPath) {
-      console.log(`Trying fallback path: ${fallbackPath}`);
+      log.info(`Trying fallback path: ${fallbackPath}`);
       db = new Database(fallbackPath);
       db.pragma('journal_mode = WAL');
       db.pragma('foreign_keys = ON');
@@ -540,11 +543,11 @@ export function backfillTaskCreatorUserId(database: Database.Database): void {
           VALUES ('OWNERSHIP_BACKFILL_DONE', 'system', NULL, '系统', ?, datetime('now'))
         `).run(JSON.stringify({ backfilled_tasks: n1, backfilled_archive: n2, remaining_unowned_tasks: nullMain }));
       } catch { /* 审计表结构异常不阻断启动 */ }
-      console.log(`[DB] P0-#2 归属回填：tasks=${n1} archive=${n2}，仍无主 tasks=${nullMain}`);
+      log.info(`[DB] P0-#2 归属回填：tasks=${n1} archive=${n2}，仍无主 tasks=${nullMain}`);
     }
   } catch (e) {
     // 回填失败不阻断启动（归属判定对 NULL 已 fail-closed，安全）
-    console.warn('[DB] backfillTaskCreatorUserId 失败（不阻断启动）:', (e as Error).message);
+    log.warn(`[DB] backfillTaskCreatorUserId 失败（不阻断启动）: ${(e as Error).message}`);
   }
 }
 
@@ -745,7 +748,7 @@ function seedProcessDefs(database: Database.Database): void {
       }
     } catch { /* 全局键/列缺失时静默（新库无需搬迁） */ }
   } catch (e) {
-    console.warn('[DB] seedProcessDefs 失败（不阻断启动）:', (e as Error).message);
+    log.warn(`[DB] seedProcessDefs 失败（不阻断启动）: ${(e as Error).message}`);
   }
 }
 

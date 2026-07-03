@@ -1,3 +1,5 @@
+import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/service');
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -365,7 +367,7 @@ export class BackupService {
         }
       } catch (intErr) {
         // 完整性检查本身失败：不阻断流程，记录警告日志
-        console.warn('[backup] post-restore integrity_check failed:', intErr);
+        log.warn(`[backup] post-restore integrity_check failed: ${intErr}`);
       }
 
       try { fs.unlinkSync(preRestorePath); } catch {}

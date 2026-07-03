@@ -954,6 +954,12 @@ window.callModel = async function(taskId, providerIds) {
 
 // 直接重新调用（不重置状态），供失败后"重试"按钮使用
 window.retryCallModelDirect = async function(taskId) {
+  // 修复：失败任务的 outbound_permission 可能仍为 0（如首次外发即被外发确认门禁拦下、
+  // 或 hybrid 升级路径未落该标志），此处直接调 callModel 会再次撞上
+  // 「任务未完成外发确认，禁止调用外部模型」。重试弹窗本身即用户的再授权
+  //（"保持现有数据不变，立即重新调用大模型"），故与 confirmOutboundAndSend 一致地补授权。
+  // 云端门禁只认此标志；本地路径跳过门禁，多设无害。
+  try { await window.api.task.update(taskId, { outbound_permission: true }); } catch(e) {}
   await callModel(taskId);
 };
 

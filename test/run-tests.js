@@ -5064,6 +5064,70 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S80 V4.0 B1 研发放大三级数据管理 ══════════════════════════════════════
+  section('S80 V4.0 B1 研发放大三级数据管理（项目 / 三级档案 / 去重 / 级联删除）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleupSvc80 = null;
+    try { ({ scaleupService: scaleupSvc80 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleupSvc80) {
+      for (let _i = 0; _i < 3; _i++) skip('S80 依赖缺失');
+    } else {
+      const stamp80 = Date.now();
+      const pcLab80 = 'S80_LAB_' + stamp80;
+      const pcPilot80 = 'S80_PILOT_' + stamp80;
+      const pcProd80 = 'S80_PROD_' + stamp80;
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcLab80, 'S80小试工艺');
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcPilot80, 'S80中试工艺');
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcProd80, 'S80生产工艺');
+      let project80 = null;
+
+      await t('S80-1 create/list/getProject：新项目默认 lab/pilot/prod 三级为空', () => {
+        project80 = scaleupSvc80.createProject({ name: 'S80放大项目', description: 'S80三级档案' });
+        assert(project80 && project80.id, '应返回项目 id');
+        const detail = scaleupSvc80.getProject(project80.id);
+        assertNotNull(detail, '应能读回项目详情');
+        assertEq(detail.name, 'S80放大项目', '项目名称应保留');
+        assert(detail.levels && detail.levels.lab === null && detail.levels.pilot === null && detail.levels.prod === null, '三级档案初始为空');
+        const listed = scaleupSvc80.listProjects().find(x => x.id === project80.id);
+        assertNotNull(listed, '项目列表应包含新项目');
+        assertEq(listed.level_count, 0, '新项目 level_count=0');
+      });
+
+      await t('S80-2 upsertLevel：三级档案绑定工艺，重复 upsert 不新增重复行', () => {
+        scaleupSvc80.upsertLevel({ project_id: project80.id, level: 'lab', process_code: pcLab80, scale_basis: { volume_m3: 1 }, dataset_note: 'lab ok' });
+        scaleupSvc80.upsertLevel({ project_id: project80.id, level: 'pilot', process_code: pcPilot80, scale_basis: { volume_m3: 10 }, dataset_note: 'pilot ok' });
+        scaleupSvc80.upsertLevel({ project_id: project80.id, level: 'prod', process_code: pcProd80, scale_basis: { volume_m3: 100 }, dataset_note: 'prod ok' });
+        scaleupSvc80.upsertLevel({ project_id: project80.id, level: 'lab', process_code: pcLab80, scale_basis: { volume_m3: 2, throughput_tph: 3 }, dataset_note: 'lab updated' });
+        const detail = scaleupSvc80.getProject(project80.id);
+        assertNotNull(detail, '应能读回三级档案详情');
+        assertEq(detail.levels.lab.process_code, pcLab80, 'lab 绑定小试工艺');
+        assertEq(detail.levels.pilot.process_code, pcPilot80, 'pilot 绑定中试工艺');
+        assertEq(detail.levels.prod.process_code, pcProd80, 'prod 绑定生产工艺');
+        const labBasis = JSON.parse(detail.levels.lab.scale_basis_json || '{}');
+        assertEq(labBasis.volume_m3, 2, '重复 upsert 应更新规模基准');
+        assertEq(detail.levels.lab.dataset_note, 'lab updated', '重复 upsert 应更新数据状态');
+        const cnt = zdb.prepare("SELECT COUNT(*) AS n FROM scaleup_levels WHERE project_id=? AND level='lab'").get(project80.id).n;
+        assertEq(cnt, 1, '同项目同级别只能有一行');
+        const listed = scaleupSvc80.listProjects().find(x => x.id === project80.id);
+        assertEq(listed.level_count, 3, '项目列表 level_count 应按三级档案去重计数');
+      });
+
+      await t('S80-3 deleteProject：删除项目时级联清理 levels/runs', () => {
+        zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(project80.id, 'lab', 'pilot', 10, JSON.stringify({ s80_y: { mean: 1, ci_low: 0, ci_high: 2 } }), 0);
+        const del = scaleupSvc80.deleteProject(project80.id);
+        assertEq(del.deleted, true, '应返回 deleted=true');
+        const projectLeft = zdb.prepare('SELECT COUNT(*) AS n FROM scaleup_projects WHERE id=?').get(project80.id).n;
+        const levelLeft = zdb.prepare('SELECT COUNT(*) AS n FROM scaleup_levels WHERE project_id=?').get(project80.id).n;
+        const runLeft = zdb.prepare('SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id=?').get(project80.id).n;
+        assertEq(projectLeft, 0, '项目应删除');
+        assertEq(levelLeft, 0, '三级档案应级联删除');
+        assertEq(runLeft, 0, '推演记录应级联删除');
+      });
+    }
+  }
+
   // ══ S81 V4.0 B2 放大推演 ══════════════════════════════════════════════════
   // scaleup-service：CI 强制输出 / ratio↑→CI 变宽 / 超外推域 ood=1 / 未绑工艺阻断（红线二）。
   section('S81 V4.0 B2 放大推演（CI 放大 / OOD 外推警示 / 落库回看）');
@@ -5152,6 +5216,36 @@ app.whenReady().then(async () => {
 
       await mlBridge.clearMLData(PC).catch(() => {});
     }
+  }
+
+  // ══ S86 任务中心「直接重调」外发确认回归 ═══════════════════════════════════
+  // BUG：analysis_failed 任务若 outbound_permission=0（首次外发即被门禁拦下 / hybrid
+  // 升级路径未落标志），点「直接重调」→ retryCallModelDirect 原来直接调 callModel，
+  // 不补外发授权 → 云端门禁再次返回「任务未完成外发确认，禁止调用外部模型」；而走脱敏
+  // 预览的 confirmOutboundAndSend 会先落 outbound_permission=true 故正常。
+  // 修复锁死：retryCallModelDirect 必须在 callModel 之前落 outbound_permission:true。
+  section('S86 任务中心「直接重调」补外发授权（page-task-center 源码断言）');
+  {
+    const ptc = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
+    // 截取 retryCallModelDirect 函数体（到下一个 window. 顶层声明为止）
+    const m = ptc.match(/window\.retryCallModelDirect\s*=\s*async function[\s\S]*?\n};/);
+
+    await t('S86-1 retryCallModelDirect 函数存在', () => {
+      assertNotNull(m, '应能定位 retryCallModelDirect 函数体');
+    });
+
+    await t('S86-2 直接重调前落 outbound_permission:true（补外发授权）', () => {
+      const body = m ? m[0] : '';
+      assert(/task\.update\([^)]*outbound_permission:\s*true/.test(body.replace(/\s+/g, ' ')),
+        '应调用 task.update 落 outbound_permission:true');
+    });
+
+    await t('S86-3 授权在 callModel 之前（否则门禁仍拦）', () => {
+      const body = m ? m[0] : '';
+      const iUpd = body.indexOf('outbound_permission');
+      const iCall = body.indexOf('callModel(');
+      assert(iUpd >= 0 && iCall >= 0 && iUpd < iCall, '补授权必须先于 callModel 调用');
+    });
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

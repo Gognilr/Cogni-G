@@ -1,3 +1,5 @@
+import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/adapter');
 import { TaskType, RecommendationType, GoalType, ActionTargetType, ActionDirection, PriorityLevel, RiskLevel, ConfidenceLevel } from '../shared/enums';
 import { Recommendation } from '../shared/types';
 import { v4 as uuidv4 } from 'uuid';
@@ -175,7 +177,7 @@ export class V2ProtocolAdapter {
       // T2：AJV 校验（软警告，不阻断正常流程，但记录详情供调试）
       const schemaResult = this.validateSchema(parsed);
       if (!schemaResult.valid) {
-        console.warn('[V2ProtocolAdapter] AJV Schema 警告（直接解析路径）:', schemaResult.errors);
+        log.warn(`[V2ProtocolAdapter] AJV Schema 警告（直接解析路径）: ${JSON.stringify(schemaResult.errors)}`);
       }
       return this.validateAndNormalizeResponse(parsed);
     } catch {}
@@ -189,7 +191,7 @@ export class V2ProtocolAdapter {
         const parsed = JSON.parse(cleaned);
         const schemaResult = this.validateSchema(parsed);
         if (!schemaResult.valid) {
-          console.warn('[V2ProtocolAdapter] AJV Schema 警告（Markdown 清理路径）:', schemaResult.errors);
+          log.warn(`[V2ProtocolAdapter] AJV Schema 警告（Markdown 清理路径）: ${JSON.stringify(schemaResult.errors)}`);
         }
         return this.validateAndNormalizeResponse(parsed);
       } catch {}
@@ -391,7 +393,7 @@ export class V2ProtocolAdapter {
       });
     }
     if (skipped > 0) {
-      console.warn(`[V2ProtocolAdapter] 部分解析：跳过 ${skipped} 条结构不完整的建议，保留 ${valid.length} 条`);
+      log.warn(`[V2ProtocolAdapter] 部分解析：跳过 ${skipped} 条结构不完整的建议，保留 ${valid.length} 条`);
     }
     return valid;
   }
@@ -479,10 +481,7 @@ export class V2ProtocolAdapter {
     }
     if (items.length === 0) return null;
 
-    console.warn(
-      `[V2ProtocolAdapter] 检测到模型输出疑似因 max_tokens 配额不足在中途被截断（整体JSON不完整）；` +
-      `已从 recommendations 数组抢救出 ${items.length} 条已完整生成的建议，将作为部分结果保存`
-    );
+    log.warn(`[V2ProtocolAdapter] 检测到模型输出疑似因 max_tokens 配额不足在中途被截断（整体JSON不完整）；已从 recommendations 数组抢救出 ${items.length} 条已完整生成的建议，将作为部分结果保存`);
     return this.validateAndNormalizeResponse({
       recommendations: items,
       result_summary: `[模型输出被截断，已抢救 ${items.length} 条完整建议；建议在「模型配置中心」适当调高 max_tokens 后重新分析以获取完整结果]\n\n` + text.trim(),

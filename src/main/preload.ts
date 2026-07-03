@@ -526,6 +526,11 @@ contextBridge.exposeInMainWorld('api', {
   },
   // V4.0 B 模块：研发放大推演（写操作需 Capability Token op=scaleup.edit）
   scaleup: {
+    listProjects:  ()                                  => ipcRenderer.invoke('scaleup:listProjects'),
+    getProject:    (projectId: number)                 => ipcRenderer.invoke('scaleup:getProject', projectId),
+    createProject: (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:createProject', params, token),
+    upsertLevel:   (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:upsertLevel', params, token),
+    deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
   },

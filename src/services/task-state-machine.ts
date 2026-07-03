@@ -1,3 +1,5 @@
+import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/machine');
 import { TaskStatus } from '../shared/enums';
 import { taskRepository } from '../repositories/task-repository';
 import { auditRepository } from '../repositories/audit-repository';
@@ -57,7 +59,7 @@ export class TaskStateMachine {
     // 仍以旧快照被 trainFromArchived 计入 ML 训练。重新走完流程归档时会重新落最新行。
     if (task.task_status === TaskStatus.ARCHIVED && toStatus === TaskStatus.DRAFT) {
       try { taskRepository.removeArchivedRecord(taskId); } catch (err) {
-        console.warn('[TaskStateMachine] 复活清理归档行失败（忽略）:', (err as Error).message);
+        log.warn(`[TaskStateMachine] 复活清理归档行失败（忽略）: ${(err as Error).message}`);
       }
     }
 
@@ -128,7 +130,7 @@ export class TaskStateMachine {
       }
     } catch (err) {
       // 通知发送失败不影响主流程
-      console.warn('[TaskStateMachine] 桌面通知发送失败:', (err as Error).message);
+      log.warn(`[TaskStateMachine] 桌面通知发送失败: ${(err as Error).message}`);
     }
 
     // #8：后台异步事件完成（云端返回/分析完成或失败）时，让任务栏图标闪烁吸引注意。
@@ -152,7 +154,7 @@ export class TaskStateMachine {
         win.once('focus', () => { try { if (!win.isDestroyed()) win.flashFrame(false); } catch { /* ignore */ } });
       }
     } catch (err) {
-      console.warn('[TaskStateMachine] 任务栏闪烁失败:', (err as Error).message);
+      log.warn(`[TaskStateMachine] 任务栏闪烁失败: ${(err as Error).message}`);
     }
   }
 

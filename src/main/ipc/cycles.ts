@@ -1,3 +1,5 @@
+import { makeLogger } from '../logger';
+const log = makeLogger('IPC/Cycles');
 /**
  * P0-A3：操作周期维度 IPC（cycle:* 命名空间）
  *
@@ -127,7 +129,7 @@ export function registerCycleHandlers(ctx: IpcContext): void {
       try {
         historianImportService.computeCycleFeatures(cycleId);
       } catch (e) {
-        console.warn('[cycle:end] computeCycleFeatures 失败（不阻断）:', (e as Error).message);
+        log.warn(`[cycle:end] computeCycleFeatures 失败（不阻断）: ${(e as Error).message}`);
       }
       return ipcOk(true);
     } catch (e) {

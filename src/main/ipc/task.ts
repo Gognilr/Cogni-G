@@ -1,3 +1,5 @@
+import { makeLogger } from '../logger';
+const log = makeLogger('IPC/Task');
 import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { getDatabase } from '../database';
@@ -66,7 +68,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     // 若放行 task_status 即可绕过整个状态机（如 draft 直接跳 archived、反向回退等）。
     // 这里剥离 task_status 并告警，使「状态机是唯一状态源」的约束在服务端成立。
     if ('task_status' in updates) {
-      console.warn(`[task:update] 已忽略 task_status 字段（taskId=${taskId}）：状态变更请改用 task:transition`);
+      log.warn(`[task:update] 已忽略 task_status 字段（taskId=${taskId}）：状态变更请改用 task:transition`);
       const { task_status: _ignored, ...rest } = updates;
       updates = rest;
     }
@@ -256,7 +258,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       return { ok: true, rec_count: allRecs.length, file_count: texts.length };
     } catch (e: any) {
-      console.error('[task:receiveOfflineResult]', e);
+      log.error(`[task:importOfflineResult] 导入失败: ${e}`);
       return { ok: false, error: '离线结果导入失败，请确认文件格式符合 CDPR1 规范' };
     }
   });

@@ -12,6 +12,14 @@ import { archiveMaintenanceService, MAINTENANCE_INTERVAL_MS } from '../services/
 import { backupService } from '../services/backup-service';
 import { getIsQuitting } from './ipc-context';
 import { isSandboxActive } from './sandbox-mode';
+import { makeLogger } from './logger';
+
+const log         = makeLogger('App');
+const mlLog       = makeLogger('ML');
+const autoLog     = makeLogger('AutoConfig');
+const watchdogLog = makeLogger('Watchdog');
+const backupLog   = makeLogger('AutoBackup');
+const quitLog     = makeLogger('QuitBackup');
 
 // ── 首次启动自动配置（许可证 + 模型 Provider）────────────────────────────────────
 // 读取随包 resources/auto-config.json，仅在 auto_config_applied 标记缺失时执行一次。
@@ -34,7 +42,7 @@ function applyAutoConfigIfNeeded(): void {
 
     if (cfg.license && typeof cfg.license === 'object') {
       settingsRepository.set('license_file', JSON.stringify(cfg.license));
-      console.log('[AutoConfig] 许可证已自动导入');
+      autoLog.info('许可证已自动导入');
     }
 
     if (Array.isArray(cfg.model_providers) && cfg.model_providers.length > 0) {
@@ -42,7 +50,7 @@ function applyAutoConfigIfNeeded(): void {
       for (const p of cfg.model_providers) {
         modelConfigService.saveProvider(p as Parameters<typeof modelConfigService.saveProvider>[0]);
       }
-      console.log('[AutoConfig] 已导入', cfg.model_providers.length, '个模型配置');
+      autoLog.info(`已导入 ${cfg.model_providers.length} 个模型配置`);
     }
 
     // 打包模式下将随包 ML 模型复制到 userData/ml/models/（供 ML Server 运行时加载）
@@ -52,14 +60,14 @@ function applyAutoConfigIfNeeded(): void {
       if (fs.existsSync(srcModels) && !fs.existsSync(dstModels)) {
         fs.mkdirSync(path.dirname(dstModels), { recursive: true });
         fs.cpSync(srcModels, dstModels, { recursive: true });
-        console.log('[AutoConfig] ML 模型已复制到 userData');
+        autoLog.info('ML 模型已复制到 userData');
       }
     }
 
     settingsRepository.set('auto_config_applied', '1');
-    console.log('[AutoConfig] 首次自动配置完成');
+    autoLog.info('首次自动配置完成');
   } catch (err) {
-    console.error('[AutoConfig] 自动配置失败（不阻断启动）:', err);
+    autoLog.error(`自动配置失败（不阻断启动）: ${err}`);
   }
 }
 
@@ -280,20 +288,20 @@ export function startMlService(isRestart = false): void {
     } else {
       spawnCwd = path.dirname(bundledExePath);
     }
-    console.warn(`[ML] 兜底模式：脚本模式启动失败，改用随包 exe: ${bundledExePath}`);
+    mlLog.warn(`兜底模式：脚本模式启动失败，改用随包 exe: ${bundledExePath}`);
   } else if (staleCheck && staleCheck !== 'stale-no-deps') {
     command = resolvePythonExe();
     args = [staleCheck.serverPath];
     spawnCwd = path.join(__dirname, '..', '..', 'ml');
     mlRunMode = 'script';
     mlRunCommand = command;
-    console.warn(`[ML] 检测到 dist/ml_server.exe 已陈旧（server.py 更新），改用最新源码脚本模式: ${command} ${staleCheck.serverPath}`);
+    mlLog.warn(`检测到 dist/ml_server.exe 已陈旧（server.py 更新），改用最新源码脚本模式: ${command} ${staleCheck.serverPath}`);
   } else if (fs.existsSync(bundledExePath)) {
     if (staleCheck === 'stale-no-deps') {
-      console.warn(
-        '[ML] ⚠ 警告：dist/ml_server.exe 已陈旧（server.py 比它更新），但当前 Python 缺少 ML 依赖无法改用源码。\n' +
-        '       运行中的旧 exe 可能缺少新增端点（如 /dag_analysis 因果分析），表现为 404。\n' +
-        '       修复：在「系统设置 > ML」重新打包 exe，或配置一个已安装 requirements.txt 依赖的 Python 路径。'
+      mlLog.warn(
+        '[ML] ⚠ 警告：dist/ml_server.exe 已陈旧（server.py 比它更新），但当前 Python 缺少 ML 依赖无法改用源码。' +
+        '运行中的旧 exe 可能缺少新增端点（如 /dag_analysis 因果分析），表现为 404。' +
+        '修复：在「系统设置 > ML」重新打包 exe，或配置一个已安装 requirements.txt 依赖的 Python 路径。'
       );
     }
     command = bundledExePath;
@@ -309,7 +317,7 @@ export function startMlService(isRestart = false): void {
     } else {
       spawnCwd = path.dirname(bundledExePath);
     }
-    console.log(`[ML] 使用打包模式: ${bundledExePath}`);
+    mlLog.info(`使用打包模式: ${bundledExePath}`);
   } else {
     const serverPath = path.join(__dirname, '..', '..', 'ml', 'server.py');
     command = resolvePythonExe();
@@ -317,7 +325,7 @@ export function startMlService(isRestart = false): void {
     spawnCwd = path.join(__dirname, '..', '..', 'ml');
     mlRunMode = 'script';
     mlRunCommand = command;
-    console.log(`[ML] 使用脚本模式: ${command} ${serverPath}`);
+    mlLog.info(`使用脚本模式: ${command} ${serverPath}`);
   }
 
   try {
@@ -339,14 +347,12 @@ export function startMlService(isRestart = false): void {
 
     mlProcess.stdout?.on('data', (data: Buffer) => {
       const line = data.toString().trimEnd();
-      console.log('[ML]', line);
       writeMlLog(line); // W4-1：落盘
     });
 
     mlProcess.stderr?.on('data', (data: Buffer) => {
       // Python 标准库日志默认走 stderr，不代表错误
       const line = data.toString().trimEnd();
-      console.log('[ML]', line);
       writeMlLog(line); // W4-1：落盘
     });
 
@@ -365,20 +371,20 @@ export function startMlService(isRestart = false): void {
           && fs.existsSync(getMlBundlePath())) {
         mlForcePackaged = true;
         mlRestartCount = 0;
-        console.warn(`[ML] 脚本模式启动失败（运行 ${uptime}ms < ${ML_MIN_STABLE_MS}ms），下次重启回退随包 exe`);
+        mlLog.warn(`脚本模式启动失败（运行 ${uptime}ms < ${ML_MIN_STABLE_MS}ms），下次重启回退随包 exe`);
       }
 
       if (mlRestartCount >= ML_MAX_RESTARTS) {
         mlMaxRestartsHit = true; // W4-1：标记已达上限
         writeMlLog(`[MAX_RESTARTS] 已连续重启 ${ML_MAX_RESTARTS} 次，停止自动重启`);
-        console.error(`[ML] 已连续重启 ${ML_MAX_RESTARTS} 次，停止自动重启`);
+        mlLog.error(`已连续重启 ${ML_MAX_RESTARTS} 次，停止自动重启`);
         return;
       }
 
       const delay = Math.min(ML_RESTART_BASE_DELAY_MS * (2 ** mlRestartCount), 30000);
       mlRestartCount++;
       writeMlLog(`[RESTART] 第 ${mlRestartCount} 次，延迟 ${delay}ms`);
-      console.warn(`[ML] 进程退出 (code=${code ?? 'null'} signal=${signal ?? 'null'})，${delay}ms 后重启（第 ${mlRestartCount} 次）`);
+      mlLog.warn(`进程退出 (code=${code ?? 'null'} signal=${signal ?? 'null'})，${delay}ms 后重启（第 ${mlRestartCount} 次）`);
 
       mlRestartTimer = setTimeout(() => {
         mlRestartTimer = null;
@@ -388,17 +394,17 @@ export function startMlService(isRestart = false): void {
 
     mlProcess.on('error', (err: Error) => {
       clearTimeout(stableTimer);
-      console.error('[ML] 启动失败:', err.message);
+      mlLog.error(`启动失败: ${err.message}`);
       mlProcess = null;
       // spawn error 也触发 exit，由 exit 处理重启逻辑
     });
 
     writeMlLog(`[START] pid=${mlProcess.pid} cmd=${command} ${args.join(' ')}`); // W4-1
-    console.log(`[ML] 已启动 (pid=${mlProcess.pid}) cmd=${command} ${args.join(' ')}`);
+    mlLog.info(`已启动 (pid=${mlProcess.pid}) cmd=${command} ${args.join(' ')}`);
   } catch (err) {
     const msg = (err as Error).message;
     writeMlLog(`[SPAWN_ERROR] ${msg}`);
-    console.error('[ML] spawn 异常:', msg);
+    mlLog.error(`spawn 异常: ${msg}`);
     mlProcess = null;
   }
 }
@@ -453,7 +459,7 @@ export function runCallingModelWatchdog(): void {
 
     if (stuckTasks.length === 0) return;
 
-    console.warn(`[Watchdog] 发现 ${stuckTasks.length} 个僵死的 calling_model 任务，自动回拨为 analysis_failed`);
+    watchdogLog.warn(`发现 ${stuckTasks.length} 个僵死的 calling_model 任务，自动回拨为 analysis_failed`);
     const updateStmt = db.prepare(
       `UPDATE analysis_tasks
        SET task_status = 'analysis_failed', updated_at = datetime('now')
@@ -472,11 +478,11 @@ export function runCallingModelWatchdog(): void {
           threshold_iso: thresholdIso,
         }),
       });
-      console.warn(`[Watchdog] 任务 ${task.task_code} (id=${task.id}) 已回拨至 analysis_failed`);
+      watchdogLog.warn(`任务 ${task.task_code} (id=${task.id}) 已回拨至 analysis_failed`);
     }
   } catch (err) {
     // Watchdog 本身不能拖垮启动流程
-    console.warn('[Watchdog] 执行失败（跳过）:', (err as Error).message);
+    watchdogLog.warn(`执行失败（跳过）: ${(err as Error).message}`);
   }
 }
 
@@ -496,13 +502,13 @@ export function bootstrapApp(): void {
     } catch { /* 回填失败不阻断启动 */ }
     runCallingModelWatchdog(); // 启动时一次性扫描并修复僵死任务
   } catch (err) {
-    console.error('Database initialization failed:', err);
+    log.error(`Database initialization failed: ${err}`);
   }
 
   // H5 UI 冒烟：GZT_SMOKE=1 时跳过 ML 服务启动——冒烟实例若启动 ML 会
   // ①抢占 8765 端口 ②killOrphanMlProcesses 按命令行匹配误杀生产实例的 ML 进程。
   if (process.env.GZT_SMOKE === '1') {
-    console.log('[Smoke] GZT_SMOKE=1：跳过 ML 服务启动');
+    log.info('[Smoke] GZT_SMOKE=1：跳过 ML 服务启动');
   } else {
     startMlService(); // 自动启动 ML 服务（含崩溃自动重启）
   }
@@ -524,7 +530,7 @@ export function bootstrapApp(): void {
         if (mlHealthFailCount < 3) return;
         // 连续 3 次失败 → 僵死进程，触发强制重启（不经 stopMlService，保留 mlUserStopped=false）
         mlHealthFailCount = 0;
-        console.error('[ML] 健康探针连续 3 次失败，强制重启僵死进程');
+        mlLog.error('健康探针连续 3 次失败，强制重启僵死进程');
         writeMlLog('[PROBE] zombie detected, forcing restart');
         const pid = mlProcess?.pid;
         try { mlProcess?.kill('SIGTERM'); } catch { /* 忽略 */ }
@@ -567,12 +573,12 @@ export function bootstrapApp(): void {
       const res = await backupService.createAutoBackup('系统(每日首启备份)');
       if (res.success) {
         settingsRepository.set('auto_backup_daily_date', today);
-        console.log('[AutoBackup] 每日首启备份完成:', res.filePath);
+        backupLog.info(`每日首启备份完成: ${res.filePath}`);
       } else if (!res.skipped) {
-        console.warn('[AutoBackup] 每日首启备份失败:', res.error);
+        backupLog.warn(`每日首启备份失败: ${res.error}`);
       }
     } catch (e) {
-      console.warn('[AutoBackup] 每日首启备份异常:', (e as Error).message);
+      backupLog.warn(`每日首启备份异常: ${(e as Error).message}`);
     }
   }, 5 * 60 * 1000);
 }
@@ -589,22 +595,22 @@ export function scheduleQuitBackup(onDone: () => void): boolean {
     const hours = parseInt(settingsRepository.get('auto_backup_hours') || '0', 10) || 0;
     if (hours <= 0 || !backupService.hasStoredPassword()) return false;
     const timeout = setTimeout(() => {
-      console.warn('[QuitBackup] 超时（5s），强制退出');
+      quitLog.warn('超时（5s），强制退出');
       onDone();
     }, 5000);
     backupService.createAutoBackup('系统(退出备份)')
       .then((res) => {
-        if (res.success) console.log('[QuitBackup] 退出备份完成:', res.filePath);
-        else if (!res.skipped) console.warn('[QuitBackup] 失败:', res.error);
+        if (res.success) quitLog.info(`退出备份完成: ${res.filePath}`);
+        else if (!res.skipped) quitLog.warn(`失败: ${res.error}`);
       })
-      .catch((e) => console.warn('[QuitBackup] 异常:', (e as Error).message))
+      .catch((e) => quitLog.warn(`异常: ${(e as Error).message}`))
       .finally(() => {
         clearTimeout(timeout);
         onDone();
       });
     return true;
   } catch (e) {
-    console.warn('[QuitBackup] 配置读取失败:', (e as Error).message);
+    quitLog.warn(`配置读取失败: ${(e as Error).message}`);
     return false;
   }
 }

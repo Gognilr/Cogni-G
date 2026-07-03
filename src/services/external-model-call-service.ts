@@ -1,3 +1,5 @@
+﻿import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/ExtModel');
 import { TaskType, CallStatus, AuditActionCode, TaskStatus, RecommendationType, GoalType, ActionTargetType, ActionDirection, PriorityLevel, RiskLevel, ConfidenceLevel, ExpertDecisionStatus } from '../shared/enums';
 import { promptTemplateRepository } from '../repositories/prompt-template-repository';
 import { isSandboxActive } from '../main/sandbox-mode';
@@ -1096,10 +1098,10 @@ export class ExternalModelCallService {
                 });
               }
               if (fieldAliases.length > 0) {
-                console.log(`[GraphMode] 已持久化 ${fieldAliases.length} 条字段别名映射，restore() 可反查`);
+                log.info(`[GraphMode] 已持久化 ${fieldAliases.length} 条字段别名映射，restore() 可反查`);
               }
             } catch (e) {
-              console.warn('[GraphMode] 字段别名持久化失败（不影响主流程）:', (e as Error).message);
+              log.warn(`[GraphMode] 字段别名持久化失败（不影响主流程）: ${(e as Error).message}`);
             }
             _graphObfCtx.clear();
           }
@@ -1239,7 +1241,7 @@ export class ExternalModelCallService {
                 tool_trace_json: _toolTraceJson, // G7：工具调用轨迹（决策中心可审查）
               });
             } catch (snapErr) {
-              console.warn('[Snapshot] 写入失败（跳过）:', snapErr);
+              log.warn(`[Snapshot] 写入失败（跳过）:: ${snapErr}`);
             }
           }
         } else {
@@ -1600,7 +1602,7 @@ export class ExternalModelCallService {
             duration_ms: Date.now() - startTime,
           };
         }
-        console.warn(`[Canary] 任务 #${taskId} 外发文本命中 ${_scan.hits.length} 处敏感内容（warn 模式放行）`);
+        log.warn(`[Canary] 任务 #${taskId} 外发文本命中 ${_scan.hits.length} 处敏感内容（warn 模式放行）`);
       }
     } catch (e) {
       const _mode = (() => { try { return (require('./outbound-canary-service') as typeof import('./outbound-canary-service')).getCanaryMode(); } catch { return 'block'; } })();
@@ -1615,7 +1617,7 @@ export class ExternalModelCallService {
           duration_ms: Date.now() - startTime,
         };
       }
-      console.warn('[Canary] 扫描异常（warn 模式放行）:', (e as Error).message);
+      log.warn(`[Canary] 扫描异常（warn 模式放行）: ${(e as Error).message}`);
     }
     return null;
   }
@@ -1962,7 +1964,7 @@ export class ExternalModelCallService {
       }
       return { toolBlock: accumulated.join('\n\n'), trace };
     } catch (e) {
-      console.warn('[G7 ToolLoop] 工具回路异常（降级，不阻断主管线）:', (e as Error).message);
+      log.warn(`[G7 ToolLoop] 工具回路异常（降级，不阻断主管线）: ${(e as Error).message}`);
       return { toolBlock: accumulated.join('\n\n'), trace };
     }
   }
@@ -2001,7 +2003,7 @@ export class ExternalModelCallService {
       }
       settingsRepository.set('dp_budget_used_today', String(used + 1));
     } catch (e) {
-      console.warn('[ExternalModelCallService] consumeDpBudget failed:', e);
+      log.warn(`[ExternalModelCallService] consumeDpBudget failed:: ${e}`);
     }
   }
 

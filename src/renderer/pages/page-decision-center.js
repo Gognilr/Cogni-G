@@ -554,6 +554,10 @@ window.viewDecisionDetail = async function(taskId) {
           (r.expert_decision_status === 'partially_accepted' ? t('部分采纳') :
           (r.expert_decision_status === 'rejected' ? t('已拒绝') : r.expert_decision_status)));
         var unitStr = r.unit ? ' (' + escapeHtml(r.unit) + ')' : '';
+        // 动作方向枚举转中文（模型原样输出 increase/decrease/hold，直接上屏中文用户看不懂）；
+        // 未知值回退原文（仍经 escapeHtml），不吞信息。
+        var _dirMap = { increase: t('升高'), decrease: t('降低'), hold: t('维持'), maintain: t('维持') };
+        var _dirLabel = _dirMap[String(r.action_direction || '').toLowerCase()] || escapeHtml(r.action_direction || '-');
         // B17: confidence bar（P2-4 聚合置信度优先展示，回退 ML 置信度等级）
         var confPct = r.confidence_level === 'high' ? 90 : (r.confidence_level === 'medium' ? 55 : 20);
         var confColor = r.confidence_level === 'high' ? 'var(--success)' : (r.confidence_level === 'medium' ? 'var(--warning)' : 'var(--danger)');
@@ -705,7 +709,7 @@ window.viewDecisionDetail = async function(taskId) {
           _citationsBlock +
           '<div class="five-part-body">' +
             '<div class="five-part-section"><h4>' + t('目标') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.goal_text || '-') + '</p></div>' +
-            '<div class="five-part-section"><h4>' + t('动作方向') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.action_direction || '-') + unitStr + '</p></div>' +
+            '<div class="five-part-section"><h4>' + t('动作方向') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + _dirLabel + unitStr + '</p></div>' +
             (r.suggested_range_min !== null || r.suggested_range_max !== null ? '<div class="five-part-section"><h4>' + t('建议范围') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + unitStr + '</p></div>' : '') +
             (r.constraint_notes ? '<div class="five-part-section"><h4>' + t('约束') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--warning)">' + escapeHtml(r.constraint_notes) + '</p></div>' : '') +
             (r.risk_notes ? '<div class="five-part-section"><h4>' + t('风险') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--danger)">' + escapeHtml(r.risk_notes) + '</p></div>' : '') +

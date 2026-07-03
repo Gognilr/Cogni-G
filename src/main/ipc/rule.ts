@@ -1,3 +1,5 @@
+﻿import { makeLogger } from '../logger';
+const log = makeLogger('IPC/Rule');
 import { ipcMain, BrowserWindow, dialog } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { ruleRepository } from '../../repositories/rule-repository';
@@ -278,12 +280,12 @@ export function registerRuleHandlers(ctx: IpcContext): void {
                   `).run(parent, child, mlResult.new_p_value, mlResult.new_sample_count ?? 1);
                 }
               }).catch(err => {
-                console.warn('[BBN] 异步 CPT 更新失败（忽略）:', err);
+                log.warn(`[BBN] 异步 CPT 更新失败（忽略）: ${err}`);
               });
             }
           }
         } catch (parseErr) {
-          console.warn('[BBN] rejection_tags_json 解析失败（忽略）:', parseErr);
+          log.warn(`[BBN] rejection_tags_json 解析失败（忽略）: ${parseErr}`);
         }
       }
     }
@@ -295,7 +297,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
           const patterns = recommendationRepository.aggregateRejectionPatterns(20);
           ruleRepository.checkAndSeedRejectionDrafts(patterns);
         } catch (e) {
-          console.warn('[P5-3] 驳回沉淀检查失败（忽略）:', e);
+          log.warn(`[P5-3] 驳回沉淀检查失败（忽略）: ${e}`);
         }
       });
     }
@@ -310,7 +312,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       try {
         biasCorrectionService.recomputeAndStoreBias(params.task_id, params.actual_values_json);
       } catch (e) {
-        console.warn('[G2] EWMA 偏差计算失败（忽略）:', e);
+        log.warn(`[G2] EWMA 偏差计算失败（忽略）: ${e}`);
       }
     });
     return result;

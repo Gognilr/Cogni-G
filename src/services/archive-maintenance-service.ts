@@ -1,3 +1,5 @@
+﻿import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/Archive');
 /**
  * P2-T10 SQLite 冷热分离维护服务
  *
@@ -85,15 +87,15 @@ export class ArchiveMaintenanceService {
       if (stat.size > 100 * 1024 * 1024) { // 100MB
         // P1：TRUNCATE checkpoint 可能较重（大 WAL），仅在空闲期执行，避免冻结会话
         if (!isIdle()) {
-          console.log(`[Archive] WAL ${Math.round(stat.size / 1024 / 1024)} MB 超阈值，但应用活跃中，延后 TRUNCATE 至空闲`);
+          log.info(`[Archive] WAL ${Math.round(stat.size / 1024 / 1024)} MB 超阈值，但应用活跃中，延后 TRUNCATE 至空闲`);
           return;
         }
         const mainDb = getDatabase();
         mainDb.pragma('wal_checkpoint(TRUNCATE)');
-        console.log(`[Archive] WAL checkpoint TRUNCATE 完成（WAL 大小 ${Math.round(stat.size / 1024 / 1024)} MB）`);
+        log.info(`[Archive] WAL checkpoint TRUNCATE 完成（WAL 大小 ${Math.round(stat.size / 1024 / 1024)} MB）`);
       }
     } catch (e) {
-      console.warn('[Archive] WAL 大小检测失败:', e);
+      log.warn(`[Archive] WAL 大小检测失败:: ${e}`);
     }
   }
 
@@ -120,11 +122,11 @@ export class ArchiveMaintenanceService {
         if (fragmentationRatio > 0.20) {
           mainDb.exec('VACUUM');
           this.lastVacuumWeek = weekNumber;
-          console.log(`[Archive] VACUUM 完成（碎片率 ${Math.round(fragmentationRatio * 100)}%）`);
+          log.info(`[Archive] VACUUM 完成（碎片率 ${Math.round(fragmentationRatio * 100)}%）`);
         }
       }
     } catch (e) {
-      console.warn('[Archive] 碎片检测/VACUUM 失败:', e);
+      log.warn(`[Archive] 碎片检测/VACUUM 失败:: ${e}`);
     }
   }
 
@@ -243,24 +245,24 @@ export class ArchiveMaintenanceService {
     try {
       const result = this.archiveOldAuditLogs();
       if (result.archived > 0) {
-        console.log(`[Archive] 已归档 ${result.archived} 条审计日志（>90天）→ archive.db`);
+        log.info(`[Archive] 已归档 ${result.archived} 条审计日志（>90天）→ archive.db`);
       }
     } catch (e) {
-      console.warn('[Archive] 日志归档失败:', e);
+      log.warn(`[Archive] 日志归档失败:: ${e}`);
     }
 
     // 2. WAL 检测
     try {
       this.checkWalSize();
     } catch (e) {
-      console.warn('[Archive] WAL 检测失败:', e);
+      log.warn(`[Archive] WAL 检测失败:: ${e}`);
     }
 
     // 3. 碎片/VACUUM（内部已按空闲门控）
     try {
       this.checkAndVacuumIfNeeded();
     } catch (e) {
-      console.warn('[Archive] 碎片检测失败:', e);
+      log.warn(`[Archive] 碎片检测失败:: ${e}`);
     }
   }
 
@@ -270,8 +272,8 @@ export class ArchiveMaintenanceService {
    * 而非苦等下一个 4 小时维护节拍。不含审计归档（那是轻量、按 4h 节拍即可）。
    */
   runHeavyMaintenanceIfIdle(): void {
-    try { this.checkWalSize(); } catch (e) { console.warn('[Archive] 空闲 WAL 维护失败:', e); }
-    try { this.checkAndVacuumIfNeeded(); } catch (e) { console.warn('[Archive] 空闲 VACUUM 失败:', e); }
+    try { this.checkWalSize(); } catch (e) { log.warn(`[Archive] 空闲 WAL 维护失败:: ${e}`); }
+    try { this.checkAndVacuumIfNeeded(); } catch (e) { log.warn(`[Archive] 空闲 VACUUM 失败:: ${e}`); }
   }
 }
 

@@ -1,3 +1,5 @@
+import { makeLogger } from '../../main/logger';
+const log = makeLogger('Svc/scrub');
 /**
  * W2-3 拆分自 external-model-call-service.ts：出境脱敏净化簇（2026-07-02 逐字搬运）。
  * 职责：外发包字段名清洗（C 类剔除 + 别名替换）、结构标识符剥离、出境文本净化、
@@ -29,7 +31,7 @@ export function stripRealFieldNames(pkg: Record<string, unknown>): Record<string
         }
       }
     } catch (e) {
-      console.warn('[stripRealFieldNames] 加载字段分级/规则失败，降级为无过滤模式:', e);
+      log.warn(`[stripRealFieldNames] 加载字段分级/规则失败，降级为无过滤模式:: ${e}`);
       return pkg;
     }
 

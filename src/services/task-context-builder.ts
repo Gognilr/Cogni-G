@@ -1,3 +1,5 @@
+import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/builder');
 import { TaskDetail, TaskContextPackage, ProcessMetricValue, StageResultValue, ProductMetricValue } from '../shared/types';
 import { TaskType } from '../shared/enums';
 import { getDatabase } from '../main/database';
@@ -431,7 +433,7 @@ export class TaskContextBuilder {
         }
       }
     } catch (e) {
-      console.warn('[attachFieldStats] 历史统计包注入失败（不阻断）:', e);
+      log.warn(`[attachFieldStats] 历史统计包注入失败（不阻断）:: ${e}`);
     }
   }
 
@@ -475,7 +477,7 @@ export class TaskContextBuilder {
         }
       }
     } catch (e) {
-      console.warn('[buildCycleTrajectoryFeatures] 读取周期轨迹特征失败（不阻断）:', e);
+      log.warn(`[buildCycleTrajectoryFeatures] 读取周期轨迹特征失败（不阻断）:: ${e}`);
     }
     return { flatFeatures, sentences };
   }
@@ -565,7 +567,7 @@ export class TaskContextBuilder {
       }
       return result;
     } catch (e) {
-      console.warn('[buildGoldenDeltaBlock] 黄金批次对照构建失败（不阻断）:', e);
+      log.warn(`[buildGoldenDeltaBlock] 黄金批次对照构建失败（不阻断）:: ${e}`);
       return [];
     }
   }

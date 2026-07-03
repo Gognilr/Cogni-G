@@ -1,3 +1,5 @@
+import { makeLogger } from '../logger';
+const log = makeLogger('IPC/Auth');
 import { ipcMain, app } from 'electron';
 import crypto from 'crypto';
 import { argon2id, argon2Verify } from 'hash-wasm';
@@ -36,7 +38,7 @@ async function migrateOldPasswordToAdmin(): Promise<void> {
       return await hashPassword(crypto.randomBytes(16).toString('hex'));
     })();
     userRepository.create({ username: 'admin', display_name: '管理员', password_hash: passwordHash, role: 'admin' });
-    console.log('[Auth] 已将旧密码迁移为 admin 用户');
+    log.info('[Auth] 已将旧密码迁移为 admin 用户');
     // 清理旧键
     settingsRepository.delete('password_hash_v2');
     settingsRepository.delete('password_hash');
@@ -48,7 +50,7 @@ async function migrateOldPasswordToAdmin(): Promise<void> {
 export function registerAuthHandlers(ctx: IpcContext): void {
 
   // 启动时自动迁移
-  migrateOldPasswordToAdmin().catch(e => console.error('[Auth] 迁移失败:', e));
+  migrateOldPasswordToAdmin().catch(e => log.error(`[Auth] 迁移失败: ${e}`));
 
   // ── W-33 新接口 ─────────────────────────────────────────────────────────
 

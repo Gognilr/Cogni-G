@@ -1,3 +1,5 @@
+import { makeLogger } from '../logger';
+const log = makeLogger('IPC/Model');
 import { ipcMain, BrowserWindow, dialog } from 'electron';
 import path from 'path';
 import os from 'os';
@@ -229,7 +231,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
           JSON.parse(jsonText); // 验证是否为合法 JSON
           files.push({ fileName, jsonText });
         } catch (e: any) {
-          console.error('[cdp:pickResultFile] 读取文件失败:', e);
+          log.error(`[model:importProviderConfig] 文件 ${fileName} 解析失败: ${e}`);
           errors.push({ fileName, error: '文件读取或解析失败，请确认文件格式正确' });
         }
       }
@@ -239,7 +241,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
       }
       return { ok: true, files, errors };
     } catch (e: any) {
-      console.error('[cdp:pickResultFile]', e);
+      log.error(`[model:importProviderConfig] 文件选择失败: ${e}`);
       return { ok: false, error: '文件选择失败，请重试' };
     }
   });

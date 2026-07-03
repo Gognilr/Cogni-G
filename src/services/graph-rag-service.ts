@@ -1,3 +1,5 @@
+import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/service');
 /**
  * Phase 5.4 GraphRAG Service
  *
@@ -341,11 +343,11 @@ export class GraphRagService {
             }
           }
         } catch (e) {
-          console.warn('[validateTaskBalance] 写 gross_error_balance flag 失败（不阻断）:', (e as Error).message);
+          log.warn(`[validateTaskBalance] 写 gross_error_balance flag 失败（不阻断）: ${(e as Error).message}`);
         }
       }
     } catch (e) {
-      console.warn('[validateTaskBalance] 衡算校正异常（退化为空结果）:', (e as Error).message);
+      log.warn(`[validateTaskBalance] 衡算校正异常（退化为空结果）: ${(e as Error).message}`);
     }
     return result;
   }

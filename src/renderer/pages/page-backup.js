@@ -140,11 +140,78 @@ async function renderBackup() {
       actions: '<button class="btn btn-outline btn-sm" onclick="loadBackupHistory()">' + t('刷新') + '</button>',
       body: '<div id="backupHistoryContainer"><div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div></div>'
     }) +
+
+    // ── 异地冷副本指引
+    gwPanel({
+      title: t('异地冷副本 · 计划任务指引'),
+      body:
+        '<div class="card-subtitle" style="margin-bottom:14px">' + t('以下命令将 .cdbenc 备份文件同步到异地目录，建议通过 Windows 任务计划每日低峰期自动执行。') + '</div>' +
+        '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border);margin-bottom:14px">' +
+          '<div class="settings-label"><span>' + t('目标目录') + '</span><span>' + t('异地路径：本地 NAS、映射网络驱动器或外置磁盘目录') + '</span></div>' +
+          '<div style="display:flex;gap:8px;align-items:center;flex:1;max-width:480px">' +
+            '<input class="form-input" id="coldBackupDst" placeholder="' + escapeHtml(t('例：D:/ColdBackup 或网络路径')) + '" style="flex:1" oninput="refreshColdCmds()">' +
+            '<button class="btn btn-outline btn-sm" onclick="selectColdBackupDst()">' + t('浏览') + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="margin-bottom:12px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+            '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary)">' + t('Robocopy 同步命令') + '</span>' +
+            '<button class="btn btn-outline btn-sm" onclick="copyColdCmd(\'robocopy\')">' + window.icon('copy',{size:13}) + ' ' + t('复制') + '</button>' +
+          '</div>' +
+          '<pre id="coldRobocopyCmd" style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:10px 14px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);white-space:pre-wrap;word-break:break-all;margin:0">' + escapeHtml(t('请先填写目标目录')) + '</pre>' +
+        '</div>' +
+        '<div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+            '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary)">' + t('Windows 任务计划（每日 03:00 执行）') + '</span>' +
+            '<button class="btn btn-outline btn-sm" onclick="copyColdCmd(\'schtasks\')">' + window.icon('copy',{size:13}) + ' ' + t('复制') + '</button>' +
+          '</div>' +
+          '<pre id="coldSchtasksCmd" style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:10px 14px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);white-space:pre-wrap;word-break:break-all;margin:0">' + escapeHtml(t('请先填写目标目录')) + '</pre>' +
+        '</div>'
+    }) +
     '</div></div>';
 
   el.innerHTML = html;
   loadBackupHistory();
 }
+
+// ── 异地冷副本指引辅助函数 ──────────────────────────────────────────────────
+
+window.refreshColdCmds = function() {
+  var src = (document.getElementById('backupAutoPathInput') && document.getElementById('backupAutoPathInput').value) || '%USERPROFILE%\\Desktop';
+  var dst = (document.getElementById('coldBackupDst') && document.getElementById('coldBackupDst').value) || '';
+  if (!dst) {
+    var ph = escapeHtml(t('请先填写目标目录'));
+    var roboEl = document.getElementById('coldRobocopyCmd');
+    var schtEl = document.getElementById('coldSchtasksCmd');
+    if (roboEl) roboEl.textContent = t('请先填写目标目录');
+    if (schtEl) schtEl.textContent = t('请先填写目标目录');
+    return;
+  }
+  var robo = 'robocopy "' + src + '" "' + dst + '" *.cdbenc /MIR /R:3 /W:5';
+  var scht = 'schtasks /create /sc DAILY /tn "CogniG-ColdBackup" /tr "robocopy \\"' + src + '\\" \\"' + dst + '\\" *.cdbenc /MIR /R:3 /W:5" /st 03:00 /ru SYSTEM /f';
+  var roboEl = document.getElementById('coldRobocopyCmd');
+  var schtEl = document.getElementById('coldSchtasksCmd');
+  if (roboEl) roboEl.textContent = robo;
+  if (schtEl) schtEl.textContent = scht;
+};
+
+window.selectColdBackupDst = async function() {
+  try {
+    var result = await window.api.setting.selectDirectory();
+    if (result && !result.canceled && result.filePaths && result.filePaths[0]) {
+      var inp = document.getElementById('coldBackupDst');
+      if (inp) { inp.value = result.filePaths[0]; window.refreshColdCmds(); }
+    }
+  } catch(e) { /* 用户取消或不支持 */ }
+};
+
+window.copyColdCmd = function(type) {
+  var el = document.getElementById(type === 'robocopy' ? 'coldRobocopyCmd' : 'coldSchtasksCmd');
+  if (!el || !el.textContent || el.textContent === t('请先填写目标目录')) return;
+  navigator.clipboard.writeText(el.textContent).then(function() {
+    window.showToast && window.showToast(t('已复制到剪贴板'));
+  });
+};
 
 // #32：框1/框2 页签切换
 window.bkSwitchTab1 = function(tabId) {

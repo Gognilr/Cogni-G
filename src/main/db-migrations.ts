@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { makeLogger } from './logger';
+
+const log = makeLogger('Migration');
 
 // ── W1-1 迁移机制（2026-07-02 重构）──────────────────────────────────────────
 // PRAGMA user_version 单调版本化：
@@ -57,7 +60,7 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
          GROUP BY field_code HAVING COUNT(DISTINCT node_id) > 1`
       ).all() as Array<{ field_code: string; nodes: number }>;
       if (dups.length > 0) {
-        console.warn(
+        log.warn(
           `[DB Migration v3] 检测到 ${dups.length} 个 field_code 跨节点重复（违反铁律#8的历史脏数据）：`
           + dups.map(d => `${d.field_code}(${d.nodes} 节点)`).join('、')
           + ' —— 已跳过全局唯一索引创建以避免启动阻断；应用层阻断仍生效，'
@@ -143,7 +146,7 @@ export function finalizeMigrationBaseline(database: Database.Database): void {
       database.pragma(`user_version = ${m.version}`);
     })();
     currentVersion = m.version;
-    console.log(`[DB Migration] 已应用 v${m.version}：${m.label}`);
+    log.info(`[DB Migration] 已应用 v${m.version}：${m.label}`);
   }
 }
 
@@ -1454,17 +1457,12 @@ function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): voi
         }
         continue;
       }
-      console.warn(
-        '[DB Migration] 非预期迁移错误:', msg.slice(0, 200),
-        '←', sql.replace(/\s+/g, ' ').slice(0, 120)
-      );
+      log.warn(`[DB Migration] 非预期迁移错误: ${msg.slice(0, 200)} ← ${sql.replace(/\s+/g, ' ').slice(0, 120)}`);
     }
   }
   if (noSuchTableOnExisting.length > 0) {
-    console.warn(
-      `[DB Migration] 存量库基线迁移出现 ${noSuchTableOnExisting.length} 条 "no such table"（目标表由主 schema CREATE 补齐则无害，否则需排查）：`
-    );
-    for (const line of noSuchTableOnExisting) console.warn('  -', line);
+    log.warn(`[DB Migration] 存量库基线迁移出现 ${noSuchTableOnExisting.length} 条 "no such table"（目标表由主 schema CREATE 补齐则无害，否则需排查）：`);
+    for (const line of noSuchTableOnExisting) log.warn(`  - ${line}`);
   }
 }
 

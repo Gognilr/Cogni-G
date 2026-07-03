@@ -1,8 +1,10 @@
 /**
  * V4.0 scaleup:* 命名空间（研发放大推演中心，B1–B5 承载）
  *
- * 本文件当前承载 B2：scaleup:run（写 scaleup_runs，需 scaleup.edit token）/ scaleup:listRuns（免）。
- * B1 项目/三级档案 CRUD、B3 风险、B4 经济、B5 拓扑差异由后续卡片在此续写。
+ * 本文件当前承载：
+ *   B1 项目/三级档案 CRUD（写需 scaleup.edit）
+ *   B2 scaleup:run（写 scaleup_runs，需 scaleup.edit）/ scaleup:listRuns（免）。
+ * B3 风险、B4 经济、B5 拓扑差异由后续卡片在此续写。
  *
  * 鉴权：写操作走独立会话级 op `scaleup.edit`（仿 event.edit，8h reusable），
  *   不复用离页即失效的 graph.edit（复核方案 §5.0.2）。
@@ -24,6 +26,72 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
       return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
     }
   }
+
+  /** B1：放大项目列表（只读，免 token） */
+  ipcMain.handle('scaleup:listProjects', () => {
+    try {
+      return ipcOk(scaleupService.listProjects());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  /** B1：放大项目详情（含 lab/pilot/prod 三级档案，只读，免 token） */
+  ipcMain.handle('scaleup:getProject', (_event, projectId: unknown) => {
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      const project = scaleupService.getProject(pid);
+      if (!project) return ipcErr('NOT_FOUND', `放大项目 ${pid} 不存在`);
+      return ipcOk(project);
+    } catch (e) {
+      return ipcErr('GET_FAILED', (e as Error).message);
+    }
+  });
+
+  /** B1：新建放大项目（写，需 scaleup.edit） */
+  ipcMain.handle('scaleup:createProject', (_event, params: unknown, token?: string) => {
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(scaleupService.createProject(params as { name?: string; description?: string | null; status?: string }));
+    } catch (e) {
+      return ipcErr('CREATE_FAILED', (e as Error).message);
+    }
+  });
+
+  /** B1：新建/更新三级档案（写，需 scaleup.edit） */
+  ipcMain.handle('scaleup:upsertLevel', (_event, params: unknown, token?: string) => {
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(scaleupService.upsertLevel(params as {
+        project_id?: number;
+        level?: string;
+        process_code?: string | null;
+        scale_basis?: unknown;
+        scale_basis_json?: unknown;
+        dataset_note?: string | null;
+      }));
+    } catch (e) {
+      return ipcErr('UPSERT_FAILED', (e as Error).message);
+    }
+  });
+
+  /** B1：删除放大项目（级联删除 levels/runs，写，需 scaleup.edit） */
+  ipcMain.handle('scaleup:deleteProject', (_event, projectId: unknown, token?: string) => {
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      return ipcOk(scaleupService.deleteProject(pid));
+    } catch (e) {
+      return ipcErr('DELETE_FAILED', (e as Error).message);
+    }
+  });
 
   /** B2：执行放大推演（写 scaleup_runs，✔ scaleup.edit） */
   ipcMain.handle('scaleup:run', async (_event, params: unknown, token?: string) => {

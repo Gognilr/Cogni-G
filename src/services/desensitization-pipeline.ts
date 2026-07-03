@@ -1,3 +1,5 @@
+﻿import { makeLogger } from '../main/logger';
+const log = makeLogger('Svc/Desens');
 import { safeStorage } from 'electron';
 import * as crypto from 'crypto';
 import { TaskContextPackage } from '../shared/types';
@@ -77,7 +79,7 @@ export class DesensitizationPipeline {
       }
     } catch (e) {
       // 降级：会话内生成临时密钥（重启后伪名不一致，但不影响功能正确性）
-      console.warn('[Pipeline] getHmacKey 降级为临时密钥:', e);
+      log.warn(`[Pipeline] getHmacKey 降级为临时密钥:: ${e}`);
       this.hmacKeyCache = crypto.randomBytes(32);
     }
     return this.hmacKeyCache;
@@ -127,7 +129,7 @@ export class DesensitizationPipeline {
     }
 
     // Step 2: 回退到历史统计 σ 算法（G5 原有实现，industrial_limits 未录入时使用）
-    console.warn(`[BuckinghamPi] 未找到 ${fieldCode} 的 industrial_limits 记录，回退至 σ 模式`);
+    log.warn(`[BuckinghamPi] 未找到 ${fieldCode} 的 industrial_limits 记录，回退至 σ 模式`);
     const stats = processRepository.getHistoricalParamStats(fieldCode);
     const mean = stats?.mean ?? x;
     const scale = (stats && stats.std > 0)
@@ -239,7 +241,7 @@ export class DesensitizationPipeline {
           ref_value = excluded.ref_value, ref_source = excluded.ref_source, created_at = datetime('now')
       `).run(taskId, fieldCode, ref, source);
     } catch (e) {
-      console.warn('[Pipeline] recordDimensionlessRef failed:', (e as Error).message);
+      log.warn(`[Pipeline] recordDimensionlessRef failed: ${(e as Error).message}`);
     }
   }
 
@@ -376,7 +378,7 @@ export class DesensitizationPipeline {
       desensFpeMapRepository.upsertMapping(origStr, fpePseudo);
     } catch (e) {
       // 写入失败不阻断主流程（如并发写入竞争），日志记录后继续
-      console.warn('[DesensPipeline] desens_uuid_map upsert failed:', (e as Error).message);
+      log.warn(`[DesensPipeline] desens_uuid_map upsert failed: ${(e as Error).message}`);
     }
     return fpePseudo;
   }
@@ -436,7 +438,7 @@ export class DesensitizationPipeline {
     try {
       auditRepository.clearTaskFieldMappings(taskId, options?.externalCallId);
     } catch (err) {
-      console.warn('[DesensitizationPipeline] clearTaskFieldMappings failed:', err);
+      log.warn(`[DesensitizationPipeline] clearTaskFieldMappings failed:: ${err}`);
     }
 
     // 构建5级规则映射表（有模板时按模板，无模板时全空）
@@ -503,7 +505,7 @@ export class DesensitizationPipeline {
       else delete root.golden_batch_deltas;
     } catch (e) {
       // 任何异常按最保守处理：整块剔除（绝不让绝对值漏出）
-      console.warn('[Pipeline] processGoldenDeltas failed（整块剔除）:', (e as Error).message);
+      log.warn(`[Pipeline] processGoldenDeltas failed（整块剔除）: ${(e as Error).message}`);
       delete root.golden_batch_deltas;
     }
   }
@@ -584,9 +586,9 @@ export class DesensitizationPipeline {
             exactCount++;
         }
       }
-      console.log(`[Pipeline] 策略模板「${template.template_name}」激活，精确${exactCount}条，fallback${fallbackCount}条`);
+      log.info(`[Pipeline] 策略模板「${template.template_name}」激活，精确${exactCount}条，fallback${fallbackCount}条`);
     } catch (e) {
-      console.error('[Pipeline] buildRuleMaps 失败:', e);
+      log.error(`[Pipeline] buildRuleMaps 失败:: ${e}`);
     }
     return maps;
   }
@@ -617,7 +619,7 @@ export class DesensitizationPipeline {
         });
       }
     } catch (e) {
-      console.warn('[Pipeline] buildFieldMetaMap 失败（降级为精确匹配）:', e);
+      log.warn(`[Pipeline] buildFieldMetaMap 失败（降级为精确匹配）:: ${e}`);
     }
     return map;
   }
@@ -860,7 +862,7 @@ export class DesensitizationPipeline {
                   });
                 }
               }
-            } catch (e) { console.warn('[DesensitizationPipeline] V2 physical check failed for', v2Code, e); }
+            } catch (e) { log.warn(`[DesensitizationPipeline] V2 physical check failed for ${v2Code}: ${e}`); }
           }
           if (clsV2.restore_whitelist === 1 || (restoredAny && clsV2.restore_whitelist === -1)) {
             restoreAuditLogs.push({ task_id: taskId, field_code: v2Code, restore_mode: 'FULL_RESTORE', operator_name: operatorName });
@@ -998,7 +1000,7 @@ export class DesensitizationPipeline {
           checkField('suggested_actual_restored');
           checkField('adjustment_amount_restored');
         } catch (e) {
-          console.warn('[DesensitizationPipeline] physical boundary check failed for', fieldCode, e);
+          log.warn(`[DesensitizationPipeline] physical boundary check failed for ${fieldCode}: ${e}`);
         }
 
         if (cls.restore_whitelist === 1) {
@@ -1015,7 +1017,7 @@ export class DesensitizationPipeline {
       try {
         auditRepository.batchWriteRestoreAuditLogs(restoreAuditLogs);
       } catch (e) {
-        console.warn('[DesensitizationPipeline] batchWriteRestoreAuditLogs failed:', e);
+        log.warn(`[DesensitizationPipeline] batchWriteRestoreAuditLogs failed:: ${e}`);
       }
     }
 
@@ -1034,7 +1036,7 @@ export class DesensitizationPipeline {
           }),
         });
       } catch (e) {
-        console.warn('[DesensitizationPipeline] RESTORE_UNCLASSIFIED_FIELDS audit failed:', e);
+        log.warn(`[DesensitizationPipeline] RESTORE_UNCLASSIFIED_FIELDS audit failed:: ${e}`);
       }
     }
 
@@ -1053,7 +1055,7 @@ export class DesensitizationPipeline {
           }),
         });
       } catch (e) {
-        console.warn('[DesensitizationPipeline] DIMENSIONLESS_RESTORED audit failed:', e);
+        log.warn(`[DesensitizationPipeline] DIMENSIONLESS_RESTORED audit failed:: ${e}`);
       }
     }
 
@@ -1893,7 +1895,7 @@ export class DesensitizationPipeline {
       }
       return null; // P0_BLOCK 及其余非线性策略 → 剔除
     } catch (e) {
-      console.warn('[desensitizeBoundValue] 失败（保守剔除）:', (e as Error).message);
+      log.warn(`[desensitizeBoundValue] 失败（保守剔除）: ${(e as Error).message}`);
       return null;
     }
   }
@@ -2212,7 +2214,7 @@ export class DesensitizationPipeline {
         loss_details: { rank_losses: rankLosses, ratio_losses: ratioLosses, trend_losses: trendLosses },
       };
     } catch (err) {
-      console.warn('[DesensitizationPipeline] computeFidelityScore failed:', err);
+      log.warn(`[DesensitizationPipeline] computeFidelityScore failed:: ${err}`);
       return defaultOk;
     }
   }

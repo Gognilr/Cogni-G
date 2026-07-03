@@ -26,6 +26,33 @@ import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { taskContextBuilder } from './task-context-builder';
 
+export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
+
+export interface ScaleupProject {
+  id: number;
+  name: string;
+  description: string | null;
+  status: string;
+  created_at: string;
+  level_count?: number;
+  last_run_at?: string | null;
+}
+
+export interface ScaleupLevel {
+  id: number;
+  project_id: number;
+  level: ScaleupLevelName;
+  process_code: string | null;
+  process_name?: string | null;
+  scale_basis_json: string | null;
+  dataset_note: string | null;
+  created_at: string;
+}
+
+export interface ScaleupProjectDetail extends ScaleupProject {
+  levels: Record<ScaleupLevelName, ScaleupLevel | null>;
+}
+
 export interface ScaleupPrediction {
   mean: number;
   ci_low: number;
@@ -52,6 +79,38 @@ export interface ScaleupRunResult {
 }
 
 interface LevelRow { level: string; process_code: string | null; scale_basis_json: string | null }
+const SCALEUP_LEVELS: ScaleupLevelName[] = ['lab', 'pilot', 'prod'];
+
+function normalizeLevel(level: string): ScaleupLevelName {
+  const lv = (level || '').trim() as ScaleupLevelName;
+  if (!SCALEUP_LEVELS.includes(lv)) throw new Error('level 必须是 lab / pilot / prod');
+  return lv;
+}
+
+function normalizeScaleBasis(input: unknown): string | null {
+  if (input === undefined || input === null || input === '') return null;
+  let obj: Record<string, unknown>;
+  if (typeof input === 'string') {
+    obj = JSON.parse(input) as Record<string, unknown>;
+  } else if (typeof input === 'object') {
+    obj = input as Record<string, unknown>;
+  } else {
+    throw new Error('scale_basis 必须是对象或 JSON 字符串');
+  }
+  if (!obj || Array.isArray(obj)) throw new Error('scale_basis 必须是 JSON 对象');
+  const out: Record<string, number | string> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined || value === null || value === '') continue;
+    if (key === 'volume_m3' || key === 'throughput_tph' || key === 'geom_ratio' || key === 'batch_size_kg') {
+      const n = parseFloat(String(value));
+      if (!isFinite(n) || n < 0) throw new Error(`${key} 必须是非负数字`);
+      out[key] = n;
+    } else if (typeof value === 'string' || typeof value === 'number') {
+      out[key] = value;
+    }
+  }
+  return Object.keys(out).length > 0 ? JSON.stringify(out) : null;
+}
 
 /** 从 scale_basis_json 取规模基准量：优先 volume_m3，回退 throughput_tph */
 function scaleBasis(json: string | null): number | null {
@@ -75,6 +134,96 @@ function settingNum(key: string, dflt: number): number {
 }
 
 export class ScaleupService {
+  createProject(params: { name?: string; description?: string | null; status?: string }): ScaleupProject {
+    const db = getDatabase();
+    const name = (params.name || '').trim();
+    if (!name) throw new Error('项目名称不能为空');
+    const description = params.description && String(params.description).trim() ? String(params.description).trim() : null;
+    const status = params.status && String(params.status).trim() ? String(params.status).trim() : 'active';
+    const r = db.prepare(`
+      INSERT INTO scaleup_projects (name, description, status)
+      VALUES (?, ?, ?)
+    `).run(name, description, status);
+    return this.getProject(Number(r.lastInsertRowid)) as ScaleupProjectDetail;
+  }
+
+  listProjects(): ScaleupProject[] {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT p.*,
+             COUNT(DISTINCT l.id) AS level_count,
+             MAX(r.created_at) AS last_run_at
+        FROM scaleup_projects p
+   LEFT JOIN scaleup_levels l ON l.project_id = p.id
+   LEFT JOIN scaleup_runs r ON r.project_id = p.id
+    GROUP BY p.id
+    ORDER BY p.created_at DESC, p.id DESC
+    `).all() as ScaleupProject[];
+  }
+
+  getProject(id: number): ScaleupProjectDetail | null {
+    const db = getDatabase();
+    const project = db.prepare('SELECT * FROM scaleup_projects WHERE id = ?').get(id) as ScaleupProject | undefined;
+    if (!project) return null;
+    const rows = db.prepare(`
+      SELECT l.*, pd.process_name
+        FROM scaleup_levels l
+   LEFT JOIN process_defs pd ON pd.process_code = l.process_code
+       WHERE l.project_id = ?
+    ORDER BY CASE l.level WHEN 'lab' THEN 1 WHEN 'pilot' THEN 2 WHEN 'prod' THEN 3 ELSE 9 END
+    `).all(id) as ScaleupLevel[];
+    const levels: Record<ScaleupLevelName, ScaleupLevel | null> = { lab: null, pilot: null, prod: null };
+    for (const row of rows) {
+      if (SCALEUP_LEVELS.includes(row.level)) levels[row.level] = row;
+    }
+    return { ...project, levels };
+  }
+
+  upsertLevel(params: {
+    project_id?: number;
+    level?: string;
+    process_code?: string | null;
+    scale_basis?: unknown;
+    scale_basis_json?: unknown;
+    dataset_note?: string | null;
+  }): ScaleupLevel {
+    const db = getDatabase();
+    const projectId = parseInt(String(params.project_id), 10);
+    if (!isFinite(projectId)) throw new Error('project_id 不合法');
+    const project = db.prepare('SELECT id FROM scaleup_projects WHERE id = ?').get(projectId);
+    if (!project) throw new Error(`放大项目 ${projectId} 不存在`);
+    const level = normalizeLevel(String(params.level || ''));
+    const processCode = params.process_code && String(params.process_code).trim() ? String(params.process_code).trim() : null;
+    if (processCode) {
+      const proc = db.prepare('SELECT process_code FROM process_defs WHERE process_code = ?').get(processCode);
+      if (!proc) throw new Error(`工艺 ${processCode} 不存在`);
+    }
+    const basis = normalizeScaleBasis(params.scale_basis_json !== undefined ? params.scale_basis_json : params.scale_basis);
+    const note = params.dataset_note && String(params.dataset_note).trim() ? String(params.dataset_note).trim() : null;
+    db.prepare(`
+      INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json, dataset_note)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, level) DO UPDATE SET
+        process_code = excluded.process_code,
+        scale_basis_json = excluded.scale_basis_json,
+        dataset_note = excluded.dataset_note
+    `).run(projectId, level, processCode, basis, note);
+    return db.prepare('SELECT * FROM scaleup_levels WHERE project_id = ? AND level = ?').get(projectId, level) as ScaleupLevel;
+  }
+
+  deleteProject(id: number): { id: number; deleted: true } {
+    const db = getDatabase();
+    const pid = parseInt(String(id), 10);
+    if (!isFinite(pid)) throw new Error('projectId 不合法');
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM scaleup_runs WHERE project_id = ?').run(pid);
+      db.prepare('DELETE FROM scaleup_levels WHERE project_id = ?').run(pid);
+      return db.prepare('DELETE FROM scaleup_projects WHERE id = ?').run(pid);
+    });
+    const r = tx();
+    if (r.changes === 0) throw new Error(`放大项目 ${pid} 不存在`);
+    return { id: pid, deleted: true };
+  }
 
   /**
    * 执行一次放大推演：from_level 已训模型预测 + TS 侧 CI 放大 + OOD/外推判定 → 落 scaleup_runs。

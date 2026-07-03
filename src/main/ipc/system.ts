@@ -1,3 +1,5 @@
+﻿import { makeLogger } from '../logger';
+const log = makeLogger('IPC/System');
 import { ipcMain, BrowserWindow, dialog } from 'electron';
 import path from 'path';
 import os from 'os';
@@ -154,7 +156,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       XLSX.writeFile(wb, filePath);
       return { ok: true, filePath };
     } catch (e: any) {
-      console.error('[template:exportTaskData]', e);
+      log.error(`[template:exportTaskData]: ${(e as Error).message}`);
       return { ok: false, error: '导出失败，请检查磁盘空间或文件权限' };
     }
   });
@@ -244,7 +246,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         summary: `工艺参数 ${metricCount} 条，中间检测 ${stageResultCount} 条，产品指标 ${productCount} 条，原料参数 ${rawCount} 条（共 ${total} 条）`,
       };
     } catch (e: any) {
-      console.error('[template:importTaskData]', e);
+      log.error(`[template:importTaskData]: ${(e as Error).message}`);
       return { ok: false, error: '导入失败，请检查文件格式是否正确' };
     }
   });
@@ -288,7 +290,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       fs.writeFileSync(filePath, pdfData);
       return { ok: true, filePath };
     } catch (e: any) {
-      console.error('[report:exportPdf]', e);
+      log.error(`[report:exportPdf]: ${(e as Error).message}`);
       return { ok: false, error: 'PDF 导出失败，请检查磁盘空间或文件权限' };
     }
   });
@@ -325,7 +327,7 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
       fs.writeFileSync(filePath, docHtml, 'utf-8');
       return { ok: true, filePath };
     } catch (e: any) {
-      console.error('[report:exportDoc]', e);
+      log.error(`[report:exportDoc]: ${(e as Error).message}`);
       return { ok: false, error: 'Word 导出失败，请检查磁盘空间或文件权限' };
     }
   });

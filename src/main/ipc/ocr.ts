@@ -1,3 +1,5 @@
+import { makeLogger } from '../logger';
+const log = makeLogger('IPC/Ocr');
 /**
  * P0-B2 OCR 录入 IPC（ocr:* 命名空间）
  *
@@ -58,7 +60,7 @@ export function registerOcrHandlers(_ctx: IpcContext): void {
       candidates = matchOcrBlocks(blocks);
     } catch (e) {
       // 匹配失败不阻断——返回空候选，不丢弃已识别的原始文本
-      console.warn('[OCR] matchOcrBlocks error:', e);
+      log.warn(`[OCR] matchOcrBlocks error:: ${e}`);
     }
 
     // 审计：仅记录操作元数据，不含图像内容

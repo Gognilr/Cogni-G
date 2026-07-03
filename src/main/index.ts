@@ -12,6 +12,9 @@ import {
 } from './ipc-context';
 import { registerAllIpcHandlers } from './ipc/index';
 import { applySandboxRedirectAtStartup } from './sandbox-mode';
+import { makeLogger } from './logger';
+
+const log = makeLogger('App');
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -222,7 +225,7 @@ function createWindow(): void {
   mainWindow.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith('file://')) {
       e.preventDefault();
-      console.warn('[Nav] 已拦截非本地导航:', url.slice(0, 120));
+      log.warn(`[Nav] 已拦截非本地导航: ${url.slice(0, 120)}`);
     }
   });
 
@@ -369,7 +372,7 @@ app.whenReady().then(() => {
     }
   });
 }).catch((err) => {
-  console.error('App initialization failed:', err);
+  log.error(`App initialization failed: ${err}`);
 });
 
 app.on('before-quit', (event) => {

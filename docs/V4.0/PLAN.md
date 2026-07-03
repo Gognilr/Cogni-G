@@ -381,3 +381,18 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. C3 为本地边际估算，不替代 ERP/财务正式核算；页面已常驻脚注。
 2. 当前 UI 按建议列表逐条读 `econ:marginalImpact`，后续如建议量显著增大，可补批量 IPC 优化。
+
+### 2026-07-03 · B1 小试→中试→生产三级数据管理（Codex）
+
+**改动文件**：
+- **服务**：`src/services/scaleup-service.ts` 在既有 B2 `runScaleup()` 基础上补齐 B1 项目/三级档案能力：`createProject()` / `listProjects()` / `getProject()` / `upsertLevel()` / `deleteProject()`；三级档案固定 `lab/pilot/prod`，`scale_basis` 归一化为 JSON，绑定工艺必须存在于 `process_defs`，同项目同级别 upsert 幂等更新，项目删除同步清理 `scaleup_levels` 与 `scaleup_runs`。列表 `level_count` 改为 `COUNT(DISTINCT l.id)`，避免多条推演记录放大计数。
+- **IPC/preload**：`src/main/ipc/scaleup.ts` 新增 B1 读写 handler（`scaleup:listProjects/getProject/createProject/upsertLevel/deleteProject`）；写操作统一校验 `scaleup.edit` reusable token。`src/main/preload.ts` 暴露同名 `window.api.scaleup.*` 方法。
+- **前端**：新增 `src/renderer/pages/page-scaleup-center.js`，`src/renderer/index.html` / `src/renderer/app.js` 接入导航、页面容器、脚本、标题、副标题和路由。页面包含放大项目列表、lab/pilot/prod 三级卡片、工艺绑定与规模基准录入；顺带把 B2 遗留的推演记录薄 UI 接到同页（消费既有 `scaleup.run/listRuns`，结果显示 CI 与 OOD 标签，不改 B2 引擎）。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 B1/B2 页面 45 条中英 key；`test/run-tests.js` 新增 S80 三例，覆盖项目 create/list/get、三级档案 upsert 去重、删除项目级联清理 levels/runs。
+- **状态源**：`docs/V4.0/list.md` B1 更新为 ✅，总进度更新为 13/20。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **494/0/14**（S80 三例全绿，ML 离线段按预期 skip）+ `i18n:check` 0 缺失/0 待译 + `design:lint` 通过（报告模式）。
+
+**遗留**：
+1. B2 在线端到端 S81 仍因本机 `ml_server` 离线跳过；B1 不新增 ML 依赖。
+2. B3/B4/B5 仍按 list.md 分工待领，其中 B3/B5 标注 ⚠，领取前需匹配模型要求。
