@@ -1,0 +1,287 @@
+// ============================================================
+// V5.0 · 安全合规中心（page-safety-center）
+// Tab-1「HAZOP」（V5-1，本文件实现）；Tab-2「变更管理」（V5-2 后续补，见 SAFETY_TAB_2 接入点）
+// 依赖: app.js 全局工具（t / escapeHtml / icon / showToast / requestCapabilityToken / showModal / closeModal / gwEmpty / getPageContentEl）
+// ============================================================
+
+var _safetyActiveTab = 'hazop';
+var _hazopStudyId = null;
+var _hazopToken = null;
+var _hazopTokenAt = 0;
+var _HAZOP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+
+var HAZOP_GUIDEWORD_LABEL = {
+  more: '偏多/偏高', less: '偏少/偏低', none: '无/中断',
+  reverse: '反向', part_of: '部分', other: '其他'
+};
+var HAZOP_RISK_LABEL = { high: '高', mid: '中', low: '低' };
+
+function _hzUnwrap(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+  return res;
+}
+function _hzErr(res, fallback) {
+  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || res.errorCode || fallback;
+  return fallback;
+}
+function _hzJs(v) {
+  return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
+}
+
+async function ensureHazopToken() {
+  var now = Date.now();
+  if (_hazopToken && (now - _hazopTokenAt) < _HAZOP_TOKEN_TTL_MS) return _hazopToken;
+  try {
+    var tok = await requestCapabilityToken('hazop.edit', t('编辑 HAZOP 研究会写入分析行表，请再次输入密码（本次会话内仅需验证一次）'));
+    if (tok) { _hazopToken = tok; _hazopTokenAt = Date.now(); }
+    return tok;
+  } catch (e) {
+    _hazopToken = null;
+    return null;
+  }
+}
+
+// ── 页面外壳：Tab 骨架 ───────────────────────────────────────────────────────
+async function renderSafetyCenter() {
+  var el = getPageContentEl();
+  if (!el) return;
+  // SAFETY_TAB_2 接入点①（Tab 按钮）：V5-2 变更管理在此追加一个 tab 按钮，onclick=safetySwitchTab('moc')
+  var tabsHtml = '<div class="toolbar" style="display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid var(--border)">' +
+    _safetyTabBtn('hazop', t('HAZOP 辅助分析')) +
+    _safetyTabBtn('moc', t('变更管理'), true) +
+    '</div>';
+  el.innerHTML = '<div class="page-container flex-col h-full">' + tabsHtml +
+    '<div id="safetyTabBody" class="flex-1 overflow-hidden"></div></div>';
+  await _safetyRenderActiveTab();
+}
+
+function _safetyTabBtn(tab, label, disabled) {
+  var active = _safetyActiveTab === tab;
+  var style = 'padding:6px 14px;border-radius:6px;cursor:pointer;font-weight:700;border:1px solid var(--border);' +
+    (active ? 'background:var(--primary);color:#fff;' : 'background:var(--surface);color:var(--text-secondary);') +
+    (disabled ? 'opacity:0.5;cursor:not-allowed;' : '');
+  var onclick = disabled ? '' : ' onclick="safetySwitchTab(' + _hzJs(tab) + ')"';
+  var suffix = disabled ? ' <span class="text-xs">(' + escapeHtml(t('即将推出')) + ')</span>' : '';
+  return '<div' + onclick + ' style="' + style + '">' + escapeHtml(label) + suffix + '</div>';
+}
+
+function safetySwitchTab(tab) {
+  if (tab === 'moc') return; // Tab-2 尚未实现
+  _safetyActiveTab = tab;
+  renderSafetyCenter();
+}
+
+async function _safetyRenderActiveTab() {
+  var body = document.getElementById('safetyTabBody');
+  if (!body) return;
+  if (_safetyActiveTab === 'hazop') return _hazopRenderInto(body);
+  // SAFETY_TAB_2 接入点②（Tab 内容分派）：V5-2 在此加 `if (_safetyActiveTab === 'moc') return renderMocInto(body);`
+  body.innerHTML = '<div class="p-4">' + gwEmpty({ icon: 'construction', title: t('功能建设中') }) + '</div>';
+}
+
+// ── Tab-1：HAZOP ─────────────────────────────────────────────────────────────
+async function _hazopRenderInto(body) {
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  var studies = [];
+  var detail = null;
+  try { studies = _hzUnwrap(await window.api.hazop.listStudies()) || []; } catch (e) { studies = []; }
+  if (!_hazopStudyId && studies.length > 0) _hazopStudyId = studies[0].id;
+  if (_hazopStudyId) {
+    try { detail = _hzUnwrap(await window.api.hazop.getStudy(_hazopStudyId)); } catch (e) { detail = null; }
+  }
+
+  body.innerHTML = '<div style="display:grid;grid-template-columns:300px 1fr;gap:12px;height:100%;padding:12px">' +
+    '<div class="gw-card flex-col overflow-hidden">' +
+      '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
+        '<div style="font-weight:700">' + escapeHtml(t('HAZOP 研究')) + '</div>' +
+        '<span style="flex:1"></span>' +
+        (canManage ? '<button class="gw-btn primary" onclick="hazopShowGenerateModal()">' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('新建')) + '</button>' : '') +
+      '</div>' +
+      '<div class="flex-1 overflow-auto">' + _hazopRenderStudyList(studies) + '</div>' +
+    '</div>' +
+    '<div class="gw-card flex-col overflow-hidden">' +
+      (detail ? _hazopRenderDetail(detail, canManage) : '<div class="p-4">' + gwEmpty({ icon: 'shield-check', title: t('暂无 HAZOP 研究'), desc: t('选择工艺与装置区，系统自动生成分析底稿') }) + '</div>') +
+    '</div>' +
+  '</div>';
+}
+
+function _hazopRenderStudyList(studies) {
+  if (!studies.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无 HAZOP 研究') }) + '</div>';
+  return studies.map(function(s) {
+    var active = String(s.id) === String(_hazopStudyId);
+    return '<div onclick="hazopSelectStudy(' + s.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+      '<div style="display:flex;align-items:center;gap:8px">' +
+        '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(s.title) + '</span>' +
+        '<span class="gw-tag">' + escapeHtml(s.status || '-') + '</span>' +
+      '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(s.process_code) + (s.area_code ? ' · ' + escapeHtml(s.area_code) : '') + '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('行数')) + ': <span class="mono-num">' + escapeHtml(String(s.row_count || 0)) + '</span> · ' + escapeHtml(t('已复核')) + ': <span class="mono-num">' + escapeHtml(String(s.reviewed_count || 0)) + '</span></div>' +
+    '</div>';
+  }).join('');
+}
+
+function _hazopRenderDetail(detail, canManage) {
+  return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '<div style="font-weight:800">' + escapeHtml(detail.title) + '</div>' +
+      '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
+      (detail.area_code ? '<span class="gw-tag">' + escapeHtml(detail.area_code) + '</span>' : '') +
+      '<span style="flex:1"></span>' +
+      '<button class="gw-btn-outline" onclick="hazopExportReport()">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出报告')) + '</button>' +
+      (canManage ? '<button class="gw-btn-outline" onclick="hazopDeleteStudy()">' + icon('trash-2', { size: 14 }) + ' ' + escapeHtml(t('删除')) + '</button>' : '') +
+    '</div>' +
+    '<div class="flex-1 overflow-auto p-4" style="display:flex;flex-direction:column;gap:12px">' +
+      '<div class="gw-card" style="padding:12px;border-left:3px solid var(--warning, #d97706)">' +
+        '<div class="text-sm" style="color:var(--text-secondary)">' + icon('info', { size: 14 }) + ' ' + escapeHtml(t('底稿由系统按图谱与规则自动生成，分析结论以专家评审会为准。')) + '</div>' +
+      '</div>' +
+      _hazopRenderRows(detail, canManage) +
+    '</div>';
+}
+
+function _hazopRenderRows(detail, canManage) {
+  var rows = detail.rows || [];
+  if (!rows.length) {
+    return '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'table', title: t('该研究没有分析行'), desc: t('可能所选装置区节点未绑定温度/压力/流量/液位测点') }) + '</div>';
+  }
+  // 按节点分组折叠
+  var groups = {};
+  var order = [];
+  rows.forEach(function(r) {
+    if (!groups[r.node_code]) { groups[r.node_code] = []; order.push(r.node_code); }
+    groups[r.node_code].push(r);
+  });
+  return order.map(function(nodeCode) {
+    var body = groups[nodeCode].map(function(r) { return _hazopRowTr(r, canManage); }).join('');
+    return '<div class="gw-card" style="padding:0;overflow:hidden">' +
+      '<div style="font-weight:800;padding:10px 14px;background:var(--surface-hover);border-bottom:1px solid var(--border)">' +
+        icon('box', { size: 14 }) + ' ' + escapeHtml(nodeCode) + ' <span class="text-xs text-gray-500">(' + escapeHtml(String(groups[nodeCode].length)) + ' ' + escapeHtml(t('行')) + ')</span>' +
+      '</div>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr>' +
+        '<th>' + escapeHtml(t('参数')) + '</th><th>' + escapeHtml(t('引导词')) + '</th><th>' + escapeHtml(t('偏差')) + '</th>' +
+        '<th>' + escapeHtml(t('原因')) + '</th><th>' + escapeHtml(t('后果')) + '</th><th>' + escapeHtml(t('保护措施')) + '</th>' +
+        '<th>' + escapeHtml(t('建议')) + '</th><th>' + escapeHtml(t('风险')) + '</th><th></th>' +
+      '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+    '</div>';
+  }).join('');
+}
+
+function _hazopRowTr(r, canManage) {
+  var gwLabel = HAZOP_GUIDEWORD_LABEL[r.guideword] ? t(HAZOP_GUIDEWORD_LABEL[r.guideword]) : r.guideword;
+  var badge = r.ai_prefilled
+    ? '<span class="gw-tag" style="background:var(--info-bg,#1e3a5f);color:var(--info,#60a5fa)">' + escapeHtml(t('AI 预填')) + '</span>'
+    : '<span class="gw-tag" style="background:var(--success-bg,#14532d);color:var(--success,#4ade80)">' + escapeHtml(t('已复核')) + '</span>';
+  var riskLabel = r.risk_rank && HAZOP_RISK_LABEL[r.risk_rank] ? t(HAZOP_RISK_LABEL[r.risk_rank]) : (r.risk_rank || '-');
+  return '<tr>' +
+    '<td>' + escapeHtml(r.parameter) + '</td>' +
+    '<td>' + escapeHtml(gwLabel) + '</td>' +
+    '<td>' + escapeHtml(r.deviation || '-') + '</td>' +
+    '<td class="text-xs">' + escapeHtml(r.causes || '-') + '</td>' +
+    '<td class="text-xs">' + escapeHtml(r.consequences || '-') + '</td>' +
+    '<td class="text-xs">' + escapeHtml(r.safeguards || '-') + '</td>' +
+    '<td class="text-xs">' + escapeHtml(r.recommendation || '-') + '</td>' +
+    '<td>' + escapeHtml(riskLabel) + '</td>' +
+    '<td style="white-space:nowrap">' + badge +
+      (canManage ? ' <button class="gw-btn-icon" title="' + escapeHtml(t('编辑')) + '" onclick="hazopEditRow(' + r.id + ')">' + icon('pencil', { size: 13 }) + '</button>' : '') +
+    '</td>' +
+  '</tr>';
+}
+
+// ── 交互 ─────────────────────────────────────────────────────────────────────
+function hazopSelectStudy(id) {
+  _hazopStudyId = id;
+  renderSafetyCenter();
+}
+
+function hazopShowGenerateModal() {
+  var html = '<div style="display:grid;gap:10px">' +
+    '<label>' + escapeHtml(t('研究标题')) + '<input id="hzTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：1#装置 HAZOP 初稿')) + '"></label>' +
+    '<label>process_code<input id="hzProcess" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="needle_coke"></label>' +
+    '<label>' + escapeHtml(t('装置区（可空=整工艺）')) + '<input id="hzArea" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('parent_area_code，可留空')) + '"></label>' +
+    '<div class="text-xs text-gray-500">' + escapeHtml(t('系统按节点绑定的温度/压力/流量/液位测点 × 引导词生成分析行，并预填设计参数、介质危险性提示与既有保护措施。')) + '</div>' +
+  '</div>';
+  showModal(t('生成 HAZOP 底稿'), html,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="hazopGenerate()">' + t('生成') + '</button>');
+}
+
+async function hazopGenerate() {
+  var token = await ensureHazopToken();
+  if (!token) return;
+  var p = {
+    title: document.getElementById('hzTitle').value.trim(),
+    process_code: document.getElementById('hzProcess').value.trim(),
+    area_code: document.getElementById('hzArea').value.trim() || null
+  };
+  var res = await window.api.hazop.generate(p, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('生成失败')), 'error');
+  var data = _hzUnwrap(res);
+  _hazopStudyId = data && data.studyId ? data.studyId : _hazopStudyId;
+  closeModal();
+  showToast(t('已生成 {n} 行 HAZOP 底稿', { n: (data && data.rowCount) || 0 }), 'success');
+  renderSafetyCenter();
+}
+
+function hazopEditRow(rowId) {
+  var detail = null;
+  window.api.hazop.getStudy(_hazopStudyId).then(function(res) {
+    detail = _hzUnwrap(res);
+    var row = (detail && detail.rows || []).filter(function(r) { return String(r.id) === String(rowId); })[0];
+    if (!row) return showToast(t('行不存在'), 'error');
+    var riskOpts = ['', 'high', 'mid', 'low'].map(function(v) {
+      var label = v ? t(HAZOP_RISK_LABEL[v]) : t('未评');
+      return '<option value="' + v + '"' + (row.risk_rank === v ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+    }).join('');
+    var html = '<div style="display:grid;gap:10px">' +
+      '<div class="text-xs text-gray-500">' + escapeHtml(row.parameter) + ' · ' + escapeHtml(row.deviation || '') + '</div>' +
+      '<label>' + escapeHtml(t('原因')) + '<textarea id="hzCauses" class="gw-input" style="width:100%;height:56px;margin-top:4px">' + escapeHtml(row.causes || '') + '</textarea></label>' +
+      '<label>' + escapeHtml(t('后果')) + '<textarea id="hzCons" class="gw-input" style="width:100%;height:56px;margin-top:4px">' + escapeHtml(row.consequences || '') + '</textarea></label>' +
+      '<label>' + escapeHtml(t('保护措施')) + '<textarea id="hzSafe" class="gw-input" style="width:100%;height:56px;margin-top:4px">' + escapeHtml(row.safeguards || '') + '</textarea></label>' +
+      '<label>' + escapeHtml(t('建议')) + '<textarea id="hzRec" class="gw-input" style="width:100%;height:56px;margin-top:4px">' + escapeHtml(row.recommendation || '') + '</textarea></label>' +
+      '<label>' + escapeHtml(t('风险等级')) + '<select id="hzRisk" class="gw-select" style="width:100%;margin-top:4px">' + riskOpts + '</select></label>' +
+    '</div>';
+    showModal(t('编辑 HAZOP 分析行'), html,
+      '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" onclick="hazopSaveRow(' + rowId + ')">' + t('保存') + '</button>');
+  });
+}
+
+async function hazopSaveRow(rowId) {
+  var token = await ensureHazopToken();
+  if (!token) return;
+  var patch = {
+    causes: document.getElementById('hzCauses').value,
+    consequences: document.getElementById('hzCons').value,
+    safeguards: document.getElementById('hzSafe').value,
+    recommendation: document.getElementById('hzRec').value,
+    risk_rank: document.getElementById('hzRisk').value || null
+  };
+  var res = await window.api.hazop.updateRow({ row_id: rowId, patch: patch }, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('保存失败')), 'error');
+  closeModal();
+  showToast(t('已保存，本行转为「已复核」'), 'success');
+  renderSafetyCenter();
+}
+
+function hazopDeleteStudy() {
+  if (!_hazopStudyId) return;
+  showConfirmModal(t('确认删除该 HAZOP 研究及其全部分析行？'), async function() {
+    var token = await ensureHazopToken();
+    if (!token) return;
+    var res = await window.api.hazop.deleteStudy(_hazopStudyId, token);
+    if (res && res.ok === false) return showToast(_hzErr(res, t('删除失败')), 'error');
+    _hazopStudyId = null;
+    showToast(t('已删除'), 'success');
+    renderSafetyCenter();
+  }, true);
+}
+
+async function hazopExportReport() {
+  if (!_hazopStudyId) return;
+  var lang = (typeof currentLang !== 'undefined' ? currentLang : 'zh') === 'en' ? 'en' : 'zh';
+  var res = await window.api.hazop.reportHtml(_hazopStudyId, lang);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('生成报告失败')), 'error');
+  var html = _hzUnwrap(res);
+  if (!html) return showToast(t('报告内容为空'), 'error');
+  var out = await window.api.report.exportDoc(html, 'HAZOP-' + _hazopStudyId);
+  if (out && out.ok === false) return showToast(_hzErr(out, t('导出失败')), 'error');
+  showToast(t('HAZOP 报告已导出'), 'success');
+}

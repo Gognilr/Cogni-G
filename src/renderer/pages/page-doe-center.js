@@ -1,0 +1,290 @@
+// ============================================================
+// V5.0 V5-4 · DOE 实验设计工作台
+// 依赖: app.js 全局工具（t / escapeHtml / icon / showToast / requestCapabilityToken）
+// ============================================================
+
+var _doeCampaignId = null;
+var _doeToken = null;
+var _doeTokenAt = 0;
+var _DOE_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+
+function _doeUnwrap(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+  return res;
+}
+
+function _doeErr(res, fallback) {
+  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || res.errorCode || fallback;
+  return fallback;
+}
+
+function _doeNum(v) {
+  var n = parseFloat(String(v));
+  return isFinite(n) ? n : null;
+}
+
+function _doeFmt(v, digits) {
+  var n = _doeNum(v);
+  if (n === null) return '-';
+  return escapeHtml(n.toLocaleString(undefined, { maximumFractionDigits: digits == null ? 4 : digits }));
+}
+
+function _doeParseJson(raw, fallback) {
+  try { return JSON.parse(raw || ''); } catch (e) { return fallback; }
+}
+
+function _doeJs(v) {
+  return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
+}
+
+async function ensureDoeToken() {
+  var now = Date.now();
+  if (_doeToken && (now - _doeTokenAt) < _DOE_TOKEN_TTL_MS) return _doeToken;
+  try {
+    var tok = await requestCapabilityToken('doe.edit', t('编辑 DOE 实验战役会写入实验轮次表，请再次输入密码（本次会话内仅需验证一次）'));
+    if (tok) { _doeToken = tok; _doeTokenAt = Date.now(); }
+    return tok;
+  } catch (e) {
+    _doeToken = null;
+    return null;
+  }
+}
+
+async function renderDoeCenter() {
+  var el = getPageContentEl();
+  if (!el) return;
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  var campaigns = [];
+  var detail = null;
+  var conv = null;
+  try { campaigns = _doeUnwrap(await window.api.doe.listCampaigns()) || []; } catch (e) { campaigns = []; }
+  if (!_doeCampaignId && campaigns.length > 0) _doeCampaignId = campaigns[0].id;
+  if (_doeCampaignId) {
+    try { detail = _doeUnwrap(await window.api.doe.getCampaign(_doeCampaignId)); } catch (e) { detail = null; }
+    try { conv = _doeUnwrap(await window.api.doe.convergence(_doeCampaignId)); } catch (e) { conv = null; }
+  }
+
+  el.innerHTML = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
+    '<div class="gw-card flex-col overflow-hidden">' +
+      '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
+        '<div style="font-weight:700">' + escapeHtml(t('DOE 战役')) + '</div>' +
+        '<span style="flex:1"></span>' +
+        (canManage ? '<button class="gw-btn primary" onclick="doeShowCampaignModal()">' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('新建')) + '</button>' : '') +
+      '</div>' +
+      '<div class="flex-1 overflow-auto">' + _doeRenderCampaignList(campaigns) + '</div>' +
+    '</div>' +
+    '<div class="gw-card flex-col overflow-hidden">' +
+      (detail ? _doeRenderDetail(detail, conv || { rounds: [] }, canManage) : '<div class="p-4">' + gwEmpty({ icon: 'flask-conical', title: t('暂无 DOE 战役'), desc: t('先创建一个实验战役，再让系统推荐下一轮实验点') }) + '</div>') +
+    '</div>' +
+  '</div>';
+}
+
+function _doeRenderCampaignList(campaigns) {
+  if (!campaigns.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无 DOE 战役') }) + '</div>';
+  return campaigns.map(function(c) {
+    var active = String(c.id) === String(_doeCampaignId);
+    return '<div onclick="doeSelectCampaign(' + c.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+      '<div style="display:flex;align-items:center;gap:8px">' +
+        '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.name) + '</span>' +
+        '<span class="gw-tag">' + escapeHtml(c.status || '-') + '</span>' +
+      '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(c.process_code) + ' · ' + escapeHtml(c.objective) + '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('轮次')) + ': ' + escapeHtml(String(c.run_count || 0)) + ' · ' + escapeHtml(t('已回录')) + ': ' + escapeHtml(String(c.done_count || 0)) + '</div>' +
+    '</div>';
+  }).join('');
+}
+
+function _doeRenderDetail(detail, conv, canManage) {
+  return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '<div style="font-weight:800">' + escapeHtml(detail.name) + '</div>' +
+      '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
+      '<span class="gw-tag">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(detail.objective) + '</span>' +
+      '<span style="flex:1"></span>' +
+      (canManage ? '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
+    '</div>' +
+    '<div class="flex-1 overflow-auto p-4" style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,0.8fr);gap:12px;align-items:start">' +
+      '<div style="display:flex;flex-direction:column;gap:12px">' +
+        _doeRenderRuns(detail, canManage) +
+      '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:12px">' +
+        _doeRenderConvergence(detail, conv) +
+        '<div class="gw-card" style="padding:14px">' +
+          '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('执行边界')) + '</div>' +
+          '<div class="text-sm text-gray-500">' + escapeHtml(t('推荐点仅为实验设计建议，实验方案须经工艺安全审查后执行。越过 industrial_limits 的候选点由 ML 引擎剔除，页面不做二次放宽。')) + '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+}
+
+function _doeRenderRuns(detail, canManage) {
+  var runs = detail.runs || [];
+  var groups = {};
+  runs.forEach(function(r) {
+    var k = String(r.round_no || 0);
+    if (!groups[k]) groups[k] = [];
+    groups[k].push(r);
+  });
+  var rounds = Object.keys(groups).sort(function(a, b) { return parseInt(a, 10) - parseInt(b, 10); });
+  if (!rounds.length) {
+    return '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'flask-conical', title: t('还没有实验轮次'), desc: t('点击“推荐下一轮”生成建议点') }) + '</div>';
+  }
+  return rounds.map(function(round) {
+    var rows = groups[round].map(function(r) {
+      var s = _doeParseJson(r.suggested_json, {});
+      var point = s.point || {};
+      var pointRows = Object.keys(point).map(function(fc) {
+        return '<div><span class="mono-num">' + escapeHtml(fc) + '</span> = <span class="mono-num">' + _doeFmt(point[fc], 4) + '</span></div>';
+      }).join('');
+      var result = _doeParseJson(r.result_json, {});
+      var resultText = r.status === 'done'
+        ? Object.keys(result).map(function(fc) { return '<div><span class="mono-num">' + escapeHtml(fc) + '</span> = <span class="mono-num">' + _doeFmt(result[fc], 4) + '</span></div>'; }).join('')
+        : '<button class="gw-btn-outline" onclick="doeShowResultModal(' + r.id + ')">' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>';
+      return '<tr>' +
+        '<td class="mono-num">#' + escapeHtml(String(r.id)) + '</td>' +
+        '<td>' + (pointRows || '-') + '</td>' +
+        '<td class="mono-num">' + _doeFmt(s.score, 6) + '</td>' +
+        '<td class="mono-num">' + _doeFmt(s.predicted_value, 4) + '</td>' +
+        '<td>' + escapeHtml(r.acquisition || '-') + (s.fallback_reason ? '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(s.fallback_reason) + '</div>' : '') + '</td>' +
+        '<td>' + resultText + '</td>' +
+      '</tr>';
+    }).join('');
+    return '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('第 {n} 轮', { n: round })) + '</div>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr>' +
+        '<th>ID</th><th>' + escapeHtml(t('建议点')) + '</th><th>' + escapeHtml(t('评分')) + '</th><th>' + escapeHtml(t('预测目标')) + '</th><th>' + escapeHtml(t('采集函数')) + '</th><th>' + escapeHtml(t('实测结果')) + '</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '</div>';
+  }).join('');
+}
+
+function _doeRenderConvergence(detail, conv) {
+  var rounds = conv && Array.isArray(conv.rounds) ? conv.rounds : [];
+  if (!rounds.length) {
+    return '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'line-chart', title: t('暂无收敛数据'), desc: t('回录实验结果后生成最佳值曲线') }) + '</div>';
+  }
+  var w = 360, h = 220, pad = 34;
+  var vals = [];
+  rounds.forEach(function(r) {
+    (r.values || []).forEach(function(v) { var n = _doeNum(v); if (n !== null) vals.push(n); });
+    var b = _doeNum(r.best); if (b !== null) vals.push(b);
+  });
+  var min = Math.min.apply(Math, vals);
+  var max = Math.max.apply(Math, vals);
+  if (Math.abs(max - min) < 1e-9) { max += 1; min -= 1; }
+  function x(i) { return pad + (rounds.length <= 1 ? 0 : i * (w - pad * 2) / (rounds.length - 1)); }
+  function y(v) { return h - pad - ((v - min) / (max - min)) * (h - pad * 2); }
+  var path = rounds.map(function(r, i) {
+    return (i === 0 ? 'M' : 'L') + x(i).toFixed(1) + ' ' + y(_doeNum(r.best) || 0).toFixed(1);
+  }).join(' ');
+  var dots = rounds.map(function(r, i) {
+    return (r.values || []).map(function(v) {
+      var n = _doeNum(v);
+      if (n === null) return '';
+      return '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(n).toFixed(1) + '" r="3" fill="var(--accent)"></circle>';
+    }).join('');
+  }).join('');
+  var labels = rounds.map(function(r, i) {
+    return '<text x="' + x(i).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="10" fill="currentColor">' + escapeHtml(String(r.round)) + '</text>';
+  }).join('');
+  return '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('收敛曲线')) + '</div>' +
+    '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:auto;color:var(--text-muted)">' +
+      '<line x1="' + pad + '" y1="' + (h - pad) + '" x2="' + (w - pad) + '" y2="' + (h - pad) + '" stroke="var(--border)"></line>' +
+      '<line x1="' + pad + '" y1="' + pad + '" x2="' + pad + '" y2="' + (h - pad) + '" stroke="var(--border)"></line>' +
+      '<path d="' + path + '" fill="none" stroke="var(--primary)" stroke-width="2"></path>' + dots + labels +
+    '</svg>' +
+    '<div class="text-xs text-gray-500">' + escapeHtml(t('纵轴为目标字段历史最优值，散点为各轮实测结果。')) + '</div>' +
+  '</div>';
+}
+
+function doeSelectCampaign(id) {
+  _doeCampaignId = id;
+  renderDoeCenter();
+}
+
+function doeShowCampaignModal() {
+  var html = '<div style="display:grid;gap:10px">' +
+    '<label>' + escapeHtml(t('战役名称')) + '<input id="doeName" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：催化剂配比 DOE')) + '"></label>' +
+    '<label>process_code<input id="doeProcess" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="needle_coke"></label>' +
+    '<label>' + escapeHtml(t('目标字段 field_code')) + '<input id="doeObjective" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="product_yield"></label>' +
+    '<label>' + escapeHtml(t('优化方向')) + '<select id="doeSense" class="gw-select" style="width:100%;margin-top:4px"><option value="maximize">' + escapeHtml(t('最大化')) + '</option><option value="minimize">' + escapeHtml(t('最小化')) + '</option></select></label>' +
+    '<label>' + escapeHtml(t('备注')) + '<textarea id="doeNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
+  '</div>';
+  showModal(t('新建 DOE 战役'), html, [
+    { text: t('取消'), className: 'gw-btn-outline', onclick: 'closeModal()' },
+    { text: t('创建'), className: 'gw-btn primary', onclick: 'doeCreateCampaign()' }
+  ]);
+}
+
+async function doeCreateCampaign() {
+  var token = await ensureDoeToken();
+  if (!token) return;
+  var p = {
+    name: document.getElementById('doeName').value.trim(),
+    process_code: document.getElementById('doeProcess').value.trim(),
+    objective: document.getElementById('doeObjective').value.trim(),
+    sense: document.getElementById('doeSense').value,
+    note: document.getElementById('doeNote').value.trim()
+  };
+  var res = await window.api.doe.createCampaign(p, token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('创建失败')), 'error');
+  var data = _doeUnwrap(res);
+  _doeCampaignId = data && data.id ? data.id : _doeCampaignId;
+  closeModal();
+  showToast(t('DOE 战役已创建'), 'success');
+  renderDoeCenter();
+}
+
+async function doeSuggestNext() {
+  if (!_doeCampaignId) return;
+  var token = await ensureDoeToken();
+  if (!token) return;
+  var html = '<div style="display:grid;gap:10px">' +
+    '<label>' + escapeHtml(t('采集函数')) + '<select id="doeAcq" class="gw-select" style="width:100%;margin-top:4px"><option value="auto">auto</option><option value="ei">ei</option><option value="explore">explore</option></select></label>' +
+    '<label>Top K<input id="doeTopK" class="gw-input mono-num" style="width:100%;margin-top:4px" value="5"></label>' +
+    '<div class="text-xs text-gray-500">' + escapeHtml(t('推荐点只写入 DOE 轮次表，不自动写入 ML 训练集。')) + '</div>' +
+  '</div>';
+  showModal(t('推荐下一轮实验点'), html, [
+    { text: t('取消'), className: 'gw-btn-outline', onclick: 'closeModal()' },
+    { text: t('生成'), className: 'gw-btn primary', onclick: 'doeConfirmSuggest(' + _doeJs(token) + ')' }
+  ]);
+}
+
+async function doeConfirmSuggest(token) {
+  var acq = document.getElementById('doeAcq').value;
+  var topK = parseInt(String(document.getElementById('doeTopK').value), 10) || 5;
+  var res = await window.api.doe.suggestNext(_doeCampaignId, acq, topK, token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('推荐失败')), 'error');
+  closeModal();
+  showToast(t('已生成 DOE 推荐点'), 'success');
+  renderDoeCenter();
+}
+
+function doeShowResultModal(runId) {
+  var detailText = t('请输入 JSON 对象，必须包含当前战役目标字段。');
+  var html = '<div style="display:grid;gap:10px">' +
+    '<div class="text-sm text-gray-500">' + escapeHtml(detailText) + '</div>' +
+    '<textarea id="doeResultJson" class="gw-input mono-num" style="width:100%;height:130px">{}</textarea>' +
+    '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
+  '</div>';
+  showModal(t('回录实验结果'), html, [
+    { text: t('取消'), className: 'gw-btn-outline', onclick: 'closeModal()' },
+    { text: t('保存'), className: 'gw-btn primary', onclick: 'doeRecordResult(' + runId + ')' }
+  ]);
+}
+
+async function doeRecordResult(runId) {
+  var obj = null;
+  try { obj = JSON.parse(document.getElementById('doeResultJson').value || '{}'); } catch (e) {
+    return showToast(t('结果必须是合法 JSON'), 'error');
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return showToast(t('结果必须是 JSON 对象'), 'error');
+  var token = await ensureDoeToken();
+  if (!token) return;
+  var note = document.getElementById('doeResultNote').value.trim();
+  var res = await window.api.doe.recordResult(runId, obj, note, token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('保存失败')), 'error');
+  closeModal();
+  showToast(t('实验结果已回录'), 'success');
+  renderDoeCenter();
+}

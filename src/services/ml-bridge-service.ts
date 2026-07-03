@@ -147,10 +147,11 @@ export class MLBridgeService {
     acquisition?: 'ei' | 'explore' | 'auto';
     top_k?: number;
     target?: string;
+    process_code?: string;
   }): Promise<{
     ok: boolean;
     suggestions?: Array<{ combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null }>;
-    acquisition_used?: string; target?: string | null; n_candidates?: number; adjustable?: string[]; note?: string; error?: string;
+    acquisition_used?: string; fallback_reason?: string | null; target?: string | null; n_candidates?: number; adjustable?: string[]; note?: string; error?: string;
   }> {
     return this.callMLService('/suggest_sampling', payload);
   }

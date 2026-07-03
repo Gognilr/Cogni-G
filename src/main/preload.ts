@@ -571,6 +571,30 @@ contextBridge.exposeInMainWorld('api', {
     finish:       (sessionId: number)                                => ipcRenderer.invoke('training:finish', sessionId),
     listSessions: (limit?: number)                                   => ipcRenderer.invoke('training:listSessions', limit),
   },
+  // V5.0 V5-4：DOE 实验设计工作台（写操作需 Capability Token op=doe.edit）
+  doe: {
+    listCampaigns:  ()                                                               => ipcRenderer.invoke('doe:listCampaigns'),
+    createCampaign: (params: unknown, token?: string)                                => ipcRenderer.invoke('doe:createCampaign', params, token),
+    getCampaign:    (id: number)                                                     => ipcRenderer.invoke('doe:getCampaign', id),
+    suggestNext:    (campaignId: number, acq?: string, topK?: number, token?: string) => ipcRenderer.invoke('doe:suggestNext', campaignId, acq, topK, token),
+    recordResult:   (runId: number, result: unknown, note?: string, token?: string)   => ipcRenderer.invoke('doe:recordResult', runId, result, note, token),
+    convergence:    (campaignId: number)                                             => ipcRenderer.invoke('doe:convergence', campaignId),
+  },
+  // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
+  diag: {
+    symptoms: ()                        => ipcRenderer.invoke('diag:symptoms'),
+    run:      (symptoms: string[])      => ipcRenderer.invoke('diag:run', symptoms),
+    sessions: ()                        => ipcRenderer.invoke('diag:sessions'),
+  },
+  // V5.0 V5-1：HAZOP 辅助分析（hazop:* 命名空间，写操作需 Capability Token op=hazop.edit）
+  hazop: {
+    listStudies: ()                                       => ipcRenderer.invoke('hazop:listStudies'),
+    generate:    (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:generate', params, token),
+    getStudy:    (id: number)                             => ipcRenderer.invoke('hazop:getStudy', id),
+    updateRow:   (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:updateRow', params, token),
+    deleteStudy: (id: number, token?: string)             => ipcRenderer.invoke('hazop:deleteStudy', id, token),
+    reportHtml:  (id: number, lang?: string)              => ipcRenderer.invoke('hazop:reportHtml', id, lang),
+  },
   // P0-B3：化验报告（LIMS）模板解析（写操作需 Capability Token op=historian.import）
   labReport: {
     pickFile:        ()                                                     => ipcRenderer.invoke('labReport:pickFile'),

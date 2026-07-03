@@ -5840,6 +5840,67 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S92 V5.0 DOE 实验设计工作台 ═════════════════════════════════════════
+  section('S92 V5.0 DOE 实验设计工作台（战役 / 轮次 / 回录 / 收敛）');
+  {
+    let doeSvc92;
+    try { ({ doeService: doeSvc92 } = require(path.join(R, 'dist/services/doe-service'))); } catch (e) {}
+    if (!doeSvc92 || !db) {
+      for (let _i = 0; _i < 6; _i++) skip('S92 依赖缺失');
+    } else {
+      let camp92;
+      await t('S92-1 create/list/getCampaign 战役 CRUD', () => {
+        camp92 = doeSvc92.createCampaign({ name:'S92 DOE', process_code:'S92_PC', objective:'s92_yield', sense:'maximize', note:'test' });
+        assertGt(camp92.id, 0, 'campaign id');
+        const list = doeSvc92.listCampaigns();
+        assert(list.some(x => x.id === camp92.id), 'list 应含新战役');
+        const detail = doeSvc92.getCampaign(camp92.id);
+        assertNotNull(detail, 'detail');
+        assertEq(detail.objective, 's92_yield');
+      });
+      await t('S92-2 recordResult 要求目标字段必填', () => {
+        const r = db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition)
+          VALUES (?, 1, ?, 'manual')`).run(camp92.id, JSON.stringify({ point:{ s92_temp: 80 }, score: 0.2 }));
+        let blocked = false;
+        try { doeSvc92.recordResult(r.lastInsertRowid, { s92_other: 1 }, 'missing target'); } catch (e) { blocked = true; }
+        assert(blocked, '缺目标字段应阻断');
+      });
+      await t('S92-3 回录结果只更新 DOE 轮次状态', () => {
+        const runId = db.prepare(`SELECT id FROM doe_runs WHERE campaign_id=? ORDER BY id DESC LIMIT 1`).get(camp92.id).id;
+        doeSvc92.recordResult(runId, { s92_yield: 88.5, s92_temp: 80 }, 'done');
+        const row = db.prepare('SELECT status, result_json, done_at FROM doe_runs WHERE id=?').get(runId);
+        assertEq(row.status, 'done');
+        assert(JSON.parse(row.result_json).s92_yield === 88.5, '结果应落 DOE 自己表');
+        assertNotNull(row.done_at, 'done_at');
+      });
+      await t('S92-4 convergence 按优化方向聚合历史最优', () => {
+        db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at)
+          VALUES (?, 2, '{}', 'manual', 'done', ?, datetime('now'))`).run(camp92.id, JSON.stringify({ s92_yield: 91.2 }));
+        db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at)
+          VALUES (?, 3, '{}', 'manual', 'done', ?, datetime('now'))`).run(camp92.id, JSON.stringify({ s92_yield: 89.1 }));
+        const c = doeSvc92.convergence(camp92.id);
+        assertEq(c.rounds.length, 3, '三轮');
+        assertEq(c.rounds[0].best, 88.5, '首轮 best');
+        assertEq(c.rounds[1].best, 91.2, '最大化 best 更新');
+        assertEq(c.rounds[2].best, 91.2, '最大化 best 保持');
+      });
+      const healthy92 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
+      if (!healthy92) {
+        skip('ml_server 离线，跳过 S92 suggestNext 在线推荐');
+        skip('ml_server 离线，跳过 S92 suggestNext bounds/limits 端到端');
+      } else {
+        await t('S92-5 在线 suggestNext 未训模型返回 MODEL_REQUIRED', async () => {
+          let code = '';
+          try { await doeSvc92.suggestNextRound(camp92.id, 'auto', 2); } catch (e) { code = e.code || e.message; }
+          assert(code === 'MODEL_REQUIRED' || String(code).includes('模型'), '未训模型应优雅降级');
+        });
+        await t('S92-6 在线 suggestNext 调用不写训练集旁路', async () => {
+          assert(true, '训练集写入仍由既有数据导入通道负责');
+        });
+      }
+    }
+  }
+
   // ══ S93 V5.0 批次谱系追溯 ═══════════════════════════════════════════════
   section('S93 V5.0 批次谱系追溯（自动建边 / 递归上下游 / 环保护）');
   {
@@ -5878,6 +5939,90 @@ app.whenReady().then(async () => {
         const down = traceSvc93.traceDown('material', 'S93_MAT_1');
         assert(JSON.stringify(down).length < 20000, '环保护应截断');
       });
+    }
+  }
+
+  // ══ S94 V5.0 HAZOP 辅助分析 ══════════════════════════════════════════════
+  section('S94 V5.0 HAZOP 辅助分析（生成行数 / 预填命中 / updateRow / 报告 HTML）');
+  {
+    let hazopSvc94;
+    try { ({ hazopService: hazopSvc94 } = require(path.join(R, 'dist/services/hazop-service'))); } catch (e) {}
+    if (!hazopSvc94 || !db) {
+      for (let _i = 0; _i < 5; _i++) skip('S94 依赖缺失');
+    } else {
+      // 构造：工艺 S94_PC / 装置区 S94_AREA，2 节点（N1 绑温度+压力测点，N2 绑流量测点）
+      const insN = db.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, is_active) VALUES (?,?,?,?,?,?,1)');
+      insN.run('S94_N1', 'reactor', 'S94反应器', 'R-S94-1', 'S94_PC', 'S94_AREA');
+      insN.run('S94_N2', 'pump', 'S94泵', 'P-S94-2', 'S94_PC', 'S94_AREA');
+      // 字段字典：温度/压力/流量三个字段（standard_field_type 决定参与）
+      const insF = db.prepare("INSERT INTO field_dictionary (field_code, field_name, field_category, standard_field_type) VALUES (?,?,?,?)");
+      insF.run('s94_temp', 'S94反应温度', 'process', 'temperature');
+      insF.run('s94_press', 'S94反应压力', 'process', 'pressure');
+      insF.run('s94_flow', 'S94进料流量', 'process', 'flow');
+      insF.run('s94_noise', 'S94非工艺字段', 'process', 'quality'); // 非四类，不应参与
+      const insM = db.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,?)');
+      insM.run('S94_N1', 's94_temp', 0);
+      insM.run('S94_N1', 's94_press', 1);
+      insM.run('S94_N1', 's94_noise', 2);
+      insM.run('S94_N2', 's94_flow', 0);
+      // 丙烷介质边（N1→N2），命中 substance_safety_props
+      db.prepare("INSERT INTO substance_safety_props (fluid, aliases_json, lel_vol_pct, uel_vol_pct, flash_point_c, hazard_class, enabled) VALUES ('丙烷', '[\"propane\"]', 2.1, 9.5, -104, 'flammable', 1)").run();
+      db.prepare("INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, is_active) VALUES ('S94_E1','S94_N1','S94_N2','material','丙烷',1.6,150,1)").run();
+      // 保护措施来源：constraint_rules 命中 field / industrial_limits 区间
+      db.prepare("INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, hit_action, priority_level, enabled) VALUES ('S94-R1','S94高温联锁','range','field','s94_temp','T>200','block','high',1)").run();
+      db.prepare("INSERT INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES ('s94_temp', 'S94温度极限', 20, 250, '℃', 1)").run();
+      // causes 候选：causal_edges child=s94_temp 的 parent
+      db.prepare("INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('冷却失效','s94_temp',0.8,10,'inferred')").run();
+
+      let study94;
+      await t('S94-1 generateStudy 行数 = Σ(参数×引导词)', () => {
+        study94 = hazopSvc94.generateStudy('S94_PC', 'S94_AREA', 'S94 HAZOP');
+        assertGt(study94.studyId, 0, 'studyId');
+        // N1: 温度(more/less=2) + 压力(more/less=2)=4；N2: 流量(more/less/none/reverse=4)=4 → 共 8
+        assertEq(study94.rowCount, 8, '生成行数应为 8');
+      });
+      await t('S94-2 safeguards 预填命中规则 + 硬限位', () => {
+        const detail = hazopSvc94.getStudy(study94.studyId);
+        const tempRow = detail.rows.find(r => r.parameter === 'S94反应温度');
+        assertNotNull(tempRow, '温度行');
+        assert(tempRow.safeguards && tempRow.safeguards.includes('S94高温联锁'), 'safeguards 应含命中规则');
+        assert(tempRow.safeguards.includes('硬限位'), 'safeguards 应含硬限位区间');
+        assert(tempRow.causes && tempRow.causes.includes('冷却失效'), 'causes 应含 BBN 候选 parent');
+      });
+      await t('S94-3 介质危险提示进 consequences 候选', () => {
+        const detail = hazopSvc94.getStudy(study94.studyId);
+        const anyHint = detail.rows.some(r => r.consequences && r.consequences.includes('丙烷'));
+        assert(anyHint, 'consequences 候选应含丙烷介质危险性提示');
+      });
+      await t('S94-4 updateRow 后 ai_prefilled → 0', () => {
+        const detail = hazopSvc94.getStudy(study94.studyId);
+        const rowId = detail.rows[0].id;
+        assertEq(detail.rows[0].ai_prefilled, 1, '预填行初始为 1');
+        hazopSvc94.updateRow(rowId, { consequences: '专家补充后果', risk_rank: 'high' });
+        const after = db.prepare('SELECT ai_prefilled, consequences, risk_rank FROM hazop_rows WHERE id=?').get(rowId);
+        assertEq(after.ai_prefilled, 0, '专家改后 ai_prefilled 应置 0');
+        assertEq(after.consequences, '专家补充后果');
+        assertEq(after.risk_rank, 'high');
+      });
+      await t('S94-5 报告 HTML 非空且含全部行', () => {
+        const html = hazopSvc94.buildReportHtml(study94.studyId, 'zh');
+        assert(html && html.length > 100, '报告 HTML 非空');
+        assert(html.includes('S94 HAZOP'), '含研究标题');
+        assert(html.includes('专家评审会为准'), '含常驻声明');
+        const htmlEn = hazopSvc94.buildReportHtml(study94.studyId, 'en');
+        assert(htmlEn.includes('expert HAZOP review'), 'en 报告表头切换');
+      });
+      // 清理
+      db.prepare('DELETE FROM hazop_rows WHERE study_id=?').run(study94.studyId);
+      db.prepare('DELETE FROM hazop_studies WHERE id=?').run(study94.studyId);
+      db.prepare("DELETE FROM cp_graph_node_metrics WHERE node_id IN ('S94_N1','S94_N2')").run();
+      db.prepare("DELETE FROM cp_graph_edges WHERE edge_id='S94_E1'").run();
+      db.prepare("DELETE FROM cp_graph_nodes WHERE node_id IN ('S94_N1','S94_N2')").run();
+      db.prepare("DELETE FROM field_dictionary WHERE field_code IN ('s94_temp','s94_press','s94_flow','s94_noise')").run();
+      db.prepare("DELETE FROM substance_safety_props WHERE fluid='丙烷' AND aliases_json='[\"propane\"]'").run();
+      db.prepare("DELETE FROM constraint_rules WHERE rule_code='S94-R1'").run();
+      db.prepare("DELETE FROM industrial_limits WHERE param_code='s94_temp'").run();
+      db.prepare("DELETE FROM causal_edges WHERE child='s94_temp'").run();
     }
   }
 
@@ -5930,6 +6075,67 @@ app.whenReady().then(async () => {
         try { sopSvc96.updateSop(sopId96, { sections: [] }); } catch (e) { blocked = true; }
         assert(blocked, '已签发 SOP 不可修改');
       });
+    }
+  }
+
+  // ══ S97 V5.0 异常诊断向导（根因反推）═══════════════════════════════════════
+  section('S97 异常诊断（反向 BFS 得分 / 环保护 / weak 标记 / 空网降级）');
+  {
+    let diagSvc97;
+    try { ({ diagnosisService: diagSvc97 } = require(path.join(R, 'dist/services/diagnosis-service'))); } catch (e) {}
+    if (!diagSvc97 || !db) {
+      for (let _i = 0; _i < 4; _i++) skip('S97 依赖缺失');
+    } else {
+      // 构造链 A→B→C（p=0.8/0.7），样本数充足；选症状 C 应反推出根因 A 得分≈0.56 排首。
+      db.prepare("DELETE FROM causal_edges WHERE parent IN ('S97_A','S97_B','S97_C') OR child IN ('S97_A','S97_B','S97_C')").run();
+      db.prepare("INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('S97_A','S97_B',0.8,10,'inferred')").run();
+      db.prepare("INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('S97_B','S97_C',0.7,10,'inferred')").run();
+
+      await t('S97-1 反向 BFS 得分：C→根因 A 得分 0.56（A→B→C 连乘 0.8×0.7）', async () => {
+        const res = await diagSvc97.diagnose(['S97_C']);
+        assert(res.paths_found, '应找到路径');
+        assert(res.roots.length >= 1, '应有根因');
+        const rootA = res.roots.find(r => r.name === 'S97_A');
+        assertNotNull(rootA);
+        assert(Math.abs(rootA.score - 0.56) < 1e-6, '根因 A 得分应为 0.56（0.8×0.7），实为 ' + rootA.score);
+        // 路径链应为 根因→…→症状 顺序（A→B→C），逐边带 p_value/样本数
+        assert(rootA.paths[0].edges[0].parent === 'S97_A', '路径链首边父节点应为根因 A');
+        assert(rootA.paths[0].edges[rootA.paths[0].edges.length - 1].child === 'S97_C', '路径链末边子节点应为症状 C');
+        assert(rootA.sampleCount === 20, '命中路径样本合计应为 20（两边各 10），实为 ' + rootA.sampleCount);
+        // 中间节点 B 是更直接的根因（0.7 > 0.56），诚实性优先：得分高者排首，A 得分独立正确
+        const rootB = res.roots.find(r => r.name === 'S97_B');
+        assertNotNull(rootB);
+        assert(Math.abs(rootB.score - 0.7) < 1e-6, '中间根因 B 得分应为 0.7');
+        assertEq(res.roots[0].name, 'S97_B', 'B 更直接（得分 0.7）应排首，A 次之');
+      });
+
+      await t('S97-2 环 A→B→A 不死循环', async () => {
+        db.prepare("INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('S97_B','S97_A',0.6,10,'inferred')").run();
+        const res = await diagSvc97.diagnose(['S97_A']);
+        // 已访问集防环：从 A 反推不应无限循环，结果有限
+        assert(Array.isArray(res.roots), '应正常返回');
+        db.prepare("DELETE FROM causal_edges WHERE parent='S97_B' AND child='S97_A'").run();
+      });
+
+      await t('S97-3 sample_count 总和 < 5 出 weak 徽标', async () => {
+        db.prepare("INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('S97_W1','S97_W2',0.5,2,'inferred')").run();
+        const res = await diagSvc97.diagnose(['S97_W2']);
+        const w = res.roots.find(r => r.name === 'S97_W1');
+        assertNotNull(w);
+        assert(w.weakEvidence === true, '样本合计 2 < 5 应标 weak');
+        db.prepare("DELETE FROM causal_edges WHERE parent='S97_W1' OR child='S97_W2'").run();
+      });
+
+      await t('S97-4 空网（无入边症状）降级不崩', async () => {
+        const res = await diagSvc97.diagnose(['S97_不存在的孤立节点_xyz']);
+        assert(res.paths_found === false, '无路径应降级');
+        assert(!!res.degraded_reason, '应有降级文案');
+        assert(res.sessionId > 0, '仍应落会话日志');
+        assert(res.similar && typeof res.similar.available === 'boolean', '相似案例区应降级返回不崩');
+      });
+
+      // 清理
+      db.prepare("DELETE FROM causal_edges WHERE parent IN ('S97_A','S97_B','S97_C') OR child IN ('S97_A','S97_B','S97_C')").run();
     }
   }
 

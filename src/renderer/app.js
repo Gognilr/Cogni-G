@@ -14,6 +14,8 @@ const pageTitles = {
   'page-feedback-center': '反馈结果中心',
   'page-economics-center': '经济效益推演中心',
   'page-scaleup-center': '研发放大推演中心',
+  'page-doe-center': '实验设计中心',
+  'page-safety-center': '安全合规中心',
   'page-training-center': '沙盘培训中心',
   'page-audit-center': '保密与审计中心',
   'page-prompt-center': '提示词中心',
@@ -38,6 +40,8 @@ const pageSubtitles = {
   'page-feedback-center':  '执行反馈 · 任务闭环确认',
   'page-economics-center': '价格账套 · 能耗核算 · 毛利总览 · What-if 推演',
   'page-scaleup-center':   '小试 · 中试 · 生产 · 放大推演',
+  'page-doe-center':       'DOE 战役 · 下一轮实验 · 收敛跟踪',
+  'page-safety-center':    'HAZOP 辅助分析 · 变更管理 · 合规底稿',
   'page-training-center':  '沙箱演练 · 参数推演 · 评分报告',
   'page-process-graph':    '拓扑图谱 · P&ID · 组态画布 · GraphRAG',
   'page-rules-center':     '约束规则 · 安全红线 · 规则引擎',
@@ -1427,6 +1431,8 @@ function renderCurrentPage() {
     case 'page-case-review': renderCaseReview(); break;
     case 'page-economics-center': renderEconomicsCenter(); break;
     case 'page-scaleup-center': renderScaleupCenter(); break;
+    case 'page-doe-center': renderDoeCenter(); break;
+    case 'page-safety-center': renderSafetyCenter(); break;
     case 'page-training-center': renderTrainingCenter(); break;
     case 'page-decision-center': renderDecisionCenter(); break;
     case 'page-feedback-center': renderFeedbackCenter(); break;

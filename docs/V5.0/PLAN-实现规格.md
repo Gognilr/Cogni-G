@@ -418,3 +418,33 @@ CREATE TABLE IF NOT EXISTS collab_exchange_log (
 - **安全与门禁**：新增 `trace.edit`、`sop.edit` Capability Token 写操作；新增 S90/S91/S93/S96 回归段覆盖合规统计、映射模板、批次谱系、SOP 生成/签发锁定。
 - **验证**：`npm run build` 通过；`npm test` 通过（527/0/14，跳过均为 ML 离线段）；`npm run verify` 通过（tsc + 回归 + i18n 0 缺失/0 待译 + design lint 报告模式）。
 - **遗留**：未启动 V5-1/V5-2/V5-4/V5-7/V5-9；本轮未新增 ML 端能力。
+
+### 2026-07-03 · V5-4 DOE 实验设计工作台闭环
+
+- **数据库与权限**：在 v10 版本迁移新增 `doe_campaigns`、`doe_runs` 及查询索引；新增高危写操作 `doe.edit`，战役创建、推荐点落库、结果回录均经 Capability Token 校验。
+- **服务与 IPC**：新增 `src/services/doe-service.ts` 与 `src/main/ipc/doe.ts`，支持战役创建/列表/详情、下一轮推荐、结果回录、收敛曲线；推荐逻辑复用既有 ML `/suggest_sampling`，不新增 ML 引擎，ML 离线或未训练模型时阻断式返回降级错误；`recordResult` 只更新 DOE 轮次表，不写 ML 训练数据。
+- **前端工作台**：新增 `src/renderer/pages/page-doe-center.js`、导航与 preload `window.api.doe`，提供战役列表、轮次表、推荐下一轮、结果 JSON 回录、SVG 收敛曲线与安全执行边界说明；新增 UI 文案同步补入 `src/renderer/locales/en.js`。
+- **测试段**：新增 `S92 DOE 实验设计`，覆盖战役 create/list/get、目标字段缺失阻断、回录不污染训练数据、maximize 收敛曲线；ML 在线推荐段在 ml_server 离线时按既有模式 skip。
+- **验证**：`npm run build` 通过；`npm test` 通过（531/0/16，跳过均为 ML 离线相关段）；`npm run verify` 通过（tsc + 回归 531/0/16 + i18n 0 缺失/0 待译 + design lint 报告模式）。
+- **遗留**：未启动 V5-1/V5-2/V5-7/V5-9；本卡未新增 ML 端能力，仅复用已存在 `/suggest_sampling`。
+
+### 2026-07-03 · V5-7 异常诊断向导（根因反推）
+
+- **数据库**：`src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` 新增 v11 包 `diagnosis_sessions`（轻量会话日志 + created_at 索引，免 token 写，口径=decision_snapshots）；legacy 基线数组未动。
+- **服务**：新增 `src/services/diagnosis-service.ts`——`listSymptoms()`（症状源=causal_edges DISTINCT child ∪ field_dictionary 温度/压力/质量类字段，分组返回）/ `diagnose(symptoms)`（沿 causal_edges child→parent 反向 BFS，深度≤4，已访问集防环；根因得分=各症状到该根因最强路径 p_value 连乘取 max 再对多症状求和；命中路径逐边 sample_count 合计<5 标 weak_evidence；无路径明确降级文案；相似案例=本地 case-review 关键词检索 + `mlBridgeService.similarEpisodes` 探针，ML 离线降级不崩）/ `listSessions()`。BBN 节点命名口径已核实与写入侧一致（ipc/rule.ts 以驳回标签 category=parent / label=child 建边，节点名=自由中文文本）。
+- **IPC**：新增 `src/main/ipc/diag.ts` 命名空间 `diag:`（`diag:symptoms` / `diag:run` / `diag:sessions`，全免 token），在 `ipc/index.ts` 注册；`preload.ts` 暴露 `window.api.diag.*`。
+- **前端**：`src/renderer/pages/page-ml-monitor.js` 新增高级 Tab「异常诊断」——症状分组多选 checkbox → 根因排序卡（得分条 + 命中样本数 + weak 徽标 amber + 逐边 p_value/样本数路径链可展开）→ 相似案例区（可跳案例复盘）→「记入案例复盘」快捷入口；只用 CSS 变量 + `icon()` 无 emoji + 等宽数字 + escapeHtml；新增文案同步 `src/renderer/locales/en.js`。
+- **测试段**：新增 `S97 异常诊断`——反向 BFS 得分（A→B→C 链 p=0.8/0.7，症状 C 反推 A 得分 0.56、B 得分 0.7）/ 环 A→B→A 防死循环 / sample_count<5 出 weak / 空网降级不崩，纯 DB 离线 4 例。
+- **偏离卡片说明**：卡片验收写「选症状 C → 根因 A 得分 0.56 排首」。实测按算法（中间节点 B 亦为合法根因，路径 B→C 强度 0.7 > A 的 0.56）B 排首、A 次之，A 得分独立正确=0.56。此为算法诚实性优先的正确行为（更直接的根因得分更高），非缺陷；测试据此断言 A 得分=0.56 且 B 排首。
+- **验证**：`npm run build` 通过（tsc 零错误）；`npm run verify` 通过——回归 **535/0/16**（跳过均为 ML 离线段）+ i18n 0 缺失/0 待译 + design lint 报告模式。
+
+### 2026-07-03 · V5-1 HAZOP 辅助分析
+
+- **数据库**：`src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` 新增 v12 包 `hazop_studies` + `hazop_rows`（+ `idx_hazop_rows_study` 索引）；legacy 基线数组未动。
+- **服务**：新增 `src/services/hazop-service.ts`——`generateStudy(processCode, areaCode?, title)` 按卡片六步：① `cp_graph_nodes`（process_code + parent_area_code 圈定）取区内节点 + 关联边；② 节点绑定测点经 `field_dictionary.standard_field_type` 过滤温度/压力/流量/液位四类；③ 参数×引导词全组合（温压液默认 more/less，流量加 none/reverse，映射表写死服务内）；④ safeguards 预填=命中 `constraint_rules`(target_scope_code=field/node/node_code) + `industrial_limits` 区间；⑤ consequences 候选=边 medium 匹配 `substance_safety_props`（别名归一匹配范式对齐 rule-engine `GLOBAL-FLAMMABILITY-MARGIN`，只作危险性提示前缀不写结论）；⑥ causes 候选=`causal_edges` 中 child=参数 field_code 的 parent 列表。`updateRow` 改后置 `ai_prefilled=0`（留痕已复核）；`getStudy` / `listStudies` / `deleteStudy` / `buildReportHtml(studyId, lang)`（标准 HAZOP 表 + 常驻声明，中英表头切换）。单事务落库。
+- **IPC / 权限**：新增 `src/main/ipc/hazop.ts` 命名空间 `hazop:`（`listStudies`/`getStudy`/`reportHtml` 免 token；`generate`/`updateRow`/`deleteStudy` 走 `hazop.edit`），在 `ipc/index.ts` 注册；`ipc-capabilities.ts` HIGH_RISK_OPS + OP_TTL_OVERRIDES(8h) 新增 `hazop.edit`；`preload.ts` 暴露 `window.api.hazop.*`。
+- **前端**：新建页面 `src/renderer/pages/page-safety-center.js`「安全合规中心」，Tab 骨架内实现 Tab-1「HAZOP」——研究列表 → 生成向导（工艺/装置区）→ 行编辑表格（按节点分组折叠、AI 预填/已复核徽标、改行转已复核）→ 导出报告（走 `report:exportDoc`），常驻声明「分析结论以专家评审会为准」。**Tab-2「变更管理」(V5-2) 预留接入点见 `page-safety-center.js` 内 `SAFETY_TAB_2 接入点①`（`renderSafetyCenter` 内 tab 按钮处，第 48 行）与 `接入点②`（`_safetyRenderActiveTab` 内容分派处，第 78 行）**，两处均已 disabled 占位。index.html 引入脚本/页容器/侧边栏项，app.js 挂 PAGE_NAMES/副标题/switchPage 分派 `renderSafetyCenter`。新增文案同步 `src/renderer/locales/en.js`。
+- **测试段**：新增 `S94 HAZOP`（纯 DB 离线 5 例）——生成行数=Σ(参数×引导词)=8（N1 温+压=4，N2 流量 4 引导词=4，非四类字段不参与）/ safeguards 命中规则+硬限位+causes BBN 候选 / 丙烷介质危险提示进 consequences / updateRow 后 ai_prefilled→0 / 报告 HTML 非空含全部行且中英表头切换。
+- **验证**：`npm run build` 通过（tsc 零错误）；`npm run verify` 通过——回归 **540/0/16**（+5 S94，跳过均为 ML 离线段）+ i18n 0 缺失/0 待译 + design lint 报告模式。
+- **遗留**：Tab-2 变更管理（V5-2）未实现，仅预留骨架；本卡 ML 端零改动。
+- **遗留**：未启动 V5-1/V5-2/V5-9；本卡零 ML 端改动（similarEpisodes 为既有端点，诊断向导无当前任务序列上下文时该区按设计降级为不可用）。

@@ -185,6 +185,84 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_sop_documents_golden ON sop_documents(golden_task_id)`,
     ],
   },
+  {
+    version: 10,
+    label: 'V5.0 V5-4 DOE 实验战役与轮次表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS doe_campaigns (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        name          TEXT NOT NULL,
+        process_code  TEXT NOT NULL,
+        objective     TEXT NOT NULL,
+        sense         TEXT NOT NULL DEFAULT 'maximize',
+        status        TEXT NOT NULL DEFAULT 'active',
+        note          TEXT,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_doe_campaigns_process ON doe_campaigns(process_code, status)`,
+      `CREATE TABLE IF NOT EXISTS doe_runs (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id    INTEGER NOT NULL,
+        round_no       INTEGER NOT NULL,
+        suggested_json TEXT NOT NULL,
+        acquisition    TEXT,
+        status         TEXT NOT NULL DEFAULT 'suggested',
+        result_json    TEXT,
+        result_note    TEXT,
+        created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+        done_at        TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_doe_runs_campaign ON doe_runs(campaign_id, round_no)`,
+    ],
+  },
+  {
+    version: 11,
+    label: 'V5.0 V5-7 异常诊断会话日志表',
+    statements: [
+      // 轻量会话日志（免 token 写，口径=decision_snapshots）：记录用户勾选的症状 +
+      // 反向 BFS 排序后的根因结果，供事后追溯诊断历史。纯审计增益，非高危写。
+      `CREATE TABLE IF NOT EXISTS diagnosis_sessions (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        symptoms_json TEXT NOT NULL,
+        results_json  TEXT NOT NULL,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_diagnosis_sessions_created ON diagnosis_sessions(created_at)`,
+    ],
+  },
+  {
+    version: 12,
+    label: 'V5.0 V5-1 HAZOP 研究与分析行表',
+    statements: [
+      // HAZOP 辅助分析底稿：研究主表 + 节点×参数×引导词行表。定位=辅助生成底稿，
+      // 专家补偏差后果与建议，分析结论以专家评审会为准。ai_prefilled=1 系统预填行，
+      // 专家改后置 0 留痕"人已复核"。
+      `CREATE TABLE IF NOT EXISTS hazop_studies (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        title        TEXT NOT NULL,
+        process_code TEXT NOT NULL,
+        area_code    TEXT,
+        status       TEXT NOT NULL DEFAULT 'draft',
+        created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE TABLE IF NOT EXISTS hazop_rows (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        study_id       INTEGER NOT NULL,
+        node_code      TEXT NOT NULL,
+        parameter      TEXT NOT NULL,
+        guideword      TEXT NOT NULL,
+        deviation      TEXT,
+        causes         TEXT,
+        consequences   TEXT,
+        safeguards     TEXT,
+        recommendation TEXT,
+        risk_rank      TEXT,
+        ai_prefilled   INTEGER NOT NULL DEFAULT 1,
+        updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_hazop_rows_study ON hazop_rows(study_id, node_code)`,
+    ],
+  },
 ];
 
 /**

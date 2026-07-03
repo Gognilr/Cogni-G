@@ -5,7 +5,9 @@
 > **当前活跃战线**：① V4.0 功能升级 20 项（[docs/V4.0/list.md](docs/V4.0/list.md)）② 技术债治理（[docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md)）③ V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」「八」）④ V5.0 功能池 9 项已规划待启动（[docs/V5.0/list.md](docs/V5.0/list.md)，V4.0 优先；速赢项可作空闲填充）
 
 ---
+## Claude Fable：令牌节俭
 
+在以 Fable、Opus4.8 模式运行时，进行规划和审查；将实现任务委托给子代理（代码使用 `model: sonnet4.6`，机械编辑/搜索使用 `haiku`），每个子代理一个任务。琐碎的单文件编辑可以直接进行。
 ## 永久规则（不得违反）
 
 1. **编译/测试/运行阶段**：允许 `npm run build` / `tsc` / `npm install` / `npm start` / `electron .` / 运行测试。

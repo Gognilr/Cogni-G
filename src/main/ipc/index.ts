@@ -27,8 +27,11 @@ import { registerUnitHandlers } from './unit';
 import { registerEconHandlers } from './econ';
 import { registerScaleupHandlers } from './scaleup';
 import { registerTrainingHandlers } from './training';
+import { registerDoeHandlers } from './doe';
 import { registerTraceHandlers } from './trace';
 import { registerSopHandlers } from './sop';
+import { registerDiagHandlers } from './diag';
+import { registerHazopHandlers } from './hazop';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -89,8 +92,14 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerScaleupHandlers(ctx);
   // V4.0 D1：操作员虚拟推演培训（training:* 命名空间，仅沙箱模式可用）
   registerTrainingHandlers(ctx);
+  // V5.0：DOE 实验设计工作台（doe:* 命名空间，写走 doe.edit token）
+  registerDoeHandlers(ctx);
   // V5.0：批次谱系追溯（trace:* 命名空间，手动补录写走 trace.edit token）
   registerTraceHandlers(ctx);
   // V5.0：SOP 文档生成器（sop:* 命名空间，写走 sop.edit token）
   registerSopHandlers(ctx);
+  // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
+  registerDiagHandlers(ctx);
+  // V5.0 V5-1：HAZOP 辅助分析（hazop:* 命名空间，写走 hazop.edit token）
+  registerHazopHandlers(ctx);
 }
