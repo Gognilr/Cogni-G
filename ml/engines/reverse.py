@@ -165,6 +165,10 @@ class ReverseInferenceEngine:
         # 键必须是真实 field_code（与训练列一致）；'target'（默认）保持原行为完全不变。
         objective_kind = payload.get('objective_kind') or 'target'
         econ_sense     = payload.get('econ_sense') or 'maximize'
+        if objective_kind == 'economic' and method in ('minimize', 'maximize'):
+            # economic 的优化方向由 econ_sense 表达；method 只表示优化器。
+            # 兼容早期前端/测试传入 method=minimize 的 payload，避免误走局部优化停在中位数。
+            method = 'differential_evolution'
         econ_coeffs = {}
         for _k, _v in (payload.get('econ_coeffs') or {}).items():
             try:

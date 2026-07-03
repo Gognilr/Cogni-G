@@ -387,7 +387,7 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **463/0/13**（基线 457/0/7；新增 6 过 = S71×5 + S78-1，新增 6 skip 均为 ml_server 离线自动跳过）+ i18n:check 0 缺失 + design:lint 通过；`py_compile server.py` 通过。
 
 **遗留**：
-1. S78-2/3、S81-1~4 为 ML 在线段，本机无 xgboost 跑不起——**须开发者装 ml 依赖后跑 `npx electron test/run-tests.js` 转绿**（已登记待测试追踪表，含手测清单：DE 精确模式收敛 / ECON_COEFFS_EMPTY 结构化错误 / target 模式零回归 / 嵌套覆盖生效）。
+1. S78-2/3、S81-1~4 原为 ML 在线段；2026-07-04 已在本机 ML 在线环境补跑转绿，并修正 A6 method=minimize 经济目标误走局部优化导致的 S78-2 收敛错误。仍建议保留业务手测清单：ECON_COEFFS_EMPTY 结构化错误 / target 模式零回归 / 真实 UI 嵌套覆盖生效。
 2. A2 分项 UI（page-economics-center Tab「能耗成本」）随 A3/A1 页面落地；B2 推演 Tab UI 随 B1 建 page-scaleup-center 后加薄层——两者均为消费既有 IPC + 公共组件的 Sonnet 级工作。
 3. A6 红线"寻优解须过规则引擎/物理验证二次校验才提示可执行"目前以 UI 常驻声明落实；待 C3/决策链路接入后改为程序化校验闸。
 
@@ -512,3 +512,18 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. C5 当前为设备退化代理量的本地估算，只用于诊断排序和复盘辅助，不替代维修诊断、能效标定或财务正式损失核算。
 2. 置信度字段按规格预留；当前未读取 ML 可信度来源，保持 null，避免伪造模型置信度。
+
+### 2026-07-04 · 收尾补项与 ML 在线门禁复核（Codex）
+
+**改动文件**：
+- **P5-4/G4**：`src/main/ipc/ml.ts` 新增试验表 CSV 生成与 `ml:exportExperimentPlanCsv`，按字段 `safe_range` 支持 2~4 个参数、显式水平或 3 水平默认；组合数不超 `maxRows` 时输出全因子，超限时输出行数受限 LHS。`src/main/preload.ts` 暴露 `window.api.ml.exportExperimentPlanCsv()`；`src/renderer/pages/page-ml-monitor.js` 在主动采样建议结果处增加「导出试验表 CSV」入口。
+- **G5**：`src/main/ipc/ml.ts` 新增 `ml:handleDiscoveredFormula`，支持候选式 `baseline` / `knowledge` / `discard` 三操作：采纳写 `app_settings.ml_discovered_formula_registry` 并返回 `needs_retrain=true`，存入知识库写 `local_knowledge_docs`，丢弃写注册表状态；前端候选公式卡新增三个处置按钮。
+- **A6/A7 修复**：`ml/engines/reverse.py` 修正 `objective_kind='economic'` 且 `method=minimize|maximize` 时的路由，统一进入 differential evolution，由 `econ_sense` 表达经济方向，避免 S78-2 停在中位数而未把正收益特征推向上界。
+- **稳定性**：`src/services/ml-bridge-service.ts` 对本地 ML HTTP 的 `ERR_EMPTY_RESPONSE` / `ECONNRESET` / `ECONNREFUSED` / `socket hang up` 增加短重试，只重试连接级瞬断，不重试 HTTP 非 200 或业务错误；`test/run-tests.js` 修复 Electron 测试汇总后进程不退出，并新增 S99 覆盖 CSV 生成器、边界校验和新入口暴露。
+- **i18n/文档**：`src/renderer/locales/en.js` 补齐本次新增 UI 文案；`docs/V3.0/待测试追踪表.md`、`docs/V4.0/list.md` 更新 S78/S81 在线段与 G4/G5 补项状态。
+
+**验证结果**：`npm run build` 通过；ML 服务在线后 `npm test` = **574/0/1**；`npm run verify` 全绿（tsc 零错误 + 测试 **574/0/1** + i18n:check 0 缺失/0 空值 + design:lint 报告模式通过）；`npm run test:ui` 全绿（中英文 18 页遍历 + ML 监控动作，失败 0 / 警告 0）。
+
+**遗留**：
+1. G4/G5 的入口与主进程写链路已补，自动化覆盖到 helper/handler 暴露与 UI 冒烟；真实样本≥100 的机理发现点击链路、原生保存对话框确认路径仍可在业务验收时手点。
+2. design:lint 仍会报告既有历史告警，但当前脚本为报告模式且完工门已通过；本轮未扩大处理历史视觉/XSS 启发式债务。

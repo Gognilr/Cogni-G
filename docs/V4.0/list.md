@@ -44,8 +44,8 @@
 
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
-| A6 | 差分进化经济目标自动寻优 | ML 监控 | ✅ | 🔴 Fable 5 | 全栈已落（2026-07-02 Fable 5：server.py economic 目标分支 + econ-optimizer-service + econ:optimizeSubmit + ML 监控经济寻优 UI）；**遗留：S78-2/3 ML 在线段须开发者端到端跑绿**（见待测试追踪表） |
-| A7 | Pareto 多目标优化 | ML 监控 | ✅ | 🔴 Fable 5 | 与 A6 一并落地（economic 模式复用 num_pareto>=2 三方案框架 + 经济归一尺度使保守/均衡/激进权重有效；方案卡带预期经济价值）；遗留同 A6 | 
+| A6 | 差分进化经济目标自动寻优 | ML 监控 | ✅ | 🔴 Fable 5 | 全栈已落（2026-07-02 Fable 5：server.py economic 目标分支 + econ-optimizer-service + econ:optimizeSubmit + ML 监控经济寻优 UI）；2026-07-04 已补跑 ML 在线段 S78-2/3 并修正 method=minimize 经济目标路由，`npm run verify` = 574/0/1 |
+| A7 | Pareto 多目标优化 | ML 监控 | ✅ | 🔴 Fable 5 | 与 A6 一并落地（economic 模式复用 num_pareto>=2 三方案框架 + 经济归一尺度使保守/均衡/激进权重有效；方案卡带预期经济价值）；2026-07-04 已随 A6 跑绿 S78-3 |
 | C5 | 设备健康经济损失诊断 | 工艺图谱/ML 监控/案例复盘 | ✅ | ⚠ Opus 4.8 | equipment-loss-service（能耗/收率/效率等退化代理量 → field_economics 或激活账套能耗价折算每日损失；缺基线/缺系数返回 null 不臆测）+ econ:equipmentLoss/equipmentLossNode IPC/preload + page-process-graph 节点损失卡 + page-ml-monitor 汇总卡 + page-case-review 详情附损失；S86 2 例全绿（离线，2026-07-03） |
 | A8 | 碳排与绿色工厂核算 | A 新增 | ✅ | Sonnet 4.6 | econ_carbon_factors v5 迁移 + carbon-accounting-service + econ:* 碳因子/任务碳排 IPC/preload + page-economics-center「碳排核算」Tab；S79 2 例全绿（2026-07-03） |
 

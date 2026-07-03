@@ -9,6 +9,17 @@
  * 正文、表头、提示等留待阶段二逐页迁移。
  */
 window.__I18N_EN = {
+  '导出试验表 CSV': 'Export Experiment CSV',
+  '至少需要 2 个可调字段才能生成试验表': 'At least 2 adjustable fields are required to generate an experiment table',
+  '输入 2-4 个字段编码，用逗号分隔；系统将按字段安全区间生成 3 水平正交/拉丁超立方 CSV。': 'Enter 2-4 field codes separated by commas. The system will generate a 3-level full-factorial or Latin-hypercube CSV from each field safety range.',
+  '至少需要 2 个字段': 'At least 2 fields are required',
+  '试验表已导出：{n} 行': 'Experiment table exported: {n} rows',
+  '采纳为灰箱基线': 'Adopt as grey-box baseline',
+  '存入知识库': 'Save to knowledge base',
+  '丢弃': 'Discard',
+  '已登记为灰箱基线候选；重新训练后生效': 'Registered as a grey-box baseline candidate; it takes effect after retraining',
+  '已存入本地知识库': 'Saved to the local knowledge base',
+  '已丢弃候选式': 'Candidate formula discarded',
   // ── 决策中心 动作方向枚举 ──
   '升高': 'Increase',
   '降低': 'Decrease',

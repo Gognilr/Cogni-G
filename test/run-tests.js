@@ -6387,6 +6387,63 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S99 收尾补项：主动采样试验表 + 机理发现候选处置 ═════════════════════
+  section('S99 收尾补项（试验表 CSV / 机理发现候选处置入口）');
+  {
+    let mlIpc99 = null;
+    try { mlIpc99 = require(path.join(R, 'dist/main/ipc/ml')); } catch (e) { /* skip */ }
+    if (!mlIpc99 || !mlIpc99.buildExperimentPlanCsvForTest) {
+      for (let _i = 0; _i < 4; _i++) skip('S99 ml ipc helper 缺失');
+    } else {
+      await t('S99-1 2 参数 3 水平 → 全因子 9 行 CSV', () => {
+        const r = mlIpc99.buildExperimentPlanCsvForTest({
+          fields: [{ field_code: 's99_temp', levels: 3 }, { field_code: 's99_feed', levels: 3 }],
+        }, {
+          s99_temp: { safe_range_min: 100, safe_range_max: 120 },
+          s99_feed: { safe_range_min: 1, safe_range_max: 3 },
+        });
+        assertEq(r.mode, 'full_factorial', '小规模应全因子');
+        assertEq(r.rowCount, 9, '3×3=9 行');
+        assert(r.csv.split('\n')[0].includes('run_no,s99_temp,s99_feed,status,note'), 'CSV 表头');
+        assert(r.csv.includes('planned'), '默认状态 planned');
+      });
+      await t('S99-2 4 参数 5 水平且 maxRows=20 → LHS 限流 20 行', () => {
+        const r = mlIpc99.buildExperimentPlanCsvForTest({
+          maxRows: 20,
+          fields: [
+            { field_code: 'a', levels: 5 },
+            { field_code: 'b', levels: 5 },
+            { field_code: 'c', levels: 5 },
+            { field_code: 'd', levels: 5 },
+          ],
+        }, {
+          a: { safe_range_min: 0, safe_range_max: 1 },
+          b: { safe_range_min: 0, safe_range_max: 1 },
+          c: { safe_range_min: 0, safe_range_max: 1 },
+          d: { safe_range_min: 0, safe_range_max: 1 },
+        });
+        assertEq(r.mode, 'lhs', '超 maxRows 应降为 LHS');
+        assertEq(r.rowCount, 20, '按 maxRows 限流');
+      });
+      await t('S99-3 参数数量/安全区间校验阻断', () => {
+        let threw = false;
+        try { mlIpc99.buildExperimentPlanCsvForTest({ fields: [{ field_code: 'only', levels: 3 }] }, { only: { safe_range_min: 0, safe_range_max: 1 } }); } catch { threw = true; }
+        assert(threw, '少于 2 个字段应阻断');
+        threw = false;
+        try { mlIpc99.buildExperimentPlanCsvForTest({ fields: [{ field_code: 'x', levels: 3 }, { field_code: 'y', levels: 3 }] }, { x: { safe_range_min: 0, safe_range_max: 1 } }); } catch { threw = true; }
+        assert(threw, '缺 safe_range 应阻断');
+      });
+      await t('S99-4 前端/预加载暴露补项入口', () => {
+        const preload = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf-8');
+        const page = fs.readFileSync(path.join(R, 'src/renderer/pages/page-ml-monitor.js'), 'utf-8');
+        assert(preload.includes('exportExperimentPlanCsv'), 'preload 暴露 exportExperimentPlanCsv');
+        assert(preload.includes('handleDiscoveredFormula'), 'preload 暴露 handleDiscoveredFormula');
+        assert(page.includes('mlSamplingExportPlan'), '页面含试验表导出入口');
+        assert(page.includes('mlDiscoverHandle'), '页面含机理候选处置入口');
+      });
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}
@@ -6407,5 +6464,13 @@ app.whenReady().then(async () => {
   }
   console.log(`${C.bold}${C.cyan}╚══════════════════════════════════════════════════╝${C.reset}\n`);
 
-  process.exit(failed>0?1:0);
-}).catch(err=>{ console.error('测试启动失败:',err); process.exit(2); });
+  const exitCode = failed>0?1:0;
+  process.exitCode = exitCode;
+  setTimeout(() => { try { process.exit(exitCode); } catch (_) {} }, 50);
+  setTimeout(() => { try { process.kill(process.pid, 'SIGKILL'); } catch (_) {} }, 1000);
+}).catch(err=>{
+  console.error('测试启动失败:',err);
+  process.exitCode = 2;
+  setTimeout(() => { try { process.exit(2); } catch (_) {} }, 50);
+  setTimeout(() => { try { process.kill(process.pid, 'SIGKILL'); } catch (_) {} }, 1000);
+});

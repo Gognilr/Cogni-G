@@ -387,8 +387,10 @@ contextBridge.exposeInMainWorld('api', {
     getPerformanceReport: () => ipcRenderer.invoke('ml:getPerformanceReport'),
     // P5-4/G4：主动采样建议（GP EI / 纯探索 / 区间+OOD）
     suggestSampling: (opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string }) => ipcRenderer.invoke('ml:suggestSampling', opts),
+    exportExperimentPlanCsv: (input: unknown) => ipcRenderer.invoke('ml:exportExperimentPlanCsv', input),
     // G5：符号回归机理发现（SINDy）
     discoverCorrelations: (target: string, inputs: string[]) => ipcRenderer.invoke('ml:discoverCorrelations', target, inputs),
+    handleDiscoveredFormula: (action: string, payload: unknown) => ipcRenderer.invoke('ml:handleDiscoveredFormula', action, payload),
     clusterInfo: (processCode?: string) => ipcRenderer.invoke('ml:clusterInfo', processCode),
     getFeatureLineage: () => ipcRenderer.invoke('ml:getFeatureLineage'),
     health: () => ipcRenderer.invoke('ml:health'),

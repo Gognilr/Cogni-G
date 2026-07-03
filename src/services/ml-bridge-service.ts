@@ -576,7 +576,10 @@ export class MLBridgeService {
 
   private callMLService<T>(path: string, payload: Record<string, unknown>, customTimeout?: number): Promise<T> {
     const timeout_ms = customTimeout || ML_SERVICE_TIMEOUT;
-    return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const maxAttempts = 3;
+
+    const attempt = (attemptNo: number): Promise<T> => new Promise((resolve, reject) => {
       const request = net.request({
         method: 'POST',
         url: ML_SERVICE_URL + path,
@@ -610,12 +613,20 @@ export class MLBridgeService {
 
       request.on('error', (err) => {
         clearTimeout(timeout);
+        if (attemptNo < maxAttempts && /ERR_EMPTY_RESPONSE|ECONNRESET|ECONNREFUSED|socket hang up/i.test(err.message)) {
+          setTimeout(() => {
+            attempt(attemptNo + 1).then(resolve).catch(reject);
+          }, attemptNo * 250);
+          return;
+        }
         reject(new Error(`ML Service connection error: ${err.message}`));
       });
 
-      request.write(JSON.stringify(payload));
+      request.write(body);
       request.end();
     });
+
+    return attempt(1);
   }
 }
 

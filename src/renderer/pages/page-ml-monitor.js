@@ -14,6 +14,8 @@ var _mlRevJobRunning = false;
 // 与训练高级旋钮（算法/链式多目标/物理基线）收进「高级分析」开关后面。
 var _mlAdvancedMode = false;
 var ML_BASIC_TABS = ['status', 'history', 'predict', 'gainmatrix'];
+var _mlLastSamplingAdjustable = [];
+var _mlDiscoverCandidateStore = [];
 window.mlToggleAdvanced = function() {
   _mlAdvancedMode = !_mlAdvancedMode;
   // 关闭高级时若当前停留在高级 Tab，回落到服务状态
@@ -837,6 +839,7 @@ window.mlSuggestSampling = async function() {
       return;
     }
     var acqLabel = { ei: 'EI（' + t('朝质量目标进步') + '）', explore: t('纯探索（最大不确定性）'), interval_ood: t('区间宽+边缘度'), none: '—' }[d.acquisition_used] || d.acquisition_used;
+    _mlLastSamplingAdjustable = (d.adjustable || []).slice(0, 8);
     // #23①：用户选了 EI/纯探索但因数据不足回退 interval_ood 时，显式说明（否则"选了纯探索却同结果"无从解释）
     var fallbackNote = d.fallback_reason
       ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:6px;display:flex;align-items:flex-start;gap:4px">' +
@@ -860,11 +863,41 @@ window.mlSuggestSampling = async function() {
       fallbackNote +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' +
         t('采集函数：') + escapeHtml(acqLabel) + ' · ' + t('候选 {n} 个 · 可调字段 {m} 个', { n: d.n_candidates, m: (d.adjustable || []).length }) +
+        '<button class="btn btn-outline btn-xs" style="margin-left:8px" onclick="mlSamplingExportPlan()">' + t('导出试验表 CSV') + '</button>' +
       '</div>' +
       '<table class="gw-table w-full text-left"><thead><tr>' +
         '<th style="text-align:center">#</th><th>' + t('建议工况组合') + '</th><th style="text-align:right">' + t('信息价值') + '</th><th>' + t('为什么') + '</th><th></th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table>';
   } catch (e) { area.innerHTML = '<div style="color:var(--danger);padding:16px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('生成失败：') + (e.message || '')) + '</div>'; }
+};
+
+window.mlSamplingExportPlan = function() {
+  var fields = (_mlLastSamplingAdjustable || []).slice(0, 4);
+  if (fields.length < 2) {
+    showToast(t('至少需要 2 个可调字段才能生成试验表'), 'warning');
+    return;
+  }
+  var defaults = fields.join(',');
+  showPromptModal(
+    t('输入 2-4 个字段编码，用逗号分隔；系统将按字段安全区间生成 3 水平正交/拉丁超立方 CSV。'),
+    defaults,
+    async function(value) {
+      var codes = String(value || '').split(',').map(function(s) { return s.trim(); }).filter(Boolean).slice(0, 4);
+      if (codes.length < 2) { showToast(t('至少需要 2 个字段'), 'warning'); return; }
+      try {
+        var r = await window.api.ml.exportExperimentPlanCsv({ fields: codes.map(function(code) { return { field_code: code, levels: 3 }; }), maxRows: 100 });
+        if (r && r.ok && r.data && r.data.canceled) { showToast(t('已取消'), 'warning'); return; }
+        if (r && r.ok) {
+          showToast(t('试验表已导出：{n} 行', { n: r.data.rowCount }), 'success');
+        } else {
+          showToast((r && (r.error || r.errorMsg)) || t('导出失败'), 'error');
+        }
+      } catch (e) {
+        showToast(t('导出失败：') + (e.message || ''), 'error');
+      }
+    },
+    defaults
+  );
 };
 
 // 「按此创建任务」：切到任务中心并预填创建任务弹窗的备注
@@ -936,6 +969,18 @@ window.mlDiscoverRun = async function() {
     }
     var cands = d.candidates || [];
     if (!cands.length) { if (res) res.innerHTML = '<div style="color:var(--text-muted);padding:12px">' + t('未发现显著关联式') + '</div>'; return; }
+    _mlDiscoverCandidateStore = cands.map(function(c) {
+      return {
+        target: tgt,
+        inputs: inputs,
+        process_code: _mlCurrentProcessCode || null,
+        formula: c.formula,
+        criterion: c.criterion,
+        train_r2: c.train_r2,
+        cv_r2: c.cv_r2,
+        terms: c.terms || []
+      };
+    });
     var warn = d.small_sample_warning ? '<div style="padding:6px 10px;background:rgba(245,158,11,0.10);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:8px;display:flex;align-items:flex-start;gap:6px">' + icon('alert',{size:13,color:'var(--warning)'}) + '<span>' + t('小样本拟合（n<200），建议仅作线索不作结论') + '</span></div>' : '';
     var cards = cands.map(function(c, i) {
       var terms = (c.terms || []).map(function(tm) { return escapeHtml(tm.term) + '（' + tm.coef + '）'; }).join('，');
@@ -943,6 +988,11 @@ window.mlDiscoverRun = async function() {
         '<div style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(c.formula) + '</div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:4px">' +
           '[' + escapeHtml(c.criterion) + '] ' + t('训练 R²') + ' <b>' + c.train_r2 + '</b> · ' + t('CV R²') + ' <b>' + (c.cv_r2 != null ? c.cv_r2 : '—') + '</b> · ' + t('项') + '：' + terms +
+        '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+          '<button class="btn btn-outline btn-xs" onclick="mlDiscoverHandle(' + i + ', &quot;baseline&quot;)">' + t('采纳为灰箱基线') + '</button>' +
+          '<button class="btn btn-outline btn-xs" onclick="mlDiscoverHandle(' + i + ', &quot;knowledge&quot;)">' + t('存入知识库') + '</button>' +
+          '<button class="btn btn-ghost btn-xs" onclick="mlDiscoverHandle(' + i + ', &quot;discard&quot;)">' + t('丢弃') + '</button>' +
         '</div></div>';
     }).join('');
     // 公式为数学表达式（内嵌字段代号），不改写公式本身，改在下方给出「代号 → 中文名」对照图例
@@ -957,9 +1007,25 @@ window.mlDiscoverRun = async function() {
     if (res) res.innerHTML = warn +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('样本 {n} · 项库 {k} 项 · 候选 {c} 式', { n: d.n_samples, k: d.library_size, c: cands.length }) + '</div>' +
       legendHtml +
-      cards +
-      '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('注：候选式需工程师审核（采纳为灰箱基线/存入知识库的写操作将在后续版本提供）') + '</div>';
+      cards;
   } catch (e) { if (res) res.innerHTML = '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('发现失败：') + (e.message || '')) + '</div>'; }
+};
+
+window.mlDiscoverHandle = async function(index, action) {
+  var cand = _mlDiscoverCandidateStore[index];
+  if (!cand) return;
+  try {
+    var r = await window.api.ml.handleDiscoveredFormula(action, cand);
+    if (r && r.ok) {
+      if (action === 'baseline') showToast(t('已登记为灰箱基线候选；重新训练后生效'), 'success');
+      else if (action === 'knowledge') showToast(t('已存入本地知识库'), 'success');
+      else showToast(t('已丢弃候选式'), 'success');
+    } else {
+      showToast((r && (r.error || r.errorMsg)) || t('操作失败'), 'error');
+    }
+  } catch (e) {
+    showToast(t('操作失败：') + (e.message || ''), 'error');
+  }
 };
 
 window.mlLoadClusterInfo = async function() {

@@ -19,6 +19,97 @@ import { getDatabase } from '../database';
 import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMlRunMode, setMlBuildInProgress, resetMlRestartCount, setMlUserStopped, getMlStatus } from '../bootstrap';
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
+import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
+
+type ExperimentPlanInput = {
+  fields: Array<{ field_code: string; levels?: number; values?: number[] }>;
+  maxRows?: number;
+};
+
+function csvCell(v: unknown): string {
+  const s = String(v ?? '');
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function linspace(lo: number, hi: number, n: number): number[] {
+  if (n <= 1) return [lo];
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(Number((lo + (hi - lo) * i / (n - 1)).toFixed(6)));
+  return out;
+}
+
+export function buildExperimentPlanCsvForTest(
+  input: ExperimentPlanInput,
+  fieldRows?: Record<string, { field_name?: string | null; safe_range_min?: number | null; safe_range_max?: number | null; unit?: string | null }>
+): { csv: string; rowCount: number; mode: 'full_factorial' | 'lhs'; fields: string[] } {
+  const fields = Array.isArray(input?.fields) ? input.fields.slice(0, 4) : [];
+  if (fields.length < 2 || fields.length > 4) throw new Error('请选择 2-4 个参数字段');
+  const maxRows = Math.min(Math.max(parseInt(String(input.maxRows ?? 100), 10) || 100, 4), 500);
+  const axes = fields.map((f) => {
+    const code = String(f.field_code || '').trim();
+    if (!code) throw new Error('field_code 不能为空');
+    let values = Array.isArray(f.values) ? f.values.map(Number).filter((v) => Number.isFinite(v)) : [];
+    if (values.length === 0) {
+      const meta = fieldRows?.[code];
+      const lo = Number(meta?.safe_range_min);
+      const hi = Number(meta?.safe_range_max);
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) throw new Error(`字段 ${code} 缺少有效 safe_range`);
+      const levels = Math.min(Math.max(parseInt(String(f.levels ?? 3), 10) || 3, 2), 5);
+      values = linspace(lo, hi, levels);
+    }
+    values = Array.from(new Set(values.map((v) => Number(v.toFixed(6)))));
+    if (values.length < 2) throw new Error(`字段 ${code} 至少需要 2 个水平`);
+    return { code, values };
+  });
+
+  const productSize = axes.reduce((n, a) => n * a.values.length, 1);
+  const rows: Array<Record<string, number>> = [];
+  if (productSize <= maxRows) {
+    const walk = (idx: number, cur: Record<string, number>) => {
+      if (idx >= axes.length) { rows.push({ ...cur }); return; }
+      const axis = axes[idx];
+      for (const v of axis.values) {
+        cur[axis.code] = v;
+        walk(idx + 1, cur);
+      }
+    };
+    walk(0, {});
+  } else {
+    for (let i = 0; i < maxRows; i++) {
+      const row: Record<string, number> = {};
+      axes.forEach((axis, j) => {
+        row[axis.code] = axis.values[(i + j) % axis.values.length];
+      });
+      rows.push(row);
+    }
+  }
+
+  const headers = ['run_no', ...axes.map((a) => a.code), 'status', 'note'];
+  const lines = [headers.map(csvCell).join(',')];
+  rows.forEach((row, i) => {
+    lines.push([i + 1, ...axes.map((a) => row[a.code]), 'planned', ''].map(csvCell).join(','));
+  });
+  return { csv: lines.join('\n'), rowCount: rows.length, mode: productSize <= maxRows ? 'full_factorial' : 'lhs', fields: axes.map((a) => a.code) };
+}
+
+function readDiscoveredFormulaRegistry(): unknown[] {
+  const raw = settingsRepository.get('ml_discovered_formula_registry');
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendDiscoveredFormulaRegistry(entry: Record<string, unknown>): Record<string, unknown> {
+  const rows = readDiscoveredFormulaRegistry();
+  const saved = { ...entry, id: `formula_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, saved_at: new Date().toISOString() };
+  rows.unshift(saved);
+  settingsRepository.set('ml_discovered_formula_registry', JSON.stringify(rows.slice(0, 200)));
+  return saved;
+}
 
 /**
  * ADV-5 / P6-1：按特征列名后缀归类其谱系来源与变换方式，供 feature_lineage 登记。
@@ -812,6 +903,99 @@ export function registerMlHandlers(ctx: IpcContext): void {
       return ipcOk(await mlBridgeService.discoverCorrelations(target, inputs));
     } catch (e) {
       return ipcErr('DISCOVER_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('ml:exportExperimentPlanCsv', async (_event, input: ExperimentPlanInput) => {
+    try {
+      const db = getDatabase();
+      const codes = (Array.isArray(input?.fields) ? input.fields : [])
+        .map((f) => String(f.field_code || '').trim())
+        .filter(Boolean);
+      if (codes.length < 2 || codes.length > 4) return ipcErr('INVALID_PARAM', '请选择 2-4 个参数字段');
+      const placeholders = codes.map(() => '?').join(',');
+      const rows = db.prepare(
+        `SELECT field_code, field_name, unit, safe_range_min, safe_range_max FROM field_dictionary WHERE field_code IN (${placeholders})`
+      ).all(...codes) as Array<{ field_code: string; field_name: string | null; unit: string | null; safe_range_min: number | null; safe_range_max: number | null }>;
+      const meta: Record<string, { field_name?: string | null; safe_range_min?: number | null; safe_range_max?: number | null; unit?: string | null }> = {};
+      for (const r of rows) meta[r.field_code] = r;
+      const plan = buildExperimentPlanCsvForTest(input, meta);
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: '导出试验表 CSV',
+        defaultPath: path.join(process.env.USERPROFILE || process.cwd(), 'Desktop', 'experiment_plan_' + new Date().toISOString().slice(0, 10) + '.csv'),
+        filters: [{ name: 'CSV 表格', extensions: ['csv'] }],
+      });
+      if (canceled || !filePath) return ipcOk({ canceled: true });
+      fs.writeFileSync(filePath, '\uFEFF' + plan.csv, 'utf8');
+      auditRepository.writeAuditLog({
+        action_code: 'ML_EXPERIMENT_PLAN_EXPORTED',
+        action_target_type: 'ml',
+        action_target_id: 0,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ path: path.basename(filePath), rowCount: plan.rowCount, mode: plan.mode, fields: plan.fields }),
+      });
+      return ipcOk({ ...plan, path: filePath });
+    } catch (e) {
+      return ipcErr('EXPERIMENT_PLAN_EXPORT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('ml:handleDiscoveredFormula', (_event, action: 'baseline' | 'knowledge' | 'discard', payload: Record<string, unknown>) => {
+    try {
+      const target = String(payload?.target || '').trim();
+      const formula = String(payload?.formula || '').trim();
+      const inputs = Array.isArray(payload?.inputs) ? payload.inputs.map(String).filter(Boolean) : [];
+      if (!target || !formula) return ipcErr('INVALID_PARAM', '缺少目标或公式');
+      const baseEntry = {
+        action,
+        target,
+        inputs,
+        formula,
+        criterion: payload?.criterion ?? null,
+        train_r2: payload?.train_r2 ?? null,
+        cv_r2: payload?.cv_r2 ?? null,
+        terms: Array.isArray(payload?.terms) ? payload.terms : [],
+        process_code: payload?.process_code ?? null,
+      };
+      if (action === 'knowledge') {
+        const doc = localKnowledgeRepository.addDoc({
+          doc_type: 'other',
+          doc_class: 'plant_doc',
+          title: `机理发现候选式：${target}`,
+          related_field_codes: [target, ...inputs],
+          citation_label: '[ML-SINDy]',
+          content_full: [
+            `目标字段：${target}`,
+            `候选输入：${inputs.join(', ') || '无'}`,
+            `公式：${formula}`,
+            `准则：${payload?.criterion ?? ''}`,
+            `训练R2：${payload?.train_r2 ?? ''}`,
+            `CV R2：${payload?.cv_r2 ?? ''}`,
+            '',
+            '说明：本条由本地机理发现生成，仅作为工程师复核线索。'
+          ].join('\n'),
+        });
+        appendDiscoveredFormulaRegistry({ ...baseEntry, knowledge_doc_uuid: doc.doc_uuid });
+        auditRepository.writeAuditLog({
+          action_code: 'ML_DISCOVERED_FORMULA_TO_KNOWLEDGE',
+          action_target_type: 'local_knowledge',
+          action_target_id: doc.id,
+          operator_name: '系统',
+          detail_json: JSON.stringify({ target, formula }),
+        });
+        return ipcOk({ doc_uuid: doc.doc_uuid });
+      }
+      const saved = appendDiscoveredFormulaRegistry({ ...baseEntry, status: action === 'baseline' ? 'adopted_baseline_candidate' : 'discarded' });
+      auditRepository.writeAuditLog({
+        action_code: action === 'baseline' ? 'ML_DISCOVERED_FORMULA_ADOPTED' : 'ML_DISCOVERED_FORMULA_DISCARDED',
+        action_target_type: 'ml',
+        action_target_id: 0,
+        operator_name: '系统',
+        detail_json: JSON.stringify({ target, formula, registry_id: saved.id }),
+      });
+      return ipcOk({ registry_entry: saved, needs_retrain: action === 'baseline' });
+    } catch (e) {
+      return ipcErr('DISCOVER_FORMULA_ACTION_FAILED', (e as Error).message);
     }
   });
 
