@@ -79,6 +79,56 @@ export interface HistorianMappingTemplate {
   last_used_at: string | null;
 }
 
+/**
+ * #13 测试/生产同源工具：求扁平样本键归属工艺。
+ * 支持 `{field}__std` 派生列，且只剥最后一段 `__suffix`，避免误伤 `pc__field` 命名空间。
+ */
+export function keyProcessForTest(key: string, fp: Map<string, string | null>): string | null {
+  if (fp.has(key)) return fp.get(key) ?? null;
+  const idx = key.lastIndexOf('__');
+  if (idx > 0) {
+    const base = key.slice(0, idx);
+    if (fp.has(base)) return fp.get(base) ?? null;
+  }
+  return null;
+}
+
+/**
+ * #13 测试/生产同源工具：将一条样本按字段工艺分桶。
+ * 跨工艺时，NULL 归属字段视为共享字段并入每个工艺桶。
+ */
+export function splitSampleByProcessForTest(
+  sample: Record<string, unknown>,
+  fp: Map<string, string | null>
+): Map<string | undefined, Record<string, unknown>> {
+  const meta: Record<string, unknown> = {};
+  const dataKeys: string[] = [];
+  for (const k of Object.keys(sample)) {
+    if (k.startsWith('_')) meta[k] = sample[k];
+    else dataKeys.push(k);
+  }
+  const procs = new Set<string>();
+  for (const k of dataKeys) {
+    const p = keyProcessForTest(k, fp);
+    if (p) procs.add(p);
+  }
+  const buckets = new Map<string | undefined, Record<string, unknown>>();
+  if (procs.size <= 1) {
+    const only = procs.size === 1 ? [...procs][0] : undefined;
+    buckets.set(only, { ...sample });
+    return buckets;
+  }
+  for (const p of procs) {
+    const b: Record<string, unknown> = { ...meta };
+    for (const k of dataKeys) {
+      const kp = keyProcessForTest(k, fp);
+      if (kp === p || kp === null) b[k] = sample[k];
+    }
+    buckets.set(p, b);
+  }
+  return buckets;
+}
+
 export interface HistorianMappingTemplateInput {
   template_name: string;
   header_sig?: string;
@@ -915,10 +965,7 @@ export class HistorianImportService {
    * 末段 `__suffix`（如 `__std`）按基字段查（兼容 #8 改名前缀 `pc__field` 含 `__` 的情形）。
    */
   private keyProcess(key: string, fp: Map<string, string | null>): string | null {
-    if (fp.has(key)) return fp.get(key) ?? null;
-    const idx = key.lastIndexOf('__');
-    if (idx > 0) { const base = key.slice(0, idx); if (fp.has(base)) return fp.get(base) ?? null; }
-    return null;
+    return keyProcessForTest(key, fp);
   }
 
   /**
@@ -931,23 +978,7 @@ export class HistorianImportService {
     sample: Record<string, unknown>,
     fp: Map<string, string | null>
   ): Map<string | undefined, Record<string, unknown>> {
-    const meta: Record<string, unknown> = {};
-    const dataKeys: string[] = [];
-    for (const k of Object.keys(sample)) { if (k.startsWith('_')) meta[k] = sample[k]; else dataKeys.push(k); }
-    const procs = new Set<string>();
-    for (const k of dataKeys) { const p = this.keyProcess(k, fp); if (p) procs.add(p); }
-    const buckets = new Map<string | undefined, Record<string, unknown>>();
-    if (procs.size <= 1) {
-      const only = procs.size === 1 ? [...procs][0] : undefined;
-      buckets.set(only, { ...sample });
-      return buckets;
-    }
-    for (const p of procs) {
-      const b: Record<string, unknown> = { ...meta };
-      for (const k of dataKeys) { const kp = this.keyProcess(k, fp); if (kp === p || kp === null) b[k] = sample[k]; }
-      buckets.set(p, b);
-    }
-    return buckets;
+    return splitSampleByProcessForTest(sample, fp);
   }
 
   listWindows(batchId?: number, status?: string, processCode?: string | null): SteadyWindow[] {

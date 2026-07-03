@@ -28,7 +28,7 @@ function clampPageLimit(limit: unknown, fallback: number): number {
  *   dt = sample_interval_mins（缺失/非正回退 120 分钟，与 DB 列默认一致）。
  * 任一输入缺失/非有限则不产出对应列——由 schema 对齐时中位数填充（新旧模型混用守卫已覆盖）。
  */
-function computeProcessDerivativeFeatures(r: {
+export function computeProcessDerivativeFeatures(r: {
   field_code: string;
   actual_value: number | null;
   current_value: number | null;

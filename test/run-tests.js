@@ -6444,6 +6444,181 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S100 待测试追踪表离线收口批次 #1 ════════════════════════════════════
+  section('S100 待测试追踪表离线收口 #1（#8 / #13 / P6-1 / P0-A4）');
+  {
+    await t('S100-1 #8 cloneWithProcessPrefix 深拷贝改名并闭合引用', () => {
+      assert(packSvc && packSvc.cloneWithProcessPrefix, 'cloneWithProcessPrefix 未导出');
+      const pack = {
+        manifest: { pack_id: 'src-pack', pack_name: '源包', process_code: 'src', schema_version: 1 },
+        payload: {
+          area_defs: [{ area_code: 'A1', area_name: '区', process_code: 'src' }],
+          stage_defs: [{ stage_code: 'S1', area_code: 'A1', stage_name: '段', process_code: 'src' }],
+          field_dictionary: [{ field_code: 'temp', field_name: '温度', process_code: 'src' }],
+          field_classification: [{ field_code: 'temp', classification: 'A' }],
+          industrial_limits: [{ param_code: 'temp', min_value: 0, max_value: 100 }],
+          constraint_rules: [
+            { rule_code: 'R1', target_scope_type: 'metric', target_scope_code: 'temp' },
+            { rule_code: 'R2', target_scope_type: 'equipment_class', target_scope_code: 'furnace' },
+          ],
+          product_defs: [{ product_code: 'P1', metrics: [{ field_code: 'prod_q' }] }],
+          raw_material_catalog: [{ material_code: 'M1', metrics: [{ field_code: 'raw_q' }] }],
+          graph_nodes: [{ node_id: 'N1', node_code: 'U101', parent_area_code: 'A1', parent_stage_code: 'S1', linked_field_code: 'temp', equipment_class: 'furnace', process_code: 'src' }],
+          graph_edges: [{ edge_id: 'E1', from_node: 'N1', to_node: 'N2', linked_flow_field_code: 'flow' }],
+          node_metrics: [{ node_id: 'N1', field_code: 'temp' }],
+          cycle_types: [{ cycle_type_code: 'shared_cycle' }],
+        },
+      };
+      const cloned = packSvc.cloneWithProcessPrefix(pack, 'fcc2', 'FCC 副本');
+      assertEq(cloned.manifest.process_code, 'fcc2');
+      assertEq(cloned.payload.area_defs[0].area_code, 'fcc2__A1');
+      assertEq(cloned.payload.stage_defs[0].area_code, 'fcc2__A1');
+      assertEq(cloned.payload.field_dictionary[0].field_code, 'fcc2__temp');
+      assertEq(cloned.payload.graph_nodes[0].parent_stage_code, 'fcc2__S1');
+      assertEq(cloned.payload.graph_nodes[0].linked_field_code, 'fcc2__temp');
+      assertEq(cloned.payload.graph_nodes[0].equipment_class, 'furnace', '共享 equipment_class 不前缀');
+      assertEq(cloned.payload.graph_edges[0].from_node, 'fcc2__N1');
+      assertEq(cloned.payload.node_metrics[0].node_id, 'fcc2__N1');
+      assertEq(cloned.payload.node_metrics[0].field_code, 'fcc2__temp');
+      assertEq(cloned.payload.constraint_rules[0].target_scope_code, 'fcc2__temp');
+      assertEq(cloned.payload.constraint_rules[1].target_scope_code, 'furnace', '非私有码 scope 不前缀');
+      assertEq(cloned.payload.cycle_types[0].cycle_type_code, 'shared_cycle', '共享周期类型不前缀');
+      assertEq(pack.payload.area_defs[0].area_code, 'A1', '原包不应被污染');
+    });
+
+    await t('S100-2 #13 keyProcess 支持 __std 且不误伤 pc__field 命名空间', () => {
+      const hist = require(path.join(R, 'dist/services/historian-import-service'));
+      assert(hist.keyProcessForTest && hist.splitSampleByProcessForTest, 'historian helper 未导出');
+      const fp = new Map([
+        ['temp', 'needle_coke'],
+        ['fcc2__reactor_temp', 'fcc2'],
+        ['shared_pressure', null],
+      ]);
+      assertEq(hist.keyProcessForTest('temp', fp), 'needle_coke');
+      assertEq(hist.keyProcessForTest('temp__std', fp), 'needle_coke');
+      assertEq(hist.keyProcessForTest('fcc2__reactor_temp__std', fp), 'fcc2');
+      assertEq(hist.keyProcessForTest('unknown__std', fp), null);
+    });
+
+    await t('S100-3 #13 splitSampleByProcess 跨工艺分桶保留元字段与共享字段', () => {
+      const hist = require(path.join(R, 'dist/services/historian-import-service'));
+      const fp = new Map([
+        ['temp', 'needle_coke'],
+        ['temp__std', 'needle_coke'],
+        ['fcc2__reactor_temp', 'fcc2'],
+        ['shared_pressure', null],
+      ]);
+      const buckets = hist.splitSampleByProcessForTest({
+        _sample_weight: 2,
+        _source: 'unit',
+        temp: 10,
+        temp__std: 0.2,
+        fcc2__reactor_temp: 500,
+        shared_pressure: 1.5,
+      }, fp);
+      assertEq(buckets.size, 2);
+      const nc = buckets.get('needle_coke');
+      const fcc = buckets.get('fcc2');
+      assert(nc && fcc, '应生成两个工艺桶');
+      assertEq(nc._sample_weight, 2);
+      assertEq(nc.temp, 10);
+      assertEq(nc.shared_pressure, 1.5);
+      assert(!Object.prototype.hasOwnProperty.call(nc, 'fcc2__reactor_temp'), 'needle_coke 桶不应含 fcc 字段');
+      assertEq(fcc.fcc2__reactor_temp, 500);
+      assertEq(fcc.shared_pressure, 1.5);
+      assert(!Object.prototype.hasOwnProperty.call(fcc, 'temp'), 'fcc 桶不应含 needle 字段');
+      const single = hist.splitSampleByProcessForTest({ _source: 'single', temp: 1, shared_pressure: 2 }, fp);
+      assertEq(single.size, 1);
+      assert(single.has('needle_coke'), '单工艺样本保持单桶');
+      const none = hist.splitSampleByProcessForTest({ _source: 'none', shared_pressure: 2 }, fp);
+      assert(none.has(undefined), '全共享字段样本走默认桶');
+    });
+
+    await t('S100-4 P6-1 computeProcessDerivativeFeatures 数值与边界契约', () => {
+      const taskMod = require(path.join(R, 'dist/repositories/task-repository'));
+      assert(taskMod.computeProcessDerivativeFeatures, 'computeProcessDerivativeFeatures 未导出');
+      const out = taskMod.computeProcessDerivativeFeatures({
+        field_code: 'temp',
+        actual_value: 101,
+        current_value: 106,
+        value_t_minus_1: 100,
+        value_t_minus_2: 94,
+        setpoint_value: 110,
+        sample_interval_mins: 3,
+      });
+      assertEq(out.temp__rate, 2);
+      assertEq(out.temp__accel, 0);
+      assertEq(out.temp__dev, 9);
+      const fallback = taskMod.computeProcessDerivativeFeatures({
+        field_code: 'p',
+        actual_value: 12,
+        current_value: null,
+        value_t_minus_1: 0,
+        value_t_minus_2: null,
+        setpoint_value: null,
+        sample_interval_mins: 0,
+      });
+      assertEq(fallback.p__rate, 0.1, 'dt<=0 应回退 120');
+      assert(!Object.prototype.hasOwnProperty.call(fallback, 'p__accel'), '缺 t2 不产 accel');
+      assert(!Object.prototype.hasOwnProperty.call(fallback, 'p__dev'), '缺 setpoint 不产 dev');
+      const bad = taskMod.computeProcessDerivativeFeatures({
+        field_code: 'bad',
+        actual_value: Number.NaN,
+        current_value: Infinity,
+        value_t_minus_1: 1,
+        value_t_minus_2: 1,
+        setpoint_value: 2,
+        sample_interval_mins: 1,
+      });
+      assertEq(Object.keys(bad).length, 0, 'NaN/Infinity 不产出导数列');
+    });
+
+    await t('S100-5 P0-A4 EventRepository task/device/time 过滤与 update/delete', () => {
+      const { eventRepository } = require(path.join(R, 'dist/repositories/event-repository'));
+      const task = taskRepo.createTask({
+        task_name: 'S100 事件任务',
+        task_type: 'current_optimization',
+        task_source: 'manual',
+        confidentiality_level: 'normal',
+        creator_name: '自动测试',
+        target_summary: '事件测试',
+      });
+      const evTask = eventRepository.create({
+        task_id: task.id,
+        event_type: 'feed_change',
+        severity: 'warning',
+        started_at: '2026-01-01T01:00:00',
+        ended_at: null,
+        affected_node_ids_json: JSON.stringify(['N1']),
+        description: '任务事件',
+        source: 'test',
+        created_by: 'tester',
+      });
+      const evDev = eventRepository.create({
+        task_id: null,
+        event_type: 'power_dip',
+        severity: 'critical',
+        started_at: '2026-01-01T01:30:00',
+        ended_at: null,
+        affected_node_ids_json: null,
+        description: '装置级事件',
+        source: 'test',
+        created_by: 'tester',
+      });
+      const ownOnly = eventRepository.list({ taskId: task.id, includeDeviceLevel: false });
+      assert(ownOnly.some(e => e.event_id === evTask.event_id), '应含任务事件');
+      assert(!ownOnly.some(e => e.event_id === evDev.event_id), '不含装置级事件');
+      const withDevice = eventRepository.list({ taskId: task.id, includeDeviceLevel: true, fromTime: '2026-01-01T00:30:00', toTime: '2026-01-01T02:00:00' });
+      assert(withDevice.some(e => e.event_id === evTask.event_id), 'includeDeviceLevel 含任务事件');
+      assert(withDevice.some(e => e.event_id === evDev.event_id), 'includeDeviceLevel 含装置级事件');
+      const updated = eventRepository.update(evTask.event_id, { severity: 'critical', description: '已更新' });
+      assertEq(updated.severity, 'critical');
+      assertEq(eventRepository.getTaskIdForEvent(evTask.event_id), task.id);
+      eventRepository.delete(evTask.event_id);
+      assertEq(eventRepository.getById(evTask.event_id), null);
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}
