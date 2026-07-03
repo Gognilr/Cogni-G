@@ -523,6 +523,10 @@ contextBridge.exposeInMainWorld('api', {
     listFieldLinks:  ()                                         => ipcRenderer.invoke('econ:listFieldLinks'),
     upsertFieldLink: (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertFieldLink', params, token),
     deleteFieldLink: (fieldCode: string, token?: string)        => ipcRenderer.invoke('econ:deleteFieldLink', fieldCode, token),
+    listCarbonFactors:  ()                                      => ipcRenderer.invoke('econ:listCarbonFactors'),
+    upsertCarbonFactor: (params: unknown, token?: string)       => ipcRenderer.invoke('econ:upsertCarbonFactor', params, token),
+    deleteCarbonFactor: (energyType: string, token?: string)    => ipcRenderer.invoke('econ:deleteCarbonFactor', energyType, token),
+    carbonTask:          (taskId: number, bookId?: number)      => ipcRenderer.invoke('econ:carbonTask', taskId, bookId),
   },
   // V4.0 B 模块：研发放大推演（写操作需 Capability Token op=scaleup.edit）
   scaleup: {
@@ -533,6 +537,7 @@ contextBridge.exposeInMainWorld('api', {
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
+    assessEcon: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessEcon', params, token),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {

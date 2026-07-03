@@ -3,8 +3,9 @@
  *
  * 本文件当前承载：
  *   B1 项目/三级档案 CRUD（写需 scaleup.edit）
- *   B2 scaleup:run（写 scaleup_runs，需 scaleup.edit）/ scaleup:listRuns（免）。
- * B3 风险、B4 经济、B5 拓扑差异由后续卡片在此续写。
+ *   B2 scaleup:run（写 scaleup_runs，需 scaleup.edit）/ scaleup:listRuns（免）
+ *   B4 scaleup:assessEcon（写 scaleup_runs.econ_json，需 scaleup.edit）。
+ * B3 风险、B5 拓扑差异由后续卡片在此续写。
  *
  * 鉴权：写操作走独立会话级 op `scaleup.edit`（仿 event.edit，8h reusable），
  *   不复用离页即失效的 graph.edit（复核方案 §5.0.2）。
@@ -131,6 +132,23 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
       return ipcOk(scaleupService.listRuns(pid));
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  /** B4：放大经济性评估（写 econ_json，需 scaleup.edit；价格/毛利仅本地展示） */
+  ipcMain.handle('scaleup:assessEcon', (_event, params: unknown, token?: string) => {
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(scaleupService.assessEcon(params as {
+        run_id?: number;
+        book_id?: unknown;
+        investment_cny?: unknown;
+        annual_factor?: unknown;
+      }));
+    } catch (e) {
+      return ipcErr('ECON_FAILED', (e as Error).message);
     }
   });
 }

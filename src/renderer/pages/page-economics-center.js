@@ -1,5 +1,5 @@
 // ============================================================
-// 经济效益推演中心 — 承载 A1–A8（当前实现 A1/A2/A3/A4/A5 地基）
+// 经济效益推演中心 — 承载 A1–A8（当前实现 A1/A2/A3/A4/A5/A8 地基）
 // 依赖: app.js 核心工具（t / escapeHtml / icon / showToast / showModal /
 //       closeModal / requestCapabilityToken / getPageContentEl）
 // ⚠ 安全红线：econ_prices.unit_price 及派生成本/毛利属 C 级商业机密，仅本地展示，绝不外发。
@@ -22,7 +22,7 @@ async function ensureEconToken() {
 }
 
 // ── 页面状态 ──
-var _econTab = 'overview';     // overview / energy / whatif / substitution / books / items
+var _econTab = 'overview';     // overview / energy / carbon / whatif / substitution / books / items
 var _econTaskId = null;        // 当前核算任务
 var _econActiveBookId = null;  // 当前选中的账套（价格明细面板）
 var _econWhatIfFields = [];
@@ -54,6 +54,7 @@ async function renderEconomicsCenter() {
   var tabs = [
     { id: 'overview', label: t('核算总览') },
     { id: 'energy', label: t('能耗成本') },
+    { id: 'carbon', label: t('碳排核算') },
     { id: 'whatif', label: t('What-if') },
     { id: 'substitution', label: t('原料替代') },
   ];
@@ -79,6 +80,7 @@ async function renderEconomicsCenter() {
 
   if (_econTab === 'overview') await _econRenderOverview();
   else if (_econTab === 'energy') await _econRenderEnergy();
+  else if (_econTab === 'carbon') await _econRenderCarbon();
   else if (_econTab === 'whatif') await _econRenderWhatIf();
   else if (_econTab === 'substitution') await _econRenderSubstitution();
   else if (_econTab === 'books') await _econRenderBooks();
@@ -159,6 +161,10 @@ function _econQty(value) {
 
 function _econShortHash(hash) {
   return (hash || '').slice(0, 12);
+}
+
+function _econJsArg(value) {
+  return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
 }
 
 function _econBoundaryNotice() {
@@ -356,7 +362,139 @@ async function _econRenderEnergy() {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// Tab 0c · What-if 利润推演（A4）
+// Tab 0c · 碳排核算（A8）
+// ════════════════════════════════════════════════════════════════════════════
+async function _econRenderCarbon() {
+  var host = document.getElementById('econTabBody');
+  if (!host) return;
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  var tasks = await _econLoadTasks();
+  if (!tasks.length) {
+    host.innerHTML = gwEmpty({ icon: 'list', title: t('暂无可核算任务'), desc: t('先在分析任务中心创建并录入任务数据') });
+    return;
+  }
+  var picker = _econTaskPickerHtml(tasks);
+  var carbonRes = null, factorRes = null;
+  try { carbonRes = await window.api.econ.carbonTask(_econTaskId); } catch (e) { carbonRes = null; }
+  try { factorRes = await window.api.econ.listCarbonFactors(); } catch (e) { factorRes = null; }
+  var carbon = _econUnwrap(carbonRes);
+  var factors = _econUnwrap(factorRes) || [];
+  if (!carbon) {
+    host.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' + picker +
+      '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button></div>' +
+      gwEmpty({ icon: 'leaf', title: t('碳排核算失败'), desc: _econErrMsg(carbonRes, t('无法读取碳排核算结果')) });
+    return;
+  }
+  var maxKg = (carbon.lines || []).reduce(function(m, line) { return Math.max(m, line.kgCo2 || 0); }, 0);
+  var lineRows = (carbon.lines || []).length ? carbon.lines.map(function(line) {
+    var pct = maxKg > 0 ? Math.max(4, Math.round((line.kgCo2 || 0) / maxKg * 100)) : 0;
+    return '<tr>' +
+      '<td>' + escapeHtml(line.name || line.energy_type || '-') + '</td>' +
+      '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '-') + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econQty(line.qty) + '</td>' +
+      '<td>' + escapeHtml(line.unit || '-') + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + (line.factor_kgco2_per_unit == null ? '-' : escapeHtml(String(line.factor_kgco2_per_unit))) + '</td>' +
+      '<td style="min-width:160px"><div style="height:8px;border-radius:4px;background:var(--bg-tertiary);overflow:hidden"><div style="height:8px;width:' + pct + '%;background:var(--accent)"></div></div></td>' +
+      '<td class="mono-num" style="text-align:right">' + _econQty(line.kgCo2) + '</td>' +
+    '</tr>';
+  }).join('') : '<tr><td colspan="7" class="gw-table-empty">' + escapeHtml(t('暂无能耗分项')) + '</td></tr>';
+
+  host.innerHTML =
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + picker +
+        '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
+      '</div>' + _econBoundaryNotice() +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px">' +
+      _econKpiCard(t('总碳排'), '<span>' + _econQty(carbon.totalKgCo2) + '</span>', 'kg CO2e', '') +
+      _econKpiCard(t('折合吨碳排'), '<span>' + _econQty(carbon.totalTonCo2) + '</span>', 't CO2e', '') +
+      _econKpiCard(t('碳排分项数'), '<span>' + String((carbon.lines || []).length) + '</span>', t('按能源条目'), '') +
+    '</div>' +
+    '<div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,0.8fr);gap:16px;align-items:start">' +
+      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary)">' +
+        '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('分能源碳排明细')) + '</div>' +
+        '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+          '<th>' + t('能源') + '</th><th>' + t('字段编码') + '</th><th style="text-align:right">' + t('数量') + '</th><th>' + t('单位') + '</th>' +
+          '<th style="text-align:right">' + t('因子') + '</th><th>' + t('占比') + '</th><th style="text-align:right">kg CO2e</th>' +
+        '</tr></thead><tbody>' + lineRows + '</tbody></table></div>' +
+        _econWarningsHtml(carbon.warnings) +
+      '</div>' +
+      _econCarbonFactorsHtml(factors, canManage) +
+    '</div>';
+}
+
+function _econCarbonFactorsHtml(factors, canManage) {
+  var rows = factors.length ? factors.map(function(f) {
+    return '<tr>' +
+      '<td class="mono-num">' + escapeHtml(f.energy_type || '-') + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + escapeHtml(String(f.factor_kgco2_per_unit)) + '</td>' +
+      '<td>' + escapeHtml(f.unit || '-') + '</td>' +
+      '<td>' + escapeHtml(f.source || '-') + '</td>' +
+      '<td style="text-align:right">' + (canManage ? '<button class="gw-btn-outline" onclick="_econShowCarbonFactorModal(\'' + escapeHtml(_econJsArg(f.energy_type)) + '\')">' + icon('edit-3', { size: 12 }) + '</button> ' +
+        '<button class="gw-btn-outline" onclick="_econDeleteCarbonFactor(\'' + escapeHtml(_econJsArg(f.energy_type)) + '\')">' + icon('trash', { size: 12 }) + '</button>' : '-') + '</td>' +
+    '</tr>';
+  }).join('') : '<tr><td colspan="5" class="gw-table-empty">' + escapeHtml(t('暂无碳排因子')) + '</td></tr>';
+  return '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary)">' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+      '<div style="font-weight:600">' + escapeHtml(t('碳排因子')) + '</div><span style="flex:1"></span>' +
+      (canManage ? '<button class="gw-btn primary" onclick="_econShowCarbonFactorModal()">' + icon('plus', { size: 12 }) + ' ' + t('新增因子') + '</button>' : '') +
+    '</div>' +
+    '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
+      '<th>energy_type</th><th style="text-align:right">kg CO2e/unit</th><th>' + t('单位') + '</th><th>' + t('来源') + '</th><th style="text-align:right">' + t('操作') + '</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+  '</div>';
+}
+
+window._econShowCarbonFactorModal = async function(energyType) {
+  var factors = [];
+  try { factors = _econUnwrap(await window.api.econ.listCarbonFactors()) || []; } catch (e) { factors = []; }
+  var row = energyType ? factors.find(function(f) { return f.energy_type === energyType; }) : null;
+  var body =
+    '<div class="form-group"><label class="form-label">energy_type</label><input id="cfEnergyType" class="form-input" value="' + escapeHtml(row ? row.energy_type : '') + '"' + (row ? ' disabled' : '') + '></div>' +
+    '<div class="form-group"><label class="form-label">' + t('因子') + '</label><input id="cfFactor" class="form-input" type="number" step="0.000001" value="' + escapeHtml(row ? String(row.factor_kgco2_per_unit) : '') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('单位') + '</label><input id="cfUnit" class="form-input" value="' + escapeHtml(row ? (row.unit || '') : 'kWh') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('来源') + '</label><textarea id="cfSource" class="form-textarea">' + escapeHtml(row ? (row.source || '') : '') + '</textarea></div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="_econSaveCarbonFactor()">' + t('保存') + '</button>';
+  showModal(row ? t('编辑碳排因子') : t('新增碳排因子'), body, footer);
+};
+
+window._econSaveCarbonFactor = async function() {
+  var energyType = (document.getElementById('cfEnergyType') || {}).value || '';
+  var factor = parseFloat(String((document.getElementById('cfFactor') || {}).value || ''));
+  var unit = (document.getElementById('cfUnit') || {}).value || '';
+  var source = (document.getElementById('cfSource') || {}).value || '';
+  if (!energyType.trim()) { showToast(t('能源类型不能为空'), 'error'); return; }
+  if (!isFinite(factor) || factor < 0) { showToast(t('因子必须是非负数字'), 'error'); return; }
+  if (!unit.trim()) { showToast(t('单位不能为空'), 'error'); return; }
+  var tok = await ensureEconToken();
+  if (!tok) return;
+  var res = await window.api.econ.upsertCarbonFactor({
+    energy_type: energyType.trim(),
+    factor_kgco2_per_unit: factor,
+    unit: unit.trim(),
+    source: source
+  }, tok);
+  if (!_econUnwrap(res)) { showToast(_econErrMsg(res, t('保存失败')), 'error'); return; }
+  closeModal();
+  showToast(t('保存成功'), 'success');
+  renderEconomicsCenter();
+};
+
+window._econDeleteCarbonFactor = function(energyType) {
+  showConfirmModal(t('确定删除该碳排因子吗？'), async function() {
+    var tok = await ensureEconToken();
+    if (!tok) return;
+    var res = await window.api.econ.deleteCarbonFactor(energyType, tok);
+    if (!_econUnwrap(res)) { showToast(_econErrMsg(res, t('删除失败')), 'error'); return; }
+    closeModal();
+    showToast(t('删除成功'), 'success');
+    renderEconomicsCenter();
+  });
+};
+
+// ════════════════════════════════════════════════════════════════════════════
+// Tab 0d · What-if 利润推演（A4）
 // ════════════════════════════════════════════════════════════════════════════
 async function _econRenderWhatIf() {
   var host = document.getElementById('econTabBody');

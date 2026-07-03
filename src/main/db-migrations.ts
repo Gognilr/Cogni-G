@@ -88,6 +88,20 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_econ_material_alt_item ON econ_material_alternatives(item_code, updated_at)`,
     ],
   },
+  {
+    version: 5,
+    label: 'V4.0 A8 碳排因子表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS econ_carbon_factors (
+        energy_type            TEXT PRIMARY KEY,
+        factor_kgco2_per_unit  REAL NOT NULL,
+        unit                   TEXT NOT NULL,
+        source                 TEXT,
+        updated_at             TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_econ_carbon_factors_updated ON econ_carbon_factors(updated_at)`,
+    ],
+  },
 ];
 
 /**

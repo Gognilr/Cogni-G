@@ -7,6 +7,7 @@
  *   A6/A7 经济寻优提交（optimizeSubmit，进度轮询复用现有 ml:reverseInferStatus|Cancel）
  *   A3 账套 CRUD（写操作统一走 econ.edit token）
  *   A5 原料替代候选 CRUD + 经济评估（候选价格 C 级，仅本地）
+ *   A8 碳排核算与碳因子管理（碳因子写需 econ.edit）
  *   C4 黄金批次经济增强（动态计算，不改 golden_batches 表结构）
  *
  * ⚠️ 与既有 economics:*（H4 字段系数，graph.edit）并存不合并——见复核方案 §5.0.2 三条禁令。
@@ -21,6 +22,7 @@ import { economicCalcService } from '../../services/economic-calc-service';
 import { econOptimizerService, EconOptimizeOptions } from '../../services/econ-optimizer-service';
 import { whatIfService } from '../../services/whatif-service';
 import { materialSubstitutionService } from '../../services/material-substitution-service';
+import { carbonAccountingService } from '../../services/carbon-accounting-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -263,6 +265,58 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       return ipcOk({ book_id: id, item_code: code, deleted: true });
     } catch (e) {
       return ipcErr('DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // A8 · 碳排与绿色工厂核算。能耗量来自 A2 energy_lines；碳因子写需 econ.edit。
+  // ══════════════════════════════════════════════════════════════════════════
+
+  ipcMain.handle('econ:listCarbonFactors', () => {
+    try {
+      return ipcOk(carbonAccountingService.listFactors());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('econ:upsertCarbonFactor', (_event, params: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(carbonAccountingService.upsertFactor(params as {
+        energy_type?: string;
+        factor_kgco2_per_unit?: unknown;
+        unit?: string;
+        source?: string | null;
+      }));
+    } catch (e) {
+      return ipcErr('UPSERT_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('econ:deleteCarbonFactor', (_event, energyType: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    const key = (typeof energyType === 'string') ? energyType.trim() : '';
+    if (!key) return ipcErr('INVALID_PARAM', 'energy_type 不能为空');
+    try {
+      return ipcOk(carbonAccountingService.deleteFactor(key));
+    } catch (e) {
+      return ipcErr('DELETE_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('econ:carbonTask', (_event, taskId: unknown, bookId?: unknown) => {
+    const tid = parseInt(String(taskId), 10);
+    if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
+    if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    try {
+      return ipcOk(carbonAccountingService.carbonForTask(tid, bid));
+    } catch (e) {
+      return ipcErr('CARBON_FAILED', (e as Error).message);
     }
   });
 

@@ -396,3 +396,19 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. B2 在线端到端 S81 仍因本机 `ml_server` 离线跳过；B1 不新增 ML 依赖。
 2. B3/B4/B5 仍按 list.md 分工待领，其中 B3/B5 标注 ⚠，领取前需匹配模型要求。
+
+### 2026-07-03 · B4 放大经济性评估（Codex）
+
+**改动文件**：
+- **服务**：`src/services/scaleup-service.ts` 新增 `assessEcon()`。读取 B2 `scaleup_runs.predict_json` 中每个目标字段的 `mean`，作为内存覆盖传给 `economicCalcService.calcWithOverrides()`，不写回任务值；目标工艺优先取 `to_level.process_code`，缺省回退 `from_level.process_code`；同工艺启用黄金批次作为现产对照，取毛利最高者计算 `vsCurrentMargin`。
+- **ROI 口径**：`investment_cny` 与 `annual_factor` 由用户输入，`annualized_margin_delta = vsCurrentMargin × annual_factor`，`roi = annualized_margin_delta / investment_cny`；缺投资或缺黄金批次时降级为 null + warning，不伪造财务结论。评估结果写回 `scaleup_runs.econ_json`，价格/成本/毛利仍仅本地留痕。
+- **IPC/preload**：`src/main/ipc/scaleup.ts` 新增 `scaleup:assessEcon`，写 `econ_json` 需 `scaleup.edit` token；`src/main/preload.ts` 暴露 `window.api.scaleup.assessEcon()`。
+- **前端**：`src/renderer/pages/page-scaleup-center.js` 新增「经济性」Tab，支持选择推演记录、价格账套、改造投资和年化系数，展示放大级毛利、产品收入、原料/能耗成本、现产对照毛利、差额、ROI、回收期提示和降级 warning；页面常驻“边际估算，不替代财务核算；价格、成本和毛利仅本地留存”声明。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 B4 页面文案；`test/run-tests.js` 新增 S83 两例，覆盖预测量覆盖产品/能耗、现产差额/ROI、`econ_json` 写回，以及无黄金批次时的降级。
+- **状态源**：`docs/V4.0/list.md` B4 更新为 ✅，总进度更新为 14/20。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **496/0/14**（S83 两例全绿，ML 离线段按预期 skip）+ `i18n:check` 0 缺失/0 待译 + `design:lint` 通过（报告模式）。
+
+**遗留**：
+1. B4 当前以已落库 B2 推演记录为输入，不新增 ML 在线依赖；S81 在线段仍需 ML 服务在线后单独跑。
+2. 投资回收期按用户输入年化系数估算，尚未接入企业财务口径；页面与结果均保留边界声明。

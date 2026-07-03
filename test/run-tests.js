@@ -5218,6 +5218,90 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S83 V4.0 B4 放大经济性评估 ═══════════════════════════════════════════
+  section('S83 V4.0 B4 放大经济性评估（预测量覆盖 / 现产对照 / ROI / econ_json）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleupSvc83 = null;
+    try { ({ scaleupService: scaleupSvc83 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleupSvc83 || !taskRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S83 依赖缺失');
+    } else {
+      const stamp83 = Date.now();
+      const pc83 = 'S83_PC_' + stamp83;
+      const pc83NoGolden = 'S83_NG_' + stamp83;
+      const prodField83 = 's83_prod_' + stamp83;
+      const energyField83 = 's83_energy_' + stamp83;
+      const prodItem83 = 's83_product_' + stamp83;
+      const energyItem83 = 's83_energy_item_' + stamp83;
+      const book83 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S83账套','CNY',1)").run().lastInsertRowid;
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc83, 'S83生产工艺');
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc83NoGolden, 'S83无黄金批次工艺');
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(prodItem83, 'product', 'S83产品', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(energyItem83, 'energy', 'S83能耗', 'kWh');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(book83, prodItem83, 50, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(book83, energyItem83, 1, 'kWh');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(prodField83, prodItem83, 'output');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(energyField83, energyItem83, 'consume');
+
+      function mkS83Task(processCode, name) {
+        const tk = taskRepo.createTask({ task_name: name, task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S83', target_summary: 'scaleup econ' });
+        zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(processCode, tk.id);
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'S83A', 'S83装置区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'S83S', 'S83工段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'S83U', 'S83单元', 'unit', 0);
+        zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)')
+          .run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, energyField83, 'S83能耗', 100, 'kWh');
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)')
+          .run(tk.id, prodField83, 'S83产品产量', 10, 't');
+        return tk;
+      }
+
+      const currentTask83 = mkS83Task(pc83, 'S83现产黄金批次');
+      const noGoldenTask83 = mkS83Task(pc83NoGolden, 'S83无黄金批次基线');
+      zdb.prepare("INSERT INTO golden_batches (task_id, label, pinned_at, is_active) VALUES (?, 'S83现产', datetime('now'), 1)").run(currentTask83.id);
+      const project83 = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S83放大项目')").run().lastInsertRowid;
+      const project83NoGolden = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S83无黄金对照项目')").run().lastInsertRowid;
+      const predict83 = JSON.stringify({
+        [prodField83]: { mean: 15, ci_low: 14, ci_high: 16 },
+        [energyField83]: { mean: 80, ci_low: 70, ci_high: 90 }
+      });
+      const insLevel83 = zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json) VALUES (?,?,?,?)');
+      insLevel83.run(project83, 'lab', pc83, JSON.stringify({ volume_m3: 1 }));
+      insLevel83.run(project83, 'prod', pc83, JSON.stringify({ volume_m3: 10 }));
+      insLevel83.run(project83NoGolden, 'lab', pc83NoGolden, JSON.stringify({ volume_m3: 1 }));
+      insLevel83.run(project83NoGolden, 'prod', pc83NoGolden, JSON.stringify({ volume_m3: 10 }));
+      const run83 = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood) VALUES (?,?,?,?,?,?)')
+        .run(project83, 'lab', 'prod', 10, predict83, 0).lastInsertRowid;
+      const run83NoGolden = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood) VALUES (?,?,?,?,?,?)')
+        .run(project83NoGolden, 'lab', 'prod', 10, predict83, 0).lastInsertRowid;
+      assert(noGoldenTask83.id > 0, '无黄金批次基线任务已创建');
+
+      await t('S83-1 assessEcon：预测均值覆盖产品/能耗，现产差额与 ROI 正确并写回 econ_json', () => {
+        const res = scaleupSvc83.assessEcon({ run_id: Number(run83), book_id: Number(book83), investment_cny: 2700, annual_factor: 10 });
+        assertEq(res.calc.product_revenue, 750, '放大级收入 15t*50');
+        assertEq(res.calc.energy_cost, 80, '放大级能耗 80kWh*1');
+        assertEq(res.calc.gross_margin, 670, '放大级毛利 750-80');
+        assertEq(res.current_margin, 400, '现产黄金批次毛利 10t*50-100');
+        assertEq(res.vsCurrentMargin, 270, '对照差额 670-400');
+        assertEq(res.annualized_margin_delta, 2700, '年化差额 270*10');
+        assertEq(res.roi, 1, 'ROI=2700/2700');
+        const row = zdb.prepare('SELECT econ_json FROM scaleup_runs WHERE id=?').get(run83);
+        const saved = JSON.parse(row.econ_json);
+        assertEq(saved.calc.gross_margin, 670, 'econ_json 应写回评估结果');
+      });
+
+      await t('S83-2 assessEcon：无同工艺黄金批次时仍给放大级毛利，ROI/对照降级为空', () => {
+        const res = scaleupSvc83.assessEcon({ run_id: Number(run83NoGolden), book_id: Number(book83) });
+        assertEq(res.calc.gross_margin, 670, '无黄金批次不影响放大级毛利核算');
+        assertEq(res.current_margin, null, '无现产对照时 current_margin=null');
+        assertEq(res.vsCurrentMargin, null, '无现产对照时差额=null');
+        assertEq(res.roi, null, '无投资/无差额时 ROI=null');
+        assert(res.warnings.some(w => /暂无启用黄金批次/.test(w)), '应提示缺少黄金批次对照');
+      });
+    }
+  }
+
   // ══ S86 任务中心「直接重调」外发确认回归 ═══════════════════════════════════
   // BUG：analysis_failed 任务若 outbound_permission=0（首次外发即被门禁拦下 / hybrid
   // 升级路径未落标志），点「直接重调」→ retryCallModelDirect 原来直接调 callModel，

@@ -25,6 +25,7 @@ import { mlBridgeService } from './ml-bridge-service';
 import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { taskContextBuilder } from './task-context-builder';
+import { economicCalcService, EconCalcResult } from './economic-calc-service';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 
@@ -78,7 +79,34 @@ export interface ScaleupRunResult {
   error?: string;
 }
 
+export interface ScaleupEconAssessment {
+  run_id: number;
+  project_id: number;
+  book_id: number | null;
+  basis_task_id: number;
+  basis_process_code: string | null;
+  override_fields: Record<string, number>;
+  calc: EconCalcResult;
+  current_margin: number | null;
+  current_task_id: number | null;
+  vsCurrentMargin: number | null;
+  investment_cny: number | null;
+  annual_factor: number;
+  annualized_margin_delta: number | null;
+  roi: number | null;
+  paybackHint: string;
+  warnings: string[];
+}
+
 interface LevelRow { level: string; process_code: string | null; scale_basis_json: string | null }
+interface ScaleupRunRow {
+  id: number;
+  project_id: number;
+  from_level: string;
+  to_level: string;
+  predict_json: string | null;
+  econ_json: string | null;
+}
 const SCALEUP_LEVELS: ScaleupLevelName[] = ['lab', 'pilot', 'prod'];
 
 function normalizeLevel(level: string): ScaleupLevelName {
@@ -365,6 +393,87 @@ export class ScaleupService {
   }
 
   /**
+   * B4：放大经济性评估。
+   * 用 B2 predict_json 的 mean 作为字段覆盖，复用 economic-calc 绝对模型重算放大级毛利；
+   * 与同工艺黄金批次当前毛利对照，投资与 ROI 只在本地 econ_json 留痕。
+   */
+  assessEcon(params: {
+    run_id?: number;
+    book_id?: unknown;
+    investment_cny?: unknown;
+    annual_factor?: unknown;
+  }): ScaleupEconAssessment {
+    const db = getDatabase();
+    const runId = parseInt(String(params.run_id), 10);
+    if (!isFinite(runId)) throw new Error('run_id 不合法');
+    const run = db.prepare('SELECT * FROM scaleup_runs WHERE id = ?').get(runId) as ScaleupRunRow | undefined;
+    if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
+
+    const levels = db.prepare(
+      'SELECT level, process_code, scale_basis_json FROM scaleup_levels WHERE project_id = ? AND level IN (?, ?)'
+    ).all(run.project_id, run.from_level, run.to_level) as LevelRow[];
+    const from = levels.find((l) => l.level === run.from_level);
+    const to = levels.find((l) => l.level === run.to_level);
+    const preferredProcess = (to && to.process_code) ? to.process_code : ((from && from.process_code) ? from.process_code : null);
+    if (!preferredProcess) throw new Error('放大记录缺少可用于经济核算的目标工艺');
+
+    const basisTask = db.prepare(
+      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
+    ).get(preferredProcess) as { id: number } | undefined;
+    if (!basisTask) throw new Error(`工艺 ${preferredProcess} 尚无任务数据，无法进行放大经济核算`);
+
+    const overrides = this.extractPredictionMeans(run.predict_json);
+    if (Object.keys(overrides).length === 0) throw new Error('推演记录缺少可核算的预测均值');
+
+    const bookId = params.book_id === undefined || params.book_id === null || params.book_id === ''
+      ? undefined
+      : parseInt(String(params.book_id), 10);
+    if (bookId !== undefined && !isFinite(bookId)) throw new Error('book_id 不合法');
+    const calc = economicCalcService.calcWithOverrides(basisTask.id, overrides, bookId);
+    const warnings = [...calc.warnings];
+
+    const current = this.findCurrentMargin(preferredProcess, bookId);
+    if (!current) warnings.push(`工艺 ${preferredProcess} 暂无启用黄金批次，无法计算现产对照差额`);
+    const vsCurrentMargin = current ? this.roundMoney(calc.gross_margin - current.gross_margin) : null;
+
+    const investment = params.investment_cny === undefined || params.investment_cny === null || params.investment_cny === ''
+      ? null
+      : parseFloat(String(params.investment_cny));
+    if (investment !== null && (!isFinite(investment) || investment < 0)) throw new Error('investment_cny 必须是非负数字');
+    const annualFactorRaw = params.annual_factor === undefined || params.annual_factor === null || params.annual_factor === ''
+      ? 1
+      : parseFloat(String(params.annual_factor));
+    if (!isFinite(annualFactorRaw) || annualFactorRaw <= 0) throw new Error('annual_factor 必须是正数');
+    const annualFactor = this.roundQty(annualFactorRaw);
+    const annualizedDelta = vsCurrentMargin === null ? null : this.roundMoney(vsCurrentMargin * annualFactor);
+    const roi = investment && investment > 0 && annualizedDelta !== null
+      ? this.roundRatio(annualizedDelta / investment)
+      : null;
+    const paybackHint = this.paybackHint(annualizedDelta, investment, annualFactor);
+
+    const assessment: ScaleupEconAssessment = {
+      run_id: run.id,
+      project_id: run.project_id,
+      book_id: calc.book_id,
+      basis_task_id: basisTask.id,
+      basis_process_code: preferredProcess,
+      override_fields: overrides,
+      calc,
+      current_margin: current ? current.gross_margin : null,
+      current_task_id: current ? current.task_id : null,
+      vsCurrentMargin,
+      investment_cny: investment,
+      annual_factor: annualFactor,
+      annualized_margin_delta: annualizedDelta,
+      roi,
+      paybackHint,
+      warnings,
+    };
+    db.prepare('UPDATE scaleup_runs SET econ_json = ? WHERE id = ?').run(JSON.stringify(assessment), run.id);
+    return assessment;
+  }
+
+  /**
    * 工况点覆盖：打进嵌套 layer3 路径（特征抽取唯一依据）+ 同步扁平数组（兼容读取路径）。
    * 返回未命中的 field_code 列表。
    */
@@ -403,6 +512,59 @@ export class ScaleupService {
       }
     }
     return Object.keys(overrides).filter((fc) => !hit.has(fc));
+  }
+
+  private extractPredictionMeans(json: string | null): Record<string, number> {
+    const out: Record<string, number> = {};
+    if (!json) return out;
+    let parsed: Record<string, unknown>;
+    try { parsed = JSON.parse(json) as Record<string, unknown>; } catch { return out; }
+    for (const [fieldCode, value] of Object.entries(parsed)) {
+      if (!fieldCode || !value || typeof value !== 'object') continue;
+      const mean = parseFloat(String((value as Record<string, unknown>)['mean']));
+      if (isFinite(mean)) out[fieldCode] = mean;
+    }
+    return out;
+  }
+
+  private findCurrentMargin(processCode: string, bookId?: number): { task_id: number; gross_margin: number } | null {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT gb.task_id
+        FROM golden_batches gb
+        JOIN analysis_tasks t ON t.id = gb.task_id
+       WHERE gb.is_active = 1
+         AND t.process_code = ?
+    ORDER BY gb.pinned_at DESC
+    `).all(processCode) as Array<{ task_id: number }>;
+    let best: { task_id: number; gross_margin: number } | null = null;
+    for (const row of rows) {
+      const calc = economicCalcService.calcForTask(row.task_id, bookId);
+      if (!best || calc.gross_margin > best.gross_margin) {
+        best = { task_id: row.task_id, gross_margin: calc.gross_margin };
+      }
+    }
+    return best;
+  }
+
+  private paybackHint(annualizedDelta: number | null, investment: number | null, annualFactor: number): string {
+    if (annualizedDelta === null) return '缺少现产对照，无法计算回收期';
+    if (!investment || investment <= 0) return '未输入改造投资，ROI/回收期未计算';
+    if (annualizedDelta <= 0) return '年化毛利增量不为正，暂无可回收期';
+    const years = this.roundRatio(investment / annualizedDelta);
+    return `约 ${years} 年回收（按年化系数 ${annualFactor} 估算）`;
+  }
+
+  private roundMoney(v: number): number {
+    return Math.round(v * 100) / 100;
+  }
+
+  private roundQty(v: number): number {
+    return Math.round(v * 10000) / 10000;
+  }
+
+  private roundRatio(v: number): number {
+    return Math.round(v * 10000) / 10000;
   }
 }
 

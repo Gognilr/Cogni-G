@@ -5,6 +5,7 @@
 
 var _scaleupProjectId = null;
 var _scaleupTab = 'levels';
+var _scaleupEconRunId = null;
 var _scaleupToken = null;
 var _scaleupTokenAt = 0;
 var _SCALEUP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
@@ -66,6 +67,18 @@ function _scaleupBasisText(json) {
   }
 }
 
+function _scaleupFmtMoney(v, currency) {
+  var n = parseFloat(String(v));
+  if (!isFinite(n)) return '-';
+  return (currency || 'CNY') + ' ' + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function _scaleupFmtRatio(v) {
+  var n = parseFloat(String(v));
+  if (!isFinite(n)) return '-';
+  return (n * 100).toFixed(2) + '%';
+}
+
 async function renderScaleupCenter() {
   var el = getPageContentEl();
   if (!el) return;
@@ -113,7 +126,8 @@ function _scaleupRenderProjectList(projects) {
 function _scaleupRenderDetail(detail, canManage) {
   var tabs = [
     { id: 'levels', label: t('三级档案') },
-    { id: 'runs', label: t('推演记录') }
+    { id: 'runs', label: t('推演记录') },
+    { id: 'economy', label: t('经济性') }
   ];
   var tabHtml = tabs.map(function(tb) {
     return '<button class="gw-btn' + (_scaleupTab === tb.id ? ' primary' : '') + '" onclick="scaleupSwitchTab(\'' + tb.id + '\')">' + escapeHtml(tb.label) + '</button>';
@@ -126,7 +140,7 @@ function _scaleupRenderDetail(detail, canManage) {
       (canManage ? '<button class="gw-btn-outline" onclick="scaleupDeleteProject(' + detail.id + ')">' + icon('trash', { size: 14 }) + ' ' + t('删除') + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4">' +
-      (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage) : _scaleupRenderLevels(detail, canManage)) +
+      (_scaleupTab === 'economy' ? _scaleupRenderEconomy(detail, canManage) : (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage) : _scaleupRenderLevels(detail, canManage))) +
     '</div>';
 }
 
@@ -194,6 +208,81 @@ window.scaleupRenderRunsBox = async function(projectId) {
       '<div class="detail-grid">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
     '</div>';
   }).join('');
+};
+
+function _scaleupRenderEconomy(detail, canManage) {
+  setTimeout(function() { scaleupRenderEconomyBox(detail.id, canManage); }, 0);
+  return '<div id="scaleupEconomyBox">' + t('加载中…') + '</div>';
+}
+
+window.scaleupRenderEconomyBox = async function(projectId, canManage) {
+  var box = document.getElementById('scaleupEconomyBox');
+  if (!box) return;
+  var runs = [];
+  var books = [];
+  try { runs = _scaleupUnwrap(await window.api.scaleup.listRuns(projectId)) || []; } catch (e) { runs = []; }
+  try { books = _scaleupUnwrap(await window.api.econ.listBooks()) || []; } catch (e) { books = []; }
+  if (!runs.length) {
+    box.innerHTML = '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'calculator', title: t('暂无可评估推演记录'), desc: t('先在推演记录中完成一次放大推演') }) + '</div>';
+    return;
+  }
+  if (!_scaleupEconRunId || !runs.some(function(r) { return String(r.id) === String(_scaleupEconRunId); })) _scaleupEconRunId = runs[0].id;
+  var selectedRun = runs.find(function(r) { return String(r.id) === String(_scaleupEconRunId); }) || runs[0];
+  var econ = null;
+  try { econ = selectedRun.econ_json ? JSON.parse(selectedRun.econ_json) : null; } catch (e) { econ = null; }
+  var runOptions = runs.map(function(r) {
+    var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + (r.created_at || '');
+    return '<option value="' + r.id + '"' + (String(r.id) === String(selectedRun.id) ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
+  }).join('');
+  var bookOptions = '<option value="">' + t('当前激活账套') + '</option>' + books.map(function(b) {
+    return '<option value="' + b.id + '"' + (b.is_active ? ' selected' : '') + '>' + escapeHtml((b.name || ('#' + b.id)) + ' · ' + (b.currency || 'CNY')) + '</option>';
+  }).join('');
+  box.innerHTML = '<div style="display:grid;grid-template-columns:380px 1fr;gap:12px">' +
+    '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+      '<div style="font-weight:700;margin-bottom:10px">' + t('放大经济性评估') + '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suEconRun" class="gw-select" style="width:100%" onchange="scaleupSelectEconRun()">' + runOptions + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('价格账套') + '</label><select id="suEconBook" class="gw-select" style="width:100%">' + bookOptions + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('改造投资（CNY，可空）') + '</label><input id="suInvestment" class="form-input" type="number" step="0.01" placeholder="1000000"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('年化系数') + '</label><input id="suAnnualFactor" class="form-input" type="number" step="0.0001" value="1"></div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('边际估算，不替代财务核算；价格、成本和毛利仅本地留存。') + '</div>' +
+      (canManage ? '<button class="gw-btn primary" onclick="scaleupAssessEcon()">' + icon('calculator', { size: 14 }) + ' ' + t('评估经济性') + '</button>' : '') +
+    '</div>' +
+    '<div>' + (econ ? scaleupRenderEconResult(econ) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'bar-chart-3', title: t('暂无经济性评估'), desc: t('选择推演记录并点击评估经济性') }) + '</div>') + '</div>' +
+  '</div>';
+};
+
+window.scaleupRenderEconResult = function(econ) {
+  var calc = econ.calc || {};
+  var currency = calc.currency || 'CNY';
+  var deltaCls = parseFloat(String(econ.vsCurrentMargin)) >= 0 ? 'success' : 'danger';
+  var warnings = (econ.warnings || []).map(function(w) {
+    return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
+  }).join('');
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
+      '<div style="font-weight:800">' + t('放大级经济结果') + '</div>' +
+      '<span class="gw-tag">' + escapeHtml(currency) + '</span>' +
+      '<span style="flex:1"></span>' +
+      '<span class="mono-num text-gray-500">#' + escapeHtml(String(econ.run_id || '-')) + '</span>' +
+    '</div>' +
+    '<div class="detail-grid">' +
+      '<div class="detail-item"><div class="label">' + t('放大级毛利') + '</div><div class="value mono-num">' + _scaleupFmtMoney(calc.gross_margin, currency) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('产品收入') + '</div><div class="value mono-num">' + _scaleupFmtMoney(calc.product_revenue, currency) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('原料成本') + '</div><div class="value mono-num">' + _scaleupFmtMoney(calc.raw_cost, currency) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('能耗成本') + '</div><div class="value mono-num">' + _scaleupFmtMoney(calc.energy_cost, currency) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('现产对照毛利') + '</div><div class="value mono-num">' + _scaleupFmtMoney(econ.current_margin, currency) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('对照差额') + '</div><div class="value mono-num"><span class="gw-tag ' + deltaCls + '">' + _scaleupFmtMoney(econ.vsCurrentMargin, currency) + '</span></div></div>' +
+      '<div class="detail-item"><div class="label">ROI</div><div class="value mono-num">' + _scaleupFmtRatio(econ.roi) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('回收期提示') + '</div><div class="value">' + escapeHtml(econ.paybackHint || '-') + '</div></div>' +
+    '</div>' +
+    (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
+  '</div>';
+};
+
+window.scaleupSelectEconRun = function() {
+  _scaleupEconRunId = parseInt(String((document.getElementById('suEconRun') || {}).value || ''), 10);
+  var id = _scaleupProjectId;
+  if (id) scaleupRenderEconomyBox(id, !window.isOperatorRole || !window.isOperatorRole());
 };
 
 window.scaleupSelectProject = function(id) {
@@ -286,6 +375,36 @@ window.scaleupRun = async function() {
   if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('推演失败')), 'error'); return; }
   showToast(t('推演完成'), 'success');
   renderScaleupCenter();
+};
+
+window.scaleupAssessEcon = async function() {
+  var runId = parseInt(String((document.getElementById('suEconRun') || {}).value || ''), 10);
+  if (!isFinite(runId)) { showToast(t('请选择推演记录'), 'error'); return; }
+  var bookRaw = (document.getElementById('suEconBook') || {}).value || '';
+  var investRaw = (document.getElementById('suInvestment') || {}).value || '';
+  var annualRaw = (document.getElementById('suAnnualFactor') || {}).value || '1';
+  var payload = { run_id: runId };
+  if (bookRaw !== '') {
+    var bookId = parseInt(String(bookRaw), 10);
+    if (!isFinite(bookId)) { showToast(t('价格账套不合法'), 'error'); return; }
+    payload.book_id = bookId;
+  }
+  if (investRaw !== '') {
+    var investment = parseFloat(String(investRaw));
+    if (!isFinite(investment) || investment < 0) { showToast(t('改造投资必须是非负数字'), 'error'); return; }
+    payload.investment_cny = investment;
+  }
+  var annualFactor = parseFloat(String(annualRaw));
+  if (!isFinite(annualFactor) || annualFactor <= 0) { showToast(t('年化系数必须是正数'), 'error'); return; }
+  payload.annual_factor = annualFactor;
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var res = await window.api.scaleup.assessEcon(payload, tok);
+  var data = _scaleupUnwrap(res);
+  if (!data) { showToast(_scaleupErr(res, t('经济性评估失败')), 'error'); return; }
+  _scaleupEconRunId = data.run_id;
+  showToast(t('经济性评估完成'), 'success');
+  scaleupRenderEconomyBox(_scaleupProjectId, !window.isOperatorRole || !window.isOperatorRole());
 };
 
 window.scaleupDeleteProject = function(id) {
