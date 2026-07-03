@@ -10,6 +10,11 @@ var _caseFilterTimer = null;
 var _caseGoldenSort = 'score_desc';
 var _caseGoldenMinScore = '';
 var _caseGoldenBookId = '';
+var _caseV5Token = { trace: null, sop: null };
+var _caseTraceKind = 'production';
+var _caseTraceCode = '';
+var _caseTraceTree = null;
+var _caseSopRows = [];
 
 function _caseUnwrap(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
@@ -104,7 +109,10 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
         '<td class="mono-num">' + _caseFmtScore(row.economic_score) + '</td>' +
         '<td class="mono-num">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
         '<td>' + (warnings.length ? '<span class="gw-tag warning">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
-        '<td>' + (window._sandboxActive && row.task_id ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="trainingStartFromCase(0,' + parseInt(String(row.task_id), 10) + ')">' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '<span class="text-gray-500">-</span>') + '</td>' +
+        '<td>' +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="caseGenerateSop(' + parseInt(String(row.task_id), 10) + ')">' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
+          (window._sandboxActive && row.task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="trainingStartFromCase(0,' + parseInt(String(row.task_id), 10) + ')">' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
+        '</td>' +
       '</tr>';
     });
     html += '</tbody></table></div>';
@@ -165,6 +173,7 @@ async function renderCaseReview() {
   var casesPage = filteredCases.slice(caseOffset, caseOffset + _casePageSize);
   var html = '<div class="page-container flex-col h-full" style="gap:12px">' +
     _renderGoldenEconPanel(goldenRows, econBooks) +
+    _renderV5CaseToolsPanel() +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
       '<input id="caseKeywordInput" class="gw-input" style="width:200px" placeholder="' + escapeHtml(t('搜索案例名称/编码…')) + '" value="' + escapeHtml(_caseKeyword) + '" ' +
@@ -207,7 +216,117 @@ async function renderCaseReview() {
   }
   html += '</div></div>';
   el.innerHTML = html;
+  _caseLoadSops();
 }
+
+function _renderV5CaseToolsPanel() {
+  return '<div class="gw-card" style="padding:12px;flex:0 0 auto">' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+      '<div>' +
+        '<div style="font-weight:700;margin-bottom:8px">' + t('批次谱系') + '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
+          '<select class="gw-select" style="width:130px" onchange="_caseTraceKind=this.value">' +
+            '<option value="production"' + (_caseTraceKind === 'production' ? ' selected' : '') + '>' + t('生产批次') + '</option>' +
+            '<option value="material"' + (_caseTraceKind === 'material' ? ' selected' : '') + '>' + t('原料批次') + '</option>' +
+            '<option value="product"' + (_caseTraceKind === 'product' ? ' selected' : '') + '>' + t('产品批次') + '</option>' +
+          '</select>' +
+          '<input id="caseTraceCode" class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('输入批次码')) + '" value="' + escapeHtml(_caseTraceCode) + '">' +
+          '<button class="gw-btn" onclick="caseTrace(\'down\')">' + t('向下追溯') + '</button>' +
+          '<button class="gw-btn" onclick="caseTrace(\'up\')">' + t('向上追溯') + '</button>' +
+          '<button class="gw-btn" onclick="caseSeedGenealogy()">' + t('回填任务批次边') + '</button>' +
+        '</div>' +
+        '<div id="caseTraceTree" style="font-size:calc(12px * var(--font-scale));max-height:180px;overflow:auto">' + (_caseTraceTree ? _renderTraceNode(_caseTraceTree) : '<span style="color:var(--text-muted)">' + t('输入批次码后查看上下游关系') + '</span>') + '</div>' +
+      '</div>' +
+      '<div>' +
+        '<div style="font-weight:700;margin-bottom:8px">' + t('SOP 文档') + '</div>' +
+        '<div id="caseSopList" style="font-size:calc(12px * var(--font-scale));max-height:220px;overflow:auto">' + _renderSopList() + '</div>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function _renderTraceNode(node) {
+  if (!node) return '';
+  var tasks = (node.tasks || []).map(function(tk) { return '<span class="gw-tag info mono-num">' + escapeHtml(tk.task_code || ('#' + tk.id)) + '</span>'; }).join(' ');
+  var children = (node.children || []).map(function(c) { return _renderTraceNode(c); }).join('');
+  return '<div style="margin-left:' + (parseInt(String(node.depth || 0), 10) * 14) + 'px;padding:4px 0;border-left:1px solid var(--border)">' +
+    '<span class="gw-tag">' + escapeHtml(node.kind) + '</span> <span class="mono-num">' + escapeHtml(node.code) + '</span> ' + tasks +
+    children +
+  '</div>';
+}
+
+function _renderSopList() {
+  if (!_caseSopRows.length) return '<span style="color:var(--text-muted)">' + t('暂无 SOP 文档') + '</span>';
+  return '<table class="gw-table w-full text-left"><thead><tr><th>' + t('标题') + '</th><th>' + t('状态') + '</th><th>' + t('版本') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>' +
+    _caseSopRows.map(function(s) {
+      return '<tr><td>' + escapeHtml(s.title) + '</td><td><span class="gw-tag ' + (s.status === 'issued' ? 'success' : 'info') + '">' + escapeHtml(s.status === 'issued' ? t('已签发') : t('草稿')) + '</span></td>' +
+        '<td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
+        '<button class="gw-btn" onclick="caseExportSop(' + s.id + ')">' + t('导出 Word') + '</button> ' +
+        (s.status === 'draft' ? '<button class="gw-btn" onclick="caseIssueSop(' + s.id + ')">' + t('签发') + '</button>' : '') +
+        '</td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
+async function _caseRequestToken(op, reason) {
+  var key = op === 'trace.edit' ? 'trace' : 'sop';
+  if (_caseV5Token[key]) return _caseV5Token[key];
+  var token = await requestCapabilityToken(op, reason);
+  if (token) _caseV5Token[key] = token;
+  return token;
+}
+
+window.caseTrace = async function(direction) {
+  var input = document.getElementById('caseTraceCode');
+  _caseTraceCode = input ? input.value.trim() : _caseTraceCode;
+  if (!_caseTraceCode) { showToast(t('请输入批次码'), 'error'); return; }
+  var r = direction === 'up' ? await window.api.trace.up(_caseTraceKind, _caseTraceCode) : await window.api.trace.down(_caseTraceKind, _caseTraceCode);
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('追溯失败'), 'error'); return; }
+  _caseTraceTree = r.data;
+  var el = document.getElementById('caseTraceTree');
+  if (el) el.innerHTML = _renderTraceNode(_caseTraceTree);
+};
+
+window.caseSeedGenealogy = async function() {
+  var token = await _caseRequestToken('trace.edit', t('批次谱系回填会写入批次关系表，请输入密码确认'));
+  if (!token) return;
+  var r = await window.api.trace.seedAll(token);
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('批次边回填失败'), 'error'); return; }
+  showToast(t('批次边回填完成：新增 {n} 条', { n: r.data.inserted }), 'success');
+};
+
+async function _caseLoadSops() {
+  if (!window.api.sop) return;
+  var r = await window.api.sop.list();
+  _caseSopRows = (r && r.ok && Array.isArray(r.data)) ? r.data : [];
+  var el = document.getElementById('caseSopList');
+  if (el) el.innerHTML = _renderSopList();
+}
+
+window.caseGenerateSop = async function(taskId) {
+  var token = await _caseRequestToken('sop.edit', t('生成 SOP 会写入 SOP 文档表，请输入密码确认'));
+  if (!token) return;
+  var r = await window.api.sop.generate(parseInt(String(taskId), 10), token);
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 生成失败'), 'error'); return; }
+  showToast(t('SOP 草稿已生成'), 'success');
+  _caseLoadSops();
+};
+
+window.caseExportSop = async function(id) {
+  var r = await window.api.sop.reportHtml(parseInt(String(id), 10), (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 报告生成失败'), 'error'); return; }
+  var out = await window.api.report.exportDoc(r.data, 'SOP_' + id);
+  if (out && out.ok === false) showToast(out.errorMsg || out.error || t('导出失败'), 'error');
+  else showToast(t('SOP 已导出'), 'success');
+};
+
+window.caseIssueSop = async function(id) {
+  var token = await _caseRequestToken('sop.edit', t('签发 SOP 后不可修改，请输入密码确认'));
+  if (!token) return;
+  var r = await window.api.sop.issue(parseInt(String(id), 10), token);
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 签发失败'), 'error'); return; }
+  showToast(t('SOP 已签发'), 'success');
+  _caseLoadSops();
+};
 
 // 候选任务缓存：供「预览确认」步骤展示所选任务信息（避免再发一次请求）
 var _ccTaskCache = [];

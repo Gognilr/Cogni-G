@@ -214,6 +214,54 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
+  // ── V5-8：导入映射模板记忆 ───────────────────────────────────────────────
+
+  ipcMain.handle('historian:computeHeaderSig', (_event, headers: string[]) => {
+    try {
+      return ipcOk({ header_sig: historianImportService.computeHeaderSig(headers) });
+    } catch (e) {
+      return ipcErr('TEMPLATE_SIG_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:listMappingTemplates', () => {
+    try {
+      return ipcOk(historianImportService.listMappingTemplates());
+    } catch (e) {
+      return ipcErr('TEMPLATE_LIST_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:matchTemplate', (_event, headerSig: string, processCode?: string | null) => {
+    try {
+      const tpl = historianImportService.findTemplateBySig(headerSig, processCode);
+      if (tpl) historianImportService.touchTemplate(tpl.template_id);
+      return ipcOk(tpl);
+    } catch (e) {
+      return ipcErr('TEMPLATE_MATCH_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:saveMappingTemplate', (_event, params: any, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    try {
+      return ipcOk(historianImportService.saveMappingTemplate(params));
+    } catch (e) {
+      return ipcErr('TEMPLATE_SAVE_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('historian:deleteMappingTemplate', (_event, templateId: number, capabilityToken?: string) => {
+    const authErr = requireImportToken(capabilityToken);
+    if (authErr) return authErr;
+    try {
+      return ipcOk(historianImportService.disableMappingTemplate(templateId));
+    } catch (e) {
+      return ipcErr('TEMPLATE_DELETE_FAILED', (e as Error).message);
+    }
+  });
+
   // ── 稳态窗 ────────────────────────────────────────────────────────────────
 
   ipcMain.handle('historian:detectWindows', (_event, batchId: number, opts: SteadyWindowOptions | undefined, capabilityToken?: string, processScope?: string | null) => {

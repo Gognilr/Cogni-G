@@ -37,6 +37,8 @@ const OP_TTL_OVERRIDES: Record<string, number> = {
   // 各自在新页取得、停留期间复用、离页清缓存（复核方案 §5.0.2）。
   'econ.edit': 8 * 60 * 60 * 1000,
   'scaleup.edit': 8 * 60 * 60 * 1000,
+  'trace.edit': 8 * 60 * 60 * 1000,
+  'sop.edit': 8 * 60 * 60 * 1000,
 };
 
 interface CapabilityEntry {
@@ -71,6 +73,8 @@ export const HIGH_RISK_OPS = new Set([
   'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
   'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）
   'scaleup.edit',        // V4.0 B 模块：放大项目/推演写操作（会话级 reusable）
+  'trace.edit',          // V5.0：批次谱系手动补录/回填写操作（会话级 reusable）
+  'sop.edit',            // V5.0：SOP 文档生成/编辑/签发写操作（会话级 reusable）
 ]);
 
 export class CapabilityError extends Error {

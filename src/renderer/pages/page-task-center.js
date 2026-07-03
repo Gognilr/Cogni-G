@@ -952,15 +952,13 @@ window.callModel = async function(taskId, providerIds) {
   }
 };
 
-// 直接重新调用（不重置状态），供失败后"重试"按钮使用
+// 直接重新调用（不重置数据），供失败后"重试"按钮使用。
+// 修复：原实现「设权限 + 立刻 callModel」跳过了选模型弹窗——用户既选不了模型、也看不到
+// 模型可用性，更无法感知期间换过模型。改为复用 confirmOutboundAndSend：它跳过脱敏预览
+// （数据保持不变），但会实时重新拉取 provider 列表、弹出「选择外发方式」弹窗，并在其中
+// 落 outbound_permission=true（补外发授权，绕过云端门禁）→ 由用户勾选模型后再发。
 window.retryCallModelDirect = async function(taskId) {
-  // 修复：失败任务的 outbound_permission 可能仍为 0（如首次外发即被外发确认门禁拦下、
-  // 或 hybrid 升级路径未落该标志），此处直接调 callModel 会再次撞上
-  // 「任务未完成外发确认，禁止调用外部模型」。重试弹窗本身即用户的再授权
-  //（"保持现有数据不变，立即重新调用大模型"），故与 confirmOutboundAndSend 一致地补授权。
-  // 云端门禁只认此标志；本地路径跳过门禁，多设无害。
-  try { await window.api.task.update(taskId, { outbound_permission: true }); } catch(e) {}
-  await callModel(taskId);
+  await confirmOutboundAndSend(taskId);
 };
 
 // ── GD-3 本地分析：local_only 模式直接走本地推理，无脱敏预览、无外发确认 ──
@@ -1479,7 +1477,7 @@ window.retryCallModel = async function(taskId) {
   showModal(
     t('选择重试方式'),
     '<div style="font-size:calc(13px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">' +
-      '<div style="margin-bottom:8px"><b style="color:var(--text-primary)">' + t('直接重调') + '</b>' + t('：保持现有数据不变，立即重新调用大模型') + '</div>' +
+      '<div style="margin-bottom:8px"><b style="color:var(--text-primary)">' + t('直接重调') + '</b>' + t('：保持现有数据不变，直接选择模型重新外发') + '</div>' +
       '<div><b style="color:var(--text-primary)">' + t('重新审核') + '</b>' + t('：将任务退回至脱敏预览阶段，可检查/修改数据后重新外发') + '</div>' +
     '</div>',
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +

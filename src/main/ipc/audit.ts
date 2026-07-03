@@ -18,6 +18,7 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { v2ProtocolAdapter, V2SchemaValidationError } from '../../services/v2-protocol-adapter';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+import { complianceReportService } from '../../services/compliance-report-service';
 
 export function registerAuditHandlers(ctx: IpcContext): void {
 
@@ -50,6 +51,22 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   // 全局操作日志分页查询（审计中心"操作日志"Tab；后端方法早已存在，此处补注册）
   ipcMain.handle('audit:listAuditLogs', (_event, params: { limit?: number; offset?: number } = {}) => {
     return auditRepository.listAuditLogs(params || {});
+  });
+
+  ipcMain.handle('audit:complianceStats', (_event, fromIso: string, toIso: string) => {
+    try {
+      return ipcOk(complianceReportService.stats(fromIso, toIso));
+    } catch (e) {
+      return ipcErr('COMPLIANCE_STATS_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('audit:complianceReportHtml', (_event, stats: unknown, lang?: string) => {
+    try {
+      return ipcOk(complianceReportService.buildReportHtml(stats as any, lang || 'zh'));
+    } catch (e) {
+      return ipcErr('COMPLIANCE_REPORT_FAILED', (e as Error).message);
+    }
   });
 
   // H2 审计哈希链完整性校验

@@ -52,6 +52,7 @@ var _dgWindowCache = {};            // window_id -> window 对象（确认/详�
 var _dgBrowseChartData = null;
 var _dgMapPage = 1;
 var _DG_MAP_PAGE_SIZE = 20;
+var _dgTemplateHeaders = '';
 
 // 离开页面：清 token 缓存（重入需重新验证，安全语义与工艺组态中心一致）
 window['leave_page-data-gateway'] = function () {
@@ -452,9 +453,122 @@ async function _dgRenderMappingTab() {
       '<div style="margin-top:4px">' + escapeHtml(t('示例：原始 0–100% 开度换算为 0–1 → 倍率 0.01、偏置 0；摄氏度换算为开尔文 → 倍率 1、偏置 273.15。')) + '</div>' +
       '<div style="margin-top:4px">' + escapeHtml(t('位号很多时，建议用「CSV 批量导入」：每行 tag_name, field_code[, scale_factor, offset_value]，首行可为表头，一次性导入全部映射。')) + '</div>' +
     '</div>' +
+    _dgMappingTemplatePanel() +
     '<div id="dgMappingList">' + escapeHtml(t('加载中…')) + '</div>';
   _dgLoadMappings();
+  _dgLoadMappingTemplates();
 }
+
+function _dgMappingTemplatePanel() {
+  return '<div class="gw-card" style="padding:12px;margin-bottom:12px;border-radius:8px">' +
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
+      '<div style="font-weight:700">' + escapeHtml(t('导入映射模板记忆')) + '</div>' +
+      '<span class="gw-tag info">' + escapeHtml(t('按表头签名自动命中')) + '</span>' +
+      '<span style="flex:1"></span>' +
+      '<button class="gw-btn" onclick="dgCheckMappingTemplate()">' + icon('search', { size: 13 }) + ' ' + escapeHtml(t('检查命中')) + '</button>' +
+      '<button class="gw-btn gw-btn-primary" onclick="dgSaveMappingTemplate()">' + icon('save', { size: 13 }) + ' ' + escapeHtml(t('保存为模板')) + '</button>' +
+    '</div>' +
+    '<textarea id="dgTemplateHeaders" class="gw-input" style="width:100%;min-height:64px;font-family:monospace" placeholder="' + escapeHtml(t('粘贴 DCS 文件表头，逗号分隔或一行一个；系统会规范化后计算签名')) + '">' + escapeHtml(_dgTemplateHeaders) + '</textarea>' +
+    '<div id="dgTemplateHit" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-top:8px"></div>' +
+    '<div id="dgTemplateList" style="margin-top:10px"></div>' +
+  '</div>';
+}
+
+function _dgTemplateHeadersArray() {
+  var el = document.getElementById('dgTemplateHeaders');
+  _dgTemplateHeaders = el ? el.value : _dgTemplateHeaders;
+  return _dgTemplateHeaders.split(/,|\n|\r/).map(function(s) { return s.trim(); }).filter(Boolean);
+}
+
+function _dgCurrentMappingForTemplate(headers) {
+  var mapByTag = {};
+  (window._dgMappingCache || []).forEach(function(m) { mapByTag[m.tag_name] = m; });
+  return headers.map(function(h) {
+    var m = mapByTag[h];
+    return m ? { source_header: h, field_code: m.field_code, unit: null } : null;
+  }).filter(Boolean);
+}
+
+async function _dgComputeTemplateSig(headers) {
+  var r = await window.api.historian.computeHeaderSig(headers);
+  if (!r || !r.ok) throw new Error((r && (r.errorMsg || r.error)) || t('表头签名计算失败'));
+  return r.data.header_sig;
+}
+
+window.dgCheckMappingTemplate = async function() {
+  var headers = _dgTemplateHeadersArray();
+  if (!headers.length) { showToast(t('请先粘贴表头'), 'error'); return; }
+  try {
+    var sig = await _dgComputeTemplateSig(headers);
+    var r = await window.api.historian.matchTemplate(sig, _dgProcess || null);
+    var tpl = r && r.ok ? r.data : null;
+    var hitEl = document.getElementById('dgTemplateHit');
+    if (!hitEl) return;
+    if (!tpl) {
+      hitEl.innerHTML = '<span class="gw-tag warning">' + escapeHtml(t('未命中模板')) + '</span> <span class="mono">' + escapeHtml(sig.slice(0, 12)) + '</span>';
+      return;
+    }
+    var mapping = [];
+    try { mapping = JSON.parse(tpl.mapping_json || '[]'); } catch (e) { mapping = []; }
+    hitEl.innerHTML = '<span class="gw-tag success">' + escapeHtml(t('已套用模板')) + ' ' + escapeHtml(tpl.template_name) + '</span> ' +
+      '<span class="mono">' + escapeHtml(sig.slice(0, 12)) + '</span> ' +
+      '<span style="color:var(--text-muted)">' + escapeHtml(t('可按模板补齐映射：{n} 项', { n: mapping.length })) + '</span>';
+  } catch (e) {
+    showToast(e.message || t('模板检查失败'), 'error');
+  }
+};
+
+window.dgSaveMappingTemplate = async function() {
+  var headers = _dgTemplateHeadersArray();
+  if (!headers.length) { showToast(t('请先粘贴表头'), 'error'); return; }
+  var mapping = _dgCurrentMappingForTemplate(headers);
+  if (!mapping.length) { showToast(t('当前表头没有命中已保存位号映射，无法保存模板'), 'error'); return; }
+  var name = prompt(t('模板名称'), t('DCS 映射模板'));
+  if (!name) return;
+  var token = await _dgRequestToken();
+  if (!token) return;
+  try {
+    var sig = await _dgComputeTemplateSig(headers);
+    var r = await window.api.historian.saveMappingTemplate({
+      template_name: name,
+      header_sig: sig,
+      mapping: mapping,
+      process_code: _dgProcess || null,
+      source_hint: headers.slice(0, 5).join(', ')
+    }, token);
+    if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('模板保存失败'), 'error'); return; }
+    showToast(t('映射模板已保存'), 'success');
+    _dgLoadMappingTemplates();
+  } catch (e) {
+    showToast(e.message || t('模板保存失败'), 'error');
+  }
+};
+
+async function _dgLoadMappingTemplates() {
+  var el = document.getElementById('dgTemplateList');
+  if (!el) return;
+  var r = await window.api.historian.listMappingTemplates();
+  if (!r || !r.ok) { el.innerHTML = '<span style="color:var(--danger)">' + escapeHtml((r && (r.errorMsg || r.error)) || t('模板加载失败')) + '</span>'; return; }
+  var rows = r.data || [];
+  if (!rows.length) { el.innerHTML = '<span style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('暂无映射模板')) + '</span>'; return; }
+  el.innerHTML = '<div class="table-wrapper" style="max-height:180px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
+    '<th>' + t('模板') + '</th><th>' + t('工艺') + '</th><th>' + t('签名') + '</th><th>' + t('状态') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>' +
+    rows.map(function(row) {
+      return '<tr><td>' + escapeHtml(row.template_name) + '</td><td class="mono">' + escapeHtml(row.process_code || t('通用')) + '</td>' +
+        '<td class="mono">' + escapeHtml(String(row.header_sig || '').slice(0, 12)) + '</td>' +
+        '<td>' + (row.enabled ? '<span class="gw-tag success">' + t('启用') + '</span>' : '<span class="gw-tag">' + t('停用') + '</span>') + '</td>' +
+        '<td>' + (row.enabled ? '<button class="gw-btn" onclick="dgDisableMappingTemplate(' + row.template_id + ')">' + t('停用') + '</button>' : '-') + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+window.dgDisableMappingTemplate = async function(id) {
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var r = await window.api.historian.deleteMappingTemplate(parseInt(String(id), 10), token);
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('模板停用失败'), 'error'); return; }
+  showToast(t('模板已停用'), 'success');
+  _dgLoadMappingTemplates();
+};
 
 async function _dgLoadMappings() {
   var el = document.getElementById('dgMappingList');

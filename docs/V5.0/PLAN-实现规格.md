@@ -408,3 +408,13 @@ CREATE TABLE IF NOT EXISTS collab_exchange_log (
 ## 完成记录
 
 （待开工后追加：功能编号 + 改动文件 + 验证结果 + 遗留）
+
+### 2026-07-03 · V5-3/V5-8/V5-5/V5-6 速赢闭环
+
+- **V5-3 数据出境合规报告一键导出**：新增 `src/services/compliance-report-service.ts`，在 `audit:` IPC / preload / `page-audit-center` 接入合规统计与 HTML 报告导出；统计外发、脱敏执行、C 类阻断、恢复审计、高危操作，金丝雀检出表缺席时明确返回 `detections=null`，不臆造落库。
+- **V5-8 导入映射模板记忆**：在 v9 迁移新增 `historian_mapping_templates`，扩展 `historian-import-service` 的表头签名、模板保存/命中/停用能力，并在 `historian:` IPC / preload / `page-data-gateway` 增加模板面板。
+- **V5-5 批次谱系追溯**：在 v9 迁移新增 `batch_genealogy`，新增 `src/services/batch-trace-service.ts` 与 `trace:` IPC / preload，并在 `page-case-review` 增加批次谱系工具；支持任务自动建边、手工补边/删边、上下游递归追溯与环保护。
+- **V5-6 SOP 生成器**：在 v9 迁移新增 `sop_documents`，新增 `src/services/sop-service.ts` 与 `sop:` IPC / preload，并在 `page-case-review` 增加黄金批次生成 SOP、列表、导出、签发入口；SOP 参数读取严格使用三表三正确值列，字段专属处置规则优先于全局规则。
+- **安全与门禁**：新增 `trace.edit`、`sop.edit` Capability Token 写操作；新增 S90/S91/S93/S96 回归段覆盖合规统计、映射模板、批次谱系、SOP 生成/签发锁定。
+- **验证**：`npm run build` 通过；`npm test` 通过（527/0/14，跳过均为 ML 离线段）；`npm run verify` 通过（tsc + 回归 + i18n 0 缺失/0 待译 + design lint 报告模式）。
+- **遗留**：未启动 V5-1/V5-2/V5-4/V5-7/V5-9；本轮未新增 ML 端能力。

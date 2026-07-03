@@ -1,0 +1,179 @@
+import { getDatabase } from '../main/database';
+import { goldenBatchRepository } from '../repositories/golden-batch-repository';
+
+export interface SopParamRow {
+  field_code: string;
+  field_name: string;
+  target_value: number;
+  unit: string | null;
+  safe_range: { min: number | null; max: number | null };
+  industrial_limit: { min: number | null; max: number | null };
+  actions: Array<{ rule_name: string; hit_action: string }>;
+}
+
+export interface SopSection {
+  heading: string;
+  param_rows: SopParamRow[];
+  free_text: string;
+}
+
+function esc(s: unknown): string {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function parseJson<T>(text: string, fallback: T): T {
+  try { return JSON.parse(text) as T; } catch { return fallback; }
+}
+
+export class SopService {
+  list(processCode?: string): unknown[] {
+    const db = getDatabase();
+    if (processCode) {
+      return db.prepare('SELECT * FROM sop_documents WHERE process_code = ? ORDER BY updated_at DESC, created_at DESC').all(processCode);
+    }
+    return db.prepare('SELECT * FROM sop_documents ORDER BY updated_at DESC, created_at DESC').all();
+  }
+
+  get(id: number): unknown | null {
+    return getDatabase().prepare('SELECT * FROM sop_documents WHERE id = ?').get(id) || null;
+  }
+
+  generateFromGolden(goldenTaskId: number): { sopId: number } {
+    const taskId = parseInt(String(goldenTaskId), 10);
+    if (!Number.isFinite(taskId) || taskId <= 0) throw new Error('goldenTaskId 无效');
+    if (!goldenBatchRepository.isGolden(taskId)) throw new Error('该任务不是启用中的黄金批次');
+    const db = getDatabase();
+    const task = db.prepare('SELECT id, task_code, task_name, process_code FROM analysis_tasks WHERE id = ?').get(taskId) as
+      { id: number; task_code: string; task_name: string; process_code?: string | null } | undefined;
+    if (!task) throw new Error('黄金批次任务不存在');
+    const processCode = task.process_code || 'unknown';
+    const fields = this.fieldRows(taskId);
+    const sectionsMap = new Map<string, SopParamRow[]>();
+    for (const f of fields) {
+      const section = f.area_name || f.node_name || '未分区参数';
+      if (!sectionsMap.has(section)) sectionsMap.set(section, []);
+      sectionsMap.get(section)!.push(this.buildParamRow(f));
+    }
+    const sections: SopSection[] = [...sectionsMap.entries()].map(([heading, rows]) => ({
+      heading,
+      param_rows: rows,
+      free_text: '',
+    }));
+    const content = {
+      source: { golden_task_id: task.id, task_code: task.task_code, task_name: task.task_name },
+      sections,
+      footer: '本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核',
+    };
+    const title = `${task.task_code || ('TASK-' + task.id)} 标准作业指导书`;
+    const r = db.prepare(`
+      INSERT INTO sop_documents (title, process_code, golden_task_id, content_json, version, status, updated_at)
+      VALUES (?, ?, ?, ?, 1, 'draft', datetime('now'))
+    `).run(title, processCode, task.id, JSON.stringify(content));
+    return { sopId: Number(r.lastInsertRowid) };
+  }
+
+  updateSop(id: number, contentJson: unknown): { id: number; version: number } {
+    const sopId = parseInt(String(id), 10);
+    const row = getDatabase().prepare('SELECT status, version FROM sop_documents WHERE id = ?').get(sopId) as { status: string; version: number } | undefined;
+    if (!row) throw new Error('SOP 不存在');
+    if (row.status === 'issued') throw new Error('已签发 SOP 不可修改，请重新生成新版本');
+    const text = typeof contentJson === 'string' ? contentJson : JSON.stringify(contentJson);
+    const version = Number(row.version || 1) + 1;
+    getDatabase().prepare('UPDATE sop_documents SET content_json=?, version=?, updated_at=datetime(\'now\') WHERE id=?').run(text, version, sopId);
+    return { id: sopId, version };
+  }
+
+  issue(id: number): { id: number; status: string } {
+    const sopId = parseInt(String(id), 10);
+    const r = getDatabase().prepare("UPDATE sop_documents SET status='issued', updated_at=datetime('now') WHERE id=?").run(sopId);
+    if (r.changes === 0) throw new Error('SOP 不存在');
+    return { id: sopId, status: 'issued' };
+  }
+
+  buildHtml(id: number, lang = 'zh'): string {
+    const row = this.get(id) as { title: string; content_json: string; version: number; status: string } | null;
+    if (!row) throw new Error('SOP 不存在');
+    const content = parseJson<{ sections?: SopSection[]; footer?: string }>(row.content_json, { sections: [] });
+    const title = lang === 'en' ? row.title : row.title;
+    const sections = (content.sections || []).map(sec => {
+      const rows = (sec.param_rows || []).map(p => `
+        <tr><td>${esc(p.field_code)}</td><td>${esc(p.field_name)}</td><td class="num">${esc(p.target_value)}</td><td>${esc(p.unit || '-')}</td>
+        <td>${esc(this.rangeText(p.safe_range))}</td><td>${esc(this.rangeText(p.industrial_limit))}</td>
+        <td>${esc((p.actions || []).map(a => `${a.rule_name}:${a.hit_action}`).join('；') || '未设定')}</td></tr>`).join('');
+      return `<h2>${esc(sec.heading)}</h2><table><tr><th>字段编码</th><th>字段名</th><th>目标值</th><th>单位</th><th>控制区间</th><th>安全红线</th><th>越限处置</th></tr>${rows || '<tr><td colspan="7">无参数行</td></tr>'}</table>${sec.free_text ? `<p>${esc(sec.free_text)}</p>` : ''}`;
+    }).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+      <style>body{font-family:Arial,"Microsoft YaHei",sans-serif;color:#111827;line-height:1.5}
+      h1{font-size:22px}h2{font-size:16px;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:8px}
+      th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}.num{font-variant-numeric:tabular-nums}
+      .note{color:#6b7280;font-size:12px;margin-top:24px}</style></head><body>
+      <h1>${esc(title)}</h1><p>版本：${Number(row.version || 1)}　状态：${esc(row.status)}</p>
+      ${sections || '<p>暂无正文。</p>'}
+      <p class="note">${esc(content.footer || '本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核')}</p>
+      </body></html>`;
+  }
+
+  private fieldRows(taskId: number): Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }> {
+    return getDatabase().prepare(`
+      WITH values_union AS (
+        SELECT field_code, field_name, unit, actual_value AS v FROM task_process_metric_values
+         WHERE task_id = ? AND actual_value IS NOT NULL
+        UNION ALL
+        SELECT field_code, field_name, unit, value_number AS v FROM task_raw_material_metric_values
+         WHERE task_id = ? AND value_number IS NOT NULL
+        UNION ALL
+        SELECT field_code, field_name, unit, actual_value_number AS v FROM task_product_result_values
+         WHERE task_id = ? AND actual_value_number IS NOT NULL
+      )
+      SELECT vu.field_code,
+             COALESCE(fd.field_name, vu.field_name, vu.field_code) AS field_name,
+             COALESCE(fd.unit, vu.unit) AS unit,
+             vu.v,
+             COALESCE(area.display_name, area.node_code) AS area_name,
+             COALESCE(node.display_name, node.node_code) AS node_name
+        FROM values_union vu
+        LEFT JOIN field_dictionary fd ON fd.field_code = vu.field_code
+        LEFT JOIN cp_graph_node_metrics nm ON nm.field_code = vu.field_code
+        LEFT JOIN cp_graph_nodes node ON node.node_id = nm.node_id
+        LEFT JOIN cp_graph_nodes area ON area.node_code = node.parent_area_code
+       ORDER BY area_name, node_name, vu.field_code
+    `).all(taskId, taskId, taskId) as Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }>;
+  }
+
+  private buildParamRow(f: { field_code: string; field_name: string; unit: string | null; v: number }): SopParamRow {
+    const db = getDatabase();
+    const dict = db.prepare('SELECT safe_range_min, safe_range_max FROM field_dictionary WHERE field_code = ?').get(f.field_code) as { safe_range_min: number | null; safe_range_max: number | null } | undefined;
+    const limit = db.prepare('SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND COALESCE(enabled, 1) = 1').get(f.field_code) as { min_value: number | null; max_value: number | null } | undefined;
+    const rules = db.prepare(`
+      SELECT rule_name, hit_action
+        FROM constraint_rules
+       WHERE enabled = 1
+         AND (
+           (target_scope_type = 'field' AND target_scope_code = ?)
+           OR (target_scope_type = 'global' AND target_scope_code = '*')
+         )
+       ORDER BY CASE WHEN target_scope_code = ? THEN 0 ELSE 1 END, priority_level DESC, id ASC LIMIT 5
+    `).all(f.field_code, f.field_code) as Array<{ rule_name: string; hit_action: string }>;
+    return {
+      field_code: f.field_code,
+      field_name: f.field_name,
+      target_value: Number(f.v),
+      unit: f.unit,
+      safe_range: { min: dict?.safe_range_min ?? null, max: dict?.safe_range_max ?? null },
+      industrial_limit: { min: limit?.min_value ?? null, max: limit?.max_value ?? null },
+      actions: rules,
+    };
+  }
+
+  private rangeText(r: { min: number | null; max: number | null }): string {
+    if (r.min == null && r.max == null) return '未设定';
+    return `${r.min == null ? '-∞' : r.min} ~ ${r.max == null ? '+∞' : r.max}`;
+  }
+}
+
+export const sopService = new SopService();

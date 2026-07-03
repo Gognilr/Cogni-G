@@ -27,6 +27,8 @@ import { registerUnitHandlers } from './unit';
 import { registerEconHandlers } from './econ';
 import { registerScaleupHandlers } from './scaleup';
 import { registerTrainingHandlers } from './training';
+import { registerTraceHandlers } from './trace';
+import { registerSopHandlers } from './sop';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -87,4 +89,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerScaleupHandlers(ctx);
   // V4.0 D1：操作员虚拟推演培训（training:* 命名空间，仅沙箱模式可用）
   registerTrainingHandlers(ctx);
+  // V5.0：批次谱系追溯（trace:* 命名空间，手动补录写走 trace.edit token）
+  registerTraceHandlers(ctx);
+  // V5.0：SOP 文档生成器（sop:* 命名空间，写走 sop.edit token）
+  registerSopHandlers(ctx);
 }

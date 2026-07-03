@@ -6,7 +6,10 @@
 // 默认只显示保密核心 4 个 Tab（脱敏规则/字段分级矩阵/隐私与外发治理/审计日志）；
 // 微调与提示词工程相关的 4 个（策略模板/提示词模板/本地知识库/反哺语料）收进「高级」后面。
 var _auditAdvancedMode = false;
-var AUDIT_BASIC_TABS = ['rules', 'classification', 'privacy', 'audits'];
+var AUDIT_BASIC_TABS = ['rules', 'classification', 'privacy', 'compliance', 'audits'];
+var _complianceStats = null;
+var _complianceFrom = '';
+var _complianceTo = '';
 window.auditToggleAdvanced = function() {
   _auditAdvancedMode = !_auditAdvancedMode;
   if (!_auditAdvancedMode && AUDIT_BASIC_TABS.indexOf(auditCenterTab) === -1) auditCenterTab = 'rules';
@@ -266,6 +269,7 @@ async function renderAuditCenter() {
     tabBtn('rules',t('脱敏规则')) +
     tabBtn('classification',t('字段分级矩阵')) +
     tabBtn('privacy',t('隐私与外发治理')) +
+    tabBtn('compliance',t('合规报告')) +
     tabBtn('audits',t('审计日志')) +
     '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" onclick="auditToggleAdvanced()" title="' + t('展开/收起策略模板、提示词模板、本地知识库、反哺语料等高级功能') + '">' + (_auditAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
     (_auditAdvancedMode ?
@@ -375,6 +379,8 @@ async function renderAuditCenter() {
       '</div>' +
       '</div>' +
     '</div>';
+  } else if (auditCenterTab === 'compliance') {
+    contentHtml = renderComplianceReportPanel();
   } else if (auditCenterTab === 'classification') {
     contentHtml = '<div class="card audit-tab-content" style="flex:1;min-height:0;display:flex;flex-direction:column">' +
       '<div class="card-header" style="flex-shrink:0">' +
@@ -500,6 +506,9 @@ async function renderAuditCenter() {
   if (auditCenterTab === 'privacy') {
     _loadDpBudgetPanel();
   }
+  if (auditCenterTab === 'compliance') {
+    _initComplianceDefaults();
+  }
 
   // Phase 8 Stage 3: 反哺语料库
   if (auditCenterTab === 'corpus') {
@@ -515,6 +524,100 @@ async function renderAuditCenter() {
     _initOpLogVirtualList();
   }
 }
+
+function _initComplianceDefaults() {
+  if (_complianceFrom && _complianceTo) return;
+  var now = new Date();
+  var first = new Date(now.getFullYear(), now.getMonth(), 1);
+  function isoDate(d) { return d.toISOString().slice(0, 10); }
+  _complianceFrom = isoDate(first);
+  _complianceTo = isoDate(now);
+  var f = document.getElementById('complianceFrom');
+  var to = document.getElementById('complianceTo');
+  if (f) f.value = _complianceFrom;
+  if (to) to.value = _complianceTo;
+}
+
+function _complianceUnwrap(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? res.data : null;
+  return res;
+}
+
+function renderComplianceReportPanel() {
+  var s = _complianceStats;
+  var statsHtml = s ? _renderComplianceStats(s) : gwEmpty({
+    icon: 'shield-check',
+    title: t('选择周期后生成合规报告预览'),
+    desc: t('报告统计外发、脱敏、C 类拦截、恢复审计、高危操作和金丝雀状态')
+  });
+  return '<div class="card audit-tab-content">' +
+    '<div class="card-header">' +
+      '<div><div class="card-title">' + t('数据出境合规报告') + '</div>' +
+      '<div class="card-subtitle">' + t('本报告由系统审计数据自动生成，供内部保密合规使用') + '</div></div>' +
+    '</div>' +
+    '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div class="form-group"><label class="form-label">' + t('开始日期') + '</label><input id="complianceFrom" class="form-input" type="date" value="' + escapeHtml(_complianceFrom) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('结束日期') + '</label><input id="complianceTo" class="form-input" type="date" value="' + escapeHtml(_complianceTo) + '"></div>' +
+      '<button class="btn btn-primary" onclick="loadComplianceStats()">' + icon('bar-chart-3', { size: 14 }) + ' ' + t('生成预览') + '</button>' +
+      '<button class="btn btn-outline" onclick="exportComplianceReport(\'pdf\')" ' + (s ? '' : 'disabled') + '>' + icon('file-down', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
+      '<button class="btn btn-outline" onclick="exportComplianceReport(\'doc\')" ' + (s ? '' : 'disabled') + '>' + icon('file-text', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
+    '</div>' +
+    '<div id="complianceStatsPanel">' + statsHtml + '</div>' +
+  '</div>';
+}
+
+function _renderComplianceStats(s) {
+  function card(label, value, hint) {
+    return '<div class="gw-card" style="padding:12px;border-radius:8px;min-width:150px;flex:1">' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(label) + '</div>' +
+      '<div class="mono-num" style="font-size:calc(22px * var(--font-scale));font-weight:700;margin-top:4px">' + escapeHtml(value) + '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:4px">' + escapeHtml(hint || '') + '</div>' +
+    '</div>';
+  }
+  var providerRows = Object.keys(s.outbound.byProviderType || {}).map(function(k) {
+    return '<tr><td>' + escapeHtml(k) + '</td><td class="mono-num">' + s.outbound.byProviderType[k] + '</td></tr>';
+  }).join('') || '<tr><td colspan="2">' + t('无') + '</td></tr>';
+  var opRows = Object.keys(s.highRiskOps.byOp || {}).map(function(k) {
+    return '<tr><td>' + escapeHtml(auditActionLabels[k] || k) + '</td><td class="mono-num">' + s.highRiskOps.byOp[k] + '</td></tr>';
+  }).join('') || '<tr><td colspan="2">' + t('无') + '</td></tr>';
+  return '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
+    card(t('外发次数'), String(s.outbound.total), t('周期内外发审计记录')) +
+    card(t('脱敏执行率'), ((s.outbound.desensRate || 0) * 100).toFixed(1) + '%', t('已执行脱敏 / 外发次数')) +
+    card(t('C 类拦截字段'), String(s.outbound.cBlockedFields), t('禁止出境字段拦截量')) +
+    card(t('恢复审计'), String(s.restore.operations), t('字段恢复操作次数')) +
+    card(t('金丝雀种子'), String(s.canary.seedCount), s.canary.detections === null ? t('机制启用（无检出统计）') : t('检出数')) +
+  '</div>' +
+  '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+    '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr><th>' + t('Provider 类型') + '</th><th>' + t('次数') + '</th></tr></thead><tbody>' + providerRows + '</tbody></table></div>' +
+    '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr><th>' + t('高危操作') + '</th><th>' + t('次数') + '</th></tr></thead><tbody>' + opRows + '</tbody></table></div>' +
+  '</div>';
+}
+
+window.loadComplianceStats = async function() {
+  var f = document.getElementById('complianceFrom');
+  var to = document.getElementById('complianceTo');
+  _complianceFrom = f ? f.value : _complianceFrom;
+  _complianceTo = to ? to.value : _complianceTo;
+  if (!_complianceFrom || !_complianceTo) { showToast(t('请选择开始和结束日期'), 'error'); return; }
+  var fromIso = _complianceFrom + 'T00:00:00';
+  var toIso = _complianceTo + 'T23:59:59';
+  var res = await window.api.audit.complianceStats(fromIso, toIso);
+  var data = _complianceUnwrap(res);
+  if (!data) { showToast((res && (res.errorMsg || res.error)) || t('合规统计失败'), 'error'); return; }
+  _complianceStats = data;
+  renderAuditCenter();
+};
+
+window.exportComplianceReport = async function(kind) {
+  if (!_complianceStats) { showToast(t('请先生成预览'), 'error'); return; }
+  var htmlRes = await window.api.audit.complianceReportHtml(_complianceStats, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
+  var html = _complianceUnwrap(htmlRes);
+  if (!html) { showToast(t('报告 HTML 生成失败'), 'error'); return; }
+  var code = 'Compliance_' + (_complianceFrom || '') + '_' + (_complianceTo || '');
+  var out = kind === 'doc' ? await window.api.report.exportDoc(html, code) : await window.api.report.exportPdf(html, code);
+  if (out && out.ok === false) showToast(out.errorMsg || out.error || t('导出失败'), 'error');
+  else showToast(t('报告已导出'), 'success');
+};
 
 // ── P3-T5: 字段分级矩阵加载与渲染 ────────────────────────────────────────────
 var _clsFilter = ''; // ABC 段控当前选中（''=全部）

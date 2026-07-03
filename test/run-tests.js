@@ -5723,34 +5723,214 @@ app.whenReady().then(async () => {
     }
   }
 
-  // ══ S86 任务中心「直接重调」外发确认回归 ═══════════════════════════════════
-  // BUG：analysis_failed 任务若 outbound_permission=0（首次外发即被门禁拦下 / hybrid
-  // 升级路径未落标志），点「直接重调」→ retryCallModelDirect 原来直接调 callModel，
-  // 不补外发授权 → 云端门禁再次返回「任务未完成外发确认，禁止调用外部模型」；而走脱敏
-  // 预览的 confirmOutboundAndSend 会先落 outbound_permission=true 故正常。
-  // 修复锁死：retryCallModelDirect 必须在 callModel 之前落 outbound_permission:true。
-  section('S86 任务中心「直接重调」补外发授权（page-task-center 源码断言）');
+  // ══ S89 任务中心「直接重调」外发弹窗回归 ═══════════════════════════════════
+  // BUG①：analysis_failed 任务若 outbound_permission=0（首次外发即被门禁拦下 / hybrid
+  // 升级路径未落标志），点「直接重调」直接 callModel 会撞「任务未完成外发确认，禁止调用外部模型」。
+  // BUG②：即便补了授权，直接 callModel 也跳过了选模型弹窗——用户选不了模型、看不到可用性、
+  // 换过模型也无从感知。
+  // 修复锁死：retryCallModelDirect 必须复用 confirmOutboundAndSend（跳过脱敏预览但弹出
+  // 「选择外发方式」弹窗 + 实时拉 provider 列表 + 落 outbound_permission），不得自己直调 callModel。
+  section('S89 任务中心「直接重调」复用外发选模型弹窗（page-task-center 源码断言）');
   {
     const ptc = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
     // 截取 retryCallModelDirect 函数体（到下一个 window. 顶层声明为止）
     const m = ptc.match(/window\.retryCallModelDirect\s*=\s*async function[\s\S]*?\n};/);
 
-    await t('S86-1 retryCallModelDirect 函数存在', () => {
+    await t('S89-1 retryCallModelDirect 函数存在', () => {
       assertNotNull(m, '应能定位 retryCallModelDirect 函数体');
     });
 
-    await t('S86-2 直接重调前落 outbound_permission:true（补外发授权）', () => {
+    await t('S89-2 直接重调委托 confirmOutboundAndSend（弹出选模型弹窗）', () => {
       const body = m ? m[0] : '';
-      assert(/task\.update\([^)]*outbound_permission:\s*true/.test(body.replace(/\s+/g, ' ')),
-        '应调用 task.update 落 outbound_permission:true');
+      assert(/confirmOutboundAndSend\(\s*taskId\s*\)/.test(body),
+        '应委托 confirmOutboundAndSend(taskId) 而非自己发起调用');
     });
 
-    await t('S86-3 授权在 callModel 之前（否则门禁仍拦）', () => {
+    await t('S89-3 直接重调不再自己直调 callModel（避免跳过选模型）', () => {
       const body = m ? m[0] : '';
-      const iUpd = body.indexOf('outbound_permission');
-      const iCall = body.indexOf('callModel(');
-      assert(iUpd >= 0 && iCall >= 0 && iUpd < iCall, '补授权必须先于 callModel 调用');
+      assert(!/callModel\(/.test(body), 'retryCallModelDirect 不应再直接 callModel(');
     });
+
+    await t('S89-4 confirmOutboundAndSend 仍落 outbound_permission:true（补外发授权）', () => {
+      const cm = ptc.match(/window\.confirmOutboundAndSend\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(cm, '应能定位 confirmOutboundAndSend 函数体');
+      assert(/task\.update\([^)]*outbound_permission:\s*true/.test(cm[0].replace(/\s+/g, ' ')),
+        'confirmOutboundAndSend 应落 outbound_permission:true');
+    });
+  }
+
+  // ══ S90 V5.0 数据出境合规报告 ═══════════════════════════════════════════
+  section('S90 V5.0 数据出境合规报告（统计聚合 / 空周期 / 金丝雀降级）');
+  {
+    let complianceSvc;
+    try { ({ complianceReportService: complianceSvc } = require(path.join(R, 'dist/services/compliance-report-service'))); } catch (e) {}
+    if (!complianceSvc || !db) {
+      for (let _i = 0; _i < 3; _i++) skip('S90 依赖缺失');
+    } else {
+      const from90 = '2098-07-01T00:00:00';
+      const to90 = '2098-07-31T23:59:59';
+      db.prepare(`INSERT INTO outbound_security_audits
+        (task_id, approval_uuid, status, target_provider_id, target_provider_type, desensitization_required, desensitization_applied,
+         field_a_count, field_b_count, field_c_blocked_count, payload_hash, system_sign, created_at)
+        VALUES (1, ?, 'sent', 's90_cloud', 'cloud', 1, 1, 1, 2, 3, 'h1', 'sig1', '2098-07-05T10:00:00')`).run('s90a');
+      db.prepare(`INSERT INTO outbound_security_audits
+        (task_id, approval_uuid, status, target_provider_id, target_provider_type, desensitization_required, desensitization_applied,
+         field_a_count, field_b_count, field_c_blocked_count, payload_hash, system_sign, created_at)
+        VALUES (1, ?, 'sent', 's90_local', 'local', 1, 0, 0, 1, 2, 'h2', 'sig2', '2098-07-06T10:00:00')`).run('s90b');
+      db.prepare(`INSERT INTO restore_audit_logs (task_id, field_code, restore_mode, operator_name, restored_at)
+        VALUES (1, 's90_field', 'restore', 'S90', '2098-07-07T10:00:00')`).run();
+      db.prepare(`INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
+        VALUES ('HISTORIAN_IMPORT', 'historian_batch', 1, 'S90', '{}', '2098-07-08T10:00:00')`).run();
+
+      await t('S90-1 stats 聚合外发/脱敏/C 类/恢复/高危操作', () => {
+        const s = complianceSvc.stats(from90, to90);
+        assertEq(s.outbound.total, 2, '外发次数');
+        assertEq(s.outbound.desensApplied, 1, '脱敏执行次数');
+        assertEq(s.outbound.cBlockedFields, 5, 'C 类拦截');
+        assertEq(s.restore.operations, 1, '恢复操作');
+        assert(s.highRiskOps.total >= 1, '高危操作应计数');
+      });
+      await t('S90-2 空周期返回 0 不崩', () => {
+        const s = complianceSvc.stats('2099-01-01T00:00:00', '2099-01-02T00:00:00');
+        assertEq(s.outbound.total, 0);
+        assertEq(s.outbound.desensRate, 0);
+      });
+      await t('S90-3 金丝雀无检出落库时 detections=null', () => {
+        const s = complianceSvc.stats(from90, to90);
+        assertEq(s.canary.detections, null, '无检出表不得臆造 0');
+        assert(complianceSvc.buildReportHtml(s, 'zh').includes('数据出境合规报告'), 'HTML 应生成');
+      });
+    }
+  }
+
+  // ══ S91 V5.0 historian 映射模板 ═════════════════════════════════════════
+  section('S91 V5.0 导入映射模板记忆（签名 / 命中 / 停用）');
+  {
+    let histSvc91;
+    try { ({ historianImportService: histSvc91 } = require(path.join(R, 'dist/services/historian-import-service'))); } catch (e) {}
+    if (!histSvc91 || !db) {
+      for (let _i = 0; _i < 4; _i++) skip('S91 依赖缺失');
+    } else {
+      const headersA = ['Time', 'TIC-101', 'PIC-202'];
+      const headersB = ['PIC-202', 'Time', 'TIC-101'];
+      let tpl91;
+      await t('S91-1 header_sig 对列序稳定', () => {
+        assertEq(histSvc91.computeHeaderSig(headersA), histSvc91.computeHeaderSig(headersB), '排序后签名应一致');
+      });
+      await t('S91-2 save + match 命中模板', () => {
+        const sig = histSvc91.computeHeaderSig(headersA);
+        tpl91 = histSvc91.saveMappingTemplate({
+          template_name: 'S91模板',
+          header_sig: sig,
+          mapping: [{ source_header: 'TIC-101', field_code: 's91_temp' }],
+          process_code: 'S91_PC'
+        });
+        const hit = histSvc91.findTemplateBySig(sig, 'S91_PC');
+        assertNotNull(hit, '应命中模板');
+        assertEq(hit.template_id, tpl91.template_id);
+      });
+      await t('S91-3 不同表头不误命中', () => {
+        const sig = histSvc91.computeHeaderSig(['Time', 'NEW-COL']);
+        assertEq(histSvc91.findTemplateBySig(sig, 'S91_PC'), null);
+      });
+      await t('S91-4 停用后不再命中', () => {
+        histSvc91.disableMappingTemplate(tpl91.template_id);
+        assertEq(histSvc91.findTemplateBySig(tpl91.header_sig, 'S91_PC'), null);
+      });
+    }
+  }
+
+  // ══ S93 V5.0 批次谱系追溯 ═══════════════════════════════════════════════
+  section('S93 V5.0 批次谱系追溯（自动建边 / 递归上下游 / 环保护）');
+  {
+    let traceSvc93;
+    try { ({ batchTraceService: traceSvc93 } = require(path.join(R, 'dist/services/batch-trace-service'))); } catch (e) {}
+    if (!traceSvc93 || !taskRepo || !db) {
+      for (let _i = 0; _i < 4; _i++) skip('S93 依赖缺失');
+    } else {
+      const tkA = taskRepo.createTask({ task_name:'S93批次A', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S93', target_summary:'trace' });
+      const tkB = taskRepo.createTask({ task_name:'S93批次B', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S93', target_summary:'trace' });
+      db.prepare("UPDATE analysis_tasks SET linked_batch_code='S93_PROD_A' WHERE id=?").run(tkA.id);
+      db.prepare("UPDATE analysis_tasks SET linked_batch_code='S93_PROD_B' WHERE id=?").run(tkB.id);
+      db.prepare("INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, material_batch_code, is_replaceable) VALUES (?, 'RM', 'S93原料', 'S93_MAT_1', 1)").run(tkA.id);
+      db.prepare("INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, material_batch_code, is_replaceable) VALUES (?, 'RM', 'S93原料', 'S93_MAT_1', 1)").run(tkB.id);
+      await t('S93-1 seedFromTask 自动建 material→production 边', () => {
+        const r = traceSvc93.seedFromTask(tkA.id);
+        assertEq(r.inserted, 1, '首次应新增一条');
+        const again = traceSvc93.seedFromTask(tkA.id);
+        assertEq(again.inserted, 0, '重复建边应被 UNIQUE 吸收');
+      });
+      await t('S93-2 seedFromAllTasks 补齐同原料多生产批次', () => {
+        traceSvc93.seedFromAllTasks();
+        const impact = traceSvc93.impactSet('material', 'S93_MAT_1');
+        assert(impact.some(x => x.code === 'S93_PROD_A'), '应含 A 批');
+        assert(impact.some(x => x.code === 'S93_PROD_B'), '应含 B 批');
+      });
+      await t('S93-3 traceDown / traceUp 双向可达', () => {
+        traceSvc93.addEdge({ parent_kind:'production', parent_code:'S93_PROD_A', child_kind:'product', child_code:'S93_PRODUCT_X' });
+        const down = traceSvc93.traceDown('material', 'S93_MAT_1');
+        assert(JSON.stringify(down).includes('S93_PRODUCT_X'), '向下应到产品批');
+        const up = traceSvc93.traceUp('product', 'S93_PRODUCT_X');
+        assert(JSON.stringify(up).includes('S93_MAT_1'), '向上应回原料批');
+      });
+      await t('S93-4 环保护不死循环', () => {
+        traceSvc93.addEdge({ parent_kind:'product', parent_code:'S93_PRODUCT_X', child_kind:'material', child_code:'S93_MAT_1' });
+        const down = traceSvc93.traceDown('material', 'S93_MAT_1');
+        assert(JSON.stringify(down).length < 20000, '环保护应截断');
+      });
+    }
+  }
+
+  // ══ S96 V5.0 SOP 生成器 ═════════════════════════════════════════════════
+  section('S96 V5.0 SOP 生成器（黄金批次 / 三表值列 / version / issue 锁定）');
+  {
+    let sopSvc96, gbRepo96;
+    try { ({ sopService: sopSvc96 } = require(path.join(R, 'dist/services/sop-service'))); } catch (e) {}
+    try { ({ goldenBatchRepository: gbRepo96 } = require(path.join(R, 'dist/repositories/golden-batch-repository'))); } catch (e) {}
+    if (!sopSvc96 || !gbRepo96 || !taskRepo || !db) {
+      for (let _i = 0; _i < 4; _i++) skip('S96 依赖缺失');
+    } else {
+      const tk96 = taskRepo.createTask({ task_name:'S96黄金批次', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S96', target_summary:'sop' });
+      db.prepare("INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES ('S96_PC','S96工艺')").run();
+      db.prepare("UPDATE analysis_tasks SET process_code='S96_PC' WHERE id=?").run(tk96.id);
+      const da96 = db.prepare("INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, 'A96', 'S96装置区', 0)").run(tk96.id);
+      const sg96 = db.prepare("INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, 'S96S', 'S96工段', 0)").run(tk96.id, da96.lastInsertRowid);
+      const un96 = db.prepare("INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, 'S96U', 'S96单元', 'unit', 0)").run(tk96.id, sg96.lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit, safe_range_min, safe_range_max) VALUES ('s96_proc','S96温度','S96_PC','C',70,90)").run();
+      db.prepare("INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES ('s96_proc','S96温度',50,120,'C',1)").run();
+      db.prepare("INSERT OR REPLACE INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, hit_action, priority_level, enabled) VALUES ('S96_RULE','S96越限处置','limit','field','s96_proc','temp','停车检查','high',1)").run();
+      db.prepare("INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?, ?, ?, 's96_proc', 'S96温度', 80, 'C')").run(tk96.id, sg96.lastInsertRowid, un96.lastInsertRowid);
+      const rm96 = db.prepare("INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, material_batch_code, is_replaceable) VALUES (?, 'RM96', 'S96原料', 'S96_RM', 1)").run(tk96.id);
+      db.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit) VALUES ('s96_raw','S96原料指标','S96_PC','%')").run();
+      db.prepare("INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit) VALUES (?, ?, 's96_raw', 'S96原料指标', 12.5, '%')").run(tk96.id, rm96.lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit) VALUES ('s96_prod','S96产品指标','S96_PC','%')").run();
+      db.prepare("INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?, 's96_prod', 'S96产品指标', 99.1, '%')").run(tk96.id);
+      gbRepo96.pin(tk96.id, 'S96');
+      let sopId96;
+      await t('S96-1 generateFromGolden 读取三表三正确值列', () => {
+        const r = sopSvc96.generateFromGolden(tk96.id);
+        sopId96 = r.sopId;
+        const row = db.prepare('SELECT content_json FROM sop_documents WHERE id=?').get(sopId96);
+        const txt = row.content_json;
+        assert(txt.includes('s96_proc') && txt.includes('s96_raw') && txt.includes('s96_prod'), '三表字段都应进入 SOP');
+      });
+      await t('S96-2 参数行含 safe_range / industrial_limits / 越限处置', () => {
+        const html = sopSvc96.buildHtml(sopId96, 'zh');
+        assert(html.includes('70 ~ 90'), 'safe_range');
+        assert(html.includes('50 ~ 120'), 'industrial_limits');
+        assert(html.includes('停车检查'), 'hit_action');
+      });
+      await t('S96-3 updateSop version 递增', () => {
+        const r = sopSvc96.updateSop(sopId96, { sections: [] });
+        assertEq(r.version, 2, 'version 应递增');
+      });
+      await t('S96-4 issue 后锁定不可改', () => {
+        sopSvc96.issue(sopId96);
+        let blocked = false;
+        try { sopSvc96.updateSop(sopId96, { sections: [] }); } catch (e) { blocked = true; }
+        assert(blocked, '已签发 SOP 不可修改');
+      });
+    }
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

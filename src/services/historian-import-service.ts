@@ -67,6 +67,27 @@ export interface TagMapping {
   created_at: string;
 }
 
+export interface HistorianMappingTemplate {
+  template_id: number;
+  template_name: string;
+  header_sig: string;
+  mapping_json: string;
+  source_hint: string | null;
+  process_code: string | null;
+  enabled: number;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface HistorianMappingTemplateInput {
+  template_name: string;
+  header_sig?: string;
+  headers?: string[];
+  mapping: Array<{ source_header: string; field_code: string; unit?: string | null }>;
+  source_hint?: string | null;
+  process_code?: string | null;
+}
+
 export interface SteadyWindowOptions {
   windowHours?: number;   // 滑窗长度，默认 2h
   stepMinutes?: number;   // 步进，默认 30min
@@ -279,6 +300,71 @@ export class HistorianImportService {
       inferredLayout: this.inferLayout(rows),
       totalRowsHint: null,
     };
+  }
+
+  // ════ V5-8：导入映射模板记忆 ═════════════════════════════════════════════
+
+  computeHeaderSig(headers: string[]): string {
+    if (!Array.isArray(headers) || headers.length === 0) throw new Error('headers 不能为空');
+    const normalized = headers
+      .map(h => String(h ?? '').trim().toLowerCase())
+      .filter(Boolean)
+      .sort();
+    if (normalized.length === 0) throw new Error('headers 不能为空');
+    return crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+  }
+
+  listMappingTemplates(): HistorianMappingTemplate[] {
+    return getDatabase().prepare(`
+      SELECT * FROM historian_mapping_templates
+       ORDER BY enabled DESC, COALESCE(last_used_at, created_at) DESC, template_id DESC
+    `).all() as HistorianMappingTemplate[];
+  }
+
+  findTemplateBySig(sig: string, processCode?: string | null): HistorianMappingTemplate | null {
+    const s = String(sig || '').trim();
+    if (!s) throw new Error('header_sig 不能为空');
+    const pc = processCode ? String(processCode).trim() : null;
+    const row = getDatabase().prepare(`
+      SELECT * FROM historian_mapping_templates
+       WHERE header_sig = ? AND enabled = 1
+         AND (process_code IS NULL OR process_code = '' OR process_code = ?)
+       ORDER BY CASE WHEN process_code = ? THEN 0 ELSE 1 END, COALESCE(last_used_at, created_at) DESC
+       LIMIT 1
+    `).get(s, pc, pc) as HistorianMappingTemplate | undefined;
+    return row || null;
+  }
+
+  saveMappingTemplate(input: HistorianMappingTemplateInput): HistorianMappingTemplate {
+    const name = String(input?.template_name || '').trim();
+    if (!name) throw new Error('template_name 不能为空');
+    const sig = input.header_sig ? String(input.header_sig).trim() : this.computeHeaderSig(input.headers || []);
+    if (!Array.isArray(input.mapping) || input.mapping.length === 0) throw new Error('mapping 不能为空');
+    const mapping = input.mapping.map(m => ({
+      source_header: String(m.source_header || '').trim(),
+      field_code: String(m.field_code || '').trim(),
+      unit: m.unit == null ? null : String(m.unit),
+    })).filter(m => m.source_header && m.field_code);
+    if (mapping.length === 0) throw new Error('mapping 无有效项');
+    const db = getDatabase();
+    const r = db.prepare(`
+      INSERT INTO historian_mapping_templates (template_name, header_sig, mapping_json, source_hint, process_code)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(name, sig, JSON.stringify(mapping), input.source_hint ?? null, input.process_code || null);
+    return db.prepare('SELECT * FROM historian_mapping_templates WHERE template_id = ?').get(r.lastInsertRowid) as HistorianMappingTemplate;
+  }
+
+  disableMappingTemplate(templateId: number): { template_id: number; enabled: number } {
+    const id = parseInt(String(templateId), 10);
+    if (!id || id <= 0) throw new Error('template_id 无效');
+    const r = getDatabase().prepare('UPDATE historian_mapping_templates SET enabled = 0 WHERE template_id = ?').run(id);
+    if (r.changes === 0) throw new Error('模板不存在');
+    return { template_id: id, enabled: 0 };
+  }
+
+  touchTemplate(templateId: number): void {
+    const id = parseInt(String(templateId), 10);
+    if (id > 0) getDatabase().prepare("UPDATE historian_mapping_templates SET last_used_at = datetime('now') WHERE template_id = ?").run(id);
   }
 
   // ════ 导入 ════════════════════════════════════════════════════════════════
