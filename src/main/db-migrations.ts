@@ -102,6 +102,33 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_econ_carbon_factors_updated ON econ_carbon_factors(updated_at)`,
     ],
   },
+  {
+    version: 6,
+    label: 'V4.0 D1 沙盘培训会话表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS training_sessions (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        trainee       TEXT,
+        case_ref      TEXT,
+        scenario_json TEXT,
+        actions_json  TEXT,
+        score_json    TEXT,
+        report_json   TEXT,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_training_sessions_created ON training_sessions(created_at)`,
+    ],
+  },
+  {
+    version: 7,
+    label: 'V4.0 B3 放大推演落工况点（风险敏感度复算依据）',
+    statements: [
+      // scaleup_runs 在 legacy 基线（已冻结）建表时无此列。B3 风险量化的参数敏感度段
+      // 需复算推演时的目标工况点（±5% 扰动），故把 operating_point 随 run 落库，
+      // 令 assessRisk(runId) 自足可复现，不依赖前端重新传参。
+      `ALTER TABLE scaleup_runs ADD COLUMN operating_point_json TEXT`,
+    ],
+  },
 ];
 
 /**

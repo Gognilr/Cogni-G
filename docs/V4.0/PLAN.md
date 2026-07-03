@@ -247,6 +247,24 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 
 > 按 CLAUDE.md Rule 7：每完成一项在此追加（功能编号 + 改动文件 + 验证结果 + 遗留），并同步 list.md 状态。
 
+### 2026-07-03 · B3 放大风险量化评估（Opus 4.8）
+
+**背景**：B 模块第三环，依赖 B2（runScaleup 已落 predict_json 含 CI）。红线二：强制输出不确定性来源，越限为筛查提示非确定判定。
+
+**改动文件**：
+- **DDL**：`src/main/db-migrations.ts` `VERSIONED_MIGRATIONS` 新增 v7 `ALTER TABLE scaleup_runs ADD COLUMN operating_point_json TEXT`（scaleup_runs 在冻结的 legacy 基线建表，故走版本化 ALTER；令 `assessRisk(runId)` 自足可复现敏感度工况点，不依赖前端重传）。`runScaleup` 的 INSERT 同步落 `operating_point_json`。
+- **服务**：`src/services/scaleup-service.ts` 新增 `assessRisk()` 四段：① **失败概率** = 关键目标越界尾概率（正态近似，σ 由 80% CI 区间 q10–q90 反推，读 `industrial_limits` param_code=field_code）⊕ 平均相对 CI 宽度（半权）⊕ OOD 分量（run.ood 抬 0.3），独立合成到 [0,1]；② **参数敏感度** = 逐字段 ±5% 扰动 `predictEphemeral` 复算目标均值最大摆幅并排序，**限流**：仅工况点内字段、显式勾选、>20 阻断、2N 次调用、ML 离线优雅降级；③ **设备越限**（读边不读节点作管线越限）= 候选工况（工况点 ∪ 目标均值）对照 to 级工艺图谱设计包络：`cp_graph_edges.design_pressure/design_temperature`、`cp_graph_nodes.physical_constraints_json.max_temp`、边介质 → `substance_safety_props` 闪点/自燃点；④ **原料/时间损失** = 失败概率 × 单次放大试验成本。结果写回 `scaleup_runs.risk_json`。附 Abramowitz-Stegun erf 正态 CDF。
+- **IPC/preload**：`src/main/ipc/scaleup.ts` 新增 `scaleup:assessRisk`（写 risk_json，需 `scaleup.edit` token，async）；`src/main/preload.ts` 暴露 `window.api.scaleup.assessRisk()`。
+- **前端**：`src/renderer/pages/page-scaleup-center.js` 新增「风险」Tab——选推演记录、单次试验成本、敏感度字段勾选（来自该 run 的 operating_point_json，≤20），展示失败概率徽标 + 合成依据 + 预期损失 + 目标越界尾概率表（复用 `renderCIBadge`）+ 设备越限筛查清单 + 敏感度排名表 + `renderOODBanner`；常驻「非确定判定、请结合物理复核」声明。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 B3 文案；`test/run-tests.js` 新增 S82 两例（**纯 DB 离线**：造图谱/物质安全/物理极值/工况点 → 验证越界尾概率、edge_pressure/node_temp_constraint/substance_flash 越限、预期损失=失败概率×成本、risk_json 写回；及无极值/无成本降级路径）。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **504/0/14**（S82-1~2 全过，跳过均为 ml_server 离线在线段）+ i18n:check 缺失 0 + design:lint 报告模式通过。
+
+**遗留**：
+1. 参数敏感度段需 ML 在线端到端跑绿（S82 仅覆盖离线核心三段：失败概率/设备越限/预期损失；敏感度 ML 路径可在开发者装 ml 依赖后手测，或随 S81/S76 在线段一并转绿）。
+2. 设备越限为筛查提示，假定工况与设计口径同单位（压力 MPa / 温度 °C），UI 已常驻单位复核声明；跨单位精确换算（unit_conversions）未接入，属可选增强。
+3. 失败概率合成权重（CI 半权、OOD 0.3）为工程缺省，未做设置化。
+
 ### 2026-07-03 · C4 黄金批次库经济增强（Codex）
 
 **改动文件**：
@@ -412,3 +430,35 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. B4 当前以已落库 B2 推演记录为输入，不新增 ML 在线依赖；S81 在线段仍需 ML 服务在线后单独跑。
 2. 投资回收期按用户输入年化系数估算，尚未接入企业财务口径；页面与结果均保留边界声明。
+
+### 2026-07-03 · A8 碳排与绿色工厂核算（Codex）
+
+**改动文件**：
+- **DDL**：`src/main/db-migrations.ts` 在 `VERSIONED_MIGRATIONS` 新增 v5 `econ_carbon_factors` 与 `idx_econ_carbon_factors_updated`，按 W1-1 迁移规则独立版本化，不追加 legacy 基线。
+- **服务**：新增 `src/services/carbon-accounting-service.ts`，提供 `listFactors()` / `upsertFactor()` / `deleteFactor()` / `carbonForTask()` / `savingsOf()`。任务碳排复用 `economicCalcService.calcForTask()` 的能耗分项，按 `energy_type` 或能耗条目名匹配因子，必要时经 `unit_conversions` 做单位折算；缺因子或不可换算时给 warning，不伪造碳排。
+- **IPC/preload**：`src/main/ipc/econ.ts` 新增 `econ:listCarbonFactors` / `econ:upsertCarbonFactor` / `econ:deleteCarbonFactor` / `econ:carbonTask`；因子写操作统一校验 `econ.edit` token，任务碳排为只读本地核算。`src/main/preload.ts` 暴露对应 `window.api.econ.*` 方法。
+- **前端**：`src/renderer/pages/page-economics-center.js` 新增「碳排核算」Tab，展示总碳排、折合吨碳排、能耗分项碳排、占比条和 warning；管理员可在同页维护碳排因子，所有展示字段经转义，数值输入显式 `parseFloat`。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 A8 页面文案；`test/run-tests.js` 新增 S79 两例，覆盖能耗量 × 因子折算、缺因子 warning、因子更新后按需重算，以及不写回任务能耗值。
+- **状态源**：`docs/V4.0/list.md` A8 更新为 ✅，总进度更新为 15/20。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **498/0/14**（S79 两例全绿，ML 离线段按预期 skip）+ `i18n:check` 0 缺失/0 待译 + `design:lint` 通过（报告模式）。
+
+**遗留**：
+1. A8 当前为本地因子核算与任务级分项展示，不替代企业正式碳盘查或第三方认证口径。
+2. 碳价/碳成本暂未接入正式账套，`carbonCost` 保持 null；后续如接入碳价，应继续按经济敏感数据处理并保持本地留痕。
+
+### 2026-07-03 · D1 操作员虚拟推演培训（Codex）
+
+**改动文件**：
+- **DDL**：`src/main/db-migrations.ts` 在 `VERSIONED_MIGRATIONS` 新增 v6 `training_sessions` 与 `idx_training_sessions_created`，按 H6 真实机制走正常数据库迁移；运行期由沙箱 userData 重定向决定落沙箱库，不做进程内热切换。
+- **服务**：新增 `src/services/training-service.ts`，提供 `startSession()` / `applyAction()` / `finishSession()` / `listSessions()`。会话从任务或案例关联任务载入初始工况，参数演练复用 A4 `whatIfService.run()`，动作序列写入 `actions_json`，完成时按默认权重安全 0.4 / 质量 0.3 / 经济 0.2 / 能耗 0.1 生成 `score_json` 与 `report_json`；权重可由 `app_settings.training_score_weights` 覆盖。
+- **IPC/preload**：新增 `src/main/ipc/training.ts` 并在 `src/main/ipc/index.ts` 注册 `training:start` / `training:action` / `training:finish` / `training:listSessions`。所有入口前置 `isSandboxActive()`，非沙箱直接返回 `SANDBOX_ONLY`；`src/main/preload.ts` 暴露 `window.api.training.*`。
+- **前端**：新增 `src/renderer/pages/page-training-center.js`，`src/renderer/app.js` / `src/renderer/index.html` 接入导航、页面容器、标题、副标题与脚本。非沙箱显示进入训练沙箱设置入口；沙箱内支持选择演练任务、学员标识、参数滑杆、后果刷新、完成评分、最近演练回看。`src/renderer/pages/page-case-review.js` 在沙箱模式下为案例行和黄金批次经济行增加「进入沙盘」入口。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 D1 文案，并顺手补齐当前工作区 B3 风险评估页面的缺失英文 key，保证 i18n:check 0 缺失；`test/run-tests.js` 新增 S87 四例，覆盖 `training_sessions` 表、startSession、applyAction→finishSession、非沙箱门禁 `SANDBOX_ONLY`。
+- **状态源**：`docs/V4.0/list.md` D1 更新为 ✅，总进度更新为 16/20；B3 仍保持 🔄，未计入本项完成。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **502/0/14**（S87 四例全绿，ML 离线段按预期 skip）+ `i18n:check` 0 缺失/0 待译 + `design:lint` 通过（报告模式）。
+
+**遗留**：
+1. D1 当前报告为本地沙箱训练复盘报告，未接正式 PDF/Word 报告导出；如后续接入 report 服务，仍应保持沙箱内落库与非生产写回。
+2. 页面中的后果推演依赖 A4 What-if；若任务没有可调工艺字段，会显示暂无可调整参数，不伪造演练数据。

@@ -36,7 +36,7 @@
 |----|------|------|------|------|------|
 | B1 | 小试→中试→生产三级数据管理 | B 新增 | ✅ | Sonnet 4.6 | scaleup-service 项目/三级档案 CRUD + scaleup:* IPC/preload + page-scaleup-center（项目列表、三级卡片、B2 推演记录薄 UI）+ S80 3 例全绿（2026-07-03） |
 | B2 | 放大推演引擎 | B 新增 | ✅ | 🔴 Fable 5 | scaleup-service.runScaleup（CI 放大/OOD/外推判定）+ scaleup:run IPC + scaleup.edit op + renderCIBadge/renderOODBanner 公共组件已落（2026-07-02 Fable 5）；**遗留：推演 Tab UI**（随 B1 建 page-scaleup-center 后加薄层，消费 scaleup.run + 公共组件即可） |
-| B3 | 放大风险量化评估 | B 新增 | ⬜ | ⚠ Opus 4.8 | scaleup-service 风险段（失败概率/敏感度限流/设备越限读边不读节点） |
+| B3 | 放大风险量化评估 | B 新增 | ✅ | ⚠ Opus 4.8 | scaleup-service.assessRisk（失败概率=越界尾概率⊕CI宽度⊕OOD 合成 / 参数敏感度±5%限流≤20需ML在线 / 设备越限读边design_pressure,temperature+节点约束+介质物质安全 / 预期损失=失败概率×试验成本）+ scaleup:assessRisk IPC/preload（写 risk_json，scaleup.edit）+ v7 迁移落 operating_point_json + page-scaleup-center「风险」Tab；S82 2 例全绿（离线，2026-07-03） |
 | B4 | 放大经济性评估 | B 新增 | ✅ | Sonnet 4.6 | scaleup-service.assessEcon + scaleup:assessEcon IPC/preload + page-scaleup-center「经济性」Tab；预测均值覆盖 economic-calc、同工艺黄金批次现产对照、ROI/回收期写回 econ_json；S83 2 例全绿（2026-07-03） |
 | B5 | 三级图谱拓扑差异对比 | 工艺图谱 | ⬜ | ⚠ Opus 4.8 | graph BFS diff + 双画布（**含顺手拆 page-process-graph.js 392KB = 技术债 W2-4，带 UI 冒烟**） |
 
@@ -47,15 +47,15 @@
 | A6 | 差分进化经济目标自动寻优 | ML 监控 | ✅ | 🔴 Fable 5 | 全栈已落（2026-07-02 Fable 5：server.py economic 目标分支 + econ-optimizer-service + econ:optimizeSubmit + ML 监控经济寻优 UI）；**遗留：S78-2/3 ML 在线段须开发者端到端跑绿**（见待测试追踪表） |
 | A7 | Pareto 多目标优化 | ML 监控 | ✅ | 🔴 Fable 5 | 与 A6 一并落地（economic 模式复用 num_pareto>=2 三方案框架 + 经济归一尺度使保守/均衡/激进权重有效；方案卡带预期经济价值）；遗留同 A6 | 
 | C5 | 设备健康经济损失诊断 | 工艺图谱/ML 监控/案例复盘 | ⬜ | ⚠ Opus 4.8 | equipment-loss-service（退化代理量选取需工程判断；缺数据不臆测） |
-| A8 | 碳排与绿色工厂核算 | A 新增 | 🔄 | Sonnet 4.6 | econ_carbon_factors 表 + carbon-accounting-service |
+| A8 | 碳排与绿色工厂核算 | A 新增 | ✅ | Sonnet 4.6 | econ_carbon_factors v5 迁移 + carbon-accounting-service + econ:* 碳因子/任务碳排 IPC/preload + page-economics-center「碳排核算」Tab；S79 2 例全绿（2026-07-03） |
 
 ## 同步增强 · 复用能力外壳
 
 | ID | 功能 | 模块 | 状态 | 模型 | 落点(建议) |
 |----|------|------|------|------|------|
-| D1 | 操作员虚拟推演培训 | 沙盘培训 | ⬜ | Sonnet 4.6 | training_sessions 表 + 沙箱门禁断言（isSandboxActive）+ 复用 A4 whatif（照卡施工即可） |
+| D1 | 操作员虚拟推演培训 | 沙盘培训 | ✅ | Sonnet 4.6 | training_sessions v6 迁移 + training-service + training:* 沙箱门禁 IPC/preload + page-training-center + 案例复盘/黄金批次沙箱入口；S87 4 例全绿（2026-07-03） |
 | D2 | 行业工艺包管理增强 | 行业包 | ⬜ | ⚠ Opus 4.8 | .cgpack payload 增 economics/scaleup_template 两可选段（**导入事务 + 红线"价格绝不入包"**；注意勘误：无 industry_pack_* 三表） |
 
 ---
 
-> **进度（2026-07-03）**：✅ 14 项（A1/A2/A3/A4/A5/A6/A7/B1/B2/B4/C1/C2/C3/C4）/ ⬜ 6 项待领。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图；C1 已补齐经济字段 P0 屏蔽定级、金丝雀扩种与审计中心标识；C3 已把 AI 建议的本地边际经济影响接入决策中心；A4 已补齐 What-if 本地利润推演、嵌套 layer3 覆盖契约和经济中心页签；A5 已补齐候选原料 CRUD、候选单价内存替换、品质覆盖 What-if 评估和经济中心对比表；C4 已补齐黄金批次经济列动态计算、账套切换变值、排序筛选与案例复盘页展示；B1 已补齐研发放大项目/三级档案管理页，并把 B2 推演记录薄层 UI 接入；B4 已补齐放大经济性评估、同工艺黄金批次现产对照与 ROI/回收期本地留痕。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1→C1→C2）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。
+> **进度（2026-07-03）**：✅ 17 项（A1/A2/A3/A4/A5/A6/A7/A8/B1/B2/B3/B4/C1/C2/C3/C4/D1）/ ⬜ 3 项待领（B5/C5/D2）。B3 已补齐放大风险量化（失败概率合成/参数敏感度限流/设备越限筛查/预期损失货币化，写回 risk_json）。A3 为经济核算地基第一环，已交付价格账套/条目/字段绑定的 IPC + UI；A1 已补齐核算总览、能耗分项 UI 与快照留痕，page-economics-center 默认进入操作员可用分析视图；C1 已补齐经济字段 P0 屏蔽定级、金丝雀扩种与审计中心标识；C3 已把 AI 建议的本地边际经济影响接入决策中心；A4 已补齐 What-if 本地利润推演、嵌套 layer3 覆盖契约和经济中心页签；A5 已补齐候选原料 CRUD、候选单价内存替换、品质覆盖 What-if 评估和经济中心对比表；C4 已补齐黄金批次经济列动态计算、账套切换变值、排序筛选与案例复盘页展示；B1 已补齐研发放大项目/三级档案管理页，并把 B2 推演记录薄层 UI 接入；B4 已补齐放大经济性评估、同工艺黄金批次现产对照与 ROI/回收期本地留痕；A8 已补齐碳排因子表、任务碳排核算和经济中心碳排明细；D1 已补齐沙箱培训会话、参数演练、后果推演、评分报告与非沙箱阻断。开工前先读 PLAN.md 对应阶段设计 + 复核方案 §三勘误；A 模块地基（A3→A2→A1→C1→C2）须先于其依赖项；B 模块可与 A 后半段并行。**🔴/⚠ 项领取前必须核对当前模型是否匹配**（CLAUDE.md Rule 11）；Sonnet 4.6 项若由 Opus/Fable 承接亦可，反向降配需慎重。

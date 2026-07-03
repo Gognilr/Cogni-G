@@ -1,0 +1,285 @@
+// ============================================================
+// V4.0 D1 · 操作员虚拟推演培训（仅沙箱模式可用）
+// ============================================================
+
+var _trainingTaskId = '';
+var _trainingTrainee = '';
+var _trainingBookId = '';
+var _trainingSession = null;
+var _trainingResult = null;
+var _trainingSessions = [];
+var _trainingOverrides = {};
+
+function _trainingUnwrap(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+  return res;
+}
+
+function _trainingErr(res, fallback) {
+  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.errorCode || fallback;
+  return fallback;
+}
+
+function _trainingNum(v) {
+  var n = parseFloat(String(v));
+  return isFinite(n) ? n : null;
+}
+
+function _trainingFmt(v, digits) {
+  var n = _trainingNum(v);
+  if (n === null) return '-';
+  return escapeHtml(n.toLocaleString(undefined, { maximumFractionDigits: digits == null ? 2 : digits }));
+}
+
+function _trainingJsArg(v) {
+  return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
+}
+
+function _trainingFields() {
+  return (_trainingSession && _trainingSession.scenario && Array.isArray(_trainingSession.scenario.adjustable_fields))
+    ? _trainingSession.scenario.adjustable_fields
+    : [];
+}
+
+function _trainingMetricCard(label, value, sub) {
+  return '<div class="gw-card" style="padding:14px;min-width:150px;flex:1">' +
+    '<div class="text-xs text-gray-500">' + escapeHtml(t(label)) + '</div>' +
+    '<div class="mono-num" style="font-size:var(--text-2xl);font-weight:800;margin-top:6px">' + value + '</div>' +
+    (sub ? '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t(sub)) + '</div>' : '') +
+  '</div>';
+}
+
+function _trainingRenderLocked() {
+  return '<div class="page-container flex-col h-full" style="gap:12px">' +
+    '<div class="gw-card" style="padding:18px">' +
+      '<div style="display:flex;align-items:flex-start;gap:12px">' +
+        '<div class="gw-icon-box">' + icon('flask-conical', { size: 20 }) + '</div>' +
+        '<div style="flex:1">' +
+          '<div style="font-weight:800;font-size:var(--text-lg)">' + escapeHtml(t('沙箱未启用')) + '</div>' +
+          '<div class="text-gray-500" style="margin-top:6px">' + escapeHtml(t('沙盘演练只在训练沙箱中运行，训练记录落在沙箱数据目录，不影响生产库。')) + '</div>' +
+        '</div>' +
+        '<button class="gw-btn primary" onclick="trainingGoSandboxSettings()">' + icon('settings', { size: 14 }) + ' ' + escapeHtml(t('进入训练沙箱设置')) + '</button>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+function _trainingRenderStart(tasks) {
+  var taskOptions = '<option value="">' + escapeHtml(t('选择演练任务')) + '</option>';
+  (tasks || []).forEach(function(task) {
+    var id = String(task.id);
+    taskOptions += '<option value="' + escapeHtml(id) + '"' + (_trainingTaskId === id ? ' selected' : '') + '>' +
+      escapeHtml((task.task_code || ('#' + id)) + ' · ' + (task.task_name || '')) +
+      '</option>';
+  });
+  return '<div class="gw-card" style="padding:14px">' +
+    '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
+      '<select class="gw-select" style="width:300px" onchange="_trainingTaskId=this.value">' + taskOptions + '</select>' +
+      '<input class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('学员标识')) + '" value="' + escapeHtml(_trainingTrainee) + '" onchange="_trainingTrainee=this.value">' +
+      '<button class="gw-btn primary" onclick="trainingStart()">' + icon('play', { size: 14 }) + ' ' + escapeHtml(t('开始沙盘演练')) + '</button>' +
+      '<button class="gw-btn-outline" onclick="trainingRefresh()">' + icon('refresh-cw', { size: 14 }) + ' ' + escapeHtml(t('刷新')) + '</button>' +
+    '</div>' +
+  '</div>';
+}
+
+function _trainingRenderSession() {
+  var scenario = _trainingSession && _trainingSession.scenario ? _trainingSession.scenario : null;
+  if (!scenario) return '';
+  var fields = _trainingFields();
+  var result = _trainingResult || (_trainingSession.actions && _trainingSession.actions.length ? { result: _trainingSession.actions[_trainingSession.actions.length - 1].result } : null);
+  var r = result && result.result ? result.result : result;
+  var html = '<div class="gw-card" style="padding:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">' +
+    '<div style="flex:1;min-width:260px">' +
+      '<div style="font-weight:800">' + escapeHtml(scenario.task_code + ' · ' + scenario.task_name) + '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('会话')) + ' #' + escapeHtml(String(_trainingSession.id)) + ' · ' + escapeHtml(scenario.process_code || '-') + '</div>' +
+    '</div>' +
+    '<button class="gw-btn-outline" onclick="trainingRunAction()">' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('刷新后果')) + '</button>' +
+    '<button class="gw-btn primary" onclick="trainingFinish()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成评分')) + '</button>' +
+  '</div>';
+
+  html += '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
+    _trainingMetricCard('利润变化', _trainingFmt(r && r.deltaProfit, 2), '边际测算') +
+    _trainingMetricCard('能耗成本变化', _trainingFmt(r && r.deltaEnergyCost, 2), '本地推演') +
+    _trainingMetricCard('置信度', r && r.confidence != null ? _trainingFmt(r.confidence * 100, 1) + '%' : '-', '模型信号') +
+    _trainingMetricCard('OOD 状态', r && r.oodFlag ? escapeHtml(t('外推')) : escapeHtml(t('域内')), '训练域') +
+  '</div>';
+
+  html += '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('参数演练')) + '</div>';
+  if (fields.length === 0) {
+    html += gwEmpty({ icon: 'sliders-horizontal', title: t('暂无可调整参数') });
+  } else {
+    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">';
+    fields.forEach(function(f) {
+      var fc = f.fieldCode;
+      var cur = _trainingOverrides[fc];
+      if (cur == null) cur = f.currentValue;
+      html += '<div style="border:1px solid var(--border);border-radius:8px;padding:12px">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
+          '<div style="font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(f.fieldName || fc) + '</div>' +
+          '<span class="gw-tag mono-num">' + escapeHtml(fc) + '</span>' +
+        '</div>' +
+        '<input type="range" min="' + escapeHtml(String(f.minValue)) + '" max="' + escapeHtml(String(f.maxValue)) + '" step="' + escapeHtml(String(f.step || 0.0001)) + '" value="' + escapeHtml(String(cur)) + '" ' +
+          'oninput="trainingSetOverride(' + _trainingJsArg(fc) + ', this.value)">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px" class="text-xs text-gray-500">' +
+          '<span class="mono-num">' + escapeHtml(String(f.minValue)) + '</span>' +
+          '<span class="mono-num" id="trainingVal_' + escapeHtml(fc) + '">' + escapeHtml(String(cur)) + ' ' + escapeHtml(f.unit || '') + '</span>' +
+          '<span class="mono-num">' + escapeHtml(String(f.maxValue)) + '</span>' +
+        '</div>' +
+      '</div>';
+    });
+    html += '</div>';
+  }
+  html += '</div>';
+
+  var warnings = r && Array.isArray(r.warnings) ? r.warnings : [];
+  if (warnings.length) {
+    html += '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('推演提示')) + '</div>' +
+      warnings.map(function(w) { return '<span class="gw-tag warning" style="margin:0 6px 6px 0">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(w) + '</span>'; }).join('') +
+    '</div>';
+  }
+
+  if (_trainingSession.report) {
+    var score = _trainingSession.report.score || _trainingSession.score;
+    html += '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('培训评分报告')) + '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">' +
+        _trainingMetricCard('总分', _trainingFmt(score && score.total, 2), '加权综合') +
+        _trainingMetricCard('安全', _trainingFmt(score && score.safety, 2), '最高权重') +
+        _trainingMetricCard('质量', _trainingFmt(score && score.quality, 2), '达标趋势') +
+        _trainingMetricCard('经济', _trainingFmt(score && score.economy, 2), '毛利变化') +
+        _trainingMetricCard('能耗', _trainingFmt(score && score.energy, 2), '成本变化') +
+      '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:10px">' + escapeHtml(_trainingSession.report.boundary || t('沙箱培训报告，仅用于操作员演练复盘，不写回生产数据。')) + '</div>' +
+    '</div>';
+  }
+  return html;
+}
+
+function _trainingRenderHistory() {
+  var rows = Array.isArray(_trainingSessions) ? _trainingSessions : [];
+  if (!rows.length) return '';
+  var html = '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('最近演练')) + '</div>' +
+    '<div class="table-wrapper" style="max-height:220px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
+      '<th>' + escapeHtml(t('会话')) + '</th><th>' + escapeHtml(t('任务')) + '</th><th>' + escapeHtml(t('学员')) + '</th><th>' + escapeHtml(t('动作数')) + '</th><th>' + escapeHtml(t('总分')) + '</th><th>' + escapeHtml(t('创建时间')) + '</th>' +
+    '</tr></thead><tbody>';
+  rows.forEach(function(s) {
+    var scenario = s.scenario || {};
+    var score = s.score || {};
+    html += '<tr onclick="trainingLoadSession(' + parseInt(String(s.id), 10) + ')" style="cursor:pointer">' +
+      '<td class="mono-num">#' + escapeHtml(String(s.id)) + '</td>' +
+      '<td>' + escapeHtml((scenario.task_code || '-') + ' · ' + (scenario.task_name || '-')) + '</td>' +
+      '<td>' + escapeHtml(s.trainee || '-') + '</td>' +
+      '<td class="mono-num">' + escapeHtml(String((s.actions || []).length)) + '</td>' +
+      '<td class="mono-num">' + _trainingFmt(score.total, 2) + '</td>' +
+      '<td class="mono-num text-xs">' + escapeHtml(s.created_at || '-') + '</td>' +
+    '</tr>';
+  });
+  html += '</tbody></table></div></div>';
+  return html;
+}
+
+async function renderTrainingCenter() {
+  var el = getPageContentEl();
+  if (!el) return;
+  if (!el.querySelector('.gw-card')) showSkeleton(el, 4);
+  var sandbox = null;
+  try { sandbox = _trainingUnwrap(await window.api.sandbox.getStatus()); } catch (e) { sandbox = null; }
+  if (!sandbox || !sandbox.active) {
+    el.innerHTML = _trainingRenderLocked();
+    return;
+  }
+
+  var tasks = [];
+  try {
+    var tr = await window.api.task.list({ limit: 200, offset: 0 });
+    tasks = tr && tr.tasks ? tr.tasks : (Array.isArray(tr) ? tr : []);
+  } catch (e) { tasks = []; }
+  try { _trainingSessions = _trainingUnwrap(await window.api.training.listSessions(30)) || []; } catch (e) { _trainingSessions = []; }
+
+  el.innerHTML = '<div class="page-container flex-col h-full" style="gap:12px">' +
+    _trainingRenderStart(tasks) +
+    (_trainingSession ? _trainingRenderSession() : '') +
+    _trainingRenderHistory() +
+  '</div>';
+}
+
+window.trainingGoSandboxSettings = function() {
+  window.currentSettingsTab = 'sandbox';
+  switchPage('page-settings');
+};
+
+window.trainingRefresh = function() {
+  renderTrainingCenter();
+};
+
+window.trainingStart = async function() {
+  var taskId = parseInt(String(_trainingTaskId), 10);
+  if (!isFinite(taskId)) { showToast(t('请选择演练任务'), 'warning'); return; }
+  var trainee = (_trainingTrainee || '').trim();
+  var res = await window.api.training.start({ taskId: taskId, trainee: trainee || null });
+  if (!res || res.ok === false) { showToast(_trainingErr(res, t('启动沙盘演练失败')), 'error'); return; }
+  var data = _trainingUnwrap(res);
+  _trainingSession = { id: data.sessionId, scenario: data.scenario, actions: [] };
+  _trainingResult = null;
+  _trainingOverrides = {};
+  _trainingFields().forEach(function(f) { _trainingOverrides[f.fieldCode] = f.currentValue; });
+  renderTrainingCenter();
+};
+
+window.trainingStartFromCase = async function(caseId, taskId) {
+  _trainingTaskId = taskId ? String(taskId) : '';
+  switchPage('page-training-center');
+  var res = await window.api.training.start({ caseRef: 'case:' + String(caseId), taskId: taskId ? parseInt(String(taskId), 10) : undefined, trainee: _trainingTrainee || null });
+  if (!res || res.ok === false) { showToast(_trainingErr(res, t('启动沙盘演练失败')), 'error'); return; }
+  var data = _trainingUnwrap(res);
+  _trainingSession = { id: data.sessionId, scenario: data.scenario, actions: [] };
+  _trainingResult = null;
+  _trainingOverrides = {};
+  _trainingFields().forEach(function(f) { _trainingOverrides[f.fieldCode] = f.currentValue; });
+  renderTrainingCenter();
+};
+
+window.trainingSetOverride = function(fieldCode, value) {
+  var n = parseFloat(String(value));
+  if (!isFinite(n)) return;
+  _trainingOverrides[fieldCode] = n;
+  var el = document.getElementById('trainingVal_' + fieldCode);
+  if (el) {
+    var field = _trainingFields().find(function(f) { return f.fieldCode === fieldCode; }) || {};
+    el.textContent = String(n) + (field.unit ? ' ' + field.unit : '');
+  }
+};
+
+window.trainingRunAction = async function() {
+  if (!_trainingSession || !_trainingSession.id) { showToast(t('请先开始沙盘演练'), 'warning'); return; }
+  var res = await window.api.training.action(_trainingSession.id, _trainingOverrides, _trainingBookId ? parseInt(String(_trainingBookId), 10) : undefined);
+  if (!res || res.ok === false) { showToast(_trainingErr(res, t('刷新后果失败')), 'error'); return; }
+  var data = _trainingUnwrap(res);
+  _trainingResult = data.result;
+  _trainingSession.actions = (_trainingSession.actions || []).concat([data.action]);
+  renderTrainingCenter();
+};
+
+window.trainingFinish = async function() {
+  if (!_trainingSession || !_trainingSession.id) { showToast(t('请先开始沙盘演练'), 'warning'); return; }
+  var res = await window.api.training.finish(_trainingSession.id);
+  if (!res || res.ok === false) { showToast(_trainingErr(res, t('完成评分失败')), 'error'); return; }
+  var data = _trainingUnwrap(res);
+  _trainingSession.score = data.score;
+  _trainingSession.report = data.report;
+  showToast(t('培训评分已生成'), 'success');
+  renderTrainingCenter();
+};
+
+window.trainingLoadSession = function(id) {
+  var found = (_trainingSessions || []).find(function(s) { return parseInt(String(s.id), 10) === id; });
+  if (!found) return;
+  _trainingSession = found;
+  _trainingResult = null;
+  _trainingOverrides = {};
+  _trainingFields().forEach(function(f) { _trainingOverrides[f.fieldCode] = f.currentValue; });
+  renderTrainingCenter();
+};

@@ -26,6 +26,7 @@ import { registerDashboardHandlers } from './dashboard';
 import { registerUnitHandlers } from './unit';
 import { registerEconHandlers } from './econ';
 import { registerScaleupHandlers } from './scaleup';
+import { registerTrainingHandlers } from './training';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -84,4 +85,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerEconHandlers(ctx);
   // V4.0 B 模块：研发放大推演（scaleup:* 命名空间，写走 scaleup.edit token）
   registerScaleupHandlers(ctx);
+  // V4.0 D1：操作员虚拟推演培训（training:* 命名空间，仅沙箱模式可用）
+  registerTrainingHandlers(ctx);
 }

@@ -5064,6 +5064,53 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S79 V4.0 A8 碳排与绿色工厂核算 ════════════════════════════════════════
+  section('S79 V4.0 A8 碳排核算（能耗因子折算 / 缺因子 warning / 因子更新）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let carbonSvc79 = null;
+    try { ({ carbonAccountingService: carbonSvc79 } = require(path.join(R, 'dist/services/carbon-accounting-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !carbonSvc79 || !taskRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S79 依赖缺失');
+    } else {
+      const stamp79 = Date.now();
+      const elecItem79 = 's79_power_' + stamp79;
+      const gasItem79 = 's79_gas_' + stamp79;
+      const elecField79 = 's79_power_kwh_' + stamp79;
+      const gasField79 = 's79_gas_nm3_' + stamp79;
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(elecItem79, 'energy', 'S79电力', 'kWh');
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(gasItem79, 'energy', 'S79燃气', 'Nm3');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(elecField79, elecItem79, 'consume');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(gasField79, gasItem79, 'consume');
+      const tk79 = taskRepo.createTask({ task_name: 'S79碳排任务', task_type: 'energy_min', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S79', target_summary: 'carbon' });
+      const da79 = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk79.id, 'S79A', 'S79装置区', 0);
+      const sg79 = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk79.id, da79.lastInsertRowid, 'S79S', 'S79工段', 0);
+      const un79 = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk79.id, sg79.lastInsertRowid, 'S79U', 'S79单元', 'unit', 0);
+      const ins79 = zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)');
+      ins79.run(tk79.id, sg79.lastInsertRowid, un79.lastInsertRowid, elecField79, 'S79用电量', 100, 'kWh');
+      ins79.run(tk79.id, sg79.lastInsertRowid, un79.lastInsertRowid, gasField79, 'S79燃气量', 20, 'Nm3');
+
+      await t('S79-1 carbonForTask：能耗量 × 因子 = 碳排，缺因子 warning', () => {
+        carbonSvc79.upsertFactor({ energy_type: elecItem79, factor_kgco2_per_unit: 0.5, unit: 'kWh', source: 'S79电网因子' });
+        const res = carbonSvc79.carbonForTask(tk79.id);
+        assertEq(res.totalKgCo2, 50, '100 kWh * 0.5 = 50 kgCO2e');
+        assertEq(res.totalTonCo2, 0.05, '50 kg = 0.05 t');
+        const elec = res.lines.find(x => x.energy_type === elecItem79);
+        assertNotNull(elec, '应有电力碳排行');
+        assertEq(elec.kgCo2, 50, '电力行碳排正确');
+        assert(res.warnings.some(w => w.indexOf(gasItem79) >= 0 && /未配置碳排因子/.test(w)), '燃气未配因子应提示 warning');
+      });
+
+      await t('S79-2 upsertFactor：更新因子后按需重算，不写任务值', () => {
+        carbonSvc79.upsertFactor({ energy_type: elecItem79, factor_kgco2_per_unit: 0.6, unit: 'kWh', source: 'S79更新因子' });
+        const res = carbonSvc79.carbonForTask(tk79.id);
+        assertEq(res.totalKgCo2, 60, '更新因子后总碳排应重算为 60 kgCO2e');
+        const currentValue = zdb.prepare('SELECT actual_value FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(tk79.id, elecField79).actual_value;
+        assertEq(currentValue, 100, '碳排核算不得写回任务能耗值');
+      });
+    }
+  }
+
   // ══ S80 V4.0 B1 研发放大三级数据管理 ══════════════════════════════════════
   section('S80 V4.0 B1 研发放大三级数据管理（项目 / 三级档案 / 去重 / 级联删除）');
   {
@@ -5298,6 +5345,148 @@ app.whenReady().then(async () => {
         assertEq(res.vsCurrentMargin, null, '无现产对照时差额=null');
         assertEq(res.roi, null, '无投资/无差额时 ROI=null');
         assert(res.warnings.some(w => /暂无启用黄金批次/.test(w)), '应提示缺少黄金批次对照');
+      });
+    }
+  }
+
+  // ══ S82 V4.0 B3 放大风险量化评估（失败概率 / 越界尾概率 / 设备越限 / 预期损失，离线）═══
+  section('S82 V4.0 B3 放大风险量化评估（失败概率 / 越界尾概率 / 设备越限 / 预期损失）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleupSvc82 = null;
+    try { ({ scaleupService: scaleupSvc82 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleupSvc82) {
+      for (let _i = 0; _i < 2; _i++) skip('S82 依赖缺失');
+    } else {
+      const stamp82 = Date.now();
+      const pc82 = 'S82_PC_' + stamp82;
+      const yField82 = 's82_y_' + stamp82;         // 目标（有物理极值）
+      const zField82 = 's82_z_' + stamp82;         // 目标（无物理极值）
+      const pressField82 = 's82_press_' + stamp82; // 工况点：压力，越管线设计压力
+      const tempField82 = 's82_temp_' + stamp82;   // 工况点：温度，越节点约束 + 介质闪点
+      const n1 = 'S82N1_' + stamp82;
+      const n2 = 'S82N2_' + stamp82;
+
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc82, 'S82放大风险工艺');
+      // 图谱：两节点（n1 带 max_temp=180 约束）+ 一条边（设计压力 3.0MPa / 设计温度 350℃ / 介质 toluene）
+      const insNode = zdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, physical_constraints_json, process_code, is_active) VALUES (?,?,?,?,?,1)');
+      insNode.run(n1, 'reactor', 'S82反应器', JSON.stringify({ max_temp: 180 }), pc82);
+      insNode.run(n2, 'tank', 'S82储罐', null, pc82);
+      zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, is_active) VALUES (?,?,?,?,?,?,?,1)')
+        .run('S82E1_' + stamp82, n1, n2, 'material', 'toluene', 3.0, 350);
+      // 物质安全：甲苯闪点 4℃ / 自燃点 480℃
+      zdb.prepare('INSERT INTO substance_safety_props (fluid, aliases_json, flash_point_c, autoignition_c, enabled) VALUES (?,?,?,?,1)')
+        .run('toluene', JSON.stringify(['甲苯']), 4, 480);
+      // 字段量纲：压力/温度（供 fieldKind 判定）
+      const insDict = zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit) VALUES (?,?,?,?)');
+      insDict.run(pressField82, 'S82压力', 'pressure', 'MPa');
+      insDict.run(tempField82, 'S82温度', 'temperature', '℃');
+      // 目标 y 的物理极值 [0,105]（均值 100 未越，但 80% CI 反推 σ 后有可观越界尾概率）
+      zdb.prepare('INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES (?,?,?,?,?,1)')
+        .run(yField82, 'S82目标Y', 0, 105, 'x');
+
+      const project82 = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S82放大风险项目')").run().lastInsertRowid;
+      const insLevel82 = zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json) VALUES (?,?,?,?)');
+      insLevel82.run(project82, 'lab', pc82, JSON.stringify({ volume_m3: 1 }));
+      insLevel82.run(project82, 'prod', pc82, JSON.stringify({ volume_m3: 10 }));
+
+      // run1：有极值目标 + 越限工况点（压力 5>3、温度 200>180 且 ≥闪点4）
+      const predict82 = JSON.stringify({ [yField82]: { mean: 100, ci_low: 90, ci_high: 110 } });
+      const point82 = JSON.stringify({ [pressField82]: 5, [tempField82]: 200 });
+      const run82 = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json) VALUES (?,?,?,?,?,?,?)')
+        .run(project82, 'lab', 'prod', 10, predict82, 0, point82).lastInsertRowid;
+      // run2：无极值目标 + 无工况点（降级路径）
+      const run82b = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json) VALUES (?,?,?,?,?,?,?)')
+        .run(project82, 'lab', 'prod', 10, JSON.stringify({ [zField82]: { mean: 50, ci_low: 45, ci_high: 55 } }), 0, JSON.stringify({})).lastInsertRowid;
+
+      await t('S82-1 assessRisk：越界尾概率 + 设备/物质越限 + 预期损失，写回 risk_json', async () => {
+        const res = await scaleupSvc82.assessRisk({ run_id: Number(run82), trial_cost_cny: 50000 });
+        // 失败概率合理区间（越界尾概率主导，无 OOD）
+        assert(res.failure_probability > 0 && res.failure_probability < 1, '失败概率应落 (0,1)');
+        const yRisk = res.target_boundary_risks.find(r => r.field_code === yField82);
+        assertNotNull(yRisk, '应有目标 y 的越界风险行');
+        assert(yRisk.tail_prob > 0.1, '均值近上界 → 越界尾概率应显著 >0.1');
+        assertEq(yRisk.exceeded, false, '均值 100<105 未直接越限');
+        // 设备越限：压力越设计压力 + 温度越节点约束 + 温度≥介质闪点
+        const kinds = res.equipment_risks.map(f => f.kind);
+        assert(kinds.includes('edge_pressure'), '压力 5>3 应报 edge_pressure');
+        assert(kinds.includes('node_temp_constraint'), '温度 200>180 应报 node_temp_constraint');
+        assert(kinds.includes('substance_flash'), '温度 200≥闪点4 应报 substance_flash');
+        // 预期损失 = 失败概率 × 试验成本
+        assertEq(res.expected_loss_cny, Math.round(res.failure_probability * 50000 * 100) / 100, '预期损失=失败概率×成本');
+        // 未勾选敏感度字段 → 不跑 ML
+        assertEq(res.sensitivity_available, false, '未勾选字段时敏感度不运行');
+        assert(res.warnings.some(w => /未勾选敏感度/.test(w)), '应提示未勾选敏感度字段');
+        // 写回 risk_json
+        const row = zdb.prepare('SELECT risk_json FROM scaleup_runs WHERE id=?').get(run82);
+        const saved = JSON.parse(row.risk_json);
+        assertEq(saved.failure_probability, res.failure_probability, 'risk_json 应写回评估结果');
+      });
+
+      await t('S82-2 assessRisk：无极值目标 + 无成本 → 尾概率 0、预期损失 null，降级不崩', async () => {
+        const res = await scaleupSvc82.assessRisk({ run_id: Number(run82b) });
+        assertEq(res.expected_loss_cny, null, '未输入成本时预期损失=null');
+        assert(res.warnings.some(w => /单次放大试验成本/.test(w)), '应提示未输入试验成本');
+        assert(res.warnings.some(w => /industrial_limits|物理极值/.test(w)), '应提示目标未配置物理极值');
+        const zRisk = res.target_boundary_risks.find(r => r.field_code === zField82);
+        assertNotNull(zRisk, '应有目标 z 行');
+        assertEq(zRisk.tail_prob, 0, '无极值 → 尾概率按 0 计');
+        assertEq(res.equipment_risks.length, 0, '无工况点字段 → 无设备越限筛查命中');
+      });
+    }
+  }
+
+  // ══ S87 V4.0 D1 沙盘培训（沙箱门禁 / 会话 / 动作 / 评分） ═══════════════
+  section('S87 V4.0 D1 沙盘培训（沙箱门禁 / 会话 / 动作 / 评分）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let trainingSvc87 = null;
+    let trainingGuard87 = null;
+    try { ({ trainingService: trainingSvc87 } = require(path.join(R, 'dist/services/training-service'))); } catch (e) { /* skip */ }
+    try { ({ trainingSandboxGuardForTest: trainingGuard87 } = require(path.join(R, 'dist/main/ipc/training'))); } catch (e) { /* skip */ }
+    if (!zdb || !trainingSvc87 || !trainingGuard87 || !taskRepo) {
+      for (let _i = 0; _i < 4; _i++) skip('S87 依赖缺失');
+    } else {
+      const stamp87 = Date.now();
+      const fc87 = 's87_temp_' + stamp87;
+      const tk87 = taskRepo.createTask({ task_name: 'S87沙盘培训任务', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S87', target_summary: 'training' });
+      const da87 = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk87.id, 'S87A', 'S87装置区', 0);
+      const sg87 = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk87.id, da87.lastInsertRowid, 'S87S', 'S87工段', 0);
+      const un87 = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk87.id, sg87.lastInsertRowid, 'S87U', 'S87单元', 'unit', 0);
+      zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit, safe_range_min, safe_range_max) VALUES (?,?,?,?,?,?)')
+        .run(fc87, 'S87温度', 'temperature', 'C', 50, 120);
+      zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)')
+        .run(tk87.id, sg87.lastInsertRowid, un87.lastInsertRowid, fc87, 'S87温度', 80, 'C');
+
+      await t('S87-1 training_sessions 表存在（v6 迁移）', () => {
+        const row = zdb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='training_sessions'").get();
+        assertNotNull(row, 'training_sessions 表应存在');
+      });
+
+      let session87 = null;
+      await t('S87-2 startSession：生成沙盘会话和可调工况', () => {
+        session87 = trainingSvc87.startSession({ taskId: tk87.id, trainee: 'operator-a' });
+        assert(session87.sessionId > 0, '应返回 sessionId');
+        assertEq(session87.scenario.task_id, tk87.id, 'scenario 应绑定任务');
+        assert(session87.scenario.adjustable_fields.some(f => f.fieldCode === fc87), '应包含可调整字段');
+      });
+
+      await t('S87-3 applyAction→finishSession：记录动作并生成评分报告', async () => {
+        const action = await trainingSvc87.applyAction(session87.sessionId, { [fc87]: 90 });
+        assertEq(action.action.overrides[fc87], 90, '动作应记录 override');
+        const done = trainingSvc87.finishSession(session87.sessionId);
+        assert(done.score.total >= 0 && done.score.total <= 100, '总分应在 0-100');
+        assertEq(done.report.action_count, 1, '报告应记录动作数');
+        const row = zdb.prepare('SELECT actions_json, score_json, report_json FROM training_sessions WHERE id=?').get(session87.sessionId);
+        assert(JSON.parse(row.actions_json).length === 1, 'actions_json 应落库');
+        assertNotNull(JSON.parse(row.score_json), 'score_json 应落库');
+        assertNotNull(JSON.parse(row.report_json), 'report_json 应落库');
+      });
+
+      await t('S87-4 非沙箱 training:* 门禁返回 SANDBOX_ONLY', () => {
+        const g = trainingGuard87();
+        assert(g && g.ok === false, '当前测试环境非沙箱，应拒绝');
+        assertEq(g.errorCode, 'SANDBOX_ONLY', '错误码应为 SANDBOX_ONLY');
       });
     }
   }

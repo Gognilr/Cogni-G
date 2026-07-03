@@ -6,6 +6,7 @@
 var _scaleupProjectId = null;
 var _scaleupTab = 'levels';
 var _scaleupEconRunId = null;
+var _scaleupRiskRunId = null;
 var _scaleupToken = null;
 var _scaleupTokenAt = 0;
 var _SCALEUP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
@@ -127,6 +128,7 @@ function _scaleupRenderDetail(detail, canManage) {
   var tabs = [
     { id: 'levels', label: t('三级档案') },
     { id: 'runs', label: t('推演记录') },
+    { id: 'risk', label: t('风险') },
     { id: 'economy', label: t('经济性') }
   ];
   var tabHtml = tabs.map(function(tb) {
@@ -140,7 +142,10 @@ function _scaleupRenderDetail(detail, canManage) {
       (canManage ? '<button class="gw-btn-outline" onclick="scaleupDeleteProject(' + detail.id + ')">' + icon('trash', { size: 14 }) + ' ' + t('删除') + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4">' +
-      (_scaleupTab === 'economy' ? _scaleupRenderEconomy(detail, canManage) : (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage) : _scaleupRenderLevels(detail, canManage))) +
+      (_scaleupTab === 'economy' ? _scaleupRenderEconomy(detail, canManage)
+        : (_scaleupTab === 'risk' ? _scaleupRenderRisk(detail, canManage)
+        : (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage)
+        : _scaleupRenderLevels(detail, canManage)))) +
     '</div>';
 }
 
@@ -208,6 +213,152 @@ window.scaleupRenderRunsBox = async function(projectId) {
       '<div class="detail-grid">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
     '</div>';
   }).join('');
+};
+
+function _scaleupRenderRisk(detail, canManage) {
+  setTimeout(function() { scaleupRenderRiskBox(detail.id, canManage); }, 0);
+  return '<div id="scaleupRiskBox">' + t('加载中…') + '</div>';
+}
+
+function _scaleupRiskFmtPct(v) {
+  var n = parseFloat(String(v));
+  if (!isFinite(n)) return '-';
+  return (n * 100).toFixed(1) + '%';
+}
+
+window.scaleupRenderRiskBox = async function(projectId, canManage) {
+  var box = document.getElementById('scaleupRiskBox');
+  if (!box) return;
+  var runs = [];
+  try { runs = _scaleupUnwrap(await window.api.scaleup.listRuns(projectId)) || []; } catch (e) { runs = []; }
+  if (!runs.length) {
+    box.innerHTML = '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'shield-alert', title: t('暂无可评估推演记录'), desc: t('先在推演记录中完成一次放大推演') }) + '</div>';
+    return;
+  }
+  if (!_scaleupRiskRunId || !runs.some(function(r) { return String(r.id) === String(_scaleupRiskRunId); })) _scaleupRiskRunId = runs[0].id;
+  var selectedRun = runs.find(function(r) { return String(r.id) === String(_scaleupRiskRunId); }) || runs[0];
+  var risk = null;
+  try { risk = selectedRun.risk_json ? JSON.parse(selectedRun.risk_json) : null; } catch (e) { risk = null; }
+  var point = {};
+  try { point = selectedRun.operating_point_json ? JSON.parse(selectedRun.operating_point_json) : {}; } catch (e) { point = {}; }
+  var pointFields = Object.keys(point);
+
+  var runOptions = runs.map(function(r) {
+    var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + (r.created_at || '');
+    return '<option value="' + r.id + '"' + (String(r.id) === String(selectedRun.id) ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
+  }).join('');
+
+  var sensBox = pointFields.length
+    ? pointFields.map(function(fc) {
+        return '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale))">' +
+          '<input type="checkbox" class="su-sens-fc" value="' + escapeHtml(fc) + '"> ' +
+          '<span class="mono-num">' + escapeHtml(fc) + '</span></label>';
+      }).join('')
+    : '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('该推演无工况点字段，无法做敏感度') + '</div>';
+
+  box.innerHTML = '<div style="display:grid;grid-template-columns:380px 1fr;gap:12px">' +
+    '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+      '<div style="font-weight:700;margin-bottom:10px">' + t('放大风险量化评估') + '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suRiskRun" class="gw-select" style="width:100%" onchange="scaleupSelectRiskRun()">' + runOptions + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('单次放大试验成本（CNY，可空）') + '</label><input id="suTrialCost" class="form-input" type="number" step="0.01" placeholder="50000"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('参数敏感度字段（勾选 ≤20，需 ML 在线）') + '</label>' +
+        '<div style="max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px">' + sensBox + '</div></div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('失败概率为不确定性合成估计，设备越限为筛查提示，均非确定判定；请结合物理复核。') + '</div>' +
+      (canManage ? '<button class="gw-btn primary" onclick="scaleupAssessRisk()">' + icon('shield-alert', { size: 14 }) + ' ' + t('评估风险') + '</button>' : '') +
+    '</div>' +
+    '<div>' + (risk ? scaleupRenderRiskResult(risk) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
+  '</div>';
+};
+
+window.scaleupRenderRiskResult = function(risk) {
+  var fp = parseFloat(String(risk.failure_probability));
+  var fpCls = fp >= 0.5 ? 'danger' : (fp >= 0.2 ? 'warning' : 'success');
+  var basis = (risk.failure_basis || []).map(function(b) { return escapeHtml(b); }).join(' · ');
+
+  var boundaryRows = (risk.target_boundary_risks || []).map(function(r) {
+    var ciBadge = window.renderCIBadge ? window.renderCIBadge(r.mean, r.ci_low, r.ci_high, { decimals: 4 }) :
+      ('<span class="mono-num">' + escapeHtml(String(r.mean)) + '</span>');
+    var lim = (r.limit_min == null && r.limit_max == null) ? t('未配置极值')
+      : ('[' + escapeHtml(String(r.limit_min)) + ', ' + escapeHtml(String(r.limit_max)) + ']');
+    return '<tr>' +
+      '<td class="mono-num">' + escapeHtml(r.field_code) + '</td>' +
+      '<td>' + ciBadge + '</td>' +
+      '<td class="mono-num">' + lim + '</td>' +
+      '<td class="mono-num"><span class="gw-tag ' + (r.tail_prob >= 0.2 ? 'danger' : '') + '">' + _scaleupRiskFmtPct(r.tail_prob) + '</span>' + (r.exceeded ? ' <span class="gw-tag danger">' + t('已越限') + '</span>' : '') + '</td>' +
+    '</tr>';
+  }).join('');
+
+  var eqRows = (risk.equipment_risks || []).map(function(f) {
+    return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">' +
+      '<span class="gw-tag ' + (f.severity === 'critical' ? 'danger' : 'warning') + '">' + escapeHtml(f.severity === 'critical' ? t('越限') : t('临界')) + '</span>' +
+      '<span class="mono-num">' + escapeHtml(f.field_code) + '</span>' +
+      '<span style="flex:1;font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.note) + '</span>' +
+    '</div>';
+  }).join('');
+
+  var sensRows = (risk.sensitivity || []).map(function(s) {
+    return '<tr><td class="mono-num">#' + s.rank + '</td><td class="mono-num">' + escapeHtml(s.field_code) + '</td>' +
+      '<td class="mono-num">' + escapeHtml(String(s.base_value)) + '</td><td class="mono-num">' + _scaleupRiskFmtPct(s.swing) + '</td></tr>';
+  }).join('');
+
+  var warnings = (risk.warnings || []).map(function(w) {
+    return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
+  }).join('');
+
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    (window.renderOODBanner ? window.renderOODBanner(risk.ml_ood ? 'out_of_dist' : 'in_dist') : '') +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
+      '<div style="font-weight:800">' + t('风险评估结果') + '</div>' +
+      '<span class="gw-tag ' + fpCls + '">' + t('失败概率') + ' ' + _scaleupRiskFmtPct(risk.failure_probability) + '</span>' +
+      '<span style="flex:1"></span>' +
+      '<span class="mono-num text-gray-500">#' + escapeHtml(String(risk.run_id || '-')) + '</span>' +
+    '</div>' +
+    (basis ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:12px">' + t('依据') + '：' + basis + '</div>' : '') +
+    '<div class="detail-grid" style="margin-bottom:12px">' +
+      '<div class="detail-item"><div class="label">' + t('单次试验成本') + '</div><div class="value mono-num">' + (risk.trial_cost_cny == null ? '-' : _scaleupFmtMoney(risk.trial_cost_cny, 'CNY')) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('预期损失') + '</div><div class="value mono-num">' + (risk.expected_loss_cny == null ? '-' : _scaleupFmtMoney(risk.expected_loss_cny, 'CNY')) + '</div></div>' +
+    '</div>' +
+    '<div style="font-weight:700;margin:8px 0">' + t('目标越界风险') + '</div>' +
+    '<table class="data-table" style="width:100%"><thead><tr><th>' + t('目标字段') + '</th><th>' + t('预测（均值·CI）') + '</th><th>' + t('物理极值') + '</th><th>' + t('越界尾概率') + '</th></tr></thead><tbody>' +
+      (boundaryRows || '<tr><td colspan="4" class="text-gray-500">' + t('无目标') + '</td></tr>') + '</tbody></table>' +
+    '<div style="font-weight:700;margin:12px 0 4px">' + t('设备越限筛查') + '</div>' +
+      (eqRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未发现设备/管线/物质安全越限') + '</div>') +
+    '<div style="font-weight:700;margin:12px 0 4px">' + t('参数敏感度') + (risk.sensitivity_available ? '' : ' <span class="gw-tag">' + t('未运行') + '</span>') + '</div>' +
+      (sensRows ? '<table class="data-table" style="width:100%"><thead><tr><th>' + t('排名') + '</th><th>' + t('字段') + '</th><th>' + t('基准值') + '</th><th>' + t('最大摆幅') + '</th></tr></thead><tbody>' + sensRows + '</tbody></table>'
+        : '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未勾选敏感度字段或 ML 离线') + '</div>') +
+    (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
+  '</div>';
+};
+
+window.scaleupSelectRiskRun = function() {
+  _scaleupRiskRunId = parseInt(String((document.getElementById('suRiskRun') || {}).value || ''), 10);
+  var id = _scaleupProjectId;
+  if (id) scaleupRenderRiskBox(id, !window.isOperatorRole || !window.isOperatorRole());
+};
+
+window.scaleupAssessRisk = async function() {
+  var runId = parseInt(String((document.getElementById('suRiskRun') || {}).value || ''), 10);
+  if (!isFinite(runId)) { showToast(t('请选择推演记录'), 'error'); return; }
+  var payload = { run_id: runId };
+  var costRaw = (document.getElementById('suTrialCost') || {}).value || '';
+  if (costRaw !== '') {
+    var cost = parseFloat(String(costRaw));
+    if (!isFinite(cost) || cost < 0) { showToast(t('单次放大试验成本必须是非负数字'), 'error'); return; }
+    payload.trial_cost_cny = cost;
+  }
+  var fields = [];
+  var boxes = document.querySelectorAll('.su-sens-fc:checked');
+  for (var i = 0; i < boxes.length; i++) fields.push(boxes[i].value);
+  if (fields.length > 20) { showToast(t('敏感度字段过多（>20），请勾选 ≤20 个'), 'error'); return; }
+  if (fields.length) payload.sensitivity_fields = fields;
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var res = await window.api.scaleup.assessRisk(payload, tok);
+  var data = _scaleupUnwrap(res);
+  if (!data) { showToast(_scaleupErr(res, t('风险评估失败')), 'error'); return; }
+  _scaleupRiskRunId = data.run_id;
+  showToast(t('风险评估完成'), 'success');
+  scaleupRenderRiskBox(_scaleupProjectId, !window.isOperatorRole || !window.isOperatorRole());
 };
 
 function _scaleupRenderEconomy(detail, canManage) {

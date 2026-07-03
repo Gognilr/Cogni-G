@@ -26,6 +26,7 @@ import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { taskContextBuilder } from './task-context-builder';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
+import { graphRepository } from '../repositories/graph-repository';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 
@@ -104,9 +105,66 @@ interface ScaleupRunRow {
   project_id: number;
   from_level: string;
   to_level: string;
+  scale_ratio: number | null;
   predict_json: string | null;
   econ_json: string | null;
+  operating_point_json: string | null;
+  ood: number;
 }
+
+// ── B3 放大风险量化评估类型 ────────────────────────────────────────────────
+export interface TargetBoundaryRisk {
+  field_code: string;
+  mean: number;
+  ci_low: number;
+  ci_high: number;
+  limit_min: number | null;
+  limit_max: number | null;
+  /** P(预测落于物理极值之外)，0–1（正态近似，σ≈CI 宽/2.5631） */
+  tail_prob: number;
+  /** 均值本身已越限 */
+  exceeded: boolean;
+}
+export interface SensitivityEntry {
+  field_code: string;
+  base_value: number;
+  /** ±5% 扰动引起的目标均值最大相对摆幅（0–1+） */
+  swing: number;
+  rank: number;
+}
+export interface EquipmentRiskFlag {
+  kind: 'edge_pressure' | 'edge_temperature' | 'node_temp_constraint' | 'substance_autoignition' | 'substance_flash';
+  field_code: string;
+  operating_value: number;
+  design_value: number;
+  /** 越限所在的边介质 / 节点名 */
+  ref: string;
+  medium: string | null;
+  severity: 'warn' | 'critical';
+  note: string;
+}
+export interface ScaleupRiskReport {
+  run_id: number;
+  project_id: number;
+  from_level: string;
+  to_level: string;
+  scale_ratio: number | null;
+  ml_ood: boolean;
+  /** 综合失败概率 0–1（CI 宽度 + OOD + 关键目标越界尾概率合成） */
+  failure_probability: number;
+  failure_basis: string[];
+  target_boundary_risks: TargetBoundaryRisk[];
+  sensitivity: SensitivityEntry[];
+  sensitivity_available: boolean;
+  /** 若触发敏感度：预计 predictEphemeral 调用次数（2N） */
+  sensitivity_estimated_calls: number;
+  equipment_risks: EquipmentRiskFlag[];
+  trial_cost_cny: number | null;
+  /** failure_probability × trial_cost，缺投入时 null */
+  expected_loss_cny: number | null;
+  warnings: string[];
+}
+interface SubstanceSafety { fluid: string; aliases: string[]; flash_point_c: number | null; autoignition_c: number | null }
 const SCALEUP_LEVELS: ScaleupLevelName[] = ['lab', 'pilot', 'prod'];
 
 function normalizeLevel(level: string): ScaleupLevelName {
@@ -363,11 +421,11 @@ export class ScaleupService {
     if (mlOod) warnings.push('工况点超出模型训练域（OOD），推演结果仅供参考');
     const ood = mlOod || extrapolated;
 
-    // 8. 落库（predict_json 强制含 CI）
+    // 8. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算）
     const ins = db.prepare(`
-      INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0);
+      INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint));
 
     return {
       ok: true,
@@ -474,6 +532,127 @@ export class ScaleupService {
   }
 
   /**
+   * B3：放大风险量化评估。四段：
+   *   ① 失败概率（CI 宽度 + OOD + 关键目标越界尾概率合成）
+   *   ② 参数敏感度（±5% 扰动，需 ML 在线且显式勾选 ≤20 个工况点字段限流）
+   *   ③ 设备越限（读边 design_pressure/temperature + 节点约束 + 边介质物质安全，读边不读节点作管线越限）
+   *   ④ 原料/时间损失（失败概率 × 单次放大试验成本）
+   * 红线二：越限为筛查提示、非确定判定；不确定性来源全程显式。结果写回 scaleup_runs.risk_json。
+   * @param params.sensitivity_fields 需做敏感度的工况点字段子集（≤20），不传则跳过（避免打爆本地 ML）
+   */
+  async assessRisk(params: {
+    run_id?: number;
+    trial_cost_cny?: unknown;
+    sensitivity_fields?: unknown;
+  }): Promise<ScaleupRiskReport> {
+    const db = getDatabase();
+    const runId = parseInt(String(params.run_id), 10);
+    if (!isFinite(runId)) throw new Error('run_id 不合法');
+    const run = db.prepare('SELECT * FROM scaleup_runs WHERE id = ?').get(runId) as ScaleupRunRow | undefined;
+    if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
+
+    const warnings: string[] = [];
+    const failureBasis: string[] = [];
+
+    const predictions = this.parsePredictions(run.predict_json);
+    if (Object.keys(predictions).length === 0) throw new Error('推演记录缺少可评估的预测目标');
+
+    // ── 段① 失败概率：越界尾概率 ⊕ CI 宽度分量 ⊕ OOD 分量 ─────────────────
+    const mlOod = run.ood === 1;
+    const boundaryRisks: TargetBoundaryRisk[] = [];
+    let maxTail = 0;
+    let relWidthSum = 0, relWidthN = 0, anyLimit = false;
+    for (const [fc, p] of Object.entries(predictions)) {
+      const width = Math.abs(p.ci_high - p.ci_low);
+      if (isFinite(p.mean) && Math.abs(p.mean) > 1e-9) { relWidthSum += width / Math.abs(p.mean); relWidthN++; }
+      const lim = db.prepare(
+        'SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND (enabled IS NULL OR enabled = 1)'
+      ).get(fc) as { min_value: number; max_value: number } | undefined;
+      const limMin = lim ? lim.min_value : null;
+      const limMax = lim ? lim.max_value : null;
+      let tail = 0, exceeded = false;
+      if (lim) {
+        anyLimit = true;
+        // σ 由 80% 区间（q10–q90）反推：width = 2·1.2816·σ
+        const sigma = width > 0 ? width / (2 * 1.2816) : 0;
+        exceeded = p.mean < limMin! || p.mean > limMax!;
+        tail = sigma > 0
+          ? this.normCdf((limMin! - p.mean) / sigma) + (1 - this.normCdf((limMax! - p.mean) / sigma))
+          : (exceeded ? 1 : 0);
+        tail = Math.min(1, Math.max(0, tail));
+        maxTail = Math.max(maxTail, tail);
+      }
+      boundaryRisks.push({
+        field_code: fc, mean: p.mean, ci_low: p.ci_low, ci_high: p.ci_high,
+        limit_min: limMin, limit_max: limMax, tail_prob: Math.round(tail * 10000) / 10000, exceeded,
+      });
+    }
+    if (!anyLimit) warnings.push('目标字段均未配置 industrial_limits 物理极值，越界尾概率按 0 计（失败概率仅由 CI 宽度/OOD 估计）');
+
+    const avgRelWidth = relWidthN > 0 ? relWidthSum / relWidthN : 0;
+    const ciComponent = Math.min(1, avgRelWidth);
+    const oodComponent = mlOod ? 0.3 : 0;
+    // 独立合成：任一因素抬升失败概率；CI 分量半权（宽区间是"不确定"而非"必失败"）
+    const failureProbability = Math.round(Math.min(1, Math.max(0,
+      1 - (1 - maxTail) * (1 - 0.5 * ciComponent) * (1 - oodComponent)
+    )) * 10000) / 10000;
+    if (maxTail > 0) failureBasis.push(`关键目标越界尾概率 ${(maxTail * 100).toFixed(1)}%`);
+    if (ciComponent > 0) failureBasis.push(`平均相对 CI 宽度 ${(avgRelWidth * 100).toFixed(1)}%`);
+    if (mlOod) failureBasis.push('推演处于 OOD/外推域，基线风险抬升');
+
+    // ── 段③ 设备越限（工况点 ∪ 目标均值 对照工艺图谱设计包络）───────────────
+    const operatingPoint = this.parseOperatingPoint(run.operating_point_json);
+    const targetProcess = this.riskTargetProcess(run);
+    const equipmentRisks = this.assessEquipmentRisk(targetProcess, operatingPoint, predictions);
+    if (equipmentRisks.length > 0) warnings.push('设备越限为筛查提示：假定工况与设计口径同单位（压力 MPa / 温度 °C），请人工复核');
+
+    // ── 段② 参数敏感度（±5% 扰动，需 ML 在线 + 显式勾选子集限流）───────────
+    let sensitivity: SensitivityEntry[] = [];
+    let sensitivityAvailable = false, estimatedCalls = 0;
+    const reqFields = this.normalizeSensitivityFields(params.sensitivity_fields, operatingPoint);
+    if (reqFields.length > 0) {
+      if (reqFields.length > 20) throw new Error('敏感度字段过多（>20），请勾选 ≤20 个工况点字段以限流');
+      estimatedCalls = reqFields.length * 2;
+      try {
+        sensitivity = await this.runSensitivity(run, operatingPoint, reqFields);
+        sensitivityAvailable = true;
+      } catch (e) {
+        warnings.push(`参数敏感度未完成：${(e as Error).message}`);
+      }
+    } else {
+      warnings.push('未勾选敏感度字段：参数敏感度需在 UI 勾选工况点字段子集后单独触发（避免打爆本地 ML）');
+    }
+
+    // ── 段④ 原料/时间损失 = 失败概率 × 单次放大试验成本 ─────────────────────
+    const trialCost = params.trial_cost_cny === undefined || params.trial_cost_cny === null || params.trial_cost_cny === ''
+      ? null : parseFloat(String(params.trial_cost_cny));
+    if (trialCost !== null && (!isFinite(trialCost) || trialCost < 0)) throw new Error('trial_cost_cny 必须是非负数字');
+    const expectedLoss = trialCost !== null ? Math.round(failureProbability * trialCost * 100) / 100 : null;
+    if (trialCost === null) warnings.push('未输入单次放大试验成本，预期损失未货币化');
+
+    const report: ScaleupRiskReport = {
+      run_id: run.id,
+      project_id: run.project_id,
+      from_level: run.from_level,
+      to_level: run.to_level,
+      scale_ratio: run.scale_ratio ?? null,
+      ml_ood: mlOod,
+      failure_probability: failureProbability,
+      failure_basis: failureBasis,
+      target_boundary_risks: boundaryRisks,
+      sensitivity,
+      sensitivity_available: sensitivityAvailable,
+      sensitivity_estimated_calls: estimatedCalls,
+      equipment_risks: equipmentRisks,
+      trial_cost_cny: trialCost,
+      expected_loss_cny: expectedLoss,
+      warnings,
+    };
+    db.prepare('UPDATE scaleup_runs SET risk_json = ? WHERE id = ?').run(JSON.stringify(report), run.id);
+    return report;
+  }
+
+  /**
    * 工况点覆盖：打进嵌套 layer3 路径（特征抽取唯一依据）+ 同步扁平数组（兼容读取路径）。
    * 返回未命中的 field_code 列表。
    */
@@ -565,6 +744,253 @@ export class ScaleupService {
 
   private roundRatio(v: number): number {
     return Math.round(v * 10000) / 10000;
+  }
+
+  // ── B3 风险量化私有助手 ──────────────────────────────────────────────────
+  private parsePredictions(json: string | null): Record<string, { mean: number; ci_low: number; ci_high: number }> {
+    const out: Record<string, { mean: number; ci_low: number; ci_high: number }> = {};
+    if (!json) return out;
+    let parsed: Record<string, unknown>;
+    try { parsed = JSON.parse(json) as Record<string, unknown>; } catch { return out; }
+    for (const [fc, v] of Object.entries(parsed)) {
+      if (!fc || !v || typeof v !== 'object') continue;
+      const o = v as Record<string, unknown>;
+      const mean = parseFloat(String(o['mean']));
+      const lo = parseFloat(String(o['ci_low']));
+      const hi = parseFloat(String(o['ci_high']));
+      if (isFinite(mean)) out[fc] = { mean, ci_low: isFinite(lo) ? lo : mean, ci_high: isFinite(hi) ? hi : mean };
+    }
+    return out;
+  }
+
+  private parseOperatingPoint(json: string | null): Record<string, number> {
+    const out: Record<string, number> = {};
+    if (!json) return out;
+    try {
+      const o = JSON.parse(json) as Record<string, unknown>;
+      for (const [fc, v] of Object.entries(o)) {
+        const n = parseFloat(String(v));
+        if (fc && isFinite(n)) out[fc] = n;
+      }
+    } catch { /* 空 */ }
+    return out;
+  }
+
+  private riskTargetProcess(run: ScaleupRunRow): string | null {
+    const db = getDatabase();
+    const levels = db.prepare(
+      'SELECT level, process_code, scale_basis_json FROM scaleup_levels WHERE project_id = ? AND level IN (?, ?)'
+    ).all(run.project_id, run.from_level, run.to_level) as LevelRow[];
+    const to = levels.find((l) => l.level === run.to_level);
+    const from = levels.find((l) => l.level === run.from_level);
+    if (to && to.process_code) return to.process_code;
+    if (from && from.process_code) return from.process_code;
+    return null;
+  }
+
+  /** 正态分布 CDF（Abramowitz-Stegun 7.1.26 erf 近似，绝对误差 <1.5e-7） */
+  private normCdf(z: number): number {
+    return 0.5 * (1 + this.erf(z / Math.SQRT2));
+  }
+  private erf(x: number): number {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * ax);
+    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+    return sign * y;
+  }
+
+  /** 字段量纲判定：优先 field_dictionary.standard_field_type，回退 unit */
+  private fieldKind(fieldCode: string): 'pressure' | 'temperature' | null {
+    const db = getDatabase();
+    const row = db.prepare(
+      'SELECT standard_field_type, unit FROM field_dictionary WHERE field_code = ?'
+    ).get(fieldCode) as { standard_field_type: string | null; unit: string | null } | undefined;
+    const st = (row?.standard_field_type || '').toLowerCase();
+    const unit = (row?.unit || '').trim().toLowerCase();
+    const pressureUnits = new Set(['mpa', 'kpa', 'bar', 'pa', 'psi', 'atm', 'barg', 'kg/cm2']);
+    const tempUnits = new Set(['℃', '°c', 'c', 'k', '℉', 'degc', '摄氏度']);
+    if (st.includes('pressure') || pressureUnits.has(unit)) return 'pressure';
+    if (st.includes('temp') || tempUnits.has(unit)) return 'temperature';
+    return null;
+  }
+
+  private nodeMaxTemp(json: string | null): number | null {
+    if (!json) return null;
+    try {
+      const o = JSON.parse(json) as Record<string, unknown>;
+      for (const key of ['max_temp', 'max_temperature', 'maxTemp', 'temp_max']) {
+        const v = parseFloat(String(o[key]));
+        if (isFinite(v)) return v;
+      }
+    } catch { /* 空 */ }
+    return null;
+  }
+
+  private loadSubstances(): SubstanceSafety[] {
+    const db = getDatabase();
+    let rows: Array<{ fluid: string; aliases_json: string | null; flash_point_c: number | null; autoignition_c: number | null }> = [];
+    try {
+      rows = db.prepare(
+        'SELECT fluid, aliases_json, flash_point_c, autoignition_c FROM substance_safety_props WHERE enabled IS NULL OR enabled = 1'
+      ).all() as typeof rows;
+    } catch { return []; }
+    return rows.map((r) => {
+      let aliases: string[] = [];
+      if (r.aliases_json) { try { const a = JSON.parse(r.aliases_json); if (Array.isArray(a)) aliases = a.map((x) => String(x)); } catch { /* 空 */ } }
+      return { fluid: r.fluid, aliases, flash_point_c: r.flash_point_c, autoignition_c: r.autoignition_c };
+    });
+  }
+
+  private matchSubstance(list: SubstanceSafety[], medium: string): SubstanceSafety | null {
+    const m = medium.trim().toLowerCase();
+    if (!m) return null;
+    for (const s of list) {
+      if (s.fluid.trim().toLowerCase() === m) return s;
+      if (s.aliases.some((a) => a.trim().toLowerCase() === m)) return s;
+    }
+    return null;
+  }
+
+  /**
+   * 段③ 设备越限筛查：候选工况 = 工况点 ∪ 目标预测均值；对照 to 级工艺图谱设计包络。
+   * 管线/流体越限读 cp_graph_edges（边），设备本体约束读 cp_graph_nodes（节点），物质安全按边介质匹配。
+   */
+  private assessEquipmentRisk(
+    processCode: string | null,
+    operatingPoint: Record<string, number>,
+    predictions: Record<string, { mean: number }>,
+  ): EquipmentRiskFlag[] {
+    if (!processCode) return [];
+    let nodes, edges;
+    try {
+      nodes = graphRepository.listAllNodes(processCode);
+      const nodeIds = new Set(nodes.map((n) => n.node_id));
+      edges = graphRepository.listAllEdges().filter((e) => nodeIds.has(e.from_node) || nodeIds.has(e.to_node));
+    } catch { return []; }
+    if (nodes.length === 0) return [];
+
+    // 设计包络：边上 min 设计压力/温度（最保守的管线约束）；节点 min max_temp 约束
+    let minDesignP: { v: number; medium: string | null } | null = null;
+    let minDesignT: { v: number; medium: string | null } | null = null;
+    for (const e of edges) {
+      if (typeof e.design_pressure === 'number' && isFinite(e.design_pressure) && (!minDesignP || e.design_pressure < minDesignP.v)) minDesignP = { v: e.design_pressure, medium: e.medium };
+      if (typeof e.design_temperature === 'number' && isFinite(e.design_temperature) && (!minDesignT || e.design_temperature < minDesignT.v)) minDesignT = { v: e.design_temperature, medium: e.medium };
+    }
+    let minNodeMaxTemp: { v: number; name: string } | null = null;
+    for (const n of nodes) {
+      const mt = this.nodeMaxTemp(n.physical_constraints_json);
+      if (mt !== null && (!minNodeMaxTemp || mt < minNodeMaxTemp.v)) minNodeMaxTemp = { v: mt, name: n.display_name || n.node_code || n.node_id };
+    }
+
+    // 唯一介质→物质安全（去重，避免多条同介质边重复报警）
+    const substances = this.loadSubstances();
+    const mediaSafety: Array<{ medium: string; s: SubstanceSafety }> = [];
+    const seenMedia = new Set<string>();
+    for (const e of edges) {
+      if (!e.medium) continue;
+      const key = e.medium.trim().toLowerCase();
+      if (seenMedia.has(key)) continue;
+      const s = this.matchSubstance(substances, e.medium);
+      if (s) { mediaSafety.push({ medium: e.medium, s }); seenMedia.add(key); }
+    }
+
+    // 候选工况：工况点优先，目标均值补充
+    const candidates: Record<string, number> = {};
+    for (const [fc, v] of Object.entries(operatingPoint)) candidates[fc] = v;
+    for (const [fc, p] of Object.entries(predictions)) if (!(fc in candidates)) candidates[fc] = p.mean;
+
+    const flags: EquipmentRiskFlag[] = [];
+    for (const [fc, val] of Object.entries(candidates)) {
+      const kind = this.fieldKind(fc);
+      if (kind === 'pressure' && minDesignP && val > minDesignP.v) {
+        flags.push({ kind: 'edge_pressure', field_code: fc, operating_value: val, design_value: minDesignP.v, ref: minDesignP.medium || '管线', medium: minDesignP.medium, severity: 'critical', note: `工况压力 ${val} 超管线设计压力 ${minDesignP.v} MPa` });
+      }
+      if (kind === 'temperature') {
+        if (minDesignT && val > minDesignT.v) {
+          flags.push({ kind: 'edge_temperature', field_code: fc, operating_value: val, design_value: minDesignT.v, ref: minDesignT.medium || '管线', medium: minDesignT.medium, severity: 'critical', note: `工况温度 ${val} 超管线设计温度 ${minDesignT.v} °C` });
+        }
+        if (minNodeMaxTemp && val > minNodeMaxTemp.v) {
+          flags.push({ kind: 'node_temp_constraint', field_code: fc, operating_value: val, design_value: minNodeMaxTemp.v, ref: minNodeMaxTemp.name, medium: null, severity: 'critical', note: `工况温度 ${val} 超设备 ${minNodeMaxTemp.name} 约束上限 ${minNodeMaxTemp.v} °C` });
+        }
+        for (const ms of mediaSafety) {
+          if (typeof ms.s.autoignition_c === 'number' && val >= ms.s.autoignition_c) {
+            flags.push({ kind: 'substance_autoignition', field_code: fc, operating_value: val, design_value: ms.s.autoignition_c, ref: ms.medium, medium: ms.medium, severity: 'critical', note: `工况温度 ${val} ≥ 介质 ${ms.medium} 自燃点 ${ms.s.autoignition_c} °C` });
+          } else if (typeof ms.s.flash_point_c === 'number' && val >= ms.s.flash_point_c) {
+            flags.push({ kind: 'substance_flash', field_code: fc, operating_value: val, design_value: ms.s.flash_point_c, ref: ms.medium, medium: ms.medium, severity: 'warn', note: `工况温度 ${val} ≥ 介质 ${ms.medium} 闪点 ${ms.s.flash_point_c} °C` });
+          }
+        }
+      }
+    }
+    return flags;
+  }
+
+  private normalizeSensitivityFields(input: unknown, operatingPoint: Record<string, number>): string[] {
+    if (!Array.isArray(input)) return [];
+    const set = new Set<string>();
+    for (const raw of input) {
+      const fc = String(raw || '').trim();
+      // 限流红线：只允许工况点内字段（非全特征集）
+      if (fc && Object.prototype.hasOwnProperty.call(operatingPoint, fc)) set.add(fc);
+    }
+    return Array.from(set);
+  }
+
+  /**
+   * 段② 敏感度：from 级最近任务六层包 + 工况点基线 → 逐字段 ±5% 扰动复算，
+   * 取目标均值最大相对摆幅排序。2N 次 predictEphemeral（N=勾选字段数，已限流 ≤20）。
+   */
+  private async runSensitivity(run: ScaleupRunRow, operatingPoint: Record<string, number>, fields: string[]): Promise<SensitivityEntry[]> {
+    const db = getDatabase();
+    const fromLevel = db.prepare(
+      'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
+    ).get(run.project_id, run.from_level) as { process_code: string | null } | undefined;
+    const processCode = fromLevel && fromLevel.process_code ? fromLevel.process_code.trim() : '';
+    if (!processCode) throw new Error(`${run.from_level} 级未绑定工艺，无法做敏感度`);
+    const taskRow = db.prepare(
+      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
+    ).get(processCode) as { id: number } | undefined;
+    if (!taskRow) throw new Error(`工艺 ${processCode} 无任务数据，无法做敏感度`);
+    const taskDetail = processRepository.getTaskDetail(taskRow.id);
+    if (!taskDetail) throw new Error(`任务 #${taskRow.id} 详情读取失败`);
+    const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
+
+    const predictMeans = async (overrides: Record<string, number>): Promise<Record<string, number>> => {
+      const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
+      this.applyOverrides(ctx, overrides);
+      const out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: ctx });
+      let root: Record<string, unknown> = {};
+      try { root = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 空 */ }
+      const list = Array.isArray(root['predictions']) ? (root['predictions'] as Array<Record<string, unknown>>) : [];
+      const means: Record<string, number> = {};
+      for (const p of list) {
+        const fc = p['field_code'] as string | undefined;
+        const mean = typeof p['predicted_value'] === 'number' ? (p['predicted_value'] as number) : NaN;
+        if (fc && isFinite(mean)) means[fc] = mean;
+      }
+      return means;
+    };
+
+    const baseMeans = await predictMeans(operatingPoint);
+    const entries: SensitivityEntry[] = [];
+    for (const fc of fields) {
+      const baseVal = operatingPoint[fc];
+      if (typeof baseVal !== 'number' || !isFinite(baseVal) || baseVal === 0) continue;
+      const up = await predictMeans({ ...operatingPoint, [fc]: baseVal * 1.05 });
+      const down = await predictMeans({ ...operatingPoint, [fc]: baseVal * 0.95 });
+      let swing = 0;
+      for (const tk of Object.keys(baseMeans)) {
+        const b = baseMeans[tk];
+        if (!isFinite(b) || Math.abs(b) < 1e-9) continue;
+        const su = Math.abs((up[tk] ?? b) - b) / Math.abs(b);
+        const sd = Math.abs((down[tk] ?? b) - b) / Math.abs(b);
+        swing = Math.max(swing, su, sd);
+      }
+      entries.push({ field_code: fc, base_value: baseVal, swing: Math.round(swing * 10000) / 10000, rank: 0 });
+    }
+    entries.sort((a, b) => b.swing - a.swing);
+    entries.forEach((e, i) => { e.rank = i + 1; });
+    return entries;
   }
 }
 

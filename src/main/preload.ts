@@ -538,6 +538,7 @@ contextBridge.exposeInMainWorld('api', {
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
     assessEcon: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessEcon', params, token),
+    assessRisk: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessRisk', params, token),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {
@@ -552,6 +553,13 @@ contextBridge.exposeInMainWorld('api', {
     getStatus: ()                              => ipcRenderer.invoke('sandbox:getStatus'),
     enter:     (params: unknown)               => ipcRenderer.invoke('sandbox:enter', params),
     exit:      (params: unknown, token?: string) => ipcRenderer.invoke('sandbox:exit', params, token),
+  },
+  // V4.0 D1：操作员虚拟推演培训（仅沙箱模式可用，非沙箱由主进程返回 SANDBOX_ONLY）
+  training: {
+    start:        (params: unknown)                                  => ipcRenderer.invoke('training:start', params),
+    action:       (sessionId: number, overrides: unknown, bookId?: number) => ipcRenderer.invoke('training:action', sessionId, overrides, bookId),
+    finish:       (sessionId: number)                                => ipcRenderer.invoke('training:finish', sessionId),
+    listSessions: (limit?: number)                                   => ipcRenderer.invoke('training:listSessions', limit),
   },
   // P0-B3：化验报告（LIMS）模板解析（写操作需 Capability Token op=historian.import）
   labReport: {

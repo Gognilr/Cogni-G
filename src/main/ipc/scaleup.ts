@@ -151,4 +151,23 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
       return ipcErr('ECON_FAILED', (e as Error).message);
     }
   });
+
+  /**
+   * B3：放大风险量化评估（写 risk_json，需 scaleup.edit）。
+   * 失败概率/设备越限/预期损失为本地离线核算；参数敏感度需 ML 在线且勾选 ≤20 字段子集。
+   */
+  ipcMain.handle('scaleup:assessRisk', async (_event, params: unknown, token?: string) => {
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(await scaleupService.assessRisk(params as {
+        run_id?: number;
+        trial_cost_cny?: unknown;
+        sensitivity_fields?: unknown;
+      }));
+    } catch (e) {
+      return ipcErr('RISK_FAILED', (e as Error).message);
+    }
+  });
 }
