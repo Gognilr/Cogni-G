@@ -23,7 +23,7 @@
 | ID | 功能 | 落点 | 状态 | 模型 | 人天 |
 |----|------|------|------|------|:---:|
 | V5-1 | HAZOP 辅助分析 | hazop_studies/rows 表 + hazop-service + page-safety-center Tab-1（图谱×物性库×规则引擎三源预填） | ✅ | ⚠ Opus 4.8（引擎）+ Sonnet 4.6（报告/UI） | 6 |
-| V5-2 | MOC 变更管理 | graph_snapshots/moc_requests 表 + moc-service + page-safety-center Tab-2（**依赖 V4.0 B5 diff 纯函数**） | 🔄 | ⚠ Opus 4.8 | 5 |
+| V5-2 | MOC 变更管理 | graph_snapshots/moc_requests 表 + moc-service + page-safety-center Tab-2（**依赖 V4.0 B5 diff 纯函数**） | ✅ | ⚠ Opus 4.8 | 5 |
 | V5-6 | SOP 生成器 | sop_documents 表 + sop-service + page-case-review（黄金批次→作业指导书；⚠ 三表三列名 BUG-1 教训） | ✅ | Sonnet 4.6 | 3 |
 
 ## 波次 V5-γ · 追溯与诊断
@@ -36,8 +36,8 @@
 
 | ID | 功能 | 落点 | 状态 | 模型 | 人天 |
 |----|------|------|------|------|:---:|
-| V5-9 | 离线协作包（.cgxpack） | collab_exchange_log 表 + collab-pack-service + page-backup 新区块（sha256+口令 HMAC；冲突语义触碰铁律 #8） | 🔄 | 🔴 Fable 5 | 5 |
+| V5-9 | 离线协作包（.cgxpack） | collab_exchange_log 表 + collab-pack-service + page-backup 新区块（sha256+口令 HMAC；冲突语义触碰铁律 #8） | ✅ | 🔴 Fable 5 | 5 |
 
 ---
 
-> **当前 5 项 ✅ 已完成、4 项 🔄 进行中（V5-1/V5-2/V5-7/V5-9，2026-07-03 起串行推进），原始估算合计 ≈34.5 人天。** 串行原因：四项共享骨架文件（db-migrations/ipc-capabilities/preload/app.js/index.html/en.js），且 V5-1 与 V5-2 共用新页 page-safety-center，并行会互相覆盖。模型分工：V5-1/2/7 = Opus 4.8 子代理，V5-9 = Fable 5 子代理（🔴 不降配）。V5-2 需先把 V4.0 B5 的 `diffTopology` 抽出纯函数 `diffGraphSets` 再复用。
+> **V5.0 功能池 9 项已全部 ✅ 闭环（2026-07-03 收官），原始估算合计 ≈34.5 人天，回归基线 551/0/16（16 跳过均为 ml_server 离线段），ML 端零改动。** 第二批（V5-1/2/7/9）串行推进：四项共享骨架文件（db-migrations/ipc-capabilities/preload/app.js/index.html/en.js）、V5-1 与 V5-2 共用新页 page-safety-center，故串行避免互相覆盖；模型分工 V5-1/2/7=Opus 4.8、V5-9=Fable 5（🔴 未降配）；V5-2 已把 V4.0 B5 的 `diffTopology` 抽出纯函数 `diffGraphSets` 供跨快照复用。逐卡完成记录见 [PLAN-实现规格.md](PLAN-实现规格.md) 文末。

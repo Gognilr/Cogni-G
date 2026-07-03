@@ -197,7 +197,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('rule:createCaseReviewFromTask', (_event, taskId: number) => {
-    return ruleRepository.createCaseReviewFromTask(taskId);
+    return closedLoopService.createCaseReviewFromTask(taskId);
   });
 
   ipcMain.handle('rule:updateCaseReview', (_event, caseId: number, data: any) => {

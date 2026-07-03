@@ -263,6 +263,63 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_hazop_rows_study ON hazop_rows(study_id, node_code)`,
     ],
   },
+  {
+    version: 13,
+    label: 'V5.0 V5-2 MOC 变更管理：图谱快照 + 变更单表',
+    statements: [
+      // 图谱全量快照（graphRepository.listAll 范式序列化：节点+边+测点绑定），
+      // MOC 发起自动拍改前快照、影响分析拍改后快照，sha256 防篡改，作变更证据链锚点。
+      `CREATE TABLE IF NOT EXISTS graph_snapshots (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        process_code  TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        sha256        TEXT NOT NULL,
+        reason        TEXT,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_graph_snapshots_process ON graph_snapshots(process_code, created_at)`,
+      // 变更单：状态机 draft→assessed→approved/rejected→implemented（单向）。
+      // before/after_snapshot_id → graph_snapshots.id；diff/规则重检/经济影响以 JSON 落库。
+      `CREATE TABLE IF NOT EXISTS moc_requests (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        title              TEXT NOT NULL,
+        process_code       TEXT NOT NULL,
+        requester          TEXT NOT NULL,
+        reason             TEXT,
+        before_snapshot_id INTEGER,
+        after_snapshot_id  INTEGER,
+        diff_json          TEXT,
+        rule_check_json    TEXT,
+        econ_impact_json   TEXT,
+        status             TEXT NOT NULL DEFAULT 'draft',
+        approver           TEXT,
+        approved_at        TEXT,
+        approve_note       TEXT,
+        created_at         TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_moc_requests_process ON moc_requests(process_code, status)`,
+    ],
+  },
+  {
+    version: 14,
+    label: 'V5.0 V5-9 离线协作包交换台账表',
+    statements: [
+      // .cgxpack 导出/导入台账：sha256=完整性散列，hmac_verified=口令 HMAC 真实性
+      // 校验结果（1/0/NULL=未提供口令），result_json=各段 新增/跳过/覆盖 计数。
+      `CREATE TABLE IF NOT EXISTS collab_exchange_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        direction   TEXT NOT NULL,
+        pack_uuid   TEXT NOT NULL,
+        machine_label TEXT,
+        kinds_json  TEXT,
+        sha256      TEXT NOT NULL,
+        hmac_verified INTEGER,
+        result_json TEXT,
+        created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_collab_exchange_created ON collab_exchange_log(created_at)`,
+    ],
+  },
 ];
 
 /**

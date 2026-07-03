@@ -595,6 +595,23 @@ contextBridge.exposeInMainWorld('api', {
     deleteStudy: (id: number, token?: string)             => ipcRenderer.invoke('hazop:deleteStudy', id, token),
     reportHtml:  (id: number, lang?: string)              => ipcRenderer.invoke('hazop:reportHtml', id, lang),
   },
+  // V5.0 V5-2：MOC 变更管理（moc:* 命名空间，写操作需 Capability Token op=moc.edit，approve 需 admin）
+  moc: {
+    list:       ()                                                        => ipcRenderer.invoke('moc:list'),
+    get:        (id: number)                                              => ipcRenderer.invoke('moc:get', id),
+    create:     (params: unknown, token?: string)                         => ipcRenderer.invoke('moc:create', params, token),
+    assess:     (id: number, token?: string)                              => ipcRenderer.invoke('moc:assess', id, token),
+    approve:    (id: number, verdict: string, note?: string, token?: string) => ipcRenderer.invoke('moc:approve', id, verdict, note, token),
+    reportHtml: (id: number, lang?: string)                               => ipcRenderer.invoke('moc:reportHtml', id, lang),
+  },
+  // V5.0 V5-9：离线协作包（collab:* 命名空间，导出/提交导入需 Capability Token op=collab.import，admin-only）
+  collab: {
+    export:       (opts: unknown, token?: string)                           => ipcRenderer.invoke('collab:export', opts, token),
+    parse:        (filePath?: string, passphrase?: string)                  => ipcRenderer.invoke('collab:parse', filePath, passphrase),
+    preview:      (filePath: string)                                        => ipcRenderer.invoke('collab:preview', filePath),
+    commitImport: (filePath: string, resolutions?: unknown, token?: string) => ipcRenderer.invoke('collab:commitImport', filePath, resolutions, token),
+    log:          ()                                                        => ipcRenderer.invoke('collab:log'),
+  },
   // P0-B3：化验报告（LIMS）模板解析（写操作需 Capability Token op=historian.import）
   labReport: {
     pickFile:        ()                                                     => ipcRenderer.invoke('labReport:pickFile'),

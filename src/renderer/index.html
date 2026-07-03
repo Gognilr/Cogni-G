@@ -203,7 +203,7 @@
         <div class="topbar-spacer"></div>
         <div class="topbar-quick-actions">
           <!-- B1：分析发现汇聚徽标——计数为任务派生静态快照（非实时），点击进汇聚中心。常驻可见保证 0 时仍可达。 -->
-          <button id="attnBadge" class="attn-badge" onclick="switchPage('page-attention-center')" title="分析发现待办" data-i18n-title="分析发现待办">
+          <button id="attnBadge" class="attn-badge" onclick="openAttentionPopup(event)" title="分析发现待办" data-i18n-title="分析发现待办">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span id="attnBadgeCount" class="attn-badge-count">0</span>
           </button>

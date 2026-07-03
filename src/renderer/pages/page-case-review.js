@@ -414,8 +414,8 @@ window.viewCaseDetail = async function(caseId) {
       '<div class="meta-item"><span class="label">' + t('关联任务ID') + '</span><span class="value">' + c.linked_task_id + '</span></div>' +
       '<div class="meta-item"><span class="label">' + t('已生成经验') + '</span><span class="value">' + (c.generated_experience_flag ? t('是') : t('否')) + '</span></div>' +
     '</div>';
-    // 正文区为主体：复盘摘要置顶作为主体块
-    if (c.review_summary) body += '<div class="detail-body-block is-primary"><div class="block-title">' + t('复盘摘要') + '</div><div class="block-content">' + _renderReviewSummary(c.review_summary) + '</div></div>';
+    // 正文区为主体：复盘摘要置顶作为主体块；旧数据/手动创建数据缺失时给出明确说明，避免详情页留白。
+    body += '<div class="detail-body-block is-primary"><div class="block-title">' + t('复盘摘要') + '</div><div class="block-content">' + _renderReviewSummary(c.review_summary, c.deviation_summary) + '</div></div>';
     if (c.result_summary) body += window._detailBodyBlock(t('结果摘要'), escapeHtml(c.result_summary));
     if (c.deviation_summary) body += window._detailBodyBlock(t('偏差摘要'), escapeHtml(c.deviation_summary));
     if (c.linked_task_id && window.api.econ && window.api.econ.equipmentLoss) {
@@ -463,7 +463,15 @@ function _renderCaseEquipmentLoss(rows) {
 // completeReview: review_summary = JSON.stringify(deviationSummary)），旧代码直接 escapeHtml
 // 整段 JSON 展示，导致"既有字符串又有文字"的难读混排。这里解析为结构化可读视图，
 // 解析失败（历史纯文本数据）时回退为原文展示，保证零回归。
-function _renderReviewSummary(raw) {
+function _renderReviewSummary(raw, fallbackText) {
+  if (raw == null || String(raw).trim() === '') {
+    if (fallbackText && String(fallbackText).trim() !== '') {
+      return '<p style="font-size:calc(12px * var(--font-scale));white-space:pre-wrap">' + escapeHtml(String(fallbackText)) + '</p>';
+    }
+    return '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' +
+      t('该案例暂无结构化复盘摘要；请从已完成反馈的任务创建，或在任务中心完成复盘闭环后自动生成。') +
+      '</p>';
+  }
   var s = null;
   try { s = JSON.parse(raw); } catch (e) { s = null; }
   if (!s || typeof s !== 'object') {

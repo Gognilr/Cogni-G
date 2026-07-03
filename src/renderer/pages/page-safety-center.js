@@ -48,7 +48,7 @@ async function renderSafetyCenter() {
   // SAFETY_TAB_2 接入点①（Tab 按钮）：V5-2 变更管理在此追加一个 tab 按钮，onclick=safetySwitchTab('moc')
   var tabsHtml = '<div class="toolbar" style="display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid var(--border)">' +
     _safetyTabBtn('hazop', t('HAZOP 辅助分析')) +
-    _safetyTabBtn('moc', t('变更管理'), true) +
+    _safetyTabBtn('moc', t('变更管理')) +
     '</div>';
   el.innerHTML = '<div class="page-container flex-col h-full">' + tabsHtml +
     '<div id="safetyTabBody" class="flex-1 overflow-hidden"></div></div>';
@@ -66,7 +66,6 @@ function _safetyTabBtn(tab, label, disabled) {
 }
 
 function safetySwitchTab(tab) {
-  if (tab === 'moc') return; // Tab-2 尚未实现
   _safetyActiveTab = tab;
   renderSafetyCenter();
 }
@@ -75,7 +74,7 @@ async function _safetyRenderActiveTab() {
   var body = document.getElementById('safetyTabBody');
   if (!body) return;
   if (_safetyActiveTab === 'hazop') return _hazopRenderInto(body);
-  // SAFETY_TAB_2 接入点②（Tab 内容分派）：V5-2 在此加 `if (_safetyActiveTab === 'moc') return renderMocInto(body);`
+  if (_safetyActiveTab === 'moc') return renderMocInto(body);
   body.innerHTML = '<div class="p-4">' + gwEmpty({ icon: 'construction', title: t('功能建设中') }) + '</div>';
 }
 
@@ -284,4 +283,255 @@ async function hazopExportReport() {
   var out = await window.api.report.exportDoc(html, 'HAZOP-' + _hazopStudyId);
   if (out && out.ok === false) return showToast(_hzErr(out, t('导出失败')), 'error');
   showToast(t('HAZOP 报告已导出'), 'success');
+}
+
+// ══ Tab-2：MOC 变更管理（V5-2）═══════════════════════════════════════════════
+var _mocSelectedId = null;
+var _mocToken = null;
+var _mocTokenAt = 0;
+var _MOC_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+
+var MOC_STATUS_LABEL = {
+  draft: '草稿', assessed: '已分析', approved: '已批准', rejected: '已驳回', implemented: '已实施'
+};
+// 语义色：草稿灰 / 已分析蓝 / 批准绿 / 驳回红 / 实施主色
+var MOC_STATUS_STYLE = {
+  draft:       'background:var(--surface-hover);color:var(--text-secondary)',
+  assessed:    'background:var(--info-bg,#1e3a5f);color:var(--info,#60a5fa)',
+  approved:    'background:var(--success-bg,#14532d);color:var(--success,#4ade80)',
+  rejected:    'background:var(--danger-bg,#4c1d1d);color:var(--danger,#f87171)',
+  implemented: 'background:var(--primary);color:#fff'
+};
+
+async function ensureMocToken() {
+  var now = Date.now();
+  if (_mocToken && (now - _mocTokenAt) < _MOC_TOKEN_TTL_MS) return _mocToken;
+  try {
+    var tok = await requestCapabilityToken('moc.edit', t('变更管理写操作会拍摄图谱快照并落库，请再次输入密码（本次会话内仅需验证一次）'));
+    if (tok) { _mocToken = tok; _mocTokenAt = Date.now(); }
+    return tok;
+  } catch (e) { _mocToken = null; return null; }
+}
+
+async function renderMocInto(body) {
+  var canApprove = !window.isOperatorRole || !window.isOperatorRole();
+  var list = [];
+  var detail = null;
+  try { list = _hzUnwrap(await window.api.moc.list()) || []; } catch (e) { list = []; }
+  if (!_mocSelectedId && list.length > 0) _mocSelectedId = list[0].id;
+  if (_mocSelectedId) {
+    try { detail = _hzUnwrap(await window.api.moc.get(_mocSelectedId)); } catch (e) { detail = null; }
+  }
+
+  body.innerHTML = '<div style="display:grid;grid-template-columns:320px 1fr;gap:12px;height:100%;padding:12px">' +
+    '<div class="gw-card flex-col overflow-hidden">' +
+      '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
+        '<div style="font-weight:700">' + escapeHtml(t('变更单')) + '</div>' +
+        '<span style="flex:1"></span>' +
+        '<button class="gw-btn primary" onclick="mocShowCreateModal()">' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('发起变更')) + '</button>' +
+      '</div>' +
+      '<div class="flex-1 overflow-auto">' + _mocRenderList(list) + '</div>' +
+    '</div>' +
+    '<div class="gw-card flex-col overflow-hidden">' +
+      (detail ? _mocRenderDetail(detail, canApprove) : '<div class="p-4">' + gwEmpty({ icon: 'git-branch', title: t('暂无变更单'), desc: t('发起变更将自动锚定改前图谱快照') }) + '</div>') +
+    '</div>' +
+  '</div>';
+}
+
+function _mocStatusBadge(status) {
+  var label = MOC_STATUS_LABEL[status] ? window.t(MOC_STATUS_LABEL[status]) : (status || '-');
+  var style = MOC_STATUS_STYLE[status] || 'background:var(--surface-hover);color:var(--text-secondary)';
+  return '<span class="gw-tag" style="' + style + '">' + escapeHtml(label) + '</span>';
+}
+
+function _mocRenderList(list) {
+  if (!list.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无变更单') }) + '</div>';
+  return list.map(function(m) {
+    var active = String(m.id) === String(_mocSelectedId);
+    return '<div onclick="mocSelect(' + m.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+      '<div style="display:flex;align-items:center;gap:8px">' +
+        '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(m.title) + '</span>' +
+        _mocStatusBadge(m.status) +
+      '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(m.process_code) + ' · ' + escapeHtml(m.requester || '-') + '</div>' +
+    '</div>';
+  }).join('');
+}
+
+function _mocRenderDetail(m, canApprove) {
+  var diff = null, ruleCheck = null;
+  try { diff = m.diff_json ? JSON.parse(m.diff_json) : null; } catch (e) { diff = null; }
+  try { ruleCheck = m.rule_check_json ? JSON.parse(m.rule_check_json) : null; } catch (e) { ruleCheck = null; }
+
+  var canAssess = m.status === 'draft' || m.status === 'assessed';
+  var actions = '<button class="gw-btn-outline" onclick="mocExportReport()">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出记录单')) + '</button>';
+  if (canAssess) actions += '<button class="gw-btn primary" onclick="mocAssess()">' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('影响分析')) + '</button>';
+
+  return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+      '<div style="font-weight:800">' + escapeHtml(m.title) + '</div>' +
+      '<span class="gw-tag">' + escapeHtml(m.process_code) + '</span>' +
+      _mocStatusBadge(m.status) +
+      '<span style="flex:1"></span>' +
+      actions +
+    '</div>' +
+    '<div class="flex-1 overflow-auto p-4" style="display:flex;flex-direction:column;gap:12px">' +
+      '<div class="gw-card" style="padding:12px">' +
+        '<div class="text-xs text-gray-500">' + escapeHtml(t('发起人')) + ': ' + escapeHtml(m.requester || '-') + ' · ' + escapeHtml(m.created_at || '') + '</div>' +
+        '<div class="text-sm" style="margin-top:6px">' + escapeHtml(t('变更原因')) + ': ' + escapeHtml(m.reason || '-') + '</div>' +
+        '<div class="text-xs text-gray-500 mono-num" style="margin-top:6px">' + escapeHtml(t('改前快照')) + ' #' + escapeHtml(String(m.before_snapshot_id || '-')) + ' · ' + escapeHtml(t('改后快照')) + ' #' + escapeHtml(String(m.after_snapshot_id || '-')) + '</div>' +
+      '</div>' +
+      _mocRenderDiff(diff) +
+      _mocRenderRuleCheck(ruleCheck) +
+      _mocRenderEcon(m) +
+      (canApprove ? _mocRenderApproval(m) : '') +
+    '</div>';
+}
+
+function _mocRenderDiff(diff) {
+  if (!diff) return '<div class="gw-card" style="padding:12px">' + gwEmpty({ icon: 'git-compare', title: t('尚未影响分析'), desc: t('点击「影响分析」拍摄改后快照并对比拓扑差异') }) + '</div>';
+  var s = diff.summary || {};
+  function stat(labelKey, added, removed, changed) {
+    return '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">' +
+      '<span style="font-weight:700">' + escapeHtml(window.t(labelKey)) + '</span>' +
+      '<span style="color:var(--success,#4ade80)">' + escapeHtml(window.t('新增')) + ' <span class="mono-num">' + escapeHtml(String(added || 0)) + '</span></span>' +
+      '<span style="color:var(--danger,#f87171)">' + escapeHtml(window.t('缺失')) + ' <span class="mono-num">' + escapeHtml(String(removed || 0)) + '</span></span>' +
+      '<span style="color:var(--warning,#d97706)">' + escapeHtml(window.t('变化')) + ' <span class="mono-num">' + escapeHtml(String(changed || 0)) + '</span></span>' +
+    '</div>';
+  }
+  var nodesHtml = (diff.nodes || []).map(function(n) {
+    var color = n.status === 'added' ? 'var(--success,#4ade80)' : (n.status === 'removed' ? 'var(--danger,#f87171)' : 'var(--warning,#d97706)');
+    var chg = (n.changes || []).map(function(c) { return escapeHtml(c.field); }).join('、');
+    return '<li style="color:' + color + '"><span class="mono-num">' + escapeHtml(n.node_code) + '</span> · ' + escapeHtml(window.t(MOC_STATUS_LABEL[n.status] || n.status)) + (chg ? ' (' + chg + ')' : '') + '</li>';
+  }).join('');
+  var edgesHtml = (diff.edges || []).map(function(e) {
+    var color = e.status === 'added' ? 'var(--success,#4ade80)' : (e.status === 'removed' ? 'var(--danger,#f87171)' : 'var(--warning,#d97706)');
+    return '<li style="color:' + color + '"><span class="mono-num">' + escapeHtml(e.from_code + '→' + e.to_code) + '</span>' + (e.medium ? ' |' + escapeHtml(e.medium) : '') + ' · ' + escapeHtml(window.t(MOC_STATUS_LABEL[e.status] || e.status)) + '</li>';
+  }).join('');
+  return '<div class="gw-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
+    '<div style="font-weight:800">' + icon('git-compare', { size: 14 }) + ' ' + escapeHtml(t('拓扑差异')) + '</div>' +
+    stat('节点', s.node_added, s.node_removed, s.node_changed) +
+    stat('管线', s.edge_added, s.edge_removed, s.edge_changed) +
+    (nodesHtml ? '<ul style="margin:4px 0 0 16px;font-size:12px">' + nodesHtml + '</ul>' : '') +
+    (edgesHtml ? '<ul style="margin:4px 0 0 16px;font-size:12px">' + edgesHtml + '</ul>' : '') +
+  '</div>';
+}
+
+function _mocRenderRuleCheck(rc) {
+  if (!rc) return '';
+  var hits = rc.hits || [];
+  var head = '<div style="font-weight:800">' + icon('shield-alert', { size: 14 }) + ' ' + escapeHtml(t('规则重检')) + ' ' +
+    '<span style="color:var(--danger,#f87171)">' + escapeHtml(t('红灯')) + ' <span class="mono-num">' + escapeHtml(String(rc.red || 0)) + '</span></span> · ' +
+    '<span style="color:var(--warning,#d97706)">' + escapeHtml(t('黄灯')) + ' <span class="mono-num">' + escapeHtml(String(rc.yellow || 0)) + '</span></span></div>';
+  var listHtml = hits.length ? '<ul style="margin:4px 0 0 16px;font-size:12px">' + hits.map(function(h) {
+    var color = h.level === 'red' ? 'var(--danger,#f87171)' : 'var(--warning,#d97706)';
+    return '<li style="color:' + color + '">' + escapeHtml(h.detail) + '</li>';
+  }).join('') + '</ul>' : '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('无命中，变更未触及既有约束/极值/危险介质')) + '</div>';
+  return '<div class="gw-card" style="padding:12px;display:flex;flex-direction:column;gap:6px">' + head + listHtml + '</div>';
+}
+
+function _mocRenderEcon(m) {
+  var hasEcon = m.econ_impact_json && m.status !== 'draft';
+  var bodyHtml = hasEcon
+    ? '<div class="text-sm mono-num">' + escapeHtml(String(m.econ_impact_json)) + '</div>'
+    : '<div class="text-xs text-gray-500">' + escapeHtml(t('待经济模块')) + '</div>';
+  return '<div class="gw-card" style="padding:12px;' + (hasEcon ? '' : 'opacity:0.6') + '">' +
+    '<div style="font-weight:800">' + icon('trending-up', { size: 14 }) + ' ' + escapeHtml(t('经济影响')) + '</div>' +
+    '<div style="margin-top:6px">' + bodyHtml + '</div>' +
+  '</div>';
+}
+
+function _mocRenderApproval(m) {
+  var canApprove = m.status === 'assessed';
+  var canImplement = m.status === 'approved';
+  var already = (m.status === 'approved' || m.status === 'rejected' || m.status === 'implemented')
+    ? '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('审批人')) + ': ' + escapeHtml(m.approver || '-') + ' · ' + escapeHtml(m.approved_at || '') + (m.approve_note ? ' · ' + escapeHtml(m.approve_note) : '') + '</div>'
+    : '';
+  var btns = '';
+  if (canApprove) {
+    btns = '<button class="gw-btn primary" onclick="mocApprove(\'approve\')">' + escapeHtml(t('批准')) + '</button>' +
+           '<button class="gw-btn-outline" onclick="mocApprove(\'reject\')">' + escapeHtml(t('驳回')) + '</button>';
+  } else if (canImplement) {
+    btns = '<button class="gw-btn primary" onclick="mocApprove(\'implement\')">' + escapeHtml(t('确认实施')) + '</button>';
+  }
+  if (!btns && !already) return '';
+  return '<div class="gw-card" style="padding:12px;border-left:3px solid var(--primary)">' +
+    '<div style="font-weight:800">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('审批区')) + '</div>' +
+    (btns ? '<div style="display:flex;gap:8px;margin-top:8px">' + btns + '</div>' : '') +
+    already +
+  '</div>';
+}
+
+function mocSelect(id) { _mocSelectedId = id; renderSafetyCenter(); }
+
+function mocShowCreateModal() {
+  var html = '<div style="display:grid;gap:10px">' +
+    '<label>' + escapeHtml(t('变更标题')) + '<input id="mocTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：R-101 设计温度上调')) + '"></label>' +
+    '<label>process_code<input id="mocProcess" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="needle_coke"></label>' +
+    '<label>' + escapeHtml(t('变更原因')) + '<textarea id="mocReason" class="gw-input" style="width:100%;height:56px;margin-top:4px" placeholder="' + escapeHtml(t('工艺/设备/操作变更的背景与目的')) + '"></textarea></label>' +
+    '<div class="text-xs text-gray-500">' + escapeHtml(t('发起时系统自动拍摄该工艺当前图谱作为改前快照（sha256 锚定）。')) + '</div>' +
+  '</div>';
+  showModal(t('发起变更单'), html,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="mocCreate()">' + t('发起') + '</button>');
+}
+
+async function mocCreate() {
+  var token = await ensureMocToken();
+  if (!token) return;
+  var p = {
+    title: document.getElementById('mocTitle').value.trim(),
+    process_code: document.getElementById('mocProcess').value.trim(),
+    reason: document.getElementById('mocReason').value.trim() || null
+  };
+  var res = await window.api.moc.create(p, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('发起失败')), 'error');
+  var data = _hzUnwrap(res);
+  _mocSelectedId = data && data.id ? data.id : _mocSelectedId;
+  closeModal();
+  showToast(t('已发起变更单并锚定改前快照'), 'success');
+  renderSafetyCenter();
+}
+
+async function mocAssess() {
+  if (!_mocSelectedId) return;
+  var token = await ensureMocToken();
+  if (!token) return;
+  var res = await window.api.moc.assess(_mocSelectedId, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('影响分析失败')), 'error');
+  showToast(t('影响分析完成'), 'success');
+  renderSafetyCenter();
+}
+
+function mocApprove(verdict) {
+  if (!_mocSelectedId) return;
+  var titleMap = { approve: t('批准变更'), reject: t('驳回变更'), implement: t('确认实施') };
+  var html = '<div style="display:grid;gap:10px">' +
+    '<label>' + escapeHtml(t('审批意见')) + '<textarea id="mocNote" class="gw-input" style="width:100%;height:64px;margin-top:4px" placeholder="' + escapeHtml(t('可选，留痕审批理由')) + '"></textarea></label>' +
+  '</div>';
+  showModal(titleMap[verdict] || t('审批'), html,
+    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="mocDoApprove(' + _hzJs(verdict) + ')">' + t('确认') + '</button>');
+}
+
+async function mocDoApprove(verdict) {
+  var token = await ensureMocToken();
+  if (!token) return;
+  var note = document.getElementById('mocNote') ? document.getElementById('mocNote').value.trim() : '';
+  var res = await window.api.moc.approve(_mocSelectedId, verdict, note || null, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('审批失败')), 'error');
+  closeModal();
+  showToast(t('审批已留痕'), 'success');
+  renderSafetyCenter();
+}
+
+async function mocExportReport() {
+  if (!_mocSelectedId) return;
+  var lang = (typeof currentLang !== 'undefined' ? currentLang : 'zh') === 'en' ? 'en' : 'zh';
+  var res = await window.api.moc.reportHtml(_mocSelectedId, lang);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('生成记录单失败')), 'error');
+  var html = _hzUnwrap(res);
+  if (!html) return showToast(t('记录单内容为空'), 'error');
+  var out = await window.api.report.exportDoc(html, 'MOC-' + _mocSelectedId);
+  if (out && out.ok === false) return showToast(_hzErr(out, t('导出失败')), 'error');
+  showToast(t('变更记录单已导出'), 'success');
 }

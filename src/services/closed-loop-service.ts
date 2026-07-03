@@ -211,6 +211,25 @@ export class ClosedLoopService {
     }
   }
 
+  createCaseReviewFromTask(taskId: number) {
+    const caseReview = ruleRepository.createCaseReviewFromTask(taskId);
+    if (!caseReview) return null;
+
+    const deviationSummary = this.generateDeviationSummary(taskId);
+    if (!deviationSummary) return caseReview;
+
+    const conclusionFlag = this.determineConclusionFlag(deviationSummary);
+    let caseType = CaseType.SUCCESS;
+    if (conclusionFlag === 'risk') caseType = CaseType.DEVIATION;
+    else if (conclusionFlag === 'fail') caseType = CaseType.FAILURE;
+
+    return ruleRepository.updateCaseReview(caseReview.id, {
+      deviation_summary: deviationSummary.overall_conclusion,
+      review_summary: JSON.stringify(deviationSummary),
+      case_type: caseType,
+    }) || caseReview;
+  }
+
   completeReview(taskId: number, operatorName: string): ReviewResult | null {
     const task = taskRepository.getTaskById(taskId);
     if (!task) return null;
@@ -227,20 +246,8 @@ export class ClosedLoopService {
 
     let caseReviewId: number | null = null;
     try {
-      const caseReview = ruleRepository.createCaseReviewFromTask(taskId);
-      if (caseReview) {
-        const conclusionFlag = this.determineConclusionFlag(deviationSummary);
-        let caseType = CaseType.SUCCESS;
-        if (conclusionFlag === 'risk') caseType = CaseType.DEVIATION;
-        else if (conclusionFlag === 'fail') caseType = CaseType.FAILURE;
-
-        ruleRepository.updateCaseReview(caseReview.id, {
-          deviation_summary: deviationSummary?.overall_conclusion || undefined,
-          review_summary: JSON.stringify(deviationSummary),
-          case_type: caseType,
-        });
-        caseReviewId = caseReview.id;
-      }
+      const caseReview = this.createCaseReviewFromTask(taskId);
+      if (caseReview) caseReviewId = caseReview.id;
     } catch {
       // Case review creation is best-effort
     }

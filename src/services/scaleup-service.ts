@@ -175,6 +175,98 @@ export interface TopologyDiffResult {
   warnings: string[];
 }
 
+// ── 纯函数 diff 核心（V5-2 抽取，B5 与 MOC 共用）─────────────────────────────
+// setA/setB = 两份已组装的图谱集合（按 node_code 索引的节点 + 按 from→to|medium 索引的边），
+// 不读库、不依赖 this，供 scaleup 的 diffTopology（跨工艺级别）与 MOC 的跨快照对比复用。
+export interface DiffEdgeEntry { fromCode: string; toCode: string; medium: string | null; edge: GraphEdge }
+export interface GraphDiffSet {
+  nodesByCode: Map<string, GraphNode>;
+  edgeMap: Map<string, DiffEdgeEntry>;
+}
+export interface GraphSetsDiff {
+  nodes: TopoNodeDiff[];
+  edges: TopoEdgeDiff[];
+  summary: {
+    node_added: number; node_removed: number; node_changed: number;
+    edge_added: number; edge_removed: number; edge_changed: number;
+  };
+}
+
+/** 规范化 JSON 字符串（键排序）用于稳定比对；解析失败退回原文。 */
+function diffCanonicalJson(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === '') return '';
+  try { return JSON.stringify(diffSortKeys(JSON.parse(raw))); } catch { return String(raw); }
+}
+function diffSortKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map((x) => diffSortKeys(x));
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(v as Record<string, unknown>).sort()) out[k] = diffSortKeys((v as Record<string, unknown>)[k]);
+    return out;
+  }
+  return v;
+}
+function diffNodeBrief(n: GraphNode): TopoNodeBrief {
+  return { node_type: n.node_type, equipment_class: n.equipment_class ?? null, display_name: n.display_name };
+}
+function diffNodeChanges(a: GraphNode, b: GraphNode): TopoFieldChange[] {
+  const ch: TopoFieldChange[] = [];
+  if ((a.node_type || '') !== (b.node_type || '')) ch.push({ field: 'node_type', from: a.node_type, to: b.node_type });
+  if ((a.equipment_class || '') !== (b.equipment_class || '')) ch.push({ field: 'equipment_class', from: a.equipment_class ?? null, to: b.equipment_class ?? null });
+  if (diffCanonicalJson(a.physical_constraints_json) !== diffCanonicalJson(b.physical_constraints_json)) ch.push({ field: 'physical_constraints_json', from: a.physical_constraints_json, to: b.physical_constraints_json });
+  if (diffCanonicalJson(a.class_attrs_json ?? null) !== diffCanonicalJson(b.class_attrs_json ?? null)) ch.push({ field: 'class_attrs_json', from: a.class_attrs_json ?? null, to: b.class_attrs_json ?? null });
+  return ch;
+}
+function diffEdgeChanges(a: GraphEdge, b: GraphEdge): TopoFieldChange[] {
+  const ch: TopoFieldChange[] = [];
+  for (const f of ['design_pressure', 'design_temperature', 'flow_quantity'] as const) {
+    if ((a[f] ?? null) !== (b[f] ?? null)) ch.push({ field: f, from: a[f] ?? null, to: b[f] ?? null });
+  }
+  return ch;
+}
+
+/**
+ * V5-2：图谱集合差异纯函数。节点按 node_code 集合差（added/removed/changed），
+ * 边按 (from_code→to_code|medium) 集合差。无副作用、不读库。
+ */
+export function diffGraphSets(setA: GraphDiffSet, setB: GraphDiffSet): GraphSetsDiff {
+  // ── 节点差集（按 node_code）───────────────────────────────────────────────
+  const nodeDiffs: TopoNodeDiff[] = [];
+  let nAdded = 0, nRemoved = 0, nChanged = 0;
+  const allCodes = new Set<string>([...setA.nodesByCode.keys(), ...setB.nodesByCode.keys()]);
+  for (const code of allCodes) {
+    const a = setA.nodesByCode.get(code);
+    const b = setB.nodesByCode.get(code);
+    if (a && !b) { nodeDiffs.push({ node_code: code, status: 'removed', changes: [], a: diffNodeBrief(a), b: null }); nRemoved++; }
+    else if (!a && b) { nodeDiffs.push({ node_code: code, status: 'added', changes: [], a: null, b: diffNodeBrief(b) }); nAdded++; }
+    else if (a && b) {
+      const changes = diffNodeChanges(a, b);
+      if (changes.length) { nodeDiffs.push({ node_code: code, status: 'changed', changes, a: diffNodeBrief(a), b: diffNodeBrief(b) }); nChanged++; }
+    }
+  }
+
+  // ── 边差集（按 from_code→to_code|medium）─────────────────────────────────
+  const edgeDiffs: TopoEdgeDiff[] = [];
+  let eAdded = 0, eRemoved = 0, eChanged = 0;
+  const allEdgeKeys = new Set<string>([...setA.edgeMap.keys(), ...setB.edgeMap.keys()]);
+  for (const key of allEdgeKeys) {
+    const a = setA.edgeMap.get(key);
+    const b = setB.edgeMap.get(key);
+    if (a && !b) { edgeDiffs.push({ from_code: a.fromCode, to_code: a.toCode, medium: a.medium, status: 'removed', changes: [] }); eRemoved++; }
+    else if (!a && b) { edgeDiffs.push({ from_code: b.fromCode, to_code: b.toCode, medium: b.medium, status: 'added', changes: [] }); eAdded++; }
+    else if (a && b) {
+      const changes = diffEdgeChanges(a.edge, b.edge);
+      if (changes.length) { edgeDiffs.push({ from_code: a.fromCode, to_code: a.toCode, medium: a.medium, status: 'changed', changes }); eChanged++; }
+    }
+  }
+
+  return {
+    nodes: nodeDiffs,
+    edges: edgeDiffs,
+    summary: { node_added: nAdded, node_removed: nRemoved, node_changed: nChanged, edge_added: eAdded, edge_removed: eRemoved, edge_changed: eChanged },
+  };
+}
+
 export interface ScaleupRiskReport {
   run_id: number;
   project_id: number;
@@ -711,37 +803,11 @@ export class ScaleupService {
     const gA = this.loadGraphByCode(pcA, warnings, levelA);
     const gB = this.loadGraphByCode(pcB, warnings, levelB);
 
-    // ── 节点差集（按 node_code）─────────────────────────────────────────────
-    const nodeDiffs: TopoNodeDiff[] = [];
-    let nAdded = 0, nRemoved = 0, nChanged = 0;
-    const allCodes = new Set<string>([...gA.nodesByCode.keys(), ...gB.nodesByCode.keys()]);
-    for (const code of allCodes) {
-      const a = gA.nodesByCode.get(code);
-      const b = gB.nodesByCode.get(code);
-      if (a && !b) { nodeDiffs.push({ node_code: code, status: 'removed', changes: [], a: this.nodeBrief(a), b: null }); nRemoved++; }
-      else if (!a && b) { nodeDiffs.push({ node_code: code, status: 'added', changes: [], a: null, b: this.nodeBrief(b) }); nAdded++; }
-      else if (a && b) {
-        const changes = this.nodeChanges(a, b);
-        if (changes.length) { nodeDiffs.push({ node_code: code, status: 'changed', changes, a: this.nodeBrief(a), b: this.nodeBrief(b) }); nChanged++; }
-      }
-    }
-
-    // ── 边差集（按 from_code→to_code|medium）──────────────────────────────
-    const edgeMapA = this.buildEdgeMap(gA);
-    const edgeMapB = this.buildEdgeMap(gB);
-    const edgeDiffs: TopoEdgeDiff[] = [];
-    let eAdded = 0, eRemoved = 0, eChanged = 0;
-    const allEdgeKeys = new Set<string>([...edgeMapA.keys(), ...edgeMapB.keys()]);
-    for (const key of allEdgeKeys) {
-      const a = edgeMapA.get(key);
-      const b = edgeMapB.get(key);
-      if (a && !b) { edgeDiffs.push({ from_code: a.fromCode, to_code: a.toCode, medium: a.medium, status: 'removed', changes: [] }); eRemoved++; }
-      else if (!a && b) { edgeDiffs.push({ from_code: b.fromCode, to_code: b.toCode, medium: b.medium, status: 'added', changes: [] }); eAdded++; }
-      else if (a && b) {
-        const changes = this.edgeChanges(a.edge, b.edge);
-        if (changes.length) { edgeDiffs.push({ from_code: a.fromCode, to_code: a.toCode, medium: a.medium, status: 'changed', changes }); eChanged++; }
-      }
-    }
+    // 组装两份 diff 集合后调纯函数（V5-2：diff 核心已抽为 diffGraphSets 供 MOC 共用）
+    const diff = diffGraphSets(
+      { nodesByCode: gA.nodesByCode, edgeMap: this.buildEdgeMap(gA) },
+      { nodesByCode: gB.nodesByCode, edgeMap: this.buildEdgeMap(gB) },
+    );
 
     return {
       project_id: pid,
@@ -749,9 +815,9 @@ export class ScaleupService {
       level_b: levelB,
       process_a: pcA,
       process_b: pcB,
-      nodes: nodeDiffs,
-      edges: edgeDiffs,
-      summary: { node_added: nAdded, node_removed: nRemoved, node_changed: nChanged, edge_added: eAdded, edge_removed: eRemoved, edge_changed: eChanged },
+      nodes: diff.nodes,
+      edges: diff.edges,
+      summary: diff.summary,
       warnings,
     };
   }
@@ -1122,8 +1188,8 @@ export class ScaleupService {
     return { nodesByCode, codeById, edges };
   }
 
-  private buildEdgeMap(g: { codeById: Map<string, string>; edges: GraphEdge[] }): Map<string, { fromCode: string; toCode: string; medium: string | null; edge: GraphEdge }> {
-    const map = new Map<string, { fromCode: string; toCode: string; medium: string | null; edge: GraphEdge }>();
+  private buildEdgeMap(g: { codeById: Map<string, string>; edges: GraphEdge[] }): Map<string, DiffEdgeEntry> {
+    const map = new Map<string, DiffEdgeEntry>();
     for (const e of g.edges) {
       const fromCode = g.codeById.get(e.from_node);
       const toCode = g.codeById.get(e.to_node);
@@ -1135,41 +1201,6 @@ export class ScaleupService {
     return map;
   }
 
-  private nodeBrief(n: GraphNode): TopoNodeBrief {
-    return { node_type: n.node_type, equipment_class: n.equipment_class ?? null, display_name: n.display_name };
-  }
-
-  private nodeChanges(a: GraphNode, b: GraphNode): TopoFieldChange[] {
-    const ch: TopoFieldChange[] = [];
-    if ((a.node_type || '') !== (b.node_type || '')) ch.push({ field: 'node_type', from: a.node_type, to: b.node_type });
-    if ((a.equipment_class || '') !== (b.equipment_class || '')) ch.push({ field: 'equipment_class', from: a.equipment_class ?? null, to: b.equipment_class ?? null });
-    if (this.canonicalJson(a.physical_constraints_json) !== this.canonicalJson(b.physical_constraints_json)) ch.push({ field: 'physical_constraints_json', from: a.physical_constraints_json, to: b.physical_constraints_json });
-    if (this.canonicalJson(a.class_attrs_json ?? null) !== this.canonicalJson(b.class_attrs_json ?? null)) ch.push({ field: 'class_attrs_json', from: a.class_attrs_json ?? null, to: b.class_attrs_json ?? null });
-    return ch;
-  }
-
-  private edgeChanges(a: GraphEdge, b: GraphEdge): TopoFieldChange[] {
-    const ch: TopoFieldChange[] = [];
-    for (const f of ['design_pressure', 'design_temperature', 'flow_quantity'] as const) {
-      if ((a[f] ?? null) !== (b[f] ?? null)) ch.push({ field: f, from: a[f] ?? null, to: b[f] ?? null });
-    }
-    return ch;
-  }
-
-  /** 规范化 JSON 字符串（键排序）用于稳定比对；解析失败退回原文 */
-  private canonicalJson(raw: string | null): string {
-    if (raw === null || raw === undefined || raw === '') return '';
-    try { return JSON.stringify(this.sortKeys(JSON.parse(raw))); } catch { return String(raw); }
-  }
-  private sortKeys(v: unknown): unknown {
-    if (Array.isArray(v)) return v.map((x) => this.sortKeys(x));
-    if (v && typeof v === 'object') {
-      const out: Record<string, unknown> = {};
-      for (const k of Object.keys(v as Record<string, unknown>).sort()) out[k] = this.sortKeys((v as Record<string, unknown>)[k]);
-      return out;
-    }
-    return v;
-  }
 }
 
 export const scaleupService = new ScaleupService();

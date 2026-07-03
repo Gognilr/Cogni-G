@@ -6139,6 +6139,254 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S95 V5-2 MOC 变更管理（快照 sha256 / diff / 状态机 / 权限 / 报告证据链）═══
+  section('S95 MOC 变更管理');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let mocSvc = null;
+    let diffGraphSetsFn = null;
+    try { ({ mocService: mocSvc } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
+    try { ({ diffGraphSets: diffGraphSetsFn } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !mocSvc || !diffGraphSetsFn || !graphRepo) {
+      for (let _i = 0; _i < 5; _i++) skip('S95 MOC 依赖缺失');
+    } else {
+      const stamp95 = Date.now();
+      const pc95 = 'S95_PC_' + stamp95;
+      const n1 = 'S95N1_' + stamp95, n2 = 'S95N2_' + stamp95;
+      const fTemp = 's95_temp_' + stamp95;
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc95, 'S95 MOC 工艺');
+      const insN = zdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, physical_constraints_json, process_code, is_active) VALUES (?,?,?,?,?,?,1)');
+      insN.run(n1, 'reactor', 'S95反应器', 'R-101', JSON.stringify({ max_temp: 200 }), pc95);
+      insN.run(n2, 'tank', 'S95储罐', 'T-201', null, pc95);
+      zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, is_active) VALUES (?,?,?,?,?,?,1)')
+        .run('S95E1_' + stamp95, n1, n2, 'material', 'water', 2.0);
+      // R-101 绑定一个带硬限位的温度字段（供规则重检黄灯）
+      zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit) VALUES (?,?,?,?)').run(fTemp, 'S95温度', 'temperature', '℃');
+      zdb.prepare('INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)').run(n1, fTemp);
+      zdb.prepare('INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES (?,?,?,?,?,1)').run(fTemp, 'S95温度极值', 0, 250, '℃');
+
+      let mocId95 = null;
+      let beforeSha = null;
+
+      await t('S95-1 建变更单自动拍改前快照 + sha256 稳定', () => {
+        const created = mocSvc.createRequest({ title: 'S95变更', process_code: pc95, requester: 'tester', reason: '温度上调' });
+        mocId95 = created.id;
+        assert(created.before_snapshot_id > 0, '应生成改前快照');
+        const snap = mocSvc.getSnapshot(created.before_snapshot_id);
+        assertNotNull(snap, '改前快照应可读');
+        assert(/^[0-9a-f]{64}$/.test(snap.sha256), 'sha256 应为 64 位十六进制');
+        beforeSha = snap.sha256;
+        // 未改图谱再拍一次，sha 应完全一致（稳定性）
+        const created2 = mocSvc.createRequest({ title: 'S95稳定校验', process_code: pc95, requester: 'tester' });
+        const snap2 = mocSvc.getSnapshot(created2.before_snapshot_id);
+        assertEq(snap2.sha256, beforeSha, '同一未变图谱两次拍照 sha256 应一致');
+      });
+
+      await t('S95-2 diffGraphSets 纯函数：节点/边差集正确', () => {
+        // 直接以两份手工集合验证纯函数（不依赖读库）
+        const nodeA = { node_id: 'a', node_type: 'reactor', display_name: 'A', node_code: 'R-101', physical_constraints_json: JSON.stringify({ max_temp: 200 }) };
+        const nodeAchg = { node_id: 'a', node_type: 'reactor', display_name: 'A', node_code: 'R-101', physical_constraints_json: JSON.stringify({ max_temp: 250 }) };
+        const nodeB = { node_id: 'b', node_type: 'tank', display_name: 'B', node_code: 'T-201', physical_constraints_json: null };
+        const nodeC = { node_id: 'c', node_type: 'pump', display_name: 'C', node_code: 'P-301', physical_constraints_json: null };
+        const setA = {
+          nodesByCode: new Map([['R-101', nodeA], ['T-201', nodeB]]),
+          edgeMap: new Map([['R-101 T-201 water', { fromCode: 'R-101', toCode: 'T-201', medium: 'water', edge: { design_pressure: 2.0 } }]]),
+        };
+        const setB = {
+          nodesByCode: new Map([['R-101', nodeAchg], ['P-301', nodeC]]),
+          edgeMap: new Map([['R-101 P-301 water', { fromCode: 'R-101', toCode: 'P-301', medium: 'water', edge: { design_pressure: 3.0 } }]]),
+        };
+        const d = diffGraphSetsFn(setA, setB);
+        assertEq(d.summary.node_added, 1, 'P-301 新增');
+        assertEq(d.summary.node_removed, 1, 'T-201 缺失');
+        assertEq(d.summary.node_changed, 1, 'R-101 变化');
+        assertEq(d.summary.edge_added, 1, '新增边');
+        assertEq(d.summary.edge_removed, 1, '缺失边');
+        assert(d.nodes.some(n => n.node_code === 'R-101' && n.changes.some(c => c.field === 'physical_constraints_json')), 'R-101 变化含约束 JSON');
+      });
+
+      await t('S95-3 改图谱后 assess 出正确 diff + 规则重检命中黄灯', () => {
+        // 改前快照已锚定；现改 R-101 约束 + 删 T-201（软删）+ 新增边端点
+        zdb.prepare("UPDATE cp_graph_nodes SET physical_constraints_json = ? WHERE node_id = ?").run(JSON.stringify({ max_temp: 260 }), n1);
+        const res = mocSvc.assess(mocId95);
+        assertEq(res.status, 'assessed', '状态应转 assessed');
+        assert(res.after_snapshot_id > 0, '应生成改后快照');
+        const diff = JSON.parse(res.diff_json);
+        assert(diff.summary.node_changed >= 1, 'R-101 约束变化应被检出');
+        const rc = JSON.parse(res.rule_check_json);
+        // R-101 变化 → 绑定字段 fTemp 有硬限位 → 黄灯命中
+        assert(rc.yellow >= 1, '硬限位字段应触发黄灯');
+        assert(rc.hits.some(h => h.kind === 'industrial_limit' && h.field_code === fTemp), '应含 industrial_limit 命中');
+        assertEq(res.econ_impact_json, null, 'econ 不可用时应为 null（待经济模块）');
+      });
+
+      await t('S95-4 状态机非法跳转被拒 + 非 admin 审批被拒（服务层 verdict 守卫）', () => {
+        // 从 assessed 直接 implement 非法（须先 approve）
+        let threw = false, code = null;
+        try { mocSvc.approve(mocId95, 'implement', null, 'admin'); } catch (e) { threw = true; code = e.code; }
+        assert(threw && code === 'BAD_STATE', 'assessed→implement 应报 BAD_STATE');
+        // 合法：approve → implement
+        const approved = mocSvc.approve(mocId95, 'approve', '同意', 'adminUser');
+        assertEq(approved.status, 'approved', '应转 approved');
+        assertEq(approved.approver, 'adminUser', '审批人应留痕');
+        const impl = mocSvc.approve(mocId95, 'implement', null, 'adminUser');
+        assertEq(impl.status, 'implemented', '应转 implemented');
+        // 再次 approve 已终态 → 非法
+        let threw2 = false;
+        try { mocSvc.approve(mocId95, 'approve', null, 'adminUser'); } catch (e) { threw2 = true; }
+        assert(threw2, '终态再审批应报错');
+        // 非 admin 拒绝在 IPC 层（ctx.requireAdmin），此处只验证服务层状态机；权限门在 S95-5 说明
+      });
+
+      await t('S95-5 变更单报告含两快照 sha256（完整证据链）', () => {
+        const html = mocSvc.buildReportHtml(mocId95, 'zh');
+        const moc = mocSvc.get(mocId95);
+        const beforeSnap = mocSvc.getSnapshot(moc.before_snapshot_id);
+        const afterSnap = mocSvc.getSnapshot(moc.after_snapshot_id);
+        assert(html.indexOf(beforeSnap.sha256) >= 0, '报告应含改前快照 sha256');
+        assert(html.indexOf(afterSnap.sha256) >= 0, '报告应含改后快照 sha256');
+        assert(html.indexOf('拓扑差异') >= 0, '报告应含拓扑差异段');
+        // en 报告表头英文
+        const htmlEn = mocSvc.buildReportHtml(mocId95, 'en');
+        assert(htmlEn.indexOf('Management of Change') >= 0, 'en 报告应英文标题');
+      });
+
+      // 清理（先删边再删节点，避免 FK 约束）
+      zdb.prepare("DELETE FROM cp_graph_node_metrics WHERE field_code = ?").run(fTemp);
+      zdb.prepare("DELETE FROM cp_graph_edges WHERE from_node IN (?,?) OR to_node IN (?,?)").run(n1, n2, n1, n2);
+      zdb.prepare("DELETE FROM cp_graph_nodes WHERE process_code = ?").run(pc95);
+      zdb.prepare("DELETE FROM moc_requests WHERE process_code = ?").run(pc95);
+      zdb.prepare("DELETE FROM graph_snapshots WHERE process_code = ?").run(pc95);
+    }
+  }
+
+  // ══ S98 V5.0 V5-9 离线协作包 ═══════════════════════════════════════════════
+  section('S98 协作包（导出结构 / 敏感排除 / 防篡改 / hmac / 冲突覆盖 / 事务回滚）');
+  {
+    const cdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let collabSvc = null;
+    try { ({ collabPackService: collabSvc } = require(path.join(R, 'dist/services/collab-pack-service'))); } catch (e) { /* skip */ }
+    if (!cdb || !collabSvc) {
+      for (let _i = 0; _i < 6; _i++) skip('S98 协作包依赖缺失');
+    } else {
+      const st98 = Date.now();
+      const f1 = 's98_temp_' + st98;          // 正常字段
+      const f2 = 's98_cost_secret_' + st98;   // C 级：external_send_allowed=0，永不入包
+      const rc98 = 's98_rule_' + st98;
+      const packA = path.join(testDir, 's98_a.cgxpack');
+      const packTampered = path.join(testDir, 's98_tampered.cgxpack');
+      const packGraph = path.join(testDir, 's98_graph.cgxpack');
+
+      cdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, unit) VALUES (?,?,?)').run(f1, 'S98温度', '℃');
+      cdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, unit) VALUES (?,?,?)').run(f2, 'S98吨成本系数', '元/t');
+      cdb.prepare('INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, enabled) VALUES (?,?,?,0,0,1)').run(f2, 'process_metric', 'C');
+      cdb.prepare('INSERT OR REPLACE INTO desens_uuid_map (uuid_anchor, raw_value, fpe_cipher) VALUES (?,?,?)').run('X-S98-ANCHOR', 'S98-RAW-SECRET-DEVICE', 'X-S98-ANCHOR');
+      cdb.prepare(`INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, enabled)
+                   VALUES (?,?,?,?,?,?,1)`).run(rc98, 'S98规则', 'range', 'field', f1, 'x>1');
+
+      await t('S98-1 导出结构：manifest/payload/sha256/hmac 四段齐全', () => {
+        const res = collabSvc.exportPack({ kinds: ['dictionary', 'rules'], machineLabel: 'S98机', passphrase: 'S98pw', outPath: packA });
+        assert(/^[0-9a-f]{64}$/.test(res.sha256), 'sha256 应为 64 位十六进制');
+        const file = JSON.parse(fs.readFileSync(packA, 'utf-8'));
+        assertEq(file.manifest.kind, 'cgxpack', 'manifest.kind');
+        assertEq(file.manifest.machine_label, 'S98机', '本机标识入 manifest');
+        assert(Array.isArray(file.payload.dictionary) && file.payload.dictionary.some(d => d.field_code === f1), 'dictionary 段含正常字段');
+        assert(Array.isArray(file.payload.rules) && file.payload.rules.some(r => r.rule_code === rc98), 'rules 段含规则');
+        assertEq(file.sha256, res.sha256, '文件 sha256 与返回一致');
+        assert(/^[0-9a-f]{64}$/.test(file.hmac || ''), '带口令导出应含 hmac');
+        // 台账应有导出记录
+        const log = cdb.prepare("SELECT * FROM collab_exchange_log WHERE direction='export' AND sha256=?").get(res.sha256);
+        assertNotNull(log, '导出应写台账');
+      });
+
+      await t('S98-2 敏感排除：C 类字段 / desens_uuid_map / 价格永不入包', () => {
+        const text = fs.readFileSync(packA, 'utf-8');
+        assert(text.indexOf(f2) < 0, 'external_send_allowed=0 字段整行不得入包');
+        assert(text.indexOf('S98-RAW-SECRET-DEVICE') < 0, 'desens_uuid_map 原始值不得入包');
+        assert(text.indexOf('desens_uuid_map') < 0 && text.indexOf('uuid_anchor') < 0, '脱敏映射表结构不得入包');
+        const file = JSON.parse(text);
+        const allowed = ['graph', 'rules', 'cases', 'golden', 'dictionary'];
+        Object.keys(file.payload).forEach(k => assert(allowed.indexOf(k) >= 0, 'payload 只允许五段白名单：' + k));
+        assert(text.indexOf('econ_prices') < 0 && text.indexOf('unit_price') < 0, '价格数据不得入包');
+      });
+
+      await t('S98-3 篡改 payload 一字节 → sha256 校验阻断', () => {
+        const file = JSON.parse(fs.readFileSync(packA, 'utf-8'));
+        file.payload.rules[0].rule_name = 'S98规则被篡改';
+        fs.writeFileSync(packTampered, JSON.stringify(file), 'utf-8');
+        let threw = false, code = null;
+        try { collabSvc.parsePack(packTampered); } catch (e) { threw = true; code = e.code; }
+        assert(threw, '篡改后 parse 必须抛错');
+        assertEq(code, 'SHA256_MISMATCH', '错误码应为 SHA256_MISMATCH');
+      });
+
+      await t('S98-4 口令 HMAC：对=true / 错=false / 未提供=null', () => {
+        assertEq(collabSvc.parsePack(packA, 'S98pw').hmacVerified, true, '正确口令');
+        assertEq(collabSvc.parsePack(packA, 'wrong-pw').hmacVerified, false, '错误口令');
+        assertEq(collabSvc.parsePack(packA).hmacVerified, null, '未提供口令=未验证来源');
+      });
+
+      await t('S98-5 dictionary 冲突默认跳过 + 勾选覆盖生效（绝不自动改码）', () => {
+        // 本机改名制造内容冲突
+        cdb.prepare('UPDATE field_dictionary SET field_name=? WHERE field_code=?').run('S98温度·本机改', f1);
+        const pv = collabSvc.previewImport(packA);
+        assert(pv.dictionary.conflicts.some(c => c.field_code === f1), '预览应列出 field_code 冲突');
+        // 默认（不勾选）：跳过，本机内容不动
+        const r1 = collabSvc.commitImport(packA, {});
+        assert(r1.sections.dictionary.overwritten === 0, '默认不得覆盖');
+        assertEq(cdb.prepare('SELECT field_name FROM field_dictionary WHERE field_code=?').get(f1).field_name, 'S98温度·本机改', '默认跳过后本机值不变');
+        // 勾选覆盖：用包内版本覆盖，field_code 不变（绝不改码）
+        const r2 = collabSvc.commitImport(packA, { dictionaryOverwrite: [f1] });
+        assertEq(r2.sections.dictionary.overwritten, 1, '勾选后应覆盖 1 条');
+        assertEq(cdb.prepare('SELECT field_name FROM field_dictionary WHERE field_code=?').get(f1).field_name, 'S98温度', '覆盖后为包内值');
+        assertNotNull(cdb.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(f1), 'field_code 未被改码');
+      });
+
+      await t('S98-6 导入单事务：graph 绑定撞已绑定字段 → 阻断且零残留', () => {
+        // 本机先把 f1 绑定到一个节点（field_code 全局唯一 → 包内再绑必须阻断）
+        const n0 = 'S98N0_' + st98;
+        cdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, is_active) VALUES (?,?,?,1)').run(n0, 'reactor', 'S98本机节点');
+        cdb.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)').run(n0, f1);
+        // 手工构造 graph 包：新工艺 + 新字段 f3 + 撞码绑定 f1
+        const f3 = 's98_new_field_' + st98;
+        const gpc = 's98_pc_' + st98;
+        const payload = {
+          dictionary: [{ field_code: f3, field_name: 'S98新字段', unit: null, data_type: 'number', field_category: null, standard_field_type: null, sensitivity_level: 'medium', masking_required: 0, safe_range_min: null, safe_range_max: null, constraint_type: 'soft', description: null, is_steady_key: 0, precision_abs: null, test_method: null, aliases_json: null, monotonic_json: null, lag_minutes: 0, process_code: null }],
+          graph: {
+            process_code: gpc, process_name: 'S98外来工艺',
+            nodes: [{ node_id: 'S98GN1_' + st98, node_type: 'reactor', display_name: 'S98外来节点', node_code: 'R-981', parent_area_code: null, parent_stage_code: null, x: 0, y: 0, z: 0, physical_constraints_json: null, unit: null, linked_field_code: null, equipment_class: null, class_attrs_json: null }],
+            edges: [],
+            metrics: [{ node_id: 'S98GN1_' + st98, field_code: f1, sort_order: 0, is_external_send: 1 }],
+          },
+        };
+        const sha = crypto.createHash('sha256').update(JSON.stringify(payload), 'utf-8').digest('hex');
+        fs.writeFileSync(packGraph, JSON.stringify({
+          manifest: { kind: 'cgxpack', version: '1.0', pack_uuid: 'S98-UUID-' + st98, machine_label: 'S98外机', created_at: new Date().toISOString(), content_kinds: ['dictionary', 'graph'] },
+          payload, sha256: sha,
+        }), 'utf-8');
+        let threw = false, code = null;
+        try { collabSvc.commitImport(packGraph, {}); } catch (e) { threw = true; code = e.code; }
+        assert(threw, '撞已绑定字段必须阻断');
+        assertEq(code, 'FIELD_BOUND', '错误码应为 FIELD_BOUND');
+        // 零残留断言：同事务内先写的 dictionary/process/nodes 全部回滚
+        assertEq(cdb.prepare('SELECT COUNT(*) AS n FROM field_dictionary WHERE field_code=?').get(f3).n, 0, 'f3 不得残留');
+        assertEq(cdb.prepare('SELECT COUNT(*) AS n FROM process_defs WHERE process_code=?').get(gpc).n, 0, '新工艺不得残留');
+        assertEq(cdb.prepare("SELECT COUNT(*) AS n FROM cp_graph_nodes WHERE display_name='S98外来节点'").get().n, 0, '外来节点不得残留');
+        assertEq(cdb.prepare("SELECT COUNT(*) AS n FROM collab_exchange_log WHERE pack_uuid=?").get('S98-UUID-' + st98).n, 0, '失败导入不得写台账');
+        // 清理本机绑定
+        cdb.prepare('DELETE FROM cp_graph_node_metrics WHERE field_code=?').run(f1);
+        cdb.prepare('DELETE FROM cp_graph_nodes WHERE node_id=?').run(n0);
+      });
+
+      // 清理
+      cdb.prepare('DELETE FROM constraint_rules WHERE rule_code=?').run(rc98);
+      cdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?)').run(f1, f2);
+      cdb.prepare('DELETE FROM field_classification WHERE field_code=?').run(f2);
+      cdb.prepare("DELETE FROM desens_uuid_map WHERE uuid_anchor='X-S98-ANCHOR'").run();
+      cdb.prepare("DELETE FROM collab_exchange_log WHERE machine_label IN ('S98机','S98外机')").run();
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

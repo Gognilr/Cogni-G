@@ -141,6 +141,48 @@ async function renderBackup() {
       body: '<div id="backupHistoryContainer"><div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div></div>'
     }) +
 
+    // ── V5-9 离线协作包（.cgxpack）：导出向导 + 三步导入 + 交换台账
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">' +
+    gwPanel({
+      title: t('离线协作包 · 导出'),
+      cls: 'mb-0',
+      body:
+        '<div class="card-subtitle" style="margin-bottom:10px">' + t('将本机知识资产打包为 .cgxpack 文件，经 U 盘摆渡到其他单机导入。价格、许可证、用户、审计与脱敏映射永不入包。') + '</div>' +
+        '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px">' +
+          ['dictionary', 'graph', 'rules', 'cases', 'golden'].map(function(k) {
+            var labels = { dictionary: window.t('字段字典'), graph: window.t('工艺图谱'), rules: window.t('约束规则'), cases: window.t('案例复盘'), golden: window.t('黄金批次') };
+            return '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));cursor:pointer">' +
+              '<input type="checkbox" id="collabKind_' + k + '"' + (k === 'graph' ? '' : ' checked') + '> ' + labels[k] + '</label>';
+          }).join('') +
+        '</div>' +
+        '<div class="form-group"><label class="form-label">' + t('工艺（导出图谱段必选；字段字典留空=全部工艺）') + '</label>' +
+          '<select class="form-select" id="collabProcSel"><option value="">' + t('全部工艺') + '</option></select></div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+          '<div class="form-group"><label class="form-label">' + t('本机标识') + '</label><input class="form-input" id="collabMachineLabel" placeholder="' + escapeHtml(t('如：研发-01')) + '"></div>' +
+          '<div class="form-group"><label class="form-label">' + t('口令（可选，用于对端验证来源）') + '</label><input class="form-input" id="collabExportPwd" type="password" placeholder="' + escapeHtml(t('留空则不签名')) + '"></div>' +
+        '</div>' +
+        '<div class="card-subtitle" style="margin-bottom:10px">' + t('口令不落盘不入包，请通过独立渠道告知对端管理员。') + '</div>' +
+        '<button class="btn btn-primary" onclick="collabExport()" style="width:100%">' + t('导出协作包') + '</button>'
+    }) +
+    gwPanel({
+      title: t('离线协作包 · 导入'),
+      cls: 'mb-0',
+      body:
+        '<div class="card-subtitle" style="margin-bottom:10px">' + t('三步导入：选择文件并校验 → 逐条确认冲突处置 → 提交（单事务，中途出错不写入任何数据）。') + '</div>' +
+        '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:12px">' +
+          '<div class="form-group" style="flex:1;margin-bottom:0"><label class="form-label">' + t('口令（可选，验证包来源）') + '</label><input class="form-input" id="collabImportPwd" type="password" placeholder="' + escapeHtml(t('与导出方约定的口令')) + '"></div>' +
+          '<button class="btn btn-outline" onclick="collabParse()">' + window.icon('folder', { size: 14 }) + ' ' + t('选择文件并校验') + '</button>' +
+        '</div>' +
+        '<div id="collabVerifyBanner"></div>' +
+        '<div id="collabPreviewBox"></div>'
+    }) +
+    '</div>' +
+    gwPanel({
+      title: t('协作包交换台账'),
+      actions: '<button class="btn btn-outline btn-sm" onclick="collabLoadLog()">' + t('刷新') + '</button>',
+      body: '<div id="collabLogBox">' + gwEmpty({ icon: 'info', title: t('暂无交换记录') }) + '</div>'
+    }) +
+
     // ── 异地冷副本指引
     gwPanel({
       title: t('异地冷副本 · 计划任务指引'),
@@ -172,6 +214,274 @@ async function renderBackup() {
 
   el.innerHTML = html;
   loadBackupHistory();
+  collabLoadProcesses();
+  collabLoadLog();
+}
+
+// ══ V5-9 离线协作包（.cgxpack）════════════════════════════════════════════════
+
+var _collabImportFile = null;   // 已校验文件：{ filePath, manifest, hmacVerified }
+var _collabPreview = null;      // previewImport 结果（冲突勾选按索引读取）
+
+window.collabLoadProcesses = async function() {
+  var sel = document.getElementById('collabProcSel');
+  if (!sel) return;
+  try {
+    var res = await window.api.graph.listProcesses();
+    var list = (res && res.data) ? res.data : (Array.isArray(res) ? res : []);
+    list.forEach(function(p) {
+      var opt = document.createElement('option');
+      opt.value = p.process_code;
+      opt.textContent = p.process_name + ' (' + p.process_code + ')';
+      sel.appendChild(opt);
+    });
+  } catch (e) { /* 无工艺时保留“全部” */ }
+};
+
+window.collabExport = async function() {
+  var kinds = ['dictionary', 'graph', 'rules', 'cases', 'golden'].filter(function(k) {
+    var cb = document.getElementById('collabKind_' + k);
+    return cb && cb.checked;
+  });
+  if (kinds.length === 0) { showToast(t('请至少选择一个导出段'), 'error'); return; }
+  var procSel = document.getElementById('collabProcSel');
+  var processCode = procSel ? procSel.value : '';
+  if (kinds.indexOf('graph') >= 0 && !processCode) { showToast(t('导出图谱段必须选择工艺'), 'error'); return; }
+  var machineLabel = (document.getElementById('collabMachineLabel') || {}).value || '';
+  var passphrase = (document.getElementById('collabExportPwd') || {}).value || '';
+  var capToken = await requestCapabilityToken('collab.import', t('导出协作包会将本机知识资产写出到外部文件'));
+  if (!capToken) return;
+  try {
+    var res = await window.api.collab.export({
+      kinds: kinds, processCode: processCode || null,
+      machineLabel: machineLabel, passphrase: passphrase || undefined
+    }, capToken);
+    if (res && res.ok === false) { showToast(t('导出失败：') + (res.errorMsg || res.error || ''), 'error'); return; }
+    var data = (res && res.data) ? res.data : res;
+    if (data && data.canceled) return;
+    showToast(t('协作包已导出'), 'success');
+    var pwdEl = document.getElementById('collabExportPwd');
+    if (pwdEl) pwdEl.value = '';
+    collabLoadLog();
+  } catch (e) { showToast(t('导出失败：') + (e.message || ''), 'error'); }
+};
+
+window.collabParse = async function() {
+  var banner = document.getElementById('collabVerifyBanner');
+  var box = document.getElementById('collabPreviewBox');
+  var passphrase = (document.getElementById('collabImportPwd') || {}).value || '';
+  _collabImportFile = null; _collabPreview = null;
+  if (box) box.innerHTML = '';
+  try {
+    var res = await window.api.collab.parse('', passphrase || undefined);
+    if (res && res.ok === false) {
+      if (banner) banner.innerHTML = _collabBanner('error', t('校验失败，导入已阻断：') + escapeHtml(res.errorMsg || res.error || ''));
+      return;
+    }
+    var data = (res && res.data) ? res.data : res;
+    if (data && data.canceled) return;
+    _collabImportFile = data;
+    if (banner) {
+      if (data.hmacVerified === true) {
+        banner.innerHTML = _collabBanner('success', t('完整性与来源验证均通过（口令 HMAC 匹配）'));
+      } else if (data.hmacVerified === false) {
+        banner.innerHTML = _collabBanner('warning', t('口令验证失败：口令不匹配或包未签名，请与导出方核对'));
+      } else {
+        banner.innerHTML = _collabBanner('warning', t('未验证来源：仅通过完整性校验（未提供口令），请确认文件来自可信渠道'));
+      }
+    }
+    var pv = await window.api.collab.preview(data.filePath);
+    if (pv && pv.ok === false) {
+      if (banner) banner.innerHTML = _collabBanner('error', t('预览失败：') + escapeHtml(pv.errorMsg || pv.error || ''));
+      return;
+    }
+    _collabPreview = (pv && pv.data) ? pv.data : pv;
+    _collabRenderPreview();
+  } catch (e) {
+    if (banner) banner.innerHTML = _collabBanner('error', t('校验失败，导入已阻断：') + escapeHtml(e.message || ''));
+  }
+};
+
+function _collabBanner(kind, htmlText) {
+  var color = kind === 'success' ? 'var(--success)' : (kind === 'warning' ? 'var(--warning)' : 'var(--danger)');
+  var ic = kind === 'success' ? 'check-circle' : (kind === 'warning' ? 'alert' : 'close');
+  return '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;margin-bottom:12px;' +
+    'border:1px solid ' + color + ';border-radius:var(--radius-sm,6px);color:' + color + ';font-size:calc(12px * var(--font-scale))">' +
+    window.icon(ic, { size: 15 }) + '<span>' + htmlText + '</span></div>';
+}
+
+function _collabRenderPreview() {
+  var box = document.getElementById('collabPreviewBox');
+  var p = _collabPreview;
+  if (!box || !p) return;
+  var m = _collabImportFile && _collabImportFile.manifest ? _collabImportFile.manifest : {};
+  var html = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
+    t('来源机') + '：<strong>' + escapeHtml(m.machine_label || '-') + '</strong> · ' +
+    t('打包时间') + '：<span style="font-family:var(--font-mono)">' + escapeHtml((m.created_at || '').slice(0, 19).replace('T', ' ')) + '</span></div>';
+
+  function secHead(name) {
+    return '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;margin:10px 0 6px">' + name + '</div>';
+  }
+  function counts(newN, skipN, conflictN) {
+    return '<span style="font-family:var(--font-mono)">' + t('新增 {n}', { n: newN }) + ' · ' + t('跳过 {n}', { n: skipN }) + (conflictN != null ? ' · ' + t('冲突 {n}', { n: conflictN }) : '') + '</span>';
+  }
+
+  if (p.dictionary) {
+    html += secHead(t('字段字典')) + '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+      counts(p.dictionary.newCount, p.dictionary.dupCount, p.dictionary.conflicts.length) + '</div>';
+    if (p.dictionary.conflicts.length) {
+      html += '<div class="card-subtitle" style="margin:6px 0">' + t('以下字段本机已存在且内容不同，默认跳过；勾选表示用包内版本覆盖本机（绝不自动改码）') + '</div>' +
+        '<div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm,6px);padding:6px 10px">' +
+        p.dictionary.conflicts.map(function(c, i) {
+          return '<label style="display:flex;align-items:center;gap:6px;padding:2px 0;font-size:calc(12px * var(--font-scale));cursor:pointer">' +
+            '<input type="checkbox" class="collab-dict-ov" data-idx="' + i + '">' +
+            '<span style="font-family:var(--font-mono)">' + escapeHtml(c.field_code) + '</span>' +
+            '<span style="color:var(--text-muted)">' + escapeHtml(c.local_name) + ' → ' + escapeHtml(c.incoming_name) + '</span></label>';
+        }).join('') + '</div>';
+    }
+  }
+  if (p.rules) {
+    html += secHead(t('约束规则')) + '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+      counts(p.rules.newCount, p.rules.dupCount, p.rules.conflicts.length) + '</div>';
+    if (p.rules.conflicts.length) {
+      html += '<div class="card-subtitle" style="margin:6px 0">' + t('以下规则本机已存在且内容不同，默认跳过；勾选表示覆盖') + '</div>' +
+        '<div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm,6px);padding:6px 10px">' +
+        p.rules.conflicts.map(function(c, i) {
+          return '<label style="display:flex;align-items:center;gap:6px;padding:2px 0;font-size:calc(12px * var(--font-scale));cursor:pointer">' +
+            '<input type="checkbox" class="collab-rule-ov" data-idx="' + i + '">' +
+            '<span style="font-family:var(--font-mono)">' + escapeHtml(c.rule_code) + '</span>' +
+            '<span style="color:var(--text-muted)">' + escapeHtml(c.local_name) + ' → ' + escapeHtml(c.incoming_name) + '</span></label>';
+        }).join('') + '</div>';
+    }
+  }
+  if (p.graph) {
+    html += secHead(t('工艺图谱')) +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+        escapeHtml(p.graph.process_name) + ' (<span style="font-family:var(--font-mono)">' + escapeHtml(p.graph.process_code) + '</span>) · ' +
+        '<span style="font-family:var(--font-mono)">' + t('节点 {n}', { n: p.graph.nodes }) + ' / ' + t('边 {n}', { n: p.graph.edges }) + ' / ' + t('测点绑定 {n}', { n: p.graph.metrics }) + '</span></div>';
+    if (p.graph.processExists) {
+      var defCode = p.graph.process_code + '_import_' + new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      html += '<div class="card-subtitle" style="margin:6px 0">' + t('本机已存在同名工艺，请选择处置方式：') + '</div>' +
+        '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));cursor:pointer"><input type="radio" name="collabGraphMode" value="skip" checked> ' + t('整段跳过（不导入图谱）') + '</label>' +
+        '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));cursor:pointer;margin-top:4px"><input type="radio" name="collabGraphMode" value="new_process"> ' + t('存为新工艺（撞码即阻断）') + '</label>' +
+        '<input class="form-input" id="collabNewProcCode" value="' + escapeHtml(defCode) + '" style="margin-top:6px;font-family:var(--font-mono)">';
+    }
+    if (p.graph.boundFieldConflicts && p.graph.boundFieldConflicts.length) {
+      html += '<div style="color:var(--danger);font-size:calc(12px * var(--font-scale));margin-top:6px">' +
+        window.icon('alert', { size: 13 }) + ' ' +
+        t('以下字段已绑定到本机节点（field_code 全局唯一），导入图谱段将被阻断：') +
+        ' <span style="font-family:var(--font-mono)">' + escapeHtml(p.graph.boundFieldConflicts.join('、')) + '</span></div>';
+    }
+    if (p.graph.missingFields && p.graph.missingFields.length) {
+      html += '<div style="color:var(--warning);font-size:calc(12px * var(--font-scale));margin-top:6px">' +
+        t('以下绑定字段本机字典与包内字典均不含，导入时将跳过对应绑定：') +
+        ' <span style="font-family:var(--font-mono)">' + escapeHtml(p.graph.missingFields.join('、')) + '</span></div>';
+    }
+  }
+  if (p.cases) {
+    html += secHead(t('案例复盘')) + '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+      counts(p.cases.newCount, p.cases.skipExisting + p.cases.skipNoTask, null) +
+      (p.cases.skipNoTask ? ' <span style="color:var(--text-muted)">' + t('（{n} 条因本机无对应任务跳过）', { n: p.cases.skipNoTask }) + '</span>' : '') + '</div>';
+  }
+  if (p.golden) {
+    html += secHead(t('黄金批次')) + '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+      counts(p.golden.newCount, p.golden.skipExisting + p.golden.skipNoTask, null) +
+      (p.golden.skipNoTask ? ' <span style="color:var(--text-muted)">' + t('（{n} 条因本机无对应任务跳过）', { n: p.golden.skipNoTask }) + '</span>' : '') + '</div>';
+  }
+
+  html += '<button class="btn btn-primary" onclick="collabCommit()" style="width:100%;margin-top:14px">' + t('提交导入（单事务）') + '</button>';
+  box.innerHTML = html;
+}
+
+window.collabCommit = async function() {
+  if (!_collabImportFile || !_collabPreview) { showToast(t('请先选择并校验协作包文件'), 'error'); return; }
+  var p = _collabPreview;
+  var resolutions = {};
+  if (p.dictionary && p.dictionary.conflicts.length) {
+    var ov = [];
+    document.querySelectorAll('.collab-dict-ov').forEach(function(cb) {
+      var i = parseInt(cb.getAttribute('data-idx'), 10);
+      if (cb.checked && p.dictionary.conflicts[i]) ov.push(p.dictionary.conflicts[i].field_code);
+    });
+    resolutions.dictionaryOverwrite = ov;
+  }
+  if (p.rules && p.rules.conflicts.length) {
+    var rov = [];
+    document.querySelectorAll('.collab-rule-ov').forEach(function(cb) {
+      var i = parseInt(cb.getAttribute('data-idx'), 10);
+      if (cb.checked && p.rules.conflicts[i]) rov.push(p.rules.conflicts[i].rule_code);
+    });
+    resolutions.rulesOverwrite = rov;
+  }
+  if (p.graph && p.graph.processExists) {
+    var mode = document.querySelector('input[name="collabGraphMode"]:checked');
+    resolutions.graph = mode ? mode.value : 'skip';
+    if (resolutions.graph === 'new_process') {
+      resolutions.newProcessCode = ((document.getElementById('collabNewProcCode') || {}).value || '').trim();
+    }
+  }
+  var passphrase = (document.getElementById('collabImportPwd') || {}).value || '';
+  if (passphrase) resolutions.passphrase = passphrase;
+  var capToken = await requestCapabilityToken('collab.import', t('导入协作包会将外来数据写入本机知识库'));
+  if (!capToken) return;
+  try {
+    var res = await window.api.collab.commitImport(_collabImportFile.filePath, resolutions, capToken);
+    if (res && res.ok === false) {
+      var banner = document.getElementById('collabVerifyBanner');
+      if (banner) banner.innerHTML = _collabBanner('error', t('导入失败（已整体回滚，未写入任何数据）：') + escapeHtml(res.errorMsg || res.error || ''));
+      return;
+    }
+    showToast(t('协作包导入完成'), 'success');
+    _collabImportFile = null; _collabPreview = null;
+    var box = document.getElementById('collabPreviewBox');
+    if (box) box.innerHTML = '';
+    var b2 = document.getElementById('collabVerifyBanner');
+    if (b2) b2.innerHTML = '';
+    collabLoadLog();
+  } catch (e) { showToast(t('导入失败：') + (e.message || ''), 'error'); }
+};
+
+window.collabLoadLog = async function() {
+  var el = document.getElementById('collabLogBox');
+  if (!el) return;
+  try {
+    var res = await window.api.collab.log();
+    var rows = (res && res.data) ? res.data : (Array.isArray(res) ? res : []);
+    if (!rows || rows.length === 0) {
+      el.innerHTML = gwEmpty({ icon: 'info', title: t('暂无交换记录') });
+      return;
+    }
+    var html = '<table class="data-table"><thead><tr><th>' + t('方向') + '</th><th>' + t('来源机') + '</th><th>' + t('内容段') + '</th><th>SHA256</th><th>' + t('来源验证') + '</th><th>' + t('结果') + '</th><th>' + t('时间') + '</th></tr></thead><tbody>';
+    rows.slice(0, 30).forEach(function(r) {
+      var dirTag = r.direction === 'export'
+        ? '<span class="tag tag-success">' + t('导出') + '</span>'
+        : '<span class="tag tag-warning">' + t('导入') + '</span>';
+      var hmacLabel = r.hmac_verified === 1 ? t('已验证') : (r.hmac_verified === 0 ? t('验证失败') : t('未验证'));
+      var kinds = '';
+      try { kinds = (JSON.parse(r.kinds_json || '[]') || []).join(', '); } catch (e2) { kinds = ''; }
+      var resultTxt = '';
+      try {
+        var rj = JSON.parse(r.result_json || '{}');
+        resultTxt = Object.keys(rj).map(function(k) {
+          var v = rj[k];
+          return k + ':' + (typeof v === 'number' ? v : ((v.inserted || 0) + '+/' + (v.overwritten || 0) + '~/' + (v.skipped || 0) + '-'));
+        }).join(' ');
+      } catch (e3) { resultTxt = ''; }
+      html += '<tr>' +
+        '<td>' + dirTag + '</td>' +
+        '<td>' + escapeHtml(r.machine_label || '-') + '</td>' +
+        '<td style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(kinds) + '</td>' +
+        '<td style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" title="' + escapeHtml(r.sha256 || '') + '">' + escapeHtml((r.sha256 || '').slice(0, 12)) + '…</td>' +
+        '<td>' + escapeHtml(hmacLabel) + '</td>' +
+        '<td style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))">' + escapeHtml(resultTxt) + '</td>' +
+        '<td style="font-size:calc(11px * var(--font-scale))">' + formatDate(r.created_at) + '</td>' +
+      '</tr>';
+    });
+    html += '</tbody></table>';
+    el.innerHTML = html;
+  } catch (e) {
+    el.innerHTML = gwEmpty({ icon: 'info', title: t('暂无交换记录') });
+  }
 }
 
 // ── 异地冷副本指引辅助函数 ──────────────────────────────────────────────────

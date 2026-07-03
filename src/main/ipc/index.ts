@@ -32,6 +32,8 @@ import { registerTraceHandlers } from './trace';
 import { registerSopHandlers } from './sop';
 import { registerDiagHandlers } from './diag';
 import { registerHazopHandlers } from './hazop';
+import { registerMocHandlers } from './moc';
+import { registerCollabHandlers } from './collab';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -102,4 +104,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerDiagHandlers(ctx);
   // V5.0 V5-1：HAZOP 辅助分析（hazop:* 命名空间，写走 hazop.edit token）
   registerHazopHandlers(ctx);
+  // V5.0 V5-2：MOC 变更管理（moc:* 命名空间，写走 moc.edit token，approve 额外校验 admin）
+  registerMocHandlers(ctx);
+  // V5.0 V5-9：离线协作包（collab:* 命名空间，导出/导入需 collab.import token，admin-only）
+  registerCollabHandlers(ctx);
 }

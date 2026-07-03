@@ -20,6 +20,56 @@ var _ATTN_SEV = {
   medium:   { tag: 'tag-normal', label: '待决策',   icon: 'clock' },
 };
 
+window.openAttentionPopup = async function(evt) {
+  if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+  var data = { findings: [], counts: { total: 0, critical: 0, high: 0, medium: 0 } };
+  try {
+    var res = await window.api.attention.getOutstanding();
+    data = (res && res.ok !== false) ? (res.data || res) : data;
+    _attnCache = data;
+  } catch (e) { /* 弹窗保持可用，失败时展示空态 */ }
+
+  var findings = (data && data.findings) || [];
+  var counts = (data && data.counts) || { total: 0, critical: 0, high: 0, medium: 0 };
+  var active = findings.filter(function(f) {
+    return f.ackState !== 'muted' && f.ackState !== 'acknowledged';
+  }).slice(0, 6);
+  var body =
+    '<div class="attn-popup-summary">' +
+      '<span class="gw-tag tag-high">' + escapeHtml(t('物理拦截')) + ' ' + (counts.critical || 0) + '</span>' +
+      '<span class="gw-tag tag-medium">' + escapeHtml(t('验证存疑')) + ' ' + (counts.high || 0) + '</span>' +
+      '<span class="gw-tag tag-normal">' + escapeHtml(t('待决策')) + ' ' + (counts.medium || 0) + '</span>' +
+    '</div>';
+  if (!active.length) {
+    body += '<div class="attn-popup-empty">' +
+      icon('check-circle', { size: 18 }) +
+      '<div><div class="attn-popup-empty-title">' + escapeHtml(t('当前无待办发现')) + '</div>' +
+      '<div class="attn-popup-empty-desc">' + escapeHtml(t('物理拦截、验证存疑与待决策建议都会汇聚到这里。')) + '</div></div>' +
+    '</div>';
+  } else {
+    body += '<div class="attn-popup-list">' + active.map(_attnPopupRowHtml).join('') + '</div>';
+    if (findings.length > active.length) {
+      body += '<div class="attn-popup-more">' + escapeHtml(t('仅显示最近 {n} 条，更多请进入汇聚中心。', { n: active.length })) + '</div>';
+    }
+  }
+  var footer =
+    '<button class="btn btn-outline" onclick="closeModal()">' + escapeHtml(t('关闭')) + '</button>' +
+    '<button class="btn btn-primary" onclick="closeModal();switchPage(\'page-attention-center\')">' + escapeHtml(t('打开汇聚中心')) + '</button>';
+  showModal(t('分析发现汇聚'), body, footer, false);
+};
+
+function _attnPopupRowHtml(f) {
+  var sev = _ATTN_SEV[f.severity] || _ATTN_SEV.medium;
+  return '<div class="attn-popup-row" onclick="closeModal();_attnGoto(' + parseInt(String(f.taskId), 10) + ')">' +
+    '<span class="gw-tag ' + sev.tag + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
+    '<div class="attn-popup-main">' +
+      '<div class="attn-popup-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
+      '<div class="attn-popup-sub txt-1line"><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' +
+        escapeHtml(f.taskName || '') + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
 async function renderAttentionCenter() {
   var el = getPageContentEl();
   if (!el) return;
