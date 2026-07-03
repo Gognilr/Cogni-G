@@ -70,7 +70,7 @@ async function renderEconomicsCenter() {
       'onclick="_econSwitchTab(\'' + tb.id + '\')">' + escapeHtml(tb.label) + '</button>';
   });
   tabBar += '<span style="flex:1"></span>' +
-    '<span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' +
+    '<span class="gw-tag neutral" style="display:inline-flex;align-items:center;gap:4px">' +
       icon('lock', { size: 12 }) + ' ' + escapeHtml(t('价格为本地机密，永不外发')) + '</span>' +
     '</div>';
 

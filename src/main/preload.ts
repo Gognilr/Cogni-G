@@ -499,6 +499,8 @@ contextBridge.exposeInMainWorld('api', {
     calcTask:       (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:calcTask', taskId, bookId),
     energyByArea:   (taskId: number, bookId?: number) => ipcRenderer.invoke('econ:energyByArea', taskId, bookId),
     goldenEconRows: (bookId?: number) => ipcRenderer.invoke('econ:goldenEconRows', bookId),
+    equipmentLoss:  (taskId: number) => ipcRenderer.invoke('econ:equipmentLoss', taskId),
+    equipmentLossNode: (taskId: number, nodeId: string) => ipcRenderer.invoke('econ:equipmentLossNode', taskId, nodeId),
     snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
     listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
@@ -539,6 +541,7 @@ contextBridge.exposeInMainWorld('api', {
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
     assessEcon: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessEcon', params, token),
     assessRisk: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessRisk', params, token),
+    diffTopology: (projectId: number, levelA: string, levelB: string) => ipcRenderer.invoke('scaleup:diffTopology', projectId, levelA, levelB),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {

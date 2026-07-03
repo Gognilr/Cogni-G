@@ -26,7 +26,7 @@ import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { taskContextBuilder } from './task-context-builder';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
-import { graphRepository } from '../repositories/graph-repository';
+import { graphRepository, GraphNode, GraphEdge } from '../repositories/graph-repository';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 
@@ -143,6 +143,38 @@ export interface EquipmentRiskFlag {
   severity: 'warn' | 'critical';
   note: string;
 }
+// ── B5 三级图谱拓扑差异对比类型 ────────────────────────────────────────────
+export interface TopoFieldChange { field: string; from: unknown; to: unknown }
+export interface TopoNodeBrief { node_type: string; equipment_class: string | null; display_name: string }
+export interface TopoNodeDiff {
+  node_code: string;
+  status: 'added' | 'removed' | 'changed';
+  changes: TopoFieldChange[];
+  a: TopoNodeBrief | null;
+  b: TopoNodeBrief | null;
+}
+export interface TopoEdgeDiff {
+  from_code: string;
+  to_code: string;
+  medium: string | null;
+  status: 'added' | 'removed' | 'changed';
+  changes: TopoFieldChange[];
+}
+export interface TopologyDiffResult {
+  project_id: number;
+  level_a: string;
+  level_b: string;
+  process_a: string | null;
+  process_b: string | null;
+  nodes: TopoNodeDiff[];
+  edges: TopoEdgeDiff[];
+  summary: {
+    node_added: number; node_removed: number; node_changed: number;
+    edge_added: number; edge_removed: number; edge_changed: number;
+  };
+  warnings: string[];
+}
+
 export interface ScaleupRiskReport {
   run_id: number;
   project_id: number;
@@ -653,6 +685,78 @@ export class ScaleupService {
   }
 
   /**
+   * B5：三级图谱拓扑差异对比（只读，不落库）。
+   * 节点按 node_code 集合差（跨工艺 node_id 不同，位号才是稳定标识），changed 比
+   *   node_type / equipment_class / physical_constraints_json / class_attrs_json；
+   * 边按 (from_code, to_code, medium) 集合差，changed 比 design_pressure/design_temperature/flow_quantity。
+   * 无位号节点不参与对比（loud warn）。
+   */
+  diffTopology(projectId: number, levelARaw: string, levelBRaw: string): TopologyDiffResult {
+    const db = getDatabase();
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) throw new Error('projectId 不合法');
+    const levelA = normalizeLevel(levelARaw);
+    const levelB = normalizeLevel(levelBRaw);
+    if (levelA === levelB) throw new Error('对比的两个级别不能相同');
+
+    const rows = db.prepare(
+      'SELECT level, process_code FROM scaleup_levels WHERE project_id = ? AND level IN (?, ?)'
+    ).all(pid, levelA, levelB) as Array<{ level: string; process_code: string | null }>;
+    const pcA = rows.find((r) => r.level === levelA)?.process_code || null;
+    const pcB = rows.find((r) => r.level === levelB)?.process_code || null;
+    const warnings: string[] = [];
+    if (!pcA) warnings.push(`${levelA} 级未绑定工艺，按空图谱对比`);
+    if (!pcB) warnings.push(`${levelB} 级未绑定工艺，按空图谱对比`);
+
+    const gA = this.loadGraphByCode(pcA, warnings, levelA);
+    const gB = this.loadGraphByCode(pcB, warnings, levelB);
+
+    // ── 节点差集（按 node_code）─────────────────────────────────────────────
+    const nodeDiffs: TopoNodeDiff[] = [];
+    let nAdded = 0, nRemoved = 0, nChanged = 0;
+    const allCodes = new Set<string>([...gA.nodesByCode.keys(), ...gB.nodesByCode.keys()]);
+    for (const code of allCodes) {
+      const a = gA.nodesByCode.get(code);
+      const b = gB.nodesByCode.get(code);
+      if (a && !b) { nodeDiffs.push({ node_code: code, status: 'removed', changes: [], a: this.nodeBrief(a), b: null }); nRemoved++; }
+      else if (!a && b) { nodeDiffs.push({ node_code: code, status: 'added', changes: [], a: null, b: this.nodeBrief(b) }); nAdded++; }
+      else if (a && b) {
+        const changes = this.nodeChanges(a, b);
+        if (changes.length) { nodeDiffs.push({ node_code: code, status: 'changed', changes, a: this.nodeBrief(a), b: this.nodeBrief(b) }); nChanged++; }
+      }
+    }
+
+    // ── 边差集（按 from_code→to_code|medium）──────────────────────────────
+    const edgeMapA = this.buildEdgeMap(gA);
+    const edgeMapB = this.buildEdgeMap(gB);
+    const edgeDiffs: TopoEdgeDiff[] = [];
+    let eAdded = 0, eRemoved = 0, eChanged = 0;
+    const allEdgeKeys = new Set<string>([...edgeMapA.keys(), ...edgeMapB.keys()]);
+    for (const key of allEdgeKeys) {
+      const a = edgeMapA.get(key);
+      const b = edgeMapB.get(key);
+      if (a && !b) { edgeDiffs.push({ from_code: a.fromCode, to_code: a.toCode, medium: a.medium, status: 'removed', changes: [] }); eRemoved++; }
+      else if (!a && b) { edgeDiffs.push({ from_code: b.fromCode, to_code: b.toCode, medium: b.medium, status: 'added', changes: [] }); eAdded++; }
+      else if (a && b) {
+        const changes = this.edgeChanges(a.edge, b.edge);
+        if (changes.length) { edgeDiffs.push({ from_code: a.fromCode, to_code: a.toCode, medium: a.medium, status: 'changed', changes }); eChanged++; }
+      }
+    }
+
+    return {
+      project_id: pid,
+      level_a: levelA,
+      level_b: levelB,
+      process_a: pcA,
+      process_b: pcB,
+      nodes: nodeDiffs,
+      edges: edgeDiffs,
+      summary: { node_added: nAdded, node_removed: nRemoved, node_changed: nChanged, edge_added: eAdded, edge_removed: eRemoved, edge_changed: eChanged },
+      warnings,
+    };
+  }
+
+  /**
    * 工况点覆盖：打进嵌套 layer3 路径（特征抽取唯一依据）+ 同步扁平数组（兼容读取路径）。
    * 返回未命中的 field_code 列表。
    */
@@ -991,6 +1095,80 @@ export class ScaleupService {
     entries.sort((a, b) => b.swing - a.swing);
     entries.forEach((e, i) => { e.rank = i + 1; });
     return entries;
+  }
+
+  // ── B5 拓扑差异私有助手 ──────────────────────────────────────────────────
+  private loadGraphByCode(pc: string | null, warnings: string[], levelLabel: string): {
+    nodesByCode: Map<string, GraphNode>;
+    codeById: Map<string, string>;
+    edges: GraphEdge[];
+  } {
+    const nodesByCode = new Map<string, GraphNode>();
+    const codeById = new Map<string, string>();
+    let edges: GraphEdge[] = [];
+    if (!pc) return { nodesByCode, codeById, edges };
+    let nodes: GraphNode[] = [];
+    try { nodes = graphRepository.listAllNodes(pc); } catch { return { nodesByCode, codeById, edges }; }
+    let noCode = 0;
+    for (const n of nodes) {
+      const code = (n.node_code || '').trim();
+      if (!code) { noCode++; continue; }
+      codeById.set(n.node_id, code);
+      if (!nodesByCode.has(code)) nodesByCode.set(code, n);   // 同码取首个（铁律#8 位号本应唯一）
+    }
+    if (noCode > 0) warnings.push(`${levelLabel} 级有 ${noCode} 个节点无位号（node_code），未参与拓扑对比`);
+    const nodeIds = new Set(nodes.map((n) => n.node_id));
+    try { edges = graphRepository.listAllEdges().filter((e) => nodeIds.has(e.from_node) || nodeIds.has(e.to_node)); } catch { edges = []; }
+    return { nodesByCode, codeById, edges };
+  }
+
+  private buildEdgeMap(g: { codeById: Map<string, string>; edges: GraphEdge[] }): Map<string, { fromCode: string; toCode: string; medium: string | null; edge: GraphEdge }> {
+    const map = new Map<string, { fromCode: string; toCode: string; medium: string | null; edge: GraphEdge }>();
+    for (const e of g.edges) {
+      const fromCode = g.codeById.get(e.from_node);
+      const toCode = g.codeById.get(e.to_node);
+      if (!fromCode || !toCode) continue;   // 端点无位号 → 跨工艺不可对比，跳过
+      const medium = (e.medium || '').trim();
+      const key = `${fromCode}${toCode}${medium}`;
+      if (!map.has(key)) map.set(key, { fromCode, toCode, medium: e.medium, edge: e });
+    }
+    return map;
+  }
+
+  private nodeBrief(n: GraphNode): TopoNodeBrief {
+    return { node_type: n.node_type, equipment_class: n.equipment_class ?? null, display_name: n.display_name };
+  }
+
+  private nodeChanges(a: GraphNode, b: GraphNode): TopoFieldChange[] {
+    const ch: TopoFieldChange[] = [];
+    if ((a.node_type || '') !== (b.node_type || '')) ch.push({ field: 'node_type', from: a.node_type, to: b.node_type });
+    if ((a.equipment_class || '') !== (b.equipment_class || '')) ch.push({ field: 'equipment_class', from: a.equipment_class ?? null, to: b.equipment_class ?? null });
+    if (this.canonicalJson(a.physical_constraints_json) !== this.canonicalJson(b.physical_constraints_json)) ch.push({ field: 'physical_constraints_json', from: a.physical_constraints_json, to: b.physical_constraints_json });
+    if (this.canonicalJson(a.class_attrs_json ?? null) !== this.canonicalJson(b.class_attrs_json ?? null)) ch.push({ field: 'class_attrs_json', from: a.class_attrs_json ?? null, to: b.class_attrs_json ?? null });
+    return ch;
+  }
+
+  private edgeChanges(a: GraphEdge, b: GraphEdge): TopoFieldChange[] {
+    const ch: TopoFieldChange[] = [];
+    for (const f of ['design_pressure', 'design_temperature', 'flow_quantity'] as const) {
+      if ((a[f] ?? null) !== (b[f] ?? null)) ch.push({ field: f, from: a[f] ?? null, to: b[f] ?? null });
+    }
+    return ch;
+  }
+
+  /** 规范化 JSON 字符串（键排序）用于稳定比对；解析失败退回原文 */
+  private canonicalJson(raw: string | null): string {
+    if (raw === null || raw === undefined || raw === '') return '';
+    try { return JSON.stringify(this.sortKeys(JSON.parse(raw))); } catch { return String(raw); }
+  }
+  private sortKeys(v: unknown): unknown {
+    if (Array.isArray(v)) return v.map((x) => this.sortKeys(x));
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(v as Record<string, unknown>).sort()) out[k] = this.sortKeys((v as Record<string, unknown>)[k]);
+      return out;
+    }
+    return v;
   }
 }
 

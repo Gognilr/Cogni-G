@@ -109,6 +109,19 @@ export interface PackNodeMetric {
   calibration_date?: string | null;
 }
 
+// ── D2：经济模型段（红线：绝不含 econ_prices/econ_price_books 价格账套）───────────
+export interface PackEconItem { item_code: string; item_type: string; name: string; default_unit: string | null; note?: string | null; }
+export interface PackCarbonFactor { energy_type: string; factor_kgco2_per_unit: number; unit: string; source?: string | null; }
+export interface PackEconFieldLink { field_code: string; item_code: string; link_role: string; }
+export interface PackEconomics {
+  items?: PackEconItem[];
+  carbon_factors?: PackCarbonFactor[];
+  field_links?: PackEconFieldLink[];
+}
+// ── D2：放大模板段（level→规模基准建议 + 建议跟踪字段）───────────────────────────
+export interface PackScaleupLevelTpl { level: string; scale_basis_json: string | null; }
+export interface PackScaleupTemplate { levels?: PackScaleupLevelTpl[]; suggested_fields?: string[]; }
+
 export interface PackPayload {
   equipment_classes?: PackEquipmentClass[];
   area_defs?: PackAreaDef[];
@@ -130,6 +143,9 @@ export interface PackPayload {
   baseline_formulas?: unknown[];
   lag_defaults?: unknown[];
   prompt_domain_block?: string;
+  // D2：经济模型段（可选，老包缺段按空处理；红线：不含价格）+ 放大模板段（可选）
+  economics?: PackEconomics;
+  scaleup_template?: PackScaleupTemplate;
 }
 
 export interface IndustryPack {
@@ -156,6 +172,8 @@ export interface ImportResult { ok: boolean; sections: Record<string, SectionSta
 const SETTING_UNIT_ENUMS = 'pack_unit_enums';
 const SETTING_BASELINE_FORMULAS = 'pack_baseline_formulas';
 const SETTING_LAG_DEFAULTS = 'pack_lag_defaults';
+// D2：放大模板段无专属表，存 app_settings JSON（forward-compat，仿 baseline_formulas）
+const SETTING_SCALEUP_TEMPLATE = 'pack_scaleup_template';
 // B4：领域提示词块已从全局键迁移到 process_defs.prompt_domain_block（按工艺隔离），
 // 全局键 'pack_prompt_domain_block' 废弃（仅 seedProcessDefs 迁移时读取一次）。
 
@@ -645,6 +663,79 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         } catch { s.skipped++; }
       }
     }
+
+    // —— D2：经济模型段（items / carbon_factors / field_links；红线：绝不含价格）——————
+    // 只读取 economics 的三个已知子段；即使包内混入 econ_prices/econ_price_books 也一律忽略
+    // （防御纵深：价格账套 = C 级机密，永不入库/出境）。各表打 pack_id 溯源。
+    if (p.economics && typeof p.economics === 'object') {
+      const ec = p.economics;
+      if (ec.items && ec.items.length) {
+        const s = stat('econ_items');
+        if (onlyIfEmpty && tableCount(db, 'econ_items') > 0) { s.skipped += ec.items.length; }
+        else for (const it of ec.items) {
+          const exists = db.prepare('SELECT 1 FROM econ_items WHERE item_code = ?').get(it.item_code);
+          if (exists) {
+            if (strategy === 'overwrite') {
+              db.prepare(`UPDATE econ_items SET item_type=?, name=?, default_unit=?, note=?, pack_id=?, updated_at=datetime('now') WHERE item_code=?`)
+                .run(it.item_type, it.name, it.default_unit ?? null, it.note ?? null, packId, it.item_code);
+              s.overwritten++;
+            } else { s.skipped++; }
+          } else {
+            db.prepare(`INSERT INTO econ_items (item_code, item_type, name, default_unit, note, pack_id) VALUES (?, ?, ?, ?, ?, ?)`)
+              .run(it.item_code, it.item_type, it.name, it.default_unit ?? null, it.note ?? null, packId);
+            s.inserted++;
+          }
+        }
+      }
+      if (ec.carbon_factors && ec.carbon_factors.length) {
+        const s = stat('carbon_factors');
+        if (onlyIfEmpty && tableCount(db, 'econ_carbon_factors') > 0) { s.skipped += ec.carbon_factors.length; }
+        else for (const cf of ec.carbon_factors) {
+          const exists = db.prepare('SELECT 1 FROM econ_carbon_factors WHERE energy_type = ?').get(cf.energy_type);
+          if (exists) {
+            if (strategy === 'overwrite') {
+              db.prepare(`UPDATE econ_carbon_factors SET factor_kgco2_per_unit=?, unit=?, source=?, pack_id=?, updated_at=datetime('now') WHERE energy_type=?`)
+                .run(cf.factor_kgco2_per_unit, cf.unit, cf.source ?? null, packId, cf.energy_type);
+              s.overwritten++;
+            } else { s.skipped++; }
+          } else {
+            db.prepare(`INSERT INTO econ_carbon_factors (energy_type, factor_kgco2_per_unit, unit, source, pack_id) VALUES (?, ?, ?, ?, ?)`)
+              .run(cf.energy_type, cf.factor_kgco2_per_unit, cf.unit, cf.source ?? null, packId);
+            s.inserted++;
+          }
+        }
+      }
+      if (ec.field_links && ec.field_links.length) {
+        const s = stat('econ_field_links');
+        if (onlyIfEmpty && tableCount(db, 'econ_field_links') > 0) { s.skipped += ec.field_links.length; }
+        else for (const fl of ec.field_links) {
+          const exists = db.prepare('SELECT 1 FROM econ_field_links WHERE field_code = ?').get(fl.field_code);
+          if (exists) {
+            if (strategy === 'overwrite') {
+              db.prepare(`UPDATE econ_field_links SET item_code=?, link_role=?, pack_id=?, updated_at=datetime('now') WHERE field_code=?`)
+                .run(fl.item_code, fl.link_role || 'consume', packId, fl.field_code);
+              s.overwritten++;
+            } else { s.skipped++; }
+          } else {
+            db.prepare(`INSERT INTO econ_field_links (field_code, item_code, link_role, pack_id) VALUES (?, ?, ?, ?)`)
+              .run(fl.field_code, fl.item_code, fl.link_role || 'consume', packId);
+            s.inserted++;
+          }
+        }
+      }
+    }
+
+    // —— D2：放大模板段（无专属表，存 app_settings JSON；forward-compat 供后续"套用模板"）——
+    if (p.scaleup_template && typeof p.scaleup_template === 'object'
+        && ((p.scaleup_template.levels && p.scaleup_template.levels.length) || (p.scaleup_template.suggested_fields && p.scaleup_template.suggested_fields.length))) {
+      const s = stat('scaleup_template');
+      if (onlyIfEmpty && getSetting(db, SETTING_SCALEUP_TEMPLATE) != null) {
+        s.skipped++;
+      } else {
+        setSetting(db, SETTING_SCALEUP_TEMPLATE, JSON.stringify(p.scaleup_template));
+        s.inserted++;
+      }
+    }
   });
 
   try {
@@ -748,10 +839,44 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
     factor: r.factor ?? null, offset: r.offset ?? null,
   }));
 
+  // ── D2：经济模型段（红线：只查 items/carbon_factors/field_links，绝不查 econ_prices/econ_price_books）──
+  const econFieldLinks: PackEconFieldLink[] = (pc
+    ? q<any>('SELECT field_code, item_code, link_role FROM econ_field_links WHERE field_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?) ORDER BY field_code', pc)
+    : q<any>('SELECT field_code, item_code, link_role FROM econ_field_links ORDER BY field_code'))
+    .map(r => ({ field_code: r.field_code, item_code: r.item_code, link_role: r.link_role || 'consume' }));
+  const linkedItemCodes = new Set(econFieldLinks.map(l => l.item_code));
+  const econItems: PackEconItem[] = q<any>('SELECT item_code, item_type, name, default_unit, note FROM econ_items ORDER BY item_code')
+    .filter(r => !pc || linkedItemCodes.has(r.item_code))
+    .map(r => ({ item_code: r.item_code, item_type: r.item_type, name: r.name, default_unit: r.default_unit ?? null, note: r.note ?? null }));
+  const carbonFactors: PackCarbonFactor[] = q<any>('SELECT energy_type, factor_kgco2_per_unit, unit, source FROM econ_carbon_factors ORDER BY energy_type')
+    .map(r => ({ energy_type: r.energy_type, factor_kgco2_per_unit: r.factor_kgco2_per_unit, unit: r.unit, source: r.source ?? null }));
+  const economics: PackEconomics | undefined = (econItems.length || carbonFactors.length || econFieldLinks.length)
+    ? {
+        items: econItems.length ? econItems : undefined,
+        carbon_factors: carbonFactors.length ? carbonFactors : undefined,
+        field_links: econFieldLinks.length ? econFieldLinks : undefined,
+      }
+    : undefined;
+
+  // ── D2：放大模板段（仅按工艺导出；level→规模基准 + 经济关联字段作建议跟踪字段）──
+  const scaleupLevels: PackScaleupLevelTpl[] = pc
+    ? q<any>("SELECT level, scale_basis_json FROM scaleup_levels WHERE process_code=? GROUP BY level ORDER BY CASE level WHEN 'lab' THEN 1 WHEN 'pilot' THEN 2 WHEN 'prod' THEN 3 ELSE 9 END", pc)
+        .map(r => ({ level: r.level, scale_basis_json: r.scale_basis_json ?? null }))
+    : [];
+  const suggestedFields = econFieldLinks.map(l => l.field_code);
+  const scaleup_template: PackScaleupTemplate | undefined = (pc && (scaleupLevels.length || suggestedFields.length))
+    ? {
+        levels: scaleupLevels.length ? scaleupLevels : undefined,
+        suggested_fields: suggestedFields.length ? suggestedFields : undefined,
+      }
+    : undefined;
+
   const payload: PackPayload = {
     equipment_classes, area_defs, stage_defs, field_dictionary, field_classification,
     product_defs, raw_material_catalog, constraint_rules, industrial_limits, cycle_types,
     units: units.length ? units : undefined,
+    economics,
+    scaleup_template,
     graph_nodes: graph_nodes.length ? graph_nodes : undefined,
     graph_edges: graph_edges.length ? graph_edges : undefined,
     node_metrics: node_metrics.length ? node_metrics : undefined,

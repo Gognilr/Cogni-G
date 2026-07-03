@@ -7,6 +7,9 @@ var _scaleupProjectId = null;
 var _scaleupTab = 'levels';
 var _scaleupEconRunId = null;
 var _scaleupRiskRunId = null;
+var _scaleupDiffA = 'lab';
+var _scaleupDiffB = 'prod';
+var _scaleupDiffData = null;
 var _scaleupToken = null;
 var _scaleupTokenAt = 0;
 var _SCALEUP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
@@ -129,6 +132,7 @@ function _scaleupRenderDetail(detail, canManage) {
     { id: 'levels', label: t('三级档案') },
     { id: 'runs', label: t('推演记录') },
     { id: 'risk', label: t('风险') },
+    { id: 'topo', label: t('拓扑差异') },
     { id: 'economy', label: t('经济性') }
   ];
   var tabHtml = tabs.map(function(tb) {
@@ -143,9 +147,10 @@ function _scaleupRenderDetail(detail, canManage) {
     '</div>' +
     '<div class="flex-1 overflow-auto p-4">' +
       (_scaleupTab === 'economy' ? _scaleupRenderEconomy(detail, canManage)
+        : (_scaleupTab === 'topo' ? _scaleupRenderTopo(detail)
         : (_scaleupTab === 'risk' ? _scaleupRenderRisk(detail, canManage)
         : (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage)
-        : _scaleupRenderLevels(detail, canManage)))) +
+        : _scaleupRenderLevels(detail, canManage))))) +
     '</div>';
 }
 
@@ -213,6 +218,107 @@ window.scaleupRenderRunsBox = async function(projectId) {
       '<div class="detail-grid">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
     '</div>';
   }).join('');
+};
+
+function _scaleupStatusTag(status) {
+  var map = { added: { cls: 'success', label: t('新增') }, removed: { cls: 'danger', label: t('缺失') }, changed: { cls: 'warning', label: t('变化') } };
+  var m = map[status] || { cls: '', label: status };
+  return '<span class="gw-tag ' + m.cls + '">' + escapeHtml(m.label) + '</span>';
+}
+
+function _scaleupDiffVal(v) {
+  if (v === null || v === undefined || v === '') return t('空');
+  if (typeof v === 'object') { try { return escapeHtml(JSON.stringify(v)); } catch (e) { return escapeHtml(String(v)); } }
+  return escapeHtml(String(v));
+}
+
+function _scaleupRenderChanges(changes) {
+  return (changes || []).map(function(c) {
+    return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' +
+      '<span class="mono-num">' + escapeHtml(c.field) + '</span>: ' + _scaleupDiffVal(c.from) + ' → ' + _scaleupDiffVal(c.to) + '</div>';
+  }).join('');
+}
+
+function _scaleupRenderTopo(detail) {
+  function levelOpts(sel) {
+    return SCALEUP_LEVELS.map(function(lv) {
+      return '<option value="' + lv.key + '"' + (sel === lv.key ? ' selected' : '') + '>' + t(lv.label) + '</option>';
+    }).join('');
+  }
+  var result = (_scaleupDiffData && String(_scaleupDiffData.__project) === String(detail.id))
+    ? scaleupRenderTopoResult(_scaleupDiffData)
+    : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'git-compare', title: t('暂无拓扑差异'), desc: t('选择两个级别并点击对比') }) + '</div>';
+  return '<div style="display:grid;grid-template-columns:320px 1fr;gap:12px">' +
+    '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+      '<div style="font-weight:700;margin-bottom:10px">' + t('三级图谱拓扑差异') + '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('基准级别') + '</label><select id="suDiffA" class="gw-select" style="width:100%">' + levelOpts(_scaleupDiffA) + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('对比级别') + '</label><select id="suDiffB" class="gw-select" style="width:100%">' + levelOpts(_scaleupDiffB) + '</select></div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('按位号（node_code）对比节点，按 起点→终点·介质 对比管线；新增绿 / 缺失红 / 变化黄。') + '</div>' +
+      '<button class="gw-btn primary" onclick="scaleupRunDiff()">' + icon('git-compare', { size: 14 }) + ' ' + t('对比拓扑') + '</button>' +
+    '</div>' +
+    '<div id="scaleupTopoBox">' + result + '</div>' +
+  '</div>';
+}
+
+window.scaleupRenderTopoResult = function(data) {
+  var s = data.summary || {};
+  var warnings = (data.warnings || []).map(function(w) {
+    return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
+  }).join('');
+
+  var nodeRows = (data.nodes || []).map(function(n) {
+    var name = (n.b && n.b.display_name) || (n.a && n.a.display_name) || n.node_code;
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--border)">' +
+      '<div style="display:flex;align-items:center;gap:8px">' + _scaleupStatusTag(n.status) +
+        '<span class="mono-num">' + escapeHtml(n.node_code) + '</span>' +
+        '<span style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(name) + '</span></div>' +
+      (n.changes && n.changes.length ? '<div style="margin-top:4px">' + _scaleupRenderChanges(n.changes) + '</div>' : '') +
+    '</div>';
+  }).join('');
+
+  var edgeRows = (data.edges || []).map(function(e) {
+    var label = e.from_code + ' → ' + e.to_code + (e.medium ? ' · ' + e.medium : '');
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--border)">' +
+      '<div style="display:flex;align-items:center;gap:8px">' + _scaleupStatusTag(e.status) +
+        '<span class="mono-num">' + escapeHtml(label) + '</span></div>' +
+      (e.changes && e.changes.length ? '<div style="margin-top:4px">' + _scaleupRenderChanges(e.changes) + '</div>' : '') +
+    '</div>';
+  }).join('');
+
+  var noDiff = !(data.nodes && data.nodes.length) && !(data.edges && data.edges.length);
+
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div style="font-weight:800">' + escapeHtml(t(_scaleupLevelLabel(data.level_a)) + ' → ' + t(_scaleupLevelLabel(data.level_b))) + '</div>' +
+      '<span class="gw-tag">' + t('节点') + ' +' + (s.node_added || 0) + ' / -' + (s.node_removed || 0) + ' / ~' + (s.node_changed || 0) + '</span>' +
+      '<span class="gw-tag">' + t('管线') + ' +' + (s.edge_added || 0) + ' / -' + (s.edge_removed || 0) + ' / ~' + (s.edge_changed || 0) + '</span>' +
+    '</div>' +
+    (warnings ? '<div style="margin-bottom:12px">' + warnings + '</div>' : '') +
+    (noDiff ? '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('两级拓扑一致（在位号可对比范围内）') + '</div>' :
+      ('<div style="font-weight:700;margin:8px 0">' + t('节点差异') + '</div>' +
+        (nodeRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无节点差异') + '</div>') +
+      '<div style="font-weight:700;margin:12px 0 4px">' + t('管线差异') + '</div>' +
+        (edgeRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无管线差异') + '</div>'))) +
+  '</div>';
+};
+
+function _scaleupLevelLabel(key) {
+  var lv = SCALEUP_LEVELS.find(function(x) { return x.key === key; });
+  return lv ? lv.label : key;
+}
+
+window.scaleupRunDiff = async function() {
+  var a = (document.getElementById('suDiffA') || {}).value || 'lab';
+  var b = (document.getElementById('suDiffB') || {}).value || 'prod';
+  if (a === b) { showToast(t('请选择两个不同级别'), 'error'); return; }
+  _scaleupDiffA = a; _scaleupDiffB = b;
+  var res = await window.api.scaleup.diffTopology(_scaleupProjectId, a, b);
+  var data = _scaleupUnwrap(res);
+  if (!data) { showToast(_scaleupErr(res, t('拓扑对比失败')), 'error'); return; }
+  data.__project = _scaleupProjectId;
+  _scaleupDiffData = data;
+  var box = document.getElementById('scaleupTopoBox');
+  if (box) box.innerHTML = scaleupRenderTopoResult(data);
 };
 
 function _scaleupRenderRisk(detail, canManage) {

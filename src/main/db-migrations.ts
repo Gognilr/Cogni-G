@@ -129,6 +129,17 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `ALTER TABLE scaleup_runs ADD COLUMN operating_point_json TEXT`,
     ],
   },
+  {
+    version: 8,
+    label: 'V4.0 D2 经济条目/字段绑定/碳因子 pack_id 溯源列（行业包经济段）',
+    statements: [
+      // 行业包 economics 段导入的经济条目/字段绑定/碳因子需打 pack_id 溯源标记（NULL=本厂自建），
+      // 与其他知识表口径一致。红线：econ_prices/econ_price_books（价格账套=C 级机密）不加入包、不加此列。
+      `ALTER TABLE econ_items ADD COLUMN pack_id TEXT`,
+      `ALTER TABLE econ_field_links ADD COLUMN pack_id TEXT`,
+      `ALTER TABLE econ_carbon_factors ADD COLUMN pack_id TEXT`,
+    ],
+  },
 ];
 
 /**

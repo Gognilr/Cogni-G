@@ -60,6 +60,11 @@ function countSections(payload: PackPayload): Record<string, number> {
   out.node_metrics = arr(payload.node_metrics);
   out.unit_enums = payload.unit_enums != null ? 1 : 0;
   out.prompt_domain_block = payload.prompt_domain_block ? 1 : 0;
+  // D2：经济模型段 + 放大模板段（红线：不含价格）
+  out.econ_items = arr(payload.economics?.items);
+  out.carbon_factors = arr(payload.economics?.carbon_factors);
+  out.econ_field_links = arr(payload.economics?.field_links);
+  out.scaleup_levels = arr(payload.scaleup_template?.levels);
   return out;
 }
 

@@ -9,6 +9,7 @@
  *   A5 原料替代候选 CRUD + 经济评估（候选价格 C 级，仅本地）
  *   A8 碳排核算与碳因子管理（碳因子写需 econ.edit）
  *   C4 黄金批次经济增强（动态计算，不改 golden_batches 表结构）
+ *   C5 设备健康经济损失诊断（只读本地估算）
  *
  * ⚠️ 与既有 economics:*（H4 字段系数，graph.edit）并存不合并——见复核方案 §5.0.2 三条禁令。
  * ⚠️ 安全红线：核算结果（成本/毛利/价格）属 C 级，只经本命名空间只读返回前端本地展示，
@@ -23,6 +24,7 @@ import { econOptimizerService, EconOptimizeOptions } from '../../services/econ-o
 import { whatIfService } from '../../services/whatif-service';
 import { materialSubstitutionService } from '../../services/material-substitution-service';
 import { carbonAccountingService } from '../../services/carbon-accounting-service';
+import { equipmentLossService } from '../../services/equipment-loss-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -505,6 +507,29 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       return ipcOk(economicCalcService.goldenEconRows(bid));
     } catch (e) {
       return ipcErr('GOLDEN_ECON_FAILED', (e as Error).message);
+    }
+  });
+
+  /** C5：设备健康经济损失诊断（只读本地估算，免 token；缺数据返回 null 不臆测） */
+  ipcMain.handle('econ:equipmentLoss', (_event, taskId: unknown) => {
+    const tid = parseInt(String(taskId), 10);
+    if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    try {
+      return ipcOk(equipmentLossService.estimateForTask(tid));
+    } catch (e) {
+      return ipcErr('EQUIPMENT_LOSS_FAILED', (e as Error).message);
+    }
+  });
+
+  /** C5：单节点设备健康经济损失诊断（只读本地估算，免 token） */
+  ipcMain.handle('econ:equipmentLossNode', (_event, taskId: unknown, nodeId: unknown) => {
+    const tid = parseInt(String(taskId), 10);
+    const nid = (typeof nodeId === 'string') ? nodeId.trim() : '';
+    if (!isFinite(tid) || !nid) return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(equipmentLossService.estimateForNode(tid, nid));
+    } catch (e) {
+      return ipcErr('EQUIPMENT_LOSS_FAILED', (e as Error).message);
     }
   });
 

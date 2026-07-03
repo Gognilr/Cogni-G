@@ -5436,6 +5436,238 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S84 V4.0 B5 三级图谱拓扑差异对比（节点/管线差集 + 变化属性，纯 DB）═══
+  section('S84 V4.0 B5 三级图谱拓扑差异对比（node_code 差集 / 变化属性 / 无位号排除）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleupSvc84 = null;
+    try { ({ scaleupService: scaleupSvc84 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleupSvc84) {
+      for (let _i = 0; _i < 2; _i++) skip('S84 依赖缺失');
+    } else {
+      const stamp84 = Date.now();
+      const pcA = 'S84_A_' + stamp84;
+      const pcB = 'S84_B_' + stamp84;
+      const pcC = 'S84_C_' + stamp84;
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcA, 'S84小试工艺');
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcB, 'S84生产工艺');
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcC, 'S84同工艺');
+      const insN = zdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, physical_constraints_json, process_code, is_active) VALUES (?,?,?,?,?,?,1)');
+      const insE = zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, is_active) VALUES (?,?,?,?,?,?,?,1)');
+      // A（lab）：R-101(max_temp 200) + T-201；边 R-101→T-201 water
+      const a1 = 'S84A1_' + stamp84, a2 = 'S84A2_' + stamp84;
+      insN.run(a1, 'reactor', 'A反应器', 'R-101', JSON.stringify({ max_temp: 200 }), pcA);
+      insN.run(a2, 'tank', 'A储罐', 'T-201', null, pcA);
+      insE.run('S84EA_' + stamp84, a1, a2, 'material', 'water', 2.0, 100);
+      // B（prod）：R-101(max_temp 250=变化) + P-301(新增)；边 R-101→P-301 water（新增），无 R-101→T-201（缺失）
+      const b1 = 'S84B1_' + stamp84, b2 = 'S84B2_' + stamp84;
+      insN.run(b1, 'reactor', 'B反应器', 'R-101', JSON.stringify({ max_temp: 250 }), pcB);
+      insN.run(b2, 'pump', 'B泵', 'P-301', null, pcB);
+      insE.run('S84EB_' + stamp84, b1, b2, 'material', 'water', 3.0, 100);
+      // C（同工艺 + 一个无位号节点）
+      const c1 = 'S84C1_' + stamp84, c2 = 'S84C2_' + stamp84;
+      insN.run(c1, 'reactor', 'C反应器', 'R-1', null, pcC);
+      insN.run(c2, 'sensor', 'C无位号', null, null, pcC);
+
+      const projAB = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S84差异项目')").run().lastInsertRowid;
+      const projC = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S84同工艺项目')").run().lastInsertRowid;
+      const insLv = zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code) VALUES (?,?,?)');
+      insLv.run(projAB, 'lab', pcA);
+      insLv.run(projAB, 'prod', pcB);
+      insLv.run(projC, 'lab', pcC);
+      insLv.run(projC, 'prod', pcC);
+
+      await t('S84-1 diffTopology：节点/管线差集正确 + 变化属性逐项列出', () => {
+        const d = scaleupSvc84.diffTopology(Number(projAB), 'lab', 'prod');
+        assertEq(d.summary.node_added, 1, 'P-301 新增');
+        assertEq(d.summary.node_removed, 1, 'T-201 缺失');
+        assertEq(d.summary.node_changed, 1, 'R-101 变化');
+        assertEq(d.summary.edge_added, 1, 'R-101→P-301 新增');
+        assertEq(d.summary.edge_removed, 1, 'R-101→T-201 缺失');
+        assertEq(d.summary.edge_changed, 0, '无同键管线变化');
+        const rNode = d.nodes.find(n => n.node_code === 'R-101');
+        assertNotNull(rNode, '应含 R-101 差异');
+        assertEq(rNode.status, 'changed', 'R-101 应为变化');
+        assert(rNode.changes.some(c => c.field === 'physical_constraints_json'), 'R-101 变化应含 physical_constraints_json');
+        assert(d.nodes.some(n => n.node_code === 'P-301' && n.status === 'added'), 'P-301 应为新增');
+        assert(d.nodes.some(n => n.node_code === 'T-201' && n.status === 'removed'), 'T-201 应为缺失');
+      });
+
+      await t('S84-2 diffTopology：同工艺无差异 + 无位号节点排除并告警 + 同级别报错', () => {
+        const d = scaleupSvc84.diffTopology(Number(projC), 'lab', 'prod');
+        assertEq(d.summary.node_added + d.summary.node_removed + d.summary.node_changed, 0, '同工艺应无节点差异');
+        assertEq(d.summary.edge_added + d.summary.edge_removed + d.summary.edge_changed, 0, '同工艺应无管线差异');
+        assert(d.warnings.some(w => /无位号/.test(w)), '应对无位号节点告警');
+        let threw = false;
+        try { scaleupSvc84.diffTopology(Number(projC), 'lab', 'lab'); } catch (e) { threw = true; }
+        assert(threw, '相同级别对比应报错');
+      });
+    }
+  }
+
+  // ══ S86 V4.0 C5 设备健康经济损失诊断（退化代理量 / 缺数据降级） ═══════════════
+  section('S86 V4.0 C5 设备健康经济损失诊断（退化代理量 / 缺数据降级）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let lossSvc86 = null;
+    try { ({ equipmentLossService: lossSvc86 } = require(path.join(R, 'dist/services/equipment-loss-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !lossSvc86 || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S86 C5 依赖缺失');
+    } else {
+      const stamp86 = Date.now();
+      const fEnergy86 = 's86_energy_' + stamp86;
+      const fNoBase86 = 's86_nobase_' + stamp86;
+      const tk86 = taskRepo.createTask({ task_name: 'S86设备损失任务', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S86', target_summary: 'equipment loss' });
+      const da86 = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk86.id, 'S86A', 'S86装置区', 0);
+      const sg86 = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk86.id, da86.lastInsertRowid, 'S86S', 'S86工段', 0);
+      const un86 = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk86.id, sg86.lastInsertRowid, 'S86U', 'S86换热器', 'heat-exchanger', 0);
+      const node86 = graphRepo.addNode({ displayName: 'S86换热器', nodeType: 'unit', nodeCode: 'E-S86', x: 0, y: 0 });
+      const nodeNoBase86 = graphRepo.addNode({ displayName: 'S86无基线设备', nodeType: 'unit', nodeCode: 'E-S86-NB', x: 10, y: 10 });
+
+      zdb.prepare('UPDATE econ_price_books SET is_active = 0').run();
+      const book86 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S86账套','CNY',1)").run().lastInsertRowid;
+      zdb.prepare("INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES ('s86_power','energy','S86电力','kWh')").run();
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book86, 's86_power', 0.5, 'kWh');
+      zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit, safe_range_min, safe_range_max) VALUES (?,?,?,?,?,?)')
+        .run(fEnergy86, 'S86电耗率', 'power', 'kWh/h', null, null);
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run(fEnergy86, 's86_power', 'consume');
+      zdb.prepare('INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code) VALUES (?,?)').run(node86.node_id, fEnergy86);
+      zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, setpoint_value, unit) VALUES (?,?,?,?,?,?,?,?)')
+        .run(tk86.id, sg86.lastInsertRowid, un86.lastInsertRowid, fEnergy86, 'S86电耗率', 130, 100, 'kWh/h');
+
+      zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit) VALUES (?,?,?,?)')
+        .run(fNoBase86, 'S86无基线电耗', 'power', 'kWh/h');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run(fNoBase86, 's86_power', 'consume');
+      zdb.prepare('INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code) VALUES (?,?)').run(nodeNoBase86.node_id, fNoBase86);
+      zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)')
+        .run(tk86.id, sg86.lastInsertRowid, un86.lastInsertRowid, fNoBase86, 'S86无基线电耗', 130, 'kWh/h');
+
+      await t('S86-1 estimateForNode：能耗高于基线折算每日损失', () => {
+        const res = lossSvc86.estimateForNode(tk86.id, node86.node_id);
+        assertEq(res.node_code, 'E-S86', '应返回节点位号');
+        assertGt(res.dailyLossCny, 0, '能耗上升应形成每日经济损失');
+        assertEq(res.dailyLossCny, 360, '损失=30kWh/h×0.5CNY/kWh×24h');
+        assert(res.basis.some(b => /能耗增量/.test(b)), 'basis 应记录折算依据');
+        assertEq(res.confidence, null, '无 ML 可信度时 confidence=null');
+      });
+
+      await t('S86-2 estimateForTask：缺基线节点返回 null 不崩', () => {
+        const rows = lossSvc86.estimateForTask(tk86.id);
+        const nb = rows.find(r => r.node_code === 'E-S86-NB');
+        assertNotNull(nb, '应包含缺基线节点');
+        assertEq(nb.dailyLossCny, null, '缺基线不臆测损失');
+        assert(nb.basis.some(b => /缺少设定值|数据不足/.test(b)), '应说明数据不足原因');
+      });
+    }
+  }
+
+  // ══ S88 V4.0 D2 行业包经济段（导出剔价 / 导入落库打 pack_id / 老包兼容）═══
+  section('S88 V4.0 D2 行业包经济/放大模板段（红线：价格绝不入包）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let packSvc88 = null;
+    try { packSvc88 = require(path.join(R, 'dist/services/industry-pack-service')); } catch (e) { /* skip */ }
+    if (!zdb || !packSvc88) {
+      for (let _i = 0; _i < 3; _i++) skip('S88 依赖缺失');
+    } else {
+      const stamp88 = Date.now();
+      const pc88 = 'S88_PC_' + stamp88;
+      const fD = 's88_field_' + stamp88;
+      const iD = 's88_item_' + stamp88;
+      const eD = 's88_energy_' + stamp88;
+      const SECRET_PRICE = 987654.321;
+      const SECRET_BOOK = 'S88SECRETBOOK_' + stamp88;
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc88, 'S88行业包工艺');
+      zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code) VALUES (?,?,?)').run(fD, 'S88字段', pc88);
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run(iD, 'raw', 'S88原料', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run(fD, iD, 'consume');
+      zdb.prepare('INSERT OR REPLACE INTO econ_carbon_factors (energy_type, factor_kgco2_per_unit, unit, source) VALUES (?,?,?,?)').run(eD, 0.581, 'kWh', 'S88电网');
+      // 价格账套（C 级机密，必须绝不出现在导出包内）
+      const bookId88 = zdb.prepare('INSERT INTO econ_price_books (name, currency, is_active) VALUES (?, ?, 0)').run(SECRET_BOOK, 'CNY').lastInsertRowid;
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(bookId88, iD, SECRET_PRICE, 't');
+      // 放大模板来源
+      const proj88 = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES ('S88放大')").run().lastInsertRowid;
+      zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json) VALUES (?,?,?,?)').run(proj88, 'lab', pc88, JSON.stringify({ volume_m3: 1 }));
+      zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json) VALUES (?,?,?,?)').run(proj88, 'prod', pc88, JSON.stringify({ volume_m3: 10 }));
+
+      await t('S88-1 exportPack：经济/放大模板段落包，价格账套绝不入包', () => {
+        const pack = packSvc88.exportPack(zdb, { pack_name: 'S88导出' }, { processCode: pc88 });
+        const econ = pack.payload.economics;
+        assertNotNull(econ, 'payload 应含 economics 段');
+        assert((econ.items || []).some(i => i.item_code === iD), 'economics.items 应含经济条目');
+        assert((econ.field_links || []).some(l => l.field_code === fD && l.item_code === iD), 'economics.field_links 应含字段绑定');
+        assert((econ.carbon_factors || []).some(c => c.energy_type === eD), 'economics.carbon_factors 应含碳因子');
+        const st = pack.payload.scaleup_template;
+        assertNotNull(st, 'payload 应含 scaleup_template 段');
+        assert((st.levels || []).length >= 2, 'scaleup_template 应含 lab/prod 规模基准');
+        // 红线：序列化后绝不含价格值 / 账套名 / 价格字段名
+        const text = packSvc88.serializePack(pack);
+        assert(text.indexOf(String(SECRET_PRICE)) === -1, '导出包绝不含价格数值');
+        assert(text.indexOf('987654') === -1, '导出包绝不含价格数值片段');
+        assert(text.indexOf(SECRET_BOOK) === -1, '导出包绝不含价格账套名');
+        assert(text.indexOf('unit_price') === -1, '导出包绝不含 unit_price 字段');
+        // 往返 sha256 校验
+        const parsed = packSvc88.parsePackFile(text);
+        assert((parsed.payload.economics.items || []).some(i => i.item_code === iD), '往返后 economics 应保留');
+      });
+
+      await t('S88-2 importPack：经济段落库打 pack_id，恶意注入价格被忽略', () => {
+        const iX = 's88imp_item_' + stamp88;
+        const eX = 's88imp_energy_' + stamp88;
+        const fX = 's88imp_field_' + stamp88;
+        const pack = {
+          manifest: { pack_id: 's88pack_' + stamp88, pack_name: 'S88导入', industry: 'x', version: '1.1', created_by: 't', schema_version: 1 },
+          payload: {
+            economics: {
+              items: [{ item_code: iX, item_type: 'raw', name: 'S88导入原料', default_unit: 't' }],
+              carbon_factors: [{ energy_type: eX, factor_kgco2_per_unit: 0.5, unit: 'kWh', source: 't' }],
+              field_links: [{ field_code: fX, item_code: iX, link_role: 'consume' }],
+              // 恶意注入价格（PackEconomics 无此段，importPack 只读 items/carbon_factors/field_links）
+              prices: [{ book_id: 999, item_code: iX, unit_price: 55555 }],
+              price_books: [{ name: 'INJECTED', currency: 'CNY' }]
+            },
+            // 顶层恶意注入价格账套（同样应被忽略）
+            econ_prices: [{ book_id: 999, item_code: iX, unit_price: 55555 }]
+          }
+        };
+        const priceBefore = zdb.prepare('SELECT COUNT(*) AS n FROM econ_prices').get().n;
+        const bookBefore = zdb.prepare('SELECT COUNT(*) AS n FROM econ_price_books').get().n;
+        const r = packSvc88.importPack(zdb, pack, { strategy: 'skip', packId: 's88pack_' + stamp88 });
+        assert(r.ok, 'importPack 应成功：' + (r.error || ''));
+        assertEq((r.sections.econ_items || {}).inserted, 1, '经济条目应插入 1');
+        assertEq((r.sections.carbon_factors || {}).inserted, 1, '碳因子应插入 1');
+        assertEq((r.sections.econ_field_links || {}).inserted, 1, '字段绑定应插入 1');
+        const itRow = zdb.prepare('SELECT pack_id FROM econ_items WHERE item_code=?').get(iX);
+        assertEq(itRow.pack_id, 's88pack_' + stamp88, '经济条目应打 pack_id 溯源');
+        // 红线：价格账套零变化（注入被忽略）
+        assertEq(zdb.prepare('SELECT COUNT(*) AS n FROM econ_prices').get().n, priceBefore, 'econ_prices 不受注入影响');
+        assertEq(zdb.prepare('SELECT COUNT(*) AS n FROM econ_price_books').get().n, bookBefore, 'econ_price_books 不受注入影响');
+      });
+
+      await t('S88-3 老 v1.0 包（无 economics 段）仍可导入；scaleup_template 落 app_settings', () => {
+        // 老包：仅字段字典，无 economics/scaleup_template —— 向后兼容不崩
+        const oldPack = {
+          manifest: { pack_id: 's88old_' + stamp88, pack_name: 'S88老包', industry: 'x', version: '1.0', created_by: 't', schema_version: 1 },
+          payload: { field_dictionary: [{ field_code: 's88old_f_' + stamp88, field_name: '老字段', unit: null, field_category: null, standard_field_type: null, sensitivity_level: 'medium', safe_range_min: null, safe_range_max: null, description: null }] }
+        };
+        const r1 = packSvc88.importPack(zdb, oldPack, { strategy: 'skip', packId: 's88old_' + stamp88 });
+        assert(r1.ok, '老包应可导入：' + (r1.error || ''));
+        assert(r1.sections.econ_items === undefined, '老包无经济段');
+        // scaleup_template 段落 app_settings
+        const tplPack = {
+          manifest: { pack_id: 's88tpl_' + stamp88, pack_name: 'S88模板', industry: 'x', version: '1.1', created_by: 't', schema_version: 1 },
+          payload: { scaleup_template: { levels: [{ level: 'lab', scale_basis_json: '{"volume_m3":1}' }], suggested_fields: ['f1'] } }
+        };
+        const r2 = packSvc88.importPack(zdb, tplPack, { strategy: 'skip', packId: 's88tpl_' + stamp88 });
+        assert(r2.ok, '模板包应可导入：' + (r2.error || ''));
+        assertEq((r2.sections.scaleup_template || {}).inserted, 1, 'scaleup_template 应写入');
+        const setRow = zdb.prepare("SELECT setting_value FROM app_settings WHERE setting_key='pack_scaleup_template'").get();
+        assertNotNull(setRow, 'scaleup_template 应落 app_settings');
+        assert(setRow.setting_value.indexOf('volume_m3') !== -1, 'app_settings 应含模板内容');
+      });
+    }
+  }
+
   // ══ S87 V4.0 D1 沙盘培训（沙箱门禁 / 会话 / 动作 / 评分） ═══════════════
   section('S87 V4.0 D1 沙盘培训（沙箱门禁 / 会话 / 动作 / 评分）');
   {

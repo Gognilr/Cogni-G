@@ -247,6 +247,41 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 
 > 按 CLAUDE.md Rule 7：每完成一项在此追加（功能编号 + 改动文件 + 验证结果 + 遗留），并同步 list.md 状态。
 
+### 2026-07-03 · D2 行业工艺包管理增强（Opus 4.8）
+
+**背景**：勘误 E-1——无 industry_pack_* 三表，真实机制 = `.cgpack`（manifest + payload + SHA256）+ 各知识表 pack_id 溯源。本项按真实机制给 payload 增两可选段。**安全红线：价格账套（econ_prices/econ_price_books）= C 级机密，绝不入包。**
+
+**改动文件**：
+- **DDL**：`src/main/db-migrations.ts` 新增 v8 —— 给 `econ_items`/`econ_field_links`/`econ_carbon_factors` 加 `pack_id` 溯源列（ALTER，V4.0 新表走版本化迁移）。**econ_prices/econ_price_books 不加此列、不入包。**
+- **序列化**：`src/services/industry-pack-service.ts` `PackPayload` 增两可选段——`economics: { items, carbon_factors, field_links }`（**绝不含价格**）+ `scaleup_template: { levels, suggested_fields }`；新增 `PackEconItem`/`PackCarbonFactor`/`PackEconFieldLink`/`PackEconomics`/`PackScaleupTemplate` 类型。老包缺段按空处理（向后兼容，sha256 自然覆盖新段）。
+- **导出** `exportPack`：经济段只查 `econ_items`/`econ_carbon_factors`/`econ_field_links` 三表（按工艺过滤字段绑定与条目），**代码层根本不查 econ_prices/econ_price_books**（红线落到调用面）；放大模板段按 processCode 从 `scaleup_levels` 派生 level→scale_basis + econ 关联字段作 suggested_fields。
+- **导入** `importPack`：事务内新增经济段 upsert（items/carbon_factors/field_links，打 pack_id，冲突策略沿用 skip/overwrite、onlyIfEmpty）+ 放大模板段落 `app_settings.pack_scaleup_template`（无专属表，仿 baseline_formulas forward-compat）。**纵深防御：只读 economics 的三个已知子段，即便包内恶意注入 prices/price_books/econ_prices 也一律忽略。**
+- **IPC/前端**：`src/main/ipc/industry-pack.ts` `countSections` 增经济/放大条目计数；`src/renderer/pages/page-process-graph.js` 导入预览列出经济条目/碳因子/经济字段绑定/放大模板级别数 + 「含经济模型/含放大模板」徽标 + 「价格账套为本地机密，绝不入包」提示。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 D2 文案；`test/run-tests.js` 新增 S88 三例（**离线**：导出经济/放大段且序列化文本**绝不含价格值/账套名/unit_price**；导入落库打 pack_id + 恶意注入价格被忽略（econ_prices/price_books 表零变化）；老 v1.0 包向后兼容 + scaleup_template 落 app_settings）。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **511/0/14**（S88-1~3 全过，跳过均为 ml_server 离线在线段）+ i18n:check 缺失 0 + design:lint 通过（设计令牌违例 270 未增）。
+
+**遗留**：
+1. **卸载/升级生命周期未实现**：源码核查确认当前行业包机制**仅导入/导出，无 uninstall/removePack 落点**（全库 grep 零命中）；故经济段的"卸载只删 pack_id 匹配条目"无处挂载——pack_id 列已就位，待将来包卸载功能落地时可直接用。
+2. scaleup_template 导入仅落 app_settings（forward-compat），未做"一键套用为新放大项目"的消费端；属可选增强。
+3. C1 备注的出包前 Fable 5 二次安全评审建议：D2 是价格红线关键改动，出包前建议对 exportPack/importPack 的经济段 diff 做一次人工安全复核（S88-1 已自动化断言序列化无价格泄漏）。
+
+### 2026-07-03 · B5 三级图谱拓扑差异对比（Opus 4.8）
+
+**背景**：B 模块收官项。跨工艺（lab/pilot/prod）node_id 各异，故拓扑对比以**位号 node_code** 为稳定标识（边以两端位号 + 介质为键），符合铁律#8 位号语义。
+
+**改动文件**：
+- **服务**：`src/services/scaleup-service.ts` 新增 `diffTopology(projectId, levelA, levelB)`（只读不落库）。各级取绑定工艺 `graphRepository.listAllNodes(pc)` + `listAllEdges()`（按节点归属过滤）；**节点**按 node_code 集合差，changed 逐项比 `node_type/equipment_class/physical_constraints_json/class_attrs_json`（后两者经键排序 canonicalJson 稳定比对）；**边**按 `(from_code, to_code, medium)` 集合差，changed 比 `design_pressure/design_temperature/flow_quantity`；无位号节点排除并 loud warn；端点无位号的边跳过。返回 nodes/edges 差异列表 + summary 六计数 + warnings。
+- **IPC/preload**：`src/main/ipc/scaleup.ts` 新增 `scaleup:diffTopology`（只读免 token）；`src/main/preload.ts` 暴露 `window.api.scaleup.diffTopology(projectId, levelA, levelB)`。
+- **前端**：`src/renderer/pages/page-scaleup-center.js` 新增「拓扑差异」Tab——基准/对比级别选择 + 对比按钮 + summary 计数徽标 + 节点差异清单 + 管线差异清单，状态色标（新增绿 `success` / 缺失红 `danger` / 变化黄 `warning`），变化属性逐项列 `field: from → to`；warnings 常驻。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 B5 文案；`test/run-tests.js` 新增 S84 两例（**纯 DB**：造两工艺图谱差异 → 验证节点/管线 added/removed/changed 计数、R-101 变化含 physical_constraints_json；同工艺无差异 + 无位号节点排除告警 + 同级别报错）。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 **506/0/14**（S84-1~2 全过，跳过均为 ml_server 离线在线段）+ i18n:check 缺失 0 + design:lint 通过（设计令牌违例 270 未增）。
+
+**遗留**：
+1. **X6 双画布可视化未做**：施工卡前端描述的"左右双画布高亮"依赖 `page-process-graph.js`（392KB）只读画布渲染抽为可复用模块（技术债 W2-4），本轮以色标差异清单达成 DoD（差集正确 + 变化属性逐项列出）；双画布随 W2-4 拆分单列（届时消费同一 `diffTopology` 结果着色即可）。
+2. 节点变化仅比对四个语义关键属性（类型/类目/物理约束/类属性），坐标 x/y/z 等纯视觉属性不计入差异（避免噪声）。
+
 ### 2026-07-03 · B3 放大风险量化评估（Opus 4.8）
 
 **背景**：B 模块第三环，依赖 B2（runScaleup 已落 predict_json 含 CI）。红线二：强制输出不确定性来源，越限为筛查提示非确定判定。
@@ -462,3 +497,18 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. D1 当前报告为本地沙箱训练复盘报告，未接正式 PDF/Word 报告导出；如后续接入 report 服务，仍应保持沙箱内落库与非生产写回。
 2. 页面中的后果推演依赖 A4 What-if；若任务没有可调工艺字段，会显示暂无可调整参数，不伪造演练数据。
+
+### 2026-07-03 · C5 设备健康经济损失诊断（Codex）
+
+**改动文件**：
+- **服务**：新增 `src/services/equipment-loss-service.ts`，提供 `estimateForNode(taskId,nodeId)` / `estimateForTask(taskId)`。服务复用 `equipment-health.ts` 的运行天数派生，按节点绑定测点读取当前任务工艺值；基线优先取 setpoint / average / T-1 / safe_range 中点，退化偏移经 `field_economics` 边际系数或激活账套能耗价格折算为每日损失。缺节点、缺测点、缺基线、缺系数时返回 `dailyLossCny:null` 和 basis，不臆测金额；`confidence` 在无 ML 可信度来源时保持 null。
+- **IPC/preload**：`src/main/ipc/econ.ts` 新增只读免 token 的 `econ:equipmentLoss(taskId)` / `econ:equipmentLossNode(taskId,nodeId)`；`src/main/preload.ts` 暴露 `window.api.econ.equipmentLoss()` / `equipmentLossNode()`。
+- **前端**：`src/renderer/pages/page-process-graph.js` 在节点属性面板新增「健康经济损失」卡，按最近任务/同工艺任务估算单节点损失并支持任务下拉切换；`src/renderer/pages/page-ml-monitor.js` 在服务状态页新增设备健康经济损失汇总卡，按任务展示 Top 损失与数据不足项；`src/renderer/pages/page-case-review.js` 在案例详情按关联任务附设备损失 Top 列表。
+- **i18n/测试**：`src/renderer/locales/en.js` 补齐 C5 页面文案；`test/run-tests.js` 新增 S86 两例，覆盖能耗高于基线时每日损失折算、缺基线节点 null 降级不崩。
+- **状态源**：`docs/V4.0/list.md` C5 更新为 ✅，总进度更新为 19/20，仅 D2 待领。
+
+**验证结果**：`npm run build` 通过；`npm test` = **508/0/14**（S86 两例全绿，ML 离线段按预期 skip）；`npm run i18n:check` 0 缺失/0 待译。最终完工门以本轮 `npm run verify` 为准。
+
+**遗留**：
+1. C5 当前为设备退化代理量的本地估算，只用于诊断排序和复盘辅助，不替代维修诊断、能效标定或财务正式损失核算。
+2. 置信度字段按规格预留；当前未读取 ML 可信度来源，保持 null，避免伪造模型置信度。

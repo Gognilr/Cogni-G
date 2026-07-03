@@ -170,4 +170,15 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
       return ipcErr('RISK_FAILED', (e as Error).message);
     }
   });
+
+  /** B5：三级图谱拓扑差异对比（只读，免 token） */
+  ipcMain.handle('scaleup:diffTopology', (_event, projectId: unknown, levelA: unknown, levelB: unknown) => {
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      return ipcOk(scaleupService.diffTopology(pid, String(levelA || ''), String(levelB || '')));
+    } catch (e) {
+      return ipcErr('DIFF_FAILED', (e as Error).message);
+    }
+  });
 }

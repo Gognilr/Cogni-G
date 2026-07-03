@@ -299,9 +299,46 @@ window.viewCaseDetail = async function(caseId) {
     if (c.review_summary) body += '<div class="detail-body-block is-primary"><div class="block-title">' + t('复盘摘要') + '</div><div class="block-content">' + _renderReviewSummary(c.review_summary) + '</div></div>';
     if (c.result_summary) body += window._detailBodyBlock(t('结果摘要'), escapeHtml(c.result_summary));
     if (c.deviation_summary) body += window._detailBodyBlock(t('偏差摘要'), escapeHtml(c.deviation_summary));
+    if (c.linked_task_id && window.api.econ && window.api.econ.equipmentLoss) {
+      try {
+        var lossRows = _caseUnwrap(await window.api.econ.equipmentLoss(parseInt(String(c.linked_task_id), 10))) || [];
+        body += window._detailBodyBlock(t('设备健康经济损失'), _renderCaseEquipmentLoss(lossRows));
+      } catch (_lossErr) {
+        body += window._detailBodyBlock(t('设备健康经济损失'), '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('损失估算暂不可用') + '</p>');
+      }
+    }
     showModal(t('案例复盘详情'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>', true);
   } catch (e) { showToast(t('获取案例详情失败'), 'error'); }
 };
+
+function _renderCaseEquipmentLoss(rows) {
+  var list = Array.isArray(rows) ? rows.slice() : [];
+  if (list.length === 0) {
+    return '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('暂无已绑定设备测点可估算') + '</p>';
+  }
+  list.sort(function(a, b) {
+    var av = parseFloat(String(a.dailyLossCny));
+    var bv = parseFloat(String(b.dailyLossCny));
+    return (isFinite(bv) ? bv : -1) - (isFinite(av) ? av : -1);
+  });
+  var html = '<table class="data-table" style="margin-top:4px;font-size:calc(11px * var(--font-scale))"><thead><tr>' +
+    '<th>' + t('设备') + '</th><th>' + t('退化代理') + '</th><th>' + t('估计损失/天') + '</th><th>' + t('依据') + '</th></tr></thead><tbody>';
+  list.slice(0, 5).forEach(function(row) {
+    var loss = parseFloat(String(row.dailyLossCny));
+    var basis = (row.basis || []).slice(0, 2).join('；');
+    html += '<tr>' +
+      '<td style="font-family:var(--font-mono)">' + escapeHtml(row.node_code || '-') + '</td>' +
+      '<td>' + escapeHtml(t(row.degradationKind || '健康偏移')) + '</td>' +
+      '<td style="font-family:var(--font-mono)">' + (isFinite(loss) ? escapeHtml(_caseFmtMoney(loss, 'CNY')) : '<span class="text-gray-500">' + t('数据不足') + '</span>') + '</td>' +
+      '<td>' + escapeHtml(basis || '-') + '</td>' +
+    '</tr>';
+  });
+  html += '</tbody></table>' +
+    '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:6px">' +
+      t('本结果为设备退化代理量折算的本地估算，仅供复盘排序。') +
+    '</p>';
+  return html;
+}
 
 // 问题#13：复盘摘要落库时存的是 deviationSummary 的 JSON 字符串（closed-loop-service
 // completeReview: review_summary = JSON.stringify(deviationSummary)），旧代码直接 escapeHtml

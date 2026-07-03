@@ -146,6 +146,7 @@ async function renderMLMonitor() {
   // 初始化 tab 各自需要的数据
   if (mlMonitorTab === 'status') {
     await mlRefreshTrainStatus();
+    await mlLoadEquipmentLossSummary();
   } else if (mlMonitorTab === 'analysis') {
     mlLoadClusterInfo();
   } else if (mlMonitorTab === 'dag') {
@@ -168,6 +169,7 @@ window.mlSwitchTab = async function(tab) {
   _renderMlTabContent();
   if (tab === 'status') {
     await mlRefreshTrainStatus();
+    await mlLoadEquipmentLossSummary();
   } else if (tab === 'analysis') {
     mlLoadClusterInfo();
   } else if (tab === 'history') {
@@ -268,10 +270,82 @@ function _buildStatusTabHtml() {
           '<div class="loading"><div class="spinner"></div><p>' + t('正在获取训练状态…') + '</p></div>' +
         '</div>'
     }) +
+    gwPanel({
+      title: t('设备健康经济损失'),
+      actions: '<button class="btn btn-outline btn-sm" onclick="mlLoadEquipmentLossSummary()">' + t('刷新') + '</button>',
+      body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('按任务汇总设备退化代理量折算的每日经济损失') + '</div>' +
+        '<div id="mlEquipmentLossPanel">' +
+          '<div class="loading"><div class="spinner"></div><p>' + t('正在加载损失估算…') + '</p></div>' +
+        '</div>'
+    }) +
     // 指标角色配置已迁移到「高级分析 → 指标 Schema」独立 Tab（_buildSchemaTabHtml）。
     // 服务状态 Tab 仅保留日常高频内容（工艺选择 / 训练状态 / 启动训练）。
     ''
   );
+}
+
+function _mlUnwrapIpc(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+  return res;
+}
+
+function _mlFmtLossMoney(v) {
+  var n = parseFloat(String(v));
+  if (!isFinite(n)) return '-';
+  return 'CNY ' + n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+async function mlLoadEquipmentLossSummary(taskIdRaw) {
+  var panel = document.getElementById('mlEquipmentLossPanel');
+  if (!panel) return;
+  panel.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + t('正在加载损失估算…') + '</p></div>';
+  try {
+    var tr = await window.api.task.list({ limit: 30, offset: 0 });
+    var tasks = (tr && tr.tasks) ? tr.tasks : (Array.isArray(tr) ? tr : []);
+    if (tasks.length === 0) {
+      panel.innerHTML = gwEmpty({ icon: 'health', title: t('暂无任务可估算') });
+      return;
+    }
+    var selectedId = parseInt(String(taskIdRaw || tasks[0].id), 10);
+    if (!isFinite(selectedId)) selectedId = parseInt(String(tasks[0].id), 10);
+    var rows = _mlUnwrapIpc(await window.api.econ.equipmentLoss(selectedId)) || [];
+    var measured = rows.filter(function(r) { return parseFloat(String(r.dailyLossCny)) > 0; });
+    measured.sort(function(a, b) { return parseFloat(String(b.dailyLossCny)) - parseFloat(String(a.dailyLossCny)); });
+    var total = measured.reduce(function(sum, row) { return sum + parseFloat(String(row.dailyLossCny)); }, 0);
+    var opts = tasks.map(function(task) {
+      var id = parseInt(String(task.id), 10);
+      return '<option value="' + id + '"' + (id === selectedId ? ' selected' : '') + '>' +
+        escapeHtml('[' + (task.task_code || ('#' + id)) + '] ' + (task.task_name || '')) + '</option>';
+    }).join('');
+    var html = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
+      '<select class="gw-select" style="min-width:260px" onchange="mlLoadEquipmentLossSummary(this.value)">' + opts + '</select>' +
+      '<span class="gw-tag warning">' + icon('alert-triangle', { size: 12 }) + ' ' + t('估算') + '</span>' +
+      '<span class="mono-num" style="font-weight:700;color:var(--color-status-warning)">' + escapeHtml(_mlFmtLossMoney(total)) + ' / ' + t('天') + '</span>' +
+    '</div>';
+    if (rows.length === 0) {
+      html += gwEmpty({ icon: 'health', title: t('该任务暂无已绑定设备测点') });
+    } else {
+      html += '<div class="table-wrapper" style="max-height:220px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
+        '<th>' + t('设备') + '</th><th>' + t('退化代理') + '</th><th>' + t('估计损失/天') + '</th><th>' + t('依据') + '</th></tr></thead><tbody>';
+      rows.slice(0, 8).forEach(function(row) {
+        var loss = parseFloat(String(row.dailyLossCny));
+        var basis = (row.basis || []).slice(0, 2).join('；');
+        html += '<tr>' +
+          '<td class="mono-num">' + escapeHtml(row.node_code || '-') + '</td>' +
+          '<td>' + escapeHtml(t(row.degradationKind || '健康偏移')) + '</td>' +
+          '<td class="mono-num">' + (isFinite(loss) ? '<span style="color:var(--color-status-warning)">' + escapeHtml(_mlFmtLossMoney(loss)) + '</span>' : '<span class="text-gray-500">' + t('数据不足') + '</span>') + '</td>' +
+          '<td style="max-width:420px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(basis) + '">' + escapeHtml(basis || '-') + '</td>' +
+        '</tr>';
+      });
+      html += '</tbody></table></div>' +
+        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' +
+          t('设备健康经济损失为本地估算，仅用于诊断排序；缺基线/缺系数时显示数据不足。') +
+        '</div>';
+    }
+    panel.innerHTML = html;
+  } catch (e) {
+    panel.innerHTML = '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('损失估算加载失败：') + (e.message || '')) + '</div>';
+  }
 }
 
 // ── Tab：指标 Schema（#20 延伸：从「服务状态」拆出为高级分析独立页签）─────────────

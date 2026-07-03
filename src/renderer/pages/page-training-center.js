@@ -53,7 +53,7 @@ function _trainingRenderLocked() {
   return '<div class="page-container flex-col h-full" style="gap:12px">' +
     '<div class="gw-card" style="padding:18px">' +
       '<div style="display:flex;align-items:flex-start;gap:12px">' +
-        '<div class="gw-icon-box">' + icon('flask-conical', { size: 20 }) + '</div>' +
+        '<div style="display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;background:var(--surface-hover);color:var(--accent);flex-shrink:0">' + icon('flask-conical', { size: 20 }) + '</div>' +
         '<div style="flex:1">' +
           '<div style="font-weight:800;font-size:var(--text-lg)">' + escapeHtml(t('沙箱未启用')) + '</div>' +
           '<div class="text-gray-500" style="margin-top:6px">' + escapeHtml(t('沙盘演练只在训练沙箱中运行，训练记录落在沙箱数据目录，不影响生产库。')) + '</div>' +

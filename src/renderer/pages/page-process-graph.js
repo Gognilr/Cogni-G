@@ -1082,6 +1082,13 @@ async function _pgSelectNode(nodeId) {
     // ── 关联边区 ─────────────────────────────────────────────────────────────
     '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5);margin-bottom:8px">' + t('关联边') + '</div>' +
     _pgDetailEdges(nodeId) +
+    '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin:12px 0"></div>' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+      '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' + t('健康经济损失') + '</span>' +
+    '</div>' +
+    '<div id="pgLossCard_' + safeId + '">' +
+      '<div class="loading" style="padding:8px"><div class="spinner" style="width:16px;height:16px"></div></div>' +
+    '</div>' +
     // ── 操作周期区（P0-A3，仅周期设备类型）─────────────────────────────────────
     (_PG_CYCLE_CAPABLE_TYPES.indexOf(nd.node_type) !== -1
       ? '<div style="height:1px;background:var(--color-border-subtle,rgba(255,255,255,0.04));margin:12px 0"></div>' +
@@ -1109,6 +1116,7 @@ async function _pgSelectNode(nodeId) {
 
   // 异步加载测点列表并填充
   await _pgLoadInspectorMetrics(nodeId);
+  await _pgLoadInspectorLoss(nodeId, nd);
   // P0-A3：周期设备额外加载"操作周期"卡片
   if (_PG_CYCLE_CAPABLE_TYPES.indexOf(nd.node_type) !== -1) {
     await _pgLoadInspectorCycles(nodeId, nd);
@@ -1162,6 +1170,87 @@ function _pgDetailEdges(nodeId) {
   }).join('') +
   (edges.length > 8 ? '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:4px">' + t('… 共 ') + edges.length + t(' 条边') + '</div>' : '');
 }
+
+function _pgUnwrapIpc(res) {
+  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+  return res;
+}
+
+function _pgFmtMoney(v) {
+  var n = parseFloat(String(v));
+  if (!isFinite(n)) return '-';
+  return 'CNY ' + n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+async function _pgLoadInspectorLoss(nodeId, nd) {
+  var box = document.getElementById('pgLossCard_' + nodeId);
+  if (!box) return;
+  try {
+    var tr = await window.api.task.list({ limit: 30, offset: 0 });
+    var tasks = (tr && tr.tasks) ? tr.tasks : (Array.isArray(tr) ? tr : []);
+    if (nd && nd.process_code) {
+      var sameProc = tasks.filter(function(task) { return task.process_code === nd.process_code; });
+      if (sameProc.length > 0) tasks = sameProc;
+    }
+    if (tasks.length === 0) {
+      box.innerHTML = '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);padding:8px">' +
+        t('暂无可用于估算的任务') + '</div>';
+      return;
+    }
+    var first = tasks[0];
+    box.innerHTML = _pgBuildLossTaskSelect(nodeId, tasks, first.id) +
+      '<div id="pgLossResult_' + nodeId + '" style="margin-top:6px"></div>';
+    await pgRefreshNodeLoss(nodeId, first.id);
+  } catch (e) {
+    box.innerHTML = '<div style="font-size:calc(11px * var(--font-scale));color:var(--danger);padding:8px">' +
+      escapeHtml(t('损失估算加载失败：') + (e.message || '')) + '</div>';
+  }
+}
+
+function _pgBuildLossTaskSelect(nodeId, tasks, selectedId) {
+  var options = tasks.map(function(task) {
+    var id = parseInt(String(task.id), 10);
+    var text = '[' + (task.task_code || ('#' + id)) + '] ' + (task.task_name || '');
+    return '<option value="' + id + '"' + (id === selectedId ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
+  }).join('');
+  return '<select class="gw-select" style="width:100%;font-size:calc(11px * var(--font-scale))" onchange="pgRefreshNodeLoss(\'' + escapeHtml(nodeId) + '\', this.value)">' +
+    options + '</select>';
+}
+
+window.pgRefreshNodeLoss = async function(nodeId, taskIdRaw) {
+  var result = document.getElementById('pgLossResult_' + nodeId);
+  if (!result) return;
+  var taskId = parseInt(String(taskIdRaw), 10);
+  if (!isFinite(taskId)) {
+    result.innerHTML = '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);padding:8px">' + t('请选择任务') + '</div>';
+    return;
+  }
+  result.innerHTML = '<div class="loading" style="padding:8px"><div class="spinner" style="width:14px;height:14px"></div></div>';
+  try {
+    var row = _pgUnwrapIpc(await window.api.econ.equipmentLossNode(taskId, nodeId));
+    if (!row) throw new Error(t('无估算结果'));
+    var loss = parseFloat(String(row.dailyLossCny));
+    var lossHtml = isFinite(loss)
+      ? '<span class="mono-num" style="color:var(--color-status-warning);font-weight:700">' + escapeHtml(_pgFmtMoney(loss)) + '</span>'
+      : '<span style="color:var(--color-text-muted,#5C6A7F)">' + t('数据不足') + '</span>';
+    var basis = (row.basis || []).slice(0, 3).map(function(b) {
+      return '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);line-height:1.5">· ' + escapeHtml(b) + '</div>';
+    }).join('');
+    result.innerHTML = '<div style="padding:8px;border-radius:6px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.25)">' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+        '<span style="display:inline-flex;align-items:center;gap:5px;font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' +
+          icon('alert-triangle', { size: 13 }) + t('估计损失') + '</span>' +
+        '<span>' + lossHtml + '<span style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"> / ' + t('天') + '</span></span>' +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-regular,#94A1B5);margin-top:4px">' + escapeHtml(t(row.degradationKind || '健康偏移')) + '</div>' +
+      '<div style="margin-top:4px">' + basis + '</div>' +
+      '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:4px">' + t('估算结果，仅供诊断排序') + '</div>' +
+    '</div>';
+  } catch (e) {
+    result.innerHTML = '<div style="font-size:calc(11px * var(--font-scale));color:var(--danger);padding:8px">' +
+      escapeHtml(t('估算失败：') + (e.message || '')) + '</div>';
+  }
+};
 
 function _pgCloseDetailPanel() {
   var panel = document.getElementById('pgDetailPanel');
@@ -3590,13 +3679,19 @@ window.pgImportIndustryPack = async function() {
 
     // 2. 构建预览摘要文本
     var rows = '';
-    var sectionLabels = { area_defs: t('区域定义'), stage_defs: t('工段定义'), field_dictionary: t('字段字典'), equipment_classes: t('设备类目'), graph_nodes: t('图谱节点'), graph_edges: t('图谱连线'), node_metrics: t('测点绑定'), constraint_rules: t('约束规则'), industrial_limits: t('物理极值'), product_defs: t('产品定义'), raw_material_catalog: t('原料目录') };
+    var sectionLabels = { area_defs: t('区域定义'), stage_defs: t('工段定义'), field_dictionary: t('字段字典'), equipment_classes: t('设备类目'), graph_nodes: t('图谱节点'), graph_edges: t('图谱连线'), node_metrics: t('测点绑定'), constraint_rules: t('约束规则'), industrial_limits: t('物理极值'), product_defs: t('产品定义'), raw_material_catalog: t('原料目录'), econ_items: t('经济条目'), carbon_factors: t('碳排因子'), econ_field_links: t('经济字段绑定'), scaleup_levels: t('放大模板级别') };
     Object.keys(sectionLabels).forEach(function(k) {
       if (sections[k] > 0) rows += '<tr><td style="padding:3px 8px;color:var(--color-text-muted)">' + escapeHtml(sectionLabels[k]) + '</td><td style="padding:3px 8px;text-align:right;font-weight:600">' + sections[k] + '</td></tr>';
     });
+    var hasEcon = (sections.econ_items > 0 || sections.carbon_factors > 0 || sections.econ_field_links > 0);
+    var hasScaleup = (sections.scaleup_levels > 0);
+    var badges = '';
+    if (hasEcon) badges += '<span class="gw-tag" style="margin-right:6px">' + t('含经济模型') + '</span>';
+    if (hasScaleup) badges += '<span class="gw-tag">' + t('含放大模板') + '</span>';
     var html =
       '<p style="margin:0 0 10px;color:var(--color-text-primary)">' + t('包名：') + '<strong>' + escapeHtml(manifest.pack_name || '-') + '</strong></p>' +
       '<p style="margin:0 0 10px;color:var(--color-text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(manifest.pack_id || '') + ' · v' + escapeHtml(manifest.version || '1.0') + '</p>' +
+      (badges ? '<p style="margin:0 0 10px">' + badges + '<span style="color:var(--color-text-muted);font-size:calc(11px * var(--font-scale));margin-left:6px">' + t('（价格账套为本地机密，绝不入包）') + '</span></p>' : '') +
       (manifest.process_code ? '<p style="margin:0 0 10px;color:var(--color-accent-cyan,#06b6d4);font-size:calc(12px * var(--font-scale))">工艺：' + escapeHtml(manifest.process_code) + '</p>' : '') +
       '<table style="width:100%;border-collapse:collapse;font-size:calc(12px * var(--font-scale))">' + rows + '</table>' +
       '<p style="margin:12px 0 0;font-size:calc(11px * var(--font-scale));color:var(--color-text-muted)">' + t('冲突策略：跳过（不覆盖同主键已存在的条目）') + '</p>';
