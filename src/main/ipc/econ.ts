@@ -396,6 +396,18 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /** O3#6：利润不确定性蒙特卡洛传播（P10–P90 利润区间，只读本地计算，免 token） */
+  ipcMain.handle('econ:marginalImpactDistribution', (_event, recommendationId: unknown, opts?: unknown) => {
+    const rid = parseInt(String(recommendationId), 10);
+    if (!isFinite(rid)) return ipcErr('INVALID_PARAM', 'recommendationId 不合法');
+    const o = (opts && typeof opts === 'object') ? opts as { samples?: number; seed?: number } : undefined;
+    try {
+      return ipcOk(economicCalcService.marginalImpactDistribution(rid, o));
+    } catch (e) {
+      return ipcErr('CALC_FAILED', (e as Error).message);
+    }
+  });
+
   /** A4：What-if 利润推演（只读本地计算 + predictEphemeral，不落库，免 token） */
   ipcMain.handle('econ:whatif', async (_event, input: unknown) => {
     if (!input || typeof input !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');

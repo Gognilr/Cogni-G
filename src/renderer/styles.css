@@ -879,6 +879,12 @@ tr:hover td { background: var(--bg-hover); }
 .tab:hover { color: var(--text-primary); }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
 
+/* gw-tabs：ui-components.gwTabs 统一 Tab（复用 .tabs/.tab 令牌，补 <button> 语义 + 徽标） */
+.gw-tabs > .tab { background: none; border: none; border-bottom: 2px solid transparent; font-family: inherit; font-weight: 500; }
+.gw-tabs > .tab[disabled] { opacity: 0.45; cursor: not-allowed; }
+.gw-tabs > .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 4px 4px 0 0; }
+.gw-tabs-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--bg-tertiary); color: var(--text-secondary); font-size: 0.85em; font-variant-numeric: tabular-nums; }
+
 .tree { font-size: calc(12px * var(--font-scale)); }
 .tree-item { padding: 6px 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: var(--radius-sm); transition: background 0.15s, border-color 0.15s, color 0.15s; }
 .tree-item:hover { background: var(--bg-hover); }
@@ -3711,6 +3717,10 @@ html[lang="en"] .sidebar-brand-text {
   font-weight: 600;
   color: #94A1B5;
 }
+/* gwField 辅助文案（提示 / 错误 / 必填星号） */
+.gw-field-hint { font-size: 11px; color: var(--text-muted); }
+.gw-field-error { font-size: 11px; color: var(--danger); }
+.gw-field-req { color: var(--danger); }
 
 .tree-list {
   list-style: none;

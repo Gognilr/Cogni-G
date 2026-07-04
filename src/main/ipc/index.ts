@@ -34,6 +34,7 @@ import { registerDiagHandlers } from './diag';
 import { registerHazopHandlers } from './hazop';
 import { registerMocHandlers } from './moc';
 import { registerCollabHandlers } from './collab';
+import { registerDemoHandlers } from './demo';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -108,4 +109,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerMocHandlers(ctx);
   // V5.0 V5-9：离线协作包（collab:* 命名空间，导出/导入需 collab.import token，admin-only）
   registerCollabHandlers(ctx);
+  // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 demo.manage token + admin，status 只读免 token）
+  registerDemoHandlers(ctx);
 }

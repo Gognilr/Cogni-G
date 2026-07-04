@@ -75,10 +75,33 @@ export interface MarginalImpactField {
   fieldName: string | null;
   currentValue: number | null;
   suggestedValue: number | null;
+  /** O3#6：建议目标值的不确定区间下/上界（来自建议 suggested_range 或 evidence ci，用于蒙特卡洛传播）。 */
+  suggestedLow?: number | null;
+  suggestedHigh?: number | null;
   delta: number | null;
   coefficient: number | null;
   currency: string;
   impact: number | null;
+  basis: string[];
+}
+
+/**
+ * O3#6：利润不确定性分布（把建议目标值的 CI 蒙特卡洛传播过经济边际公式，
+ * 输出 P10–P90 利润区间而非单点毛利）。接 ML 认知/偶然分解——区间来自 ML 预测的
+ * 目标带（evidence ci），无带时回退建议 suggested_range；均无则分布退化为单点。
+ */
+export interface MarginalImpactDistribution {
+  recommendationId: number;
+  taskId: number;
+  currency: string;
+  point_delta_profit: number | null;   // 单点（midpoint）估计，= marginalImpact.deltaProfit
+  p10: number | null;
+  p50: number | null;
+  p90: number | null;
+  mean: number | null;
+  std: number | null;
+  samples_used: number;                 // 实际蒙特卡洛采样数（0 = 无区间，分布退化）
+  has_uncertainty: boolean;             // 是否有字段带不确定区间
   basis: string[];
 }
 
@@ -118,6 +141,8 @@ interface MarginalTarget {
   fieldCode: string;
   currentValue: number | null;
   suggestedValue: number | null;
+  suggestedLow?: number | null;   // O3#6：建议目标值不确定区间下界
+  suggestedHigh?: number | null;  // O3#6：建议目标值不确定区间上界
 }
 
 /** 单位归一（与 llm-tool-registry.normUnit 同口径）：小写、去空白、℃→c、去 °、²³→23 */
@@ -442,6 +467,8 @@ export class EconomicCalcService {
         fieldName: fieldRow ? (fieldRow.field_name || null) : null,
         currentValue,
         suggestedValue,
+        suggestedLow: target.suggestedLow ?? null,
+        suggestedHigh: target.suggestedHigh ?? null,
         delta,
         coefficient: coeff ? coeff.value : null,
         currency: coeff ? (coeff.currency || 'CNY') : 'CNY',
@@ -467,6 +494,94 @@ export class EconomicCalcService {
       riskLevel: this.estimateImpactRisk(rec, basis),
       basis,
       fieldImpacts,
+    };
+  }
+
+  /**
+   * O3#6：利润不确定性蒙特卡洛传播。复用 marginalImpact 的字段级 delta×系数模型，
+   * 但把每个字段的建议目标值在其不确定区间 [suggestedLow, suggestedHigh] 内均匀采样，
+   * 逐样本重算 Σ(sample−current)×系数 得利润样本，输出 P10/P50/P90/均值/标准差。
+   * 无任一字段带区间 → 分布退化为单点（p10=p50=p90=point）。采样数限流 [200, 20000]。
+   * @param opts.samples 采样次数（默认 4000），opts.seed 固定随机种子（默认 0 → 可复现）。
+   */
+  marginalImpactDistribution(recommendationId: number, opts?: { samples?: number; seed?: number }): MarginalImpactDistribution {
+    const base = this.marginalImpact(recommendationId);
+    const basis: string[] = [];
+
+    // 可量化字段：有当前值 + 有系数（与单点口径一致）
+    const usable = base.fieldImpacts.filter(f => f.currentValue !== null && f.coefficient !== null);
+    const bands = usable.map(f => {
+      const lo = this.firstNumber(f.suggestedLow);
+      const hi = this.firstNumber(f.suggestedHigh);
+      const hasBand = lo !== null && hi !== null && hi > lo;
+      return { current: f.currentValue as number, coeff: f.coefficient as number, point: f.suggestedValue, lo, hi, hasBand };
+    });
+    const hasUncertainty = bands.some(b => b.hasBand);
+
+    if (!hasUncertainty) {
+      basis.push('无字段带不确定区间，利润分布退化为单点估计');
+      const p = base.deltaProfit;
+      return {
+        recommendationId: base.recommendationId, taskId: base.taskId,
+        currency: usable[0]?.currency || 'CNY',
+        point_delta_profit: p, p10: p, p50: p, p90: p, mean: p, std: p === null ? null : 0,
+        samples_used: 0, has_uncertainty: false, basis,
+      };
+    }
+
+    const N = Math.max(200, Math.min(20000, Math.floor(opts?.samples ?? 4000)));
+    const rnd = this.mulberry32((opts?.seed ?? 0) >>> 0 || 0x9e3779b9);
+    const samples: number[] = new Array(N);
+    for (let i = 0; i < N; i++) {
+      let profit = 0;
+      for (const b of bands) {
+        // 带区间字段在 [lo,hi] 均匀采样；无区间字段用点估计（缺则跳过，不臆造）
+        let sv: number | null;
+        if (b.hasBand) sv = (b.lo as number) + rnd() * ((b.hi as number) - (b.lo as number));
+        else sv = b.point;
+        if (sv === null) continue;
+        profit += (sv - b.current) * b.coeff;
+      }
+      samples[i] = profit;
+    }
+    samples.sort((a, b) => a - b);
+    const mean = samples.reduce((s, v) => s + v, 0) / N;
+    const variance = samples.reduce((s, v) => s + (v - mean) * (v - mean), 0) / N;
+    basis.push(`${bands.filter(b => b.hasBand).length} 个字段带不确定区间，均匀采样 ${N} 次传播`);
+
+    return {
+      recommendationId: base.recommendationId, taskId: base.taskId,
+      currency: usable[0]?.currency || 'CNY',
+      point_delta_profit: base.deltaProfit,
+      p10: this.roundMoney(this.quantileSorted(samples, 0.1)),
+      p50: this.roundMoney(this.quantileSorted(samples, 0.5)),
+      p90: this.roundMoney(this.quantileSorted(samples, 0.9)),
+      mean: this.roundMoney(mean),
+      std: this.roundMoney(Math.sqrt(Math.max(0, variance))),
+      samples_used: N,
+      has_uncertainty: true,
+      basis: [...base.basis, ...basis],
+    };
+  }
+
+  /** 已升序数组的线性插值分位数。 */
+  private quantileSorted(sorted: number[], q: number): number {
+    if (sorted.length === 0) return 0;
+    if (sorted.length === 1) return sorted[0];
+    const pos = Math.max(0, Math.min(1, q)) * (sorted.length - 1);
+    const lo = Math.floor(pos), hi = Math.ceil(pos);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+
+  /** mulberry32 确定性 PRNG（固定种子 → 可复现，供离线回归断言）。 */
+  private mulberry32(seed: number): () => number {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
 
@@ -563,6 +678,8 @@ export class EconomicCalcService {
         fieldCode: actionField,
         currentValue: null,
         suggestedValue: this.midpoint(rec.suggested_range_min, rec.suggested_range_max),
+        suggestedLow: this.firstNumber(rec.suggested_range_min),
+        suggestedHigh: this.firstNumber(rec.suggested_range_max),
       });
     }
 
@@ -580,6 +697,8 @@ export class EconomicCalcService {
         if (existing) {
           if (existing.currentValue === null && target.currentValue !== null) existing.currentValue = target.currentValue;
           if (existing.suggestedValue === null && target.suggestedValue !== null) existing.suggestedValue = target.suggestedValue;
+          if (existing.suggestedLow == null && target.suggestedLow != null) existing.suggestedLow = target.suggestedLow;
+          if (existing.suggestedHigh == null && target.suggestedHigh != null) existing.suggestedHigh = target.suggestedHigh;
         } else if (target.currentValue !== null || target.suggestedValue !== null) {
           targets.set(target.fieldCode, target);
         }
@@ -603,6 +722,9 @@ export class EconomicCalcService {
       row.target_value, row.targetValue,
       row.new_value, row.newValue,
     ) ?? this.midpoint(row.suggested_range_min, row.suggested_range_max);
+    // O3#6：优先取 ML 预测目标带（ci_low/ci_high，认知+偶然合成区间），回退建议 range。
+    const suggestedLow = this.firstNumber(row.ci_low, row.ciLow, row.suggested_range_min, row.q10);
+    const suggestedHigh = this.firstNumber(row.ci_high, row.ciHigh, row.suggested_range_max, row.q90);
     return {
       fieldCode,
       currentValue: this.firstNumber(
@@ -612,6 +734,8 @@ export class EconomicCalcService {
         row.value,
       ),
       suggestedValue,
+      suggestedLow,
+      suggestedHigh,
     };
   }
 

@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
+import { nextBusinessCode } from './business-code-service';
 
 export interface SopParamRow {
   field_code: string;
@@ -71,10 +72,13 @@ export class SopService {
       footer: '本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核',
     };
     const title = `${task.task_code || ('TASK-' + task.id)} 标准作业指导书`;
-    const r = db.prepare(`
-      INSERT INTO sop_documents (title, process_code, golden_task_id, content_json, version, status, updated_at)
-      VALUES (?, ?, ?, ?, 1, 'draft', datetime('now'))
-    `).run(title, processCode, task.id, JSON.stringify(content));
+    const r = db.transaction(() => {
+      const code = nextBusinessCode('sop_documents', 'SOP');
+      return db.prepare(`
+        INSERT INTO sop_documents (code, title, process_code, golden_task_id, content_json, version, status, updated_at)
+        VALUES (?, ?, ?, ?, ?, 1, 'draft', datetime('now'))
+      `).run(code, title, processCode, task.id, JSON.stringify(content));
+    })();
     return { sopId: Number(r.lastInsertRowid) };
   }
 

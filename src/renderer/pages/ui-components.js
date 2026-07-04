@@ -540,4 +540,136 @@
   window.gwMoveNodeTooltip = _gwMoveNodeTooltip;
   window.gwHideNodeTooltip = _gwHideNodeTooltip;
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // O5 · 统一控件下沉（审查报告 3.3/3.4）
+  //   现状：4 套 Tab（pm-tab-btn / tab-btn / gw-btn 切换 / safety pill）、3 套表单控件
+  //   （form-group+form-input / gw-input+gw-select / …）、页面 gw-btn 与弹窗 btn 混用。
+  //   本组 = Opus 定调的唯一新增规范（gw-*）。组件 API 定于此，页面替换由后续 UI 任务执行。
+  //   全部「返回 HTML 字符串」，onclick 走 escapeHtml 整体转义（浏览器读属性时解码回真引号，
+  //   XSS 安全，见 app.js escapeHtml 补单引号转义注释），不再各页自造 _hzJs/_doeJs。
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * gwTabs — 统一 Tab 栏。复用 styles.css .tabs/.tab 设计令牌；<button role="tab"> 语义 +
+   * 键盘可达 + aria-selected（取代 safety-center 的 <div> 内联 pill 等四套自造）。
+   * @param {{tabs: Array<{key:string, label:string, disabled?:boolean, badge?:string|number}>,
+   *          active: string, onSelect: string, cls?:string}} opts
+   *   onSelect: 全局函数名字符串，点击以 tab.key 为唯一实参调用，如 'safetySwitchTab'。
+   * @returns {string} <div class="gw-tabs tabs" role="tablist">…</div>
+   */
+  function gwTabs(opts) {
+    opts = opts || {};
+    var tabs = opts.tabs || [];
+    var active = opts.active;
+    var fn = String(opts.onSelect || '');
+    var btns = tabs.map(function (tb) {
+      var isActive = tb.key === active;
+      var badge = (tb.badge != null && tb.badge !== '')
+        ? '<span class="gw-tabs-badge">' + _esc(String(tb.badge)) + '</span>' : '';
+      // 整体转义处理器：属性内 &quot; 被浏览器解码回 " → 得到 fn("key")，杜绝引号逃逸
+      var handler = fn + '(' + JSON.stringify(String(tb.key)) + ')';
+      var onclick = (tb.disabled || !fn) ? '' : ' onclick="' + _esc(handler) + '"';
+      return '<button type="button" role="tab" class="tab' + (isActive ? ' active' : '') + '"' +
+        ' aria-selected="' + (isActive ? 'true' : 'false') + '"' +
+        (tb.disabled ? ' disabled aria-disabled="true"' : '') + onclick + '>' +
+        _esc(_t(tb.label)) + badge + '</button>';
+    }).join('');
+    return '<div class="gw-tabs tabs' + (opts.cls ? ' ' + opts.cls : '') + '" role="tablist">' + btns + '</div>';
+  }
+  window.gwTabs = gwTabs;
+
+  /**
+   * gwButton — 统一按钮（gw-btn 家族为唯一新增规范，取代页面 gw-btn / 弹窗 btn 混用）。
+   * @param {{label:string, variant?:'primary'|'outline'|'danger'|'success'|'ghost'|'default',
+   *          icon?:string, onclick?:string, id?:string, type?:string, disabled?:boolean,
+   *          title?:string, attrs?:string}} o
+   *   onclick = JS 处理器表达式（开发者常量，如 'doeCreateCampaign()'），非用户数据。
+   * @returns {string} <button class="gw-btn …">
+   */
+  function gwButton(o) {
+    o = o || {};
+    var v = o.variant || 'default';
+    var cls = (v === 'outline') ? 'gw-btn-outline'
+      : 'gw-btn' + (v && v !== 'default' ? ' ' + v : '');
+    var ic = o.icon ? _icon(o.icon, { size: 14 }) + ' ' : '';
+    return '<button type="' + _esc(o.type || 'button') + '" class="' + cls + '"' +
+      (o.id ? ' id="' + _esc(o.id) + '"' : '') +
+      (o.title ? ' title="' + _esc(_t(o.title)) + '"' : '') +
+      (o.disabled ? ' disabled' : '') +
+      (o.onclick ? ' onclick="' + _esc(o.onclick) + '"' : '') +
+      (o.attrs ? ' ' + o.attrs : '') + '>' +
+      ic + _esc(_t(o.label)) + '</button>';
+  }
+  window.gwButton = gwButton;
+
+  /**
+   * gwInput — 文本/数值输入（gw-input）。数值场景用 type:'number'（配合 parseFloat，规则#4）。
+   * @param {{id?:string, name?:string, type?:string, value?:string|number, placeholder?:string,
+   *          step?:string|number, min?:string|number, max?:string|number, disabled?:boolean,
+   *          cls?:string, attrs?:string}} o
+   * @returns {string} <input class="gw-input …">
+   */
+  function gwInput(o) {
+    o = o || {};
+    var a = '';
+    if (o.id) a += ' id="' + _esc(o.id) + '"';
+    if (o.name) a += ' name="' + _esc(o.name) + '"';
+    a += ' type="' + _esc(o.type || 'text') + '"';
+    if (o.value != null && o.value !== '') a += ' value="' + _esc(o.value) + '"';
+    if (o.placeholder) a += ' placeholder="' + _esc(_t(o.placeholder)) + '"';
+    if (o.step != null) a += ' step="' + _esc(o.step) + '"';
+    if (o.min != null) a += ' min="' + _esc(o.min) + '"';
+    if (o.max != null) a += ' max="' + _esc(o.max) + '"';
+    if (o.disabled) a += ' disabled';
+    if (o.attrs) a += ' ' + o.attrs;
+    return '<input class="gw-input' + (o.cls ? ' ' + o.cls : '') + '"' + a + '>';
+  }
+  window.gwInput = gwInput;
+
+  /**
+   * gwSelect — 下拉（gw-select）。用于工艺码/字段码等应"选而非打"的场景（审查报告 2.1/2.2）。
+   * @param {{id?:string, name?:string, value?:string, disabled?:boolean, cls?:string, attrs?:string,
+   *          placeholder?:string, options: Array<{value:string,label:string}|string>}} o
+   *   placeholder 存在时插一条 value="" 的禁用占位项（无选中值时呈未选态）。
+   * @returns {string} <select class="gw-select …">
+   */
+  function gwSelect(o) {
+    o = o || {};
+    var cur = (o.value == null) ? '' : String(o.value);
+    var opts = (o.options || []).map(function (op) {
+      var isObj = op && typeof op === 'object';
+      var val = isObj ? String(op.value) : String(op);
+      var lab = isObj ? String(op.label != null ? op.label : op.value) : String(op);
+      return '<option value="' + _esc(val) + '"' + (val === cur ? ' selected' : '') + '>' + _esc(lab) + '</option>';
+    });
+    if (o.placeholder != null) {
+      opts.unshift('<option value=""' + (cur === '' ? ' selected' : '') + ' disabled>' + _esc(_t(o.placeholder)) + '</option>');
+    }
+    var a = '';
+    if (o.id) a += ' id="' + _esc(o.id) + '"';
+    if (o.name) a += ' name="' + _esc(o.name) + '"';
+    if (o.disabled) a += ' disabled';
+    if (o.attrs) a += ' ' + o.attrs;
+    return '<select class="gw-select' + (o.cls ? ' ' + o.cls : '') + '"' + a + '>' + opts.join('') + '</select>';
+  }
+  window.gwSelect = gwSelect;
+
+  /**
+   * gwField — 表单字段容器（label 在上、控件在下，复用 .form-group-gw）。统一新页表单范式。
+   * @param {{label?:string, control:string, hint?:string, error?:string, required?:boolean, htmlFor?:string}} o
+   *   control = 已组装的控件 HTML（gwInput/gwSelect/textarea 等）。
+   * @returns {string} <div class="form-group-gw">…</div>
+   */
+  function gwField(o) {
+    o = o || {};
+    var lbl = o.label
+      ? '<label' + (o.htmlFor ? ' for="' + _esc(o.htmlFor) + '"' : '') + '>' + _esc(_t(o.label)) +
+        (o.required ? ' <span class="gw-field-req" aria-hidden="true">*</span>' : '') + '</label>'
+      : '';
+    var hint = o.hint ? '<div class="gw-field-hint">' + _esc(_t(o.hint)) + '</div>' : '';
+    var err = o.error ? '<div class="gw-field-error">' + _esc(o.error) + '</div>' : '';
+    return '<div class="form-group-gw">' + lbl + (o.control || '') + hint + err + '</div>';
+  }
+  window.gwField = gwField;
+
 })();

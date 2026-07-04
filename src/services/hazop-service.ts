@@ -1,4 +1,5 @@
 import { getDatabase } from '../main/database';
+import { nextBusinessCode } from './business-code-service';
 
 // ── V5.0 V5-1 · HAZOP 辅助分析 ─────────────────────────────────────────────
 // 定位：选装置区 → 按图谱/规则自动生成 HAZOP 分析底稿（节点×参数×引导词矩阵），
@@ -7,6 +8,7 @@ import { getDatabase } from '../main/database';
 
 export interface HazopStudy {
   id: number;
+  code: string | null;
   title: string;
   process_code: string;
   area_code: string | null;
@@ -162,9 +164,10 @@ export class HazopService {
 
     const now = new Date().toISOString();
     const tx = db.transaction(() => {
+      const code = nextBusinessCode('hazop_studies', 'HAZOP');
       const studyRes = db.prepare(
-        'INSERT INTO hazop_studies (title, process_code, area_code, status, created_at) VALUES (?, ?, ?, ?, ?)'
-      ).run(ttl, pc, ac, 'draft', now);
+        'INSERT INTO hazop_studies (code, title, process_code, area_code, status, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(code, ttl, pc, ac, 'draft', now);
       const studyId = Number(studyRes.lastInsertRowid);
 
       const insertRow = db.prepare(`

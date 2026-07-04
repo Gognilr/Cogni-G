@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
+import { nextBusinessCode } from './business-code-service';
 
 type Acquisition = 'ei' | 'explore' | 'auto';
 type Sense = 'maximize' | 'minimize';
@@ -14,6 +15,7 @@ export interface DoeCampaignInput {
 
 export interface DoeCampaign {
   id: number;
+  code: string | null;
   name: string;
   process_code: string;
   objective: string;
@@ -55,10 +57,14 @@ export class DoeService {
     if (!name) throw new Error('实验战役名称不能为空');
     if (!processCode) throw new Error('process_code 不能为空');
     if (!objective) throw new Error('优化目标字段不能为空');
-    const r = getDatabase().prepare(`
-      INSERT INTO doe_campaigns (name, process_code, objective, sense, note)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(name, processCode, objective, sense, input.note ? String(input.note) : null);
+    const db = getDatabase();
+    const r = db.transaction(() => {
+      const code = nextBusinessCode('doe_campaigns', 'DOE');
+      return db.prepare(`
+        INSERT INTO doe_campaigns (code, name, process_code, objective, sense, note)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(code, name, processCode, objective, sense, input.note ? String(input.note) : null);
+    })();
     return { id: Number(r.lastInsertRowid) };
   }
 

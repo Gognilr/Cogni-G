@@ -513,6 +513,7 @@ contextBridge.exposeInMainWorld('api', {
     snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
     listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
+    marginalImpactDistribution: (recommendationId: number, opts?: { samples?: number; seed?: number }) => ipcRenderer.invoke('econ:marginalImpactDistribution', recommendationId, opts),
     whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
     whatifFields:   (taskId: number) => ipcRenderer.invoke('econ:whatifFields', taskId),
     listAlternatives:     (itemCode?: string) => ipcRenderer.invoke('econ:listAlternatives', itemCode),
@@ -550,6 +551,7 @@ contextBridge.exposeInMainWorld('api', {
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
     assessEcon: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessEcon', params, token),
     assessRisk: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessRisk', params, token),
+    globalSensitivity: (params: unknown)              => ipcRenderer.invoke('scaleup:globalSensitivity', params),
     diffTopology: (projectId: number, levelA: string, levelB: string) => ipcRenderer.invoke('scaleup:diffTopology', projectId, levelA, levelB),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
@@ -613,6 +615,12 @@ contextBridge.exposeInMainWorld('api', {
     preview:      (filePath: string)                                        => ipcRenderer.invoke('collab:preview', filePath),
     commitImport: (filePath: string, resolutions?: unknown, token?: string) => ipcRenderer.invoke('collab:commitImport', filePath, resolutions, token),
     log:          ()                                                        => ipcRenderer.invoke('collab:log'),
+  },
+  // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 Capability Token op=demo.manage + admin，status 只读免 token）
+  demo: {
+    status:  ()                => ipcRenderer.invoke('demo:status'),
+    install: (token?: string)  => ipcRenderer.invoke('demo:install', token),
+    clear:   (token?: string)  => ipcRenderer.invoke('demo:clear', token),
   },
   // P0-B3：化验报告（LIMS）模板解析（写操作需 Capability Token op=historian.import）
   labReport: {

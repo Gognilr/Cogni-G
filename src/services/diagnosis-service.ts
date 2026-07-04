@@ -14,6 +14,7 @@ import { mlBridgeService } from './ml-bridge-service';
 
 const MAX_DEPTH = 4;               // 反向 BFS 深度上限
 const WEAK_SAMPLE_THRESHOLD = 5;   // sample_count 总和 < 5 → weak_evidence
+const NOISY_OR_LEAK = 0.03;        // O3#5：noisy-OR 背景泄漏项（未被任何根因覆盖的症状仍有极小背景概率）
 
 type CategoryGroup = 'causal' | 'temperature' | 'pressure' | 'quality';
 
@@ -45,7 +46,9 @@ export interface DiagPath {
 
 export interface DiagRoot {
   name: string;
-  score: number;                // 各症状最强路径强度之和
+  score: number;                // 各症状最强路径强度之和（保留兼容，非主排序键）
+  posterior: number;            // O3#5：noisy-OR 后验 P(根因|症状组合)，归一到 [0,1]，主排序键
+  coveredSymptoms: number;      // 该根因经因果网可达的观测症状数（越多结论越锐利）
   paths: DiagPath[];            // 命中的最强路径链（每症状一条）
   sampleCount: number;          // 命中路径逐边 sample_count 总和
   weakEvidence: boolean;        // sampleCount < 5
@@ -62,6 +65,7 @@ export interface SimilarCase {
 export interface DiagnoseResult {
   roots: DiagRoot[];
   paths_found: boolean;         // 因果网是否有任何可用路径
+  method: 'noisy_or' | 'none';  // O3#5：noisy_or=有因果边、后验排序；none=无边，仅案例检索
   degraded_reason: string | null;
   similar: {
     available: boolean;
@@ -187,11 +191,41 @@ export class DiagnosisService {
       const score = paths.reduce((acc, p) => acc + p.strength, 0);
       let sampleCount = 0;
       for (const p of paths) for (const e of p.edges) sampleCount += e.sample_count;
-      roots.push({ name, score, paths, sampleCount, weakEvidence: sampleCount < WEAK_SAMPLE_THRESHOLD });
+      roots.push({
+        name, score, posterior: 0, coveredSymptoms: bySymptom.size,
+        paths, sampleCount, weakEvidence: sampleCount < WEAK_SAMPLE_THRESHOLD,
+      });
     }
-    roots.sort((a, b) => b.score - a.score);
+
+    // O3#5：noisy-OR 后验 P(根因|症状组合)。把每个根因对每个观测症状的最强路径强度 a∈[0,1]
+    // 视作 noisy-OR 激活概率，叠加背景泄漏 leak；根因对全部观测症状的联合似然
+    //   L(R) = ∏_s [1 - (1 - a_{R,s})·(1 - leak)]（未覆盖症状按 leak 惩罚 → 症状越多结论越锐利）；
+    // 均匀先验下 softmax 归一得后验。诚实性：无因果边→无根因（method='none'，回退案例检索）；
+    // sampleCount 小的根因仍标 weakEvidence（后验高但证据薄，UI 应并列展示）。
+    if (roots.length > 0 && clean.length > 0) {
+      const logL = new Map<string, number>();
+      for (const r of roots) {
+        const bySymptom = rootMap.get(r.name)!;
+        let acc = 0;
+        for (const sym of clean) {
+          const path = bySymptom.get(sym);
+          const a = path ? Math.max(0, Math.min(1, path.strength)) : 0;
+          const pSym = 1 - (1 - a) * (1 - NOISY_OR_LEAK);
+          acc += Math.log(Math.max(pSym, 1e-9));
+        }
+        logL.set(r.name, acc);
+      }
+      const maxLog = Math.max(...logL.values());
+      let denom = 0;
+      const expv = new Map<string, number>();
+      for (const r of roots) { const e = Math.exp((logL.get(r.name) ?? -Infinity) - maxLog); expv.set(r.name, e); denom += e; }
+      for (const r of roots) r.posterior = denom > 0 ? Math.round((expv.get(r.name)! / denom) * 10000) / 10000 : 0;
+    }
+    // 主排序按后验，后验并列再按原始强度分（保留可解释性）
+    roots.sort((a, b) => b.posterior - a.posterior || b.score - a.score);
 
     const pathsFound = roots.length > 0;
+    const method: DiagnoseResult['method'] = pathsFound ? 'noisy_or' : 'none';
     const degradedReason = pathsFound ? null : '因果网暂无相关边，仅供参考案例检索';
 
     // 相似案例：本地 case-review 关键词检索兜底 + ML similar_episodes（数值序列型，
@@ -199,7 +233,7 @@ export class DiagnosisService {
     const similar = await this.findSimilarCases(clean);
 
     // 轻量会话日志（免 token 写，口径=decision_snapshots）
-    const results = { roots, paths_found: pathsFound, degraded_reason: degradedReason };
+    const results = { roots, paths_found: pathsFound, method, degraded_reason: degradedReason };
     const ins = db.prepare(
       `INSERT INTO diagnosis_sessions (symptoms_json, results_json) VALUES (?, ?)`
     ).run(JSON.stringify(clean), JSON.stringify(results));
@@ -207,6 +241,7 @@ export class DiagnosisService {
     return {
       roots,
       paths_found: pathsFound,
+      method,
       degraded_reason: degradedReason,
       similar,
       sessionId: Number(ins.lastInsertRowid),

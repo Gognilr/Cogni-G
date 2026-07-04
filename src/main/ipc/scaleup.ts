@@ -171,6 +171,22 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /** O3#2②：Morris 全局敏感度筛查（只读，不落库，免 token；内部 predictEphemeral 限流 ≤200 次调用） */
+  ipcMain.handle('scaleup:globalSensitivity', async (_event, params: unknown) => {
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(await scaleupService.assessGlobalSensitivity(params as {
+        run_id?: number;
+        fields?: unknown;
+        trajectories?: unknown;
+        step_fraction?: unknown;
+        seed?: unknown;
+      }));
+    } catch (e) {
+      return ipcErr('SENSITIVITY_FAILED', (e as Error).message);
+    }
+  });
+
   /** B5：三级图谱拓扑差异对比（只读，免 token） */
   ipcMain.handle('scaleup:diffTopology', (_event, projectId: unknown, levelA: unknown, levelB: unknown) => {
     const pid = parseInt(String(projectId), 10);

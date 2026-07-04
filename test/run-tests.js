@@ -6260,6 +6260,106 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S111 V4/V5 整改 O1（业务单据号 code 列 + graph_snapshots prev_sha256 哈希链）══
+  section('S111 O1 单据号列 + MOC 快照哈希链');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let mocSvc = null;
+    try { ({ mocService: mocSvc } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !mocSvc) {
+      for (let _i = 0; _i < 2; _i++) skip('S111 依赖缺失');
+    } else {
+      await t('S111-1 四张业务主表补 code 列 + 唯一索引，graph_snapshots 补 prev_sha256 列', () => {
+        const hasCol = (tbl, col) => zdb.prepare(`PRAGMA table_info(${tbl})`).all().some(c => c.name === col);
+        ['moc_requests', 'hazop_studies', 'sop_documents', 'doe_campaigns'].forEach(tbl => {
+          assert(hasCol(tbl, 'code'), `${tbl} 应有 code 列`);
+          const uniq = zdb.prepare(`PRAGMA index_list(${tbl})`).all().filter(i => i.unique && /_code$/.test(i.name));
+          assert(uniq.length >= 1, `${tbl} 应有 code 唯一索引`);
+        });
+        assert(hasCol('graph_snapshots', 'prev_sha256'), 'graph_snapshots 应有 prev_sha256 列');
+      });
+
+      await t('S111-2 同工艺连续快照形成 prev_sha256 哈希链（首张 genesis=NULL）', () => {
+        const pc = 'S111_PC_' + Date.now();
+        zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'S111 工艺');
+        const c1 = mocSvc.createRequest({ title: 'S111-A', process_code: pc, requester: 'tester' });
+        const s1 = mocSvc.getSnapshot(c1.before_snapshot_id);
+        assertEq(s1.prev_sha256, null, '每工艺首张快照 prev_sha256 应为 NULL');
+        const c2 = mocSvc.createRequest({ title: 'S111-B', process_code: pc, requester: 'tester' });
+        const s2 = mocSvc.getSnapshot(c2.before_snapshot_id);
+        assertEq(s2.prev_sha256, s1.sha256, '第二张快照 prev_sha256 应链到第一张 sha256');
+        zdb.prepare("DELETE FROM moc_requests WHERE process_code = ?").run(pc);
+        zdb.prepare("DELETE FROM graph_snapshots WHERE process_code = ?").run(pc);
+      });
+    }
+  }
+
+  // ══ S112 V4/V5 整改 G8（四表服务层业务单据号生成器）══
+  section('S112 G8 四表服务层业务单据号生成器');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let mocSvc = null, hazopSvc = null, sopSvc = null, doeSvc = null, gbRepo = null;
+    try { ({ mocService: mocSvc } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
+    try { ({ hazopService: hazopSvc } = require(path.join(R, 'dist/services/hazop-service'))); } catch (e) { /* skip */ }
+    try { ({ sopService: sopSvc } = require(path.join(R, 'dist/services/sop-service'))); } catch (e) { /* skip */ }
+    try { ({ doeService: doeSvc } = require(path.join(R, 'dist/services/doe-service'))); } catch (e) { /* skip */ }
+    try { ({ goldenBatchRepository: gbRepo } = require(path.join(R, 'dist/repositories/golden-batch-repository'))); } catch (e) { /* skip */ }
+    if (!zdb || !mocSvc || !hazopSvc || !sopSvc || !doeSvc || !gbRepo || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 2; _i++) skip('S112 依赖缺失');
+    } else {
+      const day112 = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const seq112 = code => parseInt(String(code).split('-').pop(), 10);
+      const assertCode112 = (code, prefix) => {
+        assert(new RegExp('^' + prefix + '-' + day112 + '-\\d{3,}$').test(code), `${prefix} code 格式错误: ${code}`);
+      };
+
+      await t('S112-1 MOC/DOE create 写入 PREFIX-YYYYMMDD-NNN 且同日递增', () => {
+        const pc = 'S112_PC_' + Date.now();
+        zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'S112 工艺');
+        const m1 = mocSvc.createRequest({ title: 'S112 MOC A', process_code: pc, requester: 'tester' });
+        const m2 = mocSvc.createRequest({ title: 'S112 MOC B', process_code: pc, requester: 'tester' });
+        const mr1 = zdb.prepare('SELECT code FROM moc_requests WHERE id=?').get(m1.id);
+        const mr2 = zdb.prepare('SELECT code FROM moc_requests WHERE id=?').get(m2.id);
+        assertCode112(mr1.code, 'MOC');
+        assertCode112(mr2.code, 'MOC');
+        assertEq(seq112(mr2.code), seq112(mr1.code) + 1, 'MOC 当天序号应递增');
+
+        const d1 = doeSvc.createCampaign({ name: 'S112 DOE A', process_code: pc, objective: 's112_obj', sense: 'maximize' });
+        const d2 = doeSvc.createCampaign({ name: 'S112 DOE B', process_code: pc, objective: 's112_obj', sense: 'maximize' });
+        const dr1 = zdb.prepare('SELECT code FROM doe_campaigns WHERE id=?').get(d1.id);
+        const dr2 = zdb.prepare('SELECT code FROM doe_campaigns WHERE id=?').get(d2.id);
+        assertCode112(dr1.code, 'DOE');
+        assertCode112(dr2.code, 'DOE');
+        assertEq(seq112(dr2.code), seq112(dr1.code) + 1, 'DOE 当天序号应递增');
+      });
+
+      await t('S112-2 HAZOP/SOP create 写入 PREFIX-YYYYMMDD-NNN', () => {
+        const stamp = Date.now();
+        const pc = 'S112_HS_' + stamp;
+        zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'S112 HAZOP/SOP 工艺');
+
+        const fieldCode = 's112_temp_' + stamp;
+        zdb.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, standard_field_type, unit, field_category) VALUES (?, 'S112温度', ?, 'temperature', 'C', 'process')").run(fieldCode, pc);
+        const node = graphRepo.addNode({ displayName: 'S112 节点', nodeCode: 'S112-N1', nodeType: 'unit', processCode: pc, parentAreaCode: 'A112' });
+        graphRepo.bindMetric({ node_id: node.node_id, field_code: fieldCode, sort_order: 0, is_external_send: 1 });
+        const hz = hazopSvc.generateStudy(pc, 'A112', 'S112 HAZOP');
+        const hzRow = zdb.prepare('SELECT code FROM hazop_studies WHERE id=?').get(hz.studyId);
+        assertCode112(hzRow.code, 'HAZOP');
+
+        const tk = taskRepo.createTask({ task_name:'S112黄金批次', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S112', target_summary:'sop' });
+        zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(pc, tk.id);
+        const da = zdb.prepare("INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, 'A112', 'S112装置区', 0)").run(tk.id);
+        const sg = zdb.prepare("INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, 'S112S', 'S112工段', 0)").run(tk.id, da.lastInsertRowid);
+        const un = zdb.prepare("INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, 'S112U', 'S112单元', 'unit', 0)").run(tk.id, sg.lastInsertRowid);
+        zdb.prepare("INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?, ?, ?, ?, 'S112温度', 88, 'C')").run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, fieldCode);
+        gbRepo.pin(tk.id, 'S112');
+        const sop = sopSvc.generateFromGolden(tk.id);
+        const sopRow = zdb.prepare('SELECT code FROM sop_documents WHERE id=?').get(sop.sopId);
+        assertCode112(sopRow.code, 'SOP');
+      });
+    }
+  }
+
   // ══ S98 V5.0 V5-9 离线协作包 ═══════════════════════════════════════════════
   section('S98 协作包（导出结构 / 敏感排除 / 防篡改 / hmac / 冲突覆盖 / 事务回滚）');
   {

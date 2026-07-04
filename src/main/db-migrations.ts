@@ -320,6 +320,69 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_collab_exchange_created ON collab_exchange_log(created_at)`,
     ],
   },
+  {
+    version: 15,
+    label: 'V4/V5 整改 O1：四张业务主表补业务单据号 code（PREFIX-YYYYMMDD-NNN）',
+    statements: [
+      // 审查报告 2.3：moc_requests/hazop_studies/sop_documents/doe_campaigns 仅有自增 id，
+      // 缺可引用的业务单据号（审批/追溯/外部审计索引键）。本迁移补 code 列 + 唯一索引，
+      // 存量行按 created_at 回填 PREFIX-YYYYMMDD-序号（见 run）；新建行由服务层生成器（G8）
+      // 按同一 canonical 格式落号——迁移在此定义唯一格式契约，服务层须复用不得另起一套。
+      // 唯一索引可与"存量先 NULL 后回填"并存：SQLite 视多个 NULL 为互异。
+      `ALTER TABLE moc_requests  ADD COLUMN code TEXT`,
+      `ALTER TABLE hazop_studies ADD COLUMN code TEXT`,
+      `ALTER TABLE sop_documents ADD COLUMN code TEXT`,
+      `ALTER TABLE doe_campaigns ADD COLUMN code TEXT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_moc_requests_code  ON moc_requests(code)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_hazop_studies_code ON hazop_studies(code)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_sop_documents_code ON sop_documents(code)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_doe_campaigns_code ON doe_campaigns(code)`,
+    ],
+    run: (db) => {
+      // 存量回填：PREFIX-YYYYMMDD-NNN（NNN=当日第 N 张，跨天从 001 重置）。
+      // 与服务层生成器（G8）共用同一格式——两处一旦分叉即出现两套编号真相源。
+      const backfill = (table: string, prefix: string): void => {
+        const rows = db.prepare(
+          `SELECT id, created_at FROM ${table} WHERE code IS NULL ORDER BY datetime(created_at) ASC, id ASC`
+        ).all() as Array<{ id: number; created_at: string | null }>;
+        const perDay: Record<string, number> = {};
+        const upd = db.prepare(`UPDATE ${table} SET code = ? WHERE id = ?`);
+        for (const r of rows) {
+          const day = String(r.created_at || '').slice(0, 10).replace(/-/g, '') || '00000000';
+          perDay[day] = (perDay[day] || 0) + 1;
+          upd.run(`${prefix}-${day}-${String(perDay[day]).padStart(3, '0')}`, r.id);
+        }
+      };
+      backfill('moc_requests', 'MOC');
+      backfill('hazop_studies', 'HAZOP');
+      backfill('sop_documents', 'SOP');
+      backfill('doe_campaigns', 'DOE');
+    },
+  },
+  {
+    version: 16,
+    label: 'V4/V5 整改 O1：graph_snapshots 补 prev_sha256 哈希链（MOC 快照防篡改，报告第十节#4）',
+    statements: [
+      // 与 decision_snapshots 同理：每张快照锚定"同工艺上一张快照的 sha256"，形成单向哈希链，
+      // 快照序列被删/改可被检出。genesis（每工艺首张）prev_sha256=NULL。
+      // 落库写入在 moc-service.takeSnapshot（本迁移仅补列 + 回填存量链）。
+      `ALTER TABLE graph_snapshots ADD COLUMN prev_sha256 TEXT`,
+    ],
+    run: (db) => {
+      // 存量回填：按 process_code 分组、id 升序，prev_sha256 = 前一张 sha256（首张=NULL）。
+      const rows = db.prepare(
+        `SELECT id, process_code, sha256 FROM graph_snapshots ORDER BY process_code ASC, id ASC`
+      ).all() as Array<{ id: number; process_code: string; sha256: string }>;
+      const upd = db.prepare(`UPDATE graph_snapshots SET prev_sha256 = ? WHERE id = ?`);
+      let curProc: string | null = null;
+      let prev: string | null = null;
+      for (const r of rows) {
+        if (r.process_code !== curProc) { curProc = r.process_code; prev = null; }
+        upd.run(prev, r.id);
+        prev = r.sha256;
+      }
+    },
+  },
 ];
 
 /**

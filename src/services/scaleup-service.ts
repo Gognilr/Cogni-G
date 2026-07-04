@@ -132,6 +132,25 @@ export interface SensitivityEntry {
   swing: number;
   rank: number;
 }
+/** O3#2②：Morris 全局敏感度单字段结果（mu*=全局重要度，sigma=非线性/交互指示）。 */
+export interface GlobalSensitivityEntry {
+  field_code: string;
+  base_value: number;
+  mu_star: number;   // 基本效应绝对值均值（越大越重要）
+  sigma: number;     // 基本效应标准差（大 ⇒ 非线性或与其他因子交互）
+  rank: number;
+}
+export interface GlobalSensitivityReport {
+  run_id: number;
+  method: 'morris';          // 全局筛查用 Morris 基本效应（Sobol 需 2N+2 评估/样本，本地 ML 限流下选 Morris）
+  fields: string[];
+  trajectories: number;      // 轨迹数 r
+  step_fraction: number;     // 每步相对扰动比例 Δ
+  model_calls: number;       // 实际 predictEphemeral 调用次数（= r×(k+1)，限流上限内）
+  entries: GlobalSensitivityEntry[];
+  available: boolean;        // ML 离线/无任务数据时 false（不崩）
+  warnings: string[];
+}
 export interface EquipmentRiskFlag {
   kind: 'edge_pressure' | 'edge_temperature' | 'node_temp_constraint' | 'substance_autoignition' | 'substance_flash';
   field_code: string;
@@ -1274,6 +1293,168 @@ export class ScaleupService {
     entries.sort((a, b) => b.swing - a.swing);
     entries.forEach((e, i) => { e.rank = i + 1; });
     return entries;
+  }
+
+  /**
+   * O3#2②：Morris 全局敏感度筛查（比 ±5% 单点扰动更能反映交互/非线性）。
+   * 沿 r 条随机轨迹做 OAT（one-at-a-time）步进，对每个字段收集基本效应
+   *   EE_i = [g(x + Δ·e_i) − g(x)] / Δ，g = 归一化目标响应（各目标 mean / 基线 mean 的均值）。
+   * mu* = mean(|EE|) 为全局重要度，sigma = std(EE) 指示非线性/交互。
+   * 限流红线：字段 ≤8、model_calls = r×(k+1) ≤ 200；ML 离线/无任务数据 → available=false 不崩。
+   * Sobol 需每样本 2N+2 次评估，本地 ML 预算下不划算，故选等价用途、更省评估的 Morris。
+   */
+  async assessGlobalSensitivity(params: {
+    run_id?: number;
+    fields?: unknown;
+    trajectories?: unknown;
+    step_fraction?: unknown;
+    seed?: unknown;
+  }): Promise<GlobalSensitivityReport> {
+    const db = getDatabase();
+    const runId = parseInt(String(params.run_id), 10);
+    if (!isFinite(runId)) throw new Error('run_id 不合法');
+    const run = db.prepare('SELECT * FROM scaleup_runs WHERE id = ?').get(runId) as ScaleupRunRow | undefined;
+    if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
+
+    const operatingPoint = this.parseOperatingPoint(run.operating_point_json);
+    const fields = this.normalizeSensitivityFields(params.fields, operatingPoint)
+      .filter(fc => { const bv = operatingPoint[fc]; return typeof bv === 'number' && isFinite(bv) && bv !== 0; });
+    if (fields.length === 0) throw new Error('未勾选可扰动的工况点字段（须为工况点内、非零数值字段）');
+    const k = fields.length;
+    if (k > 8) throw new Error('全局敏感度字段过多（>8）：Morris 采样成本 = 轨迹数×(字段数+1)，请 ≤8 个字段以限流');
+
+    const MAX_CALLS = 200;
+    let r = Math.max(2, Math.min(20, Math.floor(this.firstFiniteNum(params.trajectories, 5))));
+    while (r * (k + 1) > MAX_CALLS && r > 2) r--;
+    if (r * (k + 1) > MAX_CALLS) throw new Error(`采样预算超上限（${r * (k + 1)} > ${MAX_CALLS} 次 ML 调用），请减少字段或轨迹数`);
+    const stepFrac = Math.max(0.02, Math.min(0.5, this.firstFiniteNum(params.step_fraction, 0.1)));
+
+    const warnings: string[] = [];
+    let predictMeans: (o: Record<string, number>) => Promise<Record<string, number>>;
+    try {
+      predictMeans = await this.makePredictMeans(run);
+    } catch (e) {
+      return {
+        run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac,
+        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message],
+      };
+    }
+
+    const rnd = this.mulberry32((this.firstFiniteNum(params.seed, 0) >>> 0) || 0x1234abcd);
+    let calls = 0;
+    try {
+      // 目标基线（归一化分母）：工况点处各目标预测均值
+      const baseMeans = await predictMeans(operatingPoint); calls++;
+      const targetKeys = Object.keys(baseMeans).filter(tk => isFinite(baseMeans[tk]) && Math.abs(baseMeans[tk]) > 1e-9);
+      if (targetKeys.length === 0) {
+        warnings.push('无有效目标预测均值，无法归一化，全局敏感度不可用');
+        return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings };
+      }
+      const g = (means: Record<string, number>): number => {
+        let acc = 0, n = 0;
+        for (const tk of targetKeys) { const m = means[tk]; if (isFinite(m)) { acc += m / baseMeans[tk]; n++; } }
+        return n > 0 ? acc / n : 0;
+      };
+
+      const eeByField: Record<string, number[]> = {};
+      for (const fc of fields) eeByField[fc] = [];
+
+      for (let traj = 0; traj < r; traj++) {
+        // 轨迹随机起点：在工况点邻域小幅抖动（保证 +步长仍在合理带内）
+        const start: Record<string, number> = { ...operatingPoint };
+        for (const fc of fields) {
+          const bv = operatingPoint[fc];
+          start[fc] = bv + (rnd() * 2 - 1) * stepFrac * Math.abs(bv) * 0.5;
+        }
+        let cur = { ...start };
+        let gPrev = g(await predictMeans(cur)); calls++;
+        // 随机字段顺序做 OAT 步进
+        const order = this.shuffle(fields.slice(), rnd);
+        for (const fc of order) {
+          const bv = operatingPoint[fc];
+          const delta = stepFrac * Math.abs(bv);
+          const dir = rnd() < 0.5 ? -1 : 1;
+          const next = { ...cur, [fc]: cur[fc] + dir * delta };
+          const gNext = g(await predictMeans(next)); calls++;
+          // 归一化基本效应：Δg 对"相对扰动比例"求导（dir·stepFrac 为带符号相对步长）
+          const ee = (gNext - gPrev) / (dir * stepFrac);
+          eeByField[fc].push(ee);
+          cur = next; gPrev = gNext;
+        }
+      }
+
+      const entries: GlobalSensitivityEntry[] = fields.map(fc => {
+        const arr = eeByField[fc];
+        const muStar = arr.length ? arr.reduce((s, v) => s + Math.abs(v), 0) / arr.length : 0;
+        const mean = arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0;
+        const sigma = arr.length ? Math.sqrt(arr.reduce((s, v) => s + (v - mean) * (v - mean), 0) / arr.length) : 0;
+        return { field_code: fc, base_value: operatingPoint[fc], mu_star: Math.round(muStar * 10000) / 10000, sigma: Math.round(sigma * 10000) / 10000, rank: 0 };
+      });
+      entries.sort((a, b) => b.mu_star - a.mu_star);
+      entries.forEach((e, i) => { e.rank = i + 1; });
+
+      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, available: true, warnings };
+    } catch (e) {
+      warnings.push(`全局敏感度未完成：${(e as Error).message}`);
+      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings };
+    }
+  }
+
+  /** 从 from 级最近任务构建 predictEphemeral 均值函数（B3 敏感度与 O3 全局敏感度共用）。 */
+  private async makePredictMeans(run: ScaleupRunRow): Promise<(overrides: Record<string, number>) => Promise<Record<string, number>>> {
+    const db = getDatabase();
+    const fromLevel = db.prepare(
+      'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
+    ).get(run.project_id, run.from_level) as { process_code: string | null } | undefined;
+    const processCode = fromLevel && fromLevel.process_code ? fromLevel.process_code.trim() : '';
+    if (!processCode) throw new Error(`${run.from_level} 级未绑定工艺，无法做敏感度`);
+    const taskRow = db.prepare(
+      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
+    ).get(processCode) as { id: number } | undefined;
+    if (!taskRow) throw new Error(`工艺 ${processCode} 无任务数据，无法做敏感度`);
+    const taskDetail = processRepository.getTaskDetail(taskRow.id);
+    if (!taskDetail) throw new Error(`任务 #${taskRow.id} 详情读取失败`);
+    const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
+    return async (overrides: Record<string, number>): Promise<Record<string, number>> => {
+      const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
+      this.applyOverrides(ctx, overrides);
+      const out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: ctx });
+      let root: Record<string, unknown> = {};
+      try { root = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 空 */ }
+      const list = Array.isArray(root['predictions']) ? (root['predictions'] as Array<Record<string, unknown>>) : [];
+      const means: Record<string, number> = {};
+      for (const p of list) {
+        const fc = p['field_code'] as string | undefined;
+        const mean = typeof p['predicted_value'] === 'number' ? (p['predicted_value'] as number) : NaN;
+        if (fc && isFinite(mean)) means[fc] = mean;
+      }
+      return means;
+    };
+  }
+
+  private firstFiniteNum(v: unknown, fallback: number): number {
+    const n = parseFloat(String(v));
+    return isFinite(n) ? n : fallback;
+  }
+
+  /** Fisher–Yates 洗牌（用注入的 PRNG，保证可复现）。 */
+  private shuffle<T>(arr: T[], rnd: () => number): T[] {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  /** mulberry32 确定性 PRNG（固定种子 → Morris 轨迹可复现）。 */
+  private mulberry32(seed: number): () => number {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
 
   // ── B5 拓扑差异私有助手 ──────────────────────────────────────────────────
