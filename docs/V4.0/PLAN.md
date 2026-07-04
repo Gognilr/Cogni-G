@@ -527,3 +527,14 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 **遗留**：
 1. G4/G5 的入口与主进程写链路已补，自动化覆盖到 helper/handler 暴露与 UI 冒烟；真实样本≥100 的机理发现点击链路、原生保存对话框确认路径仍可在业务验收时手点。
 2. design:lint 仍会报告既有历史告警，但当前脚本为报告模式且完工门已通过；本轮未扩大处理历史视觉/XSS 启发式债务。
+
+### 2026-07-04 · 三经济任务类型补默认脱敏策略模板激活映射（Fable/Opus）
+
+**背景**：核查发现 V4.0 C2 三个价值优化任务类型（profit_max/energy_min/cost_min）虽有一对一提示词模板（seed-data.ts:263 起 8 套齐全），但脱敏策略模板侧无专属默认激活映射，运行时仅走 global 兜底。
+
+**改动文件**：
+- `src/services/seed-data.ts` · `initializeDefaultTemplateActivations()` 重构：①经典 5 类 + global 仍仅在激活表全空时播默认；②新增经济 3 类 → 工艺优化模板（process_adjustment）的一次性补种，用 `app_settings.seed_econ_strategy_activation_done` 标记幂等，老库升级也能拿到默认绑定，仅填空槽不覆盖用户改绑；③模板码解析改候选链（general_standard/tpl_general_desens 等两套种子码任一存在都能绑），修此前只认语义码在全新库上 tpl_* 码环境失配的隐患。
+
+**验证结果**：`npm run verify` 全绿——tsc 零错误 + 测试 560/0/16（ML 离线本轮 skip）+ i18n:check 0 缺失 + design:lint 报告模式通过。
+
+**遗留**：经济类敏感数据（价格/成本/毛利，C 级）本不进外发包，工艺优化模板兜底语义成立；如后续要更精细可再拆经济专属策略模板。

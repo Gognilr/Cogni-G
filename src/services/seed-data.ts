@@ -1039,25 +1039,52 @@ function initializeDefaultStrategyTemplates(): void {
  */
 function initializeDefaultTemplateActivations(): void {
   try {
-    if (auditRepository.listTemplateActivations().length > 0) return; // 用户/系统已有映射，不动
     const created = auditRepository.listStrategyTemplates();
     if (created.length === 0) return; // 尚无模板可绑
     const idByCode = new Map<string, number>();
     for (const tpl of created) idByCode.set(tpl.template_code, tpl.id);
-    // task_type → 默认模板 code（语义最贴切）
-    const defaults: Array<[string, string]> = [
-      ['target_achievement', 'quality_prediction'],   // 目标达成 → 质量预测分析
-      ['current_optimization', 'process_adjustment'],  // 当前优化 → 工艺优化分析
-      ['raw_material_reverse', 'raw_material_analysis'],// 原料反推 → 原料分析专用
-      ['process_reverse', 'process_adjustment'],       // 工艺反推 → 工艺优化分析
-      ['review_diagnosis', 'general_standard'],        // 复盘诊断 → 化工通用标准
-      ['global', 'general_standard'],                  // 全局兜底 → 化工通用标准
-    ];
-    for (const [taskType, code] of defaults) {
-      const tid = idByCode.get(code) ?? idByCode.get('general_standard');
+    // 策略模板存在两套种子码：本文件 initializeDefaultStrategyTemplates 的语义码
+    //（general_standard 等）与 db-migrations 早期空表种子的 tpl_* 码。全新库上后者
+    // 先落库、前者因表非空跳过，故每类按候选链依次解析，两套码任一存在都能绑上。
+    const GENERAL = ['general_standard', 'tpl_general_desens'];
+    const QUALITY = ['quality_prediction', 'tpl_quality_pred'];
+    const PROCESS = ['process_adjustment', 'tpl_process_adj'];
+    const RAW     = ['raw_material_analysis', 'tpl_raw_material'];
+    const resolve = (codes: string[]): number | null => {
+      for (const c of codes) {
+        const id = idByCode.get(c);
+        if (id != null) return id;
+      }
+      return null;
+    };
+    const activate = (taskType: string, codes: string[]): void => {
+      const tid = resolve(codes) ?? resolve(GENERAL);
       if (tid != null) {
         try { auditRepository.activateTemplateForTaskType(taskType, tid, 'system_seed'); } catch { /* 忽略 */ }
       }
+    };
+
+    const existingTypes = new Set(auditRepository.listTemplateActivations().map(a => a.task_type));
+
+    // 经典 5 类 + global：仅激活表全空时播默认映射（用户/系统已有映射不动）
+    if (existingTypes.size === 0) {
+      activate('target_achievement', QUALITY);    // 目标达成 → 质量预测分析
+      activate('current_optimization', PROCESS);  // 当前优化 → 工艺优化分析
+      activate('raw_material_reverse', RAW);      // 原料反推 → 原料分析专用
+      activate('process_reverse', PROCESS);       // 工艺反推 → 工艺优化分析
+      activate('review_diagnosis', GENERAL);      // 复盘诊断 → 化工通用标准
+      activate('global', GENERAL);                // 全局兜底 → 化工通用标准
+    }
+
+    // V4.0 C2 经济 3 类 → 工艺优化模板（价值优化外发内容本质是参数调整方向类任务）。
+    // 一次性补种（settings 标记），老库升级也能拿到默认绑定；仅填空槽不覆盖，
+    // 补过之后用户改绑/停用均不再重播。
+    const ECON_FLAG = 'seed_econ_strategy_activation_done';
+    if (settingsRepository.get(ECON_FLAG) !== '1') {
+      for (const tt of ['profit_max', 'energy_min', 'cost_min']) {
+        if (!existingTypes.has(tt)) activate(tt, PROCESS);
+      }
+      settingsRepository.set(ECON_FLAG, '1');
     }
   } catch { /* 激活映射播种失败不阻断主流程 */ }
 }

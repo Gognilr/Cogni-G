@@ -9,6 +9,7 @@ import { importBuiltinNeedleCokePack, BUILTIN_NEEDLE_COKE_PACK, BUILTIN_PACK_ID 
 import {
   seedSubstanceSafetyProps, seedUnitConversions, seedUnits,
   seedSubstanceMolarMass, seedFieldTypeDimensions,
+  seedBuiltinCarbonFactors, seedBuiltinCycleTypeDefs,
 } from './db-seeds-platform';
 import { migrateOldTables, finalizeMigrationBaseline } from './db-migrations';
 import { createCoreSchema } from './db-schema';
@@ -18,6 +19,7 @@ const log = makeLogger('DB');
 export {
   seedSubstanceSafetyProps, seedUnitConversions, seedUnits,
   seedSubstanceMolarMass, seedFieldTypeDimensions,
+  seedBuiltinCarbonFactors, seedBuiltinCycleTypeDefs,
 };
 
 let db: Database.Database;
@@ -268,6 +270,10 @@ function createAllTables(database: Database.Database): void {
 
   // 平台安全网·量纲注册表：standard_field_type → M/L/T/Θ（支撑 Buckingham π 量纲齐性），幂等补齐
   seedFieldTypeDimensions(database);
+
+  // 平台缺省参考数据：碳排因子 + 通用周期类型，均按 builtin 幂等补缺，不覆盖用户/行业包数据
+  seedBuiltinCarbonFactors(database);
+  seedBuiltinCycleTypeDefs(database);
 
   // 演示图谱拓扑（节点/边，实例数据非行业知识，不进行业包）：仅空库 + 锚点齐备时回填
   seedDemoGraphTopology(database);

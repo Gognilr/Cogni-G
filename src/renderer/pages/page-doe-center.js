@@ -210,10 +210,9 @@ function doeShowCampaignModal() {
     '<label>' + escapeHtml(t('优化方向')) + '<select id="doeSense" class="gw-select" style="width:100%;margin-top:4px"><option value="maximize">' + escapeHtml(t('最大化')) + '</option><option value="minimize">' + escapeHtml(t('最小化')) + '</option></select></label>' +
     '<label>' + escapeHtml(t('备注')) + '<textarea id="doeNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
   '</div>';
-  showModal(t('新建 DOE 战役'), html, [
-    { text: t('取消'), className: 'gw-btn-outline', onclick: 'closeModal()' },
-    { text: t('创建'), className: 'gw-btn primary', onclick: 'doeCreateCampaign()' }
-  ]);
+  showModal(t('新建 DOE 战役'), html,
+    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn primary" onclick="doeCreateCampaign()">' + escapeHtml(t('创建')) + '</button>');
 }
 
 async function doeCreateCampaign() {
@@ -244,13 +243,14 @@ async function doeSuggestNext() {
     '<label>Top K<input id="doeTopK" class="gw-input mono-num" style="width:100%;margin-top:4px" value="5"></label>' +
     '<div class="text-xs text-gray-500">' + escapeHtml(t('推荐点只写入 DOE 轮次表，不自动写入 ML 训练集。')) + '</div>' +
   '</div>';
-  showModal(t('推荐下一轮实验点'), html, [
-    { text: t('取消'), className: 'gw-btn-outline', onclick: 'closeModal()' },
-    { text: t('生成'), className: 'gw-btn primary', onclick: 'doeConfirmSuggest(' + _doeJs(token) + ')' }
-  ]);
+  showModal(t('推荐下一轮实验点'), html,
+    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn primary" onclick="doeConfirmSuggest()">' + escapeHtml(t('生成')) + '</button>');
 }
 
-async function doeConfirmSuggest(token) {
+async function doeConfirmSuggest() {
+  var token = await ensureDoeToken();
+  if (!token) return;
   var acq = document.getElementById('doeAcq').value;
   var topK = parseInt(String(document.getElementById('doeTopK').value), 10) || 5;
   var res = await window.api.doe.suggestNext(_doeCampaignId, acq, topK, token);
@@ -267,10 +267,9 @@ function doeShowResultModal(runId) {
     '<textarea id="doeResultJson" class="gw-input mono-num" style="width:100%;height:130px">{}</textarea>' +
     '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
   '</div>';
-  showModal(t('回录实验结果'), html, [
-    { text: t('取消'), className: 'gw-btn-outline', onclick: 'closeModal()' },
-    { text: t('保存'), className: 'gw-btn primary', onclick: 'doeRecordResult(' + runId + ')' }
-  ]);
+  showModal(t('回录实验结果'), html,
+    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn primary" onclick="doeRecordResult(' + runId + ')">' + escapeHtml(t('保存')) + '</button>');
 }
 
 async function doeRecordResult(runId) {

@@ -11,6 +11,15 @@
  */
 import Database from 'better-sqlite3';
 
+function hasColumn(database: Database.Database, table: string, column: string): boolean {
+  try {
+    const cols = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    return cols.some(c => c.name === column);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 平台级安全网 · 阶段一：内置常见工业物质燃爆/毒性安全属性（substance_safety_props）。
  *
@@ -254,6 +263,89 @@ export function seedFieldTypeDimensions(database: Database.Database): void {
     );
     const tx = database.transaction((list: DRow[]) => {
       for (const r of list) { if (exists.get(r[0])) continue; ins.run(r[0], r[1], r[2], r[3], r[4], r[5]); }
+    });
+    tx(rows);
+  } catch { /* 种子失败不阻断启动 */ }
+}
+
+/**
+ * 平台级缺省碳排因子（econ_carbon_factors，pack_id='builtin'）。
+ *
+ * 这些行只提供开箱即用的公开参考口径，正式核算仍应由用户按地区、电力交易与企业边界维护。
+ * 按 energy_type 幂等补缺，不覆盖用户编辑；source 统一标为「国标缺省」以便 UI 识别。
+ */
+export function seedBuiltinCarbonFactors(database: Database.Database): void {
+  try {
+    type CRow = [string, number, string, string];
+    const rows: CRow[] = [
+      // 生态环境部/国家统计局 2022 年全国电力平均二氧化碳排放因子：0.5366 kgCO2/kWh。
+      ['electricity', 0.5366, 'kWh', '国标缺省'],
+      ['grid_electricity', 0.5366, 'kWh', '国标缺省'],
+      ['power', 0.5366, 'kWh', '国标缺省'],
+      // 化石燃料按企业温室气体核算指南常用缺省参数折算为活动数据单位的参考因子。
+      ['natural_gas', 2.184, 'Nm3', '国标缺省'],
+      ['fuel_gas', 2.184, 'Nm3', '国标缺省'],
+      ['coal', 1.9, 'kg', '国标缺省'],
+      ['standard_coal', 2.7725, 'kgce', '国标缺省'],
+      ['diesel', 3.0959, 'kg', '国标缺省'],
+      ['fuel_oil', 3.1705, 'kg', '国标缺省'],
+      // 外购热力/蒸汽差异较大，提供按热量与按吨蒸汽两种常见录入口径的保底参考。
+      ['purchased_heat', 110, 'GJ', '国标缺省'],
+      ['steam', 303.6, 't', '国标缺省'],
+    ];
+    const exists = database.prepare(`SELECT 1 FROM econ_carbon_factors WHERE energy_type=? LIMIT 1`);
+    const withPackId = hasColumn(database, 'econ_carbon_factors', 'pack_id');
+    const ins = withPackId
+      ? database.prepare(
+        `INSERT INTO econ_carbon_factors
+          (energy_type, factor_kgco2_per_unit, unit, source, pack_id, updated_at)
+         VALUES (?, ?, ?, ?, 'builtin', datetime('now'))`
+      )
+      : database.prepare(
+        `INSERT INTO econ_carbon_factors
+          (energy_type, factor_kgco2_per_unit, unit, source, updated_at)
+         VALUES (?, ?, ?, ?, datetime('now'))`
+      );
+    const tx = database.transaction((list: CRow[]) => {
+      for (const r of list) {
+        if (exists.get(r[0])) continue;
+        ins.run(r[0], r[1], r[2], r[3]);
+      }
+    });
+    tx(rows);
+  } catch { /* 种子失败不阻断启动 */ }
+}
+
+/**
+ * 平台级通用周期类型保底枚举（cycle_type_defs，pack_id='builtin'）。
+ *
+ * 行业包可继续提供更贴合行业的周期类型；这里仅补通用开车/停车/再生/切换等，保证未导包前
+ * 批处理与连续装置也有可选枚举。按 code 幂等补缺，不覆盖用户或行业包同名定义。
+ */
+export function seedBuiltinCycleTypeDefs(database: Database.Database): void {
+  try {
+    type TRow = [string, string, string | null, number];
+    const rows: TRow[] = [
+      ['startup', '开车周期', null, 10],
+      ['shutdown', '停车周期', null, 20],
+      ['production_campaign', '连续运行周期', null, 30],
+      ['batch', '批次周期', null, 40],
+      ['switch_over', '切换周期', null, 50],
+      ['regeneration', '再生周期', null, 60],
+      ['cleaning', '清洗周期', null, 70],
+      ['maintenance', '维护周期', null, 80],
+    ];
+    const exists = database.prepare(`SELECT 1 FROM cycle_type_defs WHERE code=? LIMIT 1`);
+    const ins = database.prepare(
+      `INSERT INTO cycle_type_defs
+        (code, label, applies_to_class, sort_order, is_builtin, is_active, pack_id)
+       VALUES (?, ?, ?, ?, 1, 1, 'builtin')`
+    );
+    const tx = database.transaction((list: TRow[]) => {
+      for (const r of list) {
+        if (exists.get(r[0])) continue;
+        ins.run(r[0], r[1], r[2], r[3]);
+      }
     });
     tx(rows);
   } catch { /* 种子失败不阻断启动 */ }
