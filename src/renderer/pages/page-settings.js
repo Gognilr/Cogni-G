@@ -318,8 +318,12 @@ async function renderSandboxTab(tabEl) {
   '</div>';
 }
 
-window.sandboxEnter = async function() {
-  var clone = !!(document.getElementById('sandboxCloneChk') && document.getElementById('sandboxCloneChk').checked);
+// clone 参数：显式传入则用之（供培训中心锁定页直接调用）；缺省时回退读设置页的勾选框。
+window.sandboxEnter = async function(clone) {
+  if (clone === undefined) {
+    clone = !!(document.getElementById('sandboxCloneChk') && document.getElementById('sandboxCloneChk').checked);
+  }
+  clone = !!clone;
   showConfirmModal(t('确定进入沙箱模式？应用将立即重启，之后所有改动不影响生产数据。'), async function() {
     try {
       var r = await window.api.sandbox.enter({ cloneProduction: clone });

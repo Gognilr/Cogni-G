@@ -903,6 +903,23 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
   };
 }
 
+/**
+ * O6：把针状焦演示工艺打成可分发的内置 .cgpack（含 D2 economics / scaleup_template 段）。
+ * 复用 exportPack(process_code='needle_coke')：economics 只取 items/carbon/field_links、
+ * scaleup_template 取 levels + 关联字段——价格账套（econ_prices/econ_price_books）由
+ * exportPack 结构性排除，守「价格绝不入导出包」红线。虚构演示价格仍留 O2 本机种子（demo:install）。
+ */
+export function exportDemoPack(db: Database.Database): IndustryPack {
+  return exportPack(db, {
+    pack_id: 'builtin-needle-coke-demo',
+    pack_name: '针状焦演示工艺包（含经济/放大段，不含价格）',
+    industry: 'needle_coke',
+    version: '1.0.0',
+    created_by: 'CogniGraph 预制',
+    process_code: 'needle_coke',
+  }, { processCode: 'needle_coke' });
+}
+
 function safeJson<T>(text: string | null | undefined, fallback: T): T {
   if (text == null) return fallback;
   try { return JSON.parse(text) as T; } catch { return fallback; }

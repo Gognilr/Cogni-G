@@ -6,9 +6,7 @@
 
 var _safetyActiveTab = 'hazop';
 var _hazopStudyId = null;
-var _hazopToken = null;
-var _hazopTokenAt = 0;
-var _HAZOP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+// O4：hazop.edit / moc.edit token 均走 app.js 共享会话缓存；前端不再自算 TTL。
 
 var HAZOP_GUIDEWORD_LABEL = {
   more: '偏多/偏高', less: '偏少/偏低', none: '无/中断',
@@ -19,6 +17,10 @@ var HAZOP_STATUS_LABEL = { draft: '草稿', generated: '已生成', reviewed: '�
 var MOC_DIFF_STATUS_LABEL = { added: '新增', removed: '缺失', changed: '变化' };
 
 function _hzUnwrap(res) {
+  // O4：token 失效 → 清安全中心两个 op 缓存（共用本 unwrap，多清一个至多多验一次，安全）
+  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) {
+    clearCapabilityTokenCache('hazop.edit'); clearCapabilityTokenCache('moc.edit');
+  }
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }
@@ -31,16 +33,8 @@ function _hzJs(v) {
 }
 
 async function ensureHazopToken() {
-  var now = Date.now();
-  if (_hazopToken && (now - _hazopTokenAt) < _HAZOP_TOKEN_TTL_MS) return _hazopToken;
-  try {
-    var tok = await requestCapabilityToken('hazop.edit', t('编辑 HAZOP 研究会写入分析行表，请再次输入密码（本次会话内仅需验证一次）'));
-    if (tok) { _hazopToken = tok; _hazopTokenAt = Date.now(); }
-    return tok;
-  } catch (e) {
-    _hazopToken = null;
-    return null;
-  }
+  // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
+  return acquireCapabilityToken('hazop.edit', t('编辑 HAZOP 研究会写入分析行表，请再次输入密码（本次会话内仅需验证一次）'));
 }
 
 // ── 页面外壳：Tab 骨架 ───────────────────────────────────────────────────────
@@ -357,9 +351,6 @@ async function hazopExportReport() {
 
 // ══ Tab-2：MOC 变更管理（V5-2）═══════════════════════════════════════════════
 var _mocSelectedId = null;
-var _mocToken = null;
-var _mocTokenAt = 0;
-var _MOC_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
 
 var MOC_STATUS_LABEL = {
   draft: '草稿', assessed: '已分析', approved: '已批准', rejected: '已驳回', implemented: '已实施'
@@ -374,13 +365,8 @@ var MOC_STATUS_CLASS = {
 };
 
 async function ensureMocToken() {
-  var now = Date.now();
-  if (_mocToken && (now - _mocTokenAt) < _MOC_TOKEN_TTL_MS) return _mocToken;
-  try {
-    var tok = await requestCapabilityToken('moc.edit', t('变更管理写操作会拍摄图谱快照并落库，请再次输入密码（本次会话内仅需验证一次）'));
-    if (tok) { _mocToken = tok; _mocTokenAt = Date.now(); }
-    return tok;
-  } catch (e) { _mocToken = null; return null; }
+  // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
+  return acquireCapabilityToken('moc.edit', t('变更管理写操作会拍摄图谱快照并落库，请再次输入密码（本次会话内仅需验证一次）'));
 }
 
 async function renderMocInto(body) {

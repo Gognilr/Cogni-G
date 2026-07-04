@@ -557,6 +557,7 @@ contextBridge.exposeInMainWorld('api', {
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {
     export:           (manifest?: unknown)                              => ipcRenderer.invoke('pack:export', manifest),
+    exportDemoPack:    ()                                                => ipcRenderer.invoke('pack:exportDemoPack'),
     selectAndPreview: ()                                                => ipcRenderer.invoke('pack:selectAndPreview'),
     import:           (text: string, options?: unknown, token?: string) => ipcRenderer.invoke('pack:import', text, options, token),
     listBundled:      ()                                                => ipcRenderer.invoke('pack:listBundled'),

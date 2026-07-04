@@ -2402,6 +2402,98 @@ html[lang="en"] .sidebar-brand-text {
   font-weight: 600;
 }
 
+/* ── 侧边栏底部用户栏（头像 + 姓名/角色 + 系统设置齿轮 + 账号 popover）── */
+.sidebar-user-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+}
+.user-bar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  transition: background 0.12s;
+}
+.user-bar-main:hover { background: rgba(255,255,255,0.05); }
+.user-bar-avatar {
+  flex-shrink: 0;
+  width: 24px; height: 24px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  color: #fff;
+  background: var(--text-muted);
+  user-select: none;
+}
+.user-bar-avatar.is-admin { background: var(--accent); }
+.user-bar-info {
+  display: flex; flex-direction: column;
+  min-width: 0; line-height: 1.25;
+}
+.user-bar-name {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  color: rgba(238, 243, 249, 0.9);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.user-bar-role-badge {
+  font-size: calc(10px * var(--font-scale));
+  color: rgba(196, 211, 231, 0.55);
+}
+.user-bar-role-badge.is-admin { color: var(--accent); }
+.user-bar-settings-btn {
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px;
+  padding: 0; background: none;
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-sm);
+  color: rgba(226, 235, 247, 0.95);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.user-bar-settings-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+.user-bar-settings-btn .nav-icon { width: 21px; height: 21px; }
+
+/* 账号 popover：仿 display-menu-popover 上弹（底部锚定） */
+.user-bar-popover {
+  position: absolute;
+  bottom: calc(100% + 8px); left: 0; right: 0;
+  z-index: 9999;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+  padding: 8px; font-size: calc(12px * var(--font-scale));
+}
+.ubp-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 4px 6px;
+}
+.ubp-label { color: var(--text-muted); }
+.ubp-value {
+  color: var(--text-primary); font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ubp-logout-btn {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  width: 100%; margin-top: 2px; padding: 7px 10px;
+  background: none; border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  color: var(--danger, #e5534b); cursor: pointer;
+  font-size: calc(12px * var(--font-scale));
+  transition: background 0.12s;
+}
+.ubp-logout-btn:hover { background: rgba(229, 83, 75, 0.1); }
+
 /* auth-brand-logo 已替换为内联 Cogni-G SVG，此样式保留供兼容 */
 .auth-brand-logo {
   display: none; /* 内联 SVG 版本已启用，旧 img 隐藏 */
@@ -5025,6 +5117,17 @@ dialog.gw-dialog.closing::backdrop {
 #app.sidebar-collapsed .nav-item > span:last-child { display: none; } /* 文字 span */
 #app.sidebar-collapsed .nav-section-title { display: none; }
 #app.sidebar-collapsed .sidebar-footer { display: none; }
+/* 用户栏在折叠态保留：头像 + 齿轮纵向堆叠，隐藏姓名/角色文字 */
+#app.sidebar-collapsed .sidebar-user-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px;
+}
+#app.sidebar-collapsed .sidebar-user-bar .user-bar-main { flex: none; justify-content: center; padding: 0; }
+#app.sidebar-collapsed .sidebar-user-bar .user-bar-info { display: none; }
+#app.sidebar-collapsed .sidebar-user-bar .user-bar-popover { left: auto; right: 0; min-width: 180px; }
 #app.sidebar-collapsed .nav-item {
   justify-content: center;
   padding: 10px;

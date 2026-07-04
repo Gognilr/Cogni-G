@@ -3195,6 +3195,10 @@ app.whenReady().then(async () => {
         const proc = parsed.manifest.process_code;
         const fields = parsed.payload.field_dictionary || [];
         if (fields.length === 0) continue;
+        // O6：内置针状焦演示包（needle_coke，出厂工艺）是导出的“工厂内置工艺”而非模板样板包，
+        // 其字段码为出厂原生异构命名（calcination_temp / h101_outlet_temp …），不遵循 <前缀>_ 约定，
+        // 故豁免统一前缀检查（模板样板包仍强制校验）。
+        if (proc === 'needle_coke') continue;
         const prefix = fields[0].field_code.split('_')[0] + '_';
         assert(!prefixOwner.has(prefix) || prefixOwner.get(prefix) === proc, `前缀 ${prefix} 被多个工艺共用`);
         prefixOwner.set(prefix, proc);
@@ -6356,6 +6360,64 @@ app.whenReady().then(async () => {
         const sop = sopSvc.generateFromGolden(tk.id);
         const sopRow = zdb.prepare('SELECT code FROM sop_documents WHERE id=?').get(sop.sopId);
         assertCode112(sopRow.code, 'SOP');
+      });
+    }
+  }
+
+  // ══ S113 O6 针状焦演示 .cgpack 行业包（D2 段入包 + 价格红线 + 提交产物校验）════
+  section('S113 O6 演示工艺包 .cgpack');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    if (!zdb || !packSvc || !packSvc.exportDemoPack) {
+      for (let _i = 0; _i < 3; _i++) skip('S113 依赖缺失');
+    } else {
+      let demoPack = null;
+      await t('S113-1 exportDemoPack 含 D2 经济/放大段与图谱，且绝不含价格（红线）', () => {
+        demoPack = packSvc.exportDemoPack(zdb);
+        assertNotNull(demoPack, '应产出演示包');
+        const p = demoPack.payload;
+        assertArr(p.graph_nodes, 1, '应含图谱节点');
+        assert(p.economics && Array.isArray(p.economics.items) && p.economics.items.length > 0, '应含经济条目段');
+        assert(p.economics.field_links && p.economics.field_links.length > 0, '应含字段-条目绑定');
+        assert(p.economics.carbon_factors && p.economics.carbon_factors.length > 0, '应含碳排因子');
+        assert(p.scaleup_template && p.scaleup_template.levels && p.scaleup_template.levels.length > 0, '应含放大模板级别');
+        const blob = JSON.stringify(demoPack);
+        assert(!/econ_price|price_book|unit_price/i.test(blob), '演示包绝不含价格账套/单价（红线）');
+      });
+
+      await t('S113-2 序列化 → parsePackFile 往返 sha256 校验通过', () => {
+        const text = packSvc.serializePack(demoPack);
+        const parsed = packSvc.parsePackFile(text);
+        assertEq(parsed.manifest.pack_id, 'builtin-needle-coke-demo', 'pack_id 应为演示包标识');
+        assertEq(parsed.manifest.process_code, 'needle_coke', 'process_code 应为 needle_coke');
+        assert(/^[0-9a-f]{64}$/.test(parsed.sha256), 'sha256 应为 64 位十六进制');
+      });
+
+      await t('S113-3 提交的预制资源 needle-coke-demo.cgpack 存在、可解析、无价格泄漏', () => {
+        const f = path.join(R, 'resources', 'industry-packs', 'needle-coke-demo.cgpack');
+        assert(fs.existsSync(f), '预制演示包资源应已提交');
+        const parsed = packSvc.parsePackFile(fs.readFileSync(f, 'utf-8'));
+        assert(parsed.payload.economics && parsed.payload.economics.items.length > 0, '资源包应含经济段');
+        assert(!/econ_price|price_book|unit_price/i.test(fs.readFileSync(f, 'utf-8')), '资源包绝不含价格（红线）');
+      });
+    }
+  }
+
+  // ══ S114 O2 演示数据高危门禁（op 注册 + 安装态/清除方法存在性，非破坏性）══════
+  section('S114 O2 演示数据门禁');
+  {
+    let caps = null, demoSvc = null;
+    try { caps = require(path.join(R, 'dist/main/ipc-capabilities')); } catch (e) { /* skip */ }
+    try { ({ demoDataService: demoSvc } = require(path.join(R, 'dist/services/demo-data-service'))); } catch (e) { /* skip */ }
+    if (!caps || !demoSvc) {
+      for (let _i = 0; _i < 2; _i++) skip('S114 依赖缺失');
+    } else {
+      await t('S114-1 demo.manage 已注册为高危 op（install/clear 需 token + admin）', () => {
+        assert(caps.HIGH_RISK_OPS.has('demo.manage'), 'demo.manage 应在 HIGH_RISK_OPS');
+      });
+      await t('S114-2 clearNeedleCokeDemoData 暴露 + 出厂 seed 后演示数据为已安装态', () => {
+        assert(typeof demoSvc.clearNeedleCokeDemoData === 'function', '应暴露清除方法');
+        assert(demoSvc.isInstalled() === true, '出厂 seed 后演示数据应为已安装态');
       });
     }
   }

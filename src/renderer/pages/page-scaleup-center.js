@@ -10,10 +10,7 @@ var _scaleupRiskRunId = null;
 var _scaleupDiffA = 'lab';
 var _scaleupDiffB = 'prod';
 var _scaleupDiffData = null;
-var _scaleupToken = null;
-var _scaleupTokenAt = 0;
-var _SCALEUP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
-
+// O4：scaleup.edit token 走 app.js 共享会话缓存；前端不再自算 TTL。
 var SCALEUP_LEVELS = [
   { key: 'lab', label: '小试' },
   { key: 'pilot', label: '中试' },
@@ -21,6 +18,8 @@ var SCALEUP_LEVELS = [
 ];
 
 function _scaleupUnwrap(res) {
+  // O4：token 失效 → 清 scaleup.edit 缓存，下次操作重新验证
+  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('scaleup.edit');
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }
@@ -31,16 +30,8 @@ function _scaleupErr(res, fallback) {
 }
 
 async function ensureScaleupToken() {
-  var now = Date.now();
-  if (_scaleupToken && (now - _scaleupTokenAt) < _SCALEUP_TOKEN_TTL_MS) return _scaleupToken;
-  try {
-    var tok = await requestCapabilityToken('scaleup.edit', t('编辑放大项目为高危操作，请再次输入密码（本次会话内仅需验证一次）'));
-    if (tok) { _scaleupToken = tok; _scaleupTokenAt = Date.now(); }
-    return tok;
-  } catch (e) {
-    _scaleupToken = null;
-    return null;
-  }
+  // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
+  return acquireCapabilityToken('scaleup.edit', t('编辑放大项目为高危操作，请再次输入密码（本次会话内仅需验证一次）'));
 }
 
 function _scaleupParseJsonObject(raw, label) {

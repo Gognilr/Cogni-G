@@ -87,7 +87,12 @@ async function renderTaskCenter() {
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between">' +
     filterBar +
+    '<div style="display:flex;align-items:center;gap:8px">' +
+    '<button class="gw-btn-outline" style="display:inline-flex;align-items:center;gap:6px" onclick="switchPage(\'page-recycle-bin\')">' +
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>' +
+    t('任务回收站') + '</button>' +
     '<button class="gw-btn primary" onclick="showCreateTaskModal()">' + t('+ 创建任务') + '</button>' +
+    '</div>' +
   '</div>';
 
   if (taskListData.length === 0) {

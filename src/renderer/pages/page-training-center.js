@@ -57,12 +57,31 @@ function _trainingRenderLocked() {
         '<div style="flex:1">' +
           '<div style="font-weight:800;font-size:var(--text-lg)">' + escapeHtml(t('沙箱未启用')) + '</div>' +
           '<div class="text-gray-500" style="margin-top:6px">' + escapeHtml(t('沙盘演练只在训练沙箱中运行，训练记录落在沙箱数据目录，不影响生产库。')) + '</div>' +
+          '<div class="text-gray-500" style="margin-top:4px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('沙箱会把整个数据目录隔离到独立目录，练手改动不影响生产数据；进入后自动强制本地分析。')) + '</div>' +
+          '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">' +
+            '<input type="checkbox" id="trainingSandboxCloneChk" style="width:15px;height:15px">' +
+            '<span>' + escapeHtml(t('克隆当前生产数据进沙箱（文件级拷贝，进入后基于生产数据副本练手）')) + '</span>' +
+          '</label>' +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-top:8px;display:flex;align-items:center;gap:4px">' + icon('alert', { size: 13, color: 'var(--warning,#f59e0b)' }) + escapeHtml(t('点击后应用将立即重启进入沙箱。')) + '</div>' +
         '</div>' +
-        '<button class="gw-btn primary" onclick="trainingGoSandboxSettings()">' + icon('settings', { size: 14 }) + ' ' + escapeHtml(t('进入训练沙箱设置')) + '</button>' +
+        '<div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0">' +
+          '<button class="gw-btn primary" onclick="trainingEnterSandbox()">' + icon('flask-conical', { size: 14 }) + ' ' + escapeHtml(t('进入沙箱模式并重启')) + '</button>' +
+          '<button class="gw-btn-outline" onclick="trainingGoSandboxSettings()">' + icon('settings', { size: 14 }) + ' ' + escapeHtml(t('沙箱设置')) + '</button>' +
+        '</div>' +
       '</div>' +
     '</div>' +
   '</div>';
 }
+
+// 锁定页直接开启沙箱：读本页勾选框 → 复用设置页 sandboxEnter（含确认框 + 重启），免去跳设置一跳
+window.trainingEnterSandbox = function() {
+  var clone = !!(document.getElementById('trainingSandboxCloneChk') && document.getElementById('trainingSandboxCloneChk').checked);
+  if (typeof window.sandboxEnter === 'function') {
+    window.sandboxEnter(clone);
+  } else {
+    trainingGoSandboxSettings();
+  }
+};
 
 function _trainingRenderStart(tasks) {
   var taskOptions = '<option value="">' + escapeHtml(t('选择演练任务')) + '</option>';

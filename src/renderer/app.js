@@ -1030,27 +1030,50 @@ async function requestCapabilityToken(op, hint) {
   });
 }
 
-// ── #11: 工况事件写操作的轻量会话级 token（独立于图谱 graph.edit）──
-// 验证一次后在会话窗口内复用，避免每记一条事件都弹密码框；后端 event.edit TTL 8h。
-var _eventEditToken = null;
-var _eventEditTokenAt = 0;
-var _EVENT_TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 与后端 event.edit TTL 对齐
-async function requestEventEditToken() {
-  var now = Date.now();
-  if (_eventEditToken && (now - _eventEditTokenAt) < _EVENT_TOKEN_TTL_MS) {
-    return _eventEditToken;
-  }
+// ── O4：Capability Token 会话级缓存（前后端 TTL 单一真相源约定）───────────────
+// 后端 ipc-capabilities.OP_TTL_OVERRIDES 是 token 有效期的唯一真相源；前端各页不再
+// 硬编码 8h TTL 自算过期（消除双源失配：后端一旦调短 TTL，前端会拿着过期 token 撞墙
+// 而非重新要密码）。语义：验证一次后在会话内按 op 复用缓存 token；仅当写操作返回
+// CAPABILITY_REQUIRED / CAPABILITY_EXPIRED（后端 TTL 到期 / clearAll）时清该 op 缓存，
+// 下次操作重新验证（“清缓存重试”）。各页 ensureXToken / _xUnwrap 统一走此层。
+var _capTokenCache = {};   // op -> token（无时间戳，前端不自算过期）
+function getCachedCapabilityToken(op) { return _capTokenCache[op] || null; }
+function clearCapabilityTokenCache(op) { if (op == null) { _capTokenCache = {}; } else { delete _capTokenCache[op]; } }
+window.clearCapabilityTokenCache = clearCapabilityTokenCache;
+
+// 取 token：缓存命中直接复用；否则弹二次验证并缓存。用户取消 → null。
+async function acquireCapabilityToken(op, hint) {
+  if (_capTokenCache[op]) return _capTokenCache[op];
   try {
-    var tok = await requestCapabilityToken('event.edit', t('记录工况事件需要二次验证（本次会话内仅需验证一次）'));
-    if (tok) { _eventEditToken = tok; _eventEditTokenAt = Date.now(); }
-    return tok;
-  } catch (e) {
-    _eventEditToken = null;
-    return null;
-  }
+    var tok = await requestCapabilityToken(op, hint);
+    if (tok) { _capTokenCache[op] = tok; } else { delete _capTokenCache[op]; }
+    return tok || null;
+  } catch (e) { delete _capTokenCache[op]; return null; }
 }
-// 缓存的 token 失效（CAPABILITY_REQUIRED/EXPIRED）时清除，下次重新验证。
-function clearEventEditTokenCache() { _eventEditToken = null; _eventEditTokenAt = 0; }
+window.acquireCapabilityToken = acquireCapabilityToken;
+
+// 高危写操作统一入口（可选用）：取 token → invoke(token) → 若 CAPABILITY_REQUIRED/
+// EXPIRED 清缓存、重新验证并重试一次。invoke 返回 ipcResult；用户取消返回 null。
+async function withCapability(op, hint, invoke) {
+  var token = await acquireCapabilityToken(op, hint);
+  if (!token) return null;
+  var res = await invoke(token);
+  if (res && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) {
+    clearCapabilityTokenCache(op);
+    var token2 = await acquireCapabilityToken(op, hint);
+    if (!token2) return null;
+    res = await invoke(token2);
+    if (res && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache(op);
+  }
+  return res;
+}
+window.withCapability = withCapability;
+
+// ── #11: 工况事件写操作的会话级 token（复用上面的共享缓存，不再自算 TTL）──
+async function requestEventEditToken() {
+  return acquireCapabilityToken('event.edit', t('记录工况事件需要二次验证（本次会话内仅需验证一次）'));
+}
+function clearEventEditTokenCache() { clearCapabilityTokenCache('event.edit'); }
 window.requestEventEditToken = requestEventEditToken;
 window.clearEventEditTokenCache = clearEventEditTokenCache;
 
@@ -1231,8 +1254,9 @@ function applyRoleVisibility() {
     var anyVisible = Array.prototype.some.call(items, function(it) { return it.style.display !== 'none'; });
     sec.style.display = anyVisible ? '' : 'none';
   });
-  var footerMode = document.querySelector('.sidebar-footer .footer-line[onclick]');
-  if (footerMode) footerMode.style.display = operator ? 'none' : '';
+  // 操作员隐藏用户栏的系统设置齿轮（switchPage 的管理员门卫仍是硬闸，此处仅 UX 收敛）
+  var gearBtn = document.getElementById('userBarSettingsBtn');
+  if (gearBtn) gearBtn.style.display = operator ? 'none' : '';
 }
 window.applyRoleVisibility = applyRoleVisibility;
 window.isOperatorRole = isOperatorRole; // 供任务向导按角色默认开启
@@ -1504,8 +1528,6 @@ window.refreshStatusBar = function() {
   })();
   var labels = { cloud_only: t('纯云端'), local_only: t('纯本地'), hybrid: t('混合') };
   var policy = (typeof currentRoutingPolicy !== 'undefined' && currentRoutingPolicy) ? currentRoutingPolicy : null;
-  var sideEl = document.getElementById('sidebarRoutingMode');
-  if (sideEl && policy) sideEl.textContent = labels[policy] || policy;
   // P2（V3）：运行模式同步进常驻状态栏（与侧栏页脚同源），状态点为中性信息态
   var modeEl = document.getElementById('statusMode');
   if (modeEl) window.setSbItem(modeEl, t('模式: ') + (policy ? (labels[policy] || policy) : t('加载中…')), 'idle');
@@ -1777,7 +1799,6 @@ async function initAuth() {
     var btn     = document.getElementById('authSubmitBtn');
     var loginForm = document.getElementById('authLoginForm');
     var initForm  = document.getElementById('authInitForm');
-    var lockBtn = document.getElementById('btnLock');
 
     var hasUsers = await window.api.auth.hasUsers();
     if (hasUsers) {
@@ -1788,7 +1809,6 @@ async function initAuth() {
       title.textContent = t('登录');
       desc.textContent  = t('请输入用户名和密码');
       btn.textContent   = t('登录');
-      lockBtn.style.display = 'inline-flex';
       setTimeout(function() {
         var u = document.getElementById('authUsername');
         if (u) u.focus();
@@ -1801,7 +1821,6 @@ async function initAuth() {
       title.textContent = t('初始化系统');
       desc.textContent  = t('首次使用，请创建管理员账户');
       btn.textContent   = t('创建并登录');
-      lockBtn.style.display = 'none';
       setTimeout(function() {
         var d = document.getElementById('initDisplayName');
         if (d) d.focus();
@@ -1828,19 +1847,20 @@ window.lockApp = function() {
   currentUserInfo = null;
   _adminUnlocked = false;  // 安全：登出后再次进入「系统设置/许可证」须重新验证密码
   try { window.api.auth.lock().catch(function() {}); } catch (e) {}
+  // 侧边栏用户栏：收起 popover 并隐藏（_updateUserBadge 判空 currentUserInfo 后自动隐藏）
+  try { if (typeof window.closeUserBarPopover === 'function') window.closeUserBarPopover(); } catch (e) {}
+  try { _updateUserBadge(); } catch (e) {}
 
   // ── 健壮性清理：清除任何会让登录框无法交互的残留 UI 状态 ──
   // 根因：原生 <dialog>.showModal() 处于 Top Layer 时，会让 dialog 之外的一切
   // （包括 body 级的 authOverlay）变为 inert/不可交互。若登出时仍有未关闭的弹窗
   // 或遗留的 #app inert / 未释放的焦点陷阱，登录框就会“显示但无法输入”。
-  // 0) 【关键修复·僵尸焦点】用户点「退出登录」(btnLock) 时焦点落在该按钮上；
-  //    紧接着 trapFocus 给 #app 加 inert，btnLock 连同焦点一起被困在 inert 子树里。
+  // 0) 【关键修复·僵尸焦点】用户点「退出登录」（现位于侧边栏用户栏 popover 内）时焦点落在该按钮上；
+  //    紧接着 trapFocus 给 #app 加 inert，按钮连同焦点一起被困在 inert 子树里。
   //    Chromium 在“焦点元素位于 inert 内”这种 limbo 态下，后续点击/ focus() 无法把
   //    焦点真正交给 authUsername —— 表现为“光标在闪但打不进字”。故必须在加 inert 前，
-  //    先隐藏并 blur btnLock（登出后本就该隐藏），并兜底 blur 任何 #app 内的活动元素。
+  //    兜底 blur 任何 #app 内的活动元素（popover 本身已在上方 closeUserBarPopover 收起）。
   try {
-    var _lockBtn0 = document.getElementById('btnLock');
-    if (_lockBtn0) { try { _lockBtn0.blur(); } catch (e) {} _lockBtn0.style.display = 'none'; }
     var _ae = document.activeElement;
     var _appEl0 = document.getElementById('app');
     if (_ae && _ae !== document.body && _appEl0 && _appEl0.contains(_ae) && typeof _ae.blur === 'function') {
@@ -1934,9 +1954,7 @@ window.submitAuth = async function() {
     if (currentUserInfo) {
       _appLockActive = false; // 复位锁屏重入守卫，允许下次登出再次锁屏
       currentOperatorName = currentUserInfo.display_name;
-      var lockBtn = document.getElementById('btnLock');
-      if (lockBtn) lockBtn.style.display = 'inline-flex';
-      // 更新顶栏显示用户信息
+      // 更新侧边栏用户栏显示
       _updateUserBadge();
       // 角色分层：按 admin/operator 显隐配置类导航
       applyRoleVisibility();
@@ -1992,14 +2010,76 @@ window.submitAuth = async function() {
   }
 };
 
-// 更新顶栏用户徽章
+// 更新侧边栏底部用户栏（登录成功 / 会话恢复 / 登出后都会调用；未登录时整栏隐藏）
 function _updateUserBadge() {
-  var badge = document.getElementById('topbarUserBadge');
-  if (!badge || !currentUserInfo) return;
-  var roleLabel = currentUserInfo.role === 'admin' ? t('管理员') : t('操作员');
-  badge.textContent = currentUserInfo.display_name + ' (' + roleLabel + ')';
-  badge.title = t('当前登录：') + currentUserInfo.username + ' · ' + roleLabel;
+  var bar = document.getElementById('sidebarUserBar');
+  if (!bar) return;
+  if (!currentUserInfo) { bar.style.display = 'none'; return; }
+  var roleLabel = window.t(currentUserInfo.role === 'admin' ? '管理员' : '操作员');
+  var dn = String(currentUserInfo.display_name || currentUserInfo.username || '');
+  bar.style.display = '';  // 交还给 CSS 的 flex 布局
+  var avatar = document.getElementById('userBarAvatar');
+  if (avatar) {
+    avatar.textContent = dn.trim().charAt(0).toUpperCase();  // textContent 天然转义
+    avatar.classList.toggle('is-admin', currentUserInfo.role === 'admin');
+    avatar.title = dn + ' · ' + roleLabel;  // 折叠态仅剩头像时的原生 tooltip
+  }
+  var nameEl = document.getElementById('userBarName');
+  if (nameEl) nameEl.textContent = dn;
+  var roleEl = document.getElementById('userBarRoleBadge');
+  if (roleEl) {
+    roleEl.textContent = roleLabel;
+    roleEl.classList.toggle('is-admin', currentUserInfo.role === 'admin');
+  }
+  var trigger = document.getElementById('userBarTrigger');
+  if (trigger) trigger.title = dn + ' · ' + roleLabel;
 }
+
+// ── 侧边栏用户栏 popover（仿 displayMenuPopover 范式）─────────────────────────
+function _buildUserBarPopoverHtml() {
+  if (!currentUserInfo) return '';
+  var roleLabel = window.t(currentUserInfo.role === 'admin' ? '管理员' : '操作员');
+  function row(label, value) {
+    return '<div class="ubp-row"><span class="ubp-label">' + label + '</span>' +
+      '<span class="ubp-value">' + escapeHtml(value) + '</span></div>';
+  }
+  return row(t('用户名'), String(currentUserInfo.username || '')) +
+    row(t('姓名'), String(currentUserInfo.display_name || '')) +
+    row(t('角色'), roleLabel) +
+    '<hr class="dmp-divider">' +
+    '<button class="ubp-logout-btn" onclick="closeUserBarPopover();lockApp()">' +
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>' +
+      t('退出登录') +
+    '</button>';
+}
+
+window.toggleUserBarPopover = function(e) {
+  if (e) e.stopPropagation();
+  var pop = document.getElementById('userBarPopover');
+  if (!pop || !currentUserInfo) return;
+  var isOpen = pop.style.display !== 'none';
+  if (isOpen) {
+    pop.style.display = 'none';
+  } else {
+    pop.innerHTML = _buildUserBarPopoverHtml();
+    pop.style.display = 'block';
+  }
+};
+
+window.closeUserBarPopover = function() {
+  var pop = document.getElementById('userBarPopover');
+  if (pop) pop.style.display = 'none';
+};
+
+// 点击用户栏外区域时关闭 popover
+document.addEventListener('click', function(e) {
+  var pop = document.getElementById('userBarPopover');
+  if (!pop || pop.style.display === 'none') return;
+  var trigger = document.getElementById('userBarTrigger');
+  if (!pop.contains(e.target) && (!trigger || !trigger.contains(e.target))) {
+    window.closeUserBarPopover();
+  }
+});
 
 window.toggleAuthPassword = function() {
   var input = document.getElementById('authPassword');
@@ -2135,10 +2215,6 @@ async function applyStoredSettings() {
         if (cuRes && cuRes.ok && cuRes.data) {
           currentUserInfo = cuRes.data;
           currentOperatorName = cuRes.data.display_name;
-          var lockBtn = document.getElementById('btnLock');
-          if (lockBtn) lockBtn.style.display = 'inline-flex';
-          var badge = document.getElementById('topbarUserBadge');
-          if (badge) badge.style.display = 'inline';
           _updateUserBadge();
           // 角色分层：刷新/恢复登录态后同样按角色显隐导航
           applyRoleVisibility();
@@ -2309,25 +2385,13 @@ function applyRoutingMode(policy, localAvailable) {
   var meta = _ROUTING_META[effective] || _ROUTING_META.cloud_only;
   var btn   = document.getElementById('btnNetworkMode');
   var label = document.getElementById('networkModeLabel');
-  var sideEl = document.getElementById('sidebarRoutingMode');
 
   if (btn) {
     btn.className = 'topbar-network-btn ' + meta.cls;
     btn.title = meta.tip + (effective !== policy ? '（已降级：无本地 provider）' : '');
   }
   if (label) label.textContent = meta.label;
-
-  // 侧边栏底部：显示「用户选择的策略」（与系统设置高亮的模式保持一致 —— issue #3），
-  // 降级时追加灰色注解，兼顾"与设置一致"与"操作员知晓实际外发路径"。
-  if (sideEl) {
-    var storedMeta = _ROUTING_META[policy] || _ROUTING_META.cloud_only;
-    if (effective !== policy) {
-      sideEl.innerHTML = storedMeta.shortLabel +
-        ' <span style="color:var(--text-muted);font-size:9px;font-weight:400">' + t('（降级纯云端·无本地模型）') + '</span>';
-    } else {
-      sideEl.textContent = storedMeta.shortLabel;
-    }
-  }
+  // 侧边栏页脚「运行模式」行已移除（底部状态栏 statusMode 为同源展示，见 refreshStatusBar）
 }
 
 // 旧函数名保持，调用新函数（向下兼容）

@@ -98,7 +98,7 @@
           </div>
         </div>
         <div class="nav-section">
-          <div class="nav-section-title" data-i18n="业务分析">业务分析</div>
+          <div class="nav-section-title" data-i18n="分析闭环">分析闭环</div>
           <div class="nav-item" data-page="page-task-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m20 12 2 0"/><path d="m2 12 2 0"/></svg>
             <span data-i18n="分析任务中心">分析任务中心</span>
@@ -111,6 +111,9 @@
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 0 0 4.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 0 1-15.357-2m15.357 2H15"/></svg>
             <span data-i18n="反馈结果中心">反馈结果中心</span>
           </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="研发与推演">研发与推演</div>
           <div class="nav-item" data-page="page-economics-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             <span data-i18n="经济效益推演中心">经济效益推演中心</span>
@@ -123,17 +126,12 @@
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M9 3h6"/><path d="M10 3v5l-5 9a3 3 0 0 0 2.6 4.5h8.8A3 3 0 0 0 19 17L14 8V3"/><path d="M8 14h8"/></svg>
             <span data-i18n="实验设计中心">实验设计中心</span>
           </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="安全与规则">安全与规则</div>
           <div class="nav-item" data-page="page-safety-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M9 12l2 2 4-4"/></svg>
             <span data-i18n="安全合规中心">安全合规中心</span>
-          </div>
-          <div class="nav-item" data-page="page-recycle-bin">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>
-            <span data-i18n="任务回收站">任务回收站</span>
-          </div>
-          <div class="nav-item" data-page="page-process-graph">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 0 0-5.656 0l-4 4a4 4 0 1 0 5.656 5.656l1.102-1.101m-.758-4.899a4 4 0 0 0 5.656 0l4-4a4 4 0 0 0-5.656-5.656l-1.1 1.1"/></svg>
-            <span data-i18n="工艺组态中心">工艺组态中心</span>
           </div>
           <div class="nav-item" data-page="page-rules-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4h8z"/></svg>
@@ -141,7 +139,11 @@
           </div>
         </div>
         <div class="nav-section">
-          <div class="nav-section-title" data-i18n="数据管理">数据管理</div>
+          <div class="nav-section-title" data-i18n="工艺与数据">工艺与数据</div>
+          <div class="nav-item" data-page="page-process-graph">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 0 0-5.656 0l-4 4a4 4 0 1 0 5.656 5.656l1.102-1.101m-.758-4.899a4 4 0 0 0 5.656 0l4-4a4 4 0 0 0-5.656-5.656l-1.1 1.1"/></svg>
+            <span data-i18n="工艺组态中心">工艺组态中心</span>
+          </div>
           <div class="nav-item" data-page="page-data-gateway">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
             <span data-i18n="数据导入中心">数据导入中心</span>
@@ -173,21 +175,20 @@
             <span data-i18n="ML 服务监控中心">ML 服务监控中心</span>
           </div>
         </div>
-        <div class="nav-section">
-          <div class="nav-section-title" data-i18n="系统维护">系统维护</div>
-          <!-- 6.2：数据备份中心已迁入「系统设置 › 数据备份」Tab，移除独立导航入口 -->
-          <div class="nav-item" data-page="page-settings">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>
-            <span data-i18n="系统设置">系统设置</span>
+      </div>
+      <!-- 侧边栏底部用户栏：头像 + 姓名 + 角色徽标 + 系统设置齿轮；点击用户名弹出账号 popover（未登录时隐藏） -->
+      <div class="sidebar-footer sidebar-user-bar" id="sidebarUserBar" style="display:none">
+        <div class="user-bar-main" id="userBarTrigger" onclick="toggleUserBarPopover(event)">
+          <div class="user-bar-avatar" id="userBarAvatar"></div>
+          <div class="user-bar-info">
+            <span class="user-bar-name" id="userBarName"></span>
+            <span class="user-bar-role-badge" id="userBarRoleBadge"></span>
           </div>
         </div>
-      </div>
-      <div class="sidebar-footer">
-        <div class="footer-line sidebar-footer-text" style="cursor:pointer" onclick="switchPage('page-settings')" title="点击前往 AI 路由策略设置">
-          <span data-i18n="运行模式">运行模式</span>
-          <strong id="sidebarRoutingMode">加载中…</strong>
-        </div>
-        <div class="footer-line sidebar-footer-text"><span data-i18n="数据库">数据库</span><strong>SQLite WAL</strong></div>
+        <button class="user-bar-settings-btn" id="userBarSettingsBtn" onclick="event.stopPropagation();switchPage('page-settings')" title="系统设置" data-i18n-title="系统设置">
+          <svg class="nav-icon" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>
+        </button>
+        <div class="user-bar-popover" id="userBarPopover" style="display:none"></div>
       </div>
     </div>
     <div class="main-area sys-main">
@@ -225,9 +226,7 @@
             </button>
             <div id="displayMenuPopover" class="display-menu-popover" style="display:none"></div>
           </div>
-          <!-- W-33：当前用户徽章 -->
-          <span id="topbarUserBadge" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);white-space:nowrap;display:none"></span>
-          <button class="topbar-lock-btn" id="btnLock" onclick="lockApp()" style="display:none" data-i18n="退出登录">退出登录</button>
+          <!-- W-33：用户徽章与退出登录已迁入侧边栏底部用户栏（sidebarUserBar / popover） -->
         </div>
         <!-- 窗口控制按钮（从侧边栏移至顶栏最右侧） -->
         <div class="topbar-window-controls">

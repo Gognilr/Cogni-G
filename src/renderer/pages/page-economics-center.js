@@ -8,17 +8,9 @@
 
 // ── econ.edit 会话级 token（8h reusable，与后端 OP_TTL_OVERRIDES 对齐）──
 // 账套/条目/绑定的写操作为 admin-only 高频写场景：验证一次，停留期间复用。
-var _econEditToken = null;
-var _econEditTokenAt = 0;
-var _ECON_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+// O4：econ.edit token 走 app.js 共享会话缓存；TTL 唯一真相源在后端，前端不自算过期。
 async function ensureEconToken() {
-  var now = Date.now();
-  if (_econEditToken && (now - _econEditTokenAt) < _ECON_TOKEN_TTL_MS) return _econEditToken;
-  try {
-    var tok = await requestCapabilityToken('econ.edit', t('编辑价格账套/条目为高危操作，请再次输入密码（本次会话内仅需验证一次）'));
-    if (tok) { _econEditToken = tok; _econEditTokenAt = Date.now(); }
-    return tok;
-  } catch (e) { _econEditToken = null; return null; }
+  return acquireCapabilityToken('econ.edit', t('编辑价格账套/条目为高危操作，请再次输入密码（本次会话内仅需验证一次）'));
 }
 
 // ── 页面状态 ──
@@ -34,6 +26,8 @@ var _econAltSeq = 0;
 
 // econ IPC 统一解包：{ok,data} 或裸值皆容错
 function _econUnwrap(res) {
+  // O4：token 失效 → 清 econ.edit 缓存，下次操作重新验证
+  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('econ.edit');
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }

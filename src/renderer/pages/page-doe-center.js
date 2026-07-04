@@ -5,9 +5,7 @@
 
 var _doeCampaignId = null;
 var _doeCampaignsCache = [];
-var _doeToken = null;
-var _doeTokenAt = 0;
-var _DOE_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+// O4：token 走 app.js 共享会话缓存（acquireCapabilityToken）；前端不再自算 TTL。
 
 var DOE_STATUS_LABEL = { active: '进行中', completed: '已完成' };
 var DOE_ACQ_LABEL = { auto: '自动', ei: '期望改进(EI)', explore: '探索优先' };
@@ -15,6 +13,8 @@ var _doeResultFields = [];
 var _doeResultObjective = null;
 
 function _doeUnwrap(res) {
+  // O4：写操作返回 token 失效 → 清该 op 缓存，下次操作重新验证
+  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('doe.edit');
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }
@@ -44,16 +44,8 @@ function _doeJs(v) {
 }
 
 async function ensureDoeToken() {
-  var now = Date.now();
-  if (_doeToken && (now - _doeTokenAt) < _DOE_TOKEN_TTL_MS) return _doeToken;
-  try {
-    var tok = await requestCapabilityToken('doe.edit', t('编辑 DOE 实验战役会写入实验轮次表，请再次输入密码（本次会话内仅需验证一次）'));
-    if (tok) { _doeToken = tok; _doeTokenAt = Date.now(); }
-    return tok;
-  } catch (e) {
-    _doeToken = null;
-    return null;
-  }
+  // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端，前端不自算过期
+  return acquireCapabilityToken('doe.edit', t('编辑 DOE 实验战役会写入实验轮次表，请再次输入密码（本次会话内仅需验证一次）'));
 }
 
 var _DOE_SKELETON = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
