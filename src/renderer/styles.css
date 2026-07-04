@@ -2408,7 +2408,7 @@ html[lang="en"] .sidebar-brand-text {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 2px 10px;
 }
 .user-bar-main {
   display: flex;
@@ -2421,10 +2421,10 @@ html[lang="en"] .sidebar-brand-text {
   border-radius: var(--radius-sm);
   transition: background 0.12s;
 }
-.user-bar-main:hover { background: rgba(255,255,255,0.05); }
+.user-bar-main:hover { background: var(--bg-hover); }
 .user-bar-avatar {
   flex-shrink: 0;
-  width: 24px; height: 24px;
+  width: 22px; height: 22px;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   font-size: calc(12px * var(--font-scale));
@@ -2435,33 +2435,36 @@ html[lang="en"] .sidebar-brand-text {
 }
 .user-bar-avatar.is-admin { background: var(--accent); }
 .user-bar-info {
-  display: flex; flex-direction: column;
-  min-width: 0; line-height: 1.25;
+  display: flex; flex-direction: row; align-items: baseline;
+  gap: 6px; min-width: 0; line-height: 1.2;
 }
 .user-bar-name {
   font-size: calc(12px * var(--font-scale));
   font-weight: 600;
-  color: rgba(238, 243, 249, 0.9);
+  color: var(--text-primary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .user-bar-role-badge {
   font-size: calc(10px * var(--font-scale));
-  color: rgba(196, 211, 231, 0.55);
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 .user-bar-role-badge.is-admin { color: var(--accent); }
 .user-bar-settings-btn {
   flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px;
+  width: 24px; height: 24px;
   padding: 0; background: none;
   border: 1px solid var(--sidebar-border);
   border-radius: var(--radius-sm);
-  color: rgba(226, 235, 247, 0.95);
+  color: var(--text-secondary);
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
-.user-bar-settings-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
-.user-bar-settings-btn .nav-icon { width: 21px; height: 21px; }
+.user-bar-settings-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+/* 覆盖 .nav-icon 基类的 opacity:0.65（齿轮发灰的根因）+ 放大加粗，确保清晰可辨 */
+.user-bar-settings-btn .nav-icon { width: 18px; height: 18px; opacity: 1; stroke-width: 1.8; }
+.user-bar-settings-btn:hover .nav-icon { opacity: 1; }
 
 /* 账号 popover：仿 display-menu-popover 上弹（底部锚定） */
 .user-bar-popover {
