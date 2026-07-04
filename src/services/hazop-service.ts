@@ -169,8 +169,8 @@ export class HazopService {
 
       const insertRow = db.prepare(`
         INSERT INTO hazop_rows
-          (study_id, node_code, parameter, guideword, deviation, causes, consequences, safeguards, ai_prefilled, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+          (study_id, node_code, parameter, guideword, deviation, causes, consequences, safeguards, risk_rank, ai_prefilled, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
       `);
 
       let rowCount = 0;
@@ -188,7 +188,8 @@ export class HazopService {
             const causes = this.buildCausesCandidate(m.field_code);
             const consequences = hazardHints.length ? hazardHints.join('；') : null;
             const safeguards = this.buildSafeguards(node.node_id, node.node_code, m.field_code);
-            insertRow.run(studyId, nodeCode, paramLabel, gw, deviation, causes, consequences, safeguards, now);
+            const riskRank = this.buildRiskRank(m.field_code, gw, consequences, safeguards);
+            insertRow.run(studyId, nodeCode, paramLabel, gw, deviation, causes, consequences, safeguards, riskRank, now);
             rowCount++;
           }
         }
@@ -328,13 +329,44 @@ export class HazopService {
     return `介质 ${mediumLabel} 危险性提示${detail}`;
   }
 
-  /** ⑥ causes 候选：causal_edges 中 child = 该参数字段的 parent 列表（无则 null）。 */
+  /** ⑥ causes 候选：causal_edges 反向递归遍历 child→parent，按路径概率衰减排序。 */
   private buildCausesCandidate(fieldCode: string): string | null {
-    const parents = getDatabase().prepare(
-      'SELECT parent FROM causal_edges WHERE child = ? ORDER BY p_value DESC LIMIT 8'
-    ).all(fieldCode) as Array<{ parent: string }>;
-    if (!parents.length) return null;
-    return '可能原因（BBN 候选）：' + parents.map(p => p.parent).join('、');
+    const rows = getDatabase().prepare(`
+      WITH RECURSIVE rev(parent, child, prob, depth, path) AS (
+        SELECT parent, child, COALESCE(p_value, 0.5), 1, child || '<-' || parent
+          FROM causal_edges WHERE child = ?
+        UNION ALL
+        SELECT e.parent, e.child, rev.prob * COALESCE(e.p_value, 0.5), rev.depth + 1, rev.path || '<-' || e.parent
+          FROM causal_edges e
+          JOIN rev ON e.child = rev.parent
+         WHERE rev.depth < 3 AND instr(rev.path, e.parent) = 0
+      )
+      SELECT parent, MAX(prob) AS score, MIN(depth) AS depth
+        FROM rev
+       GROUP BY parent
+       ORDER BY score DESC, depth ASC
+       LIMIT 8
+    `).all(fieldCode) as Array<{ parent: string; score: number; depth: number }>;
+    if (!rows.length) return null;
+    return '可能原因（因果反向遍历）：' + rows.map(p => `${p.parent}(p≈${Number(p.score).toFixed(2)}, ${p.depth}跳)`).join('、');
+  }
+
+  private buildRiskRank(fieldCode: string, guideword: string, consequences: string | null, safeguards: string | null): string {
+    const db = getDatabase();
+    const causal = db.prepare('SELECT MAX(COALESCE(p_value, 0.5)) AS p FROM causal_edges WHERE child = ?')
+      .get(fieldCode) as { p: number | null } | undefined;
+    const p = Number(causal?.p ?? 0.35);
+    let likelihood = p >= 0.8 ? 5 : p >= 0.6 ? 4 : p >= 0.4 ? 3 : p >= 0.2 ? 2 : 1;
+    if (guideword === 'none' || guideword === 'reverse') likelihood = Math.min(5, likelihood + 1);
+    let severity = 2;
+    const text = `${consequences || ''} ${safeguards || ''}`;
+    if (/IDLH|自燃|燃爆|爆|毒|block|硬限位|联锁/.test(text)) severity = 5;
+    else if (/闪点|高温|高压|critical|红线/.test(text)) severity = 4;
+    else if (/报警|波动|warn|质量/.test(text)) severity = 3;
+    if (safeguards && /联锁|独立|SIS/.test(safeguards)) likelihood = Math.max(1, likelihood - 1);
+    const score = severity * likelihood;
+    const rank = score >= 16 ? 'high' : score >= 8 ? 'medium' : 'low';
+    return `S${severity}-L${likelihood}-${rank}`;
   }
 
   /** ④ safeguards：命中 constraint_rules（target_scope_code = node/field）+ industrial_limits 区间。 */

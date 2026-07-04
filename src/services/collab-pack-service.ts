@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { getDatabase } from '../main/database';
+import { settingsRepository } from '../repositories/settings-repository';
+import { licenseService } from './license-service';
 
 // ── V5.0 V5-9 · 离线协作包（.cgxpack）─────────────────────────────────────────
 // 内网物理隔离的多台单机之间，用带完整性(sha256)与真实性(可选口令 HMAC)校验的
@@ -31,6 +33,7 @@ export interface CgxManifest {
   created_at: string;
   content_kinds: CgxKind[];
   process_code?: string | null;
+  machine_public_key_fingerprint?: string;
 }
 
 export interface CgxDictRow {
@@ -96,6 +99,8 @@ export interface CgxFile {
   payload: CgxPayload;
   sha256: string;
   hmac?: string;
+  machine_public_key?: string;
+  signature?: string;
 }
 
 export interface CollabExportOptions {
@@ -112,6 +117,9 @@ export interface CollabParseResult {
   sha256: string;
   /** true=口令验证通过 / false=口令不匹配或包无 hmac / null=未提供口令（未验证来源） */
   hmacVerified: boolean | null;
+  /** true=机器签名验证通过 / false=签名不匹配或缺公钥 / null=老包未签名 */
+  signatureVerified: boolean | null;
+  machineKeyFingerprint?: string | null;
 }
 
 export interface DictConflict { field_code: string; incoming_name: string; local_name: string; }
@@ -170,6 +178,10 @@ function sha256Hex(text: string): string {
 
 function hmacHex(data: string, passphrase: string): string {
   return crypto.createHmac('sha256', passphrase).update(data, 'utf-8').digest('hex');
+}
+
+function keyFingerprint(publicKeyPem: string): string {
+  return crypto.createHash('sha256').update(publicKeyPem, 'utf-8').digest('hex').slice(0, 16);
 }
 
 /** 外发黑名单：field_classification external_send_allowed=0 且 enabled=1（仅启用行生效） */
@@ -266,10 +278,13 @@ export class CollabPackService {
       content_kinds: kinds,
       process_code: opts.processCode || null,
     };
+    const signingKey = this.getOrCreateMachineSigningKey();
+    manifest.machine_public_key_fingerprint = signingKey.fingerprint;
 
     const payloadText = JSON.stringify(payload);
     const sha256 = sha256Hex(payloadText);
-    const file: CgxFile = { manifest, payload, sha256 };
+    const signature = crypto.sign(null, Buffer.from(sha256, 'utf-8'), signingKey.privateKeyPem).toString('base64');
+    const file: CgxFile = { manifest, payload, sha256, machine_public_key: signingKey.publicKeyPem, signature };
     if (opts.passphrase && opts.passphrase.length > 0) {
       file.hmac = hmacHex(sha256, opts.passphrase);
     }
@@ -357,11 +372,14 @@ export class CollabPackService {
     if (passphrase && passphrase.length > 0) {
       hmacVerified = !!file.hmac && file.hmac === hmacHex(file.sha256, passphrase);
     }
+    const sig = this.verifyMachineSignature(file);
     return {
       manifest: file.manifest,
       summary: this.summarize(file.payload),
       sha256: file.sha256,
       hmacVerified,
+      signatureVerified: sig.verified,
+      machineKeyFingerprint: sig.fingerprint,
     };
   }
 
@@ -389,7 +407,14 @@ export class CollabPackService {
     }
     const m = f.manifest as CgxManifest;
     if (!m.pack_uuid || !Array.isArray(m.content_kinds)) throw new CollabError('BAD_FORMAT', '协作包 manifest 不完整');
-    return { manifest: m, payload: f.payload as CgxPayload, sha256: f.sha256, hmac: typeof f.hmac === 'string' ? f.hmac : undefined };
+    return {
+      manifest: m,
+      payload: f.payload as CgxPayload,
+      sha256: f.sha256,
+      hmac: typeof f.hmac === 'string' ? f.hmac : undefined,
+      machine_public_key: typeof f.machine_public_key === 'string' ? f.machine_public_key : undefined,
+      signature: typeof f.signature === 'string' ? f.signature : undefined,
+    };
   }
 
   // ══ 预览（每段 新增 n / 冲突 m 逐条列出）═══════════════════════════════════
@@ -708,6 +733,45 @@ export class CollabPackService {
     return db.prepare(
       'SELECT id, direction, pack_uuid, machine_label, kinds_json, sha256, hmac_verified, result_json, created_at FROM collab_exchange_log ORDER BY id DESC LIMIT ?'
     ).all(Math.max(1, Math.min(1000, limit))) as Array<Record<string, unknown>>;
+  }
+
+  private getOrCreateMachineSigningKey(): { privateKeyPem: string; publicKeyPem: string; fingerprint: string } {
+    const raw = settingsRepository.get('collab_machine_signing_key_v1');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { privateKeyPem?: string; publicKeyPem?: string };
+        if (parsed.privateKeyPem && parsed.publicKeyPem) {
+          return { privateKeyPem: parsed.privateKeyPem, publicKeyPem: parsed.publicKeyPem, fingerprint: keyFingerprint(parsed.publicKeyPem) };
+        }
+      } catch { /* 重新生成 */ }
+    }
+    const pair = crypto.generateKeyPairSync('ed25519');
+    const privateKeyPem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const publicKeyPem = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const fingerprint = keyFingerprint(publicKeyPem);
+    settingsRepository.set('collab_machine_signing_key_v1', JSON.stringify({
+      privateKeyPem,
+      publicKeyPem,
+      fingerprint,
+      machine_fingerprint: licenseService.getMachineFingerprint(),
+      created_at: new Date().toISOString(),
+    }));
+    return { privateKeyPem, publicKeyPem, fingerprint };
+  }
+
+  private verifyMachineSignature(file: CgxFile): { verified: boolean | null; fingerprint: string | null } {
+    if (!file.signature && !file.machine_public_key) return { verified: null, fingerprint: null };
+    if (!file.signature || !file.machine_public_key) return { verified: false, fingerprint: null };
+    const fp = keyFingerprint(file.machine_public_key);
+    if (file.manifest.machine_public_key_fingerprint && file.manifest.machine_public_key_fingerprint !== fp) {
+      return { verified: false, fingerprint: fp };
+    }
+    try {
+      const ok = crypto.verify(null, Buffer.from(file.sha256, 'utf-8'), file.machine_public_key, Buffer.from(file.signature, 'base64'));
+      return { verified: ok, fingerprint: fp };
+    } catch {
+      return { verified: false, fingerprint: fp };
+    }
   }
 }
 

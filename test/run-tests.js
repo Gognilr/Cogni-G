@@ -6919,6 +6919,188 @@ app.whenReady().then(async () => {
     }
   }
 
+  section('S105 V5.0 整改 G7 本地知识库与反哺语料演示种子');
+  {
+    if (!db) {
+      skip('S105 依赖缺失');
+    } else {
+      await t('S105-1 演示知识库文档与反哺语料随 demo seed 安装', () => {
+        const docs = db.prepare("SELECT COUNT(*) AS n FROM local_knowledge_docs WHERE title LIKE '针状焦演示%'").get().n;
+        assert(docs >= 3, '应有针状焦演示知识库文档');
+        const corpus = db.prepare("SELECT COUNT(*) AS n FROM distillation_corpus WHERE corpus_uuid LIKE 'demo-corpus-needle-coke-%' AND validated=1").get().n;
+        assert(corpus >= 2, '应有已验证演示反哺语料');
+      });
+      await t('S105-2 G7 种子可重入且不重复追加', () => {
+        const demoSeed = require(path.join(R, 'dist/main/db-seeds-demo'));
+        const before = {
+          docs: db.prepare("SELECT COUNT(*) AS n FROM local_knowledge_docs WHERE title LIKE '针状焦演示%'").get().n,
+          corpus: db.prepare("SELECT COUNT(*) AS n FROM distillation_corpus WHERE corpus_uuid LIKE 'demo-corpus-needle-coke-%'").get().n,
+        };
+        demoSeed.seedNeedleCokeOperationalDemo(db);
+        const after = {
+          docs: db.prepare("SELECT COUNT(*) AS n FROM local_knowledge_docs WHERE title LIKE '针状焦演示%'").get().n,
+          corpus: db.prepare("SELECT COUNT(*) AS n FROM distillation_corpus WHERE corpus_uuid LIKE 'demo-corpus-needle-coke-%'").get().n,
+        };
+        assertEq(after.docs, before.docs);
+        assertEq(after.corpus, before.corpus);
+      });
+    }
+  }
+
+  section('S106 V5.0 整改 G9 DOE 初始设计与收敛标志');
+  {
+    let doeSvc106;
+    try { ({ doeService: doeSvc106 } = require(path.join(R, 'dist/services/doe-service'))); } catch (e) {}
+    if (!doeSvc106 || !db) {
+      for (let _i = 0; _i < 2; _i++) skip('S106 依赖缺失');
+    } else {
+      await t('S106-1 第 0 轮 ML 离线也可生成 LHS 空间填充设计', async () => {
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s106_temp', 'S106 温度', 'process', 'temperature', '℃', 'S106_PC', 100, 200)").run();
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s106_pressure', 'S106 压力', 'process', 'pressure', 'MPa', 'S106_PC', 1, 5)").run();
+        const camp = doeSvc106.createCampaign({ name:'S106 DOE', process_code:'S106_PC', objective:'s106_yield', sense:'maximize' });
+        const rows = await doeSvc106.suggestNextRound(camp.id, 'auto', 4);
+        assertEq(rows.length, 4);
+        assert(rows.every(r => r.acquisition === 'lhs'), '第 0 轮应使用 lhs acquisition');
+        const payload = JSON.parse(rows[0].suggested_json);
+        assertEq(payload.strategy, 'lhs_initial_design');
+        assert(payload.point.s106_temp >= 100 && payload.point.s106_temp <= 200, 'LHS 点应落在温度边界内');
+        assert(payload.point.s106_pressure >= 1 && payload.point.s106_pressure <= 5, 'LHS 点应落在压力边界内');
+      });
+      await t('S106-2 convergence 返回 should_stop 字段供 UI 收官提示', () => {
+        const camp = db.prepare("SELECT id FROM doe_campaigns WHERE name='S106 DOE'").get();
+        const c = doeSvc106.convergence(camp.id);
+        assert(Object.prototype.hasOwnProperty.call(c, 'should_stop'), 'convergence 应暴露 should_stop');
+        assertEq(c.should_stop, false);
+      });
+    }
+  }
+
+  section('S107 V5.0 整改 G10/G11 放大 π 相似与 SOP 包络带');
+  {
+    let scaleSvc107, sopSvc107;
+    try { ({ scaleupService: scaleSvc107 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) {}
+    try { ({ sopService: sopSvc107 } = require(path.join(R, 'dist/services/sop-service'))); } catch (e) {}
+    if (!scaleSvc107 || !sopSvc107 || !taskRepo || !recommendRepo || !db) {
+      for (let _i = 0; _i < 2; _i++) skip('S107 依赖缺失');
+    } else {
+      await t('S107-1 scaleupService.assessPiSimilarity 输出 Buckingham π 相似校核', () => {
+        db.prepare("INSERT OR IGNORE INTO field_type_dimensions (standard_field_type, m_exp, l_exp, t_exp, theta_exp, dimensionless, pack_id) VALUES ('volume', 0, 3, 0, 0, 0, 'builtin')").run();
+        db.prepare("INSERT OR IGNORE INTO process_defs (process_code, process_name) VALUES ('S107_PC', 'S107 工艺')").run();
+        const project = scaleSvc107.createProject({ name:'S107 π 项目' });
+        scaleSvc107.upsertLevel({ project_id: project.id, level:'lab', process_code:'S107_PC', scale_basis:{ volume_m3: 10 } });
+        scaleSvc107.upsertLevel({ project_id: project.id, level:'prod', process_code:'S107_PC', scale_basis:{ volume_m3: 10.5 } });
+        const report = scaleSvc107.assessPiSimilarity(project.id, 'lab', 'prod', 0.1);
+        assertEq(report.conclusion, 'pass');
+        assert(report.entries.some(e => e.basis_key === 'volume_m3' && e.conserved), 'volume_m3 应参与并守恒');
+      });
+
+      await t('S107-2 SOP 从同工艺 A 类反馈样本写入 P10-P90 操作包络带', () => {
+        db.prepare("INSERT OR IGNORE INTO process_defs (process_code, process_name) VALUES ('S107_SOP_PC', 'S107 SOP 工艺')").run();
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code) VALUES ('s107_temp', 'S107 SOP 温度', 'process', 'temperature', '℃', 'S107_SOP_PC')").run();
+        const values = [100, 110, 120, 130, 140];
+        const insertMetric = (taskId, value, suffix) => {
+          const areaId = db.prepare("INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, 'S107 区', 1)").run(taskId, 'S107_AREA_' + suffix).lastInsertRowid;
+          const stageId = db.prepare("INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, 'S107 段', 1)").run(taskId, areaId, 'S107_STAGE_' + suffix).lastInsertRowid;
+          const unitId = db.prepare("INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, 'S107 单元', 'unit', 1)").run(taskId, stageId, 'S107_UNIT_' + suffix).lastInsertRowid;
+          db.prepare("INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit, data_source) VALUES (?, ?, ?, 's107_temp', 'S107 SOP 温度', ?, '℃', 'test')").run(taskId, stageId, unitId, value);
+        };
+        const taskIds = [];
+        for (let i = 0; i < values.length; i++) {
+          const task = taskRepo.createTask({ task_name:'S107 A样本' + i, task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S107', target_summary:'sop envelope' });
+          db.prepare("UPDATE analysis_tasks SET process_code='S107_SOP_PC' WHERE id=?").run(task.id);
+          insertMetric(task.id, values[i], 'A' + i);
+          recommendRepo.saveExecutionFeedback({ task_id: task.id, recommendation_id: null, feedback_status:'completed', actual_execution_note:'ok', actual_result_summary:'ok', feedback_user:'S107', feedback_time:new Date().toISOString() });
+          recommendRepo.updateTaskFeedbackSampleClass(task.id, 'A', 1.0);
+          taskIds.push(task.id);
+        }
+        const golden = taskRepo.createTask({ task_name:'S107 黄金', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S107', target_summary:'golden' });
+        db.prepare("UPDATE analysis_tasks SET process_code='S107_SOP_PC' WHERE id=?").run(golden.id);
+        insertMetric(golden.id, 125, 'GOLDEN');
+        db.prepare("INSERT OR IGNORE INTO golden_batches (task_id, label, is_active) VALUES (?, 'S107 黄金', 1)").run(golden.id);
+        const res = sopSvc107.generateFromGolden(golden.id);
+        const row = db.prepare('SELECT content_json FROM sop_documents WHERE id=?').get(res.sopId);
+        const content = JSON.parse(row.content_json);
+        const param = content.sections[0].param_rows.find(p => p.field_code === 's107_temp');
+        assertNotNull(param.operation_envelope, '应写入 operation_envelope');
+        assertEq(param.operation_envelope.sample_count, 5);
+        assert(param.operation_envelope.p10 > 100 && param.operation_envelope.p90 < 140, 'P10/P90 应来自 A 类样本分位数');
+      });
+    }
+  }
+
+  section('S108 V5.0 整改 G12 HAZOP 递归 causes 与 5x5 风险编码');
+  {
+    let hazopSvc108;
+    try { ({ hazopService: hazopSvc108 } = require(path.join(R, 'dist/services/hazop-service'))); } catch (e) {}
+    if (!hazopSvc108 || !db) {
+      skip('S108 依赖缺失');
+    } else {
+      await t('S108-1 生成行含因果反向递归原因和 S/L 风险编码', () => {
+        db.prepare("INSERT OR IGNORE INTO process_defs (process_code, process_name) VALUES ('S108_PC', 'S108 工艺')").run();
+        db.prepare("INSERT OR IGNORE INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, is_active) VALUES ('S108_N1', 'unit', 'S108 节点', 'S108-N1', 'S108_PC', 'S108_AREA', 1)").run();
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code) VALUES ('s108_temp', 'S108 温度', 'process', 'temperature', '℃', 'S108_PC')").run();
+        db.prepare("INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send) VALUES ('S108_N1', 's108_temp', 1, 1)").run();
+        db.prepare("INSERT OR REPLACE INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('s108_root', 's108_mid', 0.7, 10, 'expert')").run();
+        db.prepare("INSERT OR REPLACE INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('s108_mid', 's108_temp', 0.8, 10, 'expert')").run();
+        const study = hazopSvc108.generateStudy('S108_PC', 'S108_AREA', 'S108 HAZOP');
+        const row = db.prepare('SELECT causes, risk_rank FROM hazop_rows WHERE study_id=? ORDER BY id LIMIT 1').get(study.studyId);
+        assert(String(row.causes || '').includes('s108_root'), 'causes 应包含二跳根因');
+        assert(/^S[1-5]-L[1-5]-(low|medium|high)$/.test(String(row.risk_rank)), 'risk_rank 应为 S/L 5x5 编码');
+      });
+    }
+  }
+
+  section('S109 V5.0 整改 G13 协作包 Ed25519 机器签名');
+  {
+    let collabSvc109;
+    try { ({ collabPackService: collabSvc109 } = require(path.join(R, 'dist/services/collab-pack-service'))); } catch (e) {}
+    if (!collabSvc109 || !db) {
+      for (let _i = 0; _i < 2; _i++) skip('S109 依赖缺失');
+    } else {
+      const pack109 = path.join(testDir, 's109.cgxpack');
+      await t('S109-1 exportPack 自动附加 Ed25519 公钥签名并可验源', () => {
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, data_type, field_category) VALUES ('s109_field', 'S109 字段', 'number', 'process')").run();
+        const res = collabSvc109.exportPack({ kinds:['dictionary'], machineLabel:'S109机', outPath: pack109 });
+        assertNotNull(res.sha256, '应返回 sha256');
+        const parsed = collabSvc109.parsePack(pack109);
+        assertEq(parsed.signatureVerified, true);
+        assert(parsed.machineKeyFingerprint && parsed.machineKeyFingerprint.length >= 8, '应返回机器公钥指纹');
+      });
+      await t('S109-2 篡改签名会被验源阻断为 false', () => {
+        const obj = JSON.parse(fs.readFileSync(pack109, 'utf-8'));
+        const sigBuf = Buffer.from(obj.signature, 'base64');
+        sigBuf[0] = sigBuf[0] ^ 0xff;
+        obj.signature = sigBuf.toString('base64');
+        const tampered = path.join(testDir, 's109_bad_sig.cgxpack');
+        fs.writeFileSync(tampered, JSON.stringify(obj, null, 2), 'utf-8');
+        const parsed = collabSvc109.parsePack(tampered);
+        assertEq(parsed.signatureVerified, false);
+      });
+    }
+  }
+
+  section('S110 V5.0 整改 G6 演示数据载入服务数据构造层');
+  {
+    let demoSvc110;
+    try { ({ demoDataService: demoSvc110 } = require(path.join(R, 'dist/services/demo-data-service'))); } catch (e) {}
+    if (!demoSvc110 || !db) {
+      skip('S110 依赖缺失');
+    } else {
+      await t('S110-1 installNeedleCokeDemoData 幂等安装并返回统计', () => {
+        const before = demoSvc110.needleCokeSummary();
+        const res = demoSvc110.installNeedleCokeDemoData();
+        const after = demoSvc110.needleCokeSummary();
+        assertEq(res.pack_id, 'builtin-needle-coke-demo');
+        assert(after.econ_items >= 6, '应有演示经济条目');
+        assert(after.knowledge_docs >= 3, '应有演示知识库文档');
+        const res2 = demoSvc110.installNeedleCokeDemoData();
+        assertEq(res2.summary.econ_items, after.econ_items);
+        assertEq(res2.summary.knowledge_docs, after.knowledge_docs);
+        assert(after.demo_tasks >= before.demo_tasks, '安装不应减少演示任务');
+      });
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

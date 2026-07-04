@@ -69,10 +69,79 @@ export function seedNeedleCokeOperationalDemo(database: Database.Database): void
       seedDemoDoe(database);
       seedDemoHazop(database);
       seedDemoMoc(database);
+      seedDemoKnowledgeAndCorpus(database);
     });
     tx();
   } catch {
     /* 演示种子失败不阻断启动 */
+  }
+}
+
+function seedDemoKnowledgeAndCorpus(database: Database.Database): void {
+  const docs: Array<{ type: string; title: string; content: string; fields: string; citation: string }> = [
+    {
+      type: 'sop',
+      title: '针状焦演示 SOP：加热炉出口温度调整',
+      content: '演示文档。H-101 出口温度调整应以 2 ℃ 为最小步长，调整后至少观察一个稳态窗口。若 prod_needle_coke_cte 连续两批高于 1.30，应降低出口温度并复核沉降温度。',
+      fields: 'h101_outlet_temp,prod_needle_coke_cte,t101_settling_temp',
+      citation: '[DEMO-SOP-001]',
+    },
+    {
+      type: 'hazop',
+      title: '针状焦演示 HAZOP 摘要：燃料气压力低',
+      content: '演示文档。燃料气压力低可能导致炉温波动、CTE 离散增大。保护层包括 DCS 低压报警、备用燃料切换预案和班组巡检记录。',
+      fields: 'rm_fuel_gas_heat_value,h101_outlet_temp,prod_needle_coke_cte',
+      citation: '[DEMO-HAZOP-001]',
+    },
+    {
+      type: 'incident_review',
+      title: '针状焦演示复盘：原料密度波动导致质量下滑',
+      content: '演示文档。FCC 油浆密度升高时，应同步复核沉降温度和加热炉出口温度，避免真密度下降与硫含量波动叠加。',
+      fields: 'rm_fcc_slurry_density_20,t101_settling_temp,prod_needle_coke_true_density',
+      citation: '[DEMO-CASE-001]',
+    },
+  ];
+  const docIns = database.prepare(`
+    INSERT INTO local_knowledge_docs
+      (doc_uuid, doc_type, title, content_full, related_device_codes, related_field_codes, vector_id, is_local_only, doc_class, citation_label, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'nc-h101,nc-t101', ?, ?, 1, 'plant_doc', ?, '2026-07-04T09:40:00.000Z', '2026-07-04T09:40:00.000Z')
+  `);
+  for (const d of docs) {
+    const exists = database.prepare('SELECT 1 FROM local_knowledge_docs WHERE title=? LIMIT 1').get(d.title);
+    if (!exists) {
+      const uuid = 'demo-' + sha256(d.title).slice(0, 24);
+      docIns.run(uuid, d.type, d.title, d.content, d.fields, uuid, d.citation);
+    }
+  }
+
+  const corpusRows: Array<{ uuid: string; category: string; rule: string; question: string; answer: string }> = [
+    {
+      uuid: 'demo-corpus-needle-coke-cte',
+      category: 'needle_coke_quality',
+      rule: '当 CTE 偏高且加热炉出口温度高于 490 ℃ 时，优先检查出口温度设定与沉降温度联动，而不是直接放宽产品红线。',
+      question: '针状焦 CTE 连续偏高时先看什么？',
+      answer: '先看 H-101 出口温度和 T-101 沉降温度是否共同偏高，再结合原料密度判断是否需要调整升温曲线。',
+    },
+    {
+      uuid: 'demo-corpus-needle-coke-feed',
+      category: 'needle_coke_feedstock',
+      rule: 'FCC 油浆密度升高时，真密度下降风险增大；若燃料气热值也波动，应降低调整步长并延长稳态观察。',
+      question: '原料密度升高且燃料气波动时如何处理？',
+      answer: '先降低单次温度调整幅度，延长稳态窗，再评估真密度和硫含量，不应一次性大幅改工况。',
+    },
+  ];
+  const corpusIns = database.prepare(`
+    INSERT INTO distillation_corpus
+      (corpus_uuid, usable_for_rag, usable_for_fewshot, usable_for_sft, usable_for_dpo,
+       system_prompt, desensitized_prompt, cloud_response_full, distilled_rule, rule_vector_id,
+       rule_category, fewshot_question, fewshot_answer, fewshot_task_type, desens_state,
+       contains_raw_check, quality_score, validated, validated_by, validated_at, task_type, call_stage, created_at)
+    VALUES (?, 1, 1, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'current_optimization', 'desensitized',
+      0, 0.86, 1, 'demo_seed', '2026-07-04T09:45:00.000Z', 'current_optimization', 'single', '2026-07-04T09:45:00.000Z')
+  `);
+  for (const c of corpusRows) {
+    const exists = database.prepare('SELECT 1 FROM distillation_corpus WHERE corpus_uuid=? LIMIT 1').get(c.uuid);
+    if (!exists) corpusIns.run(c.uuid, '针状焦演示反哺语料', c.question, c.answer, c.rule, c.uuid, c.category, c.question, c.answer);
   }
 }
 

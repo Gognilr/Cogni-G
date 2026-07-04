@@ -8,6 +8,7 @@ export interface SopParamRow {
   unit: string | null;
   safe_range: { min: number | null; max: number | null };
   industrial_limit: { min: number | null; max: number | null };
+  operation_envelope?: { p10: number | null; p90: number | null; sample_count: number; source: string };
   actions: Array<{ rule_name: string; hit_action: string }>;
 }
 
@@ -57,7 +58,7 @@ export class SopService {
     for (const f of fields) {
       const section = f.area_name || f.node_name || '未分区参数';
       if (!sectionsMap.has(section)) sectionsMap.set(section, []);
-      sectionsMap.get(section)!.push(this.buildParamRow(f));
+      sectionsMap.get(section)!.push(this.buildParamRow(f, processCode));
     }
     const sections: SopSection[] = [...sectionsMap.entries()].map(([heading, rows]) => ({
       heading,
@@ -103,9 +104,9 @@ export class SopService {
     const sections = (content.sections || []).map(sec => {
       const rows = (sec.param_rows || []).map(p => `
         <tr><td>${esc(p.field_code)}</td><td>${esc(p.field_name)}</td><td class="num">${esc(p.target_value)}</td><td>${esc(p.unit || '-')}</td>
-        <td>${esc(this.rangeText(p.safe_range))}</td><td>${esc(this.rangeText(p.industrial_limit))}</td>
+        <td>${esc(this.rangeText(p.safe_range))}</td><td>${esc(this.rangeText(p.industrial_limit))}</td><td>${esc(this.envelopeText(p.operation_envelope))}</td>
         <td>${esc((p.actions || []).map(a => `${a.rule_name}:${a.hit_action}`).join('；') || '未设定')}</td></tr>`).join('');
-      return `<h2>${esc(sec.heading)}</h2><table><tr><th>字段编码</th><th>字段名</th><th>目标值</th><th>单位</th><th>控制区间</th><th>安全红线</th><th>越限处置</th></tr>${rows || '<tr><td colspan="7">无参数行</td></tr>'}</table>${sec.free_text ? `<p>${esc(sec.free_text)}</p>` : ''}`;
+      return `<h2>${esc(sec.heading)}</h2><table><tr><th>字段编码</th><th>字段名</th><th>目标值</th><th>单位</th><th>控制区间</th><th>安全红线</th><th>操作包络带</th><th>越限处置</th></tr>${rows || '<tr><td colspan="8">无参数行</td></tr>'}</table>${sec.free_text ? `<p>${esc(sec.free_text)}</p>` : ''}`;
     }).join('');
     return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
       <style>body{font-family:Arial,"Microsoft YaHei",sans-serif;color:#111827;line-height:1.5}
@@ -145,7 +146,7 @@ export class SopService {
     `).all(taskId, taskId, taskId) as Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }>;
   }
 
-  private buildParamRow(f: { field_code: string; field_name: string; unit: string | null; v: number }): SopParamRow {
+  private buildParamRow(f: { field_code: string; field_name: string; unit: string | null; v: number }, processCode: string): SopParamRow {
     const db = getDatabase();
     const dict = db.prepare('SELECT safe_range_min, safe_range_max FROM field_dictionary WHERE field_code = ?').get(f.field_code) as { safe_range_min: number | null; safe_range_max: number | null } | undefined;
     const limit = db.prepare('SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND COALESCE(enabled, 1) = 1').get(f.field_code) as { min_value: number | null; max_value: number | null } | undefined;
@@ -166,13 +167,56 @@ export class SopService {
       unit: f.unit,
       safe_range: { min: dict?.safe_range_min ?? null, max: dict?.safe_range_max ?? null },
       industrial_limit: { min: limit?.min_value ?? null, max: limit?.max_value ?? null },
+      operation_envelope: this.operationEnvelope(processCode, f.field_code),
       actions: rules,
     };
+  }
+
+  private operationEnvelope(processCode: string, fieldCode: string): { p10: number | null; p90: number | null; sample_count: number; source: string } {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      WITH a_tasks AS (
+        SELECT DISTINCT t.id
+          FROM analysis_tasks t
+          JOIN execution_feedbacks f ON f.task_id = t.id
+         WHERE t.process_code = ? AND f.sample_class = 'A'
+      ),
+      values_union AS (
+        SELECT actual_value AS v FROM task_process_metric_values WHERE field_code = ? AND actual_value IS NOT NULL AND task_id IN (SELECT id FROM a_tasks)
+        UNION ALL
+        SELECT value_number AS v FROM task_raw_material_metric_values WHERE field_code = ? AND value_number IS NOT NULL AND task_id IN (SELECT id FROM a_tasks)
+        UNION ALL
+        SELECT actual_value_number AS v FROM task_product_result_values WHERE field_code = ? AND actual_value_number IS NOT NULL AND task_id IN (SELECT id FROM a_tasks)
+      )
+      SELECT v FROM values_union ORDER BY v
+    `).all(processCode, fieldCode, fieldCode, fieldCode) as Array<{ v: number }>;
+    const values = rows.map(r => Number(r.v)).filter(v => isFinite(v)).sort((a, b) => a - b);
+    if (values.length < 3) return { p10: null, p90: null, sample_count: values.length, source: 'A 类反馈样本不足' };
+    return {
+      p10: this.percentile(values, 0.1),
+      p90: this.percentile(values, 0.9),
+      sample_count: values.length,
+      source: '同工艺 A 类执行反馈样本',
+    };
+  }
+
+  private percentile(values: number[], p: number): number {
+    const idx = (values.length - 1) * p;
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    const w = idx - lo;
+    const v = values[lo] * (1 - w) + values[hi] * w;
+    return Math.round(v * 1000000) / 1000000;
   }
 
   private rangeText(r: { min: number | null; max: number | null }): string {
     if (r.min == null && r.max == null) return '未设定';
     return `${r.min == null ? '-∞' : r.min} ~ ${r.max == null ? '+∞' : r.max}`;
+  }
+
+  private envelopeText(e?: { p10: number | null; p90: number | null; sample_count: number; source: string }): string {
+    if (!e || e.p10 == null || e.p90 == null) return e ? `${e.source}（n=${e.sample_count}）` : '未计算';
+    return `P10 ${e.p10} ~ P90 ${e.p90}（n=${e.sample_count}）`;
   }
 }
 

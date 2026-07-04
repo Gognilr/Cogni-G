@@ -175,6 +175,26 @@ export interface TopologyDiffResult {
   warnings: string[];
 }
 
+export interface PiSimilarityEntry {
+  basis_key: string;
+  dimension_key: string;
+  from_value: number;
+  to_value: number;
+  ratio: number;
+  conserved: boolean;
+}
+export interface PiSimilarityReport {
+  project_id: number;
+  from_level: string;
+  to_level: string;
+  tolerance: number;
+  entries: PiSimilarityEntry[];
+  conserved_count: number;
+  violated_count: number;
+  conclusion: 'pass' | 'warn' | 'insufficient';
+  warnings: string[];
+}
+
 // ── 纯函数 diff 核心（V5-2 抽取，B5 与 MOC 共用）─────────────────────────────
 // setA/setB = 两份已组装的图谱集合（按 node_code 索引的节点 + 按 from→to|medium 索引的边），
 // 不读库、不依赖 this，供 scaleup 的 diffTopology（跨工艺级别）与 MOC 的跨快照对比复用。
@@ -575,6 +595,56 @@ export class ScaleupService {
   }
 
   /**
+   * G10：Buckingham π 无量纲相似准则校核。
+   * 不做新的 ML 计算，只复用 scaleup_levels.scale_basis_json 与 field_type_dimensions。
+   * 对 from/to 两级共有的正数规模基准逐项求相似比，按量纲分组判断是否守恒。
+   */
+  assessPiSimilarity(projectId: number, fromLevelRaw: string, toLevelRaw: string, toleranceRaw: unknown = 0.1): PiSimilarityReport {
+    const fromLevel = normalizeLevel(fromLevelRaw);
+    const toLevel = normalizeLevel(toLevelRaw);
+    if (fromLevel === toLevel) throw new Error('from/to level 不能相同');
+    const tolerance = Math.max(0.001, Math.min(1, parseFloat(String(toleranceRaw)) || 0.1));
+    const db = getDatabase();
+    const rows = db.prepare(
+      'SELECT level, scale_basis_json FROM scaleup_levels WHERE project_id = ? AND level IN (?, ?)'
+    ).all(projectId, fromLevel, toLevel) as Array<{ level: string; scale_basis_json: string | null }>;
+    const from = rows.find(r => r.level === fromLevel);
+    const to = rows.find(r => r.level === toLevel);
+    if (!from || !to) throw new Error('放大项目缺少待比较级别档案');
+    const a = this.parseScaleBasisObject(from.scale_basis_json);
+    const b = this.parseScaleBasisObject(to.scale_basis_json);
+    const entries: PiSimilarityEntry[] = [];
+    const warnings: string[] = [];
+    for (const key of Object.keys(a).sort()) {
+      if (!Object.prototype.hasOwnProperty.call(b, key)) continue;
+      const av = a[key];
+      const bv = b[key];
+      if (!isFinite(av) || !isFinite(bv) || av <= 0 || bv <= 0) continue;
+      const dim = this.dimensionKeyForBasis(key);
+      if (!dim) {
+        warnings.push(`字段 ${key} 未登记量纲，未参与 π 相似校核`);
+        continue;
+      }
+      const ratio = this.roundRatio(bv / av);
+      const conserved = Math.abs(Math.log(ratio)) <= Math.log(1 + tolerance);
+      entries.push({ basis_key: key, dimension_key: dim, from_value: av, to_value: bv, ratio, conserved });
+    }
+    const conservedCount = entries.filter(e => e.conserved).length;
+    const violatedCount = entries.length - conservedCount;
+    return {
+      project_id: projectId,
+      from_level: fromLevel,
+      to_level: toLevel,
+      tolerance,
+      entries,
+      conserved_count: conservedCount,
+      violated_count: violatedCount,
+      conclusion: entries.length === 0 ? 'insufficient' : (violatedCount === 0 ? 'pass' : 'warn'),
+      warnings,
+    };
+  }
+
+  /**
    * B4：放大经济性评估。
    * 用 B2 predict_json 的 mean 作为字段覆盖，复用 economic-calc 绝对模型重算放大级毛利；
    * 与同工艺黄金批次当前毛利对照，投资与 ROI 只在本地 econ_json 留痕。
@@ -944,6 +1014,49 @@ export class ScaleupService {
       }
     } catch { /* 空 */ }
     return out;
+  }
+
+  private parseScaleBasisObject(json: string | null): Record<string, number> {
+    const out: Record<string, number> = {};
+    if (!json) return out;
+    try {
+      const o = JSON.parse(json) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(o)) {
+        const n = parseFloat(String(v));
+        if (k && isFinite(n)) out[k] = n;
+      }
+    } catch { /* 空 */ }
+    return out;
+  }
+
+  private dimensionKeyForBasis(key: string): string | null {
+    const db = getDatabase();
+    const dict = db.prepare('SELECT standard_field_type FROM field_dictionary WHERE field_code = ?')
+      .get(key) as { standard_field_type: string | null } | undefined;
+    const candidates = [dict?.standard_field_type, key, this.inferStandardTypeFromBasisKey(key)].filter(Boolean) as string[];
+    for (const c of candidates) {
+      const dim = db.prepare(`
+        SELECT m_exp, l_exp, t_exp, theta_exp, dimensionless
+          FROM field_type_dimensions
+         WHERE standard_field_type = ? AND COALESCE(pack_id, 'builtin') = 'builtin'
+         LIMIT 1
+      `).get(c) as { m_exp: number; l_exp: number; t_exp: number; theta_exp: number; dimensionless: number } | undefined;
+      if (dim) return dim.dimensionless ? 'dimensionless' : `M${dim.m_exp}|L${dim.l_exp}|T${dim.t_exp}|Th${dim.theta_exp}`;
+    }
+    return null;
+  }
+
+  private inferStandardTypeFromBasisKey(key: string): string | null {
+    const k = key.toLowerCase();
+    if (k.includes('volume')) return 'volume';
+    if (k.includes('diameter') || k.includes('length') || k.includes('height')) return 'length';
+    if (k.includes('area')) return 'area';
+    if (k.includes('throughput') || k.includes('flow')) return 'flow';
+    if (k.includes('temp')) return 'temperature';
+    if (k.includes('pressure')) return 'pressure';
+    if (k.includes('time') || k.includes('residence')) return 'time';
+    if (k.includes('ratio') || k.includes('yield')) return 'ratio';
+    return null;
   }
 
   private riskTargetProcess(run: ScaleupRunRow): string | null {
