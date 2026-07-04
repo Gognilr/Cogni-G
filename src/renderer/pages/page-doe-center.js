@@ -4,9 +4,15 @@
 // ============================================================
 
 var _doeCampaignId = null;
+var _doeCampaignsCache = [];
 var _doeToken = null;
 var _doeTokenAt = 0;
 var _DOE_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+
+var DOE_STATUS_LABEL = { active: '进行中', completed: '已完成' };
+var DOE_ACQ_LABEL = { auto: '自动', ei: '期望改进(EI)', explore: '探索优先' };
+var _doeResultFields = [];
+var _doeResultObjective = null;
 
 function _doeUnwrap(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
@@ -50,14 +56,29 @@ async function ensureDoeToken() {
   }
 }
 
+var _DOE_SKELETON = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
+  '<div class="gw-card flex-col overflow-hidden"><div class="p-4" style="display:flex;flex-direction:column;gap:10px">' +
+    '<div class="skeleton-line" style="width:60%;height:16px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:40px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:40px"></div>' +
+    '<div class="skeleton-line" style="width:80%;height:40px"></div>' +
+  '</div></div>' +
+  '<div class="gw-card flex-col overflow-hidden"><div class="p-4" style="display:flex;flex-direction:column;gap:10px">' +
+    '<div class="skeleton-line" style="width:40%;height:20px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:60px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:120px"></div>' +
+  '</div></div></div>';
+
 async function renderDoeCenter() {
   var el = getPageContentEl();
   if (!el) return;
+  el.innerHTML = _DOE_SKELETON;
   var canManage = !window.isOperatorRole || !window.isOperatorRole();
   var campaigns = [];
   var detail = null;
   var conv = null;
   try { campaigns = _doeUnwrap(await window.api.doe.listCampaigns()) || []; } catch (e) { campaigns = []; }
+  _doeCampaignsCache = campaigns;
   if (!_doeCampaignId && campaigns.length > 0) _doeCampaignId = campaigns[0].id;
   if (_doeCampaignId) {
     try { detail = _doeUnwrap(await window.api.doe.getCampaign(_doeCampaignId)); } catch (e) { detail = null; }
@@ -86,7 +107,7 @@ function _doeRenderCampaignList(campaigns) {
     return '<div onclick="doeSelectCampaign(' + c.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.name) + '</span>' +
-        '<span class="gw-tag">' + escapeHtml(c.status || '-') + '</span>' +
+        '<span class="gw-tag">' + escapeHtml(DOE_STATUS_LABEL[c.status] ? t(DOE_STATUS_LABEL[c.status]) : (c.status || '-')) + '</span>' +
       '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(c.process_code) + ' · ' + escapeHtml(c.objective) + '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('轮次')) + ': ' + escapeHtml(String(c.run_count || 0)) + ' · ' + escapeHtml(t('已回录')) + ': ' + escapeHtml(String(c.done_count || 0)) + '</div>' +
@@ -144,7 +165,7 @@ function _doeRenderRuns(detail, canManage) {
         '<td>' + (pointRows || '-') + '</td>' +
         '<td class="mono-num">' + _doeFmt(s.score, 6) + '</td>' +
         '<td class="mono-num">' + _doeFmt(s.predicted_value, 4) + '</td>' +
-        '<td>' + escapeHtml(r.acquisition || '-') + (s.fallback_reason ? '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(s.fallback_reason) + '</div>' : '') + '</td>' +
+        '<td>' + escapeHtml(DOE_ACQ_LABEL[r.acquisition] ? t(DOE_ACQ_LABEL[r.acquisition]) : (r.acquisition || '-')) + (s.fallback_reason ? '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(s.fallback_reason) + '</div>' : '') + '</td>' +
         '<td>' + resultText + '</td>' +
       '</tr>';
     }).join('');
@@ -197,16 +218,50 @@ function _doeRenderConvergence(detail, conv) {
   '</div>';
 }
 
-function doeSelectCampaign(id) {
+async function doeSelectCampaign(id) {
   _doeCampaignId = id;
-  renderDoeCenter();
+  var el = getPageContentEl();
+  if (!el) return;
+  var grid = el.querySelector('.page-container');
+  if (!grid || grid.children.length < 2) return renderDoeCenter();
+  var listContainer = grid.children[0].querySelector('.flex-1.overflow-auto');
+  var savedScroll = listContainer ? listContainer.scrollTop : 0;
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  var detail = null, conv = null;
+  try { detail = _doeUnwrap(await window.api.doe.getCampaign(id)); } catch (e) {}
+  try { conv = _doeUnwrap(await window.api.doe.convergence(id)); } catch (e) {}
+  if (listContainer) {
+    listContainer.innerHTML = _doeRenderCampaignList(_doeCampaignsCache);
+    listContainer.scrollTop = savedScroll;
+  }
+  grid.children[1].innerHTML = detail ? _doeRenderDetail(detail, conv || { rounds: [] }, canManage)
+    : '<div class="p-4">' + gwEmpty({ icon: 'flask-conical', title: t('暂无 DOE 战役'), desc: t('先创建一个实验战役，再让系统推荐下一轮实验点') }) + '</div>';
 }
 
-function doeShowCampaignModal() {
+async function doeShowCampaignModal() {
+  var processes = [], fields = [];
+  try {
+    var _pr = await window.api.graph.listProcesses();
+    processes = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
+  } catch (e) { processes = []; }
+  try {
+    var _fr = await window.api.dict.listFields();
+    fields = (_fr && _fr.ok && Array.isArray(_fr.data)) ? _fr.data : (Array.isArray(_fr) ? _fr : []);
+  } catch (e) { fields = []; }
+  var procOpts = '<option value="">' + escapeHtml(t('请选择工艺')) + '</option>' +
+    processes.map(function(p) {
+      return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
+    }).join('');
+  var fieldInput = fields.length
+    ? '<select id="doeObjective" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('请选择目标字段')) + '</option>' +
+        fields.map(function(f) {
+          return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
+        }).join('') + '</select>'
+    : '<input id="doeObjective" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('输入目标字段编码 field_code')) + '">';
   var html = '<div style="display:grid;gap:10px">' +
     '<label>' + escapeHtml(t('战役名称')) + '<input id="doeName" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：催化剂配比 DOE')) + '"></label>' +
-    '<label>process_code<input id="doeProcess" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="needle_coke"></label>' +
-    '<label>' + escapeHtml(t('目标字段 field_code')) + '<input id="doeObjective" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="product_yield"></label>' +
+    '<label>' + escapeHtml(t('工艺')) + '<select id="doeProcess" class="gw-select" style="width:100%;margin-top:4px">' + procOpts + '</select></label>' +
+    '<label>' + escapeHtml(t('目标字段')) + fieldInput + '</label>' +
     '<label>' + escapeHtml(t('优化方向')) + '<select id="doeSense" class="gw-select" style="width:100%;margin-top:4px"><option value="maximize">' + escapeHtml(t('最大化')) + '</option><option value="minimize">' + escapeHtml(t('最小化')) + '</option></select></label>' +
     '<label>' + escapeHtml(t('备注')) + '<textarea id="doeNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
   '</div>';
@@ -239,7 +294,7 @@ async function doeSuggestNext() {
   var token = await ensureDoeToken();
   if (!token) return;
   var html = '<div style="display:grid;gap:10px">' +
-    '<label>' + escapeHtml(t('采集函数')) + '<select id="doeAcq" class="gw-select" style="width:100%;margin-top:4px"><option value="auto">auto</option><option value="ei">ei</option><option value="explore">explore</option></select></label>' +
+    '<label>' + escapeHtml(t('采集函数')) + '<select id="doeAcq" class="gw-select" style="width:100%;margin-top:4px"><option value="auto">' + escapeHtml(t('自动')) + '</option><option value="ei">' + escapeHtml(t('期望改进(EI)')) + '</option><option value="explore">' + escapeHtml(t('探索优先')) + '</option></select></label>' +
     '<label>Top K<input id="doeTopK" class="gw-input mono-num" style="width:100%;margin-top:4px" value="5"></label>' +
     '<div class="text-xs text-gray-500">' + escapeHtml(t('推荐点只写入 DOE 轮次表，不自动写入 ML 训练集。')) + '</div>' +
   '</div>';
@@ -260,12 +315,42 @@ async function doeConfirmSuggest() {
   renderDoeCenter();
 }
 
-function doeShowResultModal(runId) {
-  var detailText = t('请输入 JSON 对象，必须包含当前战役目标字段。');
+async function doeShowResultModal(runId) {
+  _doeResultFields = [];
+  _doeResultObjective = null;
+  var campaign = null;
+  try { campaign = _doeUnwrap(await window.api.doe.getCampaign(_doeCampaignId)); } catch (e) {}
+  if (campaign) {
+    _doeResultObjective = campaign.objective || null;
+    if (_doeResultObjective) _doeResultFields = [_doeResultObjective];
+    var run = (campaign.runs || []).filter(function(r) { return String(r.id) === String(runId); })[0];
+    if (run) {
+      var point = (_doeParseJson(run.suggested_json, {})).point || {};
+      Object.keys(point).forEach(function(fc) {
+        if (_doeResultFields.indexOf(fc) < 0) _doeResultFields.push(fc);
+      });
+    }
+  }
+  var inputsHtml, headerHtml;
+  if (_doeResultFields.length) {
+    headerHtml = '<div class="text-xs text-gray-500">' + escapeHtml(t('按实验结果填写各字段测量值（数字）')) + '</div>';
+    inputsHtml = '<div style="display:grid;gap:8px">' +
+      _doeResultFields.map(function(fc) {
+        var isObj = fc === _doeResultObjective;
+        return '<label style="display:flex;flex-direction:column;gap:4px">' +
+          '<span class="text-sm">' + escapeHtml(fc) +
+          (isObj ? ' <span class="gw-tag info" style="font-size:10px">' + escapeHtml(t('目标')) + '</span>' : '') +
+          '</span>' +
+          '<input id="doeField_' + escapeHtml(fc) + '" class="gw-input mono-num" type="number" step="any">' +
+        '</label>';
+      }).join('') + '</div>';
+  } else {
+    headerHtml = '<div class="text-sm text-gray-500">' + escapeHtml(t('请输入 JSON 对象，必须包含当前战役目标字段。')) + '</div>';
+    inputsHtml = '<textarea id="doeResultJson" class="gw-input mono-num" style="width:100%;height:100px">{}</textarea>';
+  }
   var html = '<div style="display:grid;gap:10px">' +
-    '<div class="text-sm text-gray-500">' + escapeHtml(detailText) + '</div>' +
-    '<textarea id="doeResultJson" class="gw-input mono-num" style="width:100%;height:130px">{}</textarea>' +
-    '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
+    headerHtml + inputsHtml +
+    '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:56px;margin-top:4px"></textarea></label>' +
   '</div>';
   showModal(t('回录实验结果'), html,
     '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
@@ -273,11 +358,25 @@ function doeShowResultModal(runId) {
 }
 
 async function doeRecordResult(runId) {
-  var obj = null;
-  try { obj = JSON.parse(document.getElementById('doeResultJson').value || '{}'); } catch (e) {
-    return showToast(t('结果必须是合法 JSON'), 'error');
+  var obj = {};
+  if (_doeResultFields.length) {
+    for (var i = 0; i < _doeResultFields.length; i++) {
+      var fc = _doeResultFields[i];
+      var el = document.getElementById('doeField_' + fc);
+      if (!el || el.value.trim() === '') continue;
+      var n = parseFloat(el.value);
+      if (!isFinite(n)) return showToast(t('字段 {fc} 必须是有效数字', { fc: fc }), 'error');
+      obj[fc] = n;
+    }
+    if (_doeResultObjective && obj[_doeResultObjective] === undefined) {
+      return showToast(t('目标字段 {fc} 不能为空', { fc: _doeResultObjective }), 'error');
+    }
+  } else {
+    try { obj = JSON.parse(document.getElementById('doeResultJson').value || '{}'); } catch (e) {
+      return showToast(t('结果必须是合法 JSON'), 'error');
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return showToast(t('结果必须是 JSON 对象'), 'error');
   }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return showToast(t('结果必须是 JSON 对象'), 'error');
   var token = await ensureDoeToken();
   if (!token) return;
   var note = document.getElementById('doeResultNote').value.trim();

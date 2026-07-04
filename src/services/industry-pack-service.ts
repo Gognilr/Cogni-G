@@ -791,7 +791,7 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
           ORDER BY rule_code`, pc, pc, pc, pc)
     : q<any>('SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description FROM constraint_rules ORDER BY rule_code'))
     .map(r => ({ rule_code: r.rule_code, rule_name: r.rule_name, rule_type: r.rule_type, target_scope_type: r.target_scope_type, target_scope_code: r.target_scope_code, trigger_expression: r.trigger_expression, lower_bound: r.lower_bound ?? null, upper_bound: r.upper_bound ?? null, priority_level: r.priority_level, hit_action: r.hit_action, rule_description: r.rule_description ?? null }));
-  const cycle_types: PackCycleType[] = q<any>('SELECT code, label, applies_to_class, sort_order FROM cycle_type_defs ORDER BY sort_order, code')
+  const cycle_types: PackCycleType[] = q<any>("SELECT code, label, applies_to_class, sort_order FROM cycle_type_defs WHERE COALESCE(pack_id, '') <> 'builtin' ORDER BY sort_order, code")
     .map(r => ({ code: r.code, label: r.label, applies_to_class: r.applies_to_class ?? null, sort_order: r.sort_order ?? 0 }));
 
   const raw_material_catalog: PackRawMaterial[] = q<any>('SELECT id, material_code, material_name, material_category, default_unit, description, sort_order FROM raw_material_catalog ORDER BY sort_order, material_code')

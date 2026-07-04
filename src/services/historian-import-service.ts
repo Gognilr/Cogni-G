@@ -23,6 +23,7 @@ import * as crypto from 'crypto';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
+import { batchTraceService } from './batch-trace-service';
 
 // ── 类型 ─────────────────────────────────────────────────────────────────────
 
@@ -1094,8 +1095,10 @@ export class HistorianImportService {
       if (wProcs.size === 1) {
         db.prepare('UPDATE analysis_tasks SET process_code = ? WHERE id = ?').run([...wProcs][0], task.id);
       }
+      db.prepare('UPDATE analysis_tasks SET linked_batch_code = ? WHERE id = ?').run(this.productionBatchCodeForWindow(w), task.id);
       this.fillTaskFromWindowStats(task.id, stats, w);
       db.prepare("UPDATE steady_state_windows SET status = 'confirmed', task_id = ? WHERE window_id = ?").run(task.id, w.window_id);
+      batchTraceService.ensureTaskBatchTrace(task.id);
       taskIds.push(task.id);
     }
     return { confirmed: windows.length, taskIds };
@@ -1348,12 +1351,13 @@ export class HistorianImportService {
       }
 
       // source 字段 → 原料 + 检验值（按节点分组）
+      const historianMaterialBatch = this.materialBatchCodeForWindow(win);
       const matIds = new Map<string, number>();
       for (const { node, code, st } of sourceFields) {
         let matId = matIds.get(node.node_id);
         if (matId === undefined) {
-          matId = db.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, is_replaceable) VALUES (?, ?, ?, 1)')
-            .run(taskId, node.node_code || node.node_id.slice(-8), node.display_name).lastInsertRowid as number;
+          matId = db.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, material_batch_code, source_note, is_replaceable) VALUES (?, ?, ?, ?, ?, 1)')
+            .run(taskId, node.node_code || node.node_id.slice(-8), node.display_name, historianMaterialBatch, `历史导入批次 #${win.batch_id ?? '-'} / 稳态窗 #${win.window_id}`).lastInsertRowid as number;
           matIds.set(node.node_id, matId);
         }
         db.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit, is_external_send, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -1385,6 +1389,16 @@ export class HistorianImportService {
       db.prepare('UPDATE analysis_tasks SET expert_note = ? WHERE id = ?')
         .run(`数据来源：历史导入稳态窗 #${win.window_id}（${win.win_start} ~ ${win.win_end}）`, taskId);
     })();
+  }
+
+  private productionBatchCodeForWindow(win: SteadyWindow): string {
+    const batchPart = win.batch_id == null ? 'NA' : String(win.batch_id);
+    return `HIST-B${batchPart}-W${win.window_id}`;
+  }
+
+  private materialBatchCodeForWindow(win: SteadyWindow): string {
+    const batchPart = win.batch_id == null ? 'NA' : String(win.batch_id);
+    return `HIST-B${batchPart}-RAW`;
   }
 
   // ════ G8 历史相似工况检索（MASS）═══════════════════════════════════════════

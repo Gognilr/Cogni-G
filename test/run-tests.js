@@ -2108,7 +2108,7 @@ app.whenReady().then(async () => {
     // 验收①：空库导入针状焦包 == 现种子（seed 即 importBuiltinNeedleCokePack）
     await t('S40-4 验收① 新库字段字典 30 / 字段分级 30', ()=>{ assertEq(cnt('field_dictionary'),30); assertEq(cnt('field_classification'),30); });
     await t('S40-5 验收① 新库区域 4 / 工段 8 / 产品 4 / 原料 2', ()=>{ assertEq(cnt('cp_graph_area_defs'),4); assertEq(cnt('cp_graph_stage_defs'),8); assertEq(cnt('cp_graph_product_defs'),4); assertEq(cnt('raw_material_catalog'),2); });
-    await t('S40-6 验收① 新库设备类目 31（8 包专用 + 23 平台通用）/ 物理极值 14 / 周期类型 6', ()=>{ assertEq(cnt('equipment_class_defs'),31); assertEq(cnt('industrial_limits'),14); assertEq(cnt('cycle_type_defs'),6); });
+    await t('S40-6 验收① 新库设备类目 31（8 包专用 + 23 平台通用）/ 物理极值 14 / 周期类型 13（6 行业包 + 7 平台通用）', ()=>{ assertEq(cnt('equipment_class_defs'),31); assertEq(cnt('industrial_limits'),14); assertEq(cnt('cycle_type_defs'),13); });
     await t('S40-7 验收① 约束规则 32（24 内置 + 8 通用，含燃爆/能量/速率）', ()=>assertEq(cnt('constraint_rules'),32));
     await t('S40-8 子表：原料检验指标 6 / 产品质量指标 10', ()=>{ assertEq(cnt('raw_material_catalog_metrics'),6); assertEq(cnt('cp_graph_product_metrics'),10); });
 
@@ -6617,6 +6617,306 @@ app.whenReady().then(async () => {
       eventRepository.delete(evTask.event_id);
       assertEq(eventRepository.getById(evTask.event_id), null);
     });
+  }
+
+  section('S101 V5.0 整改 G2/G3 平台预制数据（碳因子 / 周期类型）');
+  {
+    await t('S101-1 builtin 碳排因子随初始化补齐且带 pack_id', () => {
+      const rows = db.prepare(`
+        SELECT energy_type, factor_kgco2_per_unit, unit, source, pack_id
+        FROM econ_carbon_factors
+        WHERE pack_id = 'builtin'
+        ORDER BY energy_type
+      `).all();
+      const byType = new Map(rows.map(r => [r.energy_type, r]));
+      assert(byType.has('electricity'), '应内置 electricity 碳因子');
+      assert(byType.has('natural_gas'), '应内置 natural_gas 碳因子');
+      assert(byType.has('steam'), '应内置 steam 碳因子');
+      assertEq(byType.get('electricity').factor_kgco2_per_unit, 0.5366);
+      assertEq(byType.get('electricity').unit, 'kWh');
+      assertEq(byType.get('electricity').source, '国标缺省');
+    });
+
+    await t('S101-2 builtin 周期类型随初始化补齐且为通用激活枚举', () => {
+      const rows = db.prepare(`
+        SELECT code, label, is_builtin, is_active, pack_id
+        FROM cycle_type_defs
+        WHERE pack_id = 'builtin'
+        ORDER BY sort_order, code
+      `).all();
+      const byCode = new Map(rows.map(r => [r.code, r]));
+      assert(byCode.has('startup'), '应内置开车周期');
+      assert(byCode.has('shutdown'), '应内置停车周期');
+      assert(byCode.has('regeneration'), '应内置再生周期');
+      assert(byCode.has('switch_over'), '应内置切换周期');
+      assertEq(byCode.get('startup').is_builtin, 1);
+      assertEq(byCode.get('startup').is_active, 1);
+    });
+
+    await t('S101-3 种子函数可重入且不覆盖用户编辑', () => {
+      const beforeCarbon = db.prepare('SELECT COUNT(*) AS n FROM econ_carbon_factors').get().n;
+      const beforeCycles = db.prepare('SELECT COUNT(*) AS n FROM cycle_type_defs').get().n;
+      db.prepare(`
+        UPDATE econ_carbon_factors
+        SET factor_kgco2_per_unit = 0.1234, source = '用户自定义'
+        WHERE energy_type = 'electricity'
+      `).run();
+      dbMod.seedBuiltinCarbonFactors(db);
+      dbMod.seedBuiltinCycleTypeDefs(db);
+      const afterCarbon = db.prepare('SELECT COUNT(*) AS n FROM econ_carbon_factors').get().n;
+      const afterCycles = db.prepare('SELECT COUNT(*) AS n FROM cycle_type_defs').get().n;
+      const edited = db.prepare('SELECT factor_kgco2_per_unit, source FROM econ_carbon_factors WHERE energy_type = ?').get('electricity');
+      assertEq(afterCarbon, beforeCarbon);
+      assertEq(afterCycles, beforeCycles);
+      assertEq(edited.factor_kgco2_per_unit, 0.1234);
+      assertEq(edited.source, '用户自定义');
+    });
+  }
+
+  section('S102 V5.0 整改 G4 经济演示账套种子');
+  {
+    await t('S102-1 演示经济条目 / 账套 / 价格 / 字段绑定 / 边际系数随初始化补齐', () => {
+      const items = db.prepare("SELECT item_code, item_type, pack_id FROM econ_items WHERE pack_id='builtin-needle-coke-demo'").all();
+      const itemCodes = new Set(items.map(r => r.item_code));
+      assert(itemCodes.has('demo_fcc_slurry'), '应有演示 FCC 油浆条目');
+      assert(itemCodes.has('demo_needle_coke'), '应有演示针状焦产品条目');
+      assert(itemCodes.has('demo_grid_electricity'), '应有演示外购电条目');
+
+      const book = db.prepare("SELECT id, is_active, note FROM econ_price_books WHERE name='针状焦演示账套（虚构）'").get();
+      assertNotNull(book, '应有虚构演示账套');
+      assertEq(book.is_active, 0, '演示账套默认不抢占激活账套');
+      assert(String(book.note || '').indexOf('虚构') >= 0, '账套备注应声明虚构价格');
+
+      const price = db.prepare('SELECT unit_price, unit FROM econ_prices WHERE book_id=? AND item_code=?').get(book.id, 'demo_needle_coke');
+      assertNotNull(price, '演示账套应有针状焦价格');
+      assertEq(price.unit_price, 11800);
+      assertEq(price.unit, 't');
+
+      const link = db.prepare("SELECT item_code, link_role, pack_id FROM econ_field_links WHERE field_code='prod_needle_coke_true_density'").get();
+      assertNotNull(link, '应有既有成品质量字段绑定');
+      assertEq(link.item_code, 'demo_needle_coke');
+      assertEq(link.link_role, 'output');
+      assertEq(link.pack_id, 'builtin-needle-coke-demo');
+
+      const coeff = db.prepare("SELECT value, currency FROM field_economics WHERE field_code='prod_needle_coke_cte'").get();
+      assertNotNull(coeff, '应有既有质量字段边际系数');
+      assertEq(coeff.currency, 'CNY');
+      assert(coeff.value < 0, 'CTE 升高应为负向经济影响');
+    });
+
+    await t('S102-2 行业包导出仍不含演示价格/账套', () => {
+      const packSvc102 = require(path.join(R, 'dist/services/industry-pack-service'));
+      const pack = packSvc102.exportPack(db, { pack_name: 'S102导出' }, { processCode: 'needle_coke' });
+      const text = packSvc102.serializePack(pack);
+      assert(text.indexOf('针状焦演示账套（虚构）') === -1, '导出包不得含演示账套名');
+      assert(text.indexOf('11800') === -1, '导出包不得含演示价格数值');
+      assert(text.indexOf('unit_price') === -1, '导出包不得含 unit_price 字段');
+      assert(pack.payload.economics && Array.isArray(pack.payload.economics.items), '导出包仍可含经济条目');
+      assert((pack.payload.economics.items || []).some(i => i.item_code === 'demo_needle_coke'), '经济条目可入包');
+      assert(!pack.payload.economics.price_books, 'payload 不应有 price_books 段');
+      assert(!pack.payload.economics.prices, 'payload 不应有 prices 段');
+    });
+
+    await t('S102-3 种子可重入且不覆盖用户编辑价格', () => {
+      const demoSeed = require(path.join(R, 'dist/main/db-seeds-demo'));
+      const book = db.prepare("SELECT id FROM econ_price_books WHERE name='针状焦演示账套（虚构）'").get();
+      db.prepare('UPDATE econ_prices SET unit_price=? WHERE book_id=? AND item_code=?').run(9999, book.id, 'demo_needle_coke');
+      const beforePrices = db.prepare('SELECT COUNT(*) AS n FROM econ_prices WHERE book_id=?').get(book.id).n;
+      demoSeed.seedNeedleCokeEconomicDemo(db);
+      const afterPrices = db.prepare('SELECT COUNT(*) AS n FROM econ_prices WHERE book_id=?').get(book.id).n;
+      const edited = db.prepare('SELECT unit_price FROM econ_prices WHERE book_id=? AND item_code=?').get(book.id, 'demo_needle_coke');
+      assertEq(afterPrices, beforePrices);
+      assertEq(edited.unit_price, 9999);
+    });
+  }
+
+  section('S103 V5.0 整改 G5 针状焦演示业务数据种子');
+  {
+    await t('S103-1 放大中心演示项目含三级档案与运行点', () => {
+      const project = db.prepare("SELECT id, status FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get();
+      assertNotNull(project, '应有放大演示项目');
+      assertEq(project.status, 'active');
+      const levels = db.prepare('SELECT level, process_code FROM scaleup_levels WHERE project_id=? ORDER BY level').all(project.id);
+      assertEq(levels.length, 3, '应有 lab/pilot/prod 三级档案');
+      assert(levels.every(l => l.process_code === 'needle_coke'), '三级档案应归属针状焦工艺');
+      const run = db.prepare("SELECT predict_json, risk_json, econ_json, ood FROM scaleup_runs WHERE project_id=? AND from_level='pilot' AND to_level='prod'").get(project.id);
+      assertNotNull(run, '应有 pilot→prod 演示运行点');
+      assertEq(run.ood, 0);
+      assert(String(run.predict_json || '').indexOf('ci_low') >= 0, '运行点预测应含 CI');
+      assert(String(run.risk_json || '').indexOf('yellow') >= 0, '运行点应含风险演示结果');
+      assert(String(run.econ_json || '').indexOf('gross_margin_delta_cny') >= 0, '运行点应含经济性演示结果');
+    });
+
+    await t('S103-2 DOE / HAZOP / MOC 演示数据安装态可见', () => {
+      const campaign = db.prepare("SELECT id, objective, sense FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE'").get();
+      assertNotNull(campaign, '应有 DOE 演示战役');
+      assertEq(campaign.objective, 'prod_needle_coke_cte');
+      assertEq(campaign.sense, 'minimize');
+      const doeDone = db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=? AND status='done'").get(campaign.id).n;
+      assertEq(doeDone, 2, 'DOE 演示战役应有两轮已回录');
+
+      const hazop = db.prepare("SELECT id, status FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿'").get();
+      assertNotNull(hazop, '应有 HAZOP 演示底稿');
+      const hazopRows = db.prepare('SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=?').get(hazop.id).n;
+      const reviewedRows = db.prepare('SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=? AND ai_prefilled=0').get(hazop.id).n;
+      assert(hazopRows >= 3, 'HAZOP 底稿应有多行');
+      assert(reviewedRows >= 1, 'HAZOP 底稿应有已复核行');
+
+      const moc = db.prepare("SELECT status, before_snapshot_id, after_snapshot_id, diff_json, rule_check_json FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'").get();
+      assertNotNull(moc, '应有 MOC 演示单');
+      assertEq(moc.status, 'implemented');
+      assert(moc.before_snapshot_id > 0 && moc.after_snapshot_id > 0, 'MOC 应有改前/改后快照');
+      assert(String(moc.diff_json || '').indexOf('nc-h101') >= 0, 'MOC 应有 diff 演示结果');
+      assert(String(moc.rule_check_json || '').indexOf('yellow') >= 0, 'MOC 应有规则复核演示结果');
+      const snapshots = db.prepare('SELECT COUNT(*) AS n FROM graph_snapshots WHERE id IN (?, ?)').get(moc.before_snapshot_id, moc.after_snapshot_id).n;
+      assertEq(snapshots, 2, 'MOC 快照应落库');
+    });
+
+    await t('S103-3 黄金批次 / SOP / 谱系演示数据闭合', () => {
+      const task = db.prepare("SELECT id, process_code, linked_batch_code FROM analysis_tasks WHERE task_code='DEMO-NC-GOLDEN-001'").get();
+      assertNotNull(task, '应有黄金批次演示任务');
+      assertEq(task.process_code, 'needle_coke');
+      assertEq(task.linked_batch_code, 'NC-GOLDEN-BATCH-20260704');
+      const gb = db.prepare('SELECT id, label, is_active FROM golden_batches WHERE task_id=?').get(task.id);
+      assertNotNull(gb, '演示任务应被钉为黄金批次');
+      assertEq(gb.is_active, 1);
+      const sop = db.prepare("SELECT status, content_json FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'").get();
+      assertNotNull(sop, '应有黄金批次演示 SOP');
+      assertEq(sop.status, 'draft');
+      assert(String(sop.content_json || '').indexOf('DEMO-NC-GOLDEN-001') >= 0, 'SOP 应绑定演示黄金批次');
+      const edges = db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE source='demo_seed' AND task_id=?").get(task.id).n;
+      assert(edges >= 2, '演示黄金批次应有上下游谱系边');
+    });
+
+    await t('S103-4 G5 种子可重入且不重复追加演示行', () => {
+      const demoSeed = require(path.join(R, 'dist/main/db-seeds-demo'));
+      const before = {
+        scaleProjects: db.prepare("SELECT COUNT(*) AS n FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get().n,
+        scaleRuns: db.prepare("SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id=(SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目' LIMIT 1)").get().n,
+        doeRuns: db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=(SELECT id FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE' LIMIT 1)").get().n,
+        hazopRows: db.prepare("SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=(SELECT id FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿' LIMIT 1)").get().n,
+        mocRows: db.prepare("SELECT COUNT(*) AS n FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'").get().n,
+        sopRows: db.prepare("SELECT COUNT(*) AS n FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'").get().n,
+        genealogyRows: db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE source='demo_seed'").get().n,
+      };
+      demoSeed.seedNeedleCokeOperationalDemo(db);
+      const after = {
+        scaleProjects: db.prepare("SELECT COUNT(*) AS n FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get().n,
+        scaleRuns: db.prepare("SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id=(SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目' LIMIT 1)").get().n,
+        doeRuns: db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=(SELECT id FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE' LIMIT 1)").get().n,
+        hazopRows: db.prepare("SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=(SELECT id FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿' LIMIT 1)").get().n,
+        mocRows: db.prepare("SELECT COUNT(*) AS n FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'").get().n,
+        sopRows: db.prepare("SELECT COUNT(*) AS n FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'").get().n,
+        genealogyRows: db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE source='demo_seed'").get().n,
+      };
+      assertEq(after.scaleProjects, before.scaleProjects);
+      assertEq(after.scaleRuns, before.scaleRuns);
+      assertEq(after.doeRuns, before.doeRuns);
+      assertEq(after.hazopRows, before.hazopRows);
+      assertEq(after.mocRows, before.mocRows);
+      assertEq(after.sopRows, before.sopRows);
+      assertEq(after.genealogyRows, before.genealogyRows);
+    });
+  }
+
+  section('S104 V5.0 整改 G1 批次谱系自动挂接');
+  {
+    let traceSvc104, histSvc104;
+    try { ({ batchTraceService: traceSvc104 } = require(path.join(R, 'dist/services/batch-trace-service'))); } catch (e) {}
+    try { ({ historianImportService: histSvc104 } = require(path.join(R, 'dist/services/historian-import-service'))); } catch (e) {}
+    if (!traceSvc104 || !taskRepo || !processRepo || !db) {
+      for (let _i = 0; _i < 3; _i++) skip('S104 依赖缺失');
+    } else {
+      await t('S104-1 任务已有生产批次时，保存原料批次自动建 material→production 边', () => {
+        const task = taskRepo.createTask({ task_name:'S104自动谱系A', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S104', target_summary:'trace auto A' });
+        taskRepo.updateTask(task.id, { linked_batch_code: 'S104_PROD_A' });
+        processRepo.saveTaskRawMaterial(task.id, {
+          material_type_code: 'S104_RM',
+          material_type_name: 'S104 原料',
+          material_batch_code: 'S104_MAT_A',
+          supplier_code: null,
+          source_note: null,
+          is_replaceable: true,
+          procurement_constraint: null,
+          raw_note: null,
+        });
+        const edge = db.prepare(`
+          SELECT task_id, source FROM batch_genealogy
+          WHERE parent_kind='material' AND parent_code='S104_MAT_A'
+            AND child_kind='production' AND child_code='S104_PROD_A'
+        `).get();
+        assertNotNull(edge, '应自动生成原料→生产批次边');
+        assertEq(edge.task_id, task.id);
+        assertEq(edge.source, 'auto');
+        processRepo.saveTaskRawMaterial(task.id, {
+          material_type_code: 'S104_RM_DUP',
+          material_type_name: 'S104 原料重复批',
+          material_batch_code: 'S104_MAT_A',
+          supplier_code: null,
+          source_note: null,
+          is_replaceable: true,
+          procurement_constraint: null,
+          raw_note: null,
+        });
+        const n = db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE parent_code='S104_MAT_A' AND child_code='S104_PROD_A'").get().n;
+        assertEq(n, 1, '重复保存同批次不应重复建边');
+      });
+
+      await t('S104-2 任务后补生产批次时，已有原料批次自动补齐谱系', () => {
+        const task = taskRepo.createTask({ task_name:'S104自动谱系B', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S104', target_summary:'trace auto B' });
+        processRepo.saveTaskRawMaterial(task.id, {
+          material_type_code: 'S104_RM_B',
+          material_type_name: 'S104 原料 B',
+          material_batch_code: 'S104_MAT_B',
+          supplier_code: null,
+          source_note: null,
+          is_replaceable: true,
+          procurement_constraint: null,
+          raw_note: null,
+        });
+        assertEq(db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE parent_code='S104_MAT_B'").get().n, 0, '生产批次未落定前不应臆造边');
+        taskRepo.updateTask(task.id, { linked_batch_code: 'S104_PROD_B' });
+        const edge = db.prepare(`
+          SELECT task_id, source FROM batch_genealogy
+          WHERE parent_kind='material' AND parent_code='S104_MAT_B'
+            AND child_kind='production' AND child_code='S104_PROD_B'
+        `).get();
+        assertNotNull(edge, '后补生产批次应自动补边');
+        assertEq(edge.task_id, task.id);
+      });
+
+      if (!histSvc104) {
+        skip('historianImportService 依赖缺失');
+      } else {
+        await t('S104-3 historian 稳态窗生成任务时自动落批次码并补谱系', async () => {
+          db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code) VALUES ('s104_hist_raw', 'S104 历史原料指标', 'raw_material', 'density', 'g/cm3', 'S104_PC')").run();
+          db.prepare("INSERT OR IGNORE INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, parent_stage_code, is_active) VALUES ('S104_SRC_NODE', 'source', 'S104 历史原料源', 'S104-RM-SRC', 'S104_PC', 'S104_AREA', 'S104_STAGE', 1)").run();
+          db.prepare("INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send) VALUES ('S104_SRC_NODE', 's104_hist_raw', 1, 0)").run();
+          const batchId = db.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, process_code) VALUES ('s104.csv', 's104-' || hex(randomblob(6)), 10, 'imported', 'S104_PC')").run().lastInsertRowid;
+          const winId = db.prepare(`
+            INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code)
+            VALUES (?, '2026-07-04T00:00:00', '2026-07-04T02:00:00', ?, 'candidate', 'S104_PC')
+          `).run(batchId, JSON.stringify({ s104_hist_raw: { mean: 1.05, std: 0.01, slope: 0, n: 10 } })).lastInsertRowid;
+          const res = await histSvc104.confirmWindows([Number(winId)], 'task', { operatorName: 'S104' });
+          assertEq(res.confirmed, 1);
+          assert(Array.isArray(res.taskIds) && res.taskIds.length === 1, '应生成一个任务');
+          const taskId = res.taskIds[0];
+          const task = db.prepare('SELECT linked_batch_code, process_code FROM analysis_tasks WHERE id=?').get(taskId);
+          assertEq(task.process_code, 'S104_PC');
+          assertEq(task.linked_batch_code, `HIST-B${batchId}-W${winId}`);
+          const mat = db.prepare('SELECT material_batch_code FROM task_raw_materials WHERE task_id=?').get(taskId);
+          assertEq(mat.material_batch_code, `HIST-B${batchId}-RAW`);
+          const edge = db.prepare(`
+            SELECT task_id, source FROM batch_genealogy
+            WHERE parent_kind='material' AND parent_code=?
+              AND child_kind='production' AND child_code=?
+          `).get(`HIST-B${batchId}-RAW`, `HIST-B${batchId}-W${winId}`);
+          assertNotNull(edge, 'historian 任务应自动补批次谱系边');
+          assertEq(edge.task_id, taskId);
+          assertEq(edge.source, 'auto');
+        });
+      }
+    }
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

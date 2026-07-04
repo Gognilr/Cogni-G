@@ -13,6 +13,7 @@ import {
 } from './db-seeds-platform';
 import { migrateOldTables, finalizeMigrationBaseline } from './db-migrations';
 import { createCoreSchema } from './db-schema';
+import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from './db-seeds-demo';
 import { makeLogger } from './logger';
 
 const log = makeLogger('DB');
@@ -285,6 +286,12 @@ function createAllTables(database: Database.Database): void {
   // 阶段 A：工艺定义种子 + nc-*/builtin 行 process_code 回填（须在 importBuiltinNeedleCokePack
   // 与 seedDemoGraphTopology 之后调用，确保区域/工段/字典/节点已存在再回填）
   seedProcessDefs(database);
+
+  // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
+  seedNeedleCokeEconomicDemo(database);
+
+  // L3 针状焦业务演示地基：放大/DOE/HAZOP/MOC/SOP/黄金批次/谱系小样本。
+  seedNeedleCokeOperationalDemo(database);
 
   // H2 审计哈希链：回填存量行（仅对 entry_hash IS NULL 的行，按 id 顺序建链）
   backfillAuditChain(database);

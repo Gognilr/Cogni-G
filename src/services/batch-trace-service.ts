@@ -35,6 +35,14 @@ function normalizeCode(code: unknown): string {
 }
 
 export class BatchTraceService {
+  ensureTaskBatchTrace(taskId: number): { inserted: number } {
+    try {
+      return this.seedFromTask(taskId);
+    } catch {
+      return { inserted: 0 };
+    }
+  }
+
   seedFromTask(taskId: number): { inserted: number } {
     const db = getDatabase();
     const task = db.prepare('SELECT id, linked_batch_code FROM analysis_tasks WHERE id = ?').get(taskId) as { id: number; linked_batch_code: string | null } | undefined;

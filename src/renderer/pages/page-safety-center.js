@@ -15,6 +15,8 @@ var HAZOP_GUIDEWORD_LABEL = {
   reverse: '反向', part_of: '部分', other: '其他'
 };
 var HAZOP_RISK_LABEL = { high: '高', mid: '中', low: '低' };
+var HAZOP_STATUS_LABEL = { draft: '草稿', generated: '已生成', reviewed: '已复核' };
+var MOC_DIFF_STATUS_LABEL = { added: '新增', removed: '缺失', changed: '变化' };
 
 function _hzUnwrap(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
@@ -78,12 +80,30 @@ async function _safetyRenderActiveTab() {
   body.innerHTML = '<div class="p-4">' + gwEmpty({ icon: 'construction', title: t('功能建设中') }) + '</div>';
 }
 
+var _SAFETY_SKELETON = '<div style="display:grid;grid-template-columns:300px 1fr;gap:12px;height:100%;padding:12px">' +
+  '<div class="gw-card flex-col overflow-hidden"><div class="p-4" style="display:flex;flex-direction:column;gap:10px">' +
+    '<div class="skeleton-line" style="width:60%;height:16px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:40px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:40px"></div>' +
+    '<div class="skeleton-line" style="width:80%;height:40px"></div>' +
+  '</div></div>' +
+  '<div class="gw-card flex-col overflow-hidden"><div class="p-4" style="display:flex;flex-direction:column;gap:10px">' +
+    '<div class="skeleton-line" style="width:40%;height:20px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:60px"></div>' +
+    '<div class="skeleton-line" style="width:100%;height:120px"></div>' +
+  '</div></div></div>';
+
+var _hazopStudiesCache = [];
+var _mocListCache = [];
+
 // ── Tab-1：HAZOP ─────────────────────────────────────────────────────────────
 async function _hazopRenderInto(body) {
+  body.innerHTML = _SAFETY_SKELETON;
   var canManage = !window.isOperatorRole || !window.isOperatorRole();
   var studies = [];
   var detail = null;
   try { studies = _hzUnwrap(await window.api.hazop.listStudies()) || []; } catch (e) { studies = []; }
+  _hazopStudiesCache = studies;
   if (!_hazopStudyId && studies.length > 0) _hazopStudyId = studies[0].id;
   if (_hazopStudyId) {
     try { detail = _hzUnwrap(await window.api.hazop.getStudy(_hazopStudyId)); } catch (e) { detail = null; }
@@ -111,7 +131,7 @@ function _hazopRenderStudyList(studies) {
     return '<div onclick="hazopSelectStudy(' + s.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(s.title) + '</span>' +
-        '<span class="gw-tag">' + escapeHtml(s.status || '-') + '</span>' +
+        '<span class="gw-tag">' + escapeHtml(HAZOP_STATUS_LABEL[s.status] ? t(HAZOP_STATUS_LABEL[s.status]) : (s.status || '-')) + '</span>' +
       '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(s.process_code) + (s.area_code ? ' · ' + escapeHtml(s.area_code) : '') + '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('行数')) + ': <span class="mono-num">' + escapeHtml(String(s.row_count || 0)) + '</span> · ' + escapeHtml(t('已复核')) + ': <span class="mono-num">' + escapeHtml(String(s.reviewed_count || 0)) + '</span></div>' +
@@ -166,8 +186,8 @@ function _hazopRenderRows(detail, canManage) {
 function _hazopRowTr(r, canManage) {
   var gwLabel = HAZOP_GUIDEWORD_LABEL[r.guideword] ? t(HAZOP_GUIDEWORD_LABEL[r.guideword]) : r.guideword;
   var badge = r.ai_prefilled
-    ? '<span class="gw-tag" style="background:var(--info-bg,#1e3a5f);color:var(--info,#60a5fa)">' + escapeHtml(t('AI 预填')) + '</span>'
-    : '<span class="gw-tag" style="background:var(--success-bg,#14532d);color:var(--success,#4ade80)">' + escapeHtml(t('已复核')) + '</span>';
+    ? '<span class="gw-tag info">' + escapeHtml(t('AI 预填')) + '</span>'
+    : '<span class="gw-tag success">' + escapeHtml(t('已复核')) + '</span>';
   var riskLabel = r.risk_rank && HAZOP_RISK_LABEL[r.risk_rank] ? t(HAZOP_RISK_LABEL[r.risk_rank]) : (r.risk_rank || '-');
   return '<tr>' +
     '<td>' + escapeHtml(r.parameter) + '</td>' +
@@ -185,21 +205,65 @@ function _hazopRowTr(r, canManage) {
 }
 
 // ── 交互 ─────────────────────────────────────────────────────────────────────
-function hazopSelectStudy(id) {
+async function hazopSelectStudy(id) {
   _hazopStudyId = id;
-  renderSafetyCenter();
+  var body = document.getElementById('safetyTabBody');
+  if (!body) return renderSafetyCenter();
+  var grid = body.querySelector('[style*="grid-template-columns"]');
+  if (!grid || grid.children.length < 2) return _hazopRenderInto(body);
+  var listContainer = grid.children[0].querySelector('.flex-1.overflow-auto');
+  var savedScroll = listContainer ? listContainer.scrollTop : 0;
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  var detail = null;
+  try { detail = _hzUnwrap(await window.api.hazop.getStudy(id)); } catch (e) {}
+  if (listContainer) {
+    listContainer.innerHTML = _hazopRenderStudyList(_hazopStudiesCache);
+    listContainer.scrollTop = savedScroll;
+  }
+  grid.children[1].innerHTML = detail ? _hazopRenderDetail(detail, canManage)
+    : '<div class="p-4">' + gwEmpty({ icon: 'shield-check', title: t('暂无 HAZOP 研究'), desc: t('选择工艺与装置区，系统自动生成分析底稿') }) + '</div>';
 }
 
-function hazopShowGenerateModal() {
+async function hazopShowGenerateModal() {
+  var processes = [], nodes = [];
+  try {
+    var _pr = await window.api.graph.listProcesses();
+    processes = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
+  } catch (e) { processes = []; }
+  try {
+    var _nr = await window.api.graph.listNodes();
+    nodes = (_nr && _nr.ok && Array.isArray(_nr.data)) ? _nr.data : (Array.isArray(_nr) ? _nr : []);
+  } catch (e) { nodes = []; }
+  window._hazopModalNodes = nodes;
+  var procOpts = '<option value="">' + escapeHtml(t('请选择工艺')) + '</option>' +
+    processes.map(function(p) {
+      return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
+    }).join('');
   var html = '<div style="display:grid;gap:10px">' +
     '<label>' + escapeHtml(t('研究标题')) + '<input id="hzTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：1#装置 HAZOP 初稿')) + '"></label>' +
-    '<label>process_code<input id="hzProcess" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="needle_coke"></label>' +
-    '<label>' + escapeHtml(t('装置区（可空=整工艺）')) + '<input id="hzArea" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('parent_area_code，可留空')) + '"></label>' +
+    '<label>' + escapeHtml(t('工艺')) + '<select id="hzProcess" class="gw-select" style="width:100%;margin-top:4px" onchange="hazopUpdateAreaOpts(this.value)">' + procOpts + '</select></label>' +
+    '<label>' + escapeHtml(t('装置区（可空=整工艺）')) + '<select id="hzArea" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('全工艺（不限装置区）')) + '</option></select></label>' +
     '<div class="text-xs text-gray-500">' + escapeHtml(t('系统按节点绑定的温度/压力/流量/液位测点 × 引导词生成分析行，并预填设计参数、介质危险性提示与既有保护措施。')) + '</div>' +
   '</div>';
   showModal(t('生成 HAZOP 底稿'), html,
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" onclick="hazopGenerate()">' + t('生成') + '</button>');
+}
+
+function hazopUpdateAreaOpts(processCode) {
+  var sel = document.getElementById('hzArea');
+  if (!sel) return;
+  var nodes = window._hazopModalNodes || [];
+  var filtered = processCode ? nodes.filter(function(n) { return n.process_code === processCode; }) : [];
+  var seen = {};
+  var areaOpts = filtered.filter(function(n) {
+    if (!n.parent_area_code || seen[n.parent_area_code]) return false;
+    seen[n.parent_area_code] = true;
+    return true;
+  }).map(function(n) {
+    return '<option value="' + escapeHtml(n.parent_area_code) + '">' + escapeHtml(n.parent_area_code) + '</option>';
+  }).join('');
+  sel.innerHTML = '<option value="">' + escapeHtml(t('全工艺（不限装置区）')) + '</option>' + areaOpts;
 }
 
 async function hazopGenerate() {
@@ -210,12 +274,18 @@ async function hazopGenerate() {
     process_code: document.getElementById('hzProcess').value.trim(),
     area_code: document.getElementById('hzArea').value.trim() || null
   };
+  if (!p.process_code) return showToast(t('请选择工艺'), 'error');
   var res = await window.api.hazop.generate(p, token);
   if (res && res.ok === false) return showToast(_hzErr(res, t('生成失败')), 'error');
   var data = _hzUnwrap(res);
   _hazopStudyId = data && data.studyId ? data.studyId : _hazopStudyId;
+  var rowCount = (data && data.rowCount) || 0;
   closeModal();
-  showToast(t('已生成 {n} 行 HAZOP 底稿', { n: (data && data.rowCount) || 0 }), 'success');
+  if (rowCount === 0) {
+    showToast(t('已生成 0 行底稿，请确认工艺码正确且节点已绑定测点'), 'warning');
+  } else {
+    showToast(t('已生成 {n} 行 HAZOP 底稿', { n: rowCount }), 'success');
+  }
   renderSafetyCenter();
 }
 
@@ -294,13 +364,13 @@ var _MOC_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
 var MOC_STATUS_LABEL = {
   draft: '草稿', assessed: '已分析', approved: '已批准', rejected: '已驳回', implemented: '已实施'
 };
-// 语义色：草稿灰 / 已分析蓝 / 批准绿 / 驳回红 / 实施主色
-var MOC_STATUS_STYLE = {
-  draft:       'background:var(--surface-hover);color:var(--text-secondary)',
-  assessed:    'background:var(--info-bg,#1e3a5f);color:var(--info,#60a5fa)',
-  approved:    'background:var(--success-bg,#14532d);color:var(--success,#4ade80)',
-  rejected:    'background:var(--danger-bg,#4c1d1d);color:var(--danger,#f87171)',
-  implemented: 'background:var(--primary);color:#fff'
+// 语义色类：草稿灰 / 已分析蓝 / 批准绿 / 驳回红 / 实施主色
+var MOC_STATUS_CLASS = {
+  draft:       'neutral',
+  assessed:    'info',
+  approved:    'success',
+  rejected:    'danger',
+  implemented: ''
 };
 
 async function ensureMocToken() {
@@ -314,10 +384,12 @@ async function ensureMocToken() {
 }
 
 async function renderMocInto(body) {
+  body.innerHTML = _SAFETY_SKELETON;
   var canApprove = !window.isOperatorRole || !window.isOperatorRole();
   var list = [];
   var detail = null;
   try { list = _hzUnwrap(await window.api.moc.list()) || []; } catch (e) { list = []; }
+  _mocListCache = list;
   if (!_mocSelectedId && list.length > 0) _mocSelectedId = list[0].id;
   if (_mocSelectedId) {
     try { detail = _hzUnwrap(await window.api.moc.get(_mocSelectedId)); } catch (e) { detail = null; }
@@ -340,8 +412,9 @@ async function renderMocInto(body) {
 
 function _mocStatusBadge(status) {
   var label = MOC_STATUS_LABEL[status] ? window.t(MOC_STATUS_LABEL[status]) : (status || '-');
-  var style = MOC_STATUS_STYLE[status] || 'background:var(--surface-hover);color:var(--text-secondary)';
-  return '<span class="gw-tag" style="' + style + '">' + escapeHtml(label) + '</span>';
+  var cls = MOC_STATUS_CLASS.hasOwnProperty(status) ? MOC_STATUS_CLASS[status] : 'neutral';
+  var extra = (status === 'implemented') ? ' style="background:var(--primary);color:#fff"' : '';
+  return '<span class="gw-tag' + (cls ? ' ' + cls : '') + '"' + extra + '>' + escapeHtml(label) + '</span>';
 }
 
 function _mocRenderList(list) {
@@ -393,26 +466,26 @@ function _mocRenderDiff(diff) {
   function stat(labelKey, added, removed, changed) {
     return '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">' +
       '<span style="font-weight:700">' + escapeHtml(window.t(labelKey)) + '</span>' +
-      '<span style="color:var(--success,#4ade80)">' + escapeHtml(window.t('新增')) + ' <span class="mono-num">' + escapeHtml(String(added || 0)) + '</span></span>' +
-      '<span style="color:var(--danger,#f87171)">' + escapeHtml(window.t('缺失')) + ' <span class="mono-num">' + escapeHtml(String(removed || 0)) + '</span></span>' +
-      '<span style="color:var(--warning,#d97706)">' + escapeHtml(window.t('变化')) + ' <span class="mono-num">' + escapeHtml(String(changed || 0)) + '</span></span>' +
+      '<span style="color:var(--success)">' + escapeHtml(window.t('新增')) + ' <span class="mono-num">' + escapeHtml(String(added || 0)) + '</span></span>' +
+      '<span style="color:var(--danger)">' + escapeHtml(window.t('缺失')) + ' <span class="mono-num">' + escapeHtml(String(removed || 0)) + '</span></span>' +
+      '<span style="color:var(--warning)">' + escapeHtml(window.t('变化')) + ' <span class="mono-num">' + escapeHtml(String(changed || 0)) + '</span></span>' +
     '</div>';
   }
   var nodesHtml = (diff.nodes || []).map(function(n) {
-    var color = n.status === 'added' ? 'var(--success,#4ade80)' : (n.status === 'removed' ? 'var(--danger,#f87171)' : 'var(--warning,#d97706)');
+    var color = n.status === 'added' ? 'var(--success)' : (n.status === 'removed' ? 'var(--danger)' : 'var(--warning)');
     var chg = (n.changes || []).map(function(c) { return escapeHtml(c.field); }).join('、');
-    return '<li style="color:' + color + '"><span class="mono-num">' + escapeHtml(n.node_code) + '</span> · ' + escapeHtml(window.t(MOC_STATUS_LABEL[n.status] || n.status)) + (chg ? ' (' + chg + ')' : '') + '</li>';
+    return '<li style="color:' + color + '"><span class="mono-num">' + escapeHtml(n.node_code) + '</span> · ' + escapeHtml(window.t(MOC_DIFF_STATUS_LABEL[n.status] || n.status)) + (chg ? ' (' + chg + ')' : '') + '</li>';
   }).join('');
   var edgesHtml = (diff.edges || []).map(function(e) {
-    var color = e.status === 'added' ? 'var(--success,#4ade80)' : (e.status === 'removed' ? 'var(--danger,#f87171)' : 'var(--warning,#d97706)');
-    return '<li style="color:' + color + '"><span class="mono-num">' + escapeHtml(e.from_code + '→' + e.to_code) + '</span>' + (e.medium ? ' |' + escapeHtml(e.medium) : '') + ' · ' + escapeHtml(window.t(MOC_STATUS_LABEL[e.status] || e.status)) + '</li>';
+    var color = e.status === 'added' ? 'var(--success)' : (e.status === 'removed' ? 'var(--danger)' : 'var(--warning)');
+    return '<li style="color:' + color + '"><span class="mono-num">' + escapeHtml(e.from_code + '→' + e.to_code) + '</span>' + (e.medium ? ' |' + escapeHtml(e.medium) : '') + ' · ' + escapeHtml(window.t(MOC_DIFF_STATUS_LABEL[e.status] || e.status)) + '</li>';
   }).join('');
   return '<div class="gw-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
     '<div style="font-weight:800">' + icon('git-compare', { size: 14 }) + ' ' + escapeHtml(t('拓扑差异')) + '</div>' +
     stat('节点', s.node_added, s.node_removed, s.node_changed) +
     stat('管线', s.edge_added, s.edge_removed, s.edge_changed) +
-    (nodesHtml ? '<ul style="margin:4px 0 0 16px;font-size:12px">' + nodesHtml + '</ul>' : '') +
-    (edgesHtml ? '<ul style="margin:4px 0 0 16px;font-size:12px">' + edgesHtml + '</ul>' : '') +
+    (nodesHtml ? '<ul style="margin:4px 0 0 16px;font-size:calc(12px * var(--font-scale))">' + nodesHtml + '</ul>' : '') +
+    (edgesHtml ? '<ul style="margin:4px 0 0 16px;font-size:calc(12px * var(--font-scale))">' + edgesHtml + '</ul>' : '') +
   '</div>';
 }
 
@@ -420,23 +493,48 @@ function _mocRenderRuleCheck(rc) {
   if (!rc) return '';
   var hits = rc.hits || [];
   var head = '<div style="font-weight:800">' + icon('shield-alert', { size: 14 }) + ' ' + escapeHtml(t('规则重检')) + ' ' +
-    '<span style="color:var(--danger,#f87171)">' + escapeHtml(t('红灯')) + ' <span class="mono-num">' + escapeHtml(String(rc.red || 0)) + '</span></span> · ' +
-    '<span style="color:var(--warning,#d97706)">' + escapeHtml(t('黄灯')) + ' <span class="mono-num">' + escapeHtml(String(rc.yellow || 0)) + '</span></span></div>';
-  var listHtml = hits.length ? '<ul style="margin:4px 0 0 16px;font-size:12px">' + hits.map(function(h) {
-    var color = h.level === 'red' ? 'var(--danger,#f87171)' : 'var(--warning,#d97706)';
+    '<span style="color:var(--danger)">' + escapeHtml(t('红灯')) + ' <span class="mono-num">' + escapeHtml(String(rc.red || 0)) + '</span></span> · ' +
+    '<span style="color:var(--warning)">' + escapeHtml(t('黄灯')) + ' <span class="mono-num">' + escapeHtml(String(rc.yellow || 0)) + '</span></span></div>';
+  var listHtml = hits.length ? '<ul style="margin:4px 0 0 16px;font-size:calc(12px * var(--font-scale))">' + hits.map(function(h) {
+    var color = h.level === 'red' ? 'var(--danger)' : 'var(--warning)';
     return '<li style="color:' + color + '">' + escapeHtml(h.detail) + '</li>';
   }).join('') + '</ul>' : '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('无命中，变更未触及既有约束/极值/危险介质')) + '</div>';
   return '<div class="gw-card" style="padding:12px;display:flex;flex-direction:column;gap:6px">' + head + listHtml + '</div>';
 }
 
+function _mocFmtDelta(n) {
+  if (!isFinite(n)) return '-';
+  return (n >= 0 ? '+' : '') + n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
 function _mocRenderEcon(m) {
   var hasEcon = m.econ_impact_json && m.status !== 'draft';
-  var bodyHtml = hasEcon
-    ? '<div class="text-sm mono-num">' + escapeHtml(String(m.econ_impact_json)) + '</div>'
-    : '<div class="text-xs text-gray-500">' + escapeHtml(t('待经济模块')) + '</div>';
+  var bodyHtml;
+  if (hasEcon) {
+    var impact = null;
+    try { impact = JSON.parse(m.econ_impact_json); } catch (e) { impact = null; }
+    if (impact && impact.deltaProfit !== undefined) {
+      var profit = parseFloat(String(impact.deltaProfit));
+      var cost = parseFloat(String(impact.deltaCost || 0));
+      var profitColor = profit >= 0 ? 'var(--success)' : 'var(--danger)';
+      var costColor = cost <= 0 ? 'var(--success)' : 'var(--danger)';
+      var riskMap = { high: '高', mid: '中', low: '低' };
+      var riskLabel = riskMap[impact.riskLevel] ? t(riskMap[impact.riskLevel]) : (impact.riskLevel || '-');
+      bodyHtml = '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:calc(12px * var(--font-scale));margin-top:8px">' +
+        '<span style="color:var(--text-secondary)">' + escapeHtml(t('预计收益')) + ' <span class="mono-num" style="font-weight:700;color:' + profitColor + '">' + escapeHtml(_mocFmtDelta(profit)) + escapeHtml(t('/批')) + '</span></span>' +
+        '<span style="color:var(--text-secondary)">' + escapeHtml(t('成本 Δ')) + ' <span class="mono-num" style="font-weight:700;color:' + costColor + '">' + escapeHtml(_mocFmtDelta(cost)) + '</span></span>' +
+        '<span style="color:var(--text-secondary)">' + escapeHtml(t('风险')) + ' ' + escapeHtml(riskLabel) + '</span>' +
+        '<span class="text-xs text-gray-500">' + escapeHtml(t('边际估算，非财务核算')) + '</span>' +
+      '</div>';
+    } else {
+      bodyHtml = '<div class="text-xs text-gray-500">' + escapeHtml(t('经济数据格式异常')) + '</div>';
+    }
+  } else {
+    bodyHtml = '<div class="text-xs text-gray-500">' + escapeHtml(t('待经济模块')) + '</div>';
+  }
   return '<div class="gw-card" style="padding:12px;' + (hasEcon ? '' : 'opacity:0.6') + '">' +
     '<div style="font-weight:800">' + icon('trending-up', { size: 14 }) + ' ' + escapeHtml(t('经济影响')) + '</div>' +
-    '<div style="margin-top:6px">' + bodyHtml + '</div>' +
+    bodyHtml +
   '</div>';
 }
 
@@ -461,12 +559,39 @@ function _mocRenderApproval(m) {
   '</div>';
 }
 
-function mocSelect(id) { _mocSelectedId = id; renderSafetyCenter(); }
+async function mocSelect(id) {
+  _mocSelectedId = id;
+  var body = document.getElementById('safetyTabBody');
+  if (!body) return renderSafetyCenter();
+  var grid = body.querySelector('[style*="grid-template-columns"]');
+  if (!grid || grid.children.length < 2) return renderMocInto(body);
+  var listContainer = grid.children[0].querySelector('.flex-1.overflow-auto');
+  var savedScroll = listContainer ? listContainer.scrollTop : 0;
+  var canApprove = !window.isOperatorRole || !window.isOperatorRole();
+  var detail = null;
+  try { detail = _hzUnwrap(await window.api.moc.get(id)); } catch (e) {}
+  if (listContainer) {
+    listContainer.innerHTML = _mocRenderList(_mocListCache);
+    listContainer.scrollTop = savedScroll;
+  }
+  grid.children[1].innerHTML = detail ? _mocRenderDetail(detail, canApprove)
+    : '<div class="p-4">' + gwEmpty({ icon: 'git-branch', title: t('暂无变更单'), desc: t('发起变更将自动锚定改前图谱快照') }) + '</div>';
+}
 
-function mocShowCreateModal() {
+async function mocShowCreateModal() {
+  var processes = [];
+  try {
+    var _pr = await window.api.graph.listProcesses();
+    processes = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
+  } catch (e) { processes = []; }
+  var procOpts = processes.length
+    ? '<option value="">' + escapeHtml(t('请选择工艺')) + '</option>' + processes.map(function(p) {
+        return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
+      }).join('')
+    : '<option value="">' + escapeHtml(t('暂无工艺（请先在图谱配置中心注册）')) + '</option>';
   var html = '<div style="display:grid;gap:10px">' +
     '<label>' + escapeHtml(t('变更标题')) + '<input id="mocTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：R-101 设计温度上调')) + '"></label>' +
-    '<label>process_code<input id="mocProcess" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="needle_coke"></label>' +
+    '<label>' + escapeHtml(t('工艺')) + '<select id="mocProcess" class="gw-select" style="width:100%;margin-top:4px">' + procOpts + '</select></label>' +
     '<label>' + escapeHtml(t('变更原因')) + '<textarea id="mocReason" class="gw-input" style="width:100%;height:56px;margin-top:4px" placeholder="' + escapeHtml(t('工艺/设备/操作变更的背景与目的')) + '"></textarea></label>' +
     '<div class="text-xs text-gray-500">' + escapeHtml(t('发起时系统自动拍摄该工艺当前图谱作为改前快照（sha256 锚定）。')) + '</div>' +
   '</div>';

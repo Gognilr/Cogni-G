@@ -7,6 +7,7 @@ import {
   TaskDetail, ProcessEvent, DataQualityFlag, QualityLagConfig, MLPredictionResult
 } from '../shared/types';
 import { taskRepository } from './task-repository';
+import { batchTraceService } from '../services/batch-trace-service';
 
 // E-3 安全修复：4 个 value 表的可更新列白名单（防动态列名 SQL 注入）。
 // 主键 id / task_id / 各外键 不在白名单内，杜绝注入与误更关键列。
@@ -89,7 +90,9 @@ export class ProcessRepository {
       material.source_note || null, material.is_replaceable ? 1 : 0,
       material.procurement_constraint || null, material.raw_note || null
     );
-    return this.getTaskRawMaterialById(result.lastInsertRowid as number)!;
+    const saved = this.getTaskRawMaterialById(result.lastInsertRowid as number)!;
+    batchTraceService.ensureTaskBatchTrace(taskId);
+    return saved;
   }
 
   getTaskRawMaterials(taskId: number): RawMaterialCondition[] {
@@ -317,6 +320,7 @@ export class ProcessRepository {
       }
     });
     insertMany(products);
+    batchTraceService.ensureTaskBatchTrace(taskId);
   }
 
   getTaskProductResultValues(taskId: number): ProductMetricValue[] {

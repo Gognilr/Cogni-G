@@ -229,6 +229,19 @@ scaleup tables ─→ SINDy/scaleup_predict ─→ B2 ─→ B3 风险 ─→ B5
 
 ---
 
+## 八、完成记录（V4/V5 代码审查整改 · Sonnet 4.6 渲染层）
+
+- **2026-07-04 · S1 P0 DOE 弹窗按钮失效修复（Sonnet 4.6）**：`showModal` footer 参数从 button 对象数组改回 HTML 字符串（原传对象 `.toString()` → `[object Object]`）；顺带修 token 落 DOM 安全问题——`doeConfirmSuggest(token)` 改为 `doeConfirmSuggest()` 内部自取 token，彻底消除 token 序列化进 onclick 属性。
+- **2026-07-04 · S2 工艺码/区域/目标字段改动态下拉（Sonnet 4.6）**：`hazopShowGenerateModal()` / `mocShowCreateModal()` / `doeShowCampaignModal()` 均改 async，从 `listProcesses()` 动态载入工艺下拉；HAZOP 装置区联动 `hazopUpdateAreaOpts()` 过滤 `listNodes()` 节点；DOE 目标字段从 `dict.listFields()` 生成 `<select>`，无字段时优雅降级 `<input>`。
+- **2026-07-04 · S3 DOE 结构化结果录入（Sonnet 4.6）**：`doeShowResultModal(runId)` 改 async，从 campaign+run 数据提取目标字段与参数字段，逐字段生成 `<input type="number">`（目标字段带"目标"徽标排首位）；`doeRecordResult()` 改用 `parseFloat` 逐字段校验，目标字段空值阻断，降级为无字段时的 JSON textarea。
+- **2026-07-04 · S4 MOC 经济影响卡解析渲染（Sonnet 4.6）**：`_mocRenderEcon()` 改为解析 `econ_impact_json`（JSON.parse），提取 `deltaProfit/deltaCost/riskLevel` 渲染色彩数值卡（`var(--success)/var(--danger)` 着色），附"边际估算，非财务核算"声明；JSON 格式异常或字段缺失时优雅降级。
+- **2026-07-04 · S5 safety-center CSS 变量修正（Sonnet 4.6）**：修正 13 处不存在的 CSS 变量（`--info-bg/--info/--success-bg/--danger-bg`）→ 改用 `gw-tag info/success/danger` 类；`font-size:12px` → `calc(12px * var(--font-scale))`；`var(--success,#4ade80)` → `var(--success)` 等。
+- **2026-07-04 · S6 状态文案中文化（Sonnet 4.6）**：MOC diff 状态（added/removed/changed）补 `MOC_DIFF_STATUS_LABEL` 映射解决英文直出；HAZOP 状态、DOE 状态、采集函数文案均走 `t()` + en.js 即时翻译。
+- **2026-07-04 · S7 HAZOP 0 行生成改 warning 提示（Sonnet 4.6）**：`hazopGenerate` 加 `process_code` 非空前置校验；0 行返回改 warning toast 并说明原因，替代原成功 toast 误导用户。
+- **2026-07-04 · S8 skeleton 首屏 + 局部重渲染保滚动（Sonnet 4.6）**：DOE/HAZOP/MOC 三块渲染入口均先写 `_DOE_SKELETON`/`_SAFETY_SKELETON` 占位再 await 数据；`doeSelectCampaign`/`hazopSelectStudy`/`mocSelect` 改为局部重渲染——保存列表滚动位置 → 仅请求当前选项 detail → 更新右侧面板 + 恢复滚动，消除整页重建导致的滚动位置丢失。模块级 `_doeCampaignsCache`/`_hazopStudiesCache`/`_mocListCache` 缓存列表数据。
+
+---
+
 ## 八、工作量与建议节奏（粗估）
 
 | 阶段 | 主要交付 | 粗估规模 | 模型建议 |

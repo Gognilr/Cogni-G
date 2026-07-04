@@ -2,6 +2,7 @@ import { getDatabase } from '../main/database';
 import { AnalysisTask } from '../shared/types';
 import { TaskType, TaskStatus, TaskSource, ConfidentialityLevel } from '../shared/enums';
 import { v4 as uuidv4 } from 'uuid';
+import { batchTraceService } from '../services/batch-trace-service';
 
 /** 仅接受有限实数（拒绝 NaN/±Infinity/null/非数值），否则返回 null。 */
 function _numFinite(x: unknown): number | null {
@@ -275,6 +276,9 @@ export class TaskRepository {
     values.push(taskId);
 
     db.prepare(`UPDATE analysis_tasks SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+    if ('linked_batch_code' in updates) {
+      batchTraceService.ensureTaskBatchTrace(taskId);
+    }
     return this.getTaskById(taskId);
   }
 
