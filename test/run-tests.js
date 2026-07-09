@@ -6422,6 +6422,44 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S116 U1/U2 首启向导双 token 契约门禁（Opus 安全半边）═══════════════════
+  // 锁定 V5.1 首启向导/设置页演示清除的安全不变量：demo.manage 与 pack.import 都是
+  // **一次性消费、非会话级复用** token——即便向导三步连贯执行，每次 install / clear /
+  // pack.import 都必须各取一次新 token，绝不缓存复用（区别于 econ.edit/graph.edit 的 8h）。
+  section('S116 U1/U2 首启向导双 token 契约（一次性消费 · 非会话级复用）');
+  {
+    let caps115 = null;
+    try { caps115 = require(path.join(R, 'dist/main/ipc-capabilities')); } catch (e) { /* skip */ }
+    if (!caps115) {
+      for (let _i = 0; _i < 4; _i++) skip('S116 依赖缺失');
+    } else {
+      const cm = caps115.capabilityManager;
+      await t('S116-1 demo.manage / pack.import 均在 HIGH_RISK_OPS', () => {
+        assert(caps115.HIGH_RISK_OPS.has('demo.manage'), 'demo.manage 应为高危 op');
+        assert(caps115.HIGH_RISK_OPS.has('pack.import'), 'pack.import 应为高危 op');
+      });
+      await t('S116-2 两者均无 TTL override → 30s 默认（一次性，非 8h 会话级 reusable）', () => {
+        assertEq(cm.ttlFor('demo.manage'), 30 * 1000, 'demo.manage 应为 30s 默认 TTL');
+        assertEq(cm.ttlFor('pack.import'), 30 * 1000, 'pack.import 应为 30s 默认 TTL');
+      });
+      await t('S116-3 demo.manage token consume 后立即失效（防重放；向导每步须重取）', () => {
+        const tok = cm.issue('demo.manage', 1);
+        cm.consume(tok, 'demo.manage');           // 第一次消费放行
+        let threw = false;
+        try { cm.consume(tok, 'demo.manage'); } catch (e) { threw = true; }
+        assert(threw, '同一 demo.manage token 二次消费必须抛错（一次性）');
+      });
+      await t('S116-4 同 op 再签发使旧 token 作废（向导跨步不得复用旧 token）', () => {
+        const t1 = cm.issue('pack.import', 1);
+        const t2 = cm.issue('pack.import', 1);   // 再签发 → t1 应失效
+        assert(t1 !== t2, '两次签发应得不同 token');
+        assert(cm.isValid(t2, 'pack.import') === true, '最新 token 有效');
+        assert(cm.isValid(t1, 'pack.import') === false, '旧 token 应已作废');
+        cm.consume(t2, 'pack.import');           // 清理
+      });
+    }
+  }
+
   // ══ S98 V5.0 V5-9 离线协作包 ═══════════════════════════════════════════════
   section('S98 协作包（导出结构 / 敏感排除 / 防篡改 / hmac / 冲突覆盖 / 事务回滚）');
   {
@@ -7259,6 +7297,52 @@ app.whenReady().then(async () => {
         assertEq(res2.summary.econ_items, after.econ_items);
         assertEq(res2.summary.knowledge_docs, after.knowledge_docs);
         assert(after.demo_tasks >= before.demo_tasks, '安装不应减少演示任务');
+      });
+    }
+  }
+
+  section('S115 V5.1 纯后端产品化聚合（U1/D1/S1/S3）');
+  {
+    let demoSvc111, scaleSvc111;
+    try { ({ demoDataService: demoSvc111 } = require(path.join(R, 'dist/services/demo-data-service'))); } catch (e) {}
+    try { ({ scaleupService: scaleSvc111 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) {}
+    if (!demoSvc111 || !scaleSvc111 || !db) {
+      for (let _i = 0; _i < 4; _i++) skip('S115 依赖缺失');
+    } else {
+      await t('S115-1 demo status 返回账套 id、激活态和明细总数', () => {
+        demoSvc111.installNeedleCokeDemoData();
+        const status = demoSvc111.getStatus();
+        assertEq(status.installed, true);
+        assert(status.book_id > 0, '演示账套 book_id 应存在');
+        assert(typeof status.book_active === 'boolean', 'book_active 应为布尔值');
+        const sum = Object.values(status.summary).reduce((acc, n) => acc + n, 0);
+        assertEq(status.installed_detail_count, sum);
+      });
+      await t('S115-2 scaleup projectSummary 返回三级完整度和最近推演摘要容器', () => {
+        const project = db.prepare("SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get();
+        assertNotNull(project, '演示放大项目应存在');
+        const summary = scaleSvc111.getProjectSummary(project.id);
+        assertNotNull(summary, '项目摘要应存在');
+        assertEq(summary.level_completion.length, 3);
+        assert(Object.prototype.hasOwnProperty.call(summary, 'latest_run'), '应返回 latest_run');
+        assert(Object.prototype.hasOwnProperty.call(summary, 'pi_similarity'), '应返回 pi_similarity');
+      });
+      await t('S115-3 level current values 使用三表各自真实值列并附元数据', () => {
+        const project = db.prepare("SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get();
+        const level = db.prepare("SELECT level FROM scaleup_levels WHERE project_id=? AND process_code IS NOT NULL ORDER BY id LIMIT 1").get(project.id);
+        const current = scaleSvc111.getLevelCurrentValues(project.id, level.level);
+        assert(current.task.id > 0, '应返回最近任务');
+        assert(Array.isArray(current.fields) && current.fields.length > 0, '应返回字段实际值');
+        assert(current.fields.every(f => ['process', 'raw_material', 'product'].includes(f.source)), 'source 应为三层之一');
+      });
+      await t('S115-4 dashboard/scaleup 新 IPC 已注册并由 preload 暴露', () => {
+        const dashboardSrc = fs.readFileSync(path.join(R, 'src/main/ipc/dashboard.ts'), 'utf-8');
+        const scaleupSrc = fs.readFileSync(path.join(R, 'src/main/ipc/scaleup.ts'), 'utf-8');
+        const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf-8');
+        assert(dashboardSrc.includes("ipcMain.handle('dashboard:sceneSummary'"), '应注册 sceneSummary');
+        assert(scaleupSrc.includes("ipcMain.handle('scaleup:projectSummary'"), '应注册 projectSummary');
+        assert(scaleupSrc.includes("ipcMain.handle('scaleup:getLevelCurrentValues'"), '应注册 getLevelCurrentValues');
+        assert(preloadSrc.includes("ipcRenderer.invoke('dashboard:sceneSummary')"), 'preload 应暴露 sceneSummary');
       });
     }
   }

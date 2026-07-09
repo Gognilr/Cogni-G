@@ -394,6 +394,51 @@
   }
   window.gwEmpty = gwEmpty;
 
+  /**
+   * gwEmptyState — 强化版产品化空态（U3 / V5.1）：标题 + 「为什么空」原因 + 多个引导动作。
+   * 用途：替代各页裸「暂无数据」，明确告诉用户「缺什么、去哪补、或一键载入演示」。
+   * 与 gwEmpty 的关系：gwEmpty 只接单个已组装 action HTML 串；gwEmptyState 接**结构化**
+   * actions[]，逐个走 gwButton（onclick 由 gwButton 的 `_esc` 整体转义——onclick 是开发者常量
+   * 表达式如 'demoInstallFromEmpty()'，**绝不可拼用户数据**）。样式全部复用 gwEmpty 的
+   * `.gw-empty*` 令牌类（styles.css，纯 var()，无写死色/字号）。
+   *
+   * 两种调用形态（皆可，**对象式为规范**）：
+   *   gwEmptyState({ title, reason, actions:[{label,onclick,variant?,icon?}], icon? })
+   *   gwEmptyState(title, reason, actions)                    // 位置式（list.md 草签签名，等价）
+   *
+   * title / reason 内部走 `_t`（同 gwButton/gwField 约定）——Sonnet 直接传中文原文即可，
+   * en 模式自动翻译；查不到 key 回退中文原文（永久规则 #9）。
+   *
+   * @param {{title?:string, reason?:string, icon?:string,
+   *          actions?:Array<{label:string, onclick?:string, variant?:string,
+   *                          icon?:string, disabled?:boolean, id?:string}>}|string} optsOrTitle
+   * @returns {string} <div class="gw-empty">…</div>
+   */
+  function gwEmptyState(optsOrTitle, reasonArg, actionsArg) {
+    var o = (optsOrTitle && typeof optsOrTitle === 'object' && !Array.isArray(optsOrTitle))
+      ? optsOrTitle
+      : { title: optsOrTitle, reason: reasonArg, actions: actionsArg };
+    var actions = Array.isArray(o.actions) ? o.actions : [];
+    var btns = actions.map(function (a) {
+      a = a || {};
+      return gwButton({
+        label: a.label,
+        onclick: a.onclick,
+        variant: a.variant || 'default',
+        icon: a.icon,
+        disabled: a.disabled,
+        id: a.id,
+      });
+    }).join('');
+    return '<div class="gw-empty">' +
+      '<div class="gw-empty-icon">' + _icon(o.icon || 'info', { size: 28 }) + '</div>' +
+      '<div class="gw-empty-title">' + _esc(_t(o.title || '暂无数据')) + '</div>' +
+      (o.reason ? '<div class="gw-empty-desc">' + _esc(_t(o.reason)) + '</div>' : '') +
+      (btns ? '<div class="gw-empty-action">' + btns + '</div>' : '') +
+      '</div>';
+  }
+  window.gwEmptyState = gwEmptyState;
+
   // ═══════════════════════════════════════════════════════════════════════════
   // V4.0 不确定性公共组件（B2 红线二，A4/B2/B3 三处共用同一口径，不得各页另造）
   // ═══════════════════════════════════════════════════════════════════════════

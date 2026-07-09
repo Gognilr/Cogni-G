@@ -55,6 +55,16 @@ export interface ScaleupProjectDetail extends ScaleupProject {
   levels: Record<ScaleupLevelName, ScaleupLevel | null>;
 }
 
+export interface ScaleupCurrentField {
+  field_code: string;
+  field_name: string;
+  value: number;
+  unit: string | null;
+  min_value: number | null;
+  max_value: number | null;
+  source: 'process' | 'raw_material' | 'product';
+}
+
 export interface ScaleupPrediction {
   mean: number;
   ci_low: number;
@@ -611,6 +621,104 @@ export class ScaleupService {
     return db.prepare(
       'SELECT * FROM scaleup_runs WHERE project_id = ? ORDER BY created_at DESC, id DESC'
     ).all(projectId) as Array<Record<string, unknown>>;
+  }
+
+  /** V5.1 S3：from 级绑定工艺最近任务的三层实际值，统一为字段化只读返回体。 */
+  getLevelCurrentValues(projectIdRaw: number, fromLevelRaw: string): {
+    project_id: number;
+    from_level: ScaleupLevelName;
+    process_code: string;
+    task: { id: number; task_code: string; task_name: string; created_at: string };
+    fields: ScaleupCurrentField[];
+  } {
+    const projectId = parseInt(String(projectIdRaw), 10);
+    if (!isFinite(projectId)) throw new Error('projectId 不合法');
+    const fromLevel = normalizeLevel(fromLevelRaw);
+    const db = getDatabase();
+    const level = db.prepare(
+      'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
+    ).get(projectId, fromLevel) as { process_code: string | null } | undefined;
+    const processCode = level?.process_code?.trim() || '';
+    if (!processCode) throw new Error(`${fromLevel} 级未绑定工艺`);
+    const task = db.prepare(`
+      SELECT id, task_code, task_name, created_at
+        FROM analysis_tasks
+       WHERE process_code = ?
+    ORDER BY created_at DESC, id DESC LIMIT 1
+    `).get(processCode) as { id: number; task_code: string; task_name: string; created_at: string } | undefined;
+    if (!task) throw new Error(`工艺 ${processCode} 无任务数据`);
+    const fields = db.prepare(`
+      WITH task_values AS (
+        SELECT field_code, actual_value AS value, 'process' AS source
+          FROM task_process_metric_values WHERE task_id = ? AND actual_value IS NOT NULL
+        UNION ALL
+        SELECT field_code, value_number AS value, 'raw_material' AS source
+          FROM task_raw_material_metric_values WHERE task_id = ? AND value_number IS NOT NULL
+        UNION ALL
+        SELECT field_code, actual_value_number AS value, 'product' AS source
+          FROM task_product_result_values WHERE task_id = ? AND actual_value_number IS NOT NULL
+      )
+      SELECT v.field_code, COALESCE(fd.field_name, v.field_code) AS field_name,
+             v.value, fd.unit, il.min_value, il.max_value, v.source
+        FROM task_values v
+   LEFT JOIN field_dictionary fd ON fd.field_code = v.field_code
+   LEFT JOIN industrial_limits il ON il.param_code = v.field_code AND il.enabled = 1
+    ORDER BY CASE v.source WHEN 'process' THEN 1 WHEN 'raw_material' THEN 2 ELSE 3 END,
+             v.field_code
+    `).all(task.id, task.id, task.id) as ScaleupCurrentField[];
+    return { project_id: projectId, from_level: fromLevel, process_code: processCode, task, fields };
+  }
+
+  /** V5.1 S1：三级档案、最近推演及已落库风险/经济摘要的纯只读聚合。 */
+  getProjectSummary(projectIdRaw: number): Record<string, unknown> | null {
+    const projectId = parseInt(String(projectIdRaw), 10);
+    if (!isFinite(projectId)) throw new Error('projectId 不合法');
+    const project = this.getProject(projectId);
+    if (!project) return null;
+    const db = getDatabase();
+    const latestRun = db.prepare(
+      'SELECT * FROM scaleup_runs WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 1'
+    ).get(projectId) as (ScaleupRunRow & { risk_json?: string | null; created_at?: string }) | undefined;
+    const parseObject = (raw: string | null | undefined): Record<string, unknown> | null => {
+      if (!raw) return null;
+      try {
+        const value = JSON.parse(raw) as unknown;
+        return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+      } catch { return null; }
+    };
+    const risk = parseObject(latestRun?.risk_json);
+    const econ = parseObject(latestRun?.econ_json);
+    let pi: PiSimilarityReport | null = null;
+    const bound = SCALEUP_LEVELS.filter(level => project.levels[level]?.process_code);
+    if (bound.length >= 2) {
+      try { pi = this.assessPiSimilarity(projectId, bound[0], bound[bound.length - 1]); } catch { /* 降级 null */ }
+    }
+    const sensitivity = Array.isArray(risk?.['sensitivity'])
+      ? (risk!['sensitivity'] as Array<Record<string, unknown>>).slice(0, 3)
+      : [];
+    return {
+      project,
+      level_completion: SCALEUP_LEVELS.map(level => ({
+        level,
+        bound: !!project.levels[level]?.process_code,
+        process_code: project.levels[level]?.process_code || null,
+        has_scale_basis: !!project.levels[level]?.scale_basis_json,
+      })),
+      latest_run: latestRun ? {
+        id: latestRun.id,
+        from_level: latestRun.from_level,
+        to_level: latestRun.to_level,
+        scale_ratio: latestRun.scale_ratio,
+        ood: latestRun.ood === 1,
+        created_at: latestRun.created_at || null,
+        predictions: parseObject(latestRun.predict_json),
+        risk,
+        econ,
+      } : null,
+      pi_similarity: pi,
+      sensitivity_top3: sensitivity,
+      available: true,
+    };
   }
 
   /**

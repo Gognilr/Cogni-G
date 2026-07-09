@@ -19,6 +19,14 @@ export interface DemoDataClearResult {
   summary: Record<string, number>;
 }
 
+export interface DemoDataStatus {
+  installed: boolean;
+  book_id: number | null;
+  book_active: boolean;
+  summary: Record<string, number>;
+  installed_detail_count: number;
+}
+
 export class DemoDataService {
   installNeedleCokeDemoData(): DemoDataInstallResult {
     const db = getDatabase();
@@ -34,6 +42,22 @@ export class DemoDataService {
   /** 演示数据是否已安装（任一演示标记命中即视为已装）——供 UI 决定「载入 / 清除」按钮态。 */
   isInstalled(): boolean {
     return Object.values(this.needleCokeSummary()).some(n => n > 0);
+  }
+
+  /** 首启向导所需的只读安装态：演示账套主键、激活态及全部明细行计数。 */
+  getStatus(): DemoDataStatus {
+    const db = getDatabase();
+    const summary = this.needleCokeSummary();
+    const book = db.prepare(
+      'SELECT id, is_active FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1'
+    ).get(DEMO_BOOK_NAME) as { id: number; is_active: number } | undefined;
+    return {
+      installed: Object.values(summary).some(n => n > 0),
+      book_id: book ? book.id : null,
+      book_active: !!book && book.is_active === 1,
+      summary,
+      installed_detail_count: Object.values(summary).reduce((sum, n) => sum + n, 0),
+    };
   }
 
   /**

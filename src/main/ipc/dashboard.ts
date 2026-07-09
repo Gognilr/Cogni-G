@@ -14,6 +14,7 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { getDatabase } from '../database';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
+import { doeService } from '../../services/doe-service';
 
 // B1 分析发现汇聚：一条「待办发现」的归一化形状（任务派生静态快照，非实时遥测）
 export interface AttentionFinding {
@@ -46,6 +47,116 @@ export interface CapabilityProgress {
 }
 
 export function registerDashboardHandlers(ctx: IpcContext): void {
+
+  // V5.1 D1：四域场景一次性只读聚合。每个域独立降级，单表缺失或历史库不完整不拖垮首页。
+  ipcMain.handle('dashboard:sceneSummary', () => {
+    const db = getDatabase();
+    const unavailable = (reason: string) => ({ available: false, reason });
+
+    let economics: Record<string, unknown>;
+    try {
+      const snapshot = db.prepare(`
+        SELECT s.id, s.task_id, s.book_id, s.raw_cost, s.energy_cost,
+               s.product_revenue, s.gross_margin, s.created_at,
+               t.task_code, t.task_name
+          FROM econ_calc_snapshots s
+          JOIN analysis_tasks t ON t.id = s.task_id
+      ORDER BY s.created_at DESC, s.id DESC LIMIT 1
+      `).get() as Record<string, unknown> | undefined;
+      const activeBook = db.prepare(
+        'SELECT id, name FROM econ_price_books WHERE is_active = 1 ORDER BY updated_at DESC, id DESC LIMIT 1'
+      ).get() as { id: number; name: string } | undefined;
+      const missingBindings = (db.prepare(`
+        SELECT COUNT(*) AS n FROM econ_items i
+         WHERE NOT EXISTS (SELECT 1 FROM econ_field_links l WHERE l.item_code = i.item_code)
+      `).get() as { n: number }).n;
+      const missingPrices = activeBook ? (db.prepare(`
+        SELECT COUNT(*) AS n FROM econ_items i
+         WHERE NOT EXISTS (
+           SELECT 1 FROM econ_prices p WHERE p.book_id = ? AND p.item_code = i.item_code
+         )
+      `).get(activeBook.id) as { n: number }).n : (db.prepare(
+        'SELECT COUNT(*) AS n FROM econ_items'
+      ).get() as { n: number }).n;
+      economics = {
+        available: !!snapshot,
+        latest_snapshot: snapshot || null,
+        active_book: activeBook || null,
+        missing_price_count: missingPrices,
+        missing_binding_count: missingBindings,
+      };
+    } catch (e) { economics = unavailable((e as Error).message); }
+
+    let scaleup: Record<string, unknown>;
+    try {
+      const projects = db.prepare(`
+        SELECT p.id, p.name, p.status,
+               r.id AS run_id, r.from_level, r.to_level, r.ood,
+               r.risk_json, r.econ_json, r.created_at AS run_created_at
+          FROM scaleup_projects p
+     LEFT JOIN scaleup_runs r ON r.id = (
+               SELECT r2.id FROM scaleup_runs r2
+                WHERE r2.project_id = p.id
+             ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1
+          )
+      ORDER BY p.created_at DESC, p.id DESC
+      `).all() as Array<Record<string, unknown>>;
+      const parse = (raw: unknown): Record<string, unknown> | null => {
+        if (typeof raw !== 'string' || !raw) return null;
+        try { return JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
+      };
+      scaleup = {
+        available: projects.length > 0,
+        projects: projects.map(row => {
+          const risk = parse(row['risk_json']);
+          const econ = parse(row['econ_json']);
+          return {
+            id: row['id'], name: row['name'], status: row['status'],
+            latest_run: row['run_id'] ? {
+              id: row['run_id'], from_level: row['from_level'], to_level: row['to_level'],
+              ood: row['ood'] === 1,
+              failure_probability: risk?.['failure_probability'] ?? null,
+              roi: econ?.['roi'] ?? null,
+              created_at: row['run_created_at'],
+            } : null,
+          };
+        }),
+      };
+    } catch (e) { scaleup = unavailable((e as Error).message); }
+
+    let experiments: Record<string, unknown>;
+    try {
+      const campaigns = doeService.listCampaigns();
+      experiments = {
+        available: campaigns.length > 0,
+        campaigns: campaigns.map(campaign => {
+          try {
+            return { ...campaign, convergence: doeService.convergence(campaign.id) };
+          } catch (e) {
+            return { ...campaign, convergence: { available: false, reason: (e as Error).message } };
+          }
+        }),
+      };
+    } catch (e) { experiments = unavailable((e as Error).message); }
+
+    let safety: Record<string, unknown>;
+    try {
+      const unreviewedHazopRows = (db.prepare(
+        'SELECT COUNT(*) AS n FROM hazop_rows WHERE ai_prefilled = 1'
+      ).get() as { n: number }).n;
+      const openMocRequests = (db.prepare(`
+        SELECT COUNT(*) AS n FROM moc_requests
+         WHERE status NOT IN ('implemented', 'rejected')
+      `).get() as { n: number }).n;
+      safety = {
+        available: true,
+        unreviewed_hazop_rows: unreviewedHazopRows,
+        open_moc_requests: openMocRequests,
+      };
+    } catch (e) { safety = unavailable((e as Error).message); }
+
+    return ipcOk({ economics, scaleup, experiments, safety });
+  });
 
   // W3 §B：能力解锁进度聚合（只读，免 token）
   ipcMain.handle('dashboard:getCapabilityProgress', async () => {

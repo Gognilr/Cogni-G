@@ -491,6 +491,7 @@ contextBridge.exposeInMainWorld('api', {
   // W3 §B：驾驶舱能力解锁进度（只读聚合）
   dashboard: {
     getCapabilityProgress: () => ipcRenderer.invoke('dashboard:getCapabilityProgress'),
+    sceneSummary: () => ipcRenderer.invoke('dashboard:sceneSummary'),
   },
   // B1：分析发现汇聚中心（只读聚合 + 处置态写入；任务派生静态快照，非实时）
   attention: {
@@ -544,6 +545,8 @@ contextBridge.exposeInMainWorld('api', {
   scaleup: {
     listProjects:  ()                                  => ipcRenderer.invoke('scaleup:listProjects'),
     getProject:    (projectId: number)                 => ipcRenderer.invoke('scaleup:getProject', projectId),
+    projectSummary: (projectId: number)                => ipcRenderer.invoke('scaleup:projectSummary', projectId),
+    getLevelCurrentValues: (projectId: number, fromLevel: string) => ipcRenderer.invoke('scaleup:getLevelCurrentValues', projectId, fromLevel),
     createProject: (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:createProject', params, token),
     upsertLevel:   (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:upsertLevel', params, token),
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),

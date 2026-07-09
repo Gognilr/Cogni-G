@@ -20,7 +20,7 @@ export function registerDemoHandlers(ctx: IpcContext): void {
   // 只读：演示数据安装态 + 分项统计（免 token）。
   ipcMain.handle('demo:status', () => {
     try {
-      return ipcOk({ installed: demoDataService.isInstalled(), summary: demoDataService.needleCokeSummary() });
+      return ipcOk(demoDataService.getStatus());
     } catch (e) {
       return ipcErr('STATUS_FAILED', (e as Error).message);
     }

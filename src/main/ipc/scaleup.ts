@@ -50,6 +50,30 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /** V5.1 S1：项目驾驶舱聚合（只读，免 token）。 */
+  ipcMain.handle('scaleup:projectSummary', (_event, projectId: unknown) => {
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      const summary = scaleupService.getProjectSummary(pid);
+      if (!summary) return ipcErr('NOT_FOUND', `放大项目 ${pid} 不存在`);
+      return ipcOk(summary);
+    } catch (e) {
+      return ipcErr('SUMMARY_FAILED', (e as Error).message);
+    }
+  });
+
+  /** V5.1 S3：from 级绑定工艺最近任务字段实际值（只读，免 token）。 */
+  ipcMain.handle('scaleup:getLevelCurrentValues', (_event, projectId: unknown, fromLevel: unknown) => {
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      return ipcOk(scaleupService.getLevelCurrentValues(pid, String(fromLevel || '')));
+    } catch (e) {
+      return ipcErr('CURRENT_VALUES_FAILED', (e as Error).message);
+    }
+  });
+
   /** B1：新建放大项目（写，需 scaleup.edit） */
   ipcMain.handle('scaleup:createProject', (_event, params: unknown, token?: string) => {
     const authErr = requireScaleupToken(token);
