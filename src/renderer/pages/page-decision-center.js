@@ -719,6 +719,9 @@ window.viewDecisionDetail = async function(taskId) {
             (r.expert_decision_status === 'rejected' && r.rejection_tags_json ? '<div class="five-part-section"><h4>' + t('驳回原因') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + _renderRejectionTagBadges(r.rejection_tags_json) + '</p></div>' : '') +
           '</div>' +
           _p4Footnote +
+          '<div style="padding:6px 12px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+            '<button class="btn btn-outline btn-sm" onclick="window.openEconWhatif(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('经济推演')) + '</button>' +
+          '</div>' +
           (r.expert_decision_status === 'pending' ?
             // 三按钮区（默认显示）
             '<div id="rec-actions-' + r.id + '" style="padding:8px 12px;border-top:1px solid var(--border)">' +

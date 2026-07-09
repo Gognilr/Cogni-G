@@ -141,19 +141,22 @@ async function _loadDashboard() {
   // D3：工艺一张图插槽（异步填充，进页拉一次不轮询）
   var firstTask = tasks && tasks.length ? tasks[0] : null;
 
+  // F1 四行一屏网格布局
   body.innerHTML =
-    _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
-    _pipelineCard(tasks) +
-    _sceneSummaryRow(scene) +
-    '<div id="dashGraphSlot" style="margin-bottom:12px"></div>' +
-    _splitLayout(pendingDec, pendingFb, draftRules, driftSt, isOperator,
-                 graphStats, corpusSt, sampleSt, dictCount, ruleCount, license, modeStats);
+    '<div class="dash-grid">' +
+      _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
+      _pipelineCard(tasks) +
+      '<div class="dash-main-area">' +
+        '<div class="dash-main-left" id="dashGraphSlot"><div class="dash-graph-loading">' + escapeHtml(t('工艺图谱加载中…')) + '</div></div>' +
+        '<div class="dash-main-right">' + _riskCard(pendingDec, pendingFb, draftRules, driftSt, license, modeStats) + '</div>' +
+      '</div>' +
+      _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCount, isOperator) +
+    '</div>';
 
   // 工艺一张图异步加载（不阻塞主体渲染）
   _loadProcessGraphAsync(firstTask ? firstTask.id : null, firstTask ? (firstTask.process_code || null) : null);
 
-  // 能力进度卡作为底部第三栏，异步填充（_fetchCapabilityProgress 走 ML /train_status，
-  // ML 离线时最长等 5s timeout，故不阻塞主体；operator 角色无此栏，slot 不存在时静默返回）
+  // 能力进度迷你卡异步填充（#dashCapMini 由 _bottomMiniRow 置入）
   if (!isOperator) _loadCapabilityCardAsync();
 }
 
@@ -166,14 +169,35 @@ function _capabilityCardSkeleton() {
 }
 
 async function _loadCapabilityCardAsync() {
-  var slot = document.getElementById('dashCapCard');
+  // F1：优先填充迷你卡（#dashCapMini），fallback 旧 slot（#dashCapCard）
+  var slot = document.getElementById('dashCapMini') || document.getElementById('dashCapCard');
   if (!slot) return;
   var capData = null;
   try { capData = await _fetchCapabilityProgress(); } catch (_e) { /* 离线静默 */ }
-  // 再次确认节点仍在（用户可能已切页）
-  slot = document.getElementById('dashCapCard');
+  slot = document.getElementById('dashCapMini') || document.getElementById('dashCapCard');
   if (!slot) return;
-  slot.innerHTML = _capabilityCard(capData);
+  if (slot.id === 'dashCapMini') {
+    slot.innerHTML = _capabilityMiniContent(capData);
+  } else {
+    slot.innerHTML = _capabilityCard(capData);
+  }
+}
+
+// F1：能力进度迷你卡内层（填入 #dashCapMini）
+function _capabilityMiniContent(capData) {
+  var titleHtml = '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>';
+  if (!capData || !capData.items || !capData.items.length) {
+    return titleHtml + '<div class="dash-bottom-mini-value" style="color:var(--text-muted)">—</div>';
+  }
+  var items = capData.items;
+  var unlocked = items.filter(function(i) { return i.unlocked; }).length;
+  var total = items.length;
+  var pct = Math.round(unlocked / total * 100);
+  return titleHtml +
+    '<div class="dash-bottom-mini-value">' + escapeHtml(String(unlocked)) +
+      '<span style="font-size:0.65em;color:var(--text-muted);font-weight:400"> / ' + escapeHtml(String(total)) + '</span>' +
+    '</div>' +
+    '<div class="dash-bottom-mini-sub">' + escapeHtml(t('项已解锁（{pct}%）', { pct: pct })) + '</div>';
 }
 
 // ── D3：工艺一张图（轻量只读 SVG，进页拉一次，无轮询）──────────────────────────
@@ -188,7 +212,7 @@ async function _loadProcessGraphAsync(taskId, processCode) {
     }) : [];
     if (processCode) nodes = nodes.filter(function(n) { return n.process_code === processCode; });
   } catch (e) { nodes = []; }
-  if (!nodes.length) { slot.innerHTML = ''; return; }
+  if (!nodes.length) { slot.innerHTML = '<div class="dash-graph-empty">' + escapeHtml(t('暂无工艺图谱数据')) + '</div>'; return; }
   try {
     var er = await window.api.graph.listEdges();
     var allEdges = (er && er.ok && Array.isArray(er.data)) ? er.data : [];
@@ -265,21 +289,78 @@ function _processGraphSvg(nodes, edges, lossMap) {
       '<circle cx="112" cy="8" r="5" fill="#ef4444"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('高损')) + '</text>'
     : '';
 
-  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">' +
+  // F1：dash-main-left 本身已是带边框的卡片容器，SVG 填满剩余高度
+  return '<div style="display:flex;flex-direction:column;height:100%;padding:10px 12px">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-shrink:0">' +
       '<div style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺一张图')) + '</div>' +
-      '<div style="display:flex;gap:6px">' +
-        '<span class="gw-tag neutral">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
-        '<button class="gw-btn" onclick="switchPage(\'page-process-graph\')">' + icon('maximize-2', { size: 12 }) + ' ' + t('完整图谱') + '</button>' +
+      '<div style="display:flex;gap:5px;align-items:center">' +
+        '<span class="gw-tag neutral" style="font-size:calc(10px*var(--font-scale))">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
+        '<button class="gw-btn" onclick="switchPage(\'page-process-graph\')" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))">' + icon('maximize-2', { size: 11 }) + ' ' + t('完整图谱') + '</button>' +
       '</div>' +
     '</div>' +
-    '<div style="overflow-x:auto">' +
-    '<svg viewBox="0 -20 ' + W + ' ' + (H + 20) + '" width="100%" style="max-height:240px;background:var(--bg-secondary);border-radius:4px">' +
+    '<div style="flex:1;min-height:0;overflow:hidden">' +
+    '<svg viewBox="0 -20 ' + W + ' ' + (H + 20) + '" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="background:var(--bg-secondary);border-radius:4px;display:block">' +
       (legend ? '<g transform="translate(4,14)">' + legend + '</g>' : '') +
       '<g transform="translate(0,' + (legend ? 20 : 0) + ')">' + edgesSvg + nodesSvg + '</g>' +
     '</svg>' +
     '</div>' +
   '</div>';
+}
+
+// ── F1：紧凑 KPI 横条（行1，高约 72px，取代原四张大 KPI 卡）────────────────────
+function _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
+  // 在办任务
+  var inProgress = '—', weekNew = null;
+  if (tasks) {
+    var weekAgo = new Date(Date.now() - _WEEK_MS).toISOString();
+    inProgress = _fmt(tasks.filter(function(x) { return x.task_status && _CLOSED_STATUSES.indexOf(x.task_status) === -1; }).length);
+    weekNew = tasks.filter(function(x) { return x.created_at && x.created_at >= weekAgo; }).length;
+  }
+  // 积压待办
+  var backlog = (pendingDec !== null || pendingFb !== null) ? (pendingDec || 0) + (pendingFb || 0) : null;
+  var backlogColor = (backlog !== null && backlog > 0) ? 'var(--danger)' : 'var(--text-primary)';
+  // AI 健康
+  var aiState, aiColor;
+  if (!mlHealth) { aiState = '—'; aiColor = 'var(--text-muted)'; }
+  else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; }
+  else {
+    var drifted = driftSt && driftSt.ok && driftSt.overall_drift === 'drift';
+    aiState = drifted ? 'WARN' : 'OK';
+    aiColor = drifted ? 'var(--warning)' : 'var(--success)';
+  }
+  // 外发算力
+  var budVal = '—', budColor = 'var(--text-muted)';
+  if (dpBudget && typeof dpBudget.used === 'number' && dpBudget.limit > 0) {
+    var usedPct = Math.min(100, Math.round(dpBudget.used / dpBudget.limit * 100));
+    budColor = usedPct >= 90 ? 'var(--danger)' : (usedPct >= 70 ? 'var(--warning)' : 'var(--success)');
+    budVal = (100 - usedPct) + '%';
+  }
+
+  function _si(labelKey, valueHtml, subHtml, onclick) {
+    return '<div class="dash-kpi-strip-item"' + (onclick ? ' onclick="' + escapeHtml(onclick) + '"' : '') + '>' +
+      '<div class="dash-kpi-strip-label">' + escapeHtml(t(labelKey)) + '</div>' +
+      '<div class="dash-kpi-strip-value">' + valueHtml + '</div>' +
+      (subHtml ? '<div class="dash-kpi-strip-sub">' + subHtml + '</div>' : '') +
+      '</div>';
+  }
+
+  return '<div class="dash-kpi-strip">' +
+    _si('在办任务', escapeHtml(inProgress),
+      weekNew !== null ? '<span style="color:var(--success)">▲ ' + escapeHtml(t('本周新建 {n}', { n: weekNew })) + '</span>' : '',
+      'switchPage(\'page-task-center\')') +
+    _si('核心行动焦点',
+      '<span style="color:' + backlogColor + '">' + escapeHtml(backlog !== null ? _fmt(backlog) : '—') + '</span>',
+      backlog !== null && backlog > 0
+        ? '<span style="color:var(--danger)">' + escapeHtml(t('需人工介入')) + '</span>'
+        : '<span>' + escapeHtml(t('暂无积压')) + '</span>',
+      'switchPage(\'page-decision-center\')') +
+    _si('AI 引擎健康度',
+      '<span style="color:' + aiColor + '">' + escapeHtml(aiState) + '</span>',
+      '', 'switchPage(\'page-ml-monitor\')') +
+    _si('外发算力额度',
+      '<span style="color:' + budColor + '">' + escapeHtml(budVal) + '</span>',
+      '', '') +
+    '</div>';
 }
 
 // ── 顶部 KPI 阵列 ─────────────────────────────────────────────────────────────
@@ -445,6 +526,72 @@ function _numRoll(displayText) {
   // 纯 CSS 自带 tabular-nums，实际数字直接输出即可。
   // 动画通过初始 opacity:0 + transition 实现淡入滚动效果（无库）。
   return '<span class="dash-num-roll">' + escapeHtml(String(displayText)) + '</span>';
+}
+
+// ── F1：四行底部迷你卡（行4）= 四域结论 + 知识底座 + 能力进度 ──────────────────
+function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCount, isOperator) {
+  var econ = scene && scene.economics;
+  var scaleup = scene && scene.scaleup;
+  var experiments = scene && scene.experiments;
+  var safety = scene && scene.safety;
+
+  function _domainMini(sceneKey, labelKey, available, valueHtml, subHtml) {
+    var val = (available && valueHtml) ? valueHtml : '<span style="color:var(--text-muted)">—</span>';
+    return '<div class="gw-card dash-bottom-mini" onclick="dashSwitchScene(' + gwJsEsc(sceneKey) + ')">' +
+      '<div class="dash-bottom-mini-title">' + escapeHtml(t(labelKey)) + ' ' + icon('chevron-right', { size: 10 }) + '</div>' +
+      '<div class="dash-bottom-mini-value">' + val + '</div>' +
+      (available && subHtml ? '<div class="dash-bottom-mini-sub">' + subHtml + '</div>' : '') +
+    '</div>';
+  }
+
+  var econVal = (econ && econ.available && econ.latest_snapshot)
+    ? _numRoll(_fmt(econ.latest_snapshot.gross_margin || 0)) : null;
+  var econSub = (econ && econ.available && (econ.missing_price_count > 0 || econ.missing_binding_count > 0))
+    ? '<span style="color:var(--warning)">' + escapeHtml(t('缺价/绑定')) + '</span>' : null;
+
+  var scaleupVal = (scaleup && scaleup.available)
+    ? escapeHtml(_fmt((scaleup.projects || []).length) + ' ' + t('个项目')) : null;
+
+  var experimentsVal = (experiments && experiments.available)
+    ? escapeHtml(_fmt((experiments.campaigns || []).length) + ' ' + t('个战役')) : null;
+  var experimentsSub = (experiments && experiments.available) ? (function() {
+    var stopped = (experiments.campaigns || []).filter(function(c) { return c.convergence && c.convergence.should_stop; }).length;
+    return stopped > 0 ? '<span style="color:var(--success)">' + escapeHtml(t('{n} 个已收官', { n: stopped })) + '</span>' : null;
+  })() : null;
+
+  var safetyVal = (safety && safety.available)
+    ? escapeHtml(_fmt(safety.unreviewed_hazop_rows || 0) + ' ' + t('行待复核')) : null;
+  var safetySub = (safety && safety.available && safety.open_moc_requests > 0)
+    ? '<span style="color:var(--warning)">MOC ' + escapeHtml(_fmt(safety.open_moc_requests)) + ' ' + escapeHtml(t('单')) + '</span>' : null;
+
+  var cards = [
+    _domainMini('economics',   '经营',     econ && econ.available,         econVal,         econSub),
+    _domainMini('scaleup',     '研发放大', scaleup && scaleup.available,    scaleupVal,      null),
+    _domainMini('experiments', '实验',     experiments && experiments.available, experimentsVal, experimentsSub),
+    _domainMini('safety',      '安全合规', safety && safety.available,     safetyVal,       safetySub),
+  ];
+
+  if (!isOperator) {
+    // 知识底座迷你卡
+    var nodeCount = graphStats ? graphStats.nodeCount : null;
+    var knowledgeVal = nodeCount != null ? escapeHtml(_fmt(nodeCount) + ' / ' + _fmt(dictCount || 0)) : '—';
+    cards.push(
+      '<div class="gw-card dash-bottom-mini" onclick="switchPage(\'page-process-graph\')">' +
+        '<div class="dash-bottom-mini-title">' + escapeHtml(t('知识底座')) + '</div>' +
+        '<div class="dash-bottom-mini-value">' + knowledgeVal + '</div>' +
+        '<div class="dash-bottom-mini-sub">' + escapeHtml(t('节点 / 字段')) + '</div>' +
+      '</div>'
+    );
+    // 能力进度迷你卡（异步填充）
+    cards.push(
+      '<div id="dashCapMini" class="gw-card dash-bottom-mini" onclick="switchPage(\'page-ml-monitor\')">' +
+        '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>' +
+        '<div class="skeleton h-3" style="width:55%;margin-top:6px"></div>' +
+      '</div>'
+    );
+  }
+
+  return '<div class="dash-row-bottom">' + cards.join('') + '</div>';
 }
 
 // ── D2：域场景展开视图 ──────────────────────────────────────────────────────────

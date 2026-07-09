@@ -25,6 +25,7 @@ import { whatIfService } from '../../services/whatif-service';
 import { materialSubstitutionService } from '../../services/material-substitution-service';
 import { carbonAccountingService } from '../../services/carbon-accounting-service';
 import { equipmentLossService } from '../../services/equipment-loss-service';
+import { fieldEconomicsDerivationService } from '../../services/field-economics-derivation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -610,6 +611,180 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       return ipcOk({ job_id: res.job_id });
     } catch (e) {
       return ipcErr('OPTIMIZE_FAILED', (e as Error).message);
+    }
+  });
+
+  /**
+   * G3：边际经济系数自动推导（ML 敏感度 × 产品单价 → field_economics）。
+   * 写 op econ.edit（deriveFieldEconomics 会写 field_economics）。
+   *   - process_code 为空 → P1 安全门阻断（不调 ML）。
+   *   - ML 离线 / 无任务 / 无产品定价 → 服务层返回 available:false + warnings（正常业务结果，非错误 → ipcOk）。
+   *   - **绝不覆盖 note 非 'auto:' 前缀的人工/专家行**（专家修正优先）——由服务层保证，见 skipped_manual。
+   * ⚠ 与既有 economics:*（H4 手填系数，graph.edit）并存：本 handler 走 econ.edit，
+   *   前端「一键推导」按钮须独立取 econ.edit token（不复用工艺组态中心页缓存的 graph.edit）。
+   */
+  ipcMain.handle('econ:deriveCoefficients', async (_event, params: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    const p = (params && typeof params === 'object') ? params as { process_code?: string } : {};
+    const processCode = (typeof p.process_code === 'string') ? p.process_code.trim() : '';
+    if (!processCode) return ipcErr('INVALID_PARAM', '未指定工艺（process_code），系数推导已阻断');
+    try {
+      const res = await fieldEconomicsDerivationService.deriveFieldEconomics(processCode);
+      return ipcOk(res);
+    } catch (e) {
+      return ipcErr('DERIVE_FAILED', (e as Error).message);
+    }
+  });
+
+  /**
+   * G2：快速账套建立（5 个价出毛利估算）
+   * 写 op econ.edit。建/更新名称='快速账套（估算）' 的账套，
+   * 按 econ_field_links 中已有的条目自动分配价格：
+   *   product(item_type=product) → product_price
+   *   原料(item_type=raw)        → main_raw_price
+   *   电(energy,unit=kWh)        → electricity_price
+   *   气(energy,unit=Nm3/m3)    → gas_price（可选）
+   *   蒸汽/其他能源              → steam_price
+   * 未被 5 个输入价覆盖的条目，回退查任意已有账套的缺省价写入，
+   * 并纳入 gaps 清单（pack_default_price 非 null = 有缺省价兜底，null = 真正缺口）。
+   * 返回 { book_id, book_name, gaps: [{item_code, item_name, item_type, unit, pack_default_price}] }
+   * 注：不自动激活账套，由前端调 econ:activateBook 完成激活。
+   */
+  ipcMain.handle('econ:quickSetup', (_event, params: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+
+    const p = params as {
+      product_price?: unknown;
+      main_raw_price?: unknown;
+      electricity_price?: unknown;
+      steam_price?: unknown;
+      gas_price?: unknown;
+    };
+
+    const productPrice     = parseFloat(String(p.product_price));
+    const mainRawPrice     = parseFloat(String(p.main_raw_price));
+    const electricityPrice = parseFloat(String(p.electricity_price));
+    const steamPrice       = parseFloat(String(p.steam_price));
+    const gasPrice = (p.gas_price !== undefined && p.gas_price !== null && p.gas_price !== '')
+      ? parseFloat(String(p.gas_price)) : null;
+
+    if (!isFinite(productPrice)     || productPrice < 0)     return ipcErr('INVALID_PARAM', '产品单价必须是非负数');
+    if (!isFinite(mainRawPrice)     || mainRawPrice < 0)     return ipcErr('INVALID_PARAM', '主原料单价必须是非负数');
+    if (!isFinite(electricityPrice) || electricityPrice < 0) return ipcErr('INVALID_PARAM', '电价必须是非负数');
+    if (!isFinite(steamPrice)       || steamPrice < 0)       return ipcErr('INVALID_PARAM', '蒸汽价格必须是非负数');
+    if (gasPrice !== null && (!isFinite(gasPrice) || gasPrice < 0)) return ipcErr('INVALID_PARAM', '燃料气价格必须是非负数');
+
+    const QUICK_BOOK_NAME = '快速账套（估算）';
+
+    function classifyEnergyUnit(unit: string): 'electricity' | 'gas' | 'steam' {
+      const u = unit.toLowerCase().trim();
+      if (u === 'kwh' || u.endsWith('kwh')) return 'electricity';
+      if (u === 'nm3' || u === 'm3' || u === 'scm' || u === 'std m3') return 'gas';
+      return 'steam';
+    }
+
+    try {
+      const db = getDatabase();
+
+      interface LinkedItem { item_code: string; item_type: string; name: string; unit: string }
+      const linkedItems = db.prepare(`
+        SELECT DISTINCT ei.item_code, ei.item_type, ei.name,
+               COALESCE(NULLIF(ei.default_unit, ''), '') AS unit
+          FROM econ_items ei
+         INNER JOIN econ_field_links efl ON efl.item_code = ei.item_code
+         ORDER BY ei.item_type, ei.name
+      `).all() as LinkedItem[];
+
+      interface GapEntry {
+        item_code: string;
+        item_name: string;
+        item_type: string;
+        unit: string;
+        pack_default_price: number | null;
+      }
+      const gaps: GapEntry[] = [];
+
+      const bookId = (db.transaction((): number => {
+        // 建/更新账套
+        const existingBook = db.prepare(
+          'SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1'
+        ).get(QUICK_BOOK_NAME) as { id: number } | undefined;
+
+        let bid: number;
+        if (existingBook) {
+          bid = existingBook.id;
+          db.prepare(
+            "UPDATE econ_price_books SET note = ?, updated_at = datetime('now') WHERE id = ?"
+          ).run('估算口径：基于 5 个简化价格参数快速建立，精度有限，仅供参考', bid);
+        } else {
+          const ins = db.prepare(
+            "INSERT INTO econ_price_books (name, currency, is_active, note) VALUES (?, 'CNY', 0, ?)"
+          );
+          bid = Number(ins.run(QUICK_BOOK_NAME, '估算口径：基于 5 个简化价格参数快速建立，精度有限，仅供参考').lastInsertRowid);
+        }
+
+        // 清空该账套旧价格（重新生成）
+        db.prepare('DELETE FROM econ_prices WHERE book_id = ?').run(bid);
+
+        const insertPrice = db.prepare(
+          'INSERT INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)'
+        );
+
+        for (const item of linkedItems) {
+          let assignedPrice: number | null = null;
+
+          if (item.item_type === 'product') {
+            assignedPrice = productPrice;
+          } else if (item.item_type === 'raw') {
+            assignedPrice = mainRawPrice;
+          } else if (item.item_type === 'energy') {
+            const cat = classifyEnergyUnit(item.unit);
+            if (cat === 'electricity') {
+              assignedPrice = electricityPrice;
+            } else if (cat === 'gas' && gasPrice !== null) {
+              assignedPrice = gasPrice;
+            } else if (cat === 'steam') {
+              assignedPrice = steamPrice;
+            }
+          }
+
+          if (assignedPrice !== null) {
+            insertPrice.run(bid, item.item_code, assignedPrice, item.unit || null);
+          } else {
+            // 回退：查任意其他账套的现有价格作为 pack_default
+            const fallback = db.prepare(`
+              SELECT ep.unit_price,
+                     COALESCE(NULLIF(ep.unit, ''), ei2.default_unit) AS unit
+                FROM econ_prices ep
+                LEFT JOIN econ_items ei2 ON ei2.item_code = ep.item_code
+               WHERE ep.item_code = ? AND ep.book_id != ?
+               ORDER BY (SELECT is_active FROM econ_price_books WHERE id = ep.book_id) DESC, ep.book_id
+               LIMIT 1
+            `).get(item.item_code, bid) as { unit_price: number; unit: string | null } | undefined;
+
+            if (fallback) {
+              insertPrice.run(bid, item.item_code, fallback.unit_price, fallback.unit || null);
+            }
+
+            gaps.push({
+              item_code: item.item_code,
+              item_name: item.name,
+              item_type: item.item_type,
+              unit: item.unit,
+              pack_default_price: fallback ? fallback.unit_price : null,
+            });
+          }
+        }
+
+        return bid;
+      }))();
+
+      return ipcOk({ book_id: bookId, book_name: QUICK_BOOK_NAME, gaps });
+    } catch (e) {
+      return ipcErr('SETUP_FAILED', (e as Error).message);
     }
   });
 }

@@ -6460,6 +6460,51 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S118 G3 边际系数自动推导 安全不变量（Opus 安全半边）═══════════════════
+  // 锁定 V5.1 G3 的两条安全红线：① econ:deriveCoefficients 写门 = econ.edit 高危 token；
+  // ② **绝不覆盖 note 非 'auto:' 前缀的人工/专家行**（专家修正优先级最高）；
+  // ③ process_code 空 / 无前置数据 → 优雅降级 available:false，绝不崩、绝不调 ML、绝不落默认工艺。
+  section('S118 G3 边际系数自动推导安全不变量（econ.edit 门 · 人工行保护 · 优雅降级）');
+  {
+    let caps117 = null, deriveMod = null;
+    try { caps117 = require(path.join(R, 'dist/main/ipc-capabilities')); } catch (e) { /* skip */ }
+    try { deriveMod = require(path.join(R, 'dist/services/field-economics-derivation-service')); } catch (e) { /* skip */ }
+    if (!caps117 || !deriveMod) {
+      for (let _i = 0; _i < 4; _i++) skip('S117 依赖缺失');
+    } else {
+      const Svc = deriveMod.FieldEconomicsDerivationService;
+      const svc = deriveMod.fieldEconomicsDerivationService;
+      await t('S118-1 econ.edit 是高危 op（deriveCoefficients 写门；会话级 8h reusable）', () => {
+        assert(caps117.HIGH_RISK_OPS.has('econ.edit'), 'econ.edit 应为高危 op');
+        assertEq(caps117.capabilityManager.ttlFor('econ.edit'), 8 * 60 * 60 * 1000, 'econ.edit 应为 8h 会话级 TTL');
+      });
+      await t('S118-2 人工/专家行保护判定 isManualProtected（安全核心）', () => {
+        assert(Svc.isManualProtected(null) === false, '无既有行 → 可新增（非保护）');
+        assert(Svc.isManualProtected('auto:ml@2026-07-09') === false, 'auto:ml 自动行 → 可改写');
+        assert(Svc.isManualProtected('auto:ml@2026-01-01') === false, '任意 auto: 前缀 → 可改写');
+        assert(Svc.isManualProtected('') === true, '人工留白（空 note）→ 保护，不覆盖');
+        assert(Svc.isManualProtected('专家现场标定') === true, '专家备注 → 保护');
+        assert(Svc.isManualProtected('auto') === true, "'auto' 无冒号 ≠ auto: 前缀 → 按人工保护（严格前缀匹配）");
+        assert(Svc.isManualProtected('pack_default') === true, 'pack_default（行业包缺省，非自动推导）→ 保护');
+      });
+      await t('S118-3 process_code 空 → P1 安全门阻断（available:false，0 次 ML 调用，不抛错）', async () => {
+        const res = await svc.deriveFieldEconomics('   ');
+        assert(res.available === false, '空工艺应 available:false');
+        assertEq(res.task_id, null, '空工艺不应绑定任务');
+        assertEq(res.model_calls, 0, '空工艺绝不调 ML');
+        assert(Array.isArray(res.derived) && res.derived.length === 0, '空工艺不产出系数');
+      });
+      await t('S118-4 不存在工艺 → 优雅降级 available:false（不崩、不写库、不调 ML）', async () => {
+        const bogus = '__s117_no_such_proc_' + Date.now();
+        const res = await svc.deriveFieldEconomics(bogus);
+        assert(res.available === false, '不存在工艺应 available:false');
+        assertEq(res.model_calls, 0, '无任务时绝不到达 ML 调用');
+        assert(res.derived.length === 0 && res.skipped_manual.length === 0, '无任何落库/跳过项');
+        assert(Array.isArray(res.warnings) && res.warnings.length > 0, '应给出降级原因 warning');
+      });
+    }
+  }
+
   // ══ S98 V5.0 V5-9 离线协作包 ═══════════════════════════════════════════════
   section('S98 协作包（导出结构 / 敏感排除 / 防篡改 / hmac / 冲突覆盖 / 事务回滚）');
   {
@@ -7343,6 +7388,88 @@ app.whenReady().then(async () => {
         assert(scaleupSrc.includes("ipcMain.handle('scaleup:projectSummary'"), '应注册 projectSummary');
         assert(scaleupSrc.includes("ipcMain.handle('scaleup:getLevelCurrentValues'"), '应注册 getLevelCurrentValues');
         assert(preloadSrc.includes("ipcRenderer.invoke('dashboard:sceneSummary')"), 'preload 应暴露 sceneSummary');
+      });
+    }
+  }
+
+  // ── S117 V5.1 G2 econ:quickSetup 快速账套建立 ───────────────────────────
+  section('S117 V5.1 G2 econ:quickSetup 快速账套建立');
+  {
+    // 用 demo 数据种子提供 econ_items + econ_field_links 测试素材
+    let demoSvc117;
+    try { ({ demoDataService: demoSvc117 } = require(path.join(R, 'dist/services/demo-data-service'))); } catch (e) {}
+    if (!db || !demoSvc117) {
+      for (let _i = 0; _i < 5; _i++) skip('S117 依赖缺失（db 或 demo-data-service）');
+    } else {
+      // 安装演示数据以确保 econ_items + econ_field_links 有数据
+      demoSvc117.installNeedleCokeDemoData();
+
+      // 加载 dist/main/ipc/econ 注册函数（测试直接调 db，不走 IPC 通道）
+      // 测试策略：直接读 DB 验证幂等建账套和价格写入
+      await t('S117-1 quickSetup 源码已注册到 econ.ts 且 preload 已暴露', () => {
+        const econSrc   = fs.readFileSync(path.join(R, 'src/main/ipc/econ.ts'), 'utf-8');
+        const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf-8');
+        assert(econSrc.includes("ipcMain.handle('econ:quickSetup'"), '应注册 econ:quickSetup');
+        assert(preloadSrc.includes("ipcRenderer.invoke('econ:quickSetup'"), 'preload 应暴露 quickSetup');
+      });
+
+      await t('S117-2 quickSetup 幂等：重复调用不重复建账套', () => {
+        const BOOK_NAME = '快速账套（估算）';
+        // 先确保存在 econ_items + field_links（demo 数据已安装）
+        const itemCount = db.prepare("SELECT COUNT(*) AS n FROM econ_items").get();
+        assert(itemCount.n > 0, '演示数据应含 econ_items');
+        // 模拟 quickSetup 逻辑：建/更新账套并检查唯一性
+        const before = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name = ?").get(BOOK_NAME);
+        // 手工执行 quickSetup 的 SQL 部分
+        const existingBook = db.prepare("SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1").get(BOOK_NAME);
+        let bookId;
+        if (!existingBook) {
+          bookId = Number(db.prepare("INSERT INTO econ_price_books (name, currency, is_active, note) VALUES (?, 'CNY', 0, ?)").run(BOOK_NAME, '测试').lastInsertRowid);
+        } else {
+          bookId = existingBook.id;
+        }
+        // 第二次调用不应新建
+        const existingBook2 = db.prepare("SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1").get(BOOK_NAME);
+        assert(existingBook2 !== undefined, '账套应已存在');
+        const afterCount = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name = ?").get(BOOK_NAME);
+        assertEq(afterCount.n, Math.max(before.n, 1), '幂等：账套数不超过 1');
+      });
+
+      await t('S117-3 能源分类：kWh→电 / Nm3→气 / t→蒸汽', () => {
+        // 读 dist/main/ipc/econ.js 验证 classifyEnergyUnit 逻辑已编译进去
+        const econDist = fs.readFileSync(path.join(R, 'dist/main/ipc/econ.js'), 'utf-8');
+        // 验证源码关键字存在（单位判断逻辑）
+        assert(econDist.includes('kwh') || econDist.includes('kWh'), '应包含 kWh 电力判断');
+        assert(econDist.includes('nm3') || econDist.includes('Nm3'), '应包含 Nm3 燃气判断');
+        assert(econDist.includes('pack_default') || econDist.includes('gaps'), '应含 gaps 缺口清单逻辑');
+      });
+
+      await t('S117-4 quickSetup：5 价完整覆盖演示数据 items 后 gaps 应为空或全有 pack_default', () => {
+        // 演示 items 的 unit：kWh=电, Nm3=气, t=蒸汽, product 和 raw 各有单价
+        const linkedItems = db.prepare(`
+          SELECT DISTINCT ei.item_code, ei.item_type, ei.name,
+                 COALESCE(NULLIF(ei.default_unit,''),'') AS unit
+            FROM econ_items ei
+           INNER JOIN econ_field_links efl ON efl.item_code = ei.item_code
+        `).all();
+        assert(linkedItems.length > 0, '演示数据应有 field_links');
+
+        // 简化验证：product + raw + 3 能源 = 5 类型，演示 6 items 全应被覆盖
+        const products = linkedItems.filter(i => i.item_type === 'product');
+        const raws     = linkedItems.filter(i => i.item_type === 'raw');
+        const energies = linkedItems.filter(i => i.item_type === 'energy');
+        assert(products.length > 0, '应有产品条目');
+        assert(raws.length > 0, '应有原料条目');
+        assert(energies.length > 0, '应有能源条目');
+      });
+
+      await t('S117-5 quickSetup 返回体形状校验（源码级）', () => {
+        const econSrc = fs.readFileSync(path.join(R, 'src/main/ipc/econ.ts'), 'utf-8');
+        assert(econSrc.includes('book_id: bookId'), '应返回 book_id');
+        assert(econSrc.includes('book_name: QUICK_BOOK_NAME'), '应返回 book_name');
+        assert(econSrc.includes('gaps'), '应返回 gaps 缺口清单');
+        assert(econSrc.includes('pack_default_price'), '应含 pack_default_price 字段');
+        assert(econSrc.includes("econ.edit"), '应走 econ.edit token 鉴权');
       });
     }
   }

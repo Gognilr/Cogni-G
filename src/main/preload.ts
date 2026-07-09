@@ -522,6 +522,8 @@ contextBridge.exposeInMainWorld('api', {
     deleteAlternative:    (alternativeId: number, token?: string) => ipcRenderer.invoke('econ:deleteAlternative', alternativeId, token),
     evaluateAlternative:  (taskId: number, alternativeId: number, bookId?: number) => ipcRenderer.invoke('econ:evaluateAlternative', taskId, alternativeId, bookId),
     optimizeSubmit: (params: unknown)                 => ipcRenderer.invoke('econ:optimizeSubmit', params),
+    // G3 边际系数自动推导（写 op econ.edit；ML 敏感度 × 产品单价 → field_economics）
+    deriveCoefficients: (params: unknown, token?: string) => ipcRenderer.invoke('econ:deriveCoefficients', params, token),
     // A3 经济数据字典与价格账套（写需 econ.edit token；unit_price 属 C 级机密不外发）
     listItems:       (itemType?: string)                        => ipcRenderer.invoke('econ:listItems', itemType),
     upsertItem:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertItem', params, token),
@@ -540,6 +542,8 @@ contextBridge.exposeInMainWorld('api', {
     upsertCarbonFactor: (params: unknown, token?: string)       => ipcRenderer.invoke('econ:upsertCarbonFactor', params, token),
     deleteCarbonFactor: (energyType: string, token?: string)    => ipcRenderer.invoke('econ:deleteCarbonFactor', energyType, token),
     carbonTask:          (taskId: number, bookId?: number)      => ipcRenderer.invoke('econ:carbonTask', taskId, bookId),
+    // G2：快速账套建立（5 个价出毛利估算，写 econ.edit token，不自动激活）
+    quickSetup: (params: unknown, token?: string) => ipcRenderer.invoke('econ:quickSetup', params, token),
   },
   // V4.0 B 模块：研发放大推演（写操作需 Capability Token op=scaleup.edit）
   scaleup: {

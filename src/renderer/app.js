@@ -1265,6 +1265,44 @@ function applyRoleVisibility() {
 window.applyRoleVisibility = applyRoleVisibility;
 window.isOperatorRole = isOperatorRole; // 供任务向导按角色默认开启
 
+// G1：功能键显隐（许可证 featureVisible 语义：无证=全显；有证按 features 白名单）
+window.__licenseStatus = null;
+window.featureVisible = function(key) {
+  var st = window.__licenseStatus;
+  var hasCtx = !!(st && (st.valid || st.in_grace_period));
+  if (!hasCtx) return true;
+  return Array.isArray(st.features) && st.features.indexOf(key) !== -1;
+};
+
+function applyFeatureVisibility() {
+  var st = window.__licenseStatus || null;
+  var hasCtx = !!(st && (st.valid || st.in_grace_period));
+  var feats = (st && Array.isArray(st.features)) ? st.features : [];
+  document.querySelectorAll('[data-feature]').forEach(function(el) {
+    var key = el.getAttribute('data-feature');
+    var licensed = !hasCtx || feats.indexOf(key) !== -1;
+    if (!licensed) el.style.display = 'none';
+  });
+  // 功能键收拢后重跑 nav-section 隐藏逻辑，避免空分组标题残留
+  document.querySelectorAll('.nav-section').forEach(function(sec) {
+    var items = sec.querySelectorAll('.nav-item');
+    if (!items.length) return;
+    var anyVisible = Array.prototype.some.call(items, function(it) { return it.style.display !== 'none'; });
+    if (!anyVisible) sec.style.display = 'none';
+  });
+}
+window.applyFeatureVisibility = applyFeatureVisibility;
+
+// G1：异步刷新许可证缓存并重新应用显隐（登录/启动时调用）
+// license.getStatus() 返回裸 LicenseStatus（非 {ok,data} 包装），直接赋值
+async function _refreshLicenseStatus() {
+  try {
+    if (!window.api || !window.api.license) return;
+    window.__licenseStatus = await window.api.license.getStatus() || null;
+  } catch (_e) { window.__licenseStatus = null; }
+  applyFeatureVisibility();
+}
+
 function switchPage(pageId) {
   // 角色分层闸：操作员直达配置页 → 友好阻断（不导航、不报错）
   if (!isPageAllowedForCurrentRole(pageId)) {
@@ -1962,6 +2000,7 @@ window.submitAuth = async function() {
       _updateUserBadge();
       // 角色分层：按 admin/operator 显隐配置类导航
       applyRoleVisibility();
+      _refreshLicenseStatus(); // G1：异步刷新许可证缓存 + applyFeatureVisibility
       // 操作员若当前停留在配置页（理论上默认 task-center，稳妥兜底），拉回任务中心
       if (!isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
     }
@@ -2226,6 +2265,7 @@ async function applyStoredSettings() {
           _updateUserBadge();
           // 角色分层：刷新/恢复登录态后同样按角色显隐导航
           applyRoleVisibility();
+          _refreshLicenseStatus(); // G1：异步刷新许可证缓存 + applyFeatureVisibility
           if (!isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
         }
       } catch (_e) { /* 未登录，忽略 */ }

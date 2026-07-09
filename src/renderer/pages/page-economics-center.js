@@ -45,13 +45,19 @@ async function renderEconomicsCenter() {
   if (window.currentEconTaskId) _econTaskId = parseInt(String(window.currentEconTaskId), 10);
   var canManage = !window.isOperatorRole || !window.isOperatorRole();
 
+  // G1：econ.advanced 控制进阶 Tab 显隐（无证=全显，有证按 features 白名单）
+  var _econAdvanced = !window.featureVisible || window.featureVisible('econ.advanced');
   var tabs = [
     { id: 'overview', label: t('核算总览') },
     { id: 'energy', label: t('能耗成本') },
-    { id: 'carbon', label: t('碳排核算') },
-    { id: 'whatif', label: t('What-if') },
-    { id: 'substitution', label: t('原料替代') },
   ];
+  if (_econAdvanced) {
+    tabs.push({ id: 'carbon', label: t('碳排核算') });
+    tabs.push({ id: 'whatif', label: t('What-if') });
+    tabs.push({ id: 'substitution', label: t('原料替代') });
+  } else if (['carbon', 'whatif', 'substitution'].indexOf(_econTab) !== -1) {
+    _econTab = 'overview';
+  }
   if (canManage) {
     tabs.push({ id: 'books', label: t('价格账套') });
     tabs.push({ id: 'items', label: t('条目与绑定') });
@@ -94,6 +100,17 @@ window.openEconCalc = function (taskId) {
     _econWhatIfOverrides = {};
   }
   _econTab = 'overview';
+  switchPage('page-economics-center');
+};
+
+window.openEconWhatif = function (taskId) {
+  var tid = parseInt(String(taskId), 10);
+  if (isFinite(tid)) {
+    _econTaskId = tid;
+    window.currentEconTaskId = tid;
+    _econWhatIfOverrides = {};
+  }
+  _econTab = 'whatif';
   switchPage('page-economics-center');
 };
 
@@ -319,20 +336,33 @@ async function _econRenderOverview() {
   var picker = _econTaskPickerHtml(tasks);
   var currentTask = tasks.filter(function (t) { return t.id === _econTaskId; })[0] || null;
   var processCode = currentTask ? (String(currentTask.process_code || '').trim()) : '';
-  var calcRes = null, snaps = [], sceneSummary = null;
+  var calcRes = null, snaps = [], sceneSummary = null, demoSt = null;
   try {
     var parallelRes = await Promise.all([
       window.api.econ.calcTask(_econTaskId),
-      window.api.dashboard.sceneSummary()
+      window.api.dashboard.sceneSummary(),
+      window.api.demo ? window.api.demo.status() : Promise.resolve(null)
     ]);
     calcRes = parallelRes[0];
     var sc = parallelRes[1];
     sceneSummary = (sc && sc.ok && sc.data && sc.data.economics) ? sc.data.economics : null;
+    var ds = parallelRes[2];
+    demoSt = (ds && ds.ok && ds.data) ? ds.data : null;
   } catch (e) { calcRes = null; }
   var calc = _econUnwrap(calcRes);
 
-  // 引导区：缺价/缺绑定
+  // 引导区：演示账套未激活时顶部横幅
   var guidanceHtml = '';
+  if (demoSt && !demoSt.book_active) {
+    guidanceHtml += '<div style="margin-bottom:12px">' + gwEmptyState({
+      icon: 'zap',
+      title: t('演示账套未激活，经济核算结果全为 0'),
+      reason: t('载入演示数据后系统将自动激活价格账套，毛利数字立即可用'),
+      actions: [
+        { label: t('一键载入演示'), onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' }
+      ]
+    }) + '</div>';
+  }
   if (sceneSummary) {
     var missingPrice = gwParseNum(sceneSummary.missing_price_count) || 0;
     var missingBind = gwParseNum(sceneSummary.missing_binding_count) || 0;
@@ -405,12 +435,12 @@ async function _econRenderOverview() {
     '</div>' +
     _econWarningsHtml(calc.warnings) +
     '<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,0.8fr);gap:16px;margin-top:16px;align-items:start">' +
-      '<div>' +
+      '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
         _econCostTable(t('收入分项'), calc.product_lines, currency, false) +
         _econCostTable(t('原料成本分项'), calc.raw_lines, currency, false) +
         _econCostTable(t('能耗成本分项'), calc.energy_lines, currency, true) +
       '</div>' +
-      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);min-width:0">' +
+      '<div class="gw-card" style="padding:12px;border:1px solid var(--border);min-width:0">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
           '<div style="font-weight:600">' + escapeHtml(t('核算快照')) + '</div>' +
           '<span class="gw-tag neutral">' + escapeHtml(t('本地留痕')) + '</span>' +
@@ -549,13 +579,13 @@ async function _econRenderEnergy() {
       '</div>' + _econBoundaryNotice() +
     '</div>' +
     '<div style="display:grid;grid-template-columns:minmax(260px,0.8fr) minmax(0,1.2fr);gap:16px;align-items:start">' +
-      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary)">' +
+      '<div class="gw-card" style="padding:12px;border:1px solid var(--border)">' +
         '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('装置区能耗成本')) + '</div>' +
         '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
           '<th>' + t('装置区') + '</th><th>' + t('占比') + '</th><th style="text-align:right">' + t('成本') + '</th>' +
         '</tr></thead><tbody>' + areaRows + '</tbody></table></div>' +
       '</div>' +
-      '<div>' + _econCostTable(t('能耗分项明细'), calc.energy_lines, currency, true) + _econWarningsHtml(calc.warnings) + '</div>' +
+      '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + _econCostTable(t('能耗分项明细'), calc.energy_lines, currency, true) + _econWarningsHtml(calc.warnings) + '</div>' +
     '</div>';
 }
 
@@ -609,7 +639,7 @@ async function _econRenderCarbon() {
       _econKpiCard(t('碳排分项数'), '<span>' + String((carbon.lines || []).length) + '</span>', t('按能源条目'), '') +
     '</div>' +
     '<div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,0.8fr);gap:16px;align-items:start">' +
-      '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary)">' +
+      '<div class="gw-card" style="padding:12px;border:1px solid var(--border)">' +
         '<div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('分能源碳排明细')) + '</div>' +
         '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
           '<th>' + t('能源') + '</th><th>' + t('字段编码') + '</th><th style="text-align:right">' + t('数量') + '</th><th>' + t('单位') + '</th>' +
@@ -638,19 +668,47 @@ function _econCarbonFactorsHtml(factors, canManage) {
       (canManage ? '<button class="gw-btn primary" onclick="_econShowCarbonFactorModal()">' + icon('plus', { size: 12 }) + ' ' + t('新增因子') + '</button>' : '') +
     '</div>' +
     '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>energy_type</th><th style="text-align:right">kg CO2e/unit</th><th>' + t('单位') + '</th><th>' + t('来源') + '</th><th style="text-align:right">' + t('操作') + '</th>' +
+      '<th>' + t('能源类型') + '</th><th style="text-align:right">kg CO2e/unit</th><th>' + t('单位') + '</th><th>' + t('来源') + '</th><th style="text-align:right">' + t('操作') + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
   '</div>';
 }
+
+var _ECON_ENERGY_TYPES = [
+  { value: 'electricity', label: t('电力') },
+  { value: 'natural_gas', label: t('天然气') },
+  { value: 'steam_hp', label: t('高压蒸汽') },
+  { value: 'steam_mp', label: t('中压蒸汽') },
+  { value: 'steam_lp', label: t('低压蒸汽') },
+  { value: 'diesel', label: t('柴油') },
+  { value: 'coal', label: t('原煤') },
+  { value: 'lpg', label: t('液化气') },
+];
+
+var _ECON_ENERGY_UNITS = ['kWh', 'MWh', 'GJ', 'MJ', 'Nm3', 't', 'kg', 'L'];
 
 window._econShowCarbonFactorModal = async function(energyType) {
   var factors = [];
   try { factors = _econUnwrap(await window.api.econ.listCarbonFactors()) || []; } catch (e) { factors = []; }
   var row = energyType ? factors.find(function(f) { return f.energy_type === energyType; }) : null;
+  var existingTypes = factors.map(function(f) { return f.energy_type; });
+  var builtinOpts = _ECON_ENERGY_TYPES.filter(function(e) {
+    return !existingTypes.includes(e.value) || (row && row.energy_type === e.value);
+  }).map(function(e) {
+    return '<option value="' + escapeHtml(e.value) + '"' + ((row && row.energy_type === e.value) ? ' selected' : '') + '>' + escapeHtml(e.label) + ' (' + escapeHtml(e.value) + ')</option>';
+  }).join('');
+  var energyTypeInput = row
+    ? '<input id="cfEnergyType" class="form-input" value="' + escapeHtml(row.energy_type) + '" disabled>'
+    : '<select id="cfEnergyType" class="form-input">' + builtinOpts +
+        factors.filter(function(f) { return !_ECON_ENERGY_TYPES.some(function(e) { return e.value === f.energy_type; }); }).map(function(f) {
+          return '<option value="' + escapeHtml(f.energy_type) + '">' + escapeHtml(f.energy_type) + '</option>';
+        }).join('') +
+      '</select>';
+  var unitDatalist = '<datalist id="cfUnitList">' + _ECON_ENERGY_UNITS.map(function(u) { return '<option value="' + escapeHtml(u) + '">'; }).join('') + '</datalist>';
   var body =
-    '<div class="form-group"><label class="form-label">energy_type</label><input id="cfEnergyType" class="form-input" value="' + escapeHtml(row ? row.energy_type : '') + '"' + (row ? ' disabled' : '') + '></div>' +
+    '<div class="form-group"><label class="form-label">' + t('能源类型') + '</label>' + energyTypeInput + '</div>' +
     '<div class="form-group"><label class="form-label">' + t('因子') + '</label><input id="cfFactor" class="form-input" type="number" step="0.000001" value="' + escapeHtml(row ? String(row.factor_kgco2_per_unit) : '') + '"></div>' +
-    '<div class="form-group"><label class="form-label">' + t('单位') + '</label><input id="cfUnit" class="form-input" value="' + escapeHtml(row ? (row.unit || '') : 'kWh') + '"></div>' +
+    unitDatalist +
+    '<div class="form-group"><label class="form-label">' + t('单位') + '</label><input id="cfUnit" class="form-input" list="cfUnitList" value="' + escapeHtml(row ? (row.unit || '') : 'kWh') + '"></div>' +
     '<div class="form-group"><label class="form-label">' + t('来源') + '</label><textarea id="cfSource" class="form-textarea">' + escapeHtml(row ? (row.source || '') : '') + '</textarea></div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" onclick="_econSaveCarbonFactor()">' + t('保存') + '</button>';
@@ -1119,6 +1177,7 @@ function _econAltVerdictTag(verdict) {
 
 window._econCompareAllAlternatives = async function () {
   if (!_econTaskId) { showToast(t('请先选择任务'), 'error'); return; }
+  await window.gwFieldLabelInit();
   var panel = document.getElementById('econAltResult');
   if (!panel) return;
   var seq = ++_econAltSeq;
@@ -1172,7 +1231,7 @@ function _econAltMatrixHtml(results) {
         var d = r.data;
         var qEntries = Object.entries(d.predictedQualityDelta || {}).slice(0, 3);
         var qSummary = qEntries.length
-          ? qEntries.map(function (e) { var v = parseFloat(String(e[1] || 0)); return e[0] + ':' + (v > 0 ? '+' : '') + _econQty(v); }).join('; ')
+          ? qEntries.map(function (e) { var v = parseFloat(String(e[1] || 0)); return window.gwFieldLabel(e[0]) + ':' + (v > 0 ? '+' : '') + _econQty(v); }).join('; ')
           : t('—');
         return '<tr>' +
           '<td>' + escapeHtml(d.alternative ? d.alternative.alt_name : r.alt.alt_name) + '</td>' +
@@ -1197,13 +1256,50 @@ function _econAltMatrixHtml(results) {
     renderGroup(t('更差'), 'danger', worse);
 }
 
+// ── 品质字段覆盖：结构化行编辑辅助（替代裸 JSON textarea）──────────────────
+var _econQualityFieldsCache = [];
+
+function _econQualityFieldOpts(selectedCode) {
+  return '<option value="">' + escapeHtml(t('选择字段')) + '</option>' +
+    _econQualityFieldsCache.map(function(f) {
+      return '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === selectedCode ? ' selected' : '') + '>' +
+        escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
+    }).join('');
+}
+
+function _econQualityRowHtml(fc, val) {
+  return '<div class="ema-q-row" style="display:flex;gap:6px;align-items:center;margin-bottom:5px">' +
+    '<select class="ema-q-field gw-input" style="flex:1;min-width:0">' + _econQualityFieldOpts(fc || '') + '</select>' +
+    '<input class="ama-q-val gw-input mono-num" type="number" step="any" style="width:90px" value="' + escapeHtml(fc && val !== undefined ? String(val) : '') + '">' +
+    '<button type="button" class="gw-btn" onclick="this.parentElement.remove()" style="padding:4px 8px;flex-shrink:0">×</button>' +
+  '</div>';
+}
+
+function _econQualityRows(jsonStr) {
+  var obj = {};
+  if (jsonStr) { try { obj = JSON.parse(jsonStr); } catch (e) { /* ignore invalid JSON */ } }
+  var keys = Object.keys(obj);
+  if (!keys.length) return _econQualityRowHtml('', ''); // start with one empty row
+  return keys.map(function(fc) { return _econQualityRowHtml(fc, obj[fc]); }).join('');
+}
+
+window._econQualityAddRow = function() {
+  var c = document.getElementById('emaQualityRows');
+  if (c) c.insertAdjacentHTML('beforeend', _econQualityRowHtml('', ''));
+};
+
 window._econEditAlternative = async function (id) {
   var canEdit = !window.isOperatorRole || !window.isOperatorRole();
   if (!canEdit) return;
-  var rawItems = [];
-  var alternatives = [];
+  var rawItems = [], alternatives = [], fields = [];
   try { rawItems = _econUnwrap(await window.api.econ.listItems('raw')) || []; } catch (e) { rawItems = []; }
   try { alternatives = _econUnwrap(await window.api.econ.listAlternatives(_econAltItemCode || undefined)) || []; } catch (e) { alternatives = []; }
+  try {
+    var _fr3 = await window.api.dict.listFields();
+    fields = (_fr3 && _fr3.ok && Array.isArray(_fr3.data)) ? _fr3.data : (Array.isArray(_fr3) ? _fr3 : []);
+  } catch (e) { fields = []; }
+  _econQualityFieldsCache = fields;
+
   if (!rawItems.length) {
     showModal(t('新增候选'), gwEmpty({ icon: 'material', title: t('暂无原料条目'), desc: t('先在「条目与绑定」创建原料条目') }),
       '<button class="gw-btn primary" onclick="closeModal()">' + t('我知道了') + '</button>', false);
@@ -1216,11 +1312,13 @@ window._econEditAlternative = async function (id) {
       escapeHtml((it.name || it.item_code) + ' [' + it.item_code + ']') + '</option>';
   }).join('');
   var quality = alt && alt.quality_json ? alt.quality_json : '';
+  var qualityRowsHtml = _econQualityRows(quality);
   var body = '<div style="display:grid;gap:12px">' +
     _econField(t('被替代原料'), '<select id="emaItem" class="gw-input" style="width:100%">' + opts + '</select>') +
     _econField(t('候选名称'), '<input id="emaName" class="gw-input" style="width:100%" value="' + escapeHtml(alt ? alt.alt_name : '') + '">') +
     _econField(t('候选单价（C 级机密，仅本地）'), '<input id="emaPrice" class="gw-input mono-num" style="width:100%" value="' + escapeHtml(alt ? String(alt.unit_price) : '') + '">') +
-    _econField(t('品质字段覆盖 JSON'), '<textarea id="emaQuality" class="gw-input mono-num" style="width:100%;min-height:110px;resize:vertical" placeholder="{&quot;moisture&quot;:0.2}">' + escapeHtml(quality) + '</textarea>') +
+    _econField(t('品质字段差异'), '<div id="emaQualityRows" style="margin-bottom:4px">' + qualityRowsHtml + '</div>' +
+      '<button type="button" class="gw-btn" onclick="_econQualityAddRow()" style="font-size:calc(12px * var(--font-scale))">+ ' + escapeHtml(t('添加字段')) + '</button>') +
     _econField(t('备注'), '<input id="emaNote" class="gw-input" style="width:100%" value="' + escapeHtml(alt && alt.note ? alt.note : '') + '">') +
   '</div>';
   var footer = '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
@@ -1232,14 +1330,21 @@ window._econSaveAlternative = async function (id) {
   var itemEl = document.getElementById('emaItem');
   var nameEl = document.getElementById('emaName');
   var priceEl = document.getElementById('emaPrice');
-  var qualityEl = document.getElementById('emaQuality');
   var noteEl = document.getElementById('emaNote');
   var price = parseFloat(String(priceEl ? priceEl.value : ''));
   if (!isFinite(price)) { showToast(t('请输入有效数字'), 'error'); return; }
-  var quality = qualityEl ? qualityEl.value.trim() : '';
-  if (quality) {
-    try { JSON.parse(quality); } catch (e) { showToast(t('品质字段覆盖必须是合法 JSON'), 'error'); return; }
-  }
+  // 从结构化行编辑器收集品质字段差异
+  var qualityObj = {};
+  var qualityOk = true;
+  document.querySelectorAll('#emaQualityRows .ama-q-val').forEach(function(valEl, i) {
+    var fc = (document.querySelectorAll('#emaQualityRows .ema-q-field')[i] || {}).value || '';
+    var n = parseFloat(valEl.value);
+    if (!fc) return; // 未选字段则跳过
+    if (!isFinite(n)) { qualityOk = false; return; }
+    qualityObj[fc] = n;
+  });
+  if (!qualityOk) { showToast(t('品质字段值必须是数字'), 'error'); return; }
+  var quality = Object.keys(qualityObj).length ? JSON.stringify(qualityObj) : null;
   var tok = await ensureEconToken();
   if (!tok) { showToast(t('需要二次验证'), 'error'); return; }
   var params = {
@@ -1511,6 +1616,7 @@ async function _econRenderItems() {
   var host = document.getElementById('econTabBody');
   if (!host) return;
   var canEdit = !window.isOperatorRole || !window.isOperatorRole();
+  await window.gwFieldLabelInit();
 
   var items = [], links = [];
   try { items = _econUnwrap(await window.api.econ.listItems()) || []; } catch (e) { /* ignore */ }
@@ -1562,9 +1668,9 @@ async function _econRenderItems() {
   } else {
     var lrows = '';
     links.forEach(function (lk) {
+      var fieldLabel = lk.field_name || window.gwFieldLabel(lk.field_code);
       lrows += '<tr>' +
-        '<td class="mono-num text-xs">' + escapeHtml(lk.field_code) + '</td>' +
-        '<td>' + escapeHtml(lk.field_name || '—') + '</td>' +
+        '<td><span title="' + escapeHtml(lk.field_code) + '">' + escapeHtml(fieldLabel) + '</span></td>' +
         '<td>' + escapeHtml(lk.item_name || lk.item_code) + '</td>' +
         '<td><span class="gw-tag">' + escapeHtml(t(ECON_LINK_ROLES[lk.link_role] || lk.link_role)) + '</span></td>' +
         (canEdit ? '<td style="text-align:right">' +
@@ -1573,7 +1679,7 @@ async function _econRenderItems() {
         '</tr>';
     });
     linkTable = '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('字段编码') + '</th><th>' + t('字段名') + '</th><th>' + t('绑定条目') + '</th><th>' + t('角色') + '</th>' +
+      '<th>' + t('字段名') + '</th><th>' + t('绑定条目') + '</th><th>' + t('角色') + '</th>' +
       (canEdit ? '<th style="text-align:right">' + t('操作') + '</th>' : '') +
       '</tr></thead><tbody>' + lrows + '</tbody></table></div>';
   }
@@ -1582,6 +1688,8 @@ async function _econRenderItems() {
 }
 
 // ── 条目增改 ──
+var _ECON_ITEM_UNITS = ['t', 'kg', 'kWh', 'MWh', 'Nm3', 'm3', 'GJ', 'MJ', 'L', 'gal', '件', 'set'];
+
 window._econEditItem = function (code) {
   (async function () {
     var it = {};
@@ -1591,17 +1699,28 @@ window._econEditItem = function (code) {
         it = items.filter(function (x) { return x.item_code === code; })[0] || {};
       } catch (e) { /* ignore */ }
     }
+    // 从字段字典补充单位候选
+    var extraUnits = [];
+    try {
+      var _fr2 = await window.api.dict.listFields();
+      var _flds = (_fr2 && _fr2.ok && Array.isArray(_fr2.data)) ? _fr2.data : (Array.isArray(_fr2) ? _fr2 : []);
+      _flds.forEach(function(f) { if (f.unit && !_ECON_ITEM_UNITS.includes(f.unit) && !extraUnits.includes(f.unit)) extraUnits.push(f.unit); });
+    } catch (e) { /* ignore */ }
+    var allUnits = _ECON_ITEM_UNITS.concat(extraUnits);
+
     var isEdit = code != null;
     var typeOpts = Object.keys(ECON_ITEM_TYPES).map(function (k) {
       return '<option value="' + k + '"' + (it.item_type === k ? ' selected' : '') + '>' + t(ECON_ITEM_TYPES[k]) + '</option>';
     }).join('');
-    var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
+    var codeSuggestions = '<datalist id="eiCodeList"><option value="raw_"><option value="prod_"><option value="energy_electricity"><option value="energy_natural_gas"><option value="energy_steam_mp"><option value="energy_steam_hp"><option value="energy_steam_lp"></datalist>';
+    var unitDatalist = '<datalist id="eiUnitList">' + allUnits.map(function(u) { return '<option value="' + escapeHtml(u) + '">'; }).join('') + '</datalist>';
+    var body = codeSuggestions + unitDatalist + '<div style="display:flex;flex-direction:column;gap:10px">' +
       _econField(t('条目编码'), isEdit
         ? '<input class="gw-input mono-num" style="width:100%" value="' + escapeHtml(code) + '" disabled><input type="hidden" id="eiCode" value="' + escapeHtml(code) + '">'
-        : '<input id="eiCode" class="gw-input mono-num" style="width:100%" placeholder="raw_naphtha / prod_needle_coke / energy_steam_mp">') +
+        : '<input id="eiCode" class="gw-input mono-num" style="width:100%" list="eiCodeList" placeholder="raw_ / prod_ / energy_">') +
       _econField(t('类型'), '<select id="eiType" class="gw-input" style="width:100%">' + typeOpts + '</select>') +
       _econField(t('名称'), '<input id="eiName" class="gw-input" style="width:100%" value="' + escapeHtml(it.name || '') + '">') +
-      _econField(t('默认单位'), '<input id="eiUnit" class="gw-input" style="width:100%" placeholder="t / kWh / Nm3 / GJ" value="' + escapeHtml(it.default_unit || '') + '">') +
+      _econField(t('默认单位'), '<input id="eiUnit" class="gw-input" style="width:100%" list="eiUnitList" placeholder="t / kWh / Nm3 / GJ" value="' + escapeHtml(it.default_unit || '') + '">') +
       _econField(t('备注'), '<input id="eiNote" class="gw-input" style="width:100%" value="' + escapeHtml(it.note || '') + '">') +
       '</div>';
     var footer = '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +

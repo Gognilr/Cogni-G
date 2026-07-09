@@ -175,6 +175,7 @@ async function renderFeedbackCenter() {
           goldenItem +
           '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
           '<div class="task-dropdown-item" onclick="openContextView(' + tid + ');closeTaskMenu()">' + window.t('上下文预览') + '</div>' +
+          (t.process_code ? '<div class="task-dropdown-item" onclick="closeTaskMenu();window.openScaleupWithProcess(\'' + escapeHtml(t.process_code).replace(/'/g, '\\\'') + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
           (st === 'archived' ? '<div class="task-dropdown-item" onclick="openTaskReport(' + tid + ');closeTaskMenu()" style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
           (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" onclick="closeTaskMenu();showFeedbackModal(' + tid + ')" title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();archiveTask(' + tid + ')" title="' + window.t('直接归档：数据完整保留，进入归档缓冲区') + '">' + window.t('直接归档') + '</div>' : '') +

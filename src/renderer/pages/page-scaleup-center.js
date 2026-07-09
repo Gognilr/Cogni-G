@@ -719,6 +719,7 @@ function _scaleupRiskFmtPct(v) {
 window.scaleupRenderRiskBox = async function(projectId, canManage) {
   var box = document.getElementById('scaleupRiskBox');
   if (!box) return;
+  await window.gwFieldLabelInit();
   var runs = [], morrisTop3 = [];
   try {
     var results = await Promise.all([
@@ -750,7 +751,7 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
     ? pointFields.map(function(fc) {
         return '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale))">' +
           '<input type="checkbox" class="su-sens-fc" value="' + escapeHtml(fc) + '"> ' +
-          '<span class="mono-num">' + escapeHtml(fc) + '</span></label>';
+          '<span title="' + escapeHtml(fc) + '">' + escapeHtml(window.gwFieldLabel(fc)) + '</span></label>';
       }).join('')
     : '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('该推演无工况点字段，无法做敏感度') + '</div>';
 
@@ -796,7 +797,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3) {
     var lim = (r.limit_min == null && r.limit_max == null) ? t('未配置极值')
       : ('[' + escapeHtml(String(r.limit_min)) + ', ' + escapeHtml(String(r.limit_max)) + ']');
     return '<tr>' +
-      '<td class="mono-num">' + escapeHtml(r.field_code) + '</td>' +
+      '<td><span title="' + escapeHtml(r.field_code) + '">' + escapeHtml(window.gwFieldLabel(r.field_code)) + '</span></td>' +
       '<td>' + ciBadge + '</td>' +
       '<td class="mono-num">' + lim + '</td>' +
       '<td class="mono-num"><span class="gw-tag ' + (r.tail_prob >= 0.2 ? 'danger' : '') + '">' + _scaleupRiskFmtPct(r.tail_prob) + '</span>' + (r.exceeded ? ' <span class="gw-tag danger">' + t('已越限') + '</span>' : '') + '</td>' +
@@ -812,7 +813,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3) {
     return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)">' +
       lightIcon +
       '<span class="gw-tag ' + (isCrit ? 'danger' : 'warning') + '">' + escapeHtml(isCrit ? t('越限') : t('临界')) + '</span>' +
-      '<span class="mono-num">' + escapeHtml(f.field_code) + '</span>' +
+      '<span title="' + escapeHtml(f.field_code) + '">' + escapeHtml(window.gwFieldLabel(f.field_code)) + '</span>' +
       '<span style="flex:1;font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.note) + '</span>' +
     '</div>';
   }).join('');
@@ -842,7 +843,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3) {
   } else {
     // 回退到 1D 参数敏感度
     var sensRows = (risk.sensitivity || []).map(function(s) {
-      return '<tr><td class="mono-num">#' + s.rank + '</td><td class="mono-num">' + escapeHtml(s.field_code) + '</td>' +
+      return '<tr><td class="mono-num">#' + s.rank + '</td><td title="' + escapeHtml(s.field_code) + '">' + escapeHtml(window.gwFieldLabel(s.field_code)) + '</td>' +
         '<td class="mono-num">' + escapeHtml(String(s.base_value)) + '</td><td class="mono-num">' + _scaleupRiskFmtPct(s.swing) + '</td></tr>';
     }).join('');
     tornadoHtml = '<div style="font-weight:700;margin:14px 0 4px">' + t('参数敏感度') + (risk.sensitivity_available ? '' : ' <span class="gw-tag">' + t('未运行') + '</span>') + '</div>' +
@@ -1143,6 +1144,12 @@ window.scaleupAssessEcon = async function() {
   _scaleupEconRunId = data.run_id;
   showToast(t('经济性评估完成'), 'success');
   scaleupRenderEconomyBox(_scaleupProjectId, !window.isOperatorRole || !window.isOperatorRole());
+};
+
+// F5②：从反馈中心/复盘跳入放大中心，携带 process_code 上下文（仅导航，项目选择由用户完成）
+window.openScaleupWithProcess = function(processCode) {
+  if (processCode) showToast(window.t('已进入放大中心，可选择绑定了「') + escapeHtml(processCode) + window.t('」的放大项目'), 'info');
+  switchPage('page-scaleup-center');
 };
 
 window.scaleupDeleteProject = function(id) {

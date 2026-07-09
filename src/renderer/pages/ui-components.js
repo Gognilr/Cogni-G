@@ -769,4 +769,33 @@
   }
   window.gwUnwrap = gwUnwrap;
 
+  // ── F2：gwFieldLabel — field_code → 中文名缓存查询（人语化审计统一工具）──────
+  // 用法：先 await gwFieldLabelInit() 预热缓存，再同步调用 gwFieldLabel(code)。
+  // 未命中时回退 code 本身（不显示 undefined，永不报错）。
+
+  var _gwFieldLabelCache = null; // null=未加载；Map后=已加载（含空集合）
+
+  window.gwFieldLabelInit = async function() {
+    if (_gwFieldLabelCache !== null) return; // already loaded or loading
+    _gwFieldLabelCache = new Map();
+    try {
+      var r = typeof window.api !== 'undefined' && window.api.dict ? await window.api.dict.listFields() : null;
+      var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+      arr.forEach(function(f) {
+        if (f && f.field_code) _gwFieldLabelCache.set(String(f.field_code), f.field_name || f.field_code);
+      });
+    } catch (e) { /* 离线时缓存保持空集合，gwFieldLabel 回退编码 */ }
+  };
+
+  /**
+   * gwFieldLabel(field_code) → string
+   * 同步返回字段中文名；miss 时回退 field_code 本身（不暴露编码给业务用户之外的场景）。
+   * 必须先 await gwFieldLabelInit() 完成后调用。
+   */
+  window.gwFieldLabel = function(field_code) {
+    if (field_code == null || field_code === '') return '';
+    if (!_gwFieldLabelCache || !_gwFieldLabelCache.has(String(field_code))) return String(field_code);
+    return _gwFieldLabelCache.get(String(field_code));
+  };
+
 })();

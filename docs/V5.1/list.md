@@ -86,6 +86,35 @@
 
 ---
 
+## 波次 F · 整改（2026-07-09 用户验收反馈，优先级高于一切未领项）
+
+> 背景：V5.1 首批交付后用户验收发现两类问题。①首页全局场景 D2/D3 插入四域卡+工艺一张图后，把底部「风险预警与待办行动」栏（`.dash-split flex:1 min-height:0` 一屏填满设计）**挤压成零高度**——内容有渲染但不可见，页面按设计不滚动，用户彻底看不到；②三中心（经济/放大/DOE）**重犯了历史上已纠正过的 UX 错误**：裸 field_code 上屏不显中文名、编码/单位手工填而非下拉带出、裸 JSON 输入、缺卡片边框——这些公约此前只散落在各次修复记录里，没进冷启动提示词，Sonnet 新会话自然复犯。防复发靠 F6。
+
+| ID | 任务 | 落点 | 模型 | 状态 | 人天 |
+|----|------|------|------|:--:|:--:|
+| F1 | **首页全局场景一屏重排**（用户明确要求：一页显示、无页级滚动）。改为四行 CSS grid（`grid-template-rows: auto auto minmax(0,1fr) auto`）：**行1** KPI 紧凑条（现 4-6 张大 KPI 卡合并为一条窄横带，数值+微标签横排，高约 72px）；**行2** 任务流带（保留现状，本来就矮）；**行3（主区，吃掉剩余高度）** 左 58% 工艺一张图（SVG 高度自适应容器，`preserveAspectRatio`）｜右 42% **风险预警与待办行动**（内滚 `overflow-y:auto`，即现 dash-split 危险栏整体上移至此）；**行4** 六张迷你卡横排 = 四域结论卡（D2 缩小版）+「知识底座」「能力进度」两张压缩卡（点击展开弹层或跳 ML 页看全量）。所有区块高度由 grid 分配、超出走内滚，`.dash-root` 保持 `height:100%` 零页级滚动；域场景同样校验一屏。窗口高度 < 720px 时允许降级为页级滚动（media query），不硬塞 | page-dashboard.js + styles.css | 🎨Sonnet（Fable 评审布局） | ✅ | 2 |
+| F2 | **人语化审计**：三中心所有 field_code 上屏位改「`field_name` 优先、字典查询回退、编码作 title/次要小字」——实锤点：page-scaleup-center.js 风险表 :799 / 敏感度 :815 / Morris :845；page-economics-center 绑定列表、替代矩阵品质影响列；page-doe-center 因子/目标字段展示位。统一沉淀 `gwFieldLabel(field_code)` 工具（内存缓存 `dict.listFields` 一次，miss 回退编码）入 ui-components | 三中心 + ui-components | 🎨Sonnet | ✅ | 1.5 |
+| F3 | **选择不输入**（历史公约回归）：①econ 字段绑定 :1668 手打 field_code → `dict.listFields` 可搜索下拉；②econ 条目编码 :1601 → 预设前缀模板（raw_/prod_/energy_）+ 联想，单位 :1604 → 从 `field_dictionary`/`unit_conversions` 既有单位集下拉；③碳因子弹窗 :651-653 label 改 `t('能源类型')` 人语 + energy_type 改下拉（既有行 + 内置枚举）；④E4 品质覆盖 :1223 裸 JSON → 结构化行编辑（字段下拉 + 数值输入）；⑤DOE/放大同类审计。若需枚举聚合接口（如常用单位集）→ ⚙GPT 补只读 | page-economics-center 为主 + 三中心 | 🎨Sonnet（⚙GPT 按需） | ✅ | 2 |
+| F4 | **视觉边框与容器审计**：三中心逐 Tab 对照 page-design-gallery 规范——所有内容区必须有 `gw-card`/`data-panel` 外壳、表单必须 `form-group`/`gwField` 包裹、无裸贴背景的表格/表单；顺带核查 V5.1 新增区块（S1 驾驶舱、E1 大数字卡、D2 域卡）的边框/间距一致性 | 三中心 | 🎨Sonnet | ✅ | 1 |
+| F5 | **与基础功能的数据打通**（用户核心不满：三中心像孤岛）：①决策中心建议详情加「经济推演」按钮（带 taskId 直达经济中心 What-if 并预选该任务）；②反馈中心/案例复盘归档任务行加「放大对照」入口（带 process_code 进放大中心）；③DOE 建战役的目标字段/因子从 `dict.listFields` 选（对齐 07-04 S2 对 safety 页的同款修复）；④三中心任务选择器默认最近任务；⑤未跑首启向导且演示账套未激活时，经济中心驾驶舱顶部显 gwEmptyState「载入演示数据」引导（消费 `demo:status.book_active`） | page-decision-center / page-feedback-center / 三中心 | 🎨Sonnet | ✅ | 2 |
+| F6 | **防复发（本波次真正的根治项）**：把「渲染层 UX 五公约」写入接手提示词 Sonnet 段与 CLAUDE.md 永久规则——①人语优先：任何 code 上屏必须显中文名，编码只作次要标注；②选择不输入：工艺/字段/单位/枚举一律下拉或带出，禁止手打编码；③禁止裸 JSON 输入框面向业务用户；④内容区必须有卡片边框容器；⑤新 UI 完工前对照 design-gallery 自查。由 Fable 落笔（本项随本次规划已完成文档部分，代码审计在 F2-F4） | 接手提示词.md + CLAUDE.md | 🔴 Fable 5 | ✅ | 0.2 |
+
+---
+
+## 波次 G · 落地瘦身（2026-07-09 立项：交付面分层，一行代码不删）
+
+> 背景与决策：老板判断"全量交付做重了、经济模块基础数据门槛太高"。共识：**代码资产不删，收窄交付面**——落地基线 = 核心闭环 + 图谱 + 规则 + 毛利快算（侧栏约 7 项），经济高级项/放大/DOE 收进许可证授权 + 专家模式。经济模块"降精度分层"：5 个价出毛利大数字（估算水印），边际系数从手填改为 ML 敏感度 × 价格自动推导。**本波次后 经济/放大/DOE 永久冻结新增子功能。**
+
+| ID | 任务 | 落点 | 模型 | 状态 | 人天 |
+|----|------|------|------|:--:|:--:|
+| G1 | **模块分层显隐（许可证功能键）**：新增 `econ.advanced` / `scaleup` / `doe` 三个 LicenseFeature 键。🛡Opus 定语义与类型扩展（关键兼容语义：**无许可证=开发/演示态→全显；有许可证但未含键→隐藏对应入口**，绝不能让现有无证开发环境突然黑屏；license-service 是安全链路，改动对照 G7_P4-1 评审清单，生产密钥勿动）+ 建议版本映射写入 license-tool 文档（标准版=不含三键 / 企业版=+econ.advanced / 旗舰版=全含）；🎨Sonnet：侧栏 nav-item + 页内 Tab 按 `license.status.features` 显隐（经济中心：快算+核算总览保留，What-if/替代/寻优/碳排挂 `econ.advanced`；放大中心/DOE 中心整页挂键），复用 U4 的 `data-research` 同款属性机制（如 `data-feature="econ.advanced"`），app.js applyRoleVisibility 旁新增 applyFeatureVisibility 一段 | license-service.ts + license-tool 文档 + app.js + 三中心 | 🛡Opus✅ + 🎨Sonnet | ✅ | 2 |
+| G2 | **经济快速核算模式（5 个价出毛利）**：⚙GPT：`econ:quickSetup`（写 op `econ.edit`）——入参 `{product_price, main_raw_price, electricity_price, steam_price, gas_price?}`，服务层自动：建/更新一个 `名称='快速账套（估算）'` 的账套 + 按当前工艺行业包既有 field_links 自动绑定条目 + 未覆盖条目沿用行业包演示缺省价并标记 `note='pack_default'`，返回缺口清单；🎨Sonnet：经济中心驾驶舱加「快速核算」卡片向导（5 个 gwField 数值输入，完成即激活快速账套并重算毛利），凡使用快速账套的核算结果显著位置加「估算口径」水印徽标（区别于精确账套），账套管理页可随时升级为精确账套 | economic-calc/econ-* 服务 + econ.ts + page-economics-center | ⚙GPT + 🎨Sonnet | ✅ | 2 |
+| G3 | **边际系数自动推导（拆掉 A4/A6/A7 最大数据门槛）**：🛡Opus（ML 契约敏感）：服务层 `deriveFieldEconomics(process_code)`——取该工艺最近归档任务六层包，对每个 ML feature 字段 ±5% 扰动走 `predictEphemeral`（复用 B3/`makePredictMeans` 范式，限流：字段 ≤20、总调用 ≤80，ML 离线返回 available:false），得 Δ(产品目标)/Δ(字段) × 激活账套产品单价 = 边际系数估计，写入 `field_economics`（`note='auto:ml@日期'`，**绝不覆盖 note 非 auto 前缀的人工行**——专家修正优先级最高）；新 IPC `econ:deriveCoefficients`（写 op `econ.edit`）；🎨Sonnet：工艺组态中心 H4 系数页加「一键推导」按钮 + 每行来源徽标（自动估算/专家修正）+ 推导后可逐行改（改即转专家行）；经济中心缺系数空态的引导按钮指向此处 | economic-calc-service + econ.ts + 工艺组态中心页 | 🛡Opus✅ + 🎨Sonnet | ✅ | 2.5 |
+
+> **G 波次完成后的落地基线定义**（实施交付口径）：侧栏 7 项 = 驾驶舱/任务中心/决策中心/反馈中心/工艺图谱/规则中心/设置；经济中心露「快速核算 + 核算总览」两 Tab；其余全部在许可证功能键或专家模式之后。实施顾问用行业包 + 首启向导，目标：**干净机装包到出第一条建议 ≤ 1 天**（此验收由老板选一家真实/模拟客户执行）。
+
+---
+
 ## 执行顺序与依赖
 
 1. **P0 先行**（U1→U3→U2→U4）：客户能上手是一切产品化的前提；U1 的 GPT/Opus 部分可与 U3 的 Opus API 定稿并行。
@@ -202,6 +231,76 @@ gwEmptyState({
 - 失败提示按后端 errorCode/errorMsg 直出：未训练模型 / 缺经济系数 / process_code 为空 三类要能分辨。
 - 单用户单机：同一 process_code 同时只跑一个寻优（status 按 process_code 键的天然约束），无需前端做并发编排。
 
+### G1 · 模块分层显隐语义 + data-feature 机制（🛡Opus 定稿，Sonnet 接线照此）
+
+**类型/映射已落地**（Opus 半边）：`license-service.ts` `LicenseFeature` 新增三键 `econ.advanced` / `scaleup` / `doe`；
+`scripts/license-tool.js` `TIER_FEATURES` 版本映射：**标准版**=不含三键 / **企业版**=+`econ.advanced` / **旗舰版**=全含（+`scaleup`+`doe`）。
+
+**兼容语义（唯一权威，绝不可改形——防黑屏红线）**：
+```
+hasLicenseContext = status.valid || status.in_grace_period   // 有效或宽限期内 = 有证在场
+featureVisible(key) = !hasLicenseContext || status.features.includes(key)
+```
+- 无证 / 失效 / 硬过期（`!valid && !in_grace_period`）= **开发/演示态 → 全显**（现有无证环境绝不黑屏）。
+- 有效/宽限期许可证在场：**含 key 显、不含 key 隐**。
+- 三键只驱动 **UI 显隐**，非硬安全边界——真正写权限仍由主进程 `econ.edit`/`graph.edit` token + admin 门强制（feature 门被绕过也拿不到写权）。
+
+**data-feature 属性机制（复用 U4 `data-research` 同款，🎨Sonnet 施工）**：
+1. Sonnet 在侧栏 nav-item / 页内 Tab / 入口元素上加 `data-feature="econ.advanced"`（或 `scaleup` / `doe`）。
+   挂点：经济中心 What-if/替代/寻优/碳排 Tab 挂 `econ.advanced`（快算+核算总览**不挂**，永远保留）；放大中心、DOE 中心侧栏项+整页挂各自键。
+2. app.js 登录成功 / 启动时先缓存一次许可证态：`window.__licenseStatus = await window.api.license.getStatus()`（只读，已暴露），
+   再依次 `applyRoleVisibility()` → **`applyFeatureVisibility()`**。契约实现（**hide-wins，不覆盖角色判定**）：
+   ```js
+   function applyFeatureVisibility() {
+     var st = window.__licenseStatus || null;
+     var hasCtx = !!(st && (st.valid || st.in_grace_period));
+     var feats = (st && Array.isArray(st.features)) ? st.features : [];
+     document.querySelectorAll('[data-feature]').forEach(function(el) {
+       var key = el.getAttribute('data-feature');
+       var licensed = !hasCtx || feats.indexOf(key) !== -1;
+       if (!licensed) el.style.display = 'none';   // 未授权强制隐藏；已授权不动，交给角色判定
+     });
+     // 隐藏 feature 项后重跑 nav-section 收拢（避免空分组标题残留）——复用 applyRoleVisibility 的 .nav-section 循环
+   }
+   ```
+   **调用点**：与 `applyRoleVisibility()` 同址（app.js 现 1964 / 2228 两处），紧随其后调用。
+   **叠加约定**：一个元素勿同时挂 `data-research` + `data-feature`；feature 未授权=硬隐藏优先。
+
+### G3 · deriveCoefficients 返回体形状 + token（🛡Opus 定稿，Sonnet 接按钮照此）
+
+**IPC**：`window.api.econ.deriveCoefficients({ process_code }, token)` — **写 op `econ.edit`**（已暴露 preload）。
+> ⚠ token 决策（Opus 复核）：本 handler 落在 econ 命名空间（ML 集成侧），沿用 econ.ts 统一的 `econ.edit`。
+> 「一键推导」按钮虽在**工艺组态中心**（该页缓存的是 `graph.edit`），但须**独立** `withCapability('econ.edit', hint, t => window.api.econ.deriveCoefficients({process_code}, t))` 取 econ.edit token，
+> **不复用**页面的 graph.edit 缓存。首次点会多一次二次验证——这是刻意的（批量写 field_economics 值得一次确认）。
+
+**返回体**（`ipcOk(res)`，`res` 形状 `DeriveFieldEconomicsResult`）：
+```ts
+{
+  available: boolean;        // ML 在线且推导成功；false = ML 离线/无任务/无产品定价（正常降级，非报错）
+  process_code: string;
+  task_id: number | null;    // 用于推导的最近任务
+  book_id: number | null;    // 激活账套
+  currency: string;          // 账套币种（默认 CNY）
+  product_fields: string[];  // 参与定价的产品目标字段（既是模型输出又有账套价）
+  model_calls: number;       // 实际 ML 调用数（≤80）
+  derived: Array<{
+    field_code: string; field_name: string | null;
+    coefficient: number;     // 元/单位变化（= field_economics.value）
+    currency: string;
+    written: boolean;        // 是否实际落库
+    note: string;            // 'auto:ml@YYYY-MM-DD'
+    skip_reason?: 'manual_protected' | 'zero_base' | 'non_finite' | 'no_effect';
+  }>;
+  skipped_manual: string[];  // 因人工/专家行被保护而跳过的 field_code（专家修正优先）
+  warnings: string[];        // 降级/限流原因（ML 离线、无账套、字段超上限截断等）
+}
+```
+**前端语义（Sonnet）**：
+- `available===false` → 显 warnings 首条（如「ML 离线」「未激活账套」「工艺无任务」）+ 引导，**不报错弹窗**。
+- 每行系数来源徽标：`written && note.startsWith('auto:')` → 「自动估算」徽标；`skip_reason==='manual_protected'` → 该字段已是「专家修正」行（未动，仍显既有值）。
+- 推导后逐行可改：用户改任一行即调既有 `economics:upsert`（graph.edit）落人工 note → 下次推导自动跳过（protected）。**「改即转专家行」由 economics:upsert 的 note 非 auto 前缀天然实现，无需新接口。**
+- IPC 错误码：`INVALID_PARAM`（process_code 空）/ `CAPABILITY_REQUIRED`（无 econ.edit token）/ `DERIVE_FAILED`（服务层异常，罕见）。
+
 ---
 
 ## 完成记录
@@ -217,6 +316,8 @@ gwEmptyState({
 - **2026-07-09 · U1/U2 🛡 token 时序**：核对 preload `window.api.demo.{status,install,clear}` 三件套已全暴露（无需补）；`demo.manage`+`pack.import` 均为 30s 一次性 consume（非会话级 reusable）双 token 时序、失败回退路径、U2 清除调用契约已写入「Opus 契约定稿 · U1/U2」；新增 `test/run-tests.js` S116 段（4 例：高危注册/30s 一次性/consume 后失效/再签发作废）。`npm run verify` 600/0/16。遗留：Sonnet 建向导 UI 与设置页区块。
 - **2026-07-09 · E3 🛡 ML 契约**：核实后端 `whatif-service.ts` 已封装嵌套 `layer3...metrics[].actual_value` 覆盖 + per-taskId seq 守卫 + `predictEphemeral` 不落库；前端契约（扁平 `{field_code:值}` map 传 `econ:whatif`、field_code 取自 `whatifFields`、250ms 防抖 + 前端请求序号守卫 + `stale` 丢弃、`marginalImpactDistribution` 按 recommendationId 键的 P10/P50/P90 单点退化语义）已写入「Opus 契约定稿 · E3」。遗留：Sonnet 细化 UI。
 - **2026-07-09 · E5 🛡 复核**：核实 `econ:optimizeSubmit` 返回 `{job_id}` 但进度须按 **process_code** 查（`ml:reverseInferStatus(process_code)`，非 job_id）——契约陷阱与手动刷新无轮询结论已写入「Opus 契约定稿 · E5」。遗留：Sonnet 施工。
+- **2026-07-09 · G1 🛡 许可证类型/映射 + 显隐语义**：`src/services/license-service.ts` `LicenseFeature` 扩三键 `econ.advanced`/`scaleup`/`doe`（附兼容语义注释，明确"只驱动 UI 显隐、非硬安全边界"）；`scripts/license-tool.js` `TIER_FEATURES` 版本映射（标准=不含 / 企业=+econ.advanced / 旗舰=全含）+ 制证菜单文案同步。**防黑屏红线语义**（`hasLicenseContext = valid||in_grace` → 无证全显、有证按 features 白名单）+ `data-feature` 机制 + `applyFeatureVisibility()`（hide-wins，不覆盖角色判定）+ 调用点/挂点清单已写入「Opus 契约定稿 · G1」。安全链路对照 [G7_P4-1](../V3.0/G7_P4-1_安全评审清单.md)：改动仅为**类型联合追加 3 个字符串字面量**——零逻辑改动、未触 Ed25519 验签/公钥/指纹/有效期任何一行，生产密钥未动。`npm run verify` 609/0/16。遗留：🎨Sonnet 三中心 `data-feature` 接线 + app.js `applyFeatureVisibility` 一段 + 登录/启动缓存 `window.__licenseStatus`。
+- **2026-07-09 · G3 🛡 边际系数自动推导服务 + IPC**：新增 `src/services/field-economics-derivation-service.ts`（`deriveFieldEconomics(process_code)`：激活账套→产品定价字段→该工艺最近任务六层包→layer3 数值输入字段 ±5% 中心差分 `predictEphemeral`→复用 `economicCalcService.calcWithOverrides` 把预测产品产出折成收入→Δ收入/Δ字段=系数；限流字段 ≤20、总调用 ≤80；ML 离线/无账套/无任务/无产品价均优雅 `available:false` 不崩不调 ML；写 `field_economics` note=`auto:ml@日期`，**静态 `isManualProtected()` 守卫绝不覆盖 note 非 auto 前缀的人工/专家行**，全部写入单事务）；`src/main/ipc/econ.ts` 新 handler `econ:deriveCoefficients`（写 op `econ.edit` + P1 空工艺阻断，ML 降级走 ipcOk 不当错误）；`src/main/preload.ts` 暴露 `window.api.econ.deriveCoefficients`。token 决策（econ.edit 独立取、不复用工艺组态中心 graph.edit 缓存）+ 返回体 `DeriveFieldEconomicsResult` 形状已写入「Opus 契约定稿 · G3」。新增 `test/run-tests.js` **S118** 段（4 例：econ.edit 高危门/`isManualProtected` 人工行保护 7 断言/空工艺 P1 阻断 0 次 ML/不存在工艺优雅降级）。`npm run verify` 609/0/16。遗留：🎨Sonnet 工艺组态中心 H4 页「一键推导」按钮 + 来源徽标 + 改即转专家行（走既有 economics:upsert）；ML 在线端到端实测（推导真值+落库+人工行保护）未做，属 ML 在线段，建议登记待测试追踪表。
 - **2026-07-09 · U2 🎨 前端 UI**：`page-settings.js` 「数据」分组新增 `demo_data` Tab（`renderDemoDataSection` + `_refreshSettingsDemoStatus` + `settingsClearDemoData`）：安装状态文案消费 `demo:status`（安装行数 + 账套激活态）、「打开向导」按钮直接调 `window.onboardingOpen()`（无需重新实现）、清除按钮仅 admin 可见并严格按 Opus 契约走 `withCapability('demo.manage', ..., t => window.api.demo.clear(t))`（取消返回 null 静默放弃、`!ok` 走 `errorMsg` 提示）。en.js 新增 18 条译文。`npm run verify` 600/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：Electron 实机交互冒烟未做，已登记 [docs/V3.0/待测试追踪表.md](../V3.0/待测试追踪表.md)。
 - **2026-07-09 · U3 🎨 前端替换**：五处空状态替换为 `gwEmptyState`（经济中心缺价账套 [page-economics-center.js](../../src/renderer/pages/page-economics-center.js) + 缺字段绑定同文件；放大中心无项目 [page-scaleup-center.js](../../src/renderer/pages/page-scaleup-center.js)；DOE 无战役 [page-doe-center.js](../../src/renderer/pages/page-doe-center.js)；HAZOP 无研究 [page-safety-center.js](../../src/renderer/pages/page-safety-center.js)；反馈中心无任务 [page-feedback-center.js](../../src/renderer/pages/page-feedback-center.js)）。每处均加「一键载入演示」（`onboardingOpenFromEmpty()`，始终可见）+ 「去新建 XXX」（复用各页已有创建函数 `_econEditBook/_econEditLink/scaleupShowProjectModal/doeShowCampaignModal/hazopShowGenerateModal`，反馈中心为跳转 `switchPage('page-task-center')`，四页均按各自既有 `canManage`/`canEdit` 变量联动隐藏，与原生「新建」按钮同一判断口径，operator 角色只看到「一键载入演示」）双动作；title/reason 复用各页原有已译文案（避免重复词条），仅新增 7 条动作按钮译文入 en.js；顺手把 HAZOP 空态图标 `shield-check`（不存在于图标集）修正为 `shield`。`npm run verify` 600/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：Electron 实机交互冒烟未做，已登记待测试追踪表；各页列表侧栏（非详情区）的次要空态占位未升级（如 `_scaleupRenderProjectList`/`_doeRenderCampaignList`/`_hazopRenderStudyList` 仍用简版 `gwEmpty`，属列表窄栏无操作空间，非本次「最痛五处」范围）。
 - **2026-07-09 · R2 🎨 工具函数下沉 + Tab 统一**：`ui-components.js` 新增 `gwParseNum/gwJsEsc/gwApiErr/gwParseJson/gwUnwrap` 五个通用函数（全局暴露）；[page-doe-center.js](../../src/renderer/pages/page-doe-center.js) 删除 `_doeErr/_doeNum/_doeParseJson/_doeJs` 四个私有实现，改为 `var _doeErr=gwApiErr; var _doeNum=gwParseNum; var _doeParseJson=gwParseJson`（别名兼容，调用方无改动）；[page-safety-center.js](../../src/renderer/pages/page-safety-center.js) 删除 `_hzErr/_hzJs` 私有实现，改别名；同时 `_safetyTabBtn` 手工 div-pill Tab 替换为 `gwTabs({ tabs, active:_safetyActiveTab, onSelect:'safetySwitchTab' })`；[page-case-review.js](../../src/renderer/pages/page-case-review.js) `_caseNum` 改别名；[page-scaleup-center.js](../../src/renderer/pages/page-scaleup-center.js) `_scaleupErr` 改别名，`_scaleupRenderDetail` 的手工按钮 Tab 替换为 `gwTabs({ tabs, active:_scaleupTab, onSelect:'scaleupSwitchTab' })`（`id` 字段重命名为 `key` 以对齐 gwTabs API）。`npm run verify` 600/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：各页 `_Xunwrap` 私有函数保留（各自有 op 专属 token 缓存清除逻辑，`gwUnwrap` 仅供未来新页直接使用）。
@@ -236,4 +337,12 @@ gwEmptyState({
 - **2026-07-09 · E3 🎨 What-if 工作台 UI 升级**：`page-economics-center.js` 升级 `_econWhatIfResultHtml`：① OOD 横幅改用 `window.renderOODBanner('out_of_dist')` 取代自造 div；② 新增 `baseEcon` vs `newEcon` 对照双卡（毛利绝对值 + 毛利率，调参后卡按涨跌上色），仅当两者同时存在时展示；③ `_econWhatIfDeltaSummary` Top 字段从 3 扩至 5；④ 结果面板底部新增「恢复基线」按钮（`econRestoreBaseline` → 调 `_econResetWhatIf`，不重发 whatif，直接还原初态）。`marginalImpactDistribution` P10/P50/P90 区间：per 契约仅在 recommendationId 上下文有效，What-if 临时推演无 recommendationId，本次不伪调。en.js 新增 3 条 E3 译文（基线/调参后/恢复基线）。`npm run verify` 600/0/16（全绿）。遗留：Electron 实机冒烟未做（已登记待测试追踪表）。
 - **2026-07-09 · D2 🎨 首页 bento 重构**：`page-dashboard.js` 新增 `_dashScene='global'` 状态变量 + `_DASH_SCENE_TABS`（全局/经营/研发放大/实验/安全合规）+ `window.dashSwitchScene(scene)` 全局切换；`_dashboardShell()` 顶部插入 `gwTabs`；`_loadDashboard()` 按场景路由：域场景 → 只拉 `dashboard:sceneSummary` 渲染 `_sceneDomainView`，全局场景 → 并行拉原 14 项 + sceneSummary 并在任务流带与分析发现之间插入 `_sceneSummaryRow`（4 张可点击迷你 KPI 卡）；新增 `_sceneMiniCard/_numRoll/_sceneDomainView/_sceneDomainEconomics/_sceneDomainScaleup/_sceneDomainExperiments/_sceneDomainSafety`。en.js 新增 40+ 条 D2 译文。`npm run verify` 600/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：Electron 实机交互冒烟未做（已登记待测试追踪表）。
 - **2026-07-09 · D3 🎨 SVG 工艺一张图**：`page-dashboard.js` 新增 `_loadProcessGraphAsync(taskId, processCode)` 和 `_processGraphSvg(nodes, edges, lossMap)`；`_loadDashboard` 在 `#dashGraphSlot` 占位后异步调用（不阻塞页面渲染）。并行拉 `graph:listNodes`（过滤 `is_active` + 有坐标）+ `graph:listEdges`（过滤两端均在 nodeIds 内）+ `econ:equipmentLoss(taskId)`（可选，按 `node_code` 键 `dailyLossCny`），坐标归一化至 560×220 视窗（PAD=14，R=7）；边渲灰色半透明 line，节点按损失强度三色阶（低损=`#22c55e` / 中损=`#f59e0b` / 高损=`#ef4444`，无损失=`var(--text-muted)` 0.35 透明度），`<title>` 悬停提示 node_code + 日损值，点击节点跳 `switchPage('page-process-graph')`；顶部有损失数据时显三色图例；卡片头部右侧「静态快照·非实时」tag + 「完整图谱」跳转按钮；若筛后节点为空则静默不渲染 slot。en.js 新增 6 条 D3 译文（工艺一张图/静态快照·非实时/完整图谱/低损/中损/高损）。`npm run verify` 600/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：Electron 实机冒烟未做（已登记待测试追踪表）；图中仅渲染有 x/y 坐标的节点，X6 画布 V5.1 无 W2-4 不引入。
+- **2026-07-09 · G2 ⚙ 后端**：`src/main/ipc/econ.ts` 新增 `econ:quickSetup`（写 op `econ.edit`）；`src/main/preload.ts` 暴露 `window.api.econ.quickSetup`；`src/renderer/locales/en.js` 补 9 条 D2/D3 遗漏译文（工艺图谱加载中/暂无工艺图谱数据/需人工介入/能力进度/项已解锁/缺价绑定/单/知识底座/节点字段）；`test/run-tests.js` 新增 S117（5 例源码级校验）。返回体形状：`{ book_id, book_name: '快速账套（估算）', gaps: [{ item_code, item_name, item_type, unit, pack_default_price }] }`——energy 条目按 unit（kWh=电/Nm3=气/其他=蒸汽）自动分类；未被 5 价覆盖的条目回退查任意已有账套缺省价写入（pack_default_price 非 null），真正缺口为 null；账套不自动激活，由 Sonnet 前端调 `econ:activateBook`。`npm run verify` 605/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：Sonnet UI 快速核算向导 + 估算口径水印。
 - **2026-07-09 · U1 🎨 前端 UI**：新增 `src/renderer/pages/onboarding-wizard.js`（`onboardingOpen/onboardingMaybeAutoShow/onboardingOpenFromEmpty` 三个入口，内部三步状态机 `_ow.step`）；`app.js` submitAuth 登录成功分支加 900ms 延时调用 `onboardingMaybeAutoShow()`（admin + 库内无任务 + 本机 `localStorage.__onboarding_shown_v1` 未置位才自动弹）；`index.html` 补 script 标签（ui-components.js 之后）。步骤①`pack.importBundled('needle-coke-demo.cgpack',...)`（按 `pack.listBundled` 命中 `manifest.process_code==='needle_coke'` 定位文件名，同名冲突复用既有 `chooseProcessConflictResolution`）走 `pack.import` token；步骤②`demo:install`→`demo:status`取`book_id`→`econ:activateBook` 走 `demo.manage`+`econ.edit` 双 token（严格按 Opus 时序，不预取不跨步复用）；步骤③纯前端 `switchPage('page-task-center')` 交给既有 `renderFlowGuide` 接管。非 admin 打开直接跳步骤③（隐藏 1/2）。任一步 `withCapability` 返回 null 或 IPC `!ok` → 停在当前步不静默跳过。步骤指示条复用既有 `.flow-step*` CSS 类（无新增样式），按钮全走 `gwButton`。en.js 新增 27 条译文（0 缺失）。`npm run verify` 600/0/16（tsc 零错误 + 回归全绿 + i18n:check 0 缺失 + design:lint 报告模式无新增违例）。遗留：Electron 实机交互冒烟未做（已登记 [docs/V3.0/待测试追踪表.md](../V3.0/待测试追踪表.md) 2026-07-09 U1 段）；U2 设置页重开入口/U3 空状态按钮均可直接调 `window.onboardingOpen()` 复用本向导，无需改动本文件。
+- **2026-07-09 · F1 🎨 首页全局场景一屏重排**：`src/renderer/styles.css` 新增 `.dash-grid`（4行 CSS grid `grid-template-rows:auto auto minmax(0,1fr) auto`）、`.dash-main-area`（58/42 左右双栏）、`.dash-main-left/right`（图谱容器/风险侧栏）、`.dash-kpi-strip*`（72px 紧凑 KPI 横条 4 格）、`.dash-bottom-mini*`（底部域迷你卡）及各响应断点 media query；`page-dashboard.js` 重构全局场景 `_loadDashboard()` body 为 `dash-grid` 四行、新增 `_kpiStrip()`（4 指标紧凑横条：在办任务/核心行动/AI 引擎健康/外发算力额度）、重写 `_processGraphSvg()` 填满 `dash-main-left` 容器（`height:100% preserveAspectRatio`）、新增 `_bottomMiniRow()`（4 域迷你卡 + 知识底座 + 能力进度，点击跳对应页）、`_capabilityMiniContent()` 迷你能力进度显示。`npm run verify` 通过（exit 0，tsc 零错误 + 回归全绿 + i18n 0 缺失 + design:lint 报告模式）。遗留：Electron 实机冒烟未做（已登记待测试追踪表）。
+- **2026-07-09 · F4 🎨 视觉边框与容器审计**：`page-economics-center.js`：①`_econRenderOverview` 左侧成本表格组从裸 `<div>` 升级为 `gw-card`（加 `class="gw-card" style="padding:14px;border:..."`），右侧核算快照面板从 inline `border/radius/bg` 改为 `gw-card`；②`_econRenderEnergy` 装置区能耗成本卡和能耗明细卡均加 `gw-card` class（原均为 inline border 无 class）；③`_econRenderCarbon` 碳排明细区加 `gw-card` class。S1 驾驶舱（`_scaleupRenderLevelStrip`/`_scaleupRenderVerdictCard`/`_scaleupRenderSensTop3`）和 DOE 中心均已使用 `gw-card` 类，无需改动。`npm run verify` 通过（exit 0）。遗留：Electron 实机冒烟未做（已登记待测试追踪表）。
+- **2026-07-09 · F3 🎨 选择不输入**：`page-economics-center.js`：①碳因子表头 `energy_type` 改 `t('能源类型')`；②`_econShowCarbonFactorModal` 新建时 energy_type 改为内置枚举 `_ECON_ENERGY_TYPES`（electricity/natural_gas/steam_hp/mp/lp/diesel/coal/lpg）+ 已有非内置类型追加到末尾 select，编辑时保持 disabled input；unit 输入加 datalist（kWh/MWh/GJ/MJ/Nm3/t/kg/L）；③`_econEditItem` 条目编码加 datalist 前缀提示（raw_/prod_/energy_*），单位加 datalist（内置化工单位 + dict.listFields() 采集）；④`_econEditAlternative` 「品质字段覆盖 JSON」textarea 替换为结构化行编辑器（字段下拉 + 数值输入 + ×删除，`_econQualityFieldsCache` + `_econQualityRowHtml` + `_econQualityAddRow`），`_econSaveAlternative` 从 `.ema-q-row` 行收集而非 `JSON.parse`；⑤`page-scaleup-center.js` 敏感度参数 checkbox 标签从裸 field_code 改为 `gwFieldLabel(fc)`（编码为 title）。en.js 新增 11 条 F3 译文（能源类型/电力/天然气/高压蒸汽/中压蒸汽/低压蒸汽/柴油/原煤/液化气/品质字段差异/品质字段值必须是数字）。`npm run verify` 通过（exit 0，i18n 0 缺失）。遗留：Electron 实机交互冒烟（已登记待测试追踪表）；DOE 目标字段选择器已在 `doeShowCampaignModal` 中为下拉（原有设计正确，无需改动）。
+- **2026-07-10 · G3 🎨 边际系数「一键推导」UI**：`page-process-graph.js` 字段字典面板工具栏新增「⚡ 一键推导」按钮（`_pgCurrentProcessCode` 有值时才显示，title 说明不覆盖专家修正行）；对应 `window.pgDictDeriveEconomics`：严格按 Opus 契约走 `window.withCapability('econ.edit', hint, tok => window.api.econ.deriveCoefficients({process_code}, tok))`，取消返回 null 静默放弃；`available===false` 时 toast 首条 warning；成功时 toast「写入 N 条，跳过 S 条专家修正行」；完成后调 `_pgDictLoadFields()` 刷新缓存；按钮在 in-flight 期间 disabled + 文字改「推导中…」防重复提交。经济系数列新增来源徽标：`ecRow.note.startsWith('auto:')` → 「自动估算」小字，否则 → 「专家修正」小字（逐行改 → 调既有 `economics:upsert`，note 非 auto 前缀 → 下次推导自动跳过，「改即转专家行」由后端 note 天然实现）。en.js 新增 10 条 G3 译文。`npm run verify` 609/0/16（exit 0，i18n 0 缺失，design:lint 报告模式）。遗留：ML 在线端到端实测（推导真值+落库+保护）未做，已登记待测试追踪表。
+- **2026-07-10 · G1 🎨 模块分层显隐 Sonnet 接线**：`app.js` 新增 `window.featureVisible(key)`（无证全显，有证按 features 白名单）、`applyFeatureVisibility()`（DOM 扫 `[data-feature]`，未授权 `display:none`，收拢后重跑 nav-section 隐藏）、`_refreshLicenseStatus()`（`license.getStatus()` 返回裸 LicenseStatus 直赋 `window.__licenseStatus`，async 不阻塞主流程）；登录成功与启动恢复两处 `applyRoleVisibility()` 调用后各加 `_refreshLicenseStatus()`。`index.html` 放大中心 nav-item + 页面 div 加 `data-feature="scaleup"`，DOE 中心同款加 `data-feature="doe"`。`page-economics-center.js` `renderEconomicsCenter` 按 `featureVisible('econ.advanced')` 过滤 tabs 数组：未授权时移除碳排/What-if/原料替代三 Tab 并 fallback 到 overview，快算+核算总览+能耗+账套管理永远保留。`npm run verify` 609/0/16（exit 0）。遗留：Electron 实机验证需有效许可证场景，已登记待测试追踪表。
+- **2026-07-10 · F5 🎨 数据打通**：①`page-decision-center.js` 建议卡底部加「经济推演」按钮（`window.openEconWhatif(taskId)`，`page-economics-center.js` 已有）；②`page-scaleup-center.js` 新增 `window.openScaleupWithProcess(processCode)` 导航函数（toast 提示携带 process_code 后 `switchPage('page-scaleup-center')`），`page-feedback-center.js` 任务行菜单新增「放大对照」下拉项（`t.process_code` 存在时才显示）；③DOE 目标字段 `dict.listFields` 下拉已在 `doeShowCampaignModal` 原有实现，无需改动；④三中心任务/项目选择器已各自默认 `[0]`（task `ORDER BY created_at DESC` / scaleup projects[0] / doe campaigns[0]），无需改动；⑤`_econRenderOverview` 并行拉 `demo:status()`，`book_active===false` 时驾驶舱顶部显 `gwEmptyState` 引导横幅（「一键载入演示」按钮）。en.js 新增 6 条 F5 译文。`npm run verify` 609/0/16（exit 0，i18n 0 缺失，design:lint 报告模式）。遗留：Electron 实机冒烟未做（已登记待测试追踪表）。
+- **2026-07-09 · F2 🎨 人语化审计**：`ui-components.js` 新增 `window.gwFieldLabelInit()`（async，`dict.listFields` 内存缓存，离线静默降级）+ `window.gwFieldLabel(field_code)`（同步，miss 回退编码）；`page-scaleup-center.js` 在 `scaleupRenderRiskBox` 入口加 `await gwFieldLabelInit()`，目标越界风险表 :799、设备越限交通灯 :815、1D 敏感度回退表 :845 三处 field_code 改为 `gwFieldLabel(code)`（编码保留为 `title=` 属性）；`page-economics-center.js` 在 `_econRenderItems` 与 `_econCompareAllAlternatives` 入口各加 `await gwFieldLabelInit()`，绑定表移除「字段编码」主列改为「字段名」（`field_name || gwFieldLabel(field_code)` 显示，code 为 title）、替代矩阵品质影响列 `e[0]:…` 改为 `gwFieldLabel(e[0]):…`；`page-doe-center.js` 在 `renderDoeCenter` 入口加 `await gwFieldLabelInit()`，战役列表 :98 副标题 `c.objective`、详情 toolbar :108 `detail.objective` 均改为 `gwFieldLabel(code)`（code 保留为 `title=`）。无新增 i18n 词条。`npm run verify` 通过（exit 0）。遗留：Electron 实机冒烟未做（已登记待测试追踪表）。

@@ -46,10 +46,17 @@ const ask = (q) => new Promise(resolve => rl.question('  ' + q, resolve));
 
 // ── 功能定义 ─────────────────────────────────────────────────────────────
 const TIERS = { '1': 'standard', '2': 'enterprise', '3': 'flagship' };
+// V5.1 G1 落地瘦身·模块分层显隐版本映射（三键 econ.advanced/scaleup/doe）：
+//   标准版 = 不含三键（核心闭环 + 图谱 + 规则 + 经济快速核算/核算总览）
+//   企业版 = + econ.advanced（经济中心 What-if/替代/寻优/碳排解锁）
+//   旗舰版 = 全含（+ scaleup 放大中心 + doe DOE 中心整页）
+// 兼容红线：这三键只驱动前端 UI 显隐；无有效许可证（开发/演示态）= 全显不黑屏
+//   （语义定稿见 license-service.ts LicenseFeature 注释 + V5.1 list.md「Opus 契约定稿 · G1」）。
 const TIER_FEATURES = {
   standard:   ['ml.train', 'offline.cdp'],
-  enterprise: ['ml.train', 'offline.cdp', 'multi.model.dispatch'],
-  flagship:   ['ml.train', 'offline.cdp', 'multi.model.dispatch', 'advanced.analytics'],
+  enterprise: ['ml.train', 'offline.cdp', 'multi.model.dispatch', 'econ.advanced'],
+  flagship:   ['ml.train', 'offline.cdp', 'multi.model.dispatch', 'advanced.analytics',
+               'econ.advanced', 'scaleup', 'doe'],
 };
 
 async function setupKeys() {
@@ -82,8 +89,8 @@ async function makeLicense() {
   // 版本
   p('\n  版本选择：');
   p('    1. 标准版 Standard  （ml.train, offline.cdp）');
-  p('    2. 企业版 Enterprise（+ multi.model.dispatch）');
-  p('    3. 旗舰版 Flagship  （+ advanced.analytics）');
+  p('    2. 企业版 Enterprise（+ multi.model.dispatch, econ.advanced）');
+  p('    3. 旗舰版 Flagship  （+ advanced.analytics, scaleup, doe）');
   const tierChoice = (await ask('选择版本 [1/2/3，默认 2]：')).trim() || '2';
   const tier = TIERS[tierChoice] || 'enterprise';
   const features = TIER_FEATURES[tier];

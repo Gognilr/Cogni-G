@@ -35,6 +35,14 @@ export type LicenseFeature =
   | 'graphrag.inference'     // GraphRAG 子图推理
   | 'dxf.import'             // DXF/P&ID 图纸导入
   | 'active.sampling'        // 高级时序分析与主动补采样（功能待实现，门禁预留）
+  // V5.1 G1 落地瘦身·模块分层显隐（三键）——纯前端 UI 显隐用，非硬安全边界：
+  //   真正的写权限仍由各自 Capability Token（econ.edit/graph.edit 等）+ admin 门在主进程强制。
+  //   兼容语义（applyFeatureVisibility 定稿，见 V5.1 list.md「Opus 契约定稿 · G1」）：
+  //   无有效许可证（含未导入/失效/硬过期）= 开发/演示态 → 全显，绝不黑屏；
+  //   有效/宽限期许可证在场且未含该键 → 隐藏对应入口。
+  | 'econ.advanced'          // 经济中心高级项（What-if / 原料替代 / 自动寻优 / 碳排联动）
+  | 'scaleup'                // 放大中心整页（小试→中试→生产推演）
+  | 'doe'                    // DOE 实验设计中心整页
   | string;
 
 export interface LicensePayload {

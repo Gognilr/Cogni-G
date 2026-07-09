@@ -5343,7 +5343,11 @@ function _pgDictRenderFieldPanel() {
       '<td style="padding:4px 5px;text-align:center">' + badge(f.is_steady_key ? '✓' : '—', !!f.is_steady_key, t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）')) + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + badge(monoCount ? t('单调·{n}', { n: monoCount }) : '—', !!monoCount, t('单调影响：本特征对预测目标的单调方向约束（P6-2）')) + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + (isLabelCat ? badge(lagVal > 0 ? lagVal + 'min' : '—', lagVal > 0, t('时滞（P0-D3）：该质量指标对应多少分钟前的工艺状态')) : '<span style="color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale))">—</span>') + '</td>' +
-      '<td style="padding:4px 5px;text-align:center">' + badge(ecRow ? ('¥' + (ecRow.value >= 0 ? '+' : '') + ecRow.value) : '¥—', !!ecRow, ecRow ? (t('经济系数：') + ecRow.value + ' ' + (ecRow.currency || 'CNY')) : t('尚未配置经济系数（仅本地可见，不出境）')) + '</td>' +
+      '<td style="padding:4px 5px;text-align:center">' +
+        badge(ecRow ? ('¥' + (ecRow.value >= 0 ? '+' : '') + ecRow.value) : '¥—', !!ecRow, ecRow ? (t('经济系数：') + ecRow.value + ' ' + (ecRow.currency || 'CNY')) : t('尚未配置经济系数（仅本地可见，不出境）')) +
+        (ecRow ? ('<div style="font-size:calc(8px * var(--font-scale));margin-top:2px;color:var(--color-text-muted,#5C6A7F)">' +
+          (ecRow.note && ecRow.note.startsWith('auto:') ? t('自动估算') : t('专家修正')) + '</div>') : '') +
+      '</td>' +
       '<td style="padding:4px 5px;text-align:right;white-space:nowrap">' +
         '<button class="btn btn-outline btn-xs" onclick="pgDictOpenFieldEditor(\'' + escapeHtml(f.field_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
         '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteField(\'' + escapeHtml(f.field_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' +
@@ -5355,7 +5359,9 @@ function _pgDictRenderFieldPanel() {
   el.innerHTML = _pgDictPanelShell({
     title: t('字段字典'), count: _pgDictFieldList.length,
     search: '<input id="pgDictFieldSearch" class="form-input" oninput="_pgDictFilterFields(this.value)" placeholder="' + escapeHtml(t('检索字段（编码 / 名称 / 别名）')) + '" style="width:180px;font-size:calc(11px * var(--font-scale));height:28px;padding-top:3px;padding-bottom:3px">',
-    actions: _pgDictAddBtn('pgDictOpenFieldEditor()', t('新增字段')),
+    actions: (_pgCurrentProcessCode
+      ? '<button class="btn btn-outline btn-sm" onclick="pgDictDeriveEconomics()" style="margin-right:4px" title="' + escapeHtml(t('调用 ML 自动推导各字段边际经济系数，不覆盖专家修正行')) + '">' + icon('zap', { size: 12 }) + ' ' + t('一键推导') + '</button>'
+      : '') + _pgDictAddBtn('pgDictOpenFieldEditor()', t('新增字段')),
     body:
       '<table style="width:100%;border-collapse:collapse">' +
         '<thead style="' + _PG_DICT_THEAD_STICKY + '">' +
@@ -5897,6 +5903,39 @@ window._pgEconDelete = async function(code) {
   closeModal();
   showToast(t('经济系数已删除'), 'success');
   await _pgDictLoadFields();
+};
+
+// ── G3：一键推导边际系数（调 econ:deriveCoefficients，写 econ.edit token，不覆盖专家修正行）─
+window.pgDictDeriveEconomics = async function() {
+  var pc = _pgCurrentProcessCode;
+  if (!pc) { showToast(t('当前未选择工艺，无法推导'), 'error'); return; }
+  var btn = document.querySelector('[onclick="pgDictDeriveEconomics()"]');
+  if (btn) { btn.disabled = true; btn.textContent = t('推导中…'); }
+  try {
+    var res = await window.withCapability(
+      'econ.edit',
+      t('一键推导将调用 ML 批量估算字段边际系数（写入 field_economics），请确认'),
+      function(tok) { return window.api.econ.deriveCoefficients({ process_code: pc }, tok); }
+    );
+    if (res === null) { return; } // 用户取消二次验证
+    var data = res && res.ok ? res.data : null;
+    if (!data) {
+      var msg = (res && res.errorMsg) || t('推导失败');
+      if (data && data.available === false && data.warnings && data.warnings.length) msg = data.warnings[0];
+      showToast(msg, 'error');
+      return;
+    }
+    if (data.available === false) {
+      showToast((data.warnings && data.warnings[0]) || t('ML 离线或无激活账套，推导跳过'), 'warn');
+    } else {
+      var derived = (data.derived || []).filter(function(d) { return d.written; }).length;
+      var skipped = (data.skipped_manual || []).length;
+      showToast(t('推导完成：写入 {n} 条，跳过 {s} 条专家修正行', { n: derived, s: skipped }), 'success');
+    }
+    await _pgDictLoadFields(); // 刷新字典与经济系数缓存
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = icon('zap', { size: 12 }) + ' ' + t('一键推导'); }
+  }
 };
 
 // ── P0-A1 设备类目 Tab ───────────────────────────────────────────────────────

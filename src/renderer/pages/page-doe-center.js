@@ -53,6 +53,7 @@ async function renderDoeCenter() {
   if (!el) return;
   el.innerHTML = _DOE_SKELETON;
   var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  await window.gwFieldLabelInit();
   var campaigns = [];
   var detail = null;
   var conv = null;
@@ -95,7 +96,7 @@ function _doeRenderCampaignList(campaigns) {
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.name) + '</span>' +
         '<span class="gw-tag">' + escapeHtml(DOE_STATUS_LABEL[c.status] ? t(DOE_STATUS_LABEL[c.status]) : (c.status || '-')) + '</span>' +
       '</div>' +
-      '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(c.process_code) + ' · ' + escapeHtml(c.objective) + '</div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(c.process_code) + ' · <span title="' + escapeHtml(c.objective) + '">' + escapeHtml(window.gwFieldLabel(c.objective)) + '</span></div>' +
       '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('轮次')) + ': ' + escapeHtml(String(c.run_count || 0)) + ' · ' + escapeHtml(t('已回录')) + ': ' + escapeHtml(String(c.done_count || 0)) + '</div>' +
     '</div>';
   }).join('');
@@ -105,7 +106,7 @@ function _doeRenderDetail(detail, conv, canManage) {
   return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
       '<div style="font-weight:800">' + escapeHtml(detail.name) + '</div>' +
       '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
-      '<span class="gw-tag">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(detail.objective) + '</span>' +
+      '<span class="gw-tag" title="' + escapeHtml(detail.objective) + '">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(window.gwFieldLabel(detail.objective)) + '</span>' +
       '<span style="flex:1"></span>' +
       (canManage ? '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
     '</div>' +
