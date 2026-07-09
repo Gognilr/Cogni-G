@@ -19,28 +19,15 @@ function _doeUnwrap(res) {
   return res;
 }
 
-function _doeErr(res, fallback) {
-  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || res.errorCode || fallback;
-  return fallback;
-}
-
-function _doeNum(v) {
-  var n = parseFloat(String(v));
-  return isFinite(n) ? n : null;
-}
+// _doeErr/_doeNum/_doeParseJson/_doeJs → 已下沉为 gwApiErr/gwParseNum/gwParseJson/gwJsEsc（ui-components.js R2）
+var _doeErr = gwApiErr;
+var _doeNum = gwParseNum;
+var _doeParseJson = gwParseJson;
 
 function _doeFmt(v, digits) {
-  var n = _doeNum(v);
+  var n = gwParseNum(v);
   if (n === null) return '-';
   return escapeHtml(n.toLocaleString(undefined, { maximumFractionDigits: digits == null ? 4 : digits }));
-}
-
-function _doeParseJson(raw, fallback) {
-  try { return JSON.parse(raw || ''); } catch (e) { return fallback; }
-}
-
-function _doeJs(v) {
-  return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
 }
 
 async function ensureDoeToken() {
@@ -168,8 +155,11 @@ function _doeRenderRuns(detail, canManage) {
         '<td>' + resultText + '</td>' +
       '</tr>';
     }).join('');
+    var roundLabel = round === '0'
+      ? t('第 {n} 轮', { n: round }) + '<span class="gw-tag" style="margin-left:8px;font-weight:400">' + t('LHS 初始设计') + '</span>'
+      : escapeHtml(t('第 {n} 轮', { n: round }));
     return '<div class="gw-card" style="padding:14px">' +
-      '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('第 {n} 轮', { n: round })) + '</div>' +
+      '<div style="font-weight:800;margin-bottom:10px">' + roundLabel + '</div>' +
       '<div class="table-wrap"><table class="data-table"><thead><tr>' +
         '<th>ID</th><th>' + escapeHtml(t('建议点')) + '</th><th>' + escapeHtml(t('评分')) + '</th><th>' + escapeHtml(t('预测目标')) + '</th><th>' + escapeHtml(t('采集函数')) + '</th><th>' + escapeHtml(t('实测结果')) + '</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -206,8 +196,14 @@ function _doeRenderConvergence(detail, conv) {
   var labels = rounds.map(function(r, i) {
     return '<text x="' + x(i).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="10" fill="currentColor">' + escapeHtml(String(r.round)) + '</text>';
   }).join('');
-  return '<div class="gw-card" style="padding:14px">' +
-    '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('收敛曲线')) + '</div>' +
+  var stopBanner = '';
+  if (conv && conv.should_stop) {
+    var stopMsg = conv.stop_reason ? escapeHtml(conv.stop_reason) : t('收敛目标已达成');
+    stopBanner = '<div class="gw-tag success" style="display:block;padding:8px 12px;margin-bottom:10px;border-radius:6px">' +
+      window.icon('check-circle', { size: 14 }) + ' ' + t('实验已收官：') + stopMsg + '</div>';
+  }
+  return '<div class="gw-card" style="padding:14px">' + stopBanner +
+    '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('收敛曲线')) + '<span style="font-weight:400;font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-left:8px">' + t('{n} 轮', { n: rounds.length }) + '</span></div>' +
     '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;height:auto;color:var(--text-muted)">' +
       '<line x1="' + pad + '" y1="' + (h - pad) + '" x2="' + (w - pad) + '" y2="' + (h - pad) + '" stroke="var(--border)"></line>' +
       '<line x1="' + pad + '" y1="' + pad + '" x2="' + pad + '" y2="' + (h - pad) + '" stroke="var(--border)"></line>' +

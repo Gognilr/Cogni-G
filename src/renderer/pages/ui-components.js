@@ -717,4 +717,56 @@
   }
   window.gwField = gwField;
 
+  // ── R2：跨页通用工具函数（取代五页各自的私有副本）─────────────────────────
+
+  /**
+   * gwParseNum(v) → number | null
+   * 等价于各页的 _doeNum / _caseNum（parseFloat + isFinite 守卫）。
+   */
+  function gwParseNum(v) {
+    var n = parseFloat(String(v));
+    return isFinite(n) ? n : null;
+  }
+  window.gwParseNum = gwParseNum;
+
+  /**
+   * gwJsEsc(v) → string
+   * JSON.stringify 安全转义字符串，供 onclick 属性内嵌参数使用；< 替换为 < 防 XSS。
+   * 等价于 _doeJs / _hzJs。
+   */
+  function gwJsEsc(v) {
+    return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
+  }
+  window.gwJsEsc = gwJsEsc;
+
+  /**
+   * gwApiErr(res, fallback) → string
+   * 从 IPC 返回体中提取错误消息；等价于 _doeErr / _hzErr / _scaleupErr。
+   */
+  function gwApiErr(res, fallback) {
+    if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || res.errorCode || fallback;
+    return fallback;
+  }
+  window.gwApiErr = gwApiErr;
+
+  /**
+   * gwParseJson(raw, fallback) → any
+   * 安全 JSON.parse；等价于 _doeParseJson。
+   */
+  function gwParseJson(raw, fallback) {
+    try { return JSON.parse(raw || ''); } catch (e) { return fallback; }
+  }
+  window.gwParseJson = gwParseJson;
+
+  /**
+   * gwUnwrap(res) → data | true | null
+   * 通用 IPC 返回体解包：ok=true → data（或 true）；ok=false / 非 ok 格式 → null。
+   * 各页的 _Xunwrap 在此基础上额外处理 token 缓存清除（仍保留页面私有版本）。
+   */
+  function gwUnwrap(res) {
+    if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
+    return res;
+  }
+  window.gwUnwrap = gwUnwrap;
+
 })();

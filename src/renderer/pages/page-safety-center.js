@@ -12,7 +12,60 @@ var HAZOP_GUIDEWORD_LABEL = {
   more: '偏多/偏高', less: '偏少/偏低', none: '无/中断',
   reverse: '反向', part_of: '部分', other: '其他'
 };
-var HAZOP_RISK_LABEL = { high: '高', mid: '中', low: '低' };
+var HAZOP_RISK_LABEL = { high: '高', medium: '中', low: '低' };
+
+function _hazopParseRiskRank(risk_rank) {
+  if (!risk_rank) return null;
+  var m = /^S(\d)-L(\d)-(high|medium|low)$/.exec(risk_rank);
+  if (!m) return null;
+  return { severity: parseInt(m[1], 10), likelihood: parseInt(m[2], 10), rank: m[3] };
+}
+
+function _hazopRenderMatrix(rows) {
+  var LEVELS = [5, 4, 3, 2, 1];
+  var RANK_BG = {
+    high: 'rgba(239,68,68,0.15)',
+    medium: 'rgba(245,158,11,0.15)',
+    low: 'rgba(34,197,94,0.15)'
+  };
+  var hits = {};
+  rows.forEach(function(r) {
+    var p = _hazopParseRiskRank(r.risk_rank);
+    if (!p) return;
+    var key = 'S' + p.severity + '-L' + p.likelihood;
+    if (!hits[key]) hits[key] = { rank: p.rank, count: 0 };
+    hits[key].count += 1;
+  });
+  var gridStyle = 'display:grid;grid-template-columns:auto repeat(5,1fr);gap:2px;font-size:calc(10px * var(--font-scale))';
+  var cells = '';
+  cells += '<div style="display:flex;align-items:center;justify-content:center;padding:4px;color:var(--text-muted)">' + t('S\\L') + '</div>';
+  [1, 2, 3, 4, 5].forEach(function(l) {
+    cells += '<div style="text-align:center;padding:4px;background:var(--surface-hover);border-radius:4px;font-weight:600">L' + l + '</div>';
+  });
+  LEVELS.forEach(function(s) {
+    cells += '<div style="display:flex;align-items:center;padding:4px;background:var(--surface-hover);border-radius:4px;font-weight:600">S' + s + '</div>';
+    [1, 2, 3, 4, 5].forEach(function(l) {
+      var key = 'S' + s + '-L' + l;
+      var h = hits[key];
+      var bg = h ? RANK_BG[h.rank] : 'var(--surface)';
+      var txt = h ? ('<span style="font-weight:700">' + h.count + '</span>') : '<span style="color:var(--border)">·</span>';
+      cells += '<div style="text-align:center;padding:6px 2px;border-radius:4px;background:' + bg + ';border:1px solid var(--border)">' + txt + '</div>';
+    });
+  });
+  var legend = ['high', 'medium', 'low'].map(function(r) {
+    return '<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px">' +
+      '<span style="display:inline-block;width:12px;height:12px;border-radius:2px;background:' + RANK_BG[r] + ';border:1px solid var(--border)"></span>' +
+      escapeHtml(t(HAZOP_RISK_LABEL[r] || r)) + '</span>';
+  }).join('');
+  var parsed = rows.filter(function(r) { return _hazopParseRiskRank(r.risk_rank); }).length;
+  return '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:800;margin-bottom:8px">' + t('风险矩阵（5×5）') +
+      '<span style="font-weight:400;font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-left:8px">' +
+        t('已评级 {n}/{total}', { n: parsed, total: rows.length }) + '</span></div>' +
+    '<div style="' + gridStyle + '">' + cells + '</div>' +
+    '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale))">' + legend + '</div>' +
+  '</div>';
+}
 var HAZOP_STATUS_LABEL = { draft: '草稿', generated: '已生成', reviewed: '已复核' };
 var MOC_DIFF_STATUS_LABEL = { added: '新增', removed: '缺失', changed: '变化' };
 
@@ -24,13 +77,9 @@ function _hzUnwrap(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }
-function _hzErr(res, fallback) {
-  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || res.errorCode || fallback;
-  return fallback;
-}
-function _hzJs(v) {
-  return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
-}
+// _hzErr/_hzJs → 已下沉为 gwApiErr/gwJsEsc（ui-components.js R2）
+var _hzErr = gwApiErr;
+var _hzJs = gwJsEsc;
 
 async function ensureHazopToken() {
   // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
@@ -41,24 +90,17 @@ async function ensureHazopToken() {
 async function renderSafetyCenter() {
   var el = getPageContentEl();
   if (!el) return;
-  // SAFETY_TAB_2 接入点①（Tab 按钮）：V5-2 变更管理在此追加一个 tab 按钮，onclick=safetySwitchTab('moc')
-  var tabsHtml = '<div class="toolbar" style="display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid var(--border)">' +
-    _safetyTabBtn('hazop', t('HAZOP 辅助分析')) +
-    _safetyTabBtn('moc', t('变更管理')) +
+  // SAFETY_TAB_2 接入点①（Tab 按钮）：V5-2 变更管理在此追加一个 tab 按钮，在 _SAFETY_TABS 数组里追加 { key:'moc', label:'变更管理' }
+  var _SAFETY_TABS = [
+    { key: 'hazop', label: t('HAZOP 辅助分析') },
+    { key: 'moc',  label: t('变更管理') }
+  ];
+  var tabsHtml = '<div class="toolbar" style="padding:10px 14px;border-bottom:1px solid var(--border)">' +
+    gwTabs({ tabs: _SAFETY_TABS, active: _safetyActiveTab, onSelect: 'safetySwitchTab' }) +
     '</div>';
   el.innerHTML = '<div class="page-container flex-col h-full">' + tabsHtml +
     '<div id="safetyTabBody" class="flex-1 overflow-hidden"></div></div>';
   await _safetyRenderActiveTab();
-}
-
-function _safetyTabBtn(tab, label, disabled) {
-  var active = _safetyActiveTab === tab;
-  var style = 'padding:6px 14px;border-radius:6px;cursor:pointer;font-weight:700;border:1px solid var(--border);' +
-    (active ? 'background:var(--primary);color:#fff;' : 'background:var(--surface);color:var(--text-secondary);') +
-    (disabled ? 'opacity:0.5;cursor:not-allowed;' : '');
-  var onclick = disabled ? '' : ' onclick="safetySwitchTab(' + _hzJs(tab) + ')"';
-  var suffix = disabled ? ' <span class="text-xs">(' + escapeHtml(t('即将推出')) + ')</span>' : '';
-  return '<div' + onclick + ' style="' + style + '">' + escapeHtml(label) + suffix + '</div>';
 }
 
 function safetySwitchTab(tab) {
@@ -153,6 +195,7 @@ function _hazopRenderDetail(detail, canManage) {
       '<div class="gw-card" style="padding:12px;border-left:3px solid var(--warning, #d97706)">' +
         '<div class="text-sm" style="color:var(--text-secondary)">' + icon('info', { size: 14 }) + ' ' + escapeHtml(t('底稿由系统按图谱与规则自动生成，分析结论以专家评审会为准。')) + '</div>' +
       '</div>' +
+      _hazopRenderMatrix(detail.rows || []) +
       _hazopRenderRows(detail, canManage) +
     '</div>';
 }
@@ -189,7 +232,9 @@ function _hazopRowTr(r, canManage) {
   var badge = r.ai_prefilled
     ? '<span class="gw-tag info">' + escapeHtml(t('AI 预填')) + '</span>'
     : '<span class="gw-tag success">' + escapeHtml(t('已复核')) + '</span>';
-  var riskLabel = r.risk_rank && HAZOP_RISK_LABEL[r.risk_rank] ? t(HAZOP_RISK_LABEL[r.risk_rank]) : (r.risk_rank || '-');
+  var _rp = _hazopParseRiskRank(r.risk_rank);
+  var riskLabel = _rp ? (escapeHtml('S' + _rp.severity + '-L' + _rp.likelihood) + ' <span class="gw-tag ' + (_rp.rank === 'high' ? 'danger' : _rp.rank === 'medium' ? 'warning' : 'success') + '">' + escapeHtml(t(HAZOP_RISK_LABEL[_rp.rank] || _rp.rank)) + '</span>')
+    : (r.risk_rank && HAZOP_RISK_LABEL[r.risk_rank] ? t(HAZOP_RISK_LABEL[r.risk_rank]) : (r.risk_rank || '-'));
   return '<tr>' +
     '<td>' + escapeHtml(r.parameter) + '</td>' +
     '<td>' + escapeHtml(gwLabel) + '</td>' +
@@ -198,7 +243,7 @@ function _hazopRowTr(r, canManage) {
     '<td class="text-xs">' + escapeHtml(r.consequences || '-') + '</td>' +
     '<td class="text-xs">' + escapeHtml(r.safeguards || '-') + '</td>' +
     '<td class="text-xs">' + escapeHtml(r.recommendation || '-') + '</td>' +
-    '<td>' + escapeHtml(riskLabel) + '</td>' +
+    '<td>' + riskLabel + '</td>' +
     '<td style="white-space:nowrap">' + badge +
       (canManage ? ' <button class="gw-btn-icon" title="' + escapeHtml(t('编辑')) + '" onclick="hazopEditRow(' + r.id + ')">' + icon('pencil', { size: 13 }) + '</button>' : '') +
     '</td>' +
@@ -296,7 +341,7 @@ function hazopEditRow(rowId) {
     detail = _hzUnwrap(res);
     var row = (detail && detail.rows || []).filter(function(r) { return String(r.id) === String(rowId); })[0];
     if (!row) return showToast(t('行不存在'), 'error');
-    var riskOpts = ['', 'high', 'mid', 'low'].map(function(v) {
+    var riskOpts = ['', 'high', 'medium', 'low'].map(function(v) {
       var label = v ? t(HAZOP_RISK_LABEL[v]) : t('未评');
       return '<option value="' + v + '"' + (row.risk_rank === v ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
     }).join('');

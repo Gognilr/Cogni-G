@@ -124,7 +124,7 @@ async function renderMLMonitor() {
       '<button class="pm-tab-btn' + (mlMonitorTab === 'history' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'history\')">' + t('训练历史') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'predict' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'predict\')">' + t('预测查询') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'gainmatrix' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'gainmatrix\')">' + t('调整收益矩阵') + '</button>' +
-      '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" onclick="mlToggleAdvanced()" title="' + t('展开/收起因果推断、反推、机理发现等研究级分析功能') + '">' + (_mlAdvancedMode ? t('收起高级分析') : t('高级分析')) + '</button>' +
+      '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" onclick="mlToggleAdvanced()" title="' + t('展开/收起因果推断、反推、机理发现等研究级分析功能') + '" data-research="true">' + (_mlAdvancedMode ? t('收起高级分析') : t('高级分析')) + '</button>' +
       (_mlAdvancedMode ?
         '<span style="width:1px;height:18px;background:var(--border);margin:0 6px;flex-shrink:0"></span>' +
         '<button class="pm-tab-btn' + (mlMonitorTab === 'schema' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'schema\')">' + t('指标 Schema') + '</button>' +

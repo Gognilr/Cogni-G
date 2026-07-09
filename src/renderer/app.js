@@ -1257,6 +1257,10 @@ function applyRoleVisibility() {
   // 操作员隐藏用户栏的系统设置齿轮（switchPage 的管理员门卫仍是硬闸，此处仅 UX 收敛）
   var gearBtn = document.getElementById('userBarSettingsBtn');
   if (gearBtn) gearBtn.style.display = operator ? 'none' : '';
+  // U4：操作员隐藏 data-research 研究级功能入口（data-research 属性由各页面标注）
+  document.querySelectorAll('[data-research]').forEach(function(el) {
+    el.style.display = operator ? 'none' : '';
+  });
 }
 window.applyRoleVisibility = applyRoleVisibility;
 window.isOperatorRole = isOperatorRole; // 供任务向导按角色默认开启

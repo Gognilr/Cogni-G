@@ -21,13 +21,11 @@ function _caseUnwrap(res) {
   return res;
 }
 
-function _caseNum(v) {
-  var n = parseFloat(String(v));
-  return isFinite(n) ? n : null;
-}
+// _caseNum → 已下沉为 gwParseNum（ui-components.js R2）
+var _caseNum = gwParseNum;
 
 function _caseFmtMoney(v, currency) {
-  var n = _caseNum(v);
+  var n = gwParseNum(v);
   if (n === null) return '-';
   return escapeHtml((currency || 'CNY') + ' ' + n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
 }
@@ -262,8 +260,10 @@ function _renderSopList() {
       return '<tr><td>' + escapeHtml(s.title) + '</td><td><span class="gw-tag ' + (s.status === 'issued' ? 'success' : 'info') + '">' + escapeHtml(s.status === 'issued' ? t('已签发') : t('草稿')) + '</span></td>' +
         '<td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
         '<button class="gw-btn" onclick="caseExportSop(' + s.id + ')">' + t('导出 Word') + '</button> ' +
-        (s.status === 'draft' ? '<button class="gw-btn" onclick="caseIssueSop(' + s.id + ')">' + t('签发') + '</button>' : '') +
-        '</td></tr>';
+        (s.status === 'draft' ? '<button class="gw-btn" onclick="caseIssueSop(' + s.id + ')">' + t('签发') + '</button> ' : '') +
+        '<button class="gw-btn" onclick="caseSopToggleEnvelope(' + s.id + ')">' + t('包络带') + '</button>' +
+        '</td></tr>' +
+        '<tr id="sopEnvRow-' + s.id + '" style="display:none"><td colspan="4" style="padding:0"><div id="sopEnvBody-' + s.id + '" style="padding:8px 12px;background:var(--surface-hover)"></div></td></tr>';
     }).join('') + '</tbody></table>';
 }
 
@@ -327,6 +327,52 @@ window.caseIssueSop = async function(id) {
   showToast(t('SOP 已签发'), 'success');
   _caseLoadSops();
 };
+
+// ── R1-① SOP 操作包络带展开（V5.1）────────────────────────────────────────────
+window.caseSopToggleEnvelope = async function(id) {
+  var row = document.getElementById('sopEnvRow-' + id);
+  var body = document.getElementById('sopEnvBody-' + id);
+  if (!row || !body) return;
+  if (row.style.display !== 'none') { row.style.display = 'none'; return; }
+  body.innerHTML = '<span style="color:var(--text-muted)">' + t('加载中…') + '</span>';
+  row.style.display = '';
+  try {
+    var r = await window.api.sop.get(parseInt(String(id), 10));
+    if (!r || !r.ok || !r.data) { body.innerHTML = '<span style="color:var(--danger)">' + t('加载失败') + '</span>'; return; }
+    var content;
+    try { content = typeof r.data.content_json === 'string' ? JSON.parse(r.data.content_json) : (r.data.content_json || {}); } catch (e) { content = {}; }
+    body.innerHTML = _renderSopEnvelope(content);
+  } catch (e) { body.innerHTML = '<span style="color:var(--danger)">' + t('加载失败') + '</span>'; }
+};
+
+function _renderSopEnvelope(content) {
+  var sections = Array.isArray(content.sections) ? content.sections : [];
+  var hasEnv = false;
+  var html = sections.map(function(sec) {
+    var rows = (sec.param_rows || []).filter(function(p) { return p.operation_envelope; });
+    if (!rows.length) return '';
+    hasEnv = true;
+    return '<div style="margin-bottom:8px">' +
+      '<div style="font-weight:600;font-size:calc(11px * var(--font-scale));margin-bottom:4px">' + escapeHtml(sec.heading) + '</div>' +
+      '<table class="gw-table w-full text-left" style="font-size:calc(11px * var(--font-scale))">' +
+        '<thead><tr><th>' + t('参数') + '</th><th>P10</th><th>P90</th><th>' + t('取样数') + '</th><th>' + t('来源') + '</th></tr></thead>' +
+        '<tbody>' + rows.map(function(p) {
+          var e = p.operation_envelope;
+          var unitSuffix = p.unit ? ' ' + escapeHtml(p.unit) : '';
+          return '<tr>' +
+            '<td>' + escapeHtml(p.field_name || p.field_code) + '</td>' +
+            '<td class="mono-num">' + (e.p10 != null ? escapeHtml(String(e.p10)) + unitSuffix : '—') + '</td>' +
+            '<td class="mono-num">' + (e.p90 != null ? escapeHtml(String(e.p90)) + unitSuffix : '—') + '</td>' +
+            '<td class="mono-num">' + escapeHtml(String(e.sample_count || 0)) + '</td>' +
+            '<td class="text-xs">' + escapeHtml(e.source || '—') + '</td>' +
+          '</tr>';
+        }).join('') + '</tbody>' +
+      '</table>' +
+    '</div>';
+  }).join('');
+  if (!hasEnv) return '<span style="color:var(--text-muted)">' + t('无包络带数据') + '</span>';
+  return '<div style="font-weight:600;font-size:calc(11px * var(--font-scale));margin-bottom:6px">' + t('操作包络带（P10–P90）') + '</div>' + html;
+}
 
 // 候选任务缓存：供「预览确认」步骤展示所选任务信息（避免再发一次请求）
 var _ccTaskCache = [];

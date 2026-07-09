@@ -25,6 +25,21 @@ var _WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 var _LICENSE_LABELS = { standard: '标准版', enterprise: '企业版', flagship: '旗舰版' };
 var _ROUTING_LABELS = { cloud_only: '纯云端', local_only: '纯本地', hybrid: '混合' };
 
+// ── D2：场景切换状态 ──────────────────────────────────────────────────────────
+var _dashScene = 'global'; // 'global'|'economics'|'scaleup'|'experiments'|'safety'
+var _DASH_SCENE_TABS = [
+  { key: 'global',      label: '全局总览' },
+  { key: 'economics',   label: '经营' },
+  { key: 'scaleup',     label: '研发放大' },
+  { key: 'experiments', label: '实验' },
+  { key: 'safety',      label: '安全合规' }
+];
+
+window.dashSwitchScene = function(scene) {
+  _dashScene = scene;
+  renderDashboard();
+};
+
 function _fmt(n) { try { return Number(n).toLocaleString(); } catch (e) { return String(n); } }
 
 // ── 阶段跳转：带正确筛选落地（核心——「分析中」点击后任务列表只显示分析中那批）──
@@ -54,10 +69,11 @@ window.renderDashboard = async function() {
 };
 
 function _dashboardShell() {
+  var tabsHtml = gwTabs({ tabs: _DASH_SCENE_TABS, active: _dashScene, onSelect: 'dashSwitchScene' });
   return (
     '<div class="dash-root">' +
-      // 标题/副标题由顶部应用标题栏统一展示（pageTitles），此处不再重复，仅保留刷新按钮
-      '<div class="dash-header" style="justify-content:flex-end">' +
+      '<div class="dash-header">' +
+        '<div style="flex:1">' + tabsHtml + '</div>' +
         '<button class="btn btn-primary btn-sm" id="dashRefreshBtn" style="display:inline-flex;align-items:center;gap:6px">' + icon('refresh', { size: 14 }) + t('刷新视图') + '</button>' +
       '</div>' +
       '<div id="dashBody">' +
@@ -88,18 +104,28 @@ function _bindRefreshBtn() {
   };
 }
 
-// ── 驱动：并行拉取所有数据，组装三段式布局 ──────────────────────────────────
+// ── 驱动：按 scene 分路渲染 ──────────────────────────────────────────────────
 async function _loadDashboard() {
   var body = document.getElementById('dashBody');
   if (!body) return;
 
-  // 主批次不含能力进度卡（_fetchCapabilityProgress 内部走 ML /train_status，
+  if (_dashScene !== 'global') {
+    // 域场景：只拉 D1 sceneSummary
+    body.innerHTML = '<div class="dash-kpi-grid">' + _skeletonCard() + _skeletonCard() + '</div>';
+    var scRes = null;
+    try { var _r = await window.api.dashboard.sceneSummary(); scRes = (_r && _r.ok) ? _r.data : null; } catch (_e) { scRes = null; }
+    body.innerHTML = _sceneDomainView(_dashScene, scRes);
+    return;
+  }
+
+  // 全局场景：主批次不含能力进度卡（_fetchCapabilityProgress 走 ML /train_status，
   // ML 离线时最长等 5s timeout，会阻塞整个驾驶舱渲染）
   var results = await Promise.allSettled([
     _fetchTasks(), _fetchMlHealth(), _fetchDriftStatus(), _fetchModeStats(),
     _fetchDpBudget(), _fetchLicenseStatus(), _fetchPendingDecisions(), _fetchPendingFeedbacks(),
     _fetchDraftRules(), _fetchGraphStats(), _fetchCorpusStats(), _fetchSampleStats(),
-    _fetchFieldDictCount(), _fetchRuleCount()
+    _fetchFieldDictCount(), _fetchRuleCount(),
+    window.api.dashboard.sceneSummary()   // index 14
   ]);
   function val(i) { var r = results[i]; return r.status === 'fulfilled' ? r.value : null; }
 
@@ -107,14 +133,24 @@ async function _loadDashboard() {
       dpBudget = val(4), license = val(5), pendingDec = val(6), pendingFb = val(7),
       draftRules = val(8), graphStats = val(9), corpusSt = val(10), sampleSt = val(11),
       dictCount = val(12), ruleCount = val(13);
+  var sceneRaw = val(14);
+  var scene = (sceneRaw && sceneRaw.ok) ? sceneRaw.data : null;
 
   var isOperator = typeof isOperatorRole === 'function' && isOperatorRole();
+
+  // D3：工艺一张图插槽（异步填充，进页拉一次不轮询）
+  var firstTask = tasks && tasks.length ? tasks[0] : null;
 
   body.innerHTML =
     _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) +
     _pipelineCard(tasks) +
+    _sceneSummaryRow(scene) +
+    '<div id="dashGraphSlot" style="margin-bottom:12px"></div>' +
     _splitLayout(pendingDec, pendingFb, draftRules, driftSt, isOperator,
                  graphStats, corpusSt, sampleSt, dictCount, ruleCount, license, modeStats);
+
+  // 工艺一张图异步加载（不阻塞主体渲染）
+  _loadProcessGraphAsync(firstTask ? firstTask.id : null, firstTask ? (firstTask.process_code || null) : null);
 
   // 能力进度卡作为底部第三栏，异步填充（_fetchCapabilityProgress 走 ML /train_status，
   // ML 离线时最长等 5s timeout，故不阻塞主体；operator 角色无此栏，slot 不存在时静默返回）
@@ -138,6 +174,112 @@ async function _loadCapabilityCardAsync() {
   slot = document.getElementById('dashCapCard');
   if (!slot) return;
   slot.innerHTML = _capabilityCard(capData);
+}
+
+// ── D3：工艺一张图（轻量只读 SVG，进页拉一次，无轮询）──────────────────────────
+async function _loadProcessGraphAsync(taskId, processCode) {
+  var slot = document.getElementById('dashGraphSlot');
+  if (!slot) return;
+  var nodes = [], edges = [], lossMap = {};
+  try {
+    var nr = await window.api.graph.listNodes();
+    nodes = (nr && nr.ok && Array.isArray(nr.data)) ? nr.data.filter(function(n) {
+      return n.is_active && isFinite(parseFloat(String(n.x))) && isFinite(parseFloat(String(n.y)));
+    }) : [];
+    if (processCode) nodes = nodes.filter(function(n) { return n.process_code === processCode; });
+  } catch (e) { nodes = []; }
+  if (!nodes.length) { slot.innerHTML = ''; return; }
+  try {
+    var er = await window.api.graph.listEdges();
+    var allEdges = (er && er.ok && Array.isArray(er.data)) ? er.data : [];
+    var nodeIds = new Set(nodes.map(function(n) { return n.node_id; }));
+    edges = allEdges.filter(function(e) { return nodeIds.has(e.from_node) && nodeIds.has(e.to_node); });
+  } catch (e) { edges = []; }
+  if (taskId) {
+    try {
+      var lr = await window.api.econ.equipmentLoss(taskId);
+      var losses = (lr && lr.ok && Array.isArray(lr.data)) ? lr.data : [];
+      losses.forEach(function(l) { if (l.node_code && l.dailyLossCny != null) lossMap[l.node_code] = l.dailyLossCny; });
+    } catch (e) { /* 无损失数据时静默 */ }
+  }
+  slot = document.getElementById('dashGraphSlot');
+  if (!slot) return;
+  slot.innerHTML = _processGraphSvg(nodes, edges, lossMap);
+}
+
+function _processGraphSvg(nodes, edges, lossMap) {
+  var W = 560, H = 220, PAD = 14, R = 7;
+  var xs = nodes.map(function(n) { return parseFloat(String(n.x || 0)); });
+  var ys = nodes.map(function(n) { return parseFloat(String(n.y || 0)); });
+  var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+  var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+  var rangeX = maxX - minX || 1, rangeY = maxY - minY || 1;
+  function mapX(x) { return PAD + (parseFloat(String(x)) - minX) / rangeX * (W - PAD * 2); }
+  function mapY(y) { return PAD + (parseFloat(String(y)) - minY) / rangeY * (H - PAD * 2); }
+
+  // 节点坐标 map
+  var posMap = {};
+  nodes.forEach(function(n) { posMap[n.node_id] = { x: mapX(n.x), y: mapY(n.y) }; });
+
+  // 经济损失色阶（无损失=灰，损失越大越红）
+  var allLoss = Object.values(lossMap).filter(function(v) { return v > 0; });
+  var maxLoss = allLoss.length ? Math.max.apply(null, allLoss) : 0;
+  function lossColor(nodeCode) {
+    var v = lossMap[nodeCode];
+    if (!v || v <= 0) return 'var(--text-muted)';
+    var ratio = maxLoss > 0 ? Math.min(v / maxLoss, 1) : 0;
+    if (ratio > 0.7) return '#ef4444';
+    if (ratio > 0.3) return '#f59e0b';
+    return '#22c55e';
+  }
+  function lossOpacity(nodeCode) {
+    return lossMap[nodeCode] ? '0.9' : '0.35';
+  }
+
+  // 绘制边
+  var edgesSvg = edges.map(function(e) {
+    var a = posMap[e.from_node], b = posMap[e.to_node];
+    if (!a || !b) return '';
+    return '<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) + '"' +
+      ' stroke="var(--border)" stroke-width="1.2" stroke-opacity="0.5"/>';
+  }).join('');
+
+  // 绘制节点
+  var nodesSvg = nodes.map(function(n) {
+    var p = posMap[n.node_id];
+    if (!p) return '';
+    var code = n.node_code || '';
+    var title = escapeHtml(code + (n.display_name ? ' ' + n.display_name : '') +
+      (lossMap[code] ? ' | 损失 ¥' + parseFloat(String(lossMap[code])).toFixed(0) + '/天' : ''));
+    return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + R + '"' +
+      ' fill="' + lossColor(code) + '" opacity="' + lossOpacity(code) + '"' +
+      ' style="cursor:pointer" onclick="switchPage(\'page-process-graph\')">' +
+      '<title>' + title + '</title>' +
+    '</circle>';
+  }).join('');
+
+  var hasLoss = Object.keys(lossMap).length > 0;
+  var legend = hasLoss
+    ? '<circle cx="8" cy="8" r="5" fill="#22c55e"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('低损')) + '</text>' +
+      '<circle cx="60" cy="8" r="5" fill="#f59e0b"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('中损')) + '</text>' +
+      '<circle cx="112" cy="8" r="5" fill="#ef4444"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('高损')) + '</text>'
+    : '';
+
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">' +
+      '<div style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺一张图')) + '</div>' +
+      '<div style="display:flex;gap:6px">' +
+        '<span class="gw-tag neutral">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
+        '<button class="gw-btn" onclick="switchPage(\'page-process-graph\')">' + icon('maximize-2', { size: 12 }) + ' ' + t('完整图谱') + '</button>' +
+      '</div>' +
+    '</div>' +
+    '<div style="overflow-x:auto">' +
+    '<svg viewBox="0 -20 ' + W + ' ' + (H + 20) + '" width="100%" style="max-height:240px;background:var(--bg-secondary);border-radius:4px">' +
+      (legend ? '<g transform="translate(4,14)">' + legend + '</g>' : '') +
+      '<g transform="translate(0,' + (legend ? 20 : 0) + ')">' + edgesSvg + nodesSvg + '</g>' +
+    '</svg>' +
+    '</div>' +
+  '</div>';
 }
 
 // ── 顶部 KPI 阵列 ─────────────────────────────────────────────────────────────
@@ -240,6 +382,170 @@ function _pipelineCard(tasks) {
   });
   html += '</div></div>';
   return html;
+}
+
+// ── D2：全局场景四域摘要行 ────────────────────────────────────────────────────
+function _sceneSummaryRow(scene) {
+  if (!scene) return '';
+  var cards = [
+    _sceneMiniCard('经营',
+      scene.economics && scene.economics.available ? (
+        scene.economics.latest_snapshot
+          ? _numRoll(_fmt(scene.economics.latest_snapshot.gross_margin || 0))
+          : '<span style="color:var(--text-muted)">—</span>'
+      ) : null,
+      scene.economics && scene.economics.available && (scene.economics.missing_price_count > 0 || scene.economics.missing_binding_count > 0)
+        ? '<span style="color:var(--warning)">' + t('缺价/绑定 {n}', { n: (scene.economics.missing_price_count || 0) + (scene.economics.missing_binding_count || 0) }) + '</span>'
+        : null,
+      'economics', 'page-economics-center'
+    ),
+    _sceneMiniCard('研发放大',
+      scene.scaleup && scene.scaleup.available
+        ? _fmt((scene.scaleup.projects || []).length) + ' ' + t('个项目')
+        : null,
+      scene.scaleup && scene.scaleup.available ? (function() {
+        var oodCnt = (scene.scaleup.projects || []).filter(function(p) { return p.latest_run && p.latest_run.ood; }).length;
+        return oodCnt > 0 ? '<span style="color:var(--warning)">' + t('{n} 项超训练域', { n: oodCnt }) + '</span>' : null;
+      })() : null,
+      'scaleup', 'page-scaleup-center'
+    ),
+    _sceneMiniCard('实验',
+      scene.experiments && scene.experiments.available
+        ? _fmt((scene.experiments.campaigns || []).length) + ' ' + t('个战役')
+        : null,
+      scene.experiments && scene.experiments.available ? (function() {
+        var stopped = (scene.experiments.campaigns || []).filter(function(c) { return c.convergence && c.convergence.should_stop; }).length;
+        return stopped > 0 ? '<span style="color:var(--success)">' + t('{n} 个已收官', { n: stopped }) + '</span>' : null;
+      })() : null,
+      'experiments', 'page-doe-center'
+    ),
+    _sceneMiniCard('安全合规',
+      scene.safety && scene.safety.available
+        ? (scene.safety.unreviewed_hazop_rows || 0) + ' ' + t('行待复核')
+        : null,
+      scene.safety && scene.safety.available && scene.safety.open_moc_requests > 0
+        ? '<span style="color:var(--warning)">' + t('MOC {n} 单未关', { n: scene.safety.open_moc_requests }) + '</span>'
+        : null,
+      'safety', 'page-safety-center'
+    )
+  ];
+  return '<div class="dash-kpi-grid" style="margin-bottom:0">' + cards.join('') + '</div>';
+}
+
+function _sceneMiniCard(titleKey, valueHtml, subHtml, sceneKey, page) {
+  return '<div class="gw-card dash-kpi-card" style="cursor:pointer" onclick="dashSwitchScene(' + gwJsEsc(sceneKey) + ')">' +
+    '<div class="dash-kpi-title">' + escapeHtml(t(titleKey)) + ' ' + icon('chevron-right', { size: 11 }) + '</div>' +
+    '<div class="dash-kpi-value">' + (valueHtml !== null && valueHtml !== undefined ? valueHtml : '<span style="color:var(--text-muted)">—</span>') + '</div>' +
+    (subHtml ? '<div class="dash-kpi-sub">' + subHtml + '</div>' : '') +
+  '</div>';
+}
+
+// ── D2：数字滚动动画（CSS/rAF）─────────────────────────────────────────────────
+function _numRoll(displayText) {
+  // 纯 CSS 自带 tabular-nums，实际数字直接输出即可。
+  // 动画通过初始 opacity:0 + transition 实现淡入滚动效果（无库）。
+  return '<span class="dash-num-roll">' + escapeHtml(String(displayText)) + '</span>';
+}
+
+// ── D2：域场景展开视图 ──────────────────────────────────────────────────────────
+function _sceneDomainView(scene, data) {
+  var back = '<div style="margin-bottom:14px">' +
+    '<button class="gw-btn-outline" onclick="dashSwitchScene(\'global\')">' + icon('arrow-left', { size: 13 }) + ' ' + t('返回总览') + '</button>' +
+  '</div>';
+  if (scene === 'economics') return back + _sceneDomainEconomics(data && data.economics);
+  if (scene === 'scaleup')   return back + _sceneDomainScaleup(data && data.scaleup);
+  if (scene === 'experiments') return back + _sceneDomainExperiments(data && data.experiments);
+  if (scene === 'safety')    return back + _sceneDomainSafety(data && data.safety);
+  return back + '<div class="dash-na">' + t('暂不可用') + '</div>';
+}
+
+function _sceneDomainEconomics(econ) {
+  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-economics-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入经济中心') + '</button>';
+  if (!econ || !econ.available) {
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'dollar-sign', title: t('经济核算数据暂不可用'), reason: t('未安装演示数据或无价格账套，进入经济中心开始配置'), actions: [{ label: t('进入经济中心'), onclick: 'switchPage(\'page-economics-center\')', variant: 'primary' }] }) + '</div>';
+  }
+  var snap = econ.latest_snapshot;
+  var book = econ.active_book;
+  return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">' +
+    '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:700;margin-bottom:8px">' + t('最新任务毛利快照') + '</div>' +
+      (snap ? (
+        '<div class="dash-kpi-value" style="font-size:2em;margin-bottom:6px">' + _numRoll(_fmt(snap.gross_margin)) + '</div>' +
+        '<div class="text-xs text-gray-500">' + escapeHtml(snap.task_code || snap.task_name || '') + ' · ' + escapeHtml(snap.created_at || '') + '</div>'
+      ) : '<div class="dash-na">' + t('暂无核算记录') + '</div>') +
+    '</div>' +
+    '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:700;margin-bottom:8px">' + t('当前价格账套') + '</div>' +
+      (book ? '<div>' + escapeHtml(book.name) + '</div>' : '<div class="dash-na" style="color:var(--warning)">' + t('无激活账套，毛利核算为 0') + '</div>') +
+      '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
+        (econ.missing_price_count > 0 ? '<span class="gw-tag warning">' + t('缺价 {n}', { n: econ.missing_price_count }) + '</span>' : '') +
+        (econ.missing_binding_count > 0 ? '<span class="gw-tag warning">' + t('缺绑定 {n}', { n: econ.missing_binding_count }) + '</span>' : '') +
+      '</div>' +
+    '</div>' +
+  '</div>' +
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
+}
+
+function _sceneDomainScaleup(scaleup) {
+  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-scaleup-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
+  if (!scaleup || !scaleup.available) {
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }] }) + '</div>';
+  }
+  var rows = (scaleup.projects || []).map(function(p) {
+    var run = p.latest_run;
+    var oodTag = run && run.ood ? '<span class="gw-tag danger">' + t('超训练域') + '</span>' : '';
+    var fp = run && run.failure_probability != null ? '<span class="mono-num">' + escapeHtml((parseFloat(run.failure_probability) * 100).toFixed(1)) + '%</span>' : '—';
+    var roi = run && run.roi != null ? '<span class="mono-num">' + escapeHtml(String(parseFloat(run.roi).toFixed(2))) + '</span>' : '—';
+    return '<tr><td>' + escapeHtml(p.name || '') + '</td><td>' + oodTag + '</td><td>' + fp + '</td><td>' + roi + '</td></tr>';
+  }).join('');
+  return '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:700;margin-bottom:10px">' + t('项目列表') + '</div>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('项目名') + '</th><th>OOD</th><th>' + t('失败概率') + '</th><th>ROI</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+  '</div>' +
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
+}
+
+function _sceneDomainExperiments(experiments) {
+  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-doe-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
+  if (!experiments || !experiments.available) {
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无 DOE 战役'), reason: t('在实验设计中心创建第一个战役'), actions: [{ label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'primary' }] }) + '</div>';
+  }
+  var rows = (experiments.campaigns || []).map(function(c) {
+    var conv = c.convergence;
+    var stopped = conv && conv.should_stop;
+    var rounds = conv && Array.isArray(conv.rounds) ? conv.rounds.length : '—';
+    return '<tr><td>' + escapeHtml(c.name || '') + '</td>' +
+      '<td><span class="gw-tag ' + (c.status === 'completed' ? 'success' : '') + '">' + escapeHtml(t(c.status === 'completed' ? '已完成' : '进行中')) + '</span></td>' +
+      '<td class="mono-num">' + escapeHtml(String(rounds)) + '</td>' +
+      '<td>' + (stopped ? '<span class="gw-tag success">' + t('已收官') + '</span>' : '<span class="gw-tag">' + t('推进中') + '</span>') + '</td></tr>';
+  }).join('');
+  return '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:700;margin-bottom:10px">' + t('战役列表') + '</div>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('战役') + '</th><th>' + t('状态') + '</th><th>' + t('轮次') + '</th><th>' + t('收官') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+  '</div>' +
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
+}
+
+function _sceneDomainSafety(safety) {
+  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-safety-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入安全中心') + '</button>';
+  if (!safety || !safety.available) {
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'shield', title: t('安全合规数据暂不可用'), reason: t('在安全合规中心创建 HAZOP 研究开始分析'), actions: [{ label: t('进入安全中心'), onclick: 'switchPage(\'page-safety-center\')', variant: 'primary' }] }) + '</div>';
+  }
+  var hazopColor = safety.unreviewed_hazop_rows > 0 ? 'var(--warning)' : 'var(--success)';
+  var mocColor = safety.open_moc_requests > 0 ? 'var(--warning)' : 'var(--success)';
+  return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">' +
+    '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:700;margin-bottom:8px">' + t('HAZOP 分析行') + '</div>' +
+      '<div class="dash-kpi-value" style="font-size:2em;color:' + hazopColor + '">' + _numRoll(_fmt(safety.unreviewed_hazop_rows || 0)) + '</div>' +
+      '<div class="dash-kpi-sub">' + t('条 AI 预填待专家复核') + '</div>' +
+    '</div>' +
+    '<div class="gw-card" style="padding:14px">' +
+      '<div style="font-weight:700;margin-bottom:8px">' + t('MOC 变更单') + '</div>' +
+      '<div class="dash-kpi-value" style="font-size:2em;color:' + mocColor + '">' + _numRoll(_fmt(safety.open_moc_requests || 0)) + '</div>' +
+      '<div class="dash-kpi-sub">' + t('单未关闭') + '</div>' +
+    '</div>' +
+  '</div>' +
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
 }
 
 // ── 下部三栏：风险与待办 / 知识与系统底座 / 能力解锁进度（各栏内部自滚，整页一屏不滚）─

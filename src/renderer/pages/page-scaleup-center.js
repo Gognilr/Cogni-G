@@ -4,7 +4,7 @@
 // ============================================================
 
 var _scaleupProjectId = null;
-var _scaleupTab = 'levels';
+var _scaleupTab = 'dashboard';
 var _scaleupEconRunId = null;
 var _scaleupRiskRunId = null;
 var _scaleupDiffA = 'lab';
@@ -24,10 +24,8 @@ function _scaleupUnwrap(res) {
   return res;
 }
 
-function _scaleupErr(res, fallback) {
-  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || fallback;
-  return fallback;
-}
+// _scaleupErr → 已下沉为 gwApiErr（ui-components.js R2）
+var _scaleupErr = gwApiErr;
 
 async function ensureScaleupToken() {
   // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
@@ -125,81 +123,397 @@ function _scaleupRenderProjectList(projects) {
   }).join('');
 }
 
+// ── S1 驾驶舱 Tab（V5.1）────────────────────────────────────────────────────
+function _scaleupRenderDashboard(detail) {
+  setTimeout(function() { window.scaleupRenderDashboardBox(detail.id); }, 0);
+  return '<div id="scaleupDashBox" style="padding:8px"><div class="text-gray-500">' + t('加载中…') + '</div></div>';
+}
+
+window.scaleupRenderDashboardBox = async function(projectId) {
+  var box = document.getElementById('scaleupDashBox');
+  if (!box) return;
+  try {
+    var res = await window.api.scaleup.projectSummary(projectId);
+    if (!res || !res.ok || !res.data) {
+      box.innerHTML = '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'info', title: t('项目摘要加载失败') }) + '</div>';
+      return;
+    }
+    box.innerHTML = _scaleupRenderDashboardContent(res.data);
+  } catch (e) {
+    box.innerHTML = '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'info', title: t('驾驶舱加载失败') }) + '</div>';
+  }
+};
+
+function _scaleupRenderDashboardContent(data) {
+  var lc = data.level_completion || {};
+  var run = data.latest_run || null;
+  var pi = data.pi_similarity || null;
+  var top3 = Array.isArray(data.sensitivity_top3) ? data.sensitivity_top3 : [];
+  var available = data.available !== false;
+  var verdict = _scaleupCalcVerdict(available, run, pi);
+  return _scaleupRenderLevelStrip(lc) +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">' +
+      _scaleupRenderVerdictCard(verdict, run) +
+      _scaleupRenderSensTop3(top3) +
+    '</div>' +
+    '<div style="margin-top:12px">' + window.renderPiSimilarityCard(pi) + '</div>';
+}
+
+function _scaleupCalcVerdict(available, run, pi) {
+  if (!available || !run) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('需要至少一次推演记录才能生成综合判定') };
+  var fp = gwParseNum(run.failure_probability);
+  if (fp === null) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('失败概率未计算，补充推演数据后重试') };
+  var piInsufficient = pi && pi.conclusion === 'insufficient' && pi.violated_count > 0;
+  var piWarn = pi && pi.conclusion === 'warn';
+  if (fp > 0.3 || piInsufficient) {
+    return { key: 'hold', label: t('建议暂缓'), cls: 'danger', desc: t('失败概率过高（{pct}%）或 π 相似性不足，建议补充实验数据后再评估', { pct: escapeHtml((fp * 100).toFixed(1)) }) };
+  }
+  if (fp > 0.1 || piWarn) {
+    return { key: 'caution', label: t('谨慎中试'), cls: 'warning', desc: t('失败概率中等（{pct}%），建议控制实验规模并加强过程监控', { pct: escapeHtml((fp * 100).toFixed(1)) }) };
+  }
+  return { key: 'proceed', label: t('建议推进'), cls: 'success', desc: t('失败概率低（{pct}%），π 相似性良好，推进条件基本满足', { pct: escapeHtml((fp * 100).toFixed(1)) }) };
+}
+
+function _scaleupRenderLevelStrip(lc) {
+  var cells = SCALEUP_LEVELS.map(function(lv) {
+    var lvData = lc[lv.key] || {};
+    var pct = gwParseNum(lvData.completion_pct);
+    var bound = lvData.process_code;
+    var barColor = pct !== null ? (pct >= 80 ? 'var(--success)' : pct >= 40 ? 'var(--warning)' : 'var(--danger)') : 'var(--text-muted)';
+    return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);flex:1;min-width:0">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
+        '<b>' + escapeHtml(t(lv.label)) + '</b>' +
+        '<span class="gw-tag ' + (bound ? 'success' : '') + '">' + (bound ? t('已绑定') : t('未绑定')) + '</span>' +
+      '</div>' +
+      (pct !== null
+        ? '<div>' +
+            '<div style="display:flex;justify-content:space-between;font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' +
+              '<span>' + t('完整度') + '</span><span class="mono-num">' + escapeHtml(pct.toFixed(0)) + '%</span>' +
+            '</div>' +
+            '<div style="height:6px;border-radius:3px;background:var(--surface-hover);overflow:hidden">' +
+              '<div style="height:100%;width:' + Math.min(100, pct).toFixed(0) + '%;border-radius:3px;background:' + barColor + '"></div>' +
+            '</div>' +
+          '</div>'
+        : '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('未绑定工艺图谱') + '</div>') +
+      (bound ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(bound) + '</div>' : '') +
+    '</div>';
+  });
+  return '<div style="display:flex;align-items:stretch;gap:0">' +
+    cells[0] +
+    '<div style="display:flex;align-items:center;padding:0 6px;color:var(--text-muted)">' + icon('arrow-right', { size: 16 }) + '</div>' +
+    cells[1] +
+    '<div style="display:flex;align-items:center;padding:0 6px;color:var(--text-muted)">' + icon('arrow-right', { size: 16 }) + '</div>' +
+    cells[2] +
+  '</div>';
+}
+
+function _scaleupRenderVerdictCard(verdict, run) {
+  var fp = run ? gwParseNum(run.failure_probability) : null;
+  var roi = run ? gwParseNum(run.roi) : null;
+  var riskAdj = (fp !== null && roi !== null) ? roi * (1 - fp) : null;
+  var fpCls = fp !== null ? (fp > 0.3 ? 'var(--danger)' : fp > 0.1 ? 'var(--warning)' : 'var(--success)') : '';
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    '<div style="font-weight:700;margin-bottom:12px">' + t('综合判定') + '</div>' +
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">' +
+      '<span class="gw-tag ' + escapeHtml(verdict.cls) + '" style="font-size:1.05em;padding:4px 10px">' + escapeHtml(verdict.label) + '</span>' +
+    '</div>' +
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:12px">' + verdict.desc + '</div>' +
+    '<div class="detail-grid" style="grid-template-columns:1fr 1fr">' +
+      (fp !== null ? '<div class="detail-item"><div class="label">' + t('失败概率') + '</div><div class="value mono-num" style="color:' + fpCls + '">' + escapeHtml((fp * 100).toFixed(1)) + '%</div></div>' : '') +
+      (roi !== null ? '<div class="detail-item"><div class="label">ROI</div><div class="value mono-num">' + escapeHtml((roi * 100).toFixed(1)) + '%</div></div>' : '') +
+      (riskAdj !== null ? '<div class="detail-item"><div class="label">' + t('风险调整收益') + '</div><div class="value mono-num">' + escapeHtml((riskAdj * 100).toFixed(1)) + '%</div></div>' : '') +
+    '</div>' +
+    '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('不替代正式财务核算与工程评估') + '</div>' +
+  '</div>';
+}
+
+function _scaleupRenderSensTop3(top3) {
+  if (!top3 || !top3.length) {
+    return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+      gwEmpty({ icon: 'bar-chart-2', title: t('暂无敏感度数据'), desc: t('需要先完成 Morris 全局敏感度分析') }) +
+    '</div>';
+  }
+  var maxVal = 0;
+  top3.forEach(function(s) { var v = gwParseNum(s.mu_star) || 0; if (v > maxVal) maxVal = v; });
+  if (!maxVal) maxVal = 1;
+  var barColors = ['var(--danger)', 'var(--warning)', 'var(--text-muted)'];
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    '<div style="font-weight:700;margin-bottom:12px">Morris ' + t('敏感度 Top3') + '</div>' +
+    top3.slice(0, 3).map(function(s, i) {
+      var mu = gwParseNum(s.mu_star) || 0;
+      var pct = Math.min(100, (mu / maxVal) * 100);
+      return '<div style="margin-bottom:10px">' +
+        '<div style="display:flex;justify-content:space-between;font-size:calc(12px * var(--font-scale));margin-bottom:3px">' +
+          '<span>' + escapeHtml(s.field_name || s.field_code || '') + '</span>' +
+          '<span class="mono-num">' + escapeHtml(mu.toFixed(4)) + '</span>' +
+        '</div>' +
+        '<div style="height:8px;border-radius:4px;background:var(--surface-hover);overflow:hidden">' +
+          '<div style="height:100%;width:' + pct.toFixed(1) + '%;border-radius:4px;background:' + barColors[i] + '"></div>' +
+        '</div>' +
+      '</div>';
+    }).join('') +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('μ* 越大，该参数对结果影响越显著') + '</div>' +
+  '</div>';
+}
+
+// ── R1-② π 准数结论卡（V5.1，可被 S1 驾驶舱 Tab 复用） ──────────────────────
+window.renderPiSimilarityCard = function(pi) {
+  if (!pi) {
+    return '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'info', title: t('π 数据不可用'), desc: t('需要小试/中试/生产三级均有绑定工艺才能计算 π 准数相似性') }) + '</div>';
+  }
+  var conclusionMap = { pass: { cls: 'success', label: t('通过') }, warn: { cls: 'warning', label: t('偏差告警') }, insufficient: { cls: '', label: t('数据不足') } };
+  var cm = conclusionMap[pi.conclusion] || { cls: '', label: pi.conclusion };
+  var entries = Array.isArray(pi.entries) ? pi.entries : [];
+  var violated = entries.filter(function(e) { return !e.conserved; });
+  var conserved = entries.filter(function(e) { return e.conserved; });
+  return '<div class="gw-card" style="padding:14px">' +
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">' +
+      '<div style="font-weight:800">' + t('π 准数相似性（{from}→{to}）', { from: escapeHtml(pi.from_level || ''), to: escapeHtml(pi.to_level || '') }) + '</div>' +
+      '<span class="gw-tag ' + cm.cls + '">' + escapeHtml(cm.label) + '</span>' +
+      '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('容差 ±{tol}%', { tol: escapeHtml(String(((pi.tolerance || 0.1) * 100).toFixed(0))) }) + '</span>' +
+    '</div>' +
+    '<div style="display:flex;gap:20px;margin-bottom:12px">' +
+      '<div><div class="text-xs text-gray-500">' + t('守恒量纲') + '</div><div class="mono-num" style="font-size:1.2em;color:var(--success)">' + escapeHtml(String(pi.conserved_count || 0)) + '</div></div>' +
+      '<div><div class="text-xs text-gray-500">' + t('违例量纲') + '</div><div class="mono-num" style="font-size:1.2em;color:var(--danger)">' + escapeHtml(String(pi.violated_count || 0)) + '</div></div>' +
+    '</div>' +
+    (violated.length ? '<div style="margin-bottom:10px"><div style="font-weight:600;font-size:calc(12px * var(--font-scale));color:var(--danger);margin-bottom:6px">' + t('违例量纲清单') + '</div>' +
+      '<table class="gw-table w-full text-left" style="font-size:calc(11px * var(--font-scale))"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th>' + t('小试值') + '</th><th>' + t('放大值') + '</th><th>' + t('比率') + '</th></tr></thead><tbody>' +
+      violated.map(function(e) {
+        return '<tr style="color:var(--danger)">' +
+          '<td class="mono-num">' + escapeHtml(e.basis_key || '-') + '</td>' +
+          '<td class="mono-num">' + escapeHtml(e.dimension_key || '-') + '</td>' +
+          '<td class="mono-num">' + escapeHtml(String(e.from_value)) + '</td>' +
+          '<td class="mono-num">' + escapeHtml(String(e.to_value)) + '</td>' +
+          '<td class="mono-num">' + escapeHtml(String((e.ratio || 0).toFixed(3))) + '</td>' +
+        '</tr>';
+      }).join('') + '</tbody></table></div>' : '') +
+    (conserved.length ? '<details style="font-size:calc(11px * var(--font-scale))"><summary style="cursor:pointer;color:var(--text-muted)">' + t('守恒量纲（{n}）', { n: conserved.length }) + '</summary>' +
+      '<table class="gw-table w-full text-left" style="margin-top:4px"><thead><tr><th>' + t('基准') + '</th><th>' + t('量纲') + '</th><th>' + t('比率') + '</th></tr></thead><tbody>' +
+      conserved.map(function(e) {
+        return '<tr style="color:var(--success)">' +
+          '<td class="mono-num">' + escapeHtml(e.basis_key || '-') + '</td>' +
+          '<td class="mono-num">' + escapeHtml(e.dimension_key || '-') + '</td>' +
+          '<td class="mono-num">' + escapeHtml(String((e.ratio || 0).toFixed(3))) + '</td>' +
+        '</tr>';
+      }).join('') + '</tbody></table></details>' : '') +
+    (pi.warnings && pi.warnings.length ? '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + pi.warnings.map(function(w) { return escapeHtml(w); }).join('<br>') + '</div>' : '') +
+  '</div>';
+};
+
+function _scaleupRenderPiTab(detail) {
+  setTimeout(function() { window.scaleupRenderPiBox(detail.id); }, 0);
+  return '<div id="scaleupPiBox" style="padding:8px"><div class="text-gray-500">' + t('加载中…') + '</div></div>';
+}
+
+window.scaleupRenderPiBox = async function(projectId) {
+  var box = document.getElementById('scaleupPiBox');
+  if (!box) return;
+  try {
+    var res = await window.api.scaleup.projectSummary(projectId);
+    var pi = (res && res.ok && res.data) ? res.data.pi_similarity : null;
+    box.innerHTML = window.renderPiSimilarityCard(pi);
+  } catch (e) {
+    box.innerHTML = '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'info', title: t('π 数据加载失败') }) + '</div>';
+  }
+};
+
 function _scaleupRenderDetail(detail, canManage) {
+  var isOp = window.isOperatorRole && window.isOperatorRole();
   var tabs = [
-    { id: 'levels', label: t('三级档案') },
-    { id: 'runs', label: t('推演记录') },
-    { id: 'risk', label: t('风险') },
-    { id: 'topo', label: t('拓扑差异') },
-    { id: 'economy', label: t('经济性') }
+    { key: 'dashboard', label: t('驾驶舱') },
+    { key: 'levels', label: t('三级档案') },
+    { key: 'runs',   label: t('推演记录') },
   ];
-  var tabHtml = tabs.map(function(tb) {
-    return '<button class="gw-btn' + (_scaleupTab === tb.id ? ' primary' : '') + '" onclick="scaleupSwitchTab(\'' + tb.id + '\')">' + escapeHtml(tb.label) + '</button>';
-  }).join('');
+  if (!isOp) tabs.push({ key: 'pi', label: 'π ' + t('相似') });
+  tabs.push(
+    { key: 'risk',   label: t('风险') },
+    { key: 'topo',   label: t('拓扑差异') },
+    { key: 'economy',label: t('经济性') }
+  );
+  // 若当前 tab 已被隐藏（pi 对操作员不可见），跳回 dashboard
+  if (isOp && _scaleupTab === 'pi') _scaleupTab = 'dashboard';
   return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
       '<div style="font-weight:800">' + escapeHtml(detail.name) + '</div>' +
       '<span class="gw-tag">' + escapeHtml(t('单机·非实时')) + '</span>' +
       '<span style="flex:1"></span>' +
-      tabHtml +
+      gwTabs({ tabs: tabs, active: _scaleupTab, onSelect: 'scaleupSwitchTab' }) +
       (canManage ? '<button class="gw-btn-outline" onclick="scaleupDeleteProject(' + detail.id + ')">' + icon('trash', { size: 14 }) + ' ' + t('删除') + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4">' +
-      (_scaleupTab === 'economy' ? _scaleupRenderEconomy(detail, canManage)
+      (_scaleupTab === 'dashboard' ? _scaleupRenderDashboard(detail)
+        : (_scaleupTab === 'economy' ? _scaleupRenderEconomy(detail, canManage)
         : (_scaleupTab === 'topo' ? _scaleupRenderTopo(detail)
         : (_scaleupTab === 'risk' ? _scaleupRenderRisk(detail, canManage)
+        : (_scaleupTab === 'pi' ? _scaleupRenderPiTab(detail)
         : (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage)
-        : _scaleupRenderLevels(detail, canManage))))) +
+        : _scaleupRenderLevels(detail, canManage))))))) +
     '</div>';
 }
 
+function _scaleupLevelCompletePct(row) {
+  if (!row) return 0;
+  var pts = 0;
+  if (row.process_code) pts++;
+  var basis = null;
+  try { basis = row.scale_basis_json ? JSON.parse(row.scale_basis_json) : null; } catch (e) {}
+  if (basis && Object.keys(basis).length > 0) pts++;
+  if (row.dataset_note) pts++;
+  return Math.round(pts / 3 * 100);
+}
+
 function _scaleupRenderLevels(detail, canManage) {
-  return '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">' +
-    SCALEUP_LEVELS.map(function(lv) {
-      var row = detail.levels ? detail.levels[lv.key] : null;
-      return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
-        '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
-          '<div style="font-weight:800">' + escapeHtml(t(lv.label)) + '</div>' +
-          '<span class="gw-tag ' + (row && row.process_code ? 'success' : '') + '">' + (row && row.process_code ? t('已绑定') : t('未绑定')) + '</span>' +
-          '<span style="flex:1"></span>' +
-          (canManage ? '<button class="gw-btn-outline" onclick="scaleupShowLevelModal(\'' + lv.key + '\')">' + icon('link', { size: 14 }) + ' ' + t('绑定图谱') + '</button>' : '') +
-        '</div>' +
-        '<div class="detail-grid" style="grid-template-columns:1fr">' +
-          '<div class="detail-item"><div class="label">' + t('绑定工艺') + '</div><div class="value">' + escapeHtml(row ? (row.process_name || row.process_code || '-') : '-') + '</div></div>' +
-          '<div class="detail-item"><div class="label">' + t('规模基准') + '</div><div class="value mono-num">' + _scaleupBasisText(row ? row.scale_basis_json : null) + '</div></div>' +
-          '<div class="detail-item"><div class="label">' + t('数据状态') + '</div><div class="value">' + escapeHtml(row && row.dataset_note ? row.dataset_note : t('未填写')) + '</div></div>' +
-        '</div>' +
-      '</div>';
-    }).join('') +
+  var cells = SCALEUP_LEVELS.map(function(lv, i) {
+    var row = detail.levels ? detail.levels[lv.key] : null;
+    var pct = _scaleupLevelCompletePct(row);
+    var barColor = pct >= 80 ? 'var(--success)' : pct >= 40 ? 'var(--warning)' : 'var(--danger)';
+    var basisHtml = _scaleupBasisText(row ? row.scale_basis_json : null);
+    return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);flex:1;min-width:0">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
+        '<div style="width:22px;height:22px;border-radius:50%;background:var(--surface-hover);display:flex;align-items:center;justify-content:center;font-size:calc(11px * var(--font-scale));font-weight:700;flex-shrink:0">' + (i + 1) + '</div>' +
+        '<div style="font-weight:800">' + escapeHtml(t(lv.label)) + '</div>' +
+        '<span class="gw-tag ' + (row && row.process_code ? 'success' : '') + '">' + (row && row.process_code ? t('已绑定') : t('未绑定')) + '</span>' +
+        '<span style="flex:1"></span>' +
+        (canManage ? '<button class="gw-btn-outline" onclick="scaleupShowLevelModal(\'' + lv.key + '\')">' + icon('edit-2', { size: 13 }) + ' ' + t('编辑') + '</button>' : '') +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' +
+        '<span>' + t('完整度') + '</span><span class="mono-num">' + pct + '%</span>' +
+      '</div>' +
+      '<div style="height:5px;border-radius:3px;background:var(--surface-hover);overflow:hidden;margin-bottom:12px">' +
+        '<div style="height:100%;width:' + pct + '%;border-radius:3px;background:' + barColor + '"></div>' +
+      '</div>' +
+      '<div class="detail-grid" style="grid-template-columns:1fr">' +
+        '<div class="detail-item"><div class="label">' + t('绑定工艺') + '</div><div class="value">' + escapeHtml(row ? (row.process_name || row.process_code || '-') : '-') + '</div></div>' +
+        '<div class="detail-item"><div class="label">' + t('规模基准') + '</div><div class="value mono-num" style="line-height:1.8">' + basisHtml + '</div></div>' +
+        '<div class="detail-item"><div class="label">' + t('数据状态') + '</div><div class="value">' + escapeHtml(row && row.dataset_note ? row.dataset_note : t('未填写')) + '</div></div>' +
+      '</div>' +
+    '</div>';
+  });
+  return '<div style="display:flex;align-items:stretch;gap:0">' +
+    cells[0] +
+    '<div style="display:flex;align-items:center;padding:0 6px;color:var(--text-muted)">' + icon('arrow-right', { size: 16 }) + '</div>' +
+    cells[1] +
+    '<div style="display:flex;align-items:center;padding:0 6px;color:var(--text-muted)">' + icon('arrow-right', { size: 16 }) + '</div>' +
+    cells[2] +
   '</div>';
 }
 
 function _scaleupRenderRuns(detail, canManage) {
   var levelOptions = SCALEUP_LEVELS.map(function(lv) { return '<option value="' + lv.key + '">' + t(lv.label) + '</option>'; }).join('');
-  var html = '<div style="display:grid;grid-template-columns:360px 1fr;gap:12px">' +
-    '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
-      '<div style="font-weight:700;margin-bottom:10px">' + t('发起放大推演') + '</div>' +
-      '<div class="form-group"><label class="form-label">' + t('从级别') + '</label><select id="suFrom" class="gw-select" style="width:100%">' + levelOptions + '</select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('到级别') + '</label><select id="suTo" class="gw-select" style="width:100%"><option value="pilot">' + t('中试') + '</option><option value="prod">' + t('生产') + '</option></select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('目标工况 JSON') + '</label><textarea id="suPoint" class="form-textarea" style="height:110px" placeholder="{&quot;temp&quot;: 120}"></textarea></div>' +
+  var html = '<div style="display:grid;grid-template-columns:400px 1fr;gap:12px">' +
+    '<div class="gw-card" style="padding:14px;border:1px solid var(--border);display:flex;flex-direction:column">' +
+      '<div style="font-weight:700;margin-bottom:10px">' + t('放大推演向导') + '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('从级别') + '</label>' +
+        '<select id="suFrom" class="gw-select" style="width:100%" onchange="scaleupLoadTargetFields()">' + levelOptions + '</select>' +
+      '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('到级别') + '</label>' +
+        '<select id="suTo" class="gw-select" style="width:100%"><option value="pilot">' + t('中试') + '</option><option value="prod">' + t('生产') + '</option></select>' +
+      '</div>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">' +
+        '<label class="form-label" style="margin:0">' + t('目标工况') + '</label>' +
+        '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupFillCurrentValues()">' + icon('copy', { size: 12 }) + ' ' + t('使用当前值填充') + '</button>' +
+      '</div>' +
+      '<div id="suPointTable" style="flex:1;overflow-y:auto;max-height:240px;margin-bottom:10px;border:1px solid var(--border);border-radius:6px">' +
+        '<div class="text-gray-500" style="padding:12px;font-size:calc(12px * var(--font-scale))">' + t('选择从级别后自动加载字段') + '</div>' +
+      '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('推演结果必须显示置信区间；超训练域会以 OOD 警示展示。') + '</div>' +
       (canManage ? '<button class="gw-btn primary" onclick="scaleupRun()">' + icon('play', { size: 14 }) + ' ' + t('开始推演') + '</button>' : '') +
     '</div>' +
     '<div id="scaleupRunsBox">' + t('加载中…') + '</div>' +
   '</div>';
-  setTimeout(function() { scaleupRenderRunsBox(detail.id); }, 0);
+  setTimeout(function() {
+    scaleupRenderRunsBox(detail.id);
+    scaleupLoadTargetFields();
+  }, 0);
   return html;
 }
+
+window.scaleupLoadTargetFields = async function() {
+  var fromSel = document.getElementById('suFrom');
+  var box = document.getElementById('suPointTable');
+  if (!fromSel || !box) return;
+  var fromLevel = fromSel.value;
+  if (!_scaleupProjectId) return;
+  box.innerHTML = '<div class="text-gray-500" style="padding:12px;font-size:calc(12px * var(--font-scale))">' + t('加载中…') + '</div>';
+  try {
+    var res = await window.api.scaleup.getLevelCurrentValues(_scaleupProjectId, fromLevel);
+    var data = _scaleupUnwrap(res);
+    if (!data || !Array.isArray(data.fields) || !data.fields.length) {
+      box.innerHTML = '<div style="padding:12px;font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('该级别暂无历史任务数据，可跳过字段直接推演') + '</div>';
+      return;
+    }
+    box.innerHTML = _scaleupRenderTargetTable(data.fields);
+  } catch (e) {
+    box.innerHTML = '<div style="padding:12px;font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('字段加载失败，可手动输入') + '</div>';
+  }
+};
+
+function _scaleupRenderTargetTable(fields) {
+  return '<table style="width:100%;border-collapse:collapse;font-size:calc(11px * var(--font-scale))">' +
+    '<thead><tr style="background:var(--surface-hover)">' +
+      '<th style="padding:6px 8px;text-align:left;font-weight:600;white-space:nowrap">' + t('字段') + '</th>' +
+      '<th style="padding:6px 8px;text-align:right;font-weight:600;white-space:nowrap">' + t('当前值') + '</th>' +
+      '<th style="padding:6px 8px;text-align:center;font-weight:600;white-space:nowrap">' + t('推演值') + '</th>' +
+      '<th style="padding:6px 8px;text-align:left;font-weight:600;white-space:nowrap">' + t('单位') + '</th>' +
+    '</tr></thead><tbody>' +
+    fields.map(function(f) {
+      var minMax = '';
+      var hasMin = f.min_value !== null && f.min_value !== undefined;
+      var hasMax = f.max_value !== null && f.max_value !== undefined;
+      if (hasMin || hasMax) {
+        minMax = ' <span style="color:var(--text-muted)">(' + (hasMin ? escapeHtml(String(f.min_value)) : '') + '~' + (hasMax ? escapeHtml(String(f.max_value)) : '') + ')</span>';
+      }
+      return '<tr style="border-top:1px solid var(--border)">' +
+        '<td style="padding:5px 8px;white-space:nowrap">' + escapeHtml(f.field_name || f.field_code) + minMax + '</td>' +
+        '<td style="padding:5px 8px;text-align:right;color:var(--text-muted)" class="mono-num" data-current="' + escapeHtml(String(f.value != null ? f.value : '')) + '">' + (f.value != null ? escapeHtml(String(f.value)) : '-') + '</td>' +
+        '<td style="padding:3px 6px">' +
+          '<input type="number" class="form-input" data-fc="' + escapeHtml(f.field_code) + '"' +
+            (hasMin ? ' min="' + escapeHtml(String(f.min_value)) + '"' : '') +
+            (hasMax ? ' max="' + escapeHtml(String(f.max_value)) + '"' : '') +
+            ' style="width:90px;padding:3px 6px">' +
+        '</td>' +
+        '<td style="padding:5px 8px;color:var(--text-muted)">' + escapeHtml(f.unit || '') + '</td>' +
+      '</tr>';
+    }).join('') +
+  '</tbody></table>';
+}
+
+window.scaleupFillCurrentValues = function() {
+  var box = document.getElementById('suPointTable');
+  if (!box) return;
+  box.querySelectorAll('td[data-current]').forEach(function(td) {
+    var cur = td.getAttribute('data-current');
+    var row = td.parentElement;
+    var input = row ? row.querySelector('input[data-fc]') : null;
+    if (input && cur !== '') input.value = cur;
+  });
+};
 
 window.scaleupRenderRunsBox = async function(projectId) {
   var box = document.getElementById('scaleupRunsBox');
   if (!box) return;
-  var runs = [];
-  try { runs = _scaleupUnwrap(await window.api.scaleup.listRuns(projectId)) || []; } catch (e) { runs = []; }
+  var runs = [], pi = null;
+  try {
+    var results = await Promise.all([
+      window.api.scaleup.listRuns(projectId),
+      window.api.scaleup.projectSummary(projectId)
+    ]);
+    runs = _scaleupUnwrap(results[0]) || [];
+    pi = (results[1] && results[1].ok && results[1].data) ? results[1].data.pi_similarity : null;
+  } catch (e) { runs = []; }
+  var piBanner = '';
+  if (pi && pi.conclusion !== 'pass') {
+    var bannerCls = pi.conclusion === 'warn' ? 'warning' : '';
+    var bannerMsg = pi.conclusion === 'warn'
+      ? t('π 准数相似性告警：{n} 个量纲违例，建议切换到"π 相似"标签查看详情', { n: escapeHtml(String(pi.violated_count || 0)) })
+      : t('π 准数数据不足，无法判断相似性');
+    piBanner = '<div class="gw-tag ' + bannerCls + '" style="display:block;padding:8px 12px;margin-bottom:10px;border-radius:6px">' +
+      window.icon('triangle-alert', { size: 14 }) + ' ' + bannerMsg + '</div>';
+  }
   if (!runs.length) {
-    box.innerHTML = '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无推演记录') }) + '</div>';
+    box.innerHTML = piBanner + '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无推演记录') }) + '</div>';
     return;
   }
-  box.innerHTML = runs.map(function(run) {
+  box.innerHTML = piBanner + runs.map(function(run) {
     var pred = {};
     try { pred = run.predict_json ? JSON.parse(run.predict_json) : {}; } catch (e) { pred = {}; }
     var cards = Object.keys(pred).map(function(fc) {
@@ -284,6 +598,7 @@ window.scaleupRenderTopoResult = function(data) {
   }).join('');
 
   var noDiff = !(data.nodes && data.nodes.length) && !(data.edges && data.edges.length);
+  var svgHtml = _scaleupTopoSvg(data);
 
   return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
     '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
@@ -292,6 +607,7 @@ window.scaleupRenderTopoResult = function(data) {
       '<span class="gw-tag">' + t('管线') + ' +' + (s.edge_added || 0) + ' / -' + (s.edge_removed || 0) + ' / ~' + (s.edge_changed || 0) + '</span>' +
     '</div>' +
     (warnings ? '<div style="margin-bottom:12px">' + warnings + '</div>' : '') +
+    svgHtml +
     (noDiff ? '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('两级拓扑一致（在位号可对比范围内）') + '</div>' :
       ('<div style="font-weight:700;margin:8px 0">' + t('节点差异') + '</div>' +
         (nodeRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无节点差异') + '</div>') +
@@ -299,6 +615,72 @@ window.scaleupRenderTopoResult = function(data) {
         (edgeRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无管线差异') + '</div>'))) +
   '</div>';
 };
+
+function _scaleupTopoSvg(data) {
+  var allNodes = data.__allNodes || [];
+  if (!allNodes.length) return '';
+  var pcA = data.process_a || '';
+  var pcB = data.process_b || '';
+  if (!pcA && !pcB) return '';
+
+  // 过滤出两个工艺的节点（含 node_code）
+  var nodesA = allNodes.filter(function(n) { return n.process_code === pcA && n.node_code; });
+  var nodesB = allNodes.filter(function(n) { return n.process_code === pcB && n.node_code; });
+  var allPosNodes = nodesA.concat(nodesB);
+  if (!allPosNodes.length) return '';
+
+  // 构建 diff status map：node_code → 'added'|'removed'|'changed'|null
+  var diffMap = {};
+  (data.nodes || []).forEach(function(nd) { diffMap[nd.node_code] = nd.status; });
+
+  // SVG 坐标归一化（[0..W] × [0..H]）
+  var W = 480, H = 180, PAD = 18, R = 6;
+  var xs = allPosNodes.map(function(n) { return parseFloat(String(n.x || 0)); });
+  var ys = allPosNodes.map(function(n) { return parseFloat(String(n.y || 0)); });
+  var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+  var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+  var rangeX = maxX - minX || 1, rangeY = maxY - minY || 1;
+  function mapX(x) { return PAD + (parseFloat(String(x)) - minX) / rangeX * (W - PAD * 2); }
+  function mapY(y) { return PAD + (parseFloat(String(y)) - minY) / rangeY * (H - PAD * 2); }
+
+  var colorMap = { added: '#22c55e', removed: '#ef4444', changed: '#f59e0b' };
+  var circles = '';
+  var seenCodes = {};
+
+  // 先画 A 节点（较浅）
+  nodesA.forEach(function(n) {
+    if (seenCodes[n.node_code]) return;
+    seenCodes[n.node_code] = 1;
+    var st = diffMap[n.node_code];
+    var fill = st ? colorMap[st] : 'var(--text-muted)';
+    var opacity = st ? '1' : '0.3';
+    circles += '<circle cx="' + mapX(n.x).toFixed(1) + '" cy="' + mapY(n.y).toFixed(1) + '" r="' + R + '" fill="' + fill + '" opacity="' + opacity + '">' +
+      '<title>' + escapeHtml(n.node_code + (n.display_name ? ' ' + n.display_name : '') + (st ? ' [' + st + ']' : '')) + '</title></circle>';
+  });
+  // B 节点中仅 added 的（removed 已在 A 中画）
+  nodesB.forEach(function(n) {
+    if (seenCodes[n.node_code]) return;
+    seenCodes[n.node_code] = 1;
+    var st = diffMap[n.node_code];
+    var fill = st ? colorMap[st] : 'var(--text-muted)';
+    var opacity = st ? '1' : '0.3';
+    circles += '<circle cx="' + mapX(n.x).toFixed(1) + '" cy="' + mapY(n.y).toFixed(1) + '" r="' + R + '" fill="' + fill + '" opacity="' + opacity + '">' +
+      '<title>' + escapeHtml(n.node_code + (n.display_name ? ' ' + n.display_name : '') + (st ? ' [' + st + ']' : '')) + '</title></circle>';
+  });
+
+  var legend =
+    '<circle cx="8" cy="8" r="5" fill="#22c55e"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('新增')) + '</text>' +
+    '<circle cx="60" cy="8" r="5" fill="#ef4444"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('缺失')) + '</text>' +
+    '<circle cx="112" cy="8" r="5" fill="#f59e0b"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('变化')) + '</text>' +
+    '<circle cx="160" cy="8" r="5" fill="var(--text-muted)" opacity="0.4"/><text x="168" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('无差异')) + '</text>';
+
+  return '<div style="margin-bottom:12px;overflow-x:auto">' +
+    '<svg viewBox="0 -20 ' + W + ' ' + (H + 20) + '" width="100%" style="max-height:220px;border:1px solid var(--border);border-radius:4px;background:var(--bg-secondary)">' +
+      '<g transform="translate(0,16)">' + legend + '</g>' +
+      '<g transform="translate(0,20)">' + circles + '</g>' +
+    '</svg>' +
+  '</div>';
+}
 
 function _scaleupLevelLabel(key) {
   var lv = SCALEUP_LEVELS.find(function(x) { return x.key === key; });
@@ -310,10 +692,14 @@ window.scaleupRunDiff = async function() {
   var b = (document.getElementById('suDiffB') || {}).value || 'prod';
   if (a === b) { showToast(t('请选择两个不同级别'), 'error'); return; }
   _scaleupDiffA = a; _scaleupDiffB = b;
-  var res = await window.api.scaleup.diffTopology(_scaleupProjectId, a, b);
-  var data = _scaleupUnwrap(res);
-  if (!data) { showToast(_scaleupErr(res, t('拓扑对比失败')), 'error'); return; }
+  var diffRes = window.api.scaleup.diffTopology(_scaleupProjectId, a, b);
+  var nodesRes = window.api.graph.listNodes();
+  var results = await Promise.all([diffRes, nodesRes]);
+  var data = _scaleupUnwrap(results[0]);
+  if (!data) { showToast(_scaleupErr(results[0], t('拓扑对比失败')), 'error'); return; }
+  var allNodes = (results[1] && results[1].ok && Array.isArray(results[1].data)) ? results[1].data : [];
   data.__project = _scaleupProjectId;
+  data.__allNodes = allNodes;
   _scaleupDiffData = data;
   var box = document.getElementById('scaleupTopoBox');
   if (box) box.innerHTML = scaleupRenderTopoResult(data);
@@ -333,8 +719,16 @@ function _scaleupRiskFmtPct(v) {
 window.scaleupRenderRiskBox = async function(projectId, canManage) {
   var box = document.getElementById('scaleupRiskBox');
   if (!box) return;
-  var runs = [];
-  try { runs = _scaleupUnwrap(await window.api.scaleup.listRuns(projectId)) || []; } catch (e) { runs = []; }
+  var runs = [], morrisTop3 = [];
+  try {
+    var results = await Promise.all([
+      window.api.scaleup.listRuns(projectId),
+      window.api.scaleup.projectSummary(projectId)
+    ]);
+    runs = _scaleupUnwrap(results[0]) || [];
+    var summaryData = (results[1] && results[1].ok && results[1].data) ? results[1].data : null;
+    morrisTop3 = (summaryData && Array.isArray(summaryData.sensitivity_top3)) ? summaryData.sensitivity_top3 : [];
+  } catch (e) { runs = []; }
   if (!runs.length) {
     box.innerHTML = '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'shield-alert', title: t('暂无可评估推演记录'), desc: t('先在推演记录中完成一次放大推演') }) + '</div>';
     return;
@@ -370,15 +764,32 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('失败概率为不确定性合成估计，设备越限为筛查提示，均非确定判定；请结合物理复核。') + '</div>' +
       (canManage ? '<button class="gw-btn primary" onclick="scaleupAssessRisk()">' + icon('shield-alert', { size: 14 }) + ' ' + t('评估风险') + '</button>' : '') +
     '</div>' +
-    '<div>' + (risk ? scaleupRenderRiskResult(risk) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
+    '<div>' + (risk ? scaleupRenderRiskResult(risk, morrisTop3) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
   '</div>';
 };
 
-window.scaleupRenderRiskResult = function(risk) {
-  var fp = parseFloat(String(risk.failure_probability));
-  var fpCls = fp >= 0.5 ? 'danger' : (fp >= 0.2 ? 'warning' : 'success');
-  var basis = (risk.failure_basis || []).map(function(b) { return escapeHtml(b); }).join(' · ');
+function _scaleupFpGauge(fp) {
+  var pct = isFinite(fp) ? Math.max(0, Math.min(1, fp)) : 0;
+  var r = 40, arc = Math.PI * r;
+  var filled = arc * pct;
+  var color = fp >= 0.3 ? 'var(--danger)' : fp >= 0.1 ? 'var(--warning)' : 'var(--success)';
+  return '<svg width="120" height="70" viewBox="0 0 120 70" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+    '<path d="M20,55 A40,40 0 0,1 100,55" stroke="var(--surface-hover)" stroke-width="8" stroke-linecap="round" fill="none"/>' +
+    '<path d="M20,55 A40,40 0 0,1 100,55" stroke="' + color + '" stroke-width="8" stroke-linecap="round" fill="none"' +
+      ' stroke-dasharray="' + filled.toFixed(1) + ' ' + arc.toFixed(1) + '"/>' +
+    '<text x="60" y="50" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">' + (pct * 100).toFixed(1) + '%</text>' +
+    '<text x="60" y="65" text-anchor="middle" font-size="9" fill="var(--text-muted)">' + escapeHtml(t('失败概率')) + '</text>' +
+  '</svg>';
+}
 
+window.scaleupRenderRiskResult = function(risk, morrisTop3) {
+  var fp = parseFloat(String(risk.failure_probability));
+  var fpValid = isFinite(fp);
+  var basis = (risk.failure_basis || []).map(function(b) { return escapeHtml(b); }).join(' · ');
+  var hasLoss = risk.expected_loss_cny != null;
+  var top3 = Array.isArray(morrisTop3) ? morrisTop3 : [];
+
+  // 目标越界风险表
   var boundaryRows = (risk.target_boundary_risks || []).map(function(r) {
     var ciBadge = window.renderCIBadge ? window.renderCIBadge(r.mean, r.ci_low, r.ci_high, { decimals: 4 }) :
       ('<span class="mono-num">' + escapeHtml(String(r.mean)) + '</span>');
@@ -392,18 +803,52 @@ window.scaleupRenderRiskResult = function(risk) {
     '</tr>';
   }).join('');
 
+  // 设备越限交通灯表
   var eqRows = (risk.equipment_risks || []).map(function(f) {
-    return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">' +
-      '<span class="gw-tag ' + (f.severity === 'critical' ? 'danger' : 'warning') + '">' + escapeHtml(f.severity === 'critical' ? t('越限') : t('临界')) + '</span>' +
+    var isCrit = f.severity === 'critical';
+    var lightIcon = isCrit
+      ? '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--danger);margin-right:4px"></span>'
+      : '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--warning);margin-right:4px"></span>';
+    return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)">' +
+      lightIcon +
+      '<span class="gw-tag ' + (isCrit ? 'danger' : 'warning') + '">' + escapeHtml(isCrit ? t('越限') : t('临界')) + '</span>' +
       '<span class="mono-num">' + escapeHtml(f.field_code) + '</span>' +
       '<span style="flex:1;font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.note) + '</span>' +
     '</div>';
   }).join('');
 
-  var sensRows = (risk.sensitivity || []).map(function(s) {
-    return '<tr><td class="mono-num">#' + s.rank + '</td><td class="mono-num">' + escapeHtml(s.field_code) + '</td>' +
-      '<td class="mono-num">' + escapeHtml(String(s.base_value)) + '</td><td class="mono-num">' + _scaleupRiskFmtPct(s.swing) + '</td></tr>';
-  }).join('');
+  // Morris Tornado
+  var tornadoHtml = '';
+  if (top3.length) {
+    var maxMu = 0;
+    top3.forEach(function(s) { var v = gwParseNum(s.mu_star) || 0; if (v > maxMu) maxMu = v; });
+    if (!maxMu) maxMu = 1;
+    var barColors = ['var(--danger)', 'var(--warning)', 'var(--text-muted)'];
+    tornadoHtml = '<div style="font-weight:700;margin:14px 0 8px">Morris ' + t('敏感度 Top3') + ' <span class="gw-tag">' + t('全局') + '</span></div>' +
+      top3.slice(0, 3).map(function(s, i) {
+        var mu = gwParseNum(s.mu_star) || 0;
+        var pct = Math.min(100, (mu / maxMu) * 100);
+        return '<div style="margin-bottom:8px">' +
+          '<div style="display:flex;justify-content:space-between;font-size:calc(12px * var(--font-scale));margin-bottom:3px">' +
+            '<span>' + escapeHtml(s.field_name || s.field_code || '') + '</span>' +
+            '<span class="mono-num">μ*=' + escapeHtml(mu.toFixed(4)) + '</span>' +
+          '</div>' +
+          '<div style="height:8px;border-radius:4px;background:var(--surface-hover);overflow:hidden">' +
+            '<div style="height:100%;width:' + pct.toFixed(1) + '%;border-radius:4px;background:' + barColors[i] + '"></div>' +
+          '</div>' +
+        '</div>';
+      }).join('') +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('μ* 越大，该参数对结果影响越显著') + '</div>';
+  } else {
+    // 回退到 1D 参数敏感度
+    var sensRows = (risk.sensitivity || []).map(function(s) {
+      return '<tr><td class="mono-num">#' + s.rank + '</td><td class="mono-num">' + escapeHtml(s.field_code) + '</td>' +
+        '<td class="mono-num">' + escapeHtml(String(s.base_value)) + '</td><td class="mono-num">' + _scaleupRiskFmtPct(s.swing) + '</td></tr>';
+    }).join('');
+    tornadoHtml = '<div style="font-weight:700;margin:14px 0 4px">' + t('参数敏感度') + (risk.sensitivity_available ? '' : ' <span class="gw-tag">' + t('未运行') + '</span>') + '</div>' +
+      (sensRows ? '<table class="data-table" style="width:100%"><thead><tr><th>' + t('排名') + '</th><th>' + t('字段') + '</th><th>' + t('基准值') + '</th><th>' + t('最大摆幅') + '</th></tr></thead><tbody>' + sensRows + '</tbody></table>'
+        : '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未勾选敏感度字段或 ML 离线') + '</div>');
+  }
 
   var warnings = (risk.warnings || []).map(function(w) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
@@ -411,25 +856,27 @@ window.scaleupRenderRiskResult = function(risk) {
 
   return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
     (window.renderOODBanner ? window.renderOODBanner(risk.ml_ood ? 'out_of_dist' : 'in_dist') : '') +
-    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
-      '<div style="font-weight:800">' + t('风险评估结果') + '</div>' +
-      '<span class="gw-tag ' + fpCls + '">' + t('失败概率') + ' ' + _scaleupRiskFmtPct(risk.failure_probability) + '</span>' +
-      '<span style="flex:1"></span>' +
-      '<span class="mono-num text-gray-500">#' + escapeHtml(String(risk.run_id || '-')) + '</span>' +
+    // 顶部：仪表盘 + 关键指标
+    '<div style="display:flex;align-items:flex-start;gap:16px;margin-bottom:12px">' +
+      (fpValid ? _scaleupFpGauge(fp) : '') +
+      '<div style="flex:1">' +
+        '<div style="font-weight:800;margin-bottom:6px">' + t('风险评估结果') + ' <span class="mono-num text-gray-500" style="font-weight:400">#' + escapeHtml(String(risk.run_id || '-')) + '</span></div>' +
+        (basis ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('依据') + '：' + basis + '</div>' : '') +
+        '<div class="detail-grid" style="grid-template-columns:1fr 1fr">' +
+          '<div class="detail-item"><div class="label">' + t('单次试验成本') + '</div><div class="value mono-num">' + (risk.trial_cost_cny == null ? '-' : _scaleupFmtMoney(risk.trial_cost_cny, 'CNY')) + '</div></div>' +
+          (hasLoss ? '<div class="detail-item" style="border:1px solid var(--danger);border-radius:6px;padding:4px 8px"><div class="label">' + t('预期损失') + '</div><div class="value mono-num" style="color:var(--danger)">' + _scaleupFmtMoney(risk.expected_loss_cny, 'CNY') + '</div></div>' : '') +
+        '</div>' +
+      '</div>' +
     '</div>' +
-    (basis ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:12px">' + t('依据') + '：' + basis + '</div>' : '') +
-    '<div class="detail-grid" style="margin-bottom:12px">' +
-      '<div class="detail-item"><div class="label">' + t('单次试验成本') + '</div><div class="value mono-num">' + (risk.trial_cost_cny == null ? '-' : _scaleupFmtMoney(risk.trial_cost_cny, 'CNY')) + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + t('预期损失') + '</div><div class="value mono-num">' + (risk.expected_loss_cny == null ? '-' : _scaleupFmtMoney(risk.expected_loss_cny, 'CNY')) + '</div></div>' +
-    '</div>' +
+    // 目标越界风险
     '<div style="font-weight:700;margin:8px 0">' + t('目标越界风险') + '</div>' +
     '<table class="data-table" style="width:100%"><thead><tr><th>' + t('目标字段') + '</th><th>' + t('预测（均值·CI）') + '</th><th>' + t('物理极值') + '</th><th>' + t('越界尾概率') + '</th></tr></thead><tbody>' +
       (boundaryRows || '<tr><td colspan="4" class="text-gray-500">' + t('无目标') + '</td></tr>') + '</tbody></table>' +
-    '<div style="font-weight:700;margin:12px 0 4px">' + t('设备越限筛查') + '</div>' +
+    // 设备越限交通灯
+    '<div style="font-weight:700;margin:14px 0 6px">' + t('设备越限筛查') + '</div>' +
       (eqRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未发现设备/管线/物质安全越限') + '</div>') +
-    '<div style="font-weight:700;margin:12px 0 4px">' + t('参数敏感度') + (risk.sensitivity_available ? '' : ' <span class="gw-tag">' + t('未运行') + '</span>') + '</div>' +
-      (sensRows ? '<table class="data-table" style="width:100%"><thead><tr><th>' + t('排名') + '</th><th>' + t('字段') + '</th><th>' + t('基准值') + '</th><th>' + t('最大摆幅') + '</th></tr></thead><tbody>' + sensRows + '</tbody></table>'
-        : '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未勾选敏感度字段或 ML 离线') + '</div>') +
+    // Morris Tornado
+    tornadoHtml +
     (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
   '</div>';
 };
@@ -502,14 +949,30 @@ window.scaleupRenderEconomyBox = async function(projectId, canManage) {
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('边际估算，不替代财务核算；价格、成本和毛利仅本地留存。') + '</div>' +
       (canManage ? '<button class="gw-btn primary" onclick="scaleupAssessEcon()">' + icon('calculator', { size: 14 }) + ' ' + t('评估经济性') + '</button>' : '') +
     '</div>' +
-    '<div>' + (econ ? scaleupRenderEconResult(econ) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'bar-chart-3', title: t('暂无经济性评估'), desc: t('选择推演记录并点击评估经济性') }) + '</div>') + '</div>' +
+    (function() {
+      var risk = null;
+      try { risk = selectedRun.risk_json ? JSON.parse(selectedRun.risk_json) : null; } catch (e) {}
+      var fp = (risk && risk.failure_probability != null) ? gwParseNum(risk.failure_probability) : null;
+      return '<div>' + (econ ? scaleupRenderEconResult(econ, fp) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'bar-chart-3', title: t('暂无经济性评估'), desc: t('选择推演记录并点击评估经济性') }) + '</div>') + '</div>';
+    }())+
   '</div>';
 };
 
-window.scaleupRenderEconResult = function(econ) {
+window.scaleupRenderEconResult = function(econ, fp) {
   var calc = econ.calc || {};
   var currency = calc.currency || 'CNY';
-  var deltaCls = parseFloat(String(econ.vsCurrentMargin)) >= 0 ? 'success' : 'danger';
+  var vsMargin = gwParseNum(econ.vsCurrentMargin);
+  var deltaCls = (vsMargin !== null && vsMargin >= 0) ? 'success' : 'danger';
+  var roi = gwParseNum(econ.roi);
+  // 风险调整收益（S5）= vsCurrentMargin × (1 - failure_probability)
+  var riskAdj = (fp !== null && vsMargin !== null) ? vsMargin * (1 - fp) : null;
+  // 结论徽标
+  var verdict = null;
+  if (roi !== null && fp !== null) {
+    if (fp > 0.3 || (vsMargin !== null && vsMargin < 0)) verdict = { cls: 'danger', label: t('建议暂缓') };
+    else if (fp > 0.1) verdict = { cls: 'warning', label: t('谨慎评估') };
+    else verdict = { cls: 'success', label: t('经济性良好') };
+  }
   var warnings = (econ.warnings || []).map(function(w) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
   }).join('');
@@ -517,6 +980,7 @@ window.scaleupRenderEconResult = function(econ) {
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
       '<div style="font-weight:800">' + t('放大级经济结果') + '</div>' +
       '<span class="gw-tag">' + escapeHtml(currency) + '</span>' +
+      (verdict ? '<span class="gw-tag ' + escapeHtml(verdict.cls) + '">' + escapeHtml(verdict.label) + '</span>' : '') +
       '<span style="flex:1"></span>' +
       '<span class="mono-num text-gray-500">#' + escapeHtml(String(econ.run_id || '-')) + '</span>' +
     '</div>' +
@@ -529,8 +993,10 @@ window.scaleupRenderEconResult = function(econ) {
       '<div class="detail-item"><div class="label">' + t('对照差额') + '</div><div class="value mono-num"><span class="gw-tag ' + deltaCls + '">' + _scaleupFmtMoney(econ.vsCurrentMargin, currency) + '</span></div></div>' +
       '<div class="detail-item"><div class="label">ROI</div><div class="value mono-num">' + _scaleupFmtRatio(econ.roi) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('回收期提示') + '</div><div class="value">' + escapeHtml(econ.paybackHint || '-') + '</div></div>' +
+      (riskAdj !== null ? '<div class="detail-item" style="grid-column:1/-1"><div class="label">' + t('风险调整收益') + ' <span class="gw-tag">' + t('= 对照差额 × (1 − 失败概率)') + '</span></div><div class="value mono-num" style="color:' + (riskAdj >= 0 ? 'var(--success)' : 'var(--danger)') + '">' + _scaleupFmtMoney(riskAdj, currency) + '</div></div>' : '') +
     '</div>' +
-    (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
+    '<div style="margin-top:12px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('不替代正式财务核算与工程评估') + '</div>' +
+    (warnings ? '<div style="margin-top:8px">' + warnings + '</div>' : '') +
   '</div>';
 };
 
@@ -579,7 +1045,8 @@ window.scaleupShowLevelModal = async function(level) {
     return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
   }).join('');
   var label = SCALEUP_LEVELS.find(function(x) { return x.key === level; });
-  var body = '<div class="form-group"><label class="form-label">' + t('绑定工艺') + '</label><select id="suProcess" class="gw-select" style="width:100%">' + opts + '</select></div>' +
+  var body = '<div class="form-group"><label class="form-label">' + t('工艺搜索') + '</label><input id="suProcessSearch" class="form-input" type="text" placeholder="' + escapeHtml(t('输入关键词过滤')) + '" oninput="scaleupFilterProcess(this.value)"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('绑定工艺') + '</label><select id="suProcess" class="gw-select" style="width:100%">' + opts + '</select></div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
       '<div class="form-group"><label class="form-label">' + t('容积') + ' m3</label><input id="suVolume" class="form-input" type="number" step="0.0001"></div>' +
       '<div class="form-group"><label class="form-label">' + t('处理量') + ' t/h</label><input id="suThroughput" class="form-input" type="number" step="0.0001"></div>' +
@@ -590,6 +1057,15 @@ window.scaleupShowLevelModal = async function(level) {
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" onclick="scaleupSaveLevel(\'' + level + '\')">' + t('保存') + '</button>';
   showModal(t('维护') + ' ' + t(label ? label.label : level) + ' ' + t('档案'), body, footer);
+};
+
+window.scaleupFilterProcess = function(q) {
+  var sel = document.getElementById('suProcess');
+  if (!sel) return;
+  var lq = (q || '').toLowerCase();
+  Array.from(sel.options).forEach(function(opt) {
+    opt.hidden = lq ? !opt.text.toLowerCase().includes(lq) : false;
+  });
 };
 
 window.scaleupSaveLevel = async function(level) {
@@ -622,8 +1098,15 @@ window.scaleupRun = async function() {
   var fromLevel = (document.getElementById('suFrom') || {}).value || '';
   var toLevel = (document.getElementById('suTo') || {}).value || '';
   var point = {};
-  try { point = _scaleupParseJsonObject((document.getElementById('suPoint') || {}).value || '{}', t('目标工况')); }
-  catch (e) { showToast(e.message, 'error'); return; }
+  // 从结构化字段表收集目标工况（S3：替代原 JSON textarea）
+  var box = document.getElementById('suPointTable');
+  if (box) {
+    box.querySelectorAll('input[data-fc]').forEach(function(inp) {
+      var fc = inp.getAttribute('data-fc');
+      var n = parseFloat(String(inp.value));
+      if (fc && isFinite(n)) point[fc] = n;
+    });
+  }
   var tok = await ensureScaleupToken();
   if (!tok) return;
   var res = await window.api.scaleup.run({ project_id: _scaleupProjectId, from_level: fromLevel, to_level: toLevel, operating_point: point }, tok);
