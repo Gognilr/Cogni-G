@@ -296,8 +296,9 @@
         resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--success,#00E676)">' + icon('check', { size: 14, color: 'var(--success,#00E676)' }) + t('导入成功！版本：') +
           escapeHtml(_tierLabel(s.tier)) + t('，到期：') + escapeHtml(s.expires_at || '—') + '</span>';
         showToast(t('许可证导入成功'), 'success');
-        // 刷新状态栏和页面
-        if (window.refreshLicenseStatus) window.refreshLicenseStatus();
+        // H3：刷新许可证缓存 + 显隐 + 状态栏（单一入口，回退旧状态栏刷新）
+        if (window._refreshLicenseStatus) window._refreshLicenseStatus();
+        else if (window.refreshLicenseStatus) window.refreshLicenseStatus();
         setTimeout(function () { window.renderLicenseCenter(); }, 800);
       } else {
         var errMsg = (res && res.error) ? res.error : t('未知错误');
@@ -348,6 +349,9 @@
       try {
         await window.api.license.revoke();
         showToast(t('许可证已吊销'), 'success');
+        // H3：吊销后同步刷新缓存 + 显隐 + 状态栏
+        if (window._refreshLicenseStatus) window._refreshLicenseStatus();
+        else if (window.refreshLicenseStatus) window.refreshLicenseStatus();
         window.renderLicenseCenter();
       } catch (e) {
         showToast(t('吊销失败：') + String(e), 'error');

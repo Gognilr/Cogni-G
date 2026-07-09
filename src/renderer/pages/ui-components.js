@@ -769,23 +769,39 @@
   }
   window.gwUnwrap = gwUnwrap;
 
-  // ── F2：gwFieldLabel — field_code → 中文名缓存查询（人语化审计统一工具）──────
+  // ── H6：gwFieldLabel — field_code → 中文名缓存查询（人语化审计统一工具）──────
   // 用法：先 await gwFieldLabelInit() 预热缓存，再同步调用 gwFieldLabel(code)。
   // 未命中时回退 code 本身（不显示 undefined，永不报错）。
+  // null=未初始化/已清空（可重试）；Promise=加载中（并发调用共享同一 Promise）；Map=已加载。
 
-  var _gwFieldLabelCache = null; // null=未加载；Map后=已加载（含空集合）
+  var _gwFieldLabelCache = null;
 
   window.gwFieldLabelInit = async function() {
-    if (_gwFieldLabelCache !== null) return; // already loaded or loading
-    _gwFieldLabelCache = new Map();
-    try {
-      var r = typeof window.api !== 'undefined' && window.api.dict ? await window.api.dict.listFields() : null;
-      var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-      arr.forEach(function(f) {
-        if (f && f.field_code) _gwFieldLabelCache.set(String(f.field_code), f.field_name || f.field_code);
-      });
-    } catch (e) { /* 离线时缓存保持空集合，gwFieldLabel 回退编码 */ }
+    if (_gwFieldLabelCache instanceof Map) return;       // 已加载，直接用
+    if (_gwFieldLabelCache instanceof Promise) return _gwFieldLabelCache; // 共享进行中的 Promise
+    // 首次或失败后重试：创建 Promise 立即赋值（后续并发直接等此 Promise）
+    var p = (async function() {
+      var map = new Map();
+      var ok = false;
+      try {
+        var r = typeof window.api !== 'undefined' && window.api.dict ? await window.api.dict.listFields() : null;
+        var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+        arr.forEach(function(f) {
+          if (f && f.field_code) map.set(String(f.field_code), f.field_name || f.field_code);
+        });
+        ok = true;
+      } catch (e) { /* 离线降级 */ }
+      // 成功→固化为 Map；失败→回到 null 允许下次重试
+      _gwFieldLabelCache = ok ? map : null;
+    })();
+    _gwFieldLabelCache = p;
+    return p;
   };
+
+  // 字典写入后主动失效（由 page-process-graph 字段保存/删除路径调用）
+  window.gwFieldLabelClear = function() { _gwFieldLabelCache = null; };
+  // 兼容旧名（graph 页已有 invalidateFieldMeta 调用点）
+  window.invalidateFieldMeta = window.gwFieldLabelClear;
 
   /**
    * gwFieldLabel(field_code) → string
@@ -794,8 +810,9 @@
    */
   window.gwFieldLabel = function(field_code) {
     if (field_code == null || field_code === '') return '';
-    if (!_gwFieldLabelCache || !_gwFieldLabelCache.has(String(field_code))) return String(field_code);
-    return _gwFieldLabelCache.get(String(field_code));
+    var cache = (_gwFieldLabelCache instanceof Map) ? _gwFieldLabelCache : null;
+    if (!cache || !cache.has(String(field_code))) return String(field_code);
+    return cache.get(String(field_code));
   };
 
 })();

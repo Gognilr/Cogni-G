@@ -5634,6 +5634,7 @@ window.pgDictSaveFieldEditor = async function() {
   } else {
     showToast(isEdit ? t('字段已更新') : t('字段已添加'), 'success');
   }
+  if (typeof window.gwFieldLabelClear === 'function') window.gwFieldLabelClear(); // H6：失效跨页缓存
   await _pgDictLoadFields();
   // 刷新节点测点列表（绑定上下文）
   if (bindCtx && bindCtx.bindNodeId && !isEdit) { try { await _pgLoadInspectorMetrics(bindCtx.bindNodeId); } catch (_ie) {} }

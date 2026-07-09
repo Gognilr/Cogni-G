@@ -1274,34 +1274,54 @@ window.featureVisible = function(key) {
   return Array.isArray(st.features) && st.features.indexOf(key) !== -1;
 };
 
+// H3：页面级功能键映射——整页挂键的中心页在此登记，switchPage 据此做功能守卫
+var PAGE_FEATURE_KEYS = { 'page-scaleup-center': 'scaleup', 'page-doe-center': 'doe' };
+window.PAGE_FEATURE_KEYS = PAGE_FEATURE_KEYS;
+
+// H3：显隐可恢复——授权时主动恢复显示（不能只单向隐藏，否则导入/升级许可证后旧隐藏残留）。
+// nav-item 恢复时仍受角色闸约束（勿越权放行）；本函数须在 applyRoleVisibility 之后调用（feature 隐藏优先叠加在角色显隐之上）。
 function applyFeatureVisibility() {
-  var st = window.__licenseStatus || null;
-  var hasCtx = !!(st && (st.valid || st.in_grace_period));
-  var feats = (st && Array.isArray(st.features)) ? st.features : [];
   document.querySelectorAll('[data-feature]').forEach(function(el) {
     var key = el.getAttribute('data-feature');
-    var licensed = !hasCtx || feats.indexOf(key) !== -1;
-    if (!licensed) el.style.display = 'none';
+    var licensed = window.featureVisible(key);
+    if (!licensed) { el.style.display = 'none'; return; }
+    // 已授权 → 恢复显示；nav-item 仍受角色可见性约束
+    if (el.classList.contains('nav-item')) {
+      var page = el.getAttribute('data-page');
+      el.style.display = isPageAllowedForCurrentRole(page) ? '' : 'none';
+    } else {
+      el.style.display = '';
+    }
   });
   // 功能键收拢后重跑 nav-section 隐藏逻辑，避免空分组标题残留
   document.querySelectorAll('.nav-section').forEach(function(sec) {
     var items = sec.querySelectorAll('.nav-item');
     if (!items.length) return;
     var anyVisible = Array.prototype.some.call(items, function(it) { return it.style.display !== 'none'; });
-    if (!anyVisible) sec.style.display = 'none';
+    sec.style.display = anyVisible ? '' : 'none';
   });
 }
 window.applyFeatureVisibility = applyFeatureVisibility;
 
-// G1：异步刷新许可证缓存并重新应用显隐（登录/启动时调用）
-// license.getStatus() 返回裸 LicenseStatus（非 {ok,data} 包装），直接赋值
+// G1/H3：异步刷新许可证缓存并重新应用显隐 + 状态栏（登录/启动/导入/吊销/续期后调用，单一入口）。
+// license.getStatus() 返回裸 LicenseStatus（非 {ok,data} 包装），直接赋值。
+// 先跑 applyRoleVisibility 重置基线，再叠加 applyFeatureVisibility，保证授权变化后旧隐藏可被恢复。
 async function _refreshLicenseStatus() {
   try {
     if (!window.api || !window.api.license) return;
     window.__licenseStatus = await window.api.license.getStatus() || null;
   } catch (_e) { window.__licenseStatus = null; }
+  try { applyRoleVisibility(); } catch (_e2) { /* 未登录/DOM 未就绪时忽略 */ }
   applyFeatureVisibility();
+  // 状态栏文案同步（refreshLicenseStatus 只刷底栏，不动缓存）
+  if (typeof window.refreshLicenseStatus === 'function') { try { window.refreshLicenseStatus(); } catch (_e3) {} }
+  // 当前所在页若因授权变化而受限，主动弹回安全页，避免停留在空白受限页
+  if (currentPage && PAGE_FEATURE_KEYS[currentPage] &&
+      !window.featureVisible(PAGE_FEATURE_KEYS[currentPage])) {
+    switchPage('page-dashboard');
+  }
 }
+window._refreshLicenseStatus = _refreshLicenseStatus;
 
 function switchPage(pageId) {
   // 角色分层闸：操作员直达配置页 → 友好阻断（不导航、不报错）
@@ -1312,6 +1332,18 @@ function switchPage(pageId) {
       '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">「' + escapeHtml(nm) + '」' +
         t('属于系统配置功能，仅管理员可访问。如需调整请联系管理员。') + '</div>',
       '<button class="btn btn-primary" onclick="closeModal()">' + t('我知道了') + '</button>', false);
+    return;
+  }
+  // H3：功能授权闸——整页挂许可证功能键的中心页未授权时友好阻断（显锁定说明而非空白页）
+  var _featKey = PAGE_FEATURE_KEYS[pageId];
+  if (_featKey && !window.featureVisible(_featKey)) {
+    var fnm = (typeof t === 'function' ? t(pageTitles[pageId] || pageId) : (pageTitles[pageId] || pageId));
+    showModal(
+      t('功能未授权'),
+      '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">「' + escapeHtml(fnm) + '」' +
+        t('需要相应版本的许可证才能使用，请在许可证中心导入或升级许可证。') + '</div>',
+      '<button class="btn btn-outline" onclick="closeModal()">' + t('我知道了') + '</button>' +
+      '<button class="btn btn-primary" style="margin-left:8px" onclick="closeModal();switchPage(\'page-license-center\')">' + t('前往许可证中心') + '</button>', false);
     return;
   }
   // 管理员页面门卫：未解锁时弹密码验证

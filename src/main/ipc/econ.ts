@@ -28,6 +28,197 @@ import { equipmentLossService } from '../../services/equipment-loss-service';
 import { fieldEconomicsDerivationService } from '../../services/field-economics-derivation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
+export type QuickSetupPriceSource =
+  | 'five_price_product'
+  | 'five_price_raw'
+  | 'five_price_electricity'
+  | 'five_price_gas'
+  | 'five_price_steam'
+  | 'existing_default'
+  | 'missing';
+
+export interface QuickSetupInput {
+  process_code: string;
+  product_price: number;
+  main_raw_price: number;
+  electricity_price: number;
+  steam_price: number;
+  gas_price?: number | null;
+}
+
+export interface QuickSetupPriceEntry {
+  item_code: string;
+  item_name: string;
+  item_type: string;
+  unit: string;
+  unit_price: number;
+  source: QuickSetupPriceSource;
+}
+
+export interface QuickSetupGapEntry {
+  item_code: string;
+  item_name: string;
+  item_type: string;
+  unit: string;
+  pack_default_price: number | null;
+  source: 'existing_default' | 'missing';
+}
+
+export interface QuickSetupResult {
+  book_id: number;
+  book_name: string;
+  process_code: string;
+  prices: QuickSetupPriceEntry[];
+  gaps: QuickSetupGapEntry[];
+}
+
+const QUICK_BOOK_NAME = '快速账套（估算）';
+const QUICK_BOOK_NOTE = '估算口径：基于 5 个简化价格参数快速建立，精度有限，仅供参考';
+
+function classifyQuickEnergyUnit(unit: string): 'electricity' | 'gas' | 'steam' {
+  const u = unit.toLowerCase().trim();
+  if (u === 'kwh' || u.endsWith('kwh')) return 'electricity';
+  if (u === 'nm3' || u === 'm3' || u === 'scm' || u === 'std m3') return 'gas';
+  return 'steam';
+}
+
+function normalizeProcessCode(processCode: string): string {
+  return processCode.trim();
+}
+
+/**
+ * V5.1 H1：按目标工艺建立快速估算账套。
+ *
+ * 关键边界：econ_field_links 本身没有 process_code，工艺范围只能通过
+ * field_dictionary.process_code 反查。允许 process_code 为空的共享字段进入，
+ * 但绝不全局扫描所有绑定，避免把别的工艺条目写进当前快速账套。
+ */
+export function quickSetupForProcess(input: QuickSetupInput): QuickSetupResult {
+  const processCode = normalizeProcessCode(input.process_code);
+  if (!processCode) throw new Error('未指定工艺（process_code），快速账套建立已阻断');
+
+  const db = getDatabase();
+
+  interface LinkedItem { item_code: string; item_type: string; name: string; unit: string }
+  const linkedItems = db.prepare(`
+    SELECT DISTINCT ei.item_code, ei.item_type, ei.name,
+           COALESCE(NULLIF(ei.default_unit, ''), '') AS unit
+      FROM econ_items ei
+     INNER JOIN econ_field_links efl ON efl.item_code = ei.item_code
+      LEFT JOIN field_dictionary fd ON fd.field_code = efl.field_code
+     WHERE fd.process_code = ?
+        OR fd.process_code IS NULL
+        OR fd.process_code = ''
+     ORDER BY ei.item_type, ei.name
+  `).all(processCode) as LinkedItem[];
+
+  const prices: QuickSetupPriceEntry[] = [];
+  const gaps: QuickSetupGapEntry[] = [];
+
+  const bookId = (db.transaction((): number => {
+    const existingBook = db.prepare(
+      'SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1'
+    ).get(QUICK_BOOK_NAME) as { id: number } | undefined;
+
+    let bid: number;
+    if (existingBook) {
+      bid = existingBook.id;
+      db.prepare(
+        "UPDATE econ_price_books SET note = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(QUICK_BOOK_NOTE, bid);
+    } else {
+      bid = Number(db.prepare(
+        "INSERT INTO econ_price_books (name, currency, is_active, note) VALUES (?, 'CNY', 0, ?)"
+      ).run(QUICK_BOOK_NAME, QUICK_BOOK_NOTE).lastInsertRowid);
+    }
+
+    db.prepare('DELETE FROM econ_prices WHERE book_id = ?').run(bid);
+    const insertPrice = db.prepare(
+      'INSERT INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)'
+    );
+
+    for (const item of linkedItems) {
+      let assignedPrice: number | null = null;
+      let source: QuickSetupPriceSource | null = null;
+
+      if (item.item_type === 'product') {
+        assignedPrice = input.product_price;
+        source = 'five_price_product';
+      } else if (item.item_type === 'raw') {
+        assignedPrice = input.main_raw_price;
+        source = 'five_price_raw';
+      } else if (item.item_type === 'energy') {
+        const cat = classifyQuickEnergyUnit(item.unit);
+        if (cat === 'electricity') {
+          assignedPrice = input.electricity_price;
+          source = 'five_price_electricity';
+        } else if (cat === 'gas' && input.gas_price !== null && input.gas_price !== undefined) {
+          assignedPrice = input.gas_price;
+          source = 'five_price_gas';
+        } else if (cat === 'steam') {
+          assignedPrice = input.steam_price;
+          source = 'five_price_steam';
+        }
+      }
+
+      if (assignedPrice !== null && source !== null) {
+        insertPrice.run(bid, item.item_code, assignedPrice, item.unit || null);
+        prices.push({
+          item_code: item.item_code,
+          item_name: item.name,
+          item_type: item.item_type,
+          unit: item.unit,
+          unit_price: assignedPrice,
+          source,
+        });
+        continue;
+      }
+
+      const fallback = db.prepare(`
+        SELECT ep.unit_price,
+               COALESCE(NULLIF(ep.unit, ''), ei2.default_unit) AS unit
+          FROM econ_prices ep
+          LEFT JOIN econ_items ei2 ON ei2.item_code = ep.item_code
+         WHERE ep.item_code = ? AND ep.book_id != ?
+         ORDER BY (SELECT is_active FROM econ_price_books WHERE id = ep.book_id) DESC, ep.book_id
+         LIMIT 1
+      `).get(item.item_code, bid) as { unit_price: number; unit: string | null } | undefined;
+
+      if (fallback) {
+        const unit = fallback.unit || item.unit || null;
+        insertPrice.run(bid, item.item_code, fallback.unit_price, unit);
+        prices.push({
+          item_code: item.item_code,
+          item_name: item.name,
+          item_type: item.item_type,
+          unit: unit || '',
+          unit_price: fallback.unit_price,
+          source: 'existing_default',
+        });
+      }
+
+      gaps.push({
+        item_code: item.item_code,
+        item_name: item.name,
+        item_type: item.item_type,
+        unit: item.unit,
+        pack_default_price: fallback ? fallback.unit_price : null,
+        source: fallback ? 'existing_default' : 'missing',
+      });
+    }
+
+    return bid;
+  }))();
+
+  return {
+    book_id: bookId,
+    book_name: QUICK_BOOK_NAME,
+    process_code: processCode,
+    prices,
+    gaps,
+  };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerEconHandlers(_ctx: IpcContext): void {
 
@@ -640,15 +831,15 @@ export function registerEconHandlers(_ctx: IpcContext): void {
   /**
    * G2：快速账套建立（5 个价出毛利估算）
    * 写 op econ.edit。建/更新名称='快速账套（估算）' 的账套，
-   * 按 econ_field_links 中已有的条目自动分配价格：
+   * 按目标 process_code（或 task_id 解析出的 process_code）范围内的 econ_field_links 自动分配价格：
    *   product(item_type=product) → product_price
    *   原料(item_type=raw)        → main_raw_price
    *   电(energy,unit=kWh)        → electricity_price
    *   气(energy,unit=Nm3/m3)    → gas_price（可选）
    *   蒸汽/其他能源              → steam_price
-   * 未被 5 个输入价覆盖的条目，回退查任意已有账套的缺省价写入，
-   * 并纳入 gaps 清单（pack_default_price 非 null = 有缺省价兜底，null = 真正缺口）。
-   * 返回 { book_id, book_name, gaps: [{item_code, item_name, item_type, unit, pack_default_price}] }
+   * 未被 5 个输入价覆盖的目标工艺条目，回退查同 item_code 的既有本地价格写入，
+   * 并纳入 gaps 清单（source=existing_default/missing，不再伪称 pack_default）。
+   * 返回 { book_id, book_name, process_code, prices, gaps }
    * 注：不自动激活账套，由前端调 econ:activateBook 完成激活。
    */
   ipcMain.handle('econ:quickSetup', (_event, params: unknown, token?: string) => {
@@ -657,6 +848,8 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
 
     const p = params as {
+      process_code?: unknown;
+      task_id?: unknown;
       product_price?: unknown;
       main_raw_price?: unknown;
       electricity_price?: unknown;
@@ -677,112 +870,26 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!isFinite(steamPrice)       || steamPrice < 0)       return ipcErr('INVALID_PARAM', '蒸汽价格必须是非负数');
     if (gasPrice !== null && (!isFinite(gasPrice) || gasPrice < 0)) return ipcErr('INVALID_PARAM', '燃料气价格必须是非负数');
 
-    const QUICK_BOOK_NAME = '快速账套（估算）';
-
-    function classifyEnergyUnit(unit: string): 'electricity' | 'gas' | 'steam' {
-      const u = unit.toLowerCase().trim();
-      if (u === 'kwh' || u.endsWith('kwh')) return 'electricity';
-      if (u === 'nm3' || u === 'm3' || u === 'scm' || u === 'std m3') return 'gas';
-      return 'steam';
-    }
-
     try {
       const db = getDatabase();
-
-      interface LinkedItem { item_code: string; item_type: string; name: string; unit: string }
-      const linkedItems = db.prepare(`
-        SELECT DISTINCT ei.item_code, ei.item_type, ei.name,
-               COALESCE(NULLIF(ei.default_unit, ''), '') AS unit
-          FROM econ_items ei
-         INNER JOIN econ_field_links efl ON efl.item_code = ei.item_code
-         ORDER BY ei.item_type, ei.name
-      `).all() as LinkedItem[];
-
-      interface GapEntry {
-        item_code: string;
-        item_name: string;
-        item_type: string;
-        unit: string;
-        pack_default_price: number | null;
+      let processCode = (typeof p.process_code === 'string') ? p.process_code.trim() : '';
+      if (!processCode && p.task_id !== undefined && p.task_id !== null && p.task_id !== '') {
+        const taskId = parseInt(String(p.task_id), 10);
+        if (!isFinite(taskId)) return ipcErr('INVALID_PARAM', 'task_id 不合法');
+        const row = db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ?').get(taskId) as { process_code: string | null } | undefined;
+        processCode = (row?.process_code || '').trim();
       }
-      const gaps: GapEntry[] = [];
+      if (!processCode) return ipcErr('INVALID_PARAM', '未指定工艺（process_code），快速账套建立已阻断');
 
-      const bookId = (db.transaction((): number => {
-        // 建/更新账套
-        const existingBook = db.prepare(
-          'SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1'
-        ).get(QUICK_BOOK_NAME) as { id: number } | undefined;
-
-        let bid: number;
-        if (existingBook) {
-          bid = existingBook.id;
-          db.prepare(
-            "UPDATE econ_price_books SET note = ?, updated_at = datetime('now') WHERE id = ?"
-          ).run('估算口径：基于 5 个简化价格参数快速建立，精度有限，仅供参考', bid);
-        } else {
-          const ins = db.prepare(
-            "INSERT INTO econ_price_books (name, currency, is_active, note) VALUES (?, 'CNY', 0, ?)"
-          );
-          bid = Number(ins.run(QUICK_BOOK_NAME, '估算口径：基于 5 个简化价格参数快速建立，精度有限，仅供参考').lastInsertRowid);
-        }
-
-        // 清空该账套旧价格（重新生成）
-        db.prepare('DELETE FROM econ_prices WHERE book_id = ?').run(bid);
-
-        const insertPrice = db.prepare(
-          'INSERT INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)'
-        );
-
-        for (const item of linkedItems) {
-          let assignedPrice: number | null = null;
-
-          if (item.item_type === 'product') {
-            assignedPrice = productPrice;
-          } else if (item.item_type === 'raw') {
-            assignedPrice = mainRawPrice;
-          } else if (item.item_type === 'energy') {
-            const cat = classifyEnergyUnit(item.unit);
-            if (cat === 'electricity') {
-              assignedPrice = electricityPrice;
-            } else if (cat === 'gas' && gasPrice !== null) {
-              assignedPrice = gasPrice;
-            } else if (cat === 'steam') {
-              assignedPrice = steamPrice;
-            }
-          }
-
-          if (assignedPrice !== null) {
-            insertPrice.run(bid, item.item_code, assignedPrice, item.unit || null);
-          } else {
-            // 回退：查任意其他账套的现有价格作为 pack_default
-            const fallback = db.prepare(`
-              SELECT ep.unit_price,
-                     COALESCE(NULLIF(ep.unit, ''), ei2.default_unit) AS unit
-                FROM econ_prices ep
-                LEFT JOIN econ_items ei2 ON ei2.item_code = ep.item_code
-               WHERE ep.item_code = ? AND ep.book_id != ?
-               ORDER BY (SELECT is_active FROM econ_price_books WHERE id = ep.book_id) DESC, ep.book_id
-               LIMIT 1
-            `).get(item.item_code, bid) as { unit_price: number; unit: string | null } | undefined;
-
-            if (fallback) {
-              insertPrice.run(bid, item.item_code, fallback.unit_price, fallback.unit || null);
-            }
-
-            gaps.push({
-              item_code: item.item_code,
-              item_name: item.name,
-              item_type: item.item_type,
-              unit: item.unit,
-              pack_default_price: fallback ? fallback.unit_price : null,
-            });
-          }
-        }
-
-        return bid;
-      }))();
-
-      return ipcOk({ book_id: bookId, book_name: QUICK_BOOK_NAME, gaps });
+      const result = quickSetupForProcess({
+        process_code: processCode,
+        product_price: productPrice,
+        main_raw_price: mainRawPrice,
+        electricity_price: electricityPrice,
+        steam_price: steamPrice,
+        gas_price: gasPrice,
+      });
+      return ipcOk(result);
     } catch (e) {
       return ipcErr('SETUP_FAILED', (e as Error).message);
     }

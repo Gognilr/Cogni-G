@@ -35,8 +35,20 @@ var _DASH_SCENE_TABS = [
   { key: 'safety',      label: '安全合规' }
 ];
 
+// H3：场景 → 许可证功能键映射（缺权场景整块隐藏；未列出的场景恒可见）
+var _DASH_SCENE_FEATURE = { scaleup: 'scaleup', experiments: 'doe' };
+function _dashSceneLicensed(sceneKey) {
+  var fk = _DASH_SCENE_FEATURE[sceneKey];
+  if (!fk) return true;
+  return (typeof window.featureVisible !== 'function') || window.featureVisible(fk);
+}
+function _visibleSceneTabs() {
+  return _DASH_SCENE_TABS.filter(function(tb) { return _dashSceneLicensed(tb.key); });
+}
+
 window.dashSwitchScene = function(scene) {
-  _dashScene = scene;
+  // H3：切换到未授权场景时回退全局（不进空白受限视图）
+  _dashScene = _dashSceneLicensed(scene) ? scene : 'global';
   renderDashboard();
 };
 
@@ -63,13 +75,15 @@ window.renderDashboard = async function() {
   if (!el) return;
   var content = el.querySelector('.content');
   if (!content) return;
+  // H3：当前场景若因授权变化而不可见（如吊销许可证后停留在放大场景），回退全局
+  if (!_dashSceneLicensed(_dashScene)) _dashScene = 'global';
   content.innerHTML = _dashboardShell();
   _bindRefreshBtn();
   await _loadDashboard();
 };
 
 function _dashboardShell() {
-  var tabsHtml = gwTabs({ tabs: _DASH_SCENE_TABS, active: _dashScene, onSelect: 'dashSwitchScene' });
+  var tabsHtml = gwTabs({ tabs: _visibleSceneTabs(), active: _dashScene, onSelect: 'dashSwitchScene' });
   return (
     '<div class="dash-root">' +
       '<div class="dash-header">' +
@@ -514,6 +528,7 @@ function _sceneSummaryRow(scene) {
 }
 
 function _sceneMiniCard(titleKey, valueHtml, subHtml, sceneKey, page) {
+  if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
   return '<div class="gw-card dash-kpi-card" style="cursor:pointer" onclick="dashSwitchScene(' + gwJsEsc(sceneKey) + ')">' +
     '<div class="dash-kpi-title">' + escapeHtml(t(titleKey)) + ' ' + icon('chevron-right', { size: 11 }) + '</div>' +
     '<div class="dash-kpi-value">' + (valueHtml !== null && valueHtml !== undefined ? valueHtml : '<span style="color:var(--text-muted)">—</span>') + '</div>' +
@@ -536,6 +551,7 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
   var safety = scene && scene.safety;
 
   function _domainMini(sceneKey, labelKey, available, valueHtml, subHtml) {
+    if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
     var val = (available && valueHtml) ? valueHtml : '<span style="color:var(--text-muted)">—</span>';
     return '<div class="gw-card dash-bottom-mini" onclick="dashSwitchScene(' + gwJsEsc(sceneKey) + ')">' +
       '<div class="dash-bottom-mini-title">' + escapeHtml(t(labelKey)) + ' ' + icon('chevron-right', { size: 10 }) + '</div>' +

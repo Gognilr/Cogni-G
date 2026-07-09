@@ -336,19 +336,23 @@ async function _econRenderOverview() {
   var picker = _econTaskPickerHtml(tasks);
   var currentTask = tasks.filter(function (t) { return t.id === _econTaskId; })[0] || null;
   var processCode = currentTask ? (String(currentTask.process_code || '').trim()) : '';
-  var calcRes = null, snaps = [], sceneSummary = null, demoSt = null;
+  var calcRes = null, snaps = [], sceneSummary = null, demoSt = null, activeBook = null;
   try {
     var parallelRes = await Promise.all([
       window.api.econ.calcTask(_econTaskId),
       window.api.dashboard.sceneSummary(),
-      window.api.demo ? window.api.demo.status() : Promise.resolve(null)
+      window.api.demo ? window.api.demo.status() : Promise.resolve(null),
+      window.api.econ.listBooks ? window.api.econ.listBooks() : Promise.resolve(null)
     ]);
     calcRes = parallelRes[0];
     var sc = parallelRes[1];
     sceneSummary = (sc && sc.ok && sc.data && sc.data.economics) ? sc.data.economics : null;
     var ds = parallelRes[2];
     demoSt = (ds && ds.ok && ds.data) ? ds.data : null;
+    var booksArr = (parallelRes[3] && parallelRes[3].ok && parallelRes[3].data) ? parallelRes[3].data : [];
+    activeBook = booksArr.filter(function(b) { return b.is_active; })[0] || null;
   } catch (e) { calcRes = null; }
+  var isQuickBook = !!(activeBook && activeBook.name === '快速账套（估算）');
   var calc = _econUnwrap(calcRes);
 
   // 引导区：演示账套未激活时顶部横幅
@@ -403,11 +407,23 @@ async function _econRenderOverview() {
       '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + picker +
         '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
         '<button class="gw-btn primary" onclick="_econSaveSnapshot()">' + icon('archive', { size: 12 }) + ' ' + t('保存核算快照') + '</button>' +
+        (processCode ? '<button class="gw-btn" onclick="_econShowQuickSetup(' + gwJsEsc(processCode) + ')">' + icon('zap', { size: 12 }) + ' ' + t('快速核算') + '</button>' : '') +
         (processCode ? '<button class="gw-btn" onclick="_econLaunchOptimize(' + gwJsEsc(processCode) + ')">' + icon('target', { size: 12 }) + ' ' + t('让系统找最优') + '</button>' : '') +
       '</div>' + _econBoundaryNotice() +
     '</div>' +
     '<div id="econOptimPanel"></div>' +
+    '<div id="econQuickSetupPanel" style="display:none"></div>' +
     guidanceHtml +
+    // 估算口径水印（H2：激活账套为快速账套时显示）
+    (isQuickBook ? '<div class="gw-card" style="padding:10px 14px;border:1px solid var(--warning);margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
+      icon('alert-triangle', { size: 14, color: 'var(--warning)' }) +
+      '<div style="flex:1">' +
+        '<span class="gw-tag warning" style="margin-right:8px">' + t('估算口径') + '</span>' +
+        '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+          t('当前账套为快速估算账套，精度有限，仅供参考。如需精确核算，请在「价格账套」Tab 建立精确账套并激活。') +
+        '</span>' +
+      '</div>' +
+    '</div>' : '') +
     // 毛利大数字 + 徽标（E1 驾驶舱核心）
     '<div class="gw-card" style="padding:16px;border:1px solid var(--border);margin-bottom:12px;display:flex;align-items:center;gap:16px">' +
       '<div>' +
@@ -449,6 +465,101 @@ async function _econRenderOverview() {
       '</div>' +
     '</div>';
 }
+
+// ── H2：快速核算向导 ──────────────────────────────────────────────────────────
+function _econQuickSetupCardHtml(processCode) {
+  return '<div class="gw-card" style="padding:16px;border:1px solid var(--border);margin-bottom:12px">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">' +
+      '<div>' +
+        '<span style="font-weight:600">' + icon('zap', { size: 14 }) + ' ' + t('快速核算') + '</span>' +
+        '<span class="gw-tag neutral" style="margin-left:8px">' + t('估算口径') + '</span>' +
+      '</div>' +
+      '<button class="gw-btn" onclick="document.getElementById(\'econQuickSetupPanel\').style.display=\'none\'">' + t('收起') + '</button>' +
+    '</div>' +
+    '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:12px">' +
+      t('输入 5 个关键价格，系统自动建立估算账套并重算毛利。精确核算请在「价格账套」Tab 配置完整条目。') +
+    '</p>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px">' +
+      '<div class="form-group"><label class="form-label">' + t('产品单价') + ' (CNY/单位) <span style="color:var(--danger)">*</span></label>' +
+        '<input class="form-input" id="qsProductPrice" type="number" min="0" step="any" placeholder="e.g. 5000"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('主原料单价') + ' (CNY/单位) <span style="color:var(--danger)">*</span></label>' +
+        '<input class="form-input" id="qsRawPrice" type="number" min="0" step="any" placeholder="e.g. 3000"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('电价') + ' (CNY/kWh) <span style="color:var(--danger)">*</span></label>' +
+        '<input class="form-input" id="qsElecPrice" type="number" min="0" step="any" placeholder="e.g. 0.65"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('蒸汽价格') + ' (CNY/t) <span style="color:var(--danger)">*</span></label>' +
+        '<input class="form-input" id="qsSteamPrice" type="number" min="0" step="any" placeholder="e.g. 180"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('燃料气价格') + ' (CNY/Nm³) <span style="color:var(--text-muted)">可选</span></label>' +
+        '<input class="form-input" id="qsGasPrice" type="number" min="0" step="any" placeholder="e.g. 3.5"></div>' +
+    '</div>' +
+    '<div style="display:flex;gap:8px">' +
+      '<button id="qsSubmitBtn" class="gw-btn primary" onclick="_econSubmitQuickSetup(' + gwJsEsc(processCode) + ')">' + icon('check', { size: 12 }) + ' ' + t('建立估算账套并激活') + '</button>' +
+      '<button class="gw-btn" onclick="document.getElementById(\'econQuickSetupPanel\').style.display=\'none\'">' + t('取消') + '</button>' +
+    '</div>' +
+  '</div>';
+}
+
+window._econShowQuickSetup = function(processCode) {
+  var panel = document.getElementById('econQuickSetupPanel');
+  if (!panel) return;
+  if (panel.style.display !== 'none') { panel.style.display = 'none'; return; } // toggle
+  panel.innerHTML = _econQuickSetupCardHtml(processCode);
+  panel.style.display = 'block';
+};
+
+window._econSubmitQuickSetup = async function(processCode) {
+  var productPrice     = parseFloat((document.getElementById('qsProductPrice') || {}).value || '');
+  var rawPrice         = parseFloat((document.getElementById('qsRawPrice') || {}).value || '');
+  var elecPrice        = parseFloat((document.getElementById('qsElecPrice') || {}).value || '');
+  var steamPrice       = parseFloat((document.getElementById('qsSteamPrice') || {}).value || '');
+  var gasPriceRaw      = ((document.getElementById('qsGasPrice') || {}).value || '').trim();
+  var gasPrice         = gasPriceRaw !== '' ? parseFloat(gasPriceRaw) : null;
+
+  if (!isFinite(productPrice) || productPrice < 0) { showToast(t('产品单价必须是非负数'), 'error'); return; }
+  if (!isFinite(rawPrice)     || rawPrice < 0)     { showToast(t('主原料单价必须是非负数'), 'error'); return; }
+  if (!isFinite(elecPrice)    || elecPrice < 0)    { showToast(t('电价必须是非负数'), 'error'); return; }
+  if (!isFinite(steamPrice)   || steamPrice < 0)   { showToast(t('蒸汽价格必须是非负数'), 'error'); return; }
+  if (gasPrice !== null && (!isFinite(gasPrice) || gasPrice < 0)) { showToast(t('燃料气价格必须是非负数'), 'error'); return; }
+
+  var btn = document.getElementById('qsSubmitBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('处理中…'); }
+
+  var params = {
+    process_code: processCode,
+    product_price: productPrice,
+    main_raw_price: rawPrice,
+    electricity_price: elecPrice,
+    steam_price: steamPrice,
+  };
+  if (gasPrice !== null) params.gas_price = gasPrice;
+
+  // 步骤 1：quickSetup（建/更新快速账套）
+  var setupRes = await window.withCapability(
+    'econ.edit',
+    t('建立快速估算账套需要二次验证'),
+    function(tok) { return window.api.econ.quickSetup(params, tok); }
+  );
+  if (setupRes === null) { if (btn) { btn.disabled = false; btn.innerHTML = icon('check', { size: 12 }) + ' ' + t('建立估算账套并激活'); } return; }
+  var setupData = _econUnwrap(setupRes);
+  if (!setupData) { showToast(_econErrMsg(setupRes, t('快速账套建立失败')), 'error'); if (btn) { btn.disabled = false; btn.innerHTML = icon('check', { size: 12 }) + ' ' + t('建立估算账套并激活'); } return; }
+
+  // 步骤 2：激活账套
+  var activateRes = await window.withCapability(
+    'econ.edit',
+    t('激活账套需要二次验证'),
+    function(tok) { return window.api.econ.activateBook(setupData.book_id, tok); }
+  );
+  if (activateRes === null) { showToast(t('账套已建立，激活已取消，可在「价格账套」Tab 手动激活'), 'warning'); renderEconomicsCenter(); return; }
+  if (!_econUnwrap(activateRes)) { showToast(_econErrMsg(activateRes, t('账套激活失败')), 'error'); renderEconomicsCenter(); return; }
+
+  // 成功：汇报缺口并刷新
+  var realGaps = (setupData.gaps || []).filter(function(g) { return g.source === 'missing'; });
+  var defaultGaps = (setupData.gaps || []).filter(function(g) { return g.source === 'existing_default'; });
+  var msg = t('快速账套已激活！');
+  if (realGaps.length > 0) msg += ' ' + t('{n} 项价格缺口（将按 0 核算）', { n: realGaps.length });
+  if (defaultGaps.length > 0) msg += ' ' + t('{m} 项使用已有缺省价', { m: defaultGaps.length });
+  showToast(msg, realGaps.length > 0 ? 'warning' : 'success');
+  renderEconomicsCenter();
+};
 
 window._econSaveSnapshot = async function () {
   if (!_econTaskId) { showToast(t('请选择任务'), 'error'); return; }
