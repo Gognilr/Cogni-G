@@ -939,7 +939,14 @@ async function _econRenderBooks() {
       (canEdit ? '<button class="gw-btn primary" onclick="_econEditBook(null)">+ ' + t('新建账套') + '</button>' : '') +
     '</div>';
   if (books.length === 0) {
-    left += gwEmpty({ icon: 'chart', title: t('暂无价格账套'), desc: t('创建账套后可维护原料/产品/能源单价') });
+    left += gwEmptyState({
+      icon: 'chart',
+      title: '暂无价格账套',
+      reason: '创建账套后可维护原料/产品/能源单价',
+      actions: [
+        { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
+      ].concat(canEdit ? [{ label: '去新建账套', onclick: '_econEditBook(null)', variant: 'outline' }] : []),
+    });
   } else {
     left += '<div style="display:flex;flex-direction:column;gap:6px">';
     books.forEach(function (b) {
@@ -1184,7 +1191,14 @@ async function _econRenderItems() {
     '</div>';
   var linkTable;
   if (links.length === 0) {
-    linkTable = gwEmpty({ icon: 'info', title: t('暂无字段绑定'), desc: t('把工艺字段（消耗量/产出量）绑定到条目，核算引擎据此取量') });
+    linkTable = gwEmptyState({
+      icon: 'info',
+      title: '暂无字段绑定',
+      reason: '把工艺字段（消耗量/产出量）绑定到条目，核算引擎据此取量',
+      actions: [
+        { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
+      ].concat(canEdit ? [{ label: '去新增绑定', onclick: '_econEditLink()', variant: 'outline' }] : []),
+    });
   } else {
     var lrows = '';
     links.forEach(function (lk) {

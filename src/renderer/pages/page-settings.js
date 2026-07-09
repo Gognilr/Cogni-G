@@ -22,8 +22,9 @@ function _settingsNavGroups() {
       { key: 'ml_bundle',    icon: 'package', label: 'ML 引擎打包' },
     ] },
     { title: '数据', items: [
-      { key: 'storage', icon: 'archive', label: '存储维护' },
-      { key: 'backup',  icon: 'save',    label: '数据备份' },
+      { key: 'storage',   icon: 'archive', label: '存储维护' },
+      { key: 'backup',    icon: 'save',    label: '数据备份' },
+      { key: 'demo_data', icon: 'zap',     label: '演示数据' },
     ] },
     { title: '系统', items: [
       { key: 'update',  icon: 'refresh',  label: '系统升级' },
@@ -105,6 +106,9 @@ function renderSettingsTabContent(allSettings, currentTheme) {
     // 6.2：数据备份中心迁入系统设置 Tab（复用 page-backup.js 的 renderBackup，渲染到此容器）
     tabEl.innerHTML = '<div id="settingsBackupBody">' + loading + '</div>';
     if (typeof renderBackup === 'function') renderBackup();
+  } else if (currentSettingsTab === 'demo_data') {
+    tabEl.innerHTML = renderDemoDataSection();
+    _refreshSettingsDemoStatus();
   } else if (currentSettingsTab === 'update') {
     tabEl.innerHTML = loading;
     renderUpdateTab();
@@ -510,6 +514,57 @@ function renderWatermarkSection(allSettings) {
         '</div>' +
       '</div>' +
     '</div>';
+}
+
+// ── 演示数据（U2 / V5.1，复用 U1 首启向导的 demo:status/clear 接口） ────────────
+function renderDemoDataSection() {
+  var isAdmin = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
+  return '<div class="settings-card">' +
+      '<div class="settings-card-header">' + t('演示数据') + '</div>' +
+      '<div class="settings-card-body" id="settingsDemoDataBody">' +
+        '<div class="settings-row">' +
+          '<div class="settings-label"><span>' + t('安装状态') + '</span><span>' + t('针状焦演示工艺包 + 演示任务/放大/DOE/HAZOP 数据 + 配套价格账套') + '</span></div>' +
+          '<span id="settingDemoStatusText" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('检测中…') + '</span>' +
+        '</div>' +
+        '<div class="settings-row" style="margin-top:4px">' +
+          '<div class="settings-label"><span>' + t('重新打开首启向导') + '</span><span>' + t('可重新走一遍演示数据载入与激活流程') + '</span></div>' +
+          '<button class="btn btn-outline btn-sm" onclick="window.onboardingOpen && window.onboardingOpen()">' + t('打开向导') + '</button>' +
+        '</div>' +
+        (isAdmin ?
+        '<div class="settings-row" style="margin-top:4px">' +
+          '<div class="settings-label"><span>' + t('清除演示数据') + '</span><span>' + t('按演示标记批量删除演示行，不影响你自建的任务与数据') + '</span></div>' +
+          '<button class="btn btn-outline btn-sm" id="settingClearDemoBtn" style="color:var(--danger)" onclick="settingsClearDemoData()">' + icon('trash', { size: 13 }) + t('清除') + '</button>' +
+        '</div>' : '') +
+      '</div>' +
+    '</div>';
+}
+
+async function _refreshSettingsDemoStatus() {
+  var elText = document.getElementById('settingDemoStatusText');
+  if (!elText) return;
+  try {
+    var res = await window.api.demo.status();
+    if (res && res.ok && res.data) {
+      var d = res.data;
+      elText.textContent = d.installed
+        ? (t('已安装') + '（' + fmtInt(d.installed_detail_count || 0) + t(' 行') + '，' + (d.book_active ? t('账套已激活') : t('账套未激活')) + '）')
+        : t('未安装');
+    } else {
+      elText.textContent = t('检测失败');
+    }
+  } catch (e) { elText.textContent = t('检测失败'); }
+}
+
+async function settingsClearDemoData() {
+  var res = await window.withCapability('demo.manage', t('清除演示数据将按演示标记批量删除演示行，请输入密码确认'),
+    function (tok) { return window.api.demo.clear(tok); });
+  if (res === null) return; // 用户取消二次验证
+  if (!res || !res.ok) {
+    showToast(t('清除失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+    return;
+  }
+  showToast(t('演示数据已清除'), 'success');
+  _refreshSettingsDemoStatus();
 }
 
 // ── ML 智能引擎打包 ─────────────────────────────────────────────────────────

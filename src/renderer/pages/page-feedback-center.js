@@ -123,10 +123,17 @@ async function renderFeedbackCenter() {
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' + tabHtml + filterBar + '</div>';
 
     if (tasks.length === 0) {
-      var emptyMain = isArchivedTab ? t('暂无已归档（结案）任务') : t('暂无处于反馈/复盘阶段的任务');
-      var emptySub = isArchivedTab ? t('任务复盘完成后点击「归档」结案，归档任务将出现在此处') : t('任务在决策分析中心完成决策后将出现在此处');
+      var emptyActions = isArchivedTab ? [] : [
+        { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
+        { label: '去任务中心', onclick: "switchPage('page-task-center')", variant: 'outline' },
+      ];
       html += '<div class="table-wrapper flex-1 overflow-auto">' +
-        gwEmpty({ icon: isArchivedTab ? 'archive' : 'list', title: emptyMain, desc: emptySub }) + '</div>';
+        gwEmptyState({
+          icon: isArchivedTab ? 'archive' : 'list',
+          title: isArchivedTab ? '暂无已归档（结案）任务' : '暂无处于反馈/复盘阶段的任务',
+          reason: isArchivedTab ? '任务复盘完成后点击「归档」结案，归档任务将出现在此处' : '任务在决策分析中心完成决策后将出现在此处',
+          actions: emptyActions,
+        }) + '</div>';
     } else {
       html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
         '<th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('创建人') + '</th><th>' + t('更新时间') + '</th><th>' + t('操作') + '</th>' +

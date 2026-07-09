@@ -2004,6 +2004,10 @@ window.submitAuth = async function() {
     renderCurrentPage();
     if (typeof window.restorePageState === 'function') window.restorePageState(currentPage);
     runStartupAnimation();
+    // U1：首启向导（库内无用户任务的 admin 首次登录时自动弹出，静默失败不阻断登录）
+    if (typeof window.onboardingMaybeAutoShow === 'function') {
+      setTimeout(function () { window.onboardingMaybeAutoShow(); }, 900);
+    }
   } catch (e) {
     errEl.textContent = (e && e.message) || t('操作失败');
     errEl.style.display = 'block';

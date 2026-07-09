@@ -96,7 +96,14 @@ async function renderScaleupCenter() {
       '<div class="flex-1 overflow-auto">' + _scaleupRenderProjectList(projects) + '</div>' +
     '</div>' +
     '<div class="gw-card flex-col overflow-hidden">' +
-      (detail ? _scaleupRenderDetail(detail, canManage) : '<div class="p-4">' + gwEmpty({ icon: 'layers', title: t('暂无放大项目'), desc: t('先创建一个放大项目，再维护小试/中试/生产三级档案') }) + '</div>') +
+      (detail ? _scaleupRenderDetail(detail, canManage) : '<div class="p-4">' + gwEmptyState({
+        icon: 'layers',
+        title: '暂无放大项目',
+        reason: '先创建一个放大项目，再维护小试/中试/生产三级档案',
+        actions: [
+          { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
+        ].concat(canManage ? [{ label: '去新建项目', onclick: 'scaleupShowProjectModal()', variant: 'outline' }] : []),
+      }) + '</div>') +
     '</div>' +
   '</div>';
   el.innerHTML = html;

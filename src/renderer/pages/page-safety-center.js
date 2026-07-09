@@ -113,7 +113,14 @@ async function _hazopRenderInto(body) {
       '<div class="flex-1 overflow-auto">' + _hazopRenderStudyList(studies) + '</div>' +
     '</div>' +
     '<div class="gw-card flex-col overflow-hidden">' +
-      (detail ? _hazopRenderDetail(detail, canManage) : '<div class="p-4">' + gwEmpty({ icon: 'shield-check', title: t('暂无 HAZOP 研究'), desc: t('选择工艺与装置区，系统自动生成分析底稿') }) + '</div>') +
+      (detail ? _hazopRenderDetail(detail, canManage) : '<div class="p-4">' + gwEmptyState({
+        icon: 'shield',
+        title: '暂无 HAZOP 研究',
+        reason: '选择工艺与装置区，系统自动生成分析底稿',
+        actions: [
+          { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
+        ].concat(canManage ? [{ label: '去新建研究', onclick: 'hazopShowGenerateModal()', variant: 'outline' }] : []),
+      }) + '</div>') +
     '</div>' +
   '</div>';
 }

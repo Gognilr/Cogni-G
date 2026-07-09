@@ -87,7 +87,14 @@ async function renderDoeCenter() {
       '<div class="flex-1 overflow-auto">' + _doeRenderCampaignList(campaigns) + '</div>' +
     '</div>' +
     '<div class="gw-card flex-col overflow-hidden">' +
-      (detail ? _doeRenderDetail(detail, conv || { rounds: [] }, canManage) : '<div class="p-4">' + gwEmpty({ icon: 'flask-conical', title: t('暂无 DOE 战役'), desc: t('先创建一个实验战役，再让系统推荐下一轮实验点') }) + '</div>') +
+      (detail ? _doeRenderDetail(detail, conv || { rounds: [] }, canManage) : '<div class="p-4">' + gwEmptyState({
+        icon: 'flask',
+        title: '暂无 DOE 战役',
+        reason: '先创建一个实验战役，再让系统推荐下一轮实验点',
+        actions: [
+          { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
+        ].concat(canManage ? [{ label: '去新建战役', onclick: 'doeShowCampaignModal()', variant: 'outline' }] : []),
+      }) + '</div>') +
     '</div>' +
   '</div>';
 }
