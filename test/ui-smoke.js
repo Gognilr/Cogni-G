@@ -112,10 +112,48 @@ async function handleAdminGate(win) {
   return true;
 }
 
+/** V5.1 发布级路径：G2 快速核算入口与 H3 许可证页/受限页守卫。 */
+async function runV51ReleaseChecks(win) {
+  // 登录后的欢迎/引导弹窗可能仍在 top-layer，先沿用常规 sweep 的清场语义。
+  await forceCloseModals(win);
+  currentLabel = 'v5.1/economics';
+  await win.click('.nav-item[data-page="page-economics-center"]');
+  await win.waitForTimeout(900);
+  const econReady = await win.evaluate(() =>
+    typeof window._econShowQuickSetup === 'function' &&
+    typeof window._econSubmitQuickSetup === 'function'
+  );
+  if (!econReady) await fail(win, 'g2-quick-setup-unavailable', '经济中心未暴露快速核算主路径');
+  else logOk('V5.1 G2 快速核算主路径已加载');
+
+  currentLabel = 'v5.1/license';
+  await win.evaluate(() => window.switchPage('page-license-center'));
+  await handleAdminGate(win);
+  await win.waitForTimeout(900);
+  const licenseReady = await win.evaluate(() =>
+    Boolean(document.getElementById('licenseJsonInput')) && typeof window._refreshLicenseStatus === 'function'
+  );
+  if (!licenseReady) await fail(win, 'h3-license-refresh-unavailable', '许可证页或授权刷新入口未加载');
+  else logOk('V5.1 H3 许可证刷新主路径已加载');
+
+  currentLabel = 'v5.1/guarded-route';
+  await win.evaluate(() => window.switchPage('page-scaleup-center'));
+  await win.waitForTimeout(700);
+  const routeRendered = await win.evaluate(() => {
+    const active = document.querySelector('.page.active, .page-content, #pageContent');
+    return Boolean(active && active.textContent && active.textContent.trim().length > 0);
+  });
+  if (!routeRendered) await fail(win, 'h3-guarded-route-blank', '直达放大中心后页面为空白');
+  else logOk('V5.1 H3 直达受限页不白屏');
+  await forceCloseModals(win);
+}
+
 /** 遍历全部导航页 + 执行注册动作 */
 async function sweep(win, lang) {
   const pageIds = await win.evaluate(() =>
-    Array.from(document.querySelectorAll('.nav-item[data-page]')).map((n) => n.getAttribute('data-page'))
+    Array.from(document.querySelectorAll('.nav-item[data-page]'))
+      .filter((n) => getComputedStyle(n).display !== 'none' && getComputedStyle(n).visibility !== 'hidden')
+      .map((n) => n.getAttribute('data-page'))
   );
   console.log(`${C.bold}${C.cyan}── ${lang.toUpperCase()} 语言遍历（${pageIds.length} 页）──${C.reset}`);
 
@@ -190,6 +228,8 @@ async function main() {
   }, { timeout: 40000 });
   await win.waitForTimeout(800);
   logOk('启动动画退场，进入主界面');
+
+  await runV51ReleaseChecks(win);
 
   // ── 中文遍历 ──
   await sweep(win, 'zh');

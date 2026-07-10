@@ -9,7 +9,7 @@
  * styles.css 令牌定义区（:root / .light-theme）与 ui-icons.js 的 SVG 几何不算违例。
  *
  * 用法：
- *   node scripts/design-lint.js            报告模式（默认，exit 0，存量不阻断）
+ *   node scripts/design-lint.js            增量门（默认基线，不允许任一类别上升）
  *   node scripts/design-lint.js --strict    严格模式（有违例 exit 1，供 CI/增量门槛用）
  *   node scripts/design-lint.js --max=NN     基线阈值：违例 > NN 才 fail（增量门槛）
  */
@@ -22,6 +22,10 @@ const PAGES = path.join(RENDERER, 'pages');
 
 const argv = process.argv.slice(2);
 const STRICT = argv.includes('--strict');
+const baselineArg = argv.find(a => a.startsWith('--baseline='));
+const baselinePath = baselineArg
+  ? path.resolve(ROOT, baselineArg.slice('--baseline='.length))
+  : path.join(__dirname, 'design-lint-baseline.json');
 const MAX = (function () {
   const m = argv.find(a => a.startsWith('--max='));
   return m ? parseInt(m.split('=')[1], 10) : null;
@@ -230,6 +234,14 @@ listJs(PAGES).forEach(scanJsFile);
 scanJsFile(path.join(RENDERER, 'app.js'));
 
 const total = findings.barePxFont.length + findings.hardcodedColor.length;
+let baseline = null;
+try {
+  baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
+  if (!baseline || !baseline.counts) throw new Error('missing counts');
+} catch (e) {
+  console.error(`✗ 无法读取 design lint 基线 ${baselinePath}: ${e.message}`);
+  process.exit(2);
+}
 
 function report(name, arr) {
   console.log(`\n[${name}] ${arr.length} 处`);
@@ -247,22 +259,26 @@ console.log(`\n合计违例：${total} 处（增量门槛：新代码不得新�
 report('XSS·HTML 模板未转义插值（应走 safeHtml`` 或 escapeHtml()）', findings.unescapedInterp);
 console.log(`\nXSS 未转义插值：${findings.unescapedInterp.length} 处（启发式 census，报告模式不阻断）`);
 
-// H4：内联事件处理器 JS 字符串参数注入面——**增量阻断门**（恒生效，无需 --strict）。
-// 基线 = 2026-07-10「首刀」后残量（5 个优先文件 + prompt 中心已清零，其余非优先文件为存量债）。
-// 新增或残留超基线即 fail；持续下清让基线只降不升，逐页迁移到 gwOnArg / data-* 委托后归零。
-// 正确修法：字符串参数用 window.gwOnArg(v)（双层转义），或改事件委托 + data-* 读 dataset。
-const H4_BASELINE = 132;
 report('H4·内联事件处理器 JS 字符串参数未转义（必须 gwOnArg()）', findings.inlineEventInterp);
 const inlineEventCount = findings.inlineEventInterp.length;
-console.log(`\nH4 内联事件注入面：${inlineEventCount} 处（增量阻断门，基线 ${H4_BASELINE}；超基线即 fail）`);
+const actualCounts = {
+  barePxFont: findings.barePxFont.length,
+  hardcodedColor: findings.hardcodedColor.length,
+  unescapedInterp: findings.unescapedInterp.length,
+  inlineEventInterp: inlineEventCount,
+};
+const regressions = Object.entries(actualCounts)
+  .filter(([key, count]) => count > Number(baseline.counts[key] || 0))
+  .map(([key, count]) => `${key} ${count} > 基线 ${baseline.counts[key] || 0}`);
+console.log(`\n增量基线：${path.relative(ROOT, baselinePath)}（${regressions.length ? '发现新增违例' : '各类别未上升'}）`);
 
 let fail = false;
 if (STRICT && total > 0) fail = true;
 if (MAX != null && total > MAX) fail = true;
-if (inlineEventCount > H4_BASELINE) fail = true; // H4 增量门：超基线即阻断（新代码不得再引入）
+if (regressions.length) fail = true;
 if (fail) {
-  console.error(`\n✗ 设计 lint 未通过（strict=${STRICT}${MAX != null ? `, max=${MAX}` : ''}${inlineEventCount > H4_BASELINE ? `, H4内联事件注入=${inlineEventCount} > 基线 ${H4_BASELINE}` : ''}）`);
-  if (inlineEventCount > H4_BASELINE) console.error(`  → 新增了内联事件 JS 字符串参数注入面。请用 window.gwOnArg(v) 包裹动态值，或改 data-* + 事件委托。`);
+  console.error(`\n✗ 设计 lint 未通过（strict=${STRICT}${MAX != null ? `, max=${MAX}` : ''}）`);
+  regressions.forEach((item) => console.error(`  → ${item}`));
   process.exit(1);
 }
 console.log('\n✓ 设计 lint 通过（报告模式）');

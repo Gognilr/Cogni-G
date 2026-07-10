@@ -7662,83 +7662,65 @@ app.whenReady().then(async () => {
   section('S117 V5.1 G2 econ:quickSetup 快速账套建立');
   {
     // 用 demo 数据种子提供 econ_items + econ_field_links 测试素材
-    let demoSvc117, econIpc117;
+    let demoSvc117, econIpc117, capabilityManager117, quickSetupHandler117;
     try { ({ demoDataService: demoSvc117 } = require(path.join(R, 'dist/services/demo-data-service'))); } catch (e) {}
     try { econIpc117 = require(path.join(R, 'dist/main/ipc/econ')); } catch (e) {}
+    try { ({ capabilityManager: capabilityManager117 } = require(path.join(R, 'dist/main/ipc-capabilities'))); } catch (e) {}
     if (!db || !demoSvc117 || !econIpc117) {
       for (let _i = 0; _i < 7; _i++) skip('S117 依赖缺失（db / demo-data-service / econ ipc）');
     } else {
       // 安装演示数据以确保 econ_items + econ_field_links 有数据
       demoSvc117.installNeedleCokeDemoData();
 
-      // 加载 dist/main/ipc/econ 注册函数（测试直接调 db，不走 IPC 通道）
-      // 测试策略：直接读 DB 验证幂等建账套和价格写入
-      await t('S117-1 quickSetup 源码已注册到 econ.ts 且 preload 已暴露', () => {
-        const econSrc   = fs.readFileSync(path.join(R, 'src/main/ipc/econ.ts'), 'utf-8');
-        const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf-8');
-        assert(econSrc.includes("ipcMain.handle('econ:quickSetup'"), '应注册 econ:quickSetup');
-        assert(preloadSrc.includes("ipcRenderer.invoke('econ:quickSetup'"), 'preload 应暴露 quickSetup');
+      // 捕获注册的真实 IPC handler 后直接调用。这样既覆盖 handler 鉴权/参数解析，
+      // 也保持测试在同一隔离 Electron 主进程与数据库内完成。
+      await t('S117-1 quickSetup 已注册为可调用 IPC handler', () => {
+        const { ipcMain } = require('electron');
+        const originalHandle = ipcMain.handle;
+        const handlers = new Map();
+        ipcMain.handle = (channel, handler) => handlers.set(channel, handler);
+        try { econIpc117.registerEconHandlers({}); } finally { ipcMain.handle = originalHandle; }
+        quickSetupHandler117 = handlers.get('econ:quickSetup');
+        assert(typeof quickSetupHandler117 === 'function', '应注册 econ:quickSetup handler');
+        assertNotNull(capabilityManager117, '应加载 capability manager');
       });
 
-      await t('S117-2 quickSetup 幂等：重复调用不重复建账套', () => {
-        const BOOK_NAME = '快速账套（估算）';
-        // 先确保存在 econ_items + field_links（demo 数据已安装）
-        const itemCount = db.prepare("SELECT COUNT(*) AS n FROM econ_items").get();
-        assert(itemCount.n > 0, '演示数据应含 econ_items');
-        // 模拟 quickSetup 逻辑：建/更新账套并检查唯一性
-        const before = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name = ?").get(BOOK_NAME);
-        // 手工执行 quickSetup 的 SQL 部分
-        const existingBook = db.prepare("SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1").get(BOOK_NAME);
-        let bookId;
-        if (!existingBook) {
-          bookId = Number(db.prepare("INSERT INTO econ_price_books (name, currency, is_active, note) VALUES (?, 'CNY', 0, ?)").run(BOOK_NAME, '测试').lastInsertRowid);
-        } else {
-          bookId = existingBook.id;
-        }
-        // 第二次调用不应新建
-        const existingBook2 = db.prepare("SELECT id FROM econ_price_books WHERE name = ? ORDER BY id LIMIT 1").get(BOOK_NAME);
-        assert(existingBook2 !== undefined, '账套应已存在');
-        const afterCount = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name = ?").get(BOOK_NAME);
-        assertEq(afterCount.n, Math.max(before.n, 1), '幂等：账套数不超过 1');
+      const invokeQuickSetup117 = (params, token) => quickSetupHandler117({}, params, token);
+      const demoQuickParams117 = { process_code: 'needle_coke', product_price: 1000, main_raw_price: 200, electricity_price: 0.6, steam_price: 55, gas_price: 3.5 };
+
+      await t('S117-2 quickSetup IPC 无 capability token 必须阻断', () => {
+        const res = invokeQuickSetup117(demoQuickParams117);
+        assertEq(res.ok, false, '无 token 不得写入');
+        assertEq(res.errorCode, 'CAPABILITY_REQUIRED', '应返回 capability 错误');
       });
 
-      await t('S117-3 能源分类：kWh→电 / Nm3→气 / t→蒸汽', () => {
-        // 读 dist/main/ipc/econ.js 验证 classifyEnergyUnit 逻辑已编译进去
-        const econDist = fs.readFileSync(path.join(R, 'dist/main/ipc/econ.js'), 'utf-8');
-        // 验证源码关键字存在（单位判断逻辑）
-        assert(econDist.includes('kwh') || econDist.includes('kWh'), '应包含 kWh 电力判断');
-        assert(econDist.includes('nm3') || econDist.includes('Nm3'), '应包含 Nm3 燃气判断');
-        assert(econDist.includes('pack_default') || econDist.includes('gaps'), '应含 gaps 缺口清单逻辑');
+      await t('S117-3 quickSetup IPC 写入演示工艺并返回来源化结果', () => {
+        const token = capabilityManager117.issue('econ.edit', 1);
+        const res = invokeQuickSetup117(demoQuickParams117, token);
+        assertEq(res.ok, true, 'IPC 应成功');
+        assertEq(res.data.process_code, 'needle_coke', '返回目标工艺');
+        assert(Array.isArray(res.data.prices), '应返回 prices');
+        assert(Array.isArray(res.data.gaps), '应返回 gaps');
+        const rows = db.prepare('SELECT item_code FROM econ_prices WHERE book_id=?').all(res.data.book_id);
+        assert(rows.length > 0, 'IPC 应真实写入价格表');
       });
 
-      await t('S117-4 quickSetup：5 价完整覆盖演示数据 items 后 gaps 应为空或全有 pack_default', () => {
-        // 演示 items 的 unit：kWh=电, Nm3=气, t=蒸汽, product 和 raw 各有单价
-        const linkedItems = db.prepare(`
-          SELECT DISTINCT ei.item_code, ei.item_type, ei.name,
-                 COALESCE(NULLIF(ei.default_unit,''),'') AS unit
-            FROM econ_items ei
-           INNER JOIN econ_field_links efl ON efl.item_code = ei.item_code
-        `).all();
-        assert(linkedItems.length > 0, '演示数据应有 field_links');
-
-        // 简化验证：product + raw + 3 能源 = 5 类型，演示 6 items 全应被覆盖
-        const products = linkedItems.filter(i => i.item_type === 'product');
-        const raws     = linkedItems.filter(i => i.item_type === 'raw');
-        const energies = linkedItems.filter(i => i.item_type === 'energy');
-        assert(products.length > 0, '应有产品条目');
-        assert(raws.length > 0, '应有原料条目');
-        assert(energies.length > 0, '应有能源条目');
+      await t('S117-4 quickSetup IPC 参数非法必须不落库', () => {
+        const before = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name = '快速账套（估算）'").get().n;
+        const token = capabilityManager117.issue('econ.edit', 1);
+        const res = invokeQuickSetup117({ ...demoQuickParams117, product_price: -1 }, token);
+        assertEq(res.ok, false, '非法价格必须失败');
+        assertEq(res.errorCode, 'INVALID_PARAM', '应返回参数错误');
+        assertEq(db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name = '快速账套（估算）'").get().n, before, '非法调用不得新增账套');
       });
 
-      await t('S117-5 quickSetup 返回体形状校验（源码级）', () => {
-        const econSrc = fs.readFileSync(path.join(R, 'src/main/ipc/econ.ts'), 'utf-8');
-        assert(econSrc.includes('book_id: bookId'), '应返回 book_id');
-        assert(econSrc.includes('book_name: QUICK_BOOK_NAME'), '应返回 book_name');
-        assert(econSrc.includes('process_code: processCode'), '应返回 process_code');
-        assert(econSrc.includes('prices'), '应返回 prices 来源清单');
-        assert(econSrc.includes('gaps'), '应返回 gaps 缺口清单');
-        assert(econSrc.includes('pack_default_price'), '应含 pack_default_price 字段');
-        assert(econSrc.includes("econ.edit"), '应走 econ.edit token 鉴权');
+      await t('S117-5 quickSetup IPC 返回值与数据库账套一致', () => {
+        const token = capabilityManager117.issue('econ.edit', 1);
+        const res = invokeQuickSetup117(demoQuickParams117, token);
+        assertEq(res.ok, true, 'IPC 应成功');
+        const book = db.prepare('SELECT name FROM econ_price_books WHERE id=?').get(res.data.book_id);
+        assertEq(book.name, res.data.book_name, '返回账套应真实存在');
+        assert(res.data.prices.every(p => typeof p.source === 'string' && p.source.length > 0), '每个价格必须有来源');
       });
 
       await t('S117-6 quickSetup 双工艺隔离：只写目标工艺/共享字段条目，不写另一工艺条目', () => {
@@ -7791,14 +7773,16 @@ app.whenReady().then(async () => {
         db.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(fallbackBook, aFallbackItem, 77, 'kg');
         db.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?, ?, ?, ?)').run(fallbackBook, bProductItem, 9999, 't');
 
-        const res = econIpc117.quickSetupForProcess({
+        const resIpc = invokeQuickSetup117({
           process_code: pcA,
           product_price: 1000,
           main_raw_price: 200,
           electricity_price: 0.6,
           steam_price: 55,
           gas_price: null
-        });
+        }, capabilityManager117.issue('econ.edit', 1));
+        assertEq(resIpc.ok, true, '双工艺 IPC 调用应成功');
+        const res = resIpc.data;
 
         assertEq(res.process_code, pcA, '返回体应带目标 process_code');
         const rows = db.prepare('SELECT item_code, unit_price FROM econ_prices WHERE book_id=?').all(res.book_id);
@@ -7835,8 +7819,12 @@ app.whenReady().then(async () => {
         db.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(field, item, 'output');
 
         const beforeBooks = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name='快速账套（估算）'").get().n;
-        const first = econIpc117.quickSetupForProcess({ process_code: pc, product_price: 11, main_raw_price: 2, electricity_price: 3, steam_price: 4, gas_price: null });
-        const second = econIpc117.quickSetupForProcess({ process_code: pc, product_price: 22, main_raw_price: 2, electricity_price: 3, steam_price: 4, gas_price: null });
+        const firstIpc = invokeQuickSetup117({ process_code: pc, product_price: 11, main_raw_price: 2, electricity_price: 3, steam_price: 4, gas_price: null }, capabilityManager117.issue('econ.edit', 1));
+        const secondIpc = invokeQuickSetup117({ process_code: pc, product_price: 22, main_raw_price: 2, electricity_price: 3, steam_price: 4, gas_price: null }, capabilityManager117.issue('econ.edit', 1));
+        assertEq(firstIpc.ok, true, '首次 IPC 调用应成功');
+        assertEq(secondIpc.ok, true, '重复 IPC 调用应成功');
+        const first = firstIpc.data;
+        const second = secondIpc.data;
         const afterBooks = db.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name='快速账套（估算）'").get().n;
         assertEq(second.book_id, first.book_id, '重复调用应复用同一快速账套');
         assertEq(afterBooks, Math.max(beforeBooks, 1), '快速账套不应重复创建');

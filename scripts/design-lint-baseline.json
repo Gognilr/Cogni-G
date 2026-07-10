@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "description": "2026-07-10 H7 baseline. Each finding category may only decrease unless this file is deliberately reviewed and updated.",
+  "counts": {
+    "barePxFont": 46,
+    "hardcodedColor": 233,
+    "unescapedInterp": 159,
+    "inlineEventInterp": 132
+  }
+}
