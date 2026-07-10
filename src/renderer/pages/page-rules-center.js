@@ -39,7 +39,7 @@ function _resolveScopeName(scopeType, scopeCode) {
 
 function _rulesCenterTabBar() {
   function btn(key, label) {
-    return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" onclick="_rulesCenterTab=\'' + key + '\';renderRulesCenter()">' + label + '</div>';
+    return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" onclick="_rulesCenterTab=\'' + gwOnArg(key) + '\';renderRulesCenter()">' + label + '</div>';
   }
   var rulesLabel = t('约束规则') + (_rulesDraftCount > 0 ? ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));padding:1px 5px;vertical-align:middle">' + _rulesDraftCount + ' ' + t('待确认') + '</span>' : '');
   return '<div class="audit-tabs">' + btn('rules', rulesLabel) + btn('industrial_limits', t('物理极值管理')) + '</div>';
@@ -173,7 +173,7 @@ async function _renderRulesListTab() {
               '<button class="btn btn-outline btn-sm" onclick="ignoreDraftRule(' + r.id + ')">' + t('忽略') + '</button>'
             : '<button class="btn btn-outline btn-sm" onclick="viewRuleDetail(' + r.id + ')">' + t('详情') + '</button> ' +
               '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" onclick="toggleRuleEnabled(' + r.id + ',' + !!r.enabled + ')">' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
-              '<button class="btn btn-danger btn-sm" onclick="deleteConstraintRule(' + r.id + ',\'' + escapeHtml(String(r.rule_code || '')).replace(/'/g, '\\\'') + '\')">' + t('删除') + '</button>';
+              '<button class="btn btn-danger btn-sm" onclick="deleteConstraintRule(' + r.id + ',\'' + gwOnArg(String(r.rule_code || '')) + '\')">' + t('删除') + '</button>';
         } }
       ],
       rows: rulesDisplay,

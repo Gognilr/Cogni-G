@@ -895,7 +895,7 @@ function createVirtualList(opts) {
 function codeBlockWithCopy(text) {
   var id = 'cb_' + Math.random().toString(36).slice(2);
   return '<div class="code-block-wrapper">' +
-    '<button class="code-copy-btn" onclick="copyCodeBlock(\'' + id + '\',this)" title="' + t('复制') + '">' + t('复制') + '</button>' +
+    '<button class="code-copy-btn" onclick="copyCodeBlock(\'' + gwOnArg(id) + '\',this)" title="' + t('复制') + '">' + t('复制') + '</button>' +
     '<div class="code-block" id="' + id + '" style="max-height:200px">' + escapeHtml(text) + '</div>' +
   '</div>';
 }
@@ -997,7 +997,7 @@ async function requestCapabilityToken(op, hint) {
       '</div>' +
       '<div id="capabilityError" style="color:var(--error-color,#f56565);font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
     var footerHtml = '<button class="btn btn-secondary" onclick="closeModal();window._capResolve(null);">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" id="capabilitySubmitBtn" onclick="window._capabilitySubmit(\'' + escapeHtml(op) + '\');">' + t('验证') + '</button>';
+      '<button class="btn btn-primary" id="capabilitySubmitBtn" onclick="window._capabilitySubmit(\'' + gwOnArg(op) + '\');">' + t('验证') + '</button>';
     window._capResolve = resolve;
     window._capabilitySubmit = async function(submittedOp) {
       var pw = document.getElementById('capabilityPasswordInput');
@@ -1353,13 +1353,13 @@ function switchPage(pageId) {
       '<div style="position:relative">' +
         '<input type="password" id="adminAuthPwd" placeholder="' + t('输入登录密码') + '" class="form-input" autofocus' +
           ' style="padding:8px 36px 8px 12px;background:var(--color-bg-elevated);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);font-size:calc(12px * var(--font-scale));outline:none;width:100%;box-sizing:border-box"' +
-          ' onkeydown="if(event.key===\'Enter\')window._adminAuthSubmit(\''+pageId+'\')">' +
+          ' onkeydown="if(event.key===\'Enter\')window._adminAuthSubmit(\'' + gwOnArg(pageId) + '\')">' +
         '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'adminAuthPwd\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div>' +
       '<div id="adminAuthErr" style="color:var(--danger,#E11D48);font-size:calc(12px * var(--font-scale));display:none">' + t('密码错误，请重试') + '</div>' +
     '</div>';
     var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="window._adminAuthSubmit(\''+pageId+'\')">' + t('验证') + '</button>';
+      '<button class="btn btn-primary" onclick="window._adminAuthSubmit(\'' + gwOnArg(pageId) + '\')">' + t('验证') + '</button>';
     showModal(t('管理员验证'), body, footer, false);
     setTimeout(function() { var el=document.getElementById('adminAuthPwd'); if(el)el.focus(); }, 100);
     window._adminAuthSubmit = async function(target) {
@@ -1495,7 +1495,7 @@ window.renderFlowGuide = async function() {
     : '<span class="flow-ctx">' + t('还没有进行中的任务') + '</span>';
   var btn = waiting
     ? '<button class="btn btn-outline btn-sm" disabled>' + nextLabel + '</button>'
-    : '<button class="btn btn-primary btn-sm" onclick="flowGuideContinue(' + taskId + ',\'' + act + '\')">' + nextLabel + ' ›</button>';
+    : '<button class="btn btn-primary btn-sm" onclick="flowGuideContinue(' + taskId + ',\'' + gwOnArg(act) + '\')">' + nextLabel + ' ›</button>';
 
   bar.innerHTML = '<div class="flow-guide-inner"><div class="flow-steps">' + steps + '</div><div class="flow-spacer"></div>' + ctx + btn + '</div>';
   bar.style.display = 'block';
@@ -2748,7 +2748,7 @@ window.showChangePasswordModal = function() {
     return '<div class="form-group"><label class="form-label">' + label + '</label>' +
       '<div style="position:relative">' +
         '<input class="form-input" id="' + id + '" type="password" placeholder="' + placeholder + '" style="padding-right:36px">' +
-        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'' + id + '\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'' + gwOnArg(id) + '\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div></div>';
   };
   var body = pwField('cpOldPwd', t('当前密码'), t('输入当前密码')) +

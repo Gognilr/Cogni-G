@@ -373,7 +373,7 @@ function _scaleupRenderLevels(detail, canManage) {
         '<div style="font-weight:800">' + escapeHtml(t(lv.label)) + '</div>' +
         '<span class="gw-tag ' + (row && row.process_code ? 'success' : '') + '">' + (row && row.process_code ? t('已绑定') : t('未绑定')) + '</span>' +
         '<span style="flex:1"></span>' +
-        (canManage ? '<button class="gw-btn-outline" onclick="scaleupShowLevelModal(\'' + lv.key + '\')">' + icon('edit-2', { size: 13 }) + ' ' + t('编辑') + '</button>' : '') +
+        (canManage ? '<button class="gw-btn-outline" onclick="scaleupShowLevelModal(\'' + gwOnArg(lv.key) + '\')">' + icon('edit-2', { size: 13 }) + ' ' + t('编辑') + '</button>' : '') +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' +
         '<span>' + t('完整度') + '</span><span class="mono-num">' + pct + '%</span>' +
@@ -1056,7 +1056,7 @@ window.scaleupShowLevelModal = async function(level) {
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('数据状态') + '</label><textarea id="suNote" class="form-textarea" placeholder="' + escapeHtml(t('例如：已导入 2026Q2 稳态样本')) + '"></textarea></div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="scaleupSaveLevel(\'' + level + '\')">' + t('保存') + '</button>';
+    '<button class="btn btn-primary" onclick="scaleupSaveLevel(\'' + gwOnArg(level) + '\')">' + t('保存') + '</button>';
   showModal(t('维护') + ' ' + t(label ? label.label : level) + ' ' + t('档案'), body, footer);
 };
 

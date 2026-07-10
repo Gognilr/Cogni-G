@@ -61,7 +61,7 @@ async function renderSettings() {
       g.items.map(function(it) {
         var active = currentSettingsTab === it.key;
         var cls = 'settings-nav-item' + (active ? ' active' : '') + (it.danger ? ' danger' : '');
-        return '<div class="' + cls + '" onclick="switchSettingsTab(\'' + it.key + '\')">' +
+        return '<div class="' + cls + '" onclick="switchSettingsTab(\'' + gwOnArg(it.key) + '\')">' +
           icon(it.icon, { size: 16, color: it.danger ? 'var(--danger)' : undefined }) +
           '<span>' + t(it.label) + '</span>' +
         '</div>';
@@ -198,7 +198,7 @@ async function renderHealthTab(tabEl) {
         '<td style="color:var(--text-secondary)">' + escapeHtml(item.detail) + '</td>' +
         '<td style="width:120px;text-align:right">' +
           (item.fixable
-            ? '<button class="gw-btn gw-btn-sm gw-btn-secondary" onclick="settingsFixHealthItem(\'' + escapeHtml(item.id) + '\',this)">' + escapeHtml(t(item.fix_label || '修复')) + '</button>'
+            ? '<button class="gw-btn gw-btn-sm gw-btn-secondary" onclick="settingsFixHealthItem(\'' + gwOnArg(item.id) + '\',this)">' + escapeHtml(t(item.fix_label || '修复')) + '</button>'
             : '') +
         '</td>' +
       '</tr>';
@@ -493,7 +493,7 @@ function renderWatermarkSection(allSettings) {
             '<input class="setting-input" id="settingWatermark" style="flex:1;font-size:calc(11px * var(--font-scale))" value="' + escapeHtml(watermarkText) + '" ' +
               'placeholder="' + t('如：内部资料 {operator} {date}') + '" ' +
               'oninput="this.classList.add(\'setting-modified\')" ' +
-              'onchange="saveSetting(\'watermark_text\',this.value,this);showToast(\'' + t('水印已保存') + '\',\'success\')" ' +
+              'onchange="saveSetting(\'watermark_text\',this.value,this);showToast(\'' + gwOnArg(t('水印已保存')) + '\',\'success\')" ' +
               'onkeydown="if(event.key===\'Enter\'){this.blur();}">' +
             '<button class="btn btn-outline btn-sm" onclick="var inp=document.getElementById(\'settingWatermark\');saveSetting(\'watermark_text\',inp.value,inp);showToast(t(\'已保存\'),\'success\')">' + t('保存') + '</button>' +
           '</div>' +
@@ -652,7 +652,7 @@ async function renderModelConfigsTab() {
         '<td>' + (c.timeout_seconds || 60) + '</td>' +
         '<td>' +
           '<button class="btn btn-outline btn-xs" onclick="showModelConfigModal(' + c.id + ')">' + t('编辑') + '</button>' +
-          '<button class="btn btn-danger btn-xs" onclick="deleteModelConfig(' + c.id + ',\'' + escapeHtml(c.model_name || '') + '\')" style="margin-left:4px">' + t('删除') + '</button>' +
+          '<button class="btn btn-danger btn-xs" onclick="deleteModelConfig(' + c.id + ',\'' + gwOnArg(c.model_name || '') + '\')" style="margin-left:4px">' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
     });
@@ -966,7 +966,7 @@ async function _renderAiRoutingCard() {
     // #23：用 .route-mode-card[.active][.disabled] 类承载选中高亮（CSS 变量驱动），
     //      选中项有明显边框高亮 var(--primary) + 背景微染 + 右上角 ✓ 角标，点击切换跟随。
     var cls = 'route-mode-card' + (active ? ' active' : '') + (disabled ? ' disabled' : '');
-    return '<div class="' + cls + '" onclick="' + (disabled ? '' : '_setRoutingMode(\'' + mode + '\')') + '">' +
+    return '<div class="' + cls + '" onclick="' + (disabled ? '' : '_setRoutingMode(\'' + gwOnArg(mode) + '\')') + '">' +
       (active ? '<span class="route-mode-check">✓</span>' : '') +
       '<div class="route-mode-icon">' + icon + '</div>' +
       '<div class="route-mode-label">' + label + '</div>' +
@@ -1264,12 +1264,12 @@ async function renderUserManagementTab(tabEl) {
       '<td style="padding:6px 10px;white-space:nowrap">' +
         (isCurrentUser
           ? '<button class="btn btn-outline btn-xs" onclick="showChangePasswordModal()">' + t('修改密码') + '</button>'
-          : '<button class="btn btn-outline btn-xs" onclick="settingsResetPassword(' + u.id + ',\'' + escapeHtml(u.username) + '\')" style="margin-right:4px">' + t('重置密码') + '</button>' +
+          : '<button class="btn btn-outline btn-xs" onclick="settingsResetPassword(' + u.id + ',\'' + gwOnArg(u.username) + '\')" style="margin-right:4px">' + t('重置密码') + '</button>' +
           (u.role !== 'admin'
-            ? '<button class="btn btn-outline btn-xs" onclick="settingsPromoteToAdmin(' + u.id + ',\'' + escapeHtml(u.display_name) + '\')" style="margin-right:4px">' + t('升为管理员') + '</button>'
+            ? '<button class="btn btn-outline btn-xs" onclick="settingsPromoteToAdmin(' + u.id + ',\'' + gwOnArg(u.display_name) + '\')" style="margin-right:4px">' + t('升为管理员') + '</button>'
             : '') +
           (u.is_active
-            ? '<button class="btn btn-danger btn-xs" onclick="settingsDeactivateUser(' + u.id + ',\'' + escapeHtml(u.display_name) + '\')">' + t('停用') + '</button>'
+            ? '<button class="btn btn-danger btn-xs" onclick="settingsDeactivateUser(' + u.id + ',\'' + gwOnArg(u.display_name) + '\')">' + t('停用') + '</button>'
             : '<button class="btn btn-outline btn-xs" onclick="settingsActivateUser(' + u.id + ')">' + t('启用') + '</button>')
         ) +
       '</td>' +

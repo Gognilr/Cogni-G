@@ -101,7 +101,7 @@ async function _renderAttentionList() {
     function chip(val, label, n) {
       var on = _attnFilter.severity === val;
       return '<button class="btn ' + (on ? 'btn-primary' : 'btn-outline') + ' btn-sm" ' +
-        'onclick="_attnSetSeverity(\'' + val + '\')">' + escapeHtml(t(label)) +
+        'onclick="_attnSetSeverity(\'' + gwOnArg(val) + '\')">' + escapeHtml(t(label)) +
         (n != null ? ' <span class="num">' + n + '</span>' : '') + '</button>';
     }
     var filters = [
@@ -161,16 +161,16 @@ function _attnRowHtml(f) {
   var btns = [];
   btns.push('<button class="btn btn-outline btn-sm" onclick="_attnGoto(' + f.taskId + ')">' + escapeHtml(t('前往决策')) + '</button>');
   if (muted || acked) {
-    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + key + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>');
+    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>');
   } else {
-    if (!claimed) btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + key + '\',\'claimed\')">' + escapeHtml(t('认领')) + '</button>');
-    btns.push('<button class="btn btn-success btn-sm" onclick="_attnSetAck(\'' + key + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>');
-    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + key + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
+    if (!claimed) btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'claimed\')">' + escapeHtml(t('认领')) + '</button>');
+    btns.push('<button class="btn btn-success btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>');
+    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
   }
 
   return '<div class="attn-row attn-sev-' + f.severity + (muted || acked ? ' is-resolved' : '') + '">' +
     '<span class="gw-tag ' + sev.tag + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
-    '<div class="attn-main" style="cursor:pointer" title="' + escapeHtml(t('查看详情')) + '" onclick="event.stopPropagation();_attnOpenDrawer(\'' + key + '\')">' +
+    '<div class="attn-main" style="cursor:pointer" title="' + escapeHtml(t('查看详情')) + '" onclick="event.stopPropagation();_attnOpenDrawer(\'' + gwOnArg(key) + '\')">' +
       '<div class="attn-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
       '<div class="attn-sub txt-1line"><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' +
         escapeHtml(f.taskName || '') + (f.detail ? ' · ' + escapeHtml(f.detail) : '') + '</div>' +
@@ -198,9 +198,9 @@ function _attnOpenDrawer(findingKey) {
   var actions =
     '<button class="btn btn-outline" onclick="_attnGoto(' + f.taskId + ')">' + escapeHtml(t('前往决策')) + '</button>' +
     (f.ackState === 'muted' || f.ackState === 'acknowledged'
-      ? '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + findingKey + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>'
-      : '<button class="btn btn-success" onclick="_attnDrawerAck(\'' + findingKey + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>' +
-        '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + findingKey + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
+      ? '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>'
+      : '<button class="btn btn-success" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>' +
+        '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
   window._attnDrawerHandle = window.gwDrawer({ title: t('发现详情'), subtitle: t('任务派生 · 静态快照'), icon: sev.icon, body: body, actions: actions, width: '440px' });
 }
 

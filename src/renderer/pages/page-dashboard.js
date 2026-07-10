@@ -441,7 +441,7 @@ function _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
 
 function _kpiCard(title, valueHtml, variant, subHtml, gotoPage) {
   var cls = 'gw-card dash-kpi-card' + (variant === 'danger' ? ' is-danger' : '');
-  var click = gotoPage ? ' onclick="switchPage(\'' + escapeHtml(gotoPage) + '\')" style="cursor:pointer"' : '';
+  var click = gotoPage ? ' onclick="switchPage(\'' + gwOnArg(gotoPage) + '\')" style="cursor:pointer"' : '';
   return '<div class="' + cls + '"' + click + '>' +
     '<div class="dash-kpi-title">' + title + '</div>' +
     '<div class="dash-kpi-value">' + valueHtml + '</div>' +
@@ -469,7 +469,7 @@ function _pipelineCard(tasks) {
     var isClosed = (stage.id === 'closed');
     var numColor = congested ? 'var(--danger)' : (isClosed ? 'var(--success)' : 'var(--primary)');
     html += '<div class="dash-step' + (congested ? ' is-congested' : '') + '" ' +
-      'onclick="dashGotoStageByKey(\'' + stage.id + '\')" title="' + t('点击查看该阶段任务') + '">' +
+      'onclick="dashGotoStageByKey(\'' + gwOnArg(stage.id) + '\')" title="' + t('点击查看该阶段任务') + '">' +
       '<div class="dash-step-num" style="color:' + numColor + '">' + counts[idx] + '</div>' +
       '<div class="dash-step-label' + (congested ? ' is-congested' : '') + '">' + t(stage.key) +
         (congested ? ' · ' + t('拥堵') : '') + '</div>' +
@@ -790,7 +790,7 @@ function _actionBtn(sev, label, count, page) {
   if (!n) {
     return '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无') + '</span>';
   }
-  return '<button class="dash-action-btn" style="background:' + bg + '" onclick="switchPage(\'' + escapeHtml(page) + '\')">' +
+  return '<button class="dash-action-btn" style="background:' + bg + '" onclick="switchPage(\'' + gwOnArg(page) + '\')">' +
     escapeHtml(label) + ' <span class="dash-action-badge">' + _fmt(n) + '</span></button>';
 }
 
@@ -945,7 +945,7 @@ function _capabilityCard(capData) {
               (mlBlocked ? t('ML 离线，进度暂不可用') : (escapeHtml(t('解锁后可：')) + escapeHtml(t(item.unlockedDesc)))) +
             '</span>' +
             (!unlocked
-              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" onclick="switchPage(\'' + escapeHtml(item.gotoPage) + '\')">' + t('去补数据') + ' →</button>'
+              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" onclick="switchPage(\'' + gwOnArg(item.gotoPage) + '\')">' + t('去补数据') + ' →</button>'
               : '') +
           '</div>' +
         '</div>' +

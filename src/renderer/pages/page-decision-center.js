@@ -544,8 +544,8 @@ window.viewDecisionDetail = async function(taskId) {
             (_gArb ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('仲裁分 ') + _gArb + '</span>' : '') +
             '<span style="flex:1"></span>' +
             (_gPending > 0
-              ? '<button class="btn btn-primary btn-sm" style="padding:3px 9px" onclick="acceptModelGroup(' + taskId + ',decodeURIComponent(\'' + encodeURIComponent(r.source_model_name) + '\'))">' + t('采纳本模型') + '</button>' +
-                '<button class="btn btn-danger btn-sm" style="padding:3px 9px" onclick="rejectModelGroup(' + taskId + ',decodeURIComponent(\'' + encodeURIComponent(r.source_model_name) + '\'))">' + t('驳回本模型') + '</button>'
+              ? '<button class="btn btn-primary btn-sm" style="padding:3px 9px" onclick="acceptModelGroup(' + taskId + ',\'' + gwOnArg(r.source_model_name) + '\')">' + t('采纳本模型') + '</button>' +
+                '<button class="btn btn-danger btn-sm" style="padding:3px 9px" onclick="rejectModelGroup(' + taskId + ',\'' + gwOnArg(r.source_model_name) + '\')">' + t('驳回本模型') + '</button>'
               : '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('已全部决策') + '</span>') +
           '</div>';
         }

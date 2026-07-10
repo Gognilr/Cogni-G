@@ -246,7 +246,7 @@ function _expAccordion(label, contentHtml, defaultOpen, color) {
   var headerStyle = 'display:flex;align-items:center;justify-content:space-between;padding:8px 12px;cursor:pointer;background:var(--bg-hover);border-radius:var(--radius-sm);margin-top:8px;user-select:none';
   var iconStyle = 'font-size:calc(11px * var(--font-scale));color:var(--text-muted);transition:transform 0.2s;transform:' + (defaultOpen ? 'rotate(0deg)' : 'rotate(-90deg)');
   return '<div>' +
-    '<div style="' + headerStyle + '" onclick="toggleAccordion(\'' + id + '\')">' +
+    '<div style="' + headerStyle + '" onclick="toggleAccordion(\'' + gwOnArg(id) + '\')">' +
       '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;' + (color ? 'color:' + color + ';' : '') + '">' + label + '</span>' +
       '<span id="' + id + '_icon" style="' + iconStyle + '">▾</span>' +
     '</div>' +

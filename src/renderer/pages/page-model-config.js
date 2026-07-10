@@ -52,7 +52,7 @@ function renderProviderCard(p) {
   else { dot = 'var(--success)'; color = 'var(--success)'; label = t('已启用'); }
 
   return '<div class="mc-card' + (isSelected ? ' mc-card-active' : '') + (p.is_default ? ' mc-card-is-default' : (p.enabled ? ' mc-card-enabled' : '')) + (!p.enabled ? ' mc-card-disabled' : '') + '" ' +
-      'onclick="selectModelProvider(\'' + escapeHtml(p.id) + '\')">' +
+      'onclick="selectModelProvider(\'' + gwOnArg(p.id) + '\')">' +
     (p.is_default ? '<span class="mc-card-default">' + t('默认') + '</span>' : '') +
     '<span class="mc-card-badge" style="background:' + meta.color + '22;color:' + meta.color + '">' + escapeHtml(meta.label.slice(0, 2)) + '</span>' +
     '<div class="mc-card-name">' + escapeHtml(p.name || p.id) + '</div>' +
@@ -132,7 +132,7 @@ function renderProviderDetailPanel(p) {
   var modelSuggestions = meta.models.length > 0
     ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
         meta.models.map(function(m) {
-          return '<span onclick="fillModelName(\'' + escapeHtml(m) + '\')" ' +
+          return '<span onclick="fillModelName(\'' + gwOnArg(m) + '\')" ' +
             'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;border:1px solid var(--border);border-radius:10px;cursor:pointer;background:var(--bg-tertiary);color:var(--text-secondary)">' +
             escapeHtml(m) + '</span>';
         }).join('') +
@@ -153,9 +153,9 @@ function renderProviderDetailPanel(p) {
       '<div style="display:flex;align-items:center;gap:10px;flex-shrink:0">' +
         (p.is_default
           ? '<span class="tag tag-success" style="font-size:calc(10px * var(--font-scale))">' + t('当前默认') + '</span>'
-          : '<button class="btn btn-outline btn-sm" onclick="setDefaultProvider(\'' + escapeHtml(p.id) + '\')">' + t('设为默认') + '</button>') +
+          : '<button class="btn btn-outline btn-sm" onclick="setDefaultProvider(\'' + gwOnArg(p.id) + '\')">' + t('设为默认') + '</button>') +
         '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
-          '<input type="checkbox" id="mpDetailEnabled"' + (p.enabled ? ' checked' : '') + ' onchange="toggleProviderEnabled(\'' + escapeHtml(p.id) + '\',this.checked)">' +
+          '<input type="checkbox" id="mpDetailEnabled"' + (p.enabled ? ' checked' : '') + ' onchange="toggleProviderEnabled(\'' + gwOnArg(p.id) + '\',this.checked)">' +
           '<span>' + (p.enabled ? t('已启用') : t('已禁用')) + '</span>' +
         '</label>' +
       '</div>' +
@@ -208,22 +208,22 @@ function renderProviderDetailPanel(p) {
 
     // 操作区
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
-      '<button class="btn btn-primary" id="mpSaveBtn" style="display:inline-flex;align-items:center;gap:6px" onclick="saveProviderDetail(\'' + escapeHtml(p.id) + '\')">' + icon('save', { size: 14 }) + t('保存修改') + '</button>' +
-      '<button class="btn btn-outline" id="mpTestBtn" style="display:inline-flex;align-items:center;gap:6px" onclick="testProviderFromDetail(\'' + escapeHtml(p.id) + '\')">' + icon('plug', { size: 14 }) + t('测试连接') + '</button>' +
+      '<button class="btn btn-primary" id="mpSaveBtn" style="display:inline-flex;align-items:center;gap:6px" onclick="saveProviderDetail(\'' + gwOnArg(p.id) + '\')">' + icon('save', { size: 14 }) + t('保存修改') + '</button>' +
+      '<button class="btn btn-outline" id="mpTestBtn" style="display:inline-flex;align-items:center;gap:6px" onclick="testProviderFromDetail(\'' + gwOnArg(p.id) + '\')">' + icon('plug', { size: 14 }) + t('测试连接') + '</button>' +
       // 本地模型健康检查按钮（Phase 8 · 8.2）
       (p.provider_type === 'local'
-        ? '<button class="btn btn-outline" id="mpHealthBtn" onclick="pingLocalProvider(\'' + escapeHtml(p.id) + '\',\'' + escapeHtml(p.endpoint_url || '') + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
+        ? '<button class="btn btn-outline" id="mpHealthBtn" onclick="pingLocalProvider(\'' + gwOnArg(p.id) + '\',\'' + gwOnArg(p.endpoint_url || '') + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
           '<span id="mpHealthResult" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">—</span>'
         : '') +
       // 微调热插拔验证按钮（Phase 8 · B4，仅微调 provider）
       (p.is_finetuned
-        ? '<button class="btn btn-outline btn-sm" onclick="verifyFinetuneHotswap(\'' + escapeHtml(p.id) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('link', { size: 13 }) + t('热插拔验证') + '</button>'
+        ? '<button class="btn btn-outline btn-sm" onclick="verifyFinetuneHotswap(\'' + gwOnArg(p.id) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('link', { size: 13 }) + t('热插拔验证') + '</button>'
         : '') +
       '<div style="flex:1"></div>' +
       testResultHtml +
       '<div style="flex:1"></div>' +
       (p.vendor === 'custom'
-        ? '<button class="btn btn-danger btn-sm" onclick="deleteProvider(\'' + escapeHtml(p.id) + '\')">' + t('删除') + '</button>'
+        ? '<button class="btn btn-danger btn-sm" onclick="deleteProvider(\'' + gwOnArg(p.id) + '\')">' + t('删除') + '</button>'
         : '') +
     '</div>' +
   '</div>';
@@ -460,7 +460,7 @@ window.onCreateVendorChange = function() {
   if (sugEl) {
     sugEl.innerHTML = meta.models.length > 0
       ? '<div style="display:flex;gap:4px;flex-wrap:wrap">' + meta.models.map(function(m) {
-          return '<span onclick="document.getElementById(\'cpModel\').value=\'' + escapeHtml(m) + '\'" ' +
+          return '<span onclick="document.getElementById(\'cpModel\').value=\'' + gwOnArg(m) + '\'" ' +
             'style="font-size:calc(11px * var(--font-scale));padding:2px 7px;border:1px solid var(--border);border-radius:10px;cursor:pointer;background:var(--bg-tertiary)">' + escapeHtml(m) + '</span>';
         }).join('') + '</div>' : '';
   }

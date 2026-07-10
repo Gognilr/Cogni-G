@@ -48,7 +48,7 @@ async function renderBackup() {
     return '<div style="display:flex;gap:2px;padding:4px;background:var(--bg-tertiary);border-radius:var(--radius-sm,6px);margin-bottom:14px">' +
       tabs.map(function(tb) {
         var isActive = tb.id === activeId;
-        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" onclick="bkSwitchTab1(\'' + tb.id + '\')">' + tb.label + '</button>';
+        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" onclick="bkSwitchTab1(\'' + gwOnArg(tb.id) + '\')">' + tb.label + '</button>';
       }).join('') +
     '</div>';
   }
@@ -56,7 +56,7 @@ async function renderBackup() {
     return '<div style="display:flex;gap:2px;padding:4px;background:var(--bg-tertiary);border-radius:var(--radius-sm,6px);margin-bottom:14px">' +
       tabs.map(function(tb) {
         var isActive = tb.id === activeId;
-        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" onclick="bkSwitchTab2(\'' + tb.id + '\')">' + tb.label + '</button>';
+        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" onclick="bkSwitchTab2(\'' + gwOnArg(tb.id) + '\')">' + tb.label + '</button>';
       }).join('') +
     '</div>';
   }

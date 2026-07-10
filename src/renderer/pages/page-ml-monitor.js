@@ -856,7 +856,7 @@ window.mlSuggestSampling = async function() {
         '<td style="font-size:calc(11px * var(--font-scale))">' + comboHtml + '</td>' +
         '<td class="mono" style="text-align:right">' + s.score + '</td>' +
         '<td style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(why) + '</td>' +
-        '<td style="text-align:center"><button class="btn btn-outline btn-xs" onclick="mlSamplingCreateTask(\'' + encodeURIComponent(note).replace(/'/g, "%27") + '\')">' + t('按此创建任务') + '</button></td>' +
+        '<td style="text-align:center"><button class="btn btn-outline btn-xs" onclick="mlSamplingCreateTask(\'' + gwOnArg(note) + '\')">' + t('按此创建任务') + '</button></td>' +
       '</tr>';
     }).join('');
     area.innerHTML =
@@ -3807,7 +3807,7 @@ function _renderWiSliders() {
     var pct = (s.hi > s.lo) ? Math.round((s.cur - s.lo) / (s.hi - s.lo) * 100) : 50;
     return (
       '<div class="data-panel" style="padding:10px;margin-bottom:8px;cursor:pointer;border:1px solid ' + (isActive ? 'var(--primary)' : 'var(--border)') + '" ' +
-        'onclick="mlWhatIfActivateField(\'' + escapeHtml(s.fieldCode) + '\')" ' +
+        'onclick="mlWhatIfActivateField(\'' + gwOnArg(s.fieldCode) + '\')" ' +
         'id="wiSlider_' + escapeHtml(s.fieldCode) + '">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
           '<span style="font-size:calc(11px * var(--font-scale));font-weight:500;color:var(--text-primary)" title="' + escapeHtml(s.fieldCode) + '">' +
@@ -3817,7 +3817,7 @@ function _renderWiSliders() {
         '</div>' +
         '<input type="range" min="0" max="1000" value="' + pct * 10 + '" ' +
           'style="width:100%;accent-color:var(--primary)" ' +
-          'oninput="mlWhatIfSliderInput(this, \'' + escapeHtml(s.fieldCode) + '\')" ' +
+          'oninput="mlWhatIfSliderInput(this, \'' + gwOnArg(s.fieldCode) + '\')" ' +
           'onclick="event.stopPropagation()" ' +
           'id="wiRange_' + escapeHtml(s.fieldCode) + '">' +
         '<div style="display:flex;justify-content:space-between;margin-top:2px">' +
@@ -4587,7 +4587,7 @@ function _renderDiagResult(data) {
         '</div>' +
         '<div style="display:flex;gap:14px;align-items:center;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
           '<span>' + t('命中路径样本合计') + '：<span class="mono-num">' + (parseInt(r.sampleCount, 10) || 0) + '</span></span>' +
-          '<button class="btn btn-outline btn-sm" onclick="mlDiagToggleDetail(\'' + detailId + '\')">' + t('展开路径链') + '</button>' +
+          '<button class="btn btn-outline btn-sm" onclick="mlDiagToggleDetail(\'' + gwOnArg(detailId) + '\')">' + t('展开路径链') + '</button>' +
         '</div>' +
         '<div id="' + detailId + '" style="display:none;margin-top:8px">' + _buildDiagPaths(r.paths) + '</div>' +
       '</div>';

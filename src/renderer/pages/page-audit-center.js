@@ -261,7 +261,7 @@ async function renderAuditCenter() {
   window._desenRulesCache = rules;
 
   function tabBtn(key, label) {
-    return '<div class="audit-tab' + (auditCenterTab === key ? ' active' : '') + '" onclick="auditCenterTab=\'' + key + '\';auditLogPage=1;auditOpLogPage=1;renderAuditCenter()">' + label + '</div>';
+    return '<div class="audit-tab' + (auditCenterTab === key ? ' active' : '') + '" onclick="auditCenterTab=\'' + gwOnArg(key) + '\';auditLogPage=1;auditOpLogPage=1;renderAuditCenter()">' + label + '</div>';
   }
   // #29 重排页签：按职能聚类。基础=保密核心四件套（脱敏规则/分级矩阵/隐私治理/审计日志）；
   // 高级=微调与提示词工程（策略模板/提示词模板/本地知识库/反哺语料），默认收起。
@@ -452,7 +452,7 @@ async function renderAuditCenter() {
     // 审计日志：两个子 Tab
     function subTabBtn(key, label, count) {
       var active = auditLogSubTab === key;
-      return '<button class="pm-tab-btn' + (active ? ' pm-tab-active' : '') + '" onclick="auditLogSubTab=\'' + key + '\';auditLogPage=1;auditOpLogPage=1;renderAuditCenter()">' +
+      return '<button class="pm-tab-btn' + (active ? ' pm-tab-active' : '') + '" onclick="auditLogSubTab=\'' + gwOnArg(key) + '\';auditLogPage=1;auditOpLogPage=1;renderAuditCenter()">' +
         label + (count > 0 ? ' <span style="font-size:calc(10px * var(--font-scale));opacity:0.7">(' + count + ')</span>' : '') +
       '</button>';
     }
@@ -1147,7 +1147,7 @@ function renderSegBar(defs, activeKey, fnName, styleMap) {
       var style = active
         ? base + ';' + accent + ';border-color:transparent'
         : base + ';background:var(--bg-secondary);color:var(--text-secondary)';
-      return '<button class="audit-seg-btn" onclick="' + fnName + '(\'' + d.k + '\')" style="' + style + '">' +
+      return '<button class="audit-seg-btn" onclick="' + fnName + '(\'' + gwOnArg(d.k) + '\')" style="' + style + '">' +
         '<span>' + d.label + '</span>' +
         '<span style="font-size:calc(10px * var(--font-scale));opacity:0.78;font-weight:700">' + d.n + '</span>' +
       '</button>';
@@ -1257,7 +1257,7 @@ function renderDesenRulesTable(rules) {
       '<td style="white-space:nowrap">' +
         '<button class="btn btn-outline btn-xs" onclick="toggleDesenRuleEnabled(' + r.id + ',' + (r.enabled ? 1 : 0) + ')">' + (desenDisabled ? t('启用') : t('禁用')) + '</button> ' +
         '<button class="btn btn-outline btn-xs" onclick="showEditDesenRuleModal(' + r.id + ')">' + t('编辑') + '</button> ' +
-        '<button class="btn btn-danger btn-xs" onclick="deleteDesenRule(' + r.id + ',\'' + escapeHtml(String(r.rule_code || r.target_field_code || ('#'+r.id))).replace(/'/g,'\\\'') + '\')">' + t('删除') + '</button>' +
+        '<button class="btn btn-danger btn-xs" onclick="deleteDesenRule(' + r.id + ',\'' + gwOnArg(String(r.rule_code || r.target_field_code || ('#'+r.id))) + '\')">' + t('删除') + '</button>' +
       '</td>' +
     '</tr>';
   });
@@ -1703,8 +1703,8 @@ function renderStrategyTemplatesList(templates, activeTemplateId, allRules) {
         '<span class="tag tag-ready" style="font-size:9px">' + escapeHtml(window.t(scenarioTypeLabels[t.scenario_type]) || t.scenario_type) + '</span>' +
         (activatedFor.length > 0 ? '<span class="tag tag-success" style="font-size:9px">' + window.t('激活中 ×') + activatedFor.length + '</span>' : '') +
         '<div style="margin-left:auto;display:flex;gap:6px">' +
-          '<button class="btn btn-outline btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="toggleStrategyTemplateDetail(\'' + detailId + '\')">' + window.t('详情 ▾') + '</button>' +
-          '<button class="btn btn-primary btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="openActivateTemplateModal(' + t.id + ',\'' + escapeHtml(t.template_name) + '\')">' + window.t('激活给…') + '</button>' +
+          '<button class="btn btn-outline btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="toggleStrategyTemplateDetail(\'' + gwOnArg(detailId) + '\')">' + window.t('详情 ▾') + '</button>' +
+          '<button class="btn btn-primary btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="openActivateTemplateModal(' + t.id + ',\'' + gwOnArg(t.template_name) + '\')">' + window.t('激活给…') + '</button>' +
         '</div>' +
       '</div>' +
       '<div class="five-part-body" style="padding:8px 12px;font-size:calc(11px * var(--font-scale))">' +
@@ -1742,12 +1742,12 @@ function _buildActivationSlot(taskType, label, activation, templates) {
     '</div>' +
     '<div style="display:flex;gap:4px">' +
       '<button class="btn btn-outline btn-xs" style="font-size:calc(10px * var(--font-scale))" ' +
-        'onclick="openActivateTemplateModal2(\'' + escapeHtml(taskType) + '\',\'' + escapeHtml(label) + '\')">' +
+        'onclick="openActivateTemplateModal2(\'' + gwOnArg(taskType) + '\',\'' + gwOnArg(label) + '\')">' +
         (assigned ? t('更换') : t('激活')) +
       '</button>' +
       (assigned
         ? '<button class="btn btn-xs" style="font-size:calc(10px * var(--font-scale));background:var(--bg-tertiary);border:1px solid var(--border)" ' +
-            'onclick="deactivateForTaskType(\'' + escapeHtml(taskType) + '\')">×</button>'
+            'onclick="deactivateForTaskType(\'' + gwOnArg(taskType) + '\')">×</button>'
         : '') +
     '</div>' +
   '</div>';
@@ -1794,7 +1794,7 @@ window.openActivateTemplateModal2 = async function(taskType, taskTypeLabel) {
     '</div>';
   showModal(window.t('激活策略模板 — ') + escapeHtml(taskTypeLabel), body,
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="_doActivateForType(\'' + escapeHtml(taskType) + '\')">' + t('确认激活') + '</button>');
+    '<button class="btn btn-primary" onclick="_doActivateForType(\'' + gwOnArg(taskType) + '\')">' + t('确认激活') + '</button>');
 };
 
 window._doActivateForType = async function(taskType) {
@@ -2196,7 +2196,7 @@ async function _loadCorpusStats() {
         '<td style="text-align:center">' + (e.validated ? '<span style="color:var(--success)">✓</span>' : '<span style="color:var(--text-muted)">—</span>') + '</td>' +
         '<td>' + formatDate(e.created_at) + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn btn-outline btn-sm" style="font-size:calc(10px * var(--font-scale));padding:2px 8px;margin-right:4px" onclick="showCorpusDetail(\'' + escapeHtml(e.corpus_uuid) + '\')">' + t('详情') + '</button>' +
+          '<button class="btn btn-outline btn-sm" style="font-size:calc(10px * var(--font-scale));padding:2px 8px;margin-right:4px" onclick="showCorpusDetail(\'' + gwOnArg(e.corpus_uuid) + '\')">' + t('详情') + '</button>' +
           (e.validated ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--success)">' + t('已验证') + '</span>' : '') +
         '</td>' +
       '</tr>';
@@ -2302,10 +2302,10 @@ window.showCorpusDetail = function(corpusUuid) {
                 'placeholder="' + t('说明选择理由…') + '" style="font-size:calc(11px * var(--font-scale))">' +
             '</div>' +
             '<button class="btn btn-sm ' + (e.preferred_label === 'a' ? 'btn-primary' : 'btn-outline') + '" ' +
-              'onclick="_setCorpusPreference(\'' + escapeHtml(corpusUuid) + '\',\'a\')" ' +
+              'onclick="_setCorpusPreference(\'' + gwOnArg(corpusUuid) + '\',\'a\')" ' +
               'style="white-space:nowrap;display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 13 }) + t('选 A 为优') + '</button>' +
             '<button class="btn btn-sm ' + (e.preferred_label === 'b' ? 'btn-primary' : 'btn-outline') + '" ' +
-              'onclick="_setCorpusPreference(\'' + escapeHtml(corpusUuid) + '\',\'b\')" ' +
+              'onclick="_setCorpusPreference(\'' + gwOnArg(corpusUuid) + '\',\'b\')" ' +
               'style="white-space:nowrap;display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 13 }) + t('选 B 为优') + '</button>' +
           '</div>' +
           (e.preference_reason && !e.preferred_label ? '' : '') +
@@ -2314,7 +2314,7 @@ window.showCorpusDetail = function(corpusUuid) {
     ) : '');
 
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
-    (!e.validated ? '<button class="btn btn-primary" style="margin-left:8px;display:inline-flex;align-items:center;gap:4px" onclick="closeModal();_validateCorpusEntry(\'' + escapeHtml(corpusUuid) + '\')">' + icon('check', { size: 14 }) + t('标记为已验证') + '</button>' : '');
+    (!e.validated ? '<button class="btn btn-primary" style="margin-left:8px;display:inline-flex;align-items:center;gap:4px" onclick="closeModal();_validateCorpusEntry(\'' + gwOnArg(corpusUuid) + '\')">' + icon('check', { size: 14 }) + t('标记为已验证') + '</button>' : '');
 
   showModal(t('语料详情 · ') + escapeHtml(e.task_type || '—'), body, footer, true);
 };
@@ -2410,8 +2410,8 @@ async function _loadKnowledgeDocs() {
         '<td style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(d.related_device_codes||'—') + '</td>' +
         '<td style="text-align:center">' + (d.vector_id ? '<span style="color:var(--success)">✓</span>' : '<span style="color:var(--text-muted)">' + t('待处理') + '</span>') + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn btn-outline btn-xs" style="margin-right:4px" onclick="previewKnowledgeDoc(\'' + escapeHtml(d.doc_uuid) + '\')">' + t('预览') + '</button>' +
-          '<button class="btn btn-danger btn-xs" onclick="deleteKnowledgeDoc(\'' + escapeHtml(d.doc_uuid) + '\')">' + t('删除') + '</button>' +
+          '<button class="btn btn-outline btn-xs" style="margin-right:4px" onclick="previewKnowledgeDoc(\'' + gwOnArg(d.doc_uuid) + '\')">' + t('预览') + '</button>' +
+          '<button class="btn btn-danger btn-xs" onclick="deleteKnowledgeDoc(\'' + gwOnArg(d.doc_uuid) + '\')">' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
     }).join('') + '</tbody></table>' +

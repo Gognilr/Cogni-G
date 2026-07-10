@@ -707,7 +707,7 @@ function renderEditorStepper(detail) {
   // 进度段生成（点击聚焦对应 pane；非聚焦态回退为滚动定位）
   function seg(label, pct, anchor) {
     var pctStr = pct > 0 ? pct + '%' : t('空');
-    return '<div class="ribbon-seg" onclick="editorRibbonNav(\'' + anchor + '\')" title="' + t('' + label + '：' + pct + t('% 已填写')) + '">' +
+    return '<div class="ribbon-seg" onclick="editorRibbonNav(\'' + gwOnArg(anchor) + '\')" title="' + t('' + label + '：' + pct + t('% 已填写')) + '">' +
       '<span class="ribbon-seg-label">' + label + '</span>' +
       '<div class="ribbon-seg-track"><div class="ribbon-seg-fill ' + fillCls(pct) + '" style="width:' + pct + '%"></div></div>' +
       '<span class="ribbon-seg-pct">' + pctStr + '</span>' +
@@ -1049,7 +1049,7 @@ function _buildEditorTOC(detail) {
     var dot = warnEmpty
       ? '<span class="editor-toc-dot" title="' + t('尚未开始填写') + '"></span>'
       : '';
-    return '<div class="editor-toc-item' + (sub ? ' editor-toc-sub' : '') + '" data-anchor="' + anchor + '" onclick="editorTocNav(\'' + anchor + '\')">' +
+    return '<div class="editor-toc-item' + (sub ? ' editor-toc-sub' : '') + '" data-anchor="' + anchor + '" onclick="editorTocNav(\'' + gwOnArg(anchor) + '\')">' +
       '<span>' + icon + '</span>' +
       dot +
       '<span style="overflow:hidden;text-overflow:ellipsis;flex:1">' + label + '</span>' +
@@ -1160,7 +1160,7 @@ function _buildEditorAreaRail(detail) {
     else if (s.filled >= s.total) { state = 'done'; stat = s.filled + '/' + s.total + t(' 完成'); }
     else if (s.filled === 0) { state = 'todo'; stat = s.filled + '/' + s.total + t(' 未填'); }
     else { state = 'partial'; stat = s.filled + '/' + s.total + t(' 填写中'); }
-    return '<div class="ed-rail-card ed-rail-' + state + '" data-pane="' + s.key + '" onclick="editorFocusPane(\'' + s.key + '\')" title="' + escapeHtml(s.label) + '">' +
+    return '<div class="ed-rail-card ed-rail-' + state + '" data-pane="' + s.key + '" onclick="editorFocusPane(\'' + gwOnArg(s.key) + '\')" title="' + escapeHtml(s.label) + '">' +
       '<div class="ed-rail-label">' + escapeHtml(s.label) + (state === 'todo' ? ' <span class="ed-rail-dot"></span>' : '') + _editorRailReqBadge(s.req) + '</div>' +
       (stat ? '<div class="ed-rail-stat">' + stat + '</div>' : '<div class="ed-rail-stat ed-rail-muted">' + t('可选') + '</div>') +
     '</div>';
@@ -2179,7 +2179,7 @@ function _renderGraphImportPanel() {
       var count = item.cat ? (catCountMap[item.cat] || 0) : _graphImportNodes.length;
       var isActive = _graphImportCatFilter === item.cat;
       var disabled = !item.cat ? false : count === 0;
-      catChipsHtml += '<button onclick="_onGraphImportCatFilterChange(\'' + item.cat + '\')"' +
+      catChipsHtml += '<button onclick="_onGraphImportCatFilterChange(\'' + gwOnArg(item.cat) + '\')"' +
         (disabled ? ' disabled' : '') +
         ' style="padding:2px 10px;border-radius:10px;border:1px solid ' +
         (isActive ? 'var(--accent)' : 'var(--border)') +
@@ -2965,7 +2965,7 @@ function renderEditorProductResults(detail, taskType) {
     var nameHtml = escapeHtml(p.field_name);
     var metaHtml = _fieldClsBadge(p.field_code) + _graphNodeTag(p.field_code) + _srpSpan +
       '<span class="mfc-meta-right">' +
-        '<button class="btn btn-danger btn-xs mfc-del" onclick="removeProductResultField(' + p.id + ',\'' + escapeHtml(p.field_name || p.field_code || '') + '\')" title="' + t('从本任务移除该指标（不影响工艺图谱字段绑定）') + '">×</button>' +
+        '<button class="btn btn-danger btn-xs mfc-del" onclick="removeProductResultField(' + p.id + ',\'' + gwOnArg(p.field_name || p.field_code || '') + '\')" title="' + t('从本任务移除该指标（不影响工艺图谱字段绑定）') + '">×</button>' +
       '</span>';
     var body = '<div class="mfc-dual">' +
         '<div class="mfc-field"><span class="mfc-cap">' + t('当前值') + '</span>' + _valueUnitBox(pc, p.unit) + '</div>' +
@@ -3386,7 +3386,7 @@ window.clearTaskSection = function(taskId, section) {
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认清空本任务「{label}」区的全部数据？', { label: label }) + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复，如需重新录入可从「工艺图谱」重新导入。') + '</span></div>',
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doClearTaskSection(' + taskId + ',\'' + section + '\')">' + t('确认删除') + '</button>'
+    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doClearTaskSection(' + taskId + ',\'' + gwOnArg(section) + '\')">' + t('确认删除') + '</button>'
   );
 };
 
@@ -3423,7 +3423,7 @@ function _renderCatalogManagerModal(catalog) {
         '<button class="btn btn-outline btn-xs" onclick="_toggleCatalogItem(' + item.id + ',' + (item.is_active ? 0 : 1) + ')">' +
           (item.is_active ? t('停用') : t('启用')) + '</button>' +
         '<button class="btn btn-outline btn-xs" style="color:var(--danger);border-color:var(--danger)" ' +
-          'onclick="_deleteCatalogItem(' + item.id + ',\'' + escapeHtml(item.material_name || '') + '\')">' + t('删除') + '</button>' +
+          'onclick="_deleteCatalogItem(' + item.id + ',\'' + gwOnArg(item.material_name || '') + '\')">' + t('删除') + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
