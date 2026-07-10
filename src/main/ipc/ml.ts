@@ -1098,6 +1098,9 @@ export function registerMlHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('ml:setPythonPath', (_event, p: string) => {
+    // I3 残余：设置 Python 可执行路径→下次 ML 启动会 spawn 该 exe（任意代码执行面），
+    // ML 监控/系统设置页 admin-only，补服务层硬门（防 operator/破解 UI 指向恶意 exe）。
+    ctx.requireAdmin();
     const trimmed = (p || '').trim();
     if (trimmed) {
       const isStdCmd = ['python', 'python3'].includes(trimmed);

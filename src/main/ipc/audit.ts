@@ -79,6 +79,9 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:createDesensitizationRule', (_event, data: any) => {
+    // I3：脱敏规则决定"哪些数据在外发前被屏蔽/扰动"，属数据外发安全边界配置，仅管理员可改。
+    // 审计中心页在 renderer 已对操作员隐藏，此处补服务层硬门（防破解 UI / XSS 直调 IPC 绕过）。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     ctx.validateShape<typeof data>(data, {
       rule_code:    v => typeof v === 'string' && (v as string).length > 0,
       target_field_code: v => typeof v === 'string',
@@ -89,6 +92,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:updateDesensitizationRule', (_event, id: number, data: any) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     ctx.assertPositiveInt(id, 'id');
     return auditRepository.updateDesensitizationRule(id, data);
   });
@@ -105,6 +109,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:upsertRuleForField', (_event, category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string) => {
+    // I3：直接决定单字段 allowExternalSend（是否允许出境），高敏感外发边界，仅管理员。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     return auditRepository.upsertRuleForField(category, fieldCode, strategyType, allowExternalSend, configJson);
   });
 
@@ -113,10 +119,12 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:createStrategyTemplate', (_event, data: any) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     return auditRepository.createStrategyTemplate(data);
   });
 
   ipcMain.handle('audit:updateStrategyTemplate', (_event, id: number, data: any) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     return auditRepository.updateStrategyTemplate(id, data);
   });
 
@@ -126,7 +134,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:activateTemplateForTaskType', (_event, taskType: string, templateId: number, operator: string) => {
-    ctx.requireAuth();
+    ctx.requireAdmin(); // I3：脱敏策略模板按任务类型激活=外发脱敏边界配置，管理员限定（原仅 requireAuth）
     auditRepository.activateTemplateForTaskType(taskType, templateId, operator || '');
     auditRepository.writeAuditLog({
       action_code: 'STRATEGY_TEMPLATE_ACTIVATED',
@@ -137,7 +145,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:deactivateTemplateForTaskType', (_event, taskType: string, operator: string) => {
-    ctx.requireAuth();
+    ctx.requireAdmin(); // I3：同 activate，管理员限定
     const changed = auditRepository.deactivateTemplateForTaskType(taskType);
     if (changed) auditRepository.writeAuditLog({
       action_code: 'STRATEGY_TEMPLATE_DEACTIVATED',
@@ -177,6 +185,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:setDpBudgetLimit', (_event, newLimit: number) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     const n = parseInt(String(newLimit), 10);
     if (isNaN(n) || n < 1 || n > 10000) throw new Error('预算上限必须为 1-10000 的整数');
     settingsRepository.set('dp_budget_daily_limit', String(n));
@@ -184,6 +193,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:resetDpBudgetToday', (_event) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     settingsRepository.set('dp_budget_used_today', '0');
     settingsRepository.set('dp_budget_last_date', new Date().toISOString().slice(0, 10));
     return { ok: true };
@@ -321,6 +331,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   ipcMain.handle('field:setClassification', (_event, params: {
     field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string;
   }) => {
+    // I3：字段分级 A/B/C 驱动 external_send_allowed（把机密字段改成 A 即放行外发），仅管理员。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!params.field_code) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     if (!['A', 'B', 'C'].includes(params.classification)) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'classification 必须为 A、B 或 C');
     try {
@@ -334,6 +346,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   ipcMain.handle('field:batchSet', (_event, items: Array<{
     field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string;
   }>) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!Array.isArray(items) || items.length === 0) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'items 不能为空数组');
     for (const item of items) {
       if (!item.field_code) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '每项 field_code 不能为空');
@@ -348,6 +361,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('field:markEconomicConfidential', () => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     try {
       const result = auditRepository.markEconomicFieldsConfidential();
       auditRepository.writeAuditLog({
@@ -364,6 +378,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('field:deleteClassification', (_event, fieldCode: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     try {
       const deleted = auditRepository.deleteFieldClassification(fieldCode);
@@ -375,6 +390,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('field:toggleClassificationEnabled', (_event, fieldCode: string, enabled: boolean) => {
+    // I3：禁用 C 类分级行=放行该字段外发（CLAUDE.md 铁律），属外发边界，仅管理员。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!fieldCode || typeof fieldCode !== 'string') return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     try {
       const ok = auditRepository.setFieldClassificationEnabled(fieldCode, !!enabled);
@@ -460,6 +477,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // 选择已填好的 CSV → 校验 → 批量写入分级 + 物理极值（全行先校验，有错整体不写）。
   ipcMain.handle('field:importSafetyCsv', async () => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     try {
       const { canceled, filePaths } = await dialog.showOpenDialog({
         title: '选择已填好的「字段分级 + 物理极值」CSV',
@@ -541,6 +559,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     max_value: number;
     unit?: string;
   }) => {
+    // I3：物理极值=规则引擎拦截阈值（安全约束），仅管理员可改。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!params.param_code || typeof params.param_code !== 'string') {
       return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'param_code 必须为非空字符串');
     }
@@ -569,6 +589,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('industrialLimits:delete', (_event, paramCode: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!paramCode || typeof paramCode !== 'string') {
       return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
     }
@@ -588,6 +609,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // 问题#9：物理极值启用/禁用（软删除语义，与约束规则页操作对齐）
   ipcMain.handle('industrialLimits:setEnabled', (_event, paramCode: string, enabled: boolean) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!paramCode || typeof paramCode !== 'string') {
       return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
     }

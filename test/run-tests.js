@@ -8198,6 +8198,86 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMI3 Capability 覆盖审计（V5.2 I3：安全边界配置写 IPC 补 requireAdmin 硬门）══
+  section('SMI3 Capability 覆盖审计 (I3 · admin 硬门)');
+  {
+    const auditJs = fs.readFileSync(path.join(R,'dist/main/ipc/audit.js'),'utf8');
+    // 切出某 handler 的函数体（从其 ipcMain.handle 到下一个 ipcMain.handle）
+    const bodyOf = (src, channel) => {
+      const needle = `ipcMain.handle('${channel}'`;
+      const start = src.indexOf(needle);
+      assert(start >= 0, `未找到 handler ${channel}`);
+      const next = src.indexOf('ipcMain.handle(', start + needle.length);
+      return src.slice(start, next >= 0 ? next : src.length);
+    };
+    // I3：审计中心/字段分级页 renderer 已对操作员隐藏（OPERATOR_VISIBLE_PAGES 白名单不含），
+    // 这些"数据外发/安全约束边界配置"写 IPC 必须有服务层 requireAdmin 硬门，防破解 UI/XSS 绕过。
+    const ADMIN_GATED = [
+      'audit:createDesensitizationRule','audit:updateDesensitizationRule','audit:upsertRuleForField',
+      'audit:createStrategyTemplate','audit:updateStrategyTemplate',
+      'audit:activateTemplateForTaskType','audit:deactivateTemplateForTaskType',
+      'audit:setDpBudgetLimit','audit:resetDpBudgetToday',
+      'field:setClassification','field:batchSet','field:markEconomicConfidential',
+      'field:deleteClassification','field:toggleClassificationEnabled','field:importSafetyCsv',
+      'industrialLimits:upsert','industrialLimits:delete','industrialLimits:setEnabled',
+    ];
+    await t('I3-1 安全边界配置写 IPC 编译产物均含 requireAdmin 硬门', ()=>{
+      ADMIN_GATED.forEach(ch => {
+        const body = bodyOf(auditJs, ch);
+        assert(body.includes('requireAdmin'), `${ch} 缺 ctx.requireAdmin 硬门（操作员/破解 UI 可绕过外发边界）`);
+      });
+    });
+    await t('I3-2 requireAdmin 语义：operator/未登录拒绝、admin 放行', ()=>{
+      const ipcCtxMod = require(path.join(R,'dist/main/ipc-context'));
+      const ctxI3 = ipcCtxMod.createIpcContext();
+      const uRepo = require(path.join(R,'dist/repositories/user-repository')).userRepository;
+      const st = Date.now();
+      const opU = uRepo.create({ username:'i3_op_'+st, display_name:'I3Op', password_hash:'x'.repeat(20), role:'operator' });
+      const adU = uRepo.create({ username:'i3_ad_'+st, display_name:'I3Admin', password_hash:'x'.repeat(20), role:'admin' });
+      ipcCtxMod.setCurrentUser(null);
+      let threw=false; try{ ctxI3.requireAdmin(); }catch(_){ threw=true; } assert(threw, '未登录应拒绝');
+      ipcCtxMod.setCurrentUser({ id:opU.id, username:'i3op', display_name:'I3Op', role:'operator' });
+      threw=false; try{ ctxI3.requireAdmin(); }catch(_){ threw=true; } assert(threw, 'operator 应拒绝');
+      ipcCtxMod.setCurrentUser({ id:adU.id, username:'i3ad', display_name:'I3Admin', role:'admin' });
+      ctxI3.requireAdmin(); // admin 不抛
+      ipcCtxMod.setCurrentUser(null);
+    });
+    await t('I3-3 刻意的操作员工作流不得被误升级为 admin（锁定设计决策）', ()=>{
+      // outbound:approve/reject（操作员批准外发）与 routing:setConfig 是有意的 requireAuth 级操作员动作，
+      // 非 I3 缺口；若被后人"顺手"改成 requireAdmin 会破坏操作员分析闭环，故在此锁定。
+      const phase8 = fs.readFileSync(path.join(R,'dist/main/ipc/phase8.js'),'utf8');
+      const bodyP = (channel) => {
+        const needle = `ipcMain.handle('${channel}'`;
+        const s = phase8.indexOf(needle); assert(s>=0, `未找到 ${channel}`);
+        const n = phase8.indexOf('ipcMain.handle(', s + needle.length);
+        return phase8.slice(s, n>=0 ? n : phase8.length);
+      };
+      ['outbound:approve','outbound:reject'].forEach(ch=>{
+        const b = bodyP(ch);
+        assert(b.includes('requireAuth') && !b.includes('requireAdmin'), `${ch} 应保持操作员级 requireAuth`);
+      });
+    });
+    await t('I3-4 残余缺口收口：model provider 配置写 + ml:setPythonPath 补 requireAdmin', ()=>{
+      const bodyIn = (src, channel) => {
+        const needle = `ipcMain.handle('${channel}'`;
+        const s = src.indexOf(needle); assert(s>=0, `未找到 handler ${channel}`);
+        const n = src.indexOf('ipcMain.handle(', s + needle.length);
+        return src.slice(s, n>=0 ? n : src.length);
+      };
+      const modelJs = fs.readFileSync(path.join(R,'dist/main/ipc/model.js'),'utf8');
+      // egress 端点/凭据面写：模型配置页 admin-only，须服务层硬门
+      ['model:setConfig','model:saveProvider','model:deleteProvider','model:setDefaultProvider',
+       'model:resetProviders','model:upsertConfig','model:deleteConfig'].forEach(ch=>{
+        assert(bodyIn(modelJs, ch).includes('requireAdmin'), `${ch} 缺 requireAdmin`);
+      });
+      // 但外发调用本身是操作员级（capability token 把关），不得被误升级为 admin
+      const callBody = bodyIn(modelJs, 'model:callExternalModel');
+      assert(!callBody.includes('requireAdmin'), 'model:callExternalModel 应保持操作员级（token 门），勿升 admin');
+      const mlJs = fs.readFileSync(path.join(R,'dist/main/ipc/ml.js'),'utf8');
+      assert(bodyIn(mlJs, 'ml:setPythonPath').includes('requireAdmin'), 'ml:setPythonPath 缺 requireAdmin（任意 exe 面）');
+    });
+  }
+
   // ══ SMB3 Repository 纯化首刀（V5.2 B3：黄金批次对比派生迁 Service）══════
   section('SMB3 Repository 纯化首刀 (B3 · golden-batch)');
   {

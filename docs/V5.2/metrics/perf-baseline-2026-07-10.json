@@ -1,0 +1,143 @@
+{
+  "generated_at": "2026-07-10T10:24:09.696Z",
+  "user_data": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\gzt_perf_1783679049695",
+  "environment": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "cpus": "16 x 13th Gen Intel(R) Core(TM) i5-13400",
+    "total_mem_gb": 32,
+    "node": "v20.19.0",
+    "electron": "28.3.3"
+  },
+  "startup": {
+    "launch_to_first_window_ms": 924,
+    "auth_init_form_ms": 451,
+    "init_submit_to_main_ms": 4072,
+    "launch_to_main_ready_ms": 6037
+  },
+  "metrics": [
+    {
+      "id": "page-dashboard",
+      "label": "首次打开首页",
+      "kind": "route",
+      "status": "ok",
+      "duration_ms": 31,
+      "note": "",
+      "dom": {
+        "active": true,
+        "textLength": 20,
+        "nodeCount": 28,
+        "hasX6": false
+      }
+    },
+    {
+      "id": "page-process-graph",
+      "label": "首次进入图谱",
+      "kind": "route",
+      "status": "ok",
+      "duration_ms": 731,
+      "note": "",
+      "dom": {
+        "active": true,
+        "textLength": 474,
+        "nodeCount": 415,
+        "hasX6": true
+      }
+    },
+    {
+      "id": "page-ml-monitor",
+      "label": "首次进入 ML 监控",
+      "kind": "route",
+      "status": "ok",
+      "duration_ms": 41,
+      "note": "",
+      "dom": {
+        "active": true,
+        "textLength": 457,
+        "nodeCount": 97,
+        "hasX6": false
+      }
+    },
+    {
+      "id": "page-economics-center",
+      "label": "首次进入经济中心",
+      "kind": "route",
+      "status": "ok",
+      "duration_ms": 19,
+      "note": "",
+      "dom": {
+        "active": true,
+        "textLength": 86,
+        "nodeCount": 25,
+        "hasX6": false
+      }
+    },
+    {
+      "id": "econ-calc-task",
+      "label": "经济中心核算 API",
+      "kind": "api",
+      "status": "ok",
+      "duration_ms": 4,
+      "details": {
+        "taskId": 2,
+        "createdForBaseline": true,
+        "ok": true,
+        "inner_ms": 1
+      }
+    },
+    {
+      "id": "page-doe-center",
+      "label": "首次打开 DOE 列表",
+      "kind": "route",
+      "status": "ok",
+      "duration_ms": 34,
+      "note": "",
+      "dom": {
+        "active": true,
+        "textLength": 61,
+        "nodeCount": 31,
+        "hasX6": false
+      }
+    },
+    {
+      "id": "doe-list-campaigns",
+      "label": "DOE 列表 API",
+      "kind": "api",
+      "status": "ok",
+      "duration_ms": 2,
+      "details": {
+        "count": 0,
+        "inner_ms": 0
+      }
+    },
+    {
+      "id": "page-scaleup-center",
+      "label": "首次打开放大项目页",
+      "kind": "route",
+      "status": "ok",
+      "duration_ms": 29,
+      "note": "",
+      "dom": {
+        "active": true,
+        "textLength": 56,
+        "nodeCount": 27,
+        "hasX6": false
+      }
+    },
+    {
+      "id": "scaleup-project-summary",
+      "label": "放大项目列表/摘要 API",
+      "kind": "api",
+      "status": "ok",
+      "duration_ms": 2,
+      "details": {
+        "count": 0,
+        "firstProjectId": null,
+        "summaryOk": false,
+        "inner_ms": 0
+      }
+    }
+  ],
+  "warnings": []
+}

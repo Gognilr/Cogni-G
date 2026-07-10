@@ -21,6 +21,8 @@ import { mqEnqueue, mqGetStatus } from '../model-queue';
 export function registerModelHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('model:setConfig', (_event, config: any) => {
+    // I3 残余：外发大模型配置=egress 端点/凭据面，模型配置页 admin-only，补服务层硬门。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     externalModelCallService.setConfig(config);
     return externalModelCallService.getConfig();
   });
@@ -91,6 +93,8 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('model:saveProvider', (_event, config: any) => {
+    // I3 残余：Provider 端点/密钥写入=egress 重定向/凭据面，admin-only。
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     // 如果前端没有传入新 api_key（字段缺失或为占位符），保留原来存储的密钥
     const existing = modelConfigService.getProvider(config.id) as Record<string, unknown> | null;
     if (!config.api_key || config.api_key === '••••••••' || config.api_key === '') {
@@ -102,10 +106,12 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('model:deleteProvider', (_event, id: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     return modelConfigService.deleteProvider(id);
   });
 
   ipcMain.handle('model:setDefaultProvider', (_event, id: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     return modelConfigService.setDefaultProvider(id);
   });
 
@@ -118,6 +124,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('model:resetProviders', () => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     modelConfigService.resetToPresets();
     return (modelConfigService.listProviders() as unknown as Array<unknown>).map(maskProvider);
   });
@@ -127,11 +134,13 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('model:upsertConfig', (_event, config: any) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     settingsRepository.upsertModelConfig(config);
     return true;
   });
 
   ipcMain.handle('model:deleteConfig', (_event, id: number) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     settingsRepository.deleteModelConfig(id);
     return true;
   });
