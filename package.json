@@ -18,7 +18,8 @@
     "test": "electron test/run-tests.js",
     "verify": "tsc && electron test/run-tests.js && node scripts/i18n-check.js && node scripts/design-lint.js",
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
-    "test:ui": "node test/ui-smoke.js"
+    "test:ui": "node test/ui-smoke.js",
+    "gate:candidates": "node scripts/gate-candidates.js"
   },
   "build": {
     "appId": "com.gongzhice.client",

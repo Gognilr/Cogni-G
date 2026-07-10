@@ -7,9 +7,9 @@ import { processRepository } from '../repositories/process-repository';
 import { cycleRepository } from '../repositories/cycle-repository';
 import { cycleTypeToLabel } from './equipment-health';
 import { recommendationRepository } from '../repositories/recommendation-repository';
-import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 import { eventRepository } from '../repositories/event-repository';
 import { evaluateComputeExpr } from './prop-correlation-service';
+import { goldenBatchComparisonService, GoldenDeltaBlock } from './golden-batch-comparison-service';
 
 /**
  * 计算无量纲偏差比（实测/基准 - 1），结果四舍五入到 4 位小数。
@@ -496,80 +496,8 @@ export class TaskContextBuilder {
    * 当前任务自身若被钦定为黄金批次，跳过自我对照。
    * 任意环节失败均静默退化为空数组，不阻断主流程。
    */
-  private buildGoldenDeltaBlock(taskId: number): Array<{
-    batch_label: string;
-    deltas: string[];
-    /** P4-1：绝对值元数据，仅供脱敏管线同坐标系重写后删除，绝不直接外发 */
-    _delta_meta?: Array<{ field_code: string; name: string; cur: number; gold: number; delta: number; iqrN: number | null }>;
-  }> {
-    try {
-      const batches = goldenBatchRepository.listActive().slice(0, 3).filter(b => b.task_id !== taskId);
-      if (batches.length === 0) return [];
-      const currentValues = goldenBatchRepository.getFieldValues(taskId);
-      if (currentValues.size === 0) return [];
-
-      // P1-1：缓存各字段历史 IQR（p75−p25），归一化偏离度；查不到则 null（退化相对比）
-      const iqrCache = new Map<string, number | null>();
-      const getIqr = (fc: string): number | null => {
-        if (iqrCache.has(fc)) return iqrCache.get(fc)!;
-        let iqr: number | null = null;
-        try {
-          const s = processRepository.getFieldHistoricalPercentiles(fc);
-          if (s && isFinite(s.p75 - s.p25) && s.p75 - s.p25 > 1e-9) iqr = s.p75 - s.p25;
-        } catch { /* ignore */ }
-        iqrCache.set(fc, iqr);
-        return iqr;
-      };
-
-      const result: ReturnType<TaskContextBuilder['buildGoldenDeltaBlock']> = [];
-      for (const batch of batches) {
-        const goldenValues = goldenBatchRepository.getFieldValues(batch.task_id);
-        if (goldenValues.size === 0) continue;
-
-        // ratio = 排序依据（IQR 归一优先，否则相对偏差比）；iqrN = IQR 倍数（可空）
-        const diffs: Array<{ field_code: string; cur: number; gold: number; delta: number; ratio: number; iqrN: number | null }> = [];
-        for (const [fieldCode, curVal] of currentValues) {
-          const goldVal = goldenValues.get(fieldCode);
-          if (goldVal === undefined) continue;
-          const delta = Math.round((curVal - goldVal) * 10000) / 10000;
-          if (delta === 0) continue;
-          const iqr = getIqr(fieldCode);
-          const iqrN = iqr ? Math.abs(delta) / iqr : null;
-          const ratio = iqrN != null ? iqrN
-            : (Math.abs(goldVal) > 1e-9 ? Math.abs(delta) / Math.abs(goldVal) : Math.abs(delta));
-          diffs.push({ field_code: fieldCode, cur: curVal, gold: goldVal, delta, ratio, iqrN });
-        }
-        if (diffs.length === 0) continue;
-
-        diffs.sort((a, b) => b.ratio - a.ratio);
-        const top10 = diffs.slice(0, 10);
-        const fieldNames = goldenBatchRepository.getFieldNames(top10.map(d => d.field_code));
-
-        const deltas = top10.map(d => {
-          const name = fieldNames.get(d.field_code) || d.field_code;
-          const sign = d.delta > 0 ? '+' : '';
-          // IQR 可用 → "偏离1.4×IQR"（spec 口径）；否则退化 → "偏离P%"
-          const devStr = d.iqrN != null
-            ? `偏离${Math.round(d.iqrN * 10) / 10}×IQR`
-            : `偏离${Math.round(d.ratio * 1000) / 10}%`;
-          return `${name}: 当前${d.cur} vs 黄金${d.gold}（Δ${sign}${d.delta}, ${devStr}）`;
-        });
-
-        const label = batch.label || batch.task_code || `任务#${batch.task_id}`;
-        // P4-1 伴生：结构化元数据（绝对值），供脱敏管线按各字段实际策略映射到同一
-        // 脱敏坐标系后重写 deltas；管线保证 _delta_meta 出包前删除（绝对值绝不外发）。
-        const _delta_meta = top10.map(d => ({
-          field_code: d.field_code,
-          name: fieldNames.get(d.field_code) || d.field_code,
-          cur: d.cur, gold: d.gold, delta: d.delta, iqrN: d.iqrN,
-        }));
-        result.push({ batch_label: label, deltas, _delta_meta });
-      }
-      return result;
-    } catch (e) {
-      log.warn(`[buildGoldenDeltaBlock] 黄金批次对照构建失败（不阻断）:: ${e}`);
-      return [];
-    }
+  private buildGoldenDeltaBlock(taskId: number): GoldenDeltaBlock[] {
+    return goldenBatchComparisonService.buildDeltaBlock(taskId);
   }
 
   private buildNegativeExperienceBlock(): string[] {

@@ -8198,6 +8198,54 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMB3 Repository 纯化首刀（V5.2 B3：黄金批次对比派生迁 Service）══════
+  section('SMB3 Repository 纯化首刀 (B3 · golden-batch)');
+  {
+    const builderSrc = fs.readFileSync(path.join(R,'src/services/task-context-builder.ts'),'utf8');
+    const repoSrc = fs.readFileSync(path.join(R,'src/repositories/golden-batch-repository.ts'),'utf8');
+    let gbCompareSvc = null, gbRepoB3 = null;
+    try { ({ goldenBatchComparisonService: gbCompareSvc } = require(path.join(R,'dist/services/golden-batch-comparison-service'))); } catch (e) { /* skip */ }
+    try { ({ goldenBatchRepository: gbRepoB3 } = require(path.join(R,'dist/repositories/golden-batch-repository'))); } catch (e) { /* skip */ }
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+
+    await t('B3-1 task-context-builder 不再直连 goldenBatchRepository', ()=>{
+      assert(!builderSrc.includes("repositories/golden-batch-repository"), 'Builder 不应 import golden-batch repository');
+      assert(builderSrc.includes('goldenBatchComparisonService.buildDeltaBlock'), 'Builder 应委托 goldenBatchComparisonService');
+    });
+    await t('B3-2 golden-batch repository 只保留取数，不承载对比派生文案/IQR', ()=>{
+      ['偏离','Δ','getFieldHistoricalPercentiles','Math.round(d.ratio'].forEach(token=>{
+        assert(!repoSrc.includes(token), `golden-batch repository 不应包含派生逻辑 ${token}`);
+      });
+      assert(repoSrc.includes('getFieldValues'), 'Repository 仍保留三表字段取数');
+      assert(repoSrc.includes('getFieldNames'), 'Repository 仍保留字段名取数');
+    });
+    if (!gbCompareSvc || !gbRepoB3 || !taskRepo || !zdb) {
+      skip('B3-3 依赖缺失');
+    } else {
+      await t('B3-3 goldenBatchComparisonService 真实数据生成对照块', ()=>{
+        const stamp = Date.now();
+        const fc = 'b3_temp_' + stamp;
+        zdb.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit, field_category) VALUES (?, 'B3温度', 'temperature', 'C', 'process')").run(fc);
+        const makeTaskWithMetric = (name, value)=>{
+          const tk = taskRepo.createTask({ task_name:name, task_type:'target_achievement', task_source:'manual', confidentiality_level:'normal', creator_name:'B3', target_summary:'gb' });
+          const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'B3A', 'B3装置区', 0);
+          const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'B3S', 'B3工段', 0);
+          const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'B3U', 'B3单元', 'reactor', 0);
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, fc, 'B3温度', value);
+          return tk;
+        };
+        const gold = makeTaskWithMetric('B3_黄金', 100);
+        const current = makeTaskWithMetric('B3_当前', 125);
+        gbRepoB3.pin(gold.id, 'B3黄金');
+        const blocks = gbCompareSvc.buildDeltaBlock(current.id);
+        const block = blocks.find(b=>b.batch_label === 'B3黄金');
+        assert(block, '应生成指定黄金批次对照块');
+        assert(block.deltas.some(d=>d.includes('B3温度') && d.includes('当前125') && d.includes('黄金100')), '对照文案应含字段名与当前/黄金值');
+        assert(block._delta_meta && block._delta_meta.some(m=>m.field_code === fc && m.cur === 125 && m.gold === 100 && m.delta === 25), '结构化 delta meta 应保留同坐标系原始差值');
+      });
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

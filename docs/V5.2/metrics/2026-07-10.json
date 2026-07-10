@@ -11,15 +11,15 @@
     },
     "main": {
       "files": 55,
-      "lines": 17933
+      "lines": 18171
     },
     "ipc": {
       "files": 37,
-      "lines": 10674
+      "lines": 10710
     },
     "services": {
-      "files": 67,
-      "lines": 30622
+      "files": 69,
+      "lines": 30779
     },
     "repositories": {
       "files": 21,
@@ -31,13 +31,13 @@
     },
     "test": {
       "files": 22,
-      "lines": 11388
+      "lines": 11865
     }
   },
   "topFiles": [
     {
       "file": "test/run-tests.js",
-      "lines": 7867
+      "lines": 8279
     },
     {
       "file": "src/renderer/pages/page-process-graph.js",
@@ -84,12 +84,12 @@
       "lines": 1999
     },
     {
-      "file": "src/renderer/pages/page-economics-center.js",
-      "lines": 1939
+      "file": "src/main/db-migrations.ts",
+      "lines": 1992
     },
     {
-      "file": "src/main/db-migrations.ts",
-      "lines": 1836
+      "file": "src/renderer/pages/page-economics-center.js",
+      "lines": 1939
     },
     {
       "file": "src/services/historian-import-service.ts",
@@ -106,7 +106,7 @@
     {
       "file": "src/main/db-migrations.ts",
       "name": "runLegacyBaseline",
-      "line": 454,
+      "line": 610,
       "length": 1309
     },
     {

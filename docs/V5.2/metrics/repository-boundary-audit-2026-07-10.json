@@ -1,0 +1,4930 @@
+{
+  "generated_at": "2026-07-10T07:36:12.651Z",
+  "scope": "src/repositories/*.ts",
+  "summary": {
+    "file_count": 21,
+    "line_count": 6796,
+    "prepare_count": 451,
+    "transaction_count": 25,
+    "service_signals": 306,
+    "constraint_signals": 106,
+    "security_signals": 167,
+    "cross_layer_imports": 23
+  },
+  "files": [
+    {
+      "file": "src/repositories/ai-inference-lineage-repository.ts",
+      "lines": 137,
+      "prepareCount": 6,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 7,
+        "constraint": 1,
+        "sql": 10,
+        "security": 0
+      },
+      "weightedScore": 23,
+      "hotMethods": [
+        {
+          "method": "create",
+          "line": 64,
+          "totalSignals": 6,
+          "service": 2,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 68,
+              "categories": [
+                "service"
+              ],
+              "text": "escalated, escalation_reason, outbound_approval_uuid, desens_state,"
+            },
+            {
+              "line": 81,
+              "categories": [
+                "service"
+              ],
+              "text": "params.outbound_approval_uuid ?? null,"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 6,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 与 decision_snapshots 互补不重复："
+        },
+        {
+          "line": 12,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* brains_used_json 示例：[{model_id:\"local-qwen14b\", version:\"1.0\", kind:\"local\", trust_score:0.72}]"
+        },
+        {
+          "line": 28,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "outbound_approval_uuid: string | null;"
+        },
+        {
+          "line": 38,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "trust_score: number | null;"
+        },
+        {
+          "line": 39,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "confidence_score: number | null;"
+        },
+        {
+          "line": 53,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "outbound_approval_uuid?: string;"
+        },
+        {
+          "line": 68,
+          "method": "create",
+          "categories": [
+            "service"
+          ],
+          "text": "escalated, escalation_reason, outbound_approval_uuid, desens_state,"
+        },
+        {
+          "line": 81,
+          "method": "create",
+          "categories": [
+            "service"
+          ],
+          "text": "params.outbound_approval_uuid ?? null,"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/audit-repository.ts",
+      "lines": 832,
+      "prepareCount": 64,
+      "transactionCount": 4,
+      "crossLayerImports": [
+        "import { getDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 39,
+        "constraint": 33,
+        "sql": 97,
+        "security": 54
+      },
+      "weightedScore": 345,
+      "hotMethods": [
+        {
+          "method": "writeAuditLog",
+          "line": 17,
+          "totalSignals": 57,
+          "service": 7,
+          "constraint": 0,
+          "sql": 6,
+          "security": 12,
+          "samples": [
+            {
+              "line": 17,
+              "categories": [
+                "service"
+              ],
+              "text": "action_target_uuid?: string | null;"
+            },
+            {
+              "line": 22,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 24,
+              "categories": [
+                "service"
+              ],
+              "text": "const action_target_uuid = params.action_target_uuid ?? null;"
+            }
+          ]
+        },
+        {
+          "method": "verifyChain",
+          "line": 58,
+          "totalSignals": 30,
+          "service": 2,
+          "constraint": 0,
+          "sql": 2,
+          "security": 8,
+          "samples": [
+            {
+              "line": 59,
+              "categories": [
+                "service",
+                "sql",
+                "security"
+              ],
+              "text": "'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id ASC'"
+            },
+            {
+              "line": 62,
+              "categories": [
+                "security"
+              ],
+              "text": "let prevHash = AUDIT_CHAIN_GENESIS;"
+            },
+            {
+              "line": 65,
+              "categories": [
+                "security"
+              ],
+              "text": "// prev_hash 字段本身也需要一致"
+            }
+          ]
+        },
+        {
+          "method": "upsertFieldClassification",
+          "line": 551,
+          "totalSignals": 27,
+          "service": 1,
+          "constraint": 6,
+          "sql": 1,
+          "security": 4,
+          "samples": [
+            {
+              "line": 551,
+              "categories": [
+                "constraint"
+              ],
+              "text": "// A: 必须可还原，可外发 | B: 仅标签，可外发 | C: 绝不外发"
+            },
+            {
+              "line": 552,
+              "categories": [
+                "constraint"
+              ],
+              "text": "const restoreWhitelist = params.classification === 'A' ? 1 : 0;"
+            },
+            {
+              "line": 554,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "batchUpsertFieldClassifications",
+          "line": 579,
+          "totalSignals": 25,
+          "service": 1,
+          "constraint": 5,
+          "sql": 2,
+          "security": 4,
+          "samples": [
+            {
+              "line": 580,
+              "categories": [
+                "constraint",
+                "security"
+              ],
+              "text": "INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled)"
+            },
+            {
+              "line": 582,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(field_code) DO UPDATE SET"
+            },
+            {
+              "line": 585,
+              "categories": [
+                "constraint",
+                "security"
+              ],
+              "text": "restore_whitelist = excluded.restore_whitelist,"
+            }
+          ]
+        },
+        {
+          "method": "listBackupHistory",
+          "line": 114,
+          "totalSignals": 24,
+          "service": 8,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 119,
+              "categories": [
+                "service"
+              ],
+              "text": "const d = JSON.parse(r.detail_json || '{}');"
+            },
+            {
+              "line": 125,
+              "categories": [
+                "service"
+              ],
+              "text": "// 【#B3-2 保留策略】自动备份（文件名前缀 auto-backup- 或操作人含「自动备份」）仅保留最新 10 条；"
+            },
+            {
+              "line": 127,
+              "categories": [
+                "service"
+              ],
+              "text": "const AUTO_BACKUP_KEEP = 10;"
+            }
+          ]
+        },
+        {
+          "method": "createExternalCallAudit",
+          "line": 146,
+          "totalSignals": 21,
+          "service": 1,
+          "constraint": 0,
+          "sql": 2,
+          "security": 6,
+          "samples": [
+            {
+              "line": 146,
+              "categories": [
+                "security"
+              ],
+              "text": "request_payload_hash: string;"
+            },
+            {
+              "line": 151,
+              "categories": [
+                "security"
+              ],
+              "text": "rendered_prompt_hash?: string;"
+            },
+            {
+              "line": 154,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "markEconomicFieldsConfidential",
+          "line": 507,
+          "totalSignals": 21,
+          "service": 1,
+          "constraint": 3,
+          "sql": 4,
+          "security": 4,
+          "samples": [
+            {
+              "line": 507,
+              "categories": [
+                "security"
+              ],
+              "text": "markEconomicFieldsConfidential(): { count: number; field_codes: string[] } {"
+            },
+            {
+              "line": 524,
+              "categories": [
+                "constraint",
+                "security"
+              ],
+              "text": "(field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled)"
+            },
+            {
+              "line": 526,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(field_code) DO UPDATE SET"
+            }
+          ]
+        },
+        {
+          "method": "createDecisionSnapshot",
+          "line": 689,
+          "totalSignals": 18,
+          "service": 3,
+          "constraint": 0,
+          "sql": 1,
+          "security": 3,
+          "samples": [
+            {
+              "line": 689,
+              "categories": [
+                "service"
+              ],
+              "text": "confidence_score?: number | null;"
+            },
+            {
+              "line": 691,
+              "categories": [
+                "security"
+              ],
+              "text": "raw_input_hash?: string | null;"
+            },
+            {
+              "line": 704,
+              "categories": [
+                "service"
+              ],
+              "text": "rule_version, ml_model_version, ood_status, confidence_score,"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 1,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "import { getDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';"
+        },
+        {
+          "line": 8,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "const VALID_ACTIVATION_TASK_TYPES: ReadonlySet<string> = new Set<string>([...Object.values(TaskType), 'global']);"
+        },
+        {
+          "line": 17,
+          "method": "writeAuditLog",
+          "categories": [
+            "service"
+          ],
+          "text": "action_target_uuid?: string | null;"
+        },
+        {
+          "line": 22,
+          "method": "writeAuditLog",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 24,
+          "method": "writeAuditLog",
+          "categories": [
+            "service"
+          ],
+          "text": "const action_target_uuid = params.action_target_uuid ?? null;"
+        },
+        {
+          "line": 27,
+          "method": "writeAuditLog",
+          "categories": [
+            "security"
+          ],
+          "text": "// H2 哈希链：在事务内原子性获取 prev_hash 并写入，better-sqlite3 同步串行天然无竞态"
+        },
+        {
+          "line": 28,
+          "method": "writeAuditLog",
+          "categories": [
+            "sql",
+            "security"
+          ],
+          "text": "const writeWithHash = db.transaction(() => {"
+        },
+        {
+          "line": 30,
+          "method": "writeAuditLog",
+          "categories": [
+            "sql",
+            "security"
+          ],
+          "text": "'SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1'"
+        },
+        {
+          "line": 31,
+          "method": "writeAuditLog",
+          "categories": [
+            "security"
+          ],
+          "text": ").get() as { entry_hash: string | null } | undefined;"
+        },
+        {
+          "line": 32,
+          "method": "writeAuditLog",
+          "categories": [
+            "security"
+          ],
+          "text": "const prevHash = lastRow?.entry_hash ?? AUDIT_CHAIN_GENESIS;"
+        },
+        {
+          "line": 34,
+          "method": "writeAuditLog",
+          "categories": [
+            "service",
+            "security"
+          ],
+          "text": "// AUTOINCREMENT 让 id 未知，先插入再查 id 计算 hash，最后回填"
+        },
+        {
+          "line": 37,
+          "method": "writeAuditLog",
+          "categories": [
+            "service"
+          ],
+          "text": "(action_code, action_target_type, action_target_id, action_target_uuid,"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/cycle-repository.ts",
+      "lines": 194,
+      "prepareCount": 11,
+      "transactionCount": 1,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';",
+        "import { isValidCycleType, getRunLengthDays } from '../services/equipment-health';"
+      ],
+      "categoryCounts": {
+        "service": 2,
+        "constraint": 8,
+        "sql": 16,
+        "security": 0
+      },
+      "weightedScore": 22,
+      "hotMethods": [
+        {
+          "method": "startCycle",
+          "line": 115,
+          "totalSignals": 7,
+          "service": 1,
+          "constraint": 2,
+          "sql": 4,
+          "security": 0,
+          "samples": [
+            {
+              "line": 115,
+              "categories": [
+                "constraint"
+              ],
+              "text": "if (!isValidCycleType(params.cycle_type)) {"
+            },
+            {
+              "line": 116,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error(`非法周期类型：${params.cycle_type}`);"
+            },
+            {
+              "line": 119,
+              "categories": [
+                "service"
+              ],
+              "text": "const startedAt = params.started_at || new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "updateCycle",
+          "line": 159,
+          "totalSignals": 4,
+          "service": 0,
+          "constraint": 2,
+          "sql": 5,
+          "security": 0,
+          "samples": [
+            {
+              "line": 159,
+              "categories": [
+                "constraint"
+              ],
+              "text": "if (params.cycle_type !== undefined && !isValidCycleType(params.cycle_type)) {"
+            },
+            {
+              "line": 160,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error(`非法周期类型：${params.cycle_type}`);"
+            }
+          ]
+        },
+        {
+          "method": "endCycle",
+          "line": 152,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 153,
+              "categories": [
+                "service"
+              ],
+              "text": ".run(endedAt || new Date().toISOString(), cycleId);"
+            }
+          ]
+        },
+        {
+          "method": "getCycle",
+          "line": 62,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 69,
+              "categories": [
+                "constraint"
+              ],
+              "text": "* 必须共用本方法，确保 ML 特征列命名/口径完全一致（列名永不更改）："
+            }
+          ]
+        },
+        {
+          "method": "getCycleContext",
+          "line": 102,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 112,
+              "categories": [
+                "constraint"
+              ],
+              "text": "* @throws cycle_type 非法时抛错（阻断脏值落库）。"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 13,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 周期类型白名单见 services/equipment-health.ts（CYCLE_TYPES / isValidCycleType）。"
+        },
+        {
+          "line": 16,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "import { isValidCycleType, getRunLengthDays } from '../services/equipment-health';"
+        },
+        {
+          "line": 69,
+          "method": "getCycle",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 必须共用本方法，确保 ML 特征列命名/口径完全一致（列名永不更改）："
+        },
+        {
+          "line": 112,
+          "method": "getCycleContext",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* @throws cycle_type 非法时抛错（阻断脏值落库）。"
+        },
+        {
+          "line": 115,
+          "method": "startCycle",
+          "categories": [
+            "constraint"
+          ],
+          "text": "if (!isValidCycleType(params.cycle_type)) {"
+        },
+        {
+          "line": 116,
+          "method": "startCycle",
+          "categories": [
+            "constraint"
+          ],
+          "text": "throw new Error(`非法周期类型：${params.cycle_type}`);"
+        },
+        {
+          "line": 119,
+          "method": "startCycle",
+          "categories": [
+            "service"
+          ],
+          "text": "const startedAt = params.started_at || new Date().toISOString();"
+        },
+        {
+          "line": 153,
+          "method": "endCycle",
+          "categories": [
+            "service"
+          ],
+          "text": ".run(endedAt || new Date().toISOString(), cycleId);"
+        },
+        {
+          "line": 159,
+          "method": "updateCycle",
+          "categories": [
+            "constraint"
+          ],
+          "text": "if (params.cycle_type !== undefined && !isValidCycleType(params.cycle_type)) {"
+        },
+        {
+          "line": 160,
+          "method": "updateCycle",
+          "categories": [
+            "constraint"
+          ],
+          "text": "throw new Error(`非法周期类型：${params.cycle_type}`);"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/desens-uuid-map-repository.ts",
+      "lines": 88,
+      "prepareCount": 5,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 16,
+        "constraint": 1,
+        "sql": 6,
+        "security": 0
+      },
+      "weightedScore": 50,
+      "hotMethods": [
+        {
+          "method": "lookupByRaw",
+          "line": 33,
+          "totalSignals": 12,
+          "service": 4,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 34,
+              "categories": [
+                "service"
+              ],
+              "text": "'SELECT uuid_anchor FROM desens_uuid_map WHERE raw_value = ? LIMIT 1'"
+            },
+            {
+              "line": 35,
+              "categories": [
+                "service"
+              ],
+              "text": ").get(rawValue) as { uuid_anchor: string } | undefined;"
+            },
+            {
+              "line": 36,
+              "categories": [
+                "service"
+              ],
+              "text": "return row ? row.uuid_anchor : null;"
+            }
+          ]
+        },
+        {
+          "method": "lookupByAnchor",
+          "line": 46,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 47,
+              "categories": [
+                "service"
+              ],
+              "text": "'SELECT raw_value FROM desens_uuid_map WHERE uuid_anchor = ? LIMIT 1'"
+            },
+            {
+              "line": 54,
+              "categories": [
+                "service"
+              ],
+              "text": "* 若 uuid_anchor 已存在则不修改（保持首次生成时的一致性）。"
+            },
+            {
+              "line": 56,
+              "categories": [
+                "service"
+              ],
+              "text": "* @param fpeAnchor FPE 密文（同时作为 uuid_anchor 和 fpe_cipher 写入）"
+            }
+          ]
+        },
+        {
+          "method": "upsertMapping",
+          "line": 60,
+          "totalSignals": 8,
+          "service": 2,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 61,
+              "categories": [
+                "service"
+              ],
+              "text": "INSERT INTO desens_uuid_map (uuid_anchor, raw_value, fpe_cipher, created_at)"
+            },
+            {
+              "line": 63,
+              "categories": [
+                "service",
+                "constraint"
+              ],
+              "text": "ON CONFLICT(uuid_anchor) DO NOTHING"
+            }
+          ]
+        },
+        {
+          "method": "listAll",
+          "line": 73,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 74,
+              "categories": [
+                "service",
+                "sql"
+              ],
+              "text": "'SELECT * FROM desens_uuid_map ORDER BY created_at DESC LIMIT ?'"
+            }
+          ]
+        },
+        {
+          "method": "deleteByRaw",
+          "line": 83,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 83,
+              "categories": [
+                "service",
+                "sql"
+              ],
+              "text": "db.prepare('DELETE FROM desens_uuid_map WHERE raw_value = ?').run(rawValue);"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 2,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* desens-uuid-map-repository.ts"
+        },
+        {
+          "line": 10,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "*   - desens_uuid_map：全局共享，保证同一原始值在不同任务中始终生成相同 FPE 密文"
+        },
+        {
+          "line": 18,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "uuid_anchor: string;"
+        },
+        {
+          "line": 26,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* 按原始值查询已存在的 FPE uuid_anchor。"
+        },
+        {
+          "line": 29,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* @returns uuid_anchor（FPE 密文），找不到返回 null"
+        },
+        {
+          "line": 34,
+          "method": "lookupByRaw",
+          "categories": [
+            "service"
+          ],
+          "text": "'SELECT uuid_anchor FROM desens_uuid_map WHERE raw_value = ? LIMIT 1'"
+        },
+        {
+          "line": 35,
+          "method": "lookupByRaw",
+          "categories": [
+            "service"
+          ],
+          "text": ").get(rawValue) as { uuid_anchor: string } | undefined;"
+        },
+        {
+          "line": 36,
+          "method": "lookupByRaw",
+          "categories": [
+            "service"
+          ],
+          "text": "return row ? row.uuid_anchor : null;"
+        },
+        {
+          "line": 40,
+          "method": "lookupByRaw",
+          "categories": [
+            "service"
+          ],
+          "text": "* 按 uuid_anchor（FPE 密文）查询原始值，用于 restore 流程。"
+        },
+        {
+          "line": 47,
+          "method": "lookupByAnchor",
+          "categories": [
+            "service"
+          ],
+          "text": "'SELECT raw_value FROM desens_uuid_map WHERE uuid_anchor = ? LIMIT 1'"
+        },
+        {
+          "line": 54,
+          "method": "lookupByAnchor",
+          "categories": [
+            "service"
+          ],
+          "text": "* 若 uuid_anchor 已存在则不修改（保持首次生成时的一致性）。"
+        },
+        {
+          "line": 56,
+          "method": "lookupByAnchor",
+          "categories": [
+            "service"
+          ],
+          "text": "* @param fpeAnchor FPE 密文（同时作为 uuid_anchor 和 fpe_cipher 写入）"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/dimension-registry-repository.ts",
+      "lines": 71,
+      "prepareCount": 3,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 0,
+        "constraint": 0,
+        "sql": 4,
+        "security": 0
+      },
+      "weightedScore": 0,
+      "hotMethods": [],
+      "samples": []
+    },
+    {
+      "file": "src/repositories/distillation-corpus-repository.ts",
+      "lines": 429,
+      "prepareCount": 14,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 41,
+        "constraint": 2,
+        "sql": 19,
+        "security": 0
+      },
+      "weightedScore": 127,
+      "hotMethods": [
+        {
+          "method": "listFewShotWithVectors",
+          "line": 274,
+          "totalSignals": 29,
+          "service": 9,
+          "constraint": 1,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 274,
+              "categories": [
+                "service"
+              ],
+              "text": "corpus_uuid: string;"
+            },
+            {
+              "line": 278,
+              "categories": [
+                "service"
+              ],
+              "text": "quality_score: number | null;"
+            },
+            {
+              "line": 279,
+              "categories": [
+                "service"
+              ],
+              "text": "feature_vector_json: string;"
+            }
+          ]
+        },
+        {
+          "method": "create",
+          "line": 137,
+          "totalSignals": 27,
+          "service": 9,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 137,
+              "categories": [
+                "service"
+              ],
+              "text": "const uuid = crypto.randomUUID();"
+            },
+            {
+              "line": 140,
+              "categories": [
+                "service"
+              ],
+              "text": "(corpus_uuid, task_id, snapshot_id, outbound_approval_uuid,"
+            },
+            {
+              "line": 148,
+              "categories": [
+                "service"
+              ],
+              "text": "desens_state, contains_raw_check, quality_score, task_type, call_stage, created_at)"
+            }
+          ]
+        },
+        {
+          "method": "exportSFT",
+          "line": 314,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 315,
+              "categories": [
+                "service"
+              ],
+              "text": "`SELECT corpus_uuid, system_prompt, desensitized_prompt, cloud_response_full"
+            },
+            {
+              "line": 319,
+              "categories": [
+                "service"
+              ],
+              "text": "corpus_uuid: string;"
+            },
+            {
+              "line": 325,
+              "categories": [
+                "service"
+              ],
+              "text": "corpus_uuid: r.corpus_uuid,"
+            }
+          ]
+        },
+        {
+          "method": "exportDPO",
+          "line": 337,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 338,
+              "categories": [
+                "service"
+              ],
+              "text": "`SELECT corpus_uuid, desensitized_prompt, candidate_a, candidate_b, preferred_label"
+            },
+            {
+              "line": 345,
+              "categories": [
+                "service"
+              ],
+              "text": "corpus_uuid: string;"
+            },
+            {
+              "line": 354,
+              "categories": [
+                "service"
+              ],
+              "text": "return { corpus_uuid: r.corpus_uuid, prompt: r.desensitized_prompt ?? '', chosen, rejected };"
+            }
+          ]
+        },
+        {
+          "method": "validate",
+          "line": 238,
+          "totalSignals": 6,
+          "service": 2,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 241,
+              "categories": [
+                "service"
+              ],
+              "text": "WHERE corpus_uuid=?`"
+            },
+            {
+              "line": 247,
+              "categories": [
+                "service"
+              ],
+              "text": "* Python 侧嵌入后回写向量 ID（通常 = corpus_uuid，但允许覆盖）。"
+            }
+          ]
+        },
+        {
+          "method": "getByUuid",
+          "line": 201,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 202,
+              "categories": [
+                "service"
+              ],
+              "text": "'SELECT * FROM distillation_corpus WHERE corpus_uuid = ?'"
+            }
+          ]
+        },
+        {
+          "method": "updateVectorId",
+          "line": 251,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 252,
+              "categories": [
+                "service"
+              ],
+              "text": "'UPDATE distillation_corpus SET rule_vector_id=? WHERE corpus_uuid=?'"
+            }
+          ]
+        },
+        {
+          "method": "setFeatureVector",
+          "line": 263,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 264,
+              "categories": [
+                "service"
+              ],
+              "text": "'UPDATE distillation_corpus SET feature_vector_json=? WHERE corpus_uuid=?'"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 11,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* rule_vector_id = corpus_uuid，指向 Python 向量库（向量与明文分离）。"
+        },
+        {
+          "line": 18,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "corpus_uuid: string;"
+        },
+        {
+          "line": 21,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "outbound_approval_uuid: string | null;"
+        },
+        {
+          "line": 50,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "quality_score: number | null;"
+        },
+        {
+          "line": 58,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "feature_vector_json: string | null;"
+        },
+        {
+          "line": 65,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "outbound_approval_uuid?: string;"
+        },
+        {
+          "line": 93,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "quality_score?: number;"
+        },
+        {
+          "line": 117,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "corpus_uuid: string;"
+        },
+        {
+          "line": 125,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "corpus_uuid: string;"
+        },
+        {
+          "line": 133,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* 新增语料条目（全保真采集，corpus_uuid 自动生成）。"
+        },
+        {
+          "line": 137,
+          "method": "create",
+          "categories": [
+            "service"
+          ],
+          "text": "const uuid = crypto.randomUUID();"
+        },
+        {
+          "line": 140,
+          "method": "create",
+          "categories": [
+            "service"
+          ],
+          "text": "(corpus_uuid, task_id, snapshot_id, outbound_approval_uuid,"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/event-repository.ts",
+      "lines": 152,
+      "prepareCount": 7,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 0,
+        "constraint": 8,
+        "sql": 19,
+        "security": 0
+      },
+      "weightedScore": 16,
+      "hotMethods": [
+        {
+          "method": "create",
+          "line": 82,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 3,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 82,
+              "categories": [
+                "constraint"
+              ],
+              "text": "if (!VALID_EVENT_TYPES.has(params.event_type)) {"
+            },
+            {
+              "line": 83,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error(`无效的事件类型：${params.event_type}（允许：${[...VALID_EVENT_TYPES].join('/')}）`);"
+            },
+            {
+              "line": 85,
+              "categories": [
+                "constraint"
+              ],
+              "text": "const severity = params.severity && VALID_SEVERITIES.has(params.severity) ? params.severity : 'info';"
+            }
+          ]
+        },
+        {
+          "method": "update",
+          "line": 112,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 3,
+          "sql": 7,
+          "security": 0,
+          "samples": [
+            {
+              "line": 112,
+              "categories": [
+                "constraint"
+              ],
+              "text": "if (!VALID_EVENT_TYPES.has(params.event_type)) {"
+            },
+            {
+              "line": 113,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error(`无效的事件类型：${params.event_type}`);"
+            },
+            {
+              "line": 118,
+              "categories": [
+                "constraint",
+                "sql"
+              ],
+              "text": "sets.push('severity = ?'); bindings.push(VALID_SEVERITIES.has(params.severity) ? params.severity : 'info');"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 28,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "const VALID_EVENT_TYPES = new Set(["
+        },
+        {
+          "line": 33,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "const VALID_SEVERITIES = new Set(['info', 'warning', 'critical']);"
+        },
+        {
+          "line": 82,
+          "method": "create",
+          "categories": [
+            "constraint"
+          ],
+          "text": "if (!VALID_EVENT_TYPES.has(params.event_type)) {"
+        },
+        {
+          "line": 83,
+          "method": "create",
+          "categories": [
+            "constraint"
+          ],
+          "text": "throw new Error(`无效的事件类型：${params.event_type}（允许：${[...VALID_EVENT_TYPES].join('/')}）`);"
+        },
+        {
+          "line": 85,
+          "method": "create",
+          "categories": [
+            "constraint"
+          ],
+          "text": "const severity = params.severity && VALID_SEVERITIES.has(params.severity) ? params.severity : 'info';"
+        },
+        {
+          "line": 112,
+          "method": "update",
+          "categories": [
+            "constraint"
+          ],
+          "text": "if (!VALID_EVENT_TYPES.has(params.event_type)) {"
+        },
+        {
+          "line": 113,
+          "method": "update",
+          "categories": [
+            "constraint"
+          ],
+          "text": "throw new Error(`无效的事件类型：${params.event_type}`);"
+        },
+        {
+          "line": 118,
+          "method": "update",
+          "categories": [
+            "constraint",
+            "sql"
+          ],
+          "text": "sets.push('severity = ?'); bindings.push(VALID_SEVERITIES.has(params.severity) ? params.severity : 'info');"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/golden-batch-repository.ts",
+      "lines": 106,
+      "prepareCount": 8,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 1,
+        "constraint": 2,
+        "sql": 11,
+        "security": 6
+      },
+      "weightedScore": 25,
+      "hotMethods": [
+        {
+          "method": "pin",
+          "line": 31,
+          "totalSignals": 11,
+          "service": 1,
+          "constraint": 1,
+          "sql": 2,
+          "security": 2,
+          "samples": [
+            {
+              "line": 31,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 34,
+              "categories": [
+                "security"
+              ],
+              "text": "INSERT INTO golden_batches (task_id, label, pinned_at, is_active)"
+            },
+            {
+              "line": 36,
+              "categories": [
+                "constraint",
+                "security"
+              ],
+              "text": "ON CONFLICT(task_id) DO UPDATE SET is_active=1, label=excluded.label, pinned_at=excluded.pinned_at"
+            }
+          ]
+        },
+        {
+          "method": "isGolden",
+          "line": 50,
+          "totalSignals": 5,
+          "service": 0,
+          "constraint": 1,
+          "sql": 2,
+          "security": 1,
+          "samples": [
+            {
+              "line": 51,
+              "categories": [
+                "constraint",
+                "security"
+              ],
+              "text": "'SELECT 1 FROM golden_batches WHERE task_id = ? AND is_active = 1'"
+            }
+          ]
+        },
+        {
+          "method": "listActive",
+          "line": 19,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 2,
+          "security": 1,
+          "samples": [
+            {
+              "line": 23,
+              "categories": [
+                "security"
+              ],
+              "text": "WHERE gb.is_active = 1"
+            }
+          ]
+        },
+        {
+          "method": "unpin",
+          "line": 44,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 44,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "db.prepare('UPDATE golden_batches SET is_active = 0 WHERE id = ?').run(id);"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 8,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active: number;"
+        },
+        {
+          "line": 23,
+          "method": "listActive",
+          "categories": [
+            "security"
+          ],
+          "text": "WHERE gb.is_active = 1"
+        },
+        {
+          "line": 31,
+          "method": "pin",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 34,
+          "method": "pin",
+          "categories": [
+            "security"
+          ],
+          "text": "INSERT INTO golden_batches (task_id, label, pinned_at, is_active)"
+        },
+        {
+          "line": 36,
+          "method": "pin",
+          "categories": [
+            "constraint",
+            "security"
+          ],
+          "text": "ON CONFLICT(task_id) DO UPDATE SET is_active=1, label=excluded.label, pinned_at=excluded.pinned_at"
+        },
+        {
+          "line": 44,
+          "method": "unpin",
+          "categories": [
+            "sql",
+            "security"
+          ],
+          "text": "db.prepare('UPDATE golden_batches SET is_active = 0 WHERE id = ?').run(id);"
+        },
+        {
+          "line": 51,
+          "method": "isGolden",
+          "categories": [
+            "constraint",
+            "security"
+          ],
+          "text": "'SELECT 1 FROM golden_batches WHERE task_id = ? AND is_active = 1'"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/graph-repository.ts",
+      "lines": 1098,
+      "prepareCount": 53,
+      "transactionCount": 5,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 8,
+        "constraint": 7,
+        "sql": 95,
+        "security": 33
+      },
+      "weightedScore": 137,
+      "hotMethods": [
+        {
+          "method": "getSubgraph",
+          "line": 589,
+          "totalSignals": 18,
+          "service": 0,
+          "constraint": 0,
+          "sql": 7,
+          "security": 6,
+          "samples": [
+            {
+              "line": 594,
+              "categories": [
+                "security"
+              ],
+              "text": "WHERE e.to_node = ? AND e.is_active = 1"
+            },
+            {
+              "line": 599,
+              "categories": [
+                "security"
+              ],
+              "text": "WHERE e.is_active = 1 AND u.depth < ?"
+            },
+            {
+              "line": 604,
+              "categories": [
+                "security"
+              ],
+              "text": "WHERE e.from_node = ? AND e.is_active = 1"
+            }
+          ]
+        },
+        {
+          "method": "upsertField",
+          "line": 747,
+          "totalSignals": 12,
+          "service": 2,
+          "constraint": 3,
+          "sql": 18,
+          "security": 0,
+          "samples": [
+            {
+              "line": 747,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 751,
+              "categories": [
+                "constraint"
+              ],
+              "text": "//   `${process_code}__${raw}` 命名空间码——杜绝 ON CONFLICT(field_code) 把另一工艺的"
+            },
+            {
+              "line": 772,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(field_code) DO UPDATE SET"
+            }
+          ]
+        },
+        {
+          "method": "upsertEquipmentClass",
+          "line": 1003,
+          "totalSignals": 11,
+          "service": 0,
+          "constraint": 1,
+          "sql": 2,
+          "security": 3,
+          "samples": [
+            {
+              "line": 1005,
+              "categories": [
+                "security"
+              ],
+              "text": "(class_code, class_name, icon, attr_template_json, ports_json, sort_order, is_builtin, is_active)"
+            },
+            {
+              "line": 1007,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(class_code) DO UPDATE SET"
+            },
+            {
+              "line": 1013,
+              "categories": [
+                "security"
+              ],
+              "text": "is_active          = 1"
+            }
+          ]
+        },
+        {
+          "method": "updateNode",
+          "line": 383,
+          "totalSignals": 9,
+          "service": 0,
+          "constraint": 0,
+          "sql": 15,
+          "security": 3,
+          "samples": [
+            {
+              "line": 400,
+              "categories": [
+                "security"
+              ],
+              "text": "`UPDATE cp_graph_nodes SET ${sets.join(', ')} WHERE node_id = ? AND is_active = 1`"
+            },
+            {
+              "line": 406,
+              "categories": [
+                "security"
+              ],
+              "text": "* 软删除节点（is_active → 0）。关联的边不会被级联软删除，"
+            },
+            {
+              "line": 407,
+              "categories": [
+                "security"
+              ],
+              "text": "* 但 getSubgraph / listAllEdges 均过滤 is_active=1，故不影响正常查询。"
+            }
+          ]
+        },
+        {
+          "method": "addNode",
+          "line": 335,
+          "totalSignals": 6,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 335,
+              "categories": [
+                "service"
+              ],
+              "text": "const nodeId = uuidv4();"
+            },
+            {
+              "line": 341,
+              "categories": [
+                "security"
+              ],
+              "text": "is_active, created_at, updated_at)"
+            }
+          ]
+        },
+        {
+          "method": "getNodePorts",
+          "line": 453,
+          "totalSignals": 6,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 457,
+              "categories": [
+                "security"
+              ],
+              "text": "WHERE n.node_id = ? AND n.is_active = 1 AND ecd.is_active = 1"
+            },
+            {
+              "line": 461,
+              "categories": [
+                "service"
+              ],
+              "text": "const ports = JSON.parse(row.ports_json);"
+            }
+          ]
+        },
+        {
+          "method": "addEdge",
+          "line": 474,
+          "totalSignals": 6,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 474,
+              "categories": [
+                "service"
+              ],
+              "text": "const edgeId = uuidv4();"
+            },
+            {
+              "line": 481,
+              "categories": [
+                "security"
+              ],
+              "text": "is_active, created_at, updated_at)"
+            }
+          ]
+        },
+        {
+          "method": "softDeleteNode",
+          "line": 411,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 2,
+          "samples": [
+            {
+              "line": 412,
+              "categories": [
+                "security"
+              ],
+              "text": "\"UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?\""
+            },
+            {
+              "line": 418,
+              "categories": [
+                "security"
+              ],
+              "text": "* 列出活跃节点（is_active=1），按创建时间升序。"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 7,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "*   - 软删除：is_active=0 标记删除，保留历史记录用于审计"
+        },
+        {
+          "line": 15,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "import { v4 as uuidv4 } from 'uuid';"
+        },
+        {
+          "line": 53,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active: number;"
+        },
+        {
+          "line": 89,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active: number;"
+        },
+        {
+          "line": 157,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active: number;"
+        },
+        {
+          "line": 335,
+          "method": "addNode",
+          "categories": [
+            "service"
+          ],
+          "text": "const nodeId = uuidv4();"
+        },
+        {
+          "line": 341,
+          "method": "addNode",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active, created_at, updated_at)"
+        },
+        {
+          "line": 400,
+          "method": "updateNode",
+          "categories": [
+            "security"
+          ],
+          "text": "`UPDATE cp_graph_nodes SET ${sets.join(', ')} WHERE node_id = ? AND is_active = 1`"
+        },
+        {
+          "line": 406,
+          "method": "updateNode",
+          "categories": [
+            "security"
+          ],
+          "text": "* 软删除节点（is_active → 0）。关联的边不会被级联软删除，"
+        },
+        {
+          "line": 407,
+          "method": "updateNode",
+          "categories": [
+            "security"
+          ],
+          "text": "* 但 getSubgraph / listAllEdges 均过滤 is_active=1，故不影响正常查询。"
+        },
+        {
+          "line": 412,
+          "method": "softDeleteNode",
+          "categories": [
+            "security"
+          ],
+          "text": "\"UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?\""
+        },
+        {
+          "line": 418,
+          "method": "softDeleteNode",
+          "categories": [
+            "security"
+          ],
+          "text": "* 列出活跃节点（is_active=1），按创建时间升序。"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/index.ts",
+      "lines": 28,
+      "prepareCount": 0,
+      "transactionCount": 0,
+      "crossLayerImports": [],
+      "categoryCounts": {
+        "service": 1,
+        "constraint": 0,
+        "sql": 0,
+        "security": 0
+      },
+      "weightedScore": 3,
+      "hotMethods": [],
+      "samples": [
+        {
+          "line": 8,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "export { desensFpeMapRepository } from './desens-uuid-map-repository';"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/industrial-limits-repository.ts",
+      "lines": 148,
+      "prepareCount": 6,
+      "transactionCount": 1,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 0,
+        "constraint": 7,
+        "sql": 8,
+        "security": 0
+      },
+      "weightedScore": 14,
+      "hotMethods": [
+        {
+          "method": "upsertLimit",
+          "line": 73,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 3,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 73,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error(`物理极值参数错误：min_value(${minValue}) 必须小于 max_value(${maxValue})`);"
+            },
+            {
+              "line": 79,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(param_code) DO UPDATE SET"
+            },
+            {
+              "line": 91,
+              "categories": [
+                "constraint"
+              ],
+              "text": "* 调用方应在 IPC handler 层写审计日志（此处不重复写）。"
+            }
+          ]
+        },
+        {
+          "method": "batchUpsert",
+          "line": 124,
+          "totalSignals": 4,
+          "service": 0,
+          "constraint": 2,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 127,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(param_code) DO UPDATE SET"
+            },
+            {
+              "line": 137,
+              "categories": [
+                "constraint"
+              ],
+              "text": "if (r.minValue >= r.maxValue) continue; // 非法数据跳过"
+            }
+          ]
+        },
+        {
+          "method": "listAllLimits",
+          "line": 50,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 57,
+              "categories": [
+                "constraint"
+              ],
+              "text": "* 调用方必须确保 minValue < maxValue，否则拒绝写入。"
+            }
+          ]
+        },
+        {
+          "method": "setEnabled",
+          "line": 110,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 118,
+              "categories": [
+                "constraint"
+              ],
+              "text": "* 重复 param_code 使用 UPSERT 策略。"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 57,
+          "method": "listAllLimits",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 调用方必须确保 minValue < maxValue，否则拒绝写入。"
+        },
+        {
+          "line": 73,
+          "method": "upsertLimit",
+          "categories": [
+            "constraint"
+          ],
+          "text": "throw new Error(`物理极值参数错误：min_value(${minValue}) 必须小于 max_value(${maxValue})`);"
+        },
+        {
+          "line": 79,
+          "method": "upsertLimit",
+          "categories": [
+            "constraint"
+          ],
+          "text": "ON CONFLICT(param_code) DO UPDATE SET"
+        },
+        {
+          "line": 91,
+          "method": "upsertLimit",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 调用方应在 IPC handler 层写审计日志（此处不重复写）。"
+        },
+        {
+          "line": 118,
+          "method": "setEnabled",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 重复 param_code 使用 UPSERT 策略。"
+        },
+        {
+          "line": 127,
+          "method": "batchUpsert",
+          "categories": [
+            "constraint"
+          ],
+          "text": "ON CONFLICT(param_code) DO UPDATE SET"
+        },
+        {
+          "line": 137,
+          "method": "batchUpsert",
+          "categories": [
+            "constraint"
+          ],
+          "text": "if (r.minValue >= r.maxValue) continue; // 非法数据跳过"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/local-knowledge-repository.ts",
+      "lines": 159,
+      "prepareCount": 8,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 20,
+        "constraint": 0,
+        "sql": 13,
+        "security": 0
+      },
+      "weightedScore": 60,
+      "hotMethods": [
+        {
+          "method": "addDoc",
+          "line": 50,
+          "totalSignals": 15,
+          "service": 5,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 50,
+              "categories": [
+                "service"
+              ],
+              "text": "const uuid = crypto.randomUUID();"
+            },
+            {
+              "line": 53,
+              "categories": [
+                "service"
+              ],
+              "text": "(doc_uuid, doc_type, title, content_full, related_device_codes, related_field_codes,"
+            },
+            {
+              "line": 57,
+              "categories": [
+                "service"
+              ],
+              "text": "uuid,"
+            }
+          ]
+        },
+        {
+          "method": "listEmbedded",
+          "line": 123,
+          "totalSignals": 12,
+          "service": 4,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 123,
+              "categories": [
+                "service"
+              ],
+              "text": "listEmbedded(): Array<{ doc_uuid: string; title: string; doc_type: string; vector_id: string; doc_class: LocalDocClass; citation_label: string | null }> {"
+            },
+            {
+              "line": 126,
+              "categories": [
+                "service"
+              ],
+              "text": "`SELECT doc_uuid, title, doc_type, vector_id, doc_class, citation_label"
+            },
+            {
+              "line": 128,
+              "categories": [
+                "service"
+              ],
+              "text": ").all() as Array<{ doc_uuid: string; title: string; doc_type: string; vector_id: string; doc_class: LocalDocClass; citation_label: string | null }>;"
+            }
+          ]
+        },
+        {
+          "method": "getDocsByVectorIds",
+          "line": 136,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 3,
+          "security": 0,
+          "samples": [
+            {
+              "line": 136,
+              "categories": [
+                "service"
+              ],
+              "text": "doc_uuid: string;"
+            },
+            {
+              "line": 146,
+              "categories": [
+                "service"
+              ],
+              "text": "`SELECT doc_uuid, title, doc_class, citation_label, content_full"
+            },
+            {
+              "line": 149,
+              "categories": [
+                "service"
+              ],
+              "text": "doc_uuid: string;"
+            }
+          ]
+        },
+        {
+          "method": "listDocs",
+          "line": 84,
+          "totalSignals": 6,
+          "service": 2,
+          "constraint": 0,
+          "sql": 4,
+          "security": 0,
+          "samples": [
+            {
+              "line": 85,
+              "categories": [
+                "service"
+              ],
+              "text": "`SELECT id, doc_uuid, doc_type, title, related_device_codes, related_field_codes,"
+            },
+            {
+              "line": 91,
+              "categories": [
+                "service"
+              ],
+              "text": "`SELECT id, doc_uuid, doc_type, title, related_device_codes, related_field_codes,"
+            }
+          ]
+        },
+        {
+          "method": "deleteDoc",
+          "line": 114,
+          "totalSignals": 6,
+          "service": 2,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 115,
+              "categories": [
+                "service"
+              ],
+              "text": "'DELETE FROM local_knowledge_docs WHERE doc_uuid = ?'"
+            },
+            {
+              "line": 121,
+              "categories": [
+                "service"
+              ],
+              "text": "* 查询有向量化的文档列表（供 RAG 状态展示）。"
+            }
+          ]
+        },
+        {
+          "method": "getDocByUuid",
+          "line": 72,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 73,
+              "categories": [
+                "service"
+              ],
+              "text": "'SELECT * FROM local_knowledge_docs WHERE doc_uuid = ?'"
+            }
+          ]
+        },
+        {
+          "method": "updateVectorId",
+          "line": 102,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 103,
+              "categories": [
+                "service"
+              ],
+              "text": "`UPDATE local_knowledge_docs SET vector_id = ?, updated_at = datetime('now') WHERE doc_uuid = ?`"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 19,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "doc_uuid: string;"
+        },
+        {
+          "line": 46,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* doc_uuid 自动生成；vector_id 等 Python 侧嵌入后通过 updateVectorId() 写入。"
+        },
+        {
+          "line": 50,
+          "method": "addDoc",
+          "categories": [
+            "service"
+          ],
+          "text": "const uuid = crypto.randomUUID();"
+        },
+        {
+          "line": 53,
+          "method": "addDoc",
+          "categories": [
+            "service"
+          ],
+          "text": "(doc_uuid, doc_type, title, content_full, related_device_codes, related_field_codes,"
+        },
+        {
+          "line": 57,
+          "method": "addDoc",
+          "categories": [
+            "service"
+          ],
+          "text": "uuid,"
+        },
+        {
+          "line": 66,
+          "method": "addDoc",
+          "categories": [
+            "service"
+          ],
+          "text": "return this.getDocByUuid(uuid)!;"
+        },
+        {
+          "line": 69,
+          "method": "addDoc",
+          "categories": [
+            "service"
+          ],
+          "text": "/** 按 doc_uuid 查询单条文档。 */"
+        },
+        {
+          "line": 73,
+          "method": "getDocByUuid",
+          "categories": [
+            "service"
+          ],
+          "text": "'SELECT * FROM local_knowledge_docs WHERE doc_uuid = ?'"
+        },
+        {
+          "line": 85,
+          "method": "listDocs",
+          "categories": [
+            "service"
+          ],
+          "text": "`SELECT id, doc_uuid, doc_type, title, related_device_codes, related_field_codes,"
+        },
+        {
+          "line": 91,
+          "method": "listDocs",
+          "categories": [
+            "service"
+          ],
+          "text": "`SELECT id, doc_uuid, doc_type, title, related_device_codes, related_field_codes,"
+        },
+        {
+          "line": 103,
+          "method": "updateVectorId",
+          "categories": [
+            "service"
+          ],
+          "text": "`UPDATE local_knowledge_docs SET vector_id = ?, updated_at = datetime('now') WHERE doc_uuid = ?`"
+        },
+        {
+          "line": 115,
+          "method": "deleteDoc",
+          "categories": [
+            "service"
+          ],
+          "text": "'DELETE FROM local_knowledge_docs WHERE doc_uuid = ?'"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/outbound-security-repository.ts",
+      "lines": 247,
+      "prepareCount": 9,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 21,
+        "constraint": 4,
+        "sql": 10,
+        "security": 6
+      },
+      "weightedScore": 89,
+      "hotMethods": [
+        {
+          "method": "createApproval",
+          "line": 100,
+          "totalSignals": 30,
+          "service": 6,
+          "constraint": 0,
+          "sql": 1,
+          "security": 4,
+          "samples": [
+            {
+              "line": 100,
+              "categories": [
+                "service"
+              ],
+              "text": "const uuid = crypto.randomUUID();"
+            },
+            {
+              "line": 102,
+              "categories": [
+                "service"
+              ],
+              "text": "const signSource = JSON.stringify({"
+            },
+            {
+              "line": 104,
+              "categories": [
+                "security"
+              ],
+              "text": "payload_hash: params.payload_hash,"
+            }
+          ]
+        },
+        {
+          "method": "consumeApproval",
+          "line": 206,
+          "totalSignals": 11,
+          "service": 3,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 206,
+              "categories": [
+                "constraint"
+              ],
+              "text": "return { allowed: false, reason: '该审批单已消费，不可重复发送' };"
+            },
+            {
+              "line": 209,
+              "categories": [
+                "service"
+              ],
+              "text": "return { allowed: false, reason: `等待审批（当前状态: ${rec.status}）` };"
+            },
+            {
+              "line": 211,
+              "categories": [
+                "service"
+              ],
+              "text": "if (rec.expires_at && new Date(rec.expires_at.replace(' ','T') + 'Z') < new Date()) {"
+            }
+          ]
+        },
+        {
+          "method": "approve",
+          "line": 162,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 162,
+              "categories": [
+                "service"
+              ],
+              "text": "if (rec.status !== 'pending') return { ok: false, reason: `当前状态 ${rec.status}，不可批准` };"
+            },
+            {
+              "line": 163,
+              "categories": [
+                "service"
+              ],
+              "text": "if (rec.expires_at && new Date(rec.expires_at.replace(' ','T') + 'Z') < new Date()) {"
+            },
+            {
+              "line": 172,
+              "categories": [
+                "service"
+              ],
+              "text": "WHERE approval_uuid=?"
+            }
+          ]
+        },
+        {
+          "method": "reject",
+          "line": 184,
+          "totalSignals": 8,
+          "service": 2,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 184,
+              "categories": [
+                "service"
+              ],
+              "text": "return { ok: false, reason: `当前状态 ${rec.status}，不可拒绝` };"
+            },
+            {
+              "line": 191,
+              "categories": [
+                "service"
+              ],
+              "text": "WHERE approval_uuid=?"
+            },
+            {
+              "line": 198,
+              "categories": [
+                "constraint"
+              ],
+              "text": "* 通过后立即标记为 sent，防止重复发送。"
+            }
+          ]
+        },
+        {
+          "method": "getApproval",
+          "line": 151,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 152,
+              "categories": [
+                "service"
+              ],
+              "text": "'SELECT * FROM outbound_security_audits WHERE approval_uuid = ?'"
+            }
+          ]
+        },
+        {
+          "method": "markCompleted",
+          "line": 225,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 226,
+              "categories": [
+                "service"
+              ],
+              "text": "`UPDATE outbound_security_audits SET status='completed', send_result=? WHERE approval_uuid=?`"
+            }
+          ]
+        },
+        {
+          "method": "listByTask",
+          "line": 233,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 3,
+          "security": 0,
+          "samples": [
+            {
+              "line": 241,
+              "categories": [
+                "service"
+              ],
+              "text": "'UPDATE outbound_security_audits SET status=? WHERE approval_uuid=?'"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 6,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* 状态机：pending → approved → sent → completed"
+        },
+        {
+          "line": 11,
+          "method": "(top-level)",
+          "categories": [
+            "service",
+            "constraint"
+          ],
+          "text": "*   1. 所有 provider_type=cloud 的外发必须先 createApproval() 取得 approval_uuid"
+        },
+        {
+          "line": 12,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "*   2. 实际发送前必须 consumeApproval() 验证 status=approved 且未过期"
+        },
+        {
+          "line": 48,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "payload_hash: string;"
+        },
+        {
+          "line": 61,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "approval_uuid: string;"
+        },
+        {
+          "line": 74,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "payload_hash: string;"
+        },
+        {
+          "line": 95,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "* 创建待审批记录（pending 状态）。"
+        },
+        {
+          "line": 100,
+          "method": "createApproval",
+          "categories": [
+            "service"
+          ],
+          "text": "const uuid = crypto.randomUUID();"
+        },
+        {
+          "line": 102,
+          "method": "createApproval",
+          "categories": [
+            "service"
+          ],
+          "text": "const signSource = JSON.stringify({"
+        },
+        {
+          "line": 104,
+          "method": "createApproval",
+          "categories": [
+            "security"
+          ],
+          "text": "payload_hash: params.payload_hash,"
+        },
+        {
+          "line": 108,
+          "method": "createApproval",
+          "categories": [
+            "security"
+          ],
+          "text": "const systemSign = crypto.createHash('sha256').update(signSource).digest('hex');"
+        },
+        {
+          "line": 112,
+          "method": "createApproval",
+          "categories": [
+            "service"
+          ],
+          "text": "(approval_uuid, task_id, snapshot_id, target_provider_id, target_provider_type,"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/process-repository.ts",
+      "lines": 896,
+      "prepareCount": 78,
+      "transactionCount": 9,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';",
+        "import { batchTraceService } from '../services/batch-trace-service';"
+      ],
+      "categoryCounts": {
+        "service": 15,
+        "constraint": 8,
+        "sql": 95,
+        "security": 3
+      },
+      "weightedScore": 70,
+      "hotMethods": [
+        {
+          "method": "valueSanityCheck",
+          "line": 612,
+          "totalSignals": 20,
+          "service": 6,
+          "constraint": 1,
+          "sql": 5,
+          "security": 0,
+          "samples": [
+            {
+              "line": 637,
+              "categories": [
+                "constraint"
+              ],
+              "text": "// 若值超出物理极限（已有其他警告），不在此处重复标记"
+            },
+            {
+              "line": 653,
+              "categories": [
+                "service"
+              ],
+              "text": ": sorted[Math.floor(n / 2)];"
+            },
+            {
+              "line": 656,
+              "categories": [
+                "service"
+              ],
+              "text": "const absDevs = sorted.map(v => Math.abs(v - median)).sort((a, b) => a - b);"
+            }
+          ]
+        },
+        {
+          "method": "getHistoricalParamStats",
+          "line": 513,
+          "totalSignals": 15,
+          "service": 5,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 532,
+              "categories": [
+                "service"
+              ],
+              "text": "const mean = values.reduce((a, b) => a + b, 0) / values.length;"
+            },
+            {
+              "line": 533,
+              "categories": [
+                "service"
+              ],
+              "text": "const variance = values.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) / values.length;"
+            },
+            {
+              "line": 534,
+              "categories": [
+                "service"
+              ],
+              "text": "const std = Math.sqrt(variance);"
+            }
+          ]
+        },
+        {
+          "method": "getFieldHistoricalPercentiles",
+          "line": 556,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 4,
+          "security": 0,
+          "samples": [
+            {
+              "line": 556,
+              "categories": [
+                "service"
+              ],
+              "text": "const idx = Math.min(N - 1, Math.max(0, Math.ceil(N * p) - 1));"
+            },
+            {
+              "line": 587,
+              "categories": [
+                "service"
+              ],
+              "text": "const recent_mean = Math.round((recentVals.reduce((a, b) => a + b, 0) / recentVals.length) * 10000) / 10000;"
+            },
+            {
+              "line": 589,
+              "categories": [
+                "service"
+              ],
+              "text": "const r4 = (x: number) => Math.round(x * 10000) / 10000;"
+            }
+          ]
+        },
+        {
+          "method": "saveMLPrediction",
+          "line": 690,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 690,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "listRawMaterialCatalog",
+          "line": 790,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 3,
+          "security": 1,
+          "samples": [
+            {
+              "line": 790,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "? 'SELECT * FROM raw_material_catalog WHERE is_active = 1 ORDER BY sort_order, material_name'"
+            }
+          ]
+        },
+        {
+          "method": "updateRawMaterialCatalog",
+          "line": 824,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 824,
+              "categories": [
+                "security"
+              ],
+              "text": "is_active: number;"
+            }
+          ]
+        },
+        {
+          "method": "clearTaskSection",
+          "line": 190,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 5,
+          "security": 0,
+          "samples": [
+            {
+              "line": 199,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error(`未知区块: ${section}`);"
+            }
+          ]
+        },
+        {
+          "method": "createProcessStageTemplate",
+          "line": 354,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 0,
+          "security": 0,
+          "samples": [
+            {
+              "line": 354,
+              "categories": [
+                "constraint"
+              ],
+              "text": "createProcessStageTemplate(_d: unknown): never { throw new Error('已删除'); }"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 38,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "'material_code', 'material_name', 'material_category', 'default_unit', 'description', 'is_active', 'sort_order',"
+        },
+        {
+          "line": 46,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* 构建 SET 子句，仅保留白名单内的合法列名，过滤注入/非法 key。"
+        },
+        {
+          "line": 199,
+          "method": "clearTaskSection",
+          "categories": [
+            "constraint"
+          ],
+          "text": "throw new Error(`未知区块: ${section}`);"
+        },
+        {
+          "line": 354,
+          "method": "createProcessStageTemplate",
+          "categories": [
+            "constraint"
+          ],
+          "text": "createProcessStageTemplate(_d: unknown): never { throw new Error('已删除'); }"
+        },
+        {
+          "line": 357,
+          "method": "createProcessUnitTemplate",
+          "categories": [
+            "constraint"
+          ],
+          "text": "createProcessUnitTemplate(_d: unknown): never { throw new Error('已删除'); }"
+        },
+        {
+          "line": 360,
+          "method": "createProcessMetricDefinition",
+          "categories": [
+            "constraint"
+          ],
+          "text": "createProcessMetricDefinition(_d: unknown): never { throw new Error('已删除'); }"
+        },
+        {
+          "line": 363,
+          "method": "createStageResultDefinition",
+          "categories": [
+            "constraint"
+          ],
+          "text": "createStageResultDefinition(_d: unknown): never { throw new Error('已删除'); }"
+        },
+        {
+          "line": 366,
+          "method": "createProductMetricDefinition",
+          "categories": [
+            "constraint"
+          ],
+          "text": "createProductMetricDefinition(_d: unknown): never { throw new Error('已删除'); }"
+        },
+        {
+          "line": 532,
+          "method": "getHistoricalParamStats",
+          "categories": [
+            "service"
+          ],
+          "text": "const mean = values.reduce((a, b) => a + b, 0) / values.length;"
+        },
+        {
+          "line": 533,
+          "method": "getHistoricalParamStats",
+          "categories": [
+            "service"
+          ],
+          "text": "const variance = values.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) / values.length;"
+        },
+        {
+          "line": 534,
+          "method": "getHistoricalParamStats",
+          "categories": [
+            "service"
+          ],
+          "text": "const std = Math.sqrt(variance);"
+        },
+        {
+          "line": 535,
+          "method": "getHistoricalParamStats",
+          "categories": [
+            "service"
+          ],
+          "text": "return { mean, std, min: Math.min(...values), max: Math.max(...values), count: values.length };"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/prompt-template-repository.ts",
+      "lines": 259,
+      "prepareCount": 17,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 10,
+        "constraint": 0,
+        "sql": 23,
+        "security": 11
+      },
+      "weightedScore": 63,
+      "hotMethods": [
+        {
+          "method": "createPromptTemplateVersion",
+          "line": 117,
+          "totalSignals": 15,
+          "service": 2,
+          "constraint": 0,
+          "sql": 2,
+          "security": 3,
+          "samples": [
+            {
+              "line": 117,
+              "categories": [
+                "security"
+              ],
+              "text": "role_prompt: string;"
+            },
+            {
+              "line": 128,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 131,
+              "categories": [
+                "service"
+              ],
+              "text": "const maxVersion = versions.reduce((max, v) => {"
+            }
+          ]
+        },
+        {
+          "method": "createSeedVersion",
+          "line": 169,
+          "totalSignals": 12,
+          "service": 1,
+          "constraint": 0,
+          "sql": 2,
+          "security": 3,
+          "samples": [
+            {
+              "line": 169,
+              "categories": [
+                "security"
+              ],
+              "text": "role_prompt: string;"
+            },
+            {
+              "line": 177,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 191,
+              "categories": [
+                "security"
+              ],
+              "text": "INSERT INTO prompt_template_versions (template_code, version_no, role_prompt, task_prompt, data_prompt,"
+            }
+          ]
+        },
+        {
+          "method": "recordPromptTemplateUsage",
+          "line": 211,
+          "totalSignals": 12,
+          "service": 1,
+          "constraint": 0,
+          "sql": 2,
+          "security": 3,
+          "samples": [
+            {
+              "line": 211,
+              "categories": [
+                "security"
+              ],
+              "text": "rendered_prompt_hash: string;"
+            },
+            {
+              "line": 217,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 220,
+              "categories": [
+                "security"
+              ],
+              "text": "model_type, schema_version, rendered_prompt_hash, request_payload_summary,"
+            }
+          ]
+        },
+        {
+          "method": "getVersionWinRates",
+          "line": 80,
+          "totalSignals": 6,
+          "service": 2,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 98,
+              "categories": [
+                "service"
+              ],
+              "text": "win_rate: row.call_count >= 10 ? Math.round(row.adopted_count / row.call_count * 1000) / 10 : null,"
+            },
+            {
+              "line": 100,
+              "categories": [
+                "service"
+              ],
+              "text": "? Math.round(row.avg_agg_conf * 1000) / 10 : null,"
+            }
+          ]
+        },
+        {
+          "method": "computeRenderedPromptHash",
+          "line": 239,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 0,
+          "sql": 0,
+          "security": 2,
+          "samples": [
+            {
+              "line": 239,
+              "categories": [
+                "security"
+              ],
+              "text": "computeRenderedPromptHash(text: string): string {"
+            },
+            {
+              "line": 240,
+              "categories": [
+                "security"
+              ],
+              "text": "return `sha256:${crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)}`;"
+            }
+          ]
+        },
+        {
+          "method": "createPromptTemplate",
+          "line": 25,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 25,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "updatePromptTemplateActiveVersion",
+          "line": 36,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 36,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "buildRenderedPromptMetadata",
+          "line": 254,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 0,
+          "security": 0,
+          "samples": [
+            {
+              "line": 254,
+              "categories": [
+                "service"
+              ],
+              "text": "rendered_at: new Date().toISOString(),"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 4,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "import { v4 as uuidv4 } from 'uuid';"
+        },
+        {
+          "line": 25,
+          "method": "createPromptTemplate",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 36,
+          "method": "updatePromptTemplateActiveVersion",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 98,
+          "method": "getVersionWinRates",
+          "categories": [
+            "service"
+          ],
+          "text": "win_rate: row.call_count >= 10 ? Math.round(row.adopted_count / row.call_count * 1000) / 10 : null,"
+        },
+        {
+          "line": 100,
+          "method": "getVersionWinRates",
+          "categories": [
+            "service"
+          ],
+          "text": "? Math.round(row.avg_agg_conf * 1000) / 10 : null,"
+        },
+        {
+          "line": 117,
+          "method": "createPromptTemplateVersion",
+          "categories": [
+            "security"
+          ],
+          "text": "role_prompt: string;"
+        },
+        {
+          "line": 128,
+          "method": "createPromptTemplateVersion",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 131,
+          "method": "createPromptTemplateVersion",
+          "categories": [
+            "service"
+          ],
+          "text": "const maxVersion = versions.reduce((max, v) => {"
+        },
+        {
+          "line": 140,
+          "method": "createPromptTemplateVersion",
+          "categories": [
+            "security"
+          ],
+          "text": "INSERT INTO prompt_template_versions (template_code, version_no, role_prompt, task_prompt, data_prompt,"
+        },
+        {
+          "line": 145,
+          "method": "createPromptTemplateVersion",
+          "categories": [
+            "security"
+          ],
+          "text": "data.template_code, newVersionNo, data.role_prompt, data.task_prompt, data.data_prompt,"
+        },
+        {
+          "line": 169,
+          "method": "createSeedVersion",
+          "categories": [
+            "security"
+          ],
+          "text": "role_prompt: string;"
+        },
+        {
+          "line": 177,
+          "method": "createSeedVersion",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/recommendation-repository.ts",
+      "lines": 345,
+      "prepareCount": 18,
+      "transactionCount": 1,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 25,
+        "constraint": 3,
+        "sql": 27,
+        "security": 0
+      },
+      "weightedScore": 81,
+      "hotMethods": [
+        {
+          "method": "saveRecommendations",
+          "line": 20,
+          "totalSignals": 15,
+          "service": 5,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 20,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 24,
+              "categories": [
+                "service"
+              ],
+              "text": "suggested_range_min, suggested_range_max, unit, priority_level, risk_level,"
+            },
+            {
+              "line": 25,
+              "categories": [
+                "service"
+              ],
+              "text": "constraint_notes, risk_notes, evidence_rules_json, evidence_experiences_json,"
+            }
+          ]
+        },
+        {
+          "method": "bulkUpdateConfidenceScore",
+          "line": 97,
+          "totalSignals": 15,
+          "service": 5,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 97,
+              "categories": [
+                "service"
+              ],
+              "text": "bulkUpdateConfidenceScore(taskId: number, confidenceScore: number): void {"
+            },
+            {
+              "line": 99,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 100,
+              "categories": [
+                "service"
+              ],
+              "text": "const clamped = Math.max(0, Math.min(1, confidenceScore));"
+            }
+          ]
+        },
+        {
+          "method": "bulkUpdateTrustScore",
+          "line": 110,
+          "totalSignals": 12,
+          "service": 4,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 110,
+              "categories": [
+                "service"
+              ],
+              "text": "bulkUpdateTrustScore(taskId: number, trustScore: number, breakdownJson: string): void {"
+            },
+            {
+              "line": 112,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 113,
+              "categories": [
+                "service"
+              ],
+              "text": "const clamped = Math.max(0, Math.min(1, trustScore));"
+            }
+          ]
+        },
+        {
+          "method": "decideRecommendation",
+          "line": 133,
+          "totalSignals": 12,
+          "service": 2,
+          "constraint": 3,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 133,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error('驳回建议时必须提供驳回原因标签（rejection_tags_json 不得为空）');"
+            },
+            {
+              "line": 136,
+              "categories": [
+                "service"
+              ],
+              "text": "const tags = JSON.parse(tagsStr);"
+            },
+            {
+              "line": 138,
+              "categories": [
+                "constraint"
+              ],
+              "text": "throw new Error('驳回原因标签数组不得为空');"
+            }
+          ]
+        },
+        {
+          "method": "bulkUpdateAggregatedConfidence",
+          "line": 335,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 335,
+              "categories": [
+                "service"
+              ],
+              "text": "bulkUpdateAggregatedConfidence(taskId: number, score: number): void {"
+            },
+            {
+              "line": 337,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 338,
+              "categories": [
+                "service"
+              ],
+              "text": "const clamped = Math.max(0, Math.min(1, score));"
+            }
+          ]
+        },
+        {
+          "method": "setPhysicsCheckResult",
+          "line": 75,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 75,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "bulkUpdateConfidence",
+          "line": 87,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 87,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "saveExecutionFeedback",
+          "line": 173,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 173,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 20,
+          "method": "saveRecommendations",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 24,
+          "method": "saveRecommendations",
+          "categories": [
+            "service"
+          ],
+          "text": "suggested_range_min, suggested_range_max, unit, priority_level, risk_level,"
+        },
+        {
+          "line": 25,
+          "method": "saveRecommendations",
+          "categories": [
+            "service"
+          ],
+          "text": "constraint_notes, risk_notes, evidence_rules_json, evidence_experiences_json,"
+        },
+        {
+          "line": 41,
+          "method": "saveRecommendations",
+          "categories": [
+            "service"
+          ],
+          "text": "r.priority_level, r.risk_level,"
+        },
+        {
+          "line": 42,
+          "method": "saveRecommendations",
+          "categories": [
+            "service"
+          ],
+          "text": "r.constraint_notes ?? null, r.risk_notes ?? null,"
+        },
+        {
+          "line": 75,
+          "method": "setPhysicsCheckResult",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 87,
+          "method": "bulkUpdateConfidence",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 97,
+          "method": "bulkUpdateConfidenceScore",
+          "categories": [
+            "service"
+          ],
+          "text": "bulkUpdateConfidenceScore(taskId: number, confidenceScore: number): void {"
+        },
+        {
+          "line": 99,
+          "method": "bulkUpdateConfidenceScore",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 100,
+          "method": "bulkUpdateConfidenceScore",
+          "categories": [
+            "service"
+          ],
+          "text": "const clamped = Math.max(0, Math.min(1, confidenceScore));"
+        },
+        {
+          "line": 102,
+          "method": "bulkUpdateConfidenceScore",
+          "categories": [
+            "service"
+          ],
+          "text": "'UPDATE recommendations SET confidence_score = ?, updated_at = ? WHERE task_id = ?'"
+        },
+        {
+          "line": 107,
+          "method": "bulkUpdateConfidenceScore",
+          "categories": [
+            "service"
+          ],
+          "text": "* ADV-1 批量写入任务下所有建议的 5 维 TrustScore 及维度明细。"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/routing-policy-repository.ts",
+      "lines": 146,
+      "prepareCount": 3,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 0,
+        "constraint": 1,
+        "sql": 3,
+        "security": 0
+      },
+      "weightedScore": 2,
+      "hotMethods": [
+        {
+          "method": "setConfig",
+          "line": 97,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 111,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(config_key) DO UPDATE SET"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 111,
+          "method": "setConfig",
+          "categories": [
+            "constraint"
+          ],
+          "text": "ON CONFLICT(config_key) DO UPDATE SET"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/rule-repository.ts",
+      "lines": 260,
+      "prepareCount": 30,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 14,
+        "constraint": 7,
+        "sql": 45,
+        "security": 7
+      },
+      "weightedScore": 77,
+      "hotMethods": [
+        {
+          "method": "checkAndSeedRejectionDrafts",
+          "line": 203,
+          "totalSignals": 24,
+          "service": 4,
+          "constraint": 3,
+          "sql": 3,
+          "security": 2,
+          "samples": [
+            {
+              "line": 203,
+              "categories": [
+                "security"
+              ],
+              "text": "const fp = this._rejectionFingerprint(pat.action_target_code, pat.action_direction);"
+            },
+            {
+              "line": 206,
+              "categories": [
+                "constraint",
+                "sql",
+                "security"
+              ],
+              "text": "const ignored = db.prepare('SELECT 1 FROM rejected_rule_fingerprints WHERE fingerprint = ?').get(fp);"
+            },
+            {
+              "line": 210,
+              "categories": [
+                "service",
+                "constraint",
+                "sql"
+              ],
+              "text": "const existing = db.prepare(`SELECT 1 FROM constraint_rules WHERE source = 'auto_from_rejection' AND rule_description LIKE ?`).get(`%[fp:${fp}]%`);"
+            }
+          ]
+        },
+        {
+          "method": "markCaseAsGoldenTask",
+          "line": 181,
+          "totalSignals": 14,
+          "service": 1,
+          "constraint": 1,
+          "sql": 1,
+          "security": 3,
+          "samples": [
+            {
+              "line": 188,
+              "categories": [
+                "security"
+              ],
+              "text": "private _rejectionFingerprint(actionTargetCode: string, actionDirection: string): string {"
+            },
+            {
+              "line": 189,
+              "categories": [
+                "security"
+              ],
+              "text": "return crypto.createHash('sha256').update(`${actionTargetCode}|${actionDirection}`).digest('hex').slice(0, 16);"
+            },
+            {
+              "line": 195,
+              "categories": [
+                "service"
+              ],
+              "text": "* 1. constraint_rules 中无 source='auto_from_rejection' 的同指纹规则（tag 存 rule_description）"
+            }
+          ]
+        },
+        {
+          "method": "ignoreDraftRule",
+          "line": 242,
+          "totalSignals": 11,
+          "service": 2,
+          "constraint": 1,
+          "sql": 3,
+          "security": 1,
+          "samples": [
+            {
+              "line": 242,
+              "categories": [
+                "service",
+                "sql"
+              ],
+              "text": "const rule = db.prepare(`SELECT rule_description FROM constraint_rules WHERE id = ? AND source = 'auto_from_rejection'`).get(ruleId) as { rule_description: string } | undefined;"
+            },
+            {
+              "line": 247,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "db.prepare(`INSERT OR IGNORE INTO rejected_rule_fingerprints (fingerprint) VALUES (?)`).run(fpMatch[1]);"
+            },
+            {
+              "line": 253,
+              "categories": [
+                "service",
+                "constraint"
+              ],
+              "text": "/** P5-3：统计待确认草稿数量（source='auto_from_rejection' AND enabled=0）。 */"
+            }
+          ]
+        },
+        {
+          "method": "createExpertExperience",
+          "line": 76,
+          "totalSignals": 9,
+          "service": 3,
+          "constraint": 0,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 79,
+              "categories": [
+                "service"
+              ],
+              "text": "trigger_condition, recommended_action, forbidden_action, success_signal, risk_signal,"
+            },
+            {
+              "line": 86,
+              "categories": [
+                "service"
+              ],
+              "text": "data.success_signal ?? null, data.risk_signal ?? null,"
+            },
+            {
+              "line": 91,
+              "categories": [
+                "service"
+              ],
+              "text": "new Date().toISOString());"
+            }
+          ]
+        },
+        {
+          "method": "confirmDraftRule",
+          "line": 235,
+          "totalSignals": 6,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 235,
+              "categories": [
+                "service",
+                "sql"
+              ],
+              "text": "db.prepare(`UPDATE constraint_rules SET enabled = 1, source = 'manual' WHERE id = ? AND source = 'auto_from_rejection'`).run(ruleId);"
+            },
+            {
+              "line": 239,
+              "categories": [
+                "security"
+              ],
+              "text": "/** P5-3：忽略草稿规则。将指纹写入 rejected_rule_fingerprints，删除草稿。 */"
+            }
+          ]
+        },
+        {
+          "method": "countDraftRules",
+          "line": 256,
+          "totalSignals": 5,
+          "service": 1,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 256,
+              "categories": [
+                "service",
+                "constraint",
+                "sql"
+              ],
+              "text": "return (db.prepare(`SELECT COUNT(*) AS n FROM constraint_rules WHERE source = 'auto_from_rejection' AND enabled = 0`).get() as { n: number }).n;"
+            }
+          ]
+        },
+        {
+          "method": "updateExpertExperience",
+          "line": 111,
+          "totalSignals": 3,
+          "service": 1,
+          "constraint": 0,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 111,
+              "categories": [
+                "service"
+              ],
+              "text": "updateExpertExperience(expId: number, data: Partial<Pick<ExpertExperience, 'enabled' | 'experience_title' | 'experience_body' | 'recommended_action' | 'forbidden_action' | 'success"
+            }
+          ]
+        },
+        {
+          "method": "createCaseReviewFromTask",
+          "line": 129,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 3,
+          "security": 0,
+          "samples": [
+            {
+              "line": 132,
+              "categories": [
+                "constraint"
+              ],
+              "text": "// W-18 修复：追加时间戳后缀防止 UNIQUE constraint 冲突（同一任务可多次创建复盘）"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 14,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "'forbidden_action', 'success_signal', 'risk_signal', 'trigger_condition',"
+        },
+        {
+          "line": 79,
+          "method": "createExpertExperience",
+          "categories": [
+            "service"
+          ],
+          "text": "trigger_condition, recommended_action, forbidden_action, success_signal, risk_signal,"
+        },
+        {
+          "line": 86,
+          "method": "createExpertExperience",
+          "categories": [
+            "service"
+          ],
+          "text": "data.success_signal ?? null, data.risk_signal ?? null,"
+        },
+        {
+          "line": 91,
+          "method": "createExpertExperience",
+          "categories": [
+            "service"
+          ],
+          "text": "new Date().toISOString());"
+        },
+        {
+          "line": 111,
+          "method": "updateExpertExperience",
+          "categories": [
+            "service"
+          ],
+          "text": "updateExpertExperience(expId: number, data: Partial<Pick<ExpertExperience, 'enabled' | 'experience_title' | 'experience_body' | 'recommended_action' | 'forbidden_action' | 'success"
+        },
+        {
+          "line": 132,
+          "method": "createCaseReviewFromTask",
+          "categories": [
+            "constraint"
+          ],
+          "text": "// W-18 修复：追加时间戳后缀防止 UNIQUE constraint 冲突（同一任务可多次创建复盘）"
+        },
+        {
+          "line": 188,
+          "method": "markCaseAsGoldenTask",
+          "categories": [
+            "security"
+          ],
+          "text": "private _rejectionFingerprint(actionTargetCode: string, actionDirection: string): string {"
+        },
+        {
+          "line": 189,
+          "method": "markCaseAsGoldenTask",
+          "categories": [
+            "security"
+          ],
+          "text": "return crypto.createHash('sha256').update(`${actionTargetCode}|${actionDirection}`).digest('hex').slice(0, 16);"
+        },
+        {
+          "line": 195,
+          "method": "markCaseAsGoldenTask",
+          "categories": [
+            "service"
+          ],
+          "text": "* 1. constraint_rules 中无 source='auto_from_rejection' 的同指纹规则（tag 存 rule_description）"
+        },
+        {
+          "line": 196,
+          "method": "markCaseAsGoldenTask",
+          "categories": [
+            "security"
+          ],
+          "text": "* 2. rejected_rule_fingerprints 中未被忽略"
+        },
+        {
+          "line": 197,
+          "method": "markCaseAsGoldenTask",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* → 创建 enabled=0 草稿约束规则。"
+        },
+        {
+          "line": 203,
+          "method": "checkAndSeedRejectionDrafts",
+          "categories": [
+            "security"
+          ],
+          "text": "const fp = this._rejectionFingerprint(pat.action_target_code, pat.action_direction);"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/settings-repository.ts",
+      "lines": 164,
+      "prepareCount": 15,
+      "transactionCount": 1,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 2,
+        "constraint": 3,
+        "sql": 17,
+        "security": 3
+      },
+      "weightedScore": 21,
+      "hotMethods": [
+        {
+          "method": "saveUpdateLog",
+          "line": 136,
+          "totalSignals": 9,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 3,
+          "samples": [
+            {
+              "line": 136,
+              "categories": [
+                "security"
+              ],
+              "text": "saveUpdateLog(log: { from_version: string; to_version: string; update_file_path?: string; update_hash?: string; operator_name?: string }): { id: number } {"
+            },
+            {
+              "line": 143,
+              "categories": [
+                "security"
+              ],
+              "text": "INSERT INTO app_update_logs (from_version, to_version, update_file_path, update_hash, operator_name)"
+            },
+            {
+              "line": 145,
+              "categories": [
+                "security"
+              ],
+              "text": "`).run(log.from_version, log.to_version, safeFilePath, log.update_hash ?? null, log.operator_name ?? null);"
+            }
+          ]
+        },
+        {
+          "method": "set",
+          "line": 38,
+          "totalSignals": 5,
+          "service": 1,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 38,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 41,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(setting_key) DO UPDATE SET setting_value = ?, updated_at = ?"
+            }
+          ]
+        },
+        {
+          "method": "setMultiple",
+          "line": 47,
+          "totalSignals": 5,
+          "service": 1,
+          "constraint": 1,
+          "sql": 2,
+          "security": 0,
+          "samples": [
+            {
+              "line": 47,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            },
+            {
+              "line": 50,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(setting_key) DO UPDATE SET setting_value = ?, updated_at = ?"
+            }
+          ]
+        },
+        {
+          "method": "upsertModelConfig",
+          "line": 79,
+          "totalSignals": 2,
+          "service": 0,
+          "constraint": 1,
+          "sql": 1,
+          "security": 0,
+          "samples": [
+            {
+              "line": 82,
+              "categories": [
+                "constraint"
+              ],
+              "text": "ON CONFLICT(model_code) DO UPDATE SET model_name=excluded.model_name, provider=excluded.provider, endpoint_url=excluded.endpoint_url,"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 38,
+          "method": "set",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 41,
+          "method": "set",
+          "categories": [
+            "constraint"
+          ],
+          "text": "ON CONFLICT(setting_key) DO UPDATE SET setting_value = ?, updated_at = ?"
+        },
+        {
+          "line": 47,
+          "method": "setMultiple",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 50,
+          "method": "setMultiple",
+          "categories": [
+            "constraint"
+          ],
+          "text": "ON CONFLICT(setting_key) DO UPDATE SET setting_value = ?, updated_at = ?"
+        },
+        {
+          "line": 82,
+          "method": "upsertModelConfig",
+          "categories": [
+            "constraint"
+          ],
+          "text": "ON CONFLICT(model_code) DO UPDATE SET model_name=excluded.model_name, provider=excluded.provider, endpoint_url=excluded.endpoint_url,"
+        },
+        {
+          "line": 136,
+          "method": "saveUpdateLog",
+          "categories": [
+            "security"
+          ],
+          "text": "saveUpdateLog(log: { from_version: string; to_version: string; update_file_path?: string; update_hash?: string; operator_name?: string }): { id: number } {"
+        },
+        {
+          "line": 143,
+          "method": "saveUpdateLog",
+          "categories": [
+            "security"
+          ],
+          "text": "INSERT INTO app_update_logs (from_version, to_version, update_file_path, update_hash, operator_name)"
+        },
+        {
+          "line": 145,
+          "method": "saveUpdateLog",
+          "categories": [
+            "security"
+          ],
+          "text": "`).run(log.from_version, log.to_version, safeFilePath, log.update_hash ?? null, log.operator_name ?? null);"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/task-repository.ts",
+      "lines": 939,
+      "prepareCount": 86,
+      "transactionCount": 3,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';",
+        "import { batchTraceService } from '../services/batch-trace-service';"
+      ],
+      "categoryCounts": {
+        "service": 84,
+        "constraint": 11,
+        "sql": 116,
+        "security": 26
+      },
+      "weightedScore": 352,
+      "hotMethods": [
+        {
+          "method": "archiveTask",
+          "line": 680,
+          "totalSignals": 41,
+          "service": 11,
+          "constraint": 1,
+          "sql": 7,
+          "security": 2,
+          "samples": [
+            {
+              "line": 680,
+              "categories": [
+                "service"
+              ],
+              "text": "archiveTask(taskId: number, archivedBy: string): { success: boolean; error?: string } {"
+            },
+            {
+              "line": 685,
+              "categories": [
+                "service",
+                "constraint"
+              ],
+              "text": "return { success: false, error: `任务状态 ${task.task_status} 不允许归档，需为 review_completed` };"
+            },
+            {
+              "line": 688,
+              "categories": [
+                "service"
+              ],
+              "text": "// #11 幂等：归档表已有该任务行(如曾结案→复活回草稿→再次走完流程)时，"
+            }
+          ]
+        },
+        {
+          "method": "updateTaskStatus",
+          "line": 288,
+          "totalSignals": 30,
+          "service": 10,
+          "constraint": 0,
+          "sql": 0,
+          "security": 0,
+          "samples": [
+            {
+              "line": 288,
+              "categories": [
+                "service"
+              ],
+              "text": "// RESULT_GENERATED 是在线主链路的正常落点；但离线结果导入（task:receiveOfflineResult）"
+            },
+            {
+              "line": 289,
+              "categories": [
+                "service"
+              ],
+              "text": "// 与多模型聚合兜底会直接跳到 AWAITING_EXPERT_DECISION 而跳过 RESULT_GENERATED，"
+            },
+            {
+              "line": 293,
+              "categories": [
+                "service"
+              ],
+              "text": "if (newStatus === TaskStatus.RESULT_GENERATED) {"
+            }
+          ]
+        },
+        {
+          "method": "createTask",
+          "line": 72,
+          "totalSignals": 29,
+          "service": 2,
+          "constraint": 4,
+          "sql": 1,
+          "security": 5,
+          "samples": [
+            {
+              "line": 72,
+              "categories": [
+                "security"
+              ],
+              "text": "confidentiality_level: ConfidentialityLevel;"
+            },
+            {
+              "line": 94,
+              "categories": [
+                "service"
+              ],
+              "text": "const taskCode = this.generateTaskCode();"
+            },
+            {
+              "line": 95,
+              "categories": [
+                "service"
+              ],
+              "text": "const now = new Date().toISOString();"
+            }
+          ]
+        },
+        {
+          "method": "findSimilarArchivedTasks",
+          "line": 828,
+          "totalSignals": 27,
+          "service": 9,
+          "constraint": 0,
+          "sql": 4,
+          "security": 0,
+          "samples": [
+            {
+              "line": 828,
+              "categories": [
+                "service"
+              ],
+              "text": "distance: number;"
+            },
+            {
+              "line": 829,
+              "categories": [
+                "service"
+              ],
+              "text": "similarity: number;"
+            },
+            {
+              "line": 851,
+              "categories": [
+                "service"
+              ],
+              "text": "// B4：按工艺隔离 CBR 召回——仅在同 process_code 内检索（null-safe，NULL 任务只配 NULL 归档）。"
+            }
+          ]
+        },
+        {
+          "method": "listTasks",
+          "line": 174,
+          "totalSignals": 24,
+          "service": 3,
+          "constraint": 0,
+          "sql": 14,
+          "security": 5,
+          "samples": [
+            {
+              "line": 174,
+              "categories": [
+                "service"
+              ],
+              "text": "/** 多状态过滤（IN 查询），与 task_status 互斥，task_status 优先 */"
+            },
+            {
+              "line": 176,
+              "categories": [
+                "security"
+              ],
+              "text": "confidentiality_level?: ConfidentialityLevel;"
+            },
+            {
+              "line": 181,
+              "categories": [
+                "security"
+              ],
+              "text": "/** P0-#2 越权修复：operator 仅可见自己创建的任务（按 creator_user_id 稳定主键过滤）；admin 不传看全部 */"
+            }
+          ]
+        },
+        {
+          "method": "cloneTask",
+          "line": 464,
+          "totalSignals": 20,
+          "service": 1,
+          "constraint": 1,
+          "sql": 0,
+          "security": 5,
+          "samples": [
+            {
+              "line": 464,
+              "categories": [
+                "service"
+              ],
+              "text": "cloneTask(taskId: number, creatorName: string, creatorUserId?: number | null): AnalysisTask | null {"
+            },
+            {
+              "line": 468,
+              "categories": [
+                "constraint"
+              ],
+              "text": "// 高优先级2.6修复：克隆时字段冲突规避"
+            },
+            {
+              "line": 472,
+              "categories": [
+                "security"
+              ],
+              "text": "// - 不复制 outbound_permission（重置为0）"
+            }
+          ]
+        },
+        {
+          "method": "deleteTask",
+          "line": 321,
+          "totalSignals": 18,
+          "service": 6,
+          "constraint": 0,
+          "sql": 20,
+          "security": 0,
+          "samples": [
+            {
+              "line": 321,
+              "categories": [
+                "service",
+                "sql"
+              ],
+              "text": "const cascadeDelete = db.transaction(() => {"
+            },
+            {
+              "line": 347,
+              "categories": [
+                "service"
+              ],
+              "text": "cascadeDelete();"
+            },
+            {
+              "line": 352,
+              "categories": [
+                "service"
+              ],
+              "text": "* 软归档（= 任务回收站 / 移入回收站）：将任务标记为 is_archived=1，从活跃列表隐藏。"
+            }
+          ]
+        },
+        {
+          "method": "listModelArbitration",
+          "line": 567,
+          "totalSignals": 18,
+          "service": 6,
+          "constraint": 0,
+          "sql": 3,
+          "security": 0,
+          "samples": [
+            {
+              "line": 567,
+              "categories": [
+                "service"
+              ],
+              "text": "listModelArbitration(taskId: number): Array<{ id: number; provider_id: string | null; model_name: string; status: string; recommendation_count: number; arbitration_score: number | "
+            },
+            {
+              "line": 572,
+              "categories": [
+                "service",
+                "sql"
+              ],
+              "text": "'SELECT id, provider_id, model_name, status, recommendation_count, arbitration_score, arb_breakdown_json, error_message, dispatch_round, created_at FROM task_model_arbitration WHER"
+            },
+            {
+              "line": 573,
+              "categories": [
+                "service"
+              ],
+              "text": ").all(taskId, latest.dispatch_round) as Array<{ id: number; provider_id: string | null; model_name: string; status: string; recommendation_count: number; arbitration_score: number "
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 3,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "import { TaskType, TaskStatus, TaskSource, ConfidentialityLevel } from '../shared/enums';"
+        },
+        {
+          "line": 4,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "import { v4 as uuidv4 } from 'uuid';"
+        },
+        {
+          "line": 15,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "const n = typeof limit === 'number' && Number.isFinite(limit) ? Math.floor(limit) : fallback;"
+        },
+        {
+          "line": 16,
+          "method": "(top-level)",
+          "categories": [
+            "service"
+          ],
+          "text": "return Math.min(Math.max(1, n), MAX_PAGE_LIMIT);"
+        },
+        {
+          "line": 22,
+          "method": "(top-level)",
+          "categories": [
+            "constraint"
+          ],
+          "text": "* ⚠ 公式必须与预测侧 ml/server.py 的 `_compute_derivative_features` 逐字一致"
+        },
+        {
+          "line": 61,
+          "method": "generateTaskCode",
+          "categories": [
+            "service"
+          ],
+          "text": "generateTaskCode(): string {"
+        },
+        {
+          "line": 62,
+          "method": "generateTaskCode",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date();"
+        },
+        {
+          "line": 64,
+          "method": "generateTaskCode",
+          "categories": [
+            "service"
+          ],
+          "text": "const seq = uuidv4().slice(0, 8).toUpperCase();"
+        },
+        {
+          "line": 72,
+          "method": "createTask",
+          "categories": [
+            "security"
+          ],
+          "text": "confidentiality_level: ConfidentialityLevel;"
+        },
+        {
+          "line": 94,
+          "method": "createTask",
+          "categories": [
+            "service"
+          ],
+          "text": "const taskCode = this.generateTaskCode();"
+        },
+        {
+          "line": 95,
+          "method": "createTask",
+          "categories": [
+            "service"
+          ],
+          "text": "const now = new Date().toISOString();"
+        },
+        {
+          "line": 98,
+          "method": "createTask",
+          "categories": [
+            "constraint"
+          ],
+          "text": "const VALID_POLICIES = new Set(['cloud_only', 'local_only', 'hybrid']);"
+        }
+      ]
+    },
+    {
+      "file": "src/repositories/user-repository.ts",
+      "lines": 98,
+      "prepareCount": 10,
+      "transactionCount": 0,
+      "crossLayerImports": [
+        "import { getDatabase } from '../main/database';"
+      ],
+      "categoryCounts": {
+        "service": 0,
+        "constraint": 0,
+        "sql": 13,
+        "security": 18
+      },
+      "weightedScore": 54,
+      "hotMethods": [
+        {
+          "method": "create",
+          "line": 61,
+          "totalSignals": 9,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 3,
+          "samples": [
+            {
+              "line": 61,
+              "categories": [
+                "security"
+              ],
+              "text": "create(params: { username: string; display_name: string; password_hash: string; role: UserRole }): User {"
+            },
+            {
+              "line": 64,
+              "categories": [
+                "security"
+              ],
+              "text": "`INSERT INTO users (username, display_name, password_hash, role)"
+            },
+            {
+              "line": 66,
+              "categories": [
+                "security"
+              ],
+              "text": ").run(params.username, params.display_name, params.password_hash, params.role);"
+            }
+          ]
+        },
+        {
+          "method": "countAdmins",
+          "line": 56,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 2,
+          "samples": [
+            {
+              "line": 56,
+              "categories": [
+                "security"
+              ],
+              "text": "countAdmins(): number {"
+            },
+            {
+              "line": 58,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "return ((db.prepare(\"SELECT COUNT(*) as n FROM users WHERE role = 'admin' AND is_active = 1\").get() as { n: number }).n);"
+            }
+          ]
+        },
+        {
+          "method": "updatePasswordHash",
+          "line": 70,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 2,
+          "samples": [
+            {
+              "line": 70,
+              "categories": [
+                "security"
+              ],
+              "text": "updatePasswordHash(id: number, passwordHash: string): void {"
+            },
+            {
+              "line": 72,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id);"
+            }
+          ]
+        },
+        {
+          "method": "updateProfile",
+          "line": 75,
+          "totalSignals": 6,
+          "service": 0,
+          "constraint": 0,
+          "sql": 3,
+          "security": 2,
+          "samples": [
+            {
+              "line": 75,
+              "categories": [
+                "security"
+              ],
+              "text": "updateProfile(id: number, data: { display_name?: string; role?: UserRole }): boolean {"
+            },
+            {
+              "line": 80,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "if (data.role !== undefined) { sets.push('role = ?'); vals.push(data.role); }"
+            }
+          ]
+        },
+        {
+          "method": "findByUsername",
+          "line": 36,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 36,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "return (db.prepare('SELECT * FROM users WHERE username = ? AND is_active = 1').get(username) as User) ?? null;"
+            }
+          ]
+        },
+        {
+          "method": "listAll",
+          "line": 46,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 2,
+          "security": 1,
+          "samples": [
+            {
+              "line": 47,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "'SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users ORDER BY role DESC, id ASC'"
+            }
+          ]
+        },
+        {
+          "method": "setActive",
+          "line": 88,
+          "totalSignals": 3,
+          "service": 0,
+          "constraint": 0,
+          "sql": 1,
+          "security": 1,
+          "samples": [
+            {
+              "line": 88,
+              "categories": [
+                "sql",
+                "security"
+              ],
+              "text": "return db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(active ? 1 : 0, id).changes > 0;"
+            }
+          ]
+        }
+      ],
+      "samples": [
+        {
+          "line": 8,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "export type UserRole = 'admin' | 'operator';"
+        },
+        {
+          "line": 14,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "password_hash: string;"
+        },
+        {
+          "line": 15,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "role: UserRole;"
+        },
+        {
+          "line": 16,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active: number;"
+        },
+        {
+          "line": 25,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "role: UserRole;"
+        },
+        {
+          "line": 26,
+          "method": "(top-level)",
+          "categories": [
+            "security"
+          ],
+          "text": "is_active: number;"
+        },
+        {
+          "line": 36,
+          "method": "findByUsername",
+          "categories": [
+            "sql",
+            "security"
+          ],
+          "text": "return (db.prepare('SELECT * FROM users WHERE username = ? AND is_active = 1').get(username) as User) ?? null;"
+        },
+        {
+          "line": 47,
+          "method": "listAll",
+          "categories": [
+            "sql",
+            "security"
+          ],
+          "text": "'SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM users ORDER BY role DESC, id ASC'"
+        },
+        {
+          "line": 56,
+          "method": "countAdmins",
+          "categories": [
+            "security"
+          ],
+          "text": "countAdmins(): number {"
+        },
+        {
+          "line": 58,
+          "method": "countAdmins",
+          "categories": [
+            "sql",
+            "security"
+          ],
+          "text": "return ((db.prepare(\"SELECT COUNT(*) as n FROM users WHERE role = 'admin' AND is_active = 1\").get() as { n: number }).n);"
+        },
+        {
+          "line": 61,
+          "method": "create",
+          "categories": [
+            "security"
+          ],
+          "text": "create(params: { username: string; display_name: string; password_hash: string; role: UserRole }): User {"
+        },
+        {
+          "line": 64,
+          "method": "create",
+          "categories": [
+            "security"
+          ],
+          "text": "`INSERT INTO users (username, display_name, password_hash, role)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "generated_at": "2026-07-10T07:38:16.088Z",
+  "inputs": {
+    "verify_script": "tsc && electron test/run-tests.js && node scripts/i18n-check.js && node scripts/design-lint.js",
+    "maintainability_score": 35,
+    "maintainability_level": "E",
+    "repository_prepare_total": 451,
+    "design_lint_counts": {
+      "barePxFont": 46,
+      "hardcodedColor": 233,
+      "unescapedInterp": 159,
+      "inlineEventInterp": 132
+    },
+    "arch_snapshot_exists": true
+  },
+  "current_verify": [
+    {
+      "name": "TypeScript 编译",
+      "status": "已阻断",
+      "note": "低误报；继续保留。"
+    },
+    {
+      "name": "全量自动化测试",
+      "status": "已阻断",
+      "note": "当前覆盖 V5.2 M/C/I/B3 新增回归；继续保留。"
+    },
+    {
+      "name": "i18n 缺失",
+      "status": "已阻断缺失/空值，未包裹中文仍报告",
+      "note": "当前字典缺失 0；未包裹中文误报较高，不适合硬阻断。"
+    },
+    {
+      "name": "design-lint 增量门",
+      "status": "已阻断基线增长",
+      "note": "baseline={\"barePxFont\":46,\"hardcodedColor\":233,\"unescapedInterp\":159,\"inlineEventInterp\":132}"
+    }
+  ],
+  "promote_candidates": [
+    {
+      "name": "可维护性 critical 新增数",
+      "mode": "增量门",
+      "false_positive_risk": "低",
+      "evidence": "当前 35/100(E)，存量 critical 多，不适合总量清零",
+      "action": "给 maintainability-score 增加 baseline JSON 对比：新增 critical 文件/函数/IPC/Repository 即 fail。"
+    },
+    {
+      "name": "Q2 指标快照存在且可生成",
+      "mode": "报告完整性门",
+      "false_positive_risk": "低",
+      "evidence": "metrics/2026-07-10.md + .json 已存在，最大文件 test/run-tests.js(8279)",
+      "action": "发布前可要求 arch-metrics 输出存在且 JSON 可解析；不比较具体数值。"
+    },
+    {
+      "name": "IPC 边界首刀回归",
+      "mode": "专项测试门",
+      "false_positive_risk": "低",
+      "evidence": "SMI2 已检查 prompt IPC 不直连 Repository/DB 且 18 通道不收缩",
+      "action": "后续每完成一个 IPC 首刀，就把对应静态断言追加到 run-tests，而非做全仓硬规则。"
+    },
+    {
+      "name": "Repository 纯化首刀回归",
+      "mode": "专项测试门",
+      "false_positive_risk": "低",
+      "evidence": "SMB3 已检查 Builder 不直连 goldenBatchRepository，真实数据可生成对照块",
+      "action": "后续 B3 扩展时按 repository/service 对追加边界断言。"
+    }
+  ],
+  "report_only": [
+    {
+      "name": "函数长度/圈复杂度总量",
+      "current": "最长函数 1486 行，最高复杂度 500",
+      "reason": "静态估算误差大，且存量热点多；先作为拆分排序依据。"
+    },
+    {
+      "name": "Renderer DOM/XSS census 总量",
+      "current": "DOM 信号 3533，内联事件最差 186",
+      "reason": "历史债集中在巨石页面；直接阻断会妨碍低风险后端治理。"
+    },
+    {
+      "name": "Repository 业务逻辑信号总量",
+      "current": "service=306, constraint=106, security=167",
+      "reason": "启发式会命中文档注释和合法 DB 访问；适合排序，不适合全仓硬 fail。"
+    },
+    {
+      "name": "Repository getDatabase import",
+      "current": "23",
+      "reason": "当前架构 Repository 访问数据库本来依赖 main/database；不能作为跨层违规。"
+    }
+  ]
+}

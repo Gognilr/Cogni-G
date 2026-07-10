@@ -83,13 +83,13 @@
     {
       "key": "fileLines",
       "label": "单文件行数",
-      "value": 8231,
+      "value": 8279,
       "unit": "lines",
       "severity": "critical",
       "score": 30,
       "hotspot": {
         "file": "test/run-tests.js",
-        "lines": 8231
+        "lines": 8279
       },
       "threshold": {
         "label": "单文件行数",
@@ -261,7 +261,7 @@
     "files": [
       {
         "file": "test/run-tests.js",
-        "lines": 8231
+        "lines": 8279
       },
       {
         "file": "src/renderer/pages/page-process-graph.js",
