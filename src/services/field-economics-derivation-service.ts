@@ -17,6 +17,8 @@
  *     'auto:ml@…' 自动行。全部写入包在单事务内。
  *   - 限流：可扰动字段 ≤ MAX_FIELDS(20)，总 ML 调用 ≤ MAX_CALLS(80)（1 基线 + 每字段 2 次 ±5%）。
  */
+import * as fs from 'fs';
+import * as path from 'path';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { processRepository } from '../repositories/process-repository';
@@ -100,22 +102,47 @@ export class FieldEconomicsDerivationService {
       return { ...empty(), book_id: book.id, currency };
     }
 
-    // 3. 该工艺最近任务 → 六层包（对齐 scaleup makePredictMeans / globalSensitivity 取任务口径）
+    // 3. 该工艺最近「已归档且数据完整」任务 → 六层包（H5 口径修正）。
+    //    严格对齐 ML 训练取样口径（ml.ts 训练用 task_status='archived' AND is_archived=0）：
+    //    模型是在这批任务上训练的，扰动基线必须取自同一分布，绝不从 draft/未完成任务推导
+    //    （草稿六层多为空/零点，扰动会落空并产出垃圾系数）。is_archived=0 保证明细仍在主库可读。
     const taskRow = db.prepare(
-      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
+      `SELECT id FROM analysis_tasks
+        WHERE process_code = ?
+          AND task_status = 'archived'
+          AND (is_archived IS NULL OR is_archived = 0)
+        ORDER BY id DESC LIMIT 1`
     ).get(code) as { id: number } | undefined;
-    if (!taskRow) { warnings.push(`工艺 ${code} 无任务数据，无法推导`); return { ...empty(), book_id: book.id, currency }; }
+    if (!taskRow) {
+      warnings.push(`工艺 ${code} 无「已归档且数据完整」的任务，无法推导（仅从归档任务取扰动基线，与模型训练口径一致）`);
+      return { ...empty(), book_id: book.id, currency };
+    }
     const taskDetail = processRepository.getTaskDetail(taskRow.id);
     if (!taskDetail) { warnings.push(`任务 #${taskRow.id} 详情读取失败`); return { ...empty(), book_id: book.id, currency }; }
     const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
 
     // 4. 可扰动输入字段 = 六层包 layer3 内的数值字段（模型消费的工况点），排除产品目标本身
     const productSet = new Set(productFields);
-    const inputFields = this.collectLayer3NumericFields(baseCtx)
+    let inputFields = this.collectLayer3NumericFields(baseCtx)
       .filter(({ field_code }) => !productSet.has(field_code));
     if (inputFields.length === 0) {
       warnings.push('六层包内无可扰动的数值输入字段，系数推导已跳过');
       return { ...empty(), book_id: book.id, currency };
+    }
+    // 4b. 与模型可消费 feature 集对齐（H5）：只扰动 model_meta.feature_cols 里真实存在的字段。
+    //     非 feature 字段扰动必得 no_effect（模型根本不看它），白白吃掉 ≤80 调用预算，且是历史
+    //     「特征命名错位」事故的复发面。model_meta 不可读（未训练/打包差异）→ 不裁剪、优雅降级。
+    const modelFeatures = FieldEconomicsDerivationService.readModelFeatureCols(code);
+    if (modelFeatures && modelFeatures.size > 0) {
+      const aligned = inputFields.filter(({ field_code }) => modelFeatures.has(field_code));
+      if (aligned.length === 0) {
+        warnings.push('六层包字段与模型可消费 feature 集无交集（疑似特征命名错位/未按真实 field_code 训练），系数推导已跳过');
+        return { ...empty(), book_id: book.id, currency, product_fields: productFields };
+      }
+      if (aligned.length < inputFields.length) {
+        warnings.push(`已按模型 feature 集对齐：${inputFields.length} 个候选字段中 ${aligned.length} 个为模型可消费特征，其余跳过（避免无效扰动占用 ML 预算）`);
+      }
+      inputFields = aligned;
     }
     let fields = inputFields;
     if (fields.length > MAX_FIELDS) {
@@ -218,6 +245,34 @@ export class FieldEconomicsDerivationService {
       skipped_manual: skippedManual,
       warnings,
     };
+  }
+
+  /**
+   * 读取某工艺已训练模型的可消费 feature 集（model_meta.json 的 feature_cols）。
+   * 数据源 = ml/models/<process_code>/model_meta.json（与 health.ts 模型对齐体检同源）。
+   * 不引 electron/bootstrap（避免把主进程依赖图拉进服务、且测试为纯 node）：
+   *   直接用候选目录 —— 打包态 process.resourcesPath/ml/models，开发态 dist 上两级/ml/models。
+   * 任何读取失败（无目录/无文件/JSON 损坏）→ 返回 null，调用方降级为不裁剪。
+   */
+  static readModelFeatureCols(processCode: string): Set<string> | null {
+    try {
+      const candidates: string[] = [];
+      const rp = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+      if (rp) candidates.push(path.join(rp, 'ml', 'models'));
+      candidates.push(path.join(__dirname, '..', '..', 'ml', 'models'));
+      for (const dir of candidates) {
+        const metaPath = path.join(dir, processCode, 'model_meta.json');
+        if (!fs.existsSync(metaPath)) continue;
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { feature_cols?: unknown };
+        const cols = Array.isArray(meta.feature_cols)
+          ? meta.feature_cols.filter((c): c is string => typeof c === 'string')
+          : [];
+        return cols.length > 0 ? new Set(cols) : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -731,13 +731,34 @@
 
   /**
    * gwJsEsc(v) → string
-   * JSON.stringify 安全转义字符串，供 onclick 属性内嵌参数使用；< 替换为 < 防 XSS。
+   * JSON.stringify 安全转义字符串。⚠ 返回值**自带双引号**，只能用于**单引号**属性
+   * （onclick='fn(' + gwJsEsc(v) + ')'）；放进**双引号** onclick 会因引号嵌套截断处理器（已实测）。
+   * 内联 onclick 一律改用 gwOnArg（见下）。保留此函数仅为兼容既有单引号属性/非属性 JS 上下文。
    * 等价于 _doeJs / _hzJs。
    */
   function gwJsEsc(v) {
     return JSON.stringify(String(v == null ? '' : v)).replace(/</g, '\\u003c');
   }
   window.gwJsEsc = gwJsEsc;
+
+  /**
+   * gwOnArg(v) → string  【H4 内联事件处理器唯一正确的字符串参数编码器】
+   * 内联事件属性有**双层解析**：浏览器先 HTML 解码属性值，再把结果当 JS 编译。故必须双层转义：
+   *   ① 先按「单引号 JS 字符串」转义（\ ' 换行 <）——保证 HTML 解码后仍是合法 JS 字符串，值不会越出引号；
+   *   ② 再按「双引号 HTML 属性」转义（& "）——保证不提前截断 onclick="..." 属性。
+   * 用法（值置于单引号内、属性用双引号）：'<b onclick="fn(\'' + gwOnArg(v) + '\')">'
+   * 实测：对 payload  a'b"c);evil()//  能原样传入且不注入（escapeHtml 单用会因 &#x27; 回解为 ' 而被击穿）。
+   */
+  function gwOnArg(v) {
+    var s = String(v == null ? '' : v)
+      .replace(/\\/g, '\\\\')      // 反斜杠先行
+      .replace(/'/g, "\\'")        // 单引号 → \'（HTML 解码后仍是转义引号，不越出 JS 字符串）
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/</g, '\\x3c');     // 阻断 </script> 之类
+    return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;'); // HTML 属性层（双引号属性只需转 & "）
+  }
+  window.gwOnArg = gwOnArg;
 
   /**
    * gwApiErr(res, fallback) → string

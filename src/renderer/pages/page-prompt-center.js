@@ -79,7 +79,7 @@ function renderPromptTemplateList() {
   } else {
     templates.forEach(function(t) {
       var isSelected = promptCenterState.selectedTemplate && promptCenterState.selectedTemplate.template_code === t.template_code;
-      html += '<div class="tree-item' + (isSelected ? ' selected' : '') + '" onclick="selectPromptTemplate(\'' + t.template_code + '\')">' +
+      html += '<div class="tree-item' + (isSelected ? ' selected' : '') + '" onclick="selectPromptTemplate(\'' + gwOnArg(t.template_code) + '\')">' +
         '<span class="tree-icon">' + window.icon('edit', { size: 14 }) + '</span>' +
         '<span>' + escapeHtml(window.t(t.template_name)) + '</span>' +
         (t.is_default ? '<span class="seed-badge">' + window.t('默认') + '</span>' : '') +
@@ -133,7 +133,7 @@ function renderPromptTemplateDetail() {
   var diffSel = promptCenterState.diffVersions || [];
   html += '<div class="section-title" style="display:flex;align-items:center;gap:8px">' + window.t('版本列表') +
     (diffSel.length === 2 ?
-      '<button class="btn btn-primary btn-xs" onclick="showPromptVersionDiff(\'' + t.template_code + '\',\'' + diffSel[0] + '\',\'' + diffSel[1] + '\')">' + window.t('对比') + ' v' + escapeHtml(diffSel[0]) + ' vs v' + escapeHtml(diffSel[1]) + '</button>' :
+      '<button class="btn btn-primary btn-xs" onclick="showPromptVersionDiff(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(diffSel[0]) + '\',\'' + gwOnArg(diffSel[1]) + '\')">' + window.t('对比') + ' v' + escapeHtml(diffSel[0]) + ' vs v' + escapeHtml(diffSel[1]) + '</button>' :
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + window.t('勾选 2 个版本可对比差异') + '</span>') +
   '</div>';
   var versions = promptCenterState.versions;
@@ -164,7 +164,7 @@ function renderPromptTemplateDetail() {
       }
       html += '<div class="version-list-item' + (v.is_system_seed ? ' seed' : '') + '">' +
         '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-right:4px" title="' + window.t('勾选以对比') + '">' +
-          '<input type="checkbox"' + (checked ? ' checked' : '') + ' onchange="toggleDiffVersion(\'' + v.version_no + '\')" style="cursor:pointer">' +
+          '<input type="checkbox"' + (checked ? ' checked' : '') + ' onchange="toggleDiffVersion(\'' + gwOnArg(v.version_no) + '\')" style="cursor:pointer">' +
         '</label>' +
         '<div class="version-info" style="flex:1;min-width:0">' +
           '<span class="version-no">v' + escapeHtml(v.version_no) + '</span>' +
@@ -173,8 +173,8 @@ function renderPromptTemplateDetail() {
           (winRateHtml ? '<div style="margin-top:2px">' + winRateHtml + '</div>' : '') +
         '</div>' +
         '<div class="version-actions">' +
-          (t.active_version_no !== v.version_no ? '<button class="btn btn-outline btn-xs" onclick="activatePromptVersion(\'' + t.template_code + '\',\'' + v.version_no + '\')">' + window.t('激活') + '</button>' : '<span class="tag tag-success" style="font-size:9px">' + window.t('当前') + '</span>') +
-          '<button class="btn btn-outline btn-xs" onclick="viewPromptVersionDetail(\'' + t.template_code + '\',\'' + v.version_no + '\')">' + window.t('查看') + '</button>' +
+          (t.active_version_no !== v.version_no ? '<button class="btn btn-outline btn-xs" onclick="activatePromptVersion(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('激活') + '</button>' : '<span class="tag tag-success" style="font-size:9px">' + window.t('当前') + '</span>') +
+          '<button class="btn btn-outline btn-xs" onclick="viewPromptVersionDetail(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('查看') + '</button>' +
         '</div>' +
       '</div>';
     });
@@ -186,7 +186,7 @@ function renderPromptTemplateDetail() {
         '</div>';
     }
   }
-  html += '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="showCreateVersionModal(\'' + t.template_code + '\')">+ ' + window.t('新建版本') + '</button></div>';
+  html += '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="showCreateVersionModal(\'' + gwOnArg(t.template_code) + '\')">+ ' + window.t('新建版本') + '</button></div>';
   html += '</div>';
   return html;
 }
@@ -368,7 +368,7 @@ window.showCreateVersionModal = async function(templateCode) {
       '<textarea class="form-textarea" id="cvOutput" readonly style="min-height:80px;resize:vertical;opacity:0.55;cursor:not-allowed;background:var(--bg-hover)">' + escapeHtml(prefill.output_prompt) + '</textarea>' +
     '</div>';
   var footer = '<button class="btn btn-outline" onclick="closeDrawer()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="createPromptVersion(\'' + templateCode + '\')">' + t('创建版本') + '</button>';
+    '<button class="btn btn-primary" onclick="createPromptVersion(\'' + gwOnArg(templateCode) + '\')">' + t('创建版本') + '</button>';
   showDrawer(t('新建版本 — ') + escapeHtml(templateCode), body, footer);
 };
 

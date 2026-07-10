@@ -67,7 +67,7 @@ async function renderEconomicsCenter() {
   var tabBar = '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
   tabs.forEach(function (tb) {
     tabBar += '<button class="gw-btn' + (_econTab === tb.id ? ' primary' : '') + '" ' +
-      'onclick="_econSwitchTab(\'' + tb.id + '\')">' + escapeHtml(tb.label) + '</button>';
+      'onclick="_econSwitchTab(\'' + gwOnArg(tb.id) + '\')">' + escapeHtml(tb.label) + '</button>';
   });
   tabBar += '<span style="flex:1"></span>' +
     '<span class="gw-tag neutral" style="display:inline-flex;align-items:center;gap:4px">' +
@@ -769,8 +769,8 @@ function _econCarbonFactorsHtml(factors, canManage) {
       '<td class="mono-num" style="text-align:right">' + escapeHtml(String(f.factor_kgco2_per_unit)) + '</td>' +
       '<td>' + escapeHtml(f.unit || '-') + '</td>' +
       '<td>' + escapeHtml(f.source || '-') + '</td>' +
-      '<td style="text-align:right">' + (canManage ? '<button class="gw-btn-outline" onclick="_econShowCarbonFactorModal(\'' + escapeHtml(_econJsArg(f.energy_type)) + '\')">' + icon('edit-3', { size: 12 }) + '</button> ' +
-        '<button class="gw-btn-outline" onclick="_econDeleteCarbonFactor(\'' + escapeHtml(_econJsArg(f.energy_type)) + '\')">' + icon('trash', { size: 12 }) + '</button>' : '-') + '</td>' +
+      '<td style="text-align:right">' + (canManage ? '<button class="gw-btn-outline" onclick="_econShowCarbonFactorModal(\'' + gwOnArg(f.energy_type) + '\')">' + icon('edit-3', { size: 12 }) + '</button> ' +
+        '<button class="gw-btn-outline" onclick="_econDeleteCarbonFactor(\'' + gwOnArg(f.energy_type) + '\')">' + icon('trash', { size: 12 }) + '</button>' : '-') + '</td>' +
     '</tr>';
   }).join('') : '<tr><td colspan="5" class="gw-table-empty">' + escapeHtml(t('暂无碳排因子')) + '</td></tr>';
   return '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary)">' +
@@ -1480,7 +1480,7 @@ window._econDeleteAlternative = async function (id) {
   showModal(t('删除候选'),
     '<div style="line-height:1.7;color:var(--text-secondary)">' + escapeHtml(t('确定删除该候选原料吗？')) + '</div>',
     '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="gw-btn danger" onclick="_econConfirmDeleteAlternative(' + id + ', \'' + escapeHtml(tok).replace(/'/g, '\\\'') + '\')">' + t('删除') + '</button>',
+    '<button class="gw-btn danger" onclick="_econConfirmDeleteAlternative(' + id + ', \'' + gwOnArg(tok) + '\')">' + t('删除') + '</button>',
     false);
 };
 

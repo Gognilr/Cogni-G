@@ -153,8 +153,8 @@ async function renderTaskCenter() {
             (st !== 'draft' ? '<div class="task-dropdown-item" onclick="openContextView(' + tid + ');closeTaskMenu()">' + window.t('上下文预览') + '</div>' : '') +
             (st === 'feedback_completed' ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();startReview(' + tid + ')" title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + icon('search',{size:12}) + window.t('发起复盘（可选）') + '</div>' : '') +
             (['review_completed','archived'].indexOf(st) >= 0 ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="openTaskReport(' + tid + ');closeTaskMenu()">' + icon('chart',{size:12}) + window.t('查看报告') + '</div>' : '') +
-            (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + escapeHtml(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
-            '<div class="task-dropdown-item danger" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + escapeHtml(tcode) + '\',\'' + escapeHtml(t.task_name).replace(/'/g,'\\\'') + '\')">' + icon('trash',{size:12}) + window.t('彻底删除') + '</div>';
+            (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
+            '<div class="task-dropdown-item danger" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + gwOnArg(tcode) + '\',\'' + gwOnArg(t.task_name) + '\')">' + icon('trash',{size:12}) + window.t('彻底删除') + '</div>';
           return (primary ? primary + ' ' : '') +
             '<div class="task-action-menu">' +
               '<button class="btn-more" onclick="toggleTaskMenu(' + tid + ',event)" title="' + window.t('更多操作') + '">⋯</button>' +
@@ -774,13 +774,13 @@ window.confirmDeleteTask = function(taskId, taskCode, taskName) {
       '<div>' +
         '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);display:block;margin-bottom:4px">' + t('在此输入任务编码确认：') + '</label>' +
         '<input class="form-input" id="deleteConfirmCode" placeholder="' + escapeHtml(t('粘贴任务编码...')) + '" style="width:100%;font-family:var(--font-mono);font-size:calc(13px * var(--font-scale))" ' +
-          'oninput="var btn=document.getElementById(\'btnDoDelete\');if(btn)btn.disabled=(this.value!==\'' + escapeHtml(taskCode) + '\');" />' +
+          'oninput="var btn=document.getElementById(\'btnDoDelete\');if(btn)btn.disabled=(this.value!==\'' + gwOnArg(taskCode) + '\');" />' +
       '</div>' +
     '</div>';
   showModal(t('彻底删除任务'),
     body,
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-outline btn-sm" onclick="closeModal();softArchiveTask(' + taskId + ',\'' + escapeHtml(taskCode) + '\')">' + t('改为移入回收站') + '</button>' +
+    '<button class="btn btn-outline btn-sm" onclick="closeModal();softArchiveTask(' + taskId + ',\'' + gwOnArg(taskCode) + '\')">' + t('改为移入回收站') + '</button>' +
     '<button class="btn btn-danger" id="btnDoDelete" disabled onclick="closeModal();_doDeleteWithCascade(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('trash') + t('确认永久删除') + '</button>'
   );
 };
@@ -1063,7 +1063,7 @@ window.openDesensPreview = async function(taskId) {
     var cat = (f.category || '').replace(/'/g, "\\'");
     var code = (f.field_code || '').replace(/'/g, "\\'");
     var selectHtml =
-      '<select onchange="changeFieldDesensLevel(\'' + cat + '\',\'' + code + '\',this.value,' + taskId + ')" ' +
+      '<select onchange="changeFieldDesensLevel(\'' + gwOnArg(cat) + '\',\'' + gwOnArg(code) + '\',this.value,' + taskId + ')" ' +
         'style="font-size:calc(11px * var(--font-scale));padding:2px 6px;border-radius:4px;border:1px solid ' + clr + ';' +
                'background:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
         '<option value="P0"' + (lv === 'P0' ? ' selected' : '') + '>' + t('不外发 (P0)') + '</option>' +
@@ -2041,8 +2041,8 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
          'backdrop-filter:blur(4px);box-shadow:0 1px 4px rgba(0,0,0,0.08)">' +
       '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:#333;flex:1;display:inline-flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + t('分析报告 — ') + escapeHtml(task.task_name || '') + '</span>' +
       '<button onclick="printTaskReport()" style="padding:5px 12px;border:1px solid #ccc;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
-      '<button id="reportPdfBtn" onclick="exportReportPdf(\'' + escapeHtml(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #3498db;border-radius:4px;background:#3498db;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
-      '<button id="reportDocBtn" onclick="exportReportDoc(\'' + escapeHtml(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #27ae60;border-radius:4px;background:#27ae60;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
+      '<button id="reportPdfBtn" onclick="exportReportPdf(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #3498db;border-radius:4px;background:#3498db;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
+      '<button id="reportDocBtn" onclick="exportReportDoc(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #27ae60;border-radius:4px;background:#27ae60;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
       '<button onclick="closeTaskReport()" style="padding:5px 12px;border:1px solid #ccc;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
     '</div>' +
     // 报告正文

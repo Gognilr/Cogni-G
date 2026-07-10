@@ -74,7 +74,7 @@ async function renderFeedbackCenter() {
     // ── Tab 切换头（反馈任务 / 已归档）──
     var _tabBtn = function(key, label) {
       var on = _feedbackCenterTab === key;
-      return '<button onclick="_feedbackCenterTab=\'' + key + '\';_feedbackFilter.task_status=\'\';_feedbackFilter.page=1;renderFeedbackCenter()" style="' +
+      return '<button onclick="_feedbackCenterTab=\'' + gwOnArg(key) + '\';_feedbackFilter.task_status=\'\';_feedbackFilter.page=1;renderFeedbackCenter()" style="' +
         'height:36px;box-sizing:border-box;padding:0 20px;font-size:calc(12px * var(--font-scale));font-weight:' + (on ? '500' : '400') + ';cursor:pointer;border:none;background:none;' +
         'border-bottom:2px solid ' + (on ? 'var(--accent)' : 'transparent') + ';color:' + (on ? 'var(--accent)' : 'var(--text-secondary)') + ';transition:color 0.15s">' + label + '</button>';
     };
@@ -166,24 +166,24 @@ async function renderFeedbackCenter() {
         var goldenId = goldenMap[tid];
         var goldenItem = '';
         if (goldenId) {
-          goldenItem = '<div class="task-dropdown-item" onclick="closeTaskMenu();goldenBatchUnpin(' + goldenId + ',\'' + escapeHtml(tcode) + '\')">' + window.t('取消黄金批次') + '</div>';
+          goldenItem = '<div class="task-dropdown-item" onclick="closeTaskMenu();goldenBatchUnpin(' + goldenId + ',\'' + gwOnArg(tcode) + '\')">' + window.t('取消黄金批次') + '</div>';
         } else if (['feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(st) !== -1) {
-          goldenItem = '<div class="task-dropdown-item" onclick="closeTaskMenu();goldenBatchPin(' + tid + ',\'' + escapeHtml(tcode) + '\')" title="' + window.t('标记为标杆批次，供后续任务上下文做对照参考') + '">' + window.t('设为黄金批次') + '</div>';
+          goldenItem = '<div class="task-dropdown-item" onclick="closeTaskMenu();goldenBatchPin(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('标记为标杆批次，供后续任务上下文做对照参考') + '">' + window.t('设为黄金批次') + '</div>';
         }
 
         var menuItems =
           goldenItem +
           '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
           '<div class="task-dropdown-item" onclick="openContextView(' + tid + ');closeTaskMenu()">' + window.t('上下文预览') + '</div>' +
-          (t.process_code ? '<div class="task-dropdown-item" onclick="closeTaskMenu();window.openScaleupWithProcess(\'' + escapeHtml(t.process_code).replace(/'/g, '\\\'') + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
+          (t.process_code ? '<div class="task-dropdown-item" onclick="closeTaskMenu();window.openScaleupWithProcess(\'' + gwOnArg(t.process_code) + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
           (st === 'archived' ? '<div class="task-dropdown-item" onclick="openTaskReport(' + tid + ');closeTaskMenu()" style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
           (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" onclick="closeTaskMenu();showFeedbackModal(' + tid + ')" title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();archiveTask(' + tid + ')" title="' + window.t('直接归档：数据完整保留，进入归档缓冲区') + '">' + window.t('直接归档') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();startReview(' + tid + ')" title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + window.t('发起复盘（可选）') + '</div>' : '') +
           (st === 'review_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();archiveTask(' + tid + ')">' + window.t('归档') + '</div>' : '') +
           '<div class="task-dropdown-item" onclick="cloneTask(' + tid + ');closeTaskMenu()">' + window.t('克隆任务') + '</div>' +
-          (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + escapeHtml(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
-          '<div class="task-dropdown-item danger" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + escapeHtml(tcode) + '\',\'' + escapeHtml(t.task_name).replace(/'/g,'\\\'') + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trash', { size: 14 }) + window.t('彻底删除') + '</div>';
+          (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
+          '<div class="task-dropdown-item danger" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + gwOnArg(tcode) + '\',\'' + gwOnArg(t.task_name) + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trash', { size: 14 }) + window.t('彻底删除') + '</div>';
 
         html += '<tr>' +
           '<td class="mono-num text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + '</td>' +

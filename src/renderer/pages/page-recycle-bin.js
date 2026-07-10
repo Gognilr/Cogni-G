@@ -81,10 +81,10 @@ async function _renderRecycleBinList() {
         '<td>' + escapeHtml(t.creator_name || '') + '</td>' +
         '<td class="mono-num text-xs">' + formatDate(t.archived_at || t.updated_at) + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn btn-outline btn-sm" onclick="restoreArchivedTask(' + t.id + ',\'' + escapeHtml(t.task_code) + '\')">' + window.t('恢复') + '</button> ' +
+          '<button class="btn btn-outline btn-sm" onclick="restoreArchivedTask(' + t.id + ',\'' + gwOnArg(t.task_code) + '\')">' + window.t('恢复') + '</button> ' +
           '<button class="btn btn-outline btn-sm" onclick="viewTaskDetail(' + t.id + ')" style="margin-left:4px">' + window.t('详情') + '</button> ' +
           '<button class="btn btn-danger btn-sm" style="margin-left:4px" ' +
-            'onclick="confirmDeleteTask(' + t.id + ',\'' + escapeHtml(t.task_code) + '\',\'' + escapeHtml(t.task_name).replace(/'/g,'\\\'') + '\')">' + window.t('删除') + '</button>' +
+            'onclick="confirmDeleteTask(' + t.id + ',\'' + gwOnArg(t.task_code) + '\',\'' + gwOnArg(t.task_name) + '\')">' + window.t('删除') + '</button>' +
         '</td></tr>';
     });
     html += '</tbody></table>';

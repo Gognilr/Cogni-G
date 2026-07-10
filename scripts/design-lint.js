@@ -33,7 +33,37 @@ function listJs(dir) {
     .map(f => path.join(dir, f));
 }
 
-const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [] };
+const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [] };
+
+// ── H4 内联事件 XSS 阻断门：把动态值拼进内联事件处理器的 JS 字符串字面量参数
+//    （形如 onclick="fn(\'' + expr + '\')"）= 注入面——带单引号/HTML 的值可越出引号改写处理器语义。
+//    必须用 gwJsEsc()/JSON.stringify()/数字化 包裹。这是**硬阻断**规则（strict 恒计入 total）。
+//
+// 精确信号（低误报）：操作数前**紧邻转义引号** \' 或 \"（= 该值被拼进处理器内的 JS 字符串字面量），
+//    且所在行含内联事件属性 on<event>="。此信号天然排除：
+//      · 数字位参数  fn(' + id + ')          （前导为未转义的 ' 边界，非 \'）
+//      · 整体处理器表达式  onclick="' + expr + '"（同上，非字符串字面量内）
+//    故只命中真正"值→JS 字符串参数"的注入形态。
+const RE_INLINE_EVENT = /\bon[a-z]+\s*=\s*"/;
+// 捕获：\'（或 \"）[可选第二个引号] + 操作数
+const RE_EVENT_STR_ARG = /\\['"]['"]?\s*\+\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\]|\([^)]*\))*)/g;
+// 安全包裹前缀：这些包裹后的值无法越出 JS 字符串字面量
+// gwOnArg = 唯一正确的内联事件字符串参数编码器（双层转义）。gwJsEsc/JSON.stringify 仅在单引号属性/数字位安全，
+// 但内联 onclick 普遍是双引号属性——故只把 gwOnArg 与数字化视为该场景的安全包裹；escapeHtml **不算安全**（会被 HTML 双解码击穿）。
+const SAFE_EVENT_ARG = /^(?:window\.)?(?:gwOnArg|Number|parseInt|parseFloat|_esc)\b/;
+function scanInlineEvent(rel, base, lines) {
+  if (base === 'ui-icons.js') return;
+  lines.forEach((line, i) => {
+    if (!RE_INLINE_EVENT.test(line)) return;
+    let m;
+    RE_EVENT_STR_ARG.lastIndex = 0;
+    while ((m = RE_EVENT_STR_ARG.exec(line))) {
+      const operand = m[1].trim();
+      if (SAFE_EVENT_ARG.test(operand)) continue;        // gwJsEsc(x)/JSON.stringify(x)/Number(x) 已安全
+      findings.inlineEventInterp.push(`${rel}:${i + 1}  \\'+ ${operand.slice(0, 50)}`);
+    }
+  });
+}
 
 // ── W1-3 XSS 系统化：HTML 模板里"未转义插值"扫描（启发式，报告模式）─────────────────
 // 目标：把"漏一处 escapeHtml 即注入"从纯人工纪律，变成有静态雷达的长期防线。
@@ -181,6 +211,7 @@ function scanJsFile(file) {
   }
   const lines = src.split(/\r?\n/);
   scanHtmlConcat(rel, base, lines); // W1-3：拼接式 HTML 未转义操作数
+  scanInlineEvent(rel, base, lines); // H4：内联事件处理器 JS 字符串参数注入面（硬阻断）
   lines.forEach((line, i) => {
     if (RE_PX_FONT.test(line)) findings.barePxFont.push(`${rel}:${i + 1}  ${line.trim().slice(0, 90)}`);
     RE_PX_FONT.lastIndex = 0;
@@ -216,11 +247,22 @@ console.log(`\n合计违例：${total} 处（增量门槛：新代码不得新�
 report('XSS·HTML 模板未转义插值（应走 safeHtml`` 或 escapeHtml()）', findings.unescapedInterp);
 console.log(`\nXSS 未转义插值：${findings.unescapedInterp.length} 处（启发式 census，报告模式不阻断）`);
 
+// H4：内联事件处理器 JS 字符串参数注入面——**增量阻断门**（恒生效，无需 --strict）。
+// 基线 = 2026-07-10「首刀」后残量（5 个优先文件 + prompt 中心已清零，其余非优先文件为存量债）。
+// 新增或残留超基线即 fail；持续下清让基线只降不升，逐页迁移到 gwOnArg / data-* 委托后归零。
+// 正确修法：字符串参数用 window.gwOnArg(v)（双层转义），或改事件委托 + data-* 读 dataset。
+const H4_BASELINE = 132;
+report('H4·内联事件处理器 JS 字符串参数未转义（必须 gwOnArg()）', findings.inlineEventInterp);
+const inlineEventCount = findings.inlineEventInterp.length;
+console.log(`\nH4 内联事件注入面：${inlineEventCount} 处（增量阻断门，基线 ${H4_BASELINE}；超基线即 fail）`);
+
 let fail = false;
 if (STRICT && total > 0) fail = true;
 if (MAX != null && total > MAX) fail = true;
+if (inlineEventCount > H4_BASELINE) fail = true; // H4 增量门：超基线即阻断（新代码不得再引入）
 if (fail) {
-  console.error(`\n✗ 设计 lint 未通过（strict=${STRICT}${MAX != null ? `, max=${MAX}` : ''}）`);
+  console.error(`\n✗ 设计 lint 未通过（strict=${STRICT}${MAX != null ? `, max=${MAX}` : ''}${inlineEventCount > H4_BASELINE ? `, H4内联事件注入=${inlineEventCount} > 基线 ${H4_BASELINE}` : ''}）`);
+  if (inlineEventCount > H4_BASELINE) console.error(`  → 新增了内联事件 JS 字符串参数注入面。请用 window.gwOnArg(v) 包裹动态值，或改 data-* + 事件委托。`);
   process.exit(1);
 }
 console.log('\n✓ 设计 lint 通过（报告模式）');

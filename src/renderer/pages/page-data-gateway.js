@@ -120,7 +120,7 @@ async function renderDataGateway() {
 function _dgTabBtn(key, label) {
   var active = _dgActiveTab === key;
   // 与保密与审计中心一致：复用 .audit-tab / .active 样式（高亮 = var(--accent) 下划线 + 文字色）
-  return '<div class="audit-tab' + (active ? ' active' : '') + '" onclick="dgSwitchTab(\'' + key + '\')">' +
+  return '<div class="audit-tab' + (active ? ' active' : '') + '" onclick="dgSwitchTab(\'' + gwOnArg(key) + '\')">' +
     escapeHtml(label) + '</div>';
 }
 
@@ -1354,7 +1354,7 @@ function _dgRenderViolationResults() {
     var hasHard = rep.segments.some(function (s) { return s.type === 'hard'; });
     var badgeColor = hasHard ? 'var(--error-color,#ef4444)' : 'var(--warning-color,#f59e0b)';
     var badge = hasHard ? t('硬越限') : t('软越限');
-    return '<tr style="cursor:pointer" onclick="dgVioShowDetail(\'' + escapeHtml(rep.field_code) + '\')">' +
+    return '<tr style="cursor:pointer" onclick="dgVioShowDetail(\'' + gwOnArg(rep.field_code) + '\')">' +
       '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
       '<td><span class="gw-tag" style="background:' + badgeColor + ';color:#fff">' + escapeHtml(badge) + '</span></td>' +
@@ -1610,8 +1610,8 @@ function _dgPairPagerHtml(which, page, total, totalPages) {
   if (total <= _DG_PAIR_PAGE_SIZE) return '';
   return '<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 2px;font-size:calc(12px * var(--font-scale))">' +
     '<span style="color:var(--text-muted)">' + t('第 {p} / {n} 页，共 {total} 条', { p: page, n: totalPages, total: total }) + '</span>' +
-    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page <= 1 ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + which + '\',-1)"') + '>' + t('上一页') + '</button>' +
-    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page >= totalPages ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + which + '\',1)"') + '>' + t('下一页') + '</button>' +
+    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page <= 1 ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + gwOnArg(which) + '\',-1)"') + '>' + t('上一页') + '</button>' +
+    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page >= totalPages ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + gwOnArg(which) + '\',1)"') + '>' + t('下一页') + '</button>' +
   '</div>';
 }
 
@@ -1848,7 +1848,7 @@ async function _labLoadImportHistory(templateId) {
       tplCell +
       '<td class="mono" style="padding:4px 8px;text-align:right">' + n + '</td>' +
       '<td class="mono" style="padding:4px 8px;color:var(--text-secondary)">' + escapeHtml(when) + '</td>' +
-      '<td style="padding:4px 8px"><button class="gw-btn gw-btn-xs" onclick="labShowBatchDetail(' + (b.batch_id || 0) + ',\'' + escapeHtml(b.file_name || '') + '\')">' + window.t('明细') + '</button></td>' +
+      '<td style="padding:4px 8px"><button class="gw-btn gw-btn-xs" onclick="labShowBatchDetail(' + (b.batch_id || 0) + ',\'' + gwOnArg(b.file_name || '') + '\')">' + window.t('明细') + '</button></td>' +
     '</tr>';
   }).join('');
   var tplTh = showTplCol ? ('<th style="padding:4px 8px">' + t('模板') + '</th>') : '';
@@ -2312,8 +2312,8 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
   var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
   var footerHtml =
     '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="gw-btn" onclick="_labDoWriteHistorian(\'' + escapeHtml(filePath).replace(/'/g,'\\\'') + '\',' + templateId + ')">' + t('写入历史库') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTaskModal(\'' + escapeHtml(filePath).replace(/'/g,'\\\'') + '\',' + templateId + ')">' + t('写入当前任务') + '</button>';
+    '<button class="gw-btn" onclick="_labDoWriteHistorian(\'' + gwOnArg(filePath) + '\',' + templateId + ')">' + t('写入历史库') + '</button>' +
+    '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTaskModal(\'' + gwOnArg(filePath) + '\',' + templateId + ')">' + t('写入当前任务') + '</button>';
 
   showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
 }
@@ -2350,7 +2350,7 @@ window._labDoWriteTaskModal = function(filePath, templateId) {
       '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + t('选择要写入数据的任务（仅显示草稿任务）') + '</div>' +
       '<select id="labWriteTaskSel" class="form-input" style="width:100%">' + opts + '</select>',
       '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTask(\'' + escapeHtml(filePath).replace(/'/g,'\\\'') + '\',' + templateId + ')">' + t('确认写入') + '</button>'
+      '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTask(\'' + gwOnArg(filePath) + '\',' + templateId + ')">' + t('确认写入') + '</button>'
     );
   }, 220);
 };

@@ -6505,6 +6505,148 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S120 H5 G3 推导口径修正 + 在线端到端（Opus）══════════════════════════════
+  // 锁定 V5.1 H5 四条闭环不变量：
+  //   ① 口径修正——只从「已归档且数据完整」任务（task_status='archived' AND is_archived=0，
+  //      与 ML 训练取样口径一致）取扰动基线，draft/未完成任务绝不入选（防垃圾系数）；
+  //   ② feature 对齐——只扰动模型可消费的 feature_cols 字段（防历史「特征命名错位」复发、省 ML 预算）；
+  //   ③ 中途失败——基线成功后某字段扰动抛错 → 优雅停止、不崩、available 保持 true；
+  //   ④ ≤80 调用限流——字段超上限截断至 MAX_FIELDS，model_calls 恒 ≤ MAX_CALLS(80) 硬闸；
+  //   ⑤ 在线端到端（需 ml_server）——真实模型下自动行被改写、人工/专家行原封受保护。
+  section('S121 H5 G3 推导口径修正 + 在线端到端（归档口径 · feature 对齐 · 中途失败 · 限流 · 自动改写/人工保护）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let deriveMod2 = null;
+    try { deriveMod2 = require(path.join(R, 'dist/services/field-economics-derivation-service')); } catch (e) { /* skip */ }
+    if (!zdb || !deriveMod2 || !taskRepo || !graphRepo || !mlBridge) {
+      for (let _i = 0; _i < 4; _i++) skip('S120 依赖缺失');
+    } else {
+      const svc120 = deriveMod2.fieldEconomicsDerivationService;
+      const stamp120 = Date.now();
+      // 激活账套唯一化：停用其它账套，保证服务 SELECT is_active=1 LIMIT 1 命中本段账套
+      zdb.prepare('UPDATE econ_price_books SET is_active = 0').run();
+      const book120 = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('S120账套','CNY',1)").run().lastInsertRowid;
+      const prodItem120 = 's120_prod_' + stamp120;
+      const yField120 = 's120_y_' + stamp120;
+      zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run(prodItem120, 'product', 'S120产品', 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book120, prodItem120, 200, 't');
+      zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run(yField120, prodItem120, 'output');
+      graphRepo.upsertField({ field_code: yField120, field_name: 'S120产量', field_category: 'product', unit: 't' });
+
+      function mkS120Task(processCode, inputFieldCodes, archived) {
+        const tk = taskRepo.createTask({ task_name: 'S120任务', task_type: 'profit_max', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S120', target_summary: 'derive' });
+        zdb.prepare('UPDATE analysis_tasks SET process_code = ? WHERE id = ?').run(processCode, tk.id);
+        const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'S120A', 'S120区', 0);
+        const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'S120S', 'S120段', 0);
+        const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'S120U', 'S120单元', 'reactor', 0);
+        let i = 0;
+        for (const fc of inputFieldCodes) {
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)')
+            .run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, fc, fc, 10 + i, 'u');
+          i++;
+        }
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)').run(tk.id, yField120, 'S120产量', 20, 't');
+        if (archived) zdb.prepare("UPDATE analysis_tasks SET task_status='archived', is_archived=0 WHERE id=?").run(tk.id);
+        return tk.id;
+      }
+
+      await t('S121-1 口径修正：草稿任务（含完整数据）不被选中，仅归档任务可作推导基线', async () => {
+        const PC = 'S120_DRAFT_' + stamp120;
+        graphRepo.upsertField({ field_code: 's120d_x_' + stamp120, field_name: 'X', field_category: 'process', unit: 'u' });
+        mkS120Task(PC, ['s120d_x_' + stamp120], false);   // 草稿，数据完整但未归档
+        const res = await svc120.deriveFieldEconomics(PC);
+        assertEq(res.task_id, null, '草稿任务不得被选为推导基线（H5 口径）');
+        assert(res.available === false, '无「已归档」任务应优雅降级 available:false');
+        assertEq(res.model_calls, 0, '未选中任务时绝不调用 ML');
+        assert(res.warnings.some(w => /归档/.test(w)), '应说明仅从归档任务取基线');
+      });
+
+      await t('S121-2 ML 中途失活：基线成功后扰动抛错 → 优雅停止、不崩、available 保持 true', async () => {
+        const PC = 'S120_FAIL_' + stamp120;
+        ['s120f_a_' + stamp120, 's120f_b_' + stamp120].forEach(fc => graphRepo.upsertField({ field_code: fc, field_name: fc, field_category: 'process', unit: 'u' }));
+        mkS120Task(PC, ['s120f_a_' + stamp120, 's120f_b_' + stamp120], true);
+        const orig = mlBridge.predictEphemeral;
+        let n = 0;
+        mlBridge.predictEphemeral = async () => {
+          n++;
+          if (n >= 2) throw new Error('ML down mid-run');    // 基线(n=1)成功，首个字段扰动即失活
+          return { prediction_json: JSON.stringify({ predictions: [{ field_code: yField120, predicted_value: 20 }] }) };
+        };
+        try {
+          const res = await svc120.deriveFieldEconomics(PC);
+          assert(res.available === true, '基线成功 → available:true（中途失败仅停止后续，不整体崩）');
+          assert(res.warnings.some(w => /扰动预测失败/.test(w)), '应记录扰动失败原因');
+          assert(res.model_calls <= 80, 'model_calls 不越 80 硬闸');
+          assert(res.derived.every(d => !d.written), '中途失活时不应有系数落库');
+        } finally { mlBridge.predictEphemeral = orig; }
+      });
+
+      await t('S121-3 调用限流：字段超上限截断至 MAX_FIELDS(20)，model_calls 恒 ≤ 80 硬闸', async () => {
+        const PC = 'S120_LIMIT_' + stamp120;
+        const fcs = [];
+        for (let i = 0; i < 25; i++) { const fc = 's120l_' + i + '_' + stamp120; fcs.push(fc); graphRepo.upsertField({ field_code: fc, field_name: fc, field_category: 'process', unit: 'u' }); }
+        mkS120Task(PC, fcs, true);
+        const orig = mlBridge.predictEphemeral;
+        mlBridge.predictEphemeral = async () => ({ prediction_json: JSON.stringify({ predictions: [{ field_code: yField120, predicted_value: 20 }] }) });
+        try {
+          const res = await svc120.deriveFieldEconomics(PC);
+          assert(res.available === true, '基线有产品预测 → available:true');
+          assert(res.model_calls <= 80, `model_calls 必 ≤ 80，实际 ${res.model_calls}`);
+          assertEq(res.model_calls, 1 + 2 * 20, '25 字段截断至 20 后应恰 1+2×20=41 次调用');
+          assert(res.warnings.some(w => /上限/.test(w)), '应提示字段数超上限截断');
+        } finally { mlBridge.predictEphemeral = orig; }
+      });
+
+      const mlOnline120 = await mlBridge.isHealthy().catch(() => false);
+      if (!mlOnline120) {
+        skip('ml_server 离线，跳过 S121 在线端到端（自动改写/人工保护/feature 对齐）');
+      } else {
+        const PC = 'S120_ML_' + stamp120;
+        const sleep120 = ms => new Promise(r => setTimeout(r, ms));
+        const xF = 's120m_x_' + stamp120, zF = 's120m_z_' + stamp120;
+        [xF, zF].forEach(fc => graphRepo.upsertField({ field_code: fc, field_name: fc, field_category: 'process', unit: 'u' }));
+        await mlBridge.clearMLData(PC).catch(() => {});
+        await mlBridge.setSchema([xF, zF], [yField120], undefined, undefined, undefined, undefined, PC);
+        const samples120 = [];
+        for (let i = 0; i < 60; i++) { const x = i % 20, z = (i * 7) % 15; samples120.push({ [xF]: x, [zF]: z, [yField120]: 2 * x + 3 * z }); }
+        await mlBridge.trainFromSamples(samples120, PC);
+        {
+          const t0 = Date.now();
+          while (Date.now() - t0 < 60000) {
+            const st = await mlBridge.getTrainStatus(PC);
+            if (st && st.status !== 'training' && st.model_loaded) break;
+            await sleep120(1000);
+          }
+        }
+        const tid120 = mkS120Task(PC, [xF, zF], true);
+        // 预置：xF = 旧自动行（可改写）；zF = 专家人工行（须原封受保护）
+        zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency, note, updated_at) VALUES (?,?,?,?,?,datetime('now'))").run(xF, 'per_unit_change', 999, 'CNY', 'auto:ml@2020-01-01');
+        zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency, note, updated_at) VALUES (?,?,?,?,?,datetime('now'))").run(zF, 'per_unit_change', 777, 'CNY', '专家现场标定');
+
+        await t('S121-4 在线端到端：自动行被改写 · 人工行原封受保护 · feature 对齐命中', async () => {
+          const res = await svc120.deriveFieldEconomics(PC);
+          assert(res.available === true, 'ML 在线且有归档任务 → available:true');
+          assertEq(res.task_id, tid120, '应选中该归档任务为推导基线');
+          assert(res.model_calls <= 80, 'model_calls ≤ 80 硬闸');
+          // 人工行保护（安全核心）：zF 值/备注一字不改
+          assert(res.skipped_manual.indexOf(zF) >= 0, 'zF 专家行应进 skipped_manual');
+          const zRow = zdb.prepare('SELECT value, note FROM field_economics WHERE field_code = ?').get(zF);
+          assertEq(zRow.value, 777, '人工系数值必须原封不动');
+          assertEq(zRow.note, '专家现场标定', '人工 note 不得被改写');
+          // 自动行改写：xF 旧系数被覆盖为当日 auto 标记
+          const xDer = res.derived.find(d => d.field_code === xF);
+          assertNotNull(xDer, 'xF 应在推导结果内（feature 对齐命中，模型可消费）');
+          assert(xDer.written === true, 'xF 自动行应实际落库');
+          const xRow = zdb.prepare('SELECT value, note FROM field_economics WHERE field_code = ?').get(xF);
+          assert(xRow.value !== 999, '自动行旧系数应被改写');
+          assert(String(xRow.note).startsWith('auto:ml@'), '改写后 note 为当日 auto 标记');
+          assert(xRow.value > 0, 'y=2x+3z，∂收益/∂x 应为正系数');
+        });
+        await mlBridge.clearMLData(PC).catch(() => {});
+      }
+    }
+  }
+
   section('S119 H3 许可证授权闭环显隐语义（防黑屏红线 · 双向恢复 · 版本映射）');
   {
     // app.js 渲染层非可 require 模块，此处以「语义镜像」钉死授权闭环不变量：
@@ -6565,6 +6707,67 @@ app.whenReady().then(async () => {
       assertEq(JSON.stringify(seen.standard), '[]', '标准版三键全隐');
       assertEq(JSON.stringify(seen.enterprise), '["econ.advanced"]', '企业版仅 econ.advanced');
       assertEq(JSON.stringify(seen.flagship), '["econ.advanced","scaleup","doe"]', '旗舰版三键全显');
+    });
+  }
+
+  section('S120 H4 内联事件 XSS：gwOnArg 双层转义正确性（HTML 解码→JS 解析双通）');
+  {
+    // 内联事件属性双层解析：浏览器先 HTML 解码属性值，再把结果当 JS 编译。
+    // gwOnArg 必须做到：HTML 解码后仍是合法「单引号 JS 字符串体」，且求值还原为原始值、无副作用。
+    // 语义镜像（须与 ui-components.js gwOnArg 逐字一致）：
+    function gwOnArg(v) {
+      var s = String(v == null ? '' : v)
+        .replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/</g, '\\x3c');
+      return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    }
+    // 项目 escapeHtml（app.js:633 同款）——用于对照证明其单用不安全
+    function escapeHtml(str) {
+      return String(str == null ? '' : str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+    }
+    // 模拟浏览器对属性值的 HTML 实体解码（覆盖本用例涉及的实体）
+    function htmlDecode(s) {
+      return String(s).replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    }
+    // 把「置于单引号内的属性内容」按浏览器两步解析求值：HTML 解码 → 作为单引号 JS 字符串体 eval
+    function evalInlineArg(encoded) {
+      var decoded = htmlDecode(encoded);          // 步骤1：浏览器 HTML 解码属性
+      // 步骤2：JS 引擎把 onclick 内 '..decoded..' 当字符串字面量解析
+      return eval("'" + decoded + "'");           // 若 decoded 越出引号，会抛 SyntaxError（= 注入面）
+    }
+    const payloads = [
+      "a'b\"c",                       // 单双引号
+      "'); window.__pwned=1; ('",     // 经典越狱载荷
+      "x\\y",                          // 反斜杠
+      "<img src=x onerror=alert(1)>",  // HTML 标签
+      "正常任务名（含中文）",
+      "line1\nline2",                  // 换行
+    ];
+    await t('S120-1 gwOnArg 双通往返：HTML 解码后仍是合法 JS 字符串且原样还原（6 载荷）', () => {
+      payloads.forEach(function (p) {
+        const enc = gwOnArg(p);
+        let got, threw = null;
+        try { got = evalInlineArg(enc); } catch (e) { threw = String(e); }
+        assert(threw === null, 'gwOnArg 编码后不应产生语法错误（越狱）：' + JSON.stringify(p) + ' → ' + threw);
+        assertEq(got, p, 'gwOnArg 必须原样还原参数：' + JSON.stringify(p));
+      });
+    });
+    await t('S120-2 gwOnArg 阻断越狱：单引号载荷解码后不越出字符串上下文', () => {
+      const enc = gwOnArg("'); window.__pwned=1; ('");
+      const decoded = htmlDecode(enc);
+      // 解码后所有原始单引号都应带前导反斜杠（\'），无裸引号可闭合 JS 字符串
+      assert(decoded.indexOf("\\'") !== -1, '单引号必须被转义为 \\\'');
+      assert(!/[^\\]'/.test(decoded) && decoded[0] !== "'", '解码后不得残留可闭合字符串的裸单引号');
+    });
+    await t('S120-3 对照：escapeHtml 单用会被 HTML 双解码击穿（证明必须用 gwOnArg）', () => {
+      // escapeHtml 把 ' → &#x27;，但内联事件属性会先 HTML 解码回 '，从而越出字符串 → 注入
+      const enc = escapeHtml("'); window.__pwned=1; ('");
+      let threwOrPwned = false;
+      try {
+        const decoded = htmlDecode(enc);          // &#x27; → '  （浏览器行为）
+        // decoded 现含裸单引号 → 作为 '..' 字符串体解析必抛错（证明其危险：结构被破坏）
+        eval("'" + decoded + "'");
+      } catch (e) { threwOrPwned = true; }
+      assert(threwOrPwned === true, 'escapeHtml 单用应在双解码后破坏字符串结构（证明其不安全，故 H4 弃用之）');
     });
   }
 
