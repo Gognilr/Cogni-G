@@ -37,7 +37,7 @@ function listJs(dir) {
     .map(f => path.join(dir, f));
 }
 
-const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [] };
+const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {} };
 
 // ── H4 内联事件 XSS 阻断门：把动态值拼进内联事件处理器的 JS 字符串字面量参数
 //    （形如 onclick="fn(\'' + expr + '\')"）= 注入面——带单引号/HTML 的值可越出引号改写处理器语义。
@@ -54,7 +54,7 @@ const RE_EVENT_STR_ARG = /\\['"]['"]?\s*\+\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w
 // 安全包裹前缀：这些包裹后的值无法越出 JS 字符串字面量
 // gwOnArg = 唯一正确的内联事件字符串参数编码器（双层转义）。gwJsEsc/JSON.stringify 仅在单引号属性/数字位安全，
 // 但内联 onclick 普遍是双引号属性——故只把 gwOnArg 与数字化视为该场景的安全包裹；escapeHtml **不算安全**（会被 HTML 双解码击穿）。
-const SAFE_EVENT_ARG = /^(?:window\.)?(?:gwOnArg|Number|parseInt|parseFloat|_esc)\b/;
+const SAFE_EVENT_ARG = /^(?:window\.)?(?:gwOnArg|Number|parseInt|parseFloat)\b/;
 function scanInlineEvent(rel, base, lines) {
   if (base === 'ui-icons.js') return;
   lines.forEach((line, i) => {
@@ -65,6 +65,7 @@ function scanInlineEvent(rel, base, lines) {
       const operand = m[1].trim();
       if (SAFE_EVENT_ARG.test(operand)) continue;        // gwJsEsc(x)/JSON.stringify(x)/Number(x) 已安全
       findings.inlineEventInterp.push(`${rel}:${i + 1}  \\'+ ${operand.slice(0, 50)}`);
+      findings.inlineEventInterpByFile[rel] = (findings.inlineEventInterpByFile[rel] || 0) + 1;
     }
   });
 }
@@ -270,6 +271,20 @@ const actualCounts = {
 const regressions = Object.entries(actualCounts)
   .filter(([key, count]) => count > Number(baseline.counts[key] || 0))
   .map(([key, count]) => `${key} ${count} > 基线 ${baseline.counts[key] || 0}`);
+// R3：全仓总量不升仍可能掩盖“甲页新增、乙页减少”。内联事件迁移按页面逐步
+// 进行，故对 H4 同一高置信度信号额外锁定到文件：任何文件的残量都只能下降。
+// 没有登记的新增 renderer 文件按 0 处理，禁止用新文件搬运不安全内联参数。
+const inlineByFile = findings.inlineEventInterpByFile;
+const inlineFileBaseline = baseline.inlineEventInterpByFile || {};
+const inlineFileRegressions = Object.entries(inlineByFile)
+  .filter(([file, count]) => count > Number(inlineFileBaseline[file] || 0))
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([file, count]) => `inlineEventInterpByFile ${file} ${count} > 基线 ${inlineFileBaseline[file] || 0}`);
+regressions.push(...inlineFileRegressions);
+console.log('\nH4/R3·内联事件字符串参数按文件基线（只降不升）');
+Object.entries(inlineByFile).sort(([a], [b]) => a.localeCompare(b)).forEach(([file, count]) => {
+  console.log(`  · ${file}: ${count} / 基线 ${inlineFileBaseline[file] == null ? 0 : inlineFileBaseline[file]}`);
+});
 console.log(`\n增量基线：${path.relative(ROOT, baselinePath)}（${regressions.length ? '发现新增违例' : '各类别未上升'}）`);
 
 let fail = false;

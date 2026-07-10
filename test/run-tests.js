@@ -8278,6 +8278,120 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMS1 首次安装完整链路（V5.2 S1：首启向导/demo/任务/分析/反馈/报告/重开一致）══
+  section('SMS1 首次安装完整链路 (S1)');
+  {
+    const smokeJs = fs.readFileSync(path.join(R, 'test/ui-smoke.js'), 'utf8');
+    const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
+    const reportIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/system.ts'), 'utf8');
+    const onboardingSrc = fs.readFileSync(path.join(R, 'src/renderer/pages/onboarding-wizard.js'), 'utf8');
+    const demoIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/demo.ts'), 'utf8');
+    let econCalcS1 = null, ruleEngineS1 = null, BetterSqlite3 = null;
+    try { ({ economicCalcService: econCalcS1 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    try { ({ ruleEngineService: ruleEngineS1 } = require(path.join(R, 'dist/services/rule-engine-service'))); } catch (e) { /* skip */ }
+    try { BetterSqlite3 = require('better-sqlite3'); } catch (e) { /* skip */ }
+
+    await t('S1-1 ui-smoke 接入首装链路 DOM 冒烟', () => {
+      assert(smokeJs.includes('runV52S1FirstInstallChecks'), 'ui-smoke 应含 S1 首装链路函数');
+      assert(smokeJs.includes('onboardingOpenFromEmpty'), '应覆盖首启向导入口');
+      assert(smokeJs.includes('window.api.demo.status'), '应覆盖 demo 只读状态探测');
+      assert(smokeJs.includes('window.api.task.create'), '应覆盖建任务');
+      assert(smokeJs.includes('window.api.ml.health'), '应覆盖 ML 健康契约');
+      assert(smokeJs.includes('window.api.rule.listConstraintRules'), '应覆盖规则中心只读入口');
+      assert(smokeJs.includes('window.api.econ.calcTask'), '应覆盖经济核算入口');
+      assert(smokeJs.includes('runV52S1FirstInstallChecks(win)'), 'main() 应调用 S1 冒烟函数');
+    });
+    await t('S1-2 首启向导/demo 安装链路使用既有高危 token 契约', () => {
+      assert(onboardingSrc.includes('window.api.pack.importBundled'), '向导应接入演示工艺包导入');
+      assert(onboardingSrc.includes("window.withCapability('pack.import'"), '导入包应走 pack.import token');
+      assert(onboardingSrc.includes("window.withCapability('demo.manage'"), '安装 demo 应走 demo.manage token');
+      assert(onboardingSrc.includes('window.api.demo.install'), '向导应调用 demo.install');
+      assert(onboardingSrc.includes('window.api.econ.activateBook'), '演示账套应激活后用于经济中心');
+      assert(demoIpcSrc.includes("ipcMain.handle('demo:status'"), 'demo:status 应存在');
+      assert(demoIpcSrc.includes('requireDemoManage(token)'), 'demo install/clear 应复用高危 token 校验');
+      assert(demoIpcSrc.includes('demoDataService.installNeedleCokeDemoData'), 'demo 安装应落到 demoDataService');
+    });
+    if (!taskRepo || !recommendRepo || !econCalcS1 || !ruleEngineS1 || !db || !BetterSqlite3) {
+      skip('S1-3 依赖缺失');
+    } else {
+      await t('S1-3 后端完整数据闭环：任务→建议→规则→反馈→经济→重开一致', () => {
+        const stamp = Date.now();
+        const fc = 's1_install_temp_' + stamp;
+        db.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit, field_category) VALUES (?, 'S1反应温度', 'temperature', 'C', 'process')").run(fc);
+        db.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency, note, updated_at) VALUES (?, 'per_unit_change', 12, 'CNY', 'S1 smoke', datetime('now'))").run(fc);
+        const task = taskRepo.createTask({
+          task_name: 'S1 首次安装链路后端闭环',
+          task_type: 'target_achievement',
+          task_source: 'manual',
+          confidentiality_level: 'normal',
+          creator_name: 'S1',
+          target_summary: 'S1 first-install backend loop',
+        });
+        const area = db.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(task.id, 'S1A', 'S1装置区', 0);
+        const stage = db.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(task.id, area.lastInsertRowid, 'S1S', 'S1工段', 0);
+        const unit = db.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(task.id, stage.lastInsertRowid, 'S1U', 'S1单元', 'reactor', 0);
+        db.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(task.id, stage.lastInsertRowid, unit.lastInsertRowid, fc, 'S1反应温度', 100);
+        recommendRepo.saveRecommendations(task.id, [{
+          recommendation_code: 'S1-R-' + stamp,
+          recommendation_type: 'process_adjustment',
+          goal_type: 'target_achievement',
+          goal_text: '验证首次安装闭环',
+          action_target_type: 'metric',
+          action_target_code: fc,
+          action_target_name: 'S1反应温度',
+          action_direction: 'increase',
+          suggested_range_min: 110,
+          suggested_range_max: 110,
+          unit: 'C',
+          priority_level: 6,
+          risk_level: 'low',
+          model_reasoning_summary: 'S1 smoke recommendation',
+          confidence_level: 'high',
+        }]);
+        const rec = recommendRepo.listRecommendationsByTask(task.id).find(r => r.recommendation_code === 'S1-R-' + stamp);
+        assert(rec && rec.id > 0, '建议应写入并可按任务读回');
+        const ruleVerdict = ruleEngineS1.checkRestoredRecommendations(task.id, { recommendations: [{ field_code: fc, suggested_range_min: 110, suggested_range_max: 110 }] });
+        assert(ruleVerdict && typeof ruleVerdict.passed === 'boolean', '规则引擎应返回稳定判定结构');
+        recommendRepo.saveExecutionFeedback({
+          task_id: task.id,
+          recommendation_id: rec.id,
+          feedback_status: 'completed',
+          actual_execution_note: 'S1 已执行',
+          actual_result_summary: 'S1 闭环反馈已记录',
+          feedback_user: 'S1',
+          feedback_time: new Date().toISOString(),
+        });
+        const feedbacks = recommendRepo.getExecutionFeedbacksByTask(task.id);
+        assert(feedbacks.some(f => f.recommendation_id === rec.id), '执行反馈应按任务读回');
+        const impact = econCalcS1.marginalImpact(rec.id);
+        assertEq(impact.deltaProfit, 120, '经济边际应按 (110-100)*12 计算');
+        const dbPath = db.name || path.join(testDir, 'gongzhice.db');
+        const reopened = new BetterSqlite3(dbPath, { readonly: true, fileMustExist: true });
+        try {
+          const row = reopened.prepare(`
+            SELECT t.task_name AS task_name, r.recommendation_code AS rec_code, f.actual_result_summary AS result
+              FROM analysis_tasks t
+              JOIN recommendations r ON r.task_id = t.id
+              JOIN execution_feedbacks f ON f.task_id = t.id
+             WHERE t.id = ?
+          `).get(task.id);
+          assert(row && row.task_name === task.task_name, '重开连接后任务名应一致');
+          assert(row.rec_code === rec.recommendation_code, '重开连接后建议应一致');
+          assert(row.result === 'S1 闭环反馈已记录', '重开连接后反馈应一致');
+        } finally {
+          reopened.close();
+        }
+      });
+    }
+    await t('S1-4 报告导出契约稳定且不会在自动化里误触发保存框', () => {
+      assert(preloadSrc.includes('exportPdf: (html: string, taskCode: string)'), 'preload 应暴露 report.exportPdf(html, taskCode)');
+      assert(preloadSrc.includes('exportDoc: (html: string, taskCode: string)'), 'preload 应暴露 report.exportDoc(html, taskCode)');
+      assert(reportIpcSrc.includes("ipcMain.handle('report:exportPdf'"), '主进程应注册 report:exportPdf');
+      assert(reportIpcSrc.includes('dialog.showSaveDialog'), '报告导出仍应由用户选择保存位置');
+      assert(reportIpcSrc.includes('if (canceled || !filePath) return { canceled: true }'), '取消保存应返回 canceled，不抛错');
+    });
+  }
+
   // ══ SMS2 License 升降级链路场景（V5.2 S2：无证/标准/企业/旗舰 四态 + 升降级 + 重启一致）══
   // Opus 半边：服务层硬阻断矩阵 + 渲染 featureVisible 状态机 + 升降级 transition + 重启一致 +
   // 写 IPC 恒过 license 门。ui-smoke 的真实 DOM 走查（无证/企业态菜单显隐）由 Sonnet 半边补。
