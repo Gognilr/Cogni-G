@@ -22,7 +22,8 @@
     "gate:candidates": "node scripts/gate-candidates.js",
     "perf:baseline": "node scripts/perf-baseline.js",
     "perf:seed": "electron scripts/seed-large-data.js",
-    "perf:slowquery": "electron scripts/slow-query-sample.js"
+    "perf:slowquery": "electron scripts/slow-query-sample.js",
+    "perf:dom": "node scripts/dom-perf.js"
   },
   "build": {
     "appId": "com.gongzhice.client",

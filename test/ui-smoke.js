@@ -212,6 +212,87 @@ async function runV52AuthorizationChecks(win) {
   await win.waitForTimeout(700);
 }
 
+/** V5.2 S2（Sonnet 半边）：无证演示态 / 企业态真实 DOM 走查。
+ *  C3 已覆盖标准↔旗舰两态；S2 增量为无证(演示态) / 企业 两态菜单显隐 + 直达阻断。
+ */
+async function runV52S2DomChecks(win) {
+  await forceCloseModals(win);
+
+  // ── 无证演示态（__licenseStatus=null）：全显 + 直达放行 ──
+  currentLabel = 'v5.2/s2-demo';
+  const demo = await win.evaluate(() => {
+    window.__licenseStatus = null;
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
+    if (typeof applyFeatureVisibility === 'function') applyFeatureVisibility();
+    const scaleNav = document.querySelector('.nav-item[data-page="page-scaleup-center"]');
+    const doeNav   = document.querySelector('.nav-item[data-page="page-doe-center"]');
+    const prevPage = document.querySelector('.page.active') ? document.querySelector('.page.active').id : '';
+    if (typeof switchPage === 'function') switchPage('page-scaleup-center');
+    const afterPage = document.querySelector('.page.active') ? document.querySelector('.page.active').id : '';
+    return {
+      scaleDisplay: scaleNav ? getComputedStyle(scaleNav).display : 'missing',
+      doeDisplay:   doeNav   ? getComputedStyle(doeNav).display   : 'missing',
+      prevPage,
+      afterPage,
+    };
+  });
+  if (demo.scaleDisplay === 'none') {
+    await fail(win, 's2-demo-show-scaleup', '演示态（无证）应显示 scaleup 菜单（全显合约）');
+  }
+  if (demo.doeDisplay === 'none') {
+    await fail(win, 's2-demo-show-doe', '演示态（无证）应显示 DOE 菜单（全显合约）');
+  }
+  if (demo.afterPage !== 'page-scaleup-center') {
+    await fail(win, 's2-demo-route-blocked', '演示态直达 scaleup 应放行（无证=全权）');
+  }
+  if (demo.scaleDisplay !== 'none' && demo.doeDisplay !== 'none' && demo.afterPage === 'page-scaleup-center') {
+    logOk('V5.2 S2 演示态全显且直达放行');
+  }
+  await forceCloseModals(win);
+
+  // ── 企业态：scaleup/doe 隐藏 + 直达阻断 ──
+  currentLabel = 'v5.2/s2-enterprise';
+  const enterprise = await win.evaluate(() => {
+    window.__licenseStatus = { valid: true, in_grace_period: false, tier: 'enterprise', features: ['econ.advanced'] };
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
+    if (typeof applyFeatureVisibility === 'function') applyFeatureVisibility();
+    const scaleNav = document.querySelector('.nav-item[data-page="page-scaleup-center"]');
+    const doeNav   = document.querySelector('.nav-item[data-page="page-doe-center"]');
+    const before = document.querySelector('.page.active') ? document.querySelector('.page.active').id : '';
+    if (typeof switchPage === 'function') switchPage('page-scaleup-center');
+    const after = document.querySelector('.page.active') ? document.querySelector('.page.active').id : '';
+    var body = document.body ? document.body.textContent || '' : '';
+    return {
+      scaleDisplay: scaleNav ? getComputedStyle(scaleNav).display : 'missing',
+      doeDisplay:   doeNav   ? getComputedStyle(doeNav).display   : 'missing',
+      before,
+      after,
+      blockedText: body.indexOf('功能未授权') >= 0 || body.indexOf('需要相应版本的许可证') >= 0,
+    };
+  });
+  if (enterprise.scaleDisplay !== 'none') {
+    await fail(win, 's2-enterprise-scaleup-visible', '企业版不应显示 scaleup 菜单');
+  }
+  if (enterprise.doeDisplay !== 'none') {
+    await fail(win, 's2-enterprise-doe-visible', '企业版不应显示 DOE 菜单');
+  }
+  if (enterprise.after !== enterprise.before || !enterprise.blockedText) {
+    await fail(win, 's2-enterprise-direct-route-not-blocked', '企业版直达 scaleup 应停留原页并显示功能未授权');
+  } else {
+    logOk('V5.2 S2 企业版隐藏旗舰菜单并阻断直达页');
+  }
+  await forceCloseModals(win);
+
+  // 恢复演示态，避免污染后续遍历
+  await win.evaluate(() => {
+    window.__licenseStatus = null;
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
+    if (typeof applyFeatureVisibility === 'function') applyFeatureVisibility();
+    if (typeof switchPage === 'function') switchPage('page-dashboard');
+  });
+  await win.waitForTimeout(500);
+}
+
 /** 遍历全部导航页 + 执行注册动作 */
 async function sweep(win, lang) {
   const pageIds = await win.evaluate(() =>
@@ -295,6 +376,7 @@ async function main() {
 
   await runV51ReleaseChecks(win);
   await runV52AuthorizationChecks(win);
+  await runV52S2DomChecks(win);
 
   // ── 中文遍历 ──
   await sweep(win, 'zh');

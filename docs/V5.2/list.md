@@ -54,8 +54,8 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
-| R1 | **Renderer 拆分设计**：以 `page-process-graph.js`、`page-ml-monitor.js`、`page-task-data-editor.js`、`app.js` 为对象，按“状态管理 / 数据加载 / 渲染片段 / 事件绑定 / 工具函数”拆出首批边界图；明确每个文件首刀只切哪一块 | docs/V5.2/Renderer拆分方案.md | 🔴 Fable + 🎨Sonnet | ⬜ | 1 |
-| R2 | **page-process-graph 首刀**：优先抽出低耦合工具或只读渲染片段，保留全局 API 兼容；不得改动 field_code 全局唯一规则，不重写 X6 主逻辑 | src/renderer/pages/page-process-graph.js + 新模块 | 🎨Sonnet | ⬜ | 2 |
+| R1 | **Renderer 拆分设计**：以 `page-process-graph.js`、`page-ml-monitor.js`、`page-task-data-editor.js`、`app.js` 为对象，按“状态管理 / 数据加载 / 渲染片段 / 事件绑定 / 工具函数”拆出首批边界图；明确每个文件首刀只切哪一块 | docs/V5.2/Renderer拆分方案.md | 🔴 Fable + 🎨Sonnet | ✅ Codex 07-10 → [Renderer拆分方案.md](Renderer拆分方案.md) | 1 |
+| R2 | **page-process-graph 首刀**：优先抽出低耦合工具或只读渲染片段，保留全局 API 兼容；不得改动 field_code 全局唯一规则，不重写 X6 主逻辑 | src/renderer/pages/page-process-graph.js + 新模块 | 🎨Sonnet | 🔄 Sonnet 07-10 | 2 |
 | R3 | **Renderer 事件绑定规范化**：延续 H4 的 `gwOnArg` 增量门，逐页把高风险内联事件迁到 data-* + 事件委托；每页迁移后残量只降不升 | src/renderer/pages/*.js / scripts/design-lint.js | 🛡Opus + 🎨Sonnet | ⬜ | 3 |
 | R4 | **页面懒加载评估**：评估按路由懒加载 pages 是否值得做；若收益明确，先做一个低风险页面试点；若收益不明显，仅输出否决依据 | app.js / index.html / docs/V5.2 | ⚙GPT + 🎨Sonnet | ✅ GPT 07-10 → [页面懒加载评估.md](页面懒加载评估.md) | 1.5 |
 
@@ -108,7 +108,7 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 |----|------|------|------|:--:|:--:|
 | P1 | **性能基线脚本**：采集启动时间、首次打开首页、首次进图谱、首次 ML 监控、经济中心核算、DOE 列表、放大项目页的耗时；先本机报告，不进阻断门 | scripts/perf-baseline.* / docs/V5.2/perf-baseline.md | ⚙GPT + 🎨Sonnet | ✅ GPT 07-10 → [perf-baseline.md](perf-baseline.md) | 2 |
 | P2 | **SQLite 慢查询采样**：对关键路径加轻量耗时日志或测试侧计时，找出图谱、经济核算、任务列表的慢 SQL；不改变业务逻辑 | src/main / src/services / scripts | ⚙GPT | ✅ Opus 07-10（代 GPT）→ [metrics/perf-slowquery-2026-07-10.md](metrics/perf-slowquery-2026-07-10.md) | 1.5 |
-| P3 | **Renderer DOM/FPS 冒烟**：对大页面统计主要容器 DOM 节点数、渲染耗时、滚动卡顿风险；输出热点，不急于优化 | test/ui-smoke.js / docs/V5.2 | 🎨Sonnet | ⬜ | 1.5 |
+| P3 | **Renderer DOM/FPS 冒烟**：对大页面统计主要容器 DOM 节点数、渲染耗时、滚动卡顿风险；输出热点，不急于优化 | test/ui-smoke.js / docs/V5.2 | 🎨Sonnet | 🔄 Sonnet 07-10 | 1.5 |
 
 ---
 
@@ -117,9 +117,9 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
 | S1 | **首次安装完整链路**：空库 → 首启向导 → 导入 demo → 建任务 → ML/规则/经济分析 → 反馈 → 报告 → 关闭重开 → 数据一致性检查 | test/ui-smoke.js / test/run-tests.js | 🎨Sonnet + ⚙GPT | ⬜ | 3 |
-| S2 | **License 升降级链路**：无证/标准/企业/旗舰切换，验证菜单、页面直达、场景卡、写 IPC、重启后状态一致 | test/ui-smoke.js | 🛡Opus + 🎨Sonnet | ⬜ | 2 |
+| S2 | **License 升降级链路**：无证/标准/企业/旗舰切换，验证菜单、页面直达、场景卡、写 IPC、重启后状态一致 | test/ui-smoke.js | 🛡Opus + 🎨Sonnet | 🔄 Sonnet 07-10（ui-smoke DOM 进行中） | 2 |
 | S3 | **大数据量压力样本**：构造 10万/100万级关键表样本（可分级），验证 Process Graph、任务列表、经济核算是否可打开并给出性能数字；若 100万不现实，记录机器配置与上限 | scripts/seed-large-data.* / docs/V5.2 | ⚙GPT | ✅ Opus 07-10（代 GPT）→ [大数据压力样本.md](大数据压力样本.md) | 3 |
-| S4 | **发布前冒烟清单**：把安装、启动、ML 服务、许可证、备份、导入导出、报告、核心页面打开、语言切换整理为 Release Checklist | docs/V5.2/ReleaseChecklist.md | 🔴 Fable | ⬜ | 1 |
+| S4 | **发布前冒烟清单**：把安装、启动、ML 服务、许可证、备份、导入导出、报告、核心页面打开、语言切换整理为 Release Checklist | docs/V5.2/ReleaseChecklist.md | 🔴 Fable | ✅ Codex 07-10 → [ReleaseChecklist.md](ReleaseChecklist.md) | 1 |
 
 ---
 
@@ -170,6 +170,9 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 - 2026-07-10 · M1 · Opus 4.8 · 交付 [Migration能力审计.md](Migration能力审计.md)：核清两段式迁移框架现状（每包独立事务/失败上抛/版本连续性守卫/stamp 原子性均✅），列 13 项缺口按 M2/M3/M4 归口。**最高危发现 R-1（🔴）**：迁移失败会掉进 `initDatabase` catch 的 fallback 空库（`process.cwd()/chemical-decision.db`），静默掩盖故障、孤儿化真实库——M2 首刀须先堵。**修正上游口径**：系统实有 DB-Guard 滚动快照（database.ts），但非迁移感知（不打升级前标签/只留5份/迁移失败不触发）。retry 评估为有意不做。归档库无迁移治理（X-1）登记为已知项 · 验证：纯审计文档，全结论附源码行号可复核，无代码改动。
 - 2026-07-10 · A1+Q1 · Fable 5 · 交付 `scripts/arch-metrics.js`（九维指标生成器，Markdown+JSON 双输出，Q2 趋势复用同一脚本）+ 首份 [metrics/2026-07-10.md](metrics/2026-07-10.md) + [架构审计快照.md](架构审计快照.md)（六项核心发现 + 六级风险排序 + A3 阈值初稿）。关键数字：IPC 532 handler/最长注册函数 1,486 行（ipc/ml.ts）、Renderer 巨石三页确认、run-tests.js 7,867 行为全仓最大文件、db-migrations 无备份/integrity 逻辑（M 波次优先依据）。I2 首刀建议 audit.ts/prompt.ts，B3 首刀建议 golden-batch/industrial-limits repository · 验证：`node scripts/arch-metrics.js` 正常产出 + `npm run verify` 全绿（tsc 0 / 测试全绿 / i18n 0 缺失 / design-lint 增量门通过）。
 - 2026-07-10 · I3 · Opus 4.8 · 交付 [Capability覆盖审计.md](Capability覆盖审计.md) + audit.ts 安全边界配置写 IPC 补 `requireAdmin` 硬门 + SMI3 回归。**厘清真实五层纵深防御**（L1 全局登录闸 withAuthGate / L2 assertTaskAccess 行级归属 / L3 requireAdmin / L4 Capability Token / L5 License Feature），据此重分类 I1「153 无硬门」——绝大多数是启发式漏计（graph 写经 helper 挂 cognigraph.edit+graph.edit、process 写经 assertTaskAccess、各 *.edit 会话级 token、pack/collab/auth 已 requireAdmin）。**真缺口**：审计中心/字段分级 18 个「数据外发/安全约束边界配置」写 handler（脱敏规则、upsertRuleForField 置 allowExternalSend、字段分级 A/B/C 驱动 external_send_allowed、物理极值、DP 预算、策略模板）仅登录基线，UI 已 admin-only 隐藏但服务层无角色门——operator/破解 UI/XSS 可放行机密外发（I1 风险#2 在角色边界上的实例）。已补 requireAdmin（activate/deactivate 由 requireAuth 升级），零合法用户行为变化。**刻意非缺口并锁定**：outbound:approve/reject、routing:setConfig 是有意的操作员级 requireAuth（SMI3-3 断言不得被误升级为 admin）。**残余候选排序**：ml:setPythonPath（RCE 面）、model provider 配置写为下一刀明确对象，cycles/golden-batch 已评估 · 验证：`npm run verify` 全绿（tsc 0 / 测试 669·0·17 / i18n 0 缺失 / design-lint 增量门未上升，exit 0）。
+- 2026-07-10 · S2（Opus 半边）· Opus 4.8 · License 升降级链路服务/状态半边落地。`run-tests.js` 新增 **SMS2** 7 项：四态（无证/标准/企业/旗舰）服务层硬阻断矩阵（`requireFeatureIfLicensed` doe+scaleup：无证放行/标准·企业挡/旗舰放行）、渲染层 `featureVisible` 四态 nav 显隐、**无证=显+放行 vs 标准=隐+挡的语义反转自洽**、升级链 none→standard→enterprise→flagship 与降级链反向、重启/刷新同 status 两次求值一致、写 IPC 编译产物恒过 license 门（降级后不留写窗口）。tier/features 解耦建模，复用 SMC2 的 getLicenseStatus stub 手法并 finally 复原防污染。**剩 Sonnet 半边**：`test/ui-smoke.js` 真实 DOM 走查补无证(演示态)/企业态菜单显隐+直达阻断（C3 已覆盖标准↔旗舰 DOM，S2 增量为无证/企业两态）· 验证：`npm run verify` 全绿（tsc 0 / 测试 677·0·17 / i18n 0 / design-lint 未上升，exit 0）。
 - 2026-07-10 · S3+P2 · Opus 4.8（代 GPT，GPT 休息）· 交付 `scripts/seed-large-data.js`（S3 分级造数）+ `scripts/slow-query-sample.js`（P2 慢查询采样）+ [大数据压力样本.md](大数据压力样本.md) + [metrics/perf-slowquery-2026-07-10.md](metrics/perf-slowquery-2026-07-10.md)/.json + npm 入口 `perf:seed`/`perf:slowquery`。两脚本均在独立 scratch 库运行（不碰主库/不提交二进制），造数覆盖 analysis_tasks/cp_graph_nodes+edges/task_process_metric_values/field_dictionary，采样镜像 task-repository.listTasks、graph-repository.getSubgraph（WITH RECURSIVE CTE）、任务数据加载、经济 GROUP BY 聚合等真实热路径，median-of-7 + EXPLAIN QUERY PLAN 判定。**关键数字（i5-13400/32G）**：点查路径（按 task_id 取测点/字典 join/任务列表首页）在 100 万级测点仍 <6ms（索引覆盖良好）；扫描/聚合型随规模退化——经济核算全表 GROUP BY 30ms→**1.02s**（10万→100万）、任务列表 COUNT 0.5→9.7ms、深翻页 OFFSET 1.3→23.8ms；工艺图谱 BFS/全量加载随"图规模"增长（合成 2 万节点/6 万边达 158–315ms，远超真实数百节点量级，属探边）。**结论**：100 万级可行、无不可行上限，唯一秒级热点是经济全表聚合，建议 keyset 分页/增量物化（先报告不阻断，交 P 波次后续）· 验证：`node --check` 双脚本通过，10万/100万两轮实跑产出报告，`npm run verify` 全绿。
 - 2026-07-10 · I3+ · Opus 4.8 · **I3 残余缺口第二刀收口**。`ml:setPythonPath`（ml.ts，设置 Python exe 路径=任意代码执行面）+ `model:setConfig/saveProvider/deleteProvider/setDefaultProvider/resetProviders/upsertConfig/deleteConfig`（model.ts，AI Provider 端点/密钥=egress 重定向/凭据面）补 `requireAdmin`——调用点全在 ML 监控/模型配置/系统设置 admin-only 页，零合法用户行为变化；`model:callExternalModel`/`enqueue` 刻意保持操作员级（L4 capability token 把关）。SMI3 追加 I3-4（编译产物断言 7 个 model 写 + ml:setPythonPath 含 requireAdmin，callExternalModel 不含）。至此外发/安全约束/egress/任意-exe 四类角色缺口两刀全闭合 · 验证：`npm run verify` 全绿（tsc 0 / 测试 670·0·17 / i18n 0 / design-lint 未上升，exit 0）。
 - 2026-07-10 · A2 · GPT5.5 · 交付 `scripts/module-deps.js`（静态依赖审计生成器）+ [模块依赖图审计.md](模块依赖图审计.md) + [metrics/module-deps-2026-07-10.json](metrics/module-deps-2026-07-10.json)。关键数字：扫描 176 文件 / 620 条本地依赖边 / 1 个循环依赖候选 / 67 处跨层直连候选（P1=3，P2=64）/ IPC 532 handler / preload invoke 通道 529；Renderer 页面间本地 ES module 依赖为 0，拆分风险主要在单页内部状态和 `window.api` 调用面 · 验证：`node scripts/module-deps.js` 正常产出，`node --check scripts/module-deps.js` 通过，`npm run verify` 全绿（测试 641/0/1，i18n 0 缺失，design-lint 增量门通过）。
+- 2026-07-10 · R1 · Codex · 交付 [Renderer拆分方案.md](Renderer拆分方案.md)。以 `page-process-graph.js`、`page-ml-monitor.js`、`page-task-data-editor.js` 与 `app.js` 的现有路由、生命周期、全局状态、`window.*` 回调和同步脚本约束为事实底座，定义“页面状态/IPC/事件仍在原页，首刀仅切纯视图 builder”的边界；逐对象明确首刀、新模块命名、禁止触碰的安全/业务红线和页面回归矩阵。R2 从图谱纯 X6 配置 builder 开始，不能触碰 field_code、Capability 或 X6 生命周期；R3 才迁移内联事件。· 验证：`npm run verify` 全绿（678/0/17；i18n 0 缺失；design-lint 增量门通过）。
+- 2026-07-10 · S4 · Codex · 交付 [ReleaseChecklist.md](ReleaseChecklist.md)。形成可填版本、SHA256、环境与证据的发布前冒烟清单，覆盖构建/安装、首启和演示数据、ML 服务、许可证四态与服务层硬阻断、备份恢复、导入导出报告、核心跨页业务流、语言与显示；逐项标注阻断或条件放行规则及源码依据。· 验证：`npm run verify` 全绿（678/0/17；i18n 0 缺失；design-lint 增量门通过）。

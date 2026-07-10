@@ -8278,6 +8278,88 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMS2 License 升降级链路场景（V5.2 S2：无证/标准/企业/旗舰 四态 + 升降级 + 重启一致）══
+  // Opus 半边：服务层硬阻断矩阵 + 渲染 featureVisible 状态机 + 升降级 transition + 重启一致 +
+  // 写 IPC 恒过 license 门。ui-smoke 的真实 DOM 走查（无证/企业态菜单显隐）由 Sonnet 半边补。
+  section('SMS2 License 升降级链路 (S2)');
+  if (!licenseSvc) { skip('licenseSvc 未加载'); }
+  else {
+    const origGetStatusS2 = licenseSvc.getLicenseStatus.bind(licenseSvc);
+    const stubS2 = (s) => { licenseSvc.getLicenseStatus = () => s; };
+    const throwsS2 = (fn) => { try { fn(); return false; } catch (_) { return true; } };
+    // 四态 license status（含演示态无证）——tier/features 解耦，结构与 license-service payload 一致
+    const STATES = {
+      none:       { valid: false, in_grace_period: false, tier: null,         features: [] },
+      standard:   { valid: true,  in_grace_period: false, tier: 'standard',   features: [] },
+      enterprise: { valid: true,  in_grace_period: false, tier: 'enterprise', features: ['econ.advanced'] },
+      flagship:   { valid: true,  in_grace_period: false, tier: 'flagship',   features: ['econ.advanced', 'scaleup', 'doe'] },
+    };
+    // 渲染层 featureVisible 纯函数（镜像 app.js window.featureVisible：无证=全显，有证按 features 白名单）
+    const hasCtx = (st) => !!(st && (st.valid || st.in_grace_period));
+    const navVisible = (st, key) => !hasCtx(st) || (Array.isArray(st.features) && st.features.indexOf(key) !== -1);
+
+    try {
+      await t('S2-1 服务层四态矩阵：无证放行 / 标准·企业挡 / 旗舰放行（doe+scaleup）', () => {
+        for (const feat of ['doe', 'scaleup']) {
+          stubS2(STATES.none);       assert(!throwsS2(() => licenseSvc.requireFeatureIfLicensed(feat)), `无证(演示态)应放行 ${feat}`);
+          stubS2(STATES.standard);   assert(throwsS2(() => licenseSvc.requireFeatureIfLicensed(feat)),  `标准应挡 ${feat}`);
+          stubS2(STATES.enterprise); assert(throwsS2(() => licenseSvc.requireFeatureIfLicensed(feat)),  `企业应挡 ${feat}`);
+          stubS2(STATES.flagship);   assert(!throwsS2(() => licenseSvc.requireFeatureIfLicensed(feat)), `旗舰应放行 ${feat}`);
+        }
+      });
+      await t('S2-2 渲染层四态 nav 显隐：无证全显 / 标准·企业隐 doe·scaleup / 旗舰全显', () => {
+        assertEq([navVisible(STATES.none, 'doe'), navVisible(STATES.none, 'scaleup')].join(','), 'true,true', '无证演示态应全显');
+        assertEq([navVisible(STATES.standard, 'doe'), navVisible(STATES.standard, 'scaleup')].join(','), 'false,false', '标准应隐');
+        assertEq([navVisible(STATES.enterprise, 'doe'), navVisible(STATES.enterprise, 'scaleup')].join(','), 'false,false', '企业应隐');
+        assertEq([navVisible(STATES.flagship, 'doe'), navVisible(STATES.flagship, 'scaleup')].join(','), 'true,true', '旗舰应全显');
+        assertEq(navVisible(STATES.enterprise, 'econ.advanced'), true, '企业应显 econ.advanced');
+      });
+      await t('S2-3 语义反转自洽：无证=渲染显∧服务放行；标准=渲染隐∧服务挡（UI 与硬边界同向）', () => {
+        stubS2(STATES.none);     assert(navVisible(STATES.none, 'scaleup') === true && !throwsS2(() => licenseSvc.requireFeatureIfLicensed('scaleup')), '无证：显+放行');
+        stubS2(STATES.standard); assert(navVisible(STATES.standard, 'scaleup') === false && throwsS2(() => licenseSvc.requireFeatureIfLicensed('scaleup')), '标准：隐+挡');
+      });
+      await t('S2-4 升级链 none→standard→enterprise→flagship：scaleup 服务+nav 逐态变化', () => {
+        const seq = ['none', 'standard', 'enterprise', 'flagship'];
+        const svc = [], nav = [];
+        for (const s of seq) { stubS2(STATES[s]); svc.push(throwsS2(() => licenseSvc.requireFeatureIfLicensed('scaleup')) ? '挡' : '放'); nav.push(navVisible(STATES[s], 'scaleup') ? '显' : '隐'); }
+        assertEq(svc.join('>'), '放>挡>挡>放', '服务层升级链');
+        assertEq(nav.join('>'), '显>隐>隐>显', 'nav 升级链');
+      });
+      await t('S2-5 降级链 flagship→enterprise→standard→none：服务层反向一致', () => {
+        const seq = ['flagship', 'enterprise', 'standard', 'none'];
+        const svc = [];
+        for (const s of seq) { stubS2(STATES[s]); svc.push(throwsS2(() => licenseSvc.requireFeatureIfLicensed('scaleup')) ? '挡' : '放'); }
+        assertEq(svc.join('>'), '放>挡>挡>放', '服务层降级链');
+      });
+      await t('S2-6 重启/刷新一致：同一 status 两次求值 nav 与服务判定不变', () => {
+        for (const s of Object.keys(STATES)) {
+          stubS2(STATES[s]);
+          const n1 = navVisible(STATES[s], 'doe'), n2 = navVisible(STATES[s], 'doe');
+          const c1 = throwsS2(() => licenseSvc.requireFeatureIfLicensed('doe')), c2 = throwsS2(() => licenseSvc.requireFeatureIfLicensed('doe'));
+          assertEq(n1, n2, `${s} nav 两次一致`); assertEq(c1, c2, `${s} 服务两次一致`);
+        }
+      });
+    } finally {
+      licenseSvc.getLicenseStatus = origGetStatusS2; // 复原，防污染后续/缓存
+    }
+    await t('S2-7 写 IPC 编译产物：doe/scaleup 写 handler 恒过 license 门（降级后不留写窗口）', () => {
+      const doeJs = fs.readFileSync(path.join(R, 'dist/main/ipc/doe.js'), 'utf8');
+      const scaleupJs = fs.readFileSync(path.join(R, 'dist/main/ipc/scaleup.js'), 'utf8');
+      assert((doeJs.match(/requireDoeLicense\(\)/g) || []).length >= 7, 'doe.js license 门调用应≥7（1 定义+6 handler）');
+      const suHandlers = (scaleupJs.match(/ipcMain\.handle\('scaleup:/g) || []).length;
+      assert((scaleupJs.match(/requireScaleupLicense\(\)/g) || []).length >= suHandlers, 'scaleup 每 handler 均过 license 门');
+    });
+  }
+
+  // ── S2-DOM 静态断言：ui-smoke.js 已含演示态/企业态 DOM 走查 ───────────────
+  await t('S2-DOM ui-smoke 已含演示态/企业态 DOM 走查（Sonnet 半边接线断言）', () => {
+    const smokeJs = fs.readFileSync(path.join(R, 'test/ui-smoke.js'), 'utf8');
+    assert(smokeJs.includes('runV52S2DomChecks'), 'ui-smoke 应含 runV52S2DomChecks 函数');
+    assert(smokeJs.includes('s2-demo-show'), '演示态显菜单断言点 s2-demo-show-*');
+    assert(smokeJs.includes('s2-enterprise-'), '企业态隐菜单断言点 s2-enterprise-*');
+    assert(smokeJs.includes('runV52S2DomChecks(win)'), 'runV52S2DomChecks 应在 main() 中调用');
+  });
+
   // ══ SMB3 Repository 纯化首刀（V5.2 B3：黄金批次对比派生迁 Service）══════
   section('SMB3 Repository 纯化首刀 (B3 · golden-batch)');
   {
@@ -8324,6 +8406,42 @@ app.whenReady().then(async () => {
         assert(block._delta_meta && block._delta_meta.some(m=>m.field_code === fc && m.cur === 125 && m.gold === 100 && m.delta === 25), '结构化 delta meta 应保留同坐标系原始差值');
       });
     }
+  }
+
+  // ══ SMR2 Renderer 首刀（V5.2 R2：page-process-graph 节点类型常量抽至 pg-node-types.js）══
+  section('SMR2 page-process-graph 节点类型常量抽取 (R2)');
+  {
+    const pgSrc   = fs.readFileSync(path.join(R, 'src/renderer/pages/page-process-graph.js'), 'utf8');
+    const ntSrc   = fs.readFileSync(path.join(R, 'src/renderer/pages/pg-node-types.js'), 'utf8');
+    const idxSrc  = fs.readFileSync(path.join(R, 'src/renderer/index.html'), 'utf8');
+
+    await t('R2-1 pg-node-types.js 包含全部六个常量定义', () => {
+      assert(ntSrc.includes('var _PG_NODE_SHAPES'), 'pg-node-types 应含 _PG_NODE_SHAPES');
+      assert(ntSrc.includes('var _PG_NODE_TYPE_LABELS'), 'pg-node-types 应含 _PG_NODE_TYPE_LABELS');
+      assert(ntSrc.includes('var _PG_NODE_TYPE_COLORS'), 'pg-node-types 应含 _PG_NODE_TYPE_COLORS');
+      assert(ntSrc.includes('var _PG_CYCLE_CAPABLE_TYPES'), 'pg-node-types 应含 _PG_CYCLE_CAPABLE_TYPES');
+      assert(ntSrc.includes('var _PG_STENCIL_GROUPS'), 'pg-node-types 应含 _PG_STENCIL_GROUPS');
+      assert(ntSrc.includes('var _PG_EDGE_COLORS'), 'pg-node-types 应含 _PG_EDGE_COLORS');
+    });
+    await t('R2-2 page-process-graph.js 已移除六个常量声明', () => {
+      ['var _PG_NODE_SHAPES', 'var _PG_NODE_TYPE_LABELS', 'var _PG_NODE_TYPE_COLORS',
+       'var _PG_CYCLE_CAPABLE_TYPES', 'var _PG_STENCIL_GROUPS', 'var _PG_EDGE_COLORS'].forEach(s => {
+        assert(!pgSrc.includes(s), `page-process-graph 不应再含 ${s} 声明`);
+      });
+    });
+    await t('R2-3 index.html 在 page-process-graph.js 前加载 pg-node-types.js', () => {
+      const ntIdx = idxSrc.indexOf('pg-node-types.js');
+      const pgIdx = idxSrc.indexOf('page-process-graph.js');
+      assert(ntIdx !== -1, 'index.html 应含 pg-node-types.js');
+      assert(pgIdx !== -1, 'index.html 应含 page-process-graph.js');
+      assert(ntIdx < pgIdx, 'pg-node-types.js 应在 page-process-graph.js 之前加载');
+    });
+    await t('R2-4 page-process-graph.js 仍保留 window.pg* 全局 API 兼容（不破坏已有接口）', () => {
+      assert(pgSrc.includes('window.pgToggleFlowAnim'), '仍含 pgToggleFlowAnim');
+      assert(pgSrc.includes('window.pgEnterEditMode'), '仍含 pgEnterEditMode');
+      assert(pgSrc.includes('window.pgSaveChanges'), '仍含 pgSaveChanges');
+      assert(pgSrc.includes('window.pgZoomIn'), '仍含 pgZoomIn');
+    });
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
