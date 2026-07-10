@@ -66,10 +66,13 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
           + ' —— 已跳过全局唯一索引创建以避免启动阻断；应用层阻断仍生效，'
           + '请手动解绑重复绑定后执行 `CREATE UNIQUE INDEX idx_node_metrics_field ON cp_graph_node_metrics(field_code)` 启用 DB 层约束。'
         );
+        // V-2（M3）：把"因脏数据跳过唯一索引"从一次性 warn 升级为持久化标记，供迁移后 verify 与运维可见。
+        _setMigrationSetting(db, PENDING_UNIQUE_INDEX_SETTING, dups.map(d => `${d.field_code}(${d.nodes})`).join('、'));
         return; // 保留原非唯一索引，优雅降级
       }
       db.exec('DROP INDEX IF EXISTS idx_node_metrics_field');
       db.exec('CREATE UNIQUE INDEX idx_node_metrics_field ON cp_graph_node_metrics(field_code)');
+      _setMigrationSetting(db, PENDING_UNIQUE_INDEX_SETTING, null); // 索引已建，清除待办标记
     },
   },
   {
@@ -386,6 +389,137 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
 ];
 
 /**
+ * 迁移专属错误（V5.2 M2 / 审计 R-1）：标记「版本化迁移执行失败」，供 `initDatabase` 区分——
+ * 迁移失败必须**硬停并保留原库**，绝不可掉进 fallback 空库路径（会孤儿化真实数据）。
+ */
+export class MigrationError extends Error {
+  constructor(message: string, public readonly cause?: unknown) {
+    super(message);
+    this.name = 'MigrationError';
+  }
+}
+
+/**
+ * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。
+ * 供升级前快照（M2）判断「是否有待迁移包」与迁移后版本终检（M3）复用。
+ */
+export const LATEST_MIGRATION_VERSION: number =
+  VERSIONED_MIGRATIONS.length > 0
+    ? VERSIONED_MIGRATIONS[VERSIONED_MIGRATIONS.length - 1].version
+    : LEGACY_BASELINE_VERSION;
+
+/**
+ * dry-run 预览（审计 D-1 最小实现）：给定当前 user_version，返回将要应用的迁移包（**不执行**）。
+ * 升级前快照与后续 M4 演练脚本复用，避免「要知道会跑哪些包只能真跑一遍」。
+ */
+export function getMigrationPlan(currentVersion: number): Array<{ version: number; label: string }> {
+  return VERSIONED_MIGRATIONS
+    .filter(m => m.version > currentVersion)
+    .map(m => ({ version: m.version, label: m.label }));
+}
+
+/** V-2（M3）：v3 全局唯一索引因历史脏数据被跳过时的持久化标记键（app_settings）。 */
+const PENDING_UNIQUE_INDEX_SETTING = 'migration_pending__unique_idx_node_metrics_field';
+
+/**
+ * 安全写迁移标记到 app_settings（advisory，不阻断迁移主体）。value=null 删除。
+ * app_settings 若尚未建表（极早期）则静默跳过。
+ */
+function _setMigrationSetting(db: Database.Database, key: string, value: string | null): void {
+  try {
+    const exists = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='app_settings'"
+    ).get();
+    if (!exists) return;
+    if (value === null) {
+      db.prepare('DELETE FROM app_settings WHERE setting_key = ?').run(key);
+    } else {
+      db.prepare(
+        `INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, datetime('now'))
+         ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at`
+      ).run(key, value);
+    }
+  } catch { /* advisory：标记写失败不阻断迁移 */ }
+}
+
+/**
+ * 迁移后哨兵表（存在性检查）：核心表 + 各波次代表性迁移表，缺一即视为结构漂移。
+ * ⚠ 不含 idx_node_metrics_field 唯一索引——它在存量脏库上会被 v3 优雅降级跳过（合法），不能当硬指标。
+ */
+const POST_MIGRATION_SENTINEL_TABLES = [
+  'analysis_tasks', 'recommendations', 'field_classification', 'app_settings', 'audit_logs',
+  'cp_graph_nodes', 'cp_graph_node_metrics', 'decision_snapshots',
+  'moc_requests', 'doe_campaigns', // v13 / v10：证版本化迁移确已落地
+];
+
+/**
+ * M3 迁移后校验（审计 V-1/V-2/V-3）：所有迁移应用完毕后运行。
+ * - **版本终检**：user_version 应 == LATEST（< 视为迁移未完成→硬停；> 视为降级→仅告警不阻断）。
+ * - **哨兵表存在性**（总是跑，廉价）：缺失 → 硬停。
+ * - **结构完整性**（仅当本次确有迁移应用 `appliedAny`，避免每次启动全库扫描）：
+ *   `integrity_check != ok` → 硬停；`foreign_key_check` 命中 → **仅告警**（不阻断——避免存量孤儿数据 brick 现装机）。
+ * 任何硬停都抛 `MigrationError`，复用 M2 的 `initDatabase` 硬停链路（不落 fallback 空库、原库不动）。
+ */
+export function verifyPostMigration(database: Database.Database, appliedAny: boolean): void {
+  const version = database.pragma('user_version', { simple: true }) as number;
+  if (version < LATEST_MIGRATION_VERSION) {
+    throw new MigrationError(
+      `[DB Migration Verify] 迁移未达最新版本：库在 v${version}，应为 v${LATEST_MIGRATION_VERSION}（迁移可能中断）`
+    );
+  }
+  if (version > LATEST_MIGRATION_VERSION) {
+    log.warn(
+      `[DB Migration Verify] 库版本 v${version} 高于本程序已知最新 v${LATEST_MIGRATION_VERSION}`
+      + `——疑似被更新版本写过的库由旧程序打开（降级），继续运行但 schema 可能未被完全识别。`
+    );
+  }
+
+  const missing = POST_MIGRATION_SENTINEL_TABLES.filter(tbl =>
+    !database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(tbl)
+  );
+  if (missing.length > 0) {
+    throw new MigrationError(
+      `[DB Migration Verify] 迁移后关键表缺失（结构漂移）：${missing.join('、')}`
+    );
+  }
+
+  // V-2：若 v3 全局唯一索引仍处"因脏数据跳过"态，明确告警（不阻断）。
+  try {
+    const row = database.prepare(
+      'SELECT setting_value FROM app_settings WHERE setting_key = ?'
+    ).get(PENDING_UNIQUE_INDEX_SETTING) as { setting_value: string } | undefined;
+    if (row?.setting_value) {
+      log.warn(
+        `[DB Migration Verify] 全局唯一索引 idx_node_metrics_field 仍未建立（历史跨节点重复 field_code：${row.setting_value}）。`
+        + `应用层阻断仍生效；解绑重复后可手动 CREATE UNIQUE INDEX 补建以清除本标记。`
+      );
+    }
+  } catch { /* 标记查询失败不影响校验结论 */ }
+
+  if (!appliedAny) return; // 本次无迁移应用：跳过昂贵的全库扫描
+
+  const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;
+  if (integrity !== 'ok') {
+    throw new MigrationError(
+      `[DB Migration Verify] 迁移后 integrity_check 未通过：${String(integrity).slice(0, 200)}`
+    );
+  }
+
+  try {
+    const fk = database.pragma('foreign_key_check') as Array<{ table?: string }>;
+    if (Array.isArray(fk) && fk.length > 0) {
+      const tables = Array.from(new Set(fk.map(v => v.table).filter(Boolean))).slice(0, 8).join('、');
+      log.warn(
+        `[DB Migration Verify] foreign_key_check 命中 ${fk.length} 处外键孤儿（表：${tables}）`
+        + `——多为存量历史数据，不阻断启动；建议后续数据清理。`
+      );
+    }
+  } catch (e) {
+    log.warn(`[DB Migration Verify] foreign_key_check 执行异常（跳过，不阻断）：${(e as Error).message}`);
+  }
+}
+
+/**
  * 基线第一遍（createAllTables 的第一步，主 schema CREATE 之前）：
  * 存量库在此补列/改造旧表。此时不 stamp——部分列只存在于基线数组的 ALTER 中
  * （主 CREATE 块没有），全新库须等主 CREATE 建完表后由第二遍
@@ -418,31 +552,53 @@ export function migrateOldTables(database: Database.Database): void {
  */
 export function finalizeMigrationBaseline(database: Database.Database): void {
   let currentVersion = database.pragma('user_version', { simple: true }) as number;
+  let appliedAny = false;
 
   if (currentVersion < LEGACY_BASELINE_VERSION) {
-    database.transaction(() => {
-      runLegacyBaseline(database, true);
-      database.pragma(`user_version = ${LEGACY_BASELINE_VERSION}`);
-    })();
+    try {
+      database.transaction(() => {
+        runLegacyBaseline(database, true);
+        database.pragma(`user_version = ${LEGACY_BASELINE_VERSION}`);
+      })();
+    } catch (e) {
+      // 基线 stamp 失败同样属迁移失败：包成 MigrationError，让启动层硬停、保留原库（R-1）。
+      throw new MigrationError(
+        `[DB Migration] legacy 基线 stamp v${LEGACY_BASELINE_VERSION} 失败，已回滚：${(e as Error).message}`,
+        e
+      );
+    }
     currentVersion = LEGACY_BASELINE_VERSION;
+    appliedAny = true;
   }
 
   for (const m of VERSIONED_MIGRATIONS) {
     if (m.version <= currentVersion) continue;
     if (m.version !== currentVersion + 1) {
-      throw new Error(
+      throw new MigrationError(
         `[DB Migration] 迁移版本不连续：库在 v${currentVersion}，下一包却是 v${m.version}（${m.label}）`
       );
     }
-    // 每包独立事务：失败整包回滚、user_version 不前进，异常上抛阻止半迁移库继续运行
-    database.transaction(() => {
-      for (const sql of m.statements) database.exec(sql);
-      if (m.run) m.run(database);
-      database.pragma(`user_version = ${m.version}`);
-    })();
+    // 每包独立事务：失败整包回滚、user_version 不前进。
+    // R-1：任何失败都包成 MigrationError 上抛，阻止半迁移库继续运行、并让 initDatabase 硬停（不落 fallback 空库）。
+    try {
+      database.transaction(() => {
+        for (const sql of m.statements) database.exec(sql);
+        if (m.run) m.run(database);
+        database.pragma(`user_version = ${m.version}`);
+      })();
+    } catch (e) {
+      throw new MigrationError(
+        `[DB Migration] 应用 v${m.version}（${m.label}）失败，已回滚该包、user_version 仍为 v${currentVersion}：${(e as Error).message}`,
+        e
+      );
+    }
     currentVersion = m.version;
+    appliedAny = true;
     log.info(`[DB Migration] 已应用 v${m.version}：${m.label}`);
   }
+
+  // M3：迁移后校验（版本终检 + 哨兵表 + 结构完整性）。失败抛 MigrationError → initDatabase 硬停。
+  verifyPostMigration(database, appliedAny);
 }
 
 /**

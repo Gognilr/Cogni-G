@@ -1,0 +1,503 @@
+{
+  "date": "2026-07-10",
+  "scale": {
+    "renderer": {
+      "files": 36,
+      "lines": 42247
+    },
+    "rendererLocales": {
+      "files": 1,
+      "lines": 6949
+    },
+    "main": {
+      "files": 55,
+      "lines": 17933
+    },
+    "ipc": {
+      "files": 37,
+      "lines": 10674
+    },
+    "services": {
+      "files": 67,
+      "lines": 30622
+    },
+    "repositories": {
+      "files": 21,
+      "lines": 6796
+    },
+    "ml": {
+      "files": 15,
+      "lines": 5315
+    },
+    "test": {
+      "files": 22,
+      "lines": 11388
+    }
+  },
+  "topFiles": [
+    {
+      "file": "test/run-tests.js",
+      "lines": 7867
+    },
+    {
+      "file": "src/renderer/pages/page-process-graph.js",
+      "lines": 6654
+    },
+    {
+      "file": "src/renderer/pages/page-ml-monitor.js",
+      "lines": 4663
+    },
+    {
+      "file": "src/renderer/pages/page-task-data-editor.js",
+      "lines": 4640
+    },
+    {
+      "file": "src/renderer/app.js",
+      "lines": 2967
+    },
+    {
+      "file": "src/renderer/pages/page-audit-center.js",
+      "lines": 2533
+    },
+    {
+      "file": "src/renderer/pages/page-data-gateway.js",
+      "lines": 2384
+    },
+    {
+      "file": "src/services/desensitization-pipeline.ts",
+      "lines": 2274
+    },
+    {
+      "file": "src/renderer/pages/page-task-center.js",
+      "lines": 2117
+    },
+    {
+      "file": "ml/engines/training.py",
+      "lines": 2107
+    },
+    {
+      "file": "src/services/external-model-call-service.ts",
+      "lines": 2099
+    },
+    {
+      "file": "src/renderer/pages/page-decision-center.js",
+      "lines": 1999
+    },
+    {
+      "file": "src/renderer/pages/page-economics-center.js",
+      "lines": 1939
+    },
+    {
+      "file": "src/main/db-migrations.ts",
+      "lines": 1836
+    },
+    {
+      "file": "src/services/historian-import-service.ts",
+      "lines": 1804
+    }
+  ],
+  "topFunctions": [
+    {
+      "file": "src/main/ipc/ml.ts",
+      "name": "registerMlHandlers",
+      "line": 188,
+      "length": 1486
+    },
+    {
+      "file": "src/main/db-migrations.ts",
+      "name": "runLegacyBaseline",
+      "line": 454,
+      "length": 1309
+    },
+    {
+      "file": "src/services/external-model-call-service.ts",
+      "name": "callExternalModel",
+      "line": 160,
+      "length": 1264
+    },
+    {
+      "file": "src/main/ipc/graph.ts",
+      "name": "registerGraphHandlers",
+      "line": 11,
+      "length": 864
+    },
+    {
+      "file": "ml/engines/training.py",
+      "name": "_train_worker",
+      "line": 747,
+      "length": 849
+    },
+    {
+      "file": "src/main/db-schema.ts",
+      "name": "createCoreSchema",
+      "line": 4,
+      "length": 704
+    },
+    {
+      "file": "src/main/ipc/econ.ts",
+      "name": "registerEconHandlers",
+      "line": 223,
+      "length": 675
+    },
+    {
+      "file": "src/main/ipc/phase8.ts",
+      "name": "registerPhase8Handlers",
+      "line": 27,
+      "length": 647
+    },
+    {
+      "file": "src/main/ipc/audit.ts",
+      "name": "registerAuditHandlers",
+      "line": 23,
+      "length": 585
+    },
+    {
+      "file": "src/main/ipc/process.ts",
+      "name": "registerProcessHandlers",
+      "line": 10,
+      "length": 555
+    },
+    {
+      "file": "src/main/ipc/system.ts",
+      "name": "registerSystemHandlers",
+      "line": 22,
+      "length": 496
+    },
+    {
+      "file": "src/services/industry-pack-service.ts",
+      "name": "importPack",
+      "line": 302,
+      "length": 446
+    },
+    {
+      "file": "src/main/ipc/historian.ts",
+      "name": "registerHistorianHandlers",
+      "line": 23,
+      "length": 423
+    },
+    {
+      "file": "src/services/desensitization-pipeline.ts",
+      "name": "restore",
+      "line": 673,
+      "length": 395
+    },
+    {
+      "file": "ml/engines/reverse.py",
+      "name": "infer",
+      "line": 133,
+      "length": 348
+    },
+    {
+      "file": "src/main/ipc/rule.ts",
+      "name": "registerRuleHandlers",
+      "line": 17,
+      "length": 326
+    },
+    {
+      "file": "src/renderer/pages/page-audit-center.js",
+      "name": "renderAuditCenter",
+      "line": 208,
+      "length": 319
+    },
+    {
+      "file": "src/services/rule-engine-service.ts",
+      "name": "evaluateGlobalConstraints",
+      "line": 144,
+      "length": 310
+    },
+    {
+      "file": "src/main/ipc/dashboard.ts",
+      "name": "registerDashboardHandlers",
+      "line": 49,
+      "length": 290
+    },
+    {
+      "file": "src/main/ipc/task.ts",
+      "name": "registerTaskHandlers",
+      "line": 17,
+      "length": 249
+    }
+  ],
+  "ipc": {
+    "totalHandlers": 532,
+    "filesWithHandlers": 36,
+    "top": [
+      {
+        "file": "src/main/ipc/audit.ts",
+        "handlers": 49
+      },
+      {
+        "file": "src/main/ipc/graph.ts",
+        "handlers": 47
+      },
+      {
+        "file": "src/main/ipc/ml.ts",
+        "handlers": 46
+      },
+      {
+        "file": "src/main/ipc/process.ts",
+        "handlers": 40
+      },
+      {
+        "file": "src/main/ipc/econ.ts",
+        "handlers": 35
+      },
+      {
+        "file": "src/main/ipc/phase8.ts",
+        "handlers": 35
+      },
+      {
+        "file": "src/main/ipc/rule.ts",
+        "handlers": 32
+      },
+      {
+        "file": "src/main/ipc/historian.ts",
+        "handlers": 31
+      },
+      {
+        "file": "src/main/ipc/system.ts",
+        "handlers": 25
+      },
+      {
+        "file": "src/main/ipc/auth.ts",
+        "handlers": 24
+      },
+      {
+        "file": "src/main/ipc/model.ts",
+        "handlers": 22
+      },
+      {
+        "file": "src/main/ipc/prompt.ts",
+        "handlers": 18
+      },
+      {
+        "file": "src/main/ipc/task.ts",
+        "handlers": 17
+      },
+      {
+        "file": "src/main/ipc/scaleup.ts",
+        "handlers": 13
+      },
+      {
+        "file": "src/main/ipc/cycles.ts",
+        "handlers": 9
+      }
+    ]
+  },
+  "repositorySql": [
+    {
+      "file": "src/repositories/task-repository.ts",
+      "prepares": 86,
+      "maxSqlLines": 9
+    },
+    {
+      "file": "src/repositories/process-repository.ts",
+      "prepares": 78,
+      "maxSqlLines": 15
+    },
+    {
+      "file": "src/repositories/audit-repository.ts",
+      "prepares": 64,
+      "maxSqlLines": 13
+    },
+    {
+      "file": "src/repositories/graph-repository.ts",
+      "prepares": 53,
+      "maxSqlLines": 29
+    },
+    {
+      "file": "src/repositories/rule-repository.ts",
+      "prepares": 30,
+      "maxSqlLines": 7
+    },
+    {
+      "file": "src/repositories/recommendation-repository.ts",
+      "prepares": 18,
+      "maxSqlLines": 14
+    },
+    {
+      "file": "src/repositories/prompt-template-repository.ts",
+      "prepares": 17,
+      "maxSqlLines": 13
+    },
+    {
+      "file": "src/repositories/settings-repository.ts",
+      "prepares": 15,
+      "maxSqlLines": 6
+    },
+    {
+      "file": "src/repositories/distillation-corpus-repository.ts",
+      "prepares": 14,
+      "maxSqlLines": 22
+    },
+    {
+      "file": "src/repositories/cycle-repository.ts",
+      "prepares": 11,
+      "maxSqlLines": 2
+    },
+    {
+      "file": "src/repositories/user-repository.ts",
+      "prepares": 10,
+      "maxSqlLines": 2
+    },
+    {
+      "file": "src/repositories/outbound-security-repository.ts",
+      "prepares": 9,
+      "maxSqlLines": 14
+    },
+    {
+      "file": "src/repositories/golden-batch-repository.ts",
+      "prepares": 8,
+      "maxSqlLines": 10
+    },
+    {
+      "file": "src/repositories/local-knowledge-repository.ts",
+      "prepares": 8,
+      "maxSqlLines": 6
+    },
+    {
+      "file": "src/repositories/event-repository.ts",
+      "prepares": 7,
+      "maxSqlLines": 7
+    },
+    {
+      "file": "src/repositories/ai-inference-lineage-repository.ts",
+      "prepares": 6,
+      "maxSqlLines": 8
+    },
+    {
+      "file": "src/repositories/industrial-limits-repository.ts",
+      "prepares": 6,
+      "maxSqlLines": 10
+    },
+    {
+      "file": "src/repositories/desens-uuid-map-repository.ts",
+      "prepares": 5,
+      "maxSqlLines": 5
+    },
+    {
+      "file": "src/repositories/dimension-registry-repository.ts",
+      "prepares": 3,
+      "maxSqlLines": 2
+    },
+    {
+      "file": "src/repositories/routing-policy-repository.ts",
+      "prepares": 3,
+      "maxSqlLines": 23
+    },
+    {
+      "file": "src/repositories/index.ts",
+      "prepares": 0,
+      "maxSqlLines": 0
+    }
+  ],
+  "rendererResiduals": {
+    "totals": {
+      "inlineEvents": 1186,
+      "innerHTML": 592,
+      "hexColors": 864
+    },
+    "top": [
+      {
+        "file": "src/renderer/pages/page-ml-monitor.js",
+        "inlineEvents": 92,
+        "innerHTML": 151,
+        "hexColors": 100
+      },
+      {
+        "file": "src/renderer/pages/page-process-graph.js",
+        "inlineEvents": 186,
+        "innerHTML": 53,
+        "hexColors": 373
+      },
+      {
+        "file": "src/renderer/pages/page-task-data-editor.js",
+        "inlineEvents": 150,
+        "innerHTML": 33,
+        "hexColors": 66
+      },
+      {
+        "file": "src/renderer/pages/page-settings.js",
+        "inlineEvents": 66,
+        "innerHTML": 59,
+        "hexColors": 12
+      },
+      {
+        "file": "src/renderer/pages/page-audit-center.js",
+        "inlineEvents": 91,
+        "innerHTML": 29,
+        "hexColors": 37
+      },
+      {
+        "file": "src/renderer/pages/page-data-gateway.js",
+        "inlineEvents": 61,
+        "innerHTML": 53,
+        "hexColors": 43
+      },
+      {
+        "file": "src/renderer/pages/page-economics-center.js",
+        "inlineEvents": 68,
+        "innerHTML": 40,
+        "hexColors": 0
+      },
+      {
+        "file": "src/renderer/pages/page-task-center.js",
+        "inlineEvents": 79,
+        "innerHTML": 13,
+        "hexColors": 104
+      },
+      {
+        "file": "src/renderer/pages/page-rules-center.js",
+        "inlineEvents": 53,
+        "innerHTML": 7,
+        "hexColors": 10
+      },
+      {
+        "file": "src/renderer/app.js",
+        "inlineEvents": 31,
+        "innerHTML": 18,
+        "hexColors": 17
+      },
+      {
+        "file": "src/renderer/pages/page-decision-center.js",
+        "inlineEvents": 39,
+        "innerHTML": 8,
+        "hexColors": 30
+      },
+      {
+        "file": "src/renderer/pages/page-model-config.js",
+        "inlineEvents": 26,
+        "innerHTML": 21,
+        "hexColors": 8
+      },
+      {
+        "file": "src/renderer/pages/page-backup.js",
+        "inlineEvents": 24,
+        "innerHTML": 18,
+        "hexColors": 0
+      },
+      {
+        "file": "src/renderer/pages/page-case-review.js",
+        "inlineEvents": 28,
+        "innerHTML": 7,
+        "hexColors": 1
+      },
+      {
+        "file": "src/renderer/pages/page-scaleup-center.js",
+        "inlineEvents": 17,
+        "innerHTML": 17,
+        "hexColors": 6
+      }
+    ]
+  },
+  "designLintBaseline": {
+    "version": 1,
+    "description": "2026-07-10 H7 baseline. Each finding category may only decrease unless this file is deliberately reviewed and updated.",
+    "counts": {
+      "barePxFont": 46,
+      "hardcodedColor": 233,
+      "unescapedInterp": 159,
+      "inlineEventInterp": 132
+    }
+  }
+}

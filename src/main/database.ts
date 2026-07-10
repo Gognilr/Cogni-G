@@ -11,7 +11,10 @@ import {
   seedSubstanceMolarMass, seedFieldTypeDimensions,
   seedBuiltinCarbonFactors, seedBuiltinCycleTypeDefs,
 } from './db-seeds-platform';
-import { migrateOldTables, finalizeMigrationBaseline } from './db-migrations';
+import {
+  migrateOldTables, finalizeMigrationBaseline,
+  MigrationError, LATEST_MIGRATION_VERSION, getMigrationPlan,
+} from './db-migrations';
 import { createCoreSchema } from './db-schema';
 import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from './db-seeds-demo';
 import { makeLogger } from './logger';
@@ -176,6 +179,38 @@ function guardDatabaseHealth(dbPath: string): void {
   }
 }
 
+/**
+ * V5.2 M2（审计 B-1）：存量库升级前专属快照。
+ * 仅当库已完成基线（user_version≥1）且注册表有更高版本待应用时触发，在迁移执行**前**落一份
+ * 带 `from→to` 版本标签、**独立于滚动池、不被 5 份轮转清理**的快照（文件名前缀 `pre-upgrade-`，
+ * 而滚动清理只匹配 `snapshot-` 前缀）。
+ * 失败**不吞错**（审计 R-2/M2 验收：保留现场日志与备份路径）——抛 MigrationError 让启动硬停、
+ * 拒绝在"无升级前备份"的情况下执行破坏性迁移，原库保持不动。
+ */
+function _takePreUpgradeSnapshot(
+  database: Database.Database, dbPath: string, fromVersion: number, toVersion: number,
+): void {
+  const dir = _dbSnapshotDir(dbPath);
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const target = path.join(dir, `pre-upgrade-v${fromVersion}-to-v${toVersion}-${ts}.db`);
+  try {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    // VACUUM INTO 产出一致单文件快照（自动合并 WAL）；用已开连接即可。
+    database.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+    const plan = getMigrationPlan(fromVersion).map(p => `v${p.version}`).join(',');
+    log.info(
+      `[DB Migration] 升级前快照已生成：${path.basename(target)}`
+      + `（v${fromVersion}→v${toVersion}，待应用 ${plan}；独立保留、不参与滚动轮转）`
+    );
+  } catch (e) {
+    const msg =
+      `[DB Migration] 升级前快照生成失败，拒绝在无备份下执行 v${fromVersion}→v${toVersion} 迁移。`
+      + `目标路径=${target}；原因=${(e as Error).message}`;
+    log.error(msg);
+    throw new MigrationError(msg, e);
+  }
+}
+
 export function initDatabase(dbPath?: string): Database.Database {
   const resolvedPath = dbPath || getDatabasePath();
   try {
@@ -192,9 +227,20 @@ export function initDatabase(dbPath?: string): Database.Database {
     // 并发防护：ML 子进程训练读特征与主进程写库可能撞锁；busy_timeout 让写方等待而非
     // 立刻抛 SQLITE_BUSY（WAL 下写串行）。5s 足够覆盖单次事务，超时才报错。
     db.pragma('busy_timeout = 5000');
+    // M2：存量库（v1+）在版本化迁移执行前落带版本标签的升级前快照；全新库 / 无待迁移包时跳过。
+    const preVersion = db.pragma('user_version', { simple: true }) as number;
+    if (preVersion >= 1 && LATEST_MIGRATION_VERSION > preVersion) {
+      _takePreUpgradeSnapshot(db, resolvedPath, preVersion, LATEST_MIGRATION_VERSION);
+    }
     createAllTables(db);
     return db;
   } catch (err) {
+    // R-1 修复：迁移失败必须硬停并**保留原库**，绝不掉进 fallback 空库（会孤儿化真实数据、静默掩盖故障）。
+    if (err instanceof MigrationError) {
+      log.error(`[DB] 数据库迁移失败，已中止启动（原库保持不动，未创建 fallback 空库）：${err.message}`);
+      try { if (db) db.close(); } catch { /* ignore */ }
+      throw err;
+    }
     log.error(`Failed to init database at ${resolvedPath}: ${err}`);
     const fallbackPath = path.join(process.cwd(), 'chemical-decision.db');
     if (fallbackPath !== resolvedPath) {

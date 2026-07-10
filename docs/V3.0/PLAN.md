@@ -4079,3 +4079,15 @@ X6 物料流边「蚂蚁线」方向动画，示意工艺流向（流向天然�
 - 贯穿：位号映射字段下拉、稳态识别(detect)、稳态列表(listWindows)、稳态摘要字典、化验字典兜底全部按 `dict.listFields(_, _dgProcess)`；时滞配对预览按字段工艺客户端过滤展示（后端仍按字段各自路由入池）。
 
 **测试**：run-tests.js 加 S62 段 5 项（schema/分区识别隔离/指定工艺+listWindows过滤/回填）。回归 **447/0/3**、tsc **0**、新增 i18n 1 条（工艺范围 tooltip；'全部工艺'/'工艺范围'已存在）。
+
+#### 2026-07-10 · ML 命名根因簇收口·#1/#13/#26 ML 在线实测验证（Opus）
+
+**背景**：2026-06-29 批次2 的 #1 收益矩阵值空 / #13 目标反算全未训练 / #26 机理发现同属「ML 字段命名不一致」根因簇（数据池裸名 vs 字段字典命名空间码）。06-29 已用真实 field_code 重训 needle_coke 模型（脚本 `tools/seeds/retrain_needle_coke_realcodes.py`），三项挂 🔄「重训完成待验」，缺 ML 在线端到端核实。本次开 ml_server 在线逐一实测坐实。
+
+**验证环境**：`ml/.venv/Scripts/python.exe server.py`（17765，空 token 免鉴权），直叩 REST 端点，needle_coke 模型 20 特征（6 原料+14 过程）/5 真实码目标/data_pool 400 条，schema 与字段字典完全对齐。
+
+- **#1 收益矩阵**：`/predict` 传嵌套六层包（layer2 原料 + layer3 过程 metrics.actual_value，与 `ml.ts:1227` 收益矩阵扰动契约一致），返回 5 目标真实预测值（true_density 2.15/cte 1.80/sulfur 0.58/crystallite 39.6/light_hc 0.79，非退化中位数）。扰动 calcination_temp+80、recycle_ratio+0.5 → **5/5 目标响应**（crystallite Δ+6.97、cte Δ−0.155、true_density Δ+0.0079…）→ 收益矩阵 cell 必非零。同步坐实 B3-4。
+- **#13 目标反算**：`/train_status` model_loaded=true + 5 真实码目标（旧「全未训练」根因=UI 用命名空间码、模型目标是裸名，现已一致）。`/reverse_infer`（DE，双目标 true_density=2.16 / cte=1.5）收敛：predicted_at_optimum true_density 2.16→2.16、cte 1.5→1.4997，optimization_loss=1e-5，20 特征 recommendations 齐全（含 bound/baseline/deviation）。
+- **#26 机理发现**：`/discover_correlations` n=400 过 100 门控，cte/sulfur/true_density 三目标均返回真实符号公式（LassoLarsIC BIC/AIC/top2 候选，sulfur cv_r2=0.976、cte cv_r2=0.556；项含 `rm_fcc_slurry_sulfur/calcination_temp`、`rm_fcc_slurry_sulfur*h101_outlet_temp`、`calcination_temp*density_20` 等多样组合），旧「建议工况恒 density_20 / 选任何字段暂无历史数据」症状消除。
+
+**结论**：命名根因簇三项全部收口。V3.0「九、2026-06-29 批次2」34 项已全绿。验证仅走 ML REST 端点，未改代码；模型双目录（脚本模式 `ml/models/` + exe 模式 `ml/dist/ml_server/_internal/models/`）06-29 已同步。

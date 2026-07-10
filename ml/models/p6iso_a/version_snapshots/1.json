@@ -1,8 +1,8 @@
 {
   "version_id": 1,
-  "trained_at": "2026-07-10T00:31:47.710846+00:00",
+  "trained_at": "2026-07-10T05:12:20.097918+00:00",
   "source": "json_samples",
-  "pool_sha256": "c4989b724591fb9495b955111f4eb3fdb8beb719031e721d40b84476a9693b84",
+  "pool_sha256": "69ec83c2d3efa575daca617f4d5b77206bfebaad478bc1ce190f23aee894ab45",
   "sample_count": 40,
   "sample_ids": [
     {

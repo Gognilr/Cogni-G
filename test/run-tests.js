@@ -7834,6 +7834,122 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
+  section('SM2 迁移升级可靠性 (M2)');
+  {
+    const mig = require(path.join(R,'dist/main/db-migrations'));
+    const BetterSqlite = require('better-sqlite3');
+    const LATEST = mig.LATEST_MIGRATION_VERSION;
+
+    // —— 纯函数（dry-run 预览 D-1 / 版本常量 / 错误类型）——
+    await t('LATEST_MIGRATION_VERSION ≥ 16 且为整数', ()=>assert(Number.isInteger(LATEST)&&LATEST>=16,`latest=${LATEST}`));
+    await t('getMigrationPlan(latest)=空', ()=>assertEq(mig.getMigrationPlan(LATEST).length,0));
+    await t('getMigrationPlan(latest-1) 恰含最新包', ()=>{ const p=mig.getMigrationPlan(LATEST-1); assertEq(p.length,1); assertEq(p[0].version,LATEST); });
+    await t('getMigrationPlan(0) 覆盖全部 v2+ 且升序', ()=>{ const p=mig.getMigrationPlan(0); assertGt(p.length,0); assertEq(p[0].version,2); assertEq(p[p.length-1].version,LATEST); });
+    await t('MigrationError 是 Error 子类且 name 正确', ()=>{ const e=new mig.MigrationError('x'); assert(e instanceof Error); assertEq(e.name,'MigrationError'); });
+
+    // —— 主库应已迁到最新版，再次 finalize 幂等（no-op、不抛错、版本不变）——
+    await t('主库 user_version = LATEST', ()=>assertEq(db.pragma('user_version',{simple:true}),LATEST));
+    await t('finalizeMigrationBaseline 幂等', ()=>{ mig.finalizeMigrationBaseline(db); assertEq(db.pragma('user_version',{simple:true}),LATEST); });
+
+    // 造 fixture：把主库 VACUUM INTO 出干净单文件（v=LATEST）
+    const fixDir = path.join(testDir,'m2fix');
+    fs.mkdirSync(fixDir,{recursive:true});
+    const baseFix = path.join(fixDir,'base.db');
+    db.exec(`VACUUM INTO '${baseFix.replace(/'/g,"''")}'`);
+
+    // —— 场景1（B-1 升级前快照 + happy path 重迁）——
+    // 把 v16 的列 DROP 掉、user_version 回退到 LATEST-1 → 存量库"待升级"态
+    const s1 = path.join(fixDir,'s1.db');
+    fs.copyFileSync(baseFix,s1);
+    { const d=new BetterSqlite(s1);
+      try{ d.exec('ALTER TABLE graph_snapshots DROP COLUMN prev_sha256'); }catch(_){ /* 若无此列亦可 */ }
+      d.pragma(`user_version = ${LATEST-1}`); d.close(); }
+    let s1snapOk=false, s1err=null;
+    try{
+      dbMod.initDatabase(s1);                 // 触发升级前快照 + 重迁到 LATEST
+      const d2=dbMod.getDatabase();
+      const ver=d2.pragma('user_version',{simple:true});
+      const snapDir=path.join(fixDir,'db-snapshots');
+      const snaps=fs.existsSync(snapDir)?fs.readdirSync(snapDir):[];
+      const pre=snaps.filter(f=>f.startsWith(`pre-upgrade-v${LATEST-1}-to-v${LATEST}-`)&&f.endsWith('.db'));
+      const col=d2.prepare("PRAGMA table_info(graph_snapshots)").all().some(r=>r.name==='prev_sha256');
+      s1snapOk = ver===LATEST && pre.length===1 && col;
+    }catch(e){ s1err=e; }
+    await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+列补回'); });
+
+    // —— 场景2（R-1 硬停）——
+    // user_version 回退到 LATEST-1 但保留 v16 列 → 重迁 ALTER 撞"duplicate column" → MigrationError
+    const s2 = path.join(fixDir,'s2.db');
+    fs.copyFileSync(baseFix,s2);
+    { const d=new BetterSqlite(s2); d.pragma(`user_version = ${LATEST-1}`); d.close(); }
+    const fallbackFile=path.join(process.cwd(),'chemical-decision.db');
+    const fallbackPre=fs.existsSync(fallbackFile);
+    let threw=null;
+    try{ dbMod.initDatabase(s2); }catch(e){ threw=e; }
+    await t('场景2 迁移失败抛 MigrationError（不落 fallback 空库）',()=>{
+      assertNotNull(threw,'应抛错而非静默 fallback');
+      assertEq(threw.name,'MigrationError','错误类型');
+      assert(fallbackPre || !fs.existsSync(fallbackFile),'不得在 cwd 新建 fallback 空库');
+    });
+    await t('场景2 失败后 fixture user_version 未前进（整包回滚）',()=>{
+      const d=new BetterSqlite(s2); const v=d.pragma('user_version',{simple:true}); d.close();
+      assertEq(v,LATEST-1,'版本应仍为回退值');
+    });
+
+    // 复原主库单例（前两次 initDatabase 已把全局 db 指向 fixture / 关闭）
+    try{ db = dbMod.initDatabase(path.join(testDir,'gongzhice.db')); }catch(e){ console.log(`${C.yellow}⚠ SM2 复原主库失败: ${e.message}${C.reset}`); }
+  }
+
+  // ══ SM3 迁移后校验（V5.2 M3：integrity/哨兵表/版本终检）══════════════════════
+  section('SM3 迁移后校验 (M3)');
+  {
+    const mig = require(path.join(R,'dist/main/db-migrations'));
+    const BetterSqlite = require('better-sqlite3');
+    const LATEST = mig.LATEST_MIGRATION_VERSION;
+    const PENDING_KEY = 'migration_pending__unique_idx_node_metrics_field';
+
+    // 健康主库：两种模式均通过（appliedAny=true 含 integrity_check）
+    await t('verifyPostMigration(db,false) 健康库通过', ()=>{ mig.verifyPostMigration(db,false); });
+    await t('verifyPostMigration(db,true) 健康库通过(含 integrity_check)', ()=>{ mig.verifyPostMigration(db,true); });
+    await t('主库唯一索引已建立且无 pending 标记（v3 净数据 happy path）', ()=>{
+      const idx=db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_node_metrics_field'").get();
+      assertNotNull(idx,'唯一索引应存在');
+      const row=db.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?').get(PENDING_KEY);
+      assert(!row,'不应有 pending 标记');
+    });
+
+    const fx=path.join(testDir,'m3fix'); fs.mkdirSync(fx,{recursive:true});
+    const base=path.join(fx,'base.db'); db.exec(`VACUUM INTO '${base.replace(/'/g,"''")}'`);
+
+    await t('哨兵表缺失 → 抛 MigrationError', ()=>{
+      const p=path.join(fx,'nomoc.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.exec('DROP TABLE moc_requests');
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'应抛错'); assertEq(e.name,'MigrationError');
+    });
+    await t('user_version < LATEST → 抛 MigrationError', ()=>{
+      const p=path.join(fx,'lowver.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma(`user_version = ${LATEST-1}`);
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'应抛错'); assertEq(e.name,'MigrationError');
+    });
+    await t('user_version > LATEST → 仅告警不阻断', ()=>{
+      const p=path.join(fx,'hiver.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma(`user_version = ${LATEST+1}`);
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assert(!e,'高版本不应阻断');
+    });
+    await t('foreign_key_check 孤儿数据仅告警不阻断（appliedAny=true）', ()=>{
+      // 造一条 decision_snapshots 引用不存在 task 的孤儿行 → FK 违规但 verify 不应抛
+      const p=path.join(fx,'orphan.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.prepare("INSERT INTO decision_snapshots(snapshot_id,task_id) VALUES('SM3-orphan',9999999)").run();
+      let e=null; try{ mig.verifyPostMigration(d,true); }catch(x){ e=x; } d.close();
+      assert(!e,'FK 孤儿应仅告警');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

@@ -254,7 +254,7 @@
 
 | # | 状态 | 项 | 负责 |
 |---|------|----|------|
-| 1 | 🔄 Opus 06-29 重训完成待验 | 收益矩阵任务数据值空（命名簇·已重训真实码模型） | Opus |
+| 1 | ✅ Opus 07-10 ML 在线验证 | 收益矩阵任务数据值空（命名簇·已重训真实码模型）→ ML 在线实测：预测非退化，calcination_temp+80/recycle_ratio+0.5 扰动 5/5 目标响应（crystallite Δ+6.97、cte Δ−0.155…）→ 收益矩阵 cell 非零 | Opus |
 | 2 | ✅ Opus 06-29 | 预测查询 in_distribution 露英文（cfg 补全名键+人话） | Opus |
 | 3 | ✅ Opus 06-29 | 分页「条/页」失效（加 _pageSizeManual 闸） | Opus |
 | 4 | ✅ Opus 06-29 | 流向动画开关失效（真因=reduce-motion 全局CSS掐死 keyframe；改 rAF 驱动 strokeDashoffset 绕过） | Opus |
@@ -266,7 +266,7 @@
 | 10 | ✅ Sonnet 06-29 | 向量化白话+处理入口 | Sonnet(入口转Opus) |
 | 11 | ✅ Sonnet 06-29 | 查看报告图标统一+菜单差异说明 | Sonnet |
 | 12+22 | ✅ Opus 06-29 | 任务流转未读提醒(DB unread列+状态机置位+点开清零+决策/反馈中心未读点)+队列完成不强跳 | Opus |
-| 13 | 🔄 Opus 06-29 重训完成待验 | 目标反算全未训练（命名簇·已重训真实码模型，5 真实目标） | Opus |
+| 13 | ✅ Opus 07-10 ML 在线验证 | 目标反算全未训练（命名簇·已重训真实码模型，5 真实目标）→ ML 在线实测：train_status model_loaded=true+5 真实码目标；reverse_infer 收敛（要求 true_density 2.16→达成 2.16、cte 1.5→1.4997，loss=1e-5，20 特征推荐齐全） | Opus |
 | 14 | ✅ Sonnet 06-29 | BBN 驳回边父/子节点+边类型人话 | Sonnet |
 | 15 | ✅ Sonnet 06-29 | 数据来源链路表名白话 | Sonnet |
 | 16 | ✅ Sonnet 06-29 | RAG tfidf 白话 | Sonnet |
@@ -278,7 +278,7 @@
 | 23 | ✅ Opus 06-29 | 实绩对照种子解锁（补 12 条 actual_values_json，5 目标各 15 点≥10） | Opus |
 | 24 | ✅ Sonnet 06-29 | 审计目标类型人话+不截断 | Sonnet |
 | 25 | ✅ Sonnet 06-29 | 反哺语料验证收口到详情 | Sonnet |
-| 26 | 🔄 Opus 06-29 重训完成待验 | 机理发现/分析工具（命名簇·已重训；①"建议工况恒density_20"因重训前仅它匹配，重训后应修，待运行核实） | Opus |
+| 26 | ✅ Opus 07-10 ML 在线验证 | 机理发现/分析工具（命名簇·已重训）→ ML 在线实测：discover_correlations n=400 过门控，cte/sulfur/true_density 均返回真实符号公式（sulfur cv_r2=0.976、cte cv_r2=0.556；项含 sulfur/calcination_temp·h101_outlet_temp·density_20 等多样组合），旧"恒 density_20/暂无历史数据"症状消除 | Opus |
 | 27① | ✅ Opus 06-29 | Ollama 测试连接 405（本地 endpoint 规整 chat/completions） | Opus |
 | 27② | ✅ Sonnet 06-29 | 启用卡片加背景 | Sonnet |
 | 28 | ✅ Sonnet 06-29 | 用户管理当前行加「修改密码」 | Sonnet |
@@ -298,7 +298,7 @@
 | B3-1 | ✅ Opus 06-30 | 化验模板字段映射「字段编码」改下拉选择并显示字段名 | `_labFieldCodeSelect()` 从 `_dgDictFields` 渲染「字段名(code)·单位」选项；模态转 async 兜底拉字典；未在字典的旧码保留不丢值（`page-data-gateway.js:1819`） |
 | B3-2 | ✅ Opus 06-30（+刷新） | 备份历史分页 + 完成后即时刷新 | 固定每页 15 条 + 后端保留策略（自动留 10/手动全留）；**补**：创建/恢复成功后调 `loadBackupHistory()` 复位第1页即时刷新（恢复后连接已重连、恢复事件已写新库），不再需手动刷新（`page-backup.js:244/266`） |
 | B3-3 | ✅ Opus 06-30 | 许可证「授权详情/吊销」内容贴左框 | `.license-info-grid` 补横向 14px（`styles.css:3493`）；吊销卡正文套 `.data-panel-body`（`page-license-center.js:236`） |
-| B3-4 | ✅ Opus 06-30 | 收益矩阵全 ≈0 | `makeCtx` 改为扰动嵌套 `layer3_process_dynamic[].units[].metrics[].actual_value`（与 `server.py` 特征抽取契约对齐），不再空转扁平数组（`ml.ts:1227`）。需 ML 在线实测验证非零 |
+| B3-4 | ✅ Opus 06-30 | 收益矩阵全 ≈0 | `makeCtx` 改为扰动嵌套 `layer3_process_dynamic[].units[].metrics[].actual_value`（与 `server.py` 特征抽取契约对齐），不再空转扁平数组（`ml.ts:1227`）。✅ 2026-07-10 ML 在线实测非零：扰动嵌套 layer3 过程参数，5/5 目标预测响应 |
 | B3-5a | ✅ Opus 06-30 | 切到工艺组态中心顶左黑框闪现 | 挂载/重绘期 `#pgCanvas` 先 `visibility:hidden`，zoomToFit 后 double-rAF 再显（异常路径恢复）；根除文本/矩形/视口首帧闪（`page-process-graph.js:690/710/743`） |
 | B3-5b | ✅ Opus 06-30（修订） | 脱敏预览弹窗弹出前任务列表左缩抖动 | 真因=按钮转加载态致行高微增、`.table-wrapper` 纵向滚动条出现/消失→内容宽度突变。根治：`.table-wrapper { scrollbar-gutter: stable }` 恒留滚动槽（`styles.css:3676`）+ 按钮锁宽高（`page-task-center.js:952`）。⚠ 首次仅锁宽无效（高度才是诱因） |
 | B3-6 | ✅ Opus 06-30 | 原料/工艺指标卡片错行 | 拆「名称行 `.mfc-name`(恒两行高省略)/元信息行 `.mfc-meta`/值行」三段定高；`_metricFieldCard` 改 (name,meta,body) 签名，原料/中间/产品/装置四类卡统一（`page-task-data-editor.js:142/2874`，`styles.css:2595`） |

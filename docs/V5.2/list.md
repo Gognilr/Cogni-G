@@ -25,6 +25,8 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 3. 先补边界和测试，再扩大拆分范围。
 4. 所有架构治理不得引入 React/Vue/Angular，不改变既有 Electron + Vanilla JS 路线。
 
+> **执行顺序修订（2026-07-10 Fable 复核）**：波次执行顺序调整为 **A → M → C → I → B → R → P/S → Q**。理由：Migration 无升级前备份/迁移后校验（M）与 License 服务层可绕过（C2）是直接面向客户的商业风险，优先级高于 Renderer 拆分（开发体验问题）。另：**A1 与 Q1 落点与产出重叠，合并为一项执行**（一个 `scripts/arch-metrics.js` 同时服务审计快照与后续趋势对比），Q2 直接复用该脚本；S3 验收线定为 10 万级，100 万级仅探边记录上限。同一时间最多两条线并行（一条审计/文档线 + 一条代码线）。
+
 ---
 
 ## 一、模型分工与红线
@@ -42,8 +44,8 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
-| A1 | **架构现状审计**：重新统计 Renderer、IPC、Service、Repository、ML、测试文件规模；列出最大文件、最大函数、IPC handler 数、Repository SQL 热点、内联事件/XSS 残量、design-lint 残量。输出“当前复杂度快照”，作为 V5.2 后续治理基线 | scripts/arch-metrics.* + docs/V5.2/架构审计快照.md | 🔴 Fable + ⚙GPT | ⬜ | 1 |
-| A2 | **模块依赖图审计**：绘制 Renderer 页面依赖、主进程 IPC 注册、Service/Repository 依赖方向；标出循环依赖、跨层直连、重复工具函数。允许用脚本生成 JSON/Markdown，不要求做 UI 仪表盘 | src/main / src/services / src/renderer/pages | 🔴 Fable + ⚙GPT | ⬜ | 1.5 |
+| A1 | **架构现状审计**（已并入 Q1 的指标生成器）：重新统计 Renderer、IPC、Service、Repository、ML、测试文件规模；列出最大文件、最大函数、IPC handler 数、Repository SQL 热点、内联事件/XSS 残量、design-lint 残量。输出“当前复杂度快照”，作为 V5.2 后续治理基线 | scripts/arch-metrics.* + docs/V5.2/架构审计快照.md | 🔴 Fable + ⚙GPT | ✅ Fable 07-10 | 1 |
+| A2 | **模块依赖图审计**：绘制 Renderer 页面依赖、主进程 IPC 注册、Service/Repository 依赖方向；标出循环依赖、跨层直连、重复工具函数。允许用脚本生成 JSON/Markdown，不要求做 UI 仪表盘 | src/main / src/services / src/renderer/pages | 🔴 Fable + ⚙GPT | ✅ GPT 07-10 | 1.5 |
 | A3 | **可维护性评分规则**：定义本项目自己的阈值：最大 JS 文件、单函数行数、圈复杂度、IPC handler/文件、Repository SQL 长度、页面 DOM 规模、内联事件残量。先报告不阻断，后续再转门禁 | scripts/design-lint.js / 新 metrics 脚本 | 🔴 Fable | ⬜ | 0.8 |
 
 ---
@@ -83,10 +85,10 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
-| M1 | **Migration 能力审计**：核对当前 `db-migrations.ts` 的 versioned migration、事务、stamp、失败行为、存量库路径；列出缺口：备份、verify、retry、rollback、dry-run | src/main/db-migrations.ts / src/main/database.ts | 🛡Opus | ⬜ | 1 |
-| M2 | **升级前自动备份策略**：在版本迁移前创建可识别的升级前快照；失败时保留现场日志和备份路径，不自动吞错 | src/main/database.ts / backup-service | 🛡Opus + ⚙GPT | ⬜ | 2 |
-| M3 | **Migration Verify**：迁移后运行轻量 schema/integrity 验证（`PRAGMA integrity_check`、关键表/索引存在性、`user_version` 连续性）；失败给出明确错误 | src/main/db-migrations.ts / test | 🛡Opus | ⬜ | 2 |
-| M4 | **存量库升级演练**：准备一份匿名/最小化 fixture 库，覆盖 v1→当前、缺索引、脏数据、重复 field_code 等路径；形成升级演练脚本 | test/fixtures / scripts | ⚙GPT | ⬜ | 2 |
+| M1 | **Migration 能力审计**：核对当前 `db-migrations.ts` 的 versioned migration、事务、stamp、失败行为、存量库路径；列出缺口：备份、verify、retry、rollback、dry-run | src/main/db-migrations.ts / src/main/database.ts | 🛡Opus | ✅ Opus 07-10 → [Migration能力审计.md](Migration能力审计.md) | 1 |
+| M2 | **升级前自动备份策略**：在版本迁移前创建可识别的升级前快照；失败时保留现场日志和备份路径，不自动吞错 | src/main/database.ts / backup-service | 🛡Opus + ⚙GPT | ✅ Opus 07-10 | 2 |
+| M3 | **Migration Verify**：迁移后运行轻量 schema/integrity 验证（`PRAGMA integrity_check`、关键表/索引存在性、`user_version` 连续性）；失败给出明确错误 | src/main/db-migrations.ts / test | 🛡Opus | ✅ Opus 07-10 | 2 |
+| M4 | **存量库升级演练**：准备一份匿名/最小化 fixture 库，覆盖 v1→当前、缺索引、脏数据、重复 field_code 等路径；形成升级演练脚本 | test/fixtures / scripts | ⚙GPT | 🔄 GPT 07-10 | 2 |
 
 ---
 
@@ -94,7 +96,7 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
-| C1 | **License 到 Capability 的边界设计**：明确哪些是“功能可见性”，哪些必须是“服务层硬阻断”；给出 Feature → Capability → IPC op 映射表 | docs/V5.2/授权能力矩阵.md | 🛡Opus + 🔴 Fable | ⬜ | 1 |
+| C1 | **License 到 Capability 的边界设计**：明确哪些是“功能可见性”，哪些必须是“服务层硬阻断”；给出 Feature → Capability → IPC op 映射表 | docs/V5.2/授权能力矩阵.md | 🛡Opus + 🔴 Fable | 🔄 Opus 07-10 | 1 |
 | C2 | **服务层授权首刀**：选择一个已由 UI 隐藏但服务层仍可访问的功能，增加服务层/IPC 层硬校验；确保破解 UI 无法绕过 | src/main/ipc / src/services / test | 🛡Opus | ⬜ | 2 |
 | C3 | **授权场景测试**：标准版/企业版/旗舰版三态：菜单、直达页、IPC 写操作、刷新、重启后状态一致 | test/ui-smoke.js / test/run-tests.js | 🛡Opus + 🎨Sonnet | ⬜ | 2 |
 
@@ -125,7 +127,7 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
-| Q1 | **代码指标生成器**：生成 Markdown/JSON：文件行数 TopN、函数长度 TopN、IPC handler 数、内联事件残量、裸 innerHTML 热点、硬编码样式增量 | scripts/arch-metrics.* | ⚙GPT | ⬜ | 1.5 |
+| Q1 | **代码指标生成器**（已并入 A1 执行，勿重复领）：生成 Markdown/JSON：文件行数 TopN、函数长度 TopN、IPC handler 数、内联事件残量、裸 innerHTML 热点、硬编码样式增量 | scripts/arch-metrics.* | ⚙GPT | ✅ 并入A1 07-10 | 1.5 |
 | Q2 | **指标趋势快照**：每次 V5.2 完工后保存一次 `docs/V5.2/metrics/YYYY-MM-DD.md`，用于判断治理是否真的变好 | docs/V5.2/metrics | 🔴 Fable + ⚙GPT | ⬜ | 0.5 |
 | Q3 | **门禁候选项评估**：从报告项中挑“低误报、低扰动”的指标转为 verify 阻断；高误报项继续报告模式 | package.json / scripts | 🛡Opus + ⚙GPT | ⬜ | 1 |
 
@@ -148,3 +150,8 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 > 格式：`- YYYY-MM-DD · ID · 模型 · 摘要 · 验证`
 
 - 2026-07-10 · INIT · Fable 5 · 新建 V5.2 架构治理专项状态源，收敛 Architecture Review / Renderer 解耦 / IPC 边界 / Repository 纯化 / Migration / Capability / Performance / Scenario Test / Code Metric Dashboard 九类任务 · 文档项，未运行代码验证。
+- 2026-07-10 · M3 · Opus 4.8 · 迁移后校验落地。`db-migrations.ts` 新增 `verifyPostMigration(db, appliedAny)`，在 `finalizeMigrationBaseline` 全部迁移应用后调用：①版本终检（user_version<LATEST 硬停、>LATEST 仅告警降级）②哨兵表存在性（core + moc_requests/doe_campaigns 证版本化迁移落地，缺失硬停）③仅当本次有迁移应用才跑 `integrity_check`（!=ok 硬停）+ `foreign_key_check`（**仅告警不阻断**，避免存量孤儿数据 brick 现装机）。硬停均抛 `MigrationError` 复用 M2 硬停链路。V-2：v3 全局唯一索引因脏数据跳过时，从一次性 log.warn 升级为 `app_settings` 持久化标记（建索引成功即清除），verify 见标记则告警。SM3 新增 7 项回归（健康库双模式通过 + 唯一索引 happy path + 哨兵缺失/低版本硬停 + 高版本仅告警 + FK 孤儿仅告警）· 验证：`npm run verify` 全绿（tsc 0 / 测试 638·0·17 / i18n 0 / design-lint 未上升）。**M 波次仅剩 M4（⚙GPT，fixture 演练）**。
+- 2026-07-10 · M2 · Opus 4.8 · 落地升级前备份 + 堵 R-1。`db-migrations.ts` 新增 `MigrationError`/`LATEST_MIGRATION_VERSION`/`getMigrationPlan`（D-1 dry-run 预览最小实现），执行器把 legacy stamp 与每包事务失败一律包成 `MigrationError` 上抛；`database.ts` `initDatabase` 在存量库（user_version≥1 且有待迁移包）执行迁移**前**落带版本标签、独立不轮转的 `pre-upgrade-v{from}-to-v{to}-{ts}.db`（VACUUM INTO，失败抛 MigrationError 拒绝无备份升级），catch 里 `err instanceof MigrationError` 直接 rethrow——**迁移失败不再掉进 `process.cwd()/chemical-decision.db` fallback 空库**。SM2 新增 11 项回归（纯函数 dry-run/版本常量/错误类型 + 场景1 升级前快照生成且重迁至 LATEST + 场景2 R-1 硬停抛 MigrationError 且 fixture user_version 未前进）· 验证：`npm run verify` 全绿（tsc 0 / 测试 631·0·17 / i18n 0 缺失 / design-lint 未上升）。剩 M3（迁移后 integrity_check/foreign_key_check/版本终检）+ M4（fixture 演练）。
+- 2026-07-10 · M1 · Opus 4.8 · 交付 [Migration能力审计.md](Migration能力审计.md)：核清两段式迁移框架现状（每包独立事务/失败上抛/版本连续性守卫/stamp 原子性均✅），列 13 项缺口按 M2/M3/M4 归口。**最高危发现 R-1（🔴）**：迁移失败会掉进 `initDatabase` catch 的 fallback 空库（`process.cwd()/chemical-decision.db`），静默掩盖故障、孤儿化真实库——M2 首刀须先堵。**修正上游口径**：系统实有 DB-Guard 滚动快照（database.ts），但非迁移感知（不打升级前标签/只留5份/迁移失败不触发）。retry 评估为有意不做。归档库无迁移治理（X-1）登记为已知项 · 验证：纯审计文档，全结论附源码行号可复核，无代码改动。
+- 2026-07-10 · A1+Q1 · Fable 5 · 交付 `scripts/arch-metrics.js`（九维指标生成器，Markdown+JSON 双输出，Q2 趋势复用同一脚本）+ 首份 [metrics/2026-07-10.md](metrics/2026-07-10.md) + [架构审计快照.md](架构审计快照.md)（六项核心发现 + 六级风险排序 + A3 阈值初稿）。关键数字：IPC 532 handler/最长注册函数 1,486 行（ipc/ml.ts）、Renderer 巨石三页确认、run-tests.js 7,867 行为全仓最大文件、db-migrations 无备份/integrity 逻辑（M 波次优先依据）。I2 首刀建议 audit.ts/prompt.ts，B3 首刀建议 golden-batch/industrial-limits repository · 验证：`node scripts/arch-metrics.js` 正常产出 + `npm run verify` 全绿（tsc 0 / 测试全绿 / i18n 0 缺失 / design-lint 增量门通过）。
+- 2026-07-10 · A2 · GPT5.5 · 交付 `scripts/module-deps.js`（静态依赖审计生成器）+ [模块依赖图审计.md](模块依赖图审计.md) + [metrics/module-deps-2026-07-10.json](metrics/module-deps-2026-07-10.json)。关键数字：扫描 176 文件 / 620 条本地依赖边 / 1 个循环依赖候选 / 67 处跨层直连候选（P1=3，P2=64）/ IPC 532 handler / preload invoke 通道 529；Renderer 页面间本地 ES module 依赖为 0，拆分风险主要在单页内部状态和 `window.api` 调用面 · 验证：`node scripts/module-deps.js` 正常产出，`node --check scripts/module-deps.js` 通过，`npm run verify` 全绿（测试 641/0/1，i18n 0 缺失，design-lint 增量门通过）。
