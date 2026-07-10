@@ -8166,6 +8166,38 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMI2 IPC 边界首刀（V5.2 I2：prompt IPC 只保留校验/鉴权/服务调用）══════
+  section('SMI2 IPC 边界首刀 (I2 · prompt)');
+  {
+    const promptIpcSrc = fs.readFileSync(path.join(R,'src/main/ipc/prompt.ts'),'utf8');
+    const promptSvcSrc = fs.readFileSync(path.join(R,'src/services/prompt-management-service.ts'),'utf8');
+    await t('I2-1 prompt IPC 不再直连 Repository/DB/渲染构建器', ()=>{
+      assert(promptIpcSrc.includes("promptManagementService"), 'prompt.ts 应统一调用 promptManagementService');
+      ['repositories/', '../database', 'getDatabase', 'promptRenderingService', 'taskContextBuilder', 'auditRepository'].forEach(token=>{
+        assert(!promptIpcSrc.includes(token), `prompt.ts 不应再出现 ${token}`);
+      });
+    });
+    await t('I2-2 prompt IPC 通道数保持 18 个，通道契约未收缩', ()=>{
+      const expected = [
+        'prompt:listTemplates','prompt:getTemplateDetail','prompt:listVersions','prompt:getVersionWinRates',
+        'prompt:getVersionDetail','prompt:createVersion','prompt:activateVersion','prompt:rollbackVersion',
+        'prompt:getActiveTemplate','prompt:getUsageByTask','prompt:renderPreview','prompt:renderTemplate',
+        'prompt:isSeedVersion','prompt:canDeleteVersion','prompt:deleteVersion','prompt:getProcessDomainBlock',
+        'prompt:setProcessDomainBlock','context:build',
+      ];
+      const channels = Array.from(promptIpcSrc.matchAll(/ipcMain\.handle\('([^']+)'/g)).map(m=>m[1]);
+      assertEq(channels.length, expected.length, `prompt.ts handler 数应为 ${expected.length}`);
+      expected.forEach(ch=>assert(channels.includes(ch), `缺少 IPC 通道 ${ch}`));
+    });
+    await t('I2-3 prompt-management-service 承接领域块 SQL、审计与上下文构建', ()=>{
+      assert(promptSvcSrc.includes('class PromptManagementService'), '应有 PromptManagementService');
+      assert(promptSvcSrc.includes('listProcessDomainBlocks'), '领域块读取应在 service');
+      assert(promptSvcSrc.includes('setProcessDomainBlock'), '领域块更新应在 service');
+      assert(promptSvcSrc.includes('auditRepository.writeAuditLog'), '领域块更新审计应在 service');
+      assert(promptSvcSrc.includes('taskContextBuilder.build'), 'context:build 业务构建应在 service');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

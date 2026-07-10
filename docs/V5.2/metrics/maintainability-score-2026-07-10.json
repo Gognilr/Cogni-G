@@ -1,0 +1,1078 @@
+{
+  "date": "2026-07-10",
+  "generatedBy": "scripts/maintainability-score.js",
+  "score": 35,
+  "level": "E",
+  "thresholds": {
+    "fileLines": {
+      "label": "单文件行数",
+      "unit": "lines",
+      "green": 1200,
+      "yellow": 2500,
+      "red": 4000,
+      "reason": "Vanilla JS/TS 文件超过 2500 行后，局部改动的审查成本和回归面会明显上升；超过 4000 行必须拆分。"
+    },
+    "functionLines": {
+      "label": "单函数行数",
+      "unit": "lines",
+      "green": 120,
+      "yellow": 250,
+      "red": 400,
+      "reason": "超过 250 行的函数通常混合数据加载、状态变更和渲染；超过 400 行应优先拆出纯函数或渲染片段。"
+    },
+    "cyclomatic": {
+      "label": "估算圈复杂度",
+      "unit": "branches",
+      "green": 15,
+      "yellow": 30,
+      "red": 50,
+      "reason": "按 if/for/while/case/catch/&&/||/? 的启发式计数；超过 30 需要局部拆分或增加针对性测试。"
+    },
+    "ipcHandlers": {
+      "label": "IPC handler/文件",
+      "unit": "handlers",
+      "green": 20,
+      "yellow": 35,
+      "red": 45,
+      "reason": "单 IPC 文件超过 35 个 handler 后边界职责难复核；超过 45 个进入胖 IPC 首刀候选。"
+    },
+    "repositoryPrepare": {
+      "label": "Repository prepare 调用/文件",
+      "unit": "prepare()",
+      "green": 20,
+      "yellow": 40,
+      "red": 60,
+      "reason": "prepare 调用过多通常意味着 read/write model 混杂或 SQL 组装过集中。"
+    },
+    "repositorySqlLines": {
+      "label": "最长 SQL 字面量",
+      "unit": "lines",
+      "green": 25,
+      "yellow": 60,
+      "red": 100,
+      "reason": "长 SQL 可以存在，但超过 60 行需要确认是否应拆 view/read-model；超过 100 行必须专项复核。"
+    },
+    "pageDomSignals": {
+      "label": "页面 DOM 构造信号",
+      "unit": "signals",
+      "green": 350,
+      "yellow": 900,
+      "red": 1600,
+      "reason": "统计 HTML 标签字面量、createElement、innerHTML/insertAdjacentHTML 等静态信号；超过 900 表示页面渲染片段过密。"
+    },
+    "inlineEvents": {
+      "label": "内联事件残量/文件",
+      "unit": "events",
+      "green": 0,
+      "yellow": 10,
+      "red": 30,
+      "reason": "内联事件仍是 XSS 与可维护性共同热点；目标是新增为 0，存量逐页下降。"
+    }
+  },
+  "weights": {
+    "fileLines": 15,
+    "functionLines": 15,
+    "cyclomatic": 15,
+    "ipcHandlers": 15,
+    "repositoryPrepare": 10,
+    "repositorySqlLines": 10,
+    "pageDomSignals": 10,
+    "inlineEvents": 10
+  },
+  "dimensions": [
+    {
+      "key": "fileLines",
+      "label": "单文件行数",
+      "value": 8231,
+      "unit": "lines",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "test/run-tests.js",
+        "lines": 8231
+      },
+      "threshold": {
+        "label": "单文件行数",
+        "unit": "lines",
+        "green": 1200,
+        "yellow": 2500,
+        "red": 4000,
+        "reason": "Vanilla JS/TS 文件超过 2500 行后，局部改动的审查成本和回归面会明显上升；超过 4000 行必须拆分。"
+      }
+    },
+    {
+      "key": "functionLines",
+      "label": "单函数行数",
+      "value": 1486,
+      "unit": "lines",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "src/main/ipc/ml.ts",
+        "name": "registerMlHandlers",
+        "line": 188,
+        "length": 1486,
+        "cyclomatic": 500
+      },
+      "threshold": {
+        "label": "单函数行数",
+        "unit": "lines",
+        "green": 120,
+        "yellow": 250,
+        "red": 400,
+        "reason": "超过 250 行的函数通常混合数据加载、状态变更和渲染；超过 400 行应优先拆出纯函数或渲染片段。"
+      }
+    },
+    {
+      "key": "cyclomatic",
+      "label": "估算圈复杂度",
+      "value": 500,
+      "unit": "branches",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "src/main/ipc/ml.ts",
+        "name": "registerMlHandlers",
+        "line": 188,
+        "length": 1486,
+        "cyclomatic": 500
+      },
+      "threshold": {
+        "label": "估算圈复杂度",
+        "unit": "branches",
+        "green": 15,
+        "yellow": 30,
+        "red": 50,
+        "reason": "按 if/for/while/case/catch/&&/||/? 的启发式计数；超过 30 需要局部拆分或增加针对性测试。"
+      }
+    },
+    {
+      "key": "ipcHandlers",
+      "label": "IPC handler/文件",
+      "value": 49,
+      "unit": "handlers",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "src/main/ipc/audit.ts",
+        "handlers": 49
+      },
+      "threshold": {
+        "label": "IPC handler/文件",
+        "unit": "handlers",
+        "green": 20,
+        "yellow": 35,
+        "red": 45,
+        "reason": "单 IPC 文件超过 35 个 handler 后边界职责难复核；超过 45 个进入胖 IPC 首刀候选。"
+      }
+    },
+    {
+      "key": "repositoryPrepare",
+      "label": "Repository prepare 调用/文件",
+      "value": 86,
+      "unit": "prepare()",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "src/repositories/task-repository.ts",
+        "prepares": 86,
+        "maxSqlLines": 9
+      },
+      "threshold": {
+        "label": "Repository prepare 调用/文件",
+        "unit": "prepare()",
+        "green": 20,
+        "yellow": 40,
+        "red": 60,
+        "reason": "prepare 调用过多通常意味着 read/write model 混杂或 SQL 组装过集中。"
+      }
+    },
+    {
+      "key": "repositorySqlLines",
+      "label": "最长 SQL 字面量",
+      "value": 29,
+      "unit": "lines",
+      "severity": "yellow",
+      "score": 80,
+      "hotspot": {
+        "file": "src/repositories/graph-repository.ts",
+        "prepares": 53,
+        "maxSqlLines": 29
+      },
+      "threshold": {
+        "label": "最长 SQL 字面量",
+        "unit": "lines",
+        "green": 25,
+        "yellow": 60,
+        "red": 100,
+        "reason": "长 SQL 可以存在，但超过 60 行需要确认是否应拆 view/read-model；超过 100 行必须专项复核。"
+      }
+    },
+    {
+      "key": "pageDomSignals",
+      "label": "页面 DOM 构造信号",
+      "value": 3533,
+      "unit": "signals",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "src/renderer/pages/page-ml-monitor.js",
+        "lines": 4663,
+        "domSignals": 3533,
+        "inlineEvents": 92,
+        "innerHTMLWrites": 151,
+        "tagLiterals": 2587
+      },
+      "threshold": {
+        "label": "页面 DOM 构造信号",
+        "unit": "signals",
+        "green": 350,
+        "yellow": 900,
+        "red": 1600,
+        "reason": "统计 HTML 标签字面量、createElement、innerHTML/insertAdjacentHTML 等静态信号；超过 900 表示页面渲染片段过密。"
+      }
+    },
+    {
+      "key": "inlineEvents",
+      "label": "内联事件残量/文件",
+      "value": 186,
+      "unit": "events",
+      "severity": "critical",
+      "score": 30,
+      "hotspot": {
+        "file": "src/renderer/pages/page-process-graph.js",
+        "lines": 6654,
+        "domSignals": 2610,
+        "inlineEvents": 186,
+        "innerHTMLWrites": 53,
+        "tagLiterals": 2135
+      },
+      "threshold": {
+        "label": "内联事件残量/文件",
+        "unit": "events",
+        "green": 0,
+        "yellow": 10,
+        "red": 30,
+        "reason": "内联事件仍是 XSS 与可维护性共同热点；目标是新增为 0，存量逐页下降。"
+      }
+    }
+  ],
+  "top": {
+    "files": [
+      {
+        "file": "test/run-tests.js",
+        "lines": 8231
+      },
+      {
+        "file": "src/renderer/pages/page-process-graph.js",
+        "lines": 6654
+      },
+      {
+        "file": "src/renderer/pages/page-ml-monitor.js",
+        "lines": 4663
+      },
+      {
+        "file": "src/renderer/pages/page-task-data-editor.js",
+        "lines": 4640
+      },
+      {
+        "file": "src/renderer/app.js",
+        "lines": 2967
+      },
+      {
+        "file": "src/renderer/pages/page-audit-center.js",
+        "lines": 2533
+      },
+      {
+        "file": "src/renderer/pages/page-data-gateway.js",
+        "lines": 2384
+      },
+      {
+        "file": "src/services/desensitization-pipeline.ts",
+        "lines": 2274
+      },
+      {
+        "file": "src/renderer/pages/page-task-center.js",
+        "lines": 2117
+      },
+      {
+        "file": "src/services/external-model-call-service.ts",
+        "lines": 2099
+      },
+      {
+        "file": "src/renderer/pages/page-decision-center.js",
+        "lines": 1999
+      },
+      {
+        "file": "src/main/db-migrations.ts",
+        "lines": 1992
+      },
+      {
+        "file": "src/renderer/pages/page-economics-center.js",
+        "lines": 1939
+      },
+      {
+        "file": "src/services/historian-import-service.ts",
+        "lines": 1804
+      },
+      {
+        "file": "src/main/ipc/ml.ts",
+        "lines": 1674
+      }
+    ],
+    "functions": [
+      {
+        "file": "src/main/ipc/ml.ts",
+        "name": "registerMlHandlers",
+        "line": 188,
+        "length": 1486,
+        "cyclomatic": 500
+      },
+      {
+        "file": "src/main/db-migrations.ts",
+        "name": "runLegacyBaseline",
+        "line": 610,
+        "length": 1309,
+        "cyclomatic": 13
+      },
+      {
+        "file": "src/services/external-model-call-service.ts",
+        "name": "callExternalModel",
+        "line": 160,
+        "length": 1264,
+        "cyclomatic": 67
+      },
+      {
+        "file": "src/main/ipc/graph.ts",
+        "name": "registerGraphHandlers",
+        "line": 11,
+        "length": 864,
+        "cyclomatic": 287
+      },
+      {
+        "file": "src/main/db-schema.ts",
+        "name": "createCoreSchema",
+        "line": 4,
+        "length": 704,
+        "cyclomatic": 1
+      },
+      {
+        "file": "src/main/ipc/econ.ts",
+        "name": "registerEconHandlers",
+        "line": 223,
+        "length": 675,
+        "cyclomatic": 302
+      },
+      {
+        "file": "src/main/ipc/phase8.ts",
+        "name": "registerPhase8Handlers",
+        "line": 27,
+        "length": 647,
+        "cyclomatic": 121
+      },
+      {
+        "file": "src/main/ipc/audit.ts",
+        "name": "registerAuditHandlers",
+        "line": 23,
+        "length": 585,
+        "cyclomatic": 87
+      },
+      {
+        "file": "src/main/ipc/process.ts",
+        "name": "registerProcessHandlers",
+        "line": 10,
+        "length": 555,
+        "cyclomatic": 120
+      },
+      {
+        "file": "src/main/ipc/system.ts",
+        "name": "registerSystemHandlers",
+        "line": 22,
+        "length": 496,
+        "cyclomatic": 155
+      },
+      {
+        "file": "src/services/industry-pack-service.ts",
+        "name": "importPack",
+        "line": 302,
+        "length": 446,
+        "cyclomatic": 399
+      },
+      {
+        "file": "src/main/ipc/historian.ts",
+        "name": "registerHistorianHandlers",
+        "line": 23,
+        "length": 423,
+        "cyclomatic": 171
+      },
+      {
+        "file": "src/services/desensitization-pipeline.ts",
+        "name": "restore",
+        "line": 673,
+        "length": 395,
+        "cyclomatic": 134
+      },
+      {
+        "file": "test/generate-report.js",
+        "name": "buildHtml",
+        "line": 65,
+        "length": 354,
+        "cyclomatic": 8
+      },
+      {
+        "file": "src/main/ipc/rule.ts",
+        "name": "registerRuleHandlers",
+        "line": 17,
+        "length": 326,
+        "cyclomatic": 92
+      },
+      {
+        "file": "src/renderer/pages/page-audit-center.js",
+        "name": "renderAuditCenter",
+        "line": 208,
+        "length": 319,
+        "cyclomatic": 56
+      },
+      {
+        "file": "src/services/rule-engine-service.ts",
+        "name": "evaluateGlobalConstraints",
+        "line": 144,
+        "length": 310,
+        "cyclomatic": 154
+      },
+      {
+        "file": "src/main/ipc/dashboard.ts",
+        "name": "registerDashboardHandlers",
+        "line": 49,
+        "length": 290,
+        "cyclomatic": 61
+      },
+      {
+        "file": "src/main/ipc/task.ts",
+        "name": "registerTaskHandlers",
+        "line": 17,
+        "length": 249,
+        "cyclomatic": 74
+      },
+      {
+        "file": "src/main/ipc/scaleup.ts",
+        "name": "registerScaleupHandlers",
+        "line": 21,
+        "length": 243,
+        "cyclomatic": 104
+      }
+    ],
+    "cyclomatic": [
+      {
+        "file": "src/main/ipc/ml.ts",
+        "name": "registerMlHandlers",
+        "line": 188,
+        "length": 1486,
+        "cyclomatic": 500
+      },
+      {
+        "file": "src/services/industry-pack-service.ts",
+        "name": "importPack",
+        "line": 302,
+        "length": 446,
+        "cyclomatic": 399
+      },
+      {
+        "file": "src/main/ipc/econ.ts",
+        "name": "registerEconHandlers",
+        "line": 223,
+        "length": 675,
+        "cyclomatic": 302
+      },
+      {
+        "file": "src/main/ipc/graph.ts",
+        "name": "registerGraphHandlers",
+        "line": 11,
+        "length": 864,
+        "cyclomatic": 287
+      },
+      {
+        "file": "src/services/industry-pack-service.ts",
+        "name": "exportPack",
+        "line": 753,
+        "length": 152,
+        "cyclomatic": 190
+      },
+      {
+        "file": "src/main/ipc/historian.ts",
+        "name": "registerHistorianHandlers",
+        "line": 23,
+        "length": 423,
+        "cyclomatic": 171
+      },
+      {
+        "file": "src/main/ipc/system.ts",
+        "name": "registerSystemHandlers",
+        "line": 22,
+        "length": 496,
+        "cyclomatic": 155
+      },
+      {
+        "file": "src/services/rule-engine-service.ts",
+        "name": "evaluateGlobalConstraints",
+        "line": 144,
+        "length": 310,
+        "cyclomatic": 154
+      },
+      {
+        "file": "src/services/desensitization-pipeline.ts",
+        "name": "restore",
+        "line": 673,
+        "length": 395,
+        "cyclomatic": 134
+      },
+      {
+        "file": "src/main/ipc/phase8.ts",
+        "name": "registerPhase8Handlers",
+        "line": 27,
+        "length": 647,
+        "cyclomatic": 121
+      },
+      {
+        "file": "src/main/ipc/process.ts",
+        "name": "registerProcessHandlers",
+        "line": 10,
+        "length": 555,
+        "cyclomatic": 120
+      },
+      {
+        "file": "src/main/ipc/scaleup.ts",
+        "name": "registerScaleupHandlers",
+        "line": 21,
+        "length": 243,
+        "cyclomatic": 104
+      },
+      {
+        "file": "src/services/desensitization-pipeline.ts",
+        "name": "computeFidelityScore",
+        "line": 2021,
+        "length": 200,
+        "cyclomatic": 93
+      },
+      {
+        "file": "src/main/ipc/rule.ts",
+        "name": "registerRuleHandlers",
+        "line": 17,
+        "length": 326,
+        "cyclomatic": 92
+      },
+      {
+        "file": "src/main/ipc/audit.ts",
+        "name": "registerAuditHandlers",
+        "line": 23,
+        "length": 585,
+        "cyclomatic": 87
+      },
+      {
+        "file": "src/renderer/pages/page-decision-center.js",
+        "name": "_buildDecisionGraphOverlaySection",
+        "line": 1696,
+        "length": 154,
+        "cyclomatic": 81
+      },
+      {
+        "file": "src/renderer/pages/page-feedback-center.js",
+        "name": "renderFeedbackCenter",
+        "line": 23,
+        "length": 203,
+        "cyclomatic": 77
+      },
+      {
+        "file": "src/main/ipc/task.ts",
+        "name": "registerTaskHandlers",
+        "line": 17,
+        "length": 249,
+        "cyclomatic": 74
+      },
+      {
+        "file": "src/main/ipc/auth.ts",
+        "name": "registerAuthHandlers",
+        "line": 50,
+        "length": 210,
+        "cyclomatic": 72
+      },
+      {
+        "file": "src/renderer/pages/page-task-center.js",
+        "name": "renderTaskCenter",
+        "line": 13,
+        "length": 171,
+        "cyclomatic": 71
+      }
+    ],
+    "ipc": [
+      {
+        "file": "src/main/ipc/audit.ts",
+        "handlers": 49
+      },
+      {
+        "file": "src/main/ipc/graph.ts",
+        "handlers": 47
+      },
+      {
+        "file": "src/main/ipc/ml.ts",
+        "handlers": 46
+      },
+      {
+        "file": "src/main/ipc/process.ts",
+        "handlers": 40
+      },
+      {
+        "file": "src/main/ipc/econ.ts",
+        "handlers": 35
+      },
+      {
+        "file": "src/main/ipc/phase8.ts",
+        "handlers": 35
+      },
+      {
+        "file": "src/main/ipc/rule.ts",
+        "handlers": 32
+      },
+      {
+        "file": "src/main/ipc/historian.ts",
+        "handlers": 31
+      },
+      {
+        "file": "src/main/ipc/system.ts",
+        "handlers": 25
+      },
+      {
+        "file": "src/main/ipc/auth.ts",
+        "handlers": 24
+      },
+      {
+        "file": "src/main/ipc/model.ts",
+        "handlers": 22
+      },
+      {
+        "file": "src/main/ipc/prompt.ts",
+        "handlers": 18
+      },
+      {
+        "file": "src/main/ipc/task.ts",
+        "handlers": 17
+      },
+      {
+        "file": "src/main/ipc/scaleup.ts",
+        "handlers": 13
+      },
+      {
+        "file": "src/main/ipc/cycles.ts",
+        "handlers": 9
+      }
+    ],
+    "repositories": [
+      {
+        "file": "src/repositories/task-repository.ts",
+        "prepares": 86,
+        "maxSqlLines": 9
+      },
+      {
+        "file": "src/repositories/process-repository.ts",
+        "prepares": 78,
+        "maxSqlLines": 15
+      },
+      {
+        "file": "src/repositories/graph-repository.ts",
+        "prepares": 53,
+        "maxSqlLines": 29
+      },
+      {
+        "file": "src/repositories/audit-repository.ts",
+        "prepares": 64,
+        "maxSqlLines": 13
+      },
+      {
+        "file": "src/repositories/rule-repository.ts",
+        "prepares": 30,
+        "maxSqlLines": 7
+      },
+      {
+        "file": "src/repositories/distillation-corpus-repository.ts",
+        "prepares": 14,
+        "maxSqlLines": 22
+      },
+      {
+        "file": "src/repositories/recommendation-repository.ts",
+        "prepares": 18,
+        "maxSqlLines": 14
+      },
+      {
+        "file": "src/repositories/prompt-template-repository.ts",
+        "prepares": 17,
+        "maxSqlLines": 13
+      },
+      {
+        "file": "src/repositories/routing-policy-repository.ts",
+        "prepares": 3,
+        "maxSqlLines": 23
+      },
+      {
+        "file": "src/repositories/outbound-security-repository.ts",
+        "prepares": 9,
+        "maxSqlLines": 14
+      },
+      {
+        "file": "src/repositories/settings-repository.ts",
+        "prepares": 15,
+        "maxSqlLines": 6
+      },
+      {
+        "file": "src/repositories/golden-batch-repository.ts",
+        "prepares": 8,
+        "maxSqlLines": 10
+      },
+      {
+        "file": "src/repositories/industrial-limits-repository.ts",
+        "prepares": 6,
+        "maxSqlLines": 10
+      },
+      {
+        "file": "src/repositories/ai-inference-lineage-repository.ts",
+        "prepares": 6,
+        "maxSqlLines": 8
+      },
+      {
+        "file": "src/repositories/event-repository.ts",
+        "prepares": 7,
+        "maxSqlLines": 7
+      }
+    ],
+    "repositorySql": [
+      {
+        "file": "src/repositories/graph-repository.ts",
+        "prepares": 53,
+        "maxSqlLines": 29
+      },
+      {
+        "file": "src/repositories/routing-policy-repository.ts",
+        "prepares": 3,
+        "maxSqlLines": 23
+      },
+      {
+        "file": "src/repositories/distillation-corpus-repository.ts",
+        "prepares": 14,
+        "maxSqlLines": 22
+      },
+      {
+        "file": "src/repositories/process-repository.ts",
+        "prepares": 78,
+        "maxSqlLines": 15
+      },
+      {
+        "file": "src/repositories/recommendation-repository.ts",
+        "prepares": 18,
+        "maxSqlLines": 14
+      },
+      {
+        "file": "src/repositories/outbound-security-repository.ts",
+        "prepares": 9,
+        "maxSqlLines": 14
+      },
+      {
+        "file": "src/repositories/audit-repository.ts",
+        "prepares": 64,
+        "maxSqlLines": 13
+      },
+      {
+        "file": "src/repositories/prompt-template-repository.ts",
+        "prepares": 17,
+        "maxSqlLines": 13
+      },
+      {
+        "file": "src/repositories/golden-batch-repository.ts",
+        "prepares": 8,
+        "maxSqlLines": 10
+      },
+      {
+        "file": "src/repositories/industrial-limits-repository.ts",
+        "prepares": 6,
+        "maxSqlLines": 10
+      },
+      {
+        "file": "src/repositories/task-repository.ts",
+        "prepares": 86,
+        "maxSqlLines": 9
+      },
+      {
+        "file": "src/repositories/ai-inference-lineage-repository.ts",
+        "prepares": 6,
+        "maxSqlLines": 8
+      },
+      {
+        "file": "src/repositories/rule-repository.ts",
+        "prepares": 30,
+        "maxSqlLines": 7
+      },
+      {
+        "file": "src/repositories/event-repository.ts",
+        "prepares": 7,
+        "maxSqlLines": 7
+      },
+      {
+        "file": "src/repositories/settings-repository.ts",
+        "prepares": 15,
+        "maxSqlLines": 6
+      }
+    ],
+    "rendererPages": [
+      {
+        "file": "src/renderer/pages/page-ml-monitor.js",
+        "lines": 4663,
+        "domSignals": 3533,
+        "inlineEvents": 92,
+        "innerHTMLWrites": 151,
+        "tagLiterals": 2587
+      },
+      {
+        "file": "src/renderer/pages/page-process-graph.js",
+        "lines": 6654,
+        "domSignals": 2610,
+        "inlineEvents": 186,
+        "innerHTMLWrites": 53,
+        "tagLiterals": 2135
+      },
+      {
+        "file": "src/renderer/pages/page-audit-center.js",
+        "lines": 2533,
+        "domSignals": 1838,
+        "inlineEvents": 91,
+        "innerHTMLWrites": 29,
+        "tagLiterals": 1553
+      },
+      {
+        "file": "src/renderer/pages/page-task-data-editor.js",
+        "lines": 4640,
+        "domSignals": 1807,
+        "inlineEvents": 150,
+        "innerHTMLWrites": 33,
+        "tagLiterals": 1551
+      },
+      {
+        "file": "src/renderer/pages/page-data-gateway.js",
+        "lines": 2384,
+        "domSignals": 1607,
+        "inlineEvents": 61,
+        "innerHTMLWrites": 53,
+        "tagLiterals": 1224
+      },
+      {
+        "file": "src/renderer/pages/page-economics-center.js",
+        "lines": 1939,
+        "domSignals": 1480,
+        "inlineEvents": 68,
+        "innerHTMLWrites": 41,
+        "tagLiterals": 1135
+      },
+      {
+        "file": "src/renderer/pages/page-task-center.js",
+        "lines": 2117,
+        "domSignals": 1372,
+        "inlineEvents": 79,
+        "innerHTMLWrites": 13,
+        "tagLiterals": 1253
+      },
+      {
+        "file": "src/renderer/pages/page-settings.js",
+        "lines": 1558,
+        "domSignals": 1356,
+        "inlineEvents": 66,
+        "innerHTMLWrites": 59,
+        "tagLiterals": 1013
+      },
+      {
+        "file": "src/renderer/pages/page-scaleup-center.js",
+        "lines": 1167,
+        "domSignals": 1072,
+        "inlineEvents": 17,
+        "innerHTMLWrites": 17,
+        "tagLiterals": 867
+      },
+      {
+        "file": "src/renderer/pages/page-decision-center.js",
+        "lines": 1999,
+        "domSignals": 869,
+        "inlineEvents": 39,
+        "innerHTMLWrites": 8,
+        "tagLiterals": 773
+      },
+      {
+        "file": "src/renderer/pages/page-rules-center.js",
+        "lines": 888,
+        "domSignals": 641,
+        "inlineEvents": 53,
+        "innerHTMLWrites": 7,
+        "tagLiterals": 548
+      },
+      {
+        "file": "src/renderer/pages/page-case-review.js",
+        "lines": 626,
+        "domSignals": 542,
+        "inlineEvents": 28,
+        "innerHTMLWrites": 7,
+        "tagLiterals": 472
+      },
+      {
+        "file": "src/renderer/pages/page-backup.js",
+        "lines": 667,
+        "domSignals": 540,
+        "inlineEvents": 24,
+        "innerHTMLWrites": 18,
+        "tagLiterals": 417
+      },
+      {
+        "file": "src/renderer/pages/page-safety-center.js",
+        "lines": 701,
+        "domSignals": 531,
+        "inlineEvents": 21,
+        "innerHTMLWrites": 11,
+        "tagLiterals": 416
+      },
+      {
+        "file": "src/renderer/pages/page-dashboard.js",
+        "lines": 957,
+        "domSignals": 529,
+        "inlineEvents": 17,
+        "innerHTMLWrites": 10,
+        "tagLiterals": 449
+      }
+    ],
+    "inlineEvents": [
+      {
+        "file": "src/renderer/pages/page-process-graph.js",
+        "lines": 6654,
+        "domSignals": 2610,
+        "inlineEvents": 186,
+        "innerHTMLWrites": 53,
+        "tagLiterals": 2135
+      },
+      {
+        "file": "src/renderer/pages/page-task-data-editor.js",
+        "lines": 4640,
+        "domSignals": 1807,
+        "inlineEvents": 150,
+        "innerHTMLWrites": 33,
+        "tagLiterals": 1551
+      },
+      {
+        "file": "src/renderer/pages/page-ml-monitor.js",
+        "lines": 4663,
+        "domSignals": 3533,
+        "inlineEvents": 92,
+        "innerHTMLWrites": 151,
+        "tagLiterals": 2587
+      },
+      {
+        "file": "src/renderer/pages/page-audit-center.js",
+        "lines": 2533,
+        "domSignals": 1838,
+        "inlineEvents": 91,
+        "innerHTMLWrites": 29,
+        "tagLiterals": 1553
+      },
+      {
+        "file": "src/renderer/pages/page-task-center.js",
+        "lines": 2117,
+        "domSignals": 1372,
+        "inlineEvents": 79,
+        "innerHTMLWrites": 13,
+        "tagLiterals": 1253
+      },
+      {
+        "file": "src/renderer/pages/page-economics-center.js",
+        "lines": 1939,
+        "domSignals": 1480,
+        "inlineEvents": 68,
+        "innerHTMLWrites": 41,
+        "tagLiterals": 1135
+      },
+      {
+        "file": "src/renderer/pages/page-settings.js",
+        "lines": 1558,
+        "domSignals": 1356,
+        "inlineEvents": 66,
+        "innerHTMLWrites": 59,
+        "tagLiterals": 1013
+      },
+      {
+        "file": "src/renderer/pages/page-data-gateway.js",
+        "lines": 2384,
+        "domSignals": 1607,
+        "inlineEvents": 61,
+        "innerHTMLWrites": 53,
+        "tagLiterals": 1224
+      },
+      {
+        "file": "src/renderer/pages/page-rules-center.js",
+        "lines": 888,
+        "domSignals": 641,
+        "inlineEvents": 53,
+        "innerHTMLWrites": 7,
+        "tagLiterals": 548
+      },
+      {
+        "file": "src/renderer/pages/page-decision-center.js",
+        "lines": 1999,
+        "domSignals": 869,
+        "inlineEvents": 39,
+        "innerHTMLWrites": 8,
+        "tagLiterals": 773
+      },
+      {
+        "file": "src/renderer/pages/page-feedback-center.js",
+        "lines": 288,
+        "domSignals": 181,
+        "inlineEvents": 29,
+        "innerHTMLWrites": 2,
+        "tagLiterals": 161
+      },
+      {
+        "file": "src/renderer/pages/page-case-review.js",
+        "lines": 626,
+        "domSignals": 542,
+        "inlineEvents": 28,
+        "innerHTMLWrites": 7,
+        "tagLiterals": 472
+      },
+      {
+        "file": "src/renderer/pages/page-model-config.js",
+        "lines": 495,
+        "domSignals": 351,
+        "inlineEvents": 26,
+        "innerHTMLWrites": 21,
+        "tagLiterals": 226
+      },
+      {
+        "file": "src/renderer/pages/page-backup.js",
+        "lines": 667,
+        "domSignals": 540,
+        "inlineEvents": 24,
+        "innerHTMLWrites": 18,
+        "tagLiterals": 417
+      },
+      {
+        "file": "src/renderer/pages/page-safety-center.js",
+        "lines": 701,
+        "domSignals": 531,
+        "inlineEvents": 21,
+        "innerHTMLWrites": 11,
+        "tagLiterals": 416
+      }
+    ]
+  },
+  "designLintBaseline": {
+    "version": 1,
+    "description": "2026-07-10 H7 baseline. Each finding category may only decrease unless this file is deliberately reviewed and updated.",
+    "counts": {
+      "barePxFont": 46,
+      "hardcodedColor": 233,
+      "unescapedInterp": 159,
+      "inlineEventInterp": 132
+    }
+  }
+}

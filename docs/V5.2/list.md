@@ -46,7 +46,7 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 |----|------|------|------|:--:|:--:|
 | A1 | **架构现状审计**（已并入 Q1 的指标生成器）：重新统计 Renderer、IPC、Service、Repository、ML、测试文件规模；列出最大文件、最大函数、IPC handler 数、Repository SQL 热点、内联事件/XSS 残量、design-lint 残量。输出“当前复杂度快照”，作为 V5.2 后续治理基线 | scripts/arch-metrics.* + docs/V5.2/架构审计快照.md | 🔴 Fable + ⚙GPT | ✅ Fable 07-10 | 1 |
 | A2 | **模块依赖图审计**：绘制 Renderer 页面依赖、主进程 IPC 注册、Service/Repository 依赖方向；标出循环依赖、跨层直连、重复工具函数。允许用脚本生成 JSON/Markdown，不要求做 UI 仪表盘 | src/main / src/services / src/renderer/pages | 🔴 Fable + ⚙GPT | ✅ GPT 07-10 | 1.5 |
-| A3 | **可维护性评分规则**：定义本项目自己的阈值：最大 JS 文件、单函数行数、圈复杂度、IPC handler/文件、Repository SQL 长度、页面 DOM 规模、内联事件残量。先报告不阻断，后续再转门禁 | scripts/design-lint.js / 新 metrics 脚本 | 🔴 Fable | ⬜ | 0.8 |
+| A3 | **可维护性评分规则**：定义本项目自己的阈值：最大 JS 文件、单函数行数、圈复杂度、IPC handler/文件、Repository SQL 长度、页面 DOM 规模、内联事件残量。先报告不阻断，后续再转门禁 | scripts/design-lint.js / 新 metrics 脚本 | 🔴 Fable | ✅ GPT 07-10 → [可维护性评分规则.md](可维护性评分规则.md) | 0.8 |
 
 ---
 
@@ -66,7 +66,7 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
 | I1 | **IPC 清点与分层规则**：统计各 `src/main/ipc/*.ts` handler 数、写操作、token op、调用 Service/Repository 情况；形成“只做参数校验/鉴权/调用服务”的 IPC 纪律 | src/main/ipc / docs/V5.2/IPC边界审计.md | ⚙GPT | ✅ GPT 07-10 → [IPC边界审计.md](IPC边界审计.md) | 1 |
-| I2 | **胖 IPC 首刀**：选择一个 handler 密集且风险较低的 IPC 文件，把业务逻辑下沉到 service/read-model，IPC 保留鉴权与参数校验；新增或调整回归测试 | src/main/ipc/*.ts / src/services | ⚙GPT | ⬜ | 2 |
+| I2 | **胖 IPC 首刀**：选择一个 handler 密集且风险较低的 IPC 文件，把业务逻辑下沉到 service/read-model，IPC 保留鉴权与参数校验；新增或调整回归测试 | src/main/ipc/*.ts / src/services | ⚙GPT | ✅ GPT 07-10 | 2 |
 | I3 | **Capability 覆盖审计**：核对所有写 IPC 是否具备 admin/role/capability token 防线；区分“UI 显隐”和“硬安全边界”；补齐遗漏项并更新测试 | ipc-capabilities.ts / src/main/ipc | 🛡Opus | ⬜ | 2 |
 
 ---
@@ -150,6 +150,8 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 > 格式：`- YYYY-MM-DD · ID · 模型 · 摘要 · 验证`
 
 - 2026-07-10 · INIT · Fable 5 · 新建 V5.2 架构治理专项状态源，收敛 Architecture Review / Renderer 解耦 / IPC 边界 / Repository 纯化 / Migration / Capability / Performance / Scenario Test / Code Metric Dashboard 九类任务 · 文档项，未运行代码验证。
+- 2026-07-10 · A3 · GPT5.5 · 交付 `scripts/maintainability-score.js` + [可维护性评分规则.md](可维护性评分规则.md) + [metrics/maintainability-score-2026-07-10.json](metrics/maintainability-score-2026-07-10.json)。定义 8 维项目内阈值：单文件行数、单函数行数、估算圈复杂度、IPC handler/文件、Repository prepare 调用、最长 SQL 字面量、Renderer 页面 DOM 构造信号、内联事件残量；采用加权评分并明确报告模式不阻断。当前基线 35/100（E）：critical 热点集中在 `test/run-tests.js`、`src/main/ipc/ml.ts`、`src/main/ipc/audit.ts`、`src/repositories/task-repository.ts`、`src/renderer/pages/page-ml-monitor.js`、`page-process-graph.js`；SQL 字面量维度为 yellow。门禁建议：先转增量门（内联事件新增=0、不得新增 critical 文件/IPC/Repository），函数/圈复杂度/DOM 信号先作排序依据 · 验证：`node --check scripts/maintainability-score.js`、`node scripts/maintainability-score.js` 正常产出，`npm run verify` 全绿。
+- 2026-07-10 · I2 · GPT5.5 · 胖 IPC 首刀选择低风险 `src/main/ipc/prompt.ts`。新增 `src/services/prompt-management-service.ts`，把 prompt template 查询/版本操作、renderPreview/renderTemplate、工艺领域提示词块 SQL+审计、`context:build` 业务构建下沉到 service；`ipc/prompt.ts` 保留通道注册、admin 校验、参数校验、IpcResult 映射和 service 调用，不再直连 Repository/DB/渲染构建器。`test/run-tests.js` 新增 SMI2 3 项静态回归：prompt IPC 无 repository/db 直连、18 个通道契约不收缩、service 承接领域块 SQL/审计/context build · 验证：`npm run build`、`npm test` 全绿（663/0/17），最终 `npm run verify` 全绿。
 - 2026-07-10 · C2+ · Opus 4.8 · **scaleup 同型硬阻断收口**（C 波次服务层硬阻断缺口收全）。`ipc/scaleup.ts` 13 个 handler（读+写）入口统一过 `requireScaleupLicense()`（复用 C2 的 `requireFeatureIfLicensed('scaleup')`：演示态放行/持证按白名单挡），持标准/企业证破解 UI 无法白嫖旗舰放大中心。SMC2 追加 5 项回归（scaleup 三态 + doe/scaleup 接线断言各 handler 全接门）· 验证：`npm run verify` 全绿（tsc 0 / 测试 653·0·17 / i18n 0 / design-lint 未上升）。至此 scaleup/doe 两大整页级 UI-only 缺口均已服务层硬阻断；`econ.advanced` 按 V5.1 G1 有意保持软。C 波次仅剩 C3 授权三态场景测试。
 - 2026-07-10 · C3 · GPT5.5 · 授权三态场景测试收口。`test/run-tests.js` 新增 SMC3 7 项必跑回归：标准/企业/旗舰菜单显隐矩阵、直达受限页阻断、刷新后降级离开受限页/升级恢复菜单、启动读取同一 status 与刷新状态一致、DOE/scaleup 写 IPC 编译产物均先 license 后 capability token、`PAGE_FEATURE_KEYS` 与 DOM `data-feature` 成对存在。`test/ui-smoke.js` 新增真实 DOM 冒烟：标准版隐藏旗舰菜单并阻断直达 scaleup，旗舰版恢复 scaleup/doe 菜单并允许直达页，随后恢复演示态不污染全页遍历 · 验证：`node --check test/run-tests.js`、`node --check test/ui-smoke.js`、`npm test` 全绿（测试 660·0·17）、`npm run test:ui` 全绿（0 失败 / 0 警告）。
 - 2026-07-10 · I1 · GPT5.5 · 交付 `scripts/ipc-audit.js` + [IPC边界审计.md](IPC边界审计.md) + [metrics/ipc-audit-2026-07-10.json](metrics/ipc-audit-2026-07-10.json)。脚本静态扫描 `src/main/ipc/*.ts`，统计 handler 数、写操作候选、capability token op、license/admin/auth gate、Service/Repository import 与 handler 调用、SQL 字面量，并输出可复跑 JSON 明细。关键数字：37 个 IPC 文件 / 532 handler / 214 写候选 / capability 覆盖 70 handler / license 覆盖 29 handler / Service handler 241 / Repository handler 267 / SQL handler 63；写候选中未见 admin/capability/license 硬门 153 个（启发式，供 I3 逐项复核），写候选且直连 Repository 127 个。文档沉淀 IPC 分层纪律：handler 只做参数解析、硬鉴权、调用 service/read-model、异常映射；I2 首刀建议 `src/main/ipc/prompt.ts`，`audit.ts` 作为收益更高的第二刀 · 验证：`node --check scripts/ipc-audit.js`、`node scripts/ipc-audit.js`、`npm run verify` 全绿（测试 653·0·17 / i18n 0 缺失 / design-lint 增量门通过）。

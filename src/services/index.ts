@@ -1,6 +1,7 @@
 export { taskStateMachine } from './task-state-machine';
 export { desensitizationService } from './desensitization-service';
 export { promptRenderingService } from './prompt-rendering-service';
+export { promptManagementService } from './prompt-management-service';
 export { v2ProtocolAdapter } from './v2-protocol-adapter';
 export { externalModelCallService } from './external-model-call-service';
 export { closedLoopService } from './closed-loop-service';
