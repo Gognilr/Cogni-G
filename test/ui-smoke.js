@@ -293,6 +293,112 @@ async function runV52S2DomChecks(win) {
   await win.waitForTimeout(500);
 }
 
+/** V5.2 S1：首次安装完整链路冒烟（空库首启 → 向导/demo → 建任务 → 核心分析页 → 反馈/报告契约）。 */
+async function runV52S1FirstInstallChecks(win) {
+  await forceCloseModals(win);
+
+  currentLabel = 'v5.2/s1-first-install';
+  const flow = await win.evaluate(async () => {
+    const out = {
+      onboardingReady: typeof window.onboardingOpenFromEmpty === 'function',
+      demoStatusOk: false,
+      demoInstalled: false,
+      taskCreated: false,
+      taskRoundTrip: false,
+      mlHealthOk: false,
+      rulesOk: false,
+      econOk: false,
+      feedbackApiReady: false,
+      reportApiReady: false,
+      pages: {},
+      errors: [],
+    };
+    try {
+      if (out.onboardingReady) {
+        await window.onboardingOpenFromEmpty();
+        out.onboardingModalText = (document.body && document.body.textContent || '').indexOf('首次使用向导') >= 0;
+        if (typeof closeModal === 'function') closeModal();
+      }
+    } catch (e) { out.errors.push('onboarding:' + e.message); }
+    try {
+      const st = await window.api.demo.status();
+      out.demoStatusOk = !!(st && st.ok);
+      out.demoInstalled = !!(st && st.data && st.data.installed);
+    } catch (e) { out.errors.push('demo:' + e.message); }
+    try {
+      const task = await window.api.task.create({
+        task_name: 'S1 首次安装链路冒烟',
+        task_type: 'target_achievement',
+        task_source: 'manual',
+        confidentiality_level: 'normal',
+        target_summary: 'V5.2 S1 smoke task',
+      });
+      const id = task && task.id;
+      out.taskCreated = Number.isFinite(Number(id)) && Number(id) > 0;
+      if (out.taskCreated && window.api.task.getById) {
+        const again = await window.api.task.getById(id);
+        out.taskRoundTrip = !!(again && again.id === id && again.task_name === task.task_name);
+      }
+      out.taskId = id || null;
+    } catch (e) { out.errors.push('task:' + e.message); }
+    try {
+      const mh = await window.api.ml.health();
+      out.mlHealthOk = !!mh && typeof mh.healthy === 'boolean';
+    } catch (e) { out.errors.push('ml:' + e.message); }
+    try {
+      const rules = await window.api.rule.listConstraintRules({ limit: 1 });
+      out.rulesOk = !!rules;
+    } catch (e) { out.errors.push('rule:' + e.message); }
+    try {
+      if (out.taskId) {
+        const econ = await window.api.econ.calcTask(out.taskId);
+        out.econOk = !!(econ && (econ.ok || econ.success || econ.data));
+      }
+    } catch (e) { out.errors.push('econ:' + e.message); }
+    out.feedbackApiReady = !!(window.api.recommendation && typeof window.api.recommendation.saveFeedback === 'function' && typeof window.api.recommendation.getFeedbacks === 'function');
+    out.reportApiReady = !!(window.api.report && typeof window.api.report.exportPdf === 'function' && typeof window.api.report.exportDoc === 'function');
+    const pageIds = ['page-task-center', 'page-ml-monitor', 'page-rule-center', 'page-economics-center', 'page-feedback-center'];
+    for (const pageId of pageIds) {
+      try {
+        if (typeof switchPage === 'function') switchPage(pageId);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        out.pages[pageId] = document.querySelector('.page.active')?.id === pageId &&
+          ((document.querySelector('.page.active')?.textContent || '').trim().length > 0);
+      } catch (e) {
+        out.pages[pageId] = false;
+        out.errors.push('page:' + pageId + ':' + e.message);
+      }
+    }
+    try { if (typeof switchPage === 'function') switchPage('page-dashboard'); } catch (e) { /* ignore */ }
+    return out;
+  });
+
+  if (!flow.onboardingReady) await fail(win, 's1-onboarding-missing', '首启向导入口 window.onboardingOpenFromEmpty 不存在');
+  if (!flow.onboardingModalText) await fail(win, 's1-onboarding-not-rendered', '首启向导未能打开或标题不可见');
+  if (!flow.demoStatusOk) await fail(win, 's1-demo-status-failed', 'demo:status 只读探测失败');
+  if (!flow.taskCreated || !flow.taskRoundTrip) await fail(win, 's1-task-roundtrip-failed', '建任务后无法按 id 读回一致数据');
+  if (!flow.mlHealthOk) await fail(win, 's1-ml-health-contract-failed', 'ML 健康检查 IPC 未返回稳定结构');
+  if (!flow.rulesOk) await fail(win, 's1-rule-analysis-unavailable', '规则中心只读列表不可用');
+  if (!flow.econOk) await fail(win, 's1-econ-calc-unavailable', '经济核算 calcTask 对新任务不可用');
+  if (!flow.feedbackApiReady) await fail(win, 's1-feedback-api-missing', '反馈 API saveFeedback/getFeedbacks 未暴露');
+  if (!flow.reportApiReady) await fail(win, 's1-report-api-missing', '报告导出 API exportPdf/exportDoc 未暴露');
+  for (const [pageId, ok] of Object.entries(flow.pages || {})) {
+    if (!ok) await fail(win, 's1-core-page-blank', `${pageId} 首次安装链路直达为空或未激活`);
+  }
+  if ((flow.errors || []).length) {
+    logWarn(`S1 过程中捕获非阻断错误：${flow.errors.slice(0, 4).join(' | ')}`);
+  }
+  if (
+    flow.onboardingReady && flow.onboardingModalText && flow.demoStatusOk &&
+    flow.taskCreated && flow.taskRoundTrip && flow.mlHealthOk && flow.rulesOk &&
+    flow.econOk && flow.feedbackApiReady && flow.reportApiReady &&
+    Object.values(flow.pages || {}).every(Boolean)
+  ) {
+    logOk('V5.2 S1 首次安装链路 UI 冒烟通过');
+  }
+  await forceCloseModals(win);
+}
+
 /** 遍历全部导航页 + 执行注册动作 */
 async function sweep(win, lang) {
   const pageIds = await win.evaluate(() =>
@@ -377,6 +483,7 @@ async function main() {
   await runV51ReleaseChecks(win);
   await runV52AuthorizationChecks(win);
   await runV52S2DomChecks(win);
+  await runV52S1FirstInstallChecks(win);
 
   // ── 中文遍历 ──
   await sweep(win, 'zh');
