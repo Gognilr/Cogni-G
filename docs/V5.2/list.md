@@ -37,6 +37,7 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 | **GPT5.5** | 后端边界、IPC 拆分、Migration、指标脚本、只读聚合 | 默认不碰 `src/renderer/**` |
 | **Opus 4.8** | 安全/授权/迁移/跨层契约/高风险重构 | Capability、License、Migration 改动必须带回归 |
 | **Sonnet 4.6** | Renderer 拆分、页面模块化、UI 冒烟、场景测试脚本 | 不自造框架；继续使用现有 gw 组件和 i18n 规则 |
+| **Codex** | 源码事实复核、跨层缺陷闭环、专项回归与交付文档冻结 | 高风险项逐个闭环；不得以门禁全绿替代真实语义核验 |
 
 ---
 
@@ -133,6 +134,21 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 
 ---
 
+## 波次 F · Final Source Audit Remediation（交付文档冻结前整改）
+
+> 来源：2026-07-10/11 最终源码审查。此波次不扩业务功能，只修复会导致交付文档失真、数据不完整、安全边界绕过或“门禁通过但语义错误”的已证实问题。F1–F5 由 Codex 顺序执行，禁止并行修改同一安全链路。
+
+| ID | 任务 | 落点 | 模型 | 状态 | 验收 |
+|----|------|------|------|:--:|------|
+| F1 | **R3 语义补漏**：移除采样任务备注遗留 URL 解码；禁止审计段控动态函数名；核查 `safeId`/`gwOnArg` 语义；扩展门禁与恶意字符回归。明确 H4=0 不等于全量内联事件清零 | `page-ml-monitor.js` / `page-audit-center.js` / `page-process-graph.js` / `design-lint.js` / test | 🛡Codex | ✅ Codex 07-11 | 专项测试 + design-lint + UI 冒烟 |
+| F2 | **数据正确性闭环**：修复任务硬删除/级联删除错误表名与遗漏关联；修复清库表名和删除顺序；修复 settings 错误 schema 查询与 CDP ML 结果错误表名 | repositories / services / `ipc/system.ts` / test | ⚙Codex | ✅ Codex 07-11 | FK 场景、真实表名、清库与导出回归 |
+| F3 | **认证与启动安全边界**：迁移失败必须阻断窗口和 IPC 启动；收窄登录前 `auth:`/`setting:` 白名单；许可证写操作与 Capability/角色语义对齐；修复旧密码迁移不可登录路径 | `bootstrap.ts` / `index.ts` / `ipc-auth-gate.ts` / `ipc/auth.ts` / test | 🛡Codex | ✅ Codex 07-11 | 未登录/角色/迁移失败场景回归 |
+| F4 | **备份与离线更新真实性**：备份覆盖归档库并使用真实版本；离线更新不得把“仅解压/手工回滚”报告为已完成；处理缺失 `adm-zip` 依赖或改用已安装实现 | backup/update services / package / test | 🛡Codex | ✅ Codex 07-11 | 创建/校验/恢复/降级语义回归 |
+| F5 | **工程契约收口**：核对 preload/handler 差异、废弃 IPC、可选 ML 依赖、端口注释、开发启动脚本和可安全修正的元数据漂移；不擅自删除未知文件 | preload / IPC / requirements / bootstrap / scripts / docs | ⚙Codex | ✅ Codex 07-11 | 静态契约检查 + verify |
+| F6 | **用户侧处置与口径确认**：轮换已提交仓库的云端密钥；确认正式版本号/产品命名、许可证分发口径、根目录数据库与历史杂物是否可删除 | 外部控制台 / 产品决策 / 仓库治理 | 用户 + 🔴Fable复核 | ⚠ 需用户处理/确认 | 密钥吊销证明 + 口径确认；未知文件不自动删除 |
+
+---
+
 ## 暂不纳入 V5.2 的事项
 
 | 事项 | 原因 |
@@ -181,4 +197,5 @@ V5.2 不做“大爆炸重构”，采用“先量化、再切片、每刀可回
 - 2026-07-10 · R2 · Sonnet 4.6 · page-process-graph.js 节点类型常量首刀抽取。新建 `src/renderer/pages/pg-node-types.js`（179 行），移入六个纯数据常量：`_PG_NODE_SHAPES`、`_PG_NODE_TYPE_LABELS`、`_PG_NODE_TYPE_COLORS`、`_PG_CYCLE_CAPABLE_TYPES`、`_PG_STENCIL_GROUPS`（依赖 `t()`，load 时已就绪）、`_PG_EDGE_COLORS`；`page-process-graph.js` 从 6653 行降至 6458 行（减 195 行）；`index.html` 在 `pid-symbols.js` 后、`page-process-graph.js` 前插入新标签；全部 `window.pg*` 全局 API 保留原位兼容；`run-tests.js` 新增 SMR2 4 项回归（六常量在新文件/均已从原文件移除/index.html 加载顺序/window.pg* API 兼容性）· 验证：`npm run verify` 全绿（tsc 0 / 测试 682·0·17 / i18n 0 / design-lint 未上升）。
 - 2026-07-10 · P3 · Sonnet 4.6 · 交付 `scripts/dom-perf.js` + `npm run perf:dom` 入口。脚本以 Playwright Electron 隔离 userData 启动，对 7 个页面（工艺图谱/ML监控/任务数据编辑/任务中心/审计中心/经济中心/提示词中心）采集全文档 DOM 节点数、主内容区节点数、内联事件元素数（8 类 on* 属性）、长列表热点（单容器子项 >50 Top5）；settle 1200ms 后读数；结果输出至 `docs/V5.2/metrics/perf-dom-YYYY-MM-DD.md` + `.json`；不修改业务逻辑，不加入 verify 阻断门 · 验证：`node --check scripts/dom-perf.js` 通过，`npm run verify` 全绿（682·0·17）。
 - 2026-07-10 · R3（Opus 安全半边）· Codex · 交付 [R3-事件绑定安全评审.md](R3-事件绑定安全评审.md)，并将 `scripts/design-lint.js` 的 H4 `gwOnArg` 增量门从全仓总量升级为**按文件只降不升**：`inlineEventInterpByFile` 为 14 个现存命中文件建立起点（合计 132），新增 renderer 文件基线为 0，故跨页面搬运或用另一页下降抵消新增均会失败；白名单收紧为 `gwOnArg` 与显式数值化，不再把 `_esc` 视作内联 JS 字符串编码器。安全评审明确双层解析风险、`escapeHtml`/`gwJsEsc`/`JSON.stringify` 在双引号 onclick 中不可替代、data-* 委托优先、以及迁移不得改变 IPC/Capability/License 边界。Sonnet 尚待逐页迁移，R3 保持进行中。· 验证：`node --check scripts/design-lint.js`、`node scripts/design-lint.js`、`npm run verify` 通过（686/0/17，i18n 0 缺失，design-lint 增量门通过）。
+- 2026-07-11 · F1–F5 · Codex · 完成最终源码审查整改：F1 清除采样备注二次 URL 解码、审计中心段控改稳定 data-* 委托、修复图谱 `safeId` 误作事件参数并新增动态内联处理器增量门；F2 以真实 schema 重建任务级联删除与清库顺序，修正 settings/CDP/工艺查询；F3 收窄登录前 IPC、迁移失败阻断启动、许可证/高危能力限定管理员、旧密码迁移改为可重置路径；F4 备份纳入 archive.db 与真实版本，离线更新明确仅暂存/人工回滚；F5 清除无实现 IPC 映射与废弃 handler，修正端口注释及启动脚本误杀 Electron 行为。F6（云端密钥轮换、正式版本与许可证口径、未知根目录文件清理）仍需用户侧处置。· 验证：`npm run verify` 通过；`npm run test:ui` 通过（0 failed / 0 warning）。
 - 2026-07-10 · R3（Sonnet 逐页迁移）· Sonnet 4.6 · **全量 132 处 H4 内联事件字符串参数迁移完成，按文件基线全部降至 0。** 迁移策略：`escapeHtml(x)` / `x.replace(/'/g,"\\'")`  → `gwOnArg(x)` 直接内联；`JSON.stringify(token).replace(/'/g,"\\'")`  → `gwOnArg(JSON.stringify(token))`（HTML属性层 `&quot;` 解码为 `"` 后在单引号 JS 字符串中合法）；多参数同行一次性全换；`safeId`（预计算 escapeHtml 变量）在 onclick 位置替换为调用点原始变量的 `gwOnArg(nd.node_id||'')`/`gwOnArg(nodeId)` 内联形式（lint 要求操作数以 `gwOnArg` 开头）。修改文件 14 个，`design-lint-baseline.json` 将 `inlineEventInterp` 总量从 132 更新为 0、14 个文件各自降至 0。· 验证：自定义 H4 命中脚本输出空（0 hits）；`npm run verify` 全绿（tsc 0 / 测试 686·0·17 / i18n 0 缺失 / design-lint H4 0 处）。

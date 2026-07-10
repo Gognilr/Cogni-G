@@ -901,9 +901,8 @@ window.mlSamplingExportPlan = function() {
 };
 
 // 「按此创建任务」：切到任务中心并预填创建任务弹窗的备注
-window.mlSamplingCreateTask = function(noteEnc) {
-  var note = '';
-  try { note = decodeURIComponent(noteEnc); } catch (e) { note = noteEnc; }
+window.mlSamplingCreateTask = function(note) {
+  note = String(note == null ? '' : note);
   window._mlSamplingTaskNote = note;
   if (typeof switchPage === 'function') switchPage('page-task-center');
   setTimeout(function() {

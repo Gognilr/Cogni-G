@@ -16,6 +16,11 @@ import { userRepository } from '../../repositories/user-repository';
 
 // Argon2id 参数常量（OWASP 推荐）
 const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 } as const;
+// 全局配置、行业包与破坏性系统操作不属于 operator 的任务级操作面；UI 隐藏不是授权边界。
+const ADMIN_ONLY_CAPABILITY_OPS = new Set([
+  'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage',
+  'setting.setSuperDevPassword', 'setting.clearDatabase',
+]);
 
 // ── 辅助：对密码进行 Argon2id 哈希 ──────────────────────────────────────────
 async function hashPassword(password: string): Promise<string> {
@@ -31,18 +36,20 @@ async function migrateOldPasswordToAdmin(): Promise<void> {
   const hashV1 = settingsRepository.get('password_hash');
   const saltV1 = settingsRepository.get('password_salt');
 
-  if (hashV2 || hashV1) {
-    // 旧密码存在，创建默认 admin 用户，保留哈希（兼容旧认证）
-    const passwordHash = hashV2 || await (async () => {
-      // 旧 PBKDF2 不能直接复用，用临时随机密码创建 admin，强制用户重置
-      return await hashPassword(crypto.randomBytes(16).toString('hex'));
-    })();
+  if (hashV2) {
+    // v2 为 Argon2 编码哈希，可直接迁入用户表。
+    const passwordHash = hashV2;
     userRepository.create({ username: 'admin', display_name: '管理员', password_hash: passwordHash, role: 'admin' });
     log.info('[Auth] 已将旧密码迁移为 admin 用户');
     // 清理旧键
     settingsRepository.delete('password_hash_v2');
     settingsRepository.delete('password_hash');
     settingsRepository.delete('password_salt');
+  } else if (hashV1) {
+    // PBKDF2 旧哈希不能安全地转换为 Argon2。不能创建一个用户无法获知密码的 admin，
+    // 改为保持“无用户”状态，让首次管理员向导明确设置新密码。
+    settingsRepository.set('legacy_password_reset_required', '1');
+    log.warn('[Auth] 检测到旧 PBKDF2 密码，需通过首次管理员向导重设密码');
   }
   // 若既无用户也无旧密码：首次安装，等待前端调用 auth:createInitialAdmin
 }
@@ -64,6 +71,10 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码长度至少 8 位');
     const hash = await hashPassword(params.password);
     const user = userRepository.create({ username: params.username, display_name: params.displayName, password_hash: hash, role: 'admin' });
+    settingsRepository.delete('password_hash_v2');
+    settingsRepository.delete('password_hash');
+    settingsRepository.delete('password_salt');
+    settingsRepository.delete('legacy_password_reset_required');
     setCurrentUser({ id: user.id, username: user.username, display_name: user.display_name, role: 'admin' });
     return ipcOk({ id: user.id, username: user.username, display_name: user.display_name, role: user.role });
   });
@@ -167,9 +178,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     return ok ? ipcOk({ id, active }) : ipcErr('NOT_FOUND', '用户不存在');
   });
 
-  // ── 向后兼容：旧接口保留 ─────────────────────────────────────────────────
-  ipcMain.handle('auth:hasPassword', () => userRepository.countAll() > 0);
-  ipcMain.handle('auth:setPassword', async () => false);  // 已废弃
+  // ── 向后兼容：仅保留仍有调用方的密码验证接口 ─────────────────────────────
   // verifyPassword：验证当前登录用户的密码（供前端 adminAuthPwd 守卫使用）
   ipcMain.handle('auth:verifyPassword', async (_event, password: string) => {
     const cu = getCurrentUser();
@@ -178,7 +187,6 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!user) return false;
     try { return await argon2Verify({ password, hash: user.password_hash }); } catch { return false; }
   });
-  ipcMain.handle('auth:changePassword', async () => false);  // 已废弃，由 changeOwnPassword 替代
 
   // P3-T1: 许可证管理 IPC
   ipcMain.handle('auth:getLicenseStatus', () => {
@@ -186,6 +194,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('auth:importLicense', (_event, licenseJson: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
     if (isSandboxActive()) {
       return { ok: false, error: '沙箱模式下禁止许可证写操作' };
     }
@@ -201,6 +210,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('auth:revokeLicense', () => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
     if (isSandboxActive()) {
       return { ok: false, error: '沙箱模式下禁止许可证写操作' };
     }
@@ -219,6 +229,9 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     }
     const cu = getCurrentUser();
     if (!cu) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '未登录，无法申请 capability token');
+    if (ADMIN_ONLY_CAPABILITY_OPS.has(op) && cu.role !== 'admin') {
+      return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, `操作 ${op} 仅限管理员申请 capability token`);
+    }
     const user = userRepository.findById(cu.id);
     if (!user) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '用户不存在');
     const passwordOk = await argon2Verify({ password, hash: user.password_hash });

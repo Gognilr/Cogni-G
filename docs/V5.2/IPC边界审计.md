@@ -4,27 +4,27 @@
 
 ## 总览
 
-- IPC 文件：37 个，handler：532 个。
-- 写操作候选：214 个；其中 capability token 覆盖 70 个，admin gate 覆盖 18 个，license gate 覆盖 29 个，auth gate 覆盖 36 个。
-- 调用 Service 的 handler：241 个；直接调用 Repository 的 handler：267 个；含 SQL 字面量的 handler：63 个。
-- 写操作候选中未见 admin/capability/license 硬门的 handler：153 个；写操作候选且直接调用 Repository 的 handler：127 个。
+- IPC 文件：37 个，handler：528 个。
+- 写操作候选：213 个；其中 capability token 覆盖 70 个，admin gate 覆盖 46 个，license gate 覆盖 29 个，auth gate 覆盖 34 个。
+- 调用 Service 的 handler：256 个；直接调用 Repository 的 handler：248 个；含 SQL 字面量的 handler：62 个。
+- 写操作候选中未见 admin/capability/license 硬门的 handler：127 个；写操作候选且直接调用 Repository 的 handler：123 个。
 
 ## Handler 分布
 
 | 文件 | 行数 | handler | 写候选 | cap | admin | auth | license | Service handler | Repo handler | SQL handler |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| src/main/ipc/audit.ts | 608 | 49 | 18 | 2 | 0 | 2 | 0 | 13 | 40 | 2 |
+| src/main/ipc/audit.ts | 630 | 49 | 18 | 2 | 18 | 0 | 0 | 13 | 40 | 2 |
 | src/main/ipc/graph.ts | 875 | 47 | 22 | 1 | 1 | 0 | 3 | 6 | 30 | 12 |
-| src/main/ipc/ml.ts | 1674 | 46 | 10 | 1 | 0 | 4 | 3 | 31 | 14 | 13 |
+| src/main/ipc/ml.ts | 1677 | 46 | 10 | 1 | 1 | 4 | 3 | 31 | 14 | 13 |
 | src/main/ipc/process.ts | 565 | 40 | 31 | 0 | 0 | 0 | 0 | 1 | 40 | 2 |
 | src/main/ipc/econ.ts | 898 | 35 | 14 | 16 | 0 | 0 | 0 | 21 | 0 | 14 |
-| src/main/ipc/phase8.ts | 674 | 35 | 9 | 0 | 0 | 16 | 0 | 16 | 23 | 0 |
+| src/main/ipc/phase8.ts | 663 | 34 | 9 | 0 | 0 | 16 | 0 | 16 | 22 | 0 |
 | src/main/ipc/rule.ts | 343 | 32 | 16 | 3 | 0 | 0 | 0 | 9 | 25 | 1 |
 | src/main/ipc/historian.ts | 446 | 31 | 11 | 0 | 0 | 0 | 0 | 27 | 5 | 1 |
-| src/main/ipc/system.ts | 518 | 25 | 10 | 3 | 0 | 11 | 0 | 13 | 11 | 1 |
-| src/main/ipc/auth.ts | 260 | 24 | 8 | 0 | 5 | 0 | 0 | 4 | 12 | 0 |
-| src/main/ipc/model.ts | 249 | 22 | 8 | 3 | 0 | 3 | 2 | 15 | 8 | 0 |
-| src/main/ipc/prompt.ts | 128 | 18 | 4 | 0 | 1 | 0 | 0 | 3 | 17 | 1 |
+| src/main/ipc/system.ts | 540 | 25 | 10 | 3 | 0 | 11 | 0 | 13 | 11 | 1 |
+| src/main/ipc/model.ts | 258 | 22 | 8 | 3 | 7 | 3 | 2 | 15 | 8 | 0 |
+| src/main/ipc/auth.ts | 273 | 21 | 7 | 0 | 7 | 0 | 0 | 4 | 11 | 0 |
+| src/main/ipc/prompt.ts | 100 | 18 | 4 | 0 | 1 | 0 | 0 | 18 | 0 | 0 |
 | src/main/ipc/task.ts | 266 | 17 | 9 | 2 | 0 | 0 | 0 | 2 | 17 | 0 |
 | src/main/ipc/scaleup.ts | 264 | 13 | 4 | 6 | 0 | 0 | 13 | 13 | 0 | 0 |
 | src/main/ipc/cycles.ts | 208 | 9 | 4 | 0 | 0 | 0 | 0 | 1 | 8 | 1 |
@@ -88,7 +88,7 @@
 | 文件 | handler | Service import | Repository import |
 | --- | ---: | --- | --- |
 | src/main/ipc/audit.ts | 49 | ../../services/audit-pdf-service (auditPdfService)<br>../../services/desensitization-service (desensitizationService)<br>../../services/desensitization-pipeline (desensitizationPipeline)<br>../../services/prompt-rendering-service (promptRenderingService)<br>../../services/v2-protocol-adapter (V2SchemaValidationError, v2ProtocolAdapter)<br>../../services/compliance-report-service (complianceReportService)<br>../../services/task-context-builder (taskContextBuilder)<br>../../services/task-context-builder (taskContextBuilder) | ../../repositories/audit-repository (auditRepository)<br>../../repositories/task-repository (taskRepository)<br>../../repositories/process-repository (processRepository)<br>../../repositories/prompt-template-repository (promptTemplateRepository)<br>../../repositories/settings-repository (settingsRepository)<br>../../repositories/industrial-limits-repository (industrialLimitsRepository)<br>../../repositories/audit-repository (ar)<br>../../repositories/settings-repository (sr) |
-| src/main/ipc/auth.ts | 24 | ../../services/license-service (licenseService) | ../../repositories/settings-repository (settingsRepository)<br>../../repositories/audit-repository (auditRepository)<br>../../repositories/user-repository (userRepository) |
+| src/main/ipc/auth.ts | 21 | ../../services/license-service (licenseService) | ../../repositories/settings-repository (settingsRepository)<br>../../repositories/audit-repository (auditRepository)<br>../../repositories/user-repository (userRepository) |
 | src/main/ipc/collab.ts | 5 | ../../services/collab-pack-service (CollabError, collabPackService, type CgxKind, type ImportResolutions) | ../../repositories/audit-repository (auditRepository) |
 | src/main/ipc/cycles.ts | 9 | ../../services/equipment-health (CYCLE_TYPES)<br>../../services/historian-import-service (historianImportService) | ../../repositories/cycle-repository (cycleRepository)<br>../../repositories/graph-repository (graphRepository)<br>../../repositories/audit-repository (auditRepository) |
 | src/main/ipc/dashboard.ts | 4 | ../../services/ml-bridge-service (mlBridgeService)<br>../../services/doe-service (doeService) | ../../repositories/distillation-corpus-repository (distillationCorpusRepository) |
@@ -109,9 +109,9 @@
 | src/main/ipc/moc.ts | 6 | ../../services/moc-service (mocService) |  |
 | src/main/ipc/model.ts | 22 | ../../services/external-model-call-service (externalModelCallService)<br>../../services/model-config-service (modelConfigService)<br>../../services/cdp-export-service (cdpExportService)<br>../../services/license-service (licenseService) | ../../repositories/task-repository (taskRepository)<br>../../repositories/settings-repository (settingsRepository)<br>../../repositories/audit-repository (auditRepository) |
 | src/main/ipc/ocr.ts | 1 | ../../services/ml-bridge-service (mlBridgeService)<br>../../services/ocr-match-service (matchOcrBlocks) | ../../repositories/audit-repository (auditRepository) |
-| src/main/ipc/phase8.ts | 35 | ../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/local-report-service (localReportService)<br>../../services/model-config-service (modelConfigService)<br>../../services/dpo-judge-service (dpoJudgeService)<br>../../services/dpo-judge-service (dpoJudgeService)<br>../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/model-config-service (mcs)<br>../../services/ai-orchestrator-service (orch)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/few-shot-bank-service (fewShotBankService)<br>../../services/few-shot-bank-service (fewShotBankService)<br>../../services/local-model-health-service (localModelHealthService)<br>../../services/local-model-health-service (localModelHealthService) | ../../repositories/routing-policy-repository (routingPolicyRepository)<br>../../repositories/local-knowledge-repository (localKnowledgeRepository)<br>../../repositories/outbound-security-repository (outboundSecurityRepository)<br>../../repositories/distillation-corpus-repository (distillationCorpusRepository)<br>../../repositories/ai-inference-lineage-repository (aiInferenceLineageRepository)<br>../../repositories/audit-repository (auditRepository)<br>../../repositories/local-knowledge-repository (CreateLocalDocParams, LocalDocType)<br>../../repositories/distillation-corpus-repository (CorpusFilter)<br>../../repositories/process-repository (pr)<br>../../repositories/task-repository (tr)<br>../../repositories/routing-policy-repository (rpr) |
+| src/main/ipc/phase8.ts | 34 | ../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/local-report-service (localReportService)<br>../../services/model-config-service (modelConfigService)<br>../../services/dpo-judge-service (dpoJudgeService)<br>../../services/dpo-judge-service (dpoJudgeService)<br>../../services/ai-orchestrator-service (aiOrchestratorService)<br>../../services/model-config-service (mcs)<br>../../services/ai-orchestrator-service (orch)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/rule-distillation-service (ruleDistillationService)<br>../../services/few-shot-bank-service (fewShotBankService)<br>../../services/few-shot-bank-service (fewShotBankService)<br>../../services/local-model-health-service (localModelHealthService)<br>../../services/local-model-health-service (localModelHealthService) | ../../repositories/routing-policy-repository (routingPolicyRepository)<br>../../repositories/local-knowledge-repository (localKnowledgeRepository)<br>../../repositories/outbound-security-repository (outboundSecurityRepository)<br>../../repositories/distillation-corpus-repository (distillationCorpusRepository)<br>../../repositories/ai-inference-lineage-repository (aiInferenceLineageRepository)<br>../../repositories/audit-repository (auditRepository)<br>../../repositories/local-knowledge-repository (CreateLocalDocParams, LocalDocType)<br>../../repositories/distillation-corpus-repository (CorpusFilter)<br>../../repositories/process-repository (pr)<br>../../repositories/task-repository (tr)<br>../../repositories/routing-policy-repository (rpr) |
 | src/main/ipc/process.ts | 40 | ../../services/prop-correlation-service (propLookupFromCorrelationsOnly)<br>../../services/ml-bridge-service (mlBridgeService) | ../../repositories/process-repository (processRepository)<br>../../repositories/audit-repository (auditRepository)<br>../../repositories/settings-repository (settingsRepository)<br>../../repositories/graph-repository (graphRepository) |
-| src/main/ipc/prompt.ts | 18 | ../../services/prompt-rendering-service (promptRenderingService)<br>../../services/task-context-builder (taskContextBuilder) | ../../repositories/prompt-template-repository (promptTemplateRepository)<br>../../repositories/process-repository (processRepository)<br>../../repositories/audit-repository (auditRepository) |
+| src/main/ipc/prompt.ts | 18 | ../../services/prompt-management-service (promptManagementService) |  |
 | src/main/ipc/property.ts | 4 | ../../services/prop-correlation-service (UpsertCorrelationParams, deleteCorrelation, listCorrelations, propLookupFromCorrelationsOnly, upsertCorrelation)<br>../../services/ml-bridge-service (mlBridgeService) |  |
 | src/main/ipc/rule.ts | 32 | ../../services/ml-bridge-service (mlBridgeService)<br>../../services/rule-engine-service (ruleEngineService)<br>../../services/closed-loop-service (closedLoopService)<br>../../services/bias-correction-service (biasCorrectionService) | ../../repositories/rule-repository (ruleRepository)<br>../../repositories/recommendation-repository (recommendationRepository)<br>../../repositories/audit-repository (auditRepository) |
 | src/main/ipc/scaleup.ts | 13 | ../../services/license-service (licenseService)<br>../../services/scaleup-service (scaleupService) |  |
@@ -127,26 +127,8 @@
 
 | 文件 | channel | auth | role | Repo | Service |
 | --- | --- | --- | --- | --- | --- |
-| src/main/ipc/audit.ts:81 | audit:createDesensitizationRule |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:91 | audit:updateDesensitizationRule |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:107 | audit:upsertRuleForField |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:115 | audit:createStrategyTemplate |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:119 | audit:updateStrategyTemplate |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:128 | audit:activateTemplateForTaskType | Y |  | auditRepository |  |
-| src/main/ipc/audit.ts:179 | audit:setDpBudgetLimit |  |  | settingsRepository |  |
-| src/main/ipc/audit.ts:186 | audit:resetDpBudgetToday |  |  | settingsRepository |  |
-| src/main/ipc/audit.ts:254 | desensitization:confirmOutboundFields |  |  |  | desensitizationService |
-| src/main/ipc/audit.ts:321 | field:setClassification |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:350 | field:markEconomicConfidential |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:366 | field:deleteClassification |  |  | auditRepository |  |
-| src/main/ipc/audit.ts:462 | field:importSafetyCsv |  | Y | auditRepository, industrialLimitsRepository |  |
-| src/main/ipc/audit.ts:537 | industrialLimits:upsert |  |  | auditRepository, industrialLimitsRepository |  |
-| src/main/ipc/audit.ts:571 | industrialLimits:delete |  |  | auditRepository, industrialLimitsRepository |  |
-| src/main/ipc/audit.ts:590 | industrialLimits:setEnabled |  |  | auditRepository, industrialLimitsRepository |  |
-| src/main/ipc/auth.ts:61 | auth:createInitialAdmin |  |  | userRepository |  |
-| src/main/ipc/auth.ts:172 | auth:setPassword |  |  |  |  |
-| src/main/ipc/auth.ts:188 | auth:importLicense |  |  |  | licenseService |
-| src/main/ipc/auth.ts:203 | auth:revokeLicense |  |  |  | licenseService |
+| src/main/ipc/audit.ts:264 | desensitization:confirmOutboundFields |  |  |  | desensitizationService |
+| src/main/ipc/auth.ts:68 | auth:createInitialAdmin |  |  | settingsRepository, userRepository |  |
 | src/main/ipc/cycles.ts:91 | cycle:start |  |  | auditRepository, cycleRepository, graphRepository |  |
 | src/main/ipc/cycles.ts:140 | cycle:update |  |  | cycleRepository |  |
 | src/main/ipc/cycles.ts:157 | cycle:delete |  |  | auditRepository, cycleRepository |  |
@@ -198,15 +180,33 @@
 | src/main/ipc/ml.ts:757 | ml:clearData |  |  |  | mlBridgeService |
 | src/main/ipc/ml.ts:761 | ml:trainStatus |  |  |  | mlBridgeService |
 | src/main/ipc/ml.ts:765 | ml:setSchema |  |  |  | mlBridgeService |
-| src/main/ipc/ml.ts:1100 | ml:setPythonPath |  |  | settingsRepository |  |
-| src/main/ipc/ml.ts:1664 | ml:clearBiasState |  |  |  | biasCorrectionService |
-| src/main/ipc/model.ts:23 | model:setConfig |  |  |  | externalModelCallService |
-| src/main/ipc/model.ts:93 | model:saveProvider |  |  |  | modelConfigService |
-| src/main/ipc/model.ts:104 | model:deleteProvider |  |  |  | modelConfigService |
-| src/main/ipc/model.ts:108 | model:setDefaultProvider |  |  |  | modelConfigService |
-| src/main/ipc/model.ts:120 | model:resetProviders |  |  |  | modelConfigService |
-| src/main/ipc/model.ts:129 | model:upsertConfig |  |  | settingsRepository |  |
-| src/main/ipc/model.ts:134 | model:deleteConfig |  |  | settingsRepository |  |
+| src/main/ipc/ml.ts:1667 | ml:clearBiasState |  |  |  | biasCorrectionService |
+| src/main/ipc/model.ts:196 | cdp:import | Y |  |  | cdpExportService |
+| src/main/ipc/phase8.ts:43 | routing:setConfig | Y |  | auditRepository, routingPolicyRepository |  |
+| src/main/ipc/phase8.ts:97 | outbound:approve | Y |  | auditRepository, outboundSecurityRepository |  |
+| src/main/ipc/phase8.ts:121 | outbound:reject | Y |  | auditRepository, outboundSecurityRepository |  |
+| src/main/ipc/phase8.ts:223 | corpus:updatePreference | Y |  | auditRepository, distillationCorpusRepository |  |
+| src/main/ipc/phase8.ts:287 | knowledge:addDoc | Y |  | auditRepository, localKnowledgeRepository |  |
+| src/main/ipc/phase8.ts:308 | knowledge:deleteDoc | Y |  | auditRepository, localKnowledgeRepository |  |
+| src/main/ipc/phase8.ts:423 | orchestrator:applyDecision | Y |  | auditRepository | aiOrchestratorService |
+| src/main/ipc/phase8.ts:453 | localReport:generate | Y |  |  | localReportService, modelConfigService |
+| src/main/ipc/phase8.ts:650 | local:clearHealthCache |  |  |  | localModelHealthService |
+| src/main/ipc/process.ts:22 | process:saveRawMaterial |  |  | processRepository |  |
+| src/main/ipc/process.ts:27 | process:saveRawMaterialMetrics |  |  | processRepository |  |
+| src/main/ipc/process.ts:33 | process:saveDeviceAreas |  |  | processRepository |  |
+| src/main/ipc/process.ts:39 | process:saveProcessStages |  |  | processRepository |  |
+| src/main/ipc/process.ts:45 | process:saveProcessUnits |  |  | processRepository |  |
+| src/main/ipc/process.ts:51 | process:saveMetricValues |  |  | processRepository |  |
+| src/main/ipc/process.ts:61 | process:saveStageResultValues |  |  | processRepository |  |
+| src/main/ipc/process.ts:67 | process:saveProductResultValues |  |  | processRepository |  |
+| src/main/ipc/process.ts:74 | process:saveTaskDataAtomic |  |  | processRepository |  |
+| src/main/ipc/process.ts:124 | process:saveEvent |  |  | processRepository |  |
+| src/main/ipc/process.ts:134 | process:deleteEvent |  |  | processRepository |  |
+| src/main/ipc/process.ts:140 | process:saveDataQualityFlag |  |  | processRepository |  |
+| src/main/ipc/process.ts:154 | process:saveLagConfig |  |  | processRepository |  |
+| src/main/ipc/process.ts:158 | process:updateLagConfig |  |  | processRepository |  |
+| src/main/ipc/process.ts:163 | process:deleteLagConfig |  |  | processRepository |  |
+| src/main/ipc/process.ts:173 | process:deleteRawMaterialMetricValue |  |  | processRepository |  |
 
 > 仅展示前 80 条，完整清单见 `docs/V5.2/metrics/ipc-audit-2026-07-10.json`。
 
@@ -216,28 +216,28 @@
 
 | 文件 | channel | Repository | token op | 硬门 |
 | --- | --- | --- | --- | --- |
-| src/main/ipc/audit.ts:81 | audit:createDesensitizationRule | auditRepository |  |  |
-| src/main/ipc/audit.ts:91 | audit:updateDesensitizationRule | auditRepository |  |  |
-| src/main/ipc/audit.ts:97 | audit:deleteDesensitizationRule | auditRepository | audit:deleteDesensitizationRule | cap |
-| src/main/ipc/audit.ts:107 | audit:upsertRuleForField | auditRepository |  |  |
-| src/main/ipc/audit.ts:115 | audit:createStrategyTemplate | auditRepository |  |  |
-| src/main/ipc/audit.ts:119 | audit:updateStrategyTemplate | auditRepository |  |  |
-| src/main/ipc/audit.ts:128 | audit:activateTemplateForTaskType | auditRepository |  |  |
-| src/main/ipc/audit.ts:179 | audit:setDpBudgetLimit | settingsRepository |  |  |
-| src/main/ipc/audit.ts:186 | audit:resetDpBudgetToday | settingsRepository |  |  |
-| src/main/ipc/audit.ts:263 | desensitization:restore | auditRepository | desensitization:restore | cap |
-| src/main/ipc/audit.ts:321 | field:setClassification | auditRepository |  |  |
-| src/main/ipc/audit.ts:350 | field:markEconomicConfidential | auditRepository |  |  |
-| src/main/ipc/audit.ts:366 | field:deleteClassification | auditRepository |  |  |
-| src/main/ipc/audit.ts:462 | field:importSafetyCsv | auditRepository, industrialLimitsRepository |  |  |
-| src/main/ipc/audit.ts:537 | industrialLimits:upsert | auditRepository, industrialLimitsRepository |  |  |
-| src/main/ipc/audit.ts:571 | industrialLimits:delete | auditRepository, industrialLimitsRepository |  |  |
-| src/main/ipc/audit.ts:590 | industrialLimits:setEnabled | auditRepository, industrialLimitsRepository |  |  |
-| src/main/ipc/auth.ts:61 | auth:createInitialAdmin | userRepository |  |  |
-| src/main/ipc/auth.ts:127 | auth:createUser | userRepository |  | admin |
-| src/main/ipc/auth.ts:137 | auth:updateUser | userRepository |  | admin |
-| src/main/ipc/auth.ts:149 | auth:resetPassword | userRepository |  | admin |
-| src/main/ipc/auth.ts:158 | auth:setUserActive | userRepository |  | admin |
+| src/main/ipc/audit.ts:81 | audit:createDesensitizationRule | auditRepository |  | admin |
+| src/main/ipc/audit.ts:94 | audit:updateDesensitizationRule | auditRepository |  | admin |
+| src/main/ipc/audit.ts:101 | audit:deleteDesensitizationRule | auditRepository | audit:deleteDesensitizationRule | cap |
+| src/main/ipc/audit.ts:111 | audit:upsertRuleForField | auditRepository |  | admin |
+| src/main/ipc/audit.ts:121 | audit:createStrategyTemplate | auditRepository |  | admin |
+| src/main/ipc/audit.ts:126 | audit:updateStrategyTemplate | auditRepository |  | admin |
+| src/main/ipc/audit.ts:136 | audit:activateTemplateForTaskType | auditRepository |  | admin |
+| src/main/ipc/audit.ts:187 | audit:setDpBudgetLimit | settingsRepository |  | admin |
+| src/main/ipc/audit.ts:195 | audit:resetDpBudgetToday | settingsRepository |  | admin |
+| src/main/ipc/audit.ts:273 | desensitization:restore | auditRepository | desensitization:restore | cap |
+| src/main/ipc/audit.ts:331 | field:setClassification | auditRepository |  | admin |
+| src/main/ipc/audit.ts:363 | field:markEconomicConfidential | auditRepository |  | admin |
+| src/main/ipc/audit.ts:380 | field:deleteClassification | auditRepository |  | admin |
+| src/main/ipc/audit.ts:479 | field:importSafetyCsv | auditRepository, industrialLimitsRepository |  | admin |
+| src/main/ipc/audit.ts:555 | industrialLimits:upsert | auditRepository, industrialLimitsRepository |  | admin |
+| src/main/ipc/audit.ts:591 | industrialLimits:delete | auditRepository, industrialLimitsRepository |  | admin |
+| src/main/ipc/audit.ts:611 | industrialLimits:setEnabled | auditRepository, industrialLimitsRepository |  | admin |
+| src/main/ipc/auth.ts:68 | auth:createInitialAdmin | settingsRepository, userRepository |  |  |
+| src/main/ipc/auth.ts:138 | auth:createUser | userRepository |  | admin |
+| src/main/ipc/auth.ts:148 | auth:updateUser | userRepository |  | admin |
+| src/main/ipc/auth.ts:160 | auth:resetPassword | userRepository |  | admin |
+| src/main/ipc/auth.ts:169 | auth:setUserActive | userRepository |  | admin |
 | src/main/ipc/collab.ts:105 | collab:commitImport | auditRepository | collab.import | admin, cap |
 | src/main/ipc/cycles.ts:91 | cycle:start | auditRepository, cycleRepository, graphRepository |  |  |
 | src/main/ipc/cycles.ts:140 | cycle:update | cycleRepository |  |  |
@@ -270,9 +270,9 @@
 | src/main/ipc/industry-pack.ts:201 | pack:import | auditRepository | pack.import | admin, cap, license |
 | src/main/ipc/industry-pack.ts:271 | pack:importBundled | auditRepository | pack.import | admin, cap, license |
 | src/main/ipc/ml.ts:426 | ml:trainFromArchived | auditRepository, cycleRepository, recommendationRepository, taskRepository | ml:trainFromArchived | cap, license |
-| src/main/ipc/ml.ts:1100 | ml:setPythonPath | settingsRepository |  |  |
-| src/main/ipc/model.ts:129 | model:upsertConfig | settingsRepository |  |  |
-| src/main/ipc/model.ts:134 | model:deleteConfig | settingsRepository |  |  |
+| src/main/ipc/ml.ts:1100 | ml:setPythonPath | settingsRepository |  | admin |
+| src/main/ipc/model.ts:136 | model:upsertConfig | settingsRepository |  | admin |
+| src/main/ipc/model.ts:142 | model:deleteConfig | settingsRepository |  | admin |
 | src/main/ipc/phase8.ts:43 | routing:setConfig | auditRepository, routingPolicyRepository |  |  |
 | src/main/ipc/phase8.ts:97 | outbound:approve | auditRepository, outboundSecurityRepository |  |  |
 | src/main/ipc/phase8.ts:121 | outbound:reject | auditRepository, outboundSecurityRepository |  |  |
@@ -310,7 +310,7 @@
 
 ## 后续建议
 
-- I2 首刀建议从 `src/main/ipc/prompt.ts` 入手：handler 18 个、Repo handler 17 个、范围比 audit.ts 小，适合先沉淀 IPC→service 的改造模板。
+- I2 首刀建议从 `src/main/ipc/prompt.ts` 入手：handler 18 个、Repo handler 0 个、范围比 audit.ts 小，适合先沉淀 IPC→service 的改造模板。
 - `src/main/ipc/audit.ts` handler 49 个，是后续收益更高的第二刀；建议先拆删除/restore 这类写路径，再拆只读列表聚合。
 - 当前第一条写 + Repo 直连候选是 `src/main/ipc/audit.ts:81` / `audit:createDesensitizationRule`，可作为人工校验脚本误判率的样本。
 - 完整机器可读明细：`docs/V5.2/metrics/ipc-audit-2026-07-10.json`。

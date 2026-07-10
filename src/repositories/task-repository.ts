@@ -313,34 +313,74 @@ export class TaskRepository {
     db.prepare('DELETE FROM analysis_tasks_archive WHERE original_task_id = ?').run(taskId);
   }
 
+  /**
+   * 删除一个任务的全部任务所有型数据，并解除应长期保留资料中的来源引用。
+   * 表名来自当前 schema；仅对确实存在的表执行，兼容旧版本库，但任何真实 SQL/FK 错误都会使事务回滚。
+   */
+  private deleteTaskRelations(db: ReturnType<typeof getDatabase>, taskId: number): void {
+    const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?");
+    const runIfExists = (table: string, sql: string, ...params: unknown[]) => {
+      if (!tableExists.get(table)) return;
+      try {
+        db.prepare(sql).run(...params);
+      } catch (error) {
+        throw new Error(`[Task delete] ${table}: ${(error as Error).message}`);
+      }
+    };
+
+    // 叶子先删：feedback 还引用 recommendations；指标值还引用原料/单元/工段。
+    const ownedRows: Array<[string, string]> = [
+      ['task_raw_material_metric_values', 'task_id'],
+      ['task_process_metric_values', 'task_id'],
+      ['task_stage_result_values', 'task_id'],
+      ['execution_feedbacks', 'task_id'],
+      ['recommendations', 'task_id'],
+      ['task_raw_materials', 'task_id'],
+      ['task_process_units', 'task_id'],
+      ['task_process_stages', 'task_id'],
+      ['task_device_areas', 'task_id'],
+      ['task_product_result_values', 'task_id'],
+      ['task_process_events', 'task_id'],
+      ['process_events', 'task_id'],
+      ['task_data_quality_flags', 'task_id'],
+      ['task_field_mappings', 'task_id'],
+      ['ml_prediction_results', 'task_id'],
+      ['rule_check_logs', 'task_id'],
+      ['task_model_results', 'task_id'],
+      ['task_model_arbitration', 'task_id'],
+      ['task_export_logs', 'task_id'],
+      ['external_call_audits', 'task_id'],
+      ['outbound_security_audits', 'task_id'],
+      ['decision_snapshots', 'task_id'],
+      ['restore_audit_logs', 'task_id'],
+      ['prompt_template_usages', 'task_id'],
+      ['dimensionless_refs', 'task_id'],
+      ['ai_inference_lineage', 'task_id'],
+      ['distillation_corpus', 'task_id'],
+      ['econ_calc_snapshots', 'task_id'],
+      ['golden_batches', 'task_id'],
+      ['case_reviews', 'linked_task_id'],
+      ['batch_genealogy', 'task_id'],
+    ];
+    for (const [table, column] of ownedRows) {
+      runIfExists(table, `DELETE FROM ${table} WHERE ${column} = ?`, taskId);
+    }
+    runIfExists('task_similarity_cache', 'DELETE FROM task_similarity_cache WHERE source_task_id = ? OR similar_task_id = ?', taskId, taskId);
+    runIfExists('analysis_tasks_archive', 'DELETE FROM analysis_tasks_archive WHERE original_task_id = ?', taskId);
+
+    // 独立知识资产保留，但不可继续指向已删除任务。
+    runIfExists('expert_experiences', 'UPDATE expert_experiences SET source_task_id = NULL WHERE source_task_id = ?', taskId);
+    runIfExists('sop_documents', 'UPDATE sop_documents SET golden_task_id = NULL WHERE golden_task_id = ?', taskId);
+    runIfExists('steady_state_windows', 'UPDATE steady_state_windows SET task_id = NULL WHERE task_id = ?', taskId);
+  }
+
   deleteTask(taskId: number): boolean {
     const db = getDatabase();
     const task = this.getTaskById(taskId);
     if (!task || task.task_status !== TaskStatus.DRAFT) return false;
     // 高优先级2.5修复：显式级联删除所有子表数据，避免孤儿记录
     const cascadeDelete = db.transaction(() => {
-      // 严格按 FK 层级从"叶子"向"根"删除，避免 FOREIGN KEY constraint failed
-      // 层级一：叶子表（同时引用 task_id 和其他任务子表）
-      try { db.prepare('DELETE FROM task_raw_material_metric_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_metric_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_stage_result_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      // 层级二：中间层（引用 task_id 和其他父表，但已无子表）
-      try { db.prepare('DELETE FROM task_raw_materials WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_units WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_stages WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_device_areas WHERE task_id = ?').run(taskId); } catch (_) {}
-      // 层级三：analysis_tasks 的直接子表（无相互引用）
-      try { db.prepare('DELETE FROM task_product_result_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_events WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_data_quality_flags WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_field_mappings WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM ml_prediction_results WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM rule_check_logs WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_model_results WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_export_logs WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM external_call_audits WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_recommendations WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_feedbacks WHERE task_id = ?').run(taskId); } catch (_) {}
+      this.deleteTaskRelations(db, taskId);
       // 最后删除主任务记录
       db.prepare('DELETE FROM analysis_tasks WHERE id = ?').run(taskId);
     });
@@ -435,26 +475,7 @@ export class TaskRepository {
     if (!raw) return { success: false, error: '任务不存在' };
 
     const cascadeDelete = db.transaction(() => {
-      try { db.prepare('DELETE FROM task_raw_material_metric_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_metric_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_stage_result_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_raw_materials WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_units WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_stages WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_device_areas WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_product_result_values WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_process_events WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_data_quality_flags WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_field_mappings WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM ml_prediction_results WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM rule_check_logs WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_model_results WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_export_logs WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM external_call_audits WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_recommendations WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM task_feedbacks WHERE task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM analysis_tasks_archive WHERE original_task_id = ?').run(taskId); } catch (_) {}
-      try { db.prepare('DELETE FROM prompt_template_usages WHERE task_id = ?').run(taskId); } catch (_) {}
+      this.deleteTaskRelations(db, taskId);
       db.prepare('DELETE FROM analysis_tasks WHERE id = ?').run(taskId);
     });
     cascadeDelete();

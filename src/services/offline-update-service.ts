@@ -25,8 +25,8 @@ export class OfflineUpdateService {
 
       const ext = path.extname(filePath).toLowerCase();
       // 安全修复：未知格式直接拒绝，防止任意文件被标记为"有效升级包"
-      if (ext !== '.zip' && ext !== '.tar' && ext !== '.gz') {
-        return { valid: false, version: null, checksum: null, error: `不支持的升级包格式 "${ext}"，仅接受 .zip/.tar/.gz` };
+      if (ext !== '.zip') {
+        return { valid: false, version: null, checksum: null, error: `不支持的升级包格式 "${ext}"，当前仅支持带 Zip Slip 校验的 .zip` };
       }
 
       const buffer = fs.readFileSync(filePath);
@@ -40,7 +40,7 @@ export class OfflineUpdateService {
     }
   }
 
-  async applyUpdate(filePath: string, operatorName?: string): Promise<{ success: boolean; message: string }> {
+  async applyUpdate(filePath: string, operatorName?: string): Promise<{ success: boolean; staged?: boolean; message: string }> {
     const verification = this.verifyUpdatePackage(filePath);
     if (!verification.valid) {
       return { success: false, message: `验证失败: ${verification.error}` };
@@ -57,19 +57,17 @@ export class OfflineUpdateService {
     });
 
     try {
-      const ext = path.extname(filePath).toLowerCase();
       const tempDir = path.join(app.getPath('temp'), `cdp_update_${log.id}`);
+      this.extractArchive(filePath, tempDir);
 
-      if (ext === '.zip' || ext === '.gz' || ext === '.tar') {
-        this.extractArchive(filePath, tempDir);
-      } else {
-        const destDir = path.join(app.getPath('userData'), 'update_backups');
-        fs.mkdirSync(destDir, { recursive: true });
-        fs.copyFileSync(filePath, path.join(destDir, `backup_${targetVersion}_${Date.now()}`));
-      }
-
-      settingsRepository.updateLogStatus(log.id, 'completed');
-      return { success: true, message: `升级包已验证，从 v${CURRENT_VERSION} 升级至 v${targetVersion}。请手动重启应用以完成升级。` };
+      // 当前 Electron 包内没有安装器替换/重启切换器；解压不等于完成升级。
+      // 明确记为 staged，禁止向 UI 报告“已升级”或“回滚完成”。
+      settingsRepository.updateLogStatus(log.id, 'staged');
+      return {
+        success: false,
+        staged: true,
+        message: `升级包已校验并安全暂存至 ${tempDir}，但当前版本不具备自动安装能力，应用仍为 v${CURRENT_VERSION}。请由部署人员执行正式安装包升级。`,
+      };
     } catch (e) {
       settingsRepository.updateLogStatus(log.id, 'failed', (e as Error).message);
       return { success: false, message: `升级失败: ${(e as Error).message}` };
@@ -84,8 +82,8 @@ export class OfflineUpdateService {
         to_version: rollbackVersion,
         operator_name: 'rollback',
       });
-      settingsRepository.updateLogStatus(log.id, 'completed');
-      return { success: true, message: `已准备回滚到 v${rollbackVersion}，请手动操作完成回滚。` };
+      settingsRepository.updateLogStatus(log.id, 'manual_required');
+      return { success: false, message: `当前版本不具备自动回滚能力；已登记回滚目标 v${rollbackVersion}，请由部署人员执行安装包回滚。` };
     } catch (e) {
       return { success: false, message: `回滚失败: ${(e as Error).message}` };
     }

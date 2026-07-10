@@ -6045,6 +6045,12 @@ window.__I18N_EN = {
   "想降低哪部分成本？如：在保证质量前提下降低单位产品的原料+能耗成本": "Which cost to cut? e.g. reduce per-unit raw-material + energy cost while keeping quality",
   "不可突破的边界，如：产品指标须达标；关键原料替代须经审批": "Hard boundaries, e.g. product specs must be met; key raw-material substitution needs approval",
 
+  // ── 导航/页头补漏（2026-07-11 审查发现：V5.0 DOE 新页与两页副标题漏登词条）──
+  "实验设计中心": "DOE Center",
+  "DOE 战役 · 下一轮实验 · 收敛跟踪": "DOE Campaigns · Next-Round Experiments · Convergence Tracking",
+  "软归档任务 · 随时恢复 · 彻底删除": "Soft-Archived Tasks · Restore Anytime · Permanent Deletion",
+  "公共组件全状态 · 设计基准（管理工具）": "All Component States · Design Baseline (Admin Tool)",
+
   // ── V4.0 B1 研发放大推演中心 ──
   "研发放大推演中心": "Scale-up Simulation Center",
   "小试 · 中试 · 生产 · 放大推演": "Lab · Pilot · Production · Scale-up Simulation",

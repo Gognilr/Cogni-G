@@ -522,17 +522,6 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   // ════════════════════════════════════════════════════════════════════════
-  // corpus:export — Stage 4 · 8.11 语料导出（IPC 版，供前端触发）
-  // ════════════════════════════════════════════════════════════════════════
-
-  /** 获取语料统计摘要（复用 corpus:getStats，此处是别名）。 */
-  ipcMain.handle('corpus:exportInfo', () => {
-    try {
-      return ipcOk(distillationCorpusRepository.getStats());
-    } catch (e) { return ipcErr('CORPUS_INFO_FAILED', (e as Error).message); }
-  });
-
-  // ════════════════════════════════════════════════════════════════════════
   // finetune:* — Stage 4 · 8.13 微调热插拔（GD-7 验证）
   // ════════════════════════════════════════════════════════════════════════
 

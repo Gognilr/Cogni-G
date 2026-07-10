@@ -7,6 +7,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { processRepository } from '../repositories/process-repository';
 import { desensFpeMapRepository } from '../repositories/desens-uuid-map-repository';
 import { industrialLimitsRepository } from '../repositories/industrial-limits-repository';
+import { settingsRepository } from '../repositories/settings-repository';
 import { TargetFieldCategory } from '../shared/enums';
 
 interface AffineParams {
@@ -1995,8 +1996,7 @@ export class DesensitizationPipeline {
     // 从settings表加载敏感词词典（key=desensitization_sensitive_terms）
     // 格式：[{"pattern": "催化剂A型", "replacement": "[催化剂X]"}, ...]
     try {
-      const { settingsRepository } = require('../repositories/settings-repository');
-      const json = settingsRepository.getSetting?.('desensitization_sensitive_terms');
+      const json = settingsRepository.get('desensitization_sensitive_terms');
       if (json) {
         const parsed = JSON.parse(json);
         if (Array.isArray(parsed)) return parsed;
@@ -2163,11 +2163,9 @@ export class DesensitizationPipeline {
       let ratioScore = 1.0;
       const ratioLosses: FidelityScoreResult['loss_details']['ratio_losses'] = [];
       try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const db = (require('../database') as { getDatabase(): { prepare(s: string): { get(...a: unknown[]): any } } }).getDatabase();
-        const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get('fidelity_ratio_pairs_json');
-        if (row && row.value) {
-          const rPairs = JSON.parse(row.value) as Array<[string, string]>;
+        const ratioPairsJson = settingsRepository.get('fidelity_ratio_pairs_json');
+        if (ratioPairsJson) {
+          const rPairs = JSON.parse(ratioPairsJson) as Array<[string, string]>;
           const pMap = new Map(numPairs.map(p => [p.fieldCode, p]));
           let devSum = 0, pCount = 0;
           for (const [fa, fb] of rPairs) {

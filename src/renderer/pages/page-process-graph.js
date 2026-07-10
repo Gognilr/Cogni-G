@@ -840,9 +840,9 @@ async function _pgSelectNode(nodeId) {
     '<div style="margin-bottom:12px">' +
     _pgInspectorFieldHtml('display_name', t('显示名称'), nd.display_name || '', isEditing, false, safeId) +
     _pgInspectorFieldHtml('node_code',    t('物理位号'), nd.node_code    || '', isEditing, false, safeId) +
-    _pgInspectorAreaSelectHtml(nd.parent_area_code  || '', isEditing, safeId) +
-    _pgInspectorStageSelectHtml(nd.parent_stage_code || '', nd.parent_area_code || '', isEditing, safeId) +
-    _pgInspectorClassSelectHtml(nd.equipment_class || null, nd.class_attrs_json || null, isEditing, safeId) +
+    _pgInspectorAreaSelectHtml(nd.parent_area_code  || '', isEditing, nd.node_id || '') +
+    _pgInspectorStageSelectHtml(nd.parent_stage_code || '', nd.parent_area_code || '', isEditing, nd.node_id || '') +
+    _pgInspectorClassSelectHtml(nd.equipment_class || null, nd.class_attrs_json || null, isEditing, nd.node_id || '') +
     '<div class="pg-inspector-field">' +
       '<span class="pg-inspector-field-label">' + t('高程 Z（液压头验证用）') + '</span>' +
       '<div style="display:flex;align-items:center;gap:4px">' +
@@ -3701,7 +3701,8 @@ function _pgFlowFieldSelectHtml(selectId, currentCode, flowFields) {
 }
 
 /** 渲染属性面板t("区域")下拉 */
-function _pgInspectorAreaSelectHtml(currentVal, isEditing, safeId) {
+function _pgInspectorAreaSelectHtml(currentVal, isEditing, nodeId) {
+  var safeId = escapeHtml(nodeId);
   if (!isEditing) {
     // 只读态显示区域「名称」而非编码（与设备类目只读态一致）；找不到定义时回退编码。
     var _adef = _pgAreaDefs.find(function(a) { return a.area_code === currentVal; });
@@ -3725,13 +3726,14 @@ function _pgInspectorAreaSelectHtml(currentVal, isEditing, safeId) {
     '<span class="pg-inspector-field-label">' + t('区域') + '</span>' +
     '<div style="display:flex;gap:4px;align-items:center">' +
       '<select class="pg-inspector-input" id="pi_parent_area_code_' + safeId + '" style="flex:1" ' +
-        'onchange="_pgOnAreaSelectChange(\'' + gwOnArg(safeId) + '\')">' + opts + '</select>' +
+        'onchange="_pgOnAreaSelectChange(\'' + gwOnArg(nodeId) + '\')">' + opts + '</select>' +
     '</div>' +
   '</div>';
 }
 
 /** 渲染属性面板t("工段")下拉（随区域联动过滤） */
-function _pgInspectorStageSelectHtml(currentVal, currentArea, isEditing, safeId) {
+function _pgInspectorStageSelectHtml(currentVal, currentArea, isEditing, nodeId) {
+  var safeId = escapeHtml(nodeId);
   if (!isEditing) {
     // 只读态显示工段「名称」而非编码；找不到定义时回退编码。
     var _sdef = _pgStageDefs.find(function(s) { return s.stage_code === currentVal; });
@@ -3762,7 +3764,8 @@ function _pgInspectorStageSelectHtml(currentVal, currentArea, isEditing, safeId)
 }
 
 /** P0-A1：渲染属性面板t("设备类目")下拉 + 类属性表单 */
-function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, safeId) {
+function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, nodeId) {
+  var safeId = escapeHtml(nodeId);
   var attrsObj = {};
   try { if (currentAttrsJson) attrsObj = JSON.parse(currentAttrsJson); } catch (e) { /* 忽略 */ }
 
@@ -3795,7 +3798,7 @@ function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, 
   return '<div class="pg-inspector-field">' +
       '<span class="pg-inspector-field-label">' + t('设备类目') + '</span>' +
       '<select class="pg-inspector-input" id="pi_equipment_class_' + safeId + '" style="width:100%"' +
-        ' onchange="window._pgOnClassSelectChange(\'' + gwOnArg(safeId) + '\')">' +
+        ' onchange="window._pgOnClassSelectChange(\'' + gwOnArg(nodeId) + '\')">' +
         opts +
       '</select>' +
     '</div>' +

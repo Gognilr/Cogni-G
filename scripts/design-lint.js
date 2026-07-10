@@ -37,7 +37,7 @@ function listJs(dir) {
     .map(f => path.join(dir, f));
 }
 
-const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {} };
+const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {}, dynamicInlineHandler: [] };
 
 // ── H4 内联事件 XSS 阻断门：把动态值拼进内联事件处理器的 JS 字符串字面量参数
 //    （形如 onclick="fn(\'' + expr + '\')"）= 注入面——带单引号/HTML 的值可越出引号改写处理器语义。
@@ -55,10 +55,18 @@ const RE_EVENT_STR_ARG = /\\['"]['"]?\s*\+\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w
 // gwOnArg = 唯一正确的内联事件字符串参数编码器（双层转义）。gwJsEsc/JSON.stringify 仅在单引号属性/数字位安全，
 // 但内联 onclick 普遍是双引号属性——故只把 gwOnArg 与数字化视为该场景的安全包裹；escapeHtml **不算安全**（会被 HTML 双解码击穿）。
 const SAFE_EVENT_ARG = /^(?:window\.)?(?:gwOnArg|Number|parseInt|parseFloat)\b/;
+// F1：完整 handler / 函数名动态拼接（onclick="' + fnName + ...）无法靠参数编码器变安全。
+// 存量登记基线、增量零容忍；新代码优先 data-* + 固定事件委托。
+const RE_DYNAMIC_EVENT_HANDLER = /\bon[a-z]+\s*=\s*["']{1,2}\s*\+\s*([A-Za-z_$][\w$]*)/g;
 function scanInlineEvent(rel, base, lines) {
   if (base === 'ui-icons.js') return;
   lines.forEach((line, i) => {
     if (!RE_INLINE_EVENT.test(line)) return;
+    RE_DYNAMIC_EVENT_HANDLER.lastIndex = 0;
+    let dynamicMatch;
+    while ((dynamicMatch = RE_DYNAMIC_EVENT_HANDLER.exec(line))) {
+      findings.dynamicInlineHandler.push(`${rel}:${i + 1}  dynamic handler: ${dynamicMatch[1]}`);
+    }
     let m;
     RE_EVENT_STR_ARG.lastIndex = 0;
     while ((m = RE_EVENT_STR_ARG.exec(line))) {
@@ -261,12 +269,14 @@ report('XSS·HTML 模板未转义插值（应走 safeHtml`` 或 escapeHtml()）'
 console.log(`\nXSS 未转义插值：${findings.unescapedInterp.length} 处（启发式 census，报告模式不阻断）`);
 
 report('H4·内联事件处理器 JS 字符串参数未转义（必须 gwOnArg()）', findings.inlineEventInterp);
+report('R3·动态完整 handler / 函数名拼接（存量登记，禁止新增）', findings.dynamicInlineHandler);
 const inlineEventCount = findings.inlineEventInterp.length;
 const actualCounts = {
   barePxFont: findings.barePxFont.length,
   hardcodedColor: findings.hardcodedColor.length,
   unescapedInterp: findings.unescapedInterp.length,
   inlineEventInterp: inlineEventCount,
+  dynamicInlineHandler: findings.dynamicInlineHandler.length,
 };
 const regressions = Object.entries(actualCounts)
   .filter(([key, count]) => count > Number(baseline.counts[key] || 0))

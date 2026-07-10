@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { app, dialog, BrowserWindow, safeStorage } from 'electron';
-import { getDatabasePath, getDatabase, closeDatabase, initDatabase } from '../main/database';
+import { getDatabasePath, getDatabase, closeDatabase, initDatabase, getArchiveDatabasePath, getArchiveDatabase, closeArchiveDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { AuditActionCode } from '../shared/enums';
@@ -33,6 +33,10 @@ const BACKUP_VERSION = 1;
 const MAX_HEADER_LENGTH = 8192;          // 备份头部最大 8 KB
 const MAX_DB_SIZE = 4 * 1024 * 1024 * 1024; // 原始 DB 最大 4 GB
 const MAX_BACKUP_FILE_SIZE = MAX_DB_SIZE + MAX_HEADER_LENGTH + 64; // 备份文件上限
+
+function getAppVersion(): string {
+  try { return app.getVersion(); } catch { return '0.0.0'; }
+}
 
 interface BackupHeader {
   magic: Buffer;
@@ -86,6 +90,37 @@ export class BackupService {
     }
   }
 
+  /** 归档库与主库独立连接，需作为同一备份集的配对文件单独快照。 */
+  private async snapshotArchiveDatabase(): Promise<{ fileName: string; size: number; checksum: string; buffer: Buffer }> {
+    const dbPath = getArchiveDatabasePath();
+    const fileName = path.basename(dbPath);
+    const tmpPath = path.join(app.getPath('temp'), `cdb-archive-snapshot-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`);
+    try {
+      await getArchiveDatabase().backup(tmpPath);
+      const buffer = fs.readFileSync(tmpPath);
+      return { fileName, size: buffer.length, checksum: crypto.createHash('sha256').update(buffer).digest('hex'), buffer };
+    } finally {
+      try { fs.unlinkSync(tmpPath); } catch { /* 临时快照清理失败不阻断 */ }
+    }
+  }
+
+  private writeEncryptedDatabaseBuffer(targetFilePath: string, password: string, snapshot: { fileName: string; size: number; checksum: string; buffer: Buffer }): void {
+    const salt = crypto.randomBytes(SALT_LENGTH);
+    const iv = crypto.randomBytes(IV_LENGTH);
+    const key = this.deriveKey(password, salt);
+    const cipher = crypto.createCipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
+    const encrypted = Buffer.concat([cipher.update(snapshot.buffer), cipher.final()]);
+    const header: BackupHeader = {
+      magic: BACKUP_MAGIC, version: BACKUP_VERSION, salt, iv, authTag: cipher.getAuthTag(),
+      originalFileName: snapshot.fileName, originalFileSize: snapshot.size, dbChecksum: snapshot.checksum,
+      createdAt: new Date().toISOString(), appVersion: getAppVersion(),
+    };
+    const headerBuffer = this.serializeHeader(header);
+    const headerLengthBuffer = Buffer.alloc(4);
+    headerLengthBuffer.writeUInt32BE(headerBuffer.length, 0);
+    fs.writeFileSync(targetFilePath, Buffer.concat([headerLengthBuffer, headerBuffer, encrypted]));
+  }
+
   async createBackup(password: string, operatorName: string): Promise<{ success: boolean; filePath?: string; error?: string }> {
     if (!password || password.length < 8) {
       return { success: false, error: '备份密码长度必须至少8位字符' };
@@ -133,33 +168,11 @@ export class BackupService {
   private async writeEncryptedBackup(targetFilePath: string, password: string, operatorName: string): Promise<void> {
     const { fileName, size, checksum, buffer: dbBuffer } = await this.snapshotDatabase();
 
-    const salt = crypto.randomBytes(SALT_LENGTH);
-    const iv = crypto.randomBytes(IV_LENGTH);
-    const key = this.deriveKey(password, salt);
+    this.writeEncryptedDatabaseBuffer(targetFilePath, password, { fileName, size, checksum, buffer: dbBuffer });
 
-    const cipher = crypto.createCipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
-    const encrypted = Buffer.concat([cipher.update(dbBuffer), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-
-    const header: BackupHeader = {
-      magic: BACKUP_MAGIC,
-      version: BACKUP_VERSION,
-      salt,
-      iv,
-      authTag,
-      originalFileName: fileName,
-      originalFileSize: size,
-      dbChecksum: checksum,
-      createdAt: new Date().toISOString(),
-      appVersion: '1.0.0',
-    };
-
-    const headerBuffer = this.serializeHeader(header);
-    const headerLengthBuffer = Buffer.alloc(4);
-    headerLengthBuffer.writeUInt32BE(headerBuffer.length, 0);
-
-    const outputBuffer = Buffer.concat([headerLengthBuffer, headerBuffer, encrypted]);
-    fs.writeFileSync(targetFilePath, outputBuffer);
+    // 归档库同样包含审计与上下文冷数据，不能只备份主库。
+    const archiveBackupPath = targetFilePath.replace(/\.cdbenc$/, '.archive.cdbenc');
+    this.writeEncryptedDatabaseBuffer(archiveBackupPath, password, await this.snapshotArchiveDatabase());
 
     // H7：同步创建 ML 资产备份（.mlbak），失败静默不阻断主备份
     try { this.createMlAssetsBackup(targetFilePath, password); } catch { /* silent */ }
@@ -177,6 +190,7 @@ export class BackupService {
         checksum: checksum,
         algorithm: ALGORITHM,
         pbkdf2_iterations: PBKDF2_ITERATIONS,
+        archive_backup_file: path.basename(archiveBackupPath),
       }),
     });
   }
@@ -372,6 +386,12 @@ export class BackupService {
 
       try { fs.unlinkSync(preRestorePath); } catch {}
 
+      // 归档库是主备份集的一部分；旧版备份缺少配对文件时仅告警，不影响主库兼容恢复。
+      const archiveRestore = this.restoreArchiveBackup(backupPath, password);
+      if (!archiveRestore.success && archiveRestore.error !== '未找到对应的归档库备份文件') {
+        log.warn(`[backup] archive restore skipped: ${archiveRestore.error}`);
+      }
+
       // H7：同步恢复 ML 资产（静默失败，不阻断主库恢复）
       try { this.restoreMlAssetsBackup(backupPath, password); } catch { /* silent */ }
 
@@ -393,6 +413,42 @@ export class BackupService {
       return { success: true };
     } catch (err) {
       return { success: false, error: `恢复失败: ${(err as Error).message}` };
+    }
+  }
+
+  /** 恢复与主 .cdbenc 同名的归档库备份；兼容旧备份不存在配对文件的情况。 */
+  private restoreArchiveBackup(siblingCdbenc: string, password: string): { success: boolean; error?: string } {
+    const archiveBackupPath = siblingCdbenc.replace(/\.cdbenc$/, '.archive.cdbenc');
+    if (!fs.existsSync(archiveBackupPath)) return { success: false, error: '未找到对应的归档库备份文件' };
+    const archivePath = getArchiveDatabasePath();
+    const preRestorePath = archivePath + '.pre_restore_' + Date.now() + '.bak';
+    try {
+      const verify = this.verifyBackupIntegrity(archiveBackupPath);
+      if (!verify.valid) return { success: false, error: `归档库备份校验失败: ${verify.error}` };
+      const raw = fs.readFileSync(archiveBackupPath);
+      const headerLength = raw.readUInt32BE(0);
+      const header = this.deserializeHeader(raw.subarray(4, 4 + headerLength));
+      const decipher = crypto.createDecipheriv(ALGORITHM, this.deriveKey(password, header.salt), header.iv, { authTagLength: AUTH_TAG_LENGTH });
+      decipher.setAuthTag(header.authTag);
+      const decrypted = Buffer.concat([decipher.update(raw.subarray(4 + headerLength)), decipher.final()]);
+      if (crypto.createHash('sha256').update(decrypted).digest('hex') !== header.dbChecksum) {
+        return { success: false, error: '归档库解密后校验失败' };
+      }
+      if (fs.existsSync(archivePath)) fs.copyFileSync(archivePath, preRestorePath);
+      closeArchiveDatabase();
+      fs.writeFileSync(archivePath, decrypted);
+      const check = getArchiveDatabase().pragma('integrity_check', { simple: true }) as string;
+      if (check !== 'ok') throw new Error(`归档库 integrity_check=${check}`);
+      try { fs.unlinkSync(preRestorePath); } catch { /* ignore */ }
+      return { success: true };
+    } catch (error) {
+      try {
+        closeArchiveDatabase();
+        if (fs.existsSync(preRestorePath)) fs.copyFileSync(preRestorePath, archivePath);
+        getArchiveDatabase();
+        fs.unlinkSync(preRestorePath);
+      } catch { /* 回滚失败保留原始异常 */ }
+      return { success: false, error: (error as Error).message };
     }
   }
 
@@ -446,7 +502,7 @@ export class BackupService {
       originalFileSize: payload.length,
       dbChecksum: checksum,
       createdAt: new Date().toISOString(),
-      appVersion: '1.0.0',
+      appVersion: getAppVersion(),
     };
     const headerBuf = this.serializeHeader(header);
     const headerLenBuf = Buffer.alloc(4);

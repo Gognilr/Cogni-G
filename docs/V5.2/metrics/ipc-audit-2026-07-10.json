@@ -77,28 +77,28 @@
   "summary": {
     "totals": {
       "ipcFiles": 37,
-      "handlerCount": 532,
-      "writeLikeHandlers": 214,
-      "guardedHandlers": 140,
-      "authHandlers": 36,
-      "adminHandlers": 18,
+      "handlerCount": 528,
+      "writeLikeHandlers": 213,
+      "guardedHandlers": 165,
+      "authHandlers": 34,
+      "adminHandlers": 46,
       "capabilityHandlers": 70,
       "licenseHandlers": 29,
-      "serviceCallHandlers": 241,
-      "repositoryCallHandlers": 267,
-      "sqlHandlers": 63,
-      "writeWithoutAdminCapabilityOrLicense": 153,
-      "directRepositoryWriteHandlers": 127
+      "serviceCallHandlers": 256,
+      "repositoryCallHandlers": 248,
+      "sqlHandlers": 62,
+      "writeWithoutAdminCapabilityOrLicense": 127,
+      "directRepositoryWriteHandlers": 123
     },
     "fileStats": [
       {
         "file": "src/main/ipc/audit.ts",
-        "lines": 608,
+        "lines": 630,
         "handlers": 49,
         "writeLike": 18,
         "capability": 2,
-        "admin": 0,
-        "auth": 2,
+        "admin": 18,
+        "auth": 0,
         "license": 0,
         "serviceImports": 8,
         "repositoryImports": 8,
@@ -123,11 +123,11 @@
       },
       {
         "file": "src/main/ipc/ml.ts",
-        "lines": 1674,
+        "lines": 1677,
         "handlers": 46,
         "writeLike": 10,
         "capability": 1,
-        "admin": 0,
+        "admin": 1,
         "auth": 4,
         "license": 3,
         "serviceImports": 5,
@@ -168,8 +168,8 @@
       },
       {
         "file": "src/main/ipc/phase8.ts",
-        "lines": 674,
-        "handlers": 35,
+        "lines": 663,
+        "handlers": 34,
         "writeLike": 9,
         "capability": 0,
         "admin": 0,
@@ -178,7 +178,7 @@
         "serviceImports": 18,
         "repositoryImports": 11,
         "serviceHandlers": 16,
-        "repositoryHandlers": 23,
+        "repositoryHandlers": 22,
         "sqlHandlers": 0
       },
       {
@@ -213,7 +213,7 @@
       },
       {
         "file": "src/main/ipc/system.ts",
-        "lines": 518,
+        "lines": 540,
         "handlers": 25,
         "writeLike": 10,
         "capability": 3,
@@ -227,27 +227,12 @@
         "sqlHandlers": 1
       },
       {
-        "file": "src/main/ipc/auth.ts",
-        "lines": 260,
-        "handlers": 24,
-        "writeLike": 8,
-        "capability": 0,
-        "admin": 5,
-        "auth": 0,
-        "license": 0,
-        "serviceImports": 1,
-        "repositoryImports": 3,
-        "serviceHandlers": 4,
-        "repositoryHandlers": 12,
-        "sqlHandlers": 0
-      },
-      {
         "file": "src/main/ipc/model.ts",
-        "lines": 249,
+        "lines": 258,
         "handlers": 22,
         "writeLike": 8,
         "capability": 3,
-        "admin": 0,
+        "admin": 7,
         "auth": 3,
         "license": 2,
         "serviceImports": 4,
@@ -257,19 +242,34 @@
         "sqlHandlers": 0
       },
       {
+        "file": "src/main/ipc/auth.ts",
+        "lines": 273,
+        "handlers": 21,
+        "writeLike": 7,
+        "capability": 0,
+        "admin": 7,
+        "auth": 0,
+        "license": 0,
+        "serviceImports": 1,
+        "repositoryImports": 3,
+        "serviceHandlers": 4,
+        "repositoryHandlers": 11,
+        "sqlHandlers": 0
+      },
+      {
         "file": "src/main/ipc/prompt.ts",
-        "lines": 128,
+        "lines": 100,
         "handlers": 18,
         "writeLike": 4,
         "capability": 0,
         "admin": 1,
         "auth": 0,
         "license": 0,
-        "serviceImports": 2,
-        "repositoryImports": 3,
-        "serviceHandlers": 3,
-        "repositoryHandlers": 17,
-        "sqlHandlers": 1
+        "serviceImports": 1,
+        "repositoryImports": 0,
+        "serviceHandlers": 18,
+        "repositoryHandlers": 0,
+        "sqlHandlers": 0
       },
       {
         "file": "src/main/ipc/task.ts",
@@ -764,151 +764,7 @@
     "writeWithoutHardGate": [
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 81,
-        "channel": "audit:createDesensitizationRule",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 91,
-        "channel": "audit:updateDesensitizationRule",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 107,
-        "channel": "audit:upsertRuleForField",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 115,
-        "channel": "audit:createStrategyTemplate",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 119,
-        "channel": "audit:updateStrategyTemplate",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 128,
-        "channel": "audit:activateTemplateForTaskType",
-        "guards": {
-          "requireAuth": true,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 179,
-        "channel": "audit:setDpBudgetLimit",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "settingsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 186,
-        "channel": "audit:resetDpBudgetToday",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "settingsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 254,
+        "line": 264,
         "channel": "desensitization:confirmOutboundFields",
         "guards": {
           "requireAuth": false,
@@ -925,138 +781,8 @@
         ]
       },
       {
-        "file": "src/main/ipc/audit.ts",
-        "line": 321,
-        "channel": "field:setClassification",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 350,
-        "channel": "field:markEconomicConfidential",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 366,
-        "channel": "field:deleteClassification",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 462,
-        "channel": "field:importSafetyCsv",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": true,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository",
-          "industrialLimitsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 537,
-        "channel": "industrialLimits:upsert",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository",
-          "industrialLimitsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 571,
-        "channel": "industrialLimits:delete",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository",
-          "industrialLimitsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/audit.ts",
-        "line": 590,
-        "channel": "industrialLimits:setEnabled",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "auditRepository",
-          "industrialLimitsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
         "file": "src/main/ipc/auth.ts",
-        "line": 61,
+        "line": 68,
         "channel": "auth:createInitialAdmin",
         "guards": {
           "requireAuth": false,
@@ -1068,61 +794,10 @@
           "licenseOps": []
         },
         "repositoryCalls": [
+          "settingsRepository",
           "userRepository"
         ],
         "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/auth.ts",
-        "line": 172,
-        "channel": "auth:setPassword",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/auth.ts",
-        "line": 188,
-        "channel": "auth:importLicense",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "licenseService"
-        ]
-      },
-      {
-        "file": "src/main/ipc/auth.ts",
-        "line": 203,
-        "channel": "auth:revokeLicense",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "licenseService"
-        ]
       },
       {
         "file": "src/main/ipc/cycles.ts",
@@ -2040,25 +1715,7 @@
       },
       {
         "file": "src/main/ipc/ml.ts",
-        "line": 1100,
-        "channel": "ml:setPythonPath",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "settingsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/ml.ts",
-        "line": 1664,
+        "line": 1667,
         "channel": "ml:clearBiasState",
         "guards": {
           "requireAuth": false,
@@ -2076,133 +1733,7 @@
       },
       {
         "file": "src/main/ipc/model.ts",
-        "line": 23,
-        "channel": "model:setConfig",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "externalModelCallService"
-        ]
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 93,
-        "channel": "model:saveProvider",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "modelConfigService"
-        ]
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 104,
-        "channel": "model:deleteProvider",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "modelConfigService"
-        ]
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 108,
-        "channel": "model:setDefaultProvider",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "modelConfigService"
-        ]
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 120,
-        "channel": "model:resetProviders",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [],
-        "serviceCalls": [
-          "modelConfigService"
-        ]
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 129,
-        "channel": "model:upsertConfig",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "settingsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 134,
-        "channel": "model:deleteConfig",
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        },
-        "repositoryCalls": [
-          "settingsRepository"
-        ],
-        "serviceCalls": []
-      },
-      {
-        "file": "src/main/ipc/model.ts",
-        "line": 187,
+        "line": 196,
         "channel": "cdp:import",
         "guards": {
           "requireAuth": true,
@@ -2373,7 +1904,7 @@
       },
       {
         "file": "src/main/ipc/phase8.ts",
-        "line": 661,
+        "line": 650,
         "channel": "local:clearHealthCache",
         "guards": {
           "requireAuth": false,
@@ -2949,7 +2480,7 @@
       },
       {
         "file": "src/main/ipc/prompt.ts",
-        "line": 34,
+        "line": 28,
         "channel": "prompt:createVersion",
         "guards": {
           "requireAuth": false,
@@ -2960,14 +2491,14 @@
           "capOps": [],
           "licenseOps": []
         },
-        "repositoryCalls": [
-          "promptTemplateRepository"
-        ],
-        "serviceCalls": []
+        "repositoryCalls": [],
+        "serviceCalls": [
+          "promptManagementService"
+        ]
       },
       {
         "file": "src/main/ipc/prompt.ts",
-        "line": 38,
+        "line": 32,
         "channel": "prompt:activateVersion",
         "guards": {
           "requireAuth": false,
@@ -2978,14 +2509,14 @@
           "capOps": [],
           "licenseOps": []
         },
-        "repositoryCalls": [
-          "promptTemplateRepository"
-        ],
-        "serviceCalls": []
+        "repositoryCalls": [],
+        "serviceCalls": [
+          "promptManagementService"
+        ]
       },
       {
         "file": "src/main/ipc/prompt.ts",
-        "line": 76,
+        "line": 64,
         "channel": "prompt:deleteVersion",
         "guards": {
           "requireAuth": false,
@@ -2996,10 +2527,10 @@
           "capOps": [],
           "licenseOps": []
         },
-        "repositoryCalls": [
-          "promptTemplateRepository"
-        ],
-        "serviceCalls": []
+        "repositoryCalls": [],
+        "serviceCalls": [
+          "promptManagementService"
+        ]
       },
       {
         "file": "src/main/ipc/rule.ts",
@@ -3546,7 +3077,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3556,7 +3087,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 91,
+        "line": 94,
         "channel": "audit:updateDesensitizationRule",
         "repositoryCalls": [
           "auditRepository"
@@ -3564,7 +3095,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3574,7 +3105,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 97,
+        "line": 101,
         "channel": "audit:deleteDesensitizationRule",
         "repositoryCalls": [
           "auditRepository"
@@ -3596,7 +3127,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 107,
+        "line": 111,
         "channel": "audit:upsertRuleForField",
         "repositoryCalls": [
           "auditRepository"
@@ -3604,7 +3135,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3614,7 +3145,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 115,
+        "line": 121,
         "channel": "audit:createStrategyTemplate",
         "repositoryCalls": [
           "auditRepository"
@@ -3622,7 +3153,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3632,7 +3163,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 119,
+        "line": 126,
         "channel": "audit:updateStrategyTemplate",
         "repositoryCalls": [
           "auditRepository"
@@ -3640,7 +3171,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3650,15 +3181,15 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 128,
+        "line": 136,
         "channel": "audit:activateTemplateForTaskType",
         "repositoryCalls": [
           "auditRepository"
         ],
         "tokenOps": [],
         "guards": {
-          "requireAuth": true,
-          "requireAdmin": false,
+          "requireAuth": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3668,7 +3199,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 179,
+        "line": 187,
         "channel": "audit:setDpBudgetLimit",
         "repositoryCalls": [
           "settingsRepository"
@@ -3676,7 +3207,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3686,7 +3217,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 186,
+        "line": 195,
         "channel": "audit:resetDpBudgetToday",
         "repositoryCalls": [
           "settingsRepository"
@@ -3694,7 +3225,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3704,7 +3235,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 263,
+        "line": 273,
         "channel": "desensitization:restore",
         "repositoryCalls": [
           "auditRepository"
@@ -3726,7 +3257,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 321,
+        "line": 331,
         "channel": "field:setClassification",
         "repositoryCalls": [
           "auditRepository"
@@ -3734,7 +3265,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3744,7 +3275,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 350,
+        "line": 363,
         "channel": "field:markEconomicConfidential",
         "repositoryCalls": [
           "auditRepository"
@@ -3752,7 +3283,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3762,7 +3293,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 366,
+        "line": 380,
         "channel": "field:deleteClassification",
         "repositoryCalls": [
           "auditRepository"
@@ -3770,7 +3301,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3780,7 +3311,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 462,
+        "line": 479,
         "channel": "field:importSafetyCsv",
         "repositoryCalls": [
           "auditRepository",
@@ -3789,7 +3320,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": true,
@@ -3799,7 +3330,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 537,
+        "line": 555,
         "channel": "industrialLimits:upsert",
         "repositoryCalls": [
           "auditRepository",
@@ -3808,7 +3339,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3818,7 +3349,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 571,
+        "line": 591,
         "channel": "industrialLimits:delete",
         "repositoryCalls": [
           "auditRepository",
@@ -3827,7 +3358,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3837,7 +3368,7 @@
       },
       {
         "file": "src/main/ipc/audit.ts",
-        "line": 590,
+        "line": 611,
         "channel": "industrialLimits:setEnabled",
         "repositoryCalls": [
           "auditRepository",
@@ -3846,7 +3377,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -3856,9 +3387,10 @@
       },
       {
         "file": "src/main/ipc/auth.ts",
-        "line": 61,
+        "line": 68,
         "channel": "auth:createInitialAdmin",
         "repositoryCalls": [
+          "settingsRepository",
           "userRepository"
         ],
         "tokenOps": [],
@@ -3874,7 +3406,7 @@
       },
       {
         "file": "src/main/ipc/auth.ts",
-        "line": 127,
+        "line": 138,
         "channel": "auth:createUser",
         "repositoryCalls": [
           "userRepository"
@@ -3892,7 +3424,7 @@
       },
       {
         "file": "src/main/ipc/auth.ts",
-        "line": 137,
+        "line": 148,
         "channel": "auth:updateUser",
         "repositoryCalls": [
           "userRepository"
@@ -3910,7 +3442,7 @@
       },
       {
         "file": "src/main/ipc/auth.ts",
-        "line": 149,
+        "line": 160,
         "channel": "auth:resetPassword",
         "repositoryCalls": [
           "userRepository"
@@ -3928,7 +3460,7 @@
       },
       {
         "file": "src/main/ipc/auth.ts",
-        "line": 158,
+        "line": 169,
         "channel": "auth:setUserActive",
         "repositoryCalls": [
           "userRepository"
@@ -4576,7 +4108,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -4586,7 +4118,7 @@
       },
       {
         "file": "src/main/ipc/model.ts",
-        "line": 129,
+        "line": 136,
         "channel": "model:upsertConfig",
         "repositoryCalls": [
           "settingsRepository"
@@ -4594,7 +4126,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -4604,7 +4136,7 @@
       },
       {
         "file": "src/main/ipc/model.ts",
-        "line": 134,
+        "line": 142,
         "channel": "model:deleteConfig",
         "repositoryCalls": [
           "settingsRepository"
@@ -4612,7 +4144,7 @@
         "tokenOps": [],
         "guards": {
           "requireAuth": false,
-          "requireAdmin": false,
+          "requireAdmin": true,
           "capability": false,
           "license": false,
           "roleGate": false,
@@ -5311,78 +4843,6 @@
         }
       },
       {
-        "file": "src/main/ipc/prompt.ts",
-        "line": 34,
-        "channel": "prompt:createVersion",
-        "repositoryCalls": [
-          "promptTemplateRepository"
-        ],
-        "tokenOps": [],
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        }
-      },
-      {
-        "file": "src/main/ipc/prompt.ts",
-        "line": 38,
-        "channel": "prompt:activateVersion",
-        "repositoryCalls": [
-          "promptTemplateRepository"
-        ],
-        "tokenOps": [],
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        }
-      },
-      {
-        "file": "src/main/ipc/prompt.ts",
-        "line": 76,
-        "channel": "prompt:deleteVersion",
-        "repositoryCalls": [
-          "promptTemplateRepository"
-        ],
-        "tokenOps": [],
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": false,
-          "capability": false,
-          "license": false,
-          "roleGate": false,
-          "capOps": [],
-          "licenseOps": []
-        }
-      },
-      {
-        "file": "src/main/ipc/prompt.ts",
-        "line": 94,
-        "channel": "prompt:setProcessDomainBlock",
-        "repositoryCalls": [
-          "auditRepository"
-        ],
-        "tokenOps": [],
-        "guards": {
-          "requireAuth": false,
-          "requireAdmin": true,
-          "capability": false,
-          "license": false,
-          "roleGate": true,
-          "capOps": [],
-          "licenseOps": []
-        }
-      },
-      {
         "file": "src/main/ipc/rule.ts",
         "line": 23,
         "channel": "rule:createConstraintRule",
@@ -5934,7 +5394,7 @@
   "files": [
     {
       "file": "src/main/ipc/audit.ts",
-      "lines": 608,
+      "lines": 630,
       "imports": [
         {
           "spec": "electron",
@@ -6424,7 +5884,7 @@
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6439,14 +5899,14 @@
         },
         {
           "channel": "audit:updateDesensitizationRule",
-          "line": 91,
+          "line": 94,
           "writeLike": true,
           "verb": "update",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6461,7 +5921,7 @@
         },
         {
           "channel": "audit:deleteDesensitizationRule",
-          "line": 97,
+          "line": 101,
           "writeLike": true,
           "verb": "delete",
           "tokenOps": [
@@ -6487,14 +5947,14 @@
         },
         {
           "channel": "audit:upsertRuleForField",
-          "line": 107,
+          "line": 111,
           "writeLike": true,
           "verb": "upsert",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6509,7 +5969,7 @@
         },
         {
           "channel": "audit:listStrategyTemplates",
-          "line": 111,
+          "line": 117,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -6531,14 +5991,14 @@
         },
         {
           "channel": "audit:createStrategyTemplate",
-          "line": 115,
+          "line": 121,
           "writeLike": true,
           "verb": "create",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6553,14 +6013,14 @@
         },
         {
           "channel": "audit:updateStrategyTemplate",
-          "line": 119,
+          "line": 126,
           "writeLike": true,
           "verb": "update",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6575,7 +6035,7 @@
         },
         {
           "channel": "audit:listTemplateActivations",
-          "line": 124,
+          "line": 132,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -6597,14 +6057,14 @@
         },
         {
           "channel": "audit:activateTemplateForTaskType",
-          "line": 128,
+          "line": 136,
           "writeLike": true,
           "verb": "activate",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
-            "requireAuth": true,
-            "requireAdmin": false,
+            "requireAuth": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6619,14 +6079,14 @@
         },
         {
           "channel": "audit:deactivateTemplateForTaskType",
-          "line": 139,
+          "line": 147,
           "writeLike": false,
           "verb": "deactivate",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
-            "requireAuth": true,
-            "requireAdmin": false,
+            "requireAuth": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6641,7 +6101,7 @@
         },
         {
           "channel": "audit:getActiveTemplateForTaskType",
-          "line": 150,
+          "line": 158,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -6663,7 +6123,7 @@
         },
         {
           "channel": "audit:listTaskFieldMappings",
-          "line": 154,
+          "line": 162,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -6685,7 +6145,7 @@
         },
         {
           "channel": "audit:listDecisionSnapshots",
-          "line": 159,
+          "line": 167,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -6707,7 +6167,7 @@
         },
         {
           "channel": "audit:computeKAnonymity",
-          "line": 163,
+          "line": 171,
           "writeLike": false,
           "verb": "compute",
           "tokenOps": [],
@@ -6729,7 +6189,7 @@
         },
         {
           "channel": "audit:getDpBudget",
-          "line": 169,
+          "line": 177,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -6751,14 +6211,14 @@
         },
         {
           "channel": "audit:setDpBudgetLimit",
-          "line": 179,
+          "line": 187,
           "writeLike": true,
           "verb": "set",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6773,14 +6233,14 @@
         },
         {
           "channel": "audit:resetDpBudgetToday",
-          "line": 186,
+          "line": 195,
           "writeLike": true,
           "verb": "reset",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -6795,7 +6255,7 @@
         },
         {
           "channel": "audit:computeReidentificationRisk",
-          "line": 193,
+          "line": 203,
           "writeLike": false,
           "verb": "compute",
           "tokenOps": [],
@@ -6819,7 +6279,7 @@
         },
         {
           "channel": "desensitization:preview",
-          "line": 208,
+          "line": 218,
           "writeLike": false,
           "verb": "preview",
           "tokenOps": [],
@@ -6841,7 +6301,7 @@
         },
         {
           "channel": "desensitization:previewFull",
-          "line": 212,
+          "line": 222,
           "writeLike": false,
           "verb": "preview",
           "tokenOps": [],
@@ -6870,7 +6330,7 @@
         },
         {
           "channel": "desensitization:confirmOutboundFields",
-          "line": 254,
+          "line": 264,
           "writeLike": true,
           "verb": "confirm",
           "tokenOps": [],
@@ -6892,7 +6352,7 @@
         },
         {
           "channel": "desensitization:process",
-          "line": 259,
+          "line": 269,
           "writeLike": false,
           "verb": "process",
           "tokenOps": [],
@@ -6914,7 +6374,7 @@
         },
         {
           "channel": "desensitization:restore",
-          "line": 263,
+          "line": 273,
           "writeLike": true,
           "verb": "restore",
           "tokenOps": [
@@ -6943,7 +6403,7 @@
         },
         {
           "channel": "desensitization:getMappings",
-          "line": 289,
+          "line": 299,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -6965,7 +6425,7 @@
         },
         {
           "channel": "desensitization:pipelineProcess",
-          "line": 293,
+          "line": 303,
           "writeLike": false,
           "verb": "pipeline",
           "tokenOps": [],
@@ -6991,7 +6451,7 @@
         },
         {
           "channel": "desensitization:pipelineRestore",
-          "line": 307,
+          "line": 317,
           "writeLike": false,
           "verb": "pipeline",
           "tokenOps": [],
@@ -7013,7 +6473,7 @@
         },
         {
           "channel": "field:listAll",
-          "line": 312,
+          "line": 322,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -7035,7 +6495,7 @@
         },
         {
           "channel": "field:getByCode",
-          "line": 316,
+          "line": 326,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -7057,14 +6517,14 @@
         },
         {
           "channel": "field:setClassification",
-          "line": 321,
+          "line": 331,
           "writeLike": true,
           "verb": "set",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7079,14 +6539,14 @@
         },
         {
           "channel": "field:batchSet",
-          "line": 334,
+          "line": 346,
           "writeLike": false,
           "verb": "batch",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7101,14 +6561,14 @@
         },
         {
           "channel": "field:markEconomicConfidential",
-          "line": 350,
+          "line": 363,
           "writeLike": true,
           "verb": "mark",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7123,14 +6583,14 @@
         },
         {
           "channel": "field:deleteClassification",
-          "line": 366,
+          "line": 380,
           "writeLike": true,
           "verb": "delete",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7145,14 +6605,14 @@
         },
         {
           "channel": "field:toggleClassificationEnabled",
-          "line": 377,
+          "line": 392,
           "writeLike": false,
           "verb": "toggle",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7167,7 +6627,7 @@
         },
         {
           "channel": "field:listRestoreAuditLogs",
-          "line": 389,
+          "line": 406,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -7189,7 +6649,7 @@
         },
         {
           "channel": "field:exportSafetyTemplate",
-          "line": 428,
+          "line": 445,
           "writeLike": false,
           "verb": "export",
           "tokenOps": [],
@@ -7209,14 +6669,14 @@
         },
         {
           "channel": "field:importSafetyCsv",
-          "line": 462,
+          "line": 479,
           "writeLike": true,
           "verb": "import",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": true,
@@ -7232,7 +6692,7 @@
         },
         {
           "channel": "industrialLimits:list",
-          "line": 533,
+          "line": 551,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -7254,14 +6714,14 @@
         },
         {
           "channel": "industrialLimits:upsert",
-          "line": 537,
+          "line": 555,
           "writeLike": true,
           "verb": "upsert",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7277,14 +6737,14 @@
         },
         {
           "channel": "industrialLimits:delete",
-          "line": 571,
+          "line": 591,
           "writeLike": true,
           "verb": "delete",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7300,14 +6760,14 @@
         },
         {
           "channel": "industrialLimits:setEnabled",
-          "line": 590,
+          "line": 611,
           "writeLike": true,
           "verb": "set",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7325,7 +6785,7 @@
     },
     {
       "file": "src/main/ipc/auth.ts",
-      "lines": 260,
+      "lines": 273,
       "imports": [
         {
           "spec": "../logger",
@@ -7458,7 +6918,7 @@
       "handlers": [
         {
           "channel": "auth:hasUsers",
-          "line": 58,
+          "line": 65,
           "writeLike": false,
           "verb": "has",
           "tokenOps": [],
@@ -7480,7 +6940,7 @@
         },
         {
           "channel": "auth:createInitialAdmin",
-          "line": 61,
+          "line": 68,
           "writeLike": true,
           "verb": "create",
           "tokenOps": [],
@@ -7496,13 +6956,14 @@
           },
           "serviceCalls": [],
           "repositoryCalls": [
+            "settingsRepository",
             "userRepository"
           ],
           "hasSqlLiteral": false
         },
         {
           "channel": "auth:login",
-          "line": 72,
+          "line": 83,
           "writeLike": false,
           "verb": "login",
           "tokenOps": [],
@@ -7525,7 +6986,7 @@
         },
         {
           "channel": "auth:getCurrentUser",
-          "line": 89,
+          "line": 100,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -7545,7 +7006,7 @@
         },
         {
           "channel": "auth:lock",
-          "line": 95,
+          "line": 106,
           "writeLike": false,
           "verb": "lock",
           "tokenOps": [],
@@ -7565,7 +7026,7 @@
         },
         {
           "channel": "auth:changeOwnPassword",
-          "line": 107,
+          "line": 118,
           "writeLike": false,
           "verb": "change",
           "tokenOps": [],
@@ -7587,7 +7048,7 @@
         },
         {
           "channel": "auth:listUsers",
-          "line": 122,
+          "line": 133,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -7609,7 +7070,7 @@
         },
         {
           "channel": "auth:createUser",
-          "line": 127,
+          "line": 138,
           "writeLike": true,
           "verb": "create",
           "tokenOps": [],
@@ -7631,7 +7092,7 @@
         },
         {
           "channel": "auth:updateUser",
-          "line": 137,
+          "line": 148,
           "writeLike": true,
           "verb": "update",
           "tokenOps": [],
@@ -7653,7 +7114,7 @@
         },
         {
           "channel": "auth:resetPassword",
-          "line": 149,
+          "line": 160,
           "writeLike": true,
           "verb": "reset",
           "tokenOps": [],
@@ -7675,7 +7136,7 @@
         },
         {
           "channel": "auth:setUserActive",
-          "line": 158,
+          "line": 169,
           "writeLike": true,
           "verb": "set",
           "tokenOps": [],
@@ -7696,50 +7157,8 @@
           "hasSqlLiteral": false
         },
         {
-          "channel": "auth:hasPassword",
-          "line": 171,
-          "writeLike": false,
-          "verb": "has",
-          "tokenOps": [],
-          "licenseOps": [],
-          "guards": {
-            "requireAuth": false,
-            "requireAdmin": false,
-            "capability": false,
-            "license": false,
-            "roleGate": false,
-            "capOps": [],
-            "licenseOps": []
-          },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "userRepository"
-          ],
-          "hasSqlLiteral": false
-        },
-        {
-          "channel": "auth:setPassword",
-          "line": 172,
-          "writeLike": true,
-          "verb": "set",
-          "tokenOps": [],
-          "licenseOps": [],
-          "guards": {
-            "requireAuth": false,
-            "requireAdmin": false,
-            "capability": false,
-            "license": false,
-            "roleGate": false,
-            "capOps": [],
-            "licenseOps": []
-          },
-          "serviceCalls": [],
-          "repositoryCalls": [],
-          "hasSqlLiteral": false
-        },
-        {
           "channel": "auth:verifyPassword",
-          "line": 174,
+          "line": 183,
           "writeLike": false,
           "verb": "verify",
           "tokenOps": [],
@@ -7760,28 +7179,8 @@
           "hasSqlLiteral": false
         },
         {
-          "channel": "auth:changePassword",
-          "line": 181,
-          "writeLike": false,
-          "verb": "change",
-          "tokenOps": [],
-          "licenseOps": [],
-          "guards": {
-            "requireAuth": false,
-            "requireAdmin": false,
-            "capability": false,
-            "license": false,
-            "roleGate": false,
-            "capOps": [],
-            "licenseOps": []
-          },
-          "serviceCalls": [],
-          "repositoryCalls": [],
-          "hasSqlLiteral": false
-        },
-        {
           "channel": "auth:getLicenseStatus",
-          "line": 184,
+          "line": 192,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -7803,14 +7202,14 @@
         },
         {
           "channel": "auth:importLicense",
-          "line": 188,
+          "line": 196,
           "writeLike": true,
           "verb": "import",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7825,14 +7224,14 @@
         },
         {
           "channel": "auth:revokeLicense",
-          "line": 203,
+          "line": 212,
           "writeLike": true,
           "verb": "revoke",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -7847,7 +7246,7 @@
         },
         {
           "channel": "auth:getMachineFingerprint",
-          "line": 211,
+          "line": 221,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -7869,7 +7268,7 @@
         },
         {
           "channel": "auth:requestCapability",
-          "line": 216,
+          "line": 226,
           "writeLike": false,
           "verb": "request",
           "tokenOps": [],
@@ -7892,7 +7291,7 @@
         },
         {
           "channel": "window:minimize",
-          "line": 242,
+          "line": 255,
           "writeLike": false,
           "verb": "minimize",
           "tokenOps": [],
@@ -7912,7 +7311,7 @@
         },
         {
           "channel": "window:maximize",
-          "line": 243,
+          "line": 256,
           "writeLike": false,
           "verb": "maximize",
           "tokenOps": [],
@@ -7932,7 +7331,7 @@
         },
         {
           "channel": "window:close",
-          "line": 247,
+          "line": 260,
           "writeLike": false,
           "verb": "close",
           "tokenOps": [],
@@ -7952,7 +7351,7 @@
         },
         {
           "channel": "app:relaunch",
-          "line": 251,
+          "line": 264,
           "writeLike": false,
           "verb": "relaunch",
           "tokenOps": [],
@@ -13780,7 +13179,7 @@
     },
     {
       "file": "src/main/ipc/ml.ts",
-      "lines": 1674,
+      "lines": 1677,
       "imports": [
         {
           "spec": "../logger",
@@ -14889,7 +14288,7 @@
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -14904,7 +14303,7 @@
         },
         {
           "channel": "ml:browsePythonPath",
-          "line": 1130,
+          "line": 1133,
           "writeLike": false,
           "verb": "browse",
           "tokenOps": [],
@@ -14924,7 +14323,7 @@
         },
         {
           "channel": "ml:autoDetectPython",
-          "line": 1146,
+          "line": 1149,
           "writeLike": false,
           "verb": "auto",
           "tokenOps": [],
@@ -14944,7 +14343,7 @@
         },
         {
           "channel": "ml:buildExe",
-          "line": 1194,
+          "line": 1197,
           "writeLike": false,
           "verb": "build",
           "tokenOps": [],
@@ -14970,7 +14369,7 @@
         },
         {
           "channel": "ml:computeGainMatrix",
-          "line": 1260,
+          "line": 1263,
           "writeLike": false,
           "verb": "compute",
           "tokenOps": [],
@@ -14995,7 +14394,7 @@
         },
         {
           "channel": "ml:whatIfSweep",
-          "line": 1513,
+          "line": 1516,
           "writeLike": false,
           "verb": "what",
           "tokenOps": [],
@@ -15020,7 +14419,7 @@
         },
         {
           "channel": "ml:whatIfPoint",
-          "line": 1596,
+          "line": 1599,
           "writeLike": false,
           "verb": "what",
           "tokenOps": [],
@@ -15045,7 +14444,7 @@
         },
         {
           "channel": "ml:getBiasState",
-          "line": 1652,
+          "line": 1655,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -15067,7 +14466,7 @@
         },
         {
           "channel": "ml:clearBiasState",
-          "line": 1664,
+          "line": 1667,
           "writeLike": true,
           "verb": "clear",
           "tokenOps": [],
@@ -15287,7 +14686,7 @@
     },
     {
       "file": "src/main/ipc/model.ts",
-      "lines": 249,
+      "lines": 258,
       "imports": [
         {
           "spec": "../logger",
@@ -15472,7 +14871,7 @@
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15487,7 +14886,7 @@
         },
         {
           "channel": "model:getConfig",
-          "line": 28,
+          "line": 30,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -15509,7 +14908,7 @@
         },
         {
           "channel": "model:callExternalModel",
-          "line": 32,
+          "line": 34,
           "writeLike": false,
           "verb": "call",
           "tokenOps": [
@@ -15538,7 +14937,7 @@
         },
         {
           "channel": "model:enqueue",
-          "line": 54,
+          "line": 56,
           "writeLike": false,
           "verb": "enqueue",
           "tokenOps": [
@@ -15570,7 +14969,7 @@
         },
         {
           "channel": "model:queueStatus",
-          "line": 74,
+          "line": 76,
           "writeLike": false,
           "verb": "queue",
           "tokenOps": [],
@@ -15590,7 +14989,7 @@
         },
         {
           "channel": "model:listProviders",
-          "line": 85,
+          "line": 87,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -15612,7 +15011,7 @@
         },
         {
           "channel": "model:getProvider",
-          "line": 89,
+          "line": 91,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -15634,14 +15033,14 @@
         },
         {
           "channel": "model:saveProvider",
-          "line": 93,
+          "line": 95,
           "writeLike": true,
           "verb": "save",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15656,14 +15055,14 @@
         },
         {
           "channel": "model:deleteProvider",
-          "line": 104,
+          "line": 108,
           "writeLike": true,
           "verb": "delete",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15678,14 +15077,14 @@
         },
         {
           "channel": "model:setDefaultProvider",
-          "line": 108,
+          "line": 113,
           "writeLike": true,
           "verb": "set",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15700,7 +15099,7 @@
         },
         {
           "channel": "model:testConnection",
-          "line": 112,
+          "line": 118,
           "writeLike": false,
           "verb": "test",
           "tokenOps": [],
@@ -15722,7 +15121,7 @@
         },
         {
           "channel": "model:getActiveConfig",
-          "line": 116,
+          "line": 122,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -15744,14 +15143,14 @@
         },
         {
           "channel": "model:resetProviders",
-          "line": 120,
+          "line": 126,
           "writeLike": true,
           "verb": "reset",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15766,7 +15165,7 @@
         },
         {
           "channel": "model:listConfigs",
-          "line": 125,
+          "line": 132,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -15788,14 +15187,14 @@
         },
         {
           "channel": "model:upsertConfig",
-          "line": 129,
+          "line": 136,
           "writeLike": true,
           "verb": "upsert",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15810,14 +15209,14 @@
         },
         {
           "channel": "model:deleteConfig",
-          "line": 134,
+          "line": 142,
           "writeLike": true,
           "verb": "delete",
           "tokenOps": [],
           "licenseOps": [],
           "guards": {
             "requireAuth": false,
-            "requireAdmin": false,
+            "requireAdmin": true,
             "capability": false,
             "license": false,
             "roleGate": false,
@@ -15832,7 +15231,7 @@
         },
         {
           "channel": "model:listArbitration",
-          "line": 140,
+          "line": 149,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -15854,7 +15253,7 @@
         },
         {
           "channel": "cdp:export",
-          "line": 146,
+          "line": 155,
           "writeLike": false,
           "verb": "export",
           "tokenOps": [
@@ -15888,7 +15287,7 @@
         },
         {
           "channel": "cdp:import",
-          "line": 187,
+          "line": 196,
           "writeLike": true,
           "verb": "import",
           "tokenOps": [],
@@ -15910,7 +15309,7 @@
         },
         {
           "channel": "cdp:verify",
-          "line": 193,
+          "line": 202,
           "writeLike": false,
           "verb": "verify",
           "tokenOps": [],
@@ -15932,7 +15331,7 @@
         },
         {
           "channel": "cdp:listExports",
-          "line": 198,
+          "line": 207,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -15954,7 +15353,7 @@
         },
         {
           "channel": "cdp:pickResultFile",
-          "line": 203,
+          "line": 212,
           "writeLike": false,
           "verb": "pick",
           "tokenOps": [],
@@ -16087,7 +15486,7 @@
     },
     {
       "file": "src/main/ipc/phase8.ts",
-      "lines": 674,
+      "lines": 663,
       "imports": [
         {
           "spec": "electron",
@@ -17064,30 +16463,8 @@
           "hasSqlLiteral": false
         },
         {
-          "channel": "corpus:exportInfo",
-          "line": 529,
-          "writeLike": false,
-          "verb": "export",
-          "tokenOps": [],
-          "licenseOps": [],
-          "guards": {
-            "requireAuth": false,
-            "requireAdmin": false,
-            "capability": false,
-            "license": false,
-            "roleGate": false,
-            "capOps": [],
-            "licenseOps": []
-          },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "distillationCorpusRepository"
-          ],
-          "hasSqlLiteral": false
-        },
-        {
           "channel": "finetune:getProviderInfo",
-          "line": 540,
+          "line": 529,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -17109,7 +16486,7 @@
         },
         {
           "channel": "finetune:verifyHotswap",
-          "line": 548,
+          "line": 537,
           "writeLike": false,
           "verb": "verify",
           "tokenOps": [],
@@ -17134,7 +16511,7 @@
         },
         {
           "channel": "rag:distillRule",
-          "line": 586,
+          "line": 575,
           "writeLike": false,
           "verb": "distill",
           "tokenOps": [],
@@ -17156,7 +16533,7 @@
         },
         {
           "channel": "rag:retrieve",
-          "line": 595,
+          "line": 584,
           "writeLike": false,
           "verb": "retrieve",
           "tokenOps": [],
@@ -17178,7 +16555,7 @@
         },
         {
           "channel": "rag:rebuild",
-          "line": 604,
+          "line": 593,
           "writeLike": false,
           "verb": "rebuild",
           "tokenOps": [],
@@ -17200,7 +16577,7 @@
         },
         {
           "channel": "rag:status",
-          "line": 613,
+          "line": 602,
           "writeLike": false,
           "verb": "status",
           "tokenOps": [],
@@ -17222,7 +16599,7 @@
         },
         {
           "channel": "fewShot:retrieve",
-          "line": 625,
+          "line": 614,
           "writeLike": false,
           "verb": "retrieve",
           "tokenOps": [],
@@ -17244,7 +16621,7 @@
         },
         {
           "channel": "fewShot:validate",
-          "line": 633,
+          "line": 622,
           "writeLike": false,
           "verb": "validate",
           "tokenOps": [],
@@ -17266,7 +16643,7 @@
         },
         {
           "channel": "local:ping",
-          "line": 650,
+          "line": 639,
           "writeLike": false,
           "verb": "ping",
           "tokenOps": [],
@@ -17288,7 +16665,7 @@
         },
         {
           "channel": "local:clearHealthCache",
-          "line": 661,
+          "line": 650,
           "writeLike": true,
           "verb": "clear",
           "tokenOps": [],
@@ -18314,7 +17691,7 @@
     },
     {
       "file": "src/main/ipc/prompt.ts",
-      "lines": 128,
+      "lines": 100,
       "imports": [
         {
           "spec": "electron",
@@ -18329,42 +17706,6 @@
           ]
         },
         {
-          "spec": "../../repositories/prompt-template-repository",
-          "names": [
-            "promptTemplateRepository"
-          ]
-        },
-        {
-          "spec": "../../services/prompt-rendering-service",
-          "names": [
-            "promptRenderingService"
-          ]
-        },
-        {
-          "spec": "../../repositories/process-repository",
-          "names": [
-            "processRepository"
-          ]
-        },
-        {
-          "spec": "../../services/task-context-builder",
-          "names": [
-            "taskContextBuilder"
-          ]
-        },
-        {
-          "spec": "../../shared/enums",
-          "names": [
-            "TaskType"
-          ]
-        },
-        {
-          "spec": "../database",
-          "names": [
-            "getDatabase"
-          ]
-        },
-        {
           "spec": "../ipc-result",
           "names": [
             "ipcErr",
@@ -18372,59 +17713,29 @@
           ]
         },
         {
-          "spec": "../../repositories/audit-repository",
+          "spec": "../../services/prompt-management-service",
           "names": [
-            "auditRepository"
+            "promptManagementService"
           ]
         }
       ],
       "serviceImports": [
         {
-          "spec": "../../services/prompt-rendering-service",
+          "spec": "../../services/prompt-management-service",
           "names": [
-            "promptRenderingService"
-          ]
-        },
-        {
-          "spec": "../../services/task-context-builder",
-          "names": [
-            "taskContextBuilder"
+            "promptManagementService"
           ]
         }
       ],
-      "repositoryImports": [
-        {
-          "spec": "../../repositories/prompt-template-repository",
-          "names": [
-            "promptTemplateRepository"
-          ]
-        },
-        {
-          "spec": "../../repositories/process-repository",
-          "names": [
-            "processRepository"
-          ]
-        },
-        {
-          "spec": "../../repositories/audit-repository",
-          "names": [
-            "auditRepository"
-          ]
-        }
-      ],
+      "repositoryImports": [],
       "serviceNames": [
-        "promptRenderingService",
-        "taskContextBuilder"
+        "promptManagementService"
       ],
-      "repositoryNames": [
-        "auditRepository",
-        "processRepository",
-        "promptTemplateRepository"
-      ],
+      "repositoryNames": [],
       "handlers": [
         {
           "channel": "prompt:listTemplates",
-          "line": 14,
+          "line": 8,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -18438,15 +17749,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:getTemplateDetail",
-          "line": 18,
+          "line": 12,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -18460,15 +17771,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:listVersions",
-          "line": 22,
+          "line": 16,
           "writeLike": false,
           "verb": "list",
           "tokenOps": [],
@@ -18482,15 +17793,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:getVersionWinRates",
-          "line": 26,
+          "line": 20,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -18504,15 +17815,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:getVersionDetail",
-          "line": 30,
+          "line": 24,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -18526,15 +17837,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:createVersion",
-          "line": 34,
+          "line": 28,
           "writeLike": true,
           "verb": "create",
           "tokenOps": [],
@@ -18548,15 +17859,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:activateVersion",
-          "line": 38,
+          "line": 32,
           "writeLike": true,
           "verb": "activate",
           "tokenOps": [],
@@ -18570,15 +17881,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:rollbackVersion",
-          "line": 42,
+          "line": 36,
           "writeLike": false,
           "verb": "rollback",
           "tokenOps": [],
@@ -18592,15 +17903,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:getActiveTemplate",
-          "line": 46,
+          "line": 40,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -18614,15 +17925,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:getUsageByTask",
-          "line": 50,
+          "line": 44,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -18636,15 +17947,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:renderPreview",
-          "line": 54,
+          "line": 48,
           "writeLike": false,
           "verb": "render",
           "tokenOps": [],
@@ -18659,16 +17970,14 @@
             "licenseOps": []
           },
           "serviceCalls": [
-            "promptRenderingService"
+            "promptManagementService"
           ],
-          "repositoryCalls": [
-            "promptTemplateRepository"
-          ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:renderTemplate",
-          "line": 60,
+          "line": 52,
           "writeLike": false,
           "verb": "render",
           "tokenOps": [],
@@ -18683,17 +17992,14 @@
             "licenseOps": []
           },
           "serviceCalls": [
-            "promptRenderingService"
+            "promptManagementService"
           ],
-          "repositoryCalls": [
-            "processRepository",
-            "promptTemplateRepository"
-          ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:isSeedVersion",
-          "line": 68,
+          "line": 56,
           "writeLike": false,
           "verb": "is",
           "tokenOps": [],
@@ -18707,15 +18013,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:canDeleteVersion",
-          "line": 72,
+          "line": 60,
           "writeLike": false,
           "verb": "can",
           "tokenOps": [],
@@ -18729,15 +18035,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:deleteVersion",
-          "line": 76,
+          "line": 64,
           "writeLike": true,
           "verb": "delete",
           "tokenOps": [],
@@ -18751,15 +18057,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "promptTemplateRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "prompt:getProcessDomainBlock",
-          "line": 82,
+          "line": 70,
           "writeLike": false,
           "verb": "get",
           "tokenOps": [],
@@ -18773,13 +18079,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
+          "serviceCalls": [
+            "promptManagementService"
+          ],
           "repositoryCalls": [],
-          "hasSqlLiteral": true
+          "hasSqlLiteral": false
         },
         {
           "channel": "prompt:setProcessDomainBlock",
-          "line": 94,
+          "line": 78,
           "writeLike": true,
           "verb": "set",
           "tokenOps": [],
@@ -18793,15 +18101,15 @@
             "capOps": [],
             "licenseOps": []
           },
-          "serviceCalls": [],
-          "repositoryCalls": [
-            "auditRepository"
+          "serviceCalls": [
+            "promptManagementService"
           ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         },
         {
           "channel": "context:build",
-          "line": 122,
+          "line": 96,
           "writeLike": false,
           "verb": "build",
           "tokenOps": [],
@@ -18816,11 +18124,9 @@
             "licenseOps": []
           },
           "serviceCalls": [
-            "taskContextBuilder"
+            "promptManagementService"
           ],
-          "repositoryCalls": [
-            "processRepository"
-          ],
+          "repositoryCalls": [],
           "hasSqlLiteral": false
         }
       ]
@@ -20634,7 +19940,7 @@
     },
     {
       "file": "src/main/ipc/system.ts",
-      "lines": 518,
+      "lines": 540,
       "imports": [
         {
           "spec": "../logger",

@@ -41,16 +41,16 @@ export class CdpExportService {
       const db = getDatabase();
       const mlRow = db.prepare(`
         SELECT prediction_json, shap_json, anomaly_flags_json, model_version, created_at
-        FROM task_ml_predictions
+        FROM ml_prediction_results
         WHERE task_id = ?
-        ORDER BY created_at DESC
+        ORDER BY computed_at DESC
         LIMIT 1
       `).get(taskId) as {
         prediction_json: string;
         shap_json: string | null;
         anomaly_flags_json: string | null;
         model_version: string | null;
-        created_at: string;
+        computed_at: string;
       } | undefined;
 
       if (mlRow) {
@@ -67,7 +67,7 @@ export class CdpExportService {
 
         payload.ml_prediction_summary = {
           model_version: mlRow.model_version,
-          predicted_at: mlRow.created_at,
+          predicted_at: mlRow.computed_at,
           // 完整预测列表（用于网关还原分析）
           predictions: predObj?.predictions ?? null,
           // SHAP Top-10 特征重要性

@@ -609,8 +609,8 @@ export class ProcessRepository {
     const db = getDatabase();
 
     // 读取 k 倍数（默认 5）
-    const kRow = db.prepare("SELECT value FROM app_settings WHERE key = 'mad_sanity_k'").get() as { value: string } | undefined;
-    const k = kRow ? (parseFloat(kRow.value) || 5) : 5;
+    const kRow = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'mad_sanity_k'").get() as { setting_value: string } | undefined;
+    const k = kRow ? (parseFloat(kRow.setting_value) || 5) : 5;
 
     // 收集历史值：任务实例值 ∪ historian_samples 最近 1000 点
     const taskRows = db.prepare(`

@@ -716,7 +716,7 @@ function _renderClsMatrix() {
       { k: 'A', label: t('A 类 · 可逆'), n: groups.A.length },
       { k: 'B', label: t('B 类 · 不可逆'), n: groups.B.length },
       { k: 'C', label: t('C 类 · 强制屏蔽'), n: groups.C.length }
-    ], _clsFilter, '_setClsFilter', _clsStyleMap);
+    ], _clsFilter, 'classification', _clsStyleMap);
 
     var clsConfig = {
       A: { color: '#00E676', bg: 'rgba(0,230,118,0.1)', label: t('A 类 · 可逆脱敏'), desc: '可还原原始值（经过 Capability 验证）' },
@@ -1136,8 +1136,9 @@ var pStyle = {
 var _desenFilterPLevel = ''; // 段控页签当前选中的 P 级（''=全部）
 
 // ── 共享「段控页签条」组件（脱敏规则按 P 级 / 分级矩阵按 ABC 类共用）─────────
-// defs: [{k, label, n}]；activeKey 当前选中；fnName 点击回调全局函数名；styleMap[k] 选中态强调样式
-function renderSegBar(defs, activeKey, fnName, styleMap) {
+// defs: [{k, label, n}]；activeKey 当前选中；action 仅允许固定动作枚举；styleMap[k] 选中态强调样式
+function renderSegBar(defs, activeKey, action, styleMap) {
+  var safeAction = action === 'classification' || action === 'desens-level' ? action : '';
   return '<div class="audit-seg-bar" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">' +
     defs.map(function(d) {
       var active = (activeKey || '') === d.k;
@@ -1147,13 +1148,26 @@ function renderSegBar(defs, activeKey, fnName, styleMap) {
       var style = active
         ? base + ';' + accent + ';border-color:transparent'
         : base + ';background:var(--bg-secondary);color:var(--text-secondary)';
-      return '<button class="audit-seg-btn" onclick="' + fnName + '(\'' + gwOnArg(d.k) + '\')" style="' + style + '">' +
+      return '<button type="button" class="audit-seg-btn" data-audit-seg-action="' + escapeHtml(safeAction) +
+        '" data-audit-seg-key="' + escapeHtml(d.k) + '" style="' + style + '">' +
         '<span>' + d.label + '</span>' +
         '<span style="font-size:calc(10px * var(--font-scale));opacity:0.78;font-weight:700">' + d.n + '</span>' +
       '</button>';
     }).join('') +
   '</div>';
 }
+
+// R3/F1：段控条统一走固定事件委托。动作来自白名单，不再把函数名拼进 handler 源码。
+document.addEventListener('click', function(event) {
+  var target = event.target;
+  if (!target || typeof target.closest !== 'function') return;
+  var button = target.closest('.audit-seg-btn[data-audit-seg-action]');
+  if (!button) return;
+  var action = button.dataset.auditSegAction || '';
+  var key = button.dataset.auditSegKey || '';
+  if (action === 'classification') window._setClsFilter(key);
+  else if (action === 'desens-level') window._setDesenPLevel(key);
+});
 
 // 脱敏规则 P 级段控（计数来自全量规则缓存）
 function renderDesenPLevelTabs(rules) {
@@ -1166,7 +1180,7 @@ function renderDesenPLevelTabs(rules) {
     { k: 'P2', label: t('P2 裁剪'), n: counts.P2 },
     { k: 'P3', label: t('P3 直传'), n: counts.P3 }
   ];
-  return '<div id="desenPLevelTabs">' + renderSegBar(defs, _desenFilterPLevel, '_setDesenPLevel', pStyle) + '</div>';
+  return '<div id="desenPLevelTabs">' + renderSegBar(defs, _desenFilterPLevel, 'desens-level', pStyle) + '</div>';
 }
 
 // P 级段控点击：仅刷新段控条 + 表格（保留搜索/下拉过滤态），不触发整页重渲染
@@ -1181,7 +1195,7 @@ window._setDesenPLevel = function(p) {
     { k: 'P1', label: t('P1 扰动'), n: rules.filter(function(r){return getPLevel(r)==='P1';}).length },
     { k: 'P2', label: t('P2 裁剪'), n: rules.filter(function(r){return getPLevel(r)==='P2';}).length },
     { k: 'P3', label: t('P3 直传'), n: rules.filter(function(r){return getPLevel(r)==='P3';}).length }
-  ], _desenFilterPLevel, '_setDesenPLevel', pStyle);
+  ], _desenFilterPLevel, 'desens-level', pStyle);
   window._renderDesenRulesTable(false);
 };
 

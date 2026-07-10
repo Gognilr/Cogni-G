@@ -8558,6 +8558,167 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMF1 最终源码审查：R3 事件绑定语义补漏 ════════════════════════════════
+  section('SMF1 R3 事件绑定语义补漏 (V5.2 F1)');
+  {
+    const mlPage = fs.readFileSync(path.join(R, 'src/renderer/pages/page-ml-monitor.js'), 'utf8');
+    const auditPage = fs.readFileSync(path.join(R, 'src/renderer/pages/page-audit-center.js'), 'utf8');
+    const graphPage = fs.readFileSync(path.join(R, 'src/renderer/pages/page-process-graph.js'), 'utf8');
+    const designLint = fs.readFileSync(path.join(R, 'scripts/design-lint.js'), 'utf8');
+
+    await t('F1-1 采样任务备注按原值传递，不再执行遗留 URL 解码', () => {
+      assert(mlPage.includes('window.mlSamplingCreateTask = function(note)'), '回调参数应为原始 note');
+      assert(!mlPage.includes('decodeURIComponent(noteEnc)'), '不得继续 URL 解码 gwOnArg 已还原的备注');
+      assert(mlPage.includes("note = String(note == null ? '' : note)"), '备注仅做字符串归一化');
+    });
+    await t('F1-2 审计段控使用 data-* 固定事件委托，不拼接动态函数名', () => {
+      assert(auditPage.includes('data-audit-seg-action='), '段控按钮应声明固定 data action');
+      assert(auditPage.includes("action === 'classification'"), '委托器应白名单分级动作');
+      assert(auditPage.includes("action === 'desens-level'"), '委托器应白名单脱敏等级动作');
+      assert(!auditPage.includes("onclick=\"' + fnName"), '不得拼接动态函数名');
+    });
+    await t('F1-3 图谱 inspector 事件参数使用原始 nodeId，HTML id 单独转义', () => {
+      assert(graphPage.includes('function _pgInspectorAreaSelectHtml(currentVal, isEditing, nodeId)'), '区域 builder 应接收原始 nodeId');
+      assert(graphPage.includes("_pgOnAreaSelectChange(\\'' + gwOnArg(nodeId)"), '区域事件应编码原始 nodeId');
+      assert(graphPage.includes('function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, nodeId)'), '类目 builder 应接收原始 nodeId');
+      assert(!graphPage.includes('gwOnArg(safeId)'), '不得把已 HTML 转义的 safeId 再作为业务参数');
+    });
+    await t('F1-4 design-lint 登记动态完整 handler 并纳入增量门', () => {
+      assert(designLint.includes('RE_DYNAMIC_EVENT_HANDLER'), '门禁应扫描动态完整 handler');
+      assert(designLint.includes('dynamicInlineHandler: findings.dynamicInlineHandler.length'), '动态 handler 计数应进入 actualCounts');
+    });
+  }
+
+  // ══ SMF2 最终源码审查：任务删除与设置/导出 schema 对齐 ════════════════════
+  section('SMF2 数据正确性闭环 (V5.2 F2)');
+  {
+    const taskRepoSrc = fs.readFileSync(path.join(R, 'src/repositories/task-repository.ts'), 'utf8');
+    const settingsRepoSrc = fs.readFileSync(path.join(R, 'src/repositories/settings-repository.ts'), 'utf8');
+    const processRepoSrc = fs.readFileSync(path.join(R, 'src/repositories/process-repository.ts'), 'utf8');
+    const cdpExportSrc = fs.readFileSync(path.join(R, 'src/services/cdp-export-service.ts'), 'utf8');
+    const systemIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/system.ts'), 'utf8');
+
+    await t('F2-1 删除链路使用真实 recommendations/execution_feedbacks 表并覆盖快照与相似度', () => {
+      assert(taskRepoSrc.includes("['recommendations', 'task_id']"), '级联删除应包含 recommendations');
+      assert(taskRepoSrc.includes("['execution_feedbacks', 'task_id']"), '级联删除应包含 execution_feedbacks');
+      assert(taskRepoSrc.includes("['decision_snapshots', 'task_id']"), '级联删除应包含 decision_snapshots');
+      assert(taskRepoSrc.includes('DELETE FROM task_similarity_cache WHERE source_task_id = ? OR similar_task_id = ?'), '级联删除应覆盖相似度双向引用');
+      assert(!taskRepoSrc.includes('task_recommendations'), '不得再引用不存在的 task_recommendations');
+      assert(!taskRepoSrc.includes('task_feedbacks'), '不得再引用不存在的 task_feedbacks');
+    });
+    await t('F2-2 强制删除含建议、反馈、快照、案例和相似度的任务不留 FK 孤儿', () => {
+      if (!db || !taskRepo || !recommendRepo) return skip('F2-2 依赖缺失');
+      const stamp = Date.now();
+      const a = taskRepo.createTask({ task_name:'F2 删除源', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'F2', target_summary:'delete' });
+      const b = taskRepo.createTask({ task_name:'F2 删除相似', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'F2', target_summary:'similar' });
+      recommendRepo.saveRecommendations(a.id, [{ recommendation_code:'F2_REC_'+stamp, recommendation_type:'process_param', goal_type:'target_achievement', goal_text:'t', action_target_type:'metric', action_target_code:'F2_X', action_target_name:'F2指标', action_direction:'hold', suggested_range_min:1, suggested_range_max:2, unit:'-', priority_level:1, risk_level:'low', model_reasoning_summary:'t', confidence_level:'medium' }]);
+      const rec = recommendRepo.listRecommendationsByTask(a.id)[0];
+      recommendRepo.saveExecutionFeedback({ task_id:a.id, recommendation_id:rec.id, actual_execution_note:'t', actual_result_summary:'t', feedback_user:'F2' });
+      db.prepare('INSERT INTO decision_snapshots (snapshot_id, task_id) VALUES (?,?)').run('F2_SNAP_'+stamp, a.id);
+      db.prepare("INSERT INTO case_reviews (linked_task_id, case_code, case_name, case_type, result_summary) VALUES (?,?,?,?,?)").run(a.id, 'F2_CASE_'+stamp, 'F2案例', 'test', 'ok');
+      db.prepare('INSERT INTO task_similarity_cache (source_task_id, similar_task_id, similarity_score) VALUES (?,?,?)').run(a.id, b.id, 0.9);
+      const deleted = taskRepo.deleteTaskWithCascade(a.id);
+      assert(deleted.success, '强制删除应成功');
+      assertEq(taskRepo.getTaskById(a.id), null, '主任务应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM recommendations WHERE task_id=?').get(a.id).c, 0, '建议应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM execution_feedbacks WHERE task_id=?').get(a.id).c, 0, '反馈应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM decision_snapshots WHERE task_id=?').get(a.id).c, 0, '快照应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM case_reviews WHERE linked_task_id=?').get(a.id).c, 0, '案例应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM task_similarity_cache WHERE source_task_id=? OR similar_task_id=?').get(a.id, a.id).c, 0, '相似度双向引用应删除');
+    });
+    await t('F2-3 设置读取统一 app_settings.setting_key/setting_value 契约', () => {
+      assert(settingsRepoSrc.includes('return this.get(key);'), 'getSetting 应复用正确 get');
+      assert(processRepoSrc.includes("SELECT setting_value FROM app_settings WHERE setting_key = 'mad_sanity_k'"), 'MAD 设置应使用真实列名');
+      if (settingsRepo) { settingsRepo.set('F2_settings_key', 'ok'); assertEq(settingsRepo.getSetting('F2_settings_key'), 'ok', 'getSetting 应实际可读'); }
+    });
+    await t('F2-4 CDP ML 摘要查询真实 ml_prediction_results.computed_at', () => {
+      assert(cdpExportSrc.includes('FROM ml_prediction_results'), 'CDP 应查询真实预测表');
+      assert(cdpExportSrc.includes('ORDER BY computed_at DESC'), 'CDP 应按真实时间列排序');
+      assert(!cdpExportSrc.includes('task_ml_predictions'), '不得查询不存在的 task_ml_predictions');
+    });
+    await t('F2-5 清库映射不再含已废弃表名，并按任务子表→主表顺序', () => {
+      ['task_raw_material_values', 'task_cycle_associations', 'dpo_pairs', 'external_call_logs', 'backup_records'].forEach(name => assert(!systemIpcSrc.includes("'" + name + "'"), '清库映射不得包含 ' + name));
+      assert(systemIpcSrc.indexOf("'task_raw_material_metric_values'") < systemIpcSrc.lastIndexOf("'analysis_tasks'"), '任务子表必须先于主表删除');
+      assert(systemIpcSrc.includes('clearSelected = db.transaction'), '清库必须在事务中执行');
+    });
+  }
+
+  // ══ SMF3 最终源码审查：认证与启动硬边界 ════════════════════════════════════
+  section('SMF3 认证与启动安全边界 (V5.2 F3)');
+  {
+    const authGateSrc = fs.readFileSync(path.join(R, 'src/main/ipc-auth-gate.ts'), 'utf8');
+    const authIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/auth.ts'), 'utf8');
+    const bootstrapSrc = fs.readFileSync(path.join(R, 'src/main/bootstrap.ts'), 'utf8');
+    const indexSrc = fs.readFileSync(path.join(R, 'src/main/index.ts'), 'utf8');
+
+    await t('F3-1 登录前白名单不再放行整个 auth:/setting: 命名空间', () => {
+      assert(!authGateSrc.includes("['auth:', 'window:', 'setting:']"), '不得使用 auth/setting 前缀全放行');
+      assert(authGateSrc.includes("'auth:login'"), '登录通道应在精确白名单');
+      assert(authGateSrc.includes("'auth:createInitialAdmin'"), '首装管理员通道应在精确白名单');
+      assert(!authGateSrc.includes("'setting:'"), '设置写通道不得在登录前开放');
+    });
+    await t('F3-2 许可证导入/吊销必须管理员授权', () => {
+      const imp = authIpcSrc.slice(authIpcSrc.indexOf("ipcMain.handle('auth:importLicense'"), authIpcSrc.indexOf("ipcMain.handle('auth:revokeLicense'"));
+      const rev = authIpcSrc.slice(authIpcSrc.indexOf("ipcMain.handle('auth:revokeLicense'"), authIpcSrc.indexOf("ipcMain.handle('auth:getMachineFingerprint'"));
+      assert(imp.includes('ctx.requireAdmin()'), '导入许可证必须 requireAdmin');
+      assert(rev.includes('ctx.requireAdmin()'), '吊销许可证必须 requireAdmin');
+    });
+    await t('F3-2b 全局图谱/行业包/系统 Capability 仅管理员可申请', () => {
+      assert(authIpcSrc.includes('ADMIN_ONLY_CAPABILITY_OPS'), '应定义管理员专属 capability 集合');
+      ['graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'setting.clearDatabase'].forEach(op => assert(authIpcSrc.includes("'" + op + "'"), '管理员集合应包含 ' + op));
+      assert(authIpcSrc.includes("ADMIN_ONLY_CAPABILITY_OPS.has(op) && cu.role !== 'admin'"), '签发前应硬校验管理员角色');
+    });
+    await t('F3-3 PBKDF2 旧密码不再生成未知随机管理员密码', () => {
+      assert(authIpcSrc.includes("} else if (hashV1)"), '应存在 PBKDF2 单独迁移分支');
+      assert(authIpcSrc.includes("legacy_password_reset_required"), '应登记管理员重设密码要求');
+      assert(!authIpcSrc.includes("hashPassword(crypto.randomBytes(16).toString('hex'))"), '不得生成用户未知的随机密码');
+    });
+    await t('F3-4 数据库初始化失败会阻断窗口与 IPC 注册', () => {
+      assert(bootstrapSrc.includes('export function bootstrapApp(): boolean'), 'bootstrap 应返回启动结果');
+      assert(bootstrapSrc.includes('return false;'), '数据库初始化失败应返回 false');
+      assert(indexSrc.includes('if (!bootstrapApp())'), 'index 应检查 bootstrap 结果');
+      assert(indexSrc.includes("dialog.showErrorBox('工智策启动失败'"), '失败应显示明确错误');
+      assert(indexSrc.indexOf('if (!bootstrapApp())') < indexSrc.indexOf('registerAllIpcHandlers(ctx)'), '失败检查必须早于 IPC 注册');
+    });
+  }
+
+  // ══ SMF4/F5 备份、更新与工程契约收口 ════════════════════════════════════════
+  section('SMF4/F5 备份更新真实性与工程契约 (V5.2 F4/F5)');
+  {
+    const backupSrc = fs.readFileSync(path.join(R, 'src/services/backup-service.ts'), 'utf8');
+    const updateSrc = fs.readFileSync(path.join(R, 'src/services/offline-update-service.ts'), 'utf8');
+    const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
+    const authIpcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/auth.ts'), 'utf8');
+    const phase8Src = fs.readFileSync(path.join(R, 'src/main/ipc/phase8.ts'), 'utf8');
+    const startBat = fs.readFileSync(path.join(R, 'start.bat'), 'utf8');
+    const pkg = JSON.parse(fs.readFileSync(path.join(R, 'package.json'), 'utf8'));
+
+    await t('F4-1 备份头写入真实应用版本，并配对备份/恢复归档库', () => {
+      assert(backupSrc.includes('function getAppVersion()'), '备份应从应用读取版本');
+      assert(!backupSrc.includes("appVersion: '1.0.0'"), '不得写死 1.0.0');
+      assert(backupSrc.includes('snapshotArchiveDatabase'), '应快照归档库');
+      assert(backupSrc.includes(".archive.cdbenc"), '归档库应生成配对加密备份');
+      assert(backupSrc.includes('restoreArchiveBackup'), '恢复时应处理归档库配对文件');
+    });
+    await t('F4-2 离线更新只接受实际支持的 ZIP，并明确暂存而非伪称已升级/回滚', () => {
+      assert(updateSrc.includes("if (ext !== '.zip')"), '仅接受实现了安全解压的 zip');
+      assert(updateSrc.includes("updateLogStatus(log.id, 'staged')"), '解压结果应记为 staged');
+      assert(updateSrc.includes('staged: true'), '调用方应能识别仅暂存');
+      assert(updateSrc.includes('当前版本不具备自动安装能力'), '不得把解压报告为升级完成');
+      assert(updateSrc.includes("updateLogStatus(log.id, 'manual_required')"), '回滚应标记人工处理');
+      assertEq(pkg.dependencies['adm-zip'], '^0.5.16', 'zip 解压依赖必须显式声明');
+    });
+    await t('F5-1 preload 与 IPC 不再保留已知悬空/废弃通道', () => {
+      assert(!preloadSrc.includes('cdp:hasExportLog'), 'preload 不得调用无 handler 的 cdp:hasExportLog');
+      ['auth:hasPassword', 'auth:setPassword', 'auth:changePassword'].forEach(channel => assert(!authIpcSrc.includes(channel), '废弃 auth handler 应移除: ' + channel));
+      assert(!phase8Src.includes('corpus:exportInfo'), '未暴露且无调用方的 corpus 别名应移除');
+    });
+    await t('F5-2 开发启动脚本不再全量终止其他 Electron 应用', () => {
+      assert(!/taskkill\s+\/im\s+electron\.exe/i.test(startBat), 'start.bat 不得全量 taskkill electron.exe');
+      assert(startBat.includes('不会终止其他 Electron 应用'), '脚本应明确安全行为');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

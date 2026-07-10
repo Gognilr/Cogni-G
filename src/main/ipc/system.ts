@@ -465,30 +465,52 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
 
     const db = getDatabase();
     const sectionTableMap: Record<string, string[]> = {
-      analysis_tasks:   ['analysis_tasks', 'task_process_metric_values', 'task_raw_material_values', 'task_stage_result_values', 'task_product_result_values', 'task_field_mappings', 'task_process_events', 'task_cycle_associations', 'decision_snapshots', 'restore_audit_logs'],
+      // 任务主表必须最后删除；列表按外键叶子→父表排列，覆盖当前 schema 的任务派生数据。
+      analysis_tasks: [
+        'task_raw_material_metric_values', 'task_process_metric_values', 'task_stage_result_values',
+        'execution_feedbacks', 'recommendations', 'task_raw_materials', 'task_process_units',
+        'task_process_stages', 'task_device_areas', 'task_product_result_values', 'task_process_events',
+        'process_events', 'task_data_quality_flags', 'task_field_mappings', 'ml_prediction_results',
+        'rule_check_logs', 'task_model_results', 'task_model_arbitration', 'task_export_logs',
+        'external_call_audits', 'outbound_security_audits', 'decision_snapshots', 'restore_audit_logs',
+        'prompt_template_usages', 'dimensionless_refs',
+        'ai_inference_lineage', 'distillation_corpus', 'econ_calc_snapshots', 'golden_batches',
+        'case_reviews', 'batch_genealogy', 'task_similarity_cache', 'analysis_tasks_archive', 'analysis_tasks'
+      ],
       // P1-02 修复：ML 训练样本池/模型是 Python 文件持久化（ml/models/<process_code>/），不在 SQLite。
       //   SQLite 端仅 ml_prediction_results（预测缓存）。真实文件池由下方 clearMLData(pc) 逐工艺清。
       //   原映射含 ml_training_pool/ml_training_jobs/ml_models 三张不存在的表（DELETE 静默失败），
       //   导致勾选「清除 ML 训练数据」时真实训练池纹丝不动——故移除死表名。
       ml_training:      ['ml_prediction_results'],
-      corpus:           ['distillation_corpus', 'dpo_pairs'],
+      corpus:           ['distillation_corpus'],
       prompt_templates: ['prompt_template_versions', 'prompt_template_usages', 'prompt_templates'],
       knowledge_docs:   ['local_knowledge_docs'],
       desens_rules:     ['desensitization_rules', 'strategy_template_activations', 'desensitization_strategy_templates'],
       expert_rules:     ['expert_experiences', 'constraint_rules'],
       case_reviews:     ['case_reviews'],
       feedback:         ['execution_feedbacks', 'recommendations'],
-      audit_logs:       ['external_call_logs', 'audit_logs'],
-      backup_history:   ['backup_records'],
+      audit_logs:       ['external_call_audits', 'outbound_security_audits', 'restore_audit_logs', 'audit_logs'],
+      // 备份历史实际存于 audit_logs.detail_json；不删除磁盘备份文件。
+      backup_history:   [],
     };
 
     const cleared: string[] = [];
-    for (const section of sections) {
-      const tables = sectionTableMap[section] || [];
-      for (const tbl of tables) {
-        try { db.prepare(`DELETE FROM ${tbl}`).run(); cleared.push(tbl); } catch { /* 表不存在则跳过 */ }
+    const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?");
+    const clearSelected = db.transaction(() => {
+      for (const section of sections) {
+        const tables = sectionTableMap[section] || [];
+        for (const tbl of tables) {
+          if (!tableExists.get(tbl)) continue; // 兼容旧版本库中尚不存在的可选表
+          db.prepare(`DELETE FROM ${tbl}`).run();
+          cleared.push(tbl);
+        }
+        if (section === 'backup_history') {
+          db.prepare("DELETE FROM audit_logs WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%'").run();
+          cleared.push('backup_history:audit_logs');
+        }
       }
-    }
+    });
+    clearSelected();
 
     // P1-02 修复：勾选「清除 ML 训练数据」时，逐工艺清真实 Python 文件池（data_pool.json + 模型 + OOD/MSPC/快照）。
     //   ML 服务离线时非阻断（与自动备份同语义），cleared 标记 ml_pool:<pc> 便于审计与前端提示。

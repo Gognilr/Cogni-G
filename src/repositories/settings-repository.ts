@@ -123,9 +123,7 @@ export class SettingsRepository {
 
   /** 提供给 DesensitizationPipeline.loadSensitiveTerms() 使用 */
   getSetting(key: string): string | null {
-    const db = getDatabase();
-    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-    return row ? row.value : null;
+    return this.get(key);
   }
 
   deleteModelConfig(id: number): void {

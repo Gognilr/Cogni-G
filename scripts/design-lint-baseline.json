@@ -5,7 +5,8 @@
     "barePxFont": 46,
     "hardcodedColor": 233,
     "unescapedInterp": 159,
-    "inlineEventInterp": 0
+    "inlineEventInterp": 0,
+    "dynamicInlineHandler": 9
   },
   "inlineEventInterpByFile": {
     "src\\renderer\\app.js": 0,

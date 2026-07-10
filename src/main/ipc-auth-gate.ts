@@ -19,11 +19,15 @@ import { getIsAuthenticated } from './ipc-context';
 import { ipcErr, IPC_ERROR_CODES } from './ipc-result';
 import { markActivity } from './activity-monitor';
 
-/** 登录前必需的通道前缀：登录流程 / 无边框窗口控制 / UI 偏好读写（主题·语言·侧栏） */
-const PRE_AUTH_PREFIXES = ['auth:', 'window:', 'setting:'];
+/** 登录前仅允许窗口控制；认证通道按精确白名单开放。 */
+const PRE_AUTH_PREFIXES = ['window:'];
 
-/** 登录前允许的只读状态通道（登录页许可证徽标 / 沙箱横幅 / 路由徽标） */
-const PRE_AUTH_EXACT = new Set<string>(['sandbox:getStatus', 'orchestrator:getStatus']);
+/** 登录前允许的初始化、登录与只读状态通道。 */
+const PRE_AUTH_EXACT = new Set<string>([
+  'auth:hasUsers', 'auth:createInitialAdmin', 'auth:login',
+  'auth:getLicenseStatus', 'auth:getMachineFingerprint',
+  'sandbox:getStatus', 'orchestrator:getStatus',
+]);
 
 function isPreAuthAllowed(channel: string): boolean {
   if (PRE_AUTH_EXACT.has(channel)) return true;

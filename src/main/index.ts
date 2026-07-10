@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, nativeImage, screen, nativeTheme } from 'electron';
+import { app, BrowserWindow, Menu, Tray, nativeImage, screen, nativeTheme, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { closeDatabase } from './database';
@@ -357,7 +357,11 @@ function createAppMenu(): void {
 // ── 应用生命周期 ──────────────────────────────────────────────────────────────
 
 app.whenReady().then(() => {
-  bootstrapApp(); // initDatabase + seed + watchdog + ML + archiveMaintenance
+  if (!bootstrapApp()) {
+    dialog.showErrorBox('工智策启动失败', '数据库初始化或迁移失败，应用未启动。请保留日志和升级前备份后联系实施人员处理。');
+    app.quit();
+    return;
+  }
 
   createAppMenu();
   createWindow();

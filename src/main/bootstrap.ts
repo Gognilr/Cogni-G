@@ -423,7 +423,7 @@ export function stopMlService(): void {
       // 忽略已退出的进程
     }
     // Windows 下 child_process.kill() 有时无法可靠终止 PyInstaller onefile 解包出的
-    // 子进程树，残留进程会继续占用 8765 端口导致下次启动失败。用 taskkill /T 强制
+    // 子进程树，残留进程会继续占用 17765 端口导致下次启动失败。用 taskkill /T 强制
     // 连同子树一并结束，确保不留孤儿（修复"ML 服务一直启动失败"的根因之一）。
     if (process.platform === 'win32' && typeof pid === 'number' && Number.isInteger(pid) && pid > 0) {
       // P2 加固：spawnSync 数组传参 + pid 已校验为正整数（杜绝任何注入面）
@@ -490,7 +490,7 @@ export function runCallingModelWatchdog(): void {
  * 初始化数据库、种子数据、Watchdog、ML 服务、归档维护定时器。
  * 由 index.ts 在 app.whenReady() 中调用。
  */
-export function bootstrapApp(): void {
+export function bootstrapApp(): boolean {
   try {
     initDatabase();
     initializeSeedData();
@@ -503,10 +503,11 @@ export function bootstrapApp(): void {
     runCallingModelWatchdog(); // 启动时一次性扫描并修复僵死任务
   } catch (err) {
     log.error(`Database initialization failed: ${err}`);
+    return false;
   }
 
   // H5 UI 冒烟：GZT_SMOKE=1 时跳过 ML 服务启动——冒烟实例若启动 ML 会
-  // ①抢占 8765 端口 ②killOrphanMlProcesses 按命令行匹配误杀生产实例的 ML 进程。
+  // ①抢占 17765 端口 ②killOrphanMlProcesses 按命令行匹配误杀生产实例的 ML 进程。
   if (process.env.GZT_SMOKE === '1') {
     log.info('[Smoke] GZT_SMOKE=1：跳过 ML 服务启动');
   } else {
@@ -581,6 +582,7 @@ export function bootstrapApp(): void {
       backupLog.warn(`每日首启备份异常: ${(e as Error).message}`);
     }
   }, 5 * 60 * 1000);
+  return true;
 }
 
 /**

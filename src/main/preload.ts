@@ -432,7 +432,6 @@ contextBridge.exposeInMainWorld('api', {
     import: (filePath: string) => ipcRenderer.invoke('cdp:import', filePath),
     verify: (filePath: string) => ipcRenderer.invoke('cdp:verify', filePath),
     listExports: (taskId: number) => ipcRenderer.invoke('cdp:listExports', taskId),
-    hasExportLog: (taskId: number) => ipcRenderer.invoke('cdp:hasExportLog', taskId),
     pickResultFile: () => ipcRenderer.invoke('cdp:pickResultFile'),
   },
   report: {
