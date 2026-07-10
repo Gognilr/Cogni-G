@@ -1,26 +1,26 @@
 {
   "version": 2,
-  "description": "2026-07-10 H7/R3 baseline. Each finding category and each file's H4 inline-event-string residual may only decrease unless this file is deliberately reviewed and updated.",
+  "description": "2026-07-10 R3 migration complete — all H4 inline-event-string residuals cleared to 0. Each finding category and each file's H4 inline-event-string residual may only decrease unless this file is deliberately reviewed and updated.",
   "counts": {
     "barePxFont": 46,
     "hardcodedColor": 233,
     "unescapedInterp": 159,
-    "inlineEventInterp": 132
+    "inlineEventInterp": 0
   },
   "inlineEventInterpByFile": {
-    "src\\renderer\\app.js": 6,
-    "src\\renderer\\pages\\page-attention-center.js": 9,
-    "src\\renderer\\pages\\page-audit-center.js": 16,
-    "src\\renderer\\pages\\page-backup.js": 2,
-    "src\\renderer\\pages\\page-dashboard.js": 4,
-    "src\\renderer\\pages\\page-decision-center.js": 2,
-    "src\\renderer\\pages\\page-experience-center.js": 1,
-    "src\\renderer\\pages\\page-ml-monitor.js": 4,
-    "src\\renderer\\pages\\page-model-config.js": 11,
-    "src\\renderer\\pages\\page-process-graph.js": 58,
-    "src\\renderer\\pages\\page-rules-center.js": 2,
-    "src\\renderer\\pages\\page-scaleup-center.js": 2,
-    "src\\renderer\\pages\\page-settings.js": 8,
-    "src\\renderer\\pages\\page-task-data-editor.js": 7
+    "src\\renderer\\app.js": 0,
+    "src\\renderer\\pages\\page-attention-center.js": 0,
+    "src\\renderer\\pages\\page-audit-center.js": 0,
+    "src\\renderer\\pages\\page-backup.js": 0,
+    "src\\renderer\\pages\\page-dashboard.js": 0,
+    "src\\renderer\\pages\\page-decision-center.js": 0,
+    "src\\renderer\\pages\\page-experience-center.js": 0,
+    "src\\renderer\\pages\\page-ml-monitor.js": 0,
+    "src\\renderer\\pages\\page-model-config.js": 0,
+    "src\\renderer\\pages\\page-process-graph.js": 0,
+    "src\\renderer\\pages\\page-rules-center.js": 0,
+    "src\\renderer\\pages\\page-scaleup-center.js": 0,
+    "src\\renderer\\pages\\page-settings.js": 0,
+    "src\\renderer\\pages\\page-task-data-editor.js": 0
   }
 }

@@ -817,6 +817,7 @@ async function _pgSelectNode(nodeId) {
   var layerHint  = t(_PG_NODE_LAYER_HINT[nd.node_type]) || '';
   var isEditing  = _pgEditMode;
   var safeId     = escapeHtml(nd.node_id || '');
+  var gwId       = gwOnArg(nd.node_id || '');
 
   // ── 面板骨架（立即渲染，不等 async）──────────────────────────────────────
   var html =
@@ -862,7 +863,7 @@ async function _pgSelectNode(nodeId) {
     '</div>' +
     (isEditing
       ? '<button class="btn btn-primary btn-sm" style="width:100%;margin-bottom:4px" ' +
-          'onclick="pgInspectorSaveBasic(\'' + safeId + '\')">' + icon('save', { size: 13 }) + ' ' + t('保存基础信息') + '</button>'
+          'onclick="pgInspectorSaveBasic(\'' + gwOnArg(nd.node_id || '') + '\')">' + icon('save', { size: 13 }) + ' ' + t('保存基础信息') + '</button>'
       : '') +
     '</div>' +
     // 分隔线
@@ -875,7 +876,7 @@ async function _pgSelectNode(nodeId) {
          nd.node_type === 'sample' ? t('中间产出指标') : t('工艺测点')) +
       '</span>' +
       (isEditing
-        ? '<button class="btn btn-outline btn-xs" onclick="pgInspectorOpenMetricPicker(\'' + safeId + '\')" ' +
+        ? '<button class="btn btn-outline btn-xs" onclick="pgInspectorOpenMetricPicker(\'' + gwOnArg(nd.node_id || '') + '\')" ' +
             'style="font-size:calc(10px * var(--font-scale))">' + t('+ 新增指标') + '</button>'
         : '') +
     '</div>' +
@@ -900,7 +901,7 @@ async function _pgSelectNode(nodeId) {
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
           '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' + t('操作周期') + '</span>' +
           (isEditing
-            ? '<button class="btn btn-outline btn-xs" onclick="pgOpenStartCycleModal(\'' + safeId + '\')" ' +
+            ? '<button class="btn btn-outline btn-xs" onclick="pgOpenStartCycleModal(\'' + gwOnArg(nd.node_id || '') + '\')" ' +
                 'style="font-size:calc(10px * var(--font-scale))">' + t('+ 开始新周期') + '</button>'
             : '') +
         '</div>' +
@@ -1018,7 +1019,7 @@ function _pgBuildLossTaskSelect(nodeId, tasks, selectedId) {
     var text = '[' + (task.task_code || ('#' + id)) + '] ' + (task.task_name || '');
     return '<option value="' + id + '"' + (id === selectedId ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
   }).join('');
-  return '<select class="gw-select" style="width:100%;font-size:calc(11px * var(--font-scale))" onchange="pgRefreshNodeLoss(\'' + escapeHtml(nodeId) + '\', this.value)">' +
+  return '<select class="gw-select" style="width:100%;font-size:calc(11px * var(--font-scale))" onchange="pgRefreshNodeLoss(\'' + gwOnArg(nodeId) + '\', this.value)">' +
     options + '</select>';
 }
 
@@ -1409,7 +1410,7 @@ function _pgRenderStencil() {
     group.items.forEach(function(item) {
       html += '<div class="pg-stencil-item" draggable="true"' +
         ' data-node-type="' + escapeHtml(item.type) + '"' +
-        ' ondragstart="pgStencilDragStart(event,\'' + escapeHtml(item.type) + '\')"' +
+        ' ondragstart="pgStencilDragStart(event,\'' + gwOnArg(item.type) + '\')"' +
         ' ondragend="pgStencilDragEnd(event)"' +
         ' title="' + escapeHtml(item.label) + (item.desc ? '  ' + item.desc : '') + '">' +
         _pgStencilIconSvg(item.type, item.color) +
@@ -1430,7 +1431,7 @@ function _pgRenderStencil() {
     customClasses.forEach(function(cls) {
       html += '<div class="pg-stencil-item" draggable="true"' +
         ' data-node-type="' + escapeHtml(cls.class_code) + '"' +
-        ' ondragstart="pgStencilDragStart(event,\'' + escapeHtml(cls.class_code) + '\')"' +
+        ' ondragstart="pgStencilDragStart(event,\'' + gwOnArg(cls.class_code) + '\')"' +
         ' ondragend="pgStencilDragEnd(event)"' +
         ' title="' + escapeHtml(cls.class_name) + '">' +
         _pgStencilIconSvg(cls.class_code, '#94A1B5') +
@@ -1845,7 +1846,7 @@ window.pgCtxEditEdgePorts = async function (edgeId) {
     '<div style="display:flex;flex-direction:column;gap:10px;padding:4px 0">' +
       (fromPortHtml || '') + (toPortHtml || '') + flowFieldHtml +
     '</div>',
-    '<button class="btn btn-primary" onclick="window._pgSaveEdgePorts(\'' + edgeId + '\',\'' + JSON.stringify(token).replace(/'/g, "\\'") + '\')">' + t('保存') + '</button>' +
+    '<button class="btn btn-primary" onclick="window._pgSaveEdgePorts(\'' + gwOnArg(edgeId) + '\',\'' + gwOnArg(JSON.stringify(token)) + '\')">' + t('保存') + '</button>' +
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>',
     false
   );
@@ -2762,7 +2763,7 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
     ? '<span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:4px" title="' + t('上次标定日期') + '">' + icon('wrench', { size: 10 }) + escapeHtml(m.calibration_date.slice(0, 10)) + '</span>'
     : '';
   var calBtn = isEditing
-    ? '<button onclick="pgMetricSetCalibration(\'' + escapeHtml(nodeId) + '\',\'' + escapeHtml(m.field_code) + '\',\'' + escapeHtml(m.calibration_date || '') + '\')" ' +
+    ? '<button onclick="pgMetricSetCalibration(\'' + gwOnArg(nodeId) + '\',\'' + gwOnArg(m.field_code) + '\',\'' + gwOnArg(m.calibration_date || '') + '\')" ' +
         'style="background:none;border:none;cursor:pointer;color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale));padding:2px 3px;flex-shrink:0" title="' + t('设置标定日期') + '">' + icon('wrench', { size: 11 }) + '</button>'
     : '';
   return '<div class="pg-metric-badge">' +
@@ -2779,7 +2780,7 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
     '</div>' +
     (isEditing
       ? calBtn +
-        '<button onclick="pgInspectorUnbindMetric(\'' + escapeHtml(nodeId) + '\',\'' + escapeHtml(m.field_code) + '\')" ' +
+        '<button onclick="pgInspectorUnbindMetric(\'' + gwOnArg(nodeId) + '\',\'' + gwOnArg(m.field_code) + '\')" ' +
           'style="background:none;border:none;cursor:pointer;color:var(--color-text-muted,#5C6A7F);' +
           'font-size:calc(13px * var(--font-scale));padding:2px 4px;flex-shrink:0" title="' + t('解绑') + '">×</button>'
       : '') +
@@ -2799,7 +2800,7 @@ window.pgMetricSetCalibration = function(nodeId, fieldCode, currentDate) {
     '</div>';
   showModal(t('设置标定日期'), body,
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="pgMetricSaveCalibration(\'' + escapeHtml(nodeId) + '\',\'' + escapeHtml(fieldCode) + '\')">' + t('确认') + '</button>');
+    '<button class="btn btn-primary" onclick="pgMetricSaveCalibration(\'' + gwOnArg(nodeId) + '\',\'' + gwOnArg(fieldCode) + '\')">' + t('确认') + '</button>');
 };
 
 /** #4⑤：保存日历选择器中的标定日期。 */
@@ -2916,7 +2917,7 @@ function _pgRenderCycleCard(nodeId, cycles, nd, historyPage) {
             escapeHtml(_pgCycleTypeLabel(current.cycle_type)) + ' #' + (current.cycle_no != null ? current.cycle_no : '—') +
           '</span>' +
           (isEditing
-            ? '<button class="btn btn-outline btn-xs" onclick="pgEndCycle(\'' + safeId + '\',' + current.cycle_id + ')" ' +
+            ? '<button class="btn btn-outline btn-xs" onclick="pgEndCycle(\'' + gwOnArg(nodeId) + '\',' + current.cycle_id + ')" ' +
                 'style="font-size:calc(10px * var(--font-scale))">' + t('结束周期') + '</button>'
             : '') +
         '</div>' +
@@ -2940,7 +2941,7 @@ function _pgRenderCycleCard(nodeId, cycles, nd, historyPage) {
       '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)">' +
         t('设备健康基准') + '</span>' +
       (isEditing
-        ? '<button class="btn btn-outline btn-xs" onclick="pgOpenResetBaselineModal(\'' + safeId + '\')" ' +
+        ? '<button class="btn btn-outline btn-xs" onclick="pgOpenResetBaselineModal(\'' + gwOnArg(nodeId) + '\')" ' +
             'style="font-size:calc(10px * var(--font-scale))">' + t('重置基准') + '</button>'
         : '') +
     '</div>' +
@@ -2987,7 +2988,7 @@ function _pgRenderCycleCard(nodeId, cycles, nd, historyPage) {
           '</div>' +
         '</div>' +
         (isEditing
-          ? '<button onclick="pgDeleteCycle(\'' + safeId + '\',' + c.cycle_id + ')" ' +
+          ? '<button onclick="pgDeleteCycle(\'' + gwOnArg(nodeId) + '\',' + c.cycle_id + ')" ' +
               'style="background:none;border:none;cursor:pointer;color:var(--color-text-muted,#5C6A7F);' +
               'font-size:calc(13px * var(--font-scale));padding:2px 4px;flex-shrink:0" title="' + t('删除该周期记录') + '">×</button>'
           : '') +
@@ -2997,13 +2998,13 @@ function _pgRenderCycleCard(nodeId, cycles, nd, historyPage) {
     if (totalPages > 1) {
       html += '<div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px">' +
         '<button class="btn btn-outline btn-xs" ' + (page <= 0 ? 'disabled' : '') +
-          ' onclick="_pgCycleHistoryPage[\'' + safeId + '\']=' + (page - 1) +
-          ';_pgRenderCycleCard(\'' + safeId + '\',_pgCycleListCache[\'' + safeId + '\'],_pgCycleNodeCache[\'' + safeId + '\'],' + (page - 1) + ')" ' +
+          ' onclick="_pgCycleHistoryPage[\'' + gwOnArg(nodeId) + '\']=' + (page - 1) +
+          ';_pgRenderCycleCard(\'' + gwOnArg(nodeId) + '\',_pgCycleListCache[\'' + gwOnArg(nodeId) + '\'],_pgCycleNodeCache[\'' + gwOnArg(nodeId) + '\'],' + (page - 1) + ')" ' +
           'style="font-size:calc(10px * var(--font-scale))">‹</button>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + (page + 1) + ' / ' + totalPages + '</span>' +
         '<button class="btn btn-outline btn-xs" ' + (page >= totalPages - 1 ? 'disabled' : '') +
-          ' onclick="_pgCycleHistoryPage[\'' + safeId + '\']=' + (page + 1) +
-          ';_pgRenderCycleCard(\'' + safeId + '\',_pgCycleListCache[\'' + safeId + '\'],_pgCycleNodeCache[\'' + safeId + '\'],' + (page + 1) + ')" ' +
+          ' onclick="_pgCycleHistoryPage[\'' + gwOnArg(nodeId) + '\']=' + (page + 1) +
+          ';_pgRenderCycleCard(\'' + gwOnArg(nodeId) + '\',_pgCycleListCache[\'' + gwOnArg(nodeId) + '\'],_pgCycleNodeCache[\'' + gwOnArg(nodeId) + '\'],' + (page + 1) + ')" ' +
           'style="font-size:calc(10px * var(--font-scale))">›</button>' +
       '</div>';
     }
@@ -3045,7 +3046,7 @@ window.pgOpenStartCycleModal = async function(nodeId) {
       '<textarea class="form-input" id="pgNewCycleNotes" rows="2"></textarea>' +
     '</div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" onclick="pgDoStartCycle(\'' + safeId + '\')">' + t('开始周期') + '</button>';
+    '<button class="btn btn-primary" style="margin-left:8px" onclick="pgDoStartCycle(\'' + gwOnArg(nodeId) + '\')">' + t('开始周期') + '</button>';
   showModal(t('开始新周期'), html, footer);
 };
 
@@ -3118,6 +3119,7 @@ window.pgDeleteCycle = function(nodeId, cycleId) {
 /** 打开「重置健康基准」弹窗（烧焦/检修完成后）。 */
 window.pgOpenResetBaselineModal = function(nodeId) {
   var safeId = escapeHtml(nodeId);
+  var gwNodeId = gwOnArg(nodeId);
   var nd = _pgGetNodeData(nodeId);
   var html =
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5);margin-bottom:10px">' +
@@ -3133,7 +3135,7 @@ window.pgOpenResetBaselineModal = function(nodeId) {
         (nd.cumulative_throughput != null ? escapeHtml(String(nd.cumulative_throughput)) : '') + '">' +
     '</div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="pgDoResetBaseline(\'' + safeId + '\')">' + t('确认重置') + '</button>';
+    '<button class="btn btn-danger" style="margin-left:8px" onclick="pgDoResetBaseline(\'' + gwOnArg(nodeId) + '\')">' + t('确认重置') + '</button>';
   showModal(t('重置健康基准'), html, footer);
 };
 
@@ -3216,20 +3218,20 @@ window.pgInspectorOpenMetricPicker = async function(nodeId) {
   var pickerHtml =
     '<div style="margin-bottom:10px">' +
       '<input class="form-input" id="pgFieldSearch" placeholder="' + t('搜索字段名或编码…') + '" ' +
-        'oninput="_pgFilterFieldPicker(\'' + escapeHtml(nodeId) + '\')" style="width:100%">' +
+        'oninput="_pgFilterFieldPicker(\'' + gwOnArg(nodeId) + '\')" style="width:100%">' +
     '</div>' +
     // 分类过滤开关：默认仅显示与当前节点匹配的分类
     '<div style="margin-bottom:10px;display:flex;align-items:center;gap:6px">' +
       '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));color:var(--text-muted);cursor:pointer">' +
         '<input type="checkbox" id="pgFieldCatFilterToggle" checked ' +
-          'onchange="_pgFilterFieldPicker(\'' + escapeHtml(nodeId) + '\')">' +
+          'onchange="_pgFilterFieldPicker(\'' + gwOnArg(nodeId) + '\')">' +
         t('仅显示「') + escapeHtml(_catLabelText) + t('」分类字段') +
       '</label>' +
     '</div>' +
     // 新建字段快捷入口（传入 nodeType 供分类自动推断）
     '<div style="margin-bottom:10px">' +
       '<button class="btn btn-outline btn-sm" ' +
-        'onclick="pgInspectorQuickCreateField(\'' + escapeHtml(nodeId) + '\',\'' + escapeHtml((window._pgPickerNodeType || '')) + '\')" ' +
+        'onclick="pgInspectorQuickCreateField(\'' + gwOnArg(nodeId) + '\',\'' + gwOnArg(window._pgPickerNodeType || '') + '\')" ' +
         'style="width:100%">' + t('✚ 没有合适的字段？快速新建并绑定') + '</button>' +
     '</div>' +
     '<div id="pgFieldPickerList" style="max-height:320px;overflow-y:auto">' +
@@ -3279,8 +3281,8 @@ function _pgFieldPickerListHtml(fields, boundCodes, nodeId, catLabel, otherBound
     }
     return '<div class="pg-field-picker-item' + (isBound ? ' selected' : '') + '"' +
       (isOtherBound ? ' style="opacity:0.5;cursor:not-allowed"' : '') +
-      (isBound ? ' onclick="pgPickerUnbindField(\'' + escapeHtml(nodeId) + '\',\'' + escapeHtml(f.field_code) + '\')"'
-               : (clickable ? ' onclick="pgInspectorBindField(\'' + escapeHtml(nodeId) + '\',\'' + escapeHtml(f.field_code) + '\')"' : '')) + '>' +
+      (isBound ? ' onclick="pgPickerUnbindField(\'' + gwOnArg(nodeId) + '\',\'' + gwOnArg(f.field_code) + '\')"'
+               : (clickable ? ' onclick="pgInspectorBindField(\'' + gwOnArg(nodeId) + '\',\'' + gwOnArg(f.field_code) + '\')"' : '')) + '>' +
       '<div style="flex:1;overflow:hidden">' +
         '<div style="display:flex;align-items:center;gap:6px">' +
           '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(f.field_name) + '</span>' +
@@ -3571,7 +3573,7 @@ window.pgImportBundledPack = async function() {
             '<div class="pack-card-icon">' + packIcon + '</div>' +
             '<div class="pack-card-name">' + escapeHtml(nm) + badge + '</div>' +
             '<div class="pack-card-meta">' + t('节点 ') + nodeN + ' · ' + t('字段 ') + fieldN + (ruleN ? ' · ' + t('规则 ') + ruleN : '') + '</div>' +
-            '<button class="btn ' + btnCls + ' btn-sm pack-card-btn" onclick="pgDoImportBundled(\'' + escapeHtml(p.file) + '\',' + (p.imported ? 'true' : 'false') + ',\'' + escapeHtml(m.process_code || '') + '\')">' + btnLabel + '</button>' +
+            '<button class="btn ' + btnCls + ' btn-sm pack-card-btn" onclick="pgDoImportBundled(\'' + gwOnArg(p.file) + '\',' + (p.imported ? 'true' : 'false') + ',\'' + gwOnArg(m.process_code || '') + '\')">' + btnLabel + '</button>' +
           '</div>';
       }).join('');
       body = '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-text-muted);margin-bottom:10px;line-height:1.6">' +
@@ -3723,7 +3725,7 @@ function _pgInspectorAreaSelectHtml(currentVal, isEditing, safeId) {
     '<span class="pg-inspector-field-label">' + t('区域') + '</span>' +
     '<div style="display:flex;gap:4px;align-items:center">' +
       '<select class="pg-inspector-input" id="pi_parent_area_code_' + safeId + '" style="flex:1" ' +
-        'onchange="_pgOnAreaSelectChange(\'' + safeId + '\')">' + opts + '</select>' +
+        'onchange="_pgOnAreaSelectChange(\'' + gwOnArg(safeId) + '\')">' + opts + '</select>' +
     '</div>' +
   '</div>';
 }
@@ -3793,7 +3795,7 @@ function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, 
   return '<div class="pg-inspector-field">' +
       '<span class="pg-inspector-field-label">' + t('设备类目') + '</span>' +
       '<select class="pg-inspector-input" id="pi_equipment_class_' + safeId + '" style="width:100%"' +
-        ' onchange="window._pgOnClassSelectChange(\'' + safeId + '\')">' +
+        ' onchange="window._pgOnClassSelectChange(\'' + gwOnArg(safeId) + '\')">' +
         opts +
       '</select>' +
     '</div>' +
@@ -3878,7 +3880,7 @@ function _pgRenderAreaStageModal() {
       '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(a.area_name) + '</td>' +
       '<td style="padding:4px 6px;text-align:center;font-size:calc(12px * var(--font-scale))">' + a.area_segment + '</td>' +
       '<td style="padding:4px 6px;text-align:center">' +
-        '<button class="btn btn-outline btn-xs" onclick="_pgDeleteAreaDef(\'' + escapeHtml(a.area_code) + '\')" ' +
+        '<button class="btn btn-outline btn-xs" onclick="_pgDeleteAreaDef(\'' + gwOnArg(a.area_code) + '\')" ' +
           'style="color:var(--danger);border-color:var(--danger);font-size:calc(10px * var(--font-scale))">' + t('删除') + '</button>' +
       '</td>' +
     '</tr>';
@@ -3890,7 +3892,7 @@ function _pgRenderAreaStageModal() {
       '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(s.stage_name) + '</td>' +
       '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(s.area_code || '—') + '</td>' +
       '<td style="padding:4px 6px;text-align:center">' +
-        '<button class="btn btn-outline btn-xs" onclick="_pgDeleteStageDef(\'' + escapeHtml(s.stage_code) + '\')" ' +
+        '<button class="btn btn-outline btn-xs" onclick="_pgDeleteStageDef(\'' + gwOnArg(s.stage_code) + '\')" ' +
           'style="color:var(--danger);border-color:var(--danger);font-size:calc(10px * var(--font-scale))">' + t('删除') + '</button>' +
       '</td>' +
     '</tr>';
@@ -4072,7 +4074,7 @@ function _pgBuildCodeRuleEditorHtml() {
       '<td style="padding:4px 8px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(label) + '</td>' +
       '<td style="padding:4px 8px"><input class="form-input" id="pgPfx_' + type + '" value="' +
         escapeHtml(prefix) + '" maxlength="4" style="width:60px;font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))" ' +
-        'oninput="_pgPreviewCode(\'' + type + '\')"></td>' +
+        'oninput="_pgPreviewCode(\'' + gwOnArg(type) + '\')"></td>' +
       '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)" id="pgPfxPreview_' + type + '">' +
         _pgFormatCodePreview(prefix, type, rule) +
       '</td>' +
@@ -4251,7 +4253,7 @@ window.pgEditFieldBinding = async function(nodeId, currentFieldCode) {
     '</div>';
   showModal(t('绑定关联字段'), body,
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="pgSaveFieldBinding(\'' + escapeHtml(nodeId) + '\')">' + t('保存绑定') + '</button>');
+    '<button class="btn btn-primary" onclick="pgSaveFieldBinding(\'' + gwOnArg(nodeId) + '\')">' + t('保存绑定') + '</button>');
   setTimeout(function() {
     var inp = document.getElementById('pgFieldCodeInput');
     if (inp) { inp.focus(); inp.select(); }
@@ -4508,7 +4510,7 @@ function _pgDictCodeInput(inputId, prefix, existingCodes) {
       'data-existing="' + escapeHtml((existingCodes || []).join(',')) + '" readonly ' +
       'style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale));text-transform:uppercase;background:var(--bg-secondary,#1a1f2b)">' +
     '<label style="display:flex;align-items:center;gap:4px;font-size:calc(10px * var(--font-scale));color:var(--text-muted);cursor:pointer;margin-top:2px">' +
-      '<input type="checkbox" id="' + cb + '" onchange="var i=document.getElementById(\'' + inputId + '\');i.readOnly=!this.checked;i.style.background=this.checked?\'\':\'var(--bg-secondary,#1a1f2b)\';if(this.checked){i.value=\'\';i.focus();}">' +
+      '<input type="checkbox" id="' + cb + '" onchange="var i=document.getElementById(\'' + gwOnArg(inputId) + '\');i.readOnly=!this.checked;i.style.background=this.checked?\'\':\'var(--bg-secondary,#1a1f2b)\';if(this.checked){i.value=\'\';i.focus();}">' +
       t('自动生成，勾选自定义') + '</label>';
 }
 
@@ -4523,8 +4525,8 @@ function _pgDictRenderAreaPanel() {
       '<td style="padding:5px 6px;font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(a.area_name) + '</td>' +
       '<td style="padding:5px 6px;text-align:center;font-size:calc(12px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + a.area_segment + '</td>' +
       '<td style="padding:5px 6px;text-align:right;white-space:nowrap">' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictOpenAreaEditor(\'' + escapeHtml(a.area_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteArea(\'' + escapeHtml(a.area_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button></td>' +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictOpenAreaEditor(\'' + gwOnArg(a.area_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteArea(\'' + gwOnArg(a.area_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button></td>' +
     '</tr>';
   }).join('') : '<tr><td colspan="4">' + _pgDictEmptyMsg(t('暂无区域，点击右上角「＋ 新增区域」添加')) + '</td></tr>';
 
@@ -4608,8 +4610,8 @@ function _pgDictRenderStagePanel() {
       '<td style="padding:5px 6px;font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(s.stage_name) + '</td>' +
       '<td style="padding:5px 6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + areaLabel + '</td>' +
       '<td style="padding:5px 6px;text-align:right;white-space:nowrap">' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictOpenStageEditor(\'' + escapeHtml(s.stage_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteStage(\'' + escapeHtml(s.stage_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button></td>' +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictOpenStageEditor(\'' + gwOnArg(s.stage_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteStage(\'' + gwOnArg(s.stage_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button></td>' +
     '</tr>';
   }).join('') : '<tr><td colspan="4">' + _pgDictEmptyMsg(t('暂无工段，点击右上角「＋ 新增工段」添加')) + '</td></tr>';
 
@@ -4893,8 +4895,8 @@ function _pgDictRenderProductPanel() {
         '<td style="padding:5px 6px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + escapeHtml(t(TYPE_LABEL[p.product_type]) || p.product_type) + '</td>' +
         '<td style="padding:5px 6px;text-align:right;white-space:nowrap">' +
           '<button class="btn btn-outline btn-xs" id="pgDictProdExpBtn_' + p.id + '" onclick="pgDictToggleProductMetrics(' + p.id + ')" style="margin-right:3px">' + t('▶ 指标') + '</button>' +
-          '<button class="btn btn-outline btn-xs" onclick="pgDictOpenProductEditor(\'' + escapeHtml(p.product_code) + '\')" style="margin-right:3px">' + t('编辑') + '</button>' +
-          '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteProduct(\'' + escapeHtml(p.product_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' +
+          '<button class="btn btn-outline btn-xs" onclick="pgDictOpenProductEditor(\'' + gwOnArg(p.product_code) + '\')" style="margin-right:3px">' + t('编辑') + '</button>' +
+          '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteProduct(\'' + gwOnArg(p.product_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' +
         '</td>' +
       '</tr>' +
       '<tr id="pgDictProdExp_' + p.id + '" style="display:none"><td colspan="4" style="padding:0;background:var(--color-bg-base,#12151C)">' +
@@ -5154,8 +5156,8 @@ function _pgDictRenderFieldPanel() {
           (ecRow.note && ecRow.note.startsWith('auto:') ? t('自动估算') : t('专家修正')) + '</div>') : '') +
       '</td>' +
       '<td style="padding:4px 5px;text-align:right;white-space:nowrap">' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictOpenFieldEditor(\'' + escapeHtml(f.field_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteField(\'' + escapeHtml(f.field_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictOpenFieldEditor(\'' + gwOnArg(f.field_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteField(\'' + gwOnArg(f.field_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' +
       '</td>' +
     '</tr>';
   }).join('') : _pgDictEmptyMsg(t('暂无字段，点击右上角「＋ 新增字段」添加'));
@@ -5298,7 +5300,7 @@ function _pgDictFieldFormHtml(entry) {
         _pgDictLabel(t('滞时（分钟，仅产品/中间产物：化验值对应多少分钟前的工艺状态）')) +
         '<div style="display:flex;gap:6px;align-items:center">' +
           '<input class="form-input" id="pgLagInput" type="number" min="0" step="1" value="' + (e.lag_minutes || 0) + '" style="flex:1;font-size:calc(11px * var(--font-scale))">' +
-          (isEdit ? '<button type="button" class="btn btn-outline btn-xs" onclick="window.pgDictEstimateLag(\'' + escapeHtml(e.field_code) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('估算') + '</button>' : '') +
+          (isEdit ? '<button type="button" class="btn btn-outline btn-xs" onclick="window.pgDictEstimateLag(\'' + gwOnArg(e.field_code) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('估算') + '</button>' : '') +
         '</div><div id="pgLagEstNote" style="font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:4px"></div></div>' +
       '<div style="margin-bottom:10px">' +
         _pgDictLabel(t('单调影响（本特征 → 各预测目标方向；仅工艺/原料类对产品/中产目标有意义）')) +
@@ -5477,11 +5479,11 @@ window.pgDictEditLag = function(code) {
     '<div style="display:flex;gap:8px;align-items:flex-end">' +
       '<div style="flex:1"><label style="font-size:calc(11px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('时滞（分钟）') + '</label>' +
         '<input class="form-control" id="pgLagInput" type="number" min="0" step="1" value="' + cur + '" style="margin-top:4px"></div>' +
-      '<button class="btn btn-outline" onclick="window.pgDictEstimateLag(\'' + escapeHtml(code) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('估算') + '</button>' +
+      '<button class="btn btn-outline" onclick="window.pgDictEstimateLag(\'' + gwOnArg(code) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('估算') + '</button>' +
     '</div>' +
     '<div id="pgLagEstNote" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px"></div>';
   showModal(t('设置时滞 · ') + escapeHtml(entry.field_name), body,
-    '<button class="btn btn-primary" onclick="window.pgDictSaveLag(\'' + escapeHtml(code) + '\')">' + t('保存') + '</button>' +
+    '<button class="btn btn-primary" onclick="window.pgDictSaveLag(\'' + gwOnArg(code) + '\')">' + t('保存') + '</button>' +
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>', false);
 };
 
@@ -5679,11 +5681,11 @@ window.pgDictEditEconomics = async function(code) {
         'value="' + escapeHtml(existing ? (existing.note || '') : '') + '" style="font-size:calc(12px * var(--font-scale));width:100%;box-sizing:border-box">' +
     '</div>';
   var footer = existing
-    ? '<button class="btn btn-outline" onclick="_pgEconDelete(\'' + escapeHtml(code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48);margin-right:auto">' + t('删除系数') + '</button>' +
+    ? '<button class="btn btn-outline" onclick="_pgEconDelete(\'' + gwOnArg(code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48);margin-right:auto">' + t('删除系数') + '</button>' +
       '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="_pgEconSave(\'' + escapeHtml(code) + '\',' + JSON.stringify(entry.field_name) + ')">' + t('保存') + '</button>'
+      '<button class="btn btn-primary" onclick="_pgEconSave(\'' + gwOnArg(code) + '\',' + JSON.stringify(entry.field_name) + ')">' + t('保存') + '</button>'
     : '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="_pgEconSave(\'' + escapeHtml(code) + '\',' + JSON.stringify(entry.field_name) + ')">' + t('保存') + '</button>';
+      '<button class="btn btn-primary" onclick="_pgEconSave(\'' + gwOnArg(code) + '\',' + JSON.stringify(entry.field_name) + ')">' + t('保存') + '</button>';
   showModal(t('配置经济系数'), html, footer);
 };
 
@@ -5762,8 +5764,8 @@ function _pgDictRenderEquipClassPanel() {
       '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(c.class_name) + '</td>' +
       '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + (isBuiltin ? t('内置') : t('自定义')) + '</td>' +
       '<td style="padding:4px 5px;text-align:right">' +
-        '<button class="btn btn-outline btn-xs" onclick="pgDictEditEquipClass(\'' + escapeHtml(c.class_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
-        (!isBuiltin ? '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteEquipClass(\'' + escapeHtml(c.class_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' : '') +
+        '<button class="btn btn-outline btn-xs" onclick="pgDictEditEquipClass(\'' + gwOnArg(c.class_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
+        (!isBuiltin ? '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteEquipClass(\'' + gwOnArg(c.class_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button>' : '') +
       '</td>' +
     '</tr>';
   }).join('') : ('<tr><td colspan="4">' + _pgDictEmptyMsg(t('暂无设备类目')) + '</td></tr>');
@@ -5939,7 +5941,7 @@ window.pgDictEditEquipClass = async function(code) {
   if (!token) return;
   showModal(t('编辑设备类目：') + escapeHtml(code),
     _pgBuildEquipClassForm(entry),
-    '<button class="btn btn-primary" onclick="window._pgDoSaveEquipClass(\'' + escapeHtml(code) + '\',\'' + escapeHtml(JSON.stringify(token).replace(/'/g, "\\\'")) + '\')">' + t('保存') + '</button>' +
+    '<button class="btn btn-primary" onclick="window._pgDoSaveEquipClass(\'' + gwOnArg(code) + '\',\'' + gwOnArg(JSON.stringify(token)) + '\')">' + t('保存') + '</button>' +
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>',
     false
   );
@@ -6211,7 +6213,7 @@ function _pgDictRenderUnitPanel() {
         ? ('<span style="font-size:calc(9px * var(--font-scale));color:var(--primary,#6366F1);margin-left:4px">' + t('本厂') + '</span>')
         : (u.pack_id && u.pack_id !== 'builtin' ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-left:4px">' + escapeHtml(u.pack_id) + '</span>' : '');
       var del = isUser
-        ? '<span onclick="_pgUnitDelete(\'' + escapeHtml(String(u.unit_code)).replace(/'/g, "\\'") + '\')" title="' + t('删除此单位') + '" style="cursor:pointer;color:var(--danger,#E11D48);margin-left:6px;font-weight:600">✕</span>'
+        ? '<span onclick="_pgUnitDelete(\'' + gwOnArg(String(u.unit_code)) + '\')" title="' + t('删除此单位') + '" style="cursor:pointer;color:var(--danger,#E11D48);margin-left:6px;font-weight:600">✕</span>'
         : '';
       return '<span data-search="' + escapeHtml(((u.unit_code || '') + ' ' + (u.display_label || '')).toLowerCase()) + '" style="display:inline-flex;align-items:center;padding:3px 8px;margin:3px;border:1px solid var(--color-border-base,rgba(255,255,255,0.08));border-radius:12px;font-size:calc(11px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)" title="' + escapeHtml(String(u.unit_code)) + conv + '">' + escapeHtml(u.display_label) + srcTag + del + '</span>';
     }).join('');
