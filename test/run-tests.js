@@ -7950,6 +7950,108 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SM4 存量库升级演练（V5.2 M4：fixture + dry-run）══════════════════════
+  section('SM4 存量库升级演练 (M4)');
+  {
+    const { runMigrationDrill } = require(path.join(R,'scripts/migration-drill'));
+    const drill = runMigrationDrill({ workDir: path.join(testDir,'m4fix'), writeReport: false, keep: true });
+    const byName = Object.fromEntries(drill.scenarios.map(s => [s.name, s]));
+
+    await t('M4 clean-v1-to-current：v1 fixture 升至 LATEST 且哨兵结构齐全', ()=>{
+      const s = byName['clean-v1-to-current'];
+      assertNotNull(s, '应有 clean-v1-to-current 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.before.version, 1, '起点应为 v1');
+      assertEq(s.after.version, drill.latest, '终点应为 LATEST');
+      assertEq(s.after.hasMocRequests, true, 'moc_requests 应落地');
+      assertEq(s.after.hasDoeCampaigns, true, 'doe_campaigns 应落地');
+      assertEq(s.after.graphSnapshotsPrevSha, true, 'graph_snapshots.prev_sha256 应落地');
+    });
+
+    await t('M4 missing-index-v2：缺索引 fixture 经 v3 补唯一索引', ()=>{
+      const s = byName['missing-index-v2'];
+      assertNotNull(s, '应有 missing-index-v2 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.before.nodeMetricsIndexExists, false, '起点应缺 idx_node_metrics_field');
+      assertEq(s.after.nodeMetricsIndexUnique, true, '终点应为唯一索引');
+      assert(!s.after.pendingUniqueIndex, '干净数据不应留下 pending 标记');
+    });
+
+    await t('M4 duplicate-field-code-v2：重复 field_code 优雅降级并写 pending 标记', ()=>{
+      const s = byName['duplicate-field-code-v2'];
+      assertNotNull(s, '应有 duplicate-field-code-v2 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.after.version, drill.latest, '脏数据降级后仍应完成版本升级');
+      assertEq(s.after.nodeMetricsIndexUnique, false, '重复 field_code 不应强建唯一索引');
+      assert(String(s.after.pendingUniqueIndex || '').includes('dup_field'), 'pending 标记应包含重复字段');
+    });
+
+    await t('M4 dry-run-plan：getMigrationPlan 只预览不推进 user_version', ()=>{
+      const s = byName['dry-run-plan'];
+      assertNotNull(s, '应有 dry-run-plan 场景');
+      assertEq(s.ok, true, s.error || '场景应通过');
+      assertEq(s.before.version, 2, '起点应为 v2');
+      assertEq(s.after.version, 2, 'dry-run 不应修改 user_version');
+      assertEq(s.plan[0].version, 3, 'v2 后第一包应为 v3');
+      assertEq(s.plan[s.plan.length-1].version, drill.latest, '预览末尾应到 LATEST');
+    });
+  }
+
+  // ══ SMC2 服务层授权首刀（V5.2 C2：DOE 版本档位硬阻断）══════════════════════
+  section('SMC2 服务层授权 (C2 · DOE)');
+  if(!licenseSvc){ skip('licenseSvc 未加载'); }
+  else{
+    const origGetStatus = licenseSvc.getLicenseStatus.bind(licenseSvc);
+    const stub = (s)=>{ licenseSvc.getLicenseStatus = ()=>s; };
+    const throws = (fn)=>{ try{ fn(); return false; }catch(_){ return true; } };
+    try{
+      // requireFeatureIfLicensed：演示态放行 / 持证按白名单挡（DOE=旗舰键）
+      stub({ valid:false, in_grace_period:false, features:[] });
+      await t('演示态(无证) requireFeatureIfLicensed(doe) 放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
+      await t('演示态(无证) 严格 requireFeature(doe) 仍挡（两法语义相反）', ()=>assert(throws(()=>licenseSvc.requireFeature('doe'))));
+
+      stub({ valid:true, in_grace_period:false, tier:'standard', features:[] });
+      await t('持标准证(无 doe 键) requireFeatureIfLicensed(doe) 挡下', ()=>assert(throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
+
+      stub({ valid:true, in_grace_period:false, tier:'flagship', features:['doe'] });
+      await t('持旗舰证(含 doe) 放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
+
+      stub({ valid:false, in_grace_period:true, tier:'flagship', features:['doe'] });
+      await t('宽限期(视为持证在场)含 doe 放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
+      stub({ valid:false, in_grace_period:true, tier:'enterprise', features:['econ.advanced'] });
+      await t('宽限期持证但无 doe 键 挡下', ()=>assert(throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
+    } finally {
+      licenseSvc.getLicenseStatus = origGetStatus; // 复原，避免污染后续/缓存
+    }
+
+    // scaleup 同型硬阻断（C 波次收口）：requireFeatureIfLicensed('scaleup') 语义一致
+    try{
+      stub({ valid:false, in_grace_period:false, features:[] });
+      await t('scaleup 演示态(无证)放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('scaleup'))));
+      stub({ valid:true, in_grace_period:false, tier:'enterprise', features:['econ.advanced'] });
+      await t('scaleup 持企业证(无 scaleup 键)挡下', ()=>assert(throws(()=>licenseSvc.requireFeatureIfLicensed('scaleup'))));
+      stub({ valid:true, in_grace_period:false, tier:'flagship', features:['scaleup'] });
+      await t('scaleup 持旗舰证放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('scaleup'))));
+    } finally {
+      licenseSvc.getLicenseStatus = origGetStatus;
+    }
+
+    // 接线断言：编译产物里每个 handler 都过了 license 门（防日后被摘掉）
+    await t('ipc/doe.js 6 个 handler 全部接入 license 门', ()=>{
+      const src = fs.readFileSync(path.join(R,'dist/main/ipc/doe.js'),'utf8');
+      assert(src.includes("requireFeatureIfLicensed('doe')"), 'doe.js 应调用 requireFeatureIfLicensed(doe)');
+      const gateCalls = (src.match(/requireDoeLicense\(\)/g)||[]).length;
+      assert(gateCalls>=7, `期望 1 定义 + 6 handler 调用 ≥7，实得 ${gateCalls}`);
+    });
+    await t('ipc/scaleup.js 13 个 handler 全部接入 license 门', ()=>{
+      const src = fs.readFileSync(path.join(R,'dist/main/ipc/scaleup.js'),'utf8');
+      assert(src.includes("requireFeatureIfLicensed('scaleup')"), 'scaleup.js 应调用 requireFeatureIfLicensed(scaleup)');
+      const gateCalls = (src.match(/requireScaleupLicense\(\)/g)||[]).length;
+      const handlers = (src.match(/ipcMain\.handle\('scaleup:/g)||[]).length;
+      assert(gateCalls>=handlers+1, `期望 1 定义 + ${handlers} handler 调用，实得 ${gateCalls}`);
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

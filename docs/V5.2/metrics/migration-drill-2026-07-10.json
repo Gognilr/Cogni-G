@@ -1,0 +1,262 @@
+{
+  "date": "2026-07-10",
+  "latest": 16,
+  "workDir": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-jk4CRs",
+  "ok": true,
+  "scenarios": [
+    {
+      "name": "clean-v1-to-current",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-jk4CRs/clean-v1.db",
+      "before": {
+        "version": 1,
+        "latest": 16,
+        "planRemaining": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "hasMocRequests": false,
+        "hasDoeCampaigns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 16,
+        "latest": 16,
+        "planRemaining": [],
+        "hasMocRequests": true,
+        "hasDoeCampaigns": true,
+        "graphSnapshotsPrevSha": true,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": true,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "error": null
+    },
+    {
+      "name": "missing-index-v2",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-jk4CRs/missing-index-v2.db",
+      "before": {
+        "version": 2,
+        "latest": 16,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "hasMocRequests": false,
+        "hasDoeCampaigns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": false,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 16,
+        "latest": 16,
+        "planRemaining": [],
+        "hasMocRequests": true,
+        "hasDoeCampaigns": true,
+        "graphSnapshotsPrevSha": true,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": true,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "error": null
+    },
+    {
+      "name": "duplicate-field-code-v2",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-jk4CRs/duplicate-field-code-v2.db",
+      "before": {
+        "version": 2,
+        "latest": 16,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "hasMocRequests": false,
+        "hasDoeCampaigns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 16,
+        "latest": 16,
+        "planRemaining": [],
+        "hasMocRequests": true,
+        "hasDoeCampaigns": true,
+        "graphSnapshotsPrevSha": true,
+        "nodeMetricsIndexExists": true,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": "dup_field(2)",
+        "integrity": "ok"
+      },
+      "error": null
+    },
+    {
+      "name": "dry-run-plan",
+      "ok": true,
+      "file": "C:/Users/ADMINI~1/AppData/Local/Temp/cogni-g-migration-drill-jk4CRs/dry-run-v2.db",
+      "before": {
+        "version": 2,
+        "latest": 16,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "hasMocRequests": false,
+        "hasDoeCampaigns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": false,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "after": {
+        "version": 2,
+        "latest": 16,
+        "planRemaining": [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "hasMocRequests": false,
+        "hasDoeCampaigns": false,
+        "graphSnapshotsPrevSha": false,
+        "nodeMetricsIndexExists": false,
+        "nodeMetricsIndexUnique": false,
+        "pendingUniqueIndex": null,
+        "integrity": "ok"
+      },
+      "plan": [
+        {
+          "version": 3,
+          "label": "W3-7 field_code 全局唯一 DB 约束（cp_graph_node_metrics backstop）"
+        },
+        {
+          "version": 4,
+          "label": "V4.0 A5 原料替代候选表"
+        },
+        {
+          "version": 5,
+          "label": "V4.0 A8 碳排因子表"
+        },
+        {
+          "version": 6,
+          "label": "V4.0 D1 沙盘培训会话表"
+        },
+        {
+          "version": 7,
+          "label": "V4.0 B3 放大推演落工况点（风险敏感度复算依据）"
+        },
+        {
+          "version": 8,
+          "label": "V4.0 D2 经济条目/字段绑定/碳因子 pack_id 溯源列（行业包经济段）"
+        },
+        {
+          "version": 9,
+          "label": "V5.0 速赢项：historian 映射模板、批次谱系、SOP 文档"
+        },
+        {
+          "version": 10,
+          "label": "V5.0 V5-4 DOE 实验战役与轮次表"
+        },
+        {
+          "version": 11,
+          "label": "V5.0 V5-7 异常诊断会话日志表"
+        },
+        {
+          "version": 12,
+          "label": "V5.0 V5-1 HAZOP 研究与分析行表"
+        },
+        {
+          "version": 13,
+          "label": "V5.0 V5-2 MOC 变更管理：图谱快照 + 变更单表"
+        },
+        {
+          "version": 14,
+          "label": "V5.0 V5-9 离线协作包交换台账表"
+        },
+        {
+          "version": 15,
+          "label": "V4/V5 整改 O1：四张业务主表补业务单据号 code（PREFIX-YYYYMMDD-NNN）"
+        },
+        {
+          "version": 16,
+          "label": "V4/V5 整改 O1：graph_snapshots 补 prev_sha256 哈希链（MOC 快照防篡改，报告第十节#4）"
+        }
+      ],
+      "error": null
+    }
+  ]
+}

@@ -2,10 +2,23 @@ import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
+import { licenseService } from '../../services/license-service';
 import { doeService } from '../../services/doe-service';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerDoeHandlers(_ctx: IpcContext): void {
+  // V5.2 C2：DOE 整页是版本档位卖点（旗舰）。服务层硬阻断——演示态（无证）放行以保持 V5.1「全显可用」，
+  // 持有效/宽限期许可证但未含 'doe' 键则挡下（堵"破解 UI/直调 IPC 白嫖旗舰功能"，审计风险 #2）。
+  // 读写全部 handler 一律先过此门（整页级授权），再走 doe.edit 密码令牌（写）与参数校验。
+  function requireDoeLicense() {
+    try {
+      licenseService.requireFeatureIfLicensed('doe');
+      return null;
+    } catch (e) {
+      return ipcErr('LICENSE_REQUIRED', (e as Error).message);
+    }
+  }
+
   function requireDoeToken(token?: string) {
     try {
       capabilityManager.verify(token || '', 'doe.edit', { reusable: true });
@@ -16,11 +29,15 @@ export function registerDoeHandlers(_ctx: IpcContext): void {
   }
 
   ipcMain.handle('doe:listCampaigns', () => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     try { return ipcOk(doeService.listCampaigns()); }
     catch (e) { return ipcErr('LIST_FAILED', (e as Error).message); }
   });
 
   ipcMain.handle('doe:createCampaign', (_event, params: unknown, token?: string) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
@@ -29,6 +46,8 @@ export function registerDoeHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:getCampaign', (_event, id: unknown) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     const cid = parseInt(String(id), 10);
     if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
     try {
@@ -41,6 +60,8 @@ export function registerDoeHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:suggestNext', async (_event, campaignId: unknown, acq?: unknown, topK?: unknown, token?: string) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
     const cid = parseInt(String(campaignId), 10);
@@ -56,6 +77,8 @@ export function registerDoeHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:recordResult', (_event, runId: unknown, result: unknown, note?: unknown, token?: string) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
     const rid = parseInt(String(runId), 10);
@@ -66,6 +89,8 @@ export function registerDoeHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:convergence', (_event, campaignId: unknown) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     const cid = parseInt(String(campaignId), 10);
     if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
     try { return ipcOk(doeService.convergence(cid)); }

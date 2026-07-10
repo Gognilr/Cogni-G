@@ -182,6 +182,28 @@ export class LicenseService {
   }
 
   /**
+   * V5.2 C2：**分层页级功能**的服务层硬阻断——与 {@link requireFeature} 的唯一区别是「演示态放行」。
+   *
+   * 适用对象：scaleup / doe 这类"整页级版本卖点"，V5.1 G1 已定其渲染层语义为
+   * 「无证=全显可用（演示态不黑屏）、有证按 features[] 白名单显隐」。本方法把该语义**下沉为服务层硬边界**，
+   * 令渲染层与服务层一致，堵住"持证低档位用户破解 UI/直调 IPC 白嫖高档位功能"（审计风险 #2）：
+   *   - 无有效许可证（含未导入 / 硬过期，即开发/演示态）→ **放行**（保持全显可用，且删证跑演示会连带失去 ml.train 等硬功能，无套利空间）；
+   *   - 有有效 / 宽限期许可证但 `features[]` 未含该键 → **抛错挡下**。
+   *
+   * ⚠ 与 {@link requireFeature}（无证即挡，用于 ml.train/graph 等"无证也不给用"的硬功能）**语义不同**，勿混用。
+   */
+  requireFeatureIfLicensed(feature: LicenseFeature): void {
+    const status = this.getLicenseStatus();
+    if (!status.valid && !status.in_grace_period) return; // 演示态放行（无证=全显可用）
+    if (!status.features.includes(feature)) {
+      throw new Error(
+        `功能 ${feature} 未在当前许可证中授权（当前版本：${status.tier ?? '未授权'}，` +
+        `已授权功能：${status.features.join('、') || '无'}）`,
+      );
+    }
+  }
+
+  /**
    * 获取当前机器的指纹（CPU型号 + 主板/系统 UUID 的 MD5）。
    *
    * 改用稳定的主板/系统 UUID（Windows: Win32_ComputerSystemProduct.UUID；

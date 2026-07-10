@@ -13,11 +13,24 @@
 import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
+import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerScaleupHandlers(_ctx: IpcContext): void {
+
+  // V5.2 C2 收口：放大中心整页是版本档位卖点（旗舰）。服务层硬阻断——演示态（无证）放行以保持
+  // V5.1「全显可用」，持有效/宽限期许可证但未含 'scaleup' 键则挡下（堵"破解 UI/直调 IPC 白嫖旗舰功能"）。
+  // 读写全部 handler 一律先过此门（整页级授权），再走 scaleup.edit 密码令牌（写）与参数校验。
+  function requireScaleupLicense() {
+    try {
+      licenseService.requireFeatureIfLicensed('scaleup');
+      return null;
+    } catch (e) {
+      return ipcErr('LICENSE_REQUIRED', (e as Error).message);
+    }
+  }
 
   function requireScaleupToken(token?: string) {
     try {
@@ -30,6 +43,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B1：放大项目列表（只读，免 token） */
   ipcMain.handle('scaleup:listProjects', () => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     try {
       return ipcOk(scaleupService.listProjects());
     } catch (e) {
@@ -39,6 +54,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B1：放大项目详情（含 lab/pilot/prod 三级档案，只读，免 token） */
   ipcMain.handle('scaleup:getProject', (_event, projectId: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
@@ -52,6 +69,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** V5.1 S1：项目驾驶舱聚合（只读，免 token）。 */
   ipcMain.handle('scaleup:projectSummary', (_event, projectId: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
@@ -65,6 +84,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** V5.1 S3：from 级绑定工艺最近任务字段实际值（只读，免 token）。 */
   ipcMain.handle('scaleup:getLevelCurrentValues', (_event, projectId: unknown, fromLevel: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
@@ -76,6 +97,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B1：新建放大项目（写，需 scaleup.edit） */
   ipcMain.handle('scaleup:createProject', (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
@@ -88,6 +111,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B1：新建/更新三级档案（写，需 scaleup.edit） */
   ipcMain.handle('scaleup:upsertLevel', (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
@@ -107,6 +132,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B1：删除放大项目（级联删除 levels/runs，写，需 scaleup.edit） */
   ipcMain.handle('scaleup:deleteProject', (_event, projectId: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;
     const pid = parseInt(String(projectId), 10);
@@ -120,6 +147,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B2：执行放大推演（写 scaleup_runs，✔ scaleup.edit） */
   ipcMain.handle('scaleup:run', async (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;
 
@@ -150,6 +179,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B2：推演记录回看（只读，免 token） */
   ipcMain.handle('scaleup:listRuns', (_event, projectId: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
@@ -161,6 +192,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B4：放大经济性评估（写 econ_json，需 scaleup.edit；价格/毛利仅本地展示） */
   ipcMain.handle('scaleup:assessEcon', (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
@@ -181,6 +214,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
    * 失败概率/设备越限/预期损失为本地离线核算；参数敏感度需 ML 在线且勾选 ≤20 字段子集。
    */
   ipcMain.handle('scaleup:assessRisk', async (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
@@ -197,6 +232,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** O3#2②：Morris 全局敏感度筛查（只读，不落库，免 token；内部 predictEphemeral 限流 ≤200 次调用） */
   ipcMain.handle('scaleup:globalSensitivity', async (_event, params: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
     try {
       return ipcOk(await scaleupService.assessGlobalSensitivity(params as {
@@ -213,6 +250,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B5：三级图谱拓扑差异对比（只读，免 token） */
   ipcMain.handle('scaleup:diffTopology', (_event, projectId: unknown, levelA: unknown, levelB: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
