@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('api', {
     listSoftArchived: (params?: unknown) => ipcRenderer.invoke('task:listSoftArchived', params),
     deleteWithCascade: (taskId: number, capabilityToken: string) => ipcRenderer.invoke('task:deleteWithCascade', taskId, capabilityToken),
     receiveOfflineResult: (taskId: number, jsonTexts: string | string[], operatorName: string) => ipcRenderer.invoke('task:receiveOfflineResult', taskId, jsonTexts, operatorName),
+    saveLocalNotes: (taskId: number, notes: string, noteType?: string) => ipcRenderer.invoke('task:saveLocalNotes', taskId, notes, noteType),
   },
   process: {
     saveRawMaterial: (taskId: number, material: unknown) => ipcRenderer.invoke('process:saveRawMaterial', taskId, material),

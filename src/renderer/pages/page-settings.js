@@ -1256,7 +1256,7 @@ async function renderUserManagementTab(tabEl) {
   var rows = users.map(function(u) {
     var isCurrentUser = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.id === u.id;
     return '<tr>' +
-      '<td style="padding:6px 10px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(u.display_name) + (isCurrentUser ? ' <span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">(当前)</span>' : '') + '</td>' +
+      '<td style="padding:6px 10px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(u.display_name) + (isCurrentUser ? ' <span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('(当前)') + '</span>' : '') + '</td>' +
       '<td style="padding:6px 10px;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(u.username) + '</td>' +
       '<td style="padding:6px 10px"><span class="tag ' + (u.role === 'admin' ? 'tag-warning' : 'tag-draft') + '">' + escapeHtml(t(roleLabels[u.role] || u.role)) + '</span></td>' +
       '<td style="padding:6px 10px;font-size:calc(11px * var(--font-scale));color:' + (u.is_active ? 'var(--success)' : 'var(--text-muted)') + '">' + (u.is_active ? t('活跃') : t('已停用')) + '</td>' +

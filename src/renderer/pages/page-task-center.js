@@ -99,7 +99,7 @@ async function renderTaskCenter() {
     html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'list', title: t('暂无匹配的分析任务') }) + '</div>';
   } else {
     html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('类型') + '</th><th>所属工艺</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('保密级别') + '</th><th>' + t('创建人') + '</th><th>' + t('创建时间') + '</th><th>' + t('操作') + '</th>' +
+      '<th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('保密级别') + '</th><th>' + t('创建人') + '</th><th>' + t('创建时间') + '</th><th>' + t('操作') + '</th>' +
       '</tr></thead><tbody>';
     taskListData.forEach(function(t) {
       var statusTag = taskStatusTags[t.task_status] || 'tag-draft';

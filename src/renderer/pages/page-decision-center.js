@@ -83,7 +83,7 @@ async function renderDecisionCenter() {
   if (totalDecision === 0) {
     html += '<div class="table-wrapper flex-1 overflow-auto"><div class="ui-empty"><div class="ui-empty-icon">' + icon('target') + '</div><div class="ui-empty-title">' + t('暂无待决策任务，请先完成模型调用') + '</div></div></div>';
   } else {
-    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('任务类型') + '</th><th>所属工艺</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('分析完成时间') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>';
+    html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('任务类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('分析完成时间') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>';
     decisionDisplay.forEach(function(t) {
       var completedAt = t.analysis_completed_at ? formatDate(t.analysis_completed_at) : '<span class="text-gray-500">—</span>';
       html += '<tr>' +

@@ -1068,7 +1068,7 @@ window.suggestFieldClassifications = async function() {
           '<th style="width:34px;position:sticky;top:0;z-index:1;background:var(--bg-secondary)"></th>' +
           '<th style="position:sticky;top:0;z-index:1;background:var(--bg-secondary)">' + t('字段名') + '</th>' +
           '<th style="position:sticky;top:0;z-index:1;background:var(--bg-secondary)">' + t('字段编码') + '</th>' +
-          '<th style="position:sticky;top:0;z-index:1;background:var(--bg-secondary)">所属工艺</th>' +
+          '<th style="position:sticky;top:0;z-index:1;background:var(--bg-secondary)">' + t('所属工艺') + '</th>' +
           '<th style="position:sticky;top:0;z-index:1;background:var(--bg-secondary)">' + t('类目') + '</th>' +
           '<th style="position:sticky;top:0;z-index:1;background:var(--bg-secondary)">' + t('标准类型') + '</th>' +
           '<th style="text-align:center;position:sticky;top:0;z-index:1;background:var(--bg-secondary)">' + t('现状') + '</th>' +
@@ -1422,7 +1422,7 @@ function _initOpLogVirtualList() {
         '<tr style="height:38px;border-bottom:1px solid rgba(255,255,255,0.06)">' +
           '<td style="width:130px;font-size:calc(11px * var(--font-scale));white-space:nowrap;padding:0 8px">' + formatDate(a.created_at) + '</td>' +
           '<td style="width:140px;padding:0 8px;overflow:hidden"><span class="tag ' + escapeHtml(tagClass) + '" style="font-size:calc(10px * var(--font-scale));display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle" title="' + escapeHtml(label) + '">' + escapeHtml(label) + '</span></td>' +
-          '<td style="width:120px;font-size:calc(11px * var(--font-scale));padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(a.action_target_type || '') + '">' + escapeHtml((_auditTargetTypeLabels[a.action_target_type] || a.action_target_type) || '') + '</td>' +
+          '<td style="width:120px;font-size:calc(11px * var(--font-scale));padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(a.action_target_type || '') + '">' + escapeHtml(window.t((_auditTargetTypeLabels[a.action_target_type] || a.action_target_type) || '')) + '</td>' +
           '<td style="width:60px;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(String(a.action_target_id || '-')) + '</td>' +
           '<td style="width:80px;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(a.operator_name || '-') + '">' + escapeHtml(a.operator_name || '-') + '</td>' +
           '<td style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px" title="' + escapeHtml(a.detail_json||'') + '">' + escapeHtml(detail) + '</td>' +

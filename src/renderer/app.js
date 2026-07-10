@@ -1093,9 +1093,9 @@ function chooseProcessConflictResolution(processCode, processName) {
       '</div>' +
       '<div id="pcRenameBox" style="display:none;margin-top:4px">' +
         '<label style="display:block;margin-bottom:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('新工艺标识（字母/数字/下划线）') + '</label>' +
-        '<input class="form-input" id="pcRenameCode" placeholder="例如 ' + escapeHtml(processCode || 'process') + '_copy" style="margin-bottom:8px">' +
+        '<input class="form-input" id="pcRenameCode" placeholder="' + t('例如 ') + escapeHtml(processCode || 'process') + '_copy" style="margin-bottom:8px">' +
         '<label style="display:block;margin-bottom:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('新工艺名称') + '</label>' +
-        '<input class="form-input" id="pcRenameName" placeholder="例如 ' + pcLabel + t('（副本）') + '">' +
+        '<input class="form-input" id="pcRenameName" placeholder="' + t('例如 ') + pcLabel + t('（副本）') + '">' +
       '</div>';
     var footer =
       '<button class="btn btn-outline" onclick="window._pcConflictResolve(null)">' + t('阻断（取消）') + '</button>' +
@@ -1834,7 +1834,7 @@ window.refreshLicenseStatus = async function() {
       var tierLabel = t(tierMap[s.tier]) || s.tier;
       var expiry = (s.expires_at || '').slice(0, 10);
       var days   = s.days_remaining;
-      var daysStr = days != null ? (days > 30 ? t('剩 ') + days + ' 天' : days > 0 ? (icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('剩 ') + days + ' 天') : t('宽限期')) : '';
+      var daysStr = days != null ? (days > 30 ? t('剩 ') + days + t(' 天') : days > 0 ? (icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('剩 ') + days + t(' 天')) : t('宽限期')) : '';
       el.innerHTML = escapeHtml(tierLabel + (expiry ? ' · ' + expiry : '')) + (daysStr ? ' (' + daysStr + ')' : '');
       el.style.color = days != null && days <= 30 ? 'var(--warning,#F59E0B)' : 'var(--success,#10B981)';
       setLicensee(s.licensee || '');

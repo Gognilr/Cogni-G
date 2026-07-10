@@ -726,7 +726,7 @@ async function mlRefreshTrainStatus() {
       ? '<span class="tag tag-done">' + t('XGBoost 已安装') + '</span>'
       : '<span class="tag tag-failed">' + t('XGBoost 未安装') + '</span>';
 
-    var html = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">当前工艺：' + escapeHtml(_mlCurrentProcessLabel()) + '</div>' +
+    var html = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' + t('当前工艺：') + escapeHtml(_mlCurrentProcessLabel()) + '</div>' +
       '<div class="detail-grid" style="margin-bottom:12px">' +
       '<div class="detail-item"><div class="label">' + t('ML 依赖') + '</div><div class="value">' + mlAvailBadge + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('模型状态') + '</div><div class="value" style="color:' + statusColor + '">' + statusLabel + '</div></div>' +
@@ -2381,7 +2381,7 @@ function _paretoCfgT(cfg) {
 
 function _buildParetoCardsHtml(solutions) {
   var html = '<div style="margin-bottom:8px">' +
-    '<div style="font-weight:600;font-size:calc(14px * var(--font-scale));color:var(--text-primary);display:inline-flex;align-items:center;gap:6px" title="多目标权衡反算（Pareto 方案对比）">' + icon('flask') + t('多目标权衡反算 — 方案对比') + '</div>' +
+    '<div style="font-weight:600;font-size:calc(14px * var(--font-scale));color:var(--text-primary);display:inline-flex;align-items:center;gap:6px" title="' + t('多目标权衡反算（Pareto 方案对比）') + '">' + icon('flask') + t('多目标权衡反算 — 方案对比') + '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('差分进化算法精化，三种权重策略各自最优解。选择最适合当前工况的方案执行。') + '</div>' +
   '</div>' +
   '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:8px">';

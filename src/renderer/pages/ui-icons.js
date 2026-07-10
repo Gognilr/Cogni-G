@@ -73,7 +73,14 @@
     bulb:       '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V18h6v-1.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/>',
     rocket:     '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
     cpu:        '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
-    square:     '<rect x="3" y="3" width="18" height="18" rx="2"/>'
+    square:     '<rect x="3" y="3" width="18" height="18" rx="2"/>',
+    // —— 2026-07-11 S-3 补注册：曾以 Lucide 名调用但未注册、且无近似现有图标的 6 个（Feather/Lucide 同源 path）——
+    play:       '<polygon points="5 3 19 12 5 21 5 3"/>',
+    copy:       '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    calculator: '<rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="16" y1="14" x2="16" y2="18"/><path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01"/>',
+    'git-compare':'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>',
+    'git-network':'<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><line x1="12" y1="12" x2="12" y2="8"/>',
+    'clipboard-check':'<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>'
   };
 
   /**
@@ -82,9 +89,16 @@
    * @param {object} [opts] { size: number|string(默认 '1em'), cls: string, color: string(默认 currentColor), strokeWidth }
    * @returns {string} <svg…>…</svg>，未知名返回空串（优雅降级，不报错）
    */
+  var _iconWarned = {};  // S-3：未知名只警告一次，暴露问题但不刷屏
   window.icon = function (name, opts) {
     var body = _ICON_PATHS[name];
-    if (!body) return '';
+    if (!body) {
+      if (!_iconWarned[name]) {
+        _iconWarned[name] = 1;
+        try { console.warn('[ui-icons] 未注册图标名（渲染为空）: ' + name); } catch (_e) { /* 忽略 */ }
+      }
+      return '';
+    }
     opts = opts || {};
     var size = (opts.size != null) ? opts.size : '1em';
     if (typeof size === 'number') size = size + 'px';
@@ -148,6 +162,26 @@
     'success':    'check',       // 成功
     'trend':      'trend-up',    // 趋势上升
     'decline':    'trend-down',  // 趋势下降
+    // —— 2026-07-11 S-3：Lucide 惯用名 → 本地注册名（48 处调用点曾因未注册而静默渲染为空）——
+    'x':              'close',
+    'trending-up':    'trend-up',
+    'alert-triangle': 'alert',
+    'triangle-alert': 'alert',
+    'refresh-cw':     'refresh',
+    'sparkles':       'sparkle',
+    'edit-2':         'edit',
+    'edit-3':         'edit',
+    'pencil':         'edit',
+    'trash-2':        'trash',
+    'maximize-2':     'maximize',
+    'file-text':      'file',
+    'file-down':      'download',
+    'external-link':  'link',
+    'chevron-right':  'arrow-right',
+    'bar-chart-3':    'chart',
+    'flask-conical':  'flask',
+    'box':            'package',
+    'shield-alert':   'shield',
   };
 
   // 扩展 icon() 以支持语义别名

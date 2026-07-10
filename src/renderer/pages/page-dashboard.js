@@ -288,7 +288,7 @@ function _processGraphSvg(nodes, edges, lossMap) {
     if (!p) return '';
     var code = n.node_code || '';
     var title = escapeHtml(code + (n.display_name ? ' ' + n.display_name : '') +
-      (lossMap[code] ? ' | 损失 ¥' + parseFloat(String(lossMap[code])).toFixed(0) + '/天' : ''));
+      (lossMap[code] ? ' | ' + t('损失') + ' ¥' + parseFloat(String(lossMap[code])).toFixed(0) + t('/天') : ''));
     return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + R + '"' +
       ' fill="' + lossColor(code) + '" opacity="' + lossOpacity(code) + '"' +
       ' style="cursor:pointer" onclick="switchPage(\'page-process-graph\')">' +

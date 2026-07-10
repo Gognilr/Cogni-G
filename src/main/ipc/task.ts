@@ -262,4 +262,26 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       return { ok: false, error: '离线结果导入失败，请确认文件格式符合 CDPR1 规范' };
     }
   });
+
+  // M-7 修复（2026-07-11）：本地任务笔记落审计日志（供分析时检索）。
+  // 此前渲染层直调不存在的 audit:writeAuditLog 幽灵通道且异常被吞，笔记审计从未写成功。
+  // 审计写入不向渲染层开放通用接口（防伪造），此处为窄用途通道：
+  // action_code 服务端固定、操作者取服务端当前登录用户，渲染层只控制笔记内容与类型。
+  ipcMain.handle('task:saveLocalNotes', (_event, taskId: number, notes: string, noteType?: string) => {
+    const tid = parseInt(String(taskId), 10);
+    if (!tid || typeof notes !== 'string' || !notes.trim()) {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '任务 ID 与笔记内容不能为空');
+    }
+    auditRepository.writeAuditLog({
+      action_code: 'LOCAL_TASK_NOTES_SAVED',
+      action_target_type: 'analysis_task',
+      action_target_id: tid,
+      operator_name: opName(),
+      detail_json: JSON.stringify({
+        notes: notes.slice(0, 20000),
+        note_type: typeof noteType === 'string' && noteType ? noteType : 'other',
+      }),
+    });
+    return ipcOk(true);
+  });
 }

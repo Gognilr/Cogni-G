@@ -404,10 +404,10 @@ var _domainSelectedCode = null;
 async function renderDomainBlockPanel() {
   var wrap = document.getElementById('pcDomainWrap');
   if (!wrap) return;
-  wrap.innerHTML = '<div style="padding:20px;color:var(--text-muted)">加载中…</div>';
+  wrap.innerHTML = '<div style="padding:20px;color:var(--text-muted)">' + t('加载中…') + '</div>';
   try {
     var result = await window.api.prompt.getProcessDomainBlock();
-    if (!result || !result.ok) throw new Error((result && result.error) || '加载失败');
+    if (!result || !result.ok) throw new Error((result && result.error) || t('加载失败'));
     _domainProcessList = result.data || [];
   } catch (e) {
     wrap.innerHTML = '<div class="empty-state"><p>' + t('加载工艺列表失败：') + escapeHtml(e.message || '') + '</p></div>';
@@ -484,7 +484,7 @@ window.domainBlockSave = async function() {
   var text = ta.value;
   try {
     var result = await window.api.prompt.setProcessDomainBlock(_domainSelectedCode, text);
-    if (!result || !result.ok) throw new Error((result && result.error) || '保存失败');
+    if (!result || !result.ok) throw new Error((result && result.error) || t('保存失败'));
     for (var i = 0; i < _domainProcessList.length; i++) {
       if (_domainProcessList[i].process_code === _domainSelectedCode) {
         _domainProcessList[i].prompt_domain_block = text;

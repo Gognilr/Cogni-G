@@ -480,15 +480,15 @@ function _econQuickSetupCardHtml(processCode) {
       t('输入 5 个关键价格，系统自动建立估算账套并重算毛利。精确核算请在「价格账套」Tab 配置完整条目。') +
     '</p>' +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px">' +
-      '<div class="form-group"><label class="form-label">' + t('产品单价') + ' (CNY/单位) <span style="color:var(--danger)">*</span></label>' +
+      '<div class="form-group"><label class="form-label">' + t('产品单价') + t(' (CNY/单位)') + ' <span style="color:var(--danger)">*</span></label>' +
         '<input class="form-input" id="qsProductPrice" type="number" min="0" step="any" placeholder="e.g. 5000"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('主原料单价') + ' (CNY/单位) <span style="color:var(--danger)">*</span></label>' +
+      '<div class="form-group"><label class="form-label">' + t('主原料单价') + t(' (CNY/单位)') + ' <span style="color:var(--danger)">*</span></label>' +
         '<input class="form-input" id="qsRawPrice" type="number" min="0" step="any" placeholder="e.g. 3000"></div>' +
       '<div class="form-group"><label class="form-label">' + t('电价') + ' (CNY/kWh) <span style="color:var(--danger)">*</span></label>' +
         '<input class="form-input" id="qsElecPrice" type="number" min="0" step="any" placeholder="e.g. 0.65"></div>' +
       '<div class="form-group"><label class="form-label">' + t('蒸汽价格') + ' (CNY/t) <span style="color:var(--danger)">*</span></label>' +
         '<input class="form-input" id="qsSteamPrice" type="number" min="0" step="any" placeholder="e.g. 180"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('燃料气价格') + ' (CNY/Nm³) <span style="color:var(--text-muted)">可选</span></label>' +
+      '<div class="form-group"><label class="form-label">' + t('燃料气价格') + ' (CNY/Nm³) <span style="color:var(--text-muted)">' + t('可选') + '</span></label>' +
         '<input class="form-input" id="qsGasPrice" type="number" min="0" step="any" placeholder="e.g. 3.5"></div>' +
     '</div>' +
     '<div style="display:flex;gap:8px">' +

@@ -3499,7 +3499,7 @@ window.pgImportIndustryPack = async function() {
       '<p style="margin:0 0 10px;color:var(--color-text-primary)">' + t('包名：') + '<strong>' + escapeHtml(manifest.pack_name || '-') + '</strong></p>' +
       '<p style="margin:0 0 10px;color:var(--color-text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(manifest.pack_id || '') + ' · v' + escapeHtml(manifest.version || '1.0') + '</p>' +
       (badges ? '<p style="margin:0 0 10px">' + badges + '<span style="color:var(--color-text-muted);font-size:calc(11px * var(--font-scale));margin-left:6px">' + t('（价格账套为本地机密，绝不入包）') + '</span></p>' : '') +
-      (manifest.process_code ? '<p style="margin:0 0 10px;color:var(--color-accent-cyan,#06b6d4);font-size:calc(12px * var(--font-scale))">工艺：' + escapeHtml(manifest.process_code) + '</p>' : '') +
+      (manifest.process_code ? '<p style="margin:0 0 10px;color:var(--color-accent-cyan,#06b6d4);font-size:calc(12px * var(--font-scale))">' + t('工艺：') + escapeHtml(manifest.process_code) + '</p>' : '') +
       '<table style="width:100%;border-collapse:collapse;font-size:calc(12px * var(--font-scale))">' + rows + '</table>' +
       '<p style="margin:12px 0 0;font-size:calc(11px * var(--font-scale));color:var(--color-text-muted)">' + t('冲突策略：跳过（不覆盖同主键已存在的条目）') + '</p>';
     showModal(t('导入行业包预览'), html,

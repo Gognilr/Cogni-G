@@ -1637,11 +1637,11 @@ function _renderSourcePanelBody() {
       '</button>';
     return '<div class="source-item' + doneCls + '" id="sourceItem_' + i + '">' +
       '<div class="source-item-name">' + escapeHtml(it.field_name || it.field_code || '') +
-        (it.low_confidence ? ' <span style="color:var(--warning);font-size:0.85em" title="识别置信度低，请核对">低</span>' : '') +
+        (it.low_confidence ? ' <span style="color:var(--warning);font-size:0.85em" title="' + t('识别置信度低，请核对') + '">' + t('低') + '</span>' : '') +
       '</div>' +
       '<div class="source-item-row">' + valChip +
         (confPct ? '<span style="color:' + confColor + ';font-size:calc(10px * var(--font-scale))">' + confPct + '</span>' : '') +
-        (it.filled ? '<span class="source-item-check" title="已填入">✓</span>' : '') +
+        (it.filled ? '<span class="source-item-check" title="' + t('已填入') + '">✓</span>' : '') +
       '</div>' +
       (it.raw_text ? '<div class="source-item-raw" title="' + escapeHtml(it.raw_text) + '">' + escapeHtml(it.raw_text) + '</div>' : '') +
     '</div>';
@@ -1687,7 +1687,7 @@ window.fillAllSourceItems = function() {
   });
   _renderSourcePanelBody();
   if (filled > 0) {
-    showToast(t('已填入 ') + filled + t(' 个识别值') + (missed ? '，' + missed + ' 项未找到输入框' : '') + t('（来源标记，请核实后提交）'), missed ? 'warning' : 'success');
+    showToast(t('已填入 ') + filled + t(' 个识别值') + (missed ? '，' + missed + t(' 项未找到输入框') : '') + t('（来源标记，请核实后提交）'), missed ? 'warning' : 'success');
   } else if (missed > 0) {
     showToast(t('这些识别值都没找到对应输入框（可能未导入或被过滤）'), 'warning');
   } else {
@@ -1946,16 +1946,12 @@ window.saveLocalDocs = async function(taskId) {
   var kbType = (document.getElementById('localDocsKbType') || {}).value || 'other';
   if (!text) { showToast(t('内容为空，无需保存'), 'warning'); return; }
 
-  // 存为审计日志（关联任务），供分析时检索
+  // 存为审计日志（关联任务），供分析时检索。
+  // M-7 修复（2026-07-11）：改走窄用途 IPC task:saveLocalNotes（操作者由主进程取当前登录用户）；
+  // 此前直调 audit 命名空间下并不存在的 writeAuditLog 方法，TypeError 被吞，审计从未写成功。
   try {
-    await window.api.audit.writeAuditLog({
-      action_code: 'LOCAL_TASK_NOTES_SAVED',
-      action_target_type: 'analysis_task',
-      action_target_id: taskId,
-      operator_name: currentOperatorName || t('操作员'),
-      detail_json: JSON.stringify({ notes: text, note_type: kbType }),
-    });
-  } catch (_e) { /* 不阻断 */ }
+    await window.api.task.saveLocalNotes(taskId, text, kbType);
+  } catch (_e) { console.warn('[saveLocalDocs] 笔记审计写入失败', _e); /* 不阻断 */ }
 
   // 若勾选，同时加入全局知识库
   if (addToKb && window.api.knowledge) {
@@ -2785,7 +2781,7 @@ function renderEditorDeviceAreas(detail, taskType) {
       stageUnits.forEach(function(unit) {
         var unitMetrics = metricValues.filter(function(m) { return m.task_process_unit_id === unit.id; });
         if (unitMetrics.length === 0) {
-          stageEmptyHtml += '<div class="dmc-empty">' + escapeHtml(unit.unit_name) + ' (' + escapeHtml(unit.unit_code) + ')：该设备未绑定测点（可在「工艺图谱」为其绑定字段后再来填写）</div>';
+          stageEmptyHtml += '<div class="dmc-empty">' + escapeHtml(unit.unit_name) + ' (' + escapeHtml(unit.unit_code) + ')' + t('：该设备未绑定测点（可在「工艺图谱」为其绑定字段后再来填写）') + '</div>';
           return;
         }
         // 设备身份标签（卡内携带，取代独立的单元分组标题行）
@@ -3231,7 +3227,7 @@ window.createNewRawMaterial = async function(taskId) {
       try { await window.api.process.saveRawMaterialMetrics(taskId, saved.id, metricsToSave); } catch (e) { /* ignore */ }
     }
     closeModal();
-    showToast(t('原料「') + escapeHtml(name) + t('」已添加') + (catalogMetrics.length > 0 ? t('（已导入 ') + catalogMetrics.length + ' 项指标定义）' : ''), 'success');
+    showToast(t('原料「') + escapeHtml(name) + t('」已添加') + (catalogMetrics.length > 0 ? t('（已导入 ') + catalogMetrics.length + t(' 项指标定义）') : ''), 'success');
     renderTaskDataEditor();
   } catch (e) { showToast(t('添加失败: ') + (e.message || ''), 'error'); }
 };
@@ -4320,7 +4316,7 @@ window.showLlmExtractModal = function() {
       'style="width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--border);border-radius:4px;' +
              'background:var(--surface-2);color:var(--text-primary);font-size:calc(12px*var(--font-scale));' +
              'font-family:var(--font-mono);resize:vertical" ' +
-      'placeholder="在此粘贴文本内容，最多 20000 字符…"></textarea>' +
+      'placeholder="' + t('在此粘贴文本内容，最多 20000 字符…') + '"></textarea>' +
     '<div id="llmExtractStatus" style="margin-top:6px;min-height:20px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)"></div>';
 
   showModal(t('LLM 文本抽取'),
