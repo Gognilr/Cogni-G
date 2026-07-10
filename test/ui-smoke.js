@@ -148,6 +148,70 @@ async function runV51ReleaseChecks(win) {
   await forceCloseModals(win);
 }
 
+/** V5.2 C3：授权三态真实 DOM 冒烟（菜单显隐 + 直达页守卫 + 升级恢复）。 */
+async function runV52AuthorizationChecks(win) {
+  await forceCloseModals(win);
+
+  currentLabel = 'v5.2/c3-standard-guard';
+  const standard = await win.evaluate(() => {
+    window.__licenseStatus = { valid: true, in_grace_period: false, tier: 'standard', features: [] };
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
+    if (typeof applyFeatureVisibility === 'function') applyFeatureVisibility();
+    const scaleNav = document.querySelector('.nav-item[data-page="page-scaleup-center"]');
+    const doeNav = document.querySelector('.nav-item[data-page="page-doe-center"]');
+    const before = document.querySelector('.page.active')?.id || '';
+    if (typeof switchPage === 'function') switchPage('page-scaleup-center');
+    const after = document.querySelector('.page.active')?.id || '';
+    const body = document.body ? document.body.textContent || '' : '';
+    return {
+      scaleDisplay: scaleNav ? getComputedStyle(scaleNav).display : 'missing',
+      doeDisplay: doeNav ? getComputedStyle(doeNav).display : 'missing',
+      before,
+      after,
+      blockedText: body.indexOf('功能未授权') >= 0 || body.indexOf('需要相应版本的许可证') >= 0,
+    };
+  });
+  if (standard.scaleDisplay !== 'none') await fail(win, 'c3-standard-scaleup-menu-visible', '标准版不应显示 scaleup 菜单');
+  if (standard.doeDisplay !== 'none') await fail(win, 'c3-standard-doe-menu-visible', '标准版不应显示 DOE 菜单');
+  if (standard.after !== standard.before || !standard.blockedText) {
+    await fail(win, 'c3-standard-direct-route-not-blocked', '标准版直达 scaleup 应停留原页并显示功能未授权提示');
+  } else {
+    logOk('V5.2 C3 标准版隐藏旗舰菜单并阻断直达页');
+  }
+  await forceCloseModals(win);
+
+  currentLabel = 'v5.2/c3-flagship-restore';
+  const flagship = await win.evaluate(() => {
+    window.__licenseStatus = { valid: true, in_grace_period: false, tier: 'flagship', features: ['econ.advanced', 'scaleup', 'doe'] };
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
+    if (typeof applyFeatureVisibility === 'function') applyFeatureVisibility();
+    const scaleNav = document.querySelector('.nav-item[data-page="page-scaleup-center"]');
+    const doeNav = document.querySelector('.nav-item[data-page="page-doe-center"]');
+    if (typeof switchPage === 'function') switchPage('page-scaleup-center');
+    return {
+      scaleDisplay: scaleNav ? getComputedStyle(scaleNav).display : 'missing',
+      doeDisplay: doeNav ? getComputedStyle(doeNav).display : 'missing',
+      active: document.querySelector('.page.active')?.id || '',
+    };
+  });
+  if (flagship.scaleDisplay === 'none') await fail(win, 'c3-flagship-scaleup-menu-hidden', '旗舰版应恢复 scaleup 菜单');
+  if (flagship.doeDisplay === 'none') await fail(win, 'c3-flagship-doe-menu-hidden', '旗舰版应恢复 DOE 菜单');
+  if (flagship.active !== 'page-scaleup-center') await fail(win, 'c3-flagship-direct-route-blocked', '旗舰版直达 scaleup 应放行');
+  if (flagship.scaleDisplay !== 'none' && flagship.doeDisplay !== 'none' && flagship.active === 'page-scaleup-center') {
+    logOk('V5.2 C3 旗舰版恢复菜单并允许直达页');
+  }
+  await forceCloseModals(win);
+
+  // 恢复演示态，避免污染后续中英文全页面遍历。
+  await win.evaluate(() => {
+    window.__licenseStatus = null;
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
+    if (typeof applyFeatureVisibility === 'function') applyFeatureVisibility();
+    if (typeof switchPage === 'function') switchPage('page-dashboard');
+  });
+  await win.waitForTimeout(700);
+}
+
 /** 遍历全部导航页 + 执行注册动作 */
 async function sweep(win, lang) {
   const pageIds = await win.evaluate(() =>
@@ -230,6 +294,7 @@ async function main() {
   logOk('启动动画退场，进入主界面');
 
   await runV51ReleaseChecks(win);
+  await runV52AuthorizationChecks(win);
 
   // ── 中文遍历 ──
   await sweep(win, 'zh');
