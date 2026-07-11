@@ -42,12 +42,15 @@ function _rulesCenterTabBar() {
     return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" onclick="_rulesCenterTab=\'' + gwOnArg(key) + '\';renderRulesCenter()">' + label + '</div>';
   }
   var rulesLabel = t('约束规则') + (_rulesDraftCount > 0 ? ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));padding:1px 5px;vertical-align:middle">' + _rulesDraftCount + ' ' + t('待确认') + '</span>' : '');
-  return '<div class="audit-tabs">' + btn('rules', rulesLabel) + btn('industrial_limits', t('物理极值管理')) + '</div>';
+  return '<div class="audit-tabs">' + btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) + '</div>';
 }
 
 async function renderRulesCenter() {
   if (_rulesCenterTab === 'industrial_limits') {
     return _renderIndustrialLimitsTab();
+  }
+  if (_rulesCenterTab === 'expression_rules') {
+    return _renderExpressionRulesTab();
   }
   return _renderRulesListTab();
 }
@@ -538,6 +541,469 @@ window.importConstraintRules = async function() {
     }
   } catch (e) { showToast(t('导入失败: ') + (e.message || ''), 'error'); }
 };
+
+// ============================================================
+// V5.3 E2 — 表达式约束（跨字段关系）管理区
+// 后端契约：src/services/expression-rule-service.ts（AST 校验/求值/人语化 + CRUD）。
+// UX 公约：结构化拼装（条件行：左操作数 [可选算术] 比较符 右操作数），禁裸表达式文本框、禁手打字段编码；
+// 字段一律下拉选择、上屏优先显示中文名（_exprFieldOpts 来自 dict.listFields）。
+// ============================================================
+
+var _exprRulesCache = [];       // 最近一次加载的表达式规则列表（供切换启用/编辑取整条数据）
+var _exprProcessList = null;    // 工艺下拉数据源缓存（graph.listProcesses）
+var _exprFieldOpts = null;      // 字段下拉数据源缓存（dict.listFields → [{code,name}]）
+var _exprEditorRows = [];       // 当前弹窗编辑中的条件行模型
+var _exprEditorConnector = 'and'; // 当前弹窗条件行之间的且/或连接符
+
+var EXPR_CMP_OPS = ['>', '>=', '<', '<=', '==', '!='];
+var EXPR_ARITH_OPS = ['+', '-', '*', '/'];
+var EXPR_LOGIC_OPS = ['and', 'or'];
+// 人语化措辞对齐后端 describeExprAst（expression-rule-service.ts）
+var _EXPR_OP_CN = {
+  '+': '加', '-': '减', '*': '乘', '/': '除以',
+  '>': '必须大于', '>=': '必须不小于', '<': '必须小于', '<=': '必须不大于',
+  '==': '必须等于', '!=': '必须不等于',
+  'and': '且', 'or': '或'
+};
+
+async function _renderExpressionRulesTab() {
+  var el = getPageContentEl();
+  if (!el) return;
+  if (!el.querySelector('#exprListWrap')) showSkeleton(el, 5);
+  var rules = [];
+  try {
+    var res = await window.api.rule.listExpressionRules();
+    rules = (res && res.data) ? res.data : [];
+  } catch (e) { /* ignore */ }
+  if (!_exprProcessList) {
+    try {
+      var pr = await window.api.graph.listProcesses();
+      _exprProcessList = (pr && pr.data) ? pr.data : [];
+    } catch (e) { _exprProcessList = []; }
+  }
+  _exprRulesCache = rules;
+
+  var actions = ['<button class="gw-btn primary" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button>'];
+  var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: rules.length + ' ' + t('条') });
+
+  var html = '<div class="page-container flex-col h-full">' +
+    '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
+    '<div class="toolbar p-3 border-b">' + _rulesCenterTabBar() + '</div>' +
+    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('跨字段关系约束（如 反应温度 必须大于 夹套温度 加 5），条件命中失败即判违规；硬约束参与拦截，软约束仅告警。') + '</span></div>' +
+    '<div class="p-4 border-b">' + toolbarHtml + '</div>' +
+    '<div id="exprListWrap" class="flex-1 overflow-auto" style="min-height:0">';
+
+  if (rules.length === 0) {
+    html += gwEmpty({
+      icon: 'shield',
+      title: t('暂无表达式约束规则'),
+      desc: t('点击右上角「新建表达式约束」添加第一条跨字段关系约束'),
+      action: '<button class="gw-btn primary" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button>'
+    });
+  } else {
+    html += gwDataTable({
+      columns: [
+        { key: 'name', label: t('规则名称'), render: function(r) {
+          return '<span class="txt-1line" title="' + escapeHtml(r.name) + '">' + escapeHtml(r.name) + '</span>';
+        } },
+        { key: 'scope', label: t('作用域'), render: function(r) {
+          return escapeHtml(_exprScopeLabel(r.process_code));
+        } },
+        { key: 'description', label: t('规则描述'), render: function(r) {
+          return '<span class="txt-1line" title="' + escapeHtml(r.description || '') + '">' + escapeHtml(r.description || '') + '</span>';
+        } },
+        { key: 'severity', label: t('级别'), align: 'center', render: function(r) {
+          return '<span class="gw-tag ' + (r.severity === 'hard' ? 'tag-danger' : 'tag-warning') + '"><span class="dot"></span>' + (r.severity === 'hard' ? t('硬约束') : t('软约束')) + '</span>';
+        } },
+        { key: 'enabled', label: t('状态'), align: 'center', render: function(r) {
+          return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : 'tag-draft') + '"><span class="dot"></span>' + (r.enabled ? t('启用') : t('禁用')) + '</span>';
+        } },
+        { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
+          return '<button class="btn btn-outline btn-sm" onclick="showExpressionRuleModal(' + r.id + ')">' + t('编辑') + '</button> ' +
+            '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" onclick="toggleExpressionRuleEnabled(' + r.id + ',' + (r.enabled ? 1 : 0) + ')">' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
+            '<button class="btn btn-danger btn-sm" onclick="deleteExpressionRule(' + r.id + ',\'' + gwOnArg(String(r.name || '')) + '\')">' + t('删除') + '</button>';
+        } }
+      ],
+      rows: rules,
+      opts: { minWidth: 900, wrapCls: '', wrapStyle: '' }
+    });
+  }
+  html += '</div></div></div>';
+  el.innerHTML = html;
+}
+
+// 作用域展示名：null/未匹配 → 全局；否则回退工艺编码本身（工艺名缺失时）
+function _exprScopeLabel(processCode) {
+  if (!processCode) return t('全局');
+  var p = (_exprProcessList || []).filter(function(x) { return x.process_code === processCode; })[0];
+  return p ? p.process_name : processCode;
+}
+
+async function _exprLoadFieldOpts() {
+  if (_exprFieldOpts) return;
+  try {
+    var r = await window.api.dict.listFields();
+    var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+    _exprFieldOpts = arr.map(function(f) { return { code: f.field_code, name: f.field_name || f.field_code }; });
+  } catch (e) { _exprFieldOpts = []; }
+}
+
+function _exprFieldName(code) {
+  var f = (_exprFieldOpts || []).filter(function(x) { return x.code === code; })[0];
+  return f ? f.name : (code || '');
+}
+
+function _exprFieldSelectHtml(selectedCode) {
+  var opts = '<option value="">' + t('— 选择字段 —') + '</option>';
+  (_exprFieldOpts || []).forEach(function(f) {
+    opts += '<option value="' + escapeHtml(f.code) + '"' + (f.code === selectedCode ? ' selected' : '') + '>' + escapeHtml(f.name) + '</option>';
+  });
+  return opts;
+}
+
+window.toggleExpressionRuleEnabled = async function(ruleId, currentEnabled) {
+  var rule = (_exprRulesCache || []).filter(function(r) { return r.id === ruleId; })[0];
+  if (!rule) { showToast(t('规则已失效，请刷新后重试'), 'error'); return; }
+  try {
+    var res = await window.api.rule.saveExpressionRule({ id: rule.id, name: rule.name, process_code: rule.process_code, expr: rule.expr, severity: rule.severity, enabled: !currentEnabled });
+    if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    renderRulesCenter();
+  } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
+};
+
+// 表达式约束删除（需 Capability Token 二次确认，对齐 deleteConstraintRule）
+window.deleteExpressionRule = async function(ruleId, ruleName) {
+  showConfirmModal(t('确定删除表达式约束「{name}」？删除后该规则将不再参与规则引擎的违规拦截，且不可恢复。', { name: ruleName }), async function() {
+    var token = await requestCapabilityToken('rule:deleteExpressionRule', t('删除表达式约束会影响规则引擎的违规拦截，请二次验证'));
+    if (!token) return;
+    try {
+      var res = await window.api.rule.deleteExpressionRule(ruleId, token);
+      if (res && res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+      showToast(t('已删除表达式约束：') + ruleName, 'success');
+      renderRulesCenter();
+    } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
+  });
+};
+
+// 新建/编辑共用弹窗；ruleId=0 表示新建
+window.showExpressionRuleModal = async function(ruleId) {
+  await _exprLoadFieldOpts();
+  if (!_exprProcessList) {
+    try { var pr = await window.api.graph.listProcesses(); _exprProcessList = (pr && pr.data) ? pr.data : []; } catch (e) { _exprProcessList = []; }
+  }
+
+  var editing = null;
+  if (ruleId) {
+    editing = (_exprRulesCache || []).filter(function(r) { return r.id === ruleId; })[0];
+    if (!editing) { showToast(t('规则已失效，请刷新后重试'), 'error'); return; }
+    var decompiled = _exprDecompile(editing.expr);
+    if (!decompiled) {
+      showToast(t('该规则结构超出可视化编辑器支持范围，无法编辑，请删除后重建'), 'error');
+      return;
+    }
+    _exprEditorRows = decompiled.rows;
+    _exprEditorConnector = decompiled.connector;
+  } else {
+    _exprEditorRows = [_exprNewRow()];
+    _exprEditorConnector = 'and';
+  }
+
+  var scopeOpts = '<option value="">' + t('全局') + '</option>' +
+    (_exprProcessList || []).map(function(p) {
+      return '<option value="' + escapeHtml(p.process_code) + '"' + (editing && editing.process_code === p.process_code ? ' selected' : '') + '>' + escapeHtml(p.process_name) + '</option>';
+    }).join('');
+
+  var body =
+    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="form-input" id="exprName" value="' + escapeHtml(editing ? editing.name : '') + '" placeholder="' + t('如 反应温度必须高于夹套温度') + '"></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label">' + t('作用域') + '</label><select class="form-select" id="exprScope">' + scopeOpts + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('约束级别') + '</label><select class="form-select" id="exprSeverity">' +
+        '<option value="hard"' + (!editing || editing.severity === 'hard' ? ' selected' : '') + '>' + t('硬约束（拦截）') + '</option>' +
+        '<option value="soft"' + (editing && editing.severity === 'soft' ? ' selected' : '') + '>' + t('软约束（告警）') + '</option>' +
+      '</select></div>' +
+    '</div>' +
+    '<div class="form-group"><div class="form-check"><input type="checkbox" id="exprEnabled" ' + (!editing || editing.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>' +
+    '<div class="form-group"><label class="form-label">' + t('条件（结构化拼装，跨字段比较）') + '</label>' +
+      '<div id="exprRowsContainer"></div>' +
+      '<button type="button" class="btn btn-outline btn-sm" onclick="_exprAddRow()">+ ' + t('添加条件行') + '</button>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('人语预览') + '</label>' +
+      '<div id="exprPreview" class="gw-card" style="padding:8px 10px;font-size:calc(13px * var(--font-scale));color:var(--text-primary)">—</div>' +
+    '</div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="saveExpressionRuleFromEditor(' + (editing ? editing.id : 0) + ')">' + t('保存') + '</button>';
+  showModal(editing ? (t('编辑表达式约束 — ') + escapeHtml(editing.name)) : t('新建表达式约束'), body, footer, true);
+  _exprRenderRows();
+};
+
+// 单条件行默认模型：左/右操作数各为 字段|数值，且各自可选一层算术（±×÷ 另一字段或常量）
+function _exprNewRow() {
+  return {
+    leftType: 'field', leftField: '', leftConst: '',
+    leftArithOp: '', leftArithType: 'const', leftArithField: '', leftArithConst: '',
+    cmp: '>',
+    rightType: 'field', rightField: '', rightConst: '',
+    rightArithOp: '', rightArithType: 'const', rightArithField: '', rightArithConst: ''
+  };
+}
+
+// 渲染条件行容器（连接符选择器 + 每行操作数/比较符/算术子块），DOM 是编辑期间的事实来源
+function _exprRenderRows() {
+  var container = document.getElementById('exprRowsContainer');
+  if (!container) return;
+  var html = '';
+  if (_exprEditorRows.length > 1) {
+    html += '<div class="form-group"><label class="form-label">' + t('多条件之间的关系') + '</label><select class="gw-select" id="exprConnector" onchange="_exprUpdatePreview()">' +
+      '<option value="and"' + (_exprEditorConnector === 'and' ? ' selected' : '') + '>' + t('且（AND）') + '</option>' +
+      '<option value="or"' + (_exprEditorConnector === 'or' ? ' selected' : '') + '>' + t('或（OR）') + '</option>' +
+    '</select></div>';
+  }
+  _exprEditorRows.forEach(function(row, i) {
+    html += '<div class="gw-card" style="padding:8px;margin-bottom:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      _exprOperandHtml(i, 'left', row) +
+      '<select class="gw-select" id="exprRow' + i + '_cmp" style="width:76px" onchange="_exprUpdatePreview()">' +
+        EXPR_CMP_OPS.map(function(op) { return '<option value="' + op + '"' + (row.cmp === op ? ' selected' : '') + '>' + escapeHtml(op) + '</option>'; }).join('') +
+      '</select>' +
+      _exprOperandHtml(i, 'right', row) +
+      (_exprEditorRows.length > 1 ? '<button type="button" class="btn btn-outline btn-xs" onclick="_exprRemoveRow(' + i + ')">' + t('删除') + '</button>' : '') +
+    '</div>';
+  });
+  container.innerHTML = html;
+  window._exprUpdatePreview();
+}
+
+// 单个操作数（字段|数值，可选一层算术）的 HTML；side ∈ 'left'|'right'
+function _exprOperandHtml(i, side, row) {
+  var pre = 'exprRow' + i + '_' + side;
+  var isField = (row[side + 'Type'] || 'field') === 'field';
+  var arithOp = row[side + 'ArithOp'] || '';
+  var arithKey = side + 'Arith';
+  var isArithField = (row[arithKey + 'Type'] || 'const') === 'field';
+  var arithPre = 'exprRow' + i + '_' + arithKey;
+  return '<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">' +
+    '<select class="gw-select" id="' + pre + 'Type" style="width:64px" onchange="_exprOnOperandTypeChange(' + i + ',\'' + gwOnArg(side) + '\')">' +
+      '<option value="field"' + (isField ? ' selected' : '') + '>' + t('字段') + '</option>' +
+      '<option value="const"' + (!isField ? ' selected' : '') + '>' + t('数值') + '</option>' +
+    '</select>' +
+    '<select class="gw-select" id="' + pre + 'Field" style="width:150px;' + (isField ? '' : 'display:none') + '" onchange="_exprUpdatePreview()">' + _exprFieldSelectHtml(row[side + 'Field']) + '</select>' +
+    '<input class="gw-input" id="' + pre + 'Const" type="number" step="any" style="width:80px;' + (isField ? 'display:none' : '') + '" value="' + escapeHtml(row[side + 'Const'] !== '' && row[side + 'Const'] != null ? String(row[side + 'Const']) : '') + '" placeholder="' + t('数值') + '" oninput="_exprUpdatePreview()">' +
+    '<select class="gw-select" id="' + pre + 'ArithOp" style="width:52px" onchange="_exprOnArithOpChange(' + i + ',\'' + gwOnArg(side) + '\')">' +
+      '<option value="">' + t('无') + '</option>' +
+      '<option value="+"' + (arithOp === '+' ? ' selected' : '') + '>+</option>' +
+      '<option value="-"' + (arithOp === '-' ? ' selected' : '') + '>-</option>' +
+      '<option value="*"' + (arithOp === '*' ? ' selected' : '') + '>×</option>' +
+      '<option value="/"' + (arithOp === '/' ? ' selected' : '') + '>÷</option>' +
+    '</select>' +
+    '<span id="' + pre + 'ArithWrap" style="display:' + (arithOp ? 'inline-flex' : 'none') + ';gap:4px;align-items:center">' +
+      '<select class="gw-select" id="' + arithPre + 'Type" style="width:64px" onchange="_exprOnOperandTypeChange(' + i + ',\'' + gwOnArg(arithKey) + '\')">' +
+        '<option value="field"' + (isArithField ? ' selected' : '') + '>' + t('字段') + '</option>' +
+        '<option value="const"' + (!isArithField ? ' selected' : '') + '>' + t('数值') + '</option>' +
+      '</select>' +
+      '<select class="gw-select" id="' + arithPre + 'Field" style="width:140px;' + (isArithField ? '' : 'display:none') + '" onchange="_exprUpdatePreview()">' + _exprFieldSelectHtml(row[arithKey + 'Field']) + '</select>' +
+      '<input class="gw-input" id="' + arithPre + 'Const" type="number" step="any" style="width:70px;' + (isArithField ? 'display:none' : '') + '" value="' + escapeHtml(row[arithKey + 'Const'] !== '' && row[arithKey + 'Const'] != null ? String(row[arithKey + 'Const']) : '') + '" placeholder="' + t('数值') + '" oninput="_exprUpdatePreview()">' +
+    '</span>' +
+  '</span>';
+}
+
+window._exprOnOperandTypeChange = function(rowIdx, key) {
+  var pre = 'exprRow' + rowIdx + '_' + key;
+  var typeEl = document.getElementById(pre + 'Type');
+  var isField = typeEl && typeEl.value === 'field';
+  var fieldEl = document.getElementById(pre + 'Field');
+  var constEl = document.getElementById(pre + 'Const');
+  if (fieldEl) fieldEl.style.display = isField ? '' : 'none';
+  if (constEl) constEl.style.display = isField ? 'none' : '';
+  window._exprUpdatePreview();
+};
+
+window._exprOnArithOpChange = function(rowIdx, side) {
+  var opEl = document.getElementById('exprRow' + rowIdx + '_' + side + 'ArithOp');
+  var wrap = document.getElementById('exprRow' + rowIdx + '_' + side + 'ArithWrap');
+  if (wrap) wrap.style.display = (opEl && opEl.value) ? 'inline-flex' : 'none';
+  window._exprUpdatePreview();
+};
+
+// 添加/删除条件行前先把 DOM 当前值回写进 _exprEditorRows，避免整体重渲染丢失其它行的未保存编辑
+function _exprSyncRowsFromDom() {
+  for (var i = 0; i < _exprEditorRows.length; i++) {
+    var r = _exprReadRowFromDom(i);
+    if (r) _exprEditorRows[i] = r;
+  }
+  var connEl = document.getElementById('exprConnector');
+  if (connEl) _exprEditorConnector = connEl.value;
+}
+
+window._exprAddRow = function() {
+  _exprSyncRowsFromDom();
+  _exprEditorRows.push(_exprNewRow());
+  _exprRenderRows();
+};
+
+window._exprRemoveRow = function(idx) {
+  _exprSyncRowsFromDom();
+  if (_exprEditorRows.length <= 1) return;
+  _exprEditorRows.splice(idx, 1);
+  _exprRenderRows();
+};
+
+function _exprReadRowFromDom(i) {
+  var get = function(suf) { var e = document.getElementById('exprRow' + i + '_' + suf); return e ? e.value : ''; };
+  if (!document.getElementById('exprRow' + i + '_leftType')) return null;
+  return {
+    leftType: get('leftType'), leftField: get('leftField'), leftConst: get('leftConst'),
+    leftArithOp: get('leftArithOp'), leftArithType: get('leftArithType'), leftArithField: get('leftArithField'), leftArithConst: get('leftArithConst'),
+    cmp: get('cmp'),
+    rightType: get('rightType'), rightField: get('rightField'), rightConst: get('rightConst'),
+    rightArithOp: get('rightArithOp'), rightArithType: get('rightArithType'), rightArithField: get('rightArithField'), rightArithConst: get('rightArithConst')
+  };
+}
+
+// 单操作数 → AST（field/const，可选一层算术包裹）；不完整（未选字段/非法数值）返回 null
+function _exprBuildOperandAst(row, key) {
+  var type = row[key + 'Type'];
+  var base;
+  if (type === 'field') {
+    var code = row[key + 'Field'];
+    if (!code) return null;
+    base = { t: 'field', code: code };
+  } else {
+    var v = parseFloat(row[key + 'Const']);
+    if (!isFinite(v)) return null;
+    base = { t: 'const', v: v };
+  }
+  var arithOp = row[key + 'ArithOp'];
+  if (arithOp) {
+    var other = _exprBuildOperandAst(row, key + 'Arith');
+    if (!other) return null;
+    return { t: 'bin', op: arithOp, l: base, r: other };
+  }
+  return base;
+}
+
+function _exprBuildRowAst(row) {
+  if (!row.cmp) return null;
+  var l = _exprBuildOperandAst(row, 'left');
+  var r = _exprBuildOperandAst(row, 'right');
+  if (!l || !r) return null;
+  return { t: 'bin', op: row.cmp, l: l, r: r };
+}
+
+function _exprBuildFullAst(rows, connector) {
+  var nodes = [];
+  for (var i = 0; i < rows.length; i++) {
+    var n = _exprBuildRowAst(rows[i]);
+    if (!n) return null;
+    nodes.push(n);
+  }
+  if (nodes.length === 0) return null;
+  var acc = nodes[0];
+  for (var j = 1; j < nodes.length; j++) acc = { t: 'bin', op: connector, l: acc, r: nodes[j] };
+  return acc;
+}
+
+// 前端人语描述（措辞对齐后端 describeExprAst），供保存前实时预览
+function _exprDescribeNode(node) {
+  if (!node) return '';
+  if (node.t === 'field') return _exprFieldName(node.code);
+  if (node.t === 'const') return String(node.v);
+  if (node.t === 'bin') {
+    var isArith = EXPR_ARITH_OPS.indexOf(node.op) >= 0;
+    var label = _EXPR_OP_CN[node.op] || node.op;
+    if (isArith) return '（' + _exprDescribeNode(node.l) + ' ' + label + ' ' + _exprDescribeNode(node.r) + '）';
+    return _exprDescribeNode(node.l) + ' ' + label + ' ' + _exprDescribeNode(node.r);
+  }
+  return '';
+}
+
+window._exprUpdatePreview = function() {
+  var previewEl = document.getElementById('exprPreview');
+  if (!previewEl) return;
+  var rows = [];
+  for (var i = 0; i < _exprEditorRows.length; i++) {
+    var r = _exprReadRowFromDom(i);
+    if (r) rows.push(r);
+  }
+  var connEl = document.getElementById('exprConnector');
+  var connector = connEl ? connEl.value : (_exprEditorConnector || 'and');
+  var ast = _exprBuildFullAst(rows, connector);
+  previewEl.textContent = ast ? _exprDescribeNode(ast) : t('（请完善所有条件行）');
+};
+
+window.saveExpressionRuleFromEditor = async function(ruleId) {
+  var nameEl = document.getElementById('exprName');
+  var name = (nameEl ? nameEl.value : '').trim();
+  if (!name) { showToast(t('请填写规则名称'), 'error'); return; }
+  var scope = document.getElementById('exprScope').value || null;
+  var severity = document.getElementById('exprSeverity').value === 'soft' ? 'soft' : 'hard';
+  var enabled = document.getElementById('exprEnabled').checked;
+  var rows = [];
+  for (var i = 0; i < _exprEditorRows.length; i++) {
+    var r = _exprReadRowFromDom(i);
+    if (r) rows.push(r);
+  }
+  var connEl = document.getElementById('exprConnector');
+  var connector = connEl ? connEl.value : (_exprEditorConnector || 'and');
+  var ast = _exprBuildFullAst(rows, connector);
+  if (!ast) { showToast(t('请完善所有条件行（字段/数值均需选择，比较符必填）'), 'error'); return; }
+  var payload = { name: name, process_code: scope || null, expr: ast, severity: severity, enabled: enabled };
+  if (ruleId) payload.id = ruleId;
+  try {
+    var res = await window.api.rule.saveExpressionRule(payload);
+    if (res && res.ok === false) { showToast(gwApiErr(res, t('保存失败')), 'error'); return; }
+    closeModal();
+    showToast(t('表达式约束已保存'), 'success');
+    renderRulesCenter();
+  } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+};
+
+// ── 编辑期反解析：AST → 条件行模型（仅支持本编辑器生成的形状：单一 and/or 链 + 比较行 + 单层算术）──
+function _exprDecompileOperand(node) {
+  if (!node) return null;
+  if (node.t === 'field') return { type: 'field', field: node.code, constVal: '', arithOp: '', arithType: 'const', arithField: '', arithConst: '' };
+  if (node.t === 'const') return { type: 'const', field: '', constVal: node.v, arithOp: '', arithType: 'const', arithField: '', arithConst: '' };
+  if (node.t === 'bin' && EXPR_ARITH_OPS.indexOf(node.op) >= 0) {
+    var lOk = node.l && (node.l.t === 'field' || node.l.t === 'const');
+    var rOk = node.r && (node.r.t === 'field' || node.r.t === 'const');
+    if (!lOk || !rOk) return null; // 更深嵌套超出编辑器可视化能力
+    var base = node.l.t === 'field' ? { type: 'field', field: node.l.code, constVal: '' } : { type: 'const', field: '', constVal: node.l.v };
+    var arith = node.r.t === 'field' ? { arithType: 'field', arithField: node.r.code, arithConst: '' } : { arithType: 'const', arithField: '', arithConst: node.r.v };
+    return Object.assign({}, base, { arithOp: node.op }, arith);
+  }
+  return null;
+}
+
+function _exprDecompileRow(node) {
+  if (!node || node.t !== 'bin' || EXPR_CMP_OPS.indexOf(node.op) < 0) return null;
+  var l = _exprDecompileOperand(node.l);
+  var r = _exprDecompileOperand(node.r);
+  if (!l || !r) return null;
+  var row = _exprNewRow();
+  row.leftType = l.type; row.leftField = l.field; row.leftConst = l.constVal;
+  row.leftArithOp = l.arithOp; row.leftArithType = l.arithType; row.leftArithField = l.arithField; row.leftArithConst = l.arithConst;
+  row.cmp = node.op;
+  row.rightType = r.type; row.rightField = r.field; row.rightConst = r.constVal;
+  row.rightArithOp = r.arithOp; row.rightArithType = r.arithType; row.rightArithField = r.arithField; row.rightArithConst = r.arithConst;
+  return row;
+}
+
+function _exprDecompile(ast) {
+  if (!ast) return null;
+  function flatten(node, connector) {
+    if (node && node.t === 'bin' && EXPR_LOGIC_OPS.indexOf(node.op) >= 0) {
+      if (connector && node.op !== connector) return null; // 混用 and/or，编辑器不支持
+      var conn = node.op;
+      var l = flatten(node.l, conn);
+      if (!l) return null;
+      var r = flatten(node.r, conn);
+      if (!r) return null;
+      return { rows: l.rows.concat(r.rows), connector: conn };
+    }
+    var row = _exprDecompileRow(node);
+    if (!row) return null;
+    return { rows: [row], connector: connector || 'and' };
+  }
+  return flatten(ast, null);
+}
 
 // ============================================================
 // 物理极值管理（industrial_limits）— 2026-06-09 从「保密与审计中心」迁入

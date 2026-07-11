@@ -1,5 +1,7 @@
 import { getDatabase } from '../main/database';
 import { RuleCheckResult } from '../shared/types';
+import { expressionRuleService } from './expression-rule-service';
+import { economicCalcService } from './economic-calc-service';
 
 interface ConstraintRule {
   field_code: string;
@@ -50,8 +52,21 @@ export class RuleEngineService {
         }
       }
     }
+    // E1 规则引擎 2.0：表达式（跨字段）约束——上下文 = 任务当前数值，叠加预测值（预测覆盖同名字段）。
+    let exprWarnings: string[] = [];
+    try {
+      const valuesMap = economicCalcService.readTaskNumericValues(taskId);
+      for (const pred of mlPrediction.predictions) {
+        if (pred && typeof pred.predicted_value === 'number' && Number.isFinite(pred.predicted_value)) {
+          valuesMap[pred.field_code] = pred.predicted_value; // 预测覆盖当前值
+        }
+      }
+      exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result);
+    } catch { /* 表达式规则评估异常不阻断第一道主拦截 */ }
+
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
+    if (exprWarnings.length) result.summary += ` | ${exprWarnings.join('；')}`;
     this.saveRuleCheckLog(taskId, 'first', result);
     return result;
   }
@@ -107,10 +122,55 @@ export class RuleEngineService {
       }
     } catch { /* G1 异常不影响第二道拦截主逻辑 */ }
 
+    // E1 规则引擎 2.0：表达式（跨字段）约束——上下文 = 任务当前数值，叠加建议区间**中点**
+    // ((min+max)/2，仅当两端均为有限值时覆盖同名字段；单端建议不足以定一个点，不覆盖）。
+    let exprWarnings: string[] = [];
+    try {
+      const valuesMap = economicCalcService.readTaskNumericValues(taskId);
+      for (const rec of restoredResult.recommendations) {
+        if (!rec.field_code) continue;
+        const lo = rec.suggested_range_min, hi = rec.suggested_range_max;
+        if (typeof lo === 'number' && Number.isFinite(lo) && typeof hi === 'number' && Number.isFinite(hi)) {
+          valuesMap[rec.field_code] = (lo + hi) / 2; // 建议区间中点覆盖当前值
+        }
+      }
+      exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result);
+    } catch { /* 表达式规则评估异常不阻断第二道主拦截 */ }
+
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
+    if (exprWarnings.length) result.summary += ` | ${exprWarnings.join('；')}`;
     this.saveRuleCheckLog(taskId, 'second', result);
     return result;
+  }
+
+  /**
+   * E1：把生效的表达式（跨字段）规则违规折叠进给定 violations 数组。
+   * 生效规则 = 全局(process_code NULL) + 任务所属工艺；hard→翻 passed=false，soft→仅告警。
+   * 返回 loud warnings（缺失字段/除零的跳过提示），由调用方并入 summary（不静默）。
+   */
+  private foldExpressionRules(
+    taskId: number,
+    valuesMap: Record<string, number>,
+    violations: RuleCheckResult['violations'],
+    result: RuleCheckResult,
+  ): string[] {
+    const db = getDatabase();
+    const row = db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ?').get(taskId) as { process_code: string | null } | undefined;
+    const processCode = row?.process_code ?? null;
+    const exprRes = expressionRuleService.checkExpressionRules(valuesMap, processCode);
+    for (const ev of exprRes.violations) {
+      const snap = Object.entries(ev.field_values).map(([k, v]) => `${k}=${v}`).join('、');
+      violations.push({
+        field_code: ev.fields[0] ?? 'expression',
+        violation_level: ev.violation_level,
+        rule_description: `[表达式约束] ${ev.rule_name}：${ev.description}${snap ? `（实际：${snap}）` : ''}`,
+        actual_value: 0,
+        limit_value: 0,
+      });
+      if (ev.severity === 'hard') result.passed = false;
+    }
+    return exprRes.warnings;
   }
 
   // ════════════════════════════════════════════════════════════════════════

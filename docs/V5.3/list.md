@@ -44,8 +44,8 @@
 
 | ID | 任务 | 落点 | 模型 | 状态 | 人天 |
 |----|------|------|------|:--:|:--:|
-| E1 | **表达式约束类型（服务层）**：`constraint_type` 新增 `expression`；规则携带 `expr_json`（结构化 AST：字段引用/常量/算符 + - * / 比较 且或非，**不接受自由文本表达式**）；求值复用既有 `evaluateComputeExpr`（prop-correlation-service）或按其模式实现受限求值器——**安全红线：无 eval/Function，字段引用仅允许当前任务上下文已有 field_code，未知字段=规则跳过并 loud warning**；双道拦截（checkMLOutput/checkRestoredRecommendations）消费表达式规则，违规记录含表达式人语描述；违反表达式规则的判级沿用 hard/soft 语义 | rule-engine-service.ts / prop-correlation-service（如需导出助手）/ db（rules 表加列走迁移包）/ test | 🔴 Fable 方案评审 + 🛡Opus | ⬜ | 2.5 |
-| E2 | **规则中心结构化表达式编辑器**：字段下拉（人语 gwFieldLabel + 编码次要标注）+ 算符选择器 + 常量输入拼装 AST，实时预览人语描述（如「反应温度 必须 > 夹套温度 + 5」）；**守公约②③：禁手打编码、禁裸表达式文本框**；已有单字段区间规则 UI 不动 | page-rules-center.js / en.js / test（UI 冒烟） | 🎨Sonnet | ⬜ | 2 |
+| E1 | **表达式约束类型（服务层）**：`constraint_type` 新增 `expression`；规则携带 `expr_json`（结构化 AST：字段引用/常量/算符 + - * / 比较 且或非，**不接受自由文本表达式**）；求值复用既有 `evaluateComputeExpr`（prop-correlation-service）或按其模式实现受限求值器——**安全红线：无 eval/Function，字段引用仅允许当前任务上下文已有 field_code，未知字段=规则跳过并 loud warning**；双道拦截（checkMLOutput/checkRestoredRecommendations）消费表达式规则，违规记录含表达式人语描述；违反表达式规则的判级沿用 hard/soft 语义 | rule-engine-service.ts / prop-correlation-service（如需导出助手）/ db（rules 表加列走迁移包）/ test | 🔴 Fable 方案评审 + 🛡Opus | ✅ Opus 主体 + Fable 收尾 07-11 | 2.5 |
+| E2 | **规则中心结构化表达式编辑器**：字段下拉（人语 gwFieldLabel + 编码次要标注）+ 算符选择器 + 常量输入拼装 AST，实时预览人语描述（如「反应温度 必须 > 夹套温度 + 5」）；**守公约②③：禁手打编码、禁裸表达式文本框**；已有单字段区间规则 UI 不动 | page-rules-center.js / en.js / test（UI 冒烟） | 🎨Sonnet | ✅ | 2 |
 | E3 | **表达式规则消费接线 + 回归**：What-if 结果面板与 scaleup 风险 Tab 透出表达式规则违规（复用双道拦截返回体，不重复实现求值）；SM 回归段覆盖：跨字段规则命中/未知字段跳过 loud/AST 非法拒存/hard 阻断 soft 告警四路径 | whatif-service.ts / scaleup-service.ts / test/run-tests.js | ⚙GPT | ⬜ | 1.5 |
 
 ---
@@ -62,16 +62,34 @@
 
 ---
 
-## 暂不纳入 V5.3 的事项
+## 波次 W · 扩展项（2026-07-11 用户要求把原「暂不纳入」可行部分纳入；经 Fable 分类后立项）
+
+> 排序在 T/E/X 之后执行；W3 依赖 E1/E2。全部动 run-tests.js 尾部，继续守串行纪律。
+
+| ID | 任务 | 落点 | 模型 | 状态 | 人天 |
+|----|------|------|------|:--:|:--:|
+| W1 | **HAZOP 引导词全量化**：GUIDEWORD_MAP 扩展至标准七引导词（no/more/less/as well as/part of/reverse/other than），按参数类适用性映射并可配置（settings 或表，二选一最小实现）；导出报告注明引导词覆盖范围 | hazop-service.ts / page-safety-center.js（如需下拉）/ test | ⚙GPT | ⬜ | 1.5 |
+| W2 | **Sobol 受限模式**：全局敏感度在 Morris 之外增加 Sobol 一阶指数可选法（Saltelli 采样，TS 侧调 predictEphemeral，零新 Python 端点）；**硬预算 cap：字段 ≤4、总调用 ≤300**，超限报错并引导用 Morris；默认仍 Morris，UI 仅加方法选择 | scaleup-service.ts / page-scaleup-center.js（方法下拉）/ test | 🛡Opus（算法）+ 🎨Sonnet（下拉） | ⬜ | 2 |
+| W3 | **表达式自由文本语法糖**（依赖 E1/E2）：编辑器之上加「输入一行公式 → 安全解析为 AST」——自研 tokenizer/parser，token 白名单（字段名/数字/算符/括号），**无 eval/Function**，解析产物仍走 E1 的 AST 校验；解析失败给人语错误定位；字段名支持中文 field_name 匹配到 field_code（多义时要求用户从候选中选） | 共享 parser 模块 / page-rules-center.js / test | 🎨Sonnet 实现 + 🛡Opus 安全评审 | ⬜ | 1.5 |
+
+**分类说明（用户 2026-07-11 要求纳入原排除项，Fable 复核结论）**：
+
+| 原排除项 | 处置 | 理由 |
+|------|------|------|
+| HAZOP 七引导词 / Sobol / 自由文本表达式 | ✅ 纳入 = W1/W2/W3 | 技术可行，各带安全/预算护栏后风险可控 |
+| 机理模型增强 | ⏸ 待需求样例 | 有界替代 = 给 ml/baselines.py（既有灰箱模块，非新端点）加关联式，但**机理公式是领域知识**，需用户提供目标工艺的具体关联式清单才能做，不能凭空编造；给出清单即立项 |
+| 反哺飞轮增强 | ⏸ 待需求明确 | 需用户指明具体增强点（语料筛选 UI？导出格式？评审流？）再拆任务 |
+| 合并四个推演页 | ⏸ 不做合并，替代已在轨 | 与 V5.1 已定「单驾驶舱+场景切换」产品决策冲突；T5/X3 接力已打通动线；仍嫌分散可在驾驶舱加"推演族"聚合场景卡，提需求即立项 |
+| CFD / 实时数据 / 完整数字孪生 | ❌ 维持排除 | CLAUDE.md 永久规则 #6（完整数字孪生永久禁止）+「单机·非实时」产品边界；除非用户明确修改永久规则 |
+
+---
+
+## 暂不纳入 V5.3 的事项（分类后余项）
 
 | 事项 | 原因 |
 |------|------|
-| 合并四个推演页为一页 | V5.1 单驾驶舱+场景切换已是正确答案，接力链接（T5/X3）即可 |
-| 机理模型/CFD/实时数据/数字孪生 | 违反项目永久红线 |
-| Sobol 全局敏感度 | Morris 预算论证已否决（scaleup-service.ts:1412） |
-| 反哺飞轮增强 | 商业定位调整（旗舰增值）属交付口径，非代码任务 |
-| 自由文本表达式规则 | 安全面不可控，只做结构化 AST（E1 红线） |
-| HAZOP 七引导词全量 | 按客户需求牵引再做，先在导出报告注明覆盖范围即可 |
+| CFD / 实时数据 / 完整数字孪生 | 永久红线（CLAUDE.md 规则 #6 + 单机·非实时边界） |
+| 机理基线增强 / 反哺飞轮增强 / 推演族聚合卡 | ⏸ 待用户给出需求样例后立项（见波次 W 分类说明） |
 
 ---
 
@@ -79,6 +97,8 @@
 
 > 格式：`- YYYY-MM-DD · ID · 模型 · 摘要 · 验证`
 
+- 2026-07-11 · E1 · Opus 4.8（主体）+ Fable 5（收尾） · 规则引擎 2.0 表达式约束服务层落地。新建 `src/services/expression-rule-service.ts`：受限布尔 AST（field/const/bin/not，op 白名单 + - * / 比较 且或非）的 validateExprAst（节点≤50/深度≤10/**静态类型推导根须布尔**，非法拒存中文报错）/ evaluateExprAst（缺字段/除零抛 ExprEvalSkip → 整条规则跳过 + loud warning，== 用 1e-9 容差，无 eval/Function）/ describeExprAst（人语化：字段中文名 + 「必须大于/且/或」文言）/ CRUD + checkExpressionRules（按 process_code NULL=全局 + 同工艺过滤，违规带 severity/人语描述/字段值快照）。迁移 v19 新建 `expression_rules` 表（独立表最小侵入，既有单字段区间规则零变化）。`rule-engine-service.ts` 双道拦截接入：第一道上下文=任务当前值叠加预测值、第二道叠加建议区间**中点**，hard 翻 passed=false / soft 仅告警，跳过警示并入 summary 不静默。IPC `rule:listExpressionRules/saveExpressionRule/deleteExpressionRule`（delete 走 Capability 二次确认，已入 HIGH_RISK_OPS）+ preload 同步 + 审计留痕。SME1 6 例（AST 四类拒存/CRUD 拒存/求值三态/双道 hard/soft/中点语义）；SM2 迁移演练同步加固：场景1 改「最新包产物登记表」（未登记新版本 loud 失败）、场景2 显式钉死 v16→v17 重复列硬停（对后续新版本永久稳定）。Opus 子代理因会话额度中断于收尾，Fable 补 preload 三通道/错误码修正（INTERNAL_ERROR/SCHEMA_VALIDATION_FAILED）/SME1/SM2 加固 · 验证：`npm run build` 零错误，`npm test` 752/0/18，`npm run verify` 全绿（i18n 0 缺失 / design-lint 未上升 / secret-scan 通过）。**给 E2（Sonnet UI）契约**：`window.api.rule.listExpressionRules(processCode?)→ExpressionRuleView[]（含 expr AST + description 人语）/ saveExpressionRule({id?,name,process_code?,expr,severity,enabled?})（校验失败 SCHEMA_VALIDATION_FAILED 中文消息）/ deleteExpressionRule(id, capabilityToken)`；AST 形状见 expression-rule-service.ts 头注释。
+- 2026-07-12 · E2 · Sonnet 5 · 规则中心新增「表达式约束」标签页（与既有约束规则/物理极值并列，既有 UI 零改动）：列表区（名称/作用域/人语描述/severity 红黄标签/启用开关/编辑/删除，空态引导）；结构化条件行编辑器（字段下拉 dict.listFields 人语名优先 + 可选算术 ±×÷ + 比较符 + 右操作数，多行且/或连接，**无裸表达式文本框/无手打编码**）；`_exprBuildFullAst` 组装嵌套 AST 提交 saveExpressionRule；编辑期 `_exprDecompile` 反解析（无法反解的复杂 AST 给中文提示拒开编辑器，不暴露裸 JSON）；实时人语预览 `_exprDescribeNode` 措辞对齐后端 describeExprAst；删除走 `requestCapabilityToken('rule:deleteExpressionRule')` 二次确认；作用域下拉 graph.listProcesses。en.js 补 33 条 key。SME2 静态断言 6 例（三通道调用/无裸输入/AST 组装路径/字典人语/token 删除/预览对齐）。过程中自查修复 3 处 H4 内联事件字符串参数未 gwOnArg 违例 · 验证：`npm run build` 零错误，`npm test` 758/0/18（Fable 复跑确认），`npm run verify` 全绿。
 - 2026-07-11 · INIT · Fable 5 · 依据两份 2026-07-11 审查报告立项 V5.3：波次 T（推演闭环 5 项）/ 波次 E（规则引擎 2.0 三项）/ 波次 X（系统级收尾 5 项），共 13 项 ~21 人天；明确执行顺序 T1→T2→(T3/T4/T5)→E1→(E2/E3)、迁移合包纪律与表达式安全红线 · 文档项，未运行代码验证。
 - 2026-07-11 · X2 · GPT · 新增 v18 `idx_task_metric_values_field_value(field_code, actual_value)` 覆盖索引，保持经济全表 `GROUP BY field_code / COUNT / AVG(actual_value)` SQL 与口径不变；SMX2 覆盖索引存在性及逐字段 COUNT/AVG 与旧行级聚合等值。`slow-query-sample`：10 万行 29.826ms→5.131ms，100 万行历史 999.663ms→96.319ms · `npm run build`、`npm test`（742/0/18）、`npm run verify` 全绿。
 - 2026-07-11 · X4 · GPT · 新增无依赖静态扫描器 `scripts/platform-table-usage.js` 与 `npm run audit:platform-tables`；按 main/services/repositories/renderer 分层统计四张平台表的读取、非种子写入、`db-seeds-platform.ts` 种子及建表点，输出 Markdown/JSON 明细和 file:line 消费模块清单；零消费表结论标红。当前识别 `substance_molar_mass` 仅种子/建表、无业务读取，其余三表已消费；结论区逐表给出接入建议，`unit_conversions` 明确指向已立项的 T3、勿重复领 · `node --check scripts/platform-table-usage.js`、`npm run audit:platform-tables`、`npm run verify` 全绿。

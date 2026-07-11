@@ -7866,30 +7866,44 @@ app.whenReady().then(async () => {
     db.exec(`VACUUM INTO '${baseFix.replace(/'/g,"''")}'`);
 
     // —— 场景1（B-1 升级前快照 + happy path 重迁）——
-    // 把最新迁移包（v18）的索引 DROP 掉、user_version 回退到 LATEST-1 → 存量库"待升级"态。
+    // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
+    // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
+    const LATEST_PACK_ARTIFACTS = {
+      18: { drop: 'DROP INDEX IF EXISTS idx_task_metric_values_field_value',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'" },
+      19: { drop: 'DROP TABLE IF EXISTS expression_rules',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='expression_rules'" },
+    };
+    const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
     fs.copyFileSync(baseFix,s1);
-    { const d=new BetterSqlite(s1);
-      d.exec('DROP INDEX IF EXISTS idx_task_metric_values_field_value');
-      d.pragma(`user_version = ${LATEST-1}`); d.close(); }
     let s1snapOk=false, s1err=null;
-    try{
-      dbMod.initDatabase(s1);                 // 触发升级前快照 + 重迁到 LATEST
-      const d2=dbMod.getDatabase();
-      const ver=d2.pragma('user_version',{simple:true});
-      const snapDir=path.join(fixDir,'db-snapshots');
-      const snaps=fs.existsSync(snapDir)?fs.readdirSync(snapDir):[];
-      const pre=snaps.filter(f=>f.startsWith(`pre-upgrade-v${LATEST-1}-to-v${LATEST}-`)&&f.endsWith('.db'));
-      const index=d2.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'").get();
-      s1snapOk = ver===LATEST && pre.length===1 && !!index;
-    }catch(e){ s1err=e; }
-    await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+列补回'); });
+    if(!latestArtifact){
+      s1err=new Error(`SM2 场景1 未登记 v${LATEST} 迁移包产物，请在 LATEST_PACK_ARTIFACTS 补登记`);
+    }else{
+      { const d=new BetterSqlite(s1);
+        d.exec(latestArtifact.drop);
+        d.pragma(`user_version = ${LATEST-1}`); d.close(); }
+      try{
+        dbMod.initDatabase(s1);                 // 触发升级前快照 + 重迁到 LATEST
+        const d2=dbMod.getDatabase();
+        const ver=d2.pragma('user_version',{simple:true});
+        const snapDir=path.join(fixDir,'db-snapshots');
+        const snaps=fs.existsSync(snapDir)?fs.readdirSync(snapDir):[];
+        const pre=snaps.filter(f=>f.startsWith(`pre-upgrade-v${LATEST-1}-to-v${LATEST}-`)&&f.endsWith('.db'));
+        const artifactBack=d2.prepare(latestArtifact.check).get();
+        s1snapOk = ver===LATEST && pre.length===1 && !!artifactBack;
+      }catch(e){ s1err=e; }
+    }
+    await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+产物回补'); });
 
     // —— 场景2（R-1 硬停）——
-    // user_version 回退到 LATEST-2 但保留 v17 列 → 重迁 ALTER 撞"duplicate column" → MigrationError
+    // 显式钉死 v16→v17：回退到 16 但保留 v17 已加的 scaleup_runs 列 → 重迁 v17 ALTER 撞
+    // "duplicate column" → MigrationError。历史包已冻结（v17 永远是该 ALTER 包），本场景对
+    // 后续新增迁移版本永久稳定（失败发生在 v17，走不到 v18+）。
     const s2 = path.join(fixDir,'s2.db');
     fs.copyFileSync(baseFix,s2);
-    { const d=new BetterSqlite(s2); d.pragma(`user_version = ${LATEST-2}`); d.close(); }
+    { const d=new BetterSqlite(s2); d.pragma('user_version = 16'); d.close(); }
     const fallbackFile=path.join(process.cwd(),'chemical-decision.db');
     const fallbackPre=fs.existsSync(fallbackFile);
     let threw=null;
@@ -7901,7 +7915,7 @@ app.whenReady().then(async () => {
     });
     await t('场景2 失败后 fixture user_version 未前进（整包回滚）',()=>{
       const d=new BetterSqlite(s2); const v=d.pragma('user_version',{simple:true}); d.close();
-      assertEq(v,LATEST-2,'版本应仍为回退值');
+      assertEq(v,16,'版本应仍为回退值 16（v17 整包回滚）');
     });
 
     // 复原主库单例（前两次 initDatabase 已把全局 db 指向 fixture / 关闭）
@@ -9449,6 +9463,151 @@ app.whenReady().then(async () => {
       zdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?,?,?)').run(fBound, fUnbound, fKpa, fUnknown);
       zdb.prepare('DELETE FROM process_defs WHERE process_code=?').run(pcT3);
     }
+  }
+
+  // ══ SME1 V5.3 E1 规则引擎 2.0 表达式约束（全离线、自清理）═══════════════════
+  section('SME1 V5.3 E1 表达式约束规则');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let exprSvc = null, ruleEng = null;
+    try { ({ expressionRuleService: exprSvc } = require(path.join(R, 'dist/services/expression-rule-service'))); } catch (e) { /* skip */ }
+    try { ({ ruleEngineService: ruleEng } = require(path.join(R, 'dist/services/rule-engine-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !exprSvc || !ruleEng || !taskRepo) {
+      for (let _i = 0; _i < 6; _i++) skip('SME1 依赖缺失');
+    } else {
+      const stampE1 = Date.now();
+      const fA = 'sme1_temp_a_' + stampE1;
+      const fB = 'sme1_temp_b_' + stampE1;
+      zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fA, 'SME1反应温度');
+      zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fB, 'SME1夹套温度');
+      const astGT = { t: 'bin', op: '>', l: { t: 'field', code: fA }, r: { t: 'field', code: fB } };
+      const ruleIds = [];
+
+      await t('E1-1 AST 校验：合法通过 / 非法 op / 根非布尔 / 超深度均拒', () => {
+        assert(exprSvc.validate(astGT).ok, '跨字段比较应通过校验');
+        assert(!exprSvc.validate({ t: 'bin', op: '^', l: { t: 'const', v: 1 }, r: { t: 'const', v: 2 } }).ok, '非白名单 op 应拒');
+        assert(!exprSvc.validate({ t: 'bin', op: '+', l: { t: 'field', code: fA }, r: { t: 'const', v: 1 } }).ok, '根为数值应拒（须布尔）');
+        let deep = { t: 'field', code: fA };
+        for (let i = 0; i < 12; i++) deep = { t: 'bin', op: '+', l: deep, r: { t: 'const', v: 1 } };
+        assert(!exprSvc.validate({ t: 'bin', op: '>', l: deep, r: { t: 'const', v: 0 } }).ok, '超深度应拒');
+      });
+
+      await t('E1-2 CRUD：save 校验拒存非法 AST，合法可 save/list/delete', () => {
+        let threw = false;
+        try { exprSvc.save({ name: 'SME1非法', expr: { t: 'const', v: 1 } }); } catch (e) { threw = /校验失败|布尔/.test(String(e.message)); }
+        assert(threw, '根非布尔的 AST 应拒存并给中文错误');
+        const saved = exprSvc.save({ name: 'SME1_A大于B_' + stampE1, expr: astGT, severity: 'hard' });
+        ruleIds.push(saved.id);
+        assert(saved.id > 0 && saved.description.includes('必须大于'), '保存成功且人语描述含算符文言');
+        const found = exprSvc.list().some(r => r.id === saved.id);
+        assert(found, 'list 应能查到新存规则');
+      });
+
+      await t('E1-3 求值：命中违规/通过/缺字段 loud 跳过三态', () => {
+        const vm = {}; vm[fA] = 80; vm[fB] = 90;
+        const hit = exprSvc.checkExpressionRules(vm, null);
+        assert(hit.violations.some(v => v.violation_level === 'HARD_VIOLATION' && v.description.includes('SME1反应温度')), 'A<B 时应命中 hard 违规且描述用中文字段名');
+        const vm2 = {}; vm2[fA] = 95; vm2[fB] = 90;
+        assertEq(exprSvc.checkExpressionRules(vm2, null).violations.length, 0, 'A>B 时应通过');
+        const miss = exprSvc.checkExpressionRules({}, null);
+        assertEq(miss.violations.length, 0, '缺字段不判违规');
+        assert(miss.warnings.some(w => w.includes('跳过')), '缺字段应产出 loud 跳过警示');
+      });
+
+      const tkE1 = taskRepo.createTask({ task_name: 'E1双道', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'e1' });
+
+      await t('E1-4 第一道拦截：预测值叠加触发 hard 违规并翻 passed=false', () => {
+        const res = ruleEng.checkMLOutput(tkE1.id, { predictions: [
+          { field_code: fA, predicted_value: 70 },
+          { field_code: fB, predicted_value: 85 },
+        ] });
+        assert(res.passed === false, 'hard 表达式违规应翻 passed=false');
+        assert(res.violations.some(v => String(v.rule_description).includes('[表达式约束]')), '违规记录应含表达式人语描述');
+      });
+
+      await t('E1-5 soft 违规仅告警不翻 passed', () => {
+        const softAst = { t: 'bin', op: '>', l: { t: 'field', code: fB }, r: { t: 'field', code: fA } };
+        const savedSoft = exprSvc.save({ name: 'SME1_soft_' + stampE1, expr: softAst, severity: 'soft' });
+        ruleIds.push(savedSoft.id);
+        // 上一条 hard 规则会同时命中，先禁用它，隔离 soft 语义
+        zdb.prepare('UPDATE expression_rules SET enabled = 0 WHERE id = ?').run(ruleIds[0]);
+        const res = ruleEng.checkMLOutput(tkE1.id, { predictions: [
+          { field_code: fA, predicted_value: 95 },
+          { field_code: fB, predicted_value: 90 },
+        ] });
+        assert(res.passed === true, 'soft 表达式违规不应翻 passed');
+        assert(res.violations.some(v => v.violation_level === 'SOFT_WARNING'), '应存在 SOFT_WARNING 违规记录');
+      });
+
+      await t('E1-6 第二道拦截：建议区间中点叠加语义', () => {
+        zdb.prepare('UPDATE expression_rules SET enabled = 1 WHERE id = ?').run(ruleIds[0]);
+        zdb.prepare('UPDATE expression_rules SET enabled = 0 WHERE id = ?').run(ruleIds[1]);
+        const res = ruleEng.checkRestoredRecommendations(tkE1.id, { recommendations: [
+          { field_code: fA, suggested_range_min: 60, suggested_range_max: 80 },
+          { field_code: fB, suggested_range_min: 80, suggested_range_max: 90 },
+        ] });
+        assert(res.passed === false, '建议中点（70 vs 85）触发 hard 表达式违规应翻 passed=false');
+      });
+
+      for (const rid of ruleIds) { try { exprSvc.delete(rid); } catch (_) {} }
+      zdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?)').run(fA, fB);
+    }
+  }
+
+  // ══ SME2 表达式编辑器 UI 静态断言（V5.3 E2，规则中心结构化表达式编辑器）══
+  section('SME2 表达式编辑器 UI 静态断言');
+  {
+    const prcE2 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-rules-center.js'), 'utf8');
+
+    await t('SME2-1 表达式规则列表渲染函数存在，且调用 listExpressionRules', () => {
+      assert(/function _renderExpressionRulesTab\s*\(/.test(prcE2), '应存在 _renderExpressionRulesTab 列表渲染函数');
+      const m = prcE2.match(/async function _renderExpressionRulesTab[\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _renderExpressionRulesTab 函数体');
+      assert(/listExpressionRules\(/.test(m[0]), '列表渲染应调用 window.api.rule.listExpressionRules');
+    });
+
+    await t('SME2-2 编辑器不含裸表达式文本框/文本域，禁止手打 expr_json', () => {
+      const m = prcE2.match(/window\.showExpressionRuleModal\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 showExpressionRuleModal 函数体');
+      const body = m[0];
+      assert(!/<textarea[^>]*id="exprExpr/.test(body), '不应存在裸表达式文本域绑 expr_json');
+      assert(!/<input[^>]*id="exprExprJson/.test(body), '不应存在裸表达式文本框绑 expr_json');
+      assert(/exprRowsContainer/.test(body), '应使用条件行容器（结构化拼装）而非裸表达式输入');
+    });
+
+    await t('SME2-3 保存路径组装 AST 对象后调用 saveExpressionRule（非拼字符串表达式）', () => {
+      const m = prcE2.match(/window\.saveExpressionRuleFromEditor\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 saveExpressionRuleFromEditor 函数体');
+      const body = m[0];
+      assert(/saveExpressionRule\(/.test(body), '保存应调用 window.api.rule.saveExpressionRule');
+      assert(/_exprBuildFullAst\(/.test(body), '保存前应通过 _exprBuildFullAst 组装结构化 AST');
+    });
+
+    await t('SME2-4 字段下拉数据源来自 dict.listFields，人语名优先于编码', () => {
+      const m = prcE2.match(/async function _exprLoadFieldOpts[\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _exprLoadFieldOpts 函数体');
+      assert(/dict\.listFields\(/.test(m[0]), '字段下拉应来自 window.api.dict.listFields');
+      const selM = prcE2.match(/function _exprFieldSelectHtml[\s\S]*?\n}/);
+      assertNotNull(selM, '应能定位 _exprFieldSelectHtml 函数体');
+      assert(/f\.name/.test(selM[0]), '字段下拉选项应展示人语名（f.name）而非仅编码');
+    });
+
+    await t('SME2-5 删除表达式约束走 Capability Token 二次确认', () => {
+      const m = prcE2.match(/window\.deleteExpressionRule\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 deleteExpressionRule 函数体');
+      const body = m[0];
+      assert(/requestCapabilityToken\(/.test(body), '删除应先取 Capability Token');
+      assert(/deleteExpressionRule\(ruleId,\s*token\)/.test(body), '应携带 token 调用 window.api.rule.deleteExpressionRule');
+      assert(/showConfirmModal\(/.test(body), '应先二次确认弹窗再执行删除');
+    });
+
+    await t('SME2-6 实时人语预览函数存在并递归渲染 AST（措辞对齐后端 describeExprAst）', () => {
+      const m = prcE2.match(/function _exprDescribeNode[\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _exprDescribeNode 函数体');
+      const body = m[0];
+      assert(/必须大于/.test(prcE2) && /必须不小于/.test(prcE2), '算符人语措辞应对齐后端（含"必须大于"等文言）');
+      assert(/window\._exprUpdatePreview\s*=/.test(prcE2), '应存在 _exprUpdatePreview 实时预览挂载函数');
+    });
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

@@ -283,6 +283,10 @@ contextBridge.exposeInMainWorld('api', {
     getConstraintRuleDetail: (ruleId: number) => ipcRenderer.invoke('rule:getConstraintRuleDetail', ruleId),
     updateConstraintRule: (ruleId: number, data: unknown) => ipcRenderer.invoke('rule:updateConstraintRule', ruleId, data),
     deleteConstraintRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteConstraintRule', ruleId, capabilityToken),
+    // V5.3 E1 表达式约束规则（规则引擎 2.0）：list/save 免 token，delete 需 Capability 二次确认
+    listExpressionRules: (processCode?: string | null) => ipcRenderer.invoke('rule:listExpressionRules', processCode),
+    saveExpressionRule: (input: unknown) => ipcRenderer.invoke('rule:saveExpressionRule', input),
+    deleteExpressionRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteExpressionRule', ruleId, capabilityToken),
     confirmDraftRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:confirmDraftRule', ruleId, capabilityToken),
     ignoreDraftRule: (ruleId: number) => ipcRenderer.invoke('rule:ignoreDraftRule', ruleId),
     countDraftRules: () => ipcRenderer.invoke('rule:countDraftRules'),

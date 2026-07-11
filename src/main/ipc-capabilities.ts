@@ -71,6 +71,7 @@ export const HIGH_RISK_OPS = new Set([
   'rule:deleteConstraintRule', // 问题#9：删除约束规则（影响规则引擎拦截，需二次确认）
   'rule:confirmDraftRule',     // P5-3：确认激活驳回沉淀草稿规则（激活后影响规则拦截）
   'rule:deleteExpertExperience', // 问题#12：删除专家经验（影响经验复用与建议生成，需二次确认）
+  'rule:deleteExpressionRule',   // V5.3 E1：删除表达式约束规则（影响规则引擎双道拦截，需二次确认）
   'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
   'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
   'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）

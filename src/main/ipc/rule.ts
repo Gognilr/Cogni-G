@@ -6,6 +6,7 @@ import { ruleRepository } from '../../repositories/rule-repository';
 import { recommendationRepository } from '../../repositories/recommendation-repository';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { ruleEngineService } from '../../services/rule-engine-service';
+import { expressionRuleService } from '../../services/expression-rule-service';
 import { closedLoopService } from '../../services/closed-loop-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
@@ -214,6 +215,36 @@ export function registerRuleHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('rule:deleteCaseReview', (_event, caseId: number) => {
     return ruleRepository.deleteCaseReview(caseId);
+  });
+
+  // ── V5.3 E1 表达式约束规则 CRUD（规则引擎 2.0，跨字段关系）──────────────────
+  // list/save 无 token（对齐 createConstraintRule/updateConstraintRule 同级别）；
+  // delete 需 Capability Token 二次确认（对齐 deleteConstraintRule）。
+  ipcMain.handle('rule:listExpressionRules', (_event, processCode?: string | null) => {
+    try {
+      return ipcOk(expressionRuleService.list(processCode));
+    } catch (e) {
+      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('rule:saveExpressionRule', (_event, input: any) => {
+    try {
+      const view = expressionRuleService.save(input);
+      auditRepository.writeAuditLog({ action_code: input?.id ? 'EXPRESSION_RULE_UPDATED' : 'EXPRESSION_RULE_CREATED', action_target_type: 'expression_rule', action_target_id: view.id, operator_name: '操作员', detail_json: JSON.stringify({ id: view.id, name: view.name, severity: view.severity, process_code: view.process_code }) });
+      return ipcOk(view);
+    } catch (e) {
+      return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('rule:deleteExpressionRule', (_event, ruleId: number, capabilityToken?: string) => {
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'rule:deleteExpressionRule', { targetType: 'expression_rule', targetId: ruleId });
+    if (capErr) return capErr;
+    const ok = expressionRuleService.delete(ruleId);
+    if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的表达式约束规则`);
+    auditRepository.writeAuditLog({ action_code: 'EXPRESSION_RULE_DELETED', action_target_type: 'expression_rule', action_target_id: ruleId, operator_name: '操作员', detail_json: JSON.stringify({ ruleId }) });
+    return ipcOk({ deleted: true });
   });
 
   ipcMain.handle('rule:checkMLOutput', (_event, taskId: number, mlPrediction: any) => {
