@@ -792,7 +792,7 @@ async function renderStorageMaintenanceTab() {
         '</div>' +
       '</div>' +
       '<div style="margin-top:14px;padding:10px 14px;background:var(--bg-secondary);border-radius:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        '<b>' + t('归档策略') + '</b>' + t('：超过 ') + '<b>' + st.archiveCutoffDays + t(' 天') + '</b>' + t('的审计日志迁移至独立归档库；') +
+        '<b>' + t('归档策略') + '</b>' + t('：超过 ') + '<b>' + escapeHtml(st.archiveCutoffDays) + t(' 天') + '</b>' + t('的审计日志迁移至独立归档库；') +
         t('WAL 文件超 ') + '<b>100MB</b>' + t(' 自动 TRUNCATE checkpoint；碎片率超 ') + '<b>20%</b>' + t(' 时每周执行一次 VACUUM。此面板为只读监控，维护由后台定时任务自动完成。') +
       '</div>' +
     '</div>' +

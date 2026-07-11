@@ -616,8 +616,8 @@ async function _loadIndustrialLimitsTable() {
       return '<tr' + rowStyle + '>' +
         '<td class="mono-num text-xs" style="color:var(--accent)">' + escapeHtml(row.param_code) + '</td>' +
         '<td>' + escapeHtml(row.param_name) + '</td>' +
-        '<td class="mono-num" style="text-align:right">' + row.min_value + '</td>' +
-        '<td class="mono-num" style="text-align:right">' + row.max_value + '</td>' +
+        '<td class="mono-num" style="text-align:right">' + escapeHtml(row.min_value) + '</td>' +
+        '<td class="mono-num" style="text-align:right">' + escapeHtml(row.max_value) + '</td>' +
         '<td class="mono-num" style="text-align:right;color:var(--text-secondary)">' + meanV + '</td>' +
         '<td class="mono-num" style="text-align:right;color:var(--text-muted)">' + halfRange + '</td>' +
         '<td>' + escapeHtml(row.unit || '—') + '</td>' +
@@ -638,7 +638,7 @@ async function _loadIndustrialLimitsTable() {
           return escapeHtml(r.param_name || '');
         } },
         { key: '_range', label: t('上 / 下限'), numeric: false, render: function(r) {
-          return '<span class="mono-num" style="font-size:calc(12px * var(--font-scale))">' + r.min_value + '<span style="color:var(--text-muted);margin:0 4px">~</span>' + r.max_value + '</span>';
+          return '<span class="mono-num" style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.min_value) + '<span style="color:var(--text-muted);margin:0 4px">~</span>' + escapeHtml(r.max_value) + '</span>';
         } },
         { key: 'unit', label: t('单位'), render: function(r) { return escapeHtml(r.unit || '—'); } },
         { key: 'enabled', label: t('状态'), align: 'center', render: function(r) {

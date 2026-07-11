@@ -153,13 +153,13 @@ function renderPromptTemplateDetail() {
         if (wr.call_count === 0) {
           winRateHtml = '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale))">' + window.t('暂无调用') + '</span>';
         } else if (wr.win_rate === null) {
-          winRateHtml = '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale))">' + window.t('样本不足（') + wr.call_count + '）</span>';
+          winRateHtml = '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale))">' + window.t('样本不足（') + escapeHtml(wr.call_count) + '）</span>';
         } else {
           var wrColor = wr.win_rate >= 70 ? 'var(--success)' : (wr.win_rate >= 40 ? 'var(--warning)' : 'var(--danger)');
           winRateHtml = '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + window.t('采纳率 ') + '</span>' +
-            '<b style="color:' + wrColor + ';font-size:calc(11px * var(--font-scale))">' + wr.win_rate + '%</b>' +
+            '<b style="color:' + wrColor + ';font-size:calc(11px * var(--font-scale))">' + escapeHtml(wr.win_rate) + '%</b>' +
             '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale))"> · ' + wr.call_count + window.t('条') +
-            (wr.avg_confidence !== null ? window.t(' · 置信度 ') + wr.avg_confidence + '%' : '') + '</span>';
+            (wr.avg_confidence !== null ? window.t(' · 置信度 ') + escapeHtml(wr.avg_confidence) + '%' : '') + '</span>';
         }
       }
       html += '<div class="version-list-item' + (v.is_system_seed ? ' seed' : '') + '">' +
@@ -269,7 +269,7 @@ window.showPromptVersionDiff = async function(templateCode, vA, vB) {
       var textB = dataB[s.key] || '';
       if (!textA && !textB) return;
       anyDiff = true;
-      body += '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);padding:8px 0 4px">' + s.label + '</div>';
+      body += '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);padding:8px 0 4px">' + escapeHtml(s.label) + '</div>';
       body += renderLineDiff(textA, textB);
     });
     if (!anyDiff) body += '<div class="empty-state"><p>' + t('两版本内容完全相同') + '</p></div>';

@@ -164,39 +164,38 @@
 /* 问题#2：冷启动主题预判——index.html 内联脚本给 <html> 加 .light-theme-pre，
    让根背景在 body 主题类生效前就是亮色，配合主进程同色 backgroundColor 杜绝亮色用户的深色闪屏。
    深色为默认，无需 pre 规则（原生底色与 body 皆深色）。 */
-html.light-theme-pre { background: #EDF1F6; }
+html.light-theme-pre { background: #EFECE6; }
 
 .light-theme {
   /* 向后兼容别名 */
-  /* 亮主题降白（2026-06-27）：卡片/侧栏/顶栏从纯白 #fff 降到柔和近白 #F8FAFC，
-     画布略压深，纯白只保留给悬浮层（--color-bg-elevated）；--bg-hover 保留微深底纹以可见。 */
-  --bg-primary: #EDF1F6;
-  --bg-secondary: #F8FAFC;
-  --bg-tertiary: #e8edf2;
-  --bg-card: #F8FAFC;
-  --bg-hover: #e2e8f0;
-  --text-primary: #1a2332;
-  --text-secondary: #4a6580;
-  --text-muted: #7a94b0;
+  /* T1 暖灰降白：以象牙暖灰建立层级，避免大面积冷白/纯白造成视觉刺激。
+     字体、工业蓝交互色和安全状态色保持不变。 */
+  --bg-primary: #EFECE6;
+  --bg-secondary: #F5F3EE;
+  --bg-tertiary: #E9E5DD;
+  --bg-card: #F5F3EE;
+  --bg-hover: #E2DED5;
+  --text-primary: #1D1B16;
+  --text-secondary: #4F4A42;
+  --text-muted: #6F685D;
   --accent: #0288d1;
   --accent-hover: #0277bd;
   --accent-translucent: rgba(2,136,209,0.12);
   --success: #059669;
   --warning: #d97706;
   --danger: #dc2626;
-  --border: #c8d6e5;
-  --border-light: #dfe6ed;
+  --border: #CFC7BB;
+  --border-light: #DDD7CE;
   --shadow: 0 2px 8px rgba(0,0,0,0.1);
   /* DR-5：永久设计令牌（亮色主题覆盖） */
-  /* 亮主题降白（2026-06-27）：base 与 --bg-primary 统一；surface 降近白；elevated 提到纯白（方向修正：悬浮层应最亮） */
-  --color-bg-base:     #EDF1F6;
-  --color-bg-surface:  #F8FAFC;
-  --color-bg-elevated: #FFFFFF;
-  --color-border-subtle: rgba(0,0,0,0.04);
-  --color-border-base:   rgba(0,0,0,0.10);
-  --color-text-primary: #1a2332;
-  --color-text-regular: #4a6580;
-  --color-text-muted:   #7a94b0;
+  --color-bg-base:     #EFECE6;
+  --color-bg-surface:  #F5F3EE;
+  --color-bg-elevated: #FBFAF7;
+  --color-border-subtle: rgba(29,27,22,0.06);
+  --color-border-base:   rgba(29,27,22,0.14);
+  --color-text-primary: #1D1B16;
+  --color-text-regular: #4F4A42;
+  --color-text-muted:   #6F685D;
   --color-status-safe:     #059669;
   --color-status-warning:  #d97706;
   --color-status-critical: #dc2626;
@@ -208,18 +207,18 @@ html.light-theme-pre { background: #EDF1F6; }
   --elev-2: 0 4px 14px rgba(0,0,0,.10);
   --elev-3: 0 14px 34px rgba(0,0,0,.14);
   /* ── 登录/锁屏页专用 token（亮色主题）── */
-  --auth-bg-color:       #F4F6FA;
+  --auth-bg-color:       #EFECE6;
   --auth-grid-color:     rgba(5, 150, 105, 0.10);
   --auth-glow-color:     rgba(5, 150, 105, 0.06);
-  --auth-card-bg:        rgba(255, 255, 255, 0.92);
+  --auth-card-bg:        rgba(251, 250, 247, 0.94);
   --auth-card-border:    rgba(5, 150, 105, 0.28);
   --auth-card-shadow:    0 16px 48px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.06);
   --auth-input-bg:       rgba(0, 0, 0, 0.04);
   --auth-input-border:   rgba(5, 150, 105, 0.28);
   --auth-focus-border:   rgba(5, 150, 105, 0.70);
   --auth-focus-ring:     rgba(5, 150, 105, 0.12);
-  --auth-text-muted:     rgba(74, 101, 128, 0.90);
-  --auth-placeholder:    rgba(122, 148, 176, 0.65);
+  --auth-text-muted:     rgba(79, 74, 66, 0.90);
+  --auth-placeholder:    rgba(111, 104, 93, 0.68);
 }
 
 .eye-care-theme {
@@ -286,7 +285,7 @@ html.light-theme-pre { background: #EDF1F6; }
 
 /* ── 亮色主题侧边栏覆盖（覆盖下方 professional nav 块的深色硬编码）── */
 .light-theme .sidebar {
-  background: linear-gradient(180deg, #f7faff 0%, #edf2fa 100%);
+  background: linear-gradient(180deg, #FBFAF7 0%, #F1EEE7 100%);
   border-right-color: var(--border);
   box-shadow: 4px 0 12px rgba(0,0,0,0.07);
 }
@@ -296,7 +295,7 @@ html.light-theme-pre { background: #EDF1F6; }
 }
 .light-theme .brand-logo-box {
   /* UI-3 light-theme 覆盖：SVG 使用亮色背景，颜色令牌已通过 CSS 变量自适应 */
-  background: var(--color-bg-elevated, #EDF1F7);
+  background: var(--color-bg-elevated, #FBFAF7);
   box-shadow: 0 2px 6px rgba(0,0,0,0.06);
 }
 .light-theme .brand-name { color: var(--text-primary); }
@@ -314,12 +313,12 @@ html.light-theme-pre { background: #EDF1F6; }
   color: var(--text-primary);
 }
 .light-theme .nav-item.active {
-  background: rgba(59,130,246,0.08);
-  color: #2563EB;
-  border-left-color: #2563EB;
+  background: var(--accent-translucent);
+  color: var(--accent);
+  border-left-color: var(--accent);
 }
 .light-theme .nav-item.active .nav-icon {
-  filter: drop-shadow(0 0 5px rgba(59,130,246,0.4));
+  filter: drop-shadow(0 0 5px rgba(2,136,209,0.32));
 }
 .light-theme .sidebar-footer {
   border-top-color: var(--border);
@@ -4837,14 +4836,14 @@ html[lang="en"] .sidebar-brand-text {
 
 /* ── 骨架屏（亮色渐变）── */
 .light-theme .skeleton {
-  background: linear-gradient(90deg, #e8edf2 25%, #f0f4f8 50%, #e8edf2 75%);
+  background: linear-gradient(90deg, #E9E5DD 25%, #F5F3EE 50%, #E9E5DD 75%);
   background-size: 200% 100%;
   animation: gw-shimmer 1.8s ease-in-out infinite;
 }
 
 /* ── Toast ── */
 .light-theme .gw-toast {
-  background: #ffffff;
+  background: var(--color-bg-elevated);
   border-color: var(--color-border-base);
   color: var(--color-text-primary);
   box-shadow: 0 10px 25px rgba(0,0,0,0.12);

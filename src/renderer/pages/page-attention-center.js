@@ -61,7 +61,7 @@ window.openAttentionPopup = async function(evt) {
 function _attnPopupRowHtml(f) {
   var sev = _ATTN_SEV[f.severity] || _ATTN_SEV.medium;
   return '<div class="attn-popup-row" onclick="closeModal();_attnGoto(' + parseInt(String(f.taskId), 10) + ')">' +
-    '<span class="gw-tag ' + sev.tag + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
+    '<span class="gw-tag ' + escapeHtml(sev.tag) + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
     '<div class="attn-popup-main">' +
       '<div class="attn-popup-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
       '<div class="attn-popup-sub txt-1line"><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' +
@@ -114,7 +114,7 @@ async function _renderAttentionList() {
       '<label class="attn-muted-toggle" title="' + escapeHtml(t('显示已静默的发现')) + '">' +
         '<input type="checkbox"' + (_attnFilter.showMuted ? ' checked' : '') +
         ' onchange="_attnFilter.showMuted=this.checked;_renderAttentionList()"> ' +
-        escapeHtml(t('显示静默')) + (counts.muted ? ' (' + counts.muted + ')' : '') + '</label>',
+        escapeHtml(t('显示静默')) + (counts.muted ? ' (' + escapeHtml(String(counts.muted)) + ')' : '') + '</label>',
     ];
     host2.innerHTML = gwToolbar({
       subtitle: t('任务派生 · 按严重度排序 · 非实时快照'),
@@ -159,7 +159,7 @@ function _attnRowHtml(f) {
 
   // 动作按钮（克制的色调按钮；一键前往为主操作）
   var btns = [];
-  btns.push('<button class="btn btn-outline btn-sm" onclick="_attnGoto(' + f.taskId + ')">' + escapeHtml(t('前往决策')) + '</button>');
+  btns.push('<button class="btn btn-outline btn-sm" onclick="_attnGoto(' + Number.parseInt(String(f.taskId), 10) + ')">' + escapeHtml(t('前往决策')) + '</button>');
   if (muted || acked) {
     btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>');
   } else {
@@ -168,8 +168,8 @@ function _attnRowHtml(f) {
     btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
   }
 
-  return '<div class="attn-row attn-sev-' + f.severity + (muted || acked ? ' is-resolved' : '') + '">' +
-    '<span class="gw-tag ' + sev.tag + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
+  return '<div class="attn-row attn-sev-' + escapeHtml(f.severity) + (muted || acked ? ' is-resolved' : '') + '">' +
+    '<span class="gw-tag ' + escapeHtml(sev.tag) + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
     '<div class="attn-main" style="cursor:pointer" title="' + escapeHtml(t('查看详情')) + '" onclick="event.stopPropagation();_attnOpenDrawer(\'' + gwOnArg(key) + '\')">' +
       '<div class="attn-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
       '<div class="attn-sub txt-1line"><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' +
@@ -187,7 +187,7 @@ function _attnOpenDrawer(findingKey) {
   if (!f || !window.gwDrawer) return;
   var sev = _ATTN_SEV[f.severity] || _ATTN_SEV.medium;
   var body =
-    '<div class="attn-drawer-sev"><span class="gw-tag ' + sev.tag + '">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span></div>' +
+    '<div class="attn-drawer-sev"><span class="gw-tag ' + escapeHtml(sev.tag) + '">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span></div>' +
     '<p class="attn-drawer-title">' + escapeHtml(t(f.title)) + '</p>' +
     '<dl class="attn-drawer-meta">' +
       '<dt>' + escapeHtml(t('任务')) + '</dt><dd><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' + escapeHtml(f.taskName || '') + '</dd>' +
@@ -196,7 +196,7 @@ function _attnOpenDrawer(findingKey) {
       (f.ackUserName ? '<dt>' + escapeHtml(t('认领人')) + '</dt><dd>' + escapeHtml(f.ackUserName) + '</dd>' : '') +
     '</dl>';
   var actions =
-    '<button class="btn btn-outline" onclick="_attnGoto(' + f.taskId + ')">' + escapeHtml(t('前往决策')) + '</button>' +
+    '<button class="btn btn-outline" onclick="_attnGoto(' + Number.parseInt(String(f.taskId), 10) + ')">' + escapeHtml(t('前往决策')) + '</button>' +
     (f.ackState === 'muted' || f.ackState === 'acknowledged'
       ? '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>'
       : '<button class="btn btn-success" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>' +

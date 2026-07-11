@@ -1126,7 +1126,7 @@ window.showFeedbackModal = async function(taskId) {
       var rows = Object.keys(_fbPredTargets).map(function(fc) {
         var p = _fbPredTargets[fc];
         var rangeHint = (p.q10 != null && p.q90 != null)
-          ? '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale));margin-left:6px">[' + p.q10 + ', ' + p.q90 + ']</span>'
+          ? '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale));margin-left:6px">[' + escapeHtml(p.q10) + ', ' + escapeHtml(p.q90) + ']</span>'
           : '';
         var predStr = (p.pred != null) ? p.pred : '—';
         return '<tr>' +

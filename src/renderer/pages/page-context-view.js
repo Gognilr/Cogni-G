@@ -148,7 +148,7 @@ async function _buildOutboundPreflight(taskId) {
     var dz = (f.desensitized_value == null || f.desensitized_value === '') ? '—' : String(f.desensitized_value);
     return '<tr' + (f.level === 'P3' ? ' class="dz-row-plain"' : '') + '>' +
       '<td class="mono">' + escapeHtml(f.field_name || f.field_code || '') + '</td>' +
-      '<td><span class="dz-badge ' + d.cls + '" title="' + escapeHtml(t(d.desc)) + '">' + escapeHtml(f.level + ' · ' + t(d.label)) + '</span></td>' +
+      '<td><span class="dz-badge ' + escapeHtml(d.cls) + '" title="' + escapeHtml(t(d.desc)) + '">' + escapeHtml(f.level + ' · ' + t(d.label)) + '</span></td>' +
       '<td class="num">' + escapeHtml(orig) + '</td>' +
       '<td class="dz-arrow">' + icon('arrow-right', { size: 12 }) + '</td>' +
       '<td class="num">' + escapeHtml(dz) + '</td>' +
@@ -204,5 +204,4 @@ window.confirmOutboundPreflight = async function (taskId) {
     showToast(t('放行确认失败') + (e && e.message ? '：' + e.message : ''), 'error');
   }
 };
-
 

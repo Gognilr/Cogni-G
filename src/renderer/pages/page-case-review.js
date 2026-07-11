@@ -457,7 +457,7 @@ window.viewCaseDetail = async function(caseId) {
       '<div class="meta-item"><span class="label">' + t('案例名称') + '</span><span class="value">' + escapeHtml(c.case_name) + '</span></div>' +
       '<div class="meta-item"><span class="label">' + t('案例类型') + '</span><span class="value">' + escapeHtml(t(caseTypeLabels[c.case_type] || c.case_type)) + '</span></div>' +
       '<div class="meta-item"><span class="label">' + t('黄金案例') + '</span><span class="value">' + (c.golden_flag ? t('是') : t('否')) + '</span></div>' +
-      '<div class="meta-item"><span class="label">' + t('关联任务ID') + '</span><span class="value">' + c.linked_task_id + '</span></div>' +
+      '<div class="meta-item"><span class="label">' + t('关联任务ID') + '</span><span class="value">' + escapeHtml(c.linked_task_id) + '</span></div>' +
       '<div class="meta-item"><span class="label">' + t('已生成经验') + '</span><span class="value">' + (c.generated_experience_flag ? t('是') : t('否')) + '</span></div>' +
     '</div>';
     // 正文区为主体：复盘摘要置顶作为主体块；旧数据/手动创建数据缺失时给出明确说明，避免详情页留白。

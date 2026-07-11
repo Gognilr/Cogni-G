@@ -282,7 +282,7 @@ window.showCreateTaskModal = async function() {
         var hours = isoHoursDiff(c.started_at, null);
         var hoursLabel = hours != null ? (' · ' + t('已运行 {h} 小时', { h: hours })) : '';
         var optLabel = nodeLabel + ' · ' + cycleTypeLabel(c.cycle_type) + ' #' + (c.cycle_no != null ? c.cycle_no : '—') + hoursLabel;
-        return '<option value="' + c.cycle_id + '" data-started="' + escapeHtml(c.started_at) + '">' + escapeHtml(optLabel) + '</option>';
+        return '<option value="' + escapeHtml(c.cycle_id) + '" data-started="' + escapeHtml(c.started_at) + '">' + escapeHtml(optLabel) + '</option>';
       }).join('');
       cycleSectionHtml =
         '<div class="form-row">' +
@@ -609,7 +609,7 @@ window.viewTaskDetail = async function(taskId) {
           '<div class="detail-grid" style="margin-bottom:8px">' +
             '<div class="detail-item"><div class="label">' + window.t('k 值') + '</div><div class="value" style="font-size:calc(15px * var(--font-scale));font-weight:700;color:' + kColor + '">' + k + '</div></div>' +
             '<div class="detail-item"><div class="label">' + window.t('隐私等级') + '</div><div class="value" style="font-weight:600;color:' + kColor + '">' + kLabel + '</div></div>' +
-            '<div class="detail-item"><div class="label">' + window.t('脱敏字段总数') + '</div><div class="value">' + kaRes.total_fields + '</div></div>' +
+            '<div class="detail-item"><div class="label">' + window.t('脱敏字段总数') + '</div><div class="value">' + escapeHtml(kaRes.total_fields) + '</div></div>' +
             '<div class="detail-item"><div class="label">' + window.t('高风险字段') + '</div><div class="value" style="color:' + (kaRes.vulnerable_fields.length > 0 ? 'var(--danger)' : 'var(--success)') + '">' + window.t('{n} 个', { n: kaRes.vulnerable_fields.length }) + '</div></div>' +
           '</div>' +
           (kaRes.vulnerable_fields.length > 0
@@ -1576,10 +1576,10 @@ window.openReviewModal = async function(taskId) {
       html += '<div style="padding:12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:16px">' +
         '<div style="font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:6px">' + icon('chart', { size: 15 }) + t('偏差摘要') + '</div>' +
         '<div style="display:flex;gap:24px;font-size:calc(12px * var(--font-scale));margin-bottom:8px">' +
-          '<span>' + t('总建议：') + '<b>' + summary.total_recommendations + '</b></span>' +
-          '<span style="color:var(--success)">' + t('采纳：') + '<b>' + summary.accepted_count + '</b></span>' +
-          '<span style="color:var(--warning)">' + t('部分：') + '<b>' + summary.partially_accepted_count + '</b></span>' +
-          '<span style="color:var(--danger)">' + t('驳回：') + '<b>' + summary.rejected_count + '</b></span>' +
+          '<span>' + t('总建议：') + '<b>' + escapeHtml(summary.total_recommendations) + '</b></span>' +
+          '<span style="color:var(--success)">' + t('采纳：') + '<b>' + escapeHtml(summary.accepted_count) + '</b></span>' +
+          '<span style="color:var(--warning)">' + t('部分：') + '<b>' + escapeHtml(summary.partially_accepted_count) + '</b></span>' +
+          '<span style="color:var(--danger)">' + t('驳回：') + '<b>' + escapeHtml(summary.rejected_count) + '</b></span>' +
         '</div>' +
         '<p style="font-size:calc(12px * var(--font-scale));color:' + resultColor + '">' + escapeHtml(summary.overall_conclusion) + '</p>' +
         (summary.deviations.length > 0 ?

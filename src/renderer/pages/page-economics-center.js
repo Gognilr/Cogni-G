@@ -1164,7 +1164,7 @@ async function _econRenderSubstitution() {
 
   var itemOptions = rawItems.map(function (it) {
     return '<option value="' + escapeHtml(it.item_code) + '"' + (it.item_code === _econAltItemCode ? ' selected' : '') + '>' +
-      escapeHtml((it.name || it.item_code) + ' [' + it.item_code + ']') + '</option>';
+      escapeHtml((it.name || it.item_code) + ' [' + escapeHtml(it.item_code) + ']') + '</option>';
   }).join('');
 
   var rows = alternatives.length ? alternatives.map(function (alt) {
@@ -1374,7 +1374,7 @@ function _econQualityFieldOpts(selectedCode) {
   return '<option value="">' + escapeHtml(t('选择字段')) + '</option>' +
     _econQualityFieldsCache.map(function(f) {
       return '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === selectedCode ? ' selected' : '') + '>' +
-        escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
+        escapeHtml((f.field_name || f.field_code) + ' [' + escapeHtml(f.field_code) + ']') + '</option>';
     }).join('');
 }
 
@@ -1420,7 +1420,7 @@ window._econEditAlternative = async function (id) {
   var itemCode = alt ? alt.item_code : (_econAltItemCode || rawItems[0].item_code);
   var opts = rawItems.map(function (it) {
     return '<option value="' + escapeHtml(it.item_code) + '"' + (it.item_code === itemCode ? ' selected' : '') + '>' +
-      escapeHtml((it.name || it.item_code) + ' [' + it.item_code + ']') + '</option>';
+      escapeHtml((it.name || it.item_code) + ' [' + escapeHtml(it.item_code) + ']') + '</option>';
   }).join('');
   var quality = alt && alt.quality_json ? alt.quality_json : '';
   var qualityRowsHtml = _econQualityRows(quality);
@@ -1584,7 +1584,7 @@ async function _econRenderPrices() {
       '<td class="mono-num" style="text-align:right">' + escapeHtml(String(p.unit_price)) + '</td>' +
       '<td>' + escapeHtml(p.unit || '—') + '</td>' +
       (canEdit ? '<td style="text-align:right">' +
-        '<button class="gw-btn" onclick="_econEditPrice(' + JSON.stringify(p.item_code) + ',' + p.unit_price + ',' + JSON.stringify(p.unit || '') + ')">' + t('编辑') + '</button> ' +
+        '<button class="gw-btn" onclick="_econEditPrice(' + JSON.stringify(p.item_code) + ',' + escapeHtml(p.unit_price) + ',' + JSON.stringify(p.unit || '') + ')">' + t('编辑') + '</button> ' +
         '<button class="gw-btn danger" onclick="_econDeletePrice(' + JSON.stringify(p.item_code) + ')">' + t('删除') + '</button>' +
       '</td>' : '') +
       '</tr>';
@@ -1885,7 +1885,7 @@ window._econEditLink = function () {
       return;
     }
     var fieldOpts = fields.map(function (f) {
-      return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
+      return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code) + ' [' + escapeHtml(f.field_code) + ']') + '</option>';
     }).join('');
     var itemOpts = items.map(function (it) {
       return '<option value="' + escapeHtml(it.item_code) + '">' + escapeHtml(it.name + ' (' + t(ECON_ITEM_TYPES[it.item_type] || it.item_type) + ')') + '</option>';

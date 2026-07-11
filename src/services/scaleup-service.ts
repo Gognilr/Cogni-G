@@ -19,6 +19,10 @@
  * 可调设置键（settings）：
  *   scaleup_ci_k                 CI 放大系数 k（默认 0.5）
  *   scaleup_extrapolation_ratio  可信外推放大倍数上限（默认 10，超出强制 OOD 警示）
+ *   scaleup_ood_weight           失败概率合成 OOD 分量权重（默认 0.3）
+ *   scaleup_ci_weight            失败概率合成 CI 宽度分量半权系数（默认 0.5）
+ *   scaleup_verdict_caution_fp   失败概率判定阈值·caution（默认 0.1，需 < hold，否则整对回退默认）
+ *   scaleup_verdict_hold_fp      失败概率判定阈值·hold（默认 0.3，需 > caution，否则整对回退默认）
  */
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
@@ -211,6 +215,8 @@ export interface PiSimilarityEntry {
   to_value: number;
   ratio: number;
   conserved: boolean;
+  /** true=无量纲，参与 π 守恒判定；false=有量纲规模基准，仅展示放大比率，不计入守恒统计 */
+  judged: boolean;
 }
 export interface PiSimilarityReport {
   project_id: number;
@@ -696,6 +702,9 @@ export class ScaleupService {
     const sensitivity = Array.isArray(risk?.['sensitivity'])
       ? (risk!['sensitivity'] as Array<Record<string, unknown>>).slice(0, 3)
       : [];
+    let vCaution = settingNum('scaleup_verdict_caution_fp', 0.1);
+    let vHold = settingNum('scaleup_verdict_hold_fp', 0.3);
+    if (!(vCaution < vHold)) { vCaution = 0.1; vHold = 0.3; }
     return {
       project,
       level_completion: SCALEUP_LEVELS.map(level => ({
@@ -717,6 +726,7 @@ export class ScaleupService {
       } : null,
       pi_similarity: pi,
       sensitivity_top3: sensitivity,
+      verdict_thresholds: { caution: vCaution, hold: vHold },
       available: true,
     };
   }
@@ -753,11 +763,18 @@ export class ScaleupService {
         continue;
       }
       const ratio = this.roundRatio(bv / av);
-      const conserved = Math.abs(Math.log(ratio)) <= Math.log(1 + tolerance);
-      entries.push({ basis_key: key, dimension_key: dim, from_value: av, to_value: bv, ratio, conserved });
+      // 工程上只有无量纲准数才谈"守恒"；有量纲规模基准（如容积/处理量）放大时比值必然远离 1，
+      // 不应参与守恒判定，仅作展示用途。
+      const judged = dim === 'dimensionless';
+      const conserved = judged ? (Math.abs(Math.log(ratio)) <= Math.log(1 + tolerance)) : false;
+      entries.push({ basis_key: key, dimension_key: dim, from_value: av, to_value: bv, ratio, conserved, judged });
     }
-    const conservedCount = entries.filter(e => e.conserved).length;
-    const violatedCount = entries.length - conservedCount;
+    if (entries.some(e => !e.judged)) {
+      warnings.push('有量纲规模基准仅展示放大比率，不参与 π 守恒判定');
+    }
+    const judgedEntries = entries.filter(e => e.judged);
+    const conservedCount = judgedEntries.filter(e => e.conserved).length;
+    const violatedCount = judgedEntries.length - conservedCount;
     return {
       project_id: projectId,
       from_level: fromLevel,
@@ -766,7 +783,7 @@ export class ScaleupService {
       entries,
       conserved_count: conservedCount,
       violated_count: violatedCount,
-      conclusion: entries.length === 0 ? 'insufficient' : (violatedCount === 0 ? 'pass' : 'warn'),
+      conclusion: judgedEntries.length === 0 ? 'insufficient' : (violatedCount === 0 ? 'pass' : 'warn'),
       warnings,
     };
   }
@@ -912,10 +929,11 @@ export class ScaleupService {
 
     const avgRelWidth = relWidthN > 0 ? relWidthSum / relWidthN : 0;
     const ciComponent = Math.min(1, avgRelWidth);
-    const oodComponent = mlOod ? 0.3 : 0;
+    const ciWeight = Math.min(1, settingNum('scaleup_ci_weight', 0.5));
+    const oodComponent = mlOod ? Math.min(1, settingNum('scaleup_ood_weight', 0.3)) : 0;
     // 独立合成：任一因素抬升失败概率；CI 分量半权（宽区间是"不确定"而非"必失败"）
     const failureProbability = Math.round(Math.min(1, Math.max(0,
-      1 - (1 - maxTail) * (1 - 0.5 * ciComponent) * (1 - oodComponent)
+      1 - (1 - maxTail) * (1 - ciWeight * ciComponent) * (1 - oodComponent)
     )) * 10000) / 10000;
     if (maxTail > 0) failureBasis.push(`关键目标越界尾概率 ${(maxTail * 100).toFixed(1)}%`);
     if (ciComponent > 0) failureBasis.push(`平均相对 CI 宽度 ${(avgRelWidth * 100).toFixed(1)}%`);

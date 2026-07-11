@@ -169,7 +169,7 @@ function createWindow(): void {
     const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
     const themePref = (settingsRepository.get('theme') as string | null) || 'dark';
     const useLight = themePref === 'light' || (themePref === 'system' && !nativeTheme.shouldUseDarkColors);
-    _startupBg = useLight ? '#F4F6FA' : '#12151C'; // 亮色基底 / 深色基底（与 styles.css --color-bg-base 对齐）
+    _startupBg = useLight ? '#EFECE6' : '#12151C'; // 亮色暖灰基底 / 深色基底（与 styles.css --color-bg-base 对齐）
   } catch { /* DB 未就绪等情形：深色兜底，渲染层仍会异步应用真实主题 */ }
 
   mainWindow = new BrowserWindow({

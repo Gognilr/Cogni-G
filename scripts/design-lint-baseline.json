@@ -1,10 +1,10 @@
 {
   "version": 2,
-  "description": "2026-07-10 R3 migration complete — all H4 inline-event-string residuals cleared to 0. Each finding category and each file's H4 inline-event-string residual may only decrease unless this file is deliberately reviewed and updated.",
+  "description": "2026-07-11 renderer source-governance closure — font-size, hardcoded color, HTML interpolation, H4 inline-event-string and dynamic handler residuals are all 0. Any new finding is a regression unless this file is deliberately reviewed and updated.",
   "counts": {
-    "barePxFont": 46,
-    "hardcodedColor": 233,
-    "unescapedInterp": 159,
+    "barePxFont": 0,
+    "hardcodedColor": 0,
+    "unescapedInterp": 0,
     "inlineEventInterp": 0,
     "dynamicInlineHandler": 0
   },

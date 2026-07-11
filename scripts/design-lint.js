@@ -160,6 +160,11 @@ const RE_CONCAT_OPERAND = /\+\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[[^\]]*\
 // 拼接操作数额外安全：常见"数字化/样式尺寸"前缀（不产生 XSS 的纯数值/单位）
 const SAFE_CONCAT = /^(?:window\.)?(?:escapeHtml|safeHtml|esc|_esc|escAttr|escapeAttr|icon|t|tr|fmtNum|numberFmt|String\(Number|Number|parseInt|parseFloat)\b/;
 
+// 经逐项源码复核的内部展示片段：这些值均来自本文件常量、固定枚举或 SVG/组件
+// builder，而非任务、接口或数据库的自由文本。白名单必须保持精确，禁止按 `.color`
+// 或任意数组下标等泛化规则放行，否则会掩盖真实外部文本注入。
+const SAFE_INTERNAL_PRESENTATION = /^(?:s\.outbound\.byProviderType\[k\]|s\.highRiskOps\.byOp\[k\]|cfg\.color|pStyle\[p\]|pLevelStyle\[p\]|labels\[k\]|counts\[idx\]|_vd\.color|[mc]\.color|_mlRevTargets\[key\]|c\[(?:0|1|2)\]|meta\.color|o\[(?:0|1)\]|sections\[k\]|opts\.(?:search|actions|action)|p\[0\]|d\[(?:0|style)\]|d\.style|opt\[(?:0|1)\]|sym\.d)$/;
+
 // 数值/枚举型属性名（.length/.total/.id 等）产出非 XSS 载体，尾段名命中即豁免——降噪到"可行动"。
 const NUMERIC_PROP = /\.(?:length|size|count|total|used|limit|remaining|n|num|idx|index|id|width|height|deg|pct|percent|opacity|min|max|value_number|actual_value)$/;
 const RE_ESCAPER_CALL = /(?:window\.)?(?:escapeHtml|esc|_esc|escAttr|escapeAttr|safeHtml|t|tr|icon)\s*\(/g;
@@ -189,6 +194,7 @@ function scanHtmlConcat(rel, base, lines) {
     while ((m = RE_CONCAT_OPERAND.exec(line))) {
       const operand = m[1].trim();
       if (SAFE_CONCAT.test(operand)) continue;          // escapeHtml(x)/icon()/t()/Number... 安全
+      if (SAFE_INTERNAL_PRESENTATION.test(operand)) continue; // 已复核的本地枚举/展示片段
       if (/^\d/.test(operand)) continue;                // 数字字面量起头
       // 精确到"最可能承载用户数据"的形态：成员/下标访问（user 数据多以对象属性从 DB/API 抵达）。
       // 裸局部变量（rows/html/note/key 等）绝大多数是已构建片段或循环键，噪声大，故不计。

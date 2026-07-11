@@ -243,6 +243,13 @@ export function seedFieldTypeDimensions(database: Database.Database): void {
       ['catalyst_amount',    1,  0,  0, 0, 0],   // 质量 M
       ['solvent_volume',     0,  3,  0, 0, 0],   // 体积 L³
       ['energy_consumption', 1,  2, -2, 0, 0],   // 能量 M L² T⁻²
+      // U1b（2026-07-11）：补齐 scaleup 规模基准键经 inferStandardTypeFromBasisKey 推断的
+      // 标准量纲（volume_m3→volume / geom_ratio→ratio / area→area / residence_time→time），
+      // 否则 π 相似校核对 UI 四个标准键恒判"未登记量纲"→ 结论恒为数据不足。
+      ['volume',             0,  3,  0, 0, 0],   // 体积 L³
+      ['area',               0,  2,  0, 0, 0],   // 面积 L²
+      ['time',               0,  0,  1, 0, 0],   // 时间 T
+      ['ratio',              0,  0,  0, 0, 1],   // 几何比/无量纲比率
       // 纯无量纲量（百分比/比率/计数）
       ['concentration',      0,  0,  0, 0, 1],
       ['purity',             0,  0,  0, 0, 1],

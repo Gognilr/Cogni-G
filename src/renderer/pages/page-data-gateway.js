@@ -312,7 +312,7 @@ function _dgRenderReport(rep) {
           escapeHtml(t('未映射位号 {n} 个（行已暂存，不丢弃）', { n: rep.unmappedTags.length })) + '</div>' +
         '<div style="margin-top:4px">' + tags + (rep.unmappedTags.length > 30 ? ' …' : '') + '</div>' +
         '<button class="gw-btn" style="margin-top:6px" onclick="dgSwitchTab(\'mapping\')">' + escapeHtml(t('去补录映射')) + '</button>' +
-        '<button class="gw-btn" style="margin-top:6px;margin-left:6px" onclick="dgReprocessUnmapped(' + rep.batchId + ')">' + escapeHtml(t('仅重跑映射（补录后）')) + '</button>' +
+        '<button class="gw-btn" style="margin-top:6px;margin-left:6px" onclick="dgReprocessUnmapped(' + escapeHtml(rep.batchId) + ')">' + escapeHtml(t('仅重跑映射（补录后）')) + '</button>' +
       '</div>';
   }
   var badHtml = '';
@@ -327,9 +327,9 @@ function _dgRenderReport(rep) {
     '<div style="border:1px solid var(--success,var(--color-legacy-16a34a));border-radius:6px;padding:12px;margin-bottom:12px">' +
       '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));color:var(--success,var(--color-legacy-16a34a))">' + escapeHtml(t('导入完成（批次 #{id}）', { id: rep.batchId })) + '</div>' +
       '<div style="display:flex;gap:18px;margin-top:8px;font-size:calc(12px * var(--font-scale));flex-wrap:wrap">' +
-        '<span>' + escapeHtml(t('数据行')) + ': <strong class="mono">' + rep.totalDataRows + '</strong></span>' +
-        '<span>' + escapeHtml(t('入库样本点')) + ': <strong class="mono">' + rep.insertedSamples + '</strong></span>' +
-        '<span>' + escapeHtml(t('重复跳过')) + ': <strong class="mono">' + rep.duplicateSamples + '</strong></span>' +
+        '<span>' + escapeHtml(t('数据行')) + ': <strong class="mono">' + escapeHtml(rep.totalDataRows) + '</strong></span>' +
+        '<span>' + escapeHtml(t('入库样本点')) + ': <strong class="mono">' + escapeHtml(rep.insertedSamples) + '</strong></span>' +
+        '<span>' + escapeHtml(t('重复跳过')) + ': <strong class="mono">' + escapeHtml(rep.duplicateSamples) + '</strong></span>' +
         '<span>' + escapeHtml(t('时间范围')) + ': <span class="mono">' + escapeHtml((rep.timeFrom || '-') + ' ~ ' + (rep.timeTo || '-')) + '</span></span>' +
         // P2-02：数据质量评分（映射覆盖率 × 行有效率），颜色随分高低
         (function () {
@@ -367,16 +367,16 @@ async function _dgLoadBatches() {
   }
   var rows = batches.map(function (b) {
     return '<tr>' +
-      '<td class="mono">#' + b.batch_id + '</td>' +
+      '<td class="mono">#' + escapeHtml(b.batch_id) + '</td>' +
       '<td>' + escapeHtml(b.file_name) + '</td>' +
-      '<td class="mono">' + b.sample_count + '</td>' +
-      '<td class="mono">' + b.unmapped_count + '</td>' +
+      '<td class="mono">' + escapeHtml(b.sample_count) + '</td>' +
+      '<td class="mono">' + escapeHtml(b.unmapped_count) + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml((b.time_from || '-') + '<br>~ ' + (b.time_to || '-')).replace('&lt;br&gt;', '<br>') + '</td>' +
       '<td><span class="gw-tag ' + (b.status === 'processed' ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(b.status === 'processed' ? t('已识别稳态') : t('已导入')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
-        '<button class="gw-btn" onclick="dgGotoSteady(' + b.batch_id + ')">' + escapeHtml(t('识别稳态窗')) + '</button> ' +
-        (b.unmapped_count > 0 ? '<button class="gw-btn" onclick="dgReprocessUnmapped(' + b.batch_id + ')">' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
-        '<button class="gw-btn" onclick="dgDeleteBatch(' + b.batch_id + ')" style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn" onclick="dgGotoSteady(' + escapeHtml(b.batch_id) + ')">' + escapeHtml(t('识别稳态窗')) + '</button> ' +
+        (b.unmapped_count > 0 ? '<button class="gw-btn" onclick="dgReprocessUnmapped(' + escapeHtml(b.batch_id) + ')">' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
+        '<button class="gw-btn" onclick="dgDeleteBatch(' + escapeHtml(b.batch_id) + ')" style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
@@ -563,7 +563,7 @@ async function _dgLoadMappingTemplates() {
       return '<tr><td>' + escapeHtml(row.template_name) + '</td><td class="mono">' + escapeHtml(row.process_code || t('通用')) + '</td>' +
         '<td class="mono">' + escapeHtml(String(row.header_sig || '').slice(0, 12)) + '</td>' +
         '<td>' + (row.enabled ? '<span class="gw-tag success">' + t('启用') + '</span>' : '<span class="gw-tag">' + t('停用') + '</span>') + '</td>' +
-        '<td>' + (row.enabled ? '<button class="gw-btn" onclick="dgDisableMappingTemplate(' + row.template_id + ')">' + t('停用') + '</button>' : '-') + '</td></tr>';
+        '<td>' + (row.enabled ? '<button class="gw-btn" onclick="dgDisableMappingTemplate(' + escapeHtml(row.template_id) + ')">' + t('停用') + '</button>' : '-') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
 }
 
@@ -604,7 +604,7 @@ window._dgRenderMappingList = function _dgRenderMappingList(el, maps) {
     return '<tr data-fieldcode="' + escapeHtml(m.field_code) + '">' +
       '<td class="mono">' + escapeHtml(m.tag_name) + '</td>' +
       '<td>' + escapeHtml(fd ? fd.field_name : '') + ' <span class="mono" style="color:var(--text-secondary)">' + escapeHtml(m.field_code) + '</span></td>' +
-      '<td class="mono">' + m.scale_factor + ' / ' + m.offset_value + '</td>' +
+      '<td class="mono">' + escapeHtml(m.scale_factor) + ' / ' + escapeHtml(m.offset_value) + '</td>' +
       '<td><span class="gw-tag ' + (m.enabled ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(m.enabled ? t('启用') : t('禁用')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
         '<button class="gw-btn" onclick="dgToggleMapping(' + m.id + ')">' + escapeHtml(m.enabled ? t('禁用') : t('启用')) + '</button> ' +
@@ -728,7 +728,7 @@ async function _dgRenderSteadyTab() {
   var batches = (br && br.ok && br.data) ? br.data : [];
   var pre = window._dgSteadyBatchId || (batches.length > 0 ? batches[0].batch_id : null);
   var batchOpts = batches.map(function (b) {
-    return '<option value="' + b.batch_id + '" ' + (b.batch_id === pre ? 'selected' : '') + '>#' + b.batch_id + ' · ' + escapeHtml(b.file_name) + ' (' + b.sample_count + ')</option>';
+    return '<option value="' + escapeHtml(b.batch_id) + '" ' + (b.batch_id === pre ? 'selected' : '') + '>#' + escapeHtml(b.batch_id) + ' · ' + escapeHtml(b.file_name) + ' (' + escapeHtml(b.sample_count) + ')</option>';
   }).join('');
   // 参数（读 app_settings 持久值）
   var sr = await window.api.setting.getAll();
@@ -914,11 +914,11 @@ async function _dgLoadWindows() {
     }).join('  ');
     if (codes.length > 4) summary += '  …(' + codes.length + ')';
     return '<tr>' +
-      '<td>' + (w.status === 'candidate' ? '<input type="checkbox" class="dg-win-cb" value="' + w.window_id + '">' : '') + '</td>' +
-      '<td class="mono">#' + w.window_id + '</td>' +
+      '<td>' + (w.status === 'candidate' ? '<input type="checkbox" class="dg-win-cb" value="' + escapeHtml(w.window_id) + '">' : '') + '</td>' +
+      '<td class="mono">#' + escapeHtml(w.window_id) + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(w.win_start.replace('T', ' ') + '<br>~ ' + w.win_end.replace('T', ' ')).replace('&lt;br&gt;', '<br>') + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(summary) + '</td>' +
-      '<td>' + statusTag(w.status) + (w.task_id ? ' <span class="mono" style="font-size:calc(11px * var(--font-scale))">task#' + w.task_id + '</span>' : '') + '</td>' +
+      '<td>' + statusTag(w.status) + (w.task_id ? ' <span class="mono" style="font-size:calc(11px * var(--font-scale))">task#' + escapeHtml(w.task_id) + '</span>' : '') + '</td>' +
     '</tr>';
   }).join('');
   el.innerHTML =
@@ -984,7 +984,7 @@ async function _dgRenderBrowseTab() {
   }
   var opts = fields.map(function (f) {
     return '<option value="' + escapeHtml(f.field_code) + '" data-from="' + escapeHtml(f.time_from) + '" data-to="' + escapeHtml(f.time_to) + '">' +
-      escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ') · ' + f.sample_count + ' ' + t('点')) + '</option>';
+      escapeHtml((f.field_name || f.field_code) + ' (' + escapeHtml(f.field_code) + ') · ' + escapeHtml(f.sample_count) + ' ' + t('点')) + '</option>';
   }).join('');
   el.innerHTML =
     _dgIntroCard({
@@ -1271,7 +1271,7 @@ async function _dgRenderViolationTab() {
   var fieldOpts = '<option value="">' + escapeHtml(t('全部字段（首次可先全量扫描）')) + '</option>' +
     fields.map(function (f) {
       return '<option value="' + escapeHtml(f.field_code) + '">' +
-        escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ')') + '</option>';
+        escapeHtml((f.field_name || f.field_code) + ' (' + escapeHtml(f.field_code) + ')') + '</option>';
     }).join('');
 
   el.innerHTML =
@@ -1364,8 +1364,8 @@ function _dgRenderViolationResults() {
       '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
       '<td><span class="gw-tag" style="background:' + badgeColor + ';color:var(--color-legacy-fff)">' + escapeHtml(badge) + '</span></td>' +
-      '<td class="mono">' + rep.violation_count + '</td>' +
-      '<td class="mono">' + rep.violation_duration_mins + ' min</td>' +
+      '<td class="mono">' + escapeHtml(rep.violation_count) + '</td>' +
+      '<td class="mono">' + escapeHtml(rep.violation_duration_mins) + ' min</td>' +
       '<td class="mono">' + (rep.max_deviation > 0 ? '±' + rep.max_deviation : '—') + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
       '<td>' + rep.segments.length + ' ' + t('段') + '</td>' +
     '</tr>';
@@ -1405,7 +1405,7 @@ window.dgVioShowDetail = function (fieldCode) {
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(seg.start.replace('T', ' ').slice(0, 19)) + '</td>' +
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(seg.end.replace('T', ' ').slice(0, 19)) + '</td>' +
       '<td class="mono">' + durMin + ' min</td>' +
-      '<td class="mono">' + seg.sample_count + '</td>' +
+      '<td class="mono">' + escapeHtml(seg.sample_count) + '</td>' +
       '<td class="mono">' + seg.max_val.toPrecision(5) + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
       '<td class="mono" style="color:' + color + '">±' + seg.max_deviation.toPrecision(4) + '</td>' +
     '</tr>';
@@ -1416,7 +1416,7 @@ window.dgVioShowDetail = function (fieldCode) {
       escapeHtml((rep.field_name || rep.field_code) + t(' 越限段明细')) +
       (rep.unit ? ' <span style="font-weight:400;color:var(--text-secondary)">[' + escapeHtml(rep.unit) + ']' +
         (rep.safe_min != null ? t('  安全区间: [') + rep.safe_min + ', ' + rep.safe_max + ']' : '') +
-        (rep.hard_min != null ? t('  物理极值: [') + rep.hard_min + ', ' + rep.hard_max + ']' : '') + '</span>' : '') +
+        (rep.hard_min != null ? t('  物理极值: [') + escapeHtml(rep.hard_min) + ', ' + escapeHtml(rep.hard_max) + ']' : '') + '</span>' : '') +
     '</div>' +
     '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
       '<th>' + t('类型') + '</th><th>' + t('开始') + '</th><th>' + t('结束') + '</th><th>' + t('时长') + '</th><th>' + t('点数') + '</th><th>' + t('峰值') + '</th><th>' + t('最大偏离') + '</th>' +
@@ -1663,14 +1663,14 @@ function _dgPairResultHtml(r) {
       '<td class="mono">' + escapeHtml(p.field_code) + '</td><td>' + escapeHtml(p.field_name) + '</td>' +
       '<td class="mono">' + escapeHtml(String(p.label_value)) + '</td>' +
       '<td class="mono">' + escapeHtml((p.label_sampled_at || '').replace('T', ' ')) + '</td>' +
-      '<td class="mono">' + p.lag_minutes + '</td>' +
+      '<td class="mono">' + escapeHtml(p.lag_minutes) + '</td>' +
       '<td class="mono">' + escapeHtml((p.win_start || '').replace('T', ' ').slice(5)) + ' ~ ' + escapeHtml((p.win_end || '').slice(11, 16)) + '</td></tr>';
   }).join('');
   var unpairedRows = unpairedAll.slice((_dgUnpairedPage - 1) * _DG_PAIR_PAGE_SIZE, _dgUnpairedPage * _DG_PAIR_PAGE_SIZE).map(function (u) {
     return '<tr><td class="mono">' + escapeHtml(u.field_code) + '</td><td>' + escapeHtml(u.field_name) + '</td>' +
       '<td class="mono">' + escapeHtml(String(u.label_value)) + '</td>' +
       '<td class="mono">' + escapeHtml((u.label_sampled_at || '').replace('T', ' ')) + '</td>' +
-      '<td class="mono">' + u.lag_minutes + '</td>' +
+      '<td class="mono">' + escapeHtml(u.lag_minutes) + '</td>' +
       '<td class="mono">' + escapeHtml((u.t_feat || '').replace('T', ' ').slice(0, 16)) + '</td></tr>';
   }).join('');
   var html = '<div style="display:flex;gap:16px;margin-bottom:10px;font-size:calc(12px * var(--font-scale));flex-wrap:wrap">' +
@@ -1894,7 +1894,7 @@ window.labShowBatchDetail = async function(batchId, fileName) {
         return '<tr>' +
           '<td style="padding:5px 8px;font-size:calc(12px*var(--font-scale));font-weight:500">' + escapeHtml(f.field_name || '—') + '</td>' +
           '<td style="padding:5px 8px;font-family:var(--font-mono);font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(f.field_code) + '</td>' +
-          '<td style="padding:5px 8px;text-align:right">' + f.sample_count + '</td>' +
+          '<td style="padding:5px 8px;text-align:right">' + escapeHtml(f.sample_count) + '</td>' +
           '<td style="padding:5px 8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml((f.time_from || '').slice(0,16)) + '</td>' +
           '<td style="padding:5px 8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml((f.time_to || '').slice(0,16)) + '</td>' +
         '</tr>';
@@ -1961,9 +1961,9 @@ function _labDetailPanelHtml() {
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
       '<span style="font-weight:600;font-size:calc(14px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</span>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<button class="gw-btn gw-btn-primary gw-btn-sm" onclick="_labPickAndApply(' + tpl.template_id + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" onclick="_labOpenEditModal(' + tpl.template_id + ')">✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" onclick="_labDeleteTemplate(' + tpl.template_id + ')">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn gw-btn-primary gw-btn-sm" onclick="_labPickAndApply(' + escapeHtml(tpl.template_id) + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" onclick="_labOpenEditModal(' + escapeHtml(tpl.template_id) + ')">✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" onclick="_labDeleteTemplate(' + escapeHtml(tpl.template_id) + ')">' + escapeHtml(t('删除')) + '</button>' +
       '</div>' +
     '</div>' +
     anchorHtml +
@@ -2349,7 +2349,7 @@ window._labDoWriteTaskModal = function(filePath, templateId) {
     }
     var opts = '<option value="">' + t('-- 请选择 --') + '</option>';
     for (var i = 0; i < tasks.length; i++) {
-      opts += '<option value="' + tasks[i].task_id + '">[' + escapeHtml(tasks[i].task_code) + '] ' + escapeHtml(tasks[i].task_name) + '</option>';
+      opts += '<option value="' + escapeHtml(tasks[i].task_id) + '">[' + escapeHtml(tasks[i].task_code) + '] ' + escapeHtml(tasks[i].task_name) + '</option>';
     }
     showModal(
       t('写入任务'),

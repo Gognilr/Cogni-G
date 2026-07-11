@@ -404,7 +404,7 @@ window.editorOpenCycleAssocModal = async function(taskId) {
       var hoursLabel = hours != null ? (' · ' + t('已运行 {h} 小时', { h: hours })) : '';
       var optLabel = nodeLabel + ' · ' + cycleTypeLabel(c.cycle_type) + ' #' + (c.cycle_no != null ? c.cycle_no : '—') + hoursLabel;
       var sel = (task.cycle_id === c.cycle_id) ? ' selected' : '';
-      return '<option value="' + c.cycle_id + '" data-started="' + escapeHtml(c.started_at) + '"' + sel + '>' + escapeHtml(optLabel) + '</option>';
+      return '<option value="' + escapeHtml(c.cycle_id) + '" data-started="' + escapeHtml(c.started_at) + '"' + sel + '>' + escapeHtml(optLabel) + '</option>';
     }).join('');
 
   var currentHours = (task.cycle_phase_hours != null) ? task.cycle_phase_hours : '';
@@ -2229,7 +2229,7 @@ function _renderGraphImportPanel() {
             'style="accent-color:' + meta.color + '">' +
             '<span style="display:inline-flex;align-items:center;color:' + meta.color + '">' + window.pidMiniSymbol(n.node_type, { size: 13, color: meta.color }) + '</span>' +
             '<span>' + shown + '</span>' +
-            '<span style="opacity:.55">(' + meta.label + (alreadyImported ? t(' · 已导入') : (isRelevant ? '' : t(' · 本任务类型通常不需要'))) + ')</span>' +
+            '<span style="opacity:.55">(' + escapeHtml(meta.label) + (alreadyImported ? t(' · 已导入') : (isRelevant ? '' : t(' · 本任务类型通常不需要'))) + ')</span>' +
             '</label>';
         });
         html += '</div></div>';

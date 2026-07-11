@@ -2855,7 +2855,7 @@ window.showQueueStatus = async function() {
             '<span class="spinner" style="width:12px;height:12px;border-width:2px;margin:0;flex-shrink:0"></span>' + t('正在处理') +
           '</div>' +
           '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
-            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(14px * var(--font-scale));font-weight:700;font-family:var(--font-mono);color:var(--accent)">' + icon('activity',{size:14}) + t('任务 #') + processing.taskId + '</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(14px * var(--font-scale));font-weight:700;font-family:var(--font-mono);color:var(--accent)">' + icon('activity',{size:14}) + t('任务 #') + escapeHtml(processing.taskId) + '</span>' +
             '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + icon('user',{size:12}) + escapeHtml(processing.operatorName) + '</span>' +
             '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + icon('clock',{size:11}) + formatDate(processing.addedAt) + '</span>' +
           '</div>' +
@@ -2868,7 +2868,7 @@ window.showQueueStatus = async function() {
         body +=
           '<div style="padding:8px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-sm,6px);margin-bottom:6px;display:flex;align-items:center;gap:10px">' +
             '<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--bg-tertiary);color:var(--text-muted);font-size:calc(11px * var(--font-scale));font-family:var(--font-mono);flex-shrink:0">' + (idx + 1) + '</span>' +
-            '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;font-family:var(--font-mono);color:var(--text-primary)">' + t('任务 #') + item.taskId + '</span>' +
+            '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;font-family:var(--font-mono);color:var(--text-primary)">' + t('任务 #') + escapeHtml(item.taskId) + '</span>' +
             '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-left:auto">' + icon('user',{size:11}) + escapeHtml(item.operatorName) + '</span>' +
           '</div>';
       });

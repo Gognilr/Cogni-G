@@ -308,11 +308,15 @@ export class EconomicCalcService {
        LIMIT 1
     `);
 
+    const unlinkedFields: string[] = [];
     for (const [fieldCode, rawValue] of Object.entries(overrides || {})) {
       const qtyRaw = parseFloat(String(rawValue));
       if (!fieldCode || !isFinite(qtyRaw)) continue;
       const link = linkStmt.get(fieldCode) as LinkRow | undefined;
-      if (!link) continue;
+      if (!link) {
+        unlinkedFields.push(fieldCode);
+        continue;
+      }
 
       const price = book ? (priceStmt.get(book.id, link.item_code) as PriceRow | undefined) : undefined;
       const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null } | undefined;
@@ -374,6 +378,14 @@ export class EconomicCalcService {
     }
 
     result.gross_margin = this.roundMoney(result.product_revenue - result.raw_cost - result.energy_cost);
+
+    if (unlinkedFields.length > 0) {
+      const shown = unlinkedFields.slice(0, 10);
+      const rest = unlinkedFields.length - shown.length;
+      const suffix = rest > 0 ? ` 等 ${rest} 项` : '';
+      result.warnings.push(`以下覆盖字段未配置经济条目绑定（econ_field_links），未参与经济核算：${shown.join(', ')}${suffix}`);
+    }
+
     return result;
   }
 

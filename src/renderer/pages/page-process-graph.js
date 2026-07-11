@@ -2160,8 +2160,8 @@ window.pgRunPhysicsValidation = async function () {
     hw.forEach(function (w) {
       html += '<div style="padding:8px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.25);' +
         'border-radius:6px;margin-bottom:6px;font-size:calc(12px * var(--font-scale))">' +
-        icon('alert',{color:'var(--warning,#F59E0B)'}) + ' ' + t('逆液压头流动：') + '<strong>' + escapeHtml(w.from_node_name) + '</strong>（z=' + w.from_z + '）' +
-        ' → <strong>' + escapeHtml(w.to_node_name) + '</strong>（z=' + w.to_z + '）<br>' +
+        icon('alert',{color:'var(--warning,#F59E0B)'}) + ' ' + t('逆液压头流动：') + '<strong>' + escapeHtml(w.from_node_name) + '</strong>（z=' + escapeHtml(w.from_z) + '）' +
+        ' → <strong>' + escapeHtml(w.to_node_name) + '</strong>（z=' + escapeHtml(w.to_z) + '）<br>' +
         '<span style="color:var(--color-text-muted,#5C6A7F);font-size:calc(11px * var(--font-scale))">' + t('建议：在两节点间添加"泵"节点，或核实 z 坐标设置是否正确') + '</span>' +
       '</div>';
     });
@@ -3895,7 +3895,7 @@ function _pgRenderAreaStageModal() {
     return '<tr>' +
       '<td style="padding:4px 6px;font-family:var(--font-mono,monospace);font-size:calc(11px * var(--font-scale))">' + escapeHtml(a.area_code) + '</td>' +
       '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(a.area_name) + '</td>' +
-      '<td style="padding:4px 6px;text-align:center;font-size:calc(12px * var(--font-scale))">' + a.area_segment + '</td>' +
+      '<td style="padding:4px 6px;text-align:center;font-size:calc(12px * var(--font-scale))">' + escapeHtml(a.area_segment) + '</td>' +
       '<td style="padding:4px 6px;text-align:center">' +
         '<button class="btn btn-outline btn-xs" onclick="_pgDeleteAreaDef(\'' + gwOnArg(a.area_code) + '\')" ' +
           'style="color:var(--danger);border-color:var(--danger);font-size:calc(10px * var(--font-scale))">' + t('删除') + '</button>' +
@@ -4554,7 +4554,7 @@ function _pgDictRenderAreaPanel() {
     return '<tr data-search="' + escapeHtml(((a.area_code || '') + ' ' + (a.area_name || '')).toLowerCase()) + '" style="border-bottom:1px solid var(--color-border-subtle,rgba(255,255,255,0.04))">' +
       '<td style="padding:5px 6px;font-family:var(--font-mono,monospace);font-size:calc(11px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(a.area_code) + '</td>' +
       '<td style="padding:5px 6px;font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(a.area_name) + '</td>' +
-      '<td style="padding:5px 6px;text-align:center;font-size:calc(12px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + a.area_segment + '</td>' +
+      '<td style="padding:5px 6px;text-align:center;font-size:calc(12px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + escapeHtml(a.area_segment) + '</td>' +
       '<td style="padding:5px 6px;text-align:right;white-space:nowrap">' +
         '<button class="btn btn-outline btn-xs" onclick="pgDictOpenAreaEditor(\'' + gwOnArg(a.area_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
         '<button class="btn btn-outline btn-xs" onclick="pgDictDeleteArea(\'' + gwOnArg(a.area_code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)">' + t('删除') + '</button></td>' +

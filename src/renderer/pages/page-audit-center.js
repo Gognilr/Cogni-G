@@ -739,7 +739,7 @@ function _renderClsMatrix() {
           'position:sticky;top:0;z-index:4;' +
           'display:flex;align-items:center;gap:10px">' +
           '<span class="field-cls-badge cls-' + cls + '">' + cls + '</span>' +
-          '<strong style="color:' + cfg.color + '">' + cfg.label + '</strong>' +
+          '<strong style="color:' + cfg.color + '">' + escapeHtml(cfg.label) + '</strong>' +
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t(cfg.desc) + '</span>' +
           '<span style="margin-left:auto;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + list.length + t(' 个字段') + '</span>' +
         '</div>';
@@ -1150,7 +1150,7 @@ function renderSegBar(defs, activeKey, action, styleMap) {
         : base + ';background:var(--bg-secondary);color:var(--text-secondary)';
       return '<button type="button" class="audit-seg-btn" data-audit-seg-action="' + escapeHtml(safeAction) +
         '" data-audit-seg-key="' + escapeHtml(d.k) + '" style="' + style + '">' +
-        '<span>' + d.label + '</span>' +
+        '<span>' + escapeHtml(d.label) + '</span>' +
         '<span style="font-size:calc(10px * var(--font-scale));opacity:0.78;font-weight:700">' + d.n + '</span>' +
       '</button>';
     }).join('') +
@@ -1483,12 +1483,12 @@ window.auditVerifyChain = async function() {
     var ok = result.ok;
     var body = '<div class="detail-grid" style="margin-bottom:12px">' +
       '<div class="detail-item"><div class="label">' + t('状态') + '</div><div class="value" style="display:inline-flex;align-items:center;gap:4px;color:' + (ok ? 'var(--success)' : 'var(--danger)') + '">' + (ok ? icon('check', { size: 13, color: 'var(--success)' }) + t('完整，未检测到篡改') : icon('alert', { size: 13, color: 'var(--danger)' }) + t('发现链断裂')) + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + t('已校验') + '</div><div class="value">' + result.verified + ' / ' + result.total + t(' 条') + '</div></div>' +
-      (!ok && result.first_broken_id ? '<div class="detail-item"><div class="label">' + t('首个异常记录') + '</div><div class="value" style="color:var(--danger)">ID #' + result.first_broken_id + '</div></div>' : '') +
+      '<div class="detail-item"><div class="label">' + t('已校验') + '</div><div class="value">' + escapeHtml(result.verified) + ' / ' + result.total + t(' 条') + '</div></div>' +
+      (!ok && result.first_broken_id ? '<div class="detail-item"><div class="label">' + t('首个异常记录') + '</div><div class="value" style="color:var(--danger)">ID #' + escapeHtml(result.first_broken_id) + '</div></div>' : '') +
     '</div>' +
     (ok
       ? '<div style="padding:8px 12px;background:rgba(34,197,94,0.08);border-left:3px solid var(--success);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + t('全部 ') + result.total + t(' 条审计记录哈希链完整，无篡改迹象。') + '</div>'
-      : '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + t('从记录 #') + result.first_broken_id + t(' 起哈希链断裂，该记录及其后续记录可能遭到篡改或数据库被直接修改。建议立即备份当前数据库并联系管理员。') + '</div>');
+      : '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + t('从记录 #') + escapeHtml(result.first_broken_id) + t(' 起哈希链断裂，该记录及其后续记录可能遭到篡改或数据库被直接修改。建议立即备份当前数据库并联系管理员。') + '</div>');
     showModal(t('审计日志完整性校验'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
   } catch(e) {
     var btn2 = document.querySelector('[onclick="auditVerifyChain()"]');
@@ -1517,7 +1517,7 @@ window.checkKAnonymity = async function() {
     var html = '<div class="detail-grid" style="margin-bottom:16px">' +
       '<div class="detail-item"><div class="label">' + t('同值记录数（k 值）') + '</div><div class="value" style="font-size:calc(24px * var(--font-scale));font-weight:700;color:' + kColor + '">' + k + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('隐私等级') + '</div><div class="value"><span style="font-weight:600;color:' + kColor + '">' + kLabel + '</span></div></div>' +
-      '<div class="detail-item"><div class="label">' + t('总字段数') + '</div><div class="value">' + res.total_fields + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('总字段数') + '</div><div class="value">' + escapeHtml(res.total_fields) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('唯一可识别字段') + '</div><div class="value" style="color:' + (res.vulnerable_fields.length > 0 ? 'var(--danger)' : 'var(--success)') + '">' + res.vulnerable_fields.length + t(' 个') + '</div></div>' +
     '</div>';
     if (res.vulnerable_fields.length > 0) {
@@ -1554,7 +1554,7 @@ window.checkReidentRisk = async function() {
           '<div class="detail-item"><div class="label">' + t('风险评分') + '</div>' +
             '<div class="value" style="font-size:calc(20px * var(--font-scale));font-weight:700;color:' + riskColor + '">' + (res.risk_score * 100).toFixed(1) + '%</div></div>' +
           '<div class="detail-item"><div class="label">' + t('外发字段数（可间接定位身份的字段组合）') + '</div>' +
-            '<div class="value">' + res.quasi_id_count + t(' 个') + '</div></div>' +
+            '<div class="value">' + escapeHtml(res.quasi_id_count) + t(' 个') + '</div></div>' +
           '<div class="detail-item"><div class="label">' + t('同值记录数估算（重识别风险）') + '</div>' +
             '<div class="value" style="color:' + (res.k_anonymity_estimate >= 5 ? 'var(--success)' : 'var(--danger)') + '">' +
             'k ≈ ' + res.k_anonymity_estimate.toFixed(1) + (res.k_anonymity_estimate >= 5 ? t('（达标）') : t('（不达标，目标≥5）')) + '</div></div>' +
@@ -1909,8 +1909,8 @@ window.showEditDesenRuleModal = function(ruleId) {
   var r = window._desenRulesCache.find(function(x) { return x.id === ruleId; });
   if (!r) { showToast(t('找不到规则数据'), 'error'); return; }
   var mode = r.match_mode || 'field_exact';
-  var sftOpts = _auditSftOptions.map(function(o){ return '<option value="'+o.value+'"'+(r.match_standard_type===o.value?' selected':'')+'>'+o.label+'</option>'; }).join('');
-  var slOpts  = _auditSlOptions.map(function(o){ return '<option value="'+o.value+'"'+(r.match_sensitivity_level===o.value?' selected':'')+'>'+o.label+'</option>'; }).join('');
+  var sftOpts = _auditSftOptions.map(function(o){ return '<option value="'+escapeHtml(o.value)+'"'+(r.match_standard_type===o.value?' selected':'')+'>'+escapeHtml(o.label)+'</option>'; }).join('');
+  var slOpts  = _auditSlOptions.map(function(o){ return '<option value="'+escapeHtml(o.value)+'"'+(r.match_sensitivity_level===o.value?' selected':'')+'>'+escapeHtml(o.label)+'</option>'; }).join('');
   var catSel  = function(id, selectedVal) {
     return '<select class="form-select" id="'+id+'">' +
       Object.keys(fieldCategoryLabels).map(function(k){ return '<option value="'+k+'"'+(selectedVal===k?' selected':'')+'>'+t(fieldCategoryLabels[k])+'</option>'; }).join('') +
@@ -1965,7 +1965,7 @@ function _desenRefSourceGroupHtml(prefix, rule) {
   return '<div class="form-group" id="' + prefix + 'RefSourceGroup"' + (visible ? '' : ' style="display:none"') + '>' +
     '<label class="form-label">' + t('基准来源') + '</label>' +
     '<select class="form-select" id="' + prefix + 'RefSource">' +
-      _DESEN_REF_SOURCE_OPTS.map(function(o){ return '<option value="' + o.value + '"' + (current === o.value ? ' selected' : '') + '>' + o.label + '</option>'; }).join('') +
+      _DESEN_REF_SOURCE_OPTS.map(function(o){ return '<option value="' + escapeHtml(o.value) + '"' + (current === o.value ? ' selected' : '') + '>' + escapeHtml(o.label) + '</option>'; }).join('') +
     '</select>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' +
       t('外发值 = 实际值 ÷ 基准值（基准值永不外发）。「仅」模式下该来源缺失时自动降级为统计扰动并在预览中说明。') +
@@ -2019,8 +2019,8 @@ window.saveEditDesenRule = async function(ruleId) {
   catch (e) { showToast(t('保存失败: ') + (e.message || ''), 'error'); }
 };
 window.showCreateDesenRuleModal = function() {
-  var sftOpts = _auditSftOptions.map(function(o){ return '<option value="'+o.value+'">'+o.label+'</option>'; }).join('');
-  var slOpts  = _auditSlOptions.map(function(o){ return '<option value="'+o.value+'">'+o.label+'</option>'; }).join('');
+  var sftOpts = _auditSftOptions.map(function(o){ return '<option value="'+escapeHtml(o.value)+'">'+escapeHtml(o.label)+'</option>'; }).join('');
+  var slOpts  = _auditSlOptions.map(function(o){ return '<option value="'+escapeHtml(o.value)+'">'+escapeHtml(o.label)+'</option>'; }).join('');
   var catSel  = function(id) {
     return '<select class="form-select" id="'+id+'">' +
       Object.keys(fieldCategoryLabels).map(function(k){ return '<option value="'+k+'">'+t(fieldCategoryLabels[k])+'</option>'; }).join('') +
