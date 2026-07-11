@@ -6,7 +6,7 @@
     "hardcodedColor": 233,
     "unescapedInterp": 159,
     "inlineEventInterp": 0,
-    "dynamicInlineHandler": 9
+    "dynamicInlineHandler": 0
   },
   "inlineEventInterpByFile": {
     "src\\renderer\\app.js": 0,

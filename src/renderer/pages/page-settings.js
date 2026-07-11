@@ -362,13 +362,17 @@ function _stSelOpt(val, cur, label) {
 }
 function _stToggleBtn(key, val, cur, label) {
   var active = cur === val;
-  var onclick = key === 'font_size'
-    ? 'setFontSize(\'' + val + '\').then(function(){renderSettings();})'
-    : key === 'density'
-    ? 'setDensity(\'' + val + '\');renderSettings()'
-    : 'saveSetting(\'' + key + '\',\'' + val + '\');renderSettings()';
-  return '<button class="btn ' + (active ? 'btn-primary' : 'btn-outline') + ' btn-sm" onclick="' + onclick + '">' + label + '</button>';
+  return '<button class="btn ' + (active ? 'btn-primary' : 'btn-outline') + ' btn-sm" data-setting-key="' + escapeHtml(key) + '" data-setting-value="' + escapeHtml(val) + '" onclick="stSetToggle(this)">' + label + '</button>';
 }
+window.stSetToggle = async function(button) {
+  var key = button && button.dataset ? button.dataset.settingKey : '';
+  var value = button && button.dataset ? button.dataset.settingValue : '';
+  if (key === 'font_size') await setFontSize(value);
+  else if (key === 'density') setDensity(value);
+  else if (['tray_on_close', 'desktop_notifications'].indexOf(key) !== -1) saveSetting(key, value);
+  else return;
+  renderSettings();
+};
 function _stRow(label, desc, control) {
   return '<div class="settings-row">' +
     '<div class="settings-label"><span>' + label + '</span>' + (desc ? '<span>' + desc + '</span>' : '') + '</div>' +

@@ -21,9 +21,9 @@ const watchdogLog = makeLogger('Watchdog');
 const backupLog   = makeLogger('AutoBackup');
 const quitLog     = makeLogger('QuitBackup');
 
-// ── 首次启动自动配置（许可证 + 模型 Provider）────────────────────────────────────
+// ── 首次启动自动配置（仅非敏感模型预设）─────────────────────────────────────────
 // 读取随包 resources/auto-config.json，仅在 auto_config_applied 标记缺失时执行一次。
-// 此机制用于免配置分发：测试人员安装后直接可用，无需手动导入许可证或填写 API Key。
+// 发布包不得携带许可证或云端 API Key；二者必须由管理员在部署后单独导入/录入。
 function applyAutoConfigIfNeeded(): void {
   try {
     if (settingsRepository.get('auto_config_applied') === '1') return;

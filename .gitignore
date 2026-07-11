@@ -6,6 +6,7 @@ scripts/.keys/
 .env.local
 .env.*.local
 gateway-config.json
+resources/auto-config.local.json
 prompt-template.txt
 
 # ===== 依赖 =====

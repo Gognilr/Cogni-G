@@ -590,8 +590,8 @@
   //   现状：4 套 Tab（pm-tab-btn / tab-btn / gw-btn 切换 / safety pill）、3 套表单控件
   //   （form-group+form-input / gw-input+gw-select / …）、页面 gw-btn 与弹窗 btn 混用。
   //   本组 = Opus 定调的唯一新增规范（gw-*）。组件 API 定于此，页面替换由后续 UI 任务执行。
-  //   全部「返回 HTML 字符串」，onclick 走 escapeHtml 整体转义（浏览器读属性时解码回真引号，
-  //   XSS 安全，见 app.js escapeHtml 补单引号转义注释），不再各页自造 _hzJs/_doeJs。
+  //   全部「返回 HTML 字符串」。声明式动作写入 data-gw-action，由固定分发器解析受限的
+  //   `全局函数(零或一个字面量参数)`，不把动态字符串拼回 onclick。
   // ═══════════════════════════════════════════════════════════════════════════
 
   /**
@@ -611,17 +611,40 @@
       var isActive = tb.key === active;
       var badge = (tb.badge != null && tb.badge !== '')
         ? '<span class="gw-tabs-badge">' + _esc(String(tb.badge)) + '</span>' : '';
-      // 整体转义处理器：属性内 &quot; 被浏览器解码回 " → 得到 fn("key")，杜绝引号逃逸
       var handler = fn + '(' + JSON.stringify(String(tb.key)) + ')';
-      var onclick = (tb.disabled || !fn) ? '' : ' onclick="' + _esc(handler) + '"';
+      var action = (tb.disabled || !fn) ? '' : ' data-gw-action="' + encodeURIComponent(handler) + '" onclick="gwRunAction(this)"';
       return '<button type="button" role="tab" class="tab' + (isActive ? ' active' : '') + '"' +
         ' aria-selected="' + (isActive ? 'true' : 'false') + '"' +
-        (tb.disabled ? ' disabled aria-disabled="true"' : '') + onclick + '>' +
+        (tb.disabled ? ' disabled aria-disabled="true"' : '') + action + '>' +
         _esc(_t(tb.label)) + badge + '</button>';
     }).join('');
     return '<div class="gw-tabs tabs' + (opts.cls ? ' ' + opts.cls : '') + '" role="tablist">' + btns + '</div>';
   }
   window.gwTabs = gwTabs;
+
+  window.gwRunAction = function(button) {
+    var encoded = button && button.dataset ? button.dataset.gwAction : '';
+    var action = '';
+    try { action = decodeURIComponent(encoded || ''); } catch (_) { return; }
+    var match = /^([A-Za-z_$][\w$]*)\((.*)\)$/.exec(action);
+    if (!match) return;
+    var fn = window[match[1]];
+    if (typeof fn !== 'function') return;
+    var rawArg = match[2].trim();
+    var args = [];
+    if (rawArg) {
+      try {
+        args = [JSON.parse(rawArg)];
+      } catch (_) {
+        // 兼容既有单引号常量参数；只接受普通页面/枚举标识，拒绝表达式和转义序列。
+        var literal = /^'([A-Za-z0-9_.:-]+)'$/.exec(rawArg);
+        if (literal) args = [literal[1]];
+        else if (/^-?\d+(?:\.\d+)?$/.test(rawArg)) args = [Number(rawArg)];
+        else return;
+      }
+    }
+    fn.apply(window, args);
+  };
 
   /**
    * gwButton — 统一按钮（gw-btn 家族为唯一新增规范，取代页面 gw-btn / 弹窗 btn 混用）。
@@ -641,7 +664,7 @@
       (o.id ? ' id="' + _esc(o.id) + '"' : '') +
       (o.title ? ' title="' + _esc(_t(o.title)) + '"' : '') +
       (o.disabled ? ' disabled' : '') +
-      (o.onclick ? ' onclick="' + _esc(o.onclick) + '"' : '') +
+       (o.onclick ? ' data-gw-action="' + encodeURIComponent(String(o.onclick)) + '" onclick="gwRunAction(this)"' : '') +
       (o.attrs ? ' ' + o.attrs : '') + '>' +
       ic + _esc(_t(o.label)) + '</button>';
   }

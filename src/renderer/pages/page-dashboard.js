@@ -351,12 +351,19 @@ function _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
   }
 
   function _si(labelKey, valueHtml, subHtml, onclick) {
-    return '<div class="dash-kpi-strip-item"' + (onclick ? ' onclick="' + escapeHtml(onclick) + '"' : '') + '>' +
+    var page = onclick === "switchPage('page-task-center')" ? 'page-task-center'
+      : onclick === "switchPage('page-decision-center')" ? 'page-decision-center' : '';
+    return '<div class="dash-kpi-strip-item"' + (page ? ' data-dashboard-page="' + page + '" onclick="dashboardOpenKpi(this)"' : '') + '>' +
       '<div class="dash-kpi-strip-label">' + escapeHtml(t(labelKey)) + '</div>' +
       '<div class="dash-kpi-strip-value">' + valueHtml + '</div>' +
       (subHtml ? '<div class="dash-kpi-strip-sub">' + subHtml + '</div>' : '') +
       '</div>';
   }
+
+  window.dashboardOpenKpi = function(item) {
+    var page = item && item.dataset ? item.dataset.dashboardPage : '';
+    if (page === 'page-task-center' || page === 'page-decision-center') switchPage(page);
+  };
 
   return '<div class="dash-kpi-strip">' +
     _si('在办任务', escapeHtml(inProgress),

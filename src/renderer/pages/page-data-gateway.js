@@ -79,7 +79,7 @@ function _dgIntroCard(opts) {
     '</div>';
   };
   var btns = (opts.next || []).map(function(b) {
-    return '<button class="btn btn-outline btn-sm" onclick="' + b.onclick + '">' + escapeHtml(b.label) + '</button>';
+    return '<button class="btn btn-outline btn-sm" data-dg-tab="' + escapeHtml(b.tab || '') + '" onclick="dgIntroGo(this)">' + escapeHtml(b.label) + '</button>';
   }).join(' ');
   return '<div class="data-panel" style="margin-bottom:12px;padding:12px 14px">' +
     row(t('这是什么'), opts.what) +
@@ -88,6 +88,12 @@ function _dgIntroCard(opts) {
     (btns ? '<div style="margin-top:8px">' + btns + '</div>' : '') +
   '</div>';
 }
+
+window.dgIntroGo = function(button) {
+  var tab = button && button.dataset ? button.dataset.dgTab : '';
+  var allowedTabs = ['import', 'mapping', 'browse', 'steady', 'pairing', 'lab'];
+  if (allowedTabs.indexOf(tab) !== -1) dgSwitchTab(tab);
+};
 
 // ── 页面入口 ─────────────────────────────────────────────────────────────────
 
@@ -197,7 +203,7 @@ async function _dgRenderImportTab() {
       what: t('批量导入 DCS/PLC 历史时序数据，积累训练样本'),
       input: t('CSV / Excel（.csv / .xlsx / .xls），DCS 历史站导出，单文件上限 50 万行'),
       output: t('写入历史训练库 → 供 ML 模型训练、相似工况检索'),
-      next: [{ label: t('去位号映射'), onclick: "dgSwitchTab('mapping')" }]
+      next: [{ label: t('去位号映射'), tab: 'mapping' }]
     }) +
     // 问题#6：把朴素的文件选择行美化为带图标的上传卡片（虚线投放区样式，更直观）
     '<div style="border:2px dashed var(--border);border-radius:12px;padding:26px 20px;text-align:center;background:var(--bg-secondary);margin-bottom:16px">' +
@@ -434,7 +440,7 @@ async function _dgRenderMappingTab() {
       what: t('把 DCS 位号与字段字典绑定，让导入数据落到正确字段'),
       input: t('已导入批次（含位号列）+ 字段字典（已配置工艺图谱后自动填充）'),
       output: t('位号→字段映射关系 → 解锁历史数据进入 ML 特征矩阵'),
-      next: [{ label: t('去数据浏览'), onclick: "dgSwitchTab('browse')" }]
+      next: [{ label: t('去数据浏览'), tab: 'browse' }]
     }) +
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
       '<input id="dgMapTag" class="gw-input" list="dgUnmappedTagList" placeholder="' + escapeHtml(unmappedTags.length ? t('选择/输入 DCS 位号（下拉为待映射位号）') : t('DCS 位号，如 TIC-1101.PV')) + '" style="width:240px" onfocus="this.select()" ' +
@@ -737,7 +743,7 @@ async function _dgRenderSteadyTab() {
       what: t('从历史时序中自动识别「稳态运行窗口」，提取高质量训练样本'),
       input: t('已导入并绑定的历史批次（建议 ≥1000 行）'),
       output: t('稳态窗口 → 写入历史训练库 → ML 训练样本质量大幅提升'),
-      next: [{ label: t('去文件导入'), onclick: "dgSwitchTab('import')" }]
+      next: [{ label: t('去文件导入'), tab: 'import' }]
     }) +
     '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:12px;flex-wrap:wrap">' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('批次')) + '</label>' +
@@ -985,7 +991,7 @@ async function _dgRenderBrowseTab() {
       what: t('查看已导入的历史时序曲线，并检索形态相似的历史工况片段'),
       input: t('已导入并绑定的字段数据，可按时间段查询'),
       output: t('相似工况片段 → 可导入当前任务实测值，用于决策对照'),
-      next: [{ label: t('去稳态样本'), onclick: "dgSwitchTab('steady')" }]
+      next: [{ label: t('去稳态样本'), tab: 'steady' }]
     }) +
     // #8：曲线包进独立 gw-card
     '<div class="data-panel" style="padding:12px 14px;margin-bottom:14px">' +
@@ -1623,7 +1629,7 @@ async function _dgRenderPairingTab() {
       what: t('把化验值（稀疏标签）与过程值（致密特征）按时滞配对，生成完整训练样本'),
       input: t('已确认的稳态窗口 + 已导入的化验值（需 ML 服务在线）'),
       output: t('配对样本 → 写入数据池 → ML 训练飞轮'),
-      next: [{ label: t('去化验报告'), onclick: "dgSwitchTab('lab')" }]
+      next: [{ label: t('去化验报告'), tab: 'lab' }]
     }) +
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7;margin-bottom:12px">' +
       t('把<strong>化验值（稀疏标签）</strong>与<strong>过程值（致密特征）</strong>按滞留时间错位配对：对每条带采样时间的化验值，取 <code>t_feat = 采样时间 − 时滞(lag)</code>，在<strong>已确认稳态窗</strong>中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。') +
@@ -1784,7 +1790,7 @@ function _labRenderTabContent(el) {
       what: t('导入 Excel 化验分析报告，将指标值写入历史库或当前任务实测值'),
       input: t('Excel 化验报告（.xlsx/.xls）+ 预先配置的解析模板（声明指标与单元格对应关系）'),
       output: t('写入历史训练库（ML 飞轮）或当前任务实测值（决策中心对照）'),
-      next: [{ label: t('去时滞配对'), onclick: "dgSwitchTab('pairing')" }]
+      next: [{ label: t('去时滞配对'), tab: 'pairing' }]
     }) +
     '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.6;margin-bottom:14px;max-width:760px">' +
       escapeHtml(t('化验报告导入：先为某种化验单格式配置一个「模板」（声明每个指标取自哪个单元格或表头列），之后即可一键解析同格式的报告并写入历史库或当前任务。')) +

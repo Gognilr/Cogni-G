@@ -1436,10 +1436,19 @@ function _renderPagination(page, total, pageSize, pageVar) {
   if (totalPages <= 1) return '<div class="audit-pagination"><span class="audit-page-info">' + t('共 ') + total + t(' 条') + '</span></div>';
   return '<div class="audit-pagination">' +
     '<span class="audit-page-info">' + t('第 ') + page + ' / ' + totalPages + t(' 页，共 ') + total + t(' 条') + '</span>' +
-    (page > 1 ? '<button class="btn btn-outline btn-sm" onclick="' + pageVar + '=' + (page-1) + ';renderAuditCenter()">' + t('上一页') + '</button>' : '') +
-    (page < totalPages ? '<button class="btn btn-outline btn-sm" onclick="' + pageVar + '=' + (page+1) + ';renderAuditCenter()">' + t('下一页') + '</button>' : '') +
+    (page > 1 ? '<button class="btn btn-outline btn-sm" data-audit-page-var="' + escapeHtml(pageVar) + '" data-audit-page="' + (page - 1) + '" onclick="auditSetPage(this)">' + t('上一页') + '</button>' : '') +
+    (page < totalPages ? '<button class="btn btn-outline btn-sm" data-audit-page-var="' + escapeHtml(pageVar) + '" data-audit-page="' + (page + 1) + '" onclick="auditSetPage(this)">' + t('下一页') + '</button>' : '') +
   '</div>';
 }
+
+window.auditSetPage = function(button) {
+  var pageVar = button && button.dataset ? button.dataset.auditPageVar : '';
+  var page = Number.parseInt(button && button.dataset ? button.dataset.auditPage : '', 10);
+  // 仅允许本页两个固定分页状态，避免 data-* 被当作任意全局赋值目标。
+  if (!Number.isInteger(page) || ['auditLogPage', 'auditOpLogPage'].indexOf(pageVar) === -1) return;
+  window[pageVar] = page;
+  renderAuditCenter();
+};
 
 // ── 外发调用详情 ──
 window.showExternalAuditDetail = async function(auditId) {

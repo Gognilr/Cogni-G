@@ -8586,6 +8586,8 @@ app.whenReady().then(async () => {
     await t('F1-4 design-lint 登记动态完整 handler 并纳入增量门', () => {
       assert(designLint.includes('RE_DYNAMIC_EVENT_HANDLER'), '门禁应扫描动态完整 handler');
       assert(designLint.includes('dynamicInlineHandler: findings.dynamicInlineHandler.length'), '动态 handler 计数应进入 actualCounts');
+      const baseline = JSON.parse(fs.readFileSync(path.join(R, 'scripts/design-lint-baseline.json'), 'utf8'));
+      assertEq(baseline.counts.dynamicInlineHandler, 0, '动态完整 handler 基线必须清零');
     });
   }
 
@@ -8716,6 +8718,29 @@ app.whenReady().then(async () => {
     await t('F5-2 开发启动脚本不再全量终止其他 Electron 应用', () => {
       assert(!/taskkill\s+\/im\s+electron\.exe/i.test(startBat), 'start.bat 不得全量 taskkill electron.exe');
       assert(startBat.includes('不会终止其他 Electron 应用'), '脚本应明确安全行为');
+    });
+  }
+
+  // ══ SMF6 发布凭据与根目录治理 ════════════════════════════════════════════════
+  section('SMF6 发布凭据治理 (V5.2 F6-1)');
+  {
+    const autoConfig = JSON.parse(fs.readFileSync(path.join(R, 'resources/auto-config.json'), 'utf8'));
+    const bootstrapSrc = fs.readFileSync(path.join(R, 'src/main/bootstrap.ts'), 'utf8');
+    const secretScanSrc = fs.readFileSync(path.join(R, 'scripts/secret-scan.js'), 'utf8');
+    const pkg = JSON.parse(fs.readFileSync(path.join(R, 'package.json'), 'utf8'));
+
+    await t('F6-1 发布自动配置不得嵌入许可证或云端 API Key', () => {
+      assert(autoConfig.license === undefined, 'auto-config 不得包含许可证载荷');
+      assert(Array.isArray(autoConfig.model_providers), 'auto-config 的模型预设必须为数组');
+      autoConfig.model_providers.forEach((provider, index) => {
+        assert(!provider.api_key || String(provider.api_key).trim() === '', `模型预设 ${index} 不得携带 API Key`);
+      });
+      assert(bootstrapSrc.includes('发布包不得携带许可证或云端 API Key'), '启动逻辑应明确禁止随包凭据');
+    });
+    await t('F6-2 发布凭据扫描必须接入 verify', () => {
+      assert(secretScanSrc.includes("config.license !== undefined"), '扫描应阻止许可证载荷');
+      assert(secretScanSrc.includes("provider.api_key.trim() !== ''"), '扫描应阻止非空 API Key');
+      assert(pkg.scripts.verify.includes('scripts/secret-scan.js'), 'verify 必须执行发布凭据扫描');
     });
   }
 
