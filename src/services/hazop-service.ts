@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { nextBusinessCode } from './business-code-service';
+import { settingsRepository } from '../repositories/settings-repository';
 
 // ── V5.0 V5-1 · HAZOP 辅助分析 ─────────────────────────────────────────────
 // 定位：选装置区 → 按图谱/规则自动生成 HAZOP 分析底稿（节点×参数×引导词矩阵），
@@ -14,6 +15,7 @@ export interface HazopStudy {
   area_code: string | null;
   status: string;
   created_at: string;
+  guideword_coverage_json?: string | null;
 }
 
 export interface HazopRow {
@@ -40,25 +42,49 @@ export interface HazopRowPatch {
   risk_rank?: string | null;
 }
 
-// 参数分类 → 引导词组合（映射表写死在服务内，可扩展）。
-// 温度/压力/液位默认 more/less；流量额外加 none/reverse（断流/倒流是流量的典型偏差）。
-const GUIDEWORD_MAP: Record<string, string[]> = {
-  temperature: ['more', 'less'],
-  pressure: ['more', 'less'],
-  level: ['more', 'less'],
-  flow: ['more', 'less', 'none', 'reverse'],
+export type HazopParamKind = 'temperature' | 'pressure' | 'differential_pressure' | 'level' | 'flow' | 'composition';
+export type HazopGuideword = 'no' | 'more' | 'less' | 'as well as' | 'part of' | 'reverse' | 'other than';
+
+/** 标准七引导词：英文 key 用标准 HAZOP 原词，展示层可直接取中英文名称/说明。 */
+export const HAZOP_GUIDEWORDS: Record<HazopGuideword, { zhName: string; zhDescription: string; enName: string; enDescription: string }> = {
+  no: { zhName: '无', zhDescription: '设计意图完全未实现或参数中断。', enName: 'No', enDescription: 'The design intent is not achieved or the parameter is absent.' },
+  more: { zhName: '过量', zhDescription: '参数量值高于设计意图。', enName: 'More', enDescription: 'The parameter magnitude is above the design intent.' },
+  less: { zhName: '过少', zhDescription: '参数量值低于设计意图。', enName: 'Less', enDescription: 'The parameter magnitude is below the design intent.' },
+  'as well as': { zhName: '伴随', zhDescription: '除设计意图外伴随出现额外物质、能量或现象。', enName: 'As well as', enDescription: 'An additional material, energy, or phenomenon is present.' },
+  'part of': { zhName: '部分', zhDescription: '设计意图仅部分实现，组成或路径不完整。', enName: 'Part of', enDescription: 'Only part of the design intent, composition, or path is achieved.' },
+  reverse: { zhName: '反向', zhDescription: '方向或压差方向与设计意图相反。', enName: 'Reverse', enDescription: 'The direction or differential-pressure direction is opposite to design intent.' },
+  'other than': { zhName: '异常替代', zhDescription: '出现与设计意图不同的物质、状态或操作。', enName: 'Other than', enDescription: 'A different material, state, or operation occurs instead of the design intent.' },
 };
 
+// 默认适用矩阵：量值类优先 more/less；no 不用于温度；reverse 仅流量/压差；
+// 组成/物料类才评估伴随、部分与异常替代。可由 app_settings 的 hazop_guideword_matrix_json 覆盖。
+export const GUIDEWORD_MAP: Record<HazopParamKind, HazopGuideword[]> = {
+  temperature: ['more', 'less'],
+  pressure: ['more', 'less', 'no'],
+  differential_pressure: ['more', 'less', 'no', 'reverse'],
+  level: ['more', 'less', 'no'],
+  flow: ['no', 'more', 'less', 'as well as', 'part of', 'reverse', 'other than'],
+  composition: ['as well as', 'part of', 'other than'],
+};
+export const HAZOP_GUIDEWORD_MATRIX_SETTING = 'hazop_guideword_matrix_json';
+
 // field_dictionary.standard_field_type → 参数分类。命中才参与 HAZOP 矩阵。
-const STD_TYPE_TO_PARAM: Record<string, keyof typeof GUIDEWORD_MAP> = {
+const STD_TYPE_TO_PARAM: Record<string, HazopParamKind> = {
   temperature: 'temperature',
   temp: 'temperature',
   pressure: 'pressure',
+  differential_pressure: 'differential_pressure',
+  pressure_difference: 'differential_pressure',
+  pressure_diff: 'differential_pressure',
+  dp: 'differential_pressure',
   flow: 'flow',
   flowrate: 'flow',
   flow_rate: 'flow',
   level: 'level',
   liquid_level: 'level',
+  composition: 'composition',
+  concentration: 'composition',
+  component: 'composition',
 };
 
 interface NodeRow {
@@ -105,7 +131,7 @@ export class HazopService {
    * ⑤ consequences 候选=边 medium 匹配 substance_safety_props 危险性一句话（只作提示前缀）；
    * ⑥ causes 候选=causal_edges 中 child≈该参数字段的 parent 列表。单事务落库。
    */
-  generateStudy(processCode: string, areaCode: string | undefined, title: string): { studyId: number; rowCount: number } {
+  generateStudy(processCode: string, areaCode: string | undefined, title: string): { studyId: number; rowCount: number; coverage: Partial<Record<HazopParamKind, HazopGuideword[]>> } {
     const pc = String(processCode || '').trim();
     const ac = areaCode == null ? null : String(areaCode).trim() || null;
     const ttl = String(title || '').trim();
@@ -163,11 +189,13 @@ export class HazopService {
     }
 
     const now = new Date().toISOString();
+    const guidewordMatrix = this.getGuidewordMatrix();
     const tx = db.transaction(() => {
       const code = nextBusinessCode('hazop_studies', 'HAZOP');
+      const coverage: Partial<Record<HazopParamKind, HazopGuideword[]>> = {};
       const studyRes = db.prepare(
-        'INSERT INTO hazop_studies (code, title, process_code, area_code, status, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(code, ttl, pc, ac, 'draft', now);
+        'INSERT INTO hazop_studies (code, title, process_code, area_code, status, created_at, guideword_coverage_json) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(code, ttl, pc, ac, 'draft', now, '{}');
       const studyId = Number(studyRes.lastInsertRowid);
 
       const insertRow = db.prepare(`
@@ -184,7 +212,8 @@ export class HazopService {
         for (const m of metrics) {
           const paramKind = STD_TYPE_TO_PARAM[normKey(m.standard_field_type || '')];
           if (!paramKind) continue;
-          const guidewords = GUIDEWORD_MAP[paramKind];
+          const guidewords = guidewordMatrix[paramKind];
+          if (guidewords.length > 0) coverage[paramKind] = guidewords;
           const paramLabel = m.field_name || m.field_code;
           for (const gw of guidewords) {
             const deviation = this.buildDeviation(paramLabel, gw);
@@ -197,9 +226,29 @@ export class HazopService {
           }
         }
       }
-      return { studyId, rowCount };
+      db.prepare('UPDATE hazop_studies SET guideword_coverage_json = ? WHERE id = ?')
+        .run(JSON.stringify(coverage), studyId);
+      return { studyId, rowCount, coverage };
     });
     return tx();
+  }
+
+  /** 返回生效矩阵；仅接受已注册参数类与标准七引导词，损坏配置安全回退默认值。 */
+  getGuidewordMatrix(): Record<HazopParamKind, HazopGuideword[]> {
+    const result = Object.fromEntries(Object.entries(GUIDEWORD_MAP).map(([k, v]) => [k, [...v]])) as Record<HazopParamKind, HazopGuideword[]>;
+    const raw = settingsRepository.get(HAZOP_GUIDEWORD_MATRIX_SETTING);
+    if (!raw) return result;
+    try {
+      const configured = JSON.parse(raw) as unknown;
+      if (!configured || typeof configured !== 'object' || Array.isArray(configured)) return result;
+      for (const kind of Object.keys(GUIDEWORD_MAP) as HazopParamKind[]) {
+        const candidate = (configured as Record<string, unknown>)[kind];
+        if (!Array.isArray(candidate)) continue;
+        const guidewords = candidate.filter((g): g is HazopGuideword => typeof g === 'string' && Object.prototype.hasOwnProperty.call(HAZOP_GUIDEWORDS, g));
+        if (guidewords.length === candidate.length) result[kind] = Array.from(new Set(guidewords));
+      }
+    } catch { /* 损坏配置不影响安全分析，使用默认矩阵 */ }
+    return result;
   }
 
   updateRow(rowId: number, patch: HazopRowPatch): { id: number } {
@@ -267,8 +316,16 @@ export class HazopService {
     const esc = (v: unknown): string => String(v == null ? '' : v)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const L = en
-      ? { title: 'HAZOP Study Worksheet', node: 'Node', param: 'Parameter', guide: 'Guide Word', dev: 'Deviation', cause: 'Causes', cons: 'Consequences', safe: 'Safeguards', rec: 'Recommendation', risk: 'Risk', reviewed: 'Reviewed', ai: 'AI Draft', disclaimer: 'This worksheet is auto-generated by the system from the process graph and rules. Conclusions are subject to the expert HAZOP review meeting.' }
-      : { title: 'HAZOP 分析工作表', node: '节点', param: '参数', guide: '引导词', dev: '偏差', cause: '原因', cons: '后果', safe: '保护措施', rec: '建议', risk: '风险', reviewed: '已复核', ai: 'AI 预填', disclaimer: '本底稿由系统按图谱与规则自动生成，分析结论以专家评审会为准。' };
+      ? { title: 'HAZOP Study Worksheet', node: 'Node', param: 'Parameter', guide: 'Guide Word', dev: 'Deviation', cause: 'Causes', cons: 'Consequences', safe: 'Safeguards', rec: 'Recommendation', risk: 'Risk', reviewed: 'Reviewed', ai: 'AI Draft', coverage: 'Guideword coverage evaluated in this study', disclaimer: 'This worksheet is auto-generated by the system from the process graph and rules. Conclusions are subject to the expert HAZOP review meeting.' }
+      : { title: 'HAZOP 分析工作表', node: '节点', param: '参数', guide: '引导词', dev: '偏差', cause: '原因', cons: '后果', safe: '保护措施', rec: '建议', risk: '风险', reviewed: '已复核', ai: 'AI 预填', coverage: '本次评估的参数类 × 引导词覆盖范围', disclaimer: '本底稿由系统按图谱与规则自动生成，分析结论以专家评审会为准。' };
+    const coverage = this.parseCoverage(detail.guideword_coverage_json);
+    const coverageHtml = Object.entries(coverage).map(([kind, guidewords]) => {
+      const labels = guidewords.map(g => {
+        const meta = HAZOP_GUIDEWORDS[g];
+        return esc(en ? `${meta.enName} (${meta.enDescription})` : `${meta.zhName}（${meta.zhDescription}）`);
+      }).join('；');
+      return `<li><strong>${esc(this.paramKindLabel(kind as HazopParamKind, en))}</strong>：${labels}</li>`;
+    }).join('') || `<li>${esc(en ? 'No coverage snapshot recorded for this legacy study.' : '历史研究未记录覆盖快照。')}</li>`;
 
     const rowsHtml = detail.rows.map(r => `<tr>
       <td>${esc(r.node_code)}</td>
@@ -286,6 +343,7 @@ export class HazopService {
     return `<div style="font-family:Arial,Helvetica,sans-serif">
       <h2>${esc(detail.title)} — ${L.title}</h2>
       <p>process_code: ${esc(detail.process_code)}${detail.area_code ? ' · area: ' + esc(detail.area_code) : ''} · ${esc(detail.created_at)}</p>
+      <h3>${L.coverage}</h3><ul>${coverageHtml}</ul>
       <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:12px;width:100%">
         <thead><tr>
           <th>${L.node}</th><th>${L.param}</th><th>${L.guide}</th><th>${L.dev}</th>
@@ -313,10 +371,11 @@ export class HazopService {
     const map: Record<string, string> = {
       more: `${paramLabel} 高于设计值`,
       less: `${paramLabel} 低于设计值`,
-      none: `${paramLabel} 中断/无`,
+      no: `${paramLabel} 中断/无`,
+      'as well as': `${paramLabel} 伴随额外物质/能量/现象`,
       reverse: `${paramLabel} 反向`,
-      part_of: `${paramLabel} 部分`,
-      other: `${paramLabel} 其他`,
+      'part of': `${paramLabel} 仅部分实现`,
+      'other than': `${paramLabel} 异常替代`,
     };
     return map[guideword] || `${paramLabel} ${guideword}`;
   }
@@ -360,7 +419,7 @@ export class HazopService {
       .get(fieldCode) as { p: number | null } | undefined;
     const p = Number(causal?.p ?? 0.35);
     let likelihood = p >= 0.8 ? 5 : p >= 0.6 ? 4 : p >= 0.4 ? 3 : p >= 0.2 ? 2 : 1;
-    if (guideword === 'none' || guideword === 'reverse') likelihood = Math.min(5, likelihood + 1);
+    if (guideword === 'no' || guideword === 'reverse') likelihood = Math.min(5, likelihood + 1);
     let severity = 2;
     const text = `${consequences || ''} ${safeguards || ''}`;
     if (/IDLH|自燃|燃爆|爆|毒|block|硬限位|联锁/.test(text)) severity = 5;
@@ -390,6 +449,27 @@ export class HazopService {
     if (lim) parts.push(`硬限位 ${lim.min_value}~${lim.max_value}${lim.unit || ''}`);
 
     return parts.length ? parts.join('；') : null;
+  }
+
+  private parseCoverage(raw: string | null | undefined): Partial<Record<HazopParamKind, HazopGuideword[]>> {
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const coverage: Partial<Record<HazopParamKind, HazopGuideword[]>> = {};
+      for (const kind of Object.keys(GUIDEWORD_MAP) as HazopParamKind[]) {
+        const value = parsed[kind];
+        if (Array.isArray(value)) coverage[kind] = value.filter((g): g is HazopGuideword => typeof g === 'string' && Object.prototype.hasOwnProperty.call(HAZOP_GUIDEWORDS, g));
+      }
+      return coverage;
+    } catch { return {}; }
+  }
+
+  private paramKindLabel(kind: HazopParamKind, en: boolean): string {
+    const labels: Record<HazopParamKind, [string, string]> = {
+      temperature: ['温度', 'Temperature'], pressure: ['压力', 'Pressure'], differential_pressure: ['压差', 'Differential pressure'],
+      level: ['液位', 'Level'], flow: ['流量', 'Flow'], composition: ['组成/浓度', 'Composition/concentration'],
+    };
+    return labels[kind][en ? 1 : 0];
   }
 }
 

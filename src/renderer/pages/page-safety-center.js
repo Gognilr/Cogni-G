@@ -9,8 +9,12 @@ var _hazopStudyId = null;
 // O4：hazop.edit / moc.edit token 均走 app.js 共享会话缓存；前端不再自算 TTL。
 
 var HAZOP_GUIDEWORD_LABEL = {
-  more: '偏多/偏高', less: '偏少/偏低', none: '无/中断',
-  reverse: '反向', part_of: '部分', other: '其他'
+  no: '无', more: '过量', less: '过少', 'as well as': '伴随',
+  'part of': '部分', reverse: '反向', 'other than': '异常替代'
+};
+var HAZOP_PARAM_KIND_LABEL = {
+  temperature: '温度', pressure: '压力', differential_pressure: '压差',
+  level: '液位', flow: '流量', composition: '组成/浓度'
 };
 var HAZOP_RISK_LABEL = { high: '高', medium: '中', low: '低' };
 
@@ -195,9 +199,27 @@ function _hazopRenderDetail(detail, canManage) {
       '<div class="gw-card" style="padding:12px;border-left:3px solid var(--warning, #d97706)">' +
         '<div class="text-sm" style="color:var(--text-secondary)">' + icon('info', { size: 14 }) + ' ' + escapeHtml(t('底稿由系统按图谱与规则自动生成，分析结论以专家评审会为准。')) + '</div>' +
       '</div>' +
+      _hazopRenderCoverage(detail.guideword_coverage_json) +
       _hazopRenderMatrix(detail.rows || []) +
       _hazopRenderRows(detail, canManage) +
     '</div>';
+}
+
+function _hazopRenderCoverage(raw) {
+  var coverage = null;
+  try { coverage = raw ? JSON.parse(raw) : null; } catch (e) { coverage = null; }
+  if (!coverage || typeof coverage !== 'object') return '';
+  var lines = Object.keys(HAZOP_PARAM_KIND_LABEL).filter(function(kind) {
+    return Array.isArray(coverage[kind]) && coverage[kind].length > 0;
+  }).map(function(kind) {
+    var labels = coverage[kind].map(function(gw) { return t(HAZOP_GUIDEWORD_LABEL[gw] || gw); });
+    return '<li><strong>' + escapeHtml(t(HAZOP_PARAM_KIND_LABEL[kind])) + '</strong>：' + escapeHtml(labels.join('、')) + '</li>';
+  }).join('');
+  if (!lines) return '';
+  return '<div class="gw-card" style="padding:12px">' +
+    '<div style="font-weight:800;margin-bottom:6px">' + icon('check-square', { size: 14 }) + ' ' + escapeHtml(t('本次引导词覆盖范围')) + '</div>' +
+    '<ul style="margin:0;padding-left:18px;font-size:calc(12px * var(--font-scale));line-height:1.8">' + lines + '</ul>' +
+  '</div>';
 }
 
 function _hazopRenderRows(detail, canManage) {
@@ -289,7 +311,7 @@ async function hazopShowGenerateModal() {
     '<label>' + escapeHtml(t('研究标题')) + '<input id="hzTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：1#装置 HAZOP 初稿')) + '"></label>' +
     '<label>' + escapeHtml(t('工艺')) + '<select id="hzProcess" class="gw-select" style="width:100%;margin-top:4px" onchange="hazopUpdateAreaOpts(this.value)">' + procOpts + '</select></label>' +
     '<label>' + escapeHtml(t('装置区（可空=整工艺）')) + '<select id="hzArea" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('全工艺（不限装置区）')) + '</option></select></label>' +
-    '<div class="text-xs text-gray-500">' + escapeHtml(t('系统按节点绑定的温度/压力/流量/液位测点 × 引导词生成分析行，并预填设计参数、介质危险性提示与既有保护措施。')) + '</div>' +
+    '<div class="text-xs text-gray-500">' + escapeHtml(t('系统按节点绑定的温度/压力/流量/液位/组成测点与适用引导词生成分析行，并预填设计参数、介质危险性提示与既有保护措施。')) + '</div>' +
   '</div>';
   showModal(t('生成 HAZOP 底稿'), html,
     '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +

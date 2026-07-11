@@ -5982,8 +5982,8 @@ app.whenReady().then(async () => {
       await t('S94-1 generateStudy 行数 = Σ(参数×引导词)', () => {
         study94 = hazopSvc94.generateStudy('S94_PC', 'S94_AREA', 'S94 HAZOP');
         assertGt(study94.studyId, 0, 'studyId');
-        // N1: 温度(more/less=2) + 压力(more/less=2)=4；N2: 流量(more/less/none/reverse=4)=4 → 共 8
-        assertEq(study94.rowCount, 8, '生成行数应为 8');
+        // N1: 温度(more/less=2) + 压力(more/less/no=3)=5；N2: 流量七引导词=7 → 共 12
+        assertEq(study94.rowCount, 12, '生成行数应为 12');
       });
       await t('S94-2 safeguards 预填命中规则 + 硬限位', () => {
         const detail = hazopSvc94.getStudy(study94.studyId);
@@ -6013,6 +6013,7 @@ app.whenReady().then(async () => {
         assert(html && html.length > 100, '报告 HTML 非空');
         assert(html.includes('S94 HAZOP'), '含研究标题');
         assert(html.includes('专家评审会为准'), '含常驻声明');
+        assert(html.includes('参数类 × 引导词覆盖范围'), '含本次实际评估的覆盖范围');
         const htmlEn = hazopSvc94.buildReportHtml(study94.studyId, 'en');
         assert(htmlEn.includes('expert HAZOP review'), 'en 报告表头切换');
       });
@@ -7873,6 +7874,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'" },
       19: { drop: 'DROP TABLE IF EXISTS expression_rules',
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='expression_rules'" },
+      20: { drop: 'ALTER TABLE hazop_studies DROP COLUMN guideword_coverage_json',
+            check: "SELECT 1 FROM pragma_table_info('hazop_studies') WHERE name='guideword_coverage_json'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
@@ -10013,6 +10016,71 @@ app.whenReady().then(async () => {
         assertEq(r.stage, 'tokenize', '应在 tokenize 阶段被 token 上限拦截');
         assert(/表达式过长|too long/.test(r.error), '错误应为人语超长提示，实际：' + r.error);
         assertEq(typeof P.MAX_TOKENS, 'number', 'MAX_TOKENS 应导出供断言');
+      });
+    }
+  }
+
+  // ══ SMW1 HAZOP 七引导词（V5.3 W1）═══════════════════════════════════════
+  section('SMW1 HAZOP 七引导词');
+  {
+    let hazopSvcMW1 = null, hazopMetaMW1 = null;
+    try { hazopMetaMW1 = require(path.join(R, 'dist/services/hazop-service')); hazopSvcMW1 = hazopMetaMW1.hazopService; } catch (e) { /* skip */ }
+    if (!hazopSvcMW1 || !hazopMetaMW1 || !db) {
+      for (let _i = 0; _i < 4; _i++) skip('SMW1 依赖缺失（hazop-service）');
+    } else {
+      await t('SMW1-1 七引导词全部注册，且中英文名称与说明齐全', () => {
+        const words = hazopMetaMW1.HAZOP_GUIDEWORDS;
+        const expected = ['no', 'more', 'less', 'as well as', 'part of', 'reverse', 'other than'];
+        assertEq(Object.keys(words).sort().join('|'), expected.sort().join('|'), '应恰为标准七引导词');
+        expected.forEach((key) => {
+          assert(words[key].zhName && words[key].zhDescription, key + ' 应有中文名称与说明');
+          assert(words[key].enName && words[key].enDescription, key + ' 应有英文名称与说明');
+        });
+      });
+
+      await t('SMW1-2 默认适用矩阵符合参数语义（温度无 no，反向仅流量/压差）', () => {
+        const matrix = hazopSvcMW1.getGuidewordMatrix();
+        assert(!matrix.temperature.includes('no'), 'no 不应默认适用温度');
+        assert(matrix.flow.includes('reverse'), 'reverse 应适用流量');
+        assert(matrix.differential_pressure.includes('reverse'), 'reverse 应适用压差');
+        assert(!matrix.pressure.includes('reverse') && !matrix.level.includes('reverse'), 'reverse 不应适用绝对压力/液位');
+      });
+
+      await t('SMW1-3 app_settings JSON 配置可覆盖默认适用矩阵', () => {
+        const old = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?').get('hazop_guideword_matrix_json');
+        try {
+          db.prepare(`INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value, updated_at=excluded.updated_at`)
+            .run('hazop_guideword_matrix_json', JSON.stringify({ temperature: ['more', 'other than'] }));
+          const matrix = hazopSvcMW1.getGuidewordMatrix();
+          assertEq(matrix.temperature.join('|'), 'more|other than', '温度应使用配置覆盖值');
+          assert(matrix.flow.includes('reverse'), '未配置参数类仍保留默认矩阵');
+        } finally {
+          if (old) db.prepare('UPDATE app_settings SET setting_value=? WHERE setting_key=?').run(old.setting_value, 'hazop_guideword_matrix_json');
+          else db.prepare('DELETE FROM app_settings WHERE setting_key=?').run('hazop_guideword_matrix_json');
+        }
+      });
+
+      await t('SMW1-4 研究与报告保留实际参数类 × 引导词覆盖范围', () => {
+        const nodeId = 'SMW1_N1', field = 'smw1_temp';
+        db.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, is_active) VALUES (?,?,?,?,?,?,1)')
+          .run(nodeId, 'reactor', 'SMW1反应器', 'R-SMW1-1', 'SMW1_PC', 'SMW1_AREA');
+        db.prepare('INSERT INTO field_dictionary (field_code, field_name, field_category, standard_field_type) VALUES (?,?,?,?)')
+          .run(field, 'SMW1温度', 'process', 'temperature');
+        db.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)').run(nodeId, field);
+        let study = null;
+        try {
+          study = hazopSvcMW1.generateStudy('SMW1_PC', 'SMW1_AREA', 'SMW1 HAZOP');
+          const detail = hazopSvcMW1.getStudy(study.studyId);
+          const coverage = JSON.parse(detail.guideword_coverage_json);
+          assertEq(coverage.temperature.join('|'), 'more|less', '覆盖快照应记录实际使用的温度引导词');
+          const html = hazopSvcMW1.buildReportHtml(study.studyId, 'zh');
+          assert(html.includes('参数类 × 引导词覆盖范围') && html.includes('温度'), '报告应输出覆盖范围字段');
+        } finally {
+          if (study) { db.prepare('DELETE FROM hazop_rows WHERE study_id=?').run(study.studyId); db.prepare('DELETE FROM hazop_studies WHERE id=?').run(study.studyId); }
+          db.prepare('DELETE FROM cp_graph_node_metrics WHERE node_id=?').run(nodeId);
+          db.prepare('DELETE FROM cp_graph_nodes WHERE node_id=?').run(nodeId);
+          db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field);
+        }
       });
     }
   }

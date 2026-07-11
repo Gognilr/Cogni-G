@@ -438,6 +438,15 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_expression_rules_scope ON expression_rules(process_code, enabled)`,
     ],
   },
+  {
+    version: 20,
+    label: 'V5.3 W1 HAZOP 引导词覆盖范围快照',
+    statements: [
+      // 每份研究应可复现地说明实际评估过的「参数类 × 引导词」组合；不能在导出时读取当前全局配置，
+      // 否则配置变更会篡改历史报告的覆盖范围。
+      `ALTER TABLE hazop_studies ADD COLUMN guideword_coverage_json TEXT`,
+    ],
+  },
 ];
 
 /**
