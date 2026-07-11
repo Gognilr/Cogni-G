@@ -7162,6 +7162,12 @@ window.__I18N_EN = {
   '不支持的运算符：{op}': 'Unsupported operator: {op}',
   '未知的节点类型：{t}': 'Unknown node type: {t}',
   '公式整体必须是一个判断，顶层须为比较或逻辑运算（如 A > B 或 A > B 且 C < D）': 'The whole formula must evaluate to a judgment — the top level must be a comparison or logical operation (e.g. A > B, or A > B and C < D)',
+  '含函数的表达式请用自由文本编辑': 'Expressions containing functions must be edited using free text',
+  '不支持的函数：{name}': 'Unsupported function: {name}',
+  '函数「{name}」的 args 必须为数组': 'Function "{name}" args must be an array',
+  '函数「{name}」必须有 {count} 个参数': 'Function "{name}" must have {count} arguments',
+  '函数「{name}」的参数必须为数值表达式': 'Function "{name}" arguments must be numeric expressions',
+  '公式整体必须是数值表达式': 'The whole formula must be a numeric expression',
   // V5.3 X1：诊断字段对齐前端（打标 Drawer 关联字段下拉 + 历史标签对齐建议只读清单）
   '不关联': 'Not linked',
   '可选：为已选标签关联工艺字段（供诊断根因对齐使用，不填不影响驳回）': 'Optional: link selected tags to process fields (used for diagnosis root-cause alignment; leaving it blank does not affect the rejection)',

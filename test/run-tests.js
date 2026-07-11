@@ -10277,6 +10277,72 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMM1 V5.4 M1 表达式函数白名单（全离线、自清理）═══════════════════════
+  section('SMM1 V5.4 M1 表达式函数白名单');
+  {
+    let exprM1 = null, parserM1 = null;
+    try { exprM1 = require(path.join(R, 'dist/services/expression-rule-service')); } catch (_) { /* skip */ }
+    try { parserM1 = require(path.join(R, 'src/renderer/pages/expr-free-text-parser.js')); } catch (_) { /* skip */ }
+    if (!exprM1 || !parserM1 || !db) {
+      for (let _i = 0; _i < 12; _i++) skip('SMM1 依赖缺失（expression-rule-service / parser）');
+    } else {
+      const { validateExprAst, evaluateExprAst, evaluateExprNumeric, ExprEvalSkip, expressionRuleService } = exprM1;
+      const n = (v) => ({ t: 'const', v });
+      const fn = (name, args) => ({ t: 'fn', name, args });
+      const stamp = Date.now();
+      const field = 'smm1_value_' + stamp;
+      const ruleIds = [];
+      db.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(field, 'SMM1数值');
+
+      await t('SMM1-1 白名单外函数和错误元数必须拒存', () => {
+        assert(!validateExprAst(fn('evil', [n(1)]), { root: 'number' }).ok, '白名单外函数必须拒绝');
+        assert(!validateExprAst(fn('pow', [n(2)]), { root: 'number' }).ok, 'pow 元数错误必须拒绝');
+      });
+      await t('SMM1-2 fn 节点纳入节点数上限', () => {
+        let ast = n(1);
+        for (let i = 0; i < 25; i++) ast = fn('abs', [ast]);
+        assert(!validateExprAst(ast, { root: 'number' }).ok, '嵌套 fn 节点应触发上限');
+      });
+      await t('SMM1-3 根类型默认布尔保持兼容，number 模式允许数值根', () => {
+        const numeric = fn('abs', [n(-3)]);
+        assert(!validateExprAst(numeric).ok, '默认根仍必须为布尔');
+        assert(validateExprAst(numeric, { root: 'number' }).ok, 'number 根应允许数值函数');
+      });
+      const cases = [
+        ['pow', fn('pow', [n(2), n(3)]), 8], ['exp', fn('exp', [n(1)]), Math.E],
+        ['ln', fn('ln', [n(Math.E)]), 1], ['sqrt', fn('sqrt', [n(9)]), 3],
+        ['abs', fn('abs', [n(-5)]), 5], ['min', fn('min', [n(4), n(2)]), 2], ['max', fn('max', [n(4), n(2)]), 4],
+      ];
+      for (const [name, ast, expected] of cases) {
+        await t('SMM1-4-' + name + ' 七个白名单函数数值求值正确', () => {
+          assert(Math.abs(evaluateExprNumeric(ast, {}) - expected) < 1e-9, name + ' 求值应正确');
+        });
+      }
+      await t('SMM1-5 ln 定义域外和 pow 溢出均为 ExprEvalSkip', () => {
+        for (const ast of [fn('ln', [n(-1)]), fn('pow', [n(10), fn('pow', [n(10), n(10)])])]) {
+          let err = null; try { evaluateExprNumeric(ast, {}); } catch (e) { err = e; }
+          assert(err instanceof ExprEvalSkip, '定义域/溢出必须抛 ExprEvalSkip');
+        }
+      });
+      await t('SMM1-6 自由文本 ^ 右结合，函数调用与中文别名解析正确', () => {
+        const fields = [{ code: field, name: '值' }];
+        const power = parserM1.parseExprFreeText('2 ^ 3 ^ 2', fields, {}, { root: 'number' });
+        assert(power.ok && evaluateExprNumeric(power.ast, {}) === 512, '^ 必须右结合');
+        const call = parserM1.parseExprFreeText('平方根(值) + abs(-2)', fields, {}, { root: 'number' });
+        assert(call.ok && call.ast.t === 'bin' && call.ast.l.name === 'sqrt' && call.ast.r.name === 'abs', '函数调用与中文别名应解析');
+      });
+      await t('SMM1-7 含 fn 的布尔规则通过 checkExpressionRules 全链路', () => {
+        const ast = { t: 'bin', op: '>', l: fn('sqrt', [{ t: 'field', code: field }]), r: n(3) };
+        const saved = expressionRuleService.save({ name: 'SMM1_fn_' + stamp, expr: ast, severity: 'hard' });
+        ruleIds.push(saved.id);
+        assert(expressionRuleService.checkExpressionRules({ [field]: 16 }, null).violations.length === 0, 'sqrt(16)>3 应通过');
+        assert(expressionRuleService.checkExpressionRules({ [field]: 4 }, null).violations.some(v => v.rule_id === saved.id), 'sqrt(4)>3 应形成违规');
+      });
+      for (const id of ruleIds) { try { expressionRuleService.delete(id); } catch (_) {} }
+      db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field);
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

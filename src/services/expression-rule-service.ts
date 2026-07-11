@@ -17,6 +17,7 @@
  *     | { t:'const', v:number }
  *     | { t:'bin',   op, l:ExprNode, r:ExprNode }   // op ∈ + - * / > >= < <= == != and or
  *     | { t:'not',   x:ExprNode }
+ *     | { t:'fn',    name, args:ExprNode[] }         // 受限数值函数白名单
  *   根节点求值结果必须是布尔（根 op ∈ 比较/逻辑）。语义 = 约束成立即通过，求值为 false 即违规。
  */
 
@@ -25,17 +26,21 @@ import { getDatabase } from '../main/database';
 // ─── AST 类型 ────────────────────────────────────────────────────────────────
 
 export type BinOp = '+' | '-' | '*' | '/' | '>' | '>=' | '<' | '<=' | '==' | '!=' | 'and' | 'or';
+export type FnName = 'pow' | 'exp' | 'ln' | 'sqrt' | 'abs' | 'min' | 'max';
 
 export type ExprNode =
   | { t: 'field'; code: string }
   | { t: 'const'; v: number }
   | { t: 'bin'; op: BinOp; l: ExprNode; r: ExprNode }
-  | { t: 'not'; x: ExprNode };
+  | { t: 'not'; x: ExprNode }
+  | { t: 'fn'; name: FnName; args: ExprNode[] };
 
 const ARITH_OPS = new Set<BinOp>(['+', '-', '*', '/']);
 const CMP_OPS = new Set<BinOp>(['>', '>=', '<', '<=', '==', '!=']);
 const LOGIC_OPS = new Set<BinOp>(['and', 'or']);
 const ALL_OPS = new Set<BinOp>([...ARITH_OPS, ...CMP_OPS, ...LOGIC_OPS]);
+const FN_ARITY: Record<FnName, number> = { pow: 2, exp: 1, ln: 1, sqrt: 1, abs: 1, min: 2, max: 2 };
+const FN_NAMES = new Set<FnName>(Object.keys(FN_ARITY) as FnName[]);
 
 const MAX_NODES = 50;
 const MAX_DEPTH = 10;
@@ -56,7 +61,8 @@ export interface ValidateResult {
  * 且**静态类型可推导**——根节点类型必须为布尔（根 op ∈ 比较/逻辑，或 not）。
  * 字段恒为数值类型，算符/比较/逻辑的操作数类型在存储期即可静态判定，类型不匹配直接拒存。
  */
-export function validateExprAst(ast: unknown): ValidateResult {
+export function validateExprAst(ast: unknown, opts?: { root?: 'boolean' | 'number' }): ValidateResult {
+  const expectedRoot = opts?.root ?? 'boolean';
   let count = 0;
 
   // 递归：返回该子树的静态类型（'number' | 'boolean'），非法则抛中文错误。
@@ -80,6 +86,18 @@ export function validateExprAst(ast: unknown): ValidateResult {
         const xt = infer(n.x, depth + 1);
         if (xt !== 'boolean') throw new Error('not 只能作用于布尔子表达式');
         return 'boolean';
+      }
+      case 'fn': {
+        if (typeof n.name !== 'string' || !FN_NAMES.has(n.name as FnName)) {
+          throw new Error(`不支持的函数：${String(n.name)}`);
+        }
+        if (!Array.isArray(n.args)) throw new Error(`函数「${n.name}」的 args 必须为数组`);
+        const name = n.name as FnName;
+        if (n.args.length !== FN_ARITY[name]) throw new Error(`函数「${name}」必须有 ${FN_ARITY[name]} 个参数`);
+        for (const arg of n.args) {
+          if (infer(arg, depth + 1) !== 'number') throw new Error(`函数「${name}」的参数必须为数值表达式`);
+        }
+        return 'number';
       }
       case 'bin': {
         const op = n.op as BinOp;
@@ -105,7 +123,9 @@ export function validateExprAst(ast: unknown): ValidateResult {
 
   try {
     const rootType = infer(ast, 1);
-    if (rootType !== 'boolean') throw new Error('根表达式必须求值为布尔（顶层须为比较或逻辑运算）');
+    if (rootType !== expectedRoot) {
+      throw new Error(expectedRoot === 'boolean' ? '根表达式必须求值为布尔（顶层须为比较或逻辑运算）' : '根表达式必须求值为数值');
+    }
     return { ok: true, node_count: count, depth: undefined };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -129,6 +149,21 @@ export class ExprEvalSkip extends Error {
  * 返回根结果（布尔）。假定 ast 已过 validateExprAst（类型已静态保证），仍做防御性运行期守卫。
  */
 export function evaluateExprAst(ast: ExprNode, valuesMap: Record<string, number>): boolean {
+  const ev = createEvaluator(valuesMap);
+  const out = ev(ast);
+  if (typeof out !== 'boolean') throw new ExprEvalSkip('根表达式未求值为布尔');
+  return out;
+}
+
+/** 求值受限数值 AST，供机理关联式库使用。 */
+export function evaluateExprNumeric(ast: ExprNode, valuesMap: Record<string, number>): number {
+  const out = createEvaluator(valuesMap)(ast);
+  if (typeof out !== 'number' || !Number.isFinite(out)) throw new ExprEvalSkip('根表达式未求值为有限数值');
+  return out;
+}
+
+/** 共用受限求值器；仅解释已校验的 AST，绝不进行动态执行。 */
+function createEvaluator(valuesMap: Record<string, number>): (node: ExprNode) => number | boolean {
   const ev = (node: ExprNode): number | boolean => {
     switch (node.t) {
       case 'field': {
@@ -139,6 +174,7 @@ export function evaluateExprAst(ast: ExprNode, valuesMap: Record<string, number>
         return v;
       }
       case 'const':
+        if (!Number.isFinite(node.v)) throw new ExprEvalSkip('常量为非有限数值');
         return node.v;
       case 'not': {
         const x = ev(node.x);
@@ -175,13 +211,37 @@ export function evaluateExprAst(ast: ExprNode, valuesMap: Record<string, number>
         if (typeof l !== 'boolean' || typeof r !== 'boolean') throw new ExprEvalSkip('逻辑运算的操作数非布尔');
         return op === 'and' ? (l && r) : (l || r);
       }
+      case 'fn': {
+        if (!FN_NAMES.has(node.name)) throw new ExprEvalSkip('未知的函数');
+        if (!Array.isArray(node.args) || node.args.length !== FN_ARITY[node.name]) {
+          throw new ExprEvalSkip(`函数「${node.name}」参数数量异常`);
+        }
+        const args = node.args.map(ev);
+        if (args.some((arg) => typeof arg !== 'number' || !Number.isFinite(arg))) throw new ExprEvalSkip(`函数「${node.name}」的参数非有限数值`);
+        const numbers = args as number[];
+        let result: number;
+        switch (node.name) {
+          case 'pow': result = Math.pow(numbers[0], numbers[1]); break;
+          case 'exp': result = Math.exp(numbers[0]); break;
+          case 'ln':
+            if (numbers[0] <= 0) throw new ExprEvalSkip('自然对数定义域外');
+            result = Math.log(numbers[0]); break;
+          case 'sqrt':
+            if (numbers[0] < 0) throw new ExprEvalSkip('平方根定义域外');
+            result = Math.sqrt(numbers[0]); break;
+          case 'abs': result = Math.abs(numbers[0]); break;
+          case 'min': result = Math.min(numbers[0], numbers[1]); break;
+          case 'max': result = Math.max(numbers[0], numbers[1]); break;
+          default: throw new ExprEvalSkip('未知的函数');
+        }
+        if (!Number.isFinite(result)) throw new ExprEvalSkip('函数结果溢出或非有限');
+        return result;
+      }
     }
     throw new ExprEvalSkip('未知的节点类型');
   };
 
-  const out = ev(ast);
-  if (typeof out !== 'boolean') throw new ExprEvalSkip('根表达式未求值为布尔');
-  return out;
+  return ev;
 }
 
 // ─── 人语描述 ────────────────────────────────────────────────────────────────
@@ -201,6 +261,7 @@ export function collectFields(ast: ExprNode): string[] {
     if (n.t === 'field') { if (!seen.has(n.code)) { seen.add(n.code); out.push(n.code); } }
     else if (n.t === 'not') walk(n.x);
     else if (n.t === 'bin') { walk(n.l); walk(n.r); }
+    else if (n.t === 'fn') n.args.forEach(walk);
   };
   walk(ast);
   return out;
@@ -222,6 +283,18 @@ export function describeExprAst(ast: ExprNode, nameMap?: Record<string, string>)
         const label = OP_CN[n.op];
         if (ARITH_OPS.has(n.op)) return `（${render(n.l)} ${label} ${render(n.r)}）`;
         return `${render(n.l)} ${label} ${render(n.r)}`;
+      }
+      case 'fn': {
+        const args = n.args.map(render);
+        switch (n.name) {
+          case 'pow': return `（${args[0]}）的（${args[1]}）次幂`;
+          case 'exp': return `e 的（${args[0]}）次方`;
+          case 'ln': return `（${args[0]}）的自然对数`;
+          case 'sqrt': return `（${args[0]}）的平方根`;
+          case 'abs': return `（${args[0]}）的绝对值`;
+          case 'min': return `（${args[0]} 与 ${args[1]} 的较小值）`;
+          case 'max': return `（${args[0]} 与 ${args[1]} 的较大值）`;
+        }
       }
     }
   };

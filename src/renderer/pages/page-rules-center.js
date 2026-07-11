@@ -700,7 +700,8 @@ window.showExpressionRuleModal = async function(ruleId) {
     if (!editing) { showToast(t('规则已失效，请刷新后重试'), 'error'); return; }
     var decompiled = _exprDecompile(editing.expr);
     if (!decompiled) {
-      showToast(t('该规则结构超出可视化编辑器支持范围，无法编辑，请删除后重建'), 'error');
+      var fnHint = _exprContainsFn(editing.expr) ? t('含函数的表达式请用自由文本编辑') : t('该规则结构超出可视化编辑器支持范围，无法编辑，请删除后重建');
+      showToast(fnHint + (_exprContainsFn(editing.expr) ? '：' + _exprDescribeNode(editing.expr) : ''), 'error');
       return;
     }
     _exprEditorRows = decompiled.rows;
@@ -928,7 +929,24 @@ function _exprDescribeNode(node) {
     if (isArith) return '（' + _exprDescribeNode(node.l) + ' ' + label + ' ' + _exprDescribeNode(node.r) + '）';
     return _exprDescribeNode(node.l) + ' ' + label + ' ' + _exprDescribeNode(node.r);
   }
+  if (node.t === 'fn') {
+    var args = (node.args || []).map(_exprDescribeNode);
+    if (node.name === 'pow') return '（' + args[0] + '）的（' + args[1] + '）次幂';
+    if (node.name === 'exp') return 'e 的（' + args[0] + '）次方';
+    if (node.name === 'ln') return '（' + args[0] + '）的自然对数';
+    if (node.name === 'sqrt') return '（' + args[0] + '）的平方根';
+    if (node.name === 'abs') return '（' + args[0] + '）的绝对值';
+    if (node.name === 'min') return '（' + args[0] + ' 与 ' + args[1] + ' 的较小值）';
+    if (node.name === 'max') return '（' + args[0] + ' 与 ' + args[1] + ' 的较大值）';
+  }
   return '';
+}
+
+function _exprContainsFn(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.t === 'fn') return true;
+  if (node.t === 'not') return _exprContainsFn(node.x);
+  return node.t === 'bin' && (_exprContainsFn(node.l) || _exprContainsFn(node.r));
 }
 
 window._exprUpdatePreview = function() {
@@ -977,7 +995,10 @@ window._exprFreeTextParse = function() {
   if (result.ok) {
     var decompiled = _exprDecompile(result.ast);
     if (!decompiled) {
-      _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(t('该公式结构超出结构化编辑器可视化能力（每侧最多一层算术运算），请简化后重试，或直接使用下方结构化编辑器逐行填写')) + '</span>');
+      var message = _exprContainsFn(result.ast)
+        ? t('含函数的表达式请用自由文本编辑')
+        : t('该公式结构超出结构化编辑器可视化能力（每侧最多一层算术运算），请简化后重试，或直接使用下方结构化编辑器逐行填写');
+      _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(message) + '</span>');
       return;
     }
     _exprEditorRows = decompiled.rows;

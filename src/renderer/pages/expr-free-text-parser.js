@@ -21,8 +21,9 @@
  *   comparison := arith ((> | >= | < | <= | == | !=) arith)?
  *   arith      := term (('+' | '-') term)*
  *   term       := unary (('*' | '/') unary)*
- *   unary      := '-' unary | primary
- *   primary    := NUMBER | IDENT | '(' orExpr ')'
+ *   unary      := '-' unary | power
+ *   power      := primary ('^' power)?
+ *   primary    := NUMBER | IDENT | IDENT '(' args ')' | '(' orExpr ')'
  *
  * token 白名单：数字（含小数/一元负号）、标识符（中英文/下划线，作字段引用）、
  * 算符 + - * / > >= < <= == != 且/或/非/and/or/not/&&/||/! 、括号。任何白名单外
@@ -40,6 +41,7 @@
   var ARITH_OPS = ['+', '-', '*', '/'];
   var CMP_OPS = ['>', '>=', '<', '<=', '==', '!='];
   var LOGIC_OPS = ['and', 'or'];
+  var FN_ARITY = { pow: 2, exp: 1, ln: 1, sqrt: 1, abs: 1, min: 2, max: 2 };
 
   // 中文原文即 key；无 t() 时（如 Node 测试环境）直接回退中文，绝不暴露裸 key。
   function tr(zh, params) {
@@ -87,6 +89,9 @@
         i++;
         while (i < n && isIdentPart(text[i])) i++;
         var raw = text.slice(start2, i);
+        if (raw === '次方' || raw === '次幂') { tokens.push({ type: 'CARET', pos: start2 + 1 }); continue; }
+        var fnAlias = { '平方根': 'sqrt', '根号': 'sqrt', '绝对值': 'abs', '自然对数': 'ln' }[raw];
+        if (fnAlias) raw = fnAlias;
         var kw = KEYWORDS[raw] || KEYWORDS[raw.toLowerCase()];
         if (kw) tokens.push({ type: kw, pos: start2 + 1 });
         else tokens.push({ type: 'IDENT', value: raw, pos: start2 + 1 });
@@ -99,6 +104,8 @@
       if (ch === '-') { tokens.push({ type: 'MINUS', pos: i + 1 }); i++; continue; }
       if (ch === '*') { tokens.push({ type: 'STAR', pos: i + 1 }); i++; continue; }
       if (ch === '/') { tokens.push({ type: 'SLASH', pos: i + 1 }); i++; continue; }
+      if (ch === '^') { tokens.push({ type: 'CARET', pos: i + 1 }); i++; continue; }
+      if (ch === ',') { tokens.push({ type: 'COMMA', pos: i + 1 }); i++; continue; }
 
       if (ch === '>') {
         if (text[i + 1] === '=') { tokens.push({ type: 'CMP', op: '>=', pos: i + 1 }); i += 2; }
@@ -178,12 +185,35 @@
         if (x.t === 'const') return { t: 'const', v: -x.v };
         return { t: 'bin', op: '-', l: { t: 'const', v: 0 }, r: x };
       }
-      return parsePrimary();
+      return parsePower();
+    }
+    function parsePower() {
+      var node = parsePrimary();
+      if (peek().type === 'CARET') {
+        advance();
+        node = { t: 'fn', name: 'pow', args: [node, parseUnary()] }; // 右结合，允许负指数
+      }
+      return node;
     }
     function parsePrimary() {
       var tok = peek();
       if (tok.type === 'NUMBER') { advance(); return { t: 'const', v: tok.value }; }
-      if (tok.type === 'IDENT') { advance(); return { t: 'ident', name: tok.value }; }
+      if (tok.type === 'IDENT') {
+        advance();
+        if (peek().type !== 'LPAREN') return { t: 'ident', name: tok.value };
+        if (!Object.prototype.hasOwnProperty.call(FN_ARITY, tok.value)) {
+          throw new ParseError(tr('不支持的函数：{name}', { name: tok.value }));
+        }
+        advance();
+        var args = [];
+        if (peek().type !== 'RPAREN') {
+          args.push(parseOr());
+          while (peek().type === 'COMMA') { advance(); args.push(parseOr()); }
+        }
+        if (peek().type !== 'RPAREN') throw new ParseError(tr('第 {pos} 个字符附近缺少函数右括号「)」', { pos: peek().pos }));
+        advance();
+        return { t: 'fn', name: tok.value, args: args };
+      }
       if (tok.type === 'LPAREN') {
         advance();
         var node = parseOr();
@@ -246,6 +276,7 @@
       }
       if (node.t === 'not') return { t: 'not', x: walk(node.x) };
       if (node.t === 'bin') return { t: 'bin', op: node.op, l: walk(node.l), r: walk(node.r) };
+      if (node.t === 'fn') return { t: 'fn', name: node.name, args: (node.args || []).map(walk) };
       return node;
     }
     var resolved = walk(ast);
@@ -255,7 +286,8 @@
   }
 
   // ─── 结构校验（镜像 expression-rule-service.ts 的 validateExprAst：节点数/深度/静态类型/根须布尔）──
-  function validateStructure(ast) {
+  function validateStructure(ast, opts) {
+    var expectedRoot = (opts && opts.root) || 'boolean';
     var count = 0;
     function infer(node, depth) {
       count++;
@@ -271,6 +303,15 @@
           var xt = infer(node.x, depth + 1);
           if (xt !== 'boolean') throw new Error(tr('「非」只能作用于布尔子表达式'));
           return 'boolean';
+        }
+        case 'fn': {
+          if (!Object.prototype.hasOwnProperty.call(FN_ARITY, node.name)) throw new Error(tr('不支持的函数：{name}', { name: String(node.name) }));
+          if (!Array.isArray(node.args)) throw new Error(tr('函数「{name}」的 args 必须为数组', { name: node.name }));
+          if (node.args.length !== FN_ARITY[node.name]) throw new Error(tr('函数「{name}」必须有 {count} 个参数', { name: node.name, count: FN_ARITY[node.name] }));
+          for (var i = 0; i < node.args.length; i++) {
+            if (infer(node.args[i], depth + 1) !== 'number') throw new Error(tr('函数「{name}」的参数必须为数值表达式', { name: node.name }));
+          }
+          return 'number';
         }
         case 'bin': {
           var op = node.op;
@@ -296,8 +337,10 @@
     }
     try {
       var rootType = infer(ast, 1);
-      if (rootType !== 'boolean') {
-        throw new Error(tr('公式整体必须是一个判断，顶层须为比较或逻辑运算（如 A > B 或 A > B 且 C < D）'));
+      if (rootType !== expectedRoot) {
+        throw new Error(expectedRoot === 'boolean'
+          ? tr('公式整体必须是一个判断，顶层须为比较或逻辑运算（如 A > B 或 A > B 且 C < D）')
+          : tr('公式整体必须是数值表达式'));
       }
       return { ok: true, node_count: count };
     } catch (e) {
@@ -306,7 +349,7 @@
   }
 
   // ─── 一站式入口：文本 → （消解后的）AST；multi-pass 由调用方通过 overrides 驱动 ──
-  function parseExprFreeText(text, fieldOpts, overrides) {
+  function parseExprFreeText(text, fieldOpts, overrides, opts) {
     if (typeof text !== 'string' || !text.trim()) {
       return { ok: false, stage: 'empty', error: tr('请先输入一行公式再解析') };
     }
@@ -322,7 +365,7 @@
     if (!pr.ok) return { ok: false, stage: 'parse', error: pr.error };
     var rs = resolveIdents(pr.ast, fieldOpts, overrides);
     if (!rs.ok) return rs;
-    var v = validateStructure(rs.ast);
+    var v = validateStructure(rs.ast, opts);
     if (!v.ok) return { ok: false, stage: 'validate', error: v.error };
     return { ok: true, ast: rs.ast };
   }
