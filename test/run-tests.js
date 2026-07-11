@@ -10133,6 +10133,47 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SMX5 结果 JSON schema 断言（V5.3 X5）════════════════════════════════
+  section('SMX5 结果 JSON schema 断言');
+  {
+    let scaleupSchemasX5 = null;
+    try { scaleupSchemasX5 = require(path.join(R, 'dist/services/schemas/scaleup-json-schemas')); } catch (e) { /* skip */ }
+    if (!scaleupSchemasX5 || !scaleupSchemasX5.assertScaleupResultJson) {
+      for (let _i = 0; _i < 6; _i++) skip('SMX5 依赖缺失（scaleup-json-schemas）');
+    } else {
+      const assertSchema = scaleupSchemasX5.assertScaleupResultJson;
+      const mustThrowKey = (kind, value, key) => {
+        let err = null;
+        try { assertSchema(kind, value); } catch (e) { err = e; }
+        assertNotNull(err, kind + ' 缺键必须抛错');
+        assert(String(err.message).includes(key), kind + ' 错误消息必须含键名，实际：' + err.message);
+      };
+
+      await t('SMX5-1 四类 JSON 缺关键键均阻断，错误含缺失键名', () => {
+        mustThrowKey('predict_json', { smx5_yield: { mean: 80, ci_low: 75 } }, 'ci_high');
+        mustThrowKey('risk_json', { run_id: 1, target_boundary_risks: [], equipment_risks: [], warnings: [] }, 'failure_probability');
+        mustThrowKey('econ_json', { run_id: 1, calc: {}, vsCurrentMargin: 1, roi: 0.1, paybackHint: 'x', warnings: [] }, 'currency');
+        mustThrowKey('actual_json', { smx5_yield: { measured_at: null } }, 'value');
+      });
+
+      await t('SMX5-2 四类合法对象允许通过（扩展键保持宽松）', () => {
+        assertSchema('predict_json', { smx5_yield: { mean: 80, ci_low: 75, ci_high: 85, extension: true } });
+        assertSchema('risk_json', { run_id: 1, failure_probability: 0.2, target_boundary_risks: [], equipment_risks: [], warnings: [], extension: true });
+        assertSchema('econ_json', { run_id: 1, calc: { currency: 'CNY', gross_margin: 10, product_revenue: 20, raw_cost: 5, energy_cost: 5 }, vsCurrentMargin: 1, roi: 0.1, paybackHint: 'x', warnings: [] });
+        assertSchema('actual_json', { smx5_yield: { value: 82, measured_at: null, source_task_id: null } });
+      });
+
+      await t('SMX5-3 四个运行期写入点均在落库前调用集中断言，What-if 未写 scaleup_runs', () => {
+        const source = fs.readFileSync(path.join(R, 'src', 'services', 'scaleup-service.ts'), 'utf8');
+        const whatIfSource = fs.readFileSync(path.join(R, 'src', 'services', 'whatif-service.ts'), 'utf8');
+        for (const kind of ['predict_json', 'actual_json', 'econ_json', 'risk_json']) {
+          assert(source.includes("assertScaleupResultJson('" + kind + "'"), 'scaleup-service 应在 ' + kind + ' 写入前接线');
+        }
+        assert(!/scaleup_runs/.test(whatIfSource), 'whatif-service 不应存在未接线的 scaleup_runs 写入点');
+      });
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

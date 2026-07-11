@@ -32,6 +32,7 @@ import { taskContextBuilder } from './task-context-builder';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
 import { graphRepository, GraphNode, GraphEdge } from '../repositories/graph-repository';
 import { expressionRuleService } from './expression-rule-service';
+import { assertScaleupResultJson } from './schemas/scaleup-json-schemas';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 
@@ -686,6 +687,7 @@ export class ScaleupService {
     // 8. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算；
     //    V5.3 T1：落基准任务/模型版本/本次 CI k 值/外推上限，令推演依据事后可还原）
     const modelVersion = out.model_version ?? null;
+    assertScaleupResultJson('predict_json', predictions);
     const ins = db.prepare(`
       INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
                                 basis_task_id, model_version, ci_k_used, extrapolation_limit_used)
@@ -955,6 +957,7 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
     }
     if (Object.keys(normalized).length === 0) throw new Error('至少需回录 1 个有效目标字段的实测值');
 
+    assertScaleupResultJson('actual_json', normalized);
     const info = db.prepare(
       "UPDATE scaleup_runs SET actual_json = ?, verified_at = datetime('now') WHERE id = ?"
     ).run(JSON.stringify(normalized), runId);
@@ -1255,6 +1258,7 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
       paybackHint,
       warnings,
     };
+    assertScaleupResultJson('econ_json', assessment);
     db.prepare('UPDATE scaleup_runs SET econ_json = ? WHERE id = ?').run(JSON.stringify(assessment), run.id);
     return assessment;
   }
@@ -1379,6 +1383,7 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
       expected_loss_cny: expectedLoss,
       warnings,
     };
+    assertScaleupResultJson('risk_json', report);
     db.prepare('UPDATE scaleup_runs SET risk_json = ? WHERE id = ?').run(JSON.stringify(report), run.id);
     return report;
   }
