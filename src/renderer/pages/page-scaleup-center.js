@@ -10,6 +10,10 @@ var _scaleupRiskRunId = null;
 var _scaleupDiffA = 'lab';
 var _scaleupDiffB = 'prod';
 var _scaleupDiffData = null;
+var _scaleupBasisTasksMap = {}; // taskId -> {task_name, created_at}（T1 UI：run 卡溯源兜底展示，不逐 run 发请求）
+var _scaleupRunsCache = {}; // run_id -> run row（T2 UI：回录实测弹窗直接用缓存，不重复拉取）
+var _scaleupDetailCache = null; // 最近一次 getProject 详情（T5：转 DOE 时按 from_level 取绑定工艺，不重复发请求）
+var _scaleupRiskRelayCtx = {}; // run_id -> {from_level, objective, factors}（T5：风险 Tab 转 DOE 战役接力上下文）
 // O4：scaleup.edit token 走 app.js 共享会话缓存；前端不再自算 TTL。
 var SCALEUP_LEVELS = [
   { key: 'lab', label: '小试' },
@@ -83,6 +87,7 @@ async function renderScaleupCenter() {
   if (_scaleupProjectId) {
     try { detail = _scaleupUnwrap(await window.api.scaleup.getProject(_scaleupProjectId)); } catch (e) { detail = null; }
   }
+  _scaleupDetailCache = detail;
 
   var html = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
     '<div class="gw-card flex-col overflow-hidden">' +
@@ -157,7 +162,26 @@ function _scaleupRenderDashboardContent(data) {
       _scaleupRenderVerdictCard(verdict, run, th) +
       _scaleupRenderSensTop3(top3) +
     '</div>' +
+    '<div style="margin-top:12px">' + _scaleupRenderHitRateCard(data.hit_rate) + '</div>' +
     '<div style="margin-top:12px">' + window.renderPiSimilarityCard(pi) + '</div>';
+}
+
+// ── T2：预测命中率卡（消费 projectSummary.hit_rate，samples<3 → 数据不足；仅提示，不自动改设置）──
+function _scaleupRenderHitRateCard(hr) {
+  hr = hr || {};
+  var samples = gwParseNum(hr.samples) || 0;
+  var rate = gwParseNum(hr.rate);
+  var insufficient = samples < 3 || rate === null;
+  return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
+    '<div style="font-weight:700;margin-bottom:12px">' + t('预测命中率') + '</div>' +
+    (insufficient
+      ? '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('数据不足（需至少 3 个回录样本）') + '</div>'
+      : ('<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:8px">' +
+          '<span class="mono-num" style="font-size:1.8em;font-weight:800;color:' + (rate >= 0.8 ? 'var(--success)' : 'var(--warning)') + '">' + escapeHtml((rate * 100).toFixed(1)) + '%</span>' +
+          '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(hr.hits || 0)) + ' / ' + escapeHtml(String(samples)) + '</span>' +
+        '</div>' +
+        (hr.ci_k_hint ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(hr.ci_k_hint)) + '</div>' : ''))) +
+  '</div>';
 }
 
 // ── 风险判定阈值（settings 可调，S1/B3/S5 三处消费统一走此 helper）──────────
@@ -436,6 +460,11 @@ function _scaleupRenderRuns(detail, canManage) {
       '<div class="form-group"><label class="form-label">' + t('从级别') + '</label>' +
         '<select id="suFrom" class="gw-select" style="width:100%" onchange="scaleupLoadTargetFields()">' + levelOptions + '</select>' +
       '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('基准任务') + '</label>' +
+        '<select id="suBasisTask" class="gw-select" style="width:100%" onchange="scaleupOnBasisTaskChange()" disabled>' +
+          '<option value="">' + t('加载中…') + '</option>' +
+        '</select>' +
+      '</div>' +
       '<div class="form-group"><label class="form-label">' + t('到级别') + '</label>' +
         '<select id="suTo" class="gw-select" style="width:100%"><option value="pilot">' + t('中试') + '</option><option value="prod">' + t('生产') + '</option></select>' +
       '</div>' +
@@ -458,15 +487,12 @@ function _scaleupRenderRuns(detail, canManage) {
   return html;
 }
 
-window.scaleupLoadTargetFields = async function() {
-  var fromSel = document.getElementById('suFrom');
+async function _scaleupLoadFieldsTable(fromLevel, taskId) {
   var box = document.getElementById('suPointTable');
-  if (!fromSel || !box) return;
-  var fromLevel = fromSel.value;
-  if (!_scaleupProjectId) return;
+  if (!box || !_scaleupProjectId) return;
   box.innerHTML = '<div class="text-gray-500" style="padding:12px;font-size:calc(12px * var(--font-scale))">' + t('加载中…') + '</div>';
   try {
-    var res = await window.api.scaleup.getLevelCurrentValues(_scaleupProjectId, fromLevel);
+    var res = await window.api.scaleup.getLevelCurrentValues(_scaleupProjectId, fromLevel, taskId);
     var data = _scaleupUnwrap(res);
     if (!data || !Array.isArray(data.fields) || !data.fields.length) {
       box.innerHTML = '<div style="padding:12px;font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('该级别暂无历史任务数据，可跳过字段直接推演') + '</div>';
@@ -476,6 +502,56 @@ window.scaleupLoadTargetFields = async function() {
   } catch (e) {
     box.innerHTML = '<div style="padding:12px;font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('字段加载失败，可手动输入') + '</div>';
   }
+}
+
+// 「从级别」变化时的总入口：先刷新基准任务下拉，再按当前选中任务加载工况字段表
+window.scaleupLoadTargetFields = async function() {
+  var fromSel = document.getElementById('suFrom');
+  if (!fromSel) return;
+  var fromLevel = fromSel.value;
+  await window.scaleupLoadBasisTasks(fromLevel);
+  var taskSel = document.getElementById('suBasisTask');
+  var taskId = (taskSel && taskSel.value) ? parseInt(taskSel.value, 10) : NaN;
+  await _scaleupLoadFieldsTable(fromLevel, isFinite(taskId) ? taskId : undefined);
+};
+
+// 加载「从级别」绑定工艺的最近基准任务列表，人语显示 task_name · 日期，默认选最近一条
+window.scaleupLoadBasisTasks = async function(fromLevel) {
+  var sel = document.getElementById('suBasisTask');
+  if (!sel) return;
+  if (!fromLevel) { var fs = document.getElementById('suFrom'); fromLevel = fs ? fs.value : ''; }
+  sel.disabled = true;
+  sel.innerHTML = '<option value="">' + escapeHtml(t('加载中…')) + '</option>';
+  if (!_scaleupProjectId || !fromLevel) return;
+  try {
+    var res = await window.api.scaleup.listBasisTasks(_scaleupProjectId, fromLevel);
+    var tasks = _scaleupUnwrap(res) || [];
+    tasks.forEach(function(tsk) { if (tsk && tsk.id != null) _scaleupBasisTasksMap[tsk.id] = tsk; });
+    if (!tasks.length) {
+      sel.innerHTML = '<option value="">' + escapeHtml(t('该级别暂无任务')) + '</option>';
+      sel.disabled = true;
+      return;
+    }
+    sel.innerHTML = tasks.map(function(tsk) {
+      var dateStr = String(tsk.created_at || '').slice(0, 10);
+      var name = tsk.task_name || tsk.task_code || ('#' + tsk.id);
+      var label = name + (dateStr ? ' · ' + dateStr : '');
+      return '<option value="' + escapeHtml(String(tsk.id)) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+    sel.disabled = false;
+  } catch (e) {
+    sel.innerHTML = '<option value="">' + escapeHtml(t('加载失败')) + '</option>';
+    sel.disabled = true;
+  }
+};
+
+// 基准任务下拉变化：仅重载工况字段表，不重新拉任务列表
+window.scaleupOnBasisTaskChange = async function() {
+  var fromSel = document.getElementById('suFrom');
+  var taskSel = document.getElementById('suBasisTask');
+  if (!fromSel || !taskSel) return;
+  var taskId = taskSel.value ? parseInt(taskSel.value, 10) : NaN;
+  await _scaleupLoadFieldsTable(fromSel.value, isFinite(taskId) ? taskId : undefined);
 };
 
 function _scaleupRenderTargetTable(fields) {
@@ -523,6 +599,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
   var box = document.getElementById('scaleupRunsBox');
   if (!box) return;
   await window.gwFieldLabelInit();
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
   var runs = [], pi = null;
   try {
     var results = await Promise.all([
@@ -532,6 +609,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
     runs = _scaleupUnwrap(results[0]) || [];
     pi = (results[1] && results[1].ok && results[1].data) ? results[1].data.pi_similarity : null;
   } catch (e) { runs = []; }
+  runs.forEach(function(r) { if (r && r.id != null) _scaleupRunsCache[r.id] = r; });
   var piBanner = '';
   if (pi && pi.conclusion !== 'pass') {
     var bannerCls = pi.conclusion === 'warn' ? 'warning' : '';
@@ -548,20 +626,142 @@ window.scaleupRenderRunsBox = async function(projectId) {
   box.innerHTML = piBanner + runs.map(function(run) {
     var pred = {};
     try { pred = run.predict_json ? JSON.parse(run.predict_json) : {}; } catch (e) { pred = {}; }
+    var actualObj = {};
+    try { actualObj = run.actual_json ? JSON.parse(run.actual_json) : {}; } catch (e) { actualObj = {}; }
+    var hasActual = Object.keys(actualObj).length > 0;
     var cards = Object.keys(pred).map(function(fc) {
       var p = pred[fc] || {};
+      var a = actualObj[fc];
+      var actualHtml = '';
+      if (a && a.value != null) {
+        var ciLow = gwParseNum(p.ci_low), ciHigh = gwParseNum(p.ci_high), av = gwParseNum(a.value);
+        var hit = (ciLow !== null && ciHigh !== null && av !== null) ? (av >= ciLow && av <= ciHigh) : null;
+        var tagCls = hit === true ? 'success' : (hit === false ? 'danger' : '');
+        actualHtml = '<div style="margin-top:4px"><span class="gw-tag ' + tagCls + '">' + t('实测') + ' ' + escapeHtml(String(a.value)) + '</span></div>';
+      }
       return '<div class="detail-item"><div class="label" title="' + escapeHtml(fc) + '">' + escapeHtml(window.gwFieldLabel(fc)) + '</div><div class="value mono-num">' +
-        escapeHtml(String(p.mean)) + ' ± [' + escapeHtml(String(p.ci_low)) + ', ' + escapeHtml(String(p.ci_high)) + ']</div></div>';
+        escapeHtml(String(p.mean)) + ' ± [' + escapeHtml(String(p.ci_low)) + ', ' + escapeHtml(String(p.ci_high)) + ']' + actualHtml + '</div></div>';
     }).join('');
+    var basisTaskTag = '';
+    if (run.basis_task_id != null) {
+      var bTask = _scaleupBasisTasksMap[run.basis_task_id];
+      var bLabel = bTask ? (bTask.task_name || bTask.task_code || ('#' + run.basis_task_id)) : ('#' + run.basis_task_id);
+      basisTaskTag = '<span class="gw-tag" title="' + escapeHtml(t('基准任务')) + '">' + escapeHtml(t('基准任务')) + ' ' + escapeHtml(bLabel) + '</span>';
+    }
+    var modelVerTag = run.model_version ? '<span class="gw-tag">' + escapeHtml(t('模型版本')) + ' ' + escapeHtml(String(run.model_version)) + '</span>' : '';
+    var verifiedTag = hasActual
+      ? '<span class="gw-tag success">' + t('已回录') + (run.verified_at ? ' ' + escapeHtml(String(run.verified_at).slice(0, 10)) : '') + '</span>'
+      : '';
+    var ciExtraParts = [];
+    if (run.ci_k_used != null) ciExtraParts.push('k=' + escapeHtml(String(run.ci_k_used)));
+    if (run.extrapolation_limit_used != null) ciExtraParts.push(escapeHtml(t('外推上限')) + '=' + escapeHtml(String(run.extrapolation_limit_used)) + '×');
+    var ciExtraLine = ciExtraParts.length
+      ? '<div class="mono-num text-gray-500" style="font-size:calc(11px * var(--font-scale));margin-top:4px">' + ciExtraParts.join(' · ') + '</div>'
+      : '';
+    var actualsBtn = (canManage && Object.keys(pred).length)
+      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowActualsModal(' + run.id + ')">' + icon('check', { size: 12 }) + ' ' + t('回录实测') + '</button>'
+      : '';
     return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);margin-bottom:10px">' +
-      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">' +
         '<b>#' + run.id + '</b><span class="gw-tag">' + escapeHtml(run.from_level + ' → ' + run.to_level) + '</span>' +
         (run.ood ? '<span class="gw-tag danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag success">' + t('训练域内') + '</span>') +
-        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' +
+        basisTaskTag + modelVerTag + verifiedTag +
+        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + actualsBtn +
       '</div>' +
-      '<div class="detail-grid">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
+      ciExtraLine +
+      '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
     '</div>';
   }).join('');
+};
+
+// ── T2：回录实测值弹窗（结构化行编辑，禁裸 JSON）─────────────────────────────
+window.scaleupShowActualsModal = function(runId) {
+  var run = _scaleupRunsCache[runId];
+  if (!run) { showToast(t('推演记录不存在，请刷新后重试'), 'error'); return; }
+  var pred = {};
+  try { pred = run.predict_json ? JSON.parse(run.predict_json) : {}; } catch (e) { pred = {}; }
+  var actual = {};
+  try { actual = run.actual_json ? JSON.parse(run.actual_json) : {}; } catch (e) { actual = {}; }
+  var fcs = Object.keys(pred);
+  if (!fcs.length) { showToast(t('该推演记录无预测目标，无法回录实测'), 'error'); return; }
+  var rows = fcs.map(function(fc) {
+    var p = pred[fc] || {};
+    var a = actual[fc] || {};
+    var valAttr = (a.value != null) ? ' value="' + escapeHtml(String(a.value)) + '"' : '';
+    var dateAttr = a.measured_at ? ' value="' + escapeHtml(String(a.measured_at).slice(0, 10)) + '"' : '';
+    return '<tr>' +
+      '<td title="' + escapeHtml(fc) + '">' + escapeHtml(window.gwFieldLabel(fc)) + '</td>' +
+      '<td class="mono-num text-gray-500">' + escapeHtml(String(p.mean)) + ' ± [' + escapeHtml(String(p.ci_low)) + ', ' + escapeHtml(String(p.ci_high)) + ']</td>' +
+      '<td><input type="number" class="form-input su-actual-val" data-fc="' + escapeHtml(fc) + '" step="any"' + valAttr + ' style="width:110px"></td>' +
+      '<td><input type="date" class="form-input su-actual-date" data-fc="' + escapeHtml(fc) + '"' + dateAttr + ' style="width:140px"></td>' +
+    '</tr>';
+  }).join('');
+  var body = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('填写实测值后保存，将与预测区间比对判定命中率') + '</div>' +
+      '<button class="gw-btn-outline" id="suActualsFillBtn" onclick="scaleupFillActualCandidates(' + runId + ')">' + icon('download', { size: 12 }) + ' ' + t('从任务带入') + '</button>' +
+    '</div>' +
+    '<div class="gw-card" style="padding:0;border:1px solid var(--border);overflow:auto;max-height:360px">' +
+      '<table class="data-table" style="width:100%"><thead><tr>' +
+        '<th>' + t('目标字段') + '</th><th>' + t('预测均值±CI') + '</th><th>' + t('实测值') + '</th><th>' + t('测定日期') + '</th>' +
+      '</tr></thead><tbody id="suActualsBody">' + rows + '</tbody></table>' +
+    '</div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" id="suActualsSaveBtn" onclick="scaleupSaveActuals(' + runId + ')">' + t('保存') + '</button>';
+  showModal(t('回录实测值') + ' #' + runId, body, footer);
+};
+
+window.scaleupFillActualCandidates = async function(runId) {
+  var btn = document.getElementById('suActualsFillBtn');
+  if (btn) { btn.disabled = true; }
+  try {
+    var res = await window.api.scaleup.getActualCandidates(runId);
+    var data = _scaleupUnwrap(res);
+    if (!data) { showToast(_scaleupErr(res, t('候选实测值获取失败')), 'error'); return; }
+    var cands = data.candidates || {};
+    var n = 0;
+    document.querySelectorAll('#suActualsBody .su-actual-val').forEach(function(inp) {
+      var fc = inp.getAttribute('data-fc');
+      if (fc && Object.prototype.hasOwnProperty.call(cands, fc)) { inp.value = cands[fc]; n++; }
+    });
+    var taskLabel = data.task ? (data.task.task_name || data.task.task_code || ('#' + data.task.id)) : '';
+    showToast(n ? t('已从任务「{name}」带入 {n} 个候选值', { name: taskLabel, n: n }) : t('该任务无可带入候选值'), n ? 'success' : 'info');
+  } catch (e) {
+    showToast(t('候选实测值获取失败'), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; }
+  }
+};
+
+window.scaleupSaveActuals = async function(runId) {
+  var actuals = {};
+  document.querySelectorAll('#suActualsBody tr').forEach(function(tr) {
+    var valInp = tr.querySelector('.su-actual-val');
+    var dateInp = tr.querySelector('.su-actual-date');
+    if (!valInp) return;
+    var fc = valInp.getAttribute('data-fc');
+    var raw = valInp.value;
+    if (!fc || raw === '' || raw == null) return;
+    var n = parseFloat(String(raw));
+    if (!isFinite(n)) return;
+    var entry = { value: n };
+    if (dateInp && dateInp.value) entry.measured_at = dateInp.value;
+    actuals[fc] = entry;
+  });
+  if (!Object.keys(actuals).length) { showToast(t('请至少填写 1 个目标的实测值'), 'error'); return; }
+  var btn = document.getElementById('suActualsSaveBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('保存中…'); }
+  try {
+    var tok = await ensureScaleupToken();
+    if (!tok) return;
+    var res = await window.api.scaleup.recordActuals({ run_id: runId, actuals: actuals }, tok);
+    var data = _scaleupUnwrap(res);
+    if (!data) { showToast(_scaleupErr(res, t('实测回录失败')), 'error'); return; }
+    closeModal();
+    showToast(t('实测回录成功'), 'success');
+    scaleupRenderRunsBox(_scaleupProjectId);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = t('保存'); }
+  }
 };
 
 function _scaleupStatusTag(status) {
@@ -780,6 +980,8 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
   var point = {};
   try { point = selectedRun.operating_point_json ? JSON.parse(selectedRun.operating_point_json) : {}; } catch (e) { point = {}; }
   var pointFields = Object.keys(point);
+  var predForRelay = {};
+  try { predForRelay = selectedRun.predict_json ? JSON.parse(selectedRun.predict_json) : {}; } catch (e) { predForRelay = {}; }
 
   var runOptions = runs.map(function(r) {
     var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + (r.created_at || '');
@@ -805,7 +1007,7 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('失败概率为不确定性合成估计，设备越限为筛查提示，均非确定判定；请结合物理复核。') + '</div>' +
       (canManage ? '<button id="suAssessRiskBtn" class="gw-btn primary" onclick="scaleupAssessRisk()">' + icon('shield-alert', { size: 14 }) + ' ' + t('评估风险') + '</button>' : '') +
     '</div>' +
-    '<div>' + (risk ? scaleupRenderRiskResult(risk, morrisTop3, th) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
+    '<div>' + (risk ? scaleupRenderRiskResult(risk, morrisTop3, th, { canManage: canManage, fromLevel: selectedRun.from_level, objective: Object.keys(predForRelay)[0] || null }) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
   '</div>';
   var sensFcBox = document.getElementById('suSensFcBox');
   if (sensFcBox) sensFcBox.addEventListener('change', function(e) {
@@ -839,7 +1041,24 @@ function _scaleupFpGauge(fp, th) {
   '</svg>';
 }
 
-window.scaleupRenderRiskResult = function(risk, morrisTop3, th) {
+// T5：敏感度 Top≤5 字段（Morris 优先按 mu_star 降序，否则 1D sensitivity 按 rank 升序），去重取 field_code。
+function _scaleupRelayFactors(top3, risk) {
+  var arr = [];
+  if (Array.isArray(top3) && top3.length) {
+    arr = top3.slice().sort(function(a, b) { return (gwParseNum(b.mu_star) || 0) - (gwParseNum(a.mu_star) || 0); });
+  } else if (risk && Array.isArray(risk.sensitivity) && risk.sensitivity.length) {
+    arr = risk.sensitivity.slice().sort(function(a, b) { return (gwParseNum(a.rank) || 999) - (gwParseNum(b.rank) || 999); });
+  }
+  var codes = [];
+  arr.forEach(function(s) {
+    var fc = s && s.field_code;
+    if (fc && codes.indexOf(fc) < 0) codes.push(fc);
+  });
+  return codes.slice(0, 5);
+}
+
+window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
+  opts = opts || {};
   var fp = parseFloat(String(risk.failure_probability));
   var fpValid = isFinite(fp);
   var basis = (risk.failure_basis || []).map(function(b) { return escapeHtml(b); }).join(' · ');
@@ -911,6 +1130,20 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
   }).join('');
 
+  // T5：scaleup → DOE 接力（有敏感度数据 + 可管理时才展示）
+  var relayFactors = _scaleupRelayFactors(top3, risk);
+  var relayHtml = '';
+  var runIdForRelay = parseInt(String(risk.run_id), 10);
+  if (opts.canManage && relayFactors.length && isFinite(runIdForRelay)) {
+    _scaleupRiskRelayCtx[runIdForRelay] = { fromLevel: opts.fromLevel || null, objective: opts.objective || null, factors: relayFactors };
+    relayHtml = '<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border)">' +
+      '<button class="gw-btn-outline" onclick="scaleupTransferToDoe(' + runIdForRelay + ')">' +
+        icon('flask-conical', { size: 14 }) + ' ' + t('转 DOE 战役') +
+      '</button>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('携带绑定工艺 / 预测目标 / 敏感度 Top 因子跳转 DOE 新建战役') + '</div>' +
+    '</div>';
+  }
+
   return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
     (window.renderOODBanner ? window.renderOODBanner(risk.ml_ood ? 'out_of_dist' : 'in_dist') : '') +
     // 顶部：仪表盘 + 关键指标
@@ -935,6 +1168,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th) {
     // Morris Tornado
     tornadoHtml +
     (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
+    relayHtml +
   '</div>';
 };
 
@@ -1181,12 +1415,16 @@ window.scaleupRun = async function() {
       if (fc && isFinite(n)) point[fc] = n;
     });
   }
+  var basisTaskSel = document.getElementById('suBasisTask');
+  var basisTaskId = (basisTaskSel && basisTaskSel.value) ? parseInt(basisTaskSel.value, 10) : NaN;
+  var runParams = { project_id: _scaleupProjectId, from_level: fromLevel, to_level: toLevel, operating_point: point };
+  if (isFinite(basisTaskId)) runParams.basis_task_id = basisTaskId;
   var btn = document.getElementById('suRunBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = icon('play', { size: 14 }) + ' ' + t('推演中…'); }
   try {
     var tok = await ensureScaleupToken();
     if (!tok) return;
-    var res = await window.api.scaleup.run({ project_id: _scaleupProjectId, from_level: fromLevel, to_level: toLevel, operating_point: point }, tok);
+    var res = await window.api.scaleup.run(runParams, tok);
     if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('推演失败')), 'error'); return; }
     showToast(t('推演完成'), 'success');
     renderScaleupCenter();
@@ -1229,6 +1467,25 @@ window.scaleupAssessEcon = async function() {
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = icon('calculator', { size: 14 }) + ' ' + t('评估经济性'); }
   }
+};
+
+// T5：风险 Tab 敏感度结果 → 转 DOE 战役（组装接力上下文后跳转，DOE 侧只预填不自动创建）
+window.scaleupTransferToDoe = function(runId) {
+  var ctx = _scaleupRiskRelayCtx[runId];
+  if (!ctx) { showToast(t('缺少推演上下文，请重新评估风险'), 'error'); return; }
+  var levels = (_scaleupDetailCache && _scaleupDetailCache.levels) || {};
+  var levelRow = ctx.fromLevel ? levels[ctx.fromLevel] : null;
+  var processCode = levelRow && levelRow.process_code;
+  if (!processCode) { showToast(t('该级别尚未绑定工艺，请先在放大项目中绑定工艺后再转 DOE'), 'error'); return; }
+  if (!ctx.objective) { showToast(t('该推演记录暂无预测目标，无法转 DOE'), 'error'); return; }
+  window._doeRelayContext = {
+    process_code: processCode,
+    objective: ctx.objective,
+    factors: ctx.factors || [],
+    source: 'scaleup'
+  };
+  showToast(t('已携带工艺/目标/敏感因子，正在跳转 DOE 新建战役…'), 'success');
+  switchPage('page-doe-center');
 };
 
 // F5②：从反馈中心/复盘跳入放大中心，携带 process_code 上下文（仅导航，项目选择由用户完成）

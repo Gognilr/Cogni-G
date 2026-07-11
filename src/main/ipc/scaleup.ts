@@ -82,16 +82,38 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
-  /** V5.1 S3：from 级绑定工艺最近任务字段实际值（只读，免 token）。 */
-  ipcMain.handle('scaleup:getLevelCurrentValues', (_event, projectId: unknown, fromLevel: unknown) => {
+  /**
+   * V5.1 S3：from 级绑定工艺任务字段实际值（只读，免 token）。
+   * V5.3 T1：可选第 3 参 taskId——指定基准任务时按归属校验后用该任务取值，未传维持"最近任务"。
+   */
+  ipcMain.handle('scaleup:getLevelCurrentValues', (_event, projectId: unknown, fromLevel: unknown, taskId?: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    let tid: number | undefined;
+    if (taskId !== undefined && taskId !== null && String(taskId) !== '') {
+      const parsed = parseInt(String(taskId), 10);
+      if (!isFinite(parsed)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+      tid = parsed;
+    }
+    try {
+      return ipcOk(scaleupService.getLevelCurrentValues(pid, String(fromLevel || ''), tid));
+    } catch (e) {
+      return ipcErr('CURRENT_VALUES_FAILED', (e as Error).message);
+    }
+  });
+
+  /** V5.3 T1：from 级绑定工艺最近 20 个任务，供 UI 选择推演基准批次（只读，免 token）。 */
+  ipcMain.handle('scaleup:listBasisTasks', (_event, projectId: unknown, fromLevel: unknown) => {
     const licErr = requireScaleupLicense();
     if (licErr) return licErr;
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
-      return ipcOk(scaleupService.getLevelCurrentValues(pid, String(fromLevel || '')));
+      return ipcOk(scaleupService.listBasisTasks(pid, String(fromLevel || '')));
     } catch (e) {
-      return ipcErr('CURRENT_VALUES_FAILED', (e as Error).message);
+      return ipcErr('LIST_BASIS_TASKS_FAILED', (e as Error).message);
     }
   });
 
@@ -153,12 +175,20 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     if (authErr) return authErr;
 
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { project_id?: unknown; from_level?: string; to_level?: string; operating_point?: Record<string, unknown> };
+    const p = params as { project_id?: unknown; from_level?: string; to_level?: string; operating_point?: Record<string, unknown>; basis_task_id?: unknown };
     const projectId = parseInt(String(p.project_id), 10);
     if (!isFinite(projectId)) return ipcErr('INVALID_PARAM', 'project_id 不合法');
     const fromLevel = typeof p.from_level === 'string' ? p.from_level.trim() : '';
     const toLevel = typeof p.to_level === 'string' ? p.to_level.trim() : '';
     if (!fromLevel || !toLevel || fromLevel === toLevel) return ipcErr('INVALID_PARAM', 'from_level/to_level 不合法');
+
+    // V5.3 T1：可选基准任务；未传维持"最近任务"现状。
+    let basisTaskId: number | undefined;
+    if (p.basis_task_id !== undefined && p.basis_task_id !== null && String(p.basis_task_id) !== '') {
+      const parsed = parseInt(String(p.basis_task_id), 10);
+      if (!isFinite(parsed)) return ipcErr('INVALID_PARAM', 'basis_task_id 不合法');
+      basisTaskId = parsed;
+    }
 
     const operatingPoint: Record<string, number> = {};
     if (p.operating_point && typeof p.operating_point === 'object') {
@@ -169,7 +199,7 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
 
     try {
-      const res = await scaleupService.runScaleup(projectId, fromLevel, toLevel, operatingPoint);
+      const res = await scaleupService.runScaleup(projectId, fromLevel, toLevel, operatingPoint, basisTaskId);
       if (!res.ok) return ipcErr('SCALEUP_FAILED', res.error || '放大推演失败');
       return ipcOk(res);
     } catch (e) {
@@ -245,6 +275,39 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
       }));
     } catch (e) {
       return ipcErr('SENSITIVITY_FAILED', (e as Error).message);
+    }
+  });
+
+  /** V5.3 T2：回录推演实测值（写 actual_json/verified_at，需 scaleup.edit） */
+  ipcMain.handle('scaleup:recordActuals', (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try {
+      return ipcOk(scaleupService.recordActuals(params as { run_id?: unknown; actuals?: unknown }));
+    } catch (e) {
+      return ipcErr('RECORD_ACTUALS_FAILED', (e as Error).message);
+    }
+  });
+
+  /** V5.3 T2：取 to 级工艺任务产品结果值作候选实测值（只读，免 token） */
+  ipcMain.handle('scaleup:getActualCandidates', (_event, runId: unknown, taskId?: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    const rid = parseInt(String(runId), 10);
+    if (!isFinite(rid)) return ipcErr('INVALID_PARAM', 'run_id 不合法');
+    let tid: number | undefined;
+    if (taskId !== undefined && taskId !== null && String(taskId) !== '') {
+      const parsed = parseInt(String(taskId), 10);
+      if (!isFinite(parsed)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+      tid = parsed;
+    }
+    try {
+      return ipcOk(scaleupService.getActualCandidates(rid, tid));
+    } catch (e) {
+      return ipcErr('ACTUAL_CANDIDATES_FAILED', (e as Error).message);
     }
   });
 

@@ -386,6 +386,35 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       }
     },
   },
+  {
+    version: 17,
+    label: 'V5.3 T1/T2 推演溯源与实测回录列',
+    statements: [
+      // T1 推演溯源：scaleup_runs 事后须能还原"以哪个基准任务/哪版模型/哪套 CI 与外推参数推演"。
+      // 旧库三处以 ORDER BY id DESC LIMIT 1 隐式取最近任务作特征载体，不落基准，事后不可还原。
+      `ALTER TABLE scaleup_runs ADD COLUMN basis_task_id INTEGER`,
+      `ALTER TABLE scaleup_runs ADD COLUMN model_version TEXT`,
+      `ALTER TABLE scaleup_runs ADD COLUMN ci_k_used REAL`,
+      `ALTER TABLE scaleup_runs ADD COLUMN extrapolation_limit_used REAL`,
+      // T2 实测回录（本包按合包纪律随 T1 落列，T2 只用不再开新版；本任务不写入这两列）。
+      `ALTER TABLE scaleup_runs ADD COLUMN actual_json TEXT`,
+      `ALTER TABLE scaleup_runs ADD COLUMN verified_at TEXT`,
+    ],
+  },
+  {
+    version: 18,
+    label: 'V5.3 X2 经济全表聚合覆盖索引',
+    statements: [],
+    run: (db) => {
+      // P2 慢查询的全表 rollup：GROUP BY field_code + AVG(actual_value)。既有 field_code
+      // 单列索引仍需回表取得 actual_value；复合索引令该只读聚合走覆盖扫描，SQL/经济口径不变。
+      // M4 的最小 v1 夹具不含任务测点表，故仅在真实表已存在时建索引；正常库缺索引仍会抛错回滚。
+      const hasMetricValues = db.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_process_metric_values'"
+      ).get();
+      if (hasMetricValues) db.exec('CREATE INDEX IF NOT EXISTS idx_task_metric_values_field_value ON task_process_metric_values(field_code, actual_value)');
+    },
+  },
 ];
 
 /**

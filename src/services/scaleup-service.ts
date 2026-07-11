@@ -124,6 +124,11 @@ interface ScaleupRunRow {
   econ_json: string | null;
   operating_point_json: string | null;
   ood: number;
+  // V5.3 T1 推演溯源列（v17 迁移新增；旧库未迁移时可能 undefined）
+  basis_task_id?: number | null;
+  model_version?: string | null;
+  ci_k_used?: number | null;
+  extrapolation_limit_used?: number | null;
 }
 
 // ── B3 放大风险量化评估类型 ────────────────────────────────────────────────
@@ -174,6 +179,10 @@ export interface EquipmentRiskFlag {
   ref: string;
   medium: string | null;
   severity: 'warn' | 'critical';
+  /** T3：字段是否定位到所属设备；未绑定时保留全图最保守包络。 */
+  match?: 'node_bound' | 'global_min';
+  /** T3：候选值与设计约定值已经 unit_conversions 归一到 base 单位。 */
+  unit_normalized?: boolean;
   note: string;
 }
 // ── B5 三级图谱拓扑差异对比类型 ────────────────────────────────────────────
@@ -344,6 +353,26 @@ export interface ScaleupRiskReport {
   warnings: string[];
 }
 interface SubstanceSafety { fluid: string; aliases: string[]; flash_point_c: number | null; autoignition_c: number | null }
+
+// ── V5.3 T2 推演→实测→对比→校准闭环类型 ─────────────────────────────────────
+/** 单字段规范化实测记录（写入 actual_json 的值形态） */
+export interface ScaleupActualEntry {
+  value: number;
+  measured_at: string | null;
+  source_task_id: number | null;
+}
+export interface ScaleupRecordActualsResult {
+  run_id: number;
+  verified_at: string;
+  actuals: Record<string, ScaleupActualEntry>;
+}
+export interface ScaleupActualCandidates {
+  run_id: number;
+  process_code: string;
+  task: { id: number; task_code: string; task_name: string };
+  candidates: Record<string, number>;
+}
+
 const SCALEUP_LEVELS: ScaleupLevelName[] = ['lab', 'pilot', 'prod'];
 
 function normalizeLevel(level: string): ScaleupLevelName {
@@ -499,6 +528,7 @@ export class ScaleupService {
     fromLevel: string,
     toLevel: string,
     operatingPoint: Record<string, number>,
+    basisTaskId?: number,
   ): Promise<ScaleupRunResult> {
     const db = getDatabase();
     const warnings: string[] = [];
@@ -524,10 +554,26 @@ export class ScaleupService {
       warnings.push('两级规模基准（volume_m3/throughput_tph）不全，放大倍数按 1 计，CI 未做尺度放大');
     }
 
-    // 3. 取 from 级工艺最近任务作特征载体（predictEphemeral 按任务 process_code 路由模型）
-    const taskRow = db.prepare(
-      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
-    ).get(from.process_code.trim()) as { id: number } | undefined;
+    // 3. 取特征载体任务（predictEphemeral 按任务 process_code 路由模型）：
+    //    传入 basisTaskId → 校验存在且工艺 = from 级绑定工艺（不匹配阻断，不静默回退）；
+    //    未传 → 维持"该工艺最近任务"现状。
+    const fromPc = from.process_code.trim();
+    let taskRow: { id: number } | undefined;
+    if (basisTaskId !== undefined && basisTaskId !== null && isFinite(Number(basisTaskId))) {
+      const bt = db.prepare(
+        'SELECT id, process_code FROM analysis_tasks WHERE id = ?'
+      ).get(Number(basisTaskId)) as { id: number; process_code: string | null } | undefined;
+      if (!bt) return { ok: false, error: `指定基准任务 #${basisTaskId} 不存在，推演已阻断` };
+      const btPc = (bt.process_code || '').trim();
+      if (btPc !== fromPc) {
+        return { ok: false, error: `指定基准任务 #${basisTaskId} 所属工艺（${btPc || '空'}）与 ${fromLevel} 级绑定工艺（${fromPc}）不一致，推演已阻断` };
+      }
+      taskRow = { id: bt.id };
+    } else {
+      taskRow = db.prepare(
+        'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
+      ).get(fromPc) as { id: number } | undefined;
+    }
     if (!taskRow) {
       return { ok: false, error: `工艺 ${from.process_code} 尚无任务数据，无法构造推演上下文。请先为该工艺创建并导入一个任务` };
     }
@@ -600,11 +646,15 @@ export class ScaleupService {
     if (mlOod) warnings.push('工况点超出模型训练域（OOD），推演结果仅供参考');
     const ood = mlOod || extrapolated;
 
-    // 8. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算）
+    // 8. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算；
+    //    V5.3 T1：落基准任务/模型版本/本次 CI k 值/外推上限，令推演依据事后可还原）
+    const modelVersion = out.model_version ?? null;
     const ins = db.prepare(`
-      INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint));
+      INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
+                                basis_task_id, model_version, ci_k_used, extrapolation_limit_used)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint),
+           taskRow.id, modelVersion, k, maxRatio);
 
     return {
       ok: true,
@@ -629,8 +679,12 @@ export class ScaleupService {
     ).all(projectId) as Array<Record<string, unknown>>;
   }
 
-  /** V5.1 S3：from 级绑定工艺最近任务的三层实际值，统一为字段化只读返回体。 */
-  getLevelCurrentValues(projectIdRaw: number, fromLevelRaw: string): {
+  /**
+   * V5.1 S3：from 级绑定工艺任务的三层实际值，统一为字段化只读返回体。
+   * V5.3 T1：传入 taskId 时按归属校验后用该任务取值（供 UI 按所选基准任务填充当前值），
+   *          未传维持"最近任务"现状。
+   */
+  getLevelCurrentValues(projectIdRaw: number, fromLevelRaw: string, taskIdRaw?: number): {
     project_id: number;
     from_level: ScaleupLevelName;
     process_code: string;
@@ -646,12 +700,25 @@ export class ScaleupService {
     ).get(projectId, fromLevel) as { process_code: string | null } | undefined;
     const processCode = level?.process_code?.trim() || '';
     if (!processCode) throw new Error(`${fromLevel} 级未绑定工艺`);
-    const task = db.prepare(`
-      SELECT id, task_code, task_name, created_at
-        FROM analysis_tasks
-       WHERE process_code = ?
-    ORDER BY created_at DESC, id DESC LIMIT 1
-    `).get(processCode) as { id: number; task_code: string; task_name: string; created_at: string } | undefined;
+    let task: { id: number; task_code: string; task_name: string; created_at: string } | undefined;
+    if (taskIdRaw !== undefined && taskIdRaw !== null && isFinite(Number(taskIdRaw))) {
+      const picked = db.prepare(`
+        SELECT id, task_code, task_name, created_at, process_code
+          FROM analysis_tasks WHERE id = ?
+      `).get(Number(taskIdRaw)) as { id: number; task_code: string; task_name: string; created_at: string; process_code: string | null } | undefined;
+      if (!picked) throw new Error(`基准任务 #${taskIdRaw} 不存在`);
+      if ((picked.process_code || '').trim() !== processCode) {
+        throw new Error(`基准任务 #${taskIdRaw} 所属工艺与 ${fromLevel} 级绑定工艺（${processCode}）不一致`);
+      }
+      task = { id: picked.id, task_code: picked.task_code, task_name: picked.task_name, created_at: picked.created_at };
+    } else {
+      task = db.prepare(`
+        SELECT id, task_code, task_name, created_at
+          FROM analysis_tasks
+         WHERE process_code = ?
+      ORDER BY created_at DESC, id DESC LIMIT 1
+      `).get(processCode) as { id: number; task_code: string; task_name: string; created_at: string } | undefined;
+    }
     if (!task) throw new Error(`工艺 ${processCode} 无任务数据`);
     const fields = db.prepare(`
       WITH task_values AS (
@@ -673,6 +740,152 @@ export class ScaleupService {
              v.field_code
     `).all(task.id, task.id, task.id) as ScaleupCurrentField[];
     return { project_id: projectId, from_level: fromLevel, process_code: processCode, task, fields };
+  }
+
+  /**
+   * V5.3 T1：列出 from 级绑定工艺最近 20 个任务（供 UI 选择推演基准批次）。
+   * 未绑定工艺时抛错。只读。
+   */
+  listBasisTasks(projectIdRaw: number, fromLevelRaw: string): Array<{ id: number; task_code: string; task_name: string; created_at: string }> {
+    const projectId = parseInt(String(projectIdRaw), 10);
+    if (!isFinite(projectId)) throw new Error('projectId 不合法');
+    const fromLevel = normalizeLevel(fromLevelRaw);
+    const db = getDatabase();
+    const level = db.prepare(
+      'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
+    ).get(projectId, fromLevel) as { process_code: string | null } | undefined;
+    const processCode = level?.process_code?.trim() || '';
+    if (!processCode) throw new Error(`${fromLevel} 级未绑定工艺`);
+    return db.prepare(`
+      SELECT id, task_code, task_name, created_at
+        FROM analysis_tasks
+       WHERE process_code = ?
+    ORDER BY created_at DESC, id DESC
+       LIMIT 20
+    `).all(processCode) as Array<{ id: number; task_code: string; task_name: string; created_at: string }>;
+  }
+
+  /**
+   * V5.3 T2：回录某次推演的实测值（推演→实测→对比→校准闭环第二步）。
+   * actuals = {field_code: {value, measured_at?, source_task_id?}}：
+   *   - value 必须有限数；measured_at 可空字符串→null；source_task_id 可空→null；
+   *   - 字段码必须 ⊆ 该 run predict_json 的目标键集，含未知键 → 整体拒绝（阻断，不静默剔除）并列出有效目标；
+   *   - 至少 1 个有效字段。
+   * 写 actual_json（规范化后的 JSON）+ verified_at = datetime('now')。
+   * 重复回录 = 整体覆盖（简单语义：每次以本次提交为准，不做逐字段合并）。
+   * 返回落库后的规范化对象。
+   */
+  recordActuals(params: { run_id?: unknown; actuals?: unknown }): ScaleupRecordActualsResult {
+    const db = getDatabase();
+    const runId = parseInt(String(params.run_id), 10);
+    if (!isFinite(runId)) throw new Error('run_id 不合法');
+    const run = db.prepare('SELECT id, predict_json FROM scaleup_runs WHERE id = ?')
+      .get(runId) as { id: number; predict_json: string | null } | undefined;
+    if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
+
+    const targets = this.parsePredictions(run.predict_json);
+    const targetKeys = Object.keys(targets);
+    if (targetKeys.length === 0) throw new Error('该推演记录无预测目标，无法回录实测值');
+
+    const raw = params.actuals;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('actuals 必须是 {字段码: {value, measured_at?, source_task_id?}} 对象');
+    }
+
+    const normalized: Record<string, ScaleupActualEntry> = {};
+    const unknownKeys: string[] = [];
+    for (const [fc, v] of Object.entries(raw as Record<string, unknown>)) {
+      const code = String(fc || '').trim();
+      if (!code) continue;
+      // 未知目标键 → 收集后整体拒绝（阻断式，不静默剔除）
+      if (!Object.prototype.hasOwnProperty.call(targets, code)) { unknownKeys.push(code); continue; }
+      if (!v || typeof v !== 'object' || Array.isArray(v)) {
+        throw new Error(`字段 ${code} 的实测值必须是 {value, measured_at?, source_task_id?} 对象`);
+      }
+      const o = v as Record<string, unknown>;
+      const value = parseFloat(String(o['value']));
+      if (!isFinite(value)) throw new Error(`字段 ${code} 的实测值 value 必须是有限数`);
+      const rawMeasured = o['measured_at'];
+      const measured_at = rawMeasured === undefined || rawMeasured === null || String(rawMeasured).trim() === ''
+        ? null : String(rawMeasured).trim();
+      const rawSrc = o['source_task_id'];
+      let source_task_id: number | null = null;
+      if (!(rawSrc === undefined || rawSrc === null || String(rawSrc).trim() === '')) {
+        const n = parseInt(String(rawSrc), 10);
+        source_task_id = isFinite(n) ? n : null;
+      }
+      normalized[code] = { value: Math.round(value * 10000) / 10000, measured_at, source_task_id };
+    }
+
+    if (unknownKeys.length > 0) {
+      throw new Error(`实测字段 ${unknownKeys.join('、')} 不在本次推演目标内，已阻断。有效目标：${targetKeys.join('、')}`);
+    }
+    if (Object.keys(normalized).length === 0) throw new Error('至少需回录 1 个有效目标字段的实测值');
+
+    const info = db.prepare(
+      "UPDATE scaleup_runs SET actual_json = ?, verified_at = datetime('now') WHERE id = ?"
+    ).run(JSON.stringify(normalized), runId);
+    if (info.changes === 0) throw new Error(`放大推演记录 ${runId} 落库失败`);
+    const verifiedAt = (db.prepare('SELECT verified_at FROM scaleup_runs WHERE id = ?')
+      .get(runId) as { verified_at: string | null }).verified_at || '';
+    return { run_id: runId, verified_at: verifiedAt, actuals: normalized };
+  }
+
+  /**
+   * V5.3 T2：从 to 级绑定工艺的任务产品结果值中，取本次推演目标字段的候选实测值
+   * （供 UI 一键带入实测回录，人工确认后再走 recordActuals）。
+   * 定位 run → to 级绑定工艺 →（指定 taskId 时校验该任务属于该工艺，否则取该工艺最近任务）
+   * → 读 task_product_result_values.actual_value_number，只保留 predict_json 目标键集内字段。
+   * to 级未绑定工艺 / 无任务 → 抛中文错误。只读。
+   */
+  getActualCandidates(runIdRaw: number, taskIdRaw?: number): ScaleupActualCandidates {
+    const db = getDatabase();
+    const runId = parseInt(String(runIdRaw), 10);
+    if (!isFinite(runId)) throw new Error('run_id 不合法');
+    const run = db.prepare('SELECT id, project_id, to_level, predict_json FROM scaleup_runs WHERE id = ?')
+      .get(runId) as { id: number; project_id: number; to_level: string; predict_json: string | null } | undefined;
+    if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
+
+    const targets = this.parsePredictions(run.predict_json);
+    if (Object.keys(targets).length === 0) throw new Error('该推演记录无预测目标，无候选实测字段');
+
+    const level = db.prepare(
+      'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
+    ).get(run.project_id, run.to_level) as { process_code: string | null } | undefined;
+    const processCode = level?.process_code?.trim() || '';
+    if (!processCode) throw new Error(`${run.to_level} 级未绑定工艺，无法获取候选实测值`);
+
+    let task: { id: number; task_code: string; task_name: string } | undefined;
+    if (taskIdRaw !== undefined && taskIdRaw !== null && isFinite(Number(taskIdRaw))) {
+      const picked = db.prepare(
+        'SELECT id, task_code, task_name, process_code FROM analysis_tasks WHERE id = ?'
+      ).get(Number(taskIdRaw)) as { id: number; task_code: string; task_name: string; process_code: string | null } | undefined;
+      if (!picked) throw new Error(`任务 #${taskIdRaw} 不存在`);
+      if ((picked.process_code || '').trim() !== processCode) {
+        throw new Error(`任务 #${taskIdRaw} 所属工艺与 ${run.to_level} 级绑定工艺（${processCode}）不一致`);
+      }
+      task = { id: picked.id, task_code: picked.task_code, task_name: picked.task_name };
+    } else {
+      task = db.prepare(`
+        SELECT id, task_code, task_name FROM analysis_tasks
+         WHERE process_code = ?
+      ORDER BY created_at DESC, id DESC LIMIT 1
+      `).get(processCode) as { id: number; task_code: string; task_name: string } | undefined;
+    }
+    if (!task) throw new Error(`工艺 ${processCode} 无任务数据，无法获取候选实测值`);
+
+    const rows = db.prepare(
+      'SELECT field_code, actual_value_number FROM task_product_result_values WHERE task_id = ? AND actual_value_number IS NOT NULL'
+    ).all(task.id) as Array<{ field_code: string; actual_value_number: number }>;
+    const candidates: Record<string, number> = {};
+    for (const row of rows) {
+      const fc = String(row.field_code || '').trim();
+      // 只保留 predict_json 目标键集内的字段
+      if (fc && Object.prototype.hasOwnProperty.call(targets, fc) && typeof row.actual_value_number === 'number' && isFinite(row.actual_value_number)) {
+        candidates[fc] = row.actual_value_number;
+      }
+    }
+    return { run_id: runId, process_code: processCode, task, candidates };
   }
 
   /** V5.1 S1：三级档案、最近推演及已落库风险/经济摘要的纯只读聚合。 */
@@ -705,6 +918,7 @@ export class ScaleupService {
     let vCaution = settingNum('scaleup_verdict_caution_fp', 0.1);
     let vHold = settingNum('scaleup_verdict_hold_fp', 0.3);
     if (!(vCaution < vHold)) { vCaution = 0.1; vHold = 0.3; }
+    const hitRate = this.computeHitRate(projectId);
     return {
       project,
       level_completion: SCALEUP_LEVELS.map(level => ({
@@ -727,8 +941,47 @@ export class ScaleupService {
       pi_similarity: pi,
       sensitivity_top3: sensitivity,
       verdict_thresholds: { caution: vCaution, hold: vHold },
+      hit_rate: hitRate,
       available: true,
     };
+  }
+
+  /**
+   * V5.3 T2：CI 命中率聚合。遍历本项目所有含 actual_json 的 run，逐 (run,field) 对：
+   *   实测值与该字段 predict 的 ci_low/ci_high 均有限 → 计 1 样本；ci_low ≤ actual ≤ ci_high → 命中。
+   * samples<3 时 rate=null（UI 显示"数据不足"）；
+   * ci_k_hint 仅在 rate 非 null 时给建议——rate<0.8（区间偏窄，名义覆盖≥80% 却命中不足）→ 建议调大 scaleup_ci_k；
+   *   rate>0.95（区间偏保守）→ 可考虑调小；其余 null。只提示不自动改设置。
+   */
+  private computeHitRate(projectId: number): { samples: number; hits: number; rate: number | null; ci_k_hint: string | null } {
+    const db = getDatabase();
+    const runs = db.prepare(
+      "SELECT predict_json, actual_json FROM scaleup_runs WHERE project_id = ? AND actual_json IS NOT NULL AND actual_json != ''"
+    ).all(projectId) as Array<{ predict_json: string | null; actual_json: string | null }>;
+    let samples = 0, hits = 0;
+    for (const run of runs) {
+      const preds = this.parsePredictions(run.predict_json);
+      let actuals: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(run.actual_json || '{}') as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) actuals = parsed as Record<string, unknown>;
+      } catch { continue; }
+      for (const [fc, entry] of Object.entries(actuals)) {
+        const pred = preds[fc];
+        if (!pred || !entry || typeof entry !== 'object') continue;
+        const actual = parseFloat(String((entry as Record<string, unknown>)['value']));
+        if (!isFinite(actual) || !isFinite(pred.ci_low) || !isFinite(pred.ci_high)) continue;
+        samples++;
+        if (actual >= pred.ci_low && actual <= pred.ci_high) hits++;
+      }
+    }
+    const rate = samples >= 3 ? Math.round((hits / samples) * 10000) / 10000 : null;
+    let ci_k_hint: string | null = null;
+    if (rate !== null) {
+      if (rate < 0.8) ci_k_hint = `CI 名义覆盖≥80% 而实测命中率仅 ${(rate * 100).toFixed(1)}%，区间偏窄，建议调大 scaleup_ci_k`;
+      else if (rate > 0.95) ci_k_hint = `实测命中率 ${(rate * 100).toFixed(1)}% 偏高，区间偏保守，可考虑调小 scaleup_ci_k`;
+    }
+    return { samples, hits, rate, ci_k_hint };
   }
 
   /**
@@ -792,6 +1045,10 @@ export class ScaleupService {
    * B4：放大经济性评估。
    * 用 B2 predict_json 的 mean 作为字段覆盖，复用 economic-calc 绝对模型重算放大级毛利；
    * 与同工艺黄金批次当前毛利对照，投资与 ROI 只在本地 econ_json 留痕。
+   *
+   * V5.3 T1 范围界定（刻意不改）：本方法的 to 级基准任务仍取"目标工艺最近任务"
+   * （见下方 ORDER BY id DESC LIMIT 1），返回体已含 basis_task_id 供事后追溯；
+   * T1 的基准可选仅覆盖 runScaleup 的 from 级特征载体，经济核算的 to 级基准语义保持现状。
    */
   assessEcon(params: {
     run_id?: number;
@@ -942,8 +1199,7 @@ export class ScaleupService {
     // ── 段③ 设备越限（工况点 ∪ 目标均值 对照工艺图谱设计包络）───────────────
     const operatingPoint = this.parseOperatingPoint(run.operating_point_json);
     const targetProcess = this.riskTargetProcess(run);
-    const equipmentRisks = this.assessEquipmentRisk(targetProcess, operatingPoint, predictions);
-    if (equipmentRisks.length > 0) warnings.push('设备越限为筛查提示：假定工况与设计口径同单位（压力 MPa / 温度 °C），请人工复核');
+    const equipmentRisks = this.assessEquipmentRisk(targetProcess, operatingPoint, predictions, warnings);
 
     // ── 段② 参数敏感度（±5% 扰动，需 ML 在线 + 显式勾选子集限流）───────────
     let sensitivity: SensitivityEntry[] = [];
@@ -953,7 +1209,7 @@ export class ScaleupService {
       if (reqFields.length > 20) throw new Error('敏感度字段过多（>20），请勾选 ≤20 个工况点字段以限流');
       estimatedCalls = reqFields.length * 2;
       try {
-        sensitivity = await this.runSensitivity(run, operatingPoint, reqFields);
+        sensitivity = await this.runSensitivity(run, operatingPoint, reqFields, warnings);
         sensitivityAvailable = true;
       } catch (e) {
         warnings.push(`参数敏感度未完成：${(e as Error).message}`);
@@ -1288,6 +1544,7 @@ export class ScaleupService {
     processCode: string | null,
     operatingPoint: Record<string, number>,
     predictions: Record<string, { mean: number }>,
+    warnings: string[],
   ): EquipmentRiskFlag[] {
     if (!processCode) return [];
     let nodes, edges;
@@ -1298,18 +1555,54 @@ export class ScaleupService {
     } catch { return []; }
     if (nodes.length === 0) return [];
 
-    // 设计包络：边上 min 设计压力/温度（最保守的管线约束）；节点 min max_temp 约束
-    let minDesignP: { v: number; medium: string | null } | null = null;
-    let minDesignT: { v: number; medium: string | null } | null = null;
-    for (const e of edges) {
-      if (typeof e.design_pressure === 'number' && isFinite(e.design_pressure) && (!minDesignP || e.design_pressure < minDesignP.v)) minDesignP = { v: e.design_pressure, medium: e.medium };
-      if (typeof e.design_temperature === 'number' && isFinite(e.design_temperature) && (!minDesignT || e.design_temperature < minDesignT.v)) minDesignT = { v: e.design_temperature, medium: e.medium };
-    }
-    let minNodeMaxTemp: { v: number; name: string } | null = null;
-    for (const n of nodes) {
-      const mt = this.nodeMaxTemp(n.physical_constraints_json);
-      if (mt !== null && (!minNodeMaxTemp || mt < minNodeMaxTemp.v)) minNodeMaxTemp = { v: mt, name: n.display_name || n.node_code || n.node_id };
-    }
+    const makeEnvelope = (scopeNodes: GraphNode[], scopeEdges: GraphEdge[]) => {
+      let minDesignP: { v: number; medium: string | null } | null = null;
+      let minDesignT: { v: number; medium: string | null } | null = null;
+      let minNodeMaxTemp: { v: number; name: string } | null = null;
+      for (const e of scopeEdges) {
+        if (typeof e.design_pressure === 'number' && isFinite(e.design_pressure) && (!minDesignP || e.design_pressure < minDesignP.v)) minDesignP = { v: e.design_pressure, medium: e.medium };
+        if (typeof e.design_temperature === 'number' && isFinite(e.design_temperature) && (!minDesignT || e.design_temperature < minDesignT.v)) minDesignT = { v: e.design_temperature, medium: e.medium };
+      }
+      for (const n of scopeNodes) {
+        const mt = this.nodeMaxTemp(n.physical_constraints_json);
+        if (mt !== null && (!minNodeMaxTemp || mt < minNodeMaxTemp.v)) minNodeMaxTemp = { v: mt, name: n.display_name || n.node_code || n.node_id };
+      }
+      return { minDesignP, minDesignT, minNodeMaxTemp };
+    };
+    const globalEnvelope = makeEnvelope(nodes, edges);
+    const nodeById = new Map(nodes.map((n) => [n.node_id, n]));
+    const db = getDatabase();
+    const boundNodeStmt = db.prepare(`
+      SELECT n.node_id
+        FROM cp_graph_node_metrics m
+        JOIN cp_graph_nodes n ON n.node_id = m.node_id AND n.is_active = 1
+       WHERE m.field_code = ? AND n.process_code = ?
+       LIMIT 1
+    `);
+    const fieldUnitStmt = db.prepare('SELECT unit FROM field_dictionary WHERE field_code = ?');
+    const conversionStmt = db.prepare(
+      `SELECT factor, offset, dimension FROM unit_conversions WHERE from_unit = ? ORDER BY (pack_id='builtin') DESC LIMIT 1`
+    );
+    const normUnit = (unit: string) => unit.trim().toLowerCase().replace(/℃/g, 'c').replace(/℉/g, 'f').replace(/°/g, '');
+    const normalizeCandidate = (fieldCode: string, value: number, kind: 'pressure' | 'temperature'): { value: number; unit: string; normalized: boolean } | null => {
+      const rawUnit = (fieldUnitStmt.get(fieldCode) as { unit: string | null } | undefined)?.unit;
+      const unit = rawUnit ? normUnit(rawUnit) : '';
+      if (!unit) {
+        warnings.push(`设备越限字段「${fieldCode}」未登记单位，按设计口径直接比较，请人工复核`);
+        return { value, unit: rawUnit || '', normalized: false };
+      }
+      const candidate = conversionStmt.get(unit) as { factor: number; offset: number; dimension: string } | undefined;
+      const design = conversionStmt.get(kind === 'pressure' ? 'mpa' : 'c') as { factor: number; offset: number; dimension: string } | undefined;
+      if (!candidate || !design) {
+        warnings.push(`设备越限字段「${fieldCode}」单位「${rawUnit}」未登记换算，按设计口径直接比较，请人工复核`);
+        return { value, unit: rawUnit || '', normalized: false };
+      }
+      if (candidate.dimension !== design.dimension) {
+        warnings.push(`设备越限字段「${fieldCode}」单位「${rawUnit}」与${kind === 'pressure' ? '压力' : '温度'}量纲不一致，已跳过该字段`);
+        return null;
+      }
+      return { value: value * candidate.factor + candidate.offset, unit: rawUnit || '', normalized: true };
+    };
 
     // 唯一介质→物质安全（去重，避免多条同介质边重复报警）
     const substances = this.loadSubstances();
@@ -1331,15 +1624,25 @@ export class ScaleupService {
     const flags: EquipmentRiskFlag[] = [];
     for (const [fc, val] of Object.entries(candidates)) {
       const kind = this.fieldKind(fc);
-      if (kind === 'pressure' && minDesignP && val > minDesignP.v) {
-        flags.push({ kind: 'edge_pressure', field_code: fc, operating_value: val, design_value: minDesignP.v, ref: minDesignP.medium || '管线', medium: minDesignP.medium, severity: 'critical', note: `工况压力 ${val} 超管线设计压力 ${minDesignP.v} MPa` });
+      if (!kind) continue;
+      const bound = boundNodeStmt.get(fc, processCode) as { node_id: string } | undefined;
+      const node = bound ? nodeById.get(bound.node_id) : undefined;
+      const match: 'node_bound' | 'global_min' = node ? 'node_bound' : 'global_min';
+      const scope = node
+        ? makeEnvelope([node], edges.filter((e) => e.from_node === node.node_id || e.to_node === node.node_id))
+        : globalEnvelope;
+      const locationNote = node ? `按字段所属设备 ${node.display_name || node.node_code || node.node_id} 定位` : '未绑定设备，按全图最保守包络';
+      const normalized = normalizeCandidate(fc, val, kind);
+      if (!normalized) continue;
+      if (kind === 'pressure' && scope.minDesignP && normalized.value > (normalized.normalized ? scope.minDesignP.v * 1e6 : scope.minDesignP.v)) {
+        flags.push({ kind: 'edge_pressure', field_code: fc, operating_value: val, design_value: scope.minDesignP.v, ref: scope.minDesignP.medium || '管线', medium: scope.minDesignP.medium, severity: 'critical', match, unit_normalized: normalized.normalized, note: `工况压力 ${val}${normalized.unit ? ` ${normalized.unit}` : ''} 超管线设计压力 ${scope.minDesignP.v} MPa；${locationNote}` });
       }
       if (kind === 'temperature') {
-        if (minDesignT && val > minDesignT.v) {
-          flags.push({ kind: 'edge_temperature', field_code: fc, operating_value: val, design_value: minDesignT.v, ref: minDesignT.medium || '管线', medium: minDesignT.medium, severity: 'critical', note: `工况温度 ${val} 超管线设计温度 ${minDesignT.v} °C` });
+        if (scope.minDesignT && normalized.value > scope.minDesignT.v) {
+          flags.push({ kind: 'edge_temperature', field_code: fc, operating_value: val, design_value: scope.minDesignT.v, ref: scope.minDesignT.medium || '管线', medium: scope.minDesignT.medium, severity: 'critical', match, unit_normalized: normalized.normalized, note: `工况温度 ${val}${normalized.unit ? ` ${normalized.unit}` : ''} 超管线设计温度 ${scope.minDesignT.v} °C；${locationNote}` });
         }
-        if (minNodeMaxTemp && val > minNodeMaxTemp.v) {
-          flags.push({ kind: 'node_temp_constraint', field_code: fc, operating_value: val, design_value: minNodeMaxTemp.v, ref: minNodeMaxTemp.name, medium: null, severity: 'critical', note: `工况温度 ${val} 超设备 ${minNodeMaxTemp.name} 约束上限 ${minNodeMaxTemp.v} °C` });
+        if (scope.minNodeMaxTemp && normalized.value > scope.minNodeMaxTemp.v) {
+          flags.push({ kind: 'node_temp_constraint', field_code: fc, operating_value: val, design_value: scope.minNodeMaxTemp.v, ref: scope.minNodeMaxTemp.name, medium: null, severity: 'critical', match, unit_normalized: normalized.normalized, note: `工况温度 ${val}${normalized.unit ? ` ${normalized.unit}` : ''} 超设备 ${scope.minNodeMaxTemp.name} 约束上限 ${scope.minNodeMaxTemp.v} °C；${locationNote}` });
         }
         for (const ms of mediaSafety) {
           if (typeof ms.s.autoignition_c === 'number' && val >= ms.s.autoignition_c) {
@@ -1368,17 +1671,16 @@ export class ScaleupService {
    * 段② 敏感度：from 级最近任务六层包 + 工况点基线 → 逐字段 ±5% 扰动复算，
    * 取目标均值最大相对摆幅排序。2N 次 predictEphemeral（N=勾选字段数，已限流 ≤20）。
    */
-  private async runSensitivity(run: ScaleupRunRow, operatingPoint: Record<string, number>, fields: string[]): Promise<SensitivityEntry[]> {
+  private async runSensitivity(run: ScaleupRunRow, operatingPoint: Record<string, number>, fields: string[], warnings?: string[]): Promise<SensitivityEntry[]> {
     const db = getDatabase();
     const fromLevel = db.prepare(
       'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
     ).get(run.project_id, run.from_level) as { process_code: string | null } | undefined;
     const processCode = fromLevel && fromLevel.process_code ? fromLevel.process_code.trim() : '';
     if (!processCode) throw new Error(`${run.from_level} 级未绑定工艺，无法做敏感度`);
-    const taskRow = db.prepare(
-      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
-    ).get(processCode) as { id: number } | undefined;
-    if (!taskRow) throw new Error(`工艺 ${processCode} 无任务数据，无法做敏感度`);
+    // V5.3 T1：优先复用推演落库的基准任务，回退最近任务（loud）。
+    const basisId = this.resolveBasisTaskId(db, run, processCode, warnings);
+    const taskRow = { id: basisId };
     const taskDetail = processRepository.getTaskDetail(taskRow.id);
     if (!taskDetail) throw new Error(`任务 #${taskRow.id} 详情读取失败`);
     const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
@@ -1458,7 +1760,7 @@ export class ScaleupService {
     const warnings: string[] = [];
     let predictMeans: (o: Record<string, number>) => Promise<Record<string, number>>;
     try {
-      predictMeans = await this.makePredictMeans(run);
+      predictMeans = await this.makePredictMeans(run, warnings);
     } catch (e) {
       return {
         run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac,
@@ -1527,17 +1829,16 @@ export class ScaleupService {
   }
 
   /** 从 from 级最近任务构建 predictEphemeral 均值函数（B3 敏感度与 O3 全局敏感度共用）。 */
-  private async makePredictMeans(run: ScaleupRunRow): Promise<(overrides: Record<string, number>) => Promise<Record<string, number>>> {
+  private async makePredictMeans(run: ScaleupRunRow, warnings?: string[]): Promise<(overrides: Record<string, number>) => Promise<Record<string, number>>> {
     const db = getDatabase();
     const fromLevel = db.prepare(
       'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
     ).get(run.project_id, run.from_level) as { process_code: string | null } | undefined;
     const processCode = fromLevel && fromLevel.process_code ? fromLevel.process_code.trim() : '';
     if (!processCode) throw new Error(`${run.from_level} 级未绑定工艺，无法做敏感度`);
-    const taskRow = db.prepare(
-      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
-    ).get(processCode) as { id: number } | undefined;
-    if (!taskRow) throw new Error(`工艺 ${processCode} 无任务数据，无法做敏感度`);
+    // V5.3 T1：优先复用推演落库的基准任务，回退最近任务（loud）。
+    const basisId = this.resolveBasisTaskId(db, run, processCode, warnings);
+    const taskRow = { id: basisId };
     const taskDetail = processRepository.getTaskDetail(taskRow.id);
     if (!taskDetail) throw new Error(`任务 #${taskRow.id} 详情读取失败`);
     const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
@@ -1561,6 +1862,34 @@ export class ScaleupService {
   private firstFiniteNum(v: unknown, fallback: number): number {
     const n = parseFloat(String(v));
     return isFinite(n) ? n : fallback;
+  }
+
+  /**
+   * V5.3 T1：解析推演记录的特征载体任务 id。优先用落库的 run.basis_task_id
+   * （列存在、非空、任务仍在且工艺相符）；否则回退"该工艺最近任务"，并在 warnings 说明（loud）。
+   * 无任何任务时抛错。
+   */
+  private resolveBasisTaskId(
+    db: ReturnType<typeof getDatabase>,
+    run: ScaleupRunRow,
+    processCode: string,
+    warnings?: string[],
+  ): number {
+    const raw = run.basis_task_id;
+    if (raw != null && isFinite(Number(raw))) {
+      const bt = db.prepare(
+        'SELECT id, process_code FROM analysis_tasks WHERE id = ?'
+      ).get(Number(raw)) as { id: number; process_code: string | null } | undefined;
+      if (bt && (bt.process_code || '').trim() === processCode) return bt.id;
+      warnings?.push(
+        `推演记录登记的基准任务 #${raw} 已失效或工艺不符，改用工艺 ${processCode} 最近任务复算`
+      );
+    }
+    const taskRow = db.prepare(
+      'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
+    ).get(processCode) as { id: number } | undefined;
+    if (!taskRow) throw new Error(`工艺 ${processCode} 无任务数据`);
+    return taskRow.id;
   }
 
   /** Fisher–Yates 洗牌（用注入的 PRNG，保证可复现）。 */

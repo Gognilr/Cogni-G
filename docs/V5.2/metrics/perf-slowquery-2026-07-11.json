@@ -1,0 +1,110 @@
+{
+  "date": "2026-07-11",
+  "scale": 1000002,
+  "rowCounts": {
+    "field_dictionary": 230,
+    "analysis_tasks": 100001,
+    "cp_graph_nodes": 20018,
+    "cp_graph_edges": 60023,
+    "task_process_metric_values": 1000002
+  },
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13400",
+    "cores": 16,
+    "memGb": 32,
+    "node": "v18.18.2",
+    "platform": "win32 10.0.26200"
+  },
+  "results": [
+    {
+      "name": "工艺图谱·子图 BFS CTE（up4/down4 深遍历）",
+      "medianMs": 308.426,
+      "minMs": 291.568,
+      "maxMs": 322.804,
+      "rows": 1,
+      "plan": "CO-ROUTINE all_node_ids | COMPOUND QUERY | LEFT-MOST SUBQUERY | SCAN CONSTANT ROW | UNION USING TEMP B-TREE | CO-ROUTINE upstream | SETUP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | RECURSIVE STEP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | SCAN u | SCAN upstream | UNION USING TEMP B-TREE | CO-ROUTINE downstream | SETUP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | RECURSIVE STEP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | SCAN d | SCAN downstream | SCAN all_node_ids",
+      "flag": "INDEX"
+    },
+    {
+      "name": "工艺图谱·全量活跃节点加载",
+      "medianMs": 157.509,
+      "minMs": 153.131,
+      "maxMs": 166.334,
+      "rows": 20018,
+      "plan": "SEARCH cp_graph_nodes USING INDEX idx_cp_graph_nodes_active (is_active=?)",
+      "flag": "INDEX"
+    },
+    {
+      "name": "经济核算·GROUP BY field_code 聚合（全表 rollup）",
+      "medianMs": 96.319,
+      "minMs": 95.727,
+      "maxMs": 98.919,
+      "rows": 202,
+      "plan": "SCAN task_process_metric_values USING COVERING INDEX idx_task_metric_values_field_value",
+      "flag": "INDEX"
+    },
+    {
+      "name": "工艺图谱·子图 BFS CTE（up2/down1）",
+      "medianMs": 64.561,
+      "minMs": 63.849,
+      "maxMs": 65.696,
+      "rows": 1,
+      "plan": "CO-ROUTINE all_node_ids | COMPOUND QUERY | LEFT-MOST SUBQUERY | SCAN CONSTANT ROW | UNION USING TEMP B-TREE | CO-ROUTINE upstream | SETUP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | RECURSIVE STEP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | SCAN u | SCAN upstream | UNION USING TEMP B-TREE | CO-ROUTINE downstream | SETUP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | RECURSIVE STEP | SEARCH e USING INDEX idx_cp_graph_edges_active (is_active=?) | SCAN d | SCAN downstream | SCAN all_node_ids",
+      "flag": "INDEX"
+    },
+    {
+      "name": "任务列表·深翻页（OFFSET 99951）",
+      "medianMs": 23.932,
+      "minMs": 23.415,
+      "maxMs": 24.985,
+      "rows": 0,
+      "plan": "SCAN analysis_tasks USING INDEX idx_analysis_tasks_created_at",
+      "flag": "INDEX"
+    },
+    {
+      "name": "任务列表·COUNT（过滤未归档）",
+      "medianMs": 9.947,
+      "minMs": 9.825,
+      "maxMs": 10.822,
+      "rows": 1,
+      "plan": "SCAN analysis_tasks",
+      "flag": "SCAN"
+    },
+    {
+      "name": "任务列表·多条件过滤（creator+status）",
+      "medianMs": 5.563,
+      "minMs": 5.315,
+      "maxMs": 5.952,
+      "rows": 50,
+      "plan": "SEARCH analysis_tasks USING INDEX idx_analysis_tasks_creator_uid (creator_user_id=?) | USE TEMP B-TREE FOR ORDER BY",
+      "flag": "INDEX"
+    },
+    {
+      "name": "任务列表·首页 50（ORDER created_at DESC LIMIT 50 OFFSET 0）",
+      "medianMs": 0.515,
+      "minMs": 0.508,
+      "maxMs": 0.545,
+      "rows": 50,
+      "plan": "SCAN analysis_tasks USING INDEX idx_analysis_tasks_created_at",
+      "flag": "INDEX"
+    },
+    {
+      "name": "任务数据·按 task_id 取全部测点",
+      "medianMs": 0.095,
+      "minMs": 0.094,
+      "maxMs": 0.105,
+      "rows": 12,
+      "plan": "SEARCH task_process_metric_values USING INDEX idx_task_metric_values_task_id (task_id=?)",
+      "flag": "INDEX"
+    },
+    {
+      "name": "字段元数据·测点×字典 LEFT JOIN（按 task_id）",
+      "medianMs": 0.03,
+      "minMs": 0.029,
+      "maxMs": 0.039,
+      "rows": 12,
+      "plan": "SEARCH v USING INDEX idx_task_metric_values_task_id (task_id=?) | SEARCH d USING INDEX sqlite_autoindex_field_dictionary_1 (field_code=?) LEFT-JOIN",
+      "flag": "INDEX"
+    }
+  ]
+}

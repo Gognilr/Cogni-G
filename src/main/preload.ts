@@ -550,7 +550,8 @@ contextBridge.exposeInMainWorld('api', {
     listProjects:  ()                                  => ipcRenderer.invoke('scaleup:listProjects'),
     getProject:    (projectId: number)                 => ipcRenderer.invoke('scaleup:getProject', projectId),
     projectSummary: (projectId: number)                => ipcRenderer.invoke('scaleup:projectSummary', projectId),
-    getLevelCurrentValues: (projectId: number, fromLevel: string) => ipcRenderer.invoke('scaleup:getLevelCurrentValues', projectId, fromLevel),
+    getLevelCurrentValues: (projectId: number, fromLevel: string, taskId?: number) => ipcRenderer.invoke('scaleup:getLevelCurrentValues', projectId, fromLevel, taskId),
+    listBasisTasks: (projectId: number, fromLevel: string) => ipcRenderer.invoke('scaleup:listBasisTasks', projectId, fromLevel),
     createProject: (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:createProject', params, token),
     upsertLevel:   (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:upsertLevel', params, token),
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
@@ -560,6 +561,8 @@ contextBridge.exposeInMainWorld('api', {
     assessRisk: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessRisk', params, token),
     globalSensitivity: (params: unknown)              => ipcRenderer.invoke('scaleup:globalSensitivity', params),
     diffTopology: (projectId: number, levelA: string, levelB: string) => ipcRenderer.invoke('scaleup:diffTopology', projectId, levelA, levelB),
+    recordActuals: (params: unknown, token?: string) => ipcRenderer.invoke('scaleup:recordActuals', params, token),
+    getActualCandidates: (runId: number, taskId?: number) => ipcRenderer.invoke('scaleup:getActualCandidates', runId, taskId),
   },
   // G0：行业包导入导出（管理员；导入需 Capability Token op=pack.import）
   pack: {

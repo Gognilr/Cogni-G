@@ -7866,11 +7866,11 @@ app.whenReady().then(async () => {
     db.exec(`VACUUM INTO '${baseFix.replace(/'/g,"''")}'`);
 
     // —— 场景1（B-1 升级前快照 + happy path 重迁）——
-    // 把 v16 的列 DROP 掉、user_version 回退到 LATEST-1 → 存量库"待升级"态
+    // 把最新迁移包（v18）的索引 DROP 掉、user_version 回退到 LATEST-1 → 存量库"待升级"态。
     const s1 = path.join(fixDir,'s1.db');
     fs.copyFileSync(baseFix,s1);
     { const d=new BetterSqlite(s1);
-      try{ d.exec('ALTER TABLE graph_snapshots DROP COLUMN prev_sha256'); }catch(_){ /* 若无此列亦可 */ }
+      d.exec('DROP INDEX IF EXISTS idx_task_metric_values_field_value');
       d.pragma(`user_version = ${LATEST-1}`); d.close(); }
     let s1snapOk=false, s1err=null;
     try{
@@ -7880,16 +7880,16 @@ app.whenReady().then(async () => {
       const snapDir=path.join(fixDir,'db-snapshots');
       const snaps=fs.existsSync(snapDir)?fs.readdirSync(snapDir):[];
       const pre=snaps.filter(f=>f.startsWith(`pre-upgrade-v${LATEST-1}-to-v${LATEST}-`)&&f.endsWith('.db'));
-      const col=d2.prepare("PRAGMA table_info(graph_snapshots)").all().some(r=>r.name==='prev_sha256');
-      s1snapOk = ver===LATEST && pre.length===1 && col;
+      const index=d2.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'").get();
+      s1snapOk = ver===LATEST && pre.length===1 && !!index;
     }catch(e){ s1err=e; }
     await t('场景1 升级前快照已生成(pre-upgrade-*)且重迁至 LATEST',()=>{ if(s1err) throw s1err; assert(s1snapOk,'期望快照生成+版本达标+列补回'); });
 
     // —— 场景2（R-1 硬停）——
-    // user_version 回退到 LATEST-1 但保留 v16 列 → 重迁 ALTER 撞"duplicate column" → MigrationError
+    // user_version 回退到 LATEST-2 但保留 v17 列 → 重迁 ALTER 撞"duplicate column" → MigrationError
     const s2 = path.join(fixDir,'s2.db');
     fs.copyFileSync(baseFix,s2);
-    { const d=new BetterSqlite(s2); d.pragma(`user_version = ${LATEST-1}`); d.close(); }
+    { const d=new BetterSqlite(s2); d.pragma(`user_version = ${LATEST-2}`); d.close(); }
     const fallbackFile=path.join(process.cwd(),'chemical-decision.db');
     const fallbackPre=fs.existsSync(fallbackFile);
     let threw=null;
@@ -7901,7 +7901,7 @@ app.whenReady().then(async () => {
     });
     await t('场景2 失败后 fixture user_version 未前进（整包回滚）',()=>{
       const d=new BetterSqlite(s2); const v=d.pragma('user_version',{simple:true}); d.close();
-      assertEq(v,LATEST-1,'版本应仍为回退值');
+      assertEq(v,LATEST-2,'版本应仍为回退值');
     });
 
     // 复原主库单例（前两次 initDatabase 已把全局 db 指向 fixture / 关闭）
@@ -8923,6 +8923,531 @@ app.whenReady().then(async () => {
       });
 
       cleanupU4();
+    }
+  }
+
+  // ══ SMT1 V5.3 T1 推演溯源列 + 基准任务可选（迁移 / listBasisTasks / basis 校验 / 全链落库）══
+  section('SMT1 V5.3 T1 推演溯源与基准任务可选 (T1)');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleSvcT1 = null;
+    try { ({ scaleupService: scaleSvcT1 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleSvcT1 || !taskRepo) {
+      for (let _i = 0; _i < 4; _i++) skip('SMT1 依赖缺失');
+    } else {
+      const stampT1 = Date.now();
+      const pcT1 = 'SMT1_PC_' + stampT1;
+      const pcOther = 'SMT1_OTHER_' + stampT1;
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcT1, 'SMT1工艺');
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcOther, 'SMT1其它工艺');
+      const createdTaskIds = [];
+      const createdProjectIds = [];
+      const mkTaskT1 = (name, pc, createdAt) => {
+        const r = zdb.prepare(
+          "INSERT INTO analysis_tasks (task_code, task_name, task_type, task_source, confidentiality_level, target_summary, creator_name, task_status, process_code, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'draft',?,?,?)"
+        ).run('SMT1-' + name + '-' + stampT1, name, 'current_optimization', 'manual', 'normal', 'smt1', 'SMT1', pc, createdAt, createdAt);
+        createdTaskIds.push(Number(r.lastInsertRowid));
+        return Number(r.lastInsertRowid);
+      };
+      const cleanupT1 = () => {
+        for (const id of createdTaskIds) { try { zdb.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id); } catch (_) {} }
+        for (const pid of createdProjectIds) {
+          try { zdb.prepare('DELETE FROM scaleup_runs WHERE project_id=?').run(pid); } catch (_) {}
+          try { zdb.prepare('DELETE FROM scaleup_levels WHERE project_id=?').run(pid); } catch (_) {}
+          try { zdb.prepare('DELETE FROM scaleup_projects WHERE id=?').run(pid); } catch (_) {}
+        }
+        try { zdb.prepare('DELETE FROM process_defs WHERE process_code IN (?,?)').run(pcT1, pcOther); } catch (_) {}
+      };
+
+      await t('SMT1-1 迁移：scaleup_runs 六个溯源/回录列存在', () => {
+        const cols = zdb.prepare('PRAGMA table_info(scaleup_runs)').all().map(c => c.name);
+        for (const col of ['basis_task_id', 'model_version', 'ci_k_used', 'extrapolation_limit_used', 'actual_json', 'verified_at']) {
+          assert(cols.includes(col), `scaleup_runs 应含列 ${col}`);
+        }
+      });
+
+      await t('SMT1-2 listBasisTasks：绑定工艺最近任务按时间倒序、字段齐；未绑定工艺抛错', () => {
+        const proj = scaleSvcT1.createProject({ name: 'SMT1 项目 ' + stampT1 });
+        createdProjectIds.push(proj.id);
+        scaleSvcT1.upsertLevel({ project_id: proj.id, level: 'lab', process_code: pcT1, scale_basis: { volume_m3: 1 } });
+        const idOld = mkTaskT1('old', pcT1, '2020-01-01 00:00:00');
+        const idNew = mkTaskT1('new', pcT1, '2030-01-01 00:00:00');
+        const list = scaleSvcT1.listBasisTasks(proj.id, 'lab');
+        assertArr(list, 2, 'listBasisTasks 应至少返回 2 个任务');
+        assertEq(list[0].id, idNew, '首个应为最新任务（created_at DESC）');
+        assert(list.some(x => x.id === idOld), '列表应含较早任务');
+        assert('task_code' in list[0] && 'task_name' in list[0] && 'created_at' in list[0], '返回字段应齐');
+        let threw = false;
+        try { scaleSvcT1.listBasisTasks(proj.id, 'prod'); } catch (_) { threw = true; }
+        assert(threw, '未绑定工艺应抛错');
+      });
+
+      await t('SMT1-3 runScaleup：基准任务工艺不符 → ok:false 且报工艺不一致（ML 调用前离线可测）', async () => {
+        const proj = scaleSvcT1.createProject({ name: 'SMT1 mismatch ' + stampT1 });
+        createdProjectIds.push(proj.id);
+        scaleSvcT1.upsertLevel({ project_id: proj.id, level: 'lab', process_code: pcT1, scale_basis: { volume_m3: 1 } });
+        scaleSvcT1.upsertLevel({ project_id: proj.id, level: 'prod', process_code: pcT1, scale_basis: { volume_m3: 10 } });
+        const otherTask = mkTaskT1('other', pcOther, '2025-01-01 00:00:00');
+        const res = await scaleSvcT1.runScaleup(proj.id, 'lab', 'prod', {}, otherTask);
+        assertEq(res.ok, false, '工艺不符的基准任务应阻断');
+        assert(/不一致|工艺/.test(res.error || ''), `错误信息应含工艺不匹配语义，实际：${res.error}`);
+      });
+
+      const mlOnlineT1 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
+      if (!mlBridge || !mlOnlineT1) {
+        skip('ml_server 离线，跳过 SMT1-4 全链落库');
+      } else {
+        await t('SMT1-4 runScaleup：指定基准任务全链落库 basis_task_id/ci_k_used/extrapolation_limit_used', async () => {
+          const sleepT1 = ms => new Promise(r => setTimeout(r, ms));
+          const PC = pcT1;
+          await mlBridge.clearMLData(PC).catch(() => {});
+          await mlBridge.setSchema(['smt1_x1', 'smt1_x2'], ['smt1_y'], undefined, undefined, undefined, undefined, PC);
+          const samples = [];
+          for (let i = 0; i < 40; i++) samples.push({ smt1_x1: i % 10, smt1_x2: i % 5, smt1_y: 2 * (i % 10) + (i % 5) });
+          await mlBridge.trainFromSamples(samples, PC);
+          { const t0 = Date.now(); while (Date.now() - t0 < 60000) { const st = await mlBridge.getTrainStatus(PC); if (st && st.status !== 'training' && st.model_loaded) break; await sleepT1(1000); } }
+          const tk = taskRepo.createTask({ task_name: 'SMT1链路', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SMT1', target_summary: 'chain' });
+          createdTaskIds.push(tk.id);
+          zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk.id);
+          const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'SMT1A', 'SMT1区', 0);
+          const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'SMT1S', 'SMT1段', 0);
+          const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'SMT1U', 'SMT1元', 'reactor', 0);
+          const insMv = zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)');
+          insMv.run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, 'smt1_x1', 'SMT1特征1', 5);
+          insMv.run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, 'smt1_x2', 'SMT1特征2', 2);
+          const proj = scaleSvcT1.createProject({ name: 'SMT1 chain ' + stampT1 });
+          createdProjectIds.push(proj.id);
+          scaleSvcT1.upsertLevel({ project_id: proj.id, level: 'lab', process_code: PC, scale_basis: { volume_m3: 1 } });
+          scaleSvcT1.upsertLevel({ project_id: proj.id, level: 'pilot', process_code: PC, scale_basis: { volume_m3: 5 } });
+          const res = await scaleSvcT1.runScaleup(proj.id, 'lab', 'pilot', { smt1_x1: 6 }, tk.id);
+          assert(res.ok, `推演应成功：${res.error || ''}`);
+          const row = zdb.prepare('SELECT basis_task_id, model_version, ci_k_used, extrapolation_limit_used FROM scaleup_runs WHERE id=?').get(res.run_id);
+          assertNotNull(row, '推演记录应落库');
+          assertEq(row.basis_task_id, tk.id, 'basis_task_id 应落所用基准任务');
+          assert(row.ci_k_used != null, 'ci_k_used 应写入');
+          assert(row.extrapolation_limit_used != null, 'extrapolation_limit_used 应写入');
+          await mlBridge.clearMLData(PC).catch(() => {});
+        });
+      }
+
+      cleanupT1();
+    }
+  }
+
+  // ══ SMT1-UI V5.3 T1 前端半边：基准任务下拉 + run 卡溯源展示（静态断言）══
+  section('SMT1-UI 推演向导基准任务下拉与溯源展示 (T1 UI)');
+  {
+    const pscT1 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
+
+    await t('SMT1-UI-1 向导「从级别」后含基准任务下拉，onchange 走无参 handler', () => {
+      assert(/id="suBasisTask"/.test(pscT1), '应存在 #suBasisTask 下拉');
+      assert(/onchange="scaleupOnBasisTaskChange\(\)"/.test(pscT1), '基准任务下拉应绑定无参 onchange（design-lint H4）');
+      const fromIdx = pscT1.indexOf('id="suFrom"');
+      const basisIdx = pscT1.indexOf('id="suBasisTask"');
+      const toIdx = pscT1.indexOf('id="suTo"');
+      assert(fromIdx >= 0 && basisIdx > fromIdx && toIdx > basisIdx, '基准任务下拉应位于从级别之后、到级别之前');
+    });
+
+    await t('SMT1-UI-2 scaleupLoadBasisTasks 调用 listBasisTasks 并人语渲染 task_name · 日期', () => {
+      const m = pscT1.match(/window\.scaleupLoadBasisTasks\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupLoadBasisTasks 函数体');
+      const body = m[0];
+      assert(/listBasisTasks\(/.test(body), '应调用 window.api.scaleup.listBasisTasks');
+      assert(/escapeHtml\(label\)/.test(body), '选项文案应经 escapeHtml 转义');
+      assert(/该级别暂无任务/.test(body), '空列表应有人语禁用态提示');
+    });
+
+    await t('SMT1-UI-3 scaleupRun 收集 basis_task_id 且解析失败不传', () => {
+      const m = pscT1.match(/window\.scaleupRun\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupRun 函数体');
+      const body = m[0];
+      assert(/basis_task_id/.test(body), 'scaleupRun 应收集 basis_task_id');
+      assert(/isFinite\(basisTaskId\)/.test(body), '未选/解析失败应判 isFinite 后再决定是否附带');
+    });
+
+    await t('SMT1-UI-4 run 卡片按需展示基准任务/模型版本/ci_k_used·外推上限（历史 null 不显示空标签）', () => {
+      const m = pscT1.match(/window\.scaleupRenderRunsBox\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupRenderRunsBox 函数体');
+      const body = m[0];
+      assert(/basis_task_id != null/.test(body), '基准任务标签应仅在非空时渲染');
+      assert(/model_version \? /.test(body), '模型版本标签应仅在非空时渲染');
+      assert(/ci_k_used != null/.test(body) && /extrapolation_limit_used != null/.test(body), 'ci_k_used/extrapolation_limit_used 应分别判空后合并展示');
+      assert(/_scaleupBasisTasksMap\[/.test(body), '基准任务名应优先用已加载映射兜底显示，不逐 run 发请求');
+    });
+  }
+
+  // ══ SMT2 V5.3 T2 推演→实测→对比→校准闭环（后端半边，全离线可测）══════════
+  section('SMT2 V5.3 T2 实测回录·命中率·候选实测 (T2)');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleSvcT2 = null;
+    try { ({ scaleupService: scaleSvcT2 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleSvcT2) {
+      for (let _i = 0; _i < 5; _i++) skip('SMT2 依赖缺失');
+    } else {
+      const stampT2 = Date.now();
+      const pcT2 = 'SMT2_PC_' + stampT2;
+      const createdProjT2 = [];
+      const createdTaskT2 = [];
+      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pcT2, 'SMT2工艺');
+      // 手工造 run：直接 INSERT predict_json（两个目标，CI 名义区间），可控命中/未命中
+      const mkRunT2 = (projectId, predict, opts) => {
+        const o = opts || {};
+        const r = zdb.prepare(
+          'INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json) VALUES (?,?,?,?,?,?,?)'
+        ).run(projectId, o.from || 'lab', o.to || 'prod', o.ratio == null ? 10 : o.ratio, JSON.stringify(predict), 0, '{}');
+        return Number(r.lastInsertRowid);
+      };
+      const cleanupT2 = () => {
+        for (const id of createdTaskT2) { try { zdb.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id); } catch (_) {} }
+        for (const pid of createdProjT2) {
+          try { zdb.prepare('DELETE FROM scaleup_runs WHERE project_id=?').run(pid); } catch (_) {}
+          try { zdb.prepare('DELETE FROM scaleup_levels WHERE project_id=?').run(pid); } catch (_) {}
+          try { zdb.prepare('DELETE FROM scaleup_projects WHERE id=?').run(pid); } catch (_) {}
+        }
+        try { zdb.prepare('DELETE FROM process_defs WHERE process_code=?').run(pcT2); } catch (_) {}
+      };
+      // 两目标：smt2_y1 CI[8,12]，smt2_y2 CI[40,60]
+      const predT2 = () => ({
+        smt2_y1: { mean: 10, ci_low: 8, ci_high: 12, base_q10: 8, base_q90: 12 },
+        smt2_y2: { mean: 50, ci_low: 40, ci_high: 60, base_q10: 40, base_q90: 60 },
+      });
+
+      await t('SMT2-1 recordActuals 合法回录：actual_json/verified_at 落库且键规范化', () => {
+        const proj = scaleSvcT2.createProject({ name: 'SMT2 rec ' + stampT2 });
+        createdProjT2.push(proj.id);
+        const runId = mkRunT2(proj.id, predT2());
+        const res = scaleSvcT2.recordActuals({ run_id: runId, actuals: {
+          smt2_y1: { value: 10.5, measured_at: '', source_task_id: '' },
+          smt2_y2: { value: 55, measured_at: '2026-07-11 08:00:00', source_task_id: 42 },
+        } });
+        assertEq(res.run_id, runId, '返回 run_id 应一致');
+        assert(res.verified_at && res.verified_at.length > 0, 'verified_at 应有值');
+        assertEq(res.actuals.smt2_y1.value, 10.5, 'y1 value 规范化');
+        assertEq(res.actuals.smt2_y1.measured_at, null, '空字符串 measured_at→null');
+        assertEq(res.actuals.smt2_y1.source_task_id, null, '空 source_task_id→null');
+        assertEq(res.actuals.smt2_y2.source_task_id, 42, '数值 source_task_id 保留');
+        const row = zdb.prepare('SELECT actual_json, verified_at FROM scaleup_runs WHERE id=?').get(runId);
+        assertNotNull(row.actual_json, 'actual_json 应落库');
+        assertNotNull(row.verified_at, 'verified_at 应落库');
+        const parsed = JSON.parse(row.actual_json);
+        assert('smt2_y1' in parsed && 'smt2_y2' in parsed, '落库键应规范化');
+        // 覆盖语义：二次回录只留 y1
+        const res2 = scaleSvcT2.recordActuals({ run_id: runId, actuals: { smt2_y1: { value: 9 } } });
+        assert(!('smt2_y2' in res2.actuals), '重复回录应整体覆盖（y2 被清除）');
+      });
+
+      await t('SMT2-2 未知字段码 → 整体拒绝且错误含有效目标提示', () => {
+        const proj = scaleSvcT2.createProject({ name: 'SMT2 unknown ' + stampT2 });
+        createdProjT2.push(proj.id);
+        const runId = mkRunT2(proj.id, predT2());
+        let threw = false, msg = '';
+        try {
+          scaleSvcT2.recordActuals({ run_id: runId, actuals: { smt2_y1: { value: 10 }, smt2_bad: { value: 1 } } });
+        } catch (e) { threw = true; msg = e.message; }
+        assert(threw, '含未知字段应抛错');
+        assert(/smt2_bad/.test(msg), '错误应指名未知字段');
+        assert(/smt2_y1/.test(msg) && /smt2_y2/.test(msg), '错误应列出有效目标');
+        const row = zdb.prepare('SELECT actual_json FROM scaleup_runs WHERE id=?').get(runId);
+        assert(row.actual_json == null, '整体拒绝：不应有任何落库');
+      });
+
+      await t('SMT2-3 命中率聚合：两 run 一中一外，samples/hits/rate 精确', () => {
+        const proj = scaleSvcT2.createProject({ name: 'SMT2 hit ' + stampT2 });
+        createdProjT2.push(proj.id);
+        const runA = mkRunT2(proj.id, predT2());
+        const runB = mkRunT2(proj.id, predT2());
+        // runA: y1=10(命中[8,12]) y2=100(未命中[40,60]) → 2 样本 1 命中
+        scaleSvcT2.recordActuals({ run_id: runA, actuals: { smt2_y1: { value: 10 }, smt2_y2: { value: 100 } } });
+        // runB: y1=8(命中边界) y2=45(命中) → 2 样本 2 命中
+        scaleSvcT2.recordActuals({ run_id: runB, actuals: { smt2_y1: { value: 8 }, smt2_y2: { value: 45 } } });
+        const summary = scaleSvcT2.getProjectSummary(proj.id);
+        assertNotNull(summary.hit_rate, 'summary 应含 hit_rate');
+        assertEq(summary.hit_rate.samples, 4, '总样本 4');
+        assertEq(summary.hit_rate.hits, 3, '命中 3');
+        assertEq(summary.hit_rate.rate, 0.75, 'rate=3/4');
+      });
+
+      await t('SMT2-4 samples<3 → rate=null；rate<0.8 → ci_k_hint 含「调大」语义', () => {
+        // 场景一：单 run 2 样本 → samples<3 → rate=null
+        const projA = scaleSvcT2.createProject({ name: 'SMT2 few ' + stampT2 });
+        createdProjT2.push(projA.id);
+        const runFew = mkRunT2(projA.id, predT2());
+        scaleSvcT2.recordActuals({ run_id: runFew, actuals: { smt2_y1: { value: 10 }, smt2_y2: { value: 50 } } });
+        const sumA = scaleSvcT2.getProjectSummary(projA.id);
+        assertEq(sumA.hit_rate.samples, 2, '2 样本');
+        assertEq(sumA.hit_rate.rate, null, 'samples<3 → rate=null');
+        assertEq(sumA.hit_rate.ci_k_hint, null, 'rate=null 时 ci_k_hint=null');
+        // 场景二：4 样本 2 命中 → rate=0.5<0.8 → 建议调大
+        const projB = scaleSvcT2.createProject({ name: 'SMT2 low ' + stampT2 });
+        createdProjT2.push(projB.id);
+        const r1 = mkRunT2(projB.id, predT2());
+        const r2 = mkRunT2(projB.id, predT2());
+        scaleSvcT2.recordActuals({ run_id: r1, actuals: { smt2_y1: { value: 10 }, smt2_y2: { value: 100 } } });
+        scaleSvcT2.recordActuals({ run_id: r2, actuals: { smt2_y1: { value: 8 }, smt2_y2: { value: 100 } } });
+        const sumB = scaleSvcT2.getProjectSummary(projB.id);
+        assertEq(sumB.hit_rate.samples, 4, '4 样本');
+        assertEq(sumB.hit_rate.hits, 2, '2 命中');
+        assertEq(sumB.hit_rate.rate, 0.5, 'rate=0.5');
+        assert(/调大/.test(sumB.hit_rate.ci_k_hint || ''), 'ci_k_hint 应含「调大」建议');
+      });
+
+      await t('SMT2-5 getActualCandidates：只返回目标键交集；to 级未绑定 → 抛错', () => {
+        // 造 to 级工艺 + 任务 + product 结果值（列名 actual_value_number）
+        const tk = taskRepo
+          ? taskRepo.createTask({ task_name: 'SMT2候选', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SMT2', target_summary: 'cand' })
+          : null;
+        assertNotNull(tk, 'taskRepo 应可用');
+        createdTaskT2.push(tk.id);
+        zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(pcT2, tk.id);
+        const insP = zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)');
+        insP.run(tk.id, 'smt2_y1', 'SMT2产物1', 11);           // 在目标集内
+        insP.run(tk.id, 'smt2_noise', 'SMT2噪声', 999);        // 不在目标集内 → 应剔除
+        const proj = scaleSvcT2.createProject({ name: 'SMT2 cand ' + stampT2 });
+        createdProjT2.push(proj.id);
+        scaleSvcT2.upsertLevel({ project_id: proj.id, level: 'prod', process_code: pcT2, scale_basis: { volume_m3: 10 } });
+        const runId = mkRunT2(proj.id, predT2(), { to: 'prod' });
+        const cand = scaleSvcT2.getActualCandidates(runId, tk.id);
+        assertEq(cand.task.id, tk.id, '返回指定任务');
+        assertEq(cand.candidates.smt2_y1, 11, '目标内字段返回');
+        assert(!('smt2_noise' in cand.candidates), '非目标字段应剔除');
+        // to 级未绑定工艺 → 抛错
+        const proj2 = scaleSvcT2.createProject({ name: 'SMT2 nobind ' + stampT2 });
+        createdProjT2.push(proj2.id);
+        const run2 = mkRunT2(proj2.id, predT2(), { to: 'prod' });
+        let threw = false;
+        try { scaleSvcT2.getActualCandidates(run2); } catch (_) { threw = true; }
+        assert(threw, 'to 级未绑定工艺应抛错');
+      });
+
+      cleanupT2();
+    }
+  }
+
+  // ══ SMT2-UI V5.3 T2 前端半边：回录实测入口/命中标签/驾驶舱命中率（静态断言）══
+  section('SMT2-UI 回录实测·命中标签·驾驶舱命中率 (T2 UI)');
+  {
+    const pscT2ui = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
+
+    await t('SMT2-UI-1 run 卡回录实测入口已接线（canManage 才渲染，走 scaleupShowActualsModal(run.id)）', () => {
+      assert(/window\.scaleupShowActualsModal\s*=\s*function\(runId\)/.test(pscT2ui), '应存在 window.scaleupShowActualsModal(runId) 定义');
+      const btnMatch = pscT2ui.match(/var actualsBtn = \(canManage[\s\S]*?\);/);
+      assertNotNull(btnMatch, '应能定位 actualsBtn 组装语句');
+      assert(/onclick="scaleupShowActualsModal\(' \+ run\.id \+ '\)"/.test(btnMatch[0]), '回录按钮应绑定 scaleupShowActualsModal(run.id)');
+      assert(/canManage/.test(btnMatch[0]), '回录按钮应受 canManage 门控');
+    });
+
+    await t('SMT2-UI-2 弹窗行编辑用 gwFieldLabel 人语化字段，非裸 JSON 输入', () => {
+      const m = pscT2ui.match(/window\.scaleupShowActualsModal\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupShowActualsModal 函数体');
+      const body = m[0];
+      assert(/window\.gwFieldLabel\(fc\)/.test(body), '目标字段行应显示 gwFieldLabel 人语名');
+      assert(/type="number" class="form-input su-actual-val"/.test(body), '实测值应为结构化 number 输入（非 textarea/JSON）');
+      assert(/type="date" class="form-input su-actual-date"/.test(body), '测定日期应为结构化 date 输入');
+      assert(!/<textarea[^>]*suActuals/.test(body), '禁止裸 JSON textarea 输入');
+    });
+
+    await t('SMT2-UI-3 run 卡预测 vs 实测：命中/未命中按 CI 区间分别打 success/danger 标签', () => {
+      const m = pscT2ui.match(/window\.scaleupRenderRunsBox\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupRenderRunsBox 函数体');
+      const body = m[0];
+      assert(/av >= ciLow && av <= ciHigh/.test(body), '命中判定应为 ci_low ≤ actual ≤ ci_high');
+      assert(/hit === true \? 'success' : \(hit === false \? 'danger' : ''\)/.test(body), '命中/未命中应分别渲染 success/danger 标签样式');
+      assert(/已回录/.test(body) && /run\.verified_at/.test(body), '已回录的 run 卡应展示「已回录」标签与 verified_at');
+    });
+
+    await t('SMT2-UI-4 驾驶舱消费 hit_rate：samples<3 显示数据不足，否则展示 rate/hits/samples', () => {
+      assert(/_scaleupRenderHitRateCard\(data\.hit_rate\)/.test(pscT2ui), '驾驶舱内容应调用 _scaleupRenderHitRateCard(data.hit_rate)');
+      const m = pscT2ui.match(/function _scaleupRenderHitRateCard\([\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _scaleupRenderHitRateCard 函数体');
+      const body = m[0];
+      assert(/samples < 3 \|\| rate === null/.test(body), 'samples<3 或 rate 为 null 应判定为数据不足');
+      assert(/hr\.hits/.test(body) && /samples/.test(body), '应展示 hits/samples 明细');
+      assert(/hr\.ci_k_hint/.test(body), 'ci_k_hint 非空时应展示提示文案');
+    });
+  }
+
+  // ══ SMT5 V5.3 T5：scaleup → DOE 接力（静态接线断言，纯前端不改算法）══
+  section('SMT5 scaleup→DOE 接力 (T5)');
+  {
+    const pscT5 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
+    const pdcT5 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-doe-center.js'), 'utf8');
+
+    await t('SMT5-1 scaleup 侧：风险 Tab 敏感度结果区存在「转 DOE 战役」按钮与接力上下文组装', () => {
+      const m = pscT5.match(/window\.scaleupRenderRiskResult\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupRenderRiskResult 函数体');
+      const body = m[0];
+      assert(/opts\.canManage/.test(body), '转 DOE 战役按钮应受 canManage 门控');
+      assert(/_scaleupRiskRelayCtx\[runIdForRelay\]\s*=/.test(body), '应把接力上下文存入 _scaleupRiskRelayCtx（按 run_id 索引）');
+      assert(/onclick="scaleupTransferToDoe\(' \+ runIdForRelay \+ '\)"/.test(body), '按钮应绑定 scaleupTransferToDoe(runId)（数字参数，非字符串插值）');
+      assert(/_scaleupRelayFactors\(top3, risk\)/.test(body), '因子应来自 Morris top3 优先、否则 risk.sensitivity 回退的公共排序函数');
+    });
+
+    await t('SMT5-2 scaleup 侧：_scaleupRelayFactors 按 mu_star 降序（Morris）/ rank 升序（1D）取 Top≤5 field_code', () => {
+      const m = pscT5.match(/function _scaleupRelayFactors\([\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _scaleupRelayFactors 函数体');
+      const body = m[0];
+      assert(/gwParseNum\(b\.mu_star\)[\s\S]*?gwParseNum\(a\.mu_star\)/.test(body), 'Morris 分支应按 mu_star 降序排序');
+      assert(/gwParseNum\(a\.rank\)[\s\S]*?gwParseNum\(b\.rank\)/.test(body), '1D sensitivity 分支应按 rank 升序排序');
+      assert(/codes\.slice\(0, 5\)/.test(body), '最终因子数应裁剪为 Top≤5');
+    });
+
+    await t('SMT5-3 scaleup 侧：scaleupTransferToDoe 组装 process_code/objective/factors 写入 window._doeRelayContext 后跳转，工艺未绑定/无目标时中止', () => {
+      const m = pscT5.match(/window\.scaleupTransferToDoe\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupTransferToDoe 函数体');
+      const body = m[0];
+      assert(/if \(!processCode\)[\s\S]*?return;/.test(body), '级别未绑定工艺时应 toast 并中止');
+      assert(/if \(!ctx\.objective\)[\s\S]*?return;/.test(body), '无预测目标时应 toast 并中止');
+      assert(/window\._doeRelayContext\s*=\s*\{/.test(body), '应组装 window._doeRelayContext');
+      assert(/process_code:\s*processCode/.test(body) && /objective:\s*ctx\.objective/.test(body) && /factors:\s*ctx\.factors/.test(body), '接力上下文应含 process_code/objective/factors');
+      assert(/source:\s*'scaleup'/.test(body), '接力上下文应标注来源 source: \'scaleup\'');
+      assert(/switchPage\('page-doe-center'\)/.test(body), '应跳转到 DOE 中心页');
+    });
+
+    await t('SMT5-4 DOE 侧：renderDoeCenter 消费 window._doeRelayContext 并立即清空，不自动提交创建', () => {
+      const startIdx = pdcT5.indexOf('async function renderDoeCenter');
+      assert(startIdx > -1, '应能定位 renderDoeCenter 函数起点');
+      const nextFnIdx = pdcT5.indexOf('function _doeRenderCampaignList', startIdx);
+      assert(nextFnIdx > startIdx, '应能定位下一函数边界以界定 renderDoeCenter 函数体');
+      const body = pdcT5.slice(startIdx, nextFnIdx);
+      assert(/window\._doeRelayContext && window\._doeRelayContext\.source === 'scaleup'/.test(body), '应检测接力上下文来源为 scaleup');
+      const relayIdx = body.indexOf('var _relayCtx = window._doeRelayContext');
+      const clearIdx = body.indexOf('window._doeRelayContext = null;');
+      assert(relayIdx > -1 && clearIdx > -1 && clearIdx > relayIdx, '消费后应立即清空 window._doeRelayContext（防刷新残留）');
+      assert(/doeShowCampaignModal\(_relayCtx\)/.test(body), '应打开新建战役弹窗并传入接力上下文预填');
+      assert(!/doeCreateCampaign\(\)/.test(body), 'renderDoeCenter 消费路径不应直接调用创建 API（只预填不自动提交）');
+    });
+
+    await t('SMT5-5 DOE 侧：doeShowCampaignModal 支持可选 prefill 参数预填 process/objective/factors 提示，不新增写接口', () => {
+      const m = pdcT5.match(/async function doeShowCampaignModal\(prefill\)[\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 doeShowCampaignModal(prefill) 函数体');
+      const body = m[0];
+      assert(/prefill\.process_code/.test(body), '应用 prefill.process_code 预选工艺下拉');
+      assert(/prefill\.objective/.test(body), '应用 prefill.objective 预选目标字段下拉');
+      assert(/prefill\.factors/.test(body), '应展示 prefill.factors 因子提示');
+      assert(!/window\.api\.\w+\.\w+Range/.test(body), '不应为区间预填新造只读接口调用');
+    });
+  }
+
+  // ══ SMX2 V5.3 X2：经济全表聚合覆盖索引（口径不变）══════════════════════
+  section('SMX2 经济全表聚合性能索引 (X2)');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    if (!zdb || !taskRepo) {
+      skip('数据库或 taskRepo 不可用');
+    } else {
+      await t('SMX2-1 field_code + actual_value 覆盖索引已由版本化迁移创建', () => {
+        const index = zdb.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'").get();
+        assertNotNull(index, '应存在 X2 覆盖索引');
+        assert(/field_code\s*,\s*actual_value/i.test(index.sql || ''), '索引列顺序应为 (field_code, actual_value)');
+      });
+
+      await t('SMX2-2 GROUP BY 聚合结果与旧口径逐字段等值', () => {
+        const stamp = Date.now().toString(36);
+        const task = taskRepo.createTask({ task_name: 'SMX2聚合', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SMX2', target_summary: 'aggregate' });
+        const areaId = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, ?)').run(task.id, `smx2_area_${stamp}`, 'SMX2区域', 1).lastInsertRowid;
+        const stageId = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, ?)').run(task.id, areaId, `smx2_stage_${stamp}`, 'SMX2阶段', 1).lastInsertRowid;
+        const unitId = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, ?, ?, ?)').run(task.id, stageId, `smx2_unit_${stamp}`, 'SMX2单元', 'reactor', 1).lastInsertRowid;
+        const rows = [
+          [`smx2_a_${stamp}`, 1], [`smx2_a_${stamp}`, 2.5], [`smx2_b_${stamp}`, 10],
+          [`smx2_b_${stamp}`, null], [`smx2_c_${stamp}`, -3],
+        ];
+        const insert = zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const [fieldCode, value] of rows) insert.run(task.id, stageId, unitId, fieldCode, fieldCode, value);
+
+        const oldRows = zdb.prepare('SELECT field_code, actual_value FROM task_process_metric_values WHERE task_id=? AND field_code LIKE ?').all(task.id, `smx2_%_${stamp}`);
+        const old = new Map();
+        for (const row of oldRows) {
+          const current = old.get(row.field_code) || { c: 0, sum: 0 };
+          current.c++;
+          if (row.actual_value !== null) current.sum += row.actual_value;
+          old.set(row.field_code, current);
+        }
+        const actual = zdb.prepare('SELECT field_code, COUNT(*) AS c, AVG(actual_value) AS a FROM task_process_metric_values WHERE task_id=? AND field_code LIKE ? GROUP BY field_code ORDER BY field_code').all(task.id, `smx2_%_${stamp}`);
+        assertEq(actual.length, old.size, '分组数应一致');
+        for (const row of actual) {
+          const expected = old.get(row.field_code);
+          assertNotNull(expected, `旧口径应含 ${row.field_code}`);
+          assertEq(row.c, expected.c, `${row.field_code} COUNT 一致`);
+          const nonNull = oldRows.filter(x => x.field_code === row.field_code && x.actual_value !== null);
+          const expectedAvg = nonNull.length ? nonNull.reduce((sum, x) => sum + x.actual_value, 0) / nonNull.length : null;
+          assertEq(row.a, expectedAvg, `${row.field_code} AVG 一致`);
+        }
+      });
+    }
+  }
+
+  // ══ SMT3 V5.3 T3 设备越限局部化 + 单位归一（全离线、自清理）══════════════
+  section('SMT3 V5.3 T3 设备越限局部化与单位归一');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleSvcT3 = null;
+    try { ({ scaleupService: scaleSvcT3 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleSvcT3) {
+      for (let _i = 0; _i < 4; _i++) skip('SMT3 依赖缺失');
+    } else {
+      const stampT3 = Date.now();
+      const pcT3 = 'SMT3_PC_' + stampT3;
+      const nA = 'SMT3_A_' + stampT3;
+      const nB = 'SMT3_B_' + stampT3;
+      const nC = 'SMT3_C_' + stampT3;
+      const nR1 = 'SMT3_R1_' + stampT3;
+      const nR2 = 'SMT3_R2_' + stampT3;
+      const fBound = 'smt3_bound_' + stampT3;
+      const fUnbound = 'smt3_unbound_' + stampT3;
+      const fKpa = 'smt3_kpa_' + stampT3;
+      const fUnknown = 'smt3_unknown_' + stampT3;
+      zdb.prepare('INSERT INTO process_defs (process_code, process_name) VALUES (?,?)').run(pcT3, 'SMT3工艺');
+      const insNode = zdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, process_code, is_active) VALUES (?,?,?,?,1)');
+      insNode.run(nA, 'reactor', 'SMT3反应器A', pcT3);
+      insNode.run(nB, 'reactor', 'SMT3反应器B', pcT3);
+      insNode.run(nC, 'tank', 'SMT3储罐C', pcT3);
+      insNode.run(nR1, 'pipe', 'SMT3远端低压源', pcT3);
+      insNode.run(nR2, 'pipe', 'SMT3远端低压端', pcT3);
+      const insEdge = zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, is_active) VALUES (?,?,?,?,?,?,1)');
+      insEdge.run('SMT3_EA_' + stampT3, nA, nB, 'material', '本地高压线', 6);
+      insEdge.run('SMT3_EB_' + stampT3, nB, nC, 'material', '本地中压线', 3);
+      insEdge.run('SMT3_ER_' + stampT3, nR1, nR2, 'material', '远端低压线', 1);
+      const insField = zdb.prepare('INSERT INTO field_dictionary (field_code, field_name, standard_field_type, unit) VALUES (?,?,?,?)');
+      insField.run(fBound, 'SMT3绑定压力', 'pressure', 'MPa');
+      insField.run(fUnbound, 'SMT3未绑定压力', 'pressure', 'MPa');
+      insField.run(fKpa, 'SMT3千帕压力', 'pressure', 'kPa');
+      insField.run(fUnknown, 'SMT3未登记单位压力', 'pressure', 'mystery-pressure');
+      const insMetric = zdb.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)');
+      insMetric.run(nA, fBound);
+      insMetric.run(nB, fKpa);
+      insMetric.run(nA, fUnknown);
+
+      await t('SMT3-1 绑定字段仅比较所属节点邻边，远端低压边不误报', () => {
+        const risks = scaleSvcT3.assessEquipmentRisk(pcT3, { [fBound]: 5 }, {}, []);
+        assertEq(risks.filter(r => r.field_code === fBound && r.kind === 'edge_pressure').length, 0, '5 MPa 不应被远端 1 MPa 边误报');
+      });
+      await t('SMT3-2 未绑定字段回退全图最小值，并标记 global_min', () => {
+        const risks = scaleSvcT3.assessEquipmentRisk(pcT3, { [fUnbound]: 5 }, {}, []);
+        const flag = risks.find(r => r.field_code === fUnbound && r.kind === 'edge_pressure');
+        assertNotNull(flag, '未绑定字段 5 MPa 应触发全图 1 MPa 包络');
+        assertEq(flag.match, 'global_min', '未绑定字段应标记 global_min');
+      });
+      await t('SMT3-3 kPa 候选值归一后按邻边 MPa 设计值比较', () => {
+        const risks = scaleSvcT3.assessEquipmentRisk(pcT3, { [fKpa]: 5000 }, {}, []);
+        const flag = risks.find(r => r.field_code === fKpa && r.kind === 'edge_pressure');
+        assertNotNull(flag, '5000 kPa (=5 MPa) 应超过所属节点邻边 3 MPa');
+        assertEq(flag.match, 'node_bound', '已绑定字段应标记 node_bound');
+        assertEq(flag.unit_normalized, true, 'kPa 应经 unit_conversions 归一');
+      });
+      await t('SMT3-4 未登记单位维持直接比较，且只对该字段提示', () => {
+        const warnings = [];
+        const risks = scaleSvcT3.assessEquipmentRisk(pcT3, { [fUnknown]: 7 }, {}, warnings);
+        const flag = risks.find(r => r.field_code === fUnknown && r.kind === 'edge_pressure');
+        assertNotNull(flag, '未登记单位仍应按兼容口径直接比较');
+        assertEq(flag.unit_normalized, false, '未登记单位不得标为已归一');
+        assert(warnings.some(w => w.includes(fUnknown) && /未登记换算/.test(w)), '应只提示该未登记单位字段');
+      });
+      zdb.prepare('DELETE FROM cp_graph_node_metrics WHERE field_code IN (?,?,?)').run(fBound, fKpa, fUnknown);
+      zdb.prepare('DELETE FROM cp_graph_edges WHERE edge_id IN (?,?,?)').run('SMT3_EA_' + stampT3, 'SMT3_EB_' + stampT3, 'SMT3_ER_' + stampT3);
+      zdb.prepare('DELETE FROM cp_graph_nodes WHERE node_id IN (?,?,?,?,?)').run(nA, nB, nC, nR1, nR2);
+      zdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?,?,?)').run(fBound, fUnbound, fKpa, fUnknown);
+      zdb.prepare('DELETE FROM process_defs WHERE process_code=?').run(pcT3);
     }
   }
 

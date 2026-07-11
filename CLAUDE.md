@@ -1,8 +1,8 @@
 # 工智策 · Claude Code 工作交接文档
 
 > **最后瘦身**：2026-07-02（第二轮；历史段落见文末「归档索引」，按需再读，勿默认加载）
-> **当前基线**：git `main`，tsc 零错误，测试 **686/0/17**（跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）
-> **当前活跃战线**：① V4.0 功能升级 20 项（[docs/V4.0/list.md](docs/V4.0/list.md)）② 技术债治理（[docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md)）③ V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」「八」）④ V5.0 功能池 9 项已规划待启动（[docs/V5.0/list.md](docs/V5.0/list.md)，V4.0 优先；速赢项可作空闲填充）
+> **当前基线**：git `main`，tsc 零错误，测试 **719/0/17**（2026-07-11 波次 U 后；跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）
+> **当前活跃战线**：① V4.0 功能升级 20 项（[docs/V4.0/list.md](docs/V4.0/list.md)）② 技术债治理（[docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md)）③ V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」「八」）④ V5.0 功能池 9 项已规划待启动（[docs/V5.0/list.md](docs/V5.0/list.md)，V4.0 优先；速赢项可作空闲填充）⑤ **V5.3 推演闭环+规则引擎2.0 已立项待启动**（[docs/V5.3/list.md](docs/V5.3/list.md)，2026-07-11 全局审查产出 13 项，执行顺序 T1→T2→(T3/T4/T5)→E1→(E2/E3)，X 系穿插；开工前必读该 list 的迁移合包与表达式安全红线）
 
 ---
 ## Claude Fable：令牌节俭

@@ -21,6 +21,7 @@
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
     "test:ui": "node test/ui-smoke.js",
     "gate:candidates": "node scripts/gate-candidates.js",
+    "audit:platform-tables": "node scripts/platform-table-usage.js",
     "perf:baseline": "node scripts/perf-baseline.js",
     "perf:seed": "electron scripts/seed-large-data.js",
     "perf:slowquery": "electron scripts/slow-query-sample.js",

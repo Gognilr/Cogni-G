@@ -85,6 +85,14 @@ async function renderDoeCenter() {
       }) + '</div>') +
     '</div>' +
   '</div>';
+
+  // T5：scaleup → DOE 接力消费——存在接力上下文时自动打开新建战役弹窗预填，随后立即清空防刷新残留；
+  // 只预填，不自动创建（用户仍需人工确认）；无 canManage 权限则不弹出，接力上下文直接丢弃。
+  if (window._doeRelayContext && window._doeRelayContext.source === 'scaleup') {
+    var _relayCtx = window._doeRelayContext;
+    window._doeRelayContext = null;
+    if (canManage) setTimeout(function() { doeShowCampaignModal(_relayCtx); }, 0);
+  }
 }
 
 function _doeRenderCampaignList(campaigns) {
@@ -234,7 +242,10 @@ async function doeSelectCampaign(id) {
     : '<div class="p-4">' + gwEmpty({ icon: 'flask-conical', title: t('暂无 DOE 战役'), desc: t('先创建一个实验战役，再让系统推荐下一轮实验点') }) + '</div>';
 }
 
-async function doeShowCampaignModal() {
+// prefill（可选，T5 scaleup→DOE 接力）：{process_code, objective, factors:[field_code,...]}
+// 只预填下拉选中项，不新增表单字段、不改创建流程；找不到匹配项时优雅降级为普通新建弹窗。
+async function doeShowCampaignModal(prefill) {
+  prefill = (prefill && typeof prefill === 'object') ? prefill : null;
   var processes = [], fields = [];
   try {
     var _pr = await window.api.graph.listProcesses();
@@ -246,20 +257,32 @@ async function doeShowCampaignModal() {
   } catch (e) { fields = []; }
   var procOpts = '<option value="">' + escapeHtml(t('请选择工艺')) + '</option>' +
     processes.map(function(p) {
-      return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
+      var sel = (prefill && prefill.process_code && prefill.process_code === p.process_code) ? ' selected' : '';
+      return '<option value="' + escapeHtml(p.process_code) + '"' + sel + '>' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
     }).join('');
   var fieldInput = fields.length
     ? '<select id="doeObjective" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('请选择目标字段')) + '</option>' +
         fields.map(function(f) {
-          return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
+          var sel = (prefill && prefill.objective && prefill.objective === f.field_code) ? ' selected' : '';
+          return '<option value="' + escapeHtml(f.field_code) + '"' + sel + '>' + escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
         }).join('') + '</select>'
-    : '<input id="doeObjective" class="gw-input mono-num" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('输入目标字段编码 field_code')) + '">';
+    : '<input id="doeObjective" class="gw-input mono-num" style="width:100%;margin-top:4px" value="' + (prefill && prefill.objective ? escapeHtml(prefill.objective) : '') + '" placeholder="' + escapeHtml(t('输入目标字段编码 field_code')) + '">';
+  var relayNote = '';
+  if (prefill && Array.isArray(prefill.factors) && prefill.factors.length) {
+    relayNote = '<div class="gw-card" style="padding:8px 10px;border:1px solid var(--border);font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+      escapeHtml(t('来自放大推演的敏感度因子（仅供参考，实际可调参数区间由字段字典 safe_range 自动生成）')) + '：' +
+      prefill.factors.map(function(fc) {
+        return '<span class="gw-tag" title="' + escapeHtml(fc) + '" style="margin:2px">' + escapeHtml(window.gwFieldLabel ? window.gwFieldLabel(fc) : fc) + '</span>';
+      }).join('') +
+    '</div>';
+  }
   var html = '<div style="display:grid;gap:10px">' +
     '<label>' + escapeHtml(t('战役名称')) + '<input id="doeName" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：催化剂配比 DOE')) + '"></label>' +
     '<label>' + escapeHtml(t('工艺')) + '<select id="doeProcess" class="gw-select" style="width:100%;margin-top:4px">' + procOpts + '</select></label>' +
     '<label>' + escapeHtml(t('目标字段')) + fieldInput + '</label>' +
     '<label>' + escapeHtml(t('优化方向')) + '<select id="doeSense" class="gw-select" style="width:100%;margin-top:4px"><option value="maximize">' + escapeHtml(t('最大化')) + '</option><option value="minimize">' + escapeHtml(t('最小化')) + '</option></select></label>' +
     '<label>' + escapeHtml(t('备注')) + '<textarea id="doeNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
+    relayNote +
   '</div>';
   showModal(t('新建 DOE 战役'), html,
     '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
