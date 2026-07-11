@@ -73,8 +73,8 @@ export function numberSignature(value: number | string, minSigDigits = 4): strin
   return mantissa;
 }
 
-/** 常见物理常数/数学常数的签名白名单（这些数值出现在外发文本中不算泄漏） */
-const CONSTANT_SIGNATURES = new Set<string>(
+/** 常见物理常数/数学常数的签名白名单（这些数值出现在外发文本中不算泄漏）；导出仅供回归测试断言，勿在业务侧修改集合内容 */
+export const CONSTANT_SIGNATURES = new Set<string>(
   [9.80665, 9.81, 3.14159265358979, 3.1416, 8.314, 8.31446, 273.15, 101.325, 101325,
    22.414, 22.4, 6.02214076e23, 1.380649e-23, 2.71828182845905, 1013.25, 760.0001 /* 占位防 760 整数被滤 */]
     .map(v => numberSignature(v, 3))

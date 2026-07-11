@@ -38,8 +38,8 @@
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
 | R1 | ⬜ | **安全链路复审**：表达式引擎全面（含 M1 新函数）、脱敏 restore 白名单、IPC 鉴权矩阵抽查（36 模块 528 handle 中高危写操作全查）、外发金丝雀 fail-closed 复验 | **Fable 亲做** | M1 落地后启动（顺带评审） |
-| R2 | 🔄 提示词已发（GPT5.6，与 R3 同棒） | **契约漂移清账**：架构书 vs 源码逐表核验（重点 v19-v21 新表列）、CLAUDE.md 表清单/api 速查 vs preload 实际、各 PLAN 交叉一致性 → 只读报告不改码 | GPT5.6 | 无（与 M 组并行） |
-| R3 | 🔄 提示词已发（GPT5.6，与 R2 同棒） | **死代码与测试缺口**：未引用导出/孤儿函数扫描、待测试追踪表 vs run-tests 清账、18 个 skip 段复核归类 → 只读报告不改码 | GPT5.6 | 无（与 M 组并行） |
+| R2 | ✅ 2026-07-12（GPT5.6 报告 + Fable 批次A/B 修复落地） | **契约漂移清账**：架构书 vs 源码逐表核验（重点 v19-v21 新表列）、CLAUDE.md 表清单/api 速查 vs preload 实际、各 PLAN 交叉一致性 → 只读报告不改码 | GPT5.6 | 无（与 M 组并行） |
+| R3 | ✅ 2026-07-12（报告完成；批次C死代码裁剪转入收尾棒，见完成记录保护名单） | **死代码与测试缺口**：未引用导出/孤儿函数扫描、待测试追踪表 vs run-tests 清账、18 个 skip 段复核归类 → 只读报告不改码 | GPT5.6 | 无（与 M 组并行） |
 | R4 | 🔄 阶段一 ✅（报告已出：23 条漂移 = P0 4 类/P1 5 类/P2 5 类）；阶段二修缮待 M2 棒完成后启动 | **视觉巡检 V2**：①V5.x 新页面对照 P1 母本六契约 + UX 五公约出漂移清单（阶段一，只读）→ ②批量修缮（阶段二，Sonnet）→ ③design-lint 存量清零 + 双主题截图基线（阶段三，评估后定） | Sonnet 巡检/修缮 + Fable 抽查 | 阶段二须等 M1 测试段落地（run-tests 尾部串行） |
 
 ---
@@ -61,4 +61,5 @@ R4 阶段二修缮穿插在 GPT 棒间隙（run-tests 尾部空闲时）
 
 - 2026-07-12 M1：完成函数白名单 AST 与数值根入口；后端加入 `fn` 节点、`root:'number'` 校验、函数定义域/有限数 `ExprEvalSkip` 守卫及人语/字段遍历；前端自由文本支持 `^` 右结合、函数调用与中文别名，并为结构化编辑器提供函数只读人语回退。改动：`src/services/expression-rule-service.ts`、`src/renderer/pages/expr-free-text-parser.js`、`src/renderer/pages/page-rules-center.js`、`src/renderer/locales/en.js`、`test/run-tests.js`、`docs/V5.4/list.md`、`docs/V5.4/PLAN-实现规格.md`。验证：`npm run verify` 全绿，815/0/18（833 项）。待 Fable 安全评审后方可启动 M2。
 - 2026-07-12 M1 安全评审（Fable，**通过**）：全文通读后端 diff——白名单/元数/定义域（ln≤0、sqrt<0）/结果有限数守卫齐全，共用求值器纯解释无动态执行，validate 缺省布尔根向后兼容，const 非有限防御为加分项；前端镜像完整（右结合、arity、resolveIdents 走 args、MAX_TOKENS 闸未动），showToast 走 textContent 无注入面，_exprFreeTextShowMsg 已 escapeHtml；Fable 亲跑 verify 复核 815/0/18 四门禁全过。两条非阻断备注：①「次方」中文别名只支持「X ^ 3」/「X 次方 3」词序，自然语序「X 的 3 次方」会因「的」并入标识符而解析失败（报错清晰可自纠，M5 做输入提示时补一行示例即可）；②SMM1 依赖缺失 skip 路径补 12 条与实际 13 例差 1（纯计数美观，无功能影响，顺手活）。**M2+M3 准予开工**。
+- 2026-07-12 R2+R3（GPT5.6 报告 + Fable 处置）：报告落 `docs/V5.4/审查报告-R2R3-契约漂移与死代码.md`（P0 0 / P1 3 / P2 4）。Fable 当日落地批次A+B：①架构书补 §8.1（v17/v19/v20/v21 结构 + 「全量 DDL = db-schema.ts + 迁移两段合并读取」口径）+ causal_edges 行补 v21 列；②CLAUDE.md api 速查修正「规划新增」过时措辞 + 标注 preload 为 57 命名空间唯一事实源；③outbound-canary-service 导出 CONSTANT_SIGNATURES（仅供测试断言），S35-6 从死 skip 转真实断言；④S121 段 skip 文案纠正。验证：verify 全绿 **815/0/17**（S35-6 转正，双计数消除后共计 832）。**批次C（死代码裁剪）转入战线收尾棒**，保护名单：`evaluateExprNumeric` 由 M2 消费**不得删**；其余 4 导出 + 17 个 window 函数按报告逐项确认后再动。
 - 2026-07-12 R4 阶段一（Sonnet 子代理，只读巡检完成）：报告落 `docs/V5.4/审查报告-R4-视觉巡检V2-漂移清单.md`，23 条漂移（P0 4 类/P1 5 类/P2 5 类）。要点：①page-economics-center What-if 目标表整列裸 field_code 违反公约①（P0）；②page-doe-center 兜底路径存在裸 JSON textarea 违反公约③ + 3 处 field_code 裸奔（P0）；③旧版 `.gw-tag` 短类名残留 7 文件 31 处，硬编码 hex 且无浅色主题覆盖（系统性）；④design:lint 两个检测盲区：rgba() 函数式硬编码色（人工找到 37 处）与旧短类名拼接；⑤gwDrawer 全库仅 3 处引用，决策中心驳回打标 Drawer 仍是手搓实现缺 focus-trap。rules-center/dashboard/training-center/ml-monitor 诊断 Tab 基本通过。阶段二修缮待 M2 棒完成后由 Sonnet 领。

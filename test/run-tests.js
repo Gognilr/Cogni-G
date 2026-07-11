@@ -6520,7 +6520,7 @@ app.whenReady().then(async () => {
     let deriveMod2 = null;
     try { deriveMod2 = require(path.join(R, 'dist/services/field-economics-derivation-service')); } catch (e) { /* skip */ }
     if (!zdb || !deriveMod2 || !taskRepo || !graphRepo || !mlBridge) {
-      for (let _i = 0; _i < 4; _i++) skip('S120 依赖缺失');
+      for (let _i = 0; _i < 4; _i++) skip('S121 依赖缺失');
     } else {
       const svc120 = deriveMod2.fieldEconomicsDerivationService;
       const stamp120 = Date.now();
