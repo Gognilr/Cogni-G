@@ -7876,6 +7876,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='expression_rules'" },
       20: { drop: 'ALTER TABLE hazop_studies DROP COLUMN guideword_coverage_json',
             check: "SELECT 1 FROM pragma_table_info('hazop_studies') WHERE name='guideword_coverage_json'" },
+      21: { drop: 'ALTER TABLE causal_edges DROP COLUMN field_code',
+            check: "SELECT 1 FROM pragma_table_info('causal_edges') WHERE name='field_code'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
@@ -10171,6 +10173,71 @@ app.whenReady().then(async () => {
         }
         assert(!/scaleup_runs/.test(whatIfSource), 'whatif-service 不应存在未接线的 scaleup_runs 写入点');
       });
+    }
+  }
+
+  // ══ SMX1 诊断字段对齐（V5.3 X1，服务层）═══════════════════════════════════
+  section('SMX1 诊断字段对齐（服务）');
+  {
+    let diagSvcX1 = null;
+    try { ({ diagnosisService: diagSvcX1 } = require(path.join(R, 'dist/services/diagnosis-service'))); } catch (e) { /* skip */ }
+    if (!diagSvcX1 || !db) {
+      for (let _i = 0; _i < 3; _i++) skip('SMX1 依赖缺失（diagnosis-service）');
+    } else {
+      const suffix = String(Date.now());
+      const fieldCode = `smx1_reactor_temp_${suffix}`;
+      const fieldName = `SMX1反应温度${suffix}`;
+      const legacyText = `${fieldName}超标`;
+      const codedLabelA = `温度偏高${suffix}`;
+      const codedLabelB = `反应温度异常${suffix}`;
+      const legacyOther = `SMX1历史文本${suffix}`;
+      const parentA = `SMX1原因A${suffix}`;
+      const parentB = `SMX1原因B${suffix}`;
+      const parentC = `SMX1原因C${suffix}`;
+      const parentD = `SMX1原因D${suffix}`;
+
+      try {
+        db.prepare('INSERT INTO field_dictionary (field_code, field_name, field_category, standard_field_type) VALUES (?,?,?,?)')
+          .run(fieldCode, fieldName, 'process', 'temperature');
+
+        await t('SMX1-1 v21 已补 causal_edges.field_code，历史无码行保持 NULL', () => {
+          const column = db.prepare("SELECT 1 FROM pragma_table_info('causal_edges') WHERE name='field_code'").get();
+          assert(!!column, 'causal_edges 应有 field_code 列');
+          db.prepare('INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES (?,?,?,?,?)')
+            .run(parentA, legacyOther, 0.5, 1, 'inferred');
+          const row = db.prepare('SELECT field_code FROM causal_edges WHERE parent=? AND child=?').get(parentA, legacyOther);
+          assert(row && row.field_code === null, '未传 field_code 的历史写入应保持 NULL');
+        });
+
+        await t('SMX1-2 症状双索引：同字段的不同文本按编码聚合，无码边按文本回退', () => {
+          db.prepare('INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code) VALUES (?,?,?,?,?,?)')
+            .run(parentB, codedLabelA, 0.5, 1, 'inferred', fieldCode);
+          db.prepare('INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code) VALUES (?,?,?,?,?,?)')
+            .run(parentC, codedLabelB, 0.5, 1, 'inferred', fieldCode);
+          db.prepare('INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES (?,?,?,?,?)')
+            .run(parentD, legacyText, 0.5, 1, 'inferred');
+          const symptoms = diagSvcX1.listSymptoms().causal;
+          const coded = symptoms.filter(s => s.field_code === fieldCode && s.matched_by === 'field_code');
+          assertEq(coded.length, 1, '同一 field_code 的不同标签文本应只返回一项');
+          assertEq(coded[0].name, fieldName, '编码项应使用 field_dictionary.field_name 展示');
+          const fallback = symptoms.find(s => s.name === legacyText && s.matched_by === 'text');
+          assertNotNull(fallback, '无码历史标签应按原文本并列返回');
+        });
+
+        await t('SMX1-3 对齐建议命中且只读，不改写历史边', () => {
+          const before = db.prepare('SELECT field_code FROM causal_edges WHERE parent=? AND child=?').get(parentD, legacyText);
+          const suggestions = diagSvcX1.listAlignmentSuggestions();
+          const item = suggestions.find(s => s.tag_text === legacyText);
+          assertNotNull(item, '应列出无码历史标签');
+          assert(item.occurrence_count >= 1, '应返回出现次数');
+          assert(item.candidates.some(c => c.field_code === fieldCode && c.field_name === fieldName), '应按字段名包含关系给出候选字段');
+          const after = db.prepare('SELECT field_code FROM causal_edges WHERE parent=? AND child=?').get(parentD, legacyText);
+          assertEq(after.field_code, before.field_code, '只读建议调用后不得改写历史 field_code');
+        });
+      } finally {
+        db.prepare('DELETE FROM causal_edges WHERE parent IN (?,?,?,?)').run(parentA, parentB, parentC, parentD);
+        db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(fieldCode);
+      }
     }
   }
 

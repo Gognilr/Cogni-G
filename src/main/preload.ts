@@ -413,8 +413,8 @@ contextBridge.exposeInMainWorld('api', {
     /** 贝叶斯 DAG：运行 PC 算法因果推断（需已解锁） */
     dagAnalysis: () => ipcRenderer.invoke('ml:dagAnalysis'),
     /** DR-8：BBN 条件概率增量更新（手动触发；驳回时由主进程自动触发） */
-    updateBbn: (parent: string, child: string, rejectionType: string) =>
-      ipcRenderer.invoke('ml:updateBbn', parent, child, rejectionType),
+    updateBbn: (parent: string, child: string, rejectionType: string, fieldCode?: string) =>
+      ipcRenderer.invoke('ml:updateBbn', parent, child, rejectionType, fieldCode),
     /** T8：读取 causal_edges 所有 BBN 驳回驱动边（供 DAG Tab 叠加显示） */
     getCausalEdges: () => ipcRenderer.invoke('ml:getCausalEdges'),
     /** G3 增益矩阵：中心差分计算 ∂target/∂param（ephemeral，不落库） */
@@ -606,6 +606,7 @@ contextBridge.exposeInMainWorld('api', {
     symptoms: ()                        => ipcRenderer.invoke('diag:symptoms'),
     run:      (symptoms: string[])      => ipcRenderer.invoke('diag:run', symptoms),
     sessions: ()                        => ipcRenderer.invoke('diag:sessions'),
+    alignmentSuggestions: ()             => ipcRenderer.invoke('diag:alignmentSuggestions'),
   },
   // V5.0 V5-1：HAZOP 辅助分析（hazop:* 命名空间，写操作需 Capability Token op=hazop.edit）
   hazop: {

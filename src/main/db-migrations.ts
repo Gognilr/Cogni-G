@@ -447,6 +447,21 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `ALTER TABLE hazop_studies ADD COLUMN guideword_coverage_json TEXT`,
     ],
   },
+  {
+    version: 21,
+    label: 'V5.3 X1 诊断症状关联字段',
+    statements: [],
+    run: (db) => {
+      // M4 的极简 v1/v2 演练夹具不含该历史表，跳过即可；真实库若有表但 ALTER 失败仍整包回滚硬停。
+      const hasCausalEdges = db.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='causal_edges'"
+      ).get();
+      if (hasCausalEdges) {
+        // 旧边仅有自由文本标签；保持可空以兼容历史数据，由只读对齐建议辅助人工补齐。
+        db.exec('ALTER TABLE causal_edges ADD COLUMN field_code TEXT');
+      }
+    },
+  },
 ];
 
 /**

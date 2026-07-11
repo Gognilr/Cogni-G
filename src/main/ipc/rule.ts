@@ -291,24 +291,26 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       const tagsRaw = rest.rejection_tags_json as string | undefined;
       if (tagsRaw) {
         try {
-          const tags: Array<{ parent?: string; child?: string; label?: string; category?: string }> = JSON.parse(tagsRaw);
+          const tags: Array<{ parent?: string; child?: string; label?: string; category?: string; field_code?: string }> = JSON.parse(tagsRaw);
           // 每条标签 = {label: 子项, category: 大类}；以 category→label 构建 BBN 边
           for (const tag of tags) {
             const parent = tag.parent ?? tag.category ?? '';
             const child  = tag.child  ?? tag.label    ?? '';
+            const fieldCode = typeof tag.field_code === 'string' && tag.field_code.trim() ? tag.field_code.trim() : null;
             if (parent && child) {
               // 异步触发，不阻塞主 decide 响应
               mlBridgeService.updateBbn(parent, child, 'expert_rejection').then(async mlResult => {
                 if (mlResult.ok && mlResult.new_p_value !== undefined) {
                   const db = getDatabase();
                   db.prepare(`
-                    INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, updated_at)
-                    VALUES (?, ?, ?, ?, 'inferred', datetime('now'))
+                    INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code, updated_at)
+                    VALUES (?, ?, ?, ?, 'inferred', ?, datetime('now'))
                     ON CONFLICT(parent, child) DO UPDATE SET
                       p_value      = excluded.p_value,
                       sample_count = excluded.sample_count,
+                      field_code   = COALESCE(excluded.field_code, causal_edges.field_code),
                       updated_at   = excluded.updated_at
-                  `).run(parent, child, mlResult.new_p_value, mlResult.new_sample_count ?? 1);
+                  `).run(parent, child, mlResult.new_p_value, mlResult.new_sample_count ?? 1, fieldCode);
                 }
               }).catch(err => {
                 log.warn(`[BBN] 异步 CPT 更新失败（忽略）: ${err}`);

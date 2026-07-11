@@ -22,6 +22,7 @@ export interface SymptomItem {
   name: string;       // 节点名（= causal_edges.child 或 field_dictionary.field_name）
   group: CategoryGroup;
   field_code?: string;
+  matched_by: 'field_code' | 'text';
 }
 
 export interface SymptomGroups {
@@ -29,6 +30,12 @@ export interface SymptomGroups {
   temperature: SymptomItem[];  // 温度类字段
   pressure: SymptomItem[];     // 压力类字段
   quality: SymptomItem[];      // 质量类字段
+}
+
+export interface AlignmentSuggestion {
+  tag_text: string;
+  occurrence_count: number;
+  candidates: Array<{ field_code: string; field_name: string }>;
 }
 
 export interface DiagPathEdge {
@@ -91,20 +98,37 @@ function classifyFieldGroup(text: string): CategoryGroup | null {
 }
 
 export class DiagnosisService {
-  /** 症状面板数据源：causal_edges DISTINCT child ∪ field_dictionary 温度/压力/质量类。 */
+  /**
+   * 症状面板数据源：已关联字段的边按 field_code 聚合，历史无码边按文本聚合；
+   * 再补充字段字典中的温度/压力/质量字段。两种因果来源刻意并列，避免历史文本被误合并。
+   */
   listSymptoms(): SymptomGroups {
     const db = getDatabase();
     const groups: SymptomGroups = { causal: [], temperature: [], pressure: [], quality: [] };
-    const seen = new Set<string>();
+    const seenFieldCodes = new Set<string>();
 
-    // 主源：因果网中出现过的 child 节点（真实驳回累积的因果观测）
-    const childRows = db.prepare(
-      `SELECT DISTINCT child FROM causal_edges WHERE child IS NOT NULL AND child <> '' ORDER BY child`
+    // 新边优先按字段编码聚合，展示字典名称；字典缺失时降级展示编码，仍不丢失诊断入口。
+    const codedRows = db.prepare(
+      `SELECT ce.field_code, COALESCE(fd.field_name, ce.field_code) AS field_name
+       FROM causal_edges ce
+       LEFT JOIN field_dictionary fd ON fd.field_code = ce.field_code
+       WHERE ce.field_code IS NOT NULL AND TRIM(ce.field_code) <> ''
+       GROUP BY ce.field_code
+       ORDER BY field_name, ce.field_code`
+    ).all() as Array<{ field_code: string; field_name: string }>;
+    for (const r of codedRows) {
+      seenFieldCodes.add(r.field_code);
+      groups.causal.push({ name: r.field_name, group: 'causal', field_code: r.field_code, matched_by: 'field_code' });
+    }
+
+    // 历史边保持按原标签文本聚合，绝不根据猜测自动并入字段编码。
+    const textRows = db.prepare(
+      `SELECT child FROM causal_edges
+       WHERE (field_code IS NULL OR TRIM(field_code) = '') AND child IS NOT NULL AND child <> ''
+       GROUP BY child ORDER BY child`
     ).all() as Array<{ child: string }>;
-    for (const r of childRows) {
-      if (seen.has(r.child)) continue;
-      seen.add(r.child);
-      groups.causal.push({ name: r.child, group: 'causal' });
+    for (const r of textRows) {
+      groups.causal.push({ name: r.child, group: 'causal', matched_by: 'text' });
     }
 
     // 辅源：字段字典中温度/压力/质量类字段（供从常用异常指标直接勾选）
@@ -118,11 +142,38 @@ export class DiagnosisService {
       const g = classifyFieldGroup(f.standard_field_type || '') || classifyFieldGroup(f.field_name || '');
       if (!g) continue;
       const name = f.field_name || f.field_code;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      groups[g].push({ name, group: g, field_code: f.field_code });
+      if (seenFieldCodes.has(f.field_code)) continue;
+      seenFieldCodes.add(f.field_code);
+      groups[g].push({ name, group: g, field_code: f.field_code, matched_by: 'field_code' });
     }
     return groups;
+  }
+
+  /**
+   * 只读盘点未关联字段的历史标签。候选仅基于标签与字段名的相等/双向包含，
+   * 不写 causal_edges，避免把语义相近但不等价的旧数据静默改写。
+   */
+  listAlignmentSuggestions(): AlignmentSuggestion[] {
+    const db = getDatabase();
+    const tags = db.prepare(
+      `SELECT child AS tag_text, COUNT(*) AS occurrence_count
+       FROM causal_edges
+       WHERE (field_code IS NULL OR TRIM(field_code) = '') AND child IS NOT NULL AND TRIM(child) <> ''
+       GROUP BY child ORDER BY occurrence_count DESC, tag_text`
+    ).all() as Array<{ tag_text: string; occurrence_count: number }>;
+    const fields = db.prepare(
+      `SELECT field_code, field_name FROM field_dictionary
+       WHERE field_code IS NOT NULL AND TRIM(field_code) <> '' AND field_name IS NOT NULL AND TRIM(field_name) <> ''
+       ORDER BY field_name, field_code`
+    ).all() as Array<{ field_code: string; field_name: string }>;
+
+    return tags.map(tag => {
+      const text = tag.tag_text.trim();
+      const candidates = fields
+        .filter(field => text === field.field_name || text.includes(field.field_name) || field.field_name.includes(text))
+        .map(field => ({ field_code: field.field_code, field_name: field.field_name }));
+      return { tag_text: text, occurrence_count: Number(tag.occurrence_count), candidates };
+    });
   }
 
   /**

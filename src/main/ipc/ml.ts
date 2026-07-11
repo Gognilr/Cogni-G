@@ -342,7 +342,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
   // DR-8：BBN 条件概率增量更新
   // 调用 Python 计算新的 Laplace 平滑值，然后写入本地 causal_edges 表
-  ipcMain.handle('ml:updateBbn', async (_event, parent: string, child: string, rejectionType: string) => {
+  ipcMain.handle('ml:updateBbn', async (_event, parent: string, child: string, rejectionType: string, fieldCode?: string) => {
     if (!parent || typeof parent !== 'string') return ipcErr('INVALID_PARAM', 'parent 不能为空');
     if (!child  || typeof child  !== 'string') return ipcErr('INVALID_PARAM', 'child 不能为空');
 
@@ -366,17 +366,19 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
       // 写入 / 更新 causal_edges（upsert 语义）
       db.prepare(`
-        INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, updated_at)
-        VALUES (?, ?, ?, ?, 'inferred', datetime('now'))
+        INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code, updated_at)
+        VALUES (?, ?, ?, ?, 'inferred', ?, datetime('now'))
         ON CONFLICT(parent, child) DO UPDATE SET
           p_value      = excluded.p_value,
           sample_count = excluded.sample_count,
+          field_code   = COALESCE(excluded.field_code, causal_edges.field_code),
           updated_at   = excluded.updated_at
-      `).run(parent, child, newP, newCnt);
+      `).run(parent, child, newP, newCnt, typeof fieldCode === 'string' && fieldCode.trim() ? fieldCode.trim() : null);
 
       return ipcOk({
         parent,
         child,
+        field_code: typeof fieldCode === 'string' && fieldCode.trim() ? fieldCode.trim() : null,
         new_p_value: newP,
         new_sample_count: newCnt,
         delta_p: mlResult.delta_p ?? 0,
