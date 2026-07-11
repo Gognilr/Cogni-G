@@ -25,7 +25,7 @@ const pageTitles = {
   'page-ml-monitor': 'ML 服务监控中心',
   'page-task-data-editor': '任务数据编辑',
   'page-license-center': '许可证管理',
-  'page-process-graph': '工艺图谱',
+  'page-process-graph': '工艺组态中心',
   'page-data-gateway': '数据导入中心',
   'page-recycle-bin': '任务回收站',
   'page-attention-center': '分析发现汇聚',

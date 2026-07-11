@@ -1,6 +1,6 @@
 {
   "name": "chemical-process-decision-client",
-  "version": "2.3.1",
+  "version": "1.1.5",
   "description": "本地保密的化工工艺智能决策客户端",
   "main": "dist/main/index.js",
   "scripts": {

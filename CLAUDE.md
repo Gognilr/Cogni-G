@@ -1,7 +1,7 @@
 # 工智策 · Claude Code 工作交接文档
 
 > **最后瘦身**：2026-07-02（第二轮；历史段落见文末「归档索引」，按需再读，勿默认加载）
-> **当前基线**：git `main`，tsc 零错误，测试 **468/0/13**（跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）
+> **当前基线**：git `main`，tsc 零错误，测试 **686/0/17**（跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）
 > **当前活跃战线**：① V4.0 功能升级 20 项（[docs/V4.0/list.md](docs/V4.0/list.md)）② 技术债治理（[docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md)）③ V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」「八」）④ V5.0 功能池 9 项已规划待启动（[docs/V5.0/list.md](docs/V5.0/list.md)，V4.0 优先；速赢项可作空闲填充）
 
 ---
@@ -33,7 +33,7 @@
 主进程：TypeScript 严格模式 + Electron（nodeIntegration:false + contextIsolation + sandbox）
 渲染进程：Vanilla JS + HTML/CSS（无框架）
 数据库：SQLite（better-sqlite3），WAL + busy_timeout=5000，主库 + archive.db
-ML 服务：Python HTTP（127.0.0.1:8765，X-ML-Token 鉴权），XGBoost + SHAP + IsolationForest + SINDy + DE/Pareto
+ML 服务：Python HTTP（127.0.0.1:17765，X-ML-Token 鉴权），XGBoost + SHAP + IsolationForest + SINDy + DE/Pareto
 加密：Electron safeStorage（AES-256-GCM）+ Ed25519 许可证体系（生产密钥已就绪，勿动）
 ```
 
@@ -41,9 +41,10 @@ ML 服务：Python HTTP（127.0.0.1:8765，X-ML-Token 鉴权），XGBoost + SHAP
 
 | 文件 | 作用 |
 |------|------|
-| `src/main/index.ts` | Electron 主进程，IPC 注册（400+ handle） |
+| `src/main/index.ts` | Electron 主进程，IPC 已全部拆分至 `src/main/ipc/`（36 模块，528 个 handle），此文件现仅管窗口/托盘/单实例锁 |
 | `src/main/preload.ts` | contextBridge 暴露 `window.api` |
-| `src/main/database.ts` | 建表编排（1752 行；seed 已拆 `db-seeds-*.ts`，迁移已拆 `db-migrations.ts`） |
+| `src/main/database.ts` | 建表编排（1115 行；DDL 已拆 `db-schema.ts`，迁移已拆 `db-migrations.ts`） |
+| `src/main/db-schema.ts` | 建表 DDL（707 行，全部 CREATE TABLE IF NOT EXISTS） |
 | `src/main/db-migrations.ts` | W1-1 迁移框架：`user_version` 版本化，legacy 基线（v1，已冻结勿追加）+ `VERSIONED_MIGRATIONS` 注册表（**新迁移唯一入口**，v2 起连续递增，每包独立事务） |
 | `src/main/ipc-capabilities.ts` | Capability Token（HIGH_RISK_OPS + OP_TTL_OVERRIDES） |
 | `src/main/sandbox-mode.ts` | H6 训练沙箱（userData 整体重定向 + 重启，非热切换） |
