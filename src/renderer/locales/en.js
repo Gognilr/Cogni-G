@@ -7162,4 +7162,15 @@ window.__I18N_EN = {
   '不支持的运算符：{op}': 'Unsupported operator: {op}',
   '未知的节点类型：{t}': 'Unknown node type: {t}',
   '公式整体必须是一个判断，顶层须为比较或逻辑运算（如 A > B 或 A > B 且 C < D）': 'The whole formula must evaluate to a judgment — the top level must be a comparison or logical operation (e.g. A > B, or A > B and C < D)',
+  // V5.3 X1：诊断字段对齐前端（打标 Drawer 关联字段下拉 + 历史标签对齐建议只读清单）
+  '不关联': 'Not linked',
+  '可选：为已选标签关联工艺字段（供诊断根因对齐使用，不填不影响驳回）': 'Optional: link selected tags to process fields (used for diagnosis root-cause alignment; leaving it blank does not affect the rejection)',
+  '历史标签对齐建议': 'Historical Tag Alignment Suggestions',
+  '加载对齐建议…': 'Loading alignment suggestions…',
+  '仅为建议清单，不会自动改写历史数据；如需关联字段，请在专家驳回打标时于「关联字段」下拉选择。': 'This is a suggestion list only and will not automatically rewrite historical data. To link a field, select it from the "Linked Field" dropdown when tagging an expert rejection.',
+  '历史标签均已关联或无可对齐项': 'All historical tags are already linked, or there is nothing to align',
+  '历史标签文本': 'Historical Tag Text',
+  '出现次数': 'Occurrences',
+  '候选字段': 'Candidate Fields',
+  '暂无候选': 'No candidates',
 };

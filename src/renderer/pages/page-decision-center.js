@@ -1395,6 +1395,9 @@ window.openRejectionDrawer = function(recId, batchMode) {
   var existing = document.getElementById('rejection-drawer-overlay');
   if (existing) existing.parentNode && existing.parentNode.removeChild(existing);
 
+  // X1：每次打开重置「标签→关联字段」映射，避免跨 Drawer 残留
+  window._rejectionTagFieldMap = {};
+
   var overlay = document.createElement('div');
   overlay.id = 'rejection-drawer-overlay';
   overlay.style.cssText = [
@@ -1470,6 +1473,7 @@ window.openRejectionDrawer = function(recId, batchMode) {
         t('请至少选择一个驳回原因，选择后方可提交') +
       '</div>' +
       treeHtml +
+      '<div id="rejection-field-selectors"></div>' +
     '</div>' +
     '<div style="padding:12px 16px;border-top:1px solid var(--border);' +
       'display:flex;align-items:center;gap:8px;flex-shrink:0">' +
@@ -1498,6 +1502,8 @@ window.openRejectionDrawer = function(recId, batchMode) {
 
   // P3-T4: 异步加载相似案例驳回记录（非阻塞）
   _loadRejectionSimilarCases();
+  // X1: 异步加载字段字典（非阻塞），用于「关联字段」下拉的人语字段名
+  _loadRejectionFieldDict();
 };
 
 window.closeRejectionDrawer = function() {
@@ -1547,16 +1553,86 @@ async function _loadRejectionSimilarCases() {
 
 window._updateRejectionSubmitBtn = function() {
   var btn = document.getElementById('rejection-submit-btn');
-  if (!btn) return;
+  if (btn) {
+    var checked = document.querySelectorAll('#rejection-drawer .rejection-tag-cb:checked');
+    btn.disabled = (checked.length === 0);
+  }
+  // X1：勾选变化时同步刷新「关联字段」下拉行
+  _renderRejectionFieldSelectors();
+};
+
+// ── X1：驳回打标 Drawer — 已选标签「关联字段」下拉（可选，人语字段名为主） ──────
+// 数据源复用字段字典 dict.listFields（人语 field_name 优先，编码次要标注），
+// 选中结果写入 window._rejectionTagFieldMap[tagId] = field_code，提交时并入 tag 对象。
+async function _loadRejectionFieldDict() {
+  if (!window._rjFieldDictCache) {
+    try {
+      var r = await window.api.dict.listFields();
+      window._rjFieldDictCache = (r && r.ok && r.data) ? r.data : (Array.isArray(r) ? r : []);
+    } catch (e) { window._rjFieldDictCache = []; }
+  }
+  _renderRejectionFieldSelectors();
+}
+
+function _rjFieldOptionsHtml(selectedCode) {
+  var fields = window._rjFieldDictCache || [];
+  var html = '<option value=""' + (!selectedCode ? ' selected' : '') + '>' + escapeHtml(t('不关联')) + '</option>';
+  fields.forEach(function(f) {
+    var code = (f && f.field_code) || '';
+    if (!code) return;
+    var name = (f && f.field_name) || code;
+    var sel = (selectedCode && selectedCode === code) ? ' selected' : '';
+    html += '<option value="' + escapeHtml(code) + '"' + sel + '>' + escapeHtml(name) + '（' + escapeHtml(code) + '）</option>';
+  });
+  return html;
+}
+
+function _renderRejectionFieldSelectors() {
+  var container = document.getElementById('rejection-field-selectors');
+  if (!container) return;
   var checked = document.querySelectorAll('#rejection-drawer .rejection-tag-cb:checked');
-  btn.disabled = (checked.length === 0);
+  if (!checked.length) { container.innerHTML = ''; return; }
+  var fieldMap = window._rejectionTagFieldMap || {};
+  var rows = Array.from(checked).map(function(cb) {
+    var tagId = cb.value;
+    var label = cb.dataset.label || tagId;
+    var selId = 'rjFieldSel_' + encodeURIComponent(tagId).replace(/[^a-zA-Z0-9]/g, '_');
+    return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0">' +
+      '<span style="flex:0 0 auto;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' +
+        'font-size:calc(11px * var(--font-scale));color:var(--text-secondary)" title="' + escapeHtml(t(label)) + '">' +
+        escapeHtml(t(label)) + '</span>' +
+      '<select id="' + selId + '" class="form-select rejection-tag-field-select" data-tag-id="' + escapeHtml(tagId) + '" ' +
+        'style="flex:1;font-size:calc(11px * var(--font-scale))" onchange="_onRejectionTagFieldChange(this)">' +
+        _rjFieldOptionsHtml(fieldMap[tagId]) +
+      '</select>' +
+    '</div>';
+  }).join('');
+  container.innerHTML =
+    '<div class="gw-card" style="margin:8px 4px 0;padding:8px 10px">' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' +
+        t('可选：为已选标签关联工艺字段（供诊断根因对齐使用，不填不影响驳回）') +
+      '</div>' +
+      rows +
+    '</div>';
+}
+
+window._onRejectionTagFieldChange = function(sel) {
+  window._rejectionTagFieldMap = window._rejectionTagFieldMap || {};
+  var tagId = sel.dataset.tagId;
+  var val = sel.value;
+  if (val) window._rejectionTagFieldMap[tagId] = val;
+  else delete window._rejectionTagFieldMap[tagId];
 };
 
 window._submitRejectionDrawer = async function(recId, batchMode) {
   var checked = document.querySelectorAll('#rejection-drawer .rejection-tag-cb:checked');
   if (checked.length === 0) { showToast(t('请至少选择一个驳回原因'), 'warning'); return; }
+  var fieldMap = window._rejectionTagFieldMap || {};
   var tags = Array.from(checked).map(function(cb) {
-    return { id: cb.value, label: cb.dataset.label || cb.value };
+    var tag = { id: cb.value, label: cb.dataset.label || cb.value };
+    var fc = fieldMap[cb.value];
+    if (fc) tag.field_code = fc;
+    return tag;
   });
   closeRejectionDrawer();
   if (batchMode) {

@@ -10241,6 +10241,42 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ SMX1-UI 诊断字段对齐前端静态断言（V5.3 X1，UI 半边）══════════════════
+  section('SMX1-UI 诊断字段对齐前端静态断言');
+  {
+    const pdcX1 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');
+    const pmlX1 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+
+    await t('SMX1-UI-1 打标 Drawer 含「关联字段」下拉，选中值随 tag 对象并入 field_code', () => {
+      assert(/rejection-field-selectors/.test(pdcX1), 'Drawer 应含关联字段下拉容器 rejection-field-selectors');
+      assert(/rejection-tag-field-select/.test(pdcX1), '应渲染 class=rejection-tag-field-select 的下拉');
+      assert(/window\.api\.dict\.listFields\(\)/.test(pdcX1), '字段候选应来自 dict.listFields（人语字段名为主）');
+      const submitFn = pdcX1.match(/window\._submitRejectionDrawer\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(submitFn, '应能定位 _submitRejectionDrawer 函数体');
+      assert(/if \(fc\) tag\.field_code = fc;/.test(submitFn[0]), '已选字段应并入 tag.field_code（可选，不选则不带该键）');
+    });
+
+    await t('SMX1-UI-2 对齐建议清单调用 alignmentSuggestions 且无任何写操作调用', () => {
+      const fn = pmlX1.match(/window\.mlDiagShowAlignmentSuggestions\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(fn, '应能定位 mlDiagShowAlignmentSuggestions 函数体');
+      const body = fn[0];
+      assert(/window\.api\.diag\.alignmentSuggestions\(\)/.test(body), '应调用 diag.alignmentSuggestions()');
+      assert(!/window\.api\.(dict|graph|rule)\.\w*(upsert|delete|update|decide|set)/i.test(body), '对齐建议清单必须纯只读，不得出现写操作调用');
+      assert(/data-panel/.test(body) || /gw-card/.test(body), '内容区应有 gw-card/data-panel 容器（UX 公约④）');
+      assert(/仅为建议清单，不会自动改写历史数据/.test(body), '应有「仅为建议清单」的说明文案');
+      assert(/历史标签均已关联或无可对齐项/.test(body), '空态应给出「历史标签均已关联或无可对齐项」文案');
+    });
+
+    await t('SMX1-UI-3 文案 escapeHtml/t() 合规抽查（人语字段名优先，编码次要标注）', () => {
+      const fn = pmlX1.match(/window\.mlDiagShowAlignmentSuggestions\s*=\s*async function[\s\S]*?\n};/)[0];
+      assert(/escapeHtml\(s\.tag_text/.test(fn), '历史标签文本上屏必须 escapeHtml');
+      assert(/escapeHtml\(c\.field_name \|\| c\.field_code\)/.test(fn), '候选字段应人语 field_name 优先展示');
+      const selHtml = pdcX1.match(/function _rjFieldOptionsHtml[\s\S]*?\n}/)[0];
+      assert(/escapeHtml\(name\)/.test(selHtml) && /escapeHtml\(code\)/.test(selHtml), '关联字段下拉选项应 escapeHtml 且字段名优先、编码次标注');
+      assert(/icon\('list'/.test(pmlX1.slice(pmlX1.indexOf('历史标签对齐建议') - 200, pmlX1.indexOf('历史标签对齐建议') + 50)), '入口按钮应用 window.icon()（无 emoji）');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

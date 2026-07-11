@@ -4455,6 +4455,7 @@ function _buildDiagnosisTabHtml() {
         '<div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
           '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" onclick="mlDiagRun()" id="btnDiagRun">' + icon('search', { size: 14 }) + t('开始诊断') + '</button>' +
           '<button class="btn btn-outline btn-sm" onclick="mlDiagClearSelection()">' + t('清空勾选') + '</button>' +
+          '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlDiagShowAlignmentSuggestions()">' + icon('list', { size: 14 }) + t('历史标签对齐建议') + '</button>' +
           '<span id="diagSelCount" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)"></span>' +
         '</div>'
     }) +
@@ -4510,6 +4511,55 @@ function _renderDiagSymptomPanel() {
   panel.innerHTML = html;
   _updateDiagSelCount();
 }
+
+// ── X1：历史标签对齐建议（只读清单） ─────────────────────────────────────────
+// 展示历史驳回打标（未关联 field_code 的标签文本）与候选字段的对齐建议，
+// 仅供人工参考，不做任何写操作/自动改写。
+window.mlDiagShowAlignmentSuggestions = async function() {
+  var body = '<div class="loading"><div class="spinner"></div><p>' + t('加载对齐建议…') + '</p></div>';
+  showModal(t('历史标签对齐建议'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  try {
+    var res = await window.api.diag.alignmentSuggestions();
+    if (!res || !res.ok) throw new Error((res && res.errorMsg) || t('加载失败'));
+    var list = res.data || [];
+    var html = '<div style="display:flex;flex-direction:column;gap:10px;font-size:calc(12px * var(--font-scale))">' +
+      '<div class="data-panel" style="padding:8px 10px;color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
+        t('仅为建议清单，不会自动改写历史数据；如需关联字段，请在专家驳回打标时于「关联字段」下拉选择。') +
+      '</div>';
+    if (!list.length) {
+      html += '<div class="gw-card" style="padding:14px;text-align:center;color:var(--text-muted)">' +
+        escapeHtml(t('历史标签均已关联或无可对齐项')) + '</div>';
+    } else {
+      html += '<div class="gw-card" style="padding:0;overflow:hidden">' +
+        '<table class="gw-table w-full">' +
+          '<thead><tr>' +
+            '<th>' + t('历史标签文本') + '</th>' +
+            '<th>' + t('出现次数') + '</th>' +
+            '<th>' + t('候选字段') + '</th>' +
+          '</tr></thead>' +
+          '<tbody>' +
+          list.map(function(s) {
+            var cands = (s.candidates || []).map(function(c) {
+              return '<span class="gw-tag" style="margin:2px 4px 2px 0">' + escapeHtml(c.field_name || c.field_code) + '（' + escapeHtml(c.field_code) + '）</span>';
+            }).join('') || ('<span style="color:var(--text-muted)">' + escapeHtml(t('暂无候选')) + '</span>');
+            return '<tr>' +
+              '<td>' + escapeHtml(s.tag_text || '') + '</td>' +
+              '<td class="mono-num">' + (parseInt(s.occurrence_count, 10) || 0) + '</td>' +
+              '<td>' + cands + '</td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody>' +
+        '</table>' +
+      '</div>';
+    }
+    html += '</div>';
+    showModal(t('历史标签对齐建议'), html, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  } catch (e) {
+    showModal(t('历史标签对齐建议'),
+      '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('加载失败：') + (e.message || '')) + '</div>',
+      '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  }
+};
 
 window.mlDiagToggle = function(name, checked) {
   if (checked) _diagSelected[name] = true; else delete _diagSelected[name];
