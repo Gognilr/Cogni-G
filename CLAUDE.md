@@ -2,7 +2,7 @@
 
 > **最后瘦身**：2026-07-02（第二轮；历史段落见文末「归档索引」，按需再读，勿默认加载）
 > **当前基线**：git `main`，tsc 零错误，测试 **802/0/18**（2026-07-12 V5.3 收官后；跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）；DB 迁移已用至 **v21**（新迁移从 v22 起）
-> **当前活跃战线**：① V4.0 功能升级 20 项（[docs/V4.0/list.md](docs/V4.0/list.md)）② 技术债治理（[docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md)）③ V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」「八」）④ V5.0 功能池 9 项已规划待启动（[docs/V5.0/list.md](docs/V5.0/list.md)，V4.0 优先；速赢项可作空闲填充）。**V5.3 已于 2026-07-12 全部 16 项收官**（[docs/V5.3/list.md](docs/V5.3/list.md)，⏸ 暂缓项待用户需求样例）；新增能力速查：表达式规则 2.0（expression_rules 表 + expr-free-text-parser）、放大推演闭环（实测回录/命中率/可行性报告导出）、Sobol 受限敏感度、HAZOP 七引导词、诊断字段对齐（causal_edges.field_code）
+> **当前活跃战线**：仅剩 V3.0 遗留可领项（[docs/V3.0/list.md](docs/V3.0/list.md)「七」视觉精装修「八」行业标杆）。**已收官战线**：V4.0 功能 20 项、技术债 W0-W4、V5.0 功能池 9 项、V5.1 产品化、V5.2 架构治理均已全部完成（各 list.md 为准）；**V5.3 已于 2026-07-12 全部 16 项收官**（[docs/V5.3/list.md](docs/V5.3/list.md)，⏸ 暂缓项待用户需求样例）；新增能力速查：表达式规则 2.0（expression_rules 表 + expr-free-text-parser）、放大推演闭环（实测回录/命中率/可行性报告导出）、Sobol 受限敏感度、HAZOP 七引导词、诊断字段对齐（causal_edges.field_code）
 
 ---
 ## Claude Fable：令牌节俭
