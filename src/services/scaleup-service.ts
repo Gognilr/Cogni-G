@@ -160,20 +160,23 @@ export interface SensitivityEntry {
 export interface GlobalSensitivityEntry {
   field_code: string;
   base_value: number;
-  mu_star: number;   // 基本效应绝对值均值（越大越重要）
-  sigma: number;     // 基本效应标准差（大 ⇒ 非线性或与其他因子交互）
+  mu_star: number;   // 基本效应绝对值均值（越大越重要）——Morris 专用，Sobol 下为 0
+  sigma: number;     // 基本效应标准差（大 ⇒ 非线性或与其他因子交互）——Morris 专用，Sobol 下为 0
+  s1?: number;       // V5.3 W2：Sobol 一阶指数（截断到 [0,1]），仅 method='sobol' 填充
   rank: number;
 }
 export interface GlobalSensitivityReport {
   run_id: number;
-  method: 'morris';          // 全局筛查用 Morris 基本效应（Sobol 需 2N+2 评估/样本，本地 ML 限流下选 Morris）
+  method: 'morris' | 'sobol'; // 全局筛查默认 Morris 基本效应；V5.3 W2 增 Sobol 一阶指数受限模式（≤4 字段、≤300 调用）
   fields: string[];
-  trajectories: number;      // 轨迹数 r
+  trajectories: number;      // Morris：轨迹数 r；Sobol：Saltelli 基样本量 N
   step_fraction: number;     // 每步相对扰动比例 Δ
-  model_calls: number;       // 实际 predictEphemeral 调用次数（= r×(k+1)，限流上限内）
+  model_calls: number;       // 实际 predictEphemeral 调用次数（Morris = r×(k+1)；Sobol = N×(k+2)）
   entries: GlobalSensitivityEntry[];
   available: boolean;        // ML 离线/无任务数据时 false（不崩）
   warnings: string[];
+  sample_size?: number;      // V5.3 W2：Sobol Saltelli 基样本量 N（Morris 下省略）
+  estimate_noise?: boolean;  // V5.3 W2：Sobol S1 出现负值（估计噪声）已归零展示的标记
 }
 export interface EquipmentRiskFlag {
   kind: 'edge_pressure' | 'edge_temperature' | 'node_temp_constraint' | 'substance_autoignition' | 'substance_flash' | 'expression_rule';
@@ -1904,6 +1907,7 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
     trajectories?: unknown;
     step_fraction?: unknown;
     seed?: unknown;
+    method?: unknown;
   }): Promise<GlobalSensitivityReport> {
     const db = getDatabase();
     const runId = parseInt(String(params.run_id), 10);
@@ -1916,6 +1920,14 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
       .filter(fc => { const bv = operatingPoint[fc]; return typeof bv === 'number' && isFinite(bv) && bv !== 0; });
     if (fields.length === 0) throw new Error('未勾选可扰动的工况点字段（须为工况点内、非零数值字段）');
     const k = fields.length;
+
+    // V5.3 W2：方法路由——默认/未知一律 Morris（向后兼容，行为零变化）；显式 'sobol' 走受限 Saltelli 路径。
+    const method = String(params.method ?? 'morris').toLowerCase() === 'sobol' ? 'sobol' : 'morris';
+    if (method === 'sobol') {
+      // 硬预算 cap（红线）在 deriveSobolSampleSize 内校验：字段>4 或超 300 调用直接抛中文错误引导 Morris，不静默降级。
+      return await this.assessGlobalSensitivitySobol(run, operatingPoint, fields, params);
+    }
+
     if (k > 8) throw new Error('全局敏感度字段过多（>8）：Morris 采样成本 = 轨迹数×(字段数+1)，请 ≤8 个字段以限流');
 
     const MAX_CALLS = 200;
@@ -1992,6 +2004,120 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
     } catch (e) {
       warnings.push(`全局敏感度未完成：${(e as Error).message}`);
       return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings };
+    }
+  }
+
+  /**
+   * V5.3 W2：Sobol 一阶指数受限模式（Saltelli A/B/AB_i 采样，零新 Python 端点）。
+   * 与 Morris 共用 predictEphemeral 预测通道与目标归一化（各目标 mean / 全样本均值 → 标量响应 g）。
+   * 硬预算 cap：字段 k≤4、总调用 = N×(k+2)≤300（deriveSobolSampleSize 反推 N，超限抛错引导 Morris）。
+   * 一阶指数 S1_i =（V − mean[(g(B)−g(AB_i))²]/2）/ V，截断 [0,1]（负小值归零 + 噪声标记）。
+   * ML 离线/无任务/无有效目标 → available=false 不崩（与 Morris 一致）。
+   */
+  private async assessGlobalSensitivitySobol(
+    run: ScaleupRunRow,
+    operatingPoint: Record<string, number>,
+    fields: string[],
+    params: { step_fraction?: unknown; seed?: unknown },
+  ): Promise<GlobalSensitivityReport> {
+    const k = fields.length;
+    // 预算校验（同步抛错，IPC 层转 SENSITIVITY_FAILED + 中文 message）
+    const { N } = deriveSobolSampleSize(k);
+    const stepFrac = Math.max(0.02, Math.min(0.5, this.firstFiniteNum(params.step_fraction, 0.1)));
+    const warnings: string[] = [];
+
+    let predictMeans: (o: Record<string, number>) => Promise<Record<string, number>>;
+    try {
+      predictMeans = await this.makePredictMeans(run, warnings);
+    } catch (e) {
+      return {
+        run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
+        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message], sample_size: N,
+      };
+    }
+
+    const rnd = this.mulberry32((this.firstFiniteNum(params.seed, 0) >>> 0) || 0x50b01d5);
+    let calls = 0;
+    try {
+      // Saltelli 采样：A/B 两组 N 行，各字段在工况点 ±stepFrac 相对邻域独立均匀采样。
+      const sampleRow = (): Record<string, number> => {
+        const row: Record<string, number> = { ...operatingPoint };
+        for (const fc of fields) { const bv = operatingPoint[fc]; row[fc] = bv + (rnd() * 2 - 1) * stepFrac * Math.abs(bv); }
+        return row;
+      };
+      const A: Record<string, number>[] = [];
+      const B: Record<string, number>[] = [];
+      for (let j = 0; j < N; j++) { A.push(sampleRow()); B.push(sampleRow()); }
+
+      // 逐行原始预测（保留各目标向量），总调用 = N×(k+2)，不额外发基线调用。
+      const rawA: Record<string, number>[] = [];
+      const rawB: Record<string, number>[] = [];
+      for (let j = 0; j < N; j++) { rawA.push(await predictMeans(A[j])); calls++; }
+      for (let j = 0; j < N; j++) { rawB.push(await predictMeans(B[j])); calls++; }
+      const rawABi: Record<string, number>[][] = [];
+      for (let i = 0; i < k; i++) {
+        const fc = fields[i];
+        const col: Record<string, number>[] = [];
+        for (let j = 0; j < N; j++) {
+          // Jansen 一阶：AB_i = A 行仅第 i 列换成 B 的同列；配合估计式 g(B)−g(AB_i) 得一阶主效应
+          const row = { ...A[j], [fc]: B[j][fc] };
+          col.push(await predictMeans(row)); calls++;
+        }
+        rawABi.push(col);
+      }
+
+      // 归一化分母：各目标在 A∪B 全样本上的均值（无额外 ML 调用）。
+      const denom: Record<string, number> = {};
+      const sums: Record<string, { s: number; n: number }> = {};
+      const accumulate = (m: Record<string, number>): void => {
+        for (const tk of Object.keys(m)) {
+          const v = m[tk];
+          if (!isFinite(v)) continue;
+          if (!sums[tk]) sums[tk] = { s: 0, n: 0 };
+          sums[tk].s += v; sums[tk].n++;
+        }
+      };
+      rawA.forEach(accumulate); rawB.forEach(accumulate);
+      const targetKeys: string[] = [];
+      for (const tk of Object.keys(sums)) {
+        const mean = sums[tk].n > 0 ? sums[tk].s / sums[tk].n : 0;
+        if (isFinite(mean) && Math.abs(mean) > 1e-9) { denom[tk] = mean; targetKeys.push(tk); }
+      }
+      if (targetKeys.length === 0) {
+        warnings.push('无有效目标预测均值，无法归一化，Sobol 全局敏感度不可用');
+        return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N };
+      }
+      const g = (means: Record<string, number>): number => {
+        let acc = 0, n = 0;
+        for (const tk of targetKeys) { const m = means[tk]; if (isFinite(m)) { acc += m / denom[tk]; n++; } }
+        return n > 0 ? acc / n : 0;
+      };
+
+      const yA = rawA.map(g);
+      const yB = rawB.map(g);
+      const yABi = rawABi.map(col => col.map(g));
+
+      const est = estimateSobolS1(yA, yB, yABi);
+      if (est.noise) warnings.push('部分一阶指数 S1 估计为负（估计噪声），已归零展示；如需更稳可改用 Morris 或增大采样预算');
+
+      const entries: GlobalSensitivityEntry[] = fields.map((fc, i) => ({
+        field_code: fc,
+        base_value: operatingPoint[fc],
+        mu_star: 0,
+        sigma: 0,
+        s1: Math.round(est.s1[i] * 10000) / 10000,
+        rank: 0,
+      }));
+      entries.sort((a, b) => (b.s1 || 0) - (a.s1 || 0));
+      entries.forEach((e, i) => { e.rank = i + 1; });
+
+      return {
+        run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
+        model_calls: calls, entries, available: true, warnings, sample_size: N, estimate_noise: est.noise,
+      };
+    } catch (e) {
+      warnings.push(`Sobol 全局敏感度未完成：${(e as Error).message}`);
+      return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N };
     }
   }
 
@@ -2120,3 +2246,78 @@ ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escap
 }
 
 export const scaleupService = new ScaleupService();
+
+// ── V5.3 W2：Sobol 一阶指数受限模式纯函数（服务与离线单测共用，无 I/O 副作用） ────────
+/** Sobol 一阶法硬预算红线：参与字段上限。 */
+export const SOBOL_MAX_FIELDS = 4;
+/** Sobol 一阶法硬预算红线：Saltelli 总 predictEphemeral 调用上限（= N×(k+2)）。 */
+export const SOBOL_MAX_CALLS = 300;
+/** Saltelli 基样本量下限（低于此估计噪声过大，宁可报错引导 Morris）。 */
+export const SOBOL_MIN_SAMPLES = 8;
+
+/**
+ * 反推 Saltelli 基样本量 N，使总评估 N×(k+2) 不超预算。
+ * 字段数 k>SOBOL_MAX_FIELDS，或即便取满预算 N<SOBOL_MIN_SAMPLES（预算不足）→ 抛中文错误并引导改用 Morris。
+ * 纯函数，无副作用；k=2/3/4 时 N=75/60/50（总调用恰 300）。
+ */
+export function deriveSobolSampleSize(
+  k: number,
+  maxCalls: number = SOBOL_MAX_CALLS,
+  maxFields: number = SOBOL_MAX_FIELDS,
+): { N: number; totalCalls: number } {
+  if (!Number.isFinite(k) || k < 1) {
+    throw new Error('Sobol 一阶敏感度至少需要 1 个可扰动工况点字段');
+  }
+  if (k > maxFields) {
+    throw new Error(
+      `全局敏感度 Sobol 一阶法字段过多（${k} > ${maxFields}）：字段过多或预算不足，请改用 Morris 法（基础效应筛查，支持更多字段）`,
+    );
+  }
+  const N = Math.floor(maxCalls / (k + 2));
+  const totalCalls = N * (k + 2);
+  if (N < SOBOL_MIN_SAMPLES || totalCalls > maxCalls) {
+    throw new Error(
+      `Sobol 采样预算不足（k=${k} 时基样本量 ${N} < ${SOBOL_MIN_SAMPLES}，总调用超 ${maxCalls} 次 ML）：字段过多或预算不足，请改用 Morris 法`,
+    );
+  }
+  return { N, totalCalls };
+}
+
+/**
+ * Saltelli / Jansen 一阶 Sobol 指数估计（任务给定估计式）。
+ *   V    = 全样本（yA ∪ yB，2N 点）方差；
+ *   S1_i =（V − mean[(yB − yAB_i)²]/2）/ V，截断到 [0,1]（负小值归零并置噪声标记）。
+ *   yABi[i] = 对 A 样本仅替换第 i 列为 B 同列后的响应向量（Jansen 一阶约定）。纯函数。
+ */
+export function estimateSobolS1(
+  yA: number[],
+  yB: number[],
+  yABi: number[][],
+): { s1: number[]; s1_raw: number[]; var_total: number; noise: boolean } {
+  const n = Math.min(yA.length, yB.length);
+  if (n < 2) throw new Error('Sobol 估计样本量不足（<2）');
+  const all: number[] = [];
+  for (let j = 0; j < n; j++) { all.push(yA[j], yB[j]); }
+  const mean = all.reduce((s, v) => s + v, 0) / all.length;
+  const varTotal = all.reduce((s, v) => s + (v - mean) * (v - mean), 0) / all.length;
+  const s1Raw: number[] = [];
+  const s1: number[] = [];
+  let noise = false;
+  for (let i = 0; i < yABi.length; i++) {
+    const abi = yABi[i];
+    let acc = 0, m = 0;
+    for (let j = 0; j < n; j++) {
+      const d = yB[j] - abi[j];
+      if (isFinite(d)) { acc += d * d; m++; }
+    }
+    const meanSq = m > 0 ? acc / m : 0;
+    const vi = varTotal - meanSq / 2;
+    const raw = varTotal > 1e-12 ? vi / varTotal : 0;
+    s1Raw.push(raw);
+    let clamped = raw;
+    if (clamped < 0) { clamped = 0; noise = true; }
+    if (clamped > 1) clamped = 1;
+    s1.push(clamped);
+  }
+  return { s1, s1_raw: s1Raw, var_total: varTotal, noise };
+}

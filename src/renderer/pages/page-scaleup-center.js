@@ -14,6 +14,7 @@ var _scaleupBasisTasksMap = {}; // taskId -> {task_name, created_at}（T1 UI：r
 var _scaleupRunsCache = {}; // run_id -> run row（T2 UI：回录实测弹窗直接用缓存，不重复拉取）
 var _scaleupDetailCache = null; // 最近一次 getProject 详情（T5：转 DOE 时按 from_level 取绑定工艺，不重复发请求）
 var _scaleupRiskRelayCtx = {}; // run_id -> {from_level, objective, factors}（T5：风险 Tab 转 DOE 战役接力上下文）
+var _scaleupSobolResult = {}; // run_id -> GlobalSensitivityReport（W2：Sobol 一阶指数结果，随风险结果面板渲染）
 // O4：scaleup.edit token 走 app.js 共享会话缓存；前端不再自算 TTL。
 var SCALEUP_LEVELS = [
   { key: 'lab', label: '小试' },
@@ -661,12 +662,15 @@ window.scaleupRenderRunsBox = async function(projectId) {
     var actualsBtn = (canManage && Object.keys(pred).length)
       ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowActualsModal(' + run.id + ')">' + icon('check', { size: 12 }) + ' ' + t('回录实测') + '</button>'
       : '';
+    var exportReportBtn = Object.keys(pred).length
+      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowExportReportModal(' + run.id + ')">' + icon('download', { size: 12 }) + ' ' + t('导出报告') + '</button>'
+      : '';
     return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);margin-bottom:10px">' +
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">' +
         '<b>#' + run.id + '</b><span class="gw-tag">' + escapeHtml(run.from_level + ' → ' + run.to_level) + '</span>' +
         (run.ood ? '<span class="gw-tag danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag success">' + t('训练域内') + '</span>') +
         basisTaskTag + modelVerTag + verifiedTag +
-        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + actualsBtn +
+        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + actualsBtn + exportReportBtn +
       '</div>' +
       ciExtraLine +
       '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
@@ -761,6 +765,45 @@ window.scaleupSaveActuals = async function(runId) {
     scaleupRenderRunsBox(_scaleupProjectId);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = t('保存'); }
+  }
+};
+
+// ── T4：放大可行性报告导出（复用通用 PDF/Word 导出通道）────────────────────
+window.scaleupShowExportReportModal = function(runId) {
+  var body = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-bottom:12px">' +
+      t('报告包含基本信息、预测结果、设备风险、经济性估算、π 相似性、实测对比与结论七个章节，选择导出格式') +
+    '</div>' +
+    '<div style="display:flex;gap:10px">' +
+      '<button class="btn btn-outline" id="suExportPdfBtn" onclick="scaleupExportFeasibilityReport(' + runId + ',\'pdf\')">' + icon('file', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
+      '<button class="btn btn-outline" id="suExportDocBtn" onclick="scaleupExportFeasibilityReport(' + runId + ',\'doc\')">' + icon('edit', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
+    '</div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>';
+  showModal(t('导出放大可行性报告') + ' #' + runId, body, footer);
+};
+
+window.scaleupExportFeasibilityReport = async function(runId, kind) {
+  var btnId = kind === 'pdf' ? 'suExportPdfBtn' : 'suExportDocBtn';
+  var btn = document.getElementById(btnId);
+  var idleHtml = kind === 'pdf' ? (icon('file', { size: 14 }) + ' ' + t('导出 PDF')) : (icon('edit', { size: 14 }) + ' ' + t('导出 Word'));
+  if (btn) { btn.disabled = true; btn.innerHTML = t('导出中…'); }
+  try {
+    var res = await window.api.scaleup.exportFeasibilityReport(runId);
+    var data = _scaleupUnwrap(res);
+    if (!data) { showToast(_scaleupErr(res, t('报告生成失败')), 'error'); return; }
+    var fileName = data.file_name || ('scaleup-feasibility-' + runId);
+    var out = kind === 'pdf'
+      ? await window.api.report.exportPdf(data.html, fileName)
+      : await window.api.report.exportDoc(data.html, fileName);
+    if (out && out.ok) {
+      closeModal();
+      showToast((kind === 'pdf' ? t('PDF 已保存至：') : t('Word 文档已保存至：')) + out.filePath, 'success');
+    } else if (out && !out.canceled) {
+      showToast(_scaleupErr(out, t('导出失败')), 'error');
+    }
+  } catch (e) {
+    showToast(t('导出失败：') + (e.message || ''), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = idleHtml; }
   }
 };
 
@@ -1001,6 +1044,11 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
       '<div style="font-weight:700;margin-bottom:10px">' + t('放大风险量化评估') + '</div>' +
       '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suRiskRun" class="gw-select" style="width:100%" onchange="scaleupSelectRiskRun()">' + runOptions + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('单次放大试验成本（CNY，可空）') + '</label><input id="suTrialCost" class="form-input" type="number" step="0.01" placeholder="50000"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('全局敏感度方法') + '</label>' +
+        '<select id="suSensMethod" class="gw-select" style="width:100%" onchange="scaleupUpdateSensHint()">' +
+          '<option value="morris" selected>' + escapeHtml(t('Morris 基筛（≤20 字段）')) + '</option>' +
+          '<option value="sobol">' + escapeHtml(t('Sobol 一阶（≤4 字段）')) + '</option>' +
+        '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('参数敏感度字段（勾选 ≤20，需 ML 在线）') + '</label>' +
         '<div id="suSensFcBox" style="max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px">' + sensBox + '</div>' +
         '<div id="suSensHint" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + _scaleupSensHintText(0) + '</div></div>' +
@@ -1015,7 +1063,14 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
   });
 };
 
-function _scaleupSensHintText(checkedCount) {
+function _scaleupSensHintText(checkedCount, method) {
+  if (method === 'sobol') {
+    if (checkedCount < 1) return t('Sobol 一阶法需勾选 1–4 个字段');
+    if (checkedCount > 4) return t('Sobol 一阶法字段过多（>4），请改用 Morris 法或减少字段');
+    // Saltelli 总调用 = N×(k+2)，N 由后端按 ≤300 预算反推
+    var calls = Math.floor(300 / (checkedCount + 2)) * (checkedCount + 2);
+    return t('Sobol 预计约 {n} 次 ML 调用（Saltelli N×(k+2)，硬上限 300）', { n: calls });
+  }
   return t('预计 {n} 次 ML 调用', { n: checkedCount * 2 + 1 });
 }
 
@@ -1023,7 +1078,8 @@ window.scaleupUpdateSensHint = function() {
   var hint = document.getElementById('suSensHint');
   if (!hint) return;
   var checked = document.querySelectorAll('.su-sens-fc:checked').length;
-  hint.textContent = _scaleupSensHintText(checked);
+  var method = (document.getElementById('suSensMethod') || {}).value || 'morris';
+  hint.textContent = _scaleupSensHintText(checked, method);
 };
 
 function _scaleupFpGauge(fp, th) {
@@ -1092,6 +1148,38 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
       '<span style="flex:1;font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.note) + '</span>' +
     '</div>';
   }).join('');
+
+  // W2：Sobol 一阶指数面板（选 Sobol 且有结果时优先展示，复用条形图样式）
+  var sobol = _scaleupSobolResult[parseInt(String(risk.run_id), 10)];
+  var sobolHtml = '';
+  if (sobol && sobol.method === 'sobol') {
+    if (sobol.available && Array.isArray(sobol.entries) && sobol.entries.length) {
+      var maxS1 = 0;
+      sobol.entries.forEach(function(e) { var v = gwParseNum(e.s1) || 0; if (v > maxS1) maxS1 = v; });
+      if (!maxS1) maxS1 = 1;
+      var s1Colors = ['var(--danger)', 'var(--warning)', 'var(--text-muted)'];
+      sobolHtml = '<div style="font-weight:700;margin:14px 0 8px">Sobol ' + t('一阶指数') + ' <span class="gw-tag">' + t('全局') + '</span>' +
+          (sobol.estimate_noise ? ' <span class="gw-tag warning">' + t('含估计噪声') + '</span>' : '') + '</div>' +
+        sobol.entries.slice(0, 4).map(function(e, i) {
+          var s1 = gwParseNum(e.s1) || 0;
+          var pct = Math.min(100, (s1 / maxS1) * 100);
+          return '<div style="margin-bottom:8px">' +
+            '<div style="display:flex;justify-content:space-between;font-size:calc(12px * var(--font-scale));margin-bottom:3px">' +
+              '<span title="' + escapeHtml(e.field_code || '') + '">' + escapeHtml(window.gwFieldLabel(e.field_code || '')) + '</span>' +
+              '<span class="mono-num">S1=' + escapeHtml(s1.toFixed(4)) + '</span>' +
+            '</div>' +
+            '<div style="height:8px;border-radius:4px;background:var(--surface-hover);overflow:hidden">' +
+              '<div style="height:100%;width:' + pct.toFixed(1) + '%;border-radius:4px;background:' + s1Colors[Math.min(i, 2)] + '"></div>' +
+            '</div>' +
+          '</div>';
+        }).join('') +
+        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('S1 为一阶主效应占比（越大越主导，Saltelli 采样 N={n}）', { n: sobol.sample_size || sobol.trajectories || 0 }) + '</div>';
+    } else {
+      sobolHtml = '<div style="font-weight:700;margin:14px 0 6px">Sobol ' + t('一阶指数') + ' <span class="gw-tag">' + t('未运行') + '</span></div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' +
+          escapeHtml((sobol.warnings && sobol.warnings[0]) || t('ML 离线或无有效目标，Sobol 全局敏感度不可用')) + '</div>';
+    }
+  }
 
   // Morris Tornado
   var tornadoHtml = '';
@@ -1165,8 +1253,8 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
     // 设备越限交通灯
     '<div style="font-weight:700;margin:14px 0 6px">' + t('设备越限筛查') + '</div>' +
       (eqRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未发现设备/管线/物质安全越限') + '</div>') +
-    // Morris Tornado
-    tornadoHtml +
+    // 全局敏感度：Sobol 一阶指数（选中时）优先，否则 Morris/1D
+    (sobolHtml || tornadoHtml) +
     (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
     relayHtml +
   '</div>';
@@ -1191,8 +1279,16 @@ window.scaleupAssessRisk = async function() {
   var fields = [];
   var boxes = document.querySelectorAll('.su-sens-fc:checked');
   for (var i = 0; i < boxes.length; i++) fields.push(boxes[i].value);
-  if (fields.length > 20) { showToast(t('敏感度字段过多（>20），请勾选 ≤20 个'), 'error'); return; }
-  if (fields.length) payload.sensitivity_fields = fields;
+  var method = (document.getElementById('suSensMethod') || {}).value || 'morris';
+  // W2：Sobol 一阶法客户端预检（≤4 字段），超限直接引导 Morris，不发无谓请求
+  if (method === 'sobol') {
+    if (!fields.length) { showToast(t('Sobol 一阶法需勾选 1–4 个字段'), 'error'); return; }
+    if (fields.length > 4) { showToast(t('Sobol 一阶法字段过多（>4），请改用 Morris 法或减少字段'), 'error'); return; }
+  } else if (fields.length > 20) {
+    showToast(t('敏感度字段过多（>20），请勾选 ≤20 个'), 'error'); return;
+  }
+  // Morris 走 assessRisk 内联 1D 敏感度；Sobol 单独走 globalSensitivity，故不把字段塞给 assessRisk（避免重复 ML）
+  if (method !== 'sobol' && fields.length) payload.sensitivity_fields = fields;
   var btn = document.getElementById('suAssessRiskBtn');
   if (btn) { btn.disabled = true; btn.innerHTML = icon('shield-alert', { size: 14 }) + ' ' + t('评估中…'); }
   try {
@@ -1202,6 +1298,21 @@ window.scaleupAssessRisk = async function() {
     var data = _scaleupUnwrap(res);
     if (!data) { showToast(_scaleupErr(res, t('风险评估失败')), 'error'); return; }
     _scaleupRiskRunId = data.run_id;
+    // W2：Sobol 选中时追加一次全局敏感度（复用既有 globalSensitivity 通道 + method 参数）
+    if (method === 'sobol') {
+      var sobolRes = await window.api.scaleup.globalSensitivity({ run_id: data.run_id, fields: fields, method: 'sobol' });
+      var sobol = _scaleupUnwrap(sobolRes);
+      if (!sobol) {
+        // 后端预算/错误消息原样 toast（含「请改用 Morris 法」中文引导）
+        showToast(_scaleupErr(sobolRes, t('Sobol 全局敏感度失败')), 'error');
+        delete _scaleupSobolResult[data.run_id];
+      } else {
+        _scaleupSobolResult[data.run_id] = sobol;
+        if (!sobol.available && sobol.warnings && sobol.warnings.length) showToast(escapeHtml(sobol.warnings[0]), 'warning');
+      }
+    } else {
+      delete _scaleupSobolResult[data.run_id];
+    }
     showToast(t('风险评估完成'), 'success');
     scaleupRenderRiskBox(_scaleupProjectId, !window.isOperatorRole || !window.isOperatorRole());
   } finally {

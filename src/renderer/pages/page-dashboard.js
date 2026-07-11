@@ -658,8 +658,10 @@ function _sceneDomainEconomics(econ) {
 
 function _sceneDomainScaleup(scaleup) {
   var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-scaleup-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
+  // X3：推演族互链——放大与实验设计同属推演族，补一条去实验中心的入口
+  var doeBtn = '<button class="gw-btn-outline" style="margin-left:8px" onclick="switchPage(\'page-doe-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
   if (!scaleup || !scaleup.available) {
-    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }] }) + '</div>';
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }, { label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'outline' }] }) + '</div>';
   }
   var rows = (scaleup.projects || []).map(function(p) {
     var run = p.latest_run;
@@ -672,13 +674,15 @@ function _sceneDomainScaleup(scaleup) {
     '<div style="font-weight:700;margin-bottom:10px">' + t('项目列表') + '</div>' +
     '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('项目名') + '</th><th>OOD</th><th>' + t('失败概率') + '</th><th>ROI</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
   '</div>' +
-  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + doeBtn + '</div>';
 }
 
 function _sceneDomainExperiments(experiments) {
   var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-doe-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
+  // X3：推演族互链——实验设计与放大同属推演族，补一条去放大中心的入口
+  var scaleupBtn = '<button class="gw-btn-outline" style="margin-left:8px" onclick="switchPage(\'page-scaleup-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
   if (!experiments || !experiments.available) {
-    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无 DOE 战役'), reason: t('在实验设计中心创建第一个战役'), actions: [{ label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'primary' }] }) + '</div>';
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无 DOE 战役'), reason: t('在实验设计中心创建第一个战役'), actions: [{ label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'primary' }, { label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'outline' }] }) + '</div>';
   }
   var rows = (experiments.campaigns || []).map(function(c) {
     var conv = c.convergence;
@@ -693,7 +697,7 @@ function _sceneDomainExperiments(experiments) {
     '<div style="font-weight:700;margin-bottom:10px">' + t('战役列表') + '</div>' +
     '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('战役') + '</th><th>' + t('状态') + '</th><th>' + t('轮次') + '</th><th>' + t('收官') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
   '</div>' +
-  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + scaleupBtn + '</div>';
 }
 
 function _sceneDomainSafety(safety) {

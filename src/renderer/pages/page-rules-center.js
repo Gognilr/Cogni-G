@@ -554,6 +554,8 @@ var _exprProcessList = null;    // 工艺下拉数据源缓存（graph.listProce
 var _exprFieldOpts = null;      // 字段下拉数据源缓存（dict.listFields → [{code,name}]）
 var _exprEditorRows = [];       // 当前弹窗编辑中的条件行模型
 var _exprEditorConnector = 'and'; // 当前弹窗条件行之间的且/或连接符
+var _exprFreeTextOverrides = {}; // V5.3 W3：快捷输入本次解析会话内，已选定的多义字段名 → code 覆盖
+var _exprFreeTextPending = null; // V5.3 W3：当前待用户选择的多义字段候选 { name, candidates }
 
 var EXPR_CMP_OPS = ['>', '>=', '<', '<=', '==', '!='];
 var EXPR_ARITH_OPS = ['+', '-', '*', '/'];
@@ -707,6 +709,9 @@ window.showExpressionRuleModal = async function(ruleId) {
     _exprEditorRows = [_exprNewRow()];
     _exprEditorConnector = 'and';
   }
+  // 每次开弹窗重置快捷输入解析状态（多义候选选择只在本次解析会话内有效）
+  _exprFreeTextOverrides = {};
+  _exprFreeTextPending = null;
 
   var scopeOpts = '<option value="">' + t('全局') + '</option>' +
     (_exprProcessList || []).map(function(p) {
@@ -723,6 +728,17 @@ window.showExpressionRuleModal = async function(ruleId) {
       '</select></div>' +
     '</div>' +
     '<div class="form-group"><div class="form-check"><input type="checkbox" id="exprEnabled" ' + (!editing || editing.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>' +
+    // 快捷输入语法糖（V5.3 W3）：单行公式仅经解析 → 结构校验 → 回填下方结构化条件行，
+    // 用户仍需确认结构化编辑器内容后点击底部「保存」才会真正落库——不是裸表达式直存，
+    // 不违反 UX 公约③，见 expr-free-text-parser.js 头注释。
+    '<div class="form-group"><label class="form-label">' + t('快捷输入（可选）') + '</label>' +
+      '<div style="display:flex;gap:8px;align-items:flex-start">' +
+        '<input class="form-input" id="exprFreeText" style="flex:1" placeholder="' + escapeHtml(t('如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5')) + '">' +
+        '<button type="button" class="btn btn-outline" onclick="_exprFreeTextParse()">' + t('解析') + '</button>' +
+      '</div>' +
+      '<div id="exprFreeTextMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +
+      '<div class="card-subtitle" style="margin-top:4px">' + t('解析结果会自动回填到下方结构化条件行，仍需确认后再点击底部保存；此框内容本身不会被直接存库。') + '</div>' +
+    '</div>' +
     '<div class="form-group"><label class="form-label">' + t('条件（结构化拼装，跨字段比较）') + '</label>' +
       '<div id="exprRowsContainer"></div>' +
       '<button type="button" class="btn btn-outline btn-sm" onclick="_exprAddRow()">+ ' + t('添加条件行') + '</button>' +
@@ -927,6 +943,65 @@ window._exprUpdatePreview = function() {
   var connector = connEl ? connEl.value : (_exprEditorConnector || 'and');
   var ast = _exprBuildFullAst(rows, connector);
   previewEl.textContent = ast ? _exprDescribeNode(ast) : t('（请完善所有条件行）');
+};
+
+// ── V5.3 W3 表达式自由文本语法糖：解析一行公式 → E1 AST → 回填结构化条件行 ─────
+// 安全说明：解析全部委托给 expr-free-text-parser.js（纯 tokenizer/递归下降 parser，
+// 无 eval/Function）；产物先过其内置结构校验，成功后再交 _exprDecompile 转成条件行，
+// 用户仍需在结构化编辑器里确认、点击底部「保存」才会调用 saveExpressionRule 落库——
+// 本函数本身绝不直接保存，不构成裸表达式直存。
+function _exprFreeTextShowMsg(html) {
+  var el = document.getElementById('exprFreeTextMsg');
+  if (el) el.innerHTML = html;
+}
+
+function _exprFreeTextShowAmbiguous(name, candidates) {
+  var html = '<div style="color:var(--warning)">' + escapeHtml(t('字段名「{name}」匹配到多个字段，请选择：', { name: name })) + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' +
+    candidates.map(function(c, idx) {
+      return '<button type="button" class="btn btn-outline btn-xs" onclick="_exprFreeTextChooseCandidate(' + idx + ')">' +
+        escapeHtml(c.name) + ' <span style="opacity:.6">(' + escapeHtml(c.code) + ')</span></button>';
+    }).join('') + '</div>';
+  _exprFreeTextShowMsg(html);
+}
+
+window._exprFreeTextParse = function() {
+  var input = document.getElementById('exprFreeText');
+  var text = input ? input.value : '';
+  _exprFreeTextPending = null;
+  if (typeof window.ExprFreeTextParser === 'undefined' || !window.ExprFreeTextParser) {
+    _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(t('快捷解析模块未加载，请使用下方结构化编辑器逐行填写')) + '</span>');
+    return;
+  }
+  var result = window.ExprFreeTextParser.parseExprFreeText(text, _exprFieldOpts || [], _exprFreeTextOverrides);
+  if (result.ok) {
+    var decompiled = _exprDecompile(result.ast);
+    if (!decompiled) {
+      _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(t('该公式结构超出结构化编辑器可视化能力（每侧最多一层算术运算），请简化后重试，或直接使用下方结构化编辑器逐行填写')) + '</span>');
+      return;
+    }
+    _exprEditorRows = decompiled.rows;
+    _exprEditorConnector = decompiled.connector;
+    _exprRenderRows();
+    _exprFreeTextOverrides = {};
+    _exprFreeTextShowMsg('<span style="color:var(--success)">' + escapeHtml(t('解析成功，已回填到下方结构化条件行，请确认后点击底部保存')) + '</span>');
+    return;
+  }
+  if (result.stage === 'ambiguous') {
+    _exprFreeTextPending = { name: result.name, candidates: result.candidates };
+    _exprFreeTextShowAmbiguous(result.name, result.candidates);
+    return;
+  }
+  _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(result.error || t('解析失败')) + '</span>');
+};
+
+window._exprFreeTextChooseCandidate = function(idx) {
+  if (!_exprFreeTextPending) return;
+  var c = _exprFreeTextPending.candidates[idx];
+  if (!c) return;
+  _exprFreeTextOverrides[_exprFreeTextPending.name] = c.code;
+  _exprFreeTextPending = null;
+  window._exprFreeTextParse();
 };
 
 window.saveExpressionRuleFromEditor = async function(ruleId) {

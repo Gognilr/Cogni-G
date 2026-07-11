@@ -6895,6 +6895,11 @@ window.__I18N_EN = {
   '调参后': 'After Tuning',
   '恢复基线': 'Restore Baseline',
 
+  // ── X3：驾驶舱跨中心接力链接（V5.3） ──
+  '转放大推演': 'Transfer to Scale-up',
+  '当前任务未绑定工艺，无法转放大推演': 'Current task has no bound process, cannot transfer to scale-up',
+  '已从 What-if 携带工况上下文，请选择目标项目': 'Process context carried from What-if. Please select a target project',
+
   // ── S5：经济性结论增强（V5.1） ──
   '谨慎评估': 'Evaluate with Caution',
   '经济性良好': 'Economically Viable',
@@ -6902,6 +6907,19 @@ window.__I18N_EN = {
 
   // ── S4：风险诊断页升级（V5.1） ──
   '全局': 'Global',
+
+  // ── V5.3 W2：Sobol 受限模式全局敏感度 ──
+  '全局敏感度方法': 'Global Sensitivity Method',
+  'Morris 基筛（≤20 字段）': 'Morris screening (≤20 fields)',
+  'Sobol 一阶（≤4 字段）': 'Sobol first-order (≤4 fields)',
+  'Sobol 一阶法需勾选 1–4 个字段': 'Sobol first-order requires 1–4 selected fields',
+  'Sobol 一阶法字段过多（>4），请改用 Morris 法或减少字段': 'Too many fields for Sobol first-order (>4) — switch to Morris or reduce fields',
+  'Sobol 预计约 {n} 次 ML 调用（Saltelli N×(k+2)，硬上限 300）': 'Sobol: ~{n} ML calls (Saltelli N×(k+2), hard cap 300)',
+  'Sobol 全局敏感度失败': 'Sobol global sensitivity failed',
+  '一阶指数': 'First-order Index',
+  '含估计噪声': 'Estimation noise',
+  'S1 为一阶主效应占比（越大越主导，Saltelli 采样 N={n}）': 'S1 is the first-order main-effect share (higher = more dominant; Saltelli N={n})',
+  'ML 离线或无有效目标，Sobol 全局敏感度不可用': 'ML offline or no valid target — Sobol global sensitivity unavailable',
 
   // ── S3：放大推演向导（V5.1） ──
   '放大推演向导': 'Scale-up Run Wizard',
@@ -7093,4 +7111,40 @@ window.__I18N_EN = {
   '预测结果含置信区间，应结合试验与工程复核后使用。': 'Predictions include confidence intervals and must be used with experimental and engineering review.',
   '本次推演触发 OOD/外推提示，结论仅供参考。': 'This run triggered an OOD/extrapolation warning; conclusions are for reference only.',
   '设备风险为筛查提示，不构成设备设计校核结论。': 'Equipment risks are screening prompts, not equipment design-verification conclusions.',
+
+  // V5.3 T4 UI：放大可行性报告导出入口
+  '导出报告': 'Export Report',
+  '导出放大可行性报告': 'Export Scale-up Feasibility Report',
+  '报告包含基本信息、预测结果、设备风险、经济性估算、π 相似性、实测对比与结论七个章节，选择导出格式': 'The report includes seven sections: basic information, prediction results, equipment risks, economic estimate, π similarity, actual comparison and conclusion — choose an export format',
+  '报告生成失败': 'Report generation failed',
+
+  // V5.3 W3：表达式自由文本语法糖
+  '快捷输入（可选）': 'Quick input (optional)',
+  '如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5': 'e.g. Reactor Temp > Jacket Temp + 5 and Pressure <= 2.5',
+  '解析': 'Parse',
+  '解析结果会自动回填到下方结构化条件行，仍需确认后再点击底部保存；此框内容本身不会被直接存库。': 'The parsed result auto-fills the structured condition rows below; you still need to confirm and click Save at the bottom — this field itself is never saved directly.',
+  '快捷解析模块未加载，请使用下方结构化编辑器逐行填写': 'The quick-parse module failed to load; use the structured editor below to fill in rows one by one',
+  '该公式结构超出结构化编辑器可视化能力（每侧最多一层算术运算），请简化后重试，或直接使用下方结构化编辑器逐行填写': 'This formula is too complex for the structured editor to visualize (each side supports at most one level of arithmetic); simplify and retry, or fill it in directly with the structured editor below',
+  '解析成功，已回填到下方结构化条件行，请确认后点击底部保存': 'Parsed successfully — the structured condition rows below have been filled in; confirm and click Save at the bottom',
+  '解析失败': 'Parse failed',
+  '表达式过长（超过 {max} 个符号），请简化或拆分为多条规则': 'Expression is too long (more than {max} tokens); simplify it or split it into multiple rules',
+  '字段名「{name}」匹配到多个字段，请选择：': 'Field name "{name}" matches multiple fields, please choose:',
+  '请先输入一行公式再解析': 'Enter a formula line before parsing',
+  '第 {pos} 个字符「=」需写成「==」表示相等比较': 'Character {pos} "=" must be written as "==" for equality comparison',
+  '第 {pos} 个字符「{ch}」不是允许的符号': 'Character {pos} "{ch}" is not an allowed symbol',
+  '第 {pos} 个字符附近缺少右括号「)」，请检查括号是否配对': 'Missing closing parenthesis ")" near character {pos}; check that parentheses are matched',
+  '第 {pos} 个字符附近缺少字段名、数字或左括号，无法识别该表达式': 'Missing a field name, number, or opening parenthesis near character {pos}; the expression cannot be recognized',
+  '第 {pos} 个字符起有多余内容，请检查括号是否配对或删除多余部分': 'Unexpected extra content starting at character {pos}; check that parentheses are matched or remove the extra part',
+  '找不到字段「{name}」，请检查名称是否正确': 'Field "{name}" not found; check that the name is correct',
+  '表达式节点数超过上限（>{max}）': 'Expression node count exceeds the limit (>{max})',
+  '表达式嵌套深度超过上限（>{max}）': 'Expression nesting depth exceeds the limit (>{max})',
+  '表达式节点必须为对象': 'An expression node must be an object',
+  '数值必须为有限数字': 'A numeric value must be a finite number',
+  '「非」只能作用于布尔子表达式': '"not" can only apply to a boolean sub-expression',
+  '算术运算符「{op}」的操作数必须为数值': 'The operands of arithmetic operator "{op}" must be numeric',
+  '比较运算符「{op}」的操作数必须为数值': 'The operands of comparison operator "{op}" must be numeric',
+  '逻辑运算符「{op}」的操作数必须为布尔表达式': 'The operands of logical operator "{op}" must be boolean expressions',
+  '不支持的运算符：{op}': 'Unsupported operator: {op}',
+  '未知的节点类型：{t}': 'Unknown node type: {t}',
+  '公式整体必须是一个判断，顶层须为比较或逻辑运算（如 A > B 或 A > B 且 C < D）': 'The whole formula must evaluate to a judgment — the top level must be a comparison or logical operation (e.g. A > B, or A > B and C < D)',
 };

@@ -21,6 +21,7 @@ var _econWhatIfFields = [];
 var _econWhatIfOverrides = {};
 var _econWhatIfTimer = null;
 var _econWhatIfSeq = 0;
+var _econWhatIfProcessCode = null; // X3：当前 What-if 任务对应工艺编码，供「转放大推演」携带上下文
 var _econAltItemCode = null;
 var _econAltSeq = 0;
 
@@ -872,6 +873,8 @@ async function _econRenderWhatIf() {
     return;
   }
   var picker = _econTaskPickerHtml(tasks);
+  var whatIfTask = tasks.filter(function (t) { return t.id === _econTaskId; })[0] || null;
+  _econWhatIfProcessCode = whatIfTask ? String(whatIfTask.process_code || '').trim() : '';
   var fieldsRes = null, calcRes = null;
   try { fieldsRes = await window.api.econ.whatifFields(_econTaskId); } catch (e) { fieldsRes = null; }
   try { calcRes = await window.api.econ.calcTask(_econTaskId); } catch (e) { calcRes = null; }
@@ -1069,6 +1072,10 @@ function _econWhatIfResultHtml(data) {
     ? '<button class="gw-btn" style="margin-top:8px" onclick="econRestoreBaseline()">' + icon('refresh', { size: 12 }) + ' ' + escapeHtml(t('恢复基线')) + '</button>'
     : '';
 
+  // X3：转放大推演（仅导航，项目选择由用户在放大中心完成，导航方式复用 openScaleupWithProcess）
+  var scaleupBtn = '<button class="gw-btn" style="margin-top:8px" onclick="_econTransferToScaleup()">' +
+    icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('转放大推演')) + '</button>';
+
   return ood + compareHtml +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">' +
       _econKpiCard(t('质量预测'), escapeHtml(String(predictedCount)), t('模型输出字段'), '') +
@@ -1087,8 +1094,15 @@ function _econWhatIfResultHtml(data) {
     '</div>' +
     ruleCheck +
     _econCarbonLinkCard(data.deltaEnergyCost, data.deltaProfit, currency) +
-    restoreBtn + warn;
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' + restoreBtn + scaleupBtn + '</div>' + warn;
 }
+
+// X3：What-if 结果 → 放大推演中心（仅导航 + toast，项目选择留给用户）
+window._econTransferToScaleup = function () {
+  if (!_econWhatIfProcessCode) { showToast(t('当前任务未绑定工艺，无法转放大推演'), 'error'); return; }
+  showToast(t('已从 What-if 携带工况上下文，请选择目标项目'), 'info');
+  window.openScaleupWithProcess(_econWhatIfProcessCode);
+};
 
 function _econWhatIfRuleCheckHtml(ruleCheck) {
   if (!ruleCheck || !Array.isArray(ruleCheck.violations) || !ruleCheck.violations.length) return '';

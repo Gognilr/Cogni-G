@@ -277,7 +277,7 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
-  /** O3#2②：Morris 全局敏感度筛查（只读，不落库，免 token；内部 predictEphemeral 限流 ≤200 次调用） */
+  /** O3#2②：全局敏感度筛查（只读，不落库，免 token）。默认 Morris（≤200 调用）；V5.3 W2 增 method='sobol' 受限模式（≤4 字段、≤300 调用） */
   ipcMain.handle('scaleup:globalSensitivity', async (_event, params: unknown) => {
     const licErr = requireScaleupLicense();
     if (licErr) return licErr;
@@ -289,6 +289,7 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
         trajectories?: unknown;
         step_fraction?: unknown;
         seed?: unknown;
+        method?: unknown;
       }));
     } catch (e) {
       return ipcErr('SENSITIVITY_FAILED', (e as Error).message);
