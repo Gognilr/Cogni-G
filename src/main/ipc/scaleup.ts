@@ -220,6 +220,23 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /**
+   * V5.3 T4：组装单条放大可行性报告（含已国际化 HTML）。
+   * 文件写出仍复用 report:exportPdf / report:exportDoc，避免重复建设导出栈。
+   */
+  ipcMain.handle('scaleup:exportFeasibilityReport', (_event, runId: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    try { _ctx.requireAuth(); } catch (e) { return ipcErr('AUTH_REQUIRED', (e as Error).message); }
+    const rid = parseInt(String(runId), 10);
+    if (!isFinite(rid)) return ipcErr('INVALID_PARAM', 'runId 不合法');
+    try {
+      return ipcOk(scaleupService.buildFeasibilityReport(rid));
+    } catch (e) {
+      return ipcErr('EXPORT_REPORT_FAILED', (e as Error).message);
+    }
+  });
+
   /** B4：放大经济性评估（写 econ_json，需 scaleup.edit；价格/毛利仅本地展示） */
   ipcMain.handle('scaleup:assessEcon', (_event, params: unknown, token?: string) => {
     const licErr = requireScaleupLicense();

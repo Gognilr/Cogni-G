@@ -31,6 +31,7 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { taskContextBuilder } from './task-context-builder';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
 import { graphRepository, GraphNode, GraphEdge } from '../repositories/graph-repository';
+import { expressionRuleService } from './expression-rule-service';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 
@@ -129,6 +130,10 @@ interface ScaleupRunRow {
   model_version?: string | null;
   ci_k_used?: number | null;
   extrapolation_limit_used?: number | null;
+  risk_json?: string | null;
+  actual_json?: string | null;
+  verified_at?: string | null;
+  created_at?: string | null;
 }
 
 // ── B3 放大风险量化评估类型 ────────────────────────────────────────────────
@@ -171,7 +176,7 @@ export interface GlobalSensitivityReport {
   warnings: string[];
 }
 export interface EquipmentRiskFlag {
-  kind: 'edge_pressure' | 'edge_temperature' | 'node_temp_constraint' | 'substance_autoignition' | 'substance_flash';
+  kind: 'edge_pressure' | 'edge_temperature' | 'node_temp_constraint' | 'substance_autoignition' | 'substance_flash' | 'expression_rule';
   field_code: string;
   operating_value: number;
   design_value: number;
@@ -373,6 +378,25 @@ export interface ScaleupActualCandidates {
   candidates: Record<string, number>;
 }
 
+/** V5.3 T4：供既有 PDF/Word 导出链路消费的放大可行性报告数据。 */
+export interface ScaleupFeasibilityReport {
+  report_type: 'scaleup_feasibility';
+  title: string;
+  language: 'zh' | 'en';
+  file_name: string;
+  sections: {
+    basic_information_and_provenance: Record<string, unknown>;
+    prediction_results: Record<string, unknown>;
+    equipment_risks: Record<string, unknown>;
+    economic_estimate: Record<string, unknown>;
+    pi_similarity_and_topology_difference: Record<string, unknown>;
+    actual_comparison: Record<string, unknown>;
+    conclusion_and_limitations: Record<string, unknown>;
+  };
+  disclaimer: string;
+  html: string;
+}
+
 const SCALEUP_LEVELS: ScaleupLevelName[] = ['lab', 'pilot', 'prod'];
 
 function normalizeLevel(level: string): ScaleupLevelName {
@@ -425,6 +449,16 @@ function settingNum(key: string, dflt: number): number {
     const v = raw === null ? NaN : parseFloat(String(raw));
     return isFinite(v) && v > 0 ? v : dflt;
   } catch { return dflt; }
+}
+
+function scaleupReportLanguage(): 'zh' | 'en' {
+  try { return settingsRepository.get('ui_language') === 'en' ? 'en' : 'zh'; }
+  catch { return 'zh'; }
+}
+
+function escapeReportHtml(value: unknown): string {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 export class ScaleupService {
@@ -677,6 +711,102 @@ export class ScaleupService {
     return db.prepare(
       'SELECT * FROM scaleup_runs WHERE project_id = ? ORDER BY created_at DESC, id DESC'
     ).all(projectId) as Array<Record<string, unknown>>;
+  }
+
+  /**
+   * V5.3 T4：组装单次放大推演的可行性报告。
+   *
+   * 此处只生成结构化数据和安全 HTML；落盘仍由既有 report:exportPdf /
+   * report:exportDoc 通道完成，避免形成第二套 PDF/Word 导出栈。
+   */
+  buildFeasibilityReport(runIdRaw: number): ScaleupFeasibilityReport {
+    const runId = parseInt(String(runIdRaw), 10);
+    if (!isFinite(runId)) throw new Error('runId 不合法');
+    const db = getDatabase();
+    const run = db.prepare('SELECT * FROM scaleup_runs WHERE id = ?').get(runId) as ScaleupRunRow | undefined;
+    if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
+    const project = db.prepare('SELECT name FROM scaleup_projects WHERE id = ?').get(run.project_id) as { name: string } | undefined;
+    if (!project) throw new Error(`放大项目 ${run.project_id} 不存在`);
+
+    const lang = scaleupReportLanguage();
+    const L = (zh: string, en: string) => lang === 'en' ? en : zh;
+    const title = L('放大可行性评估报告', 'Scale-up Feasibility Assessment Report');
+    const disclaimer = L('本报告基于模型推演生成，不替代财务核算与工程评估', 'This report is generated from model simulation and does not replace financial accounting or engineering assessment.');
+    const predictions = this.parsePredictions(run.predict_json);
+    const parseObject = (raw: string | null | undefined): Record<string, unknown> | null => {
+      try {
+        const value = JSON.parse(raw || '');
+        return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+      } catch { return null; }
+    };
+    const risk = parseObject(run.risk_json);
+    const econ = parseObject(run.econ_json);
+    const actuals = parseObject(run.actual_json) || {};
+    let pi: PiSimilarityReport | null = null;
+    let topology: TopologyDiffResult | null = null;
+    const comparisonWarnings: string[] = [];
+    try { pi = this.assessPiSimilarity(run.project_id, run.from_level, run.to_level); }
+    catch (e) { comparisonWarnings.push(L(`π 相似性暂不可用：${(e as Error).message}`, `Pi similarity is unavailable: ${(e as Error).message}`)); }
+    try { topology = this.diffTopology(run.project_id, run.from_level, run.to_level); }
+    catch (e) { comparisonWarnings.push(L(`拓扑差异暂不可用：${(e as Error).message}`, `Topology difference is unavailable: ${(e as Error).message}`)); }
+
+    const predictionEntries = Object.entries(predictions).map(([field_code, p]) => ({ field_code, mean: p.mean, ci_low: p.ci_low, ci_high: p.ci_high }));
+    const actualComparison = predictionEntries.map((p) => {
+      const raw = actuals[p.field_code];
+      const value = raw && typeof raw === 'object' ? parseFloat(String((raw as Record<string, unknown>).value)) : NaN;
+      return {
+        field_code: p.field_code, prediction_mean: p.mean, ci_low: p.ci_low, ci_high: p.ci_high,
+        actual: isFinite(value) ? value : null,
+        ci_hit: isFinite(value) ? value >= p.ci_low && value <= p.ci_high : null,
+      };
+    });
+    const equipmentRisks = Array.isArray(risk?.equipment_risks) ? risk!.equipment_risks : [];
+    const limitations = [
+      L('预测结果含置信区间，应结合试验与工程复核后使用。', 'Predictions include confidence intervals and must be used with experimental and engineering review.'),
+      run.ood === 1 ? L('本次推演触发 OOD/外推提示，结论仅供参考。', 'This run triggered an OOD/extrapolation warning; conclusions are for reference only.') : null,
+      equipmentRisks.length > 0 ? L('设备风险为筛查提示，不构成设备设计校核结论。', 'Equipment risks are screening prompts, not equipment design-verification conclusions.') : null,
+      ...comparisonWarnings,
+    ].filter((x): x is string => !!x);
+    const verdict = run.ood === 1 || equipmentRisks.some((x: unknown) => (x as { severity?: string }).severity === 'critical')
+      ? L('建议谨慎推进：需先完成风险与工程复核。', 'Proceed with caution: complete risk and engineering review first.')
+      : L('具备进一步评估基础：仍需结合实测与工程复核。', 'Suitable for further evaluation: measurement and engineering review are still required.');
+
+    const sections = {
+      basic_information_and_provenance: {
+        project_name: project.name, run_id: run.id, created_at: run.created_at || null,
+        from_level: run.from_level, to_level: run.to_level, scale_ratio: run.scale_ratio ?? null,
+        basis_task_id: run.basis_task_id ?? null, model_version: run.model_version ?? null,
+        ci_k_used: run.ci_k_used ?? null, extrapolation_limit_used: run.extrapolation_limit_used ?? null,
+      },
+      prediction_results: { entries: predictionEntries, ood: run.ood === 1 },
+      equipment_risks: { items: equipmentRisks, warnings: Array.isArray(risk?.warnings) ? risk!.warnings : [] },
+      economic_estimate: { available: !!econ, assessment: econ },
+      pi_similarity_and_topology_difference: { pi_similarity: pi, topology_summary: topology?.summary ?? null, warnings: comparisonWarnings },
+      actual_comparison: { verified_at: run.verified_at ?? null, entries: actualComparison, available: Object.keys(actuals).length > 0 },
+      conclusion_and_limitations: { verdict, limitations },
+    };
+    const yesNo = (v: boolean) => v ? L('是', 'Yes') : L('否', 'No');
+    const val = (v: unknown) => v === null || v === undefined || v === '' ? L('未提供', 'Not provided') : String(v);
+    const table = (headers: string[], rows: Array<Array<unknown>>) => `<table><thead><tr>${headers.map((h) => `<th>${escapeReportHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeReportHtml(cell)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}">${escapeReportHtml(L('暂无数据', 'No data available'))}</td></tr>`}</tbody></table>`;
+    const section = (heading: string, body: string) => `<section><h2>${escapeReportHtml(heading)}</h2>${body}</section>`;
+    const riskRows = equipmentRisks.map((item: unknown) => {
+      const r = item as Record<string, unknown>;
+      return [r.field_code, r.kind, r.severity, r.ref, r.match || L('未标注', 'Not specified'), r.unit_normalized === true ? L('已归一', 'Normalized') : L('未归一', 'Not normalized'), r.note];
+    });
+    const econRows = econ ? Object.entries(econ).filter(([key]) => ['current_margin', 'annualized_margin_delta', 'roi', 'paybackHint', 'warnings'].includes(key)).map(([key, value]) => [key, Array.isArray(value) ? value.join('；') : val(value)]) : [];
+    const piRows = pi?.entries.map((entry) => [entry.basis_key, entry.dimension_key, entry.from_value, entry.to_value, entry.ratio, yesNo(entry.conserved)]) || [];
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+body{font-family:SimSun,"Segoe UI",sans-serif;color:#1a2332;line-height:1.55;padding:0 4mm 22mm;}h1,h2{font-family:SimHei,"Segoe UI",sans-serif;}h1{font-size:22px;text-align:center;}h2{font-size:16px;border-bottom:1px solid #c8d0db;padding-bottom:4px;margin-top:22px;}table{border-collapse:collapse;width:100%;margin:8px 0 14px;}th,td{border:1px solid #d7dee8;padding:5px 7px;font-size:11px;text-align:left;vertical-align:top;}th{background:#f2f5f9;}ul{padding-left:20px;}.report-disclaimer{position:fixed;bottom:0;left:0;right:0;padding:6px 14mm;background:#f7f8fa;border-top:1px solid #d7dee8;color:#5c6573;font-size:9px;text-align:center;}</style></head><body>
+<h1>${escapeReportHtml(title)}</h1><p>${escapeReportHtml(project.name)} · Run #${run.id}</p>
+${section(L('① 基本信息与溯源', '1. Basic Information and Provenance'), table([L('项目', 'Project'), L('推演编号', 'Run ID'), L('层级', 'Levels'), L('放大倍数', 'Scale Ratio'), L('基准任务', 'Basis Task'), L('模型版本', 'Model Version'), L('CI 系数', 'CI Coefficient'), L('外推上限', 'Extrapolation Limit')], [[project.name, run.id, `${run.from_level} → ${run.to_level}`, val(run.scale_ratio), val(run.basis_task_id), val(run.model_version), val(run.ci_k_used), val(run.extrapolation_limit_used)]]))}
+${section(L('② 预测结果', '2. Prediction Results'), `<p>${escapeReportHtml(L('OOD 提示：', 'OOD warning: '))}${escapeReportHtml(yesNo(run.ood === 1))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 下限', 'CI Low'), L('CI 上限', 'CI High')], predictionEntries.map((p) => [p.field_code, p.mean, p.ci_low, p.ci_high]))}`)}
+${section(L('③ 设备风险清单', '3. Equipment Risk List'), table([L('字段', 'Field'), L('类别', 'Type'), L('严重度', 'Severity'), L('定位', 'Reference'), L('匹配方式', 'Match'), L('单位', 'Unit'), L('定位说明', 'Location Note')], riskRows))}
+${section(L('④ 经济估算', '4. Economic Estimate'), table([L('项目', 'Item'), L('数值', 'Value')], econRows))}
+${section(L('⑤ π 相似性与拓扑差异', '5. Pi Similarity and Topology Difference'), `<p>${escapeReportHtml(L('π 判定：', 'Pi conclusion: '))}${escapeReportHtml(pi?.conclusion || L('未提供', 'Not provided'))}</p>${table([L('基准', 'Basis'), L('量纲', 'Dimension'), L('从级值', 'From'), L('至级值', 'To'), L('比值', 'Ratio'), L('守恒', 'Conserved')], piRows)}<p>${escapeReportHtml(L('拓扑摘要：', 'Topology summary: '))}${escapeReportHtml(topology ? JSON.stringify(topology.summary) : L('未提供', 'Not provided'))}</p>`)}
+${section(L('⑥ 实测对比', '6. Actual Comparison'), `<p>${escapeReportHtml(L('回录时间：', 'Verified at: '))}${escapeReportHtml(val(run.verified_at))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 区间', 'CI Interval'), L('实测值', 'Actual'), L('命中 CI', 'Within CI')], actualComparison.map((x) => [x.field_code, x.prediction_mean, `${x.ci_low} ~ ${x.ci_high}`, val(x.actual), x.ci_hit === null ? L('未回录', 'Not recorded') : yesNo(x.ci_hit)]))}`)}
+${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escapeReportHtml(verdict)}</p><ul>${limitations.map((x) => `<li>${escapeReportHtml(x)}</li>`).join('')}</ul>`)}
+<footer class="report-disclaimer">${escapeReportHtml(disclaimer)}</footer></body></html>`;
+    return { report_type: 'scaleup_feasibility', title, language: lang, file_name: `scaleup_feasibility_run_${run.id}`, sections, disclaimer, html };
   }
 
   /**
@@ -1199,7 +1329,10 @@ export class ScaleupService {
     // ── 段③ 设备越限（工况点 ∪ 目标均值 对照工艺图谱设计包络）───────────────
     const operatingPoint = this.parseOperatingPoint(run.operating_point_json);
     const targetProcess = this.riskTargetProcess(run);
-    const equipmentRisks = this.assessEquipmentRisk(targetProcess, operatingPoint, predictions, warnings);
+    const equipmentRisks = [
+      ...this.assessEquipmentRisk(targetProcess, operatingPoint, predictions, warnings),
+      ...this.assessExpressionRisk(targetProcess, operatingPoint, predictions, warnings),
+    ];
 
     // ── 段② 参数敏感度（±5% 扰动，需 ML 在线 + 显式勾选子集限流）───────────
     let sensitivity: SensitivityEntry[] = [];
@@ -1654,6 +1787,40 @@ export class ScaleupService {
       }
     }
     return flags;
+  }
+
+  /**
+   * E3：放大风险使用目标级工况点并由预测均值覆盖同名字段，直接复用表达式规则服务。
+   * 违规归一为既有 equipment_risks，风险 Tab 无需新增消费分支；缺字段等 loud 警示进入 warnings。
+   */
+  private assessExpressionRisk(
+    processCode: string | null,
+    operatingPoint: Record<string, number>,
+    predictions: Record<string, { mean: number }>,
+    warnings: string[],
+  ): EquipmentRiskFlag[] {
+    if (!processCode) return [];
+    const valuesMap: Record<string, number> = { ...operatingPoint };
+    for (const [fieldCode, prediction] of Object.entries(predictions)) {
+      if (typeof prediction.mean === 'number' && Number.isFinite(prediction.mean)) valuesMap[fieldCode] = prediction.mean;
+    }
+    const checked = expressionRuleService.checkExpressionRules(valuesMap, processCode);
+    warnings.push(...checked.warnings);
+    return checked.violations.map((violation) => {
+      const firstField = violation.fields[0] ?? 'expression';
+      const actual = violation.field_values[firstField] ?? 0;
+      const snapshot = Object.entries(violation.field_values).map(([key, value]) => `${key}=${value}`).join('、');
+      return {
+        kind: 'expression_rule',
+        field_code: firstField,
+        operating_value: actual,
+        design_value: 0,
+        ref: violation.rule_name,
+        medium: null,
+        severity: violation.severity === 'hard' ? 'critical' : 'warn',
+        note: `[表达式约束] ${violation.rule_name}：${violation.description}${snapshot ? `（实际：${snapshot}）` : ''}`,
+      };
+    });
   }
 
   private normalizeSensitivityFields(input: unknown, operatingPoint: Record<string, number>): string[] {

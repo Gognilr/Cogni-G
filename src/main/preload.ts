@@ -561,6 +561,8 @@ contextBridge.exposeInMainWorld('api', {
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
+    /** V5.3 T4：生成报告结构及 HTML；文件写出复用 report.exportPdf/exportDoc。 */
+    exportFeasibilityReport: (runId: number)          => ipcRenderer.invoke('scaleup:exportFeasibilityReport', runId),
     assessEcon: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessEcon', params, token),
     assessRisk: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessRisk', params, token),
     globalSensitivity: (params: unknown)              => ipcRenderer.invoke('scaleup:globalSensitivity', params),

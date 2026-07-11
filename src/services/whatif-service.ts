@@ -3,6 +3,8 @@ import { processRepository } from '../repositories/process-repository';
 import { taskContextBuilder } from './task-context-builder';
 import { mlBridgeService } from './ml-bridge-service';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
+import { ruleEngineService } from './rule-engine-service';
+import { RuleCheckResult } from '../shared/types';
 
 export interface WhatIfInput {
   taskId: number;
@@ -31,6 +33,8 @@ export interface WhatIfResult {
   oodFlag: boolean;
   confidence: number | null;
   warnings: string[];
+  /** What-if 工况（覆盖值 + 预测值）经第一道规则拦截后的结果，供结果面板直接透出。 */
+  ruleCheck: RuleCheckResult;
   stale?: boolean;
 }
 
@@ -192,6 +196,7 @@ export class WhatIfService {
     }
     const predicted = this.normalizePredictions(predictionRoot || out.prediction_json);
     const virtualValues: Record<string, number> = { ...input.overrides, ...predicted };
+    const ruleCheck = this.checkRules(input.taskId, virtualValues);
     const newEcon = economicCalcService.calcWithOverrides(input.taskId, virtualValues, input.bookId);
     const deltaYield = this.computeDeltaYield(predicted, baseValues);
     const oodFlag = out.ood_status !== 'in_dist';
@@ -207,6 +212,7 @@ export class WhatIfService {
       oodFlag,
       confidence: typeof out.confidence_score === 'number' && isFinite(out.confidence_score) ? out.confidence_score : null,
       warnings: this.dedupe([...warnings, ...newEcon.warnings]),
+      ruleCheck,
     };
   }
 
@@ -235,6 +241,7 @@ export class WhatIfService {
       oodFlag: false,
       confidence: null,
       warnings: this.dedupe(warnings),
+      ruleCheck: this.checkRules(input.taskId, input.overrides),
     };
   }
 
@@ -251,6 +258,7 @@ export class WhatIfService {
       oodFlag: false,
       confidence: null,
       warnings: [msg],
+      ruleCheck: { passed: true, violations: [], summary: msg },
       stale: true,
     };
   }
@@ -270,6 +278,16 @@ export class WhatIfService {
       : parseInt(String(input.bookId), 10);
     if (bookId !== undefined && !isFinite(bookId)) throw new Error('bookId 不合法');
     return { taskId, overrides, bookId };
+  }
+
+  /**
+   * E3：What-if 不自行求值；把调参覆盖值及预测值作为第一道拦截的预测载荷复用。
+   * rule-engine-service 会补齐任务当前值，并消费表达式规则及其 loud 跳过警示。
+   */
+  private checkRules(taskId: number, values: Record<string, number>): RuleCheckResult {
+    return ruleEngineService.checkMLOutput(taskId, {
+      predictions: Object.entries(values).map(([field_code, predicted_value]) => ({ field_code, predicted_value })),
+    });
   }
 
   private applyNestedOverrides(modCtx: Record<string, unknown>, overrides: Record<string, number>): string[] {

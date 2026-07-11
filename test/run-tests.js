@@ -9610,6 +9610,145 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SME3 表达式规则消费接线（V5.3 E3，全离线、自清理）══════════════════════
+  section('SME3 表达式规则消费接线');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let exprSvc = null, ruleEng = null, whatIfSvc = null, scaleSvc = null;
+    try { ({ expressionRuleService: exprSvc } = require(path.join(R, 'dist/services/expression-rule-service'))); } catch (_) { /* skip */ }
+    try { ({ ruleEngineService: ruleEng } = require(path.join(R, 'dist/services/rule-engine-service'))); } catch (_) { /* skip */ }
+    try { ({ whatIfService: whatIfSvc } = require(path.join(R, 'dist/services/whatif-service'))); } catch (_) { /* skip */ }
+    try { ({ scaleupService: scaleSvc } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (_) { /* skip */ }
+    if (!zdb || !exprSvc || !ruleEng || !whatIfSvc || !scaleSvc || !taskRepo) {
+      for (let _i = 0; _i < 4; _i++) skip('SME3 依赖缺失');
+    } else {
+      const stampE3 = Date.now();
+      const fA = 'sme3_a_' + stampE3;
+      const fB = 'sme3_b_' + stampE3;
+      const fUnknown = 'sme3_unknown_' + stampE3;
+      const pc = 'SME3_PC_' + stampE3;
+      const ruleIds = [];
+      let taskId = null;
+      try {
+        zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fA, 'SME3字段A');
+        zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fB, 'SME3字段B');
+        zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fUnknown, 'SME3未知依赖字段');
+        const task = taskRepo.createTask({ task_name: 'SME3表达式消费', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'e3' });
+        taskId = task.id;
+        const hardAst = { t: 'bin', op: '>', l: { t: 'field', code: fA }, r: { t: 'field', code: fB } };
+        const hard = exprSvc.save({ name: 'SME3_A大于B_' + stampE3, expr: hardAst, severity: 'hard' });
+        ruleIds.push(hard.id);
+
+        await t('SME3-1 What-if 复用第一道拦截，跨字段违规透出', () => {
+          const result = whatIfSvc.checkRules(taskId, { [fA]: 20, [fB]: 30 });
+          assert(result.passed === false, 'hard 跨字段违规应阻断 What-if 结果');
+          assert(result.violations.some(v => String(v.rule_description).includes('[表达式约束]')), 'What-if ruleCheck 应透出表达式违规');
+        });
+
+        await t('SME3-2 未知字段跳过并把 loud 警示写入 What-if summary', () => {
+          const missingAst = { t: 'bin', op: '>', l: { t: 'field', code: fA }, r: { t: 'field', code: fUnknown } };
+          const missing = exprSvc.save({ name: 'SME3缺字段_' + stampE3, expr: missingAst, severity: 'hard' });
+          ruleIds.push(missing.id);
+          const result = whatIfSvc.checkRules(taskId, { [fA]: 20, [fB]: 10 });
+          assert(result.summary.includes('表达式规则·跳过') && result.summary.includes(fUnknown), '缺字段应作为 loud 跳过警示进入 summary');
+        });
+
+        await t('SME3-3 非法 AST 保存 IPC 映射为 SCHEMA_VALIDATION_FAILED', () => {
+          let threw = false;
+          try { exprSvc.save({ name: 'SME3非法', expr: { t: 'const', v: 1 } }); } catch (_) { threw = true; }
+          assert(threw, '非法 AST 必须在服务层拒存');
+          const ipcSource = fs.readFileSync(path.join(R, 'src', 'main', 'ipc', 'rule.ts'), 'utf8');
+          assert(/rule:saveExpressionRule[\s\S]*?ipcErr\(IPC_ERROR_CODES\.SCHEMA_VALIDATION_FAILED/.test(ipcSource), '保存 IPC 必须返回 SCHEMA_VALIDATION_FAILED');
+        });
+
+        await t('SME3-4 hard 阻断、soft 仅告警，且 scaleup 风险标记带 severity 与人语描述', () => {
+          const scaleHard = exprSvc.save({ name: 'SME3放大hard_' + stampE3, process_code: pc, expr: hardAst, severity: 'hard' });
+          ruleIds.push(scaleHard.id);
+          const scaleFlags = scaleSvc.assessExpressionRisk(pc, { [fA]: 20 }, { [fB]: { mean: 30 } }, []);
+          assert(scaleFlags.some(f => f.kind === 'expression_rule' && f.severity === 'critical' && /\[表达式约束\]/.test(f.note)), 'scaleup hard 违规应进入既有风险列表并带 critical 人语描述');
+          zdb.prepare('UPDATE expression_rules SET enabled = 0 WHERE id = ?').run(hard.id);
+          zdb.prepare('UPDATE expression_rules SET enabled = 0 WHERE id = ?').run(scaleHard.id);
+          const softAst = { t: 'bin', op: '>', l: { t: 'field', code: fB }, r: { t: 'field', code: fA } };
+          const soft = exprSvc.save({ name: 'SME3_soft_' + stampE3, expr: softAst, severity: 'soft' });
+          ruleIds.push(soft.id);
+          const result = ruleEng.checkMLOutput(taskId, { predictions: [{ field_code: fA, predicted_value: 30 }, { field_code: fB, predicted_value: 20 }] });
+          assert(result.passed === true, 'soft 表达式违规只能告警，不得阻断');
+          assert(result.violations.some(v => v.violation_level === 'SOFT_WARNING'), 'soft 表达式违规应以 SOFT_WARNING 透出');
+        });
+      } finally {
+        for (const id of ruleIds) { try { exprSvc.delete(id); } catch (_) {} }
+        if (taskId !== null) { try { zdb.prepare('DELETE FROM analysis_tasks WHERE id = ?').run(taskId); } catch (_) {} }
+        try { zdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?,?)').run(fA, fB, fUnknown); } catch (_) {}
+      }
+    }
+  }
+
+  // ══ SMT4 V5.3 T4 放大报告导出（全离线、仅验证组装层）══════════════════════
+  section('SMT4 放大报告导出');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let scaleSvcT4 = null;
+    try { ({ scaleupService: scaleSvcT4 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+    if (!zdb || !scaleSvcT4) {
+      for (let _i = 0; _i < 3; _i++) skip('SMT4 依赖缺失');
+    } else {
+      const stampT4 = Date.now();
+      let projectIdT4 = null;
+      try {
+        const project = scaleSvcT4.createProject({ name: 'SMT4 放大报告项目 ' + stampT4 });
+        projectIdT4 = project.id;
+        scaleSvcT4.upsertLevel({ project_id: project.id, level: 'lab', scale_basis: { volume_m3: 1 } });
+        scaleSvcT4.upsertLevel({ project_id: project.id, level: 'prod', scale_basis: { volume_m3: 8 } });
+        const insertRun = zdb.prepare(`INSERT INTO scaleup_runs
+          (project_id, from_level, to_level, scale_ratio, predict_json, risk_json, econ_json, ood, basis_task_id, model_version, ci_k_used, extrapolation_limit_used)
+          VALUES (?, 'lab', 'prod', 8, ?, ?, ?, 1, 101, 'smt4-model', 0.5, 10)`);
+        const predict = JSON.stringify({ smt4_yield: { mean: 80, ci_low: 75, ci_high: 85 }, smt4_purity: { mean: 99, ci_low: 98, ci_high: 100 } });
+        const risk = JSON.stringify({ equipment_risks: [{ field_code: 'smt4_pressure', kind: 'edge_pressure', severity: 'critical', ref: 'SMT4-R01', match: 'node_bound', unit_normalized: true, note: '已归一到 base 单位后定位到所属设备' }], warnings: [] });
+        const econ = JSON.stringify({ current_margin: 12, annualized_margin_delta: 3, roi: 0.25, paybackHint: 'SMT4 回收期提示', warnings: [] });
+        const runWithoutActual = Number(insertRun.run(project.id, predict, risk, econ).lastInsertRowid);
+        const runWithActual = Number(insertRun.run(project.id, predict, risk, econ).lastInsertRowid);
+        zdb.prepare("UPDATE scaleup_runs SET actual_json=?, verified_at=datetime('now') WHERE id=?").run(JSON.stringify({ smt4_yield: { value: 82, measured_at: '2026-07-12', source_task_id: 202 }, smt4_purity: { value: 101, measured_at: '2026-07-12', source_task_id: 202 } }), runWithActual);
+
+        await t('SMT4-1 未回录 run 仍产出七个章节键、免责声明和设备定位说明', () => {
+          const report = scaleSvcT4.buildFeasibilityReport(runWithoutActual);
+          const keys = Object.keys(report.sections);
+          assertEq(keys.length, 7, '报告必须保留七个章节键');
+          for (const key of ['basic_information_and_provenance', 'prediction_results', 'equipment_risks', 'economic_estimate', 'pi_similarity_and_topology_difference', 'actual_comparison', 'conclusion_and_limitations']) assert(keys.includes(key), `应包含 ${key}`);
+          assert(report.disclaimer.includes('本报告基于模型推演生成') || report.disclaimer.includes('This report is generated from model simulation'), '免责声明必须存在');
+          assert(report.html.includes(report.disclaimer), '免责声明必须写入 HTML 页脚');
+          assert(report.html.includes('node_bound') && (report.html.includes('Normalized') || report.html.includes('已归一')), '风险清单应保留匹配方式及单位归一标注');
+        });
+
+        await t('SMT4-2 已回录 run 产出预测与实测对比，并计算 CI 命中', () => {
+          const report = scaleSvcT4.buildFeasibilityReport(runWithActual);
+          const actual = report.sections.actual_comparison;
+          assertEq(actual.available, true, '已回录 run 应标记 available');
+          const rows = actual.entries;
+          assert(Array.isArray(rows), '实测章节应含 entries');
+          const hit = rows.find((row) => row.field_code === 'smt4_yield');
+          const miss = rows.find((row) => row.field_code === 'smt4_purity');
+          assertEq(hit.ci_hit, true, '82 应命中 [75,85]');
+          assertEq(miss.ci_hit, false, '101 不应命中 [98,100]');
+        });
+
+        await t('SMT4-3 IPC 与 preload 暴露报告组装通道，仍复用通用 PDF/Word 导出', () => {
+          const ipcSource = fs.readFileSync(path.join(R, 'src/main/ipc/scaleup.ts'), 'utf8');
+          const preloadSource = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
+          assert(ipcSource.includes("ipcMain.handle('scaleup:exportFeasibilityReport'"), '应注册 scaleup:exportFeasibilityReport');
+          assert(ipcSource.includes('_ctx.requireAuth()') && ipcSource.includes("ipcErr('EXPORT_REPORT_FAILED'"), '报告 IPC 应具备鉴权与专用错误码');
+          assert(preloadSource.includes('exportFeasibilityReport: (runId: number)'), 'preload 应暴露 exportFeasibilityReport(runId)');
+          assert(preloadSource.includes('report:exportPdf') && preloadSource.includes('report:exportDoc'), '既有 PDF/Word 导出通道必须保留');
+        });
+      } finally {
+        if (projectIdT4 !== null) {
+          try { zdb.prepare('DELETE FROM scaleup_runs WHERE project_id=?').run(projectIdT4); } catch (_) {}
+          try { zdb.prepare('DELETE FROM scaleup_levels WHERE project_id=?').run(projectIdT4); } catch (_) {}
+          try { zdb.prepare('DELETE FROM scaleup_projects WHERE id=?').run(projectIdT4); } catch (_) {}
+        }
+      }
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

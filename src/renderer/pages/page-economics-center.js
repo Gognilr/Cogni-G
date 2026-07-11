@@ -1040,6 +1040,7 @@ function _econWhatIfResultHtml(data) {
   var predictedCount = Object.keys(data.predicted || {}).length;
   var warn = _econWarningsHtml(data.warnings || []);
   var ood = data.oodFlag ? (window.renderOODBanner ? window.renderOODBanner('out_of_dist') : '') : '';
+  var ruleCheck = _econWhatIfRuleCheckHtml(data.ruleCheck);
 
   // 基线 vs 新方案对比（当 baseEcon 和 newEcon 都有时展示）
   var compareHtml = '';
@@ -1084,8 +1085,23 @@ function _econWhatIfResultHtml(data) {
         '<th>' + t('字段编码') + '</th><th style="text-align:right">' + t('预测值') + '</th><th style="text-align:right">' + t('变化量') + '</th>' +
       '</tr></thead><tbody>' + _econWhatIfPredRows(data.predicted || {}, data.deltaYield || {}) + '</tbody></table></div>' +
     '</div>' +
+    ruleCheck +
     _econCarbonLinkCard(data.deltaEnergyCost, data.deltaProfit, currency) +
     restoreBtn + warn;
+}
+
+function _econWhatIfRuleCheckHtml(ruleCheck) {
+  if (!ruleCheck || !Array.isArray(ruleCheck.violations) || !ruleCheck.violations.length) return '';
+  var rows = ruleCheck.violations.map(function (v) {
+    var hard = v.violation_level === 'HARD_VIOLATION';
+    return '<div style="display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
+      '<span class="gw-tag ' + (hard ? 'danger' : 'warning') + '">' + escapeHtml(hard ? t('硬约束') : t('软约束警告')) + '</span>' +
+      '<span style="font-size:calc(12px * var(--font-scale));line-height:1.5">' + escapeHtml(String(v.rule_description || '')) + '</span>' +
+    '</div>';
+  }).join('');
+  return '<div style="border:1px solid var(--warning);border-radius:6px;padding:12px;background:var(--bg-secondary);margin-top:16px">' +
+    '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('表达式约束')) + '</div>' + rows +
+  '</div>';
 }
 
 function _econCarbonLinkCard(deltaEnergy, deltaProfit, currency) {
