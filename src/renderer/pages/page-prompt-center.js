@@ -173,7 +173,7 @@ function renderPromptTemplateDetail() {
           (winRateHtml ? '<div style="margin-top:2px">' + winRateHtml + '</div>' : '') +
         '</div>' +
         '<div class="version-actions">' +
-          (t.active_version_no !== v.version_no ? '<button class="btn btn-outline btn-xs" onclick="activatePromptVersion(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('激活') + '</button>' : '<span class="tag tag-success" style="font-size:9px">' + window.t('当前') + '</span>') +
+          (t.active_version_no !== v.version_no ? '<button class="btn btn-outline btn-xs" onclick="activatePromptVersion(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('激活') + '</button>' : '<span class="tag tag-success" style="font-size:calc(9px * var(--font-scale))">' + window.t('当前') + '</span>') +
           '<button class="btn btn-outline btn-xs" onclick="viewPromptVersionDetail(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('查看') + '</button>' +
         '</div>' +
       '</div>';
@@ -502,4 +502,3 @@ window.domainBlockClear = async function() {
   if (!ta) return;
   ta.value = '';
 };
-

@@ -39,8 +39,8 @@
   function _buildHtml(status, fingerprint) {
     var tierLabel = _tierLabel(status.tier);
     var statusColor = status.valid
-      ? (status.in_grace_period ? 'var(--warning, #FFD600)' : 'var(--success, #00E676)')
-      : 'var(--danger, #D50000)';
+      ? (status.in_grace_period ? 'var(--warning, var(--color-legacy-ffd600))' : 'var(--success, var(--color-legacy-00e676))')
+      : 'var(--danger, var(--color-legacy-d50000))';
     var statusText = status.valid
       ? (status.in_grace_period ? t('宽限期内') : t('有效'))
       : (status.tier ? t('已过期') : t('未导入'));
@@ -49,9 +49,9 @@
     if (status.days_remaining !== null) {
       var days = status.days_remaining;
       if (days < 0) {
-        daysHtml = '<span style="color:var(--warning,#FFD600)">' + t('已过期 {n} 天（宽限期内）', { n: Math.abs(days) }) + '</span>';
+        daysHtml = '<span style="color:var(--warning,var(--color-legacy-ffd600))">' + t('已过期 {n} 天（宽限期内）', { n: Math.abs(days) }) + '</span>';
       } else if (days <= 7) {
-        daysHtml = '<span style="color:var(--warning,#FFD600)">' + t('{n} 天后到期', { n: days }) + '</span>';
+        daysHtml = '<span style="color:var(--warning,var(--color-legacy-ffd600))">' + t('{n} 天后到期', { n: days }) + '</span>';
       } else {
         daysHtml = '<span>' + t('{n} 天后到期', { n: days }) + '</span>';
       }
@@ -104,9 +104,9 @@
       '<table style="width:100%;border-collapse:collapse;font-size:calc(12px * var(--font-scale));margin-top:12px">',
       '  <thead><tr>',
       '    <th style="text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);color:var(--text-secondary)">' + t('功能') + '</th>',
-      '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:#94a3b8">' + t('标准版') + '</th>',
-      '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:#60a5fa">' + t('企业版') + '</th>',
-      '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:#a78bfa">' + t('旗舰版') + '</th>',
+      '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:var(--color-legacy-94a3b8)">' + t('标准版') + '</th>',
+      '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:var(--color-legacy-60a5fa)">' + t('企业版') + '</th>',
+      '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:var(--color-legacy-a78bfa)">' + t('旗舰版') + '</th>',
       '  </tr></thead><tbody>',
     ];
     var featureRows = [
@@ -124,8 +124,8 @@
       var active = status.tier;
       var hl = function(tier, yes) {
         var isActive = active === tier;
-        var val = yes ? icon('check', { size: 14, color: isActive ? 'var(--success,#00E676)' : 'currentColor' }) : '<span style="color:var(--text-muted)">—</span>';
-        return '<td style="text-align:center;padding:5px 10px;' + (isActive && yes ? 'color:var(--success,#00E676);font-weight:700' : yes ? '' : 'color:var(--text-muted)') + '">' + val + '</td>';
+        var val = yes ? icon('check', { size: 14, color: isActive ? 'var(--success,var(--color-legacy-00e676))' : 'currentColor' }) : '<span style="color:var(--text-muted)">—</span>';
+        return '<td style="text-align:center;padding:5px 10px;' + (isActive && yes ? 'color:var(--success,var(--color-legacy-00e676));font-weight:700' : yes ? '' : 'color:var(--text-muted)') + '">' + val + '</td>';
       };
       tierTable.push('<tr><td style="padding:5px 10px;color:var(--text-primary)">' + escapeHtml(name) + '</td>' + hl('standard', s) + hl('enterprise', e) + hl('flagship', f) + '</tr>');
     });
@@ -135,7 +135,7 @@
     var statusCard = status.tier ? [
       '<div class="data-panel" style="border:2px solid ' + statusColor + ';background:linear-gradient(135deg,rgba(0,230,118,0.06),transparent)">',
       '  <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">',
-      '    <div style="font-size:26px">' + icon('check', { size: 26, color: 'var(--success,#00E676)' }) + '</div>',
+      '    <div style="font-size:calc(26px * var(--font-scale))">' + icon('check', { size: 26, color: 'var(--success,var(--color-legacy-00e676))' }) + '</div>',
       '    <div style="flex:1;min-width:0">',
       '      <div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:' + statusColor + '">' + escapeHtml(tierLabel) + ' · ' + t('已激活') + '</div>',
       '      <div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-top:2px">' + t('被授权方：') + escapeHtml(status.licensee || '—') + ' &nbsp;|&nbsp; ' + t('到期：') + escapeHtml((status.expires_at || '').slice(0,10)) + (daysHtml ? ' &nbsp;(' + daysHtml + ')' : '') + '</div>',
@@ -145,9 +145,9 @@
       errorHtml,
       '</div>',
     ].join('') : [
-      '<div class="data-panel" style="border:2px solid var(--text-muted);background:var(--bg-tertiary,#2A3340)">',
+      '<div class="data-panel" style="border:2px solid var(--text-muted);background:var(--bg-tertiary,var(--color-legacy-2a3340))">',
       '  <div style="display:flex;align-items:center;gap:16px">',
-      '    <div style="font-size:26px">' + icon('lock', { size: 26 }) + '</div>',
+      '    <div style="font-size:calc(26px * var(--font-scale))">' + icon('lock', { size: 26 }) + '</div>',
       '    <div>',
       '      <div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:var(--text-muted)">' + t('未激活') + '</div>',
       '      <div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-top:2px">' + t('请导入许可证文件以激活系统功能') + '</div>',
@@ -187,7 +187,7 @@
       '<div class="data-panel">',
       '  <div class="data-panel-head"><span class="data-panel-title">' + t('机器指纹') + '</span></div>',
       '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">',
-      '    <code id="machineFingerprint" style="font-family:monospace;font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary,#2A3340);padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' + escapeHtml(fingerprint) + '</code>',
+      '    <code id="machineFingerprint" style="font-family:monospace;font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary,var(--color-legacy-2a3340));padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' + escapeHtml(fingerprint) + '</code>',
       '    <button class="btn btn-secondary btn-sm" onclick="copyMachineFingerprint()" style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
       '  </div>',
       '  <div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + t('提供给许可证颁发方以绑定机器授权') + '</div>',
@@ -197,7 +197,7 @@
       '<div class="data-panel">',
       '  <div class="data-panel-head"><span class="data-panel-title">' + (status.tier ? t('更新/替换许可证') : t('激活许可证')) + '</span></div>',
       !status.tier ? [
-        '  <div style="background:var(--bg-tertiary,#2A3340);border-radius:8px;padding:12px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">',
+        '  <div style="background:var(--bg-tertiary,var(--color-legacy-2a3340));border-radius:8px;padding:12px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));line-height:1.8;color:var(--text-secondary)">',
         '    <div style="font-weight:600;color:var(--text-primary);margin-bottom:6px">' + t('激活步骤') + '</div>',
         '    <div>' + t('① 联系许可证颁发方，提供下方机器指纹') + '</div>',
         '    <div>' + t('② 收到许可证 JSON 后粘贴至下方') + '</div>',
@@ -206,7 +206,7 @@
       ].join('') : '',
       '  <textarea id="licenseJsonInput" rows="3" placeholder=\'{"payload":"...","signature":"..."}\'',
       '    style="width:100%;box-sizing:border-box;font-family:monospace;font-size:calc(11px * var(--font-scale));resize:vertical;',
-      '      background:var(--bg-tertiary,#2A3340);color:var(--text-primary);border:1px solid var(--border);',
+      '      background:var(--bg-tertiary,var(--color-legacy-2a3340));color:var(--text-primary);border:1px solid var(--border);',
       '      border-radius:6px;padding:8px;margin-bottom:8px"></textarea>',
       '  <div style="display:flex;gap:8px">',
       '    <button class="btn btn-primary btn-sm" onclick="importLicense()">' + t('验证并导入') + '</button>',
@@ -233,11 +233,11 @@
 
       // 吊销
       (status.tier ? [
-        '<div class="data-panel" style="border-color:var(--danger,#D50000)">',
-        '  <div class="data-panel-head"><span class="data-panel-title" style="color:var(--danger,#D50000)">' + t('吊销许可证') + '</span></div>',
+        '<div class="data-panel" style="border-color:var(--danger,var(--color-legacy-d50000))">',
+        '  <div class="data-panel-head"><span class="data-panel-title" style="color:var(--danger,var(--color-legacy-d50000))">' + t('吊销许可证') + '</span></div>',
         '  <div class="data-panel-body">',   // #B3-3：套带 14px 内边距的正文容器，避免文字/按钮贴左框
         '    <div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' + t('吊销后立即失去许可证功能，已有数据不受影响。') + '</div>',
-        '    <button class="btn btn-sm" style="background:var(--danger,#D50000);color:#fff" onclick="revokeLicense()">' + t('吊销当前许可证') + '</button>',
+        '    <button class="btn btn-sm" style="background:var(--danger,var(--color-legacy-d50000));color:var(--color-legacy-fff)" onclick="revokeLicense()">' + t('吊销当前许可证') + '</button>',
         '  </div>',
         '</div>',
       ].join('') : ''),
@@ -284,7 +284,7 @@
 
     var jsonText = (input.value || '').trim();
     if (!jsonText) {
-      resultEl.innerHTML = '<span style="color:var(--danger,#D50000)">' + t('请先粘贴许可证 JSON 文本') + '</span>';
+      resultEl.innerHTML = '<span style="color:var(--danger,var(--color-legacy-d50000))">' + t('请先粘贴许可证 JSON 文本') + '</span>';
       return;
     }
 
@@ -293,7 +293,7 @@
       var res = await window.api.license.import(jsonText);
       if (res && res.ok) {
         var s = res.status;
-        resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--success,#00E676)">' + icon('check', { size: 14, color: 'var(--success,#00E676)' }) + t('导入成功！版本：') +
+        resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--success,var(--color-legacy-00e676))">' + icon('check', { size: 14, color: 'var(--success,var(--color-legacy-00e676))' }) + t('导入成功！版本：') +
           escapeHtml(_tierLabel(s.tier)) + t('，到期：') + escapeHtml(s.expires_at || '—') + '</span>';
         showToast(t('许可证导入成功'), 'success');
         // H3：刷新许可证缓存 + 显隐 + 状态栏（单一入口，回退旧状态栏刷新）
@@ -302,10 +302,10 @@
         setTimeout(function () { window.renderLicenseCenter(); }, 800);
       } else {
         var errMsg = (res && res.error) ? res.error : t('未知错误');
-        resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger,#D50000)">' + icon('alert', { size: 14, color: 'var(--danger,#D50000)' }) + escapeHtml(errMsg) + '</span>';
+        resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger,var(--color-legacy-d50000))">' + icon('alert', { size: 14, color: 'var(--danger,var(--color-legacy-d50000))' }) + escapeHtml(errMsg) + '</span>';
       }
     } catch (e) {
-      resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger,#D50000)">' + icon('alert', { size: 14, color: 'var(--danger,#D50000)' }) + escapeHtml(String(e)) + '</span>';
+      resultEl.innerHTML = '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger,var(--color-legacy-d50000))">' + icon('alert', { size: 14, color: 'var(--danger,var(--color-legacy-d50000))' }) + escapeHtml(String(e)) + '</span>';
     }
   };
 
@@ -342,7 +342,7 @@
       t('确认吊销许可证'),
       '<div style="font-size:calc(13px * var(--font-scale));line-height:1.7;color:var(--text-primary)">' + t('吊销后将<b>立即</b>失去所有许可证权限，已有数据不受影响。') + '<br>' + t('确定继续吊销？') + '</div>',
       '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn" style="background:var(--danger,#D50000);color:#fff;margin-left:8px" onclick="window._doRevokeLicense()">' + t('确认吊销') + '</button>'
+      '<button class="btn" style="background:var(--danger,var(--color-legacy-d50000));color:var(--color-legacy-fff);margin-left:8px" onclick="window._doRevokeLicense()">' + t('确认吊销') + '</button>'
     );
     window._doRevokeLicense = async function() {
       closeModal();
@@ -380,7 +380,7 @@
       var json = JSON.stringify(payload, null, 2);
       resultEl.innerHTML =
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' + t('将以下报文发送给许可证颁发方：') + '</div>' +
-        '<pre style="background:var(--bg-tertiary,#2A3340);border-radius:6px;padding:10px;font-size:calc(11px * var(--font-scale));' +
+        '<pre style="background:var(--bg-tertiary,var(--color-legacy-2a3340));border-radius:6px;padding:10px;font-size:calc(11px * var(--font-scale));' +
           'white-space:pre-wrap;word-break:break-all;max-height:160px;overflow-y:auto">' +
           escapeHtml(json) + '</pre>' +
         '<button class="btn btn-secondary btn-sm" onclick="_copyUpgradeRequest()" style="margin-top:6px">' + t('复制报文') + '</button>';
@@ -409,7 +409,7 @@
       '<div style="margin-bottom:8px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('将许可证 JSON 文本粘贴至此处：') + '</div>' +
       '<textarea id="licenseJsonInput" rows="6" placeholder=\'{"payload":"...","signature":"..."}\'' +
         ' style="width:100%;box-sizing:border-box;font-family:monospace;font-size:calc(12px * var(--font-scale));resize:vertical;' +
-        'background:var(--bg-tertiary,#2A3340);color:var(--text-primary);border:1px solid var(--border);' +
+        'background:var(--bg-tertiary,var(--color-legacy-2a3340));color:var(--text-primary);border:1px solid var(--border);' +
         'border-radius:6px;padding:8px"></textarea>' +
       '<div style="display:flex;gap:8px;margin-top:8px">' +
         '<button class="btn btn-secondary btn-sm" onclick="loadLicenseFromFile()">' + t('从文件加载') + '</button>' +

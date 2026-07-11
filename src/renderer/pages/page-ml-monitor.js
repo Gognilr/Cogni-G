@@ -1065,12 +1065,12 @@ window.mlLoadClusterInfo = async function() {
     var maxCount = Math.max.apply(null, counts.length ? counts : [1]);
     var html = '<div style="display:flex;align-items:center;gap:16px;margin-bottom:14px;padding:10px 14px;background:var(--bg-secondary);border-radius:var(--radius-sm)">' +
       '<div style="text-align:center">' +
-        '<div style="font-size:28px;font-weight:700;color:var(--accent)">' + n + '</div>' +
+        '<div style="font-size:calc(28px * var(--font-scale));font-weight:700;color:var(--accent)">' + n + '</div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('工况簇数') + '</div>' +
       '</div>' +
       '<div style="width:1px;height:40px;background:var(--border)"></div>' +
       '<div style="text-align:center">' +
-        '<div style="font-size:20px;font-weight:600;color:var(--text-primary)">' + info.current_sample_count + '</div>' +
+        '<div style="font-size:calc(20px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + info.current_sample_count + '</div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('总样本数') + '</div>' +
       '</div>' +
       '<div style="width:1px;height:40px;background:var(--border)"></div>' +
@@ -1086,7 +1086,7 @@ window.mlLoadClusterInfo = async function() {
       var cnt = counts[i] || 0;
       var pct = totalSamples > 0 ? Math.round((cnt / totalSamples) * 100) : 0;
       var barW = maxCount > 0 ? Math.round((cnt / maxCount) * 100) : 0;
-      var clusterColors = ['#10B981','#3B82F6','#F59E0B','#EC4899','#8B5CF6','#06B6D4','#84CC16','#F97316'];
+      var clusterColors = ['var(--color-legacy-10b981)','var(--color-legacy-3b82f6)','var(--color-legacy-f59e0b)','var(--color-legacy-ec4899)','var(--color-legacy-8b5cf6)','var(--color-legacy-06b6d4)','var(--color-legacy-84cc16)','var(--color-legacy-f97316)'];
       var col = clusterColors[i % clusterColors.length];
       html += '<div style="display:flex;align-items:center;gap:10px">' +
         '<div style="width:56px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);flex-shrink:0">' + t('簇 #{i}', { i: i }) + '</div>' +
@@ -2009,10 +2009,10 @@ window.mlRefreshSampleClassStats = async function() {
       var pct = total > 0 ? Math.round((count / total) * 100) : 0;
       html += '<div style="border:1px solid var(--border);border-left:4px solid ' + m.color + ';border-radius:8px;padding:14px">' +
         '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
-          '<span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:' + m.color + ';color:#000;font-weight:700;font-size:calc(13px * var(--font-scale))">' + cls + '</span>' +
+          '<span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:' + m.color + ';color:var(--color-legacy-000);font-weight:700;font-size:calc(13px * var(--font-scale))">' + cls + '</span>' +
           '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + m.name + '</span>' +
         '</div>' +
-        '<div style="font-size:26px;font-weight:700;font-family:var(--font-mono);color:' + m.color + '">' + count +
+        '<div style="font-size:calc(26px * var(--font-scale));font-weight:700;font-family:var(--font-mono);color:' + m.color + '">' + count +
           '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);font-weight:400;margin-left:4px">' + t('条 · {pct}%', { pct: pct }) + '</span></div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + t('平均权重') + ' <b style="font-family:var(--font-mono)">' + avgW + '</b></div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px;line-height:1.5">' + m.desc + '</div>' +
@@ -2371,9 +2371,9 @@ function _buildReverseResultHtml(res) {
 
 // ── P3-T6: Pareto 三列对比卡片 ───────────────────────────────────────────────
 var _PARETO_CFG = {
-  conservative: { icon: icon('shield'), label: '保守方案', color: '#00B4D8', border: 'rgba(0,180,216,0.4)', desc: '低风险、稳健收益，适合常规操作' },
-  balanced:     { icon: icon('scale'), label: '平衡方案', color: '#00E676', border: 'rgba(0,230,118,0.4)', desc: '收益与风险均衡，综合最优' },
-  aggressive:   { icon: icon('rocket'), label: '激进方案', color: '#FFD600', border: 'rgba(255,214,0,0.4)', desc: '追求最高收益，执行难度较大' },
+  conservative: { icon: icon('shield'), label: '保守方案', color: 'var(--color-legacy-00b4d8)', border: 'rgba(0,180,216,0.4)', desc: '低风险、稳健收益，适合常规操作' },
+  balanced:     { icon: icon('scale'), label: '平衡方案', color: 'var(--color-legacy-00e676)', border: 'rgba(0,230,118,0.4)', desc: '收益与风险均衡，综合最优' },
+  aggressive:   { icon: icon('rocket'), label: '激进方案', color: 'var(--color-legacy-ffd600)', border: 'rgba(255,214,0,0.4)', desc: '追求最高收益，执行难度较大' },
 };
 function _paretoCfgT(cfg) {
   return { icon: cfg.icon, label: t(cfg.label), color: cfg.color, border: cfg.border, desc: t(cfg.desc) };
@@ -2393,7 +2393,7 @@ function _buildParetoCardsHtml(solutions) {
     var complexVal = sol.execution_complexity || 0;
     var stars = Math.round(complexVal * 5);
     var starsHtml = '★'.repeat(stars) + '☆'.repeat(5 - stars);
-    var starsColor = stars <= 2 ? '#00E676' : (stars <= 3 ? '#FFD600' : '#D50000');
+    var starsColor = stars <= 2 ? 'var(--color-legacy-00e676)' : (stars <= 3 ? 'var(--color-legacy-ffd600)' : 'var(--color-legacy-d50000)');
     var convergeBadge = sol.converged
       ? '<span style="font-size:calc(10px * var(--font-scale));background:rgba(16,185,129,0.15);color:var(--success,#00E676);padding:1px 6px;border-radius:8px">' + t('已收敛') + '</span>'
       : '<span style="font-size:calc(10px * var(--font-scale));background:rgba(245,158,11,0.15);color:var(--warning,#FFD600);padding:1px 6px;border-radius:8px">' + t('未完全收敛') + '</span>';
@@ -2405,7 +2405,7 @@ function _buildParetoCardsHtml(solutions) {
     var recs = (sol.feature_recommendations || []).filter(function(r) { return !r.is_fixed; }).slice(0, 5);
     var recsHtml = recs.length ? recs.map(function(r) {
       var devSign = r.deviation_from_baseline > 0 ? '+' : '';
-      var devColor = Math.abs(r.deviation_from_baseline) > 0.5 ? '#FFD600' : '#00E676';
+      var devColor = Math.abs(r.deviation_from_baseline) > 0.5 ? 'var(--color-legacy-ffd600)' : 'var(--color-legacy-00e676)';
       return '<div style="display:flex;justify-content:space-between;align-items:baseline;' +
         'font-size:calc(11px * var(--font-scale));padding:3px 0;border-bottom:1px solid var(--border)">' +
         '<span style="color:var(--text-secondary);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escapeHtml(r.feature || '') + '">' +
@@ -2442,10 +2442,10 @@ function _buildParetoCardsHtml(solutions) {
         '<div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px">' +
             '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('执行风险') + '</span>' +
-            '<span style="font-size:calc(13px * var(--font-scale));font-weight:700;color:' + (riskPct < 30 ? '#00E676' : riskPct < 60 ? '#FFD600' : '#D50000') + '">' + riskPct + '%</span>' +
+            '<span style="font-size:calc(13px * var(--font-scale));font-weight:700;color:' + (riskPct < 30 ? 'var(--color-legacy-00e676)' : riskPct < 60 ? 'var(--color-legacy-ffd600)' : 'var(--color-legacy-d50000)') + '">' + riskPct + '%</span>' +
           '</div>' +
           '<div style="height:5px;background:var(--bg-tertiary);border-radius:3px;overflow:hidden">' +
-            '<div style="width:' + riskPct + '%;height:100%;background:' + (riskPct < 30 ? '#00E676' : riskPct < 60 ? '#FFD600' : '#D50000') + ';border-radius:3px"></div>' +
+            '<div style="width:' + riskPct + '%;height:100%;background:' + (riskPct < 30 ? 'var(--color-legacy-00e676)' : riskPct < 60 ? 'var(--color-legacy-ffd600)' : 'var(--color-legacy-d50000)') + ';border-radius:3px"></div>' +
           '</div>' +
         '</div>' +
         // 执行难度星级
@@ -2528,11 +2528,11 @@ function _buildPredictAtOptimumTable(predictedAtOptimum, targetRequested, interv
 function _buildOodLed(oodStatus) {
   // 兼容两种写法：live ML 返回缩写（in_dist/out_of_dist），种子/存储预测用全名（in_distribution/out_of_distribution）。
   var cfg = {
-    'in_dist':             { color: '#00E676', label: '训练范围内',   anim: '' },
-    'in_distribution':     { color: '#00E676', label: '训练范围内',   anim: '' },
-    'near_boundary':       { color: '#FFD600', label: '接近训练边界', anim: 'animation:oodPulse 1.2s ease-in-out infinite;' },
-    'out_of_dist':         { color: '#D50000', label: '超出训练范围', anim: 'animation:oodPulse 0.8s ease-in-out infinite;' },
-    'out_of_distribution': { color: '#D50000', label: '超出训练范围', anim: 'animation:oodPulse 0.8s ease-in-out infinite;' },
+    'in_dist':             { color: 'var(--color-legacy-00e676)', label: '训练范围内',   anim: '' },
+    'in_distribution':     { color: 'var(--color-legacy-00e676)', label: '训练范围内',   anim: '' },
+    'near_boundary':       { color: 'var(--color-legacy-ffd600)', label: '接近训练边界', anim: 'animation:oodPulse 1.2s ease-in-out infinite;' },
+    'out_of_dist':         { color: 'var(--color-legacy-d50000)', label: '超出训练范围', anim: 'animation:oodPulse 0.8s ease-in-out infinite;' },
+    'out_of_distribution': { color: 'var(--color-legacy-d50000)', label: '超出训练范围', anim: 'animation:oodPulse 0.8s ease-in-out infinite;' },
   };
   var _raw = cfg[oodStatus] || { color: 'var(--text-muted)', label: oodStatus || t('未知'), anim: '' };
   var c = { color: _raw.color, label: t(_raw.label), anim: _raw.anim };
@@ -2597,7 +2597,7 @@ function _buildMspcSection(m) {
 function _buildConfidenceBar(score) {
   if (score === null || score === undefined || isNaN(score)) return '<span style="color:var(--text-muted)">—</span>';
   var pct = Math.round(score * 100);
-  var color = score >= 0.7 ? '#00E676' : (score >= 0.4 ? '#FFD600' : '#D50000');
+  var color = score >= 0.7 ? 'var(--color-legacy-00e676)' : (score >= 0.4 ? 'var(--color-legacy-ffd600)' : 'var(--color-legacy-d50000)');
   return '<div style="display:inline-flex;align-items:center;gap:8px;min-width:140px">' +
     '<div style="flex:1;height:6px;background:var(--bg-tertiary);border-radius:3px;overflow:hidden">' +
       '<div style="width:' + pct + '%;height:100%;background:' + color + ';border-radius:3px;transition:width 0.4s"></div>' +
@@ -2689,18 +2689,18 @@ function _buildTrustScoreSection(trustScore, breakdown) {
   // 数据多边形
   var vals = dims.map(function(d) { return Math.max(0, Math.min(1, parseFloat(breakdown[d.key] || 0))); });
   var valPts = vals.map(function(v, i) { var p = toXY(angles[i], R * Math.max(0.04, v)); return p.x + ',' + p.y; }).join(' ');
-  var fillPolygon = '<polygon points="' + valPts + '" fill="rgba(16,185,129,0.18)" stroke="#10B981" stroke-width="1.8" stroke-linejoin="round"/>';
+  var fillPolygon = '<polygon points="' + valPts + '" fill="rgba(16,185,129,0.18)" stroke="var(--color-legacy-10b981)" stroke-width="1.8" stroke-linejoin="round"/>';
 
   // 数据点
   var dots = vals.map(function(v, i) {
     var p = toXY(angles[i], R * Math.max(0.04, v));
-    return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.2" fill="#10B981"/>';
+    return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.2" fill="var(--color-legacy-10b981)"/>';
   }).join('');
 
   // 中心综合分
   var ts = parseFloat(trustScore) || 0;
   var tsPct = Math.round(ts * 100);
-  var tsColor = ts >= 0.7 ? '#10B981' : (ts >= 0.4 ? '#F59E0B' : '#E11D48');
+  var tsColor = ts >= 0.7 ? 'var(--color-legacy-10b981)' : (ts >= 0.4 ? 'var(--color-legacy-f59e0b)' : 'var(--color-legacy-e11d48)');
   var centerLabel = '<text x="' + cx + '" y="' + (cy - 3) + '" text-anchor="middle" font-size="15" font-weight="700" fill="' + tsColor + '">' + tsPct + '</text>' +
     '<text x="' + cx + '" y="' + (cy + 10) + '" text-anchor="middle" font-size="7.5" fill="var(--text-muted,#64748B)">TrustScore</text>';
 
@@ -2712,7 +2712,7 @@ function _buildTrustScoreSection(trustScore, breakdown) {
   var dimRows = dims.map(function(d, i) {
     var v = vals[i];
     var pct = Math.round(v * 100);
-    var barColor = v >= 0.7 ? '#10B981' : (v >= 0.4 ? '#F59E0B' : '#E11D48');
+    var barColor = v >= 0.7 ? 'var(--color-legacy-10b981)' : (v >= 0.4 ? 'var(--color-legacy-f59e0b)' : 'var(--color-legacy-e11d48)');
     return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">' +
       // #四.1②：标签列加宽到 84px（"训练范围适配"6 字在 54px 会折行压到进度条上）
       '<div style="flex:0 0 84px;font-size:calc(10px * var(--font-scale));color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + d.label + '">' + d.label + '</div>' +
@@ -2746,7 +2746,7 @@ function _buildShapBarSvg(topFeatures) {
   var rows = top3.map(function(f, i) {
     var contrib = parseFloat(f.contribution) || 0;
     var barW = Math.round(Math.abs(contrib) / maxAbs * barArea);
-    var color = contrib >= 0 ? '#D50000' : '#00E676';
+    var color = contrib >= 0 ? 'var(--color-legacy-d50000)' : 'var(--color-legacy-00e676)';
     // #33：特征代号映射为中文名（SVG <text> 用纯文本），完整名放 <title> 悬浮
     var fullName = _mlFieldText(f.feature, { unit: false });
     var label = fullName.slice(0, 8);
@@ -2838,9 +2838,9 @@ window.queryMLResult = async function() {
         ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">' +
           (predData.confidence_score !== undefined ? '<div class="detail-item"><div class="label">' + t('综合可信度') + '</div><div class="value">' + _buildConfidenceBar(predData.confidence_score) + '</div></div>' : '') +
           (predData.aleatoric_uncertainty !== undefined && predData.aleatoric_uncertainty !== null
-            ? '<div class="detail-item"><div class="label">' + t('偶然不确定性') + ' <small style="color:var(--text-secondary)">' + t('数据噪声') + '</small></div><div class="value">' + _buildUncertaintyBar(predData.aleatoric_uncertainty, '#64B5F6') + '</div></div>' : '') +
+            ? '<div class="detail-item"><div class="label">' + t('偶然不确定性') + ' <small style="color:var(--text-secondary)">' + t('数据噪声') + '</small></div><div class="value">' + _buildUncertaintyBar(predData.aleatoric_uncertainty, 'var(--color-legacy-64b5f6)') + '</div></div>' : '') +
           (predData.epistemic_uncertainty !== undefined && predData.epistemic_uncertainty !== null
-            ? '<div class="detail-item"><div class="label">' + t('认知不确定性') + ' <small style="color:var(--text-secondary)">' + t('模型知识缺口') + '</small></div><div class="value">' + _buildUncertaintyBar(predData.epistemic_uncertainty, '#FFD600') + '</div></div>' : '') +
+            ? '<div class="detail-item"><div class="label">' + t('认知不确定性') + ' <small style="color:var(--text-secondary)">' + t('模型知识缺口') + '</small></div><div class="value">' + _buildUncertaintyBar(predData.epistemic_uncertainty, 'var(--color-legacy-ffd600)') + '</div></div>' : '') +
         '</div>'
         : '');
     // ADV-1: 5 维 TrustScore 蜘蛛图并入概览面板
@@ -3027,7 +3027,7 @@ window.mlDagLoadStatus = async function() {
     try { fusionOn = (await window.api.setting.get('dag_topology_fusion_enabled')) === '1'; } catch (e) { /* 默认关 */ }
 
     // 进度条
-    var barColor = unlocked ? '#00E676' : (pct >= 60 ? '#FFD600' : 'var(--accent)');
+    var barColor = unlocked ? 'var(--color-legacy-00e676)' : (pct >= 60 ? 'var(--color-legacy-ffd600)' : 'var(--accent)');
     var progressBar =
       '<div style="background:var(--bg-tertiary);border-radius:6px;height:10px;margin:10px 0;overflow:hidden">' +
         '<div style="height:10px;width:' + pct + '%;background:' + barColor + ';border-radius:6px;transition:width 0.4s"></div>' +
@@ -3160,7 +3160,7 @@ function _buildDagResultHtml(data, bbnEdges) {
       '<div class="detail-item"><div class="label">' + t('分析变量') + '</div><div class="value" style="font-family:var(--font-mono)">' + nodes.length + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('PC 因果边') + '</div><div class="value" style="color:var(--success,#00E676);font-family:var(--font-mono)">' + causalCount + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('待定向边') + '</div><div class="value" style="color:var(--warning,#FFD600);font-family:var(--font-mono)">' + undeterCount + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + t('BBN 驳回边') + '</div><div class="value" style="color:#7C3AED;font-family:var(--font-mono)">' + bbnEdges.length + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('BBN 驳回边') + '</div><div class="value" style="color:var(--color-legacy-7c3aed);font-family:var(--font-mono)">' + bbnEdges.length + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('算法') + '</div><div class="value" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(data.algorithm || '-') + '</div></div>' +
     '</div>'
   });
@@ -3171,9 +3171,9 @@ function _buildDagResultHtml(data, bbnEdges) {
       title: t('因果图可视化'),
       icon: 'activity',
       actions: '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
-          '<span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="#00E676" stroke-width="2"/></svg> ' + t('PC 已定向因果边') + '</span>' +
-          '<span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="#FFD600" stroke-width="1.5" stroke-dasharray="4,3"/></svg> ' + t('PC 待定向边') + '</span>' +
-          '<span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="#7C3AED" stroke-width="2" stroke-dasharray="3,2"/></svg> ' + t('BBN 驳回驱动边') + '</span>' +
+          '<span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--color-legacy-00e676)" stroke-width="2"/></svg> ' + t('PC 已定向因果边') + '</span>' +
+          '<span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--color-legacy-ffd600)" stroke-width="1.5" stroke-dasharray="4,3"/></svg> ' + t('PC 待定向边') + '</span>' +
+          '<span><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--color-legacy-7c3aed)" stroke-width="2" stroke-dasharray="3,2"/></svg> ' + t('BBN 驳回驱动边') + '</span>' +
         '</div>',
       body: _buildDagSvg(nodes, edges, bbnEdges),
       flush: true
@@ -3218,7 +3218,7 @@ function _buildDagResultHtml(data, bbnEdges) {
   html += '</div></div>';  // close data-panel-body + data-panel
 
   // BBN 驳回驱动边列表
-  html += '<div class="data-panel"><div class="data-panel-head"><div class="data-panel-title" style="color:#7C3AED">' + icon('activity',{size:14,cls:'data-panel-title-icon'}) + t('BBN 驳回驱动边') + '</div>' +
+  html += '<div class="data-panel"><div class="data-panel-head"><div class="data-panel-title" style="color:var(--color-legacy-7c3aed)">' + icon('activity',{size:14,cls:'data-panel-title-icon'}) + t('BBN 驳回驱动边') + '</div>' +
     '<div class="data-panel-actions" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('每次专家驳回后 Laplace 平滑增量更新，体现"越用越像老总工"的因果积累') + '</div>' +
   '</div><div class="data-panel-body">';
   if (!bbnEdges.length) {
@@ -3235,7 +3235,7 @@ function _buildDagResultHtml(data, bbnEdges) {
       var pBar =
         '<div style="display:flex;align-items:center;gap:6px">' +
           '<div style="flex:1;height:6px;background:var(--bg-tertiary);border-radius:3px;overflow:hidden">' +
-            '<div style="height:6px;width:' + pPct + '%;background:#7C3AED;border-radius:3px"></div>' +
+            '<div style="height:6px;width:' + pPct + '%;background:var(--color-legacy-7c3aed);border-radius:3px"></div>' +
           '</div>' +
           '<span style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale));width:40px">' + (e.p_value || 0).toFixed(3) + '</span>' +
         '</div>';
@@ -3243,11 +3243,11 @@ function _buildDagResultHtml(data, bbnEdges) {
       var _cf = _mlResolveField(e.child);  var childLabel  = (_cf && _cf.name)  || e.child;
       var edgeTypeLabel = _bbnEdgeTypeLabels[e.edge_type] || escapeHtml(e.edge_type || 'inferred');
       html += '<tr>' +
-        '<td style="text-align:left;color:#7C3AED" title="' + escapeHtml(e.parent) + '">' + escapeHtml(parentLabel) + '</td>' +
+        '<td style="text-align:left;color:var(--color-legacy-7c3aed)" title="' + escapeHtml(e.parent) + '">' + escapeHtml(parentLabel) + '</td>' +
         '<td style="text-align:left" title="' + escapeHtml(e.child) + '">' + escapeHtml(childLabel) + '</td>' +
         '<td style="min-width:130px">' + pBar + '</td>' +
         '<td class="mono" style="text-align:center">' + (e.sample_count || 0) + '</td>' +
-        '<td><span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:4px;background:rgba(124,58,237,0.12);color:#7C3AED">' + edgeTypeLabel + '</span></td>' +
+        '<td><span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:4px;background:rgba(124,58,237,0.12);color:var(--color-legacy-7c3aed)">' + edgeTypeLabel + '</span></td>' +
       '</tr>';
     });
     html += '</tbody></table></div>';
@@ -3300,13 +3300,13 @@ function _buildDagSvg(nodes, edges, bbnEdges) {
   var defs =
     '<defs>' +
       '<marker id="arrowG" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">' +
-        '<path d="M0,0 L0,6 L8,3 z" fill="#00E676"/>' +
+        '<path d="M0,0 L0,6 L8,3 z" fill="var(--color-legacy-00e676)"/>' +
       '</marker>' +
       '<marker id="arrowY" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">' +
-        '<path d="M0,0 L0,6 L8,3 z" fill="#FFD600"/>' +
+        '<path d="M0,0 L0,6 L8,3 z" fill="var(--color-legacy-ffd600)"/>' +
       '</marker>' +
       '<marker id="arrowP" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">' +
-        '<path d="M0,0 L0,6 L8,3 z" fill="#7C3AED"/>' +
+        '<path d="M0,0 L0,6 L8,3 z" fill="var(--color-legacy-7c3aed)"/>' +
       '</marker>' +
     '</defs>';
 
@@ -3323,10 +3323,10 @@ function _buildDagSvg(nodes, edges, bbnEdges) {
     var x2 = p2.x - ux * (nodeR + 6), y2 = p2.y - uy * (nodeR + 6);
     if (edge.direction === 'causal') {
       edgesHtml += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"' +
-        ' stroke="#00E676" stroke-width="1.5" marker-end="url(#arrowG)" opacity="0.8"/>';
+        ' stroke="var(--color-legacy-00e676)" stroke-width="1.5" marker-end="url(#arrowG)" opacity="0.8"/>';
     } else {
       edgesHtml += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"' +
-        ' stroke="#FFD600" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowY)" opacity="0.6"/>';
+        ' stroke="var(--color-legacy-ffd600)" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#arrowY)" opacity="0.6"/>';
     }
   });
 
@@ -3344,7 +3344,7 @@ function _buildDagSvg(nodes, edges, bbnEdges) {
     var x2 = p2.x - ux * (nodeR + 6) + ox, y2 = p2.y - uy * (nodeR + 6) + oy;
     var sw = 1 + (be.p_value || 0.5) * 2;  // 线宽随概率变化（1~3px）
     edgesHtml += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"' +
-      ' stroke="#7C3AED" stroke-width="' + sw.toFixed(1) + '" stroke-dasharray="3,2" marker-end="url(#arrowP)" opacity="0.75">' +
+      ' stroke="var(--color-legacy-7c3aed)" stroke-width="' + sw.toFixed(1) + '" stroke-dasharray="3,2" marker-end="url(#arrowP)" opacity="0.75">' +
       '<title>BBN：' + escapeHtml(_mlFieldText(be.parent, { unit: false })) + ' → ' + escapeHtml(_mlFieldText(be.child, { unit: false })) + '  P=' + (be.p_value || 0).toFixed(3) + '  n=' + (be.sample_count || 0) + '</title>' +
     '</line>';
   });
@@ -3466,7 +3466,7 @@ window.mlLoadFeatureLineage = async function() {
             '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
               '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + _mlFieldLabel(r.feature_code, { unit: false }) + '</span>' +
               '<code style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(r.feature_code) + '</code>' +
-              '<span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:10px;background:' + srcColor + ';color:#fff">' + srcLabel + '</span>' +
+              '<span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:10px;background:' + srcColor + ';color:var(--color-legacy-fff)">' + srcLabel + '</span>' +
               (isActive ? '' : '<span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:10px;background:var(--bg-secondary);color:var(--text-muted)">' + t('已废弃') + '</span>') +
               '<span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:10px;background:var(--bg-secondary);color:var(--text-secondary)">' + escapeHtml(r.transformation || 'raw') + '</span>' +
             '</div>' +
@@ -3524,7 +3524,7 @@ window.mlLoadRagStatus = async function() {
   if (status) {
     html +=
       '<div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:14px;text-align:center">' +
-        '<div style="font-size:24px;font-weight:800;color:var(--primary)">' + (status.rule_count || 0) + '</div>' +
+        '<div style="font-size:calc(24px * var(--font-scale));font-weight:800;color:var(--primary)">' + (status.rule_count || 0) + '</div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('已嵌入规则') + '</div>' +
       '</div>' +
       '<div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:14px;text-align:center">' +
@@ -3554,9 +3554,9 @@ window.mlLoadRagStatus = async function() {
          [t('SFT 候选'), corpusStats.sft, t('已验证 {n}', {n: corpusStats.sft_validated})],
          [t('DPO 偏好'), corpusStats.dpo, t('已验证 {n}', {n: corpusStats.dpo_validated})]].map(function(c) {
           return '<div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:10px;text-align:center">' +
-            '<div style="font-size:18px;font-weight:700;color:var(--primary)">' + c[1] + '</div>' +
+            '<div style="font-size:calc(18px * var(--font-scale));font-weight:700;color:var(--primary)">' + c[1] + '</div>' +
             '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + c[0] + '</div>' +
-            (c[2] ? '<div style="font-size:9px;color:var(--text-secondary);margin-top:1px">' + c[2] + '</div>' : '') +
+            (c[2] ? '<div style="font-size:calc(9px * var(--font-scale));color:var(--text-secondary);margin-top:1px">' + c[2] + '</div>' : '') +
           '</div>';
         }).join('') +
       '</div>';
@@ -4209,7 +4209,7 @@ function _buildGainMatrixTabHtml() {
       '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:rgba(34,197,94,0.25);border:1px solid rgba(34,197,94,0.5);display:inline-block;border-radius:2px"></span> ' + t('正增益（调升→目标升）') + '</span>' +
       '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:rgba(239,68,68,0.25);border:1px solid rgba(239,68,68,0.5);display:inline-block;border-radius:2px"></span> ' + t('负增益（调升→目标降）') + '</span>' +
       '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:var(--bg-tertiary);border:1px solid var(--border);display:inline-block;border-radius:2px"></span> ' + t('≈0（可忽略）') + '</span>' +
-      '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;border:2px solid #f59e0b;display:inline-block;border-radius:2px"></span> ' + t('与单调约束冲突') + '</span>' +
+      '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;border:2px solid var(--color-legacy-f59e0b);display:inline-block;border-radius:2px"></span> ' + t('与单调约束冲突') + '</span>' +
     '</div>' +
 
     // 矩阵展示区
@@ -4331,7 +4331,7 @@ function _renderGainMatrix(r) {
     var cells = '<td style="padding:6px 10px;white-space:nowrap;position:sticky;left:0;background:var(--bg-secondary);z-index:1;font-size:calc(11px * var(--font-scale))" title="' + escapeHtml(p.fieldCode) + '">' +
       '<div style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))">' + escapeHtml(p.fieldCode) + '</div>' +
       '<div style="color:var(--text-muted);font-size:calc(10px * var(--font-scale))">' + escapeHtml(p.fieldName) + (p.unit ? ' (' + escapeHtml(p.unit) + ')' : '') + '</div>' +
-      (p.shapSign !== null ? '<div style="font-size:9px;color:var(--text-muted)">SHAP: ' + (p.shapSign > 0 ? '↑' : '↓') + '</div>' : '') +
+      (p.shapSign !== null ? '<div style="font-size:calc(9px * var(--font-scale));color:var(--text-muted)">SHAP: ' + (p.shapSign > 0 ? '↑' : '↓') + '</div>' : '') +
     '</td>';
 
     targets.forEach(function(tc) {
@@ -4360,7 +4360,7 @@ function _renderGainMatrix(r) {
         if (!isNearZero && typeof monoDir === 'number' && monoDir !== 0) {
           var gainSign = g > 0 ? 1 : -1;
           if (gainSign !== (monoDir > 0 ? 1 : -1)) {
-            borderStyle = '2px solid #f59e0b';
+            borderStyle = '2px solid var(--color-legacy-f59e0b)';
             title = t('数据增益与配置约束方向冲突（配置：{cfg}，实际：{act}）', { cfg: (monoDir > 0 ? t('正向') : t('负向')), act: (g > 0 ? t('正') : t('负')) });
           }
         }
@@ -4370,7 +4370,7 @@ function _renderGainMatrix(r) {
           if (gSign !== p.shapSign) {
             var shapConflict = t('增益方向与影响方向不一致（影响方向: {shap}，增益: {gain}）', { shap: (p.shapSign > 0 ? '↑' : '↓'), gain: (g > 0 ? '+' : '-') });
             if (title) { title += '；' + shapConflict; } else { title = shapConflict; }
-            if (!borderStyle) borderStyle = '2px solid #a855f7'; // 紫色=影响方向冲突
+            if (!borderStyle) borderStyle = '2px solid var(--color-legacy-a855f7)'; // 紫色=影响方向冲突
           }
         }
       } else {

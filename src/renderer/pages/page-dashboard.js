@@ -266,9 +266,9 @@ function _processGraphSvg(nodes, edges, lossMap) {
     var v = lossMap[nodeCode];
     if (!v || v <= 0) return 'var(--text-muted)';
     var ratio = maxLoss > 0 ? Math.min(v / maxLoss, 1) : 0;
-    if (ratio > 0.7) return '#ef4444';
-    if (ratio > 0.3) return '#f59e0b';
-    return '#22c55e';
+    if (ratio > 0.7) return 'var(--color-legacy-ef4444)';
+    if (ratio > 0.3) return 'var(--color-legacy-f59e0b)';
+    return 'var(--color-legacy-22c55e)';
   }
   function lossOpacity(nodeCode) {
     return lossMap[nodeCode] ? '0.9' : '0.35';
@@ -298,9 +298,9 @@ function _processGraphSvg(nodes, edges, lossMap) {
 
   var hasLoss = Object.keys(lossMap).length > 0;
   var legend = hasLoss
-    ? '<circle cx="8" cy="8" r="5" fill="#22c55e"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('低损')) + '</text>' +
-      '<circle cx="60" cy="8" r="5" fill="#f59e0b"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('中损')) + '</text>' +
-      '<circle cx="112" cy="8" r="5" fill="#ef4444"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('高损')) + '</text>'
+    ? '<circle cx="8" cy="8" r="5" fill="var(--color-legacy-22c55e)"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('低损')) + '</text>' +
+      '<circle cx="60" cy="8" r="5" fill="var(--color-legacy-f59e0b)"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('中损')) + '</text>' +
+      '<circle cx="112" cy="8" r="5" fill="var(--color-legacy-ef4444)"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('高损')) + '</text>'
     : '';
 
   // F1：dash-main-left 本身已是带边框的卡片容器，SVG 填满剩余高度

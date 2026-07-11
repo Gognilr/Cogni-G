@@ -75,7 +75,7 @@ function _editorNodeTypeMeta(nt) {
   return _EDITOR_NODE_TYPE_META[nt] || { label: nt || t('节点') };
 }
 var _EDITOR_EDGE_TYPE_LABEL = { material: '物料流', energy: '能量流', signal: '信号流' };
-var _EDITOR_EDGE_TYPE_COLOR = { material: '#10B981', energy: '#F59E0B', signal: '#3B82F6' };
+var _EDITOR_EDGE_TYPE_COLOR = { material: 'var(--color-legacy-10b981)', energy: 'var(--color-legacy-f59e0b)', signal: 'var(--color-legacy-3b82f6)' };
 
 // 字段分级徽章（无分级时返回空串，默认按 B 类处理但不强标注）
 function _fieldClsBadge(fieldCode) {
@@ -90,7 +90,7 @@ function _fieldClsBadge(fieldCode) {
     C: 'C 类 · 强制屏蔽（不外发，不参与模型分析）',
   };
   return ' <span class="field-cls-badge cls-' + cls + '" title="' + t(titles[cls]) + '" ' +
-    'style="font-size:9px;padding:0 5px;line-height:15px;vertical-align:middle">' + cls + '</span>';
+    'style="font-size:calc(9px * var(--font-scale));padding:0 5px;line-height:15px;vertical-align:middle">' + cls + '</span>';
 }
 
 // 图谱节点绑定标签（字段未绑定到全厂图谱节点时返回空串；可点击查看拓扑详情）
@@ -103,7 +103,7 @@ function _graphNodeTag(fieldCode) {
   var fullLabel = (node.node_code ? node.node_code + ' ' : '') + (node.display_name || '') + ' · ' + meta.label;
   return ' <span onclick="showEditorGraphNode(' + JSON.stringify(fieldCode) + ')" ' +
     'title="' + t('已绑定全厂工艺图谱节点：' + escapeHtml(fullLabel) + t('（点击查看上下游拓扑）')) + '" ' +
-    'style="font-size:9px;padding:0 6px;line-height:16px;border-radius:8px;vertical-align:middle;cursor:pointer;' +
+    'style="font-size:calc(9px * var(--font-scale));padding:0 6px;line-height:16px;border-radius:8px;vertical-align:middle;cursor:pointer;' +
     'background:rgba(0,180,216,0.14);color:var(--color-status-info,#00B4D8);white-space:nowrap;border:1px solid rgba(0,180,216,0.3)">' +
     window.pidMiniSymbol(node.node_type, { size: 11 }) + ' ' + escapeHtml(shown) + '</span>';
 }
@@ -231,7 +231,7 @@ window.showEditorGraphNode = function(fieldCode) {
     var other = _editorGraphNodeById[otherId] || {};
     var otherName = (other.node_code ? other.node_code + ' ' : '') + (other.display_name || otherId);
     var typeLabel = t(_EDITOR_EDGE_TYPE_LABEL[e.edge_type]) || e.edge_type || t('流');
-    var color = e.is_feedback_loop ? '#F43F5E' : (_EDITOR_EDGE_TYPE_COLOR[e.edge_type] || '#10B981');
+    var color = e.is_feedback_loop ? 'var(--color-legacy-f43f5e)' : (_EDITOR_EDGE_TYPE_COLOR[e.edge_type] || 'var(--color-legacy-10b981)');
     var arrow = dir === 'out' ? t('→ 输出至') : t('← 输入自');
     var extra = [];
     if (e.flow_quantity != null) extra.push(e.flow_quantity + (e.flow_unit ? ' ' + e.flow_unit : ''));
@@ -359,7 +359,7 @@ function _buildCycleAssociationCard(detail) {
       'border:1px solid rgba(245,158,11,0.25);border-radius:8px">' +
       '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary);display:inline-flex;align-items:center;gap:6px">' + icon('clock',{size:13}) + t('关联操作周期') + '</span>' +
-        '<span style="font-size:calc(12px * var(--font-scale));color:#F59E0B;font-weight:600">' + escapeHtml(cycleTypeLabel(cc.cycle_type)) + ' #' + (cc.cycle_no != null ? cc.cycle_no : '—') + '</span>' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-legacy-f59e0b);font-weight:600">' + escapeHtml(cycleTypeLabel(cc.cycle_type)) + ' #' + (cc.cycle_no != null ? cc.cycle_no : '—') + '</span>' +
         (nodeLabel ? '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">@ ' + escapeHtml(nodeLabel) + '</span>' : '') +
         (parts.length ? '<span class="mono" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(parts.join(' · ')) + '</span>' : '') +
         '<div style="flex:1"></div>' +
@@ -729,7 +729,7 @@ function renderEditorStepper(detail) {
     var _missingTip = readiness.missing.length ? (t('尚缺：') + readiness.missing.join('、')) : t('数据尚未满足提交条件');
     submitSeg = '<div class="ribbon-submit" title="' + escapeHtml(_missingTip) + '">' +
       '<button class="ribbon-submit-btn inactive" disabled>' + t('提交审核') + '</button>' +
-      '<span style="font-size:9px;color:var(--text-muted);margin-left:4px">' + t('必填项未齐全') + '</span>' +
+      '<span style="font-size:calc(9px * var(--font-scale));color:var(--text-muted);margin-left:4px">' + t('必填项未齐全') + '</span>' +
     '</div>';
   }
 
@@ -913,9 +913,9 @@ function renderEditorLayout(taskId, detail) {
       '<span class="ewz-expert-only" style="display:contents">' +
         '<span class="editor-tool-sep"></span>' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('字段标识：') + '</span>' +
-        '<span title="' + t('可逆脱敏') + '"><span class="field-cls-badge cls-A" style="font-size:9px;padding:0 5px;line-height:15px">A</span></span>' +
-        '<span title="' + t('不可逆脱敏') + '"><span class="field-cls-badge cls-B" style="font-size:9px;padding:0 5px;line-height:15px">B</span></span>' +
-        '<span title="' + t('强制屏蔽不外发') + '"><span class="field-cls-badge cls-C" style="font-size:9px;padding:0 5px;line-height:15px">C</span></span>' +
+        '<span title="' + t('可逆脱敏') + '"><span class="field-cls-badge cls-A" style="font-size:calc(9px * var(--font-scale));padding:0 5px;line-height:15px">A</span></span>' +
+        '<span title="' + t('不可逆脱敏') + '"><span class="field-cls-badge cls-B" style="font-size:calc(9px * var(--font-scale));padding:0 5px;line-height:15px">B</span></span>' +
+        '<span title="' + t('强制屏蔽不外发') + '"><span class="field-cls-badge cls-C" style="font-size:calc(9px * var(--font-scale));padding:0 5px;line-height:15px">C</span></span>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--color-status-info,#00B4D8);display:inline-flex;align-items:center;gap:4px">' + icon('git-network',{size:11}) + t('已绑定图谱节点') + '</span>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-left:auto" title="' + t('实际值与设定值偏差 >5% 时单元格染色提示') + '">' + t('偏差染色开启 · 分级在「保密与审计中心」配置') + '</span>' +
       '</span>' +
@@ -1053,7 +1053,7 @@ function _buildEditorTOC(detail) {
       '<span>' + icon + '</span>' +
       dot +
       '<span style="overflow:hidden;text-overflow:ellipsis;flex:1">' + label + '</span>' +
-      (pct >= 0 ? '<span style="font-size:9px;font-family:var(--font-mono);color:' + (pct >= 100 ? 'var(--success)' : pct >= 50 ? 'var(--primary)' : 'var(--text-muted)') + '">' + pct + '%</span>' : '') +
+      (pct >= 0 ? '<span style="font-size:calc(9px * var(--font-scale));font-family:var(--font-mono);color:' + (pct >= 100 ? 'var(--success)' : pct >= 50 ? 'var(--primary)' : 'var(--text-muted)') + '">' + pct + '%</span>' : '') +
     '</div>';
   }
 
@@ -1346,8 +1346,8 @@ function _editorCssColor(name, fallback) {
 function _editorBuildGraphViewNode(nd) {
   var color = _EDITOR_STATE_COLOR[nd.state] || _EDITOR_STATE_COLOR.empty;
   var sym = (typeof pidSymbolFor === 'function') ? pidSymbolFor(nd.node_type) : null;
-  var bodyFill  = _editorCssColor('--bg-secondary', '#1C1F2A');
-  var labelFill = _editorCssColor('--text-primary', '#DDE3EC');
+  var bodyFill  = _editorCssColor('--bg-secondary', 'var(--color-legacy-1c1f2a)');
+  var labelFill = _editorCssColor('--text-primary', 'var(--color-legacy-dde3ec)');
   var base = { id: nd.id, x: nd.x, y: nd.y, zIndex: 10, label: nd.label, data: { paneKey: nd.paneKey, state: nd.state, node_code: nd.node_code, display_name: nd.display_name, medium: nd.medium } };
   if (sym) {
     base.width = sym.w; base.height = sym.h; base.shape = 'pid';
@@ -1367,7 +1367,7 @@ function _editorBuildGraphViewNode(nd) {
 }
 
 function _editorBuildGraphViewEdge(ed) {
-  var color = ed.feedback ? '#F43F5E' : ((ed.edge_type === 'energy' || ed.edge_type === 'signal') ? '#94A1B5' : '#10B981');
+  var color = ed.feedback ? 'var(--color-legacy-f43f5e)' : ((ed.edge_type === 'energy' || ed.edge_type === 'signal') ? 'var(--color-legacy-94a1b5)' : 'var(--color-legacy-10b981)');
   var dash  = ed.edge_type === 'energy' ? '6 4' : ed.edge_type === 'signal' ? '2 4' : null;
   var line  = { stroke: color, strokeWidth: 1.4, targetMarker: { name: 'block', width: 9, height: 7, fill: color } };
   if (dash) line.strokeDasharray = dash;
@@ -1402,7 +1402,7 @@ function _editorInitGraphView() {
   var h = wrap ? wrap.clientHeight : 280;
   _editorGraph = new window.X6.Graph({
     container: container, width: w, height: h, autoResize: true,
-    background: { color: _editorCssColor('--bg-primary', '#12151C') },
+    background: { color: _editorCssColor('--bg-primary', 'var(--color-legacy-12151c)') },
     grid: { visible: false },
     interacting: { nodeMovable: false, edgeMovable: false, edgeLabelMovable: false, arrowheadMovable: false, vertexMovable: false, vertexAddable: false, vertexDeletable: false },
     panning: { enabled: true, eventTypes: ['leftMouseDown'] },
@@ -1519,7 +1519,7 @@ function _buildImportDrawer(taskId) {
       '<div style="padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;display:inline-flex;align-items:center;gap:6px">' + icon('maximize',{size:14}) + t('从工艺图谱导入') + '</span>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + t('按节点类型自动归类到录入区') + '</span>' +
-        '<button onclick="closeImportDrawer()" style="background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('关闭') + '">✕</button>' +
+        '<button onclick="closeImportDrawer()" style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('关闭') + '">✕</button>' +
       '</div>' +
       // 抽屉体（可滚动）
       '<div style="flex:1;overflow-y:auto;padding:12px 14px">' +
@@ -1565,14 +1565,14 @@ function _buildSourcePanel(taskId) {
   return '' +
     // 收起时露在右缘的竖向重开标签（有来源时才显示）
     '<div id="sourcePanelTab" onclick="openSourcePanel()" style="position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:248;' +
-      'display:none;writing-mode:vertical-rl;background:var(--primary,#3B82F6);color:#fff;' +
+      'display:none;writing-mode:vertical-rl;background:var(--primary,#3B82F6);color:var(--color-legacy-fff);' +
       'padding:12px 6px;border-radius:6px 0 0 6px;cursor:pointer;font-size:calc(12px * var(--font-scale));' +
       'box-shadow:-2px 0 8px rgba(0,0,0,0.25);letter-spacing:0.1em" title="' + t('重新打开来源对照面板') + '">' + t('来源对照') + '</div>' +
     '<div id="sourcePanel" class="editor-source-dock" style="display:none">' +
       '<div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600">' + t('来源对照') + '</span>' +
         '<span id="sourcePanelMeta" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + t('点识别值即填入对应字段') + '</span>' +
-        '<button onclick="closeSourcePanel()" style="background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('收起') + '">✕</button>' +
+        '<button onclick="closeSourcePanel()" style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('收起') + '">✕</button>' +
       '</div>' +
       '<div id="sourcePanelBody" style="flex:1;overflow-y:auto;padding:10px 12px;font-size:calc(12px * var(--font-scale))"></div>' +
       '<div style="padding:10px 12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-shrink:0">' +
@@ -1989,17 +1989,17 @@ var _graphImportCatFilter = '';       // #10：按节点入口类型过滤（''=
 
 // 图标改由 window.pidMiniSymbol(node_type) 按 P&ID 符号渲染（含 source/sink/sample），此处只存标签/分组/色
 var _GRAPH_IMPORT_TYPE_META = {
-  source:           { label: t('进料口'), group: t('物料口'), color: '#10B981' },
-  sink:             { label: t('产品口'), group: t('物料口'), color: '#3B82F6' },
-  sample:           { label: t('采样点'), group: t('物料口'), color: '#8B5CF6' },
-  reactor:          { label: t('反应器'), group: t('设备'), color: '#F59E0B' },
-  tower:            { label: t('塔'),     group: t('设备'), color: '#F59E0B' },
-  tank:             { label: t('储罐'),   group: t('设备'), color: '#F59E0B' },
-  pump:             { label: t('泵'),     group: t('设备'), color: '#F59E0B' },
-  'heat-exchanger': { label: t('换热器'), group: t('设备'), color: '#F59E0B' },
-  valve:            { label: t('阀门'),   group: t('设备'), color: '#6B7280' },
-  sensor:           { label: t('传感器'),  group: t('设备'), color: '#6B7280' },
-  unit:             { label: t('操作单元'), group: t('设备'), color: '#6B7280' },
+  source:           { label: t('进料口'), group: t('物料口'), color: 'var(--color-legacy-10b981)' },
+  sink:             { label: t('产品口'), group: t('物料口'), color: 'var(--color-legacy-3b82f6)' },
+  sample:           { label: t('采样点'), group: t('物料口'), color: 'var(--color-legacy-8b5cf6)' },
+  reactor:          { label: t('反应器'), group: t('设备'), color: 'var(--color-legacy-f59e0b)' },
+  tower:            { label: t('塔'),     group: t('设备'), color: 'var(--color-legacy-f59e0b)' },
+  tank:             { label: t('储罐'),   group: t('设备'), color: 'var(--color-legacy-f59e0b)' },
+  pump:             { label: t('泵'),     group: t('设备'), color: 'var(--color-legacy-f59e0b)' },
+  'heat-exchanger': { label: t('换热器'), group: t('设备'), color: 'var(--color-legacy-f59e0b)' },
+  valve:            { label: t('阀门'),   group: t('设备'), color: 'var(--color-legacy-6b7280)' },
+  sensor:           { label: t('传感器'),  group: t('设备'), color: 'var(--color-legacy-6b7280)' },
+  unit:             { label: t('操作单元'), group: t('设备'), color: 'var(--color-legacy-6b7280)' },
 };
 
 // 节点类型 → 导入分类（与 process:importSubgraph 主进程分类口径一致）
@@ -2210,7 +2210,7 @@ function _renderGraphImportPanel() {
         if (sc !== '（未分段）') html += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + t('工段：') + escapeHtml(_editorStageLabel(sc)) + '</div>';
         html += '<div style="display:flex;flex-wrap:wrap;gap:6px">';
         areaMap[ac].stages[sc].forEach(function(n) {
-          var meta = _GRAPH_IMPORT_TYPE_META[n.node_type] || { label: n.node_type, color: '#6B7280' };
+          var meta = _GRAPH_IMPORT_TYPE_META[n.node_type] || { label: n.node_type, color: 'var(--color-legacy-6b7280)' };
           var cat = _graphImportNodeCategory(n.node_type);
           var isRelevant = !!relevantCats[cat];
           // 防重：node_code 已作为原料/设备导入过 → 标灰禁选（sink/sample 由后端按 field_code 幂等去重）

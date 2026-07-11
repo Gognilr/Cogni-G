@@ -451,7 +451,7 @@ async function renderMocInto(body) {
 function _mocStatusBadge(status) {
   var label = MOC_STATUS_LABEL[status] ? window.t(MOC_STATUS_LABEL[status]) : (status || '-');
   var cls = MOC_STATUS_CLASS.hasOwnProperty(status) ? MOC_STATUS_CLASS[status] : 'neutral';
-  var extra = (status === 'implemented') ? ' style="background:var(--primary);color:#fff"' : '';
+  var extra = (status === 'implemented') ? ' style="background:var(--primary);color:var(--color-legacy-fff)"' : '';
   return '<span class="gw-tag' + (cls ? ' ' + cls : '') + '"' + extra + '>' + escapeHtml(label) + '</span>';
 }
 

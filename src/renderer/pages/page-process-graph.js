@@ -373,7 +373,7 @@ async function _pgInitGraph() {
     height: h,
     autoResize: true,   // 容器尺寸变化（如详情面板展开/收起）时自动更新 SVG + 坐标系
     // X6 背景色同样不能用 var()（SVG/canvas 取不到）——解析成具体色值随主题翻转
-    background: { color: _pgCssColor('--color-bg-base', '#12151C') },
+    background: { color: _pgCssColor('--color-bg-base', 'var(--color-legacy-12151c)') },
     grid: { visible: false },
     // 只读模式：禁止节点/边拖动、变形，但允许画布平移和滚轮缩放
     interacting: {
@@ -613,9 +613,9 @@ window.pgOnThemeChange = function () {
   if (!_pgGraph) return;
   try {
     if (typeof registerPidSymbols === 'function') registerPidSymbols(); // 按新主题重注册 pid 默认色
-    var bodyFill  = _pgCssColor('--color-bg-surface', '#1C1F2A');
-    var labelFill = _pgCssColor('--color-text-primary', '#DDE3EC');
-    try { _pgGraph.drawBackground({ color: _pgCssColor('--color-bg-base', '#12151C') }); } catch (e) { /* 版本差异忽略 */ }
+    var bodyFill  = _pgCssColor('--color-bg-surface', 'var(--color-legacy-1c1f2a)');
+    var labelFill = _pgCssColor('--color-text-primary', 'var(--color-legacy-dde3ec)');
+    try { _pgGraph.drawBackground({ color: _pgCssColor('--color-bg-base', 'var(--color-legacy-12151c)') }); } catch (e) { /* 版本差异忽略 */ }
     _pgGraph.getNodes().forEach(function (node) {
       // 只重着色普通工艺节点（有 data），跳过 DXF 候选/告警等临时节点（自带专色）
       if (!node.getData()) return;
@@ -639,8 +639,8 @@ function _pgNodeLabelText(nd) {
 function _pgBuildNodeConfig(nd) {
   var typeColor = _PG_NODE_TYPE_COLORS[nd.node_type] || 'rgba(255,255,255,0.12)';
   // 主题感知的具体色值（白底深字 / 暗底浅字随主题翻转，避免 var() 在 SVG 里失效变黑）
-  var bodyFill  = _pgCssColor('--color-bg-surface', '#1C1F2A');
-  var labelFill = _pgCssColor('--color-text-primary', '#DDE3EC');
+  var bodyFill  = _pgCssColor('--color-bg-surface', 'var(--color-legacy-1c1f2a)');
+  var labelFill = _pgCssColor('--color-text-primary', 'var(--color-legacy-dde3ec)');
 
   // P&ID 符号：命中则用语义化设备图元（罐/塔/炉/泵/阀/进料口/产品口/采样点/操作单元…，
   // pidSymbolFor 含下划线归一 + 关键字就近匹配，行业包自定义 equipment_class 多数也能命中）；
@@ -714,7 +714,7 @@ function _pgBuildNodeConfig(nd) {
 
 // ── 构建边配置对象 ────────────────────────────────────────────────────────────
 function _pgBuildEdgeConfig(ed) {
-  var color     = ed.is_feedback_loop ? '#F43F5E' : (_PG_EDGE_COLORS[ed.edge_type] || '#10B981');
+  var color     = ed.is_feedback_loop ? 'var(--color-legacy-f43f5e)' : (_PG_EDGE_COLORS[ed.edge_type] || 'var(--color-legacy-10b981)');
   var dashArray = ed.edge_type === 'energy' ? '6 4'
                 : ed.edge_type === 'signal'  ? '2 4'
                 : null;
@@ -766,7 +766,7 @@ function _pgBuildEdgeConfig(ed) {
           label: {
             text:               parts.join(' · '),
             fontSize:           10,
-            fill:               '#4B5667',
+            fill:               'var(--color-legacy-4b5667)',
             stroke:             'rgba(255,255,255,0.92)',
             strokeWidth:        3,
             paintOrder:         'stroke',
@@ -813,7 +813,7 @@ async function _pgSelectNode(nodeId) {
   if (!inner) return;
 
   var typeLabel  = t(_PG_NODE_TYPE_LABELS[nd.node_type]) || nd.node_type || t('未知');
-  var typeColor  = _PG_NODE_TYPE_COLORS[nd.node_type] || '#5C6A7F';
+  var typeColor  = _PG_NODE_TYPE_COLORS[nd.node_type] || 'var(--color-legacy-5c6a7f)';
   var layerHint  = t(_PG_NODE_LAYER_HINT[nd.node_type]) || '';
   var isEditing  = _pgEditMode;
   var safeId     = escapeHtml(nd.node_id || '');
@@ -830,7 +830,7 @@ async function _pgSelectNode(nodeId) {
           escapeHtml(typeLabel) + '</span>' +
       '</div>' +
       '<button onclick="pgCloseDetail()" style="background:none;border:none;cursor:pointer;' +
-             'color:var(--color-text-muted,#5C6A7F);font-size:16px;padding:0 4px">✕</button>' +
+             'color:var(--color-text-muted,#5C6A7F);font-size:calc(16px * var(--font-scale));padding:0 4px">✕</button>' +
     '</div>' +
     // 层语义提示（仅物料口节点显示）
     (layerHint ? '<div style="font-size:calc(10px * var(--font-scale));color:' + typeColor + ';margin-bottom:10px;' +
@@ -967,7 +967,7 @@ function _pgDetailEdges(nodeId) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-regular,#94A1B5);' +
            'padding:4px 0;border-bottom:1px solid var(--color-border-subtle,rgba(255,255,255,0.04))">' +
       '<div style="display:flex;align-items:center;gap:6px">' +
-        '<span style="color:' + (_PG_EDGE_COLORS[ed.edge_type] || '#10B981') + '">' + dir + '</span>' +
+        '<span style="color:' + (_PG_EDGE_COLORS[ed.edge_type] || 'var(--color-legacy-10b981)') + '">' + dir + '</span>' +
         '<span>' + escapeHtml(String(otherName)) + '</span>' +
         '<span style="color:var(--color-text-muted,#5C6A7F)">[' + typeLabel + ']</span>' +
       '</div>' +
@@ -1090,7 +1090,7 @@ function _pgShowEmptyState(msg, opts) {
     : '';
   if (overlay) {
     overlay.innerHTML =
-      '<div style="font-size:48px;opacity:0.3">⬡</div>' +
+      '<div style="font-size:calc(48px * var(--font-scale));opacity:0.3">⬡</div>' +
       '<div style="font-size:calc(14px * var(--font-scale));color:var(--color-text-regular,#94A1B5);white-space:pre-line;max-width:80%">' +
         escapeHtml(msg) + '</div>' +
       libraryCta +
@@ -1104,7 +1104,7 @@ function _pgShowEmptyState(msg, opts) {
     canvasEl.innerHTML =
       '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;' +
            'height:100%;gap:14px;color:var(--color-text-muted,#5C6A7F)">' +
-        '<div style="font-size:48px;opacity:0.3">⬡</div>' +
+        '<div style="font-size:calc(48px * var(--font-scale));opacity:0.3">⬡</div>' +
         '<div style="font-size:calc(14px * var(--font-scale));color:var(--color-text-regular,#94A1B5);white-space:pre-line;text-align:center">' +
           escapeHtml(msg) + '</div>' +
       '</div>';
@@ -1147,9 +1147,9 @@ function _pgUpdateTitleBlock(nodeCount, edgeCount) {
       (user ? row(t('制图'), escapeHtml(user)) : '') +
     '</div>' +
     '<div style="border-top:1px solid var(--color-border-base,rgba(255,255,255,0.10));padding:5px 9px;display:flex;flex-direction:row;flex-wrap:wrap;gap:3px 12px;color:' + muted + '">' +
-      legendItem('border-top:2px solid #10B981', t('物料')) +
-      legendItem('border-top:2px solid #F43F5E', t('回流')) +
-      legendItem('border-top:2px dashed #94A1B5', t('能量 / 信号')) +
+      legendItem('border-top:2px solid var(--color-legacy-10b981)', t('物料')) +
+      legendItem('border-top:2px solid var(--color-legacy-f43f5e)', t('回流')) +
+      legendItem('border-top:2px dashed var(--color-legacy-94a1b5)', t('能量 / 信号')) +
     '</div>';
   el.style.display = 'block';
 }
@@ -1387,7 +1387,7 @@ function _pgRefreshSaveBtn() {
  * 未命中（真正未知的自定义设备）回退一个中性方块占位，保证图标槽不塌陷。
  */
 function _pgStencilIconSvg(nodeType, color) {
-  var stroke = escapeHtml(color || '#94A1B5');
+  var stroke = escapeHtml(color || 'var(--color-legacy-94a1b5)');
   var sym = (typeof pidSymbolFor === 'function') ? pidSymbolFor(nodeType) : null;
   if (sym) {
     return '<svg class="pg-stencil-icon" viewBox="0 0 ' + sym.w + ' ' + sym.h + '" ' +
@@ -1415,7 +1415,7 @@ function _pgRenderStencil() {
         ' title="' + escapeHtml(item.label) + (item.desc ? '  ' + item.desc : '') + '">' +
         _pgStencilIconSvg(item.type, item.color) +
         '<span class="pg-stencil-label">' + escapeHtml(item.label) + '</span>' +
-        '<span class="pg-stencil-type-dot" style="background:' + escapeHtml(item.color || '#5C6A7F') + '"></span>' +
+        '<span class="pg-stencil-type-dot" style="background:' + escapeHtml(item.color || 'var(--color-legacy-5c6a7f)') + '"></span>' +
       '</div>';
     });
     html += '</div>';
@@ -1436,7 +1436,7 @@ function _pgRenderStencil() {
         ' title="' + escapeHtml(cls.class_name) + '">' +
         _pgStencilIconSvg(cls.class_code, '#94A1B5') +
         '<span class="pg-stencil-label">' + escapeHtml(cls.class_name) + '</span>' +
-        '<span class="pg-stencil-type-dot" style="background:#5C6A7F"></span>' +
+        '<span class="pg-stencil-type-dot" style="background:var(--color-legacy-5c6a7f)"></span>' +
       '</div>';
     });
     html += '</div>';
@@ -2139,7 +2139,7 @@ window.pgRunPhysicsValidation = async function () {
       '</tr></thead><tbody>';
     mv.forEach(function (v) {
       var ratio = (v.imbalance_ratio * 100).toFixed(1);
-      var color = v.imbalance_ratio > 0.2 ? '#E11D48' : '#F59E0B';
+      var color = v.imbalance_ratio > 0.2 ? 'var(--color-legacy-e11d48)' : 'var(--color-legacy-f59e0b)';
       html += '<tr>' +
         '<td style="padding:4px 8px;color:var(--color-text-regular,#A6B0C3)">' + escapeHtml(v.display_name) + '</td>' +
         '<td style="text-align:right;padding:4px 8px;font-family:var(--font-family-mono,monospace)">' + v.f_in.toFixed(2) + '</td>' +
@@ -2438,13 +2438,13 @@ function _pgRenderDxfCandidates(nodes, edges, filePath) {
       attrs: {
         body: {
           fill: 'rgba(245,158,11,0.08)',
-          stroke: '#F59E0B',
+          stroke: 'var(--color-legacy-f59e0b)',
           strokeWidth: 1.5,
           strokeDasharray: '4,3',
           rx: 4,
         },
         label: {
-          fill: '#F59E0B',
+          fill: 'var(--color-legacy-f59e0b)',
           fontSize: 11,
           fontWeight: 600,
         },
@@ -2455,7 +2455,7 @@ function _pgRenderDxfCandidates(nodes, edges, filePath) {
 
   // 添加候选边（橙色半透明）
   edges.forEach(function (e, idx) {
-    var edgeColor = { material: '#10B981', energy: '#F59E0B', signal: '#3B82F6' }[e.edge_type] || '#10B981';
+    var edgeColor = { material: 'var(--color-legacy-10b981)', energy: 'var(--color-legacy-f59e0b)', signal: 'var(--color-legacy-3b82f6)' }[e.edge_type] || 'var(--color-legacy-10b981)';
     _pgGraph.addEdge({
       id: 'dxf-edge-' + idx,
       source: e.from_node_temp_id,
@@ -2500,7 +2500,7 @@ function _pgShowDxfConfirmBanner(nodeCount, edgeCount) {
   banner.id = 'pgDxfBanner';
   banner.style.cssText =
     'position:absolute;top:0;left:0;right:0;z-index:200;' +
-    'background:rgba(245,158,11,0.18);border-bottom:2px solid #F59E0B;' +
+    'background:rgba(245,158,11,0.18);border-bottom:2px solid var(--color-legacy-f59e0b);' +
     'display:flex;align-items:center;gap:10px;padding:8px 16px;flex-wrap:wrap';
   banner.innerHTML =
     '<span style="display:inline-flex;align-items:center;gap:6px;font-size:calc(13px * var(--font-scale));color:var(--warning,#F59E0B);font-weight:600">' + icon('check', { size: 14 }) + t('DXF 自动解析完毕') + '</span>' +
@@ -2509,7 +2509,7 @@ function _pgShowDxfConfirmBanner(nodeCount, edgeCount) {
     '</span>' +
     '<div style="flex:1"></div>' +
     '<button class="btn btn-outline btn-sm" style="border-color:var(--warning,#F59E0B);color:var(--warning,#F59E0B)" onclick="pgDxfCancelImport()" title="' + t('放弃此次导入，恢复原始图谱') + '">' + t('✕ 取消') + '</button>' +
-    '<button class="btn btn-primary btn-sm" style="background:var(--warning,#F59E0B);border-color:var(--warning,#F59E0B);color:#0E1116" onclick="pgDxfConfirmImport()" title="' + t('将候选节点/边写入图谱库') + '">' + t('✔ 确认入库 (') + nodeCount + t(' 节点)') + '</button>';
+    '<button class="btn btn-primary btn-sm" style="background:var(--warning,#F59E0B);border-color:var(--warning,#F59E0B);color:var(--color-legacy-0e1116)" onclick="pgDxfConfirmImport()" title="' + t('将候选节点/边写入图谱库') + '">' + t('✔ 确认入库 (') + nodeCount + t(' 节点)') + '</button>';
 
   // 相对定位父容器
   var parent = canvasEl.parentNode;
@@ -2927,7 +2927,7 @@ function _pgRenderCycleCard(nodeId, cycles, nd, historyPage) {
       return '<div style="padding:8px;border-radius:6px;background:rgba(16,185,129,0.08);' +
         'border:1px solid rgba(16,185,129,0.25);margin-bottom:8px">' +
         '<div style="display:flex;align-items:center;justify-content:space-between">' +
-          '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:#10B981">' +
+          '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--color-legacy-10b981)">' +
             escapeHtml(_pgCycleTypeLabel(current.cycle_type)) + ' #' + (current.cycle_no != null ? current.cycle_no : '—') +
           '</span>' +
           (isEditing

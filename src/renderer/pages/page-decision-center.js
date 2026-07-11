@@ -368,7 +368,7 @@ window.viewDecisionDetail = async function(taskId) {
             var pBadge = grade ? desensBadge(_gradeToP[grade] || 'P3') : '';
             body += '<div style="background:var(--color-bg-base);border:1px solid var(--color-border-base);border-radius:var(--radius-sm);padding:8px 12px;min-width:160px;flex:1 0 160px">' +
               '<div class="txt-1line" style="font-size:var(--text-xs);color:var(--text-muted);margin-bottom:4px" title="' + escapeHtml(p.field_name || p.field_code) + '">' + escapeHtml(p.field_name || p.field_code) + '</div>' +
-              '<div style="font-size:16px;font-weight:700;color:var(--accent)">' + fmtNum(p.predicted_value, { unit: p.unit }) + '</div>' +
+              '<div style="font-size:calc(16px * var(--font-scale));font-weight:700;color:var(--accent)">' + fmtNum(p.predicted_value, { unit: p.unit }) + '</div>' +
               (p.current_value != null ? '<div style="font-size:var(--text-xs);color:var(--text-muted)">' + t('当前：') + fmtNum(p.current_value, { unit: p.unit }) + '</div>' : '') +
               (hasCI ? '<div style="margin-top:6px">' + confWhisker({ q10: p.q10, q50: p.predicted_value, q90: p.q90, unit: p.unit }) + '</div>' : '') +
               (pBadge ? '<div style="margin-top:6px">' + pBadge + '</div>' : '') +
@@ -524,7 +524,7 @@ window.viewDecisionDetail = async function(taskId) {
           ? t('基于 ') + _econConfigCount + '/' + recs.length + t(' 个建议字段的系数（未配字段经济影响未计入）')
           : t('全部 ') + recs.length + t(' 个建议字段均已配置经济系数');
         body += '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.18);border-radius:6px;margin-bottom:10px">' +
-          '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,#3B82F6);font-weight:600">¥ ' + t('经济性标注') + '</span>' +
+          '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,var(--color-legacy-3b82f6));font-weight:600">¥ ' + t('经济性标注') + '</span>' +
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + escapeHtml(_econNote) + '</span>' +
           '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.7">' + t('系数仅本地可见，不出境') + '</span>' +
         '</div>';
@@ -622,8 +622,8 @@ window.viewDecisionDetail = async function(taskId) {
         // P1 拦截横幅（插在卡片最顶部）
         var _p1Banner = _p1Blocked
           ? '<div style="padding:6px 12px;background:rgba(225,29,72,0.12);border-bottom:1px solid rgba(225,29,72,0.3);display:flex;align-items:center;gap:6px">' +
-              '<span style="font-size:calc(12px * var(--font-scale));font-weight:700;color:var(--danger,#e11d48);display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--danger,#e11d48)' }) + t('拦截警告') + '</span>' +
-              '<span style="font-size:calc(11px * var(--font-scale));color:var(--danger,#e11d48);flex:1">' + escapeHtml(r.block_reason || 'PHYSICS_CONSTRAINT_VIOLATION') + '</span>' +
+              '<span style="font-size:calc(12px * var(--font-scale));font-weight:700;color:var(--danger,var(--color-legacy-e11d48));display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--danger,var(--color-legacy-e11d48))' }) + t('拦截警告') + '</span>' +
+              '<span style="font-size:calc(11px * var(--font-scale));color:var(--danger,var(--color-legacy-e11d48));flex:1">' + escapeHtml(r.block_reason || 'PHYSICS_CONSTRAINT_VIOLATION') + '</span>' +
             '</div>'
           : '';
         // P4 通过角标（插在卡片最底部 body 之后，操作区之前）
@@ -639,7 +639,7 @@ window.viewDecisionDetail = async function(taskId) {
         if (_efItems && _efItems.length > 0) {
           var _efChips = _efItems.map(function(ef) {
             var _dirIcon = ef.direction === 'high' ? '↑' : (ef.direction === 'low' ? '↓' : '~');
-            var _dirColor = ef.direction === 'high' ? 'var(--success,#22c55e)' : (ef.direction === 'low' ? 'var(--danger,#e11d48)' : 'var(--text-muted)');
+            var _dirColor = ef.direction === 'high' ? 'var(--success,var(--color-legacy-22c55e))' : (ef.direction === 'low' ? 'var(--danger,var(--color-legacy-e11d48))' : 'var(--text-muted)');
             var _tipAttr = ' title="' + escapeHtml(String(ef.field_code || '') + (ef.note ? '：' + ef.note : '')) + '"';
             return '<span' + _tipAttr + ' style="display:inline-flex;align-items:center;gap:2px;padding:1px 6px;background:var(--bg-hover);border:1px solid var(--border);border-radius:10px;font-size:calc(10px * var(--font-scale));cursor:default;white-space:nowrap">' +
               escapeHtml(fieldText(ef.field_code, { unit: false })) +
@@ -660,8 +660,8 @@ window.viewDecisionDetail = async function(taskId) {
         if (r.self_check_flag === 1 || r.self_check_flag === '1') {
           var _scViolDetail = r.self_check_violation ? '：' + r.self_check_violation : '';
           _selfCheckWarn = '<div style="padding:4px 12px;background:rgba(245,158,11,0.1);border-bottom:1px solid rgba(245,158,11,0.3);display:flex;align-items:center;gap:6px">' +
-            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--warning,#f59e0b)">' + icon('alert', { size: 13, color: 'var(--warning,#f59e0b)' }) + t('模型自检发现潜在违规') + '</span>' +
-            '<span style="font-size:calc(10px * var(--font-scale));color:var(--warning,#f59e0b);opacity:.85">' + escapeHtml(_scViolDetail) + '</span>' +
+            '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--warning,var(--color-legacy-f59e0b))">' + icon('alert', { size: 13, color: 'var(--warning,var(--color-legacy-f59e0b))' }) + t('模型自检发现潜在违规') + '</span>' +
+            '<span style="font-size:calc(10px * var(--font-scale));color:var(--warning,var(--color-legacy-f59e0b));opacity:.85">' + escapeHtml(_scViolDetail) + '</span>' +
           '</div>';
         }
         // H4 经济性标注芯片（C 级商业机密，仅本地展示，绝不出境）
@@ -672,7 +672,7 @@ window.viewDecisionDetail = async function(taskId) {
           var _ecUnitLabel = r.unit ? '/' + r.unit : t('/单位变化');
           _econChip = '<div style="padding:4px 12px;background:rgba(59,130,246,0.06);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px">' +
             '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">¥ ' + t('经济影响系数') + '</span>' +
-            '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,#3B82F6);font-weight:600;font-family:var(--font-mono,monospace)">' + escapeHtml(_ecSign + _ec.value + ' ' + (_ec.currency||'CNY') + _ecUnitLabel) + '</span>' +
+            '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,var(--color-legacy-3b82f6));font-weight:600;font-family:var(--font-mono,monospace)">' + escapeHtml(_ecSign + _ec.value + ' ' + (_ec.currency||'CNY') + _ecUnitLabel) + '</span>' +
             (_ec.note ? '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.8">· ' + escapeHtml(_ec.note) + '</span>' : '') +
           '</div>';
         }
@@ -1449,11 +1449,11 @@ window.openRejectionDrawer = function(recId, batchMode) {
   drawer.innerHTML =
     '<div style="padding:14px 16px;border-bottom:1px solid var(--border);' +
       'display:flex;align-items:center;gap:10px;flex-shrink:0">' +
-      '<span style="font-size:15px;font-weight:600;color:var(--text-primary);flex:1">' +
+      '<span style="font-size:calc(15px * var(--font-scale));font-weight:600;color:var(--text-primary);flex:1">' +
         escapeHtml(headerTitle) +
       '</span>' +
       '<button onclick="closeRejectionDrawer()" ' +
-        'style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:18px;padding:2px 4px;line-height:1">' +
+        'style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:calc(18px * var(--font-scale));padding:2px 4px;line-height:1">' +
         '✕' +
       '</button>' +
     '</div>' +
@@ -1650,11 +1650,11 @@ window._doDpoJudge = async function(taskId) {
 var _decisionOverlayGraph = null;
 
 var _DECISION_OVERLAY_SEV = {
-  '-1': { color: '#3A4150', width: 1.1, op: 0.4,  label: '上下文设备' },
-  '0':  { color: '#14B8A6', width: 1.8, op: 1,    label: '依据字段' },
-  '1':  { color: '#3B82F6', width: 2.2, op: 1,    label: '动作目标' },
-  '2':  { color: '#F59E0B', width: 2.5, op: 1,    label: '软警告' },
-  '3':  { color: '#F43F5E', width: 3,   op: 1,    label: '拦截 / 硬违规' }
+  '-1': { color: 'var(--color-legacy-3a4150)', width: 1.1, op: 0.4,  label: '上下文设备' },
+  '0':  { color: 'var(--color-legacy-14b8a6)', width: 1.8, op: 1,    label: '依据字段' },
+  '1':  { color: 'var(--color-legacy-3b82f6)', width: 2.2, op: 1,    label: '动作目标' },
+  '2':  { color: 'var(--color-legacy-f59e0b)', width: 2.5, op: 1,    label: '软警告' },
+  '3':  { color: 'var(--color-legacy-f43f5e)', width: 3,   op: 1,    label: '拦截 / 硬违规' }
 };
 
 /**
@@ -1819,7 +1819,7 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
   // OOD 任务级横幅（模型预测分布外/边界 → 整体置信度下降；非字段级，不着色单点）
   var oodBanner = '';
   if (oodStatus === 'out_of_dist' || oodStatus === 'near_boundary') {
-    var _oodColor = oodStatus === 'out_of_dist' ? '#F43F5E' : '#F59E0B';
+    var _oodColor = oodStatus === 'out_of_dist' ? 'var(--color-legacy-f43f5e)' : 'var(--color-legacy-f59e0b)';
     var _oodTxt = oodStatus === 'out_of_dist' ? t('模型预测处于分布外') : t('模型预测处于边界区域');
     oodBanner = '<div style="display:flex;align-items:center;gap:7px;padding:5px 14px;border-bottom:1px solid var(--border);background:' + _oodColor + '14">' +
       '<span style="width:8px;height:8px;border-radius:50%;background:' + _oodColor + ';flex-shrink:0"></span>' +
@@ -1830,7 +1830,7 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
 
   // 衡算失衡提示（节点标残差%，参与物料流以虚线标出）
   var balNote = balViol.length
-    ? '<span style="font-size:calc(10px * var(--font-scale));color:#F59E0B">' + t('含 {n} 处物料失衡（残差超阈值）', { n: balViol.length }) + '</span>'
+    ? '<span style="font-size:calc(10px * var(--font-scale));color:var(--color-legacy-f59e0b)">' + t('含 {n} 处物料失衡（残差超阈值）', { n: balViol.length }) + '</span>'
     : '';
 
   return '<div style="margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-secondary);overflow:hidden">' +
@@ -1858,8 +1858,8 @@ function _decisionCssColor(name, fallback) {
 function _buildDecisionOverlayNodeCfg(nd) {
   var meta = _DECISION_OVERLAY_SEV[String(nd.rank)] || _DECISION_OVERLAY_SEV['-1'];
   var sym = (typeof pidSymbolFor === 'function') ? pidSymbolFor(nd.node_type) : null;
-  var bodyFill = _decisionCssColor('--bg-secondary', '#1C1F2A');
-  var labelColor = nd.rank >= 0 ? _decisionCssColor('--text-primary', '#DDE3EC') : _decisionCssColor('--text-muted', '#5C6A7F');
+  var bodyFill = _decisionCssColor('--bg-secondary', 'var(--color-legacy-1c1f2a)');
+  var labelColor = nd.rank >= 0 ? _decisionCssColor('--text-primary', 'var(--color-legacy-dde3ec)') : _decisionCssColor('--text-muted', 'var(--color-legacy-5c6a7f)');
   // 失衡节点：标题后缀残差%
   var nodeLabel = nd.label + (nd.residual != null ? ' · ' + t('失衡') + Math.round(nd.residual * 100) + '%' : '');
   var base = {
@@ -1906,7 +1906,7 @@ async function _initDecisionGraphOverlay() {
   try {
     _decisionOverlayGraph = new window.X6.Graph({
       container: container, width: w, height: h, autoResize: true,
-      background: { color: _decisionCssColor('--bg-primary', '#12151C') },
+      background: { color: _decisionCssColor('--bg-primary', 'var(--color-legacy-12151c)') },
       grid: { visible: false },
       interacting: { nodeMovable: false, edgeMovable: false, edgeLabelMovable: false, arrowheadMovable: false, vertexMovable: false },
       panning: { enabled: true, eventTypes: ['leftMouseDown'] },
@@ -1915,7 +1915,7 @@ async function _initDecisionGraphOverlay() {
     });
     model.nodes.forEach(function(nd) { _decisionOverlayGraph.addNode(_buildDecisionOverlayNodeCfg(nd)); });
     model.edges.forEach(function(ed) {
-      var color = ed.feedback ? '#F43F5E' : ((ed.edge_type === 'energy' || ed.edge_type === 'signal') ? '#94A1B5' : '#10B981');
+      var color = ed.feedback ? 'var(--color-legacy-f43f5e)' : ((ed.edge_type === 'energy' || ed.edge_type === 'signal') ? 'var(--color-legacy-94a1b5)' : 'var(--color-legacy-10b981)');
       var dash = ed.edge_type === 'energy' ? '6 4' : ed.edge_type === 'signal' ? '2 4' : null;
       var line = { stroke: color, strokeWidth: 1.3, opacity: 0.7, targetMarker: { name: 'block', width: 9, height: 7, fill: color } };
       if (dash) line.strokeDasharray = dash;
@@ -1926,8 +1926,8 @@ async function _initDecisionGraphOverlay() {
       }
       // 衡算失衡：参与该失衡的物料流以琥珀虚线 + 流量值标注，优先于常规样式
       if (ed.imbalanced) {
-        line.stroke = '#F59E0B'; line.strokeWidth = 2; line.opacity = 1;
-        line.strokeDasharray = '5 3'; line.targetMarker.fill = '#F59E0B';
+        line.stroke = 'var(--color-legacy-f59e0b)'; line.strokeWidth = 2; line.opacity = 1;
+        line.strokeDasharray = '5 3'; line.targetMarker.fill = 'var(--color-legacy-f59e0b)';
       }
       var edgeCfg = {
         source: ed.source, target: ed.target, zIndex: ed.imbalanced ? 6 : 5,
@@ -1937,8 +1937,8 @@ async function _initDecisionGraphOverlay() {
       };
       if (ed.imbalanced && ed.flowVal != null) {
         edgeCfg.labels = [{ attrs: {
-          label: { text: String(ed.flowVal), fontSize: 10, fill: '#F59E0B' },
-          body: { fill: _decisionCssColor('--bg-primary', '#12151C'), stroke: 'none' }
+          label: { text: String(ed.flowVal), fontSize: 10, fill: 'var(--color-legacy-f59e0b)' },
+          body: { fill: _decisionCssColor('--bg-primary', 'var(--color-legacy-12151c)'), stroke: 'none' }
         } }];
       }
       _decisionOverlayGraph.addEdge(edgeCfg);
@@ -1982,7 +1982,7 @@ window._exportDecisionOverlay = function () {
 function _flashDecisionRecCard(card) {
   var prev = card.style.boxShadow;
   card.style.transition = 'box-shadow .2s';
-  card.style.boxShadow = '0 0 0 2px var(--accent, #4FC3F7)';
+  card.style.boxShadow = '0 0 0 2px var(--accent, var(--color-legacy-4fc3f7))';
   setTimeout(function() { card.style.boxShadow = prev || ''; }, 1100);
 }
 

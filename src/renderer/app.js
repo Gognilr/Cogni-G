@@ -341,9 +341,9 @@ function animateNumber(el, from, to, decimals, suffix) {
     }).join(' ');
 
     document.getElementById('spkSvg').innerHTML =
-      '<polyline points="' + pts + '" fill="none" stroke="#10B981" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '<polyline points="' + pts + '" fill="none" stroke="var(--color-legacy-10b981)" stroke-width="1.5" stroke-linejoin="round"/>' +
       '<circle cx="' + pts.split(' ').pop().split(',')[0] + '" cy="' +
-        pts.split(' ').pop().split(',')[1] + '" r="3" fill="#F59E0B"/>';
+        pts.split(' ').pop().split(',')[1] + '" r="3" fill="var(--color-legacy-f59e0b)"/>';
     document.getElementById('spkLabel').textContent = 'T-' + (vals.length - 1) + ' → T0';
     document.getElementById('spkValue').textContent = t('当前: ') + vals[vals.length - 1];
 
@@ -681,7 +681,7 @@ var _FIELD_DERIV_SUFFIX = [
   ['__cyc_max', t('·周期峰值')], ['__cyc_min', t('·周期谷值')], ['__cyc_mean', t('·周期均值')],
   ['__rate', t('·变化率')], ['__accel', t('·加速度')], ['__dev', t('·设定偏差')], ['__std', t('·波动')]
 ];
-// #18b：ML 训练特征/标签列名 → 中文（含单位）。这些是模型 feature_cols/label_cols 的命名空间
+// var(--color-legacy-18b)：ML 训练特征/标签列名 → 中文（含单位）。这些是模型 feature_cols/label_cols 的命名空间
 // （来源：ml/server.py CN_LABEL_NAMES / test-data 种子），与 field_dictionary.field_code 不同源、
 // 多不在字典里；作 resolveField 的【最后兜底】，使 SHAP / 预测目标显示中文而非英文代号。
 // 字典命中优先（不会被本表覆盖），故 density_20 等仍按字典的装置专名显示。
@@ -732,7 +732,7 @@ function resolveField(code) {
       break;
     }
   }
-  // #18b：字典 + 派生后缀都未命中 → 退到 ML 默认特征/标签名表（SHAP feature code 等）
+  // var(--color-legacy-18b)：字典 + 派生后缀都未命中 → 退到 ML 默认特征/标签名表（SHAP feature code 等）
   if (_ML_DEFAULT_FIELD_CN[raw]) return { name: _ML_DEFAULT_FIELD_CN[raw].name, unit: _ML_DEFAULT_FIELD_CN[raw].unit, code: raw };
   return { name: raw, unit: '', code: raw };
 }
@@ -995,7 +995,7 @@ async function requestCapabilityToken(op, hint) {
         'style="font-size:calc(12px * var(--font-scale));padding:8px 36px 8px 12px;border-radius:6px;border:1px solid var(--border);background:var(--color-bg-elevated);color:var(--text-primary);width:100%;box-sizing:border-box;" />' +
         '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'capabilityPasswordInput\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div>' +
-      '<div id="capabilityError" style="color:var(--error-color,#f56565);font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
+      '<div id="capabilityError" style="color:var(--error-color,var(--color-legacy-f56565));font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
     var footerHtml = '<button class="btn btn-secondary" onclick="closeModal();window._capResolve(null);">' + t('取消') + '</button>' +
       '<button class="btn btn-primary" id="capabilitySubmitBtn" onclick="window._capabilitySubmit(\'' + gwOnArg(op) + '\');">' + t('验证') + '</button>';
     window._capResolve = resolve;
@@ -1329,7 +1329,7 @@ function switchPage(pageId) {
     var nm = (typeof t === 'function' ? t(pageTitles[pageId] || pageId) : (pageTitles[pageId] || pageId));
     showModal(
       t('需要管理员权限'),
-      '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">「' + escapeHtml(nm) + '」' +
+      '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">「' + escapeHtml(nm) + '」' +
         t('属于系统配置功能，仅管理员可访问。如需调整请联系管理员。') + '</div>',
       '<button class="btn btn-primary" onclick="closeModal()">' + t('我知道了') + '</button>', false);
     return;
@@ -1340,7 +1340,7 @@ function switchPage(pageId) {
     var fnm = (typeof t === 'function' ? t(pageTitles[pageId] || pageId) : (pageTitles[pageId] || pageId));
     showModal(
       t('功能未授权'),
-      '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">「' + escapeHtml(fnm) + '」' +
+      '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">「' + escapeHtml(fnm) + '」' +
         t('需要相应版本的许可证才能使用，请在许可证中心导入或升级许可证。') + '</div>',
       '<button class="btn btn-outline" onclick="closeModal()">' + t('我知道了') + '</button>' +
       '<button class="btn btn-primary" style="margin-left:8px" onclick="closeModal();switchPage(\'page-license-center\')">' + t('前往许可证中心') + '</button>', false);
@@ -1356,7 +1356,7 @@ function switchPage(pageId) {
           ' onkeydown="if(event.key===\'Enter\')window._adminAuthSubmit(\'' + gwOnArg(pageId) + '\')">' +
         '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'adminAuthPwd\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div>' +
-      '<div id="adminAuthErr" style="color:var(--danger,#E11D48);font-size:calc(12px * var(--font-scale));display:none">' + t('密码错误，请重试') + '</div>' +
+      '<div id="adminAuthErr" style="color:var(--danger,var(--color-legacy-e11d48));font-size:calc(12px * var(--font-scale));display:none">' + t('密码错误，请重试') + '</div>' +
     '</div>';
     var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
       '<button class="btn btn-primary" onclick="window._adminAuthSubmit(\'' + gwOnArg(pageId) + '\')">' + t('验证') + '</button>';
@@ -1704,7 +1704,7 @@ function _ensureMlTrainChip() {
   var style = document.createElement('style');
   style.textContent =
     '#mlTrainChip{position:fixed;right:20px;bottom:20px;z-index:4000;min-width:210px;max-width:300px;' +
-    'background:var(--color-bg-elevated,var(--card,#fff));border:1px solid var(--border);border-radius:10px;' +
+    'background:var(--color-bg-elevated,var(--card,var(--color-legacy-fff)));border:1px solid var(--border);border-radius:10px;' +
     'box-shadow:0 8px 28px rgba(0,0,0,0.20);padding:12px 14px;cursor:pointer;' +
     'font-size:calc(12px * var(--font-scale,1));color:var(--text-primary,var(--text));' +
     'transform:translateY(10px);opacity:0;transition:opacity .25s ease,transform .25s ease;}' +
@@ -1712,14 +1712,14 @@ function _ensureMlTrainChip() {
     '#mlTrainChip:hover{box-shadow:0 10px 34px rgba(0,0,0,0.28);}' +
     '.mltc-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;}' +
     '.mltc-spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--border);' +
-    'border-top-color:var(--primary,#3B82F6);animation:mltcSpin .8s linear infinite;flex-shrink:0;}' +
+    'border-top-color:var(--primary,var(--color-legacy-3b82f6));animation:mltcSpin .8s linear infinite;flex-shrink:0;}' +
     '@keyframes mltcSpin{to{transform:rotate(360deg);}}' +
     '.mltc-track{height:6px;border-radius:3px;background:var(--border);overflow:hidden;position:relative;}' +
     '.mltc-fill{height:100%;width:0;border-radius:3px;transition:width .4s ease;' +
-    'background:linear-gradient(90deg,var(--primary,#3B82F6),var(--accent,#60A5FA));' +
+    'background:linear-gradient(90deg,var(--primary,var(--color-legacy-3b82f6)),var(--accent,var(--color-legacy-60a5fa)));' +
     'background-size:200% 100%;animation:mltcFlow 1.6s linear infinite;}' +
     '@keyframes mltcFlow{0%{background-position:200% 0;}100%{background-position:-200% 0;}}' +
-    '.mltc-sub{margin-top:6px;font-size:calc(10px * var(--font-scale,1));color:var(--text-muted,#6b7280);' +
+    '.mltc-sub{margin-top:6px;font-size:calc(10px * var(--font-scale,1));color:var(--text-muted,var(--color-legacy-6b7280));' +
     'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}';
   document.head.appendChild(style);
 
@@ -1775,7 +1775,7 @@ function _renderMlTrainChip(s) {
     _mlChipHideT = setTimeout(_hideMlTrainChip, 5000);
   } else if (s.status === 'failed') {
     if (spin) spin.style.display = 'none';
-    if (fill) { fill.style.animation = 'none'; fill.style.width = '100%'; fill.style.background = 'var(--danger,#dc2626)'; }
+    if (fill) { fill.style.animation = 'none'; fill.style.width = '100%'; fill.style.background = 'var(--danger,var(--color-legacy-dc2626))'; }
     if (txt) txt.textContent = t('✗ 训练失败');
     if (sub) sub.textContent = s.message || t('点击查看详情');
     _showMlTrainChip();
@@ -1836,10 +1836,10 @@ window.refreshLicenseStatus = async function() {
       var days   = s.days_remaining;
       var daysStr = days != null ? (days > 30 ? t('剩 ') + days + t(' 天') : days > 0 ? (icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('剩 ') + days + t(' 天')) : t('宽限期')) : '';
       el.innerHTML = escapeHtml(tierLabel + (expiry ? ' · ' + expiry : '')) + (daysStr ? ' (' + daysStr + ')' : '');
-      el.style.color = days != null && days <= 30 ? 'var(--warning,#F59E0B)' : 'var(--success,#10B981)';
+      el.style.color = days != null && days <= 30 ? 'var(--warning,var(--color-legacy-f59e0b))' : 'var(--success,var(--color-legacy-10b981))';
       setLicensee(s.licensee || '');
     } else if (s && s.in_grace_period) {
-      el.innerHTML = icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('宽限期'); el.style.color = 'var(--warning,#F59E0B)';
+      el.innerHTML = icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('宽限期'); el.style.color = 'var(--warning,var(--color-legacy-f59e0b))';
       setLicensee(s.licensee || '');
     } else {
       el.textContent = t('未激活'); el.style.color = '';
@@ -2822,11 +2822,11 @@ function onModelCallComplete(result) {
     showModal(
       t('模型分析失败 — 任务 #') + taskId,
       '<div style="display:flex;flex-direction:column;gap:12px">' +
-        '<div style="padding:12px;background:rgba(220,38,38,0.08);border-radius:8px;border-left:4px solid var(--danger,#E24B4A);' +
-          'font-size:13px;color:var(--danger,#c0392b);line-height:1.7;word-break:break-all">' +
+        '<div style="padding:12px;background:rgba(220,38,38,0.08);border-radius:8px;border-left:4px solid var(--danger,var(--color-legacy-e24b4a));' +
+          'font-size:calc(13px * var(--font-scale));color:var(--danger,var(--color-legacy-c0392b));line-height:1.7;word-break:break-all">' +
           escapeHtml(errMsg) +
         '</div>' +
-        '<div style="font-size:12px;color:var(--text-secondary);line-height:1.7">' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
           '<b>' + t('排查思路：') + '</b><br>' +
           t('① 确认「模型配置中心」中已配置并启用大模型') + '<br>' +
           t('② 确认「提示词中心」中对应任务类型有已启用的模板') + '<br>' +

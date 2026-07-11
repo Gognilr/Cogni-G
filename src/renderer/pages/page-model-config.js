@@ -4,14 +4,14 @@
 
 // 厂商颜色与常用模型速查
 var _vendorMeta = {
-  openai:    { color: '#10A37F', label: 'OpenAI',    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'] },
-  deepseek:  { color: '#4D6BFF', label: 'DeepSeek',  models: ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-reasoner'] },
-  anthropic: { color: '#D97757', label: 'Anthropic', models: ['claude-3-5-sonnet-20241022', 'claude-3-opus-20240229', 'claude-3-haiku-20240307'] },
-  moonshot:  { color: '#7C3AED', label: 'Moonshot',  models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'] },
-  zhipu:     { color: '#1890FF', label: '智谱',       models: ['glm-4', 'glm-4-flash', 'glm-3-turbo'] },
-  qwen:      { color: '#FF6A00', label: '通义千问',   models: ['qwen-max', 'qwen-plus', 'qwen-turbo'] },
-  baidu:     { color: '#2932E1', label: '百度文心',   models: ['ernie-4.0-8k', 'ernie-3.5-8k', 'ernie-speed-8k'] },
-  custom:    { color: '#6B7280', label: '自定义',     models: [] },
+  openai:    { color: 'var(--color-legacy-10a37f)', label: 'OpenAI',    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'] },
+  deepseek:  { color: 'var(--color-legacy-4d6bff)', label: 'DeepSeek',  models: ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-reasoner'] },
+  anthropic: { color: 'var(--color-legacy-d97757)', label: 'Anthropic', models: ['claude-3-5-sonnet-20241022', 'claude-3-opus-20240229', 'claude-3-haiku-20240307'] },
+  moonshot:  { color: 'var(--color-legacy-7c3aed)', label: 'Moonshot',  models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'] },
+  zhipu:     { color: 'var(--color-legacy-1890ff)', label: '智谱',       models: ['glm-4', 'glm-4-flash', 'glm-3-turbo'] },
+  qwen:      { color: 'var(--color-legacy-ff6a00)', label: '通义千问',   models: ['qwen-max', 'qwen-plus', 'qwen-turbo'] },
+  baidu:     { color: 'var(--color-legacy-2932e1)', label: '百度文心',   models: ['ernie-4.0-8k', 'ernie-3.5-8k', 'ernie-speed-8k'] },
+  custom:    { color: 'var(--color-legacy-6b7280)', label: '自定义',     models: [] },
 };
 
 var _selectedProviderId = null;
@@ -147,7 +147,7 @@ function renderProviderDetailPanel(p) {
     '<div style="display:flex;align-items:center;gap:14px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--border);flex-wrap:wrap">' +
       '<div style="width:44px;height:44px;border-radius:10px;background:' + meta.color + '22;display:flex;align-items:center;justify-content:center;font-size:calc(14px * var(--font-scale));font-weight:700;color:' + meta.color + ';flex-shrink:0">' + escapeHtml(meta.label.slice(0, 2)) + '</div>' +
       '<div style="flex:1;min-width:0">' +
-        '<div style="font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(p.name || p.id) + '</div>' +
+        '<div style="font-size:calc(16px * var(--font-scale));font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(p.name || p.id) + '</div>' +
         '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(t(meta.label)) + ' &nbsp;|&nbsp; ID: ' + escapeHtml(p.id) + '</div>' +
       '</div>' +
       '<div style="display:flex;align-items:center;gap:10px;flex-shrink:0">' +

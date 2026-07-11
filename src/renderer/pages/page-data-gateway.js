@@ -207,7 +207,7 @@ async function _dgRenderImportTab() {
     }) +
     // 问题#6：把朴素的文件选择行美化为带图标的上传卡片（虚线投放区样式，更直观）
     '<div style="border:2px dashed var(--border);border-radius:12px;padding:26px 20px;text-align:center;background:var(--bg-secondary);margin-bottom:16px">' +
-      '<div style="font-size:38px;line-height:1;margin-bottom:10px">' + icon('download', { size: 38 }) + '</div>' +
+      '<div style="font-size:calc(38px * var(--font-scale));line-height:1;margin-bottom:10px">' + icon('download', { size: 38 }) + '</div>' +
       '<div style="font-size:calc(15px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:6px">' + escapeHtml(t('导入 DCS 历史数据')) + '</div>' +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);max-width:560px;margin:0 auto 14px;line-height:1.6">' +
         escapeHtml(t('支持 CSV / Excel（.csv / .xlsx / .xls，DCS 历史站导出，单文件上限 50 万行）。下方为支持的两种表格结构，选择文件后系统会自动判断，导入前可手动改正。')) +
@@ -308,7 +308,7 @@ function _dgRenderReport(rep) {
     }).join('');
     unmappedHtml =
       '<div style="margin-top:8px;padding:8px;background:var(--bg-secondary);border-radius:4px">' +
-        '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,#d97706)">' +
+        '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,var(--color-legacy-d97706))">' +
           escapeHtml(t('未映射位号 {n} 个（行已暂存，不丢弃）', { n: rep.unmappedTags.length })) + '</div>' +
         '<div style="margin-top:4px">' + tags + (rep.unmappedTags.length > 30 ? ' …' : '') + '</div>' +
         '<button class="gw-btn" style="margin-top:6px" onclick="dgSwitchTab(\'mapping\')">' + escapeHtml(t('去补录映射')) + '</button>' +
@@ -318,14 +318,14 @@ function _dgRenderReport(rep) {
   var badHtml = '';
   if (rep.badRows > 0) {
     badHtml =
-      '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--danger,#dc2626)">' +
+      '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--danger,var(--color-legacy-dc2626))">' +
         escapeHtml(t('解析失败 {n} 行（时间戳/数值无法识别）：', { n: rep.badRows })) +
         '<div class="mono" style="margin-top:2px;color:var(--text-secondary)">' + rep.badRowExamples.slice(0, 5).map(function (s) { return escapeHtml(s); }).join('<br>') + '</div>' +
       '</div>';
   }
   area.innerHTML =
-    '<div style="border:1px solid var(--success,#16a34a);border-radius:6px;padding:12px;margin-bottom:12px">' +
-      '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));color:var(--success,#16a34a)">' + escapeHtml(t('导入完成（批次 #{id}）', { id: rep.batchId })) + '</div>' +
+    '<div style="border:1px solid var(--success,var(--color-legacy-16a34a));border-radius:6px;padding:12px;margin-bottom:12px">' +
+      '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));color:var(--success,var(--color-legacy-16a34a))">' + escapeHtml(t('导入完成（批次 #{id}）', { id: rep.batchId })) + '</div>' +
       '<div style="display:flex;gap:18px;margin-top:8px;font-size:calc(12px * var(--font-scale));flex-wrap:wrap">' +
         '<span>' + escapeHtml(t('数据行')) + ': <strong class="mono">' + rep.totalDataRows + '</strong></span>' +
         '<span>' + escapeHtml(t('入库样本点')) + ': <strong class="mono">' + rep.insertedSamples + '</strong></span>' +
@@ -335,7 +335,7 @@ function _dgRenderReport(rep) {
         (function () {
           var q = typeof rep.qualityScore === 'number' ? rep.qualityScore : null;
           if (q == null) return '';
-          var col = q >= 0.9 ? 'var(--success,#16a34a)' : (q >= 0.7 ? 'var(--warning,#d97706)' : 'var(--danger,#dc2626)');
+          var col = q >= 0.9 ? 'var(--success,var(--color-legacy-16a34a))' : (q >= 0.7 ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--danger,var(--color-legacy-dc2626))');
           var bd = rep.qualityBreakdown || {};
           var tip = t('映射覆盖率') + ' ' + Math.round((bd.mappingCoverage != null ? bd.mappingCoverage : 0) * 100) + '% × ' +
                     t('行有效率') + ' ' + Math.round((bd.rowValidity != null ? bd.rowValidity : 0) * 100) + '%';
@@ -359,7 +359,7 @@ async function _dgLoadBatches() {
   var el = document.getElementById('dgBatchList');
   if (!el) return;
   var r = await window.api.historian.listBatches();
-  if (!r.ok) { el.innerHTML = '<span style="color:var(--danger,#dc2626)">' + escapeHtml(r.errorMsg || r.error || t('加载失败')) + '</span>'; return; }
+  if (!r.ok) { el.innerHTML = '<span style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(r.errorMsg || r.error || t('加载失败')) + '</span>'; return; }
   var batches = r.data || [];
   if (batches.length === 0) {
     el.innerHTML = '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));padding:12px 0">' + escapeHtml(t('暂无导入批次。点击上方「选择文件」导入第一份 DCS 历史导出文件。')) + '</div>';
@@ -376,7 +376,7 @@ async function _dgLoadBatches() {
       '<td style="white-space:nowrap">' +
         '<button class="gw-btn" onclick="dgGotoSteady(' + b.batch_id + ')">' + escapeHtml(t('识别稳态窗')) + '</button> ' +
         (b.unmapped_count > 0 ? '<button class="gw-btn" onclick="dgReprocessUnmapped(' + b.batch_id + ')">' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
-        '<button class="gw-btn" onclick="dgDeleteBatch(' + b.batch_id + ')" style="color:var(--danger,#dc2626)">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn" onclick="dgDeleteBatch(' + b.batch_id + ')" style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
@@ -608,7 +608,7 @@ window._dgRenderMappingList = function _dgRenderMappingList(el, maps) {
       '<td><span class="gw-tag ' + (m.enabled ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(m.enabled ? t('启用') : t('禁用')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
         '<button class="gw-btn" onclick="dgToggleMapping(' + m.id + ')">' + escapeHtml(m.enabled ? t('禁用') : t('启用')) + '</button> ' +
-        '<button class="gw-btn" onclick="dgDeleteMapping(' + m.id + ')" style="color:var(--danger,#dc2626)">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn" onclick="dgDeleteMapping(' + m.id + ')" style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
@@ -762,7 +762,7 @@ async function _dgRenderSteadyTab() {
       '<label style="font-size:calc(12px * var(--font-scale))"><input type="checkbox" id="dgSelectAllWin" onclick="dgToggleAllWindows(this.checked)" disabled> ' + escapeHtml(t('全选')) + '</label>' +
       '<button class="gw-btn" id="dgConfirmMlBtn" onclick="dgConfirmSelected(\'ml_pool\')" disabled>' + escapeHtml(t('确认为训练样本')) + '</button>' +
       '<button class="gw-btn" id="dgConfirmTaskBtn" onclick="dgConfirmSelected(\'task\')" disabled>' + escapeHtml(t('生成分析任务')) + '</button>' +
-      '<button class="gw-btn" id="dgRejectBtn" onclick="dgRejectSelected()" style="color:var(--danger,#dc2626)" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
+      '<button class="gw-btn" id="dgRejectBtn" onclick="dgRejectSelected()" style="color:var(--danger,var(--color-legacy-dc2626))" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
     '</div>' +
     '<div id="dgWindowList">' + escapeHtml(t('加载中…')) + '</div>';
   _dgLoadWindows();
@@ -854,9 +854,9 @@ function _dgRenderNoWindowDiagnostics(diag) {
   if (rows.length === 0) {
     rows.push({ field: t('（字段组合）'), reason: t('各关键字段各自都有稳态窗，但不存在所有字段同时稳态的同一时间窗'), action: t('缩短窗长以放宽对齐要求，或减少关键字段数量') });
   }
-  var html = '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,#EF9F27);padding:8px 0 4px">' + escapeHtml(t('未生成稳态窗候选，瓶颈如下：')) + '</div>';
+  var html = '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,var(--color-legacy-ef9f27));padding:8px 0 4px">' + escapeHtml(t('未生成稳态窗候选，瓶颈如下：')) + '</div>';
   html += rows.map(function (r) {
-    return '<div style="border-left:3px solid var(--warning,#EF9F27);background:var(--bg-tertiary);border-radius:4px;padding:8px 12px;margin-bottom:6px">' +
+    return '<div style="border-left:3px solid var(--warning,var(--color-legacy-ef9f27));background:var(--bg-tertiary);border-radius:4px;padding:8px 12px;margin-bottom:6px">' +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-primary)"><strong>' + escapeHtml(r.field) + '</strong> — ' + escapeHtml(r.reason) + '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:3px">' + escapeHtml(t('建议：')) + escapeHtml(r.action) + '</div>' +
     '</div>';
@@ -1070,11 +1070,11 @@ function _dgRenderSimilar(d) {
   var area = document.getElementById('dgSimilarArea');
   if (!area) return;
   var EVT = { drum_switch: '切鼓', feed_change: '换料', steam_adjust: '蒸汽调节', quench: '激冷', power_dip: '掉电', shutdown: '停车', startup: '开车', instrument_fault: '仪表故障', other: '其他' };
-  var palette = ['#3B82F6', '#10B981', '#F59E0B'];
+  var palette = ['var(--color-legacy-3b82f6)', 'var(--color-legacy-10b981)', 'var(--color-legacy-f59e0b)'];
   var rows = (d.episodes || []).map(function (ep, i) {
     var evHtml = (ep.events && ep.events.length)
       ? ep.events.slice(0, 5).map(function (e) {
-          var sev = e.severity === 'critical' ? 'var(--danger)' : (e.severity === 'warning' ? 'var(--warning,#f59e0b)' : 'var(--text-secondary)');
+          var sev = e.severity === 'critical' ? 'var(--danger)' : (e.severity === 'warning' ? 'var(--warning,var(--color-legacy-f59e0b))' : 'var(--text-secondary)');
           return '<span style="color:' + sev + ';margin-right:10px">● ' + escapeHtml(t(EVT[e.event_type] || e.event_type)) + (e.description ? '（' + escapeHtml(e.description) + '）' : '') + '</span>';
         }).join('')
       : '<span style="color:var(--text-muted)">' + t('当期无登记事件') + '</span>';
@@ -1121,10 +1121,10 @@ function _dgDrawSimilarOverlay(d) {
     return a.map(function (v) { return (v - mu) / sd; });
   }
   var css = getComputedStyle(document.documentElement);
-  var _qColor = (css.getPropertyValue('--text-primary') || '#222').trim();
-  var textMuted = (css.getPropertyValue('--text-muted') || '#888').trim();
-  var borderColor = (css.getPropertyValue('--border-color') || css.getPropertyValue('--border') || '#444').trim();
-  var palette = ['#3B82F6', '#10B981', '#F59E0B'];
+  var _qColor = (css.getPropertyValue('--text-primary') || 'var(--color-legacy-222)').trim();
+  var textMuted = (css.getPropertyValue('--text-muted') || 'var(--color-legacy-888)').trim();
+  var borderColor = (css.getPropertyValue('--border-color') || css.getPropertyValue('--border') || 'var(--color-legacy-444)').trim();
+  var palette = ['var(--color-legacy-3b82f6)', 'var(--color-legacy-10b981)', 'var(--color-legacy-f59e0b)'];
   var seriesList = [{ vals: znorm(d.query_values || []), color: _qColor, w: 2.4, query: true }];
   (d.episodes || []).forEach(function (ep, i) { seriesList.push({ vals: znorm(ep.values || []), color: palette[i % 3], w: 1.6 }); });
   var allv = []; seriesList.forEach(function (s) { allv = allv.concat(s.vals); });
@@ -1214,8 +1214,8 @@ function _dgDrawChart(pts) {
   ctx.clearRect(0, 0, W, H);
   if (pts.length === 0) return;
   var css = getComputedStyle(document.documentElement);
-  var lineColor = (css.getPropertyValue('--accent-blue') || '#3b82f6').trim();
-  var gridColor = (css.getPropertyValue('--border-color') || '#444').trim();
+  var lineColor = (css.getPropertyValue('--accent-blue') || 'var(--color-legacy-3b82f6)').trim();
+  var gridColor = (css.getPropertyValue('--border-color') || 'var(--color-legacy-444)').trim();
   var pad = 36;
   var vals = pts.map(function (p) { return p.value; });
   var mn = Math.min.apply(null, vals);
@@ -1242,7 +1242,7 @@ function _dgDrawChart(pts) {
   }
   ctx.stroke();
   // Y 轴标注（二.2：改用 --text-primary，原 --text-secondary 在浅色画布上太浅）
-  var textColor = (css.getPropertyValue('--text-primary') || '#222').trim();
+  var textColor = (css.getPropertyValue('--text-primary') || 'var(--color-legacy-222)').trim();
   ctx.fillStyle = textColor;
   ctx.font = 'bold 11px JetBrains Mono, monospace';
   ctx.fillText(mx.toPrecision(5), 2, pad + 4);
@@ -1338,7 +1338,7 @@ function _dgRenderViolationResults() {
   var reports = _dgViolationReports;
   if (reports.length === 0) {
     summaryEl.innerHTML =
-      '<div style="color:var(--success-color,#22c55e);font-size:calc(13px * var(--font-scale));padding:8px 0">' +
+      '<div style="color:var(--success-color,var(--color-legacy-22c55e));font-size:calc(13px * var(--font-scale));padding:8px 0">' +
       '✓ ' + t('未检测到越限。所选范围内全部样本均在设计操作区间（safe_range）与物理极值（industrial_limits）以内。') + '</div>';
     tableEl.innerHTML = '';
     return;
@@ -1349,8 +1349,8 @@ function _dgRenderViolationResults() {
 
   summaryEl.innerHTML =
     '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:calc(12px * var(--font-scale))">' +
-      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--error-color,#ef4444)"><span class="status-light is-off"></span>' + t('硬越限字段: ') + '<strong>' + hardFields.length + '</strong> ' + t('个') + '</span>' +
-      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning-color,#f59e0b)"><span class="status-light is-warn"></span>' + t('软越限字段: ') + '<strong>' + softOnly.length + '</strong> ' + t('个') + '</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--error-color,var(--color-legacy-ef4444))"><span class="status-light is-off"></span>' + t('硬越限字段: ') + '<strong>' + hardFields.length + '</strong> ' + t('个') + '</span>' +
+      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning-color,var(--color-legacy-f59e0b))"><span class="status-light is-warn"></span>' + t('软越限字段: ') + '<strong>' + softOnly.length + '</strong> ' + t('个') + '</span>' +
       '<span>' + t('越限字段合计: ') + '<strong>' + reports.length + '</strong> ' + t('个') + '</span>' +
       '<span style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + t('（离线回放统计，非实时报警）') + '</span>' +
     '</div>';
@@ -1358,12 +1358,12 @@ function _dgRenderViolationResults() {
   // 汇总表格
   var rows = reports.map(function (rep) {
     var hasHard = rep.segments.some(function (s) { return s.type === 'hard'; });
-    var badgeColor = hasHard ? 'var(--error-color,#ef4444)' : 'var(--warning-color,#f59e0b)';
+    var badgeColor = hasHard ? 'var(--error-color,var(--color-legacy-ef4444))' : 'var(--warning-color,var(--color-legacy-f59e0b))';
     var badge = hasHard ? t('硬越限') : t('软越限');
     return '<tr style="cursor:pointer" onclick="dgVioShowDetail(\'' + gwOnArg(rep.field_code) + '\')">' +
       '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
-      '<td><span class="gw-tag" style="background:' + badgeColor + ';color:#fff">' + escapeHtml(badge) + '</span></td>' +
+      '<td><span class="gw-tag" style="background:' + badgeColor + ';color:var(--color-legacy-fff)">' + escapeHtml(badge) + '</span></td>' +
       '<td class="mono">' + rep.violation_count + '</td>' +
       '<td class="mono">' + rep.violation_duration_mins + ' min</td>' +
       '<td class="mono">' + (rep.max_deviation > 0 ? '±' + rep.max_deviation : '—') + (rep.unit ? ' ' + escapeHtml(rep.unit) : '') + '</td>' +
@@ -1396,7 +1396,7 @@ window.dgVioShowDetail = function (fieldCode) {
   // 越限段详情列表
   var segRows = rep.segments.map(function (seg) {
     var isHard = seg.type === 'hard';
-    var color = isHard ? 'var(--error-color,#ef4444)' : 'var(--warning-color,#f59e0b)';
+    var color = isHard ? 'var(--error-color,var(--color-legacy-ef4444))' : 'var(--warning-color,var(--color-legacy-f59e0b))';
     var dirLabel = seg.direction === 'low' ? ('↓ ' + t('低越')) : ('↑ ' + t('高越'));
     var durMs = new Date(seg.end).getTime() - new Date(seg.start).getTime();
     var durMin = Math.round(durMs / 60000 * 10) / 10;
@@ -1464,11 +1464,11 @@ async function _dgVioDrawDetail(rep) {
   function toX(iso) { return pad + (W - 2 * pad) * (new Date(iso).getTime() - t0) / (t1 - t0); }
   function toY(v) { return H - pad - (H - 2 * pad) * (v - mn) / (mx - mn); }
 
-  var gridColor   = (css.getPropertyValue('--border-color') || '#444').trim();
-  var lineColor   = (css.getPropertyValue('--accent-blue') || '#3b82f6').trim();
+  var gridColor   = (css.getPropertyValue('--border-color') || 'var(--color-legacy-444)').trim();
+  var lineColor   = (css.getPropertyValue('--accent-blue') || 'var(--color-legacy-3b82f6)').trim();
   var softColor   = 'rgba(245,158,11,0.15)';
   var hardColor   = 'rgba(239,68,68,0.20)';
-  var textColor   = (css.getPropertyValue('--text-secondary') || '#888').trim();
+  var textColor   = (css.getPropertyValue('--text-secondary') || 'var(--color-legacy-888)').trim();
 
   // 网格
   ctx.strokeStyle = gridColor; ctx.lineWidth = 0.5;
@@ -1675,7 +1675,7 @@ function _dgPairResultHtml(r) {
   }).join('');
   var html = '<div style="display:flex;gap:16px;margin-bottom:10px;font-size:calc(12px * var(--font-scale));flex-wrap:wrap">' +
     '<span style="color:var(--success)">✓ ' + t('可配对 {n}', { n: pairedAll.length }) + '</span>' +
-    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning,#f59e0b)">' + icon('alert', { size: 12, color: 'var(--warning,#f59e0b)' }) + t('未配对 {n}', { n: unpairedAll.length }) + '</span>' +
+    '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning,var(--color-legacy-f59e0b))">' + icon('alert', { size: 12, color: 'var(--warning,var(--color-legacy-f59e0b))' }) + t('未配对 {n}', { n: unpairedAll.length }) + '</span>' +
     '<span style="color:var(--text-muted)">' + t('已配对(跳过) {n}', { n: (r.already_paired || 0) }) + '</span>' +
     (r.committed ? '<span style="color:var(--accent-blue)">' + t('本次入池 {n}（池总 {total}）', { n: r.committed, total: (r.mlTotal != null ? r.mlTotal : '?') }) + '</span>' : '') +
     '</div>';
@@ -1929,7 +1929,7 @@ function _labTemplateListHtml() {
         'border:1px solid ' + (active ? 'var(--accent-color,var(--border))' : 'var(--border)') + '">' +
         '<div style="font-size:calc(12px*var(--font-scale));font-weight:' + (active ? '600' : '500') + ';color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</div>' +
         '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(tpl.file_type) +
-          (tpl.enabled ? '' : ' · <span style="color:var(--danger,#dc2626)">' + escapeHtml(t('已禁用')) + '</span>') + '</div>' +
+          (tpl.enabled ? '' : ' · <span style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('已禁用')) + '</span>') + '</div>' +
       '</div>';
   }
   return rows;
@@ -1963,7 +1963,7 @@ function _labDetailPanelHtml() {
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
         '<button class="gw-btn gw-btn-primary gw-btn-sm" onclick="_labPickAndApply(' + tpl.template_id + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
         '<button class="gw-btn gw-btn-sm" onclick="_labOpenEditModal(' + tpl.template_id + ')">✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,#dc2626)" onclick="_labDeleteTemplate(' + tpl.template_id + ')">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" onclick="_labDeleteTemplate(' + tpl.template_id + ')">' + escapeHtml(t('删除')) + '</button>' +
       '</div>' +
     '</div>' +
     anchorHtml +
@@ -2104,7 +2104,7 @@ async function _labOpenTemplateModal(tpl) {
           '<option value="header"' + ((m && m.mode === 'header') ? ' selected' : '') + '>' + escapeHtml(t('表头定位')) + '</option>' +
         '</select>' +
         '<input class="form-input" placeholder="' + escapeHtml(t('如 B5 或 表头文字')) + '" value="' + escapeHtml((m && (m.cell || m.header)) || '') + '" data-lab-ref style="flex:1;min-width:120px">' +
-        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,#dc2626);padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626));padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
       '</div>'
     );
   }
@@ -2173,7 +2173,7 @@ window._labAddMappingRow = function() {
         '<option value="header">' + escapeHtml(t('表头定位')) + '</option>' +
       '</select>' +
       '<input class="form-input" placeholder="' + escapeHtml(t('如 B5 或 表头文字')) + '" data-lab-ref style="flex:1;min-width:120px">' +
-      '<button class="gw-btn gw-btn-sm" style="color:var(--danger,#dc2626);padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
+      '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626));padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
     '</div>'
   );
   container.appendChild(div.firstChild);

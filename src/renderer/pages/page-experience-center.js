@@ -102,12 +102,12 @@ function _expStepBar(current) {
       var n = i + 1;
       var done = n < current, active = n === current;
       var circleStyle = 'width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:calc(11px * var(--font-scale));font-weight:700;flex-shrink:0;';
-      circleStyle += done ? 'background:var(--accent);color:#fff;' : (active ? 'background:var(--accent);color:#fff;' : 'background:var(--border);color:var(--text-muted);');
+      circleStyle += done ? 'background:var(--accent);color:var(--color-legacy-fff);' : (active ? 'background:var(--accent);color:var(--color-legacy-fff);' : 'background:var(--border);color:var(--text-muted);');
       var lineStyle = 'flex:1;height:2px;background:' + (done ? 'var(--accent)' : 'var(--border)') + ';';
       return (i > 0 ? '<div style="' + lineStyle + '"></div>' : '') +
         '<div style="display:flex;flex-direction:column;align-items:center;gap:3px">' +
           '<div style="' + circleStyle + '">' + (done ? '✓' : n) + '</div>' +
-          '<span style="font-size:9px;color:' + (active ? 'var(--accent)' : 'var(--text-muted)') + ';white-space:nowrap">' + label + '</span>' +
+          '<span style="font-size:calc(9px * var(--font-scale));color:' + (active ? 'var(--accent)' : 'var(--text-muted)') + ';white-space:nowrap">' + label + '</span>' +
         '</div>';
     }).join('') +
   '</div>';
@@ -326,4 +326,3 @@ window['applyPageState_page-experience-center'] = function(s) {
   }
   renderExperienceCenter();
 };
-

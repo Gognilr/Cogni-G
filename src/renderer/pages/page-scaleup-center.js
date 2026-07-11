@@ -643,7 +643,7 @@ function _scaleupTopoSvg(data) {
   function mapX(x) { return PAD + (parseFloat(String(x)) - minX) / rangeX * (W - PAD * 2); }
   function mapY(y) { return PAD + (parseFloat(String(y)) - minY) / rangeY * (H - PAD * 2); }
 
-  var colorMap = { added: '#22c55e', removed: '#ef4444', changed: '#f59e0b' };
+  var colorMap = { added: 'var(--color-legacy-22c55e)', removed: 'var(--color-legacy-ef4444)', changed: 'var(--color-legacy-f59e0b)' };
   var circles = '';
   var seenCodes = {};
 
@@ -669,9 +669,9 @@ function _scaleupTopoSvg(data) {
   });
 
   var legend =
-    '<circle cx="8" cy="8" r="5" fill="#22c55e"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('新增')) + '</text>' +
-    '<circle cx="60" cy="8" r="5" fill="#ef4444"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('缺失')) + '</text>' +
-    '<circle cx="112" cy="8" r="5" fill="#f59e0b"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('变化')) + '</text>' +
+    '<circle cx="8" cy="8" r="5" fill="var(--color-legacy-22c55e)"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('新增')) + '</text>' +
+    '<circle cx="60" cy="8" r="5" fill="var(--color-legacy-ef4444)"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('缺失')) + '</text>' +
+    '<circle cx="112" cy="8" r="5" fill="var(--color-legacy-f59e0b)"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('变化')) + '</text>' +
     '<circle cx="160" cy="8" r="5" fill="var(--text-muted)" opacity="0.4"/><text x="168" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('无差异')) + '</text>';
 
   return '<div style="margin-bottom:12px;overflow-x:auto">' +

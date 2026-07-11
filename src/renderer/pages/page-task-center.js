@@ -870,7 +870,7 @@ function showModelCallingOverlay() {
         'border:5px solid var(--border);border-top-color:var(--accent);' +
         'border-radius:50%;animation:mcSpin 0.9s linear infinite"></div>' +
       // 标题
-      '<div style="font-size:17px;font-weight:700;color:var(--text-primary);margin-bottom:10px">' +
+      '<div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:var(--text-primary);margin-bottom:10px">' +
         t('大模型分析中…') +
       '</div>' +
       // 说明
@@ -996,7 +996,7 @@ window.openDesensPreview = async function(taskId) {
     btn.style.boxSizing = 'border-box';
     btn.disabled = true;
     btn.dataset.origText = btn.textContent;
-    btn.innerHTML = '<span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.4);border-top-color:#fff;border-radius:50%;animation:mcSpin 0.8s linear infinite;vertical-align:middle;margin-right:4px"></span>' + t('加载中…');
+    btn.innerHTML = '<span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.4);border-top-color:var(--color-legacy-fff);border-radius:50%;animation:mcSpin 0.8s linear infinite;vertical-align:middle;margin-right:4px"></span>' + t('加载中…');
   });
   var restoreBtns = function() {
     previewBtns.forEach(function(btn) {
@@ -1034,7 +1034,7 @@ window.openDesensPreview = async function(taskId) {
     }
   } catch (_rcErr) { /* 读取失败按单段展示 */ }
 
-  var levelColors = { P0: '#E24B4A', P1: '#EF9F27', P2: '#2E75B6', P3: '#6c757d', DIMLESS: '#7C5CBF' };
+  var levelColors = { P0: 'var(--color-legacy-e24b4a)', P1: 'var(--color-legacy-ef9f27)', P2: 'var(--color-legacy-2e75b6)', P3: 'var(--color-legacy-6c757d)', DIMLESS: 'var(--color-legacy-7c5cbf)' };
   var levelLabels = { P0: t('已屏蔽'), P1: t('扰动处理'), P2: t('区间裁剪'), P3: t('原值直传'), DIMLESS: t('无量纲化') };
   var levelBg    = { P0: '#fdecea', P1: '#fef9ec', P2: '#eaf2fb', P3: '#f5f5f5', DIMLESS: '#f1ecfa' };
   var categoryLabels = { raw_material: t('原料指标'), metric: t('工艺指标'), result: t('阶段结果'), product: t('产品指标') };
@@ -1045,7 +1045,7 @@ window.openDesensPreview = async function(taskId) {
     '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--danger,#E24B4A)"><span class="status-light is-off"></span>' + t('屏蔽 {n}', { n: (preview.p0_count || 0) }) + '</span>' +
     '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning,#EF9F27)"><span class="status-light is-warn"></span>' + t('扰动 {n}', { n: (preview.p1_count || 0) }) + '</span>' +
     '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--color-status-info,#2E75B6)"><span class="status-light is-idle"></span>' + t('变换 {n}', { n: (preview.p2_count || 0) }) + '</span>' +
-    ((preview.dimless_count || 0) > 0 ? '<span style="display:inline-flex;align-items:center;gap:4px;color:#7C5CBF"><span class="status-light" style="background:#7C5CBF"></span>' + t('无量纲化 {n}', { n: preview.dimless_count }) + '</span>' : '') +
+    ((preview.dimless_count || 0) > 0 ? '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--color-legacy-7c5cbf)"><span class="status-light" style="background:var(--color-legacy-7c5cbf)"></span>' + t('无量纲化 {n}', { n: preview.dimless_count }) + '</span>' : '') +
     '<span style="color:var(--text-muted,#6c757d)">⚪ ' + t('直传 {n}', { n: (preview.p3_count || 0) }) + '</span>' +
     '<span style="margin-left:auto">' +
       '<button onclick="showDesensStrategyExplain()" ' +
@@ -1055,7 +1055,7 @@ window.openDesensPreview = async function(taskId) {
 
   var fieldRows = preview.fields.map(function(f) {
     var lv = f.level || 'P3';
-    var clr = levelColors[lv] || '#6c757d';
+    var clr = levelColors[lv] || 'var(--color-legacy-6c757d)';
     var bg  = levelBg[lv] || '#f5f5f5';
     var origStr = f.original_value != null ? String(f.original_value) : '—';
     var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
@@ -1163,7 +1163,7 @@ window.openDesensPreview = async function(taskId) {
     var catLabel = categoryLabels[cat] || t(cat);
     var rows = fields.map(function(f) {
       var lv = f.level || 'P3';
-      var clr = levelColors[lv] || '#6c757d';
+      var clr = levelColors[lv] || 'var(--color-legacy-6c757d)';
       var origStr = f.original_value != null ? String(f.original_value) : '—';
       var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
       var arrow = lv !== 'P3' ? ' → <span style="color:' + clr + ';font-weight:600">' + escapeHtml(desStr) + '</span>' : '';
@@ -1800,7 +1800,7 @@ window.pickOfflineResultFile = async function(taskId) {
             t('再次点击上方区域可继续追加文件 · 确认无误后点击「导入结果」') +
           '</div>';
       }
-      if (pickArea) { pickArea.style.borderColor = '#27ae60'; pickArea.style.pointerEvents = ''; }
+      if (pickArea) { pickArea.style.borderColor = 'var(--color-legacy-27ae60)'; pickArea.style.pointerEvents = ''; }
       if (submitBtn) submitBtn.style.display = '';
 
     } else {
@@ -1815,7 +1815,7 @@ window.pickOfflineResultFile = async function(taskId) {
             '<strong style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--danger,#e74c3c)' }) + t('以下文件解析失败：') + '</strong><br>' + errMsg +
           '</div>';
       }
-      if (pickArea) { pickArea.style.borderColor = '#e74c3c'; pickArea.style.pointerEvents = ''; }
+      if (pickArea) { pickArea.style.borderColor = 'var(--color-legacy-e74c3c)'; pickArea.style.pointerEvents = ''; }
     }
   } catch (e) {
     if (statusEl) {
@@ -1956,14 +1956,14 @@ function _buildPrintableHtml(bodyHtml, taskCode) {
   return '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<title>' + t('分析报告 — ') + escapeHtml(taskCode || '') + '</title>' +
     '<style>' +
-      'body{font-family:"Microsoft YaHei","微软雅黑",SimSun,sans-serif;font-size:12pt;line-height:1.7;margin:0;padding:20px;color:#1a1a1a;}' +
-      'h1{font-size:18pt;margin:0 0 8px}h2{font-size:14pt;margin:20px 0 8px;border-bottom:1px solid #ccc;padding-bottom:4px}' +
+      'body{font-family:"Microsoft YaHei","微软雅黑",SimSun,sans-serif;font-size:12pt;line-height:1.7;margin:0;padding:20px;color:var(--color-legacy-1a1a1a);}' +
+      'h1{font-size:18pt;margin:0 0 8px}h2{font-size:14pt;margin:20px 0 8px;border-bottom:1px solid var(--color-legacy-ccc);padding-bottom:4px}' +
       'h3{font-size:12pt;margin:12px 0 6px}' +
       'table{border-collapse:collapse;width:100%;margin:8px 0;font-size:11pt;}' +
-      'td,th{border:1px solid #ccc;padding:5px 8px;}th{background:#f5f5f5;font-weight:600;}' +
-      '.rec-card{border:1px solid #ccc;border-radius:4px;padding:10px;margin:8px 0;}' +
+      'td,th{border:1px solid var(--color-legacy-ccc);padding:5px 8px;}th{background:var(--color-legacy-f5f5f5);font-weight:600;}' +
+      '.rec-card{border:1px solid var(--color-legacy-ccc);border-radius:4px;padding:10px;margin:8px 0;}' +
       '.tag{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10pt;}' +
-      '.meta-row{color:#555;font-size:10pt;margin-bottom:4px;}' +
+      '.meta-row{color:var(--color-legacy-555);font-size:10pt;margin-bottom:4px;}' +
     '</style>' +
     '</head><body>' + bodyHtml + '</body></html>';
 }
@@ -1978,7 +1978,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
   if (recs && recs.length > 0) {
     recs.forEach(function(r, i) {
       var decisionLabel = t({'accepted':'已采纳','rejected':'已驳回','pending':'待决策','deferred':'暂缓'}[r.expert_decision_status] || r.expert_decision_status);
-      var confColor = r.confidence_level === 'high' ? '#27ae60' : (r.confidence_level === 'medium' ? '#f39c12' : '#e74c3c');
+      var confColor = r.confidence_level === 'high' ? 'var(--color-legacy-27ae60)' : (r.confidence_level === 'medium' ? 'var(--color-legacy-f39c12)' : 'var(--color-legacy-e74c3c)');
       var rangeStr = '';
       if (r.suggested_range_min != null && r.suggested_range_max != null) {
         rangeStr = r.suggested_range_min + ' ~ ' + r.suggested_range_max + (r.unit ? ' ' + r.unit : '');
@@ -2037,51 +2037,51 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
          'background-repeat:repeat;background-size:260px 180px"></div>' +
     // 工具栏
     '<div style="position:sticky;top:0;z-index:10;background:rgba(255,255,255,0.95);' +
-         'border-bottom:1px solid #e0e0e0;padding:10px 24px;display:flex;align-items:center;gap:10px;' +
+         'border-bottom:1px solid var(--color-legacy-e0e0e0);padding:10px 24px;display:flex;align-items:center;gap:10px;' +
          'backdrop-filter:blur(4px);box-shadow:0 1px 4px rgba(0,0,0,0.08)">' +
-      '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:#333;flex:1;display:inline-flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + t('分析报告 — ') + escapeHtml(task.task_name || '') + '</span>' +
-      '<button onclick="printTaskReport()" style="padding:5px 12px;border:1px solid #ccc;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
-      '<button id="reportPdfBtn" onclick="exportReportPdf(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #3498db;border-radius:4px;background:#3498db;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
-      '<button id="reportDocBtn" onclick="exportReportDoc(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid #27ae60;border-radius:4px;background:#27ae60;color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
-      '<button onclick="closeTaskReport()" style="padding:5px 12px;border:1px solid #ccc;border-radius:4px;background:#f8f8f8;cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
+      '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--color-legacy-333);flex:1;display:inline-flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + t('分析报告 — ') + escapeHtml(task.task_name || '') + '</span>' +
+      '<button onclick="printTaskReport()" style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
+      '<button id="reportPdfBtn" onclick="exportReportPdf(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid var(--color-legacy-3498db);border-radius:4px;background:var(--color-legacy-3498db);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
+      '<button id="reportDocBtn" onclick="exportReportDoc(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid var(--color-legacy-27ae60);border-radius:4px;background:var(--color-legacy-27ae60);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
+      '<button onclick="closeTaskReport()" style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
     '</div>' +
     // 报告正文
     '<div class="report-content-wrap" style="position:relative;z-index:2;max-width:900px;margin:0 auto;padding:32px 40px 60px">' +
       // 报告标题
-      '<div style="text-align:center;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid #1a1a1a">' +
-        '<h1 style="font-size:22px;font-weight:700;margin:0 0 6px;color:#1a1a1a">' + t('工艺分析报告') + '</h1>' +
-        '<div style="font-size:calc(13px * var(--font-scale));color:#666">' + escapeHtml(task.task_name || '') + '</div>' +
-        '<div style="font-size:calc(12px * var(--font-scale));color:#999;margin-top:4px">' + t('生成时间：') + today + ' · ' + t('生成人：') + escapeHtml(operatorName) + '</div>' +
+      '<div style="text-align:center;margin-bottom:32px;padding-bottom:20px;border-bottom:2px solid var(--color-legacy-1a1a1a)">' +
+        '<h1 style="font-size:calc(22px * var(--font-scale));font-weight:700;margin:0 0 6px;color:var(--color-legacy-1a1a1a)">' + t('工艺分析报告') + '</h1>' +
+        '<div style="font-size:calc(13px * var(--font-scale));color:var(--color-legacy-666)">' + escapeHtml(task.task_name || '') + '</div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-legacy-999);margin-top:4px">' + t('生成时间：') + today + ' · ' + t('生成人：') + escapeHtml(operatorName) + '</div>' +
       '</div>' +
       // 任务基本信息
-      '<h2 style="font-size:15px;font-weight:700;border-left:4px solid #3498db;padding-left:10px;margin:20px 0 10px">' + t('一、任务基本信息') + '</h2>' +
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-3498db);padding-left:10px;margin:20px 0 10px">' + t('一、任务基本信息') + '</h2>' +
       '<table style="border-collapse:collapse;width:100%;font-size:calc(12px * var(--font-scale))">' +
-        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;width:20%;text-align:left">' + t('任务编码') + '</th>' +
-          '<td style="border:1px solid #ddd;padding:6px 10px;font-family:monospace">' + escapeHtml(task.task_code || '—') + '</td>' +
-          '<th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;width:20%;text-align:left">' + t('任务类型') + '</th>' +
-          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(typeLabel) + '</td></tr>' +
-        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('任务状态') + '</th>' +
-          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(statusLabel) + '</td>' +
-          '<th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('保密级别') + '</th>' +
-          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(confLabel) + '</td></tr>' +
-        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('创建人') + '</th>' +
-          '<td style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(task.creator_name || '—') + '</td>' +
-          '<th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('创建时间') + '</th>' +
-          '<td style="border:1px solid #ddd;padding:6px 10px;font-size:calc(11px * var(--font-scale))">' + (task.created_at ? new Date(task.created_at).toLocaleString('zh-CN') : '—') + '</td></tr>' +
-        '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('分析目标') + '</th>' +
-          '<td colspan="3" style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(task.target_summary || '—') + '</td></tr>' +
-        (task.constraint_summary ? '<tr><th style="background:#f5f5f5;border:1px solid #ddd;padding:6px 10px;text-align:left">' + t('约束条件') + '</th>' +
-          '<td colspan="3" style="border:1px solid #ddd;padding:6px 10px">' + escapeHtml(task.constraint_summary) + '</td></tr>' : '') +
+        '<tr><th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;width:20%;text-align:left">' + t('任务编码') + '</th>' +
+          '<td style="border:1px solid var(--color-legacy-ddd);padding:6px 10px;font-family:monospace">' + escapeHtml(task.task_code || '—') + '</td>' +
+          '<th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;width:20%;text-align:left">' + t('任务类型') + '</th>' +
+          '<td style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(typeLabel) + '</td></tr>' +
+        '<tr><th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('任务状态') + '</th>' +
+          '<td style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(statusLabel) + '</td>' +
+          '<th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('保密级别') + '</th>' +
+          '<td style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(confLabel) + '</td></tr>' +
+        '<tr><th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('创建人') + '</th>' +
+          '<td style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(task.creator_name || '—') + '</td>' +
+          '<th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('创建时间') + '</th>' +
+          '<td style="border:1px solid var(--color-legacy-ddd);padding:6px 10px;font-size:calc(11px * var(--font-scale))">' + (task.created_at ? new Date(task.created_at).toLocaleString('zh-CN') : '—') + '</td></tr>' +
+        '<tr><th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('分析目标') + '</th>' +
+          '<td colspan="3" style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(task.target_summary || '—') + '</td></tr>' +
+        (task.constraint_summary ? '<tr><th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('约束条件') + '</th>' +
+          '<td colspan="3" style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(task.constraint_summary) + '</td></tr>' : '') +
       '</table>' +
       // 推荐建议
-      '<h2 style="font-size:15px;font-weight:700;border-left:4px solid #3498db;padding-left:10px;margin:28px 0 10px">' + t('二、AI 推荐建议') + '</h2>' +
-      '<div style="font-size:calc(12px * var(--font-scale));color:#888;margin-bottom:8px">' + t('共 {n} 条推荐', { n: (recs ? recs.length : 0) }) + '</div>' +
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-3498db);padding-left:10px;margin:28px 0 10px">' + t('二、AI 推荐建议') + '</h2>' +
+      '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-legacy-888);margin-bottom:8px">' + t('共 {n} 条推荐', { n: (recs ? recs.length : 0) }) + '</div>' +
       recsHtml +
       // 执行反馈
-      '<h2 style="font-size:15px;font-weight:700;border-left:4px solid #27ae60;padding-left:10px;margin:28px 0 10px">' + t('三、执行反馈记录') + '</h2>' +
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-27ae60);padding-left:10px;margin:28px 0 10px">' + t('三、执行反馈记录') + '</h2>' +
       fbHtml +
       // 声明
-      '<div style="margin-top:40px;padding:12px 16px;background:#f9f9f9;border:1px solid #e0e0e0;border-radius:4px;font-size:calc(11px * var(--font-scale));color:#999;text-align:center">' +
+      '<div style="margin-top:40px;padding:12px 16px;background:var(--color-legacy-f9f9f9);border:1px solid var(--color-legacy-e0e0e0);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--color-legacy-999);text-align:center">' +
         t('本报告由工智策系统自动生成 · 内部资料 · 请勿外传') +
       '</div>' +
     '</div>';

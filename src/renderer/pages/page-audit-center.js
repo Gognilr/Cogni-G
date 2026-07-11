@@ -286,10 +286,10 @@ async function renderAuditCenter() {
       '<div class="card-header" style="flex-shrink:0">' +
         '<div style="flex:1 1 320px;min-width:0">' +
           '<div class="card-subtitle">' +
-            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(220,38,38,0.12);color:var(--danger,#ef5350);margin-right:6px">' + t('P0 屏蔽') + '</span>' + t('字段不外发 · ') +
-            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(139,92,246,0.12);color:var(--color-text-regular,#b39ddb);margin-right:6px">' + t('P1 扰动') + '</span>' + t('随机扰动（按比例加噪保护） · ') +
-            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(59,130,246,0.12);color:var(--color-status-info,#4fc3f7);margin-right:6px">' + t('P2 裁剪') + '</span>' + t('替换为历史区间范围 · ') +
-            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(16,185,129,0.12);color:var(--success,#66bb6a)">' + t('P3 直传') + '</span>' + t('原值不变外发') +
+            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(220,38,38,0.12);color:var(--danger,var(--color-legacy-ef5350));margin-right:6px">' + t('P0 屏蔽') + '</span>' + t('字段不外发 · ') +
+            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(139,92,246,0.12);color:var(--color-text-regular,var(--color-legacy-b39ddb));margin-right:6px">' + t('P1 扰动') + '</span>' + t('随机扰动（按比例加噪保护） · ') +
+            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(59,130,246,0.12);color:var(--color-status-info,var(--color-legacy-4fc3f7));margin-right:6px">' + t('P2 裁剪') + '</span>' + t('替换为历史区间范围 · ') +
+            '<span style="padding:1px 7px;border-radius:4px;font-size:calc(10px * var(--font-scale));font-weight:700;background:rgba(16,185,129,0.12);color:var(--success,var(--color-legacy-66bb6a))">' + t('P3 直传') + '</span>' + t('原值不变外发') +
           '</div>' +
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0">' +
@@ -670,9 +670,9 @@ window._fcPickDict = function(code) {
   if (dd) dd.style.display = 'none';
 };
 var _clsStyleMap = {
-  A: 'background:rgba(0,230,118,0.16);color:#00E676',
-  B: 'background:rgba(255,214,0,0.16);color:#FFD600',
-  C: 'background:rgba(213,0,0,0.18);color:var(--danger,#ef5350)'
+  A: 'background:rgba(0,230,118,0.16);color:var(--color-legacy-00e676)',
+  B: 'background:rgba(255,214,0,0.16);color:var(--color-legacy-ffd600)',
+  C: 'background:rgba(213,0,0,0.18);color:var(--danger,var(--color-legacy-ef5350))'
 };
 
 // ABC 段控点击：仅重渲染矩阵（用缓存，不重新拉取）
@@ -719,9 +719,9 @@ function _renderClsMatrix() {
     ], _clsFilter, 'classification', _clsStyleMap);
 
     var clsConfig = {
-      A: { color: '#00E676', bg: 'rgba(0,230,118,0.1)', label: t('A 类 · 可逆脱敏'), desc: '可还原原始值（经过 Capability 验证）' },
-      B: { color: '#FFD600', bg: 'rgba(255,214,0,0.1)',  label: t('B 类 · 不可逆脱敏'), desc: '保留脱敏代号，不还原原始值' },
-      C: { color: '#D50000', bg: 'rgba(213,0,0,0.1)',   label: t('C 类 · 强制屏蔽'), desc: '不外发，C 类字段强制不参与模型分析' },
+      A: { color: 'var(--color-legacy-00e676)', bg: 'rgba(0,230,118,0.1)', label: t('A 类 · 可逆脱敏'), desc: '可还原原始值（经过 Capability 验证）' },
+      B: { color: 'var(--color-legacy-ffd600)', bg: 'rgba(255,214,0,0.1)',  label: t('B 类 · 不可逆脱敏'), desc: '保留脱敏代号，不还原原始值' },
+      C: { color: 'var(--color-legacy-d50000)', bg: 'rgba(213,0,0,0.1)',   label: t('C 类 · 强制屏蔽'), desc: '不外发，C 类字段强制不参与模型分析' },
     };
 
     // 段控页签条渲染到固定槽（不随表格滚动）
@@ -1023,7 +1023,7 @@ window.suggestFieldClassifications = async function() {
     } catch (e) { /* 退化：显示 process_code 原值 */ }
 
     var clsBadge = function(c) {
-      var color = c === 'A' ? '#22c55e' : (c === 'C' ? '#ef4444' : '#eab308');
+      var color = c === 'A' ? 'var(--color-legacy-22c55e)' : (c === 'C' ? 'var(--color-legacy-ef4444)' : 'var(--color-legacy-eab308)');
       return '<span style="display:inline-block;min-width:18px;text-align:center;padding:1px 6px;border-radius:4px;background:' + color + '22;color:' + color + ';font-weight:600;font-size:calc(11px * var(--font-scale))">' + c + '</span>';
     };
     var rowsHtml = '';
@@ -1049,7 +1049,7 @@ window.suggestFieldClassifications = async function() {
           '<td>' + escapeHtml(t(fieldCategoryLabels[cat]) || cat || '—') + '</td>' +
           '<td>' + escapeHtml(_auditStdTypeLabel(st)) + '</td>' +
           '<td style="text-align:center">' + (curCls ? clsBadge(curCls) : '<span style="color:var(--text-muted)">' + t('未分级') + '</span>') + '</td>' +
-          '<td style="text-align:center">' + clsBadge(sug.cls) + (changed && curCls ? ' <span style="color:#eab308;font-size:calc(10px * var(--font-scale))">' + t('变更') + '</span>' : '') + '</td>' +
+          '<td style="text-align:center">' + clsBadge(sug.cls) + (changed && curCls ? ' <span style="color:var(--color-legacy-eab308);font-size:calc(10px * var(--font-scale))">' + t('变更') + '</span>' : '') + '</td>' +
           '<td style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));white-space:normal;word-break:break-word">' + escapeHtml(sug.reason) + '</td>' +
         '</tr>';
     });
@@ -1128,10 +1128,10 @@ function getPLevel(r) {
   return 'P1';
 }
 var pStyle = {
-  P0: 'background:rgba(220,38,38,0.12);color:var(--danger,#ef5350)',
-  P1: 'background:rgba(139,92,246,0.12);color:var(--color-text-regular,#b39ddb)',
-  P2: 'background:rgba(59,130,246,0.12);color:var(--color-status-info,#4fc3f7)',
-  P3: 'background:rgba(16,185,129,0.12);color:var(--success,#66bb6a)'
+  P0: 'background:rgba(220,38,38,0.12);color:var(--danger,var(--color-legacy-ef5350))',
+  P1: 'background:rgba(139,92,246,0.12);color:var(--color-text-regular,var(--color-legacy-b39ddb))',
+  P2: 'background:rgba(59,130,246,0.12);color:var(--color-status-info,var(--color-legacy-4fc3f7))',
+  P3: 'background:rgba(16,185,129,0.12);color:var(--success,var(--color-legacy-66bb6a))'
 };
 var _desenFilterPLevel = ''; // 段控页签当前选中的 P 级（''=全部）
 
@@ -1144,7 +1144,7 @@ function renderSegBar(defs, activeKey, action, styleMap) {
       var active = (activeKey || '') === d.k;
       var base = 'display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:6px;cursor:pointer;' +
         'font-size:calc(12px * var(--font-scale));font-weight:600;border:1px solid var(--border);transition:all .15s';
-      var accent = (styleMap && styleMap[d.k]) || 'background:rgba(79,195,247,0.14);color:var(--color-status-info,#4fc3f7)';
+      var accent = (styleMap && styleMap[d.k]) || 'background:rgba(79,195,247,0.14);color:var(--color-status-info,var(--color-legacy-4fc3f7))';
       var style = active
         ? base + ';' + accent + ';border-color:transparent'
         : base + ';background:var(--bg-secondary);color:var(--text-secondary)';
@@ -1221,18 +1221,18 @@ function renderDesenRulesTable(rules) {
   }
 
   var modeStyle = {
-    field_exact:      'background:rgba(16,185,129,0.12);color:var(--success,#66bb6a)',
-    standard_type:    'background:rgba(59,130,246,0.12);color:var(--color-status-info,#4fc3f7)',
-    sensitivity:      'background:rgba(139,92,246,0.12);color:var(--color-text-regular,#b39ddb)',
-    category_default: 'background:rgba(245,158,11,0.12);color:var(--warning,#ffd54f)',
-    system_default:   'background:rgba(255,255,255,0.06);color:var(--text-muted,#9e9e9e)'
+    field_exact:      'background:rgba(16,185,129,0.12);color:var(--success,var(--color-legacy-66bb6a))',
+    standard_type:    'background:rgba(59,130,246,0.12);color:var(--color-status-info,var(--color-legacy-4fc3f7))',
+    sensitivity:      'background:rgba(139,92,246,0.12);color:var(--color-text-regular,var(--color-legacy-b39ddb))',
+    category_default: 'background:rgba(245,158,11,0.12);color:var(--warning,var(--color-legacy-ffd54f))',
+    system_default:   'background:rgba(255,255,255,0.06);color:var(--text-muted,var(--color-legacy-9e9e9e))'
   };
   function getMatchTarget(r) {
     var mode = r.match_mode || 'field_exact';
     if (mode === 'system_default') return '<span style="font-style:italic;color:var(--text-muted)">[' + t('全局兜底') + ']</span>';
-    if (mode === 'standard_type') return '<span style="color:#4fc3f7;font-size:calc(11px * var(--font-scale));font-family:var(--font-mono)">' + escapeHtml(r.match_standard_type || '—') + '</span>';
-    if (mode === 'sensitivity') return '<span style="color:#b39ddb;font-size:calc(11px * var(--font-scale))">' + escapeHtml(r.match_sensitivity_level || '—') + '</span>';
-    if (mode === 'category_default') return '<span style="color:#ffd54f;font-size:calc(11px * var(--font-scale))">[' + escapeHtml(t(fieldCategoryLabels[r.target_field_category]) || r.target_field_category || '—') + ']</span>';
+    if (mode === 'standard_type') return '<span style="color:var(--color-legacy-4fc3f7);font-size:calc(11px * var(--font-scale));font-family:var(--font-mono)">' + escapeHtml(r.match_standard_type || '—') + '</span>';
+    if (mode === 'sensitivity') return '<span style="color:var(--color-legacy-b39ddb);font-size:calc(11px * var(--font-scale))">' + escapeHtml(r.match_sensitivity_level || '—') + '</span>';
+    if (mode === 'category_default') return '<span style="color:var(--color-legacy-ffd54f);font-size:calc(11px * var(--font-scale))">[' + escapeHtml(t(fieldCategoryLabels[r.target_field_category]) || r.target_field_category || '—') + ']</span>';
     return '<span style="font-size:calc(11px * var(--font-scale))">' + (r.target_field_code ? fieldLabel(r.target_field_code) : '—') + '</span>';
   }
 
@@ -1515,7 +1515,7 @@ window.checkKAnonymity = async function() {
     var kColor = k >= 5 ? 'var(--success)' : (k >= 2 ? 'var(--warning)' : 'var(--danger)');
     var kLabel = k >= 5 ? t('达标（高隐私）') : (k >= 2 ? t('可接受（中等隐私）') : t('风险（低隐私）'));
     var html = '<div class="detail-grid" style="margin-bottom:16px">' +
-      '<div class="detail-item"><div class="label">' + t('同值记录数（k 值）') + '</div><div class="value" style="font-size:24px;font-weight:700;color:' + kColor + '">' + k + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('同值记录数（k 值）') + '</div><div class="value" style="font-size:calc(24px * var(--font-scale));font-weight:700;color:' + kColor + '">' + k + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('隐私等级') + '</div><div class="value"><span style="font-weight:600;color:' + kColor + '">' + kLabel + '</span></div></div>' +
       '<div class="detail-item"><div class="label">' + t('总字段数') + '</div><div class="value">' + res.total_fields + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('唯一可识别字段') + '</div><div class="value" style="color:' + (res.vulnerable_fields.length > 0 ? 'var(--danger)' : 'var(--success)') + '">' + res.vulnerable_fields.length + t(' 个') + '</div></div>' +
@@ -1552,7 +1552,7 @@ window.checkReidentRisk = async function() {
           '<div class="detail-item"><div class="label">' + t('风险等级') + '</div>' +
             '<div class="value"><span style="font-weight:700;color:' + riskColor + '">' + riskLabel + '</span></div></div>' +
           '<div class="detail-item"><div class="label">' + t('风险评分') + '</div>' +
-            '<div class="value" style="font-size:20px;font-weight:700;color:' + riskColor + '">' + (res.risk_score * 100).toFixed(1) + '%</div></div>' +
+            '<div class="value" style="font-size:calc(20px * var(--font-scale));font-weight:700;color:' + riskColor + '">' + (res.risk_score * 100).toFixed(1) + '%</div></div>' +
           '<div class="detail-item"><div class="label">' + t('外发字段数（可间接定位身份的字段组合）') + '</div>' +
             '<div class="value">' + res.quasi_id_count + t(' 个') + '</div></div>' +
           '<div class="detail-item"><div class="label">' + t('同值记录数估算（重识别风险）') + '</div>' +
@@ -1580,7 +1580,7 @@ async function _loadDpBudgetPanel() {
     el.innerHTML =
       '<div class="detail-grid" style="margin-bottom:12px">' +
         '<div class="detail-item"><div class="label">' + t('今日已调用') + '</div>' +
-          '<div class="value" style="font-size:22px;font-weight:700;color:' + barColor + '">' + res.used + '</div></div>' +
+          '<div class="value" style="font-size:calc(22px * var(--font-scale));font-weight:700;color:' + barColor + '">' + res.used + '</div></div>' +
         '<div class="detail-item"><div class="label">' + t('每日上限') + '</div>' +
           '<div class="value">' + res.limit + t(' 次') + '</div></div>' +
         '<div class="detail-item"><div class="label">' + t('剩余次数') + '</div>' +
@@ -1647,8 +1647,8 @@ function buildTemplateRuleSummary(template, allRules) {
     return 'P1';
   }
   var pLevelStyle = {
-    P0:'background:#4e1a1a;color:#ef5350', P1:'background:#3a2a5e;color:#b39ddb',
-    P2:'background:#1a3a5e;color:#4fc3f7', P3:'background:#1a3e2a;color:#66bb6a'
+    P0:'background:var(--color-legacy-4e1a1a);color:var(--color-legacy-ef5350)', P1:'background:var(--color-legacy-3a2a5e);color:var(--color-legacy-b39ddb)',
+    P2:'background:var(--color-legacy-1a3a5e);color:var(--color-legacy-4fc3f7)', P3:'background:var(--color-legacy-1a3e2a);color:var(--color-legacy-66bb6a)'
   };
   var groups = { raw_material: [], metric: [], result: [], product: [] };
   matched.forEach(function(r) { if (groups[r.target_field_category]) groups[r.target_field_category].push(r); });
@@ -1666,7 +1666,7 @@ function buildTemplateRuleSummary(template, allRules) {
       var tip = t('规则编号') + ' ' + (r.rule_code || '-') + (r.alias_field_name ? ' · ' + t('外发伪名') + ' ' + r.alias_field_name : '');
       html += '<span title="' + escapeHtml(tip) + '" style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:4px;font-size:calc(10px * var(--font-scale));background:var(--bg-tertiary)">' +
         escapeHtml(r.target_field_code || r.rule_code || '-') +
-        '<span style="padding:0 4px;border-radius:3px;font-size:9px;font-weight:700;' + pLevelStyle[p] + '">' + p + '</span>' +
+        '<span style="padding:0 4px;border-radius:3px;font-size:calc(9px * var(--font-scale));font-weight:700;' + pLevelStyle[p] + '">' + p + '</span>' +
       '</span>';
     });
     html += '</div></div>';
@@ -1723,8 +1723,8 @@ function renderStrategyTemplatesList(templates, activeTemplateId, allRules) {
     html += '<div class="five-part-card" style="margin-bottom:8px;' + (activatedFor.length > 0 ? 'border:1px solid var(--success)' : '') + '">' +
       '<div class="five-part-header" style="padding:8px 12px;display:flex;align-items:center;gap:6px">' +
         '<span style="font-size:calc(12px * var(--font-scale));font-weight:600">' + escapeHtml(window.t(t.template_name)) + '</span>' +
-        '<span class="tag tag-ready" style="font-size:9px">' + escapeHtml(window.t(scenarioTypeLabels[t.scenario_type]) || t.scenario_type) + '</span>' +
-        (activatedFor.length > 0 ? '<span class="tag tag-success" style="font-size:9px">' + window.t('激活中 ×') + activatedFor.length + '</span>' : '') +
+        '<span class="tag tag-ready" style="font-size:calc(9px * var(--font-scale))">' + escapeHtml(window.t(scenarioTypeLabels[t.scenario_type]) || t.scenario_type) + '</span>' +
+        (activatedFor.length > 0 ? '<span class="tag tag-success" style="font-size:calc(9px * var(--font-scale))">' + window.t('激活中 ×') + activatedFor.length + '</span>' : '') +
         '<div style="margin-left:auto;display:flex;gap:6px">' +
           '<button class="btn btn-outline btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="toggleStrategyTemplateDetail(\'' + gwOnArg(detailId) + '\')">' + window.t('详情 ▾') + '</button>' +
           '<button class="btn btn-primary btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="openActivateTemplateModal(' + t.id + ',\'' + gwOnArg(t.template_name) + '\')">' + window.t('激活给…') + '</button>' +
@@ -2154,7 +2154,7 @@ async function _loadCorpusStats() {
   // 统计卡片
   function statCard(label, value, sub) {
     return '<div style="text-align:center;padding:12px 16px;background:var(--bg-secondary);border-radius:8px;border:1px solid var(--border)">' +
-      '<div style="font-size:24px;font-weight:800;color:var(--primary)">' + value + '</div>' +
+      '<div style="font-size:calc(24px * var(--font-scale));font-weight:800;color:var(--primary)">' + value + '</div>' +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-primary);margin-top:2px">' + label + '</div>' +
       (sub ? '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + sub + '</div>' : '') +
     '</div>';
@@ -2214,7 +2214,7 @@ async function _loadCorpusStats() {
       return '<tr>' +
         '<td>' + escapeHtml(t(taskTypeLabels[e.task_type] || e.task_type || '-')) + '</td>' +
         '<td style="font-family:var(--font-mono,monospace)">' + escapeHtml((e.cloud_model_id || '').slice(0, 20)) + '</td>' +
-        '<td>' + usage.map(function(u) { return '<span class="tag tag-done" style="font-size:9px" title="' + escapeHtml(_usageMeta[u] || u) + '">' + u + '</span>'; }).join(' ') + '</td>' +
+        '<td>' + usage.map(function(u) { return '<span class="tag tag-done" style="font-size:calc(9px * var(--font-scale))" title="' + escapeHtml(_usageMeta[u] || u) + '">' + u + '</span>'; }).join(' ') + '</td>' +
         '<td style="text-align:center">' + (e.cloud_cot ? '✓' : '—') + '</td>' +
         '<td style="text-align:center">' + (e.validated ? '<span style="color:var(--success)">✓</span>' : '<span style="color:var(--text-muted)">—</span>') + '</td>' +
         '<td>' + formatDate(e.created_at) + '</td>' +
@@ -2425,7 +2425,7 @@ async function _loadKnowledgeDocs() {
     '</tr></thead><tbody>' +
     kdPaged.map(function(d){
       var _dcLabel = d.doc_class === 'industry_ref' ? t('行业参考') : t('本厂资料');
-      var _dcColor = d.doc_class === 'industry_ref' ? 'var(--primary,#3b82f6)' : 'var(--success,#10b981)';
+      var _dcColor = d.doc_class === 'industry_ref' ? 'var(--primary,var(--color-legacy-3b82f6))' : 'var(--success,var(--color-legacy-10b981))';
       return '<tr>' +
         '<td><span class="tag tag-draft" style="font-size:calc(10px * var(--font-scale))">' + escapeHtml(t(DOC_TYPE_LABELS[d.doc_type]||d.doc_type)) + '</span></td>' +
         '<td><span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:3px;border:1px solid ' + _dcColor + ';color:' + _dcColor + '">' + _dcLabel + '</span></td>' +

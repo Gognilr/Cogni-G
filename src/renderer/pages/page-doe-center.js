@@ -335,7 +335,7 @@ async function doeShowResultModal(runId) {
         var isObj = fc === _doeResultObjective;
         return '<label style="display:flex;flex-direction:column;gap:4px">' +
           '<span class="text-sm">' + escapeHtml(fc) +
-          (isObj ? ' <span class="gw-tag info" style="font-size:10px">' + escapeHtml(t('目标')) + '</span>' : '') +
+          (isObj ? ' <span class="gw-tag info" style="font-size:calc(10px * var(--font-scale))">' + escapeHtml(t('目标')) + '</span>' : '') +
           '</span>' +
           '<input id="doeField_' + escapeHtml(fc) + '" class="gw-input mono-num" type="number" step="any">' +
         '</label>';

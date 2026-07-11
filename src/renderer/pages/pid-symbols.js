@@ -384,8 +384,8 @@
     if (typeof window.X6 === 'undefined' || !window.X6.Graph || !window.X6.Graph.registerNode) return false;
     // 不再用 _registered 早退：每次（每个页面进入）按当前主题重新解析色值再注册（overwrite=true），
     // 这样切换暗/亮主题后重新进入工艺图即拿到对的底色，不会停留在首次注册时的主题。
-    var bodyFill  = _pidCssColor('--color-bg-surface', '#1C1F2A');
-    var labelFill = _pidCssColor('--color-text-primary', '#DDE3EC');
+    var bodyFill  = _pidCssColor('--color-bg-surface', 'var(--color-legacy-1c1f2a)');
+    var labelFill = _pidCssColor('--color-text-primary', 'var(--color-legacy-dde3ec)');
     window.X6.Graph.registerNode('pid', {
       markup: [
         { tagName: 'path', selector: 'body' },
@@ -394,7 +394,7 @@
       attrs: {
         body: {
           fill: bodyFill,
-          stroke: '#5C6A7F',
+          stroke: 'var(--color-legacy-5c6a7f)',
           strokeWidth: 1.5,
           strokeLinejoin: 'round',
           strokeLinecap: 'round',

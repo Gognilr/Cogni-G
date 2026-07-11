@@ -54,6 +54,18 @@
   --color-status-critical: #E11D48; /* 物理阻断/极高危（V3.0：Rose-600，冷调深红） */
   --color-status-info:     #3B82F6; /* AI建议/系统提示（消光工业蓝） */
 
+  /* 遗留业务/图谱色令牌：仅在渲染层动态样式中引用，集中定义以保证主题可控。 */
+  --color-legacy-000: #000; --color-legacy-00b4d8: #00b4d8; --color-legacy-00e676: #00e676; --color-legacy-06b6d4: #06b6d4; --color-legacy-0891b2: #0891b2; --color-legacy-0d9488: #0d9488; --color-legacy-0e1116: #0e1116; --color-legacy-0e7490: #0e7490; --color-legacy-0ea5e9: #0ea5e9;
+  --color-legacy-10a37f: #10a37f; --color-legacy-10b981: #10b981; --color-legacy-12151c: #12151c; --color-legacy-14b8a6: #14b8a6; --color-legacy-1890ff: #1890ff; --color-legacy-1a1a1a: #1a1a1a; --color-legacy-1a3a5e: #1a3a5e; --color-legacy-1a3e2a: #1a3e2a; --color-legacy-1c1f2a: #1c1f2a; --color-legacy-1d4ed8: #1d4ed8;
+  --color-legacy-222: #222; --color-legacy-22c55e: #22c55e; --color-legacy-22d3ee: #22d3ee; --color-legacy-2563eb: #2563eb; --color-legacy-27ae60: #27ae60; --color-legacy-2932e1: #2932e1; --color-legacy-2dd4bf: #2dd4bf; --color-legacy-2e75b6: #2e75b6; --color-legacy-333: #333; --color-legacy-3498db: #3498db;
+  --color-legacy-3a2a5e: #3a2a5e; --color-legacy-3a4150: #3a4150; --color-legacy-3b82f6: #3b82f6; --color-legacy-444: #444; --color-legacy-4b5667: #4b5667; --color-legacy-4d6bff: #4d6bff; --color-legacy-4e1a1a: #4e1a1a; --color-legacy-4f46e5: #4f46e5; --color-legacy-4fc3f7: #4fc3f7; --color-legacy-555: #555;
+  --color-legacy-5c6a7f: #5c6a7f; --color-legacy-60a5fa: #60a5fa; --color-legacy-6366f1: #6366f1; --color-legacy-64748b: #64748b; --color-legacy-64b5f6: #64b5f6; --color-legacy-666: #666; --color-legacy-66bb6a: #66bb6a; --color-legacy-6b7280: #6b7280; --color-legacy-6c757d: #6c757d; --color-legacy-78716c: #78716c;
+  --color-legacy-7c3aed: #7c3aed; --color-legacy-7c5cbf: #7c5cbf; --color-legacy-84cc16: #84cc16; --color-legacy-888: #888; --color-legacy-8b5cf6: #8b5cf6; --color-legacy-94a1b5: #94a1b5; --color-legacy-94a3b8: #94a3b8; --color-legacy-999: #999; --color-legacy-a16207: #a16207; --color-legacy-a78bfa: #a78bfa; --color-legacy-a855f7: #a855f7;
+  --color-legacy-b39ddb: #b39ddb; --color-legacy-b45309: #b45309; --color-legacy-ca8a04: #ca8a04; --color-legacy-ccc: #ccc; --color-legacy-d50000: #d50000; --color-legacy-d97706: #d97706; --color-legacy-d97757: #d97757; --color-legacy-ddd: #ddd; --color-legacy-dde3ec: #dde3ec; --color-legacy-e0e0e0: #e0e0e0;
+  --color-legacy-e11d48: #e11d48; --color-legacy-e24b4a: #e24b4a; --color-legacy-e74c3c: #e74c3c; --color-legacy-ea580c: #ea580c; --color-legacy-eab308: #eab308; --color-legacy-ec4899: #ec4899; --color-legacy-ef4444: #ef4444; --color-legacy-ef5350: #ef5350; --color-legacy-ef9f27: #ef9f27; --color-legacy-f39c12: #f39c12;
+  --color-legacy-f43f5e: #f43f5e; --color-legacy-f59e0b: #f59e0b; --color-legacy-f5f5f5: #f5f5f5; --color-legacy-f8f8f8: #f8f8f8; --color-legacy-f97316: #f97316; --color-legacy-f9f9f9: #f9f9f9; --color-legacy-fb923c: #fb923c; --color-legacy-fbbf24: #fbbf24; --color-legacy-ff6a00: #ff6a00; --color-legacy-ffd54f: #ffd54f; --color-legacy-ffd600: #ffd600; --color-legacy-fff: #fff;
+  --color-legacy-9e9e9e: #9e9e9e; --color-legacy-dc2626: #dc2626; --color-legacy-16a34a: #16a34a; --color-legacy-2a3340: #2a3340; --color-legacy-f56565: #f56565; --color-legacy-c0392b: #c0392b;
+
   /* --- 字体令牌（Latin 子集 woff2 已由 download-fonts.js 落盘） --- */
   --font-family-base: "Inter", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   /* 规范对齐：--font-base 为简写别名；--font-family-mono 已废弃，统一使用 --font-mono */
