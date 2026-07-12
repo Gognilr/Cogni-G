@@ -446,6 +446,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   update: {
     getVersion: () => ipcRenderer.invoke('update:getVersion'),
+    getDisplayVersion: () => ipcRenderer.invoke('update:getDisplayVersion'),
     verify: (filePath: string) => ipcRenderer.invoke('update:verify', filePath),
     apply: (filePath: string, operatorName?: string) => ipcRenderer.invoke('update:apply', filePath, operatorName),
     rollback: (targetVersion?: string) => ipcRenderer.invoke('update:rollback', targetVersion),

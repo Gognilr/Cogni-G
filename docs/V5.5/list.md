@@ -108,7 +108,7 @@ P0 正确性：A1 → A2 → A3 → A4
 | G1 | ✅ 2026-07-12 · GPT-5.6 + Sol | **业务外键与孤儿治理（v23）**：DOE/HAZOP/scaleup/experiment/manifest 新表补 FK/index；迁移前报告孤儿，禁止静默删除；新库 hard、历史库给修复清单 | migration v23 + 只读 integrity scan + 独立回归 | GPT-5.6（高） | Sol 升级演练复核（高） | 2.5 |
 | G2 | ✅ 2026-07-12 · GPT-5.6 + Sonnet | **Renderer 事件模型首刀**：决策驳回 Drawer 迁 `gwDrawer`；选一个高风险页面把内联事件改为 data-action 委托；保留兼容层并刷新 design-lint 基线 | renderer/shared components + 静态回归 | Sonnet（高） | GPT-5.6 安全/契约验收（高）；Luna 键盘核验（中） | 2.5 |
 | G3 | ✅ 2026-07-12 · GPT-5.6 + Sol | **IPC/页面巨石拆分首刀**：`ipc/ml.ts` 按训练/预测/诊断拆注册文件；`page-ml-monitor.js` 先拆纯 view-builder，不迁移状态所有权 | `ipc/ml-training.ts` + 保持注册契约 + 静态核验 | GPT-5.6（高） | Sonnet 纯view-builder（中）；Sol 边界审查（中） | 3 |
-| G4 | 🔄 2026-07-12 · GPT-5.6 | **版本与发布口径收口**：所有用户可见位置声明当前正式版本 `V1.1.5.4`、简称 `5.4`；V5.5仅为研发代号；完成历史密钥轮换/吊销和许可证分发检查后才允许发布 | package/build/docs/release checklist | GPT-5.6（中） | Sol 发布清单核验（中）；用户完成外部密钥动作 | 1.5 |
+| G4 | ✅ 2026-07-13 · GPT-5.6 + 发布责任人 | **版本与发布口径收口**：所有用户可见位置声明当前正式版本 `V1.1.5.4`、简称 `5.4`；V5.5仅为研发代号；完成历史密钥轮换/吊销和许可证分发检查后才允许发布 | package/build/docs/release checklist | GPT-5.6（中） | Sol 发布清单核验（中）；持钥/发布责任人已确认外部动作完成 | 1.5 |
 | Q1 | ✅ 2026-07-12 · GPT-5.6 + Terra/Luna/Sol | **V5.5 全链验收**：全新库、v22升级、脏数据演练、双主题UI、ML在线/离线、权限矩阵、报告与复现；最终 `npm run verify` + `npm run test:ui` | all gates | GPT-5.6（极高） | Terra 算法、Luna UI/在线、Sol 迁移/发布并行复核（高） | 2 |
 
 ---
@@ -123,7 +123,7 @@ P0 正确性：A1 → A2 → A3 → A4
 4. M1 仍只提供随机 KFold，却对外宣称跨批次/跨时间泛化可靠。
 5. G1 新业务表无 FK/index 或迁移会静默删除历史孤儿。
 6. Q1 未在 ML 在线与离线两种环境分别给出验收证据。
-7. 历史云端密钥轮换/吊销、正式版本与许可证分发口径未完成外部确认。
+7. 历史云端密钥轮换/吊销、正式版本与许可证分发口径未完成外部确认。（已于 2026-07-13 确认完成）
 
 ---
 

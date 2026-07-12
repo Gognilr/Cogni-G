@@ -9,6 +9,7 @@ import { settingsRepository } from '../../repositories/settings-repository';
 import { backupService } from '../../services/backup-service';
 import { archiveMaintenanceService } from '../../services/archive-maintenance-service';
 import { offlineUpdateService } from '../../services/offline-update-service';
+import { PRODUCT_VERSION_LABEL } from '../../shared/product-version';
 import { auditRepository } from '../../repositories/audit-repository';
 import { taskRepository } from '../../repositories/task-repository';
 import { processRepository } from '../../repositories/process-repository';
@@ -274,9 +275,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       const genDate = new Date().toLocaleDateString('zh-CN');
       const hdrFtrStyle = 'font-size:8px;width:100%;padding:0 14mm;color:#9aa3b2;display:flex;justify-content:space-between;align-items:center;';
       const headerTemplate =
-        `<div style="${hdrFtrStyle}"><span>工智策 · 智能分析报告</span><span>${safeName}</span></div>`;
+        `<div style="${hdrFtrStyle}"><span>工智策 · 智能分析报告 · ${PRODUCT_VERSION_LABEL}</span><span>${safeName}</span></div>`;
       const footerTemplate =
-        `<div style="${hdrFtrStyle}"><span>本地保密 · 生成于 ${genDate}</span>` +
+        `<div style="${hdrFtrStyle}"><span>本地保密 · ${PRODUCT_VERSION_LABEL} · 生成于 ${genDate}</span>` +
         `<span>第 <span class="pageNumber"></span> / <span class="totalPages"></span> 页</span></div>`;
       const pdfData = await win.webContents.printToPDF({
         printBackground: true,
@@ -321,8 +322,8 @@ td,th{border:0.5pt solid #c8d0db;padding:4px 8px;font-size:10.5pt;}
 th{background:#f2f5f9;font-weight:bold;text-align:left;}
 .num,.mono{font-family:"Consolas","Courier New",monospace;}
 </style></head><body><div class="Section1">${html}
-<div style="mso-element:header" id="h1"><p style="font-size:8pt;color:#9aa3b2">工智策 · 智能分析报告</p></div>
-<div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">本地保密 · 生成于 ${genDate} · 第 <span style="mso-field-code:PAGE"></span> 页</p></div>
+<div style="mso-element:header" id="h1"><p style="font-size:8pt;color:#9aa3b2">工智策 · 智能分析报告 · ${PRODUCT_VERSION_LABEL}</p></div>
+<div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">本地保密 · ${PRODUCT_VERSION_LABEL} · 生成于 ${genDate} · 第 <span style="mso-field-code:PAGE"></span> 页</p></div>
 </div></body></html>`;
       fs.writeFileSync(filePath, docHtml, 'utf-8');
       return { ok: true, filePath };
@@ -336,6 +337,10 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
 
   ipcMain.handle('update:getVersion', () => {
     return offlineUpdateService.getCurrentVersion();
+  });
+
+  ipcMain.handle('update:getDisplayVersion', () => {
+    return offlineUpdateService.getDisplayVersion();
   });
 
   ipcMain.handle('update:verify', (_event, filePath: string) => {

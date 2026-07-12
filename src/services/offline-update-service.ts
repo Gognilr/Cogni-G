@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { app, dialog } from 'electron';
+import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 
 // 当前版本号统一取自 package.json（app.getVersion()），不再硬编码。
 // 渲染层状态栏、升级记录 from_version 等均以此为单一事实来源。
@@ -12,6 +13,12 @@ function readCurrentVersion(): string {
 const CURRENT_VERSION = readCurrentVersion();
 
 export class OfflineUpdateService {
+  /** 面向 UI/报告的正式产品版本，不等同于 Electron 三段技术包版本。 */
+  getDisplayVersion(): string {
+    return PRODUCT_VERSION_LABEL;
+  }
+
+  /** 仅供升级记录、包校验等技术协议使用的三段 SemVer。 */
   getCurrentVersion(): string {
     return readCurrentVersion();
   }
@@ -31,7 +38,8 @@ export class OfflineUpdateService {
 
       const buffer = fs.readFileSync(filePath);
       const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-      const versionMatch = path.basename(filePath, ext).match(/v?(\d+\.\d+\.\d+)/);
+      // 兼容技术包三段 SemVer 和发布标识带修订号的四段版本；不从任意文件内容猜测版本。
+      const versionMatch = path.basename(filePath, ext).match(/v?(\d+\.\d+\.\d+(?:\.\d+)?)/);
       const version = versionMatch ? versionMatch[1] : null;
 
       return { valid: true, version, checksum: checksum.substring(0, 16) };

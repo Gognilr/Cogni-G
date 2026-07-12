@@ -1820,9 +1820,9 @@ window.refreshLicenseStatus = async function() {
   var el = document.getElementById('statusLicense');
   if (!el) return;
   // 问题#17：底部状态栏版本号后显示当前实际被授权方
-  // 版本号动态读取 package.json（app.getVersion），不再硬编码
+  // 正式产品显示版本由主进程统一提供；技术包 SemVer 仅用于升级协议。
   var verEl = document.getElementById('statusVersion');
-  var verStr = 'v' + (window._appVersion || '2.3.1');
+  var verStr = window._appVersion || 'V1.1.5.4（5.4）';
   function setLicensee(name) {
     if (!verEl) return;
     verEl.textContent = name ? (verStr + t(' · 授权：') + name) : verStr;
@@ -2050,8 +2050,8 @@ window.submitAuth = async function() {
     releaseFocusTrap();
     document.getElementById('authOverlay').style.display = 'none';
     errEl.style.display = 'none';
-    // 一次性读取应用版本号（package.json），供状态栏动态显示
-    try { window._appVersion = await window.api.update.getVersion(); } catch (e) { /* 回退默认 */ }
+    // 一次性读取正式产品显示版本，供状态栏动态显示。
+    try { window._appVersion = await window.api.update.getDisplayVersion(); } catch (e) { /* 回退默认 */ }
     // 方案B：用 DB units 主表水合录入单位下拉（含行业包自带单位族）；失败保留硬编码 fallback
     await _hydrateUnitOptions();
     refreshLicenseStatus();

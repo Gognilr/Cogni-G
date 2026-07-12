@@ -13,6 +13,7 @@ import {
 import { registerAllIpcHandlers } from './ipc/index';
 import { applySandboxRedirectAtStartup } from './sandbox-mode';
 import { makeLogger } from './logger';
+import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 
 const log = makeLogger('App');
 
@@ -324,7 +325,17 @@ function createAppMenu(): void {
     {
       label: '应用',
       submenu: [
-        { label: '关于工智策', role: 'about' },
+        {
+          label: '关于工智策',
+          click: () => {
+            void dialog.showMessageBox({
+              type: 'info',
+              title: '关于工智策',
+              message: `工智策 ${PRODUCT_VERSION_LABEL}`,
+              detail: '当前正式产品版本如上。V5.5 为研发任务战线代号，不代表正式发布版本。',
+            });
+          },
+        },
         { type: 'separator' },
         { label: '隐藏到托盘', accelerator: 'CmdOrCtrl+W', click: () => { mainWindow?.hide(); } },
         { type: 'separator' },

@@ -492,3 +492,5 @@ ipc/ml-admin.ts
 - 2026-07-12 · M1–M4/A4 · GPT-5.6 + Terra/Sonnet · 分组/时间验证、隔离式区间校准、TrustScore Top-3 SHAP 指标、执行反馈分箱事实报告及诊断相对怀疑度已落地；所有概率措辞受限于校准证据 · Python/Node 定向回归通过。
 - 2026-07-12 · G1–G3 · GPT-5.6 + Sol/Sonnet · 引用完整性只读扫描、Drawer/事件委托首刀、ML 训练 IPC 拆分完成 · `npm run design:lint` 与静态/独立回归通过。
 - 2026-07-12 · Q1 · GPT-5.6 + Terra/Luna/Sol · V5.5 代码与产品验收收口：`npm run verify` 通过（852 passed / 0 failed / 17 ML离线条件跳过），中英文 16 页 UI 冒烟通过（0 failures / 0 warnings）；定向 Node、Electron、Python 回归均通过。G4 的云端历史密钥轮换/吊销、许可证签发与发行分发仍需持钥责任人完成，故不得将 V5.5 宣称为正式发布完成。
+- 2026-07-13 · G4（仓库内收口）· GPT-5.6 + Sol 审计 · 建立 `product-version.ts` 作为正式展示版本唯一来源；状态栏、升级页、原生关于窗、PDF/Word 统一显示 **V1.1.5.4（5.4）**，技术包仍保留 Electron Builder 所需三段 SemVer `1.1.5`；升级包文件名兼容四段展示版本。新增 `test/v55-g4-product-version-static.js`；该定向测试、`npm run verify`（852/0/17）及中英文 UI 冒烟（16+16页，0/0）通过。G4 外部密钥、许可证、签名发行事项未完成，状态保持进行中。
+- 2026-07-13 · G4（发布确认）· 持钥/发布责任人确认历史云端 API 密钥已轮换并吊销旧凭据，许可证私钥核查/吊销清单/新许可证分发已完成，正式安装包版本显示、签名与发放渠道已确认；`RELEASE-CHECKLIST.md` 全项闭合。V5.5 的 27 项任务与规定验收门均已完成。
