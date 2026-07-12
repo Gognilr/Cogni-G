@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS mechanism_correlations (
   binding_json  TEXT,                     -- {"$placeholder": "真实field_code"} 占位符绑定
   placeholder_labels_json TEXT,           -- {"$placeholder": "中文名+单位提示"} 供 UI 下拉
   criterion_type TEXT NOT NULL DEFAULT 'ratio',  -- 'ratio' | 'range' | 'boolean'
-  threshold_pct REAL,                     -- ratio：|目标/基准−1|×100 允许上限
+  deviation_pct REAL,                     -- ratio：|目标/基准−1|×100 允许上限（落地时定名 deviation_pct，2026-07-12 已随 v22 入库，以此为准）
   range_lo REAL, range_hi REAL,           -- range：目标级别表达式值区间（可单边）
   severity      TEXT NOT NULL DEFAULT 'soft',    -- 'hard'|'soft'（hard 报告标红，不阻断推演）
   builtin       INTEGER NOT NULL DEFAULT 0,      -- 1=内置预设（可改可停用可删，seed 幂等恢复）
