@@ -487,3 +487,8 @@ ipc/ml-admin.ts
 - 2026-07-12 · A3 · GPT-5.6 + Sonnet · 预测页按区间方法和名义覆盖率展示；q10/q90 固定为中心80%分位区间，未知语义不再虚称90% · `node --check` 与 `npm run i18n:check` 通过。
 - 2026-07-12 · W1/W2 · GPT-5.6 · v23 新增原子工作流动作日志与稳定内容Hash服务；DOE 已实现 active→completed→active、收官条件、管理员 reopen、完成后禁止推荐/回录及页面入口 · `npm run build`、`node --check page-doe-center.js`、`npm run i18n:check` 通过；全套迁移/流程回归待 Q1 合并执行。
 - 2026-07-12 · M5（第一阶段）· GPT-5.6 + Sol · ML 服务共享模型根目录支持 `ML_MODEL_DIR` 覆盖，默认仍为仓库原目录，在线测试可使用临时目录 · `test/v55-m5-ml-model-dir.py`、Python `py_compile` 通过；完整在线矩阵待后续启动临时服务执行。
+- 2026-07-12 · W3/W4/W5 · GPT-5.6 + Sol · HAZOP 研究级审批与修订草稿、SOP 不可变签发/版本链、MOC 职责分离与放大项目生命周期已落地；状态改变均写工作流审计 · 独立 Electron 回归通过。
+- 2026-07-12 · E1–E4/R1–R4 · GPT-5.6 + Sonnet/Sol · v23 实验记录/样品/测量/附件/候选/Manifest 底座、DOE/放大关联 Drawer、回流候选和只读运行清单已落地；What-if 显式保存也同事务签封 · 静态、Electron 与迁移回归通过。
+- 2026-07-12 · M1–M4/A4 · GPT-5.6 + Terra/Sonnet · 分组/时间验证、隔离式区间校准、TrustScore Top-3 SHAP 指标、执行反馈分箱事实报告及诊断相对怀疑度已落地；所有概率措辞受限于校准证据 · Python/Node 定向回归通过。
+- 2026-07-12 · G1–G3 · GPT-5.6 + Sol/Sonnet · 引用完整性只读扫描、Drawer/事件委托首刀、ML 训练 IPC 拆分完成 · `npm run design:lint` 与静态/独立回归通过。
+- 2026-07-12 · Q1 · GPT-5.6 + Terra/Luna/Sol · V5.5 代码与产品验收收口：`npm run verify` 通过（852 passed / 0 failed / 17 ML离线条件跳过），中英文 16 页 UI 冒烟通过（0 failures / 0 warnings）；定向 Node、Electron、Python 回归均通过。G4 的云端历史密钥轮换/吊销、许可证签发与发行分发仍需持钥责任人完成，故不得将 V5.5 宣称为正式发布完成。

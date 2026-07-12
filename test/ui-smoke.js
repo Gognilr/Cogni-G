@@ -411,7 +411,15 @@ async function sweep(win, lang) {
   for (const pageId of pageIds) {
     currentLabel = `${lang}/${pageId}`;
     const before = failures.length;
-    await win.click(`.nav-item[data-page="${pageId}"]`);
+    // 导航项若被残留 top-layer/异步页面遮挡，Playwright 默认会长时间重试而让整套冒烟无输出卡死。
+    // 冒烟的正确语义是记录该页不可达并继续巡检其它页，而不是无限等待。
+    try {
+      await win.click(`.nav-item[data-page="${pageId}"]`, { timeout: 5000 });
+    } catch (e) {
+      await fail(win, 'navigation-click', `${pageId} 导航点击超时或不可达：${String((e && e.message) || e).slice(0, 180)}`);
+      await forceCloseModals(win);
+      continue;
+    }
     await handleAdminGate(win);          // 系统设置等管理员页门卫
     await win.waitForTimeout(900);       // 页面渲染 settle（含异步数据加载）
 

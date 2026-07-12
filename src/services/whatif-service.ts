@@ -5,6 +5,7 @@ import { mlBridgeService } from './ml-bridge-service';
 import { economicCalcService, EconCalcResult } from './economic-calc-service';
 import { ruleEngineService } from './rule-engine-service';
 import { RuleCheckResult } from '../shared/types';
+import { runManifestService } from './run-manifest-service';
 
 export interface WhatIfInput {
   taskId: number;
@@ -85,6 +86,27 @@ export class WhatIfService {
         this.inFlight.delete(normalized.taskId);
       }
     }
+  }
+
+  /** 用户显式保存时才持久化 What-if；滑杆预览始终保持临时，不污染审计与训练数据。 */
+  async saveRun(input: WhatIfInput): Promise<{ runId: number; manifestId: number; result: WhatIfResult }> {
+    const normalized = this.normalizeInput(input);
+    const result = await this.run(input);
+    if (result.stale) throw new Error('What-if 结果已过期，不能签封');
+    const db = getDatabase();
+    let runId = 0;
+    let manifestId = 0;
+    db.transaction(() => {
+      const row = db.prepare(`INSERT INTO whatif_runs (task_id, overrides_json, result_json, book_id) VALUES (?, ?, ?, ?)`)
+        .run(normalized.taskId, JSON.stringify(normalized.overrides), JSON.stringify(result), normalized.bookId == null ? null : normalized.bookId);
+      runId = Number(row.lastInsertRowid);
+      manifestId = runManifestService.createOn(db, {
+        entityType: 'whatif_snapshot', entityId: runId, taskId: normalized.taskId,
+        inputSnapshot: { task_id: normalized.taskId, overrides: normalized.overrides, book_id: normalized.bookId || null },
+        settings: { ood: result.oodFlag, rule_passed: result.ruleCheck?.passed ?? null }, algorithmVersion: 'v5.5-whatif-v1',
+      });
+    })();
+    return { runId, manifestId, result };
   }
 
   listAdjustableFields(taskIdRaw: number): WhatIfField[] {

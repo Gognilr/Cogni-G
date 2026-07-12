@@ -20,6 +20,7 @@ import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMl
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
+import { buildTrustScoreCalibrationReport } from '../../services/trust-score-calibration-service';
 import { buildMonotonicMap, registerMlTrainingHandlers } from './ml-training';
 
 type ExperimentPlanInput = {
@@ -817,6 +818,52 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // P2-T9：样本分层统计（A/B/C 类样本数与平均权重）
   ipcMain.handle('ml:sampleClassStats', (_event) => {
     return recommendationRepository.getSampleClassStats();
+  });
+
+  // V5.5 M3：TrustScore 只是一项可信度指标，不是概率。本只读报告把已闭环任务按
+  // score 分箱，呈现实测的严格区间命中与专家采纳事实；没有可关联 score 时明确 unavailable。
+  ipcMain.handle('ml:getTrustScoreCalibrationReport', (_event) => {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      WITH latest_feedback AS (
+        SELECT ef.*
+        FROM execution_feedbacks ef
+        INNER JOIN (
+          -- id 是本地 SQLite 单调主键；避免同秒/同毫秒时间戳并列时把一个任务重复计入分箱。
+          SELECT task_id, MAX(id) AS latest_id
+          FROM execution_feedbacks
+          GROUP BY task_id
+        ) latest
+          ON latest.latest_id = ef.id
+      )
+      SELECT
+        lf.task_id,
+        lf.actual_values_json,
+        mp.prediction_json,
+        CASE
+          WHEN EXISTS (
+            SELECT 1 FROM recommendations accepted
+            WHERE accepted.task_id = lf.task_id
+              AND accepted.expert_decision_status IN ('accepted', 'partially_accepted')
+          ) THEN 1
+          WHEN EXISTS (
+            SELECT 1 FROM recommendations decided
+            WHERE decided.task_id = lf.task_id
+              AND decided.expert_decision_status IN ('accepted', 'partially_accepted', 'rejected')
+          ) THEN 0
+          ELSE NULL
+        END AS adopted
+      FROM latest_feedback lf
+      INNER JOIN ml_prediction_results mp ON mp.task_id = lf.task_id
+      ORDER BY COALESCE(lf.feedback_time, lf.created_at) DESC
+      LIMIT 500
+    `).all() as Array<{
+      task_id: number;
+      actual_values_json: string | null;
+      prediction_json: string | null;
+      adopted: number | null;
+    }>;
+    return buildTrustScoreCalibrationReport(rows);
   });
 
   // P6-11 预测-实绩看板：查询预测值与反馈实绩，计算区间覆盖率和 MAE

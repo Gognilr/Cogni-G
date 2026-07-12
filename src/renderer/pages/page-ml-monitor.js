@@ -199,6 +199,7 @@ function _renderMlTabContent() {
     mlPopulateProcessSelect(); // #18/#25 P4b：填充工艺选择器
   } else if (mlMonitorTab === 'schema') {
     el.innerHTML = _buildSchemaTabHtml();
+    window.mlUpdateValidationMode();
     mlPopulateProcessSelect();   // 填充工艺选择器（回显当前工艺）
     _mlShowAppliedSchemaHint();  // 回显该工艺已应用的 Schema
   } else if (mlMonitorTab === 'analysis') {
@@ -383,6 +384,20 @@ function _buildSchemaTabHtml() {
         '</div>' +
         '<div id="mlSchemaPickerArea">' +
           gwEmpty({ icon: 'list', title: t('点击「加载工艺指标」从字段字典导入可选指标') }) +
+        '</div>' +
+        '<div class="gw-card" style="margin-top:12px;padding:12px;border:1px solid var(--border)">' +
+          '<div style="font-weight:700;margin-bottom:8px">' + escapeHtml(t('验证与泛化边界')) + '</div>' +
+          '<div style="display:grid;grid-template-columns:minmax(180px,1fr) minmax(160px,1fr) minmax(110px,0.45fr);gap:10px;align-items:end">' +
+            '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('验证模式')) +
+              '<select id="mlValidationMode" class="gw-select" style="display:block;width:100%;margin-top:4px" onchange="mlUpdateValidationMode()">' +
+                '<option value="random_kfold">' + escapeHtml(t('随机 K 折')) + '</option><option value="group_batch">' + escapeHtml(t('按批次/组留出')) + '</option><option value="time_rolling">' + escapeHtml(t('按时间滚动')) + '</option>' +
+              '</select></label>' +
+            '<label id="mlValidationFieldWrap" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('分组/时间字段')) +
+              '<input id="mlValidationField" class="gw-input" style="display:block;width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：batch_code 或 collected_at')) + '"></label>' +
+            '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('折数')) +
+              '<input id="mlValidationFolds" class="gw-input mono-num" type="number" min="2" max="10" step="1" value="5" style="display:block;width:100%;margin-top:4px"></label>' +
+          '</div>' +
+          '<div id="mlValidationHelp" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-top:8px"></div>' +
         '</div>' +
         '<div style="display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap">' +
           '<span class="ml-adv-inline" style="display:' + (_mlAdvancedMode ? 'contents' : 'none') + '">' +
@@ -753,8 +768,10 @@ async function mlRefreshTrainStatus() {
     // 训练指标（含 K-Fold CV 均值 ± 标准差）
     if (s.metrics && Object.keys(s.metrics).length > 0) {
       var _metricsRows = [];
+      var _metricsValidationMode = null;
       Object.entries(s.metrics).forEach(function(entry) {
         var target = entry[0]; var m = entry[1];
+        if (!_metricsValidationMode && m && m.validation_mode) _metricsValidationMode = m.validation_mode;
         var r2 = typeof m.r2 === 'number' ? m.r2 : parseFloat(m.r2);
         var r2Std = m.r2_std !== undefined ? parseFloat(m.r2_std) : 0;
         var maeStd = m.mae_std !== undefined ? parseFloat(m.mae_std) : 0;
@@ -764,8 +781,9 @@ async function mlRefreshTrainStatus() {
         else { r2Color = 'var(--danger)'; r2Label = t('较差'); }
         _metricsRows.push({ target: target, mae: m.mae, maeStd: maeStd, r2: r2, r2Std: r2Std, r2Color: r2Color, r2Label: r2Label, cv_folds: m.cv_folds, samples: m.samples });
       });
-      html += '<div class="section-title" style="margin-bottom:4px">' + t('模型指标（K-Fold 交叉验证）') + '</div>' +
-        '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + t('R² 评级：<span style="color:var(--success)">■ ≥0.9 优秀</span>  <span style="color:var(--warning)">■ ≥0.7 良好</span>  <span style="color:var(--danger)">■ &lt;0.7 较差</span>  |  R²±σ 表示 CV 各折均值与标准差') + '</div>';
+      var _metricsValidation = { mode: _metricsValidationMode || 'random_kfold' };
+      html += '<div class="section-title" style="margin-bottom:4px">' + escapeHtml(t('模型指标（{mode} 验证）', { mode: _mlValidationModeLabel(_metricsValidation.mode) })) + '</div>' +
+        '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(_mlValidationDescription(_metricsValidation)) + ' ' + escapeHtml(t('R² 评级：≥0.9 优秀；≥0.7 良好；<0.7 较差。R²±σ 表示各验证折均值与标准差')) + '</div>';
       html += gwDataTable({
         columns: [
           { key: 'target', label: t('目标'), render: function(r) { return _mlFieldLabel(r.target); } },
@@ -1719,6 +1737,14 @@ window.mlLoadSchemaMetrics = async function() {
       if (algoSel && savedSchema.modelType) algoSel.value = savedSchema.modelType;
       var chainCb = document.getElementById('mlChainedTargets');
       if (chainCb) chainCb.checked = !!savedSchema.chainedTargets;
+      var validation = savedSchema.validation || {};
+      var validationMode = document.getElementById('mlValidationMode');
+      var validationField = document.getElementById('mlValidationField');
+      var validationFolds = document.getElementById('mlValidationFolds');
+      if (validationMode && validation.mode) validationMode.value = validation.mode;
+      if (validationField) validationField.value = validation.groupField || validation.timeField || '';
+      if (validationFolds && validation.folds) validationFolds.value = validation.folds;
+      window.mlUpdateValidationMode();
       _mlBaselineConfig = savedSchema.baselines || {};
       var _blSt2 = document.getElementById('mlBaselineStatus');
       var _blN2 = Object.keys(_mlBaselineConfig).length;
@@ -1748,6 +1774,41 @@ function _mlReadSchemaSelection() {
     });
   });
   return { featureCols: featureCols, labelCols: labelCols };
+}
+
+function _mlValidationModeLabel(mode) {
+  return t({ random_kfold: '随机 K 折', group_batch: '按批次/组留出', time_rolling: '按时间滚动' }[mode] || '随机 K 折');
+}
+
+function _mlValidationDescription(config) {
+  config = config || {};
+  var mode = config.mode || 'random_kfold';
+  if (mode === 'group_batch') return t('按批次/组留出：同一组不会同时进入训练和验证，可降低同批次泄露；这不自动证明跨时间泛化。');
+  if (mode === 'time_rolling') return t('按时间滚动：后续时间窗口只用于评估，避免未来数据泄漏；时间字段必须真实存在且可排序。');
+  return t('随机 K 折：仅反映随机重采样表现，不能证明跨批次或未来时间仍然可信。');
+}
+
+window.mlUpdateValidationMode = function() {
+  var mode = ((document.getElementById('mlValidationMode') || {}).value) || 'random_kfold';
+  var field = document.getElementById('mlValidationField');
+  var fieldWrap = document.getElementById('mlValidationFieldWrap');
+  var help = document.getElementById('mlValidationHelp');
+  if (fieldWrap) fieldWrap.style.opacity = mode === 'random_kfold' ? '0.58' : '1';
+  if (field) {
+    field.disabled = mode === 'random_kfold';
+    field.placeholder = mode === 'group_batch' ? t('例如：batch_code') : mode === 'time_rolling' ? t('例如：collected_at') : t('随机 K 折无需字段');
+  }
+  if (help) help.textContent = _mlValidationDescription({ mode: mode });
+};
+
+function _mlReadValidationConfig() {
+  var mode = ((document.getElementById('mlValidationMode') || {}).value) || 'random_kfold';
+  var field = String(((document.getElementById('mlValidationField') || {}).value) || '').trim();
+  var folds = parseInt(String(((document.getElementById('mlValidationFolds') || {}).value) || '5'), 10);
+  if (!Number.isFinite(folds) || folds < 2 || folds > 10) return { error: t('验证折数必须在 2 到 10 之间') };
+  if (mode === 'group_batch' && !field) return { error: t('按批次/组留出需要填写分组字段') };
+  if (mode === 'time_rolling' && !field) return { error: t('按时间滚动需要填写时间字段') };
+  return { mode: mode, groupField: mode === 'group_batch' ? field : null, timeField: mode === 'time_rolling' ? field : null, folds: folds };
 }
 
 window.mlConfigBaselines = function() {
@@ -1829,13 +1890,15 @@ window.mlApplySchemaFromPicker = async function() {
   var modelType = ((document.getElementById('mlModelTypeSelect') || {}).value) || 'xgboost';
   // P6-6：链式多目标开关
   var chainedTargets = !!((document.getElementById('mlChainedTargets') || {}).checked);
+  var validation = _mlReadValidationConfig();
+  if (validation.error) { showToast(validation.error, 'warning'); if (btn) { btn.disabled = false; btn.innerHTML = icon('check',{size:14,color:'var(--success)'}) + ' ' + t('应用配置'); } return; }
   try {
-    var res = await window.api.ml.setSchema(featureCols, labelCols, modelType, Object.keys(baselines).length ? baselines : undefined, chainedTargets, _mlCurrentProcessCode || undefined);
+    var res = await window.api.ml.setSchema(featureCols, labelCols, modelType, Object.keys(baselines).length ? baselines : undefined, chainedTargets, _mlCurrentProcessCode || undefined, validation);
     if (res && res.ok) {
       var _blN = Object.keys(baselines).length;
-      if (statusEl) statusEl.innerHTML = icon('check',{size:13,color:'var(--success)'}) + ' ' + t('已应用：{fc} 个输入特征，{lc} 个预测目标', { fc: featureCols.length, lc: labelCols.length }) + (_blN ? ('（' + t('物理基线 {n} 个目标', { n: _blN }) + '）') : '') + (chainedTargets ? ('（' + t('链式多目标') + '）') : '');
+      if (statusEl) statusEl.innerHTML = icon('check',{size:13,color:'var(--success)'}) + ' ' + t('已应用：{fc} 个输入特征，{lc} 个预测目标', { fc: featureCols.length, lc: labelCols.length }) + (_blN ? ('（' + t('物理基线 {n} 个目标', { n: _blN }) + '）') : '') + (chainedTargets ? ('（' + t('链式多目标') + '）') : '') + '<div style="margin-top:4px;color:var(--text-muted)">' + escapeHtml(t('验证：{mode}。{desc}', { mode: _mlValidationModeLabel(validation.mode), desc: _mlValidationDescription(validation) })) + '</div>';
       // #19：持久化已生效配置，供重进页面回显
-      await _mlSaveAppliedSchema({ featureCols: featureCols, labelCols: labelCols, modelType: modelType, chainedTargets: chainedTargets, baselines: baselines });
+      await _mlSaveAppliedSchema({ featureCols: featureCols, labelCols: labelCols, modelType: modelType, chainedTargets: chainedTargets, baselines: baselines, validation: validation });
       showToast(t('Schema 已应用，下次训练时生效'), 'success');
     } else {
       showToast((res && res.error) ? res.error : t('Schema 应用失败'), 'error');
@@ -2622,6 +2685,56 @@ function _buildUncertaintyBar(score, color) {
   '</div>';
 }
 
+function _mlCalibrationPct(value) {
+  var num = parseFloat(value);
+  if (!Number.isFinite(num)) return null;
+  if (num >= 0 && num <= 1) num *= 100;
+  return num >= 0 && num <= 100 ? Math.round(num * 10) / 10 : null;
+}
+
+function _mlTrustFactPct(value) {
+  var num = parseFloat(value);
+  if (!Number.isFinite(num)) return '—';
+  if (num >= 0 && num <= 1) num *= 100;
+  return Math.round(num * 10) / 10 + '%';
+}
+
+async function _mlTrustScoreFactReportHtml() {
+  if (!window.api.ml.getTrustScoreCalibrationReport) return '';
+  var report;
+  try { report = await window.api.ml.getTrustScoreCalibrationReport(); }
+  catch (e) {
+    return '<div class="gw-card" style="padding:10px;margin-top:10px;border-left:3px solid var(--warning)"><b>' + escapeHtml(t('执行反馈分箱事实报告')) + '</b><div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('报告暂不可读取，不影响当前预测。')) + '</div></div>';
+  }
+  if (!report || report.available !== true) {
+    return '<div class="gw-card" style="padding:10px;margin-top:10px;border-left:3px solid var(--warning)"><div style="font-weight:700">' + escapeHtml(t('执行反馈分箱事实报告')) + '</div><div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('TrustScore 是可信度指标，不是事件概率；当前缺少可关联的已保存评分与执行反馈，无法形成分箱事实。')) + '</div><div class="text-xs text-gray-500" style="margin-top:3px">' + escapeHtml((report && report.reason) || t('数据不足')) + '</div></div>';
+  }
+  var bins = Array.isArray(report.bins) ? report.bins : [];
+  var rows = bins.map(function(bin) {
+    return '<tr><td class="mono-num">' + escapeHtml(bin.label || '—') + '</td><td class="mono-num">' + escapeHtml(String(bin.sample_count || 0)) + '</td><td class="mono-num">' + escapeHtml(bin.mean_trust_score == null ? '—' : String(bin.mean_trust_score)) + '</td><td class="mono-num">' + escapeHtml(_mlTrustFactPct(bin.strict_interval_hit_rate)) + '<span class="text-xs text-gray-500"> / n=' + escapeHtml(String(bin.outcome_n || 0)) + '</span></td><td class="mono-num">' + escapeHtml(_mlTrustFactPct(bin.adoption_rate)) + '<span class="text-xs text-gray-500"> / n=' + escapeHtml(String(bin.adoption_n || 0)) + '</span></td></tr>';
+  }).join('');
+  var adequacy = report.adequate_sample_size ? t('样本量达到建议阈值') : t('样本量未达到建议阈值，结果仅作事实观察');
+  return '<div class="gw-card" style="padding:10px;margin-top:10px;border-left:3px solid var(--accent)"><div style="font-weight:700">' + escapeHtml(t('执行反馈分箱事实报告')) + '</div><div class="text-xs text-gray-500" style="margin:4px 0 8px">' + escapeHtml(t('TrustScore 是可信度指标，不是概率校准。严格区间命中和专家采纳仅汇总已闭环任务的事实。')) + '</div><div class="table-wrap"><table class="data-table"><thead><tr><th>' + escapeHtml(t('评分分箱')) + '</th><th>' + escapeHtml(t('样本')) + '</th><th>' + escapeHtml(t('平均 TrustScore')) + '</th><th>' + escapeHtml(t('严格区间命中')) + '</th><th>' + escapeHtml(t('专家采纳率')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(adequacy) + ' · ' + escapeHtml(t('已评分任务 {n}，具备实测结果 {outcomeN}，具备专家决策 {adoptionN}', { n: report.scored_task_count || 0, outcomeN: report.outcome_task_count || 0, adoptionN: report.adoption_task_count || 0 })) + '</div></div>';
+}
+
+function _mlIntervalCalibrationSummary(predictions) {
+  var rows = (predictions || []).filter(function(p) { return p && p.interval_calibration && typeof p.interval_calibration === 'object'; }).map(function(p) {
+    var cal = p.interval_calibration || {};
+    var available = cal.status === 'available' && cal.calibrated !== false;
+    var nominal = _mlCalibrationPct(cal.nominal_coverage);
+    var empirical = _mlCalibrationPct(cal.empirical_coverage);
+    var calibrationN = parseInt(String(cal.calibration_n == null ? 0 : cal.calibration_n), 10) || 0;
+    var evaluationN = parseInt(String(cal.evaluation_n == null ? 0 : cal.evaluation_n), 10) || 0;
+    var label = p.field_code ? _mlFieldLabel(p.field_code, { unit: false }) : escapeHtml(p.field_name || t('未命名目标'));
+    var evidence = available
+      ? t('名义 {nominal}% · 实测 {empirical}% · 校准 n={calibrationN} / 评估 n={evaluationN}', { nominal: nominal == null ? '—' : nominal, empirical: empirical == null ? '—' : empirical, calibrationN: calibrationN, evaluationN: evaluationN })
+      : t('不可用（校准 n={calibrationN} / 评估 n={evaluationN}）；样本不足时不生成覆盖率结论。', { calibrationN: calibrationN, evaluationN: evaluationN });
+    return '<div style="display:grid;grid-template-columns:minmax(120px,1fr) minmax(260px,2fr);gap:10px;padding:7px 0;border-top:1px solid var(--border);align-items:center"><span>' + label + '</span><span class="gw-tag ' + (available ? 'tag-success' : 'tag-warning') + '" style="white-space:normal;line-height:1.5">' + escapeHtml(evidence) + '</span></div>';
+  });
+  if (!rows.length) return '';
+  return '<div class="gw-card" style="padding:10px;margin:0 0 10px;border-left:3px solid var(--accent)"><div style="font-weight:700;margin-bottom:4px">' + escapeHtml(t('保形区间校准证据')) + '</div><div class="text-xs text-gray-500" style="margin-bottom:5px">' + escapeHtml(t('实测覆盖率来自与校准集合隔离的评估样本；不可用不表示覆盖率为零，而是证据不足。')) + '</div>' + rows.join('') + '</div>';
+}
+
 /**
  * 将后端不同时期的区间字段归一为可展示的语义。
  * q10/q90 固定表示第 10/90 分位，因此覆盖率为 80%；其他上下界在未给出
@@ -2876,6 +2989,7 @@ window.queryMLResult = async function() {
     if (predData.trust_score !== undefined && predData.trust_score !== null) {
       overviewBody += _buildTrustScoreSection(predData.trust_score, predData.trust_score_breakdown || {});
     }
+    overviewBody += await _mlTrustScoreFactReportHtml();
     var html = _mlResultPanel(t('预测概览'), overviewBody, { icon: 'activity', accent: 'var(--primary)' });
 
     // ══ 面板 2：预警与监控（漂移 / MSPC / EWMA 偏差 / OOD 退化，按需出现）══
@@ -2925,6 +3039,7 @@ window.queryMLResult = async function() {
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px;line-height:1.6">' +
           icon('bulb',{size:13}) + ' ' + t('预测值为模型对该指标的最可能估计；q10–q90 为中心 80% 分位预测区间；保形区间会标注校准方法与名义覆盖率；偏差校正后=结合近期实绩对系统性偏差做的修正。') +
         '</div>' +
+        _mlIntervalCalibrationSummary(predData.predictions) +
         '<table class="data-table"><thead><tr>' +
         '<th>' + t('字段') + '</th><th>' + t('当前值') + '</th><th title="' + t('模型对该指标的最可能估计值') + '">' + t('预测值') + '</th>' +
         '<th title="' + t('结合近期实绩对预测的系统性偏差做的修正') + '">' + t('偏差校正后') + '</th>' +

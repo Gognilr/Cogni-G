@@ -22,6 +22,7 @@ var _econWhatIfOverrides = {};
 var _econWhatIfTimer = null;
 var _econWhatIfSeq = 0;
 var _econWhatIfProcessCode = null; // X3：当前 What-if 任务对应工艺编码，供「转放大推演」携带上下文
+var _econLastWhatIfPayload = null;
 var _econAltItemCode = null;
 var _econAltSeq = 0;
 
@@ -996,6 +997,7 @@ async function _econRunWhatIf() {
     return;
   }
   if (data.stale) return;
+  _econLastWhatIfPayload = payload;
   panel.innerHTML = _econWhatIfResultHtml(data);
 }
 
@@ -1078,6 +1080,8 @@ function _econWhatIfResultHtml(data) {
   // X3：转放大推演（仅导航，项目选择由用户在放大中心完成，导航方式复用 openScaleupWithProcess）
   var scaleupBtn = '<button class="gw-btn" style="margin-top:8px" onclick="_econTransferToScaleup()">' +
     icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('转放大推演')) + '</button>';
+  var saveBtn = '<button class="gw-btn-outline" style="margin-top:8px" onclick="econSaveWhatIfRun()">' +
+    icon('bookmark', { size: 12 }) + ' ' + escapeHtml(t('保存为可复现推演')) + '</button>';
 
   return ood + compareHtml +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">' +
@@ -1097,8 +1101,17 @@ function _econWhatIfResultHtml(data) {
     '</div>' +
     ruleCheck +
     _econCarbonLinkCard(data.deltaEnergyCost, data.deltaProfit, currency) +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap">' + restoreBtn + scaleupBtn + '</div>' + warn;
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' + restoreBtn + scaleupBtn + saveBtn + '</div>' + warn;
 }
+
+window.econSaveWhatIfRun = async function () {
+  if (!_econLastWhatIfPayload) return showToast(t('请先完成一次 What-if 推演'), 'error');
+  var tok = await ensureEconToken();
+  if (!tok) return;
+  var res = await window.api.econ.saveWhatif(_econLastWhatIfPayload, tok);
+  if (res && res.ok === false) return showToast(_econErrMsg(res, t('保存可复现推演失败')), 'error');
+  showToast(t('已保存 What-if 运行清单'), 'success');
+};
 
 // X3：What-if 结果 → 放大推演中心（仅导航 + toast，项目选择留给用户）
 window._econTransferToScaleup = function () {

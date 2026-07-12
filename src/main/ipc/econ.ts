@@ -609,6 +609,13 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       return ipcErr('WHATIF_FAILED', (e as Error).message);
     }
   });
+  ipcMain.handle('econ:saveWhatif', async (_event, input: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return ipcErr('INVALID_PARAM', '参数不合法');
+    try { return ipcOk(await whatIfService.saveRun(input as Parameters<typeof whatIfService.saveRun>[0])); }
+    catch (e) { return ipcErr('SAVE_WHATIF_FAILED', (e as Error).message); }
+  });
 
   /** A4：What-if 可调字段与滑杆范围（只读，前端不构造六层包） */
   ipcMain.handle('econ:whatifFields', (_event, taskId: unknown) => {

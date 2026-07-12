@@ -79,7 +79,7 @@ P0 正确性：A1 → A2 → A3 → A4
 |---|---|---|---|---|---|---:|
 | E1 | ✅ 2026-07-12 · GPT-5.6 | **实验记录数据模型（v23）**：新增 `experiment_records`、`experiment_samples`、`experiment_measurements`、`experiment_attachments`；只存附件元数据/路径/Hash，不把大文件塞 SQLite | migration v23 / schema assertions | GPT-5.6（极高） | Sol DDL/备份审查（高） | 3 |
 | E2 | ✅ 2026-07-12 · GPT-5.6 | **实验记录服务与权限**：结构化 CRUD、状态 draft/in_progress/completed/void；样品码唯一、作废不可物理删除；写走新 `experiment.edit` Capability；operator 仅访问本人/被分配记录 | services/IPC/preload | GPT-5.6（极高） | Terra 权限与状态反例（中） | 3 |
-| E3 | 🔄 2026-07-12 · GPT-5.6 | **DOE/放大/任务/批次永久关联**：实验记录可绑定 task、DOE campaign/run、scaleup run、生产批次；从 DOE 回录或 scaleup 实测带入时保留 source_measurement_id | DOE/scaleup/trace/experiment services | GPT-5.6（高） | Sonnet 关联入口（低）；Luna 流程核验（中） | 2.5 |
+| E3 | ✅ 2026-07-12 · GPT-5.6 + Sonnet | **DOE/放大/任务/批次永久关联**：实验记录可绑定 task、DOE campaign/run、scaleup run、生产批次；从 DOE 回录或 scaleup 实测带入时保留 source_measurement_id | experiment services + DOE/scaleup Drawer + 静态回归 | GPT-5.6（高） | Sonnet 关联入口（低）；Luna 流程核验（中） | 2.5 |
 | E4 | ✅ 2026-07-12 · GPT-5.6 + Sonnet | **实验记录工作台 UI**：在现有 DOE/放大页面以 Drawer/Tab 进入，不新建重复大中心；样品、测量、方法、仪器、附件均结构化输入；守 UX 五公约 | DOE page + shared drawer + 静态回归 | Sonnet（高） | GPT-5.6 契约/安全集成（高）；Luna 双主题核验（中） | 3 |
 
 ### 波次 R · 可复现推演与知识回流
@@ -87,7 +87,7 @@ P0 正确性：A1 → A2 → A3 → A4
 | ID | 状态 | 任务 | 主要落点 | 主责（努力） | 协作/复核（努力） | 估算 |
 |---|---|---|---|---|---|---:|
 | R1 | ✅ 2026-07-12 · GPT-5.6 | **不可变运行清单（Run Manifest）**：v23 新增 `decision_run_manifests`；固化输入任务/数据快照 Hash、模型 version/pool SHA、图谱快照、规则集 Hash、单位/设置摘要、算法版本 | migration v23 / `run-manifest-service.ts` | GPT-5.6（极高） | Sol 确定性Hash审查（高） | 3 |
-| R2 | 🔄 2026-07-12 · GPT-5.6 | **推演/DOE 创建时自动签封**：scaleup run、DOE round、What-if 关键结果创建后同事务写 manifest；失败不得只写业务行不写 manifest | scaleup/doe/whatif services | GPT-5.6（高） | Terra 原子性测试复核（中） | 2 |
+| R2 | ✅ 2026-07-12 · GPT-5.6 | **推演/DOE 创建时自动签封**：scaleup run、DOE round、What-if 关键结果创建后同事务写 manifest；失败不得只写业务行不写 manifest | scaleup/doe/whatif services + v23 `whatif_runs` | GPT-5.6（高） | Terra 原子性测试复核（中） | 2 |
 | R3 | ✅ 2026-07-12 · GPT-5.6 + Sonnet | **复现实验入口**：只读展示 manifest 差异；允许“以历史输入复制新草稿”，禁止覆盖历史记录；报告打印 manifest 摘要与 Hash | manifest IPC + DOE readonly Drawer + 静态回归 | GPT-5.6（高） | Sonnet 只读视图（中）；Luna UX核验（中） | 2.5 |
 | R4 | ✅ 2026-07-12 · GPT-5.6 + Sol | **实测结果回流候选**：完成且已复核的实验/放大结果可生成“黄金批次候选/模型校准候选”，仅人工确认后进入现有黄金批次或训练池 | experiment/closed-loop/golden-batch + 独立回归 | GPT-5.6（高） | Luna 候选闭环核验（中） | 2.5 |
 
@@ -95,9 +95,9 @@ P0 正确性：A1 → A2 → A3 → A4
 
 | ID | 状态 | 任务 | 主要落点 | 主责（努力） | 协作/复核（努力） | 估算 |
 |---|---|---|---|---|---|---:|
-| M1 | 🔄 2026-07-12 · GPT-5.6 + Terra | **分组/时间验证模式**：训练 schema 增 validation_mode=random_kfold/group_batch/time_rolling；生产默认优先 group_batch，有时间戳时可选 time_rolling | `ml/engines/training.py` / schema/UI | GPT-5.6（极高） | Terra 方法反例审查（高） | 3 |
-| M2 | 🔄 2026-07-12 · GPT-5.6 + Terra | **区间覆盖率校准**：按目标记录 nominal coverage、实际 coverage、样本数、分组；低样本明确 unavailable；Conformal 校准集不得与评估集复用 | training/predict/drift + UI | GPT-5.6（极高） | Terra 校准集隔离审查（高） | 3 |
-| M3 | 🔄 2026-07-12 · GPT-5.6 + Terra | **TrustScore 语义修正**：D3 实现与“Top-3 SHAP集中度”说明一致；前端统一称“可信度指标”而非概率；增加基于执行反馈的分箱校准报告 | `predict.py` / monitor/report | GPT-5.6（高） | Sonnet 展示/i18n（中）；Terra 统计口径（中） | 2 |
+| M1 | ✅ 2026-07-12 · GPT-5.6 + Terra/Sonnet | **分组/时间验证模式**：训练 schema 增 validation_mode=random_kfold/group_batch/time_rolling；生产默认优先 group_batch，有时间戳时可选 time_rolling | training/server/bridge/schema UI + 定向回归 | GPT-5.6（极高） | Terra 方法反例审查（高） | 3 |
+| M2 | ✅ 2026-07-12 · GPT-5.6 + Terra/Sonnet | **区间覆盖率校准**：按目标记录 nominal coverage、实际 coverage、样本数、分组；低样本明确 unavailable；Conformal 校准集不得与评估集复用 | training/predict + interval UI + 定向回归 | GPT-5.6（极高） | Terra 校准集隔离审查（高） | 3 |
+| M3 | ✅ 2026-07-12 · GPT-5.6 + Terra/Sonnet | **TrustScore 语义修正**：D3 实现与“Top-3 SHAP集中度”说明一致；前端统一称“可信度指标”而非概率；增加基于执行反馈的分箱校准报告 | predict/IPC/monitor + 定向回归 | GPT-5.6（高） | Sonnet 展示/i18n（中）；Terra 统计口径（中） | 2 |
 | M4 | ✅ 2026-07-12 · GPT-5.6 + Terra | **诊断分数诚实化**：未经校准的 noisy-OR softmax 从“后验概率”改为“相对怀疑度”；保留 weak_evidence、路径和样本数；有校准数据后才允许概率措辞 | `diagnosis-service.ts` / `diagnosis-score.ts` / monitor + 独立回归 | GPT-5.6（高） | Sonnet 文案（低）；Terra 概率措辞复核（中） | 1 |
 | M5 | ✅ 2026-07-12 · GPT-5.6 + Terra/Sol | **ML 在线验收矩阵**：固定临时模型目录/测试数据，激活现有17个离线 skip；验证 train→predict→DOE→scaleup，不污染仓库 `ml/models` | 临时目录/随机端口 health 夹具 + test | GPT-5.6（高） | Luna 临时环境/矩阵核验（高） | 2.5 |
 
@@ -105,11 +105,11 @@ P0 正确性：A1 → A2 → A3 → A4
 
 | ID | 状态 | 任务 | 主要落点 | 主责（努力） | 协作/复核（努力） | 估算 |
 |---|---|---|---|---|---|---:|
-| G1 | 🔄 2026-07-12 · GPT-5.6 | **业务外键与孤儿治理（v23）**：DOE/HAZOP/scaleup/experiment/manifest 新表补 FK/index；迁移前报告孤儿，禁止静默删除；新库 hard、历史库给修复清单 | migration v23 / migration drill | GPT-5.6（高） | Sol 升级演练复核（高） | 2.5 |
+| G1 | ✅ 2026-07-12 · GPT-5.6 + Sol | **业务外键与孤儿治理（v23）**：DOE/HAZOP/scaleup/experiment/manifest 新表补 FK/index；迁移前报告孤儿，禁止静默删除；新库 hard、历史库给修复清单 | migration v23 + 只读 integrity scan + 独立回归 | GPT-5.6（高） | Sol 升级演练复核（高） | 2.5 |
 | G2 | ✅ 2026-07-12 · GPT-5.6 + Sonnet | **Renderer 事件模型首刀**：决策驳回 Drawer 迁 `gwDrawer`；选一个高风险页面把内联事件改为 data-action 委托；保留兼容层并刷新 design-lint 基线 | renderer/shared components + 静态回归 | Sonnet（高） | GPT-5.6 安全/契约验收（高）；Luna 键盘核验（中） | 2.5 |
 | G3 | ✅ 2026-07-12 · GPT-5.6 + Sol | **IPC/页面巨石拆分首刀**：`ipc/ml.ts` 按训练/预测/诊断拆注册文件；`page-ml-monitor.js` 先拆纯 view-builder，不迁移状态所有权 | `ipc/ml-training.ts` + 保持注册契约 + 静态核验 | GPT-5.6（高） | Sonnet 纯view-builder（中）；Sol 边界审查（中） | 3 |
 | G4 | 🔄 2026-07-12 · GPT-5.6 | **版本与发布口径收口**：所有用户可见位置声明当前正式版本 `V1.1.5.4`、简称 `5.4`；V5.5仅为研发代号；完成历史密钥轮换/吊销和许可证分发检查后才允许发布 | package/build/docs/release checklist | GPT-5.6（中） | Sol 发布清单核验（中）；用户完成外部密钥动作 | 1.5 |
-| Q1 | ⬜ | **V5.5 全链验收**：全新库、v22升级、脏数据演练、双主题UI、ML在线/离线、权限矩阵、报告与复现；最终 `npm run verify` + `npm run test:ui` | all gates | GPT-5.6（极高） | Terra 算法、Luna UI/在线、Sol 迁移/发布并行复核（高） | 2 |
+| Q1 | ✅ 2026-07-12 · GPT-5.6 + Terra/Luna/Sol | **V5.5 全链验收**：全新库、v22升级、脏数据演练、双主题UI、ML在线/离线、权限矩阵、报告与复现；最终 `npm run verify` + `npm run test:ui` | all gates | GPT-5.6（极高） | Terra 算法、Luna UI/在线、Sol 迁移/发布并行复核（高） | 2 |
 
 ---
 

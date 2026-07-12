@@ -15,6 +15,8 @@ var _scaleupRunsCache = {}; // run_id -> run row（T2 UI：回录实测弹窗直
 var _scaleupDetailCache = null; // 最近一次 getProject 详情（T5：转 DOE 时按 from_level 取绑定工艺，不重复发请求）
 var _scaleupRiskRelayCtx = {}; // run_id -> {from_level, objective, factors}（T5：风险 Tab 转 DOE 战役接力上下文）
 var _scaleupSobolResult = {}; // run_id -> GlobalSensitivityReport（W2：Sobol 一阶指数结果，随风险结果面板渲染）
+var _scaleupExperimentDrawerHandle = null;
+var _scaleupExperimentRunId = null;
 // O4：scaleup.edit token 走 app.js 共享会话缓存；前端不再自算 TTL。
 var SCALEUP_LEVELS = [
   { key: 'lab', label: '小试' },
@@ -35,6 +37,19 @@ var _scaleupErr = gwApiErr;
 async function ensureScaleupToken() {
   // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
   return acquireCapabilityToken('scaleup.edit', t('编辑放大项目为高危操作，请再次输入密码（本次会话内仅需验证一次）'));
+}
+
+async function ensureScaleupExperimentToken() {
+  return acquireCapabilityToken('experiment.edit', t('写入放大关联实验记录前需要确认身份（本次会话内仅需验证一次）'));
+}
+
+function _scaleupExperimentUnwrap(res) {
+  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('experiment.edit');
+  if (res && typeof res === 'object' && 'ok' in res) {
+    if (res.ok) return res.data != null ? res.data : true;
+    throw new Error(gwApiErr(res, t('实验记录操作失败')));
+  }
+  return res;
 }
 
 function _scaleupParseJsonObject(raw, label) {
@@ -714,12 +729,13 @@ window.scaleupRenderRunsBox = async function(projectId) {
     var exportReportBtn = Object.keys(pred).length
       ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowExportReportModal(' + run.id + ')">' + icon('download', { size: 12 }) + ' ' + t('导出报告') + '</button>'
       : '';
+    var experimentBtn = '<button type="button" class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" data-scaleup-exp-action="open-records" data-scaleup-run-id="' + Number(run.id) + '">' + icon('flask', { size: 12 }) + ' ' + t('关联实验记录') + '</button>';
     return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);margin-bottom:10px">' +
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">' +
         '<b>#' + run.id + '</b><span class="gw-tag">' + escapeHtml(run.from_level + ' → ' + run.to_level) + '</span>' +
         (run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag tag-success">' + t('训练域内') + '</span>') +
         basisTaskTag + modelVerTag + verifiedTag + familyTagTag +
-        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + familyTagBtn + actualsBtn + exportReportBtn +
+        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + familyTagBtn + actualsBtn + experimentBtn + exportReportBtn +
       '</div>' +
       ciExtraLine +
       '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
@@ -727,6 +743,131 @@ window.scaleupRenderRunsBox = async function(projectId) {
     '</div>';
   }).join('');
 };
+
+// ── V5.5 E3：放大推演 Run ↔ 实验记录关联（仅前端入口，复用 experiment:* 契约） ──
+
+function _scaleupExperimentCloseDrawer() {
+  if (_scaleupExperimentDrawerHandle) {
+    var handle = _scaleupExperimentDrawerHandle;
+    _scaleupExperimentDrawerHandle = null;
+    try { handle.close(); } catch (e) {}
+  }
+}
+
+function _scaleupExperimentEsc(value) { return escapeHtml(value == null ? '' : String(value)); }
+
+function _scaleupExperimentOpenDrawer(options) {
+  _scaleupExperimentCloseDrawer();
+  options = options || {};
+  var handle = window.gwDrawer({
+    title: options.title || t('关联实验记录'),
+    subtitle: options.subtitle || t('放大推演与实验记录的可追溯关联'),
+    icon: 'flask', width: '640px', body: options.body || '', actions: options.actions || '',
+    onClose: function() { if (_scaleupExperimentDrawerHandle === handle) _scaleupExperimentDrawerHandle = null; }
+  });
+  _scaleupExperimentDrawerHandle = handle;
+  handle.el.addEventListener('click', _scaleupExperimentHandleAction);
+  return handle;
+}
+
+function _scaleupExperimentRead(id) {
+  var el = document.getElementById(id);
+  return el ? String(el.value || '').trim() : '';
+}
+
+function _scaleupExperimentProcessCode(run) {
+  var levels = (_scaleupDetailCache && _scaleupDetailCache.levels) || {};
+  var preferred = levels[run && run.to_level] || levels[run && run.from_level] || {};
+  return String(preferred.process_code || '').trim();
+}
+
+function _scaleupExperimentRecordCard(record) {
+  return '<button type="button" class="gw-card" style="width:100%;padding:12px;text-align:left;cursor:pointer;background:var(--bg-secondary);border:1px solid var(--border)" data-scaleup-exp-action="open-record" data-experiment-id="' + Number(record.id) + '">' +
+    '<div style="display:flex;align-items:center;gap:8px"><b style="flex:1">' + _scaleupExperimentEsc(record.title) + '</b><span class="gw-tag">' + _scaleupExperimentEsc(t({ draft: '草稿', in_progress: '进行中', completed: '已完成', void: '已作废' }[record.status] || record.status || '未知状态')) + '</span></div>' +
+    '<div class="text-xs text-gray-500" style="margin-top:5px">' + _scaleupExperimentEsc(record.protocol_name || t('未填写实验方案')) + '</div>' +
+  '</button>';
+}
+
+async function scaleupOpenExperimentRecords(runId) {
+  var id = parseInt(String(runId), 10);
+  var run = _scaleupRunsCache[id];
+  if (!Number.isFinite(id) || id <= 0 || !run) { showToast(t('推演记录不存在，请刷新后重试'), 'error'); return; }
+  if (!window.api.experiment) { showToast(t('当前版本未启用实验记录接口'), 'error'); return; }
+  _scaleupExperimentRunId = id;
+  var records = [];
+  try { records = _scaleupExperimentUnwrap(await window.api.experiment.list()) || []; }
+  catch (e) { showToast(t('读取关联实验记录失败：') + (e.message || ''), 'error'); return; }
+  var matching = records.filter(function(record) { return String(record.linked_scaleup_run_id) === String(id); });
+  var content = matching.length ? matching.map(_scaleupExperimentRecordCard).join('') : gwEmpty({ icon: 'flask-conical', title: t('尚无关联实验记录'), desc: t('可为当前放大推演创建一条实验记录，作为中试/验证数据的可追溯入口。') });
+  _scaleupExperimentOpenDrawer({
+    title: t('关联实验记录'), subtitle: t('放大推演 #{n}', { n: id }),
+    body: '<div style="display:grid;gap:10px">' + content + '</div>',
+    actions: '<button type="button" class="gw-btn-outline" data-scaleup-exp-action="close">' + _scaleupExperimentEsc(t('关闭')) + '</button>' +
+      '<button type="button" class="gw-btn primary" data-scaleup-exp-action="new-record">' + icon('plus', { size: 14 }) + ' ' + _scaleupExperimentEsc(t('新建实验记录')) + '</button>'
+  });
+}
+
+function _scaleupExperimentCreateForm() {
+  var run = _scaleupRunsCache[_scaleupExperimentRunId] || {};
+  var processCode = _scaleupExperimentProcessCode(run);
+  var note = processCode ? t('新记录会自动关联当前放大推演；工艺来自目标级别绑定。') : t('当前推演的目标级别未绑定工艺，暂不能创建关联实验记录。');
+  return '<div style="display:grid;gap:12px"><div class="gw-card" style="padding:10px;color:var(--text-secondary);border-left:3px solid ' + (processCode ? 'var(--accent)' : 'var(--warning)') + '">' + _scaleupExperimentEsc(note) + '</div>' +
+    '<label>' + _scaleupExperimentEsc(t('实验标题')) + '<input id="suExpTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + _scaleupExperimentEsc(t('例如：中试条件验证')) + '"></label>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label>' + _scaleupExperimentEsc(t('实验方案名称')) + '<input id="suExpProtocol" class="gw-input" style="width:100%;margin-top:4px"></label><label>' + _scaleupExperimentEsc(t('方案版本')) + '<input id="suExpProtocolVersion" class="gw-input" style="width:100%;margin-top:4px" placeholder="V1.0"></label></div>' +
+  '</div>';
+}
+
+async function scaleupOpenExperimentDetail(experimentId) {
+  var id = parseInt(String(experimentId), 10);
+  try {
+    var detail = _scaleupExperimentUnwrap(await window.api.experiment.get(id));
+    if (!detail) throw new Error(t('实验记录不存在或无访问权限'));
+    var status = t({ draft: '草稿', in_progress: '进行中', completed: '已完成', void: '已作废' }[detail.status] || detail.status || '未知状态');
+    _scaleupExperimentOpenDrawer({
+      title: t('实验记录详情'), subtitle: t('仅查看关联记录，不在放大页修改实验数据'),
+      body: '<div style="display:grid;gap:12px"><div class="gw-card" style="padding:12px"><div style="display:flex;gap:8px"><b style="flex:1">' + _scaleupExperimentEsc(detail.title) + '</b><span class="gw-tag">' + _scaleupExperimentEsc(status) + '</span></div><div class="text-xs text-gray-500" style="margin-top:5px">' + _scaleupExperimentEsc(detail.protocol_name || t('未填写实验方案')) + '</div></div>' +
+        '<div class="gw-card" style="padding:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px"><div><div class="text-xs text-gray-500">' + _scaleupExperimentEsc(t('样品')) + '</div><b class="mono-num">' + Number((detail.samples || []).length) + '</b></div><div><div class="text-xs text-gray-500">' + _scaleupExperimentEsc(t('测量')) + '</div><b class="mono-num">' + Number((detail.measurements || []).length) + '</b></div><div><div class="text-xs text-gray-500">' + _scaleupExperimentEsc(t('附件')) + '</div><b class="mono-num">' + Number((detail.attachments || []).length) + '</b></div></div></div>',
+      actions: '<button type="button" class="gw-btn-outline" data-scaleup-exp-action="back-records">' + _scaleupExperimentEsc(t('返回列表')) + '</button>'
+    });
+  } catch (e) { showToast(t('读取实验详情失败：') + (e.message || ''), 'error'); }
+}
+
+async function _scaleupExperimentHandleAction(event) {
+  var button = event.target.closest('[data-scaleup-exp-action]');
+  if (!button || !_scaleupExperimentDrawerHandle || !_scaleupExperimentDrawerHandle.el.contains(button)) return;
+  var action = button.getAttribute('data-scaleup-exp-action');
+  if (action === 'close') { _scaleupExperimentCloseDrawer(); return; }
+  if (action === 'back-records') { scaleupOpenExperimentRecords(_scaleupExperimentRunId); return; }
+  if (action === 'open-record') { scaleupOpenExperimentDetail(parseInt(button.getAttribute('data-experiment-id'), 10)); return; }
+  if (action === 'new-record') {
+    _scaleupExperimentOpenDrawer({ title: t('新建实验记录'), subtitle: t('自动保留放大推演关联'), body: _scaleupExperimentCreateForm(), actions: '<button type="button" class="gw-btn-outline" data-scaleup-exp-action="back-records">' + _scaleupExperimentEsc(t('取消')) + '</button><button type="button" class="gw-btn primary" data-scaleup-exp-action="save-record">' + _scaleupExperimentEsc(t('创建记录')) + '</button>' });
+    return;
+  }
+  if (action === 'save-record') {
+    var run = _scaleupRunsCache[_scaleupExperimentRunId];
+    var processCode = _scaleupExperimentProcessCode(run || {});
+    var title = _scaleupExperimentRead('suExpTitle');
+    if (!processCode) { showToast(t('当前推演级别未绑定工艺，无法创建实验记录'), 'warning'); return; }
+    if (!title) { showToast(t('请填写实验标题'), 'warning'); return; }
+    var token = await ensureScaleupExperimentToken(); if (!token) return;
+    try {
+      var created = _scaleupExperimentUnwrap(await window.api.experiment.create({ title: title, process_code: processCode, linked_scaleup_run_id: _scaleupExperimentRunId, protocol_name: _scaleupExperimentRead('suExpProtocol'), protocol_version: _scaleupExperimentRead('suExpProtocolVersion') }, token));
+      showToast(t('实验记录已创建'), 'success'); scaleupOpenExperimentDetail(created.id);
+    } catch (e) { showToast(t('创建实验记录失败：') + (e.message || ''), 'error'); }
+  }
+}
+
+if (!window._scaleupExperimentEventBound) {
+  window._scaleupExperimentEventBound = true;
+  document.addEventListener('click', function(event) {
+    var trigger = event.target.closest('[data-scaleup-exp-action="open-records"]');
+    if (!trigger) return;
+    var runId = parseInt(trigger.getAttribute('data-scaleup-run-id'), 10);
+    if (!Number.isFinite(runId) || runId <= 0) return;
+    event.preventDefault();
+    scaleupOpenExperimentRecords(runId);
+  });
+}
 
 // ── D1-UI：设置推演族标签（下拉选已有 + 可输入新建）──────────────────────────
 window.scaleupShowFamilyTagModal = function(runId) {

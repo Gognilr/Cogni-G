@@ -666,6 +666,16 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         FOREIGN KEY (source_manifest_id) REFERENCES decision_run_manifests(id)
       )`,
       `CREATE INDEX IF NOT EXISTS idx_decision_run_manifests_task ON decision_run_manifests(task_id, created_at)`,
+      `CREATE TABLE IF NOT EXISTS whatif_runs (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id        INTEGER NOT NULL,
+        overrides_json TEXT NOT NULL,
+        result_json    TEXT NOT NULL,
+        book_id        INTEGER,
+        created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (task_id) REFERENCES analysis_tasks(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_whatif_runs_task ON whatif_runs(task_id, created_at)`,
     ],
     run: (db) => {
       const addIfMissing = (table: string, column: string, ddl: string): void => {
@@ -774,6 +784,7 @@ const POST_MIGRATION_SENTINEL_TABLES = [
   'cp_graph_nodes', 'cp_graph_node_metrics', 'decision_snapshots',
   'moc_requests', 'doe_campaigns', // v13 / v10：证版本化迁移确已落地
   'workflow_action_logs', 'experiment_records', 'decision_run_manifests', // v23：工作流/实验/复现底座
+  'whatif_runs',
 ];
 
 /**

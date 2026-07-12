@@ -390,6 +390,7 @@ contextBridge.exposeInMainWorld('api', {
     getVersionSnapshot: (versionId: number, processCode?: string) => ipcRenderer.invoke('ml:getVersionSnapshot', versionId, processCode),
     sampleClassStats: () => ipcRenderer.invoke('ml:sampleClassStats'),
     getPerformanceReport: () => ipcRenderer.invoke('ml:getPerformanceReport'),
+    getTrustScoreCalibrationReport: () => ipcRenderer.invoke('ml:getTrustScoreCalibrationReport'),
     // P5-4/G4：主动采样建议（GP EI / 纯探索 / 区间+OOD）
     suggestSampling: (opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string }) => ipcRenderer.invoke('ml:suggestSampling', opts),
     exportExperimentPlanCsv: (input: unknown) => ipcRenderer.invoke('ml:exportExperimentPlanCsv', input),
@@ -520,6 +521,7 @@ contextBridge.exposeInMainWorld('api', {
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
     marginalImpactDistribution: (recommendationId: number, opts?: { samples?: number; seed?: number }) => ipcRenderer.invoke('econ:marginalImpactDistribution', recommendationId, opts),
     whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
+    saveWhatif:     (params: unknown, token?: string) => ipcRenderer.invoke('econ:saveWhatif', params, token),
     whatifFields:   (taskId: number) => ipcRenderer.invoke('econ:whatifFields', taskId),
     listAlternatives:     (itemCode?: string) => ipcRenderer.invoke('econ:listAlternatives', itemCode),
     upsertAlternative:    (params: unknown, token?: string) => ipcRenderer.invoke('econ:upsertAlternative', params, token),
