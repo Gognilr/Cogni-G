@@ -38,14 +38,14 @@ export function registerMocHandlers(ctx: IpcContext): void {
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
     const p = params as Record<string, unknown>;
-    // requester 以当前登录用户为准（前端传值仅作兜底），防伪造发起人
-    let requester = String(p.requester || '');
-    try { requester = ctx.currentUser().display_name || ctx.currentUser().username; } catch { /* 未登录用兜底 */ }
     try {
+      // 职责分离必须依赖稳定用户主键，MOC 发起禁止由前端伪造姓名或匿名降级。
+      const user = ctx.currentUser();
       return ipcOk(mocService.createRequest({
         title: String(p.title || ''),
         process_code: String(p.process_code || ''),
-        requester,
+        requester: user.display_name || user.username,
+        requesterUserId: user.id,
         reason: p.reason == null ? null : String(p.reason),
       }));
     } catch (e) {
@@ -72,10 +72,15 @@ export function registerMocHandlers(ctx: IpcContext): void {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     const mid = parseInt(String(id), 10);
     if (!Number.isFinite(mid)) return ipcErr('INVALID_PARAM', 'id 不合法');
-    let approver = '系统';
-    try { approver = ctx.currentUser().display_name || ctx.currentUser().username; } catch { /* 兜底 */ }
     try {
-      return ipcOk(mocService.approve(mid, String(verdict || ''), note == null ? null : String(note), approver));
+      const user = ctx.currentUser();
+      return ipcOk(mocService.approve(
+        mid,
+        String(verdict || ''),
+        note == null ? null : String(note),
+        user.display_name || user.username,
+        user.id,
+      ));
     } catch (e) {
       const err = e as Error & { code?: string };
       return ipcErr(err.code || 'APPROVE_FAILED', err.message);

@@ -36,6 +36,7 @@ import { registerMocHandlers } from './moc';
 import { registerCollabHandlers } from './collab';
 import { registerDemoHandlers } from './demo';
 import { registerExperimentHandlers } from './experiment';
+import { registerRunManifestHandlers } from './run-manifest';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -100,6 +101,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerDoeHandlers(ctx);
   // V5.5：轻量实验记录（experiment:*，写走 experiment.edit token）
   registerExperimentHandlers(ctx);
+  registerRunManifestHandlers(ctx);
   // V5.0：批次谱系追溯（trace:* 命名空间，手动补录写走 trace.edit token）
   registerTraceHandlers(ctx);
   // V5.0：SOP 文档生成器（sop:* 命名空间，写走 sop.edit token）

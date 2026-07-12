@@ -301,6 +301,7 @@ export class MLBridgeService {
     baselines?: Record<string, { type: string; features: string[] }>,
     chainedTargets?: boolean,
     processCode?: string,
+    validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number },
   ): Promise<{ ok: boolean; feature_count?: number; label_count?: number; error?: string }> {
     const payload: Record<string, unknown> = { feature_cols: featureCols, label_cols: labelCols };
     // #18/#25 P4b：按工艺路由 schema（缺省 → Python 端默认 needle_coke 引擎束）
@@ -313,6 +314,10 @@ export class MLBridgeService {
     if (baselines && Object.keys(baselines).length > 0) payload.baselines = baselines;
     // P6-6：链式多目标开关（仅在显式开启时透传，Python 端默认 false 向后兼容）
     if (chainedTargets) payload.chained_targets = true;
+    if (validation?.mode) payload.validation_mode = validation.mode;
+    if (validation?.groupField) payload.validation_group_field = validation.groupField;
+    if (validation?.timeField) payload.validation_time_field = validation.timeField;
+    if (validation?.folds != null) payload.validation_folds = validation.folds;
     return this.callMLService('/set_schema', payload);
   }
 

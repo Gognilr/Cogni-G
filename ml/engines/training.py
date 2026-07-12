@@ -105,6 +105,9 @@ class TrainingEngine:
         self._feature_medians = {}        # feature -> median（缺失值中位数填充）
         self._calibration_residuals = {}  # target -> sorted residuals（Conformal 校准）
         self._conformal_method = {}       # W3-6：target -> 'cv_oof' | 'in_sample'
+        # V5.5 M2：区间校准与覆盖率评估元数据。校准样本与评估样本必须互斥，
+        # 不满足最低样本量时明确 unavailable，而不是用训练内残差伪装为已校准。
+        self._interval_calibration = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
         self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
@@ -617,8 +620,10 @@ class TrainingEngine:
                     'q90':     round(q90, 4) if q90 is not None else None,
                     'conf_lo': conf_lo,
                     'conf_hi': conf_hi,
-                    # W3-6：'cv_oof'=CV 袋外校准（90% 覆盖保证成立）；'in_sample'=小样本回退（区间偏窄）
+                    # V5.5 M2：只有 isolated_oof 才表示校准/评估集互斥；unavailable
+                    # 表示当前不应展示 Conformal 区间。
                     'conf_method': self._conformal_method.get(target),
+                    'interval_calibration': self._interval_calibration.get(target),
                     # P6-5：灰箱分解（无基线时 null）
                     'baseline_value':      round(_baseline_val, 4) if _bl else None,
                     'residual_correction': round(_residual, 4) if _bl else None,
@@ -919,6 +924,11 @@ class TrainingEngine:
             hyperparam_search_enabled = bool(schema.get('hyperparam_search', True))
             chosen_hyperparams = {}    # target -> {max_depth/eta/min_child_weight/subsample/colsample_bytree}
             hyperparam_search_info = {}  # target -> {chosen, cv_mae, n_trials, elapsed_s}
+            # V5.5 M1：验证策略。生产调用应优先指定批次或时间，不由引擎暗中猜测。
+            validation_mode = schema.get('validation_mode', 'random_kfold')
+            validation_group_field = schema.get('validation_group_field')
+            validation_time_field = schema.get('validation_time_field')
+            validation_folds = int(schema.get('validation_folds', 5) or 5)
 
             # ── P6-5 灰箱混合建模：物理基线配置 {target: {type, features}} ──
             # 启用的目标：先拟合基线，ML 改为拟合残差 y−baseline(X)，预测时再加回。
@@ -1044,7 +1054,8 @@ class TrainingEngine:
             q10_models = {}
             q90_models = {}
             calibration_residuals = {}
-            conformal_method = {}    # W3-6：target -> 'cv_oof'（有效覆盖）| 'in_sample'（小样本回退，区间偏窄）
+            conformal_method = {}    # target -> isolated_oof | unavailable
+            interval_calibration = {}  # target -> M2 覆盖率与样本隔离证据
             error_drift = {}         # W3-6：target -> ADWIN 误差漂移结论（OOF 残差按行序）
             metrics = {}
             gp_feature_importances = {}  # P6-7：GPR permutation importance，{target: {importances_mean, feature_cols}}
@@ -1083,6 +1094,7 @@ class TrainingEngine:
                 # W3-6：OOF 累积器改为无条件分配——折外预测除链特征外，还供
                 # Conformal 校准（有效覆盖保证）与 ADWIN 误差漂移检测使用
                 _oof_this = np.full(n_valid, np.nan, dtype=np.float32)
+                _oof_fold_ids = np.full(n_valid, -1, dtype=np.int32)
                 if chained_targets_enabled:
                     _chain_cols_used = list(_chain_done)   # 前序已训练目标
                     if _chain_cols_used:
@@ -1118,14 +1130,31 @@ class TrainingEngine:
                     print(f'[ML] P6-7 提示：目标 {target} 样本量 {n_valid} < 150，'
                           f'可考虑在指标角色配置中切换为 gaussian_process 算法以获得更好的小样本性能')
 
-                # ── K-Fold CV 评估（算法无关）──
-                n_folds = min(5, max(2, n_valid // 3))
+                # ── M1 验证切分（随机 / 批次分组 / 时间滚动）──
+                # 注意：group/time 字段不在特征矩阵中，它们仅用于防泄漏的切分。
+                _group_values = None
+                _time_values = None
+                if validation_mode == 'group_batch' and validation_group_field:
+                    if validation_group_field in df.columns:
+                        _group_values = df[validation_group_field].values[valid_mask]
+                if validation_mode == 'time_rolling' and validation_time_field:
+                    if validation_time_field in df.columns:
+                        _time_values = df[validation_time_field].values[valid_mask]
+                cv_splits, validation_info = self._build_validation_splits(
+                    np, pd, KFold, n_valid, validation_mode, validation_folds,
+                    group_values=_group_values, time_values=_time_values,
+                )
+                n_folds = len(cv_splits)
+                if not validation_info['available']:
+                    print(f'[ML] M1 验证不可用[{target}]：{validation_info["warning"]}')
                 cv_maes, cv_r2s = [], []
-                if KFold and n_valid >= 10:
-                    kf = KFold(n_splits=n_folds, shuffle=True, random_state=42)
+                if cv_splits:
+                    # 超参搜索只接受 sklearn KFold 实例。非独立数据不得拿随机搜索 CV
+                    # 替代 group/time 验证，以免搜索阶段重新引入泄漏。
+                    kf = KFold(n_splits=n_folds, shuffle=True, random_state=42) if validation_mode == 'random_kfold' else None
 
                     # ── P6-3：超参轻量搜索（仅 xgboost，样本 > 50，hyperparam_search 默认开）──
-                    if _model_type == 'xgboost' and hyperparam_search_enabled and n_valid > 50:
+                    if _model_type == 'xgboost' and hyperparam_search_enabled and n_valid > 50 and kf is not None:
                         try:
                             _ov, _best_mae, _n_eval, _elapsed = _search_xgb_hyperparams(
                                 np, xgb, X_t, y_t, kf, mae_fn, xgb_base_params,
@@ -1143,7 +1172,7 @@ class TrainingEngine:
                         except Exception as _se:
                             print(f'[ML] P6-3 超参搜索[{target}]失败（跳过，使用默认参数）: {_se}')
 
-                    for tr_idx, vl_idx in kf.split(X_t):
+                    for _fold_id, (tr_idx, vl_idx) in enumerate(cv_splits):
                         if _model_type == 'xgboost':
                             _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx])
                             _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
@@ -1182,6 +1211,7 @@ class TrainingEngine:
                         # P6-6：折外预测累积为本目标 OOF（供后续链目标作为防泄漏特征）
                         if _oof_this is not None:
                             _oof_this[vl_idx] = _p_full
+                            _oof_fold_ids[vl_idx] = _fold_id
                         cv_maes.append(float(mae_fn(_y_eval_t[vl_idx], _p_full)))
                         cv_r2s.append(float(r2_fn(_y_eval_t[vl_idx], _p_full)))
                     if cv_maes:
@@ -1192,7 +1222,18 @@ class TrainingEngine:
                             'r2_std': round(float(np.std(cv_r2s)), 4),
                             'samples': n_valid, 'cv_folds': n_folds,
                             'model_type': _model_type,
+                            'validation_mode': validation_mode,
+                            'validation_available': True,
                         }
+                # 结构化验证不可用时，仍允许训练最终模型，但不能把一次普通 holdout
+                # 当作 group/time 验证结果。用户必须显式修正字段或选择 random_kfold。
+                if target not in metrics and not validation_info['available']:
+                    metrics[target] = {
+                        'mae': None, 'mae_std': None, 'r2': None, 'r2_std': None,
+                        'samples': n_valid, 'cv_folds': 0, 'model_type': _model_type,
+                        'validation_mode': validation_mode, 'validation_available': False,
+                        'validation_warning': validation_info['warning'],
+                    }
                 if target not in metrics:
                     split = max(1, int(n_valid * 0.2))
                     if _model_type == 'xgboost':
@@ -1228,6 +1269,7 @@ class TrainingEngine:
                         'mae': round(float(mae_fn(_y_eval_t[-split:], _p2 + _base_t[-split:])), 4), 'mae_std': 0.0,
                         'r2':  round(float(r2_fn(_y_eval_t[-split:],  _p2 + _base_t[-split:])), 4), 'r2_std': 0.0,
                         'samples': n_valid, 'cv_folds': 1, 'model_type': _model_type,
+                        'validation_mode': 'holdout', 'validation_available': True,
                     }
 
                 # ── 全量最终主模型 ──
@@ -1290,25 +1332,75 @@ class TrainingEngine:
                     p_cal = booster.predict(X_t[-cal_n:])
 
                 models[target] = booster
-                # W3-6：Conformal 校准优先用 CV 袋外（OOF）残差——旧实现取训练集末 20% 且
-                # 模型已在含这 20% 的全量上拟合（in-sample 校准），残差系统性偏小 → 区间
-                # 偏窄、覆盖率无保证；OOF 残差与未来样本近似可交换，90% 覆盖保证成立。
-                # 小样本（n<10 未跑 CV，OOF 全 NaN）回退旧 in-sample 校准并打标。
+                # ── M2 Conformal 校准与评估隔离 ──
+                # 旧逻辑将所有 OOF 残差同时用于校准和“覆盖率”叙述，仍会让同一观察
+                # 同时参与阈值选择与评估。现在明确保留一个 OOF 折作为校准集，另一个
+                # 互斥 OOF 折作为评估集；time_rolling 只以最后未来窗口评估，避免未来
+                # 残差反向校准过去。低样本时宁可不可用，也不再 in-sample 回退。
                 _oof_m = ~np.isnan(_oof_this)
-                if bool(np.any(_oof_m)):
-                    calibration_residuals[target] = sorted(
-                        float(abs(a - b)) for a, b in zip(_y_eval_t[_oof_m], _oof_this[_oof_m]))
-                    conformal_method[target] = 'cv_oof'
-                    # W3-6：ADWIN 误差漂移——OOF 绝对残差按样本行序（≈时间序）检测误差水平突变
+                _valid_fold_ids = sorted({int(v) for v in _oof_fold_ids[_oof_m] if int(v) >= 0})
+                _nominal = 0.90
+                _min_calibration_n = 10
+                _min_evaluation_n = 10
+                _calibration_fold = None
+                _calibration_mask = np.zeros(n_valid, dtype=bool)
+                _evaluation_mask = np.zeros(n_valid, dtype=bool)
+                if len(_valid_fold_ids) >= 2:
+                    if validation_mode == 'time_rolling':
+                        # 最后一个窗口是严格未来评估；其前一个窗口用于校准。
+                        _calibration_fold = _valid_fold_ids[-2]
+                        _calibration_mask = _oof_fold_ids == _calibration_fold
+                        _evaluation_mask = _oof_fold_ids == _valid_fold_ids[-1]
+                    else:
+                        _calibration_fold = _valid_fold_ids[0]
+                        _calibration_mask = _oof_fold_ids == _calibration_fold
+                        _evaluation_mask = _oof_m & (~_calibration_mask)
+                _calibration_mask &= _oof_m
+                _evaluation_mask &= _oof_m
+                _calibration_n = int(_calibration_mask.sum())
+                _evaluation_n = int(_evaluation_mask.sum())
+                _base_interval = {
+                    'method': 'conformal_abs_residual',
+                    'nominal_coverage': _nominal,
+                    'empirical_coverage': None,
+                    'calibration_n': _calibration_n,
+                    'evaluation_n': _evaluation_n,
+                    'split_mode': validation_mode,
+                    'calibration_fold': _calibration_fold,
+                    'calibrated': False,
+                    'status': 'unavailable',
+                }
+                if (_calibration_n >= _min_calibration_n and
+                        _evaluation_n >= _min_evaluation_n):
+                    _cal_residuals = sorted(float(abs(a - b)) for a, b in zip(
+                        _y_eval_t[_calibration_mask], _oof_this[_calibration_mask]))
+                    _margin_idx = min(int(math.ceil((_calibration_n + 1) * _nominal)), _calibration_n) - 1
+                    _margin = float(_cal_residuals[_margin_idx])
+                    _eval_residuals = np.abs(_y_eval_t[_evaluation_mask] - _oof_this[_evaluation_mask])
+                    _empirical = float(np.mean(_eval_residuals <= _margin))
+                    calibration_residuals[target] = _cal_residuals
+                    conformal_method[target] = 'isolated_oof'
+                    interval_calibration[target] = {
+                        **_base_interval,
+                        'empirical_coverage': round(_empirical, 4),
+                        'calibrated': True,
+                        'status': 'available',
+                    }
+                    # 误差漂移沿实际验证时间/行序检测；与区间评估集合分离，不能反过来
+                    # 改变当前校准阈值。
                     try:
                         error_drift[target] = detect_error_drift(
                             [float(abs(a - b)) for a, b in zip(_y_eval_t[_oof_m], _oof_this[_oof_m])])
                     except Exception as _de:
                         print(f'[ML] W3-6 误差漂移检测失败（{target}，不阻断训练）: {_de}')
                 else:
-                    calibration_residuals[target] = sorted(
-                        [abs(float(_y_eval_t[-cal_n + j]) - float(p_cal[j] + _base_t[-cal_n + j])) for j in range(cal_n)])
-                    conformal_method[target] = 'in_sample'
+                    calibration_residuals[target] = []
+                    conformal_method[target] = 'unavailable'
+                    _base_interval['warning'] = (
+                        f'校准/评估样本不足（校准 {_calibration_n}，评估 {_evaluation_n}；'
+                        f'最低各 {_min_calibration_n}），未生成 Conformal 区间'
+                    )
+                    interval_calibration[target] = _base_interval
 
                 # ── P6-6 链式：固化本目标 OOF（完整空间）+ 登记链特征列，供后续目标使用 ──
                 if chained_targets_enabled:
@@ -1400,7 +1492,8 @@ class TrainingEngine:
                 except Exception as e:
                     print(f'[ML] OOD 检测器保存失败: {e}')
 
-            avg_r2 = round(sum(m['r2'] for m in metrics.values()) / len(metrics), 4)
+            _valid_r2 = [m.get('r2') for m in metrics.values() if isinstance(m.get('r2'), (int, float))]
+            avg_r2 = round(sum(_valid_r2) / len(_valid_r2), 4) if _valid_r2 else None
             meta = {
                 'feature_cols': feature_cols,
                 'target_cols': list(models.keys()),
@@ -1410,7 +1503,8 @@ class TrainingEngine:
                 'feature_medians': feature_medians,
                 'psi_ref_stats': psi_ref_stats,
                 'calibration_residuals': calibration_residuals,
-                'conformal_method': conformal_method,   # W3-6
+                'conformal_method': conformal_method,
+                'interval_calibration': interval_calibration,  # V5.5 M2
                 'error_drift': error_drift,             # W3-6
                 'model_type': _model_type,
                 # ADV-4: 簇信息（可选，无分群时 null）
@@ -1462,7 +1556,8 @@ class TrainingEngine:
                 self._feature_medians     = feature_medians
                 self._training_ref_stats  = psi_ref_stats
                 self._calibration_residuals = calibration_residuals
-                self._conformal_method = conformal_method   # W3-6
+                self._conformal_method = conformal_method
+                self._interval_calibration = interval_calibration
                 self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
                 if ood_detector is not None:
@@ -1495,8 +1590,11 @@ class TrainingEngine:
                     self._chain_cols_for = {}
                 self._status   = self.STATUS_DONE
                 self._progress = 100
-                self._message  = (f'[{_model_type}] 训练完成，{len(models)} 个目标，'
-                                  f'CV-R²={avg_r2}（±{round(sum(m.get("r2_std",0) for m in metrics.values())/len(metrics),3)}）'
+                _valid_r2_std = [m.get('r2_std') for m in metrics.values()
+                                  if isinstance(m.get('r2_std'), (int, float))]
+                _r2_text = ('CV-R²不可用（验证字段/样本需修正）' if avg_r2 is None
+                            else f'CV-R²={avg_r2}（±{round(sum(_valid_r2_std)/len(_valid_r2_std), 3) if _valid_r2_std else 0.0}）')
+                self._message  = (f'[{_model_type}] 训练完成，{len(models)} 个目标，{_r2_text}'
                                   + (f'，{n_clusters_new} 个工况簇' if n_clusters_new > 0 else ''))
                 # P6-2：训练消息附加单调约束生效情况
                 if total_mono_constraints > 0:
@@ -1544,6 +1642,8 @@ class TrainingEngine:
                     # P6-6：链式多目标（链序，未启用时空）
                     'chained_targets': bool(chained_targets_enabled and _chain_done),
                     'chain_order': list(_chain_done) if (chained_targets_enabled and _chain_done) else [],
+                    'validation_mode': validation_mode,
+                    'interval_calibration': interval_calibration,
                 }
                 self._version_log.append(version_entry)
                 if len(self._version_log) > 20:
@@ -1565,7 +1665,9 @@ class TrainingEngine:
                         'chosen_params': chosen_hyperparams,
                         'schema': {k: v for k, v in (schema or {}).items()
                                    if k in ('model_type', 'hyperparam_search',
-                                            'cluster_submodels_enabled', 'chained_targets')},
+                                            'cluster_submodels_enabled', 'chained_targets',
+                                            'validation_mode', 'validation_group_field',
+                                            'validation_time_field', 'validation_folds')},
                         'chain_order': list(_chain_done) if (chained_targets_enabled and _chain_done) else [],
                     }
                     _snap_path = os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json')
@@ -1830,7 +1932,21 @@ class TrainingEngine:
             processed.append(s)
 
         df = pd.DataFrame(processed)
+        # V5.5 M1：批次号/采样时间是验证切分元数据，不一定是数值特征。过去对整个
+        # DataFrame 做 to_numeric 会把 "B2026-01"、ISO 时间戳全部变成 NaN，导致
+        # group/time 验证看似配置成功却必然不可用。只为显式验证字段保留原始列值；
+        # 特征/标签仍在后续按 schema 显式转为 float。
+        validation_fields = []
+        if isinstance(self._schema_override, dict):
+            validation_fields = [
+                f for f in [self._schema_override.get('validation_group_field'),
+                             self._schema_override.get('validation_time_field')]
+                if f and f in df.columns
+            ]
+        validation_columns = {f: df[f].copy() for f in validation_fields}
         df = df.apply(pd.to_numeric, errors='coerce')
+        for field, values in validation_columns.items():
+            df[field] = values
         df.dropna(how='all', inplace=True)
         return df
 
@@ -1917,6 +2033,7 @@ class TrainingEngine:
                 self._training_ref_stats = meta.get('psi_ref_stats', {})
                 self._calibration_residuals = meta.get('calibration_residuals', {})
                 self._conformal_method = meta.get('conformal_method', {})   # W3-6
+                self._interval_calibration = meta.get('interval_calibration', {})
                 self._error_drift = meta.get('error_drift', {})             # W3-6
                 # Load quantile models
                 q10_models = {}
@@ -2016,7 +2133,9 @@ class TrainingEngine:
 
     def set_schema(self, feature_cols: list, label_cols: list, model_type: str = 'xgboost',
                    monotonic: dict = None, hyperparam_search: bool = True, baselines: dict = None,
-                   chained_targets: bool = False) -> dict:
+                   chained_targets: bool = False, validation_mode: str = 'random_kfold',
+                   validation_group_field: str = None, validation_time_field: str = None,
+                   validation_folds: int = 5) -> dict:
         """
         动态设置训练特征、标签列和算法类型。
         model_type 可选值：xgboost（默认）| random_forest | lightgbm | pls（G1 潜变量回归）
@@ -2030,8 +2149,17 @@ class TrainingEngine:
         XGBoost 随机搜索（仅样本 > 50 时实际执行，60s 时间预算/目标）。
         """
         valid_types = {'xgboost', 'random_forest', 'lightgbm', 'pls', 'gaussian_process'}
+        valid_validation_modes = {'random_kfold', 'group_batch', 'time_rolling'}
         if model_type not in valid_types:
             return {'ok': False, 'error': f'不支持的 model_type: {model_type}，可选: {sorted(valid_types)}'}
+        if validation_mode not in valid_validation_modes:
+            return {'ok': False, 'error': f'不支持的 validation_mode: {validation_mode}，可选: {sorted(valid_validation_modes)}'}
+        try:
+            validation_folds = int(validation_folds)
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'validation_folds 必须是整数'}
+        if validation_folds < 2 or validation_folds > 10:
+            return {'ok': False, 'error': 'validation_folds 必须在 2 至 10 之间'}
         with self._lock:
             if not feature_cols or not label_cols:
                 self._schema_override = None
@@ -2045,6 +2173,11 @@ class TrainingEngine:
                     'hyperparam_search': bool(hyperparam_search),
                     'baselines': baselines or {},   # P6-5：{target: {type, features}}
                     'chained_targets': bool(chained_targets),   # P6-6：链式多目标开关
+                    # V5.5 M1：验证策略不从样本特征中猜测；group/time 字段由调用方显式指定。
+                    'validation_mode': validation_mode,
+                    'validation_group_field': (validation_group_field or '').strip() or None,
+                    'validation_time_field': (validation_time_field or '').strip() or None,
+                    'validation_folds': validation_folds,
                 }
                 self._model_type = model_type
         return {'ok': True, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
@@ -2052,7 +2185,88 @@ class TrainingEngine:
                 'monotonic_features': len(monotonic or {}),
                 'hyperparam_search': bool(hyperparam_search),
                 'baseline_targets': len(baselines or {}),
-                'chained_targets': bool(chained_targets)}
+                'chained_targets': bool(chained_targets),
+                'validation_mode': validation_mode,
+                'validation_group_field': (validation_group_field or '').strip() or None,
+                'validation_time_field': (validation_time_field or '').strip() or None,
+                'validation_folds': validation_folds}
+
+    def _build_validation_splits(self, np, pd, KFold, n_valid, mode, folds,
+                                 group_values=None, time_values=None):
+        """构造 M1 验证切分，返回 ([(train_idx, validation_idx), ...], metadata)。
+
+        group/time 模式的输入字段缺失或不可用时返回空切分和明确 warning。这里刻意
+        不回退到随机 KFold：跨批/跨时间泛化是一项不同声明，静默替换会制造虚假的
+        工业验证证据。
+        """
+        info = {
+            'split_mode': mode,
+            'requested_folds': int(folds),
+            'used_folds': 0,
+            'available': False,
+            'warning': None,
+        }
+        if n_valid < 10:
+            info['warning'] = f'有效样本 {n_valid} < 10，交叉验证不可用'
+            return [], info
+        requested = min(int(folds), max(2, n_valid // 3))
+        if mode == 'random_kfold':
+            if KFold is None:
+                info['warning'] = 'scikit-learn KFold 不可用，随机交叉验证不可用'
+                return [], info
+            kf = KFold(n_splits=requested, shuffle=True, random_state=42)
+            splits = [(tr, vl) for tr, vl in kf.split(np.arange(n_valid))]
+        elif mode == 'group_batch':
+            if group_values is None:
+                info['warning'] = 'group_batch 需要 validation_group_field，当前未提供；请显式改选 random_kfold 或补齐批次字段'
+                return [], info
+            groups = np.asarray(group_values, dtype=object)
+            def _missing_group(value):
+                try:
+                    return value is None or bool(pd.isna(value)) or not str(value).strip()
+                except (TypeError, ValueError):
+                    return value is None or not str(value).strip()
+            invalid = [g for g in groups if _missing_group(g)]
+            unique_groups = sorted({str(g) for g in groups if not _missing_group(g)})
+            if invalid or len(unique_groups) < 2:
+                info['warning'] = 'group_batch 的批次字段存在空值或有效批次不足 2 个；未回退到随机验证'
+                return [], info
+            try:
+                from sklearn.model_selection import GroupKFold
+                n_splits = min(requested, len(unique_groups))
+                splitter = GroupKFold(n_splits=n_splits)
+                splits = [(tr, vl) for tr, vl in splitter.split(np.arange(n_valid), groups=groups)]
+            except Exception as e:
+                info['warning'] = f'group_batch 切分失败：{e}；未回退到随机验证'
+                return [], info
+        else:  # time_rolling
+            if time_values is None:
+                info['warning'] = 'time_rolling 需要 validation_time_field，当前未提供；请显式改选 random_kfold 或补齐时间字段'
+                return [], info
+            try:
+                parsed = pd.to_datetime(time_values, errors='coerce', utc=True)
+                if bool(parsed.isna().any()):
+                    info['warning'] = 'time_rolling 的时间字段存在无法解析/空值；未回退到随机验证'
+                    return [], info
+                order = np.argsort(np.asarray(parsed.astype('int64')), kind='stable')
+                # 留出首个窗口作为最早训练历史，后续连续窗口依次作为验证集。
+                n_splits = min(requested, max(2, n_valid // 4))
+                edges = np.linspace(0, n_valid, n_splits + 2, dtype=int)
+                splits = []
+                for i in range(n_splits):
+                    train_end = int(edges[i + 1])
+                    valid_end = int(edges[i + 2])
+                    tr, vl = order[:train_end], order[train_end:valid_end]
+                    if len(tr) and len(vl):
+                        splits.append((tr, vl))
+                if len(splits) < 2:
+                    info['warning'] = 'time_rolling 无法构造至少两个“训练在前、验证在后”的窗口；未回退到随机验证'
+                    return [], info
+            except Exception as e:
+                info['warning'] = f'time_rolling 切分失败：{e}；未回退到随机验证'
+                return [], info
+        info.update({'used_folds': len(splits), 'available': bool(splits)})
+        return splits, info
 
     def get_versions(self) -> list:
         """获取训练版本历史"""

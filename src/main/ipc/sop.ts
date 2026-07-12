@@ -41,9 +41,28 @@ export function registerSopHandlers(ctx: IpcContext): void {
     if (authErr) return authErr;
     try {
       ctx.requireAdmin();
-      return ipcOk(sopService.issue(id));
+      const user = ctx.currentUser();
+      return ipcOk(sopService.issue(id, {
+        userId: user.id,
+        name: user.display_name,
+        role: user.role,
+      }));
     } catch (e) {
       return ipcErr('SOP_ISSUE_FAILED', (e as Error).message);
+    }
+  });
+  ipcMain.handle('sop:createRevision', (_event, id: number, token?: string) => {
+    const authErr = requireSopToken(token);
+    if (authErr) return authErr;
+    try {
+      const user = ctx.currentUser();
+      return ipcOk(sopService.createRevision(id, {
+        userId: user.id,
+        name: user.display_name,
+        role: user.role,
+      }));
+    } catch (e) {
+      return ipcErr('SOP_REVISION_FAILED', (e as Error).message);
     }
   });
   ipcMain.handle('sop:reportHtml', (_event, id: number, lang?: string) => {

@@ -2591,7 +2591,7 @@ function _buildMspcSection(m) {
 }
 
 /**
- * 构建置信度评分色条（0-1）
+ * 构建可信度指标色条（0-1，辅助排序指标，不是预测为真的概率）
  * @param {number} score
  */
 function _buildConfidenceBar(score) {
@@ -2630,13 +2630,16 @@ function _buildUncertaintyBar(score, color) {
 function _mlIntervalMeta(result, kind) {
   result = result || {};
   var method = result.interval_method || result.intervalMethod || result.conf_method || result.confMethod || '';
+  var calibration = result.interval_calibration && typeof result.interval_calibration === 'object' ? result.interval_calibration : {};
   var coverageRaw = result.nominal_coverage;
   if (coverageRaw === undefined || coverageRaw === null) coverageRaw = result.nominalCoverage;
   if (coverageRaw === undefined || coverageRaw === null) coverageRaw = result.coverage;
+  if (coverageRaw === undefined || coverageRaw === null) coverageRaw = calibration.nominal_coverage;
   var coverage = parseFloat(coverageRaw);
   if (!isNaN(coverage) && coverage > 0 && coverage <= 1) coverage *= 100;
   if (isNaN(coverage) || coverage <= 0 || coverage > 100) coverage = null;
   if (kind === 'quantile') return { label: t('80% 分位预测区间'), coverage: 80, method: 'quantile_10_90' };
+  if (method === 'isolated_oof') return { label: t('保形预测区间（校准/评估隔离）'), coverage: coverage || 90, method: method };
   if (method === 'cv_oof') return { label: t('保形预测区间（交叉验证袋外校准）'), coverage: coverage || 90, method: method };
   if (method === 'in_sample') return { label: t('保形预测区间（样本内回退）'), coverage: coverage || 90, method: method };
   if (method) return { label: t('预测区间') + ' (' + escapeHtml(method) + ')', coverage: coverage, method: method };
@@ -2862,7 +2865,7 @@ window.queryMLResult = async function() {
       '</div>' +
       (predData.confidence_score !== undefined || predData.aleatoric_uncertainty !== undefined || predData.epistemic_uncertainty !== undefined
         ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">' +
-          (predData.confidence_score !== undefined ? '<div class="detail-item"><div class="label">' + t('综合可信度') + '</div><div class="value">' + _buildConfidenceBar(predData.confidence_score) + '</div></div>' : '') +
+          (predData.confidence_score !== undefined ? '<div class="detail-item"><div class="label">' + t('综合可信度指标') + '</div><div class="value">' + _buildConfidenceBar(predData.confidence_score) + '</div></div>' : '') +
           (predData.aleatoric_uncertainty !== undefined && predData.aleatoric_uncertainty !== null
             ? '<div class="detail-item"><div class="label">' + t('偶然不确定性') + ' <small style="color:var(--text-secondary)">' + t('数据噪声') + '</small></div><div class="value">' + _buildUncertaintyBar(predData.aleatoric_uncertainty, 'var(--color-legacy-64b5f6)') + '</div></div>' : '') +
           (predData.epistemic_uncertainty !== undefined && predData.epistemic_uncertainty !== null
@@ -4645,10 +4648,11 @@ function _renderDiagResult(data) {
       '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' +
       escapeHtml(data.degraded_reason || t('因果网暂无相关边，仅供参考案例检索')) + '</div></div>';
   } else {
-    var maxScore = data.roots[0].score || 1;
-    html += '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' + t('可能根因（按得分降序）') + '</div>';
+    var maxScore = data.roots[0].relative_suspicion || data.roots[0].score || 1;
+    html += '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' + t('可能根因（按相对怀疑度排序，非概率）') + '</div>';
     data.roots.forEach(function(r, idx) {
-      var pct = maxScore > 0 ? Math.max(4, Math.round((r.score / maxScore) * 100)) : 4;
+      var relative = r.relative_suspicion !== undefined ? r.relative_suspicion : r.score;
+      var pct = maxScore > 0 ? Math.max(4, Math.round((relative / maxScore) * 100)) : 4;
       var weakBadge = r.weakEvidence
         ? '<span style="margin-left:8px;font-size:calc(10px * var(--font-scale));color:var(--color-status-warning);border:1px solid var(--color-status-warning);border-radius:3px;padding:1px 5px">' + escapeHtml(t('证据弱（样本<5）')) + '</span>'
         : '';
@@ -4657,7 +4661,7 @@ function _renderDiagResult(data) {
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
           '<span style="font-weight:700">' + escapeHtml(r.name) + '</span>' +
           weakBadge +
-          '<span class="mono-num" style="margin-left:auto;font-weight:700;color:var(--color-primary)">' + t('得分') + ' ' + _fmtP(r.score) + '</span>' +
+          '<span class="mono-num" style="margin-left:auto;font-weight:700;color:var(--color-primary)">' + t('相对怀疑度') + ' ' + _fmtP(relative) + '</span>' +
         '</div>' +
         '<div style="height:6px;background:var(--bg-tertiary);border-radius:3px;overflow:hidden;margin:6px 0">' +
           '<div style="height:100%;width:' + pct + '%;background:var(--color-primary)"></div>' +

@@ -1391,56 +1391,34 @@ async function _doBatchReject(tags) {
  * @param {boolean} batchMode  — true = 批量驳回模式
  */
 window.openRejectionDrawer = function(recId, batchMode) {
-  // 移除已有 Drawer（防止重复）
-  var existing = document.getElementById('rejection-drawer-overlay');
-  if (existing) existing.parentNode && existing.parentNode.removeChild(existing);
+  // 统一使用 gwDrawer：提供焦点陷阱、Esc 关闭与触发元素焦点归还。
+  // 先关闭既有实例，避免重复提交和跨任务残留。
+  if (window._rejectionDrawerHandle) {
+    try { window._rejectionDrawerHandle.close(); } catch (e) {}
+  }
 
   // X1：每次打开重置「标签→关联字段」映射，避免跨 Drawer 残留
   window._rejectionTagFieldMap = {};
-
-  var overlay = document.createElement('div');
-  overlay.id = 'rejection-drawer-overlay';
-  overlay.style.cssText = [
-    'position:fixed;top:0;left:0;width:100%;height:100%;z-index:2000',
-    'background:var(--modal-backdrop-bg);opacity:0;transition:opacity 0.25s ease',
-  ].join(';');
-  overlay.addEventListener('click', function(e) {
-    if (e.target === overlay) closeRejectionDrawer();
-  });
-
-  var drawer = document.createElement('div');
-  drawer.id = 'rejection-drawer';
-  drawer.style.cssText = [
-    'position:fixed;top:0;right:0;width:380px;height:100%;',
-    'background:var(--bg-secondary);border-left:1px solid var(--border);',
-    'display:flex;flex-direction:column;',
-    'transform:translateX(100%);transition:transform 0.28s cubic-bezier(0.4,0,0.2,1);',
-    'overflow:hidden;z-index:2001;',
-  ].join('');
 
   // 构建树形选择器 HTML
   var treeHtml = REJECTION_REASON_TREE.map(function(cat) {
     var childrenHtml = cat.children.map(function(child) {
       return '<label style="display:flex;align-items:center;gap:9px;padding:5px 12px 5px 32px;' +
-        'cursor:pointer;border-radius:4px;transition:background 0.15s;" ' +
-        'onmouseover="this.style.background=\'var(--bg-hover)\'" ' +
-        'onmouseout="this.style.background=\'\'">' +
+        'cursor:pointer;border-radius:4px;transition:background 0.15s;">' +
         '<input type="checkbox" class="rejection-tag-cb" ' +
         'value="' + escapeHtml(child.id) + '" ' +
         'data-label="' + escapeHtml(child.label) + '" ' +
-        'onchange="_updateRejectionSubmitBtn()" ' +
         'style="accent-color:var(--danger);width:14px;height:14px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t(child.label)) + '</span>' +
       '</label>';
     }).join('');
 
     return '<div style="margin-bottom:2px">' +
-      '<div style="padding:8px 12px;font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);' +
-        'letter-spacing:.4px;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none" ' +
-        'onclick="var b=this.nextElementSibling;b.style.display=b.style.display===\'none\'?\'block\':\'none\';">' +
+      '<button type="button" data-rj-action="toggle-category" aria-expanded="true" style="width:100%;padding:8px 12px;font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);' +
+        'letter-spacing:.4px;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;background:none;border:none;text-align:left">' +
         '<span>' + escapeHtml(t(cat.label)) + '</span>' +
         '<span style="margin-left:auto;font-size:calc(10px * var(--font-scale));opacity:.6">▼</span>' +
-      '</div>' +
+      '</button>' +
       '<div class="rejection-category-body">' + childrenHtml + '</div>' +
     '</div>';
   }).join('<div style="height:1px;background:var(--border);margin:3px 0"></div>');
@@ -1449,17 +1427,7 @@ window.openRejectionDrawer = function(recId, batchMode) {
     ? t('批量驳回 — 选择原因')
     : t('选择驳回原因');
 
-  drawer.innerHTML =
-    '<div style="padding:14px 16px;border-bottom:1px solid var(--border);' +
-      'display:flex;align-items:center;gap:10px;flex-shrink:0">' +
-      '<span style="font-size:calc(15px * var(--font-scale));font-weight:600;color:var(--text-primary);flex:1">' +
-        escapeHtml(headerTitle) +
-      '</span>' +
-      '<button onclick="closeRejectionDrawer()" ' +
-        'style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:calc(18px * var(--font-scale));padding:2px 4px;line-height:1">' +
-        '✕' +
-      '</button>' +
-    '</div>' +
+  var body =
     // P3-T4: 历史相似案例双视窗（异步加载）
     '<div id="rejection-similar-panel" style="margin:8px 8px 0;padding:8px 10px;' +
       'background:var(--bg-secondary);border-radius:6px;border:1px solid var(--border);' +
@@ -1475,29 +1443,48 @@ window.openRejectionDrawer = function(recId, batchMode) {
       treeHtml +
       '<div id="rejection-field-selectors"></div>' +
     '</div>' +
-    '<div style="padding:12px 16px;border-top:1px solid var(--border);' +
-      'display:flex;align-items:center;gap:8px;flex-shrink:0">' +
-      '<button class="btn btn-outline btn-sm" onclick="closeRejectionDrawer()">' + t('取消') + '</button>' +
-      '<span style="flex:1"></span>' +
-      '<button id="rejection-submit-btn" class="btn btn-danger btn-sm" disabled ' +
-        'onclick="_submitRejectionDrawer(' + (recId !== null ? recId : 'null') + ',' + (batchMode ? 'true' : 'false') + ')">' +
-        t('确认驳回') +
-      '</button>' +
     '</div>';
+  var actions =
+    '<button type="button" class="btn btn-outline btn-sm" data-rj-action="close">' + escapeHtml(t('取消')) + '</button>' +
+    '<button type="button" id="rejection-submit-btn" class="btn btn-danger btn-sm" disabled data-rj-action="submit">' +
+      escapeHtml(t('确认驳回')) +
+    '</button>';
 
-  overlay.appendChild(drawer);
-  // 关键修复：挂到 <dialog> 内部（而非 document.body），
-  // 确保 Drawer 继承 dialog.showModal() 的 Top Layer 上下文，
-  // 否则任何 z-index 都无法覆盖 Top Layer，Drawer 会被压在弹窗背后。
-  var dialogEl = document.getElementById('globalModal') || document.body;
-  dialogEl.appendChild(overlay);
+  // 若由全局原生 dialog 触发，gwDrawer 挂到同一 Top Layer，保持旧场景的层级正确性。
+  var dialogEl = document.getElementById('globalModal');
+  var handle = window.gwDrawer({
+    title: headerTitle,
+    subtitle: batchMode ? t('统一记录待决建议的驳回依据') : t('记录本条建议不采纳的依据'),
+    icon: 'alert',
+    body: body,
+    actions: actions,
+    width: '420px',
+    parent: dialogEl || undefined,
+    onClose: function() {
+      if (window._rejectionDrawerHandle === handle) window._rejectionDrawerHandle = null;
+    }
+  });
+  window._rejectionDrawerHandle = handle;
+  handle.el.id = 'rejection-drawer';
+  if (handle.el.parentNode) handle.el.parentNode.id = 'rejection-drawer-overlay';
 
-  // 触发 CSS 过渡动画（rAF 确保 display 已渲染）
-  requestAnimationFrame(function() {
-    requestAnimationFrame(function() {
-      overlay.style.opacity = '1';
-      drawer.style.transform = 'translateX(0)';
-    });
+  // 全部抽屉内动作经 data-rj-action 委托，避免把运行时值拼回内联 onclick。
+  handle.el.addEventListener('click', function(e) {
+    var actionEl = e.target.closest('[data-rj-action]');
+    if (!actionEl || !handle.el.contains(actionEl)) return;
+    var action = actionEl.getAttribute('data-rj-action');
+    if (action === 'close') { closeRejectionDrawer(); return; }
+    if (action === 'submit') { window._submitRejectionDrawer(recId, batchMode); return; }
+    if (action === 'toggle-category') {
+      var categoryBody = actionEl.nextElementSibling;
+      var expanded = actionEl.getAttribute('aria-expanded') !== 'false';
+      actionEl.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      if (categoryBody) categoryBody.style.display = expanded ? 'none' : 'block';
+    }
+  });
+  handle.el.addEventListener('change', function(e) {
+    if (e.target && e.target.classList.contains('rejection-tag-cb')) window._updateRejectionSubmitBtn();
+    if (e.target && e.target.classList.contains('rejection-tag-field-select')) window._onRejectionTagFieldChange(e.target);
   });
 
   // P3-T4: 异步加载相似案例驳回记录（非阻塞）
@@ -1507,14 +1494,15 @@ window.openRejectionDrawer = function(recId, batchMode) {
 };
 
 window.closeRejectionDrawer = function() {
+  if (window._rejectionDrawerHandle) {
+    var handle = window._rejectionDrawerHandle;
+    window._rejectionDrawerHandle = null;
+    try { handle.close(); } catch (e) {}
+    return;
+  }
+  // 兼容已在页面内的历史实例（热更新或旧会话残留）。
   var overlay = document.getElementById('rejection-drawer-overlay');
-  var drawer  = document.getElementById('rejection-drawer');
-  if (!overlay) return;
-  if (drawer) drawer.style.transform = 'translateX(100%)';
-  overlay.style.opacity = '0';
-  setTimeout(function() {
-    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-  }, 300);
+  if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
 };
 
 /**
@@ -1602,7 +1590,7 @@ function _renderRejectionFieldSelectors() {
         'font-size:calc(11px * var(--font-scale));color:var(--text-secondary)" title="' + escapeHtml(t(label)) + '">' +
         escapeHtml(t(label)) + '</span>' +
       '<select id="' + selId + '" class="form-select rejection-tag-field-select" data-tag-id="' + escapeHtml(tagId) + '" ' +
-        'style="flex:1;font-size:calc(11px * var(--font-scale))" onchange="_onRejectionTagFieldChange(this)">' +
+        'style="flex:1;font-size:calc(11px * var(--font-scale))">' +
         _rjFieldOptionsHtml(fieldMap[tagId]) +
       '</select>' +
     '</div>';
@@ -1644,11 +1632,8 @@ window._submitRejectionDrawer = async function(recId, batchMode) {
 
 // UI-5: leave_ 生命周期钩子 — 离开决策分析页时自动关闭驳回 Drawer
 window['leave_page-decision-center'] = function() {
-  var overlay = document.getElementById('rejection-drawer-overlay');
-  if (overlay) {
-    // 直接移除（跳过动画），避免跨页面残留
-    overlay.parentNode && overlay.parentNode.removeChild(overlay);
-  }
+  // 走统一 close，确保移除 gwDrawer 的 document 级键盘监听器。
+  closeRejectionDrawer();
   _destroyDecisionGraphOverlay();
 };
 

@@ -362,6 +362,38 @@ export class HazopService {
     return this.getStudy(studyId)!;
   }
 
+  /** 已批准 HAZOP 只能复制为新草稿修订，不允许原地覆盖历史研究或审批 hash。 */
+  createRevision(studyIdRaw: unknown, actor: WorkflowActor): HazopStudy {
+    const studyId = parseInt(String(studyIdRaw), 10);
+    if (!Number.isFinite(studyId) || studyId <= 0) throw new Error('studyId 不合法');
+    const source = this.getStudy(studyId);
+    if (!source) throw new Error('HAZOP 研究不存在');
+    if (source.status !== 'approved') throw new Error('仅已批准 HAZOP 研究可以创建修订版本');
+    const db = getDatabase();
+    let revisionId = 0;
+    db.transaction(() => {
+      const code = nextBusinessCode('hazop_studies', 'HAZOP');
+      const result = db.prepare(`
+        INSERT INTO hazop_studies (code, title, process_code, area_code, status, created_at, guideword_coverage_json, version_no, parent_study_id)
+        VALUES (?, ?, ?, ?, 'draft', datetime('now'), ?, ?, ?)
+      `).run(code, source.title, source.process_code, source.area_code || null, source.guideword_coverage_json || null,
+        Number(source.version_no || 1) + 1, source.id);
+      revisionId = Number(result.lastInsertRowid);
+      const insertRow = db.prepare(`
+        INSERT INTO hazop_rows (study_id, node_code, parameter, guideword, deviation, causes, consequences, safeguards, recommendation, risk_rank, ai_prefilled, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))
+      `);
+      for (const row of source.rows) insertRow.run(revisionId, row.node_code, row.parameter, row.guideword, row.deviation,
+        row.causes, row.consequences, row.safeguards, row.recommendation, row.risk_rank);
+      workflowService.transition({
+        entityType: 'hazop_study', entityId: revisionId, action: 'create_revision', fromStatus: 'approved', toStatus: 'draft', actor,
+        content: { source_study_id: source.id, source_content_sha256: source.content_sha256 || null, version_no: Number(source.version_no || 1) + 1 },
+        update: () => { /* 新草稿已在同一外层事务插入；日志失败会回滚全部。 */ },
+      });
+    })();
+    return this.getStudy(revisionId)!;
+  }
+
   listStudies(): Array<HazopStudy & { row_count: number; reviewed_count: number }> {
     return getDatabase().prepare(`
       SELECT s.*,

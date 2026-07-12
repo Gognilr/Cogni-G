@@ -75,19 +75,23 @@ class PredictionEngine:
                 q90     = result.get('q90')
                 conf_lo = result.get('conf_lo')
                 conf_hi = result.get('conf_hi')
-                conf_method = result.get('conf_method')   # W3-6：cv_oof（覆盖保证）| in_sample（回退）
+                conf_method = result.get('conf_method')
+                interval_calibration = result.get('interval_calibration')
                 baseline_value = result.get('baseline_value')          # P6-5
                 residual_correction = result.get('residual_correction')  # P6-5
             else:
                 value = result
                 q10 = q90 = conf_lo = conf_hi = conf_method = None
+                interval_calibration = None
                 baseline_value = residual_correction = None
             predictions.append({
                 'field_code': target, 'field_name': self._training.CN_LABEL_NAMES.get(target, target),
                 'predicted_value': value,
                 'q10': q10, 'q90': q90,
                 'conf_lo': conf_lo, 'conf_hi': conf_hi,
-                'conf_method': conf_method,   # W3-6
+                'conf_method': conf_method,
+                # V5.5 M2：页面/报告据此说明区间是否真有独立覆盖率证据。
+                'interval_calibration': interval_calibration,
                 'current_value': None, 'unit': '',
                 # XGBoost 路径：预测目标是产品质量指标（训练时的 label_cols）
                 'prediction_target_type': 'product_quality',
@@ -330,16 +334,27 @@ class PredictionEngine:
                 rel_widths.append(width / abs(float(pred)))
         d2 = max(0.0, 1.0 - sum(rel_widths) / len(rel_widths) / 2.0) if rel_widths else 0.5
 
-        # D3: SHAP 集中度
+        # D3: SHAP 集中度。定义固定为全量绝对贡献中的 Top-3 占比：
+        #   sum(top3_abs_shap) / sum(all_abs_shap)
+        # 旧实现误写为最大单项/总量×3，既不是 Top-3，也会在均匀贡献时虚高。
+        # _compute_real_shap 会提供 abs_shap_total；旧持久化/兼容载荷缺失该字段时
+        # 仅以已提供 top_features 作保守近似，绝不把缺失贡献当成零后再抬高分数。
         try:
             all_abs = []
+            total_abs = 0.0
             for sv in shap_values:
+                observed_abs = []
                 for tf in sv.get('top_features', []):
-                    all_abs.append(abs(float(tf.get('shap_value', 0) or 0)))
-            if all_abs:
-                sorted_d = sorted(all_abs, reverse=True)
-                d3 = sorted_d[0] / sum(all_abs) * 3 if sum(all_abs) > 0 else 0.5  # top3 / total * 3
-                d3 = min(1.0, d3)
+                    value = tf.get('contribution', tf.get('shap_value', 0))
+                    observed_abs.append(abs(float(value or 0)))
+                all_abs.extend(observed_abs)
+                declared_total = sv.get('abs_shap_total')
+                if declared_total is not None and float(declared_total) > 0:
+                    total_abs += abs(float(declared_total))
+                else:
+                    total_abs += sum(observed_abs)
+            if all_abs and total_abs > 0:
+                d3 = min(1.0, sum(sorted(all_abs, reverse=True)[:3]) / total_abs)
             else:
                 d3 = 0.5
         except Exception:
@@ -424,6 +439,7 @@ class PredictionEngine:
                         result.append({
                             'field_code': target, 'field_name': target,
                             'base_value': 0.0, 'shap_value': 0.0,
+                            'abs_shap_total': 0.0,
                             'top_features': [],
                             'note': 'GPR 不支持 TreeSHAP，特征重要性使用 permutation importance',
                         })
@@ -439,6 +455,7 @@ class PredictionEngine:
                         'field_code': target, 'field_name': target,
                         'base_value': 0.0,
                         'shap_value': round(float(sum(abs(m) for m in means)), 4),
+                        'abs_shap_total': round(float(sum(abs(m) for m in means)), 4),
                         'top_features': top_features,
                         'note': 'permutation importance（GPR，口径与 SHAP 不同）',
                     })
@@ -494,6 +511,7 @@ class PredictionEngine:
                     'field_name': target,
                     'base_value': round(base_val, 4),
                     'shap_value': round(float(np.sum(sv_row)), 4),
+                    'abs_shap_total': round(float(np.sum(np.abs(sv_row))), 4),
                     'top_features': top_features,
                 })
             return result

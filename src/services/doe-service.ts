@@ -2,6 +2,7 @@ import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { nextBusinessCode } from './business-code-service';
 import { WorkflowActor, workflowService } from './workflow-service';
+import { runManifestService } from './run-manifest-service';
 
 type Acquisition = 'ei' | 'explore' | 'auto';
 type Sense = 'maximize' | 'minimize';
@@ -175,7 +176,14 @@ export class DoeService {
           ...meta,
         };
         const r = insert.run(campaign.id, nextRound, JSON.stringify(payload), acquisition);
-        rows.push(db.prepare('SELECT * FROM doe_runs WHERE id = ?').get(Number(r.lastInsertRowid)) as DoeRun);
+        const runId = Number(r.lastInsertRowid);
+        // R2：建议轮次与其可复现输入在同一个 SQLite transaction 中签封，任何 manifest 失败都会回滚该轮次。
+        runManifestService.createOn(db, {
+          entityType: 'doe_run', entityId: runId,
+          inputSnapshot: { campaign: { id: campaign.id, code: campaign.code, process_code: campaign.process_code, objective: campaign.objective, sense: campaign.sense }, round_no: nextRound, acquisition, payload },
+          settings: { acquisition, strategy: meta.strategy || null }, algorithmVersion: 'v5.5-doe-v1',
+        });
+        rows.push(db.prepare('SELECT * FROM doe_runs WHERE id = ?').get(runId) as DoeRun);
       }
     });
     tx();

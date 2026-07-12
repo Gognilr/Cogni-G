@@ -195,6 +195,44 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /** V5.5 W5：active → completed。完成前服务层逐条核验实测回录与风险评估齐套。 */
+  ipcMain.handle('scaleup:completeProject', (_event, projectId: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid) || pid <= 0) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      const user = _ctx.currentUser();
+      return ipcOk(scaleupService.completeProject(pid, {
+        userId: user.id, name: user.display_name || user.username, role: user.role,
+      }));
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      return ipcErr(err.code || 'COMPLETE_PROJECT_FAILED', err.message);
+    }
+  });
+
+  /** V5.5 W5：completed → archived。归档后服务层阻断任何新推演。 */
+  ipcMain.handle('scaleup:archiveProject', (_event, projectId: unknown, token?: string) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    const authErr = requireScaleupToken(token);
+    if (authErr) return authErr;
+    const pid = parseInt(String(projectId), 10);
+    if (!isFinite(pid) || pid <= 0) return ipcErr('INVALID_PARAM', 'projectId 不合法');
+    try {
+      const user = _ctx.currentUser();
+      return ipcOk(scaleupService.archiveProject(pid, {
+        userId: user.id, name: user.display_name || user.username, role: user.role,
+      }));
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      return ipcErr(err.code || 'ARCHIVE_PROJECT_FAILED', err.message);
+    }
+  });
+
   /** B2：执行放大推演（写 scaleup_runs，✔ scaleup.edit） */
   ipcMain.handle('scaleup:run', async (_event, params: unknown, token?: string) => {
     const licErr = requireScaleupLicense();

@@ -88,6 +88,17 @@ export function registerHazopHandlers(ctx: IpcContext): void {
     }
   });
 
+  ipcMain.handle('hazop:createRevision', (_event, id: unknown, token?: string) => {
+    const authErr = requireHazopToken(token);
+    if (authErr) return authErr;
+    const studyId = parseInt(String(id), 10);
+    if (!Number.isFinite(studyId)) return ipcErr('INVALID_PARAM', 'study_id 不合法');
+    try {
+      const user = ctx.currentUser();
+      return ipcOk(hazopService.createRevision(studyId, { userId: user.id, name: user.display_name || user.username, role: user.role }));
+    } catch (e) { return ipcErr('REVISION_FAILED', (e as Error).message); }
+  });
+
   ipcMain.handle('hazop:deleteStudy', (_event, id: unknown, token?: string) => {
     const authErr = requireHazopToken(token);
     if (authErr) return authErr;

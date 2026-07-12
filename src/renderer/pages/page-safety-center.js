@@ -194,6 +194,11 @@ function _hazopRenderDetail(detail, canManage) {
       (detail.area_code ? '<span class="gw-tag">' + escapeHtml(detail.area_code) + '</span>' : '') +
       '<span style="flex:1"></span>' +
       '<button class="gw-btn-outline" onclick="hazopExportReport()">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出报告')) + '</button>' +
+      (canManage && detail.status === 'draft' ? '<button class="gw-btn-outline" onclick="hazopTransitionStudy(\'submit_review\')">' + icon('send', { size: 14 }) + ' ' + escapeHtml(t('提交评审')) + '</button>' : '') +
+      (canManage && detail.status === 'in_review' ? '<button class="gw-btn-outline" onclick="hazopTransitionStudy(\'complete_review\')">' + icon('check-square', { size: 14 }) + ' ' + escapeHtml(t('完成复核')) + '</button>' : '') +
+      (canManage && detail.status === 'reviewed' ? '<button class="gw-btn primary" onclick="hazopTransitionStudy(\'approve\')">' + icon('badge-check', { size: 14 }) + ' ' + escapeHtml(t('批准研究')) + '</button>' : '') +
+      (canManage && detail.status === 'approved' ? '<button class="gw-btn-outline" onclick="hazopCreateRevision()">' + icon('copy', { size: 14 }) + ' ' + escapeHtml(t('创建修订版本')) + '</button>' : '') +
+      (canManage && (detail.status === 'in_review' || detail.status === 'reviewed') ? '<button class="gw-btn-outline" onclick="hazopTransitionStudy(\'return_to_draft\')">' + icon('undo-2', { size: 14 }) + ' ' + escapeHtml(t('退回草稿')) + '</button>' : '') +
       (canManage ? '<button class="gw-btn-outline" onclick="hazopDeleteStudy()">' + icon('trash-2', { size: 14 }) + ' ' + escapeHtml(t('删除')) + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4" style="display:flex;flex-direction:column;gap:12px">' +
@@ -291,6 +296,28 @@ async function hazopSelectStudy(id) {
   }
   grid.children[1].innerHTML = detail ? _hazopRenderDetail(detail, canManage)
     : '<div class="p-4">' + gwEmpty({ icon: 'shield-check', title: t('暂无 HAZOP 研究'), desc: t('选择工艺与装置区，系统自动生成分析底稿') }) + '</div>';
+}
+
+async function hazopTransitionStudy(action) {
+  if (!_hazopStudyId) return;
+  var token = await ensureHazopToken();
+  if (!token) return;
+  var res = await window.api.hazop.transitionStudy({ study_id: _hazopStudyId, action: action }, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('状态流转失败')), 'error');
+  showToast(t('HAZOP 状态已更新'), 'success');
+  _hazopRenderInto(document.getElementById('safetyTabBody'));
+}
+
+async function hazopCreateRevision() {
+  if (!_hazopStudyId) return;
+  var token = await ensureHazopToken();
+  if (!token) return;
+  var res = await window.api.hazop.createRevision(_hazopStudyId, token);
+  if (res && res.ok === false) return showToast(_hzErr(res, t('创建修订版本失败')), 'error');
+  var created = _hzUnwrap(res);
+  if (created && created.id) _hazopStudyId = created.id;
+  showToast(t('已创建 HAZOP 修订草稿'), 'success');
+  _hazopRenderInto(document.getElementById('safetyTabBody'));
 }
 
 async function hazopShowGenerateModal() {

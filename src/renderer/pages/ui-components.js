@@ -486,7 +486,7 @@
 
   /**
    * @param {{title?:string, subtitle?:string, body?:string, actions?:string, width?:string,
-   *          icon?:string, onClose?:Function}} opts  body/actions 为已 escape 的 HTML。
+   *          icon?:string, onClose?:Function, parent?:HTMLElement}} opts  body/actions 为已 escape 的 HTML。
    * @returns {{close:Function, el:HTMLElement}}
    */
   function gwDrawer(opts) {
@@ -508,7 +508,10 @@
         '<div class="gw-drawer-body">' + (opts.body || '') + '</div>' +
         (opts.actions ? '<div class="gw-drawer-foot">' + opts.actions + '</div>' : '') +
       '</div>';
-    document.body.appendChild(overlay);
+    // 某些页面从全局 <dialog> 打开抽屉。挂到该 Top Layer 容器内，避免抽屉被原生
+    // dialog 压在下面；未指定时仍保持既有 document.body 行为。
+    var parent = opts.parent && typeof opts.parent.appendChild === 'function' ? opts.parent : document.body;
+    parent.appendChild(overlay);
     var drawer = overlay.querySelector('.gw-drawer');
 
     function close() {

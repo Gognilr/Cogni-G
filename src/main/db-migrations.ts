@@ -551,6 +551,18 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       )`,
       `CREATE INDEX IF NOT EXISTS idx_experiment_records_scope ON experiment_records(process_code, status, created_at)`,
       `CREATE INDEX IF NOT EXISTS idx_experiment_records_owner ON experiment_records(owner_user_id, status, created_at)`,
+      `CREATE TABLE IF NOT EXISTS experiment_assignments (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        experiment_id     INTEGER NOT NULL,
+        user_id           INTEGER NOT NULL,
+        user_name         TEXT NOT NULL,
+        assigned_by_user_id INTEGER,
+        assigned_by_name  TEXT,
+        created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(experiment_id, user_id),
+        FOREIGN KEY (experiment_id) REFERENCES experiment_records(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_assignments_user ON experiment_assignments(user_id, experiment_id)`,
       `CREATE TABLE IF NOT EXISTS experiment_samples (
         id                INTEGER PRIMARY KEY AUTOINCREMENT,
         experiment_id     INTEGER NOT NULL,
@@ -610,6 +622,26 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         FOREIGN KEY (sample_id) REFERENCES experiment_samples(id)
       )`,
       `CREATE INDEX IF NOT EXISTS idx_experiment_attachments_record ON experiment_attachments(experiment_id, created_at)`,
+      `CREATE TABLE IF NOT EXISTS experiment_feedback_candidates (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        experiment_id      INTEGER NOT NULL,
+        candidate_type     TEXT NOT NULL CHECK (candidate_type IN ('golden_batch_candidate', 'model_calibration_candidate')),
+        status             TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected')),
+        reason             TEXT NOT NULL,
+        created_by_user_id INTEGER,
+        created_by_name    TEXT NOT NULL,
+        created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+        decided_by_user_id INTEGER,
+        decided_by_name    TEXT,
+        decided_at         TEXT,
+        decision_note      TEXT,
+        golden_batch_id    INTEGER,
+        training_eligible  INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(experiment_id, candidate_type),
+        FOREIGN KEY (experiment_id) REFERENCES experiment_records(id),
+        FOREIGN KEY (golden_batch_id) REFERENCES golden_batches(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_feedback_candidates_scope ON experiment_feedback_candidates(experiment_id, status, candidate_type)`,
       // R1：多态实体不可用普通 FK 表达，因此用 entity_type/entity_id + 唯一约束防止同一运行重复签封。
       `CREATE TABLE IF NOT EXISTS decision_run_manifests (
         id                    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -652,6 +684,29 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       addIfMissing('hazop_rows', 'reviewed_by_name', 'reviewed_by_name TEXT');
       addIfMissing('hazop_rows', 'reviewed_at', 'reviewed_at TEXT');
       db.exec('CREATE INDEX IF NOT EXISTS idx_hazop_studies_status ON hazop_studies(status, created_at, id)');
+      // W4：签发后的 SOP 为不可变版本；修订必须派生新 draft，不覆盖历史正文或签发证据。
+      addIfMissing('sop_documents', 'parent_sop_id', 'parent_sop_id INTEGER');
+      addIfMissing('sop_documents', 'issued_by_user_id', 'issued_by_user_id INTEGER');
+      addIfMissing('sop_documents', 'issued_by_name', 'issued_by_name TEXT');
+      addIfMissing('sop_documents', 'issued_at', 'issued_at TEXT');
+      addIfMissing('sop_documents', 'content_sha256', 'content_sha256 TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sop_documents_parent ON sop_documents(parent_sop_id, created_at)');
+      // W5：以稳定用户主键落实 MOC 发起/审批职责分离；显示名仍保留为历史快照。
+      addIfMissing('moc_requests', 'requester_user_id', 'requester_user_id INTEGER');
+      addIfMissing('moc_requests', 'approver_user_id', 'approver_user_id INTEGER');
+      addIfMissing('moc_requests', 'self_approval_exception', 'self_approval_exception INTEGER NOT NULL DEFAULT 0');
+      // W5：放大项目生命周期责任快照，status=active/completed/archived。
+      addIfMissing('scaleup_projects', 'completed_at', 'completed_at TEXT');
+      addIfMissing('scaleup_projects', 'completed_by_user_id', 'completed_by_user_id INTEGER');
+      addIfMissing('scaleup_projects', 'completed_by_name', 'completed_by_name TEXT');
+      addIfMissing('scaleup_projects', 'archived_at', 'archived_at TEXT');
+      addIfMissing('scaleup_projects', 'archived_by_user_id', 'archived_by_user_id INTEGER');
+      addIfMissing('scaleup_projects', 'archived_by_name', 'archived_by_name TEXT');
+      // R4：测量必须显式人工复核后才能生成黄金批次/模型校准候选。
+      addIfMissing('experiment_measurements', 'reviewed_by_user_id', 'reviewed_by_user_id INTEGER');
+      addIfMissing('experiment_measurements', 'reviewed_by_name', 'reviewed_by_name TEXT');
+      addIfMissing('experiment_measurements', 'reviewed_at', 'reviewed_at TEXT');
+      addIfMissing('experiment_measurements', 'review_note', 'review_note TEXT');
     },
   },
 ];

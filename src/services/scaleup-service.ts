@@ -34,15 +34,25 @@ import { graphRepository, GraphNode, GraphEdge } from '../repositories/graph-rep
 import { expressionRuleService } from './expression-rule-service';
 import { assertScaleupResultJson } from './schemas/scaleup-json-schemas';
 import { MechanismEvaluation, MechanismValue, mechanismCorrelationService } from './mechanism-correlation-service';
+import { runManifestService } from './run-manifest-service';
+import { workflowService, WorkflowActor } from './workflow-service';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
+export type ScaleupProjectStatus = 'active' | 'completed' | 'archived';
+export type ScaleupProjectLifecycleAction = 'complete' | 'archive';
 
 export interface ScaleupProject {
   id: number;
   name: string;
   description: string | null;
-  status: string;
+  status: ScaleupProjectStatus;
   created_at: string;
+  completed_at?: string | null;
+  completed_by_user_id?: number | null;
+  completed_by_name?: string | null;
+  archived_at?: string | null;
+  archived_by_user_id?: number | null;
+  archived_by_name?: string | null;
   level_count?: number;
   last_run_at?: string | null;
 }
@@ -506,7 +516,10 @@ export class ScaleupService {
     const name = (params.name || '').trim();
     if (!name) throw new Error('项目名称不能为空');
     const description = params.description && String(params.description).trim() ? String(params.description).trim() : null;
-    const status = params.status && String(params.status).trim() ? String(params.status).trim() : 'active';
+    const requestedStatus = params.status && String(params.status).trim() ? String(params.status).trim() : 'active';
+    // 项目必须从 active 起步；completed/archived 是经过完整性校验的工作流状态，禁止借创建接口绕过。
+    if (requestedStatus !== 'active') throw new Error('新建放大项目状态必须为 active');
+    const status: ScaleupProjectStatus = 'active';
     const r = db.prepare(`
       INSERT INTO scaleup_projects (name, description, status)
       VALUES (?, ?, ?)
@@ -593,6 +606,91 @@ export class ScaleupService {
   }
 
   /**
+   * 放大项目生命周期：active → completed → archived。
+   * 完成前必须所有 run 都已回录实测且完成风险评估；归档项目不可再运行新推演。
+   * 状态更新与 workflow_action_logs 在同一事务中完成，避免“页面显示完成、审计不存在”。
+   */
+  transitionProjectLifecycle(
+    projectIdRaw: unknown,
+    action: ScaleupProjectLifecycleAction,
+    actor?: WorkflowActor,
+  ): ScaleupProjectDetail {
+    const projectId = parseInt(String(projectIdRaw), 10);
+    if (!Number.isFinite(projectId) || projectId <= 0) throw new Error('projectId 不合法');
+    const project = this.getProject(projectId);
+    if (!project) throw new Error(`放大项目 ${projectId} 不存在`);
+    const legal = (action === 'complete' && project.status === 'active')
+      || (action === 'archive' && project.status === 'completed');
+    if (!legal) {
+      const err = new Error(`非法项目状态跳转：${project.status} → ${action}`) as Error & { code?: string };
+      err.code = 'BAD_PROJECT_STATE';
+      throw err;
+    }
+    const db = getDatabase();
+    if (action === 'complete') {
+      const runCount = (db.prepare('SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id = ?').get(projectId) as { n: number }).n;
+      if (runCount <= 0) {
+        const err = new Error('项目尚无放大推演记录，不能标记完成') as Error & { code?: string };
+        err.code = 'RUNS_MISSING';
+        throw err;
+      }
+      const unrecorded = (db.prepare(`
+        SELECT COUNT(*) AS n FROM scaleup_runs
+         WHERE project_id = ? AND (actual_json IS NULL OR TRIM(actual_json) = '')
+      `).get(projectId) as { n: number }).n;
+      if (unrecorded > 0) {
+        const err = new Error(`仍有 ${unrecorded} 条放大推演未回录实测，不能标记完成`) as Error & { code?: string };
+        err.code = 'ACTUALS_INCOMPLETE';
+        throw err;
+      }
+      const riskIncomplete = (db.prepare(`
+        SELECT COUNT(*) AS n FROM scaleup_runs
+         WHERE project_id = ? AND (risk_json IS NULL OR TRIM(risk_json) = '')
+      `).get(projectId) as { n: number }).n;
+      if (riskIncomplete > 0) {
+        const err = new Error(`仍有 ${riskIncomplete} 条放大推演未完成风险评估，不能标记完成`) as Error & { code?: string };
+        err.code = 'RISK_INCOMPLETE';
+        throw err;
+      }
+    }
+    const actualActor = actor || { name: 'system', role: 'system' };
+    const nextStatus: ScaleupProjectStatus = action === 'complete' ? 'completed' : 'archived';
+    workflowService.transition({
+      entityType: 'scaleup_project', entityId: projectId, action,
+      fromStatus: project.status, toStatus: nextStatus, actor: actualActor,
+      content: {
+        id: project.id, name: project.name, status: project.status,
+        level_count: Object.values(project.levels).filter(Boolean).length,
+      },
+      update: (tx) => {
+        const result = action === 'complete'
+          ? tx.prepare(`
+              UPDATE scaleup_projects
+                 SET status = 'completed', completed_at = datetime('now'),
+                     completed_by_user_id = ?, completed_by_name = ?
+               WHERE id = ? AND status = 'active'
+            `).run(actualActor.userId == null ? null : actualActor.userId, actualActor.name, projectId)
+          : tx.prepare(`
+              UPDATE scaleup_projects
+                 SET status = 'archived', archived_at = datetime('now'),
+                     archived_by_user_id = ?, archived_by_name = ?
+               WHERE id = ? AND status = 'completed'
+            `).run(actualActor.userId == null ? null : actualActor.userId, actualActor.name, projectId);
+        if (result.changes !== 1) throw new Error('放大项目状态已被并发修改');
+      },
+    });
+    return this.getProject(projectId)!;
+  }
+
+  completeProject(projectId: unknown, actor?: WorkflowActor): ScaleupProjectDetail {
+    return this.transitionProjectLifecycle(projectId, 'complete', actor);
+  }
+
+  archiveProject(projectId: unknown, actor?: WorkflowActor): ScaleupProjectDetail {
+    return this.transitionProjectLifecycle(projectId, 'archive', actor);
+  }
+
+  /**
    * 执行一次放大推演：from_level 已训模型预测 + TS 侧 CI 放大 + OOD/外推判定 → 落 scaleup_runs。
    * @param operatingPoint 目标工况点 {field_code: value}（键 = 真实 field_code）
    */
@@ -605,6 +703,11 @@ export class ScaleupService {
   ): Promise<ScaleupRunResult> {
     const db = getDatabase();
     const warnings: string[] = [];
+    const project = db.prepare('SELECT id, status FROM scaleup_projects WHERE id = ?').get(projectId) as { id: number; status: string } | undefined;
+    if (!project) return { ok: false, error: `放大项目 ${projectId} 不存在` };
+    if (project.status !== 'active') {
+      return { ok: false, error: `放大项目当前为 ${project.status}，仅 active 项目允许发起新推演` };
+    }
 
     // 1. 取两级档案
     const levels = db.prepare(
@@ -743,16 +846,27 @@ export class ScaleupService {
     //    V5.3 T1：落基准任务/模型版本/本次 CI k 值/外推上限，令推演依据事后可还原）
     const modelVersion = out.model_version ?? null;
     assertScaleupResultJson('predict_json', predictions);
-    const ins = db.prepare(`
-      INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
-                                basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint),
-           taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults));
+    let runId = 0;
+    db.transaction(() => {
+      const ins = db.prepare(`
+        INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
+                                  basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint),
+             taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults));
+      runId = Number(ins.lastInsertRowid);
+      // R2：业务 run 和 manifest 必须同一事务提交，不能留下“有推演、无复现证据”的半成品。
+      runManifestService.createOn(db, {
+        entityType: 'scaleup_run', entityId: runId, taskId: taskRow.id,
+        inputSnapshot: { project_id: projectId, from_level: fromLevel, to_level: toLevel, scale_ratio: scaleRatio, operating_point: operatingPoint, basis_task_id: taskRow.id },
+        modelVersion, modelPool: { process_code: fromPc }, graphSha256: null,
+        settings: { ci_k: k, extrapolation_limit: maxRatio }, algorithmVersion: 'v5.5-scaleup-v1',
+      });
+    })();
 
     return {
       ok: true,
-      run_id: Number(ins.lastInsertRowid),
+      run_id: runId,
       project_id: projectId,
       from_level: fromLevel,
       to_level: toLevel,

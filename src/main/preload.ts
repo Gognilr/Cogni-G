@@ -379,7 +379,7 @@ contextBridge.exposeInMainWorld('api', {
     exportTemplate: (processCode?: string) => ipcRenderer.invoke('ml:exportTemplate', processCode),
     clearData: (processCode?: string) => ipcRenderer.invoke('ml:clearData', processCode),
     trainStatus: (processCode?: string) => ipcRenderer.invoke('ml:trainStatus', processCode),
-    setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode),
+    setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string, validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number }) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode, validation),
     reverseInfer: (payload: unknown) => ipcRenderer.invoke('ml:reverseInfer', payload),
     // #24 异步反算：提交 / 轮询 / 取消
     reverseInferSubmit: (payload: unknown) => ipcRenderer.invoke('ml:reverseInferSubmit', payload),
@@ -563,6 +563,8 @@ contextBridge.exposeInMainWorld('api', {
     createProject: (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:createProject', params, token),
     upsertLevel:   (params: unknown, token?: string)   => ipcRenderer.invoke('scaleup:upsertLevel', params, token),
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
+    completeProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:completeProject', projectId, token),
+    archiveProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:archiveProject', projectId, token),
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
     setFamilyTag: (runId: number, tag: string | null, token?: string) => ipcRenderer.invoke('scaleup:setFamilyTag', runId, tag, token),
@@ -615,8 +617,18 @@ contextBridge.exposeInMainWorld('api', {
     get: (id: number) => ipcRenderer.invoke('experiment:get', id),
     create: (params: unknown, token?: string) => ipcRenderer.invoke('experiment:create', params, token),
     addSample: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addSample', experimentId, params, token),
+    assign: (experimentId: number, userId: number, userName: string, token?: string) => ipcRenderer.invoke('experiment:assign', experimentId, userId, userName, token),
     addMeasurement: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addMeasurement', experimentId, params, token),
+    reviewMeasurement: (experimentId: number, measurementId: number, note?: string, token?: string) => ipcRenderer.invoke('experiment:reviewMeasurement', experimentId, measurementId, note, token),
+    addAttachment: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addAttachment', experimentId, params, token),
     transition: (experimentId: number, toStatus: string, note?: string, token?: string) => ipcRenderer.invoke('experiment:transition', experimentId, toStatus, note, token),
+    listFeedbackCandidates: (experimentId: number) => ipcRenderer.invoke('experiment:listFeedbackCandidates', experimentId),
+    createFeedbackCandidate: (experimentId: number, candidateType: string, reason: string, token?: string) => ipcRenderer.invoke('experiment:createFeedbackCandidate', experimentId, candidateType, reason, token),
+    decideFeedbackCandidate: (candidateId: number, decision: string, note?: string, token?: string) => ipcRenderer.invoke('experiment:decideFeedbackCandidate', candidateId, decision, note, token),
+  },
+  manifest: {
+    get: (entityType: 'doe_run' | 'scaleup_run' | 'whatif_snapshot', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
+    compare: (manifestId: number, current: unknown) => ipcRenderer.invoke('manifest:compare', manifestId, current),
   },
   // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
   diag: {
@@ -632,6 +644,7 @@ contextBridge.exposeInMainWorld('api', {
     getStudy:    (id: number)                             => ipcRenderer.invoke('hazop:getStudy', id),
     updateRow:   (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:updateRow', params, token),
     transitionStudy: (params: unknown, token?: string)    => ipcRenderer.invoke('hazop:transitionStudy', params, token),
+    createRevision: (id: number, token?: string)          => ipcRenderer.invoke('hazop:createRevision', id, token),
     deleteStudy: (id: number, token?: string)             => ipcRenderer.invoke('hazop:deleteStudy', id, token),
     reportHtml:  (id: number, lang?: string)              => ipcRenderer.invoke('hazop:reportHtml', id, lang),
   },
@@ -824,6 +837,7 @@ contextBridge.exposeInMainWorld('api', {
     generate:   (goldenTaskId: number, token?: string)              => ipcRenderer.invoke('sop:generate', goldenTaskId, token),
     update:     (params: unknown, token?: string)                   => ipcRenderer.invoke('sop:update', params, token),
     issue:      (id: number, token?: string)                        => ipcRenderer.invoke('sop:issue', id, token),
+    createRevision: (id: number, token?: string)                    => ipcRenderer.invoke('sop:createRevision', id, token),
     reportHtml: (id: number, lang?: string)                         => ipcRenderer.invoke('sop:reportHtml', id, lang),
   },
 });

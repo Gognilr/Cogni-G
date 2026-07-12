@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
+import { normalizeRelativeSuspicion } from './diagnosis-score';
 
 // ── V5-7 异常诊断向导（根因反推）─────────────────────────────────────────────
 // 把 causal_edges 从"驳回→CPT 更新"的单向用法，变成可交互的反向诊断工具：
@@ -54,7 +55,17 @@ export interface DiagPath {
 export interface DiagRoot {
   name: string;
   score: number;                // 各症状最强路径强度之和（保留兼容，非主排序键）
-  posterior: number;            // O3#5：noisy-OR 后验 P(根因|症状组合)，归一到 [0,1]，主排序键
+  /**
+   * 历史兼容字段。值等同 relative_suspicion，但没有独立标注集的校准证据，
+   * 绝不能解释为“该根因的后验概率”。新调用方必须使用 relative_suspicion。
+   */
+  posterior: number;
+  /** noisy-OR 路径强度归一后的相对怀疑度，只适用于同一次诊断结果内排序。 */
+  relative_suspicion: number;
+  /** 固定 false，直到引入独立标注集、Brier 分数和校准曲线。 */
+  probability_calibrated: false;
+  /** 让调用方无需猜测数值语义。 */
+  score_semantics: 'relative_suspicion';
   coveredSymptoms: number;      // 该根因经因果网可达的观测症状数（越多结论越锐利）
   paths: DiagPath[];            // 命中的最强路径链（每症状一条）
   sampleCount: number;          // 命中路径逐边 sample_count 总和
@@ -72,7 +83,10 @@ export interface SimilarCase {
 export interface DiagnoseResult {
   roots: DiagRoot[];
   paths_found: boolean;         // 因果网是否有任何可用路径
-  method: 'noisy_or' | 'none';  // O3#5：noisy_or=有因果边、后验排序；none=无边，仅案例检索
+  /** 保留 noisy_or 枚举兼容；排名语义由 ranking_semantics 明确给出。 */
+  method: 'noisy_or' | 'none';
+  ranking_semantics: 'relative_suspicion' | 'none';
+  probability_calibrated: false;
   degraded_reason: string | null;
   similar: {
     available: boolean;
@@ -243,16 +257,24 @@ export class DiagnosisService {
       let sampleCount = 0;
       for (const p of paths) for (const e of p.edges) sampleCount += e.sample_count;
       roots.push({
-        name, score, posterior: 0, coveredSymptoms: bySymptom.size,
+        name,
+        score,
+        posterior: 0,
+        relative_suspicion: 0,
+        probability_calibrated: false,
+        score_semantics: 'relative_suspicion',
+        coveredSymptoms: bySymptom.size,
         paths, sampleCount, weakEvidence: sampleCount < WEAK_SAMPLE_THRESHOLD,
       });
     }
 
-    // O3#5：noisy-OR 后验 P(根因|症状组合)。把每个根因对每个观测症状的最强路径强度 a∈[0,1]
+    // M4：noisy-OR 路径相对怀疑度。把每个根因对每个观测症状的最强路径强度 a∈[0,1]
     // 视作 noisy-OR 激活概率，叠加背景泄漏 leak；根因对全部观测症状的联合似然
     //   L(R) = ∏_s [1 - (1 - a_{R,s})·(1 - leak)]（未覆盖症状按 leak 惩罚 → 症状越多结论越锐利）；
-    // 均匀先验下 softmax 归一得后验。诚实性：无因果边→无根因（method='none'，回退案例检索）；
-    // sampleCount 小的根因仍标 weakEvidence（后验高但证据薄，UI 应并列展示）。
+    // 均匀权重下 softmax 归一只得到“本次候选之间”的相对排序，并非经真实标签校准的
+    // P(根因|症状)。故写入 relative_suspicion；posterior 仅保持历史消费者兼容且明确
+    // probability_calibrated=false。无因果边→无根因（method='none'，回退案例检索）；
+    // sampleCount 小的根因仍标 weakEvidence（相对怀疑度高也可能证据薄）。
     if (roots.length > 0 && clean.length > 0) {
       const logL = new Map<string, number>();
       for (const r of roots) {
@@ -266,14 +288,15 @@ export class DiagnosisService {
         }
         logL.set(r.name, acc);
       }
-      const maxLog = Math.max(...logL.values());
-      let denom = 0;
-      const expv = new Map<string, number>();
-      for (const r of roots) { const e = Math.exp((logL.get(r.name) ?? -Infinity) - maxLog); expv.set(r.name, e); denom += e; }
-      for (const r of roots) r.posterior = denom > 0 ? Math.round((expv.get(r.name)! / denom) * 10000) / 10000 : 0;
+      const relativeScores = normalizeRelativeSuspicion(logL);
+      for (const r of roots) {
+        const relative = relativeScores.get(r.name) ?? 0;
+        r.relative_suspicion = relative;
+        r.posterior = relative; // 兼容字段：不是概率，见 DiagRoot.posterior 注释。
+      }
     }
-    // 主排序按后验，后验并列再按原始强度分（保留可解释性）
-    roots.sort((a, b) => b.posterior - a.posterior || b.score - a.score);
+    // 主排序按相对怀疑度，并列再按原始路径强度（保留可解释性）。
+    roots.sort((a, b) => b.relative_suspicion - a.relative_suspicion || b.score - a.score);
 
     const pathsFound = roots.length > 0;
     const method: DiagnoseResult['method'] = pathsFound ? 'noisy_or' : 'none';
@@ -284,7 +307,15 @@ export class DiagnosisService {
     const similar = await this.findSimilarCases(clean);
 
     // 轻量会话日志（免 token 写，口径=decision_snapshots）
-    const results = { roots, paths_found: pathsFound, method, degraded_reason: degradedReason };
+    const rankingSemantics: DiagnoseResult['ranking_semantics'] = pathsFound ? 'relative_suspicion' : 'none';
+    const results = {
+      roots,
+      paths_found: pathsFound,
+      method,
+      ranking_semantics: rankingSemantics,
+      probability_calibrated: false as const,
+      degraded_reason: degradedReason,
+    };
     const ins = db.prepare(
       `INSERT INTO diagnosis_sessions (symptoms_json, results_json) VALUES (?, ?)`
     ).run(JSON.stringify(clean), JSON.stringify(results));
@@ -293,6 +324,8 @@ export class DiagnosisService {
       roots,
       paths_found: pathsFound,
       method,
+      ranking_semantics: rankingSemantics,
+      probability_calibrated: false,
       degraded_reason: degradedReason,
       similar,
       sessionId: Number(ins.lastInsertRowid),

@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 import { nextBusinessCode } from './business-code-service';
+import { stableContentSha256, workflowService, WorkflowActor } from './workflow-service';
 
 export interface SopParamRow {
   field_code: string;
@@ -86,18 +87,86 @@ export class SopService {
     const sopId = parseInt(String(id), 10);
     const row = getDatabase().prepare('SELECT status, version FROM sop_documents WHERE id = ?').get(sopId) as { status: string; version: number } | undefined;
     if (!row) throw new Error('SOP 不存在');
-    if (row.status === 'issued') throw new Error('已签发 SOP 不可修改，请重新生成新版本');
+    if (row.status !== 'draft') throw new Error('仅草稿 SOP 可修改；已签发版本请创建修订版');
     const text = typeof contentJson === 'string' ? contentJson : JSON.stringify(contentJson);
     const version = Number(row.version || 1) + 1;
     getDatabase().prepare('UPDATE sop_documents SET content_json=?, version=?, updated_at=datetime(\'now\') WHERE id=?').run(text, version, sopId);
     return { id: sopId, version };
   }
 
-  issue(id: number): { id: number; status: string } {
+  /**
+   * 已签发的 SOP 是不可变事实。修订不是覆写，而是从已签发版本复制出一份新草稿；
+   * `parent_sop_id` 保留版本谱系，`version` 沿用既有的显示版本号规则。
+   */
+  createRevision(id: number, actor?: WorkflowActor): { sopId: number; version: number; parentSopId: number } {
+    const sourceId = parseInt(String(id), 10);
+    if (!Number.isFinite(sourceId) || sourceId <= 0) throw new Error('SOP id 无效');
+    const db = getDatabase();
+    const source = db.prepare(`
+      SELECT id, title, process_code, golden_task_id, content_json, version, status
+        FROM sop_documents WHERE id = ?
+    `).get(sourceId) as {
+      id: number; title: string; process_code: string; golden_task_id: number | null;
+      content_json: string; version: number; status: string;
+    } | undefined;
+    if (!source) throw new Error('SOP 不存在');
+    if (source.status !== 'issued') throw new Error('只能从已签发 SOP 创建修订版');
+    const revisionVersion = Number(source.version || 1) + 1;
+    const result = db.transaction(() => {
+      const code = nextBusinessCode('sop_documents', 'SOP');
+      const insert = db.prepare(`
+        INSERT INTO sop_documents
+          (code, title, process_code, golden_task_id, content_json, version, status, parent_sop_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, datetime('now'))
+      `).run(code, source.title, source.process_code, source.golden_task_id, source.content_json, revisionVersion, source.id);
+      const sopId = Number(insert.lastInsertRowid);
+      workflowService.transition({
+        entityType: 'sop_document', entityId: sopId, action: 'create_revision',
+        fromStatus: 'issued', toStatus: 'draft',
+        actor: actor || { name: 'system', role: 'system' },
+        note: `从 SOP #${source.id} 创建修订草稿`,
+        content: { source_sop_id: source.id, content_json: source.content_json, revision_version: revisionVersion },
+        update: () => { /* INSERT 已在同一外层 transaction 中完成；此处仅写入审计动作。 */ },
+      });
+      return { sopId, version: revisionVersion, parentSopId: source.id };
+    })();
+    return result;
+  }
+
+  issue(id: number, actor?: WorkflowActor): { id: number; status: string; contentSha256: string } {
     const sopId = parseInt(String(id), 10);
-    const r = getDatabase().prepare("UPDATE sop_documents SET status='issued', updated_at=datetime('now') WHERE id=?").run(sopId);
-    if (r.changes === 0) throw new Error('SOP 不存在');
-    return { id: sopId, status: 'issued' };
+    if (!Number.isFinite(sopId) || sopId <= 0) throw new Error('SOP id 无效');
+    const db = getDatabase();
+    const row = db.prepare(`
+      SELECT id, code, title, process_code, golden_task_id, content_json, version, status, parent_sop_id
+        FROM sop_documents WHERE id = ?
+    `).get(sopId) as {
+      id: number; code: string | null; title: string; process_code: string; golden_task_id: number | null;
+      content_json: string; version: number; status: string; parent_sop_id: number | null;
+    } | undefined;
+    if (!row) throw new Error('SOP 不存在');
+    if (row.status !== 'draft') throw new Error('仅草稿 SOP 可签发；已签发版本不可重复签发');
+    const content = {
+      id: row.id, code: row.code, title: row.title, process_code: row.process_code,
+      golden_task_id: row.golden_task_id, version: row.version, parent_sop_id: row.parent_sop_id,
+      content_json: parseJson<unknown>(row.content_json, row.content_json),
+    };
+    const contentSha256 = stableContentSha256(content);
+    const actualActor = actor || { name: 'system', role: 'system' };
+    workflowService.transition({
+      entityType: 'sop_document', entityId: sopId, action: 'issue',
+      fromStatus: 'draft', toStatus: 'issued', actor: actualActor, content,
+      update: (tx) => {
+        const result = tx.prepare(`
+          UPDATE sop_documents
+             SET status = 'issued', issued_by_user_id = ?, issued_by_name = ?, issued_at = datetime('now'),
+                 content_sha256 = ?, updated_at = datetime('now')
+           WHERE id = ? AND status = 'draft'
+        `).run(actualActor.userId == null ? null : actualActor.userId, actualActor.name, contentSha256, sopId);
+        if (result.changes !== 1) throw new Error('SOP 状态已被并发修改');
+      },
+    });
+    return { id: sopId, status: 'issued', contentSha256 };
   }
 
   buildHtml(id: number, lang = 'zh'): string {

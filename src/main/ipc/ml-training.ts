@@ -1,0 +1,131 @@
+/**
+ * G3：ML 训练域 IPC。
+ *
+ * 训练数据导入、schema、版本和训练池管理与预测/推演 IPC 分离；调用方仍通过原有
+ * `registerMlHandlers(ctx)` 注册，且所有 `ml:*` 通道名完全不变。
+ */
+import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { IpcContext } from '../ipc-context';
+import { mlBridgeService } from '../../services/ml-bridge-service';
+import { getDatabase } from '../database';
+
+/** 将字段后缀映射为真实来源/变换，供 schema 变更写入 feature_lineage。 */
+export function classifyFeatureLineage(code: string): { transformation: string; source_table: string } {
+  if (code.endsWith('__rate')) return { transformation: 'derivative_rate', source_table: 'task_process_metric_values' };
+  if (code.endsWith('__accel')) return { transformation: 'derivative_accel', source_table: 'task_process_metric_values' };
+  if (code.endsWith('__dev')) return { transformation: 'setpoint_deviation', source_table: 'task_process_metric_values' };
+  if (code.endsWith('__std')) return { transformation: 'steady_std', source_table: 'historian_samples' };
+  if (code.endsWith('__cyc_max') || code.endsWith('__cyc_min') || code.endsWith('__cyc_mean')
+      || code.endsWith('__cyc_rise_rate') || code.endsWith('__cyc_integral')) {
+    return { transformation: 'cycle_trajectory', source_table: 'cycle_features' };
+  }
+  if (code === 'cycle_phase_hours' || code === 'run_length_days') return { transformation: 'cycle_phase', source_table: 'operation_cycles' };
+  if (code === 'dq_flag_count') return { transformation: 'data_quality', source_table: 'task_data_quality_flags' };
+  return { transformation: 'raw', source_table: 'schema_feature' };
+}
+
+/** 从字段字典装配本次 schema 可用的单调约束。供 archive 训练和手动 schema 共用。 */
+export function buildMonotonicMap(featureCols: string[], labelCols: string[]): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  try {
+    const db = getDatabase();
+    const labelSet = new Set(labelCols);
+    const stmt = db.prepare('SELECT monotonic_json FROM field_dictionary WHERE field_code = ?');
+    for (const fc of featureCols) {
+      const row = stmt.get(fc) as { monotonic_json: string | null } | undefined;
+      if (!row?.monotonic_json) continue;
+      let parsed: unknown;
+      try { parsed = JSON.parse(row.monotonic_json); } catch { continue; }
+      if (!parsed || typeof parsed !== 'object') continue;
+      const dirs: Record<string, number> = {};
+      for (const [target, rawDir] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!labelSet.has(target)) continue;
+        const direction = Number(rawDir);
+        if (direction === 1 || direction === -1) dirs[target] = direction;
+      }
+      if (Object.keys(dirs).length > 0) out[fc] = dirs;
+    }
+  } catch { /* 字典读取失败退化为无约束，不阻断训练。 */ }
+  return out;
+}
+
+export function registerMlTrainingHandlers(ctx: IpcContext): void {
+  ipcMain.handle('ml:trainFromExcel', async (_event, filePath: string) => {
+    ctx.assertSafeFilePath(filePath);
+    return mlBridgeService.trainFromExcel(filePath);
+  });
+
+  ipcMain.handle('ml:validateExcel', async (_event, filePath: string) => {
+    ctx.assertSafeFilePath(filePath);
+    return mlBridgeService.validateExcel(filePath);
+  });
+
+  ipcMain.handle('ml:pickExcelFile', async () => {
+    const win = BrowserWindow.getFocusedWindow();
+    if (!win) return { ok: false, error: '无法获取活动窗口' };
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择训练数据 Excel 文件',
+      filters: [{ name: 'Excel 文件', extensions: ['xlsx', 'xls'] }, { name: '所有文件', extensions: ['*'] }],
+      properties: ['openFile'],
+    });
+    return result.canceled || result.filePaths.length === 0
+      ? { ok: false, error: '用户取消选择' }
+      : { ok: true, file_path: result.filePaths[0] };
+  });
+
+  ipcMain.handle('ml:exportTemplate', async (_event, processCode?: string) => {
+    const win = BrowserWindow.getFocusedWindow();
+    if (!win) return { ok: false, error: '无法获取活动窗口' };
+    let exportOpts: { processCode?: string; featureCols?: string[]; labelCols?: string[]; colMeta?: Record<string, { cn?: string; unit?: string }> } | undefined;
+    if (processCode) {
+      const rows = getDatabase().prepare(
+        'SELECT field_code, field_name, unit, field_category FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) ORDER BY field_code'
+      ).all(processCode) as Array<{ field_code: string; field_name: string | null; unit: string | null; field_category: string | null }>;
+      const featureCols: string[] = [];
+      const labelCols: string[] = [];
+      const colMeta: Record<string, { cn?: string; unit?: string }> = {};
+      for (const row of rows) {
+        if (row.field_category === 'product' || row.field_category === 'intermediate') labelCols.push(row.field_code);
+        else featureCols.push(row.field_code);
+        colMeta[row.field_code] = { cn: row.field_name || row.field_code, unit: row.unit || '' };
+      }
+      if (featureCols.length === 0 || labelCols.length === 0) {
+        return { ok: false, error: `当前工艺「${processCode}」字段字典缺少可用列（需同时有输入特征字段与预测目标字段，目标=产品/中间产物类）。请先在「工艺组态中心」为该工艺的节点绑定测点后再导出。` };
+      }
+      exportOpts = { processCode, featureCols, labelCols, colMeta };
+    }
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const result = await dialog.showSaveDialog(win, {
+      title: '保存训练样本模板', defaultPath: `gongzhice-training-template-${timestamp}.xlsx`,
+      filters: [{ name: 'Excel 文件', extensions: ['xlsx'] }, { name: '所有文件', extensions: ['*'] }],
+    });
+    return result.canceled || !result.filePath ? { ok: false, error: '用户取消保存' } : mlBridgeService.exportTemplate(result.filePath, exportOpts);
+  });
+
+  ipcMain.handle('ml:clearData', async (_event, processCode?: string) => mlBridgeService.clearMLData(processCode));
+  ipcMain.handle('ml:trainStatus', async (_event, processCode?: string) => mlBridgeService.getTrainStatus(processCode));
+
+  ipcMain.handle('ml:setSchema', async (_event, featureCols: string[], labelCols: string[], modelType?: string,
+    baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string,
+    validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number }) => {
+    const result = await mlBridgeService.setSchema(featureCols, labelCols, buildMonotonicMap(featureCols, labelCols), modelType, baselines, chainedTargets, processCode, validation);
+    try {
+      const db = getDatabase();
+      const now = new Date().toISOString();
+      const upsert = db.prepare(`INSERT INTO feature_lineage (feature_code, feature_name, source_table, transformation, added_at, model_version_range)
+        VALUES (?, ?, ?, ?, ?, '{"from":"current","to":null}')
+        ON CONFLICT(feature_code) DO UPDATE SET deprecated_at=NULL, source_table=excluded.source_table,
+          transformation=excluded.transformation, model_version_range='{"from":"current","to":null}', added_at=excluded.added_at`);
+      const active = new Set([...featureCols, ...labelCols]);
+      const deprecate = db.prepare('UPDATE feature_lineage SET deprecated_at = ? WHERE feature_code = ? AND deprecated_at IS NULL');
+      const existing = db.prepare('SELECT feature_code FROM feature_lineage WHERE deprecated_at IS NULL').all() as Array<{ feature_code: string }>;
+      for (const row of existing) if (!active.has(row.feature_code)) deprecate.run(now, row.feature_code);
+      for (const col of featureCols) { const cls = classifyFeatureLineage(col); upsert.run(col, col, cls.source_table, cls.transformation, now); }
+      for (const col of labelCols) upsert.run(col, col, 'schema_label', 'raw', now);
+    } catch { /* 谱系索引写入失败不影响 schema 下发。 */ }
+    return result;
+  });
+
+  ipcMain.handle('ml:trainingVersions', async (_event, processCode?: string) => mlBridgeService.trainingVersions(processCode));
+  ipcMain.handle('ml:getVersionSnapshot', async (_event, versionId: number, processCode?: string) => mlBridgeService.getVersionSnapshot(versionId, processCode));
+}

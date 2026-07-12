@@ -11,6 +11,9 @@ var DOE_STATUS_LABEL = { active: '进行中', completed: '已完成' };
 var DOE_ACQ_LABEL = { auto: '自动', ei: '期望改进(EI)', explore: '探索优先' };
 var _doeResultFields = [];
 var _doeResultObjective = null;
+var _doeExperimentDrawerHandle = null;
+var _doeExperimentContext = null;
+var _doeExperimentRecordId = null;
 
 function _doeUnwrap(res) {
   // O4：写操作返回 token 失效 → 清该 op 缓存，下次操作重新验证
@@ -33,6 +36,19 @@ function _doeFmt(v, digits) {
 async function ensureDoeToken() {
   // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端，前端不自算过期
   return acquireCapabilityToken('doe.edit', t('编辑 DOE 实验战役会写入实验轮次表，请再次输入密码（本次会话内仅需验证一次）'));
+}
+
+function _doeExperimentUnwrap(res) {
+  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('experiment.edit');
+  if (res && typeof res === 'object' && 'ok' in res) {
+    if (res.ok) return res.data != null ? res.data : true;
+    throw new Error(_doeErr(res, t('实验记录操作失败')));
+  }
+  return res;
+}
+
+async function ensureDoeExperimentToken() {
+  return acquireCapabilityToken('experiment.edit', t('写入实验记录、样品、测量或附件前需要确认身份（本次会话内仅需验证一次）'));
 }
 
 var _DOE_SKELETON = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
@@ -116,6 +132,7 @@ function _doeRenderDetail(detail, conv, canManage) {
       '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
       '<span class="gw-tag" title="' + escapeHtml(detail.objective) + '">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(window.gwFieldLabel(detail.objective)) + '</span>' +
       '<span style="flex:1"></span>' +
+      '<button class="gw-btn-outline" onclick="doeOpenExperimentRecords(' + detail.id + ',null)">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('实验记录')) + '</button>' +
       (canManage && detail.status === 'active' ? '<button class="gw-btn-outline" onclick="doeCompleteCampaign()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成战役')) + '</button>' +
         '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
       (canManage && detail.status === 'completed' ? '<button class="gw-btn-outline" onclick="doeReopenCampaign()">' + icon('rotate-ccw', { size: 14 }) + ' ' + escapeHtml(t('重新打开')) + '</button>' : '') +
@@ -157,6 +174,8 @@ function _doeRenderRuns(detail, canManage) {
       var resultText = r.status === 'done'
         ? Object.keys(result).map(function(fc) { return '<div title="' + escapeHtml(fc) + '"><span>' + escapeHtml(window.gwFieldLabel ? window.gwFieldLabel(fc) : fc) + '</span> = <span class="mono-num">' + _doeFmt(result[fc], 4) + '</span></div>'; }).join('')
         : '<button class="gw-btn-outline" onclick="doeShowResultModal(' + r.id + ')">' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>';
+      resultText += '<div style="margin-top:6px"><button class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" onclick="doeOpenExperimentRecords(' + detail.id + ',' + r.id + ')">' + icon('file-text', { size: 12 }) + ' ' + escapeHtml(t('实验记录')) + '</button></div>';
+      resultText += '<div style="margin-top:6px"><button type="button" class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" data-doe-action="show-manifest" data-doe-run-id="' + Number(r.id) + '">' + icon('shield-check', { size: 12 }) + ' ' + escapeHtml(t('运行清单')) + '</button></div>';
       return '<tr>' +
         '<td class="mono-num">#' + escapeHtml(String(r.id)) + '</td>' +
         '<td>' + (pointRows || '-') + '</td>' +
@@ -430,4 +449,306 @@ async function doeRecordResult(runId) {
   closeModal();
   showToast(t('实验结果已回录'), 'success');
   renderDoeCenter();
+}
+
+// ── V5.5 E4：DOE 内嵌实验记录（不另起中心，实验与建议轮次一一可追溯） ──
+
+var _DOE_EXPERIMENT_STATUS_LABEL = { draft: '草稿', in_progress: '进行中', completed: '已完成', void: '已作废' };
+
+function _doeExperimentStatusLabel(status) {
+  return t(_DOE_EXPERIMENT_STATUS_LABEL[status] || status || '未知状态');
+}
+
+function _doeExperimentStatusTip(status) {
+  var messages = {
+    draft: '草稿可补充样品、附件和方案信息；开始后才能记录测量值。',
+    in_progress: '进行中：可以记录样品、测量、方法、仪器和附件；完成前至少需要一条有效测量。',
+    completed: '已完成：记录已锁定为只读，可在此回查样品、测量和附件。',
+    void: '已作废：记录已锁定为只读，作废原因保留在审计轨迹中。'
+  };
+  return t(messages[status] || '请按实验状态完成记录和复核。');
+}
+
+function _doeExperimentCloseDrawer() {
+  if (_doeExperimentDrawerHandle) {
+    var handle = _doeExperimentDrawerHandle;
+    _doeExperimentDrawerHandle = null;
+    try { handle.close(); } catch (e) {}
+  }
+}
+
+function _doeExperimentOpenDrawer(options) {
+  _doeExperimentCloseDrawer();
+  options = options || {};
+  var handle = window.gwDrawer({
+    title: options.title || t('实验记录'),
+    subtitle: options.subtitle || t('与 DOE 战役和实验轮次关联的结构化记录'),
+    icon: 'flask',
+    body: options.body || '',
+    actions: options.actions || '',
+    width: options.width || '760px',
+    onClose: function() { if (_doeExperimentDrawerHandle === handle) _doeExperimentDrawerHandle = null; }
+  });
+  _doeExperimentDrawerHandle = handle;
+  handle.el.addEventListener('click', _doeExperimentHandleAction);
+  return handle;
+}
+
+function _doeExperimentRead(id) {
+  var el = document.getElementById(id);
+  return el ? String(el.value || '').trim() : '';
+}
+
+function _doeExperimentOptionalId(id) {
+  var value = _doeExperimentRead(id);
+  if (!value) return null;
+  var parsed = parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function _doeExperimentEsc(value) { return escapeHtml(value == null ? '' : String(value)); }
+
+async function doeOpenExperimentRecords(campaignId, runId) {
+  if (!window.api.experiment) { showToast(t('当前版本未启用实验记录接口'), 'error'); return; }
+  var campaign = null;
+  try { campaign = _doeUnwrap(await window.api.doe.getCampaign(campaignId)); }
+  catch (e) { showToast(t('无法读取 DOE 战役上下文：') + (e.message || ''), 'error'); return; }
+  _doeExperimentContext = { campaignId: Number(campaignId), runId: runId == null ? null : Number(runId), campaign: campaign };
+  var records = [];
+  try { records = _doeExperimentUnwrap(await window.api.experiment.list()) || []; }
+  catch (e) { showToast(t('读取实验记录失败：') + (e.message || ''), 'error'); return; }
+  var matching = records.filter(function(record) {
+    if (runId != null) return String(record.linked_doe_run_id) === String(runId);
+    return String(record.linked_doe_campaign_id) === String(campaignId);
+  });
+  var scopeLabel = runId != null
+    ? t('当前实验轮次的记录')
+    : t('当前 DOE 战役的记录（含各轮次）');
+  var listHtml = matching.length ? matching.map(function(record) {
+    var linkedRun = record.linked_doe_run_id ? t('关联第 {n} 条建议轮次', { n: record.linked_doe_run_id }) : t('战役级记录');
+    return '<button type="button" data-exp-action="open-record" data-experiment-id="' + Number(record.id) + '" class="gw-card" style="width:100%;padding:12px;text-align:left;cursor:pointer;background:var(--bg-secondary);border:1px solid var(--border)">' +
+      '<div style="display:flex;align-items:center;gap:8px"><span style="font-weight:700;flex:1">' + _doeExperimentEsc(record.title) + '</span>' +
+      '<span class="gw-tag">' + _doeExperimentEsc(_doeExperimentStatusLabel(record.status)) + '</span></div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:6px">' + _doeExperimentEsc(linkedRun) + (record.protocol_name ? ' · ' + _doeExperimentEsc(record.protocol_name) : '') + '</div>' +
+    '</button>';
+  }).join('') : gwEmpty({ icon: 'flask-conical', title: t('尚无关联实验记录'), desc: t('为本战役或本轮建议点创建一条可追溯的实验记录。') });
+  _doeExperimentOpenDrawer({
+    title: t('实验记录'),
+    subtitle: scopeLabel,
+    body: '<div style="display:grid;gap:10px">' + listHtml + '</div>',
+    actions: '<button type="button" class="gw-btn-outline" data-exp-action="close">' + _doeExperimentEsc(t('关闭')) + '</button>' +
+      '<button type="button" class="gw-btn primary" data-exp-action="new-record">' + icon('plus', { size: 14 }) + ' ' + _doeExperimentEsc(t('新建实验记录')) + '</button>'
+  });
+}
+
+function _doeExperimentCreateForm() {
+  var context = _doeExperimentContext || {};
+  var campaign = context.campaign || {};
+  var run = context.runId != null ? (campaign.runs || []).filter(function(item) { return String(item.id) === String(context.runId); })[0] : null;
+  var point = run ? _doeParseJson(run.suggested_json, {}).point || {} : {};
+  var suggested = Object.keys(point).length ? '<div class="gw-card" style="padding:10px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
+    '<div style="font-weight:600;margin-bottom:5px">' + _doeExperimentEsc(t('本轮建议点')) + '</div>' +
+    Object.keys(point).map(function(code) { return '<div>' + _doeExperimentEsc(window.gwFieldLabel ? window.gwFieldLabel(code) : code) + '：<span class="mono-num">' + _doeFmt(point[code], 4) + '</span></div>'; }).join('') +
+  '</div>' : '';
+  return '<div style="display:grid;gap:12px">' +
+    '<div class="gw-card" style="padding:10px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + _doeExperimentEsc(t('新记录将自动关联当前 DOE 战役；从轮次入口创建时也会自动关联该建议点。')) + '</div>' +
+    '<label>' + _doeExperimentEsc(t('实验标题')) + '<input id="doeExpTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + _doeExperimentEsc(t('例如：第 2 轮反应条件验证')) + '"></label>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+      '<label>' + _doeExperimentEsc(t('实验方案名称')) + '<input id="doeExpProtocol" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + _doeExperimentEsc(t('例如：GC 定量方法')) + '"></label>' +
+      '<label>' + _doeExperimentEsc(t('方案版本')) + '<input id="doeExpProtocolVersion" class="gw-input" style="width:100%;margin-top:4px" placeholder="V1.0"></label>' +
+    '</div>' + suggested +
+  '</div>';
+}
+
+function _doeExperimentSampleOptions(samples, selectedId) {
+  return '<option value="">' + _doeExperimentEsc(t('不关联样品')) + '</option>' + (samples || []).map(function(sample) {
+    return '<option value="' + Number(sample.id) + '"' + (String(selectedId) === String(sample.id) ? ' selected' : '') + '>' + _doeExperimentEsc(sample.sample_code + (sample.sample_type ? ' · ' + sample.sample_type : '')) + '</option>';
+  }).join('');
+}
+
+function _doeExperimentDetailBody(detail) {
+  var editable = detail.status === 'draft' || detail.status === 'in_progress';
+  var samples = detail.samples || [];
+  var measurements = detail.measurements || [];
+  var attachments = detail.attachments || [];
+  var sampleRows = samples.length ? samples.map(function(sample) {
+    return '<div class="gw-card" style="padding:8px"><b>' + _doeExperimentEsc(sample.sample_code) + '</b>' +
+      '<div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc([sample.sample_type, sample.batch_code, sample.storage_condition].filter(Boolean).join(' · ') || t('未补充样品属性')) + '</div></div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚未记录样品')) + '</div>';
+  var measurementRows = measurements.length ? measurements.map(function(measurement) {
+    var label = window.gwFieldLabel ? window.gwFieldLabel(measurement.field_code) : measurement.field_code;
+    var value = measurement.value_number != null ? _doeFmt(measurement.value_number, 6) : _doeExperimentEsc(measurement.value_text || '—');
+    var trace = [measurement.method_code, measurement.method_version, measurement.instrument_code, measurement.reagent_lot].filter(Boolean).join(' · ');
+    return '<div class="gw-card" style="padding:8px"><div style="display:flex;gap:8px"><b style="flex:1">' + _doeExperimentEsc(label) + '</b><span class="mono-num">' + value + (measurement.unit ? ' ' + _doeExperimentEsc(measurement.unit) : '') + '</span></div>' +
+      '<div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc(trace || t('未补充方法/仪器信息')) + '</div></div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('开始实验后可新增结构化测量记录')) + '</div>';
+  var attachmentRows = attachments.length ? attachments.map(function(attachment) {
+    return '<div class="gw-card" style="padding:8px"><b>' + _doeExperimentEsc(attachment.file_name) + '</b><div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc(attachment.attachment_type || t('实验附件')) + '</div></div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚未关联附件')) + '</div>';
+  var addForms = editable ?
+    '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('新增样品')) + '</summary><div style="display:grid;gap:8px;margin-top:10px">' +
+      '<input id="doeExpSampleCode" class="gw-input" placeholder="' + _doeExperimentEsc(t('样品编码')) + '"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpSampleBatch" class="gw-input" placeholder="' + _doeExperimentEsc(t('批次号（可选）')) + '"><input id="doeExpSampleType" class="gw-input" placeholder="' + _doeExperimentEsc(t('样品类型（可选）')) + '"></div><input id="doeExpSampleStorage" class="gw-input" placeholder="' + _doeExperimentEsc(t('存储条件（可选）')) + '"><button type="button" class="gw-btn-outline" data-exp-action="add-sample">' + _doeExperimentEsc(t('保存样品')) + '</button></div></details>' +
+    '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('新增测量（含方法与仪器）')) + '</summary><div style="display:grid;gap:8px;margin-top:10px">' +
+      '<select id="doeExpMeasurementSample" class="gw-select">' + _doeExperimentSampleOptions(samples) + '</select><input id="doeExpFieldCode" class="gw-input" placeholder="' + _doeExperimentEsc(t('已登记的测量指标编码')) + '"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpValue" class="gw-input mono-num" type="number" step="any" placeholder="' + _doeExperimentEsc(t('数值测量值')) + '"><input id="doeExpUnit" class="gw-input" placeholder="' + _doeExperimentEsc(t('单位（可选）')) + '"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpMethodCode" class="gw-input" placeholder="' + _doeExperimentEsc(t('方法编号（可选）')) + '"><input id="doeExpMethodVersion" class="gw-input" placeholder="' + _doeExperimentEsc(t('方法版本（可选）')) + '"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpInstrument" class="gw-input" placeholder="' + _doeExperimentEsc(t('仪器编号（可选）')) + '"><input id="doeExpReagentLot" class="gw-input" placeholder="' + _doeExperimentEsc(t('试剂批号（可选）')) + '"></div><button type="button" class="gw-btn-outline" data-exp-action="add-measurement">' + _doeExperimentEsc(t('保存测量')) + '</button></div></details>' +
+    '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('关联附件')) + '</summary><div style="display:grid;gap:8px;margin-top:10px">' +
+      '<select id="doeExpAttachmentSample" class="gw-select">' + _doeExperimentSampleOptions(samples) + '</select><input id="doeExpAttachmentPath" class="gw-input" placeholder="' + _doeExperimentEsc(t('受控本地文件路径')) + '"><input id="doeExpAttachmentType" class="gw-input" placeholder="' + _doeExperimentEsc(t('附件类型（例如：原始谱图）')) + '"><div class="text-xs text-gray-500">' + _doeExperimentEsc(t('文件写入时会由系统校验路径、大小与 SHA-256，不需要手工录入校验值。')) + '</div><button type="button" class="gw-btn-outline" data-exp-action="add-attachment">' + _doeExperimentEsc(t('保存附件关联')) + '</button></div></details>' : '';
+  return '<div style="display:grid;gap:12px"><div class="gw-card" style="padding:10px;border-left:3px solid var(--accent)"><div style="display:flex;gap:8px"><b style="flex:1">' + _doeExperimentEsc(detail.title) + '</b><span class="gw-tag">' + _doeExperimentEsc(_doeExperimentStatusLabel(detail.status)) + '</span></div><div class="text-xs text-gray-500" style="margin-top:5px">' + _doeExperimentEsc(_doeExperimentStatusTip(detail.status)) + '</div></div>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('样品与批次')) + '</div><div style="display:grid;gap:6px">' + sampleRows + '</div></section>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('测量、方法与仪器')) + '</div><div style="display:grid;gap:6px">' + measurementRows + '</div></section>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('附件与原始记录')) + '</div><div style="display:grid;gap:6px">' + attachmentRows + '</div></section>' + addForms + '</div>';
+}
+
+async function doeOpenExperimentDetail(experimentId) {
+  var detail;
+  try { detail = _doeExperimentUnwrap(await window.api.experiment.get(parseInt(String(experimentId), 10))); }
+  catch (e) { showToast(t('读取实验详情失败：') + (e.message || ''), 'error'); return; }
+  if (!detail) { showToast(t('实验记录不存在或无访问权限'), 'error'); return; }
+  _doeExperimentRecordId = Number(detail.id);
+  _doeExperimentOpenDrawer({
+    title: t('实验记录详情'),
+    subtitle: _doeExperimentStatusTip(detail.status),
+    body: _doeExperimentDetailBody(detail),
+    actions: '<button type="button" class="gw-btn-outline" data-exp-action="back-records">' + _doeExperimentEsc(t('返回列表')) + '</button>' +
+      (detail.status === 'draft' ? '<button type="button" class="gw-btn primary" data-exp-action="start-experiment" data-experiment-id="' + Number(detail.id) + '">' + _doeExperimentEsc(t('开始实验')) + '</button>' : '') +
+      (detail.status === 'in_progress' ? '<button type="button" class="gw-btn primary" data-exp-action="complete-experiment" data-experiment-id="' + Number(detail.id) + '">' + _doeExperimentEsc(t('完成实验')) + '</button>' : '') +
+      (detail.status === 'draft' || detail.status === 'in_progress' ? '<button type="button" class="gw-btn-outline" data-exp-action="void-experiment" data-experiment-id="' + Number(detail.id) + '">' + _doeExperimentEsc(t('作废实验')) + '</button>' : '')
+  });
+}
+
+async function _doeExperimentHandleAction(event) {
+  var button = event.target.closest('[data-exp-action]');
+  if (!button || !_doeExperimentDrawerHandle || !_doeExperimentDrawerHandle.el.contains(button)) return;
+  var action = button.getAttribute('data-exp-action');
+  var context = _doeExperimentContext || {};
+  if (action === 'close') { _doeExperimentCloseDrawer(); return; }
+  if (action === 'back-records') { doeOpenExperimentRecords(context.campaignId, context.runId); return; }
+  if (action === 'open-record') { doeOpenExperimentDetail(parseInt(button.getAttribute('data-experiment-id'), 10)); return; }
+  if (action === 'new-record') {
+    _doeExperimentOpenDrawer({ title: t('新建实验记录'), subtitle: t('自动保留 DOE 战役/轮次关联'), body: _doeExperimentCreateForm(), actions: '<button type="button" class="gw-btn-outline" data-exp-action="back-records">' + _doeExperimentEsc(t('取消')) + '</button><button type="button" class="gw-btn primary" data-exp-action="save-record">' + _doeExperimentEsc(t('创建记录')) + '</button>' });
+    return;
+  }
+  if (action === 'save-record') {
+    var title = _doeExperimentRead('doeExpTitle');
+    if (!title) { showToast(t('请填写实验标题'), 'warning'); return; }
+    var createToken = await ensureDoeExperimentToken(); if (!createToken) return;
+    try {
+      var created = _doeExperimentUnwrap(await window.api.experiment.create({ title: title, process_code: context.campaign.process_code, linked_doe_campaign_id: context.campaignId, linked_doe_run_id: context.runId, protocol_name: _doeExperimentRead('doeExpProtocol'), protocol_version: _doeExperimentRead('doeExpProtocolVersion') }, createToken));
+      showToast(t('实验记录已创建'), 'success'); doeOpenExperimentDetail(created.id);
+    } catch (e) { showToast(t('创建实验记录失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  var experimentId = parseInt(button.getAttribute('data-experiment-id'), 10);
+  if (!Number.isFinite(experimentId) || experimentId <= 0) experimentId = _doeExperimentRecordId;
+  if (!Number.isFinite(experimentId) || experimentId <= 0) return;
+  if (action === 'start-experiment' || action === 'complete-experiment' || action === 'void-experiment') {
+    var status = action === 'start-experiment' ? 'in_progress' : action === 'complete-experiment' ? 'completed' : 'void';
+    var note = status === 'void' ? window.prompt(t('请填写作废原因')) : '';
+    if (status === 'void' && !note) return;
+    var transitionToken = await ensureDoeExperimentToken(); if (!transitionToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.transition(experimentId, status, note, transitionToken)); showToast(t('实验状态已更新'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('更新实验状态失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'add-sample') {
+    var sampleCode = _doeExperimentRead('doeExpSampleCode');
+    if (!sampleCode) { showToast(t('请填写样品编码'), 'warning'); return; }
+    var sampleToken = await ensureDoeExperimentToken(); if (!sampleToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.addSample(experimentId, { sample_code: sampleCode, batch_code: _doeExperimentRead('doeExpSampleBatch'), sample_type: _doeExperimentRead('doeExpSampleType'), storage_condition: _doeExperimentRead('doeExpSampleStorage') }, sampleToken)); showToast(t('样品已保存'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('保存样品失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'add-measurement') {
+    var fieldCode = _doeExperimentRead('doeExpFieldCode');
+    var rawValue = _doeExperimentRead('doeExpValue');
+    var numberValue = rawValue === '' ? null : parseFloat(rawValue);
+    if (!fieldCode || rawValue === '' || !Number.isFinite(numberValue)) { showToast(t('请填写已登记的测量指标和有效数值'), 'warning'); return; }
+    var measurementToken = await ensureDoeExperimentToken(); if (!measurementToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.addMeasurement(experimentId, { sample_id: _doeExperimentOptionalId('doeExpMeasurementSample'), field_code: fieldCode, value_number: numberValue, unit: _doeExperimentRead('doeExpUnit'), method_code: _doeExperimentRead('doeExpMethodCode'), method_version: _doeExperimentRead('doeExpMethodVersion'), instrument_code: _doeExperimentRead('doeExpInstrument'), reagent_lot: _doeExperimentRead('doeExpReagentLot'), measured_at: new Date().toISOString() }, measurementToken)); showToast(t('测量记录已保存'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('保存测量失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'add-attachment') {
+    var localPath = _doeExperimentRead('doeExpAttachmentPath');
+    if (!localPath) { showToast(t('请填写受控本地文件路径'), 'warning'); return; }
+    var attachmentToken = await ensureDoeExperimentToken(); if (!attachmentToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.addAttachment(experimentId, { sample_id: _doeExperimentOptionalId('doeExpAttachmentSample'), local_path: localPath, attachment_type: _doeExperimentRead('doeExpAttachmentType') }, attachmentToken)); showToast(t('附件已关联并完成校验'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('关联附件失败：') + (e.message || ''), 'error'); }
+  }
+}
+
+// ── V5.5 R3：DOE 轮次不可变运行清单（只读复现依据） ──
+
+function _doeManifestText(value, emptyText) {
+  return value == null || value === '' ? t(emptyText || '未签封') : String(value);
+}
+
+function _doeManifestSettingsHtml(raw) {
+  var settings = _doeParseJson(raw, {});
+  var rows = [];
+  if (settings.acquisition) {
+    rows.push([t('采集函数'), DOE_ACQ_LABEL[settings.acquisition] ? t(DOE_ACQ_LABEL[settings.acquisition]) : t('已签封采集策略')]);
+  }
+  if (settings.strategy) {
+    var strategies = { ei_topk: 'EI Top-K 独立候选', qei_virtual_batch_decorrelated: '虚拟批次去相关候选' };
+    rows.push([t('候选策略'), t(strategies[settings.strategy] || '已签封候选策略')]);
+  }
+  if (!rows.length) return '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('未登记额外运行设置')) + '</div>';
+  return rows.map(function(row) {
+    return '<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--border)"><span class="text-xs text-gray-500">' + _doeExperimentEsc(row[0]) + '</span><span style="text-align:right">' + _doeExperimentEsc(row[1]) + '</span></div>';
+  }).join('');
+}
+
+function _doeManifestHashRow(label, value) {
+  return '<div style="display:grid;grid-template-columns:130px minmax(0,1fr);gap:10px;padding:6px 0;border-bottom:1px solid var(--border)"><span class="text-xs text-gray-500">' + _doeExperimentEsc(label) + '</span><code class="mono-num" style="font-size:calc(11px * var(--font-scale));word-break:break-all;color:var(--text-secondary)">' + _doeExperimentEsc(_doeManifestText(value)) + '</code></div>';
+}
+
+async function doeShowRunManifest(runId) {
+  var id = parseInt(String(runId), 10);
+  if (!Number.isFinite(id) || id <= 0 || !window.api.manifest) return;
+  var response;
+  try { response = await window.api.manifest.get('doe_run', id); }
+  catch (e) { showToast(t('读取运行清单失败：') + (e.message || ''), 'error'); return; }
+  if (!response || response.ok === false) {
+    var isAbsent = response && response.errorCode === 'NOT_FOUND';
+    window.gwDrawer({
+      title: t('运行清单/复现依据'),
+      subtitle: t('DOE 轮次 #{n}', { n: id }),
+      icon: 'shield-check',
+      width: '680px',
+      body: '<div class="gw-card" style="padding:14px;color:var(--text-secondary)">' + _doeExperimentEsc(isAbsent ? t('该历史轮次尚未签封运行清单；新生成的建议点会自动签封。') : t('运行清单暂不可读取，请稍后重试。')) + '</div>'
+    });
+    return;
+  }
+  var manifest = response.data != null ? response.data : response;
+  var body = '<div style="display:grid;gap:14px">' +
+    '<div class="gw-card" style="padding:12px;border-left:3px solid var(--success)"><div style="font-weight:700">' + _doeExperimentEsc(t('不可变签封记录')) + '</div><div class="text-xs text-gray-500" style="margin-top:5px">' + _doeExperimentEsc(t('此清单仅用于复现与审计；页面不提供编辑或覆盖历史记录的操作。')) + '</div></div>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('运行身份')) + '</div>' +
+      '<div class="gw-card" style="padding:10px">' +
+        '<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--border)"><span class="text-xs text-gray-500">' + _doeExperimentEsc(t('算法版本')) + '</span><span class="mono-num">' + _doeExperimentEsc(_doeManifestText(manifest.algorithm_version, '未登记')) + '</span></div>' +
+        '<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0"><span class="text-xs text-gray-500">' + _doeExperimentEsc(t('模型版本')) + '</span><span class="mono-num">' + _doeExperimentEsc(_doeManifestText(manifest.model_version, '未登记')) + '</span></div>' +
+      '</div></section>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('设置摘要')) + '</div><div class="gw-card" style="padding:10px">' + _doeManifestSettingsHtml(manifest.settings_json) + '</div></section>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('签封校验哈希')) + '</div><div class="gw-card" style="padding:10px">' +
+      _doeManifestHashRow(t('运行清单哈希'), manifest.manifest_sha256) +
+      _doeManifestHashRow(t('输入快照哈希'), manifest.input_snapshot_sha256) +
+      _doeManifestHashRow(t('模型池哈希'), manifest.model_pool_sha256) +
+      _doeManifestHashRow(t('规则集哈希'), manifest.rule_set_sha256) +
+      _doeManifestHashRow(t('单位集哈希'), manifest.unit_set_sha256) +
+      _doeManifestHashRow(t('工艺图谱哈希'), manifest.graph_sha256) +
+    '</div></section>' +
+    '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('签封时间：{time}', { time: manifest.created_at || t('未知') })) + '</div>' +
+  '</div>';
+  window.gwDrawer({ title: t('运行清单/复现依据'), subtitle: t('DOE 轮次 #{n} · 只读', { n: id }), icon: 'shield-check', width: '680px', body: body });
+}
+
+if (!window._doeManifestEventBound) {
+  window._doeManifestEventBound = true;
+  document.addEventListener('click', function(event) {
+    var trigger = event.target.closest('[data-doe-action="show-manifest"]');
+    if (!trigger) return;
+    var runId = parseInt(trigger.getAttribute('data-doe-run-id'), 10);
+    if (!Number.isFinite(runId) || runId <= 0) return;
+    event.preventDefault();
+    doeShowRunManifest(runId);
+  });
 }

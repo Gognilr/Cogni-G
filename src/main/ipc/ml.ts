@@ -1,6 +1,6 @@
 ﻿import { makeLogger } from '../logger';
 const log = makeLogger('IPC/ML');
-import { ipcMain, BrowserWindow, dialog } from 'electron';
+import { ipcMain, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
@@ -20,6 +20,7 @@ import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMl
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
+import { buildMonotonicMap, registerMlTrainingHandlers } from './ml-training';
 
 type ExperimentPlanInput = {
   fields: Array<{ field_code: string; levels?: number; values?: number[] }>;
@@ -112,27 +113,6 @@ function appendDiscoveredFormulaRegistry(entry: Record<string, unknown>): Record
 }
 
 /**
- * ADV-5 / P6-1：按特征列名后缀归类其谱系来源与变换方式，供 feature_lineage 登记。
- * 派生列族（__rate/__accel/__dev/__std）与上下文衍生列（周期/数据质量）应记录真实变换，
- * 而非笼统的 'raw'，便于模型解释性分析与特征族追溯。
- */
-function classifyFeatureLineage(code: string): { transformation: string; source_table: string } {
-  if (code.endsWith('__rate'))  return { transformation: 'derivative_rate',    source_table: 'task_process_metric_values' };
-  if (code.endsWith('__accel')) return { transformation: 'derivative_accel',   source_table: 'task_process_metric_values' };
-  if (code.endsWith('__dev'))   return { transformation: 'setpoint_deviation', source_table: 'task_process_metric_values' };
-  if (code.endsWith('__std'))   return { transformation: 'steady_std',         source_table: 'historian_samples' };
-  // P0-D2：周期轨迹特征（{field_code}__cyc_max/__cyc_min/__cyc_mean/__cyc_rise_rate/__cyc_integral）
-  if (code.endsWith('__cyc_max') || code.endsWith('__cyc_min') || code.endsWith('__cyc_mean')
-      || code.endsWith('__cyc_rise_rate') || code.endsWith('__cyc_integral')) {
-    return { transformation: 'cycle_trajectory', source_table: 'cycle_features' };
-  }
-  if (code === 'cycle_phase_hours' || code === 'run_length_days')
-    return { transformation: 'cycle_phase', source_table: 'operation_cycles' };
-  if (code === 'dq_flag_count') return { transformation: 'data_quality', source_table: 'task_data_quality_flags' };
-  return { transformation: 'raw', source_table: 'schema_feature' };
-}
-
-/**
  * #25②/#23：把「无预测目标/请先训练模型」这类假阴性升级为精准诊断——回报该任务实际路由的工艺，
  * 并区分「该工艺模型尚未训练」与「已训练但本任务未包含其目标字段」两种根因，避免误导用户去重复训练。
  * 与增益矩阵 ipc/ml.ts 内的诊断口径一致（getTrainStatus 取该工艺 model_loaded/targets）。
@@ -161,31 +141,9 @@ async function diagnoseEmptyTargets(taskId: number): Promise<string> {
  * 返回 {feature_code: {target_field_code: 1|-1}}——仅保留本次训练实际存在的目标列、
  * 仅接受 ±1 方向（0/缺失/非法一律忽略）。读取失败退化为空（无约束），绝不阻断训练。
  */
-function buildMonotonicMap(featureCols: string[], labelCols: string[]): Record<string, Record<string, number>> {
-  const out: Record<string, Record<string, number>> = {};
-  try {
-    const db = getDatabase();
-    const labelSet = new Set(labelCols);
-    const stmt = db.prepare('SELECT monotonic_json FROM field_dictionary WHERE field_code = ?');
-    for (const fc of featureCols) {
-      const row = stmt.get(fc) as { monotonic_json: string | null } | undefined;
-      if (!row || !row.monotonic_json) continue;
-      let parsed: unknown;
-      try { parsed = JSON.parse(row.monotonic_json); } catch { continue; }
-      if (!parsed || typeof parsed !== 'object') continue;
-      const dirs: Record<string, number> = {};
-      for (const [target, rawDir] of Object.entries(parsed as Record<string, unknown>)) {
-        if (!labelSet.has(target)) continue;        // 仅约束本次训练实际存在的目标
-        const d = Number(rawDir);
-        if (d === 1 || d === -1) dirs[target] = d;   // 仅接受 ±1
-      }
-      if (Object.keys(dirs).length > 0) out[fc] = dirs;
-    }
-  } catch { /* 读取失败退化为无约束 */ }
-  return out;
-}
-
 export function registerMlHandlers(ctx: IpcContext): void {
+  // G3：训练域独立注册；外部仍只调用 registerMlHandlers，IPC 通道名保持不变。
+  registerMlTrainingHandlers(ctx);
 
   ipcMain.handle('ml:predict', async (_event, taskId: number, contextJson: any) => {
     // ⚠ 原始数据规范（方案①）：
@@ -629,17 +587,6 @@ export function registerMlHandlers(ctx: IpcContext): void {
     };
   });
 
-  ipcMain.handle('ml:trainFromExcel', async (_event, filePath: string) => {
-    ctx.assertSafeFilePath(filePath);
-    return mlBridgeService.trainFromExcel(filePath);
-  });
-
-  // Q3：训练前只读预检（列匹配 / 行有效性 / 池内重复），不写池不训练
-  ipcMain.handle('ml:validateExcel', async (_event, filePath: string) => {
-    ctx.assertSafeFilePath(filePath);
-    return mlBridgeService.validateExcel(filePath);
-  });
-
   // ML 服务健康检查（强制刷新，不用缓存）
   ipcMain.handle('ml:health', async () => {
     try {
@@ -683,132 +630,6 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('ml:pickExcelFile', async (_event) => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (!win) return { ok: false, error: '无法获取活动窗口' };
-    const result = await dialog.showOpenDialog(win, {
-      title: '选择训练数据 Excel 文件',
-      filters: [
-        { name: 'Excel 文件', extensions: ['xlsx', 'xls'] },
-        { name: '所有文件', extensions: ['*'] },
-      ],
-      properties: ['openFile'],
-    });
-    if (result.canceled || result.filePaths.length === 0) {
-      return { ok: false, error: '用户取消选择' };
-    }
-    return { ok: true, file_path: result.filePaths[0] };
-  });
-
-  ipcMain.handle('ml:exportTemplate', async (_event, processCode?: string) => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (!win) return { ok: false, error: '无法获取活动窗口' };
-
-    // #4：指定具体工艺时，模板列按该工艺字段字典动态生成；
-    // 默认工艺（空 processCode）保留针状焦内置模板（含示例数据，行为不变）。
-    let exportOpts: {
-      processCode?: string; featureCols?: string[]; labelCols?: string[];
-      colMeta?: Record<string, { cn?: string; unit?: string }>;
-    } | undefined;
-
-    if (processCode) {
-      // 特征列 = process / raw_material 类；标签列 = product / intermediate 类。
-      const db = getDatabase();
-      const rows = db.prepare(
-        'SELECT field_code, field_name, unit, field_category FROM field_dictionary '
-        + 'WHERE (process_code = ? OR process_code IS NULL) ORDER BY field_code'
-      ).all(processCode) as Array<{ field_code: string; field_name: string | null; unit: string | null; field_category: string | null }>;
-
-      const featureCols: string[] = [];
-      const labelCols: string[] = [];
-      const colMeta: Record<string, { cn?: string; unit?: string }> = {};
-      for (const r of rows) {
-        const cat = r.field_category || 'process';
-        if (cat === 'product' || cat === 'intermediate') labelCols.push(r.field_code);
-        else featureCols.push(r.field_code);
-        colMeta[r.field_code] = { cn: r.field_name || r.field_code, unit: r.unit || '' };
-      }
-
-      // 字段字典为空 / 缺特征或目标列 → 报错不导出（用户选定行为）
-      if (featureCols.length === 0 || labelCols.length === 0) {
-        return {
-          ok: false,
-          error: `当前工艺「${processCode}」字段字典缺少可用列（需同时有输入特征字段与预测目标字段，目标=产品/中间产物类）。`
-            + `请先在「工艺组态中心」为该工艺的节点绑定测点后再导出。`,
-        };
-      }
-      exportOpts = { processCode, featureCols, labelCols, colMeta };
-    }
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const dialogResult = await dialog.showSaveDialog(win, {
-      title: '保存训练样本模板',
-      defaultPath: `gongzhice-training-template-${timestamp}.xlsx`,
-      filters: [
-        { name: 'Excel 文件', extensions: ['xlsx'] },
-        { name: '所有文件', extensions: ['*'] },
-      ],
-    });
-    if (dialogResult.canceled || !dialogResult.filePath) {
-      return { ok: false, error: '用户取消保存' };
-    }
-    return mlBridgeService.exportTemplate(dialogResult.filePath, exportOpts);
-  });
-
-  // #18/#25 P4b：池级操作可带工艺上下文（缺省 → needle_coke），ML 监控工艺选择器透传。
-  ipcMain.handle('ml:clearData', async (_event, processCode?: string) => {
-    return mlBridgeService.clearMLData(processCode);
-  });
-
-  ipcMain.handle('ml:trainStatus', async (_event, processCode?: string) => {
-    return mlBridgeService.getTrainStatus(processCode);
-  });
-
-  ipcMain.handle('ml:setSchema', async (_event, featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string) => {
-    // P6-2：携带单调约束（从 field_dictionary.monotonic_json 装配）
-    // G1：携带算法选择（xgboost/random_forest/lightgbm/pls），未指定时 Python 默认 xgboost
-    // P6-5：携带灰箱物理基线配置（仅启用的目标）
-    // P6-6：携带链式多目标开关（前序目标 OOF 预测作为后续目标特征）
-    // P4b：携带工艺代码（按工艺路由引擎束）
-    const result = await mlBridgeService.setSchema(featureCols, labelCols, buildMonotonicMap(featureCols, labelCols), modelType, baselines, chainedTargets, processCode);
-    // ADV-5：schema 变更时写入特征谱系记录（upsert by feature_code）
-    try {
-      const db = getDatabase();
-      const now = new Date().toISOString();
-      const upsertStmt = db.prepare(`
-        INSERT INTO feature_lineage (feature_code, feature_name, source_table, transformation, added_at, model_version_range)
-        VALUES (?, ?, ?, ?, ?, '{"from":"current","to":null}')
-        ON CONFLICT(feature_code) DO UPDATE SET
-          deprecated_at = NULL,
-          source_table = excluded.source_table,
-          transformation = excluded.transformation,
-          model_version_range = '{"from":"current","to":null}',
-          added_at = excluded.added_at
-      `);
-      const deprecateStmt = db.prepare(`
-        UPDATE feature_lineage SET deprecated_at = ? WHERE feature_code = ? AND deprecated_at IS NULL
-      `);
-      // 当前活跃 feature codes
-      const activeCodes = new Set([...featureCols, ...labelCols]);
-      // 标记不再出现的特征为已废弃
-      const existing = db.prepare(`SELECT feature_code FROM feature_lineage WHERE deprecated_at IS NULL`).all() as { feature_code: string }[];
-      for (const row of existing) {
-        if (!activeCodes.has(row.feature_code)) {
-          deprecateStmt.run(now, row.feature_code);
-        }
-      }
-      // upsert 所有当前特征（P6-1：派生列族按后缀归类真实变换，而非笼统 'raw'）
-      for (const col of featureCols) {
-        const cls = classifyFeatureLineage(col);
-        upsertStmt.run(col, col, cls.source_table, cls.transformation, now);
-      }
-      for (const col of labelCols) {
-        upsertStmt.run(col, col, 'schema_label', 'raw', now);
-      }
-    } catch (_e) { /* 谱系写入失败不影响主流程 */ }
-    return result;
-  });
-
   // ADV-5：读取特征谱系记录（按 added_at 升序）
   ipcMain.handle('ml:getFeatureLineage', (_event) => {
     const db = getDatabase();
@@ -850,14 +671,6 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('ml:driftStatus', async (_event, context: Record<string, unknown>, processCode?: string) => {
     return mlBridgeService.driftStatus(context, processCode);
-  });
-
-  ipcMain.handle('ml:trainingVersions', async (_event, processCode?: string) => {
-    return mlBridgeService.trainingVersions(processCode);
-  });
-
-  ipcMain.handle('ml:getVersionSnapshot', async (_event, versionId: number, processCode?: string) => {
-    return mlBridgeService.getVersionSnapshot(versionId, processCode);
   });
 
   // P5-4/G4：主动采样建议。许可证 feature active.sampling 门禁；主进程装配 bounds(safe_range)

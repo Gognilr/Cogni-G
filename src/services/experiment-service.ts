@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { nextBusinessCode } from './business-code-service';
 import { WorkflowActor, workflowService } from './workflow-service';
+import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 
 export type ExperimentStatus = 'draft' | 'in_progress' | 'completed' | 'void';
 
@@ -59,7 +60,32 @@ export interface ExperimentMeasurement {
   source_measurement_type: 'experiment_measurement' | 'task_metric' | 'scaleup_actual' | null;
   source_measurement_id: number | null;
   status: 'valid' | 'void';
+  reviewed_by_user_id: number | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
   created_at: string;
+}
+
+export type ExperimentCandidateType = 'golden_batch_candidate' | 'model_calibration_candidate';
+export type ExperimentCandidateStatus = 'pending' | 'confirmed' | 'rejected';
+
+export interface ExperimentFeedbackCandidate {
+  id: number;
+  experiment_id: number;
+  candidate_type: ExperimentCandidateType;
+  status: ExperimentCandidateStatus;
+  reason: string;
+  created_by_user_id: number | null;
+  created_by_name: string;
+  created_at: string;
+  decided_by_user_id: number | null;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  golden_batch_id: number | null;
+  /** 仅表示“可供训练导出/选择”，绝不自动写入 ML 训练池。 */
+  training_eligible: number;
 }
 
 export interface ExperimentAttachment {
@@ -80,6 +106,7 @@ export interface ExperimentDetail extends ExperimentRecord {
   samples: ExperimentSample[];
   measurements: ExperimentMeasurement[];
   attachments: ExperimentAttachment[];
+  candidates: ExperimentFeedbackCandidate[];
 }
 
 function idOf(value: unknown, name: string): number {
@@ -104,11 +131,6 @@ function textOrNull(value: unknown): string | null {
   if (value == null) return null;
   const text = String(value).trim();
   return text || null;
-}
-
-function assertOwner(record: ExperimentRecord, actor: WorkflowActor): void {
-  if (actor.role === 'admin') return;
-  if (actor.userId == null || record.owner_user_id !== actor.userId) throw new Error('权限不足：仅可访问本人负责的实验记录');
 }
 
 export class ExperimentService {
@@ -147,20 +169,23 @@ export class ExperimentService {
     const db = getDatabase();
     if (actor.role === 'admin') return db.prepare('SELECT * FROM experiment_records ORDER BY created_at DESC, id DESC').all() as ExperimentRecord[];
     if (actor.userId == null) throw new Error('未登录用户不可读取实验记录');
-    return db.prepare('SELECT * FROM experiment_records WHERE owner_user_id = ? ORDER BY created_at DESC, id DESC').all(actor.userId) as ExperimentRecord[];
+    return db.prepare(`SELECT * FROM experiment_records WHERE owner_user_id = ?
+      OR EXISTS (SELECT 1 FROM experiment_assignments a WHERE a.experiment_id = experiment_records.id AND a.user_id = ?)
+      ORDER BY created_at DESC, id DESC`).all(actor.userId, actor.userId) as ExperimentRecord[];
   }
 
   get(idRaw: unknown, actor: WorkflowActor): ExperimentDetail | null {
     const id = idOf(idRaw, 'experimentId');
     const row = getDatabase().prepare('SELECT * FROM experiment_records WHERE id = ?').get(id) as ExperimentRecord | undefined;
     if (!row) return null;
-    assertOwner(row, actor);
+    this.requireAccessible(id, actor);
     const db = getDatabase();
     return {
       ...row,
       samples: db.prepare('SELECT * FROM experiment_samples WHERE experiment_id = ? ORDER BY id').all(id) as ExperimentSample[],
       measurements: db.prepare('SELECT * FROM experiment_measurements WHERE experiment_id = ? ORDER BY measured_at, id').all(id) as ExperimentMeasurement[],
       attachments: db.prepare('SELECT * FROM experiment_attachments WHERE experiment_id = ? ORDER BY created_at, id').all(id) as ExperimentAttachment[],
+      candidates: db.prepare('SELECT * FROM experiment_feedback_candidates WHERE experiment_id = ? ORDER BY created_at DESC, id DESC').all(id) as ExperimentFeedbackCandidate[],
     };
   }
 
@@ -179,6 +204,17 @@ export class ExperimentService {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(experiment.id, sampleCode, parentId, textOrNull(input.batch_code), textOrNull(input.sample_type), textOrNull(input.collected_at), textOrNull(input.collected_by), textOrNull(input.storage_condition));
     return getDatabase().prepare('SELECT * FROM experiment_samples WHERE id = ?').get(Number(result.lastInsertRowid)) as ExperimentSample;
+  }
+
+  assign(experimentIdRaw: unknown, userIdRaw: unknown, userNameRaw: unknown, actor: WorkflowActor): void {
+    if (actor.role !== 'admin') throw new Error('仅管理员可分配实验记录');
+    const experimentId = idOf(experimentIdRaw, 'experimentId');
+    const userId = idOf(userIdRaw, 'userId');
+    const userName = String(userNameRaw || '').trim();
+    if (!userName) throw new Error('被分配用户名称不能为空');
+    this.require(experimentId);
+    getDatabase().prepare(`INSERT INTO experiment_assignments (experiment_id, user_id, user_name, assigned_by_user_id, assigned_by_name)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(experiment_id, user_id) DO NOTHING`).run(experimentId, userId, userName, actor.userId || null, actor.name);
   }
 
   addMeasurement(experimentIdRaw: unknown, input: Record<string, unknown>, actor: WorkflowActor): ExperimentMeasurement {
@@ -218,6 +254,139 @@ export class ExperimentService {
     return getDatabase().prepare('SELECT * FROM experiment_measurements WHERE id = ?').get(Number(result.lastInsertRowid)) as ExperimentMeasurement;
   }
 
+  addAttachment(experimentIdRaw: unknown, input: Record<string, unknown>, actor: WorkflowActor): ExperimentAttachment {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    if (experiment.status === 'completed' || experiment.status === 'void') throw new Error('已完成或作废的实验不可新增附件');
+    const fileName = String(input.file_name || '').trim();
+    const localPath = String(input.local_path || '').trim();
+    const sha = String(input.file_sha256 || '').trim().toLowerCase();
+    const fileSize = finiteOrNull(input.file_size, 'file_size');
+    if (!fileName || !localPath || !/^[a-f0-9]{64}$/.test(sha) || fileSize == null || fileSize < 0 || !Number.isInteger(fileSize)) {
+      throw new Error('附件元数据或 SHA-256 不合法');
+    }
+    const sampleId = optionalId(input.sample_id, 'sample_id');
+    if (sampleId != null) {
+      const sample = getDatabase().prepare('SELECT experiment_id FROM experiment_samples WHERE id = ?').get(sampleId) as { experiment_id: number } | undefined;
+      if (!sample || sample.experiment_id !== experiment.id) throw new Error('附件样品不属于该实验');
+    }
+    const result = getDatabase().prepare(`
+      INSERT INTO experiment_attachments (experiment_id, sample_id, file_name, local_path, file_sha256, mime_type, file_size, attachment_type, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(experiment.id, sampleId, fileName, localPath, sha, textOrNull(input.mime_type), fileSize, textOrNull(input.attachment_type), actor.name);
+    return getDatabase().prepare('SELECT * FROM experiment_attachments WHERE id = ?').get(Number(result.lastInsertRowid)) as ExperimentAttachment;
+  }
+
+  /**
+   * 人工复核是从“原始观测”进入候选回流的必要证据，不等同于实验状态切换。
+   * 只能复核本实验的 valid 测量；复核人和时间被持久化，避免仅靠 UI 勾选。
+   */
+  reviewMeasurement(experimentIdRaw: unknown, measurementIdRaw: unknown, actor: WorkflowActor, note?: string | null): ExperimentMeasurement {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    if (experiment.status === 'void') throw new Error('作废实验不可复核测量');
+    const measurementId = idOf(measurementIdRaw, 'measurementId');
+    const db = getDatabase();
+    const measurement = db.prepare('SELECT * FROM experiment_measurements WHERE id = ?').get(measurementId) as ExperimentMeasurement | undefined;
+    if (!measurement || measurement.experiment_id !== experiment.id) throw new Error('测量不存在或不属于该实验');
+    if (measurement.status !== 'valid') throw new Error('仅有效测量可人工复核');
+    const result = db.prepare(`
+      UPDATE experiment_measurements
+         SET reviewed_by_user_id = ?, reviewed_by_name = ?, reviewed_at = datetime('now'), review_note = ?
+       WHERE id = ? AND status = 'valid'
+    `).run(actor.userId == null ? null : actor.userId, actor.name, textOrNull(note), measurementId);
+    if (result.changes !== 1) throw new Error('测量复核写入失败');
+    return db.prepare('SELECT * FROM experiment_measurements WHERE id = ?').get(measurementId) as ExperimentMeasurement;
+  }
+
+  listCandidates(experimentIdRaw: unknown, actor: WorkflowActor): ExperimentFeedbackCandidate[] {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    return getDatabase().prepare(`
+      SELECT * FROM experiment_feedback_candidates WHERE experiment_id = ? ORDER BY created_at DESC, id DESC
+    `).all(experiment.id) as ExperimentFeedbackCandidate[];
+  }
+
+  /** 已完成且至少一条 valid 测量被人工复核，才允许生成回流候选；候选本身不产生业务副作用。 */
+  createFeedbackCandidate(
+    experimentIdRaw: unknown,
+    candidateTypeRaw: unknown,
+    reasonRaw: unknown,
+    actor: WorkflowActor,
+  ): ExperimentFeedbackCandidate {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    if (experiment.status !== 'completed') throw new Error('仅已完成实验可生成回流候选');
+    const candidateType = String(candidateTypeRaw || '').trim() as ExperimentCandidateType;
+    if (!['golden_batch_candidate', 'model_calibration_candidate'].includes(candidateType)) throw new Error('候选类型不合法');
+    const reason = String(reasonRaw || '').trim();
+    if (!reason) throw new Error('生成回流候选必须填写原因');
+    const db = getDatabase();
+    const reviewed = db.prepare(`
+      SELECT COUNT(*) AS n FROM experiment_measurements
+       WHERE experiment_id = ? AND status = 'valid' AND reviewed_at IS NOT NULL
+         AND reviewed_by_name IS NOT NULL AND TRIM(reviewed_by_name) != ''
+    `).get(experiment.id) as { n: number };
+    if (Number(reviewed.n) < 1) throw new Error('至少一条有效测量经人工复核后才可生成回流候选');
+    const existing = db.prepare(`
+      SELECT id FROM experiment_feedback_candidates WHERE experiment_id = ? AND candidate_type = ?
+    `).get(experiment.id, candidateType) as { id: number } | undefined;
+    if (existing) throw new Error('该实验的同类型回流候选已存在；保留其确认/拒绝结论以避免重复提示');
+    const result = db.prepare(`
+      INSERT INTO experiment_feedback_candidates
+        (experiment_id, candidate_type, status, reason, created_by_user_id, created_by_name)
+      VALUES (?, ?, 'pending', ?, ?, ?)
+    `).run(experiment.id, candidateType, reason, actor.userId == null ? null : actor.userId, actor.name);
+    return db.prepare('SELECT * FROM experiment_feedback_candidates WHERE id = ?').get(Number(result.lastInsertRowid)) as ExperimentFeedbackCandidate;
+  }
+
+  /**
+   * 人工确认/拒绝候选。黄金候选确认时才调用现有 pin；校准候选仅置 training_eligible，
+   * 不写 ML 模型池、不触发训练，避免未验证数据静默进入模型。
+   */
+  decideFeedbackCandidate(
+    candidateIdRaw: unknown,
+    decisionRaw: unknown,
+    noteRaw: unknown,
+    actor: WorkflowActor,
+  ): ExperimentFeedbackCandidate {
+    if (actor.role !== 'admin') throw new Error('仅管理员可确认或拒绝回流候选');
+    const candidateId = idOf(candidateIdRaw, 'candidateId');
+    const decision = String(decisionRaw || '').trim() as 'confirmed' | 'rejected';
+    if (!['confirmed', 'rejected'].includes(decision)) throw new Error('候选决策必须为 confirmed 或 rejected');
+    const note = textOrNull(noteRaw);
+    if (decision === 'rejected' && !note) throw new Error('拒绝回流候选必须填写原因');
+    const db = getDatabase();
+    const candidate = db.prepare('SELECT * FROM experiment_feedback_candidates WHERE id = ?').get(candidateId) as ExperimentFeedbackCandidate | undefined;
+    if (!candidate) throw new Error('回流候选不存在');
+    if (candidate.status !== 'pending') throw new Error('仅 pending 回流候选可确认或拒绝');
+    const experiment = this.require(candidate.experiment_id);
+    if (experiment.status !== 'completed') throw new Error('关联实验不是 completed，不能决策候选');
+    let goldenBatchId: number | null = null;
+    db.transaction(() => {
+      if (decision === 'confirmed' && candidate.candidate_type === 'golden_batch_candidate') {
+        if (experiment.linked_task_id == null) throw new Error('黄金批次候选缺少 linked_task_id，禁止调用黄金批次 pin');
+        const golden = goldenBatchRepository.pin(experiment.linked_task_id, `实验 ${experiment.code} 确认黄金候选`);
+        goldenBatchId = golden.id;
+      }
+      const trainingEligible = decision === 'confirmed' && candidate.candidate_type === 'model_calibration_candidate' ? 1 : 0;
+      workflowService.transition({
+        entityType: 'experiment_feedback_candidate', entityId: candidate.id, action: decision,
+        fromStatus: 'pending', toStatus: decision, actor, note,
+        content: {
+          id: candidate.id, experiment_id: candidate.experiment_id, candidate_type: candidate.candidate_type,
+          linked_task_id: experiment.linked_task_id, training_eligible: trainingEligible,
+        },
+        update: (tx) => {
+          const result = tx.prepare(`
+            UPDATE experiment_feedback_candidates
+               SET status = ?, decided_by_user_id = ?, decided_by_name = ?, decided_at = datetime('now'),
+                   decision_note = ?, golden_batch_id = ?, training_eligible = ?
+             WHERE id = ? AND status = 'pending'
+          `).run(decision, actor.userId == null ? null : actor.userId, actor.name, note, goldenBatchId, trainingEligible, candidate.id);
+          if (result.changes !== 1) throw new Error('回流候选状态已被并发修改');
+        },
+      });
+    })();
+    return db.prepare('SELECT * FROM experiment_feedback_candidates WHERE id = ?').get(candidate.id) as ExperimentFeedbackCandidate;
+  }
+
   transition(experimentIdRaw: unknown, toStatus: ExperimentStatus, actor: WorkflowActor, note?: string | null): ExperimentRecord {
     const experiment = this.requireAccessible(experimentIdRaw, actor);
     const allowed: Record<ExperimentStatus, ExperimentStatus[]> = {
@@ -255,7 +424,11 @@ export class ExperimentService {
 
   private requireAccessible(idRaw: unknown, actor: WorkflowActor): ExperimentRecord {
     const record = this.require(idOf(idRaw, 'experimentId'));
-    assertOwner(record, actor);
+    if (actor.role !== 'admin') {
+      if (actor.userId == null) throw new Error('未登录用户不可访问实验记录');
+      const assigned = getDatabase().prepare('SELECT 1 FROM experiment_assignments WHERE experiment_id = ? AND user_id = ?').get(record.id, actor.userId);
+      if (record.owner_user_id !== actor.userId && !assigned) throw new Error('权限不足：仅可访问本人负责或被分配的实验记录');
+    }
     return record;
   }
 }

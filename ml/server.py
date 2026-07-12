@@ -422,7 +422,14 @@ class MLHandler(BaseHTTPRequestHandler):
                 hyperparam_search = payload.get('hyperparam_search', True)  # P6-3 超参搜索开关
                 baselines    = payload.get('baselines') or {}    # P6-5 灰箱物理基线
                 chained_targets = payload.get('chained_targets', False)  # P6-6 链式多目标
-                result = _te.set_schema(feature_cols, label_cols, model_type, monotonic, hyperparam_search, baselines, chained_targets)
+                validation_mode = payload.get('validation_mode', 'random_kfold')
+                validation_group_field = payload.get('validation_group_field')
+                validation_time_field = payload.get('validation_time_field')
+                validation_folds = payload.get('validation_folds', 5)
+                result = _te.set_schema(
+                    feature_cols, label_cols, model_type, monotonic, hyperparam_search, baselines, chained_targets,
+                    validation_mode, validation_group_field, validation_time_field, validation_folds
+                )
 
             elif self.path == '/reverse_infer':
                 result = _re.infer(payload)
