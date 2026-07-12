@@ -17,7 +17,7 @@
 | M1 | ✅ 2026-07-12（GPT5.6 实现 + Fable 安全评审**通过**） | **表达式引擎函数白名单扩展**：新增 `{t:'fn', name, args[]}` 节点（pow/exp/ln/sqrt/abs/min/max），validate/evaluate/describe/collectFields 四处镜像 + 数值根开关（`root:'number'`）+ 有限数守卫（溢出/定义域→ExprEvalSkip）；前端 expr-free-text-parser 镜像（`^` 算符 + 函数调用语法 + validateStructure 同步）；E2 编辑器遇 fn 节点不崩（只读人语回退，完整编辑在 M5） | GPT5.6 实现 + **Fable 安全评审** | 无 |
 | M2 | ✅ 2026-07-12 | **机理关联式库表 + CRUD**：迁移 **v22 合包**（mechanism_correlations 表 + scaleup_runs.family_tag + distillation_corpus.quality_score/quality_scored_at，一次落齐 M/F/D 全部 DDL + LATEST_PACK_ARTIFACTS 登记）；mechanism-correlation-service（validate 用数值根 + criterion 三态 ratio/range/boolean）+ IPC（读免 token / 写 scaleup.edit）+ 单位归一（求值前走 unit_conversions 到 base）+ 量纲一致性 warning-only（field_type_dimensions） | GPT5.6 | M1 过评审 |
 | M3 | ✅ 2026-07-12 | **内置预设包**：6-8 条经典放大关联式（P/V 恒定、雷诺数保持、传热面积比 A/V、停留时间恒定、叶端速度 πND、Arrhenius 温度敏感性等）作为可编辑种子（builtin=1，幂等 seed，可停用可改阈值；公式与默认阈值清单 = PLAN-实现规格 §M3，Fable 定稿） | GPT5.6（与 M2 同棒） | M2 |
-| M4 | ⬜ | **推演接线**：scaleup run 时逐条评估生效关联式（基准级别 vs 目标级别双上下文）→ 校核结果入 run 持久化 + 可行性报告新章节「机理校核」+ What-if 面板透出（复用 E3 通道样式 hard 红/soft 黄） | GPT5.6 | M2 |
+| M4 | 🔄 | **推演接线**：scaleup run 时逐条评估生效关联式（基准级别 vs 目标级别双上下文）→ 校核结果入 run 持久化 + 可行性报告新章节「机理校核」+ What-if 面板透出（复用 E3 通道样式 hard 红/soft 黄） | GPT5.6 | M2 |
 | M5 | ⬜ | **机理库管理前端**：放大推演中心新「机理校核」Tab（或规则中心并列 Tab，落地时定）；复用 E2 结构化编辑器（补 fn 节点完整编辑）+ W3 自由文本快捷输入；UX 五公约（字段下拉、人语显示、gw-card 容器） | Sonnet | M2（IPC 就位） |
 
 ### F 组 · 反哺飞轮增强（可配置质量评分）
