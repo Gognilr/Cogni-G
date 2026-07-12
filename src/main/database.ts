@@ -11,6 +11,7 @@ import {
   seedSubstanceMolarMass, seedFieldTypeDimensions,
   seedBuiltinCarbonFactors, seedBuiltinCycleTypeDefs,
 } from './db-seeds-platform';
+import { seedBuiltinMechanismCorrelations } from './db-seeds-mechanism';
 import {
   migrateOldTables, finalizeMigrationBaseline,
   MigrationError, LATEST_MIGRATION_VERSION, getMigrationPlan,
@@ -321,6 +322,7 @@ function createAllTables(database: Database.Database): void {
   // 平台缺省参考数据：碳排因子 + 通用周期类型，均按 builtin 幂等补缺，不覆盖用户/行业包数据
   seedBuiltinCarbonFactors(database);
   seedBuiltinCycleTypeDefs(database);
+  seedBuiltinMechanismCorrelations(database);
 
   // 演示图谱拓扑（节点/边，实例数据非行业知识，不进行业包）：仅空库 + 锚点齐备时回填
   seedDemoGraphTopology(database);

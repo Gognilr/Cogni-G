@@ -7878,6 +7878,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM pragma_table_info('hazop_studies') WHERE name='guideword_coverage_json'" },
       21: { drop: 'ALTER TABLE causal_edges DROP COLUMN field_code',
             check: "SELECT 1 FROM pragma_table_info('causal_edges') WHERE name='field_code'" },
+      22: { drop: 'DROP TABLE IF EXISTS mechanism_correlations; ALTER TABLE scaleup_runs DROP COLUMN family_tag; ALTER TABLE scaleup_runs DROP COLUMN mechanism_json; ALTER TABLE distillation_corpus DROP COLUMN quality_score; ALTER TABLE distillation_corpus DROP COLUMN quality_scored_at',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
@@ -10340,6 +10342,66 @@ app.whenReady().then(async () => {
       });
       for (const id of ruleIds) { try { expressionRuleService.delete(id); } catch (_) {} }
       db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field);
+    }
+  }
+
+  // ══ SMM2 V5.4 M2/M3 机理关联式库（全离线、自清理）═══════════════════════
+  section('SMM2 V5.4 M2/M3 机理关联式库');
+  {
+    let mechM2 = null, seedM2 = null;
+    try { mechM2 = require(path.join(R, 'dist/services/mechanism-correlation-service')); } catch (_) { /* skip */ }
+    try { seedM2 = require(path.join(R, 'dist/main/db-seeds-mechanism')); } catch (_) { /* skip */ }
+    if (!mechM2 || !seedM2 || !db) {
+      for (let _i = 0; _i < 9; _i++) skip('SMM2 依赖缺失（mechanism-correlation-service / seed）');
+    } else {
+      const svc = mechM2.mechanismCorrelationService;
+      const stamp = Date.now(); const ids = []; const fields = ['smm2_a_'+stamp, 'smm2_b_'+stamp, 'smm2_kpa_'+stamp];
+      const fieldAst = (code) => ({ t: 'field', code });
+      try {
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[0], 'SMM2压力', 'pressure');
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[1], 'SMM2温度', 'temperature');
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[2], 'SMM2换算压力', 'pressure');
+
+        await t('SMM2-1 v22 合包产物完整（表与四列）', () => {
+          assert(!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'").get(), '机理表应存在');
+          for (const [table, col] of [['scaleup_runs','family_tag'],['scaleup_runs','mechanism_json'],['distillation_corpus','quality_score'],['distillation_corpus','quality_scored_at']]) assert(!!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(col), table+'.'+col+' 应存在');
+        });
+        await t('SMM2-2 CRUD 与未绑占位符启用闸', () => {
+          let blocked = false; try { svc.save({ name: 'SMM2占位_'+stamp, expr: fieldAst('$x'), binding_json: '{}', enabled: 1 }); } catch (e) { blocked = /未完成绑定/.test(e.message); }
+          assert(blocked, '未绑占位符不得启用');
+          const row = svc.save({ name: 'SMM2关联_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), enabled: 1, deviation_pct: 10 }); ids.push(row.id);
+          assert(svc.list().some(x => x.id === row.id), '保存后应可列表读取');
+          assert(svc.delete(row.id), '删除应成功'); ids.pop();
+        });
+        const ratio = svc.save({ name: 'SMM2比值_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), criterion_type: 'ratio', deviation_pct: 10, enabled: 1 }); ids.push(ratio.id);
+        const range = svc.save({ name: 'SMM2范围_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), criterion_type: 'range', range_lo: 8, range_hi: 12, enabled: 1 }); ids.push(range.id);
+        const bool = svc.save({ name: 'SMM2布尔_'+stamp, expr: {t:'bin',op:'>',l:fieldAst('$x'),r:{t:'const',v:0}}, binding_json: JSON.stringify({'$x':fields[0]}), criterion_type: 'boolean', enabled: 1 }); ids.push(bool.id);
+        await t('SMM2-3 ratio/range/boolean 三态判定与零基准 skip', () => {
+          assert(svc.evaluateCorrelation(ratio, {[fields[0]]:100}, {[fields[0]]:105}).passed === true, 'ratio 应通过');
+          assert(svc.evaluateCorrelation(range, {[fields[0]]:5}, {[fields[0]]:10}).passed === true, 'range 应通过');
+          assert(svc.evaluateCorrelation(bool, {[fields[0]]:1}, {[fields[0]]:-1}).passed === false, 'boolean 应按目标值判定');
+          const zero = svc.evaluateCorrelation(ratio, {[fields[0]]:0}, {[fields[0]]:1}); assert(zero.skipped && /基准值过小/.test(zero.warning), '零基准必须 loud skip');
+        });
+        await t('SMM2-4 unit_conversions 归一参与求值', () => {
+          const unitRow = svc.save({ name: 'SMM2单位_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[2]}), criterion_type:'ratio', deviation_pct:1, enabled:1 }); ids.push(unitRow.id);
+          const got = svc.evaluateCorrelation(unitRow, {[fields[2]]:{value:100,unit:'kpa'}}, {[fields[2]]:{value:0.1,unit:'mpa'}});
+          assert(got.passed === true && Math.abs(got.basis_value-got.target_value)<1e-9, 'kPa 与 MPa 应先归一再比较');
+        });
+        await t('SMM2-5 量纲不一致只告警不阻断求值', () => {
+          const row = svc.save({ name:'SMM2量纲_'+stamp, expr:{t:'bin',op:'+',l:fieldAst('$a'),r:fieldAst('$b')}, binding_json:JSON.stringify({'$a':fields[0],'$b':fields[1]}), criterion_type:'range', range_lo:0, range_hi:1000, enabled:1 }); ids.push(row.id);
+          const got = svc.evaluateCorrelation(row, {[fields[0]]:1,[fields[1]]:2}, {[fields[0]]:1,[fields[1]]:2}); assert(got.passed === true && got.warnings.length > 0, '量纲不一致应 warning-only');
+        });
+        await t('SMM2-6 M3 种子幂等、默认停用与 reset 不动用户行', () => {
+          seedM2.seedBuiltinMechanismCorrelations(db); const before = db.prepare("SELECT COUNT(*) n FROM mechanism_correlations WHERE builtin=1 AND pack_id='builtin'").get().n;
+          seedM2.seedBuiltinMechanismCorrelations(db); assertEq(db.prepare("SELECT COUNT(*) n FROM mechanism_correlations WHERE builtin=1 AND pack_id='builtin'").get().n, before, '重复 seed 不得重复');
+          assertEq(db.prepare("SELECT COUNT(*) n FROM mechanism_correlations WHERE builtin=1 AND pack_id='builtin' AND enabled=0").get().n, 7, '七条预设出厂默认停用');
+          const user = svc.save({name:'SMM2用户_'+stamp,expr:fieldAst(fields[0]),criterion_type:'range',range_lo:0,enabled:0}); ids.push(user.id);
+          assertEq(svc.resetBuiltins(), 7, 'reset 应恢复七条预设'); assert(!!db.prepare('SELECT 1 FROM mechanism_correlations WHERE id=?').get(user.id), 'reset 不得删除用户自建行');
+        });
+      } finally {
+        for (const id of ids) { try { svc.delete(id); } catch (_) {} }
+        for (const code of fields) { try { db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(code); } catch (_) {} }
+      }
     }
   }
 

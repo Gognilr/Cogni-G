@@ -15,6 +15,7 @@ import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
+import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -40,6 +41,33 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
       return ipcErr('CAPABILITY_REQUIRED', (e as Error).message);
     }
   }
+
+  /** V5.4 M2：机理关联式库（读取免 token，写复用 scaleup.edit）。 */
+  ipcMain.handle('mechanism:list', (_event, processCode?: unknown) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    try { return ipcOk(mechanismCorrelationService.list(typeof processCode === 'string' ? processCode : undefined)); }
+    catch (e) { return ipcErr('LIST_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('mechanism:save', (_event, params: unknown, token?: string) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const authErr = requireScaleupToken(token); if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    try { return ipcOk(mechanismCorrelationService.save(params as Record<string, unknown>)); }
+    catch (e) { return ipcErr('SAVE_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('mechanism:delete', (_event, id: unknown, token?: string) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const authErr = requireScaleupToken(token); if (authErr) return authErr;
+    const parsed = parseInt(String(id), 10); if (!isFinite(parsed)) return ipcErr('INVALID_PARAM', 'id 不合法');
+    try { return ipcOk(mechanismCorrelationService.delete(parsed)); }
+    catch (e) { return ipcErr('DELETE_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('mechanism:resetBuiltins', (_event, token?: string) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const authErr = requireScaleupToken(token); if (authErr) return authErr;
+    try { return ipcOk({ restored: mechanismCorrelationService.resetBuiltins() }); }
+    catch (e) { return ipcErr('RESET_FAILED', (e as Error).message); }
+  });
 
   /** B1：放大项目列表（只读，免 token） */
   ipcMain.handle('scaleup:listProjects', () => {
