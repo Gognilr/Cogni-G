@@ -12,11 +12,18 @@ def _lhs_unit(np, n_samples, n_dims, rng):
     return out
 
 
-def _expected_improvement(np, mu, sigma, y_best, sp_stats=None, xi=0.01):
-    """EI（最小化方向）：改进 = y_best − μ − xi；EI = imp·Φ(z) + σ·φ(z)。
-    GP 用于"朝质量目标进步最快"——以历史最优 y_best 为基准找期望改进最大的工况。"""
-    sigma = np.maximum(np.asarray(sigma, dtype=float), 1e-9)
-    imp = y_best - np.asarray(mu, dtype=float) - xi
+def _expected_improvement(np, mu, sigma, y_best, sp_stats=None, xi=0.01, sense='minimize'):
+    """返回指定优化方向的 Expected Improvement。
+
+    minimize：改进 = y_best - mu - xi；maximize：改进 = mu - y_best - xi。
+    ``sense`` 缺省为 minimize，以兼容主动采样独立入口的历史语义；DOE
+    战役会显式传入其 objective_sense。
+    """
+    raw_sigma = np.asarray(sigma, dtype=float)
+    zero_sigma = raw_sigma <= 1e-9
+    sigma = np.maximum(raw_sigma, 1e-9)
+    mu = np.asarray(mu, dtype=float)
+    imp = (mu - y_best - xi) if sense == 'maximize' else (y_best - mu - xi)
     z = imp / sigma
     if sp_stats is not None:
         cdf = sp_stats.norm.cdf(z); pdf = sp_stats.norm.pdf(z)
@@ -24,7 +31,7 @@ def _expected_improvement(np, mu, sigma, y_best, sp_stats=None, xi=0.01):
         cdf = 0.5 * (1.0 + np.vectorize(math.erf)(z / math.sqrt(2.0)))
         pdf = np.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
     ei = imp * cdf + sigma * pdf
-    ei[sigma < 1e-9] = 0.0
+    ei[zero_sigma] = 0.0
     return ei
 
 
@@ -41,6 +48,8 @@ def _suggest_sampling_handler(engine, payload):
     bounds = payload.get('bounds') or {}      # {field:[lo,hi]} 安全操作区间
     limits = payload.get('limits') or {}      # {field:[lo,hi]} 物理极值（越界剔除）
     acquisition = payload.get('acquisition', 'auto')  # ei | explore | auto
+    # 独立主动采样入口延续旧版固定最小化语义；DOE 战役显式透传 maximize/minimize。
+    sense = 'maximize' if payload.get('sense') == 'maximize' else 'minimize'
     top_k = int(payload.get('top_k', 5) or 5)
     target = payload.get('target')            # 主质量目标（缺省取第一个）
     feature_cols = list(engine._feature_cols)
@@ -125,8 +134,10 @@ def _suggest_sampling_handler(engine, payload):
                         if acquisition == 'explore':
                             scores = gp_sigma.copy(); acq_used = 'explore'
                         else:
-                            y_best = float(np.min(yh))   # 最小化方向（朝更优质量进步）
-                            scores = _expected_improvement(np, gp_mu, gp_sigma, y_best, sp_stats)
+                            y_best = float(np.max(yh)) if sense == 'maximize' else float(np.min(yh))
+                            scores = _expected_improvement(
+                                np, gp_mu, gp_sigma, y_best, sp_stats=sp_stats, sense=sense
+                            )
                             acq_used = 'ei'
             except Exception as _ge:
                 print(f'[P5-4] GP 评分失败，回退区间+OOD: {_ge}')

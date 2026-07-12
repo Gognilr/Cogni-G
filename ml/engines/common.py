@@ -5,8 +5,17 @@ import os
 import time
 
 # 模型目录：engines/ 上一级 = ml/（与拆分前 server.py 同目录语义一致；
-# PyInstaller 冻结模式下 dirname(dirname(__file__)) 同样解析到解包根目录）
-ML_MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'models')
+# PyInstaller 冻结模式下 dirname(dirname(__file__)) 同样解析到解包根目录）。
+#
+# M5：在线回归不能污染已部署模型。测试启动 ML 服务前可设置 ML_MODEL_DIR
+# 到一个新建的临时目录；未设置或只含空白时严格保持历史默认 ml/models。
+# 该常量是训练、载入和服务初始化的唯一目录来源，禁止各引擎自行读取该环境变量，
+# 否则同一进程可能发生“训练写临时目录、载入读生产目录”的静默错配。
+_DEFAULT_ML_MODEL_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'models'
+)
+_configured_model_dir = os.environ.get('ML_MODEL_DIR', '').strip()
+ML_MODEL_DIR = os.path.abspath(os.path.expanduser(_configured_model_dir or _DEFAULT_ML_MODEL_DIR))
 os.makedirs(ML_MODEL_DIR, exist_ok=True)
 
 # ─────────────────────────────────────────────

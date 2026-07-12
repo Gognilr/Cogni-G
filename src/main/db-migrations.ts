@@ -500,6 +500,160 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       addIfMissing('distillation_corpus', 'quality_scored_at', 'quality_scored_at TEXT');
     },
   },
+  {
+    version: 23,
+    label: 'V5.5 W1/W3/E1/R1 工作流、HAZOP、实验记录与运行清单底座',
+    statements: [
+      // 任何研究级状态变化都必须在同一事务内写入此表；不能以 UI 状态替代可审计的事实记录。
+      `CREATE TABLE IF NOT EXISTS workflow_action_logs (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_type        TEXT NOT NULL,
+        entity_id          INTEGER NOT NULL,
+        action             TEXT NOT NULL,
+        from_status        TEXT,
+        to_status          TEXT NOT NULL,
+        actor_user_id      INTEGER,
+        actor_name         TEXT NOT NULL,
+        actor_role         TEXT,
+        note               TEXT,
+        content_sha256     TEXT,
+        created_at         TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_workflow_action_logs_entity
+         ON workflow_action_logs(entity_type, entity_id, created_at, id)`,
+      `CREATE INDEX IF NOT EXISTS idx_workflow_action_logs_actor
+         ON workflow_action_logs(actor_user_id, created_at, id)`,
+      // E1：轻量 ELN/LIMS 连接层。附件仅保存元数据、路径和 hash，禁止把二进制大文件塞进 SQLite。
+      `CREATE TABLE IF NOT EXISTS experiment_records (
+        id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+        code                   TEXT NOT NULL UNIQUE,
+        title                  TEXT NOT NULL,
+        process_code           TEXT NOT NULL,
+        status                 TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'in_progress', 'completed', 'void')),
+        owner_user_id          INTEGER,
+        owner_name             TEXT,
+        linked_task_id         INTEGER,
+        linked_doe_campaign_id INTEGER,
+        linked_doe_run_id      INTEGER,
+        linked_scaleup_run_id  INTEGER,
+        linked_batch_code      TEXT,
+        protocol_name          TEXT,
+        protocol_version       TEXT,
+        started_at             TEXT,
+        completed_at           TEXT,
+        void_reason            TEXT,
+        created_at             TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at             TEXT,
+        FOREIGN KEY (linked_task_id) REFERENCES analysis_tasks(id),
+        FOREIGN KEY (linked_doe_campaign_id) REFERENCES doe_campaigns(id),
+        FOREIGN KEY (linked_doe_run_id) REFERENCES doe_runs(id),
+        FOREIGN KEY (linked_scaleup_run_id) REFERENCES scaleup_runs(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_records_scope ON experiment_records(process_code, status, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_records_owner ON experiment_records(owner_user_id, status, created_at)`,
+      `CREATE TABLE IF NOT EXISTS experiment_samples (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        experiment_id     INTEGER NOT NULL,
+        sample_code       TEXT NOT NULL UNIQUE,
+        parent_sample_id  INTEGER,
+        batch_code        TEXT,
+        sample_type       TEXT,
+        collected_at      TEXT,
+        collected_by      TEXT,
+        storage_condition TEXT,
+        status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'consumed', 'void')),
+        created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (experiment_id) REFERENCES experiment_records(id),
+        FOREIGN KEY (parent_sample_id) REFERENCES experiment_samples(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_samples_experiment ON experiment_samples(experiment_id, status, created_at)`,
+      `CREATE TABLE IF NOT EXISTS experiment_measurements (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        experiment_id         INTEGER NOT NULL,
+        sample_id             INTEGER,
+        field_code            TEXT NOT NULL,
+        value_number          REAL,
+        value_text            TEXT,
+        unit                  TEXT,
+        method_code           TEXT,
+        method_version        TEXT,
+        instrument_code       TEXT,
+        reagent_lot           TEXT,
+        measured_at           TEXT,
+        measured_by_user_id   INTEGER,
+        measured_by_name      TEXT,
+        source_task_id        INTEGER,
+        source_measurement_type TEXT,
+        source_measurement_id INTEGER,
+        status                TEXT NOT NULL DEFAULT 'valid' CHECK (status IN ('valid', 'void')),
+        created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK (value_number IS NOT NULL OR value_text IS NOT NULL),
+        FOREIGN KEY (experiment_id) REFERENCES experiment_records(id),
+        FOREIGN KEY (sample_id) REFERENCES experiment_samples(id),
+        FOREIGN KEY (source_task_id) REFERENCES analysis_tasks(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_measurements_record ON experiment_measurements(experiment_id, status, measured_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_measurements_sample ON experiment_measurements(sample_id, field_code)`,
+      `CREATE TABLE IF NOT EXISTS experiment_attachments (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        experiment_id   INTEGER NOT NULL,
+        sample_id       INTEGER,
+        file_name       TEXT NOT NULL,
+        local_path      TEXT NOT NULL,
+        file_sha256     TEXT NOT NULL,
+        mime_type       TEXT,
+        file_size       INTEGER,
+        attachment_type TEXT,
+        created_by      TEXT,
+        created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (experiment_id) REFERENCES experiment_records(id),
+        FOREIGN KEY (sample_id) REFERENCES experiment_samples(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_attachments_record ON experiment_attachments(experiment_id, created_at)`,
+      // R1：多态实体不可用普通 FK 表达，因此用 entity_type/entity_id + 唯一约束防止同一运行重复签封。
+      `CREATE TABLE IF NOT EXISTS decision_run_manifests (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_type           TEXT NOT NULL,
+        entity_id             INTEGER NOT NULL,
+        task_id               INTEGER,
+        input_snapshot_sha256 TEXT NOT NULL,
+        model_version         TEXT,
+        model_pool_sha256     TEXT,
+        graph_snapshot_id     INTEGER,
+        graph_sha256          TEXT,
+        rule_set_sha256       TEXT,
+        unit_set_sha256       TEXT,
+        settings_json         TEXT NOT NULL,
+        algorithm_version     TEXT,
+        manifest_sha256       TEXT NOT NULL,
+        source_manifest_id    INTEGER,
+        created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(entity_type, entity_id),
+        FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+        FOREIGN KEY (graph_snapshot_id) REFERENCES graph_snapshots(id),
+        FOREIGN KEY (source_manifest_id) REFERENCES decision_run_manifests(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_decision_run_manifests_task ON decision_run_manifests(task_id, created_at)`,
+    ],
+    run: (db) => {
+      const addIfMissing = (table: string, column: string, ddl: string): void => {
+        const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+        if (!tableExists) return;
+        const exists = db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column);
+        if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+      };
+      addIfMissing('hazop_studies', 'version_no', 'version_no INTEGER NOT NULL DEFAULT 1');
+      addIfMissing('hazop_studies', 'parent_study_id', 'parent_study_id INTEGER');
+      addIfMissing('hazop_studies', 'approved_by_user_id', 'approved_by_user_id INTEGER');
+      addIfMissing('hazop_studies', 'approved_by_name', 'approved_by_name TEXT');
+      addIfMissing('hazop_studies', 'approved_at', 'approved_at TEXT');
+      addIfMissing('hazop_studies', 'content_sha256', 'content_sha256 TEXT');
+      addIfMissing('hazop_rows', 'reviewed_by_user_id', 'reviewed_by_user_id INTEGER');
+      addIfMissing('hazop_rows', 'reviewed_by_name', 'reviewed_by_name TEXT');
+      addIfMissing('hazop_rows', 'reviewed_at', 'reviewed_at TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_hazop_studies_status ON hazop_studies(status, created_at, id)');
+    },
+  },
 ];
 
 /**
@@ -564,6 +718,7 @@ const POST_MIGRATION_SENTINEL_TABLES = [
   'analysis_tasks', 'recommendations', 'field_classification', 'app_settings', 'audit_logs',
   'cp_graph_nodes', 'cp_graph_node_metrics', 'decision_snapshots',
   'moc_requests', 'doe_campaigns', // v13 / v10：证版本化迁移确已落地
+  'workflow_action_logs', 'experiment_records', 'decision_run_manifests', // v23：工作流/实验/复现底座
 ];
 
 /**

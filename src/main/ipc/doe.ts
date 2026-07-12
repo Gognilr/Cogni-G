@@ -5,8 +5,7 @@ import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
 import { doeService } from '../../services/doe-service';
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerDoeHandlers(_ctx: IpcContext): void {
+export function registerDoeHandlers(ctx: IpcContext): void {
   // V5.2 C2：DOE 整页是版本档位卖点（旗舰）。服务层硬阻断——演示态（无证）放行以保持 V5.1「全显可用」，
   // 持有效/宽限期许可证但未含 'doe' 键则挡下（堵"破解 UI/直调 IPC 白嫖旗舰功能"，审计风险 #2）。
   // 读写全部 handler 一律先过此门（整页级授权），再走 doe.edit 密码令牌（写）与参数校验。
@@ -95,5 +94,38 @@ export function registerDoeHandlers(_ctx: IpcContext): void {
     if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
     try { return ipcOk(doeService.convergence(cid)); }
     catch (e) { return ipcErr('CONVERGENCE_FAILED', (e as Error).message); }
+  });
+
+  ipcMain.handle('doe:completeCampaign', (_event, campaignId: unknown, note?: unknown, token?: string) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
+    const authErr = requireDoeToken(token);
+    if (authErr) return authErr;
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    try {
+      const user = ctx.currentUser();
+      return ipcOk(doeService.completeCampaign(cid, { userId: user.id, name: user.display_name || user.username, role: user.role }, note == null ? null : String(note)));
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      return ipcErr(err.code || 'COMPLETE_FAILED', err.message);
+    }
+  });
+
+  ipcMain.handle('doe:reopenCampaign', (_event, campaignId: unknown, note?: unknown, token?: string) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
+    const authErr = requireDoeToken(token);
+    if (authErr) return authErr;
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    try {
+      const user = ctx.currentUser();
+      return ipcOk(doeService.reopenCampaign(cid, { userId: user.id, name: user.display_name || user.username, role: user.role }, note == null ? null : String(note)));
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      return ipcErr(err.code || 'REOPEN_FAILED', err.message);
+    }
   });
 }

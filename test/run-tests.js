@@ -7880,6 +7880,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM pragma_table_info('causal_edges') WHERE name='field_code'" },
       22: { drop: 'DROP TABLE IF EXISTS mechanism_correlations; ALTER TABLE scaleup_runs DROP COLUMN family_tag; ALTER TABLE scaleup_runs DROP COLUMN mechanism_json; ALTER TABLE distillation_corpus DROP COLUMN quality_score; ALTER TABLE distillation_corpus DROP COLUMN quality_scored_at',
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'" },
+      23: { drop: 'DROP TABLE IF EXISTS workflow_action_logs; DROP TABLE IF EXISTS experiment_attachments; DROP TABLE IF EXISTS experiment_measurements; DROP TABLE IF EXISTS experiment_samples; DROP TABLE IF EXISTS experiment_records; DROP TABLE IF EXISTS decision_run_manifests; ALTER TABLE hazop_rows DROP COLUMN reviewed_by_user_id; ALTER TABLE hazop_rows DROP COLUMN reviewed_by_name; ALTER TABLE hazop_rows DROP COLUMN reviewed_at; ALTER TABLE hazop_studies DROP COLUMN version_no; ALTER TABLE hazop_studies DROP COLUMN parent_study_id; ALTER TABLE hazop_studies DROP COLUMN approved_by_user_id; ALTER TABLE hazop_studies DROP COLUMN approved_by_name; ALTER TABLE hazop_studies DROP COLUMN approved_at; ALTER TABLE hazop_studies DROP COLUMN content_sha256',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_records'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');

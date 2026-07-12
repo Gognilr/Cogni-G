@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { nextBusinessCode } from './business-code-service';
 import { settingsRepository } from '../repositories/settings-repository';
+import { stableContentSha256, WorkflowActor, workflowService } from './workflow-service';
 
 // ── V5.0 V5-1 · HAZOP 辅助分析 ─────────────────────────────────────────────
 // 定位：选装置区 → 按图谱/规则自动生成 HAZOP 分析底稿（节点×参数×引导词矩阵），
@@ -16,6 +17,12 @@ export interface HazopStudy {
   status: string;
   created_at: string;
   guideword_coverage_json?: string | null;
+  version_no?: number;
+  parent_study_id?: number | null;
+  approved_by_user_id?: number | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  content_sha256?: string | null;
 }
 
 export interface HazopRow {
@@ -31,6 +38,9 @@ export interface HazopRow {
   recommendation: string | null;
   risk_rank: string | null;
   ai_prefilled: number;
+  reviewed_by_user_id?: number | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
   updated_at: string;
 }
 
@@ -41,6 +51,8 @@ export interface HazopRowPatch {
   recommendation?: string | null;
   risk_rank?: string | null;
 }
+
+export type HazopWorkflowAction = 'submit_review' | 'complete_review' | 'approve' | 'return_to_draft';
 
 export type HazopParamKind = 'temperature' | 'pressure' | 'differential_pressure' | 'level' | 'flow' | 'composition';
 export type HazopGuideword = 'no' | 'more' | 'less' | 'as well as' | 'part of' | 'reverse' | 'other than';
@@ -251,12 +263,19 @@ export class HazopService {
     return result;
   }
 
-  updateRow(rowId: number, patch: HazopRowPatch): { id: number } {
+  updateRow(rowId: number, patch: HazopRowPatch, actor?: WorkflowActor): { id: number } {
     const rid = parseInt(String(rowId), 10);
     if (!Number.isFinite(rid) || rid <= 0) throw new Error('rowId 不合法');
     const db = getDatabase();
     const existing = db.prepare('SELECT * FROM hazop_rows WHERE id = ?').get(rid) as HazopRow | undefined;
     if (!existing) throw new Error('HAZOP 行不存在');
+    const study = db.prepare('SELECT status FROM hazop_studies WHERE id = ?').get(existing.study_id) as { status: string } | undefined;
+    if (!study) throw new Error('HAZOP 研究不存在');
+    if (study.status === 'approved') {
+      const err = new Error('已批准的 HAZOP 研究不可直接编辑，请复制为新研究版本') as Error & { code?: string };
+      err.code = 'IMMUTABLE_APPROVED';
+      throw err;
+    }
 
     const cols: string[] = [];
     const vals: unknown[] = [];
@@ -269,11 +288,78 @@ export class HazopService {
     }
     // 专家改后置 ai_prefilled=0（留痕"人已复核"）
     cols.push('ai_prefilled = 0');
+    if (actor) {
+      cols.push('reviewed_by_user_id = ?');
+      vals.push(actor.userId == null ? null : actor.userId);
+      cols.push('reviewed_by_name = ?');
+      vals.push(String(actor.name || '').trim() || '系统');
+      cols.push('reviewed_at = ?');
+      vals.push(new Date().toISOString());
+    }
     cols.push(`updated_at = ?`);
     vals.push(new Date().toISOString());
     vals.push(rid);
     db.prepare(`UPDATE hazop_rows SET ${cols.join(', ')} WHERE id = ?`).run(...vals);
     return { id: rid };
+  }
+
+  /**
+   * HAZOP 研究级状态机。批准前必须每行均由人工复核；批准时以完整研究内容计算 hash 并与动作日志原子绑定。
+   */
+  transitionStudy(studyIdRaw: unknown, action: HazopWorkflowAction, actor: WorkflowActor, note?: string | null): HazopStudy {
+    const studyId = parseInt(String(studyIdRaw), 10);
+    if (!Number.isFinite(studyId) || studyId <= 0) throw new Error('studyId 不合法');
+    const study = this.getStudy(studyId);
+    if (!study) throw new Error('HAZOP 研究不存在');
+    const transitions: Record<HazopWorkflowAction, { from: string[]; to: string }> = {
+      submit_review: { from: ['draft'], to: 'in_review' },
+      complete_review: { from: ['in_review'], to: 'reviewed' },
+      approve: { from: ['reviewed'], to: 'approved' },
+      return_to_draft: { from: ['in_review', 'reviewed'], to: 'draft' },
+    };
+    const rule = transitions[action];
+    if (!rule || !rule.from.includes(study.status)) {
+      const err = new Error(`非法 HAZOP 状态跳转：${study.status} → ${action}`) as Error & { code?: string };
+      err.code = 'BAD_STATE';
+      throw err;
+    }
+    if ((action === 'complete_review' || action === 'approve') && study.rows.some(row => !row.reviewed_at || !row.reviewed_by_name)) {
+      const err = new Error('尚有 HAZOP 行未由人工复核，不能进入下一状态') as Error & { code?: string };
+      err.code = 'REVIEW_INCOMPLETE';
+      throw err;
+    }
+    const content = {
+      id: study.id, code: study.code, title: study.title, process_code: study.process_code,
+      area_code: study.area_code, version_no: study.version_no || 1,
+      guideword_coverage_json: study.guideword_coverage_json || null,
+      rows: study.rows.map(row => ({
+        id: row.id, node_code: row.node_code, parameter: row.parameter, guideword: row.guideword,
+        deviation: row.deviation, causes: row.causes, consequences: row.consequences,
+        safeguards: row.safeguards, recommendation: row.recommendation, risk_rank: row.risk_rank,
+        reviewed_by_user_id: row.reviewed_by_user_id || null, reviewed_by_name: row.reviewed_by_name || null,
+        reviewed_at: row.reviewed_at || null,
+      })),
+    };
+    workflowService.transition({
+      entityType: 'hazop_study', entityId: studyId, action,
+      fromStatus: study.status, toStatus: rule.to, actor, note: note == null ? null : String(note), content,
+      update: (db) => {
+        if (action === 'approve') {
+          const result = db.prepare(`
+            UPDATE hazop_studies
+               SET status = ?, approved_by_user_id = ?, approved_by_name = ?, approved_at = datetime('now'),
+                   content_sha256 = ?
+             WHERE id = ? AND status = ?
+          `).run(rule.to, actor.userId == null ? null : actor.userId, actor.name, stableContentSha256(content), studyId, study.status);
+          if (result.changes !== 1) throw new Error('HAZOP 状态已被并发修改');
+          return;
+        }
+        const result = db.prepare('UPDATE hazop_studies SET status = ? WHERE id = ? AND status = ?')
+          .run(rule.to, studyId, study.status);
+        if (result.changes !== 1) throw new Error('HAZOP 状态已被并发修改');
+      },
+    });
+    return this.getStudy(studyId)!;
   }
 
   listStudies(): Array<HazopStudy & { row_count: number; reviewed_count: number }> {

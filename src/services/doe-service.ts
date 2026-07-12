@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { nextBusinessCode } from './business-code-service';
+import { WorkflowActor, workflowService } from './workflow-service';
 
 type Acquisition = 'ei' | 'explore' | 'auto';
 type Sense = 'maximize' | 'minimize';
@@ -117,6 +118,7 @@ export class DoeService {
       top_k: k,
       target: campaign.objective,
       process_code: campaign.process_code,
+      sense: campaign.sense,
     });
     if (!res.ok) {
       const err = new Error(res.error || 'DOE 推荐失败');
@@ -140,7 +142,9 @@ export class DoeService {
       fallback_reason: res.fallback_reason || null,
       target: res.target || campaign.objective,
       n_candidates: res.n_candidates ?? null,
-      strategy: suggestions.length > 1 ? 'qei_virtual_batch_decorrelated' : 'single_ei',
+      // 当前 ML 端是将独立候选按 acquisition 分数排序，并非联合 qEI 优化。
+      // 用真实策略名保存，避免把相关性未建模的 Top-K 误呈现成批量贝叶斯优化。
+      strategy: suggestions.length > 1 ? 'ei_topk' : 'single_ei',
       convergence: this.convergenceHint(maxScore),
     });
   }
@@ -184,6 +188,7 @@ export class DoeService {
     if (!run) throw new Error('DOE 轮次不存在');
     if (run.status === 'done') throw new Error('该轮次已回录结果');
     const campaign = this.requireCampaign(run.campaign_id);
+    if (campaign.status !== 'active') throw new Error('已完成的 DOE 战役不可继续回录结果；如确需补录请由管理员重新打开');
     const out: Record<string, number> = {};
     for (const [k, v] of Object.entries(resultJson || {})) {
       const n = finiteNumber(v);
@@ -196,6 +201,43 @@ export class DoeService {
        WHERE id = ?
     `).run(JSON.stringify(out), note ? String(note) : null, runId);
     return { id: runId };
+  }
+
+  completeCampaign(campaignIdRaw: unknown, actor: WorkflowActor, note?: string | null): DoeCampaign {
+    const campaign = this.requireCampaign(parseInt(String(campaignIdRaw), 10));
+    if (campaign.status !== 'active') throw new Error('仅 active DOE 战役可以收官');
+    const db = getDatabase();
+    const done = db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id = ? AND status = 'done'")
+      .get(campaign.id) as { n: number };
+    const suggested = db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id = ? AND status = 'suggested'")
+      .get(campaign.id) as { n: number };
+    if (Number(done.n) < 1) throw new Error('DOE 战役至少需要一条已完成轮次才可收官');
+    if (Number(suggested.n) > 0) throw new Error('仍有建议轮次未处理，请先回录结果或明确取消后再收官');
+    workflowService.transition({
+      entityType: 'doe_campaign', entityId: campaign.id, action: 'complete',
+      fromStatus: 'active', toStatus: 'completed', actor, note: note == null ? null : String(note),
+      content: { id: campaign.id, code: campaign.code, objective: campaign.objective, sense: campaign.sense, done_runs: Number(done.n) },
+      update: (txDb) => {
+        const result = txDb.prepare("UPDATE doe_campaigns SET status = 'completed' WHERE id = ? AND status = 'active'").run(campaign.id);
+        if (result.changes !== 1) throw new Error('DOE 战役状态已被并发修改');
+      },
+    });
+    return this.requireCampaign(campaign.id);
+  }
+
+  reopenCampaign(campaignIdRaw: unknown, actor: WorkflowActor, note?: string | null): DoeCampaign {
+    const campaign = this.requireCampaign(parseInt(String(campaignIdRaw), 10));
+    if (campaign.status !== 'completed') throw new Error('仅 completed DOE 战役可以重新打开');
+    workflowService.transition({
+      entityType: 'doe_campaign', entityId: campaign.id, action: 'reopen',
+      fromStatus: 'completed', toStatus: 'active', actor, note: note == null ? null : String(note),
+      content: { id: campaign.id, code: campaign.code, objective: campaign.objective, sense: campaign.sense },
+      update: (txDb) => {
+        const result = txDb.prepare("UPDATE doe_campaigns SET status = 'active' WHERE id = ? AND status = 'completed'").run(campaign.id);
+        if (result.changes !== 1) throw new Error('DOE 战役状态已被并发修改');
+      },
+    });
+    return this.requireCampaign(campaign.id);
   }
 
   convergence(campaignId: number): { rounds: Array<{ round: number; best: number | null; values: number[]; acquisitions: string[] }>; should_stop: boolean; stop_reason: string | null } {

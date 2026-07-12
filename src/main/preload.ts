@@ -607,6 +607,16 @@ contextBridge.exposeInMainWorld('api', {
     suggestNext:    (campaignId: number, acq?: string, topK?: number, token?: string) => ipcRenderer.invoke('doe:suggestNext', campaignId, acq, topK, token),
     recordResult:   (runId: number, result: unknown, note?: string, token?: string)   => ipcRenderer.invoke('doe:recordResult', runId, result, note, token),
     convergence:    (campaignId: number)                                             => ipcRenderer.invoke('doe:convergence', campaignId),
+    completeCampaign: (campaignId: number, note?: string, token?: string)             => ipcRenderer.invoke('doe:completeCampaign', campaignId, note, token),
+    reopenCampaign: (campaignId: number, note?: string, token?: string)               => ipcRenderer.invoke('doe:reopenCampaign', campaignId, note, token),
+  },
+  experiment: {
+    list: () => ipcRenderer.invoke('experiment:list'),
+    get: (id: number) => ipcRenderer.invoke('experiment:get', id),
+    create: (params: unknown, token?: string) => ipcRenderer.invoke('experiment:create', params, token),
+    addSample: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addSample', experimentId, params, token),
+    addMeasurement: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addMeasurement', experimentId, params, token),
+    transition: (experimentId: number, toStatus: string, note?: string, token?: string) => ipcRenderer.invoke('experiment:transition', experimentId, toStatus, note, token),
   },
   // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
   diag: {
@@ -621,6 +631,7 @@ contextBridge.exposeInMainWorld('api', {
     generate:    (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:generate', params, token),
     getStudy:    (id: number)                             => ipcRenderer.invoke('hazop:getStudy', id),
     updateRow:   (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:updateRow', params, token),
+    transitionStudy: (params: unknown, token?: string)    => ipcRenderer.invoke('hazop:transitionStudy', params, token),
     deleteStudy: (id: number, token?: string)             => ipcRenderer.invoke('hazop:deleteStudy', id, token),
     reportHtml:  (id: number, lang?: string)              => ipcRenderer.invoke('hazop:reportHtml', id, lang),
   },

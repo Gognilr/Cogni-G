@@ -116,7 +116,9 @@ function _doeRenderDetail(detail, conv, canManage) {
       '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
       '<span class="gw-tag" title="' + escapeHtml(detail.objective) + '">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(window.gwFieldLabel(detail.objective)) + '</span>' +
       '<span style="flex:1"></span>' +
-      (canManage ? '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
+      (canManage && detail.status === 'active' ? '<button class="gw-btn-outline" onclick="doeCompleteCampaign()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成战役')) + '</button>' +
+        '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
+      (canManage && detail.status === 'completed' ? '<button class="gw-btn-outline" onclick="doeReopenCampaign()">' + icon('rotate-ccw', { size: 14 }) + ' ' + escapeHtml(t('重新打开')) + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4" style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,0.8fr);gap:12px;align-items:start">' +
       '<div style="display:flex;flex-direction:column;gap:12px">' +
@@ -334,6 +336,26 @@ async function doeConfirmSuggest() {
   if (res && res.ok === false) return showToast(_doeErr(res, t('推荐失败')), 'error');
   closeModal();
   showToast(t('已生成 DOE 推荐点'), 'success');
+  renderDoeCenter();
+}
+
+async function doeCompleteCampaign() {
+  if (!_doeCampaignId) return;
+  var token = await ensureDoeToken();
+  if (!token) return;
+  var res = await window.api.doe.completeCampaign(_doeCampaignId, '', token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('战役收官失败')), 'error');
+  showToast(t('DOE 战役已完成'), 'success');
+  renderDoeCenter();
+}
+
+async function doeReopenCampaign() {
+  if (!_doeCampaignId) return;
+  var token = await ensureDoeToken();
+  if (!token) return;
+  var res = await window.api.doe.reopenCampaign(_doeCampaignId, '', token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('重新打开失败')), 'error');
+  showToast(t('DOE 战役已重新打开'), 'success');
   renderDoeCenter();
 }
 

@@ -2,7 +2,7 @@ import { getDatabase } from '../main/database';
 
 const CODE_WIDTH = 3;
 
-export type BusinessCodePrefix = 'MOC' | 'HAZOP' | 'SOP' | 'DOE';
+export type BusinessCodePrefix = 'MOC' | 'HAZOP' | 'SOP' | 'DOE' | 'EXP';
 
 export function currentBusinessCodeDay(date = new Date()): string {
   return date.toISOString().slice(0, 10).replace(/-/g, '');

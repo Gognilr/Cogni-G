@@ -148,6 +148,11 @@ export class MLBridgeService {
     top_k?: number;
     target?: string;
     process_code?: string;
+    /**
+     * EI 优化方向。独立主动采样入口历史上固定按最小化计算，故缺省仍为
+     * minimize；DOE 战役必须传入其 objective_sense，避免“最大化”被反向推荐。
+     */
+    sense?: 'maximize' | 'minimize';
   }): Promise<{
     ok: boolean;
     suggestions?: Array<{ combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null }>;

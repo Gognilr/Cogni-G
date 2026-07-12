@@ -2497,9 +2497,9 @@ function _buildPredictAtOptimumTable(predictedAtOptimum, targetRequested, interv
   var html = '<div class="section-title" style="margin-bottom:8px;display:inline-flex;align-items:center;gap:6px">' + icon('target') + t('最优点预测质量') + '</div>' +
     // #34：解释本表含义
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px;line-height:1.6;display:flex;align-items:flex-start;gap:6px">' +
-      icon('bulb') + '<span>' + t('按反算出的最优参数，模型预测各目标指标能达到的水平；偏差=预测值−目标值（越接近 0 越好）；预测区间为约 90% 概率落入的上下界。') + '</span></div>' +
+      icon('bulb') + '<span>' + t('按反算出的最优参数，模型预测各目标指标能达到的水平；偏差=预测值−目标值（越接近 0 越好）；q10–q90 为中心 80% 分位预测区间。') + '</span></div>' +
     '<table class="data-table" style="margin-bottom:12px"><thead><tr>' +
-    '<th>' + t('指标') + '</th><th>' + t('目标值') + '</th><th title="' + t('模型在最优参数下对该指标的估计值') + '">' + t('预测值') + '</th><th title="' + t('预测值 − 目标值，越接近 0 表示越能达成目标') + '">' + t('偏差') + '</th><th title="' + t('约 90% 概率落入的区间（q10 下界 ~ q90 上界）') + '">' + t('90% 置信区间') + '</th>' +
+    '<th>' + t('指标') + '</th><th>' + t('目标值') + '</th><th title="' + t('模型在最优参数下对该指标的估计值') + '">' + t('预测值') + '</th><th title="' + t('预测值 − 目标值，越接近 0 表示越能达成目标') + '">' + t('偏差') + '</th><th title="' + t('q10 下界 ~ q90 上界，为中心 80% 分位预测区间') + '">' + t('80% 分位预测区间') + '</th>' +
     '</tr></thead><tbody>';
   Object.entries(predictedAtOptimum).forEach(function(entry) {
     var field = entry[0]; var pred = entry[1];
@@ -2623,7 +2623,33 @@ function _buildUncertaintyBar(score, color) {
 }
 
 /**
- * 构建 q10-q90 置信区间可视化条（HTML 进度条，带预测值标记）
+ * 将后端不同时期的区间字段归一为可展示的语义。
+ * q10/q90 固定表示第 10/90 分位，因此覆盖率为 80%；其他上下界在未给出
+ * method/coverage 时只称“预测区间”，不伪称为 90% 区间。
+ */
+function _mlIntervalMeta(result, kind) {
+  result = result || {};
+  var method = result.interval_method || result.intervalMethod || result.conf_method || result.confMethod || '';
+  var coverageRaw = result.nominal_coverage;
+  if (coverageRaw === undefined || coverageRaw === null) coverageRaw = result.nominalCoverage;
+  if (coverageRaw === undefined || coverageRaw === null) coverageRaw = result.coverage;
+  var coverage = parseFloat(coverageRaw);
+  if (!isNaN(coverage) && coverage > 0 && coverage <= 1) coverage *= 100;
+  if (isNaN(coverage) || coverage <= 0 || coverage > 100) coverage = null;
+  if (kind === 'quantile') return { label: t('80% 分位预测区间'), coverage: 80, method: 'quantile_10_90' };
+  if (method === 'cv_oof') return { label: t('保形预测区间（交叉验证袋外校准）'), coverage: coverage || 90, method: method };
+  if (method === 'in_sample') return { label: t('保形预测区间（样本内回退）'), coverage: coverage || 90, method: method };
+  if (method) return { label: t('预测区间') + ' (' + escapeHtml(method) + ')', coverage: coverage, method: method };
+  return { label: t('预测区间'), coverage: coverage, method: '' };
+}
+
+function _mlIntervalLabel(result, kind) {
+  var meta = _mlIntervalMeta(result, kind);
+  return meta.coverage ? meta.label + ' · ' + meta.coverage + '%' : meta.label;
+}
+
+/**
+ * 构建 q10-q90 分位预测区间可视化条（HTML 进度条，带预测值标记）
  * @param {number} predicted 点预测值
  * @param {number|null} q10
  * @param {number|null} q90
@@ -2894,20 +2920,22 @@ window.queryMLResult = async function() {
       var predBody =
         // #34：结果区简短说明，降低专业门槛
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px;line-height:1.6">' +
-          icon('bulb',{size:13}) + ' ' + t('预测值为模型对该指标的最可能估计；预测区间（乐观/保守值）是约 80% 概率落入的上下界，区间越窄越有把握；偏差校正后=结合近期实绩对系统性偏差做的修正。') +
+          icon('bulb',{size:13}) + ' ' + t('预测值为模型对该指标的最可能估计；q10–q90 为中心 80% 分位预测区间；保形区间会标注校准方法与名义覆盖率；偏差校正后=结合近期实绩对系统性偏差做的修正。') +
         '</div>' +
         '<table class="data-table"><thead><tr>' +
         '<th>' + t('字段') + '</th><th>' + t('当前值') + '</th><th title="' + t('模型对该指标的最可能估计值') + '">' + t('预测值') + '</th>' +
         '<th title="' + t('结合近期实绩对预测的系统性偏差做的修正') + '">' + t('偏差校正后') + '</th>' +
-        '<th title="' + t('预测区间（乐观/保守值）：约 80% 概率落在保守值（下界）~ 乐观值（上界）之间，越窄越有把握') + '">' + t('预测区间（乐观/保守值）') + '</th><th title="' + t('Conformal 保形预测区间：基于历史残差的覆盖保证区间') + '">' + t('保形区间') + '</th><th>' + t('单位') + '</th>' +
+        '<th title="' + t('q10 下界 ~ q90 上界，为中心 80% 分位预测区间') + '">' + t('80% 分位预测区间') + '</th><th title="' + t('保形区间会显示校准方法与名义覆盖率；样本内回退不等同于覆盖保证') + '">' + t('保形预测区间') + '</th><th>' + t('单位') + '</th>' +
         '</tr></thead><tbody>';
       predData.predictions.slice(0, 20).forEach(function(p) {
         var confInterval = (p.conf_lo !== null && p.conf_lo !== undefined && p.conf_hi !== null && p.conf_hi !== undefined)
-          ? ('[' + p.conf_lo + ', ' + p.conf_hi + ']') : '-';
+          ? ('<div style="font-family:var(--font-mono);font-size:calc(10px * var(--font-scale));color:var(--text-muted)">[' + escapeHtml(p.conf_lo) + ', ' + escapeHtml(p.conf_hi) + ']</div>' +
+            '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + _mlIntervalLabel(p, 'conformal') + '</div>') : '—';
         var intervalCell = '';
         if (p.q10 !== null && p.q10 !== undefined && p.q90 !== null && p.q90 !== undefined) {
           intervalCell = '<div style="font-family:var(--font-mono);font-size:calc(10px * var(--font-scale));color:var(--text-muted)">[' +
-            p.q10 + ', ' + escapeHtml(p.q90) + ']</div>' +
+            escapeHtml(p.q10) + ', ' + escapeHtml(p.q90) + ']</div>' +
+            '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + _mlIntervalLabel(p, 'quantile') + '</div>' +
             _buildIntervalBar(p.predicted_value, p.q10, p.q90);
         } else {
           intervalCell = '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">—</span>';
@@ -3927,7 +3955,7 @@ function _buildSweepResultHtml(r) {
   var legend =
     '<div style="display:flex;align-items:center;gap:16px;margin-bottom:10px;font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' +
       '<span style="display:flex;align-items:center;gap:4px"><svg width="24" height="10"><line x1="0" y1="5" x2="24" y2="5" stroke="var(--primary)" stroke-width="2"/></svg>' + t('预测值') + '</span>' +
-      '<span style="display:flex;align-items:center;gap:4px"><svg width="24" height="10"><rect x="0" y="1" width="24" height="8" fill="var(--primary)" opacity="0.12"/></svg>' + t('q10–q90 置信区间') + '</span>' +
+      '<span style="display:flex;align-items:center;gap:4px"><svg width="24" height="10"><rect x="0" y="1" width="24" height="8" fill="var(--primary)" opacity="0.12"/></svg>' + t('q10–q90（中心 80% 分位预测区间）') + '</span>' +
       '<span style="display:flex;align-items:center;gap:4px"><svg width="24" height="10"><line x1="0" y1="5" x2="24" y2="5" stroke="var(--text-muted)" stroke-width="2" stroke-dasharray="4,3"/></svg>' + t('超出模型经验范围') + '</span>' +
     '</div>';
 
@@ -4045,7 +4073,7 @@ function _buildPointResultHtml(r, sliders) {
       '<div style="background:var(--bg-secondary);border-radius:8px;padding:12px;min-width:160px;flex:1">' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + _mlFieldLabel(target) + '</div>' +
         '<div class="mono" style="font-size:calc(18px * var(--font-scale));font-weight:700;color:' + (isOod ? 'var(--text-muted)' : 'var(--primary)') + '">' + pred.toFixed(4) + '</div>' +
-        '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('90% 区间: ') + intervalStr + '</div>' +
+        '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + _mlIntervalLabel(p, 'quantile') + ': ' + intervalStr + '</div>' +
         (isOod ? '<div style="font-size:calc(10px * var(--font-scale));color:var(--warning);margin-top:4px;display:flex;align-items:center;gap:4px">' + icon('alert',{size:10,color:'var(--warning)'}) + t('超出模型经验范围') + '</div>' : '') +
       '</div>'
     );
