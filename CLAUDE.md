@@ -1,8 +1,8 @@
 # 工智策 · Claude Code 工作交接文档
 
 > **最后瘦身**：2026-07-02（第二轮；历史段落见文末「归档索引」，按需再读，勿默认加载）
-> **当前基线**：git `main`，tsc 零错误，测试 **851/0/17**（2026-07-12 V5.4 F2+D1-UI 后，12 项仅剩收尾棒；跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）；DB 迁移已用至 **v22**（新迁移从 v23 起）
-> **当前活跃战线**：**V5.4「可配置增强 + 收官审查」**（2026-07-12 立项，状态源 [docs/V5.4/list.md](docs/V5.4/list.md)，施工图 [docs/V5.4/PLAN-实现规格.md](docs/V5.4/PLAN-实现规格.md)；12 项 = 机理关联式库 M1-M5 / 反哺飞轮 F1-F2 / 推演族聚合 D1 / 全局审查 R1-R4；唯一新迁移 v22 由 M2 合包落齐）。V3.0 全量含「七」「八」已于 2026-06-27 收口。**已收官战线**：V4.0 功能 20 项、技术债 W0-W4、V5.0 功能池 9 项、V5.1 产品化、V5.2 架构治理均已全部完成（各 list.md 为准）；**V5.3 已于 2026-07-12 全部 16 项收官**（[docs/V5.3/list.md](docs/V5.3/list.md)，⏸ 暂缓项待用户需求样例）；新增能力速查：表达式规则 2.0（expression_rules 表 + expr-free-text-parser）、放大推演闭环（实测回录/命中率/可行性报告导出）、Sobol 受限敏感度、HAZOP 七引导词、诊断字段对齐（causal_edges.field_code）
+> **当前基线**：git `main`，tsc 零错误，测试 **852/0/17**（2026-07-12 V5.4 全线收官后；跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）；DB 迁移已用至 **v22**（新迁移从 v23 起）
+> **当前活跃战线**：**无开放项**——**V5.4「可配置增强 + 收官审查」已于 2026-07-12 当日立项当日收官**（12 项 + 收尾棒全 ✅，[docs/V5.4/list.md](docs/V5.4/list.md)；四份审查报告在同目录）。**已收官战线**：V3.0 全量（含「七」「八」）、V4.0 功能 20 项、技术债 W0-W4、V5.0 功能池 9 项、V5.1 产品化、V5.2 架构治理、V5.3 推演闭环 16 项（各 list.md 为准）。新增能力速查（V5.3+V5.4）：表达式规则 2.0（expression_rules + expr-free-text-parser，函数白名单 pow/exp/ln/sqrt/abs/min/max + `^`）、**机理关联式库**（mechanism_correlations，$占位符绑定 + 7 条内置预设 + 推演双上下文校核 + 可行性报告第八章，写走 scaleup.edit）、放大推演闭环（实测回录/命中率/报告导出/**族聚合 family_tag + 驾驶舱族速览卡**）、**语料质量评分**（corpus_quality_weights 可配权重 + SFT/DPO 导出 minScore 过滤 + 飞轮健康四卡）、Sobol 受限敏感度、HAZOP 七引导词、诊断字段对齐（causal_edges.field_code）；design-lint 新增 gw-tag 短类名零容忍 + rgba() 文件基线两条防回潮规则
 
 ---
 ## Claude Fable：令牌节俭
