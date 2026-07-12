@@ -67,7 +67,7 @@ async function renderExperienceCenter() {
       html += '<tr' + (expDisabled ? ' style="opacity:0.5"' : '') + '>' +
         '<td class="mono-num text-xs">' + escapeHtml(e.experience_code) + '</td>' +
         '<td>' + escapeHtml(e.experience_title) + (expDisabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') + '</td>' +
-        '<td><span class="gw-tag info">' + escapeHtml(t(experienceTypeLabels[e.experience_type] || e.experience_type)) + '</span></td>' +
+        '<td><span class="gw-tag tag-calling">' + escapeHtml(t(experienceTypeLabels[e.experience_type] || e.experience_type)) + '</span></td>' +
         '<td>' + escapeHtml(e.owner_expert_name) + '</td>' +
         '<td><span class="tag ' + (expDisabled ? 'tag-draft' : 'tag-success') + '">' + (expDisabled ? t('禁用') : t('启用')) + '</span></td>' +
         '<td style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));white-space:nowrap">' + (e.created_at ? formatDate(e.created_at) : '—') + '</td>' +

@@ -9273,7 +9273,7 @@ app.whenReady().then(async () => {
       assertNotNull(m, '应能定位 scaleupRenderRunsBox 函数体');
       const body = m[0];
       assert(/av >= ciLow && av <= ciHigh/.test(body), '命中判定应为 ci_low ≤ actual ≤ ci_high');
-      assert(/hit === true \? 'success' : \(hit === false \? 'danger' : ''\)/.test(body), '命中/未命中应分别渲染 success/danger 标签样式');
+      assert(/hit === true \? 'tag-success' : \(hit === false \? 'tag-danger' : ''\)/.test(body), '命中/未命中应分别渲染 tag-success/tag-danger 标签样式（R4 阶段二迁移长类名）');
       assert(/已回录/.test(body) && /run\.verified_at/.test(body), '已回录的 run 卡应展示「已回录」标签与 verified_at');
     });
 
@@ -10454,7 +10454,7 @@ app.whenReady().then(async () => {
           const page = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
           const fn = page.match(/function _scaleupWhatIfMechanismCheckHtml\([\s\S]*?\n}/);
           assertNotNull(fn, '应存在 What-if 机理渲染 helper');
-          assert(/hard \? 'danger' : 'warning'/.test(fn[0]), 'soft 超限应复用 warning 黄标');
+          assert(/hard \? 'tag-danger' : 'tag-warning'/.test(fn[0]), 'soft 超限应复用 tag-warning 黄标（R4 阶段二迁移长类名）');
           assert(/escapeHtml\(String\(item\.name/.test(fn[0]) && /escapeHtml\(deviation\)/.test(fn[0]), '关联式名与动态偏差必须 escapeHtml');
         });
       } finally {
@@ -10462,6 +10462,201 @@ app.whenReady().then(async () => {
         if (projectId) try { db.prepare('DELETE FROM scaleup_projects WHERE id=?').run(projectId); } catch (_) {}
         if (corrId) try { mechM4.mechanismCorrelationService.delete(corrId); } catch (_) {}
         try { db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field); } catch (_) {}
+      }
+    }
+  }
+
+  // ══ SMM5-UI V5.4 M5 机理库管理前端静态断言（纯函数级，参照 SME2 口径）══════
+  section('SMM5-UI V5.4 M5 机理库管理前端');
+  {
+    const pageM5 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
+
+    await t('SMM5-UI-1 判据人语化函数覆盖 ratio/range/boolean 三态', () => {
+      const m = pageM5.match(/function _mechCriterionLabel\([\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _mechCriterionLabel 函数体');
+      const body = m[0];
+      assert(/'range'/.test(body) && /'boolean'/.test(body), '应区分 range/boolean 分支');
+      assert(/偏差.*±/.test(body), 'ratio 缺省分支应输出「偏差 ≤ ±X%」措辞');
+    });
+
+    await t('SMM5-UI-2 绑定状态判定函数以 placeholder_labels_json 为准并识别缺失', () => {
+      const m = pageM5.match(/function _mechBindingStatus\([\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _mechBindingStatus 函数体');
+      assert(/_mechPlaceholderKeys\(row\)/.test(m[0]), '绑定状态应以 _mechPlaceholderKeys 取占位符键集合');
+      assert(/missing/.test(m[0]), '应返回 missing 缺失列表');
+      const canEnableM = pageM5.match(/function _mechCanEnable\([\s\S]*?\n}/);
+      assertNotNull(canEnableM, '应能定位 _mechCanEnable 函数体');
+      assert(/_mechBindingStatus\(row\)\.missing\.length === 0/.test(canEnableM[0]), '未绑齐必须不可启用');
+    });
+
+    await t('SMM5-UI-3 列表渲染动态字段名/绑定状态均 escapeHtml，且使用长类名 tag-*（非旧版短类名）', () => {
+      const m = pageM5.match(/function _mechRenderListHtml\([\s\S]*?\n}\n/);
+      assertNotNull(m, '应能定位 _mechRenderListHtml 函数体');
+      const body = m[0];
+      assert(/escapeHtml\(r\.name\)/.test(body), '关联式名称必须 escapeHtml');
+      assert(/escapeHtml\(_mechCriterionLabel\(r\)\)/.test(body), '判据人语文本必须 escapeHtml');
+      assert(/escapeHtml\(_mechScopeLabel\(r\.process_code\)\)/.test(body), '作用域必须 escapeHtml');
+      assert(!/gw-tag (success|danger|warning|neutral|info)"/.test(body), '不得使用旧版 gw-tag 短类名');
+      assert(/tag-danger|tag-warning|tag-success|tag-draft/.test(body), '应使用 P1 契约的 tag-* 长类名');
+    });
+
+    await t('SMM5-UI-4 保存前占位符未绑齐必须阻断启用（前端预判 + 后端仍是最终闸门）', () => {
+      const m = pageM5.match(/window\.saveMechanismFromEditor\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 saveMechanismFromEditor 函数体');
+      const body = m[0];
+      assert(/missing\.length/.test(body) && /启用前请先完成占位符绑定/.test(body), '启用分支应校验 missing 并中文提示');
+      assert(/mechanismSave\(/.test(body), '保存应调用 window.api.scaleup.mechanismSave');
+      assert(/ensureScaleupToken\(\)/.test(body), '写操作应先取 scaleup.edit Capability Token');
+    });
+
+    await t('SMM5-UI-5 自由文本解析全权委托 ExprFreeTextParser，不含 eval/Function', () => {
+      const m = pageM5.match(/window\._mechFreeTextParse\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 _mechFreeTextParse 函数体');
+      const body = m[0];
+      assert(/ExprFreeTextParser\.parseExprFreeText\(/.test(body), '应委托 parseExprFreeText 解析');
+      assert(!/\beval\(/.test(body) && !/new Function\(/.test(body), '不得出现 eval/Function 动态执行');
+      assert(/root:\s*criterion === 'boolean' \? 'boolean' : 'number'/.test(body), '应按判据类型切换数值/布尔根');
+    });
+
+    await t('SMM5-UI-6 删除/重置内置预设均走 Capability Token + 二次确认', () => {
+      const delM = pageM5.match(/window\.scaleupDeleteMechanism\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(delM, '应能定位 scaleupDeleteMechanism 函数体');
+      assert(/showConfirmModal\(/.test(delM[0]) && /ensureScaleupToken\(\)/.test(delM[0]) && /mechanismDelete\(/.test(delM[0]), '删除应二次确认 + token + 调用 mechanismDelete');
+      const resetM = pageM5.match(/window\.scaleupResetMechanismBuiltins\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(resetM, '应能定位 scaleupResetMechanismBuiltins 函数体');
+      assert(/showConfirmModal\(/.test(resetM[0]) && /mechanismResetBuiltins\(/.test(resetM[0]), '重置应二次确认后调用 mechanismResetBuiltins');
+    });
+  }
+
+  // ══ SMF1 V5.4 F1 语料质量评分（全离线、自清理）══════════════════════════
+  section('SMF1 V5.4 F1 语料质量评分');
+  {
+    let corpusF1 = null;
+    try { ({ distillationCorpusRepository: corpusF1 } = require(path.join(R, 'dist/repositories/distillation-corpus-repository'))); } catch (_) { /* skip */ }
+    if (!db || !corpusF1) {
+      for (let _i = 0; _i < 5; _i++) skip('SMF1 依赖缺失（distillation-corpus-repository）');
+    } else {
+      const stamp = Date.now(); const taskIds = []; const corpusUuids = [];
+      const mkTask = (name) => {
+        const r = db.prepare("INSERT INTO analysis_tasks (task_code,task_name,task_type,task_source,confidentiality_level,target_summary,creator_name,task_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'draft',datetime('now'),datetime('now'))")
+          .run('SMF1-' + name + '-' + stamp, name, 'current_optimization', 'manual', 'normal', 'smf1', 'SMF1');
+        const id = Number(r.lastInsertRowid); taskIds.push(id); return id;
+      };
+      const addRec = (taskId, status, suffix) => db.prepare("INSERT INTO recommendations (task_id,recommendation_code,recommendation_type,goal_type,goal_text,action_target_type,action_target_code,action_target_name,action_direction,expert_decision_status) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .run(taskId, 'SMF1-R-' + suffix + '-' + stamp, 'parameter_adjustment', 'quality', 'smf1', 'process_parameter', 'smf1_field', 'SMF1字段', 'increase', status);
+      const addCorpus = (params) => { const row = corpusF1.create(params); corpusUuids.push(row.corpus_uuid); return row; };
+      try {
+        const scoreTask = mkTask('默认评分');
+        addRec(scoreTask, 'accepted', 'accepted'); addRec(scoreTask, 'rejected', 'rejected');
+        db.prepare("INSERT INTO execution_feedbacks (task_id,feedback_user,sample_class) VALUES (?,?,'A')").run(scoreTask, 'SMF1');
+        const scoreEntry = addCorpus({ task_id: scoreTask, preferred_label: 'a' });
+        await t('SMF1-1 默认权重按最终决策、A 类反馈和人工偏好正确打分', () => {
+          corpusF1.recalcQualityScores({ base:50, adopted:20, rejected:-15, class_a:15, class_b:5, class_c:-5, verified:10 });
+          assertEq(corpusF1.getByUuid(scoreEntry.corpus_uuid).quality_score, 80, '50+20-15+15+10 应为 80');
+        });
+        await t('SMF1-2 自定义权重立即生效', () => {
+          corpusF1.recalcQualityScores({ base:10, adopted:3, rejected:-2, class_a:4, class_b:0, class_c:0, verified:1 });
+          assertEq(corpusF1.getByUuid(scoreEntry.corpus_uuid).quality_score, 16, '10+3-2+4+1 应为 16');
+        });
+        await t('SMF1-3 分数边界固定 clamp 到 0–100', () => {
+          const highTask = mkTask('上界'); const lowTask = mkTask('下界');
+          for (let i = 0; i < 4; i++) { addRec(highTask, 'accepted', 'high'+i); addRec(lowTask, 'rejected', 'low'+i); }
+          const high = addCorpus({ task_id: highTask }); const low = addCorpus({ task_id: lowTask });
+          corpusF1.recalcQualityScores({ base:50, adopted:20, rejected:-15, class_a:15, class_b:5, class_c:-5, verified:10 });
+          assertEq(corpusF1.getByUuid(high.corpus_uuid).quality_score, 100, '高分应封顶 100');
+          assertEq(corpusF1.getByUuid(low.corpus_uuid).quality_score, 0, '低分应保底 0');
+        });
+        await t('SMF1-4 SFT/DPO 导出 minScore 过滤已评分低分，同时保留 NULL 分', () => {
+          const sftGood = addCorpus({ usable_for_sft:true, system_prompt:'s', desensitized_prompt:'good', cloud_response_full:'good' });
+          const sftLow = addCorpus({ usable_for_sft:true, system_prompt:'s', desensitized_prompt:'low', cloud_response_full:'low' });
+          const sftNull = addCorpus({ usable_for_sft:true, system_prompt:'s', desensitized_prompt:'null', cloud_response_full:'null' });
+          const dpoGood = addCorpus({ usable_for_dpo:true, desensitized_prompt:'good', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
+          const dpoLow = addCorpus({ usable_for_dpo:true, desensitized_prompt:'low', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
+          const dpoNull = addCorpus({ usable_for_dpo:true, desensitized_prompt:'null', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
+          for (const entry of [sftGood,sftLow,sftNull,dpoGood,dpoLow,dpoNull]) db.prepare('UPDATE distillation_corpus SET validated=1 WHERE corpus_uuid=?').run(entry.corpus_uuid);
+          db.prepare('UPDATE distillation_corpus SET quality_score=80 WHERE corpus_uuid IN (?,?)').run(sftGood.corpus_uuid, dpoGood.corpus_uuid);
+          db.prepare('UPDATE distillation_corpus SET quality_score=20 WHERE corpus_uuid IN (?,?)').run(sftLow.corpus_uuid, dpoLow.corpus_uuid);
+          const sft = corpusF1.exportSFT(50).map(x => x.corpus_uuid); const dpo = corpusF1.exportDPO(50).map(x => x.corpus_uuid);
+          assert(sft.includes(sftGood.corpus_uuid) && sft.includes(sftNull.corpus_uuid) && !sft.includes(sftLow.corpus_uuid), 'SFT 应仅排除已评分低分行');
+          assert(dpo.includes(dpoGood.corpus_uuid) && dpo.includes(dpoNull.corpus_uuid) && !dpo.includes(dpoLow.corpus_uuid), 'DPO 应仅排除已评分低分行');
+        });
+        await t('SMF1-5 重算同时写入评分时间', () => {
+          const got = corpusF1.getByUuid(scoreEntry.corpus_uuid); assert(!!got.quality_scored_at, '重算后应记录 quality_scored_at');
+        });
+      } finally {
+        for (const uuid of corpusUuids) { try { db.prepare('DELETE FROM distillation_corpus WHERE corpus_uuid=?').run(uuid); } catch (_) {} }
+        for (const id of taskIds) { try { db.prepare('DELETE FROM execution_feedbacks WHERE task_id=?').run(id); db.prepare('DELETE FROM recommendations WHERE task_id=?').run(id); db.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id); } catch (_) {} }
+      }
+    }
+  }
+
+  // ══ SMD1 V5.4 D1 推演族聚合后端（全离线、自清理）═════════════════════════
+  section('SMD1 V5.4 D1 推演族聚合后端');
+  {
+    let scaleD1 = null;
+    try { ({ scaleupService: scaleD1 } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (_) { /* skip */ }
+    if (!db || !scaleD1) {
+      for (let _i = 0; _i < 5; _i++) skip('SMD1 依赖缺失（scaleup-service）');
+    } else {
+      const stamp = Date.now(); let projectId = null; const fields = ['smd1_a_'+stamp, 'smd1_b_'+stamp, 'smd1_c_'+stamp];
+      const predict = (factor) => JSON.stringify({
+        [fields[0]]: { mean:10, ci_low:8*factor, ci_high:12*factor },
+        [fields[1]]: { mean:50, ci_low:40*factor, ci_high:60*factor },
+        [fields[2]]: { mean:2, ci_low:1*factor, ci_high:3*factor },
+      });
+      const insertRun = (from, to, tag, prediction, actual, createdAt) => Number(db.prepare('INSERT INTO scaleup_runs (project_id,from_level,to_level,predict_json,actual_json,family_tag,created_at) VALUES (?,?,?,?,?,?,?)')
+        .run(projectId, from, to, prediction, actual, tag, createdAt).lastInsertRowid);
+      try {
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name) VALUES (?,?)').run(fields[0], 'SMD1收率');
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name) VALUES (?,?)').run(fields[1], 'SMD1纯度');
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name) VALUES (?,?)').run(fields[2], 'SMD1温度');
+        projectId = scaleD1.createProject({ name:'SMD1项目_'+stamp }).id;
+        const actualA = JSON.stringify({ [fields[0]]:{value:10}, [fields[1]]:{value:100}, [fields[2]]:{value:2} });
+        const actualB = JSON.stringify({ [fields[0]]:{value:9}, [fields[1]]:{value:40}, [fields[2]]:{value:2.5} });
+        const runNullA = insertRun('lab','pilot',null,predict(1),actualA,'2026-07-01 00:00:00');
+        const runNullB = insertRun('lab','pilot',null,predict(2),actualB,'2026-07-02 00:00:00');
+        const runTagged = insertRun('lab','pilot','批次甲',predict(1),null,'2026-07-03 00:00:00');
+
+        await t('SMD1-1 NULL tag 与手动 tag 按族键分组，标签列表去重', () => {
+          const rows = scaleD1.getFamilySummary(projectId);
+          const unnamed = rows.find(x => x.family_tag === null); const tagged = rows.find(x => x.family_tag === '批次甲');
+          assert(unnamed && unnamed.run_count === 2, 'NULL tag 的两条 run 应归同族');
+          assert(tagged && tagged.run_count === 1, '手动 tag 应独立成族');
+          assert(scaleD1.listFamilyTags(projectId).includes('批次甲'), '标签列表应返回已有标签');
+        });
+        await t('SMD1-2 setFamilyTag 空串置 NULL，并保留 IPC scaleup.edit 鉴权闸', () => {
+          assertEq(scaleD1.setFamilyTag(runTagged, '  新族  ').family_tag, '新族', '标签应 trim');
+          assertEq(scaleD1.setFamilyTag(runTagged, '   ').family_tag, null, '空串应写为 null');
+          scaleD1.setFamilyTag(runTagged, '单跑族');
+          const ipc = fs.readFileSync(path.join(R, 'src', 'main', 'ipc', 'scaleup.ts'), 'utf8');
+          const m = ipc.match(/ipcMain\.handle\('scaleup:setFamilyTag'[\s\S]*?\n  \}\);/);
+          assertNotNull(m, '应注册 scaleup:setFamilyTag'); assert(/requireScaleupToken\(token\)/.test(m[0]), 'setFamilyTag 必须走 scaleup.edit token 鉴权');
+        });
+        await t('SMD1-3 命中率序列复用 T2 口径并按 created_at 正序', () => {
+          const family = scaleD1.getFamilySummary(projectId).find(x => x.family_tag === null);
+          assertEq(family.hit_rate_series.length, 2, '仅两条有 actual_json 的 run 应进入序列');
+          assertEq(family.hit_rate_series[0].run_id, runNullA, '序列应按 created_at 升序');
+          assertEq(family.hit_rate_series[0].samples, 3, '第一条三个有效样本');
+          assertEq(family.hit_rate_series[0].hits, 2, '第一条两命中一越界');
+          assertEq(family.hit_rate_series[0].rate, 0.6667, '第一条命中率应为 2/3');
+        });
+        await t('SMD1-4 首末 CI 宽度均值比与最新回录偏差 Top3 正确', () => {
+          const family = scaleD1.getFamilySummary(projectId).find(x => x.family_tag === null);
+          assertEq(family.ci_width_ratio, 2, '末条 CI 宽度应为首条两倍');
+          assertEq(family.latest_actual_run_id, runNullB, '应取最新已回录 run');
+          assertEq(family.deviation_top3[0].field_code, fields[2], '偏差 Top1 应为温度字段');
+          assertEq(family.deviation_top3[0].field_name, 'SMD1温度', '字段名应来自字典');
+        });
+        await t('SMD1-5 空项目与单 run 族优雅缺省', () => {
+          const empty = scaleD1.getFamilySummary(999999999); assert(Array.isArray(empty) && empty.length === 0, '无 run 项目应返回空数组');
+          const single = scaleD1.getFamilySummary(projectId).find(x => x.run_count === 1);
+          assertEq(single.ci_width_ratio, null, '单 run 无 CI 比值');
+          assertEq(single.latest_actual_run_id, null, '无回录 run 应无最新回录');
+          assertEq(single.deviation_top3.length, 0, '无回录应无偏差 Top3');
+        });
+      } finally {
+        if (projectId) { try { db.prepare('DELETE FROM scaleup_runs WHERE project_id=?').run(projectId); db.prepare('DELETE FROM scaleup_levels WHERE project_id=?').run(projectId); db.prepare('DELETE FROM scaleup_projects WHERE id=?').run(projectId); } catch (_) {} }
+        for (const field of fields) { try { db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field); } catch (_) {} }
       }
     }
   }

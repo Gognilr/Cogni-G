@@ -469,7 +469,7 @@ function _dgMappingTemplatePanel() {
   return '<div class="gw-card" style="padding:12px;margin-bottom:12px;border-radius:8px">' +
     '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
       '<div style="font-weight:700">' + escapeHtml(t('导入映射模板记忆')) + '</div>' +
-      '<span class="gw-tag info">' + escapeHtml(t('按表头签名自动命中')) + '</span>' +
+      '<span class="gw-tag tag-calling">' + escapeHtml(t('按表头签名自动命中')) + '</span>' +
       '<span style="flex:1"></span>' +
       '<button class="gw-btn" onclick="dgCheckMappingTemplate()">' + icon('search', { size: 13 }) + ' ' + escapeHtml(t('检查命中')) + '</button>' +
       '<button class="gw-btn gw-btn-primary" onclick="dgSaveMappingTemplate()">' + icon('save', { size: 13 }) + ' ' + escapeHtml(t('保存为模板')) + '</button>' +
@@ -511,12 +511,12 @@ window.dgCheckMappingTemplate = async function() {
     var hitEl = document.getElementById('dgTemplateHit');
     if (!hitEl) return;
     if (!tpl) {
-      hitEl.innerHTML = '<span class="gw-tag warning">' + escapeHtml(t('未命中模板')) + '</span> <span class="mono">' + escapeHtml(sig.slice(0, 12)) + '</span>';
+      hitEl.innerHTML = '<span class="gw-tag tag-warning">' + escapeHtml(t('未命中模板')) + '</span> <span class="mono">' + escapeHtml(sig.slice(0, 12)) + '</span>';
       return;
     }
     var mapping = [];
     try { mapping = JSON.parse(tpl.mapping_json || '[]'); } catch (e) { mapping = []; }
-    hitEl.innerHTML = '<span class="gw-tag success">' + escapeHtml(t('已套用模板')) + ' ' + escapeHtml(tpl.template_name) + '</span> ' +
+    hitEl.innerHTML = '<span class="gw-tag tag-success">' + escapeHtml(t('已套用模板')) + ' ' + escapeHtml(tpl.template_name) + '</span> ' +
       '<span class="mono">' + escapeHtml(sig.slice(0, 12)) + '</span> ' +
       '<span style="color:var(--text-muted)">' + escapeHtml(t('可按模板补齐映射：{n} 项', { n: mapping.length })) + '</span>';
   } catch (e) {
@@ -562,7 +562,7 @@ async function _dgLoadMappingTemplates() {
     rows.map(function(row) {
       return '<tr><td>' + escapeHtml(row.template_name) + '</td><td class="mono">' + escapeHtml(row.process_code || t('通用')) + '</td>' +
         '<td class="mono">' + escapeHtml(String(row.header_sig || '').slice(0, 12)) + '</td>' +
-        '<td>' + (row.enabled ? '<span class="gw-tag success">' + t('启用') + '</span>' : '<span class="gw-tag">' + t('停用') + '</span>') + '</td>' +
+        '<td>' + (row.enabled ? '<span class="gw-tag tag-success">' + t('启用') + '</span>' : '<span class="gw-tag">' + t('停用') + '</span>') + '</td>' +
         '<td>' + (row.enabled ? '<button class="gw-btn" onclick="dgDisableMappingTemplate(' + escapeHtml(row.template_id) + ')">' + t('停用') + '</button>' : '-') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
 }

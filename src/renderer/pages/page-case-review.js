@@ -106,7 +106,7 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
         '<td class="mono-num">' + _caseFmtMoney(row.unit_energy_cost, row.currency) + '</td>' +
         '<td class="mono-num">' + _caseFmtScore(row.economic_score) + '</td>' +
         '<td class="mono-num">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
-        '<td>' + (warnings.length ? '<span class="gw-tag warning">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
+        '<td>' + (warnings.length ? '<span class="gw-tag tag-warning">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
         '<td>' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="caseGenerateSop(' + parseInt(String(row.task_id), 10) + ')">' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
           (window._sandboxActive && row.task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="trainingStartFromCase(0,' + parseInt(String(row.task_id), 10) + ')">' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
@@ -189,9 +189,9 @@ async function renderCaseReview() {
       html += '<tr' + (disabled ? ' style="opacity:0.5"' : '') + '>' +
         '<td class="mono-num text-xs">' + escapeHtml(c.case_code) + '</td>' +
         '<td>' + escapeHtml(c.case_name) + (disabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') + '</td>' +
-        '<td><span class="gw-tag info">' + escapeHtml(t(caseTypeLabels[c.case_type] || c.case_type)) + '</span></td>' +
+        '<td><span class="gw-tag tag-calling">' + escapeHtml(t(caseTypeLabels[c.case_type] || c.case_type)) + '</span></td>' +
         '<td>' + escapeHtml(_processMap[_cProcCode] || _cProcCode || '—') + '</td>' +
-        '<td>' + (c.golden_flag ? '<span class="gw-tag warning">' + t('黄金') + '</span>' : '<span class="text-gray-500">-</span>') + '</td>' +
+        '<td>' + (c.golden_flag ? '<span class="gw-tag tag-warning">' + t('黄金') + '</span>' : '<span class="text-gray-500">-</span>') + '</td>' +
         '<td><span class="tag ' + (disabled ? 'tag-draft' : 'tag-success') + '">' + (disabled ? t('禁用') : t('启用')) + '</span></td>' +
         '<td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.result_summary) + '</td>' +
         '<td style="white-space:nowrap"><button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="viewCaseDetail(' + c.id + ')">' + t('详情') + '</button>' +
@@ -245,7 +245,7 @@ function _renderV5CaseToolsPanel() {
 
 function _renderTraceNode(node) {
   if (!node) return '';
-  var tasks = (node.tasks || []).map(function(tk) { return '<span class="gw-tag info mono-num">' + escapeHtml(tk.task_code || ('#' + tk.id)) + '</span>'; }).join(' ');
+  var tasks = (node.tasks || []).map(function(tk) { return '<span class="gw-tag tag-calling mono-num">' + escapeHtml(tk.task_code || ('#' + tk.id)) + '</span>'; }).join(' ');
   var children = (node.children || []).map(function(c) { return _renderTraceNode(c); }).join('');
   return '<div style="margin-left:' + (parseInt(String(node.depth || 0), 10) * 14) + 'px;padding:4px 0;border-left:1px solid var(--border)">' +
     '<span class="gw-tag">' + escapeHtml(node.kind) + '</span> <span class="mono-num">' + escapeHtml(node.code) + '</span> ' + tasks +

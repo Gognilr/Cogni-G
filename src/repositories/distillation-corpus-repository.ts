@@ -48,6 +48,7 @@ export interface CorpusEntry {
   desens_state: string;
   contains_raw_check: number;
   quality_score: number | null;
+  quality_scored_at: string | null;
   validated: number;
   validated_by: string | null;
   validated_at: string | null;
@@ -126,6 +127,31 @@ export interface DPOExportRow {
   prompt: string;
   chosen: string;
   rejected: string;
+}
+
+export interface CorpusQualityWeights {
+  base: number;
+  adopted: number;
+  rejected: number;
+  class_a: number;
+  class_b: number;
+  class_c: number;
+  verified: number;
+}
+
+export const DEFAULT_CORPUS_QUALITY_WEIGHTS: CorpusQualityWeights = {
+  base: 50, adopted: 20, rejected: -15, class_a: 15, class_b: 5, class_c: -5, verified: 10,
+};
+
+/** 仅接纳有限数，避免设置中的异常值污染批量评分。 */
+export function normalizeCorpusQualityWeights(value: unknown): CorpusQualityWeights {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const result = { ...DEFAULT_CORPUS_QUALITY_WEIGHTS };
+  for (const key of Object.keys(result) as Array<keyof CorpusQualityWeights>) {
+    const candidate = source[key];
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) result[key] = candidate;
+  }
+  return result;
 }
 
 export class DistillationCorpusRepository {
@@ -309,13 +335,15 @@ export class DistillationCorpusRepository {
    * 导出 SFT 训练集（usable_for_sft=1 AND validated=1）。
    * 格式兼容 LlamaFactory instruction-response。
    */
-  exportSFT(): SFTExportRow[] {
+  exportSFT(minScore?: number): SFTExportRow[] {
     const db = getDatabase();
+    const scoreFilter = typeof minScore === 'number' && Number.isFinite(minScore)
+      ? ' AND (quality_score IS NULL OR quality_score >= ?)' : '';
     const rows = db.prepare(
       `SELECT corpus_uuid, system_prompt, desensitized_prompt, cloud_response_full
        FROM distillation_corpus WHERE usable_for_sft=1 AND validated=1
-       AND cloud_response_full IS NOT NULL ORDER BY created_at`
-    ).all() as Array<{
+       AND cloud_response_full IS NOT NULL${scoreFilter} ORDER BY created_at`
+    ).all(...(scoreFilter ? [minScore] : [])) as Array<{
       corpus_uuid: string;
       system_prompt: string | null;
       desensitized_prompt: string | null;
@@ -332,16 +360,18 @@ export class DistillationCorpusRepository {
   /**
    * 导出 DPO 偏好对（usable_for_dpo=1 AND validated=1 AND preferred_label IS NOT NULL）。
    */
-  exportDPO(): DPOExportRow[] {
+  exportDPO(minScore?: number): DPOExportRow[] {
     const db = getDatabase();
+    const scoreFilter = typeof minScore === 'number' && Number.isFinite(minScore)
+      ? ' AND (quality_score IS NULL OR quality_score >= ?)' : '';
     const rows = db.prepare(
       `SELECT corpus_uuid, desensitized_prompt, candidate_a, candidate_b, preferred_label
        FROM distillation_corpus
        WHERE usable_for_dpo=1 AND validated=1
          AND preferred_label IS NOT NULL
          AND candidate_a IS NOT NULL AND candidate_b IS NOT NULL
-       ORDER BY created_at`
-    ).all() as Array<{
+       ${scoreFilter} ORDER BY created_at`
+    ).all(...(scoreFilter ? [minScore] : [])) as Array<{
       corpus_uuid: string;
       desensitized_prompt: string | null;
       candidate_a: string;
@@ -386,6 +416,49 @@ export class DistillationCorpusRepository {
        WHERE corpus_uuid=? AND usable_for_dpo=1`
     ).run(label, reason ?? null, judge ?? null, corpusUuid);
     return result.changes > 0;
+  }
+
+  /**
+   * 按任务最终决策和任务级执行样本分类重算全部语料质量分。
+   * 每条建议分别计入采纳/驳回；同一任务的反馈分类只取一种（A > B > C），
+   * 避免 completeReview 写入多条反馈时重复加权。
+   */
+  recalcQualityScores(weights: CorpusQualityWeights): { count: number } {
+    const db = getDatabase();
+    const selectRows = db.prepare('SELECT corpus_uuid, task_id, preferred_label FROM distillation_corpus');
+    const decisions = db.prepare(`
+      SELECT
+        SUM(CASE WHEN expert_decision_status IN ('accepted', 'partially_accepted') THEN 1 ELSE 0 END) AS adopted_count,
+        SUM(CASE WHEN expert_decision_status = 'rejected' THEN 1 ELSE 0 END) AS rejected_count
+      FROM recommendations WHERE task_id=?
+    `);
+    const sampleClass = db.prepare(`
+      SELECT sample_class FROM execution_feedbacks
+      WHERE task_id=? AND sample_class IN ('A', 'B', 'C')
+      ORDER BY CASE sample_class WHEN 'A' THEN 1 WHEN 'B' THEN 2 ELSE 3 END
+      LIMIT 1
+    `);
+    const update = db.prepare(`
+      UPDATE distillation_corpus SET quality_score=?, quality_scored_at=datetime('now') WHERE corpus_uuid=?
+    `);
+    const run = db.transaction(() => {
+      const rows = selectRows.all() as Array<{ corpus_uuid: string; task_id: number | null; preferred_label: string | null }>;
+      for (const row of rows) {
+        let score = weights.base;
+        if (row.task_id !== null) {
+          const d = decisions.get(row.task_id) as { adopted_count: number | null; rejected_count: number | null };
+          score += (d.adopted_count || 0) * weights.adopted + (d.rejected_count || 0) * weights.rejected;
+          const feedback = sampleClass.get(row.task_id) as { sample_class: 'A' | 'B' | 'C' } | undefined;
+          if (feedback?.sample_class === 'A') score += weights.class_a;
+          if (feedback?.sample_class === 'B') score += weights.class_b;
+          if (feedback?.sample_class === 'C') score += weights.class_c;
+        }
+        if (row.preferred_label) score += weights.verified;
+        update.run(Math.max(0, Math.min(100, score)), row.corpus_uuid);
+      }
+      return rows.length;
+    });
+    return { count: run() };
   }
 
   /** 按任务查询该任务的语料条目。 */

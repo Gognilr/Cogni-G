@@ -149,11 +149,11 @@ function _doeRenderRuns(detail, canManage) {
       var s = _doeParseJson(r.suggested_json, {});
       var point = s.point || {};
       var pointRows = Object.keys(point).map(function(fc) {
-        return '<div><span class="mono-num">' + escapeHtml(fc) + '</span> = <span class="mono-num">' + _doeFmt(point[fc], 4) + '</span></div>';
+        return '<div title="' + escapeHtml(fc) + '"><span>' + escapeHtml(window.gwFieldLabel ? window.gwFieldLabel(fc) : fc) + '</span> = <span class="mono-num">' + _doeFmt(point[fc], 4) + '</span></div>';
       }).join('');
       var result = _doeParseJson(r.result_json, {});
       var resultText = r.status === 'done'
-        ? Object.keys(result).map(function(fc) { return '<div><span class="mono-num">' + escapeHtml(fc) + '</span> = <span class="mono-num">' + _doeFmt(result[fc], 4) + '</span></div>'; }).join('')
+        ? Object.keys(result).map(function(fc) { return '<div title="' + escapeHtml(fc) + '"><span>' + escapeHtml(window.gwFieldLabel ? window.gwFieldLabel(fc) : fc) + '</span> = <span class="mono-num">' + _doeFmt(result[fc], 4) + '</span></div>'; }).join('')
         : '<button class="gw-btn-outline" onclick="doeShowResultModal(' + r.id + ')">' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>';
       return '<tr>' +
         '<td class="mono-num">#' + escapeHtml(String(r.id)) + '</td>' +
@@ -208,7 +208,7 @@ function _doeRenderConvergence(detail, conv) {
   var stopBanner = '';
   if (conv && conv.should_stop) {
     var stopMsg = conv.stop_reason ? escapeHtml(conv.stop_reason) : t('收敛目标已达成');
-    stopBanner = '<div class="gw-tag success" style="display:block;padding:8px 12px;margin-bottom:10px;border-radius:6px">' +
+    stopBanner = '<div class="gw-tag tag-success" style="display:block;padding:8px 12px;margin-bottom:10px;border-radius:6px">' +
       window.icon('check-circle', { size: 14 }) + ' ' + t('实验已收官：') + stopMsg + '</div>';
   }
   return '<div class="gw-card" style="padding:14px">' + stopBanner +
@@ -356,24 +356,28 @@ async function doeShowResultModal(runId) {
     inputsHtml = '<div style="display:grid;gap:8px">' +
       _doeResultFields.map(function(fc) {
         var isObj = fc === _doeResultObjective;
-        return '<label style="display:flex;flex-direction:column;gap:4px">' +
-          '<span class="text-sm">' + escapeHtml(fc) +
-          (isObj ? ' <span class="gw-tag info" style="font-size:calc(10px * var(--font-scale))">' + escapeHtml(t('目标')) + '</span>' : '') +
+        var fieldLabel = window.gwFieldLabel ? window.gwFieldLabel(fc) : fc;
+        return '<label style="display:flex;flex-direction:column;gap:4px" title="' + escapeHtml(fc) + '">' +
+          '<span class="text-sm">' + escapeHtml(fieldLabel) +
+          (isObj ? ' <span class="gw-tag tag-calling" style="font-size:calc(10px * var(--font-scale))">' + escapeHtml(t('目标')) + '</span>' : '') +
           '</span>' +
           '<input id="doeField_' + escapeHtml(fc) + '" class="gw-input mono-num" type="number" step="any">' +
         '</label>';
       }).join('') + '</div>';
   } else {
-    headerHtml = '<div class="text-sm text-gray-500">' + escapeHtml(t('请输入 JSON 对象，必须包含当前战役目标字段。')) + '</div>';
-    inputsHtml = '<textarea id="doeResultJson" class="gw-input mono-num" style="width:100%;height:100px">{}</textarea>';
+    // UX 公约③：禁止裸 JSON 输入框面向业务用户。该分支触发条件为战役详情缺失/建议点无字段可回录，
+    // 属数据异常场景，改为阻断提示而非降级为文本框（R4 阶段二修缮，P0）。
+    headerHtml = '<div class="text-sm" style="color:var(--danger)">' + escapeHtml(t('该轮次缺少建议点字段数据，无法结构化回录，请联系管理员核查战役数据后重试。')) + '</div>';
+    inputsHtml = '';
   }
+  var canSave = _doeResultFields.length > 0;
   var html = '<div style="display:grid;gap:10px">' +
     headerHtml + inputsHtml +
-    '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:56px;margin-top:4px"></textarea></label>' +
+    (canSave ? '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:56px;margin-top:4px"></textarea></label>' : '') +
   '</div>';
   showModal(t('回录实验结果'), html,
     '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
-    '<button class="gw-btn primary" onclick="doeRecordResult(' + runId + ')">' + escapeHtml(t('保存')) + '</button>');
+    '<button class="gw-btn primary" ' + (canSave ? '' : 'disabled') + ' onclick="doeRecordResult(' + runId + ')">' + escapeHtml(t('保存')) + '</button>');
 }
 
 async function doeRecordResult(runId) {
@@ -391,10 +395,7 @@ async function doeRecordResult(runId) {
       return showToast(t('目标字段 {fc} 不能为空', { fc: _doeResultObjective }), 'error');
     }
   } else {
-    try { obj = JSON.parse(document.getElementById('doeResultJson').value || '{}'); } catch (e) {
-      return showToast(t('结果必须是合法 JSON'), 'error');
-    }
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return showToast(t('结果必须是 JSON 对象'), 'error');
+    return showToast(t('该轮次缺少建议点字段数据，无法回录，请联系管理员核查战役数据后重试。'), 'error');
   }
   var token = await ensureDoeToken();
   if (!token) return;

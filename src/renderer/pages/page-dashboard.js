@@ -308,7 +308,7 @@ function _processGraphSvg(nodes, edges, lossMap) {
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-shrink:0">' +
       '<div style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺一张图')) + '</div>' +
       '<div style="display:flex;gap:5px;align-items:center">' +
-        '<span class="gw-tag neutral" style="font-size:calc(10px*var(--font-scale))">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
+        '<span class="gw-tag tag-draft" style="font-size:calc(10px*var(--font-scale))">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
         '<button class="gw-btn" onclick="switchPage(\'page-process-graph\')" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))">' + icon('maximize-2', { size: 11 }) + ' ' + t('完整图谱') + '</button>' +
       '</div>' +
     '</div>' +
@@ -648,8 +648,8 @@ function _sceneDomainEconomics(econ) {
       '<div style="font-weight:700;margin-bottom:8px">' + t('当前价格账套') + '</div>' +
       (book ? '<div>' + escapeHtml(book.name) + '</div>' : '<div class="dash-na" style="color:var(--warning)">' + t('无激活账套，毛利核算为 0') + '</div>') +
       '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
-        (econ.missing_price_count > 0 ? '<span class="gw-tag warning">' + t('缺价 {n}', { n: econ.missing_price_count }) + '</span>' : '') +
-        (econ.missing_binding_count > 0 ? '<span class="gw-tag warning">' + t('缺绑定 {n}', { n: econ.missing_binding_count }) + '</span>' : '') +
+        (econ.missing_price_count > 0 ? '<span class="gw-tag tag-warning">' + t('缺价 {n}', { n: econ.missing_price_count }) + '</span>' : '') +
+        (econ.missing_binding_count > 0 ? '<span class="gw-tag tag-warning">' + t('缺绑定 {n}', { n: econ.missing_binding_count }) + '</span>' : '') +
       '</div>' +
     '</div>' +
   '</div>' +
@@ -665,7 +665,7 @@ function _sceneDomainScaleup(scaleup) {
   }
   var rows = (scaleup.projects || []).map(function(p) {
     var run = p.latest_run;
-    var oodTag = run && run.ood ? '<span class="gw-tag danger">' + t('超训练域') + '</span>' : '';
+    var oodTag = run && run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域') + '</span>' : '';
     var fp = run && run.failure_probability != null ? '<span class="mono-num">' + escapeHtml((parseFloat(run.failure_probability) * 100).toFixed(1)) + '%</span>' : '—';
     var roi = run && run.roi != null ? '<span class="mono-num">' + escapeHtml(String(parseFloat(run.roi).toFixed(2))) + '</span>' : '—';
     return '<tr><td>' + escapeHtml(p.name || '') + '</td><td>' + oodTag + '</td><td>' + fp + '</td><td>' + roi + '</td></tr>';
@@ -689,9 +689,9 @@ function _sceneDomainExperiments(experiments) {
     var stopped = conv && conv.should_stop;
     var rounds = conv && Array.isArray(conv.rounds) ? conv.rounds.length : '—';
     return '<tr><td>' + escapeHtml(c.name || '') + '</td>' +
-      '<td><span class="gw-tag ' + (c.status === 'completed' ? 'success' : '') + '">' + escapeHtml(t(c.status === 'completed' ? '已完成' : '进行中')) + '</span></td>' +
+      '<td><span class="gw-tag ' + (c.status === 'completed' ? 'tag-success' : '') + '">' + escapeHtml(t(c.status === 'completed' ? '已完成' : '进行中')) + '</span></td>' +
       '<td class="mono-num">' + escapeHtml(String(rounds)) + '</td>' +
-      '<td>' + (stopped ? '<span class="gw-tag success">' + t('已收官') + '</span>' : '<span class="gw-tag">' + t('推进中') + '</span>') + '</td></tr>';
+      '<td>' + (stopped ? '<span class="gw-tag tag-success">' + t('已收官') + '</span>' : '<span class="gw-tag">' + t('推进中') + '</span>') + '</td></tr>';
   }).join('');
   return '<div class="gw-card" style="padding:14px">' +
     '<div style="font-weight:700;margin-bottom:10px">' + t('战役列表') + '</div>' +

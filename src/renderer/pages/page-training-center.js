@@ -155,7 +155,7 @@ function _trainingRenderSession() {
   if (warnings.length) {
     html += '<div class="gw-card" style="padding:14px">' +
       '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('推演提示')) + '</div>' +
-      warnings.map(function(w) { return '<span class="gw-tag warning" style="margin:0 6px 6px 0">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(w) + '</span>'; }).join('') +
+      warnings.map(function(w) { return '<span class="gw-tag tag-warning" style="margin:0 6px 6px 0">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(w) + '</span>'; }).join('') +
     '</div>';
   }
 

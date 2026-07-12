@@ -565,6 +565,9 @@ contextBridge.exposeInMainWorld('api', {
     deleteProject: (projectId: number, token?: string) => ipcRenderer.invoke('scaleup:deleteProject', projectId, token),
     run:      (params: unknown, token?: string)       => ipcRenderer.invoke('scaleup:run', params, token),
     listRuns: (projectId: number)                     => ipcRenderer.invoke('scaleup:listRuns', projectId),
+    setFamilyTag: (runId: number, tag: string | null, token?: string) => ipcRenderer.invoke('scaleup:setFamilyTag', runId, tag, token),
+    listFamilyTags: (projectId?: number)              => ipcRenderer.invoke('scaleup:listFamilyTags', projectId),
+    familySummary: (projectId?: number)               => ipcRenderer.invoke('scaleup:familySummary', projectId),
     /** V5.3 T4：生成报告结构及 HTML；文件写出复用 report.exportPdf/exportDoc。 */
     exportFeasibilityReport: (runId: number)          => ipcRenderer.invoke('scaleup:exportFeasibilityReport', runId),
     assessEcon: (params: unknown, token?: string)     => ipcRenderer.invoke('scaleup:assessEcon', params, token),
@@ -718,8 +721,9 @@ contextBridge.exposeInMainWorld('api', {
     list:       (filter: unknown)                           => ipcRenderer.invoke('corpus:list', filter),
     getStats:   ()                                          => ipcRenderer.invoke('corpus:getStats'),
     validate:   (corpusUuid: string, operator: string)      => ipcRenderer.invoke('corpus:validate', corpusUuid, operator),
-    exportSFT:        ()                                                       => ipcRenderer.invoke('corpus:exportSFT'),
-    exportDPO:        ()                                                       => ipcRenderer.invoke('corpus:exportDPO'),
+    exportSFT:        (minScore?: number)                                     => ipcRenderer.invoke('corpus:exportSFT', minScore),
+    exportDPO:        (minScore?: number)                                     => ipcRenderer.invoke('corpus:exportDPO', minScore),
+    recalcQualityScores: ()                                                    => ipcRenderer.invoke('corpus:recalcQualityScores'),
     updatePreference: (corpusUuid: string, label: string, reason?: string)     => ipcRenderer.invoke('corpus:updatePreference', corpusUuid, label, reason),
   },
 

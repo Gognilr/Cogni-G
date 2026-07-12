@@ -720,10 +720,10 @@ window.showExpressionRuleModal = async function(ruleId) {
     }).join('');
 
   var body =
-    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="form-input" id="exprName" value="' + escapeHtml(editing ? editing.name : '') + '" placeholder="' + t('如 反应温度必须高于夹套温度') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="gw-input" id="exprName" value="' + escapeHtml(editing ? editing.name : '') + '" placeholder="' + t('如 反应温度必须高于夹套温度') + '"></div>' +
     '<div class="form-row">' +
-      '<div class="form-group"><label class="form-label">' + t('作用域') + '</label><select class="form-select" id="exprScope">' + scopeOpts + '</select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('约束级别') + '</label><select class="form-select" id="exprSeverity">' +
+      '<div class="form-group"><label class="form-label">' + t('作用域') + '</label><select class="gw-select" id="exprScope">' + scopeOpts + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('约束级别') + '</label><select class="gw-select" id="exprSeverity">' +
         '<option value="hard"' + (!editing || editing.severity === 'hard' ? ' selected' : '') + '>' + t('硬约束（拦截）') + '</option>' +
         '<option value="soft"' + (editing && editing.severity === 'soft' ? ' selected' : '') + '>' + t('软约束（告警）') + '</option>' +
       '</select></div>' +
@@ -734,7 +734,7 @@ window.showExpressionRuleModal = async function(ruleId) {
     // 不违反 UX 公约③，见 expr-free-text-parser.js 头注释。
     '<div class="form-group"><label class="form-label">' + t('快捷输入（可选）') + '</label>' +
       '<div style="display:flex;gap:8px;align-items:flex-start">' +
-        '<input class="form-input" id="exprFreeText" style="flex:1" placeholder="' + escapeHtml(t('如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5')) + '">' +
+        '<input class="gw-input" id="exprFreeText" style="flex:1" placeholder="' + escapeHtml(t('如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5')) + '">' +
         '<button type="button" class="btn btn-outline" onclick="_exprFreeTextParse()">' + t('解析') + '</button>' +
       '</div>' +
       '<div id="exprFreeTextMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +

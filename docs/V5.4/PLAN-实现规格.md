@@ -157,5 +157,10 @@ ALTER TABLE distillation_corpus ADD COLUMN quality_scored_at TEXT;  -- F1 用
 
 ## 完成记录（各项完工由当事模型追加）
 
+- 2026-07-12 D1 后端：完成手动族标签与只读族聚合，未改 UI/推演主流程/ML 端。`scaleup:setFamilyTag` 写入 `family_tag`（trim 空串→NULL，`scaleup.edit` token）；`listFamilyTags(projectId?)` 返回去重标签；`familySummary(projectId?)` 一次查询 runs 后内存分组，输出 run 数、按时间排序的 T2 同口径逐 run 命中率、首末 CI 宽度均值比和最新回录偏差 Top3（批量字段字典人语名回退）。单 run/无 CI/无回录均返回 null 或空数组而不抛错。`SMD1` 覆盖分族、鉴权闸、空串、命中率、CI、Top3 和缺省。验证：`npm run verify` 全绿，842/0/17（859 项）。
+
+- 2026-07-12 F1：完成可配语料质量评分。设置键 `corpus_quality_weights` 缺省为 `{base:50, adopted:20, rejected:-15, class_a:15, class_b:5, class_c:-5, verified:10}`；按建议最终态、任务级 A/B/C 样本分类和非空 `preferred_label` 批量重算并 clamp 0–100，写入既有 v22 的 `quality_score/quality_scored_at`。`corpus:recalcQualityScores` 沿用 corpus 写操作鉴权；SFT/DPO 导出接收可选 `minScore`，仅过滤已评分低分条目，未评分 NULL 不误杀。语料中心新增结构化权重编辑、重算操作、分数列表列和最低分导出对话框。`SMF1` 覆盖默认/自定义权重、clamp、SFT+DPO 阈值和 NULL 分。验证：`npm run verify` 全绿，837/0/17（854 项）。
+
 - 2026-07-12 M1：完成函数白名单 AST 与数值根入口；后端加入 `fn` 节点、`root:'number'` 校验、函数定义域/有限数 `ExprEvalSkip` 守卫及人语/字段遍历；前端自由文本支持 `^` 右结合、函数调用与中文别名，并为结构化编辑器提供函数只读人语回退。改动：`src/services/expression-rule-service.ts`、`src/renderer/pages/expr-free-text-parser.js`、`src/renderer/pages/page-rules-center.js`、`src/renderer/locales/en.js`、`test/run-tests.js`、`docs/V5.4/list.md`、`docs/V5.4/PLAN-实现规格.md`。验证：`npm run verify` 全绿，815/0/18（833 项）。待 Fable 安全评审后方可启动 M2。
 - 2026-07-12 M4：接通 `mechanismCorrelationService` 到放大 run、报告与结果卡。基准 map 取 basis_task 三值表并携带字段单位；目标 map 由预测均值叠加用户覆盖；仅评估 enabled=1 的全局/同工艺关联式，skip 原样落库且不阻断。`mechanism_json` 通过集中关键键断言，报告新增第八章，人机界面按 hard 红/soft 黄/skip 灰呈现。验证：`npm run verify` 全绿，826/0/17（843 项）。
+- 2026-07-12 M5+R4 阶段二：M5 机理库管理前端落地「机理校核」Tab，鉴于 E2 结构化编辑器面向布尔条件行、与机理库数值根公式架构不兼容，全面改用 W3 自由文本 + 人语只读预览为唯一编辑通道（非仅 fn 节点回退），builtin 预设仅开放占位符绑定与判据/级别/启停编辑。R4 阶段二完成 P0 全部 4 类修缮（经济中心 What-if 人语化、DOE 裸 JSON 阻断化 + 3 处人语化、gw-tag 短类名全仓库零残留并删除 styles.css 旧定义块）+ 部分 P1/P2 顺手修（rules-center form-* 统一、safety-center/scaleup-center 硬编码色改语义令牌、ml-monitor gwOnArg）；gwToolbar/gwDataTable 全面采纳、gwDrawer 迁移、ml-monitor/decision-center 剩余 34 处 rgba() 因工作量超出本次核心路径 ⏭ 跳过，留 R4 阶段三/收尾棒。验证：`npm run verify` 全绿，**832/0/17**（849 项）。详见 list.md 完成记录。

@@ -327,7 +327,7 @@ async function mlLoadEquipmentLossSummary(taskIdRaw) {
     }).join('');
     var html = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
       '<select class="gw-select" style="min-width:260px" onchange="mlLoadEquipmentLossSummary(this.value)">' + opts + '</select>' +
-      '<span class="gw-tag warning">' + icon('alert-triangle', { size: 12 }) + ' ' + t('估算') + '</span>' +
+      '<span class="gw-tag tag-warning">' + icon('alert-triangle', { size: 12 }) + ' ' + t('估算') + '</span>' +
       '<span class="mono-num" style="font-weight:700;color:var(--color-status-warning)">' + escapeHtml(_mlFmtLossMoney(total)) + ' / ' + t('天') + '</span>' +
     '</div>';
     if (rows.length === 0) {
@@ -4499,7 +4499,7 @@ function _renderDiagSymptomPanel() {
       var checked = _diagSelected[nm] ? ' checked' : '';
       var idSafe = 'diagCk_' + encodeURIComponent(nm).replace(/[^a-zA-Z0-9]/g, '_');
       html += '<label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(12px * var(--font-scale));cursor:pointer;padding:3px 8px;border:1px solid var(--border-color);border-radius:4px">' +
-        '<input type="checkbox" id="' + idSafe + '" ' + checked + ' onchange="mlDiagToggle(' + JSON.stringify(nm).replace(/"/g, '&quot;') + ', this.checked)">' +
+        '<input type="checkbox" id="' + idSafe + '" ' + checked + ' onchange="mlDiagToggle(\'' + gwOnArg(nm) + '\', this.checked)">' +
         '<span>' + escapeHtml(nm) + '</span>' +
       '</label>';
     });

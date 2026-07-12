@@ -18,7 +18,8 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { routingPolicyRepository } from '../../repositories/routing-policy-repository';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
 import { outboundSecurityRepository } from '../../repositories/outbound-security-repository';
-import { distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
+import { distillationCorpusRepository, normalizeCorpusQualityWeights } from '../../repositories/distillation-corpus-repository';
+import { settingsRepository } from '../../repositories/settings-repository';
 import { aiInferenceLineageRepository } from '../../repositories/ai-inference-lineage-repository';
 import { auditRepository } from '../../repositories/audit-repository';
 import type { CreateLocalDocParams, LocalDocType } from '../../repositories/local-knowledge-repository';
@@ -171,6 +172,28 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
+  /** 批量按当前可配权重重算全部语料质量分。沿用 corpus 写操作的登录与窗口来源闸门。 */
+  ipcMain.handle('corpus:recalcQualityScores', (event) => {
+    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
+      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
+    }
+    ctx.requireAuth();
+    try {
+      let raw: unknown = null;
+      const saved = settingsRepository.get('corpus_quality_weights');
+      if (saved) { try { raw = JSON.parse(saved); } catch { /* 损坏设置回退默认值 */ } }
+      const weights = normalizeCorpusQualityWeights(raw);
+      const result = distillationCorpusRepository.recalcQualityScores(weights);
+      auditRepository.writeAuditLog({
+        action_code: 'CORPUS_QUALITY_RECALCULATED', action_target_type: 'distillation_corpus', action_target_id: 0,
+        operator_name: '用户', detail_json: JSON.stringify({ count: result.count, weights }),
+      });
+      return ipcOk({ ...result, weights });
+    } catch (e) {
+      return ipcErr('CORPUS_QUALITY_RECALC_FAILED', (e as Error).message);
+    }
+  });
+
   /** 人工验证语料条目（validated=1，允许进训练集）。 */
   ipcMain.handle('corpus:validate', (event, corpusUuid: string, operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
@@ -195,7 +218,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
 
   /** 导出 SFT 训练集（validated=1 的 instruction-response 格式）。
    * #20①：改用系统保存对话框（取代渲染层手填路径文本框），用户取消时返回 {canceled:true}。 */
-  ipcMain.handle('corpus:exportSFT', async () => {
+  ipcMain.handle('corpus:exportSFT', async (_event, minScore?: number) => {
     ctx.requireAuth();
     try {
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -205,7 +228,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       });
       if (canceled || !filePath) return ipcOk({ canceled: true });
       ctx.assertSafeFilePath(filePath);
-      const rows = distillationCorpusRepository.exportSFT();
+      const rows = distillationCorpusRepository.exportSFT(minScore);
       const fs = require('fs') as typeof import('fs');
       const jsonl = rows.map(r => JSON.stringify({
         instruction: r.instruction,
@@ -246,7 +269,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
 
   /** 导出 DPO 偏好对（validated=1 的 chosen/rejected 格式）。
    * #20①：改用系统保存对话框（取代渲染层手填路径文本框），用户取消时返回 {canceled:true}。 */
-  ipcMain.handle('corpus:exportDPO', async () => {
+  ipcMain.handle('corpus:exportDPO', async (_event, minScore?: number) => {
     ctx.requireAuth();
     try {
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -256,7 +279,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       });
       if (canceled || !filePath) return ipcOk({ canceled: true });
       ctx.assertSafeFilePath(filePath);
-      const rows = distillationCorpusRepository.exportDPO();
+      const rows = distillationCorpusRepository.exportDPO(minScore);
       const fs = require('fs') as typeof import('fs');
       const jsonl = rows.map(r => JSON.stringify({
         prompt: r.prompt,

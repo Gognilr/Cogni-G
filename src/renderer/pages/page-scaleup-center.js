@@ -89,7 +89,7 @@ function _scaleupWhatIfMechanismCheckHtml(items) {
     var skipped = item.passed === null || item.skipped === true;
     var passed = item.passed === true;
     var hard = item.severity === 'hard';
-    var tagCls = skipped ? 'neutral' : (passed ? 'success' : (hard ? 'danger' : 'warning'));
+    var tagCls = skipped ? 'tag-draft' : (passed ? 'tag-success' : (hard ? 'tag-danger' : 'tag-warning'));
     var conclusion = skipped
       ? t('跳过') + '：' + String(item.warning || t('缺少可用值'))
       : (passed ? t('通过') : (t('超限') + ' · ' + (hard ? t('硬约束') : t('软约束警告'))));
@@ -259,7 +259,7 @@ function _scaleupRenderLevelStrip(lc) {
     return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);flex:1;min-width:0">' +
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
         '<b>' + escapeHtml(t(lv.label)) + '</b>' +
-        '<span class="gw-tag ' + (bound ? 'success' : '') + '">' + (bound ? t('已绑定') : t('未绑定')) + '</span>' +
+        '<span class="gw-tag ' + (bound ? 'tag-success' : '') + '">' + (bound ? t('已绑定') : t('未绑定')) + '</span>' +
       '</div>' +
       (pct !== null
         ? '<div>' +
@@ -417,7 +417,8 @@ function _scaleupRenderDetail(detail, canManage) {
   tabs.push(
     { key: 'risk',   label: t('风险') },
     { key: 'topo',   label: t('拓扑差异') },
-    { key: 'economy',label: t('经济性') }
+    { key: 'economy',label: t('经济性') },
+    { key: 'mechanism', label: t('机理校核') }
   );
   // 若当前 tab 已被隐藏（pi 对操作员不可见），跳回 dashboard
   if (isOp && _scaleupTab === 'pi') _scaleupTab = 'dashboard';
@@ -435,7 +436,8 @@ function _scaleupRenderDetail(detail, canManage) {
         : (_scaleupTab === 'risk' ? _scaleupRenderRisk(detail, canManage)
         : (_scaleupTab === 'pi' ? _scaleupRenderPiTab(detail)
         : (_scaleupTab === 'runs' ? _scaleupRenderRuns(detail, canManage)
-        : _scaleupRenderLevels(detail, canManage))))))) +
+        : (_scaleupTab === 'mechanism' ? _scaleupRenderMechanismTab(detail, canManage)
+        : _scaleupRenderLevels(detail, canManage)))))))) +
     '</div>';
 }
 
@@ -460,7 +462,7 @@ function _scaleupRenderLevels(detail, canManage) {
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
         '<div style="width:22px;height:22px;border-radius:50%;background:var(--surface-hover);display:flex;align-items:center;justify-content:center;font-size:calc(11px * var(--font-scale));font-weight:700;flex-shrink:0">' + (i + 1) + '</div>' +
         '<div style="font-weight:800">' + escapeHtml(t(lv.label)) + '</div>' +
-        '<span class="gw-tag ' + (row && row.process_code ? 'success' : '') + '">' + (row && row.process_code ? t('已绑定') : t('未绑定')) + '</span>' +
+        '<span class="gw-tag ' + (row && row.process_code ? 'tag-success' : '') + '">' + (row && row.process_code ? t('已绑定') : t('未绑定')) + '</span>' +
         '<span style="flex:1"></span>' +
         (canManage ? '<button class="gw-btn-outline" onclick="scaleupShowLevelModal(\'' + gwOnArg(lv.key) + '\')">' + icon('edit-2', { size: 13 }) + ' ' + t('编辑') + '</button>' : '') +
       '</div>' +
@@ -672,7 +674,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
       if (a && a.value != null) {
         var ciLow = gwParseNum(p.ci_low), ciHigh = gwParseNum(p.ci_high), av = gwParseNum(a.value);
         var hit = (ciLow !== null && ciHigh !== null && av !== null) ? (av >= ciLow && av <= ciHigh) : null;
-        var tagCls = hit === true ? 'success' : (hit === false ? 'danger' : '');
+        var tagCls = hit === true ? 'tag-success' : (hit === false ? 'tag-danger' : '');
         actualHtml = '<div style="margin-top:4px"><span class="gw-tag ' + tagCls + '">' + t('实测') + ' ' + escapeHtml(String(a.value)) + '</span></div>';
       }
       return '<div class="detail-item"><div class="label" title="' + escapeHtml(fc) + '">' + escapeHtml(window.gwFieldLabel(fc)) + '</div><div class="value mono-num">' +
@@ -686,7 +688,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
     }
     var modelVerTag = run.model_version ? '<span class="gw-tag">' + escapeHtml(t('模型版本')) + ' ' + escapeHtml(String(run.model_version)) + '</span>' : '';
     var verifiedTag = hasActual
-      ? '<span class="gw-tag success">' + t('已回录') + (run.verified_at ? ' ' + escapeHtml(String(run.verified_at).slice(0, 10)) : '') + '</span>'
+      ? '<span class="gw-tag tag-success">' + t('已回录') + (run.verified_at ? ' ' + escapeHtml(String(run.verified_at).slice(0, 10)) : '') + '</span>'
       : '';
     var ciExtraParts = [];
     if (run.ci_k_used != null) ciExtraParts.push('k=' + escapeHtml(String(run.ci_k_used)));
@@ -703,7 +705,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
     return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);margin-bottom:10px">' +
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">' +
         '<b>#' + run.id + '</b><span class="gw-tag">' + escapeHtml(run.from_level + ' → ' + run.to_level) + '</span>' +
-        (run.ood ? '<span class="gw-tag danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag success">' + t('训练域内') + '</span>') +
+        (run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag tag-success">' + t('训练域内') + '</span>') +
         basisTaskTag + modelVerTag + verifiedTag +
         '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + actualsBtn + exportReportBtn +
       '</div>' +
@@ -954,7 +956,7 @@ function _scaleupTopoSvg(data) {
   function mapX(x) { return PAD + (parseFloat(String(x)) - minX) / rangeX * (W - PAD * 2); }
   function mapY(y) { return PAD + (parseFloat(String(y)) - minY) / rangeY * (H - PAD * 2); }
 
-  var colorMap = { added: 'var(--color-legacy-22c55e)', removed: 'var(--color-legacy-ef4444)', changed: 'var(--color-legacy-f59e0b)' };
+  var colorMap = { added: 'var(--success)', removed: 'var(--danger)', changed: 'var(--warning)' };
   var circles = '';
   var seenCodes = {};
 
@@ -980,9 +982,9 @@ function _scaleupTopoSvg(data) {
   });
 
   var legend =
-    '<circle cx="8" cy="8" r="5" fill="var(--color-legacy-22c55e)"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('新增')) + '</text>' +
-    '<circle cx="60" cy="8" r="5" fill="var(--color-legacy-ef4444)"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('缺失')) + '</text>' +
-    '<circle cx="112" cy="8" r="5" fill="var(--color-legacy-f59e0b)"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('变化')) + '</text>' +
+    '<circle cx="8" cy="8" r="5" fill="var(--success)"/><text x="16" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('新增')) + '</text>' +
+    '<circle cx="60" cy="8" r="5" fill="var(--danger)"/><text x="68" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('缺失')) + '</text>' +
+    '<circle cx="112" cy="8" r="5" fill="var(--warning)"/><text x="120" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('变化')) + '</text>' +
     '<circle cx="160" cy="8" r="5" fill="var(--text-muted)" opacity="0.4"/><text x="168" y="12" font-size="10" fill="currentColor">' + escapeHtml(t('无差异')) + '</text>';
 
   return '<div style="margin-bottom:12px;overflow-x:auto">' +
@@ -1167,7 +1169,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
       '<td><span title="' + escapeHtml(r.field_code) + '">' + escapeHtml(window.gwFieldLabel(r.field_code)) + '</span></td>' +
       '<td>' + ciBadge + '</td>' +
       '<td class="mono-num">' + lim + '</td>' +
-      '<td class="mono-num"><span class="gw-tag ' + (r.tail_prob >= 0.2 ? 'danger' : '') + '">' + _scaleupRiskFmtPct(r.tail_prob) + '</span>' + (r.exceeded ? ' <span class="gw-tag danger">' + t('已越限') + '</span>' : '') + '</td>' +
+      '<td class="mono-num"><span class="gw-tag ' + (r.tail_prob >= 0.2 ? 'tag-danger' : '') + '">' + _scaleupRiskFmtPct(r.tail_prob) + '</span>' + (r.exceeded ? ' <span class="gw-tag tag-danger">' + t('已越限') + '</span>' : '') + '</td>' +
     '</tr>';
   }).join('');
 
@@ -1179,7 +1181,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
       : '<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--warning);margin-right:4px"></span>';
     return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border)">' +
       lightIcon +
-      '<span class="gw-tag ' + (isCrit ? 'danger' : 'warning') + '">' + escapeHtml(isCrit ? t('越限') : t('临界')) + '</span>' +
+      '<span class="gw-tag ' + (isCrit ? 'tag-danger' : 'tag-warning') + '">' + escapeHtml(isCrit ? t('越限') : t('临界')) + '</span>' +
       '<span title="' + escapeHtml(f.field_code) + '">' + escapeHtml(window.gwFieldLabel(f.field_code)) + '</span>' +
       '<span style="flex:1;font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.note) + '</span>' +
     '</div>';
@@ -1195,7 +1197,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
       if (!maxS1) maxS1 = 1;
       var s1Colors = ['var(--danger)', 'var(--warning)', 'var(--text-muted)'];
       sobolHtml = '<div style="font-weight:700;margin:14px 0 8px">Sobol ' + t('一阶指数') + ' <span class="gw-tag">' + t('全局') + '</span>' +
-          (sobol.estimate_noise ? ' <span class="gw-tag warning">' + t('含估计噪声') + '</span>' : '') + '</div>' +
+          (sobol.estimate_noise ? ' <span class="gw-tag tag-warning">' + t('含估计噪声') + '</span>' : '') + '</div>' +
         sobol.entries.slice(0, 4).map(function(e, i) {
           var s1 = gwParseNum(e.s1) || 0;
           var pct = Math.min(100, (s1 / maxS1) * 100);
@@ -1651,5 +1653,470 @@ window.scaleupDeleteProject = function(id) {
     closeModal();
     showToast(t('删除成功'), 'success');
     renderScaleupCenter();
+  });
+};
+
+// ============================================================
+// V5.4 M5 — 机理关联式库管理（「机理校核」Tab）
+// 依赖：M2/M3 后端 mechanismCorrelationService + mechanism:* IPC（写走 scaleup.edit token）。
+// 设计取舍（完工记录已注明）：E2（page-rules-center.js）结构化编辑器面向「布尔比较条件行」，
+// 机理关联式是数值根公式（无比较符），架构本质不兼容，故全面采用 W3 自由文本录入 +
+// 人语只读预览作为唯一编辑通道（而非仅 fn 节点回退）；builtin 预设的公式结构固定，
+// 编辑仅开放占位符绑定 + 判据阈值 + 级别/启停，不允许改公式本体。
+// ============================================================
+
+var _mechRowsCache = [];        // 最近一次 mechanism:list 结果
+var _mechFieldOpts = null;      // 字段下拉数据源缓存（dict.listFields → [{code,name,unit}]）
+var _mechProcessList = null;    // 工艺下拉数据源缓存（graph.listProcesses）
+var _mechEditorAst = null;      // 当前弹窗编辑中的公式 AST（自由文本解析产物，或既有行原样保留）
+var _mechFreeTextOverrides = {}; // 自由文本解析中，已选定的多义字段名 → code 覆盖
+var _mechFreeTextPending = null; // 当前待用户选择的多义字段候选 { name, candidates }
+
+// 判据人语化：ratio→「偏差 ≤ ±X%」、range→「范围 lo~hi」（可单边）、boolean→「布尔判真」
+function _mechCriterionLabel(row) {
+  row = row || {};
+  if (row.criterion_type === 'range') {
+    var lo = row.range_lo, hi = row.range_hi;
+    if (lo != null && hi != null) return t('范围') + ' ' + lo + ' ~ ' + hi;
+    if (lo != null) return t('范围') + ' ≥ ' + lo;
+    if (hi != null) return t('范围') + ' ≤ ' + hi;
+    return t('范围未设置');
+  }
+  if (row.criterion_type === 'boolean') return t('布尔判真');
+  var pct = row.deviation_pct;
+  return t('偏差') + ' ≤ ±' + (pct == null ? '?' : pct) + '%';
+}
+
+// 占位符键集合以 placeholder_labels_json 为准（与后端 M2 服务口径一致）
+function _mechPlaceholderKeys(row) {
+  var labels = {};
+  try { labels = row && row.placeholder_labels_json ? JSON.parse(row.placeholder_labels_json) : {}; } catch (e) { labels = {}; }
+  return Object.keys(labels || {});
+}
+
+function _mechBindingStatus(row) {
+  var keys = _mechPlaceholderKeys(row);
+  var binding = {};
+  try { binding = row && row.binding_json ? JSON.parse(row.binding_json) : {}; } catch (e) { binding = {}; }
+  var missing = keys.filter(function(k) { return !binding[k] || !String(binding[k]).trim(); });
+  return { total: keys.length, bound: keys.length - missing.length, missing: missing };
+}
+
+// 与后端 save() 的「未绑齐不得 enabled=1」闸门保持一致的前端预判（后端仍是最终事实源）
+function _mechCanEnable(row) {
+  return _mechBindingStatus(row).missing.length === 0;
+}
+
+function _mechScopeLabel(processCode) {
+  if (!processCode) return t('全局');
+  var p = (_mechProcessList || []).filter(function(x) { return x.process_code === processCode; })[0];
+  return p ? p.process_name : processCode;
+}
+
+function _mechSanitizeKey(key) {
+  return String(key).replace(/[^a-zA-Z0-9_]/g, '_');
+}
+
+async function _mechEnsureFieldOpts() {
+  if (_mechFieldOpts) return;
+  try {
+    var r = await window.api.dict.listFields();
+    var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+    _mechFieldOpts = arr.map(function(f) { return { code: f.field_code, name: f.field_name || f.field_code, unit: f.unit || '' }; });
+  } catch (e) { _mechFieldOpts = []; }
+}
+
+async function _mechEnsureProcessList() {
+  if (_mechProcessList) return;
+  try {
+    var pr = await window.api.graph.listProcesses();
+    _mechProcessList = (pr && pr.data) ? pr.data : (Array.isArray(pr) ? pr : []);
+  } catch (e) { _mechProcessList = []; }
+}
+
+function _mechFieldName(code) {
+  var f = (_mechFieldOpts || []).filter(function(x) { return x.code === code; })[0];
+  return f ? f.name : (code || '');
+}
+
+// 下拉选项：中文名主 + 编码/单位次要标注（公约①②：人语优先、选择不输入）
+function _mechFieldSelectHtml(selectedCode) {
+  var opts = '<option value="">' + t('— 选择字段 —') + '</option>';
+  (_mechFieldOpts || []).forEach(function(f) {
+    var label = f.name + '（' + f.code + '）' + (f.unit ? '·' + f.unit : '');
+    opts += '<option value="' + escapeHtml(f.code) + '"' + (f.code === selectedCode ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+  });
+  return opts;
+}
+
+// 人语化公式描述：measurements 走 labelFn（占位符行用 placeholder_labels，普通行用字段字典名）
+function _mechDescribeAst(node, labelFn) {
+  if (!node) return '';
+  if (node.t === 'field') return labelFn ? labelFn(node.code) : node.code;
+  if (node.t === 'const') return String(node.v);
+  if (node.t === 'bin') {
+    var isArith = EXPR_ARITH_OPS.indexOf(node.op) >= 0;
+    var label = _EXPR_OP_CN[node.op] || node.op;
+    if (isArith) return '（' + _mechDescribeAst(node.l, labelFn) + ' ' + label + ' ' + _mechDescribeAst(node.r, labelFn) + '）';
+    return _mechDescribeAst(node.l, labelFn) + ' ' + label + ' ' + _mechDescribeAst(node.r, labelFn);
+  }
+  if (node.t === 'fn') {
+    var args = (node.args || []).map(function(a) { return _mechDescribeAst(a, labelFn); });
+    if (node.name === 'pow') return '（' + args[0] + '）的（' + args[1] + '）次幂';
+    if (node.name === 'exp') return 'e 的（' + args[0] + '）次方';
+    if (node.name === 'ln') return '（' + args[0] + '）的自然对数';
+    if (node.name === 'sqrt') return '（' + args[0] + '）的平方根';
+    if (node.name === 'abs') return '（' + args[0] + '）的绝对值';
+    if (node.name === 'min') return '（' + args[0] + ' 与 ' + args[1] + ' 的较小值）';
+    if (node.name === 'max') return '（' + args[0] + ' 与 ' + args[1] + ' 的较大值）';
+  }
+  return '';
+}
+
+function _scaleupRenderMechanismTab(detail) {
+  setTimeout(function() { window.scaleupRenderMechanismBox(detail); }, 0);
+  return '<div id="scaleupMechBox" style="padding:4px"><div class="text-gray-500">' + t('加载中…') + '</div></div>';
+}
+
+window.scaleupRenderMechanismBox = async function(detail) {
+  var box = document.getElementById('scaleupMechBox');
+  if (!box) return;
+  var canManage = !window.isOperatorRole || !window.isOperatorRole();
+  try {
+    var rows = [];
+    try { rows = _scaleupUnwrap(await window.api.scaleup.mechanismList()) || []; } catch (e) { rows = []; }
+    _mechRowsCache = rows;
+    await _mechEnsureFieldOpts();
+    await _mechEnsureProcessList();
+    box.innerHTML = _mechRenderListHtml(rows, canManage);
+  } catch (e) {
+    box.innerHTML = '<div class="gw-card" style="padding:14px">' + gwEmpty({ icon: 'info', title: t('机理关联式加载失败') }) + '</div>';
+  }
+};
+
+function _mechRenderListHtml(rows, canManage) {
+  var actions = canManage ? [
+    '<button class="gw-btn primary" onclick="scaleupShowMechanismModal(0)">+ ' + t('新建关联式') + '</button>',
+    '<button class="gw-btn-outline" onclick="scaleupResetMechanismBuiltins()">' + t('重置内置预设') + '</button>'
+  ] : [];
+  var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: rows.length + ' ' + t('条') });
+  var html = '<div class="gw-card" style="padding:0;overflow:hidden">' +
+    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + escapeHtml(t('机理关联式用于放大推演的物理一致性校核（如单位体积功率、雷诺数保持），命中硬约束会在结果卡标红，软约束标黄提示。')) + '</span></div>' +
+    '<div class="p-4 border-b">' + toolbarHtml + '</div>';
+  if (!rows.length) {
+    html += '<div class="p-4">' + gwEmpty({
+      icon: 'flask',
+      title: t('暂无机理关联式'),
+      desc: t('点击右上角「新建关联式」或「重置内置预设」开始'),
+      action: canManage ? '<button class="gw-btn primary" onclick="scaleupShowMechanismModal(0)">+ ' + t('新建关联式') + '</button>' : ''
+    }) + '</div>';
+  } else {
+    html += gwDataTable({
+      columns: [
+        { key: 'name', label: t('名称'), render: function(r) {
+          return '<span class="txt-1line" title="' + escapeHtml(r.name) + '">' + escapeHtml(r.name) + '</span>' +
+            (r.builtin ? ' <span class="gw-tag tag-draft">' + escapeHtml(t('内置')) + '</span>' : '');
+        } },
+        { key: 'criterion', label: t('判据'), render: function(r) { return escapeHtml(_mechCriterionLabel(r)); } },
+        { key: 'scope', label: t('作用域'), render: function(r) { return escapeHtml(_mechScopeLabel(r.process_code)); } },
+        { key: 'severity', label: t('级别'), align: 'center', render: function(r) {
+          return '<span class="gw-tag ' + (r.severity === 'hard' ? 'tag-danger' : 'tag-warning') + '"><span class="dot"></span>' + escapeHtml(r.severity === 'hard' ? t('硬约束') : t('软约束')) + '</span>';
+        } },
+        { key: 'binding', label: t('绑定状态'), render: function(r) {
+          var st = _mechBindingStatus(r);
+          if (st.total === 0) return '<span class="gw-tag tag-success">' + escapeHtml(t('无需绑定')) + '</span>';
+          if (st.missing.length === 0) return '<span class="gw-tag tag-success">' + escapeHtml(t('已绑定 {n}/{m}', { n: st.bound, m: st.total })) + '</span>';
+          return '<span class="gw-tag tag-warning" title="' + escapeHtml(st.missing.join('、')) + '">' + escapeHtml(t('待绑定 {n}/{m}', { n: st.bound, m: st.total })) + '</span>';
+        } },
+        { key: 'enabled', label: t('启停'), align: 'center', render: function(r) {
+          if (!canManage) return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : 'tag-draft') + '">' + escapeHtml(r.enabled ? t('启用') : t('禁用')) + '</span>';
+          var can = _mechCanEnable(r);
+          if (!r.enabled) {
+            return '<button class="btn btn-outline btn-sm" ' + (can ? '' : ('disabled title="' + escapeHtml(t('占位符未绑齐，无法启用')) + '"')) + ' onclick="scaleupToggleMechanismEnabled(' + r.id + ',0)">' + escapeHtml(t('启用')) + '</button>';
+          }
+          return '<button class="btn btn-warning btn-sm" onclick="scaleupToggleMechanismEnabled(' + r.id + ',1)">' + escapeHtml(t('停用')) + '</button>';
+        } },
+        { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
+          return '<button class="btn btn-outline btn-sm" onclick="scaleupShowMechanismModal(' + r.id + ')">' + escapeHtml(t('编辑')) + '</button>' +
+            (canManage ? ' <button class="btn btn-danger btn-sm" onclick="scaleupDeleteMechanism(' + r.id + ',\'' + gwOnArg(String(r.name || '')) + '\')">' + escapeHtml(t('删除')) + '</button>' : '');
+        } }
+      ],
+      rows: rows,
+      opts: { minWidth: 900, wrapCls: '', wrapStyle: '' }
+    });
+  }
+  html += '</div>';
+  return html;
+}
+
+// 新建/编辑共用弹窗；id=0 表示新建
+window.scaleupShowMechanismModal = async function(id) {
+  await _mechEnsureFieldOpts();
+  await _mechEnsureProcessList();
+  var editing = id ? (_mechRowsCache || []).filter(function(r) { return r.id === id; })[0] : null;
+  if (id && !editing) { showToast(t('关联式已失效，请刷新后重试'), 'error'); return; }
+  var hasPlaceholders = editing && _mechPlaceholderKeys(editing).length > 0;
+  _mechEditorAst = (editing && !hasPlaceholders) ? (function() { try { return JSON.parse(editing.expr_json); } catch (e) { return null; } })() : null;
+  _mechFreeTextOverrides = {};
+  _mechFreeTextPending = null;
+
+  var scopeOpts = '<option value="">' + t('全局') + '</option>' +
+    (_mechProcessList || []).map(function(p) {
+      return '<option value="' + escapeHtml(p.process_code) + '"' + (editing && editing.process_code === p.process_code ? ' selected' : '') + '>' + escapeHtml(p.process_name) + '</option>';
+    }).join('');
+
+  var criterion = editing ? editing.criterion_type : 'ratio';
+  var exprSectionHtml;
+  if (hasPlaceholders) {
+    var labels = JSON.parse(editing.placeholder_labels_json || '{}');
+    var binding = JSON.parse(editing.binding_json || '{}');
+    var ast = JSON.parse(editing.expr_json);
+    var labelFn = function(code) { return String(code).indexOf('$') === 0 ? (labels[code] || code) : _mechFieldName(code); };
+    var previewText = _mechDescribeAst(ast, labelFn);
+    var bindRows = Object.keys(labels).map(function(key) {
+      return '<div class="form-row" style="align-items:center;gap:8px;margin-bottom:6px">' +
+        '<div style="min-width:180px">' + escapeHtml(labels[key]) + '</div>' +
+        '<select class="gw-select" id="mechBind_' + _mechSanitizeKey(key) + '" style="flex:1" onchange="_mechUpdateEnabledState()">' + _mechFieldSelectHtml(binding[key]) + '</select>' +
+      '</div>';
+    }).join('');
+    exprSectionHtml =
+      '<div class="form-group"><label class="form-label">' + t('公式（内置结构，不可改动，仅可绑定占位符）') + '</label>' +
+        '<div class="gw-card" style="padding:8px 10px">' + escapeHtml(previewText) + '</div>' +
+      '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('占位符绑定') + '</label>' + bindRows + '</div>';
+  } else {
+    var refText = editing ? _mechDescribeAst(_mechEditorAst, _mechFieldName) : '';
+    exprSectionHtml =
+      (editing ? '<div class="form-group"><label class="form-label">' + t('当前公式') + '</label><div class="gw-card" style="padding:8px 10px">' + escapeHtml(refText) + '</div></div>' : '') +
+      '<div class="form-group"><label class="form-label">' + t('公式（自由文本录入，编辑时留空表示不修改）') + '</label>' +
+        '<div style="display:flex;gap:8px;align-items:flex-start">' +
+          '<input class="gw-input" id="mechExprText" style="flex:1" placeholder="' + escapeHtml(t('如：搅拌功率 / 有效体积；支持 + - * / ^ 与 pow/exp/ln/sqrt/abs/min/max')) + '">' +
+          '<button type="button" class="btn btn-outline" onclick="_mechFreeTextParse()">' + t('解析') + '</button>' +
+        '</div>' +
+        '<div id="mechExprMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +
+        '<div class="card-subtitle" style="margin-top:4px">' + t('字段名需与字段字典一致，禁止手打编码；解析成功后下方会显示人语预览，确认无误再点击保存。') + '</div>' +
+      '</div>' +
+      '<div class="form-group"><label class="form-label">' + t('公式人语预览') + '</label><div id="mechExprPreview" class="gw-card" style="padding:8px 10px">' + escapeHtml(refText || t('（请先解析公式）')) + '</div></div>';
+  }
+
+  var bindingMissing = hasPlaceholders && _mechBindingStatus(editing).missing.length > 0;
+  var body =
+    '<div class="form-group"><label class="form-label">' + t('名称') + '</label><input class="gw-input" id="mechName" value="' + escapeHtml(editing ? editing.name : '') + '" placeholder="' + t('如 单位体积功率 P/V 恒定') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('说明') + '</label><textarea class="gw-input" id="mechDesc" style="width:100%;height:56px">' + escapeHtml(editing ? (editing.description || '') : '') + '</textarea></div>' +
+    '<div class="form-row" style="gap:12px">' +
+      '<div class="form-group" style="flex:1"><label class="form-label">' + t('作用域') + '</label><select class="gw-select" id="mechScope">' + scopeOpts + '</select></div>' +
+      '<div class="form-group" style="flex:1"><label class="form-label">' + t('约束级别') + '</label><select class="gw-select" id="mechSeverity">' +
+        '<option value="soft"' + (!editing || editing.severity !== 'hard' ? ' selected' : '') + '>' + t('软约束（提示）') + '</option>' +
+        '<option value="hard"' + (editing && editing.severity === 'hard' ? ' selected' : '') + '>' + t('硬约束（标红）') + '</option>' +
+      '</select></div>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('判据类型') + '</label><select class="gw-select" id="mechCriterion" onchange="_mechOnCriterionChange()">' +
+      '<option value="ratio"' + (criterion === 'ratio' ? ' selected' : '') + '>' + t('偏差百分比（ratio）') + '</option>' +
+      '<option value="range"' + (criterion === 'range' ? ' selected' : '') + '>' + t('数值区间（range）') + '</option>' +
+      '<option value="boolean"' + (criterion === 'boolean' ? ' selected' : '') + '>' + t('布尔判真（boolean）') + '</option>' +
+    '</select></div>' +
+    '<div id="mechRatioWrap" class="form-group" style="display:' + (criterion === 'ratio' ? '' : 'none') + '">' +
+      '<label class="form-label">' + t('允许偏差（%）') + '</label><input class="gw-input" type="number" step="any" min="0" id="mechDeviationPct" value="' + (editing && editing.deviation_pct != null ? escapeHtml(String(editing.deviation_pct)) : '20') + '"></div>' +
+    '<div id="mechRangeWrap" class="form-row" style="display:' + (criterion === 'range' ? 'flex' : 'none') + ';gap:12px">' +
+      '<div class="form-group" style="flex:1"><label class="form-label">' + t('下限（可空）') + '</label><input class="gw-input" type="number" step="any" id="mechRangeLo" value="' + (editing && editing.range_lo != null ? escapeHtml(String(editing.range_lo)) : '') + '"></div>' +
+      '<div class="form-group" style="flex:1"><label class="form-label">' + t('上限（可空）') + '</label><input class="gw-input" type="number" step="any" id="mechRangeHi" value="' + (editing && editing.range_hi != null ? escapeHtml(String(editing.range_hi)) : '') + '"></div>' +
+    '</div>' +
+    exprSectionHtml +
+    '<div class="form-group"><div class="form-check"><input type="checkbox" id="mechEnabled" ' + (editing ? (editing.enabled ? 'checked' : '') : 'checked') + (bindingMissing ? ' disabled' : '') + '><label>' + t('启用') + '</label></div>' +
+      '<div id="mechEnabledHint" class="card-subtitle" style="margin-top:2px">' + (bindingMissing ? escapeHtml(t('占位符未绑齐，绑定完成后可启用')) : '') + '</div>' +
+    '</div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="saveMechanismFromEditor(' + (editing ? editing.id : 0) + ')">' + t('保存') + '</button>';
+  showModal(editing ? (t('编辑机理关联式 — ') + escapeHtml(editing.name)) : t('新建机理关联式'), body, footer, true);
+};
+
+window._mechOnCriterionChange = function() {
+  var sel = document.getElementById('mechCriterion');
+  var v = sel ? sel.value : 'ratio';
+  var ratioWrap = document.getElementById('mechRatioWrap');
+  var rangeWrap = document.getElementById('mechRangeWrap');
+  if (ratioWrap) ratioWrap.style.display = v === 'ratio' ? '' : 'none';
+  if (rangeWrap) rangeWrap.style.display = v === 'range' ? 'flex' : 'none';
+};
+
+// 占位符绑定下拉全部选定后才解锁「启用」勾选框（前端预判，后端 save() 仍是最终闸门）
+window._mechUpdateEnabledState = function() {
+  var enabledEl = document.getElementById('mechEnabled');
+  if (!enabledEl) return;
+  var selects = document.querySelectorAll('[id^="mechBind_"]');
+  var allBound = true;
+  selects.forEach(function(s) { if (!s.value) allBound = false; });
+  enabledEl.disabled = !allBound;
+  var hint = document.getElementById('mechEnabledHint');
+  if (hint) hint.textContent = allBound ? '' : t('占位符未绑齐，绑定完成后可启用');
+};
+
+function _mechFreeTextShowMsg(html) {
+  var el = document.getElementById('mechExprMsg');
+  if (el) el.innerHTML = html;
+}
+
+function _mechFreeTextShowAmbiguous(name, candidates) {
+  var html = '<div style="color:var(--warning)">' + escapeHtml(t('字段名「{name}」匹配到多个字段，请选择：', { name: name })) + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' +
+    candidates.map(function(c, idx) {
+      return '<button type="button" class="btn btn-outline btn-xs" onclick="_mechFreeTextChooseCandidate(' + idx + ')">' +
+        escapeHtml(c.name) + ' <span style="opacity:.6">(' + escapeHtml(c.code) + ')</span></button>';
+    }).join('') + '</div>';
+  _mechFreeTextShowMsg(html);
+}
+
+// 自由文本解析：全权委托 expr-free-text-parser.js（纯 tokenizer/递归下降 parser，无 eval/Function）；
+// 解析成功仅更新内存中的 _mechEditorAst 与只读人语预览，用户仍需点击底部「保存」才会调用
+// mechanismSave 落库，不构成裸表达式直存，符合表达式安全红线。
+window._mechFreeTextParse = function() {
+  var input = document.getElementById('mechExprText');
+  var text = input ? input.value : '';
+  _mechFreeTextPending = null;
+  if (!text || !text.trim()) {
+    _mechFreeTextShowMsg('<span style="color:var(--text-muted)">' + escapeHtml(t('未输入新公式，保存时将沿用当前公式')) + '</span>');
+    return;
+  }
+  if (typeof window.ExprFreeTextParser === 'undefined' || !window.ExprFreeTextParser) {
+    _mechFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(t('快捷解析模块未加载，请刷新页面重试')) + '</span>');
+    return;
+  }
+  var criterionEl = document.getElementById('mechCriterion');
+  var criterion = criterionEl ? criterionEl.value : 'ratio';
+  var result = window.ExprFreeTextParser.parseExprFreeText(text, _mechFieldOpts || [], _mechFreeTextOverrides, { root: criterion === 'boolean' ? 'boolean' : 'number' });
+  if (result.ok) {
+    _mechEditorAst = result.ast;
+    _mechFreeTextOverrides = {};
+    var previewEl = document.getElementById('mechExprPreview');
+    if (previewEl) previewEl.textContent = _mechDescribeAst(result.ast, _mechFieldName);
+    _mechFreeTextShowMsg('<span style="color:var(--success)">' + escapeHtml(t('解析成功，已生成人语预览，确认无误后点击底部保存')) + '</span>');
+    return;
+  }
+  if (result.stage === 'ambiguous') {
+    _mechFreeTextPending = { name: result.name, candidates: result.candidates };
+    _mechFreeTextShowAmbiguous(result.name, result.candidates);
+    return;
+  }
+  _mechFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(result.error || t('解析失败')) + '</span>');
+};
+
+window._mechFreeTextChooseCandidate = function(idx) {
+  if (!_mechFreeTextPending) return;
+  var c = _mechFreeTextPending.candidates[idx];
+  if (!c) return;
+  _mechFreeTextOverrides[_mechFreeTextPending.name] = c.code;
+  _mechFreeTextPending = null;
+  window._mechFreeTextParse();
+};
+
+window.saveMechanismFromEditor = async function(id) {
+  var editing = id ? (_mechRowsCache || []).filter(function(r) { return r.id === id; })[0] : null;
+  var name = (document.getElementById('mechName') || {}).value || '';
+  if (!name.trim()) { showToast(t('关联式名称不能为空'), 'error'); return; }
+  var desc = (document.getElementById('mechDesc') || {}).value || '';
+  var scopeEl = document.getElementById('mechScope');
+  var processCode = scopeEl && scopeEl.value ? scopeEl.value : null;
+  var criterion = (document.getElementById('mechCriterion') || {}).value || 'ratio';
+  var severity = (document.getElementById('mechSeverity') || {}).value === 'hard' ? 'hard' : 'soft';
+  var enabledEl = document.getElementById('mechEnabled');
+  var enabled = enabledEl ? (enabledEl.checked ? 1 : 0) : 1;
+
+  var devPct = null, rangeLo = null, rangeHi = null;
+  if (criterion === 'ratio') {
+    devPct = parseFloat((document.getElementById('mechDeviationPct') || {}).value);
+    if (!isFinite(devPct) || devPct < 0) { showToast(t('偏差百分比必须是非负数值'), 'error'); return; }
+  } else if (criterion === 'range') {
+    var loRaw = (document.getElementById('mechRangeLo') || {}).value;
+    var hiRaw = (document.getElementById('mechRangeHi') || {}).value;
+    rangeLo = loRaw === '' ? null : parseFloat(loRaw);
+    rangeHi = hiRaw === '' ? null : parseFloat(hiRaw);
+    if ((loRaw !== '' && !isFinite(rangeLo)) || (hiRaw !== '' && !isFinite(rangeHi))) { showToast(t('范围上下限必须是数值'), 'error'); return; }
+    if (rangeLo === null && rangeHi === null) { showToast(t('范围判据至少填写上限或下限之一'), 'error'); return; }
+  }
+
+  var hasPlaceholders = editing && _mechPlaceholderKeys(editing).length > 0;
+  var expr, binding = {}, labels = {};
+  if (hasPlaceholders) {
+    expr = JSON.parse(editing.expr_json);
+    labels = JSON.parse(editing.placeholder_labels_json || '{}');
+    Object.keys(labels).forEach(function(key) {
+      var sel = document.getElementById('mechBind_' + _mechSanitizeKey(key));
+      binding[key] = sel ? sel.value : '';
+    });
+  } else {
+    if (!_mechEditorAst) { showToast(t('请先在表达式输入框中解析出合法公式'), 'error'); return; }
+    expr = _mechEditorAst;
+  }
+
+  if (enabled) {
+    var missing = Object.keys(labels).filter(function(k) { return !binding[k] || !String(binding[k]).trim(); });
+    if (missing.length) { showToast(t('启用前请先完成占位符绑定：') + missing.join('、'), 'error'); return; }
+  }
+
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var payload = {
+    id: editing ? editing.id : undefined,
+    name: name.trim(), description: desc,
+    process_code: processCode,
+    expr: expr,
+    binding_json: binding,
+    placeholder_labels_json: labels,
+    criterion_type: criterion,
+    deviation_pct: devPct,
+    range_lo: rangeLo, range_hi: rangeHi,
+    severity: severity,
+    builtin: editing ? editing.builtin : 0,
+    pack_id: editing ? editing.pack_id : null,
+    enabled: enabled
+  };
+  var res = await window.api.scaleup.mechanismSave(payload, tok);
+  var data = _scaleupUnwrap(res);
+  if (!data) { showToast(_scaleupErr(res, t('保存失败')), 'error'); return; }
+  showToast(t('保存成功'), 'success');
+  closeModal();
+  window.scaleupRenderMechanismBox(_scaleupDetailCache);
+};
+
+window.scaleupToggleMechanismEnabled = async function(id, currentEnabled) {
+  var row = (_mechRowsCache || []).filter(function(r) { return r.id === id; })[0];
+  if (!row) { showToast(t('关联式已失效，请刷新后重试'), 'error'); return; }
+  var nextEnabled = currentEnabled ? 0 : 1;
+  if (nextEnabled && !_mechCanEnable(row)) { showToast(t('占位符未绑齐，无法启用，请先编辑绑定'), 'error'); return; }
+  var tok = await ensureScaleupToken();
+  if (!tok) return;
+  var payload = {
+    id: row.id, name: row.name, description: row.description, process_code: row.process_code,
+    expr: JSON.parse(row.expr_json), binding_json: row.binding_json ? JSON.parse(row.binding_json) : {},
+    placeholder_labels_json: row.placeholder_labels_json ? JSON.parse(row.placeholder_labels_json) : {},
+    criterion_type: row.criterion_type, deviation_pct: row.deviation_pct, range_lo: row.range_lo, range_hi: row.range_hi,
+    severity: row.severity, builtin: row.builtin, pack_id: row.pack_id, enabled: nextEnabled
+  };
+  var res = await window.api.scaleup.mechanismSave(payload, tok);
+  var data = _scaleupUnwrap(res);
+  if (!data) { showToast(_scaleupErr(res, t('操作失败')), 'error'); return; }
+  showToast(nextEnabled ? t('已启用') : t('已停用'), 'success');
+  window.scaleupRenderMechanismBox(_scaleupDetailCache);
+};
+
+window.scaleupDeleteMechanism = function(id, name) {
+  showConfirmModal(t('确定删除机理关联式「{name}」？若为内置预设，可通过「重置内置预设」恢复；用户自建关联式删除后不可恢复。', { name: name }), async function() {
+    var tok = await ensureScaleupToken();
+    if (!tok) return;
+    var res = await window.api.scaleup.mechanismDelete(id, tok);
+    if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('删除失败')), 'error'); return; }
+    showToast(t('已删除'), 'success');
+    window.scaleupRenderMechanismBox(_scaleupDetailCache);
+  });
+};
+
+window.scaleupResetMechanismBuiltins = function() {
+  showConfirmModal(t('确定重置内置机理关联式预设？将恢复出厂 7 条预设的公式与默认判据（不影响你自建的关联式）。'), async function() {
+    var tok = await ensureScaleupToken();
+    if (!tok) return;
+    var res = await window.api.scaleup.mechanismResetBuiltins(tok);
+    if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('重置失败')), 'error'); return; }
+    showToast(t('内置预设已重置'), 'success');
+    window.scaleupRenderMechanismBox(_scaleupDetailCache);
   });
 };

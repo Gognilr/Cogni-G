@@ -428,8 +428,9 @@ async function renderAuditCenter() {
         '</div>' +
         '<div style="display:flex;gap:8px">' +
           '<button class="btn btn-outline btn-sm" onclick="_loadCorpusStats()">' + t('刷新统计') + '</button>' +
-          '<button class="btn btn-primary btn-sm" onclick="_exportCorpusSFT()">' + t('导出指令微调样本') + '</button>' +
-          '<button class="btn btn-primary btn-sm" onclick="_exportCorpusDPO()">' + t('导出优劣偏好对') + '</button>' +
+          '<button class="btn btn-outline btn-sm" onclick="_recalcCorpusQualityScores()">' + t('重算评分') + '</button>' +
+          '<button class="btn btn-primary btn-sm" onclick="_showCorpusExportModal(\'sft\')">' + t('导出指令微调样本') + '</button>' +
+          '<button class="btn btn-primary btn-sm" onclick="_showCorpusExportModal(\'dpo\')">' + t('导出优劣偏好对') + '</button>' +
         '</div>' +
       '</div>' +
       // 问题#14⑤：明确"在哪导出训练集 + 怎么用"的使用流程说明
@@ -441,6 +442,7 @@ async function renderAuditCenter() {
         t('④ 按 ') + '<code>docs/reference/FINETUNE_RUNBOOK.md</code>' + t(' 用导出的训练集微调本地模型，在「系统设置 › 模型配置」热插拔切换迭代后的本地模型。') +
       '</div>' +
       '<div id="corpusStatsPanel" style="margin-bottom:16px"><div class="loading"><div class="spinner"></div></div></div>' +
+      '<div id="corpusQualityConfigPanel" class="gw-card" style="margin-bottom:16px;padding:14px"><div class="loading"><div class="spinner"></div></div></div>' +
       '<div id="corpusListPanel"></div>' +
     '</div>';
 
@@ -2150,6 +2152,7 @@ async function _loadCorpusStats() {
     statsEl.innerHTML = gwEmpty({ icon: 'alert', title: t('语料服务不可用') });
     return;
   }
+  _loadCorpusQualityWeights();
 
   // 统计卡片
   function statCard(label, value, sub) {
@@ -2197,7 +2200,7 @@ async function _loadCorpusStats() {
     // 三.5：定高滚动容器 + 表头固定（列名行随滚动锁定）
     '<div style="max-height:360px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
     '<table class="data-table" style="font-size:calc(11px * var(--font-scale))"><thead class="sticky-head"><tr>' +
-      '<th>' + t('任务类型') + '</th><th>' + t('模型') + '</th><th>' + t('用途') + '</th><th>' + t('有 CoT') + '</th><th>' + t('已验证') + '</th><th>' + t('采集时间') + '</th><th>' + t('操作') + '</th>' +
+      '<th>' + t('任务类型') + '</th><th>' + t('模型') + '</th><th>' + t('用途') + '</th><th>' + t('有 CoT') + '</th><th>' + t('已验证') + '</th><th>' + t('质量分') + '</th><th>' + t('采集时间') + '</th><th>' + t('操作') + '</th>' +
     '</tr></thead><tbody>' +
     entries.map(function(e) {
       var _usageMeta = {
@@ -2217,6 +2220,7 @@ async function _loadCorpusStats() {
         '<td>' + usage.map(function(u) { return '<span class="tag tag-done" style="font-size:calc(9px * var(--font-scale))" title="' + escapeHtml(_usageMeta[u] || u) + '">' + u + '</span>'; }).join(' ') + '</td>' +
         '<td style="text-align:center">' + (e.cloud_cot ? '✓' : '—') + '</td>' +
         '<td style="text-align:center">' + (e.validated ? '<span style="color:var(--success)">✓</span>' : '<span style="color:var(--text-muted)">—</span>') + '</td>' +
+        '<td style="text-align:center;font-weight:600">' + (e.quality_score != null ? escapeHtml(String(e.quality_score)) : '—') + '</td>' +
         '<td>' + formatDate(e.created_at) + '</td>' +
         '<td style="white-space:nowrap">' +
           '<button class="btn btn-outline btn-sm" style="font-size:calc(10px * var(--font-scale));padding:2px 8px;margin-right:4px" onclick="showCorpusDetail(\'' + gwOnArg(e.corpus_uuid) + '\')">' + t('详情') + '</button>' +
@@ -2226,6 +2230,65 @@ async function _loadCorpusStats() {
     }).join('') +
     '</tbody></table></div>';
 }
+
+var _corpusQualityDefaults = { base: 50, adopted: 20, rejected: -15, class_a: 15, class_b: 5, class_c: -5, verified: 10 };
+var _corpusQualityLabels = { base: '基础分', adopted: '建议被采纳', rejected: '建议被驳回', class_a: 'A 类执行反馈', class_b: 'B 类执行反馈', class_c: 'C 类执行反馈', verified: '人工偏好验证' };
+
+async function _loadCorpusQualityWeights() {
+  var panel = document.getElementById('corpusQualityConfigPanel');
+  if (!panel) return;
+  var weights = Object.assign({}, _corpusQualityDefaults);
+  try {
+    var raw = await window.api.setting.get('corpus_quality_weights');
+    if (raw) { var parsed = JSON.parse(raw); Object.keys(weights).forEach(function(key) { if (typeof parsed[key] === 'number' && isFinite(parsed[key])) weights[key] = parsed[key]; }); }
+  } catch (e) { /* 未保存或异常设置均回退默认权重 */ }
+  panel.innerHTML = '<div style="display:flex;justify-content:space-between;gap:12px;align-items:start;flex-wrap:wrap;margin-bottom:10px">' +
+    '<div><div style="font-weight:600">' + t('质量评分权重') + '</div><div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('评分会按任务最终决策、执行反馈和人工偏好重新计算，并限制在 0–100 分。') + '</div></div>' +
+    '<button class="btn btn-outline btn-sm" onclick="_saveCorpusQualityWeights()">' + t('保存权重') + '</button></div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">' +
+    Object.keys(weights).map(function(key) { return '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t(_corpusQualityLabels[key]) +
+      '<input class="form-input" id="corpusQualityWeight_' + key + '" type="number" step="1" value="' + escapeHtml(String(weights[key])) + '" style="margin-top:4px;width:100%"></label>'; }).join('') +
+    '</div>';
+}
+
+window._saveCorpusQualityWeights = async function() {
+  var weights = {};
+  for (var key in _corpusQualityDefaults) {
+    var input = document.getElementById('corpusQualityWeight_' + key);
+    var value = input ? parseFloat(input.value) : NaN;
+    if (!isFinite(value)) { showToast(t('权重必须是有效数字'), 'warning'); return; }
+    weights[key] = value;
+  }
+  try { await window.api.setting.set('corpus_quality_weights', JSON.stringify(weights)); showToast(t('质量评分权重已保存'), 'success'); }
+  catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+};
+
+window._recalcCorpusQualityScores = async function() {
+  try {
+    var r = await window.api.corpus.recalcQualityScores(); var data = r && r.data ? r.data : r;
+    if (!r || r.ok === false) { showToast(t('重算失败：') + ((r && r.errorMsg) || t('未知错误')), 'error'); return; }
+    showToast(t('已重算 ') + (data.count || 0) + t(' 条语料评分'), 'success'); _loadCorpusStats();
+  } catch (e) { showToast(t('重算失败：') + (e.message || ''), 'error'); }
+};
+
+window._showCorpusExportModal = function(kind) {
+  var isSft = kind === 'sft'; var label = isSft ? t('导出指令微调样本') : t('导出优劣偏好对');
+  var body = '<div class="gw-card" style="padding:14px"><label style="display:block;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('最低质量分（可选）') +
+    '<input id="corpusExportMinScore" class="form-input" type="number" min="0" max="100" step="1" placeholder="' + escapeHtml(t('留空则不按分数过滤')) + '" style="margin-top:6px"></label>' +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('已评分但低于阈值的语料不会导出；尚未评分的语料不会被误排除。') + '</div></div>';
+  var confirmButton = isSft
+    ? '<button class="btn btn-primary" onclick="_exportCorpusSFTWithMinScore()">' + t('导出') + '</button>'
+    : '<button class="btn btn-primary" onclick="_exportCorpusDPOWithMinScore()">' + t('导出') + '</button>';
+  showModal(label, body, '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' + confirmButton, true);
+};
+
+function _readCorpusExportMinScore() {
+  var input = document.getElementById('corpusExportMinScore'); var minScore;
+  if (input && input.value.trim() !== '') { minScore = parseFloat(input.value); if (!isFinite(minScore) || minScore < 0 || minScore > 100) { showToast(t('最低质量分须为 0–100 的数字'), 'warning'); return; } }
+  return minScore;
+}
+window._exportCorpusSFTWithMinScore = async function() { var minScore = _readCorpusExportMinScore(); if (minScore === undefined && document.getElementById('corpusExportMinScore').value.trim() !== '') return; closeModal(); await _exportCorpusSFT(minScore); };
+window._exportCorpusDPOWithMinScore = async function() { var minScore = _readCorpusExportMinScore(); if (minScore === undefined && document.getElementById('corpusExportMinScore').value.trim() !== '') return; closeModal(); await _exportCorpusDPO(minScore); };
 
 async function _validateCorpusEntry(corpusUuid) {
   try {
@@ -2368,10 +2431,10 @@ window._setCorpusPreference = async function(corpusUuid, label) {
 };
 
 // #20①：改用系统保存对话框（主进程 dialog.showSaveDialog），不再手填路径文本框。
-async function _exportCorpusSFT() {
+async function _exportCorpusSFT(minScore) {
   if (!window.api.corpus.exportSFT) { showToast(t('导出失败或已取消'), 'warning'); return; }
   try {
-    var r = await window.api.corpus.exportSFT();
+    var r = await window.api.corpus.exportSFT(minScore);
     var d = (r && r.data) ? r.data : r;
     if (d && d.canceled) { showToast(t('已取消'), 'info'); return; }
     if (r && (r.ok || r.data)) {
@@ -2382,10 +2445,10 @@ async function _exportCorpusSFT() {
   } catch (e) { showToast(t('导出失败: ') + (e.message || ''), 'error'); }
 }
 
-async function _exportCorpusDPO() {
+async function _exportCorpusDPO(minScore) {
   if (!window.api.corpus.exportDPO) { showToast(t('导出失败或已取消'), 'warning'); return; }
   try {
-    var r = await window.api.corpus.exportDPO();
+    var r = await window.api.corpus.exportDPO(minScore);
     var d = (r && r.data) ? r.data : r;
     if (d && d.canceled) { showToast(t('已取消'), 'info'); return; }
     if (r && (r.ok || r.data)) {

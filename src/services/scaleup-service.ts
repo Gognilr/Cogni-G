@@ -97,6 +97,38 @@ export interface ScaleupRunResult {
   error?: string;
 }
 
+export interface ScaleupFamilyHitRatePoint {
+  run_id: number;
+  created_at: string;
+  samples: number;
+  hits: number;
+  rate: number | null;
+}
+
+export interface ScaleupFamilyDeviation {
+  field_code: string;
+  field_name: string;
+  actual: number;
+  predict: number;
+  deviation_rate: number;
+}
+
+export interface ScaleupFamilySummary {
+  family_key: string;
+  project_id: number;
+  from_level: string;
+  to_level: string;
+  family_tag: string | null;
+  run_count: number;
+  hit_rate_series: ScaleupFamilyHitRatePoint[];
+  ci_width_ratio: number | null;
+  first_ci_width: number | null;
+  last_ci_width: number | null;
+  latest_actual_run_id: number | null;
+  latest_actual_at: string | null;
+  deviation_top3: ScaleupFamilyDeviation[];
+}
+
 export interface ScaleupEconAssessment {
   run_id: number;
   project_id: number;
@@ -741,6 +773,100 @@ export class ScaleupService {
     ).all(projectId) as Array<Record<string, unknown>>;
   }
 
+  /** V5.4 D1：写入人工族标签；空白标签统一还原为 NULL。 */
+  setFamilyTag(runIdRaw: unknown, tagRaw: unknown): { run_id: number; family_tag: string | null } {
+    const runId = parseInt(String(runIdRaw), 10);
+    if (!isFinite(runId) || runId <= 0) throw new Error('run_id 不合法');
+    const familyTag = tagRaw === null || tagRaw === undefined ? null : String(tagRaw).trim() || null;
+    const db = getDatabase();
+    const result = db.prepare('UPDATE scaleup_runs SET family_tag=? WHERE id=?').run(familyTag, runId);
+    if (result.changes === 0) throw new Error(`推演记录 ${runId} 不存在`);
+    return { run_id: runId, family_tag: familyTag };
+  }
+
+  /** V5.4 D1：列出已有非空族标签，供 UI 下拉复用。 */
+  listFamilyTags(projectIdRaw?: unknown): string[] {
+    let projectId: number | undefined;
+    if (projectIdRaw !== undefined && projectIdRaw !== null && String(projectIdRaw).trim() !== '') {
+      projectId = parseInt(String(projectIdRaw), 10);
+      if (!isFinite(projectId) || projectId <= 0) throw new Error('projectId 不合法');
+    }
+    const db = getDatabase();
+    const where = projectId === undefined ? '' : 'WHERE project_id=?';
+    const rows = db.prepare(`
+      SELECT DISTINCT TRIM(family_tag) AS family_tag FROM scaleup_runs
+      ${where}${where ? ' AND' : ' WHERE'} family_tag IS NOT NULL AND TRIM(family_tag) != ''
+      ORDER BY family_tag COLLATE NOCASE
+    `).all(...(projectId === undefined ? [] : [projectId])) as Array<{ family_tag: string }>;
+    return rows.map(row => row.family_tag);
+  }
+
+  /**
+   * V5.4 D1：一次拉取推演记录后在内存按族分组，不为每个族额外查询。
+   * family_key 保持稳定、可展示：project_id + from_level + '→' + (family_tag ?? '')。
+   */
+  getFamilySummary(projectIdRaw?: unknown): ScaleupFamilySummary[] {
+    let projectId: number | undefined;
+    if (projectIdRaw !== undefined && projectIdRaw !== null && String(projectIdRaw).trim() !== '') {
+      projectId = parseInt(String(projectIdRaw), 10);
+      if (!isFinite(projectId) || projectId <= 0) throw new Error('projectId 不合法');
+    }
+    type FamilyRun = { id: number; project_id: number; from_level: string; to_level: string; family_tag: string | null; predict_json: string | null; actual_json: string | null; created_at: string };
+    const db = getDatabase();
+    const runs = db.prepare(`SELECT id, project_id, from_level, to_level, family_tag, predict_json, actual_json, created_at FROM scaleup_runs ${projectId === undefined ? '' : 'WHERE project_id=?'} ORDER BY created_at ASC, id ASC`)
+      .all(...(projectId === undefined ? [] : [projectId])) as FamilyRun[];
+    const groups = new Map<string, FamilyRun[]>();
+    for (const run of runs) {
+      const tag = run.family_tag && run.family_tag.trim() ? run.family_tag.trim() : null;
+      const key = `${run.project_id}|${run.from_level}→${run.to_level}|${tag || ''}`;
+      const group = groups.get(key) || []; group.push({ ...run, family_tag: tag }); groups.set(key, group);
+    }
+    const summaries: ScaleupFamilySummary[] = [];
+    type FamilyPrediction = { mean: number; ci_low: number; ci_high: number };
+    const latestActuals = new Map<string, { run: FamilyRun; actuals: Record<string, unknown>; predictions: Record<string, FamilyPrediction> }>();
+    const wantedFields = new Set<string>();
+    for (const [familyKey, group] of groups) {
+      const ciRuns = group.map(run => ({ run, width: this.averageCiWidth(run.predict_json) })).filter(item => item.width !== null) as Array<{ run: FamilyRun; width: number }>;
+      let latest: { run: FamilyRun; actuals: Record<string, unknown>; predictions: Record<string, FamilyPrediction> } | null = null;
+      for (const run of group) {
+        const actuals = this.parseActuals(run.actual_json);
+        if (actuals) latest = { run, actuals, predictions: this.parsePredictions(run.predict_json) };
+      }
+      if (latest) {
+        latestActuals.set(familyKey, latest);
+        Object.keys(latest.actuals).forEach(fieldCode => wantedFields.add(fieldCode));
+      }
+      const first = ciRuns.length >= 2 ? ciRuns[0] : null; const last = ciRuns.length >= 2 ? ciRuns[ciRuns.length - 1] : null;
+      summaries.push({
+        family_key: familyKey, project_id: group[0].project_id, from_level: group[0].from_level, to_level: group[0].to_level, family_tag: group[0].family_tag,
+        run_count: group.length,
+        hit_rate_series: group.filter(run => this.parseActuals(run.actual_json) !== null).map(run => ({ run_id: run.id, created_at: run.created_at, ...this.computeRunHitRate(run.predict_json, run.actual_json) })),
+        ci_width_ratio: first && last && Math.abs(first.width) > 1e-12 ? last.width / first.width : null,
+        first_ci_width: first?.width ?? null, last_ci_width: last?.width ?? null,
+        latest_actual_run_id: latest?.run.id ?? null, latest_actual_at: latest?.run.created_at ?? null, deviation_top3: [],
+      });
+    }
+    const fieldNames = new Map<string, string>();
+    if (wantedFields.size) {
+      const fields = [...wantedFields]; const placeholders = fields.map(() => '?').join(',');
+      const rows = db.prepare(`SELECT field_code, field_name FROM field_dictionary WHERE field_code IN (${placeholders})`).all(...fields) as Array<{ field_code: string; field_name: string | null }>;
+      rows.forEach(row => fieldNames.set(row.field_code, row.field_name || row.field_code));
+    }
+    for (const summary of summaries) {
+      const latest = latestActuals.get(summary.family_key); if (!latest) continue;
+      const deviations: ScaleupFamilyDeviation[] = [];
+      for (const [fieldCode, entry] of Object.entries(latest.actuals)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const actual = parseFloat(String((entry as Record<string, unknown>).value));
+        const predict = latest.predictions[fieldCode]?.mean;
+        if (!isFinite(actual) || !isFinite(predict) || Math.abs(predict) <= 1e-12) continue;
+        deviations.push({ field_code: fieldCode, field_name: fieldNames.get(fieldCode) || fieldCode, actual, predict, deviation_rate: Math.abs(actual - predict) / Math.abs(predict) });
+      }
+      summary.deviation_top3 = deviations.sort((a, b) => b.deviation_rate - a.deviation_rate).slice(0, 3);
+    }
+    return summaries;
+  }
+
   /** M4：三张任务值表统一为机理服务可消费的带单位值映射。 */
   private taskValuesWithUnits(taskId: number): Record<string, MechanismValue> {
     const db = getDatabase();
@@ -1155,28 +1281,45 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
    * ci_k_hint 仅在 rate 非 null 时给建议——rate<0.8（区间偏窄，名义覆盖≥80% 却命中不足）→ 建议调大 scaleup_ci_k；
    *   rate>0.95（区间偏保守）→ 可考虑调小；其余 null。只提示不自动改设置。
    */
+  private parseActuals(raw: string | null | undefined): Record<string, unknown> | null {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    } catch { return null; }
+  }
+
+  /** 与 T2 项目命中率严格同口径的单 run 计算，供 D1 时间序列复用。 */
+  private computeRunHitRate(predictJson: string | null, actualJson: string | null): { samples: number; hits: number; rate: number | null } {
+    const preds = this.parsePredictions(predictJson);
+    const actuals = this.parseActuals(actualJson) || {};
+    let samples = 0, hits = 0;
+    for (const [fc, entry] of Object.entries(actuals)) {
+      const pred = preds[fc];
+      if (!pred || !entry || typeof entry !== 'object') continue;
+      const actual = parseFloat(String((entry as Record<string, unknown>)['value']));
+      if (!isFinite(actual) || !isFinite(pred.ci_low) || !isFinite(pred.ci_high)) continue;
+      samples++;
+      if (actual >= pred.ci_low && actual <= pred.ci_high) hits++;
+    }
+    return { samples, hits, rate: samples >= 3 ? Math.round((hits / samples) * 10000) / 10000 : null };
+  }
+
+  /** 返回一个 run 的各字段 CI 宽度均值；无合法 CI 时返回 null。 */
+  private averageCiWidth(predictJson: string | null): number | null {
+    const widths = Object.values(this.parsePredictions(predictJson))
+      .map(pred => pred.ci_high - pred.ci_low)
+      .filter(width => isFinite(width));
+    return widths.length ? widths.reduce((sum, width) => sum + width, 0) / widths.length : null;
+  }
+
   private computeHitRate(projectId: number): { samples: number; hits: number; rate: number | null; ci_k_hint: string | null } {
     const db = getDatabase();
     const runs = db.prepare(
       "SELECT predict_json, actual_json FROM scaleup_runs WHERE project_id = ? AND actual_json IS NOT NULL AND actual_json != ''"
     ).all(projectId) as Array<{ predict_json: string | null; actual_json: string | null }>;
     let samples = 0, hits = 0;
-    for (const run of runs) {
-      const preds = this.parsePredictions(run.predict_json);
-      let actuals: Record<string, unknown> = {};
-      try {
-        const parsed = JSON.parse(run.actual_json || '{}') as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) actuals = parsed as Record<string, unknown>;
-      } catch { continue; }
-      for (const [fc, entry] of Object.entries(actuals)) {
-        const pred = preds[fc];
-        if (!pred || !entry || typeof entry !== 'object') continue;
-        const actual = parseFloat(String((entry as Record<string, unknown>)['value']));
-        if (!isFinite(actual) || !isFinite(pred.ci_low) || !isFinite(pred.ci_high)) continue;
-        samples++;
-        if (actual >= pred.ci_low && actual <= pred.ci_high) hits++;
-      }
-    }
+    for (const run of runs) { const one = this.computeRunHitRate(run.predict_json, run.actual_json); samples += one.samples; hits += one.hits; }
     const rate = samples >= 3 ? Math.round((hits / samples) * 10000) / 10000 : null;
     let ci_k_hint: string | null = null;
     if (rate !== null) {

@@ -4106,31 +4106,9 @@ html[lang="en"] .sidebar-brand-text {
   font-weight: 600;
   border: 1px solid transparent;
 }
-.gw-tag.success {
-  background: rgba(16,185,129,0.1);
-  border-color: rgba(16,185,129,0.2);
-  color: #34D399;
-}
-.gw-tag.info {
-  background: rgba(59,130,246,0.1);
-  border-color: rgba(59,130,246,0.2);
-  color: #60A5FA;
-}
-.gw-tag.warning {
-  background: rgba(245,158,11,0.1);
-  border-color: rgba(245,158,11,0.2);
-  color: #FBBF24;
-}
-.gw-tag.danger {
-  background: rgba(225,29,72,0.1);
-  border-color: rgba(225,29,72,0.2);
-  color: #FB7185;
-}
-.gw-tag.neutral {
-  background: rgba(255,255,255,0.05);
-  border-color: rgba(255,255,255,0.1);
-  color: #94A1B5;
-}
+/* R4 阶段二：旧版 .gw-tag.success/.info/.warning/.danger/.neutral 短类名（硬编码 hex、
+   无 light-theme/eye-care-theme 覆盖）已于 2026-07-12 全仓库迁移至下方 .tag-* 长类名
+   （行 ~4597 起，三主题均有覆盖），JS 侧字符串拼接已清零，故本处删除。 */
 
 /* gw-table: adds sticky header support */
 .gw-table thead.sticky-head th {
@@ -4633,12 +4611,8 @@ html[lang="en"] .sidebar-brand-text {
 }
 .gw-tag.tag-danger .dot { background: #FB7185; }
 
-/* 旧语义别名（向后兼容） */
-.gw-tag.success { background: rgba(16,185,129,0.1); border-color: rgba(16,185,129,0.2); color: #34D399; }
-.gw-tag.info    { background: rgba(59,130,246,0.1); border-color: rgba(59,130,246,0.2); color: #60A5FA; }
-.gw-tag.warning { background: rgba(245,158,11,0.1); border-color: rgba(245,158,11,0.2); color: #FBBF24; }
-.gw-tag.danger  { background: rgba(225,29,72,0.1);  border-color: rgba(225,29,72,0.2);  color: #FB7185; }
-.gw-tag.neutral { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.1); color: #94A1B5; }
+/* 旧语义别名（.gw-tag.success/.info/.warning/.danger/.neutral）已于 2026-07-12 R4 阶段二
+   删除——JS 侧全仓库已迁移至上方 .tag-* 长类名，全局 grep 复核零残留后方删除。 */
 
 /* ── 四、骨架屏占位 (Skeleton Loading) ── */
 

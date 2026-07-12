@@ -248,6 +248,30 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
+  /** V5.4 D1：更新单条推演的人工族标签（写，需 scaleup.edit）。 */
+  ipcMain.handle('scaleup:setFamilyTag', (_event, runId: unknown, tag: unknown, token?: string) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const authErr = requireScaleupToken(token); if (authErr) return authErr;
+    const rid = parseInt(String(runId), 10);
+    if (!isFinite(rid) || rid <= 0) return ipcErr('INVALID_PARAM', 'run_id 不合法');
+    try { return ipcOk(scaleupService.setFamilyTag(rid, tag)); }
+    catch (e) { return ipcErr('SET_FAMILY_TAG_FAILED', (e as Error).message); }
+  });
+
+  /** V5.4 D1：读取已有族标签，projectId 可选。 */
+  ipcMain.handle('scaleup:listFamilyTags', (_event, projectId?: unknown) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    try { return ipcOk(scaleupService.listFamilyTags(projectId)); }
+    catch (e) { return ipcErr('LIST_FAMILY_TAGS_FAILED', (e as Error).message); }
+  });
+
+  /** V5.4 D1：只读族聚合，projectId 可选。 */
+  ipcMain.handle('scaleup:familySummary', (_event, projectId?: unknown) => {
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    try { return ipcOk(scaleupService.getFamilySummary(projectId)); }
+    catch (e) { return ipcErr('FAMILY_SUMMARY_FAILED', (e as Error).message); }
+  });
+
   /**
    * V5.3 T4：组装单条放大可行性报告（含已国际化 HTML）。
    * 文件写出仍复用 report:exportPdf / report:exportDoc，避免重复建设导出栈。

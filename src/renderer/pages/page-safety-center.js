@@ -27,10 +27,11 @@ function _hazopParseRiskRank(risk_rank) {
 
 function _hazopRenderMatrix(rows) {
   var LEVELS = [5, 4, 3, 2, 1];
+  // R4 阶段二修缮（P2）：语义色令牌替代硬编码 rgba()，双主题自动跟随
   var RANK_BG = {
-    high: 'rgba(239,68,68,0.15)',
-    medium: 'rgba(245,158,11,0.15)',
-    low: 'rgba(34,197,94,0.15)'
+    high: 'color-mix(in srgb, var(--danger) 15%, transparent)',
+    medium: 'color-mix(in srgb, var(--warning) 15%, transparent)',
+    low: 'color-mix(in srgb, var(--success) 15%, transparent)'
   };
   var hits = {};
   rows.forEach(function(r) {
@@ -252,10 +253,10 @@ function _hazopRenderRows(detail, canManage) {
 function _hazopRowTr(r, canManage) {
   var gwLabel = HAZOP_GUIDEWORD_LABEL[r.guideword] ? t(HAZOP_GUIDEWORD_LABEL[r.guideword]) : r.guideword;
   var badge = r.ai_prefilled
-    ? '<span class="gw-tag info">' + escapeHtml(t('AI 预填')) + '</span>'
-    : '<span class="gw-tag success">' + escapeHtml(t('已复核')) + '</span>';
+    ? '<span class="gw-tag tag-calling">' + escapeHtml(t('AI 预填')) + '</span>'
+    : '<span class="gw-tag tag-success">' + escapeHtml(t('已复核')) + '</span>';
   var _rp = _hazopParseRiskRank(r.risk_rank);
-  var riskLabel = _rp ? (escapeHtml('S' + _rp.severity + '-L' + _rp.likelihood) + ' <span class="gw-tag ' + (_rp.rank === 'high' ? 'danger' : _rp.rank === 'medium' ? 'warning' : 'success') + '">' + escapeHtml(t(HAZOP_RISK_LABEL[_rp.rank] || _rp.rank)) + '</span>')
+  var riskLabel = _rp ? (escapeHtml('S' + _rp.severity + '-L' + _rp.likelihood) + ' <span class="gw-tag ' + (_rp.rank === 'high' ? 'tag-danger' : _rp.rank === 'medium' ? 'tag-warning' : 'tag-success') + '">' + escapeHtml(t(HAZOP_RISK_LABEL[_rp.rank] || _rp.rank)) + '</span>')
     : (r.risk_rank && HAZOP_RISK_LABEL[r.risk_rank] ? t(HAZOP_RISK_LABEL[r.risk_rank]) : (r.risk_rank || '-'));
   return '<tr>' +
     '<td>' + escapeHtml(r.parameter) + '</td>' +
@@ -431,10 +432,10 @@ var MOC_STATUS_LABEL = {
 };
 // 语义色类：草稿灰 / 已分析蓝 / 批准绿 / 驳回红 / 实施主色
 var MOC_STATUS_CLASS = {
-  draft:       'neutral',
-  assessed:    'info',
-  approved:    'success',
-  rejected:    'danger',
+  draft:       'tag-draft',
+  assessed:    'tag-calling',
+  approved:    'tag-success',
+  rejected:    'tag-danger',
   implemented: ''
 };
 
@@ -472,7 +473,7 @@ async function renderMocInto(body) {
 
 function _mocStatusBadge(status) {
   var label = MOC_STATUS_LABEL[status] ? window.t(MOC_STATUS_LABEL[status]) : (status || '-');
-  var cls = MOC_STATUS_CLASS.hasOwnProperty(status) ? MOC_STATUS_CLASS[status] : 'neutral';
+  var cls = MOC_STATUS_CLASS.hasOwnProperty(status) ? MOC_STATUS_CLASS[status] : 'tag-draft';
   var extra = (status === 'implemented') ? ' style="background:var(--primary);color:var(--color-legacy-fff)"' : '';
   return '<span class="gw-tag' + (cls ? ' ' + cls : '') + '"' + extra + '>' + escapeHtml(label) + '</span>';
 }
