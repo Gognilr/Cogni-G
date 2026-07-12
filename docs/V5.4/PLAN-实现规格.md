@@ -158,3 +158,4 @@ ALTER TABLE distillation_corpus ADD COLUMN quality_scored_at TEXT;  -- F1 用
 ## 完成记录（各项完工由当事模型追加）
 
 - 2026-07-12 M1：完成函数白名单 AST 与数值根入口；后端加入 `fn` 节点、`root:'number'` 校验、函数定义域/有限数 `ExprEvalSkip` 守卫及人语/字段遍历；前端自由文本支持 `^` 右结合、函数调用与中文别名，并为结构化编辑器提供函数只读人语回退。改动：`src/services/expression-rule-service.ts`、`src/renderer/pages/expr-free-text-parser.js`、`src/renderer/pages/page-rules-center.js`、`src/renderer/locales/en.js`、`test/run-tests.js`、`docs/V5.4/list.md`、`docs/V5.4/PLAN-实现规格.md`。验证：`npm run verify` 全绿，815/0/18（833 项）。待 Fable 安全评审后方可启动 M2。
+- 2026-07-12 M4：接通 `mechanismCorrelationService` 到放大 run、报告与结果卡。基准 map 取 basis_task 三值表并携带字段单位；目标 map 由预测均值叠加用户覆盖；仅评估 enabled=1 的全局/同工艺关联式，skip 原样落库且不阻断。`mechanism_json` 通过集中关键键断言，报告新增第八章，人机界面按 hard 红/soft 黄/skip 灰呈现。验证：`npm run verify` 全绿，826/0/17（843 项）。

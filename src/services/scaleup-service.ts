@@ -33,6 +33,7 @@ import { economicCalcService, EconCalcResult } from './economic-calc-service';
 import { graphRepository, GraphNode, GraphEdge } from '../repositories/graph-repository';
 import { expressionRuleService } from './expression-rule-service';
 import { assertScaleupResultJson } from './schemas/scaleup-json-schemas';
+import { MechanismEvaluation, MechanismValue, mechanismCorrelationService } from './mechanism-correlation-service';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 
@@ -133,6 +134,7 @@ interface ScaleupRunRow {
   extrapolation_limit_used?: number | null;
   risk_json?: string | null;
   actual_json?: string | null;
+  mechanism_json?: string | null;
   verified_at?: string | null;
   created_at?: string | null;
 }
@@ -395,6 +397,7 @@ export interface ScaleupFeasibilityReport {
     economic_estimate: Record<string, unknown>;
     pi_similarity_and_topology_difference: Record<string, unknown>;
     actual_comparison: Record<string, unknown>;
+    mechanism_check: Record<string, unknown>;
     conclusion_and_limitations: Record<string, unknown>;
   };
   disclaimer: string;
@@ -684,16 +687,36 @@ export class ScaleupService {
     if (mlOod) warnings.push('工况点超出模型训练域（OOD），推演结果仅供参考');
     const ood = mlOod || extrapolated;
 
-    // 8. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算；
+    // 8. M4 机理校核：基准任务实测值 vs 预测值 + 用户工况覆盖。只提示，不阻断推演。
+    const basisValues = this.taskValuesWithUnits(taskRow.id);
+    const targetValues: Record<string, MechanismValue> = { ...basisValues };
+    const targetWithKnownUnit = (fieldCode: string, value: number): MechanismValue => {
+      const basis = basisValues[fieldCode];
+      return typeof basis === 'object' ? { value, unit: basis.unit } : value;
+    };
+    for (const [fieldCode, value] of Object.entries(predictions)) targetValues[fieldCode] = targetWithKnownUnit(fieldCode, value.mean);
+    for (const [fieldCode, value] of Object.entries(operatingPoint)) targetValues[fieldCode] = targetWithKnownUnit(fieldCode, value);
+    const mechanismResults = mechanismCorrelationService.list(fromPc)
+      .filter((row) => row.enabled === 1)
+      .map((row) => ({
+        name: row.name,
+        ...mechanismCorrelationService.evaluateCorrelation(row, basisValues, targetValues),
+        limit_pct: row.deviation_pct,
+        range_lo: row.range_lo,
+        range_hi: row.range_hi,
+      }));
+    assertScaleupResultJson('mechanism_json', mechanismResults);
+
+    // 9. 落库（predict_json 强制含 CI；operating_point 随 run 落库供 B3 敏感度复算；
     //    V5.3 T1：落基准任务/模型版本/本次 CI k 值/外推上限，令推演依据事后可还原）
     const modelVersion = out.model_version ?? null;
     assertScaleupResultJson('predict_json', predictions);
     const ins = db.prepare(`
       INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
-                                basis_task_id, model_version, ci_k_used, extrapolation_limit_used)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint),
-           taskRow.id, modelVersion, k, maxRatio);
+           taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults));
 
     return {
       ok: true,
@@ -716,6 +739,32 @@ export class ScaleupService {
     return db.prepare(
       'SELECT * FROM scaleup_runs WHERE project_id = ? ORDER BY created_at DESC, id DESC'
     ).all(projectId) as Array<Record<string, unknown>>;
+  }
+
+  /** M4：三张任务值表统一为机理服务可消费的带单位值映射。 */
+  private taskValuesWithUnits(taskId: number): Record<string, MechanismValue> {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      WITH task_values AS (
+        SELECT field_code, actual_value AS value FROM task_process_metric_values WHERE task_id = ? AND actual_value IS NOT NULL
+        UNION ALL SELECT field_code, value_number AS value FROM task_raw_material_metric_values WHERE task_id = ? AND value_number IS NOT NULL
+        UNION ALL SELECT field_code, actual_value_number AS value FROM task_product_result_values WHERE task_id = ? AND actual_value_number IS NOT NULL
+      )
+      SELECT v.field_code, v.value, fd.unit
+        FROM task_values v LEFT JOIN field_dictionary fd ON fd.field_code = v.field_code
+    `).all(taskId, taskId, taskId) as Array<{ field_code: string; value: number; unit: string | null }>;
+    const values: Record<string, MechanismValue> = {};
+    for (const row of rows) {
+      if (typeof row.value === 'number' && isFinite(row.value)) values[row.field_code] = { value: row.value, unit: row.unit };
+    }
+    return values;
+  }
+
+  private parseMechanismResults(raw: string | null | undefined): Array<MechanismEvaluation & Record<string, unknown>> {
+    try {
+      const value = JSON.parse(raw || '[]');
+      return Array.isArray(value) ? value.filter((item): item is MechanismEvaluation & Record<string, unknown> => !!item && typeof item === 'object') : [];
+    } catch { return []; }
   }
 
   /**
@@ -747,6 +796,7 @@ export class ScaleupService {
     const risk = parseObject(run.risk_json);
     const econ = parseObject(run.econ_json);
     const actuals = parseObject(run.actual_json) || {};
+    const mechanismResults = this.parseMechanismResults(run.mechanism_json);
     let pi: PiSimilarityReport | null = null;
     let topology: TopologyDiffResult | null = null;
     const comparisonWarnings: string[] = [];
@@ -788,6 +838,7 @@ export class ScaleupService {
       economic_estimate: { available: !!econ, assessment: econ },
       pi_similarity_and_topology_difference: { pi_similarity: pi, topology_summary: topology?.summary ?? null, warnings: comparisonWarnings },
       actual_comparison: { verified_at: run.verified_at ?? null, entries: actualComparison, available: Object.keys(actuals).length > 0 },
+      mechanism_check: { available: mechanismResults.length > 0, entries: mechanismResults },
       conclusion_and_limitations: { verdict, limitations },
     };
     const yesNo = (v: boolean) => v ? L('是', 'Yes') : L('否', 'No');
@@ -800,6 +851,20 @@ export class ScaleupService {
     });
     const econRows = econ ? Object.entries(econ).filter(([key]) => ['current_margin', 'annualized_margin_delta', 'roi', 'paybackHint', 'warnings'].includes(key)).map(([key, value]) => [key, Array.isArray(value) ? value.join('；') : val(value)]) : [];
     const piRows = pi?.entries.map((entry) => [entry.basis_key, entry.dimension_key, entry.from_value, entry.to_value, entry.ratio, yesNo(entry.conserved)]) || [];
+    const mechanismRows = mechanismResults.map((entry) => {
+      const number = (value: unknown) => typeof value === 'number' && isFinite(value) ? Number(value.toFixed(4)).toString() : L('未提供', 'Not provided');
+      const criterion = entry.criterion === 'ratio'
+        ? `${L('偏差不超过', 'Deviation within ')} ±${number(entry.limit_pct)}%`
+        : entry.criterion === 'range'
+          ? `${L('目标值范围', 'Target range')} ${number(entry.range_lo)} ~ ${number(entry.range_hi)}`
+          : L('目标布尔结果为真', 'Target boolean result is true');
+      const conclusion = entry.passed === null
+        ? `${L('跳过：', 'Skipped: ')}${entry.warning || L('无可用值', 'no usable value')}`
+        : entry.passed
+          ? L('通过✔', 'Pass ✔')
+          : `${L('超限⚠', 'Exceeded ⚠')} (${entry.severity === 'hard' ? L('硬约束', 'Hard') : L('软约束', 'Soft')})`;
+      return [entry.name, number(entry.basis_value), number(entry.target_value), entry.deviation_pct === undefined ? L('不适用', 'N/A') : `${number(entry.deviation_pct)}%`, criterion, conclusion];
+    });
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:SimSun,"Segoe UI",sans-serif;color:#1a2332;line-height:1.55;padding:0 4mm 22mm;}h1,h2{font-family:SimHei,"Segoe UI",sans-serif;}h1{font-size:22px;text-align:center;}h2{font-size:16px;border-bottom:1px solid #c8d0db;padding-bottom:4px;margin-top:22px;}table{border-collapse:collapse;width:100%;margin:8px 0 14px;}th,td{border:1px solid #d7dee8;padding:5px 7px;font-size:11px;text-align:left;vertical-align:top;}th{background:#f2f5f9;}ul{padding-left:20px;}.report-disclaimer{position:fixed;bottom:0;left:0;right:0;padding:6px 14mm;background:#f7f8fa;border-top:1px solid #d7dee8;color:#5c6573;font-size:9px;text-align:center;}</style></head><body>
 <h1>${escapeReportHtml(title)}</h1><p>${escapeReportHtml(project.name)} · Run #${run.id}</p>
@@ -810,6 +875,7 @@ ${section(L('④ 经济估算', '4. Economic Estimate'), table([L('项目', 'Ite
 ${section(L('⑤ π 相似性与拓扑差异', '5. Pi Similarity and Topology Difference'), `<p>${escapeReportHtml(L('π 判定：', 'Pi conclusion: '))}${escapeReportHtml(pi?.conclusion || L('未提供', 'Not provided'))}</p>${table([L('基准', 'Basis'), L('量纲', 'Dimension'), L('从级值', 'From'), L('至级值', 'To'), L('比值', 'Ratio'), L('守恒', 'Conserved')], piRows)}<p>${escapeReportHtml(L('拓扑摘要：', 'Topology summary: '))}${escapeReportHtml(topology ? JSON.stringify(topology.summary) : L('未提供', 'Not provided'))}</p>`)}
 ${section(L('⑥ 实测对比', '6. Actual Comparison'), `<p>${escapeReportHtml(L('回录时间：', 'Verified at: '))}${escapeReportHtml(val(run.verified_at))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 区间', 'CI Interval'), L('实测值', 'Actual'), L('命中 CI', 'Within CI')], actualComparison.map((x) => [x.field_code, x.prediction_mean, `${x.ci_low} ~ ${x.ci_high}`, val(x.actual), x.ci_hit === null ? L('未回录', 'Not recorded') : yesNo(x.ci_hit)]))}`)}
 ${section(L('⑦ 结论与限制', '7. Conclusion and Limitations'), `<p>${escapeReportHtml(verdict)}</p><ul>${limitations.map((x) => `<li>${escapeReportHtml(x)}</li>`).join('')}</ul>`)}
+${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? table([L('关联式', 'Correlation'), L('基准值', 'Basis'), L('目标值', 'Target'), L('偏差%', 'Deviation %'), L('判据', 'Criterion'), L('结论', 'Conclusion')], mechanismRows) : `<p>${escapeReportHtml(L('未启用机理关联式', 'No mechanism correlations enabled'))}</p>`)}
 <footer class="report-disclaimer">${escapeReportHtml(disclaimer)}</footer></body></html>`;
     return { report_type: 'scaleup_feasibility', title, language: lang, file_name: `scaleup_feasibility_run_${run.id}`, sections, disclaimer, html };
   }

@@ -9716,11 +9716,11 @@ app.whenReady().then(async () => {
         const runWithActual = Number(insertRun.run(project.id, predict, risk, econ).lastInsertRowid);
         zdb.prepare("UPDATE scaleup_runs SET actual_json=?, verified_at=datetime('now') WHERE id=?").run(JSON.stringify({ smt4_yield: { value: 82, measured_at: '2026-07-12', source_task_id: 202 }, smt4_purity: { value: 101, measured_at: '2026-07-12', source_task_id: 202 } }), runWithActual);
 
-        await t('SMT4-1 未回录 run 仍产出七个章节键、免责声明和设备定位说明', () => {
+        await t('SMT4-1 未回录 run 产出八个章节键、免责声明和设备定位说明', () => {
           const report = scaleSvcT4.buildFeasibilityReport(runWithoutActual);
           const keys = Object.keys(report.sections);
-          assertEq(keys.length, 7, '报告必须保留七个章节键');
-          for (const key of ['basic_information_and_provenance', 'prediction_results', 'equipment_risks', 'economic_estimate', 'pi_similarity_and_topology_difference', 'actual_comparison', 'conclusion_and_limitations']) assert(keys.includes(key), `应包含 ${key}`);
+          assertEq(keys.length, 8, '报告必须保留八个章节键');
+          for (const key of ['basic_information_and_provenance', 'prediction_results', 'equipment_risks', 'economic_estimate', 'pi_similarity_and_topology_difference', 'actual_comparison', 'conclusion_and_limitations', 'mechanism_check']) assert(keys.includes(key), `应包含 ${key}`);
           assert(report.disclaimer.includes('本报告基于模型推演生成') || report.disclaimer.includes('This report is generated from model simulation'), '免责声明必须存在');
           assert(report.html.includes(report.disclaimer), '免责声明必须写入 HTML 页脚');
           assert(report.html.includes('node_bound') && (report.html.includes('Normalized') || report.html.includes('已归一')), '风险清单应保留匹配方式及单位归一标注');
@@ -10401,6 +10401,67 @@ app.whenReady().then(async () => {
       } finally {
         for (const id of ids) { try { svc.delete(id); } catch (_) {} }
         for (const code of fields) { try { db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(code); } catch (_) {} }
+      }
+    }
+  }
+
+  // ══ SMM4 V5.4 M4 推演机理校核接线（全离线、自清理）══════════════════════
+  section('SMM4 V5.4 M4 推演机理校核接线');
+  {
+    let mechM4 = null, scaleM4 = null, schemaM4 = null;
+    try { mechM4 = require(path.join(R, 'dist/services/mechanism-correlation-service')); } catch (_) { /* skip */ }
+    try { scaleM4 = require(path.join(R, 'dist/services/scaleup-service')); } catch (_) { /* skip */ }
+    try { schemaM4 = require(path.join(R, 'dist/services/schemas/scaleup-json-schemas')); } catch (_) { /* skip */ }
+    if (!db || !mechM4 || !scaleM4 || !schemaM4) {
+      for (let _i = 0; _i < 5; _i++) skip('SMM4 依赖缺失（机理/推演/JSON schema）');
+    } else {
+      const stamp = Date.now(); const field = 'smm4_x_' + stamp; let corrId = null; let projectId = null; let runId = null;
+      const ast = { t: 'field', code: '$x' };
+      try {
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,unit) VALUES (?,?,?)').run(field, 'SMM4温度', 'kpa');
+        const corr = mechM4.mechanismCorrelationService.save({ name: 'SMM4关联_' + stamp, expr: ast, binding_json: JSON.stringify({'$x':field}), criterion_type: 'ratio', deviation_pct: 10, severity: 'soft', enabled: 1 });
+        corrId = corr.id;
+        const evaluation = mechM4.mechanismCorrelationService.evaluateCorrelation(corr, { [field]: { value: 100, unit: 'kpa' } }, { [field]: { value: 0.12, unit: 'mpa' } });
+        const payload = [{ name: corr.name, ...evaluation, limit_pct: corr.deviation_pct, range_lo: corr.range_lo, range_hi: corr.range_hi }];
+
+        await t('SMM4-1 双上下文评估可写入 mechanism_json（带单位归一）', () => {
+          assertEq(payload[0].passed, false, '基准 100kPa 与目标 120kPa 的偏差应超出 10%');
+          assert(Math.abs(payload[0].target_value / payload[0].basis_value - 1.2) < 1e-9, '双上下文应先单位归一并保持 20% 相对变化');
+          projectId = Number(db.prepare('INSERT INTO scaleup_projects (name) VALUES (?)').run('SMM4项目_' + stamp).lastInsertRowid);
+          runId = Number(db.prepare("INSERT INTO scaleup_runs (project_id,from_level,to_level,predict_json,mechanism_json) VALUES (?, 'lab', 'pilot', ?, ?)").run(projectId, JSON.stringify({ [field]: { mean: 120, ci_low: 110, ci_high: 130 } }), JSON.stringify(payload)).lastInsertRowid);
+          const stored = JSON.parse(db.prepare('SELECT mechanism_json FROM scaleup_runs WHERE id=?').get(runId).mechanism_json);
+          assertEq(stored[0].name, corr.name, '机理结果应随 run 持久化');
+        });
+        await t('SMM4-2 mechanism_json 缺关键键必须被集中断言拦截', () => {
+          let threw = false; try { schemaM4.assertScaleupResultJson('mechanism_json', [{ name: '坏行', passed: true }]); } catch (e) { threw = /缺少关键键/.test(e.message); }
+          assert(threw, '缺 criterion/severity/description 的行必须阻断');
+        });
+        await t('SMM4-3 报告含第八章机理校核，空库显示缺省文案', () => {
+          const report = scaleM4.scaleupService.buildFeasibilityReport(runId);
+          assert(Object.prototype.hasOwnProperty.call(report.sections, 'mechanism_check'), '报告 sections 应有第八章键');
+          assert(report.html.includes('⑧ 机理校核') && report.html.includes(corr.name), '报告 HTML 应展示第八章和关联式人语名');
+          db.prepare('UPDATE scaleup_runs SET mechanism_json=? WHERE id=?').run('[]', runId);
+          const empty = scaleM4.scaleupService.buildFeasibilityReport(runId);
+          assert(empty.html.includes('未启用机理关联式'), '无生效关联式应显示缺省文案');
+          db.prepare('UPDATE scaleup_runs SET mechanism_json=? WHERE id=?').run(JSON.stringify(payload), runId);
+        });
+        await t('SMM4-4 skip 保持非违规语义', () => {
+          const skipped = mechM4.mechanismCorrelationService.evaluateCorrelation(corr, { [field]: 0 }, { [field]: 1 });
+          assertEq(skipped.passed, null, '基准值为零应 skip 而非 false');
+          assert(skipped.skipped === true && /基准值过小/.test(skipped.warning), 'skip 应保留原因');
+        });
+        await t('SMM4-5 What-if 机理片段使用 soft 黄色标识且动态值 escapeHtml', () => {
+          const page = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
+          const fn = page.match(/function _scaleupWhatIfMechanismCheckHtml\([\s\S]*?\n}/);
+          assertNotNull(fn, '应存在 What-if 机理渲染 helper');
+          assert(/hard \? 'danger' : 'warning'/.test(fn[0]), 'soft 超限应复用 warning 黄标');
+          assert(/escapeHtml\(String\(item\.name/.test(fn[0]) && /escapeHtml\(deviation\)/.test(fn[0]), '关联式名与动态偏差必须 escapeHtml');
+        });
+      } finally {
+        if (runId) try { db.prepare('DELETE FROM scaleup_runs WHERE id=?').run(runId); } catch (_) {}
+        if (projectId) try { db.prepare('DELETE FROM scaleup_projects WHERE id=?').run(projectId); } catch (_) {}
+        if (corrId) try { mechM4.mechanismCorrelationService.delete(corrId); } catch (_) {}
+        try { db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field); } catch (_) {}
       }
     }
   }

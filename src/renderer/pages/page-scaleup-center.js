@@ -77,6 +77,39 @@ function _scaleupFmtRatio(v) {
   return (n * 100).toFixed(2) + '%';
 }
 
+// M4：放大推演 What-if 结果中的机理校核，仅标色提示，不影响推演状态。
+function _scaleupWhatIfMechanismCheckHtml(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  var format = function(value) {
+    var num = parseFloat(String(value));
+    return isFinite(num) ? String(Math.round(num * 10000) / 10000) : t('未提供');
+  };
+  var rows = items.map(function(item) {
+    item = item || {};
+    var skipped = item.passed === null || item.skipped === true;
+    var passed = item.passed === true;
+    var hard = item.severity === 'hard';
+    var tagCls = skipped ? 'neutral' : (passed ? 'success' : (hard ? 'danger' : 'warning'));
+    var conclusion = skipped
+      ? t('跳过') + '：' + String(item.warning || t('缺少可用值'))
+      : (passed ? t('通过') : (t('超限') + ' · ' + (hard ? t('硬约束') : t('软约束警告'))));
+    var deviation = item.deviation_pct === undefined || item.deviation_pct === null ? t('不适用') : format(item.deviation_pct) + '%';
+    return '<div style="display:grid;grid-template-columns:minmax(120px,1.4fr) repeat(3,minmax(72px,0.6fr)) minmax(110px,1fr);gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--border);font-size:calc(12px * var(--font-scale))">' +
+      '<span style="font-weight:600">' + escapeHtml(String(item.name || t('未命名关联式'))) + '</span>' +
+      '<span class="mono-num">' + escapeHtml(format(item.basis_value)) + '</span>' +
+      '<span class="mono-num">' + escapeHtml(format(item.target_value)) + '</span>' +
+      '<span class="mono-num">' + escapeHtml(deviation) + '</span>' +
+      '<span><span class="gw-tag ' + tagCls + '">' + escapeHtml(conclusion) + '</span></span>' +
+    '</div>';
+  }).join('');
+  return '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);margin-top:12px">' +
+    '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('机理校核')) + '</div>' +
+    '<div style="display:grid;grid-template-columns:minmax(120px,1.4fr) repeat(3,minmax(72px,0.6fr)) minmax(110px,1fr);gap:8px;color:var(--text-muted);font-size:calc(11px * var(--font-scale));padding-bottom:5px">' +
+      '<span>' + escapeHtml(t('关联式')) + '</span><span>' + escapeHtml(t('基准值')) + '</span><span>' + escapeHtml(t('目标值')) + '</span><span>' + escapeHtml(t('偏差%')) + '</span><span>' + escapeHtml(t('结论')) + '</span>' +
+    '</div>' + rows +
+  '</div>';
+}
+
 async function renderScaleupCenter() {
   var el = getPageContentEl();
   if (!el) return;
@@ -629,6 +662,8 @@ window.scaleupRenderRunsBox = async function(projectId) {
     try { pred = run.predict_json ? JSON.parse(run.predict_json) : {}; } catch (e) { pred = {}; }
     var actualObj = {};
     try { actualObj = run.actual_json ? JSON.parse(run.actual_json) : {}; } catch (e) { actualObj = {}; }
+    var mechanism = [];
+    try { mechanism = run.mechanism_json ? JSON.parse(run.mechanism_json) : []; } catch (e) { mechanism = []; }
     var hasActual = Object.keys(actualObj).length > 0;
     var cards = Object.keys(pred).map(function(fc) {
       var p = pred[fc] || {};
@@ -674,6 +709,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
       '</div>' +
       ciExtraLine +
       '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
+      _scaleupWhatIfMechanismCheckHtml(mechanism) +
     '</div>';
   }).join('');
 };

@@ -4,13 +4,14 @@
  * 仅校验会被既有下游消费方直接读取的最小关键键；允许业务后续附加字段，
  * 也不用于历史行的读取或修复。
  */
-export type ScaleupResultJsonKind = 'predict_json' | 'risk_json' | 'econ_json' | 'actual_json';
+export type ScaleupResultJsonKind = 'predict_json' | 'risk_json' | 'econ_json' | 'actual_json' | 'mechanism_json';
 
 const KIND_LABEL: Record<ScaleupResultJsonKind, string> = {
   predict_json: '预测 JSON',
   risk_json: '风险 JSON',
   econ_json: '经济性 JSON',
   actual_json: '实测 JSON',
+  mechanism_json: '机理校核 JSON',
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -33,6 +34,19 @@ function requireKeys(kind: ScaleupResultJsonKind, value: Record<string, unknown>
  * 此处只阻断关键键缺失造成的下游读取崩溃或静默错值。
  */
 export function assertScaleupResultJson(kind: ScaleupResultJsonKind, value: unknown): void {
+  if (kind === 'mechanism_json') {
+    if (!Array.isArray(value)) {
+      throw new Error(`scaleup_runs ${KIND_LABEL[kind]}必须是数组`);
+    }
+    for (let index = 0; index < value.length; index += 1) {
+      const item = value[index];
+      if (!isPlainObject(item)) {
+        throw new Error(`scaleup_runs ${KIND_LABEL[kind]}缺少关键键：${index}`);
+      }
+      requireKeys(kind, item, ['name', 'passed', 'criterion', 'severity', 'description'], String(index));
+    }
+    return;
+  }
   if (!isPlainObject(value)) {
     throw new Error(`scaleup_runs ${KIND_LABEL[kind]}必须是对象`);
   }
