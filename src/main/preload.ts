@@ -725,6 +725,7 @@ contextBridge.exposeInMainWorld('api', {
     exportDPO:        (minScore?: number)                                     => ipcRenderer.invoke('corpus:exportDPO', minScore),
     recalcQualityScores: ()                                                    => ipcRenderer.invoke('corpus:recalcQualityScores'),
     updatePreference: (corpusUuid: string, label: string, reason?: string)     => ipcRenderer.invoke('corpus:updatePreference', corpusUuid, label, reason),
+    flywheelStats: ()                                                          => ipcRenderer.invoke('corpus:flywheelStats'),
   },
 
   /** 本地知识文档（SOP/HAZOP 等，铁律：永不出网） */

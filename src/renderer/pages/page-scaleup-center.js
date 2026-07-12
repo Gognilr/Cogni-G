@@ -514,10 +514,17 @@ function _scaleupRenderRuns(detail, canManage) {
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('推演结果必须显示置信区间；超训练域会以 OOD 警示展示。') + '</div>' +
       (canManage ? '<button id="suRunBtn" class="gw-btn primary" onclick="scaleupRun()">' + icon('play', { size: 14 }) + ' ' + t('开始推演') + '</button>' : '') +
     '</div>' +
-    '<div id="scaleupRunsBox">' + t('加载中…') + '</div>' +
+    '<div>' +
+      '<div class="gw-card data-panel" style="padding:14px;border:1px solid var(--border);margin-bottom:12px">' +
+        '<div style="font-weight:700;margin-bottom:8px">' + t('推演族速览') + '</div>' +
+        '<div id="scaleupFamilySummaryBox">' + t('加载中…') + '</div>' +
+      '</div>' +
+      '<div id="scaleupRunsBox">' + t('加载中…') + '</div>' +
+    '</div>' +
   '</div>';
   setTimeout(function() {
     scaleupRenderRunsBox(detail.id);
+    window.scaleupRenderFamilySummaryBox(detail.id);
     scaleupLoadTargetFields();
   }, 0);
   return html;
@@ -690,6 +697,11 @@ window.scaleupRenderRunsBox = async function(projectId) {
     var verifiedTag = hasActual
       ? '<span class="gw-tag tag-success">' + t('已回录') + (run.verified_at ? ' ' + escapeHtml(String(run.verified_at).slice(0, 10)) : '') + '</span>'
       : '';
+    // D1-UI：推演族标签展示 + 设置入口
+    var familyTagTag = run.family_tag ? '<span class="gw-tag tag-success" title="' + escapeHtml(t('推演族标签')) + '">' + escapeHtml(t('族：')) + escapeHtml(String(run.family_tag)) + '</span>' : '';
+    var familyTagBtn = canManage
+      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowFamilyTagModal(' + run.id + ')">' + icon('edit', { size: 12 }) + ' ' + t('设置族标签') + '</button>'
+      : '';
     var ciExtraParts = [];
     if (run.ci_k_used != null) ciExtraParts.push('k=' + escapeHtml(String(run.ci_k_used)));
     if (run.extrapolation_limit_used != null) ciExtraParts.push(escapeHtml(t('外推上限')) + '=' + escapeHtml(String(run.extrapolation_limit_used)) + '×');
@@ -706,14 +718,75 @@ window.scaleupRenderRunsBox = async function(projectId) {
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">' +
         '<b>#' + run.id + '</b><span class="gw-tag">' + escapeHtml(run.from_level + ' → ' + run.to_level) + '</span>' +
         (run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag tag-success">' + t('训练域内') + '</span>') +
-        basisTaskTag + modelVerTag + verifiedTag +
-        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + actualsBtn + exportReportBtn +
+        basisTaskTag + modelVerTag + verifiedTag + familyTagTag +
+        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + familyTagBtn + actualsBtn + exportReportBtn +
       '</div>' +
       ciExtraLine +
       '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
       _scaleupWhatIfMechanismCheckHtml(mechanism) +
     '</div>';
   }).join('');
+};
+
+// ── D1-UI：设置推演族标签（下拉选已有 + 可输入新建）──────────────────────────
+window.scaleupShowFamilyTagModal = function(runId) {
+  var run = _scaleupRunsCache[runId];
+  if (!run) { showToast(t('推演记录不存在，请刷新后重试'), 'error'); return; }
+  var current = run.family_tag || '';
+  var options = window._scaleupFamilyTagOptions || [];
+  var body = '<div class="form-group"><label class="form-label">' + t('选择已有标签') + '</label>' +
+      '<select class="gw-select" id="suFamilyTagSelect" style="width:100%" onchange="document.getElementById(\'suFamilyTagInput\').value=this.value">' +
+        '<option value="">' + t('（不选，下方手填新标签）') + '</option>' +
+        options.map(function(tag) { return '<option value="' + escapeHtml(tag) + '"' + (tag === current ? ' selected' : '') + '>' + escapeHtml(tag) + '</option>'; }).join('') +
+      '</select>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label">' + t('族标签（可新建，留空则清除标签）') + '</label>' +
+      '<input class="form-input" id="suFamilyTagInput" value="' + escapeHtml(current) + '" placeholder="' + t('如 批次甲') + '"></div>';
+  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" onclick="scaleupSaveFamilyTag(' + runId + ')">' + t('保存') + '</button>';
+  showModal(t('设置推演族标签') + ' #' + runId, body, footer);
+};
+
+window.scaleupSaveFamilyTag = async function(runId) {
+  var input = document.getElementById('suFamilyTagInput');
+  var tag = input ? input.value.trim() : '';
+  try {
+    var tok = await ensureScaleupToken();
+    if (!tok) return;
+    var res = await window.api.scaleup.setFamilyTag(runId, tag || null, tok);
+    var data = _scaleupUnwrap(res);
+    if (!data) { showToast(_scaleupErr(res, t('族标签保存失败')), 'error'); return; }
+    closeModal();
+    showToast(t('族标签已更新'), 'success');
+    scaleupRenderRunsBox(_scaleupProjectId);
+    window.scaleupRenderFamilySummaryBox(_scaleupProjectId);
+  } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
+};
+
+// ── D1-UI：项目族汇总小面板（消费 familySummary，按当前项目过滤）────────────
+window.scaleupRenderFamilySummaryBox = async function(projectId) {
+  var box = document.getElementById('scaleupFamilySummaryBox');
+  if (!box) return;
+  var families = [];
+  try { families = _scaleupUnwrap(await window.api.scaleup.familySummary(projectId)) || []; } catch (e) { families = []; }
+  try { window._scaleupFamilyTagOptions = _scaleupUnwrap(await window.api.scaleup.listFamilyTags(projectId)) || []; } catch (e) { window._scaleupFamilyTagOptions = []; }
+  if (!families.length) {
+    box.innerHTML = gwEmpty({ icon: 'activity', title: t('暂无可聚合的推演族'), desc: t('同一项目 + 级别对至少 2 条推演才会聚合展示') });
+    return;
+  }
+  box.innerHTML = '<div style="display:flex;flex-direction:column;gap:6px">' + families.map(function(f) {
+    var tagChip = f.family_tag ? '<span class="gw-tag tag-success">' + escapeHtml(String(f.family_tag)) + '</span>' : '<span class="gw-tag">' + t('未标记') + '</span>';
+    var ratioText = (f.ci_width_ratio == null) ? t('未收窄') : (Math.round((1 - f.ci_width_ratio) * 100)) + '%';
+    var top1 = (f.deviation_top3 && f.deviation_top3[0]) ? f.deviation_top3[0] : null;
+    var devText = top1 ? escapeHtml(String(top1.field_name)) + ' ' + (top1.deviation_rate * 100).toFixed(1) + '%' : t('未回录');
+    return '<div class="gw-card" style="padding:10px 12px;border:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--font-scale))">' +
+      '<span class="gw-tag">' + escapeHtml(String(f.from_level) + ' → ' + String(f.to_level)) + '</span>' +
+      tagChip +
+      '<span style="color:var(--text-muted)">' + t('推演次数') + ' ' + fmtInt(f.run_count) + '</span>' +
+      '<span style="color:var(--text-muted)">' + t('CI 收窄') + ' ' + ratioText + '</span>' +
+      '<span style="color:var(--text-muted)">' + t('最近偏差') + ' ' + devText + '</span>' +
+    '</div>';
+  }).join('') + '</div>';
 };
 
 // ── T2：回录实测值弹窗（结构化行编辑，禁裸 JSON）─────────────────────────────
@@ -1635,6 +1708,13 @@ window.scaleupTransferToDoe = function(runId) {
   };
   showToast(t('已携带工艺/目标/敏感因子，正在跳转 DOE 新建战役…'), 'success');
   switchPage('page-doe-center');
+};
+
+// D1-UI：驾驶舱「推演族速览」点击行跳入放大中心并直接定位对应项目的推演记录 Tab
+window.openScaleupProject = function(projectId) {
+  var id = parseInt(String(projectId), 10);
+  if (isFinite(id) && id > 0) { _scaleupProjectId = id; _scaleupTab = 'runs'; }
+  switchPage('page-scaleup-center');
 };
 
 // F5②：从反馈中心/复盘跳入放大中心，携带 process_code 上下文（仅导航，项目选择由用户完成）

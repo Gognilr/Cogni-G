@@ -236,6 +236,11 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
         output: r.output,
       })).join('\n');
       fs.writeFileSync(filePath, jsonl, 'utf8');
+      // F2：导出流水审计（本版本起记录，供飞轮健康度四卡「导出统计」聚合）
+      auditRepository.writeAuditLog({
+        action_code: 'CORPUS_EXPORTED_SFT', action_target_type: 'distillation_corpus', action_target_id: 0,
+        operator_name: '用户', detail_json: JSON.stringify({ count: rows.length, minScore: minScore ?? null }),
+      });
       return ipcOk({ count: rows.length, path: filePath });
     } catch (e) {
       return ipcErr('CORPUS_EXPORT_SFT_FAILED', (e as Error).message);
@@ -287,9 +292,32 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
         rejected: r.rejected,
       })).join('\n');
       fs.writeFileSync(filePath, jsonl, 'utf8');
+      // F2：导出流水审计（本版本起记录，供飞轮健康度四卡「导出统计」聚合）
+      auditRepository.writeAuditLog({
+        action_code: 'CORPUS_EXPORTED_DPO', action_target_type: 'distillation_corpus', action_target_id: 0,
+        operator_name: '用户', detail_json: JSON.stringify({ count: rows.length, minScore: minScore ?? null }),
+      });
       return ipcOk({ count: rows.length, path: filePath });
     } catch (e) {
       return ipcErr('CORPUS_EXPORT_DPO_FAILED', (e as Error).message);
+    }
+  });
+
+  /** F2：飞轮健康度四卡聚合——语料增速/验证率/分数分布 + 导出流水（audit_logs 起 CORPUS_EXPORTED_* 起算）。只读免鉴权。 */
+  ipcMain.handle('corpus:flywheelStats', () => {
+    try {
+      const corpus = distillationCorpusRepository.flywheelStats();
+      const sft = auditRepository.listAuditLogs({ action_code: 'CORPUS_EXPORTED_SFT', limit: 1, offset: 0 });
+      const dpo = auditRepository.listAuditLogs({ action_code: 'CORPUS_EXPORTED_DPO', limit: 1, offset: 0 });
+      return ipcOk({
+        ...corpus,
+        export_stats: {
+          sft: { count: sft.total, latest_at: sft.logs[0] ? sft.logs[0].created_at : null },
+          dpo: { count: dpo.total, latest_at: dpo.logs[0] ? dpo.logs[0].created_at : null },
+        },
+      });
+    } catch (e) {
+      return ipcErr('CORPUS_FLYWHEEL_STATS_FAILED', (e as Error).message);
     }
   });
 

@@ -670,12 +670,83 @@ function _sceneDomainScaleup(scaleup) {
     var roi = run && run.roi != null ? '<span class="mono-num">' + escapeHtml(String(parseFloat(run.roi).toFixed(2))) + '</span>' : '—';
     return '<tr><td>' + escapeHtml(p.name || '') + '</td><td>' + oodTag + '</td><td>' + fp + '</td><td>' + roi + '</td></tr>';
   }).join('');
+  setTimeout(function() { window._dashLoadFamilyBox(); }, 0);
   return '<div class="gw-card" style="padding:14px">' +
     '<div style="font-weight:700;margin-bottom:10px">' + t('项目列表') + '</div>' +
     '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('项目名') + '</th><th>OOD</th><th>' + t('失败概率') + '</th><th>ROI</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
   '</div>' +
+  '<div class="gw-card data-panel" style="padding:14px;margin-top:12px">' +
+    '<div style="font-weight:700;margin-bottom:10px">' + t('推演族速览') + '</div>' +
+    '<div id="dashFamilyBox">' + t('加载中…') + '</div>' +
+  '</div>' +
   '<div style="margin-top:12px;text-align:right">' + enterBtn + doeBtn + '</div>';
 }
+
+// ── D1-UI：驾驶舱「推演族速览」——命中率趋势迷你折线 + CI 收窄 + 最近偏差 Top1 ──
+function _dashFamilySparkline(canvas, series) {
+  if (!canvas || !canvas.getContext) return;
+  var pts = (series || []).filter(function(p) { return p && p.rate != null; });
+  if (!pts.length) return;
+  var dpr = window.devicePixelRatio || 1;
+  var cssW = canvas.clientWidth || 90, cssH = canvas.clientHeight || 28;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  var ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  var lineColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+  ctx.strokeStyle = lineColor || 'currentColor';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  pts.forEach(function(p, i) {
+    var x = pts.length > 1 ? (i / (pts.length - 1)) * (cssW - 4) + 2 : cssW / 2;
+    var y = cssH - 2 - (p.rate * (cssH - 4));
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+function _dashFamilyRowsHtml(families) {
+  var eligible = (families || []).filter(function(f) { return f && f.run_count >= 2; }).slice(0, 5);
+  if (!eligible.length) {
+    return gwEmptyState({ icon: 'activity', title: t('暂无可聚合的推演族'), reason: t('同一项目 + 级别对累计 2 条以上推演后自动聚合展示'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'outline' }] });
+  }
+  var rows = eligible.map(function(f, idx) {
+    var tagLabel = f.family_tag ? escapeHtml(String(f.family_tag)) : t('未标记');
+    var nameLabel = escapeHtml(String(f.from_level || '') + ' → ' + String(f.to_level || '')) + ' · ' + tagLabel;
+    var hasSeries = f.hit_rate_series && f.hit_rate_series.some(function(p) { return p && p.rate != null; });
+    var sparkHtml = hasSeries
+      ? '<canvas id="dashFamSpark_' + idx + '" width="90" height="28" style="width:90px;height:28px"></canvas>'
+      : '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('未回录') + '</span>';
+    var ratioText = f.ci_width_ratio == null ? t('未收窄') : (Math.round((1 - f.ci_width_ratio) * 100)) + '%';
+    var top1 = f.deviation_top3 && f.deviation_top3[0];
+    var devText = top1 ? escapeHtml(String(top1.field_name)) + ' ' + (parseFloat(top1.deviation_rate) * 100).toFixed(1) + '%' : t('未回录');
+    var pid = parseInt(String(f.project_id), 10) || 0;
+    return '<tr class="dash-family-row" style="cursor:pointer" onclick="openScaleupProject(' + pid + ')">' +
+      '<td>' + nameLabel + '</td>' +
+      '<td>' + sparkHtml + '</td>' +
+      '<td class="mono-num">' + escapeHtml(ratioText) + '</td>' +
+      '<td>' + devText + '</td>' +
+    '</tr>';
+  }).join('');
+  return '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('推演族') + '</th><th>' + t('命中率趋势') + '</th><th>' + t('CI 收窄') + '</th><th>' + t('最近偏差') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+window._dashLoadFamilyBox = async function() {
+  var box = document.getElementById('dashFamilyBox');
+  if (!box) return;
+  var families = [];
+  try {
+    var res = await window.api.scaleup.familySummary();
+    families = (res && typeof res === 'object' && 'ok' in res) ? (res.ok ? (res.data || []) : []) : (Array.isArray(res) ? res : []);
+  } catch (e) { families = []; }
+  box.innerHTML = _dashFamilyRowsHtml(families);
+  var eligible = (families || []).filter(function(f) { return f && f.run_count >= 2; }).slice(0, 5);
+  eligible.forEach(function(f, idx) {
+    var canvas = document.getElementById('dashFamSpark_' + idx);
+    if (canvas) _dashFamilySparkline(canvas, f.hit_rate_series);
+  });
+};
 
 function _sceneDomainExperiments(experiments) {
   var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-doe-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';

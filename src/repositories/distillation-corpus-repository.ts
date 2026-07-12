@@ -496,6 +496,72 @@ export class DistillationCorpusRepository {
     };
     return r;
   }
+
+  /** F2：飞轮健康度聚合——30 天周分桶增速 / 验证率 / 分数四段分布。只读聚合，不写库。 */
+  flywheelStats(): {
+    weekly_buckets: Array<{ bucket_start: string; count: number }>;
+    total: number;
+    validated: number;
+    validation_rate: number | null;
+    score_distribution: { high: number; mid: number; low: number; unscored: number };
+  } {
+    const db = getDatabase();
+    const BUCKET_COUNT = 5;
+    const BUCKET_DAYS = 6; // 5 * 6 = 30 天窗口
+    const DAY_MS = 24 * 3600 * 1000;
+    const now = Date.now();
+
+    const rows = db.prepare(
+      'SELECT created_at FROM distillation_corpus WHERE created_at IS NOT NULL'
+    ).all() as Array<{ created_at: string }>;
+
+    // buckets[0] = 最早（29~24 天前）… buckets[4] = 最近（5~0 天前），前端按此顺序绘制增速趋势
+    const counts = new Array(BUCKET_COUNT).fill(0);
+    for (const row of rows) {
+      const t = Date.parse(row.created_at);
+      if (!isFinite(t)) continue;
+      const ageMs = now - t;
+      if (ageMs < 0 || ageMs >= BUCKET_COUNT * BUCKET_DAYS * DAY_MS) continue;
+      const ageDays = Math.floor(ageMs / DAY_MS);
+      let idxFromNow = Math.floor(ageDays / BUCKET_DAYS);
+      if (idxFromNow >= BUCKET_COUNT) idxFromNow = BUCKET_COUNT - 1;
+      counts[BUCKET_COUNT - 1 - idxFromNow]++;
+    }
+    const weekly_buckets = counts.map((count, i) => {
+      const daysAgoStart = (BUCKET_COUNT - 1 - i) * BUCKET_DAYS + BUCKET_DAYS - 1;
+      const bucketStartDate = new Date(now - daysAgoStart * DAY_MS);
+      return { bucket_start: bucketStartDate.toISOString().slice(0, 10), count };
+    });
+
+    const totalRow = db.prepare(
+      'SELECT COUNT(*) as total, SUM(CASE WHEN validated=1 THEN 1 ELSE 0 END) as validated FROM distillation_corpus'
+    ).get() as { total: number; validated: number | null };
+    const total = totalRow.total || 0;
+    const validated = totalRow.validated || 0;
+    const validation_rate = total > 0 ? validated / total : null;
+
+    const scoreRow = db.prepare(`
+      SELECT
+        SUM(CASE WHEN quality_score IS NOT NULL AND quality_score >= 70 THEN 1 ELSE 0 END) as high,
+        SUM(CASE WHEN quality_score IS NOT NULL AND quality_score >= 40 AND quality_score < 70 THEN 1 ELSE 0 END) as mid,
+        SUM(CASE WHEN quality_score IS NOT NULL AND quality_score < 40 THEN 1 ELSE 0 END) as low,
+        SUM(CASE WHEN quality_score IS NULL THEN 1 ELSE 0 END) as unscored
+      FROM distillation_corpus
+    `).get() as { high: number | null; mid: number | null; low: number | null; unscored: number | null };
+
+    return {
+      weekly_buckets,
+      total,
+      validated,
+      validation_rate,
+      score_distribution: {
+        high: scoreRow.high || 0,
+        mid: scoreRow.mid || 0,
+        low: scoreRow.low || 0,
+        unscored: scoreRow.unscored || 0,
+      },
+    };
+  }
 }
 
 export const distillationCorpusRepository = new DistillationCorpusRepository();

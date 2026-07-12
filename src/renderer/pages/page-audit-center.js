@@ -441,6 +441,7 @@ async function renderAuditCenter() {
         t('③ 点右上角「导出指令微调样本/优劣偏好对」→ 生成 .jsonl 文件；') + '<br>' +
         t('④ 按 ') + '<code>docs/reference/FINETUNE_RUNBOOK.md</code>' + t(' 用导出的训练集微调本地模型，在「系统设置 › 模型配置」热插拔切换迭代后的本地模型。') +
       '</div>' +
+      '<div id="corpusFlywheelPanel" style="margin-bottom:16px"><div class="loading"><div class="spinner"></div></div></div>' +
       '<div id="corpusStatsPanel" style="margin-bottom:16px"><div class="loading"><div class="spinner"></div></div></div>' +
       '<div id="corpusQualityConfigPanel" class="gw-card" style="margin-bottom:16px;padding:14px"><div class="loading"><div class="spinner"></div></div></div>' +
       '<div id="corpusListPanel"></div>' +
@@ -2137,10 +2138,89 @@ window.createStrategyTemplate = async function() {
 
 // ── Phase 8 Stage 3 · 反哺语料库 Tab ──────────────────────────────────────────
 
+// F2：飞轮健康度四卡（语料增速 / 验证率 / 分数分布 / 导出统计）——只读聚合，指标固定不做配置器
+async function _loadCorpusFlywheelStats() {
+  var el = document.getElementById('corpusFlywheelPanel');
+  if (!el) return;
+  var data = null;
+  try {
+    var r = await window.api.corpus.flywheelStats();
+    data = (r && r.data) ? r.data : r;
+  } catch (e) { /* ignore */ }
+  el.innerHTML = _renderCorpusFlywheelCards(data);
+}
+
+/** 纯函数：四卡 HTML 片段生成，data 为空/异常时优雅缺省。可被测试直接静态断言覆盖调用方式。 */
+function _renderCorpusFlywheelCards(data) {
+  function card(title, bodyHtml) {
+    return '<div class="gw-card data-panel" style="padding:14px">' +
+      '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary);margin-bottom:8px">' + title + '</div>' +
+      bodyHtml +
+    '</div>';
+  }
+  if (!data) {
+    return '<div class="gw-card data-panel" style="padding:14px;grid-column:1/-1">' + gwEmpty({ icon: 'alert', title: t('飞轮健康度服务不可用') }) + '</div>';
+  }
+
+  // ① 30 天语料增速：周分桶迷你条形（纯 CSS）
+  var buckets = data.weekly_buckets || [];
+  var maxCount = buckets.reduce(function(m, b) { return Math.max(m, b.count || 0); }, 0);
+  var growthBars = buckets.map(function(b) {
+    var h = maxCount > 0 ? Math.max(4, Math.round((b.count || 0) / maxCount * 48)) : 4;
+    return '<div style="display:flex;flex-direction:column;align-items:center;gap:3px;flex:1">' +
+      '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + fmtInt(b.count || 0) + '</div>' +
+      '<div title="' + escapeHtml(b.bucket_start || '') + '" style="width:60%;height:' + h + 'px;background:var(--primary);border-radius:3px 3px 0 0"></div>' +
+    '</div>';
+  }).join('');
+  var growthCard = card(t('30 天语料增速'),
+    buckets.length
+      ? '<div style="display:flex;align-items:flex-end;height:66px;gap:4px">' + growthBars + '</div>' +
+        '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('按 6 天分桶，最右为最近') + '</div>'
+      : gwEmpty({ icon: 'list', title: t('暂无语料') }));
+
+  // ② 验证率
+  var rate = data.validation_rate;
+  var validated = data.validated || 0, total = data.total || 0;
+  var validationCard = card(t('验证率'),
+    total > 0
+      ? '<div style="font-size:calc(24px * var(--font-scale));font-weight:800;color:var(--primary)">' + (rate == null ? '—' : (rate * 100).toFixed(1) + '%') + '</div>' +
+        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + fmtInt(validated) + ' / ' + fmtInt(total) + '</div>'
+      : gwEmpty({ icon: 'list', title: t('暂无语料') }));
+
+  // ③ 分数分布：高≥70 / 中40-70 / 低<40 / 未评分
+  var dist = data.score_distribution || { high: 0, mid: 0, low: 0, unscored: 0 };
+  var distTotal = (dist.high || 0) + (dist.mid || 0) + (dist.low || 0) + (dist.unscored || 0);
+  function distRow(label, count, color) {
+    var pct = distTotal > 0 ? Math.round((count || 0) / distTotal * 100) : 0;
+    return '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">' +
+      '<div style="width:44px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + label + '</div>' +
+      '<div style="flex:1;height:8px;background:var(--bg-tertiary);border-radius:4px;overflow:hidden"><div style="width:' + pct + '%;height:100%;background:' + color + '"></div></div>' +
+      '<div style="width:32px;text-align:right;font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + fmtInt(count || 0) + '</div>' +
+    '</div>';
+  }
+  var scoreCard = card(t('分数分布'),
+    distTotal > 0
+      ? distRow(t('高'), dist.high, 'var(--success)') + distRow(t('中'), dist.mid, 'var(--warning)') + distRow(t('低'), dist.low, 'var(--danger)') + distRow(t('未评分'), dist.unscored, 'var(--text-muted)')
+      : gwEmpty({ icon: 'list', title: t('暂无语料') }));
+
+  // ④ 导出统计：SFT/DPO 导出流水（audit_logs，本版本起记录）
+  var exp = data.export_stats || { sft: { count: 0, latest_at: null }, dpo: { count: 0, latest_at: null } };
+  var exportBody =
+    '<div style="display:flex;justify-content:space-between;font-size:calc(12px * var(--font-scale));margin-bottom:3px"><span>SFT</span><span style="font-weight:600">' + fmtInt(exp.sft.count || 0) + '</span></div>' +
+    '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + (exp.sft.latest_at ? t('最近：') + escapeHtml(formatDate(exp.sft.latest_at)) : t('尚无导出')) + '</div>' +
+    '<div style="display:flex;justify-content:space-between;font-size:calc(12px * var(--font-scale));margin-bottom:3px"><span>DPO</span><span style="font-weight:600">' + fmtInt(exp.dpo.count || 0) + '</span></div>' +
+    '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + (exp.dpo.latest_at ? t('最近：') + escapeHtml(formatDate(exp.dpo.latest_at)) : t('尚无导出')) + '</div>' +
+    '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px;border-top:1px solid var(--border);padding-top:4px">' + t('本版本起记录') + '</div>';
+  var exportCard = card(t('导出统计'), exportBody);
+
+  return '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">' + growthCard + validationCard + scoreCard + exportCard + '</div>';
+}
+
 async function _loadCorpusStats() {
   var statsEl = document.getElementById('corpusStatsPanel');
   var listEl  = document.getElementById('corpusListPanel');
   if (!statsEl) return;
+  _loadCorpusFlywheelStats();
 
   var stats = null;
   try {

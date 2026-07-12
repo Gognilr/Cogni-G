@@ -10661,6 +10661,129 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ SMF2 V5.4 F2 飞轮健康度四卡聚合（全离线、自清理、按 before/after 差量断言以容忍共享库既有数据）══
+  section('SMF2 V5.4 F2 飞轮健康度四卡聚合');
+  {
+    let corpusF2 = null;
+    try { ({ distillationCorpusRepository: corpusF2 } = require(path.join(R, 'dist/repositories/distillation-corpus-repository'))); } catch (_) { /* skip */ }
+    if (!db || !corpusF2) {
+      for (let _i = 0; _i < 4; _i++) skip('SMF2 依赖缺失（distillation-corpus-repository）');
+    } else {
+      const corpusUuids = [];
+      const iso = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 3600 * 1000).toISOString();
+      const addRaw = (daysAgo, validated, score) => {
+        const row = corpusF2.create({});
+        corpusUuids.push(row.corpus_uuid);
+        db.prepare('UPDATE distillation_corpus SET created_at=?, validated=?, quality_score=? WHERE corpus_uuid=?')
+          .run(iso(daysAgo), validated ? 1 : 0, score === undefined ? null : score, row.corpus_uuid);
+        return row;
+      };
+      try {
+        await t('SMF2-1 周分桶边界：30 天整数边界剔除，29.5 天计入最早桶，最近计入末桶', () => {
+          const before = corpusF2.flywheelStats();
+          addRaw(0.1, false);   // 最近桶（末位）
+          addRaw(29.5, false);  // 最早桶（首位，仍在 30 天窗口内）
+          addRaw(30.5, false);  // 超 30 天，不计入任一分桶，但仍计入 total
+          const after = corpusF2.flywheelStats();
+          assertEq(after.weekly_buckets.length, 5, '应固定输出 5 个分桶');
+          assertEq(after.weekly_buckets[4].count - before.weekly_buckets[4].count, 1, '0.1 天前应计入最近（末位）分桶');
+          assertEq(after.weekly_buckets[0].count - before.weekly_buckets[0].count, 1, '29.5 天前应计入最早（首位）分桶');
+          const bucketDelta = after.weekly_buckets.reduce((s, b, i) => s + b.count - before.weekly_buckets[i].count, 0);
+          assertEq(bucketDelta, 2, '超 30 天的一条不应计入任何分桶');
+          assertEq(after.total - before.total, 3, '三条均应计入 total（total 不受 30 天窗口限制）');
+        });
+        await t('SMF2-2 验证率 = validated ÷ total，且与实际计数自洽', () => {
+          const before = corpusF2.flywheelStats();
+          addRaw(1, true);
+          addRaw(1, true);
+          addRaw(1, false);
+          const after = corpusF2.flywheelStats();
+          assertEq(after.validated - before.validated, 2, '应新增 2 条已验证');
+          assertEq(after.total - before.total, 3, '应新增 3 条总数');
+          assert(after.validation_rate !== null, '总数 > 0 时验证率不应为 null');
+          const expected = after.validated / after.total;
+          assert(Math.abs(after.validation_rate - expected) < 1e-9, '验证率必须等于 validated/total');
+        });
+        await t('SMF2-3 分数分布高≥70/中40-69/低<40/未评分四段互斥且计数正确', () => {
+          const before = corpusF2.flywheelStats();
+          addRaw(1, false, 70);   // 高（边界值）
+          addRaw(1, false, 69.9); // 中
+          addRaw(1, false, 40);   // 中（边界值）
+          addRaw(1, false, 39.9); // 低
+          addRaw(1, false, undefined); // 未评分
+          const after = corpusF2.flywheelStats();
+          assertEq(after.score_distribution.high - before.score_distribution.high, 1, '70 分应计入高分段');
+          assertEq(after.score_distribution.mid - before.score_distribution.mid, 2, '[40,70) 应计入中分段（含 40 边界）');
+          assertEq(after.score_distribution.low - before.score_distribution.low, 1, '<40 应计入低分段');
+          assertEq(after.score_distribution.unscored - before.score_distribution.unscored, 1, 'NULL 分应计入未评分段');
+        });
+        await t('SMF2-4 空库缺省：validation_rate 除零防御 + 分数分布 SUM(NULL) 兜底为 0', () => {
+          const src = fs.readFileSync(path.join(R, 'src', 'repositories', 'distillation-corpus-repository.ts'), 'utf8');
+          const m = src.match(/flywheelStats\(\)[\s\S]*?\n}\n\nexport const distillationCorpusRepository/);
+          assertNotNull(m, '应能定位 flywheelStats 函数体');
+          assert(/total > 0 \? validated \/ total : null/.test(m[0]), 'total=0 时 validation_rate 必须优雅返回 null 而非 NaN/Infinity');
+          assert(/scoreRow\.(high|mid|low|unscored) \|\| 0/.test(m[0]), '分数分布各段必须对 SUM() 可能的 NULL 做 || 0 兜底');
+          const stats = corpusF2.flywheelStats();
+          assert(Array.isArray(stats.weekly_buckets) && stats.weekly_buckets.length === 5, '任意库状态下都应固定返回 5 个分桶且不抛错');
+        });
+      } finally {
+        for (const uuid of corpusUuids) { try { db.prepare('DELETE FROM distillation_corpus WHERE corpus_uuid=?').run(uuid); } catch (_) {} }
+      }
+    }
+  }
+
+  // ══ SMD1-UI V5.4 D1 推演族聚合前端（静态断言级，对照 SMM5-UI 风格）══════════
+  section('SMD1-UI V5.4 D1 推演族聚合前端');
+  {
+    const pageScaleupSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
+    const pageDashSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-dashboard.js'), 'utf8');
+
+    await t('SMD1-UI-1 放大中心 run 卡族标签展示与设置入口均 escapeHtml，写入前置 scaleup.edit token', () => {
+      const m = pageScaleupSrc.match(/window\.scaleupSaveFamilyTag\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupSaveFamilyTag 函数体');
+      assert(/ensureScaleupToken\(\)/.test(m[0]), '保存族标签前必须先取 scaleup.edit Capability Token');
+      assert(/setFamilyTag\(runId, tag \|\| null, tok\)/.test(m[0]), '应调用 window.api.scaleup.setFamilyTag 并传入 token');
+      const tagM = pageScaleupSrc.match(/var familyTagTag = run\.family_tag[\s\S]*?;/);
+      assertNotNull(tagM, '应能定位族标签展示片段');
+      assert(/escapeHtml\(String\(run\.family_tag\)\)/.test(tagM[0]), '族标签动态值必须 escapeHtml');
+    });
+
+    await t('SMD1-UI-2 项目族汇总面板消费 familySummary 并按 CI 收窄公式换算百分比', () => {
+      const m = pageScaleupSrc.match(/window\.scaleupRenderFamilySummaryBox\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupRenderFamilySummaryBox 函数体');
+      assert(/window\.api\.scaleup\.familySummary\(projectId\)/.test(m[0]), '应调用 familySummary(projectId) 按当前项目过滤');
+      assert(/Math\.round\(\(1 - f\.ci_width_ratio\) \* 100\)/.test(m[0]), 'CI 收窄百分比应为 (1-比值)×100%');
+      assert(/f\.ci_width_ratio == null\) \? t\('未收窄'\)/.test(m[0]), 'ci_width_ratio 为 null 时应显示「未收窄」而非崩溃');
+    });
+
+    await t('SMD1-UI-3 无族空态使用 gwEmpty 优雅缺省而非裸文案', () => {
+      const m = pageScaleupSrc.match(/window\.scaleupRenderFamilySummaryBox\s*=\s*async function[\s\S]*?\n};/);
+      assertNotNull(m, '应能定位 scaleupRenderFamilySummaryBox 函数体');
+      assert(/gwEmpty\(\{/.test(m[0]), '无族时应走 gwEmpty 组件而非手写空态');
+    });
+
+    await t('SMD1-UI-4 驾驶舱族速览：run_count≥2 过滤、最多 5 族、点击行跳转带 projectId 上下文', () => {
+      const m = pageDashSrc.match(/function _dashFamilyRowsHtml\([\s\S]*?\n}/);
+      assertNotNull(m, '应能定位 _dashFamilyRowsHtml 函数体');
+      const body = m[0];
+      assert(/f\.run_count >= 2/.test(body), '族速览必须过滤 run_count≥2');
+      assert(/\.slice\(0, 5\)/.test(body), '族速览最多展示 5 族');
+      assert(/onclick="openScaleupProject\(' \+ pid \+ '\)"/.test(body), '点击行应调用 openScaleupProject 携带项目 ID 跳转');
+      assert(/escapeHtml\(String\(f\.from_level/.test(body), '族名动态值必须 escapeHtml');
+      const openM = pageScaleupSrc.match(/window\.openScaleupProject\s*=\s*function[\s\S]*?\n};/);
+      assertNotNull(openM, '应能定位 openScaleupProject 函数体');
+      assert(/switchPage\('page-scaleup-center'\)/.test(openM[0]), '应跳转放大推演中心');
+    });
+
+    await t('SMD1-UI-5 命中率迷你折线用 Canvas 绘制，无回录数据时不渲染 canvas 而显示占位文案', () => {
+      const sparkM = pageDashSrc.match(/function _dashFamilySparkline\([\s\S]*?\n}/);
+      assertNotNull(sparkM, '应能定位 _dashFamilySparkline 函数体');
+      assert(/getContext\('2d'\)/.test(sparkM[0]), '应使用 Canvas 2D 上下文绘制迷你折线');
+      const rowsM = pageDashSrc.match(/function _dashFamilyRowsHtml\([\s\S]*?\n}/);
+      assert(/hasSeries[\s\S]*?<canvas/.test(rowsM[0]) && /t\('未回录'\)/.test(rowsM[0]), '无回录序列时应显示「未回录」占位而非空 canvas');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}
