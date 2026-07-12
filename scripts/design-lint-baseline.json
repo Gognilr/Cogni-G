@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "description": "2026-07-11 renderer source-governance closure — font-size, hardcoded color, HTML interpolation, H4 inline-event-string and dynamic handler residuals are all 0. Any new finding is a regression unless this file is deliberately reviewed and updated.",
+  "version": 3,
+  "description": "2026-07-12 R4 阶段三收尾：新增 gwTagShortClass（零容忍，绝对数门槛，不登记基线）与 rgbaLiteralByFile（pages/*.js 内联样式 rgba() census，只降不升）两条规则；ml-monitor/decision-center 已迁移至 color-mix() 语义令牌，故未登记（=0，任何回潮即挡）。其余 font-size/hardcoded-color/HTML 插值/H4 内联事件/动态 handler 残留仍为 0。任何新增均视为回潮，除非本文件经审慎评审后更新。",
   "counts": {
     "barePxFont": 0,
     "hardcodedColor": 0,
@@ -23,5 +23,20 @@
     "src\\renderer\\pages\\page-scaleup-center.js": 0,
     "src\\renderer\\pages\\page-settings.js": 0,
     "src\\renderer\\pages\\page-task-data-editor.js": 0
+  },
+  "rgbaLiteralByFile": {
+    "src\\renderer\\pages\\ml-build-capsule.js": 3,
+    "src\\renderer\\pages\\page-audit-center.js": 28,
+    "src\\renderer\\pages\\page-case-review.js": 4,
+    "src\\renderer\\pages\\page-data-gateway.js": 5,
+    "src\\renderer\\pages\\page-experience-center.js": 2,
+    "src\\renderer\\pages\\page-license-center.js": 1,
+    "src\\renderer\\pages\\page-process-graph.js": 70,
+    "src\\renderer\\pages\\page-prompt-center.js": 4,
+    "src\\renderer\\pages\\page-safety-center.js": 1,
+    "src\\renderer\\pages\\page-settings.js": 6,
+    "src\\renderer\\pages\\page-task-center.js": 19,
+    "src\\renderer\\pages\\page-task-data-editor.js": 30,
+    "src\\renderer\\pages\\ui-components.js": 1
   }
 }

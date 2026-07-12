@@ -144,7 +144,19 @@ export class MechanismCorrelationService {
       if (n.t === 'const') return [0, 0, 0, 0];
       if (n.t === 'field') { const d = fieldDim.get(n.code) as { m_exp: number; l_exp: number; t_exp: number; theta_exp: number } | undefined; return d ? [d.m_exp, d.l_exp, d.t_exp, d.theta_exp] : null; }
       if (n.t === 'not') return null;
-      if (n.t === 'fn') { const args = n.args.map(walk); if (['exp', 'ln'].includes(n.name) && args[0] && !same(args[0], [0, 0, 0, 0])) warnings.push(`函数「${n.name}」的输入量纲不是无量纲，请人工复核`); return n.name === 'sqrt' && args[0] ? args[0].map(v => v / 2) as Dim : args[0] || null; }
+      if (n.t === 'fn') {
+        const args = n.args.map(walk);
+        if (['exp', 'ln'].includes(n.name) && args[0] && !same(args[0], [0, 0, 0, 0])) warnings.push(`函数「${n.name}」的输入量纲不是无量纲，请人工复核`);
+        if (n.name === 'sqrt') return args[0] ? args[0].map((v) => v / 2) as Dim : null;
+        if (n.name === 'pow') {
+          // pow(x, n)：n 为常量整数时，结果量纲 = x 的各指数 × n；n 非常量整数（变量/表达式/非整数）时量纲未知。
+          const expNode = n.args[1];
+          const isConstInt = !!expNode && expNode.t === 'const' && Number.isInteger(expNode.v);
+          if (!isConstInt) return null;
+          return args[0] ? args[0].map((v) => v * (expNode as { t: 'const'; v: number }).v) as Dim : null;
+        }
+        return args[0] || null;
+      }
       const l = walk(n.l), r = walk(n.r);
       if (['+', '-', '>', '>=', '<', '<=', '==', '!='].includes(n.op) && l && r && !same(l, r)) warnings.push(`运算符「${n.op}」两侧量纲不一致，请人工复核`);
       if (n.op === '*') return l && r ? l.map((v, i) => v + r[i]) as Dim : null;

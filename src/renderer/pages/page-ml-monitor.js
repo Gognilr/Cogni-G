@@ -827,7 +827,7 @@ window.mlSuggestSampling = async function() {
   try {
     var r = await window.api.ml.suggestSampling({ acquisition: acq, topK: 5 });
     if (r && r.ok === false && r.errorCode === 'FEATURE_NOT_LICENSED') {
-      area.innerHTML = '<div style="padding:16px;background:rgba(245,158,11,0.10);border:1px solid var(--warning,#f59e0b);border-radius:6px;font-size:calc(12px * var(--font-scale));display:flex;align-items:flex-start;gap:6px">' +
+      area.innerHTML = '<div style="padding:16px;background:color-mix(in srgb, var(--warning) 10%, transparent);border:1px solid var(--warning,#f59e0b);border-radius:6px;font-size:calc(12px * var(--font-scale));display:flex;align-items:flex-start;gap:6px">' +
         icon('lock',{size:14}) + '<span>' + t('「主动采样建议」为高级功能，当前许可证未授权。请在「系统设置 → 许可证」升级后使用。') + '</span></div>';
       return;
     }
@@ -980,7 +980,7 @@ window.mlDiscoverRun = async function() {
         terms: c.terms || []
       };
     });
-    var warn = d.small_sample_warning ? '<div style="padding:6px 10px;background:rgba(245,158,11,0.10);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:8px;display:flex;align-items:flex-start;gap:6px">' + icon('alert',{size:13,color:'var(--warning)'}) + '<span>' + t('小样本拟合（n<200），建议仅作线索不作结论') + '</span></div>' : '';
+    var warn = d.small_sample_warning ? '<div style="padding:6px 10px;background:color-mix(in srgb, var(--warning) 10%, transparent);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:8px;display:flex;align-items:flex-start;gap:6px">' + icon('alert',{size:13,color:'var(--warning)'}) + '<span>' + t('小样本拟合（n<200），建议仅作线索不作结论') + '</span></div>' : '';
     var cards = cands.map(function(c, i) {
       var terms = (c.terms || []).map(function(tm) { return escapeHtml(tm.term) + '（' + tm.coef + '）'; }).join('，');
       return '<div style="border:1px solid var(--border-color);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
@@ -1535,7 +1535,7 @@ window.mlPickAndTrainExcel = async function() {
     // 渲染预检统计卡
     var warnHtml = '';
     if (!v.enough) {
-      warnHtml += '<div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--danger-bg,rgba(244,63,94,0.12));color:var(--danger,#F43F5E);font-size:calc(12px * var(--font-scale))">' +
+      warnHtml += '<div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger,#F43F5E);font-size:calc(12px * var(--font-scale))">' +
         icon('alert',{size:13,color:'var(--danger)'}) + ' ' + t('可训练样本不足 5 条，无法启动训练（请检查列名是否匹配模板，或补足带标签的数据行）。') + '</div>';
     }
     if (v.missing_label_rows > 0) {
@@ -2371,9 +2371,9 @@ function _buildReverseResultHtml(res) {
 
 // ── P3-T6: Pareto 三列对比卡片 ───────────────────────────────────────────────
 var _PARETO_CFG = {
-  conservative: { icon: icon('shield'), label: '保守方案', color: 'var(--color-legacy-00b4d8)', border: 'rgba(0,180,216,0.4)', desc: '低风险、稳健收益，适合常规操作' },
-  balanced:     { icon: icon('scale'), label: '平衡方案', color: 'var(--color-legacy-00e676)', border: 'rgba(0,230,118,0.4)', desc: '收益与风险均衡，综合最优' },
-  aggressive:   { icon: icon('rocket'), label: '激进方案', color: 'var(--color-legacy-ffd600)', border: 'rgba(255,214,0,0.4)', desc: '追求最高收益，执行难度较大' },
+  conservative: { icon: icon('shield'), label: '保守方案', color: 'var(--color-legacy-00b4d8)', border: 'color-mix(in srgb, var(--color-legacy-00b4d8) 40%, transparent)', desc: '低风险、稳健收益，适合常规操作' },
+  balanced:     { icon: icon('scale'), label: '平衡方案', color: 'var(--color-legacy-00e676)', border: 'color-mix(in srgb, var(--color-legacy-00e676) 40%, transparent)', desc: '收益与风险均衡，综合最优' },
+  aggressive:   { icon: icon('rocket'), label: '激进方案', color: 'var(--color-legacy-ffd600)', border: 'color-mix(in srgb, var(--color-legacy-ffd600) 40%, transparent)', desc: '追求最高收益，执行难度较大' },
 };
 function _paretoCfgT(cfg) {
   return { icon: cfg.icon, label: t(cfg.label), color: cfg.color, border: cfg.border, desc: t(cfg.desc) };
@@ -2395,10 +2395,10 @@ function _buildParetoCardsHtml(solutions) {
     var starsHtml = '★'.repeat(stars) + '☆'.repeat(5 - stars);
     var starsColor = stars <= 2 ? 'var(--color-legacy-00e676)' : (stars <= 3 ? 'var(--color-legacy-ffd600)' : 'var(--color-legacy-d50000)');
     var convergeBadge = sol.converged
-      ? '<span style="font-size:calc(10px * var(--font-scale));background:rgba(16,185,129,0.15);color:var(--success,#00E676);padding:1px 6px;border-radius:8px">' + t('已收敛') + '</span>'
-      : '<span style="font-size:calc(10px * var(--font-scale));background:rgba(245,158,11,0.15);color:var(--warning,#FFD600);padding:1px 6px;border-radius:8px">' + t('未完全收敛') + '</span>';
+      ? '<span style="font-size:calc(10px * var(--font-scale));background:color-mix(in srgb, var(--success) 15%, transparent);color:var(--success,#00E676);padding:1px 6px;border-radius:8px">' + t('已收敛') + '</span>'
+      : '<span style="font-size:calc(10px * var(--font-scale));background:color-mix(in srgb, var(--warning) 15%, transparent);color:var(--warning,#FFD600);padding:1px 6px;border-radius:8px">' + t('未完全收敛') + '</span>';
     var refineBadge = sol.refinement_converged
-      ? '<span style="font-size:calc(10px * var(--font-scale));background:rgba(59,130,246,0.15);color:var(--color-status-info,#00B4D8);padding:1px 6px;border-radius:8px">SLSQP ✓</span>'
+      ? '<span style="font-size:calc(10px * var(--font-scale));background:color-mix(in srgb, var(--info) 15%, transparent);color:var(--color-status-info,#00B4D8);padding:1px 6px;border-radius:8px">SLSQP ✓</span>'
       : '';
 
     // 推荐参数列表（最多 5 条，只显示 !is_fixed）
@@ -2417,7 +2417,7 @@ function _buildParetoCardsHtml(solutions) {
 
     html += '<div style="background:var(--bg-card);border:1px solid ' + cfg.border + ';border-radius:10px;overflow:hidden;display:flex;flex-direction:column">' +
       // 卡片标题
-      '<div style="padding:10px 14px;background:rgba(0,0,0,0.15);border-bottom:1px solid ' + cfg.border + '">' +
+      '<div style="padding:10px 14px;background:color-mix(in srgb, black 15%, transparent);border-bottom:1px solid ' + cfg.border + '">' +
         '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
           cfg.icon +
           '<span style="font-weight:700;font-size:calc(13px * var(--font-scale));color:' + cfg.color + '">' + escapeHtml(cfg.label) + '</span>' +
@@ -2669,13 +2669,13 @@ function _buildTrustScoreSection(trustScore, breakdown) {
   // 背景等高线（0.25 / 0.5 / 0.75 / 1.0）
   var bgLines = [0.25, 0.5, 0.75, 1.0].map(function(lv) {
     var pts = angles.map(function(a) { var p = toXY(a, R * lv); return p.x + ',' + p.y; }).join(' ');
-    return '<polygon points="' + pts + '" fill="none" stroke="rgba(148,163,184,0.2)" stroke-width="0.6"/>';
+    return '<polygon points="' + pts + '" fill="none" stroke="color-mix(in srgb, var(--color-legacy-94a3b8) 20%, transparent)" stroke-width="0.6"/>';
   }).join('');
 
   // 坐标轴射线
   var axLines = angles.map(function(a) {
     var p = toXY(a, R);
-    return '<line x1="' + cx + '" y1="' + cy + '" x2="' + p.x + '" y2="' + p.y + '" stroke="rgba(148,163,184,0.25)" stroke-width="0.8"/>';
+    return '<line x1="' + cx + '" y1="' + cy + '" x2="' + p.x + '" y2="' + p.y + '" stroke="color-mix(in srgb, var(--color-legacy-94a3b8) 25%, transparent)" stroke-width="0.8"/>';
   }).join('');
 
   // 轴标签
@@ -2689,7 +2689,7 @@ function _buildTrustScoreSection(trustScore, breakdown) {
   // 数据多边形
   var vals = dims.map(function(d) { return Math.max(0, Math.min(1, parseFloat(breakdown[d.key] || 0))); });
   var valPts = vals.map(function(v, i) { var p = toXY(angles[i], R * Math.max(0.04, v)); return p.x + ',' + p.y; }).join(' ');
-  var fillPolygon = '<polygon points="' + valPts + '" fill="rgba(16,185,129,0.18)" stroke="var(--color-legacy-10b981)" stroke-width="1.8" stroke-linejoin="round"/>';
+  var fillPolygon = '<polygon points="' + valPts + '" fill="color-mix(in srgb, var(--success) 18%, transparent)" stroke="var(--color-legacy-10b981)" stroke-width="1.8" stroke-linejoin="round"/>';
 
   // 数据点
   var dots = vals.map(function(v, i) {
@@ -2870,7 +2870,7 @@ window.queryMLResult = async function() {
     }
     // G2 守卫横幅：|bias| > 0.5σ 时提示重训
     if (_g2Guards.length > 0) {
-      alertsBody += '<div style="background:var(--warning-light,rgba(245,158,11,0.12));border:1px solid var(--warning);border-radius:6px;padding:10px 14px;margin-bottom:10px;font-size:calc(12px * var(--font-scale))">' +
+      alertsBody += '<div style="background:color-mix(in srgb, var(--warning) 12%, transparent);border:1px solid var(--warning);border-radius:6px;padding:10px 14px;margin-bottom:10px;font-size:calc(12px * var(--font-scale))">' +
         '<strong style="display:inline-flex;align-items:center;gap:6px">' + icon('alert',{color:'var(--warning)'}) + t('EWMA 偏差持续偏大，建议重训') + '</strong>' +
         '<div style="margin-top:4px;color:var(--text-secondary)">' +
         _g2Guards.map(function(g) {
@@ -2882,7 +2882,7 @@ window.queryMLResult = async function() {
     }
     // P6-5：OOD 越界灰箱退化横幅
     if (predData.baseline_dominant) {
-      alertsBody += '<div style="background:rgba(245,158,11,0.12);border:1px solid var(--warning,#f59e0b);border-radius:6px;padding:10px 14px;margin-bottom:10px;font-size:calc(12px * var(--font-scale))">' +
+      alertsBody += '<div style="background:color-mix(in srgb, var(--warning) 12%, transparent);border:1px solid var(--warning,#f59e0b);border-radius:6px;padding:10px 14px;margin-bottom:10px;font-size:calc(12px * var(--font-scale))">' +
         '<strong style="color:var(--warning,#f59e0b);display:inline-flex;align-items:center;gap:6px">' + icon('alert',{color:'var(--warning)'}) + t('当前工况超出训练范围：预测以物理基线为主，数据补充量不可信') + '</strong>' +
         '<div style="margin-top:3px;color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + t('当前工况点超出模型经验范围，机器学习补充量不可靠，预测以物理基线为兜底，请谨慎参考。') + '</div>' +
       '</div>';
@@ -2966,7 +2966,7 @@ window.queryMLResult = async function() {
     if (anomalyData && anomalyData.length > 0) {
       var anomBody = '<table class="data-table"><thead><tr><th>' + t('字段') + '</th><th>' + t('实际值') + '</th><th>' + t('偏离率') + '</th><th>' + t('严重性') + '</th></tr></thead><tbody>';
       anomalyData.forEach(function(a) {
-        anomBody += '<tr style="' + (a.severity === 'high' ? 'background:rgba(213,0,0,0.08)' : '') + '">' +
+        anomBody += '<tr style="' + (a.severity === 'high' ? 'background:color-mix(in srgb, var(--color-legacy-d50000) 8%, transparent)' : '') + '">' +
           '<td>' + (a.field_code ? _mlFieldLabel(a.field_code, { unit: false }) : escapeHtml(a.field_name || '')) + '</td>' +
           '<td style="font-family:var(--font-mono)">' + a.actual_value + '</td>' +
           '<td style="font-family:var(--font-mono);color:' + (a.deviation_ratio > 0.25 ? 'var(--danger)' : 'var(--warning)') + '">' + (a.deviation_ratio * 100).toFixed(1) + '%</td>' +
@@ -3247,7 +3247,7 @@ function _buildDagResultHtml(data, bbnEdges) {
         '<td style="text-align:left" title="' + escapeHtml(e.child) + '">' + escapeHtml(childLabel) + '</td>' +
         '<td style="min-width:130px">' + pBar + '</td>' +
         '<td class="mono" style="text-align:center">' + (e.sample_count || 0) + '</td>' +
-        '<td><span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:4px;background:rgba(124,58,237,0.12);color:var(--color-legacy-7c3aed)">' + edgeTypeLabel + '</span></td>' +
+        '<td><span style="font-size:calc(10px * var(--font-scale));padding:1px 6px;border-radius:4px;background:color-mix(in srgb, var(--color-legacy-7c3aed) 12%, transparent);color:var(--color-legacy-7c3aed)">' + edgeTypeLabel + '</span></td>' +
       '</tr>';
     });
     html += '</tbody></table></div>';
@@ -4110,7 +4110,7 @@ async function mlLoadPerformanceReport() {
         var guardEntries = (biasRes.guards || []).filter(function(g) { return g.triggered; });
         var guardBanner = '';
         if (guardEntries.length > 0) {
-          guardBanner = '<div style="background:rgba(245,158,11,0.12);border:1px solid var(--warning);border-radius:4px;padding:8px 12px;margin-bottom:8px;font-size:calc(11px * var(--font-scale));color:var(--warning)">' +
+          guardBanner = '<div style="background:color-mix(in srgb, var(--warning) 12%, transparent);border:1px solid var(--warning);border-radius:4px;padding:8px 12px;margin-bottom:8px;font-size:calc(11px * var(--font-scale));color:var(--warning)">' +
             icon('alert',{size:13,color:'var(--warning)'}) + ' ' + t('以下字段偏差持续偏大（|bias|>0.5σ），建议重训：') +
             guardEntries.map(function(g) { return fieldText(g.field_code, { unit: false }); }).map(escapeHtml).join('、') +
             '</div>';
@@ -4133,7 +4133,7 @@ async function mlLoadPerformanceReport() {
             biasRes.entries.map(function(e) {
               var sign = e.bias_value >= 0 ? '+' : '';
               var guardEntry = (biasRes.guards || []).find(function(g) { return g.field_code === e.field_code; });
-              var rowStyle = (guardEntry && guardEntry.triggered) ? 'background:rgba(245,158,11,0.08)' : '';
+              var rowStyle = (guardEntry && guardEntry.triggered) ? 'background:color-mix(in srgb, var(--warning) 8%, transparent)' : '';
               return '<tr style="' + rowStyle + '">' +
                 '<td style="padding:5px 8px">' + fieldLabel(e.field_code) + '</td>' +
                 '<td style="padding:5px 8px;text-align:right;font-family:var(--font-mono);color:var(--accent)">' + sign + e.bias_value.toFixed(4) + '</td>' +
@@ -4206,8 +4206,8 @@ function _buildGainMatrixTabHtml() {
 
     // 图例
     '<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' +
-      '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:rgba(34,197,94,0.25);border:1px solid rgba(34,197,94,0.5);display:inline-block;border-radius:2px"></span> ' + t('正增益（调升→目标升）') + '</span>' +
-      '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:rgba(239,68,68,0.25);border:1px solid rgba(239,68,68,0.5);display:inline-block;border-radius:2px"></span> ' + t('负增益（调升→目标降）') + '</span>' +
+      '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:color-mix(in srgb, var(--color-legacy-22c55e) 25%, transparent);border:1px solid color-mix(in srgb, var(--color-legacy-22c55e) 50%, transparent);display:inline-block;border-radius:2px"></span> ' + t('正增益（调升→目标升）') + '</span>' +
+      '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:color-mix(in srgb, var(--color-legacy-ef4444) 25%, transparent);border:1px solid color-mix(in srgb, var(--color-legacy-ef4444) 50%, transparent);display:inline-block;border-radius:2px"></span> ' + t('负增益（调升→目标降）') + '</span>' +
       '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;background:var(--bg-tertiary);border:1px solid var(--border);display:inline-block;border-radius:2px"></span> ' + t('≈0（可忽略）') + '</span>' +
       '<span style="display:flex;align-items:center;gap:4px"><span style="width:14px;height:14px;border:2px solid var(--color-legacy-f59e0b);display:inline-block;border-radius:2px"></span> ' + t('与单调约束冲突') + '</span>' +
     '</div>' +
@@ -4348,10 +4348,10 @@ function _renderGainMatrix(r) {
           cellStyle += 'background:var(--bg-tertiary);color:var(--text-muted);';
           label = '≈0';
         } else if (g > 0) {
-          cellStyle += 'background:rgba(34,197,94,0.18);color:var(--success,#16a34a);';
+          cellStyle += 'background:color-mix(in srgb, var(--color-legacy-22c55e) 18%, transparent);color:var(--success,#16a34a);';
           label = '+' + g.toFixed(4);
         } else {
-          cellStyle += 'background:rgba(239,68,68,0.18);color:var(--danger,#dc2626);';
+          cellStyle += 'background:color-mix(in srgb, var(--color-legacy-ef4444) 18%, transparent);color:var(--danger,#dc2626);';
           label = g.toFixed(4);
         }
 

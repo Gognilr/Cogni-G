@@ -3877,12 +3877,6 @@ window._pgOnAreaSelectChange = function(safeId) {
   stageEl.innerHTML = opts;
 };
 
-/** 工具栏t("⚙ 区域/工段")按钮：打开管理 Modal */
-window.pgOpenAreaStageManager = async function() {
-  await Promise.all([_pgLoadAreaStageDefs(), _pgGetCodeRule().then(function(r) { window._pgCurrentCodeRule = r; })]);
-  _pgRenderAreaStageModal();
-};
-
 /** 独立编号规则编辑器 Modal（供字典抽屉之外的编辑工具栏使用） */
 window.pgOpenCodeRuleEditor = async function() {
   await _pgGetCodeRule().then(function(r) { window._pgCurrentCodeRule = r; });
@@ -4253,45 +4247,6 @@ async function _pgGenerateNodeCode(nodeType, areaCode) {
     return '';  // 降级：生成失败不阻断建节点
   }
 }
-
-// ── Q4 修复：图谱节点关联字段绑定编辑 ──────────────────────────────────────
-window.pgEditFieldBinding = async function(nodeId, currentFieldCode) {
-  var body =
-    '<div style="margin-bottom:12px;font-size:calc(13px * var(--font-scale));color:var(--text-secondary)">' +
-      t('将图谱节点与工艺参数字段绑定后，分析时该节点的物理约束将自动注入大模型上下文。') +
-    '</div>' +
-    '<div class="form-group">' +
-      '<label class="form-label">' + t('字段编码 (field_code)') + '</label>' +
-      '<input class="form-input" id="pgFieldCodeInput" value="' + escapeHtml(currentFieldCode) + '" ' +
-        'placeholder="' + t('如 H101_TEMP_SET 或留空取消绑定') + '" style="font-family:var(--font-mono)">' +
-      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' +
-        t('字段编码来自「工艺建模中心」的工艺参数定义，区分大小写。') +
-      '</div>' +
-    '</div>';
-  showModal(t('绑定关联字段'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="pgSaveFieldBinding(\'' + gwOnArg(nodeId) + '\')">' + t('保存绑定') + '</button>');
-  setTimeout(function() {
-    var inp = document.getElementById('pgFieldCodeInput');
-    if (inp) { inp.focus(); inp.select(); }
-  }, 100);
-};
-
-window.pgSaveFieldBinding = async function(nodeId) {
-  var fieldCode = (document.getElementById('pgFieldCodeInput') || {}).value;
-  fieldCode = (fieldCode || '').trim();
-  var _sfbTok = await _pgRequestEditToken();
-  if (!_sfbTok) { showToast(t('需要二次验证才能保存字段绑定'), 'error'); return; }
-  try {
-    await window.api.graph.updateNode(nodeId, { linked_field_code: fieldCode || null }, _sfbTok);
-    closeModal();
-    showToast(fieldCode ? t('已绑定字段 ') + fieldCode : t('已取消字段绑定'), 'success');
-    // 刷新图谱和右侧面板
-    pgReload();
-  } catch (e) {
-    showToast(t('保存失败：') + (e.message || ''), 'error');
-  }
-};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 字典管理抽屉（区域 / 工段 / 原料 / 产品/中产 / 字段字典）
@@ -5478,46 +5433,6 @@ window.pgDictSaveFieldEditor = async function() {
   if (bindCtx && bindCtx.bindNodeId && !isEdit) { try { await _pgLoadInspectorMetrics(bindCtx.bindNodeId); } catch (_ie) {} }
 };
 
-// P0-B1：切换字段的"参与稳态窗判定"标记（is_steady_key）
-window.pgDictToggleSteadyKey = async function(code, current) {
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var entry = null;
-  for (var i = 0; i < _pgDictFieldList.length; i++) {
-    if (_pgDictFieldList[i].field_code === code) { entry = _pgDictFieldList[i]; break; }
-  }
-  if (!entry) return;
-  var res = await window.api.dict.upsertField({
-    field_code: code, field_name: entry.field_name, is_steady_key: current ? 0 : 1,
-  }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
-  showToast(current ? t('已取消稳态判定标记') : t('已标记为稳态判定关键字段'), 'success');
-  await _pgDictLoadFields();
-};
-
-// P0-D3：配置标签字段的时滞（lag_minutes）+ 图谱滞留时间一键估算
-window.pgDictEditLag = function(code) {
-  var entry = null;
-  for (var i = 0; i < _pgDictFieldList.length; i++) {
-    if (_pgDictFieldList[i].field_code === code) { entry = _pgDictFieldList[i]; break; }
-  }
-  if (!entry) return;
-  var cur = entry.lag_minutes || 0;
-  var body =
-    '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-text-secondary,#94A1B5);margin-bottom:10px;line-height:1.6">' +
-      t('「{name}」这项质量指标对应<strong>多少分钟前</strong>的工艺状态？时滞配对时会用 化验时间 − 该值 去匹配稳态特征窗。可由图谱滞留时间估算作为起点（人工可改）。', { name: escapeHtml(entry.field_name) }) +
-    '</div>' +
-    '<div style="display:flex;gap:8px;align-items:flex-end">' +
-      '<div style="flex:1"><label style="font-size:calc(11px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('时滞（分钟）') + '</label>' +
-        '<input class="form-control" id="pgLagInput" type="number" min="0" step="1" value="' + cur + '" style="margin-top:4px"></div>' +
-      '<button class="btn btn-outline" onclick="window.pgDictEstimateLag(\'' + gwOnArg(code) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('估算') + '</button>' +
-    '</div>' +
-    '<div id="pgLagEstNote" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px"></div>';
-  showModal(t('设置时滞 · ') + escapeHtml(entry.field_name), body,
-    '<button class="btn btn-primary" onclick="window.pgDictSaveLag(\'' + gwOnArg(code) + '\')">' + t('保存') + '</button>' +
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>', false);
-};
-
 window.pgDictEstimateLag = async function(code) {
   var note = document.getElementById('pgLagEstNote');
   if (note) note.textContent = t('估算中…');
@@ -5536,23 +5451,6 @@ window.pgDictEstimateLag = async function(code) {
   }
 };
 
-window.pgDictSaveLag = async function(code) {
-  var entry = null;
-  for (var i = 0; i < _pgDictFieldList.length; i++) {
-    if (_pgDictFieldList[i].field_code === code) { entry = _pgDictFieldList[i]; break; }
-  }
-  if (!entry) return;
-  var lag = parseInt(((document.getElementById('pgLagInput') || {}).value || '0'), 10);
-  if (isNaN(lag) || lag < 0) lag = 0;
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.dict.upsertField({ field_code: code, field_name: entry.field_name, lag_minutes: lag }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
-  closeModal();
-  showToast(t('时滞已保存：') + lag + ' min', 'success');
-  await _pgDictLoadFields();
-};
-
 window.pgDictDeleteField = function(code) {
   showConfirmModal(t('确认删除字段「') + code + '」？', async function() {
     var token = await _pgRequestEditToken();
@@ -5568,35 +5466,6 @@ window.pgDictDeleteField = function(code) {
 // ── P6-2：字段单调影响配置（特征 → 各预测目标的单调方向 1|-1）──────────────────
 // 文案按 i18n 延迟策略（2026-06-11 起）写中文明文，已登记「待 i18n 追踪表」。
 var _pgMonoEditState = null;  // {code, field_name, rows:[{target,dir}]}
-
-window.pgDictEditMonotonic = function(code) {
-  var entry = null;
-  for (var i = 0; i < _pgDictFieldList.length; i++) {
-    if (_pgDictFieldList[i].field_code === code) { entry = _pgDictFieldList[i]; break; }
-  }
-  if (!entry) return;
-  var rows = [];
-  if (entry.monotonic_json) {
-    try {
-      var m = JSON.parse(entry.monotonic_json) || {};
-      for (var k in m) { if (m[k] === 1 || m[k] === -1) rows.push({ target: k, dir: m[k] }); }
-    } catch (e) { rows = []; }
-  }
-  _pgMonoEditState = { code: code, field_name: entry.field_name, rows: rows };
-  var html =
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);margin-bottom:10px;line-height:1.6">' +
-      t('设定特征「{name}」对各预测目标的单调方向：', { name: '<b>' + escapeHtml(entry.field_name) + '</b>' }) + '<br>' +
-      t('<b>正向 ↑</b>＝目标随本特征单调递增；<b>负向 ↓</b>＝单调递减。') + '<br>' +
-      t('配置后 ML 训练将强制模型遵循该方向（小样本外推更稳健）。仅工艺/原料类特征对产品/中间产出目标配置才有意义。') +
-    '</div>' +
-    '<div id="pgMonoRows"></div>' +
-    '<button class="btn btn-outline btn-sm" onclick="pgMonoAddRow()" style="margin-top:6px">＋ ' + t('添加一行') + '</button>';
-  var footer =
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="pgMonoSave()">' + t('保存') + '</button>';
-  showModal(t('配置单调影响'), html, footer);
-  _pgMonoRenderRows();
-};
 
 function _pgMonoTargetOptions(selected) {
   var opts = '<option value="">' + t('— 选择目标 —') + '</option>';
@@ -5649,99 +5518,6 @@ window.pgMonoRemoveRow = function(idx) {
   _pgMonoSyncFromDom();
   _pgMonoEditState.rows.splice(idx, 1);
   _pgMonoRenderRows();
-};
-
-window.pgMonoSave = async function() {
-  _pgMonoSyncFromDom();
-  var mono = {};
-  var dupe = false;
-  _pgMonoEditState.rows.forEach(function(r) {
-    if (r.target && (r.dir === 1 || r.dir === -1)) {
-      if (mono[r.target] !== undefined) dupe = true;
-      mono[r.target] = r.dir;  // 同一目标重复则保留最后一次
-    }
-  });
-  if (dupe) showToast(t('同一目标重复配置，已保留最后一次方向'), 'info');
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.dict.upsertField({
-    field_code: _pgMonoEditState.code,
-    field_name: _pgMonoEditState.field_name,
-    monotonic_json: Object.keys(mono).length ? JSON.stringify(mono) : null,
-  }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
-  closeModal();
-  showToast(t('单调约束已保存'), 'success');
-  await _pgDictLoadFields();
-};
-
-// ── H4 经济性标注：字段经济系数编辑弹窗 ─────────────────────────────────────
-// ⚠️ 安全约束：系数属 C 级商业机密，弹窗仅供本地配置，
-//    提交时通过 economics:upsert IPC，绝不写入任何 prompt/外发路径。
-window.pgDictEditEconomics = async function(code) {
-  var entry = null;
-  for (var i = 0; i < _pgDictFieldList.length; i++) {
-    if (_pgDictFieldList[i].field_code === code) { entry = _pgDictFieldList[i]; break; }
-  }
-  if (!entry) return;
-  var existing = _pgDictEconomicsMap[code] || null;
-  var unitLabel = entry.unit ? '/' + entry.unit : t('/单位变化');
-  var html =
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);margin-bottom:10px;line-height:1.6">' +
-      t('为字段「') + '<b>' + escapeHtml(entry.field_name) + '</b>' + t('」（') + escapeHtml(code) + t('）配置经济系数：') + '<br>' +
-      t('表示该字段每变化 1 个单位（') + escapeHtml(entry.unit || t('无量纲')) + t('），所带来的经济收益（正值）或成本（负值）。') + '<br>' +
-      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning,#F59E0B)">' + icon('alert',{size:12,color:'var(--warning,#F59E0B)'}) + ' ' + t('此系数属 C 级商业机密，仅本地可见，不会出现在任何 AI 提示词或外发数据中。') + '</span>' +
-    '</div>' +
-    '<div style="display:flex;gap:8px;margin-bottom:8px">' +
-      '<div style="flex:2">' +
-        '<label style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);display:block;margin-bottom:4px">' + t('系数值（CNY') + escapeHtml(unitLabel) + '）</label>' +
-        '<input class="form-input" id="pgEconValue" type="number" step="any" placeholder="' + t('如 120.5 或 -35') + '" ' +
-          'value="' + (existing ? existing.value : '') + '" style="font-size:calc(12px * var(--font-scale));width:100%;box-sizing:border-box">' +
-      '</div>' +
-      '<div style="flex:1">' +
-        '<label style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);display:block;margin-bottom:4px">' + t('货币') + '</label>' +
-        '<select class="form-select" id="pgEconCurrency" style="font-size:calc(12px * var(--font-scale));width:100%">' +
-          '<option value="CNY"' + (!existing || existing.currency === 'CNY' ? ' selected' : '') + '>CNY</option>' +
-          '<option value="USD"' + (existing && existing.currency === 'USD' ? ' selected' : '') + '>USD</option>' +
-        '</select>' +
-      '</div>' +
-    '</div>' +
-    '<div style="margin-bottom:8px">' +
-      '<label style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);display:block;margin-bottom:4px">' + t('备注（可选）') + '</label>' +
-      '<input class="form-input" id="pgEconNote" placeholder="' + t('来源依据、测算方法等') + '" ' +
-        'value="' + escapeHtml(existing ? (existing.note || '') : '') + '" style="font-size:calc(12px * var(--font-scale));width:100%;box-sizing:border-box">' +
-    '</div>';
-  var footer = existing
-    ? '<button class="btn btn-outline" onclick="_pgEconDelete(\'' + gwOnArg(code) + '\')" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48);margin-right:auto">' + t('删除系数') + '</button>' +
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="_pgEconSave(\'' + gwOnArg(code) + '\',' + JSON.stringify(entry.field_name) + ')">' + t('保存') + '</button>'
-    : '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="_pgEconSave(\'' + gwOnArg(code) + '\',' + JSON.stringify(entry.field_name) + ')">' + t('保存') + '</button>';
-  showModal(t('配置经济系数'), html, footer);
-};
-
-window._pgEconSave = async function(code, _fieldName) {
-  var valRaw  = parseFloat(((document.getElementById('pgEconValue') || {}).value || '').trim());
-  var currency = ((document.getElementById('pgEconCurrency') || {}).value || 'CNY').trim();
-  var note    = ((document.getElementById('pgEconNote')   || {}).value || '').trim() || null;
-  if (!isFinite(valRaw)) { showToast(t('请输入有效的系数值'), 'error'); return; }
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.economics.upsert({ field_code: code, value: valRaw, currency: currency, note: note }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
-  closeModal();
-  showToast(t('经济系数已保存'), 'success');
-  await _pgDictLoadFields();
-};
-
-window._pgEconDelete = async function(code) {
-  var token = await _pgRequestEditToken();
-  if (!token) return;
-  var res = await window.api.economics.delete(code, token);
-  if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
-  closeModal();
-  showToast(t('经济系数已删除'), 'success');
-  await _pgDictLoadFields();
 };
 
 // ── G3：一键推导边际系数（调 econ:deriveCoefficients，写 econ.edit token，不覆盖专家修正行）─

@@ -37,7 +37,7 @@ function listJs(dir) {
     .map(f => path.join(dir, f));
 }
 
-const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {}, dynamicInlineHandler: [] };
+const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {}, dynamicInlineHandler: [], gwTagShortClass: [], rgbaLiteralByFile: {} };
 
 // ── H4 内联事件 XSS 阻断门：把动态值拼进内联事件处理器的 JS 字符串字面量参数
 //    （形如 onclick="fn(\'' + expr + '\')"）= 注入面——带单引号/HTML 的值可越出引号改写处理器语义。
@@ -213,6 +213,32 @@ const RE_PX_FONT = /font-size\s*:\s*\d+px/gi;
 // 硬编码颜色：#abc / #aabbcc（词边界，避免匹配到更长串）
 const RE_HEX = /#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\b/g;
 
+// R4③ 防回潮：旧版 `.gw-tag` 短类名拼接禁令（gw-tag success/danger/warning/neutral/info）。
+// 存量已于 2026-07-12 全仓库清零，硬性零容忍——新增即视为回潮，不看基线只看绝对数。
+// 启发式覆盖字面量与紧邻拼接（gw-tag 与关键字之间 15 字符内的非字母数字分隔符）；
+// 三元/变量拼接等复杂动态形态无法穷尽静态覆盖，能覆盖多少算多少。
+const RE_GWTAG_SHORT = /gw-tag(?:[^a-zA-Z0-9_-]{1,15})(success|danger|warning|neutral|info)\b/g;
+function scanGwTagShortClass(rel, base, lines) {
+  if (base === 'ui-icons.js') return;
+  lines.forEach((line, i) => {
+    RE_GWTAG_SHORT.lastIndex = 0;
+    let m;
+    while ((m = RE_GWTAG_SHORT.exec(line))) {
+      findings.gwTagShortClass.push(`${rel}:${i + 1}  ${line.trim().slice(0, 90)}`);
+    }
+  });
+}
+
+// R4③ rgba() 颜色字面量 census：仅统计 src/renderer/pages/*.js 内联样式里的 rgba( 出现次数，
+// 按文件基线只降不升（照 H4 内联事件基线的实现方式）。styles.css 里的 rgba 不管（阴影/高光令牌合法用法）。
+const RE_RGBA_LITERAL = /rgba\(/g;
+function scanRgbaLiteral(rel, base, src) {
+  RE_RGBA_LITERAL.lastIndex = 0;
+  let count = 0;
+  while (RE_RGBA_LITERAL.exec(src)) count++;
+  if (count > 0) findings.rgbaLiteralByFile[rel] = count;
+}
+
 function scanJsFile(file) {
   const rel = path.relative(ROOT, file);
   const base = path.basename(file);
@@ -231,6 +257,8 @@ function scanJsFile(file) {
   const lines = src.split(/\r?\n/);
   scanHtmlConcat(rel, base, lines); // W1-3：拼接式 HTML 未转义操作数
   scanInlineEvent(rel, base, lines); // H4：内联事件处理器 JS 字符串参数注入面（硬阻断）
+  scanGwTagShortClass(rel, base, lines); // R4③：旧版 .gw-tag 短类名拼接零容忍
+  if (path.dirname(file) === PAGES) scanRgbaLiteral(rel, base, src); // R4③：rgba() 字面量 census（仅 pages/*.js）
   lines.forEach((line, i) => {
     if (RE_PX_FONT.test(line)) findings.barePxFont.push(`${rel}:${i + 1}  ${line.trim().slice(0, 90)}`);
     RE_PX_FONT.lastIndex = 0;
@@ -247,6 +275,17 @@ function scanJsFile(file) {
 
 listJs(PAGES).forEach(scanJsFile);
 scanJsFile(path.join(RENDERER, 'app.js'));
+
+// R4③ gw-tag 短类名扫描要求"src/renderer 全域"，覆盖 pages/app.js 之外的顶层渲染层 JS
+// （eventBus.js / i18n.js / store.js）；只跑 gw-tag 检测，不跑其余类别，避免这些非 UI 文件
+// 引入无关的 XSS/内联事件基线噪音。
+['eventBus.js', 'i18n.js', 'store.js'].forEach((f) => {
+  const file = path.join(RENDERER, f);
+  if (!fs.existsSync(file)) return;
+  const rel = path.relative(ROOT, file);
+  const src = fs.readFileSync(file, 'utf8');
+  scanGwTagShortClass(rel, f, src.split(/\r?\n/));
+});
 
 const total = findings.barePxFont.length + findings.hardcodedColor.length;
 let baseline = null;
@@ -301,6 +340,26 @@ console.log('\nH4/R3·内联事件字符串参数按文件基线（只降不升�
 Object.entries(inlineByFile).sort(([a], [b]) => a.localeCompare(b)).forEach(([file, count]) => {
   console.log(`  · ${file}: ${count} / 基线 ${inlineFileBaseline[file] == null ? 0 : inlineFileBaseline[file]}`);
 });
+
+// R4③-a：gw-tag 短类名拼接——硬性零容忍，不看基线只看绝对数（存量已于 2026-07-12 清零）。
+report('R4③·旧版 .gw-tag 短类名拼接（零容忍，禁止新增）', findings.gwTagShortClass);
+if (findings.gwTagShortClass.length > 0) {
+  regressions.push(`gwTagShortClass ${findings.gwTagShortClass.length} > 0（零容忍）`);
+}
+
+// R4③-b：rgba() 颜色字面量 census——按 pages/*.js 文件基线只降不升（styles.css 不管）。
+const rgbaByFile = findings.rgbaLiteralByFile;
+const rgbaFileBaseline = baseline.rgbaLiteralByFile || {};
+const rgbaFileRegressions = Object.entries(rgbaByFile)
+  .filter(([file, count]) => count > Number(rgbaFileBaseline[file] || 0))
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([file, count]) => `rgbaLiteralByFile ${file} ${count} > 基线 ${rgbaFileBaseline[file] || 0}`);
+regressions.push(...rgbaFileRegressions);
+console.log('\nR4③·rgba() 颜色字面量按文件基线（pages/*.js，只降不升）');
+Object.entries(rgbaByFile).sort(([a], [b]) => a.localeCompare(b)).forEach(([file, count]) => {
+  console.log(`  · ${file}: ${count} / 基线 ${rgbaFileBaseline[file] == null ? 0 : rgbaFileBaseline[file]}`);
+});
+
 console.log(`\n增量基线：${path.relative(ROOT, baselinePath)}（${regressions.length ? '发现新增违例' : '各类别未上升'}）`);
 
 let fail = false;

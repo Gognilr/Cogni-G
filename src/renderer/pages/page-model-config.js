@@ -313,12 +313,6 @@ window.fillModelName = function(modelName) {
   }
 };
 
-window.toggleApiKeyVisibility = function() {
-  var el = document.getElementById('mpDetailApiKey');
-  if (!el) return;
-  el.type = (el.type === 'password') ? 'text' : 'password';
-};
-
 window.markProviderDirty = function() {
   var btn = document.getElementById('mpSaveBtn');
   if (btn) { btn.innerHTML = icon('save', { size: 14 }) + ' ' + t('保存修改 *'); btn.style.boxShadow = '0 0 0 2px var(--accent)'; }

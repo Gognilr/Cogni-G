@@ -1075,22 +1075,6 @@ async function _renderAiRoutingCard() {
   }
 }
 
-// 操作人档案快捷按钮刷新
-window._renderOperatorProfiles = function() {
-  var profiles = (document.getElementById('settingOperatorProfiles') || {}).value || '';
-  var el = document.getElementById('operatorProfileChips');
-  if (!el) return;
-  el.innerHTML = profiles.split(',').map(function(n) {
-    n = n.trim();
-    if (!n) return '';
-    return '<button class="btn btn-outline btn-sm" style="font-size:calc(11px * var(--font-scale))" onclick="(async function(){' +
-      'await saveSetting(\'operator_name\',\'' + n.replace(/'/g, "&#39;") + '\');' +
-      'var inp=document.getElementById(\'settingOperator\');if(inp)inp.value=\'' + n.replace(/'/g, "&#39;") + '\';' +
-      'showToast(\'' + n.replace(/'/g, "&#39;") + ' 已切换为当前操作人\',\'success\');' +
-    '})()"><span style="display:inline-flex;align-items:center;gap:4px">' + icon('user', { size: 13 }) + escapeHtml(n) + '</span></button>';
-  }).join('');
-};
-
 window._setRoutingMode = async function(mode) {
   try {
     await window.api.routing.setConfig({ policy: mode }, currentOperatorName || t('操作员'));
@@ -1199,49 +1183,6 @@ window.settingsBuildMlExe = function() {
     window.MlBuildCapsule.openLog();   // 先展开日志让用户看到启动，可随时点「转后台」收起
   } else {
     showToast(t('打包组件未就绪，请重启应用后重试'), 'error');
-  }
-};
-
-// ── 偏差自动计算工具函数 ──
-window.calcStageDeviation = function(input) {
-  var row = input.closest('tr');
-  if (!row) return;
-  var curInput = row.querySelector('[data-field="current"]');
-  var tgtInput = row.querySelector('[data-field="target"]');
-  var rid = input.dataset.rid;
-  if (!curInput || !tgtInput || !rid) return;
-  var cur = parseFloat(curInput.value);
-  var tgt = parseFloat(tgtInput.value);
-  var span = document.getElementById('dev-stage-' + rid);
-  if (!span) return;
-  if (!isNaN(cur) && !isNaN(tgt)) {
-    var dev = Math.round((cur - tgt) * 1000) / 1000;
-    span.textContent = (dev > 0 ? '+' : '') + dev;
-    span.style.color = dev > 0 ? 'var(--success)' : (dev < 0 ? 'var(--danger)' : 'var(--text-primary)');
-  } else {
-    span.textContent = '-';
-    span.style.color = '';
-  }
-};
-
-window.calcProductDeviation = function(input) {
-  var row = input.closest('tr');
-  if (!row) return;
-  var curInput = row.querySelector('[data-field="current"]');
-  var tgtInput = row.querySelector('[data-field="target"]');
-  var pid = input.dataset.pid;
-  if (!curInput || !tgtInput || !pid) return;
-  var cur = parseFloat(curInput.value);
-  var tgt = parseFloat(tgtInput.value);
-  var span = document.getElementById('dev-prod-' + pid);
-  if (!span) return;
-  if (!isNaN(cur) && !isNaN(tgt)) {
-    var dev = Math.round((cur - tgt) * 1000) / 1000;
-    span.textContent = (dev > 0 ? '+' : '') + dev;
-    span.style.color = dev > 0 ? 'var(--success)' : (dev < 0 ? 'var(--danger)' : 'var(--text-primary)');
-  } else {
-    span.textContent = '-';
-    span.style.color = '';
   }
 };
 

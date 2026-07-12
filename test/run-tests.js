@@ -8587,7 +8587,7 @@ app.whenReady().then(async () => {
   }
 
   // ══ SMF1 最终源码审查：R3 事件绑定语义补漏 ════════════════════════════════
-  section('SMF1 R3 事件绑定语义补漏 (V5.2 F1)');
+  section('SMF1-V52 R3 事件绑定语义补漏');
   {
     const mlPage = fs.readFileSync(path.join(R, 'src/renderer/pages/page-ml-monitor.js'), 'utf8');
     const auditPage = fs.readFileSync(path.join(R, 'src/renderer/pages/page-audit-center.js'), 'utf8');
@@ -8620,7 +8620,7 @@ app.whenReady().then(async () => {
   }
 
   // ══ SMF2 最终源码审查：任务删除与设置/导出 schema 对齐 ════════════════════
-  section('SMF2 数据正确性闭环 (V5.2 F2)');
+  section('SMF2-V52 数据正确性闭环');
   {
     const taskRepoSrc = fs.readFileSync(path.join(R, 'src/repositories/task-repository.ts'), 'utf8');
     const settingsRepoSrc = fs.readFileSync(path.join(R, 'src/repositories/settings-repository.ts'), 'utf8');
@@ -10286,7 +10286,7 @@ app.whenReady().then(async () => {
     try { exprM1 = require(path.join(R, 'dist/services/expression-rule-service')); } catch (_) { /* skip */ }
     try { parserM1 = require(path.join(R, 'src/renderer/pages/expr-free-text-parser.js')); } catch (_) { /* skip */ }
     if (!exprM1 || !parserM1 || !db) {
-      for (let _i = 0; _i < 12; _i++) skip('SMM1 依赖缺失（expression-rule-service / parser）');
+      for (let _i = 0; _i < 13; _i++) skip('SMM1 依赖缺失（expression-rule-service / parser）');
     } else {
       const { validateExprAst, evaluateExprAst, evaluateExprNumeric, ExprEvalSkip, expressionRuleService } = exprM1;
       const n = (v) => ({ t: 'const', v });
@@ -10352,15 +10352,17 @@ app.whenReady().then(async () => {
     try { mechM2 = require(path.join(R, 'dist/services/mechanism-correlation-service')); } catch (_) { /* skip */ }
     try { seedM2 = require(path.join(R, 'dist/main/db-seeds-mechanism')); } catch (_) { /* skip */ }
     if (!mechM2 || !seedM2 || !db) {
-      for (let _i = 0; _i < 9; _i++) skip('SMM2 依赖缺失（mechanism-correlation-service / seed）');
+      for (let _i = 0; _i < 10; _i++) skip('SMM2 依赖缺失（mechanism-correlation-service / seed）');
     } else {
       const svc = mechM2.mechanismCorrelationService;
-      const stamp = Date.now(); const ids = []; const fields = ['smm2_a_'+stamp, 'smm2_b_'+stamp, 'smm2_kpa_'+stamp];
+      const stamp = Date.now(); const ids = []; const fields = ['smm2_a_'+stamp, 'smm2_b_'+stamp, 'smm2_kpa_'+stamp, 'smm2_d_'+stamp, 'smm2_area_'+stamp];
       const fieldAst = (code) => ({ t: 'field', code });
       try {
         db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[0], 'SMM2压力', 'pressure');
         db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[1], 'SMM2温度', 'temperature');
         db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[2], 'SMM2换算压力', 'pressure');
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[3], 'SMM2直径', 'length');
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[4], 'SMM2面积', 'area');
 
         await t('SMM2-1 v22 合包产物完整（表与四列）', () => {
           assert(!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'").get(), '机理表应存在');
@@ -10397,6 +10399,16 @@ app.whenReady().then(async () => {
           assertEq(db.prepare("SELECT COUNT(*) n FROM mechanism_correlations WHERE builtin=1 AND pack_id='builtin' AND enabled=0").get().n, 7, '七条预设出厂默认停用');
           const user = svc.save({name:'SMM2用户_'+stamp,expr:fieldAst(fields[0]),criterion_type:'range',range_lo:0,enabled:0}); ids.push(user.id);
           assertEq(svc.resetBuiltins(), 7, 'reset 应恢复七条预设'); assert(!!db.prepare('SELECT 1 FROM mechanism_correlations WHERE id=?').get(user.id), 'reset 不得删除用户自建行');
+        });
+        await t('SMM2-7 pow(x,n) 按常量整数指数放大量纲，雷诺数式 D² 与面积同量纲不再误报', () => {
+          const row = svc.save({
+            name: 'SMM2雷诺_'+stamp,
+            expr: { t: 'bin', op: '-', l: { t: 'fn', name: 'pow', args: [fieldAst('$d'), { t: 'const', v: 2 }] }, r: fieldAst('$area') },
+            binding_json: JSON.stringify({ '$d': fields[3], '$area': fields[4] }),
+            criterion_type: 'range', range_lo: -1000, range_hi: 1000, enabled: 1,
+          }); ids.push(row.id);
+          const got = svc.evaluateCorrelation(row, { [fields[3]]: 2, [fields[4]]: 4 }, { [fields[3]]: 2, [fields[4]]: 4 });
+          assert(got.passed === true && got.warnings.length === 0, 'D²（长度指数×2=面积量纲）与面积字段相减不应再误报量纲不一致');
         });
       } finally {
         for (const id of ids) { try { svc.delete(id); } catch (_) {} }

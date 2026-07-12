@@ -191,7 +191,7 @@ function _renderRecommendationEconImpact(impact) {
     low:  { label: t('低') }
   };
   var risk = riskMeta[impact.riskLevel] || riskMeta.mid;
-  return '<div' + title + ' style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(34,197,94,0.05);font-size:calc(11px * var(--font-scale))">' +
+  return '<div' + title + ' style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:color-mix(in srgb, var(--color-legacy-22c55e) 5%, transparent);font-size:calc(11px * var(--font-scale))">' +
     '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--text-secondary)">' + icon('trend', { size: 13 }) + t('预计收益') +
       ' <span style="font-family:var(--font-mono,monospace);font-weight:700;color:' + profitColor + '">' + escapeHtml(_fmtEconMoneyDelta(profit)) + t('/批') + '</span></span>' +
     '<span style="color:var(--text-muted)">·</span>' +
@@ -479,7 +479,7 @@ window.viewDecisionDetail = async function(taskId) {
           ? (a.arbitration_score >= 0.7 ? 'var(--success)' : (a.arbitration_score >= 0.4 ? 'var(--warning)' : 'var(--danger)'))
           : 'var(--text-muted)';
         var okFail = (a.status === 'success' && (a.recommendation_count || 0) > 0);
-        _arbTbl += '<tr' + (isBest ? ' style="background:rgba(16,185,129,0.06)"' : '') + '>' +
+        _arbTbl += '<tr' + (isBest ? ' style="background:color-mix(in srgb, var(--success) 6%, transparent)"' : '') + '>' +
           '<td class="mono-num">' + (i + 1) + '</td>' +
           '<td>' + escapeHtml(a.model_name) + (isBest ? ' <span class="gw-tag tag-success" style="font-size:calc(10px * var(--font-scale))"><span class="dot"></span>' + t('最佳') + '</span>' : '') + '</td>' +
           (_hasArb
@@ -523,7 +523,7 @@ window.viewDecisionDetail = async function(taskId) {
         var _econNote = _econConfigCount < recs.length
           ? t('基于 ') + _econConfigCount + '/' + recs.length + t(' 个建议字段的系数（未配字段经济影响未计入）')
           : t('全部 ') + recs.length + t(' 个建议字段均已配置经济系数');
-        body += '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.18);border-radius:6px;margin-bottom:10px">' +
+        body += '<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:color-mix(in srgb, var(--info) 6%, transparent);border:1px solid color-mix(in srgb, var(--info) 18%, transparent);border-radius:6px;margin-bottom:10px">' +
           '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,var(--color-legacy-3b82f6));font-weight:600">¥ ' + t('经济性标注') + '</span>' +
           '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + escapeHtml(_econNote) + '</span>' +
           '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.7">' + t('系数仅本地可见，不出境') + '</span>' +
@@ -617,18 +617,18 @@ window.viewDecisionDetail = async function(taskId) {
         var _p4Passed  = _physicsChecked && !_p1Blocked;
         // P1：红光边框；P4：蓝边灰卡；默认：原样式
         var _cardExtraStyle = _p1Blocked
-          ? 'border:1px solid rgba(225,29,72,0.4);box-shadow:inset 0 0 0 1px rgba(225,29,72,0.3),0 0 8px rgba(225,29,72,0.12);'
+          ? 'border:1px solid color-mix(in srgb, var(--danger) 40%, transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--danger) 30%, transparent),0 0 8px color-mix(in srgb, var(--danger) 12%, transparent);'
           : (_p4Passed ? 'border-left:4px solid var(--accent);' : '');
         // P1 拦截横幅（插在卡片最顶部）
         var _p1Banner = _p1Blocked
-          ? '<div style="padding:6px 12px;background:rgba(225,29,72,0.12);border-bottom:1px solid rgba(225,29,72,0.3);display:flex;align-items:center;gap:6px">' +
+          ? '<div style="padding:6px 12px;background:color-mix(in srgb, var(--danger) 12%, transparent);border-bottom:1px solid color-mix(in srgb, var(--danger) 30%, transparent);display:flex;align-items:center;gap:6px">' +
               '<span style="font-size:calc(12px * var(--font-scale));font-weight:700;color:var(--danger,var(--color-legacy-e11d48));display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--danger,var(--color-legacy-e11d48))' }) + t('拦截警告') + '</span>' +
               '<span style="font-size:calc(11px * var(--font-scale));color:var(--danger,var(--color-legacy-e11d48));flex:1">' + escapeHtml(r.block_reason || 'PHYSICS_CONSTRAINT_VIOLATION') + '</span>' +
             '</div>'
           : '';
         // P4 通过角标（插在卡片最底部 body 之后，操作区之前）
         var _p4Footnote = _p4Passed
-          ? '<div style="padding:5px 12px;border-top:1px solid var(--border);background:rgba(79,195,247,0.04)">' +
+          ? '<div style="padding:5px 12px;border-top:1px solid var(--border);background:color-mix(in srgb, var(--color-legacy-4fc3f7) 4%, transparent)">' +
               '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(10px * var(--font-scale));color:var(--accent)">' + icon('check', { size: 12, color: 'var(--accent)' }) + t('已通过图谱时序回溯与质量守恒校验') + '</span>' +
             '</div>'
           : '';
@@ -659,7 +659,7 @@ window.viewDecisionDetail = async function(taskId) {
         var _selfCheckWarn = '';
         if (r.self_check_flag === 1 || r.self_check_flag === '1') {
           var _scViolDetail = r.self_check_violation ? '：' + r.self_check_violation : '';
-          _selfCheckWarn = '<div style="padding:4px 12px;background:rgba(245,158,11,0.1);border-bottom:1px solid rgba(245,158,11,0.3);display:flex;align-items:center;gap:6px">' +
+          _selfCheckWarn = '<div style="padding:4px 12px;background:color-mix(in srgb, var(--warning) 10%, transparent);border-bottom:1px solid color-mix(in srgb, var(--warning) 30%, transparent);display:flex;align-items:center;gap:6px">' +
             '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--warning,var(--color-legacy-f59e0b))">' + icon('alert', { size: 13, color: 'var(--warning,var(--color-legacy-f59e0b))' }) + t('模型自检发现潜在违规') + '</span>' +
             '<span style="font-size:calc(10px * var(--font-scale));color:var(--warning,var(--color-legacy-f59e0b));opacity:.85">' + escapeHtml(_scViolDetail) + '</span>' +
           '</div>';
@@ -670,7 +670,7 @@ window.viewDecisionDetail = async function(taskId) {
         if (_ec) {
           var _ecSign = _ec.value >= 0 ? '+' : '';
           var _ecUnitLabel = r.unit ? '/' + r.unit : t('/单位变化');
-          _econChip = '<div style="padding:4px 12px;background:rgba(59,130,246,0.06);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px">' +
+          _econChip = '<div style="padding:4px 12px;background:color-mix(in srgb, var(--info) 6%, transparent);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px">' +
             '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">¥ ' + t('经济影响系数') + '</span>' +
             '<span style="font-size:calc(12px * var(--font-scale));color:var(--primary,var(--color-legacy-3b82f6));font-weight:600;font-family:var(--font-mono,monospace)">' + escapeHtml(_ecSign + _ec.value + ' ' + (_ec.currency||'CNY') + _ecUnitLabel) + '</span>' +
             (_ec.note ? '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.8">· ' + escapeHtml(_ec.note) + '</span>' : '') +
@@ -690,7 +690,7 @@ window.viewDecisionDetail = async function(taskId) {
               '</span>' +
             '</div>';
           }).join('');
-          _citationsBlock = '<div style="padding:5px 12px 6px;border-top:1px solid var(--border);background:rgba(var(--primary-rgb,59,130,246),0.03)">' +
+          _citationsBlock = '<div style="padding:5px 12px 6px;border-top:1px solid var(--border);background:color-mix(in srgb, var(--info) 3%, transparent)">' +
             '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);font-weight:600;margin-bottom:3px">' + t('知识引用：') + '</div>' +
             _citLines +
           '</div>';
@@ -762,7 +762,7 @@ window.viewDecisionDetail = async function(taskId) {
     el.innerHTML =
       '<div class="page-container flex-col h-full">' +
       // ── 沉浸式顶栏（sticky，含返回 + 任务信息 + 决策完成按钮）──
-      '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px rgba(0,0,0,0.12);flex-shrink:0">' +
+      '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px color-mix(in srgb, black 12%, transparent);flex-shrink:0">' +
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:0">' +
           '<button class="btn btn-outline btn-sm" onclick="closeDecisionDetail()" style="flex-shrink:0;white-space:nowrap">← ' + t('返回决策列表') + '</button>' +
           '<div style="width:1px;height:16px;background:var(--border);flex-shrink:0"></div>' +
@@ -1356,7 +1356,7 @@ function _renderRejectionTagBadges(tagsJson) {
     if (!Array.isArray(tags) || tags.length === 0) return '';
     return tags.map(function(tag) {
       return '<span style="display:inline-block;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;' +
-        'background:rgba(211,47,47,0.12);color:var(--danger);margin:2px 2px 2px 0;border:1px solid rgba(211,47,47,0.25)">' +
+        'background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger);margin:2px 2px 2px 0;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent)">' +
         escapeHtml(window.t(tag.label || tag.id)) + '</span>';
     }).join('');
   } catch (_e) { return escapeHtml(tagsJson || ''); }
@@ -1402,7 +1402,7 @@ window.openRejectionDrawer = function(recId, batchMode) {
   overlay.id = 'rejection-drawer-overlay';
   overlay.style.cssText = [
     'position:fixed;top:0;left:0;width:100%;height:100%;z-index:2000',
-    'background:rgba(0,0,0,0.42);opacity:0;transition:opacity 0.25s ease',
+    'background:var(--modal-backdrop-bg);opacity:0;transition:opacity 0.25s ease',
   ].join(';');
   overlay.addEventListener('click', function(e) {
     if (e.target === overlay) closeRejectionDrawer();

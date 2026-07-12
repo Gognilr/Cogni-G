@@ -1287,10 +1287,6 @@ window._ilOnParamCodeChange = function() {
   }
 };
 
-window.closeIndustrialLimitForm = function() {
-  closeModal();
-};
-
 // 问题#10：从当前页缓存按下标取行，再委托给原有编辑/删除函数（避免 onclick 引号嵌套）
 window.editIndustrialLimitByIdx = function(idx) {
   var row = (window._ilRowCache || [])[idx];

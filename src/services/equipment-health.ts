@@ -39,25 +39,6 @@ export function getRunLengthDays(
   return parseFloat(days.toFixed(2));
 }
 
-/**
- * 计算周期内相位（小时）。
- * @param cycleStartedAt 周期开始时刻（operation_cycles.started_at）
- * @param atTime         参考时刻（默认现在）
- * @returns 周期内第几小时（保留 2 位小数）；开始时刻缺失或参考早于开始时返回 null
- */
-export function getCyclePhaseHours(
-  cycleStartedAt: string | null | undefined,
-  atTime?: string | null,
-): number | null {
-  const start = _parseMs(cycleStartedAt);
-  if (start == null) return null;
-  const at = atTime ? _parseMs(atTime) : Date.now();
-  if (at == null) return null;
-  const hours = (at - start) / (1000 * 60 * 60);
-  if (hours < 0) return null;
-  return parseFloat(hours.toFixed(2));
-}
-
 /** 周期类型枚举（P0-A3；G0 行业包将通用化为可配置枚举表）。 */
 export const CYCLE_TYPES = [
   'coking',       // 生焦

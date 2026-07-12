@@ -2614,30 +2614,6 @@ window.addEditorDataQualityFlag = async function(taskId) {
 
 // applyEditorTemplate — 已由 importFromGraphSubgraph 替代（CogniGraph Phase 4）
 
-window.importRawMaterialSample = async function(taskId) {
-  try {
-    await window.api.process.saveRawMaterial(taskId, {
-      material_type_code: 'RM001', material_type_name: '主原料-A',
-      material_batch_code: 'B' + Date.now().toString(36).toUpperCase(),
-      is_replaceable: true, is_external_send: true
-    });
-    await window.api.process.saveRawMaterial(taskId, {
-      material_type_code: 'RM002', material_type_name: '辅料-B',
-      material_batch_code: 'B' + (Date.now() + 1).toString(36).toUpperCase(),
-      is_replaceable: false, is_external_send: true
-    });
-    var mats = await window.api.task.getDetail(taskId);
-    var lastMat = mats.raw_materials[mats.raw_materials.length - 1];
-    if (lastMat) {
-      await window.api.process.saveRawMaterialMetrics(taskId, lastMat.id, [
-        { field_code: 'purity', field_name: '纯度', value_number: 99.5, unit: '%', is_external_send: true },
-        { field_code: 'moisture', field_name: '含水量', value_number: 0.05, unit: '%', is_external_send: true },
-      ]);
-    }
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('导入原料失败: ') + (e.message || ''), 'error'); }
-};
-
 // 任务类型 × 区块（原料/中间产物/产品质量）的填写要求级别，用于空态文案口径
 // required=必填可操作引导 · suggested=建议/参考填 · optional=选填 · reverse=反推专用空态（各区自行处理）· na=该类型不渲染本区
 var _EDITOR_SECTION_REQUIREMENT = {
@@ -2993,32 +2969,6 @@ window._doRemoveProductResultField = async function(id) {
   } catch (e) { showToast(t('移除失败: ') + ((e && e.message) || ''), 'error'); }
 };
 
-window.importRawMaterialFromTemplate = async function(taskId) {
-  showToast(t('正在从模板导入原料...'), 'info');
-  try {
-    await window.api.process.saveRawMaterial(taskId, {
-      material_type_code: 'RM001', material_type_name: '主原料-A',
-      material_batch_code: 'B' + Date.now().toString(36).toUpperCase(),
-      is_replaceable: true, is_external_send: true
-    });
-    await window.api.process.saveRawMaterial(taskId, {
-      material_type_code: 'RM002', material_type_name: '辅料-B',
-      material_batch_code: 'B' + (Date.now() + 1).toString(36).toUpperCase(),
-      is_replaceable: false, is_external_send: true
-    });
-    var mats = await window.api.task.getDetail(taskId);
-    var lastMat = mats.raw_materials[mats.raw_materials.length - 1];
-    if (lastMat) {
-      await window.api.process.saveRawMaterialMetrics(taskId, lastMat.id, [
-        { field_code: 'purity', field_name: '纯度', value_number: 99.5, unit: '%', is_external_send: true },
-        { field_code: 'moisture', field_name: '含水量', value_number: 0.05, unit: '%', is_external_send: true },
-      ]);
-    }
-    showToast(t('原料模板导入成功'), 'success');
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('导入失败: ') + (e.message || ''), 'error'); }
-};
-
 // importDeviceAreasFromTemplates / importAllDeviceAreasFromTemplates — 已由 importFromGraphSubgraph 替代（CogniGraph Phase 4）
 
 // importFullTemplate / importStageResultsFromTemplates / importProductResultsFromTemplates
@@ -3250,104 +3200,6 @@ window._doDeleteRawMaterial = async function(id) {
 };
 
 // ── 原料指标添加 / 删除 ──────────────────────────────────────────────────
-
-window.showAddRawMaterialMetricModal = async function(rmId, taskId, materialTypeCode) {
-  // 尝试从目录加载预定义检验字段
-  var catalogMetrics = [];
-  if (materialTypeCode) {
-    try {
-      var catalog = await window.api.process.listRawMaterialCatalog(true);
-      var catalogItem = (catalog || []).find(function(c) { return c.material_code === materialTypeCode; });
-      if (catalogItem) {
-        catalogMetrics = await window.api.process.listCatalogMetrics(catalogItem.id) || [];
-      }
-    } catch (e) { /* ignore */ }
-  }
-
-  var pickerHtml = '';
-  if (catalogMetrics.length > 0) {
-    var opts = catalogMetrics.map(function(m) {
-      return '<option value="' + escapeHtml(m.field_code) + '" ' +
-        'data-name="' + escapeHtml(m.field_name) + '" ' +
-        'data-unit="' + escapeHtml(m.unit || '') + '">' +
-        escapeHtml(m.field_name) + (m.unit ? '（' + escapeHtml(m.unit) + '）' : '') +
-      '</option>';
-    }).join('');
-    pickerHtml =
-      '<div class="form-group" style="margin-bottom:10px">' +
-        '<label class="form-label">' + t('从目录选择指标') + '</label>' +
-        '<select class="form-select" id="newRmMetricSel" onchange="_onRmMetricSelChange(this)">' +
-          '<option value="">' + t('— 选择预定义指标（或自定义）—') + '</option>' +
-          opts +
-          '<option value="__custom__">' + t('自定义指标…') + '</option>' +
-        '</select>' +
-        '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('选择后自动填写名称和单位；选"自定义"可手动录入') + '</div>' +
-      '</div>';
-  }
-
-  var body = pickerHtml +
-    '<div class="form-row">' +
-      '<div class="form-group"><label class="form-label">' + t('指标名称 ') + '<span style="color:var(--danger)">*</span></label>' +
-        '<input class="form-input" id="newRmMetricName" placeholder="' + t('如：纯度、含水量、粒径') + '"' + (catalogMetrics.length > 0 ? ' readonly' : '') + '></div>' +
-      '<div class="form-group"><label class="form-label">' + t('指标编码') + '</label>' +
-        '<input class="form-input" id="newRmMetricCode" placeholder="' + t('留空自动生成') + '"' + (catalogMetrics.length > 0 ? ' readonly' : '') + '></div>' +
-    '</div>' +
-    '<div class="form-row">' +
-      '<div class="form-group"><label class="form-label">' + t('数值') + '</label>' +
-        '<input class="form-input" id="newRmMetricVal" type="number" step="any" placeholder="' + t('填写实测值') + '"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('单位') + '</label>' +
-        '<input class="form-input" id="newRmMetricUnit" list="rmMetricUnitDl" placeholder="' + t('如：%、mg/L、μm') + '"' + (catalogMetrics.length > 0 ? ' readonly' : '') + '>' +
-        '<datalist id="rmMetricUnitDl"><option value="%"><option value="mg/L"><option value="μm"><option value="ppm"><option value="wt%"><option value="g/mol"><option value="—"></datalist>' +
-      '</div>' +
-    '</div>' +
-    '<div class="form-group"><label class="form-label"><input type="checkbox" id="newRmMetricExt" checked style="margin-right:4px">' + t('允许外发（脱敏后发送给 AI）') + '</label></div>';
-
-  showModal(t('添加原料指标'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="createRawMaterialMetric(' + rmId + ',' + taskId + ')">' + t('添加') + '</button>');
-};
-
-// 目录选择器切换：选中目录项时自动填写字段，选"自定义"时解锁输入
-window._onRmMetricSelChange = function(sel) {
-  var val = sel.value;
-  var nameInp = document.getElementById('newRmMetricName');
-  var codeInp = document.getElementById('newRmMetricCode');
-  var unitInp = document.getElementById('newRmMetricUnit');
-  var isCustom = (val === '__custom__' || val === '');
-  if (nameInp) { nameInp.readOnly = !isCustom; if (!isCustom && val) nameInp.value = sel.options[sel.selectedIndex].getAttribute('data-name') || ''; else if (isCustom) nameInp.value = ''; }
-  if (codeInp) { codeInp.readOnly = !isCustom; if (!isCustom && val) codeInp.value = val; else if (isCustom) codeInp.value = ''; }
-  if (unitInp) { unitInp.readOnly = !isCustom; if (!isCustom && val) unitInp.value = sel.options[sel.selectedIndex].getAttribute('data-unit') || ''; else if (isCustom) unitInp.value = ''; }
-};
-
-window.createRawMaterialMetric = async function(rmId, taskId) {
-  var name = document.getElementById('newRmMetricName').value.trim();
-  var code = document.getElementById('newRmMetricCode').value.trim();
-  var val  = document.getElementById('newRmMetricVal').value.trim();
-  var unit = document.getElementById('newRmMetricUnit').value.trim();
-  var ext  = document.getElementById('newRmMetricExt').checked;
-  // 目录选择器存在但未作选择时给出精确提示
-  var selEl = document.getElementById('newRmMetricSel');
-  if (selEl && selEl.value === '') { showToast(t('请先从列表选择指标，或选择"自定义指标"手动输入'), 'error'); return; }
-  if (!name) { showToast(t('请填写指标名称'), 'error'); return; }
-  if (!code) {
-    // 自动生成编码：取名称首字母拼音缩写 + 时间戳后4位
-    code = name.replace(/[一-龥]/g, '').replace(/\s+/g, '_').toLowerCase() || ('m' + Date.now().toString().slice(-4));
-  }
-  var numVal = safeParseFloat(val);
-  try {
-    await window.api.process.saveRawMaterialMetrics(taskId, rmId, [{
-      field_code: code,
-      field_name: name,
-      value_number: numVal,
-      value_text: numVal === null ? (val || null) : null,
-      unit: unit || null,
-      is_external_send: ext
-    }]);
-    closeModal();
-    showToast(t('指标「') + escapeHtml(name) + t('」已添加'), 'success');
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('添加失败: ') + (e.message || ''), 'error'); }
-};
 
 window.deleteRawMaterialMetric = async function(id) {
   try {
