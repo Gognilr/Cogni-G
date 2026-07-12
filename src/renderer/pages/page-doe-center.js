@@ -260,13 +260,14 @@ async function doeShowCampaignModal(prefill) {
       var sel = (prefill && prefill.process_code && prefill.process_code === p.process_code) ? ' selected' : '';
       return '<option value="' + escapeHtml(p.process_code) + '"' + sel + '>' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
     }).join('');
-  var fieldInput = fields.length
-    ? '<select id="doeObjective" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('请选择目标字段')) + '</option>' +
+  var noFields = !fields.length;
+  var fieldInput = noFields
+    ? '<div class="gw-card" style="padding:8px 10px;margin-top:4px;color:var(--warning);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('暂无可选字段，请先在工艺组态中心维护字段字典')) + '</div>'
+    : '<select id="doeObjective" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('请选择目标字段')) + '</option>' +
         fields.map(function(f) {
           var sel = (prefill && prefill.objective && prefill.objective === f.field_code) ? ' selected' : '';
           return '<option value="' + escapeHtml(f.field_code) + '"' + sel + '>' + escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + ']') + '</option>';
-        }).join('') + '</select>'
-    : '<input id="doeObjective" class="gw-input mono-num" style="width:100%;margin-top:4px" value="' + (prefill && prefill.objective ? escapeHtml(prefill.objective) : '') + '" placeholder="' + escapeHtml(t('输入目标字段编码 field_code')) + '">';
+        }).join('') + '</select>';
   var relayNote = '';
   if (prefill && Array.isArray(prefill.factors) && prefill.factors.length) {
     relayNote = '<div class="gw-card" style="padding:8px 10px;border:1px solid var(--border);font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
@@ -286,16 +287,18 @@ async function doeShowCampaignModal(prefill) {
   '</div>';
   showModal(t('新建 DOE 战役'), html,
     '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
-    '<button class="gw-btn primary" onclick="doeCreateCampaign()">' + escapeHtml(t('创建')) + '</button>');
+    '<button class="gw-btn primary"' + (noFields ? ' disabled' : '') + ' onclick="doeCreateCampaign()">' + escapeHtml(t('创建')) + '</button>');
 }
 
 async function doeCreateCampaign() {
+  var objectiveEl = document.getElementById('doeObjective');
+  if (!objectiveEl) { showToast(t('请先在工艺组态中心维护字段字典后再创建'), 'error'); return; }
   var token = await ensureDoeToken();
   if (!token) return;
   var p = {
     name: document.getElementById('doeName').value.trim(),
     process_code: document.getElementById('doeProcess').value.trim(),
-    objective: document.getElementById('doeObjective').value.trim(),
+    objective: objectiveEl.value.trim(),
     sense: document.getElementById('doeSense').value,
     note: document.getElementById('doeNote').value.trim()
   };

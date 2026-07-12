@@ -1926,23 +1926,24 @@ window._econEditLink = function () {
     var roleOpts = Object.keys(ECON_LINK_ROLES).map(function (k) {
       return '<option value="' + k + '">' + t(ECON_LINK_ROLES[k]) + '</option>';
     }).join('');
-    var fieldInput = fieldOpts
-      ? '<select id="elField" class="gw-input" style="width:100%">' + fieldOpts + '</select>'
-      : '<input id="elField" class="gw-input mono-num" style="width:100%" placeholder="' + t('输入字段编码 field_code') + '">';
+    var noFields = !fieldOpts;
+    var fieldInput = noFields
+      ? '<div class="gw-card" style="padding:8px 10px;color:var(--warning);font-size:calc(12px * var(--font-scale))">' + t('暂无可选字段，请先在工艺组态中心维护字段字典') + '</div>'
+      : '<select id="elField" class="gw-input" style="width:100%">' + fieldOpts + '</select>';
     var body = '<div style="display:flex;flex-direction:column;gap:10px">' +
       _econField(t('工艺字段'), fieldInput) +
       _econField(t('绑定条目'), '<select id="elItem" class="gw-input" style="width:100%">' + itemOpts + '</select>') +
       _econField(t('角色'), '<select id="elRole" class="gw-input" style="width:100%">' + roleOpts + '</select>') +
       '</div>';
     var footer = '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="gw-btn primary" onclick="_econSaveLink()">' + t('保存') + '</button>';
+      '<button class="gw-btn primary"' + (noFields ? ' disabled' : '') + ' onclick="_econSaveLink()">' + t('保存') + '</button>';
     showModal(t('新增绑定'), body, footer, false);
   })();
 };
 
 window._econSaveLink = async function () {
   var fc = ((document.getElementById('elField') || {}).value || '').trim();
-  if (!fc) { showToast(t('请选择或输入字段编码'), 'error'); return; }
+  if (!fc) { showToast(t('请先在工艺组态中心维护字段字典后再选择字段'), 'error'); return; }
   var tok = await ensureEconToken();
   if (!tok) { showToast(t('需要二次验证'), 'error'); return; }
   var res = await window.api.econ.upsertFieldLink({

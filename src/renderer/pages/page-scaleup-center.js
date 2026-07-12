@@ -1975,6 +1975,7 @@ window.scaleupShowMechanismModal = async function(id) {
         '</div>' +
         '<div id="mechExprMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +
         '<div class="card-subtitle" style="margin-top:4px">' + t('字段名需与字段字典一致，禁止手打编码；解析成功后下方会显示人语预览，确认无误再点击保存。') + '</div>' +
+        '<div class="card-subtitle" style="margin-top:2px">' + t('乘方请用 ^ 或函数写法，如「转速 ^ 2」「pow(转速, 2)」「sqrt(体积)」；不支持自然语序「X 的 3 次方」，请改写为 X ^ 3。') + '</div>' +
       '</div>' +
       '<div class="form-group"><label class="form-label">' + t('公式人语预览') + '</label><div id="mechExprPreview" class="gw-card" style="padding:8px 10px">' + escapeHtml(refText || t('（请先解析公式）')) + '</div></div>';
   }
