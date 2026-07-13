@@ -38,6 +38,9 @@ export interface EnergyCostLine extends CostLine {
 }
 
 export interface EconCalcResult {
+  /** A3：complete 才可作为正式毛利/快照/报告依据；draft_incomplete 仅供草稿估算。 */
+  status: 'complete' | 'draft_incomplete';
+  missing_inputs: Array<{ code: string; reason: string }>;
   book_id: number | null;
   currency: string;
   raw_cost: number;
@@ -159,15 +162,16 @@ export class EconomicCalcService {
   calcForTask(taskId: number, bookId?: number): EconCalcResult {
     const db = getDatabase();
     const warnings: string[] = [];
+    const missingInputs: Array<{ code: string; reason: string }> = [];
 
     // 1. 账套
     let book: { id: number; currency: string } | undefined;
     if (bookId !== undefined && bookId !== null) {
       book = db.prepare('SELECT id, currency FROM econ_price_books WHERE id = ?').get(bookId) as typeof book;
-      if (!book) warnings.push(`价格账套 #${bookId} 不存在，价格按 0 计`);
+      if (!book) { warnings.push(`价格账套 #${bookId} 不存在，价格按 0 计`); missingInputs.push({ code: 'price_book', reason: '指定价格账套不存在' }); }
     } else {
       book = db.prepare('SELECT id, currency FROM econ_price_books WHERE is_active = 1 LIMIT 1').get() as typeof book;
-      if (!book) warnings.push('未激活价格账套，全部价格按 0 计');
+      if (!book) { warnings.push('未激活价格账套，全部价格按 0 计'); missingInputs.push({ code: 'price_book', reason: '未激活价格账套' }); }
     }
 
     // 2. 价格映射（C 级，仅本地）
@@ -205,6 +209,7 @@ export class EconomicCalcService {
     `);
 
     const result: EconCalcResult = {
+      status: 'complete', missing_inputs: missingInputs,
       book_id: book ? book.id : null,
       currency: book ? book.currency : 'CNY',
       raw_cost: 0, energy_cost: 0, product_revenue: 0, gross_margin: 0,
@@ -224,7 +229,7 @@ export class EconomicCalcService {
       let unitPrice = 0;
       let qty = qtyRaw;
       if (!price) {
-        if (book) warnings.push(`条目「${link.name}」(${link.item_code}) 在当前账套无价格，按 0 计`);
+        if (book) { warnings.push(`条目「${link.name}」(${link.item_code}) 在当前账套无价格，按 0 计`); missingInputs.push({ code: `price:${link.item_code}`, reason: `条目 ${link.name} 缺少价格` }); }
       } else {
         unitPrice = price.unit_price;
         // 单位对齐：字段单位 ≠ 价格单位时经 unit_conversions 折到价格单位（base 域中转）
@@ -232,6 +237,7 @@ export class EconomicCalcService {
           const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
           if (converted === null) {
             warnings.push(`字段 ${link.field_code} 单位 ${fieldUnit} 与计价单位 ${priceUnit} 不可换算，该行成本按 0 计`);
+            missingInputs.push({ code: `unit:${link.field_code}`, reason: `${fieldUnit} 无法换算为 ${priceUnit}` });
             unitPrice = 0;
           } else {
             qty = converted;
@@ -266,6 +272,8 @@ export class EconomicCalcService {
     result.energy_cost = Math.round(result.energy_cost * 100) / 100;
     result.product_revenue = Math.round(result.product_revenue * 100) / 100;
     result.gross_margin = Math.round((result.product_revenue - result.raw_cost - result.energy_cost) * 100) / 100;
+    result.status = missingInputs.length > 0 || !book?.currency ? 'draft_incomplete' : 'complete';
+    if (!book?.currency) missingInputs.push({ code: 'currency', reason: '账套货币缺失' });
     return result;
   }
 
@@ -404,6 +412,7 @@ export class EconomicCalcService {
   snapshot(taskId: number, bookId?: number): EconCalcSnapshotRef {
     const db = getDatabase();
     const calc = this.calcForTask(taskId, bookId);
+    if (calc.status !== 'complete') throw new Error(`经济输入不完整，不能生成正式毛利快照：${calc.missing_inputs.map(x => x.code).join(', ')}`);
     const breakdownJson = JSON.stringify(calc);
     const sha256 = crypto.createHash('sha256').update(breakdownJson, 'utf8').digest('hex');
     const r = db.prepare(`

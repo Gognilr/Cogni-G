@@ -2790,7 +2790,7 @@ function _buildIntervalBar(predicted, q10, q90) {
 /**
  * ADV-1: 构建 5 维 TrustScore 蜘蛛图 + 维度明细卡片（纯 SVG 内联）
  * @param {number} trustScore    — 5 维几何平均综合评分 [0,1]
- * @param {object} breakdown     — {d1_ood, d2_interval, d3_shap, d4_physics, d5_feedback}
+ * @param {object} breakdown     — {d1_ood, d2_interval, d3_shap, d4_training_domain, d5_sample_support}
  */
 function _buildTrustScoreSection(trustScore, breakdown) {
   var W = 190, H = 170, cx = 95, cy = 85, R = 58;
@@ -2798,8 +2798,9 @@ function _buildTrustScoreSection(trustScore, breakdown) {
     { key: 'd1_ood',      label: t('训练范围适配') },
     { key: 'd2_interval', label: t('区间精度') },
     { key: 'd3_shap',     label: t('影响集中度') },
-    { key: 'd4_physics',  label: t('物理合规') },
-    { key: 'd5_feedback', label: t('样本密度') },
+    // 兼容已保存的旧预测；新预测仅写入准确命名的字段。
+    { key: 'd4_training_domain', legacyKey: 'd4_physics', label: t('训练域一致性') },
+    { key: 'd5_sample_support', legacyKey: 'd5_feedback', label: t('样本支持度') },
   ];
   var n = dims.length;
   var angles = dims.map(function(_, i) { return (Math.PI * 2 * i / n) - Math.PI / 2; });
@@ -2829,7 +2830,10 @@ function _buildTrustScoreSection(trustScore, breakdown) {
   }).join('');
 
   // 数据多边形
-  var vals = dims.map(function(d) { return Math.max(0, Math.min(1, parseFloat(breakdown[d.key] || 0))); });
+  var vals = dims.map(function(d) {
+    var raw = breakdown[d.key] !== undefined ? breakdown[d.key] : breakdown[d.legacyKey];
+    return Math.max(0, Math.min(1, parseFloat(raw || 0)));
+  });
   var valPts = vals.map(function(v, i) { var p = toXY(angles[i], R * Math.max(0.04, v)); return p.x + ',' + p.y; }).join(' ');
   var fillPolygon = '<polygon points="' + valPts + '" fill="color-mix(in srgb, var(--success) 18%, transparent)" stroke="var(--color-legacy-10b981)" stroke-width="1.8" stroke-linejoin="round"/>';
 
@@ -2994,16 +2998,24 @@ window.queryMLResult = async function() {
 
     // ══ 面板 2：预警与监控（漂移 / MSPC / EWMA 偏差 / OOD 退化，按需出现）══
     var alertsBody = '';
-    // PSI 漂移警告
-    if (predData.psi_info && predData.psi_info.overall_drift) {
-      var psi = predData.psi_info;
-      var driftColor = psi.overall_drift === 'high' ? 'var(--danger)' : (psi.overall_drift === 'medium' ? 'var(--warning)' : 'var(--success)');
+    // 单点标准化新颖度警告（非 PSI；PSI 需要两个样本窗口）
+    var novelty = predData.standardized_novelty_info;
+    // 历史已保存预测只读兼容：转换后仍按“新颖度”展示，避免沿用错误 PSI 术语。
+    if (!novelty && predData.psi_info) {
+      novelty = {
+        overall_novelty: predData.psi_info.overall_drift,
+        high_novelty_features: predData.psi_info.high_drift_features,
+        max_standardized_distance: predData.psi_info.max_z_score
+      };
+    }
+    if (novelty && novelty.overall_novelty) {
+      var driftColor = novelty.overall_novelty === 'high' ? 'var(--danger)' : (novelty.overall_novelty === 'medium' ? 'var(--warning)' : 'var(--success)');
       var _driftMap = { high: icon('alert',{size:12,color:'var(--warning)'}) + ' ' + t('高漂移'), medium: '△ ' + t('中漂移'), low: icon('check',{size:12,color:'var(--success)'}) + ' ' + t('稳定') };
-      var driftLabel = _driftMap[psi.overall_drift] || psi.overall_drift;
+      var driftLabel = _driftMap[novelty.overall_novelty] || novelty.overall_novelty;
       alertsBody += '<div style="padding:8px 12px;background:var(--bg-tertiary);border-left:3px solid ' + driftColor + ';border-radius:4px;margin-bottom:10px;font-size:calc(12px * var(--font-scale))">' +
-        '<strong style="color:' + driftColor + '">' + t('数据漂移状态: ') + driftLabel + '</strong>';
-      if (psi.high_drift_features && psi.high_drift_features.length) {
-        alertsBody += '  <span style="color:var(--text-secondary)">' + t('高漂移字段: ') + psi.high_drift_features.map(function(fc) { return _mlFieldText(fc, { unit: false }); }).map(escapeHtml).join(', ') + '</span>';
+        '<strong style="color:' + driftColor + '">' + t('标准化新颖度: ') + driftLabel + '</strong>';
+      if (novelty.high_novelty_features && novelty.high_novelty_features.length) {
+        alertsBody += '  <span style="color:var(--text-secondary)">' + t('高新颖度字段: ') + novelty.high_novelty_features.map(function(fc) { return _mlFieldText(fc, { unit: false }); }).map(escapeHtml).join(', ') + '</span>';
       }
       alertsBody += '</div>';
     }

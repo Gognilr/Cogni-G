@@ -43,9 +43,14 @@ export class ArchiveMaintenanceService {
     cutoffDate.setDate(cutoffDate.getDate() - 90);
     const cutoffStr = cutoffDate.toISOString();
 
-    const oldLogs = mainDb.prepare(
-      `SELECT * FROM audit_logs WHERE created_at < ? ORDER BY created_at ASC LIMIT 5000`,
-    ).all(cutoffStr) as AuditLogRow[];
+    // 哈希链按 id 构造，归档只能搬迁连续的历史前缀；不能按 created_at 任意挑行。
+    // 首条未到期记录之后的“补写旧时间”行留在主库，等待前缀整体满足条件后再处理。
+    const oldLogs = mainDb.prepare(`
+      SELECT * FROM audit_logs
+       WHERE id < COALESCE((SELECT MIN(id) FROM audit_logs WHERE created_at >= ?), 9223372036854775807)
+         AND created_at < ?
+       ORDER BY id ASC LIMIT 5000
+    `).all(cutoffStr, cutoffStr) as AuditLogRow[];
 
     if (oldLogs.length === 0) return { archived: 0 };
 
@@ -68,13 +73,13 @@ export class ArchiveMaintenanceService {
     insertMany(oldLogs);
 
     // 写入跨库锚点后才删除主库行；锚点写失败时主库保持不动。
-    const maxCreatedAt = oldLogs[oldLogs.length - 1].created_at;
+    const maxId = oldLogs[oldLogs.length - 1].id;
     const first = oldLogs[0]; const last = oldLogs[oldLogs.length - 1];
     mainDb.transaction(() => {
-      const next = mainDb.prepare('SELECT id, prev_hash FROM audit_logs WHERE created_at > ? ORDER BY id ASC LIMIT 1').get(maxCreatedAt) as { id: number; prev_hash: string | null } | undefined;
+      const next = mainDb.prepare('SELECT id, prev_hash FROM audit_logs WHERE id > ? ORDER BY id ASC LIMIT 1').get(maxId) as { id: number; prev_hash: string | null } | undefined;
       mainDb.prepare(`INSERT INTO audit_archive_anchors (archive_first_id, archive_last_id, archive_last_hash, main_first_id, main_first_prev_hash)
         VALUES (?, ?, ?, ?, ?)`).run(first.id, last.id, last.entry_hash, next?.id ?? null, next?.prev_hash ?? null);
-      mainDb.prepare(`DELETE FROM audit_logs WHERE created_at <= ? AND created_at < ?`).run(maxCreatedAt, cutoffStr);
+      mainDb.prepare(`DELETE FROM audit_logs WHERE id <= ?`).run(maxId);
     })();
 
     return { archived: oldLogs.length };

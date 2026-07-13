@@ -3,6 +3,7 @@ import { mlBridgeService } from './ml-bridge-service';
 import { nextBusinessCode } from './business-code-service';
 import { WorkflowActor, workflowService } from './workflow-service';
 import { runManifestService } from './run-manifest-service';
+import { randomInt } from 'crypto';
 
 type Acquisition = 'ei' | 'explore' | 'auto';
 type Sense = 'maximize' | 'minimize';
@@ -13,6 +14,12 @@ export interface DoeCampaignInput {
   objective?: string;
   sense?: Sense;
   note?: string | null;
+  factors?: DoeCampaignFactorInput[];
+}
+
+export interface DoeCampaignFactorInput {
+  field_code: string; factor_type: 'continuous' | 'integer' | 'categorical';
+  low?: unknown; high?: unknown; levels?: Array<number | string>; unit?: string | null; fixed?: boolean; constraint?: Record<string, unknown>;
 }
 
 export interface DoeCampaign {
@@ -50,6 +57,8 @@ function finiteNumber(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function cryptoRandom(): number { return randomInt(0, 0x1000000) / 0x1000000; }
+
 function codedError(code: string, message: string): Error & { code: string } {
   const err = new Error(message) as Error & { code: string };
   err.code = code;
@@ -68,12 +77,22 @@ export class DoeService {
     const db = getDatabase();
     const r = db.transaction(() => {
       const code = nextBusinessCode('doe_campaigns', 'DOE');
-      return db.prepare(`
+      const created = db.prepare(`
         INSERT INTO doe_campaigns (code, name, process_code, objective, sense, note)
         VALUES (?, ?, ?, ?, ?, ?)
       `).run(code, name, processCode, objective, sense, input.note ? String(input.note) : null);
+      const id = Number(created.lastInsertRowid);
+      if (input.factors) this.replaceFactorsOn(db, id, input.factors);
+      return created;
     })();
     return { id: Number(r.lastInsertRowid) };
+  }
+
+  configureFactors(campaignIdRaw: unknown, factors: DoeCampaignFactorInput[]): void {
+    const campaign = this.requireCampaign(parseInt(String(campaignIdRaw), 10));
+    if (campaign.status !== 'active') throw new Error('仅 active DOE 战役可调整因子');
+    if (!Array.isArray(factors) || factors.length === 0) throw new Error('DOE 战役必须显式确认至少一个因子');
+    const db = getDatabase(); db.transaction(() => this.replaceFactorsOn(db, campaign.id, factors))();
   }
 
   listCampaigns(): DoeCampaign[] {
@@ -86,18 +105,21 @@ export class DoeService {
     `).all() as DoeCampaign[];
   }
 
-  getCampaign(id: number): (DoeCampaign & { runs: DoeRun[] }) | null {
+  getCampaign(id: number): (DoeCampaign & { runs: DoeRun[]; factors: Array<Record<string, unknown>>; constraints: Array<Record<string, unknown>> }) | null {
     const campaign = getDatabase().prepare('SELECT * FROM doe_campaigns WHERE id = ?').get(id) as DoeCampaign | undefined;
     if (!campaign) return null;
-    const runs = getDatabase().prepare('SELECT * FROM doe_runs WHERE campaign_id = ? ORDER BY round_no ASC, id ASC').all(id) as DoeRun[];
-    return { ...campaign, runs };
+    const db = getDatabase();
+    const runs = db.prepare('SELECT * FROM doe_runs WHERE campaign_id = ? ORDER BY round_no ASC, random_order ASC, id ASC').all(id) as DoeRun[];
+    const factors = db.prepare('SELECT * FROM doe_campaign_factors WHERE campaign_id=? ORDER BY sort_order,id').all(id) as Array<Record<string, unknown>>;
+    const constraints = db.prepare('SELECT * FROM doe_campaign_constraints WHERE campaign_id=? AND enabled=1 ORDER BY id').all(id) as Array<Record<string, unknown>>;
+    return { ...campaign, runs, factors, constraints };
   }
 
   async suggestNextRound(campaignId: number, acquisition: Acquisition = 'auto', topK = 5): Promise<DoeRun[]> {
     const campaign = this.requireCampaign(campaignId);
     if (campaign.status !== 'active') throw new Error('DOE 战役不是 active 状态，不能继续推荐');
     const k = Math.min(Math.max(parseInt(String(topK), 10) || 5, 1), 10);
-    const bounds = this.buildBounds(campaign.process_code);
+    const bounds = this.buildBounds(campaign.id, campaign.process_code);
     if (Object.keys(bounds).length === 0) throw new Error('无可调参数字段：请在字段字典为工艺类字段配置 safe_range');
     if (!this.hasDoneRuns(campaign.id)) {
       return this.insertSuggestedRuns(campaign, this.latinHypercube(bounds, k), 'lhs', {
@@ -176,12 +198,14 @@ export class DoeService {
     const nextRound = this.nextRoundNo(campaign.id);
     const db = getDatabase();
     const insert = db.prepare(`
-      INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status)
-      VALUES (?, ?, ?, ?, 'suggested')
+      INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, random_order, design_type)
+      VALUES (?, ?, ?, ?, 'suggested', ?, ?)
     `);
     const rows: DoeRun[] = [];
     const tx = db.transaction(() => {
-      for (const s of novel) {
+      const executionOrder = novel.map((_, index) => index).sort(() => cryptoRandom() - 0.5);
+      for (let suggestedIndex = 0; suggestedIndex < novel.length; suggestedIndex++) {
+        const s = novel[suggestedIndex];
         const payload = {
           point: this.extractPoint(s),
           score: s.score ?? null,
@@ -192,7 +216,8 @@ export class DoeService {
           qei_virtual_batch_rank: s.qei_virtual_batch_rank ?? null,
           ...meta,
         };
-        const r = insert.run(campaign.id, nextRound, JSON.stringify(payload), acquisition);
+        const r = insert.run(campaign.id, nextRound, JSON.stringify(payload), acquisition, executionOrder[suggestedIndex] + 1,
+          String(meta.strategy || (acquisition === 'lhs' ? 'lhs' : 'adaptive')));
         const runId = Number(r.lastInsertRowid);
         // R2：建议轮次与其可复现输入在同一个 SQLite transaction 中签封，任何 manifest 失败都会回滚该轮次。
         runManifestService.createOn(db, {
@@ -419,7 +444,35 @@ export class DoeService {
     };
   }
 
-  private buildBounds(processCode: string): Record<string, [number, number]> {
+  private replaceFactorsOn(db: ReturnType<typeof getDatabase>, campaignId: number, factors: DoeCampaignFactorInput[]): void {
+    const seen = new Set<string>();
+    const insert = db.prepare(`INSERT INTO doe_campaign_factors (campaign_id, field_code, factor_type, low, high, levels_json, unit, fixed, constraint_json, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    db.prepare('DELETE FROM doe_campaign_factors WHERE campaign_id=?').run(campaignId);
+    factors.forEach((factor, index) => {
+      const code = String(factor.field_code || '').trim(); const type = factor.factor_type;
+      if (!code || seen.has(code) || !['continuous','integer','categorical'].includes(type)) throw new Error('DOE 因子字段或类型不合法');
+      seen.add(code);
+      const low = finiteNumber(factor.low); const high = finiteNumber(factor.high);
+      const levels = Array.isArray(factor.levels) ? factor.levels : [];
+      if (type === 'categorical' ? levels.length < 2 : low == null || high == null || high <= low) throw new Error(`DOE 因子 ${code} 的范围或水平不合法`);
+      insert.run(campaignId, code, type, low, high, levels.length ? JSON.stringify(levels) : null, factor.unit || null, factor.fixed ? 1 : 0, factor.constraint ? JSON.stringify(factor.constraint) : null, index);
+    });
+  }
+
+  private buildBounds(campaignId: number, processCode: string): Record<string, [number, number]> {
+    const configured = getDatabase().prepare(`SELECT field_code, factor_type, low, high, levels_json FROM doe_campaign_factors WHERE campaign_id=? AND fixed=0 ORDER BY sort_order,id`).all(campaignId) as Array<{field_code:string;factor_type:string;low:number|null;high:number|null;levels_json:string|null}>;
+    if (configured.length) {
+      const out: Record<string, [number, number]> = {};
+      for (const factor of configured) {
+        if (factor.factor_type === 'categorical') continue; // ML GPBO only consumes numeric factors; category levels are retained in the campaign design record.
+        if (factor.low != null && factor.high != null) out[factor.field_code] = [Number(factor.low), Number(factor.high)];
+      }
+      return out;
+    }
+    // 兼容历史战役：未显式确认因子时不再静默把所有字段当因子。
+    return {};
+    /* legacy fallback deliberately disabled by P5 */
+    /*
     const rows = getDatabase().prepare(`
       SELECT field_code, safe_range_min AS lo, safe_range_max AS hi
         FROM field_dictionary
@@ -432,6 +485,7 @@ export class DoeService {
     const out: Record<string, [number, number]> = {};
     for (const r of rows) out[r.field_code] = [Number(r.lo), Number(r.hi)];
     return out;
+    */
   }
 
   private buildLimits(): Record<string, [number, number]> {

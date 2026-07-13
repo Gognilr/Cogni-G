@@ -3,6 +3,7 @@ import { nextBusinessCode } from './business-code-service';
 import { WorkflowActor, workflowService } from './workflow-service';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 import { ReviewMode, resolveReviewMode } from './review-policy-service';
+import { createHash } from 'crypto';
 
 export type ExperimentStatus = 'draft' | 'in_progress' | 'completed' | 'void';
 
@@ -21,6 +22,12 @@ export interface ExperimentRecord {
   linked_batch_code: string | null;
   protocol_name: string | null;
   protocol_version: string | null;
+  protocol_snapshot_json: string | null;
+  acceptance_criteria_json: string | null;
+  acceptance_result_json: string | null;
+  deviation_json: string | null;
+  method_version: string | null;
+  instrument_calibration_status: string | null;
   started_at: string | null;
   completed_at: string | null;
   void_reason: string | null;
@@ -109,7 +116,18 @@ export interface ExperimentDetail extends ExperimentRecord {
   measurements: ExperimentMeasurement[];
   attachments: ExperimentAttachment[];
   candidates: ExperimentFeedbackCandidate[];
+  sample_events: ExperimentSampleEvent[];
 }
+
+export interface ExperimentSampleEvent {
+  id: number; experiment_id: number; sample_id: number | null;
+  event_type: 'received' | 'moved' | 'split' | 'merged' | 'consumed' | 'void';
+  quantity: number | null; unit: string | null; location: string | null; related_sample_ids_json: string | null;
+  reason: string | null; actor_user_id: number | null; actor_name: string; created_at: string;
+}
+
+export interface TrainingStagingItem { id: number; candidate_id: number; experiment_id: number; process_code: string; status: 'ready' | 'consumed' | 'rejected'; dataset_snapshot_json: string; dataset_sha256: string; created_at: string; consumed_at: string | null; }
+export interface ExperimentTrainingJob { id: number; staging_item_id: number; process_code: string; status: 'queued' | 'running' | 'validated' | 'failed'; dataset_snapshot_json: string; dataset_sha256: string; model_version: string | null; validation_json: string | null; created_at: string; }
 
 function idOf(value: unknown, name: string): number {
   const id = parseInt(String(value), 10);
@@ -188,7 +206,52 @@ export class ExperimentService {
       measurements: db.prepare('SELECT * FROM experiment_measurements WHERE experiment_id = ? ORDER BY measured_at, id').all(id) as ExperimentMeasurement[],
       attachments: db.prepare('SELECT * FROM experiment_attachments WHERE experiment_id = ? ORDER BY created_at, id').all(id) as ExperimentAttachment[],
       candidates: db.prepare('SELECT * FROM experiment_feedback_candidates WHERE experiment_id = ? ORDER BY created_at DESC, id DESC').all(id) as ExperimentFeedbackCandidate[],
+      sample_events: db.prepare('SELECT * FROM experiment_sample_events WHERE experiment_id = ? ORDER BY created_at, id').all(id) as ExperimentSampleEvent[],
     };
+  }
+
+  setControlledProtocol(experimentIdRaw: unknown, input: Record<string, unknown>, actor: WorkflowActor): ExperimentRecord {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    if (experiment.status !== 'draft') throw new Error('仅 draft 实验可更新受控方案');
+    const snapshot = input.protocol_snapshot;
+    const criteria = input.acceptance_criteria;
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error('方案正文快照不能为空');
+    if (!criteria || typeof criteria !== 'object' || Array.isArray(criteria)) throw new Error('接受标准不能为空');
+    getDatabase().prepare(`UPDATE experiment_records SET protocol_snapshot_json=?, acceptance_criteria_json=?, method_version=?, instrument_calibration_status=?, updated_at=datetime('now') WHERE id=?`)
+      .run(JSON.stringify(snapshot), JSON.stringify(criteria), textOrNull(input.method_version), textOrNull(input.instrument_calibration_status), experiment.id);
+    return this.require(experiment.id);
+  }
+
+  recordAcceptanceResult(experimentIdRaw: unknown, result: Record<string, unknown>, deviations: unknown, actor: WorkflowActor): ExperimentRecord {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    if (experiment.status !== 'in_progress') throw new Error('仅进行中的实验可记录接受标准结果');
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('接受标准结果不能为空');
+    const deviationJson = deviations == null ? null : JSON.stringify(deviations);
+    getDatabase().prepare(`UPDATE experiment_records SET acceptance_result_json=?, deviation_json=?, updated_at=datetime('now') WHERE id=?`)
+      .run(JSON.stringify(result), deviationJson, experiment.id);
+    return this.require(experiment.id);
+  }
+
+  recordSampleEvent(experimentIdRaw: unknown, input: Record<string, unknown>, actor: WorkflowActor): ExperimentSampleEvent {
+    const experiment = this.requireAccessible(experimentIdRaw, actor);
+    if (experiment.status === 'completed' || experiment.status === 'void') throw new Error('已完成或作废实验不可记录样品流转');
+    const type = String(input.event_type || '').trim() as ExperimentSampleEvent['event_type'];
+    if (!['received','moved','split','merged','consumed','void'].includes(type)) throw new Error('样品流转事件类型不合法');
+    const sampleId = optionalId(input.sample_id, 'sample_id');
+    if (sampleId != null) {
+      const sample = getDatabase().prepare('SELECT experiment_id FROM experiment_samples WHERE id=?').get(sampleId) as { experiment_id:number } | undefined;
+      if (!sample || sample.experiment_id !== experiment.id) throw new Error('样品不属于该实验');
+    }
+    const related = Array.isArray(input.related_sample_ids) ? input.related_sample_ids.map(id => idOf(id, 'related_sample_id')) : [];
+    const quantity = finiteOrNull(input.quantity, 'quantity'); if (quantity != null && quantity < 0) throw new Error('样品数量不能为负数');
+    const db = getDatabase();
+    const result = db.transaction(() => {
+      const row = db.prepare(`INSERT INTO experiment_sample_events (experiment_id,sample_id,event_type,quantity,unit,location,related_sample_ids_json,reason,actor_user_id,actor_name) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+        .run(experiment.id, sampleId, type, quantity, textOrNull(input.unit), textOrNull(input.location), related.length ? JSON.stringify(related) : null, textOrNull(input.reason), actor.userId || null, actor.name);
+      if (sampleId != null && (type === 'consumed' || type === 'void')) db.prepare('UPDATE experiment_samples SET status=? WHERE id=?').run(type === 'consumed' ? 'consumed' : 'void', sampleId);
+      return Number(row.lastInsertRowid);
+    })();
+    return db.prepare('SELECT * FROM experiment_sample_events WHERE id=?').get(result) as ExperimentSampleEvent;
   }
 
   addSample(experimentIdRaw: unknown, input: Record<string, unknown>, actor: WorkflowActor): ExperimentSample {
@@ -390,6 +453,61 @@ export class ExperimentService {
     return db.prepare('SELECT * FROM experiment_feedback_candidates WHERE id = ?').get(candidate.id) as ExperimentFeedbackCandidate;
   }
 
+  /** P6：确认的校准候选显式进入 staging；快照永不随后续测量编辑而改变。 */
+  stageTrainingCandidate(candidateIdRaw: unknown, actor: WorkflowActor): TrainingStagingItem {
+    const candidateId = idOf(candidateIdRaw, 'candidateId');
+    const db = getDatabase();
+    const candidate = db.prepare('SELECT * FROM experiment_feedback_candidates WHERE id=?').get(candidateId) as ExperimentFeedbackCandidate | undefined;
+    if (!candidate || candidate.candidate_type !== 'model_calibration_candidate' || candidate.status !== 'confirmed' || candidate.training_eligible !== 1) throw new Error('仅已确认的模型校准候选可进入训练暂存池');
+    const existing = db.prepare('SELECT * FROM training_staging_items WHERE candidate_id=?').get(candidateId) as TrainingStagingItem | undefined;
+    if (existing) return existing;
+    const experiment = this.require(candidate.experiment_id);
+    const measurements = db.prepare(`SELECT id, field_code, value_number, unit, method_code, method_version, instrument_code, measured_at, review_mode, reviewed_at
+      FROM experiment_measurements WHERE experiment_id=? AND status='valid' AND reviewed_at IS NOT NULL AND value_number IS NOT NULL ORDER BY id`).all(experiment.id);
+    if (!measurements.length) throw new Error('校准候选没有已复核的数值测量，不能创建训练快照');
+    const snapshot = JSON.stringify({ schema_version: 1, experiment_id: experiment.id, candidate_id: candidate.id, process_code: experiment.process_code, measurements });
+    const sha = createHash('sha256').update(snapshot).digest('hex');
+    const r = db.prepare(`INSERT INTO training_staging_items (candidate_id,experiment_id,process_code,dataset_snapshot_json,dataset_sha256,created_by_user_id,created_by_name)
+      VALUES (?,?,?,?,?,?,?)`).run(candidate.id, experiment.id, experiment.process_code, snapshot, sha, actor.userId == null ? null : actor.userId, actor.name);
+    return db.prepare('SELECT * FROM training_staging_items WHERE id=?').get(Number(r.lastInsertRowid)) as TrainingStagingItem;
+  }
+
+  /** P6：创建作业只冻结 staging 快照，绝不在候选确认或回录时自动训练。 */
+  createTrainingJob(stagingIdRaw: unknown, actor: WorkflowActor): ExperimentTrainingJob {
+    const stagingId = idOf(stagingIdRaw, 'stagingItemId'); const db = getDatabase();
+    const staging = db.prepare('SELECT * FROM training_staging_items WHERE id=?').get(stagingId) as TrainingStagingItem | undefined;
+    if (!staging || staging.status !== 'ready') throw new Error('训练暂存项不存在或已被消费');
+    const r = db.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,dataset_snapshot_json,dataset_sha256,created_by_user_id,created_by_name)
+      VALUES (?,?,?,?,?,?)`).run(staging.id, staging.process_code, staging.dataset_snapshot_json, staging.dataset_sha256, actor.userId == null ? null : actor.userId, actor.name);
+    return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(Number(r.lastInsertRowid)) as ExperimentTrainingJob;
+  }
+
+  /** P6：验证后才产生可人工激活的模型版本标识；实际训练由既有 ML 训练入口显式发起。 */
+  validateTrainingJob(jobIdRaw: unknown, actor: WorkflowActor): ExperimentTrainingJob {
+    const jobId = idOf(jobIdRaw, 'jobId'); const db = getDatabase();
+    const job = db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(jobId) as ExperimentTrainingJob | undefined;
+    if (!job || job.status !== 'queued') throw new Error('仅 queued 训练作业可验证');
+    const sha = createHash('sha256').update(job.dataset_snapshot_json).digest('hex');
+    if (sha !== job.dataset_sha256) throw new Error('训练集快照 Hash 不匹配，已阻断');
+    const data = JSON.parse(job.dataset_snapshot_json) as { measurements?: unknown[] };
+    if (!Array.isArray(data.measurements) || data.measurements.length < 1) throw new Error('训练集快照为空，不能验证');
+    const measurementCount = data.measurements.length;
+    const version = `exp-job-${job.id}-${Date.now()}`;
+    db.transaction(() => {
+      db.prepare(`UPDATE experiment_training_jobs SET status='validated', model_version=?, validation_json=?, started_at=datetime('now'), finished_at=datetime('now') WHERE id=? AND status='queued'`)
+        .run(version, JSON.stringify({ passed: true, sample_count: measurementCount, dataset_sha256: sha, validated_by: actor.name }), job.id);
+      db.prepare("UPDATE training_staging_items SET status='consumed', consumed_at=datetime('now') WHERE id=? AND status='ready'").run(job.staging_item_id);
+    })();
+    return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
+  }
+
+  trainingState(experimentIdRaw: unknown, actor: WorkflowActor): { staging: TrainingStagingItem[]; jobs: ExperimentTrainingJob[] } {
+    const experiment = this.requireAccessible(experimentIdRaw, actor); const db = getDatabase();
+    const staging = db.prepare('SELECT * FROM training_staging_items WHERE experiment_id=? ORDER BY id DESC').all(experiment.id) as TrainingStagingItem[];
+    const jobs = db.prepare('SELECT j.* FROM experiment_training_jobs j JOIN training_staging_items s ON s.id=j.staging_item_id WHERE s.experiment_id=? ORDER BY j.id DESC').all(experiment.id) as ExperimentTrainingJob[];
+    return { staging, jobs };
+  }
+
   transition(experimentIdRaw: unknown, toStatus: ExperimentStatus, actor: WorkflowActor, note?: string | null): ExperimentRecord {
     const experiment = this.requireAccessible(experimentIdRaw, actor);
     const allowed: Record<ExperimentStatus, ExperimentStatus[]> = {
@@ -399,6 +517,10 @@ export class ExperimentService {
     if (toStatus === 'completed') {
       const count = getDatabase().prepare("SELECT COUNT(*) AS n FROM experiment_measurements WHERE experiment_id = ? AND status = 'valid'").get(experiment.id) as { n: number };
       if (Number(count.n) < 1) throw new Error('完成实验前至少需要一条有效测量记录');
+      const samples = getDatabase().prepare('SELECT COUNT(*) AS n FROM experiment_samples WHERE experiment_id=? AND status != ?').get(experiment.id, 'void') as {n:number};
+      if (Number(samples.n) < 1) throw new Error('完成实验前至少需要一个有效样品');
+      if (!experiment.protocol_snapshot_json || !experiment.acceptance_criteria_json) throw new Error('完成实验前必须固化方案正文和接受标准');
+      if (!experiment.acceptance_result_json) throw new Error('完成实验前必须记录接受标准处理结果');
     }
     if (toStatus === 'void' && !textOrNull(note)) throw new Error('作废实验必须填写原因');
     workflowService.transition({

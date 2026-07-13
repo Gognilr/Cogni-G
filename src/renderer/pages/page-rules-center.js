@@ -1105,7 +1105,7 @@ function _exprDecompile(ast) {
 // 物理极值管理（industrial_limits）— 2026-06-09 从「保密与审计中心」迁入
 // 规范来源：深度执行版 §一.B.2 + §三.1 DimensionlessTransformer
 // 与工艺设计值（field_dictionary.safe_range）区别：此处为设备/物质的绝对物理上下界，
-// 用于 Double-Gatekeeper 拦截和 Buckingham π 无量纲化，本质上是物理约束表，与本中心的
+// 用于 Double-Gatekeeper 拦截和标准化无量纲映射，本质上是物理约束表，与本中心的
 // 约束规则（constraint_rules）同属"规则与约束"范畴，故并入本中心管理。
 // ============================================================
 
@@ -1129,7 +1129,7 @@ async function _renderIndustrialLimitsTab() {
     '<div class="page-container flex-col h-full">' +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-3 border-b">' + _rulesCenterTabBar() + '</div>' +
-    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('定义各字段的绝对物理安全极限，用于 Double-Gatekeeper 拦截和 Buckingham π 无量纲化。与工艺设计值区别：此处为设备/物质的绝对上下界，不可逾越。') + '</span></div>' +
+    '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('定义各字段的绝对物理安全极限，用于 Double-Gatekeeper 拦截和标准化无量纲映射。与工艺设计值区别：此处为设备/物质的绝对上下界，不可逾越。') + '</span></div>' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:10px">' +
       '<input class="gw-input" id="ilKeywordInput" style="width:200px" placeholder="' + t('搜索字段名/编码…') + '" value="' + escapeHtml(_ilKeyword) + '" ' +
         'oninput="clearTimeout(_ilFilterTimer);_ilFilterTimer=setTimeout(function(){_ilKeyword=document.getElementById(\'ilKeywordInput\').value;_ilPage=1;Promise.resolve(_loadIndustrialLimitsTable()).then(function(){var e=document.getElementById(\'ilKeywordInput\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">' +
@@ -1227,7 +1227,7 @@ async function _loadIndustrialLimitsTable() {
       '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage <= 1 ? 'disabled' : 'onclick="_ilPage--;_loadIndustrialLimitsTable()"') + '>' + t('上一页') + '</button>' +
       '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage >= ilTotalPages ? 'disabled' : 'onclick="_ilPage++;_loadIndustrialLimitsTable()"') + '>' + t('下一页') + '</button>' +
       '</div>' : '') +
-    '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('mean_v = (max+min)/2 · scale = (max-min)/2 — 即 Buckingham π 无量纲化的归一化基准，由规范书公式自动推导，无需手动录入') + '</p>';
+    '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('mean_v = (max+min)/2 · scale = (max-min)/2 — 标准化无量纲映射的归一化基准，由规范书公式自动推导，无需手动录入') + '</p>';
   } catch (e) {
     el.innerHTML = '<div class="error-state" style="padding:16px;color:var(--danger,#F43F5E)">' + t('加载失败：') + escapeHtml(e.message || '') + '</div>';
   }
@@ -1408,7 +1408,7 @@ window.submitIndustrialLimit = async function() {
 };
 
 window.deleteIndustrialLimit = function(paramCode) {
-  showConfirmModal(t('确定删除参数编码为 "{code}" 的物理极值记录？\n\n注意：删除后，依赖此记录的 Buckingham π 脱敏将回退为历史统计模式。', { code: paramCode }), async function() {
+  showConfirmModal(t('确定删除参数编码为 "{code}" 的物理极值记录？\n\n注意：删除后，依赖此记录的标准化无量纲映射将回退为历史统计模式。', { code: paramCode }), async function() {
     try {
       var res = await window.api.industrialLimits.delete(paramCode);
       if (res && res.ok === false) {

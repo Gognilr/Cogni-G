@@ -2276,7 +2276,7 @@ class TrainingEngine:
     def compute_drift_status(self, context: dict, error_stream=None) -> dict:
         """计算数据漂移状态（独立调用接口）。
 
-        W3-6 扩展：除特征分布 z-score（输入漂移）外，附带训练期 ADWIN 误差漂移结论
+        W3-6 扩展：除特征分布标准化新颖度（单点输入距离，非 PSI）外，附带训练期 ADWIN 误差漂移结论
         （error_drift，OOF 残差按行序检测）；调用方可选传 error_stream（按时间序的
         绝对误差数值数组，如执行反馈的 |预测-实际|）做实时误差漂移检测（live_error_drift）。
         """
@@ -2284,7 +2284,7 @@ class TrainingEngine:
             return {'ok': False, 'error': '尚未训练模型', 'drift': 'unknown'}
         try:
             row = _extract_feature_row(context)
-            scores = {}
+            novelty_scores = {}
             flags = {}
             for col in self._feature_cols:
                 ref = self._training_ref_stats.get(col)
@@ -2293,16 +2293,18 @@ class TrainingEngine:
                     continue
                 std = max(ref.get('std', 1.0), 1e-6)
                 z = abs(float(val) - ref.get('mean', 0.0)) / std
-                scores[col] = round(float(z), 3)
+                novelty_scores[col] = round(float(z), 3)
                 flags[col] = 'high' if z > 3 else ('medium' if z > 2 else 'low')
-            max_z = max(scores.values()) if scores else 0.0
+            max_z = max(novelty_scores.values()) if novelty_scores else 0.0
             result = {
                 'ok': True,
-                'psi_scores': scores,
-                'drift_flags': flags,
-                'overall_drift': 'high' if max_z > 3 else ('medium' if max_z > 2 else 'low'),
-                'high_drift_features': [k for k, v in flags.items() if v == 'high'],
-                'feature_count_checked': len(scores),
+                'metric': 'standardized_novelty',
+                'interpretation': 'single_point_relative_to_training_distribution',
+                'standardized_novelty_scores': novelty_scores,
+                'novelty_flags': flags,
+                'overall_novelty': 'high' if max_z > 3 else ('medium' if max_z > 2 else 'low'),
+                'high_novelty_features': [k for k, v in flags.items() if v == 'high'],
+                'feature_count_checked': len(novelty_scores),
             }
             # W3-6：训练期误差漂移结论（模型元数据随训练固化）
             if self._error_drift:

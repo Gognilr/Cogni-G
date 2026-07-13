@@ -58,6 +58,15 @@ export function registerDoeHandlers(ctx: IpcContext): void {
     }
   });
 
+  ipcMain.handle('doe:configureFactors', (_event, campaignId: unknown, factors: unknown, token?: string) => {
+    const licErr = requireDoeLicense(); if (licErr) return licErr;
+    const authErr = requireDoeToken(token); if (authErr) return authErr;
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid) || !Array.isArray(factors)) return ipcErr('INVALID_PARAM', '战役或因子参数不合法');
+    try { doeService.configureFactors(cid, factors as Parameters<typeof doeService.configureFactors>[1]); return ipcOk({ campaign_id: cid }); }
+    catch (e) { return ipcErr('CONFIGURE_FACTORS_FAILED', (e as Error).message); }
+  });
+
   ipcMain.handle('doe:suggestNext', async (_event, campaignId: unknown, acq?: unknown, topK?: unknown, token?: string) => {
     const licErr = requireDoeLicense();
     if (licErr) return licErr;

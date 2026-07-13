@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import crypto from 'crypto';
+import os from 'os';
+import { safeStorage } from 'electron';
 import { getDatabase } from '../main/database';
 import { stableContentSha256 } from './workflow-service';
 
@@ -37,12 +40,85 @@ export interface DecisionRunManifest {
   manifest_sha256: string;
   source_manifest_id: number | null;
   created_at: string;
+  snapshot?: DecisionRunSnapshot;
+}
+
+export interface DecisionRunSnapshot {
+  schema_version: number;
+  payload: Record<string, unknown>;
+  payload_sha256: string;
+  encryption_mode: string;
+  integrity_ok: boolean;
+  created_at: string;
 }
 
 function positiveId(value: unknown, name: string): number {
   const id = parseInt(String(value), 10);
   if (!Number.isFinite(id) || id <= 0) throw new Error(`${name} 必须是正整数`);
   return id;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const normalized: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) normalized[key] = canonicalize((value as Record<string, unknown>)[key]);
+    return normalized;
+  }
+  return value;
+}
+
+function stableJson(value: unknown): string { return JSON.stringify(canonicalize(value)); }
+
+/**
+ * R1 内容快照只在本机保存。优先使用 OS safeStorage；无桌面 keystore 的测试/降级环境
+ * 使用机器绑定 AES-GCM，绝不把 C 类字段或凭据原文直接写进 SQLite。
+ */
+function fallbackKey(): Buffer {
+  return crypto.createHash('sha256').update(`gongzhice-run-manifest-v1|${os.hostname()}|${os.userInfo().username || ''}`).digest();
+}
+
+function encryptLocal(value: string): { value: string; mode: 'safeStorage' | 'aes-gcm' } {
+  try {
+    if (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) {
+      return { value: `enc:${safeStorage.encryptString(value).toString('base64')}`, mode: 'safeStorage' };
+    }
+  } catch { /* Electron safeStorage may be absent during node tests. */ }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', fallbackKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return { value: `aes:${Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64')}`, mode: 'aes-gcm' };
+}
+
+function sensitiveCodes(db: Database.Database): Set<string> {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_classification'").get();
+  if (!exists) return new Set();
+  const rows = db.prepare("SELECT field_code FROM field_classification WHERE classification='C' AND (enabled IS NULL OR enabled=1)").all() as Array<{ field_code: string }>;
+  return new Set(rows.map(row => row.field_code));
+}
+
+function protectSensitive(value: unknown, protectedCodes: Set<string>, inheritedSensitive = false): { value: unknown; modes: Set<string> } {
+  const modes = new Set<string>();
+  if (Array.isArray(value)) {
+    const items = value.map(item => { const r = protectSensitive(item, protectedCodes, inheritedSensitive); r.modes.forEach(m => modes.add(m)); return r.value; });
+    return { value: items, modes };
+  }
+  if (!value || typeof value !== 'object') {
+    if (!inheritedSensitive || value === null || typeof value === 'boolean') return { value, modes };
+    const encrypted = encryptLocal(String(value)); modes.add(encrypted.mode);
+    return { value: { protected: true, value: encrypted.value }, modes };
+  }
+  const obj = value as Record<string, unknown>;
+  const code = typeof obj.field_code === 'string' ? obj.field_code : null;
+  const sensitiveObject = inheritedSensitive || (code !== null && protectedCodes.has(code));
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(obj).sort()) {
+    const credential = /(?:api_?key|password|secret|access_?token|refresh_?token)/i.test(key);
+    const protect = sensitiveObject && /(?:value|actual_value|value_number|value_text|raw_value|original_value)$/i.test(key);
+    const r = protectSensitive(obj[key], protectedCodes, credential || protect);
+    r.modes.forEach(m => modes.add(m)); out[key] = r.value;
+  }
+  return { value: out, modes };
 }
 
 /** 不可变运行清单：所有 hash 都基于递归键排序，不依赖调用方对象属性插入顺序。 */
@@ -68,7 +144,7 @@ export class RunManifestService {
       graph_sha256: input.graphSha256 || null,
       rule_set_sha256: input.ruleSet === undefined ? null : stableContentSha256(input.ruleSet),
       unit_set_sha256: input.unitSet === undefined ? null : stableContentSha256(input.unitSet),
-      settings_json: JSON.stringify(settings),
+      settings_json: stableJson(settings),
       algorithm_version: input.algorithmVersion || null,
       source_manifest_id: input.sourceManifestId == null ? null : positiveId(input.sourceManifestId, 'sourceManifestId'),
     };
@@ -82,18 +158,48 @@ export class RunManifestService {
     `).run(payload.entity_type, entityId, taskId, payload.input_snapshot_sha256, payload.model_version,
       payload.model_pool_sha256, payload.graph_snapshot_id, payload.graph_sha256, payload.rule_set_sha256,
       payload.unit_set_sha256, payload.settings_json, payload.algorithm_version, manifestSha, payload.source_manifest_id);
-    return Number(result.lastInsertRowid);
+    const manifestId = Number(result.lastInsertRowid);
+    const protectedPayload = protectSensitive({
+      schema_version: 1,
+      entity: { type: input.entityType, id: entityId, task_id: taskId, source_manifest_id: payload.source_manifest_id },
+      input: input.inputSnapshot,
+      context: {},
+      model: { version: payload.model_version, artifacts: input.modelPool === undefined ? [] : input.modelPool },
+      graph: { snapshot_id: payload.graph_snapshot_id, sha256: payload.graph_sha256 },
+      rules: input.ruleSet === undefined ? [] : input.ruleSet,
+      units: input.unitSet === undefined ? [] : input.unitSet,
+      settings,
+      algorithm: { name: input.algorithmVersion || null, version: input.algorithmVersion || null },
+    }, sensitiveCodes(db));
+    const snapshotJson = stableJson(protectedPayload.value);
+    const snapshotSha = crypto.createHash('sha256').update(snapshotJson).digest('hex');
+    const encryptionMode = protectedPayload.modes.size ? Array.from(protectedPayload.modes).sort().join('+') : 'none';
+    db.prepare(`INSERT INTO decision_run_snapshots (manifest_id, schema_version, payload_json, payload_sha256, encryption_mode)
+      VALUES (?, 1, ?, ?, ?)`)
+      .run(manifestId, snapshotJson, snapshotSha, encryptionMode);
+    return manifestId;
   }
 
   get(entityType: ManifestEntityType, entityIdRaw: unknown): DecisionRunManifest | null {
     const entityId = positiveId(entityIdRaw, 'entityId');
-    return (getDatabase().prepare('SELECT * FROM decision_run_manifests WHERE entity_type = ? AND entity_id = ?')
+    const item = (getDatabase().prepare('SELECT * FROM decision_run_manifests WHERE entity_type = ? AND entity_id = ?')
       .get(entityType, entityId) as DecisionRunManifest | undefined) || null;
+    return item ? this.attachSnapshot(getDatabase(), item) : null;
   }
 
   getById(idRaw: unknown): DecisionRunManifest | null {
     const id = positiveId(idRaw, 'manifestId');
-    return (getDatabase().prepare('SELECT * FROM decision_run_manifests WHERE id = ?').get(id) as DecisionRunManifest | undefined) || null;
+    const item = (getDatabase().prepare('SELECT * FROM decision_run_manifests WHERE id = ?').get(id) as DecisionRunManifest | undefined) || null;
+    return item ? this.attachSnapshot(getDatabase(), item) : null;
+  }
+
+  private attachSnapshot(db: Database.Database, item: DecisionRunManifest): DecisionRunManifest {
+    const row = db.prepare('SELECT schema_version, payload_json, payload_sha256, encryption_mode, created_at FROM decision_run_snapshots WHERE manifest_id=?').get(item.id) as { schema_version: number; payload_json: string; payload_sha256: string; encryption_mode: string; created_at: string } | undefined;
+    if (!row) return item; // v23 历史清单在 R2 明示为仅摘要，绝不伪造快照。
+    let payload: Record<string, unknown> = {};
+    try { payload = JSON.parse(row.payload_json) as Record<string, unknown>; } catch { /* integrity below marks it invalid */ }
+    const integrityOk = crypto.createHash('sha256').update(row.payload_json).digest('hex') === row.payload_sha256;
+    return { ...item, snapshot: { schema_version: row.schema_version, payload, payload_sha256: row.payload_sha256, encryption_mode: row.encryption_mode, integrity_ok: integrityOk, created_at: row.created_at } };
   }
 
   compare(manifestIdRaw: unknown, current: Omit<RunManifestInput, 'entityType' | 'entityId'>): Record<string, { stored: string | null; current: string | null; changed: boolean }> {

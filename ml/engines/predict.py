@@ -100,8 +100,8 @@ class PredictionEngine:
                 'residual_correction': residual_correction,
             })
         anomalies = self._detect_anomalies(context)
-        # PSI 漂移检测
-        psi_info = self._compute_psi(context)
+        # 单点标准化新颖度检测（非 PSI；PSI 需要两个样本窗口）
+        standardized_novelty_info = self._compute_standardized_novelty(context)
         shap_values = self._compute_real_shap(context, list(raw_predictions.keys()))
         if not shap_values:
             shap_values = [
@@ -120,7 +120,8 @@ class PredictionEngine:
         return {
             'prediction_json': json.dumps(
                 {'predictions': predictions, 'source': 'xgboost',
-                 'psi_info': psi_info, 'ood_status': ood_status, 'ood_score': ood_score,
+                 'standardized_novelty_info': standardized_novelty_info,
+                 'ood_status': ood_status, 'ood_score': ood_score,
                  'confidence_score': confidence_score,
                  'trust_score': trust_result['trust_score'],                  # ADV-1: 5 维综合
                  'trust_score_breakdown': trust_result['breakdown'],          # ADV-1: 各维度明细
@@ -208,13 +209,13 @@ class PredictionEngine:
         predictions: list,
     ) -> float:
         """
-        ADV-1 维度4: Physics Align Score（物理合规度）
+        ADV-1 维度4: Training-domain Alignment Score（训练域一致性）
 
-        计算预测目标值是否在训练集观测范围内（ ±σ 归一化距离）：
-        - |z| ≤ 1: 1.0 — 在1σ以内，预测物理合理
-        - 1 < |z| ≤ 2: 0.7 — 在2σ以内，边界合理
-        - 2 < |z| ≤ 3: 0.4 — 在3σ以内，偏差较大
-        - |z| > 3: 0.1 — 极值区域，物理合规存疑
+        计算预测目标值是否在训练集观测范围内（ ±σ 标准化距离）：
+        - |z| ≤ 1: 1.0 — 训练域中心附近
+        - 1 < |z| ≤ 2: 0.7 — 训练域边界附近
+        - 2 < |z| ≤ 3: 0.4 — 接近或超过训练域
+        - |z| > 3: 0.1 — 训练域外极值区域
         若无训练参考统计则返回 0.7（中立值）。
         """
         ref_stats = self._training._training_ref_stats
@@ -260,9 +261,9 @@ class PredictionEngine:
         ood_score,
     ) -> float:
         """
-        ADV-1 维度5: Feedback Accumulation Score（反馈样本密度）
+        ADV-1 维度5: Sample Support Score（样本支持度）
 
-        使用 OOD 检测分数和样本量综合估计当前工况附近的样本密度：
+        使用 OOD 检测分数和样本量代理估计当前工况的样本支持度：
         - OOD score 越高（越靠近训练分布核心），说明该区域样本密集
         - 绝对样本量补偿：小样本即使 in_dist 也降分
 
@@ -308,8 +309,8 @@ class PredictionEngine:
           D1 OOD 适配度        (w=0.25)
           D2 预测区间收紧度     (w=0.25)
           D3 SHAP 集中度        (w=0.20)
-          D4 物理合规度         (w=0.15)
-          D5 反馈样本密度       (w=0.15)
+          D4 训练域一致性        (w=0.15)
+          D5 样本支持度          (w=0.15)
 
         加权几何平均：
           log(T) = Σ wᵢ × log(max(0.01, Dᵢ))
@@ -360,10 +361,12 @@ class PredictionEngine:
         except Exception:
             d3 = 0.5
 
-        # D4: 物理合规度
+        # D4: 训练域一致性。当前实现仅比较预测值与训练分布，
+        # 尚未接入守恒、工业极限或表达式规则，不能称为物理一致性。
         d4 = self._compute_physics_align_score(predictions)
 
-        # D5: 反馈样本密度
+        # D5: 样本支持度。当前实现使用 OOD 与总样本量代理，
+        # 尚未按相邻工况的闭环反馈密度计算。
         d5 = self._compute_feedback_accumulation_score(ood_status, ood_score)
 
         # 加权几何平均
@@ -378,13 +381,18 @@ class PredictionEngine:
                 'd1_ood': round(d1, 4),
                 'd2_interval': round(d2, 4),
                 'd3_shap': round(d3, 4),
-                'd4_physics': round(d4, 4),
-                'd5_feedback': round(d5, 4),
+                'd4_training_domain': round(d4, 4),
+                'd5_sample_support': round(d5, 4),
             }
         }
 
-    def _compute_psi(self, context: dict) -> dict:
-        """计算当前上下文特征与训练集的 PSI 漂移指标"""
+    def _compute_standardized_novelty(self, context: dict) -> dict:
+        """计算单点相对训练分布的标准化新颖度，而非 PSI。
+
+        PSI 需要基准窗口和当前窗口的分箱频率，单个预测点不具备该
+        样本基础。因此这里明确输出 standardized_novelty_info；保留方法
+        名仅避免扩大内部调用改动范围。
+        """
         te = self._training
         if not te._training_ref_stats or not te._feature_cols:
             return {}
@@ -392,7 +400,7 @@ class PredictionEngine:
             row = _extract_feature_row(context)
 
             high_drift = []
-            psi_scores = {}
+            novelty_scores = {}
             for col in te._feature_cols:
                 ref = te._training_ref_stats.get(col)
                 val = row.get(col)
@@ -400,17 +408,19 @@ class PredictionEngine:
                     continue
                 std = max(ref.get('std', 1.0), 1e-6)
                 z = abs(float(val) - ref.get('mean', 0.0)) / std
-                psi_scores[col] = round(float(z), 3)
+                novelty_scores[col] = round(float(z), 3)
                 if z > 2.5:
                     high_drift.append(col)
 
-            if not psi_scores:
+            if not novelty_scores:
                 return {}
-            max_z = max(psi_scores.values())
+            max_z = max(novelty_scores.values())
             return {
-                'overall_drift': 'high' if max_z > 3 else ('medium' if max_z > 2 else 'low'),
-                'high_drift_features': high_drift,
-                'max_z_score': round(max_z, 3),
+                'metric': 'standardized_novelty',
+                'interpretation': 'single_point_relative_to_training_distribution',
+                'overall_novelty': 'high' if max_z > 3 else ('medium' if max_z > 2 else 'low'),
+                'high_novelty_features': high_drift,
+                'max_standardized_distance': round(max_z, 3),
             }
         except Exception:
             return {}

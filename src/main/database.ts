@@ -160,13 +160,13 @@ function _restoreFromSnapshot(dbPath: string): void {
       fs.copyFileSync(newest, dbPath);
       log.warn(`[DB-Guard] ⚠ 检测到主库损坏，已自动回滚到最近健康快照 ${path.basename(newest)}；损坏库封存为 *.corrupt-${ts}`);
     } catch (e) {
-      log.error(`[DB-Guard] 从快照恢复失败: ${(e as Error).message}`);
+      throw new MigrationError(`[DB-Guard] 从健康快照恢复失败，业务启动已阻断: ${(e as Error).message}`, e);
     }
   } else {
-    log.error(`[DB-Guard] ⚠ 主库损坏且无可用快照，已封存为 *.corrupt-${ts}，将以全新库启动（请用历史备份或联系支持人工恢复）`);
+    throw new MigrationError(`[DB-Guard] 主库损坏且无健康快照；原库已封存为 *.corrupt-${ts}，请从备份恢复或使用只读诊断，业务启动已阻断`);
   }
 }
-/** 开主库前调用：健康→快照；损坏→回滚。任何异常都不得阻断启动。 */
+/** 开主库前调用：健康→快照；损坏→回滚；无健康快照必须 fail-closed。 */
 function guardDatabaseHealth(dbPath: string): void {
   try {
     if (!fs.existsSync(dbPath)) return; // 全新安装，无库可检
@@ -184,7 +184,8 @@ function guardDatabaseHealth(dbPath: string): void {
     if (healthy) _takeRollingSnapshot(dbPath);
     else _restoreFromSnapshot(dbPath);
   } catch (e) {
-    log.warn(`[DB-Guard] 自检流程异常（跳过，不阻断启动）: ${(e as Error).message}`);
+    if (e instanceof MigrationError) throw e;
+    throw new MigrationError(`[DB-Guard] 主库健康检查失败，拒绝以未知状态启动：${(e as Error).message}`, e);
   }
 }
 
@@ -250,18 +251,7 @@ export function initDatabase(dbPath?: string): Database.Database {
       try { if (db) db.close(); } catch { /* ignore */ }
       throw err;
     }
-    log.error(`Failed to init database at ${resolvedPath}: ${err}`);
-    const fallbackPath = path.join(process.cwd(), 'chemical-decision.db');
-    if (fallbackPath !== resolvedPath) {
-      log.info(`Trying fallback path: ${fallbackPath}`);
-      db = new Database(fallbackPath);
-      db.pragma('journal_mode = WAL');
-      db.pragma('foreign_keys = ON');
-      db.pragma('cache_size = -64000');
-      db.pragma('synchronous = NORMAL');
-      createAllTables(db);
-      return db;
-    }
+    log.error(`Failed to init database at ${resolvedPath}; fail-closed，未创建替代业务库: ${err}`);
     throw err;
   }
 }

@@ -442,7 +442,7 @@ function _scaleupRenderDetail(detail, canManage) {
       '<span class="gw-tag">' + escapeHtml(t('单机·非实时')) + '</span>' +
       '<span style="flex:1"></span>' +
       gwTabs({ tabs: tabs, active: _scaleupTab, onSelect: 'scaleupSwitchTab' }) +
-      (canManage ? '<button class="gw-btn-outline" onclick="scaleupDeleteProject(' + detail.id + ')">' + icon('trash', { size: 14 }) + ' ' + t('删除') + '</button>' : '') +
+      (canManage ? '<button class="gw-btn-outline" onclick="scaleupDeleteProject(' + detail.id + ')">' + icon('archive', { size: 14 }) + ' ' + t('归档或删除草稿') + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4">' +
       (_scaleupTab === 'dashboard' ? _scaleupRenderDashboard(detail)
@@ -960,7 +960,7 @@ window.scaleupShowActualsModal = function(runId) {
       '<table class="data-table" style="width:100%"><thead><tr>' +
         '<th>' + t('目标字段') + '</th><th>' + t('预测均值±CI') + '</th><th>' + t('实测值') + '</th><th>' + t('测定日期') + '</th>' +
       '</tr></thead><tbody id="suActualsBody">' + rows + '</tbody></table>' +
-    '</div>';
+    '</div><div class="form-group" style="margin-top:10px"><label class="form-label">' + t('回录来源') + '</label><select id="suActualSource" class="gw-select"><option value="manual_entry">' + t('手工录入') + '</option></select><textarea id="suActualReason" class="form-textarea" placeholder="' + escapeHtml(t('手工录入原因（必填）')) + '"></textarea></div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" id="suActualsSaveBtn" onclick="scaleupSaveActuals(' + runId + ')">' + t('保存') + '</button>';
   showModal(t('回录实测值') + ' #' + runId, body, footer);
@@ -1001,6 +1001,8 @@ window.scaleupSaveActuals = async function(runId) {
     if (!isFinite(n)) return;
     var entry = { value: n };
     if (dateInp && dateInp.value) entry.measured_at = dateInp.value;
+    entry.source_type = (document.getElementById('suActualSource') || {}).value || 'manual_entry';
+    entry.source_reason = (document.getElementById('suActualReason') || {}).value || '';
     actuals[fc] = entry;
   });
   if (!Object.keys(actuals).length) { showToast(t('请至少填写 1 个目标的实测值'), 'error'); return; }
@@ -1698,21 +1700,28 @@ window.scaleupCreateProject = async function() {
 };
 
 window.scaleupShowLevelModal = async function(level) {
+  // P3：编辑不是新建空表单。读取当前档案并预填，避免用户无意清空工艺、规模或工况说明。
+  var existing = ((_scaleupDetailCache || {}).levels || {})[level] || null;
+  var oldBasis = {};
+  try { oldBasis = existing && existing.scale_basis_json ? JSON.parse(existing.scale_basis_json) : {}; } catch (e) { oldBasis = {}; }
+  var oldProcess = existing && existing.process_code ? String(existing.process_code) : '';
+  var oldNote = existing && existing.dataset_note ? String(existing.dataset_note) : '';
   var processes = [];
   try { processes = _scaleupUnwrap(await window.api.graph.listProcesses()) || []; } catch (e) { processes = []; }
   var opts = '<option value="">' + t('不绑定') + '</option>' + processes.map(function(p) {
-    return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + escapeHtml(p.process_code)) + '</option>';
+    var code = String(p.process_code || '');
+    return '<option value="' + escapeHtml(code) + '"' + (code === oldProcess ? ' selected' : '') + '>' + escapeHtml((p.process_name || code) + ' · ' + code) + '</option>';
   }).join('');
   var label = SCALEUP_LEVELS.find(function(x) { return x.key === level; });
   var body = '<div class="form-group"><label class="form-label">' + t('工艺搜索') + '</label><input id="suProcessSearch" class="form-input" type="text" placeholder="' + escapeHtml(t('输入关键词过滤')) + '" oninput="scaleupFilterProcess(this.value)"></div>' +
     '<div class="form-group"><label class="form-label">' + t('绑定工艺') + '</label><select id="suProcess" class="gw-select" style="width:100%">' + opts + '</select></div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-      '<div class="form-group"><label class="form-label">' + t('容积') + ' m3</label><input id="suVolume" class="form-input" type="number" step="0.0001"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('处理量') + ' t/h</label><input id="suThroughput" class="form-input" type="number" step="0.0001"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('几何比') + '</label><input id="suGeom" class="form-input" type="number" step="0.0001"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('批量') + ' kg</label><input id="suBatch" class="form-input" type="number" step="0.0001"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('容积') + ' m3</label><input id="suVolume" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.volume_m3 == null ? '' : String(oldBasis.volume_m3)) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('处理量') + ' t/h</label><input id="suThroughput" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.throughput_tph == null ? '' : String(oldBasis.throughput_tph)) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('几何比') + '</label><input id="suGeom" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.geom_ratio == null ? '' : String(oldBasis.geom_ratio)) + '"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('批量') + ' kg</label><input id="suBatch" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.batch_size_kg == null ? '' : String(oldBasis.batch_size_kg)) + '"></div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('数据状态') + '</label><textarea id="suNote" class="form-textarea" placeholder="' + escapeHtml(t('例如：已导入 2026Q2 稳态样本')) + '"></textarea></div>';
+    '<div class="form-group"><label class="form-label">' + t('数据状态') + '</label><textarea id="suNote" class="form-textarea" placeholder="' + escapeHtml(t('例如：已导入 2026Q2 稳态样本')) + '">' + escapeHtml(oldNote) + '</textarea></div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" onclick="scaleupSaveLevel(\'' + gwOnArg(level) + '\')">' + t('保存') + '</button>';
   showModal(t('维护') + ' ' + t(label ? label.label : level) + ' ' + t('档案'), body, footer);
@@ -1853,11 +1862,12 @@ window.openScaleupWithProcess = function(processCode) {
 };
 
 window.scaleupDeleteProject = function(id) {
-  showConfirmModal(t('确定删除该放大项目吗？其三级档案和推演记录会一并删除。'), async function() {
+  showConfirmModal(t('无事实记录的活动草稿将删除；已有推演、实验或运行清单的项目将转为归档并保留证据。'), async function() {
     var tok = await ensureScaleupToken();
     if (!tok) return;
     var res = await window.api.scaleup.deleteProject(id, tok);
     if (!_scaleupUnwrap(res)) { showToast(_scaleupErr(res, t('删除失败')), 'error'); return; }
+    if (res && res.data && res.data.archived) showToast(t('项目含事实证据，已转为归档'), 'success');
     _scaleupProjectId = null;
     closeModal();
     showToast(t('删除成功'), 'success');

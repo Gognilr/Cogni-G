@@ -1,4 +1,4 @@
-import { getDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';
+import { getDatabase, getArchiveDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash } from '../main/database';
 import { AuditLog, ExternalCallAudit, DesensitizationRule, DesensitizationStrategyTemplate, TaskFieldMapping } from '../shared/types';
 import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCategory, TaskType } from '../shared/enums';
 
@@ -8,6 +8,15 @@ import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCa
 const VALID_ACTIVATION_TASK_TYPES: ReadonlySet<string> = new Set<string>([...Object.values(TaskType), 'global']);
 
 export class AuditRepository {
+  /** F4：旧归档缺链字段时只出具只读迁移报告，绝不重写或伪造历史哈希。 */
+  getArchiveVerificationReport(): { status: 'verifiable' | 'legacy_unverifiable'; archived_total: number; missing_chain_fields: number } {
+    const row = getArchiveDatabase().prepare(`SELECT COUNT(*) AS total,
+      SUM(CASE WHEN prev_hash IS NULL OR entry_hash IS NULL THEN 1 ELSE 0 END) AS missing
+      FROM archived_audit_logs`).get() as { total: number; missing: number | null };
+    const missing = Number(row.missing || 0);
+    return { status: missing > 0 ? 'legacy_unverifiable' : 'verifiable', archived_total: Number(row.total || 0), missing_chain_fields: missing };
+  }
+
   writeAuditLog(params: {
     action_code: AuditActionCode | string;
     action_target_type: string;
@@ -53,30 +62,39 @@ export class AuditRepository {
   }
 
   /** H2：全链校验，返回首个断裂点（正常则 first_broken_id = null） */
-  verifyChain(): { ok: boolean; first_broken_id: number | null; total: number; verified: number } {
+  verifyChain(): { ok: boolean; first_broken_id: number | null; total: number; verified: number; legacy_unverifiable?: number } {
     const db = getDatabase();
+    const archiveRows = getArchiveDatabase().prepare(
+      'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM archived_audit_logs ORDER BY id ASC'
+    ).all() as AuditLog[];
     const rows = db.prepare(
       'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id ASC'
     ).all() as AuditLog[];
-
     let prevHash = AUDIT_CHAIN_GENESIS;
     let verified = 0;
+    for (const row of archiveRows) {
+      if (!row.prev_hash || !row.entry_hash) return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified, legacy_unverifiable: archiveRows.length - verified };
+      if (row.prev_hash !== prevHash) return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
+      const expected = computeAuditEntryHash(prevHash, row.id, row.action_code, row.action_target_type, row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at);
+      if (row.entry_hash !== expected) return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
+      prevHash = row.entry_hash; verified++;
+    }
     for (const row of rows) {
       // prev_hash 字段本身也需要一致
       if (row.prev_hash !== prevHash) {
-        return { ok: false, first_broken_id: row.id, total: rows.length, verified };
+        return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
       }
       const expected = computeAuditEntryHash(
         prevHash, row.id, row.action_code, row.action_target_type,
         row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at,
       );
       if (row.entry_hash !== expected) {
-        return { ok: false, first_broken_id: row.id, total: rows.length, verified };
+        return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
       }
       prevHash = row.entry_hash as string;
       verified++;
     }
-    return { ok: true, first_broken_id: null, total: rows.length, verified };
+    return { ok: true, first_broken_id: null, total: archiveRows.length + rows.length, verified };
   }
 
   listAuditLogsByTask(taskId: number): AuditLog[] {

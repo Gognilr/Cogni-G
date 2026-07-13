@@ -262,6 +262,7 @@ function _renderSopList() {
         '<td>' + escapeHtml(reviewLabel) + '</td><td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
         '<button class="gw-btn" onclick="caseExportSop(' + s.id + ')">' + t('导出 Word') + '</button> ' +
         (s.status === 'draft' ? '<button class="gw-btn" onclick="caseIssueSop(' + s.id + ')">' + t('签发') + '</button> ' : '') +
+        (s.status === 'issued' ? '<button class="gw-btn" onclick="caseCreateSopRevision(' + s.id + ')">' + t('创建修订版本') + '</button> ' : '') +
         '<button class="gw-btn" onclick="caseSopToggleEnvelope(' + s.id + ')">' + t('包络带') + '</button>' +
         '</td></tr>' +
         '<tr id="sopEnvRow-' + s.id + '" style="display:none"><td colspan="5" style="padding:0"><div id="sopEnvBody-' + s.id + '" style="padding:8px 12px;background:var(--surface-hover)"></div></td></tr>';
@@ -326,6 +327,16 @@ window.caseIssueSop = async function(id) {
   var r = await window.api.sop.issue(parseInt(String(id), 10), token);
   if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 签发失败'), 'error'); return; }
   showToast(t('SOP 已签发'), 'success');
+  _caseLoadSops();
+};
+
+// R4：已签发 SOP 只读；编辑必须先派生新的草稿修订，绝不原地覆盖签发事实。
+window.caseCreateSopRevision = async function(id) {
+  var token = await _caseRequestToken('sop.edit', t('创建 SOP 修订版本会派生新的草稿，请输入密码确认'));
+  if (!token) return;
+  var r = await window.api.sop.createRevision(parseInt(String(id), 10), token);
+  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('创建 SOP 修订版本失败'), 'error'); return; }
+  showToast(t('已创建 SOP 修订草稿，原签发版本保持只读'), 'success');
   _caseLoadSops();
 };
 

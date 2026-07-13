@@ -49,6 +49,7 @@ app.whenReady().then(async () => {
   let dbMod,TaskStatus,taskRepo,processRepo,auditRepo,recommendRepo,
       ruleRepo,settingsRepo,graphRepo,stateMachine,graphRag,
       archiveSvc,licenseSvc,mlBridge,limitsRepo,promptRepo,packSvc;
+  let runManifestSvc;
 
   load('database',    ()=>{ dbMod        = require(path.join(R,'dist/main/database')); });
   load('enums',       ()=>{ ({TaskStatus}= require(path.join(R,'dist/shared/enums'))); });
@@ -67,6 +68,7 @@ app.whenReady().then(async () => {
   load('licenseSvc',  ()=>{ ({licenseService:licenseSvc}              = require(path.join(R,'dist/services/license-service'))); });
   load('mlBridge',    ()=>{ ({mlBridgeService:mlBridge}               = require(path.join(R,'dist/services/ml-bridge-service'))); });
   load('packSvc',     ()=>{ packSvc                                   = require(path.join(R,'dist/services/industry-pack-service')); });
+  load('runManifestSvc', ()=>{ ({runManifestService:runManifestSvc}  = require(path.join(R,'dist/services/run-manifest-service'))); });
 
   // 初始化数据库（显式传路径，绕过 app.setPath 在 whenReady 后失效的问题）
   let db;
@@ -97,6 +99,27 @@ app.whenReady().then(async () => {
   for(const tbl of CORE_TABLES) await t(`核心表 ${tbl}`,()=>assert(existingTables.has(tbl),`表 ${tbl} 不存在`));
   for(const tbl of OPTIONAL_TABLES){ if(existingTables.has(tbl)) ok(`可选表 ${tbl} ✓`); }
   console.log(`       ${C.gray}└─ 共 ${existingTables.size} 张表${C.reset}`);
+
+  // ══ S1-R1 运行内容快照 ═══════════════════════════════════════════════════
+  section('S1-R1 V5.6 R1 运行清单内容快照');
+  if(!db || !runManifestSvc){ skip('R1 依赖缺失'); }
+  else {
+    const r1Stamp='R1_'+Date.now();
+    await t('R1-1 v26 快照表随迁移创建', ()=>assert(existingTables.has('decision_run_snapshots'),'decision_run_snapshots 不存在'));
+    await t('R1-2 规范化快照保存完整分组且哈希可复算', ()=>{
+      db.prepare("INSERT OR REPLACE INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, updated_at, enabled) VALUES (?, 'process', 'C', 0, 0, 'test', datetime('now'), 1)").run(r1Stamp+'_secret');
+      const manifestId=runManifestSvc.createOn(db, { entityType:'whatif_snapshot', entityId:999001, inputSnapshot:{ b:2, a:1, field_code:r1Stamp+'_secret', actual_value:88.6 }, modelVersion:'m1', modelPool:{z:1}, graphSha256:'g1', ruleSet:[{id:'r1'}], unitSet:[{unit:'C'}], settings:{z:2,a:1}, algorithmVersion:'algo-1' });
+      const row=db.prepare('SELECT payload_json,payload_sha256,encryption_mode FROM decision_run_snapshots WHERE manifest_id=?').get(manifestId);
+      assert(row,'快照应与 manifest 同事务写入');
+      assertEq(crypto.createHash('sha256').update(row.payload_json).digest('hex'),row.payload_sha256,'持久化 JSON hash 必须一致');
+      const payload=JSON.parse(row.payload_json);
+      ['input','context','model','graph','rules','units','settings','algorithm'].forEach(k=>assert(Object.prototype.hasOwnProperty.call(payload,k),'缺少 payload 分组 '+k));
+      assert(!row.payload_json.includes('88.6'),'C 类原值不得明文落库');
+      assert(row.encryption_mode!=='none','C 类值应启用本机加密');
+      const item=runManifestSvc.getById(manifestId);
+      assert(item.snapshot && item.snapshot.integrity_ok,'读取必须复核快照内容 hash');
+    });
+  }
 
   // ══ S2 系统设置 ══════════════════════════════════════════════════════════
   section('S2  系统设置 Repository');
@@ -337,6 +360,15 @@ app.whenReady().then(async () => {
       assertEq(s.archiveCutoffDays,90);
     });
     await t('archiveOldAuditLogs(新库=0)',()=>assertEq(archiveSvc.archiveOldAuditLogs().archived,0));
+    await t('V5.6-F4 审计归档保留链字段且只搬迁连续 id 前缀',()=>{
+      const archiveSrc = fs.readFileSync(path.join(R,'src/services/archive-maintenance-service.ts'),'utf8');
+      const repoSrc = fs.readFileSync(path.join(R,'src/repositories/audit-repository.ts'),'utf8');
+      assert(archiveSrc.includes('action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash'), '归档 INSERT 必须保留完整链字段');
+      assert(archiveSrc.includes('audit_archive_anchors'), '删除前必须写跨库锚点');
+      assert(archiveSrc.includes('ORDER BY id ASC LIMIT 5000'), '归档必须按哈希链 id 顺序处理');
+      assert(repoSrc.includes('getArchiveDatabase().prepare'), 'verifyChain 必须联合读取 archive.db');
+      assert(repoSrc.includes("'legacy_unverifiable'"), '旧归档只能生成 legacy_unverifiable 报告，不得伪造链');
+    });
     await t('checkWalSize 不抛错',       ()=>{ archiveSvc.checkWalSize(); assert(true); });
     await t('checkAndVacuumIfNeeded',   ()=>{ archiveSvc.checkAndVacuumIfNeeded(); assert(true); });
   }
@@ -5164,17 +5196,21 @@ app.whenReady().then(async () => {
         assertEq(listed.level_count, 3, '项目列表 level_count 应按三级档案去重计数');
       });
 
-      await t('S80-3 deleteProject：删除项目时级联清理 levels/runs', () => {
+      await t('S80-3 F7：仅无事实草稿可删除；有 run 的项目必须归档保留证据', () => {
         zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood) VALUES (?, ?, ?, ?, ?, ?)')
           .run(project80.id, 'lab', 'pilot', 10, JSON.stringify({ s80_y: { mean: 1, ci_low: 0, ci_high: 2 } }), 0);
         const del = scaleupSvc80.deleteProject(project80.id);
-        assertEq(del.deleted, true, '应返回 deleted=true');
+        assertEq(del.archived, true, '有 run 的项目必须转归档');
         const projectLeft = zdb.prepare('SELECT COUNT(*) AS n FROM scaleup_projects WHERE id=?').get(project80.id).n;
         const levelLeft = zdb.prepare('SELECT COUNT(*) AS n FROM scaleup_levels WHERE project_id=?').get(project80.id).n;
         const runLeft = zdb.prepare('SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id=?').get(project80.id).n;
-        assertEq(projectLeft, 0, '项目应删除');
-        assertEq(levelLeft, 0, '三级档案应级联删除');
-        assertEq(runLeft, 0, '推演记录应级联删除');
+        assertEq(projectLeft, 1, '项目事实应保留');
+        assertEq(levelLeft, 3, '三级档案应保留');
+        assertEq(runLeft, 1, '推演记录应保留');
+        assertEq(zdb.prepare('SELECT status FROM scaleup_projects WHERE id=?').get(project80.id).status, 'archived', '项目应归档');
+        const empty = scaleupSvc80.createProject({ name: 'S80空草稿' });
+        const emptyDel = scaleupSvc80.deleteProject(empty.id);
+        assertEq(emptyDel.deleted, true, '无事实 active 草稿仍允许物理删除');
       });
     }
   }
@@ -5209,7 +5245,7 @@ app.whenReady().then(async () => {
       }
       // from 级任务（四层链带两个特征值）
       const tk81 = taskRepo.createTask({ task_name: 'S81放大', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'scaleup' });
-      zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk81.id);
+      zdb.prepare("UPDATE analysis_tasks SET process_code=?, task_status='result_generated', analysis_completed_at=datetime('now') WHERE id=?").run(PC, tk81.id);
       const da81 = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk81.id, 'S81A', 'S81装置区', 0);
       const sg81 = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk81.id, da81.lastInsertRowid, 'S81S', 'S81工段', 0);
       const un81 = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk81.id, sg81.lastInsertRowid, 'S81U', 'S81单元', 'reactor', 0);
@@ -5237,8 +5273,21 @@ app.whenReady().then(async () => {
         assertNotNull(row, '推演记录应落库');
         const pj = JSON.parse(row.predict_json);
         assert(pj.s81_y && typeof pj.s81_y.ci_low === 'number' && typeof pj.s81_y.ci_high === 'number', '落库 predict_json 必须含 CI');
+        const snap = JSON.parse(row.run_snapshot_json);
+        assertEq(snap.schema_version, 1, 'P3 run 应固化版本化上下文快照');
+        assert(Array.isArray(snap.levels) && snap.levels.length === 3, 'P3 快照应固化三级档案');
         const listed = scaleupSvc81.listRuns(Number(pj81));
         assert(listed.some(r => r.id === runPilot.run_id), 'listRuns 应可回看');
+      });
+
+      await t('S81-1a P3 基准任务拒绝草稿/空数据且候选按完成时间过滤', async () => {
+        const draft = taskRepo.createTask({ task_name: 'S81草稿', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'draft' });
+        zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, draft.id);
+        const candidates = scaleupSvc81.listBasisTasks(Number(pj81), 'lab');
+        assert(candidates.some(x => x.id === tk81.id), '已分析且有数值的任务应可选');
+        assert(!candidates.some(x => x.id === draft.id), '草稿/空数据任务不得作为基准任务');
+        const rejected = await scaleupSvc81.runScaleup(Number(pj81), 'lab', 'pilot', {}, draft.id);
+        assert(!rejected.ok && /尚未达到可分析状态/.test(rejected.error || ''), '显式草稿基准任务必须被阻断');
       });
 
       await t('S81-2 scale_ratio 增大 → CI 变宽', async () => {
@@ -5924,7 +5973,7 @@ app.whenReady().then(async () => {
       await t('S92-7 目标返回不匹配必须硬阻断，不能静默优化首个模型目标', async () => {
         const bridge = require(path.join(R, 'dist/services/ml-bridge-service')).mlBridgeService;
         db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s92_target_guard_temp', 'S92 目标守卫温度', 'process', 'temperature', '℃', 'S92_TARGET_GUARD', 10, 20)").run();
-        const campaign = doeSvc92.createCampaign({ name: 'S92 target guard', process_code: 'S92_TARGET_GUARD', objective: 's92_expected_target', sense: 'maximize' });
+        const campaign = doeSvc92.createCampaign({ name: 'S92 target guard', process_code: 'S92_TARGET_GUARD', objective: 's92_expected_target', sense: 'maximize', factors:[{field_code:'s92_target_guard_temp',factor_type:'continuous',low:10,high:20,unit:'℃'}] });
         const seed = db.prepare("INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at) VALUES (?, 1, '{}', 'manual', 'done', ?, datetime('now'))")
           .run(campaign.id, JSON.stringify({ s92_expected_target: 1 }));
         assertGt(seed.lastInsertRowid, 0);
@@ -5943,7 +5992,7 @@ app.whenReady().then(async () => {
       });
       await t('S92-8 初始设计与历史建议重复时必须拒绝写入重复轮次', async () => {
         db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s92_dup_temp', 'S92 去重温度', 'process', 'temperature', '℃', 'S92_DUP', 10, 20)").run();
-        const campaign = doeSvc92.createCampaign({ name: 'S92 duplicate guard', process_code: 'S92_DUP', objective: 's92_dup_yield', sense: 'maximize' });
+        const campaign = doeSvc92.createCampaign({ name: 'S92 duplicate guard', process_code: 'S92_DUP', objective: 's92_dup_yield', sense: 'maximize', factors:[{field_code:'s92_dup_temp',factor_type:'continuous',low:10,high:20,unit:'℃'}] });
         const first = await doeSvc92.suggestNextRound(campaign.id, 'auto', 1);
         assertEq(first.length, 1);
         doeSvc92.cancelRun(first[0].id, { userId: 1, name: 'S92 专家', role: 'admin' }, '重复检查');
@@ -7537,7 +7586,7 @@ app.whenReady().then(async () => {
       await t('S106-1 第 0 轮 ML 离线也可生成 LHS 空间填充设计', async () => {
         db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s106_temp', 'S106 温度', 'process', 'temperature', '℃', 'S106_PC', 100, 200)").run();
         db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s106_pressure', 'S106 压力', 'process', 'pressure', 'MPa', 'S106_PC', 1, 5)").run();
-        const camp = doeSvc106.createCampaign({ name:'S106 DOE', process_code:'S106_PC', objective:'s106_yield', sense:'maximize' });
+        const camp = doeSvc106.createCampaign({ name:'S106 DOE', process_code:'S106_PC', objective:'s106_yield', sense:'maximize', factors:[{field_code:'s106_temp',factor_type:'continuous',low:100,high:200,unit:'℃'},{field_code:'s106_pressure',factor_type:'continuous',low:1,high:5,unit:'MPa'}] });
         const rows = await doeSvc106.suggestNextRound(camp.id, 'auto', 4);
         assertEq(rows.length, 4);
         assert(rows.every(r => r.acquisition === 'lhs'), '第 0 轮应使用 lhs acquisition');
@@ -8020,6 +8069,22 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_records'" },
       24: { drop: "ALTER TABLE experiment_measurements DROP COLUMN review_mode; ALTER TABLE moc_requests DROP COLUMN review_mode; ALTER TABLE sop_documents DROP COLUMN review_mode; ALTER TABLE sop_documents DROP COLUMN created_by_user_id; ALTER TABLE sop_documents DROP COLUMN created_by_name",
             check: "SELECT 1 FROM pragma_table_info('experiment_measurements') WHERE name='review_mode'" },
+      25: { drop: 'DROP TABLE IF EXISTS audit_archive_anchors',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_archive_anchors'" },
+      26: { drop: 'DROP TABLE IF EXISTS decision_run_snapshots',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_run_snapshots'" },
+      27: { drop: 'ALTER TABLE scaleup_runs DROP COLUMN run_snapshot_json',
+            check: "SELECT 1 FROM pragma_table_info('scaleup_runs') WHERE name='run_snapshot_json'" },
+      28: { drop: "DROP TABLE IF EXISTS doe_campaign_constraints; DROP TABLE IF EXISTS doe_campaign_factors; ALTER TABLE doe_runs DROP COLUMN random_order; ALTER TABLE doe_runs DROP COLUMN design_type",
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='doe_campaign_factors'" },
+      29: { drop: "DROP TABLE IF EXISTS experiment_sample_events; ALTER TABLE experiment_records DROP COLUMN protocol_snapshot_json; ALTER TABLE experiment_records DROP COLUMN acceptance_criteria_json; ALTER TABLE experiment_records DROP COLUMN acceptance_result_json; ALTER TABLE experiment_records DROP COLUMN deviation_json; ALTER TABLE experiment_records DROP COLUMN method_version; ALTER TABLE experiment_records DROP COLUMN instrument_calibration_status",
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_sample_events'" },
+      30: { drop: "DROP TABLE IF EXISTS experiment_training_jobs; DROP TABLE IF EXISTS training_staging_items; ALTER TABLE doe_runs DROP COLUMN source_measurement_id; ALTER TABLE doe_runs DROP COLUMN source_type; ALTER TABLE doe_runs DROP COLUMN source_operator_name; ALTER TABLE doe_runs DROP COLUMN source_reason",
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='training_staging_items'" },
+      31: { drop: 'DROP TABLE IF EXISTS report_registry',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_registry'" },
+      32: { drop: 'DROP TABLE IF EXISTS batch_lineage_events',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_lineage_events'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
@@ -8102,11 +8167,11 @@ app.whenReady().then(async () => {
       let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
       assertNotNull(e,'应抛错'); assertEq(e.name,'MigrationError');
     });
-    await t('user_version > LATEST → 仅告警不阻断', ()=>{
+    await t('user_version > LATEST → fail-closed 阻断旧程序写入', ()=>{
       const p=path.join(fx,'hiver.db'); fs.copyFileSync(base,p);
       const d=new BetterSqlite(p); d.pragma(`user_version = ${LATEST+1}`);
       let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
-      assert(!e,'高版本不应阻断');
+      assertNotNull(e,'高版本库必须阻断'); assertEq(e.name,'MigrationError');
     });
     await t('foreign_key_check 孤儿数据仅告警不阻断（appliedAny=true）', ()=>{
       // 造一条 decision_snapshots 引用不存在 task 的孤儿行 → FK 违规但 verify 不应抛
@@ -8879,7 +8944,17 @@ app.whenReady().then(async () => {
       assert(!backupSrc.includes("appVersion: '1.0.0'"), '不得写死 1.0.0');
       assert(backupSrc.includes('snapshotArchiveDatabase'), '应快照归档库');
       assert(backupSrc.includes(".archive.cdbenc"), '归档库应生成配对加密备份');
-      assert(backupSrc.includes('restoreArchiveBackup'), '恢复时应处理归档库配对文件');
+      assert(backupSrc.includes("'.archive.cdbenc'"), '恢复时应处理归档库配对文件');
+    });
+    await t('V5.6-F6 恢复必须在三类资产全部 staging 校验后统一交换并可整套回滚', () => {
+      assert(backupSrc.includes('decryptBackupFile'), '恢复必须先完成解密与 checksum 校验');
+      assert(backupSrc.includes('validateStagedSqlite'), '主库和归档库必须在 staging 期执行 SQLite 完整性检查');
+      assert(backupSrc.includes('prepareMlAssets'), 'ML 资产必须先解析到 staging，不能恢复后静默补做');
+      assert(backupSrc.includes('restore-stage-') && backupSrc.includes('restore-rollback-'), '恢复必须有 staging 与 rollback set');
+      assert(backupSrc.includes('rollbackAll') && backupSrc.includes('已回滚整套资产'), '交换或复开失败必须回滚整套资产');
+      assert(backupSrc.includes('assets: Record<RestoreAssetKey, RestoreAssetStatus>'), 'IPC 返回必须包含各资产状态');
+      assert(!backupSrc.includes('archive restore skipped'), '归档恢复失败不得降级为仅告警');
+      assert(!backupSrc.includes('try { this.restoreMlAssetsBackup'), 'ML 恢复失败不得静默忽略');
     });
     await t('F4-2 离线更新只接受实际支持的 ZIP，并明确暂存而非伪称已升级/回滚', () => {
       assert(updateSrc.includes("if (ext !== '.zip')"), '仅接受实现了安全解压的 zip');
@@ -9116,13 +9191,15 @@ app.whenReady().then(async () => {
       const createdProjectIds = [];
       const mkTaskT1 = (name, pc, createdAt) => {
         const r = zdb.prepare(
-          "INSERT INTO analysis_tasks (task_code, task_name, task_type, task_source, confidentiality_level, target_summary, creator_name, task_status, process_code, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'draft',?,?,?)"
-        ).run('SMT1-' + name + '-' + stampT1, name, 'current_optimization', 'manual', 'normal', 'smt1', 'SMT1', pc, createdAt, createdAt);
-        createdTaskIds.push(Number(r.lastInsertRowid));
-        return Number(r.lastInsertRowid);
+          "INSERT INTO analysis_tasks (task_code, task_name, task_type, task_source, confidentiality_level, target_summary, creator_name, task_status, process_code, created_at, updated_at, analysis_completed_at) VALUES (?,?,?,?,?,?,?,'result_generated',?,?,?,?)"
+        ).run('SMT1-' + name + '-' + stampT1, name, 'current_optimization', 'manual', 'normal', 'smt1', 'SMT1', pc, createdAt, createdAt, createdAt);
+        const id = Number(r.lastInsertRowid);
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)').run(id, 'smt1_' + name, name, 1);
+        createdTaskIds.push(id);
+        return id;
       };
       const cleanupT1 = () => {
-        for (const id of createdTaskIds) { try { zdb.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id); } catch (_) {} }
+        for (const id of createdTaskIds) { try { zdb.prepare('DELETE FROM task_product_result_values WHERE task_id=?').run(id); } catch (_) {} try { zdb.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id); } catch (_) {} }
         for (const pid of createdProjectIds) {
           try { zdb.prepare('DELETE FROM scaleup_runs WHERE project_id=?').run(pid); } catch (_) {}
           try { zdb.prepare('DELETE FROM scaleup_levels WHERE project_id=?').run(pid); } catch (_) {}

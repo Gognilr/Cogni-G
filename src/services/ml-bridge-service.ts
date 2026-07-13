@@ -18,7 +18,7 @@ interface MLPredictionOutput {
   confidence_score?: number | null;
   /** ADV-1: 5 维 TrustScore 加权几何平均（0-1） */
   trust_score?: number | null;
-  /** ADV-1: TrustScore 各维度明细 {d1_ood, d2_interval, d3_shap, d4_physics, d5_feedback} */
+  /** ADV-1: TrustScore 各维度明细 {d1_ood, d2_interval, d3_shap, d4_training_domain, d5_sample_support} */
   trust_score_breakdown?: Record<string, number> | null;
   /** G4: 偶然不确定性（数据噪声，0-1，分位数区间宽度估计）*/
   aleatoric_uncertainty?: number | null;
@@ -424,17 +424,19 @@ export class MLBridgeService {
   }
 
   /**
-   * 数据漂移检测（PSI）：当前任务上下文 vs 训练集分布
+   * 单点标准化新颖度检测：当前任务上下文相对训练分布。
+   * 真正 PSI 需要基准与当前两个样本窗口，本接口不把单点距离称为 PSI。
    */
   async driftStatus(context: Record<string, unknown>, processCode?: string): Promise<{
     ok: boolean;
-    psi_scores?: Record<string, number>;
-    drift_flags?: Record<string, string>;
-    overall_drift?: string;
-    high_drift_features?: string[];
+    metric?: 'standardized_novelty';
+    standardized_novelty_scores?: Record<string, number>;
+    novelty_flags?: Record<string, string>;
+    overall_novelty?: string;
+    high_novelty_features?: string[];
     error?: string;
   }> {
-    // 必须按工艺路由：PSI 参考分布存于各工艺引擎的 training_ref_stats，缺省 process_code 会恒取默认工艺
+    // 必须按工艺路由：训练参考分布存于各工艺引擎的 training_ref_stats，缺省 process_code 会恒取默认工艺
     // （needle_coke）参考分布，非默认工艺任务的漂移结论将错误（与 trainingVersions/getVersionSnapshot 同理）
     return this.callMLService('/drift_status', processCode ? { context, process_code: processCode } : { context }, 10000);
   }

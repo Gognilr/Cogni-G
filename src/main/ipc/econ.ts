@@ -616,6 +616,15 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     try { return ipcOk(await whatIfService.saveRun(input as Parameters<typeof whatIfService.saveRun>[0])); }
     catch (e) { return ipcErr('SAVE_WHATIF_FAILED', (e as Error).message); }
   });
+  /** R2：派生重放始终新建 What-if run + manifest，不能覆盖历史签封证据。 */
+  ipcMain.handle('econ:replayWhatif', async (_event, sourceManifestId: unknown, token?: string) => {
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    const id = parseInt(String(sourceManifestId), 10);
+    if (!Number.isFinite(id) || id <= 0) return ipcErr('INVALID_PARAM', 'sourceManifestId 不合法');
+    try { return ipcOk(await whatIfService.replaySavedRun(id)); }
+    catch (e) { return ipcErr('REPLAY_WHATIF_FAILED', (e as Error).message); }
+  });
 
   /** A4：What-if 可调字段与滑杆范围（只读，前端不构造六层包） */
   ipcMain.handle('econ:whatifFields', (_event, taskId: unknown) => {

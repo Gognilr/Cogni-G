@@ -3,6 +3,7 @@ const log = makeLogger('Svc/service');
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import Database from 'better-sqlite3';
 import { app, dialog, BrowserWindow, safeStorage } from 'electron';
 import { getDatabasePath, getDatabase, closeDatabase, initDatabase, getArchiveDatabasePath, getArchiveDatabase, closeArchiveDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
@@ -62,6 +63,20 @@ interface BackupVerifyResult {
   } | null;
   error: string | null;
 }
+
+type RestoreAssetKey = 'main' | 'archive' | 'ml_assets';
+interface RestoreAssetStatus {
+  required: true;
+  prepared: boolean;
+  swapped: boolean;
+  rolledBack: boolean;
+  error?: string;
+}
+type RestoreResult = {
+  success: boolean;
+  error?: string;
+  assets: Record<RestoreAssetKey, RestoreAssetStatus>;
+};
 
 export class BackupService {
   private deriveKey(password: string, salt: Buffer): Buffer {
@@ -174,8 +189,8 @@ export class BackupService {
     const archiveBackupPath = targetFilePath.replace(/\.cdbenc$/, '.archive.cdbenc');
     this.writeEncryptedDatabaseBuffer(archiveBackupPath, password, await this.snapshotArchiveDatabase());
 
-    // H7：同步创建 ML 资产备份（.mlbak），失败静默不阻断主备份
-    try { this.createMlAssetsBackup(targetFilePath, password); } catch { /* silent */ }
+    // F6：ML 资产也是同一恢复集成员。即使当前为空也写入空 manifest，不能静默缺件。
+    this.createMlAssetsBackup(targetFilePath, password);
 
     auditRepository.writeAuditLog({
       action_code: AuditActionCode.DATABASE_BACKUP_CREATED,
@@ -287,15 +302,81 @@ export class BackupService {
     }
   }
 
-  async restoreBackup(password: string, operatorName: string): Promise<{ success: boolean; error?: string }> {
+  /** F6：所有资产均为恢复集的必需成员；任一失败均不可报告“部分成功”。 */
+  private newRestoreAssets(): Record<RestoreAssetKey, RestoreAssetStatus> {
+    return {
+      main: { required: true, prepared: false, swapped: false, rolledBack: false },
+      archive: { required: true, prepared: false, swapped: false, rolledBack: false },
+      ml_assets: { required: true, prepared: false, swapped: false, rolledBack: false },
+    };
+  }
+
+  private decryptBackupFile(filePath: string, password: string): { buffer: Buffer; header: BackupHeader } {
+    const verify = this.verifyBackupIntegrity(filePath);
+    if (!verify.valid) throw new Error(`备份文件完整性验证失败: ${verify.error}`);
+    const raw = fs.readFileSync(filePath);
+    const headerLength = raw.readUInt32BE(0);
+    const header = this.deserializeHeader(raw.subarray(4, 4 + headerLength));
+    const decipher = crypto.createDecipheriv(ALGORITHM, this.deriveKey(password, header.salt), header.iv, { authTagLength: AUTH_TAG_LENGTH });
+    decipher.setAuthTag(header.authTag);
+    let decrypted: Buffer;
+    try { decrypted = Buffer.concat([decipher.update(raw.subarray(4 + headerLength)), decipher.final()]); }
+    catch { throw new Error('密码错误或备份文件已损坏，解密失败'); }
+    if (crypto.createHash('sha256').update(decrypted).digest('hex') !== header.dbChecksum) {
+      throw new Error('解密后数据校验失败，备份文件可能已损坏');
+    }
+    return { buffer: decrypted, header };
+  }
+
+  /** staging 期以独立只读连接验证，绝不触碰正在使用的正式库。 */
+  private validateStagedSqlite(stagePath: string, label: string): void {
+    const probe = new Database(stagePath, { readonly: true, fileMustExist: true });
+    try {
+      const integrity = probe.pragma('integrity_check', { simple: true }) as string;
+      if (integrity !== 'ok') throw new Error(`${label} integrity_check=${integrity}`);
+      const version = Number(probe.pragma('user_version', { simple: true }) || 0);
+      if (!Number.isInteger(version) || version < 0) throw new Error(`${label} user_version 非法`);
+    } finally { probe.close(); }
+  }
+
+  private prepareMlAssets(stageDir: string, backupPath: string, password: string): number {
+    const mlbakPath = backupPath.replace(/\.cdbenc$/, '') + '.mlbak';
+    if (!fs.existsSync(mlbakPath)) throw new Error('未找到对应的 ML 资产备份文件（.mlbak）；为避免部分恢复已拒绝执行');
+    const { buffer: payload } = this.decryptBackupFile(mlbakPath, password);
+    if (payload.length < 4) throw new Error('ML 资产备份内容不完整');
+    const manifestLength = payload.readUInt32BE(0);
+    if (manifestLength <= 0 || 4 + manifestLength > payload.length) throw new Error('ML 资产 manifest 长度非法');
+    let manifest: { files: { relPath: string; size: number }[] };
+    try { manifest = JSON.parse(payload.subarray(4, 4 + manifestLength).toString('utf8')); }
+    catch { throw new Error('ML 资产 manifest 无法解析'); }
+    if (!Array.isArray(manifest.files)) throw new Error('ML 资产 manifest 缺少 files');
+    fs.mkdirSync(stageDir, { recursive: true });
+    let offset = 4 + manifestLength;
+    for (const f of manifest.files) {
+      if (!f || typeof f.relPath !== 'string' || !Number.isSafeInteger(f.size) || f.size < 0) throw new Error('ML 资产 manifest 条目非法');
+      const normalized = path.posix.normalize(f.relPath.replace(/\\/g, '/'));
+      if (!normalized || normalized === '.' || normalized.startsWith('../') || path.posix.isAbsolute(normalized)) throw new Error(`ML 资产路径非法: ${f.relPath}`);
+      if (offset + f.size > payload.length) throw new Error(`ML 资产内容截断: ${f.relPath}`);
+      const target = path.join(stageDir, ...normalized.split('/'));
+      if (!target.startsWith(stageDir + path.sep)) throw new Error(`ML 资产路径越界: ${f.relPath}`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, payload.subarray(offset, offset + f.size));
+      offset += f.size;
+    }
+    if (offset !== payload.length) throw new Error('ML 资产内容长度与 manifest 不一致');
+    return manifest.files.length;
+  }
+
+  async restoreBackup(password: string, operatorName: string): Promise<RestoreResult> {
+    const assets = this.newRestoreAssets();
     if (!password) {
-      return { success: false, error: '请输入备份密码' };
+      return { success: false, error: '请输入备份密码', assets };
     }
 
     try {
       const win = BrowserWindow.getFocusedWindow();
       if (!win) {
-        return { success: false, error: '无法获取活动窗口' };
+        return { success: false, error: '无法获取活动窗口', assets };
       }
 
       const result = await dialog.showOpenDialog(win, {
@@ -308,94 +389,59 @@ export class BackupService {
       });
 
       if (result.canceled || result.filePaths.length === 0) {
-        return { success: false, error: '用户取消了恢复操作' };
+        return { success: false, error: '用户取消了恢复操作', assets };
       }
 
       const backupPath = result.filePaths[0];
-      const backupStat = fs.statSync(backupPath);
-      if (backupStat.size > MAX_BACKUP_FILE_SIZE) {
-        return { success: false, error: '备份文件过大，拒绝处理' };
-      }
-      const backupBuffer = fs.readFileSync(backupPath);
-
-      const verifyResult = this.verifyBackupIntegrity(backupPath);
-      if (!verifyResult.valid) {
-        return { success: false, error: `备份文件完整性验证失败: ${verifyResult.error}` };
-      }
-
-      const headerLength = backupBuffer.readUInt32BE(0);
-      const header = this.deserializeHeader(backupBuffer.subarray(4, 4 + headerLength));
-      const encryptedData = backupBuffer.subarray(4 + headerLength);
-
-      const key = this.deriveKey(password, header.salt);
-
-      const decipher = crypto.createDecipheriv(ALGORITHM, key, header.iv, { authTagLength: AUTH_TAG_LENGTH });
-      decipher.setAuthTag(header.authTag);
-
-      let decrypted: Buffer;
-      try {
-        decrypted = Buffer.concat([decipher.update(encryptedData), decipher.final()]);
-      } catch {
-        return { success: false, error: '密码错误或备份文件已损坏，解密失败' };
-      }
-
-      const decryptedChecksum = crypto.createHash('sha256').update(decrypted).digest('hex');
-      if (decryptedChecksum !== header.dbChecksum) {
-        return { success: false, error: '解密后数据校验失败，备份文件可能已损坏' };
-      }
-
       const dbPath = getDatabasePath();
-      const dbDir = path.dirname(dbPath);
-
-      const preRestorePath = dbPath + '.pre_restore_' + Date.now() + '.bak';
-      if (fs.existsSync(dbPath)) {
-        fs.copyFileSync(dbPath, preRestorePath);
-      }
+      const archivePath = getArchiveDatabasePath();
+      const token = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      const mainStage = `${dbPath}.restore-stage-${token}`;
+      const archiveStage = `${archivePath}.restore-stage-${token}`;
+      const mlDir = getMlModelsDirPath();
+      const mlStage = `${mlDir}.restore-stage-${token}`;
+      const rollback: Record<RestoreAssetKey, string> = {
+        main: `${dbPath}.restore-rollback-${token}`,
+        archive: `${archivePath}.restore-rollback-${token}`,
+        ml_assets: `${mlDir}.restore-rollback-${token}`,
+      };
+      const destinations: Record<RestoreAssetKey, string> = { main: dbPath, archive: archivePath, ml_assets: mlDir };
+      const stages: Record<RestoreAssetKey, string> = { main: mainStage, archive: archiveStage, ml_assets: mlStage };
+      const cleanupStage = () => { for (const p of Object.values(stages)) try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* ignore */ } };
+      const rollbackAll = () => {
+        closeDatabase(); closeArchiveDatabase();
+        for (const key of Object.keys(destinations) as RestoreAssetKey[]) {
+          try {
+            if (assets[key].swapped && fs.existsSync(destinations[key])) fs.rmSync(destinations[key], { recursive: key === 'ml_assets', force: true });
+            if (fs.existsSync(rollback[key])) fs.renameSync(rollback[key], destinations[key]);
+            assets[key].rolledBack = true;
+          } catch (e) { assets[key].error = `回滚失败: ${(e as Error).message}`; }
+        }
+        try { initDatabase(dbPath); getArchiveDatabase(); } catch (e) { log.error(`[backup] F6 回滚后重连失败: ${e}`); }
+      };
 
       try {
-        closeDatabase();
-        fs.writeFileSync(dbPath, decrypted);
+        const main = this.decryptBackupFile(backupPath, password);
+        fs.writeFileSync(mainStage, main.buffer); this.validateStagedSqlite(mainStage, '主库 staging'); assets.main.prepared = true;
+        const archiveBackupPath = backupPath.replace(/\.cdbenc$/, '.archive.cdbenc');
+        if (!fs.existsSync(archiveBackupPath)) throw new Error('未找到对应的归档库备份文件；为避免部分恢复已拒绝执行');
+        const archive = this.decryptBackupFile(archiveBackupPath, password);
+        fs.writeFileSync(archiveStage, archive.buffer); this.validateStagedSqlite(archiveStage, '归档库 staging'); assets.archive.prepared = true;
+        this.prepareMlAssets(mlStage, backupPath, password); assets.ml_assets.prepared = true;
+
+        closeDatabase(); closeArchiveDatabase();
+        for (const key of Object.keys(destinations) as RestoreAssetKey[]) {
+          if (fs.existsSync(destinations[key])) fs.renameSync(destinations[key], rollback[key]);
+          fs.renameSync(stages[key], destinations[key]);
+          assets[key].swapped = true;
+        }
+
         initDatabase(dbPath);
-      } catch (writeErr) {
-        if (fs.existsSync(preRestorePath)) {
-          fs.copyFileSync(preRestorePath, dbPath);
-          initDatabase(dbPath);
-        }
-        try { fs.unlinkSync(preRestorePath); } catch {}
-        return { success: false, error: `写入数据库文件失败: ${(writeErr as Error).message}` };
-      }
+        const restoredIntegrity = getDatabase().pragma('integrity_check', { simple: true }) as string;
+        const archiveIntegrity = getArchiveDatabase().pragma('integrity_check', { simple: true }) as string;
+        if (restoredIntegrity !== 'ok' || archiveIntegrity !== 'ok') throw new Error(`恢复后完整性检查失败（主库=${restoredIntegrity}，归档库=${archiveIntegrity}）`);
 
-      // 安全加固：恢复后执行 SQLite 完整性自检，损坏 DB 不被静默接受
-      try {
-        const restoredDb = getDatabase();
-        const integrityResult = restoredDb.pragma('integrity_check', { simple: true }) as string;
-        if (integrityResult !== 'ok') {
-          // 回滚到备份前状态
-          closeDatabase();
-          if (fs.existsSync(preRestorePath)) {
-            fs.copyFileSync(preRestorePath, dbPath);
-            initDatabase(dbPath);
-          }
-          try { fs.unlinkSync(preRestorePath); } catch {}
-          return { success: false, error: `恢复后完整性检查失败（${integrityResult}），已回滚至恢复前状态` };
-        }
-      } catch (intErr) {
-        // 完整性检查本身失败：不阻断流程，记录警告日志
-        log.warn(`[backup] post-restore integrity_check failed: ${intErr}`);
-      }
-
-      try { fs.unlinkSync(preRestorePath); } catch {}
-
-      // 归档库是主备份集的一部分；旧版备份缺少配对文件时仅告警，不影响主库兼容恢复。
-      const archiveRestore = this.restoreArchiveBackup(backupPath, password);
-      if (!archiveRestore.success && archiveRestore.error !== '未找到对应的归档库备份文件') {
-        log.warn(`[backup] archive restore skipped: ${archiveRestore.error}`);
-      }
-
-      // H7：同步恢复 ML 资产（静默失败，不阻断主库恢复）
-      try { this.restoreMlAssetsBackup(backupPath, password); } catch { /* silent */ }
-
-      auditRepository.writeAuditLog({
+        auditRepository.writeAuditLog({
         action_code: AuditActionCode.DATABASE_BACKUP_RESTORED,
         action_target_type: 'system',
         action_target_id: 0,
@@ -403,52 +449,23 @@ export class BackupService {
         detail_json: JSON.stringify({
           event: 'database_backup_restored',
           backup_file: path.basename(backupPath),
-          original_file: header.originalFileName,
-          original_size: header.originalFileSize,
-          checksum: header.dbChecksum,
-          backup_created_at: header.createdAt,
+          original_file: main.header.originalFileName,
+          original_size: main.header.originalFileSize,
+          checksum: main.header.dbChecksum,
+          backup_created_at: main.header.createdAt,
         }),
-      });
-
-      return { success: true };
-    } catch (err) {
-      return { success: false, error: `恢复失败: ${(err as Error).message}` };
-    }
-  }
-
-  /** 恢复与主 .cdbenc 同名的归档库备份；兼容旧备份不存在配对文件的情况。 */
-  private restoreArchiveBackup(siblingCdbenc: string, password: string): { success: boolean; error?: string } {
-    const archiveBackupPath = siblingCdbenc.replace(/\.cdbenc$/, '.archive.cdbenc');
-    if (!fs.existsSync(archiveBackupPath)) return { success: false, error: '未找到对应的归档库备份文件' };
-    const archivePath = getArchiveDatabasePath();
-    const preRestorePath = archivePath + '.pre_restore_' + Date.now() + '.bak';
-    try {
-      const verify = this.verifyBackupIntegrity(archiveBackupPath);
-      if (!verify.valid) return { success: false, error: `归档库备份校验失败: ${verify.error}` };
-      const raw = fs.readFileSync(archiveBackupPath);
-      const headerLength = raw.readUInt32BE(0);
-      const header = this.deserializeHeader(raw.subarray(4, 4 + headerLength));
-      const decipher = crypto.createDecipheriv(ALGORITHM, this.deriveKey(password, header.salt), header.iv, { authTagLength: AUTH_TAG_LENGTH });
-      decipher.setAuthTag(header.authTag);
-      const decrypted = Buffer.concat([decipher.update(raw.subarray(4 + headerLength)), decipher.final()]);
-      if (crypto.createHash('sha256').update(decrypted).digest('hex') !== header.dbChecksum) {
-        return { success: false, error: '归档库解密后校验失败' };
+        });
+        for (const key of Object.keys(rollback) as RestoreAssetKey[]) try { fs.rmSync(rollback[key], { recursive: key === 'ml_assets', force: true }); } catch { /* 保留不影响已恢复资产 */ }
+        return { success: true, assets };
+      } catch (error) {
+        const message = (error as Error).message;
+        for (const key of Object.keys(assets) as RestoreAssetKey[]) if (!assets[key].prepared && !assets[key].error) assets[key].error = message;
+        if ((Object.keys(assets) as RestoreAssetKey[]).some((key) => assets[key].swapped)) rollbackAll();
+        cleanupStage();
+        return { success: false, error: `恢复失败，已回滚整套资产: ${message}`, assets };
       }
-      if (fs.existsSync(archivePath)) fs.copyFileSync(archivePath, preRestorePath);
-      closeArchiveDatabase();
-      fs.writeFileSync(archivePath, decrypted);
-      const check = getArchiveDatabase().pragma('integrity_check', { simple: true }) as string;
-      if (check !== 'ok') throw new Error(`归档库 integrity_check=${check}`);
-      try { fs.unlinkSync(preRestorePath); } catch { /* ignore */ }
-      return { success: true };
-    } catch (error) {
-      try {
-        closeArchiveDatabase();
-        if (fs.existsSync(preRestorePath)) fs.copyFileSync(preRestorePath, archivePath);
-        getArchiveDatabase();
-        fs.unlinkSync(preRestorePath);
-      } catch { /* 回滚失败保留原始异常 */ }
-      return { success: false, error: (error as Error).message };
+    } catch (err) {
+      return { success: false, error: `恢复失败: ${(err as Error).message}`, assets };
     }
   }
 
@@ -473,8 +490,6 @@ export class BackupService {
   createMlAssetsBackup(siblingCdbenc: string, password: string): void {
     const modelsDir = getMlModelsDirPath();
     const files = this.listMlModelFiles(modelsDir);
-    if (files.length === 0) return;
-
     const fileMetaList: { relPath: string; size: number }[] = [];
     const chunks: Buffer[] = [];
     for (const f of files) {
@@ -510,45 +525,6 @@ export class BackupService {
 
     const mlbakPath = siblingCdbenc.replace(/\.cdbenc$/, '') + '.mlbak';
     fs.writeFileSync(mlbakPath, Buffer.concat([headerLenBuf, headerBuf, encrypted]));
-  }
-
-  /** 还原 .mlbak ML 资产备份（选取 .cdbenc 文件后自动查找同目录同名 .mlbak） */
-  restoreMlAssetsBackup(siblingCdbenc: string, password: string): { success: boolean; fileCount?: number; error?: string } {
-    const mlbakPath = siblingCdbenc.replace(/\.cdbenc$/, '') + '.mlbak';
-    if (!fs.existsSync(mlbakPath)) return { success: false, error: '未找到对应的 ML 资产备份文件（.mlbak）' };
-
-    try {
-      const buf = fs.readFileSync(mlbakPath);
-      const headerLen = buf.readUInt32BE(0);
-      const header    = this.deserializeHeader(buf.subarray(4, 4 + headerLen));
-      if (!header.magic.equals(BACKUP_MAGIC)) return { success: false, error: 'ML 备份文件格式无效' };
-
-      const key = this.deriveKey(password, header.salt);
-      const decipher = crypto.createDecipheriv(ALGORITHM, key, header.iv, { authTagLength: AUTH_TAG_LENGTH });
-      decipher.setAuthTag(header.authTag);
-      let payload: Buffer;
-      try {
-        payload = Buffer.concat([decipher.update(buf.subarray(4 + headerLen)), decipher.final()]);
-      } catch {
-        return { success: false, error: 'ML 备份解密失败，密码错误或文件已损坏' };
-      }
-
-      const manifestLen = payload.readUInt32BE(0);
-      const manifest    = JSON.parse(payload.subarray(4, 4 + manifestLen).toString('utf8')) as { files: { relPath: string; size: number }[] };
-      const modelsDir   = getMlModelsDirPath();
-      let offset = 4 + manifestLen;
-      let restored = 0;
-      for (const f of manifest.files) {
-        const targetPath = path.join(modelsDir, ...f.relPath.split('/'));
-        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.writeFileSync(targetPath, payload.subarray(offset, offset + f.size));
-        offset += f.size;
-        restored++;
-      }
-      return { success: true, fileCount: restored };
-    } catch (e) {
-      return { success: false, error: `ML 资产恢复失败: ${(e as Error).message}` };
-    }
   }
 
   verifyBackupIntegrity(filePath: string): BackupVerifyResult {

@@ -100,4 +100,35 @@ export function registerExperimentHandlers(ctx: IpcContext): void {
       return ipcErr(err.code || 'DECIDE_CANDIDATE_FAILED', err.message);
     }
   });
+  ipcMain.handle('experiment:stageTrainingCandidate', (_event, candidateId: unknown, token?: string) => {
+    const auth = requireToken(token); if (auth) return auth;
+    try { return ipcOk(experimentService.stageTrainingCandidate(candidateId, actor())); }
+    catch (e) { return ipcErr('STAGE_TRAINING_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:createTrainingJob', (_event, stagingItemId: unknown, token?: string) => {
+    const auth = requireToken(token); if (auth) return auth;
+    try { return ipcOk(experimentService.createTrainingJob(stagingItemId, actor())); }
+    catch (e) { return ipcErr('CREATE_TRAINING_JOB_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:validateTrainingJob', (_event, jobId: unknown, token?: string) => {
+    const auth = requireToken(token); if (auth) return auth;
+    try { return ipcOk(experimentService.validateTrainingJob(jobId, actor())); }
+    catch (e) { return ipcErr('VALIDATE_TRAINING_JOB_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:trainingState', (_event, experimentId: unknown) => {
+    try { return ipcOk(experimentService.trainingState(experimentId, actor())); }
+    catch (e) { return ipcErr('TRAINING_STATE_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:setControlledProtocol', (_event, experimentId: unknown, input: unknown, token?: string) => {
+    const auth = requireToken(token); if (auth) return auth; const params = object(input); if (!params) return ipcErr('INVALID_PARAM', '参数不合法');
+    try { return ipcOk(experimentService.setControlledProtocol(experimentId, params, actor())); } catch (e) { return ipcErr('PROTOCOL_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:recordAcceptanceResult', (_event, experimentId: unknown, result: unknown, deviations: unknown, token?: string) => {
+    const auth = requireToken(token); if (auth) return auth; const params = object(result); if (!params) return ipcErr('INVALID_PARAM', 'result 不合法');
+    try { return ipcOk(experimentService.recordAcceptanceResult(experimentId, params, deviations, actor())); } catch (e) { return ipcErr('ACCEPTANCE_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:recordSampleEvent', (_event, experimentId: unknown, input: unknown, token?: string) => {
+    const auth = requireToken(token); if (auth) return auth; const params = object(input); if (!params) return ipcErr('INVALID_PARAM', '参数不合法');
+    try { return ipcOk(experimentService.recordSampleEvent(experimentId, params, actor())); } catch (e) { return ipcErr('SAMPLE_EVENT_FAILED', (e as Error).message); }
+  });
 }

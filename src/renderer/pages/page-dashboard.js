@@ -338,9 +338,9 @@ function _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
   if (!mlHealth) { aiState = '—'; aiColor = 'var(--text-muted)'; }
   else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; }
   else {
-    var drifted = driftSt && driftSt.ok && driftSt.overall_drift === 'drift';
-    aiState = drifted ? 'WARN' : 'OK';
-    aiColor = drifted ? 'var(--warning)' : 'var(--success)';
+    var highNovelty = driftSt && driftSt.ok && driftSt.overall_novelty === 'high';
+    aiState = highNovelty ? 'WARN' : 'OK';
+    aiColor = highNovelty ? 'var(--warning)' : 'var(--success)';
   }
   // 外发算力
   var budVal = '—', budColor = 'var(--text-muted)';
@@ -418,8 +418,8 @@ function _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
   if (!mlHealth) { aiState = '—'; aiColor = 'var(--text-muted)'; aiSub = t('服务离线'); }
   else if (!mlHealth.healthy) { aiState = t('离线'); aiColor = 'var(--text-muted)'; aiSub = t('点击查看 ML 监控'); }
   else {
-    var drifted = driftSt && driftSt.ok && (driftSt.overall_drift === 'drift');
-    if (drifted) { aiState = 'WARN'; aiColor = 'var(--warning)'; aiSub = t('检测到模型质量轻微漂移'); }
+    var highNovelty = driftSt && driftSt.ok && driftSt.overall_novelty === 'high';
+    if (highNovelty) { aiState = 'WARN'; aiColor = 'var(--warning)'; aiSub = t('当前输入相对训练分布新颖度较高'); }
     else { aiState = 'OK'; aiColor = 'var(--success)'; aiSub = t('引擎运行正常'); }
   }
   var c3 = _kpiCard(
@@ -825,10 +825,10 @@ function _riskCard(pendingDec, pendingFb, draftRules, driftSt, license, modeStat
     _actionBtn('warning', t('去确认'), draftRules, 'page-rules-center'),
     draftRules === null);
 
-  // 模型漂移告警（仅漂移时出现）
-  if (driftSt && driftSt.ok && driftSt.overall_drift === 'drift') {
+  // 单点标准化新颖度告警（不把单点距离误称为 PSI 或模型漂移）
+  if (driftSt && driftSt.ok && driftSt.overall_novelty === 'high') {
     html += '<div class="dash-risk-row" style="border-left-color:var(--danger)">' +
-      '<span class="dash-risk-label">' + t('数据质量告警：工艺模型发生指标漂移') + '</span>' +
+      '<span class="dash-risk-label">' + t('数据质量告警：当前输入相对训练分布新颖度较高') + '</span>' +
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--danger);font-weight:600;cursor:pointer" onclick="switchPage(\'page-ml-monitor\')">' + t('建议复核近期数据') + '</span>' +
     '</div>';
   }

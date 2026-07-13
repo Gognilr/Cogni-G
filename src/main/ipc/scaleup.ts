@@ -180,7 +180,7 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     }
   });
 
-  /** B1：删除放大项目（级联删除 levels/runs，写，需 scaleup.edit） */
+  /** F7：仅无事实的 active 草稿物理删除；已有事实自动转归档。 */
   ipcMain.handle('scaleup:deleteProject', (_event, projectId: unknown, token?: string) => {
     const licErr = requireScaleupLicense();
     if (licErr) return licErr;
@@ -189,7 +189,8 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
     const pid = parseInt(String(projectId), 10);
     if (!isFinite(pid)) return ipcErr('INVALID_PARAM', 'projectId 不合法');
     try {
-      return ipcOk(scaleupService.deleteProject(pid));
+      const user = _ctx.currentUser();
+      return ipcOk(scaleupService.deleteProject(pid, { userId: user.id, name: user.display_name || user.username, role: user.role }));
     } catch (e) {
       return ipcErr('DELETE_FAILED', (e as Error).message);
     }

@@ -601,7 +601,11 @@ function _mocRenderEcon(m) {
   if (hasEcon) {
     var impact = null;
     try { impact = JSON.parse(m.econ_impact_json); } catch (e) { impact = null; }
-    if (impact && impact.deltaProfit !== undefined) {
+    if (impact && impact.status === 'incomplete') {
+      var missing = Array.isArray(impact.missing_inputs) ? impact.missing_inputs : [];
+      bodyHtml = '<div class="text-xs text-gray-500">' + escapeHtml(t('经济影响数据不完整，未输出 0 值或正式收益结论')) +
+        (missing.length ? '<div style="margin-top:4px">' + missing.map(function(item) { return escapeHtml(String(item.reason || item.code || '')); }).join('；') + '</div>' : '') + '</div>';
+    } else if (impact && impact.deltaProfit !== undefined) {
       var profit = parseFloat(String(impact.deltaProfit));
       var cost = parseFloat(String(impact.deltaCost || 0));
       var profitColor = profit >= 0 ? 'var(--success)' : 'var(--danger)';

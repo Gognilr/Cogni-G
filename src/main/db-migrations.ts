@@ -747,6 +747,142 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       )`,
     ],
   },
+  {
+    version: 26,
+    label: 'V1.1.5.6 R1 运行清单内容快照',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS decision_run_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        manifest_id INTEGER NOT NULL UNIQUE,
+        schema_version INTEGER NOT NULL,
+        payload_json TEXT NOT NULL,
+        payload_sha256 TEXT NOT NULL,
+        encryption_mode TEXT NOT NULL DEFAULT 'none',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (manifest_id) REFERENCES decision_run_manifests(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_decision_run_snapshots_manifest ON decision_run_snapshots(manifest_id)`,
+    ],
+  },
+  {
+    version: 27,
+    label: 'V1.1.5.6 P3 放大运行固化快照',
+    statements: [],
+    run: (db) => {
+      const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scaleup_runs'").get();
+      if (!table) return;
+      const column = db.prepare("SELECT 1 FROM pragma_table_info('scaleup_runs') WHERE name='run_snapshot_json'").get();
+      if (!column) db.exec('ALTER TABLE scaleup_runs ADD COLUMN run_snapshot_json TEXT');
+    },
+  },
+  {
+    version: 28,
+    label: 'V1.1.5.6 P5 DOE 战役因子与随机设计',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS doe_campaign_factors (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER NOT NULL, field_code TEXT NOT NULL,
+        factor_type TEXT NOT NULL CHECK (factor_type IN ('continuous','integer','categorical')),
+        low REAL, high REAL, levels_json TEXT, unit TEXT, fixed INTEGER NOT NULL DEFAULT 0,
+        constraint_json TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(campaign_id, field_code), FOREIGN KEY (campaign_id) REFERENCES doe_campaigns(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_doe_campaign_factors_campaign ON doe_campaign_factors(campaign_id, sort_order, id)`,
+      `CREATE TABLE IF NOT EXISTS doe_campaign_constraints (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER NOT NULL, expression_json TEXT NOT NULL,
+        description TEXT, enabled INTEGER NOT NULL DEFAULT 1, FOREIGN KEY (campaign_id) REFERENCES doe_campaigns(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_doe_campaign_constraints_campaign ON doe_campaign_constraints(campaign_id, enabled)`,
+    ],
+    run: (db) => {
+      const col = (name: string, ddl: string) => {
+        const exists = db.prepare("SELECT 1 FROM pragma_table_info('doe_runs') WHERE name=?").get(name);
+        if (!exists) db.exec(`ALTER TABLE doe_runs ADD COLUMN ${ddl}`);
+      };
+      col('random_order', 'random_order INTEGER');
+      col('design_type', "design_type TEXT NOT NULL DEFAULT 'adaptive'");
+    },
+  },
+  {
+    version: 29,
+    label: 'V1.1.5.6 P8 受控实验与样品流转',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS experiment_sample_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER NOT NULL, sample_id INTEGER,
+        event_type TEXT NOT NULL CHECK (event_type IN ('received','moved','split','merged','consumed','void')),
+        quantity REAL, unit TEXT, location TEXT, related_sample_ids_json TEXT, reason TEXT,
+        actor_user_id INTEGER, actor_name TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (experiment_id) REFERENCES experiment_records(id), FOREIGN KEY (sample_id) REFERENCES experiment_samples(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_sample_events_scope ON experiment_sample_events(experiment_id, sample_id, created_at, id)`,
+    ],
+    run: (db) => {
+      const add = (name: string, ddl: string) => {
+        const exists = db.prepare("SELECT 1 FROM pragma_table_info('experiment_records') WHERE name=?").get(name);
+        if (!exists) db.exec(`ALTER TABLE experiment_records ADD COLUMN ${ddl}`);
+      };
+      add('protocol_snapshot_json', 'protocol_snapshot_json TEXT');
+      add('acceptance_criteria_json', 'acceptance_criteria_json TEXT');
+      add('acceptance_result_json', 'acceptance_result_json TEXT');
+      add('deviation_json', 'deviation_json TEXT');
+      add('method_version', 'method_version TEXT');
+      add('instrument_calibration_status', 'instrument_calibration_status TEXT');
+    },
+  },
+  {
+    version: 30,
+    label: 'V1.1.5.6 P6/P7 训练暂存与实测来源',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS training_staging_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER NOT NULL UNIQUE, experiment_id INTEGER NOT NULL,
+        process_code TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ready' CHECK(status IN ('ready','consumed','rejected')),
+        dataset_snapshot_json TEXT NOT NULL, dataset_sha256 TEXT NOT NULL, created_by_user_id INTEGER, created_by_name TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')), consumed_at TEXT,
+        FOREIGN KEY(candidate_id) REFERENCES experiment_feedback_candidates(id), FOREIGN KEY(experiment_id) REFERENCES experiment_records(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_training_staging_scope ON training_staging_items(process_code, status, created_at)`,
+      `CREATE TABLE IF NOT EXISTS experiment_training_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, staging_item_id INTEGER NOT NULL, process_code TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','validated','failed')),
+        dataset_snapshot_json TEXT NOT NULL, dataset_sha256 TEXT NOT NULL, model_version TEXT, validation_json TEXT,
+        created_by_user_id INTEGER, created_by_name TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        started_at TEXT, finished_at TEXT, FOREIGN KEY(staging_item_id) REFERENCES training_staging_items(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_training_jobs_scope ON experiment_training_jobs(staging_item_id, status, created_at)`,
+    ],
+    run: (db) => {
+      for (const [name, ddl] of [['source_measurement_id', 'source_measurement_id INTEGER'], ['source_type', 'source_type TEXT'], ['source_operator_name', 'source_operator_name TEXT'], ['source_reason', 'source_reason TEXT']]) {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('doe_runs') WHERE name=?").get(name)) db.exec(`ALTER TABLE doe_runs ADD COLUMN ${ddl}`);
+      }
+    },
+  },
+  {
+    version: 31,
+    label: 'V1.1.5.6 R3 报告注册表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS report_registry (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL, entity_id INTEGER NOT NULL, manifest_id INTEGER,
+        report_type TEXT NOT NULL, content_sha256 TEXT NOT NULL, generated_by_user_id INTEGER, generated_by_name TEXT,
+        generated_at TEXT NOT NULL DEFAULT (datetime('now')), status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','superseded','revoked')),
+        supersedes_report_id INTEGER, metadata_json TEXT NOT NULL DEFAULT '{}',
+        FOREIGN KEY(manifest_id) REFERENCES decision_run_manifests(id), FOREIGN KEY(supersedes_report_id) REFERENCES report_registry(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_report_registry_entity ON report_registry(entity_type, entity_id, generated_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_report_registry_manifest ON report_registry(manifest_id)`,
+    ],
+  },
+  {
+    version: 32,
+    label: 'V1.1.5.6 R4 批次谱系事件',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS batch_lineage_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL CHECK(event_type IN ('material','product','rework','split','merge','package','scrap')),
+        task_id INTEGER, occurred_at TEXT NOT NULL DEFAULT (datetime('now')), actor_user_id INTEGER, actor_name TEXT,
+        payload_json TEXT NOT NULL, payload_sha256 TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY(task_id) REFERENCES analysis_tasks(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_batch_lineage_events_task_time ON batch_lineage_events(task_id, occurred_at, id)`,
+    ],
+  },
 ];
 
 /**
@@ -831,9 +967,9 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
     );
   }
   if (version > LATEST_MIGRATION_VERSION) {
-    log.warn(
+    throw new MigrationError(
       `[DB Migration Verify] 库版本 v${version} 高于本程序已知最新 v${LATEST_MIGRATION_VERSION}`
-      + `——疑似被更新版本写过的库由旧程序打开（降级），继续运行但 schema 可能未被完全识别。`
+      + `——当前程序过旧，已阻断写入以保护未知结构。`
     );
   }
 

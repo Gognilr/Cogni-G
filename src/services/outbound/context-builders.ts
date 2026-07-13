@@ -218,7 +218,7 @@ export function buildAnalysisHints(pkg: Record<string, unknown>): string {
    *
    * 复用分析链路中已计算的信号，不额外调用 ML 服务：
    *   - 认知不确定性 / OOD 状态（来自 ML prediction_json）
-   *   - PSI 漂移（来自 prediction_json.psi_info，已在预测时算好）
+   *   - 单点标准化新颖度（来自 prediction_json.standardized_novelty_info；非 PSI）
    *   - 数据质量缺失字段（来自脱敏上下文 data_quality.flags）
    *   - 高严重度工况事件（来自上下文 events）
    *
@@ -236,7 +236,7 @@ export function buildResamplingSuggestions(
         const m = JSON.parse(mlPrediction.prediction_json) as {
           epistemic_uncertainty?: number | null;
           ood_status?: string;
-          psi_info?: { overall_drift?: string; high_drift_features?: string[] };
+          standardized_novelty_info?: { overall_novelty?: string; high_novelty_features?: string[] };
         };
         if (typeof m.epistemic_uncertainty === 'number' && m.epistemic_uncertainty > 0.5) {
           suggestions.push('当前工况认知不确定性偏高（模型对该区域知识不足），建议在关键工段补采样以缩小外推风险。');
@@ -244,9 +244,9 @@ export function buildResamplingSuggestions(
         if (m.ood_status === 'out_of_dist') {
           suggestions.push('当前工况落在训练数据分布之外，建议在该工况点补充实测样本后再重新训练模型。');
         }
-        const drift = m.psi_info;
-        if (drift && drift.overall_drift === 'high' && Array.isArray(drift.high_drift_features) && drift.high_drift_features.length > 0) {
-          suggestions.push(`以下字段相对训练分布显著漂移：${drift.high_drift_features.slice(0, 5).join('、')}，建议重新标定或针对性补采。`);
+        const novelty = m.standardized_novelty_info;
+        if (novelty && novelty.overall_novelty === 'high' && Array.isArray(novelty.high_novelty_features) && novelty.high_novelty_features.length > 0) {
+          suggestions.push(`以下字段相对训练分布呈现较高标准化新颖度：${novelty.high_novelty_features.slice(0, 5).join('、')}，建议重新标定或针对性补采。`);
         }
       }
       // 2. 数据质量缺失字段

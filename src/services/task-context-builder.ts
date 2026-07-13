@@ -137,7 +137,7 @@ export class TaskContextBuilder {
       // TabLLM 式语义摘要：把关键异常信号转成自然语言句，提升 LLM 少样本理解力（报告 §5.1）
       semantic_summary: this.buildSemanticSummary(taskDetail),
       // 结构因果拓扑：脱敏后的物料/能量/控制流向，供 LLM 沿真实流向反推根因（报告 §2.1/§6）
-      causal_topology: this.buildCausalTopology(),
+      causal_topology: this.buildCausalTopology(t.process_code || null),
     };
 
     switch (t.task_type as TaskType) {
@@ -723,7 +723,8 @@ export class TaskContextBuilder {
   }
 
   private buildLagConfig(): unknown[] {
-    const configs = processRepository.listLagConfigs();
+    // SQLite 实际返回 0/1，Repository 类型为 boolean；Boolean 兼容两种运行形态。
+    const configs = processRepository.listLagConfigs().filter(c => Boolean(c.enabled));
     return configs.map(c => ({
       quality_field: c.quality_field_code,
       process_field: c.process_field_code,
@@ -818,13 +819,14 @@ export class TaskContextBuilder {
    *
    * 无图谱时返回 undefined（与"图谱为空硬阻断分析"的现状一致，不产生空拓扑）。
    */
-  private buildCausalTopology(): TaskContextPackage['causal_topology'] {
+  private buildCausalTopology(processCode: string | null): TaskContextPackage['causal_topology'] {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
-      const gNodes = graphRepository.listAllNodes();
+      const gNodes = graphRepository.listAllNodes().filter((n: { process_code?: string | null }) => !processCode || n.process_code === processCode);
       if (!gNodes.length) return undefined;
-      const gEdges = graphRepository.listAllEdges();
+      const nodeIds = new Set(gNodes.map((n: { node_id: string }) => n.node_id));
+      const gEdges = graphRepository.listAllEdges().filter((e: { from_node: string; to_node: string }) => nodeIds.has(e.from_node) && nodeIds.has(e.to_node));
 
       // node_id → 抽象代号映射（不外发真实名/位号）
       const idMap = new Map<string, string>();
@@ -1108,7 +1110,7 @@ export class TaskContextBuilder {
       data_quality: { overall_score: 1.0, flags: [] },
       lag_config: this.buildLagConfig(),
       semantic_summary: [],
-      causal_topology: this.buildCausalTopology(),
+      causal_topology: this.buildCausalTopology(null),
     };
   }
 }

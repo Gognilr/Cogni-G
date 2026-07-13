@@ -11,6 +11,8 @@ export interface WhatIfInput {
   taskId: number;
   overrides: Record<string, number>;
   bookId?: number;
+  /** R2：仅由派生重放写入；历史 manifest 本身永不覆盖。 */
+  sourceManifestId?: number;
 }
 
 export interface WhatIfField {
@@ -32,6 +34,8 @@ export interface WhatIfResult {
   deltaEnergyCost: number;
   deltaYield: Record<string, number>;
   oodFlag: boolean;
+  /** A4：系数回退没有模型分布依据，OOD 只能标记为 unknown。 */
+  oodState?: 'in_dist' | 'out_of_dist' | 'unknown';
   confidence: number | null;
   warnings: string[];
   /** What-if 工况（覆盖值 + 预测值）经第一道规则拦截后的结果，供结果面板直接透出。 */
@@ -43,6 +47,7 @@ interface NormalizedInput {
   taskId: number;
   overrides: Record<string, number>;
   bookId?: number;
+  sourceManifestId?: number;
 }
 
 interface FieldMetaRow {
@@ -104,9 +109,34 @@ export class WhatIfService {
         entityType: 'whatif_snapshot', entityId: runId, taskId: normalized.taskId,
         inputSnapshot: { task_id: normalized.taskId, overrides: normalized.overrides, book_id: normalized.bookId || null },
         settings: { ood: result.oodFlag, rule_passed: result.ruleCheck?.passed ?? null }, algorithmVersion: 'v5.5-whatif-v1',
+        sourceManifestId: normalized.sourceManifestId || null,
       });
     })();
     return { runId, manifestId, result };
+  }
+
+  /** R2：从签封 What-if manifest 创建新运行和新 manifest，旧证据绝不原地覆盖。 */
+  async replaySavedRun(manifestIdRaw: unknown): Promise<{ runId: number; manifestId: number; result: WhatIfResult }> {
+    const manifestId = parseInt(String(manifestIdRaw), 10);
+    if (!Number.isFinite(manifestId) || manifestId <= 0) throw new Error('source_manifest_id 必须是正整数');
+    const source = runManifestService.getById(manifestId);
+    if (!source) throw new Error('来源运行清单不存在');
+    if (source.entity_type !== 'whatif_snapshot') throw new Error('当前仅支持从 What-if 运行清单派生重放');
+    if (!source.snapshot) throw new Error('来源运行清单仅有摘要，不可完整重放');
+    if (!source.snapshot.integrity_ok) throw new Error('来源运行清单内容校验失败，拒绝重放');
+    const input = source.snapshot.payload.input as Record<string, unknown> | undefined;
+    const taskId = parseInt(String(input?.task_id), 10);
+    if (!Number.isFinite(taskId) || taskId <= 0 || !input?.overrides || typeof input.overrides !== 'object' || Array.isArray(input.overrides)) {
+      throw new Error('来源运行清单缺少可重放的 What-if 输入');
+    }
+    const overrides: Record<string, number> = {};
+    for (const [fieldCode, raw] of Object.entries(input.overrides as Record<string, unknown>)) {
+      const value = parseFloat(String(raw));
+      if (!fieldCode || !Number.isFinite(value)) throw new Error(`来源运行清单包含无效覆盖值：${fieldCode || '未知字段'}`);
+      overrides[fieldCode] = value;
+    }
+    const bookId = input.book_id == null ? undefined : parseInt(String(input.book_id), 10);
+    return this.saveRun({ taskId, overrides, bookId: Number.isFinite(bookId) && bookId! > 0 ? bookId : undefined, sourceManifestId: manifestId });
   }
 
   listAdjustableFields(taskIdRaw: number): WhatIfField[] {
@@ -261,6 +291,7 @@ export class WhatIfService {
       deltaEnergyCost: 0,
       deltaYield: {},
       oodFlag: false,
+      oodState: 'unknown',
       confidence: null,
       warnings: this.dedupe(warnings),
       ruleCheck: this.checkRules(input.taskId, input.overrides),
@@ -299,7 +330,10 @@ export class WhatIfService {
       ? undefined
       : parseInt(String(input.bookId), 10);
     if (bookId !== undefined && !isFinite(bookId)) throw new Error('bookId 不合法');
-    return { taskId, overrides, bookId };
+    const sourceManifestId = input.sourceManifestId === undefined || input.sourceManifestId === null
+      ? undefined : parseInt(String(input.sourceManifestId), 10);
+    if (sourceManifestId !== undefined && (!isFinite(sourceManifestId) || sourceManifestId <= 0)) throw new Error('sourceManifestId 不合法');
+    return { taskId, overrides, bookId, sourceManifestId };
   }
 
   /**

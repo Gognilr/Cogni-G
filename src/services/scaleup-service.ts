@@ -208,6 +208,8 @@ interface ScaleupRunRow {
   mechanism_json?: string | null;
   verified_at?: string | null;
   created_at?: string | null;
+  /** P3：创建时冻结的档案/图谱/规则/机理上下文；旧 run 为 null，报告不得回读当前状态替代。 */
+  run_snapshot_json?: string | null;
 }
 
 // ── B3 放大风险量化评估类型 ────────────────────────────────────────────────
@@ -442,6 +444,9 @@ export interface ScaleupActualEntry {
   value: number;
   measured_at: string | null;
   source_task_id: number | null;
+  source_type?: 'experiment_measurement' | 'manual_entry';
+  source_measurement_id?: number | null;
+  source_reason?: string | null;
 }
 export interface ScaleupRecordActualsResult {
   run_id: number;
@@ -620,10 +625,37 @@ export class ScaleupService {
     return db.prepare('SELECT * FROM scaleup_levels WHERE project_id = ? AND level = ?').get(projectId, level) as ScaleupLevel;
   }
 
-  deleteProject(id: number): { id: number; deleted: true } {
+  /** F7：仅没有任何事实记录的 active 草稿可物理删除；其余删除请求转为不可逆归档留证。 */
+  deleteProject(id: number, actor?: WorkflowActor): { id: number; deleted: true } | { id: number; archived: true; evidence: Record<string, number> } {
     const db = getDatabase();
     const pid = parseInt(String(id), 10);
-    if (!isFinite(pid)) throw new Error('projectId 不合法');
+    if (!Number.isFinite(pid) || pid <= 0) throw new Error('projectId 不合法');
+    const project = this.getProject(pid);
+    if (!project) throw new Error(`放大项目 ${pid} 不存在`);
+    const evidence = {
+      runs: Number((db.prepare('SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id = ?').get(pid) as { n: number }).n),
+      manifests: Number((db.prepare(`SELECT COUNT(*) AS n FROM decision_run_manifests WHERE entity_type = 'scaleup_run' AND entity_id IN (SELECT id FROM scaleup_runs WHERE project_id = ?)`).get(pid) as { n: number }).n),
+      experiments: Number((db.prepare('SELECT COUNT(*) AS n FROM experiment_records WHERE linked_scaleup_run_id IN (SELECT id FROM scaleup_runs WHERE project_id = ?)').get(pid) as { n: number }).n),
+      workflow_logs: Number((db.prepare("SELECT COUNT(*) AS n FROM workflow_action_logs WHERE entity_type = 'scaleup_project' AND entity_id = ?").get(pid) as { n: number }).n),
+    };
+    const hasEvidence = Object.values(evidence).some((n) => n > 0);
+    if (hasEvidence) {
+      if (project.status === 'archived') return { id: pid, archived: true, evidence };
+      const actualActor = actor || { name: 'system', role: 'system' };
+      workflowService.transition({
+        entityType: 'scaleup_project', entityId: pid, action: 'archive_evidence_preserved',
+        fromStatus: project.status, toStatus: 'archived', actor: actualActor,
+        note: '删除请求已转换为归档，保留运行、实验、manifest 与工作流证据',
+        content: { id: project.id, name: project.name, evidence },
+        update: (tx) => {
+          const r = tx.prepare(`UPDATE scaleup_projects SET status='archived', archived_at=datetime('now'), archived_by_user_id=?, archived_by_name=? WHERE id=? AND status=?`)
+            .run(actualActor.userId == null ? null : actualActor.userId, actualActor.name, pid, project.status);
+          if (r.changes !== 1) throw new Error('放大项目状态已被并发修改');
+        },
+      });
+      return { id: pid, archived: true, evidence };
+    }
+    if (project.status !== 'active') throw new Error('非 active 项目已有生命周期事实，不允许物理删除');
     const tx = db.transaction(() => {
       db.prepare('DELETE FROM scaleup_runs WHERE project_id = ?').run(pid);
       db.prepare('DELETE FROM scaleup_levels WHERE project_id = ?').run(pid);
@@ -759,25 +791,24 @@ export class ScaleupService {
       warnings.push('两级规模基准（volume_m3/throughput_tph）不全，放大倍数按 1 计，CI 未做尺度放大');
     }
 
-    // 3. 取特征载体任务（predictEphemeral 按任务 process_code 路由模型）：
-    //    传入 basisTaskId → 校验存在且工艺 = from 级绑定工艺（不匹配阻断，不静默回退）；
-    //    未传 → 维持"该工艺最近任务"现状。
+    // 3. 取特征载体任务：只允许同工艺、已达到可分析状态、且含有效关键层数值的任务。
+    //    未传时也只从合格候选中按最近完成时间选取，绝不以最大 id 静默兜底。
     const fromPc = from.process_code.trim();
     let taskRow: { id: number } | undefined;
     if (basisTaskId !== undefined && basisTaskId !== null && isFinite(Number(basisTaskId))) {
       const bt = db.prepare(
-        'SELECT id, process_code FROM analysis_tasks WHERE id = ?'
-      ).get(Number(basisTaskId)) as { id: number; process_code: string | null } | undefined;
+        'SELECT id, process_code, task_status FROM analysis_tasks WHERE id = ?'
+      ).get(Number(basisTaskId)) as { id: number; process_code: string | null; task_status: string | null } | undefined;
       if (!bt) return { ok: false, error: `指定基准任务 #${basisTaskId} 不存在，推演已阻断` };
       const btPc = (bt.process_code || '').trim();
       if (btPc !== fromPc) {
         return { ok: false, error: `指定基准任务 #${basisTaskId} 所属工艺（${btPc || '空'}）与 ${fromLevel} 级绑定工艺（${fromPc}）不一致，推演已阻断` };
       }
+      const qualification = this.basisTaskQualification(bt.id, bt.task_status);
+      if (!qualification.ok) return { ok: false, error: `指定基准任务 #${basisTaskId}${qualification.reason}，推演已阻断` };
       taskRow = { id: bt.id };
     } else {
-      taskRow = db.prepare(
-        'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
-      ).get(fromPc) as { id: number } | undefined;
+      taskRow = this.listQualifiedBasisTasks(fromPc, 1).map((task) => ({ id: task.id }))[0];
     }
     if (!taskRow) {
       return { ok: false, error: `工艺 ${from.process_code} 尚无任务数据，无法构造推演上下文。请先为该工艺创建并导入一个任务` };
@@ -876,13 +907,14 @@ export class ScaleupService {
     const modelVersion = out.model_version ?? null;
     assertScaleupResultJson('predict_json', predictions);
     let runId = 0;
+    const runSnapshot = this.buildRunSnapshot(projectId, fromLevel, toLevel, fromPc, mechanismResults);
     db.transaction(() => {
       const ins = db.prepare(`
         INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json,
-                                  basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  basis_task_id, model_version, ci_k_used, extrapolation_limit_used, mechanism_json, run_snapshot_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(projectId, fromLevel, toLevel, scaleRatio, JSON.stringify(predictions), ood ? 1 : 0, JSON.stringify(operatingPoint),
-             taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults));
+             taskRow.id, modelVersion, k, maxRatio, JSON.stringify(mechanismResults), JSON.stringify(runSnapshot));
       runId = Number(ins.lastInsertRowid);
       // R2：业务 run 和 manifest 必须同一事务提交，不能留下“有推演、无复现证据”的半成品。
       runManifestService.createOn(db, {
@@ -1062,17 +1094,21 @@ export class ScaleupService {
         return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
       } catch { return null; }
     };
+    const runSnapshot = parseObject(run.run_snapshot_json);
+    const snapshotProject = runSnapshot?.project as Record<string, unknown> | undefined;
+    const projectName = typeof snapshotProject?.name === 'string' ? snapshotProject.name : project.name;
     const risk = parseObject(run.risk_json);
     const econ = parseObject(run.econ_json);
     const actuals = parseObject(run.actual_json) || {};
     const mechanismResults = this.parseMechanismResults(run.mechanism_json);
-    let pi: PiSimilarityReport | null = null;
-    let topology: TopologyDiffResult | null = null;
-    const comparisonWarnings: string[] = [];
-    try { pi = this.assessPiSimilarity(run.project_id, run.from_level, run.to_level); }
-    catch (e) { comparisonWarnings.push(L(`π 相似性暂不可用：${(e as Error).message}`, `Pi similarity is unavailable: ${(e as Error).message}`)); }
-    try { topology = this.diffTopology(run.project_id, run.from_level, run.to_level); }
-    catch (e) { comparisonWarnings.push(L(`拓扑差异暂不可用：${(e as Error).message}`, `Topology difference is unavailable: ${(e as Error).message}`)); }
+    // P3：历史报告只消费 run 创建瞬间的固化上下文，绝不能把当前档案/图谱/规则倒灌进历史结论。
+    // 旧 run 没有快照时宁可明确标为不可完整复现，也不伪造“当前即历史”。
+    const snapshotComparison = runSnapshot?.comparison as Record<string, unknown> | undefined;
+    const pi = (snapshotComparison?.pi_similarity || null) as PiSimilarityReport | null;
+    const topology = (snapshotComparison?.topology_difference || null) as TopologyDiffResult | null;
+    const comparisonWarnings: string[] = runSnapshot
+      ? []
+      : [L('该历史推演未固化档案/图谱/规则快照，仅可查看已持久化结果，不可完整复现。', 'This legacy run has no frozen profile/graph/rule snapshot; only persisted results can be viewed.')];
 
     const predictionEntries = Object.entries(predictions).map(([field_code, p]) => ({ field_code, mean: p.mean, ci_low: p.ci_low, ci_high: p.ci_high }));
     const actualComparison = predictionEntries.map((p) => {
@@ -1097,7 +1133,7 @@ export class ScaleupService {
 
     const sections = {
       basic_information_and_provenance: {
-        project_name: project.name, run_id: run.id, created_at: run.created_at || null,
+        project_name: projectName, run_id: run.id, created_at: run.created_at || null,
         from_level: run.from_level, to_level: run.to_level, scale_ratio: run.scale_ratio ?? null,
         basis_task_id: run.basis_task_id ?? null, model_version: run.model_version ?? null,
         ci_k_used: run.ci_k_used ?? null, extrapolation_limit_used: run.extrapolation_limit_used ?? null,
@@ -1136,8 +1172,8 @@ export class ScaleupService {
     });
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:SimSun,"Segoe UI",sans-serif;color:#1a2332;line-height:1.55;padding:0 4mm 22mm;}h1,h2{font-family:SimHei,"Segoe UI",sans-serif;}h1{font-size:22px;text-align:center;}h2{font-size:16px;border-bottom:1px solid #c8d0db;padding-bottom:4px;margin-top:22px;}table{border-collapse:collapse;width:100%;margin:8px 0 14px;}th,td{border:1px solid #d7dee8;padding:5px 7px;font-size:11px;text-align:left;vertical-align:top;}th{background:#f2f5f9;}ul{padding-left:20px;}.report-disclaimer{position:fixed;bottom:0;left:0;right:0;padding:6px 14mm;background:#f7f8fa;border-top:1px solid #d7dee8;color:#5c6573;font-size:9px;text-align:center;}</style></head><body>
-<h1>${escapeReportHtml(title)}</h1><p>${escapeReportHtml(project.name)} · Run #${run.id}</p>
-${section(L('① 基本信息与溯源', '1. Basic Information and Provenance'), table([L('项目', 'Project'), L('推演编号', 'Run ID'), L('层级', 'Levels'), L('放大倍数', 'Scale Ratio'), L('基准任务', 'Basis Task'), L('模型版本', 'Model Version'), L('CI 系数', 'CI Coefficient'), L('外推上限', 'Extrapolation Limit')], [[project.name, run.id, `${run.from_level} → ${run.to_level}`, val(run.scale_ratio), val(run.basis_task_id), val(run.model_version), val(run.ci_k_used), val(run.extrapolation_limit_used)]]))}
+<h1>${escapeReportHtml(title)}</h1><p>${escapeReportHtml(projectName)} · Run #${run.id}</p>
+${section(L('① 基本信息与溯源', '1. Basic Information and Provenance'), table([L('项目', 'Project'), L('推演编号', 'Run ID'), L('层级', 'Levels'), L('放大倍数', 'Scale Ratio'), L('基准任务', 'Basis Task'), L('模型版本', 'Model Version'), L('CI 系数', 'CI Coefficient'), L('外推上限', 'Extrapolation Limit')], [[projectName, run.id, `${run.from_level} → ${run.to_level}`, val(run.scale_ratio), val(run.basis_task_id), val(run.model_version), val(run.ci_k_used), val(run.extrapolation_limit_used)]]))}
 ${section(L('② 预测结果', '2. Prediction Results'), `<p>${escapeReportHtml(L('OOD 提示：', 'OOD warning: '))}${escapeReportHtml(yesNo(run.ood === 1))}</p>${table([L('字段', 'Field'), L('预测均值', 'Predicted Mean'), L('CI 下限', 'CI Low'), L('CI 上限', 'CI High')], predictionEntries.map((p) => [p.field_code, p.mean, p.ci_low, p.ci_high]))}`)}
 ${section(L('③ 设备风险清单', '3. Equipment Risk List'), table([L('字段', 'Field'), L('类别', 'Type'), L('严重度', 'Severity'), L('定位', 'Reference'), L('匹配方式', 'Match'), L('单位', 'Unit'), L('定位说明', 'Location Note')], riskRows))}
 ${section(L('④ 经济估算', '4. Economic Estimate'), table([L('项目', 'Item'), L('数值', 'Value')], econRows))}
@@ -1226,13 +1262,71 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     ).get(projectId, fromLevel) as { process_code: string | null } | undefined;
     const processCode = level?.process_code?.trim() || '';
     if (!processCode) throw new Error(`${fromLevel} 级未绑定工艺`);
-    return db.prepare(`
-      SELECT id, task_code, task_name, created_at
+    return this.listQualifiedBasisTasks(processCode, 20);
+  }
+
+  /** P3：基准任务的最低可分析口径。任务已完成模型分析，且至少有一层有效数值；不把草稿或空壳任务交给 ML。 */
+  private basisTaskQualification(taskId: number, taskStatus: string | null): { ok: boolean; reason: string } {
+    const analyzable = new Set(['result_generated', 'awaiting_expert_decision', 'decision_finalized', 'awaiting_feedback', 'feedback_completed', 'reviewing', 'review_completed', 'archived']);
+    if (!taskStatus || !analyzable.has(taskStatus)) return { ok: false, reason: `状态为 ${taskStatus || '空'}，尚未达到可分析状态` };
+    const db = getDatabase();
+    const numeric = db.prepare(`
+      SELECT (
+        (SELECT COUNT(*) FROM task_process_metric_values WHERE task_id=? AND actual_value IS NOT NULL) +
+        (SELECT COUNT(*) FROM task_raw_material_metric_values WHERE task_id=? AND value_number IS NOT NULL) +
+        (SELECT COUNT(*) FROM task_product_result_values WHERE task_id=? AND actual_value_number IS NOT NULL)
+      ) AS count
+    `).get(taskId, taskId, taskId) as { count: number };
+    return numeric.count > 0
+      ? { ok: true, reason: '' }
+      : { ok: false, reason: '缺少关键层有效数值数据' };
+  }
+
+  /** 按真正的分析完成时间排序；没有该时间的兼容旧数据退回 updated/created 时间。 */
+  private listQualifiedBasisTasks(processCode: string, limit: number): Array<{ id: number; task_code: string; task_name: string; created_at: string }> {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT id, task_code, task_name, created_at, task_status
         FROM analysis_tasks
        WHERE process_code = ?
-    ORDER BY created_at DESC, id DESC
-       LIMIT 20
-    `).all(processCode) as Array<{ id: number; task_code: string; task_name: string; created_at: string }>;
+         AND task_status IN ('result_generated','awaiting_expert_decision','decision_finalized','awaiting_feedback','feedback_completed','reviewing','review_completed','archived')
+    ORDER BY COALESCE(analysis_completed_at, updated_at, created_at) DESC, id DESC
+    `).all(processCode) as Array<{ id: number; task_code: string; task_name: string; created_at: string; task_status: string | null }>;
+    return rows.filter((row) => this.basisTaskQualification(row.id, row.task_status).ok)
+      .slice(0, Math.max(1, limit))
+      .map(({ id, task_code, task_name, created_at }) => ({ id, task_code, task_name, created_at }));
+  }
+
+  /** P3：把报告依赖的可变上下文与 run 一同冻结；敏感原始任务值仍留在既有本地任务/manifest 链路，不能扩散进报告快照。 */
+  private buildRunSnapshot(
+    projectId: number,
+    fromLevel: string,
+    toLevel: string,
+    processCode: string,
+    mechanismResults: Array<Record<string, unknown>>,
+  ): Record<string, unknown> {
+    const db = getDatabase();
+    const project = db.prepare('SELECT id, name, description, status FROM scaleup_projects WHERE id=?').get(projectId) as Record<string, unknown> | undefined;
+    const levels = db.prepare('SELECT level, process_code, scale_basis_json, dataset_note FROM scaleup_levels WHERE project_id=? ORDER BY level').all(projectId);
+    const nodes = db.prepare('SELECT node_id, node_name, node_type, equipment_class, physical_constraints_json FROM cp_graph_nodes WHERE process_code=? AND is_active=1 ORDER BY node_id').all(processCode) as Array<{ node_id: string } & Record<string, unknown>>;
+    const nodeIds = new Set(nodes.map((node) => node.node_id));
+    const edges = (db.prepare('SELECT edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, design_params_json, is_feedback_loop FROM cp_graph_edges WHERE is_active=1 ORDER BY edge_id').all() as Array<Record<string, unknown>>)
+      .filter((edge) => nodeIds.has(String(edge.from_node)) || nodeIds.has(String(edge.to_node)));
+    const limits = db.prepare(`SELECT param_code, min_value, max_value, unit, enabled FROM industrial_limits WHERE enabled=1 ORDER BY param_code`).all();
+    let pi: PiSimilarityReport | null = null;
+    let topology: TopologyDiffResult | null = null;
+    try { pi = this.assessPiSimilarity(projectId, fromLevel, toLevel); } catch { /* 快照应保留“不可用”，而非阻断已有推演。 */ }
+    try { topology = this.diffTopology(projectId, fromLevel, toLevel); } catch { /* 同上 */ }
+    return {
+      schema_version: 1,
+      captured_at: new Date().toISOString(),
+      project: project || { id: projectId },
+      levels,
+      graph: { process_code: processCode, nodes, edges },
+      rules: { expression_rules: expressionRuleService.list(processCode), industrial_limits: limits },
+      mechanism: mechanismResults,
+      comparison: { pi_similarity: pi, topology_difference: topology },
+    };
   }
 
   /**
@@ -1284,7 +1378,13 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         const n = parseInt(String(rawSrc), 10);
         source_task_id = isFinite(n) ? n : null;
       }
-      normalized[code] = { value: Math.round(value * 10000) / 10000, measured_at, source_task_id };
+      const source_type = String(o['source_type'] || '').trim();
+      const source_measurement_id = o['source_measurement_id'] == null || String(o['source_measurement_id']).trim() === '' ? null : parseInt(String(o['source_measurement_id']), 10);
+      const source_reason = o['source_reason'] == null ? null : String(o['source_reason']).trim() || null;
+      if (!['experiment_measurement', 'manual_entry'].includes(source_type)) throw new Error(`字段 ${code} 必须选择已复核测量来源或标记为手工录入`);
+      if (source_type === 'manual_entry' && !source_reason) throw new Error(`字段 ${code} 手工录入必须填写原因`);
+      if (source_type === 'experiment_measurement' && (!Number.isFinite(source_measurement_id) || source_measurement_id! <= 0)) throw new Error(`字段 ${code} 必须关联已复核测量`);
+      normalized[code] = { value: Math.round(value * 10000) / 10000, measured_at, source_task_id, source_type: source_type as 'experiment_measurement' | 'manual_entry', source_measurement_id, source_reason };
     }
 
     if (unknownKeys.length > 0) {

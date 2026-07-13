@@ -100,7 +100,7 @@ export class DesensitizationPipeline {
   }
 
   /**
-   * DR-6: Buckingham π 无量纲化同构脱敏（规范公式修正版）
+   * A2：标准化无量纲映射（历史策略枚举 BUCKINGHAM_PI 仅作兼容标识，并非 Buckingham π 群）。
    * 规范来源：深度执行版 §三.1 DimensionlessTransformer.encode()
    *
    * 优先路径（industrial_limits 表命中）：
@@ -116,7 +116,7 @@ export class DesensitizationPipeline {
    * extra_params_json 固定格式：
    *   { "mean": <mean_v>, "scale": <half_range>, "source": "industrial_limits" | "sigma_fallback" }
    */
-  private computeBuckinghamPi(
+  private computeStandardizedDimensionless(
     fieldCode: string,
     x: number
   ): { pi: number; mean: number; scale: number; source: 'industrial_limits' | 'sigma_fallback' } {
@@ -130,7 +130,7 @@ export class DesensitizationPipeline {
     }
 
     // Step 2: 回退到历史统计 σ 算法（G5 原有实现，industrial_limits 未录入时使用）
-    log.warn(`[BuckinghamPi] 未找到 ${fieldCode} 的 industrial_limits 记录，回退至 σ 模式`);
+    log.warn(`[StandardizedDimensionless] 未找到 ${fieldCode} 的 industrial_limits 记录，回退至统计尺度模式`);
     const stats = processRepository.getHistoricalParamStats(fieldCode);
     const mean = stats?.mean ?? x;
     const scale = (stats && stats.std > 0)
@@ -1178,7 +1178,7 @@ export class DesensitizationPipeline {
           const rawVal = m.value;
           const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
           if (!isNaN(numVal)) {
-            const bpi = this.computeBuckinghamPi(fieldCode, numVal);
+            const bpi = this.computeStandardizedDimensionless(fieldCode, numVal);
             m.value = bpi.pi;
             this.saveMapping(taskId, TargetFieldCategory.RAW_MATERIAL, fieldCode,
               m.field_name as string, String(numVal), String(bpi.pi), 'BUCKINGHAM_PI',
@@ -1388,7 +1388,7 @@ export class DesensitizationPipeline {
               const rawVal = m.actual_value;
               const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
               if (!isNaN(numVal)) {
-                const bpi = this.computeBuckinghamPi(fieldCode, numVal);
+            const bpi = this.computeStandardizedDimensionless(fieldCode, numVal);
                 m.actual_value = bpi.pi;
                 this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
                   m.field_name as string, String(numVal), String(bpi.pi), 'BUCKINGHAM_PI',
@@ -1578,7 +1578,7 @@ export class DesensitizationPipeline {
         const rawVal = r.current_value;
         const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
         if (!isNaN(numVal)) {
-          const bpi = this.computeBuckinghamPi(resultCode, numVal);
+          const bpi = this.computeStandardizedDimensionless(resultCode, numVal);
           r.current_value = bpi.pi;
           this.saveMapping(taskId, TargetFieldCategory.RESULT, resultCode,
             r.result_name as string, String(numVal), String(bpi.pi), 'BUCKINGHAM_PI',
@@ -1733,7 +1733,7 @@ export class DesensitizationPipeline {
         const rawVal = p.current_value;
         const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
         if (!isNaN(numVal)) {
-          const bpi = this.computeBuckinghamPi(fieldCode, numVal);
+          const bpi = this.computeStandardizedDimensionless(fieldCode, numVal);
           p.current_value = bpi.pi;
           this.saveMapping(taskId, TargetFieldCategory.PRODUCT, fieldCode,
             p.field_name as string, String(numVal), String(bpi.pi), 'BUCKINGHAM_PI',

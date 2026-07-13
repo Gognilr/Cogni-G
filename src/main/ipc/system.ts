@@ -20,6 +20,16 @@ import { getDatabase } from '../database';
 import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
 
+/** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
+function sanitizeReportHtml(raw: unknown): string {
+  const html = String(raw || '');
+  return html
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<iframe\b[\s\S]*?<\/iframe\s*>/gi, '')
+    .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '')
+    .replace(/\s(?:src|href)\s*=\s*(['"])(?:https?:|file:|javascript:)[\s\S]*?\1/gi, '');
+}
+
 export function registerSystemHandlers(ctx: IpcContext): void {
 
   // ── 备份 IPC ──────────────────────────────────────────────────────────────
@@ -269,7 +279,11 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         show: false,
         webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
       });
-      const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+      const safeHtml = sanitizeReportHtml(html);
+      const controlledHtml = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'; frame-src \'none\';">' + safeHtml;
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', (event) => event.preventDefault());
+      const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(controlledHtml);
       await win.loadURL(dataUrl);
       // S3 报告精装：统一页眉（公司/报告名）+ 页脚（保密标识 · 日期 · 页码 X/Y），对外门面一致。
       const genDate = new Date().toLocaleDateString('zh-CN');
@@ -309,6 +323,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       // S3 报告精装：HTML-in-Word（Word/WPS 直接打开）。@page 设页边距 + 页眉页脚（mso 域），
       // 表格发丝线（0.5pt 淡灰）、字体统一（正文宋体 / 标题黑体 / 数字等宽）、表头浅底，对外门面专业一致。
       const genDate = new Date().toLocaleDateString('zh-CN');
+      const safeHtml = sanitizeReportHtml(html);
       const docHtml = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">
 <style>
 @page{size:A4;margin:2cm 2cm 2cm 2cm;mso-header-margin:1cm;mso-footer-margin:1cm;
@@ -321,7 +336,7 @@ table{border-collapse:collapse;width:100%;margin:8pt 0;}
 td,th{border:0.5pt solid #c8d0db;padding:4px 8px;font-size:10.5pt;}
 th{background:#f2f5f9;font-weight:bold;text-align:left;}
 .num,.mono{font-family:"Consolas","Courier New",monospace;}
-</style></head><body><div class="Section1">${html}
+</style></head><body><div class="Section1">${safeHtml}
 <div style="mso-element:header" id="h1"><p style="font-size:8pt;color:#9aa3b2">工智策 · 智能分析报告 · ${PRODUCT_VERSION_LABEL}</p></div>
 <div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">本地保密 · ${PRODUCT_VERSION_LABEL} · 生成于 ${genDate} · 第 <span style="mso-field-code:PAGE"></span> 页</p></div>
 </div></body></html>`;
