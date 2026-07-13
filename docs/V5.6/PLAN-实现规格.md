@@ -1,0 +1,522 @@
+# V5.6 · 全系统可信整改与工艺实验闭环 — 详细解决方案
+
+> **目标正式版本**：V1.1.5.6（简称 5.6）。本文件是预立项施工图，不代表版本已经发布；当前正式版本仍为 V1.1.5.4（5.4）。
+> **唯一状态源**：[list.md](list.md)。本文件只维护缺陷事实、设计契约、实施边界、验收方法和完成记录，不单独维护任务状态。
+> **源码基线**：2026-07-13，`main@7309621`，迁移 v23，`npm run verify` 852/0/17，`npm run test:ui` 中英文各 16 页全绿。
+
+---
+
+## 0. 立项目标与非目标
+
+### 0.1 目标
+
+V5.6 把当前系统从“功能覆盖广、局部闭环不真实”推进到“结论口径可信、证据可追溯、单机专家使用顺畅”的受控试点版本，具体解决：
+
+1. 放大驾驶舱、DOE 目标、温度/介质安全等确定性错误。
+2. 审计归档、数据库启动、备份恢复和物理删除导致的数据保全风险。
+3. DOE 回录不学习、实验复核/候选无 UI、Manifest 只有 Hash 等伪闭环。
+4. 失败概率、PSI、物理一致性、Buckingham π 等名称与实现不一致。
+5. 单机版权限过度设计与高风险操作保护不足同时存在的问题。
+6. IPC、巨石页面、内联事件、报告导出和测试消费端覆盖的结构性债务。
+
+### 0.2 非目标
+
+- 不建设重型多用户组织权限、部门树或多租户服务端。
+- 不要求专家在录入、复核、审批之间反复切换账号。
+- 不建设完整 LIMS、MES、DCS、实时控制或完整数字孪生。
+- 不自动把实验结果写入正式训练集，不自动激活新模型。
+- 不在缺少历史失败标签时制造“校准失败概率”。
+- 不重写为 React/Vue/Angular，不替换 SQLite，不改变 Electron 单机架构。
+
+### 0.3 单机专家工作流基线
+
+```text
+专家登录一次
+  → 日常录入/推演/回录
+  → 自检确认（review_mode=self_check）
+  → 高风险动作时同账号短时二次确认
+  → 可选：另一专家在单个审批弹窗完成 independent_review
+```
+
+系统必须区分“动作确认”和“独立人员复核”：同一专家可以完成整个日常闭环，但报告与日志必须如实标注为自复核。
+
+---
+
+## 1. 当前源码事实底座
+
+| 问题 | 当前源码证据 | 影响 |
+|---|---|---|
+| 放大 dashboard 契约漂移 | `scaleup-service.ts::getProjectSummary()` 返回 `level_completion[]` 和 `latest_run.risk/econ`；`page-scaleup-center.js` 把完成度当对象并读顶层 failure_probability/roi | 三级绑定和综合结论可能长期显示错误 |
+| DOE 静默错目标 | `ml/engines/gpbo.py` 在 target 不存在时回退 `_target_cols[0]` | 页面目标与实际优化目标可不一致 |
+| DOE 不学习 | `DoeService.recordResult()` 只更新 `doe_runs`；GP 历史来自模型池 | 回录只是展示，不进入下一轮模型 |
+| 风险概率失真 | scaleup 由区间宽度、越界尾部和 OOD 启发式合成 `failure_probability` | 未校准分数驱动推进建议与收益公式 |
+| 物质温度比较错误 | 温度先归一到 °C，但闪点/自燃点比较仍使用原始 `val`；介质来自全图边 | K/℉ 误报漏报，产生无关介质告警 |
+| Manifest 只有摘要 | `RunManifestService.createOn()` 计算 Hash 后只保存 Hash/settings | 只能验完整性，不能重放或还原输入 |
+| 实验后端能力无入口 | preload 已有 review/candidate API，renderer 未消费；workflow list 无产品入口 | 复核、候选回流和审批时间线不可用 |
+| 审计归档断链 | archive 表和复制 SQL 未保留 prev_hash/entry_hash/target_uuid，主库校验从 GENESIS 开始 | 归档后 Hash 链天然不连续 |
+| 数据库可能静默换库 | 损坏无快照时以新库启动；非 MigrationError 可回退 cwd 数据库 | 严重故障可能表现为“数据为空” |
+| 备份恢复非整体原子 | 主库恢复完成后 archive/ML 资产仍可失败 | 部分恢复状态不可解释 |
+| 上下文跨工艺污染 | `buildCausalTopology()` 读全库节点/边；lag 配置未过滤 disabled | 外部模型、What-if、放大解释混入无关工艺 |
+| 算法术语过强 | 单点 z 距离称 PSI；标准化称 Buckingham π；D4/D5 与显示定义不一致 | 专家可能把启发式指标当统计/物理证据 |
+
+上述事实以实现时当日源码为准；行号仅作定位，不作为固定契约。
+
+---
+
+## 2. 总体实施架构
+
+### 2.1 五条公共契约
+
+1. **Outcome Contract**：服务输出的字段结构必须由类型/schema 固化，页面消费同一类型，并有跨层测试。
+2. **Evidence Contract**：推演结论必须能定位输入快照、模型、图谱、规则、单位、算法版本和操作者。
+3. **Review Contract**：`self_check`、`independent_review`、`exception_approval` 三种事实不得混称。
+4. **Risk Contract**：未校准数值只能称指数/分数；概率必须带校准方法、样本数和验证指标。
+5. **Failure Contract**：数据库、恢复、迁移和证据写入失败必须显式失败，不得静默换库或半成功。
+
+### 2.2 迁移规划
+
+#### v24：保全与复现
+
+建议包含：
+
+- `workflow_action_logs.review_mode`、`reviewer_user_id` 或等价字段；
+- `decision_run_snapshots` 完整快照表；
+- `audit_archive_anchors` 跨库链锚；
+- 必要的 manifest 状态/逻辑作废列；
+- 索引、FK 和 schema assertions。
+
+DDL 方向：
+
+```sql
+CREATE TABLE decision_run_snapshots (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  manifest_id        INTEGER NOT NULL UNIQUE,
+  schema_version     INTEGER NOT NULL,
+  payload_json       TEXT NOT NULL,
+  payload_sha256     TEXT NOT NULL,
+  encryption_mode    TEXT NOT NULL DEFAULT 'none',
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (manifest_id) REFERENCES decision_run_manifests(id)
+);
+
+CREATE TABLE audit_archive_anchors (
+  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+  first_archived_id     INTEGER NOT NULL,
+  last_archived_id      INTEGER NOT NULL,
+  first_prev_hash       TEXT NOT NULL,
+  last_entry_hash       TEXT NOT NULL,
+  row_count             INTEGER NOT NULL,
+  archive_payload_hash  TEXT NOT NULL,
+  created_at            TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+#### v25：DOE 与受控实验
+
+建议包含：
+
+- `doe_campaign_factors`；
+- `doe_campaign_constraints`；
+- `doe_runs.source_measurement_id/cancel_reason/random_order`；
+- 校准候选 staging/训练批次关联；
+- 实验方案快照、偏差与样品流转事件。
+
+#### v26：报告与轻量主数据
+
+仅在对应任务确定需要新表时创建：
+
+- `report_registry`；
+- `laboratory_methods` / `instrument_registry`；
+- `sample_custody_events` 或与 v25 合并后的补充列。
+
+所有迁移遵守：连续编号、单包事务、旧库升级演练、全新库断言、禁止静默删除孤儿。
+
+---
+
+## 3. 波次 F：单机安全与数据保全
+
+### F1 单机专家会话与复核语义
+
+#### 方案
+
+- 默认设置 `review_policy=single_expert`。
+- 日常录入、推演、回录、确认均使用当前登录专家，不弹出账号切换。
+- 同一 actor 复核写 `review_mode=self_check`；只有 actor 不同时才允许写 `independent_review`。
+- MOC/SOP/实验可选 `independent_review_required=1`，默认关闭。
+- 报告显示“专家自复核”或“独立复核”，不使用模糊的“已复核”。
+
+#### 验收
+
+- 单专家可不退出页面完成完整 DOE→实验→回录流程。
+- 同一 user_id 无法生成 `independent_review` 事实。
+- 开启独立模式后，仅审批动作需要第二签名，普通编辑不切会话。
+
+### F2 高风险操作矩阵
+
+建立声明式清单：
+
+```ts
+interface IpcPolicy {
+  auth: 'login';
+  stepUp?: 'session' | 'single_use';
+  license?: string;
+  entity?: 'task' | 'project' | 'experiment' | 'system';
+  audit?: string;
+}
+```
+
+建议纳入短时二次确认：备份恢复、全局设置批量修改、规则表达式、模型/提示词激活、单位/物理极限、行业包导入、签封事实作废。普通实验录入、推演回录不加重复确认。
+
+管理员角色不再作为默认交互前置；若当前单机专家具备允许的高风险 capability，可在同一会话二次确认。
+
+### F3 操作者与实体绑定
+
+- IPC 不信任 renderer 传入的 operatorName/role/userId。
+- 审计 actor 一律从 `ctx.currentUser()` 生成。
+- 所有带 taskId/projectId/experimentId 的写操作验证实体存在、父子关联和工艺一致性。
+- 单机模式不强制“只能访问自己创建的数据”；对象 guard 的目的主要是阻断错 ID、跨工艺错绑和脚本误调用。
+
+### F4 审计归档链
+
+归档步骤必须在可恢复顺序下执行：
+
+1. 读取待归档连续区间及完整链字段；
+2. 写 archive.db 并计算区间 payload hash；
+3. 在主库写 archive anchor；
+4. 验证 archive 区间内部链及 anchor；
+5. 验证通过后才删除主库旧行；
+6. `verifyChain()` 依次验证 archive 区间、锚点和主库剩余区间。
+
+旧 archive 表不具备链字段时，不得虚构历史 Hash；生成“legacy_unverifiable”迁移报告并从首个可验证锚点重新建立后续链。
+
+### F5 数据库 fail-closed
+
+- 主库损坏且无健康快照：停止业务窗口，显示故障路径、快照清单、备份恢复按钮和只读诊断信息。
+- 删除 cwd fallback 业务库路径。
+- `user_version > LATEST_MIGRATION_VERSION` 视为当前程序版本过旧，硬阻断写入。
+- `foreign_key_check` 对新增核心表命中必须阻断；历史表孤儿按明确 allowlist 降级为修复清单。
+- 保留损坏原库，不自动覆盖。
+
+### F6 备份恢复原子化
+
+采用 staging restore：
+
+```text
+解密/解压到临时目录
+→ 校验 manifest、SQLite integrity、版本、archive、ML 资产
+→ 关闭连接
+→ 原文件统一改名为 rollback set
+→ staging 文件统一替换
+→ 重新打开并执行 post-restore verify
+→ 成功后清理 rollback；失败则恢复 rollback set
+```
+
+返回值必须包含每个资产状态；只要任一关键资产失败，整体 `ok=false`。
+
+### F7 删除治理
+
+- active 且无事实记录的草稿允许物理删除。
+- 只要存在 run、measurement、manifest、报告或 workflow log，删除转换为 `void/archived`。
+- manifest 不允许悬空；现有孤儿先只读扫描和人工确认，不自动删除。
+- UI 优先展示“完成”“归档”“作废”，不始终展示“删除项目”。
+
+---
+
+## 4. 波次 P：工艺推演、DOE 与实验闭环
+
+### P1 放大驾驶舱契约
+
+定义唯一 DTO：
+
+```ts
+interface ScaleupProjectSummary {
+  level_completion: Record<'lab' | 'pilot' | 'production', {
+    completed: boolean;
+    process_code: string | null;
+    basis_task_id: number | null;
+  }>;
+  latest_run: null | {
+    id: number;
+    risk: ScaleupRiskView | null;
+    econ: ScaleupEconomicsView | null;
+  };
+}
+```
+
+可以保留数组，但服务、preload、页面和测试必须只选一种。新增测试不能只断言数组长度，必须把服务 fixture 送入页面 view-builder 并断言实际显示。
+
+### P2 风险与物质安全
+
+- 数据库旧列可暂时兼容，但服务 DTO 新增 `risk_screening_index`、`calibrated=false`、`method='heuristic_v1'`。
+- 页面文案改为“风险筛查指数”，禁止百分号概率暗示。
+- 风险调整收益改为情景区间：乐观/基准/保守，或只有经验证概率时才算期望收益。
+- 温度先执行单位归一，设备设计温度、闪点、自燃点全部使用同一个 `value_c`。
+- 根据字段绑定节点、节点相邻边和目标设备确定介质；无法定位时显示“介质范围不确定”，不得拿全图介质逐一报警。
+
+### P3 放大档案与历史报告
+
+- 编辑 modal 必须预填当前 process、basis task、备注和工况。
+- basis task 要求 process_code 一致、状态达到可分析、关键层数据完整；默认按最近完成时间而非最大 id。
+- run 创建时固化 level/graph/rule/mechanism snapshot；报告只读 run 快照。
+
+### P4 DOE 目标与轮次语义
+
+- Python 端 target 不存在直接返回结构化错误和 `available_targets`，禁止回退第一个模型。
+- TypeScript 强校验 `res.target === campaign.objective`。
+- 候选生成过滤历史 suggested/done/cancelled 点，使用标准化距离容差去重。
+- `doe_runs.status` 增 `cancelled`，保存原因和操作者。
+- convergence 只消费 EI 轮次；explore/interval fallback 不冒充 EI。
+- stop hint 固化到 campaign/round summary，不因 suggested→done 消失。
+
+### P5 战役级 DOE 因子
+
+最小支持：
+
+```ts
+type DoeFactorType = 'continuous' | 'integer' | 'categorical';
+
+interface DoeCampaignFactor {
+  field_code: string;
+  factor_type: DoeFactorType;
+  low?: number;
+  high?: number;
+  levels?: Array<number | string>;
+  unit: string | null;
+  fixed: boolean;
+}
+```
+
+第一期提供随机/maximin LHS、重复、中心点和随机运行顺序；经典 factorial/CCD/Box-Behnken 可作为同表上的明确 design_type 后续实现。用户必须显式确认因子集，安全范围只用于默认建议和硬约束。
+
+### P6 显式学习链
+
+```text
+measurement(valid + reviewed)
+→ experiment_feedback_candidate(calibration)
+→ expert decision=accepted
+→ training_staging_item
+→ create training job
+→ train with frozen dataset snapshot
+→ validate
+→ new model version
+→ optional manual activation
+→ subsequent DOE consumes new version
+```
+
+要求：
+
+- candidate 通过不等于已训练；
+- staging、training job、model version 三段都有 ID；
+- 训练集快照不可随数据库后续变化；
+- 页面显示候选当前停在哪一段。
+
+### P7 实验复核和回录入口
+
+- DOE/scaleup 回录优先选择已复核 measurement，并写 `source_measurement_id`。
+- 允许专家手工录值，但必须写 `source_type=manual_entry`、操作者和理由。
+- 开放 reviewMeasurement、feedback candidate、workflow log 页面入口。
+- measurement 创建者与复核者相同时记 self_check；可选独立模式才要求不同用户。
+
+### P8 受控实验与样品流转
+
+完成实验的最低条件改为可配置模板，默认检查：方案版本、至少一个样品、有效测量、单位、方法/仪器事实、接受标准处理结果；没有启用对应主数据时显示“未管理”，不伪装成已校准。
+
+附件写入受控目录或建立复制入库策略，保留原文件 Hash；限制单文件大小，主进程避免无上限 `readFileSync`。
+
+---
+
+## 5. 波次 R：复现、报告与知识证据
+
+### R1 完整内容快照
+
+规范化快照至少包含：
+
+```json
+{
+  "schema_version": 1,
+  "entity": {},
+  "input": {},
+  "context": {},
+  "model": { "version": "", "artifacts": [] },
+  "graph": {},
+  "rules": [],
+  "units": [],
+  "settings": {},
+  "algorithm": { "name": "", "version": "" }
+}
+```
+
+Hash 必须由持久化后的规范化 JSON 重新计算并比对。敏感原值只保存在本机，复用 safeStorage/AES-GCM 封装；不得为了“可复现”绕过现有脱敏和字段分级。
+
+### R2 派生重放
+
+- 重放永远创建新草稿和新 manifest。
+- 新 manifest 写 `source_manifest_id`。
+- 差异页按输入、模型、图谱、规则、单位、设置分组，不直接展示大段 JSON。
+- 若旧 manifest 无 payload，明确显示“仅摘要，不可完整重放”。
+
+### R3 报告注册与安全导出
+
+报告 registry 最少记录：实体、manifest、报告类型、内容 Hash、生成者、生成时间、状态、supersedes_report_id。
+
+PDF hidden window：
+
+- 只允许本地受控 HTML；
+- CSP 禁止远程脚本、字体、图片和 frame；
+- `will-navigate`/`setWindowOpenHandler` 全阻断；
+- renderer 不直接传任意可执行 HTML，改传结构化报告模型或经过主进程模板生成。
+
+### R4 SOP/MOC/谱系
+
+- SOP 已签发版本只读，UI 通过 `createRevision()` 派生草稿。
+- MOC 经济影响复用经济服务，以变更前后快照计算；缺价格时返回 incomplete 而非 0。
+- 谱系事件采用 append-only 事件模型，支持 material/product/rework/split/merge/package/scrap。
+
+---
+
+## 6. 波次 A：算法与业务口径
+
+### A1 PSI、D4、D5
+
+- 单次预测的各特征 z-score 改名为 `standardized_novelty`。
+- 真 PSI 仅在基准窗口与当前窗口均达到最小样本量时计算。
+- D4 若仍基于训练分布，名称改为“训练域一致性”；只有接入守恒、工业极限、表达式规则后才称物理一致性。
+- D5 必须按相邻工况的闭环反馈密度计算；未实现前改名为“样本支持度”。
+
+### A2 Buckingham π
+
+最小风险方案：把现有策略显示名改为“标准化无量纲映射”，数据库历史策略值兼容读取，不更改恢复公式。
+
+若实现真正 Buckingham π：从 `field_type_dimensions` 构造量纲矩阵，求零空间基，输出多个 π 群；需要独立单位不变性测试。单字段 z-score 不能继续叫 π 群。
+
+### A3 经济完整性
+
+正式结果返回：
+
+```ts
+interface EconomicResult {
+  status: 'complete' | 'draft_incomplete';
+  missing_inputs: Array<{ code: string; reason: string }>;
+  assumptions: EconomicAssumption[];
+  totals: EconomicTotals | null;
+}
+```
+
+核心产品售价、主要原料价格、能源价格、货币或单位换算缺失时 `totals=null`；可选草稿模式才能以显式假设继续。
+
+### A4 上下文隔离
+
+- Graph repository 增 `listNodesByProcess/listEdgesByProcess` 或给现有查询加 process 参数。
+- `buildCausalTopology(processCode)` 只消费目标工艺。
+- lag 配置只取 enabled=1 且 process/global scope 合法的记录。
+- What-if coefficient fallback 返回 `ood_state='unknown'`，不得写 `false`。
+
+### A5 启发式口径
+
+统一输出 `evidence_level`：
+
+- `validated`：有独立验证；
+- `calibrated`：有校准集；
+- `heuristic`：专家规则/经验公式；
+- `insufficient`：证据不足。
+
+HAZOP、诊断、局部敏感度、机理校核和报告均展示对应等级、样本数和适用边界。
+
+---
+
+## 7. 波次 G：架构与体验
+
+### G1 IPC 策略层
+
+优先覆盖高风险与实体写 IPC，不要求一次重写全部 572 个 handler。注册函数负责统一完成：发送源验证、登录、step-up、license、实体 guard、Zod 输入、审计和统一错误输出。
+
+### G2 巨石拆分
+
+每个页面先拆纯模块，不迁移框架：
+
+```text
+page-scaleup-center.js
+  → scaleup-api.js
+  → scaleup-view.js
+  → scaleup-state.js
+  → scaleup-actions.js
+```
+
+拆分顺序以消费者契约错误最多的 scaleup/DOE 为先，再处理 process-graph 和 task-data-editor。保持全局兼容入口，逐步替换。
+
+### G3 CSP 与事件
+
+- 新增事件只允许 data-action 委托。
+- 内联事件存量按高风险动态参数优先迁移。
+- design:lint 从报告模式增加增量硬门：新增 inline handler、裸动态 innerHTML、函数式硬编码色直接失败。
+- 报告窗口与主窗口分别使用最小 CSP。
+
+### G4 性能
+
+- 页面脚本可以保留静态加载文件，但昂贵初始化只在路由进入时执行并可释放。
+- 相关性、敏感度、批量聚合等任务移出 UI 主线程。
+- 建立 10k/100k 量级种子、慢 SQL、DOM 节点数和内存增长基线。
+
+---
+
+## 8. 测试与验收矩阵
+
+### 8.1 必增测试
+
+| 类别 | 必测场景 |
+|---|---|
+| 单机工作流 | 同一专家录入+自复核不切账号；可选独立复核拒绝同 actor |
+| 高风险操作 | 普通录入无二次确认；恢复/全局规则/删除必须 step-up；token 过期和目标不匹配 |
+| 数据库 | 损坏无快照、高 user_version、迁移失败、历史 FK 孤儿、新表 FK 孤儿 |
+| 审计 | 归档前、跨归档边界、重复归档、archive 缺失、legacy unverifiable |
+| 备份 | archive/ML 任一故障后整体回滚；恢复后 integrity 与版本一致 |
+| 放大 | service fixture 经页面 view-builder 正确显示；K/℉/℃；局部介质；风险指数无概率措辞 |
+| DOE | 目标不存在阻断；历史点去重；cancel；explore 不进入 EI 收敛；measurement 回录 |
+| 学习链 | candidate→staging→train→model version，每段可追踪；未确认不得训练 |
+| Manifest | payload 重算 Hash、篡改检测、派生重放、旧摘要兼容 |
+| 算法口径 | 单点新颖度不叫 PSI；真实窗口 PSI；D4/D5 名称；Buckingham 兼容恢复 |
+| UI | 中文/英文、深浅主题、键盘、空数据、异常数据、受限许可证 |
+
+### 8.2 门禁
+
+每项完成：定向测试。
+
+每波完成：
+
+```powershell
+npm run build
+npm test
+npm run verify
+```
+
+Q1：额外执行：
+
+```powershell
+npm run test:ui
+```
+
+并启动临时目录 ML 服务，激活所有在线测试；不得污染仓库 `ml/models`。
+
+---
+
+## 9. 建议开工顺序
+
+第一整改棒建议一次只领一个最小闭环：
+
+1. **P1 放大驾驶舱契约修复**：确定性、无迁移、风险较低，能快速建立 consumer contract 测试范式。
+2. **P4 DOE 目标硬阻断**：算法关键，但范围可控；随后处理轮次去重/cancel。
+3. **P2 温度/介质与风险口径**：业务和安全影响高。
+4. **F4 审计归档链**：进入 v24 前先冻结设计和升级兼容策略。
+5. **F5/F6 数据库与备份保全**。
+6. 再进入 P6/R1 等带迁移、训练和证据结构的跨层任务。
+
+不得同时启动多个会修改 `db-migrations.ts`、`preload.ts` 或 `run-tests.js` 尾部的任务。
+
+---
+
+## 10. 完成记录
+
+> 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 测试增量/最终基线 · 验证证据`
+
+- 2026-07-13 · INIT · Codex · 创建 V1.1.5.6 预立项施工图；以单机专家单会话为权限基线，对全系统审计问题完成去重、分波、迁移规划、验收与发布阻断设计 · 文档规划项，未修改业务代码或正式产品版本。
+- 2026-07-13 · P1 · Codex · 放大项目摘要改为键控 `ScaleupProjectSummary`，完整度按未绑定/已绑定/已配置放大基准输出 0/50/100；新增纯消费契约适配器，页面和 S115-2 共同消费，并从 nested risk/econ 读取风险值和 ROI · 852/0/17，verify 全绿；双语 UI 32 页全绿。

@@ -7642,9 +7642,22 @@ app.whenReady().then(async () => {
         assertNotNull(project, '演示放大项目应存在');
         const summary = scaleSvc111.getProjectSummary(project.id);
         assertNotNull(summary, '项目摘要应存在');
-        assertEq(summary.level_completion.length, 3);
+        const dashboardContract = require(path.join(R, 'src/renderer/pages/scaleup-dashboard-contract.js'));
+        const normalized = dashboardContract.normalizeSummary(summary);
+        assertEq(Object.keys(normalized.level_completion).length, 3);
+        assertEq(normalized.level_completion.lab.level, 'lab');
+        assert(typeof normalized.level_completion.lab.completion_pct === 'number', '小试完整度应为数字');
         assert(Object.prototype.hasOwnProperty.call(summary, 'latest_run'), '应返回 latest_run');
         assert(Object.prototype.hasOwnProperty.call(summary, 'pi_similarity'), '应返回 pi_similarity');
+        const metrics = dashboardContract.latestMetrics({
+          risk: { failure_probability: 0.2 },
+          econ: { roi: 0.35 },
+        });
+        assertEq(metrics.failure_probability, 0.2, '页面必须从 latest_run.risk 消费风险值');
+        assertEq(metrics.roi, 0.35, '页面必须从 latest_run.econ 消费 ROI');
+        const pageSrc = fs.readFileSync(path.join(R, 'src/renderer/pages/page-scaleup-center.js'), 'utf-8');
+        assert(pageSrc.includes('ScaleupDashboardContract.normalizeSummary'), '驾驶舱必须消费统一 DTO adapter');
+        assert(!/gwParseNum\(run\.failure_probability\)/.test(pageSrc), '驾驶舱不得继续读取 latest_run 顶层失败概率');
       });
       await t('S115-3 level current values 使用三表各自真实值列并附元数据', () => {
         const project = db.prepare("SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get();

@@ -72,6 +72,35 @@ export interface ScaleupProjectDetail extends ScaleupProject {
   levels: Record<ScaleupLevelName, ScaleupLevel | null>;
 }
 
+export interface ScaleupProjectSummaryLevel {
+  level: ScaleupLevelName;
+  bound: boolean;
+  process_code: string | null;
+  has_scale_basis: boolean;
+  completion_pct: number;
+}
+
+export interface ScaleupProjectSummary {
+  project: ScaleupProjectDetail;
+  level_completion: Record<ScaleupLevelName, ScaleupProjectSummaryLevel>;
+  latest_run: null | {
+    id: number;
+    from_level: string;
+    to_level: string;
+    scale_ratio: number | null;
+    ood: boolean;
+    created_at: string | null;
+    predictions: Record<string, unknown> | null;
+    risk: Record<string, unknown> | null;
+    econ: Record<string, unknown> | null;
+  };
+  pi_similarity: PiSimilarityReport | null;
+  sensitivity_top3: Array<Record<string, unknown>>;
+  verdict_thresholds: { caution: number; hold: number };
+  hit_rate: Record<string, unknown>;
+  available: true;
+}
+
 export interface ScaleupCurrentField {
   field_code: string;
   field_name: string;
@@ -1331,7 +1360,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
   }
 
   /** V5.1 S1：三级档案、最近推演及已落库风险/经济摘要的纯只读聚合。 */
-  getProjectSummary(projectIdRaw: number): Record<string, unknown> | null {
+  getProjectSummary(projectIdRaw: number): ScaleupProjectSummary | null {
     const projectId = parseInt(String(projectIdRaw), 10);
     if (!isFinite(projectId)) throw new Error('projectId 不合法');
     const project = this.getProject(projectId);
@@ -1361,14 +1390,22 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     let vHold = settingNum('scaleup_verdict_hold_fp', 0.3);
     if (!(vCaution < vHold)) { vCaution = 0.1; vHold = 0.3; }
     const hitRate = this.computeHitRate(projectId);
+    const levelCompletion = {} as Record<ScaleupLevelName, ScaleupProjectSummaryLevel>;
+    for (const level of SCALEUP_LEVELS) {
+      const row = project.levels[level];
+      const bound = !!row?.process_code;
+      const hasScaleBasis = !!row?.scale_basis_json;
+      levelCompletion[level] = {
+        level,
+        bound,
+        process_code: row?.process_code || null,
+        has_scale_basis: hasScaleBasis,
+        completion_pct: bound ? (hasScaleBasis ? 100 : 50) : 0,
+      };
+    }
     return {
       project,
-      level_completion: SCALEUP_LEVELS.map(level => ({
-        level,
-        bound: !!project.levels[level]?.process_code,
-        process_code: project.levels[level]?.process_code || null,
-        has_scale_basis: !!project.levels[level]?.scale_basis_json,
-      })),
+      level_completion: levelCompletion,
       latest_run: latestRun ? {
         id: latestRun.id,
         from_level: latestRun.from_level,

@@ -199,6 +199,7 @@ window.scaleupRenderDashboardBox = async function(projectId) {
 };
 
 function _scaleupRenderDashboardContent(data) {
+  data = window.ScaleupDashboardContract.normalizeSummary(data);
   var lc = data.level_completion || {};
   var run = data.latest_run || null;
   var pi = data.pi_similarity || null;
@@ -252,7 +253,7 @@ function _scaleupFpLevel(fp, th) {
 
 function _scaleupCalcVerdict(available, run, pi, th) {
   if (!available || !run) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('需要至少一次推演记录才能生成综合判定') };
-  var fp = gwParseNum(run.failure_probability);
+  var fp = window.ScaleupDashboardContract.latestMetrics(run).failure_probability;
   if (fp === null) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('失败概率未计算，补充推演数据后重试') };
   var piWarn = pi && pi.conclusion === 'warn';
   var level = _scaleupFpLevel(fp, th);
@@ -299,8 +300,9 @@ function _scaleupRenderLevelStrip(lc) {
 }
 
 function _scaleupRenderVerdictCard(verdict, run, th) {
-  var fp = run ? gwParseNum(run.failure_probability) : null;
-  var roi = run ? gwParseNum(run.roi) : null;
+  var metrics = window.ScaleupDashboardContract.latestMetrics(run);
+  var fp = metrics.failure_probability;
+  var roi = metrics.roi;
   var riskAdj = (fp !== null && roi !== null) ? roi * (1 - fp) : null;
   var fpLevel = _scaleupFpLevel(fp, th);
   var fpCls = fpLevel === 'hold' ? 'var(--danger)' : fpLevel === 'caution' ? 'var(--warning)' : (fpLevel === 'ok' ? 'var(--success)' : '');
