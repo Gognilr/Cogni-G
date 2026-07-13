@@ -48,8 +48,8 @@
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
 | F1 | ✅ 2026-07-13 · Codex | 🔴 **单机专家会话与复核语义统一**：默认不切账号；普通确认记 `self_check`，可选独立签名记 `independent_review`；页面、日志和报告不得把自复核描述成独立复核 | workflow/experiment/MOC/SOP 服务、设置页、报告 | P0 | 2 |
-| F2 | ⬜ | 🔴 **高风险操作矩阵与同账号二次确认**：统一 backup restore、全局 setting/rule/prompt/model/unit、行业包、历史删除的 step-up 规则；普通录入不加闸 | `ipc-capabilities.ts` / auth/system/rule/model IPC | P0 | 3 |
-| F3 | ⬜ | 🔴 **可信操作者与实体绑定**：审计操作者只能取 `ctx.currentUser()`；忽略 renderer 传入 operatorName；对 task/project/experiment 做实体存在性和关联一致性检查，目标是防错绑而非重型多租户 | IPC context / system/model/audit/econ/rule | P0 | 2.5 |
+| F2 | ✅ 2026-07-13 · Codex | 🔴 **高风险操作矩阵与同账号二次确认**：统一 backup restore、全局 setting/rule/prompt/model/unit、行业包、历史删除的 step-up 规则；普通录入不加闸 | `ipc-capabilities.ts` / auth/system/rule/model IPC | P0 | 3 |
+| F3 | ✅ 2026-07-13 · Codex | 🔴 **可信操作者与实体绑定**：审计操作者只能取 `ctx.currentUser()`；忽略 renderer 传入 operatorName；对 task/project/experiment 做实体存在性和关联一致性检查，目标是防错绑而非重型多租户 | IPC context / system/model/audit/econ/rule | P0 | 2.5 |
 | F4 | 🔄 2026-07-13 · Codex | 🔴 **审计归档 Hash 链修复**：归档库保留完整链字段和跨库锚点；校验覆盖 archive→main；旧归档生成可核验迁移报告，不伪造历史 | database/archive maintenance/audit repository | P0 | 3 |
 | F5 | ⬜ | 🔴 **数据库启动 fail-closed**：主库损坏且无健康快照时停止业务启动；移除 cwd fallback；高于支持的 user_version 阻断；保留只读诊断与恢复入口 | `database.ts` / `db-migrations.ts` / 启动错误页 | P0 | 3 |
 | F6 | ⬜ | 🔴 **整库备份恢复原子化**：主库、archive.db、ML 资产先全部校验和预恢复，统一 commit/swap；任一失败回滚并返回失败，禁止“主库成功但整体成功” | backup service/system IPC | P0 | 3 |

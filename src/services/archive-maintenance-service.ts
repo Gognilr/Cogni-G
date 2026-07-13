@@ -18,9 +18,12 @@ type AuditLogRow = {
   action_code: string;
   action_target_type: string;
   action_target_id: number;
+  action_target_uuid: string | null;
   operator_name: string;
   detail_json: string | null;
   created_at: string;
+  prev_hash: string | null;
+  entry_hash: string | null;
 };
 
 export class ArchiveMaintenanceService {
@@ -51,24 +54,28 @@ export class ArchiveMaintenanceService {
     // ── 写入归档库（事务，INSERT OR IGNORE 避免重复） ──
     const insertStmt = archDb.prepare(`
       INSERT OR IGNORE INTO archived_audit_logs
-        (id, action_code, action_target_type, action_target_id, operator_name, detail_json, created_at, archived_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash, archived_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertMany = archDb.transaction((rows: AuditLogRow[]) => {
       for (const row of rows) {
         insertStmt.run(
-          row.id, row.action_code, row.action_target_type, row.action_target_id,
-          row.operator_name, row.detail_json, row.created_at, now,
+          row.id, row.action_code, row.action_target_type, row.action_target_id, row.action_target_uuid,
+          row.operator_name, row.detail_json, row.created_at, row.prev_hash, row.entry_hash, now,
         );
       }
     });
     insertMany(oldLogs);
 
-    // ── 从主库删除（按 created_at 范围，避免超长 IN 子句） ──
+    // 写入跨库锚点后才删除主库行；锚点写失败时主库保持不动。
     const maxCreatedAt = oldLogs[oldLogs.length - 1].created_at;
-    mainDb.prepare(
-      `DELETE FROM audit_logs WHERE created_at <= ? AND created_at < ?`,
-    ).run(maxCreatedAt, cutoffStr);
+    const first = oldLogs[0]; const last = oldLogs[oldLogs.length - 1];
+    mainDb.transaction(() => {
+      const next = mainDb.prepare('SELECT id, prev_hash FROM audit_logs WHERE created_at > ? ORDER BY id ASC LIMIT 1').get(maxCreatedAt) as { id: number; prev_hash: string | null } | undefined;
+      mainDb.prepare(`INSERT INTO audit_archive_anchors (archive_first_id, archive_last_id, archive_last_hash, main_first_id, main_first_prev_hash)
+        VALUES (?, ?, ?, ?, ?)`).run(first.id, last.id, last.entry_hash, next?.id ?? null, next?.prev_hash ?? null);
+      mainDb.prepare(`DELETE FROM audit_logs WHERE created_at <= ? AND created_at < ?`).run(maxCreatedAt, cutoffStr);
+    })();
 
     return { archived: oldLogs.length };
   }

@@ -737,6 +737,16 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       addIfMissing('sop_documents', 'created_by_name', 'created_by_name TEXT');
     },
   },
+  {
+    version: 25,
+    label: 'V1.1.5.6 F4 审计归档跨库锚点',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS audit_archive_anchors (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, archive_first_id INTEGER NOT NULL, archive_last_id INTEGER NOT NULL,
+        archive_last_hash TEXT NOT NULL, main_first_id INTEGER, main_first_prev_hash TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+    ],
+  },
 ];
 
 /**

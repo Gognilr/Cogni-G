@@ -64,9 +64,12 @@ export function getArchiveDatabase(): Database.Database {
       action_code TEXT NOT NULL,
       action_target_type TEXT NOT NULL,
       action_target_id INTEGER NOT NULL,
+      action_target_uuid TEXT,
       operator_name TEXT NOT NULL,
       detail_json TEXT,
       created_at TEXT NOT NULL,
+      prev_hash TEXT,
+      entry_hash TEXT,
       archived_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_arch_audit_action ON archived_audit_logs(action_code);
@@ -85,6 +88,11 @@ export function getArchiveDatabase(): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_arch_ctx_task_id ON archived_context_snapshots(task_id);
     CREATE INDEX IF NOT EXISTS idx_arch_ctx_archived ON archived_context_snapshots(archived_at);
   `);
+  // 兼容旧 archive.db：不得伪造旧链，空字段会由联合校验标识为 legacy_unverifiable。
+  for (const [column, ddl] of [['action_target_uuid', 'TEXT'], ['prev_hash', 'TEXT'], ['entry_hash', 'TEXT']] as const) {
+    const exists = archiveDb.prepare("SELECT 1 FROM pragma_table_info('archived_audit_logs') WHERE name=?").get(column);
+    if (!exists) archiveDb.exec(`ALTER TABLE archived_audit_logs ADD COLUMN ${column} ${ddl}`);
+  }
   return archiveDb;
 }
 

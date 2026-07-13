@@ -8850,6 +8850,17 @@ app.whenReady().then(async () => {
       assert(indexSrc.includes("dialog.showErrorBox('工智策启动失败'"), '失败应显示明确错误');
       assert(indexSrc.indexOf('if (!bootstrapApp())') < indexSrc.indexOf('registerAllIpcHandlers(ctx)'), '失败检查必须早于 IPC 注册');
     });
+    await t('V5.6-F2/F3 高风险策略与可信操作者均由主进程落实', () => {
+      const caps = require(path.join(R, 'dist/main/ipc-capabilities'));
+      ['backup:restore', 'setting:setMultiple', 'rule:saveExpressionRule', 'model:setDefaultProvider', 'prompt:activateVersion', 'industrialLimits:upsert', 'pack:import'].forEach(ch => {
+        assert(caps.IPC_POLICIES[ch]?.capabilityOp, `${ch} 必须声明 step-up capability`);
+      });
+      const modelSrc = fs.readFileSync(path.join(R, 'src/main/ipc/model.ts'), 'utf8');
+      const auditSrc = fs.readFileSync(path.join(R, 'src/main/ipc/audit.ts'), 'utf8');
+      assert(modelSrc.includes('const operatorName = actorName()'), '模型调用操作者必须来自 ctx.currentUser');
+      assert(auditSrc.includes('const actorName = (): string'), '审计写入必须有会话操作者解析器');
+      assert(!modelSrc.includes('callExternalModel(taskId, _operatorName)'), '不得把 renderer 操作者传入外部模型服务');
+    });
   }
 
   // ══ SMF4/F5 备份、更新与工程契约收口 ════════════════════════════════════════

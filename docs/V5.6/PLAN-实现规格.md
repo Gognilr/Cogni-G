@@ -523,3 +523,4 @@ npm run test:ui
 - 2026-07-13 · P4 · Codex · `/suggest_sampling` 对显式目标缺失在候选矩阵构造前返回 `TARGET_UNAVAILABLE`；DOE 服务双重校验目标、去重候选、区分 EI 与非 EI 收敛；增加带原因的取消轮次和 `workflow_action_logs` 留痕，前端显示状态并提供取消入口 · Python 定向测试、857/0/17 verify、双语 UI 32 页均通过。
 - 2026-07-13 · P2 · Codex · `risk_json` 新写风险筛查指数、`heuristic_v1` 与 `calibrated=false`，移除由未校准分数推导的预期损失和风险调整收益；Dashboard、经济性及风险页面统一为筛查口径并兼容读取旧 JSON；设备温度先归一到 °C，物质安全仅比对字段所属节点相邻边介质 · S82 增 Kelvin 温度及无关介质反例；857/0/17 verify、双语 UI 32 页均通过。
 - 2026-07-13 · F1 · Codex · 新增 v24 复核语义列与单机复核策略：默认同一登录专家可完成普通确认并写 `self_check`，不同稳定 user_id 写 `independent_review`；仅显式开启对应 `independent_review_required:*` 策略时阻断同人签发。实验测量、MOC、SOP 及其页面/报告统一展示“专家自复核/独立复核”，不再以单用户例外伪装职责分离 · S118 覆盖默认、独立策略、MOC/SOP 报告；861/0/17 verify 通过。
+- 2026-07-13 · F2/F3 · Codex · 建立高风险 IPC step-up 策略表，覆盖备份恢复、全局设置、表达式规则、模型/提示词激活、单位/物理极限和行业包；保留管理员授权边界且允许同一管理员会话二次确认。审计与外发等关键 IPC 改为只使用 `ctx.currentUser()` 的稳定会话身份，并对任务入口补实体存在性检查 · V5.6-F2/F3 专属测试；861/0/17 回归通过。
