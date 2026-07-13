@@ -195,11 +195,12 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── 导入行业包（管理员 + Capability Token，一次性消费）───────────────────────
-  // 顺序：requireAdmin → 解析 → 许可证授权(#22) → 工艺级冲突闸(#8) → 消费 token → 写库。
+  // ── 导入行业包（同会话 Capability Token，一次性消费）───────────────────────
+  // 单机专家版不以管理员切换作为常规前置；短时密码 step-up 仍是强制授权边界。
+  // 顺序：requireAuth → 解析 → 许可证授权(#22) → 工艺级冲突闸(#8) → 消费 token → 写库。
   // token 仅在真正写库前消费：冲突未决/阻断/参数错时不消费，前端可重试免重复输密。
   ipcMain.handle('pack:import', async (_e, text: unknown, options?: ImportExtraOptions, capabilityToken?: string) => {
-    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (typeof text !== 'string' || !text.trim()) return ipcErr('INVALID_PARAM', '行业包内容为空');
     let file;
     try { file = parsePackFile(text); } catch (e) { return ipcErr('IMPORT_FAILED', (e as Error).message); }
@@ -267,9 +268,9 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── 一键导入指定预制工艺包（管理员 + Capability Token，一次性消费）──────────────
+  // ── 一键导入指定预制工艺包（同会话 Capability Token，一次性消费）──────────────
   ipcMain.handle('pack:importBundled', async (_e, fileName: unknown, options?: ImportExtraOptions, capabilityToken?: string) => {
-    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     // 防目录穿越：仅接受纯文件名（无路径分隔符）且以 .cgpack 结尾
     if (typeof fileName !== 'string' || !fileName.endsWith('.cgpack') || /[\\/]|\.\./.test(fileName)) {
       return ipcErr('INVALID_PARAM', '非法的预制包文件名');

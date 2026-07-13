@@ -50,6 +50,12 @@ function finiteNumber(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function codedError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
 export class DoeService {
   createCampaign(input: DoeCampaignInput): { id: number } {
     const name = String(input.name || '').trim();
@@ -123,14 +129,21 @@ export class DoeService {
     });
     if (!res.ok) {
       const err = new Error(res.error || 'DOE 推荐失败');
-      (err as Error & { code?: string }).code = /模型未训练/.test(res.error || '') ? 'MODEL_REQUIRED' : 'SUGGEST_FAILED';
+      (err as Error & { code?: string }).code = res.code || (/模型未训练/.test(res.error || '') ? 'MODEL_REQUIRED' : 'SUGGEST_FAILED');
       throw err;
+    }
+    if (res.target !== campaign.objective) {
+      const available = Array.isArray(res.available_targets) && res.available_targets.length
+        ? `；当前模型可用目标：${res.available_targets.join('、')}` : '';
+      throw codedError('TARGET_UNAVAILABLE', `DOE 战役目标 ${campaign.objective} 未被当前模型精确加载${available}`);
     }
     const suggestions = Array.isArray(res.suggestions) ? res.suggestions : [];
     const maxScore = suggestions.reduce((m, s) => {
       const n = finiteNumber((s as Record<string, unknown>).score);
       return n == null ? m : Math.max(m, n);
     }, 0);
+    const acquisitionUsed = String(res.acquisition_used || acquisition);
+    const isEi = acquisitionUsed === 'ei';
     return this.insertSuggestedRuns(campaign, suggestions.map((s, idx) => ({
       point: (s as Record<string, unknown>).combo || {},
       score: (s as Record<string, unknown>).score ?? null,
@@ -139,14 +152,15 @@ export class DoeService {
       gp_mean: (s as Record<string, unknown>).gp_mean ?? null,
       gp_std: (s as Record<string, unknown>).gp_std ?? null,
       qei_virtual_batch_rank: idx + 1,
-    })), res.acquisition_used || acquisition, {
+    })), acquisitionUsed, {
       fallback_reason: res.fallback_reason || null,
-      target: res.target || campaign.objective,
+      target: res.target,
       n_candidates: res.n_candidates ?? null,
-      // 当前 ML 端是将独立候选按 acquisition 分数排序，并非联合 qEI 优化。
-      // 用真实策略名保存，避免把相关性未建模的 Top-K 误呈现成批量贝叶斯优化。
-      strategy: suggestions.length > 1 ? 'ei_topk' : 'single_ei',
-      convergence: this.convergenceHint(maxScore),
+      // 当前 ML 端是独立候选排序，并非联合 qEI。只有真实 EI 才能产生 EI 收敛提示。
+      strategy: isEi ? (suggestions.length > 1 ? 'ei_topk' : 'single_ei') : `${acquisitionUsed}_ranking`,
+      convergence: isEi
+        ? this.convergenceHint(maxScore)
+        : { should_stop: false, reason: '当前轮不是 EI 采集，不使用 EI 收敛判据', max_expected_improvement: null },
     });
   }
 
@@ -156,6 +170,9 @@ export class DoeService {
     acquisition: string,
     meta: Record<string, unknown>,
   ): DoeRun[] {
+    const historical = this.listHistoricalPoints(campaign.id);
+    const novel = this.filterNovelSuggestions(suggestions, historical);
+    if (novel.length === 0) throw codedError('NO_NOVEL_SUGGESTIONS', '候选点均与本战役历史建议重复，未生成新轮次');
     const nextRound = this.nextRoundNo(campaign.id);
     const db = getDatabase();
     const insert = db.prepare(`
@@ -164,9 +181,9 @@ export class DoeService {
     `);
     const rows: DoeRun[] = [];
     const tx = db.transaction(() => {
-      for (const s of suggestions) {
+      for (const s of novel) {
         const payload = {
-          point: s.point || s.combo || {},
+          point: this.extractPoint(s),
           score: s.score ?? null,
           predicted_value: s.predicted_value ?? null,
           interval_width: s.interval_width ?? null,
@@ -195,6 +212,8 @@ export class DoeService {
     const run = db.prepare('SELECT * FROM doe_runs WHERE id = ?').get(runId) as DoeRun | undefined;
     if (!run) throw new Error('DOE 轮次不存在');
     if (run.status === 'done') throw new Error('该轮次已回录结果');
+    if (run.status === 'cancelled') throw new Error('该轮次已取消，不能回录结果');
+    if (run.status !== 'suggested') throw new Error(`该轮次当前状态为 ${run.status}，不能回录结果`);
     const campaign = this.requireCampaign(run.campaign_id);
     if (campaign.status !== 'active') throw new Error('已完成的 DOE 战役不可继续回录结果；如确需补录请由管理员重新打开');
     const out: Record<string, number> = {};
@@ -209,6 +228,30 @@ export class DoeService {
        WHERE id = ?
     `).run(JSON.stringify(out), note ? String(note) : null, runId);
     return { id: runId };
+  }
+
+  cancelRun(runIdRaw: unknown, actor: WorkflowActor, note?: string | null): DoeRun {
+    const runId = parseInt(String(runIdRaw), 10);
+    if (!Number.isFinite(runId) || runId <= 0) throw new Error('runId 不合法');
+    const db = getDatabase();
+    const run = db.prepare('SELECT * FROM doe_runs WHERE id = ?').get(runId) as DoeRun | undefined;
+    if (!run) throw new Error('DOE 轮次不存在');
+    if (run.status !== 'suggested') throw new Error('仅 suggested DOE 轮次可以取消');
+    const campaign = this.requireCampaign(run.campaign_id);
+    if (campaign.status !== 'active') throw new Error('已完成的 DOE 战役不可取消轮次；请先重新打开');
+    const reason = String(note || '').trim();
+    if (!reason) throw new Error('取消 DOE 轮次必须填写原因');
+    workflowService.transition({
+      entityType: 'doe_run', entityId: run.id, action: 'cancel', fromStatus: 'suggested', toStatus: 'cancelled', actor,
+      note: reason,
+      content: { id: run.id, campaign_id: campaign.id, round_no: run.round_no, objective: campaign.objective },
+      update: (txDb) => {
+        const updated = txDb.prepare("UPDATE doe_runs SET status = 'cancelled', result_note = ? WHERE id = ? AND status = 'suggested'")
+          .run(reason, run.id);
+        if (updated.changes !== 1) throw new Error('DOE 轮次状态已被并发修改');
+      },
+    });
+    return db.prepare('SELECT * FROM doe_runs WHERE id = ?').get(run.id) as DoeRun;
   }
 
   completeCampaign(campaignIdRaw: unknown, actor: WorkflowActor, note?: string | null): DoeCampaign {
@@ -273,17 +316,61 @@ export class DoeService {
       }
       return { round, best, values: g.values, acquisitions: Array.from(new Set(g.acquisitions)) };
     });
-    const lastSuggested = getDatabase().prepare(`
-      SELECT suggested_json FROM doe_runs
-       WHERE campaign_id = ? AND status = 'suggested'
+    const lastRound = getDatabase().prepare(`
+      SELECT suggested_json, acquisition FROM doe_runs
+       WHERE campaign_id = ?
        ORDER BY round_no DESC, id DESC LIMIT 1
-    `).get(campaign.id) as { suggested_json: string } | undefined;
-    const hint = parseJson<{ convergence?: { should_stop?: boolean; reason?: string } }>(lastSuggested?.suggested_json, {});
+    `).get(campaign.id) as { suggested_json: string; acquisition: string | null } | undefined;
+    const hint = parseJson<{ strategy?: string; convergence?: { should_stop?: boolean; reason?: string } }>(lastRound?.suggested_json, {});
+    const isEiRound = lastRound?.acquisition === 'ei' && (!hint.strategy || hint.strategy === 'single_ei' || hint.strategy === 'ei_topk');
     return {
       rounds,
-      should_stop: !!hint.convergence?.should_stop,
-      stop_reason: hint.convergence?.reason || null,
+      should_stop: isEiRound && !!hint.convergence?.should_stop,
+      stop_reason: isEiRound ? (hint.convergence?.reason || null) : null,
     };
+  }
+
+  private extractPoint(input: Record<string, unknown>): Record<string, number> {
+    const raw = input.point || input.combo || {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const point: Record<string, number> = {};
+    for (const [fieldCode, value] of Object.entries(raw as Record<string, unknown>)) {
+      const n = finiteNumber(value);
+      if (fieldCode && n != null) point[fieldCode] = n;
+    }
+    return point;
+  }
+
+  private listHistoricalPoints(campaignId: number): Array<Record<string, number>> {
+    const rows = getDatabase().prepare('SELECT suggested_json FROM doe_runs WHERE campaign_id = ? ORDER BY id ASC')
+      .all(campaignId) as Array<{ suggested_json: string }>;
+    return rows.map(row => this.extractPoint(parseJson<Record<string, unknown>>(row.suggested_json, {})))
+      .filter(point => Object.keys(point).length > 0);
+  }
+
+  private filterNovelSuggestions(suggestions: Array<Record<string, unknown>>, historical: Array<Record<string, number>>): Array<Record<string, unknown>> {
+    const accepted: Array<Record<string, unknown>> = [];
+    const seen = historical.slice();
+    for (const suggestion of suggestions) {
+      const point = this.extractPoint(suggestion);
+      if (Object.keys(point).length === 0 || seen.some(existing => this.samePoint(existing, point))) continue;
+      accepted.push(suggestion);
+      seen.push(point);
+    }
+    return accepted;
+  }
+
+  private samePoint(left: Record<string, number>, right: Record<string, number>): boolean {
+    const leftKeys = Object.keys(left).sort();
+    const rightKeys = Object.keys(right).sort();
+    if (leftKeys.length === 0 || leftKeys.length !== rightKeys.length) return false;
+    for (let i = 0; i < leftKeys.length; i++) {
+      const key = leftKeys[i];
+      if (key !== rightKeys[i]) return false;
+      const a = left[key]; const b = right[key];
+      if (Math.abs(a - b) > 1e-6 * Math.max(1, Math.abs(a), Math.abs(b))) return false;
+    }
+    return true;
   }
 
   private requireCampaign(id: number): DoeCampaign {

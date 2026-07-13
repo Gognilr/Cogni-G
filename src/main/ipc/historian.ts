@@ -21,6 +21,10 @@ import { getDatabase } from '../database';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerHistorianHandlers(_ctx: IpcContext): void {
+  const actorName = (): string => {
+    const user = _ctx.currentUser();
+    return user.display_name || user.username;
+  };
 
   function requireImportToken(capabilityToken?: string): IpcResult<never> | null {
     try {
@@ -72,12 +76,12 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     if (!opts?.filePath || typeof opts.filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
     if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
     try {
-      const report = await historianImportService.importFile(opts);
+      const report = await historianImportService.importFile({ ...opts, operatorName: actorName() });
       auditRepository.writeAuditLog({
         action_code: 'HISTORIAN_IMPORT',
         action_target_type: 'historian_batch',
         action_target_id: report.batchId,
-        operator_name: opts.operatorName || '系统',
+        operator_name: actorName(),
         detail_json: JSON.stringify({
           batch_id: report.batchId,
           file_name: opts.filePath.split(/[\\/]/).pop(),
@@ -297,12 +301,12 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       const ids = windowIds.map(i => parseInt(String(i), 10)).filter(i => i > 0);
       // P0-#2：归属服务端权威——注入当前用户 id/display_name（覆盖渲染进程传入）
       const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
-      const extraAuth = { ...(extra || {}), operatorName: cu?.display_name || extra?.operatorName, operatorUserId: cu?.id ?? null };
+      const extraAuth = { ...(extra || {}), operatorName: cu?.display_name || cu?.username || actorName(), operatorUserId: cu?.id ?? null };
       const res = await historianImportService.confirmWindows(ids, mode, extraAuth);
       auditRepository.writeAuditLog({
         action_code: 'HISTORIAN_WINDOW_CONFIRMED',
         action_target_type: 'steady_window',
-        operator_name: extra?.operatorName || '系统',
+        operator_name: cu?.display_name || cu?.username || actorName(),
         detail_json: JSON.stringify({ window_ids: ids, mode, confirmed: res.confirmed, task_ids: res.taskIds ?? null }),
       });
       return ipcOk(res);

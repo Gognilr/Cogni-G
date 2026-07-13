@@ -64,7 +64,7 @@ export function assertScaleupResultJson(kind: ScaleupResultJsonKind, value: unkn
   }
 
   if (kind === 'risk_json') {
-    requireKeys(kind, value, ['run_id', 'failure_probability', 'target_boundary_risks', 'equipment_risks', 'warnings']);
+    requireKeys(kind, value, ['run_id', 'risk_screening_index', 'risk_screening_method', 'calibrated', 'target_boundary_risks', 'equipment_risks', 'warnings']);
     return;
   }
 

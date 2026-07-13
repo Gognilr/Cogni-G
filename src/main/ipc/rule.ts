@@ -16,6 +16,15 @@ import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 
 export function registerRuleHandlers(ctx: IpcContext): void {
+  const actorName = (): string => {
+    const user = ctx.currentUser();
+    return user.display_name || user.username;
+  };
+  const requireTask = (taskId: number): void => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    const row = getDatabase().prepare('SELECT id FROM analysis_tasks WHERE id=?').get(taskId);
+    if (!row) throw new Error(`任务 ${taskId} 不存在`);
+  };
 
   ipcMain.handle('rule:listConstraintRules', (_event, params: any) => {
     return ruleRepository.listConstraintRules(params);
@@ -39,7 +48,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     if (capErr) return capErr;
     const ok = ruleRepository.deleteConstraintRule(ruleId);
     if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的约束规则`);
-    auditRepository.writeAuditLog({ action_code: 'CONSTRAINT_RULE_DELETED', action_target_type: 'constraint_rule', action_target_id: ruleId, operator_name: '操作员', detail_json: JSON.stringify({ ruleId }) });
+    auditRepository.writeAuditLog({ action_code: 'CONSTRAINT_RULE_DELETED', action_target_type: 'constraint_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId }) });
     return ipcOk({ deleted: true });
   });
 
@@ -51,7 +60,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
     const rule = ruleRepository.confirmDraftRule(ruleId);
     if (!rule) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的草稿规则`);
-    auditRepository.writeAuditLog({ action_code: 'CONSTRAINT_RULE_DRAFT_CONFIRMED', action_target_type: 'constraint_rule', action_target_id: ruleId, operator_name: '操作员', detail_json: JSON.stringify({ ruleId, rule_code: rule.rule_code }) });
+    auditRepository.writeAuditLog({ action_code: 'CONSTRAINT_RULE_DRAFT_CONFIRMED', action_target_type: 'constraint_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId, rule_code: rule.rule_code }) });
     return ipcOk(rule);
   });
 
@@ -102,7 +111,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       XLSX.writeFile(wb, dlg.filePath);
       auditRepository.writeAuditLog({
         action_code: 'CONSTRAINT_RULES_EXPORTED',
-        action_target_type: 'system', action_target_id: 0, operator_name: '系统',
+        action_target_type: 'system', action_target_id: 0, operator_name: actorName(),
         detail_json: JSON.stringify({ count: rules.length, file: dlg.filePath }),
       });
       return { ok: true, count: rules.length, filePath: dlg.filePath };
@@ -158,7 +167,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       }
       auditRepository.writeAuditLog({
         action_code: 'CONSTRAINT_RULES_IMPORTED',
-        action_target_type: 'system', action_target_id: 0, operator_name: '系统',
+        action_target_type: 'system', action_target_id: 0, operator_name: actorName(),
         detail_json: JSON.stringify({ imported, skipped, file: dlg.filePaths[0] }),
       });
       return { ok: true, imported, skipped };
@@ -189,7 +198,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     if (capErr) return capErr;
     const ok = ruleRepository.deleteExpertExperience(expId);
     if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${expId} 的专家经验`);
-    auditRepository.writeAuditLog({ action_code: 'EXPERT_EXPERIENCE_DELETED', action_target_type: 'expert_experience', action_target_id: expId, operator_name: '操作员', detail_json: JSON.stringify({ expId }) });
+    auditRepository.writeAuditLog({ action_code: 'EXPERT_EXPERIENCE_DELETED', action_target_type: 'expert_experience', action_target_id: expId, operator_name: actorName(), detail_json: JSON.stringify({ expId }) });
     return ipcOk({ deleted: true });
   });
 
@@ -228,10 +237,13 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('rule:saveExpressionRule', (_event, input: any) => {
+  ipcMain.handle('rule:saveExpressionRule', (_event, input: any, capabilityToken?: string) => {
     try {
+      ctx.requireAuth();
+      const capErr = consumeCapabilityOrErr(capabilityToken, 'rule.expression.edit', { targetType: 'expression_rule', targetId: typeof input?.id === 'number' ? input.id : 0 });
+      if (capErr) return capErr;
       const view = expressionRuleService.save(input);
-      auditRepository.writeAuditLog({ action_code: input?.id ? 'EXPRESSION_RULE_UPDATED' : 'EXPRESSION_RULE_CREATED', action_target_type: 'expression_rule', action_target_id: view.id, operator_name: '操作员', detail_json: JSON.stringify({ id: view.id, name: view.name, severity: view.severity, process_code: view.process_code }) });
+      auditRepository.writeAuditLog({ action_code: input?.id ? 'EXPRESSION_RULE_UPDATED' : 'EXPRESSION_RULE_CREATED', action_target_type: 'expression_rule', action_target_id: view.id, operator_name: actorName(), detail_json: JSON.stringify({ id: view.id, name: view.name, severity: view.severity, process_code: view.process_code }) });
       return ipcOk(view);
     } catch (e) {
       return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, (e as Error).message);
@@ -243,7 +255,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     if (capErr) return capErr;
     const ok = expressionRuleService.delete(ruleId);
     if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的表达式约束规则`);
-    auditRepository.writeAuditLog({ action_code: 'EXPRESSION_RULE_DELETED', action_target_type: 'expression_rule', action_target_id: ruleId, operator_name: '操作员', detail_json: JSON.stringify({ ruleId }) });
+    auditRepository.writeAuditLog({ action_code: 'EXPRESSION_RULE_DELETED', action_target_type: 'expression_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId }) });
     return ipcOk({ deleted: true });
   });
 
@@ -365,11 +377,12 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return closedLoopService.generateExperienceDrafts(taskId);
   });
 
-  ipcMain.handle('loop:completeReview', (_event, taskId: number, operatorName: string) => {
-    return closedLoopService.completeReview(taskId, operatorName);
+  ipcMain.handle('loop:completeReview', (_event, taskId: number, _operatorName: string) => {
+    requireTask(taskId);
+    return closedLoopService.completeReview(taskId, actorName());
   });
 
-  ipcMain.handle('loop:convertDraftToExperience', (_event, draft: any, ownerName: string) => {
-    return closedLoopService.convertDraftToExperience(draft, ownerName);
+  ipcMain.handle('loop:convertDraftToExperience', (_event, draft: any, _ownerName: string) => {
+    return closedLoopService.convertDraftToExperience(draft, actorName());
   });
 }

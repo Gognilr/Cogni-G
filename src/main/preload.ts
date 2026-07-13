@@ -611,6 +611,7 @@ contextBridge.exposeInMainWorld('api', {
     getCampaign:    (id: number)                                                     => ipcRenderer.invoke('doe:getCampaign', id),
     suggestNext:    (campaignId: number, acq?: string, topK?: number, token?: string) => ipcRenderer.invoke('doe:suggestNext', campaignId, acq, topK, token),
     recordResult:   (runId: number, result: unknown, note?: string, token?: string)   => ipcRenderer.invoke('doe:recordResult', runId, result, note, token),
+    cancelRun:      (runId: number, note: string, token?: string)                      => ipcRenderer.invoke('doe:cancelRun', runId, note, token),
     convergence:    (campaignId: number)                                             => ipcRenderer.invoke('doe:convergence', campaignId),
     completeCampaign: (campaignId: number, note?: string, token?: string)             => ipcRenderer.invoke('doe:completeCampaign', campaignId, note, token),
     reopenCampaign: (campaignId: number, note?: string, token?: string)               => ipcRenderer.invoke('doe:reopenCampaign', campaignId, note, token),

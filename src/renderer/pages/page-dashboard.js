@@ -666,14 +666,14 @@ function _sceneDomainScaleup(scaleup) {
   var rows = (scaleup.projects || []).map(function(p) {
     var run = p.latest_run;
     var oodTag = run && run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域') + '</span>' : '';
-    var fp = run && run.failure_probability != null ? '<span class="mono-num">' + escapeHtml((parseFloat(run.failure_probability) * 100).toFixed(1)) + '%</span>' : '—';
+    var fp = run && run.risk_screening_index != null ? '<span class="mono-num">' + escapeHtml(parseFloat(run.risk_screening_index).toFixed(2)) + ' / 1.00</span>' : '—';
     var roi = run && run.roi != null ? '<span class="mono-num">' + escapeHtml(String(parseFloat(run.roi).toFixed(2))) + '</span>' : '—';
     return '<tr><td>' + escapeHtml(p.name || '') + '</td><td>' + oodTag + '</td><td>' + fp + '</td><td>' + roi + '</td></tr>';
   }).join('');
   setTimeout(function() { window._dashLoadFamilyBox(); }, 0);
   return '<div class="gw-card" style="padding:14px">' +
     '<div style="font-weight:700;margin-bottom:10px">' + t('项目列表') + '</div>' +
-    '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('项目名') + '</th><th>OOD</th><th>' + t('失败概率') + '</th><th>ROI</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('项目名') + '</th><th>OOD</th><th>' + t('风险筛查指数') + '</th><th>ROI</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
   '</div>' +
   '<div class="gw-card data-panel" style="padding:14px;margin-top:12px">' +
     '<div style="font-weight:700;margin-bottom:10px">' + t('推演族速览') + '</div>' +

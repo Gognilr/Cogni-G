@@ -719,6 +719,24 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       addIfMissing('experiment_measurements', 'review_note', 'review_note TEXT');
     },
   },
+  {
+    version: 24,
+    label: 'V1.1.5.6 F1 单机专家复核语义',
+    statements: [],
+    run: (db) => {
+      const addIfMissing = (table: string, column: string, ddl: string): void => {
+        const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+        if (!tableExists) return;
+        const exists = db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column);
+        if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+      };
+      addIfMissing('experiment_measurements', 'review_mode', "review_mode TEXT CHECK (review_mode IN ('self_check', 'independent_review'))");
+      addIfMissing('moc_requests', 'review_mode', "review_mode TEXT CHECK (review_mode IN ('self_check', 'independent_review'))");
+      addIfMissing('sop_documents', 'review_mode', "review_mode TEXT CHECK (review_mode IN ('self_check', 'independent_review'))");
+      addIfMissing('sop_documents', 'created_by_user_id', 'created_by_user_id INTEGER');
+      addIfMissing('sop_documents', 'created_by_name', 'created_by_name TEXT');
+    },
+  },
 ];
 
 /**

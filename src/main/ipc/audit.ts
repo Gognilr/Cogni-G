@@ -21,8 +21,18 @@ import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { complianceReportService } from '../../services/compliance-report-service';
 
 export function registerAuditHandlers(ctx: IpcContext): void {
+  // F3：单机版的操作者身份以主进程认证会话为准，renderer 仅能传业务数据。
+  const actorName = (): string => {
+    const user = ctx.currentUser();
+    return user.display_name || user.username;
+  };
+  const requireTask = (taskId: number): void => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    if (!taskRepository.getTaskById(taskId)) throw new Error(`任务 ${taskId} 不存在`);
+  };
 
-  ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, operatorName: string) => {
+  ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, _operatorName: string) => {
+    requireTask(taskId);
     // 让用户选择保存位置（与报告导出 report:exportPdf 一致），不再静默落到文档目录
     const task = taskRepository.getTaskById(taskId);
     const safeCode = (task?.task_code || 'task').replace(/[^a-zA-Z0-9一-鿿\-_]/g, '_');
@@ -33,7 +43,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });
     if (canceled || !filePath) return { success: false, canceled: true };
-    return auditPdfService.exportTaskAuditPdf(taskId, outputDir || undefined, operatorName || '系统', filePath);
+    return auditPdfService.exportTaskAuditPdf(taskId, outputDir || undefined, actorName(), filePath);
   });
 
   ipcMain.handle('audit:listExternalCallAudits', (_event, params: any) => {
@@ -104,7 +114,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     if (capErr) return capErr;
     const ok = auditRepository.deleteDesensitizationRule(id);
     if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${id} 的脱敏规则`);
-    auditRepository.writeAuditLog({ action_code: 'DESEN_RULE_DELETED', action_target_type: 'desensitization_rule', action_target_id: id, operator_name: '操作员', detail_json: JSON.stringify({ id }) });
+    auditRepository.writeAuditLog({ action_code: 'DESEN_RULE_DELETED', action_target_type: 'desensitization_rule', action_target_id: id, operator_name: actorName(), detail_json: JSON.stringify({ id }) });
     return ipcOk({ deleted: true });
   });
 
@@ -133,9 +143,10 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return auditRepository.listTemplateActivations();
   });
 
-  ipcMain.handle('audit:activateTemplateForTaskType', (_event, taskType: string, templateId: number, operator: string) => {
+  ipcMain.handle('audit:activateTemplateForTaskType', (_event, taskType: string, templateId: number, _operator: string) => {
     ctx.requireAdmin(); // I3：脱敏策略模板按任务类型激活=外发脱敏边界配置，管理员限定（原仅 requireAuth）
-    auditRepository.activateTemplateForTaskType(taskType, templateId, operator || '');
+    const operator = actorName();
+    auditRepository.activateTemplateForTaskType(taskType, templateId, operator);
     auditRepository.writeAuditLog({
       action_code: 'STRATEGY_TEMPLATE_ACTIVATED',
       action_target_type: 'system', action_target_id: 0, operator_name: operator || '未知',
@@ -144,8 +155,9 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return { ok: true };
   });
 
-  ipcMain.handle('audit:deactivateTemplateForTaskType', (_event, taskType: string, operator: string) => {
+  ipcMain.handle('audit:deactivateTemplateForTaskType', (_event, taskType: string, _operator: string) => {
     ctx.requireAdmin(); // I3：同 activate，管理员限定
+    const operator = actorName();
     const changed = auditRepository.deactivateTemplateForTaskType(taskType);
     if (changed) auditRepository.writeAuditLog({
       action_code: 'STRATEGY_TEMPLATE_DEACTIVATED',
@@ -266,11 +278,14 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  ipcMain.handle('desensitization:process', (_event, taskId: number, operatorName: string, externalCallId?: number) => {
-    return desensitizationService.desensitizeTaskForExternalCall(taskId, operatorName, externalCallId);
+  ipcMain.handle('desensitization:process', (_event, taskId: number, _operatorName: string, externalCallId?: number) => {
+    requireTask(taskId);
+    return desensitizationService.desensitizeTaskForExternalCall(taskId, actorName(), externalCallId);
   });
 
-  ipcMain.handle('desensitization:restore', (event, taskId: number, desensitizedResult: any, operatorName: string, capabilityToken?: string) => {
+  ipcMain.handle('desensitization:restore', (event, taskId: number, desensitizedResult: any, _operatorName: string, capabilityToken?: string) => {
+    requireTask(taskId);
+    const operatorName = actorName();
     // DR-10：IPC 窗口 ID 来源校验
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'desensitization:restore', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
@@ -314,8 +329,9 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return desensitizationPipeline.desensitize(taskId, contextPkg, { templateId });
   });
 
-  ipcMain.handle('desensitization:pipelineRestore', (_event, taskId: number, modelResult: any, operatorName?: string) => {
-    return desensitizationPipeline.restore(taskId, modelResult, operatorName);
+  ipcMain.handle('desensitization:pipelineRestore', (_event, taskId: number, modelResult: any, _operatorName?: string) => {
+    requireTask(taskId);
+    return desensitizationPipeline.restore(taskId, modelResult, actorName());
   });
 
   // ─── 字段分级矩阵 IPC ──────────────────────────────────────────────────────
@@ -368,7 +384,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
         action_code: 'ECON_FIELD_CONFIDENTIAL_MARKED',
         action_target_type: 'field_classification',
         action_target_id: 0,
-        operator_name: '操作员',
+        operator_name: actorName(),
         detail_json: JSON.stringify({ count: result.count, field_codes: result.field_codes }),
       });
       return ipcOk(result);
@@ -579,7 +595,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
         action_code: 'INDUSTRIAL_LIMIT_UPSERT',
         action_target_type: 'industrial_limits',
         action_target_id: 0,
-        operator_name: '操作员',
+        operator_name: actorName(),
         detail_json: JSON.stringify({ param_code: params.param_code, min: params.min_value, max: params.max_value }),
       });
       return ipcOk(result);
@@ -601,7 +617,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       action_code: 'INDUSTRIAL_LIMIT_DELETE',
       action_target_type: 'industrial_limits',
       action_target_id: 0,
-      operator_name: '操作员',
+      operator_name: actorName(),
       detail_json: JSON.stringify({ param_code: paramCode }),
     });
     return ipcOk({ deleted: true });
@@ -621,7 +637,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       action_code: 'INDUSTRIAL_LIMIT_UPSERT',
       action_target_type: 'industrial_limits',
       action_target_id: 0,
-      operator_name: '操作员',
+      operator_name: actorName(),
       detail_json: JSON.stringify({ param_code: paramCode, enabled: !!enabled }),
     });
     return ipcOk({ enabled: !!enabled });

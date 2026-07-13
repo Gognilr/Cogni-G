@@ -26,6 +26,11 @@ import type { CreateLocalDocParams, LocalDocType } from '../../repositories/loca
 import type { CorpusFilter } from '../../repositories/distillation-corpus-repository';
 
 export function registerPhase8Handlers(ctx: IpcContext): void {
+  // F3：所有人工动作以主进程认证会话为唯一身份来源。
+  const actorName = (): string => {
+    const user = ctx.currentUser();
+    return user.display_name || user.username;
+  };
 
   // ════════════════════════════════════════════════════════════════════════
   // routing:* — GD-3 路由策略管理
@@ -41,9 +46,10 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 更新路由配置（只传需要修改的字段）。 */
-  ipcMain.handle('routing:setConfig', (_event, patch: Record<string, unknown>, operator: string) => {
+  ipcMain.handle('routing:setConfig', (_event, patch: Record<string, unknown>, _operator: string) => {
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const result = routingPolicyRepository.setConfig(patch as Parameters<typeof routingPolicyRepository.setConfig>[0], operator || '未知');
       auditRepository.writeAuditLog({
         action_code: 'ROUTING_CONFIG_UPDATED',
@@ -95,14 +101,15 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 操作员批准外发（独立审批机制，非 Capability Token）。 */
-  ipcMain.handle('outbound:approve', (event, approvalUuid: string, operator: string, note?: string) => {
+  ipcMain.handle('outbound:approve', (event, approvalUuid: string, _operator: string, note?: string) => {
     // DR-10：窗口来源校验
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
-      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: operator || '未知', detail_json: JSON.stringify({ op: 'outbound:approve' }) });
+      auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'outbound:approve' }) });
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const result = outboundSecurityRepository.approve(approvalUuid, operator || '未知', note);
       if (!result.ok) return ipcErr('OUTBOUND_APPROVE_FAILED', result.reason || '批准失败');
       auditRepository.writeAuditLog({
@@ -119,12 +126,13 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 操作员拒绝外发（永久阻断此批次）。 */
-  ipcMain.handle('outbound:reject', (event, approvalUuid: string, operator: string, note?: string) => {
+  ipcMain.handle('outbound:reject', (event, approvalUuid: string, _operator: string, note?: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const result = outboundSecurityRepository.reject(approvalUuid, operator || '未知', note);
       if (!result.ok) return ipcErr('OUTBOUND_REJECT_FAILED', result.reason || '拒绝失败');
       auditRepository.writeAuditLog({
@@ -186,7 +194,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       const result = distillationCorpusRepository.recalcQualityScores(weights);
       auditRepository.writeAuditLog({
         action_code: 'CORPUS_QUALITY_RECALCULATED', action_target_type: 'distillation_corpus', action_target_id: 0,
-        operator_name: '用户', detail_json: JSON.stringify({ count: result.count, weights }),
+        operator_name: actorName(), detail_json: JSON.stringify({ count: result.count, weights }),
       });
       return ipcOk({ ...result, weights });
     } catch (e) {
@@ -195,12 +203,13 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 人工验证语料条目（validated=1，允许进训练集）。 */
-  ipcMain.handle('corpus:validate', (event, corpusUuid: string, operator: string) => {
+  ipcMain.handle('corpus:validate', (event, corpusUuid: string, _operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const ok = distillationCorpusRepository.validate(corpusUuid, operator || '未知');
       if (!ok) return ipcErr('CORPUS_VALIDATE_FAILED', '语料条目不存在');
       auditRepository.writeAuditLog({
@@ -239,7 +248,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       // F2：导出流水审计（本版本起记录，供飞轮健康度四卡「导出统计」聚合）
       auditRepository.writeAuditLog({
         action_code: 'CORPUS_EXPORTED_SFT', action_target_type: 'distillation_corpus', action_target_id: 0,
-        operator_name: '用户', detail_json: JSON.stringify({ count: rows.length, minScore: minScore ?? null }),
+        operator_name: actorName(), detail_json: JSON.stringify({ count: rows.length, minScore: minScore ?? null }),
       });
       return ipcOk({ count: rows.length, path: filePath });
     } catch (e) {
@@ -263,7 +272,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
         action_code: 'CORPUS_PREFERENCE_SET',
         action_target_type: 'distillation_corpus',
         action_target_id: 0,
-        operator_name: '用户',
+        operator_name: actorName(),
         detail_json: JSON.stringify({ corpus_uuid: corpusUuid, preferred_label: label }),
       });
       return ipcOk({ corpus_uuid: corpusUuid, preferred_label: label });
@@ -295,7 +304,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       // F2：导出流水审计（本版本起记录，供飞轮健康度四卡「导出统计」聚合）
       auditRepository.writeAuditLog({
         action_code: 'CORPUS_EXPORTED_DPO', action_target_type: 'distillation_corpus', action_target_id: 0,
-        operator_name: '用户', detail_json: JSON.stringify({ count: rows.length, minScore: minScore ?? null }),
+        operator_name: actorName(), detail_json: JSON.stringify({ count: rows.length, minScore: minScore ?? null }),
       });
       return ipcOk({ count: rows.length, path: filePath });
     } catch (e) {
@@ -356,12 +365,13 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 删除本地知识文档（写审计）。 */
-  ipcMain.handle('knowledge:deleteDoc', (event, docUuid: string, operator: string) => {
+  ipcMain.handle('knowledge:deleteDoc', (event, docUuid: string, _operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const ok = localKnowledgeRepository.deleteDoc(docUuid);
       if (!ok) return ipcErr('KNOWLEDGE_NOT_FOUND', '文档不存在');
       auditRepository.writeAuditLog({
@@ -471,12 +481,13 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
    * 调用后下一次 model:enqueue / callExternalModel 将使用该 provider。
    * 写审计日志。
    */
-  ipcMain.handle('orchestrator:applyDecision', (event, decision: unknown, operator: string) => {
+  ipcMain.handle('orchestrator:applyDecision', (event, decision: unknown, _operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const { aiOrchestratorService } = require('../../services/ai-orchestrator-service') as typeof import('../../services/ai-orchestrator-service');
       const d = decision as Parameters<typeof aiOrchestratorService.applyDecision>[0];
       const result = aiOrchestratorService.applyDecision(d);
@@ -536,7 +547,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
    * 调用云端 LLM 对两个候选建议评审偏好，结果存入 T4 distillation_corpus。
    * 调用方须确保 prompt 和候选建议已脱敏。
    */
-  ipcMain.handle('dpo:judgeAndStore', async (event, input: unknown, operator: string) => {
+  ipcMain.handle('dpo:judgeAndStore', async (event, input: unknown, _operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
@@ -546,6 +557,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁');
     }
     try {
+      const operator = actorName();
       const { dpoJudgeService } = require('../../services/dpo-judge-service') as typeof import('../../services/dpo-judge-service');
       const result = await dpoJudgeService.judgeAndStore(
         input as Parameters<typeof dpoJudgeService.judgeAndStore>[0],
@@ -670,12 +682,13 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 验证语料条目（使其进入 Few-Shot + SFT 候选池）。 */
-  ipcMain.handle('fewShot:validate', (event, corpusUuid: string, operator: string) => {
+  ipcMain.handle('fewShot:validate', (event, corpusUuid: string, _operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
     try {
+      const operator = actorName();
       const { fewShotBankService } = require('../../services/few-shot-bank-service') as typeof import('../../services/few-shot-bank-service');
       const ok = fewShotBankService.validateEntry(corpusUuid, operator);
       return ipcOk({ validated: ok });

@@ -255,15 +255,16 @@ function _renderTraceNode(node) {
 
 function _renderSopList() {
   if (!_caseSopRows.length) return '<span style="color:var(--text-muted)">' + t('暂无 SOP 文档') + '</span>';
-  return '<table class="gw-table w-full text-left"><thead><tr><th>' + t('标题') + '</th><th>' + t('状态') + '</th><th>' + t('版本') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>' +
+  return '<table class="gw-table w-full text-left"><thead><tr><th>' + t('标题') + '</th><th>' + t('状态') + '</th><th>' + t('复核类型') + '</th><th>' + t('版本') + '</th><th>' + t('操作') + '</th></tr></thead><tbody>' +
     _caseSopRows.map(function(s) {
+      var reviewLabel = s.status === 'issued' ? (s.review_mode === 'independent_review' ? t('独立复核') : t('专家自复核')) : t('待签发');
       return '<tr><td>' + escapeHtml(s.title) + '</td><td><span class="gw-tag ' + (s.status === 'issued' ? 'success' : 'info') + '">' + escapeHtml(s.status === 'issued' ? t('已签发') : t('草稿')) + '</span></td>' +
-        '<td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
+        '<td>' + escapeHtml(reviewLabel) + '</td><td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
         '<button class="gw-btn" onclick="caseExportSop(' + s.id + ')">' + t('导出 Word') + '</button> ' +
         (s.status === 'draft' ? '<button class="gw-btn" onclick="caseIssueSop(' + s.id + ')">' + t('签发') + '</button> ' : '') +
         '<button class="gw-btn" onclick="caseSopToggleEnvelope(' + s.id + ')">' + t('包络带') + '</button>' +
         '</td></tr>' +
-        '<tr id="sopEnvRow-' + s.id + '" style="display:none"><td colspan="4" style="padding:0"><div id="sopEnvBody-' + s.id + '" style="padding:8px 12px;background:var(--surface-hover)"></div></td></tr>';
+        '<tr id="sopEnvRow-' + s.id + '" style="display:none"><td colspan="5" style="padding:0"><div id="sopEnvBody-' + s.id + '" style="padding:8px 12px;background:var(--surface-hover)"></div></td></tr>';
     }).join('') + '</tbody></table>';
 }
 

@@ -59,7 +59,8 @@
     var risk = run && run.risk && typeof run.risk === 'object' ? run.risk : {};
     var econ = run && run.econ && typeof run.econ === 'object' ? run.econ : {};
     return {
-      failure_probability: finiteOrNull(risk.failure_probability),
+      // 兼容历史 risk_json；新记录只认未校准风险筛查指数。
+      risk_screening_index: finiteOrNull(risk.risk_screening_index != null ? risk.risk_screening_index : risk.failure_probability),
       roi: finiteOrNull(econ.roi)
     };
   }

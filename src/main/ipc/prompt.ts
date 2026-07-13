@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { promptManagementService } from '../../services/prompt-management-service';
+import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 
 export function registerPromptHandlers(ctx: IpcContext): void {
 
@@ -29,11 +30,17 @@ export function registerPromptHandlers(ctx: IpcContext): void {
     return promptManagementService.createVersion(data);
   });
 
-  ipcMain.handle('prompt:activateVersion', (_event, templateCode: string, versionNo: string) => {
+  ipcMain.handle('prompt:activateVersion', (_event, templateCode: string, versionNo: string, capabilityToken?: string) => {
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'prompt.activate', { targetType: 'prompt_template', targetId: 0 });
+    if (capErr) return capErr;
     return promptManagementService.activateVersion(templateCode, versionNo);
   });
 
-  ipcMain.handle('prompt:rollbackVersion', (_event, templateCode: string, targetVersionNo: string) => {
+  ipcMain.handle('prompt:rollbackVersion', (_event, templateCode: string, targetVersionNo: string, capabilityToken?: string) => {
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'prompt.activate', { targetType: 'prompt_template', targetId: 0 });
+    if (capErr) return capErr;
     return promptManagementService.rollbackVersion(templateCode, targetVersionNo);
   });
 

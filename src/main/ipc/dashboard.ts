@@ -115,7 +115,7 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
             latest_run: row['run_id'] ? {
               id: row['run_id'], from_level: row['from_level'], to_level: row['to_level'],
               ood: row['ood'] === 1,
-              failure_probability: risk?.['failure_probability'] ?? null,
+              risk_screening_index: risk?.['risk_screening_index'] ?? risk?.['failure_probability'] ?? null,
               roi: econ?.['roi'] ?? null,
               created_at: row['run_created_at'],
             } : null,

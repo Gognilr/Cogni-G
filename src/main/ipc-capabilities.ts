@@ -18,6 +18,33 @@ import { v4 as uuidv4 } from 'uuid';
 
 const TOKEN_TTL_MS = 30 * 1000; // 默认 30 秒
 
+/** V5.6 F2：单机专家同会话二次确认的声明式 IPC 策略。 */
+export interface IpcPolicy {
+  auth: 'login';
+  stepUp?: 'session' | 'single_use';
+  capabilityOp?: string;
+  entity?: 'task' | 'project' | 'experiment' | 'system';
+  audit?: string;
+}
+
+/** 仅列出真正改变全局约束、外发模型或历史证据的操作；普通录入不在此表。 */
+export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
+  'backup:restore': { auth: 'login', stepUp: 'single_use', capabilityOp: 'backup:restore', entity: 'system', audit: 'BACKUP_RESTORE' },
+  'setting:setMultiple': { auth: 'login', stepUp: 'single_use', capabilityOp: 'setting.setMultiple', entity: 'system', audit: 'GLOBAL_SETTINGS_BATCH_UPDATED' },
+  'rule:saveExpressionRule': { auth: 'login', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'EXPRESSION_RULE_SAVED' },
+  'model:setDefaultProvider': { auth: 'login', stepUp: 'single_use', capabilityOp: 'model.activate', entity: 'system', audit: 'MODEL_PROVIDER_ACTIVATED' },
+  'prompt:activateVersion': { auth: 'login', stepUp: 'single_use', capabilityOp: 'prompt.activate', entity: 'system', audit: 'PROMPT_VERSION_ACTIVATED' },
+  'prompt:rollbackVersion': { auth: 'login', stepUp: 'single_use', capabilityOp: 'prompt.activate', entity: 'system', audit: 'PROMPT_VERSION_ROLLED_BACK' },
+  // 单位维护沿用已有 graph.edit 会话 token，避免同一组态工作中重复弹窗。
+  'unit:add': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'UNIT_ADDED' },
+  'unit:delete': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'UNIT_DELETED' },
+  'industrialLimits:upsert': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPSERT' },
+  'industrialLimits:delete': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_DELETE' },
+  'industrialLimits:setEnabled': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPDATED' },
+  'pack:import': { auth: 'login', stepUp: 'single_use', capabilityOp: 'pack.import', entity: 'system', audit: 'INDUSTRY_PACK_IMPORTED' },
+  'pack:importBundled': { auth: 'login', stepUp: 'single_use', capabilityOp: 'pack.import', entity: 'system', audit: 'INDUSTRY_PACK_IMPORTED' },
+});
+
 /**
  * 按操作覆盖 token 有效期。
  * graph.edit：工艺组态中心内的图谱/字典编辑为"连续高频写操作"，用户要求
@@ -79,6 +106,11 @@ export const HIGH_RISK_OPS = new Set([
   'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
   'setting.setSuperDevPassword', // #14：设置/更改超级开发者密码（高危，影响清库权限）
   'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
+  'setting.setMultiple',         // V5.6 F2：全局设置批量修改
+  'rule.expression.edit',        // V5.6 F2：表达式规则会改变规则引擎拦截语义
+  'model.activate',              // V5.6 F2：切换默认外部模型
+  'prompt.activate',             // V5.6 F2：激活/回滚提示词版本
+  'industrialLimits.edit',       // V5.6 F2：绝对物理极值会改变安全硬约束
   'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）
   'scaleup.edit',        // V4.0 B 模块：放大项目/推演写操作（会话级 reusable）
   'doe.edit',            // V5.0：DOE 实验战役/轮次写操作（会话级 reusable）

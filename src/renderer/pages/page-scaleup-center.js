@@ -234,7 +234,7 @@ function _scaleupRenderHitRateCard(hr) {
   '</div>';
 }
 
-// ── 风险判定阈值（settings 可调，S1/B3/S5 三处消费统一走此 helper）──────────
+// ── 风险筛查阈值（settings 可调；历史设置键保持兼容）─────────────────────────
 function _scaleupRiskThresholds(summaryData) {
   var th = summaryData && summaryData.verdict_thresholds;
   var caution = gwParseNum(th && th.caution);
@@ -253,17 +253,17 @@ function _scaleupFpLevel(fp, th) {
 
 function _scaleupCalcVerdict(available, run, pi, th) {
   if (!available || !run) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('需要至少一次推演记录才能生成综合判定') };
-  var fp = window.ScaleupDashboardContract.latestMetrics(run).failure_probability;
-  if (fp === null) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('失败概率未计算，补充推演数据后重试') };
+  var fp = window.ScaleupDashboardContract.latestMetrics(run).risk_screening_index;
+  if (fp === null) return { key: 'insufficient', label: t('数据不足'), cls: '', desc: t('风险筛查指数未计算，补充推演数据后重试') };
   var piWarn = pi && pi.conclusion === 'warn';
   var level = _scaleupFpLevel(fp, th);
   if (level === 'hold') {
-    return { key: 'hold', label: t('建议暂缓'), cls: 'danger', desc: t('失败概率过高（{pct}%），建议补充实验数据后再评估', { pct: escapeHtml((fp * 100).toFixed(1)) }) };
+    return { key: 'hold', label: t('建议暂缓'), cls: 'danger', desc: t('风险筛查指数较高（{score}/1.00），建议补充实验数据后再评估', { score: escapeHtml(fp.toFixed(2)) }) };
   }
   if (level === 'caution' || piWarn) {
-    return { key: 'caution', label: t('谨慎中试'), cls: 'warning', desc: t('失败概率中等（{pct}%），建议控制实验规模并加强过程监控', { pct: escapeHtml((fp * 100).toFixed(1)) }) };
+    return { key: 'caution', label: t('谨慎中试'), cls: 'warning', desc: t('风险筛查指数中等（{score}/1.00），建议控制实验规模并加强过程监控', { score: escapeHtml(fp.toFixed(2)) }) };
   }
-  return { key: 'proceed', label: t('建议推进'), cls: 'success', desc: t('失败概率低（{pct}%），π 相似性良好，推进条件基本满足', { pct: escapeHtml((fp * 100).toFixed(1)) }) };
+  return { key: 'proceed', label: t('建议推进'), cls: 'success', desc: t('风险筛查指数较低（{score}/1.00），π 相似性良好；仍需专家复核后决定推进', { score: escapeHtml(fp.toFixed(2)) }) };
 }
 
 function _scaleupRenderLevelStrip(lc) {
@@ -301,9 +301,8 @@ function _scaleupRenderLevelStrip(lc) {
 
 function _scaleupRenderVerdictCard(verdict, run, th) {
   var metrics = window.ScaleupDashboardContract.latestMetrics(run);
-  var fp = metrics.failure_probability;
+  var fp = metrics.risk_screening_index;
   var roi = metrics.roi;
-  var riskAdj = (fp !== null && roi !== null) ? roi * (1 - fp) : null;
   var fpLevel = _scaleupFpLevel(fp, th);
   var fpCls = fpLevel === 'hold' ? 'var(--danger)' : fpLevel === 'caution' ? 'var(--warning)' : (fpLevel === 'ok' ? 'var(--success)' : '');
   return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
@@ -313,9 +312,8 @@ function _scaleupRenderVerdictCard(verdict, run, th) {
     '</div>' +
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:12px">' + escapeHtml(verdict.desc) + '</div>' +
     '<div class="detail-grid" style="grid-template-columns:1fr 1fr">' +
-      (fp !== null ? '<div class="detail-item"><div class="label">' + t('失败概率') + '</div><div class="value mono-num" style="color:' + fpCls + '">' + escapeHtml((fp * 100).toFixed(1)) + '%</div></div>' : '') +
+      (fp !== null ? '<div class="detail-item"><div class="label">' + t('风险筛查指数') + '</div><div class="value mono-num" style="color:' + fpCls + '">' + escapeHtml(fp.toFixed(2)) + ' / 1.00</div></div>' : '') +
       (roi !== null ? '<div class="detail-item"><div class="label">ROI</div><div class="value mono-num">' + escapeHtml((roi * 100).toFixed(1)) + '%</div></div>' : '') +
-      (riskAdj !== null ? '<div class="detail-item"><div class="label">' + t('风险调整收益') + '</div><div class="value mono-num">' + escapeHtml((riskAdj * 100).toFixed(1)) + '%</div></div>' : '') +
     '</div>' +
     '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('不替代正式财务核算与工程评估') + '</div>' +
   '</div>';
@@ -1297,7 +1295,6 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
     '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
       '<div style="font-weight:700;margin-bottom:10px">' + t('放大风险量化评估') + '</div>' +
       '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suRiskRun" class="gw-select" style="width:100%" onchange="scaleupSelectRiskRun()">' + runOptions + '</select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('单次放大试验成本（CNY，可空）') + '</label><input id="suTrialCost" class="form-input" type="number" step="0.01" placeholder="50000"></div>' +
       '<div class="form-group"><label class="form-label">' + t('全局敏感度方法') + '</label>' +
         '<select id="suSensMethod" class="gw-select" style="width:100%" onchange="scaleupUpdateSensHint()">' +
           '<option value="morris" selected>' + escapeHtml(t('Morris 基筛（≤20 字段）')) + '</option>' +
@@ -1306,7 +1303,7 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
       '<div class="form-group"><label class="form-label">' + t('参数敏感度字段（勾选 ≤20，需 ML 在线）') + '</label>' +
         '<div id="suSensFcBox" style="max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px">' + sensBox + '</div>' +
         '<div id="suSensHint" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + _scaleupSensHintText(0) + '</div></div>' +
-      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('失败概率为不确定性合成估计，设备越限为筛查提示，均非确定判定；请结合物理复核。') + '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('风险筛查指数是未校准的启发式指标，不是失败概率；设备越限为筛查提示，均非确定判定；请结合物理复核。') + '</div>' +
       (canManage ? '<button id="suAssessRiskBtn" class="gw-btn primary" onclick="scaleupAssessRisk()">' + icon('shield-alert', { size: 14 }) + ' ' + t('评估风险') + '</button>' : '') +
     '</div>' +
     '<div>' + (risk ? scaleupRenderRiskResult(risk, morrisTop3, th, { canManage: canManage, fromLevel: selectedRun.from_level, objective: Object.keys(predForRelay)[0] || null }) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
@@ -1346,8 +1343,8 @@ function _scaleupFpGauge(fp, th) {
     '<path d="M20,55 A40,40 0 0,1 100,55" stroke="var(--surface-hover)" stroke-width="8" stroke-linecap="round" fill="none"/>' +
     '<path d="M20,55 A40,40 0 0,1 100,55" stroke="' + color + '" stroke-width="8" stroke-linecap="round" fill="none"' +
       ' stroke-dasharray="' + filled.toFixed(1) + ' ' + arc.toFixed(1) + '"/>' +
-    '<text x="60" y="50" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">' + (pct * 100).toFixed(1) + '%</text>' +
-    '<text x="60" y="65" text-anchor="middle" font-size="9" fill="var(--text-muted)">' + escapeHtml(t('失败概率')) + '</text>' +
+    '<text x="60" y="50" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">' + pct.toFixed(2) + '</text>' +
+    '<text x="60" y="65" text-anchor="middle" font-size="9" fill="var(--text-muted)">' + escapeHtml(t('风险筛查指数')) + '</text>' +
   '</svg>';
 }
 
@@ -1369,10 +1366,9 @@ function _scaleupRelayFactors(top3, risk) {
 
 window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
   opts = opts || {};
-  var fp = parseFloat(String(risk.failure_probability));
+  var fp = parseFloat(String(risk.risk_screening_index != null ? risk.risk_screening_index : risk.failure_probability));
   var fpValid = isFinite(fp);
-  var basis = (risk.failure_basis || []).map(function(b) { return escapeHtml(b); }).join(' · ');
-  var hasLoss = risk.expected_loss_cny != null;
+  var basis = (risk.risk_basis || risk.failure_basis || []).map(function(b) { return escapeHtml(b); }).join(' · ');
   var top3 = Array.isArray(morrisTop3) ? morrisTop3 : [];
 
   // 目标越界风险表
@@ -1496,7 +1492,6 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
         (basis ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('依据') + '：' + basis + '</div>' : '') +
         '<div class="detail-grid" style="grid-template-columns:1fr 1fr">' +
           '<div class="detail-item"><div class="label">' + t('单次试验成本') + '</div><div class="value mono-num">' + (risk.trial_cost_cny == null ? '-' : _scaleupFmtMoney(risk.trial_cost_cny, 'CNY')) + '</div></div>' +
-          (hasLoss ? '<div class="detail-item" style="border:1px solid var(--danger);border-radius:6px;padding:4px 8px"><div class="label">' + t('预期损失') + '</div><div class="value mono-num" style="color:var(--danger)">' + _scaleupFmtMoney(risk.expected_loss_cny, 'CNY') + '</div></div>' : '') +
         '</div>' +
       '</div>' +
     '</div>' +
@@ -1524,12 +1519,6 @@ window.scaleupAssessRisk = async function() {
   var runId = parseInt(String((document.getElementById('suRiskRun') || {}).value || ''), 10);
   if (!isFinite(runId)) { showToast(t('请选择推演记录'), 'error'); return; }
   var payload = { run_id: runId };
-  var costRaw = (document.getElementById('suTrialCost') || {}).value || '';
-  if (costRaw !== '') {
-    var cost = parseFloat(String(costRaw));
-    if (!isFinite(cost) || cost < 0) { showToast(t('单次放大试验成本必须是非负数字'), 'error'); return; }
-    payload.trial_cost_cny = cost;
-  }
   var fields = [];
   var boxes = document.querySelectorAll('.su-sens-fc:checked');
   for (var i = 0; i < boxes.length; i++) fields.push(boxes[i].value);
@@ -1624,7 +1613,7 @@ window.scaleupRenderEconomyBox = async function(projectId, canManage) {
     (function() {
       var risk = null;
       try { risk = selectedRun.risk_json ? JSON.parse(selectedRun.risk_json) : null; } catch (e) {}
-      var fp = (risk && risk.failure_probability != null) ? gwParseNum(risk.failure_probability) : null;
+      var fp = risk ? gwParseNum(risk.risk_screening_index != null ? risk.risk_screening_index : risk.failure_probability) : null;
       return '<div>' + (econ ? scaleupRenderEconResult(econ, fp, th) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'bar-chart-3', title: t('暂无经济性评估'), desc: t('选择推演记录并点击评估经济性') }) + '</div>') + '</div>';
     }())+
   '</div>';
@@ -1636,8 +1625,6 @@ window.scaleupRenderEconResult = function(econ, fp, th) {
   var vsMargin = gwParseNum(econ.vsCurrentMargin);
   var deltaCls = (vsMargin !== null && vsMargin >= 0) ? 'success' : 'danger';
   var roi = gwParseNum(econ.roi);
-  // 风险调整收益（S5）= vsCurrentMargin × (1 - failure_probability)
-  var riskAdj = (fp !== null && vsMargin !== null) ? vsMargin * (1 - fp) : null;
   // 结论徽标
   var verdict = null;
   if (roi !== null && fp !== null) {
@@ -1666,7 +1653,6 @@ window.scaleupRenderEconResult = function(econ, fp, th) {
       '<div class="detail-item"><div class="label">' + t('对照差额') + '</div><div class="value mono-num"><span class="gw-tag ' + deltaCls + '">' + _scaleupFmtMoney(econ.vsCurrentMargin, currency) + '</span></div></div>' +
       '<div class="detail-item"><div class="label">ROI</div><div class="value mono-num">' + _scaleupFmtRatio(econ.roi) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('回收期提示') + '</div><div class="value">' + escapeHtml(econ.paybackHint || '-') + '</div></div>' +
-      (riskAdj !== null ? '<div class="detail-item" style="grid-column:1/-1"><div class="label">' + t('风险调整收益') + ' <span class="gw-tag">' + t('= 对照差额 × (1 − 失败概率)') + '</span></div><div class="value mono-num" style="color:' + (riskAdj >= 0 ? 'var(--success)' : 'var(--danger)') + '">' + _scaleupFmtMoney(riskAdj, currency) + '</div></div>' : '') +
     '</div>' +
     '<div style="margin-top:12px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('不替代正式财务核算与工程评估') + '</div>' +
     (warnings ? '<div style="margin-top:8px">' + warnings + '</div>' : '') +

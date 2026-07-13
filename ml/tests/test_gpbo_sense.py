@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import numpy as np
-from engines.gpbo import _expected_improvement
+from engines.gpbo import _expected_improvement, _suggest_sampling_handler
 
 
 def main():
@@ -29,7 +29,24 @@ def main():
     # The compatibility default is the historical minimization direction.
     default = _expected_improvement(np, np.array([11.0]), np.array([0.2]), 10.0)
     assert np.allclose(default, minimize[:1])
-    print('PASS: gpbo EI honors maximize/minimize and defaults to minimize')
+
+    # A DOE campaign passes an explicit target. It must never fall back to the
+    # first trained target when that target is unavailable.
+    class Engine:
+        _models = {'available_target': object()}
+        _target_cols = ['available_target']
+        _scaler = object()
+        _feature_cols = ['x']
+
+    unavailable = _suggest_sampling_handler(Engine(), {
+        'bounds': {'x': [0.0, 1.0]},
+        'target': 'missing_target',
+        'sense': 'maximize',
+    })
+    assert unavailable['ok'] is False
+    assert unavailable['code'] == 'TARGET_UNAVAILABLE'
+    assert unavailable['available_targets'] == ['available_target']
+    print('PASS: gpbo EI honors maximize/minimize and explicit targets fail closed')
 
 
 if __name__ == '__main__':

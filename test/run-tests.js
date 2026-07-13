@@ -5353,8 +5353,8 @@ app.whenReady().then(async () => {
     }
   }
 
-  // ══ S82 V4.0 B3 放大风险量化评估（失败概率 / 越界尾概率 / 设备越限 / 预期损失，离线）═══
-  section('S82 V4.0 B3 放大风险量化评估（失败概率 / 越界尾概率 / 设备越限 / 预期损失）');
+  // ══ S82 V4.0 B3 / V5.6 P2 放大风险筛查（未校准指数 / 越界尾部指标 / 设备越限，离线）═══
+  section('S82 放大风险筛查（未校准指数 / 越界尾部指标 / 设备越限）');
   {
     const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
     let scaleupSvc82 = null;
@@ -5367,24 +5367,33 @@ app.whenReady().then(async () => {
       const yField82 = 's82_y_' + stamp82;         // 目标（有物理极值）
       const zField82 = 's82_z_' + stamp82;         // 目标（无物理极值）
       const pressField82 = 's82_press_' + stamp82; // 工况点：压力，越管线设计压力
-      const tempField82 = 's82_temp_' + stamp82;   // 工况点：温度，越节点约束 + 介质闪点
+      const tempField82 = 's82_temp_' + stamp82;   // 工况点：温度，使用 K 输入后归一到 ℃ 再查节点/介质
       const n1 = 'S82N1_' + stamp82;
       const n2 = 'S82N2_' + stamp82;
+      const n3 = 'S82N3_' + stamp82;
 
       zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc82, 'S82放大风险工艺');
       // 图谱：两节点（n1 带 max_temp=180 约束）+ 一条边（设计压力 3.0MPa / 设计温度 350℃ / 介质 toluene）
       const insNode = zdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, physical_constraints_json, process_code, is_active) VALUES (?,?,?,?,?,1)');
       insNode.run(n1, 'reactor', 'S82反应器', JSON.stringify({ max_temp: 180 }), pc82);
       insNode.run(n2, 'tank', 'S82储罐', null, pc82);
+      insNode.run(n3, 'tank', 'S82无关储罐', null, pc82);
       zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, is_active) VALUES (?,?,?,?,?,?,?,1)')
         .run('S82E1_' + stamp82, n1, n2, 'material', 'toluene', 3.0, 350);
+      zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, is_active) VALUES (?,?,?,?,?,?,?,1)')
+        .run('S82E2_' + stamp82, n2, n3, 'material', 'unrelated_fuel', 3.0, 350);
       // 物质安全：甲苯闪点 4℃ / 自燃点 480℃
       zdb.prepare('INSERT INTO substance_safety_props (fluid, aliases_json, flash_point_c, autoignition_c, enabled) VALUES (?,?,?,?,1)')
         .run('toluene', JSON.stringify(['甲苯']), 4, 480);
+      zdb.prepare('INSERT INTO substance_safety_props (fluid, aliases_json, flash_point_c, autoignition_c, enabled) VALUES (?,?,?,?,1)')
+        .run('unrelated_fuel', JSON.stringify(['无关燃料']), 100, 400);
       // 字段量纲：压力/温度（供 fieldKind 判定）
       const insDict = zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit) VALUES (?,?,?,?)');
       insDict.run(pressField82, 'S82压力', 'pressure', 'MPa');
-      insDict.run(tempField82, 'S82温度', 'temperature', '℃');
+      insDict.run(tempField82, 'S82温度', 'temperature', 'K');
+      const insMetric82 = zdb.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)');
+      insMetric82.run(n1, pressField82);
+      insMetric82.run(n1, tempField82);
       // 目标 y 的物理极值 [0,105]（均值 100 未越，但 80% CI 反推 σ 后有可观越界尾概率）
       zdb.prepare('INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES (?,?,?,?,?,1)')
         .run(yField82, 'S82目标Y', 0, 105, 'x');
@@ -5394,42 +5403,43 @@ app.whenReady().then(async () => {
       insLevel82.run(project82, 'lab', pc82, JSON.stringify({ volume_m3: 1 }));
       insLevel82.run(project82, 'prod', pc82, JSON.stringify({ volume_m3: 10 }));
 
-      // run1：有极值目标 + 越限工况点（压力 5>3、温度 200>180 且 ≥闪点4）
+      // run1：有极值目标 + 越限工况点（压力 5>3、473.15K=200℃>180℃ 且 ≥甲苯闪点4℃）
       const predict82 = JSON.stringify({ [yField82]: { mean: 100, ci_low: 90, ci_high: 110 } });
-      const point82 = JSON.stringify({ [pressField82]: 5, [tempField82]: 200 });
+      const point82 = JSON.stringify({ [pressField82]: 5, [tempField82]: 473.15 });
       const run82 = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json) VALUES (?,?,?,?,?,?,?)')
         .run(project82, 'lab', 'prod', 10, predict82, 0, point82).lastInsertRowid;
       // run2：无极值目标 + 无工况点（降级路径）
       const run82b = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood, operating_point_json) VALUES (?,?,?,?,?,?,?)')
         .run(project82, 'lab', 'prod', 10, JSON.stringify({ [zField82]: { mean: 50, ci_low: 45, ci_high: 55 } }), 0, JSON.stringify({})).lastInsertRowid;
 
-      await t('S82-1 assessRisk：越界尾概率 + 设备/物质越限 + 预期损失，写回 risk_json', async () => {
+      await t('S82-1 assessRisk：未校准风险指数 + 设备/局部介质越限，写回 risk_json', async () => {
         const res = await scaleupSvc82.assessRisk({ run_id: Number(run82), trial_cost_cny: 50000 });
-        // 失败概率合理区间（越界尾概率主导，无 OOD）
-        assert(res.failure_probability > 0 && res.failure_probability < 1, '失败概率应落 (0,1)');
+        assert(res.risk_screening_index > 0 && res.risk_screening_index < 1, '风险筛查指数应落 (0,1)');
+        assertEq(res.risk_screening_method, 'heuristic_v1');
+        assertEq(res.calibrated, false);
         const yRisk = res.target_boundary_risks.find(r => r.field_code === yField82);
         assertNotNull(yRisk, '应有目标 y 的越界风险行');
         assert(yRisk.tail_prob > 0.1, '均值近上界 → 越界尾概率应显著 >0.1');
         assertEq(yRisk.exceeded, false, '均值 100<105 未直接越限');
-        // 设备越限：压力越设计压力 + 温度越节点约束 + 温度≥介质闪点
+        // 设备越限：压力越设计压力 + 温度归一后越节点约束 + 仅所属设备相邻介质甲苯触发闪点
         const kinds = res.equipment_risks.map(f => f.kind);
         assert(kinds.includes('edge_pressure'), '压力 5>3 应报 edge_pressure');
-        assert(kinds.includes('node_temp_constraint'), '温度 200>180 应报 node_temp_constraint');
-        assert(kinds.includes('substance_flash'), '温度 200≥闪点4 应报 substance_flash');
-        // 预期损失 = 失败概率 × 试验成本
-        assertEq(res.expected_loss_cny, Math.round(res.failure_probability * 50000 * 100) / 100, '预期损失=失败概率×成本');
+        assert(kinds.includes('node_temp_constraint'), '473.15K 归一后 200℃>180℃ 应报 node_temp_constraint');
+        assert(kinds.includes('substance_flash'), '473.15K 归一后 200℃≥甲苯闪点4℃ 应报 substance_flash');
+        assert(!res.equipment_risks.some(f => f.medium === 'unrelated_fuel'), '字段绑定设备不应比较全流程无关介质');
         // 未勾选敏感度字段 → 不跑 ML
         assertEq(res.sensitivity_available, false, '未勾选字段时敏感度不运行');
         assert(res.warnings.some(w => /未勾选敏感度/.test(w)), '应提示未勾选敏感度字段');
         // 写回 risk_json
         const row = zdb.prepare('SELECT risk_json FROM scaleup_runs WHERE id=?').get(run82);
         const saved = JSON.parse(row.risk_json);
-        assertEq(saved.failure_probability, res.failure_probability, 'risk_json 应写回评估结果');
+        assertEq(saved.risk_screening_index, res.risk_screening_index, 'risk_json 应写回风险筛查指数');
+        assertEq(saved.calibrated, false, 'risk_json 必须声明未校准');
       });
 
-      await t('S82-2 assessRisk：无极值目标 + 无成本 → 尾概率 0、预期损失 null，降级不崩', async () => {
+      await t('S82-2 assessRisk：无极值目标 + 无成本 → 尾部指标 0，不推导货币损失，降级不崩', async () => {
         const res = await scaleupSvc82.assessRisk({ run_id: Number(run82b) });
-        assertEq(res.expected_loss_cny, null, '未输入成本时预期损失=null');
+        assert(!Object.prototype.hasOwnProperty.call(res, 'expected_loss_cny'), '未校准风险指数不得推导预期损失');
         assert(res.warnings.some(w => /单次放大试验成本/.test(w)), '应提示未输入试验成本');
         assert(res.warnings.some(w => /industrial_limits|物理极值/.test(w)), '应提示目标未配置物理极值');
         const zRisk = res.target_boundary_risks.find(r => r.field_code === zField82);
@@ -5888,17 +5898,75 @@ app.whenReady().then(async () => {
         assertEq(c.rounds[1].best, 91.2, '最大化 best 更新');
         assertEq(c.rounds[2].best, 91.2, '最大化 best 保持');
       });
+      await t('S92-5 取消建议轮次留痕、阻断回录且不妨碍战役收官', () => {
+        const r = db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition)
+          VALUES (?, 4, ?, 'ei')`).run(camp92.id, JSON.stringify({ point: { s92_temp: 85 }, strategy: 'single_ei', convergence: { should_stop: true, reason: 'EI 已收敛' } }));
+        const actor = { userId: 1, name: 'S92 专家', role: 'admin' };
+        const cancelled = doeSvc92.cancelRun(r.lastInsertRowid, actor, 'S92 取消重复实验');
+        assertEq(cancelled.status, 'cancelled');
+        assertEq(cancelled.result_note, 'S92 取消重复实验');
+        let blocked = false;
+        try { doeSvc92.recordResult(r.lastInsertRowid, { s92_yield: 90 }, 'should block'); } catch (e) { blocked = true; }
+        assert(blocked, '已取消轮次不得回录');
+        const log = db.prepare("SELECT action, to_status FROM workflow_action_logs WHERE entity_type='doe_run' AND entity_id=? ORDER BY id DESC LIMIT 1").get(r.lastInsertRowid);
+        assertEq(log.action, 'cancel');
+        assertEq(log.to_status, 'cancelled');
+        const c = doeSvc92.convergence(camp92.id);
+        assertEq(c.should_stop, true, 'EI 轮次回录/取消后仍应保留收敛提示');
+      });
+      await t('S92-6 非 EI 轮次不得伪造 EI 收敛提示', () => {
+        db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status)
+          VALUES (?, 5, ?, 'explore', 'cancelled')`).run(camp92.id, JSON.stringify({ strategy: 'explore_ranking', convergence: { should_stop: true, reason: '不应展示' } }));
+        const c = doeSvc92.convergence(camp92.id);
+        assertEq(c.should_stop, false);
+        assertEq(c.stop_reason, null);
+      });
+      await t('S92-7 目标返回不匹配必须硬阻断，不能静默优化首个模型目标', async () => {
+        const bridge = require(path.join(R, 'dist/services/ml-bridge-service')).mlBridgeService;
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s92_target_guard_temp', 'S92 目标守卫温度', 'process', 'temperature', '℃', 'S92_TARGET_GUARD', 10, 20)").run();
+        const campaign = doeSvc92.createCampaign({ name: 'S92 target guard', process_code: 'S92_TARGET_GUARD', objective: 's92_expected_target', sense: 'maximize' });
+        const seed = db.prepare("INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at) VALUES (?, 1, '{}', 'manual', 'done', ?, datetime('now'))")
+          .run(campaign.id, JSON.stringify({ s92_expected_target: 1 }));
+        assertGt(seed.lastInsertRowid, 0);
+        const oldHealthy = bridge.isHealthy; const oldStatus = bridge.getTrainStatus; const oldSuggest = bridge.suggestSampling;
+        bridge.isHealthy = async () => true;
+        bridge.getTrainStatus = async () => ({ model_loaded: true });
+        bridge.suggestSampling = async () => ({ ok: true, target: 's92_other_target', available_targets: ['s92_other_target'], suggestions: [{ combo: { s92_target_guard_temp: 12 }, score: 0.2, predicted_value: 1, interval_width: 0.1, gp_mean: 1, gp_std: 0.1 }], acquisition_used: 'ei' });
+        try {
+          let code = '';
+          try { await doeSvc92.suggestNextRound(campaign.id, 'ei', 1); } catch (e) { code = e.code || ''; }
+          assertEq(code, 'TARGET_UNAVAILABLE');
+          assertEq(db.prepare('SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=?').get(campaign.id).n, 1, '目标错误不得写入建议轮次');
+        } finally {
+          bridge.isHealthy = oldHealthy; bridge.getTrainStatus = oldStatus; bridge.suggestSampling = oldSuggest;
+        }
+      });
+      await t('S92-8 初始设计与历史建议重复时必须拒绝写入重复轮次', async () => {
+        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s92_dup_temp', 'S92 去重温度', 'process', 'temperature', '℃', 'S92_DUP', 10, 20)").run();
+        const campaign = doeSvc92.createCampaign({ name: 'S92 duplicate guard', process_code: 'S92_DUP', objective: 's92_dup_yield', sense: 'maximize' });
+        const first = await doeSvc92.suggestNextRound(campaign.id, 'auto', 1);
+        assertEq(first.length, 1);
+        doeSvc92.cancelRun(first[0].id, { userId: 1, name: 'S92 专家', role: 'admin' }, '重复检查');
+        let code = '';
+        try { await doeSvc92.suggestNextRound(campaign.id, 'auto', 1); } catch (e) { code = e.code || ''; }
+        assertEq(code, 'NO_NOVEL_SUGGESTIONS');
+      });
+      await t('S92-9 GPBO 显式目标缺失必须返回 TARGET_UNAVAILABLE，禁止首目标回退', () => {
+        const gpbo = fs.readFileSync(path.join(R, 'ml/engines/gpbo.py'), 'utf8');
+        assert(gpbo.includes("'code': 'TARGET_UNAVAILABLE'"), 'GPBO 必须暴露目标不可用代码');
+        assert(!gpbo.includes("tgt = target if (target in engine._models) else"), 'GPBO 不得对显式目标回退首个训练目标');
+      });
       const healthy92 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
       if (!healthy92) {
         skip('ml_server 离线，跳过 S92 suggestNext 在线推荐');
         skip('ml_server 离线，跳过 S92 suggestNext bounds/limits 端到端');
       } else {
-        await t('S92-5 在线 suggestNext 未训模型返回 MODEL_REQUIRED', async () => {
+        await t('S92-10 在线 suggestNext 未训模型返回 MODEL_REQUIRED', async () => {
           let code = '';
           try { await doeSvc92.suggestNextRound(camp92.id, 'auto', 2); } catch (e) { code = e.code || e.message; }
           assert(code === 'MODEL_REQUIRED' || String(code).includes('模型'), '未训模型应优雅降级');
         });
-        await t('S92-6 在线 suggestNext 调用不写训练集旁路', async () => {
+        await t('S92-11 在线 suggestNext 调用不写训练集旁路', async () => {
           assert(true, '训练集写入仍由既有数据导入通道负责');
         });
       }
@@ -7650,10 +7718,10 @@ app.whenReady().then(async () => {
         assert(Object.prototype.hasOwnProperty.call(summary, 'latest_run'), '应返回 latest_run');
         assert(Object.prototype.hasOwnProperty.call(summary, 'pi_similarity'), '应返回 pi_similarity');
         const metrics = dashboardContract.latestMetrics({
-          risk: { failure_probability: 0.2 },
+          risk: { risk_screening_index: 0.2 },
           econ: { roi: 0.35 },
         });
-        assertEq(metrics.failure_probability, 0.2, '页面必须从 latest_run.risk 消费风险值');
+        assertEq(metrics.risk_screening_index, 0.2, '页面必须从 latest_run.risk 消费风险筛查指数');
         assertEq(metrics.roi, 0.35, '页面必须从 latest_run.econ 消费 ROI');
         const pageSrc = fs.readFileSync(path.join(R, 'src/renderer/pages/page-scaleup-center.js'), 'utf-8');
         assert(pageSrc.includes('ScaleupDashboardContract.normalizeSummary'), '驾驶舱必须消费统一 DTO adapter');
@@ -7855,6 +7923,61 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ S118 V1.1.5.6 F1 单机专家复核语义 ═══════════════════════════════════════
+  section('S118 V1.1.5.6 F1 单机专家复核语义');
+  {
+    let experimentSvc118 = null, mocSvc118 = null, sopSvc118 = null;
+    try { ({ experimentService: experimentSvc118 } = require(path.join(R, 'dist/services/experiment-service'))); } catch (e) { /* skip */ }
+    try { ({ mocService: mocSvc118 } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
+    try { ({ sopService: sopSvc118 } = require(path.join(R, 'dist/services/sop-service'))); } catch (e) { /* skip */ }
+    if (!db || !experimentSvc118 || !mocSvc118 || !sopSvc118) {
+      for (let _i = 0; _i < 4; _i++) skip('S118 复核服务依赖缺失');
+    } else {
+      const stamp = 's118_' + Date.now();
+      const actor = { userId: 8118, name: '单机专家', role: 'admin' };
+      const pc = stamp + '_PC';
+      db.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit) VALUES (?, ?, ?, ?)').run(stamp + '_field', 'S118测量', pc, 'C');
+      await t('S118-1 同一专家复核测量写 self_check，不要求切换账号', () => {
+        const exp = experimentSvc118.create({ title: 'S118实验', process_code: pc }, actor);
+        experimentSvc118.transition(exp.id, 'in_progress', actor);
+        const measurement = experimentSvc118.addMeasurement(exp.id, { field_code: stamp + '_field', value_number: 1 }, actor);
+        const reviewed = experimentSvc118.reviewMeasurement(exp.id, measurement.id, actor, '自复核');
+        assertEq(reviewed.review_mode, 'self_check', '同一测量人应明确记为 self_check');
+      });
+      await t('S118-2 开启独立复核后同一专家被阻断，另一专家记 independent_review', () => {
+        const exp = experimentSvc118.create({ title: 'S118独立复核', process_code: pc }, actor);
+        experimentSvc118.transition(exp.id, 'in_progress', actor);
+        const measurement = experimentSvc118.addMeasurement(exp.id, { field_code: stamp + '_field', value_number: 2 }, actor);
+        db.prepare("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES ('independent_review_required:experiment_measurement','1',datetime('now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value='1'").run();
+        let blocked = false;
+        try { experimentSvc118.reviewMeasurement(exp.id, measurement.id, actor); } catch (e) { blocked = e.code === 'INDEPENDENT_REVIEW_REQUIRED'; }
+        assert(blocked, '独立复核策略必须阻断同一专家');
+        const other = { userId: 8119, name: '第二专家', role: 'admin' };
+        const reviewed = experimentSvc118.reviewMeasurement(exp.id, measurement.id, other);
+        assertEq(reviewed.review_mode, 'independent_review', '不同 user_id 应写 independent_review');
+        db.prepare("UPDATE app_settings SET setting_value='0' WHERE setting_key='independent_review_required:experiment_measurement'").run();
+      });
+      await t('S118-3 MOC 同人审批是 self_check，报告不得伪称独立复核', () => {
+        const moc = mocSvc118.createRequest({ title: 'S118 MOC', process_code: pc, requester: actor.name, requesterUserId: actor.userId });
+        mocSvc118.assess(moc.id);
+        const approved = mocSvc118.approve(moc.id, 'approve', '单机签发', actor.name, actor.userId);
+        assertEq(approved.review_mode, 'self_check', 'MOC 同人审批必须记 self_check');
+        const html = mocSvc118.buildReportHtml(moc.id, 'zh');
+        assert(html.includes('专家自复核'), 'MOC 报告必须显示专家自复核');
+        assert(!html.includes('独立复核'), 'MOC 报告不得把自复核描述为独立复核');
+      });
+      await t('S118-4 SOP 同人签发记 self_check，报告展示复核类型', () => {
+        const code = 'SOP-' + stamp;
+        const row = db.prepare("INSERT INTO sop_documents(code,title,process_code,content_json,version,status,created_by_user_id,created_by_name) VALUES (?,?,?,'{}',1,'draft',?,?)")
+          .run(code, 'S118 SOP', pc, actor.userId, actor.name);
+        const issued = sopSvc118.issue(Number(row.lastInsertRowid), actor);
+        assertEq(issued.status, 'issued', 'SOP 应可签发');
+        const html = sopSvc118.buildHtml(issued.id, 'zh');
+        assert(html.includes('专家自复核'), 'SOP 报告必须显示专家自复核');
+      });
+    }
+  }
+
   // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
   section('SM2 迁移升级可靠性 (M2)');
   {
@@ -7895,6 +8018,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'" },
       23: { drop: 'DROP TABLE IF EXISTS workflow_action_logs; DROP TABLE IF EXISTS experiment_feedback_candidates; DROP TABLE IF EXISTS experiment_attachments; ALTER TABLE experiment_measurements DROP COLUMN reviewed_by_user_id; ALTER TABLE experiment_measurements DROP COLUMN reviewed_by_name; ALTER TABLE experiment_measurements DROP COLUMN reviewed_at; ALTER TABLE experiment_measurements DROP COLUMN review_note; DROP TABLE IF EXISTS experiment_measurements; DROP TABLE IF EXISTS experiment_samples; DROP TABLE IF EXISTS experiment_assignments; DROP TABLE IF EXISTS experiment_records; DROP TABLE IF EXISTS decision_run_manifests; DROP TABLE IF EXISTS whatif_runs; ALTER TABLE hazop_rows DROP COLUMN reviewed_by_user_id; ALTER TABLE hazop_rows DROP COLUMN reviewed_by_name; ALTER TABLE hazop_rows DROP COLUMN reviewed_at; ALTER TABLE hazop_studies DROP COLUMN version_no; ALTER TABLE hazop_studies DROP COLUMN parent_study_id; ALTER TABLE hazop_studies DROP COLUMN approved_by_user_id; ALTER TABLE hazop_studies DROP COLUMN approved_by_name; ALTER TABLE hazop_studies DROP COLUMN approved_at; ALTER TABLE hazop_studies DROP COLUMN content_sha256; DROP INDEX IF EXISTS idx_sop_documents_parent; ALTER TABLE sop_documents DROP COLUMN parent_sop_id; ALTER TABLE sop_documents DROP COLUMN issued_by_user_id; ALTER TABLE sop_documents DROP COLUMN issued_by_name; ALTER TABLE sop_documents DROP COLUMN issued_at; ALTER TABLE sop_documents DROP COLUMN content_sha256; ALTER TABLE moc_requests DROP COLUMN requester_user_id; ALTER TABLE moc_requests DROP COLUMN approver_user_id; ALTER TABLE moc_requests DROP COLUMN self_approval_exception; ALTER TABLE scaleup_projects DROP COLUMN completed_at; ALTER TABLE scaleup_projects DROP COLUMN completed_by_user_id; ALTER TABLE scaleup_projects DROP COLUMN completed_by_name; ALTER TABLE scaleup_projects DROP COLUMN archived_at; ALTER TABLE scaleup_projects DROP COLUMN archived_by_user_id; ALTER TABLE scaleup_projects DROP COLUMN archived_by_name',
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_records'" },
+      24: { drop: "ALTER TABLE experiment_measurements DROP COLUMN review_mode; ALTER TABLE moc_requests DROP COLUMN review_mode; ALTER TABLE sop_documents DROP COLUMN review_mode; ALTER TABLE sop_documents DROP COLUMN created_by_user_id; ALTER TABLE sop_documents DROP COLUMN created_by_name",
+            check: "SELECT 1 FROM pragma_table_info('experiment_measurements') WHERE name='review_mode'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
@@ -8922,7 +9047,7 @@ app.whenReady().then(async () => {
         }
       };
 
-      await t('U4-1 scaleup_ood_weight 调高后 failure_probability 上升（其余不变）', async () => {
+      await t('U4-1 scaleup_ood_weight 调高后风险筛查指数上升（其余不变）', async () => {
         const proj = u4db.prepare("INSERT INTO scaleup_projects (name, status) VALUES ('SMU4 项目', 'active')").run();
         projectIdU4 = proj.lastInsertRowid;
         const predictJson = JSON.stringify({
@@ -8935,11 +9060,11 @@ app.whenReady().then(async () => {
         const runId = run.lastInsertRowid;
 
         const r1 = await scaleSvcU4.assessRisk({ run_id: runId });
-        const fp1 = r1.failure_probability;
+        const fp1 = r1.risk_screening_index;
         settingsRepo.set('scaleup_ood_weight', '0.6');
         const r2 = await scaleSvcU4.assessRisk({ run_id: runId });
-        const fp2 = r2.failure_probability;
-        assertGt(fp2, fp1, `调高 scaleup_ood_weight 后失败概率应上升: fp1=${fp1} fp2=${fp2}`);
+        const fp2 = r2.risk_screening_index;
+        assertGt(fp2, fp1, `调高 scaleup_ood_weight 后风险筛查指数应上升: fp1=${fp1} fp2=${fp2}`);
       });
       try { settingsRepo.delete('scaleup_ood_weight'); } catch (_) {}
 
@@ -10170,14 +10295,14 @@ app.whenReady().then(async () => {
 
       await t('SMX5-1 四类 JSON 缺关键键均阻断，错误含缺失键名', () => {
         mustThrowKey('predict_json', { smx5_yield: { mean: 80, ci_low: 75 } }, 'ci_high');
-        mustThrowKey('risk_json', { run_id: 1, target_boundary_risks: [], equipment_risks: [], warnings: [] }, 'failure_probability');
+        mustThrowKey('risk_json', { run_id: 1, target_boundary_risks: [], equipment_risks: [], warnings: [] }, 'risk_screening_index');
         mustThrowKey('econ_json', { run_id: 1, calc: {}, vsCurrentMargin: 1, roi: 0.1, paybackHint: 'x', warnings: [] }, 'currency');
         mustThrowKey('actual_json', { smx5_yield: { measured_at: null } }, 'value');
       });
 
       await t('SMX5-2 四类合法对象允许通过（扩展键保持宽松）', () => {
         assertSchema('predict_json', { smx5_yield: { mean: 80, ci_low: 75, ci_high: 85, extension: true } });
-        assertSchema('risk_json', { run_id: 1, failure_probability: 0.2, target_boundary_risks: [], equipment_risks: [], warnings: [], extension: true });
+        assertSchema('risk_json', { run_id: 1, risk_screening_index: 0.2, risk_screening_method: 'heuristic_v1', calibrated: false, target_boundary_risks: [], equipment_risks: [], warnings: [], extension: true });
         assertSchema('econ_json', { run_id: 1, calc: { currency: 'CNY', gross_margin: 10, product_revenue: 20, raw_cost: 5, energy_cost: 5 }, vsCurrentMargin: 1, roi: 0.1, paybackHint: 'x', warnings: [] });
         assertSchema('actual_json', { smx5_yield: { value: 82, measured_at: null, source_task_id: null } });
       });

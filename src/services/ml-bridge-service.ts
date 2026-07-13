@@ -156,7 +156,7 @@ export class MLBridgeService {
   }): Promise<{
     ok: boolean;
     suggestions?: Array<{ combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null }>;
-    acquisition_used?: string; fallback_reason?: string | null; target?: string | null; n_candidates?: number; adjustable?: string[]; note?: string; error?: string;
+    acquisition_used?: string; fallback_reason?: string | null; target?: string | null; available_targets?: string[]; n_candidates?: number; adjustable?: string[]; note?: string; error?: string; code?: string;
   }> {
     return this.callMLService('/suggest_sampling', payload);
   }

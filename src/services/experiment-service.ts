@@ -2,6 +2,7 @@ import { getDatabase } from '../main/database';
 import { nextBusinessCode } from './business-code-service';
 import { WorkflowActor, workflowService } from './workflow-service';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
+import { ReviewMode, resolveReviewMode } from './review-policy-service';
 
 export type ExperimentStatus = 'draft' | 'in_progress' | 'completed' | 'void';
 
@@ -64,6 +65,7 @@ export interface ExperimentMeasurement {
   reviewed_by_name: string | null;
   reviewed_at: string | null;
   review_note: string | null;
+  review_mode: ReviewMode | null;
   created_at: string;
 }
 
@@ -288,11 +290,12 @@ export class ExperimentService {
     const measurement = db.prepare('SELECT * FROM experiment_measurements WHERE id = ?').get(measurementId) as ExperimentMeasurement | undefined;
     if (!measurement || measurement.experiment_id !== experiment.id) throw new Error('测量不存在或不属于该实验');
     if (measurement.status !== 'valid') throw new Error('仅有效测量可人工复核');
+    const reviewMode = resolveReviewMode('experiment_measurement', measurement.measured_by_user_id, actor);
     const result = db.prepare(`
       UPDATE experiment_measurements
-         SET reviewed_by_user_id = ?, reviewed_by_name = ?, reviewed_at = datetime('now'), review_note = ?
+         SET reviewed_by_user_id = ?, reviewed_by_name = ?, reviewed_at = datetime('now'), review_note = ?, review_mode = ?
        WHERE id = ? AND status = 'valid'
-    `).run(actor.userId == null ? null : actor.userId, actor.name, textOrNull(note), measurementId);
+    `).run(actor.userId == null ? null : actor.userId, actor.name, textOrNull(note), reviewMode, measurementId);
     if (result.changes !== 1) throw new Error('测量复核写入失败');
     return db.prepare('SELECT * FROM experiment_measurements WHERE id = ?').get(measurementId) as ExperimentMeasurement;
   }

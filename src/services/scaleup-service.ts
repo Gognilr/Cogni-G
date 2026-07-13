@@ -19,10 +19,10 @@
  * 可调设置键（settings）：
  *   scaleup_ci_k                 CI 放大系数 k（默认 0.5）
  *   scaleup_extrapolation_ratio  可信外推放大倍数上限（默认 10，超出强制 OOD 警示）
- *   scaleup_ood_weight           失败概率合成 OOD 分量权重（默认 0.3）
- *   scaleup_ci_weight            失败概率合成 CI 宽度分量半权系数（默认 0.5）
- *   scaleup_verdict_caution_fp   失败概率判定阈值·caution（默认 0.1，需 < hold，否则整对回退默认）
- *   scaleup_verdict_hold_fp      失败概率判定阈值·hold（默认 0.3，需 > caution，否则整对回退默认）
+ *   scaleup_ood_weight           风险筛查指数合成 OOD 分量权重（默认 0.3，历史键名保持兼容）
+ *   scaleup_ci_weight            风险筛查指数合成 CI 宽度分量半权系数（默认 0.5）
+ *   scaleup_verdict_caution_fp   风险筛查阈值·caution（默认 0.1，历史键名保持兼容）
+ *   scaleup_verdict_hold_fp      风险筛查阈值·hold（默认 0.3，历史键名保持兼容）
  */
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
@@ -420,9 +420,11 @@ export interface ScaleupRiskReport {
   to_level: string;
   scale_ratio: number | null;
   ml_ood: boolean;
-  /** 综合失败概率 0–1（CI 宽度 + OOD + 关键目标越界尾概率合成） */
-  failure_probability: number;
-  failure_basis: string[];
+  /** 未校准风险筛查指数 0–1（CI 宽度 + OOD + 关键目标越界尾部指标合成），不得解释为事件概率。 */
+  risk_screening_index: number;
+  risk_screening_method: 'heuristic_v1';
+  calibrated: false;
+  risk_basis: string[];
   target_boundary_risks: TargetBoundaryRisk[];
   sensitivity: SensitivityEntry[];
   sensitivity_available: boolean;
@@ -430,8 +432,6 @@ export interface ScaleupRiskReport {
   sensitivity_estimated_calls: number;
   equipment_risks: EquipmentRiskFlag[];
   trial_cost_cny: number | null;
-  /** failure_probability × trial_cost，缺投入时 null */
-  expected_loss_cny: number | null;
   warnings: string[];
 }
 interface SubstanceSafety { fluid: string; aliases: string[]; flash_point_c: number | null; autoignition_c: number | null }
@@ -1625,10 +1625,10 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
 
   /**
    * B3：放大风险量化评估。四段：
-   *   ① 失败概率（CI 宽度 + OOD + 关键目标越界尾概率合成）
+   *   ① 未校准风险筛查指数（CI 宽度 + OOD + 关键目标越界尾部指标合成）
    *   ② 参数敏感度（±5% 扰动，需 ML 在线且显式勾选 ≤20 个工况点字段限流）
    *   ③ 设备越限（读边 design_pressure/temperature + 节点约束 + 边介质物质安全，读边不读节点作管线越限）
-   *   ④ 原料/时间损失（失败概率 × 单次放大试验成本）
+   *   ④ 单次试验成本仅作事实记录，不从未校准指数推导货币损失。
    * 红线二：越限为筛查提示、非确定判定；不确定性来源全程显式。结果写回 scaleup_runs.risk_json。
    * @param params.sensitivity_fields 需做敏感度的工况点字段子集（≤20），不传则跳过（避免打爆本地 ML）
    */
@@ -1644,12 +1644,12 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
 
     const warnings: string[] = [];
-    const failureBasis: string[] = [];
+    const riskBasis: string[] = [];
 
     const predictions = this.parsePredictions(run.predict_json);
     if (Object.keys(predictions).length === 0) throw new Error('推演记录缺少可评估的预测目标');
 
-    // ── 段① 失败概率：越界尾概率 ⊕ CI 宽度分量 ⊕ OOD 分量 ─────────────────
+    // ── 段① 风险筛查指数：越界尾部指标 ⊕ CI 宽度分量 ⊕ OOD 分量 ─────────────
     const mlOod = run.ood === 1;
     const boundaryRisks: TargetBoundaryRisk[] = [];
     let maxTail = 0;
@@ -1679,19 +1679,19 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         limit_min: limMin, limit_max: limMax, tail_prob: Math.round(tail * 10000) / 10000, exceeded,
       });
     }
-    if (!anyLimit) warnings.push('目标字段均未配置 industrial_limits 物理极值，越界尾概率按 0 计（失败概率仅由 CI 宽度/OOD 估计）');
+    if (!anyLimit) warnings.push('目标字段均未配置 industrial_limits 物理极值，越界尾部指标按 0 计（风险筛查指数仅由 CI 宽度/OOD 估计）');
 
     const avgRelWidth = relWidthN > 0 ? relWidthSum / relWidthN : 0;
     const ciComponent = Math.min(1, avgRelWidth);
     const ciWeight = Math.min(1, settingNum('scaleup_ci_weight', 0.5));
     const oodComponent = mlOod ? Math.min(1, settingNum('scaleup_ood_weight', 0.3)) : 0;
-    // 独立合成：任一因素抬升失败概率；CI 分量半权（宽区间是"不确定"而非"必失败"）
-    const failureProbability = Math.round(Math.min(1, Math.max(0,
+    // 启发式合成：任一因素抬升筛查指数；CI 宽度表示不确定性，不代表事件概率。
+    const riskScreeningIndex = Math.round(Math.min(1, Math.max(0,
       1 - (1 - maxTail) * (1 - ciWeight * ciComponent) * (1 - oodComponent)
     )) * 10000) / 10000;
-    if (maxTail > 0) failureBasis.push(`关键目标越界尾概率 ${(maxTail * 100).toFixed(1)}%`);
-    if (ciComponent > 0) failureBasis.push(`平均相对 CI 宽度 ${(avgRelWidth * 100).toFixed(1)}%`);
-    if (mlOod) failureBasis.push('推演处于 OOD/外推域，基线风险抬升');
+    if (maxTail > 0) riskBasis.push(`关键目标越界尾部指标 ${(maxTail * 100).toFixed(1)}%`);
+    if (ciComponent > 0) riskBasis.push(`平均相对 CI 宽度 ${(avgRelWidth * 100).toFixed(1)}%`);
+    if (mlOod) riskBasis.push('推演处于 OOD/外推域，筛查指数抬升');
 
     // ── 段③ 设备越限（工况点 ∪ 目标均值 对照工艺图谱设计包络）───────────────
     const operatingPoint = this.parseOperatingPoint(run.operating_point_json);
@@ -1718,12 +1718,11 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       warnings.push('未勾选敏感度字段：参数敏感度需在 UI 勾选工况点字段子集后单独触发（避免打爆本地 ML）');
     }
 
-    // ── 段④ 原料/时间损失 = 失败概率 × 单次放大试验成本 ─────────────────────
+    // ── 段④ 单次试验成本：仅记录事实，不从未校准风险指数推导预期货币损失 ─────
     const trialCost = params.trial_cost_cny === undefined || params.trial_cost_cny === null || params.trial_cost_cny === ''
       ? null : parseFloat(String(params.trial_cost_cny));
     if (trialCost !== null && (!isFinite(trialCost) || trialCost < 0)) throw new Error('trial_cost_cny 必须是非负数字');
-    const expectedLoss = trialCost !== null ? Math.round(failureProbability * trialCost * 100) / 100 : null;
-    if (trialCost === null) warnings.push('未输入单次放大试验成本，预期损失未货币化');
+    if (trialCost === null) warnings.push('未输入单次放大试验成本；风险筛查不会推导预期货币损失');
 
     const report: ScaleupRiskReport = {
       run_id: run.id,
@@ -1732,15 +1731,16 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       to_level: run.to_level,
       scale_ratio: run.scale_ratio ?? null,
       ml_ood: mlOod,
-      failure_probability: failureProbability,
-      failure_basis: failureBasis,
+      risk_screening_index: riskScreeningIndex,
+      risk_screening_method: 'heuristic_v1',
+      calibrated: false,
+      risk_basis: riskBasis,
       target_boundary_risks: boundaryRisks,
       sensitivity,
       sensitivity_available: sensitivityAvailable,
       sensitivity_estimated_calls: estimatedCalls,
       equipment_risks: equipmentRisks,
       trial_cost_cny: trialCost,
-      expected_loss_cny: expectedLoss,
       warnings,
     };
     assertScaleupResultJson('risk_json', report);
@@ -2105,17 +2105,22 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       return { value: value * candidate.factor + candidate.offset, unit: rawUnit || '', normalized: true };
     };
 
-    // 唯一介质→物质安全（去重，避免多条同介质边重复报警）
+    // 物质安全只从字段所属设备的相邻边取介质；未绑定设备时不拿全流程介质做无关报警。
     const substances = this.loadSubstances();
-    const mediaSafety: Array<{ medium: string; s: SubstanceSafety }> = [];
-    const seenMedia = new Set<string>();
-    for (const e of edges) {
-      if (!e.medium) continue;
-      const key = e.medium.trim().toLowerCase();
-      if (seenMedia.has(key)) continue;
-      const s = this.matchSubstance(substances, e.medium);
-      if (s) { mediaSafety.push({ medium: e.medium, s }); seenMedia.add(key); }
-    }
+    const mediaSafetyForNode = (nodeId: string | null): Array<{ medium: string; s: SubstanceSafety }> => {
+      if (!nodeId) return [];
+      const out: Array<{ medium: string; s: SubstanceSafety }> = [];
+      const seenMedia = new Set<string>();
+      for (const edge of edges) {
+        if (edge.from_node !== nodeId && edge.to_node !== nodeId) continue;
+        if (!edge.medium) continue;
+        const key = edge.medium.trim().toLowerCase();
+        if (seenMedia.has(key)) continue;
+        const substance = this.matchSubstance(substances, edge.medium);
+        if (substance) { out.push({ medium: edge.medium, s: substance }); seenMedia.add(key); }
+      }
+      return out;
+    };
 
     // 候选工况：工况点优先，目标均值补充
     const candidates: Record<string, number> = {};
@@ -2145,11 +2150,11 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         if (scope.minNodeMaxTemp && normalized.value > scope.minNodeMaxTemp.v) {
           flags.push({ kind: 'node_temp_constraint', field_code: fc, operating_value: val, design_value: scope.minNodeMaxTemp.v, ref: scope.minNodeMaxTemp.name, medium: null, severity: 'critical', match, unit_normalized: normalized.normalized, note: `工况温度 ${val}${normalized.unit ? ` ${normalized.unit}` : ''} 超设备 ${scope.minNodeMaxTemp.name} 约束上限 ${scope.minNodeMaxTemp.v} °C；${locationNote}` });
         }
-        for (const ms of mediaSafety) {
-          if (typeof ms.s.autoignition_c === 'number' && val >= ms.s.autoignition_c) {
-            flags.push({ kind: 'substance_autoignition', field_code: fc, operating_value: val, design_value: ms.s.autoignition_c, ref: ms.medium, medium: ms.medium, severity: 'critical', note: `工况温度 ${val} ≥ 介质 ${ms.medium} 自燃点 ${ms.s.autoignition_c} °C` });
-          } else if (typeof ms.s.flash_point_c === 'number' && val >= ms.s.flash_point_c) {
-            flags.push({ kind: 'substance_flash', field_code: fc, operating_value: val, design_value: ms.s.flash_point_c, ref: ms.medium, medium: ms.medium, severity: 'warn', note: `工况温度 ${val} ≥ 介质 ${ms.medium} 闪点 ${ms.s.flash_point_c} °C` });
+        for (const ms of mediaSafetyForNode(node ? node.node_id : null)) {
+          if (typeof ms.s.autoignition_c === 'number' && normalized.value >= ms.s.autoignition_c) {
+            flags.push({ kind: 'substance_autoignition', field_code: fc, operating_value: val, design_value: ms.s.autoignition_c, ref: ms.medium, medium: ms.medium, severity: 'critical', match, unit_normalized: normalized.normalized, note: `工况温度 ${val}${normalized.unit ? ` ${normalized.unit}` : ''}（${normalized.value.toFixed(2)} °C）≥ 介质 ${ms.medium} 自燃点 ${ms.s.autoignition_c} °C；${locationNote}` });
+          } else if (typeof ms.s.flash_point_c === 'number' && normalized.value >= ms.s.flash_point_c) {
+            flags.push({ kind: 'substance_flash', field_code: fc, operating_value: val, design_value: ms.s.flash_point_c, ref: ms.medium, medium: ms.medium, severity: 'warn', match, unit_normalized: normalized.normalized, note: `工况温度 ${val}${normalized.unit ? ` ${normalized.unit}` : ''}（${normalized.value.toFixed(2)} °C）≥ 介质 ${ms.medium} 闪点 ${ms.s.flash_point_c} °C；${locationNote}` });
           }
         }
       }

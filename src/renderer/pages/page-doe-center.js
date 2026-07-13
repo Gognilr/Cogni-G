@@ -9,6 +9,7 @@ var _doeCampaignsCache = [];
 
 var DOE_STATUS_LABEL = { active: '进行中', completed: '已完成' };
 var DOE_ACQ_LABEL = { auto: '自动', ei: '期望改进(EI)', explore: '探索优先' };
+var DOE_RUN_STATUS_LABEL = { suggested: '待执行', done: '已回录', cancelled: '已取消' };
 var _doeResultFields = [];
 var _doeResultObjective = null;
 var _doeExperimentDrawerHandle = null;
@@ -173,7 +174,12 @@ function _doeRenderRuns(detail, canManage) {
       var result = _doeParseJson(r.result_json, {});
       var resultText = r.status === 'done'
         ? Object.keys(result).map(function(fc) { return '<div title="' + escapeHtml(fc) + '"><span>' + escapeHtml(window.gwFieldLabel ? window.gwFieldLabel(fc) : fc) + '</span> = <span class="mono-num">' + _doeFmt(result[fc], 4) + '</span></div>'; }).join('')
-        : '<button class="gw-btn-outline" onclick="doeShowResultModal(' + r.id + ')">' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>';
+        : (r.status === 'cancelled'
+          ? '<div class="text-xs text-gray-500">' + escapeHtml(t('已取消')) + (r.result_note ? '：' + escapeHtml(r.result_note) : '') + '</div>'
+          : '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+              '<button class="gw-btn-outline" onclick="doeShowResultModal(' + r.id + ')">' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>' +
+              (canManage ? '<button class="gw-btn-outline" onclick="doeShowCancelRunModal(' + r.id + ')">' + icon('x-circle', { size: 14 }) + ' ' + escapeHtml(t('取消该建议')) + '</button>' : '') +
+            '</div>');
       resultText += '<div style="margin-top:6px"><button class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" onclick="doeOpenExperimentRecords(' + detail.id + ',' + r.id + ')">' + icon('file-text', { size: 12 }) + ' ' + escapeHtml(t('实验记录')) + '</button></div>';
       resultText += '<div style="margin-top:6px"><button type="button" class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" data-doe-action="show-manifest" data-doe-run-id="' + Number(r.id) + '">' + icon('shield-check', { size: 12 }) + ' ' + escapeHtml(t('运行清单')) + '</button></div>';
       return '<tr>' +
@@ -182,7 +188,7 @@ function _doeRenderRuns(detail, canManage) {
         '<td class="mono-num">' + _doeFmt(s.score, 6) + '</td>' +
         '<td class="mono-num">' + _doeFmt(s.predicted_value, 4) + '</td>' +
         '<td>' + escapeHtml(DOE_ACQ_LABEL[r.acquisition] ? t(DOE_ACQ_LABEL[r.acquisition]) : (r.acquisition || '-')) + (s.fallback_reason ? '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(s.fallback_reason) + '</div>' : '') + '</td>' +
-        '<td>' + resultText + '</td>' +
+        '<td><span class="gw-tag">' + escapeHtml(t(DOE_RUN_STATUS_LABEL[r.status] || r.status || '未知状态')) + '</span><div style="margin-top:6px">' + resultText + '</div></td>' +
       '</tr>';
     }).join('');
     var roundLabel = round === '0'
@@ -448,6 +454,27 @@ async function doeRecordResult(runId) {
   if (res && res.ok === false) return showToast(_doeErr(res, t('保存失败')), 'error');
   closeModal();
   showToast(t('实验结果已回录'), 'success');
+  renderDoeCenter();
+}
+
+function doeShowCancelRunModal(runId) {
+  showModal(t('取消 DOE 建议'),
+    '<div style="display:grid;gap:10px"><div class="text-sm text-gray-500">' + escapeHtml(t('取消后不会删除历史建议点，但该轮次不能再回录。')) + '</div>' +
+      '<label>' + escapeHtml(t('取消原因')) + '<textarea id="doeCancelReason" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label></div>',
+    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('返回')) + '</button>' +
+    '<button class="gw-btn danger" onclick="doeCancelRun(' + Number(runId) + ')">' + escapeHtml(t('确认取消')) + '</button>');
+}
+
+async function doeCancelRun(runId) {
+  var reasonEl = document.getElementById('doeCancelReason');
+  var reason = reasonEl ? reasonEl.value.trim() : '';
+  if (!reason) return showToast(t('请填写取消原因'), 'error');
+  var token = await ensureDoeToken();
+  if (!token) return;
+  var res = await window.api.doe.cancelRun(runId, reason, token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('取消失败')), 'error');
+  closeModal();
+  showToast(t('DOE 建议已取消'), 'success');
   renderDoeCenter();
 }
 

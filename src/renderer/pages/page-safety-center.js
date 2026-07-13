@@ -629,8 +629,9 @@ function _mocRenderEcon(m) {
 function _mocRenderApproval(m) {
   var canApprove = m.status === 'assessed';
   var canImplement = m.status === 'approved';
+  var reviewLabel = m.review_mode === 'independent_review' ? t('独立复核') : t('专家自复核');
   var already = (m.status === 'approved' || m.status === 'rejected' || m.status === 'implemented')
-    ? '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('审批人')) + ': ' + escapeHtml(m.approver || '-') + ' · ' + escapeHtml(m.approved_at || '') + (m.approve_note ? ' · ' + escapeHtml(m.approve_note) : '') + '</div>'
+    ? '<div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('审批人')) + ': ' + escapeHtml(m.approver || '-') + ' · ' + escapeHtml(m.approved_at || '') + ' · ' + escapeHtml(reviewLabel) + (m.approve_note ? ' · ' + escapeHtml(m.approve_note) : '') + '</div>'
     : '';
   var btns = '';
   if (canApprove) {

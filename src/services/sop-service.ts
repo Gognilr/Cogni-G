@@ -2,6 +2,7 @@ import { getDatabase } from '../main/database';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 import { nextBusinessCode } from './business-code-service';
 import { stableContentSha256, workflowService, WorkflowActor } from './workflow-service';
+import { ReviewMode, resolveReviewMode, reviewModeLabel } from './review-policy-service';
 
 export interface SopParamRow {
   field_code: string;
@@ -46,7 +47,7 @@ export class SopService {
     return getDatabase().prepare('SELECT * FROM sop_documents WHERE id = ?').get(id) || null;
   }
 
-  generateFromGolden(goldenTaskId: number): { sopId: number } {
+  generateFromGolden(goldenTaskId: number, actor?: WorkflowActor): { sopId: number } {
     const taskId = parseInt(String(goldenTaskId), 10);
     if (!Number.isFinite(taskId) || taskId <= 0) throw new Error('goldenTaskId 无效');
     if (!goldenBatchRepository.isGolden(taskId)) throw new Error('该任务不是启用中的黄金批次');
@@ -76,21 +77,23 @@ export class SopService {
     const r = db.transaction(() => {
       const code = nextBusinessCode('sop_documents', 'SOP');
       return db.prepare(`
-        INSERT INTO sop_documents (code, title, process_code, golden_task_id, content_json, version, status, updated_at)
-        VALUES (?, ?, ?, ?, ?, 1, 'draft', datetime('now'))
-      `).run(code, title, processCode, task.id, JSON.stringify(content));
+        INSERT INTO sop_documents (code, title, process_code, golden_task_id, content_json, version, status, created_by_user_id, created_by_name, updated_at)
+        VALUES (?, ?, ?, ?, ?, 1, 'draft', ?, ?, datetime('now'))
+      `).run(code, title, processCode, task.id, JSON.stringify(content), actor?.userId == null ? null : actor.userId, actor?.name || null);
     })();
     return { sopId: Number(r.lastInsertRowid) };
   }
 
-  updateSop(id: number, contentJson: unknown): { id: number; version: number } {
+  updateSop(id: number, contentJson: unknown, actor?: WorkflowActor): { id: number; version: number } {
     const sopId = parseInt(String(id), 10);
     const row = getDatabase().prepare('SELECT status, version FROM sop_documents WHERE id = ?').get(sopId) as { status: string; version: number } | undefined;
     if (!row) throw new Error('SOP 不存在');
     if (row.status !== 'draft') throw new Error('仅草稿 SOP 可修改；已签发版本请创建修订版');
     const text = typeof contentJson === 'string' ? contentJson : JSON.stringify(contentJson);
     const version = Number(row.version || 1) + 1;
-    getDatabase().prepare('UPDATE sop_documents SET content_json=?, version=?, updated_at=datetime(\'now\') WHERE id=?').run(text, version, sopId);
+    getDatabase().prepare(`UPDATE sop_documents
+      SET content_json=?, version=?, created_by_user_id=COALESCE(created_by_user_id, ?), created_by_name=COALESCE(created_by_name, ?), updated_at=datetime('now')
+      WHERE id=?`).run(text, version, actor?.userId == null ? null : actor.userId, actor?.name || null, sopId);
     return { id: sopId, version };
   }
 
@@ -116,9 +119,10 @@ export class SopService {
       const code = nextBusinessCode('sop_documents', 'SOP');
       const insert = db.prepare(`
         INSERT INTO sop_documents
-          (code, title, process_code, golden_task_id, content_json, version, status, parent_sop_id, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, datetime('now'))
-      `).run(code, source.title, source.process_code, source.golden_task_id, source.content_json, revisionVersion, source.id);
+          (code, title, process_code, golden_task_id, content_json, version, status, parent_sop_id, created_by_user_id, created_by_name, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, datetime('now'))
+      `).run(code, source.title, source.process_code, source.golden_task_id, source.content_json, revisionVersion, source.id,
+        actor?.userId == null ? null : actor.userId, actor?.name || null);
       const sopId = Number(insert.lastInsertRowid);
       workflowService.transition({
         entityType: 'sop_document', entityId: sopId, action: 'create_revision',
@@ -138,11 +142,11 @@ export class SopService {
     if (!Number.isFinite(sopId) || sopId <= 0) throw new Error('SOP id 无效');
     const db = getDatabase();
     const row = db.prepare(`
-      SELECT id, code, title, process_code, golden_task_id, content_json, version, status, parent_sop_id
+      SELECT id, code, title, process_code, golden_task_id, content_json, version, status, parent_sop_id, created_by_user_id
         FROM sop_documents WHERE id = ?
     `).get(sopId) as {
       id: number; code: string | null; title: string; process_code: string; golden_task_id: number | null;
-      content_json: string; version: number; status: string; parent_sop_id: number | null;
+      content_json: string; version: number; status: string; parent_sop_id: number | null; created_by_user_id: number | null;
     } | undefined;
     if (!row) throw new Error('SOP 不存在');
     if (row.status !== 'draft') throw new Error('仅草稿 SOP 可签发；已签发版本不可重复签发');
@@ -153,6 +157,7 @@ export class SopService {
     };
     const contentSha256 = stableContentSha256(content);
     const actualActor = actor || { name: 'system', role: 'system' };
+    const reviewMode = resolveReviewMode('sop', row.created_by_user_id, actualActor);
     workflowService.transition({
       entityType: 'sop_document', entityId: sopId, action: 'issue',
       fromStatus: 'draft', toStatus: 'issued', actor: actualActor, content,
@@ -160,9 +165,9 @@ export class SopService {
         const result = tx.prepare(`
           UPDATE sop_documents
              SET status = 'issued', issued_by_user_id = ?, issued_by_name = ?, issued_at = datetime('now'),
-                 content_sha256 = ?, updated_at = datetime('now')
+                 content_sha256 = ?, review_mode = ?, updated_at = datetime('now')
            WHERE id = ? AND status = 'draft'
-        `).run(actualActor.userId == null ? null : actualActor.userId, actualActor.name, contentSha256, sopId);
+        `).run(actualActor.userId == null ? null : actualActor.userId, actualActor.name, contentSha256, reviewMode, sopId);
         if (result.changes !== 1) throw new Error('SOP 状态已被并发修改');
       },
     });
@@ -170,7 +175,7 @@ export class SopService {
   }
 
   buildHtml(id: number, lang = 'zh'): string {
-    const row = this.get(id) as { title: string; content_json: string; version: number; status: string } | null;
+    const row = this.get(id) as { title: string; content_json: string; version: number; status: string; review_mode: ReviewMode | null } | null;
     if (!row) throw new Error('SOP 不存在');
     const content = parseJson<{ sections?: SopSection[]; footer?: string }>(row.content_json, { sections: [] });
     const title = lang === 'en' ? row.title : row.title;
@@ -186,7 +191,7 @@ export class SopService {
       h1{font-size:22px}h2{font-size:16px;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:8px}
       th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}.num{font-variant-numeric:tabular-nums}
       .note{color:#6b7280;font-size:12px;margin-top:24px}</style></head><body>
-      <h1>${esc(title)}</h1><p>版本：${Number(row.version || 1)}　状态：${esc(row.status)}</p>
+      <h1>${esc(title)}</h1><p>版本：${Number(row.version || 1)}　状态：${esc(row.status)}　复核：${esc(reviewModeLabel(row.review_mode, lang))}</p>
       ${sections || '<p>暂无正文。</p>'}
       <p class="note">${esc(content.footer || '本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核')}</p>
       </body></html>`;

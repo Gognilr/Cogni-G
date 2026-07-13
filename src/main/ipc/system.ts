@@ -378,7 +378,10 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
     return true;
   });
 
-  ipcMain.handle('setting:setMultiple', (_event, settings: Record<string, string>) => {
+  ipcMain.handle('setting:setMultiple', (_event, settings: Record<string, string>, capabilityToken?: string) => {
+    ctx.requireAuth();
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'setting.setMultiple', { targetType: 'system', targetId: 0 });
+    if (capErr) return capErr;
     if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings 必须是对象');
     for (const [k, v] of Object.entries(settings)) {
       ctx.assertNonEmptyString(k, '设置键名');

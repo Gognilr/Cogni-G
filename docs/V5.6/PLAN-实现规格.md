@@ -520,3 +520,6 @@ npm run test:ui
 
 - 2026-07-13 · INIT · Codex · 创建 V1.1.5.6 预立项施工图；以单机专家单会话为权限基线，对全系统审计问题完成去重、分波、迁移规划、验收与发布阻断设计 · 文档规划项，未修改业务代码或正式产品版本。
 - 2026-07-13 · P1 · Codex · 放大项目摘要改为键控 `ScaleupProjectSummary`，完整度按未绑定/已绑定/已配置放大基准输出 0/50/100；新增纯消费契约适配器，页面和 S115-2 共同消费，并从 nested risk/econ 读取风险值和 ROI · 852/0/17，verify 全绿；双语 UI 32 页全绿。
+- 2026-07-13 · P4 · Codex · `/suggest_sampling` 对显式目标缺失在候选矩阵构造前返回 `TARGET_UNAVAILABLE`；DOE 服务双重校验目标、去重候选、区分 EI 与非 EI 收敛；增加带原因的取消轮次和 `workflow_action_logs` 留痕，前端显示状态并提供取消入口 · Python 定向测试、857/0/17 verify、双语 UI 32 页均通过。
+- 2026-07-13 · P2 · Codex · `risk_json` 新写风险筛查指数、`heuristic_v1` 与 `calibrated=false`，移除由未校准分数推导的预期损失和风险调整收益；Dashboard、经济性及风险页面统一为筛查口径并兼容读取旧 JSON；设备温度先归一到 °C，物质安全仅比对字段所属节点相邻边介质 · S82 增 Kelvin 温度及无关介质反例；857/0/17 verify、双语 UI 32 页均通过。
+- 2026-07-13 · F1 · Codex · 新增 v24 复核语义列与单机复核策略：默认同一登录专家可完成普通确认并写 `self_check`，不同稳定 user_id 写 `independent_review`；仅显式开启对应 `independent_review_required:*` 策略时阻断同人签发。实验测量、MOC、SOP 及其页面/报告统一展示“专家自复核/独立复核”，不再以单用户例外伪装职责分离 · S118 覆盖默认、独立策略、MOC/SOP 报告；861/0/17 verify 通过。

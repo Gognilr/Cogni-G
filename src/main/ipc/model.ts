@@ -19,6 +19,15 @@ import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { mqEnqueue, mqGetStatus } from '../model-queue';
 
 export function registerModelHandlers(ctx: IpcContext): void {
+  // F3：审计操作者必须来自主进程会话，绝不采信 renderer 传入姓名。
+  const actorName = (): string => {
+    const user = ctx.currentUser();
+    return user.display_name || user.username;
+  };
+  const requireTask = (taskId: number): void => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    if (!taskRepository.getTaskById(taskId)) throw new Error(`任务 ${taskId} 不存在`);
+  };
 
   ipcMain.handle('model:setConfig', (_event, config: any) => {
     // I3 残余：外发大模型配置=egress 端点/凭据面，模型配置页 admin-only，补服务层硬门。
@@ -31,7 +40,9 @@ export function registerModelHandlers(ctx: IpcContext): void {
     return externalModelCallService.getConfig();
   });
 
-  ipcMain.handle('model:callExternalModel', async (event, taskId: number, operatorName: string, capabilityToken?: string) => {
+  ipcMain.handle('model:callExternalModel', async (event, taskId: number, _operatorName: string, capabilityToken?: string) => {
+    requireTask(taskId);
+    const operatorName = actorName();
     // DR-10：IPC 窗口 ID 来源校验
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'model:callExternalModel', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
@@ -53,8 +64,9 @@ export function registerModelHandlers(ctx: IpcContext): void {
     return externalModelCallService.callExternalModel(taskId, operatorName);
   });
 
-  ipcMain.handle('model:enqueue', (_event, taskId: number, operatorName: string, capabilityToken?: string, providerIds?: string[]) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+  ipcMain.handle('model:enqueue', (_event, taskId: number, _operatorName: string, capabilityToken?: string, providerIds?: string[]) => {
+    requireTask(taskId);
+    const operatorName = actorName();
     // T4 Capability 强制验证（model:enqueue 是前端实际使用的模型调用入口）（B-4：统一守卫）
     const capErr2 = consumeCapabilityOrErr(capabilityToken, 'model:enqueue', { targetType: 'analysis_task', targetId: taskId, operatorName });
     if (capErr2) return capErr2;
@@ -110,8 +122,11 @@ export function registerModelHandlers(ctx: IpcContext): void {
     return modelConfigService.deleteProvider(id);
   });
 
-  ipcMain.handle('model:setDefaultProvider', (_event, id: string) => {
+  ipcMain.handle('model:setDefaultProvider', (_event, id: string, capabilityToken?: string) => {
+    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'model.activate', { targetType: 'system', targetId: 0 });
+    if (capErr) return capErr;
     return modelConfigService.setDefaultProvider(id);
   });
 

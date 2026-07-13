@@ -87,6 +87,23 @@ export function registerDoeHandlers(ctx: IpcContext): void {
     catch (e) { return ipcErr('RECORD_FAILED', (e as Error).message); }
   });
 
+  ipcMain.handle('doe:cancelRun', (_event, runId: unknown, note?: unknown, token?: string) => {
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
+    const authErr = requireDoeToken(token);
+    if (authErr) return authErr;
+    const rid = parseInt(String(runId), 10);
+    if (!Number.isFinite(rid)) return ipcErr('INVALID_PARAM', 'runId 不合法');
+    const reason = String(note || '').trim();
+    if (!reason) return ipcErr('INVALID_PARAM', '取消 DOE 轮次必须填写原因');
+    try {
+      const user = ctx.currentUser();
+      return ipcOk(doeService.cancelRun(rid, { userId: user.id, name: user.display_name || user.username, role: user.role }, reason));
+    } catch (e) {
+      return ipcErr('CANCEL_FAILED', (e as Error).message);
+    }
+  });
+
   ipcMain.handle('doe:convergence', (_event, campaignId: unknown) => {
     const licErr = requireDoeLicense();
     if (licErr) return licErr;

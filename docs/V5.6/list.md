@@ -47,10 +47,10 @@
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| F1 | ⬜ | 🔴 **单机专家会话与复核语义统一**：默认不切账号；普通确认记 `self_check`，可选独立签名记 `independent_review`；页面、日志和报告不得把自复核描述成独立复核 | workflow/experiment/MOC/SOP 服务、设置页、报告 | P0 | 2 |
+| F1 | ✅ 2026-07-13 · Codex | 🔴 **单机专家会话与复核语义统一**：默认不切账号；普通确认记 `self_check`，可选独立签名记 `independent_review`；页面、日志和报告不得把自复核描述成独立复核 | workflow/experiment/MOC/SOP 服务、设置页、报告 | P0 | 2 |
 | F2 | ⬜ | 🔴 **高风险操作矩阵与同账号二次确认**：统一 backup restore、全局 setting/rule/prompt/model/unit、行业包、历史删除的 step-up 规则；普通录入不加闸 | `ipc-capabilities.ts` / auth/system/rule/model IPC | P0 | 3 |
 | F3 | ⬜ | 🔴 **可信操作者与实体绑定**：审计操作者只能取 `ctx.currentUser()`；忽略 renderer 传入 operatorName；对 task/project/experiment 做实体存在性和关联一致性检查，目标是防错绑而非重型多租户 | IPC context / system/model/audit/econ/rule | P0 | 2.5 |
-| F4 | ⬜ | 🔴 **审计归档 Hash 链修复**：归档库保留完整链字段和跨库锚点；校验覆盖 archive→main；旧归档生成可核验迁移报告，不伪造历史 | database/archive maintenance/audit repository | P0 | 3 |
+| F4 | 🔄 2026-07-13 · Codex | 🔴 **审计归档 Hash 链修复**：归档库保留完整链字段和跨库锚点；校验覆盖 archive→main；旧归档生成可核验迁移报告，不伪造历史 | database/archive maintenance/audit repository | P0 | 3 |
 | F5 | ⬜ | 🔴 **数据库启动 fail-closed**：主库损坏且无健康快照时停止业务启动；移除 cwd fallback；高于支持的 user_version 阻断；保留只读诊断与恢复入口 | `database.ts` / `db-migrations.ts` / 启动错误页 | P0 | 3 |
 | F6 | ⬜ | 🔴 **整库备份恢复原子化**：主库、archive.db、ML 资产先全部校验和预恢复，统一 commit/swap；任一失败回滚并返回失败，禁止“主库成功但整体成功” | backup service/system IPC | P0 | 3 |
 | F7 | ⬜ | 🔴 **不可变证据与删除治理**：有 run/manifest/实验/已签发报告的对象禁止物理删除；改为完成、归档或逻辑作废；清理现有孤儿 manifest | scaleup/DOE/experiment/manifest services + UI | P0 | 2.5 |
@@ -60,9 +60,9 @@
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
 | P1 | ✅ 2026-07-13 · Codex | 🔴 **放大驾驶舱前后端契约修复**：统一 `level_completion` 和 `latest_run.risk/econ` 消费结构；三级绑定、综合结论和 ROI 必须有跨层契约测试 | scaleup service/page + consumer contract test | P0 | 1.5 |
-| P2 | ⬜ | 🔴 **放大风险与介质安全纠偏**：`failure_probability` 改为未校准风险指数；退出概率型收益公式；温度统一到 °C 后再比较闪点/自燃点；介质限定到设备关联边 | scaleup service/page/report/i18n | P0 | 3 |
+| P2 | ✅ 2026-07-13 · Codex | 🔴 **放大风险与介质安全纠偏**：`failure_probability` 改为未校准风险指数；退出概率型收益公式；温度统一到 °C 后再比较闪点/自燃点；介质限定到设备关联边 | scaleup service/page/report/i18n | P0 | 3 |
 | P3 | ⬜ | **放大档案、基准任务与历史报告稳定化**：编辑预填旧值；基准任务必须同工艺且达到数据完整状态；报告读取 run 固化快照而非当前图谱/档案 | scaleup service/page/report | P1 | 3 |
-| P4 | ⬜ | 🔴 **DOE 目标硬阻断与轮次语义修复**：objective 不在训练目标时阻断；排除历史已建议/已完成点；增加 cancel；收敛依据只消费合法 EI，完成后 stop hint 不消失 | DOE service/GPBO/IPC/UI/tests | P0 | 3 |
+| P4 | ✅ 2026-07-13 · Codex | 🔴 **DOE 目标硬阻断与轮次语义修复**：objective 不在训练目标时阻断；排除历史已建议/已完成点；增加 cancel；收敛依据只消费合法 EI，完成后 stop hint 不消失 | DOE service/GPBO/IPC/UI/tests | P0 | 3 |
 | P5 | ⬜ | **DOE 战役级因子设计**：允许选择连续/离散/分类因子、冻结范围/单位/约束；支持随机 LHS、重复/中心点/随机运行顺序；不再默认把全部 process 字段当因子 | v25 / DOE service/page | P1 | 5 |
 | P6 | ⬜ | 🔴 **实验结果到模型的显式学习链**：已复核 measurement → 校准候选 → 专家确认 → staging pool → 显式训练 → 新模型版本；严禁回录即自动训练 | experiment/closed-loop/training/ML | P0 | 5 |
 | P7 | ⬜ | **实验复核、候选和工作流 UI 闭环**：开放已有 review/candidate/workflow 能力；自复核与独立复核分开展示；DOE/scaleup 实测必须选择真实 measurement 或标记人工录入来源 | experiment service/IPC/preload/DOE/scaleup page | P1 | 4 |
@@ -140,3 +140,4 @@
 
 - 2026-07-13 · INIT · Codex · 基于全系统源码审计预立项 V5.6，目标正式产品版本 V1.1.5.6；创建唯一任务状态源与详细实现规格，明确单机专家单会话、自复核留痕、高风险二次确认、独立复核可选 · 文档规划项，不修改产品版本与业务代码。
 - 2026-07-13 · P1 · Codex · `getProjectSummary()` 固化 `lab/pilot/prod` 键控完整度 DTO（含 0/50/100 completion_pct），新增 renderer/Node 共用 `scaleup-dashboard-contract.js`；驾驶舱统一从 `latest_run.risk.failure_probability` 与 `latest_run.econ.roi` 消费数据，移除错误顶层取值；S115-2 升级为真实 service DTO → consumer adapter 跨层回归 · `npm run build`、`npm test`、`npm run verify` 全绿 852/0/17；`npm run test:ui` 中英文各 16 页，0 失败/0 警告。
+- 2026-07-13 · P4 · Codex · GPBO 对显式 DOE target 改为入口即 fail-closed（`TARGET_UNAVAILABLE` + available_targets），服务端再校验返回 target 与 campaign objective 完全一致；建议点按字段和值容差去重，零新点明确失败；新增取消 API/UI/工作流留痕，取消后禁止回录；EI 收敛提示从最新轮次保留，非 EI 轮次不再伪造收敛结论 · Python GPBO 定向回归通过；`npm run verify` 全绿 857/0/17；`npm run test:ui` 中英文各 16 页，0 失败/0 警告。
