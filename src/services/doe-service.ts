@@ -121,9 +121,12 @@ export class DoeService {
     const campaign = this.requireCampaign(campaignId);
     if (campaign.status !== 'active') throw new Error('DOE 战役不是 active 状态，不能继续推荐');
     const k = Math.min(Math.max(parseInt(String(topK), 10) || 5, 1), 10);
+    const hasDoneRuns = this.hasDoneRuns(campaign.id);
     const factors = this.activeFactors(campaign.id);
-    if (!factors.length) throw new Error('无可调 DOE 因子：请先在战役因子设计中明确配置');
-    if (!this.hasDoneRuns(campaign.id)) {
+    // 第 0 轮 LHS 不依赖 ML，仍须先具备因子配置；已有回录进入自适应阶段时，
+    // 优先给出模型未训练的确定性结果，避免被遗留/不完整因子配置掩盖。
+    if (!hasDoneRuns) {
+      if (!factors.length) throw new Error('无可调 DOE 因子：请先在战役因子设计中明确配置');
       const initial = this.initialDesign(factors, k);
       return this.insertSuggestedRuns(campaign, initial.rows, 'lhs', {
         strategy: initial.options.center_points || initial.options.replicates ? 'lhs_center_replicate_design' : 'lhs_initial_design',
@@ -131,8 +134,6 @@ export class DoeService {
         convergence: { should_stop: false, reason: '第 0 轮空间填充设计，不做收敛判定' },
       });
     }
-    const bounds = this.buildBounds(campaign.id, campaign.process_code);
-    if (Object.keys(bounds).length === 0) throw new Error('当前战役只有分类或冻结因子，尚不能进入 GPBO 自适应推荐；请先回录初始设计或配置可调数值因子');
     const healthy = await mlBridgeService.isHealthy();
     if (!healthy) {
       const err = new Error('ML 服务离线，无法生成 DOE 推荐点');
@@ -140,11 +141,18 @@ export class DoeService {
       throw err;
     }
     const st = await mlBridgeService.getTrainStatus(campaign.process_code);
-    if (!st.model_loaded) {
+    // train_status 的 model_loaded 是服务级状态。DOE 还必须确认当前战役的
+    // objective 已被该模型训练；否则已有其他目标的模型会错误进入 GPBO，甚至把
+    // “未训练”伪装成边界/目标不可用等后续错误。
+    const objectiveLoaded = !Array.isArray(st.targets) || st.targets.includes(campaign.objective);
+    if (!st.model_loaded || !objectiveLoaded) {
       const err = new Error('该工艺模型尚未训练，无法生成 DOE 推荐点');
       (err as Error & { code?: string }).code = 'MODEL_REQUIRED';
       throw err;
     }
+    if (!factors.length) throw new Error('无可调 DOE 因子：请先在战役因子设计中明确配置');
+    const bounds = this.buildBounds(campaign.id, campaign.process_code);
+    if (Object.keys(bounds).length === 0) throw new Error('当前战役只有分类或冻结因子，尚不能进入 GPBO 自适应推荐；请先回录初始设计或配置可调数值因子');
     const limits = this.buildLimits();
     const res = await mlBridgeService.suggestSampling({
       bounds,

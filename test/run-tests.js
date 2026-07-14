@@ -6011,6 +6011,10 @@ app.whenReady().then(async () => {
         skip('ml_server 离线，跳过 S92 suggestNext bounds/limits 端到端');
       } else {
         await t('S92-10 在线 suggestNext 未训模型返回 MODEL_REQUIRED', async () => {
+          // S92_PC 是固定工艺码；本机 ML 服务会在重启时装载该工艺的历史快照。
+          // 显式清池后才是在验证「未训模型」契约，避免被前序运行残留污染。
+          const cleared = await mlBridge.clearMLData('S92_PC');
+          assert(cleared.ok, 'S92 测试前清池应成功');
           let code = '';
           try { await doeSvc92.suggestNextRound(camp92.id, 'auto', 2); } catch (e) { code = e.code || e.message; }
           assert(code === 'MODEL_REQUIRED' || String(code).includes('模型'), '未训模型应优雅降级');
@@ -8777,12 +8781,14 @@ app.whenReady().then(async () => {
         assert(!pgSrc.includes(s), `page-process-graph 不应再含 ${s} 声明`);
       });
     });
-    await t('R2-3 index.html 在 page-process-graph.js 前加载 pg-node-types.js', () => {
-      const ntIdx = idxSrc.indexOf('pg-node-types.js');
-      const pgIdx = idxSrc.indexOf('page-process-graph.js');
-      assert(ntIdx !== -1, 'index.html 应含 pg-node-types.js');
-      assert(pgIdx !== -1, 'index.html 应含 page-process-graph.js');
-      assert(ntIdx < pgIdx, 'pg-node-types.js 应在 page-process-graph.js 之前加载');
+    await t('R2-3 图谱运行时按依赖顺序声明 pg-node-types.js', () => {
+      // G4 将整个 X6 栈移出首屏；顺序契约改由 app.js 的 page runtime registry 保证。
+      const appSrc = fs.readFileSync(path.join(R, 'src/renderer/app.js'), 'utf8');
+      const ntIdx = appSrc.indexOf("'pages/pg-node-types.js'");
+      const pgIdx = appSrc.indexOf("'pages/page-process-graph.js'");
+      assert(ntIdx !== -1, '图谱路由运行时应含 pg-node-types.js');
+      assert(pgIdx !== -1, '图谱路由运行时应含 page-process-graph.js');
+      assert(ntIdx < pgIdx, 'pg-node-types.js 应在 page-process-graph.js 之前按序加载');
     });
     await t('R2-4 page-process-graph.js 仍保留 window.pg* 全局 API 兼容（不破坏已有接口）', () => {
       assert(pgSrc.includes('window.pgToggleFlowAnim'), '仍含 pgToggleFlowAnim');
@@ -9258,7 +9264,9 @@ app.whenReady().then(async () => {
           { const t0 = Date.now(); while (Date.now() - t0 < 60000) { const st = await mlBridge.getTrainStatus(PC); if (st && st.status !== 'training' && st.model_loaded) break; await sleepT1(1000); } }
           const tk = taskRepo.createTask({ task_name: 'SMT1链路', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SMT1', target_summary: 'chain' });
           createdTaskIds.push(tk.id);
-          zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk.id);
+          // P3 基准任务只允许已完成模型分析且有有效数值的任务；这里构造满足该门槛的真实基准，
+          // 不能为在线全链测试而放宽生产服务对 draft 的阻断。
+          zdb.prepare("UPDATE analysis_tasks SET process_code=?, task_status='result_generated', analysis_completed_at=datetime('now') WHERE id=?").run(PC, tk.id);
           const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'SMT1A', 'SMT1区', 0);
           const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'SMT1S', 'SMT1段', 0);
           const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'SMT1U', 'SMT1元', 'reactor', 0);

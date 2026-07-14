@@ -7,8 +7,8 @@ const root = path.resolve(__dirname, '..');
 function read(relative) { return fs.readFileSync(path.join(root, relative), 'utf8'); }
 
 const productVersion = read('src/shared/product-version.ts');
-assert.match(productVersion, /PRODUCT_DISPLAY_VERSION\s*=\s*'V1\.1\.5\.4'/);
-assert.match(productVersion, /PRODUCT_SHORT_VERSION\s*=\s*'5\.4'/);
+assert.match(productVersion, /PRODUCT_DISPLAY_VERSION\s*=\s*'V1\.1\.5\.6'/);
+assert.match(productVersion, /PRODUCT_SHORT_VERSION\s*=\s*'5\.6'/);
 
 const appJs = read('src/renderer/app.js');
 const indexHtml = read('src/renderer/index.html');
@@ -19,7 +19,7 @@ const updateService = read('src/services/offline-update-service.ts');
 
 assert.match(appJs, /getDisplayVersion\(\)/);
 assert.doesNotMatch(appJs, /window\._appVersion \|\| '2\.3\.1'/);
-assert.match(indexHtml, /V1\.1\.5\.4（5\.4）/);
+assert.match(indexHtml, /V1\.1\.5\.6（5\.6）/);
 assert.match(settingsPage, /getDisplayVersion\(\)/);
 assert.match(systemIpc, /update:getDisplayVersion/);
 assert.match(systemIpc, /PRODUCT_VERSION_LABEL/);

@@ -203,7 +203,7 @@ function _hazopRenderDetail(detail, canManage) {
     '</div>' +
     '<div class="flex-1 overflow-auto p-4" style="display:flex;flex-direction:column;gap:12px">' +
       '<div class="gw-card" style="padding:12px;border-left:3px solid var(--warning, #d97706)">' +
-        '<div class="text-sm" style="color:var(--text-secondary)">' + icon('info', { size: 14 }) + ' ' + escapeHtml(t('底稿由系统按图谱与规则自动生成，分析结论以专家评审会为准。')) + '</div>' +
+        '<div class="text-sm" style="color:var(--text-secondary)">' + icon('info', { size: 14 }) + ' ' + escapeHtml(t('证据等级：启发式；适用范围为当前工艺、区域和引导词覆盖。已复核 {n} 行；风险排序不可替代专家 HAZOP 结论。', { n: detail.evidence && detail.evidence.sample_count || 0 })) + '</div>' +
       '</div>' +
       _hazopRenderCoverage(detail.guideword_coverage_json) +
       _hazopRenderMatrix(detail.rows || []) +

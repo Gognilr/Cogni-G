@@ -1869,7 +1869,7 @@ window.refreshLicenseStatus = async function() {
   // 问题#17：底部状态栏版本号后显示当前实际被授权方
   // 正式产品显示版本由主进程统一提供；技术包 SemVer 仅用于升级协议。
   var verEl = document.getElementById('statusVersion');
-  var verStr = window._appVersion || 'V1.1.5.4（5.4）';
+  var verStr = window._appVersion || 'V1.1.5.6（5.6）';
   function setLicensee(name) {
     if (!verEl) return;
     verEl.textContent = name ? (verStr + t(' · 授权：') + name) : verStr;

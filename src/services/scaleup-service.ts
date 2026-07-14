@@ -1146,7 +1146,12 @@ export class ScaleupService {
       economic_estimate: { available: !!econ, assessment: econ },
       pi_similarity_and_topology_difference: { pi_similarity: pi, topology_summary: topology?.summary ?? null, warnings: comparisonWarnings },
       actual_comparison: { verified_at: run.verified_at ?? null, entries: actualComparison, available: Object.keys(actuals).length > 0 },
-      mechanism_check: { available: mechanismResults.length > 0, entries: mechanismResults },
+      mechanism_check: {
+        available: mechanismResults.length > 0, entries: mechanismResults,
+        evidence: mechanismResults.length
+          ? heuristicEvidence('仅适用于当前 run 已绑定的机理关联式、字段映射和判据；用于一致性提示，不构成设计校核或人工结论。', mechanismResults.length)
+          : insufficientEvidence('未配置或未命中机理关联式，不能作机理一致性结论。', 0),
+      },
       conclusion_and_limitations: { verdict, limitations },
     };
     const yesNo = (v: boolean) => v ? L('是', 'Yes') : L('否', 'No');
@@ -1311,7 +1316,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const db = getDatabase();
     const project = db.prepare('SELECT id, name, description, status FROM scaleup_projects WHERE id=?').get(projectId) as Record<string, unknown> | undefined;
     const levels = db.prepare('SELECT level, process_code, scale_basis_json, dataset_note FROM scaleup_levels WHERE project_id=? ORDER BY level').all(projectId);
-    const nodes = db.prepare('SELECT node_id, node_name, node_type, equipment_class, physical_constraints_json FROM cp_graph_nodes WHERE process_code=? AND is_active=1 ORDER BY node_id').all(processCode) as Array<{ node_id: string } & Record<string, unknown>>;
+    const nodes = db.prepare('SELECT node_id, display_name, node_type, equipment_class, physical_constraints_json FROM cp_graph_nodes WHERE process_code=? AND is_active=1 ORDER BY node_id').all(processCode) as Array<{ node_id: string } & Record<string, unknown>>;
     const nodeIds = new Set(nodes.map((node) => node.node_id));
     const edges = (db.prepare('SELECT edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, design_params_json, is_feedback_loop FROM cp_graph_edges WHERE is_active=1 ORDER BY edge_id').all() as Array<Record<string, unknown>>)
       .filter((edge) => nodeIds.has(String(edge.from_node)) || nodeIds.has(String(edge.to_node)));

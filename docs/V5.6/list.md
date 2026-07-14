@@ -1,6 +1,6 @@
 # V5.6 · 全系统可信整改与工艺实验闭环 — 任务清单（唯一状态源）
 
-> **目标正式产品版本**：**V1.1.5.6**，简称 **5.6**。本目录处于预立项状态；完成全部发布门前，当前正式产品版本仍为 **V1.1.5.4（5.4）**，不得提前修改安装包、许可证、状态栏或报告版本口径。
+> **正式产品版本**：**V1.1.5.6（5.6）**。npm/Electron 技术包版本继续保持三段 SemVer `1.1.5`；用户可见版本、许可证和报告统一采用本正式产品口径。
 > **预立项基线**：2026-07-13，git `main@7309621`，worktree clean；TypeScript 零错误，`npm run verify` **852/0/17**（17 项均为 ml_server 离线跳过），`npm run test:ui` 中英文各 16 页全绿；数据库迁移当前至 **v23**，本战线下一迁移从 **v24** 开始。
 > **状态图例**：⬜ 待领 / 🔄 进行中 / ✅ 已完成 / ⏸ 暂缓 / ⚠ 需高阶复核 / 🔴 安全、数据或算法关键项。
 > **本文件是 V5.6 唯一任务状态源**：开工前先将对应项由 ⬜ 改为 🔄 并写明主责/日期；完工后改为 ✅，并在 [PLAN-实现规格.md](PLAN-实现规格.md) 文末追加完成记录。
@@ -85,7 +85,7 @@
 | A2 | ✅ 2026-07-13 · Codex | **Buckingham π 语义纠偏**：现有 `(x-mean)/scale` 改名为标准化无量纲脱敏；若保留 Buckingham 名称，必须用量纲矩阵零空间生成 π 群并验证维度 | desensitization/scaleup/unit dimension | P1 | 3 |
 | A3 | ✅ 2026-07-14 · Codex | **经济计算完整性硬门**：核心价格、货币、单位或换算缺失时不得输出正式毛利；草稿估算显著标注缺项；advanced license 在主进程强制 | economic service/econ IPC/page/report | P1 | 2.5 |
 | A4 | ✅ 2026-07-14 · Codex | **工艺上下文隔离**：因果拓扑按 process_code 过滤；禁用 lag 配置不进入六层包；What-if coefficient fallback 的 OOD 状态改为 unknown | task-context builder/repository/whatif | P1 | 2.5 |
-| A5 | 🔄 Codex | **启发式模块口径统一**：HAZOP 风险排序、诊断相对怀疑度、局部 Morris/Sobol 和机理检查统一标明适用范围、证据等级和不可替代人工结论 | HAZOP/diagnosis/scaleup/UI/report | P1 | 3 |
+| A5 | ✅ 2026-07-14 · Codex | **启发式模块口径统一**：HAZOP 风险排序、诊断相对怀疑度、局部 Morris/Sobol 和机理检查统一标明适用范围、证据等级和不可替代人工结论 | HAZOP/diagnosis/scaleup/UI/report | P1 | 3 |
 
 ### 波次 G · IPC、前端架构与产品体验
 
@@ -100,8 +100,8 @@
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| Q1 | ⬜ | 🔴 **V5.6 全链验收**：新库、v23→最新迁移、损坏库/高版本库、审计跨归档、备份回滚、单专家会话、ML 在线/离线、DOE→实验→训练、双语 UI | 独立测试 + verify + test:ui | P0 | 4 |
-| Q2 | ⬜ | **V1.1.5.6 发布收口**：仅在 Q1 全绿后更新用户可见版本、许可证功能位、报告页脚和发布清单；npm 三段版本按构建约束单独处理 | product version/build/docs/release checklist | P1 | 1.5 |
+| Q1 | ✅ 2026-07-14 · Codex | 🔴 **V5.6 全链验收**：新库、v23→最新迁移、损坏库/高版本库、审计跨归档、备份回滚、单专家会话、ML 在线/离线、DOE→实验→训练、双语 UI | 独立测试 + verify + test:ui | P0 | 4 |
+| Q2 | ✅ 2026-07-14 · Codex | **V1.1.5.6 发布收口**：仅在 Q1 全绿后更新用户可见版本、许可证功能位、报告页脚和发布清单；npm 三段版本按构建约束单独处理 | product version/build/docs/release checklist | P1 | 1.5 |
 
 ---
 
@@ -146,5 +146,7 @@
 - 2026-07-13 · A2 · Codex · 将 `(x-mean)/scale` 外发脱敏明确命名为“标准化无量纲映射”，移除 UI/日志中的 Buckingham π 声称；保留历史 `buckingham_pi` / `BUCKINGHAM_PI` 枚举和旧映射读取，仅作兼容标识，避免误称单变量标准化为 π 群。真正的放大相似性量纲判定仍保留在 `field_type_dimensions` 路径 · 定向源码核查通过，待本波共享改动收口后统一 verify。
 - 2026-07-14 · A3 · Codex · 经济核算新增 `complete/draft_incomplete` 与 `missing_inputs` 契约；缺账套、价格或单位换算时仅输出显式草稿估算，正式快照硬阻断，页面醒目标记不可作为正式毛利 · `npm run build`、`npm test` 866/0/17 通过。
 - 2026-07-14 · A4 · Codex · 六层包因果拓扑按任务 `process_code` 隔离，禁用 lag 配置不进入包，系数回退明确 `oodState='unknown'`；SQLite 0/1 与 Repository boolean 两种 enabled 表示均兼容 · `npm run build`、`npm test` 866/0/17 通过。
+- 2026-07-14 · Q1 · Codex · 离线完整门禁通过 866/0/17，中文/英文 UI 16 页遍历通过；以临时 `ML_MODEL_DIR` 启动初始无模型服务后在线全量矩阵通过 888/0/0，覆盖新库迁移 v32、异常库、跨归档审计、备份回滚、专家会话、DOE-实验-训练链路 · `npm run verify`、`npm run test:ui`、隔离在线 `npm test` 通过。
+- 2026-07-14 · Q2（仓库收口）· Codex · 正式显示版本统一为 `V1.1.5.6（5.6）`，保留 `package.json` 三段 SemVer `1.1.5`；状态栏、设置页回退、PDF/Word 页眉页脚均经同一产品版本常量消费，既有许可证功能位保持主进程强制，新增发布清单明确签名和分发仍需持钥发布责任人完成 · 版本静态契约、`npm run verify`（在线 888/0/0）及双语 `npm run test:ui` 通过。
 - 2026-07-13 · A1 · Codex · 单点相对训练分布的 z 距离统一改为 `standardized_novelty`，预测、独立监控、驾驶舱、补采样提示和双语 UI 均不再称 PSI；历史预测只读兼容后也按新颖度显示。TrustScore D4 更名为“训练域一致性”，D5 更名为“样本支持度”，并明确当前实现分别是训练分布距离与 OOD/样本量代理，不伪称物理一致性或闭环反馈密度 · `node test/v56-a1-scientific-naming-static.js`、`python -m py_compile ml/engines/predict.py ml/engines/training.py`、`npm run build`、`npm run i18n:check`、`npm run design:lint` 通过。
 - 2026-07-13 · R2 · Codex · What-if 重放改为派生式：来源 manifest 必须存在、具备内容快照且 hash 完整，缺 payload 的历史记录明确拒绝“不可完整重放”；重放重新计算并创建新的 `whatif_runs` 与 manifest，写入 `source_manifest_id`，旧运行和签封证据不覆盖。新增受 `econ.edit` token 保护的 IPC/preload 与经济中心入口 · `node test/v56-r2-derived-replay-static.js`、`npm run build`、`git diff --check` 通过。

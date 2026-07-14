@@ -117,6 +117,7 @@ function _scaleupWhatIfMechanismCheckHtml(items) {
     '<div style="display:grid;grid-template-columns:minmax(120px,1.4fr) repeat(3,minmax(72px,0.6fr)) minmax(110px,1fr);gap:8px;color:var(--text-muted);font-size:calc(11px * var(--font-scale));padding-bottom:5px">' +
       '<span>' + escapeHtml(t('关联式')) + '</span><span>' + escapeHtml(t('基准值')) + '</span><span>' + escapeHtml(t('目标值')) + '</span><span>' + escapeHtml(t('偏差%')) + '</span><span>' + escapeHtml(t('结论')) + '</span>' +
     '</div>' + rows +
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + escapeHtml(t('证据等级：启发式；仅适用于已绑定关联式及当前字段映射。结果为一致性提示，不可替代设计校核或人工结论。')) + '</div>' +
   '</div>';
 }
 
@@ -1464,6 +1465,9 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
   var warnings = (risk.warnings || []).map(function(w) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
   }).join('');
+  var evidence = risk.evidence || {};
+  var evidenceHtml = '<div style="margin-top:10px;padding:8px;border-left:3px solid var(--warning);background:var(--surface-hover);font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+    escapeHtml(t('证据等级：{level}；样本：{n}。适用范围：{scope}。敏感度/风险/机理结果仅供筛查与排序，不可替代试验、设计校核或人工结论。', { level: evidence.evidence_level || 'heuristic', n: evidence.sample_count == null ? 0 : evidence.sample_count, scope: evidence.applicability || t('当前放大推演') })) + '</div>';
 
   // T5：scaleup → DOE 接力（有敏感度数据 + 可管理时才展示）
   var relayFactors = _scaleupRelayFactors(top3, risk);
@@ -1501,6 +1505,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
       (eqRows || '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未发现设备/管线/物质安全越限') + '</div>') +
     // 全局敏感度：Sobol 一阶指数（选中时）优先，否则 Morris/1D
     (sobolHtml || tornadoHtml) +
+    evidenceHtml +
     (warnings ? '<div style="margin-top:12px">' + warnings + '</div>' : '') +
     relayHtml +
   '</div>';

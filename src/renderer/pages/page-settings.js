@@ -803,7 +803,7 @@ async function renderStorageMaintenanceTab() {
 async function renderUpdateTab() {
   var tabEl = document.getElementById('settingsTabContent');
   if (!tabEl) return;
-  var version = 'V1.1.5.4（5.4）';
+  var version = 'V1.1.5.6（5.6）';
   try { var v = await window.api.update.getDisplayVersion(); version = v || version; } catch (e) { /* ignore */ }
   tabEl.style.display = 'flex';
   tabEl.style.flexDirection = 'column';

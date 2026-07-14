@@ -1,6 +1,6 @@
 # V5.6 · 全系统可信整改与工艺实验闭环 — 详细解决方案
 
-> **目标正式版本**：V1.1.5.6（简称 5.6）。本文件是预立项施工图，不代表版本已经发布；当前正式版本仍为 V1.1.5.4（5.4）。
+> **正式版本**：V1.1.5.6（简称 5.6）。npm/Electron 技术包保持三段 SemVer `1.1.5`，用户可见版本、许可证和报告统一采用本正式产品口径。
 > **唯一状态源**：[list.md](list.md)。本文件只维护缺陷事实、设计契约、实施边界、验收方法和完成记录，不单独维护任务状态。
 > **源码基线**：2026-07-13，`main@7309621`，迁移 v23，`npm run verify` 852/0/17，`npm run test:ui` 中英文各 16 页全绿。
 
@@ -535,6 +535,7 @@ npm run test:ui
 - 2026-07-13 · A1 · Codex · 单点相对训练分布的 z 距离统一改为 `standardized_novelty`，预测、独立监控、驾驶舱、补采样提示和双语 UI 均不再称 PSI；历史预测只读兼容后也按新颖度显示。TrustScore D4 更名为“训练域一致性”，D5 更名为“样本支持度”，并明确当前实现分别是训练分布距离与 OOD/样本量代理，不伪称物理一致性或闭环反馈密度 · `node test/v56-a1-scientific-naming-static.js`、`python -m py_compile ml/engines/predict.py ml/engines/training.py`、`npm run build`、`npm run i18n:check`、`npm run design:lint` 通过。
 - 2026-07-13 · R2 · Codex · What-if 重放改为派生式：来源 manifest 必须存在、具备内容快照且 hash 完整，缺 payload 的历史记录明确拒绝“不可完整重放”；重放重新计算并创建新的 `whatif_runs` 与 manifest，写入 `source_manifest_id`，旧运行和签封证据不覆盖。新增受 `econ.edit` token 保护的 IPC/preload 与经济中心入口 · `node test/v56-r2-derived-replay-static.js`、`npm run build`、`git diff --check` 通过。
 - 2026-07-13 · P3 · Codex · 放大档案编辑弹窗预填既有工艺、规模基准与数据状态；基准任务统一限制为同工艺、分析完成且含有效关键层数值的数据，并按 `analysis_completed_at`（兼容回退更新时间）排序。新 run 经 v27 固化项目/三级档案、图谱、规则、机理与比较上下文；历史报告只读该快照，旧 run 明示不可完整复现而不回读当前状态 · S81 增快照及草稿/空数据基准任务阻断回归，SMT1 fixture 对齐新口径；`npm run build`、`npm test` 866/0/17 通过。
+- 2026-07-14 · A5 · Codex · 新增统一 `EvidenceEnvelope`（`evidence_level`、样本数、适用范围、人工结论边界）；诊断根因/结果、HAZOP 详情与报告、放大风险筛查、Morris/Sobol 成功及不可用分支、机理校核报告均输出该契约。HAZOP、诊断向导和放大/机理 UI 显示证据等级、适用边界及“不可替代人工结论”，补齐英文翻译 · `npm run build`、`npm run i18n:check` 通过；`npm test` 865/1/17，唯一失败为并行页面模块变动导致的 R2-3 `pg-node-types.js` 静态加载断言，非 A5。
 - 2026-07-14 · R3 · Codex · 以 v31 `report_registry` 落报告实体、manifest、类型、生成者、状态与规范化内容 Hash；PDF 隐藏窗口仅加载主进程净化后的本地 HTML，CSP 默认拒绝外部资源、弹窗与导航全阻断；SOP、HAZOP 与 MOC 导出均带实体注册元数据 · `npm run build`、`npx electron test/v56-r3r4-evidence.js`、`git diff --check` 通过。
 - 2026-07-14 · R4 · Codex · 已签发 SOP 通过 `createRevision()` 派生只读来源的新草稿；MOC 可显式绑定同工艺基准任务及变更后数值，复用经济服务计算前后毛利/成本/收入差额，缺基准或计价输入只返回 incomplete；以 v32 `batch_lineage_events` 提供 material/product/rework/split/merge/package/scrap 的 append-only 事件与 Hash 校验，保留旧谱系边作兼容遍历 · `npm run build`、`npx electron test/v56-r3r4-evidence.js`、`git diff --check` 通过。
 - 2026-07-14 · G3 · Codex · 主窗口 CSP 将 base/form/frame/worker 收紧为 fail-closed；因存量内联事件与样式仍在，`unsafe-inline` 仅保留兼容用途，新增交互固定使用 data-action 委托。SOP 导出、签发、修订、包络带四个高风险操作已迁出 inline handler，业务 id 只经数值 `data-*` 读取；报告净化补齐 base/link/meta/object/embed、带引号和无引号资源属性过滤，PDF hidden window 继续以 default-src none、导航和弹窗全阻断运行。现有 `gwOnArg`/动态 handler lint 增量门保持为零 · `node test/v56-g3-security-static.js`、`npm run build`、`npm run i18n:check`、`npm run design:lint` 通过。
@@ -543,3 +544,4 @@ npm run test:ui
 - 2026-07-14 · P8 · Codex · DOE 实验 Drawer 接入既有受控实验 IPC：draft 可固化方案正文/接受标准/方法版本/仪器校准事实，in_progress 可记录接受处理与偏差，实验全程可记录样品接收、位置转移、分样、合样、消耗与作废；详情展示流转和完成硬门状态。附件仍由主进程限额校验并保存 Hash，不扩展为 LIMS · `node test/v56-p5-p8-ui-static.js`、`node --check src/renderer/pages/page-doe-center.js` 通过；全量门禁阻断同 P5。
 - 2026-07-14 · P5 收口 · Codex · 因子设计额外持久化初始设计 `center_points/replicates`，第 0 轮实际生成随机 LHS、中心点和可追溯重复点；连续因子按 LHS 采样，整数因子取整，分类因子从显式水平轮换采样并进入 `suggested_json.point`，中心/重复点以 `allow_duplicate` 保留且全部写入独立 `random_order`。后续 GPBO 仅消费数值因子，纯分类战役明确阻断进入 GPBO 而不伪造连续编码 · `npm run build`、`npx electron test/v56-p5-initial-design.js`、`node test/v56-p5-p8-ui-static.js`、`npm run i18n:check`、`git diff --check` 通过。
 - 2026-07-14 · G4 · Codex · X6 图谱及其专用运行时从首屏静态脚本移出，首次进入工艺组态中心时由路由按固定依赖顺序加载并缓存 Promise；加载失败保留安全错误态，离开页面沿用既有画布/动画释放钩子。DOE、训练和敏感度等数值重计算继续通过 IPC/ML 侧车，不进入 renderer 主线程；既有大数据 seed、慢查询、DOM/内存采样命令保留为性能基线 · `node test/v56-g4-performance-static.js`、`npm run i18n:check`、`npm run design:lint`、`git diff --check` 通过。
+- 2026-07-14 · Q1 · Codex · 新库实际升级 v1→v32，离线完整门禁覆盖损坏/高版本/归档审计/备份回滚/单专家/DOE-实验-训练等回归；中文与英文 16 页 UI 冒烟均通过。以临时 `ML_MODEL_DIR` 启动干净 ML 服务（初始 `model_loaded=false`）后，在线完整矩阵 888/0/0，离线 `npm run verify` 866/0/17 · `npm run verify`、`npm run test:ui`、隔离 ML 服务下 `npm test` 通过。
