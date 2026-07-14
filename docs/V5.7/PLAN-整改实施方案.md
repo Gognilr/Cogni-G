@@ -662,6 +662,13 @@ npm run test:ui
 
 ## 11. 完成记录
 
+- 2026-07-15 · S2/S3/S4/S5 · Codex 协调验收 · 跨实体权限、全局安全写、审计最小披露与本地密钥退化均已收口；S5 整库静态保护仍依赖 OS/全盘加密 · `test:v57-s2f-access`、`test:v57-s3-admin`、`test:v57-s4-audit-disclosure`、`test:v57-s5-local-protection`、完整 verify 通过。
+- 2026-07-15 · W3/W4/W5/W6 · Codex 协调验收 · 反馈事务、离线可信网关、CAS/幂等与孤儿修复态完成 · `test:v57-w3-feedback-workflow`、`test:v57-w4-offline-gateway`、`test:v57-w5-workflow-concurrency`、`test:v57-w6-integrity-repair`、完整 verify 通过。
+- 2026-07-15 · M1/M2/M3/M4/M5/M6 · Codex 协调验收 · 数据集收据、真实训练、证据化注册、学习 UI、决策证据与模型卡完成；无独立/现场证据时 releaseGate blocked · `test:v57-m1-training-receipt`、`test:v57-m2-training-adapter`、`test:v57-m3-model-registry`、`test:v57-m4-learning-ui`、`test:v57-m5-decision-evidence`、`test:v57-m6-model-card`、完整 verify 通过。
+- 2026-07-15 · A1/A2/A3/A4 · Codex 协调验收 · 关键 DTO/actor 契约、审计合规切片、dormant 治理、工业数据质量契约完成 · `test:v57-a1-ipc-dto-contract`、`test:v57-a2-audit-slice`、平台表审计、`test:v57-a4-industrial-data-contract`、build/i18n 通过。
+- 2026-07-15 · T1/T2/T3/T4/T5 · Codex 协调验收 · 权限矩阵、核心 E2E、故障矩阵、No-Go 证据包与文档门完成；外部事实明确为“源码中未发现明确证据” · `test:v57-t1-permission-matrix`、`test:v57-t2-core-e2e`、`test:v57-t3-fault-injection`、`test:docs-truth`、`test:ui` 通过。
+- 2026-07-15 · Q1 · Codex · 仓库离线/UI 验收通过：主回归 868/0/17、V5.7 定向和文档门全绿；中英 UI 各16页 0失败（1条 init-admin 环境警告） · 隔离 ML 在线矩阵因既有未知-token服务占用17765未执行，Q1 保持 🔄，不得替代 Q2。
+
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 测试增量/最终基线 · 验证证据`
 
 - 2026-07-14 · INIT · Codex · 创建 V5.7 详细整改方案；定义实体访问、IPC 默认拒绝、事务工作流、决策证据和真实模型版本五条公共契约，规划 v33–v35 迁移、权限攻击矩阵、真实闭环 E2E、故障注入及生产 Go/No-Go 边界 · 仅新增规划文档，未修改业务代码或产品版本。

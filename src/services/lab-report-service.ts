@@ -18,6 +18,7 @@ import * as crypto from 'crypto';
 import * as path from 'path';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
+import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
@@ -240,7 +241,9 @@ class LabReportService {
     taskId: number,
     fieldValues: { field_code: string; value: number }[],
     sampledAt: string | null,
-  ): { written: number; notFound: string[] } {
+    dataContract?: IndustrialDataContractInput,
+  ): { written: number; notFound: string[]; dataContract: IndustrialDataContract } {
+    const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${taskId}:${fieldValues.map(v => v.field_code).sort().join(',')}:${sampledAt || ''}`);
     const db = getDatabase();
     let written = 0;
     const notFound: string[] = [];
@@ -277,7 +280,7 @@ class LabReportService {
       }
     })();
 
-    return { written, notFound };
+    return { written, notFound, dataContract: contract };
   }
 
   /**
@@ -290,7 +293,9 @@ class LabReportService {
     sampledAt: string | null,
     templateId?: number,
     templateName?: string,
-  ): { batchId: number; count: number } {
+    dataContract?: IndustrialDataContractInput,
+  ): { batchId: number; count: number; dataContract: IndustrialDataContract } {
+    const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${origFilePath}:${templateId || ''}:${sampledAt || ''}`);
     const db = getDatabase();
     const now = sampledAt ?? new Date().toISOString().slice(0, 19);
     // 伪 SHA256：lab_report 前缀 + 文件名 + 毫秒时间戳 → 永不与历史文件 SHA256 冲突
@@ -315,7 +320,7 @@ class LabReportService {
       }
     })();
 
-    return { batchId, count };
+    return { batchId, count, dataContract: contract };
   }
 }
 

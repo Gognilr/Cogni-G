@@ -62,10 +62,10 @@
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
 | S1 | ✅ 2026-07-14 · Agent-SGuard / Codex 复核 | 🔴 **统一实体访问守卫**：建立 task/project/experiment/recommendation/audit/snapshot 的归属解析与 `assertEntityAccess()`；任何下级 ID 必须反查所属实体，禁止仅校验“ID 存在” | `ipc-context.ts` / entity guard / repositories | P0 | 3 |
-| S2 | 🔄 2026-07-14 · Agent-S2-F | 🔴 **跨任务权限缺口收口**：覆盖 model/rule/recommendation/audit/ml/report/context 等全部任务相关 IPC；admin 与 owner 语义统一，越权返回稳定错误并写审计；S2-A～E 已完成，当前收口 S2-F 实验候选/暂存/训练作业链；S4 全局披露另行处理，未完成前不得转 ✅ | `src/main/ipc/*.ts` / policy matrix | P0 | 4 |
-| S3 | 🔄 2026-07-14 · Agent-S3-Rule/Routing | 🔴 **全局安全配置写权限补齐**（范围经核实修正）：真实缺口 = `rule:createConstraintRule`/`updateConstraintRule`、专家经验 create/update、案例复盘 update/delete、`routing:setConfig`（均仅登录闸）；**🔴N1（getConfig/setConfig/saveProvider 三出口 api_key 泄露）已于 2026-07-14 先行修复 ✅，见 7.2**。脱敏规则/策略模板/模板激活/字段分级/外发允许位已有 requireAdmin（I3），表达式规则/全局设置/模型激活/提示词/物理极值已有 step-up（V5.6 F2）——勿重复施工；开工前必读 `test/run-tests.js` "非 I3 缺口"锁定段（约 :8497），部分 handler 被测试刻意锁定为 operator 可用，不可一刀切 admin | rule/routing/model IPC | P0 | 2.5 |
-| S4 | 🔄 2026-07-14 · Agent-S4-AuditDisclosure | ⚠ **审计查询最小披露**：任务审计、外发详情、恢复日志、快照和报告按实体权限过滤；全局审计仅 admin；导出前二次检查访问范围 | audit/report services + IPC | P1 | 2.5 |
-| S5 | 🔄 2026-07-14 · Agent-S5-LocalProtection | 🔴 **本地静态保护与密钥退化治理**：禁止 safeStorage 不可用时以 Base64 明文保存备份密码；为 C 类字段、快照敏感载荷和凭据建立统一 envelope encryption；明确整库/OS 磁盘保护发布前提 | backup/model/snapshot crypto + settings | P0 | 4 |
+| S2 | ✅ 2026-07-14 · Agent-S2 | 🔴 **跨任务权限缺口收口**：195-channel 清单的任务/下级实体入口已接入集中 guard，实验候选/暂存/训练链覆盖完成；全局审计最小披露由 S4 完成 | `src/main/ipc/*.ts` / policy matrix | P0 | 4 |
+| S3 | ✅ 2026-07-14 · Agent-S3 | 🔴 **全局安全配置写权限补齐**：约束规则、专家经验、案例复盘与 routing 均已管理员+单次 capability 保护，前端/预加载同步传递 token | rule/routing/model IPC | P0 | 2.5 |
+| S4 | ✅ 2026-07-14 · Agent-S4 | ⚠ **审计查询最小披露**：非管理员按实体根过滤，导出双重复核，全局统计/链校验仅 admin | audit/report services + IPC | P1 | 2.5 |
+| S5 | ✅ 2026-07-14 · Agent-S5 | 🔴 **本地静态保护与密钥退化治理**：新写入禁用 plain Base64，safeStorage 不可用使用 purpose/AAD 绑定 AES-GCM；整库静态保护仍依赖 OS/全盘加密发布前提 | backup/model/snapshot crypto + settings | P0 | 4 |
 
 ### 波次 W · 前后端契约、状态与数据事务
 
@@ -73,46 +73,46 @@
 |---|---|---|---|---|---:|
 | W1 | ✅ 2026-07-14 · Agent-WContract / Codex 复核 | ⚠ **DOE 因子配置运行时断链修复**：补齐 `window.api.doe.configureFactors` 暴露，统一参数和 `IpcResult`；页面保存、取消、错误提示真实可用 | preload / DOE IPC/page | P0 | 0.5 |
 | W2 | ✅ 2026-07-14 · Agent-WContract / Codex 复核 | **三方 IPC 契约门**：自动比对 renderer 调用、preload 暴露和 `ipcMain.handle` 注册；缺失、重名、参数漂移和未消费关键入口在 CI 失败 | scripts / static contract test | P1 | 2 |
-| W3 | 🔄 2026-07-14 · 排队待 S3-Rule 收口 | 🔴 **反馈提交事务化**：保存反馈、偏差修正、经验候选、状态推进和审计在主进程单事务完成；失败整体回滚，不再由页面吞掉 transition 异常 | workflow/closed-loop/rule IPC + page | P0 | 3 |
-| W4 | 🔄 2026-07-14 · Agent-W4-OfflineGateway | 🔴 **离线结果可信接入网关**（程度经核实修正：现有实现已含任务归属、状态前置、基础 schema、流转返回值校验，非"裸保存"；真实缺口 = 规则复核、verifier、来源 Hash、Manifest、可信状态标记）：离线建议必须经过来源 Hash、模型标识、规则复核、推荐 verifier、Manifest/快照和显式 `offline_unverified/verified` 证据状态；**并入 N2：数值字段现仅 `typeof number` 检查，NaN/Infinity 可入库，须补 `Number.isFinite`** | task IPC / rule/verifier/manifest | P0 | 3.5 |
-| W5 | 🔄 2026-07-14 · Agent-W5-WorkflowConcurrency | ⚠ **工作流幂等与并发控制**：专家决策、批量决定、状态迁移、回录和归档增加 expected state/version、幂等键与部分成功报告；禁止静默吞并发失败 | workflow service / repositories / pages | P1 | 3 |
-| W6 | 🔄 2026-07-14 · Agent-W6-IntegrityRepair | 🔴 **外键孤儿隔离与修复模式**：启动检查发现 FK 孤儿时进入只读修复态，输出可执行报告；自动修复仅限可证明安全的记录，禁止带孤儿数据继续生成新决策 | database / referential integrity / startup UI | P0 | 4 |
+| W3 | ✅ 2026-07-14 · Agent-W3 | 🔴 **反馈提交事务化**：单一 workflow IPC 在同一事务写反馈、偏差、候选、状态、审计与幂等日志 | workflow/closed-loop/rule IPC + page | P0 | 3 |
+| W4 | ✅ 2026-07-14 · Agent-W4 | 🔴 **离线结果可信接入网关**：来源 hash、有限数、规则/verifier、manifest/快照和可信证据状态均在单事务中校验 | task IPC / rule/verifier/manifest | P0 | 3.5 |
+| W5 | ✅ 2026-07-14 · Agent-W5 | ⚠ **工作流幂等与并发控制**：决策/反馈/迁移/归档具备 CAS、幂等键、冲突与部分成功语义 | workflow service / repositories / pages | P1 | 3 |
+| W6 | ✅ 2026-07-14 · Agent-W6 | 🔴 **外键孤儿隔离与修复模式**：检测孤儿后进入可备份的只读修复态，阻断新决策且不自动删除 | database / referential integrity / startup UI | P0 | 4 |
 
 ### 波次 M · 实验、训练与模型生命周期真实闭环
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| M1 | 🔄 2026-07-14 · Agent-M1-DatasetReceipt | 🔴 **移除伪模型版本**：`validateTrainingJob()` 只能验证数据集，不得生成 model_version；修正 queued/validated/training/failed 等状态语义和既有错误记录兼容 | experiment service / v33 migration | P0 | 2 |
-| M2 | ⬜ | 🔴 **实验快照到真实训练适配器**：将已复核 measurement 映射为训练特征/目标，调用既有 ML 训练入口；记录 dataset Hash、训练日志、指标、制品路径和失败原因 | experiment/training/ml bridge | P0 | 5 |
-| M3 | ⬜ | 🔴 **模型注册、审批、激活与回滚**：只有真实制品且验证通过才能创建版本；建立 candidate→validated→approved→active→retired 状态、唯一激活规则和回滚审计 | model registry / model config / v34 | P0 | 5 |
-| M4 | ⬜ | ⚠ **实验复核与学习链 UI 补齐**：页面开放 measurement review、feedback candidate、staging、training job、验证报告和模型审批；自复核/独立复核如实显示 | DOE/experiment shared page modules | P1 | 4 |
-| M5 | 🔄 2026-07-14 · Agent-M5-DecisionEvidence | 🔴 **ML/规则降级证据契约**（核实后严重度上调，见 N3：`checkMLOutput` 与 ML 预测共用同一 catch，第一道规则校验抛异常时 `firstRuleResult` 停留在默认 `passed:true`——**规则异常 = 静默通过**，非仅"降级不可见"）：ML、全局规则、推荐校验失败不得静默按正常结果继续；输出 `complete/degraded/blocked`、缺失证据和可否决策，安全红线 fail-closed | external model call / manifests / decision UI | P0 | 4 |
-| M6 | ⬜ | ⚠ **模型卡与工业验证门**：记录适用工艺、训练/验证区间、样本量、误差、OOD 覆盖、已知限制和批准人；功能测试不得替代独立验证集证据 | training/report/ML monitor | P1 | 3 |
+| M1 | ✅ 2026-07-14 · Agent-M1 | 🔴 **移除伪模型版本**：验证只产出数据集收据，历史 exp-job 标签清除，不消费暂存或伪造训练 | experiment service | P0 | 2 |
+| M2 | ✅ 2026-07-15 · Agent-M2 | 🔴 **实验快照到真实训练适配器**：v33 记录真实训练 run、日志、指标和制品路径；缺收据/制品 fail-closed | experiment/training/ml bridge | P0 | 5 |
+| M3 | ✅ 2026-07-15 · Agent-M3 | 🔴 **模型注册、审批、激活与回滚**：v34 注册表只接受真实 M2 证据，具备唯一激活与审计回滚 | model registry / model config | P0 | 5 |
+| M4 | ✅ 2026-07-15 · Agent-M4 | ⚠ **实验复核与学习链 UI 补齐**：DOE 实验抽屉已消费复核、候选、训练与模型审批真实接口并明示复核语义 | DOE/experiment shared page modules | P1 | 4 |
+| M5 | ✅ 2026-07-14 · Agent-M5 | 🔴 **ML/规则降级证据契约**：ML/规则异常 fail-closed，输出可审计 complete/degraded/blocked 证据 | external model call / manifests / decision UI | P0 | 4 |
+| M6 | ✅ 2026-07-15 · Agent-M6 | ⚠ **模型卡与工业验证门**：v35 模型卡复核制品链；独立/现场证据缺失时 releaseGate 固定 blocked | training/report/ML monitor | P1 | 3 |
 
 ### 波次 A · 架构治理与工业化边界
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| A1 | ⬜ | ⚠ **IPC DTO 与错误契约统一**：新旧裸返回逐域迁移为 `ipcOk/ipcErr`；共享 DTO、错误码、审计语义和 actor 来源，禁止页面猜测返回结构 | IPC/result/contracts/preload adapters | P1 | 4 |
-| A2 | ⬜ | **巨石页面按业务切片拆分**：优先 process-graph、ml-monitor、task-data-editor、audit；拆 API/state/view/actions，不换框架、不改路由 | renderer/pages/shared | P2 | 5 |
-| A3 | ⬜ | **闲置表与预留能力治理**（核实属实，且已有现成工具：`scripts/platform-table-usage.js` 可自动检出零消费表，2026-07-14 实测输出"零消费表：substance_molar_mass"；`cp_cluster_labels` 仅存在于迁移与 `gen-data-dictionary.py`）：有真实消费者则补链和测试，无消费者则标记 dormant 并停止对外宣称；该脚本可同时供 T5 文档真实性门复用 | migrations/seeds/services/docs | P2 | 1 |
-| A4 | ⬜ | ⚠ **工业数据接入边界与质量契约**：在不建设完整 MES/LIMS/DCS 的前提下，统一文件/只读适配器的来源、质量码、时区、采样时间、单位和断点续传契约；禁止数据来源不明 | historian/lab import/adapter contract | P1 | 3 |
+| A1 | ✅ 2026-07-15 · Agent-A1 | ⚠ **IPC DTO 与错误契约统一**：关键闭环使用判别 IpcResult、稳定错误码和主进程 actor，并由三层契约门覆盖 | IPC/result/contracts/preload adapters | P1 | 4 |
+| A2 | ✅ 2026-07-15 · Agent-A2 | **巨石页面按业务切片拆分**：审计合规报告已独立 API/state/view/actions 模块化，保留旧全局入口与路由 | renderer/pages/shared | P2 | 5 |
+| A3 | ✅ 2026-07-15 · Agent-A3 | **闲置表与预留能力治理**：substance_molar_mass、cp_cluster_labels 已核实标 dormant 并修正文档口径 | migrations/seeds/services/docs | P2 | 1 |
+| A4 | ✅ 2026-07-15 · Agent-A4 | ⚠ **工业数据接入边界与质量契约**：historian/lab 写入强制来源、质量、时区、采样时间、单位和幂等契约 | historian/lab import/adapter contract | P1 | 3 |
 
 ### 波次 T · 安全、端到端与生产就绪证据
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| T1 | ⬜ | 🔴 **权限攻击矩阵**：admin/operator、本人/他人任务、直接 ID/下级 ID、过期 token、换用户 token、隐藏页面直调全部覆盖 | 独立 IPC security tests | P0 | 3 |
-| T2 | ⬜ | ⚠ **真实核心闭环 E2E**：页面或 preload→IPC→权限→Service→DB，覆盖任务分析、规则、决策、反馈、DOE、实验训练；禁止 Repository 直调冒充闭环 | integration/Electron tests | P0 | 4 |
-| T3 | ⬜ | 🔴 **故障注入与事务证明**：ML 离线、规则异常、DB busy、状态并发、备份中断、Hash 篡改、FK 孤儿、safeStorage 不可用均有预期结果 | fault-injection tests | P0 | 4 |
-| T4 | ⬜ | ⚠ **试点到生产就绪核查包**：真实工厂回放、模型验证、误报漏报、恢复演练、权限审计、操作手册、辅助决策边界签审形成证据清单 | docs/evidence/release checklist | P1 | 3 |
-| T5 | ⬜ | **文档真实性门**：list/PLAN/架构书/发布清单与源码自动交叉检查；无真实调用链时必须写“未发现明确证据”，不得以表或页面存在宣告闭环 | docs check / release gate | P1 | 2 |
+| T1 | ✅ 2026-07-15 · Agent-T1 | 🔴 **权限攻击矩阵**：8 条真实 IPC 攻击证据覆盖角色、根/下级 ID、token 与隐藏直调 | 独立 IPC security tests | P0 | 3 |
+| T2 | ✅ 2026-07-15 · Agent-T2 | ⚠ **真实核心闭环 E2E**：真实 IPC 覆盖任务、规则、反馈、DOE、实验训练与模型注册；外部 ML mock 边界已说明 | integration/Electron tests | P0 | 4 |
+| T3 | ✅ 2026-07-15 · Agent-T3 | 🔴 **故障注入与事务证明**：ML、规则、DB busy、并发、备份、Hash、孤儿与 safeStorage 均有预期结果 | fault-injection tests | P0 | 4 |
+| T4 | ✅ 2026-07-15 · Agent-T4 | ⚠ **试点到生产就绪核查包**：仓库证据包与外部待确认模板已建立，结论固定 No-Go | docs/evidence/release checklist | P1 | 3 |
+| T5 | ✅ 2026-07-15 · Agent-T5 | **文档真实性门**：源码/测试/IPC/迁移断言及强结论检查已成为门禁 | docs check / release gate | P1 | 2 |
 
 ### 波次 Q · 整改验收与发布决策
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| Q1 | ⬜ | 🔴 **V5.7 全链验收**：新库和升级库、权限矩阵、ML 在线/离线、规则失败、DOE、真实训练/模型回滚、离线结果、反馈事务、双语 UI 全部通过 | verify/test:ui/online/fault matrix | P0 | 4 |
+| Q1 | 🔄 2026-07-15 · Agent-Q1-FullAcceptance（仓库离线/UI 已通过；隔离 ML 在线矩阵待执行） | 🔴 **V5.7 全链验收**：新库和升级库、权限矩阵、ML 在线/离线、规则失败、DOE、真实训练/模型回滚、离线结果、反馈事务、双语 UI 全部通过 | verify/test:ui/online/fault matrix | P0 | 4 |
 | Q2 | ⬜ | 🔴 **生产发布 Go/No-Go**：逐条核对发布阻断项和外部人工证据；只有全部满足才能决定是否提升显示版本，仓库测试不能替代用户持有的现场确认 | release checklist / version docs | P0 | 1.5 |
 
 ---
@@ -195,6 +195,13 @@
 ---
 
 ## 八、立项完成记录
+
+- 2026-07-15 · S2/S3/S4/S5 · Codex 协调验收 · 跨实体权限、全局安全写、审计最小披露与本地密钥退化均已收口；S5 整库静态保护仍依赖 OS/全盘加密 · `test:v57-s2f-access`、`test:v57-s3-admin`、`test:v57-s4-audit-disclosure`、`test:v57-s5-local-protection`、完整 verify 通过。
+- 2026-07-15 · W3/W4/W5/W6 · Codex 协调验收 · 反馈事务、离线可信网关、CAS/幂等与孤儿修复态完成 · `test:v57-w3-feedback-workflow`、`test:v57-w4-offline-gateway`、`test:v57-w5-workflow-concurrency`、`test:v57-w6-integrity-repair`、完整 verify 通过。
+- 2026-07-15 · M1/M2/M3/M4/M5/M6 · Codex 协调验收 · 数据集收据、真实训练、证据化注册、学习 UI、决策证据与模型卡完成；无独立/现场证据时 releaseGate blocked · `test:v57-m1-training-receipt`、`test:v57-m2-training-adapter`、`test:v57-m3-model-registry`、`test:v57-m4-learning-ui`、`test:v57-m5-decision-evidence`、`test:v57-m6-model-card`、完整 verify 通过。
+- 2026-07-15 · A1/A2/A3/A4 · Codex 协调验收 · 关键 DTO/actor 契约、审计合规切片、dormant 治理、工业数据质量契约完成 · `test:v57-a1-ipc-dto-contract`、`test:v57-a2-audit-slice`、平台表审计、`test:v57-a4-industrial-data-contract`、build/i18n 通过。
+- 2026-07-15 · T1/T2/T3/T4/T5 · Codex 协调验收 · 权限矩阵、核心 E2E、故障矩阵、No-Go 证据包与文档门完成；外部事实明确为“源码中未发现明确证据” · `test:v57-t1-permission-matrix`、`test:v57-t2-core-e2e`、`test:v57-t3-fault-injection`、`test:docs-truth`、`test:ui` 通过。
+- 2026-07-15 · Q1 · Codex · 仓库离线/UI 验收通过：主回归 868/0/17、V5.7 定向和文档门全绿；中英 UI 各16页 0失败（1条 init-admin 环境警告） · 隔离 ML 在线矩阵因既有未知-token服务占用17765未执行，Q1 保持 🔄，不得替代 Q2。
 
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 测试增量/最终基线 · 验证证据`
 

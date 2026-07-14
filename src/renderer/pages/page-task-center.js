@@ -143,7 +143,7 @@ async function renderTaskCenter() {
           else if (st === 'analysis_failed') primary = '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="retryCallModel(' + tid + ')">' + window.t('重试') + '</button>';
           else if (st === 'result_generated' || st === 'awaiting_expert_decision') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openExpertDecision(' + tid + ')">' + window.t('专家决策') + '</button>';
           else if (st === 'decision_finalized') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showFeedbackModal(' + tid + ')">' + window.t('填写反馈') + '</button>';
-          else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="completeFeedback(' + tid + ')">' + window.t('完成反馈') + '</button>';
+          else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showFeedbackModal(' + tid + ')">' + window.t('填写反馈') + '</button>';
           else if (st === 'feedback_completed') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="archiveTask(' + tid + ')">' + icon('archive',{size:12}) + window.t('直接归档') + '</button>';
           else if (st === 'reviewing') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openReviewModal(' + tid + ')">' + window.t('生成复盘报告') + '</button>';
           else if (st === 'review_completed') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="archiveTask(' + tid + ')">' + icon('archive',{size:12}) + window.t('归档') + '</button>';
@@ -1514,26 +1514,9 @@ window.resetTaskToReview = async function(taskId) {
 
 // ── 完成反馈 ──
 window.completeFeedback = async function(taskId) {
-  // #12：点开/操作反馈即清未读
-  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
-  // 防重点击：找到触发按钮并禁用
-  var _btn = document.querySelector('[onclick="completeFeedback(' + taskId + ')"]');
-  if (_btn) { _btn.disabled = true; _btn.textContent = t('处理中…'); }
-  try {
-    // D4：校验返回值，非法流转（false）不再静默当成功
-    var ok = await window.api.task.transition(taskId, 'feedback_completed', currentOperatorName);
-    if (!ok) {
-      if (_btn) { _btn.disabled = false; _btn.textContent = t('完成反馈'); }
-      showToast(t('操作失败：当前任务状态不允许完成反馈，请刷新后重试'), 'error');
-      return;
-    }
-    showToast(t('反馈已完成'), 'success');
-    if (typeof renderFeedbackCenter === 'function') renderFeedbackCenter();
-    else switchPage('page-feedback-center');
-  } catch (e) {
-    if (_btn) { _btn.disabled = false; _btn.textContent = t('完成反馈'); }
-    showToast(t('操作失败: ') + (e.message || ''), 'error');
-  }
+  // 兼容旧的 inline 调用：不能再仅流转状态而跳过执行反馈、偏差修正与审计事务。
+  if (typeof showFeedbackModal === 'function') return showFeedbackModal(taskId);
+  showToast(t('请在决策中心填写执行反馈后再完成闭环'), 'warning');
 };
 
 // ── 开始复盘 ──

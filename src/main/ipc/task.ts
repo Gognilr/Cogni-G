@@ -151,23 +151,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       return result;
     };
-    // P1：进入 archived 时，状态流转 + 归档落库须原子化——否则若 archiveTask 抛错，
-    // 主表状态已是 archived 却无 analysis_tasks_archive 行（数据不一致）。
-    // 用单一事务包裹两步（better-sqlite3 嵌套事务=savepoint，内层失败整体回滚）。
-    if (false && toStatus === 'archived') {
-      const db = getDatabase();
-      let result: unknown;
-      db.transaction(() => {
-        result = taskStateMachine.transition(taskId, 'archived' as any, operatorName);
-        if (result) {
-          // #11：archiveTask 失败必须 throw 触发整体回滚，否则主表已置 archived
-          //       却无归档行（前端仍按 result=true 报"成功"，实则未真正归档）。
-          const ar = taskRepository.archiveTask(taskId, operatorName);
-          if (!ar.success) throw new Error(ar.error || '归档落库失败');
-        }
-      })();
-      return result;
-    }
     return executeTransition();
   });
 
@@ -179,10 +162,9 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  ipcMain.handle('task:archive', (_event, taskId: number, _operatorName: string) => {
-    ctx.assertTaskAccess(taskId); // P0：operator 仅可归档自己的任务
-    return taskRepository.archiveTask(taskId, opName(_operatorName));
-  });
+  // 旧 archive 入口曾直接写归档表及 task_status，绕过状态机、CAS 与幂等审计。
+  // 保留受控错误以防旧渲染包“假成功”；所有归档必须改走 task:transition。
+  ipcMain.handle('task:archive', () => ipcErr('DEPRECATED', '请使用 task:transition 归档，并提供 expected_status 与 idempotency_key'));
 
   ipcMain.handle('task:listArchived', (_event, params: any) => {
     // P0-#2：operator 仅可见自己创建的归档任务（按 creator_user_id）

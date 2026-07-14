@@ -75,6 +75,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     if (authErr) return authErr;
     if (!opts?.filePath || typeof opts.filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
     if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
+    if (!opts.dataContract || typeof opts.dataContract !== 'object') return ipcErr('INVALID_PARAM', '缺少工业数据准入契约；来源、质量、时区和单位确认均为必填');
     try {
       const report = await historianImportService.importFile({ ...opts, operatorName: actorName() });
       auditRepository.writeAuditLog({
@@ -89,6 +90,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
           inserted: report.insertedSamples,
           unmapped_tags: report.unmappedTags.length,
           bad_rows: report.badRows,
+          industrial_data_contract: report.dataContract,
         }),
       });
       return ipcOk(report);

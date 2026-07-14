@@ -19,6 +19,10 @@ export interface SubmitExecutionFeedbackInput {
   actual_result_summary: string;
   deviation_reason?: string | null;
   actual_values_json?: string;
+  /** 客户端重试标识；相同键只能提交相同的业务载荷。 */
+  idempotency_key?: string;
+  /** 乐观并发前置状态；未传时保持兼容既有 decision_finalized/awaiting_feedback 入口。 */
+  expected_task_status?: 'decision_finalized' | 'awaiting_feedback';
 }
 
 export interface SubmitExecutionFeedbackResult {
@@ -57,6 +61,10 @@ class ExecutionFeedbackWorkflowService {
     const summary = String(input.actual_result_summary || '').trim();
     if (!summary) throw new FeedbackWorkflowError('INVALID_PARAM', '实际结果摘要不能为空');
     const actualValuesJson = normalizeActualValues(input.actual_values_json);
+    const expectedTaskStatus = input.expected_task_status == null ? null : String(input.expected_task_status);
+    if (expectedTaskStatus !== null && expectedTaskStatus !== 'decision_finalized' && expectedTaskStatus !== 'awaiting_feedback') {
+      throw new FeedbackWorkflowError('INVALID_PARAM', 'expected_task_status 不合法');
+    }
     const normalized = {
       task_id: input.task_id,
       recommendation_id: input.recommendation_id == null ? null : input.recommendation_id,
@@ -67,18 +75,23 @@ class ExecutionFeedbackWorkflowService {
       actor_user_id: actor.userId == null ? null : actor.userId,
     };
     const payloadHash = stableContentSha256(normalized);
+    const idempotencyKey = String(input.idempotency_key || `feedback:${input.task_id}:${payloadHash}`).trim();
+    if (!idempotencyKey) throw new FeedbackWorkflowError('INVALID_PARAM', 'idempotency_key 不能为空');
 
     return db.transaction((): SubmitExecutionFeedbackResult => {
       const task = db.prepare('SELECT id, task_status FROM analysis_tasks WHERE id = ?').get(input.task_id) as TaskRow | undefined;
       if (!task) throw new FeedbackWorkflowError('NOT_FOUND', '任务不存在');
 
       const prior = db.prepare(`
-        SELECT id FROM workflow_action_logs
+        SELECT id, content_sha256 FROM workflow_action_logs
          WHERE entity_type = 'task' AND entity_id = ?
-           AND action = 'submit_execution_feedback' AND content_sha256 = ?
+           AND action = 'submit_execution_feedback' AND note = ?
          ORDER BY id DESC LIMIT 1
-      `).get(input.task_id, payloadHash) as { id: number } | undefined;
+      `).get(input.task_id, idempotencyKey) as { id: number; content_sha256: string | null } | undefined;
       if (prior) {
+        if (prior.content_sha256 !== payloadHash) {
+          throw new FeedbackWorkflowError('IDEMPOTENCY_CONFLICT', '同一幂等键对应不同反馈内容');
+        }
         const feedback = db.prepare('SELECT * FROM execution_feedbacks WHERE task_id = ? ORDER BY id DESC LIMIT 1')
           .get(input.task_id) as ReturnType<typeof recommendationRepository.saveExecutionFeedback> | undefined;
         if (!feedback) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '幂等日志存在但反馈记录缺失');
@@ -89,6 +102,9 @@ class ExecutionFeedbackWorkflowService {
         };
       }
 
+      if (expectedTaskStatus !== null && task.task_status !== expectedTaskStatus) {
+        throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', `任务状态已由 ${expectedTaskStatus} 变为 ${task.task_status}`);
+      }
       if (task.task_status !== 'decision_finalized' && task.task_status !== 'awaiting_feedback') {
         throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', `任务状态 ${task.task_status} 不允许提交执行反馈`);
       }
@@ -113,7 +129,7 @@ class ExecutionFeedbackWorkflowService {
         entityType: 'task', entityId: input.task_id, action: 'submit_execution_feedback',
         fromStatus: task.task_status, toStatus: 'feedback_completed', actor,
         content: normalized,
-        note: `执行反馈提交；payload_sha256=${payloadHash}`,
+        note: idempotencyKey,
         update: tx => {
           feedback = recommendationRepository.saveExecutionFeedback({
             task_id: input.task_id,

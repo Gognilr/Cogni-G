@@ -45,6 +45,14 @@ async function ensureDoeExperimentToken() {
   return acquireCapabilityToken('experiment.edit', t('写入实验记录、样品、测量或附件前需要确认身份（本次会话内仅需验证一次）'));
 }
 
+async function ensureDoeTrainingToken() {
+  return acquireCapabilityToken('experiment.train', t('提交真实模型训练前需要再次确认身份；训练将调用本地 ML 服务。'));
+}
+
+async function ensureDoeModelRegistryToken(op) {
+  return acquireCapabilityToken(op, t('模型审批、激活或回滚属于受控发布操作，需要再次确认身份。'));
+}
+
 var _DOE_SKELETON = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
   '<div class="gw-card flex-col overflow-hidden"><div class="p-4" style="display:flex;flex-direction:column;gap:10px">' +
     '<div class="skeleton-line" style="width:60%;height:16px"></div>' +
@@ -641,7 +649,56 @@ function _doeExperimentSampleOptions(samples, selectedId) {
   }).join('');
 }
 
-function _doeExperimentDetailBody(detail) {
+function _doeExperimentReviewLabel(measurement) {
+  if (!measurement.reviewed_at) return '<span class="text-xs" style="color:var(--warning)">' + _doeExperimentEsc(t('未人工复核')) + '</span>';
+  var independent = measurement.review_mode === 'independent';
+  var label = independent ? t('独立复核') : t('自复核');
+  var reviewer = measurement.reviewed_by_name ? (' · ' + measurement.reviewed_by_name) : '';
+  return '<span class="text-xs" style="color:' + (independent ? 'var(--success)' : 'var(--warning)') + '">' + _doeExperimentEsc(label + reviewer) + '</span>';
+}
+
+function _doeExperimentJsonPreview(raw, fallback) {
+  if (!raw) return _doeExperimentEsc(fallback || t('暂无'));
+  try { return _doeExperimentEsc(JSON.stringify(JSON.parse(raw))); }
+  catch (e) { return _doeExperimentEsc(raw); }
+}
+
+function _doeExperimentLearningBody(detail, trainingState, registryModels, registryUnavailable) {
+  var candidates = detail.candidates || [];
+  var staging = trainingState && trainingState.staging || [];
+  var jobs = trainingState && trainingState.jobs || [];
+  var candidateRows = candidates.length ? candidates.map(function(candidate) {
+    var type = candidate.candidate_type === 'model_calibration_candidate' ? t('模型校准候选') : t('黄金批次候选');
+    var status = { pending: t('待人工决策'), confirmed: t('已确认'), rejected: t('已拒绝') }[candidate.status] || candidate.status;
+    var buttons = candidate.status === 'pending'
+      ? '<button type="button" class="gw-btn-outline" data-exp-action="confirm-candidate" data-candidate-id="' + Number(candidate.id) + '">' + _doeExperimentEsc(t('确认候选')) + '</button><button type="button" class="gw-btn-outline" data-exp-action="reject-candidate" data-candidate-id="' + Number(candidate.id) + '">' + _doeExperimentEsc(t('拒绝候选')) + '</button>'
+      : candidate.candidate_type === 'model_calibration_candidate' && candidate.training_eligible === 1
+        ? '<button type="button" class="gw-btn-outline" data-exp-action="stage-candidate" data-candidate-id="' + Number(candidate.id) + '">' + _doeExperimentEsc(t('进入训练暂存池')) + '</button>' : '';
+    return '<div class="gw-card" style="padding:8px"><div style="display:flex;gap:8px;align-items:center"><b style="flex:1">' + _doeExperimentEsc(type) + '</b><span class="gw-tag">' + _doeExperimentEsc(status) + '</span></div><div class="text-xs text-gray-500" style="margin-top:4px">' + _doeExperimentEsc(candidate.reason || t('未填写理由')) + '</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">' + buttons + '</div></div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚未创建回流候选；候选本身不会自动写入黄金批次或启动训练。')) + '</div>';
+  var stagingRows = staging.length ? staging.map(function(item) {
+    return '<div class="gw-card" style="padding:8px"><div style="display:flex;gap:8px"><b style="flex:1">' + _doeExperimentEsc(t('训练数据快照 #') + item.id) + '</b><span class="gw-tag">' + _doeExperimentEsc(item.status) + '</span></div><code class="text-xs" style="word-break:break-all">' + _doeExperimentEsc(item.dataset_sha256) + '</code>' + (item.status === 'ready' ? '<div style="margin-top:7px"><button type="button" class="gw-btn-outline" data-exp-action="create-training-job" data-staging-id="' + Number(item.id) + '">' + _doeExperimentEsc(t('创建训练作业')) + '</button></div>' : '') + '</div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('没有训练暂存快照。只有已确认的模型校准候选且含人工复核数值测量时才可生成。')) + '</div>';
+  var jobRows = jobs.length ? jobs.map(function(job) {
+    var controls = '';
+    if (job.status === 'queued') controls += '<button type="button" class="gw-btn-outline" data-exp-action="validate-training-job" data-job-id="' + Number(job.id) + '">' + _doeExperimentEsc(t('验证数据集')) + '</button>';
+    if (job.status === 'validated') controls += '<button type="button" class="gw-btn-outline" data-exp-action="start-training-job" data-job-id="' + Number(job.id) + '">' + _doeExperimentEsc(t('提交真实训练')) + '</button>';
+    if (job.status === 'running') controls += '<button type="button" class="gw-btn-outline" data-exp-action="sync-training-job" data-job-id="' + Number(job.id) + '">' + _doeExperimentEsc(t('同步训练状态')) + '</button>';
+    if (job.status === 'validated' && job.execution_status === 'succeeded') controls += '<button type="button" class="gw-btn-outline" data-exp-action="register-model" data-job-id="' + Number(job.id) + '">' + _doeExperimentEsc(t('登记模型候选')) + '</button>';
+    return '<div class="gw-card" style="padding:8px"><div style="display:flex;gap:8px"><b style="flex:1">' + _doeExperimentEsc(t('训练作业 #') + job.id) + '</b><span class="gw-tag">' + _doeExperimentEsc(job.status + ' / ' + job.execution_status) + '</span></div><div class="text-xs text-gray-500" style="margin-top:4px">' + _doeExperimentEsc(job.failure_reason || t('无失败原因')) + '</div><details style="margin-top:6px"><summary class="text-xs" style="cursor:pointer">' + _doeExperimentEsc(t('数据验证与训练报告')) + '</summary><div class="text-xs" style="margin-top:5px;word-break:break-all"><b>' + _doeExperimentEsc(t('数据集验证')) + '：</b>' + _doeExperimentJsonPreview(job.validation_json, t('未验证')) + '<br><b>' + _doeExperimentEsc(t('训练指标')) + '：</b>' + _doeExperimentJsonPreview(job.training_metrics_json, t('尚无真实训练指标')) + '</div></details><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">' + controls + '</div></div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚未创建训练作业。数据集验证不代表训练完成，也不会产生模型版本。')) + '</div>';
+  var modelRows = registryUnavailable ? '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('模型注册表仅管理员可查看和审批。')) + '</div>' : (registryModels || []).map(function(model) {
+    var controls = '';
+    if (model.status === 'candidate') controls += '<button type="button" class="gw-btn-outline" data-exp-action="validate-model" data-model-id="' + Number(model.id) + '">' + _doeExperimentEsc(t('验证模型证据')) + '</button>';
+    if (model.status === 'validated') controls += '<button type="button" class="gw-btn-outline" data-exp-action="approve-model" data-model-id="' + Number(model.id) + '">' + _doeExperimentEsc(t('审批模型')) + '</button>';
+    if (model.status === 'approved') controls += '<button type="button" class="gw-btn-outline" data-exp-action="activate-model" data-model-id="' + Number(model.id) + '">' + _doeExperimentEsc(t('激活模型')) + '</button>';
+    if (model.status === 'retired') controls += '<button type="button" class="gw-btn-outline" data-exp-action="rollback-model" data-model-id="' + Number(model.id) + '">' + _doeExperimentEsc(t('回滚到该模型')) + '</button>';
+    return '<div class="gw-card" style="padding:8px"><div style="display:flex;gap:8px"><b class="mono-num" style="flex:1">' + _doeExperimentEsc(model.model_version) + '</b><span class="gw-tag">' + _doeExperimentEsc(model.status) + '</span></div><div class="text-xs text-gray-500" style="margin-top:4px">' + _doeExperimentEsc(t('作业 #')) + _doeExperimentEsc(String(model.training_job_id)) + _doeExperimentEsc(' · ' + t('数据集 ')) + '<code>' + _doeExperimentEsc(String(model.dataset_sha256 || '').slice(0, 16)) + '</code></div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">' + controls + '</div></div>';
+  }).join('') || '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚无可登记的模型制品。')) + '</div>';
+  return '<section class="gw-card" style="padding:10px"><div style="font-weight:700">' + _doeExperimentEsc(t('复核、回流与模型学习链')) + '</div><div class="text-xs text-gray-500" style="margin-top:4px">' + _doeExperimentEsc(t('人工复核 → 候选人工确认 → 冻结训练快照 → 数据集验证 → 真实训练 → 证据登记 → 管理员审批/激活。每一步均独立留痕，不自动跨越。')) + '</div><details style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">' + _doeExperimentEsc(t('创建回流候选')) + '</summary><div style="display:grid;gap:8px;margin-top:8px"><select id="doeExpCandidateType" class="gw-select"><option value="model_calibration_candidate">' + _doeExperimentEsc(t('模型校准候选')) + '</option><option value="golden_batch_candidate">' + _doeExperimentEsc(t('黄金批次候选')) + '</option></select><textarea id="doeExpCandidateReason" class="gw-input" style="min-height:54px" placeholder="' + _doeExperimentEsc(t('必须说明候选理由和适用边界')) + '"></textarea><button type="button" class="gw-btn-outline" data-exp-action="create-candidate">' + _doeExperimentEsc(t('创建待决候选')) + '</button></div></details><div style="margin-top:10px;display:grid;gap:6px">' + candidateRows + '</div><div style="font-weight:600;margin-top:12px">' + _doeExperimentEsc(t('训练暂存与作业')) + '</div><div style="display:grid;gap:6px;margin-top:6px">' + stagingRows + jobRows + '</div><div style="font-weight:600;margin-top:12px">' + _doeExperimentEsc(t('模型证据与审批入口')) + '</div><div style="display:grid;gap:6px;margin-top:6px">' + modelRows + '</div></section>';
+}
+
+function _doeExperimentDetailBody(detail, trainingState, registryModels, registryUnavailable) {
   var editable = detail.status === 'draft' || detail.status === 'in_progress';
   var samples = detail.samples || [];
   var measurements = detail.measurements || [];
@@ -658,8 +715,9 @@ function _doeExperimentDetailBody(detail) {
     var label = window.gwFieldLabel ? window.gwFieldLabel(measurement.field_code) : measurement.field_code;
     var value = measurement.value_number != null ? _doeFmt(measurement.value_number, 6) : _doeExperimentEsc(measurement.value_text || '—');
     var trace = [measurement.method_code, measurement.method_version, measurement.instrument_code, measurement.reagent_lot].filter(Boolean).join(' · ');
+    var reviewButton = measurement.status === 'valid' && !measurement.reviewed_at ? '<button type="button" class="gw-btn-outline" style="margin-top:6px" data-exp-action="review-measurement" data-measurement-id="' + Number(measurement.id) + '">' + _doeExperimentEsc(t('人工复核')) + '</button>' : '';
     return '<div class="gw-card" style="padding:8px"><div style="display:flex;gap:8px"><b style="flex:1">' + _doeExperimentEsc(label) + '</b><span class="mono-num">' + value + (measurement.unit ? ' ' + _doeExperimentEsc(measurement.unit) : '') + '</span></div>' +
-      '<div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc(trace || t('未补充方法/仪器信息')) + '</div></div>';
+      '<div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc(trace || t('未补充方法/仪器信息')) + '</div><div style="margin-top:4px">' + _doeExperimentReviewLabel(measurement) + '</div>' + reviewButton + '</div>';
   }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('开始实验后可新增结构化测量记录')) + '</div>';
   var attachmentRows = attachments.length ? attachments.map(function(attachment) {
     return '<div class="gw-card" style="padding:8px"><b>' + _doeExperimentEsc(attachment.file_name) + '</b><div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc(attachment.attachment_type || t('实验附件')) + '</div></div>';
@@ -689,7 +747,7 @@ function _doeExperimentDetailBody(detail) {
     '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('样品与批次')) + '</div><div style="display:grid;gap:6px">' + sampleRows + '</div></section>' +
     '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('样品流转')) + '</div><div style="display:grid;gap:6px">' + eventRows + '</div></section>' +
     '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('测量、方法与仪器')) + '</div><div style="display:grid;gap:6px">' + measurementRows + '</div></section>' +
-    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('附件与原始记录')) + '</div><div style="display:grid;gap:6px">' + attachmentRows + '</div></section>' + addForms + '</div>';
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('附件与原始记录')) + '</div><div style="display:grid;gap:6px">' + attachmentRows + '</div></section>' + addForms + _doeExperimentLearningBody(detail, trainingState, registryModels, registryUnavailable) + '</div>';
 }
 
 async function doeOpenExperimentDetail(experimentId) {
@@ -697,11 +755,20 @@ async function doeOpenExperimentDetail(experimentId) {
   try { detail = _doeExperimentUnwrap(await window.api.experiment.get(parseInt(String(experimentId), 10))); }
   catch (e) { showToast(t('读取实验详情失败：') + (e.message || ''), 'error'); return; }
   if (!detail) { showToast(t('实验记录不存在或无访问权限'), 'error'); return; }
+  var trainingState = { staging: [], jobs: [] };
+  try { trainingState = _doeExperimentUnwrap(await window.api.experiment.trainingState(Number(detail.id))) || trainingState; }
+  catch (e) { showToast(t('读取训练状态失败：') + (e.message || ''), 'warning'); }
+  var registryModels = [];
+  var registryUnavailable = false;
+  try {
+    if (!window.api.modelRegistry) registryUnavailable = true;
+    else registryModels = _doeExperimentUnwrap(await window.api.modelRegistry.list(detail.process_code)) || [];
+  } catch (e) { registryUnavailable = true; }
   _doeExperimentRecordId = Number(detail.id);
   _doeExperimentOpenDrawer({
     title: t('实验记录详情'),
     subtitle: _doeExperimentStatusTip(detail.status),
-    body: _doeExperimentDetailBody(detail),
+    body: _doeExperimentDetailBody(detail, trainingState, registryModels, registryUnavailable),
     actions: '<button type="button" class="gw-btn-outline" data-exp-action="back-records">' + _doeExperimentEsc(t('返回列表')) + '</button>' +
       (detail.status === 'draft' ? '<button type="button" class="gw-btn primary" data-exp-action="start-experiment" data-experiment-id="' + Number(detail.id) + '">' + _doeExperimentEsc(t('开始实验')) + '</button>' : '') +
       (detail.status === 'in_progress' ? '<button type="button" class="gw-btn primary" data-exp-action="complete-experiment" data-experiment-id="' + Number(detail.id) + '">' + _doeExperimentEsc(t('完成实验')) + '</button>' : '') +
@@ -734,6 +801,110 @@ async function _doeExperimentHandleAction(event) {
   var experimentId = parseInt(button.getAttribute('data-experiment-id'), 10);
   if (!Number.isFinite(experimentId) || experimentId <= 0) experimentId = _doeExperimentRecordId;
   if (!Number.isFinite(experimentId) || experimentId <= 0) return;
+  if (action === 'review-measurement') {
+    var measurementId = parseInt(button.getAttribute('data-measurement-id'), 10);
+    if (!Number.isFinite(measurementId) || measurementId <= 0) return;
+    var reviewNote = window.prompt(t('填写复核说明（可选）。页面会如实显示自复核或独立复核。'));
+    if (reviewNote === null) return;
+    var reviewToken = await ensureDoeExperimentToken(); if (!reviewToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.reviewMeasurement(experimentId, measurementId, reviewNote, reviewToken)); showToast(t('测量人工复核已记录'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('测量复核失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'create-candidate') {
+    var candidateReason = _doeExperimentRead('doeExpCandidateReason');
+    if (!candidateReason) { showToast(t('请填写候选理由和适用边界'), 'warning'); return; }
+    var candidateToken = await ensureDoeExperimentToken(); if (!candidateToken) return;
+    try {
+      _doeExperimentUnwrap(await window.api.experiment.createFeedbackCandidate(experimentId, _doeExperimentRead('doeExpCandidateType'), candidateReason, candidateToken));
+      showToast(t('回流候选已创建，仍需人工确认'), 'success'); doeOpenExperimentDetail(experimentId);
+    } catch (e) { showToast(t('创建回流候选失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'confirm-candidate' || action === 'reject-candidate') {
+    var candidateId = parseInt(button.getAttribute('data-candidate-id'), 10);
+    if (!Number.isFinite(candidateId) || candidateId <= 0) return;
+    var isReject = action === 'reject-candidate';
+    var decisionNote = window.prompt(isReject ? t('请填写拒绝候选的原因') : t('填写确认意见（可选）'));
+    if (decisionNote === null || (isReject && !String(decisionNote).trim())) return;
+    var decisionToken = await ensureDoeExperimentToken(); if (!decisionToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.decideFeedbackCandidate(candidateId, isReject ? 'rejected' : 'confirmed', decisionNote, decisionToken)); showToast(isReject ? t('候选已拒绝') : t('候选已确认'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('候选决策失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'stage-candidate') {
+    var stageCandidateId = parseInt(button.getAttribute('data-candidate-id'), 10);
+    if (!Number.isFinite(stageCandidateId) || stageCandidateId <= 0) return;
+    var stageToken = await ensureDoeExperimentToken(); if (!stageToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.stageTrainingCandidate(stageCandidateId, stageToken)); showToast(t('已冻结训练数据快照'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('进入训练暂存池失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'create-training-job') {
+    var stagingId = parseInt(button.getAttribute('data-staging-id'), 10);
+    if (!Number.isFinite(stagingId) || stagingId <= 0) return;
+    var jobToken = await ensureDoeExperimentToken(); if (!jobToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.createTrainingJob(stagingId, jobToken)); showToast(t('训练作业已创建；请先验证数据集'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('创建训练作业失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'validate-training-job') {
+    var validateJobId = parseInt(button.getAttribute('data-job-id'), 10);
+    if (!Number.isFinite(validateJobId) || validateJobId <= 0) return;
+    var validationToken = await ensureDoeExperimentToken(); if (!validationToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.validateTrainingJob(validateJobId, validationToken)); showToast(t('数据集验证收据已生成；尚未训练或产生模型版本'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('验证训练数据集失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'start-training-job') {
+    var startJobId = parseInt(button.getAttribute('data-job-id'), 10);
+    if (!Number.isFinite(startJobId) || startJobId <= 0) return;
+    var featureInput = window.prompt(t('输入特征 field_code，逗号分隔'));
+    if (featureInput === null) return;
+    var targetInput = window.prompt(t('输入目标 field_code，逗号分隔'));
+    if (targetInput === null) return;
+    var features = String(featureInput).split(',').map(function(code) { return code.trim(); }).filter(Boolean);
+    var targets = String(targetInput).split(',').map(function(code) { return code.trim(); }).filter(Boolean);
+    if (!features.length || !targets.length) { showToast(t('至少需要一个特征字段和一个目标字段'), 'warning'); return; }
+    var trainToken = await ensureDoeTrainingToken(); if (!trainToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.startTrainingJob(startJobId, { feature_field_codes: features, target_field_codes: targets, model_type: 'xgboost' }, trainToken)); showToast(t('真实训练请求已提交；请同步状态读取 ML 收据'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('提交真实训练失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'sync-training-job') {
+    var syncJobId = parseInt(button.getAttribute('data-job-id'), 10);
+    if (!Number.isFinite(syncJobId) || syncJobId <= 0) return;
+    var syncToken = await ensureDoeExperimentToken(); if (!syncToken) return;
+    try { _doeExperimentUnwrap(await window.api.experiment.syncTrainingJob(syncJobId, syncToken)); showToast(t('训练状态已同步；仅有同一训练运行的制品收据才会成功'), 'success'); doeOpenExperimentDetail(experimentId); }
+    catch (e) { showToast(t('同步训练状态失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'register-model' || action === 'validate-model' || action === 'approve-model' || action === 'activate-model' || action === 'rollback-model') {
+    if (!window.api.modelRegistry) { showToast(t('当前版本未启用模型注册表接口'), 'error'); return; }
+    try {
+      if (action === 'register-model') {
+        var registerJobId = parseInt(button.getAttribute('data-job-id'), 10);
+        _doeExperimentUnwrap(await window.api.modelRegistry.registerCandidate(registerJobId));
+        showToast(t('模型制品已登记为候选，尚未审批或激活'), 'success');
+      } else if (action === 'validate-model') {
+        _doeExperimentUnwrap(await window.api.modelRegistry.validate(parseInt(button.getAttribute('data-model-id'), 10)));
+        showToast(t('模型证据已验证'), 'success');
+      } else {
+        var modelId = parseInt(button.getAttribute('data-model-id'), 10);
+        var noteLabel = action === 'approve-model' ? t('请填写审批意见') : action === 'activate-model' ? t('请填写激活发布说明') : t('请填写回滚原因');
+        var modelNote = window.prompt(noteLabel);
+        if (!modelNote || !String(modelNote).trim()) return;
+        var op = action === 'approve-model' ? 'model.registry.approve' : 'model.registry.activate';
+        var modelToken = await ensureDoeModelRegistryToken(op); if (!modelToken) return;
+        if (action === 'approve-model') _doeExperimentUnwrap(await window.api.modelRegistry.approve(modelId, modelNote, modelToken));
+        else if (action === 'activate-model') _doeExperimentUnwrap(await window.api.modelRegistry.activate(modelId, modelNote, modelToken));
+        else _doeExperimentUnwrap(await window.api.modelRegistry.rollback(modelId, modelNote, modelToken));
+        showToast(action === 'approve-model' ? t('模型已审批') : action === 'activate-model' ? t('模型已激活') : t('模型回滚已执行'), 'success');
+      }
+      doeOpenExperimentDetail(experimentId);
+    } catch (e) { showToast(t('模型注册表操作失败：') + (e.message || ''), 'error'); }
+    return;
+  }
   if (action === 'start-experiment' || action === 'complete-experiment' || action === 'void-experiment') {
     var status = action === 'start-experiment' ? 'in_progress' : action === 'complete-experiment' ? 'completed' : 'void';
     var note = status === 'void' ? window.prompt(t('请填写作废原因')) : '';

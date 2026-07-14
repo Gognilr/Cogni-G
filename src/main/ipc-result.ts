@@ -8,23 +8,39 @@
  * - auditId 可选，用于关联审计日志记录
  */
 
-export interface IpcResult<T = undefined> {
+export interface IpcOk<T = undefined> {
   /** 操作是否成功 */
-  ok: boolean;
+  ok: true;
   /** 成功时的返回数据（失败时省略） */
   data?: T;
-  /** 错误码（失败时必填，如 SCHEMA_VALIDATION_FAILED / UNAUTHORIZED / NOT_FOUND / INVALID_PARAM） */
-  errorCode?: string;
-  /** 用户可见的错误描述（失败时必填） */
-  errorMsg?: string;
   /** 关联的审计日志 ID（可选） */
   auditId?: number;
   /** 响应时间戳（ISO 8601）*/
   timestamp: string;
 }
 
+/**
+ * 失败返回必须同时给出可机器判定的 errorCode 与可直接展示的 errorMsg。
+ *
+ * 这里刻意是判别联合：主进程和渲染层只要判断 `result.ok`，TypeScript 就能
+ * 阻止成功分支读取失败字段，或失败分支继续把 data 当成有效业务数据使用。
+ */
+export interface IpcErrResult {
+  ok: false;
+  /** 错误码（失败时必填，如 SCHEMA_VALIDATION_FAILED / UNAUTHORIZED / NOT_FOUND / INVALID_PARAM） */
+  errorCode: string;
+  /** 用户可见的错误描述（失败时必填） */
+  errorMsg: string;
+  /** 关联的审计日志 ID（可选） */
+  auditId?: number;
+  /** 响应时间戳（ISO 8601） */
+  timestamp: string;
+}
+
+export type IpcResult<T = undefined> = IpcOk<T> | IpcErrResult;
+
 /** 成功结果工厂函数 */
-export function ipcOk<T = undefined>(data?: T, auditId?: number): IpcResult<T> {
+export function ipcOk<T = undefined>(data?: T, auditId?: number): IpcOk<T> {
   return {
     ok: true,
     data,
@@ -34,7 +50,7 @@ export function ipcOk<T = undefined>(data?: T, auditId?: number): IpcResult<T> {
 }
 
 /** 失败结果工厂函数 */
-export function ipcErr(errorCode: string, errorMsg: string, auditId?: number): IpcResult<never> {
+export function ipcErr(errorCode: string, errorMsg: string, auditId?: number): IpcErrResult {
   return {
     ok: false,
     errorCode,
@@ -55,6 +71,14 @@ export const IPC_ERROR_CODES = {
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   ML_UNAVAILABLE: 'ML_UNAVAILABLE',
   LICENSE_REQUIRED: 'LICENSE_REQUIRED',
+  ENTITY_ACCESS_DENIED: 'ENTITY_ACCESS_DENIED',
+  STATE_CONFLICT: 'STATE_CONFLICT',
+  EVIDENCE_INCOMPLETE: 'EVIDENCE_INCOMPLETE',
+  RULE_EXECUTION_FAILED: 'RULE_EXECUTION_FAILED',
+  VERIFIER_EXECUTION_FAILED: 'VERIFIER_EXECUTION_FAILED',
+  NON_FINITE_NUMBER: 'NON_FINITE_NUMBER',
+  DECISION_DEGRADED: 'DECISION_DEGRADED',
+  DECISION_BLOCKED: 'DECISION_BLOCKED',
 } as const;
 
 export type IpcErrorCode = typeof IPC_ERROR_CODES[keyof typeof IPC_ERROR_CODES];

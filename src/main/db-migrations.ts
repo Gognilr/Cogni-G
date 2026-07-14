@@ -883,6 +883,69 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_batch_lineage_events_task_time ON batch_lineage_events(task_id, occurred_at, id)`,
     ],
   },
+  {
+    version: 33,
+    label: 'V5.7 M2 实验训练适配执行收据',
+    statements: [
+      `ALTER TABLE experiment_training_jobs ADD COLUMN training_config_json TEXT`,
+      `ALTER TABLE experiment_training_jobs ADD COLUMN training_run_id TEXT`,
+      `ALTER TABLE experiment_training_jobs ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'not_started' CHECK(execution_status IN ('not_started','running','succeeded','failed'))`,
+      `ALTER TABLE experiment_training_jobs ADD COLUMN training_log_json TEXT`,
+      `ALTER TABLE experiment_training_jobs ADD COLUMN training_metrics_json TEXT`,
+      `ALTER TABLE experiment_training_jobs ADD COLUMN artifact_paths_json TEXT`,
+      `ALTER TABLE experiment_training_jobs ADD COLUMN failure_reason TEXT`,
+      `CREATE INDEX IF NOT EXISTS idx_experiment_training_jobs_run ON experiment_training_jobs(training_run_id)`,
+    ],
+  },
+  {
+    version: 34,
+    label: 'V5.7 M3 可追溯模型注册表',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS ml_model_registry (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        model_version TEXT NOT NULL UNIQUE,
+        process_code TEXT NOT NULL,
+        training_job_id INTEGER NOT NULL UNIQUE,
+        training_run_id TEXT NOT NULL UNIQUE,
+        dataset_sha256 TEXT NOT NULL,
+        evidence_sha256 TEXT NOT NULL UNIQUE,
+        training_metrics_json TEXT NOT NULL,
+        validation_json TEXT NOT NULL,
+        artifact_paths_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'candidate' CHECK(status IN ('candidate','validated','approved','active','retired')),
+        created_by_user_id INTEGER, created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        validated_by_user_id INTEGER, validated_by_name TEXT, validated_at TEXT,
+        approved_by_user_id INTEGER, approved_by_name TEXT, approved_at TEXT, approval_note TEXT,
+        activated_by_user_id INTEGER, activated_by_name TEXT, activated_at TEXT,
+        retired_at TEXT, retired_reason TEXT,
+        FOREIGN KEY(training_job_id) REFERENCES experiment_training_jobs(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_ml_model_registry_process_status ON ml_model_registry(process_code, status, created_at DESC)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_ml_model_registry_one_active_process ON ml_model_registry(process_code) WHERE status = 'active'`,
+    ],
+  },
+  {
+    version: 35,
+    label: 'V5.7 M6 模型卡与工业验证证据门',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS ml_model_cards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        model_registry_id INTEGER NOT NULL UNIQUE,
+        model_version TEXT NOT NULL,
+        process_code TEXT NOT NULL,
+        card_json TEXT NOT NULL,
+        card_sha256 TEXT NOT NULL,
+        industrial_validation_json TEXT NOT NULL DEFAULT '{}',
+        generated_by_user_id INTEGER,
+        generated_by_name TEXT NOT NULL,
+        generated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY(model_registry_id) REFERENCES ml_model_registry(id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_ml_model_cards_process ON ml_model_cards(process_code, updated_at DESC)`,
+    ],
+  },
 ];
 
 /**

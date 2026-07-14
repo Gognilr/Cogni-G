@@ -268,6 +268,13 @@ function _dgRenderPreview() {
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' +
           '<input type="radio" name="dgLayout" value="long" ' + (p.inferredLayout === 'long' ? 'checked' : '') + '> ' + escapeHtml(t('长表（时间/位号/数值三列）')) +
         '</label>' +
+        '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('源时区')) +
+          '<select id="dgSourceTimezone" class="form-input" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select>' +
+        '</label>' +
+        '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('质量码')) +
+          '<select id="dgQualityCode" class="form-input" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select>' +
+        '</label>' +
+        '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px"><input id="dgUnitsConfirmed" type="checkbox"> ' + escapeHtml(t('已核验源文件单位与受控映射一致')) + '</label>' +
         '<button class="gw-btn gw-btn-primary" id="dgImportBtn" onclick="dgDoImport()">' + escapeHtml(t('开始导入')) + '</button>' +
       '</div>' +
       '<div class="table-wrapper" style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
@@ -283,10 +290,17 @@ window.dgDoImport = async function () {
   if (!token) return;
   var layoutEl = document.querySelector('input[name="dgLayout"]:checked');
   var layout = layoutEl ? layoutEl.value : _dgPreview.inferredLayout;
+  var tzEl = document.getElementById('dgSourceTimezone');
+  var qualityEl = document.getElementById('dgQualityCode');
+  var unitsEl = document.getElementById('dgUnitsConfirmed');
+  if (!unitsEl || !unitsEl.checked) { showToast(t('请先核验源文件单位与受控映射一致'), 'error'); return; }
   var btn = document.getElementById('dgImportBtn');
   if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
   var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
-  var r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator }, token);
+  var r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator, dataContract: {
+    sourceSystem: 'historian_export', sourceRecord: _dgPreview.filePath,
+    sourceTimezone: tzEl ? tzEl.value : '', qualityCode: qualityEl ? qualityEl.value : '', unitsConfirmed: true
+  } }, token);
   if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); }
   if (!r.ok) { showToast(r.errorMsg || r.error || t('导入失败'), 'error'); return; }
   var rep = r.data;
@@ -2314,6 +2328,10 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
       '<li>' + t('写入历史库 → 进入 ML 训练数据池，驱动模型训练飞轮与相似工况检索。') + '</li>' +
       '<li>' + t('写入当前任务 → 作为该任务的实测值，供决策中心与预测值对照。') + '</li>' +
     '</ul>';
+  bodyHtml += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0;font-size:calc(11px*var(--font-scale))">' +
+    '<label>' + t('源时区') + ' <select id="labSourceTimezone" class="form-input" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select></label>' +
+    '<label>' + t('质量码') + ' <select id="labQualityCode" class="form-input" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select></label>' +
+    '<label><input id="labUnitsConfirmed" type="checkbox"> ' + t('已核验源文件单位与受控映射一致') + '</label></div>';
 
   var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
   var footerHtml =
@@ -2324,11 +2342,15 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
   showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
 }
 
+var _labPendingDataContract = null;
+
 window._labDoWriteHistorian = async function(filePath, templateId) {
   var token = await _dgRequestToken();
   if (!token) return;
+  var contract = _labDataContract(filePath, null);
+  if (!contract) return;
   closeModal();
-  var r = await window.api.labReport.writeToHistorian(filePath, templateId, token);
+  var r = await window.api.labReport.writeToHistorian(filePath, templateId, contract, token);
   if (r.ok) {
     showToast(window.t('已写入历史库，batch_id=') + r.data.batchId + window.t('，共 ') + r.data.count + window.t(' 条'), 'success');
     _labLoadImportHistory(templateId);  // 刷新该模板的导入历史
@@ -2339,6 +2361,8 @@ window._labDoWriteHistorian = async function(filePath, templateId) {
 
 window._labDoWriteTaskModal = function(filePath, templateId) {
   // 先关闭预览 modal，再弹任务选择
+  _labPendingDataContract = _labDataContract(filePath, null);
+  if (!_labPendingDataContract) return;
   closeModal();
   setTimeout(async function() {
     var taskRes = await window.api.task.list({ page: 1, pageSize: 20, status: 'draft' });
@@ -2367,8 +2391,12 @@ window._labDoWriteTask = async function(filePath, templateId) {
   if (!taskId) { showToast(window.t('请选择任务'), 'error'); return; }
   var token = await _dgRequestToken();
   if (!token) return;
+  var contract = _labPendingDataContract;
+  if (!contract) { showToast(t('请先核验源文件单位与受控映射一致'), 'error'); return; }
+  contract.sourceBatchOrCycle = String(taskId);
   closeModal();
-  var r = await window.api.labReport.writeToTask(taskId, filePath, templateId, token);
+  var r = await window.api.labReport.writeToTask(taskId, filePath, templateId, contract, token);
+  _labPendingDataContract = null;
   if (r.ok) {
     var msg = window.t('已写入 ') + r.data.written + window.t(' 个字段');
     if (r.data.notFound && r.data.notFound.length) msg += '；' + r.data.notFound.length + window.t(' 个字段在任务中未找到');
@@ -2378,6 +2406,14 @@ window._labDoWriteTask = async function(filePath, templateId) {
     showToast(r.errorMsg || r.error || window.t('写入任务失败'), 'error');
   }
 };
+
+function _labDataContract(filePath, sourceBatchOrCycle) {
+  var units = document.getElementById('labUnitsConfirmed');
+  if (!units || !units.checked) { showToast(t('请先核验源文件单位与受控映射一致'), 'error'); return null; }
+  var tz = document.getElementById('labSourceTimezone');
+  var quality = document.getElementById('labQualityCode');
+  return { sourceSystem: 'lab_report', sourceRecord: filePath, sourceTimezone: tz ? tz.value : '', qualityCode: quality ? quality.value : '', unitsConfirmed: true, sourceBatchOrCycle: sourceBatchOrCycle };
+}
 
 // B4: 状态记忆
 window['getPageState_page-data-gateway'] = function() {

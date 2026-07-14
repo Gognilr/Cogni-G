@@ -17,6 +17,10 @@ export function registerExperimentHandlers(ctx: IpcContext): void {
     try { capabilityManager.verify(token || '', 'experiment.edit', { reusable: true }); return null; }
     catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
   };
+  const requireTrainingToken = (token?: string) => {
+    try { capabilityManager.consume(token || '', 'experiment.train'); return null; }
+    catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
+  };
   const object = (value: unknown): Record<string, unknown> | null =>
     value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
   const positiveId = (value: unknown, _name: string): number | null => {
@@ -217,6 +221,22 @@ export function registerExperimentHandlers(ctx: IpcContext): void {
     const auth = requireToken(token); if (auth) return auth;
     try { return ipcOk(experimentService.validateTrainingJob(jid, actor())); }
     catch (e) { return ipcErr('VALIDATE_TRAINING_JOB_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:startTrainingJob', async (_event, jobId: unknown, config: unknown, token?: string) => {
+    const jid = positiveId(jobId, 'jobId'); if (jid == null) return ipcErr('INVALID_PARAM', 'jobId 不合法');
+    ctx.assertEntityAccess('training_job', jid, 'execute');
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const auth = requireTrainingToken(token); if (auth) return auth;
+    try { return ipcOk(await experimentService.startTrainingJob(jid, config, actor())); }
+    catch (e) { return ipcErr('START_TRAINING_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('experiment:syncTrainingJob', async (_event, jobId: unknown, token?: string) => {
+    const jid = positiveId(jobId, 'jobId'); if (jid == null) return ipcErr('INVALID_PARAM', 'jobId 不合法');
+    ctx.assertEntityAccess('training_job', jid, 'write');
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const auth = requireToken(token); if (auth) return auth;
+    try { return ipcOk(await experimentService.syncTrainingJob(jid, actor())); }
+    catch (e) { return ipcErr('SYNC_TRAINING_FAILED', (e as Error).message); }
   });
   ipcMain.handle('experiment:trainingState', (_event, experimentId: unknown) => {
     const eid = positiveId(experimentId, 'experimentId'); if (eid == null) return ipcErr('INVALID_PARAM', 'experimentId 不合法');

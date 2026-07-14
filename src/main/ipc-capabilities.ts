@@ -117,6 +117,8 @@ export const HIGH_RISK_OPS = new Set([
   'setting.setMultiple',         // V5.6 F2：全局设置批量修改
   'rule.expression.edit',        // V5.6 F2：表达式规则会改变规则引擎拦截语义
   'model.activate',              // V5.6 F2：切换默认外部模型
+  'model.registry.approve',      // V5.7 M3：审批可追溯训练制品进入发布候选
+  'model.registry.activate',     // V5.7 M3：激活/回滚工艺模型注册版本
   'prompt.activate',             // V5.6 F2：激活/回滚提示词版本
   'industrialLimits.edit',       // V5.6 F2：绝对物理极值会改变安全硬约束
   'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）
@@ -127,6 +129,7 @@ export const HIGH_RISK_OPS = new Set([
   'hazop.edit',          // V5.0 V5-1：HAZOP 研究生成/行编辑/删除写操作（会话级 reusable）
   'moc.edit',            // V5.0 V5-2：变更管理发起/影响分析/审批写操作（会话级 reusable）
   'experiment.edit',     // V5.5：实验记录/样品/测量写操作（会话级 reusable）
+  'experiment.train',    // V5.7 M2：实验快照进入真实 ML 数据池并触发训练（一次性二次确认）
   'collab.import',       // V5.0 V5-9：协作包导出/导入（admin-only，10 分钟一次性消费）
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）
 ]);

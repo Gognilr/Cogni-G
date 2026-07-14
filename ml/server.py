@@ -368,7 +368,7 @@ class MLHandler(BaseHTTPRequestHandler):
             elif self.path == '/train':
                 # 接收 JSON 样本列表: { "samples": [...] }
                 samples = payload.get('samples', [])
-                result = _te.add_samples(samples)
+                result = _te.add_samples(samples, payload.get('training_run_id'))
 
             elif self.path == '/train_from_excel':
                 # 接收文件路径: { "file_path": "..." }

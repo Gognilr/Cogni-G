@@ -16,16 +16,10 @@ const ROOT = path.resolve(__dirname, '..');
 
 const BACKEND_ONLY_ALLOWLIST = Object.freeze([
   {
-    channel: 'integrity:scanOrphans',
-    reason: 'Database startup and repair tooling invoke this maintenance channel inside the main process; it must not be exposed to the renderer before W6 repair-mode authorization exists.',
-    owner: 'W6-integrity-repair',
-    reviewDate: '2026-10-14',
-  },
-  {
-    channel: 'integrity:orphanReport',
-    reason: 'The orphan report contains database-wide integrity details and remains main-process-only until W6 defines the repair-mode UI and access policy.',
-    owner: 'W6-integrity-repair',
-    reviewDate: '2026-10-14',
+    channel: 'task:archive',
+    reason: 'The legacy direct archive channel is deliberately retained only to return a stable rejection; archiving must use task:transition with CAS and idempotency.',
+    owner: 'W5-workflow-concurrency',
+    reviewDate: '2026-10-15',
   },
 ]);
 
@@ -61,6 +55,60 @@ const CRITICAL_RENDERER_CONTRACTS = Object.freeze([
     api: 'doe.configureFactors',
     channel: 'doe:configureFactors',
     params: ['campaignId', 'factors', 'token'],
+    returnMode: 'ipc_result',
+  },
+  // W3：反馈提交必须由主进程工作流一次性提交，页面必须显式处理 IpcResult，
+  // 不能退回旧 recommendation:saveFeedback 的裸返回/页面补偿逻辑。
+  {
+    api: 'workflow.submitExecutionFeedback',
+    channel: 'workflow:submitExecutionFeedback',
+    params: ['params'],
+    returnMode: 'ipc_result',
+  },
+  // M2：真实训练只能经受控实验作业入口发起/同步，防止 preload 参数漂移导致
+  // token 或训练配置静默丢失。
+  {
+    api: 'experiment.startTrainingJob',
+    channel: 'experiment:startTrainingJob',
+    params: ['jobId', 'config', 'token'],
+    returnMode: 'ipc_result',
+  },
+  {
+    api: 'experiment.syncTrainingJob',
+    channel: 'experiment:syncTrainingJob',
+    params: ['jobId', 'token'],
+    returnMode: 'ipc_result',
+  },
+  // M3：候选登记、校验、审批、激活、回滚均是模型发布闭环的一部分；它们必须
+  // 使用同一 IpcResult 契约，且 UI 不得忽略失败结果。
+  {
+    api: 'modelRegistry.registerCandidate',
+    channel: 'modelRegistry:registerCandidate',
+    params: ['trainingJobId'],
+    returnMode: 'ipc_result',
+  },
+  {
+    api: 'modelRegistry.validate',
+    channel: 'modelRegistry:validate',
+    params: ['modelId'],
+    returnMode: 'ipc_result',
+  },
+  {
+    api: 'modelRegistry.approve',
+    channel: 'modelRegistry:approve',
+    params: ['modelId', 'note', 'token'],
+    returnMode: 'ipc_result',
+  },
+  {
+    api: 'modelRegistry.activate',
+    channel: 'modelRegistry:activate',
+    params: ['modelId', 'note', 'token'],
+    returnMode: 'ipc_result',
+  },
+  {
+    api: 'modelRegistry.rollback',
+    channel: 'modelRegistry:rollback',
+    params: ['modelId', 'reason', 'token'],
     returnMode: 'ipc_result',
   },
 ]);

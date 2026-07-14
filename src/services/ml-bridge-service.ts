@@ -177,10 +177,11 @@ export class MLBridgeService {
   /**
    * 从 JSON 样本列表训练模型（异步，立即返回）
    */
-  async trainFromSamples(samples: Record<string, unknown>[], processCode?: string): Promise<{ ok: boolean; added?: number; total?: number; error?: string }> {
+  async trainFromSamples(samples: Record<string, unknown>[], processCode?: string, trainingRunId?: string): Promise<{ ok: boolean; added?: number; total?: number; error?: string }> {
     // #18/#25 P4b：按工艺路由训练池（缺省 → Python 端默认 needle_coke 引擎束）
     const payload: Record<string, unknown> = { samples };
     if (processCode) payload.process_code = processCode;
+    if (trainingRunId) payload.training_run_id = trainingRunId;
     return this.callMLService('/train', payload, ML_SERVICE_TIMEOUT);
   }
 
@@ -444,7 +445,11 @@ export class MLBridgeService {
   /**
    * 获取训练版本历史（最近 20 次）
    */
-  async trainingVersions(processCode?: string): Promise<{ ok: boolean; versions: Array<{ version_id: number; trained_at: string; source: string; sample_count: number; target_count: number; avg_r2: number; pool_sha256?: string }> }> {
+  async trainingVersions(processCode?: string): Promise<{ ok: boolean; versions: Array<{
+    version_id: number; trained_at: string; source: string; sample_count: number; target_count: number; avg_r2: number;
+    pool_sha256?: string; training_run_id?: string; snapshot_path?: string;
+    artifact_paths?: { model_meta?: string; scaler?: string; ood_detector?: string | null; models?: string[] };
+  }> }> {
     // 必须按工艺路由：训练版本历史存于 models/<process_code>/version_log.json，缺省 process_code 会恒查默认工艺、看不到其它工艺已训练历史
     return this.callMLService('/training_versions', processCode ? { process_code: processCode } : {}, 5000);
   }

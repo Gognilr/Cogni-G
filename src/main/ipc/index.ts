@@ -38,6 +38,7 @@ import { registerDemoHandlers } from './demo';
 import { registerExperimentHandlers } from './experiment';
 import { registerRunManifestHandlers } from './run-manifest';
 import { registerIntegrityHandlers } from './integrity';
+import { registerModelRegistryHandlers } from './model-registry';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -102,6 +103,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerDoeHandlers(ctx);
   // V5.5：轻量实验记录（experiment:*，写走 experiment.edit token）
   registerExperimentHandlers(ctx);
+  // V5.7 M3：已验证训练制品的注册、审批、激活与回滚（全局 admin 发布边界）。
+  registerModelRegistryHandlers(ctx);
   registerRunManifestHandlers(ctx);
   // V5.5 G1：只读引用完整性扫描（不提供自动删除/修复）。
   registerIntegrityHandlers(ctx);

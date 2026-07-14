@@ -3,7 +3,7 @@
 /**
  * V5.3 X4 平台表消费审计（报告模式，不接入阻断门）。
  *
- * 扫描 src/** 内四张平台级知识表的 SQL 引用，区分读取、写入、种子与建表；
+ * 扫描 src/** 内平台级知识表和已建预留表的 SQL 引用，区分读取、写入、种子与建表；
  * 输出 docs/V5.3/metrics/platform-table-usage-YYYY-MM-DD.{md,json}。
  *
  * 用法：
@@ -38,6 +38,10 @@ const TABLES = [
   {
     name: 'substance_molar_mass',
     suggestion: '建议在出现摩尔↔质量跨单位计算的服务入口接入；当前未识别到业务读取，需先明确口径再立项。',
+  },
+  {
+    name: 'cp_cluster_labels',
+    suggestion: '当前 K-Means 训练、预测与状态展示使用 ML 服务内存/模型元数据，未写入此 SQLite 审计表；在落实“样本—簇离线回溯”前保持 dormant，禁止据此表宣称已有持久化标签追溯。',
   },
 ];
 
@@ -172,7 +176,10 @@ function renderMarkdown(snapshot) {
     lines.push('');
     lines.push(`### ${item.table}`);
     lines.push('');
-    if (item.zeroConsumer) lines.push('> 🔴 **零消费表**：除种子/建表外未识别到读取调用点，应在新增业务接入前明确责任人和验证路径。');
+    if (item.zeroConsumer) {
+      const retainedAs = item.seeds.count > 0 ? '除种子/建表外' : '除建表外';
+      lines.push(`> 🔴 **零消费表**：${retainedAs}未识别到读取调用点，应在新增业务接入前明确责任人和验证路径。`);
+    }
     else lines.push(`> 已识别 ${item.reads.count} 个读取调用点、${item.writes.count} 个非种子写入点；下列为读取消费者。`);
     lines.push('');
     lines.push('读取调用点（file:line）：');

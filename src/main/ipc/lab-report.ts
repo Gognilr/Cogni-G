@@ -11,6 +11,8 @@ import { labReportService } from '../../services/lab-report-service';
 import type { LabFieldMapping, LabAnchorConfig } from '../../services/lab-report-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
+import type { IndustrialDataContractInput } from '../../services/industrial-data-contract-service';
+import { auditRepository } from '../../repositories/audit-repository';
 
 export function registerLabReportHandlers(ctx: IpcContext): void {
 
@@ -117,6 +119,7 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
     task_id: number;
     file_path: string;
     template_id: number;
+    data_contract?: IndustrialDataContractInput;
     capabilityToken?: string;
   }) => {
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
@@ -133,7 +136,12 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
       const parsed = await labReportService.parseLabFile(params.file_path);
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
-      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt);
+      const result = labReportService.writeToTask(params.task_id, applied.fieldValues, applied.sampledAt, params.data_contract);
+      auditRepository.writeAuditLog({
+        action_code: 'LAB_REPORT_WRITE_TASK', action_target_type: 'task', action_target_id: params.task_id,
+        operator_name: ctx.currentUser().display_name || ctx.currentUser().username,
+        detail_json: JSON.stringify({ written: result.written, not_found: result.notFound, industrial_data_contract: result.dataContract }),
+      });
       return ipcOk({ ...result, failures: applied.failures });
     } catch (e) {
       return ipcErr('WRITE_FAILED', (e as Error).message);
@@ -143,6 +151,7 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
   ipcMain.handle('labReport:writeToHistorian', async (_event, params: {
     file_path: string;
     template_id: number;
+    data_contract?: IndustrialDataContractInput;
     capabilityToken?: string;
   }) => {
     const guard = requireImportToken(params.capabilityToken);
@@ -157,7 +166,12 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
       const parsed = await labReportService.parseLabFile(params.file_path);
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
-      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name);
+      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name, params.data_contract);
+      auditRepository.writeAuditLog({
+        action_code: 'LAB_REPORT_WRITE_HISTORIAN', action_target_type: 'historian_batch', action_target_id: result.batchId,
+        operator_name: ctx.currentUser().display_name || ctx.currentUser().username,
+        detail_json: JSON.stringify({ count: result.count, template_id: tpl.template_id, industrial_data_contract: result.dataContract }),
+      });
       return ipcOk({ ...result, failures: applied.failures });
     } catch (e) {
       return ipcErr('WRITE_FAILED', (e as Error).message);

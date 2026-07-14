@@ -37,28 +37,31 @@ const missingDoe = analyzeProject({
 assert.ok(errorCodes(missingDoe).includes('RENDERER_WITHOUT_PRELOAD'));
 assert.ok(errorCodes(missingDoe).includes('HANDLER_WITHOUT_PRELOAD'));
 
-// 正例：integrity 两个通道刻意保持 backend-only，例外必须具备 reason/owner/reviewDate。
+// 正例：W6 修复态入口已暴露给受认证/修复态闸保护的 renderer，不得继续留在 backend-only allowlist。
 for (const channel of ['integrity:scanOrphans', 'integrity:orphanReport']) {
-  const exception = BACKEND_ONLY_ALLOWLIST.find(item => item.channel === channel);
-  assert.ok(exception, `${channel} 必须有 backend-only 例外`);
-  assert.ok(exception.reason.length >= 24 && exception.owner && exception.reviewDate);
+  assert.ok(!BACKEND_ONLY_ALLOWLIST.some(item => item.channel === channel), `${channel} 不得保留过期 backend-only 例外`);
   assert.ok(!current.errors.some(error => error.channel === channel));
 }
 
+// 正例：旧 task:archive 只保留稳定拒绝，必须有到期复核的 owned exception。
+const archiveException = BACKEND_ONLY_ALLOWLIST.find(item => item.channel === 'task:archive');
+assert.ok(archiveException && archiveException.reason.length >= 24 && archiveException.owner && archiveException.reviewDate);
+assert.ok(!current.errors.some(error => error.channel === 'task:archive'));
+
 // 反例：删掉 owned exception 后，backend-only handler 必须让门禁失败。
-const missingIntegrityException = analyzeProject({
+const missingArchiveException = analyzeProject({
   root: ROOT,
   today: '2026-07-14',
-  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.filter(item => item.channel !== 'integrity:scanOrphans'),
+  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.filter(item => item.channel !== 'task:archive'),
 });
-assert.ok(missingIntegrityException.errors.some(error => error.code === 'HANDLER_WITHOUT_PRELOAD' && error.channel === 'integrity:scanOrphans'));
+assert.ok(missingArchiveException.errors.some(error => error.code === 'HANDLER_WITHOUT_PRELOAD' && error.channel === 'task:archive'));
 
 // 反例：过期复核日期不能长期静默留在 allowlist。
-const expiredIntegrityException = analyzeProject({
+const expiredArchiveException = analyzeProject({
   root: ROOT,
   today: '2026-07-14',
-  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.map(item => item.channel === 'integrity:orphanReport' ? { ...item, reviewDate: '2026-07-13' } : item),
+  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.map(item => item.channel === 'task:archive' ? { ...item, reviewDate: '2026-07-13' } : item),
 });
-assert.ok(expiredIntegrityException.errors.some(error => error.code === 'INVALID_BACKEND_EXCEPTION' && /integrity:orphanReport/.test(error.message)));
+assert.ok(expiredArchiveException.errors.some(error => error.code === 'INVALID_BACKEND_EXCEPTION' && /task:archive/.test(error.message)));
 
 console.log('V5.7 W1/W2 IPC contract tests passed');

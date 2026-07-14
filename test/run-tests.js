@@ -4235,12 +4235,13 @@ app.whenReady().then(async () => {
   // 跳过 ML 预测（不落 needle_coke）并写审计 ML_PREDICT_SKIPPED_NO_PROCESS。
   section('S65 LLM 桩端到端（反馈回流 plumbing / NULL 工艺安全守门）');
   {
-    let emcSvc65 = null, modelCfg65 = null, recRepo65 = null;
+    let emcSvc65 = null, modelCfg65 = null, recRepo65 = null, mlBridge65 = null;
     try { ({ externalModelCallService: emcSvc65 } = require(path.join(R, 'dist/services/external-model-call-service'))); } catch (e) { /* skip */ }
     try { ({ modelConfigService: modelCfg65 } = require(path.join(R, 'dist/services/model-config-service'))); } catch (e) { /* skip */ }
     try { ({ recommendationRepository: recRepo65 } = require(path.join(R, 'dist/repositories/recommendation-repository'))); } catch (e) { /* skip */ }
+    try { ({ mlBridgeService: mlBridge65 } = require(path.join(R, 'dist/services/ml-bridge-service'))); } catch (e) { /* skip */ }
     const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
-    if (!emcSvc65 || !modelCfg65 || !recRepo65 || !graphRepo || !taskRepo || !promptRepo || !zdb) {
+    if (!emcSvc65 || !modelCfg65 || !recRepo65 || !mlBridge65 || !graphRepo || !taskRepo || !promptRepo || !zdb) {
       for (let _i = 0; _i < 3; _i++) skip('S65 依赖缺失');
     } else {
       // ── #6 反馈回流 plumbing（无 LLM/ML）──────────────────────────────────
@@ -4300,10 +4301,21 @@ app.whenReady().then(async () => {
         // 设了 process_code 的任务（非 NULL）→ 不被守门拦，链路应走完并落一条图谱建议
         const tk = taskRepo.createTask({ task_name: 'S65_OK', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: '链路联通' });
         zdb.prepare("UPDATE analysis_tasks SET process_code='S65_FB' WHERE id=?").run(tk.id);
-        await emcSvc65.callExternalModel(tk.id, '自动测试', { forceProviderId: prov.id });
-        assert(stub.requestCount >= 1, '桩应至少被调用一次（SSE 链路联通）');
-        const recs = recRepo65.listRecommendationsByTask(tk.id);
-        assert(recs.length >= 1, `应落库至少一条建议（图谱模式），实际 ${recs.length}`);
+        // M5 已把“ML 不可用”升级为 fail-closed；本测试的目标是隔离验证 SSE/建议落库，
+        // 因而仅模拟进程外 ML HTTP 成功响应，绝不把产品降级为 ML 离线仍可外发。
+        const originalPredict = mlBridge65.predict;
+        mlBridge65.predict = async () => ({
+          prediction_json: JSON.stringify({ predictions: [], confidence_score: 0.9, ood_status: 'in_distribution' }),
+          shap_json: '[]', anomaly_flags_json: null, model_version: 's65-fixture',
+        });
+        try {
+          await emcSvc65.callExternalModel(tk.id, '自动测试', { forceProviderId: prov.id });
+          assert(stub.requestCount >= 1, '桩应至少被调用一次（SSE 链路联通）');
+          const recs = recRepo65.listRecommendationsByTask(tk.id);
+          assert(recs.length >= 1, `应落库至少一条建议（图谱模式），实际 ${recs.length}`);
+        } finally {
+          mlBridge65.predict = originalPredict;
+        }
       });
 
       await stub.close();
@@ -8135,6 +8147,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_registry'" },
       32: { drop: 'DROP TABLE IF EXISTS batch_lineage_events',
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_lineage_events'" },
+      35: { drop: 'DROP TABLE IF EXISTS ml_model_cards',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_model_cards'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');

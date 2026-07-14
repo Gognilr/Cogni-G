@@ -13,6 +13,13 @@ export interface IpcContext {
   /** W-33：返回当前登录用户，未登录时抛出 */
   currentUser(): CurrentUser;
   /**
+   * IPC 审计/工作流的唯一可信操作者来源。
+   *
+   * handler 不得使用渲染进程传入的 operatorName/ownerName 写审计或业务归属；
+   * 兼容参数只能作为展示备注，真实身份一律从当前主进程会话取得。
+   */
+  actor(): IpcActor;
+  /**
    * P0 越权修复：校验当前用户是否有权访问指定任务。
    * admin 放行；operator 仅可访问自己创建的任务（creator_name === display_name）。
    * 任务不存在时放行（交由下游返回 not-found，不在此泄露存在性）。
@@ -47,6 +54,16 @@ export interface CurrentUser {
   id: number;
   username: string;
   display_name: string;
+  role: 'admin' | 'operator';
+}
+
+/** 传递给服务层的最小操作者快照，避免服务层重新读取可变会话状态。 */
+export interface IpcActor {
+  userId: number;
+  username: string;
+  displayName: string;
+  /** 审计与既有服务使用的稳定展示名。 */
+  name: string;
   role: 'admin' | 'operator';
 }
 let _currentUser: CurrentUser | null = null;
@@ -169,6 +186,16 @@ export function createIpcContext(): IpcContext {
     currentUser(): CurrentUser {
       if (!_currentUser) throw new Error('未认证，请先登录');
       return _currentUser;
+    },
+    actor(): IpcActor {
+      if (!_currentUser) throw new Error('未认证，请先登录');
+      return {
+        userId: _currentUser.id,
+        username: _currentUser.username,
+        displayName: _currentUser.display_name,
+        name: _currentUser.display_name || _currentUser.username,
+        role: _currentUser.role,
+      };
     },
     assertTaskAccess(taskId: number): void {
       if (!_currentUser) throw new Error('未认证，请先登录');

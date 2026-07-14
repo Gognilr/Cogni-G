@@ -185,7 +185,7 @@ class TrainingEngine:
                 'ml_available': self._ml_available if self._ml_available is not None else self.check_ml_available(),
             }
 
-    def add_samples(self, samples: list) -> dict:
+    def add_samples(self, samples: list, training_run_id: str = None) -> dict:
         """追加 JSON 样本到数据池，异步触发训练"""
         if not samples:
             return {'ok': False, 'error': '样本列表为空'}
@@ -198,7 +198,14 @@ class TrainingEngine:
                 s = dict(s)
                 s['_recorded_at'] = now_iso
             stamped.append(s)
+        # M2：必须先取得训练槽位再写数据池。旧逻辑会在已有训练时先追加样本、随后
+        # _start_training_async 静默不启 worker，导致某个实验作业的数据无 run_id 收据可追溯。
         with self._lock:
+            if self._status == self.STATUS_TRAINING:
+                return {'ok': False, 'error': '已有训练进行中，未写入数据池；请稍后重试'}
+            self._status = self.STATUS_TRAINING
+            self._progress = 0
+            self._message = '准备训练数据…'
             # 按 _task_id 去重：带任务 ID 的样本覆盖池中同 ID 旧样本，使"从归档训练"幂等，
             # 避免重复点击导致同一归档任务样本不断累积、污染训练分布。
             # （Excel 样本无 _task_id，不参与去重，原样保留。）
@@ -213,7 +220,9 @@ class TrainingEngine:
             self._data_pool.extend(stamped)
             self._save_data_pool()
             count = len(self._data_pool)
-        self._start_training_async('json_samples')
+        t = threading.Thread(target=self._train_worker, args=('json_samples',),
+                             kwargs={'training_run_id': training_run_id}, daemon=True)
+        t.start()
         return {'ok': True, 'added': len(samples), 'total': count}
 
     def train_from_excel(self, file_path: str) -> dict:
@@ -749,7 +758,7 @@ class TrainingEngine:
         t = threading.Thread(target=self._train_worker, args=(source,), kwargs=kwargs, daemon=True)
         t.start()
 
-    def _train_worker(self, source: str, file_path: str = None):
+    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None):
         with self._lock:
             self._status = self.STATUS_TRAINING
             self._progress = 0
@@ -1644,6 +1653,8 @@ class TrainingEngine:
                     'chain_order': list(_chain_done) if (chained_targets_enabled and _chain_done) else [],
                     'validation_mode': validation_mode,
                     'interval_calibration': interval_calibration,
+                    # M2：由主进程发起的训练作业必须有不可伪造的关联键；无键的既有训练仍保持兼容。
+                    'training_run_id': training_run_id,
                 }
                 self._version_log.append(version_entry)
                 if len(self._version_log) > 20:
@@ -1673,6 +1684,17 @@ class TrainingEngine:
                     _snap_path = os.path.join(self.VERSION_SNAPSHOTS_DIR, f'{_vid}.json')
                     with open(_snap_path, 'w', encoding='utf-8') as _sf:
                         json.dump(_snap, _sf, ensure_ascii=False, indent=2)
+                    # M2：仅报告已经由本次 worker 实际写入的文件路径；不构造 model_version。
+                    _artifact_paths = {
+                        'model_meta': self.META_FILE,
+                        'scaler': self.SCALER_FILE,
+                        'ood_detector': self.OOD_DETECTOR_FILE if ood_detector is not None else None,
+                        'models': [self.MODEL_FILE_PREFIX + target + '.pkl' for target in models.keys()],
+                    }
+                    version_entry['snapshot_path'] = _snap_path
+                    version_entry['artifact_paths'] = _artifact_paths
+                    # version_log 已在上方写盘；制品路径是在快照成功落盘后才可作为收据发布，故二次落盘。
+                    self._save_version_log()
                 except Exception as _se:
                     print(f'[ML] P6-8 写快照文件失败（不影响训练）: {_se}')
 

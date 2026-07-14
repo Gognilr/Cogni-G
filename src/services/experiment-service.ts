@@ -4,6 +4,7 @@ import { WorkflowActor, workflowService } from './workflow-service';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 import { ReviewMode, resolveReviewMode } from './review-policy-service';
 import { createHash } from 'crypto';
+import { mlBridgeService } from './ml-bridge-service';
 
 export type ExperimentStatus = 'draft' | 'in_progress' | 'completed' | 'void';
 
@@ -143,7 +144,70 @@ export interface TrainingDatasetValidationReceipt {
   failure_reason?: string;
 }
 
-export interface ExperimentTrainingJob { id: number; staging_item_id: number; process_code: string; status: 'queued' | 'running' | 'validated' | 'failed'; dataset_snapshot_json: string; dataset_sha256: string; /** 仅 M3 在真实制品验证后写入；数据集验证永远为 null。 */ model_version: string | null; validation_json: string | null; created_at: string; }
+export interface ExperimentTrainingJob {
+  id: number; staging_item_id: number; process_code: string; status: 'queued' | 'running' | 'validated' | 'failed';
+  dataset_snapshot_json: string; dataset_sha256: string;
+  /** 仅 M3 在真实制品验证后写入；M2 绝不把 ML 服务内部编号伪装成 model_version。 */ model_version: string | null;
+  validation_json: string | null; training_config_json: string | null; training_run_id: string | null;
+  execution_status: 'not_started' | 'running' | 'succeeded' | 'failed';
+  training_log_json: string | null; training_metrics_json: string | null; artifact_paths_json: string | null;
+  failure_reason: string | null; started_at: string | null; finished_at: string | null; created_at: string;
+}
+
+export interface ExperimentTrainingConfig {
+  feature_field_codes: string[];
+  target_field_codes: string[];
+  model_type?: string;
+}
+
+interface DatasetMeasurement { sample_id?: unknown; field_code?: unknown; value_number?: unknown; }
+
+function trainingFieldCodes(value: unknown, name: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error(`${name} 至少需要一个字段`);
+  const codes = value.map(item => String(item || '').trim());
+  if (codes.some(code => !/^[A-Za-z][A-Za-z0-9_]*$/.test(code))) throw new Error(`${name} 包含不合法 field_code`);
+  if (new Set(codes).size !== codes.length) throw new Error(`${name} 不允许重复字段`);
+  return codes;
+}
+
+function parseTrainingConfig(raw: unknown): Required<ExperimentTrainingConfig> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('训练配置不合法');
+  const input = raw as Record<string, unknown>;
+  const feature = trainingFieldCodes(input.feature_field_codes, 'feature_field_codes');
+  const target = trainingFieldCodes(input.target_field_codes, 'target_field_codes');
+  if (feature.some(code => target.includes(code))) throw new Error('特征字段与目标字段不得重叠');
+  const modelType = input.model_type == null ? 'xgboost' : String(input.model_type).trim();
+  if (!['xgboost', 'random_forest', 'lightgbm', 'pls'].includes(modelType)) throw new Error('model_type 不合法');
+  return { feature_field_codes: feature, target_field_codes: target, model_type: modelType };
+}
+
+/** 将同一样品的已复核测量折叠为一条 ML 样本；缺任一显式字段即拒绝，不猜测特征/目标。 */
+function buildTrainingSamples(snapshotJson: string, config: Required<ExperimentTrainingConfig>): Record<string, unknown>[] {
+  let snapshot: { measurements?: DatasetMeasurement[] };
+  try { snapshot = JSON.parse(snapshotJson) as { measurements?: DatasetMeasurement[] }; }
+  catch { throw new Error('训练集快照不是合法 JSON'); }
+  if (!Array.isArray(snapshot.measurements)) throw new Error('训练集快照缺少 measurements');
+  const required = [...config.feature_field_codes, ...config.target_field_codes];
+  const rows = new Map<string, Record<string, number>>();
+  for (const measurement of snapshot.measurements) {
+    const field = String(measurement?.field_code || '').trim();
+    const value = Number(measurement?.value_number);
+    if (!required.includes(field) || !Number.isFinite(value)) continue;
+    const rawSampleId = measurement?.sample_id;
+    const key = rawSampleId == null ? '__experiment_level__' : String(rawSampleId);
+    const row = rows.get(key) || {};
+    if (Object.prototype.hasOwnProperty.call(row, field)) throw new Error(`样品 ${key} 的字段 ${field} 存在重复测量，必须先消歧后训练`);
+    row[field] = value;
+    rows.set(key, row);
+  }
+  const samples: Record<string, unknown>[] = [];
+  for (const [sampleId, row] of rows) {
+    if (!required.every(code => Number.isFinite(row[code]))) continue;
+    samples.push({ ...row, _experiment_sample_id: sampleId });
+  }
+  if (samples.length === 0) throw new Error('没有同时具备所选特征和目标的已复核样品，训练已阻断');
+  return samples;
+}
 
 function idOf(value: unknown, name: string): number {
   const id = parseInt(String(value), 10);
@@ -478,7 +542,7 @@ export class ExperimentService {
     const existing = db.prepare('SELECT * FROM training_staging_items WHERE candidate_id=?').get(candidateId) as TrainingStagingItem | undefined;
     if (existing) return existing;
     const experiment = this.require(candidate.experiment_id);
-    const measurements = db.prepare(`SELECT id, field_code, value_number, unit, method_code, method_version, instrument_code, measured_at, review_mode, reviewed_at
+    const measurements = db.prepare(`SELECT id, sample_id, field_code, value_number, unit, method_code, method_version, instrument_code, measured_at, review_mode, reviewed_at
       FROM experiment_measurements WHERE experiment_id=? AND status='valid' AND reviewed_at IS NOT NULL AND value_number IS NOT NULL ORDER BY id`).all(experiment.id);
     if (!measurements.length) throw new Error('校准候选没有已复核的数值测量，不能创建训练快照');
     const snapshot = JSON.stringify({ schema_version: 1, experiment_id: experiment.id, candidate_id: candidate.id, process_code: experiment.process_code, measurements });
@@ -542,6 +606,103 @@ export class ExperimentService {
                                WHERE id=? AND status='queued'`).run(JSON.stringify(receipt), job.id);
     if (result.changes !== 1) throw new Error('训练作业状态已被并发修改');
     // 不消耗 staging：数据集验证不等于训练。只有 M2 的真实训练适配器可以消费它。
+    return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
+  }
+
+  /**
+   * M2：把已验证的实验快照映射为明确 schema 后提交既有 ML /set_schema + /train。
+   * ML 是异步训练，本方法只在服务确认受理后置为 running；终态必须经 syncTrainingJob
+   * 读取同一 training_run_id 的真实版本收据后才能标记完成/消费 staging。
+   */
+  async startTrainingJob(jobIdRaw: unknown, rawConfig: unknown, actor: WorkflowActor): Promise<ExperimentTrainingJob> {
+    const jobId = idOf(jobIdRaw, 'jobId');
+    const config = parseTrainingConfig(rawConfig);
+    const db = getDatabase();
+    const job = db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(jobId) as ExperimentTrainingJob | undefined;
+    if (!job) throw new Error('训练作业不存在');
+    if (job.status !== 'validated') throw new Error(`仅已验证的数据集可启动真实训练，当前状态为 ${job.status}`);
+    const sha = createHash('sha256').update(job.dataset_snapshot_json).digest('hex');
+    if (sha !== job.dataset_sha256) throw new Error('训练集快照 Hash 不匹配，已阻断训练');
+    const samples = buildTrainingSamples(job.dataset_snapshot_json, config);
+    const trainingRunId = `experiment-training-${job.id}-${Date.now()}`;
+    const now = new Date().toISOString();
+    const startLog = [{ at: now, event: 'submitted', actor: actor.name, sample_count: samples.length, dataset_sha256: sha }];
+    const claimed = db.prepare(`UPDATE experiment_training_jobs
+      SET status='running', execution_status='running', started_at=datetime('now'), finished_at=NULL, model_version=NULL,
+          training_config_json=?, training_run_id=?, training_log_json=?, training_metrics_json=NULL,
+          artifact_paths_json=NULL, failure_reason=NULL
+      WHERE id=? AND status='validated'`).run(JSON.stringify(config), trainingRunId, JSON.stringify(startLog), job.id);
+    if (claimed.changes !== 1) throw new Error('训练作业状态已被并发修改');
+    try {
+      const schemaResult = await mlBridgeService.setSchema(
+        config.feature_field_codes, config.target_field_codes, undefined, config.model_type, undefined, undefined, job.process_code,
+      );
+      if (!schemaResult?.ok) throw new Error(schemaResult?.error || 'ML Schema 设置失败');
+      const result = await mlBridgeService.trainFromSamples(samples, job.process_code, trainingRunId);
+      if (!result?.ok) throw new Error(result?.error || 'ML 服务拒绝训练请求');
+      db.prepare(`UPDATE experiment_training_jobs SET training_log_json=? WHERE id=? AND status='running'`).run(
+        JSON.stringify([...startLog, { at: new Date().toISOString(), event: 'ml_accepted', added: result.added ?? null, total: result.total ?? null }]), job.id,
+      );
+    } catch (e) {
+      const reason = (e as Error).message || '训练提交失败';
+      db.prepare(`UPDATE experiment_training_jobs
+        SET status='failed', execution_status='failed', finished_at=datetime('now'), failure_reason=?,
+            training_log_json=?, model_version=NULL
+        WHERE id=? AND status='running'`).run(reason, JSON.stringify([...startLog, { at: new Date().toISOString(), event: 'submission_failed', reason }]), job.id);
+      throw new Error(reason);
+    }
+    return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
+  }
+
+  /** M2：轮询真实 ML 状态并以 training_run_id 关联版本日志；找不到收据时绝不虚报成功。 */
+  async syncTrainingJob(jobIdRaw: unknown, actor: WorkflowActor): Promise<ExperimentTrainingJob> {
+    const jobId = idOf(jobIdRaw, 'jobId'); const db = getDatabase();
+    const job = db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(jobId) as ExperimentTrainingJob | undefined;
+    if (!job) throw new Error('训练作业不存在');
+    if (job.status !== 'running') return job;
+    const logs = (() => { try { const parsed = JSON.parse(job.training_log_json || '[]'); return Array.isArray(parsed) ? parsed : []; } catch { return []; } })();
+    let status: Awaited<ReturnType<typeof mlBridgeService.getTrainStatus>>;
+    try { status = await mlBridgeService.getTrainStatus(job.process_code); }
+    catch (e) {
+      const reason = `ML 状态读取失败: ${(e as Error).message}`;
+      db.prepare('UPDATE experiment_training_jobs SET training_log_json=? WHERE id=? AND status=\'running\'').run(JSON.stringify([...logs, { at: new Date().toISOString(), event: 'status_unavailable', reason }]), job.id);
+      throw new Error(reason);
+    }
+    const statusLog = [...logs, { at: new Date().toISOString(), event: 'status', status: status.status, progress: status.progress, message: status.message }];
+    if (status.status === 'failed') {
+      const reason = status.message || 'ML 训练失败';
+      db.prepare(`UPDATE experiment_training_jobs SET status='failed', execution_status='failed', finished_at=datetime('now'), failure_reason=?,
+        training_log_json=?, training_metrics_json=?, model_version=NULL WHERE id=? AND status='running'`).run(reason, JSON.stringify(statusLog), JSON.stringify(status.metrics || {}), job.id);
+    } else if (status.status === 'done') {
+      const versions = await mlBridgeService.trainingVersions(job.process_code);
+      const version = versions.versions.find(item => item.training_run_id === job.training_run_id);
+      if (!version) {
+        const reason = 'ML 训练已结束，但未找到同一 training_run_id 的版本收据，禁止宣告成功';
+        db.prepare(`UPDATE experiment_training_jobs SET status='failed', execution_status='failed', finished_at=datetime('now'), failure_reason=?,
+          training_log_json=?, training_metrics_json=?, model_version=NULL WHERE id=? AND status='running'`).run(reason, JSON.stringify([...statusLog, { at: new Date().toISOString(), event: 'receipt_missing', reason }]), JSON.stringify(status.metrics || {}), job.id);
+      } else if (!version.artifact_paths || !version.snapshot_path) {
+        const reason = 'ML 版本收据缺少真实制品路径，禁止宣告成功';
+        db.prepare(`UPDATE experiment_training_jobs SET status='failed', execution_status='failed', finished_at=datetime('now'), failure_reason=?,
+          training_log_json=?, training_metrics_json=?, model_version=NULL WHERE id=? AND status='running'`).run(reason, JSON.stringify([...statusLog, { at: new Date().toISOString(), event: 'artifact_receipt_missing', reason }]), JSON.stringify(status.metrics || {}), job.id);
+      } else {
+        const tx = db.transaction(() => {
+          const done = db.prepare(`UPDATE experiment_training_jobs SET status='validated', execution_status='succeeded', finished_at=datetime('now'), failure_reason=NULL,
+            training_log_json=?, training_metrics_json=?, artifact_paths_json=?, model_version=NULL
+            WHERE id=? AND status='running'`).run(
+            JSON.stringify([...statusLog, { at: new Date().toISOString(), event: 'completed', version_id: version.version_id }]),
+            JSON.stringify({ status: status.metrics || {}, version }),
+            JSON.stringify({ snapshot_path: version.snapshot_path, artifact_paths: version.artifact_paths }), job.id,
+          );
+          if (done.changes !== 1) throw new Error('训练作业状态已被并发修改');
+          const consumed = db.prepare(`UPDATE training_staging_items SET status='consumed', consumed_at=datetime('now')
+            WHERE id=? AND status='ready'`).run(job.staging_item_id);
+          if (consumed.changes !== 1) throw new Error('训练暂存项状态已被并发修改');
+        });
+        tx();
+      }
+    } else {
+      db.prepare('UPDATE experiment_training_jobs SET training_log_json=?, training_metrics_json=? WHERE id=? AND status=\'running\'').run(JSON.stringify(statusLog), JSON.stringify(status.metrics || {}), job.id);
+    }
     return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
   }
 

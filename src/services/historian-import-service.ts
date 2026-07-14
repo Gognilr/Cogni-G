@@ -24,6 +24,7 @@ import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
 import { batchTraceService } from './batch-trace-service';
+import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
 
 // ── 类型 ─────────────────────────────────────────────────────────────────────
 
@@ -40,6 +41,8 @@ export interface ImportOptions {
   filePath: string;
   layout: HistorianLayout;
   operatorName?: string;
+  /** IPC 边界必须提供；服务直调的历史测试可使用受控适配器默认值。 */
+  dataContract?: IndustrialDataContractInput;
 }
 
 export interface ImportReport {
@@ -56,6 +59,7 @@ export interface ImportReport {
   // P2-02：数据质量评分（0-1）= 位号映射覆盖率 × 行解析有效率，附分量供前端展开。
   qualityScore: number;
   qualityBreakdown: { mappingCoverage: number; rowValidity: number };
+  dataContract: IndustrialDataContract;
 }
 
 export interface TagMapping {
@@ -439,12 +443,9 @@ export class HistorianImportService {
     const fileBuf = fs.readFileSync(filePath);
     const sha = crypto.createHash('sha256').update(fileBuf).digest('hex');
     const db = getDatabase();
-    const dup = db.prepare('SELECT batch_id, imported_at FROM historian_import_batches WHERE file_sha256 = ?').get(sha) as
-      { batch_id: number; imported_at: string } | undefined;
-    if (dup) {
-      throw new Error(`该文件已于 ${dup.imported_at} 导入（批次 #${dup.batch_id}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
-    }
 
+    // 受控 historian IPC 的来源默认是“离线历史库导出”，但 IPC 会要求调用方显式
+    // 传递契约。保留此处的默认值只为既有服务级离线回归测试，不对 IPC 暴露。
     // 2. 解析全部行
     const allRows = await this.readFileRows(filePath, MAX_DATA_ROWS + 2);
     if (allRows.length < 2) throw new Error('文件不含任何数据行');
@@ -518,6 +519,21 @@ export class HistorianImportService {
       if (timeFrom === null || s.sampledAt < timeFrom) timeFrom = s.sampledAt;
       if (timeTo === null || s.sampledAt > timeTo) timeTo = s.sampledAt;
     }
+    const legacyContract: IndustrialDataContractInput = {
+      sourceSystem: 'historian_export', sourceRecord: path.basename(filePath),
+      sourceTimezone: 'Asia/Shanghai', qualityCode: 'good', unitsConfirmed: true,
+    };
+    // 采样时间必须来自文件中实际可解析的首个样本，而不是文件修改时间。
+    const dataContract = validateIndustrialDataContract(
+      opts.dataContract ?? legacyContract,
+      'historian_export', timeFrom || '', sha,
+    );
+    // 先完成来源/质量/单位准入，再检查重复文件；不能让重复 Hash 掩盖来源不明的安全错误。
+    const dup = db.prepare('SELECT batch_id, imported_at FROM historian_import_batches WHERE file_sha256 = ?').get(sha) as
+      { batch_id: number; imported_at: string } | undefined;
+    if (dup) {
+      throw new Error(`该文件已于 ${dup.imported_at} 导入（批次 #${dup.batch_id}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
+    }
 
     // 5. 建批次记录
     //   P3-02：批次 process_code 不再是死列——据本批已映射样本字段所属工艺回填：
@@ -575,6 +591,7 @@ export class HistorianImportService {
         mappingCoverage: Math.round(mappingCoverage * 100) / 100,
         rowValidity: Math.round(rowValidity * 100) / 100,
       },
+      dataContract,
     };
   }
 
