@@ -17,6 +17,8 @@ import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
+import { executePolicy } from '../ipc-policy';
+import { z } from 'zod';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerScaleupHandlers(_ctx: IpcContext): void {
@@ -147,37 +149,21 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B1：新建放大项目（写，需 scaleup.edit） */
   ipcMain.handle('scaleup:createProject', (_event, params: unknown, token?: string) => {
-    const licErr = requireScaleupLicense();
-    if (licErr) return licErr;
-    const authErr = requireScaleupToken(token);
-    if (authErr) return authErr;
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    try {
-      return ipcOk(scaleupService.createProject(params as { name?: string; description?: string | null; status?: string }));
-    } catch (e) {
-      return ipcErr('CREATE_FAILED', (e as Error).message);
-    }
+    // 保留本 registrar 的显式许可证→token 顺序，兼容既有安全审计；executePolicy 作为统一第二道入口。
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const authErr = requireScaleupToken(token); if (authErr) return authErr;
+    return executePolicy(_ctx, 'scaleup:createProject', token, params,
+      z.object({ name: z.string().trim().min(1).optional(), description: z.string().nullable().optional(), status: z.string().optional() }).passthrough(),
+      data => scaleupService.createProject(data), { licenseGuard: () => { const err = requireScaleupLicense(); if (err) throw Object.assign(new Error(err.errorMsg), { errorCode: err.errorCode }); } });
   });
 
   /** B1：新建/更新三级档案（写，需 scaleup.edit） */
   ipcMain.handle('scaleup:upsertLevel', (_event, params: unknown, token?: string) => {
-    const licErr = requireScaleupLicense();
-    if (licErr) return licErr;
-    const authErr = requireScaleupToken(token);
-    if (authErr) return authErr;
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    try {
-      return ipcOk(scaleupService.upsertLevel(params as {
-        project_id?: number;
-        level?: string;
-        process_code?: string | null;
-        scale_basis?: unknown;
-        scale_basis_json?: unknown;
-        dataset_note?: string | null;
-      }));
-    } catch (e) {
-      return ipcErr('UPSERT_FAILED', (e as Error).message);
-    }
+    const licErr = requireScaleupLicense(); if (licErr) return licErr;
+    const authErr = requireScaleupToken(token); if (authErr) return authErr;
+    return executePolicy(_ctx, 'scaleup:upsertLevel', token, params,
+      z.object({ project_id: z.number().int().positive(), level: z.string().trim().min(1), process_code: z.string().nullable().optional(), scale_basis: z.unknown().optional(), scale_basis_json: z.unknown().optional(), dataset_note: z.string().nullable().optional() }).passthrough(),
+      data => scaleupService.upsertLevel(data), { licenseGuard: () => { const err = requireScaleupLicense(); if (err) throw Object.assign(new Error(err.errorMsg), { errorCode: err.errorCode }); } });
   });
 
   /** F7：仅无事实的 active 草稿物理删除；已有事实自动转归档。 */
@@ -236,6 +222,10 @@ export function registerScaleupHandlers(_ctx: IpcContext): void {
 
   /** B2：执行放大推演（写 scaleup_runs，✔ scaleup.edit） */
   ipcMain.handle('scaleup:run', async (_event, params: unknown, token?: string) => {
+    const policyResult = await executePolicy(_ctx, 'scaleup:run', token, params,
+      z.object({ project_id: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]), from_level: z.string().trim().min(1), to_level: z.string().trim().min(1), operating_point: z.record(z.unknown()).optional(), basis_task_id: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]).nullable().optional() }),
+      async () => true, { licenseGuard: () => { const err = requireScaleupLicense(); if (err) throw Object.assign(new Error(err.errorMsg), { errorCode: err.errorCode }); } });
+    if (!policyResult.ok) return policyResult;
     const licErr = requireScaleupLicense();
     if (licErr) return licErr;
     const authErr = requireScaleupToken(token);

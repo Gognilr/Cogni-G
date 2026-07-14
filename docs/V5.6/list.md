@@ -63,10 +63,10 @@
 | P2 | ✅ 2026-07-13 · Codex | 🔴 **放大风险与介质安全纠偏**：`failure_probability` 改为未校准风险指数；退出概率型收益公式；温度统一到 °C 后再比较闪点/自燃点；介质限定到设备关联边 | scaleup service/page/report/i18n | P0 | 3 |
 | P3 | ✅ 2026-07-13 · Codex | **放大档案、基准任务与历史报告稳定化**：编辑预填旧值；基准任务必须同工艺且达到数据完整状态；报告读取 run 固化快照而非当前图谱/档案 | scaleup service/page/report | P1 | 3 |
 | P4 | ✅ 2026-07-13 · Codex | 🔴 **DOE 目标硬阻断与轮次语义修复**：objective 不在训练目标时阻断；排除历史已建议/已完成点；增加 cancel；收敛依据只消费合法 EI，完成后 stop hint 不消失 | DOE service/GPBO/IPC/UI/tests | P0 | 3 |
-| P5 | 🔄 Codex | **DOE 战役级因子设计**：允许选择连续/离散/分类因子、冻结范围/单位/约束；支持随机 LHS、重复/中心点/随机运行顺序；不再默认把全部 process 字段当因子 | v25 / DOE service/page | P1 | 5 |
+| P5 | ✅ 2026-07-14 · Codex | **DOE 战役级因子设计**：允许选择连续/离散/分类因子、冻结范围/单位/约束；支持随机 LHS、重复/中心点/随机运行顺序；不再默认把全部 process 字段当因子 | v25 / DOE service/page | P1 | 5 |
 | P6 | ✅ 2026-07-13 · Codex | 🔴 **实验结果到模型的显式学习链**：已复核 measurement → 校准候选 → 专家确认 → staging pool → 显式训练 → 新模型版本；严禁回录即自动训练 | experiment/closed-loop/training/ML | P0 | 5 |
 | P7 | ✅ 2026-07-13 · Codex | **实验复核、候选和工作流 UI 闭环**：开放已有 review/candidate/workflow 能力；自复核与独立复核分开展示；DOE/scaleup 实测必须选择真实 measurement 或标记人工录入来源 | experiment service/IPC/preload/DOE/scaleup page | P1 | 4 |
-| P8 | 🔄 Codex | **轻量受控实验与样品流转**：方案正文快照、接受标准、偏差、方法版本、仪器校准状态、试剂批号、样品数量/位置/分样/合样/作废事件；不扩成完整 LIMS | v25 / experiment services/shared Drawer | P1 | 5 |
+| P8 | ✅ 2026-07-14 · Codex | **轻量受控实验与样品流转**：方案正文快照、接受标准、偏差、方法版本、仪器校准状态、试剂批号、样品数量/位置/分样/合样/作废事件；不扩成完整 LIMS | v25 / experiment services/shared Drawer | P1 | 5 |
 
 ### 波次 R · 复现、报告与知识证据
 
@@ -74,8 +74,8 @@
 |---|---|---|---|---|---:|
 | R1 | ✅ 2026-07-13 · Codex | 🔴 **Run Manifest 从 Hash 收据升级为内容快照**：保存规范化 input/context/model/graph/rule/unit/settings payload 与内容 Hash；敏感原值按现有本地加密策略保护 | v24 / run-manifest service | P0 | 4 |
 | R2 | ✅ 2026-07-13 · Codex | **派生重放与差异比较**：历史 run 只读；“复制为新草稿”写 `source_manifest_id`；支持 payload 差异、模型/规则/图谱版本差异，不覆盖历史 | manifest IPC/preload + DOE/scaleup/What-if UI | P1 | 3 |
-| R3 | 🔄 2026-07-13 · Codex | **统一报告注册表与安全导出**：登记报告类型、实体、manifest、生成者、内容 Hash、状态；PDF/Word 禁止任意外部资源和任意导航；Word 逐步退出 HTML `.doc` | v26 / report service/system IPC | P1 | 4 |
-| R4 | ⬜ | **SOP 修订、MOC 经济影响与谱系事件补齐**：开放 SOP 编辑/派生版本 UI；MOC 计算真实经济影响；批次谱系增加成品、返工、拆分、合并、包装和报废事件 | SOP/MOC/genealogy services/pages | P1 | 4 |
+| R3 | ✅ 2026-07-14 · Codex | **统一报告注册表与安全导出**：登记报告类型、实体、manifest、生成者、内容 Hash、状态；PDF/Word 禁止任意外部资源和任意导航；Word 逐步退出 HTML `.doc` | v26 / report service/system IPC | P1 | 4 |
+| R4 | ✅ 2026-07-14 · Codex | **SOP 修订、MOC 经济影响与谱系事件补齐**：开放 SOP 编辑/派生版本 UI；MOC 计算真实经济影响；批次谱系增加成品、返工、拆分、合并、包装和报废事件 | SOP/MOC/genealogy services/pages | P1 | 4 |
 
 ### 波次 A · 算法、业务口径与上下文正确性
 
@@ -83,18 +83,18 @@
 |---|---|---|---|---|---:|
 | A1 | ✅ 2026-07-13 · Codex | 🔴 **漂移与可信度科学命名**：单点 z 距离不得称 PSI；实现窗口 PSI 或明确“标准化新颖度”；D4 不再称物理一致性，D5 不再称局部反馈密度，除非按定义重做 | ML predict/training/monitor/i18n | P0 | 3 |
 | A2 | ✅ 2026-07-13 · Codex | **Buckingham π 语义纠偏**：现有 `(x-mean)/scale` 改名为标准化无量纲脱敏；若保留 Buckingham 名称，必须用量纲矩阵零空间生成 π 群并验证维度 | desensitization/scaleup/unit dimension | P1 | 3 |
-| A3 | 🔄 2026-07-13 · Codex | **经济计算完整性硬门**：核心价格、货币、单位或换算缺失时不得输出正式毛利；草稿估算显著标注缺项；advanced license 在主进程强制 | economic service/econ IPC/page/report | P1 | 2.5 |
-| A4 | 🔄 2026-07-13 · Codex | **工艺上下文隔离**：因果拓扑按 process_code 过滤；禁用 lag 配置不进入六层包；What-if coefficient fallback 的 OOD 状态改为 unknown | task-context builder/repository/whatif | P1 | 2.5 |
-| A5 | ⬜ | **启发式模块口径统一**：HAZOP 风险排序、诊断相对怀疑度、局部 Morris/Sobol 和机理检查统一标明适用范围、证据等级和不可替代人工结论 | HAZOP/diagnosis/scaleup/UI/report | P1 | 3 |
+| A3 | ✅ 2026-07-14 · Codex | **经济计算完整性硬门**：核心价格、货币、单位或换算缺失时不得输出正式毛利；草稿估算显著标注缺项；advanced license 在主进程强制 | economic service/econ IPC/page/report | P1 | 2.5 |
+| A4 | ✅ 2026-07-14 · Codex | **工艺上下文隔离**：因果拓扑按 process_code 过滤；禁用 lag 配置不进入六层包；What-if coefficient fallback 的 OOD 状态改为 unknown | task-context builder/repository/whatif | P1 | 2.5 |
+| A5 | 🔄 Codex | **启发式模块口径统一**：HAZOP 风险排序、诊断相对怀疑度、局部 Morris/Sobol 和机理检查统一标明适用范围、证据等级和不可替代人工结论 | HAZOP/diagnosis/scaleup/UI/report | P1 | 3 |
 
 ### 波次 G · IPC、前端架构与产品体验
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| G1 | 🔄 Codex | **声明式 IPC 策略与统一校验**：为高风险/实体写操作声明 auth、step-up、license、entity guard 和 audit；统一 Zod 输入与 `ipcOk/ipcErr` 输出 | IPC policy/context/registrars | P1 | 4 |
-| G2 | ⬜ | **巨石页面拆分第二刀**：优先拆 scaleup、DOE、process-graph、task-data-editor 的 API adapter/view/state；保持 Vanilla JS 和现有路由 | renderer pages/shared modules | P1 | 5 |
-| G3 | ⬜ | **事件委托与 CSP 收紧**：继续移除内联事件/拼接参数；动态内容统一 escapeHtml/gwOnArg；收紧 `unsafe-inline`，补 report hidden window CSP/navigation | renderer/index/report window/design lint | P1 | 4 |
-| G4 | ⬜ | **加载与计算性能治理**：页面脚本按路由延迟初始化；重计算移入 worker/ML 侧车；建立大数据 seed、慢查询、DOM 和内存基线 | app/page loaders/services/perf scripts | P2 | 3 |
+| G1 | ✅ Codex | **声明式 IPC 策略与统一校验**：为高风险/实体写操作声明 auth、step-up、license、entity guard 和 audit；统一 Zod 输入与 `ipcOk/ipcErr` 输出 | IPC policy/context/registrars | P1 | 4 |
+| G2 | ✅ Codex | **巨石页面拆分第二刀**：优先拆 scaleup、DOE、process-graph、task-data-editor 的 API adapter/view/state；保持 Vanilla JS 和现有路由 | renderer pages/shared modules | P1 | 5 |
+| G3 | ✅ 2026-07-14 · Codex | **事件委托与 CSP 收紧**：继续移除内联事件/拼接参数；动态内容统一 escapeHtml/gwOnArg；收紧 `unsafe-inline`，补 report hidden window CSP/navigation | renderer/index/report window/design lint | P1 | 4 |
+| G4 | ✅ 2026-07-14 · Codex | **加载与计算性能治理**：页面脚本按路由延迟初始化；重计算移入 worker/ML 侧车；建立大数据 seed、慢查询、DOM 和内存基线 | app/page loaders/services/perf scripts | P2 | 3 |
 
 ### 波次 Q · 验收与正式版本发布
 
@@ -144,5 +144,7 @@
 - 2026-07-13 · F6 · Codex · 备份恢复改为三资产 staging 事务：主库、archive.db、ML bundle 均先解密、checksum/manifest/SQLite integrity 校验，再关闭连接统一改名交换；任一准备、交换或复开验证失败即恢复 rollback set，并返回逐资产状态。新备份即使无模型也写入空 ML manifest，旧缺件备份拒绝部分恢复；移除可绕开整套事务的 ML 直接恢复入口 · `npm run build`、`npm test` 864/0/17 通过。
 - 2026-07-13 · F7 · Codex · 放大项目删除改为证据感知：只允许无事实的 `active` 草稿物理删除；存在 run、manifest、关联实验或 workflow log 时，删除请求在同一事务中转 `archived` 并写 `archive_evidence_preserved` 工作流日志，三级档案和 run 均保留。实验既有 `void` 状态机、manifest 既有只读孤儿扫描保持不自动删除；页面改为“归档或删除草稿”并明确行为 · `npm run build`、`npm test` 864/0/17 通过。
 - 2026-07-13 · A2 · Codex · 将 `(x-mean)/scale` 外发脱敏明确命名为“标准化无量纲映射”，移除 UI/日志中的 Buckingham π 声称；保留历史 `buckingham_pi` / `BUCKINGHAM_PI` 枚举和旧映射读取，仅作兼容标识，避免误称单变量标准化为 π 群。真正的放大相似性量纲判定仍保留在 `field_type_dimensions` 路径 · 定向源码核查通过，待本波共享改动收口后统一 verify。
+- 2026-07-14 · A3 · Codex · 经济核算新增 `complete/draft_incomplete` 与 `missing_inputs` 契约；缺账套、价格或单位换算时仅输出显式草稿估算，正式快照硬阻断，页面醒目标记不可作为正式毛利 · `npm run build`、`npm test` 866/0/17 通过。
+- 2026-07-14 · A4 · Codex · 六层包因果拓扑按任务 `process_code` 隔离，禁用 lag 配置不进入包，系数回退明确 `oodState='unknown'`；SQLite 0/1 与 Repository boolean 两种 enabled 表示均兼容 · `npm run build`、`npm test` 866/0/17 通过。
 - 2026-07-13 · A1 · Codex · 单点相对训练分布的 z 距离统一改为 `standardized_novelty`，预测、独立监控、驾驶舱、补采样提示和双语 UI 均不再称 PSI；历史预测只读兼容后也按新颖度显示。TrustScore D4 更名为“训练域一致性”，D5 更名为“样本支持度”，并明确当前实现分别是训练分布距离与 OOD/样本量代理，不伪称物理一致性或闭环反馈密度 · `node test/v56-a1-scientific-naming-static.js`、`python -m py_compile ml/engines/predict.py ml/engines/training.py`、`npm run build`、`npm run i18n:check`、`npm run design:lint` 通过。
 - 2026-07-13 · R2 · Codex · What-if 重放改为派生式：来源 manifest 必须存在、具备内容快照且 hash 完整，缺 payload 的历史记录明确拒绝“不可完整重放”；重放重新计算并创建新的 `whatif_runs` 与 manifest，写入 `source_manifest_id`，旧运行和签封证据不覆盖。新增受 `econ.edit` token 保护的 IPC/preload 与经济中心入口 · `node test/v56-r2-derived-replay-static.js`、`npm run build`、`git diff --check` 通过。

@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-07-10T10:24:09.696Z",
-  "user_data": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\gzt_perf_1783679049695",
+  "generated_at": "2026-07-14T00:41:53.244Z",
+  "user_data": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\gzt_perf_1783989713243",
   "environment": {
     "platform": "win32",
     "release": "10.0.26200",
@@ -11,10 +11,10 @@
     "electron": "28.3.3"
   },
   "startup": {
-    "launch_to_first_window_ms": 924,
-    "auth_init_form_ms": 451,
-    "init_submit_to_main_ms": 4072,
-    "launch_to_main_ready_ms": 6037
+    "launch_to_first_window_ms": 2242,
+    "auth_init_form_ms": 422,
+    "init_submit_to_main_ms": 4078,
+    "launch_to_main_ready_ms": 7368
   },
   "metrics": [
     {
@@ -22,7 +22,7 @@
       "label": "首次打开首页",
       "kind": "route",
       "status": "ok",
-      "duration_ms": 31,
+      "duration_ms": 33,
       "note": "",
       "dom": {
         "active": true,
@@ -36,7 +36,7 @@
       "label": "首次进入图谱",
       "kind": "route",
       "status": "ok",
-      "duration_ms": 731,
+      "duration_ms": 824,
       "note": "",
       "dom": {
         "active": true,
@@ -50,7 +50,7 @@
       "label": "首次进入 ML 监控",
       "kind": "route",
       "status": "ok",
-      "duration_ms": 41,
+      "duration_ms": 40,
       "note": "",
       "dom": {
         "active": true,
@@ -64,12 +64,12 @@
       "label": "首次进入经济中心",
       "kind": "route",
       "status": "ok",
-      "duration_ms": 19,
+      "duration_ms": 21,
       "note": "",
       "dom": {
         "active": true,
         "textLength": 86,
-        "nodeCount": 25,
+        "nodeCount": 29,
         "hasX6": false
       }
     },
@@ -78,7 +78,7 @@
       "label": "经济中心核算 API",
       "kind": "api",
       "status": "ok",
-      "duration_ms": 4,
+      "duration_ms": 5,
       "details": {
         "taskId": 2,
         "createdForBaseline": true,
@@ -91,12 +91,12 @@
       "label": "首次打开 DOE 列表",
       "kind": "route",
       "status": "ok",
-      "duration_ms": 34,
+      "duration_ms": 63,
       "note": "",
       "dom": {
         "active": true,
-        "textLength": 61,
-        "nodeCount": 31,
+        "textLength": 401,
+        "nodeCount": 123,
         "hasX6": false
       }
     },
@@ -105,10 +105,10 @@
       "label": "DOE 列表 API",
       "kind": "api",
       "status": "ok",
-      "duration_ms": 2,
+      "duration_ms": 3,
       "details": {
-        "count": 0,
-        "inner_ms": 0
+        "count": 1,
+        "inner_ms": 1
       }
     },
     {
@@ -116,12 +116,12 @@
       "label": "首次打开放大项目页",
       "kind": "route",
       "status": "ok",
-      "duration_ms": 29,
+      "duration_ms": 48,
       "note": "",
       "dom": {
         "active": true,
-        "textLength": 56,
-        "nodeCount": 27,
+        "textLength": 492,
+        "nodeCount": 138,
         "hasX6": false
       }
     },
@@ -130,12 +130,12 @@
       "label": "放大项目列表/摘要 API",
       "kind": "api",
       "status": "ok",
-      "duration_ms": 2,
+      "duration_ms": 5,
       "details": {
-        "count": 0,
-        "firstProjectId": null,
-        "summaryOk": false,
-        "inner_ms": 0
+        "count": 1,
+        "firstProjectId": 1,
+        "summaryOk": true,
+        "inner_ms": 2
       }
     }
   ],

@@ -2,6 +2,7 @@ import { getDatabase } from '../main/database';
 import { nextBusinessCode } from './business-code-service';
 import { settingsRepository } from '../repositories/settings-repository';
 import { stableContentSha256, WorkflowActor, workflowService } from './workflow-service';
+import { EvidenceEnvelope, heuristicEvidence } from './evidence-contract';
 
 // ── V5.0 V5-1 · HAZOP 辅助分析 ─────────────────────────────────────────────
 // 定位：选装置区 → 按图谱/规则自动生成 HAZOP 分析底稿（节点×参数×引导词矩阵），
@@ -23,6 +24,7 @@ export interface HazopStudy {
   approved_by_name?: string | null;
   approved_at?: string | null;
   content_sha256?: string | null;
+  evidence?: EvidenceEnvelope;
 }
 
 export interface HazopRow {
@@ -411,7 +413,7 @@ export class HazopService {
     const study = db.prepare('SELECT * FROM hazop_studies WHERE id = ?').get(sid) as HazopStudy | undefined;
     if (!study) return null;
     const rows = db.prepare('SELECT * FROM hazop_rows WHERE study_id = ? ORDER BY node_code ASC, id ASC').all(sid) as HazopRow[];
-    return { ...study, rows };
+    return { ...study, rows, evidence: heuristicEvidence('适用于该工艺/区域、图谱参数与引导词覆盖范围的 HAZOP 底稿；风险排序和后果结论须经专家评审会确认。', rows.filter(r => !!r.reviewed_at).length) };
   }
 
   deleteStudy(id: number): { id: number } {
@@ -462,6 +464,7 @@ export class HazopService {
       <h2>${esc(detail.title)} — ${L.title}</h2>
       <p>process_code: ${esc(detail.process_code)}${detail.area_code ? ' · area: ' + esc(detail.area_code) : ''} · ${esc(detail.created_at)}</p>
       <h3>${L.coverage}</h3><ul>${coverageHtml}</ul>
+      <p><strong>${en ? 'Evidence level' : '证据等级'}:</strong> ${en ? 'Heuristic' : '启发式'}; ${en ? 'reviewed rows' : '已人工复核行'}: ${detail.evidence?.sample_count ?? 0}. ${en ? 'Risk ranking is not a final safety conclusion; expert HAZOP review is required.' : '风险排序不构成最终安全结论，必须经专家 HAZOP 评审。'}</p>
       <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:12px;width:100%">
         <thead><tr>
           <th>${L.node}</th><th>${L.param}</th><th>${L.guide}</th><th>${L.dev}</th>

@@ -3,10 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- CSP：script-src/style-src 暂保留 'unsafe-inline'（渲染层现有 936 处内联 on*= 事件 + 3609 处内联 style=，
-       去除需先把内联事件迁 addEventListener、内联样式改 class，属大重构，见治理计划 W1-2）。
-       但 object-src/base-uri/form-action 可即刻收紧且零风险：禁插件、禁 base 标签注入、禁表单外发。 -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <!-- G3：遗留内联处理器和样式尚未完全迁出，故暂保留 unsafe-inline；新增交互一律 data-action 委托。
+       其余可独立收紧的源全部 fail-closed：禁止插件、base 注入、表单提交、被 frame 嵌入和 worker。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'">
   <title>工智策 - 离线质量预测与工艺智能决策系统</title>
   <link rel="stylesheet" href="styles.css">
   <!-- 主题预判脚本：在 CSS 加载后、JS 初始化前同步应用主题类，消除 system 主题的冷启动闪烁 -->
@@ -511,7 +510,15 @@
   <script src="pages/page-case-review.js"></script>
   <script src="pages/page-economics-center.js"></script>
   <script src="pages/scaleup-dashboard-contract.js"></script>
+  <!-- G2：四个高复杂页面的 API/state/view 适配层必须先于兼容入口加载。 -->
+  <script src="pages/feature-page-modules.js"></script>
+  <script src="pages/scaleup-api.js"></script>
+  <script src="pages/scaleup-state.js"></script>
+  <script src="pages/scaleup-view.js"></script>
   <script src="pages/page-scaleup-center.js"></script>
+  <script src="pages/doe-api.js"></script>
+  <script src="pages/doe-state.js"></script>
+  <script src="pages/doe-view.js"></script>
   <script src="pages/page-doe-center.js"></script>
   <script src="pages/page-safety-center.js"></script>
   <script src="pages/page-training-center.js"></script>
@@ -528,18 +535,13 @@
   <script src="pages/page-attention-center.js"></script>
   <script src="pages/command-palette.js"></script>
   <script src="pages/page-design-gallery.js"></script>
+  <script src="pages/task-data-editor-api.js"></script>
+  <script src="pages/task-data-editor-state.js"></script>
+  <script src="pages/task-data-editor-view.js"></script>
   <script src="pages/page-task-data-editor.js"></script>
   <script src="pages/page-settings.js"></script>
   <script src="pages/page-license-center.js"></script>
-  <!-- Phase 5.2 CogniGraph：AntV X6 UMD 库（从 node_modules 加载，离线可用） -->
-  <!-- 安装命令：npm install @antv/x6@^2.18.1 -->
-  <!-- 路径从 src/renderer/ 上溯两级到项目根目录再进 node_modules -->
-  <script src="../../node_modules/@antv/x6/dist/index.js"></script>
-  <!-- X6 导出插件（PNG/SVG 工程图纸导出，离线可用）：npm install @antv/x6-plugin-export -->
-  <script src="../../node_modules/@antv/x6-plugin-export/dist/index.js"></script>
-  <script src="pages/pid-symbols.js"></script>
-  <script src="pages/pg-node-types.js"></script>
-  <script src="pages/page-process-graph.js"></script>
+  <!-- G4：X6 图谱栈由 app.js 在首次进入工艺组态中心时按依赖顺序加载，避免首屏承载画布库。 -->
 
   <!--
     DR-9：HTML5 <template> 原生组件工厂声明区

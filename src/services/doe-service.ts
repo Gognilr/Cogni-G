@@ -21,6 +21,8 @@ export interface DoeCampaignFactorInput {
   field_code: string; factor_type: 'continuous' | 'integer' | 'categorical';
   low?: unknown; high?: unknown; levels?: Array<number | string>; unit?: string | null; fixed?: boolean; constraint?: Record<string, unknown>;
 }
+type StoredFactor = { field_code: string; factor_type: 'continuous' | 'integer' | 'categorical'; low: number | null; high: number | null; levels_json: string | null; fixed: number; constraint_json: string | null };
+type InitialDesignOptions = { center_points: number; replicates: number };
 
 export interface DoeCampaign {
   id: number;
@@ -119,14 +121,18 @@ export class DoeService {
     const campaign = this.requireCampaign(campaignId);
     if (campaign.status !== 'active') throw new Error('DOE 战役不是 active 状态，不能继续推荐');
     const k = Math.min(Math.max(parseInt(String(topK), 10) || 5, 1), 10);
-    const bounds = this.buildBounds(campaign.id, campaign.process_code);
-    if (Object.keys(bounds).length === 0) throw new Error('无可调参数字段：请在字段字典为工艺类字段配置 safe_range');
+    const factors = this.activeFactors(campaign.id);
+    if (!factors.length) throw new Error('无可调 DOE 因子：请先在战役因子设计中明确配置');
     if (!this.hasDoneRuns(campaign.id)) {
-      return this.insertSuggestedRuns(campaign, this.latinHypercube(bounds, k), 'lhs', {
-        strategy: 'lhs_initial_design',
+      const initial = this.initialDesign(factors, k);
+      return this.insertSuggestedRuns(campaign, initial.rows, 'lhs', {
+        strategy: initial.options.center_points || initial.options.replicates ? 'lhs_center_replicate_design' : 'lhs_initial_design',
+        design_options: initial.options,
         convergence: { should_stop: false, reason: '第 0 轮空间填充设计，不做收敛判定' },
       });
     }
+    const bounds = this.buildBounds(campaign.id, campaign.process_code);
+    if (Object.keys(bounds).length === 0) throw new Error('当前战役只有分类或冻结因子，尚不能进入 GPBO 自适应推荐；请先回录初始设计或配置可调数值因子');
     const healthy = await mlBridgeService.isHealthy();
     if (!healthy) {
       const err = new Error('ML 服务离线，无法生成 DOE 推荐点');
@@ -214,6 +220,8 @@ export class DoeService {
           gp_mean: s.gp_mean ?? null,
           gp_std: s.gp_std ?? null,
           qei_virtual_batch_rank: s.qei_virtual_batch_rank ?? null,
+          design_role: s.design_role ?? null,
+          replicate_of: s.replicate_of ?? null,
           ...meta,
         };
         const r = insert.run(campaign.id, nextRound, JSON.stringify(payload), acquisition, executionOrder[suggestedIndex] + 1,
@@ -355,37 +363,38 @@ export class DoeService {
     };
   }
 
-  private extractPoint(input: Record<string, unknown>): Record<string, number> {
+  private extractPoint(input: Record<string, unknown>): Record<string, number | string> {
     const raw = input.point || input.combo || {};
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    const point: Record<string, number> = {};
+    const point: Record<string, number | string> = {};
     for (const [fieldCode, value] of Object.entries(raw as Record<string, unknown>)) {
       const n = finiteNumber(value);
       if (fieldCode && n != null) point[fieldCode] = n;
+      else if (fieldCode && typeof value === 'string' && value.trim()) point[fieldCode] = value.trim();
     }
     return point;
   }
 
-  private listHistoricalPoints(campaignId: number): Array<Record<string, number>> {
+  private listHistoricalPoints(campaignId: number): Array<Record<string, number | string>> {
     const rows = getDatabase().prepare('SELECT suggested_json FROM doe_runs WHERE campaign_id = ? ORDER BY id ASC')
       .all(campaignId) as Array<{ suggested_json: string }>;
     return rows.map(row => this.extractPoint(parseJson<Record<string, unknown>>(row.suggested_json, {})))
       .filter(point => Object.keys(point).length > 0);
   }
 
-  private filterNovelSuggestions(suggestions: Array<Record<string, unknown>>, historical: Array<Record<string, number>>): Array<Record<string, unknown>> {
+  private filterNovelSuggestions(suggestions: Array<Record<string, unknown>>, historical: Array<Record<string, number | string>>): Array<Record<string, unknown>> {
     const accepted: Array<Record<string, unknown>> = [];
     const seen = historical.slice();
     for (const suggestion of suggestions) {
       const point = this.extractPoint(suggestion);
-      if (Object.keys(point).length === 0 || seen.some(existing => this.samePoint(existing, point))) continue;
+      if (Object.keys(point).length === 0 || (!(suggestion.allow_duplicate === true) && seen.some(existing => this.samePoint(existing, point)))) continue;
       accepted.push(suggestion);
       seen.push(point);
     }
     return accepted;
   }
 
-  private samePoint(left: Record<string, number>, right: Record<string, number>): boolean {
+  private samePoint(left: Record<string, number | string>, right: Record<string, number | string>): boolean {
     const leftKeys = Object.keys(left).sort();
     const rightKeys = Object.keys(right).sort();
     if (leftKeys.length === 0 || leftKeys.length !== rightKeys.length) return false;
@@ -393,6 +402,7 @@ export class DoeService {
       const key = leftKeys[i];
       if (key !== rightKeys[i]) return false;
       const a = left[key]; const b = right[key];
+      if (typeof a === 'string' || typeof b === 'string') { if (String(a) !== String(b)) return false; continue; }
       if (Math.abs(a - b) > 1e-6 * Math.max(1, Math.abs(a), Math.abs(b))) return false;
     }
     return true;
@@ -416,22 +426,55 @@ export class DoeService {
     return !!row;
   }
 
-  private latinHypercube(bounds: Record<string, [number, number]>, topK: number): Array<Record<string, unknown>> {
-    const fields = Object.keys(bounds).sort();
+  private initialDesign(factors: StoredFactor[], topK: number): { rows: Array<Record<string, unknown>>; options: InitialDesignOptions } {
     const k = Math.max(1, topK);
     const rows: Array<Record<string, unknown>> = [];
+    const options = this.initialDesignOptions(factors);
     for (let i = 0; i < k; i++) {
-      const point: Record<string, number> = {};
-      for (let j = 0; j < fields.length; j++) {
-        const fc = fields[j];
-        const [lo, hi] = bounds[fc];
+      const point: Record<string, number | string> = {};
+      for (let j = 0; j < factors.length; j++) {
+        const factor = factors[j]; const fc = factor.field_code;
+        if (factor.factor_type === 'categorical') {
+          const levels = parseJson<Array<number | string>>(factor.levels_json, []);
+          point[fc] = levels[(i + j) % levels.length];
+          continue;
+        }
+        const lo = Number(factor.low); const hi = Number(factor.high);
         const slot = ((i + j) % k) + 0.5;
         const ratio = slot / k;
-        point[fc] = Math.round((lo + (hi - lo) * ratio) * 1000000) / 1000000;
+        const raw = lo + (hi - lo) * ratio;
+        point[fc] = factor.factor_type === 'integer' ? Math.round(raw) : Math.round(raw * 1000000) / 1000000;
       }
-      rows.push({ point, score: null, predicted_value: null, qei_virtual_batch_rank: i + 1 });
+      rows.push({ point, score: null, predicted_value: null, qei_virtual_batch_rank: i + 1, design_role: 'lhs' });
     }
-    return rows;
+    const center = this.centerPoint(factors);
+    for (let i = 0; i < options.center_points; i++) rows.push({ point: center, score: null, predicted_value: null, design_role: 'center_point', allow_duplicate: true });
+    for (let i = 0; i < options.replicates; i++) {
+      const source = rows[i % k];
+      rows.push({ point: source.point, score: null, predicted_value: null, design_role: 'replicate', allow_duplicate: true, replicate_of: (i % k) + 1 });
+    }
+    return { rows, options };
+  }
+
+  private centerPoint(factors: StoredFactor[]): Record<string, number | string> {
+    const point: Record<string, number | string> = {};
+    for (const factor of factors) {
+      if (factor.factor_type === 'categorical') {
+        const levels = parseJson<Array<number | string>>(factor.levels_json, []);
+        point[factor.field_code] = levels[Math.floor((levels.length - 1) / 2)];
+      } else {
+        const raw = (Number(factor.low) + Number(factor.high)) / 2;
+        point[factor.field_code] = factor.factor_type === 'integer' ? Math.round(raw) : Math.round(raw * 1000000) / 1000000;
+      }
+    }
+    return point;
+  }
+
+  private initialDesignOptions(factors: StoredFactor[]): InitialDesignOptions {
+    const raw = parseJson<{ design?: Partial<InitialDesignOptions> }>(factors[0]?.constraint_json, {});
+    const center = Math.max(0, Math.min(10, parseInt(String(raw.design?.center_points ?? 0), 10) || 0));
+    const replicates = Math.max(0, Math.min(10, parseInt(String(raw.design?.replicates ?? 0), 10) || 0));
+    return { center_points: center, replicates };
   }
 
   private convergenceHint(maxExpectedImprovement: number): { should_stop: boolean; reason: string; max_expected_improvement: number } {
@@ -460,7 +503,7 @@ export class DoeService {
   }
 
   private buildBounds(campaignId: number, processCode: string): Record<string, [number, number]> {
-    const configured = getDatabase().prepare(`SELECT field_code, factor_type, low, high, levels_json FROM doe_campaign_factors WHERE campaign_id=? AND fixed=0 ORDER BY sort_order,id`).all(campaignId) as Array<{field_code:string;factor_type:string;low:number|null;high:number|null;levels_json:string|null}>;
+    const configured = this.activeFactors(campaignId);
     if (configured.length) {
       const out: Record<string, [number, number]> = {};
       for (const factor of configured) {
@@ -497,6 +540,11 @@ export class DoeService {
     const out: Record<string, [number, number]> = {};
     for (const r of rows) out[r.param_code] = [Number(r.lo), Number(r.hi)];
     return out;
+  }
+
+  private activeFactors(campaignId: number): StoredFactor[] {
+    return getDatabase().prepare(`SELECT field_code, factor_type, low, high, levels_json, fixed, constraint_json FROM doe_campaign_factors WHERE campaign_id=? AND fixed=0 ORDER BY sort_order,id`)
+      .all(campaignId) as StoredFactor[];
   }
 }
 

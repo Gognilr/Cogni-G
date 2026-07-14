@@ -1323,6 +1323,44 @@ async function _refreshLicenseStatus() {
 }
 window._refreshLicenseStatus = _refreshLicenseStatus;
 
+// G4：重型页面运行时按路由首次加载。当前仅对 X6 图谱栈启用：它体积大、不是首屏。
+// DOE、训练和敏感度等数值计算继续经 IPC/ML 侧车执行，禁止搬到 renderer 主线程。
+var _pageRuntimeLoads = {};
+var _pageRuntimeScripts = {
+  'page-process-graph': [
+    '../../node_modules/@antv/x6/dist/index.js',
+    '../../node_modules/@antv/x6-plugin-export/dist/index.js',
+    'pages/pid-symbols.js', 'pages/pg-node-types.js', 'pages/process-graph-api.js',
+    'pages/process-graph-state.js', 'pages/process-graph-view.js', 'pages/page-process-graph.js'
+  ]
+};
+function _loadRuntimeScript(src) {
+  return new Promise(function(resolve, reject) {
+    var scripts = document.querySelectorAll('script[data-page-runtime-src]');
+    for (var i = 0; i < scripts.length; i += 1) {
+      if (scripts[i].dataset.pageRuntimeSrc !== src) continue;
+      if (scripts[i].dataset.runtimeLoaded === '1') { resolve(); return; }
+      scripts[i].addEventListener('load', resolve, { once: true });
+      scripts[i].addEventListener('error', function() { reject(new Error('加载页面依赖失败：' + src)); }, { once: true });
+      return;
+    }
+    var script = document.createElement('script');
+    script.src = src; script.async = false; script.dataset.pageRuntimeSrc = src;
+    script.onload = function() { script.dataset.runtimeLoaded = '1'; resolve(); };
+    script.onerror = function() { reject(new Error('加载页面依赖失败：' + src)); };
+    document.head.appendChild(script);
+  });
+}
+function ensurePageRuntime(pageId) {
+  var scripts = _pageRuntimeScripts[pageId];
+  if (!scripts || scripts.length === 0) return Promise.resolve();
+  if (_pageRuntimeLoads[pageId]) return _pageRuntimeLoads[pageId];
+  _pageRuntimeLoads[pageId] = scripts.reduce(function(chain, src) {
+    return chain.then(function() { return _loadRuntimeScript(src); });
+  }, Promise.resolve()).catch(function(err) { delete _pageRuntimeLoads[pageId]; throw err; });
+  return _pageRuntimeLoads[pageId];
+}
+
 function switchPage(pageId) {
   // 角色分层闸：操作员直达配置页 → 友好阻断（不导航、不报错）
   if (!isPageAllowedForCurrentRole(pageId)) {
@@ -1423,7 +1461,16 @@ function switchPage(pageId) {
       if (_contentEl) showSkeleton(_contentEl, 5);
     }
   }
-  renderCurrentPage();
+  // 重型运行时首次载入期间保留骨架；用户已离开路由时不再触发过期 render。
+  ensurePageRuntime(pageId).then(function() {
+    if (currentPage === pageId) renderCurrentPage();
+  }).catch(function(err) {
+    if (currentPage !== pageId) return;
+    var page = document.getElementById(pageId);
+    var content = page && page.querySelector('.content');
+    if (content) content.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + t('页面加载失败') + '</div><div class="empty-state-desc">' + escapeHtml(String(err && err.message || err)) + '</div></div>';
+    console.error('[page runtime]', err);
+  });
   // B4: 进页后恢复页面状态 + 记录最后访问页
   if (typeof window.restorePageState === 'function') window.restorePageState(pageId);
   _saveLastPage(pageId);

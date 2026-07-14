@@ -1408,7 +1408,7 @@ window.submitIndustrialLimit = async function() {
 };
 
 window.deleteIndustrialLimit = function(paramCode) {
-  showConfirmModal(t('确定删除参数编码为 "{code}" 的物理极值记录？\n\n注意：删除后，依赖此记录的标准化无量纲映射将回退为历史统计模式。', { code: paramCode }), async function() {
+  showConfirmModal(t('确定删除参数编码为 "{code}" 的物理极值记录？', { code: paramCode }) + '\n\n' + t('注意：删除后，依赖此记录的标准化无量纲映射将回退为历史统计模式。'), async function() {
     try {
       var res = await window.api.industrialLimits.delete(paramCode);
       if (res && res.ok === false) {

@@ -36,6 +36,7 @@ import { assertScaleupResultJson } from './schemas/scaleup-json-schemas';
 import { MechanismEvaluation, MechanismValue, mechanismCorrelationService } from './mechanism-correlation-service';
 import { runManifestService } from './run-manifest-service';
 import { workflowService, WorkflowActor } from './workflow-service';
+import { EvidenceEnvelope, heuristicEvidence, insufficientEvidence } from './evidence-contract';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 export type ScaleupProjectStatus = 'active' | 'completed' | 'archived';
@@ -253,6 +254,7 @@ export interface GlobalSensitivityReport {
   warnings: string[];
   sample_size?: number;      // V5.3 W2：Sobol Saltelli 基样本量 N（Morris 下省略）
   estimate_noise?: boolean;  // V5.3 W2：Sobol S1 出现负值（估计噪声）已归零展示的标记
+  evidence: EvidenceEnvelope;
 }
 export interface EquipmentRiskFlag {
   kind: 'edge_pressure' | 'edge_temperature' | 'node_temp_constraint' | 'substance_autoignition' | 'substance_flash' | 'expression_rule';
@@ -435,6 +437,7 @@ export interface ScaleupRiskReport {
   equipment_risks: EquipmentRiskFlag[];
   trial_cost_cny: number | null;
   warnings: string[];
+  evidence: EvidenceEnvelope;
 }
 interface SubstanceSafety { fluid: string; aliases: string[]; flash_point_c: number | null; autoignition_c: number | null }
 
@@ -1842,6 +1845,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       equipment_risks: equipmentRisks,
       trial_cost_cny: trialCost,
       warnings,
+      evidence: heuristicEvidence('仅适用于本次放大 run 的预测、工况点、物理极值与图谱设计包络的风险筛查；不构成设备设计校核或放行结论。', Object.keys(predictions).length),
     };
     assertScaleupResultJson('risk_json', report);
     db.prepare('UPDATE scaleup_runs SET risk_json = ? WHERE id = ?').run(JSON.stringify(report), run.id);
@@ -2413,7 +2417,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     } catch (e) {
       return {
         run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac,
-        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message],
+        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message], evidence: insufficientEvidence('本次 Morris 筛查未取得可用 ML 预测，不能作参数影响结论。', 0),
       };
     }
 
@@ -2425,7 +2429,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       const targetKeys = Object.keys(baseMeans).filter(tk => isFinite(baseMeans[tk]) && Math.abs(baseMeans[tk]) > 1e-9);
       if (targetKeys.length === 0) {
         warnings.push('无有效目标预测均值，无法归一化，全局敏感度不可用');
-        return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings };
+        return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, evidence: insufficientEvidence('缺少有效预测目标，Morris 筛查不可用于参数结论。', calls) };
       }
       const g = (means: Record<string, number>): number => {
         let acc = 0, n = 0;
@@ -2470,10 +2474,10 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       entries.sort((a, b) => b.mu_star - a.mu_star);
       entries.forEach((e, i) => { e.rank = i + 1; });
 
-      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, available: true, warnings };
+      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, available: true, warnings, evidence: heuristicEvidence('仅适用于本次 run、选定字段及相对扰动邻域内的 Morris 全局筛查；结果用于排序，不可替代工艺试验或人工结论。', calls) };
     } catch (e) {
       warnings.push(`全局敏感度未完成：${(e as Error).message}`);
-      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings };
+      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, evidence: insufficientEvidence('Morris 筛查未完成，不能作参数影响结论。', calls) };
     }
   }
 
@@ -2502,7 +2506,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     } catch (e) {
       return {
         run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
-        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message], sample_size: N,
+        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message], sample_size: N, evidence: insufficientEvidence('本次 Sobol 估计未取得可用 ML 预测，不能作主效应结论。', 0),
       };
     }
 
@@ -2555,7 +2559,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       }
       if (targetKeys.length === 0) {
         warnings.push('无有效目标预测均值，无法归一化，Sobol 全局敏感度不可用');
-        return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N };
+        return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N, evidence: insufficientEvidence('缺少有效预测目标，Sobol 估计不可用于参数结论。', calls) };
       }
       const g = (means: Record<string, number>): number => {
         let acc = 0, n = 0;
@@ -2583,11 +2587,11 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
 
       return {
         run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
-        model_calls: calls, entries, available: true, warnings, sample_size: N, estimate_noise: est.noise,
+        model_calls: calls, entries, available: true, warnings, sample_size: N, estimate_noise: est.noise, evidence: heuristicEvidence('仅适用于本次 run、最多四个字段及 Saltelli 相对扰动邻域的 Sobol 一阶估计；不含交互效应，不可替代试验与人工结论。', calls),
       };
     } catch (e) {
       warnings.push(`Sobol 全局敏感度未完成：${(e as Error).message}`);
-      return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N };
+      return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N, evidence: insufficientEvidence('Sobol 估计未完成，不能作主效应结论。', calls) };
     }
   }
 

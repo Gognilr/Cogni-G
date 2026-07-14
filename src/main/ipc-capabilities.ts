@@ -43,6 +43,14 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'industrialLimits:setEnabled': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPDATED' },
   'pack:import': { auth: 'login', stepUp: 'single_use', capabilityOp: 'pack.import', entity: 'system', audit: 'INDUSTRY_PACK_IMPORTED' },
   'pack:importBundled': { auth: 'login', stepUp: 'single_use', capabilityOp: 'pack.import', entity: 'system', audit: 'INDUSTRY_PACK_IMPORTED' },
+  // G1：核心实体写入统一经 executePolicy（认证、Zod、许可证与会话 token）。
+  'scaleup:createProject': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_PROJECT_CREATED' },
+  'scaleup:upsertLevel': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_LEVEL_UPSERTED' },
+  'scaleup:run': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_RUN_CREATED' },
+  'doe:createCampaign': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_CAMPAIGN_CREATED' },
+  'doe:configureFactors': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_FACTORS_CONFIGURED' },
+  'doe:suggestNext': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_ROUND_SUGGESTED' },
+  'doe:recordResult': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_RESULT_RECORDED' },
 });
 
 /**

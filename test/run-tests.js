@@ -6339,7 +6339,8 @@ app.whenReady().then(async () => {
         // R-101 变化 → 绑定字段 fTemp 有硬限位 → 黄灯命中
         assert(rc.yellow >= 1, '硬限位字段应触发黄灯');
         assert(rc.hits.some(h => h.kind === 'industrial_limit' && h.field_code === fTemp), '应含 industrial_limit 命中');
-        assertEq(res.econ_impact_json, null, 'econ 不可用时应为 null（待经济模块）');
+        const econ = JSON.parse(res.econ_impact_json);
+        assertEq(econ.status, 'incomplete', '无可计价基准时必须明确为 incomplete，不得伪造正式收益');
       });
 
       await t('S95-4 状态机非法跳转被拒 + 非 admin 审批被拒（服务层 verdict 守卫）', () => {
@@ -9367,8 +9368,8 @@ app.whenReady().then(async () => {
         createdProjT2.push(proj.id);
         const runId = mkRunT2(proj.id, predT2());
         const res = scaleSvcT2.recordActuals({ run_id: runId, actuals: {
-          smt2_y1: { value: 10.5, measured_at: '', source_task_id: '' },
-          smt2_y2: { value: 55, measured_at: '2026-07-11 08:00:00', source_task_id: 42 },
+          smt2_y1: { value: 10.5, measured_at: '', source_task_id: '', source_type: 'manual_entry', source_reason: 'SMT 基线手工回录' },
+          smt2_y2: { value: 55, measured_at: '2026-07-11 08:00:00', source_task_id: 42, source_type: 'manual_entry', source_reason: 'SMT 基线手工回录' },
         } });
         assertEq(res.run_id, runId, '返回 run_id 应一致');
         assert(res.verified_at && res.verified_at.length > 0, 'verified_at 应有值');
@@ -9382,7 +9383,7 @@ app.whenReady().then(async () => {
         const parsed = JSON.parse(row.actual_json);
         assert('smt2_y1' in parsed && 'smt2_y2' in parsed, '落库键应规范化');
         // 覆盖语义：二次回录只留 y1
-        const res2 = scaleSvcT2.recordActuals({ run_id: runId, actuals: { smt2_y1: { value: 9 } } });
+        const res2 = scaleSvcT2.recordActuals({ run_id: runId, actuals: { smt2_y1: { value: 9, source_type: 'manual_entry', source_reason: 'SMT 覆盖回录' } } });
         assert(!('smt2_y2' in res2.actuals), '重复回录应整体覆盖（y2 被清除）');
       });
 
@@ -9392,7 +9393,7 @@ app.whenReady().then(async () => {
         const runId = mkRunT2(proj.id, predT2());
         let threw = false, msg = '';
         try {
-          scaleSvcT2.recordActuals({ run_id: runId, actuals: { smt2_y1: { value: 10 }, smt2_bad: { value: 1 } } });
+          scaleSvcT2.recordActuals({ run_id: runId, actuals: { smt2_y1: { value: 10, source_type: 'manual_entry', source_reason: 'SMT 未知字段验证' }, smt2_bad: { value: 1, source_type: 'manual_entry', source_reason: 'SMT 未知字段验证' } } });
         } catch (e) { threw = true; msg = e.message; }
         assert(threw, '含未知字段应抛错');
         assert(/smt2_bad/.test(msg), '错误应指名未知字段');
@@ -9407,9 +9408,9 @@ app.whenReady().then(async () => {
         const runA = mkRunT2(proj.id, predT2());
         const runB = mkRunT2(proj.id, predT2());
         // runA: y1=10(命中[8,12]) y2=100(未命中[40,60]) → 2 样本 1 命中
-        scaleSvcT2.recordActuals({ run_id: runA, actuals: { smt2_y1: { value: 10 }, smt2_y2: { value: 100 } } });
+        scaleSvcT2.recordActuals({ run_id: runA, actuals: { smt2_y1: { value: 10, source_type: 'manual_entry', source_reason: 'SMT 命中率测试' }, smt2_y2: { value: 100, source_type: 'manual_entry', source_reason: 'SMT 命中率测试' } } });
         // runB: y1=8(命中边界) y2=45(命中) → 2 样本 2 命中
-        scaleSvcT2.recordActuals({ run_id: runB, actuals: { smt2_y1: { value: 8 }, smt2_y2: { value: 45 } } });
+        scaleSvcT2.recordActuals({ run_id: runB, actuals: { smt2_y1: { value: 8, source_type: 'manual_entry', source_reason: 'SMT 命中率测试' }, smt2_y2: { value: 45, source_type: 'manual_entry', source_reason: 'SMT 命中率测试' } } });
         const summary = scaleSvcT2.getProjectSummary(proj.id);
         assertNotNull(summary.hit_rate, 'summary 应含 hit_rate');
         assertEq(summary.hit_rate.samples, 4, '总样本 4');
@@ -9422,7 +9423,7 @@ app.whenReady().then(async () => {
         const projA = scaleSvcT2.createProject({ name: 'SMT2 few ' + stampT2 });
         createdProjT2.push(projA.id);
         const runFew = mkRunT2(projA.id, predT2());
-        scaleSvcT2.recordActuals({ run_id: runFew, actuals: { smt2_y1: { value: 10 }, smt2_y2: { value: 50 } } });
+        scaleSvcT2.recordActuals({ run_id: runFew, actuals: { smt2_y1: { value: 10, source_type: 'manual_entry', source_reason: 'SMT 样本数测试' }, smt2_y2: { value: 50, source_type: 'manual_entry', source_reason: 'SMT 样本数测试' } } });
         const sumA = scaleSvcT2.getProjectSummary(projA.id);
         assertEq(sumA.hit_rate.samples, 2, '2 样本');
         assertEq(sumA.hit_rate.rate, null, 'samples<3 → rate=null');
@@ -9432,8 +9433,8 @@ app.whenReady().then(async () => {
         createdProjT2.push(projB.id);
         const r1 = mkRunT2(projB.id, predT2());
         const r2 = mkRunT2(projB.id, predT2());
-        scaleSvcT2.recordActuals({ run_id: r1, actuals: { smt2_y1: { value: 10 }, smt2_y2: { value: 100 } } });
-        scaleSvcT2.recordActuals({ run_id: r2, actuals: { smt2_y1: { value: 8 }, smt2_y2: { value: 100 } } });
+        scaleSvcT2.recordActuals({ run_id: r1, actuals: { smt2_y1: { value: 10, source_type: 'manual_entry', source_reason: 'SMT CI 测试' }, smt2_y2: { value: 100, source_type: 'manual_entry', source_reason: 'SMT CI 测试' } } });
+        scaleSvcT2.recordActuals({ run_id: r2, actuals: { smt2_y1: { value: 8, source_type: 'manual_entry', source_reason: 'SMT CI 测试' }, smt2_y2: { value: 100, source_type: 'manual_entry', source_reason: 'SMT CI 测试' } } });
         const sumB = scaleSvcT2.getProjectSummary(projB.id);
         assertEq(sumB.hit_rate.samples, 4, '4 样本');
         assertEq(sumB.hit_rate.hits, 2, '2 命中');

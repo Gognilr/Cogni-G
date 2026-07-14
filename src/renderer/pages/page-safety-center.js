@@ -446,7 +446,7 @@ async function hazopExportReport() {
   if (res && res.ok === false) return showToast(_hzErr(res, t('生成报告失败')), 'error');
   var html = _hzUnwrap(res);
   if (!html) return showToast(t('报告内容为空'), 'error');
-  var out = await window.api.report.exportDoc(html, 'HAZOP-' + _hazopStudyId);
+  var out = await window.api.report.exportDocRegistered(html, 'HAZOP-' + _hazopStudyId, { entity_type: 'hazop_study', entity_id: parseInt(String(_hazopStudyId), 10), report_type: 'hazop_report' });
   if (out && out.ok === false) return showToast(_hzErr(out, t('导出失败')), 'error');
   showToast(t('HAZOP 报告已导出'), 'success');
 }
@@ -749,7 +749,7 @@ async function mocExportReport() {
   if (res && res.ok === false) return showToast(_hzErr(res, t('生成记录单失败')), 'error');
   var html = _hzUnwrap(res);
   if (!html) return showToast(t('记录单内容为空'), 'error');
-  var out = await window.api.report.exportDoc(html, 'MOC-' + _mocSelectedId);
+  var out = await window.api.report.exportDocRegistered(html, 'MOC-' + _mocSelectedId, { entity_type: 'moc_request', entity_id: parseInt(String(_mocSelectedId), 10), report_type: 'moc_record' });
   if (out && out.ok === false) return showToast(_hzErr(out, t('导出失败')), 'error');
   showToast(t('变更记录单已导出'), 'success');
 }

@@ -3,8 +3,8 @@
 // 依赖: app.js 全局工具（t / escapeHtml / icon / showToast / requestCapabilityToken）
 // ============================================================
 
-var _doeCampaignId = null;
-var _doeCampaignsCache = [];
+var _doeCampaignId = window.GwFeatureModules.doeState.get('campaignId');
+var _doeCampaignsCache = window.GwFeatureModules.doeState.get('campaigns');
 // O4：token 走 app.js 共享会话缓存（acquireCapabilityToken）；前端不再自算 TTL。
 
 var DOE_STATUS_LABEL = { active: '进行中', completed: '已完成' };
@@ -15,24 +15,17 @@ var _doeResultObjective = null;
 var _doeExperimentDrawerHandle = null;
 var _doeExperimentContext = null;
 var _doeExperimentRecordId = null;
+var _doeFactorFields = [];
+var _doeFactorConstraints = [];
 
-function _doeUnwrap(res) {
-  // O4：写操作返回 token 失效 → 清该 op 缓存，下次操作重新验证
-  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('doe.edit');
-  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
-  return res;
-}
+var _doeUnwrap = window.GwFeatureModules.doeApi.unwrap;
 
 // _doeErr/_doeNum/_doeParseJson/_doeJs → 已下沉为 gwApiErr/gwParseNum/gwParseJson/gwJsEsc（ui-components.js R2）
 var _doeErr = gwApiErr;
 var _doeNum = gwParseNum;
 var _doeParseJson = gwParseJson;
 
-function _doeFmt(v, digits) {
-  var n = gwParseNum(v);
-  if (n === null) return '-';
-  return escapeHtml(n.toLocaleString(undefined, { maximumFractionDigits: digits == null ? 4 : digits }));
-}
+var _doeFmt = window.GwFeatureModules.doeView.format;
 
 async function ensureDoeToken() {
   // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端，前端不自算过期
@@ -134,7 +127,8 @@ function _doeRenderDetail(detail, conv, canManage) {
       '<span class="gw-tag" title="' + escapeHtml(detail.objective) + '">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(window.gwFieldLabel(detail.objective)) + '</span>' +
       '<span style="flex:1"></span>' +
       '<button class="gw-btn-outline" onclick="doeOpenExperimentRecords(' + detail.id + ',null)">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('实验记录')) + '</button>' +
-      (canManage && detail.status === 'active' ? '<button class="gw-btn-outline" onclick="doeCompleteCampaign()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成战役')) + '</button>' +
+      (canManage && detail.status === 'active' ? '<button class="gw-btn-outline" onclick="doeShowFactorsModal()">' + icon('sliders-horizontal', { size: 14 }) + ' ' + escapeHtml(t('因子设计')) + '</button>' +
+        '<button class="gw-btn-outline" onclick="doeCompleteCampaign()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成战役')) + '</button>' +
         '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
       (canManage && detail.status === 'completed' ? '<button class="gw-btn-outline" onclick="doeReopenCampaign()">' + icon('rotate-ccw', { size: 14 }) + ' ' + escapeHtml(t('重新打开')) + '</button>' : '') +
     '</div>' +
@@ -282,6 +276,7 @@ async function doeShowCampaignModal(prefill) {
     var _fr = await window.api.dict.listFields();
     fields = (_fr && _fr.ok && Array.isArray(_fr.data)) ? _fr.data : (Array.isArray(_fr) ? _fr : []);
   } catch (e) { fields = []; }
+  _doeFactorFields = fields;
   var procOpts = '<option value="">' + escapeHtml(t('请选择工艺')) + '</option>' +
     processes.map(function(p) {
       var sel = (prefill && prefill.process_code && prefill.process_code === p.process_code) ? ' selected' : '';
@@ -309,6 +304,11 @@ async function doeShowCampaignModal(prefill) {
     '<label>' + escapeHtml(t('工艺')) + '<select id="doeProcess" class="gw-select" style="width:100%;margin-top:4px">' + procOpts + '</select></label>' +
     '<label>' + escapeHtml(t('目标字段')) + fieldInput + '</label>' +
     '<label>' + escapeHtml(t('优化方向')) + '<select id="doeSense" class="gw-select" style="width:100%;margin-top:4px"><option value="maximize">' + escapeHtml(t('最大化')) + '</option><option value="minimize">' + escapeHtml(t('最小化')) + '</option></select></label>' +
+    '<label>' + escapeHtml(t('可调 DOE 因子')) + '<select id="doeFactors" multiple class="gw-select" style="width:100%;min-height:110px;margin-top:4px">' +
+      fields.filter(function(f) { return f.safe_range_min != null && f.safe_range_max != null && Number(f.safe_range_max) > Number(f.safe_range_min); }).map(function(f) {
+        var selected = prefill && Array.isArray(prefill.factors) && prefill.factors.indexOf(f.field_code) >= 0 ? ' selected' : '';
+        return '<option value="' + escapeHtml(f.field_code) + '"' + selected + '>' + escapeHtml((f.field_name || f.field_code) + ' [' + f.field_code + '] · ' + f.safe_range_min + '–' + f.safe_range_max + (f.unit ? ' ' + f.unit : '')) + '</option>';
+      }).join('') + '</select><div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('至少选择一个有安全范围的因子；创建后可设置连续/整数/分类水平、单位、冻结及约束。未选择的工艺字段不会被静默纳入设计。')) + '</div></label>' +
     '<label>' + escapeHtml(t('备注')) + '<textarea id="doeNote" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label>' +
     relayNote +
   '</div>';
@@ -322,12 +322,20 @@ async function doeCreateCampaign() {
   if (!objectiveEl) { showToast(t('请先在工艺组态中心维护字段字典后再创建'), 'error'); return; }
   var token = await ensureDoeToken();
   if (!token) return;
+  var factorSelect = document.getElementById('doeFactors');
+  var selectedCodes = factorSelect ? Array.prototype.map.call(factorSelect.selectedOptions, function(option) { return option.value; }) : [];
+  if (!selectedCodes.length) return showToast(t('请至少选择一个可调 DOE 因子'), 'warning');
+  var factors = selectedCodes.map(function(code) {
+    var field = (_doeFactorFields || []).filter(function(item) { return item.field_code === code; })[0] || {};
+    return { field_code: code, factor_type: 'continuous', low: parseFloat(field.safe_range_min), high: parseFloat(field.safe_range_max), unit: field.unit || null, fixed: false };
+  });
+  if (factors.some(function(factor) { return !Number.isFinite(factor.low) || !Number.isFinite(factor.high) || factor.high <= factor.low; })) return showToast(t('所选因子缺少有效安全范围，请重新选择'), 'error');
   var p = {
     name: document.getElementById('doeName').value.trim(),
     process_code: document.getElementById('doeProcess').value.trim(),
     objective: objectiveEl.value.trim(),
     sense: document.getElementById('doeSense').value,
-    note: document.getElementById('doeNote').value.trim()
+    note: document.getElementById('doeNote').value.trim(), factors: factors
   };
   var res = await window.api.doe.createCampaign(p, token);
   if (res && res.ok === false) return showToast(_doeErr(res, t('创建失败')), 'error');
@@ -336,6 +344,46 @@ async function doeCreateCampaign() {
   closeModal();
   showToast(t('DOE 战役已创建'), 'success');
   renderDoeCenter();
+}
+
+async function doeShowFactorsModal() {
+  if (!_doeCampaignId) return;
+  var detail;
+  try { detail = _doeUnwrap(await window.api.doe.getCampaign(_doeCampaignId)); } catch (e) { return showToast(t('读取因子设计失败：') + (e.message || ''), 'error'); }
+  var factors = detail.factors || [];
+  _doeFactorConstraints = factors.map(function(factor) { return _doeParseJson(factor.constraint_json, {}); });
+  var existingDesign = (_doeFactorConstraints[0] || {}).design || {};
+  if (!factors.length) return showToast(t('请先为战役配置至少一个因子'), 'warning');
+  var rows = factors.map(function(factor, index) {
+    var levels = _doeParseJson(factor.levels_json, []).join(', ');
+    return '<div class="gw-card" style="padding:10px;display:grid;gap:7px" data-factor-row="' + index + '" data-factor-code="' + escapeHtml(factor.field_code) + '">' +
+      '<b title="' + escapeHtml(factor.field_code) + '">' + escapeHtml(window.gwFieldLabel ? window.gwFieldLabel(factor.field_code) : factor.field_code) + '</b>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><select class="gw-select doe-factor-type"><option value="continuous"' + (factor.factor_type === 'continuous' ? ' selected' : '') + '>' + escapeHtml(t('连续')) + '</option><option value="integer"' + (factor.factor_type === 'integer' ? ' selected' : '') + '>' + escapeHtml(t('整数')) + '</option><option value="categorical"' + (factor.factor_type === 'categorical' ? ' selected' : '') + '>' + escapeHtml(t('分类')) + '</option></select><input class="gw-input doe-factor-unit" value="' + escapeHtml(factor.unit || '') + '" placeholder="' + escapeHtml(t('单位')) + '"></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input type="number" step="any" class="gw-input mono-num doe-factor-low" value="' + escapeHtml(factor.low == null ? '' : factor.low) + '" placeholder="' + escapeHtml(t('下限')) + '"><input type="number" step="any" class="gw-input mono-num doe-factor-high" value="' + escapeHtml(factor.high == null ? '' : factor.high) + '" placeholder="' + escapeHtml(t('上限')) + '"></div>' +
+      '<input class="gw-input doe-factor-levels" value="' + escapeHtml(levels) + '" placeholder="' + escapeHtml(t('分类水平，逗号分隔')) + '"><label class="text-xs text-gray-500"><input type="checkbox" class="doe-factor-fixed"' + (Number(factor.fixed) ? ' checked' : '') + '> ' + escapeHtml(t('冻结为固定条件（不参与候选采样）')) + '</label></div>';
+  }).join('');
+  showModal(t('DOE 因子设计'), '<div style="display:grid;gap:10px"><div class="text-xs text-gray-500">' + escapeHtml(t('因子范围、分类水平和冻结状态会固化在战役中；系统仅使用未冻结的数值因子生成 GPBO/LHS 候选。')) + '</div><div class="gw-card" style="padding:10px"><b>' + escapeHtml(t('初始设计附加点')) + '</b><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px"><label class="text-xs">' + escapeHtml(t('中心点数量')) + '<input id="doeDesignCenterPoints" class="gw-input mono-num" type="number" min="0" max="10" value="' + escapeHtml(String(existingDesign.center_points || 0)) + '"></label><label class="text-xs">' + escapeHtml(t('重复次数')) + '<input id="doeDesignReplicates" class="gw-input mono-num" type="number" min="0" max="10" value="' + escapeHtml(String(existingDesign.replicates || 0)) + '"></label></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('首次随机 LHS 后追加中心点和重复点；均会获得独立随机运行顺序，并在轮次记录中标注设计角色。')) + '</div></div>' + rows + '</div>', '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button><button class="gw-btn primary" onclick="doeSaveFactors()">' + escapeHtml(t('保存因子设计')) + '</button>');
+}
+
+async function doeSaveFactors() {
+  var rows = Array.prototype.slice.call(document.querySelectorAll('[data-factor-row]'));
+  var factors = [], centerRaw = document.getElementById('doeDesignCenterPoints').value, replicateRaw = document.getElementById('doeDesignReplicates').value;
+  var centerPoints = parseInt(centerRaw, 10), replicates = parseInt(replicateRaw, 10);
+  if (!Number.isFinite(centerPoints) || !Number.isFinite(replicates) || centerPoints < 0 || centerPoints > 10 || replicates < 0 || replicates > 10) return showToast(t('中心点数量和重复次数必须是 0 到 10 的整数'), 'warning');
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i], type = row.querySelector('.doe-factor-type').value;
+    var levels = row.querySelector('.doe-factor-levels').value.split(',').map(function(value) { return value.trim(); }).filter(Boolean).map(function(value) { var n = parseFloat(value); return Number.isFinite(n) && String(n) === value ? n : value; });
+    var lowRaw = row.querySelector('.doe-factor-low').value, highRaw = row.querySelector('.doe-factor-high').value;
+    var low = lowRaw === '' ? null : parseFloat(lowRaw), high = highRaw === '' ? null : parseFloat(highRaw);
+    if (type === 'categorical' ? levels.length < 2 : !Number.isFinite(low) || !Number.isFinite(high) || high <= low) return showToast(t('请为每个因子填写有效范围，分类因子至少填写两个水平'), 'warning');
+    var previousConstraint = _doeFactorConstraints[i] || {};
+    if (i === 0) previousConstraint.design = { center_points: centerPoints, replicates: replicates };
+    factors.push({ field_code: row.getAttribute('data-factor-code'), factor_type: type, low: low, high: high, levels: levels, unit: row.querySelector('.doe-factor-unit').value.trim() || null, fixed: row.querySelector('.doe-factor-fixed').checked, constraint: previousConstraint });
+  }
+  var token = await ensureDoeToken(); if (!token) return;
+  var res = await window.api.doe.configureFactors(_doeCampaignId, factors, token);
+  if (res && res.ok === false) return showToast(_doeErr(res, t('保存因子设计失败')), 'error');
+  closeModal(); showToast(t('DOE 因子设计已保存'), 'success'); renderDoeCenter();
 }
 
 async function doeSuggestNext() {
@@ -598,6 +646,10 @@ function _doeExperimentDetailBody(detail) {
   var samples = detail.samples || [];
   var measurements = detail.measurements || [];
   var attachments = detail.attachments || [];
+  var sampleEvents = detail.sample_events || [];
+  var protocolSnapshot = _doeParseJson(detail.protocol_snapshot_json, {});
+  var acceptanceCriteria = _doeParseJson(detail.acceptance_criteria_json, {});
+  var acceptanceResult = _doeParseJson(detail.acceptance_result_json, {});
   var sampleRows = samples.length ? samples.map(function(sample) {
     return '<div class="gw-card" style="padding:8px"><b>' + _doeExperimentEsc(sample.sample_code) + '</b>' +
       '<div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc([sample.sample_type, sample.batch_code, sample.storage_condition].filter(Boolean).join(' · ') || t('未补充样品属性')) + '</div></div>';
@@ -612,15 +664,30 @@ function _doeExperimentDetailBody(detail) {
   var attachmentRows = attachments.length ? attachments.map(function(attachment) {
     return '<div class="gw-card" style="padding:8px"><b>' + _doeExperimentEsc(attachment.file_name) + '</b><div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc(attachment.attachment_type || t('实验附件')) + '</div></div>';
   }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚未关联附件')) + '</div>';
+  var eventRows = sampleEvents.length ? sampleEvents.map(function(item) {
+    var labels = { received: '接收', moved: '转移', split: '分样', merged: '合样', consumed: '消耗', void: '作废' };
+    return '<div class="gw-card" style="padding:8px"><b>' + _doeExperimentEsc(t(labels[item.event_type] || item.event_type)) + '</b><div class="text-xs text-gray-500" style="margin-top:3px">' + _doeExperimentEsc([item.location, item.quantity != null ? String(item.quantity) + (item.unit ? ' ' + item.unit : '') : '', item.reason].filter(Boolean).join(' · ') || t('未补充流转详情')) + '</div></div>';
+  }).join('') : '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('尚未记录样品流转事件')) + '</div>';
+  var protocolSummary = detail.protocol_snapshot_json
+    ? '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('方案正文、接受标准和方法事实已固化')) + (detail.instrument_calibration_status ? ' · ' + _doeExperimentEsc(detail.instrument_calibration_status) : '') + '</div>'
+    : '<div class="text-xs" style="color:var(--warning)">' + _doeExperimentEsc(t('未固化受控方案；实验不能完成')) + '</div>';
+  var acceptanceSummary = detail.acceptance_result_json
+    ? '<div class="text-xs text-gray-500">' + _doeExperimentEsc(t('接受标准已处理')) + '：' + _doeExperimentEsc(acceptanceResult.status || acceptanceResult.result || t('已记录')) + '</div>'
+    : '<div class="text-xs" style="color:var(--warning)">' + _doeExperimentEsc(t('未记录接受标准处理结果；实验不能完成')) + '</div>';
   var addForms = editable ?
+    (detail.status === 'draft' ? '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('受控方案与接受标准')) + '</summary><div style="display:grid;gap:8px;margin-top:10px"><textarea id="doeExpProtocolBody" class="gw-input" style="min-height:72px" placeholder="' + _doeExperimentEsc(t('方案正文快照')) + '">' + _doeExperimentEsc(protocolSnapshot.body || '') + '</textarea><textarea id="doeExpAcceptanceCriteria" class="gw-input" style="min-height:56px" placeholder="' + _doeExperimentEsc(t('接受标准或判定规则')) + '">' + _doeExperimentEsc(acceptanceCriteria.rule || '') + '</textarea><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpMethodVersion" class="gw-input" value="' + _doeExperimentEsc(detail.method_version || '') + '" placeholder="' + _doeExperimentEsc(t('方法版本')) + '"><select id="doeExpCalibration" class="gw-select"><option value="unmanaged"' + (detail.instrument_calibration_status === 'unmanaged' ? ' selected' : '') + '>' + _doeExperimentEsc(t('仪器校准：未管理')) + '</option><option value="valid"' + (detail.instrument_calibration_status === 'valid' ? ' selected' : '') + '>' + _doeExperimentEsc(t('仪器校准：有效')) + '</option><option value="expired"' + (detail.instrument_calibration_status === 'expired' ? ' selected' : '') + '>' + _doeExperimentEsc(t('仪器校准：过期')) + '</option></select></div><button type="button" class="gw-btn-outline" data-exp-action="save-protocol">' + _doeExperimentEsc(t('固化受控方案')) + '</button></div></details>' : '') +
+    (detail.status === 'in_progress' ? '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('接受标准处理与偏差')) + '</summary><div style="display:grid;gap:8px;margin-top:10px"><select id="doeExpAcceptanceStatus" class="gw-select"><option value="passed">' + _doeExperimentEsc(t('通过')) + '</option><option value="failed">' + _doeExperimentEsc(t('不通过')) + '</option><option value="conditional">' + _doeExperimentEsc(t('条件通过')) + '</option></select><textarea id="doeExpDeviation" class="gw-input" style="min-height:56px" placeholder="' + _doeExperimentEsc(t('偏差说明（无偏差可留空）')) + '"></textarea><button type="button" class="gw-btn-outline" data-exp-action="save-acceptance">' + _doeExperimentEsc(t('记录处理结果')) + '</button></div></details>' : '') +
     '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('新增样品')) + '</summary><div style="display:grid;gap:8px;margin-top:10px">' +
       '<input id="doeExpSampleCode" class="gw-input" placeholder="' + _doeExperimentEsc(t('样品编码')) + '"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpSampleBatch" class="gw-input" placeholder="' + _doeExperimentEsc(t('批次号（可选）')) + '"><input id="doeExpSampleType" class="gw-input" placeholder="' + _doeExperimentEsc(t('样品类型（可选）')) + '"></div><input id="doeExpSampleStorage" class="gw-input" placeholder="' + _doeExperimentEsc(t('存储条件（可选）')) + '"><button type="button" class="gw-btn-outline" data-exp-action="add-sample">' + _doeExperimentEsc(t('保存样品')) + '</button></div></details>' +
     '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('新增测量（含方法与仪器）')) + '</summary><div style="display:grid;gap:8px;margin-top:10px">' +
       '<select id="doeExpMeasurementSample" class="gw-select">' + _doeExperimentSampleOptions(samples) + '</select><input id="doeExpFieldCode" class="gw-input" placeholder="' + _doeExperimentEsc(t('已登记的测量指标编码')) + '"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpValue" class="gw-input mono-num" type="number" step="any" placeholder="' + _doeExperimentEsc(t('数值测量值')) + '"><input id="doeExpUnit" class="gw-input" placeholder="' + _doeExperimentEsc(t('单位（可选）')) + '"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpMethodCode" class="gw-input" placeholder="' + _doeExperimentEsc(t('方法编号（可选）')) + '"><input id="doeExpMethodVersion" class="gw-input" placeholder="' + _doeExperimentEsc(t('方法版本（可选）')) + '"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpInstrument" class="gw-input" placeholder="' + _doeExperimentEsc(t('仪器编号（可选）')) + '"><input id="doeExpReagentLot" class="gw-input" placeholder="' + _doeExperimentEsc(t('试剂批号（可选）')) + '"></div><button type="button" class="gw-btn-outline" data-exp-action="add-measurement">' + _doeExperimentEsc(t('保存测量')) + '</button></div></details>' +
     '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('关联附件')) + '</summary><div style="display:grid;gap:8px;margin-top:10px">' +
-      '<select id="doeExpAttachmentSample" class="gw-select">' + _doeExperimentSampleOptions(samples) + '</select><input id="doeExpAttachmentPath" class="gw-input" placeholder="' + _doeExperimentEsc(t('受控本地文件路径')) + '"><input id="doeExpAttachmentType" class="gw-input" placeholder="' + _doeExperimentEsc(t('附件类型（例如：原始谱图）')) + '"><div class="text-xs text-gray-500">' + _doeExperimentEsc(t('文件写入时会由系统校验路径、大小与 SHA-256，不需要手工录入校验值。')) + '</div><button type="button" class="gw-btn-outline" data-exp-action="add-attachment">' + _doeExperimentEsc(t('保存附件关联')) + '</button></div></details>' : '';
+      '<select id="doeExpAttachmentSample" class="gw-select">' + _doeExperimentSampleOptions(samples) + '</select><input id="doeExpAttachmentPath" class="gw-input" placeholder="' + _doeExperimentEsc(t('受控本地文件路径')) + '"><input id="doeExpAttachmentType" class="gw-input" placeholder="' + _doeExperimentEsc(t('附件类型（例如：原始谱图）')) + '"><div class="text-xs text-gray-500">' + _doeExperimentEsc(t('文件写入时会由系统校验路径、大小与 SHA-256，不需要手工录入校验值。')) + '</div><button type="button" class="gw-btn-outline" data-exp-action="add-attachment">' + _doeExperimentEsc(t('保存附件关联')) + '</button></div></details>' +
+    '<details class="gw-card" style="padding:10px"><summary style="cursor:pointer;font-weight:700">' + _doeExperimentEsc(t('样品流转')) + '</summary><div style="display:grid;gap:8px;margin-top:10px"><select id="doeExpEventSample" class="gw-select">' + _doeExperimentSampleOptions(samples) + '</select><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><select id="doeExpEventType" class="gw-select"><option value="received">' + _doeExperimentEsc(t('接收')) + '</option><option value="moved">' + _doeExperimentEsc(t('转移')) + '</option><option value="split">' + _doeExperimentEsc(t('分样')) + '</option><option value="merged">' + _doeExperimentEsc(t('合样')) + '</option><option value="consumed">' + _doeExperimentEsc(t('消耗')) + '</option><option value="void">' + _doeExperimentEsc(t('作废')) + '</option></select><input id="doeExpEventLocation" class="gw-input" placeholder="' + _doeExperimentEsc(t('位置（可选）')) + '"></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="doeExpEventQuantity" type="number" step="any" class="gw-input mono-num" placeholder="' + _doeExperimentEsc(t('数量（可选）')) + '"><input id="doeExpEventUnit" class="gw-input" placeholder="' + _doeExperimentEsc(t('单位（可选）')) + '"></div><input id="doeExpEventReason" class="gw-input" placeholder="' + _doeExperimentEsc(t('原因/说明（可选）')) + '"><button type="button" class="gw-btn-outline" data-exp-action="add-sample-event">' + _doeExperimentEsc(t('记录样品流转')) + '</button></div></details>' : '';
   return '<div style="display:grid;gap:12px"><div class="gw-card" style="padding:10px;border-left:3px solid var(--accent)"><div style="display:flex;gap:8px"><b style="flex:1">' + _doeExperimentEsc(detail.title) + '</b><span class="gw-tag">' + _doeExperimentEsc(_doeExperimentStatusLabel(detail.status)) + '</span></div><div class="text-xs text-gray-500" style="margin-top:5px">' + _doeExperimentEsc(_doeExperimentStatusTip(detail.status)) + '</div></div>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('受控方案与接受标准')) + '</div>' + protocolSummary + acceptanceSummary + '</section>' +
     '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('样品与批次')) + '</div><div style="display:grid;gap:6px">' + sampleRows + '</div></section>' +
+    '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('样品流转')) + '</div><div style="display:grid;gap:6px">' + eventRows + '</div></section>' +
     '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('测量、方法与仪器')) + '</div><div style="display:grid;gap:6px">' + measurementRows + '</div></section>' +
     '<section><div style="font-weight:700;margin-bottom:6px">' + _doeExperimentEsc(t('附件与原始记录')) + '</div><div style="display:grid;gap:6px">' + attachmentRows + '</div></section>' + addForms + '</div>';
 }
@@ -676,6 +743,25 @@ async function _doeExperimentHandleAction(event) {
     catch (e) { showToast(t('更新实验状态失败：') + (e.message || ''), 'error'); }
     return;
   }
+  if (action === 'save-protocol') {
+    var body = _doeExperimentRead('doeExpProtocolBody');
+    var criteria = _doeExperimentRead('doeExpAcceptanceCriteria');
+    if (!body || !criteria) { showToast(t('请填写方案正文快照和接受标准'), 'warning'); return; }
+    var protocolToken = await ensureDoeExperimentToken(); if (!protocolToken) return;
+    try {
+      _doeExperimentUnwrap(await window.api.experiment.setControlledProtocol(experimentId, { protocol_snapshot: { body: body, protocol_name: _doeExperimentRead('doeExpProtocol') || null, protocol_version: _doeExperimentRead('doeExpProtocolVersion') || null }, acceptance_criteria: { rule: criteria }, method_version: _doeExperimentRead('doeExpMethodVersion'), instrument_calibration_status: _doeExperimentRead('doeExpCalibration') }, protocolToken));
+      showToast(t('受控方案已固化'), 'success'); doeOpenExperimentDetail(experimentId);
+    } catch (e) { showToast(t('固化受控方案失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'save-acceptance') {
+    var acceptanceToken = await ensureDoeExperimentToken(); if (!acceptanceToken) return;
+    try {
+      _doeExperimentUnwrap(await window.api.experiment.recordAcceptanceResult(experimentId, { status: _doeExperimentRead('doeExpAcceptanceStatus') }, { note: _doeExperimentRead('doeExpDeviation') || null }, acceptanceToken));
+      showToast(t('接受标准处理结果已记录'), 'success'); doeOpenExperimentDetail(experimentId);
+    } catch (e) { showToast(t('记录接受标准失败：') + (e.message || ''), 'error'); }
+    return;
+  }
   if (action === 'add-sample') {
     var sampleCode = _doeExperimentRead('doeExpSampleCode');
     if (!sampleCode) { showToast(t('请填写样品编码'), 'warning'); return; }
@@ -700,6 +786,17 @@ async function _doeExperimentHandleAction(event) {
     var attachmentToken = await ensureDoeExperimentToken(); if (!attachmentToken) return;
     try { _doeExperimentUnwrap(await window.api.experiment.addAttachment(experimentId, { sample_id: _doeExperimentOptionalId('doeExpAttachmentSample'), local_path: localPath, attachment_type: _doeExperimentRead('doeExpAttachmentType') }, attachmentToken)); showToast(t('附件已关联并完成校验'), 'success'); doeOpenExperimentDetail(experimentId); }
     catch (e) { showToast(t('关联附件失败：') + (e.message || ''), 'error'); }
+    return;
+  }
+  if (action === 'add-sample-event') {
+    var quantityRaw = _doeExperimentRead('doeExpEventQuantity');
+    var quantity = quantityRaw === '' ? null : parseFloat(quantityRaw);
+    if (quantityRaw !== '' && (!Number.isFinite(quantity) || quantity < 0)) { showToast(t('样品数量必须是非负有效数字'), 'warning'); return; }
+    var eventToken = await ensureDoeExperimentToken(); if (!eventToken) return;
+    try {
+      _doeExperimentUnwrap(await window.api.experiment.recordSampleEvent(experimentId, { sample_id: _doeExperimentOptionalId('doeExpEventSample'), event_type: _doeExperimentRead('doeExpEventType'), quantity: quantity, unit: _doeExperimentRead('doeExpEventUnit'), location: _doeExperimentRead('doeExpEventLocation'), reason: _doeExperimentRead('doeExpEventReason') }, eventToken));
+      showToast(t('样品流转已记录'), 'success'); doeOpenExperimentDetail(experimentId);
+    } catch (e) { showToast(t('记录样品流转失败：') + (e.message || ''), 'error'); }
   }
 }
 

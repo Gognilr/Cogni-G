@@ -8,13 +8,13 @@
 
 // ── 模块状态 ─────────────────────────────────────────────────────────────────
 var _pgGraph = null;          // 当前 X6 Graph 实例（重新渲染时先 dispose）
-var _pgSelectedNodeId = null; // 当前选中的节点 ID
-var _pgEditMode = false;      // 是否处于编辑模式（Phase 5.3）
+var _pgSelectedNodeId = window.GwFeatureModules.processGraphState.get('selectedNodeId'); // 当前选中的节点 ID
+var _pgEditMode = window.GwFeatureModules.processGraphState.get('editMode');      // 是否处于编辑模式（Phase 5.3）
 var _pgUndoStack = [];        // 撤销栈，每项 { type, data }，最多 20 步
 var _pgPendingChanges = {};   // 待保存变更 Map { nodeId: { x, y, display_name, ... } }
 var _pgCtxMenu = null;        // 右键菜单 DOM 元素（只保留一个）
 // 阶段 A：当前选中的工艺过滤（''=全量）
-var _pgCurrentProcessCode = '';
+var _pgCurrentProcessCode = window.GwFeatureModules.processGraphState.get('processCode');
 // #5(a)：当前已持久化的「默认工艺」码（''=未设默认/全部工艺）；用于「设为默认」按钮置灰判断
 var _pgDefaultProcessCode = '';
 // Q10/#4：介质流向动画开关（默认开；setting=graph_flow_animation，'0'=关）。

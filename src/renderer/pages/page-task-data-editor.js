@@ -15,15 +15,15 @@ var _editorGraphEdges = [];
 var _editorAreaDefMap = {};
 var _editorStageDefMap = {};
 // P0-A3：操作周期关联（_editorCycleContext = cycle:getContext 派生展示信息；_editorCyclesInProgress = 全局进行中周期，供关联选择器）
-var _editorCycleContext = null;
+var _editorCycleContext = window.GwFeatureModules.taskDataEditorState.get('cycleContext');
 var _editorCyclesInProgress = [];
 
 // ── 任务向导模式（第 2 步：操作员瘦身）──────────────────────────────────────────
 // 把"一屏全摊开"的专家式录入改造为操作员可用的「① 导入装置 → ② 录入数据 → ③ 提交分析」三步向导。
 // _editorWizardMode: null=按角色自动（操作员开/管理员关）；true/false=用户手动覆盖（顶栏切换）。
 var _editorWizardMode = null;
-var _wizardStep = 1;     // 当前步（1/2/3）
-var _wizardTaskId = null; // 步状态归属任务（切任务时重置步）
+var _wizardStep = window.GwFeatureModules.taskDataEditorState.get('wizardStep');     // 当前步（1/2/3）
+var _wizardTaskId = window.GwFeatureModules.taskDataEditorState.get('wizardTaskId'); // 步状态归属任务（切任务时重置步）
 var _wizardActive = false; // 本次渲染是否启用了三步向导（供 renderTaskDataEditor 决定是否应用步态）
 function _isEditorWizardMode() {
   if (_editorWizardMode !== null) return _editorWizardMode;

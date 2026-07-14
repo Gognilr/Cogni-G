@@ -19,6 +19,7 @@ import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { getDatabase } from '../database';
 import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
+import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
 
 /** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
 function sanitizeReportHtml(raw: unknown): string {
@@ -26,8 +27,11 @@ function sanitizeReportHtml(raw: unknown): string {
   return html
     .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
     .replace(/<iframe\b[\s\S]*?<\/iframe\s*>/gi, '')
+    .replace(/<(?:base|link|meta|object|embed)\b[^>]*>/gi, '')
     .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '')
-    .replace(/\s(?:src|href)\s*=\s*(['"])(?:https?:|file:|javascript:)[\s\S]*?\1/gi, '');
+    .replace(/\son\w+\s*=\s*[^\s>]+/gi, '')
+    .replace(/\s(?:src|href|srcset)\s*=\s*(['"])(?:https?:|file:|javascript:)[\s\S]*?\1/gi, '')
+    .replace(/\s(?:src|href|srcset)\s*=\s*(?:https?:|file:|javascript:)[^\s>]*/gi, '');
 }
 
 export function registerSystemHandlers(ctx: IpcContext): void {
@@ -264,7 +268,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
 
   // ── 报告导出 IPC ──────────────────────────────────────────────────────────
 
-  ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string) => {
+  ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRegistration) => {
     ctx.requireAuth();
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
@@ -303,14 +307,16 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       });
       win.destroy();
       fs.writeFileSync(filePath, pdfData);
-      return { ok: true, filePath };
+      const user = ctx.currentUser();
+      const reportId = reportRegistryService.register(safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, registration);
+      return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportPdf]: ${(e as Error).message}`);
       return { ok: false, error: 'PDF 导出失败，请检查磁盘空间或文件权限' };
     }
   });
 
-  ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string) => {
+  ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string, registration?: ReportRegistration) => {
     ctx.requireAuth();
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
@@ -341,7 +347,9 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
 <div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">本地保密 · ${PRODUCT_VERSION_LABEL} · 生成于 ${genDate} · 第 <span style="mso-field-code:PAGE"></span> 页</p></div>
 </div></body></html>`;
       fs.writeFileSync(filePath, docHtml, 'utf-8');
-      return { ok: true, filePath };
+      const user = ctx.currentUser();
+      const reportId = reportRegistryService.register(safeHtml, 'doc', { userId: user.id, name: user.display_name || user.username }, registration);
+      return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportDoc]: ${(e as Error).message}`);
       return { ok: false, error: 'Word 导出失败，请检查磁盘空间或文件权限' };

@@ -47,6 +47,7 @@ export function registerMocHandlers(ctx: IpcContext): void {
         requester: user.display_name || user.username,
         requesterUserId: user.id,
         reason: p.reason == null ? null : String(p.reason),
+        economicBasis: p.economic_basis && typeof p.economic_basis === 'object' ? p.economic_basis as { task_id: number; after_overrides: Record<string, number>; book_id?: number | null } : null,
       }));
     } catch (e) {
       return ipcErr('CREATE_FAILED', (e as Error).message);

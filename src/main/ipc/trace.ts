@@ -3,6 +3,7 @@ import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { batchTraceService } from '../../services/batch-trace-service';
+import { batchLineageEventService, BatchLineageEventInput } from '../../services/batch-lineage-event-service';
 
 export function registerTraceHandlers(ctx: IpcContext): void {
   function requireTraceToken(token?: string) {
@@ -47,5 +48,21 @@ export function registerTraceHandlers(ctx: IpcContext): void {
     } catch (e) {
       return ipcErr('TRACE_SEED_FAILED', (e as Error).message);
     }
+  });
+  // R4：事件是 append-only 的事实账本；旧 batch_genealogy 边继续负责图遍历兼容。
+  ipcMain.handle('trace:listEvents', (_event, taskId?: unknown) => {
+    const id = taskId == null ? undefined : parseInt(String(taskId), 10);
+    if (id != null && (!Number.isFinite(id) || id <= 0)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    try { return ipcOk(batchLineageEventService.list(id)); }
+    catch (e) { return ipcErr('TRACE_EVENT_LIST_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('trace:appendEvent', (_event, params: unknown, token?: string) => {
+    const authErr = requireTraceToken(token);
+    if (authErr) return authErr;
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '谱系事件参数不合法');
+    try {
+      const user = ctx.currentUser();
+      return ipcOk(batchLineageEventService.append(params as BatchLineageEventInput, { userId: user.id, name: user.display_name || user.username }));
+    } catch (e) { return ipcErr('TRACE_EVENT_APPEND_FAILED', (e as Error).message); }
   });
 }

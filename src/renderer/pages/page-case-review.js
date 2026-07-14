@@ -260,10 +260,10 @@ function _renderSopList() {
       var reviewLabel = s.status === 'issued' ? (s.review_mode === 'independent_review' ? t('独立复核') : t('专家自复核')) : t('待签发');
       return '<tr><td>' + escapeHtml(s.title) + '</td><td><span class="gw-tag ' + (s.status === 'issued' ? 'success' : 'info') + '">' + escapeHtml(s.status === 'issued' ? t('已签发') : t('草稿')) + '</span></td>' +
         '<td>' + escapeHtml(reviewLabel) + '</td><td class="mono-num">' + escapeHtml(s.version) + '</td><td style="white-space:nowrap">' +
-        '<button class="gw-btn" onclick="caseExportSop(' + s.id + ')">' + t('导出 Word') + '</button> ' +
-        (s.status === 'draft' ? '<button class="gw-btn" onclick="caseIssueSop(' + s.id + ')">' + t('签发') + '</button> ' : '') +
-        (s.status === 'issued' ? '<button class="gw-btn" onclick="caseCreateSopRevision(' + s.id + ')">' + t('创建修订版本') + '</button> ' : '') +
-        '<button class="gw-btn" onclick="caseSopToggleEnvelope(' + s.id + ')">' + t('包络带') + '</button>' +
+        '<button class="gw-btn" data-case-sop-action="export" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('导出 Word') + '</button> ' +
+        (s.status === 'draft' ? '<button class="gw-btn" data-case-sop-action="issue" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('签发') + '</button> ' : '') +
+        (s.status === 'issued' ? '<button class="gw-btn" data-case-sop-action="revision" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('创建修订版本') + '</button> ' : '') +
+        '<button class="gw-btn" data-case-sop-action="envelope" data-sop-id="' + parseInt(String(s.id), 10) + '">' + t('包络带') + '</button>' +
         '</td></tr>' +
         '<tr id="sopEnvRow-' + s.id + '" style="display:none"><td colspan="5" style="padding:0"><div id="sopEnvBody-' + s.id + '" style="padding:8px 12px;background:var(--surface-hover)"></div></td></tr>';
     }).join('') + '</tbody></table>';
@@ -316,7 +316,7 @@ window.caseGenerateSop = async function(taskId) {
 window.caseExportSop = async function(id) {
   var r = await window.api.sop.reportHtml(parseInt(String(id), 10), (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
   if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 报告生成失败'), 'error'); return; }
-  var out = await window.api.report.exportDoc(r.data, 'SOP_' + id);
+  var out = await window.api.report.exportDocRegistered(r.data, 'SOP_' + id, { entity_type: 'sop_document', entity_id: parseInt(String(id), 10), report_type: 'sop_document' });
   if (out && out.ok === false) showToast(out.errorMsg || out.error || t('导出失败'), 'error');
   else showToast(t('SOP 已导出'), 'success');
 };
@@ -339,6 +339,22 @@ window.caseCreateSopRevision = async function(id) {
   showToast(t('已创建 SOP 修订草稿，原签发版本保持只读'), 'success');
   _caseLoadSops();
 };
+
+// G3：SOP 列表是高风险签发/修订入口，改由固定 data-action 委托；业务 id 仅作为数值 data 属性读取。
+if (!window.__caseSopDelegationBound) {
+  window.__caseSopDelegationBound = true;
+  document.addEventListener('click', function(event) {
+    var target = event.target && event.target.closest ? event.target.closest('[data-case-sop-action]') : null;
+    if (!target) return;
+    var id = parseInt(String(target.getAttribute('data-sop-id') || ''), 10);
+    if (!Number.isFinite(id) || id <= 0) return;
+    var action = target.getAttribute('data-case-sop-action');
+    if (action === 'export') window.caseExportSop(id);
+    else if (action === 'issue') window.caseIssueSop(id);
+    else if (action === 'revision') window.caseCreateSopRevision(id);
+    else if (action === 'envelope') window.caseSopToggleEnvelope(id);
+  });
+}
 
 // ── R1-① SOP 操作包络带展开（V5.1）────────────────────────────────────────────
 window.caseSopToggleEnvelope = async function(id) {

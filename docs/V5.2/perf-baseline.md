@@ -1,6 +1,6 @@
 # 性能基线报告
 
-生成时间：2026-07-10T10:24:09.696Z
+生成时间：2026-07-14T00:41:53.244Z
 
 ## 一、结论
 
@@ -13,25 +13,25 @@
 | 内存 | 32 GB |
 | Node | v20.19.0 |
 | Electron | 28.3.3 |
-| 隔离 userData | C:\Users\ADMINI~1\AppData\Local\Temp\gzt_perf_1783679049695 |
-| launch → firstWindow | 924 ms |
-| 等待初始化表单 | 451 ms |
-| 初始化管理员 → 主界面 | 4072 ms |
-| launch → 主界面可用 | 6037 ms |
+| 隔离 userData | C:\Users\ADMINI~1\AppData\Local\Temp\gzt_perf_1783989713243 |
+| launch → firstWindow | 2242 ms |
+| 等待初始化表单 | 422 ms |
+| 初始化管理员 → 主界面 | 4078 ms |
+| launch → 主界面可用 | 7368 ms |
 
 ## 二、场景耗时
 
 | 场景 | 类型 | 状态 | 耗时 | DOM 节点/API 明细 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| 首次打开首页 | route | ok | 31 ms | nodes=28, text=20 |  |
-| 首次进入图谱 | route | ok | 731 ms | nodes=415, text=474 |  |
-| 首次进入 ML 监控 | route | ok | 41 ms | nodes=97, text=457 |  |
-| 首次进入经济中心 | route | ok | 19 ms | nodes=25, text=86 |  |
-| 经济中心核算 API | api | ok | 4 ms | {"taskId":2,"createdForBaseline":true,"ok":true,"inner_ms":1} |  |
-| 首次打开 DOE 列表 | route | ok | 34 ms | nodes=31, text=61 |  |
-| DOE 列表 API | api | ok | 2 ms | {"count":0,"inner_ms":0} |  |
-| 首次打开放大项目页 | route | ok | 29 ms | nodes=27, text=56 |  |
-| 放大项目列表/摘要 API | api | ok | 2 ms | {"count":0,"firstProjectId":null,"summaryOk":false,"inner_ms":0} |  |
+| 首次打开首页 | route | ok | 33 ms | nodes=28, text=20 |  |
+| 首次进入图谱 | route | ok | 824 ms | nodes=415, text=474 |  |
+| 首次进入 ML 监控 | route | ok | 40 ms | nodes=97, text=457 |  |
+| 首次进入经济中心 | route | ok | 21 ms | nodes=29, text=86 |  |
+| 经济中心核算 API | api | ok | 5 ms | {"taskId":2,"createdForBaseline":true,"ok":true,"inner_ms":1} |  |
+| 首次打开 DOE 列表 | route | ok | 63 ms | nodes=123, text=401 |  |
+| DOE 列表 API | api | ok | 3 ms | {"count":1,"inner_ms":1} |  |
+| 首次打开放大项目页 | route | ok | 48 ms | nodes=138, text=492 |  |
+| 放大项目列表/摘要 API | api | ok | 5 ms | {"count":1,"firstProjectId":1,"summaryOk":true,"inner_ms":2} |  |
 
 ## 三、读法
 

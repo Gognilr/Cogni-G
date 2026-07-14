@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { normalizeRelativeSuspicion } from './diagnosis-score';
+import { EvidenceEnvelope, heuristicEvidence, insufficientEvidence } from './evidence-contract';
 
 // ── V5-7 异常诊断向导（根因反推）─────────────────────────────────────────────
 // 把 causal_edges 从"驳回→CPT 更新"的单向用法，变成可交互的反向诊断工具：
@@ -70,6 +71,7 @@ export interface DiagRoot {
   paths: DiagPath[];            // 命中的最强路径链（每症状一条）
   sampleCount: number;          // 命中路径逐边 sample_count 总和
   weakEvidence: boolean;        // sampleCount < 5
+  evidence: EvidenceEnvelope;
 }
 
 export interface SimilarCase {
@@ -94,6 +96,7 @@ export interface DiagnoseResult {
     cases: SimilarCase[];
   };
   sessionId: number;
+  evidence: EvidenceEnvelope;
 }
 
 interface CausalEdgeRow {
@@ -265,6 +268,9 @@ export class DiagnosisService {
         score_semantics: 'relative_suspicion',
         coveredSymptoms: bySymptom.size,
         paths, sampleCount, weakEvidence: sampleCount < WEAK_SAMPLE_THRESHOLD,
+        evidence: sampleCount >= WEAK_SAMPLE_THRESHOLD
+          ? heuristicEvidence('仅适用于当前所选症状、因果边与最多四跳路径的相对排序；不可替代根因确认。', sampleCount)
+          : insufficientEvidence('路径样本不足，仅可作为人工排查线索；不可替代根因确认。', sampleCount),
       });
     }
 
@@ -308,6 +314,9 @@ export class DiagnosisService {
 
     // 轻量会话日志（免 token 写，口径=decision_snapshots）
     const rankingSemantics: DiagnoseResult['ranking_semantics'] = pathsFound ? 'relative_suspicion' : 'none';
+    const evidence = pathsFound
+      ? heuristicEvidence('仅适用于当前所选症状、已录入因果边与相对怀疑度排序；不是后验概率或根因结论。', roots.reduce((n, r) => n + r.sampleCount, 0))
+      : insufficientEvidence('没有可用因果路径，仅可查看相似案例线索；不得作根因结论。', 0);
     const results = {
       roots,
       paths_found: pathsFound,
@@ -315,6 +324,7 @@ export class DiagnosisService {
       ranking_semantics: rankingSemantics,
       probability_calibrated: false as const,
       degraded_reason: degradedReason,
+      evidence,
     };
     const ins = db.prepare(
       `INSERT INTO diagnosis_sessions (symptoms_json, results_json) VALUES (?, ?)`
@@ -329,6 +339,7 @@ export class DiagnosisService {
       degraded_reason: degradedReason,
       similar,
       sessionId: Number(ins.lastInsertRowid),
+      evidence,
     };
   }
 

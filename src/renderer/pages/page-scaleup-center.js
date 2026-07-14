@@ -3,8 +3,8 @@
 // 依赖: app.js 核心工具（t / escapeHtml / icon / showToast / showModal / closeModal）
 // ============================================================
 
-var _scaleupProjectId = null;
-var _scaleupTab = 'dashboard';
+var _scaleupProjectId = window.GwFeatureModules.scaleupState.get('projectId');
+var _scaleupTab = window.GwFeatureModules.scaleupState.get('tab');
 var _scaleupEconRunId = null;
 var _scaleupRiskRunId = null;
 var _scaleupDiffA = 'lab';
@@ -24,12 +24,7 @@ var SCALEUP_LEVELS = [
   { key: 'prod', label: '生产' }
 ];
 
-function _scaleupUnwrap(res) {
-  // O4：token 失效 → 清 scaleup.edit 缓存，下次操作重新验证
-  if (res && typeof res === 'object' && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache('scaleup.edit');
-  if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
-  return res;
-}
+var _scaleupUnwrap = window.GwFeatureModules.scaleupApi.unwrap;
 
 // _scaleupErr → 已下沉为 gwApiErr（ui-components.js R2）
 var _scaleupErr = gwApiErr;

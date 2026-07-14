@@ -443,6 +443,8 @@ contextBridge.exposeInMainWorld('api', {
   report: {
     exportPdf: (html: string, taskCode: string) => ipcRenderer.invoke('report:exportPdf', html, taskCode),
     exportDoc: (html: string, taskCode: string) => ipcRenderer.invoke('report:exportDoc', html, taskCode),
+    exportPdfRegistered: (html: string, taskCode: string, registration: unknown) => ipcRenderer.invoke('report:exportPdf', html, taskCode, registration),
+    exportDocRegistered: (html: string, taskCode: string, registration: unknown) => ipcRenderer.invoke('report:exportDoc', html, taskCode, registration),
   },
   update: {
     getVersion: () => ipcRenderer.invoke('update:getVersion'),
@@ -842,6 +844,8 @@ contextBridge.exposeInMainWorld('api', {
     addEdge: (params: unknown, token?: string)                      => ipcRenderer.invoke('trace:addEdge', params, token),
     deleteEdge: (id: number, token?: string)                        => ipcRenderer.invoke('trace:deleteEdge', id, token),
     seedAll: (token?: string)                                       => ipcRenderer.invoke('trace:seedAll', token),
+    listEvents: (taskId?: number)                                   => ipcRenderer.invoke('trace:listEvents', taskId),
+    appendEvent: (params: unknown, token?: string)                  => ipcRenderer.invoke('trace:appendEvent', params, token),
   },
   sop: {
     list:       (processCode?: string)                              => ipcRenderer.invoke('sop:list', processCode),

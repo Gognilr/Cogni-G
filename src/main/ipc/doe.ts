@@ -4,6 +4,8 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
 import { doeService } from '../../services/doe-service';
+import { executePolicy } from '../ipc-policy';
+import { z } from 'zod';
 
 export function registerDoeHandlers(ctx: IpcContext): void {
   // V5.2 C2：DOE 整页是版本档位卖点（旗舰）。服务层硬阻断——演示态（无证）放行以保持 V5.1「全显可用」，
@@ -35,13 +37,11 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:createCampaign', (_event, params: unknown, token?: string) => {
-    const licErr = requireDoeLicense();
-    if (licErr) return licErr;
-    const authErr = requireDoeToken(token);
-    if (authErr) return authErr;
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    try { return ipcOk(doeService.createCampaign(params as Parameters<typeof doeService.createCampaign>[0])); }
-    catch (e) { return ipcErr('CREATE_FAILED', (e as Error).message); }
+    // 显式顺序同时是策略层接管前的兼容安全边界（license → capability）。
+    const licErr = requireDoeLicense(); if (licErr) return licErr;
+    const authErr = requireDoeToken(token); if (authErr) return authErr;
+    return executePolicy(ctx, 'doe:createCampaign', token, params, z.object({ name: z.string().trim().min(1).optional() }).passthrough(),
+      data => doeService.createCampaign(data), { licenseGuard: () => { const err = requireDoeLicense(); if (err) throw Object.assign(new Error(err.errorMsg), { errorCode: err.errorCode }); } });
   });
 
   ipcMain.handle('doe:getCampaign', (_event, id: unknown) => {
@@ -61,10 +61,9 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   ipcMain.handle('doe:configureFactors', (_event, campaignId: unknown, factors: unknown, token?: string) => {
     const licErr = requireDoeLicense(); if (licErr) return licErr;
     const authErr = requireDoeToken(token); if (authErr) return authErr;
-    const cid = parseInt(String(campaignId), 10);
-    if (!Number.isFinite(cid) || !Array.isArray(factors)) return ipcErr('INVALID_PARAM', '战役或因子参数不合法');
-    try { doeService.configureFactors(cid, factors as Parameters<typeof doeService.configureFactors>[1]); return ipcOk({ campaign_id: cid }); }
-    catch (e) { return ipcErr('CONFIGURE_FACTORS_FAILED', (e as Error).message); }
+    return executePolicy(ctx, 'doe:configureFactors', token, { campaignId, factors }, z.object({ campaignId: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]), factors: z.array(z.unknown()) }),
+      data => { const cid = parseInt(String(data.campaignId), 10); doeService.configureFactors(cid, data.factors as Parameters<typeof doeService.configureFactors>[1]); return { campaign_id: cid }; },
+      { licenseGuard: () => { const err = requireDoeLicense(); if (err) throw Object.assign(new Error(err.errorMsg), { errorCode: err.errorCode }); } });
   });
 
   ipcMain.handle('doe:suggestNext', async (_event, campaignId: unknown, acq?: unknown, topK?: unknown, token?: string) => {
