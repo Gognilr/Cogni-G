@@ -4,6 +4,7 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { batchTraceService } from '../../services/batch-trace-service';
 import { batchLineageEventService, BatchLineageEventInput } from '../../services/batch-lineage-event-service';
+import { getDatabase } from '../database';
 
 export function registerTraceHandlers(ctx: IpcContext): void {
   function requireTraceToken(token?: string) {
@@ -28,6 +29,11 @@ export function registerTraceHandlers(ctx: IpcContext): void {
     catch (e) { return ipcErr('TRACE_IMPACT_FAILED', (e as Error).message); }
   });
   ipcMain.handle('trace:addEdge', (_event, params: any, token?: string) => {
+    const taskId = params && params.task_id != null ? Number(params.task_id) : null;
+    if (taskId !== null) {
+      ctx.assertPositiveInt(taskId, 'task_id');
+      ctx.assertEntityAccess('task', taskId, 'write');
+    }
     const authErr = requireTraceToken(token);
     if (authErr) return authErr;
     try { return ipcOk(batchTraceService.addEdge(params)); }
@@ -53,16 +59,32 @@ export function registerTraceHandlers(ctx: IpcContext): void {
   ipcMain.handle('trace:listEvents', (_event, taskId?: unknown) => {
     const id = taskId == null ? undefined : parseInt(String(taskId), 10);
     if (id != null && (!Number.isFinite(id) || id <= 0)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
-    try { return ipcOk(batchLineageEventService.list(id)); }
+    if (id !== undefined) {
+      ctx.assertEntityAccess('task', id, 'read');
+    }
+    try {
+      if (id === undefined && ctx.currentUser().role !== 'admin') {
+        return ipcOk(getDatabase().prepare(
+          'SELECT * FROM batch_lineage_events WHERE task_id IS NULL ORDER BY occurred_at DESC, id DESC LIMIT 200',
+        ).all());
+      }
+      return ipcOk(batchLineageEventService.list(id));
+    }
     catch (e) { return ipcErr('TRACE_EVENT_LIST_FAILED', (e as Error).message); }
   });
   ipcMain.handle('trace:appendEvent', (_event, params: unknown, token?: string) => {
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '谱系事件参数不合法');
+    const input = params as BatchLineageEventInput;
+    const taskId = input.task_id != null ? Number(input.task_id) : null;
+    if (taskId !== null) {
+      ctx.assertPositiveInt(taskId, 'task_id');
+      ctx.assertEntityAccess('task', taskId, 'write');
+    }
     const authErr = requireTraceToken(token);
     if (authErr) return authErr;
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '谱系事件参数不合法');
     try {
       const user = ctx.currentUser();
-      return ipcOk(batchLineageEventService.append(params as BatchLineageEventInput, { userId: user.id, name: user.display_name || user.username }));
+      return ipcOk(batchLineageEventService.append(input, { userId: user.id, name: user.display_name || user.username }));
     } catch (e) { return ipcErr('TRACE_EVENT_APPEND_FAILED', (e as Error).message); }
   });
 }

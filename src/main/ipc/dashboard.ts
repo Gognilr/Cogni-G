@@ -51,6 +51,8 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
   // V5.1 D1：四域场景一次性只读聚合。每个域独立降级，单表缺失或历史库不完整不拖垮首页。
   ipcMain.handle('dashboard:sceneSummary', () => {
     const db = getDatabase();
+    const actor = ctx.currentUser();
+    const adminScope = actor.role === 'admin' ? 1 : 0;
     const unavailable = (reason: string) => ({ available: false, reason });
 
     let economics: Record<string, unknown>;
@@ -61,8 +63,9 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
                t.task_code, t.task_name
           FROM econ_calc_snapshots s
           JOIN analysis_tasks t ON t.id = s.task_id
+         WHERE (? = 1 OR t.creator_user_id = ?)
       ORDER BY s.created_at DESC, s.id DESC LIMIT 1
-      `).get() as Record<string, unknown> | undefined;
+      `).get(adminScope, actor.id) as Record<string, unknown> | undefined;
       const activeBook = db.prepare(
         'SELECT id, name FROM econ_price_books WHERE is_active = 1 ORDER BY updated_at DESC, id DESC LIMIT 1'
       ).get() as { id: number; name: string } | undefined;
@@ -233,6 +236,8 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
   // （未持久化、可能耗时），不在此实时聚合，由各自页面入口触发，避免暗示在线遥测。
   ipcMain.handle('attention:getOutstanding', async () => {
     const db = getDatabase();
+    const actor = ctx.currentUser();
+    const adminScope = actor.role === 'admin' ? 1 : 0;
     // 候选 = 未归档任务下「被物理拦截」或「仍待决策」的建议（去重：一条建议=一条发现）
     const rows = db.prepare(
       `SELECT r.id, r.task_id, r.goal_text, r.action_target_name, r.action_direction,
@@ -242,11 +247,12 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
          FROM recommendations r
          JOIN analysis_tasks t ON t.id = r.task_id
         WHERE t.is_archived = 0
+          AND (? = 1 OR t.creator_user_id = ?)
           AND ( r.physics_check_passed = 0
                 OR (r.block_reason IS NOT NULL AND r.block_reason != '')
                 OR r.expert_decision_status = 'pending' )
         ORDER BY r.created_at DESC`
-    ).all() as Array<{
+    ).all(adminScope, actor.id) as Array<{
       id: number; task_id: number; goal_text: string; action_target_name: string;
       action_direction: string; expert_decision_status: string; block_reason: string | null;
       physics_check_passed: number | null; self_check_flag: number | null;
@@ -256,8 +262,12 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
 
     // 处置态映射（finding_key → ack 行）
     const ackRows = db.prepare(
-      `SELECT finding_key, ack_state, ack_user_name FROM attention_acks`
-    ).all() as Array<{ finding_key: string; ack_state: string; ack_user_name: string | null }>;
+      `SELECT a.finding_key, a.ack_state, a.ack_user_name
+         FROM attention_acks a
+         JOIN recommendations r ON a.finding_key = ('rec:' || r.id)
+         JOIN analysis_tasks t ON t.id = r.task_id
+        WHERE (? = 1 OR t.creator_user_id = ?)`
+    ).all(adminScope, actor.id) as Array<{ finding_key: string; ack_state: string; ack_user_name: string | null }>;
     const ackMap = new Map(ackRows.map(a => [a.finding_key, a]));
 
     const findings: AttentionFinding[] = rows.map(r => {
@@ -316,6 +326,13 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
     const p = params as { findingKey?: string; state?: string; note?: string };
     if (!p.findingKey || typeof p.findingKey !== 'string') return ipcErr('INVALID_PARAM', 'findingKey 不能为空');
     if (!p.state || !ATTENTION_ACK_STATES.has(p.state)) return ipcErr('INVALID_PARAM', 'state 非法');
+    const keyMatch = /^rec:([1-9]\d*)$/.exec(p.findingKey);
+    if (!keyMatch) return ipcErr('INVALID_PARAM', 'findingKey 格式非法');
+    const recommendationId = parseInt(keyMatch[1], 10);
+    if (!Number.isSafeInteger(recommendationId) || recommendationId <= 0) {
+      return ipcErr('INVALID_PARAM', 'findingKey 格式非法');
+    }
+    ctx.assertEntityAccess('recommendation', recommendationId, 'write');
     const db = getDatabase();
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
     try {

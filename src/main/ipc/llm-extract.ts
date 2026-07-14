@@ -14,8 +14,7 @@ import { extractFromText } from '../../services/llm-extract-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { auditRepository } from '../../repositories/audit-repository';
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerLlmExtractHandlers(_ctx: IpcContext): void {
+export function registerLlmExtractHandlers(ctx: IpcContext): void {
 
   /**
    * llmExtract:fromText
@@ -35,6 +34,7 @@ export function registerLlmExtractHandlers(_ctx: IpcContext): void {
       if (typeof taskId !== 'number' || !Number.isFinite(taskId)) {
         return ipcErr('INVALID_TASK_ID', 'taskId 无效');
       }
+      ctx.assertEntityAccess('task', taskId, 'execute');
 
       let result: Awaited<ReturnType<typeof extractFromText>>;
       try {
@@ -53,11 +53,12 @@ export function registerLlmExtractHandlers(_ctx: IpcContext): void {
 
       // 审计：仅记录元数据，绝不含原始文本内容
       try {
+        const actor = ctx.currentUser();
         auditRepository.writeAuditLog({
           action_code: 'LLM_EXTRACT',
           action_target_type: 'analysis_task',
           action_target_uuid: String(taskId),
-          operator_name: 'system',
+          operator_name: actor.display_name || actor.username,
           detail_json: JSON.stringify({
             char_count: text.length,
             event_count: result.events.length,

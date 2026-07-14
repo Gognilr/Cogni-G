@@ -219,8 +219,7 @@ export function quickSetupForProcess(input: QuickSetupInput): QuickSetupResult {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerEconHandlers(_ctx: IpcContext): void {
+export function registerEconHandlers(ctx: IpcContext): void {
 
   /**
    * A3 写操作统一鉴权：econ.edit 会话级 reusable token（8h）。
@@ -507,6 +506,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
     if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
     try {
       return ipcOk(carbonAccountingService.carbonForTask(tid, bid));
     } catch (e) {
@@ -581,6 +581,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
   ipcMain.handle('econ:marginalImpact', (_event, recommendationId: unknown) => {
     const rid = parseInt(String(recommendationId), 10);
     if (!isFinite(rid)) return ipcErr('INVALID_PARAM', 'recommendationId 不合法');
+    ctx.assertEntityAccess('recommendation', rid, 'read');
     try {
       return ipcOk(economicCalcService.marginalImpact(rid));
     } catch (e) {
@@ -593,6 +594,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     const rid = parseInt(String(recommendationId), 10);
     if (!isFinite(rid)) return ipcErr('INVALID_PARAM', 'recommendationId 不合法');
     const o = (opts && typeof opts === 'object') ? opts as { samples?: number; seed?: number } : undefined;
+    ctx.assertEntityAccess('recommendation', rid, 'execute');
     try {
       return ipcOk(economicCalcService.marginalImpactDistribution(rid, o));
     } catch (e) {
@@ -603,6 +605,9 @@ export function registerEconHandlers(_ctx: IpcContext): void {
   /** A4：What-if 利润推演（只读本地计算 + predictEphemeral，不落库，免 token） */
   ipcMain.handle('econ:whatif', async (_event, input: unknown) => {
     if (!input || typeof input !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    const taskId = parseInt(String((input as { taskId?: unknown }).taskId), 10);
+    if (!Number.isFinite(taskId) || taskId <= 0) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     try {
       return ipcOk(await whatIfService.run(input as { taskId: number; overrides: Record<string, number>; bookId?: number }));
     } catch (e) {
@@ -610,18 +615,22 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     }
   });
   ipcMain.handle('econ:saveWhatif', async (_event, input: unknown, token?: string) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return ipcErr('INVALID_PARAM', '参数不合法');
+    const taskId = parseInt(String((input as { taskId?: unknown }).taskId), 10);
+    if (!Number.isFinite(taskId) || taskId <= 0) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    ctx.assertEntityAccess('task', taskId, 'write');
     const authErr = requireEconToken(token);
     if (authErr) return authErr;
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return ipcErr('INVALID_PARAM', '参数不合法');
     try { return ipcOk(await whatIfService.saveRun(input as Parameters<typeof whatIfService.saveRun>[0])); }
     catch (e) { return ipcErr('SAVE_WHATIF_FAILED', (e as Error).message); }
   });
   /** R2：派生重放始终新建 What-if run + manifest，不能覆盖历史签封证据。 */
   ipcMain.handle('econ:replayWhatif', async (_event, sourceManifestId: unknown, token?: string) => {
-    const authErr = requireEconToken(token);
-    if (authErr) return authErr;
     const id = parseInt(String(sourceManifestId), 10);
     if (!Number.isFinite(id) || id <= 0) return ipcErr('INVALID_PARAM', 'sourceManifestId 不合法');
+    ctx.assertEntityAccess('run_manifest', id, 'execute');
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
     try { return ipcOk(await whatIfService.replaySavedRun(id)); }
     catch (e) { return ipcErr('REPLAY_WHATIF_FAILED', (e as Error).message); }
   });
@@ -630,6 +639,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
   ipcMain.handle('econ:whatifFields', (_event, taskId: unknown) => {
     const tid = parseInt(String(taskId), 10);
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
     try {
       return ipcOk(whatIfService.listAdjustableFields(tid));
     } catch (e) {
@@ -686,6 +696,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!isFinite(tid) || !isFinite(aid)) return ipcErr('INVALID_PARAM', '参数不合法');
     const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
     if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    ctx.assertEntityAccess('task', tid, 'execute');
     try {
       return ipcOk(await materialSubstitutionService.evaluate(tid, aid, bid));
     } catch (e) {
@@ -699,6 +710,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
     if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
     try {
       return ipcOk(economicCalcService.calcForTask(tid, bid));
     } catch (e) {
@@ -712,6 +724,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
     if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
     try {
       return ipcOk(economicCalcService.energyByArea(tid, bid));
     } catch (e) {
@@ -724,7 +737,14 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
     if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
     try {
-      return ipcOk(economicCalcService.goldenEconRows(bid));
+      const rows = economicCalcService.goldenEconRows(bid);
+      const actor = ctx.currentUser();
+      if (actor.role === 'admin') return ipcOk(rows);
+      const ownedTaskIds = new Set((getDatabase().prepare(
+        'SELECT id FROM analysis_tasks WHERE creator_user_id = ?',
+      ).all(actor.id) as Array<{ id: number }>).map((row) => Number(row.id)));
+      const owned = rows.filter((row) => ownedTaskIds.has(Number(row.task_id)));
+      return ipcOk(owned);
     } catch (e) {
       return ipcErr('GOLDEN_ECON_FAILED', (e as Error).message);
     }
@@ -734,6 +754,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
   ipcMain.handle('econ:equipmentLoss', (_event, taskId: unknown) => {
     const tid = parseInt(String(taskId), 10);
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
     try {
       return ipcOk(equipmentLossService.estimateForTask(tid));
     } catch (e) {
@@ -746,6 +767,17 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     const tid = parseInt(String(taskId), 10);
     const nid = (typeof nodeId === 'string') ? nodeId.trim() : '';
     if (!isFinite(tid) || !nid) return ipcErr('INVALID_PARAM', '参数不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
+    const relation = getDatabase().prepare(`
+      SELECT t.process_code AS task_process_code, n.process_code AS node_process_code
+        FROM analysis_tasks t
+        JOIN cp_graph_nodes n ON n.node_id = ? AND n.is_active = 1
+       WHERE t.id = ?
+    `).get(nid, tid) as { task_process_code: string | null; node_process_code: string | null } | undefined;
+    if (!relation) return ipcErr('ENTITY_NOT_FOUND', '任务或图谱节点不存在');
+    if (!relation.task_process_code || !relation.node_process_code || relation.task_process_code !== relation.node_process_code) {
+      return ipcErr('ENTITY_ACCESS_DENIED', '图谱节点不属于当前任务工艺');
+    }
     try {
       return ipcOk(equipmentLossService.estimateForNode(tid, nid));
     } catch (e) {
@@ -755,12 +787,13 @@ export function registerEconHandlers(_ctx: IpcContext): void {
 
   /** A1：保存一次经济核算快照（写本地库，需 econ.edit token） */
   ipcMain.handle('econ:snapshot', (_event, taskId: unknown, bookId?: unknown, token?: string) => {
-    const authErr = requireEconToken(token);
-    if (authErr) return authErr;
     const tid = parseInt(String(taskId), 10);
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     const bid = (bookId === undefined || bookId === null || bookId === '') ? undefined : parseInt(String(bookId), 10);
     if (bid !== undefined && !isFinite(bid)) return ipcErr('INVALID_PARAM', 'bookId 不合法');
+    ctx.assertEntityAccess('task', tid, 'write');
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
     try {
       return ipcOk(economicCalcService.snapshot(tid, bid));
     } catch (e) {
@@ -774,6 +807,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     if (!isFinite(tid)) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     const lim = (limit === undefined || limit === null || limit === '') ? undefined : parseInt(String(limit), 10);
     if (lim !== undefined && !isFinite(lim)) return ipcErr('INVALID_PARAM', 'limit 不合法');
+    ctx.assertEntityAccess('task', tid, 'read');
     try {
       return ipcOk(economicCalcService.listSnapshots(tid, lim));
     } catch (e) {
@@ -859,9 +893,11 @@ export function registerEconHandlers(_ctx: IpcContext): void {
    * 注：不自动激活账套，由前端调 econ:activateBook 完成激活。
    */
   ipcMain.handle('econ:quickSetup', (_event, params: unknown, token?: string) => {
-    const authErr = requireEconToken(token);
-    if (authErr) return authErr;
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    if (!params || typeof params !== 'object') {
+      const authErr = requireEconToken(token);
+      if (authErr) return authErr;
+      return ipcErr('INVALID_PARAM', '参数不合法');
+    }
 
     const p = params as {
       process_code?: unknown;
@@ -872,6 +908,13 @@ export function registerEconHandlers(_ctx: IpcContext): void {
       steam_price?: unknown;
       gas_price?: unknown;
     };
+
+    const hasTaskId = p.task_id !== undefined && p.task_id !== null && p.task_id !== '';
+    const taskId = hasTaskId ? parseInt(String(p.task_id), 10) : null;
+    if (hasTaskId && (!Number.isFinite(taskId) || taskId! <= 0)) return ipcErr('INVALID_PARAM', 'task_id 不合法');
+    if (taskId !== null) ctx.assertEntityAccess('task', taskId, 'read');
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
 
     const productPrice     = parseFloat(String(p.product_price));
     const mainRawPrice     = parseFloat(String(p.main_raw_price));
@@ -889,9 +932,7 @@ export function registerEconHandlers(_ctx: IpcContext): void {
     try {
       const db = getDatabase();
       let processCode = (typeof p.process_code === 'string') ? p.process_code.trim() : '';
-      if (!processCode && p.task_id !== undefined && p.task_id !== null && p.task_id !== '') {
-        const taskId = parseInt(String(p.task_id), 10);
-        if (!isFinite(taskId)) return ipcErr('INVALID_PARAM', 'task_id 不合法');
+      if (!processCode && taskId !== null) {
         const row = db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ?').get(taskId) as { process_code: string | null } | undefined;
         processCode = (row?.process_code || '').trim();
       }

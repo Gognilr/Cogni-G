@@ -147,6 +147,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
   registerMlTrainingHandlers(ctx);
 
   ipcMain.handle('ml:predict', async (_event, taskId: number, contextJson: any) => {
+    // S2-B：在读取 renderer context 或触发 ML HTTP/预测落库前校验任务执行权。
+    ctx.assertEntityAccess('task', taskId, 'execute');
     // ⚠ 原始数据规范（方案①）：
     //   contextJson 必须是【原始】TaskContextPackage（taskContextBuilder.build() 输出），
     //   不得传入 desensitizedPackage——任务级随机仿射盐使脱敏值跨任务不可比，
@@ -163,8 +165,22 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
   // P2-T4 CBR：从归档任务检索最相似案例（纯 TS 欧氏距离，缓存 5 分钟）
   ipcMain.handle('ml:findSimilarArchived', (_event, taskId: number, topN?: number) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    return ipcOk(taskRepository.findSimilarArchivedTasks(taskId, topN ?? 3));
+    // 先保护源任务，拒绝路径不得触发归档检索或缓存装载。
+    ctx.assertEntityAccess('task', taskId, 'read');
+    const parsedTopN = parseInt(String(topN ?? 3), 10);
+    const requestedTopN = Number.isFinite(parsedTopN) ? Math.min(Math.max(parsedTopN, 1), 50) : 3;
+    const actor = ctx.currentUser();
+    if (actor.role === 'admin') {
+      return ipcOk(taskRepository.findSimilarArchivedTasks(taskId, requestedTopN).slice(0, requestedTopN));
+    }
+    // 当前 CBR 返回任务名/code/目标摘要和内部 ID，不属于可安全共享投影；operator
+    // 必须先取完整候选再按 owner 过滤、最后截 requestedTopN；若先按全库 topN 截断，
+    // 排名靠前的他人任务会把本人候选挤出结果。Repository 本身已装载全候选后再 slice，
+    // 因此这里用 MAX_SAFE_INTEGER 不增加其 DB 扫描范围，只避免过早截断返回数组。
+    const rows = taskRepository.findSimilarArchivedTasks(taskId, Number.MAX_SAFE_INTEGER);
+    const db = getDatabase();
+    const ownsTask = db.prepare('SELECT 1 FROM analysis_tasks WHERE id = ? AND creator_user_id = ?');
+    return ipcOk(rows.filter((row) => Boolean(ownsTask.get(row.task_id, actor.id))).slice(0, requestedTopN));
   });
 
   // 贝叶斯 DAG 因果推断：查询结构化驳回样本数，返回解锁状态
@@ -281,6 +297,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('ml:getPrediction', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return processRepository.getMLPrediction(taskId);
   });
 
@@ -1123,6 +1140,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // G3: 增益矩阵 — 中心差分法计算 ∂target_j/∂param_i
   // ephemeral 不落库；与 monotonic_json + SHAP 符号交叉检查
   ipcMain.handle('ml:computeGainMatrix', async (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'execute');
     ctx.requireAuth();
     const db = getDatabase();
 
@@ -1376,6 +1394,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // P6-12: What-if 灵敏度面板 — 单字段 20 点响应曲线
   // 纯模型推演，不落库，标注"模型推演，非工艺指令"
   ipcMain.handle('ml:whatIfSweep', async (_event, taskId: number, sweepFieldCode: string) => {
+    ctx.assertEntityAccess('task', taskId, 'execute');
     ctx.requireAuth();
     const db = getDatabase();
 
@@ -1459,6 +1478,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
   // P6-12: What-if 单点预测 — 多字段联动模式（显示数值卡）
   ipcMain.handle('ml:whatIfPoint', async (_event, taskId: number, overrideValues: Record<string, number>) => {
+    ctx.assertEntityAccess('task', taskId, 'execute');
     ctx.requireAuth();
     const taskDetail = processRepository.getTaskDetail(taskId);
     if (!taskDetail) return { ok: false, error: '任务不存在' };

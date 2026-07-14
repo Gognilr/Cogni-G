@@ -25,6 +25,7 @@ export function registerSopHandlers(ctx: IpcContext): void {
     } catch (e) { return ipcErr('SOP_GET_FAILED', (e as Error).message); }
   });
   ipcMain.handle('sop:generate', (_event, goldenTaskId: number, token?: string) => {
+    ctx.assertEntityAccess('task', goldenTaskId, 'export');
     const authErr = requireSopToken(token);
     if (authErr) return authErr;
     try {

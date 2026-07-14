@@ -34,10 +34,16 @@ export function registerMocHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('moc:create', (_event, params: unknown, token?: string) => {
-    const authErr = requireMocToken(token);
-    if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
     const p = params as Record<string, unknown>;
+    const economicBasis = p.economic_basis && typeof p.economic_basis === 'object'
+      ? p.economic_basis as { task_id?: number; after_overrides: Record<string, number>; book_id?: number | null }
+      : null;
+    if (economicBasis?.task_id != null) {
+      ctx.assertEntityAccess('task', economicBasis.task_id, 'read');
+    }
+    const authErr = requireMocToken(token);
+    if (authErr) return authErr;
     try {
       // 职责分离必须依赖稳定用户主键，MOC 发起禁止由前端伪造姓名或匿名降级。
       const user = ctx.currentUser();
@@ -47,7 +53,7 @@ export function registerMocHandlers(ctx: IpcContext): void {
         requester: user.display_name || user.username,
         requesterUserId: user.id,
         reason: p.reason == null ? null : String(p.reason),
-        economicBasis: p.economic_basis && typeof p.economic_basis === 'object' ? p.economic_basis as { task_id: number; after_overrides: Record<string, number>; book_id?: number | null } : null,
+        economicBasis: economicBasis as { task_id: number; after_overrides: Record<string, number>; book_id?: number | null } | null,
       }));
     } catch (e) {
       return ipcErr('CREATE_FAILED', (e as Error).message);

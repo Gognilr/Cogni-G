@@ -174,6 +174,8 @@ contextBridge.exposeInMainWorld('api', {
     getSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:getSubgraph', anchorNodeId, upDepth, downDepth),
     // ── 全量 + 统计 ──
     listAll:    (processCode?: string)                    => ipcRenderer.invoke('graph:listAll', processCode),
+    // G2 拆分模块向后兼容：两个 adapter 仍调用 graph.list()，语义等同全图读取。
+    list:       ()                                        => ipcRenderer.invoke('graph:listAll'),
     getStats:   ()                                        => ipcRenderer.invoke('graph:getStats'),
     // 阶段 A：工艺定义列表（免令牌）
     listProcesses: ()                                     => ipcRenderer.invoke('graph:listProcesses'),
@@ -612,6 +614,7 @@ contextBridge.exposeInMainWorld('api', {
     listCampaigns:  ()                                                               => ipcRenderer.invoke('doe:listCampaigns'),
     createCampaign: (params: unknown, token?: string)                                => ipcRenderer.invoke('doe:createCampaign', params, token),
     getCampaign:    (id: number)                                                     => ipcRenderer.invoke('doe:getCampaign', id),
+    configureFactors: (campaignId: number, factors: unknown[], token?: string)        => ipcRenderer.invoke('doe:configureFactors', campaignId, factors, token),
     suggestNext:    (campaignId: number, acq?: string, topK?: number, token?: string) => ipcRenderer.invoke('doe:suggestNext', campaignId, acq, topK, token),
     recordResult:   (runId: number, result: unknown, note?: string, token?: string)   => ipcRenderer.invoke('doe:recordResult', runId, result, note, token),
     cancelRun:      (runId: number, note: string, token?: string)                      => ipcRenderer.invoke('doe:cancelRun', runId, note, token),

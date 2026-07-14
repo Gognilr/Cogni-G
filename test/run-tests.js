@@ -32,6 +32,24 @@ const PASS=`${C.green}✓${C.reset}`, FAIL=`${C.red}✗${C.reset}`, SKIP=`${C.ye
 
 let total=0, passed=0, failed=0, skipped=0;
 const failures=[];
+let testDirForCleanup = null;
+let testResourcesClosed = false;
+let testExitCode = null;
+
+// 不在测试主体中删除 userData：主进程中的异步日志流可能尚未完成 open/write。
+// Electron 真正退出后再清理，避免 logs/app.log 出现 ENOENT 竞态。
+function cleanupTestDirAfterElectronExit() {
+  if (!testResourcesClosed || !testDirForCleanup) return;
+  try { fs.rmSync(testDirForCleanup, { recursive:true, force:true }); } catch (_) {}
+  testDirForCleanup = null;
+}
+app.once('will-quit', () => {
+  cleanupTestDirAfterElectronExit();
+  // Electron 可在 app.quit() 后先于后备 timer 结束进程；显式传递测试结果，
+  // 避免失败套件被错误地报告为 0。
+  if (testExitCode !== null) process.exit(testExitCode);
+});
+process.once('exit', cleanupTestDirAfterElectronExit);
 
 function section(name){ console.log(`\n${C.bold}${C.blue}── ${name} ${'─'.repeat(Math.max(0,52-name.length))}${C.reset}`); }
 function ok(msg) { total++; passed++;  console.log(`  ${PASS} ${C.gray}${msg}${C.reset}`); }
@@ -47,6 +65,7 @@ function assertArr(v,n,m){ assert(Array.isArray(v)&&v.length>=n, m||`Expected ar
 app.whenReady().then(async () => {
   const testDir = path.join(os.tmpdir(),'gzt_test_'+Date.now());
   fs.mkdirSync(testDir,{recursive:true});
+  testDirForCleanup = testDir;
   try{ app.setPath('userData',testDir); }catch(_){}
 
   console.log(`${C.bold}${C.cyan}
@@ -94,6 +113,20 @@ app.whenReady().then(async () => {
   if(db){
     console.log(`${C.gray}ℹ Schema 完整（所有列已在 CREATE TABLE 中声明）${C.reset}`);
   }
+
+  // ══ S0 日志目录韧性 ═══════════════════════════════════════════════════════
+  section('S0  日志目录韧性');
+  await t('app.log 首次写入自动创建 userData/logs 目录和文件', ()=>{
+    const { makeLogger } = require(path.join(R, 'dist', 'main', 'logger'));
+    makeLogger('Test/LogDirectory').info('日志目录创建回归测试');
+    const appLog = path.join(testDir, 'logs', 'app.log');
+    assert(fs.existsSync(appLog), 'app.log 应在首次写入时自动创建');
+  });
+  await t('app.log 每次写入前均递归创建父目录', ()=>{
+    const loggerSource = fs.readFileSync(path.join(R, 'src', 'main', 'logger.ts'), 'utf8');
+    assert(/function write[\s\S]*?fs\.mkdirSync\(path\.dirname\(logFile\), \{ recursive: true \}\)[\s\S]*?\.write\(line \+ '\\n'\)/.test(loggerSource),
+      'write() 必须在写入 app.log 前执行 mkdirSync(path.dirname(logFile), { recursive: true })');
+  });
 
   // ══ S1 数据库 Schema ══════════════════════════════════════════════════════
   section('S1  数据库初始化 & Schema');
@@ -11048,7 +11081,7 @@ app.whenReady().then(async () => {
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}
-  try{ fs.rmSync(testDir,{recursive:true,force:true}); }catch(_){}
+  testResourcesClosed = true;
 
   const pct=total>0?Math.round(passed/total*100):0;
   const bar='█'.repeat(Math.round(pct/5))+'░'.repeat(20-Math.round(pct/5));
@@ -11066,9 +11099,11 @@ app.whenReady().then(async () => {
   console.log(`${C.bold}${C.cyan}╚══════════════════════════════════════════════════╝${C.reset}\n`);
 
   const exitCode = failed>0?1:0;
+  testExitCode = exitCode;
   process.exitCode = exitCode;
-  setTimeout(() => { try { process.exit(exitCode); } catch (_) {} }, 50);
-  setTimeout(() => { try { process.kill(process.pid, 'SIGKILL'); } catch (_) {} }, 1000);
+  app.quit();
+  setTimeout(() => { try { process.exit(exitCode); } catch (_) {} }, 1000);
+  setTimeout(() => { try { process.kill(process.pid, 'SIGKILL'); } catch (_) {} }, 3000);
 }).catch(err=>{
   console.error('测试启动失败:',err);
   process.exitCode = 2;

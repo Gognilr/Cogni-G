@@ -26,13 +26,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     const user = ctx.currentUser();
     return user.display_name || user.username;
   };
-  const requireTask = (taskId: number): void => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    if (!taskRepository.getTaskById(taskId)) throw new Error(`任务 ${taskId} 不存在`);
-  };
-
   ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, _operatorName: string) => {
-    requireTask(taskId);
+    ctx.assertEntityAccess('task', taskId, 'export');
     // 让用户选择保存位置（与报告导出 report:exportPdf 一致），不再静默落到文档目录
     const task = taskRepository.getTaskById(taskId);
     const safeCode = (task?.task_code || 'task').replace(/[^a-zA-Z0-9一-鿿\-_]/g, '_');
@@ -47,14 +42,17 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:listExternalCallAudits', (_event, params: any) => {
+    if (params?.task_id != null) ctx.assertEntityAccess('task', params.task_id, 'read');
     return auditRepository.listExternalCallAudits(params);
   });
 
   ipcMain.handle('audit:getExternalCallAuditDetail', (_event, auditId: number) => {
+    ctx.assertEntityAccess('external_call_audit', auditId, 'read');
     return auditRepository.getExternalCallAuditDetail(auditId);
   });
 
   ipcMain.handle('audit:listAuditLogsByTask', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return auditRepository.listAuditLogsByTask(taskId);
   });
 
@@ -172,16 +170,18 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:listTaskFieldMappings', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return auditRepository.listTaskFieldMappings(taskId);
   });
 
   // 分析快照版本（决策可追溯）：返回某任务的全部 decision_snapshots
   ipcMain.handle('audit:listDecisionSnapshots', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return auditRepository.listDecisionSnapshotsByTask(taskId);
   });
 
   ipcMain.handle('audit:computeKAnonymity', (_event, taskId: number) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return ctx.runBackground(() => desensitizationPipeline.computeKAnonymity(taskId));
   });
 
@@ -213,7 +213,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // G7: 组合重识别风险计算（基于外发字段数的 k-匿名性估算）
   ipcMain.handle('audit:computeReidentificationRisk', (_event, taskId: number) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+    // 权限错误必须在降级 catch 之外抛出，不能伪装成 low risk。
+    ctx.assertEntityAccess('task', taskId, 'execute');
     try {
       const { auditRepository: ar } = require('../../repositories/audit-repository');
       const mappings = ar.listTaskFieldMappings(taskId) as Array<{ strategy_type: string }>;
@@ -228,10 +229,13 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   // ─── 脱敏 IPC ──────────────────────────────────────────────────────────────
 
   ipcMain.handle('desensitization:preview', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return desensitizationService.previewDesensitizedPayload(taskId);
   });
 
   ipcMain.handle('desensitization:previewFull', (_event, taskId: number) => {
+    // 在读取任务详情、构建 prompt 和运行脱敏管线前完成实体授权。
+    ctx.assertEntityAccess('task', taskId, 'execute');
     const task = taskRepository.getTaskById(taskId);
     const taskDetail = processRepository.getTaskDetail(taskId);
 
@@ -274,23 +278,25 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('desensitization:confirmOutboundFields', (_event, taskId: number, confirmations: any[]) => {
+    ctx.assertEntityAccess('task', taskId, 'write');
     desensitizationService.confirmOutboundFields(taskId, confirmations);
     return true;
   });
 
   ipcMain.handle('desensitization:process', (_event, taskId: number, _operatorName: string, externalCallId?: number) => {
-    requireTask(taskId);
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return desensitizationService.desensitizeTaskForExternalCall(taskId, actorName(), externalCallId);
   });
 
   ipcMain.handle('desensitization:restore', (event, taskId: number, desensitizedResult: any, _operatorName: string, capabilityToken?: string) => {
-    requireTask(taskId);
     const operatorName = actorName();
-    // DR-10：IPC 窗口 ID 来源校验
+    // DR-10：先校验 IPC 来源，非法 renderer 不得进入实体解析、token 消费或限流。
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'desensitization:restore', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
       return { ok: false, errorCode: 'IPC_UNAUTHORIZED_SENDER', errorMsg: '非法渲染进程来源，请求已拒绝' };
     }
+    // 合法 renderer 才进入实体授权；仍须早于 capability、限流与恢复。
+    ctx.assertEntityAccess('task', taskId, 'execute');
     // T4 Capability 强制验证（B-4：统一守卫）
     const capErr = consumeCapabilityOrErr(capabilityToken, 'desensitization:restore', { targetType: 'analysis_task', targetId: taskId, operatorName });
     if (capErr) return capErr;
@@ -312,10 +318,12 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('desensitization:getMappings', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return desensitizationService.getFieldMappingsForTask(taskId);
   });
 
   ipcMain.handle('desensitization:pipelineProcess', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'execute');
     const { taskContextBuilder } = require('../../services/task-context-builder');
     const { settingsRepository: sr } = require('../../repositories/settings-repository');
     const taskDetail = processRepository.getTaskDetail(taskId);
@@ -330,7 +338,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('desensitization:pipelineRestore', (_event, taskId: number, modelResult: any, _operatorName?: string) => {
-    requireTask(taskId);
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return desensitizationPipeline.restore(taskId, modelResult, actorName());
   });
 
@@ -420,7 +428,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // T10 还原审计日志 IPC
   ipcMain.handle('field:listRestoreAuditLogs', (_event, taskId: number) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return auditRepository.listRestoreAuditLogs(taskId);
   });
 

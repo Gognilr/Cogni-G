@@ -267,6 +267,8 @@ interface RegisteredModelVersion {
 
 ### S2 跨任务权限缺口收口
 
+施工前先读 [S2-跨任务权限接入清单.md](S2-跨任务权限接入清单.md)。该清单已扫描 41 个 IPC 文件/584 个 handler，筛出 195 个 task/project/DOE/experiment 及下级实体相关 channel，并给出 S2-A～S2-F 串行批次；清单完成不等于 handler 整改完成。
+
 优先顺序：`model.ts` → `rule.ts`/recommendation → `audit.ts` → `ml.ts` → report/context/attention。每个域完成后运行定向 IPC 攻击测试，最终由 T1 做全量矩阵。
 
 特别检查：
@@ -665,3 +667,11 @@ npm run test:ui
 - 2026-07-14 · INIT · Codex · 创建 V5.7 详细整改方案；定义实体访问、IPC 默认拒绝、事务工作流、决策证据和真实模型版本五条公共契约，规划 v33–v35 迁移、权限攻击矩阵、真实闭环 E2E、故障注入及生产 Go/No-Go 边界 · 仅新增规划文档，未修改业务代码或产品版本。
 - 2026-07-14 · N1 · Claude Fable 5 · 修复 model.ts 三出口 api_key 明文回传（getConfig 无门整包回传 / setConfig 返回 / saveProvider 占位符回填后原样返回）：maskProvider 上移统一剥离，回 `api_key_configured` 布尔；渲染层零消费该字段，无 UI 影响 · tsc 零错误 + 回归 866/0/17 + i18n:check + design:lint 全过 · S3 其余缺口不变。
 - 2026-07-14 · VERIFY · Claude Fable 5 · 逐条对照源码复核 §1 全部证据并新增 §1.1 勘误：S3 施工面收窄（I3/V5.6 F2 已收口面剔除，实缺=约束规则/专家经验/案例复盘/routing:setConfig）、W4 程度修正（现有四重校验非"裸保存"）、M5 严重度上调（规则异常=静默通过，fail-closed 红线）、§2.2 标注 IPC_POLICIES/executePolicy 框架已存在；新增 🔴N1 `model:getConfig` API Key 明文回传（并入 S3 首刀）、N2 离线数值 Number.isFinite 缺口（并入 W4）、N4 platform-table-usage 脚本复用（A3 估算 2→1）、N5 "非 I3 缺口"测试锁定段前置阅读纪律 · 仅更新规划文档，未修改业务代码。
+- 2026-07-14 · S1 · Agent-SGuard / Codex 复核 · 新增 `entity-access-guard.ts` 与 `IpcContext.assertEntityAccess()`，用数据库真实关系解析 11 类实体；任务 owner、实验 owner/assignment、scaleup/DOE global_authenticated 语义分离，不把 owner null 误判成 admin-only；稳定输出 `ENTITY_NOT_FOUND/ENTITY_ACCESS_DENIED` 并记录最小拒绝审计 · S1 独立 Electron/SQLite 正反测试、build、完整 verify 868/0/17 通过。
+- 2026-07-14 · W1/W2 · Agent-WContract / Codex 复核 · 补齐 DOE 因子配置 preload 断链和 G2 graph.list 兼容只读别名；新增 TypeScript AST 四层 IPC 契约门，缺 preload/handler、重复、参数转发、关键 IpcResult 消费及带期限例外均可阻断，exposed-but-unused 保持报告模式；新增历史缺口/例外缺失/例外过期负例和隔离数据库因子持久化测试 · `npm run test:ipc-contract`、完整 verify 868/0/17 通过。
+- 2026-07-14 · S2-PREP · Agent-SurfaceAudit · 新增 195-channel 权限接入施工图，列出根实体、下级 ID 同根校验、现有保护、目标 guard、operator/admin 语义和 T1 正反断言；识别 recommendation/model/audit/template import/outbound/experiment/ML/attention/report 十类最高风险面 · 只读盘点，不代表 S2 业务接入完成。
+- 2026-07-14 · S2-A · Agent-S2A-Model/Rule/Audit / Codex 复核 · model/CDP、rule/recommendation/loop、audit/desensitization 首批高风险 handler 接入集中实体 guard；锁定 sender→entity→capability/限流→副作用次序，feedback 以数据库反查 root_id 阻断 operator/admin 跨任务拼接，权限错误不再被重识别风险降级 catch 吞没；全局审计查询明确留给 S4 · `test:v57-s2a-access` 三组真实 handler/隔离 SQLite 攻击回归通过并进入 verify；S2 仍为进行中，后续按 195-channel 清单继续分批。
+- 2026-07-14 · S2-B · Agent-S2B-ML/Prompt/Phase8 / Codex 复核 · ML、Prompt/Context 与 Phase8 出站链接入实体 guard；outbound approval 以 UUID 反查 task owner，非法 sender 先于实体解析；localReport/DPO 授权只认数据库 task_id，不信 renderer context；CBR 对 operator 先 owner 过滤再 Top-N，杜绝跨用户任务元数据泄露且不丢本人候选 · `test:v57-s2b-access` 三组攻击回归与 S1 回归通过并进入 verify；corpus/dpo 全局集合留 S4，S2 继续进行。
+- 2026-07-14 · S2-C · Agent-S2C-System/Manifest/Dashboard / Codex 复核 · 模板导入先验证 task 与四类子行同根，再以单事务和 `WHERE id=? AND task_id=?` 双保险更新；报告 entity/manifest/supersedes 从数据库反查同根，无法证明根的 HAZOP/MOC 阻断；Manifest 多态孤儿/关系矛盾 fail closed；attention/econ 聚合按 owner 过滤且 ack key 严格限定 recommendation · `test:v57-s2c-access` 三组攻击回归进入 verify；S2 继续进行。
+- 2026-07-14 · S2-D1 · Agent-S2D1-Econ/Golden/Ingest / Codex 复核 · 经济推演、黄金批次/图谱衡算、实验室写回、LLM/SOP/MOC 接入 owner/root 校验；manifest 重放走多态 resolver，task+graph node 必须同 process，黄金共享列表以一次 owner 集合过滤避免 N+1 与虚假拒绝审计；拒绝路径均早于 token、文件、模型、计算和写库 · `test:v57-s2d1-access` 三组攻击回归进入 verify；事件/追溯/训练作为 S2-D2 串行继续。
+- 2026-07-14 · S2-E · Agent-S2E-Scaleup/DOE / Codex 复核 · 保留 project/campaign 的 global_authenticated 设计，同时对放大流程中显式/自动 basis/current/candidate/source task 做 owner 过滤与同根校验，source measurement 反查实验根；DOE 子运行和 campaign 写入均先做实体存在/关系校验再进入 token/service · `test:v57-s2e-access` 进入 verify；S2 继续进行。

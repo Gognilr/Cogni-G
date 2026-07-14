@@ -24,11 +24,6 @@ export function registerModelHandlers(ctx: IpcContext): void {
     const user = ctx.currentUser();
     return user.display_name || user.username;
   };
-  const requireTask = (taskId: number): void => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    if (!taskRepository.getTaskById(taskId)) throw new Error(`任务 ${taskId} 不存在`);
-  };
-
   // 安全修复：向渲染层返回 provider/config 时永远剥离 api_key 明文。
   // 前端只需知道密钥"是否已配置"，不需要明文——测试连接和实际调用均在主进程完成。
   const maskProvider = (p: unknown) => {
@@ -52,13 +47,14 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('model:callExternalModel', async (event, taskId: number, _operatorName: string, capabilityToken?: string) => {
-    requireTask(taskId);
     const operatorName = actorName();
     // DR-10：IPC 窗口 ID 来源校验
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'system', action_target_id: 0, operator_name: operatorName || '未知', detail_json: JSON.stringify({ op: 'model:callExternalModel', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源，请求已拒绝');
     }
+    // S2-A：可信 sender 确认后，实体权限必须先于 capability、限流、provider/网络调用。
+    ctx.assertEntityAccess('task', taskId, 'execute');
     ctx.requireAuth();
     // T4 Capability 强制验证（B-4：统一守卫）
     const capErr1 = consumeCapabilityOrErr(capabilityToken, 'model:callExternalModel', { targetType: 'analysis_task', targetId: taskId, operatorName });
@@ -76,7 +72,8 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('model:enqueue', (_event, taskId: number, _operatorName: string, capabilityToken?: string, providerIds?: string[]) => {
-    requireTask(taskId);
+    // S2-A：越权请求不得进入 capability、许可证、限流或队列路径。
+    ctx.assertEntityAccess('task', taskId, 'execute');
     const operatorName = actorName();
     // T4 Capability 强制验证（model:enqueue 是前端实际使用的模型调用入口）（B-4：统一守卫）
     const capErr2 = consumeCapabilityOrErr(capabilityToken, 'model:enqueue', { targetType: 'analysis_task', targetId: taskId, operatorName });
@@ -165,6 +162,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
 
   // F 真·多模型主流程：每模型仲裁 meta（决策中心分组视图读取）
   ipcMain.handle('model:listArbitration', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return taskRepository.listModelArbitration(taskId);
   });
 
@@ -176,6 +174,8 @@ export function registerModelHandlers(ctx: IpcContext): void {
       auditRepository.writeAuditLog({ action_code: 'IPC_UNAUTHORIZED_SENDER', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: '未知', detail_json: JSON.stringify({ op: 'cdp:export', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }) });
       return { ok: false, errorCode: 'IPC_UNAUTHORIZED_SENDER', error: '非法渲染进程来源，请求已拒绝' };
     }
+    // S2-A：可信 sender 确认后，导出授权先于 capability、限流和 showSaveDialog。
+    ctx.assertEntityAccess('task', taskId, 'export');
     ctx.requireAuth();
     // P3-T1: 许可证功能守卫
     try { licenseService.requireFeature('offline.cdp'); } catch (e) {
@@ -223,6 +223,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('cdp:listExports', (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'read');
     return taskRepository.listExportLogs(taskId);
   });
 

@@ -12,8 +12,7 @@ import type { LabFieldMapping, LabAnchorConfig } from '../../services/lab-report
 import { ipcOk, ipcErr } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerLabReportHandlers(_ctx: IpcContext): void {
+export function registerLabReportHandlers(ctx: IpcContext): void {
 
   function requireImportToken(capabilityToken?: string) {
     try {
@@ -120,6 +119,8 @@ export function registerLabReportHandlers(_ctx: IpcContext): void {
     template_id: number;
     capabilityToken?: string;
   }) => {
+    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    ctx.assertEntityAccess('task', params.task_id, 'write');
     const guard = requireImportToken(params.capabilityToken);
     if (guard) return guard;
     if (!params.task_id || !params.file_path || !params.template_id) {

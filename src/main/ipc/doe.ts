@@ -45,10 +45,11 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:getCampaign', (_event, id: unknown) => {
-    const licErr = requireDoeLicense();
-    if (licErr) return licErr;
     const cid = parseInt(String(id), 10);
     if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    ctx.assertEntityAccess('doe_campaign', cid, 'read');
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     try {
       const row = doeService.getCampaign(cid);
       if (!row) return ipcErr('NOT_FOUND', 'DOE 战役不存在');
@@ -59,6 +60,9 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:configureFactors', (_event, campaignId: unknown, factors: unknown, token?: string) => {
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    ctx.assertEntityAccess('doe_campaign', cid, 'write');
     const licErr = requireDoeLicense(); if (licErr) return licErr;
     const authErr = requireDoeToken(token); if (authErr) return authErr;
     return executePolicy(ctx, 'doe:configureFactors', token, { campaignId, factors }, z.object({ campaignId: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]), factors: z.array(z.unknown()) }),
@@ -67,12 +71,13 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:suggestNext', async (_event, campaignId: unknown, acq?: unknown, topK?: unknown, token?: string) => {
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    ctx.assertEntityAccess('doe_campaign', cid, 'execute');
     const licErr = requireDoeLicense();
     if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
-    const cid = parseInt(String(campaignId), 10);
-    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
     const acquisition = acq === 'ei' || acq === 'explore' ? acq : 'auto';
     const k = parseInt(String(topK ?? 5), 10) || 5;
     try {
@@ -84,24 +89,26 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:recordResult', (_event, runId: unknown, result: unknown, note?: unknown, token?: string) => {
+    const rid = parseInt(String(runId), 10);
+    if (!Number.isFinite(rid)) return ipcErr('INVALID_PARAM', 'runId 不合法');
+    ctx.assertEntityAccess('doe_run', rid, 'write');
     const licErr = requireDoeLicense();
     if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
-    const rid = parseInt(String(runId), 10);
-    if (!Number.isFinite(rid)) return ipcErr('INVALID_PARAM', 'runId 不合法');
     if (!result || typeof result !== 'object' || Array.isArray(result)) return ipcErr('INVALID_PARAM', 'result 不合法');
     try { return ipcOk(doeService.recordResult(rid, result as Record<string, unknown>, note == null ? undefined : String(note))); }
     catch (e) { return ipcErr('RECORD_FAILED', (e as Error).message); }
   });
 
   ipcMain.handle('doe:cancelRun', (_event, runId: unknown, note?: unknown, token?: string) => {
+    const rid = parseInt(String(runId), 10);
+    if (!Number.isFinite(rid)) return ipcErr('INVALID_PARAM', 'runId 不合法');
+    ctx.assertEntityAccess('doe_run', rid, 'write');
     const licErr = requireDoeLicense();
     if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
-    const rid = parseInt(String(runId), 10);
-    if (!Number.isFinite(rid)) return ipcErr('INVALID_PARAM', 'runId 不合法');
     const reason = String(note || '').trim();
     if (!reason) return ipcErr('INVALID_PARAM', '取消 DOE 轮次必须填写原因');
     try {
@@ -113,21 +120,23 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:convergence', (_event, campaignId: unknown) => {
-    const licErr = requireDoeLicense();
-    if (licErr) return licErr;
     const cid = parseInt(String(campaignId), 10);
     if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    ctx.assertEntityAccess('doe_campaign', cid, 'read');
+    const licErr = requireDoeLicense();
+    if (licErr) return licErr;
     try { return ipcOk(doeService.convergence(cid)); }
     catch (e) { return ipcErr('CONVERGENCE_FAILED', (e as Error).message); }
   });
 
   ipcMain.handle('doe:completeCampaign', (_event, campaignId: unknown, note?: unknown, token?: string) => {
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    ctx.assertEntityAccess('doe_campaign', cid, 'execute');
     const licErr = requireDoeLicense();
     if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
-    const cid = parseInt(String(campaignId), 10);
-    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
     try {
       const user = ctx.currentUser();
       return ipcOk(doeService.completeCampaign(cid, { userId: user.id, name: user.display_name || user.username, role: user.role }, note == null ? null : String(note)));
@@ -138,13 +147,15 @@ export function registerDoeHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('doe:reopenCampaign', (_event, campaignId: unknown, note?: unknown, token?: string) => {
+    const cid = parseInt(String(campaignId), 10);
+    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
+    // 即使后续要求 admin，也先稳定区分实体不存在。
+    ctx.assertEntityAccess('doe_campaign', cid, 'execute');
     const licErr = requireDoeLicense();
     if (licErr) return licErr;
     const authErr = requireDoeToken(token);
     if (authErr) return authErr;
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    const cid = parseInt(String(campaignId), 10);
-    if (!Number.isFinite(cid)) return ipcErr('INVALID_PARAM', 'campaignId 不合法');
     try {
       const user = ctx.currentUser();
       return ipcOk(doeService.reopenCampaign(cid, { userId: user.id, name: user.display_name || user.username, role: user.role }, note == null ? null : String(note)));

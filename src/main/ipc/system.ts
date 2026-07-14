@@ -35,6 +35,119 @@ function sanitizeReportHtml(raw: unknown): string {
 }
 
 export function registerSystemHandlers(ctx: IpcContext): void {
+  type ReportAccessRoot = { rootKey: string; bindingKey: string };
+  type CodedError = Error & { errorCode?: string };
+
+  const reportError = (errorCode: string, message: string): CodedError =>
+    Object.assign(new Error(message), { errorCode });
+
+  const positiveReportId = (value: unknown, name: string): number => {
+    const text = String(value ?? '').trim();
+    if (!/^\d+$/.test(text)) throw reportError('ENTITY_NOT_FOUND', `${name} 对应实体不存在`);
+    const id = parseInt(text, 10);
+    if (!Number.isInteger(id) || id <= 0) throw reportError('ENTITY_NOT_FOUND', `${name} 对应实体不存在`);
+    return id;
+  };
+
+  /** 报告多态实体只按服务端可证明的 schema 关系解析，禁止信任 renderer 拼接的根 ID。 */
+  const resolveReportEntity = (entityTypeRaw: unknown, entityIdRaw: unknown): ReportAccessRoot => {
+    const entityType = String(entityTypeRaw || '').trim();
+    const entityId = positiveReportId(entityIdRaw, '报告');
+    const directKinds: Record<string, Parameters<IpcContext['assertEntityAccess']>[0]> = {
+      task: 'task', analysis_task: 'task', recommendation: 'recommendation',
+      decision_snapshot: 'decision_snapshot', external_call_audit: 'external_call_audit',
+      project: 'project', scaleup_project: 'project', scaleup_run: 'scaleup_run',
+      doe_campaign: 'doe_campaign', doe_run: 'doe_run', experiment: 'experiment',
+      measurement: 'measurement', training_job: 'training_job',
+    };
+    const directKind = directKinds[entityType];
+    if (directKind) {
+      const access = ctx.assertEntityAccess(directKind, entityId, 'export');
+      return { rootKey: `${access.root_kind}:${access.root_id}`, bindingKey: `${entityType}:${entityId}` };
+    }
+
+    const db = getDatabase();
+    if (entityType === 'whatif_snapshot') {
+      const row = db.prepare('SELECT task_id FROM whatif_runs WHERE id = ?').get(entityId) as { task_id: number } | undefined;
+      if (!row) throw reportError('ENTITY_NOT_FOUND', '报告实体不存在');
+      const access = ctx.assertEntityAccess('task', Number(row.task_id), 'export');
+      return { rootKey: `${access.root_kind}:${access.root_id}`, bindingKey: `${entityType}:${entityId}` };
+    }
+    if (entityType === 'sop_document') {
+      const row = db.prepare('SELECT golden_task_id FROM sop_documents WHERE id = ?').get(entityId) as { golden_task_id: number | null } | undefined;
+      if (!row) throw reportError('ENTITY_NOT_FOUND', '报告实体不存在');
+      if (row.golden_task_id == null) throw reportError('EVIDENCE_INCOMPLETE', 'SOP 未关联可验证的来源任务，已阻断报告登记');
+      const access = ctx.assertEntityAccess('task', Number(row.golden_task_id), 'export');
+      return { rootKey: `${access.root_kind}:${access.root_id}`, bindingKey: `${entityType}:${entityId}` };
+    }
+    if (entityType === 'hazop_study' || entityType === 'moc_request') {
+      const table = entityType === 'hazop_study' ? 'hazop_studies' : 'moc_requests';
+      if (!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(entityId)) {
+        throw reportError('ENTITY_NOT_FOUND', '报告实体不存在');
+      }
+      // 当前两表都没有 task/project/experiment 根外键，不能把 process_code 或显示名猜成归属。
+      throw reportError('EVIDENCE_INCOMPLETE', '当前实体缺少可验证的访问根，已阻断报告登记');
+    }
+    throw reportError('EVIDENCE_INCOMPLETE', '不支持或无法证明的报告实体类型');
+  };
+
+  const resolveManifestRoot = (manifestIdRaw: unknown): { root: ReportAccessRoot; entityType: string; entityId: number } => {
+    const manifestId = positiveReportId(manifestIdRaw, 'manifest');
+    const row = getDatabase().prepare(
+      'SELECT entity_type, entity_id, task_id FROM decision_run_manifests WHERE id = ?',
+    ).get(manifestId) as { entity_type: string; entity_id: number; task_id: number | null } | undefined;
+    if (!row) throw reportError('ENTITY_NOT_FOUND', '报告关联的 manifest 不存在');
+    const root = resolveReportEntity(row.entity_type, row.entity_id);
+    if (row.task_id != null) {
+      const taskAccess = ctx.assertEntityAccess('task', Number(row.task_id), 'export');
+      const taskRoot = `${taskAccess.root_kind}:${taskAccess.root_id}`;
+      if (row.entity_type === 'whatif_snapshot' && root.rootKey !== taskRoot) {
+        throw reportError('EVIDENCE_INCOMPLETE', 'manifest 的运行实体与任务根不一致');
+      }
+    }
+    return { root, entityType: row.entity_type, entityId: Number(row.entity_id) };
+  };
+
+  const assertSameReportRoot = (
+    left: { root: ReportAccessRoot; entityType: string; entityId: number },
+    right: { root: ReportAccessRoot; entityType: string; entityId: number },
+    name: string,
+  ): void => {
+    const sameBinding = left.entityType === right.entityType
+      ? left.entityId === right.entityId
+      : left.root.rootKey === right.root.rootKey;
+    if (!sameBinding) throw reportError('ENTITY_ACCESS_DENIED', `${name} 与报告实体不属于同一访问根`);
+  };
+
+  const validateReportRegistration = (input: ReportRegistration | undefined, taskCode: string): ReportRegistration | undefined => {
+    if (input == null) {
+      // 兼容平台/审计等无业务实体的本地静态报告；若文件名恰为真实 task_code，
+      // 必须由服务端反查并保护该任务，不能把 renderer 的 taskCode 当归属证明。
+      const task = getDatabase().prepare('SELECT id FROM analysis_tasks WHERE task_code = ?').get(String(taskCode || '')) as { id: number } | undefined;
+      if (task) ctx.assertEntityAccess('task', Number(task.id), 'export');
+      return undefined;
+    }
+    const entityType = String(input.entity_type || '').trim();
+    const entityId = positiveReportId(input.entity_id, '报告');
+    if (!entityType) throw reportError('EVIDENCE_INCOMPLETE', '报告登记缺少实体类型');
+    const entityRoot = resolveReportEntity(entityType, entityId);
+    const current = { root: entityRoot, entityType, entityId };
+    if (input.manifest_id != null) {
+      assertSameReportRoot(current, resolveManifestRoot(input.manifest_id), 'manifest');
+    }
+    if (input.supersedes_report_id != null) {
+      const reportId = positiveReportId(input.supersedes_report_id, '被替代报告');
+      const old = getDatabase().prepare(
+        'SELECT entity_type, entity_id, manifest_id FROM report_registry WHERE id = ?',
+      ).get(reportId) as { entity_type: string; entity_id: number; manifest_id: number | null } | undefined;
+      if (!old) throw reportError('ENTITY_NOT_FOUND', '被替代报告不存在');
+      const oldRoot = resolveReportEntity(old.entity_type, old.entity_id);
+      const previous = { root: oldRoot, entityType: old.entity_type, entityId: Number(old.entity_id) };
+      assertSameReportRoot(current, previous, '被替代报告');
+      if (old.manifest_id != null) assertSameReportRoot(previous, resolveManifestRoot(old.manifest_id), '历史报告 manifest');
+    }
+    return { ...input, entity_type: entityType, entity_id: entityId };
+  };
 
   // ── 备份 IPC ──────────────────────────────────────────────────────────────
 
@@ -100,6 +213,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
   // ── 任务数据 Excel 模板导出/导入 ──────────────────────────────────────────────
 
   ipcMain.handle('template:exportTaskData', async (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'export');
     ctx.requireAuth();
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -177,6 +291,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('template:importTaskData', async (_event, taskId: number) => {
+    ctx.assertEntityAccess('task', taskId, 'write');
     ctx.requireAuth();
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -192,12 +307,30 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       ctx.assertSafeFilePath(filePaths[0]);
 
       const wb = XLSX.readFile(filePaths[0]);
-      let metricCount = 0, stageResultCount = 0, productCount = 0, rawCount = 0;
+      const db = getDatabase();
+      type ImportTable = 'task_process_metric_values' | 'task_stage_result_values' | 'task_product_result_values' | 'task_raw_material_metric_values';
+      type PendingUpdate = { table: ImportTable; id: number; values: Record<string, number | null> };
+      const pending: PendingUpdate[] = [];
 
       const toNum = (v: unknown): number | null => {
         if (v === null || v === undefined || v === '') return null;
-        const n = Number(v);
+        const n = parseFloat(String(v));
         return Number.isFinite(n) ? n : null;
+      };
+      const rowId = (value: unknown, sheetName: string): number | null => {
+        if (value === null || value === undefined || value === '') return null;
+        const text = String(value).trim();
+        if (!/^\d+$/.test(text)) throw reportError('SCHEMA_VALIDATION_FAILED', `${sheetName} 包含非法行 id`);
+        const id = parseInt(text, 10);
+        if (!Number.isInteger(id) || id <= 0) throw reportError('SCHEMA_VALIDATION_FAILED', `${sheetName} 包含非法行 id`);
+        return id;
+      };
+      const stageUpdate = (table: ImportTable, id: number, values: Record<string, number | null>): void => {
+        if (Object.keys(values).length === 0) return;
+        const found = db.prepare(`SELECT task_id FROM ${table} WHERE id = ?`).get(id) as { task_id: number } | undefined;
+        if (!found) throw reportError('ENTITY_NOT_FOUND', '模板包含不存在的任务数据行');
+        if (Number(found.task_id) !== taskId) throw reportError('ENTITY_ACCESS_DENIED', '模板包含无权修改的任务数据行');
+        pending.push({ table, id, values });
       };
 
       // Sheet 1: 工艺参数 → setpoint_value / actual_value
@@ -205,12 +338,12 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       if (ws1) {
         const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws1, { defval: '' });
         for (const row of rows) {
-          const id = Number(row['id']);
-          if (!Number.isInteger(id) || id <= 0) continue;
+          const id = rowId(row['id'], '工艺参数');
+          if (id == null) continue;
           const upd: Record<string, number | null> = {};
           const sv = toNum(row['设定值']); if (sv !== null) upd.setpoint_value = sv;
           const av = toNum(row['实测值']); if (av !== null) upd.actual_value = av;
-          if (Object.keys(upd).length) { processRepository.updateTaskProcessMetricValue(id, upd); metricCount++; }
+          stageUpdate('task_process_metric_values', id, upd);
         }
       }
 
@@ -219,12 +352,12 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       if (ws2) {
         const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws2, { defval: '' });
         for (const row of rows) {
-          const id = Number(row['id']);
-          if (!Number.isInteger(id) || id <= 0) continue;
+          const id = rowId(row['id'], '中间检测');
+          if (id == null) continue;
           const upd: Record<string, number | null> = {};
           const cv = toNum(row['当前值']); if (cv !== null) upd.current_value_number = cv;
           const tv = toNum(row['目标值']); if (tv !== null) upd.target_value_number = tv;
-          if (Object.keys(upd).length) { processRepository.updateTaskStageResultValue(id, upd); stageResultCount++; }
+          stageUpdate('task_stage_result_values', id, upd);
         }
       }
 
@@ -233,13 +366,13 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       if (ws3) {
         const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws3, { defval: '' });
         for (const row of rows) {
-          const id = Number(row['id']);
-          if (!Number.isInteger(id) || id <= 0) continue;
+          const id = rowId(row['id'], '产品指标');
+          if (id == null) continue;
           const upd: Record<string, number | null> = {};
           const cv = toNum(row['当前值']); if (cv !== null) upd.current_value_number = cv;
           const tv = toNum(row['目标值']); if (tv !== null) upd.target_value_number = tv;
           const av = toNum(row['实际值']); if (av !== null) upd.actual_value_number = av;
-          if (Object.keys(upd).length) { processRepository.updateTaskProductResultValue(id, upd); productCount++; }
+          stageUpdate('task_product_result_values', id, upd);
         }
       }
 
@@ -248,19 +381,36 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       if (ws4) {
         const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws4, { defval: '' });
         for (const row of rows) {
-          const id = Number(row['id']);
-          if (!Number.isInteger(id) || id <= 0) continue;
+          const id = rowId(row['id'], '原料参数');
+          if (id == null) continue;
           const vn = toNum(row['数值']);
-          if (vn !== null) { processRepository.updateTaskRawMaterialMetricValue(id, { value_number: vn }); rawCount++; }
+          if (vn !== null) stageUpdate('task_raw_material_metric_values', id, { value_number: vn });
         }
       }
 
+      // 全文件先验证归属，再在单事务执行；任一越权/不存在/并发变化均不得部分写入。
+      db.transaction(() => {
+        for (const item of pending) {
+          const fields = Object.keys(item.values);
+          const values = fields.map((field) => item.values[field]);
+          const result = db.prepare(
+            `UPDATE ${item.table} SET ${fields.map((field) => `${field} = ?`).join(', ')} WHERE id = ? AND task_id = ?`,
+          ).run(...values, item.id, taskId);
+          if (result.changes !== 1) throw reportError('STATE_CONFLICT', '任务数据行已被并发修改');
+        }
+      })();
+      const count = (table: ImportTable): number => pending.filter((item) => item.table === table).length;
+      const metricCount = count('task_process_metric_values');
+      const stageResultCount = count('task_stage_result_values');
+      const productCount = count('task_product_result_values');
+      const rawCount = count('task_raw_material_metric_values');
       const total = metricCount + stageResultCount + productCount + rawCount;
       return {
         ok: true,
         summary: `工艺参数 ${metricCount} 条，中间检测 ${stageResultCount} 条，产品指标 ${productCount} 条，原料参数 ${rawCount} 条（共 ${total} 条）`,
       };
     } catch (e: any) {
+      if ((e as CodedError).errorCode) throw e;
       log.error(`[template:importTaskData]: ${(e as Error).message}`);
       return { ok: false, error: '导入失败，请检查文件格式是否正确' };
     }
@@ -270,6 +420,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRegistration) => {
     ctx.requireAuth();
+    const validatedRegistration = validateReportRegistration(registration, taskCode);
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -308,7 +459,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       win.destroy();
       fs.writeFileSync(filePath, pdfData);
       const user = ctx.currentUser();
-      const reportId = reportRegistryService.register(safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, registration);
+      const reportId = reportRegistryService.register(safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
       return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportPdf]: ${(e as Error).message}`);
@@ -318,6 +469,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string, registration?: ReportRegistration) => {
     ctx.requireAuth();
+    const validatedRegistration = validateReportRegistration(registration, taskCode);
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -348,7 +500,7 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
 </div></body></html>`;
       fs.writeFileSync(filePath, docHtml, 'utf-8');
       const user = ctx.currentUser();
-      const reportId = reportRegistryService.register(safeHtml, 'doc', { userId: user.id, name: user.display_name || user.username }, registration);
+      const reportId = reportRegistryService.register(safeHtml, 'doc', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
       return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportDoc]: ${(e as Error).message}`);

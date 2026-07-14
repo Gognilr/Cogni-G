@@ -9,17 +9,29 @@ type Level = 'debug' | 'info' | 'warn' | 'error';
 
 const MAX_SIZE = 5 * 1024 * 1024;
 let _stream: fs.WriteStream | null = null;
-let _initialized = false;
 
-function getStream(): fs.WriteStream | null {
-  if (_initialized) return _stream;
-  _initialized = true;
+function getLogFile(): string {
+  return path.join(app.getPath('userData'), 'logs', 'app.log');
+}
+
+// 日志目录可能被临时目录清理器删除；每次写入前均重建，并同步 touch 文件，
+// 避免 createWriteStream 的异步 open 与目录清理发生竞态后抛出 ENOENT。
+function ensureLogFile(logFile: string): void {
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  const fd = fs.openSync(logFile, 'a');
+  fs.closeSync(fd);
+}
+
+function getStream(logFile: string): fs.WriteStream | null {
+  if (_stream) return _stream;
   try {
-    const dir = path.join(app.getPath('userData'), 'logs');
-    fs.mkdirSync(dir, { recursive: true });
-    const p = path.join(dir, 'app.log');
-    try { if (fs.statSync(p).size > MAX_SIZE) fs.renameSync(p, p + '.bak'); } catch { }
-    _stream = fs.createWriteStream(p, { flags: 'a' });
+    ensureLogFile(logFile);
+    try { if (fs.statSync(logFile).size > MAX_SIZE) fs.renameSync(logFile, logFile + '.bak'); } catch { }
+    ensureLogFile(logFile);
+    const stream = fs.createWriteStream(logFile, { flags: 'a' });
+    // createWriteStream 的 open/error 是异步事件；必须消费错误，下一次日志会重建流。
+    stream.on('error', () => { if (_stream === stream) _stream = null; });
+    _stream = stream;
   } catch { }
   return _stream;
 }
@@ -28,7 +40,12 @@ const isDev = !app.isPackaged;
 
 function write(level: Level, tag: string, msg: string): void {
   const line = `[${new Date().toISOString()}] [${level.toUpperCase().padEnd(5)}] [${tag}] ${msg}`;
-  try { getStream()?.write(line + '\n'); } catch { }
+  try {
+    const logFile = getLogFile();
+    // 不可只依赖首次初始化：Temp/userData 被外部清理后仍须可恢复写入。
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    getStream(logFile)?.write(line + '\n');
+  } catch { }
   if (isDev || level === 'warn' || level === 'error') {
     (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(line);
   }

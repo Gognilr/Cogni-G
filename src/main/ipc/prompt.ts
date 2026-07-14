@@ -49,6 +49,8 @@ export function registerPromptHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('prompt:getUsageByTask', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return promptManagementService.getUsageByTask(taskId);
   });
 
@@ -57,6 +59,8 @@ export function registerPromptHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('prompt:renderTemplate', (_event, templateCode: string, versionNo: string, taskId: number, modelType?: string) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return promptManagementService.renderTemplate(templateCode, versionNo, taskId, modelType);
   });
 
@@ -101,6 +105,8 @@ export function registerPromptHandlers(ctx: IpcContext): void {
   // ── 上下文构建 IPC ────────────────────────────────────────────────────────
 
   ipcMain.handle('context:build', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return promptManagementService.buildContext(taskId);
   });
 }

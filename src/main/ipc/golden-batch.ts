@@ -4,13 +4,23 @@ import { goldenBatchRepository } from '../../repositories/golden-batch-repositor
 import { getDatabase } from '../database';
 import { ipcOk, ipcErr } from '../ipc-result';
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerGoldenBatchHandlers(_ctx: IpcContext): void {
+export function registerGoldenBatchHandlers(ctx: IpcContext): void {
 
   /** 列出所有启用的黄金批次（免 token） */
   ipcMain.handle('goldenBatch:list', () => {
     try {
-      return ipcOk(goldenBatchRepository.listActive());
+      const actor = ctx.currentUser();
+      if (actor.role === 'admin') {
+        return ipcOk(goldenBatchRepository.listActive());
+      }
+      const rows = getDatabase().prepare(`
+        SELECT gb.*, t.task_name, t.task_code, t.task_type
+          FROM golden_batches gb
+          JOIN analysis_tasks t ON t.id = gb.task_id
+         WHERE gb.is_active = 1 AND t.creator_user_id = ?
+         ORDER BY gb.pinned_at DESC
+      `).all(actor.id);
+      return ipcOk(rows);
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
     }
@@ -18,6 +28,8 @@ export function registerGoldenBatchHandlers(_ctx: IpcContext): void {
 
   /** 检查任务是否为黄金批次（免 token） */
   ipcMain.handle('goldenBatch:isGolden', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     try {
       return ipcOk(goldenBatchRepository.isGolden(taskId));
     } catch (e) {
@@ -31,6 +43,8 @@ export function registerGoldenBatchHandlers(_ctx: IpcContext): void {
    * 活跃上限 5 条；超出时返回警告（不阻断），由前端提示用户先停用旧的。
    */
   ipcMain.handle('goldenBatch:pin', (_event, taskId: number, label?: string) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'write');
     try {
       const db = getDatabase();
       const task = db.prepare('SELECT task_status FROM analysis_tasks WHERE id = ?').get(taskId) as
@@ -52,6 +66,8 @@ export function registerGoldenBatchHandlers(_ctx: IpcContext): void {
 
   /** 停用黄金批次（不删除，保留记录，免 token） */
   ipcMain.handle('goldenBatch:unpin', (_event, id: number) => {
+    ctx.assertPositiveInt(id, 'id');
+    ctx.assertEntityAccess('golden_batch', id, 'write');
     try {
       goldenBatchRepository.unpin(id);
       return ipcOk(true);

@@ -583,9 +583,12 @@ export function registerGraphHandlers(ctx: IpcContext): void {
    * 只警告不阻断——读操作，无需 Capability Token。
    */
   ipcMain.handle('graph:validateTaskBalance', (_event, taskId: number, writeFlags?: boolean) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    const shouldWrite = writeFlags === true;
+    ctx.assertEntityAccess('task', taskId, shouldWrite ? 'write' : 'read');
     try {
       const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
-      return ipcOk(graphRagService.validateTaskBalance(taskId, { writeFlags: !!writeFlags }));
+      return ipcOk(graphRagService.validateTaskBalance(taskId, { writeFlags: shouldWrite }));
     } catch (err) {
       return ipcErr('TASK_BALANCE_FAILED', `衡算校正失败: ${err}`);
     }

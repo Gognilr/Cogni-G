@@ -2,6 +2,8 @@ import { BrowserWindow } from 'electron';
 import path from 'path';
 import { RateLimiter } from './utils/rate-limiter';
 import { capabilityManager } from './ipc-capabilities';
+import { assertEntityAccess as assertEntityAccessForActor } from './entity-access-guard';
+import type { EntityAccessResult, EntityAction, EntityKind } from './entity-access-guard';
 
 // ── 共享上下文接口 ────────────────────────────────────────────────────────────
 export interface IpcContext {
@@ -17,6 +19,8 @@ export interface IpcContext {
    * 无权时抛出 Error（与 assertPositiveInt 等守卫一致，IPC 层捕获为 rejection）。
    */
   assertTaskAccess(taskId: number): void;
+  /** V5.7 S1：由实体自身 ID 反查根实体并按当前主进程用户执行统一访问校验。 */
+  assertEntityAccess(kind: EntityKind, id: number, action: EntityAction): EntityAccessResult;
   getMainWindow(): BrowserWindow | null;
   getIsQuitting(): boolean;
   setIsQuitting(v: boolean): void;
@@ -178,6 +182,10 @@ export function createIpcContext(): IpcContext {
       if (creatorUserId == null || creatorUserId !== _currentUser.id) {
         throw new Error('权限不足：无权访问他人任务');
       }
+    },
+    assertEntityAccess(kind: EntityKind, id: number, action: EntityAction): EntityAccessResult {
+      if (!_currentUser) throw new Error('未认证，请先登录');
+      return assertEntityAccessForActor(_currentUser, kind, id, action);
     },
     getMainWindow(): BrowserWindow | null {
       return _mainWindow;

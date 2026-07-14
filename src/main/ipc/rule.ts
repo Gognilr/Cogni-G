@@ -14,18 +14,13 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { biasCorrectionService } from '../../services/bias-correction-service';
+import { EntityAccessError } from '../entity-access-guard';
 
 export function registerRuleHandlers(ctx: IpcContext): void {
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
   };
-  const requireTask = (taskId: number): void => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    const row = getDatabase().prepare('SELECT id FROM analysis_tasks WHERE id=?').get(taskId);
-    if (!row) throw new Error(`任务 ${taskId} 不存在`);
-  };
-
   ipcMain.handle('rule:listConstraintRules', (_event, params: any) => {
     return ruleRepository.listConstraintRules(params);
   });
@@ -207,6 +202,8 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('rule:createCaseReviewFromTask', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'write');
     return closedLoopService.createCaseReviewFromTask(taskId);
   });
 
@@ -260,20 +257,28 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('rule:checkMLOutput', (_event, taskId: number, mlPrediction: any) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return ruleEngineService.checkMLOutput(taskId, mlPrediction);
   });
 
   ipcMain.handle('rule:checkRestored', (_event, taskId: number, restoredResult: any) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return ruleEngineService.checkRestoredRecommendations(taskId, restoredResult);
   });
 
   // ── 推荐与决策 IPC ────────────────────────────────────────────────────────
 
   ipcMain.handle('recommendation:listByTask', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return recommendationRepository.listRecommendationsByTask(taskId);
   });
 
   ipcMain.handle('recommendation:getDetail', (_event, recommendationId: number) => {
+    ctx.assertPositiveInt(recommendationId, 'recommendationId');
+    ctx.assertEntityAccess('recommendation', recommendationId, 'read');
     return recommendationRepository.getRecommendationDetail(recommendationId);
   });
 
@@ -294,6 +299,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       rest = secondArg ?? {};
     }
     ctx.assertPositiveInt(recommendation_id, 'recommendation_id');
+    ctx.assertEntityAccess('recommendation', recommendation_id, 'write');
     const decideResult = recommendationRepository.decideRecommendation(recommendation_id, rest as any);
 
     // DR-8：驳回路径 → 解析 rejection_tags_json，异步触发 BBN CPT 增量更新
@@ -351,6 +357,29 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('recommendation:saveFeedback', (_event, params: any) => {
+    ctx.assertPositiveInt(params?.task_id, 'task_id');
+    const taskAccess = ctx.assertEntityAccess('task', params.task_id, 'write');
+    if (params.recommendation_id !== null && params.recommendation_id !== undefined) {
+      ctx.assertPositiveInt(params.recommendation_id, 'recommendation_id');
+      const recommendationAccess = ctx.assertEntityAccess('recommendation', params.recommendation_id, 'write');
+      if (recommendationAccess.root_kind !== 'task' || recommendationAccess.root_id !== taskAccess.root_id) {
+        const actor = ctx.currentUser();
+        auditRepository.writeAuditLog({
+          action_code: 'entity_access_refused',
+          action_target_type: 'recommendation',
+          action_target_id: params.recommendation_id,
+          operator_name: actor.username,
+          detail_json: JSON.stringify({
+            actor_user_id: actor.id,
+            operation: 'write',
+            target_type: 'recommendation',
+            target_id: params.recommendation_id,
+            reason: 'root_mismatch',
+          }),
+        });
+        throw new EntityAccessError('ENTITY_ACCESS_DENIED', '反馈任务与建议不属于同一任务');
+      }
+    }
     const result = recommendationRepository.saveExecutionFeedback(params);
     // G2：异步尾调用 EWMA 偏差更新，不阻断主响应
     Promise.resolve().then(() => {
@@ -364,25 +393,34 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('recommendation:getFeedbacks', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return recommendationRepository.getExecutionFeedbacksByTask(taskId);
   });
 
   // ── 闭环服务 IPC ──────────────────────────────────────────────────────────
 
   ipcMain.handle('loop:generateDeviationSummary', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return closedLoopService.generateDeviationSummary(taskId);
   });
 
   ipcMain.handle('loop:generateExperienceDrafts', (_event, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     return closedLoopService.generateExperienceDrafts(taskId);
   });
 
   ipcMain.handle('loop:completeReview', (_event, taskId: number, _operatorName: string) => {
-    requireTask(taskId);
+    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     return closedLoopService.completeReview(taskId, actorName());
   });
 
   ipcMain.handle('loop:convertDraftToExperience', (_event, draft: any, _ownerName: string) => {
+    ctx.assertPositiveInt(draft?.source_task_id, 'source_task_id');
+    ctx.assertEntityAccess('task', draft.source_task_id, 'read');
     return closedLoopService.convertDraftToExperience(draft, actorName());
   });
 }

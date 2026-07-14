@@ -24,12 +24,18 @@ import { aiInferenceLineageRepository } from '../../repositories/ai-inference-li
 import { auditRepository } from '../../repositories/audit-repository';
 import type { CreateLocalDocParams, LocalDocType } from '../../repositories/local-knowledge-repository';
 import type { CorpusFilter } from '../../repositories/distillation-corpus-repository';
+import { assertEntityAccess } from '../entity-access-guard';
+import type { LocalReportInput } from '../../services/local-report-service';
+import type { DPOJudgeInput } from '../../services/dpo-judge-service';
 
 export function registerPhase8Handlers(ctx: IpcContext): void {
   // F3：所有人工动作以主进程认证会话为唯一身份来源。
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
+  };
+  const assertOutboundApprovalAccess = (approvalUuid: string, action: 'read' | 'execute'): void => {
+    assertEntityAccess(ctx.currentUser(), 'outbound_approval', approvalUuid, action);
   };
 
   // ════════════════════════════════════════════════════════════════════════
@@ -91,6 +97,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
 
   /** 获取待审批单详情（前端审批弹窗用）。 */
   ipcMain.handle('outbound:getPending', (_event, approvalUuid: string) => {
+    assertOutboundApprovalAccess(approvalUuid, 'read');
     try {
       const rec = outboundSecurityRepository.getApproval(approvalUuid);
       if (!rec) return ipcErr('OUTBOUND_NOT_FOUND', '审批单不存在');
@@ -108,6 +115,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
+    assertOutboundApprovalAccess(approvalUuid, 'execute');
     try {
       const operator = actorName();
       const result = outboundSecurityRepository.approve(approvalUuid, operator || '未知', note);
@@ -131,6 +139,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
+    assertOutboundApprovalAccess(approvalUuid, 'execute');
     try {
       const operator = actorName();
       const result = outboundSecurityRepository.reject(approvalUuid, operator || '未知', note);
@@ -150,7 +159,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
 
   /** 按任务列出外发审批历史。 */
   ipcMain.handle('outbound:listAudits', (_event, taskId: number) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     try {
       return ipcOk(outboundSecurityRepository.listByTask(taskId));
     } catch (e) {
@@ -393,7 +402,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
 
   /** 按任务查询推理血缘记录。 */
   ipcMain.handle('lineage:getByTask', (_event, taskId: number) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'read');
     try {
       return ipcOk(aiInferenceLineageRepository.getByTask(taskId));
     } catch (e) {
@@ -432,7 +441,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
    * 会先尝试从最近一次 ML 预测结果获取信号（无法获取时使用 null 信号保守升级）。
    */
   ipcMain.handle('orchestrator:preview', async (_event, taskId: number, interactive = true) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'execute');
     try {
       const { aiOrchestratorService } = require('../../services/ai-orchestrator-service') as typeof import('../../services/ai-orchestrator-service');
       const { processRepository: pr } = require('../../repositories/process-repository') as typeof import('../../repositories/process-repository');
@@ -514,6 +523,9 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
    */
   ipcMain.handle('localReport:generate', async (_event, input: unknown) => {
     ctx.requireAuth();
+    const inp = input as LocalReportInput;
+    // renderer 提供的 context 仅是业务载荷，授权只认 task_id 对应的数据库 owner。
+    ctx.assertEntityAccess('task', inp?.task_id, 'execute');
     try {
       const { localReportService } = require('../../services/local-report-service') as typeof import('../../services/local-report-service');
       const { modelConfigService } = require('../../services/model-config-service') as typeof import('../../services/model-config-service');
@@ -527,7 +539,6 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
         return ipcErr('LOCAL_REPORT_NO_PROVIDER', '未找到可用的本地 LLM provider（请先在模型配置页登记本地模型）');
       }
 
-      const inp = input as Parameters<typeof localReportService.generate>[0];
       const result = await localReportService.generate(
         inp,
         localProvider.endpoint_url,
@@ -552,6 +563,8 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
     }
     ctx.requireAuth();
+    const inp = input as DPOJudgeInput;
+    ctx.assertEntityAccess('task', inp?.task_id, 'execute');
     // DR-4：令牌桶限流（DPO 评审需要云端调用，消耗 API 额度）
     if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
       return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁');
@@ -560,7 +573,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
       const operator = actorName();
       const { dpoJudgeService } = require('../../services/dpo-judge-service') as typeof import('../../services/dpo-judge-service');
       const result = await dpoJudgeService.judgeAndStore(
-        input as Parameters<typeof dpoJudgeService.judgeAndStore>[0],
+        inp,
         operator || '未知',
       );
       if (result.ok) {

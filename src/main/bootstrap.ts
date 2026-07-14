@@ -108,12 +108,17 @@ export function getMlStatus(): { running: boolean; userStopped: boolean; restart
 // W4-1：崩溃日志写入（超 5MB 自动轮转 → .bak）
 function writeMlLog(line: string): void {
   try {
+    const logPath = path.join(app.getPath('userData'), 'logs', 'ml.log');
+    // 与 app.log 一致：每次写入前保证目录和文件仍存在，不能假定临时目录永久有效。
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    const fd = fs.openSync(logPath, 'a');
+    fs.closeSync(fd);
     if (!mlLogStream) {
-      const logsDir = path.join(app.getPath('userData'), 'logs');
-      fs.mkdirSync(logsDir, { recursive: true });
-      const logPath = path.join(logsDir, 'ml.log');
       try { const s = fs.statSync(logPath); if (s.size > 5 * 1024 * 1024) fs.renameSync(logPath, logPath + '.bak'); } catch { /* 文件不存在，正常 */ }
+      const nextFd = fs.openSync(logPath, 'a');
+      fs.closeSync(nextFd);
       mlLogStream = fs.createWriteStream(logPath, { flags: 'a' });
+      mlLogStream.on('error', () => { mlLogStream = null; });
     }
     mlLogStream.write(`[${new Date().toISOString()}] ${line}\n`);
   } catch { /* 日志写入失败不得影响主流程 */ }
