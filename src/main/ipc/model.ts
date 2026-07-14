@@ -29,15 +29,26 @@ export function registerModelHandlers(ctx: IpcContext): void {
     if (!taskRepository.getTaskById(taskId)) throw new Error(`任务 ${taskId} 不存在`);
   };
 
+  // 安全修复：向渲染层返回 provider/config 时永远剥离 api_key 明文。
+  // 前端只需知道密钥"是否已配置"，不需要明文——测试连接和实际调用均在主进程完成。
+  const maskProvider = (p: unknown) => {
+    if (!p) return p;
+    const rec = p as Record<string, unknown>;
+    const { api_key, ...safe } = rec;
+    return { ...safe, api_key_configured: !!(api_key && String(api_key).length > 4) };
+  };
+
   ipcMain.handle('model:setConfig', (_event, config: any) => {
     // I3 残余：外发大模型配置=egress 端点/凭据面，模型配置页 admin-only，补服务层硬门。
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     externalModelCallService.setConfig(config);
-    return externalModelCallService.getConfig();
+    return maskProvider(externalModelCallService.getConfig());
   });
 
+  // V5.7 N1：此前整包回传 ModelCallConfig（含内存态 api_key 明文）且无 admin 门，
+  // 任何已登录渲染进程可读走云端密钥。与 provider 列表同口径剥离。
   ipcMain.handle('model:getConfig', () => {
-    return externalModelCallService.getConfig();
+    return maskProvider(externalModelCallService.getConfig());
   });
 
   ipcMain.handle('model:callExternalModel', async (event, taskId: number, _operatorName: string, capabilityToken?: string) => {
@@ -87,15 +98,6 @@ export function registerModelHandlers(ctx: IpcContext): void {
   });
   ipcMain.handle('model:queueStatus', () => mqGetStatus());
 
-  // 安全修复：向渲染层返回 provider 时永远剥离 api_key 明文。
-  // 前端只需知道密钥"是否已配置"，不需要明文——测试连接和实际调用均在主进程完成。
-  const maskProvider = (p: unknown) => {
-    if (!p) return p;
-    const rec = p as Record<string, unknown>;
-    const { api_key, ...safe } = rec;
-    return { ...safe, api_key_configured: !!(api_key && String(api_key).length > 4) };
-  };
-
   ipcMain.handle('model:listProviders', () => {
     return (modelConfigService.listProviders() as unknown as Array<unknown>).map(maskProvider);
   });
@@ -114,7 +116,8 @@ export function registerModelHandlers(ctx: IpcContext): void {
         config.api_key = existing['api_key'];
       }
     }
-    return modelConfigService.saveProvider(config);
+    // V5.7 N1：返回值同样剥离——占位符路径会把库中旧密钥填回 config，原样返回等于把已存密钥泄回渲染层。
+    return maskProvider(modelConfigService.saveProvider(config));
   });
 
   ipcMain.handle('model:deleteProvider', (_event, id: string) => {

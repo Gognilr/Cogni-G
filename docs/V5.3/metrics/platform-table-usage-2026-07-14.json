@@ -1,0 +1,563 @@
+{
+  "date": "2026-07-14",
+  "generatedBy": "scripts/platform-table-usage.js",
+  "scope": "src/**/*.ts, src/**/*.js",
+  "heuristic": "Read = FROM/JOIN table; write = INSERT/UPDATE/DELETE table; seed = src/main/db-seeds-platform.ts; schema = CREATE TABLE table.",
+  "tables": [
+    {
+      "table": "unit_conversions",
+      "reads": {
+        "count": 11,
+        "byLayer": {
+          "main": 2,
+          "services": 9,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": [
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/main/ipc/unit.ts",
+            "line": 98,
+            "layer": "main",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/main/ipc/unit.ts",
+            "line": 146,
+            "layer": "main",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/carbon-accounting-service.ts",
+            "line": 175,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/carbon-accounting-service.ts",
+            "line": 176,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/economic-calc-service.ts",
+            "line": 854,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/industry-pack-service.ts",
+            "line": 568,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/industry-pack-service.ts",
+            "line": 570,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/industry-pack-service.ts",
+            "line": 833,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/llm-tool-registry.ts",
+            "line": 81,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/mechanism-correlation-service.ts",
+            "line": 127,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/services/scaleup-service.ts",
+            "line": 2194,
+            "layer": "services",
+            "seed": false
+          }
+        ]
+      },
+      "writes": {
+        "count": 4,
+        "byLayer": {
+          "main": 2,
+          "services": 2,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": [
+          {
+            "table": "unit_conversions",
+            "kind": "write",
+            "file": "src/main/ipc/unit.ts",
+            "line": 148,
+            "layer": "main",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "write",
+            "file": "src/main/ipc/unit.ts",
+            "line": 172,
+            "layer": "main",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "write",
+            "file": "src/services/industry-pack-service.ts",
+            "line": 572,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "write",
+            "file": "src/services/industry-pack-service.ts",
+            "line": 575,
+            "layer": "services",
+            "seed": false
+          }
+        ]
+      },
+      "seeds": {
+        "count": 3,
+        "points": [
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 109,
+            "layer": "main",
+            "seed": true
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "write",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 112,
+            "layer": "main",
+            "seed": true
+          },
+          {
+            "table": "unit_conversions",
+            "kind": "read",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 172,
+            "layer": "main",
+            "seed": true
+          }
+        ]
+      },
+      "schema": {
+        "count": 1,
+        "points": [
+          {
+            "table": "unit_conversions",
+            "kind": "schema",
+            "file": "src/main/db-migrations.ts",
+            "line": 2172,
+            "layer": "main",
+            "seed": false
+          }
+        ]
+      },
+      "consumerModules": [
+        {
+          "file": "src/main/ipc/unit.ts",
+          "line": 98,
+          "layer": "main"
+        },
+        {
+          "file": "src/main/ipc/unit.ts",
+          "line": 146,
+          "layer": "main"
+        },
+        {
+          "file": "src/services/carbon-accounting-service.ts",
+          "line": 175,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/carbon-accounting-service.ts",
+          "line": 176,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/economic-calc-service.ts",
+          "line": 854,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/industry-pack-service.ts",
+          "line": 568,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/industry-pack-service.ts",
+          "line": 570,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/industry-pack-service.ts",
+          "line": 833,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/llm-tool-registry.ts",
+          "line": 81,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/mechanism-correlation-service.ts",
+          "line": 127,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/scaleup-service.ts",
+          "line": 2194,
+          "layer": "services"
+        }
+      ],
+      "zeroConsumer": false,
+      "suggestion": "建议接入 V5.3 T3「设备越限筛查局部化 + 单位归一」；该项已立项，勿重复领。"
+    },
+    {
+      "table": "field_type_dimensions",
+      "reads": {
+        "count": 4,
+        "byLayer": {
+          "main": 0,
+          "services": 2,
+          "repositories": 2,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": [
+          {
+            "table": "field_type_dimensions",
+            "kind": "read",
+            "file": "src/repositories/dimension-registry-repository.ts",
+            "line": 30,
+            "layer": "repositories",
+            "seed": false
+          },
+          {
+            "table": "field_type_dimensions",
+            "kind": "read",
+            "file": "src/repositories/dimension-registry-repository.ts",
+            "line": 64,
+            "layer": "repositories",
+            "seed": false
+          },
+          {
+            "table": "field_type_dimensions",
+            "kind": "read",
+            "file": "src/services/mechanism-correlation-service.ts",
+            "line": 140,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "field_type_dimensions",
+            "kind": "read",
+            "file": "src/services/scaleup-service.ts",
+            "line": 2051,
+            "layer": "services",
+            "seed": false
+          }
+        ]
+      },
+      "writes": {
+        "count": 0,
+        "byLayer": {
+          "main": 0,
+          "services": 0,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": []
+      },
+      "seeds": {
+        "count": 2,
+        "points": [
+          {
+            "table": "field_type_dimensions",
+            "kind": "read",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 265,
+            "layer": "main",
+            "seed": true
+          },
+          {
+            "table": "field_type_dimensions",
+            "kind": "write",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 268,
+            "layer": "main",
+            "seed": true
+          }
+        ]
+      },
+      "schema": {
+        "count": 1,
+        "points": [
+          {
+            "table": "field_type_dimensions",
+            "kind": "schema",
+            "file": "src/main/db-migrations.ts",
+            "line": 2196,
+            "layer": "main",
+            "seed": false
+          }
+        ]
+      },
+      "consumerModules": [
+        {
+          "file": "src/repositories/dimension-registry-repository.ts",
+          "line": 30,
+          "layer": "repositories"
+        },
+        {
+          "file": "src/repositories/dimension-registry-repository.ts",
+          "line": 64,
+          "layer": "repositories"
+        },
+        {
+          "file": "src/services/mechanism-correlation-service.ts",
+          "line": 140,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/scaleup-service.ts",
+          "line": 2051,
+          "layer": "services"
+        }
+      ],
+      "zeroConsumer": false,
+      "suggestion": "建议保持放大 π 相似校核对该表的覆盖，并把种子完整性作为后续回归核查项。"
+    },
+    {
+      "table": "substance_safety_props",
+      "reads": {
+        "count": 5,
+        "byLayer": {
+          "main": 0,
+          "services": 5,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": [
+          {
+            "table": "substance_safety_props",
+            "kind": "read",
+            "file": "src/services/hazop-service.ts",
+            "line": 174,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "substance_safety_props",
+            "kind": "read",
+            "file": "src/services/local-context-builder.ts",
+            "line": 261,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "substance_safety_props",
+            "kind": "read",
+            "file": "src/services/moc-service.ts",
+            "line": 326,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "substance_safety_props",
+            "kind": "read",
+            "file": "src/services/rule-engine-service.ts",
+            "line": 343,
+            "layer": "services",
+            "seed": false
+          },
+          {
+            "table": "substance_safety_props",
+            "kind": "read",
+            "file": "src/services/scaleup-service.ts",
+            "line": 2129,
+            "layer": "services",
+            "seed": false
+          }
+        ]
+      },
+      "writes": {
+        "count": 0,
+        "byLayer": {
+          "main": 0,
+          "services": 0,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": []
+      },
+      "seeds": {
+        "count": 2,
+        "points": [
+          {
+            "table": "substance_safety_props",
+            "kind": "read",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 61,
+            "layer": "main",
+            "seed": true
+          },
+          {
+            "table": "substance_safety_props",
+            "kind": "write",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 64,
+            "layer": "main",
+            "seed": true
+          }
+        ]
+      },
+      "schema": {
+        "count": 1,
+        "points": [
+          {
+            "table": "substance_safety_props",
+            "kind": "schema",
+            "file": "src/main/db-migrations.ts",
+            "line": 2153,
+            "layer": "main",
+            "seed": false
+          }
+        ]
+      },
+      "consumerModules": [
+        {
+          "file": "src/services/hazop-service.ts",
+          "line": 174,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/local-context-builder.ts",
+          "line": 261,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/moc-service.ts",
+          "line": 326,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/rule-engine-service.ts",
+          "line": 343,
+          "layer": "services"
+        },
+        {
+          "file": "src/services/scaleup-service.ts",
+          "line": 2129,
+          "layer": "services"
+        }
+      ],
+      "zeroConsumer": false,
+      "suggestion": "建议继续作为 HAZOP、规则拦截与本地上下文的统一物性安全来源，新增安全场景不得自建平行常量表。"
+    },
+    {
+      "table": "substance_molar_mass",
+      "reads": {
+        "count": 0,
+        "byLayer": {
+          "main": 0,
+          "services": 0,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": []
+      },
+      "writes": {
+        "count": 0,
+        "byLayer": {
+          "main": 0,
+          "services": 0,
+          "repositories": 0,
+          "renderer": 0,
+          "other": 0
+        },
+        "points": []
+      },
+      "seeds": {
+        "count": 2,
+        "points": [
+          {
+            "table": "substance_molar_mass",
+            "kind": "read",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 209,
+            "layer": "main",
+            "seed": true
+          },
+          {
+            "table": "substance_molar_mass",
+            "kind": "write",
+            "file": "src/main/db-seeds-platform.ts",
+            "line": 212,
+            "layer": "main",
+            "seed": true
+          }
+        ]
+      },
+      "schema": {
+        "count": 1,
+        "points": [
+          {
+            "table": "substance_molar_mass",
+            "kind": "schema",
+            "file": "src/main/db-migrations.ts",
+            "line": 2185,
+            "layer": "main",
+            "seed": false
+          }
+        ]
+      },
+      "consumerModules": [],
+      "zeroConsumer": true,
+      "suggestion": "建议在出现摩尔↔质量跨单位计算的服务入口接入；当前未识别到业务读取，需先明确口径再立项。"
+    }
+  ]
+}
