@@ -53,7 +53,7 @@ class BiasCorrectionService {
    * 给定已接受反馈中的 actual_values_json，重新从最近 WINDOW_SIZE 条反馈
    * 计算 EWMA 偏差并写入 pred_bias_state。
    *
-   * 由 recommendation:saveFeedback 异步尾调用（不阻断主响应）。
+   * 由反馈工作流在主进程事务内同步调用；失败必须使反馈、状态与审计整体回滚。
    */
   recomputeAndStoreBias(taskId: number, actualValuesJson: string | undefined): void {
     if (!actualValuesJson) return;
@@ -100,7 +100,7 @@ class BiasCorrectionService {
         SELECT prediction_json
         FROM ml_prediction_results
         WHERE task_id = ?
-        ORDER BY created_at DESC
+        ORDER BY computed_at DESC
         LIMIT 1
       `).get(row.task_id) as { prediction_json: string | null } | undefined;
 

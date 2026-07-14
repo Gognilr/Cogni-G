@@ -2097,6 +2097,22 @@ window.submitAuth = async function() {
     releaseFocusTrap();
     document.getElementById('authOverlay').style.display = 'none';
     errEl.style.display = 'none';
+    // W6：孤儿库不 brick 登录，但必须醒目标明只读修复态并给出报告/备份入口。
+    setTimeout(async function() {
+      try {
+        var modeRes = await window.api.integrity.getRepairMode();
+        var mode = modeRes && (modeRes.data || modeRes);
+        if (!mode || !mode.active) return;
+        var reportRes = await window.api.integrity.orphanReport(50);
+        var reportData = reportRes && (reportRes.data || reportRes);
+        var markdown = reportData && reportData.markdown ? reportData.markdown : t('完整性报告读取失败');
+        var body = '<div style="color:var(--danger);font-weight:700;margin-bottom:10px">' + t('数据库已进入只读修复模式，新决策与高风险写入已阻断。') + '</div>' +
+          '<pre style="max-height:52vh;overflow:auto;white-space:pre-wrap;padding:12px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px">' + escapeHtml(markdown) + '</pre>';
+        var footer = '<button class="btn btn-secondary" onclick="closeModal()">' + t('关闭') + '</button>' +
+          '<button class="btn btn-primary" onclick="closeModal();switchPage(\'page-settings\')">' + t('前往备份与恢复') + '</button>';
+        showModal(t('数据库完整性修复模式'), body, footer, false);
+      } catch (e) { showToast(t('完整性报告读取失败'), 'error'); }
+    }, 300);
     // 一次性读取正式产品显示版本，供状态栏动态显示。
     try { window._appVersion = await window.api.update.getDisplayVersion(); } catch (e) { /* 回退默认 */ }
     // 方案B：用 DB units 主表水合录入单位下拉（含行业包自带单位族）；失败保留硬编码 fallback
@@ -2528,6 +2544,25 @@ function applyNetworkMode(mode) {
   applyRoutingMode(policy, false);
 }
 
+// 全局路由配置属于管理员高危写操作：前端先做角色门，再走单次 capability。
+// 后端仍是最终授权边界；这里用于避免操作员被无意义地弹出密码框。
+async function setRoutingConfigWithCapability(patch) {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+    return { ok: false, errorCode: 'UNAUTHORIZED', errorMsg: t('仅管理员可执行该步骤') };
+  }
+  try {
+    return await window.withCapability(
+      'setting.setMultiple',
+      t('此操作需要二次验证'),
+      function(token) { return window.api.routing.setConfig(patch, token); }
+    );
+  } finally {
+    // setting.setMultiple 是 single-use capability；成功、拒绝或异常后都不得缓存复用。
+    window.clearCapabilityTokenCache('setting.setMultiple');
+  }
+}
+window.setRoutingConfigWithCapability = setRoutingConfigWithCapability;
+
 window.cycleRoutingMode = async function() {
   // 先获取可用状态
   var localAvailable = false;
@@ -2547,7 +2582,12 @@ window.cycleRoutingMode = async function() {
   var meta = _ROUTING_META[next];
 
   try {
-    await window.api.routing.setConfig({ policy: next }, currentOperatorName || t('操作员'));
+    var result = await setRoutingConfigWithCapability({ policy: next });
+    if (result === null) return;
+    if (!result || !result.ok) {
+      showToast(t('切换失败：') + ((result && result.errorMsg) || t('未知错误')), 'error');
+      return;
+    }
     applyRoutingMode(next, true);
     showToast(t('全局默认路由模式已切换为 ') + meta.shortLabel + t('（已锁定运行模式的任务不受影响）'), 'success');
   } catch (e) { showToast(t('切换失败：') + (e.message || ''), 'error'); }

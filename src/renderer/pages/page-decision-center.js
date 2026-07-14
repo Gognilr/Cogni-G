@@ -805,7 +805,9 @@ async function _doDecideRec(recId, decision, execVal, rejectionTagsJson) {
       expert_decision_status: decision,
       final_execution_value: execVal,
       rejection_tags_json: rejectionTagsJson || null,
-      decided_by: currentOperatorName
+      decided_by: currentOperatorName,
+      expected_decision_status: 'pending',
+      idempotency_key: 'single-decision:' + recId + ':' + decision + ':' + Date.now()
     });
     var labels = { accepted: t('已采纳'), rejected: t('已驳回'), partially_accepted: t('部分采纳') };
     showToast(t('决策已保存：') + (labels[decision] || decision), 'success');
@@ -845,13 +847,46 @@ window.confirmCompleteDecision = function(taskId, pendingCount) {
 // 再交给 transitionTask 做 decision_finalized（含返回值校验 + 关弹窗 + 跳反馈中心）。
 async function _finalizeDecisionWithRecovery(taskId) {
   try {
-    await window.api.task.transition(taskId, 'awaiting_expert_decision', currentOperatorName);
-  } catch (_e) { /* 忽略：可能已在 awaiting_expert_decision 或更高态 */ }
-  transitionTask(taskId, 'decision_finalized');
+    var task = await window.api.task.getById(taskId);
+    if (!task) throw new Error(t('任务不存在'));
+    if (task.task_status === 'result_generated') {
+      await window.api.task.transition(taskId, 'awaiting_expert_decision', currentOperatorName, {
+        expected_status: 'result_generated', idempotency_key: 'decision-recovery:' + taskId
+      });
+      task.task_status = 'awaiting_expert_decision';
+    }
+    if (task.task_status !== 'awaiting_expert_decision') throw new Error(t('任务状态已变化，请刷新后重试'));
+    await transitionTask(taskId, 'decision_finalized', 'awaiting_expert_decision');
+  } catch (e) {
+    showToast(t('完成决策失败: ') + (e.message || ''), 'error');
+  }
 }
 
 // B18: 批量采纳/驳回
 // P2-T7: 批量驳回时改为先选择驳回原因（Drawer），采纳路径不变
+async function _submitDecisionBatch(recs, decision, rejectionTagsJson, batchScope) {
+  var batchKey = String(batchScope || 'batch') + ':' + Date.now();
+  var inputs = recs.map(function(rec) {
+    return {
+      recommendation_id: rec.id,
+      expert_decision_status: decision,
+      final_execution_value: null,
+      rejection_tags_json: rejectionTagsJson || null,
+      expected_decision_status: 'pending',
+      idempotency_key: batchKey + ':' + rec.id
+    };
+  });
+  var response = await window.api.recommendation.decideBatch(inputs);
+  if (!response || response.ok !== true) throw new Error((response && response.errorMsg) || t('批量决策请求失败'));
+  var report = response.data;
+  if (report.failed > 0) {
+    var failedIds = report.results.filter(function(item) { return !item.ok; }).map(function(item) { return '#' + item.recommendation_id; }).join('、');
+    showToast(t('批量决策部分完成：成功 {ok} 条，失败 {fail} 条。失败项：', { ok: report.succeeded, fail: report.failed }) + failedIds, 'warning');
+    return report;
+  }
+  return report;
+}
+
 window.batchDecideAll = function(decision, taskId) {
   var pendingRecs = (window._currentDecisionRecs || []).filter(function(r) { return r.expert_decision_status === 'pending'; });
   if (pendingRecs.length === 0) { showToast(t('无待决策建议'), 'info'); return; }
@@ -867,14 +902,8 @@ window.batchDecideAll = function(decision, taskId) {
   var label = t('采纳');
   showConfirmModal(t('确定批量采纳 {n} 条建议吗？', { n: pendingRecs.length }), async function() {
     try {
-      for (var i = 0; i < pendingRecs.length; i++) {
-        await window.api.recommendation.decide({
-          recommendation_id: pendingRecs[i].id,
-          expert_decision_status: decision,
-          final_execution_value: null,
-          decided_by: currentOperatorName
-        });
-      }
+      var report = await _submitDecisionBatch(pendingRecs, decision, null, 'all-' + taskId + '-' + decision);
+      if (report.failed > 0) { if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId); return; }
       // 采纳已在上方循环完成。不再弹"第二个确认框"（用户反馈易误认为重复确认，
       // 且点「返回查看明细」会看到全部已采纳、误以为是该操作触发的 —— issue #5）。
       // 改为：toast 告知 + 刷新明细视图。明细底部「完成决策」按钮在 pending=0 时
@@ -898,9 +927,8 @@ window.acceptModelGroup = function(taskId, modelName) {
   if (group.length === 0) { showToast(t('该模型无待决策建议'), 'info'); return; }
   showConfirmModal(t('确定采纳模型「{m}」的 {n} 条建议吗？', { m: modelName, n: group.length }), async function() {
     try {
-      for (var i = 0; i < group.length; i++) {
-        await window.api.recommendation.decide({ recommendation_id: group[i].id, expert_decision_status: 'accepted', final_execution_value: null, decided_by: currentOperatorName });
-      }
+      var report = await _submitDecisionBatch(group, 'accepted', null, 'model-' + taskId + '-' + modelName);
+      if (report.failed > 0) { if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId); return; }
       showToast(t('已采纳模型「{m}」的 {n} 条建议', { m: modelName, n: group.length }), 'success');
       if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);
     } catch (e) { showToast(t('批量操作失败: ') + (e.message || ''), 'error'); }
@@ -928,9 +956,8 @@ window.adoptBestRejectRest = async function(taskId) {
     t('将采纳最佳模型「{m}」的 {n} 条建议，并驳回其余 {k} 条建议。继续？', { m: best, n: bestPending.length, k: rest.length }),
     async function() {
       try {
-        for (var i = 0; i < bestPending.length; i++) {
-          await window.api.recommendation.decide({ recommendation_id: bestPending[i].id, expert_decision_status: 'accepted', final_execution_value: null, decided_by: currentOperatorName });
-        }
+        var report = await _submitDecisionBatch(bestPending, 'accepted', null, 'best-' + taskId + '-' + best);
+        if (report.failed > 0) { if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId); return; }
         if (rest.length > 0) {
           // 其余模型走驳回原因 Drawer（需填原因）
           window._batchRejectTaskId = taskId;
@@ -1228,21 +1255,14 @@ window.submitFeedback = async function(taskId) {
     actual_values_json: Object.keys(actualValues).length > 0 ? JSON.stringify(actualValues) : undefined
   };
   try {
-    await window.api.recommendation.saveFeedback(data);
-    // 提交反馈表单时已经一并填写了"实际执行情况/实际结果摘要"，即代表反馈数据已经完整——
-    // 用户反馈"提交反馈→完成反馈"是连续两次点击且第二步不再产生任何新数据，体感重复。
-    // 这里在提交成功后直接连续流转 decision_finalized → awaiting_feedback → feedback_completed，
-    // 不再需要用户额外点击"完成反馈"按钮（该按钮仍保留，用于兼容历史遗留在 awaiting_feedback 的任务）。
-    try {
-      await window.api.task.transition(taskId, 'awaiting_feedback', currentOperatorName);
-    } catch (_e) { /* 已处于更高状态时忽略（如已是 awaiting_feedback / feedback_completed）*/ }
-    try {
-      await window.api.task.transition(taskId, 'feedback_completed', currentOperatorName);
-    } catch (_e) { /* 已处于更高状态时忽略（如已是 feedback_completed 及之后）*/ }
+    var workflowResult = await window.api.workflow.submitExecutionFeedback(data);
+    if (!workflowResult || workflowResult.ok !== true) {
+      throw new Error((workflowResult && workflowResult.errorMsg) || t('反馈工作流提交失败'));
+    }
     showToast(t('反馈提交成功'), 'success');
     // 经验沉淀闭环：反馈完成即「案例闭环」时刻——弹「沉淀为专家经验」卡（正/反双向候选）。
     // 有候选→供专家勾选沉淀；无候选→直接前往反馈结果中心（旧行为）。
-    await showExperienceHarvestCard(taskId);
+    await showExperienceHarvestCard(taskId, workflowResult.data.experienceCandidates);
   } catch (e) {
     if (_submitBtn) { _submitBtn.disabled = false; _submitBtn.innerHTML = icon('check', { size: 14 }) + ' ' + t('提交反馈'); }
     showToast(t('提交失败: ') + (e.message || ''), 'error');
@@ -1257,9 +1277,11 @@ window.submitFeedback = async function(taskId) {
 // ═══════════════════════════════════════════════════════════════
 window._expHarvestDrafts = [];
 
-async function showExperienceHarvestCard(taskId) {
-  var drafts = [];
-  try { drafts = (await window.api.loop.generateExperienceDrafts(taskId)) || []; } catch (_e) { drafts = []; }
+async function showExperienceHarvestCard(taskId, submittedDrafts) {
+  var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];
+  if (!Array.isArray(submittedDrafts)) {
+    try { drafts = (await window.api.loop.generateExperienceDrafts(taskId)) || []; } catch (_e) { drafts = []; }
+  }
   // 无候选（如全 pending / 无决策）→ 维持旧行为：直接前往反馈结果中心
   if (!drafts.length) {
     closeModal();
@@ -1370,15 +1392,8 @@ async function _doBatchReject(tags) {
   var pendingRecs = window._batchRejectPendingRecs || [];
   var tagsJson = JSON.stringify(tags);
   try {
-    for (var i = 0; i < pendingRecs.length; i++) {
-      await window.api.recommendation.decide({
-        recommendation_id: pendingRecs[i].id,
-        expert_decision_status: 'rejected',
-        final_execution_value: null,
-        rejection_tags_json: tagsJson,
-        decided_by: currentOperatorName
-      });
-    }
+    var report = await _submitDecisionBatch(pendingRecs, 'rejected', tagsJson, 'reject-' + taskId);
+    if (report.failed > 0) { if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId); return; }
     // 与批量采纳一致：不再弹第二个确认框，toast 告知 + 刷新明细（issue #5）
     showToast(t('已批量驳回 {n} 条建议，可点击「完成决策」进入下一步', { n: pendingRecs.length }), 'success');
     if (typeof viewDecisionDetail === 'function') viewDecisionDetail(taskId);

@@ -213,7 +213,7 @@ export class AuditRepository {
     date_to?: string;
     limit?: number;
     offset?: number;
-  }): { audits: Array<ExternalCallAudit & { task_code: string | null }>; total: number } {
+  }, access?: { ownerUserId?: number }): { audits: Array<ExternalCallAudit & { task_code: string | null }>; total: number } {
     const db = getDatabase();
     const conditions: string[] = [];
     const values: unknown[] = [];
@@ -223,12 +223,20 @@ export class AuditRepository {
     if (params.call_status) { conditions.push('a.call_status = ?'); values.push(params.call_status); }
     if (params.date_from) { conditions.push('a.created_at >= ?'); values.push(params.date_from); }
     if (params.date_to) { conditions.push('a.created_at <= ?'); values.push(params.date_to); }
+    // S4：operator 的外发审计集合只能读取本人任务。ownerUserId 只由主进程 IPC
+    // 会话注入，绝不采用 renderer 可伪造的筛选字段；无 task 关联的孤儿行也不向 operator 暴露。
+    if (access?.ownerUserId != null) { conditions.push('t.creator_user_id = ?'); values.push(access.ownerUserId); }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const limit = params.limit || 50;
     const offset = params.offset || 0;
 
-    const countRow = db.prepare(`SELECT COUNT(*) as count FROM external_call_audits a ${whereClause}`).get(...values) as { count: number };
+    const countRow = db.prepare(`
+      SELECT COUNT(*) as count
+        FROM external_call_audits a
+   LEFT JOIN analysis_tasks t ON t.id = a.task_id
+        ${whereClause}
+    `).get(...values) as { count: number };
     const rows = db.prepare(
       `SELECT a.*, t.task_code AS task_code
          FROM external_call_audits a

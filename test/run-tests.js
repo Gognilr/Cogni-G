@@ -8418,6 +8418,15 @@ app.whenReady().then(async () => {
       const body = handlerBody(src, channel);
       const li = body.indexOf(licenseFn);
       const ti = body.indexOf(tokenFn);
+      if (ti < 0 && body.includes('executePolicy')) {
+        assert(body.includes('licenseGuard:'), `${channel} 走 executePolicy 时缺 licenseGuard`);
+        const policySrc = fs.readFileSync(path.join(R,'dist/main/ipc-policy.js'),'utf8');
+        const licenseIdx = policySrc.indexOf('licenseGuard?.()');
+        const capabilityIdx = policySrc.indexOf('capabilityManager.verify');
+        assert(licenseIdx >= 0 && capabilityIdx >= 0 && licenseIdx < capabilityIdx,
+          `${channel} 的 executePolicy 必须先 licenseGuard 后 capability verify`);
+        return;
+      }
       assert(li >= 0, `${channel} 缺 ${licenseFn}`);
       assert(ti >= 0, `${channel} 缺 ${tokenFn}`);
       assert(li < ti, `${channel} 必须先 license 后 token，避免未授权装机靠密码直调写 IPC`);
@@ -10024,7 +10033,7 @@ app.whenReady().then(async () => {
           const ipcSource = fs.readFileSync(path.join(R, 'src/main/ipc/scaleup.ts'), 'utf8');
           const preloadSource = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
           assert(ipcSource.includes("ipcMain.handle('scaleup:exportFeasibilityReport'"), '应注册 scaleup:exportFeasibilityReport');
-          assert(ipcSource.includes('_ctx.requireAuth()') && ipcSource.includes("ipcErr('EXPORT_REPORT_FAILED'"), '报告 IPC 应具备鉴权与专用错误码');
+          assert(/\bctx\.requireAuth\(\)/.test(ipcSource) && ipcSource.includes("ipcErr('EXPORT_REPORT_FAILED'"), '报告 IPC 应具备鉴权与专用错误码');
           assert(preloadSource.includes('exportFeasibilityReport: (runId: number)'), 'preload 应暴露 exportFeasibilityReport(runId)');
           assert(preloadSource.includes('report:exportPdf') && preloadSource.includes('report:exportDoc'), '既有 PDF/Word 导出通道必须保留');
         });

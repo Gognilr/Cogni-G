@@ -13,6 +13,12 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { ipcOk } from '../ipc-result';
+import crypto from 'crypto';
+import { ruleEngineService } from '../../services/rule-engine-service';
+import { recommendationVerifier } from '../../services/recommendation-verifier';
+import { taskContextBuilder } from '../../services/task-context-builder';
+import { runManifestService } from '../../services/run-manifest-service';
+import { stableContentSha256, workflowService } from '../../services/workflow-service';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -98,15 +104,57 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return taskRepository.cloneTask(taskId, opName(creatorName), cu?.id ?? null);
   });
 
-  ipcMain.handle('task:transition', (_event, taskId: number, toStatus: string, _operatorName: string) => {
+  ipcMain.handle('task:transition', (_event, taskId: number, toStatus: string, _operatorName: string,
+    options?: { expected_status?: string; idempotency_key?: string }) => {
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertNonEmptyString(toStatus, 'toStatus');
     ctx.assertTaskAccess(taskId); // P0：operator 仅可流转自己的任务
     const operatorName = opName(_operatorName); // P0：服务端权威操作者，防审计伪造
+    const expectedStatus = options?.expected_status == null ? null : String(options.expected_status);
+    const idempotencyKey = options?.idempotency_key == null ? null : String(options.idempotency_key).trim();
+    if (options && !idempotencyKey) throw Object.assign(new Error('idempotency_key 不能为空'), { errorCode: 'INVALID_PARAM' });
+    const transitionContent = { task_id: taskId, to_status: toStatus, expected_status: expectedStatus, actor_user_id: ctx.currentUser().id };
+    const contentHash = stableContentSha256(transitionContent);
+    const executeTransition = (): unknown => {
+      const current = taskRepository.getTaskById(taskId);
+      if (!current) throw Object.assign(new Error('任务不存在'), { errorCode: 'NOT_FOUND' });
+      if (idempotencyKey) {
+        const prior = getDatabase().prepare(`SELECT content_sha256 FROM workflow_action_logs
+          WHERE entity_type='task' AND entity_id=? AND action='task_transition' AND note=? ORDER BY id DESC LIMIT 1`)
+          .get(taskId, idempotencyKey) as { content_sha256: string | null } | undefined;
+        if (prior) {
+          if (prior.content_sha256 !== contentHash) throw Object.assign(new Error('同一幂等键对应不同状态迁移'), { errorCode: 'IDEMPOTENCY_CONFLICT' });
+          return true;
+        }
+      }
+      if (expectedStatus !== null && current.task_status !== expectedStatus) {
+        throw Object.assign(new Error(`任务状态已由 ${expectedStatus} 变为 ${current.task_status}`), { errorCode: 'STATE_CONFLICT' });
+      }
+      let result: unknown;
+      const update = () => {
+        result = taskStateMachine.transition(taskId, toStatus as any, operatorName);
+        if (!result) throw Object.assign(new Error(`任务状态 ${current.task_status} 不允许迁移到 ${toStatus}`), { errorCode: 'STATE_CONFLICT' });
+        if (toStatus === 'archived') {
+          const archived = taskRepository.archiveTask(taskId, operatorName);
+          if (!archived.success) throw new Error(archived.error || '归档落库失败');
+        }
+      };
+      if (idempotencyKey) {
+        const user = ctx.currentUser();
+        workflowService.transition({
+          entityType: 'task', entityId: taskId, action: 'task_transition',
+          fromStatus: current.task_status, toStatus, actor: { userId: user.id, name: operatorName, role: user.role },
+          note: idempotencyKey, content: transitionContent, update,
+        });
+      } else {
+        getDatabase().transaction(update)();
+      }
+      return result;
+    };
     // P1：进入 archived 时，状态流转 + 归档落库须原子化——否则若 archiveTask 抛错，
     // 主表状态已是 archived 却无 analysis_tasks_archive 行（数据不一致）。
     // 用单一事务包裹两步（better-sqlite3 嵌套事务=savepoint，内层失败整体回滚）。
-    if (toStatus === 'archived') {
+    if (false && toStatus === 'archived') {
       const db = getDatabase();
       let result: unknown;
       db.transaction(() => {
@@ -120,7 +168,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       })();
       return result;
     }
-    return taskStateMachine.transition(taskId, toStatus as any, operatorName);
+    return executeTransition();
   });
 
   // #12/#22：清除/设置任务未读标志（前端点开决策/反馈中心的任务时清零）。
@@ -184,6 +232,19 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertTaskAccess(taskId); // P0：operator 仅可向自己的任务导入离线结果
     const operatorName = opName(_operatorName); // P0：服务端权威操作者
+    const rejectEvidence = (errorCode: string, errorMsg: string, reasonCodes: string[], detail?: Record<string, unknown>) => {
+      const evidence = {
+        state: 'offline_unverified', source_mode: 'offline_import', decision_allowed: false,
+        reason_codes: reasonCodes, ...(detail || {}),
+      };
+      try {
+        auditRepository.writeAuditLog({
+          action_code: 'OFFLINE_IMPORT_REJECTED', action_target_type: 'analysis_task',
+          action_target_id: taskId, operator_name: operatorName, detail_json: JSON.stringify(evidence),
+        });
+      } catch { /* 拒绝本身不能因审计不可用而变成放行。 */ }
+      return { ok: false, errorCode, errorMsg, evidence };
+    };
     try {
       // 状态前置校验：仅允许处于 awaiting_offline_result 的任务导入离线结果。
       // 旧逻辑「先存建议、后流转、且不看流转返回值」会导致：对非离线态任务导入时
@@ -199,23 +260,76 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       // 向后兼容：旧版单字符串也能处理
       const texts = Array.isArray(jsonTexts) ? jsonTexts : [jsonTexts];
+      if (texts.length === 0 || texts.length > 16 || texts.some(text => typeof text !== 'string' || text.length === 0 || text.length > 5 * 1024 * 1024)) {
+        return rejectEvidence('SCHEMA_VALIDATION_FAILED', '离线结果文件数量或大小不合法', ['OFFLINE_FILE_SIZE_INVALID']);
+      }
       const allRecs: Parameters<typeof recommendationRepository.saveRecommendations>[1] = [];
+      const sourceFiles: Array<Record<string, unknown>> = [];
       let globalIdx = 0;
+      const exportHashes = new Set(taskRepository.listExportLogs(taskId)
+        .map(row => String(row.export_hash || '').toLowerCase()).filter(hash => hash.length >= 16));
+
+      const findNonFinite = (value: unknown, path = '$'): string | null => {
+        if (typeof value === 'number') return Number.isFinite(value) ? null : path;
+        if (Array.isArray(value)) {
+          for (let i = 0; i < value.length; i++) { const bad = findNonFinite(value[i], `${path}[${i}]`); if (bad) return bad; }
+        } else if (value && typeof value === 'object') {
+          for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+            const bad = findNonFinite(child, `${path}.${key}`); if (bad) return bad;
+          }
+        }
+        return null;
+      };
 
       for (const jsonText of texts) {
         // T2：离线结果 Schema 基础校验 — 确保是有效 JSON 对象，且 recommendations 字段（若存在）为数组
-        const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+        let parsed: Record<string, unknown>;
+        try { parsed = JSON.parse(jsonText) as Record<string, unknown>; }
+        catch { return rejectEvidence('SCHEMA_VALIDATION_FAILED', '离线结果不是合法 JSON（NaN/Infinity 文字值同样禁止）', ['OFFLINE_JSON_INVALID']); }
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-          return { ok: false, errorCode: 'SCHEMA_VALIDATION_FAILED', errorMsg: '离线结果文件根节点必须为 JSON 对象' };
+          return rejectEvidence('SCHEMA_VALIDATION_FAILED', '离线结果文件根节点必须为 JSON 对象', ['OFFLINE_ROOT_INVALID']);
         }
+        const nonFinitePath = findNonFinite(parsed);
+        if (nonFinitePath) return rejectEvidence('NON_FINITE_NUMBER', `离线结果包含 NaN/Infinity：${nonFinitePath}`, ['OFFLINE_NON_FINITE_NUMBER'], { field_path: nonFinitePath });
         if ('recommendations' in parsed && !Array.isArray(parsed.recommendations)) {
-          return { ok: false, errorCode: 'SCHEMA_VALIDATION_FAILED', errorMsg: 'recommendations 字段必须为数组' };
+          return rejectEvidence('SCHEMA_VALIDATION_FAILED', 'recommendations 字段必须为数组', ['OFFLINE_RECOMMENDATIONS_INVALID']);
         }
-        // 取顶层 model_name 作为来源标签（网关程序应在返回文件顶层写入此字段）
-        const modelName = (parsed.model_name as string) || '离线模型';
+        const schemaVersion = parseInt(String(parsed.schema_version), 10);
+        const modelName = typeof parsed.model_name === 'string' ? parsed.model_name.trim() : '';
+        const modelVersion = typeof parsed.model_version === 'string' ? parsed.model_version.trim() : '';
+        const processCode = typeof parsed.process_code === 'string' ? parsed.process_code.trim() : '';
+        const source = typeof parsed.source === 'string' ? parsed.source.trim() : '';
+        const generatedAt = typeof parsed.generated_at === 'string' ? parsed.generated_at.trim() : '';
+        const inputHash = typeof parsed.input_manifest_sha256 === 'string'
+          ? parsed.input_manifest_sha256.toLowerCase().replace(/^sha256:/, '').trim() : '';
+        if (schemaVersion !== 2 || source !== 'offline_gateway' || !modelName || !modelVersion || !processCode || inputHash.length < 16 || !generatedAt || !Number.isFinite(Date.parse(generatedAt))) {
+          return rejectEvidence('SCHEMA_VALIDATION_FAILED', '离线结果缺少 schema_version=2、source、模型标识、process_code 或输入 Manifest Hash', ['OFFLINE_ENVELOPE_INCOMPLETE']);
+        }
+        if (processCode !== _task.process_code) {
+          return rejectEvidence('PROCESS_MISMATCH', '离线结果 process_code 与任务不一致', ['OFFLINE_PROCESS_MISMATCH'], { expected: _task.process_code, actual: processCode });
+        }
+        const hashMatched = [...exportHashes].some(stored => inputHash === stored || inputHash.startsWith(stored) || stored.startsWith(inputHash));
+        if (!hashMatched) {
+          return rejectEvidence('SOURCE_HASH_MISMATCH', '输入 Manifest Hash 与本任务已导出的 CDP 记录不匹配', ['OFFLINE_SOURCE_HASH_MISMATCH'], { input_manifest_sha256: inputHash });
+        }
+        const payloadSha256 = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
+        sourceFiles.push({ payload_sha256: payloadSha256, input_manifest_sha256: inputHash, model_name: modelName, model_version: modelVersion, generated_at: parsed.generated_at ?? null });
         const rawRecs = (Array.isArray(parsed.recommendations) ? parsed.recommendations : []) as Record<string, unknown>[];
         for (const r of rawRecs) {
           globalIdx++;
+          const fieldCode = typeof r.action_target_code === 'string' ? r.action_target_code.trim() : '';
+          if (!fieldCode || !/^[A-Za-z0-9_.:-]+$/.test(fieldCode)) {
+            return rejectEvidence('FIELD_CODE_INVALID', `第 ${globalIdx} 条建议缺少合法 action_target_code`, ['OFFLINE_FIELD_CODE_INVALID']);
+          }
+          const knownField = getDatabase().prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(fieldCode)
+            || getDatabase().prepare(`SELECT 1 FROM (
+              SELECT field_code FROM task_process_metric_values WHERE task_id=?
+              UNION ALL SELECT field_code FROM task_raw_material_metric_values WHERE task_id=?
+              UNION ALL SELECT field_code FROM task_product_result_values WHERE task_id=?
+            ) WHERE field_code=? LIMIT 1`).get(taskId, taskId, taskId, fieldCode);
+          if (!knownField) {
+            return rejectEvidence('FIELD_CODE_UNKNOWN', `第 ${globalIdx} 条建议字段 ${fieldCode} 未在字段字典或任务数据中登记`, ['OFFLINE_FIELD_CODE_UNKNOWN'], { field_code: fieldCode });
+          }
           // 将 model_name 前缀写入 model_reasoning_summary，方便专家决策中心区分来源
           const reasoningRaw = typeof r.reasoning === 'string' ? r.reasoning
             : (typeof r.model_reasoning_summary === 'string' ? r.model_reasoning_summary : '');
@@ -226,13 +340,13 @@ export function registerTaskHandlers(ctx: IpcContext): void {
             goal_type: ((r.goal_type as string) || 'performance') as any,
             goal_text: (r.goal_text as string) || '',
             action_target_type: ((r.action_target_type as string) || 'process_parameter') as any,
-            action_target_code: (r.action_target_code as string) || '',
+            action_target_code: fieldCode,
             action_target_name: (r.action_target_name as string) || '',
             action_direction: ((r.action_direction as string) || 'adjust') as any,
-            suggested_range_min: typeof r.suggested_range_min === 'number' ? r.suggested_range_min : null,
-            suggested_range_max: typeof r.suggested_range_max === 'number' ? r.suggested_range_max : null,
+            suggested_range_min: typeof r.suggested_range_min === 'number' && Number.isFinite(r.suggested_range_min) ? r.suggested_range_min : null,
+            suggested_range_max: typeof r.suggested_range_max === 'number' && Number.isFinite(r.suggested_range_max) ? r.suggested_range_max : null,
             unit: typeof r.unit === 'string' ? r.unit : null,
-            priority_level: (typeof r.priority_level === 'number' ? r.priority_level : 1) as any,
+            priority_level: (typeof r.priority_level === 'number' && Number.isFinite(r.priority_level) ? parseInt(String(r.priority_level), 10) : 1) as any,
             risk_level: ((r.risk_level as string) || 'low') as any,
             constraint_notes: typeof r.constraint_notes === 'string' ? r.constraint_notes : null,
             risk_notes: typeof r.risk_notes === 'string' ? r.risk_notes : null,
@@ -247,16 +361,87 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           });
         }
       }
+      if (allRecs.length === 0) return rejectEvidence('NO_RECOMMENDATIONS', '离线结果没有可导入的建议', ['OFFLINE_NO_RECOMMENDATIONS']);
 
-      recommendationRepository.saveRecommendations(taskId, allRecs);
-      // 已前置校验状态为 awaiting_offline_result，此处流转应成功；仍校验返回值，
-      // 避免并发改状态时静默失败却回报成功（与 D1/D4 加固同口径）。
-      const moved = taskStateMachine.transition(taskId, 'awaiting_expert_decision' as any, operatorName);
-      if (!moved) {
-        return { ok: false, errorCode: 'TRANSITION_REJECTED',
-          error: '建议已保存，但任务状态流转失败（可能已被并发改动），请刷新后重试' };
+      let ruleResult: ReturnType<typeof ruleEngineService.checkRestoredRecommendations>;
+      try {
+        ruleResult = ruleEngineService.checkRestoredRecommendations(taskId, {
+          recommendations: allRecs.map(rec => ({
+            field_code: rec.action_target_code || undefined,
+            suggested_range_min: rec.suggested_range_min ?? undefined,
+            suggested_range_max: rec.suggested_range_max ?? undefined,
+          })),
+        });
+        const globalResult = ruleEngineService.evaluateGlobalConstraints(taskId);
+        if (!globalResult.passed) {
+          ruleResult = { passed: false, violations: [...ruleResult.violations, ...globalResult.violations], summary: `${ruleResult.summary}；${globalResult.summary}` };
+        }
+      } catch (ruleErr) {
+        return rejectEvidence('RULE_EXECUTION_FAILED', `离线结果规则复核失败：${(ruleErr as Error).message}`, ['OFFLINE_RULE_EXECUTION_FAILED']);
       }
-      return { ok: true, rec_count: allRecs.length, file_count: texts.length };
+      if (!ruleResult.passed) {
+        return rejectEvidence('RULE_VIOLATION', '离线建议违反本地安全规则，已阻断导入', ['OFFLINE_RULE_VIOLATION'], { violations: ruleResult.violations });
+      }
+
+      const taskDetail = processRepository.getTaskDetail(taskId);
+      if (!taskDetail) return rejectEvidence('TASK_DETAIL_MISSING', '无法构建本地复核上下文', ['OFFLINE_TASK_CONTEXT_MISSING']);
+      const rawContext = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
+      const baseline = getDatabase().prepare(`SELECT prediction_json FROM ml_prediction_results WHERE task_id=? ORDER BY computed_at DESC LIMIT 1`).get(taskId) as { prediction_json: string } | undefined;
+      let verifierResult: Awaited<ReturnType<typeof recommendationVerifier.verifyRecommendations>>;
+      try {
+        verifierResult = await recommendationVerifier.verifyRecommendations(
+          taskId,
+          allRecs.map(rec => ({ action_target_code: rec.action_target_code, suggested_range_min: rec.suggested_range_min, suggested_range_max: rec.suggested_range_max })),
+          rawContext,
+          baseline ? { prediction_json: baseline.prediction_json } : null,
+        );
+      } catch (verifyErr) {
+        return rejectEvidence('VERIFIER_EXECUTION_FAILED', `离线建议 verifier 执行失败：${(verifyErr as Error).message}`, ['OFFLINE_VERIFIER_EXECUTION_FAILED']);
+      }
+      if (verifierResult.verdict !== 'corroborated') {
+        return rejectEvidence('VERIFIER_NOT_CORROBORATED', '离线建议未获得本地模型佐证，不进入专家决策链', ['OFFLINE_VERIFIER_NOT_CORROBORATED'], { verifier: verifierResult });
+      }
+
+      const evidence = {
+        state: 'offline_verified', source_mode: 'offline_import', decision_allowed: true,
+        reason_codes: ['OFFLINE_HASH_VERIFIED', 'OFFLINE_RULES_PASSED', 'OFFLINE_VERIFIER_CORROBORATED'],
+        payload_sha256: sourceFiles.map(file => file.payload_sha256), verifier: verifierResult,
+      };
+      const db = getDatabase();
+      const commit = db.transaction(() => {
+        const current = taskRepository.getTaskById(taskId);
+        if (!current || current.task_status !== 'awaiting_offline_result') throw new Error('STATE_CONFLICT');
+        recommendationRepository.saveRecommendations(taskId, allRecs);
+        const manifestId = runManifestService.createOn(db, {
+          entityType: 'offline_import', entityId: taskId, taskId,
+          // 快照只保存来源摘要与建议内容 Hash；建议真实数值已落业务表，不在 Manifest 冗余明文。
+          inputSnapshot: {
+            files: sourceFiles,
+            recommendation_count: allRecs.length,
+            recommendation_fields: [...new Set(allRecs.map(rec => rec.action_target_code))].sort(),
+            recommendations_sha256: crypto.createHash('sha256').update(JSON.stringify(allRecs)).digest('hex'),
+          },
+          modelVersion: sourceFiles.map(file => String(file.model_version)).join(','),
+          modelPool: sourceFiles.map(file => ({ name: file.model_name, version: file.model_version })),
+          ruleSet: { summary: ruleResult.summary, violations: ruleResult.violations },
+          settings: { evidence_state: 'offline_verified', source_mode: 'offline_import', decision_allowed: true, verifier: verifierResult },
+          algorithmVersion: 'offline-gateway-v2',
+        });
+        const moved = taskStateMachine.transition(taskId, 'awaiting_expert_decision' as any, operatorName);
+        if (!moved) throw new Error('STATE_CONFLICT');
+        auditRepository.writeAuditLog({
+          action_code: 'OFFLINE_IMPORT_VERIFIED', action_target_type: 'analysis_task', action_target_id: taskId,
+          operator_name: operatorName, detail_json: JSON.stringify({ ...evidence, manifest_id: manifestId, rec_count: allRecs.length }),
+        });
+        return manifestId;
+      });
+      let manifestId: number;
+      try { manifestId = commit(); }
+      catch (commitErr) {
+        if ((commitErr as Error).message === 'STATE_CONFLICT') return rejectEvidence('STATE_CONFLICT', '任务状态已变化，离线导入已完整回滚', ['OFFLINE_STATE_CONFLICT']);
+        return rejectEvidence('ATOMIC_COMMIT_FAILED', `离线导入事务失败，已完整回滚：${(commitErr as Error).message}`, ['OFFLINE_ATOMIC_COMMIT_FAILED']);
+      }
+      return { ok: true, rec_count: allRecs.length, file_count: texts.length, manifest_id: manifestId, evidence };
     } catch (e: any) {
       log.error(`[task:importOfflineResult] 导入失败: ${e}`);
       return { ok: false, error: '离线结果导入失败，请确认文件格式符合 CDPR1 规范' };

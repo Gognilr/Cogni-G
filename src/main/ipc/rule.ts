@@ -13,10 +13,13 @@ import { getDatabase } from '../database';
 import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
-import { biasCorrectionService } from '../../services/bias-correction-service';
 import { EntityAccessError } from '../entity-access-guard';
+import { executionFeedbackWorkflowService, FeedbackWorkflowError } from '../../services/execution-feedback-workflow-service';
+import { recommendationDecisionWorkflowService, DecisionWorkflowError } from '../../services/recommendation-decision-workflow-service';
 
 export function registerRuleHandlers(ctx: IpcContext): void {
+  const RULE_EDIT_CAPABILITY = 'rule.expression.edit';
+  const KNOWLEDGE_EDIT_CAPABILITY = 'rule:deleteExpertExperience';
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
@@ -25,7 +28,10 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return ruleRepository.listConstraintRules(params);
   });
 
-  ipcMain.handle('rule:createConstraintRule', (_event, data: any) => {
+  ipcMain.handle('rule:createConstraintRule', (_event, data: any, capabilityToken?: string) => {
+    ctx.requireAdmin();
+    const capErr = consumeCapabilityOrErr(capabilityToken, RULE_EDIT_CAPABILITY, { targetType: 'constraint_rule' });
+    if (capErr) return capErr;
     return ruleRepository.createConstraintRule(data);
   });
 
@@ -33,7 +39,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return ruleRepository.getConstraintRuleDetail(ruleId);
   });
 
-  ipcMain.handle('rule:updateConstraintRule', (_event, ruleId: number, data: any) => {
+  ipcMain.handle('rule:updateConstraintRule', (_event, ruleId: number, data: any, capabilityToken?: string) => {
+    ctx.requireAdmin();
+    ctx.assertPositiveInt(ruleId, 'ruleId');
+    const capErr = consumeCapabilityOrErr(capabilityToken, RULE_EDIT_CAPABILITY, { targetType: 'constraint_rule', targetId: ruleId });
+    if (capErr) return capErr;
     return ruleRepository.updateConstraintRule(ruleId, data);
   });
 
@@ -175,7 +185,10 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return ruleRepository.listExpertExperiences(params);
   });
 
-  ipcMain.handle('rule:createExpertExperience', (_event, data: any) => {
+  ipcMain.handle('rule:createExpertExperience', (_event, data: any, capabilityToken?: string) => {
+    ctx.requireAdmin();
+    const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'expert_experience' });
+    if (capErr) return capErr;
     return ruleRepository.createExpertExperience(data);
   });
 
@@ -183,7 +196,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return ruleRepository.getExpertExperienceDetail(expId);
   });
 
-  ipcMain.handle('rule:updateExpertExperience', (_event, expId: number, data: any) => {
+  ipcMain.handle('rule:updateExpertExperience', (_event, expId: number, data: any, capabilityToken?: string) => {
+    ctx.requireAdmin();
+    ctx.assertPositiveInt(expId, 'expId');
+    const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'expert_experience', targetId: expId });
+    if (capErr) return capErr;
     return ruleRepository.updateExpertExperience(expId, data);
   });
 
@@ -207,7 +224,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return closedLoopService.createCaseReviewFromTask(taskId);
   });
 
-  ipcMain.handle('rule:updateCaseReview', (_event, caseId: number, data: any) => {
+  ipcMain.handle('rule:updateCaseReview', (_event, caseId: number, data: any, capabilityToken?: string) => {
+    ctx.requireAdmin();
+    ctx.assertPositiveInt(caseId, 'caseId');
+    const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'case_review', targetId: caseId });
+    if (capErr) return capErr;
     return ruleRepository.updateCaseReview(caseId, data);
   });
 
@@ -219,7 +240,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return ruleRepository.markCaseAsGoldenTask(caseId);
   });
 
-  ipcMain.handle('rule:deleteCaseReview', (_event, caseId: number) => {
+  ipcMain.handle('rule:deleteCaseReview', (_event, caseId: number, capabilityToken?: string) => {
+    ctx.requireAdmin();
+    ctx.assertPositiveInt(caseId, 'caseId');
+    const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'case_review', targetId: caseId });
+    if (capErr) return capErr;
     return ruleRepository.deleteCaseReview(caseId);
   });
 
@@ -300,12 +325,18 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
     ctx.assertPositiveInt(recommendation_id, 'recommendation_id');
     ctx.assertEntityAccess('recommendation', recommendation_id, 'write');
-    const decideResult = recommendationRepository.decideRecommendation(recommendation_id, rest as any);
+    const user = ctx.currentUser();
+    const workflowResult = recommendationDecisionWorkflowService.decide({ recommendation_id, ...(rest as any) }, {
+      userId: user.id, name: user.display_name || user.username, role: user.role,
+    });
+    const decideResult = Object.assign(workflowResult.recommendation, {
+      idempotent: workflowResult.idempotent, idempotency_key: workflowResult.idempotencyKey,
+    });
 
     // DR-8：驳回路径 → 解析 rejection_tags_json，异步触发 BBN CPT 增量更新
     // 仅当 expert_decision_status === 'rejected' 且有 rejection_tags 时触发
     const status = (rest.expert_decision_status ?? (rest as any).status) as string | undefined;
-    if (status === 'rejected') {
+    if (status === 'rejected' && !workflowResult.idempotent) {
       const tagsRaw = rest.rejection_tags_json as string | undefined;
       if (tagsRaw) {
         try {
@@ -342,7 +373,7 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
 
     // P5-3 驳回沉淀：每次驳回后异步检查是否需生成草稿规则（不阻塞主响应）
-    if (status === 'rejected') {
+    if (status === 'rejected' && !workflowResult.idempotent) {
       Promise.resolve().then(() => {
         try {
           const patterns = recommendationRepository.aggregateRejectionPatterns(20);
@@ -356,7 +387,19 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return decideResult;
   });
 
-  ipcMain.handle('recommendation:saveFeedback', (_event, params: any) => {
+  ipcMain.handle('recommendation:decideBatch', (_event, inputs: any[]) => {
+    if (!Array.isArray(inputs) || inputs.length === 0) return ipcErr('INVALID_PARAM', '批量决策不能为空');
+    const user = ctx.currentUser();
+    for (const input of inputs) {
+      ctx.assertPositiveInt(input?.recommendation_id, 'recommendation_id');
+      ctx.assertEntityAccess('recommendation', input.recommendation_id, 'write');
+    }
+    return ipcOk(recommendationDecisionWorkflowService.decideBatch(inputs, {
+      userId: user.id, name: user.display_name || user.username, role: user.role,
+    }));
+  });
+
+  const submitExecutionFeedback = (params: any) => {
     ctx.assertPositiveInt(params?.task_id, 'task_id');
     const taskAccess = ctx.assertEntityAccess('task', params.task_id, 'write');
     if (params.recommendation_id !== null && params.recommendation_id !== undefined) {
@@ -380,17 +423,22 @@ export function registerRuleHandlers(ctx: IpcContext): void {
         throw new EntityAccessError('ENTITY_ACCESS_DENIED', '反馈任务与建议不属于同一任务');
       }
     }
-    const result = recommendationRepository.saveExecutionFeedback(params);
-    // G2：异步尾调用 EWMA 偏差更新，不阻断主响应
-    Promise.resolve().then(() => {
-      try {
-        biasCorrectionService.recomputeAndStoreBias(params.task_id, params.actual_values_json);
-      } catch (e) {
-        log.warn(`[G2] EWMA 偏差计算失败（忽略）: ${e}`);
-      }
+    const user = ctx.currentUser();
+    return executionFeedbackWorkflowService.submit(params, {
+      userId: user.id, name: user.display_name || user.username, role: user.role,
     });
-    return result;
+  };
+
+  ipcMain.handle('workflow:submitExecutionFeedback', (_event, params: any) => {
+    try { return ipcOk(submitExecutionFeedback(params)); }
+    catch (e) {
+      if (e instanceof FeedbackWorkflowError) return ipcErr(e.errorCode, e.message);
+      throw e;
+    }
   });
+
+  // 兼容旧调用方，但不再保留可绕过状态推进、审计与回滚的独立写路径。
+  ipcMain.handle('recommendation:saveFeedback', (_event, params: any) => submitExecutionFeedback(params));
 
   ipcMain.handle('recommendation:getFeedbacks', (_event, taskId: number) => {
     ctx.assertPositiveInt(taskId, 'taskId');

@@ -125,7 +125,7 @@ export class RecommendationRepository {
     final_execution_value?: number;
     expert_feedback_note?: string;
     rejection_tags_json?: string | null;
-  }): Recommendation | null {
+  }, expectedDecisionStatus?: string): Recommendation | null {
     // 驳回时强制校验驳回原因非空
     if (params.expert_decision_status === ExpertDecisionStatus.REJECTED) {
       const tagsStr = params.rejection_tags_json;
@@ -144,11 +144,11 @@ export class RecommendationRepository {
     }
     const db = getDatabase();
     const now = new Date().toISOString();
-    db.prepare(`
+    const result = db.prepare(`
       UPDATE recommendations
       SET expert_decision_status = ?, final_execution_value = ?, expert_feedback_note = ?,
           rejection_tags_json = ?, updated_at = ?
-      WHERE id = ?
+      WHERE id = ?${expectedDecisionStatus === undefined ? '' : ' AND expert_decision_status = ?'}
     `).run(
       params.expert_decision_status,
       params.final_execution_value ?? null,
@@ -156,7 +156,13 @@ export class RecommendationRepository {
       params.rejection_tags_json ?? null,
       now,
       recommendationId,
+      ...(expectedDecisionStatus === undefined ? [] : [expectedDecisionStatus]),
     );
+    if (expectedDecisionStatus !== undefined && result.changes !== 1) {
+      const error = new Error('建议状态已被并发修改') as Error & { errorCode?: string };
+      error.errorCode = 'STATE_CONFLICT';
+      throw error;
+    }
     return this.getRecommendationDetail(recommendationId);
   }
 

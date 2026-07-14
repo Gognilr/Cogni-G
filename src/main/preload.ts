@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('api', {
     update: (taskId: number, updates: Record<string, unknown>) => ipcRenderer.invoke('task:update', taskId, updates),
     delete: (taskId: number, capabilityToken: string) => ipcRenderer.invoke('task:delete', taskId, capabilityToken),
     clone: (taskId: number, creatorName: string) => ipcRenderer.invoke('task:clone', taskId, creatorName),
-    transition: (taskId: number, toStatus: string, operatorName: string) => ipcRenderer.invoke('task:transition', taskId, toStatus, operatorName),
+    transition: (taskId: number, toStatus: string, operatorName: string, options?: { expected_status?: string; idempotency_key?: string }) => ipcRenderer.invoke('task:transition', taskId, toStatus, operatorName, options),
     setUnread: (taskId: number, unread: boolean) => ipcRenderer.invoke('task:setUnread', taskId, unread),
     getDetail: (taskId: number) => ipcRenderer.invoke('task:getDetail', taskId),
     archive: (taskId: number, operatorName: string) => ipcRenderer.invoke('task:archive', taskId, operatorName),
@@ -276,14 +276,18 @@ contextBridge.exposeInMainWorld('api', {
     listByTask: (taskId: number) => ipcRenderer.invoke('recommendation:listByTask', taskId),
     getDetail: (recommendationId: number) => ipcRenderer.invoke('recommendation:getDetail', recommendationId),
     decide: (params: unknown) => ipcRenderer.invoke('recommendation:decide', params),
+    decideBatch: (params: unknown[]) => ipcRenderer.invoke('recommendation:decideBatch', params),
     saveFeedback: (params: unknown) => ipcRenderer.invoke('recommendation:saveFeedback', params),
     getFeedbacks: (taskId: number) => ipcRenderer.invoke('recommendation:getFeedbacks', taskId),
   },
+  workflow: {
+    submitExecutionFeedback: (params: unknown) => ipcRenderer.invoke('workflow:submitExecutionFeedback', params),
+  },
   rule: {
     listConstraintRules: (params?: unknown) => ipcRenderer.invoke('rule:listConstraintRules', params),
-    createConstraintRule: (data: unknown) => ipcRenderer.invoke('rule:createConstraintRule', data),
+    createConstraintRule: (data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:createConstraintRule', data, capabilityToken),
     getConstraintRuleDetail: (ruleId: number) => ipcRenderer.invoke('rule:getConstraintRuleDetail', ruleId),
-    updateConstraintRule: (ruleId: number, data: unknown) => ipcRenderer.invoke('rule:updateConstraintRule', ruleId, data),
+    updateConstraintRule: (ruleId: number, data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:updateConstraintRule', ruleId, data, capabilityToken),
     deleteConstraintRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteConstraintRule', ruleId, capabilityToken),
     // V5.3 E1 表达式约束规则（规则引擎 2.0）：list/save 免 token，delete 需 Capability 二次确认
     listExpressionRules: (processCode?: string | null) => ipcRenderer.invoke('rule:listExpressionRules', processCode),
@@ -295,16 +299,16 @@ contextBridge.exposeInMainWorld('api', {
     exportConstraintRules: () => ipcRenderer.invoke('rule:exportConstraintRules'),
     importConstraintRules: () => ipcRenderer.invoke('rule:importConstraintRules'),
     listExpertExperiences: (params?: unknown) => ipcRenderer.invoke('rule:listExpertExperiences', params),
-    createExpertExperience: (data: unknown) => ipcRenderer.invoke('rule:createExpertExperience', data),
+    createExpertExperience: (data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:createExpertExperience', data, capabilityToken),
     getExpertExperienceDetail: (expId: number) => ipcRenderer.invoke('rule:getExpertExperienceDetail', expId),
-    updateExpertExperience: (expId: number, data: unknown) => ipcRenderer.invoke('rule:updateExpertExperience', expId, data),
+    updateExpertExperience: (expId: number, data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:updateExpertExperience', expId, data, capabilityToken),
     deleteExpertExperience: (expId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteExpertExperience', expId, capabilityToken),
     listCaseReviews: (params?: unknown) => ipcRenderer.invoke('rule:listCaseReviews', params),
     createCaseReviewFromTask: (taskId: number) => ipcRenderer.invoke('rule:createCaseReviewFromTask', taskId),
-    updateCaseReview: (caseId: number, data: unknown) => ipcRenderer.invoke('rule:updateCaseReview', caseId, data),
+    updateCaseReview: (caseId: number, data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:updateCaseReview', caseId, data, capabilityToken),
     getCaseReviewDetail: (caseId: number) => ipcRenderer.invoke('rule:getCaseReviewDetail', caseId),
     markCaseAsGoldenTask: (caseId: number) => ipcRenderer.invoke('rule:markCaseAsGoldenTask', caseId),
-    deleteCaseReview: (caseId: number) => ipcRenderer.invoke('rule:deleteCaseReview', caseId),
+    deleteCaseReview: (caseId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteCaseReview', caseId, capabilityToken),
   },
   prompt: {
     listTemplates: (params?: unknown) => ipcRenderer.invoke('prompt:listTemplates', params),
@@ -644,8 +648,14 @@ contextBridge.exposeInMainWorld('api', {
     recordSampleEvent: (experimentId: number, input: unknown, token?: string) => ipcRenderer.invoke('experiment:recordSampleEvent', experimentId, input, token),
   },
   manifest: {
-    get: (entityType: 'doe_run' | 'scaleup_run' | 'whatif_snapshot', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
+    get: (entityType: 'doe_run' | 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
     compare: (manifestId: number, current: unknown) => ipcRenderer.invoke('manifest:compare', manifestId, current),
+  },
+  integrity: {
+    getRepairMode: () => ipcRenderer.invoke('integrity:getRepairMode'),
+    scanOrphans: (maxRows?: number) => ipcRenderer.invoke('integrity:scanOrphans', maxRows),
+    orphanReport: (maxRows?: number) => ipcRenderer.invoke('integrity:orphanReport', maxRows),
+    refreshRepairMode: (maxRows?: number) => ipcRenderer.invoke('integrity:refreshRepairMode', maxRows),
   },
   // V5.0 V5-7：异常诊断向导（diag:* 命名空间，只读+轻量会话日志，全免 token）
   diag: {
@@ -745,7 +755,7 @@ contextBridge.exposeInMainWorld('api', {
   /** GD-3 路由策略管理 */
   routing: {
     getConfig:     ()                                      => ipcRenderer.invoke('routing:getConfig'),
-    setConfig:     (patch: unknown, operator: string)      => ipcRenderer.invoke('routing:setConfig', patch, operator),
+    setConfig:     (patch: unknown, capabilityToken: string) => ipcRenderer.invoke('routing:setConfig', patch, capabilityToken),
     getModeStatus: ()                                      => ipcRenderer.invoke('routing:getModeStatus'),
   },
 

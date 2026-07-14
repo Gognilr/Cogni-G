@@ -20,6 +20,12 @@ export interface ReferentialIntegrityReport {
   relations: OrphanRelationResult[];
   sqlite_foreign_key_check: Array<Record<string, unknown>>;
   readonly: true;
+  repair_mode: {
+    active: boolean;
+    new_decisions_blocked: boolean;
+    safe_automatic_repairs: string[];
+    manual_actions: string[];
+  };
 }
 
 interface RelationSpec {
@@ -39,6 +45,8 @@ interface RelationSpec {
  * 表名/列名完全固定在本文件，调用者不能传入 SQL；全程仅 SELECT/PRAGMA，不提供删除或自动修复。
  */
 export class ReferentialIntegrityService {
+  private repairModeActive = false;
+  private lastReport: ReferentialIntegrityReport | null = null;
   private readonly relations: RelationSpec[] = [
     { relation: 'doe_runs.campaign_id → doe_campaigns.id', child: 'doe_runs', parent: 'doe_campaigns', childColumn: 'campaign_id', suggestion: '核对 DOE 轮次所属战役；确认无误后应补建战役或将轮次迁回正确战役。' },
     { relation: 'hazop_rows.study_id → hazop_studies.id', child: 'hazop_rows', parent: 'hazop_studies', childColumn: 'study_id', suggestion: '核对 HAZOP 行对应研究；不要直接删除风险记录，应恢复研究主单或人工归档该行。' },
@@ -90,6 +98,7 @@ export class ReferentialIntegrityService {
     const maps: Array<{ type: string; table: string }> = [
       { type: 'doe_run', table: 'doe_runs' }, { type: 'scaleup_run', table: 'scaleup_runs' },
       { type: 'whatif_snapshot', table: 'whatif_runs' },
+      { type: 'offline_import', table: 'analysis_tasks' },
     ];
     if (!this.tableExists('decision_run_manifests')) return [];
     return maps.map((map) => {
@@ -108,18 +117,47 @@ export class ReferentialIntegrityService {
     let fk: Array<Record<string, unknown>> = [];
     try { fk = getDatabase().prepare('PRAGMA foreign_key_check').all() as Array<Record<string, unknown>>; } catch { /* 极简/损坏夹具不阻断逻辑扫描。 */ }
     const total = relations.reduce((sum, relation) => sum + relation.count, 0);
+    const active = total > 0 || fk.length > 0;
     return { scanned_at: new Date().toISOString(), max_rows_per_relation: limit, total_orphans: total,
-      affected_relations: relations.filter((relation) => relation.count > 0).length, relations, sqlite_foreign_key_check: fk, readonly: true };
+      affected_relations: relations.filter((relation) => relation.count > 0).length, relations, sqlite_foreign_key_check: fk, readonly: true,
+      repair_mode: {
+        active, new_decisions_blocked: active,
+        // 当前关系均承载业务事实/追溯证据，没有可证明无损的通用自动修复项。
+        safe_automatic_repairs: [],
+        manual_actions: active ? [
+          '先创建整库备份并保存本报告',
+          '按每条 relation 的建议从备份恢复父记录或由业务负责人提供人工映射',
+          '禁止直接 DELETE 孤儿；完成修复后调用 integrity:refreshRepairMode 复检',
+        ] : [],
+      } };
+  }
+
+  /** 启动/人工修复后调用：只有完整复检为 0 才解除只读修复态。 */
+  refreshRepairMode(maxRowsRaw?: unknown): ReferentialIntegrityReport {
+    const report = this.scan(maxRowsRaw);
+    this.repairModeActive = report.repair_mode.active;
+    this.lastReport = report;
+    return report;
+  }
+
+  getRepairModeStatus(): { active: boolean; report: ReferentialIntegrityReport | null } {
+    return { active: this.repairModeActive, report: this.lastReport };
   }
 
   toMarkdown(report: ReferentialIntegrityReport): string {
-    const lines = [`# 引用完整性只读扫描`, '', `- 扫描时间：${report.scanned_at}`, `- 逻辑孤儿总数：${report.total_orphans}`, `- 受影响关系：${report.affected_relations}`, `- SQLite FK 检查项：${report.sqlite_foreign_key_check.length}`, ''];
+    const lines = [`# 引用完整性只读扫描`, '', `- 扫描时间：${report.scanned_at}`, `- 修复模式：${report.repair_mode.active ? '已启用（新决策与高风险写已阻断）' : '未启用'}`, `- 逻辑孤儿总数：${report.total_orphans}`, `- 受影响关系：${report.affected_relations}`, `- SQLite FK 检查项：${report.sqlite_foreign_key_check.length}`, ''];
     for (const relation of report.relations.filter((item) => item.count > 0 || item.skipped)) {
       lines.push(`## ${relation.relation}`, '', `- 状态：${relation.skipped ? '跳过（相关表不存在）' : `发现 ${relation.count} 条孤儿`}`, `- 建议：${relation.repair_suggestion}`);
       if (relation.rows.length) lines.push(`- 示例 child_id：${relation.rows.map((row) => `${row.child_id}→${row.parent_id}`).join('，')}`);
       lines.push('');
     }
-    lines.push('> 本报告严格只读，不包含删除、自动修复或状态变更操作。');
+    if (report.sqlite_foreign_key_check.length) {
+      lines.push('## SQLite foreign_key_check', '', ...report.sqlite_foreign_key_check.map((row) => `- ${JSON.stringify(row)}`), '');
+    }
+    if (report.repair_mode.manual_actions.length) {
+      lines.push('## 安全处置步骤', '', ...report.repair_mode.manual_actions.map((item, index) => `${index + 1}. ${item}`), '');
+    }
+    lines.push('> 本报告严格只读；没有可证明无损的自动修复项，默认不删除任何业务事实。');
     return lines.join('\n');
   }
 }

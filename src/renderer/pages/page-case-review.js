@@ -21,6 +21,20 @@ function _caseUnwrap(res) {
   return res;
 }
 
+async function _caseRequestAdminKnowledgeToken(reason) {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+    showToast(t('此操作仅限管理员'), 'error');
+    return null;
+  }
+  return requestCapabilityToken('rule:deleteExpertExperience', reason);
+}
+
+function _caseKnowledgeWriteFailed(res, prefix) {
+  if (!res || res.ok !== false) return false;
+  showToast(prefix + (window.gwApiErr ? gwApiErr(res, t('未知错误')) : (res.errorMsg || res.error || t('未知错误'))), 'error');
+  return true;
+}
+
 // _caseNum → 已下沉为 gwParseNum（ui-components.js R2）
 var _caseNum = gwParseNum;
 
@@ -589,8 +603,11 @@ window.markGolden = async function(caseId) {
 
 window.cancelGolden = async function(caseId) {
   showConfirmModal(t('确定取消黄金案例标记？'), async function() {
+    var token = await _caseRequestAdminKnowledgeToken(t('修改案例复盘会影响知识复用，请二次验证'));
+    if (!token) return;
     try {
-      await window.api.rule.updateCaseReview(caseId, { golden_flag: false });
+      var res = await window.api.rule.updateCaseReview(caseId, { golden_flag: false }, token);
+      if (_caseKnowledgeWriteFailed(res, t('操作失败: '))) return;
       showToast(t('已取消黄金案例标记'), 'success');
       renderCaseReview();
     } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
@@ -599,8 +616,11 @@ window.cancelGolden = async function(caseId) {
 
 // 4.2：启用/停用案例复盘（停用后仍可查看，但从复盘语料/黄金引用中排除）
 window.toggleCaseEnabled = async function(caseId, currentlyDisabled) {
+  var token = await _caseRequestAdminKnowledgeToken(t('启用或停用案例复盘会影响知识复用，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.updateCaseReview(caseId, { enabled: !!currentlyDisabled });
+    var res = await window.api.rule.updateCaseReview(caseId, { enabled: !!currentlyDisabled }, token);
+    if (_caseKnowledgeWriteFailed(res, t('操作失败: '))) return;
     showToast(currentlyDisabled ? t('已启用') : t('已停用'), 'success');
     renderCaseReview();
   } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
@@ -609,8 +629,11 @@ window.toggleCaseEnabled = async function(caseId, currentlyDisabled) {
 // 4.2：删除案例复盘（带二次确认；案例为派生数据，删除不影响来源任务与已沉淀经验）
 window.deleteCaseReview = function(caseId) {
   showConfirmModal(t('确定删除该案例复盘？此操作不可撤销（不影响来源任务与已沉淀经验）。'), async function() {
+    var token = await _caseRequestAdminKnowledgeToken(t('删除案例复盘会影响知识复用，请二次验证'));
+    if (!token) return;
     try {
-      await window.api.rule.deleteCaseReview(caseId);
+      var res = await window.api.rule.deleteCaseReview(caseId, token);
+      if (_caseKnowledgeWriteFailed(res, t('删除失败: '))) return;
       showToast(t('案例复盘已删除'), 'success');
       renderCaseReview();
     } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }

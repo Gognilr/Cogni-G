@@ -4,11 +4,12 @@ import { ipcErr, ipcOk } from '../ipc-result';
 import { runManifestService, ManifestEntityType } from '../../services/run-manifest-service';
 import type { EntityKind } from '../entity-access-guard';
 
-const TYPES: ManifestEntityType[] = ['doe_run', 'scaleup_run', 'whatif_snapshot'];
+const TYPES: ManifestEntityType[] = ['doe_run', 'scaleup_run', 'whatif_snapshot', 'offline_import'];
 const ENTITY_KINDS: Record<ManifestEntityType, EntityKind> = {
   doe_run: 'doe_run',
   scaleup_run: 'scaleup_run',
   whatif_snapshot: 'whatif_snapshot',
+  offline_import: 'task',
 };
 
 /** R3：只读运行清单与差异查看；不提供任何 UPDATE，历史签封不可被覆盖。 */

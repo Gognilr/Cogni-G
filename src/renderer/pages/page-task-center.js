@@ -689,11 +689,16 @@ window.cloneTask = async function(taskId) {
   }
 };
 
-window.transitionTask = async function(taskId, toStatus) {
+window.transitionTask = async function(taskId, toStatus, expectedStatus) {
   try {
     // D1：task:transition 返回裸布尔（false=状态机拒绝该流转）。必须校验——
     // 否则非法流转返回 false 时旧代码照样 toast「成功」并跳页，库里状态没变（#4 死局）。
-    var ok = await window.api.task.transition(taskId, toStatus, currentOperatorName);
+    var taskBefore = expectedStatus ? null : await window.api.task.getById(taskId);
+    var expected = expectedStatus || (taskBefore && taskBefore.task_status);
+    var ok = await window.api.task.transition(taskId, toStatus, currentOperatorName, {
+      expected_status: expected,
+      idempotency_key: 'task-transition:' + taskId + ':' + expected + ':' + toStatus
+    });
     if (!ok) {
       showToast(t('状态变更失败：当前任务状态不允许此操作（可能已被他处改动），请刷新后重试'), 'error');
       return false;
@@ -1668,7 +1673,12 @@ window.archiveTask = function(taskId) {
     async function() {
       try {
         // D1/D4 同口径：校验流转返回值，非法流转（false）不再静默当成功
-        var ok = await window.api.task.transition(taskId, 'archived', currentOperatorName);
+        var current = await window.api.task.getById(taskId);
+        var expected = current && current.task_status;
+        var ok = await window.api.task.transition(taskId, 'archived', currentOperatorName, {
+          expected_status: expected,
+          idempotency_key: 'task-archive:' + taskId + ':' + expected
+        });
         if (!ok) {
           showToast(t('归档失败：当前任务状态不允许归档，请刷新后重试'), 'error');
           return;

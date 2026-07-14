@@ -10,6 +10,20 @@ var _ilKeyword = ''; // #5① 物理极值检索关键词
 var _rulesDraftCount = 0; // P5-3：待确认草稿规则数量（Tab 徽标）
 var _rulesScopeMap = null; // scope_type+scope_code → display_name 缓存
 
+async function _rulesRequestAdminWriteToken(reason) {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+    showToast(t('此操作仅限管理员'), 'error');
+    return null;
+  }
+  return requestCapabilityToken('rule.expression.edit', reason);
+}
+
+function _rulesWriteFailed(res, prefix) {
+  if (!res || res.ok !== false) return false;
+  showToast(prefix + (window.gwApiErr ? gwApiErr(res, t('未知错误')) : (res.errorMsg || res.error || t('未知错误'))), 'error');
+  return true;
+}
+
 async function _ensureRulesScopeMap() {
   if (_rulesScopeMap) return;
   _rulesScopeMap = {};
@@ -379,8 +393,11 @@ window.createRule = async function() {
     rule_description: document.getElementById('crDesc').value.trim() || null,
     enabled: true
   };
+  var token = await _rulesRequestAdminWriteToken(t('修改全局约束规则会影响规则引擎拦截，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.createConstraintRule(data);
+    var res = await window.api.rule.createConstraintRule(data, token);
+    if (_rulesWriteFailed(res, t('创建失败: '))) return;
     closeModal();
     showToast(t('规则创建成功'), 'success');
     renderRulesCenter();
@@ -463,8 +480,11 @@ window.saveEditRule = async function(ruleId) {
     enabled: document.getElementById('erEnabled').checked
   };
   if (!data.rule_code || !data.rule_name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
+  var token = await _rulesRequestAdminWriteToken(t('修改全局约束规则会影响规则引擎拦截，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.updateConstraintRule(ruleId, data);
+    var res = await window.api.rule.updateConstraintRule(ruleId, data, token);
+    if (_rulesWriteFailed(res, t('保存失败: '))) return;
     closeModal();
     showToast(t('规则保存成功'), 'success');
     renderRulesCenter();
@@ -472,8 +492,11 @@ window.saveEditRule = async function(ruleId) {
 };
 
 window.toggleRuleEnabled = async function(ruleId, currentEnabled) {
+  var token = await _rulesRequestAdminWriteToken(t('启用或禁用全局约束规则会影响规则引擎拦截，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.updateConstraintRule(ruleId, { enabled: !currentEnabled });
+    var res = await window.api.rule.updateConstraintRule(ruleId, { enabled: !currentEnabled }, token);
+    if (_rulesWriteFailed(res, t('操作失败: '))) return;
     renderRulesCenter();
   } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }
 };

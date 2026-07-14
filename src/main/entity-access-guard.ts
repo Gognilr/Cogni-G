@@ -19,6 +19,8 @@ export type EntityKind =
   | 'training_session'
   | 'experiment'
   | 'measurement'
+  | 'experiment_candidate'
+  | 'training_staging_item'
   | 'training_job';
 
 export type EntityAction = 'read' | 'write' | 'execute' | 'delete' | 'export';
@@ -156,6 +158,24 @@ const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | 
     `SELECT e.id AS root_id, e.owner_user_id
        FROM experiment_measurements m JOIN experiment_records e ON e.id = m.experiment_id
       WHERE m.id = ?`,
+    id,
+    'experiment',
+    'owned',
+  ),
+  experiment_candidate: (id) => resolveOne(
+    `SELECT e.id AS root_id, e.owner_user_id
+       FROM experiment_feedback_candidates c
+       JOIN experiment_records e ON e.id = c.experiment_id
+      WHERE c.id = ?`,
+    id,
+    'experiment',
+    'owned',
+  ),
+  training_staging_item: (id) => resolveOne(
+    `SELECT e.id AS root_id, e.owner_user_id
+       FROM training_staging_items s
+       JOIN experiment_records e ON e.id = s.experiment_id
+      WHERE s.id = ?`,
     id,
     'experiment',
     'owned',

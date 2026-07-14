@@ -5,6 +5,20 @@
 var _expPage = 1;
 var _expPageSize = 20;
 
+async function _experienceRequestAdminWriteToken(reason) {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+    showToast(t('此操作仅限管理员'), 'error');
+    return null;
+  }
+  return requestCapabilityToken('rule:deleteExpertExperience', reason);
+}
+
+function _experienceWriteFailed(res, prefix) {
+  if (!res || res.ok !== false) return false;
+  showToast(prefix + (window.gwApiErr ? gwApiErr(res, t('未知错误')) : (res.errorMsg || res.error || t('未知错误'))), 'error');
+  return true;
+}
+
 async function renderExperienceCenter() {
   // 动态计算：让内容行填满可视区域
   _expPageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
@@ -222,8 +236,11 @@ window.submitExpForm = async function() {
     experience_body: d.experience_body,
     enabled: true
   };
+  var token = await _experienceRequestAdminWriteToken(t('修改专家经验库会影响后续建议生成，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.createExpertExperience(data);
+    var res = await window.api.rule.createExpertExperience(data, token);
+    if (_experienceWriteFailed(res, t('创建失败: '))) return;
     closeDrawer();
     showToast(t('专家经验创建成功'), 'success');
     renderExperienceCenter();
@@ -288,8 +305,11 @@ window.viewExperienceDetail = async function(expId) {
 // F8 修复：专家经验启用/禁用状态切换
 window.toggleExperienceEnabled = async function(expId, currentEnabled) {
   var newEnabled = currentEnabled ? 0 : 1;
+  var token = await _experienceRequestAdminWriteToken(t('启用或禁用专家经验会影响后续建议生成，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.updateExpertExperience(expId, { enabled: newEnabled });
+    var res = await window.api.rule.updateExpertExperience(expId, { enabled: newEnabled }, token);
+    if (_experienceWriteFailed(res, t('操作失败: '))) return;
     showToast(newEnabled ? t('经验已启用') : t('经验已禁用'), 'success');
     renderExperienceCenter();
   } catch (e) { showToast(t('操作失败: ') + (e.message || ''), 'error'); }

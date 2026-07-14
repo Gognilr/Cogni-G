@@ -1,4 +1,5 @@
 import { getDatabase } from '../main/database';
+import { decryptLocalSecret, encryptLocalSecret } from '../services/local-secret-protection';
 
 export class SettingsRepository {
   get(key: string): string | null {
@@ -74,7 +75,7 @@ export class SettingsRepository {
 
   upsertModelConfig(config: { model_name: string; model_code: string; provider: string; endpoint_url: string; api_key: string; priority: number; timeout_seconds: number; max_tokens: number }): void {
     const db = getDatabase();
-    // 严重问题1.3：保存前使用 Electron safeStorage 加密 API Key
+    // 统一秘密值边界：OS keystore 不可用时仍使用 AES-GCM envelope，绝不写裸 key。
     const encryptedApiKey = this.encryptApiKey(config.api_key);
     db.prepare(`
       INSERT INTO model_configs (model_name, model_code, provider, endpoint_url, api_key_encrypted, priority, timeout_seconds, max_tokens)
@@ -84,37 +85,24 @@ export class SettingsRepository {
     `).run(config.model_name, config.model_code, config.provider, config.endpoint_url, encryptedApiKey, config.priority, config.timeout_seconds, config.max_tokens);
   }
 
-  /**
-   * 严重问题1.3：用 Electron safeStorage 加密 API Key
-   * safeStorage 在 macOS 用 Keychain，Windows 用 DPAPI，Linux 用 libsecret
-   * 加密结果以 'enc:' 为前缀的 base64 字符串存储，便于识别新旧格式
-   */
   private encryptApiKey(plain: string): string {
     if (!plain) return '';
     try {
-      // 延迟引入避免单元测试时缺失electron环境
-      const { safeStorage } = require('electron');
-      if (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) {
-        const encrypted = safeStorage.encryptString(plain);
-        return 'enc:' + encrypted.toString('base64');
-      }
+      return encryptLocalSecret(plain, 'model-config-api-key').value;
     } catch (e) {
-      // safeStorage 不可用时降级到明文（仅开发/测试环境）
-      console.warn('[settings-repository] safeStorage unavailable, storing API key in plain text:', (e as Error).message);
+      // 拒绝保存，不能以明文弥补加密失败。
+      throw new Error(`API Key 本机加密失败，已拒绝保存: ${(e as Error).message}`);
     }
-    return plain;
   }
 
   private decryptApiKey(stored: string | null): string | null {
     if (!stored) return stored;
-    if (!stored.startsWith('enc:')) {
-      // 兼容旧的明文 key
-      return stored;
-    }
     try {
-      const { safeStorage } = require('electron');
-      const buf = Buffer.from(stored.substring(4), 'base64');
-      return safeStorage.decryptString(buf);
+      if (stored.startsWith('enc:') || stored.startsWith('aes:v1:')) {
+        return decryptLocalSecret(stored, 'model-config-api-key');
+      }
+      // 向后兼容历史无前缀明文；下一次保存会自动迁移，绝不产生新的明文记录。
+      return stored;
     } catch (e) {
       console.error('[settings-repository] decrypt API key failed:', (e as Error).message);
       return null;

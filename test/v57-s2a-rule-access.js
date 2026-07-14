@@ -36,7 +36,7 @@ app.whenReady().then(async () => {
 
     const addTask = db.prepare(`INSERT INTO analysis_tasks
       (task_code, task_name, task_type, task_status, creator_name, creator_user_id, target_summary)
-      VALUES (?, ?, 'process_optimization', 'reviewing', ?, ?, 'S2-A')`);
+      VALUES (?, ?, 'process_optimization', 'decision_finalized', ?, ?, 'S2-A')`);
     const ownTask = Number(addTask.run('S2A-T-OWN', 'own', 'S2A Owner', ownerId).lastInsertRowid);
     const otherTask = Number(addTask.run('S2A-T-OTHER', 'other', 'S2A Other', otherId).lastInsertRowid);
 

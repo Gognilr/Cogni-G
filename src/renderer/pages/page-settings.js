@@ -1007,15 +1007,15 @@ async function _renderAiRoutingCard() {
     (localProviders.length > 0 ? (
       '<div class="settings-row" style="margin-top:14px">' +
         '<div class="settings-label"><span>' + t('交互主力（14B）') + '</span><span>' + t('高频交互，速度优先') + '</span></div>' +
-        // B8修复：空值传 null 而非空字符串；添加 .catch 防止静默失败
-        '<select class="setting-select" id="aiRoutingInteractive" onchange="window.api.routing.setConfig({interactive_provider_id:this.value||null},currentOperatorName).then(function(){showToast(t(\'已保存\'),\'success\')}).catch(function(e){showToast(t(\'保存失败:\')+e.message,\'error\')})">' +
+        // B8修复：空值传 null；统一入口负责 capability 与 IpcResult 错误提示。
+        '<select class="setting-select" id="aiRoutingInteractive" onchange="window._saveRoutingConfig({interactive_provider_id:this.value||null})">' +
           '<option value="">' + t('— 未配置 —') + '</option>' +
           localProviders.map(providerOpt).join('') +
         '</select>' +
       '</div>' +
       '<div class="settings-row">' +
         '<div class="settings-label"><span>' + t('离线深度（32B）') + '</span><span>' + t('批量报告，精度优先') + '</span></div>' +
-        '<select class="setting-select" id="aiRoutingDeep" onchange="window.api.routing.setConfig({deep_provider_id:this.value||null},currentOperatorName).then(function(){showToast(t(\'已保存\'),\'success\')}).catch(function(e){showToast(t(\'保存失败:\')+e.message,\'error\')})">' +
+        '<select class="setting-select" id="aiRoutingDeep" onchange="window._saveRoutingConfig({deep_provider_id:this.value||null})">' +
           '<option value="">' + t('— 与交互主力相同 —') + '</option>' +
           localProviders.map(providerOpt).join('') +
         '</select>' +
@@ -1028,14 +1028,14 @@ async function _renderAiRoutingCard() {
         '<div class="settings-label"><span>' + t('升级阈值 TrustScore') + '</span><span>' + t('低于此值自动升级到云端 (0-1)') + '</span></div>' +
         '<input class="setting-input" type="number" min="0" max="1" step="0.05" style="width:90px" ' +
           'value="' + (routingCfg.trust_escalation_threshold || 0.60) + '" ' +
-          'onchange="window.api.routing.setConfig({trust_escalation_threshold:parseFloat(this.value)},currentOperatorName)">' +
+          'onchange="window._saveRoutingConfig({trust_escalation_threshold:parseFloat(this.value)})">' +
       '</div>'
     ) : '') +
 
     // P3-1：调用模式（单段 / 两段式诊断+开方）
     '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
       '<div class="settings-label"><span>' + t('调用模式') + '</span><span>' + t('两段式=先诊断后开方，输出更短、根治截断（计 2 次外发）') + '</span></div>' +
-      '<select class="setting-select" id="aiRoutingCallMode" style="width:200px" onchange="window.api.routing.setConfig({call_mode:this.value},currentOperatorName).then(function(){showToast(t(\'已保存\'),\'success\')}).catch(function(e){showToast(t(\'保存失败:\')+e.message,\'error\')})">' +
+      '<select class="setting-select" id="aiRoutingCallMode" style="width:200px" onchange="window._saveRoutingConfig({call_mode:this.value})">' +
         '<option value="single"' + (routingCfg.call_mode !== 'two_stage' ? ' selected' : '') + '>' + t('单段调用（默认）') + '</option>' +
         '<option value="two_stage"' + (routingCfg.call_mode === 'two_stage' ? ' selected' : '') + '>' + t('两段式（诊断 + 开方）') + '</option>' +
       '</select>' +
@@ -1046,7 +1046,7 @@ async function _renderAiRoutingCard() {
       '<div class="settings-label"><span>' + t('工具调用回路') + '</span><span>' + t('开启后大模型可在作答前请求本地只读工具（衡算/历史统计/单位换算）核实数据，最多 2 轮；结果脱敏后回灌。默认关闭') + '</span></div>' +
       '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale))">' +
         '<input type="checkbox" id="aiRoutingToolLoop" style="width:auto;margin:0"' + (routingCfg.tool_loop_enabled ? ' checked' : '') +
-          ' onchange="window.api.routing.setConfig({tool_loop_enabled:this.checked},currentOperatorName).then(function(){showToast(t(\'已保存\'),\'success\')}).catch(function(e){showToast(t(\'保存失败:\')+e.message,\'error\')})"> ' +
+          ' onchange="window._saveRoutingConfig({tool_loop_enabled:this.checked})"> ' +
         t('启用') +
       '</label>' +
     '</div>' +
@@ -1075,9 +1075,26 @@ async function _renderAiRoutingCard() {
   }
 }
 
+window._saveRoutingConfig = async function(patch, quietSuccess) {
+  try {
+    var result = await window.setRoutingConfigWithCapability(patch);
+    if (result === null) return false;
+    if (!result || !result.ok) {
+      showToast(t('保存失败: ') + ((result && result.errorMsg) || t('未知错误')), 'error');
+      return false;
+    }
+    if (!quietSuccess) showToast(t('已保存'), 'success');
+    return true;
+  } catch (e) {
+    showToast(t('保存失败: ') + (e.message || t('未知错误')), 'error');
+    return false;
+  }
+};
+
 window._setRoutingMode = async function(mode) {
   try {
-    await window.api.routing.setConfig({ policy: mode }, currentOperatorName || t('操作员'));
+    var saved = await window._saveRoutingConfig({ policy: mode }, true);
+    if (!saved) return;
     // F-6 修复：同步更新顶栏网络按钮 + 侧边栏路由状态标签
     var s = null;
     try { var _s = await window.api.orchestrator.getStatus(); s = _s && (_s.data || _s); } catch (_e) { /* 忽略 */ }

@@ -27,6 +27,7 @@ import type { CorpusFilter } from '../../repositories/distillation-corpus-reposi
 import { assertEntityAccess } from '../entity-access-guard';
 import type { LocalReportInput } from '../../services/local-report-service';
 import type { DPOJudgeInput } from '../../services/dpo-judge-service';
+import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 
 export function registerPhase8Handlers(ctx: IpcContext): void {
   // F3：所有人工动作以主进程认证会话为唯一身份来源。
@@ -52,10 +53,15 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
   });
 
   /** 更新路由配置（只传需要修改的字段）。 */
-  ipcMain.handle('routing:setConfig', (_event, patch: Record<string, unknown>, _operator: string) => {
-    ctx.requireAuth();
+  ipcMain.handle('routing:setConfig', (_event, patch: Record<string, unknown>, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const operator = actorName();
+    // 全局路由会改变外发审批、升级阈值和 provider 选择，复用 system 级单次 step-up。
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'setting.setMultiple', {
+      targetType: 'ai_routing_config', operatorName: operator,
+    });
+    if (capErr) return capErr;
     try {
-      const operator = actorName();
       const result = routingPolicyRepository.setConfig(patch as Parameters<typeof routingPolicyRepository.setConfig>[0], operator || '未知');
       auditRepository.writeAuditLog({
         action_code: 'ROUTING_CONFIG_UPDATED',

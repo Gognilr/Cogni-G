@@ -9,6 +9,7 @@ import { desensFpeMapRepository } from '../repositories/desens-uuid-map-reposito
 import { industrialLimitsRepository } from '../repositories/industrial-limits-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { TargetFieldCategory } from '../shared/enums';
+import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 
 interface AffineParams {
   a: number;
@@ -1913,19 +1914,20 @@ export class DesensitizationPipeline {
 
   private encryptFieldValue(value: string): string {
     if (!value) return value;
-    try {
-      if (safeStorage.isEncryptionAvailable()) {
-        return 'se:' + safeStorage.encryptString(value).toString('base64');
-      }
-    } catch { /* safeStorage unavailable, store as plaintext */ }
-    return value;
+    // 恢复映射承载原始字段值；安全存储不可用也必须使用本机 AES-GCM envelope，不能落原文。
+    return encryptLocalSecret(value, 'desensitization-field-mapping').value;
   }
 
   // Exposed for audit display: decrypts a value produced by encryptFieldValue.
   decryptFieldValue(value: string): string {
-    if (!value || !value.startsWith('se:')) return value;
+    if (!value) return value;
     try {
-      return safeStorage.decryptString(Buffer.from(value.slice(3), 'base64'));
+      // 兼容早期 safeStorage 格式；历史无前缀原文不在此处自动重写，避免审计展示产生写副作用。
+      if (value.startsWith('se:')) return safeStorage.decryptString(Buffer.from(value.slice(3), 'base64'));
+      if (value.startsWith('enc:') || value.startsWith('aes:v1:')) {
+        return decryptLocalSecret(value, 'desensitization-field-mapping');
+      }
+      return value;
     } catch {
       return '[解密失败]';
     }

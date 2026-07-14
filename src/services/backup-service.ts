@@ -4,11 +4,12 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { app, dialog, BrowserWindow, safeStorage } from 'electron';
+import { app, dialog, BrowserWindow } from 'electron';
 import { getDatabasePath, getDatabase, closeDatabase, initDatabase, getArchiveDatabasePath, getArchiveDatabase, closeArchiveDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { AuditActionCode } from '../shared/enums';
+import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 
 /** H7：ML models 目录路径（开发模式 dist/services/../../ml/models = ml/models） */
 function getMlModelsDirPath(): string {
@@ -18,7 +19,7 @@ function getMlModelsDirPath(): string {
   return path.join(__dirname, '..', '..', 'ml', 'models');
 }
 
-// 问题#16：统一备份密码存储键（safeStorage 加密后存入 app_settings）
+// 统一备份密码存储键（OS keystore 或本机 AES-GCM envelope 后存入 app_settings）
 const BACKUP_PASSWORD_SETTING_KEY = 'backup_password_enc';
 
 const ALGORITHM = 'aes-256-gcm';
@@ -210,7 +211,7 @@ export class BackupService {
     });
   }
 
-  // ── 问题#16：统一备份密码（safeStorage 加密存储，创建/恢复/自动备份共用）──────────
+  // ── 统一备份密码（OS keystore / AES-GCM envelope，创建/恢复/自动备份共用）──────────
 
   /** 校验备份密码强度（≥8 位 + 大小写 + 数字），返回 null 表示通过，否则返回错误文案 */
   validatePasswordStrength(password: string): string | null {
@@ -221,23 +222,17 @@ export class BackupService {
     return null;
   }
 
-  /** 设置统一备份密码（safeStorage 加密后存入 app_settings） */
+  /** 设置统一备份密码；绝不将 Base64 或明文当作加密写入 app_settings。 */
   setStoredPassword(password: string): { success: boolean; error?: string } {
     const err = this.validatePasswordStrength(password);
     if (err) return { success: false, error: err };
     try {
-      let stored: string;
-      if (safeStorage && safeStorage.isEncryptionAvailable && safeStorage.isEncryptionAvailable()) {
-        stored = 'enc:' + safeStorage.encryptString(password).toString('base64');
-      } else {
-        // safeStorage 不可用时退化为明文（与项目既有 API Key 存储策略一致）
-        stored = 'plain:' + Buffer.from(password, 'utf8').toString('base64');
-      }
-      settingsRepository.set(BACKUP_PASSWORD_SETTING_KEY, stored);
+      const stored = encryptLocalSecret(password, 'backup-password');
+      settingsRepository.set(BACKUP_PASSWORD_SETTING_KEY, stored.value);
       auditRepository.writeAuditLog({
         action_code: 'BACKUP_PASSWORD_SET',
         action_target_type: 'system', action_target_id: 0, operator_name: '操作员',
-        detail_json: JSON.stringify({ event: 'backup_password_set' }),
+        detail_json: JSON.stringify({ event: 'backup_password_set', storage_mode: stored.mode }),
       });
       return { success: true };
     } catch (e) {
@@ -245,18 +240,27 @@ export class BackupService {
     }
   }
 
-  /** 读取已存储的统一备份密码（解密），未设置返回 null */
+  /**
+   * 读取已存储的统一备份密码。历史 plain: 只在成功迁移为受保护格式后返回，
+   * 迁移/审计失败时拒绝继续使用，避免自动备份永久依赖可逆明文记录。
+   */
   getStoredPassword(): string | null {
     const stored = settingsRepository.get(BACKUP_PASSWORD_SETTING_KEY);
     if (!stored) return null;
     try {
-      if (stored.startsWith('enc:')) {
-        return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
-      }
       if (stored.startsWith('plain:')) {
-        return Buffer.from(stored.slice(6), 'base64').toString('utf8');
+        const legacy = Buffer.from(stored.slice(6), 'base64').toString('utf8');
+        if (this.validatePasswordStrength(legacy)) throw new Error('历史备份密码格式无效');
+        const migrated = encryptLocalSecret(legacy, 'backup-password');
+        settingsRepository.set(BACKUP_PASSWORD_SETTING_KEY, migrated.value);
+        auditRepository.writeAuditLog({
+          action_code: 'BACKUP_PASSWORD_LEGACY_MIGRATED',
+          action_target_type: 'system', action_target_id: 0, operator_name: '系统',
+          detail_json: JSON.stringify({ event: 'backup_password_legacy_migrated', from: 'plain', to: migrated.mode }),
+        });
+        return legacy;
       }
-      return null;
+      return decryptLocalSecret(stored, 'backup-password');
     } catch {
       return null;
     }

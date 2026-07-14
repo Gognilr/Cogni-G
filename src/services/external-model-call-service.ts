@@ -46,6 +46,21 @@ export interface ModelCallResult {
   duration_ms: number;
   /** F 多模型：本次落库的建议条数（callMultiModel 聚合判据用） */
   recommendation_count?: number;
+  /** V5.7 M5：本次结果是否具备进入专家决策的完整证据。 */
+  decision_evidence?: DecisionEvidenceStatus;
+}
+
+export type VerificationState = 'complete' | 'degraded' | 'blocked';
+
+export interface DecisionEvidenceStatus {
+  state: VerificationState;
+  source_mode: 'online_local' | 'online_cloud' | 'hybrid' | 'offline_import';
+  ml_status: 'passed' | 'failed' | 'skipped' | 'unavailable';
+  rule_status: 'passed' | 'violated' | 'failed' | 'skipped';
+  verifier_status: 'passed' | 'failed' | 'skipped';
+  missing_evidence: string[];
+  decision_allowed: boolean;
+  reason_codes: string[];
 }
 
 /**
@@ -177,6 +192,57 @@ export class ExternalModelCallService {
       };
     }
 
+    const configuredEvidenceSource = (): DecisionEvidenceStatus['source_mode'] => {
+      try {
+        const policy = routingPolicyRepository.getConfig().policy;
+        return policy === 'local_only' ? 'online_local' : policy === 'hybrid' ? 'hybrid' : 'online_cloud';
+      } catch {
+        return 'online_cloud';
+      }
+    };
+    const stopForMissingDecisionEvidence = (params: {
+      state: 'degraded' | 'blocked';
+      reasonCode: string;
+      message: string;
+      mlStatus: DecisionEvidenceStatus['ml_status'];
+      ruleStatus: DecisionEvidenceStatus['rule_status'];
+      missingEvidence: string[];
+      sourceMode?: DecisionEvidenceStatus['source_mode'];
+    }): ModelCallResult => {
+      const evidence: DecisionEvidenceStatus = {
+        state: params.state,
+        source_mode: params.sourceMode ?? configuredEvidenceSource(),
+        ml_status: params.mlStatus,
+        rule_status: params.ruleStatus,
+        verifier_status: 'skipped',
+        missing_evidence: params.missingEvidence,
+        decision_allowed: false,
+        reason_codes: [params.reasonCode],
+      };
+      let auditId = 0;
+      try {
+        auditId = auditRepository.writeAuditLog({
+          action_code: params.state === 'blocked' ? 'DECISION_EVIDENCE_BLOCKED' : 'DECISION_EVIDENCE_DEGRADED',
+          action_target_type: 'analysis_task',
+          action_target_id: taskId,
+          operator_name: operatorName,
+          detail_json: JSON.stringify(evidence),
+        }).id;
+      } catch (auditErr) {
+        log.error(`[DecisionEvidence] 阻断审计写入失败: ${(auditErr as Error).message}`);
+      }
+      return {
+        success: false,
+        request_id: requestId,
+        call_status: CallStatus.FAILED,
+        audit_id: auditId,
+        error_message: `[${params.reasonCode}] ${params.message}`,
+        duration_ms: Date.now() - startTime,
+        recommendation_count: 0,
+        decision_evidence: evidence,
+      };
+    };
+
     // 注：外发确认（outbound_permission）门禁已下移到「GD-3 provider 路由」之后，
     // 仅对云端路径强制；本地路径数据不出本机，无需外发确认（见下方 isLocalProvider 分支）。
 
@@ -282,15 +348,13 @@ export class ExternalModelCallService {
     // 处于「数据不出本机」的保密边界内。
     let mlPrediction: { prediction_json: string; shap_json: string | null; anomaly_flags_json: string | null; model_version: string | null } | null = null;
     let firstRuleResult: { passed: boolean; violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>; summary: string } =
-      { passed: true, violations: [], summary: '跳过' };
+      { passed: false, violations: [], summary: '尚未执行' };
     // P1-01 安全门：任务未落定所属工艺（process_code 为空）时**禁止**调用 ML 预测。
     //   否则 mlBridgeService 会以 undefined process_code 路由到默认工艺（needle_coke）引擎，
-    //   用错误工艺的模型预测本任务 → 静默模型误用（审查红线）。此处硬阻断，主链路按
-    //   mlPrediction=null 既有降级路径继续（规则/LLM 不受影响），并审计 + 引导用户落定工艺。
+    //   用错误工艺的模型预测本任务 → 静默模型误用（审查红线）。此处输出 degraded 且
+    //   decision_allowed=false，不再进入外发/推荐持久化，并审计 + 引导用户落定工艺。
     const _taskProcCode = (typeof task.process_code === 'string' && task.process_code.trim()) ? task.process_code.trim() : null;
     if (!_taskProcCode) {
-      mlPrediction = null;
-      firstRuleResult = { passed: true, violations: [], summary: '任务未落定工艺，已跳过 ML 预测（避免模型误用）' };
       try {
         auditRepository.writeAuditLog({
           action_code: 'ML_PREDICT_SKIPPED_NO_PROCESS',
@@ -298,24 +362,68 @@ export class ExternalModelCallService {
           detail_json: JSON.stringify({ reason: '任务 process_code 为空，跳过 ML 预测以避免落入默认工艺模型' }),
         });
       } catch { /* 审计失败不阻断 */ }
+      return stopForMissingDecisionEvidence({
+        state: 'degraded',
+        reasonCode: 'ML_SKIPPED_NO_PROCESS',
+        message: '任务未落定所属工艺，ML 证据已跳过；本次结果不可用于决策',
+        mlStatus: 'skipped',
+        ruleStatus: 'skipped',
+        missingEvidence: ['ml_prediction', 'first_rule_check', 'global_rule_check'],
+      });
     } else {
       try {
         mlPrediction = await mlBridgeService.predict({
           task_id: taskId,
           context_json: contextPackage as unknown as Record<string, unknown>,
         });
-        // ML 已在真实物理空间，预测值无需逆变换，直接用于规则校验（对比真实 safe_range）
-        const predictions = JSON.parse(mlPrediction.prediction_json || '{}').predictions || [];
-        firstRuleResult = ruleEngineService.checkMLOutput(taskId, {
-          predictions: predictions as Array<{ field_code: string; predicted_value: number }>,
-        });
       } catch (mlErr) {
-        mlPrediction = null;
+        const msg = (mlErr as Error).message || '未知 ML 异常';
+        const isTimeout = /timeout|timed out|超时/i.test(msg) || (mlErr as Error).name === 'AbortError';
+        return stopForMissingDecisionEvidence({
+          state: 'blocked',
+          reasonCode: isTimeout ? 'ML_PREDICT_TIMEOUT' : 'ML_PREDICT_UNAVAILABLE',
+          message: `ML 预测不可用：${msg}`,
+          mlStatus: 'unavailable',
+          ruleStatus: 'skipped',
+          missingEvidence: ['ml_prediction', 'first_rule_check', 'global_rule_check'],
+        });
+      }
+
+      let predictions: Array<{ field_code: string; predicted_value: number }>;
+      try {
+        const parsed = JSON.parse(mlPrediction.prediction_json || '{}') as { predictions?: Array<{ field_code: string; predicted_value: number }> };
+        if (!Array.isArray(parsed.predictions)) throw new Error('prediction_json.predictions 不是数组');
+        predictions = parsed.predictions;
+      } catch (parseErr) {
+        return stopForMissingDecisionEvidence({
+          state: 'blocked',
+          reasonCode: 'ML_OUTPUT_INVALID',
+          message: `ML 输出不可校验：${(parseErr as Error).message}`,
+          mlStatus: 'failed',
+          ruleStatus: 'skipped',
+          missingEvidence: ['valid_ml_prediction', 'first_rule_check', 'global_rule_check'],
+        });
+      }
+
+      // ML 已在真实物理空间，预测值无需逆变换，直接用于规则校验（对比真实 safe_range）。
+      try {
+        firstRuleResult = ruleEngineService.checkMLOutput(taskId, {
+          predictions,
+        });
+      } catch (ruleErr) {
+        return stopForMissingDecisionEvidence({
+          state: 'blocked',
+          reasonCode: 'FIRST_RULE_EXECUTION_FAILED',
+          message: `第一道规则校验执行失败：${(ruleErr as Error).message}`,
+          mlStatus: 'passed',
+          ruleStatus: 'failed',
+          missingEvidence: ['first_rule_check', 'global_rule_check'],
+        });
       }
     }
 
     // 通用元规则（global 作用域，G2/G3/G4/G5）：与具体工厂/图谱无关，对输入数据 + 图谱
-    // 评估后并入第一道拦截结果（驱动 hybrid 升级判断 + 决策中心可见）。异常自动跳过。
+    // 评估后并入第一道拦截结果（驱动 hybrid 升级判断 + 决策中心可见）。执行异常 fail-closed。
     try {
       const globalRes = ruleEngineService.evaluateGlobalConstraints(taskId);
       if (globalRes.violations.length > 0) {
@@ -325,7 +433,16 @@ export class ExternalModelCallService {
         if (!globalRes.passed) firstRuleResult.passed = false;
         firstRuleResult.summary = `${firstRuleResult.violations.length}项违规`;
       }
-    } catch { /* 通用规则评估异常不阻断主管线 */ }
+    } catch (globalRuleErr) {
+      return stopForMissingDecisionEvidence({
+        state: 'blocked',
+        reasonCode: 'GLOBAL_RULE_EXECUTION_FAILED',
+        message: `全局规则校验执行失败：${(globalRuleErr as Error).message}`,
+        mlStatus: 'passed',
+        ruleStatus: 'failed',
+        missingEvidence: ['global_rule_check'],
+      });
+    }
 
     // ── GD-3: 策略驱动的 provider 路由（编排器决策 → 绑定本次调用，不改全局默认）──
     // cloud_only → 云端脱敏外发；local_only → 本地原始数据；hybrid → 本地优先，
@@ -1112,7 +1229,44 @@ export class ExternalModelCallService {
         if (responsePayload) {
           callStatus = CallStatus.SUCCESS;
 
-          const restoredResult = desensitizationPipeline.restore(taskId, responsePayload as unknown as Record<string, unknown>);
+          let restoredResult: ReturnType<typeof desensitizationPipeline.restore>;
+          try {
+            restoredResult = desensitizationPipeline.restore(taskId, responsePayload as unknown as Record<string, unknown>);
+          } catch (secondRuleErr) {
+            const sourceMode: DecisionEvidenceStatus['source_mode'] = _routingMode === 'hybrid'
+              ? 'hybrid' : isLocalProvider ? 'online_local' : 'online_cloud';
+            const blocked = stopForMissingDecisionEvidence({
+              state: 'blocked',
+              reasonCode: 'SECOND_RULE_EXECUTION_FAILED',
+              message: `第二道规则校验执行失败：${(secondRuleErr as Error).message}`,
+              mlStatus: 'passed',
+              ruleStatus: 'failed',
+              missingEvidence: ['second_rule_check', 'recommendation_verifier'],
+              sourceMode,
+            });
+            const blockedDuration = Date.now() - startTime;
+            auditRepository.updateExternalCallAudit(audit.id, {
+              response_payload_preview: responsePreview ?? undefined,
+              http_status: httpStatus || undefined,
+              call_status: CallStatus.FAILED,
+              error_message: blocked.error_message,
+              duration_ms: blockedDuration,
+            });
+            promptTemplateRepository.recordPromptTemplateUsage({
+              task_id: taskId,
+              request_id: requestId,
+              template_code: activeTemplate.template_code,
+              template_version_no: activeTemplate.active_version_no,
+              model_type: this.config.model_type,
+              schema_version: 'v2',
+              rendered_prompt_hash: renderedPrompt.rendered_hash,
+              request_payload_summary: requestPayloadPreview,
+              response_payload_summary: responsePreview ?? undefined,
+              call_status: CallStatus.FAILED,
+            });
+            if (!opts?.suppressFinalTransition) taskRepository.updateTaskStatus(taskId, TaskStatus.ANALYSIS_FAILED);
+            return { ...blocked, audit_id: audit.id, duration_ms: blockedDuration };
+          }
 
           const secondRuleResult = restoredResult.rule_check;
 

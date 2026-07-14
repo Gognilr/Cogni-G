@@ -26,24 +26,34 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     const user = ctx.currentUser();
     return user.display_name || user.username;
   };
+  const requireAuditAdmin = () => {
+    try { ctx.requireAdmin(); return null; }
+    catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+  };
   ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, _operatorName: string) => {
     ctx.assertEntityAccess('task', taskId, 'export');
     // 让用户选择保存位置（与报告导出 report:exportPdf 一致），不再静默落到文档目录
     const task = taskRepository.getTaskById(taskId);
     const safeCode = (task?.task_code || 'task').replace(/[^a-zA-Z0-9一-鿿\-_]/g, '_');
     const timestamp = new Date().toISOString().slice(0, 10);
+    // 弹窗本身会泄露导出意图/默认文件名；在打开前重查当前会话权限。
+    ctx.assertEntityAccess('task', taskId, 'export');
     const { canceled, filePath } = await dialog.showSaveDialog({
       title: '导出审计报告（PDF）',
       defaultPath: path.join(os.homedir(), 'Documents', `AuditReport_${safeCode}_${timestamp}.pdf`),
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     });
     if (canceled || !filePath) return { success: false, canceled: true };
+    // showSaveDialog 期间可能发生登出或用户切换，写文件前必须以当前会话再次授权。
+    ctx.assertEntityAccess('task', taskId, 'export');
     return auditPdfService.exportTaskAuditPdf(taskId, outputDir || undefined, actorName(), filePath);
   });
 
   ipcMain.handle('audit:listExternalCallAudits', (_event, params: any) => {
-    if (params?.task_id != null) ctx.assertEntityAccess('task', params.task_id, 'read');
-    return auditRepository.listExternalCallAudits(params);
+    const safeParams = params && typeof params === 'object' ? params : {};
+    if (safeParams.task_id != null) ctx.assertEntityAccess('task', safeParams.task_id, 'read');
+    const user = ctx.currentUser();
+    return auditRepository.listExternalCallAudits(safeParams, user.role === 'admin' ? undefined : { ownerUserId: user.id });
   });
 
   ipcMain.handle('audit:getExternalCallAuditDetail', (_event, auditId: number) => {
@@ -58,10 +68,12 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // 全局操作日志分页查询（审计中心"操作日志"Tab；后端方法早已存在，此处补注册）
   ipcMain.handle('audit:listAuditLogs', (_event, params: { limit?: number; offset?: number } = {}) => {
+    const adminErr = requireAuditAdmin(); if (adminErr) return adminErr;
     return auditRepository.listAuditLogs(params || {});
   });
 
   ipcMain.handle('audit:complianceStats', (_event, fromIso: string, toIso: string) => {
+    const adminErr = requireAuditAdmin(); if (adminErr) return adminErr;
     try {
       return ipcOk(complianceReportService.stats(fromIso, toIso));
     } catch (e) {
@@ -70,6 +82,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('audit:complianceReportHtml', (_event, stats: unknown, lang?: string) => {
+    const adminErr = requireAuditAdmin(); if (adminErr) return adminErr;
     try {
       return ipcOk(complianceReportService.buildReportHtml(stats as any, lang || 'zh'));
     } catch (e) {
@@ -79,6 +92,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // H2 审计哈希链完整性校验
   ipcMain.handle('audit:verifyChain', () => {
+    const adminErr = requireAuditAdmin(); if (adminErr) return adminErr;
     return ipcOk(auditRepository.verifyChain());
   });
 

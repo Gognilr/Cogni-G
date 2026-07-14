@@ -62,10 +62,10 @@
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
 | S1 | ✅ 2026-07-14 · Agent-SGuard / Codex 复核 | 🔴 **统一实体访问守卫**：建立 task/project/experiment/recommendation/audit/snapshot 的归属解析与 `assertEntityAccess()`；任何下级 ID 必须反查所属实体，禁止仅校验“ID 存在” | `ipc-context.ts` / entity guard / repositories | P0 | 3 |
-| S2 | 🔄 2026-07-14 · Agent-S2A～E | 🔴 **跨任务权限缺口收口**：覆盖 model/rule/recommendation/audit/ml/report/context 等全部任务相关 IPC；admin 与 owner 语义统一，越权返回稳定错误并写审计；已完成 S2-A～D1、事件/追溯及 S2-E 放大/DOE，按 [S2-跨任务权限接入清单.md](S2-跨任务权限接入清单.md) 继续施工；训练会话、S2-F 实验与 S4 全局披露未完成前不得转 ✅ | `src/main/ipc/*.ts` / policy matrix | P0 | 4 |
-| S3 | ⬜ | 🔴 **全局安全配置写权限补齐**（范围经核实修正）：真实缺口 = `rule:createConstraintRule`/`updateConstraintRule`、专家经验 create/update、案例复盘 update/delete、`routing:setConfig`（均仅登录闸）；**🔴N1（getConfig/setConfig/saveProvider 三出口 api_key 泄露）已于 2026-07-14 先行修复 ✅，见 7.2**。脱敏规则/策略模板/模板激活/字段分级/外发允许位已有 requireAdmin（I3），表达式规则/全局设置/模型激活/提示词/物理极值已有 step-up（V5.6 F2）——勿重复施工；开工前必读 `test/run-tests.js` "非 I3 缺口"锁定段（约 :8497），部分 handler 被测试刻意锁定为 operator 可用，不可一刀切 admin | rule/routing/model IPC | P0 | 2.5 |
-| S4 | ⬜ | ⚠ **审计查询最小披露**：任务审计、外发详情、恢复日志、快照和报告按实体权限过滤；全局审计仅 admin；导出前二次检查访问范围 | audit/report services + IPC | P1 | 2.5 |
-| S5 | ⬜ | 🔴 **本地静态保护与密钥退化治理**：禁止 safeStorage 不可用时以 Base64 明文保存备份密码；为 C 类字段、快照敏感载荷和凭据建立统一 envelope encryption；明确整库/OS 磁盘保护发布前提 | backup/model/snapshot crypto + settings | P0 | 4 |
+| S2 | 🔄 2026-07-14 · Agent-S2-F | 🔴 **跨任务权限缺口收口**：覆盖 model/rule/recommendation/audit/ml/report/context 等全部任务相关 IPC；admin 与 owner 语义统一，越权返回稳定错误并写审计；S2-A～E 已完成，当前收口 S2-F 实验候选/暂存/训练作业链；S4 全局披露另行处理，未完成前不得转 ✅ | `src/main/ipc/*.ts` / policy matrix | P0 | 4 |
+| S3 | 🔄 2026-07-14 · Agent-S3-Rule/Routing | 🔴 **全局安全配置写权限补齐**（范围经核实修正）：真实缺口 = `rule:createConstraintRule`/`updateConstraintRule`、专家经验 create/update、案例复盘 update/delete、`routing:setConfig`（均仅登录闸）；**🔴N1（getConfig/setConfig/saveProvider 三出口 api_key 泄露）已于 2026-07-14 先行修复 ✅，见 7.2**。脱敏规则/策略模板/模板激活/字段分级/外发允许位已有 requireAdmin（I3），表达式规则/全局设置/模型激活/提示词/物理极值已有 step-up（V5.6 F2）——勿重复施工；开工前必读 `test/run-tests.js` "非 I3 缺口"锁定段（约 :8497），部分 handler 被测试刻意锁定为 operator 可用，不可一刀切 admin | rule/routing/model IPC | P0 | 2.5 |
+| S4 | 🔄 2026-07-14 · Agent-S4-AuditDisclosure | ⚠ **审计查询最小披露**：任务审计、外发详情、恢复日志、快照和报告按实体权限过滤；全局审计仅 admin；导出前二次检查访问范围 | audit/report services + IPC | P1 | 2.5 |
+| S5 | 🔄 2026-07-14 · Agent-S5-LocalProtection | 🔴 **本地静态保护与密钥退化治理**：禁止 safeStorage 不可用时以 Base64 明文保存备份密码；为 C 类字段、快照敏感载荷和凭据建立统一 envelope encryption；明确整库/OS 磁盘保护发布前提 | backup/model/snapshot crypto + settings | P0 | 4 |
 
 ### 波次 W · 前后端契约、状态与数据事务
 
@@ -73,20 +73,20 @@
 |---|---|---|---|---|---:|
 | W1 | ✅ 2026-07-14 · Agent-WContract / Codex 复核 | ⚠ **DOE 因子配置运行时断链修复**：补齐 `window.api.doe.configureFactors` 暴露，统一参数和 `IpcResult`；页面保存、取消、错误提示真实可用 | preload / DOE IPC/page | P0 | 0.5 |
 | W2 | ✅ 2026-07-14 · Agent-WContract / Codex 复核 | **三方 IPC 契约门**：自动比对 renderer 调用、preload 暴露和 `ipcMain.handle` 注册；缺失、重名、参数漂移和未消费关键入口在 CI 失败 | scripts / static contract test | P1 | 2 |
-| W3 | ⬜ | 🔴 **反馈提交事务化**：保存反馈、偏差修正、经验候选、状态推进和审计在主进程单事务完成；失败整体回滚，不再由页面吞掉 transition 异常 | workflow/closed-loop/rule IPC + page | P0 | 3 |
-| W4 | ⬜ | 🔴 **离线结果可信接入网关**（程度经核实修正：现有实现已含任务归属、状态前置、基础 schema、流转返回值校验，非"裸保存"；真实缺口 = 规则复核、verifier、来源 Hash、Manifest、可信状态标记）：离线建议必须经过来源 Hash、模型标识、规则复核、推荐 verifier、Manifest/快照和显式 `offline_unverified/verified` 证据状态；**并入 N2：数值字段现仅 `typeof number` 检查，NaN/Infinity 可入库，须补 `Number.isFinite`** | task IPC / rule/verifier/manifest | P0 | 3.5 |
-| W5 | ⬜ | ⚠ **工作流幂等与并发控制**：专家决策、批量决定、状态迁移、回录和归档增加 expected state/version、幂等键与部分成功报告；禁止静默吞并发失败 | workflow service / repositories / pages | P1 | 3 |
-| W6 | ⬜ | 🔴 **外键孤儿隔离与修复模式**：启动检查发现 FK 孤儿时进入只读修复态，输出可执行报告；自动修复仅限可证明安全的记录，禁止带孤儿数据继续生成新决策 | database / referential integrity / startup UI | P0 | 4 |
+| W3 | 🔄 2026-07-14 · 排队待 S3-Rule 收口 | 🔴 **反馈提交事务化**：保存反馈、偏差修正、经验候选、状态推进和审计在主进程单事务完成；失败整体回滚，不再由页面吞掉 transition 异常 | workflow/closed-loop/rule IPC + page | P0 | 3 |
+| W4 | 🔄 2026-07-14 · Agent-W4-OfflineGateway | 🔴 **离线结果可信接入网关**（程度经核实修正：现有实现已含任务归属、状态前置、基础 schema、流转返回值校验，非"裸保存"；真实缺口 = 规则复核、verifier、来源 Hash、Manifest、可信状态标记）：离线建议必须经过来源 Hash、模型标识、规则复核、推荐 verifier、Manifest/快照和显式 `offline_unverified/verified` 证据状态；**并入 N2：数值字段现仅 `typeof number` 检查，NaN/Infinity 可入库，须补 `Number.isFinite`** | task IPC / rule/verifier/manifest | P0 | 3.5 |
+| W5 | 🔄 2026-07-14 · Agent-W5-WorkflowConcurrency | ⚠ **工作流幂等与并发控制**：专家决策、批量决定、状态迁移、回录和归档增加 expected state/version、幂等键与部分成功报告；禁止静默吞并发失败 | workflow service / repositories / pages | P1 | 3 |
+| W6 | 🔄 2026-07-14 · Agent-W6-IntegrityRepair | 🔴 **外键孤儿隔离与修复模式**：启动检查发现 FK 孤儿时进入只读修复态，输出可执行报告；自动修复仅限可证明安全的记录，禁止带孤儿数据继续生成新决策 | database / referential integrity / startup UI | P0 | 4 |
 
 ### 波次 M · 实验、训练与模型生命周期真实闭环
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| M1 | ⬜ | 🔴 **移除伪模型版本**：`validateTrainingJob()` 只能验证数据集，不得生成 model_version；修正 queued/validated/training/failed 等状态语义和既有错误记录兼容 | experiment service / v33 migration | P0 | 2 |
+| M1 | 🔄 2026-07-14 · Agent-M1-DatasetReceipt | 🔴 **移除伪模型版本**：`validateTrainingJob()` 只能验证数据集，不得生成 model_version；修正 queued/validated/training/failed 等状态语义和既有错误记录兼容 | experiment service / v33 migration | P0 | 2 |
 | M2 | ⬜ | 🔴 **实验快照到真实训练适配器**：将已复核 measurement 映射为训练特征/目标，调用既有 ML 训练入口；记录 dataset Hash、训练日志、指标、制品路径和失败原因 | experiment/training/ml bridge | P0 | 5 |
 | M3 | ⬜ | 🔴 **模型注册、审批、激活与回滚**：只有真实制品且验证通过才能创建版本；建立 candidate→validated→approved→active→retired 状态、唯一激活规则和回滚审计 | model registry / model config / v34 | P0 | 5 |
 | M4 | ⬜ | ⚠ **实验复核与学习链 UI 补齐**：页面开放 measurement review、feedback candidate、staging、training job、验证报告和模型审批；自复核/独立复核如实显示 | DOE/experiment shared page modules | P1 | 4 |
-| M5 | ⬜ | 🔴 **ML/规则降级证据契约**（核实后严重度上调，见 N3：`checkMLOutput` 与 ML 预测共用同一 catch，第一道规则校验抛异常时 `firstRuleResult` 停留在默认 `passed:true`——**规则异常 = 静默通过**，非仅"降级不可见"）：ML、全局规则、推荐校验失败不得静默按正常结果继续；输出 `complete/degraded/blocked`、缺失证据和可否决策，安全红线 fail-closed | external model call / manifests / decision UI | P0 | 4 |
+| M5 | 🔄 2026-07-14 · Agent-M5-DecisionEvidence | 🔴 **ML/规则降级证据契约**（核实后严重度上调，见 N3：`checkMLOutput` 与 ML 预测共用同一 catch，第一道规则校验抛异常时 `firstRuleResult` 停留在默认 `passed:true`——**规则异常 = 静默通过**，非仅"降级不可见"）：ML、全局规则、推荐校验失败不得静默按正常结果继续；输出 `complete/degraded/blocked`、缺失证据和可否决策，安全红线 fail-closed | external model call / manifests / decision UI | P0 | 4 |
 | M6 | ⬜ | ⚠ **模型卡与工业验证门**：记录适用工艺、训练/验证区间、样本量、误差、OOD 覆盖、已知限制和批准人；功能测试不得替代独立验证集证据 | training/report/ML monitor | P1 | 3 |
 
 ### 波次 A · 架构治理与工业化边界
@@ -208,4 +208,6 @@
 - 2026-07-14 · S2-B · Agent-S2B-ML/Prompt/Phase8 / Codex 复核 · 接入 ML 预测/What-if/增益矩阵、Prompt/六层上下文、出站审批、血缘、编排预览、本地报告与 DPO 评审；新增 outbound approval UUID→task→owner 反查；CBR 不再返回他人任务内部 ID/编号/目标摘要，并修正为 owner 过滤后再截 Top-N，避免安全过滤造成本人候选假空 · 三组真实 handler/隔离 SQLite 攻击回归纳入 `npm run verify`；全局 corpus/DPO 列表留待 S4，S2 保持 🔄。
 - 2026-07-14 · S2-C · Agent-S2C-System/Manifest/Dashboard / Codex 复核 · 模板导入四类子行逐行反查 task_id、全文件预检后单事务更新且 UPDATE 再带 task_id；报告登记服务端核对 entity/manifest/supersedes 同根，无可靠根的 HAZOP/MOC fail closed；Manifest 校验真实多态运行关系；operator 提醒与经济摘要按 owner SQL 过滤，任意 attention key 被拒绝 · 三组真实 handler/SQLite 攻击回归纳入 `npm run verify`；混合“本人合法行+他人子行”整批零写入，S2 保持 🔄。
 - 2026-07-14 · S2-D1 · Agent-S2D1-Econ/Golden/Ingest / Codex 复核 · 经济推演 16 个 task/recommendation/manifest 入口、黄金批次与任务衡算、实验室写回、LLM 抽取、SOP 生成及含经济基准的 MOC 接入实体 guard；设备损失节点要求 task/node process_code 严格同工艺；黄金/经济列表按 owner 集合过滤且正常过滤不写攻击审计 · 三组真实 handler/SQLite 回归纳入 `npm run verify`；事件/追溯/训练留 S2-D2，S2 保持 🔄。
+- 2026-07-14 · S2-D2 · Agent-S2D2-Event/Training / Codex 复核 · task 事件与批次谱系按 owner 隔离，无 task 的装置级 NULL 事件保持共享；eventId 反查 process_event，训练 session 从 scenario_json 反查任务，caseRef 同时兼容 `case:N`、纯数字 ID 与 case_code 且服务端核对 linked_task；operator 会话列表只见本人 · 两组真实 handler/SQLite 回归纳入 `npm run verify`，S2 保持 🔄。
 - 2026-07-14 · S2-E · Agent-S2E-Scaleup/DOE / Codex 复核 · 放大 project/run 与 DOE campaign/run 保持已登录全局共享根语义，不伪造 owner；显式或自动 basis/current/candidate/source task 均按 owner 选择或 guard，recordActuals 遍历每条 source_task/measurement 防后置拼接；DOE admin reopen 也先区分 NOT_FOUND · 两组真实 handler/SQLite 回归纳入 `npm run verify`；S2 保持 🔄。
+- 2026-07-14 · GATE-S2A-E · Codex · 将 S2-A～E 的 16 组真实 handler/SQLite 攻击回归接入正式完工门；同步修正两条仅依赖旧变量名/显式 token 调用形态的静态测试，使其识别 `ctx.requireAuth()` 与 `executePolicy` 的 licenseGuard→capability 顺序，不放松安全断言 · `npm run verify` 全过，主回归 868/0/17；S2 因 S2-F/S4 尚未完成继续保持 🔄。

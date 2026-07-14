@@ -18,6 +18,7 @@ import { ipcMain } from 'electron';
 import { getIsAuthenticated } from './ipc-context';
 import { ipcErr, IPC_ERROR_CODES } from './ipc-result';
 import { markActivity } from './activity-monitor';
+import { referentialIntegrityService } from '../services/referential-integrity-service';
 
 /** 登录前仅允许窗口控制；认证通道按精确白名单开放。 */
 const PRE_AUTH_PREFIXES = ['window:'];
@@ -32,6 +33,26 @@ const PRE_AUTH_EXACT = new Set<string>([
 function isPreAuthAllowed(channel: string): boolean {
   if (PRE_AUTH_EXACT.has(channel)) return true;
   return PRE_AUTH_PREFIXES.some((p) => channel.startsWith(p));
+}
+
+const REPAIR_MODE_EXACT = new Set<string>([
+  'auth:login', 'auth:hasUsers', 'auth:getCurrentUser', 'auth:lock', 'auth:getLicenseStatus',
+  'auth:getMachineFingerprint', 'auth:verifyPassword', 'auth:requestCapability',
+  'backup:create', 'backup:createWithStored', 'backup:restore', 'backup:verify',
+  'backup:listHistory', 'backup:getArchiveStatus', 'backup:hasPassword', 'backup:setPassword',
+  'integrity:scanOrphans', 'integrity:orphanReport', 'integrity:getRepairMode', 'integrity:refreshRepairMode',
+  'app:relaunch',
+]);
+const REPAIR_MODE_READ_PREFIXES = [
+  'get', 'list', 'status', 'preview', 'scan', 'report', 'verify', 'check', 'compare',
+  'history', 'search', 'summary', 'stats', 'read', 'load', 'parse', 'count', 'has', 'is',
+];
+
+/** 修复态只允许打开/读取/报告/备份恢复；未知或写语义通道默认拒绝。 */
+export function isRepairModeChannelAllowed(channel: string): boolean {
+  if (channel.startsWith('window:') || REPAIR_MODE_EXACT.has(channel)) return true;
+  const operation = channel.split(':').slice(1).join(':');
+  return REPAIR_MODE_READ_PREFIXES.some(prefix => operation.startsWith(prefix));
 }
 
 type InvokeListener = (event: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown;
@@ -49,6 +70,9 @@ export function withAuthGate(register: () => void): void {
       markActivity();
       if (!preAuth && !getIsAuthenticated()) {
         return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '未认证，请先登录');
+      }
+      if (referentialIntegrityService.getRepairModeStatus().active && !isRepairModeChannelAllowed(channel)) {
+        return ipcErr('DATABASE_REPAIR_MODE', '数据库存在引用孤儿，当前为只读修复模式；请先备份并按完整性报告修复后复检');
       }
       return listener(event, ...args);
     };

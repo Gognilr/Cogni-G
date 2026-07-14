@@ -13,6 +13,7 @@ import { backupService } from '../services/backup-service';
 import { getIsQuitting } from './ipc-context';
 import { isSandboxActive } from './sandbox-mode';
 import { makeLogger } from './logger';
+import { referentialIntegrityService } from '../services/referential-integrity-service';
 
 const log         = makeLogger('App');
 const mlLog       = makeLogger('ML');
@@ -498,6 +499,13 @@ export function runCallingModelWatchdog(): void {
 export function bootstrapApp(): boolean {
   try {
     initDatabase();
+    const integrityReport = referentialIntegrityService.refreshRepairMode();
+    if (integrityReport.repair_mode.active) {
+      log.warn(`[RepairMode] 检出 ${integrityReport.total_orphans} 条逻辑孤儿、${integrityReport.sqlite_foreign_key_check.length} 条 SQLite FK 异常；应用以只读修复模式启动`);
+      // 不 brick 现装机：数据库仍打开、窗口/登录/报告/手工备份恢复均可用。
+      // 同时跳过种子、自动配置、回填、Watchdog、ML 与后台维护，避免生成任何新事实。
+      return true;
+    }
     initializeSeedData();
     applyAutoConfigIfNeeded();
     // 工艺隔离根治：回填存量稳态窗的 process_code（仅触 NULL 行，幂等，失败不阻断）

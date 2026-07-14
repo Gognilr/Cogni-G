@@ -127,7 +127,23 @@ export interface ExperimentSampleEvent {
 }
 
 export interface TrainingStagingItem { id: number; candidate_id: number; experiment_id: number; process_code: string; status: 'ready' | 'consumed' | 'rejected'; dataset_snapshot_json: string; dataset_sha256: string; created_at: string; consumed_at: string | null; }
-export interface ExperimentTrainingJob { id: number; staging_item_id: number; process_code: string; status: 'queued' | 'running' | 'validated' | 'failed'; dataset_snapshot_json: string; dataset_sha256: string; model_version: string | null; validation_json: string | null; created_at: string; }
+/**
+ * M1：这是“训练数据集验证收据”，不是模型训练结果。真实训练、制品、版本注册由后续
+ * M2/M3 流程负责；在此之前 model_version 必须保持为空。
+ */
+export interface TrainingDatasetValidationReceipt {
+  receipt_type: 'dataset_validation';
+  passed: boolean;
+  training_started: false;
+  model_artifact: null;
+  dataset_sha256: string;
+  measurement_count?: number;
+  validated_by: string;
+  validated_at: string;
+  failure_reason?: string;
+}
+
+export interface ExperimentTrainingJob { id: number; staging_item_id: number; process_code: string; status: 'queued' | 'running' | 'validated' | 'failed'; dataset_snapshot_json: string; dataset_sha256: string; /** 仅 M3 在真实制品验证后写入；数据集验证永远为 null。 */ model_version: string | null; validation_json: string | null; created_at: string; }
 
 function idOf(value: unknown, name: string): number {
   const id = parseInt(String(value), 10);
@@ -482,22 +498,50 @@ export class ExperimentService {
     return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(Number(r.lastInsertRowid)) as ExperimentTrainingJob;
   }
 
-  /** P6：验证后才产生可人工激活的模型版本标识；实际训练由既有 ML 训练入口显式发起。 */
+  /**
+   * M1：兼容既有 IPC 名称，但它只核验冻结数据集并写入不可被误解为训练完成的收据。
+   * validated = 数据集可交给未来训练适配器，不代表训练已运行、没有模型制品、更不能激活模型。
+   */
   validateTrainingJob(jobIdRaw: unknown, actor: WorkflowActor): ExperimentTrainingJob {
     const jobId = idOf(jobIdRaw, 'jobId'); const db = getDatabase();
     const job = db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(jobId) as ExperimentTrainingJob | undefined;
-    if (!job || job.status !== 'queued') throw new Error('仅 queued 训练作业可验证');
+    if (!job) throw new Error('训练作业不存在');
+    if (job.status === 'validated') {
+      // 兼容 V5.6 误写的 exp-job-* 标签：它们从不是模型制品，重复验证时原子清除。
+      if (job.model_version && /^exp-job-\d+-\d+$/.test(job.model_version)) {
+        db.prepare('UPDATE experiment_training_jobs SET model_version=NULL WHERE id=? AND status=\'validated\'').run(job.id);
+      }
+      return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
+    }
+    if (job.status !== 'queued') throw new Error(`仅 queued 训练作业可验证，当前状态为 ${job.status}`);
+
+    const fail = (reason: string): never => {
+      const receipt: TrainingDatasetValidationReceipt = {
+        receipt_type: 'dataset_validation', passed: false, training_started: false, model_artifact: null,
+        dataset_sha256: job.dataset_sha256, validated_by: actor.name, validated_at: new Date().toISOString(), failure_reason: reason,
+      };
+      db.prepare(`UPDATE experiment_training_jobs
+                    SET status='failed', model_version=NULL, validation_json=?, finished_at=datetime('now')
+                  WHERE id=? AND status='queued'`).run(JSON.stringify(receipt), job.id);
+      throw new Error(reason);
+    };
     const sha = createHash('sha256').update(job.dataset_snapshot_json).digest('hex');
-    if (sha !== job.dataset_sha256) throw new Error('训练集快照 Hash 不匹配，已阻断');
-    const data = JSON.parse(job.dataset_snapshot_json) as { measurements?: unknown[] };
-    if (!Array.isArray(data.measurements) || data.measurements.length < 1) throw new Error('训练集快照为空，不能验证');
-    const measurementCount = data.measurements.length;
-    const version = `exp-job-${job.id}-${Date.now()}`;
-    db.transaction(() => {
-      db.prepare(`UPDATE experiment_training_jobs SET status='validated', model_version=?, validation_json=?, started_at=datetime('now'), finished_at=datetime('now') WHERE id=? AND status='queued'`)
-        .run(version, JSON.stringify({ passed: true, sample_count: measurementCount, dataset_sha256: sha, validated_by: actor.name }), job.id);
-      db.prepare("UPDATE training_staging_items SET status='consumed', consumed_at=datetime('now') WHERE id=? AND status='ready'").run(job.staging_item_id);
-    })();
+    if (sha !== job.dataset_sha256) fail('训练集快照 Hash 不匹配，已阻断');
+    let data: { measurements?: unknown[] } = {};
+    try { data = JSON.parse(job.dataset_snapshot_json) as { measurements?: unknown[] }; }
+    catch { fail('训练集快照不是合法 JSON，已阻断'); }
+    const measurements = Array.isArray(data.measurements) ? data.measurements : fail('训练集快照为空，不能验证');
+    if (measurements.length < 1) fail('训练集快照为空，不能验证');
+    const measurementCount = measurements.length;
+    const receipt: TrainingDatasetValidationReceipt = {
+      receipt_type: 'dataset_validation', passed: true, training_started: false, model_artifact: null,
+      dataset_sha256: sha, measurement_count: measurementCount, validated_by: actor.name, validated_at: new Date().toISOString(),
+    };
+    const result = db.prepare(`UPDATE experiment_training_jobs
+                                 SET status='validated', model_version=NULL, validation_json=?
+                               WHERE id=? AND status='queued'`).run(JSON.stringify(receipt), job.id);
+    if (result.changes !== 1) throw new Error('训练作业状态已被并发修改');
+    // 不消耗 staging：数据集验证不等于训练。只有 M2 的真实训练适配器可以消费它。
     return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
   }
 
