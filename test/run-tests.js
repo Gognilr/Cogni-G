@@ -11,6 +11,18 @@ const path    = require('path');
 const fs      = require('fs');
 const crypto  = require('crypto');
 
+// 测试可能由 IDE、PowerShell 管道或 CI 日志采集器启动；它们提前关闭
+// stdout/stderr 时，Node 会以 EPIPE 触发流 error 事件。测试结果已无处可写，
+// 不应因此让 Electron 主进程报未捕获异常；其他流错误仍按原语义抛出。
+function ignoreBrokenOutputPipe(stream) {
+  stream.on('error', (error) => {
+    if (error && error.code === 'EPIPE') return;
+    throw error;
+  });
+}
+ignoreBrokenOutputPipe(process.stdout);
+ignoreBrokenOutputPipe(process.stderr);
+
 const C = {
   reset:'\x1b[0m', bold:'\x1b[1m',
   green:'\x1b[32m', red:'\x1b[31m', yellow:'\x1b[33m',
