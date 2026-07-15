@@ -988,10 +988,18 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
   {
     version: 39,
     label: 'V5.8 R13 审计日志查询索引',
-    statements: [
-      `CREATE INDEX IF NOT EXISTS idx_audit_logs_target_time ON audit_logs(action_target_type, action_target_id, created_at)`,
-      `CREATE INDEX IF NOT EXISTS idx_audit_logs_time ON audit_logs(created_at)`,
-    ],
+    statements: [],
+    run: (db) => {
+      // 少数早期/裁剪 fixture 的 audit_logs 尚不含完整审计目标列；不能让纯索引升级
+      // 反向 brick 这些库。完整表在建表阶段会补齐，后续启动仍可安全重试建索引。
+      const columns = new Set((db.prepare("SELECT name FROM pragma_table_info('audit_logs')").all() as Array<{ name: string }>).map(r => r.name));
+      if (columns.has('action_target_type') && columns.has('action_target_id') && columns.has('created_at')) {
+        db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_target_time ON audit_logs(action_target_type, action_target_id, created_at)`);
+        db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_time ON audit_logs(created_at)`);
+      } else {
+        log.warn('[DB Migration v39] audit_logs 为历史裁剪结构，跳过索引；完整 schema 初始化后会补齐');
+      }
+    },
   },
 ];
 

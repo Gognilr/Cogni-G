@@ -8212,6 +8212,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='required_for_formal_calc'" },
       38: { drop: "ALTER TABLE econ_field_links DROP COLUMN measurement_role; ALTER TABLE econ_field_links DROP COLUMN pricing_eligibility",
             check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='measurement_role'" },
+      39: { drop: 'DROP INDEX IF EXISTS idx_audit_logs_target_time; DROP INDEX IF EXISTS idx_audit_logs_time',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');

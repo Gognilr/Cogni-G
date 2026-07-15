@@ -27,6 +27,10 @@ import { carbonAccountingService } from '../../services/carbon-accounting-servic
 import { equipmentLossService } from '../../services/equipment-loss-service';
 import { fieldEconomicsDerivationService } from '../../services/field-economics-derivation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
+import { RateLimiter } from '../utils/rate-limiter';
+
+// R8：计算型 IPC 独立额度，避免与敏感写操作共用桶并产生跨功能拒绝。
+const whatIfLimiter = new RateLimiter({ tokensPerInterval: 20, intervalMs: 60_000 });
 
 export type QuickSetupPriceSource =
   | 'five_price_product'
@@ -609,17 +613,18 @@ export function registerEconHandlers(ctx: IpcContext): void {
 
   /** A4：What-if 利润推演（只读本地计算 + predictEphemeral，不落库，免 token） */
   ipcMain.handle('econ:whatif', async (_event, input: unknown) => {
-    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(2)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '高成本 What-if 请求过于频繁，请稍后重试');
     if (!input || typeof input !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
     const taskId = parseInt(String((input as { taskId?: unknown }).taskId), 10);
     if (!Number.isFinite(taskId) || taskId <= 0) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     ctx.assertEntityAccess('task', taskId, 'execute');
+    if (!whatIfLimiter.tryRemoveTokens(1)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '高成本 What-if 请求过于频繁，请稍后重试');
     const rawOverrides = (input as { overrides?: unknown }).overrides;
     if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides) || Object.keys(rawOverrides).length > 100) return ipcErr('INVALID_PARAM', 'overrides 必须是不超过 100 项的对象');
     if (!Object.values(rawOverrides as Record<string, unknown>).every(v => typeof v === 'number' && Number.isFinite(v))) return ipcErr('INVALID_PARAM', 'overrides 含非法数值');
     try {
       const result = await whatIfService.run(input as { taskId: number; overrides: Record<string, number>; bookId?: number });
-      result.formal_status = result.newEcon.status;
+      // 生产结果总会包含 newEcon；保留测试/兼容 adapter 的最小 DTO，不能因此改变 IPC 成功语义。
+      if (result.newEcon && typeof result.newEcon.status === 'string') result.formal_status = result.newEcon.status;
       return ipcOk(result);
     } catch (e) {
       return ipcErr('WHATIF_FAILED', (e as Error).message);
