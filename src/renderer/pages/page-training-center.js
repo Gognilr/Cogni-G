@@ -56,9 +56,9 @@ function _trainingRenderLocked() {
         '<div style="display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;background:var(--surface-hover);color:var(--accent);flex-shrink:0">' + icon('flask-conical', { size: 20 }) + '</div>' +
         '<div style="flex:1">' +
           '<div style="font-weight:800;font-size:var(--text-lg)">' + escapeHtml(t('沙箱未启用')) + '</div>' +
-          '<div class="text-gray-500" style="margin-top:6px">' + escapeHtml(t('沙盘演练只在训练沙箱中运行，训练记录落在沙箱数据目录，不影响生产库。')) + '</div>' +
-          '<div class="text-gray-500" style="margin-top:4px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('沙箱会把整个数据目录隔离到独立目录，练手改动不影响生产数据；进入后自动强制本地分析。')) + '</div>' +
-          '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">' +
+          '<div class="gw-help-text">' + escapeHtml(t('沙盘演练只在训练沙箱中运行，训练记录落在沙箱数据目录，不影响生产库。')) + '</div>' +
+          '<div class="gw-help-text">' + escapeHtml(t('沙箱会把整个数据目录隔离到独立目录，练手改动不影响生产数据；进入后自动强制本地分析。')) + '</div>' +
+          '<label class="gw-help-text" style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">' +
             '<input type="checkbox" id="trainingSandboxCloneChk" style="width:15px;height:15px">' +
             '<span>' + escapeHtml(t('克隆当前生产数据进沙箱（文件级拷贝，进入后基于生产数据副本练手）')) + '</span>' +
           '</label>' +

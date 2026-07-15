@@ -150,7 +150,7 @@ async function renderTaskCenter() {
           var menuItems = '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
             '<div class="task-dropdown-item" onclick="cloneTask(' + tid + ');closeTaskMenu()">' + window.t('克隆') + '</div>' +
             '<div class="task-dropdown-item" onclick="openEconCalc(' + tid + ');closeTaskMenu()">' + window.t('经济核算') + '</div>' +
-            (st !== 'draft' ? '<div class="task-dropdown-item" onclick="openContextView(' + tid + ');closeTaskMenu()">' + window.t('上下文预览') + '</div>' : '') +
+            (st !== 'draft' ? '<div class="task-dropdown-item" onclick="openContextView(' + tid + ',\'page-task-center\');closeTaskMenu()">' + window.t('上下文预览') + '</div>' : '') +
             (st === 'feedback_completed' ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();startReview(' + tid + ')" title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + icon('search',{size:12}) + window.t('发起复盘（可选）') + '</div>' : '') +
             (['review_completed','archived'].indexOf(st) >= 0 ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="openTaskReport(' + tid + ');closeTaskMenu()">' + icon('chart',{size:12}) + window.t('查看报告') + '</div>' : '') +
             (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
@@ -1288,7 +1288,12 @@ window.showDesensStrategyExplain = function() {
         '&nbsp;&nbsp;' + t('可在预览界面通过下拉菜单随时调整字段的处理级别。') +
       '</div>' +
     '</div>';
-  showModal(t('脱敏策略说明'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  // 策略说明是脱敏预览的辅助信息，使用 Drawer 不覆盖/销毁父预览 Modal。
+  if (window.gwDrawer) {
+    window.gwDrawer({ title: t('脱敏策略说明'), icon: 'info', body: body, width: '760px', parent: document.getElementById('globalModal') || undefined });
+  } else {
+    showModal(t('脱敏策略说明'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  }
 };
 
 // ── 返回修改：撤回 ready_for_review → draft，跳回编辑器 ──

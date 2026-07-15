@@ -40,7 +40,7 @@ export interface EnergyCostLine extends CostLine {
 export interface EconCalcResult {
   /** A3：complete 才可作为正式毛利/快照/报告依据；draft_incomplete 仅供草稿估算。 */
   status: 'complete' | 'draft_incomplete';
-  missing_inputs: Array<{ code: string; reason: string }>;
+  missing_inputs: Array<{ code: string; reason: string; field_label?: string; metric_type?: string; field_unit?: string; price_unit?: string; suggested_action?: string }>;
   book_id: number | null;
   currency: string;
   raw_cost: number;
@@ -119,6 +119,9 @@ export interface MarginalImpactResult {
 }
 
 export interface GoldenBatchEconRow extends GoldenBatch {
+  /** 仅 complete 可参与经济比较或作为经济型 SOP 的来源。 */
+  calc_status: EconCalcResult['status'];
+  formal_eligible: boolean;
   book_id: number | null;
   currency: string;
   raw_cost: number | null;
@@ -136,9 +139,19 @@ export interface GoldenBatchEconRow extends GoldenBatch {
 interface PriceRow { item_code: string; unit_price: number; unit: string | null }
 interface LinkRow {
   field_code: string; item_code: string; link_role: string;
-  item_type: string; name: string; default_unit: string | null;
+  item_type: string; name: string; default_unit: string | null; required_for_formal_calc?: number;
 }
 interface TaskValueRow { field_code: string; v: number | null }
+
+function econMetricType(fieldCode: string, unit: string): string {
+  const code = String(fieldCode || '').toLowerCase();
+  const u = normUnit(unit || '');
+  if (u === 'c' || u === 'f' || /temp|temperature/.test(code)) return '温度指标';
+  if (/g\/cm3|kg\/m3/.test(u) || /density/.test(code)) return '物性指标';
+  if (/mj\//.test(u) || /heat_value|calorific/.test(code)) return '热值指标';
+  if (/%|ppm/.test(u) || /quality|yield|ash|sulfur/.test(code)) return '质量指标';
+  return '数量字段';
+}
 interface CoeffRow { value: number; currency: string | null }
 interface MarginalTarget {
   fieldCode: string;
@@ -162,7 +175,7 @@ export class EconomicCalcService {
   calcForTask(taskId: number, bookId?: number): EconCalcResult {
     const db = getDatabase();
     const warnings: string[] = [];
-    const missingInputs: Array<{ code: string; reason: string }> = [];
+    const missingInputs: EconCalcResult['missing_inputs'] = [];
 
     // 1. 账套
     let book: { id: number; currency: string } | undefined;
@@ -194,12 +207,12 @@ export class EconomicCalcService {
 
     // 4. 遍历字段绑定
     const links = db.prepare(`
-      SELECT l.field_code, l.item_code, l.link_role, i.item_type, i.name, i.default_unit
+      SELECT l.field_code, l.item_code, l.link_role, l.required_for_formal_calc, i.item_type, i.name, i.default_unit
         FROM econ_field_links l
         JOIN econ_items i ON i.item_code = l.item_code
     `).all() as LinkRow[];
 
-    const fieldUnitStmt = db.prepare('SELECT unit FROM field_dictionary WHERE field_code = ?');
+    const fieldUnitStmt = db.prepare('SELECT unit, field_name FROM field_dictionary WHERE field_code = ?');
     const nodeStmt = db.prepare(`
       SELECT n.node_code, n.parent_area_code
         FROM cp_graph_node_metrics m
@@ -219,11 +232,21 @@ export class EconomicCalcService {
 
     for (const link of links) {
       const qtyRaw = values.get(link.field_code);
-      if (qtyRaw === undefined || !isFinite(qtyRaw)) continue; // 本任务无该字段值
+      if (qtyRaw === undefined || !isFinite(qtyRaw)) {
+        if (Number(link.required_for_formal_calc) === 1) {
+          const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
+          const fieldLabel = (fieldUnitRow && fieldUnitRow.field_name) ? fieldUnitRow.field_name : link.field_code;
+          warnings.push(`“${fieldLabel}”是正式核算必填数量，但当前任务未录入有效数值；该项未计入正式成本/收入`);
+          missingInputs.push({ code: `input:${link.field_code}`, reason: '正式核算必填数量缺失', field_label: fieldLabel, field_unit: fieldUnitRow?.unit || '', suggested_action: '请在任务数据编辑器录入该数量，或将该绑定复核为非必填' });
+        }
+        continue;
+      }
 
       const price = prices.get(link.item_code);
-      const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null } | undefined;
+      const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
       const fieldUnit = (fieldUnitRow && fieldUnitRow.unit) ? fieldUnitRow.unit : '';
+      const fieldLabel = (fieldUnitRow && fieldUnitRow.field_name) ? fieldUnitRow.field_name : link.field_code;
+      const metricType = econMetricType(link.field_code, fieldUnit);
       const priceUnit = (price && price.unit) ? price.unit : (link.default_unit || fieldUnit);
 
       let unitPrice = 0;
@@ -233,11 +256,15 @@ export class EconomicCalcService {
       } else {
         unitPrice = price.unit_price;
         // 单位对齐：字段单位 ≠ 价格单位时经 unit_conversions 折到价格单位（base 域中转）
-        if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
+        if (metricType !== '数量字段') {
+          warnings.push(`“${fieldLabel}”属于${metricType}，不能直接作为${priceUnit || '计价'}数量；该项未计入正式成本/收入`);
+          missingInputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式' });
+          unitPrice = 0;
+        } else if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
           const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
           if (converted === null) {
-            warnings.push(`字段 ${link.field_code} 单位 ${fieldUnit} 与计价单位 ${priceUnit} 不可换算，该行成本按 0 计`);
-            missingInputs.push({ code: `unit:${link.field_code}`, reason: `${fieldUnit} 无法换算为 ${priceUnit}` });
+            warnings.push(`“${fieldLabel}”的数量单位 ${fieldUnit} 无法换算为计价单位 ${priceUnit}；该项未计入正式成本/收入`);
+            missingInputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
             unitPrice = 0;
           } else {
             qty = converted;
@@ -307,7 +334,7 @@ export class EconomicCalcService {
        LIMIT 1
     `);
     const priceStmt = db.prepare('SELECT item_code, unit_price, unit FROM econ_prices WHERE book_id = ? AND item_code = ?');
-    const fieldUnitStmt = db.prepare('SELECT unit FROM field_dictionary WHERE field_code = ?');
+    const fieldUnitStmt = db.prepare('SELECT unit, field_name FROM field_dictionary WHERE field_code = ?');
     const nodeStmt = db.prepare(`
       SELECT n.node_code, n.parent_area_code
         FROM cp_graph_node_metrics m
@@ -327,20 +354,26 @@ export class EconomicCalcService {
       }
 
       const price = book ? (priceStmt.get(book.id, link.item_code) as PriceRow | undefined) : undefined;
-      const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null } | undefined;
+      const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
       const fieldUnit = (fieldUnitRow && fieldUnitRow.unit) ? fieldUnitRow.unit : '';
+      const fieldName = (fieldUnitRow && fieldUnitRow.field_name) ? fieldUnitRow.field_name : link.field_code;
       const priceUnit = (price && price.unit) ? price.unit : (link.default_unit || fieldUnit);
 
       let unitPrice = 0;
       let qty = qtyRaw;
-      if (!price) {
+      const metricType = econMetricType(link.field_code, fieldUnit);
+      if (metricType !== '数量字段') {
+        result.warnings.push(`“${fieldName}”是${metricType}，不能直接按数量乘单价；本次 What-if 不计入经济结果。`);
+        result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式' });
+      } else if (!price) {
         if (book) result.warnings.push(`条目「${link.name}」(${link.item_code}) 在当前账套无价格，按 0 计`);
       } else {
         unitPrice = price.unit_price;
         if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
           const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
           if (converted === null) {
-            result.warnings.push(`字段 ${link.field_code} 单位 ${fieldUnit} 与计价单位 ${priceUnit} 不可换算，该行成本按 0 计`);
+            result.warnings.push(`“${fieldName}”的单位“${fieldUnit}”不能换算为计价单位“${priceUnit}”，本次 What-if 不计入经济结果。`);
+            result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
             unitPrice = 0;
           } else {
             qty = converted;
@@ -628,15 +661,19 @@ export class EconomicCalcService {
     const rows: Array<GoldenBatchEconRow & { _scoreBasis: number | null }> = batches.map((batch) => {
       try {
         const calc = this.calcForTask(batch.task_id, bookId);
+        const formalEligible = calc.status === 'complete';
         const outputQty = this.roundQty(calc.product_lines.reduce((sum, line) => sum + line.qty, 0));
         const hasOutput = outputQty > 0;
         const warnings = [...calc.warnings];
         if (!hasOutput) warnings.push('产品产出量缺失，单位成本与经济评分不可计算');
-        const unitRaw = hasOutput ? this.roundMoney(calc.raw_cost / outputQty) : null;
-        const unitEnergy = hasOutput ? this.roundMoney(calc.energy_cost / outputQty) : null;
-        const marginPerOutput = hasOutput ? this.roundMoney(calc.gross_margin / outputQty) : null;
+        if (!formalEligible) warnings.push('经济输入不完整：该黄金批次不参与经济评分、排序或经济型 SOP 生成');
+        const unitRaw = formalEligible && hasOutput ? this.roundMoney(calc.raw_cost / outputQty) : null;
+        const unitEnergy = formalEligible && hasOutput ? this.roundMoney(calc.energy_cost / outputQty) : null;
+        const marginPerOutput = formalEligible && hasOutput ? this.roundMoney(calc.gross_margin / outputQty) : null;
         return {
           ...batch,
+          calc_status: calc.status,
+          formal_eligible: formalEligible,
           book_id: calc.book_id,
           currency: calc.currency,
           raw_cost: calc.raw_cost,
@@ -654,6 +691,8 @@ export class EconomicCalcService {
       } catch (e) {
         return {
           ...batch,
+          calc_status: 'draft_incomplete',
+          formal_eligible: false,
           book_id: bookId ?? null,
           currency: 'CNY',
           raw_cost: null,

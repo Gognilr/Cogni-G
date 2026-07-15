@@ -519,7 +519,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     try {
       const db = getDatabase();
       const rows = db.prepare(`
-        SELECT efl.field_code, efl.item_code, efl.link_role, efl.updated_at,
+        SELECT efl.field_code, efl.item_code, efl.link_role, efl.required_for_formal_calc, efl.updated_at,
                fd.field_name, fd.unit AS field_unit,
                ei.name AS item_name, ei.item_type
           FROM econ_field_links efl
@@ -538,23 +538,25 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const authErr = requireEconToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { field_code?: string; item_code?: string; link_role?: string };
+    const p = params as { field_code?: string; item_code?: string; link_role?: string; required_for_formal_calc?: unknown };
     const fc = (typeof p.field_code === 'string') ? p.field_code.trim() : '';
     if (!fc) return ipcErr('INVALID_PARAM', 'field_code 不能为空');
     const code = (typeof p.item_code === 'string') ? p.item_code.trim() : '';
     if (!code) return ipcErr('INVALID_PARAM', 'item_code 不能为空');
     const role = (p.link_role === 'output') ? 'output' : 'consume';
+    const required = p.required_for_formal_calc === false || p.required_for_formal_calc === 0 || p.required_for_formal_calc === '0' ? 0 : 1;
     try {
       const db = getDatabase();
       const itemOk = db.prepare('SELECT item_code FROM econ_items WHERE item_code = ?').get(code);
       if (!itemOk) return ipcErr('NOT_FOUND', `条目 ${code} 不存在`);
       db.prepare(`
-        INSERT INTO econ_field_links (field_code, item_code, link_role, updated_at)
-             VALUES (?, ?, ?, datetime('now'))
+        INSERT INTO econ_field_links (field_code, item_code, link_role, required_for_formal_calc, updated_at)
+             VALUES (?, ?, ?, ?, datetime('now'))
         ON CONFLICT(field_code) DO UPDATE SET
              item_code = excluded.item_code, link_role = excluded.link_role,
+             required_for_formal_calc = excluded.required_for_formal_calc,
              updated_at = excluded.updated_at
-      `).run(fc, code, role);
+      `).run(fc, code, role, required);
       return ipcOk({ field_code: fc });
     } catch (e) {
       return ipcErr('UPSERT_FAILED', (e as Error).message);

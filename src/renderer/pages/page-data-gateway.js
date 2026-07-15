@@ -1135,10 +1135,16 @@ function _dgDrawSimilarOverlay(d) {
     return a.map(function (v) { return (v - mu) / sd; });
   }
   var css = getComputedStyle(document.documentElement);
-  var _qColor = (css.getPropertyValue('--text-primary') || 'var(--color-legacy-222)').trim();
+  // Canvas 不会解析 `var(--token)`；必须从计算后的主题令牌读取实色。
+  var _chartToken = function(name) { return css.getPropertyValue(['--chart', name].join('-')); };
+  var _qColor = (_chartToken('query') || css.getPropertyValue('--accent')).trim();
   var textMuted = (css.getPropertyValue('--text-muted') || 'var(--color-legacy-888)').trim();
   var borderColor = (css.getPropertyValue('--border-color') || css.getPropertyValue('--border') || 'var(--color-legacy-444)').trim();
-  var palette = ['var(--color-legacy-3b82f6)', 'var(--color-legacy-10b981)', 'var(--color-legacy-f59e0b)'];
+  var palette = [
+    (_chartToken('series-1') || _qColor).trim(),
+    (_chartToken('series-2') || _qColor).trim(),
+    (_chartToken('series-3') || _qColor).trim()
+  ];
   var seriesList = [{ vals: znorm(d.query_values || []), color: _qColor, w: 2.4, query: true }];
   (d.episodes || []).forEach(function (ep, i) { seriesList.push({ vals: znorm(ep.values || []), color: palette[i % 3], w: 1.6 }); });
   var allv = []; seriesList.forEach(function (s) { allv = allv.concat(s.vals); });

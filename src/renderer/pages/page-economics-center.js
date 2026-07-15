@@ -397,7 +397,11 @@ async function _econRenderOverview() {
 
   var currency = calc.currency || 'CNY';
   var incompleteNotice = calc.status === 'draft_incomplete'
-    ? '<div class="gw-card" style="padding:12px;margin-bottom:12px;border-color:var(--warning);color:var(--warning)">' + escapeHtml(t('经济输入不完整：以下仅为草稿估算，不能作为正式毛利。')) + '<br><span class="text-xs">' + escapeHtml((calc.missing_inputs || []).map(function(x) { return x.code + '：' + x.reason; }).join('；')) + '</span></div>'
+    ? '<div class="gw-card" style="padding:12px;margin-bottom:12px;border-color:var(--warning);color:var(--warning)"><div style="font-weight:600">' + escapeHtml(t('经济输入不完整：以下仅为草稿估算，不能作为正式毛利。')) + '</div><ul class="text-xs" style="margin:6px 0 0 18px">' + (calc.missing_inputs || []).map(function(x) {
+        var label = x.field_label || (x.code === 'price_book' ? t('价格账套') : t('经济配置'));
+        var detail = x.metric_type ? (label + '（' + x.metric_type + (x.field_unit ? '，' + x.field_unit : '') + '）') : label;
+        return '<li>' + escapeHtml(detail + '：' + (x.reason || t('数据不完整')) + (x.suggested_action ? '。' + x.suggested_action : '')) + '</li>';
+      }).join('') + '</ul></div>'
     : '';
   var marginRate = calc.product_revenue ? (calc.gross_margin / calc.product_revenue * 100) : 0;
   var marginTag = calc.gross_margin >= 0 ? 'success' : 'danger';
@@ -1853,13 +1857,14 @@ async function _econRenderItems() {
         '<td><span title="' + escapeHtml(lk.field_code) + '">' + escapeHtml(fieldLabel) + '</span></td>' +
         '<td>' + escapeHtml(lk.item_name || lk.item_code) + '</td>' +
         '<td><span class="gw-tag">' + escapeHtml(t(ECON_LINK_ROLES[lk.link_role] || lk.link_role)) + '</span></td>' +
+        '<td><span class="gw-tag ' + (Number(lk.required_for_formal_calc) === 1 ? 'tag-warning' : 'tag-draft') + '">' + escapeHtml(Number(lk.required_for_formal_calc) === 1 ? t('正式核算必填') : t('非必填')) + '</span></td>' +
         (canEdit ? '<td style="text-align:right">' +
           '<button class="gw-btn danger" onclick="_econDeleteLink(' + JSON.stringify(lk.field_code) + ')">' + t('删除') + '</button>' +
         '</td>' : '') +
         '</tr>';
     });
     linkTable = '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('字段名') + '</th><th>' + t('绑定条目') + '</th><th>' + t('角色') + '</th>' +
+      '<th>' + t('字段名') + '</th><th>' + t('绑定条目') + '</th><th>' + t('角色') + '</th><th>' + t('完整性') + '</th>' +
       (canEdit ? '<th style="text-align:right">' + t('操作') + '</th>' : '') +
       '</tr></thead><tbody>' + lrows + '</tbody></table></div>';
   }
@@ -1970,6 +1975,7 @@ window._econEditLink = function () {
       _econField(t('工艺字段'), fieldInput) +
       _econField(t('绑定条目'), '<select id="elItem" class="gw-input" style="width:100%">' + itemOpts + '</select>') +
       _econField(t('角色'), '<select id="elRole" class="gw-input" style="width:100%">' + roleOpts + '</select>') +
+      _econField(t('正式性'), '<label style="display:flex;align-items:flex-start;gap:8px;line-height:1.5"><input id="elRequired" type="checkbox" checked><span>' + escapeHtml(t('缺失时禁止将本任务经济结果作为正式结论')) + '</span></label>') +
       '</div>';
     var footer = '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
       '<button class="gw-btn primary"' + (noFields ? ' disabled' : '') + ' onclick="_econSaveLink()">' + t('保存') + '</button>';
@@ -1986,6 +1992,7 @@ window._econSaveLink = async function () {
     field_code: fc,
     item_code: (document.getElementById('elItem') || {}).value || '',
     link_role: (document.getElementById('elRole') || {}).value || 'consume',
+    required_for_formal_calc: !!((document.getElementById('elRequired') || {}).checked),
   }, tok);
   if (_econUnwrap(res) == null) { showToast(_econErrMsg(res, t('保存失败')), 'error'); return; }
   closeModal();

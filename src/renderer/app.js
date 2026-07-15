@@ -13,7 +13,7 @@ const pageTitles = {
   'page-decision-center': '决策分析中心',
   'page-feedback-center': '反馈结果中心',
   'page-economics-center': '经济效益推演中心',
-  'page-scaleup-center': '研发放大推演中心',
+  'page-scaleup-center': '工艺推演（研发放大）',
   'page-doe-center': '实验设计中心',
   'page-safety-center': '安全合规中心',
   'page-training-center': '沙盘培训中心',

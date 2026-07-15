@@ -965,6 +965,15 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
          ON process_pack_scaleup_templates(process_code, updated_at DESC)`,
     ],
   },
+  {
+    version: 37,
+    label: 'V5.8 B1 经济字段正式核算必填标记',
+    statements: [
+      // 旧绑定保持非必填，避免在缺少适用范围配置时把跨工艺历史数据误判为缺失；
+      // 新建/复核后的绑定由界面显式标记，才进入正式核算完整性闸门。
+      `ALTER TABLE econ_field_links ADD COLUMN required_for_formal_calc INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 /**

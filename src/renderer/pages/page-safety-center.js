@@ -321,7 +321,7 @@ async function hazopCreateRevision() {
 }
 
 async function hazopShowGenerateModal() {
-  var processes = [], nodes = [];
+  var processes = [], nodes = [], areaDefs = [];
   try {
     var _pr = await window.api.graph.listProcesses();
     processes = (_pr && _pr.ok && Array.isArray(_pr.data)) ? _pr.data : (Array.isArray(_pr) ? _pr : []);
@@ -330,7 +330,12 @@ async function hazopShowGenerateModal() {
     var _nr = await window.api.graph.listNodes();
     nodes = (_nr && _nr.ok && Array.isArray(_nr.data)) ? _nr.data : (Array.isArray(_nr) ? _nr : []);
   } catch (e) { nodes = []; }
+  try {
+    var _ar = await window.api.graph.listAreaDefs();
+    areaDefs = (_ar && _ar.ok && Array.isArray(_ar.data)) ? _ar.data : (Array.isArray(_ar) ? _ar : []);
+  } catch (e) { areaDefs = []; }
   window._hazopModalNodes = nodes;
+  window._hazopModalAreaDefs = areaDefs;
   var procOpts = '<option value="">' + escapeHtml(t('请选择工艺')) + '</option>' +
     processes.map(function(p) {
       return '<option value="' + escapeHtml(p.process_code) + '">' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>';
@@ -352,12 +357,15 @@ function hazopUpdateAreaOpts(processCode) {
   var nodes = window._hazopModalNodes || [];
   var filtered = processCode ? nodes.filter(function(n) { return n.process_code === processCode; }) : [];
   var seen = {};
+  var areaDefs = Array.isArray(window._hazopModalAreaDefs) ? window._hazopModalAreaDefs : [];
   var areaOpts = filtered.filter(function(n) {
     if (!n.parent_area_code || seen[n.parent_area_code]) return false;
     seen[n.parent_area_code] = true;
     return true;
   }).map(function(n) {
-    return '<option value="' + escapeHtml(n.parent_area_code) + '">' + escapeHtml(n.parent_area_code) + '</option>';
+    var area = areaDefs.filter(function(a) { return a.area_code === n.parent_area_code; })[0];
+    var label = area && area.area_name ? (area.area_name + '（' + n.parent_area_code + '）') : n.parent_area_code;
+    return '<option value="' + escapeHtml(n.parent_area_code) + '">' + escapeHtml(label) + '</option>';
   }).join('');
   sel.innerHTML = '<option value="">' + escapeHtml(t('全工艺（不限装置区）')) + '</option>' + areaOpts;
 }

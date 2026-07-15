@@ -5070,6 +5070,31 @@ app.whenReady().then(async () => {
         const cols = zdb.prepare("PRAGMA table_info('golden_batches')").all().map(x => x.name);
         assert(!cols.includes('gross_margin') && !cols.includes('economic_score'), 'golden_batches 不应新增冗余经济列');
       });
+
+      await t('S85-3 草稿经济输入：黄金批次不得参与评分或正式经济比较', () => {
+        const missingItem = 's85_missing_item_' + Date.now();
+        const missingField = 's85_missing_field_' + Date.now();
+        const requiredField = 's85_required_field_' + Date.now();
+        zdb.prepare('INSERT INTO econ_items (item_code, item_type, name, default_unit) VALUES (?, ?, ?, ?)').run(missingItem, 'raw', 'S85缺价原料', 't');
+        zdb.prepare('INSERT INTO econ_field_links (field_code, item_code, link_role) VALUES (?, ?, ?)').run(missingField, missingItem, 'consume');
+        zdb.prepare('INSERT INTO econ_field_links (field_code, item_code, link_role, required_for_formal_calc) VALUES (?, ?, ?, 1)').run(requiredField, rawItem85, 'consume');
+        graphRepo.upsertField({ field_code: missingField, field_name: 'S85缺价原料量', field_category: 'raw_material', unit: 't' });
+        graphRepo.upsertField({ field_code: requiredField, field_name: 'S85正式必填原料量', field_category: 'raw_material', unit: 't' });
+        const tk = taskRepo.createTask({ task_name: 'S85草稿黄金批次', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S85', target_summary: 'draft golden econ' });
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tk.id, missingItem, 'S85缺价原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, unit) VALUES (?,?,?,?,?,?)').run(tk.id, rm.lastInsertRowid, missingField, 'S85缺价原料量', 3, 't');
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)').run(tk.id, prodField85, 'S85产量', 10, 't');
+        gbRepo85.pin(tk.id, 'S85草稿');
+        const draft = econCalc85.goldenEconRows(Number(bookA85)).find(x => x.task_id === tk.id);
+        assertNotNull(draft, '应返回草稿黄金批次');
+        assertEq(draft.calc_status, 'draft_incomplete', '缺价必须保留草稿状态');
+        assertEq(draft.formal_eligible, false, '草稿不得作为正式经济结果');
+        assertEq(draft.economic_score, null, '草稿不得参与经济评分');
+        assertEq(draft.unit_raw_cost, null, '草稿不得输出可比较单位成本');
+        assert(draft.warnings.some(w => w.indexOf('不参与经济评分') >= 0), '应明确说明排除原因');
+        assert(draft.warnings.some(w => w.indexOf('正式核算必填数量') >= 0), '已标记必填而未录入的数量必须进入缺口');
+        zdb.prepare('DELETE FROM econ_field_links WHERE field_code = ?').run(requiredField);
+      });
     }
   }
 
@@ -8183,6 +8208,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_model_cards'" },
       36: { drop: 'DROP TABLE IF EXISTS process_pack_scaleup_templates',
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='process_pack_scaleup_templates'" },
+      37: { drop: 'ALTER TABLE econ_field_links DROP COLUMN required_for_formal_calc',
+            check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='required_for_formal_calc'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');

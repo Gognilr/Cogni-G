@@ -153,13 +153,13 @@ async function renderFeedbackCenter() {
         } else if (st === 'feedback_completed') {
           // 2026-06-09 问题#2：反馈完成后主操作改为「查看报告」（高频诉求），
           // 「直接归档」降级移入"…"菜单（归档中心定位为误删缓冲，非高频操作）。
-          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('chart', { size: 13 }) + window.t('查看报告') + '</button>';
+          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')">' + window.t('查看报告') + '</button>';
         } else if (st === 'reviewing') {
           primary = '<button class="btn btn-warning btn-sm" onclick="openReviewModal(' + tid + ')">' + window.t('生成复盘报告') + '</button>';
         } else if (st === 'review_completed') {
-          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('chart', { size: 13 }) + window.t('查看报告') + '</button>';
+          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')">' + window.t('查看报告') + '</button>';
         } else if (st === 'archived') {
-          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('chart', { size: 13 }) + window.t('查看报告') + '</button>';
+          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')">' + window.t('查看报告') + '</button>';
         }
 
         // P1-3：黄金批次对照——已固定的可取消，符合状态条件的可设为黄金批次
@@ -174,7 +174,7 @@ async function renderFeedbackCenter() {
         var menuItems =
           goldenItem +
           '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
-          '<div class="task-dropdown-item" onclick="openContextView(' + tid + ');closeTaskMenu()">' + window.t('上下文预览') + '</div>' +
+          '<div class="task-dropdown-item" onclick="openContextView(' + tid + ',\'page-feedback-center\');closeTaskMenu()">' + window.t('上下文预览') + '</div>' +
           (t.process_code ? '<div class="task-dropdown-item" onclick="closeTaskMenu();window.openScaleupWithProcess(\'' + gwOnArg(t.process_code) + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
           (st === 'archived' ? '<div class="task-dropdown-item" onclick="openTaskReport(' + tid + ');closeTaskMenu()" style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
           (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" onclick="closeTaskMenu();showFeedbackModal(' + tid + ')" title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +

@@ -111,6 +111,7 @@ async function _renderAttentionList() {
       chip('medium', '待决策', counts.medium),
     ];
     var actions = [
+      '<button class="btn btn-primary btn-sm" onclick="_attnBulkHandleCurrent()">' + escapeHtml(t('一键确认当前筛选')) + '</button>',
       '<label class="attn-muted-toggle" title="' + escapeHtml(t('显示已静默的发现')) + '">' +
         '<input type="checkbox"' + (_attnFilter.showMuted ? ' checked' : '') +
         ' onchange="_attnFilter.showMuted=this.checked;_renderAttentionList()"> ' +
@@ -213,6 +214,25 @@ async function _attnDrawerAck(findingKey, state) {
 function _attnSetSeverity(val) {
   _attnFilter.severity = val;
   _renderAttentionList();
+}
+
+// 一键处理只作用于当前筛选的开放发现，复用既有 confirmed 状态和审计 IPC；
+// 不采纳建议、不提交反馈，也不绕过决策工作流。
+async function _attnBulkHandleCurrent() {
+  var all = (_attnCache && _attnCache.findings) || [];
+  var targets = all.filter(function(f) {
+    return (!_attnFilter.severity || f.severity === _attnFilter.severity) &&
+      f.ackState !== 'muted' && f.ackState !== 'acknowledged';
+  });
+  if (!targets.length) { showToast(t('当前筛选没有可确认的发现'), 'info'); return; }
+  showConfirmModal(t('将确认当前筛选的 {n} 条发现。此操作只标记已确认，不会自动采纳建议或改变任务状态。', { n: targets.length }), async function() {
+    for (var i = 0; i < targets.length; i++) {
+      await window.api.attention.setAck({ findingKey: targets[i].findingKey, state: 'acknowledged' });
+    }
+    showToast(t('已确认 {n} 条发现', { n: targets.length }), 'success');
+    await _renderAttentionList();
+    if (window.refreshAttentionBadge) window.refreshAttentionBadge();
+  });
 }
 
 // 一键前往来源页（决策中心）。带任务上下文供决策中心定位（若其支持）。

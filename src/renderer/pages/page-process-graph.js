@@ -4099,6 +4099,13 @@ function _pgBuildCodeRuleEditorHtml() {
         '<input class="form-input" id="pgCodePattern" value="' + escapeHtml(rule.pattern || '{prefix}-{segment}{seq:02}') + '" ' +
           'placeholder="{prefix}-{segment}{seq:02}" style="margin-top:2px;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" ' +
           'title="' + t('{prefix}=类型前缀，{segment}=区域百位段，{seq}=序号，:02=最少2位补0') + '">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center">' +
+          '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('点击插入：') + '</span>' +
+          '<button type="button" class="btn btn-outline btn-sm" onclick="_pgInsertCodeToken(\'{prefix}\')">{prefix}</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" onclick="_pgInsertCodeToken(\'{segment}\')">{segment}</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" onclick="_pgInsertCodeToken(\'{seq:02}\')">{seq:02}</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" onclick="_pgInsertCodeToken(\'-\')">-</button>' +
+        '</div>' +
         '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:4px;line-height:1.7">' +
           '<span style="margin-right:10px"><code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">{prefix}</code> = ' + t('类型前缀') + '</span>' +
           '<span style="margin-right:10px"><code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">{segment}</code> = ' + t('区域段') + '</span>' +
@@ -4150,6 +4157,19 @@ window._pgPreviewCode = function(type) {
   var rule = window._pgCurrentCodeRule || _PG_DEFAULT_CODE_RULE;
   rule.pattern = ((document.getElementById('pgCodePattern') || {}).value || rule.pattern);
   preEl.textContent = _pgFormatCodePreview(pfxEl.value, type, rule);
+};
+
+/** 在当前光标位置插入格式片段，避免用户手工记忆占位符语法。 */
+window._pgInsertCodeToken = function(token) {
+  var input = document.getElementById('pgCodePattern');
+  if (!input) return;
+  var start = input.selectionStart == null ? input.value.length : input.selectionStart;
+  var end = input.selectionEnd == null ? start : input.selectionEnd;
+  input.value = input.value.slice(0, start) + token + input.value.slice(end);
+  var cursor = start + token.length;
+  input.focus();
+  input.setSelectionRange(cursor, cursor);
+  Object.keys(_PG_DEFAULT_CODE_RULE.prefixes).forEach(function(type) { window._pgPreviewCode(type); });
 };
 
 window._pgSaveCodeRule = async function() {

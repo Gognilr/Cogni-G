@@ -66,7 +66,7 @@
         '<div><div class="card-title">' + t('数据出境合规报告') + '</div>' +
         '<div class="card-subtitle">' + t('本报告由系统审计数据自动生成，供内部保密合规使用') + '</div></div>' +
       '</div>' +
-      '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">' +
+      '<div class="gw-form-toolbar" style="margin-bottom:12px">' +
         '<div class="form-group"><label class="form-label">' + t('开始日期') + '</label><input id="complianceFrom" class="form-input" type="date" value="' + escapeHtml(from) + '"></div>' +
         '<div class="form-group"><label class="form-label">' + t('结束日期') + '</label><input id="complianceTo" class="form-input" type="date" value="' + escapeHtml(to) + '"></div>' +
         '<button class="btn btn-primary" onclick="loadComplianceStats()">' + icon('bar-chart-3', { size: 14 }) + ' ' + t('生成预览') + '</button>' +

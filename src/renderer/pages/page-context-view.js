@@ -5,10 +5,12 @@
 async function renderContextView() {
   var el = getPageContentEl();
   if (!el) return;
+  var origin = window._contextViewOrigin === 'page-feedback-center' ? 'page-feedback-center' : 'page-task-center';
+  var originLabel = origin === 'page-feedback-center' ? t('返回反馈结果中心') : t('返回分析任务中心');
   var html =
     '<div class="page-container flex-col overflow-y-auto">' +
     // 问题#21：本页无侧边栏导航入口（仅从任务/反馈菜单进入），补「返回」按钮避免无法回到主页面
-    '<div style="max-width:48rem;margin:0 auto;width:100%;padding-top:16px"><button class="gw-btn-outline" onclick="switchPage(\'page-task-center\')">← ' + t('返回任务中心') + '</button></div>' +
+    '<div style="max-width:48rem;margin:0 auto;width:100%;padding-top:16px"><button class="gw-btn-outline" onclick="contextReturnToOrigin()">← ' + originLabel + '</button></div>' +
     '<div style="max-width:48rem;margin:0 auto;width:100%;padding-bottom:40px">' +
     '<div class="gw-card p-8 flex flex-col gap-6">' +
     '<div class="form-group-gw">' +
@@ -22,6 +24,10 @@ async function renderContextView() {
     '</div></div></div>';
   el.innerHTML = html;
 }
+
+window.contextReturnToOrigin = function() {
+  switchPage(window._contextViewOrigin === 'page-feedback-center' ? 'page-feedback-center' : 'page-task-center');
+};
 
 window.loadContextView = async function() {
   var taskId = parseInt(document.getElementById('ctxTaskId').value, 10);
@@ -204,4 +210,3 @@ window.confirmOutboundPreflight = async function (taskId) {
     showToast(t('放行确认失败') + (e && e.message ? '：' + e.message : ''), 'error');
   }
 };
-

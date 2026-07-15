@@ -52,6 +52,9 @@ function _caseFmtScore(v) {
 
 function _caseSortGoldenRows(rows) {
   rows.sort(function(a, b) {
+    var aEligible = a && a.formal_eligible !== false;
+    var bEligible = b && b.formal_eligible !== false;
+    if (aEligible !== bEligible) return aEligible ? -1 : 1;
     function val(row, key, fallback) {
       var n = _caseNum(row[key]);
       return n === null ? fallback : n;
@@ -86,8 +89,8 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
   var html = '<div class="gw-card" style="flex:0 0 auto;overflow:hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
       '<div style="font-weight:700">' + escapeHtml(t('黄金批次经济')) + '</div>' +
-      '<select class="gw-select" style="width:180px" onchange="caseGoldenSetBook(this.value)">' + bookOptions + '</select>' +
-      '<select class="gw-select" style="width:170px" onchange="caseGoldenSetSort(this.value)">' +
+      '<select class="gw-select" style="min-width:180px;flex:1" onchange="caseGoldenSetBook(this.value)">' + bookOptions + '</select>' +
+      '<select class="gw-select" style="min-width:190px;flex:1" onchange="caseGoldenSetSort(this.value)">' +
         '<option value="score_desc"' + (_caseGoldenSort === 'score_desc' ? ' selected' : '') + '>' + t('经济评分高到低') + '</option>' +
         '<option value="margin_desc"' + (_caseGoldenSort === 'margin_desc' ? ' selected' : '') + '>' + t('毛利高到低') + '</option>' +
         '<option value="unit_raw_asc"' + (_caseGoldenSort === 'unit_raw_asc' ? ' selected' : '') + '>' + t('单位原料成本低到高') + '</option>' +
@@ -112,17 +115,19 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
     '</tr></thead><tbody>';
     rows.forEach(function(row) {
       var warnings = Array.isArray(row.warnings) ? row.warnings : [];
+      var formalEligible = row.formal_eligible !== false;
+      var formalHint = formalEligible ? '' : '<span class="gw-tag tag-warning" style="margin-left:6px">' + escapeHtml(t('草稿，不参与经济比较')) + '</span>';
       html += '<tr>' +
         '<td class="mono-num text-xs">' + escapeHtml(row.task_code || ('#' + row.task_id)) + '</td>' +
-        '<td>' + escapeHtml(row.label || row.task_name || '-') + '</td>' +
-        '<td class="mono-num">' + _caseFmtMoney(row.gross_margin, row.currency) + '</td>' +
+        '<td>' + escapeHtml(row.label || row.task_name || '-') + formalHint + '</td>' +
+        '<td class="mono-num">' + (formalEligible ? _caseFmtMoney(row.gross_margin, row.currency) : '-') + '</td>' +
         '<td class="mono-num">' + _caseFmtMoney(row.unit_raw_cost, row.currency) + '</td>' +
         '<td class="mono-num">' + _caseFmtMoney(row.unit_energy_cost, row.currency) + '</td>' +
         '<td class="mono-num">' + _caseFmtScore(row.economic_score) + '</td>' +
         '<td class="mono-num">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
-        '<td>' + (warnings.length ? '<span class="gw-tag tag-warning">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
+        '<td>' + (warnings.length ? '<span class="gw-tag tag-warning gw-overflow-cell" tabindex="0" title="' + escapeHtml(warnings.join('；')) + '">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
         '<td>' +
-          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="caseGenerateSop(' + parseInt(String(row.task_id), 10) + ')">' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))"' + (formalEligible ? '' : ' disabled title="' + escapeHtml(t('请先完善经济输入后再以该批次生成 SOP')) + '"') + ' onclick="caseGenerateSop(' + parseInt(String(row.task_id), 10) + ')">' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
           (window._sandboxActive && row.task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="trainingStartFromCase(0,' + parseInt(String(row.task_id), 10) + ')">' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
         '</td>' +
       '</tr>';
@@ -319,6 +324,16 @@ async function _caseLoadSops() {
 }
 
 window.caseGenerateSop = async function(taskId) {
+  try {
+    var econRes = _caseUnwrap(await window.api.econ.calcTask(parseInt(String(taskId), 10)));
+    if (!econRes || econRes.status !== 'complete') {
+      showToast(t('经济输入不完整，不能以该批次生成 SOP'), 'error');
+      return;
+    }
+  } catch (e) {
+    showToast(t('无法核验该批次的经济输入，已阻止生成 SOP'), 'error');
+    return;
+  }
   var token = await _caseRequestToken('sop.edit', t('生成 SOP 会写入 SOP 文档表，请输入密码确认'));
   if (!token) return;
   var r = await window.api.sop.generate(parseInt(String(taskId), 10), token);

@@ -112,11 +112,10 @@ async function renderMLMonitor() {
       body: '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
           '<span id="mlServiceDot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--text-muted);flex-shrink:0"></span>' +
           '<span id="mlServiceLabel" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('检测中…') + '</span>' +
-        '</div>' +
-        '<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px">' +
-          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('启动模式：') + '</span>' +
+          '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-left:8px">' + t('启动模式：') + '</span>' +
           '<span id="mlStartupModeInfo" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('检测中…') + '</span>' +
-        '</div>'
+        '</div>' +
+        ''
     }) + '</div>' +
     // Tab 导航栏（基础 4 个常显；研究级 7 个仅「高级分析」开启时显示）
     '<div class="pm-tab-bar" style="margin-bottom:16px;display:flex;align-items:center;flex-wrap:wrap;gap:2px">' +
@@ -343,7 +342,7 @@ async function mlLoadEquipmentLossSummary(taskIdRaw) {
           '<td class="mono-num">' + escapeHtml(row.node_code || '-') + '</td>' +
           '<td>' + escapeHtml(t(row.degradationKind || '健康偏移')) + '</td>' +
           '<td class="mono-num">' + (isFinite(loss) ? '<span style="color:var(--color-status-warning)">' + escapeHtml(_mlFmtLossMoney(loss)) + '</span>' : '<span class="text-gray-500">' + t('数据不足') + '</span>') + '</td>' +
-          '<td style="max-width:420px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(basis) + '">' + escapeHtml(basis || '-') + '</td>' +
+          '<td><span class="gw-overflow-cell" tabindex="0" title="' + escapeHtml(basis) + '">' + escapeHtml(basis || '-') + '</span></td>' +
         '</tr>';
       });
       html += '</tbody></table></div>' +
@@ -3147,7 +3146,8 @@ window.openTaskDataEditor = function(taskId) {
   switchPage('page-task-data-editor');
 };
 
-window.openContextView = function(taskId) {
+window.openContextView = function(taskId, originPage) {
+  window._contextViewOrigin = originPage === 'page-feedback-center' ? 'page-feedback-center' : 'page-task-center';
   switchPage('page-context-view');
   setTimeout(function() {
     var inp = document.getElementById('ctxTaskId');

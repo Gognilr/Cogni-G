@@ -608,7 +608,8 @@ async function _renderExpressionRulesTab() {
   }
   _exprRulesCache = rules;
 
-  var actions = ['<button class="gw-btn primary" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button>'];
+  // 空态只保留中央主入口，避免与工具条“新建”重复；已有规则时再显示工具条入口。
+  var actions = rules.length ? ['<button class="gw-btn primary" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button>'] : [];
   var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: rules.length + ' ' + t('条') });
 
   var html = '<div class="page-container flex-col h-full">' +
@@ -622,8 +623,8 @@ async function _renderExpressionRulesTab() {
     html += gwEmpty({
       icon: 'shield',
       title: t('暂无表达式约束规则'),
-      desc: t('点击右上角「新建表达式约束」添加第一条跨字段关系约束'),
-      action: '<button class="gw-btn primary" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button>'
+      desc: t('可从常用模板开始，也可以新建一条完全自定义的跨字段关系约束。'),
+      action: '<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="gw-btn primary" onclick="showExpressionRuleModal(0,\'compare\')">' + t('字段比较模板') + '</button><button class="gw-btn" onclick="showExpressionRuleModal(0,\'upper_limit\')">' + t('上限保护模板') + '</button><button class="gw-btn" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button></div>'
     });
   } else {
     html += gwDataTable({
@@ -711,7 +712,7 @@ window.deleteExpressionRule = async function(ruleId, ruleName) {
 };
 
 // 新建/编辑共用弹窗；ruleId=0 表示新建
-window.showExpressionRuleModal = async function(ruleId) {
+window.showExpressionRuleModal = async function(ruleId, template) {
   await _exprLoadFieldOpts();
   if (!_exprProcessList) {
     try { var pr = await window.api.graph.listProcesses(); _exprProcessList = (pr && pr.data) ? pr.data : []; } catch (e) { _exprProcessList = []; }
@@ -731,6 +732,10 @@ window.showExpressionRuleModal = async function(ruleId) {
     _exprEditorConnector = decompiled.connector;
   } else {
     _exprEditorRows = [_exprNewRow()];
+    if (template === 'upper_limit') {
+      _exprEditorRows[0].cmp = '<=';
+      _exprEditorRows[0].rightType = 'const';
+    }
     _exprEditorConnector = 'and';
   }
   // 每次开弹窗重置快捷输入解析状态（多义候选选择只在本次解析会话内有效）
@@ -743,7 +748,7 @@ window.showExpressionRuleModal = async function(ruleId) {
     }).join('');
 
   var body =
-    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="gw-input" id="exprName" value="' + escapeHtml(editing ? editing.name : '') + '" placeholder="' + t('如 反应温度必须高于夹套温度') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="gw-input" id="exprName" value="' + escapeHtml(editing ? editing.name : (template === 'compare' ? t('字段关系约束') : template === 'upper_limit' ? t('字段上限保护') : '')) + '" placeholder="' + t('如 反应温度必须高于夹套温度') + '"></div>' +
     '<div class="form-row">' +
       '<div class="form-group"><label class="form-label">' + t('作用域') + '</label><select class="gw-select" id="exprScope">' + scopeOpts + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('约束级别') + '</label><select class="gw-select" id="exprSeverity">' +
@@ -768,7 +773,7 @@ window.showExpressionRuleModal = async function(ruleId) {
       '<button type="button" class="btn btn-outline btn-sm" onclick="_exprAddRow()">+ ' + t('添加条件行') + '</button>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('人语预览') + '</label>' +
-      '<div id="exprPreview" class="gw-card" style="padding:8px 10px;font-size:calc(13px * var(--font-scale));color:var(--text-primary)">—</div>' +
+      '<div id="exprPreview" class="gw-card" style="padding:8px 10px;font-size:calc(11px * var(--font-scale));line-height:1.6;color:var(--text-secondary)">—</div>' +
     '</div>';
   var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" onclick="saveExpressionRuleFromEditor(' + (editing ? editing.id : 0) + ')">' + t('保存') + '</button>';
@@ -799,7 +804,7 @@ function _exprRenderRows() {
     '</select></div>';
   }
   _exprEditorRows.forEach(function(row, i) {
-    html += '<div class="gw-card" style="padding:8px;margin-bottom:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+    html += '<div class="gw-card expr-condition-row" style="padding:8px;margin-bottom:6px">' +
       _exprOperandHtml(i, 'left', row) +
       '<select class="gw-select" id="exprRow' + i + '_cmp" style="width:76px" onchange="_exprUpdatePreview()">' +
         EXPR_CMP_OPS.map(function(op) { return '<option value="' + op + '"' + (row.cmp === op ? ' selected' : '') + '>' + escapeHtml(op) + '</option>'; }).join('') +

@@ -365,7 +365,7 @@ window.showCreateVersionModal = async function(templateCode) {
     '<div class="form-group">' +
       '<label class="form-label" style="display:flex;align-items:center;gap:8px">' + t('输出提示词') + ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));font-weight:400">' + t('系统锁定') + '</span></label>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('输出格式由系统固定（V2 JSON Schema），修改会导致响应解析失败，不可编辑。') + '</div>' +
-      '<textarea class="form-textarea" id="cvOutput" readonly style="min-height:80px;resize:vertical;opacity:0.55;cursor:not-allowed;background:var(--bg-hover)">' + escapeHtml(prefill.output_prompt) + '</textarea>' +
+      '<textarea class="form-textarea" id="cvOutput" readonly style="min-height:80px;resize:vertical;opacity:1;color:var(--text-secondary);cursor:not-allowed;background:var(--bg-hover)">' + escapeHtml(prefill.output_prompt) + '</textarea>' +
     '</div>';
   var footer = '<button class="btn btn-outline" onclick="closeDrawer()">' + t('取消') + '</button>' +
     '<button class="btn btn-primary" onclick="createPromptVersion(\'' + gwOnArg(templateCode) + '\')">' + t('创建版本') + '</button>';

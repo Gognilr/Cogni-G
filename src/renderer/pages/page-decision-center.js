@@ -520,7 +520,7 @@ window.viewDecisionDetail = async function(taskId) {
           '<td class="mono-num">' + (a.recommendation_count || 0) + '</td>' +
           '<td>' + (okFail
             ? '<span class="gw-tag tag-success"><span class="dot"></span>' + t('成功') + '</span>'
-            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)" title="' + escapeHtml(a.error_message) + '">ⓘ</span>' : '')) +
+            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <button type="button" class="gw-info-icon" aria-label="' + escapeHtml(t('查看失败原因')) + '" title="' + escapeHtml(a.error_message) + '" onclick="showToast(\'' + gwOnArg(a.error_message) + '\',\'error\')">' + icon('info',{size:13}) + '</button>' : '')) +
           '</td></tr>';
       });
       _arbTbl += '</tbody></table>';
@@ -1229,7 +1229,7 @@ window.showFeedbackModal = async function(taskId) {
     true
   );
   // #17：回车在 input 间跳转（不影响 textarea）
-  var _modal = document.getElementById('modal');
+  var _modal = document.getElementById('globalModal');
   if (_modal) {
     _modal.addEventListener('keydown', function _fbEnterNav(ev) {
       if (ev.key !== 'Enter' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'BUTTON') return;

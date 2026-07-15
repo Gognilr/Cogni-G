@@ -33,6 +33,10 @@
 }
 
 :root {
+  --chart-query: #0F5E8C;
+  --chart-series-1: #2563EB;
+  --chart-series-2: #0F9D76;
+  --chart-series-3: #C98200;
   /* ── DR-5：永久设计令牌（规范来源：全栈架构与UI设计永久规范书 §3.2）
      以下为"黄金宪法"，后续任何模块严禁写死色值，必须引用此变量 ── */
 
@@ -167,6 +171,10 @@
 html.light-theme-pre { background: #EFECE6; }
 
 .light-theme {
+  --chart-query: #0B5C8C;
+  --chart-series-1: #1D4ED8;
+  --chart-series-2: #087F5B;
+  --chart-series-3: #B45309;
   /* 向后兼容别名 */
   /* T1 暖灰降白：以象牙暖灰建立层级，避免大面积冷白/纯白造成视觉刺激。
      字体、工业蓝交互色和安全状态色保持不变。 */
@@ -222,6 +230,10 @@ html.light-theme-pre { background: #EFECE6; }
 }
 
 .eye-care-theme {
+  --chart-query: #7BE3FF;
+  --chart-series-1: #8DB8FF;
+  --chart-series-2: #78D9B4;
+  --chart-series-3: #FFD166;
   /* 向后兼容别名 */
   --bg-primary: #F2F7EF;
   --bg-secondary: #E4EDE0;
@@ -873,7 +885,10 @@ tr:hover td { background: var(--bg-hover); }
 .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 1000; }
 /* flex 布局：header/footer 固定，只有 body 滚动 */
 .modal { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); width: auto; min-width: min(360px, 92vw); max-width: 700px; max-height: 85vh; overflow: hidden; box-shadow: var(--elev-3); display: flex; flex-direction: column; }
-.modal.modal-lg { max-width: 960px; max-height: 90vh; }
+.modal.modal-lg { width:min(960px, 94vw); max-width:960px; max-height:90vh; }
+.expr-condition-row { display:grid; grid-template-columns:minmax(0,1fr) 76px minmax(0,1fr) auto; gap:8px; align-items:center; }
+.expr-condition-row > span { min-width:0; }
+@media (max-width:760px) { .expr-condition-row { grid-template-columns:1fr; } }
 /* #15：脱敏预览 & 发送确认弹窗 — 固定内容尺寸，
    切换处理策略（统计扰动↔无量纲化等）/页签时不再抖动。
    宽度按最大策略（含无量纲化色块+保真度徽章）所需固定，三个页签内容容器统一固定高度+内部滚动。 */
@@ -3370,6 +3385,13 @@ html[lang="en"] .sidebar-brand-text {
 .task-dropdown-item.danger { color: var(--danger); }
 .btn-more { padding: 3px 8px; font-size: calc(13px * var(--font-scale)); background: transparent; border: 1px solid var(--border-light); border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer; line-height: 1; }
 .btn-more:hover { background: var(--bg-hover); color: var(--text-primary); }
+.gw-info-icon { display:inline-flex; align-items:center; justify-content:center; margin-left:4px; padding:1px; border:0; background:transparent; color:var(--text-muted); cursor:pointer; vertical-align:middle; }
+.gw-info-icon:hover, .gw-info-icon:focus-visible { color:var(--accent); outline:1px solid var(--accent); outline-offset:2px; border-radius:3px; }
+.gw-form-toolbar { display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; }
+.gw-form-toolbar .form-group { margin:0; min-width:160px; }
+.gw-form-toolbar .btn { height:36px; box-sizing:border-box; }
+.gw-help-text { margin-top:6px; max-width:72ch; font-size:calc(11px * var(--font-scale)); line-height:1.6; color:var(--text-muted); }
+.gw-overflow-cell { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* ── 侧边 Drawer B5 ── */
 .drawer-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 900; }
