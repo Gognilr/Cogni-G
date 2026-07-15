@@ -529,6 +529,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
    */
   ipcMain.handle('localReport:generate', async (_event, input: unknown) => {
     ctx.requireAuth();
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(2)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '本地融合请求过于频繁，请稍后重试');
     const inp = input as LocalReportInput;
     if (!inp || typeof inp.task_id !== 'number' || !Number.isInteger(inp.task_id) || inp.task_id <= 0 || typeof inp.cloud_analysis_text !== 'string' || typeof inp.language !== 'undefined' && inp.language !== 'zh' && inp.language !== 'en') return ipcErr('INVALID_PARAM', '本地报告参数不合法');
     // renderer 提供的 context 仅是业务载荷，授权只认 task_id 对应的数据库 owner。

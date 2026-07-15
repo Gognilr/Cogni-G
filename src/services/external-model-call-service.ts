@@ -443,6 +443,9 @@ export class ExternalModelCallService {
     // 评估后并入第一道拦截结果（驱动 hybrid 升级判断 + 决策中心可见）。执行异常 fail-closed。
     try {
       const globalRes = ruleEngineService.evaluateGlobalConstraints(taskId);
+      if (globalRes.determinate === false) {
+        return stopForMissingDecisionEvidence({ state: 'blocked', reasonCode: 'GLOBAL_RULE_INDETERMINATE', message: globalRes.summary || '全局规则未形成确定结论，已阻断外发', mlStatus: 'passed', ruleStatus: 'failed', missingEvidence: ['global_rule_check'] });
+      }
       if (globalRes.violations.length > 0) {
         firstRuleResult.violations = firstRuleResult.violations.concat(
           globalRes.violations as typeof firstRuleResult.violations
@@ -1286,6 +1289,12 @@ export class ExternalModelCallService {
           }
 
           const secondRuleResult = restoredResult.rule_check;
+
+          if ((secondRuleResult as unknown as { determinate?: boolean }).determinate === false) {
+            const blocked = { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0, error_message: secondRuleResult.summary || '第二道规则校验未形成确定结论，已阻断建议落库', duration_ms: Date.now() - startTime };
+            if (!opts?.suppressFinalTransition) taskRepository.updateTaskStatus(taskId, TaskStatus.ANALYSIS_FAILED);
+            return blocked;
+          }
 
           const finalPayload = secondRuleResult.passed
             ? restoredResult.restored_json

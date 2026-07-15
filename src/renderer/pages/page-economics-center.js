@@ -1150,6 +1150,7 @@ window._econTransferToScaleup = function () {
 };
 
 function _econWhatIfRuleCheckHtml(ruleCheck) {
+  if (ruleCheck && ruleCheck.determinate === false) return '<div class="gw-tag tag-warning" style="margin-top:12px">' + escapeHtml(t('规则校验未形成结论，推演结果不可作为正式依据')) + '</div>';
   if (!ruleCheck || !Array.isArray(ruleCheck.violations) || !ruleCheck.violations.length) return '';
   var rows = ruleCheck.violations.map(function (v) {
     var hard = v.violation_level === 'HARD_VIOLATION';

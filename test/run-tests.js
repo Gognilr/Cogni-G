@@ -11164,6 +11164,60 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ── V5.8 R1–R13 安全/可信度回归 ──────────────────────────────────────────
+  section('S58 V5.8 R1–R13 安全与可信度整改');
+  {
+    const src = (rel) => fs.readFileSync(path.join(R, rel), 'utf8');
+    await t('S58-1 设备区域删除使用单一数据库事务', () => {
+      const s = src('src/repositories/process-repository.ts');
+      assert(/deleteTaskDeviceArea[\s\S]*?db\.transaction/.test(s), '级联删除必须由 db.transaction 包裹');
+    });
+    await t('S58-2 OCR 仅由主进程选择入口提供并校验文件边界', () => {
+      const s = src('src/main/ipc/ocr.ts');
+      assert(s.includes("ocr:selectImage") && s.includes('showOpenDialog') && s.includes('lstatSync') && s.includes('isSymbolicLink') && s.includes('20 * 1024 * 1024'), 'OCR 必须包含受控选择、普通文件和大小限制');
+    });
+    await t('S58-3 登录具备全局与用户名级限流、未知用户 Argon2 工作路径', () => {
+      const s = src('src/main/ipc/auth.ts');
+      assert(s.includes('loginLimiterFor') && s.includes('hashPassword(password)') && s.includes('unknown_username'), '登录防爆破与抗枚举链路缺失');
+    });
+    await t('S58-4 脱敏词典损坏安全失败并写审计', () => {
+      const s = src('src/services/desensitization-pipeline.ts');
+      assert(s.includes('DESENSITIZATION_CONFIG_INVALID') && s.includes('阻断外发'), '敏感词词典损坏不得静默回退');
+    });
+    await t('S58-5 规则不确定状态不显示为通过', () => {
+      const s = src('src/renderer/pages/page-decision-center.js');
+      assert(s.includes('determinate') && s.includes("t('未形成结论')"), '规则不确定状态必须在人机界面显式呈现');
+    });
+    await t('S58-6 状态机使用 WHERE id + task_status 的 CAS 更新', () => {
+      const s = src('src/repositories/task-repository.ts');
+      assert(/WHERE id = \? AND task_status = \?/.test(s) && s.includes('compareAndSetTaskStatus'), '状态迁移必须使用条件更新');
+    });
+    await t('S58-7 经济价格表不再将 JSON.stringify 拼接进 onclick', () => {
+      const s = src('src/renderer/pages/page-economics-center.js');
+      assert(s.includes('data-econ-action') && !s.includes("onclick=\"_econEditPrice(' + JSON.stringify"), '价格操作必须使用事件委托和 data 属性');
+    });
+    await t('S58-8 高成本 OCR/What-if/本地融合具备风险分级限流', () => {
+      assert(src('src/main/ipc/ocr.ts').includes('sensitiveIpcLimiter') && src('src/main/ipc/econ.ts').includes('高成本 What-if') && src('src/main/ipc/phase8.ts').includes('本地融合请求'), '高成本 IPC 限流缺失');
+    });
+    await t('S58-9 图谱依赖错误审计失败不掩盖原错误', () => {
+      const s = src('src/services/external-model-call-service.ts');
+      assert(s.includes('GRAPH_QUERY_FAILED') && s.includes('审计写入失败'), '图谱查询失败的审计降级链路缺失');
+    });
+    await t('S58-10 What-if 与本地报告携带正式性和语言契约', () => {
+      assert(src('src/services/whatif-service.ts').includes('formal_status') && src('src/services/local-report-service.ts').includes("language?: 'zh' | 'en'"), '正式性或语言契约缺失');
+    });
+    await t('S58-11 图谱设备名称按稳定 code 持久化、显示走翻译', () => {
+      const s = src('src/renderer/pages/page-process-graph.js');
+      assert(s.includes('t(cls.class_name)') && s.includes('class_code'), '设备类显示必须翻译并保留 class_code');
+    });
+    await t('S58-12 审计 PDF 与本地报告可接收语言参数', () => {
+      assert(src('src/services/audit-pdf-service.ts').includes("language: 'zh' | 'en'") && src('src/main/ipc/audit.ts').includes("language === 'en'"), '审计 PDF 语言参数未贯通');
+    });
+    await t('S58-13 偏置校正批量取每任务最新预测且审计索引为 v39', () => {
+      assert(src('src/services/bias-correction-service.ts').includes('ROW_NUMBER() OVER') && src('src/main/db-migrations.ts').includes('version: 39'), '偏置批量查询或 v39 索引缺失');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

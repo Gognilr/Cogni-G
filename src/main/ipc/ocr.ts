@@ -37,6 +37,7 @@ export function registerOcrHandlers(ctx: IpcContext): void {
    * 调用方：任务数据编辑器「📷 拍照识别」按钮
    */
   ipcMain.handle('ocr:extractFromImage', async (_event, imagePath: string) => {
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', 'OCR 请求过于频繁，请稍后重试');
     if (!imagePath || typeof imagePath !== 'string') {
       return ipcErr('INVALID_PATH', '图像路径无效');
     }

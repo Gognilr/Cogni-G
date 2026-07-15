@@ -355,8 +355,8 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           })),
         });
         const globalResult = ruleEngineService.evaluateGlobalConstraints(taskId);
-        if (!globalResult.passed) {
-          ruleResult = { passed: false, violations: [...ruleResult.violations, ...globalResult.violations], summary: `${ruleResult.summary}；${globalResult.summary}` };
+        if (!globalResult.passed || globalResult.determinate === false) {
+          ruleResult = { passed: false, determinate: globalResult.determinate !== false, violations: [...ruleResult.violations, ...globalResult.violations], summary: `${ruleResult.summary}；${globalResult.summary}` };
         }
       } catch (ruleErr) {
         return rejectEvidence('RULE_EXECUTION_FAILED', `离线结果规则复核失败：${(ruleErr as Error).message}`, ['OFFLINE_RULE_EXECUTION_FAILED']);

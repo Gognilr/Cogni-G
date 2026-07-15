@@ -7778,6 +7778,8 @@ window.__I18N_EN = {
   '非必填': 'Optional',
   '完整性': 'Completeness',
   '正式性': 'Formal-use gate',
+  '未形成结论': 'Inconclusive',
+  '规则校验未形成结论，推演结果不可作为正式依据': 'Rule evaluation is inconclusive; this simulation cannot be used as formal evidence.',
   '缺失时禁止将本任务经济结果作为正式结论': 'If missing, this task\'s economic result cannot be used as a formal conclusion',
   '草稿估算（不可判定）': 'Draft estimate (inconclusive)',
   '草稿估算': 'Draft estimate',

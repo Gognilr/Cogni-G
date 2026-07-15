@@ -118,13 +118,14 @@ function renderDecisionRuleCheckSection(ruleResult1, ruleResult2) {
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(label) + t('：未执行') + '</span>' +
       '</div>';
     }
-    var passed = result.passed;
-    var statusColor = passed ? 'var(--success)' : 'var(--danger)';
-    var statusIcon = passed ? icon('check', { size: 12, color: 'var(--success)' }) : icon('alert', { size: 12, color: 'var(--danger)' });
+    var determinate = result.determinate !== false;
+    var passed = result.passed && determinate;
+    var statusColor = passed ? 'var(--success)' : (determinate ? 'var(--danger)' : 'var(--warning)');
+    var statusIcon = passed ? icon('check', { size: 12, color: 'var(--success)' }) : icon('alert', { size: 12, color: statusColor });
     var out = '<div style="margin-bottom:10px">' +
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">' +
         '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + escapeHtml(label) + '</span>' +
-        '<span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;background:' + statusColor + '22;color:' + statusColor + ';font-weight:600">' + statusIcon + ' ' + (passed ? t('通过') : t('未通过')) + '</span>' +
+        '<span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;background:' + statusColor + '22;color:' + statusColor + ';font-weight:600">' + statusIcon + ' ' + (passed ? t('通过') : (determinate ? t('未通过') : t('未形成结论'))) + '</span>' +
         (result.summary ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(result.summary) + '</span>' : '') +
       '</div>';
     var violations = (result.violations || []).filter(function(v) { return v.violation_level !== 'PASS'; });

@@ -609,6 +609,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
 
   /** A4：What-if 利润推演（只读本地计算 + predictEphemeral，不落库，免 token） */
   ipcMain.handle('econ:whatif', async (_event, input: unknown) => {
+    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(2)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '高成本 What-if 请求过于频繁，请稍后重试');
     if (!input || typeof input !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
     const taskId = parseInt(String((input as { taskId?: unknown }).taskId), 10);
     if (!Number.isFinite(taskId) || taskId <= 0) return ipcErr('INVALID_PARAM', 'taskId 不合法');
