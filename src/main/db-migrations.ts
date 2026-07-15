@@ -946,6 +946,25 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_ml_model_cards_process ON ml_model_cards(process_code, updated_at DESC)`,
     ],
   },
+  {
+    version: 36,
+    label: 'V5.6 I1 工艺包放大模板按工艺隔离',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS process_pack_scaleup_templates (
+        process_code TEXT NOT NULL,
+        pack_id TEXT NOT NULL,
+        template_json TEXT NOT NULL,
+        template_sha256 TEXT NOT NULL,
+        source_version TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (process_code, pack_id),
+        FOREIGN KEY (process_code) REFERENCES process_defs(process_code)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_process_pack_scaleup_templates_process
+         ON process_pack_scaleup_templates(process_code, updated_at DESC)`,
+    ],
+  },
 ];
 
 /**

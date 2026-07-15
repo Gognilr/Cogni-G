@@ -3,11 +3,11 @@
     "pack_id": "builtin-reforming",
     "pack_name": "催化重整标准装置（预制模板）",
     "industry": "catalytic_reforming",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "reforming",
-    "created_at": "2026-06-22T01:09:11.846Z"
+    "created_at": "2026-07-15T00:48:30.702Z"
   },
   "payload": {
     "equipment_classes": [
@@ -118,6 +118,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "crf_raw_rm_crf_naphtha_amount",
+            "field_name": "石脑油用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "crf_rm_naphtha_density",
             "field_name": "石脑油密度",
             "unit": "g/cm³",
@@ -148,6 +155,12 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "crf_product_prod_crf_reformate_amount",
+            "field_name": "重整生成油产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "crf_prod_reformate_ron",
             "field_name": "辛烷值",
             "unit": "",
@@ -170,6 +183,12 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "crf_product_prod_crf_h2_amount",
+            "field_name": "副产氢气产出量",
+            "unit": "Nm³",
+            "sort_order": 0
+          },
+          {
             "field_code": "crf_prod_h2_purity",
             "field_name": "氢气纯度",
             "unit": "%",
@@ -185,6 +204,12 @@
         "description": "重整副产液化气",
         "sort_order": 3,
         "metrics": [
+          {
+            "field_code": "crf_product_prod_crf_lpg_amount",
+            "field_name": "重整液化气产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "crf_prod_lpg_c3c4",
             "field_name": "C3+C4",
@@ -414,6 +439,90 @@
         "safe_range_min": 5,
         "safe_range_max": 15,
         "description": "重整副产液化气中 C3+C4 含量"
+      },
+      {
+        "field_code": "crf_raw_rm_crf_naphtha_amount",
+        "field_name": "石脑油用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "crf_product_prod_crf_reformate_amount",
+        "field_name": "重整生成油产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "crf_product_prod_crf_h2_amount",
+        "field_name": "副产氢气产出量",
+        "unit": "Nm³",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "crf_product_prod_crf_lpg_amount",
+        "field_name": "重整液化气产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "crf_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "crf_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "crf_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -536,6 +645,48 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "crf_raw_rm_crf_naphtha_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "crf_product_prod_crf_reformate_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "crf_product_prod_crf_h2_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "crf_product_prod_crf_lpg_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "crf_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "crf_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "crf_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1251,7 +1402,141 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "reforming__raw_rm_crf_naphtha",
+          "item_type": "raw",
+          "name": "石脑油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "reforming__product_prod_crf_reformate",
+          "item_type": "product",
+          "name": "重整生成油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "reforming__product_prod_crf_h2",
+          "item_type": "product",
+          "name": "副产氢气",
+          "default_unit": "Nm³",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "reforming__product_prod_crf_lpg",
+          "item_type": "product",
+          "name": "重整液化气",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "reforming__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "reforming__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "reforming__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "crf_raw_rm_crf_naphtha_amount",
+          "item_code": "reforming__raw_rm_crf_naphtha",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "crf_product_prod_crf_reformate_amount",
+          "item_code": "reforming__product_prod_crf_reformate",
+          "link_role": "output"
+        },
+        {
+          "field_code": "crf_product_prod_crf_h2_amount",
+          "item_code": "reforming__product_prod_crf_h2",
+          "link_role": "output"
+        },
+        {
+          "field_code": "crf_product_prod_crf_lpg_amount",
+          "item_code": "reforming__product_prod_crf_lpg",
+          "link_role": "output"
+        },
+        {
+          "field_code": "crf_energy_electricity_amount",
+          "item_code": "reforming__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "crf_energy_steam_amount",
+          "item_code": "reforming__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "crf_energy_fuel_gas_amount",
+          "item_code": "reforming__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "crf_reactor_inlet_temp",
+        "crf_reactor_pressure",
+        "crf_ccr_regen_temp",
+        "crf_h2_oil_ratio",
+        "crf_recycle_h2_purity",
+        "crf_space_velocity"
+      ]
+    }
   },
-  "sha256": "ea6036628623705ff85ac4808a21de84e550a014d1497fa22e0c8ba2b53e3931"
+  "sha256": "f78a055f0244b31f5ae9fee211ed61f6b805e9c46354c516b0970de40d44f9da"
 }

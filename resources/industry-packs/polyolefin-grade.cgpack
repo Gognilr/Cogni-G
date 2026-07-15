@@ -3,11 +3,11 @@
     "pack_id": "builtin-polyolefin",
     "pack_name": "高分子聚合牌号切换 PE/PP 标准装置（预制模板）",
     "industry": "polyolefin_grade",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "polyolefin",
-    "created_at": "2026-06-22T01:09:11.874Z"
+    "created_at": "2026-07-15T00:48:30.714Z"
   },
   "payload": {
     "equipment_classes": [
@@ -131,6 +131,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "poly_raw_rm_poly_c2_amount",
+            "field_name": "聚合级乙烯用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "poly_rm_ethylene_purity",
             "field_name": "乙烯纯度",
             "unit": "%",
@@ -146,6 +153,13 @@
         "description": "密度调节共聚单体",
         "sort_order": 2,
         "metrics": [
+          {
+            "field_code": "poly_raw_rm_poly_comon_amount",
+            "field_name": "共单体(1-丁烯/1-己烯)用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
           {
             "field_code": "poly_rm_comonomer_purity",
             "field_name": "共单体纯度",
@@ -164,6 +178,12 @@
         "description": "LLDPE/HDPE 粒料产品",
         "sort_order": 1,
         "metrics": [
+          {
+            "field_code": "poly_product_prod_poly_pe_amount",
+            "field_name": "聚乙烯粒料产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "poly_prod_mi",
             "field_name": "熔融指数",
@@ -350,6 +370,78 @@
         "safe_range_min": -5,
         "safe_range_max": 5,
         "description": "产品色泽/黄度指数"
+      },
+      {
+        "field_code": "poly_raw_rm_poly_c2_amount",
+        "field_name": "聚合级乙烯用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "poly_raw_rm_poly_comon_amount",
+        "field_name": "共单体(1-丁烯/1-己烯)用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "poly_product_prod_poly_pe_amount",
+        "field_name": "聚乙烯粒料产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "poly_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "poly_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "poly_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -442,6 +534,42 @@
         "field_category": "product",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "poly_raw_rm_poly_c2_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "poly_raw_rm_poly_comon_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "poly_product_prod_poly_pe_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "poly_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "poly_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "poly_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1050,7 +1178,129 @@
         "sort_order": 4,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "polyolefin__raw_rm_poly_c2",
+          "item_type": "raw",
+          "name": "聚合级乙烯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "polyolefin__raw_rm_poly_comon",
+          "item_type": "raw",
+          "name": "共单体(1-丁烯/1-己烯)",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "polyolefin__product_prod_poly_pe",
+          "item_type": "product",
+          "name": "聚乙烯粒料",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "polyolefin__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "polyolefin__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "polyolefin__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "poly_raw_rm_poly_c2_amount",
+          "item_code": "polyolefin__raw_rm_poly_c2",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "poly_raw_rm_poly_comon_amount",
+          "item_code": "polyolefin__raw_rm_poly_comon",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "poly_product_prod_poly_pe_amount",
+          "item_code": "polyolefin__product_prod_poly_pe",
+          "link_role": "output"
+        },
+        {
+          "field_code": "poly_energy_electricity_amount",
+          "item_code": "polyolefin__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "poly_energy_steam_amount",
+          "item_code": "polyolefin__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "poly_energy_fuel_gas_amount",
+          "item_code": "polyolefin__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "poly_reactor_temp",
+        "poly_reactor_pressure",
+        "poly_ethylene_conc",
+        "poly_h2_c2_ratio",
+        "poly_comonomer_ratio",
+        "poly_catalyst_activity"
+      ]
+    }
   },
-  "sha256": "27779a59fbe269eda4c0c557fd6d4c582dda75deee6aced64a26e2b83dd8f947"
+  "sha256": "bedad844afdd76904dc566381d69962888b6448f766cf425fa86729d88dee385"
 }

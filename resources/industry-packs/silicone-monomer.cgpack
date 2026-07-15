@@ -3,11 +3,11 @@
     "pack_id": "builtin-silicone-monomer",
     "pack_name": "有机硅单体合成标准装置（预制模板）",
     "industry": "silicone_monomer",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "silicone_monomer",
-    "created_at": "2026-06-22T01:09:11.877Z"
+    "created_at": "2026-07-15T00:48:30.716Z"
   },
   "payload": {
     "equipment_classes": [
@@ -131,6 +131,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "si_raw_rm_si_powder_amount",
+            "field_name": "工业硅粉用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "si_rm_si_purity",
             "field_name": "硅粉纯度",
             "unit": "%",
@@ -153,6 +160,13 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "si_raw_rm_si_mecl_amount",
+            "field_name": "氯甲烷用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "si_rm_mecl_purity",
             "field_name": "纯度",
             "unit": "%",
@@ -171,6 +185,12 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "si_product_prod_si_m2_amount",
+            "field_name": "二甲基二氯硅烷 M2产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "si_prod_m2_purity",
             "field_name": "M2 纯度",
             "unit": "%",
@@ -187,6 +207,12 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "si_product_prod_si_m1_amount",
+            "field_name": "甲基三氯硅烷 M1产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "si_prod_m1_content",
             "field_name": "M1 含量",
             "unit": "%",
@@ -202,6 +228,12 @@
         "description": "M3 副产物（封端剂）",
         "sort_order": 3,
         "metrics": [
+          {
+            "field_code": "si_product_prod_si_m3_amount",
+            "field_name": "三甲基氯硅烷 M3产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "si_prod_m3_content",
             "field_name": "M3 含量",
@@ -354,6 +386,102 @@
         "safe_range_min": 1,
         "safe_range_max": 5,
         "description": "M3 副产物含量"
+      },
+      {
+        "field_code": "si_raw_rm_si_powder_amount",
+        "field_name": "工业硅粉用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "si_raw_rm_si_mecl_amount",
+        "field_name": "氯甲烷用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "si_product_prod_si_m2_amount",
+        "field_name": "二甲基二氯硅烷 M2产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "si_product_prod_si_m1_amount",
+        "field_name": "甲基三氯硅烷 M1产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "si_product_prod_si_m3_amount",
+        "field_name": "三甲基氯硅烷 M3产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "si_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "si_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "si_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -434,6 +562,54 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "si_raw_rm_si_powder_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_raw_rm_si_mecl_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_product_prod_si_m2_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_product_prod_si_m1_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_product_prod_si_m3_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "si_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1016,7 +1192,153 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "silicone_monomer__raw_rm_si_powder",
+          "item_type": "raw",
+          "name": "工业硅粉",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__raw_rm_si_mecl",
+          "item_type": "raw",
+          "name": "氯甲烷",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__product_prod_si_m2",
+          "item_type": "product",
+          "name": "二甲基二氯硅烷 M2",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__product_prod_si_m1",
+          "item_type": "product",
+          "name": "甲基三氯硅烷 M1",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__product_prod_si_m3",
+          "item_type": "product",
+          "name": "三甲基氯硅烷 M3",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "silicone_monomer__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "si_raw_rm_si_powder_amount",
+          "item_code": "silicone_monomer__raw_rm_si_powder",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "si_raw_rm_si_mecl_amount",
+          "item_code": "silicone_monomer__raw_rm_si_mecl",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "si_product_prod_si_m2_amount",
+          "item_code": "silicone_monomer__product_prod_si_m2",
+          "link_role": "output"
+        },
+        {
+          "field_code": "si_product_prod_si_m1_amount",
+          "item_code": "silicone_monomer__product_prod_si_m1",
+          "link_role": "output"
+        },
+        {
+          "field_code": "si_product_prod_si_m3_amount",
+          "item_code": "silicone_monomer__product_prod_si_m3",
+          "link_role": "output"
+        },
+        {
+          "field_code": "si_energy_electricity_amount",
+          "item_code": "silicone_monomer__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "si_energy_steam_amount",
+          "item_code": "silicone_monomer__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "si_energy_fuel_gas_amount",
+          "item_code": "silicone_monomer__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "si_reactor_temp",
+        "si_si_conversion",
+        "si_cu_catalyst_content",
+        "si_reactor_pressure",
+        "si_mcs_selectivity",
+        "si_gas_velocity"
+      ]
+    }
   },
-  "sha256": "ac54183b291bc66af94024f9a79a312e365c7e993982e50eac1d215ac6abfea8"
+  "sha256": "05d614617b0c08c2d1a5b8f061ab57eac87749be2a780213d930dd53bbc10a5e"
 }

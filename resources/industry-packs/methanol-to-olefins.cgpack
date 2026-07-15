@@ -3,11 +3,11 @@
     "pack_id": "builtin-mto",
     "pack_name": "甲醇制烯烃 MTO 标准装置（预制模板）",
     "industry": "methanol_to_olefins",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "mto",
-    "created_at": "2026-06-22T01:09:11.859Z"
+    "created_at": "2026-07-15T00:48:30.708Z"
   },
   "payload": {
     "equipment_classes": [
@@ -116,6 +116,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "mto_raw_rm_mto_methanol_amount",
+            "field_name": "甲醇用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "mto_rm_methanol_purity",
             "field_name": "甲醇纯度",
             "unit": "%",
@@ -140,6 +147,12 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "mto_product_prod_mto_ethylene_amount",
+            "field_name": "乙烯产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "mto_prod_ethylene_purity",
             "field_name": "乙烯纯度",
             "unit": "%",
@@ -155,6 +168,12 @@
         "description": "聚合级丙烯",
         "sort_order": 2,
         "metrics": [
+          {
+            "field_code": "mto_product_prod_mto_propylene_amount",
+            "field_name": "丙烯产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "mto_prod_propylene_purity",
             "field_name": "丙烯纯度",
@@ -362,6 +381,78 @@
         "safe_range_min": 0,
         "safe_range_max": 50,
         "description": "混合 C4 副产产量"
+      },
+      {
+        "field_code": "mto_raw_rm_mto_methanol_amount",
+        "field_name": "甲醇用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "mto_product_prod_mto_ethylene_amount",
+        "field_name": "乙烯产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "mto_product_prod_mto_propylene_amount",
+        "field_name": "丙烯产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "mto_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "mto_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "mto_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -472,6 +563,42 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "mto_raw_rm_mto_methanol_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "mto_product_prod_mto_ethylene_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "mto_product_prod_mto_propylene_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "mto_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "mto_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "mto_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1139,7 +1266,129 @@
         "sort_order": 2,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "mto__raw_rm_mto_methanol",
+          "item_type": "raw",
+          "name": "甲醇",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "mto__product_prod_mto_ethylene",
+          "item_type": "product",
+          "name": "乙烯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "mto__product_prod_mto_propylene",
+          "item_type": "product",
+          "name": "丙烯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "mto__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "mto__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "mto__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "mto_raw_rm_mto_methanol_amount",
+          "item_code": "mto__raw_rm_mto_methanol",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "mto_product_prod_mto_ethylene_amount",
+          "item_code": "mto__product_prod_mto_ethylene",
+          "link_role": "output"
+        },
+        {
+          "field_code": "mto_product_prod_mto_propylene_amount",
+          "item_code": "mto__product_prod_mto_propylene",
+          "link_role": "output"
+        },
+        {
+          "field_code": "mto_energy_electricity_amount",
+          "item_code": "mto__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "mto_energy_steam_amount",
+          "item_code": "mto__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "mto_energy_fuel_gas_amount",
+          "item_code": "mto__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "mto_reactor_temp",
+        "mto_methanol_conversion",
+        "mto_regen_temp",
+        "mto_c2_selectivity",
+        "mto_c3_selectivity",
+        "mto_reactor_pressure"
+      ]
+    }
   },
-  "sha256": "e84ca39e24be7159d4848eeb45dbed9e3ef98d633bef10fe55446d0eb983aba4"
+  "sha256": "34442a15832384210a626955d597ea9a5abed2dfb16f23c9cf8175ad8d0266ae"
 }

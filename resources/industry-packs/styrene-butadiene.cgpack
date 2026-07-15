@@ -3,11 +3,11 @@
     "pack_id": "builtin-styrene-butadiene",
     "pack_name": "苯乙烯/丁二烯抽提标准装置（预制模板）",
     "industry": "styrene_butadiene",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "styrene_butadiene",
-    "created_at": "2026-06-22T01:09:11.879Z"
+    "created_at": "2026-07-15T00:48:30.717Z"
   },
   "payload": {
     "equipment_classes": [
@@ -118,6 +118,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "sbx_raw_rm_sbx_eb_amount",
+            "field_name": "乙苯用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "sbx_rm_eb_purity",
             "field_name": "乙苯纯度",
             "unit": "%",
@@ -133,6 +140,13 @@
         "description": "含丁二烯的裂解 C4",
         "sort_order": 2,
         "metrics": [
+          {
+            "field_code": "sbx_raw_rm_sbx_c4_amount",
+            "field_name": "裂解 C4 馏分用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
           {
             "field_code": "sbx_rm_bd_c4_content",
             "field_name": "丁二烯含量",
@@ -152,6 +166,12 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "sbx_product_prod_sbx_sm_amount",
+            "field_name": "苯乙烯单体 SM产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "sbx_prod_sm_purity",
             "field_name": "纯度",
             "unit": "%",
@@ -168,6 +188,12 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "sbx_product_prod_sbx_bd_amount",
+            "field_name": "丁二烯 BD产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "sbx_prod_bd_purity",
             "field_name": "纯度",
             "unit": "%",
@@ -183,6 +209,12 @@
         "description": "脱氢副产甲苯",
         "sort_order": 3,
         "metrics": [
+          {
+            "field_code": "sbx_product_prod_sbx_tol_amount",
+            "field_name": "副产甲苯产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "sbx_prod_toluene_byprod",
             "field_name": "甲苯含量",
@@ -324,6 +356,102 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "脱氢副产甲苯含量"
+      },
+      {
+        "field_code": "sbx_raw_rm_sbx_eb_amount",
+        "field_name": "乙苯用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "sbx_raw_rm_sbx_c4_amount",
+        "field_name": "裂解 C4 馏分用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "sbx_product_prod_sbx_sm_amount",
+        "field_name": "苯乙烯单体 SM产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "sbx_product_prod_sbx_bd_amount",
+        "field_name": "丁二烯 BD产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "sbx_product_prod_sbx_tol_amount",
+        "field_name": "副产甲苯产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "sbx_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "sbx_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "sbx_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -398,6 +526,54 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "sbx_raw_rm_sbx_eb_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_raw_rm_sbx_c4_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_product_prod_sbx_sm_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_product_prod_sbx_bd_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_product_prod_sbx_tol_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "sbx_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -996,7 +1172,153 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "styrene_butadiene__raw_rm_sbx_eb",
+          "item_type": "raw",
+          "name": "乙苯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__raw_rm_sbx_c4",
+          "item_type": "raw",
+          "name": "裂解 C4 馏分",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__product_prod_sbx_sm",
+          "item_type": "product",
+          "name": "苯乙烯单体 SM",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__product_prod_sbx_bd",
+          "item_type": "product",
+          "name": "丁二烯 BD",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__product_prod_sbx_tol",
+          "item_type": "product",
+          "name": "副产甲苯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "styrene_butadiene__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "sbx_raw_rm_sbx_eb_amount",
+          "item_code": "styrene_butadiene__raw_rm_sbx_eb",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "sbx_raw_rm_sbx_c4_amount",
+          "item_code": "styrene_butadiene__raw_rm_sbx_c4",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "sbx_product_prod_sbx_sm_amount",
+          "item_code": "styrene_butadiene__product_prod_sbx_sm",
+          "link_role": "output"
+        },
+        {
+          "field_code": "sbx_product_prod_sbx_bd_amount",
+          "item_code": "styrene_butadiene__product_prod_sbx_bd",
+          "link_role": "output"
+        },
+        {
+          "field_code": "sbx_product_prod_sbx_tol_amount",
+          "item_code": "styrene_butadiene__product_prod_sbx_tol",
+          "link_role": "output"
+        },
+        {
+          "field_code": "sbx_energy_electricity_amount",
+          "item_code": "styrene_butadiene__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "sbx_energy_steam_amount",
+          "item_code": "styrene_butadiene__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "sbx_energy_fuel_gas_amount",
+          "item_code": "styrene_butadiene__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "sbx_eb_dehydro_temp",
+        "sbx_steam_eb_ratio",
+        "sbx_eb_conversion",
+        "sbx_sm_selectivity",
+        "sbx_eb_dehydro_pressure",
+        "sbx_sm_distill_vac"
+      ]
+    }
   },
-  "sha256": "a692a4475a6e748a23b8e9ace1118b6c7c9f9d51d3c381bc189e38927730f851"
+  "sha256": "36f2891e4832f6e8e72df15c3ce6441eca0cb843bed6f8e3605e6a11f49a353d"
 }

@@ -172,7 +172,7 @@ export interface ImportResult { ok: boolean; sections: Record<string, SectionSta
 const SETTING_UNIT_ENUMS = 'pack_unit_enums';
 const SETTING_BASELINE_FORMULAS = 'pack_baseline_formulas';
 const SETTING_LAG_DEFAULTS = 'pack_lag_defaults';
-// D2：放大模板段无专属表，存 app_settings JSON（forward-compat，仿 baseline_formulas）
+// 旧 D2 全局模板键：I1 之后不再写入；仅在单工艺旧库导入老包时保守迁移。
 const SETTING_SCALEUP_TEMPLATE = 'pack_scaleup_template';
 // B4：领域提示词块已从全局键迁移到 process_defs.prompt_domain_block（按工艺隔离），
 // 全局键 'pack_prompt_domain_block' 废弃（仅 seedProcessDefs 迁移时读取一次）。
@@ -227,6 +227,93 @@ function getSetting(db: Database.Database, key: string): string | null {
     const row = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key = ?').get(key) as { setting_value: string } | undefined;
     return row ? row.setting_value : null;
   } catch { return null; }
+}
+
+function hasProcessScaleupTemplateTable(db: Database.Database): boolean {
+  try {
+    return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='process_pack_scaleup_templates'").get();
+  } catch { return false; }
+}
+
+function isUsableScaleupTemplate(value: unknown): value is PackScaleupTemplate {
+  if (!value || typeof value !== 'object') return false;
+  const template = value as PackScaleupTemplate;
+  return !!((Array.isArray(template.levels) && template.levels.length) ||
+    (Array.isArray(template.suggested_fields) && template.suggested_fields.length));
+}
+
+function scaleupTemplateHash(template: PackScaleupTemplate): string {
+  return crypto.createHash('sha256').update(JSON.stringify(template)).digest('hex');
+}
+
+/**
+ * I1：模板必须随 process_code + pack_id 隔离。旧实现放在全局 app_settings，
+ * 多工艺导入会后写覆盖前写；这里不再写旧键。
+ */
+function upsertProcessScaleupTemplate(
+  db: Database.Database,
+  processCode: string,
+  packId: string,
+  sourceVersion: string | undefined,
+  template: PackScaleupTemplate,
+  strategy: ConflictStrategy,
+  onlyIfEmpty: boolean,
+): 'inserted' | 'overwritten' | 'skipped' {
+  if (!hasProcessScaleupTemplateTable(db)) return 'skipped';
+  const exists = db.prepare(
+    'SELECT 1 FROM process_pack_scaleup_templates WHERE process_code=? AND pack_id=?'
+  ).get(processCode, packId);
+  if (exists) {
+    if (onlyIfEmpty || strategy !== 'overwrite') return 'skipped';
+    db.prepare(`UPDATE process_pack_scaleup_templates
+                   SET template_json=?, template_sha256=?, source_version=?, updated_at=datetime('now')
+                 WHERE process_code=? AND pack_id=?`)
+      .run(JSON.stringify(template), scaleupTemplateHash(template), sourceVersion ?? null, processCode, packId);
+    return 'overwritten';
+  }
+  db.prepare(`INSERT INTO process_pack_scaleup_templates
+                (process_code, pack_id, template_json, template_sha256, source_version)
+              VALUES (?, ?, ?, ?, ?)`)
+    .run(processCode, packId, JSON.stringify(template), scaleupTemplateHash(template), sourceVersion ?? null);
+  return 'inserted';
+}
+
+/**
+ * 兼容旧 D2 全局键，但只在库中恰有一个工艺时迁移，避免把来源不明的旧模板误绑到新工艺。
+ */
+function migrateSingleProcessLegacyScaleupTemplate(
+  db: Database.Database,
+  processCode: string,
+  packId: string,
+  sourceVersion: string | undefined,
+): 'inserted' | 'skipped' {
+  if (!hasProcessScaleupTemplateTable(db)) return 'skipped';
+  const processes = db.prepare('SELECT process_code FROM process_defs ORDER BY process_code').all() as Array<{ process_code: string }>;
+  if (processes.length !== 1 || processes[0].process_code !== processCode) return 'skipped';
+  const legacy = getSetting(db, SETTING_SCALEUP_TEMPLATE);
+  if (!legacy) return 'skipped';
+  const template = safeJson<PackScaleupTemplate | null>(legacy, null);
+  if (!isUsableScaleupTemplate(template)) return 'skipped';
+  return upsertProcessScaleupTemplate(db, processCode, packId, sourceVersion, template, 'skip', true) === 'inserted'
+    ? 'inserted'
+    : 'skipped';
+}
+
+function readProcessScaleupTemplate(
+  db: Database.Database,
+  processCode: string,
+  preferredPackId?: string,
+): PackScaleupTemplate | undefined {
+  if (!hasProcessScaleupTemplateTable(db)) return undefined;
+  try {
+    const row = preferredPackId
+      ? db.prepare(`SELECT template_json FROM process_pack_scaleup_templates
+                      WHERE process_code=? AND pack_id=?`).get(processCode, preferredPackId) as { template_json: string } | undefined
+      : db.prepare(`SELECT template_json FROM process_pack_scaleup_templates
+                      WHERE process_code=? ORDER BY updated_at DESC, pack_id DESC LIMIT 1`).get(processCode) as { template_json: string } | undefined;
+    const template = row ? safeJson<PackScaleupTemplate | null>(row.template_json, null) : null;
+    return isUsableScaleupTemplate(template) ? template : undefined;
+  } catch { return undefined; }
 }
 
 function tableCount(db: Database.Database, table: string): number {
@@ -725,16 +812,20 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
       }
     }
 
-    // —— D2：放大模板段（无专属表，存 app_settings JSON；forward-compat 供后续"套用模板"）——
-    if (p.scaleup_template && typeof p.scaleup_template === 'object'
-        && ((p.scaleup_template.levels && p.scaleup_template.levels.length) || (p.scaleup_template.suggested_fields && p.scaleup_template.suggested_fields.length))) {
+    // —— I1：放大模板段按 process_code + pack_id 持久化；绝不再写全局 app_settings。——
+    const scaleupProcessCode = pack.manifest.process_code;
+    if (isUsableScaleupTemplate(p.scaleup_template) && scaleupProcessCode && packId) {
       const s = stat('scaleup_template');
-      if (onlyIfEmpty && getSetting(db, SETTING_SCALEUP_TEMPLATE) != null) {
-        s.skipped++;
-      } else {
-        setSetting(db, SETTING_SCALEUP_TEMPLATE, JSON.stringify(p.scaleup_template));
-        s.inserted++;
-      }
+      const result = upsertProcessScaleupTemplate(
+        db, scaleupProcessCode, packId, pack.manifest.version, p.scaleup_template, strategy, onlyIfEmpty
+      );
+      s[result]++;
+    } else if (scaleupProcessCode && packId) {
+      // 老包没有 scaleup_template 时，仅对单工艺旧库保守迁移旧全局模板。
+      const migrated = migrateSingleProcessLegacyScaleupTemplate(
+        db, scaleupProcessCode, packId, pack.manifest.version
+      );
+      if (migrated === 'inserted') stat('scaleup_template').inserted++;
     }
   });
 
@@ -858,18 +949,19 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
       }
     : undefined;
 
-  // ── D2：放大模板段（仅按工艺导出；level→规模基准 + 经济关联字段作建议跟踪字段）──
-  const scaleupLevels: PackScaleupLevelTpl[] = pc
+  // ── I1：优先导出目标工艺已持久化的包模板；旧库没有模板记录时才兼容回退项目档案。──
+  const persistedScaleupTemplate = pc ? readProcessScaleupTemplate(db, pc, manifest.pack_id) : undefined;
+  const scaleupLevels: PackScaleupLevelTpl[] = (!persistedScaleupTemplate && pc)
     ? q<any>("SELECT level, scale_basis_json FROM scaleup_levels WHERE process_code=? GROUP BY level ORDER BY CASE level WHEN 'lab' THEN 1 WHEN 'pilot' THEN 2 WHEN 'prod' THEN 3 ELSE 9 END", pc)
         .map(r => ({ level: r.level, scale_basis_json: r.scale_basis_json ?? null }))
     : [];
   const suggestedFields = econFieldLinks.map(l => l.field_code);
-  const scaleup_template: PackScaleupTemplate | undefined = (pc && (scaleupLevels.length || suggestedFields.length))
+  const scaleup_template: PackScaleupTemplate | undefined = persistedScaleupTemplate || (pc && (scaleupLevels.length || suggestedFields.length)
     ? {
         levels: scaleupLevels.length ? scaleupLevels : undefined,
         suggested_fields: suggestedFields.length ? suggestedFields : undefined,
       }
-    : undefined;
+    : undefined);
 
   const payload: PackPayload = {
     equipment_classes, area_defs, stage_defs, field_dictionary, field_classification,

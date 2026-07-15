@@ -3,11 +3,11 @@
     "pack_id": "builtin-ethylene",
     "pack_name": "乙烯裂解标准装置（预制模板）",
     "industry": "ethylene_cracking",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "ethylene",
-    "created_at": "2026-06-22T01:09:11.845Z"
+    "created_at": "2026-07-15T00:48:30.701Z"
   },
   "payload": {
     "equipment_classes": [
@@ -197,6 +197,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "ec_raw_rm_ec_naphtha_amount",
+            "field_name": "石脑油用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "ec_rm_naphtha_density",
             "field_name": "石脑油密度",
             "unit": "g/cm³",
@@ -228,6 +235,13 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "ec_raw_rm_ec_steam_amount",
+            "field_name": "稀释蒸汽用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "ec_rm_steam_temp",
             "field_name": "稀释蒸汽温度",
             "unit": "℃",
@@ -247,6 +261,12 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "ec_product_prod_ec_ethylene_amount",
+            "field_name": "乙烯产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "ec_prod_ethylene_purity",
             "field_name": "乙烯纯度",
             "unit": "%",
@@ -263,6 +283,12 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "ec_product_prod_ec_propylene_amount",
+            "field_name": "丙烯产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "ec_prod_propylene_purity",
             "field_name": "丙烯纯度",
             "unit": "%",
@@ -278,6 +304,12 @@
         "description": "急冷塔底裂解汽油（对应图谱 Q-101 → SP-01）",
         "sort_order": 3,
         "metrics": [
+          {
+            "field_code": "ec_product_prod_ec_pygas_amount",
+            "field_name": "裂解汽油产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "ec_prod_pygas_density",
             "field_name": "裂解汽油密度",
@@ -441,6 +473,102 @@
         "safe_range_min": 0.78,
         "safe_range_max": 0.88,
         "description": "急冷塔底裂解汽油密度"
+      },
+      {
+        "field_code": "ec_raw_rm_ec_naphtha_amount",
+        "field_name": "石脑油用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "ec_raw_rm_ec_steam_amount",
+        "field_name": "稀释蒸汽用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "ec_product_prod_ec_ethylene_amount",
+        "field_name": "乙烯产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ec_product_prod_ec_propylene_amount",
+        "field_name": "丙烯产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ec_product_prod_ec_pygas_amount",
+        "field_name": "裂解汽油产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ec_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "ec_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "ec_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -527,6 +655,54 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ec_raw_rm_ec_naphtha_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_raw_rm_ec_steam_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_product_prod_ec_ethylene_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_product_prod_ec_propylene_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_product_prod_ec_pygas_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ec_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1157,7 +1333,153 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "ethylene__raw_rm_ec_naphtha",
+          "item_type": "raw",
+          "name": "石脑油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__raw_rm_ec_steam",
+          "item_type": "raw",
+          "name": "稀释蒸汽",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__product_prod_ec_ethylene",
+          "item_type": "product",
+          "name": "乙烯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__product_prod_ec_propylene",
+          "item_type": "product",
+          "name": "丙烯",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__product_prod_ec_pygas",
+          "item_type": "product",
+          "name": "裂解汽油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "ethylene__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "ec_raw_rm_ec_naphtha_amount",
+          "item_code": "ethylene__raw_rm_ec_naphtha",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ec_raw_rm_ec_steam_amount",
+          "item_code": "ethylene__raw_rm_ec_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ec_product_prod_ec_ethylene_amount",
+          "item_code": "ethylene__product_prod_ec_ethylene",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ec_product_prod_ec_propylene_amount",
+          "item_code": "ethylene__product_prod_ec_propylene",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ec_product_prod_ec_pygas_amount",
+          "item_code": "ethylene__product_prod_ec_pygas",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ec_energy_electricity_amount",
+          "item_code": "ethylene__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ec_energy_steam_amount",
+          "item_code": "ethylene__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ec_energy_fuel_gas_amount",
+          "item_code": "ethylene__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "ec_steam_ratio",
+        "ec_comp_discharge_press",
+        "ec_demethanizer_temp",
+        "ec_col_outlet_temp",
+        "ec_residence_time",
+        "ec_quench_oil_temp"
+      ]
+    }
   },
-  "sha256": "abf9479edb996df19f8b6abee1f3b5a1468e8204ac24eadadd832e6ed450fd51"
+  "sha256": "9d138409a5308e217437e9e35a98b6d207b4f909eb85c8460067f161c5a87294"
 }

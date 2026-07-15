@@ -31,6 +31,8 @@
                               ↓
 波次 G（架构体验）G1 → G2/G3/G4
                               ↓
+波次 I（工艺包固化）I1 → I2 → I3 → I4
+                              ↓
 发布收口          Q1 → Q2
 ```
 
@@ -95,6 +97,19 @@
 | G2 | ✅ Codex | **巨石页面拆分第二刀**：优先拆 scaleup、DOE、process-graph、task-data-editor 的 API adapter/view/state；保持 Vanilla JS 和现有路由 | renderer pages/shared modules | P1 | 5 |
 | G3 | ✅ 2026-07-14 · Codex | **事件委托与 CSP 收紧**：继续移除内联事件/拼接参数；动态内容统一 escapeHtml/gwOnArg；收紧 `unsafe-inline`，补 report hidden window CSP/navigation | renderer/index/report window/design lint | P1 | 4 |
 | G4 | ✅ 2026-07-14 · Codex | **加载与计算性能治理**：页面脚本按路由延迟初始化；重计算移入 worker/ML 侧车；建立大数据 seed、慢查询、DOM 和内存基线 | app/page loaders/services/perf scripts | P2 | 3 |
+
+### 波次 I · 工艺包驱动的经济与推演开箱配置（2026-07-15 追加）
+
+> **目标**：把行业共性知识固化为可分发、可升级的 `.cgpack`，把企业价格、项目实测和人工判断留在本机；干净安装导入工艺包后，用户只需录入 5 个价格即可进入“估算口径”的经济核算与工艺推演。
+>
+> **红线**：`econ_prices` / `econ_price_books`、真实成本/毛利、客户任务/项目/模型和人工专家结论绝不进入行业包；不得伪造行业价格或产率。现有 V5.7 迁移已至 v35，I1 如需迁移从 **v36** 连续追加。
+
+| ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
+|---|---|---|---|---|---:|
+| I1 | ✅ 2026-07-15 · Codex | ⚠ **工艺包经济/推演契约与工艺级持久化**：`economics` 保留条目、字段绑定、公开碳因子和估算口径；`scaleup_template` 从全局 `app_settings` 迁为按 `process_code + pack_id` 隔离的持久结构；导入、导出、改名副本和删除均不串工艺，并提供旧全局模板兼容迁移 | `industry-pack-service` / v36 / pack IPC / 定向测试 | P0 | 3 |
+| I2 | ✅ 2026-07-15 · Codex | **19 套预制包补齐开箱模板**：为每包补经济条目/字段绑定、公开碳因子、三级推演模板与建议字段；只固化行业结构、单位和口径，不写真实价格、产率或客户参数；由生成脚本作单一事实来源并校验所有包完整度 | `scripts/build-industry-packs.js` / `resources/industry-packs` / 测试 | P1 | 4 |
+| I3 | ⬜ | **导入即建快速估算骨架**：导入包后按该工艺创建或更新未激活的本地“快速账套（估算）”骨架；经济中心默认只收产品/主原料/电/蒸汽/燃料气 5 价，明确缺口与估算水印，完整账套移入专家模式 | econ service/IPC/page-economics-center/preload/i18n | P1 | 3 |
+| I4 | ⬜ | **包完整度、版本升级与实施可见性**：设置页展示工艺、经济、推演三类就绪度及缺口；包升级采用版本/来源追踪和显式预览，不静默覆盖本厂本地数据；首启向导按就绪度引导下一步 | pack status/import preview/settings/onboarding/tests | P1 | 3 |
 
 ### 波次 Q · 验收与正式版本发布
 

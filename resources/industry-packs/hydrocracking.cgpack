@@ -3,11 +3,11 @@
     "pack_id": "builtin-hydrocracking",
     "pack_name": "加氢裂化标准装置（预制模板）",
     "industry": "hydrocracking",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "hydrocracking",
-    "created_at": "2026-06-22T01:09:11.855Z"
+    "created_at": "2026-07-15T00:48:30.705Z"
   },
   "payload": {
     "equipment_classes": [
@@ -115,6 +115,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "hc_raw_rm_hc_vgo_amount",
+            "field_name": "减压蜡油 VGO用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "hc_rm_vgo_density",
             "field_name": "VGO 密度",
             "unit": "g/cm³",
@@ -141,7 +148,15 @@
         "default_unit": "Nm³",
         "description": "加氢裂化新氢",
         "sort_order": 2,
-        "metrics": []
+        "metrics": [
+          {
+            "field_code": "hc_raw_rm_hc_h2_amount",
+            "field_name": "新氢用量",
+            "unit": "Nm³",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          }
+        ]
       }
     ],
     "product_defs": [
@@ -153,6 +168,12 @@
         "description": "航空煤油",
         "sort_order": 1,
         "metrics": [
+          {
+            "field_code": "hc_product_prod_hc_jet_amount",
+            "field_name": "航空煤油产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "hc_prod_jet_smoke",
             "field_name": "烟点",
@@ -176,6 +197,12 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "hc_product_prod_hc_diesel_amount",
+            "field_name": "柴油产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "hc_prod_diesel_cetane",
             "field_name": "十六烷值",
             "unit": "",
@@ -197,6 +224,12 @@
         "description": "重整原料石脑油",
         "sort_order": 3,
         "metrics": [
+          {
+            "field_code": "hc_product_prod_hc_naphtha_amount",
+            "field_name": "加氢石脑油产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "hc_prod_naphtha_density",
             "field_name": "密度",
@@ -426,6 +459,102 @@
         "safe_range_min": 0.68,
         "safe_range_max": 0.74,
         "description": "加氢裂化石脑油密度"
+      },
+      {
+        "field_code": "hc_raw_rm_hc_vgo_amount",
+        "field_name": "减压蜡油 VGO用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "hc_raw_rm_hc_h2_amount",
+        "field_name": "新氢用量",
+        "unit": "Nm³",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "hc_product_prod_hc_jet_amount",
+        "field_name": "航空煤油产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "hc_product_prod_hc_diesel_amount",
+        "field_name": "柴油产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "hc_product_prod_hc_naphtha_amount",
+        "field_name": "加氢石脑油产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "hc_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "hc_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "hc_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -548,6 +677,54 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "hc_raw_rm_hc_vgo_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_raw_rm_hc_h2_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_product_prod_hc_jet_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_product_prod_hc_diesel_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_product_prod_hc_naphtha_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "hc_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1256,7 +1433,153 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "hydrocracking__raw_rm_hc_vgo",
+          "item_type": "raw",
+          "name": "减压蜡油 VGO",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__raw_rm_hc_h2",
+          "item_type": "raw",
+          "name": "新氢",
+          "default_unit": "Nm³",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__product_prod_hc_jet",
+          "item_type": "product",
+          "name": "航空煤油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__product_prod_hc_diesel",
+          "item_type": "product",
+          "name": "柴油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__product_prod_hc_naphtha",
+          "item_type": "product",
+          "name": "加氢石脑油",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "hydrocracking__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "hc_raw_rm_hc_vgo_amount",
+          "item_code": "hydrocracking__raw_rm_hc_vgo",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "hc_raw_rm_hc_h2_amount",
+          "item_code": "hydrocracking__raw_rm_hc_h2",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "hc_product_prod_hc_jet_amount",
+          "item_code": "hydrocracking__product_prod_hc_jet",
+          "link_role": "output"
+        },
+        {
+          "field_code": "hc_product_prod_hc_diesel_amount",
+          "item_code": "hydrocracking__product_prod_hc_diesel",
+          "link_role": "output"
+        },
+        {
+          "field_code": "hc_product_prod_hc_naphtha_amount",
+          "item_code": "hydrocracking__product_prod_hc_naphtha",
+          "link_role": "output"
+        },
+        {
+          "field_code": "hc_energy_electricity_amount",
+          "item_code": "hydrocracking__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "hc_energy_steam_amount",
+          "item_code": "hydrocracking__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "hc_energy_fuel_gas_amount",
+          "item_code": "hydrocracking__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "hc_reactor_temp",
+        "hc_reactor_pressure",
+        "hc_h2_partial_press",
+        "hc_conversion",
+        "hc_delta_t_bed",
+        "hc_lhsv"
+      ]
+    }
   },
-  "sha256": "3f488bfe272b97bfd59bcd77e2f0e3739d6f883c3446c7fc198fa657e311e67f"
+  "sha256": "717fd66b407eafe678d142409b1ce2c8c03c0032f2676a9d374cb19928cc98d6"
 }

@@ -3,11 +3,11 @@
     "pack_id": "builtin-pta",
     "pack_name": "PTA 氧化标准装置（预制模板）",
     "industry": "pta_oxidation",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "pta",
-    "created_at": "2026-06-22T01:09:11.868Z"
+    "created_at": "2026-07-15T00:48:30.711Z"
   },
   "payload": {
     "equipment_classes": [
@@ -111,6 +111,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "pta_raw_rm_pta_px_amount",
+            "field_name": "对二甲苯 PX用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "pta_rm_px_purity",
             "field_name": "PX 纯度",
             "unit": "%",
@@ -126,6 +133,13 @@
         "description": "氧化反应溶剂醋酸",
         "sort_order": 2,
         "metrics": [
+          {
+            "field_code": "pta_raw_rm_pta_hac_amount",
+            "field_name": "醋酸用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
           {
             "field_code": "pta_rm_hac_purity",
             "field_name": "醋酸纯度",
@@ -144,6 +158,12 @@
         "description": "聚酯级 PTA 成品",
         "sort_order": 1,
         "metrics": [
+          {
+            "field_code": "pta_product_prod_pta_pta_amount",
+            "field_name": "精对苯二甲酸 PTA产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "pta_prod_4cba",
             "field_name": "4-CBA 含量",
@@ -379,6 +399,78 @@
         "safe_range_min": 95,
         "safe_range_max": 98,
         "description": "粗对苯二甲酸（CTA）氧化收率"
+      },
+      {
+        "field_code": "pta_raw_rm_pta_px_amount",
+        "field_name": "对二甲苯 PX用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "pta_raw_rm_pta_hac_amount",
+        "field_name": "醋酸用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "pta_product_prod_pta_pta_amount",
+        "field_name": "精对苯二甲酸 PTA产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "pta_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "pta_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "pta_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -501,6 +593,42 @@
         "field_category": "intermediate",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "pta_raw_rm_pta_px_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "pta_raw_rm_pta_hac_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "pta_product_prod_pta_pta_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "pta_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "pta_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "pta_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1153,7 +1281,129 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "pta__raw_rm_pta_px",
+          "item_type": "raw",
+          "name": "对二甲苯 PX",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "pta__raw_rm_pta_hac",
+          "item_type": "raw",
+          "name": "醋酸",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "pta__product_prod_pta_pta",
+          "item_type": "product",
+          "name": "精对苯二甲酸 PTA",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "pta__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "pta__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "pta__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "pta_raw_rm_pta_px_amount",
+          "item_code": "pta__raw_rm_pta_px",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "pta_raw_rm_pta_hac_amount",
+          "item_code": "pta__raw_rm_pta_hac",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "pta_product_prod_pta_pta_amount",
+          "item_code": "pta__product_prod_pta_pta",
+          "link_role": "output"
+        },
+        {
+          "field_code": "pta_energy_electricity_amount",
+          "item_code": "pta__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "pta_energy_steam_amount",
+          "item_code": "pta__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "pta_energy_fuel_gas_amount",
+          "item_code": "pta__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "pta_oxi_temp",
+        "pta_oxi_pressure",
+        "pta_hyd_temp",
+        "pta_hyd_pressure",
+        "pta_px_conversion",
+        "pta_o2_content"
+      ]
+    }
   },
-  "sha256": "43f9870a996abdc20c99b06b5109cdc8c40d0a2998ded550b987f7150577265a"
+  "sha256": "ce0a344672c7a07713949cd611aee6238a14e3c42a756766407c1742f8cfef95"
 }

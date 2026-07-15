@@ -3,11 +3,11 @@
     "pack_id": "builtin-chlor-alkali",
     "pack_name": "氯碱工艺标准装置（预制模板）",
     "industry": "chlor_alkali",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "created_by": "CogniGraph 预制",
     "schema_version": 1,
     "process_code": "chlor_alkali",
-    "created_at": "2026-06-22T01:09:11.870Z"
+    "created_at": "2026-07-15T00:48:30.713Z"
   },
   "payload": {
     "equipment_classes": [
@@ -164,6 +164,13 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "ca_raw_rm_ca_salt_amount",
+            "field_name": "精制食盐用量",
+            "unit": "t",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "ca_rm_nacl_purity",
             "field_name": "纯度",
             "unit": "%",
@@ -186,6 +193,13 @@
         "sort_order": 2,
         "metrics": [
           {
+            "field_code": "ca_raw_rm_ca_power_amount",
+            "field_name": "直流电用量",
+            "unit": "kWh",
+            "sort_order": 0,
+            "description": "经济核算基础量"
+          },
+          {
             "field_code": "ca_rm_power_dc",
             "field_name": "直流电耗",
             "unit": "kWh/tNaOH",
@@ -204,6 +218,12 @@
         "sort_order": 1,
         "metrics": [
           {
+            "field_code": "ca_product_prod_ca_naoh_amount",
+            "field_name": "液碱（32%/50%）产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "ca_prod_naoh_purity",
             "field_name": "液碱浓度",
             "unit": "%",
@@ -219,6 +239,12 @@
         "description": "氯气产品",
         "sort_order": 2,
         "metrics": [
+          {
+            "field_code": "ca_product_prod_ca_cl2_amount",
+            "field_name": "液氯/氯气产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
           {
             "field_code": "ca_prod_cl2_purity",
             "field_name": "氯气纯度",
@@ -236,6 +262,12 @@
         "sort_order": 3,
         "metrics": [
           {
+            "field_code": "ca_product_prod_ca_hcl_amount",
+            "field_name": "盐酸产出量",
+            "unit": "t",
+            "sort_order": 0
+          },
+          {
             "field_code": "ca_prod_hcl_conc",
             "field_name": "盐酸浓度",
             "unit": "%",
@@ -251,6 +283,12 @@
         "description": "电解副产氢气",
         "sort_order": 4,
         "metrics": [
+          {
+            "field_code": "ca_product_prod_ca_h2_amount",
+            "field_name": "副产氢气产出量",
+            "unit": "Nm³",
+            "sort_order": 0
+          },
           {
             "field_code": "ca_prod_h2_purity",
             "field_name": "氢气纯度",
@@ -425,6 +463,114 @@
         "safe_range_min": 30,
         "safe_range_max": 36,
         "description": "合成盐酸浓度"
+      },
+      {
+        "field_code": "ca_raw_rm_ca_salt_amount",
+        "field_name": "精制食盐用量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "ca_raw_rm_ca_power_amount",
+        "field_name": "直流电用量",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "raw_material",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。"
+      },
+      {
+        "field_code": "ca_product_prod_ca_naoh_amount",
+        "field_name": "液碱（32%/50%）产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ca_product_prod_ca_cl2_amount",
+        "field_name": "液氯/氯气产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ca_product_prod_ca_hcl_amount",
+        "field_name": "盐酸产出量",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ca_product_prod_ca_h2_amount",
+        "field_name": "副产氢气产出量",
+        "unit": "Nm³",
+        "data_type": "number",
+        "field_category": "product",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。"
+      },
+      {
+        "field_code": "ca_energy_electricity_amount",
+        "field_name": "电力消耗",
+        "unit": "kWh",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "ca_energy_steam_amount",
+        "field_name": "蒸汽消耗",
+        "unit": "t",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
+      },
+      {
+        "field_code": "ca_energy_fuel_gas_amount",
+        "field_name": "燃料气消耗",
+        "unit": "Nm3",
+        "data_type": "number",
+        "field_category": "process",
+        "standard_field_type": null,
+        "sensitivity_level": "medium",
+        "safe_range_min": null,
+        "safe_range_max": null,
+        "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。"
       }
     ],
     "field_classification": [
@@ -517,6 +663,60 @@
         "field_category": "product",
         "classification": "B",
         "notes": "检验/质量指标——可脱敏外发"
+      },
+      {
+        "field_code": "ca_raw_rm_ca_salt_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_raw_rm_ca_power_amount",
+        "field_category": "raw_material",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_product_prod_ca_naoh_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_product_prod_ca_cl2_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_product_prod_ca_hcl_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_product_prod_ca_h2_amount",
+        "field_category": "product",
+        "classification": "B",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_energy_electricity_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_energy_steam_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
+      },
+      {
+        "field_code": "ca_energy_fuel_gas_amount",
+        "field_category": "process",
+        "classification": "A",
+        "notes": "行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入"
       }
     ],
     "industrial_limits": [
@@ -1196,7 +1396,165 @@
         "sort_order": 1,
         "is_external_send": 1
       }
-    ]
+    ],
+    "economics": {
+      "items": [
+        {
+          "item_code": "chlor_alkali__raw_rm_ca_salt",
+          "item_type": "raw",
+          "name": "精制食盐",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__raw_rm_ca_power",
+          "item_type": "raw",
+          "name": "直流电",
+          "default_unit": "kWh",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__product_prod_ca_naoh",
+          "item_type": "product",
+          "name": "液碱（32%/50%）",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__product_prod_ca_cl2",
+          "item_type": "product",
+          "name": "液氯/氯气",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__product_prod_ca_hcl",
+          "item_type": "product",
+          "name": "盐酸",
+          "default_unit": "t",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__product_prod_ca_h2",
+          "item_type": "product",
+          "name": "副产氢气",
+          "default_unit": "Nm³",
+          "note": "行业包仅定义条目和单位；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__energy_electricity",
+          "item_type": "energy",
+          "name": "电力消耗",
+          "default_unit": "kWh",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__energy_steam",
+          "item_type": "energy",
+          "name": "蒸汽消耗",
+          "default_unit": "t",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        },
+        {
+          "item_code": "chlor_alkali__energy_fuel_gas",
+          "item_type": "energy",
+          "name": "燃料气消耗",
+          "default_unit": "Nm3",
+          "note": "行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。"
+        }
+      ],
+      "field_links": [
+        {
+          "field_code": "ca_raw_rm_ca_salt_amount",
+          "item_code": "chlor_alkali__raw_rm_ca_salt",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ca_raw_rm_ca_power_amount",
+          "item_code": "chlor_alkali__raw_rm_ca_power",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ca_product_prod_ca_naoh_amount",
+          "item_code": "chlor_alkali__product_prod_ca_naoh",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ca_product_prod_ca_cl2_amount",
+          "item_code": "chlor_alkali__product_prod_ca_cl2",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ca_product_prod_ca_hcl_amount",
+          "item_code": "chlor_alkali__product_prod_ca_hcl",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ca_product_prod_ca_h2_amount",
+          "item_code": "chlor_alkali__product_prod_ca_h2",
+          "link_role": "output"
+        },
+        {
+          "field_code": "ca_energy_electricity_amount",
+          "item_code": "chlor_alkali__energy_electricity",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ca_energy_steam_amount",
+          "item_code": "chlor_alkali__energy_steam",
+          "link_role": "consume"
+        },
+        {
+          "field_code": "ca_energy_fuel_gas_amount",
+          "item_code": "chlor_alkali__energy_fuel_gas",
+          "link_role": "consume"
+        }
+      ],
+      "carbon_factors": [
+        {
+          "energy_type": "electricity",
+          "factor_kgco2_per_unit": 0.5366,
+          "unit": "kWh",
+          "source": "国标公开参考；正式核算按本厂地区/交易边界维护"
+        },
+        {
+          "energy_type": "steam",
+          "factor_kgco2_per_unit": 303.6,
+          "unit": "t",
+          "source": "国标公开参考；正式核算按本厂热源边界维护"
+        },
+        {
+          "energy_type": "fuel_gas",
+          "factor_kgco2_per_unit": 2.184,
+          "unit": "Nm3",
+          "source": "国标公开参考；正式核算按本厂燃料组成维护"
+        }
+      ]
+    },
+    "scaleup_template": {
+      "levels": [
+        {
+          "level": "lab",
+          "scale_basis_json": null
+        },
+        {
+          "level": "pilot",
+          "scale_basis_json": null
+        },
+        {
+          "level": "prod",
+          "scale_basis_json": null
+        }
+      ],
+      "suggested_fields": [
+        "ca_cell_voltage",
+        "ca_current_density",
+        "ca_brine_conc",
+        "ca_catholyte_naoh",
+        "ca_evap_naoh",
+        "ca_cell_temp"
+      ]
+    }
   },
-  "sha256": "b5dcd3b4b28e59ba7ea6752ac44da05616f6ecbcf079cdb233723cc0ce65dc65"
+  "sha256": "d6dba134a201507b94858c0e8c7f4a9105861fa8c9fa9bcd1e3dfaa0b87c99ac"
 }

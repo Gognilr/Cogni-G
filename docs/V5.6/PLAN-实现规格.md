@@ -499,7 +499,65 @@ npm run test:ui
 
 ---
 
-## 9. 建议开工顺序
+## 9. 工艺包驱动的经济与推演开箱配置（2026-07-15 追加）
+
+### 9.1 产品边界
+
+行业包只承载可复用的行业知识：工艺拓扑、字段/单位、规则、经济条目与字段绑定、公开碳因子、估算口径、三级放大模板和建议跟踪字段。企业本地只承载实时或专有事实：价格账套及明细、成本/毛利、项目和实验实测、任务/模型、人工修订和专家结论。
+
+因此，导入包不得写入或导出 `econ_prices`、`econ_price_books`、真实产率或客户参数；快速核算只在本地创建“快速账套（估算）”，并始终标明输入来源和缺口。
+
+### 9.2 I1 持久化与兼容契约
+
+现有 `scaleup_template` 使用全局 `app_settings` 键，多个工艺包并存时会发生后导入覆盖。I1 改为工艺级存储，推荐最小表：
+
+```sql
+CREATE TABLE process_pack_scaleup_templates (
+  process_code TEXT NOT NULL,
+  pack_id TEXT NOT NULL,
+  template_json TEXT NOT NULL,
+  template_sha256 TEXT NOT NULL,
+  source_version TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (process_code, pack_id),
+  FOREIGN KEY (process_code) REFERENCES process_defs(process_code)
+);
+```
+
+- 导入时以 manifest `process_code` 为唯一作用域；副本改名后写入新 `process_code` 与新 `pack_id`。
+- 导出只读取目标 `process_code` 的模板，禁止把其它工艺模板带入。
+- 旧全局键仅在目标工艺无记录时一次性迁入，迁入后保留旧键只读兼容；不得自动覆盖新表或用户本地编辑。
+- 若当前迁移序列已到 v35，新增迁移必须为 v36；以实际 `LATEST_MIGRATION_VERSION` 为准，不能复用历史 V5.6 编号。
+
+### 9.3 I2 包内容与可验证性
+
+每个预制包必须至少具有：
+
+1. `economics.items`：产品、主原料、能源等非价格化条目；
+2. `economics.field_links`：本工艺字段到条目的角色绑定；
+3. `economics.carbon_factors`：可公开溯源的缺省因子；
+4. `scaleup_template.levels`：小试/中试/生产三级规模基准建议；
+5. `scaleup_template.suggested_fields`：本工艺可跟踪字段；
+6. 包级完整度断言与 SHA256 校验。
+
+禁止为了“完整”虚构价格、产率、成本系数或客户设备参数；缺少可靠行业依据的数据必须保持为空并由 I3 显式提示用户补录。
+
+### 9.4 I3/I4 用户流程及验收
+
+```text
+选择工艺包 → 导入工艺/经济/推演模板
+             → 创建未激活的本地快速账套骨架
+             → 用户录入 5 个价格 → 激活“估算口径”账套
+             → 可得到经济/推演结论；缺项保留显式提示
+             → 专家模式才允许维护完整账套和本厂修订
+```
+
+验收必须覆盖：双工艺并存模板不串写、导出只含目标工艺、旧全局模板迁移、包副本改名、导入后不出现真实价格、5 价快速账套只写目标工艺条目、包升级不覆盖本厂账套，以及中英文空态/水印。
+
+---
+
+## 10. 建议开工顺序
 
 第一整改棒建议一次只领一个最小闭环：
 
@@ -514,11 +572,14 @@ npm run test:ui
 
 ---
 
-## 10. 完成记录
+## 11. 完成记录
 
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 测试增量/最终基线 · 验证证据`
 
 - 2026-07-13 · INIT · Codex · 创建 V1.1.5.6 预立项施工图；以单机专家单会话为权限基线，对全系统审计问题完成去重、分波、迁移规划、验收与发布阻断设计 · 文档规划项，未修改业务代码或正式产品版本。
+- 2026-07-15 · I-INIT · Codex · 追加“工艺包驱动的经济与推演开箱配置”施工线；明确行业共性知识入包、企业价格/项目实测留本机，I1 进入实施并以工艺级放大模板持久化作为最小闭环 · 文档与任务占位完成，业务代码待 I1 实施。
+- 2026-07-15 · I1 · Codex · 新增 v36 `process_pack_scaleup_templates`，行业包导入将放大模板按 `process_code + pack_id` 持久化，导出优先取目标工艺模板；旧全局模板只在单工艺旧库下保守迁移，避免多工艺误绑；S88 覆盖双工艺隔离、定向导出和不覆盖旧全局键，升级快照产物登记同步补齐 · `npm run build`、`npm test` 868/0/17 通过。
+- 2026-07-15 · I2 · Codex · `build-industry-packs.js` 为 18 个标准预制包统一补原料投入量、产品产出量和电/汽/燃料气用量的**空值录入口径**，并生成无价格经济条目/字段绑定、公开参考碳因子与 lab/pilot/prod 三级模板；所有新增字段沿用各包既有前缀，未写任何价格、产率或客户参数。S113-4 逐包校验完整度、SHA256 解析和价格红线 · `node scripts/build-industry-packs.js`、`npm test`、`npm run verify` 通过（verify 868/0/17）。
 - 2026-07-13 · P1 · Codex · 放大项目摘要改为键控 `ScaleupProjectSummary`，完整度按未绑定/已绑定/已配置放大基准输出 0/50/100；新增纯消费契约适配器，页面和 S115-2 共同消费，并从 nested risk/econ 读取风险值和 ROI · 852/0/17，verify 全绿；双语 UI 32 页全绿。
 - 2026-07-13 · P4 · Codex · `/suggest_sampling` 对显式目标缺失在候选矩阵构造前返回 `TARGET_UNAVAILABLE`；DOE 服务双重校验目标、去重候选、区分 EI 与非 EI 收敛；增加带原因的取消轮次和 `workflow_action_logs` 留痕，前端显示状态并提供取消入口 · Python 定向测试、857/0/17 verify、双语 UI 32 页均通过。
 - 2026-07-13 · P2 · Codex · `risk_json` 新写风险筛查指数、`heuristic_v1` 与 `calibrated=false`，移除由未校准分数推导的预期损失和风险调整收益；Dashboard、经济性及风险页面统一为筛查口径并兼容读取旧 JSON；设备温度先归一到 °C，物质安全仅比对字段所属节点相邻边介质 · S82 增 Kelvin 温度及无关介质反例；857/0/17 verify、双语 UI 32 页均通过。

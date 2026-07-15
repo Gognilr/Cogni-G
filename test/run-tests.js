@@ -5764,26 +5764,41 @@ app.whenReady().then(async () => {
         assertEq(zdb.prepare('SELECT COUNT(*) AS n FROM econ_price_books').get().n, bookBefore, 'econ_price_books 不受注入影响');
       });
 
-      await t('S88-3 老 v1.0 包（无 economics 段）仍可导入；scaleup_template 落 app_settings', () => {
+      await t('S88-3 老 v1.0 包仍可导入；放大模板按工艺隔离且不再覆盖全局设置', () => {
         // 老包：仅字段字典，无 economics/scaleup_template —— 向后兼容不崩
         const oldPack = {
-          manifest: { pack_id: 's88old_' + stamp88, pack_name: 'S88老包', industry: 'x', version: '1.0', created_by: 't', schema_version: 1 },
+          manifest: { pack_id: 's88old_' + stamp88, pack_name: 'S88老包', industry: 'x', version: '1.0', created_by: 't', schema_version: 1, process_code: 's88oldpc_' + stamp88 },
           payload: { field_dictionary: [{ field_code: 's88old_f_' + stamp88, field_name: '老字段', unit: null, field_category: null, standard_field_type: null, sensitivity_level: 'medium', safe_range_min: null, safe_range_max: null, description: null }] }
         };
         const r1 = packSvc88.importPack(zdb, oldPack, { strategy: 'skip', packId: 's88old_' + stamp88 });
         assert(r1.ok, '老包应可导入：' + (r1.error || ''));
         assert(r1.sections.econ_items === undefined, '老包无经济段');
-        // scaleup_template 段落 app_settings
+        // I1：两个工艺模板必须各自持久化，后导入不得覆盖先导入模板或全局旧键。
+        const pcTpl1 = 's88tplpc1_' + stamp88;
+        const pcTpl2 = 's88tplpc2_' + stamp88;
+        const legacyBefore = zdb.prepare("SELECT setting_value FROM app_settings WHERE setting_key='pack_scaleup_template'").get();
         const tplPack = {
-          manifest: { pack_id: 's88tpl_' + stamp88, pack_name: 'S88模板', industry: 'x', version: '1.1', created_by: 't', schema_version: 1 },
+          manifest: { pack_id: 's88tpl_' + stamp88, pack_name: 'S88模板', industry: 'x', version: '1.1', created_by: 't', schema_version: 1, process_code: pcTpl1 },
           payload: { scaleup_template: { levels: [{ level: 'lab', scale_basis_json: '{"volume_m3":1}' }], suggested_fields: ['f1'] } }
         };
         const r2 = packSvc88.importPack(zdb, tplPack, { strategy: 'skip', packId: 's88tpl_' + stamp88 });
         assert(r2.ok, '模板包应可导入：' + (r2.error || ''));
         assertEq((r2.sections.scaleup_template || {}).inserted, 1, 'scaleup_template 应写入');
-        const setRow = zdb.prepare("SELECT setting_value FROM app_settings WHERE setting_key='pack_scaleup_template'").get();
-        assertNotNull(setRow, 'scaleup_template 应落 app_settings');
-        assert(setRow.setting_value.indexOf('volume_m3') !== -1, 'app_settings 应含模板内容');
+        const tplPack2 = {
+          manifest: { pack_id: 's88tpl2_' + stamp88, pack_name: 'S88模板二', industry: 'x', version: '1.1', created_by: 't', schema_version: 1, process_code: pcTpl2 },
+          payload: { scaleup_template: { levels: [{ level: 'prod', scale_basis_json: '{"volume_m3":99}' }], suggested_fields: ['f2'] } }
+        };
+        const r3 = packSvc88.importPack(zdb, tplPack2, { strategy: 'skip', packId: 's88tpl2_' + stamp88 });
+        assert(r3.ok, '第二个模板包应可导入：' + (r3.error || ''));
+        const rows = zdb.prepare('SELECT process_code, pack_id, template_json FROM process_pack_scaleup_templates WHERE process_code IN (?,?) ORDER BY process_code').all(pcTpl1, pcTpl2);
+        assertEq(rows.length, 2, '两个工艺应各有一条隔离模板');
+        assert(rows[0].template_json.indexOf('volume_m3') !== -1 && rows[1].template_json.indexOf('volume_m3') !== -1, '模板内容应持久化');
+        const out1 = packSvc88.exportPack(zdb, { pack_id: 's88tpl_' + stamp88 }, { processCode: pcTpl1 });
+        const out2 = packSvc88.exportPack(zdb, { pack_id: 's88tpl2_' + stamp88 }, { processCode: pcTpl2 });
+        assert((out1.payload.scaleup_template.levels || [])[0].level === 'lab', '导出工艺一只能拿到自身模板');
+        assert((out2.payload.scaleup_template.levels || [])[0].level === 'prod', '导出工艺二只能拿到自身模板');
+        const legacyAfter = zdb.prepare("SELECT setting_value FROM app_settings WHERE setting_key='pack_scaleup_template'").get();
+        assertEq(legacyAfter ? legacyAfter.setting_value : null, legacyBefore ? legacyBefore.setting_value : null, '新导入不得覆盖旧全局模板键');
       });
     }
   }
@@ -6579,6 +6594,23 @@ app.whenReady().then(async () => {
         const parsed = packSvc.parsePackFile(fs.readFileSync(f, 'utf-8'));
         assert(parsed.payload.economics && parsed.payload.economics.items.length > 0, '资源包应含经济段');
         assert(!/econ_price|price_book|unit_price/i.test(fs.readFileSync(f, 'utf-8')), '资源包绝不含价格（红线）');
+      });
+
+      await t('S113-4 I2 全部标准预制包具备无价格经济骨架与三级推演模板', () => {
+        const dir = path.join(R, 'resources', 'industry-packs');
+        const files = fs.readdirSync(dir).filter((name) => name.endsWith('.cgpack') && name !== 'needle-coke-demo.cgpack');
+        assertEq(files.length, 18, '应保留 18 个标准预制包');
+        for (const name of files) {
+          const text = fs.readFileSync(path.join(dir, name), 'utf-8');
+          const parsed = packSvc.parsePackFile(text);
+          const p = parsed.payload;
+          assert(p.economics && p.economics.items && p.economics.items.length > 0, `${name} 应含经济条目`);
+          assert(p.economics.field_links && p.economics.field_links.length > 0, `${name} 应含字段绑定`);
+          assert(p.economics.carbon_factors && p.economics.carbon_factors.length >= 3, `${name} 应含公开碳因子口径`);
+          const levels = (p.scaleup_template && p.scaleup_template.levels || []).map((row) => row.level);
+          assert(['lab', 'pilot', 'prod'].every((level) => levels.includes(level)), `${name} 应含三级推演模板`);
+          assert(!/econ_price|price_book|unit_price/i.test(text), `${name} 不得包含价格账套或单价`);
+        }
       });
     }
   }
@@ -8149,6 +8181,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_lineage_events'" },
       35: { drop: 'DROP TABLE IF EXISTS ml_model_cards',
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_model_cards'" },
+      36: { drop: 'DROP TABLE IF EXISTS process_pack_scaleup_templates',
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='process_pack_scaleup_templates'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');

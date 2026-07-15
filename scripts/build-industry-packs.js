@@ -64,6 +64,136 @@ function nm(rows) {
   return rows.map((r) => ({ node_id: r[0], field_code: r[1], sort_order: r[2], is_external_send: r[3] }));
 }
 
+function codeSlug(value) {
+  return String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+/**
+ * I2：为既有预制工艺包补“可录入但不含价格”的经济/推演开箱骨架。
+ *
+ * 原始模板只有品质、工况与约束字段，缺少可用于本地经济核算的原料/产品量和公用工程量。
+ * 这里新增的是字段定义与字段绑定（没有任何数值、价格或产率），让用户导包后只需填写
+ * 运行期实际量和五个价格即可起算；正式账套仍由本厂本地维护。
+ */
+function applyBootstrapEconomicsAndScaleup(pack) {
+  const p = pack.payload;
+  const pc = pack.manifest.process_code;
+  const dict = p.field_dictionary || (p.field_dictionary = []);
+  // 预制包的 field_code 前缀不总等于 process_code（例如 air_separation 使用 asu_），
+  // 必须沿用包内既有前缀，满足全局唯一与 S52-2 前缀隔离契约。
+  const prefix = ((dict[0] && dict[0].field_code.match(/^([a-z0-9]+)_/)) || [null, pc])[1];
+  const classifications = p.field_classification || (p.field_classification = []);
+  const existingFields = new Set(dict.map((f) => f.field_code));
+  const existingItems = new Set((p.economics && p.economics.items || []).map((i) => i.item_code));
+  const items = [];
+  const links = [];
+
+  const addField = (field, classification) => {
+    if (existingFields.has(field.field_code)) return;
+    dict.push(field);
+    classifications.push({
+      field_code: field.field_code,
+      field_category: field.field_category,
+      classification,
+      notes: '行业包开箱核算字段——仅定义口径与单位，实际值由本厂运行期录入',
+    });
+    existingFields.add(field.field_code);
+  };
+  const addItem = (item, fieldCode, linkRole) => {
+    if (!existingItems.has(item.item_code)) {
+      items.push(item);
+      existingItems.add(item.item_code);
+    }
+    links.push({ field_code: fieldCode, item_code: item.item_code, link_role: linkRole });
+  };
+
+  for (const raw of p.raw_material_catalog || []) {
+    const suffix = codeSlug(raw.material_code || raw.material_name);
+    const fieldCode = `${prefix}_raw_${suffix}_amount`;
+    const unit = raw.default_unit || 't';
+    addField({
+      field_code: fieldCode, field_name: `${raw.material_name}用量`, unit,
+      data_type: 'number', field_category: 'raw_material', standard_field_type: null,
+      sensitivity_level: 'medium', safe_range_min: null, safe_range_max: null,
+      description: '经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。',
+    }, 'B');
+    raw.metrics = raw.metrics || [];
+    if (!raw.metrics.some((m) => m.field_code === fieldCode)) {
+      raw.metrics.unshift({ field_code: fieldCode, field_name: `${raw.material_name}用量`, unit, sort_order: 0, description: '经济核算基础量' });
+    }
+    addItem({
+      item_code: `${pc}__raw_${suffix}`, item_type: 'raw', name: raw.material_name,
+      default_unit: unit, note: '行业包仅定义条目和单位；价格由本厂快速/正式账套维护。',
+    }, fieldCode, 'consume');
+  }
+
+  for (const product of p.product_defs || []) {
+    const suffix = codeSlug(product.product_code || product.product_name);
+    const fieldCode = `${prefix}_product_${suffix}_amount`;
+    const unit = product.default_unit || 't';
+    addField({
+      field_code: fieldCode, field_name: `${product.product_name}产出量`, unit,
+      data_type: 'number', field_category: 'product', standard_field_type: null,
+      sensitivity_level: 'medium', safe_range_min: null, safe_range_max: null,
+      description: '经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。',
+    }, 'B');
+    product.metrics = product.metrics || [];
+    if (!product.metrics.some((m) => m.field_code === fieldCode)) {
+      product.metrics.unshift({ field_code: fieldCode, field_name: `${product.product_name}产出量`, unit, sort_order: 0 });
+    }
+    addItem({
+      item_code: `${pc}__product_${suffix}`, item_type: 'product', name: product.product_name,
+      default_unit: unit, note: '行业包仅定义条目和单位；价格由本厂快速/正式账套维护。',
+    }, fieldCode, 'output');
+  }
+
+  for (const utility of [
+    ['electricity', '电力消耗', 'kWh'],
+    ['steam', '蒸汽消耗', 't'],
+    ['fuel_gas', '燃料气消耗', 'Nm3'],
+  ]) {
+    const [kind, label, unit] = utility;
+    const fieldCode = `${prefix}_energy_${kind}_amount`;
+    addField({
+      field_code: fieldCode, field_name: label, unit,
+      data_type: 'number', field_category: 'process', standard_field_type: null,
+      sensitivity_level: 'medium', safe_range_min: null, safe_range_max: null,
+      description: '经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。',
+    }, 'A');
+    addItem({
+      item_code: `${pc}__energy_${kind}`, item_type: 'energy', name: label,
+      default_unit: unit, note: '行业包仅定义公用工程口径；价格由本厂快速/正式账套维护。',
+    }, fieldCode, 'consume');
+  }
+
+  const prior = p.economics || {};
+  p.economics = {
+    items: [...(prior.items || []), ...items],
+    field_links: [...(prior.field_links || []), ...links],
+    // 公开参考因子只提供口径，不含任何企业排放、成本或价格数据；同名平台种子优先。
+    carbon_factors: prior.carbon_factors || [
+      { energy_type: 'electricity', factor_kgco2_per_unit: 0.5366, unit: 'kWh', source: '国标公开参考；正式核算按本厂地区/交易边界维护' },
+      { energy_type: 'steam', factor_kgco2_per_unit: 303.6, unit: 't', source: '国标公开参考；正式核算按本厂热源边界维护' },
+      { energy_type: 'fuel_gas', factor_kgco2_per_unit: 2.184, unit: 'Nm3', source: '国标公开参考；正式核算按本厂燃料组成维护' },
+    ],
+  };
+
+  const suggested = dict
+    .filter((f) => f.field_category === 'process' && !f.field_code.includes('__energy_'))
+    .sort((a, b) => (a.sensitivity_level === 'high' ? -1 : 0) - (b.sensitivity_level === 'high' ? -1 : 0))
+    .slice(0, 6)
+    .map((f) => f.field_code);
+  p.scaleup_template = {
+    levels: [
+      { level: 'lab', scale_basis_json: null },
+      { level: 'pilot', scale_basis_json: null },
+      { level: 'prod', scale_basis_json: null },
+    ],
+    suggested_fields: suggested,
+  };
+  pack.manifest.version = '1.1.0';
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // 包 1：催化裂化 FCC（前缀 fcc_）
 // ════════════════════════════════════════════════════════════════════════════
@@ -2729,6 +2859,26 @@ function dedupeMetricsByField(pack) {
   });
 }
 
+function assertBootstrapTemplate(pack) {
+  const p = pack.payload;
+  const econ = p.economics || {};
+  const pc = pack.manifest.process_code;
+  if (!(econ.items || []).length || !(econ.field_links || []).length) {
+    throw new Error(`${pc} 缺少经济条目或字段绑定`);
+  }
+  if (!((econ.carbon_factors || []).length >= 3)) {
+    throw new Error(`${pc} 缺少公开碳因子口径`);
+  }
+  const levels = p.scaleup_template && p.scaleup_template.levels || [];
+  if (!['lab', 'pilot', 'prod'].every((level) => levels.some((row) => row.level === level))) {
+    throw new Error(`${pc} 缺少 lab/pilot/prod 放大模板`);
+  }
+  const text = JSON.stringify(p);
+  if (/unit_price|econ_price_books|econ_prices/.test(text)) {
+    throw new Error(`${pc} 行业包不得包含价格账套或单价`);
+  }
+}
+
 const PACKS = [
   { file: 'fcc.cgpack', pack: FCC_PACK },
   { file: 'ethylene-cracking.cgpack', pack: EC_PACK },
@@ -2753,14 +2903,16 @@ const PACKS = [
 function main() {
   if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
   for (const { file, pack } of PACKS) {
+    applyBootstrapEconomicsAndScaleup(pack);
     dedupeMetricsByField(pack);
+    assertBootstrapTemplate(pack);
     const text = serializePack(pack);
     const dest = path.join(OUT_DIR, file);
     fs.writeFileSync(dest, text, 'utf-8');
     const p = pack.payload;
     console.log(`✓ ${file}  [${pack.manifest.process_code}]  ` +
       `节点${(p.graph_nodes||[]).length} 边${(p.graph_edges||[]).length} 测点${(p.node_metrics||[]).length} ` +
-      `字段${(p.field_dictionary||[]).length} 约束${(p.constraint_rules||[]).length}`);
+      `字段${(p.field_dictionary||[]).length} 经济条目${(p.economics.items||[]).length} 约束${(p.constraint_rules||[]).length}`);
   }
   console.log(`\n已生成 ${PACKS.length} 个预制工艺包 → ${OUT_DIR}`);
 }
