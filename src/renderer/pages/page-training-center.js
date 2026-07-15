@@ -16,7 +16,7 @@ function _trainingUnwrap(res) {
 }
 
 function _trainingErr(res, fallback) {
-  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.errorCode || fallback;
+  if (res && typeof res === 'object' && res.ok === false) return gwApiErr(res, fallback);
   return fallback;
 }
 

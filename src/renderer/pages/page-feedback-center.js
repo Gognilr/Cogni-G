@@ -237,7 +237,7 @@ window.goldenBatchPin = function(taskId, taskCode) {
         if (r.data && r.data.warning) msg += '（' + r.data.warning + '）';
         showToast(msg, 'success');
       } else {
-        showToast(window.t('设置失败：') + (r && (r.errorMsg || r.error) || window.t('未知错误')), 'error');
+        showToast(window.t('设置失败：') + gwApiErr(r, window.t('未知错误')), 'error');
       }
     } catch (e) {
       showToast(window.t('设置失败：') + e.message, 'error');
@@ -253,7 +253,7 @@ window.goldenBatchUnpin = function(goldenBatchId, taskCode) {
       if (r && r.ok) {
         showToast(window.t('已取消黄金批次标记'), 'success');
       } else {
-        showToast(t('取消失败：') + (r && (r.errorMsg || r.error) || t('未知错误')), 'error');
+        showToast(t('取消失败：') + gwApiErr(r, t('未知错误')), 'error');
       }
     } catch (e) {
       showToast(t('取消失败：') + e.message, 'error');

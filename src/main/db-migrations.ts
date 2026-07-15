@@ -1001,6 +1001,47 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       }
     },
   },
+  {
+    version: 40,
+    label: 'V5.8 R5 规则检查不确定状态审计',
+    statements: [],
+    run: (db) => {
+      const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rule_check_logs'").get();
+      if (!exists) {
+        db.exec(`CREATE TABLE rule_check_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          task_id INTEGER NOT NULL,
+          check_stage TEXT NOT NULL,
+          passed INTEGER NOT NULL DEFAULT 0,
+          determinate INTEGER NOT NULL DEFAULT 1,
+          summary TEXT NOT NULL DEFAULT '',
+          violations_json TEXT,
+          checked_at TEXT NOT NULL DEFAULT (datetime('now')),
+          FOREIGN KEY (task_id) REFERENCES analysis_tasks(id)
+        )`);
+        return;
+      }
+      const columns = new Set((db.prepare("SELECT name FROM pragma_table_info('rule_check_logs')").all() as Array<{ name: string }>).map(r => r.name));
+      if (!columns.has('determinate')) db.exec(`ALTER TABLE rule_check_logs ADD COLUMN determinate INTEGER NOT NULL DEFAULT 1`);
+      if (!columns.has('summary')) db.exec(`ALTER TABLE rule_check_logs ADD COLUMN summary TEXT NOT NULL DEFAULT ''`);
+    },
+  },
+  {
+    version: 41,
+    label: 'V5.8 R13 历史裁剪审计表索引补偿',
+    statements: [],
+    run: (db) => {
+      const columns = new Set((db.prepare("SELECT name FROM pragma_table_info('audit_logs')").all() as Array<{ name: string }>).map(r => r.name));
+      if (!columns.has('action_target_type')) db.exec(`ALTER TABLE audit_logs ADD COLUMN action_target_type TEXT NOT NULL DEFAULT 'legacy'`);
+      if (!columns.has('action_target_id')) db.exec(`ALTER TABLE audit_logs ADD COLUMN action_target_id INTEGER NOT NULL DEFAULT 0`);
+      if (!columns.has('created_at')) {
+        db.exec(`ALTER TABLE audit_logs ADD COLUMN created_at TEXT`);
+        db.exec(`UPDATE audit_logs SET created_at = datetime('now') WHERE created_at IS NULL`);
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_target_time ON audit_logs(action_target_type, action_target_id, created_at)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_audit_logs_time ON audit_logs(created_at)`);
+    },
+  },
 ];
 
 /**

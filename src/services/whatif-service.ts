@@ -315,7 +315,7 @@ export class WhatIfService {
       oodFlag: false,
       confidence: null,
       warnings: [msg],
-      ruleCheck: { passed: true, violations: [], summary: msg },
+      ruleCheck: { passed: false, determinate: false, violations: [], summary: msg },
       stale: true,
     };
   }

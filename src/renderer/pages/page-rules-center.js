@@ -20,7 +20,7 @@ async function _rulesRequestAdminWriteToken(reason) {
 
 function _rulesWriteFailed(res, prefix) {
   if (!res || res.ok !== false) return false;
-  showToast(prefix + (window.gwApiErr ? gwApiErr(res, t('未知错误')) : (res.errorMsg || res.error || t('未知错误'))), 'error');
+  showToast(prefix + gwApiErr(res, t('未知错误')), 'error');
   return true;
 }
 
@@ -508,7 +508,7 @@ window.deleteConstraintRule = async function(ruleId, ruleCode) {
     if (!token) return; // 用户取消验证
     try {
       var res = await window.api.rule.deleteConstraintRule(ruleId, token);
-      if (res && res.ok === false) { showToast(t('删除失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      if (res && res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('已删除规则：') + ruleCode, 'success');
       renderRulesCenter();
     } catch (e) { showToast(t('删除失败：') + (e.message || ''), 'error'); }
@@ -522,7 +522,7 @@ window.confirmDraftRule = async function(ruleId) {
     if (!token) return;
     try {
       var res = await window.api.rule.confirmDraftRule(ruleId, token);
-      if (res && res.ok === false) { showToast(t('确认失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      if (res && res.ok === false) { showToast(t('确认失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('草稿规则已确认启用'), 'success');
       renderRulesCenter();
     } catch (e) { showToast(t('确认失败：') + (e.message || ''), 'error'); }
@@ -534,7 +534,7 @@ window.ignoreDraftRule = async function(ruleId) {
   showConfirmModal(t('忽略此草稿规则？\n\n忽略后该驳回模式不会再自动生成规则草稿，你可以稍后在「创建规则」中手动添加。'), async function() {
     try {
       var res = await window.api.rule.ignoreDraftRule(ruleId);
-      if (res && res.ok === false) { showToast(t('操作失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('已忽略该草稿规则'), 'success');
       renderRulesCenter();
     } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
@@ -1333,7 +1333,7 @@ window.toggleIndustrialLimitByIdx = async function(idx) {
   var next = row.enabled === 0; // 当前禁用→启用；当前启用→禁用
   try {
     var res = await window.api.industrialLimits.setEnabled(row.param_code, next);
-    if (res && res.ok === false) { showToast(t('操作失败：') + (res.errorMsg || ''), 'error'); return; }
+    if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast((next ? t('已启用：') : t('已禁用：')) + row.param_code, 'success');
     _loadIndustrialLimitsTable();
   } catch (e) { showToast(t('操作失败：') + (e.message || ''), 'error'); }
@@ -1425,7 +1425,7 @@ window.submitIndustrialLimit = async function() {
       unit: unit || undefined
     });
     if (res && res.ok === false) {
-      errEl.textContent = res.errorMsg || t('保存失败'); errEl.style.display = 'block'; return;
+      errEl.textContent = gwApiErr(res, t('保存失败')); errEl.style.display = 'block'; return;
     }
     showToast(t('物理极值已保存：') + paramCode, 'success');
     closeModal();
@@ -1440,7 +1440,7 @@ window.deleteIndustrialLimit = function(paramCode) {
     try {
       var res = await window.api.industrialLimits.delete(paramCode);
       if (res && res.ok === false) {
-        showToast(t('删除失败：') + (res.errorMsg || ''), 'error'); return;
+        showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return;
       }
       showToast(t('已删除：') + paramCode, 'success');
       _loadIndustrialLimitsTable();

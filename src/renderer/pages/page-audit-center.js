@@ -800,7 +800,7 @@ window.markEconomicFieldsConfidential = function() {
     async function() {
       try {
         var res = await window.api.field.markEconomicConfidential();
-        if (res && res.ok === false) { showToast(res.errorMsg || res.error || t('经济字段定级失败'), 'error'); return; }
+        if (res && res.ok === false) { showToast(gwApiErr(res, t('经济字段定级失败')), 'error'); return; }
         var d = (res && res.data) || {};
         showToast(t('经济字段已标记：') + (d.count || 0) + t(' 个字段'), 'success', 6000);
         _loadFieldClassificationMatrix();
@@ -833,7 +833,7 @@ window.toggleFieldClassificationEnabled = function(fieldCode, currentEnabled, ex
   var doToggle = async function() {
     try {
       var res = await window.api.field.toggleClassificationEnabled(fieldCode, !!newEnabled);
-      if (res && res.ok === false) { showToast((res.errorMsg || res.error || t('切换失败')), 'error'); return; }
+      if (res && res.ok === false) { showToast(gwApiErr(res, t('切换失败')), 'error'); return; }
       showToast(newEnabled ? t('分级已启用') : t('分级已禁用'), 'success');
       _loadFieldClassificationMatrix();
     } catch (e) {
@@ -866,7 +866,7 @@ window.toggleFieldClassificationEnabled = function(fieldCode, currentEnabled, ex
 window.exportFieldSafetyTemplate = async function() {
   try {
     var res = await window.api.field.exportSafetyTemplate();
-    if (res && res.ok === false) { showToast(res.errorMsg || t('导出失败'), 'error'); return; }
+    if (res && res.ok === false) { showToast(gwApiErr(res, t('导出失败')), 'error'); return; }
     var d = (res && res.data) || {};
     if (d.canceled) return;
     showToast(t('已导出模板（共 ') + (d.rowCount || 0) + t(' 个字段）：') + (d.filePath || ''), 'success', 6000);
@@ -881,7 +881,7 @@ window.importFieldSafetyCsv = async function() {
     if (res && res.ok === false) {
       // 校验失败：用 Modal 展示逐行错误清单（多行可读），不写入任何数据
       var body = '<div style="white-space:pre-wrap;font-size:calc(12px * var(--font-scale));line-height:1.7;color:var(--text-secondary);max-height:50vh;overflow:auto">' +
-        escapeHtml(res.errorMsg || t('导入失败')) + '</div>';
+        escapeHtml(gwApiErr(res, t('导入失败'))) + '</div>';
       showModal(t('批量导入未通过校验'), body, '<button class="btn btn-primary" onclick="closeModal()">' + t('我知道了') + '</button>');
       return;
     }
@@ -1012,7 +1012,7 @@ window._applyInferredClassifications = async function() {
   if (!picked.length) { showToast(t('未选中任何字段'), 'error'); return; }
   try {
     var res = await window.api.field.batchSet(picked);
-    if (res && res.ok === false) { showToast(res.errorMsg || res.error || t('应用失败'), 'error'); return; }
+    if (res && res.ok === false) { showToast(gwApiErr(res, t('应用失败')), 'error'); return; }
     closeModal();
     showToast(t('已应用 ') + picked.length + t(' 个字段的分级建议'), 'success', 5000);
     _loadFieldClassificationMatrix();
@@ -1205,7 +1205,7 @@ window.deleteDesenRule = async function(ruleId, ruleLabel) {
     if (!token) return;
     try {
       var res = await window.api.audit.deleteDesensitizationRule(ruleId, token);
-      if (res && res.ok === false) { showToast(t('删除失败：') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      if (res && res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       var cache = (window._desenRulesCache || []).filter(function(r) { return r.id !== ruleId; });
       window._desenRulesCache = cache;
       window._renderDesenRulesTable(false);
@@ -1367,7 +1367,7 @@ window.showExternalAuditDetail = async function(auditId) {
       '<div class="detail-item"><div class="label">' + t('耗时') + '</div><div class="value">' + (a.duration_ms ? a.duration_ms + ' ms' : '-') + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('时间') + '</div><div class="value">' + formatDate(a.created_at) + '</div></div>' +
     '</div>' +
-    (a.error_message ? '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale));margin-bottom:10px">' + escapeHtml(a.error_message) + '</div>' : '') +
+    (a.error_message ? '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale));margin-bottom:10px">' + escapeHtml(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '</div>' : '') +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + t('请求预览') + '</div>' +
     '<pre style="background:var(--bg-tertiary);padding:8px;border-radius:4px;font-size:calc(11px * var(--font-scale));overflow:auto;max-height:120px">' + escapeHtml(a.request_payload_preview || t('(无)')) + '</pre>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin:8px 0 4px">' + t('响应预览') + '</div>' +
@@ -2249,7 +2249,7 @@ window._saveCorpusQualityWeights = async function() {
 window._recalcCorpusQualityScores = async function() {
   try {
     var r = await window.api.corpus.recalcQualityScores(); var data = r && r.data ? r.data : r;
-    if (!r || r.ok === false) { showToast(t('重算失败：') + ((r && r.errorMsg) || t('未知错误')), 'error'); return; }
+    if (!r || r.ok === false) { showToast(t('重算失败：') + gwApiErr(r, t('未知错误')), 'error'); return; }
     showToast(t('已重算 ') + (data.count || 0) + t(' 条语料评分'), 'success'); _loadCorpusStats();
   } catch (e) { showToast(t('重算失败：') + (e.message || ''), 'error'); }
 };
@@ -2395,7 +2395,7 @@ window._setCorpusPreference = async function(corpusUuid, label) {
   try {
     var r = await window.api.corpus.updatePreference(corpusUuid, label, reason || undefined);
     if (!r || r.ok === false) {
-      showToast(t('标注失败：') + (r && r.errorMsg ? r.errorMsg : t('未知错误')), 'error');
+      showToast(t('标注失败：') + gwApiErr(r, t('未知错误')), 'error');
       return;
     }
     // 更新缓存中的 preferred_label 和 preference_reason

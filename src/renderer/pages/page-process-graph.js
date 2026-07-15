@@ -234,9 +234,9 @@ async function renderProcessGraph() {
       // ── 图例说明 ─────────────────────────────────────────────
       '<div style="display:flex;align-items:center;gap:16px;padding:6px 16px;' +
            'background:var(--color-bg-base,#12151C);border-bottom:1px solid var(--color-border-subtle,rgba(255,255,255,0.04));flex-shrink:0;flex-wrap:wrap">' +
-        _pgLegendItem('#10B981', t('实线'), t('物料流')) +
-        _pgLegendItem('#F59E0B', t('虚线'), t('能量流')) +
-        _pgLegendItem('#3B82F6', t('点线'), t('信号流')) +
+        _pgLegendItem('#10B981', 'solid', t('物料流')) +
+        _pgLegendItem('#F59E0B', 'dashed', t('能量流')) +
+        _pgLegendItem('#3B82F6', 'dotted', t('信号流')) +
         '<div style="width:1px;height:14px;background:var(--color-border-base,rgba(255,255,255,0.08))"></div>' +
         '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"><span class="status-light is-off"></span>' + t('反馈回路') + '</span>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + t('· 点击节点查看详情 · 滚轮缩放 · 拖拽平移') + '</span>' +
@@ -317,9 +317,9 @@ async function renderProcessGraph() {
   setTimeout(function () { _pgInitGraph(); }, 50);
 }
 
-function _pgLegendItem(color, dash, label) {
-  var dashStyle = dash === '虚线' ? 'border-top:2px dashed ' + color
-                : dash === '点线' ? 'border-top:2px dotted ' + color
+function _pgLegendItem(color, dashCode, label) {
+  var dashStyle = dashCode === 'dashed' ? 'border-top:2px dashed ' + color
+                : dashCode === 'dotted' ? 'border-top:2px dotted ' + color
                 : 'border-top:2px solid ' + color;
   return '<div style="display:flex;align-items:center;gap:6px">' +
     '<div style="width:28px;height:0;' + dashStyle + '"></div>' +
@@ -476,7 +476,7 @@ async function _pgLoadAndRender() {
   try {
     var result = await window.api.graph.listAll(_pgCurrentProcessCode || undefined);
     if (!result || !result.ok) {
-      _pgShowEmptyState(t('数据加载失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')));
+      _pgShowEmptyState(t('数据加载失败：') + gwApiErr(result, t('未知错误')));
       return;
     }
 
@@ -1557,7 +1557,7 @@ window.pgAddNodeFromDrop = async function(nodeType, graphX, graphY) {
       z: 0,
     }, _addTok);
     if (!result || !result.ok) {
-      showToast(t('添加节点失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')), 'error');
+      showToast(t('添加节点失败：') + gwApiErr(result, t('未知错误')), 'error');
       return;
     }
     var nd = result.data;
@@ -1728,7 +1728,7 @@ window._pgDoAddNodeFromDialog = async function () {
             linkedFieldCode: field || null,
           }, _dialogTok);
           if (!result || !result.ok) {
-            showToast(t('添加节点失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')), 'error');
+            showToast(t('添加节点失败：') + gwApiErr(result, t('未知错误')), 'error');
             return;
           }
           var nd = result.data;
@@ -1873,7 +1873,7 @@ window._pgSaveEdgePorts = async function (edgeId, tokenStr) {
   var toPort   = ((document.getElementById('pgEditToPort')   || {}).value || '') || null;
   var flowField = ((document.getElementById('pgEditFlowField') || {}).value || '') || null;
   var res = await window.api.graph.updateEdge(edgeId, { fromPort: fromPort, toPort: toPort, linkedFlowFieldCode: flowField }, token);
-  if (!res || !res.ok) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || !res.ok) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   // 更新 X6 边数据 + 标签
   var edge = _pgGraph && _pgGraph.getCellById(edgeId);
   if (edge) {
@@ -1898,7 +1898,7 @@ window.pgCtxDeleteEdge = async function (edgeId) {
     try {
       var result = await window.api.graph.deleteEdge(edgeId, _delEdgeTok);
       if (!result || !result.ok) {
-        showToast(t('删除连线失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')), 'error');
+        showToast(t('删除连线失败：') + gwApiErr(result, t('未知错误')), 'error');
         return;
       }
       _pgUndoStack.push({ type: 'deleteEdge', edgeId: edgeId, edgeData: ed });
@@ -1953,7 +1953,7 @@ window.pgCtxDeleteNode = function (nodeId) {
     try {
       var result = await window.api.graph.deleteNode(nodeId, _delNodeTok);
       if (!result || !result.ok) {
-        showToast(t('删除节点失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')), 'error');
+        showToast(t('删除节点失败：') + gwApiErr(result, t('未知错误')), 'error');
         return;
       }
       // 同时软删除关联边（UI 侧）
@@ -2070,7 +2070,7 @@ window._pgDoConnect = async function () {
       linkedFlowFieldCode: flowField,
     }, _addEdgeTok);
     if (!result || !result.ok) {
-      showToast(t('连接失败：') + ((result && result.errorMsg) ? result.errorMsg : t('未知错误')), 'error');
+      showToast(t('连接失败：') + gwApiErr(result, t('未知错误')), 'error');
       return;
     }
     var ed = result.data;
@@ -2105,7 +2105,7 @@ window.pgRunPhysicsValidation = async function () {
     return;
   }
   if (!result || !result.ok) {
-    showToast(t('物理合理性检查失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')), 'error');
+    showToast(t('物理合理性检查失败：') + gwApiErr(result, t('未知错误')), 'error');
     return;
   }
 
@@ -2228,7 +2228,7 @@ window.pgResetToBuiltin = async function () {
       showToast(t('已重置为内置工艺图谱（{n} 个节点 / {e} 条连线）', { n: r.data.nodeCount, e: r.data.edgeCount }), 'success');
       if (typeof pgReload === 'function') pgReload();
     } else {
-      showToast((r && (r.errorMsg || r.error)) || t('重置失败'), 'error');
+      showToast(gwApiErr(r, t('重置失败')), 'error');
     }
   } catch (e) {
     showToast(t('重置失败：') + (e.message || ''), 'error');
@@ -2254,7 +2254,7 @@ window.pgCheckRetirement = async function () {
     return;
   }
   if (!result || !result.ok) {
-    showToast(t('状态查询失败：') + (result && result.errorMsg ? result.errorMsg : t('未知')), 'error');
+    showToast(t('状态查询失败：') + gwApiErr(result, t('未知')), 'error');
     return;
   }
 
@@ -2343,7 +2343,7 @@ async function _pgRetireOldTablesConfirmed() {
     return;
   }
   if (!result || !result.ok) {
-    var msg = result && result.errorMsg ? result.errorMsg : t('未知错误');
+    var msg = gwApiErr(result, t('未知错误'));
     // 许可证不足时给出清晰提示
     if (result && result.errorCode === 'FEATURE_NOT_LICENSED') {
       showToast(t('需要 Flagship 许可证才能执行图谱退役'), 'error');
@@ -2392,7 +2392,7 @@ window.pgImportDxf = async function () {
     return;
   }
   if (!parseResult || !parseResult.ok) {
-    showToast(t('DXF 解析失败：') + (parseResult && parseResult.errorMsg ? parseResult.errorMsg : t('未知错误')), 'error');
+    showToast(t('DXF 解析失败：') + gwApiErr(parseResult, t('未知错误')), 'error');
     return;
   }
 
@@ -2576,7 +2576,7 @@ window.pgDxfConfirmImport = async function () {
     });
 
     if (!commitResult || !commitResult.ok) {
-      throw new Error(commitResult && commitResult.errorMsg ? commitResult.errorMsg : t('批量插入失败'));
+      throw new Error(gwApiErr(commitResult, t('批量插入失败')));
     }
 
     var nodeIds = commitResult.data.node_ids || [];
@@ -2691,7 +2691,7 @@ window.pgInspectorSaveBasic = async function(nodeId) {
   try {
     var result = await window.api.graph.updateNode(nodeId, changes, _savePropsTok);
     if (!result || !result.ok) {
-      showToast(t('保存失败：') + (result && result.errorMsg ? result.errorMsg : t('未知错误')), 'error');
+      showToast(t('保存失败：') + gwApiErr(result, t('未知错误')), 'error');
       return;
     }
     // 更新 X6 节点 label 和 data
@@ -2824,7 +2824,7 @@ window.pgMetricSaveCalibration = async function(nodeId, fieldCode) {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.bindMetric({ node_id: nodeId, field_code: fieldCode, calibration_date: d || null }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   showToast(d ? t('标定日期已更新') : t('标定日期已清除'), 'success');
   await _pgLoadInspectorMetrics(nodeId);
@@ -2839,7 +2839,7 @@ window.pgInspectorUnbindMetric = async function(nodeId, fieldCode) {
   try {
     var res = await window.api.graph.unbindMetric(nodeId, fieldCode, _unbindTok);
     if (!res || res.ok === false) {
-      showToast(t('解绑失败：') + ((res && res.errorMsg) || t('未知')), 'error'); return;
+      showToast(t('解绑失败：') + gwApiErr(res, t('未知')), 'error'); return;
     }
     showToast(t('已解绑 ') + fieldCode, 'success');
     await _pgLoadInspectorMetrics(nodeId);
@@ -3081,7 +3081,7 @@ window.pgDoStartCycle = async function(nodeId) {
       node_id: nodeId, cycle_type: cycleType, started_at: startedAt, notes: notes || null,
     }, tok);
     if (!res || res.ok === false) {
-      showToast(t('开始周期失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+      showToast(t('开始周期失败：') + gwApiErr(res, t('未知')), 'error');
       return;
     }
     closeModal();
@@ -3100,7 +3100,7 @@ window.pgEndCycle = function(nodeId, cycleId) {
     try {
       var res = await window.api.cycle.end(cycleId, undefined, tok);
       if (!res || res.ok === false) {
-        showToast(t('结束周期失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+        showToast(t('结束周期失败：') + gwApiErr(res, t('未知')), 'error');
         return;
       }
       showToast(t('周期已结束'), 'success');
@@ -3119,7 +3119,7 @@ window.pgDeleteCycle = function(nodeId, cycleId) {
     try {
       var res = await window.api.cycle.delete(cycleId, tok);
       if (!res || res.ok === false) {
-        showToast(t('删除失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+        showToast(t('删除失败：') + gwApiErr(res, t('未知')), 'error');
         return;
       }
       showToast(t('已删除'), 'success');
@@ -3172,7 +3172,7 @@ window.pgDoResetBaseline = async function(nodeId) {
       node_id: nodeId, health_baseline_at: baselineAt, cumulative_throughput: throughput,
     }, tok);
     if (!res || res.ok === false) {
-      showToast(t('重置失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+      showToast(t('重置失败：') + gwApiErr(res, t('未知')), 'error');
       return;
     }
     closeModal();
@@ -3343,7 +3343,7 @@ window.pgInspectorBindField = async function(nodeId, fieldCode) {
   try {
     var res = await window.api.graph.bindMetric({ node_id: nodeId, field_code: fieldCode }, _bindTok);
     if (!res || res.ok === false) {
-      showToast(t('绑定失败：') + ((res && res.errorMsg) || ''), 'error'); return;
+      showToast(t('绑定失败：') + gwApiErr(res, t('未知错误')), 'error'); return;
     }
     // 更新 boundCodes
     if (window._pgPickerBoundCodes) window._pgPickerBoundCodes.add(fieldCode);
@@ -3366,7 +3366,7 @@ window.pgPickerUnbindField = async function(nodeId, fieldCode) {
   try {
     var res = await window.api.graph.unbindMetric(nodeId, fieldCode, _unbindTok);
     if (!res || res.ok === false) {
-      showToast(t('解绑失败：') + ((res && res.errorMsg) || t('未知')), 'error'); return;
+      showToast(t('解绑失败：') + gwApiErr(res, t('未知')), 'error'); return;
     }
     // 更新 boundCodes
     if (window._pgPickerBoundCodes) window._pgPickerBoundCodes.delete(fieldCode);
@@ -3492,7 +3492,7 @@ window.pgImportIndustryPack = async function() {
   try {
     // 1. 选择文件并预览
     var prev = await window.api.pack.selectAndPreview();
-    if (!prev || !prev.ok) { showToast(t('选择文件失败：') + (prev && prev.errorMsg ? prev.errorMsg : ''), 'error'); return; }
+    if (!prev || !prev.ok) { showToast(t('选择文件失败：') + gwApiErr(prev, t('未知错误')), 'error'); return; }
     if (prev.data && prev.data.canceled) return;
     var previewData = prev.data;
     var manifest = previewData.manifest || {};
@@ -3540,7 +3540,7 @@ window.pgDoImportPack = async function(text, processExists, processCode, packNam
   try {
     var r = await window.api.pack.import(text, opts, tok);
     if (r && r.ok && r.data && r.data.blocked) { showToast(t('已取消导入'), 'info'); return; }
-    if (!r || !r.ok) { showToast(t('导入行业包失败：') + (r && r.errorMsg ? r.errorMsg : ''), 'error'); return; }
+    if (!r || !r.ok) { showToast(t('导入行业包失败：') + gwApiErr(r, t('未知错误')), 'error'); return; }
     showToast(t('行业包导入成功，正在刷新图谱…'), 'success');
     // 刷新工艺下拉 + 图谱
     await _pgLoadProcessFilter();
@@ -3568,7 +3568,7 @@ window._pgFilterPackCards = function(q) {
 window.pgImportBundledPack = async function() {
   try {
     var r = await window.api.pack.listBundled();
-    if (!r || !r.ok) { showToast(t('加载预制工艺包失败：') + ((r && r.errorMsg) || t('未知')), 'error'); return; }
+    if (!r || !r.ok) { showToast(t('加载预制工艺包失败：') + gwApiErr(r, t('未知')), 'error'); return; }
     var list = r.data || [];
     var body;
     if (list.length === 0) {
@@ -3622,7 +3622,7 @@ window.pgDoImportBundled = async function(fileName, imported, processCode) {
       await _pgLoadProcessFilter();
       await _pgLoadAndRender();
     } else {
-      showToast(t('导入失败：') + ((r && r.errorMsg) || t('未知')), 'error');
+      showToast(t('导入失败：') + gwApiErr(r, t('未知')), 'error');
     }
   } catch (e) { showToast(t('导入失败：') + ((e && e.message) || ''), 'error'); }
 };
@@ -3634,7 +3634,7 @@ window.pgExportCurrentProcess = async function() {
     var r = await window.api.pack.export(pc ? { processCode: pc } : undefined);
     if (r && r.ok && r.data && r.data.canceled) return;
     if (r && r.ok) { showToast(t('已导出行业包：') + ((r.data && r.data.filePath) || ''), 'success'); }
-    else { showToast(t('导出失败：') + ((r && r.errorMsg) || t('未知')), 'error'); }
+    else { showToast(t('导出失败：') + gwApiErr(r, t('未知')), 'error'); }
   } catch (e) { showToast(t('导出失败：') + ((e && e.message) || ''), 'error'); }
 };
 
@@ -3831,19 +3831,19 @@ function _pgBuildClassAttrsForm(formId, classDef, attrsObj) {
     var req = item.required ? ' *' : '';
     html += '<div class="pg-inspector-field" style="margin-bottom:4px">' +
       '<span class="pg-inspector-field-label" style="font-size:calc(10px * var(--font-scale))">' +
-        escapeHtml(item.label + req) +
+        escapeHtml(t(item.label) + req) +
         (item.unit ? ' <span style="color:var(--color-text-muted,#5C6A7F)">(' + escapeHtml(item.unit) + ')</span>' : '') +
       '</span>';
     if (item.type === 'enum' && Array.isArray(item.options)) {
       var eopts = '<option value="">' + t('— 选择 —') + '</option>';
       item.options.forEach(function(o) {
-        eopts += '<option value="' + escapeHtml(o) + '"' + (o === val ? ' selected' : '') + '>' + escapeHtml(o) + '</option>';
+        eopts += '<option value="' + escapeHtml(o) + '"' + (o === val ? ' selected' : '') + '>' + escapeHtml(t(o)) + '</option>';
       });
       html += '<select class="pg-inspector-input pg-class-attr" data-attr-key="' + escapeHtml(item.key) + '" style="width:100%">' + eopts + '</select>';
     } else {
       html += '<input class="pg-inspector-input pg-class-attr" data-attr-key="' + escapeHtml(item.key) + '" ' +
         'type="' + (item.type === 'number' ? 'number' : 'text') + '" step="any" ' +
-        'value="' + escapeHtml(String(val)) + '" placeholder="' + escapeHtml(item.label) + '">';
+        'value="' + escapeHtml(String(val)) + '" placeholder="' + escapeHtml(t(item.label)) + '">';
     }
     html += '</div>';
   });
@@ -3989,7 +3989,7 @@ window._pgAddAreaDef = async function() {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertAreaDef({ area_code: code, area_name: name, area_segment: isNaN(seg) ? 1 : seg }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('区域已保存'), 'success');
   await _pgLoadAreaStageDefs();
   _pgRenderAreaStageModal();
@@ -3999,7 +3999,7 @@ window._pgDeleteAreaDef = async function(areaCode) {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.deleteAreaDef(areaCode, token);
-  if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('已删除'), 'success');
   await _pgLoadAreaStageDefs();
   _pgRenderAreaStageModal();
@@ -4013,7 +4013,7 @@ window._pgAddStageDef = async function() {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertStageDef({ stage_code: code, stage_name: name, area_code: area }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('工段已保存'), 'success');
   await _pgLoadAreaStageDefs();
   _pgRenderAreaStageModal();
@@ -4023,7 +4023,7 @@ window._pgDeleteStageDef = async function(stageCode) {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.deleteStageDef(stageCode, token);
-  if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('已删除'), 'success');
   await _pgLoadAreaStageDefs();
   _pgRenderAreaStageModal();
@@ -4581,7 +4581,7 @@ window.pgDictSaveAreaEditor = async function() {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertAreaDef({ area_code: code, area_name: name, area_segment: seg }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   _pgAreaEditCode = null;
   showToast(isEdit ? t('区域已更新') : t('区域已添加'), 'success');
@@ -4595,7 +4595,7 @@ window.pgDictDeleteArea = function(code) {
     var token = await _pgRequestEditToken();
     if (!token) return;
     var res = await window.api.graph.deleteAreaDef(code, token);
-    if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+    if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('已删除'), 'success');
     await _pgLoadAreaStageDefs();
     _pgDictRenderAreaPanel();
@@ -4672,7 +4672,7 @@ window.pgDictSaveStageEditor = async function() {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertStageDef({ stage_code: code, stage_name: name, area_code: area }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   _pgStageEditCode = null;
   showToast(isEdit ? t('工段已更新') : t('工段已添加'), 'success');
@@ -4685,7 +4685,7 @@ window.pgDictDeleteStage = function(code) {
     var token = await _pgRequestEditToken();
     if (!token) return;
     var res = await window.api.graph.deleteStageDef(code, token);
-    if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+    if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('已删除'), 'success');
     await _pgLoadAreaStageDefs();
     _pgDictRenderStagePanel();
@@ -4778,7 +4778,7 @@ window.pgDictSaveRawEditor = async function() {
       data.material_code = code;
       res = await window.api.process.createRawMaterialCatalog(data);
     }
-    if (res && res.ok === false) { showToast(t('保存失败：') + (res.errorMsg || ''), 'error'); return; }
+    if (res && res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     closeModal();
     _pgRawEditId = null;
     showToast(isEdit ? t('原料已更新') : t('原料已添加'), 'success');
@@ -4860,7 +4860,7 @@ window.pgDictAddRawMetric = async function(catalogId) {
   if (!code || !name) { showToast(t('字段编码和名称不能为空'), 'error'); return; }
   try {
     var res = await window.api.process.createCatalogMetric({ catalog_id: catalogId, field_code: code, field_name: name, unit: unit });
-    if (res && res.ok === false) { showToast(t('添加失败：') + (res.errorMsg || ''), 'error'); return; }
+    if (res && res.ok === false) { showToast(t('添加失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('指标已添加'), 'success');
     var r2 = await window.api.process.listCatalogMetrics(catalogId);
     _pgDictRenderRawMetrics(catalogId, Array.isArray(r2) ? r2 : ((r2 && r2.data) ? r2.data : []));
@@ -4964,7 +4964,7 @@ window.pgDictSaveProductEditor = async function() {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertProductDef({ product_code: code, product_name: name, product_type: type, default_unit: unit }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   _pgProductEditCode = null;
   showToast(isEdit ? t('已更新') : t('已添加'), 'success');
@@ -4976,7 +4976,7 @@ window.pgDictDeleteProduct = function(code) {
     var token = await _pgRequestEditToken();
     if (!token) return;
     var res = await window.api.graph.deleteProductDef(code, token);
-    if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+    if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('已删除'), 'success');
     await _pgDictLoadProducts();
   }, true);
@@ -5047,7 +5047,7 @@ window.pgDictAddProductMetric = async function(productId) {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertProductMetric({ product_id: productId, field_code: code, field_name: name, unit: unit }, token);
-  if (!res || res.ok === false) { showToast(t('添加失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('添加失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('指标已添加'), 'success');
   var r2 = await window.api.graph.listProductMetrics(productId);
   _pgDictRenderProductMetrics(productId, (r2 && r2.data) ? r2.data : (Array.isArray(r2) ? r2 : []));
@@ -5058,7 +5058,7 @@ window.pgDictDeleteProductMetric = function(id, productId) {
     var token = await _pgRequestEditToken();
     if (!token) return;
     var res = await window.api.graph.deleteProductMetric(id, token);
-    if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+    if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('已删除'), 'success');
     var r2 = await window.api.graph.listProductMetrics(productId);
     _pgDictRenderProductMetrics(productId, (r2 && r2.data) ? r2.data : (Array.isArray(r2) ? r2 : []));
@@ -5415,7 +5415,7 @@ window.pgDictSaveFieldEditor = async function() {
   // #38-A：仅新建时归属当前工艺（编辑不改 process_code，避免误改归属）
   if (!isEdit) params.process_code = _pgCurrentProcessCode || null;
   var res = await window.api.dict.upsertField(params, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   var savedCode = (res.data && res.data.field_code) || code;
   // 经济系数二次落库（独立副表；用命名空间化后的返回码，C 级机密失败不阻断主字段）
   try {
@@ -5476,7 +5476,7 @@ window.pgDictDeleteField = function(code) {
     var token = await _pgRequestEditToken();
     if (!token) return;
     var res = await window.api.dict.deleteField(code, token);
-    if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+    if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     if (typeof invalidateFieldMeta === 'function') invalidateFieldMeta(); // 字段删除，作废全局翻译缓存
     showToast(t('已删除'), 'success');
     await _pgDictLoadFields();
@@ -5555,7 +5555,7 @@ window.pgDictDeriveEconomics = async function() {
     if (res === null) { return; } // 用户取消二次验证
     var data = res && res.ok ? res.data : null;
     if (!data) {
-      var msg = (res && res.errorMsg) || t('推导失败');
+      var msg = gwApiErr(res, t('推导失败'));
       if (data && data.available === false && data.warnings && data.warnings.length) msg = data.warnings[0];
       showToast(msg, 'error');
       return;
@@ -5588,7 +5588,7 @@ function _pgDictRenderEquipClassPanel() {
     var isBuiltin = c.is_builtin === 1;
     return '<tr data-search="' + escapeHtml(((c.class_code || '') + ' ' + (c.class_name || '')).toLowerCase()) + '">' +
       '<td style="padding:4px 6px;font-family:var(--font-mono,monospace);font-size:calc(11px * var(--font-scale))"><span style="display:inline-flex;align-items:center;gap:5px">' + window.pidMiniSymbol(c.class_code, { size: 14, color: 'var(--text-secondary)' }) + escapeHtml(c.class_code) + '</span></td>' +
-      '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(c.class_name) + '</td>' +
+      '<td style="padding:4px 6px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t(c.class_name)) + '</td>' +
       '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + (isBuiltin ? t('内置') : t('自定义')) + '</td>' +
       '<td style="padding:4px 5px;text-align:right">' +
         '<button class="btn btn-outline btn-xs" onclick="pgDictEditEquipClass(\'' + gwOnArg(c.class_code) + '\')" style="margin-right:4px">' + t('编辑') + '</button>' +
@@ -5754,7 +5754,7 @@ window.pgDictAddEquipClass = async function() {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.graph.upsertEquipmentClass({ class_code: code, class_name: name, icon: null, attr_template_json: tplJson, ports_json: portsJson, sort_order: sort }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal(); // 新增走弹窗：成功后关闭
   showToast(t('设备类目已保存'), 'success');
   await _pgDictLoadEquipClasses();
@@ -5790,7 +5790,7 @@ window._pgDoSaveEquipClass = async function(code, tokenStr) {
     try { JSON.parse(tpl.trim()); tplJson = tpl.trim(); } catch (e) { showToast(t('属性模板 JSON 格式错误：') + e.message, 'error'); return; }
   }
   var res = await window.api.graph.upsertEquipmentClass({ class_code: code, class_name: name, icon: null, attr_template_json: tplJson, ports_json: portsJson, sort_order: sort }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   showToast(t('设备类目已保存'), 'success');
   await _pgDictLoadEquipClasses();
@@ -5803,7 +5803,7 @@ window.pgDictDeleteEquipClass = function(code) {
     if (!token) return;
     var res = await window.api.graph.deleteEquipmentClass(code, token);
     if (!res || res.ok === false) {
-      showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error');
+      showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error');
       return;
     }
     showToast(t('设备类目已删除'), 'success');
@@ -5946,7 +5946,7 @@ window._pgAddDeviceEvent = async function() {
     }, _evtTok);
     if (r && r.ok === false) {
       if (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED') clearEventEditTokenCache();
-      throw new Error(r.errorMsg || t('添加失败'));
+      throw new Error(gwApiErr(r, t('添加失败')));
     }
     showToast(t('装置事件已添加'), 'success');
     // 刷新面板
@@ -5970,7 +5970,7 @@ window._pgDoDeleteDeviceEvent = async function(eventId) {
     var r = await window.api.event.delete(eventId, _evtTok);
     if (r && r.ok === false) {
       if (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED') clearEventEditTokenCache();
-      throw new Error(r.errorMsg || t('删除失败'));
+      throw new Error(gwApiErr(r, t('删除失败')));
     }
     showToast(t('装置事件已删除'), 'success');
     _pgDeviceEventNodes = null;
@@ -6088,7 +6088,7 @@ window._pgUnitSubmitAdd = async function() {
   var params = { display_label: display.trim(), group_label: group, dimension: dim || null };
   if (dim && String(factor).trim() !== '') { params.factor = parseFloat(factor); params.offset = offset === '' ? 0 : parseFloat(offset); }
   var r = await window.api.unit.add(params, token);
-  if (!r || r.ok === false) { showToast((r && r.errorMsg) || t('新增失败'), 'error'); return; }
+  if (!r || r.ok === false) { showToast(gwApiErr(r, t('新增失败')), 'error'); return; }
   closeModal();
   showToast(t('单位已新增'), 'success');
   await _pgDictLoadUnits();
@@ -6098,7 +6098,7 @@ window._pgUnitDelete = async function(code) {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var r = await window.api.unit.delete(code, token);
-  if (!r || r.ok === false) { showToast((r && r.errorMsg) || t('删除失败'), 'error'); return; }
+  if (!r || r.ok === false) { showToast(gwApiErr(r, t('删除失败')), 'error'); return; }
   showToast(t('单位已删除'), 'success');
   await _pgDictLoadUnits();
   if (typeof window._hydrateUnitOptions === 'function') await window._hydrateUnitOptions();
@@ -6222,7 +6222,7 @@ window._pgPropCorrAdd = async function() {
     name: name, fluid: fluid, output_property: output, formula_type: type,
     unit: unit, params_json: params, valid_range_json: range,
   }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal(); // 新增走弹窗：成功后关闭
   showToast(t('关联式已添加'), 'success');
   await _pgDictLoadPropCorr();
@@ -6263,7 +6263,7 @@ window._pgPropCorrSaveEdit = async function(id) {
     id: id, name: c.name, fluid: c.fluid, output_property: c.output_property,
     formula_type: c.formula_type, unit: c.unit, params_json: params, valid_range_json: range,
   }, token);
-  if (!res || res.ok === false) { showToast(t('保存失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   showToast(t('关联式已更新'), 'success');
   await _pgDictLoadPropCorr();
@@ -6281,7 +6281,7 @@ window._pgDoPropCorrDelete = async function(id) {
   var token = await _pgRequestEditToken();
   if (!token) return;
   var res = await window.api.prop.deleteCorrelation(id, token);
-  if (!res || res.ok === false) { showToast(t('删除失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('关联式已删除'), 'success');
   await _pgDictLoadPropCorr();
 };

@@ -241,7 +241,7 @@ window.settingsFixHealthItem = async function(id, btn) {
   if (btn) { btn.disabled = true; btn.textContent = t('处理中…'); }
   try {
     var r = await window.api.health.fix(id);
-    var msg = (r && r.ok && r.data) ? r.data.message : (r && r.errorMsg) || t('操作失败');
+    var msg = (r && r.ok && r.data) ? r.data.message : gwApiErr(r, t('操作失败'));
     var ok = r && r.ok && r.data && r.data.success;
     showToast(msg, ok ? 'success' : 'error');
     // 修复后重新体检
@@ -332,7 +332,7 @@ window.sandboxEnter = async function(clone) {
     try {
       var r = await window.api.sandbox.enter({ cloneProduction: clone });
       if (r && r.ok) { showToast(t('正在重启进入沙箱模式…'), 'info'); }
-      else { showToast(t('进入沙箱失败：') + ((r && r.errorMsg) || t('未知')), 'error'); }
+      else { showToast(t('进入沙箱失败：') + gwApiErr(r, t('未知')), 'error'); }
     } catch (e) { showToast(t('进入沙箱失败：') + (e.message || ''), 'error'); }
   });
 };
@@ -351,7 +351,7 @@ window.sandboxExit = async function() {
       try {
         var r = await window.api.sandbox.exit({ wipeSandbox: wipe }, token);
         if (r && r.ok) { showToast(t('正在重启回到生产模式…'), 'info'); }
-        else { showToast(t('退出沙箱失败：') + ((r && r.errorMsg) || t('未知')), 'error'); }
+        else { showToast(t('退出沙箱失败：') + gwApiErr(r, t('未知')), 'error'); }
       } catch (e) { showToast(t('退出沙箱失败：') + (e.message || ''), 'error'); }
     });
 };
@@ -564,7 +564,7 @@ async function settingsClearDemoData() {
     function (tok) { return window.api.demo.clear(tok); });
   if (res === null) return; // 用户取消二次验证
   if (!res || !res.ok) {
-    showToast(t('清除失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+    showToast(t('清除失败：') + gwApiErr(res, t('未知')), 'error');
     return;
   }
   showToast(t('演示数据已清除'), 'success');
@@ -924,7 +924,7 @@ async function loadUpdateHistory() {
         '<td>' + statusTag + '</td>' +
         '<td>' + escapeHtml(log.operator_name || '') + '</td>' +
         '<td>' + formatDate(log.updated_at || log.created_at) + '</td>' +
-        '<td>' + escapeHtml(log.error_message || '') + '</td>' +
+        '<td>' + escapeHtml(log.error_message ? gwApiErr({ ok: false, errorMsg: log.error_message }, '') : '') + '</td>' +
       '</tr>';
     });
     html += '</tbody></table>';
@@ -1080,7 +1080,7 @@ window._saveRoutingConfig = async function(patch, quietSuccess) {
     var result = await window.setRoutingConfigWithCapability(patch);
     if (result === null) return false;
     if (!result || !result.ok) {
-      showToast(t('保存失败: ') + ((result && result.errorMsg) || t('未知错误')), 'error');
+      showToast(t('保存失败: ') + gwApiErr(result, t('未知错误')), 'error');
       return false;
     }
     if (!quietSuccess) showToast(t('已保存'), 'success');
@@ -1209,7 +1209,7 @@ async function renderUserManagementTab(tabEl) {
   if (!tabEl) return;
   var res = await window.api.auth.listUsers().catch(function() { return null; });
   if (!res || res.ok === false) {
-    tabEl.innerHTML = '<div class="gw-card p-6"><p style="color:var(--danger)">' + escapeHtml((res && res.errorMsg) || t('权限不足')) + '</p></div>';
+    tabEl.innerHTML = '<div class="gw-card p-6"><p style="color:var(--danger)">' + escapeHtml(gwApiErr(res, t('权限不足'))) + '</p></div>';
     return;
   }
   var users = res.data || [];
@@ -1272,7 +1272,7 @@ window._doCreateUser = async function() {
   var pwd = ((document.getElementById('newUserPassword')    || {}).value || '');
   if (!dn || !un || !pwd) { showToast(t('请填写所有必填项'), 'error'); return; }
   var res = await window.api.auth.createUser({ username: un, displayName: dn, role: rl, password: pwd });
-  if (!res || res.ok === false) { showToast(t('创建失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('创建失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal(); showToast(t('用户 ') + dn + t(' 已创建'), 'success'); renderSettings();
 };
 
@@ -1288,25 +1288,25 @@ window._doResetPassword = async function(id) {
   var pwd = ((document.getElementById('resetPwdInput') || {}).value || '');
   if (!pwd) { showToast(t('请输入新密码'), 'error'); return; }
   var res = await window.api.auth.resetPassword(id, pwd);
-  if (!res || res.ok === false) { showToast(t('重置失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('重置失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal(); showToast(t('密码已重置'), 'success');
 };
 
 window.settingsPromoteToAdmin = async function(id, displayName) {
   var res = await window.api.auth.updateUser(id, { role: 'admin' });
-  if (!res || res.ok === false) { showToast(t('操作失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(displayName + t(' 已升为管理员'), 'success'); renderSettings();
 };
 
 window.settingsDeactivateUser = async function(id, displayName) {
   var res = await window.api.auth.setUserActive(id, false);
-  if (!res || res.ok === false) { showToast(t('操作失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(displayName + t(' 已停用'), 'success'); renderSettings();
 };
 
 window.settingsActivateUser = async function(id) {
   var res = await window.api.auth.setUserActive(id, true);
-  if (!res || res.ok === false) { showToast(t('操作失败：') + ((res && res.errorMsg) || ''), 'error'); return; }
+  if (!res || res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   showToast(t('账户已启用'), 'success'); renderSettings();
 };
 
@@ -1456,7 +1456,7 @@ window.openSetSuperDevPasswordModal = async function() {
         if (np.length < 8) { errEl.textContent = t('超级密码不得少于 8 位'); errEl.style.display = 'block'; return false; }
         try {
           var r = await window.api.setting.setSuperDevPassword({ newPassword: np, currentPassword: cur, capabilityToken: token });
-          if (!r || r.ok === false) { errEl.textContent = r && r.errorMsg ? r.errorMsg : t('设置失败'); errEl.style.display = 'block'; return false; }
+          if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('设置失败')); errEl.style.display = 'block'; return false; }
           showToast(t('超级密码已设置'), 'success');
           renderDangerZoneTab(document.getElementById('settingsTabContent'));
           return true;
@@ -1472,7 +1472,7 @@ window.openClearDatabaseModal = async function() {
   var sectionsHtml = _CLEAR_SECTIONS.map(function(s) {
     return '<label style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
       '<input type="checkbox" class="clear-section-cb" value="' + s.key + '" style="margin-top:2px;accent-color:var(--danger)"> ' +
-      '<span>' + escapeHtml(s.label) + '</span></label>';
+      '<span>' + escapeHtml(t(s.label)) + '</span></label>';
   }).join('');
 
   var body =
@@ -1498,7 +1498,7 @@ window.openClearDatabaseModal = async function() {
         if (!pwd) { errEl.textContent = t('请输入超级密码'); errEl.style.display = 'block'; return false; }
         try {
           var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: token });
-          if (!r || r.ok === false) { errEl.textContent = r && r.errorMsg ? r.errorMsg : t('清除失败'); errEl.style.display = 'block'; return false; }
+          if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('清除失败')); errEl.style.display = 'block'; return false; }
           showToast(t('数据清除完成，已自动备份'), 'success');
           // P1-02：ML 训练文件池清理为旁路（依赖 ML 服务在线），离线时单独告警提示用户重试
           if (r.mlPoolWarning) { showToast(r.mlPoolWarning, 'warning'); }

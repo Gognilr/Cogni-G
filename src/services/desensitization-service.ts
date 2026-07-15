@@ -55,6 +55,14 @@ export interface DesensitizedPayload {
 }
 
 export class DesensitizationService {
+  private parseStrategyConfig(rule: any): StrategyConfig & { ref_source?: string } {
+    try { return JSON.parse(rule.strategy_config_json) as StrategyConfig & { ref_source?: string }; }
+    catch (e) {
+      const message = (e as Error).message;
+      try { auditRepository.writeAuditLog({ action_code: 'DESENSITIZATION_CONFIG_INVALID', action_target_type: 'desensitization_rule', action_target_id: Number(rule?.id) || 0, operator_name: 'system', detail_json: JSON.stringify({ message }) }); } catch { /* 原始配置错误优先 */ }
+      throw new Error('脱敏策略配置损坏，已为保护数据阻断处理');
+    }
+  }
   // ======================== 核心脱敏处理 ========================
   desensitizeTaskForExternalCall(taskId: number, operatorName: string, externalCallId?: number): DesensitizationResult {
     const db = getDatabase();
@@ -236,13 +244,7 @@ export class DesensitizationService {
     if (rule) {
       strategyType = rule.strategy_type;
       if (rule.strategy_config_json) {
-        try {
-          strategyConfig = JSON.parse(rule.strategy_config_json);
-        } catch (e) {
-          // R4：规则配置不可解析时不能按“无配置”继续处理或允许外发。
-          try { auditRepository.writeAuditLog({ action_code: 'DESENSITIZATION_CONFIG_INVALID', action_target_type: 'desensitization_rule', action_target_id: rule.id, operator_name: 'system', detail_json: JSON.stringify({ message: (e as Error).message }) }); } catch { /* 原始配置错误优先 */ }
-          throw new Error('脱敏策略配置损坏，已为保护数据阻断处理');
-        }
+        strategyConfig = this.parseStrategyConfig(rule);
       }
     } else {
       // 默认策略：对数值型使用统计扰动
@@ -485,7 +487,7 @@ export class DesensitizationService {
           // eslint-disable-next-line @typescript-eslint/no-var-requires
           const { desensitizationPipeline } = require('./desensitization-pipeline');
           let pref: string | null = null;
-          try { if (rule && rule.strategy_config_json) pref = JSON.parse(rule.strategy_config_json)?.ref_source ?? null; } catch { /* ignore */ }
+          if (rule && rule.strategy_config_json) pref = this.parseStrategyConfig(rule)?.ref_source ?? null;
           const dr = desensitizationPipeline.resolveDimensionlessRef(fieldCode || '', pref);
           if (dr) {
             const srcLabel = dr.source === 'design' ? '设计值' : dr.source === 'limit_mid' ? '极值中点' : '历史P50';
@@ -504,7 +506,7 @@ export class DesensitizationService {
         // 使用规则配置的扰动比例，固定 seed=42 保证预览值稳定
         let ratio = 0.03;
         if (rule && rule.strategy_config_json) {
-          try { ratio = JSON.parse(rule.strategy_config_json)?.perturbation?.perturbation_ratio ?? 0.03; } catch { }
+          ratio = this.parseStrategyConfig(rule)?.perturbation?.perturbation_ratio ?? 0.03;
         }
         const rng = seededRandom(42);
         const noise = (rng() - 0.5) * 2 * ratio * Math.abs(numOrig || 1);
@@ -516,11 +518,11 @@ export class DesensitizationService {
         // 如果规则有明确的 min/max 配置则使用，否则用原值 ±10% 作为示意区间
         if (rule && rule.strategy_config_json) {
           try {
-            const cfg = JSON.parse(rule.strategy_config_json)?.rangeClipping;
+            const cfg = this.parseStrategyConfig(rule)?.rangeClipping;
             if (cfg && cfg.min_value != null && cfg.max_value != null) {
               return `[${Number(cfg.min_value).toFixed(2)}, ${Number(cfg.max_value).toFixed(2)}]`;
             }
-          } catch { }
+          } catch (e) { throw e; }
         }
         // 无配置时，用原值的 ±10% 作为示意区间（与 pipeline fallback 一致）
         const rangeMin = Math.round(numOrig * 0.9 * 100) / 100;

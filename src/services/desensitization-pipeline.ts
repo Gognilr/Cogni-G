@@ -2,7 +2,7 @@
 const log = makeLogger('Svc/Desens');
 import { safeStorage } from 'electron';
 import * as crypto from 'crypto';
-import { TaskContextPackage } from '../shared/types';
+import { RuleCheckResult, TaskContextPackage } from '../shared/types';
 import { auditRepository } from '../repositories/audit-repository';
 import { processRepository } from '../repositories/process-repository';
 import { desensFpeMapRepository } from '../repositories/desens-uuid-map-repository';
@@ -19,7 +19,7 @@ interface AffineParams {
 
 interface RestoredResult {
   restored_json: Record<string, unknown>;
-  rule_check: { passed: boolean; violations: Array<Record<string, unknown>>; summary: string };
+  rule_check: RuleCheckResult;
 }
 
 /** 5级分层规则映射，优先级从高到低 */
@@ -228,7 +228,22 @@ export class DesensitizationPipeline {
         const cfg = JSON.parse(rule.strategy_config_json);
         if (cfg && typeof cfg.ref_source === 'string') return cfg.ref_source;
       }
-    } catch { /* 配置损坏按 auto 处理 */ }
+    } catch (e) {
+      const message = `脱敏策略配置损坏，已阻断外发: ${(e as Error).message}`;
+      log.error(`[Pipeline] ${message}`);
+      try {
+        auditRepository.writeAuditLog({
+          action_code: 'DESENSITIZATION_CONFIG_INVALID',
+          action_target_type: 'desensitization_rule',
+          action_target_id: Number(rule?.id) || 0,
+          operator_name: 'system',
+          detail_json: JSON.stringify({ field_code: rule?.field_code || null, config: 'strategy_config_json' }),
+        });
+      } catch (auditError) {
+        log.error(`[Pipeline] 脱敏配置损坏审计写入失败: ${(auditError as Error).message}`);
+      }
+      throw new Error(message);
+    }
     return null;
   }
 

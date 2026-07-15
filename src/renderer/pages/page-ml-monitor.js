@@ -849,7 +849,7 @@ window.mlSuggestSampling = async function() {
       return;
     }
     var d = (r && r.ok) ? r.data : null;
-    if (!d || !d.ok) { area.innerHTML = '<div style="color:var(--danger);padding:16px;font-size:calc(12px * var(--font-scale))">' + escapeHtml((d && d.error) || (r && r.errorMsg) || t('生成失败')) + '</div>'; return; }
+    if (!d || !d.ok) { area.innerHTML = '<div style="color:var(--danger);padding:16px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(gwApiErr(d, gwApiErr(r, t('生成失败')))) + '</div>'; return; }
     var sugg = d.suggestions || [];
     if (sugg.length === 0) {
       area.innerHTML = '<div style="color:var(--text-muted);padding:16px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(d.note || t('无可用建议')) + '</div>';
@@ -907,7 +907,7 @@ window.mlSamplingExportPlan = function() {
         if (r && r.ok) {
           showToast(t('试验表已导出：{n} 行', { n: r.data.rowCount }), 'success');
         } else {
-          showToast((r && (r.error || r.errorMsg)) || t('导出失败'), 'error');
+          showToast(gwApiErr(r, t('导出失败')), 'error');
         }
       } catch (e) {
         showToast(t('导出失败：') + (e.message || ''), 'error');
@@ -972,7 +972,7 @@ window.mlDiscoverRun = async function() {
     var d = (r && r.ok) ? r.data : null;
     if (!d || !d.ok) {
       // 四.3：把暴露内部字段代号的报错改成人话（中文名 + 可执行指引）
-      var rawErr = (d && d.error) || (r && r.errorMsg) || t('发现失败');
+      var rawErr = gwApiErr(d, gwApiErr(r, t('发现失败')));
       var humanErr = rawErr;
       if (/不在数据池/.test(rawErr)) {
         var _tn = (_mlResolveField(tgt) || {}).name || tgt;
@@ -1037,7 +1037,7 @@ window.mlDiscoverHandle = async function(index, action) {
       else if (action === 'knowledge') showToast(t('已存入本地知识库'), 'success');
       else showToast(t('已丢弃候选式'), 'success');
     } else {
-      showToast((r && (r.error || r.errorMsg)) || t('操作失败'), 'error');
+      showToast(gwApiErr(r, t('操作失败')), 'error');
     }
   } catch (e) {
     showToast(t('操作失败：') + (e.message || ''), 'error');
@@ -2263,7 +2263,7 @@ window.mlRunEconOptimize = async function() {
     var sub = await window.api.econ.optimizeSubmit(params);
     if (!sub || !sub.ok) {
       _mlSetReverseRunning(false);
-      var emsg = (sub && (sub.errorMsg || sub.error)) ? (sub.errorMsg || sub.error) : t('提交经济寻优失败');
+      var emsg = gwApiErr(sub, t('提交经济寻优失败'));
       if (resultEl) resultEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + escapeHtml(emsg) + '</p></div>';
       return;
     }
@@ -3280,7 +3280,7 @@ window.mlRunDagAnalysis = async function() {
     // ipcOk 包装
     var data = (res && res.data) ? res.data : res;
     if (!data || !data.ok) {
-      var errMsg = (data && data.error) || (res && res.errorMsg) || t('分析失败');
+      var errMsg = gwApiErr(data, gwApiErr(res, t('分析失败')));
       if (resultEl) resultEl.innerHTML =
         '<div class="data-panel"><div class="empty-state" style="color:var(--danger)"><p>' +
         escapeHtml(errMsg) + '</p></div></div>';
@@ -4678,7 +4678,7 @@ window.mlDiagShowAlignmentSuggestions = async function() {
   showModal(t('历史标签对齐建议'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
   try {
     var res = await window.api.diag.alignmentSuggestions();
-    if (!res || !res.ok) throw new Error((res && res.errorMsg) || t('加载失败'));
+    if (!res || !res.ok) throw new Error(gwApiErr(res, t('加载失败')));
     var list = res.data || [];
     var html = '<div style="display:flex;flex-direction:column;gap:10px;font-size:calc(12px * var(--font-scale))">' +
       '<div class="data-panel" style="padding:8px 10px;color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +

@@ -35,7 +35,7 @@ function _econUnwrap(res) {
   return res;
 }
 function _econErrMsg(res, fallback) {
-  if (res && typeof res === 'object' && res.ok === false) return window.gwApiErr ? window.gwApiErr(res, fallback) : (res.errorMsg || res.error || fallback);
+  if (res && typeof res === 'object' && res.ok === false) return window.gwApiErr(res, fallback);
   return fallback;
 }
 

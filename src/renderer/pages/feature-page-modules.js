@@ -18,5 +18,5 @@
     if (res && typeof res === 'object' && Object.prototype.hasOwnProperty.call(res, 'ok')) return res.ok ? (res.data != null ? res.data : true) : null;
     return res;
   };
-  root.error = function (res, fallback) { return window.gwApiErr ? window.gwApiErr(res, fallback) : (res && res.errorMsg) || fallback; };
+  root.error = function (res, fallback) { return window.gwApiErr(res, fallback); };
 }());

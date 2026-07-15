@@ -8214,6 +8214,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='measurement_role'" },
       39: { drop: 'DROP INDEX IF EXISTS idx_audit_logs_target_time; DROP INDEX IF EXISTS idx_audit_logs_time',
             check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'" },
+      41: { drop: 'DROP INDEX IF EXISTS idx_audit_logs_target_time; DROP INDEX IF EXISTS idx_audit_logs_time',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');
@@ -11170,33 +11172,62 @@ app.whenReady().then(async () => {
   section('S58 V5.8 R1–R13 安全与可信度整改');
   {
     const src = (rel) => fs.readFileSync(path.join(R, rel), 'utf8');
-    await t('S58-1 设备区域删除使用单一数据库事务', () => {
-      const s = src('src/repositories/process-repository.ts');
-      assert(/deleteTaskDeviceArea[\s\S]*?db\.transaction/.test(s), '级联删除必须由 db.transaction 包裹');
+    await t('S58-1 设备区域级联删除中断时完整回滚', () => {
+      const task = taskRepo.createTask({ task_name:'S58-R1', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S58', target_summary:'rollback' });
+      const area = db.prepare('INSERT INTO task_device_areas(task_id,area_code,area_name,area_index) VALUES (?,?,?,?)').run(task.id,'S58A','S58A',1);
+      const areaId = Number(area.lastInsertRowid);
+      db.prepare('INSERT INTO task_process_stages(task_id,task_device_area_id,stage_code,stage_name,stage_index) VALUES (?,?,?,?,?)').run(task.id,areaId,'S58S','S58S',1);
+      db.exec("CREATE TRIGGER s58_abort_stage_delete BEFORE DELETE ON task_process_stages WHEN OLD.task_device_area_id = " + areaId + " BEGIN SELECT RAISE(ABORT, 's58 injected failure'); END");
+      let threw = false;
+      try { processRepo.deleteTaskDeviceArea(areaId); } catch (_) { threw = true; }
+      db.exec('DROP TRIGGER s58_abort_stage_delete');
+      assert(threw, '注入删除失败必须向上抛出');
+      assertNotNull(db.prepare('SELECT id FROM task_device_areas WHERE id=?').get(areaId), '父区域必须回滚保留');
+      assertNotNull(db.prepare('SELECT id FROM task_process_stages WHERE task_device_area_id=?').get(areaId), '子工段必须回滚保留');
     });
-    await t('S58-2 OCR 仅由主进程选择入口提供并校验文件边界', () => {
-      const s = src('src/main/ipc/ocr.ts');
-      assert(s.includes("ocr:selectImage") && s.includes('showOpenDialog') && s.includes('lstatSync') && s.includes('isSymbolicLink') && s.includes('20 * 1024 * 1024'), 'OCR 必须包含受控选择、普通文件和大小限制');
+    await t('S58-2 OCR 授权一次性消费、跨窗口隔离并校验文件签名', () => {
+      const { OcrFileApprovalRegistry, isSupportedImageSignature } = require(path.join(R,'dist/main/ocr-file-policy'));
+      const registry = new OcrFileApprovalRegistry();
+      registry.approve(7, 'C:/tmp/a.png', 1000);
+      assert(!registry.consume(8, 'C:/tmp/a.png', 1001), '其它窗口不得消费授权');
+      assert(registry.consume(7, 'C:/tmp/a.png', 1001), '签发窗口应可消费');
+      assert(!registry.consume(7, 'C:/tmp/a.png', 1002), '授权只能消费一次');
+      assert(isSupportedImageSignature(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), '.png'), '合法 PNG 签名应通过');
+      assert(!isSupportedImageSignature(Buffer.from('not-image'), '.png'), '伪装扩展名必须拒绝');
+      assert(!src('src/renderer/pages/page-task-data-editor.js').includes('_ocrPickImageFile'), 'renderer 不得再打开第二个文件选择器');
     });
-    await t('S58-3 登录具备全局与用户名级限流、未知用户 Argon2 工作路径', () => {
+    await t('S58-3 登录用户名限流器有容量上限和 TTL', () => {
+      const { BoundedKeyedRateLimiter } = require(path.join(R,'dist/main/utils/bounded-keyed-rate-limiter'));
+      const keyed = new BoundedKeyedRateLimiter(3, 1000, 5, 60000);
+      keyed.tryRemoveToken('a', 1); keyed.tryRemoveToken('b', 2); keyed.tryRemoveToken('c', 3); keyed.tryRemoveToken('d', 4);
+      assertEq(keyed.size(), 3, '随机用户名不得让 limiter 集合无界增长');
+      keyed.tryRemoveToken('e', 2000);
+      assertEq(keyed.size(), 1, '过期用户名 limiter 应被清理');
       const s = src('src/main/ipc/auth.ts');
-      assert(s.includes('loginLimiterFor') && s.includes('hashPassword(password)') && s.includes('unknown_username'), '登录防爆破与抗枚举链路缺失');
+      assert(s.includes('hashPassword(password)') && s.includes('unknown_username'), '未知用户名 Argon2 与失败审计链路缺失');
     });
     await t('S58-4 脱敏词典损坏安全失败并写审计', () => {
       const s = src('src/services/desensitization-pipeline.ts');
       assert(s.includes('DESENSITIZATION_CONFIG_INVALID') && s.includes('阻断外发'), '敏感词词典损坏不得静默回退');
     });
-    await t('S58-5 规则不确定状态不显示为通过', () => {
-      const s = src('src/renderer/pages/page-decision-center.js');
-      assert(s.includes('determinate') && s.includes("t('未形成结论')"), '规则不确定状态必须在人机界面显式呈现');
+    await t('S58-5 缺 ML 数据持久化 determinate=0 与未评估原因', () => {
+      const { ruleEngineService } = require(path.join(R,'dist/services/rule-engine-service'));
+      const task = taskRepo.createTask({ task_name:'S58-R5', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S58', target_summary:'indeterminate' });
+      const result = ruleEngineService.checkMLOutput(task.id, null);
+      assertEq(result.passed, false); assertEq(result.determinate, false);
+      const row = db.prepare("SELECT determinate,summary FROM rule_check_logs WHERE task_id=? AND check_stage='first' ORDER BY id DESC LIMIT 1").get(task.id);
+      assertEq(row.determinate, 0); assert(String(row.summary).includes('无ML预测数据'), '审计必须保存未评估原因');
     });
-    await t('S58-6 状态机使用 WHERE id + task_status 的 CAS 更新', () => {
-      const s = src('src/repositories/task-repository.ts');
-      assert(/WHERE id = \? AND task_status = \?/.test(s) && s.includes('compareAndSetTaskStatus'), '状态迁移必须使用条件更新');
+    await t('S58-6 CAS 竞争写入返回冲突且不覆盖胜者状态', () => {
+      const task = taskRepo.createTask({ task_name:'S58-R6', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S58', target_summary:'cas' });
+      const won = taskRepo.compareAndSetTaskStatus(task.id, TaskStatus.DRAFT, TaskStatus.READY_FOR_REVIEW);
+      const lost = taskRepo.compareAndSetTaskStatus(task.id, TaskStatus.DRAFT, TaskStatus.CALLING_MODEL);
+      assertNotNull(won); assertEq(lost, null); assertEq(taskRepo.getTaskById(task.id).task_status, TaskStatus.READY_FOR_REVIEW);
     });
     await t('S58-7 经济价格表不再将 JSON.stringify 拼接进 onclick', () => {
       const s = src('src/renderer/pages/page-economics-center.js');
       assert(s.includes('data-econ-action') && !s.includes("onclick=\"_econEditPrice(' + JSON.stringify"), '价格操作必须使用事件委托和 data 属性');
+      assert(src('docs/V5.8/PLAN-体验整改实施方案.md').includes('CSP 分段收敛'), '方案必须记录 CSP 分段收敛门槛');
     });
     await t('S58-8 高成本 OCR/What-if/本地融合具备风险分级限流', () => {
       assert(src('src/main/ipc/ocr.ts').includes('sensitiveIpcLimiter') && src('src/main/ipc/econ.ts').includes('高成本 What-if') && src('src/main/ipc/phase8.ts').includes('本地融合请求'), '高成本 IPC 限流缺失');
@@ -11206,17 +11237,25 @@ app.whenReady().then(async () => {
       assert(s.includes('GRAPH_QUERY_FAILED') && s.includes('审计写入失败'), '图谱查询失败的审计降级链路缺失');
     });
     await t('S58-10 What-if 与本地报告携带正式性和语言契约', () => {
+      const pdf = src('src/services/audit-pdf-service.ts');
       assert(src('src/services/whatif-service.ts').includes('formal_status') && src('src/services/local-report-service.ts').includes("language?: 'zh' | 'en'"), '正式性或语言契约缺失');
+      assert(pdf.includes('DRAFT / NOT FORMAL') && pdf.includes('calc_status') && pdf.includes('Section 4  Rule evaluation'), '审计 PDF 必须标识草稿并展示规则未评估状态');
     });
     await t('S58-11 图谱设备名称按稳定 code 持久化、显示走翻译', () => {
       const s = src('src/renderer/pages/page-process-graph.js');
-      assert(s.includes('t(cls.class_name)') && s.includes('class_code'), '设备类显示必须翻译并保留 class_code');
+      assert(s.includes('t(cls.class_name)') && s.includes('escapeHtml(t(c.class_name))') && s.includes("_pgLegendItem('#F59E0B', 'dashed'"), '设备类显示与线型必须使用翻译/稳定 code');
+      assert(!src('src/renderer/pages/page-decision-center.js').includes('data-label="'), '驳回标签不得持久化中文 label');
     });
     await t('S58-12 审计 PDF 与本地报告可接收语言参数', () => {
       assert(src('src/services/audit-pdf-service.ts').includes("language: 'zh' | 'en'") && src('src/main/ipc/audit.ts').includes("language === 'en'"), '审计 PDF 语言参数未贯通');
+      assert(src('src/main/preload.ts').includes("operatorName?: string, language?: 'zh' | 'en'") && src('src/renderer/pages/page-task-center.js').includes('window.getLang ? window.getLang()'), 'renderer 当前语言必须贯穿审计 PDF');
+      for (const rel of ['src/renderer/pages/page-process-graph.js','src/renderer/pages/page-data-gateway.js','src/renderer/pages/page-task-data-editor.js','src/renderer/pages/page-backup.js']) {
+        assert(!/showToast\([^\n]*(?:\.errorMsg|\.error_message)/.test(src(rel)), `${rel} 仍直接展示后端错误`);
+      }
     });
-    await t('S58-13 偏置校正批量取每任务最新预测且审计索引为 v39', () => {
-      assert(src('src/services/bias-correction-service.ts').includes('ROW_NUMBER() OVER') && src('src/main/db-migrations.ts').includes('version: 39'), '偏置批量查询或 v39 索引缺失');
+    await t('S58-13 偏置校正批量取每任务最新预测且 v41 补偿审计索引', () => {
+      assert(src('src/services/bias-correction-service.ts').includes('ROW_NUMBER() OVER') && src('src/main/db-migrations.ts').includes('version: 41'), '偏置批量查询或审计索引补偿迁移缺失');
+      assertNotNull(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'").get(), '审计目标时间索引必须存在');
     });
   }
 

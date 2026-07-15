@@ -256,7 +256,7 @@ window.collabExport = async function() {
       kinds: kinds, processCode: processCode || null,
       machineLabel: machineLabel, passphrase: passphrase || undefined
     }, capToken);
-    if (res && res.ok === false) { showToast(t('导出失败：') + (res.errorMsg || res.error || ''), 'error'); return; }
+    if (res && res.ok === false) { showToast(t('导出失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     var data = (res && res.data) ? res.data : res;
     if (data && data.canceled) return;
     showToast(t('协作包已导出'), 'success');
@@ -275,7 +275,7 @@ window.collabParse = async function() {
   try {
     var res = await window.api.collab.parse('', passphrase || undefined);
     if (res && res.ok === false) {
-      if (banner) banner.innerHTML = _collabBanner('error', t('校验失败，导入已阻断：') + escapeHtml(res.errorMsg || res.error || ''));
+      if (banner) banner.innerHTML = _collabBanner('error', t('校验失败，导入已阻断：') + escapeHtml(gwApiErr(res, t('未知错误'))));
       return;
     }
     var data = (res && res.data) ? res.data : res;
@@ -292,7 +292,7 @@ window.collabParse = async function() {
     }
     var pv = await window.api.collab.preview(data.filePath);
     if (pv && pv.ok === false) {
-      if (banner) banner.innerHTML = _collabBanner('error', t('预览失败：') + escapeHtml(pv.errorMsg || pv.error || ''));
+      if (banner) banner.innerHTML = _collabBanner('error', t('预览失败：') + escapeHtml(gwApiErr(pv, t('未知错误'))));
       return;
     }
     _collabPreview = (pv && pv.data) ? pv.data : pv;
@@ -428,7 +428,7 @@ window.collabCommit = async function() {
     var res = await window.api.collab.commitImport(_collabImportFile.filePath, resolutions, capToken);
     if (res && res.ok === false) {
       var banner = document.getElementById('collabVerifyBanner');
-      if (banner) banner.innerHTML = _collabBanner('error', t('导入失败（已整体回滚，未写入任何数据）：') + escapeHtml(res.errorMsg || res.error || ''));
+      if (banner) banner.innerHTML = _collabBanner('error', t('导入失败（已整体回滚，未写入任何数据）：') + escapeHtml(gwApiErr(res, t('未知错误'))));
       return;
     }
     showToast(t('协作包导入完成'), 'success');
@@ -596,7 +596,7 @@ window.saveBackupPassword = async function() {
   if (!/[0-9]/.test(pwd)) { showToast(t('备份密码须包含数字'), 'error'); return; }
   try {
     var res = await window.api.backup.setPassword(pwd);
-    if (res && res.ok === false) { showToast(t('保存失败：') + (res.errorMsg || res.error || ''), 'error'); return; }
+    if (res && res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('备份密码已保存（创建/恢复/自动备份将统一使用）'), 'success');
     renderBackup(); // 刷新状态徽标 + 解锁创建按钮
   } catch (e) { showToast(t('保存失败：') + (e.message || ''), 'error'); }
@@ -611,7 +611,7 @@ window.createBackup = async function() {
     // 使用已存储的统一备份密码（无需每次输入）
     var result = await window.api.backup.createWithStored(op);
     hideProgress();
-    if (result && result.ok === false) { showToast(t('备份失败：') + (result.errorMsg || result.error || ''), 'error'); return; }
+    if (result && result.ok === false) { showToast(t('备份失败：') + gwApiErr(result, t('未知错误')), 'error'); return; }
     var data = (result && result.data) ? result.data : result;
     if (data && data.canceled) return;   // 用户取消文件对话框
     if (data && data.success === false) { showToast(t('备份失败：') + (data.error || ''), 'error'); return; }

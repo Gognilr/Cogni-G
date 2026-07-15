@@ -25,6 +25,7 @@ export class RuleEngineService {
       result.passed = false;
       result.determinate = false;
       result.summary = '无ML预测数据，跳过第一道规则拦截';
+      this.saveRuleCheckLog(taskId, 'first', result);
       return result;
     }
     for (const pred of mlPrediction.predictions) {
@@ -77,9 +78,12 @@ export class RuleEngineService {
   checkRestoredRecommendations(taskId: number, restoredResult: { recommendations?: Array<{ field_code?: string; suggested_range_min?: number; suggested_range_max?: number }> }): RuleCheckResult {
     const constraints = this.loadConstraints(taskId);
     const violations: RuleCheckResult['violations'] = [];
-    const result: RuleCheckResult = { passed: true, violations: [], summary: '' };
+    const result: RuleCheckResult = { passed: true, determinate: true, violations: [], summary: '' };
     if (!restoredResult.recommendations) {
+      result.passed = false;
+      result.determinate = false;
       result.summary = '无推荐建议，跳过第二道规则拦截';
+      this.saveRuleCheckLog(taskId, 'second', result);
       return result;
     }
     for (const rec of restoredResult.recommendations) {
@@ -205,7 +209,7 @@ export class RuleEngineService {
    * G1（单次调整幅度）依赖建议值，在 checkRestoredRecommendations 第二道拦截中评估。
    */
   evaluateGlobalConstraints(taskId: number): RuleCheckResult {
-    const result: RuleCheckResult = { passed: true, violations: [], summary: '' };
+    const result: RuleCheckResult = { passed: true, determinate: true, violations: [], summary: '' };
     const rules = this.loadGlobalRules();
     if (rules.size === 0) { result.summary = '无启用的全局规则'; return result; }
 
@@ -607,9 +611,9 @@ export class RuleEngineService {
     const db = getDatabase();
     const now = new Date().toISOString();
     db.prepare(`
-      INSERT INTO rule_check_logs (task_id, check_stage, passed, violations_json, checked_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(taskId, stage, result.passed ? 1 : 0, JSON.stringify(result.violations), now);
+      INSERT INTO rule_check_logs (task_id, check_stage, passed, determinate, summary, violations_json, checked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(taskId, stage, result.passed ? 1 : 0, result.determinate ? 1 : 0, result.summary, JSON.stringify(result.violations), now);
   }
 }
 

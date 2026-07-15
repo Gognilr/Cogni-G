@@ -231,7 +231,7 @@ window.dgPickFile = async function () {
     if (!r || !r.ok || !r.data) return;
     var filePath = r.data;
     var pv = await window.api.historian.previewFile(filePath);
-    if (!pv.ok) { showToast(pv.errorMsg || pv.error || t('预览失败'), 'error'); return; }
+    if (!pv.ok) { showToast(gwApiErr(pv, t('预览失败')), 'error'); return; }
     _dgPreview = { filePath: filePath, rows: pv.data.rows, inferredLayout: pv.data.inferredLayout, columnCount: pv.data.columnCount };
     _dgRenderPreview();
   } finally {
@@ -302,7 +302,7 @@ window.dgDoImport = async function () {
     sourceTimezone: tzEl ? tzEl.value : '', qualityCode: qualityEl ? qualityEl.value : '', unitsConfirmed: true
   } }, token);
   if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); }
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('导入失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('导入失败')), 'error'); return; }
   var rep = r.data;
   _dgPreview = null;
   var area = document.getElementById('dgPreviewArea');
@@ -364,7 +364,7 @@ window.dgReprocessUnmapped = async function (batchId) {
   var token = await _dgRequestToken();
   if (!token) return;
   var r = await window.api.historian.reprocessUnmapped(batchId || undefined, token);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('重跑失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('重跑失败')), 'error'); return; }
   showToast(t('重跑映射完成：匹配 {m} 行，入库 {i} 个样本点，剩余未映射 {r} 行', { m: r.data.matched, i: r.data.inserted, r: r.data.remaining }), 'success');
   _dgLoadBatches();
 };
@@ -373,7 +373,7 @@ async function _dgLoadBatches() {
   var el = document.getElementById('dgBatchList');
   if (!el) return;
   var r = await window.api.historian.listBatches();
-  if (!r.ok) { el.innerHTML = '<span style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(r.errorMsg || r.error || t('加载失败')) + '</span>'; return; }
+  if (!r.ok) { el.innerHTML = '<span style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(gwApiErr(r, t('加载失败'))) + '</span>'; return; }
   var batches = r.data || [];
   if (batches.length === 0) {
     el.innerHTML = '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));padding:12px 0">' + escapeHtml(t('暂无导入批次。点击上方「选择文件」导入第一份 DCS 历史导出文件。')) + '</div>';
@@ -416,7 +416,7 @@ window.dgDeleteBatch = function (batchId) {
       var token = await _dgRequestToken();
       if (!token) return;
       var r = await window.api.historian.deleteBatch(batchId, token);
-      if (!r.ok) { showToast(r.errorMsg || r.error || t('删除失败'), 'error'); return; }
+      if (!r.ok) { showToast(gwApiErr(r, t('删除失败')), 'error'); return; }
       showToast(t('批次已删除（清除 {n} 个样本点）', { n: r.data.deletedSamples }), 'success');
       _dgLoadBatches();
     },
@@ -511,7 +511,7 @@ function _dgCurrentMappingForTemplate(headers) {
 
 async function _dgComputeTemplateSig(headers) {
   var r = await window.api.historian.computeHeaderSig(headers);
-  if (!r || !r.ok) throw new Error((r && (r.errorMsg || r.error)) || t('表头签名计算失败'));
+  if (!r || !r.ok) throw new Error(gwApiErr(r, t('表头签名计算失败')));
   return r.data.header_sig;
 }
 
@@ -556,7 +556,7 @@ window.dgSaveMappingTemplate = async function() {
       process_code: _dgProcess || null,
       source_hint: headers.slice(0, 5).join(', ')
     }, token);
-    if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('模板保存失败'), 'error'); return; }
+    if (!r || !r.ok) { showToast(gwApiErr(r, t('模板保存失败')), 'error'); return; }
     showToast(t('映射模板已保存'), 'success');
     _dgLoadMappingTemplates();
   } catch (e) {
@@ -568,7 +568,7 @@ async function _dgLoadMappingTemplates() {
   var el = document.getElementById('dgTemplateList');
   if (!el) return;
   var r = await window.api.historian.listMappingTemplates();
-  if (!r || !r.ok) { el.innerHTML = '<span style="color:var(--danger)">' + escapeHtml((r && (r.errorMsg || r.error)) || t('模板加载失败')) + '</span>'; return; }
+  if (!r || !r.ok) { el.innerHTML = '<span style="color:var(--danger)">' + escapeHtml(gwApiErr(r, t('模板加载失败'))) + '</span>'; return; }
   var rows = r.data || [];
   if (!rows.length) { el.innerHTML = '<span style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('暂无映射模板')) + '</span>'; return; }
   el.innerHTML = '<div class="table-wrapper" style="max-height:180px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
@@ -585,7 +585,7 @@ window.dgDisableMappingTemplate = async function(id) {
   var token = await _dgRequestToken();
   if (!token) return;
   var r = await window.api.historian.deleteMappingTemplate(parseInt(String(id), 10), token);
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('模板停用失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('模板停用失败')), 'error'); return; }
   showToast(t('模板已停用'), 'success');
   _dgLoadMappingTemplates();
 };
@@ -594,7 +594,7 @@ async function _dgLoadMappings() {
   var el = document.getElementById('dgMappingList');
   if (!el) return;
   var r = await window.api.historian.listMappings();
-  if (!r.ok) { el.innerHTML = escapeHtml(r.errorMsg || r.error || t('加载失败')); return; }
+  if (!r.ok) { el.innerHTML = escapeHtml(gwApiErr(r, t('加载失败'))); return; }
   var maps = r.data || [];
   window._dgMappingCache = maps;
   _dgRenderMappingList(el, maps);
@@ -679,7 +679,7 @@ window.dgSaveMapping = async function () {
     scale_factor: scaleRaw !== '' ? parseFloat(scaleRaw) : 1,
     offset_value: offsetRaw !== '' ? parseFloat(offsetRaw) : 0,
   }, token);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('保存失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('保存失败')), 'error'); return; }
   showToast(t('映射已保存'), 'success');
   var tagEl = document.getElementById('dgMapTag');
   if (tagEl) tagEl.value = '';
@@ -699,7 +699,7 @@ window.dgToggleMapping = async function (id) {
     scale_factor: m.scale_factor, offset_value: m.offset_value,
     enabled: m.enabled ? 0 : 1,
   }, token);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('操作失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('操作失败')), 'error'); return; }
   _dgLoadMappings();
 };
 
@@ -708,7 +708,7 @@ window.dgDeleteMapping = function (id) {
     var token = await _dgRequestToken();
     if (!token) return;
     var r = await window.api.historian.deleteMapping(id, token);
-    if (!r.ok) { showToast(r.errorMsg || r.error || t('删除失败'), 'error'); return; }
+    if (!r.ok) { showToast(gwApiErr(r, t('删除失败')), 'error'); return; }
     showToast(t('映射已删除'), 'success');
     _dgMapPage = 1;
     _dgLoadMappings();
@@ -721,7 +721,7 @@ window.dgImportMappingCsv = async function () {
   var token = await _dgRequestToken();
   if (!token) return;
   var r = await window.api.historian.importMappingsCsv(pick.data, token);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('导入失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('导入失败')), 'error'); return; }
   var msg = t('批量导入完成：成功 {n} 条', { n: r.data.imported });
   if (r.data.errors.length > 0) msg += t('，失败 {n} 条', { n: r.data.errors.length });
   showToast(msg, r.data.errors.length > 0 ? 'info' : 'success');
@@ -812,7 +812,7 @@ window.dgDetectWindows = async function () {
   if (btn) { btn.disabled = true; btn.textContent = t('识别中…'); }
   var r = await window.api.historian.detectWindows(batchId, opts, token, _dgProcess || undefined);
   if (btn) { btn.disabled = false; btn.textContent = t('识别稳态窗'); }
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('识别失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('识别失败')), 'error'); return; }
   var _wins = (r.data && r.data.windows) || [];
   if (_wins.length > 0) {
     showToast(t('识别完成：{n} 个稳态窗候选（关键字段：{k}）', { n: _wins.length, k: r.data.keyFields.join('、') }), 'success');
@@ -899,7 +899,7 @@ async function _dgLoadWindows() {
   }
   var batchId = parseInt((document.getElementById('dgSteadyBatch') || {}).value || '0', 10) || undefined;
   var r = await window.api.historian.listWindows(batchId, undefined, _dgProcess || undefined);
-  if (!r.ok) { el.innerHTML = escapeHtml(r.errorMsg || r.error || t('加载失败')); _dgSetSteadyActionsEnabled(false); return; }
+  if (!r.ok) { el.innerHTML = escapeHtml(gwApiErr(r, t('加载失败'))); _dgSetSteadyActionsEnabled(false); return; }
   var wins = r.data || [];
   _dgWindowCache = {};
   if (wins.length === 0) {
@@ -960,7 +960,7 @@ window.dgConfirmSelected = async function (mode) {
   if (!token) return;
   var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
   var r = await window.api.historian.confirmWindows(ids, mode, { operatorName: operator }, token);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('确认失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('确认失败')), 'error'); return; }
   if (mode === 'ml_pool') {
     showToast(t('已确认 {n} 个窗为训练样本（数据池总量 {total}）。标签列待化验数据配对或在 ML 监控中心补录。', { n: r.data.confirmed, total: r.data.mlTotal != null ? r.data.mlTotal : '-' }), 'success');
     // P2-03：无标签时入池只有特征、训不出目标模型，醒目警示用户先做时滞配对
@@ -1075,7 +1075,7 @@ window.dgBrowseFindSimilar = async function () {
   try {
     var r = await window.api.historian.findSimilarEpisodes(sel.value, fromEl.value + ':00', toEl.value + ':59', 3);
     var d = (r && r.ok) ? r.data : null;
-    if (!d || !d.ok) { if (area) area.innerHTML = '<div style="color:var(--danger);padding:12px 0">' + escapeHtml((d && d.error) || (r && r.errorMsg) || t('检索失败')) + '</div>'; return; }
+    if (!d || !d.ok) { if (area) area.innerHTML = '<div style="color:var(--danger);padding:12px 0">' + escapeHtml(gwApiErr(d, gwApiErr(r, t('检索失败')))) + '</div>'; return; }
     _dgRenderSimilar(d);
   } catch (e) { if (area) area.innerHTML = '<div style="color:var(--danger);padding:12px 0">' + t('检索失败：') + escapeHtml(e.message || '') + '</div>'; }
 };
@@ -1203,7 +1203,7 @@ window.dgBrowseQuery = async function () {
   var fromIso = fromEl && fromEl.value ? fromEl.value + ':00' : undefined;
   var toIso = toEl && toEl.value ? toEl.value + ':59' : undefined;
   var r = await window.api.historian.querySamples(sel.value, fromIso, toIso, 10000);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('查询失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('查询失败')), 'error'); return; }
   var pts = r.data || [];
   var statsEl = document.getElementById('dgBrowseStats');
   if (pts.length === 0) {
@@ -1339,7 +1339,7 @@ window.dgVioReplay = async function () {
   if (gapEl && gapEl.value) opts.gapMins = parseInt(gapEl.value, 10) || 60;
 
   var r = await window.api.historian.replayViolations(opts);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('回放失败'), 'error'); summaryEl.innerHTML = ''; return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('回放失败')), 'error'); summaryEl.innerHTML = ''; return; }
 
   _dgViolationReports = r.data || [];
   _dgRenderViolationResults();
@@ -1567,7 +1567,7 @@ window.dgVioCreateTask = async function () {
   if (r.ok) {
     showToast(t('复盘诊断任务已创建，请到任务中心填写数据后分析'), 'success');
   } else {
-    showToast(r.errorMsg || r.error || t('创建任务失败'), 'error');
+    showToast(gwApiErr(r, t('创建任务失败')), 'error');
   }
 };
 
@@ -1729,7 +1729,7 @@ window.dgPairPreview = async function () {
   try {
     var r = await window.api.historian.previewLabelPairing();
     _dgPairResult = (r && r.ok) ? r.data : null;
-    if (!_dgPairResult) { showToast((r && r.errorMsg) || t('预览失败'), 'error'); return; }
+    if (!_dgPairResult) { showToast(gwApiErr(r, t('预览失败')), 'error'); return; }
     // 工艺范围过滤：仅展示所选工艺的化验字段（按字段字典 process_code 过滤；全部工艺则不过滤）。
     // 后端 commit 仍按字段工艺各自路由入对应池，前端过滤只是把视图收敛到当前工艺。
     if (_dgProcess) {
@@ -1768,7 +1768,7 @@ window.dgPairCommit = async function () {
   try {
     var r = await window.api.historian.commitLabelPairing(token, selected);
     var d = (r && r.ok) ? r.data : null;
-    if (!d) { showToast((r && r.errorMsg) || t('入池失败'), 'error'); return; }
+    if (!d) { showToast(gwApiErr(r, t('入池失败')), 'error'); return; }
     showToast(t('已入池 ') + d.committed + t(' 条配对样本') + (d.mlTotal != null ? t('（数据池总 ') + d.mlTotal + '）' : ''), 'success');
     // 入池后刷新：已入池者下次预览归入「已配对(跳过)」，未入选者仍留在可配对队列
     await window.dgPairPreview();
@@ -2240,7 +2240,7 @@ window._labSaveTemplate = async function(templateId) {
     closeModal();
     await _dgRenderLabTab();
   } else {
-    showToast(r.errorMsg || r.error || t('保存失败'), 'error');
+    showToast(gwApiErr(r, t('保存失败')), 'error');
   }
 };
 
@@ -2258,7 +2258,7 @@ window._labDeleteTemplate = async function(templateId) {
         if (_labSelectedTemplateId === templateId) _labSelectedTemplateId = null;
         await _dgRenderLabTab();
       } else {
-        showToast(r.errorMsg || r.error || t('删除失败'), 'error');
+        showToast(gwApiErr(r, t('删除失败')), 'error');
       }
     },
     true
@@ -2276,7 +2276,7 @@ window._labPickAndApply = async function(templateId) {
   // 先预览解析结果
   showToast(t('正在解析化验报告…'), 'info');
   var pr = await window.api.labReport.applyAndPreview(filePath, _labGetTemplateMappingById(templateId), _labGetTemplateAnchorById(templateId));
-  if (!pr.ok) { showToast(pr.errorMsg || pr.error || t('解析失败'), 'error'); return; }
+  if (!pr.ok) { showToast(gwApiErr(pr, t('解析失败')), 'error'); return; }
 
   var applied = pr.data;
   _labShowApplyPreviewModal(filePath, templateId, applied);
@@ -2361,7 +2361,7 @@ window._labDoWriteHistorian = async function(filePath, templateId) {
     showToast(window.t('已写入历史库，batch_id=') + r.data.batchId + window.t('，共 ') + r.data.count + window.t(' 条'), 'success');
     _labLoadImportHistory(templateId);  // 刷新该模板的导入历史
   } else {
-    showToast(r.errorMsg || r.error || window.t('写入历史库失败'), 'error');
+    showToast(gwApiErr(r, window.t('写入历史库失败')), 'error');
   }
 };
 
@@ -2409,7 +2409,7 @@ window._labDoWriteTask = async function(filePath, templateId) {
     if (r.data.failures && r.data.failures.length) msg += '；' + r.data.failures.length + window.t(' 个字段解析失败');
     showToast(msg, 'success');
   } else {
-    showToast(r.errorMsg || r.error || window.t('写入任务失败'), 'error');
+    showToast(gwApiErr(r, window.t('写入任务失败')), 'error');
   }
 };
 

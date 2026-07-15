@@ -662,7 +662,7 @@ window.exportAuditPdf = async function(taskId) {
   updateProgress(15, t('收集审计数据...'));
   try {
     updateProgress(45, t('渲染 PDF 文档...'));
-    var result = await window.api.audit.exportPdf(taskId, '', currentOperatorName);
+    var result = await window.api.audit.exportPdf(taskId, '', currentOperatorName, window.getLang ? window.getLang() : 'zh');
     updateProgress(95, t('写入文件...'));
     if (result && result.success) {
       hideProgress();
@@ -817,7 +817,7 @@ window._doDeleteWithCascade = async function(taskId) {
       }, 220);
     } else {
       // ipcErr 返回 {ok,errorCode,errorMsg}，兼容旧式 {success,error} 两种形状
-      var errMsg = (r && (r.errorMsg || r.error)) || t('未知错误');
+      var errMsg = gwApiErr(r, t('未知错误'));
       showToast(t('删除失败：') + errMsg, 'error');
     }
   } catch (e) {

@@ -84,7 +84,7 @@ contextBridge.exposeInMainWorld('api', {
     valueSanityCheck: (params: unknown) => ipcRenderer.invoke('process:valueSanityCheck', params),
   },
   audit: {
-    exportPdf: (taskId: number, outputDir?: string, operatorName?: string) => ipcRenderer.invoke('audit:exportPdf', taskId, outputDir, operatorName),
+    exportPdf: (taskId: number, outputDir?: string, operatorName?: string, language?: 'zh' | 'en') => ipcRenderer.invoke('audit:exportPdf', taskId, outputDir, operatorName, language),
     listExternalCallAudits: (params: unknown) => ipcRenderer.invoke('audit:listExternalCallAudits', params),
     getExternalCallAuditDetail: (auditId: number) => ipcRenderer.invoke('audit:getExternalCallAuditDetail', auditId),
     listAuditLogsByTask: (taskId: number) => ipcRenderer.invoke('audit:listAuditLogsByTask', taskId),

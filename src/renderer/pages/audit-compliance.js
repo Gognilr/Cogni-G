@@ -85,7 +85,7 @@
     if (!from || !to) { showToast(t('请选择开始和结束日期'), 'error'); return; }
     var res = await window.api.audit.complianceStats(from + 'T00:00:00', to + 'T23:59:59');
     var data = unwrap(res);
-    if (!data) { showToast((res && (res.errorMsg || res.error)) || t('合规统计失败'), 'error'); return; }
+    if (!data) { showToast(gwApiErr(res, t('合规统计失败')), 'error'); return; }
     stats = data;
     renderAuditCenter();
   }
@@ -98,7 +98,7 @@
     var code = 'Compliance_' + (from || '') + '_' + (to || '');
     var reportLang = (typeof currentLang !== 'undefined' ? currentLang : 'zh');
     var out = kind === 'doc' ? await window.api.report.exportDoc(html, code, reportLang) : await window.api.report.exportPdf(html, code, reportLang);
-    if (out && out.ok === false) showToast(t(out.messageCode || out.errorCode || out.errorMsg || out.error || '导出失败'), 'error');
+    if (out && out.ok === false) showToast(gwApiErr(out, t('导出失败')), 'error');
     else showToast(t('报告已导出'), 'success');
   }
 

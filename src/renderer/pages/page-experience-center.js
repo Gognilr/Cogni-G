@@ -15,7 +15,7 @@ async function _experienceRequestAdminWriteToken(reason) {
 
 function _experienceWriteFailed(res, prefix) {
   if (!res || res.ok !== false) return false;
-  showToast(prefix + (window.gwApiErr ? gwApiErr(res, t('未知错误')) : (res.errorMsg || res.error || t('未知错误'))), 'error');
+  showToast(prefix + gwApiErr(res, t('未知错误')), 'error');
   return true;
 }
 
@@ -322,7 +322,7 @@ window.deleteExpertExperience = function(expId) {
     if (!token) return;
     try {
       var res = await window.api.rule.deleteExpertExperience(expId, token);
-      if (res && res.ok === false) { showToast(t('删除失败: ') + (res.errorMsg || res.error || t('未知错误')), 'error'); return; }
+      if (res && res.ok === false) { showToast(t('删除失败: ') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('专家经验已删除'), 'success');
       renderExperienceCenter();
     } catch (e) { showToast(t('删除失败: ') + (e.message || ''), 'error'); }

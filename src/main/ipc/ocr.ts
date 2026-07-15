@@ -17,18 +17,23 @@ import { mlBridgeService } from '../../services/ml-bridge-service';
 import { matchOcrBlocks } from '../../services/ocr-match-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { auditRepository } from '../../repositories/audit-repository';
+import { isSupportedImageSignature, OcrFileApprovalRegistry } from '../ocr-file-policy';
+
+const approvedOcrFiles = new OcrFileApprovalRegistry();
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerOcrHandlers(ctx: IpcContext): void {
   // R2：路径只能由主进程文件选择器签发；renderer 不再提供任意本机路径。
-  ipcMain.handle('ocr:selectImage', async () => {
+  ipcMain.handle('ocr:selectImage', async (event) => {
     const win = ctx.getMainWindow();
     const options: Electron.OpenDialogOptions = {
       title: '选择待识别图片', properties: ['openFile'],
       filters: [{ name: '图像', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'tif', 'tiff'] }],
     };
     const selected = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
-    return ipcOk({ canceled: selected.canceled, imagePath: selected.canceled ? null : (selected.filePaths[0] || null) });
+    const imagePath = selected.canceled ? null : (selected.filePaths[0] || null);
+    if (imagePath) approvedOcrFiles.approve(event.sender.id, imagePath);
+    return ipcOk({ canceled: selected.canceled, imagePath });
   });
 
   /**
@@ -36,10 +41,13 @@ export function registerOcrHandlers(ctx: IpcContext): void {
    * 读取图像文件 → base64 → ML OCR → 字段名匹配 → 候选列表
    * 调用方：任务数据编辑器「📷 拍照识别」按钮
    */
-  ipcMain.handle('ocr:extractFromImage', async (_event, imagePath: string) => {
+  ipcMain.handle('ocr:extractFromImage', async (event, imagePath: string) => {
     if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', 'OCR 请求过于频繁，请稍后重试');
     if (!imagePath || typeof imagePath !== 'string') {
       return ipcErr('INVALID_PATH', '图像路径无效');
+    }
+    if (!approvedOcrFiles.consume(event.sender.id, imagePath)) {
+      return ipcErr('FILE_NOT_APPROVED', '图像文件未由当前窗口选择或授权已过期');
     }
     const allowedExt = new Set(['.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff']);
     if (!allowedExt.has(path.extname(imagePath).toLowerCase())) {
@@ -56,6 +64,7 @@ export function registerOcrHandlers(ctx: IpcContext): void {
       if (!stat.isFile() || stat.isSymbolicLink()) return ipcErr('INVALID_PATH', '图像路径必须是普通文件');
       if (stat.size <= 0 || stat.size > 20 * 1024 * 1024) return ipcErr('INVALID_PATH', '图像文件大小必须在 1B 到 20MB 之间');
       const buf = fs.readFileSync(imagePath);
+      if (!isSupportedImageSignature(buf, path.extname(imagePath))) return ipcErr('INVALID_IMAGE_CONTENT', '文件内容与受支持的图像格式不匹配');
       imageBase64 = buf.toString('base64');
     } catch (e) {
       return ipcErr('READ_ERROR', `读取图像文件失败: ${(e as Error).message}`);

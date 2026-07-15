@@ -2465,7 +2465,7 @@ window.addEditorEvent = async function(taskId) {
     }, _tok);
     if (r && r.ok === false) {
       if (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED') clearEventEditTokenCache();
-      throw new Error(r.errorMsg || t('添加失败'));
+      throw new Error(gwApiErr(r, t('添加失败')));
     }
     showToast(t('事件已添加'), 'success');
     loadEditorEvents(taskId);
@@ -2487,7 +2487,7 @@ window._doDeleteEditorEvent = async function(eventId, taskId) {
     var r = await window.api.event.delete(eventId, _tok);
     if (r && r.ok === false) {
       if (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED') clearEventEditTokenCache();
-      throw new Error(r.errorMsg || t('删除失败'));
+      throw new Error(gwApiErr(r, t('删除失败')));
     }
     showToast(t('事件已删除'), 'success');
     loadEditorEvents(taskId);
@@ -3453,7 +3453,7 @@ window.doHistorianBackfill = async function() {
   metrics.forEach(function(m) { if (m.field_code && codes.indexOf(m.field_code) < 0) codes.push(m.field_code); });
   if (codes.length === 0) { showToast(t('本任务没有任何工艺参数字段'), 'error'); return; }
   var r = await window.api.historian.queryTemporal(codes, t0 + ':00', interval);
-  if (!r.ok) { showToast(r.errorMsg || r.error || t('历史库查询失败'), 'error'); return; }
+  if (!r.ok) { showToast(gwApiErr(r, t('历史库查询失败')), 'error'); return; }
   var data = r.data || {};
   var filled = 0, missed = 0;
   for (var i = 0; i < metrics.length; i++) {
@@ -3997,15 +3997,12 @@ window['leave_page-task-data-editor'] = function() {
  * 触发入口：编辑器工具栏「📷 拍照识别」按钮
  */
 window.showOcrPickModal = async function() {
-  var filePath = await _ocrPickImageFile();
-  if (!filePath) return;
-
-  showToast(t('OCR 识别中，请稍候…首次使用需加载识别模型，可能耗时 1~2 分钟，请勿重复点击。'), 'info', 12000);
   var res;
   try {
     // R2：由主进程选择文件，避免 renderer 把任意绝对路径送入 OCR 外发链路。
     var selected = await window.api.ocr.selectImage();
     if (!selected || selected.ok === false || !selected.data || selected.data.canceled || !selected.data.imagePath) return;
+    showToast(t('OCR 识别中，请稍候…首次使用需加载识别模型，可能耗时 1~2 分钟，请勿重复点击。'), 'info', 12000);
     res = await window.api.ocr.extractFromImage(selected.data.imagePath);
   } catch (e) {
     showToast(t('OCR 调用失败: ') + e.message, 'error');
@@ -4013,7 +4010,7 @@ window.showOcrPickModal = async function() {
   }
 
   if (!res || !res.ok) {
-    showToast((res && res.errorMsg) || t('OCR 识别失败'), 'error');
+    showToast(gwApiErr(res, t('OCR 识别失败')), 'error');
     return;
   }
 
@@ -4040,30 +4037,6 @@ window.showOcrPickModal = async function() {
   closeModal();
   openSourcePanel(candidates);
 };
-
-/**
- * 用隐藏 input[type=file] 在渲染进程选图像文件，返回文件路径字符串
- * （Electron 环境下 input.files[0].path 可访问完整路径）
- */
-async function _ocrPickImageFile() {
-  return new Promise(function(resolve) {
-    var inp = document.createElement('input');
-    inp.type = 'file';
-    inp.accept = 'image/png,image/jpeg,image/jpg,image/bmp,image/webp';
-    inp.style.display = 'none';
-    document.body.appendChild(inp);
-    inp.onchange = function() {
-      var file = inp.files && inp.files[0];
-      document.body.removeChild(inp);
-      resolve(file ? file.path : null);
-    };
-    inp.oncancel = function() {
-      document.body.removeChild(inp);
-      resolve(null);
-    };
-    inp.click();
-  });
-}
 
 /**
  * 显示 OCR 候选确认 Modal
@@ -4216,7 +4189,7 @@ window._llmExtractStart = async function(allowCloud) {
   }
 
   if (!res || !res.ok) {
-    statusEl.textContent = (res && res.errorMsg) || t('抽取失败');
+    statusEl.textContent = gwApiErr(res, t('抽取失败'));
     statusEl.style.color = 'var(--danger)';
     return;
   }
@@ -4448,7 +4421,7 @@ window.applyLlmExtractResult = async function() {
         eventsWritten++;
       } else {
         if (eRes && (eRes.errorCode === 'CAPABILITY_REQUIRED' || eRes.errorCode === 'CAPABILITY_EXPIRED')) clearEventEditTokenCache();
-        errors.push(t('事件') + (i + 1) + ': ' + ((eRes && eRes.errorMsg) || t('写入失败')));
+        errors.push(t('事件') + (i + 1) + ': ' + gwApiErr(eRes, t('写入失败')));
       }
     } catch (e) {
       errors.push(t('事件') + (i + 1) + ': ' + e.message);

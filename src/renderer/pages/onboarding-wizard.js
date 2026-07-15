@@ -160,7 +160,7 @@
     if (res === null) return; // 用户取消二次验证：停在当前步
     if (!res || !res.ok) {
       if (res && res.errorCode === 'UNAUTHORIZED') { showToast(t('仅管理员可执行该步骤'), 'error'); return; }
-      showToast(t('载入失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+      showToast(t('载入失败：') + gwApiErr(res, t('未知')), 'error');
       return;
     }
     showToast(t('演示工艺包已装配'), 'success');
@@ -176,7 +176,7 @@
     if (res === null) return; // 用户取消：停在当前步
     if (!res || !res.ok) {
       if (res && res.errorCode === 'UNAUTHORIZED') { showToast(t('仅管理员可执行该步骤'), 'error'); return; }
-      showToast(t('安装失败：') + ((res && res.errorMsg) || t('未知')), 'error');
+      showToast(t('安装失败：') + gwApiErr(res, t('未知')), 'error');
       return;
     }
     var bookId = null;
@@ -192,7 +192,7 @@
         await _owRefreshStatus(); _owRender(); return;
       }
       if (!actRes.ok) {
-        showToast(t('账套激活失败：') + (actRes.errorMsg || ''), 'error');
+        showToast(t('账套激活失败：') + gwApiErr(actRes, t('未知错误')), 'error');
         await _owRefreshStatus(); _owRender(); return;
       }
     }

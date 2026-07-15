@@ -45,6 +45,16 @@ var REJECTION_REASON_TREE = [
   }
 ];
 
+function _rejectionReasonLabel(reasonId) {
+  for (var i = 0; i < REJECTION_REASON_TREE.length; i++) {
+    var children = REJECTION_REASON_TREE[i].children || [];
+    for (var j = 0; j < children.length; j++) {
+      if (children[j].id === reasonId) return children[j].label;
+    }
+  }
+  return reasonId || '';
+}
+
 // 决策分析中心只显示「待决策」的任务（待审结果、待专家决策）
 // 2026-06-09 问题#1：移除 decision_finalized——决策完成后任务即流转到反馈结果中心，
 // 不应再滞留在决策中心列表（否则会在两个中心同时出现）。
@@ -521,7 +531,7 @@ window.viewDecisionDetail = async function(taskId) {
           '<td class="mono-num">' + (a.recommendation_count || 0) + '</td>' +
           '<td>' + (okFail
             ? '<span class="gw-tag tag-success"><span class="dot"></span>' + t('成功') + '</span>'
-            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <button type="button" class="gw-info-icon" aria-label="' + escapeHtml(t('查看失败原因')) + '" title="' + escapeHtml(a.error_message) + '" onclick="showToast(\'' + gwOnArg(a.error_message) + '\',\'error\')">' + icon('info',{size:13}) + '</button>' : '')) +
+            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <button type="button" class="gw-info-icon" aria-label="' + escapeHtml(t('查看失败原因')) + '" title="' + escapeHtml(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '" onclick="showToast(\'' + gwOnArg(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '\',\'error\')">' + icon('info',{size:13}) + '</button>' : '')) +
           '</td></tr>';
       });
       _arbTbl += '</tbody></table>';
@@ -907,7 +917,7 @@ async function _submitDecisionBatch(recs, decision, rejectionTagsJson, batchScop
     };
   });
   var response = await window.api.recommendation.decideBatch(inputs);
-  if (!response || response.ok !== true) throw new Error((response && response.errorMsg) || t('批量决策请求失败'));
+  if (!response || response.ok !== true) throw new Error(gwApiErr(response, t('批量决策请求失败')));
   var report = response.data;
   if (report.failed > 0) {
     var failedIds = report.results.filter(function(item) { return !item.ok; }).map(function(item) { return '#' + item.recommendation_id; }).join('、');
@@ -1287,7 +1297,7 @@ window.submitFeedback = async function(taskId) {
   try {
     var workflowResult = await window.api.workflow.submitExecutionFeedback(data);
     if (!workflowResult || workflowResult.ok !== true) {
-      throw new Error((workflowResult && workflowResult.errorMsg) || t('反馈工作流提交失败'));
+      throw new Error(gwApiErr(workflowResult, t('反馈工作流提交失败')));
     }
     showToast(t('反馈提交成功'), 'success');
     // 经验沉淀闭环：反馈完成即「案例闭环」时刻——弹「沉淀为专家经验」卡（正/反双向候选）。
@@ -1409,7 +1419,7 @@ function _renderRejectionTagBadges(tagsJson) {
     return tags.map(function(tag) {
       return '<span style="display:inline-block;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;' +
         'background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger);margin:2px 2px 2px 0;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent)">' +
-        escapeHtml(window.t(tag.label || tag.id)) + '</span>';
+        escapeHtml(window.t(_rejectionReasonLabel(tag.id))) + '</span>';
     }).join('');
   } catch (_e) { return escapeHtml(tagsJson || ''); }
 }
@@ -1452,7 +1462,6 @@ window.openRejectionDrawer = function(recId, batchMode) {
         'cursor:pointer;border-radius:4px;transition:background 0.15s;">' +
         '<input type="checkbox" class="rejection-tag-cb" ' +
         'value="' + escapeHtml(child.id) + '" ' +
-        'data-label="' + escapeHtml(child.label) + '" ' +
         'style="accent-color:var(--danger);width:14px;height:14px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t(child.label)) + '</span>' +
       '</label>';
@@ -1662,7 +1671,7 @@ window._submitRejectionDrawer = async function(recId, batchMode) {
   if (checked.length === 0) { showToast(t('请至少选择一个驳回原因'), 'warning'); return; }
   var fieldMap = window._rejectionTagFieldMap || {};
   var tags = Array.from(checked).map(function(cb) {
-    var tag = { id: cb.value, label: cb.dataset.label || cb.value };
+    var tag = { id: cb.value };
     var fc = fieldMap[cb.value];
     if (fc) tag.field_code = fc;
     return tag;

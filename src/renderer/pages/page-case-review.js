@@ -31,7 +31,7 @@ async function _caseRequestAdminKnowledgeToken(reason) {
 
 function _caseKnowledgeWriteFailed(res, prefix) {
   if (!res || res.ok !== false) return false;
-  showToast(prefix + (window.gwApiErr ? gwApiErr(res, t('未知错误')) : (res.errorMsg || res.error || t('未知错误'))), 'error');
+  showToast(prefix + gwApiErr(res, t('未知错误')), 'error');
   return true;
 }
 
@@ -301,7 +301,7 @@ window.caseTrace = async function(direction) {
   _caseTraceCode = input ? input.value.trim() : _caseTraceCode;
   if (!_caseTraceCode) { showToast(t('请输入批次码'), 'error'); return; }
   var r = direction === 'up' ? await window.api.trace.up(_caseTraceKind, _caseTraceCode) : await window.api.trace.down(_caseTraceKind, _caseTraceCode);
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('追溯失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('追溯失败')), 'error'); return; }
   _caseTraceTree = r.data;
   var el = document.getElementById('caseTraceTree');
   if (el) el.innerHTML = _renderTraceNode(_caseTraceTree);
@@ -311,7 +311,7 @@ window.caseSeedGenealogy = async function() {
   var token = await _caseRequestToken('trace.edit', t('批次谱系回填会写入批次关系表，请输入密码确认'));
   if (!token) return;
   var r = await window.api.trace.seedAll(token);
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('批次边回填失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('批次边回填失败')), 'error'); return; }
   showToast(t('批次边回填完成：新增 {n} 条', { n: r.data.inserted }), 'success');
 };
 
@@ -337,16 +337,16 @@ window.caseGenerateSop = async function(taskId) {
   var token = await _caseRequestToken('sop.edit', t('生成 SOP 会写入 SOP 文档表，请输入密码确认'));
   if (!token) return;
   var r = await window.api.sop.generate(parseInt(String(taskId), 10), token);
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 生成失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('SOP 生成失败')), 'error'); return; }
   showToast(t('SOP 草稿已生成'), 'success');
   _caseLoadSops();
 };
 
 window.caseExportSop = async function(id) {
   var r = await window.api.sop.reportHtml(parseInt(String(id), 10), (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 报告生成失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('SOP 报告生成失败')), 'error'); return; }
   var out = await window.api.report.exportDocRegistered(r.data, 'SOP_' + id, { entity_type: 'sop_document', entity_id: parseInt(String(id), 10), report_type: 'sop_document' }, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
-  if (out && out.ok === false) showToast(t(out.messageCode || out.errorCode || out.errorMsg || out.error || '导出失败'), 'error');
+  if (out && out.ok === false) showToast(gwApiErr(out, t('导出失败')), 'error');
   else showToast(t('SOP 已导出'), 'success');
 };
 
@@ -354,7 +354,7 @@ window.caseIssueSop = async function(id) {
   var token = await _caseRequestToken('sop.edit', t('签发 SOP 后不可修改，请输入密码确认'));
   if (!token) return;
   var r = await window.api.sop.issue(parseInt(String(id), 10), token);
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 签发失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('SOP 签发失败')), 'error'); return; }
   showToast(t('SOP 已签发'), 'success');
   _caseLoadSops();
 };
@@ -364,7 +364,7 @@ window.caseCreateSopRevision = async function(id) {
   var token = await _caseRequestToken('sop.edit', t('创建 SOP 修订版本会派生新的草稿，请输入密码确认'));
   if (!token) return;
   var r = await window.api.sop.createRevision(parseInt(String(id), 10), token);
-  if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('创建 SOP 修订版本失败'), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('创建 SOP 修订版本失败')), 'error'); return; }
   showToast(t('已创建 SOP 修订草稿，原签发版本保持只读'), 'success');
   _caseLoadSops();
 };

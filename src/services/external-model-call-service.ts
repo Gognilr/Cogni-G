@@ -1290,7 +1290,7 @@ export class ExternalModelCallService {
 
           const secondRuleResult = restoredResult.rule_check;
 
-          if ((secondRuleResult as unknown as { determinate?: boolean }).determinate === false) {
+          if (secondRuleResult.determinate === false) {
             const blocked = { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0, error_message: secondRuleResult.summary || '第二道规则校验未形成确定结论，已阻断建议落库', duration_ms: Date.now() - startTime };
             if (!opts?.suppressFinalTransition) taskRepository.updateTaskStatus(taskId, TaskStatus.ANALYSIS_FAILED);
             return blocked;
