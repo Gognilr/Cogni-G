@@ -345,8 +345,8 @@ window.caseGenerateSop = async function(taskId) {
 window.caseExportSop = async function(id) {
   var r = await window.api.sop.reportHtml(parseInt(String(id), 10), (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
   if (!r || !r.ok) { showToast((r && (r.errorMsg || r.error)) || t('SOP 报告生成失败'), 'error'); return; }
-  var out = await window.api.report.exportDocRegistered(r.data, 'SOP_' + id, { entity_type: 'sop_document', entity_id: parseInt(String(id), 10), report_type: 'sop_document' });
-  if (out && out.ok === false) showToast(out.errorMsg || out.error || t('导出失败'), 'error');
+  var out = await window.api.report.exportDocRegistered(r.data, 'SOP_' + id, { entity_type: 'sop_document', entity_id: parseInt(String(id), 10), report_type: 'sop_document' }, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
+  if (out && out.ok === false) showToast(t(out.messageCode || out.errorCode || out.errorMsg || out.error || '导出失败'), 'error');
   else showToast(t('SOP 已导出'), 'success');
 };
 

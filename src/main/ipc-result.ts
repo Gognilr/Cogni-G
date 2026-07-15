@@ -20,7 +20,8 @@ export interface IpcOk<T = undefined> {
 }
 
 /**
- * 失败返回必须同时给出可机器判定的 errorCode 与可直接展示的 errorMsg。
+ * 失败返回必须同时给出可机器判定的 errorCode 与供渲染层本地化的 messageCode；
+ * errorMsg 仅保留给中文兼容与诊断，不应再作为英文界面的展示契约。
  *
  * 这里刻意是判别联合：主进程和渲染层只要判断 `result.ok`，TypeScript 就能
  * 阻止成功分支读取失败字段，或失败分支继续把 data 当成有效业务数据使用。
@@ -29,6 +30,8 @@ export interface IpcErrResult {
   ok: false;
   /** 错误码（失败时必填，如 SCHEMA_VALIDATION_FAILED / UNAUTHORIZED / NOT_FOUND / INVALID_PARAM） */
   errorCode: string;
+  /** renderer 翻译键；默认等于 errorCode，避免把后端中文拼接文案当展示契约。 */
+  messageCode: string;
   /** 用户可见的错误描述（失败时必填） */
   errorMsg: string;
   /** 关联的审计日志 ID（可选） */
@@ -50,10 +53,11 @@ export function ipcOk<T = undefined>(data?: T, auditId?: number): IpcOk<T> {
 }
 
 /** 失败结果工厂函数 */
-export function ipcErr(errorCode: string, errorMsg: string, auditId?: number): IpcErrResult {
+export function ipcErr(errorCode: string, errorMsg: string, auditId?: number, messageCode = errorCode): IpcErrResult {
   return {
     ok: false,
     errorCode,
+    messageCode,
     errorMsg,
     auditId,
     timestamp: new Date().toISOString(),

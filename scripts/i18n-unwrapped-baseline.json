@@ -1,0 +1,4 @@
+{
+  "max_unwrapped_renderer_literals": 1935,
+  "note": "V5.8 L3 baseline. Existing renderer literals are legacy debt; any increase blocks CI until the literal is wrapped by t() or the baseline is explicitly reviewed."
+}

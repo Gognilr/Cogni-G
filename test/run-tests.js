@@ -8210,6 +8210,8 @@ app.whenReady().then(async () => {
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='process_pack_scaleup_templates'" },
       37: { drop: 'ALTER TABLE econ_field_links DROP COLUMN required_for_formal_calc',
             check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='required_for_formal_calc'" },
+      38: { drop: "ALTER TABLE econ_field_links DROP COLUMN measurement_role; ALTER TABLE econ_field_links DROP COLUMN pricing_eligibility",
+            check: "SELECT 1 FROM pragma_table_info('econ_field_links') WHERE name='measurement_role'" },
     };
     const latestArtifact = LATEST_PACK_ARTIFACTS[LATEST];
     const s1 = path.join(fixDir,'s1.db');

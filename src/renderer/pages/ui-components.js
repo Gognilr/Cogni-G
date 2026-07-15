@@ -791,7 +791,14 @@
    * 从 IPC 返回体中提取错误消息；等价于 _doeErr / _hzErr / _scaleupErr。
    */
   function gwApiErr(res, fallback) {
-    if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || res.errorCode || fallback;
+    if (res && typeof res === 'object' && res.ok === false) {
+      var code = res.messageCode || res.errorCode;
+      if (code && typeof window.t === 'function') {
+        var translated = window.t(code);
+        if (translated !== code) return translated;
+      }
+      return res.errorMsg || res.error || code || fallback;
+    }
     return fallback;
   }
   window.gwApiErr = gwApiErr;

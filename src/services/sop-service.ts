@@ -175,25 +175,27 @@ export class SopService {
   }
 
   buildHtml(id: number, lang = 'zh'): string {
+    const en = lang === 'en';
+    const L = (zh: string, english: string) => en ? english : zh;
     const row = this.get(id) as { title: string; content_json: string; version: number; status: string; review_mode: ReviewMode | null } | null;
     if (!row) throw new Error('SOP 不存在');
     const content = parseJson<{ sections?: SopSection[]; footer?: string }>(row.content_json, { sections: [] });
-    const title = lang === 'en' ? row.title : row.title;
+    const title = row.title;
     const sections = (content.sections || []).map(sec => {
       const rows = (sec.param_rows || []).map(p => `
         <tr><td>${esc(p.field_code)}</td><td>${esc(p.field_name)}</td><td class="num">${esc(p.target_value)}</td><td>${esc(p.unit || '-')}</td>
         <td>${esc(this.rangeText(p.safe_range))}</td><td>${esc(this.rangeText(p.industrial_limit))}</td><td>${esc(this.envelopeText(p.operation_envelope))}</td>
-        <td>${esc((p.actions || []).map(a => `${a.rule_name}:${a.hit_action}`).join('；') || '未设定')}</td></tr>`).join('');
-      return `<h2>${esc(sec.heading)}</h2><table><tr><th>字段编码</th><th>字段名</th><th>目标值</th><th>单位</th><th>控制区间</th><th>安全红线</th><th>操作包络带</th><th>越限处置</th></tr>${rows || '<tr><td colspan="8">无参数行</td></tr>'}</table>${sec.free_text ? `<p>${esc(sec.free_text)}</p>` : ''}`;
+        <td>${esc((p.actions || []).map(a => `${a.rule_name}:${a.hit_action}`).join(en ? '; ' : '；') || L('未设定', 'Not set'))}</td></tr>`).join('');
+      return `<h2>${esc(sec.heading)}</h2><table><tr><th>${L('字段编码', 'Field code')}</th><th>${L('字段名', 'Field name')}</th><th>${L('目标值', 'Target')}</th><th>${L('单位', 'Unit')}</th><th>${L('控制区间', 'Control range')}</th><th>${L('安全红线', 'Safety limit')}</th><th>${L('操作包络带', 'Operating envelope')}</th><th>${L('越限处置', 'Out-of-limit action')}</th></tr>${rows || `<tr><td colspan="8">${L('无参数行', 'No parameter rows')}</td></tr>`}</table>${sec.free_text ? `<p>${esc(sec.free_text)}</p>` : ''}`;
     }).join('');
-    return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+    return `<!doctype html><html lang="${en ? 'en' : 'zh'}"><head><meta charset="utf-8"><title>${esc(title)}</title>
       <style>body{font-family:Arial,"Microsoft YaHei",sans-serif;color:#111827;line-height:1.5}
       h1{font-size:22px}h2{font-size:16px;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:8px}
       th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}.num{font-variant-numeric:tabular-nums}
       .note{color:#6b7280;font-size:12px;margin-top:24px}</style></head><body>
-      <h1>${esc(title)}</h1><p>版本：${Number(row.version || 1)}　状态：${esc(row.status)}　复核：${esc(reviewModeLabel(row.review_mode, lang))}</p>
-      ${sections || '<p>暂无正文。</p>'}
-      <p class="note">${esc(content.footer || '本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核')}</p>
+      <h1>${esc(title)}</h1><p>${L('版本', 'Version')}: ${Number(row.version || 1)}　${L('状态', 'Status')}: ${esc(row.status)}　${L('复核', 'Review')}: ${esc(reviewModeLabel(row.review_mode, lang))}</p>
+      ${sections || `<p>${L('暂无正文。', 'No content.')}</p>`}
+      <p class="note">${esc(content.footer || L('本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核', 'This SOP is generated with golden-batch data assistance and requires process-owner review before issue.'))}</p>
       </body></html>`;
   }
 

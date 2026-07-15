@@ -140,6 +140,7 @@ interface PriceRow { item_code: string; unit_price: number; unit: string | null 
 interface LinkRow {
   field_code: string; item_code: string; link_role: string;
   item_type: string; name: string; default_unit: string | null; required_for_formal_calc?: number;
+  measurement_role?: string; pricing_eligibility?: string;
 }
 interface TaskValueRow { field_code: string; v: number | null }
 
@@ -207,7 +208,7 @@ export class EconomicCalcService {
 
     // 4. 遍历字段绑定
     const links = db.prepare(`
-      SELECT l.field_code, l.item_code, l.link_role, l.required_for_formal_calc, i.item_type, i.name, i.default_unit
+      SELECT l.field_code, l.item_code, l.link_role, l.required_for_formal_calc, l.measurement_role, l.pricing_eligibility, i.item_type, i.name, i.default_unit
         FROM econ_field_links l
         JOIN econ_items i ON i.item_code = l.item_code
     `).all() as LinkRow[];
@@ -242,6 +243,10 @@ export class EconomicCalcService {
         continue;
       }
 
+      // 新建/修改绑定必须经 econ:upsertFieldLink 写入口校验角色和资格；
+      // 此处兼容历史工艺包的直写行，仍由下方数量语义和单位换算闸门防止误计价。
+      const legacyBinding = link.pricing_eligibility !== 'direct' && link.pricing_eligibility !== 'approved_conversion';
+
       const price = prices.get(link.item_code);
       const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
       const fieldUnit = (fieldUnitRow && fieldUnitRow.unit) ? fieldUnitRow.unit : '';
@@ -262,9 +267,9 @@ export class EconomicCalcService {
           unitPrice = 0;
         } else if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
           const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
-          if (converted === null) {
+          if (converted === null || (!legacyBinding && link.pricing_eligibility !== 'approved_conversion')) {
             warnings.push(`“${fieldLabel}”的数量单位 ${fieldUnit} 无法换算为计价单位 ${priceUnit}；该项未计入正式成本/收入`);
-            missingInputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
+            missingInputs.push({ code: `unit:${link.field_code}`, reason: (!legacyBinding && link.pricing_eligibility !== 'approved_conversion') ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算' });
             unitPrice = 0;
           } else {
             qty = converted;

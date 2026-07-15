@@ -418,8 +418,14 @@ export function registerSystemHandlers(ctx: IpcContext): void {
 
   // ── 报告导出 IPC ──────────────────────────────────────────────────────────
 
-  ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRegistration) => {
+  const reportLang = (html: string, lang?: unknown): 'zh' | 'en' => lang === 'en' || (!lang && /<html[^>]+lang=["']en["']/i.test(html || '')) ? 'en' : 'zh';
+  const reportText = (lang: 'zh' | 'en') => lang === 'en'
+    ? { brand: 'Cogni-G', report: 'Intelligent Analysis Report', confidential: 'Local Confidential', generated: 'Generated', page: 'Page', pdfFail: 'PDF export failed. Check disk space or file permissions.', docFail: 'Word export failed. Check disk space or file permissions.' }
+    : { brand: '工智策', report: '智能分析报告', confidential: '本地保密', generated: '生成于', page: '第', pdfFail: 'PDF 导出失败，请检查磁盘空间或文件权限', docFail: 'Word 导出失败，请检查磁盘空间或文件权限' };
+
+  ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRegistration, lang?: unknown) => {
     ctx.requireAuth();
+    const locale = reportLang(html, lang); const words = reportText(locale);
     const validatedRegistration = validateReportRegistration(registration, taskCode);
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
@@ -441,13 +447,13 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(controlledHtml);
       await win.loadURL(dataUrl);
       // S3 报告精装：统一页眉（公司/报告名）+ 页脚（保密标识 · 日期 · 页码 X/Y），对外门面一致。
-      const genDate = new Date().toLocaleDateString('zh-CN');
+      const genDate = new Date().toLocaleDateString(locale === 'en' ? 'en-CA' : 'zh-CN');
       const hdrFtrStyle = 'font-size:8px;width:100%;padding:0 14mm;color:#9aa3b2;display:flex;justify-content:space-between;align-items:center;';
       const headerTemplate =
-        `<div style="${hdrFtrStyle}"><span>工智策 · 智能分析报告 · ${PRODUCT_VERSION_LABEL}</span><span>${safeName}</span></div>`;
+        `<div style="${hdrFtrStyle}"><span>${words.brand} · ${words.report} · ${PRODUCT_VERSION_LABEL}</span><span>${safeName}</span></div>`;
       const footerTemplate =
-        `<div style="${hdrFtrStyle}"><span>本地保密 · ${PRODUCT_VERSION_LABEL} · 生成于 ${genDate}</span>` +
-        `<span>第 <span class="pageNumber"></span> / <span class="totalPages"></span> 页</span></div>`;
+        `<div style="${hdrFtrStyle}"><span>${words.confidential} · ${PRODUCT_VERSION_LABEL} · ${words.generated} ${genDate}</span>` +
+        `<span>${words.page} <span class="pageNumber"></span> / <span class="totalPages"></span>${locale === 'en' ? '' : ' 页'}</span></div>`;
       const pdfData = await win.webContents.printToPDF({
         printBackground: true,
         pageSize: 'A4',
@@ -463,12 +469,13 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportPdf]: ${(e as Error).message}`);
-      return { ok: false, error: 'PDF 导出失败，请检查磁盘空间或文件权限' };
+      return { ok: false, errorCode: 'REPORT_EXPORT_PDF_FAILED', messageCode: 'REPORT_EXPORT_PDF_FAILED', error: words.pdfFail };
     }
   });
 
-  ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string, registration?: ReportRegistration) => {
+  ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string, registration?: ReportRegistration, lang?: unknown) => {
     ctx.requireAuth();
+    const locale = reportLang(html, lang); const words = reportText(locale);
     const validatedRegistration = validateReportRegistration(registration, taskCode);
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
@@ -480,23 +487,23 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       if (canceled || !filePath) return { canceled: true };
       // S3 报告精装：HTML-in-Word（Word/WPS 直接打开）。@page 设页边距 + 页眉页脚（mso 域），
       // 表格发丝线（0.5pt 淡灰）、字体统一（正文宋体 / 标题黑体 / 数字等宽）、表头浅底，对外门面专业一致。
-      const genDate = new Date().toLocaleDateString('zh-CN');
+      const genDate = new Date().toLocaleDateString(locale === 'en' ? 'en-CA' : 'zh-CN');
       const safeHtml = sanitizeReportHtml(html);
       const docHtml = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">
 <style>
 @page{size:A4;margin:2cm 2cm 2cm 2cm;mso-header-margin:1cm;mso-footer-margin:1cm;
   mso-header:h1;mso-footer:f1;}
 div.Section1{page:Section1;}
-body{font-family:SimSun,"宋体",serif;font-size:12pt;line-height:1.6;color:#1a2332;}
-h1,h2,h3{font-family:SimHei,"黑体",sans-serif;color:#1a2332;}
+body{font-family:${locale === 'en' ? 'Arial,"Segoe UI",sans-serif' : 'SimSun,"宋体",serif'};font-size:12pt;line-height:1.6;color:#1a2332;}
+h1,h2,h3{font-family:${locale === 'en' ? 'Arial,"Segoe UI",sans-serif' : 'SimHei,"黑体",sans-serif'};color:#1a2332;}
 h1{font-size:18pt;} h2{font-size:14pt;} h3{font-size:12pt;}
 table{border-collapse:collapse;width:100%;margin:8pt 0;}
 td,th{border:0.5pt solid #c8d0db;padding:4px 8px;font-size:10.5pt;}
 th{background:#f2f5f9;font-weight:bold;text-align:left;}
 .num,.mono{font-family:"Consolas","Courier New",monospace;}
 </style></head><body><div class="Section1">${safeHtml}
-<div style="mso-element:header" id="h1"><p style="font-size:8pt;color:#9aa3b2">工智策 · 智能分析报告 · ${PRODUCT_VERSION_LABEL}</p></div>
-<div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">本地保密 · ${PRODUCT_VERSION_LABEL} · 生成于 ${genDate} · 第 <span style="mso-field-code:PAGE"></span> 页</p></div>
+<div style="mso-element:header" id="h1"><p style="font-size:8pt;color:#9aa3b2">${words.brand} · ${words.report} · ${PRODUCT_VERSION_LABEL}</p></div>
+<div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">${words.confidential} · ${PRODUCT_VERSION_LABEL} · ${words.generated} ${genDate} · ${words.page} <span style="mso-field-code:PAGE"></span>${locale === 'en' ? '' : ' 页'}</p></div>
 </div></body></html>`;
       fs.writeFileSync(filePath, docHtml, 'utf-8');
       const user = ctx.currentUser();
@@ -504,7 +511,7 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
       return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportDoc]: ${(e as Error).message}`);
-      return { ok: false, error: 'Word 导出失败，请检查磁盘空间或文件权限' };
+      return { ok: false, errorCode: 'REPORT_EXPORT_DOC_FAILED', messageCode: 'REPORT_EXPORT_DOC_FAILED', error: words.docFail };
     }
   });
 

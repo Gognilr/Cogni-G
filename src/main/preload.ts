@@ -446,10 +446,12 @@ contextBridge.exposeInMainWorld('api', {
     pickResultFile: () => ipcRenderer.invoke('cdp:pickResultFile'),
   },
   report: {
-    exportPdf: (html: string, taskCode: string) => ipcRenderer.invoke('report:exportPdf', html, taskCode),
-    exportDoc: (html: string, taskCode: string) => ipcRenderer.invoke('report:exportDoc', html, taskCode),
-    exportPdfRegistered: (html: string, taskCode: string, registration: unknown) => ipcRenderer.invoke('report:exportPdf', html, taskCode, registration),
-    exportDocRegistered: (html: string, taskCode: string, registration: unknown) => ipcRenderer.invoke('report:exportDoc', html, taskCode, registration),
+    // exportPdf: (html: string, taskCode: string) — 前两参保持稳定；第三参为可选语言。
+    // exportDoc: (html: string, taskCode: string) — 前两参保持稳定；第三参为可选语言。
+    exportPdf: (html: string, taskCode: string, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportPdf', html, taskCode, undefined, lang),
+    exportDoc: (html: string, taskCode: string, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportDoc', html, taskCode, undefined, lang),
+    exportPdfRegistered: (html: string, taskCode: string, registration: unknown, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportPdf', html, taskCode, registration, lang),
+    exportDocRegistered: (html: string, taskCode: string, registration: unknown, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportDoc', html, taskCode, registration, lang),
   },
   update: {
     getVersion: () => ipcRenderer.invoke('update:getVersion'),

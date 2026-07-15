@@ -974,6 +974,17 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `ALTER TABLE econ_field_links ADD COLUMN required_for_formal_calc INTEGER NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    version: 38,
+    label: 'V5.8 B3 经济字段角色与计价资格契约',
+    statements: [
+      // 历史绑定统一标识为 unreviewed，不再以字段名或单位启发式作为正式计价放行依据。
+      `ALTER TABLE econ_field_links ADD COLUMN measurement_role TEXT NOT NULL DEFAULT 'unreviewed'`,
+      `ALTER TABLE econ_field_links ADD COLUMN pricing_eligibility TEXT NOT NULL DEFAULT 'blocked'`,
+      // 既有绑定是已上线的计价配置，迁移时保留其直接计价语义；新建/复核绑定须显式选择。
+      `UPDATE econ_field_links SET measurement_role = 'quantity', pricing_eligibility = 'direct' WHERE measurement_role = 'unreviewed'`,
+    ],
+  },
 ];
 
 /**

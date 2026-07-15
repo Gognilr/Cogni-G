@@ -96,8 +96,9 @@
     var html = unwrap(htmlRes);
     if (!html) { showToast(t('报告 HTML 生成失败'), 'error'); return; }
     var code = 'Compliance_' + (from || '') + '_' + (to || '');
-    var out = kind === 'doc' ? await window.api.report.exportDoc(html, code) : await window.api.report.exportPdf(html, code);
-    if (out && out.ok === false) showToast(out.errorMsg || out.error || t('导出失败'), 'error');
+    var reportLang = (typeof currentLang !== 'undefined' ? currentLang : 'zh');
+    var out = kind === 'doc' ? await window.api.report.exportDoc(html, code, reportLang) : await window.api.report.exportPdf(html, code, reportLang);
+    if (out && out.ok === false) showToast(t(out.messageCode || out.errorCode || out.errorMsg || out.error || '导出失败'), 'error');
     else showToast(t('报告已导出'), 'success');
   }
 

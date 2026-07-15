@@ -16,6 +16,7 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 const RENDERER = path.join(ROOT, 'src', 'renderer');
 const EN_PATH = path.join(RENDERER, 'locales', 'en.js');
+const UNWRAPPED_BASELINE_PATH = path.join(__dirname, 'i18n-unwrapped-baseline.json');
 
 function collectFiles(dir, out) {
   for (const name of fs.readdirSync(dir)) {
@@ -89,6 +90,8 @@ function scanUnwrapped(content, file, hits) {
     const line = lines[i];
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
+    // 单行内的 t(...) 可能包含条件/回退表达式，逐字面量的短前缀判断会误报其内部中文 key。
+    if (/(?:window\.t|_t|\bt)\(/.test(line)) continue;
     const re = /(['"])((?:\\.|(?!\1).)*?[一-龥](?:\\.|(?!\1).)*?)\1/g;
     let m;
     while ((m = re.exec(line)) !== null) {
@@ -125,6 +128,9 @@ function main() {
   // 5) 未包裹中文（提示）
   const unwrapped = [];
   for (const f of files) scanUnwrapped(fs.readFileSync(f, 'utf8'), f, unwrapped);
+  const baseline = fs.existsSync(UNWRAPPED_BASELINE_PATH)
+    ? JSON.parse(fs.readFileSync(UNWRAPPED_BASELINE_PATH, 'utf8')) : { max_unwrapped_renderer_literals: 0 };
+  const unwrappedExceeded = unwrapped.length > Number(baseline.max_unwrapped_renderer_literals || 0);
 
   console.log('===== i18n 守卫报告 =====');
   console.log(`字典 key 总数: ${Object.keys(dict).length}`);
@@ -141,15 +147,15 @@ function main() {
   console.log(`\npageTitles/Subtitles 值缺失: ${titlesMissing.length}${titlesMissing.length ? '  ← 阻断' : ''}`);
   titlesMissing.slice(0, 20).forEach(h => console.log('   ' + h));
 
-  console.log(`\n未被 t() 包裹的中文字面量（提示，含误报）: ${unwrapped.length}`);
+  console.log(`\n未被 t() 包裹的中文字面量: ${unwrapped.length}（基线 ${baseline.max_unwrapped_renderer_literals}${unwrappedExceeded ? ' ← 阻断' : ''}）`);
   unwrapped.slice(0, 30).forEach(h => console.log('   [未包裹] ' + h));
   if (unwrapped.length > 30) console.log(`   … 其余 ${unwrapped.length - 30} 处`);
 
   console.log('\n=========================');
 
-  const hardFail = missing.length + dataI18nMissing.length + titlesMissing.length;
+  const hardFail = missing.length + dataI18nMissing.length + titlesMissing.length + (unwrappedExceeded ? 1 : 0);
   if (hardFail > 0) {
-    console.error(`\n✗ i18n 门禁失败：共 ${hardFail} 处缺失 key，请补入 en.js 后重试。`);
+    console.error(`\n✗ i18n 门禁失败：共 ${hardFail} 项缺失或新增硬编码，请补入 en.js 或使用 t() 后重试。`);
     process.exit(1);
   }
   console.log('✓ i18n 检查通过');

@@ -121,31 +121,33 @@ export class ComplianceReportService {
   }
 
   buildReportHtml(stats: ComplianceStats, lang = 'zh'): string {
+    const en = lang === 'en';
+    const L = (zh: string, english: string) => en ? english : zh;
     const pct = (stats.outbound.desensRate * 100).toFixed(1) + '%';
     const providerRows = Object.entries(stats.outbound.byProviderType)
       .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`)
-      .join('') || '<tr><td colspan="2">无</td></tr>';
+      .join('') || `<tr><td colspan="2">${L('无', 'None')}</td></tr>`;
     const opRows = Object.entries(stats.highRiskOps.byOp)
       .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`)
-      .join('') || '<tr><td colspan="2">无</td></tr>';
-    const title = lang === 'en' ? 'Outbound Data Compliance Report' : '数据出境合规报告';
-    return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+      .join('') || `<tr><td colspan="2">${L('无', 'None')}</td></tr>`;
+    const title = L('数据出境合规报告', 'Outbound Data Compliance Report');
+    return `<!doctype html><html lang="${en ? 'en' : 'zh'}"><head><meta charset="utf-8"><title>${esc(title)}</title>
       <style>body{font-family:Arial,"Microsoft YaHei",sans-serif;color:#111827;line-height:1.5}
       h1{font-size:22px}h2{font-size:16px;margin-top:20px}table{width:100%;border-collapse:collapse;margin-top:8px}
       th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}.num{font-variant-numeric:tabular-nums}
       .note{color:#6b7280;font-size:12px;margin-top:24px}</style></head><body>
       <h1>${esc(title)}</h1>
-      <p>周期：<span class="num">${esc(stats.period.from)}</span> 至 <span class="num">${esc(stats.period.to)}</span></p>
-      <h2>外发与脱敏</h2>
-      <table><tr><th>外发次数</th><th>脱敏执行次数</th><th>脱敏执行率</th><th>C 类拦截字段数</th></tr>
+      <p>${L('周期', 'Period')}: <span class="num">${esc(stats.period.from)}</span> ${L('至', 'to')} <span class="num">${esc(stats.period.to)}</span></p>
+      <h2>${L('外发与脱敏', 'Outbound and desensitization')}</h2>
+      <table><tr><th>${L('外发次数', 'Outbound calls')}</th><th>${L('脱敏执行次数', 'Desensitization runs')}</th><th>${L('脱敏执行率', 'Desensitization rate')}</th><th>${L('C 类拦截字段数', 'Class-C fields blocked')}</th></tr>
       <tr><td class="num">${stats.outbound.total}</td><td class="num">${stats.outbound.desensApplied}</td><td class="num">${pct}</td><td class="num">${stats.outbound.cBlockedFields}</td></tr></table>
-      <h2>外发 Provider 分布</h2><table><tr><th>Provider 类型</th><th>次数</th></tr>${providerRows}</table>
-      <h2>恢复审计</h2><table><tr><th>恢复操作次数</th><th>涉及字段数</th></tr>
+      <h2>${L('外发 Provider 分布', 'Provider distribution')}</h2><table><tr><th>${L('Provider 类型', 'Provider type')}</th><th>${L('次数', 'Count')}</th></tr>${providerRows}</table>
+      <h2>${L('恢复审计', 'Restore audit')}</h2><table><tr><th>${L('恢复操作次数', 'Restore operations')}</th><th>${L('涉及字段数', 'Fields involved')}</th></tr>
       <tr><td class="num">${stats.restore.operations}</td><td class="num">${stats.restore.fields}</td></tr></table>
-      <h2>高危操作</h2><table><tr><th>操作码</th><th>次数</th></tr>${opRows}</table>
-      <h2>金丝雀状态</h2><table><tr><th>机制状态</th><th>种子规模</th><th>检出统计</th></tr>
-      <tr><td>${stats.canary.mechanism === 'active' ? '启用' : '未启用'}</td><td class="num">${stats.canary.seedCount}</td><td>${stats.canary.detections === null ? '机制启用（无检出统计）' : stats.canary.detections}</td></tr></table>
-      <p class="note">本报告由系统审计数据自动生成，供内部保密合规使用。</p>
+      <h2>${L('高危操作', 'High-risk operations')}</h2><table><tr><th>${L('操作码', 'Operation code')}</th><th>${L('次数', 'Count')}</th></tr>${opRows}</table>
+      <h2>${L('金丝雀状态', 'Canary status')}</h2><table><tr><th>${L('机制状态', 'Mechanism')}</th><th>${L('种子规模', 'Seed count')}</th><th>${L('检出统计', 'Detection statistics')}</th></tr>
+      <tr><td>${stats.canary.mechanism === 'active' ? L('启用', 'Active') : L('未启用', 'Inactive')}</td><td class="num">${stats.canary.seedCount}</td><td>${stats.canary.detections === null ? L('机制启用（无检出统计）', 'Active (no detection statistics)') : stats.canary.detections}</td></tr></table>
+      <p class="note">${L('本报告由系统审计数据自动生成，供内部保密合规使用。', 'This report is generated from system audit data for internal confidentiality and compliance use.')}</p>
       </body></html>`;
   }
 

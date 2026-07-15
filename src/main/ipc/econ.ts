@@ -519,7 +519,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     try {
       const db = getDatabase();
       const rows = db.prepare(`
-        SELECT efl.field_code, efl.item_code, efl.link_role, efl.required_for_formal_calc, efl.updated_at,
+        SELECT efl.field_code, efl.item_code, efl.link_role, efl.required_for_formal_calc, efl.measurement_role, efl.pricing_eligibility, efl.updated_at,
                fd.field_name, fd.unit AS field_unit,
                ei.name AS item_name, ei.item_type
           FROM econ_field_links efl
@@ -538,25 +538,28 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const authErr = requireEconToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { field_code?: string; item_code?: string; link_role?: string; required_for_formal_calc?: unknown };
+    const p = params as { field_code?: string; item_code?: string; link_role?: string; required_for_formal_calc?: unknown; measurement_role?: string; pricing_eligibility?: string };
     const fc = (typeof p.field_code === 'string') ? p.field_code.trim() : '';
     if (!fc) return ipcErr('INVALID_PARAM', 'field_code 不能为空');
     const code = (typeof p.item_code === 'string') ? p.item_code.trim() : '';
     if (!code) return ipcErr('INVALID_PARAM', 'item_code 不能为空');
     const role = (p.link_role === 'output') ? 'output' : 'consume';
     const required = p.required_for_formal_calc === false || p.required_for_formal_calc === 0 || p.required_for_formal_calc === '0' ? 0 : 1;
+    const measurementRole = p.measurement_role === 'quantity' ? 'quantity' : 'unreviewed';
+    const eligibility = p.pricing_eligibility === 'approved_conversion' ? 'approved_conversion' : (p.pricing_eligibility === 'direct' ? 'direct' : 'blocked');
+    if (measurementRole !== 'quantity' || eligibility === 'blocked') return ipcErr('INVALID_PARAM', '正式计价绑定必须选择数量角色和已审核计价资格');
     try {
       const db = getDatabase();
       const itemOk = db.prepare('SELECT item_code FROM econ_items WHERE item_code = ?').get(code);
       if (!itemOk) return ipcErr('NOT_FOUND', `条目 ${code} 不存在`);
       db.prepare(`
-        INSERT INTO econ_field_links (field_code, item_code, link_role, required_for_formal_calc, updated_at)
-             VALUES (?, ?, ?, ?, datetime('now'))
+        INSERT INTO econ_field_links (field_code, item_code, link_role, required_for_formal_calc, measurement_role, pricing_eligibility, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(field_code) DO UPDATE SET
              item_code = excluded.item_code, link_role = excluded.link_role,
-             required_for_formal_calc = excluded.required_for_formal_calc,
+             required_for_formal_calc = excluded.required_for_formal_calc, measurement_role = excluded.measurement_role, pricing_eligibility = excluded.pricing_eligibility,
              updated_at = excluded.updated_at
-      `).run(fc, code, role, required);
+      `).run(fc, code, role, required, measurementRole, eligibility);
       return ipcOk({ field_code: fc });
     } catch (e) {
       return ipcErr('UPSERT_FAILED', (e as Error).message);

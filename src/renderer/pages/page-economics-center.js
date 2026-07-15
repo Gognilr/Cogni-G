@@ -35,7 +35,7 @@ function _econUnwrap(res) {
   return res;
 }
 function _econErrMsg(res, fallback) {
-  if (res && typeof res === 'object' && res.ok === false) return res.errorMsg || res.error || fallback;
+  if (res && typeof res === 'object' && res.ok === false) return window.gwApiErr ? window.gwApiErr(res, fallback) : (res.errorMsg || res.error || fallback);
   return fallback;
 }
 
@@ -403,12 +403,14 @@ async function _econRenderOverview() {
         return '<li>' + escapeHtml(detail + '：' + (x.reason || t('数据不完整')) + (x.suggested_action ? '。' + x.suggested_action : '')) + '</li>';
       }).join('') + '</ul></div>'
     : '';
+  var formalReady = calc.status === 'complete';
   var marginRate = calc.product_revenue ? (calc.gross_margin / calc.product_revenue * 100) : 0;
   var marginTag = calc.gross_margin >= 0 ? 'success' : 'danger';
   var marginRateText = (isFinite(marginRate) ? marginRate.toFixed(1) : '0.0') + '%';
   // 结论徽标
   var verdictHtml = '';
-  if (calc.gross_margin >= 0 && marginRate >= 15) verdictHtml = '<span class="gw-tag tag-success" style="font-size:1em">' + t('盈利健康') + '</span>';
+  if (!formalReady) verdictHtml = '<span class="gw-tag tag-warning" style="font-size:1em">' + t('草稿估算（不可判定）') + '</span>';
+  else if (calc.gross_margin >= 0 && marginRate >= 15) verdictHtml = '<span class="gw-tag tag-success" style="font-size:1em">' + t('盈利健康') + '</span>';
   else if (calc.gross_margin >= 0) verdictHtml = '<span class="gw-tag tag-warning" style="font-size:1em">' + t('盈利偏薄') + '</span>';
   else verdictHtml = '<span class="gw-tag tag-danger" style="font-size:1em">' + t('毛利为负') + '</span>';
 
@@ -416,9 +418,9 @@ async function _econRenderOverview() {
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
       '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + picker +
         '<button class="gw-btn" onclick="_econRefreshAnalysis()">' + icon('refresh', { size: 12 }) + ' ' + t('刷新') + '</button>' +
-        '<button class="gw-btn primary" onclick="_econSaveSnapshot()">' + icon('archive', { size: 12 }) + ' ' + t('保存核算快照') + '</button>' +
+        '<button class="gw-btn primary" onclick="_econSaveSnapshot()"' + (formalReady ? '' : ' disabled title="' + escapeHtml(t('经济输入不完整，不能保存正式核算快照')) + '"') + '>' + icon('archive', { size: 12 }) + ' ' + t('保存核算快照') + '</button>' +
         (processCode ? '<button class="gw-btn" onclick="_econShowQuickSetup(' + gwJsEsc(processCode) + ')">' + icon('zap', { size: 12 }) + ' ' + t('快速核算') + '</button>' : '') +
-        (processCode ? '<button class="gw-btn" onclick="_econLaunchOptimize(' + gwJsEsc(processCode) + ')">' + icon('target', { size: 12 }) + ' ' + t('让系统找最优') + '</button>' : '') +
+        (processCode ? '<button class="gw-btn" onclick="_econLaunchOptimize(' + gwJsEsc(processCode) + ')"' + (formalReady ? '' : ' disabled title="' + escapeHtml(t('经济输入不完整，不能进行正式经济寻优')) + '"') + '>' + icon('target', { size: 12 }) + ' ' + t('让系统找最优') + '</button>' : '') +
       '</div>' + _econBoundaryNotice() +
     '</div>' +
     '<div id="econOptimPanel"></div>' +
@@ -438,8 +440,8 @@ async function _econRenderOverview() {
     '<div class="gw-card" style="padding:16px;border:1px solid var(--border);margin-bottom:12px;display:flex;align-items:center;gap:16px">' +
       '<div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + t('毛利') + ' · ' + escapeHtml(currency) + '</div>' +
-        '<div class="mono-num" style="font-size:calc(28px * var(--font-scale));font-weight:800;line-height:1;color:' + (calc.gross_margin >= 0 ? 'var(--success)' : 'var(--danger)') + '">' + _econMoney(calc.gross_margin, currency) + '</div>' +
-        '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('毛利率') + ' ' + marginRateText + '</div>' +
+        '<div class="mono-num" style="font-size:calc(28px * var(--font-scale));font-weight:800;line-height:1;color:' + (formalReady && calc.gross_margin >= 0 ? 'var(--success)' : 'var(--text-muted)') + '">' + (formalReady ? _econMoney(calc.gross_margin, currency) : t('草稿估算')) + '</div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + (formalReady ? (t('毛利率') + ' ' + marginRateText) : t('存在未计入项目，正式毛利不可判定')) + '</div>' +
       '</div>' +
       '<div style="display:flex;flex-direction:column;gap:6px">' + verdictHtml + '</div>' +
     '</div>' +
@@ -1857,6 +1859,7 @@ async function _econRenderItems() {
         '<td><span title="' + escapeHtml(lk.field_code) + '">' + escapeHtml(fieldLabel) + '</span></td>' +
         '<td>' + escapeHtml(lk.item_name || lk.item_code) + '</td>' +
         '<td><span class="gw-tag">' + escapeHtml(t(ECON_LINK_ROLES[lk.link_role] || lk.link_role)) + '</span></td>' +
+        '<td><span class="gw-tag">' + escapeHtml(t(lk.measurement_role === 'quantity' ? '数量' : '待审核')) + ' / ' + escapeHtml(t(lk.pricing_eligibility === 'approved_conversion' ? '已审核换算' : (lk.pricing_eligibility === 'direct' ? '直接计价' : '禁止计价'))) + '</span></td>' +
         '<td><span class="gw-tag ' + (Number(lk.required_for_formal_calc) === 1 ? 'tag-warning' : 'tag-draft') + '">' + escapeHtml(Number(lk.required_for_formal_calc) === 1 ? t('正式核算必填') : t('非必填')) + '</span></td>' +
         (canEdit ? '<td style="text-align:right">' +
           '<button class="gw-btn danger" onclick="_econDeleteLink(' + JSON.stringify(lk.field_code) + ')">' + t('删除') + '</button>' +
@@ -1864,7 +1867,7 @@ async function _econRenderItems() {
         '</tr>';
     });
     linkTable = '<div class="table-wrapper overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
-      '<th>' + t('字段名') + '</th><th>' + t('绑定条目') + '</th><th>' + t('角色') + '</th><th>' + t('完整性') + '</th>' +
+      '<th>' + t('字段名') + '</th><th>' + t('绑定条目') + '</th><th>' + t('角色') + '</th><th>' + t('计价资格') + '</th><th>' + t('完整性') + '</th>' +
       (canEdit ? '<th style="text-align:right">' + t('操作') + '</th>' : '') +
       '</tr></thead><tbody>' + lrows + '</tbody></table></div>';
   }
@@ -1975,6 +1978,8 @@ window._econEditLink = function () {
       _econField(t('工艺字段'), fieldInput) +
       _econField(t('绑定条目'), '<select id="elItem" class="gw-input" style="width:100%">' + itemOpts + '</select>') +
       _econField(t('角色'), '<select id="elRole" class="gw-input" style="width:100%">' + roleOpts + '</select>') +
+      _econField(t('计量角色'), '<select id="elMeasurementRole" class="gw-input" style="width:100%"><option value="quantity">' + t('数量') + '</option></select>') +
+      _econField(t('计价资格'), '<select id="elPricingEligibility" class="gw-input" style="width:100%"><option value="direct">' + t('直接计价') + '</option><option value="approved_conversion">' + t('已审核换算') + '</option></select>') +
       _econField(t('正式性'), '<label style="display:flex;align-items:flex-start;gap:8px;line-height:1.5"><input id="elRequired" type="checkbox" checked><span>' + escapeHtml(t('缺失时禁止将本任务经济结果作为正式结论')) + '</span></label>') +
       '</div>';
     var footer = '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
@@ -1992,6 +1997,8 @@ window._econSaveLink = async function () {
     field_code: fc,
     item_code: (document.getElementById('elItem') || {}).value || '',
     link_role: (document.getElementById('elRole') || {}).value || 'consume',
+    measurement_role: (document.getElementById('elMeasurementRole') || {}).value || 'quantity',
+    pricing_eligibility: (document.getElementById('elPricingEligibility') || {}).value || 'direct',
     required_for_formal_calc: !!((document.getElementById('elRequired') || {}).checked),
   }, tok);
   if (_econUnwrap(res) == null) { showToast(_econErrMsg(res, t('保存失败')), 'error'); return; }
