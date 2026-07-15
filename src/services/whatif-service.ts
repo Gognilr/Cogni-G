@@ -31,8 +31,11 @@ export interface WhatIfResult {
   baseEcon: EconCalcResult;
   newEcon: EconCalcResult;
   deltaProfit: number;
-  deltaEnergyCost: number;
+  /** GX-7：系数回退/降级路径无法给出能耗差量时为 null（"未知"），禁止用 0 伪装"无变化"。 */
+  deltaEnergyCost: number | null;
   deltaYield: Record<string, number>;
+  /** GX-7：本次结果来自系数估算/降级路径（非工艺模型推演），前端须显式标注。 */
+  degraded?: boolean;
   oodFlag: boolean;
   /** A4：系数回退没有模型分布依据，OOD 只能标记为 unknown。 */
   oodState?: 'in_dist' | 'out_of_dist' | 'unknown';
@@ -250,6 +253,12 @@ export class WhatIfService {
     if (predictionRoot && predictionRoot.source === 'formula') {
       warnings.push('工艺模型尚未训练，预测结果为公式回退');
     }
+    // GX-6：输入完整率过低（大量特征被中位数填充）时显式提示——预测与其经济差量建立在
+    //   部分真实数据 + 填充值之上，可靠性下降，不得当作全量数据的分析结论。
+    const _cov = predictionRoot && (predictionRoot as { input_coverage?: { coverage?: number; covered?: number; total?: number } }).input_coverage;
+    if (_cov && typeof _cov.coverage === 'number' && _cov.coverage < 0.8) {
+      warnings.push(`模型输入仅 ${_cov.covered}/${_cov.total} 个特征来自真实数据（覆盖率 ${Math.round(_cov.coverage * 100)}%），其余按训练中位数填充，预测及经济差量可靠性下降，请补齐关键参数后重试`);
+    }
     const predicted = this.normalizePredictions(predictionRoot || out.prediction_json);
     const virtualValues: Record<string, number> = { ...input.overrides, ...predicted };
     const ruleCheck = this.checkRules(input.taskId, virtualValues);
@@ -269,6 +278,9 @@ export class WhatIfService {
       confidence: typeof out.confidence_score === 'number' && isFinite(out.confidence_score) ? out.confidence_score : null,
       warnings: this.dedupe([...warnings, ...newEcon.warnings]),
       ruleCheck,
+      // GX-14：实时推演也透出经济正式性（依赖 GX-3：calcWithOverrides 已按覆盖缺口重算 status），
+      //   前端据此对草稿口径的利润变化加角标，不再与正式口径视觉等价。
+      formal_status: newEcon.status,
     };
   }
 
@@ -292,13 +304,16 @@ export class WhatIfService {
       baseEcon,
       newEcon,
       deltaProfit,
-      deltaEnergyCost: 0,
+      // GX-7：系数回退无工艺模型，无法推演能耗变化——改 null（"未知"），不再谎报 0。
+      deltaEnergyCost: null,
       deltaYield: {},
+      degraded: true,
       oodFlag: false,
       oodState: 'unknown',
       confidence: null,
       warnings: this.dedupe(warnings),
       ruleCheck: this.checkRules(input.taskId, input.overrides),
+      formal_status: newEcon.status,
     };
   }
 

@@ -1,0 +1,2352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工智策 CogniPlant 系统功能说明书</title>
+<style>
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.highlight .hll { background-color: #49483e }
+.highlight { background: #272822; color: #F8F8F2 }
+.highlight .c { color: #959077 } /* Comment */
+.highlight .err { color: #ED007E; background-color: #1E0010 } /* Error */
+.highlight .esc { color: #F8F8F2 } /* Escape */
+.highlight .g { color: #F8F8F2 } /* Generic */
+.highlight .k { color: #66D9EF } /* Keyword */
+.highlight .l { color: #AE81FF } /* Literal */
+.highlight .n { color: #F8F8F2 } /* Name */
+.highlight .o { color: #FF4689 } /* Operator */
+.highlight .x { color: #F8F8F2 } /* Other */
+.highlight .p { color: #F8F8F2 } /* Punctuation */
+.highlight .ch { color: #959077 } /* Comment.Hashbang */
+.highlight .cm { color: #959077 } /* Comment.Multiline */
+.highlight .cp { color: #959077 } /* Comment.Preproc */
+.highlight .cpf { color: #959077 } /* Comment.PreprocFile */
+.highlight .c1 { color: #959077 } /* Comment.Single */
+.highlight .cs { color: #959077 } /* Comment.Special */
+.highlight .gd { color: #FF4689 } /* Generic.Deleted */
+.highlight .ge { color: #F8F8F2; font-style: italic } /* Generic.Emph */
+.highlight .ges { color: #F8F8F2; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.highlight .gr { color: #F8F8F2 } /* Generic.Error */
+.highlight .gh { color: #F8F8F2 } /* Generic.Heading */
+.highlight .gi { color: #A6E22E } /* Generic.Inserted */
+.highlight .go { color: #66D9EF } /* Generic.Output */
+.highlight .gp { color: #FF4689; font-weight: bold } /* Generic.Prompt */
+.highlight .gs { color: #F8F8F2; font-weight: bold } /* Generic.Strong */
+.highlight .gu { color: #959077 } /* Generic.Subheading */
+.highlight .gt { color: #F8F8F2 } /* Generic.Traceback */
+.highlight .kc { color: #66D9EF } /* Keyword.Constant */
+.highlight .kd { color: #66D9EF } /* Keyword.Declaration */
+.highlight .kn { color: #FF4689 } /* Keyword.Namespace */
+.highlight .kp { color: #66D9EF } /* Keyword.Pseudo */
+.highlight .kr { color: #66D9EF } /* Keyword.Reserved */
+.highlight .kt { color: #66D9EF } /* Keyword.Type */
+.highlight .ld { color: #E6DB74 } /* Literal.Date */
+.highlight .m { color: #AE81FF } /* Literal.Number */
+.highlight .s { color: #E6DB74 } /* Literal.String */
+.highlight .na { color: #A6E22E } /* Name.Attribute */
+.highlight .nb { color: #F8F8F2 } /* Name.Builtin */
+.highlight .nc { color: #A6E22E } /* Name.Class */
+.highlight .no { color: #66D9EF } /* Name.Constant */
+.highlight .nd { color: #A6E22E } /* Name.Decorator */
+.highlight .ni { color: #F8F8F2 } /* Name.Entity */
+.highlight .ne { color: #A6E22E } /* Name.Exception */
+.highlight .nf { color: #A6E22E } /* Name.Function */
+.highlight .nl { color: #F8F8F2 } /* Name.Label */
+.highlight .nn { color: #F8F8F2 } /* Name.Namespace */
+.highlight .nx { color: #A6E22E } /* Name.Other */
+.highlight .py { color: #F8F8F2 } /* Name.Property */
+.highlight .nt { color: #FF4689 } /* Name.Tag */
+.highlight .nv { color: #F8F8F2 } /* Name.Variable */
+.highlight .ow { color: #FF4689 } /* Operator.Word */
+.highlight .pm { color: #F8F8F2 } /* Punctuation.Marker */
+.highlight .w { color: #F8F8F2 } /* Text.Whitespace */
+.highlight .mb { color: #AE81FF } /* Literal.Number.Bin */
+.highlight .mf { color: #AE81FF } /* Literal.Number.Float */
+.highlight .mh { color: #AE81FF } /* Literal.Number.Hex */
+.highlight .mi { color: #AE81FF } /* Literal.Number.Integer */
+.highlight .mo { color: #AE81FF } /* Literal.Number.Oct */
+.highlight .sa { color: #E6DB74 } /* Literal.String.Affix */
+.highlight .sb { color: #E6DB74 } /* Literal.String.Backtick */
+.highlight .sc { color: #E6DB74 } /* Literal.String.Char */
+.highlight .dl { color: #E6DB74 } /* Literal.String.Delimiter */
+.highlight .sd { color: #E6DB74 } /* Literal.String.Doc */
+.highlight .s2 { color: #E6DB74 } /* Literal.String.Double */
+.highlight .se { color: #AE81FF } /* Literal.String.Escape */
+.highlight .sh { color: #E6DB74 } /* Literal.String.Heredoc */
+.highlight .si { color: #E6DB74 } /* Literal.String.Interpol */
+.highlight .sx { color: #E6DB74 } /* Literal.String.Other */
+.highlight .sr { color: #E6DB74 } /* Literal.String.Regex */
+.highlight .s1 { color: #E6DB74 } /* Literal.String.Single */
+.highlight .ss { color: #E6DB74 } /* Literal.String.Symbol */
+.highlight .bp { color: #F8F8F2 } /* Name.Builtin.Pseudo */
+.highlight .fm { color: #A6E22E } /* Name.Function.Magic */
+.highlight .vc { color: #F8F8F2 } /* Name.Variable.Class */
+.highlight .vg { color: #F8F8F2 } /* Name.Variable.Global */
+.highlight .vi { color: #F8F8F2 } /* Name.Variable.Instance */
+.highlight .vm { color: #F8F8F2 } /* Name.Variable.Magic */
+.highlight .il { color: #AE81FF } /* Literal.Number.Integer.Long */
+
+@page {
+    size: A4;
+    margin: 0;
+    @bottom-center {
+        content: "- " counter(page) " -";
+        font-family: "Microsoft YaHei", "SimHei", sans-serif;
+        font-size: 9pt;
+        color: #999;
+    }
+}
+@page:first { margin: 0; @bottom-center { content: none; } }
+html, body {
+    margin: 0;
+    padding: 0;
+}
+body {
+    font-family: "Microsoft YaHei", "SimHei", "SimSun", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.8;
+    color: #222;
+}
+.content {
+    padding: 79px 79px 71px 79px;
+}
+
+.cover {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    background: linear-gradient(160deg, #0a1628, #16213e 40%, #0f3460 100%);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: #fff;
+    position: relative;
+    overflow: hidden;
+}
+.cover::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 30% 50%, rgba(100,149,237,0.1), transparent 60%);
+}
+.cover-badge {
+    display: inline-block;
+    border: 1px solid rgba(255,255,255,0.3);
+    padding: 6px 28px;
+    font-size: 10pt;
+    letter-spacing: 8px;
+    color: rgba(255,255,255,0.5);
+    margin-bottom: 60px;
+    z-index: 1;
+}
+.cover-title {
+    font-size: 26pt;
+    font-weight: 700;
+    margin-bottom: 16px;
+    letter-spacing: 4px;
+    text-align: center;
+    z-index: 1;
+    padding: 0 1.5cm;
+}
+.cover-subtitle {
+    font-size: 13pt;
+    font-weight: 300;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 60px;
+    letter-spacing: 4px;
+    text-align: center;
+    z-index: 1;
+}
+.cover-divider {
+    width: 80px;
+    height: 2px;
+    background: rgba(255,255,255,0.35);
+    margin: 0 auto 48px auto;
+    z-index: 1;
+}
+.cover-meta {
+    font-size: 11pt;
+    color: rgba(255,255,255,0.6);
+    line-height: 2.6;
+    z-index: 1;
+    text-align: center;
+}
+.cover-meta strong {
+    color: rgba(255,255,255,0.85);
+    font-weight: 400;
+    display: inline-block;
+    width: 48px;
+    text-align: right;
+    margin-right: 12px;
+}
+.cover-footer {
+    position: absolute;
+    bottom: 50px;
+    font-size: 10pt;
+    color: rgba(255,255,255,0.25);
+    letter-spacing: 6px;
+    z-index: 1;
+}
+
+.toc-page {
+    page-break-before: always;
+}
+.toc-heading {
+    text-align: center;
+    font-size: 22pt;
+    font-weight: 700;
+    color: #0d1b2a;
+    margin-bottom: 30px;
+    letter-spacing: 10px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #1a1a2e;
+}
+.toc-list {
+    list-style: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+.toc-list li {
+    padding: 3px 0;
+    border-bottom: 1px dotted #ddd;
+    list-style: none !important;
+}
+.toc-list a {
+    color: #333;
+    text-decoration: none;
+    display: flex;
+    justify-content: space-between;
+}
+.toc-list a::after {
+    content: target-counter(attr(href), page);
+    flex-shrink: 0;
+    color: #0f3460;
+    font-weight: 600;
+}
+li.toc-h1 > a { font-weight: 700; font-size: 11pt; margin-top: 6px; padding-top: 5px; }
+li.toc-h2 > a { padding-left: 24px; font-size: 10.5pt; }
+li.toc-h3 > a { padding-left: 48px; font-size: 10pt; color: #666; }
+
+h1 {
+    font-size: 20pt; font-weight: 700; color: #0a1628;
+    margin-top: 12px; margin-bottom: 14px;
+    padding-bottom: 6px;
+    border-bottom: 3px solid #0f3460;
+    page-break-after: avoid;
+}
+h2 {
+    font-size: 15pt; font-weight: 700; color: #16213e;
+    margin-top: 20px; margin-bottom: 8px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #b0d0e0;
+    page-break-after: avoid;
+}
+h3 {
+    font-size: 12.5pt; font-weight: 700; color: #2c3e50;
+    margin-top: 14px; margin-bottom: 6px;
+    page-break-after: avoid;
+}
+h4 { font-size: 11pt; font-weight: 700; color: #34495e; page-break-after: avoid; }
+
+p { margin: 6px 0; text-align: justify; orphans: 2; widows: 2; }
+strong { color: #0a1628; }
+
+blockquote {
+    margin: 12px 0; padding: 8px 18px;
+    border-left: 4px solid #0f3460;
+    background: #f5f7fa;
+    color: #555;
+    font-size: 10pt;
+    page-break-inside: avoid;
+}
+blockquote p { margin: 4px 0; }
+
+pre {
+    margin: 12px 0; padding: 14px;
+    border-radius: 4px;
+    font-family: "Cascadia Code", "Consolas", "Courier New", monospace;
+    font-size: 8.5pt; line-height: 1.5;
+    overflow-x: auto;
+    white-space: pre-wrap; word-wrap: break-word;
+    page-break-inside: avoid;
+}
+code { font-family: "Cascadia Code", "Consolas", "Courier New", monospace; font-size: 9pt; }
+:not(pre) > code {
+    background: #f0f0f0; padding: 1px 5px; border-radius: 3px;
+    color: #c0392b; font-size: 9pt;
+}
+
+.mermaid-block {
+    margin: 12px 0; padding: 12px 16px;
+    background: #fafbfc;
+    border: 1px dashed #b0c4de;
+    border-radius: 4px;
+    overflow-x: auto;
+    font-size: 8pt; line-height: 1.35;
+    page-break-inside: avoid;
+}
+.mermaid-block pre {
+    background: transparent !important;
+    padding: 0 !important; margin: 0 !important;
+    font-size: 8pt;
+}
+.mermaid-block code { color: #2c3e50; background: transparent; font-size: 8pt; }
+
+table {
+    width: 100%; border-collapse: collapse;
+    margin: 12px 0; font-size: 9pt;
+    page-break-inside: avoid;
+}
+th {
+    background: #0f3460; color: #fff;
+    padding: 6px 8px; text-align: left;
+    font-weight: 600; border: 1px solid #0d2a50;
+}
+td {
+    padding: 5px 8px; border: 1px solid #ddd;
+    vertical-align: top;
+}
+tr:nth-child(even) td { background: #f5f8fc; }
+tr:nth-child(odd) td { background: #fff; }
+
+ul, ol { margin: 6px 0; padding-left: 24px; }
+li { margin: 3px 0; }
+
+.page-break { page-break-before: always; }
+hr { border: none; border-top: 1px solid #ddd; margin: 24px 0; }
+</style>
+</head>
+<body>
+<div class="cover">
+    <div class="cover-badge">FUNCTIONAL SPECIFICATION</div>
+    <div class="cover-title">工智策 CogniPlant 系统功能说明书</div>
+    <div class="cover-subtitle">化工工艺智能决策系统 · 系统功能说明书</div>
+    <div class="cover-divider"></div>
+    <div class="cover-meta">
+        <p><strong>版本</strong> 源码分析版 2026-07-15 · 产品 V1.1.5.6</p>
+        <p><strong>作者</strong> 恒源碳材料股份有限公司 · 信息网络管理部</p>
+        <p><strong>日期</strong> 2026年07月15日</p>
+        <p><strong>密级</strong> 内部资料</p>
+    </div>
+    <div class="cover-footer">恒源碳材料股份有限公司</div>
+</div>
+<div class="toc-page">
+    <div class="toc-heading">目 录</div>
+    <div class="toc">
+        <ul class="toc-list">
+<ul class="toc-list">
+<li class="toc-h1"><a href="#cogniplant">工智策 CogniPlant 系统功能说明书</a><ul>
+<li class="toc-h1"><a href="#_1">文档说明</a></li>
+<li class="toc-h1"><a href="#_2">系统总览</a><ul>
+<li class="toc-h1"><a href="#_3">模块实现状态总览</a></li>
+<li class="toc-h1"><a href="#_4">角色与权限阅读规则</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#1-dashboard">1. 驾驶舱（Dashboard）</a></li>
+<li class="toc-h0"><a href="#2-analysis-task-center">2. 分析任务中心（Analysis Task Center）</a></li>
+<li class="toc-h0"><a href="#3-decision-analysis-center">3. 决策分析中心（Decision Analysis Center）</a></li>
+<li class="toc-h0"><a href="#4-feedback-center">4. 反馈结果中心（Feedback Center）</a></li>
+<li class="toc-h0"><a href="#5-economics-center">5. 经济效益推演中心（Economics Center）</a></li>
+<li class="toc-h0"><a href="#6-scale-up-center">6. 研发放大推演中心（Scale-up Center）</a></li>
+<li class="toc-h0"><a href="#7-doe-center">7. 实验设计中心（DOE Center）</a></li>
+<li class="toc-h0"><a href="#8-safety-center">8. 安全合规中心（Safety Center）</a></li>
+<li class="toc-h0"><a href="#9-rules-center">9. 规则与约束中心（Rules Center）</a></li>
+<li class="toc-h0"><a href="#10-expert-experience-center">10. 专家经验中心（Expert Experience Center）</a></li>
+<li class="toc-h0"><a href="#11-case-review-center">11. 案例复盘中心（Case Review Center）</a></li>
+<li class="toc-h0"><a href="#12-process-graph-center">12. 工艺组态中心（Process Graph Center）</a></li>
+<li class="toc-h0"><a href="#13-task-data-editor">13. 任务数据编辑器（Task Data Editor）</a></li>
+<li class="toc-h0"><a href="#14-data-import-center">14. 数据导入中心（Data Import Center）</a></li>
+<li class="toc-h0"><a href="#15-audit-center">15. 保密与审计中心（Audit Center）</a></li>
+<li class="toc-h0"><a href="#16-ml-ml-monitor">16. ML 服务监控中心（ML Monitor）</a></li>
+<li class="toc-h0"><a href="#17-process-simulation-">17. 工艺推演中心（Process Simulation）-- 分布式存在</a></li>
+<li class="toc-h0"><a href="#18-training-center">18. 沙盘培训中心（Training Center）</a></li>
+<li class="toc-h0"><a href="#19-prompt-center">19. 提示词中心（Prompt Center）</a></li>
+<li class="toc-h0"><a href="#20-context-view">20. 上下文数据预览（Context View）</a></li>
+<li class="toc-h0"><a href="#21-attention-center">21. 分析发现汇聚（Attention Center）</a></li>
+<li class="toc-h0"><a href="#22-backup-center">22. 数据备份中心（Backup Center）</a></li>
+<li class="toc-h0"><a href="#23-settings">23. 系统设置（Settings）</a></li>
+<li class="toc-h0"><a href="#24-license-center">24. 许可证管理（License Center）</a></li>
+<li class="toc-h0"><a href="#25-recycle-bin">25. 任务回收站（Recycle Bin）</a></li>
+<li class="toc-h0"><a href="#_5">模块间数据流关系</a></li>
+<li class="toc-h0"><a href="#_6">系统架构特征总结</a><ul>
+<li class="toc-h0"><a href="#_7">技术栈</a></li>
+<li class="toc-h0"><a href="#_8">业务特征</a></li>
+<li class="toc-h0"><a href="#_9">代码规模</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#-">附录：模块-文件对照表</a></li>
+</ul>
+</li>
+</ul>
+        </ul>
+    </div>
+</div>
+<div class="content">
+<h1 id="cogniplant">工智策 CogniPlant 系统功能说明书<a class="headerlink" href="#cogniplant" title="Permanent link">&para;</a></h1>
+<h2 id="_1">文档说明<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
+<p>本文档基于工智策 CogniPlant（chemical-process-decision-client）<code>main@6c849b1</code> 编写，并以 25 个主要功能模块的页面、IPC、服务、Repository、数据库表和测试为交叉证据。正式产品显示版本为 <code>V1.1.5.6（5.6）</code>，技术包版本为 <code>1.1.5</code>。对于源码中未发现明确实现的内容，本文档明确标注「源码中未发现明确实现」或「需要进一步确认」。</p>
+<h2 id="_2">系统总览<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<p>工智策 CogniPlant 是一款基于 Electron 的化工过程智能决策桌面应用。系统围绕工艺数据、任务、规则/模型、专家决策、反馈与学习形成端到端主链，但不能把 25 个页面一律等同为“完整闭环”：驾驶舱、图谱、编辑器、设置、上下文预览等是支撑模块；ML、OCR、许可证功能和沙盘培训具有运行条件；工艺推演由多个中心共同承载。</p>
+<h3 id="_3">模块实现状态总览<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>模块</th>
+<th>判断口径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>已形成主要业务闭环</td>
+<td>分析任务、决策、反馈、经济、研发放大、DOE/实验、安全合规（HAZOP+MOC）、规则、案例复盘、数据导入、保密审计、备份、许可证</td>
+<td>有页面/IPC/服务/持久化及后续流转；其中模型、许可证或外部服务不可用时会降级或阻断</td>
+</tr>
+<tr>
+<td>已实现但主要为支撑/展示</td>
+<td>驾驶舱、专家经验、工艺组态、任务数据编辑、提示词、上下文预览、发现汇聚、系统设置、回收站</td>
+<td>自身不一定产生完整闭环，但为主流程提供入口、数据、透明度或治理能力</td>
+</tr>
+<tr>
+<td>条件性可用</td>
+<td>ML 服务监控、OCR、沙盘培训、许可证控制的 scaleup/DOE 页面</td>
+<td>依赖本地 ML/模型/可选 Python 包、沙盒模式或许可证功能位</td>
+</tr>
+<tr>
+<td>分布式能力</td>
+<td>工艺推演</td>
+<td>以经济 What-if、ML 反推、研发放大、DOE 等多个实现面共同组成，不存在单独 <code>page-simulation.js</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="_4">角色与权限阅读规则<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h3>
+<p>源码只实现 <code>admin</code>、<code>operator</code> 两种授权角色。本文中的“工艺工程师、数据分析人员、业务负责人、安全审计人员”是业务职责 persona，不是四种独立 RBAC 角色；“普通查看用户/viewer”源码中未发现明确角色实现。<code>operator</code> 实际只可见驾驶舱、任务、决策、反馈、案例复盘、经济、任务编辑、上下文预览和回收站，其余治理/配置中心由 <code>admin</code> 使用。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="1-dashboard">1. 驾驶舱（Dashboard）<a class="headerlink" href="#1-dashboard" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-dashboard.js</code>（1038 行）</p>
+<p><strong>模块定位</strong>：系统全局概览入口，提供化工决策全流程的状态可视化。</p>
+<p><strong>面向用户</strong>：所有用户（决策者、工艺工程师、管理员）。</p>
+<p><strong>核心功能</strong>：
+- 6 阶段聚合看板卡（纳入收料 → 脱敏清洗 → 分析中 → 决策中 → 反馈中 → 已闭环），每个卡片展示各阶段的任务计数及状态分布，支持点击穿透导航至对应中心
+- 5 场景标签页：综合概览、经济效益、研发放大、实验验证、安全合规，根据场景维度聚合展示相关指标</p>
+<p><strong>页面/入口位置</strong>：应用启动后默认首页，左侧导航栏顶部「驾驶舱」</p>
+<p><strong>主要操作流程</strong>：进入驾驶舱 → 查看阶段卡片数据 → 点击卡片跳转至对应中心页面（如分析任务中心、决策分析中心等）</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>接口/服务</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>window.api.task.list</code></td>
+<td>获取各阶段任务统计</td>
+</tr>
+<tr>
+<td><code>window.api.license.getStatus</code></td>
+<td>获取许可证状态</td>
+</tr>
+<tr>
+<td><code>window.api.setting.get</code></td>
+<td>获取系统设置</td>
+</tr>
+<tr>
+<td><code>window.api.graph.listProcesses</code></td>
+<td>获取工艺列表</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：许可证状态、系统设置、任务列表、工艺列表</p>
+<p><strong>输出结果</strong>：可视化聚合卡片，颜色/数字编码的阶段状态分布</p>
+<p><strong>是否形成业务闭环</strong>：否。驾驶舱为纯数据展示层，不产生数据变更，但作为系统导航枢纽连接所有业务模块。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加趋势图表（如近 7 天各阶段任务数量变化），增强信息密度。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="2-analysis-task-center">2. 分析任务中心（Analysis Task Center）<a class="headerlink" href="#2-analysis-task-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-task-center.js</code>（2114 行）</p>
+<p><strong>模块定位</strong>：化工分析任务的全生命周期管理中心，由 13 状态、19 条允许迁移边组成的状态机驱动。</p>
+<p><strong>面向用户</strong>：工艺工程师、分析师。</p>
+<p><strong>核心功能</strong>：
+- <strong>任务 CRUD</strong>：创建、编辑、删除、复制、归档分析任务
+- <strong>8 种任务类型</strong>（源码确认于 <code>src/shared/enums/task.ts</code> 第 1-13 行 <code>TaskType</code> 枚举）：
+  | 任务类型 | 英文标识 | 说明 |
+  |----------|----------|------|
+  | 目标达成 | target_achievement | 验证当前工艺是否满足质量/产量目标 |
+  | 当前优化 | current_optimization | 对现有工艺进行参数寻优 |
+  | 原料反推 | raw_material_reverse | 由目标产物反推原料配方 |
+  | 工艺反推 | process_reverse | 由产物特征反推工艺条件 |
+  | 复盘诊断 | review_diagnosis | 对历史批次进行复盘分析 |
+  | 利润最大/能耗最小/成本最小 | profit_max / energy_min / cost_min | 经济目标导向的优化任务 |
+- <strong>区域绑定</strong>：支持将任务与工艺组态图中的区域节点关联，自动继承区域参数
+- <strong>字段填写与脱敏预览</strong>：B3 预检功能，在提交分析前预览脱敏后的上下文数据
+- <strong>数据质量检查</strong>：字段完整性校验、数值范围检查
+- <strong>多状态阶段筛选</strong>：按 <code>TaskStatus</code> 的 13 个源码状态过滤，包括草稿、待复核、调用中、等待离线结果、分析失败、已生成、待专家决策、决策定稿、待反馈、反馈完成、复盘中、复盘完成、归档</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「分析任务」或驾驶舱阶段卡片点击穿透</p>
+<p><strong>主要操作流程</strong>：
+创建任务（选择类型、绑定工艺区域、填写参数）→ 编辑完善（字段填充、数据质量检查）→ 提交分析 → 等待分析完成 → 查看结果 → 进入决策 → 反馈执行效果 → 归档</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务全生命周期操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺组态数据读取</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.setting.*</code></td>
+<td>系统设置读取</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：任务类型选择、工艺区域绑定、参数/目标值填写、原料/工艺条件数据</p>
+<p><strong>输出结果</strong>：创建的分析任务记录，进入分析队列等待执行</p>
+<p><strong>是否形成业务闭环</strong>：是。完整链路：创建 → 编辑 → 提交 → 分析 → 决策 → 反馈 → 归档，覆盖化工决策全流程。</p>
+<p><strong>当前实现状态</strong>：主链已实现。<code>task-state-machine.ts</code> 以 CAS 条件更新避免并发覆盖；在线分析仍受模型 Provider、本地 ML 状态和决策证据门约束。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加批量任务创建（如批量导入同类任务）和任务模板功能以提升操作效率。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="3-decision-analysis-center">3. 决策分析中心（Decision Analysis Center）<a class="headerlink" href="#3-decision-analysis-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-decision-center.js</code>（2113 行）</p>
+<p><strong>模块定位</strong>：AI 模型输出的决策建议的统一审核与执行入口。</p>
+<p><strong>面向用户</strong>：决策者、工艺主管。</p>
+<p><strong>核心功能</strong>：
+- <strong>分页决策列表</strong>：展示所有待决策的分析结果，支持多条件筛选
+- <strong>建议浏览</strong>：逐条查看 AI 生成的优化建议，包含建议内容、置信度、影响预测
+- <strong>接受/部分接受/拒绝</strong>：三类决策动作
+- <strong>拒绝原因树</strong>：5 大类 16 项子原因分类体系（如工艺不可行、安全风险、经济不合理、数据不充分、专家判断），结构化记录拒绝理由
+- <strong>执行值确认</strong>：对已接受的建议确认最终执行参数值
+- <strong>导出功能</strong>：决策记录导出</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「决策分析」或驾驶舱阶段卡片点击穿透</p>
+<p><strong>主要操作流程</strong>：
+浏览建议列表 → 查看建议详情与预测影响 → 接受/部分接受/拒绝（拒绝时选择原因）→ 确认执行参数值 → 决策提交</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务与决策数据查询</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺上下文读取</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：分析任务结果、AI 建议列表</p>
+<p><strong>输出结果</strong>：决策记录（接受/拒绝状态、拒绝原因、执行参数值）</p>
+<p><strong>是否形成业务闭环</strong>：是。完整链路：浏览建议 → 接受/拒绝（含原因）→ 执行值确认 → 进入反馈阶段。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加决策历史比对视图，辅助用户识别相似历史决策及其效果。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="4-feedback-center">4. 反馈结果中心（Feedback Center）<a class="headerlink" href="#4-feedback-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-feedback-center.js</code>（287 行）</p>
+<p><strong>模块定位</strong>：决策执行效果的反馈登记与黄金批次标记中心。</p>
+<p><strong>面向用户</strong>：工艺工程师、操作人员。</p>
+<p><strong>核心功能</strong>：
+- <strong>双标签页</strong>：活跃反馈（Active）与已归档（Archived）
+- <strong>13 状态贯通</strong>：反馈中心承接 <code>decision_finalized/awaiting_feedback</code>，提交后进入 <code>feedback_completed</code>，再可选进入复盘和归档
+- <strong>黄金批次标记</strong>：将执行效果优异的批次标记为黄金批次（Golden Batch），作为后续分析的参考基线
+- <strong>反馈模态框</strong>：填写实际执行效果数据（收率、质量、能耗等）</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「反馈结果」或驾驶舱阶段卡片点击穿透</p>
+<p><strong>主要操作流程</strong>：
+查看待反馈任务 → 填写实际执行效果 → 标记黄金批次（可选）→ 提交反馈</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.list</code></td>
+<td>获取待反馈/已反馈任务</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.goldenBatch.list</code></td>
+<td>黄金批次管理</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：执行后实测数据（收率、质量指标、能耗等）</p>
+<p><strong>输出结果</strong>：反馈记录、黄金批次标记，触发模型重训练（样本权重分层）</p>
+<p><strong>是否形成业务闭环</strong>：是。完整链路：决策定稿 → 执行反馈 → 样本权重分层 → ML 重训练，形成数据飞轮。</p>
+<p><strong>当前实现状态</strong>：完整实现（模块较小，以状态展示与操作触发为主）。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加反馈数据与原始预测值的自动比对图表，直观展示预测准确性。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="5-economics-center">5. 经济效益推演中心（Economics Center）<a class="headerlink" href="#5-economics-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-economics-center.js</code>（2031 行）</p>
+<p><strong>模块定位</strong>：化工过程经济分析与情景推演平台。</p>
+<p><strong>面向用户</strong>：经济分析师、管理层。</p>
+<p><strong>核心功能</strong>：
+- <strong>7 个标签页</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>标签页</th>
+<th>功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>总览（Overview）</td>
+<td>KPI 仪表盘：毛利率、单位成本、能耗成本、碳排放成本等关键经济指标</td>
+</tr>
+<tr>
+<td>能耗成本（Energy Cost）</td>
+<td>分设备/分工段的能耗分析与优化</td>
+</tr>
+<tr>
+<td>碳核算（Carbon Accounting）</td>
+<td>碳排放量核算与碳成本计算</td>
+</tr>
+<tr>
+<td>情景分析（What-if）</td>
+<td>参数覆盖模拟：修改关键参数后重新计算经济效益</td>
+</tr>
+<tr>
+<td>物料替代（Material Substitution）</td>
+<td>原料替代方案比较：评估不同原料方案的经济影响</td>
+</tr>
+<tr>
+<td>价格手册（Price Books）</td>
+<td>原材料、产品、能源价格管理（仅管理员可编辑）</td>
+</tr>
+<tr>
+<td>科目绑定（Items &amp; Bindings）</td>
+<td>经济核算科目与工艺参数的映射关系配置</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>What-if 参数覆盖</strong>：在情景分析中覆盖特定参数值，触发重新核算</li>
+<li><strong>原料替代方案</strong>：支持多种原料方案的经济性对比</li>
+</ul>
+<p><strong>页面/入口位置</strong>：左侧导航栏「经济效益」</p>
+<p><strong>主要操作流程</strong>：
+经济科目配置（绑定工艺参数）→ 价格维护 → 自动核算 → 查看 KPI 仪表盘 → 情景分析（What-if）/ 物料替代 → 方案对比 → 导出</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.econ.*</code></td>
+<td>经济核算相关操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务关联数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺参数读取</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_calc_snapshots</code></td>
+<td>核算快照</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_items</code></td>
+<td>经济核算科目</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_price_books</code></td>
+<td>价格手册</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_prices</code></td>
+<td>价格条目</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_field_links</code></td>
+<td>科目-字段映射</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_material_alternatives</code></td>
+<td>物料替代方案</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_carbon_factors</code></td>
+<td>碳排放因子</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>econ_whatif_runs</code></td>
+<td>What-if 运行记录</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：工艺参数、价格数据、碳排放因子、经济核算科目配置</p>
+<p><strong>输出结果</strong>：经济指标计算结果、情景对比报告、替代方案评估</p>
+<p><strong>是否形成业务闭环</strong>：是。完整链路：经济科目标注 → 核算计算 → 情景推演 → 方案优化 → 物料替代。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加价格趋势预测功能，辅助中长期成本规划。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="6-scale-up-center">6. 研发放大推演中心（Scale-up Center）<a class="headerlink" href="#6-scale-up-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-scaleup-center.js</code>（2342 行）</p>
+<p><strong>模块定位</strong>：化工工艺从小试到中试到工业生产的跨尺度放大推演平台。</p>
+<p><strong>面向用户</strong>：研发工程师、工艺放大工程师。</p>
+<p><strong>许可证门控</strong>：需 <code>scaleup</code> 功能许可证。</p>
+<p><strong>核心功能</strong>：
+- <strong>项目（Projects）标签页</strong>：放大推演项目管理，组织多个放大运行
+- <strong>运行（Runs）标签页</strong>：多层级放大运行（实验室级 / 中试级 / 生产级），经济运行卡片展示
+- <strong>风险分析（Risk Analysis）标签页</strong>：基于马尔可夫吸收链模型的风险评估，预测各级放大的成功/失败概率
+- <strong>Sobol 全局灵敏度（Sensitivity）标签页</strong>：基于 Sobol 方法的参数全局灵敏度分析，识别关键放大因子
+- <strong>跨尺度对比（Cross-scale Comparison）标签页</strong>：实验室级、中试级、生产级的并排对比视图，直观比较各级差异</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「研发放大」</p>
+<p><strong>主要操作流程</strong>：
+创建放大项目 → 定义多层级参数（实验室/中试/产品）→ 运行放大模拟 → 查看风险分析（马尔可夫吸收）→ Sobol 灵敏度分析 → 跨尺度对比 → 决策</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.scaleup.*</code></td>
+<td>放大推演核心操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.experiment.*</code></td>
+<td>实验数据关联</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺参数读取</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>scaleup_projects</code></td>
+<td>放大项目</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>scaleup_runs</code></td>
+<td>放大运行记录</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>scaleup_levels</code></td>
+<td>放大层级定义</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：实验室/中试/生产级工艺参数、经济参数、实验数据</p>
+<p><strong>输出结果</strong>：放大可行性评估、风险概率、灵敏度排序、跨尺度对比报告</p>
+<p><strong>是否形成业务闭环</strong>：是。放大推演 → 风险评估 → 灵敏度分析 → 跨尺度决策的完整分析链。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加与实验设计中心（DOE）的联动，将 DO 实验数据直接导入放大推演。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="7-doe-center">7. 实验设计中心（DOE Center）<a class="headerlink" href="#7-doe-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-doe-center.js</code>（1049 行）</p>
+<p><strong>模块定位</strong>：基于贝叶斯优化的自适应实验设计平台。</p>
+<p><strong>面向用户</strong>：实验工程师、配方优化工程师。</p>
+<p><strong>许可证门控</strong>：需 <code>doe</code> 功能许可证。</p>
+<p><strong>核心功能</strong>：
+- <strong>贝叶斯优化活动（Campaigns）</strong>：创建和管理 DO 实验活动
+- <strong>因子设置（Factors）</strong>：定义实验因子（变量）及其取值范围
+- <strong>采集函数选择</strong>：期望改进（EI）、探索（Explore）、自动（Auto）三种策略
+- <strong>建议实验点</strong>：根据当前模型推荐下一组实验条件
+- <strong>结果录入</strong>：录入实验实测结果
+- <strong>收敛追踪</strong>：可视化显示优化过程的收敛曲线
+- <strong>模型注册</strong>：将优化得到的模型注册到模型仓库</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「实验设计」</p>
+<p><strong>主要操作流程</strong>：
+创建 DO 活动 → 定义因子与范围 → 选择采集策略 → 获取建议实验点 → 执行实验并录入结果 → 查看收敛曲线 → 迭代至收敛 → 注册模型</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.doe.*</code></td>
+<td>DO 实验核心操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.experiment.*</code></td>
+<td>实验数据管理</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺参数读取</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.ml.predict</code></td>
+<td>ML 预测接口</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>doe_campaigns</code></td>
+<td>DO 活动</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>doe_runs</code></td>
+<td>DO 实验运行</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>doe_factors</code></td>
+<td>实验因子</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：因子定义、因子取值范围、实验结果数据</p>
+<p><strong>输出结果</strong>：最优实验条件建议、收敛曲线、优化后的参数组合</p>
+<p><strong>是否形成业务闭环</strong>：是。建议 → 实验 → 反馈 → 模型更新 → 再建议的贝叶斯优化闭环。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑支持多目标优化（如同时优化收率和纯度），当前采集函数策略为 3 种。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="8-safety-center">8. 安全合规中心（Safety Center）<a class="headerlink" href="#8-safety-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-safety-center.js</code>（763 行）</p>
+<p><strong>模块定位</strong>：化工工艺安全分析与变更管理平台。</p>
+<p><strong>面向用户</strong>：安全工程师、工艺安全管理人员。</p>
+<p><strong>核心功能</strong>：
+- <strong>HAZOP 标签页（已实现）</strong>：
+  - HAZOP 研究的 CRUD 操作
+  - 5×5 风险矩阵（风险等级可视化）
+  - 引导词分析（Guideword Analysis）：基于标准 HAZOP 引导词进行偏差分析
+- <strong>MOC 标签页（已实现）</strong>：
+  - 发起变更时锚定变更前图谱快照
+  - 差异视图：节点/边的新增、缺失、变化对比
+  - 影响分析：图谱差异、规则命中和经济影响
+  - <code>approve/reject/implement</code> 状态流转，审批动作 admin-only
+  - 自复核/独立复核语义留痕和 MOC 记录单导出</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「安全合规」</p>
+<p><strong>主要操作流程</strong>：
+- HAZOP：创建研究 → 选择工艺节点 → 生成节点×参数×引导词分析行 → 评估风险 → 逐行复核 → 提交/批准 → 可创建修订版本
+- MOC：发起变更并固化前快照 → 修改图谱 → 运行影响分析 → 审批/驳回 → 批准后确认实施 → 导出记录单</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.hazop.*</code></td>
+<td>HAZOP 分析操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.moc.*</code></td>
+<td>MOC 列表、详情、发起、影响分析、审批/实施、报告</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺快照读取</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>hazop_studies</code></td>
+<td>HAZOP 研究</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>hazop_rows</code></td>
+<td>HAZOP 分析行</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>moc_requests</code></td>
+<td>MOC 请求</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>graph_snapshots</code></td>
+<td>工艺组态快照</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：工艺流程图、引导词库、风险矩阵定义、工艺参数</p>
+<p><strong>输出结果</strong>：HAZOP 研究/分析行/报告，MOC 变更单、差异/规则/经济影响、审批留痕和记录单</p>
+<p><strong>是否形成业务闭环</strong>：是。HAZOP 形成研究—分析—复核—批准—修订闭环；MOC 形成前快照—变更—影响分析—审批—实施—报告闭环。</p>
+<p><strong>当前实现状态</strong>：HAZOP 与 MOC 均已有页面、IPC、服务和数据表实现。<code>page-safety-center.js</code> 顶部仍留有“MOC 后续补”的陈旧注释，但实际代码从 <code>renderMocInto()</code> 起已实现完整标签页。</p>
+<p><strong>存在问题</strong>：授权角色仍只有 admin/operator；企业岗位级安全职责分离需要进一步细化。MOC 变更后的自动验证范围以现有图谱差异、规则和经济评估为主，不能替代现场工艺安全审批。</p>
+<p><strong>优化建议</strong>：继续增强 HAZOP/MOC 与 SOP、实验、报告注册表的交叉引用，并在角色矩阵明确发起、复核、批准与实施权限。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="9-rules-center">9. 规则与约束中心（Rules Center）<a class="headerlink" href="#9-rules-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-rules-center.js</code>（1473 行）</p>
+<p><strong>模块定位</strong>：工艺约束规则管理与自动违规检测引擎。</p>
+<p><strong>面向用户</strong>：工艺专家、规则管理员。</p>
+<p><strong>核心功能</strong>：
+- <strong>3 个标签页</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>标签页</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>约束规则（Constraint Rules）</td>
+<td>13 种约束类型、4 种作用域（全局/工艺/区域/设备），规则 CRUD</td>
+</tr>
+<tr>
+<td>表达式规则（Expression Rules）</td>
+<td>自由文本解析器，支持数学/逻辑表达式规则定义</td>
+</tr>
+<tr>
+<td>工业极限（Industrial Limits）</td>
+<td>按指标的工业安全/工艺极限值管理</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>两阶段规则检查</strong>：系统在分析与决策阶段自动执行规则校验，检测违规项</li>
+<li><strong>违规检测与处理</strong>：违规触发后进入专家驳回流程</li>
+<li><strong>BBN 更新</strong>：违规处理结果反馈至贝叶斯信念网络（BBN）进行模型更新</li>
+</ul>
+<p><strong>页面/入口位置</strong>：左侧导航栏「规则约束」</p>
+<p><strong>主要操作流程</strong>：
+创建规则（选择类型/作用域、定义条件与阈值）→ 系统自动校验 → 违规检测 → 专家驳回/确认 → BBN 更新</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.rule.*</code></td>
+<td>规则管理操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺参数读取</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.dict.*</code></td>
+<td>字典数据读取</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>constraint_rules</code></td>
+<td>约束规则</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>expression_rules</code></td>
+<td>表达式规则</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>expert_experiences</code></td>
+<td>专家经验（关联）</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>industrial_limits</code></td>
+<td>工业极限值</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：工艺参数、合规标准、专家经验</p>
+<p><strong>输出结果</strong>：规则检查报告、违规列表、BBN 模型更新</p>
+<p><strong>是否形成业务闭环</strong>：是。完整链路：规则创建 → 两阶段规则检查 → 违规检测 → 专家驳回 → BBN 更新。</p>
+<p><strong>当前实现状态</strong>：完整实现。13 种约束类型、4 种作用域、自由文本表达式解析器均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加规则冲突检测功能，自动识别相互矛盾的约束规则。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="10-expert-experience-center">10. 专家经验中心（Expert Experience Center）<a class="headerlink" href="#10-expert-experience-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-experience-center.js</code>（348 行）</p>
+<p><strong>模块定位</strong>：结构化专家经验知识库的管理平台。</p>
+<p><strong>面向用户</strong>：工艺专家、知识管理员。</p>
+<p><strong>核心功能</strong>：
+- <strong>可筛选经验列表</strong>：支持关键词搜索、类型筛选、启用/禁用过滤
+- <strong>11 种经验类型</strong>：覆盖工艺领域的常见经验分类（源码中未列出具体类型名称，但确认有 11 种类型枚举）
+- <strong>经验 CRUD</strong>：创建、查看、编辑、删除、启用/禁用</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「专家经验」</p>
+<p><strong>主要操作流程</strong>：
+浏览经验列表 → 筛选/搜索 → 查看详情 → 编辑/禁用 → 与规则联动</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.rule.listExpertExperiences</code></td>
+<td>列出专家经验</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.rule.deleteExpertExperience</code></td>
+<td>删除专家经验</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>expert_experiences</code></td>
+<td>专家经验表（与规则中心共享）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：专家知识文本、经验类型、适用范围</p>
+<p><strong>输出结果</strong>：结构化经验记录，供规则检查和决策分析引用</p>
+<p><strong>是否形成业务闭环</strong>：部分形成。经验的创建与引用形成闭环，但经验与决策效果的直接关联追踪在源码中未发现明确实现。</p>
+<p><strong>当前实现状态</strong>：完整 CRUD 实现。模块规模较小（348 行），以数据管理为主。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加经验有效性验证机制：将经验与黄金批次数据关联，通过实际效果验证经验的有效性。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="11-case-review-center">11. 案例复盘中心（Case Review Center）<a class="headerlink" href="#11-case-review-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-case-review.js</code>（691 行）</p>
+<p><strong>模块定位</strong>：黄金批次案例的深度复盘与经验沉淀平台。</p>
+<p><strong>面向用户</strong>：工艺工程师、技术管理人员。</p>
+<p><strong>核心功能</strong>：
+- <strong>黄金批次经济评分面板</strong>：展示黄金批次的综合经济指标（毛利率、单位成本、能耗等）评分
+- <strong>物料追溯树</strong>：以树形结构追溯黄金批次的物料来源、配比与消耗路径
+- <strong>SOP 回放</strong>：标准操作流程（Standard Operating Procedure）的回放功能，展示该批次执行过程中的关键操作步骤序列</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「案例复盘」</p>
+<p><strong>主要操作流程</strong>：
+选择黄金批次 → 查看经济评分 → 浏览物料追溯树 → SOP 回放分析 → 提取可复用经验</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务数据关联</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.goldenBatch.*</code></td>
+<td>黄金批次数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.econ.*</code></td>
+<td>经济效益数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺参数读取</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：黄金批次数据、关联任务数据、经济核算数据</p>
+<p><strong>输出结果</strong>：经济评分报告、物料追溯图、SOP 回放呈现</p>
+<p><strong>是否形成业务闭环</strong>：是（数据展示 + 分析层面）。复盘 → 发现问题 → 转化为优化建议 → 创建新任务。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加复盘知识的自动提取与归档功能，将复盘发现的结构化洞察自动写入知识库。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="12-process-graph-center">12. 工艺组态中心（Process Graph Center）<a class="headerlink" href="#12-process-graph-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-process-graph.js</code>（6287 行，最大页面文件）</p>
+<p><strong>模块定位</strong>：交互式化工工艺流程图编辑器，为整个系统提供工艺结构定义基础。</p>
+<p><strong>面向用户</strong>：工艺工程师。</p>
+<p><strong>核心功能</strong>：
+- <strong>交互式流程图</strong>：基于 AntV X6 图编辑引擎构建的专业级流程图画布
+- <strong>双模式操作</strong>：只读浏览模式 + 编辑模式，满足查看与组态不同场景
+- <strong>节点操作</strong>：拖放布局、节点创建/删除、属性编辑、P&amp;ID 符号库支持
+- <strong>边/连线</strong>：创建、编辑连接关系，支持方向/类型定义
+- <strong>画布操作</strong>：缩放、平移、适应窗口
+- <strong>流动动画</strong>：基于 requestAnimationFrame（rAF）的流体流动动画效果
+- <strong>多工艺支持</strong>：支持创建和管理多个工艺流程图
+- <strong>右键上下文菜单</strong>：快捷操作菜单
+- <strong>撤销栈（Undo Stack）</strong>：支持编辑操作的撤销与重做
+- <strong>DXF 导入/导出</strong>：支持 AutoCAD DXF 格式的工艺流程图导入与导出</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「工艺组态」</p>
+<p><strong>主要操作流程</strong>（编辑模式）：
+创建工艺 → 添加设备节点（从符号库选择 P&amp;ID 符号）→ 设置节点属性与参数 → 绘制物料/能量流连线 → 定义区域与阶段分组 → 保存 → 导出（可选 DXF）</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺组态核心操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.dxf.*</code></td>
+<td>DXF 格式导入导出</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>cp_graph_nodes</code></td>
+<td>工艺节点</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>cp_graph_edges</code></td>
+<td>工艺连线</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>cp_graph_node_metrics</code></td>
+<td>节点指标</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>cp_graph_area_defs</code></td>
+<td>区域定义</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>cp_graph_stage_defs</code></td>
+<td>阶段定义</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：用户手动组态操作、DXF 导入文件</p>
+<p><strong>输出结果</strong>：可交互的工艺流程图、节点/边数据、区域/阶段结构</p>
+<p><strong>是否形成业务闭环</strong>：否。工艺组态是系统的数据基础层，为其他模块提供工艺结构定义，本身不构成业务流程闭环。</p>
+<p><strong>当前实现状态</strong>：专业级完整实现。AntV X6 集成、撤销栈、流动动画、DXF 导入导出均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：
+- 可考虑增加 P&amp;ID 符号库的自定义扩展能力
+- 可考虑增加工艺图的版本管理与差异对比功能
+- 文件体积较大（6287 行），可考虑模块化拆分以提升可维护性</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="13-task-data-editor">13. 任务数据编辑器（Task Data Editor）<a class="headerlink" href="#13-task-data-editor" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-task-data-editor.js</code>（4463 行）</p>
+<p><strong>模块定位</strong>：分析任务的数据录入与预检核心界面，三步骤向导式数据准备流程。</p>
+<p><strong>面向用户</strong>：工艺工程师、数据录入员。</p>
+<p><strong>核心功能</strong>：
+- <strong>三步向导流程</strong>：
+  | 步骤 | 名称 | 说明 |
+  |------|------|------|
+  | Step 1 | 导入设备参数（Import Equipment） | 从工艺组态图节点自动生成字段列表，按区域/阶段分组 |
+  | Step 2 | 录入数据（Enter Data） | 手动填写 + 历史数据导入 + OCR 文字识别 + 黄金批次参考 |
+  | Step 3 | 提交分析（Submit Analysis） | 数据质量检查 + ML 实时预测预览 + 脱敏确认 + 提交 |
+- <strong>自动字段生成</strong>：根据工艺组态图中绑定的节点自动生成对应数据录入字段
+- <strong>区域/阶段分组</strong>：自动按工艺区域和操作阶段组织字段，提升填写的结构感
+- <strong>实时 ML 预测预览</strong>：在数据录入过程中实时调用 <code>window.api.ml.predict</code>，展示在当前数据下的模型预测结果
+- <strong>数据质量检查</strong>：完整性校验、数值范围校验、格式校验
+- <strong>历史数据导入</strong>：从历史批次导入已有数据作为初始值
+- <strong>OCR 文字识别</strong>：支持通过 OCR 识别纸质或图片形式的工艺数据
+- <strong>黄金批次参考</strong>：以黄金批次数据为参照，辅助填写
+- <strong>字段分级（A/B/C）可见性</strong>：根据字段分类（A-关键、B-重要、C-一般）控制显示/隐藏
+- <strong>周期上下文集成</strong>：与 cycle 模块集成，支持按周期组织的批次数据</p>
+<p><strong>页面/入口位置</strong>：从分析任务中心的任务编辑按钮进入</p>
+<p><strong>主要操作流程</strong>：
+Step 1：选择工艺区域 → 系统自动生成字段 → 分组查看 → Step 2：填写/导入数据（支持 OCR/历史/黄金批次参考）→ 实时查看 ML 预测 → Step 3：质量检查 → 脱敏预览 → 确认提交</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务数据操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺结构读取</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.dict.*</code></td>
+<td>字典数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.ml.predict</code></td>
+<td>ML 实时预测</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.cycle.*</code></td>
+<td>周期上下文</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：工艺参数值、历史批次数据、OCR 识别数据、黄金批次参考值</p>
+<p><strong>输出结果</strong>：完整且经过质量检查的任务数据包，附带 ML 预测预览</p>
+<p><strong>是否形成业务闭环</strong>：否（数据准备环节）。为分析任务提供数据输入，是分析流程的前置步骤。</p>
+<p><strong>当前实现状态</strong>：手工录入、图谱字段生成、质量校验、历史/化验数据写入和提交链已实现；ML 预览需要本地服务和已训练模型，OCR 需要可选 PaddleOCR，缺失时接口明确返回 <code>available:false</code>，因此两项属于条件性能力。</p>
+<p><strong>存在问题</strong>：默认 Python 依赖清单未强制安装 PaddleOCR，不能把 OCR 写成所有交付环境必然可用；大量字段编辑逻辑仍集中在大型 Vanilla JS 页面中。</p>
+<p><strong>优化建议</strong>：
+- 可考虑增加数据录入的批量填充功能（如选中多个字段统一设置值）
+- OCR 识别准确率受限于图片质量，建议增加人工审核步骤的引导</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="14-data-import-center">14. 数据导入中心（Data Import Center）<a class="headerlink" href="#14-data-import-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-data-gateway.js</code>（2431 行）</p>
+<p><strong>模块定位</strong>：多源异构工艺数据的统一接入与预处理平台。</p>
+<p><strong>面向用户</strong>：数据工程师、工艺工程师。</p>
+<p><strong>核心功能</strong>：
+- <strong>6 个标签页</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>标签页</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文件导入（File Import）</td>
+<td>CSV / Excel 格式的批次数据文件导入</td>
+</tr>
+<tr>
+<td>标签映射（Tag Mapping）</td>
+<td>数据标签（字段名）与系统内部字段的标准映射</td>
+</tr>
+<tr>
+<td>稳态样本（Steady Samples）</td>
+<td>稳态运行时间窗口的样本提取与管理</td>
+</tr>
+<tr>
+<td>数据浏览（Data Browse）</td>
+<td>导入数据的可视化浏览，包含图表展示</td>
+</tr>
+<tr>
+<td>违规回放（Violation Replay）</td>
+<td>对历史违规事件的时间序列回放</td>
+</tr>
+<tr>
+<td>化验报告（Lab Report）</td>
+<td>Excel 化验报告模板、预览、写入历史库或任务</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>CSV / Excel 导入</strong>：支持标准格式的文件批量导入</li>
+<li><strong>标签映射模板</strong>：可保存和复用字段映射方案</li>
+<li><strong>稳态窗口提取</strong>：从连续数据中自动/手动选择稳态运行时段</li>
+<li><strong>数据可视化浏览</strong>：图表化展示导入数据的趋势与分布</li>
+</ul>
+<p><strong>页面/入口位置</strong>：左侧导航栏「数据导入」</p>
+<p><strong>主要操作流程</strong>：
+上传文件（CSV/Excel）→ 配置位号映射 → 数据写入 <code>historian_samples</code> → 识别候选稳态窗 → 用户确认窗口 → 选择写入训练池或创建任务并复制到三张任务值表 → 数据浏览/越限回放；化验报告另走 Excel 模板解析和时滞配对链。</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.historian.*</code></td>
+<td>历史数据操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺参数校验</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.dict.*</code></td>
+<td>字典数据</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>historian_import_batches</code></td>
+<td>导入批次</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>historian_samples</code></td>
+<td>导入样本</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>historian_tag_mappings</code></td>
+<td>位号/字段映射</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>historian_mapping_templates</code></td>
+<td>映射模板</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>steady_state_windows</code></td>
+<td>候选/确认/拒绝稳态窗口及任务绑定</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：DCS 历史 CSV/Excel（<code>.csv/.xlsx/.xls</code>）、位号映射、数据契约、稳态参数；化验报告入口当前接受 Excel（<code>.xlsx/.xls</code>），源码中未发现 PDF 化验报告解析入口</p>
+<p><strong>输出结果</strong>：结构化导入数据，写入 historian 相关表，供分析任务使用</p>
+<p><strong>是否形成业务闭环</strong>：是。数据文件接入 → 标准化映射 → 稳态提取 → 入库可供分析使用的闭环。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：这是离线文件网关，不是 OPC UA/MES 实时采集服务；若文档写“支持 PDF 化验报告”则与当前文件选择器不一致。</p>
+<p><strong>优化建议</strong>：在保持“单机、非实时”产品边界的前提下，优先增加受控的离线适配模板和导入契约验证，不建议未经立项直接扩展为实时 OPC UA 平台。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="15-audit-center">15. 保密与审计中心（Audit Center）<a class="headerlink" href="#15-audit-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-audit-center.js</code>（2601 行）</p>
+<p><strong>模块定位</strong>：数据安全、合规审计与 AI 策略治理的综合管理平台。</p>
+<p><strong>面向用户</strong>：安全管理员、审计员、合规管理员。</p>
+<p><strong>核心功能</strong>：
+- <strong>基础标签页</strong>：
+  | 标签页 | 说明 |
+  |--------|------|
+  | 脱敏规则（Desensitization Rules） | 数据脱敏策略配置 |
+  | 字段分类矩阵（Field Classification） | P0-P3 四级字段分类体系 |
+  | 隐私与外发治理（Privacy &amp; Outbound Governance） | 外发数据的隐私合规检查 |
+  | 审计日志（Audit Logs） | 50+ 操作码的审计日志，SHA-256 哈希链防篡改 |
+- <strong>高级标签页</strong>：
+  | 标签页 | 说明 |
+  |--------|------|
+  | 策略模板（Strategy Templates） | 数据安全策略模板管理 |
+  | 提示词模板（Prompt Templates） | AI 提示词的安全策略管理 |
+  | 本地知识库（Local Knowledge Base） | 本地知识库内容管理 |
+  | 反馈语料（Feedback Corpus） | 用户反馈与修正语料库 |</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「保密审计」</p>
+<p><strong>主要操作流程</strong>（审计维度）：
+配置脱敏规则 → 定义字段分类（P0-P3）→ 系统自动记录操作日志 → 审计员查看审计日志（哈希链验证）→ 配置外发治理策略</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.audit.*</code></td>
+<td>审计操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.desensitization.*</code></td>
+<td>脱敏操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.prompt.*</code></td>
+<td>提示词管理</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.knowledge.*</code></td>
+<td>知识库管理</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.corpus.*</code></td>
+<td>语料库管理</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>audit_logs</code></td>
+<td>审计日志（SHA-256 哈希链）</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>desensitization_rules</code></td>
+<td>脱敏规则</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>desensitization_strategy_templates</code></td>
+<td>策略模板</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>field_classification</code></td>
+<td>字段分类</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>field_dictionary</code></td>
+<td>字段字典</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：安全策略配置、字段分类定义、操作行为日志</p>
+<p><strong>输出结果</strong>：脱敏处理后的数据、审计日志（含哈希链）、合规报告</p>
+<p><strong>是否形成业务闭环</strong>：是。操作记录 → 哈希链日志 → 审计回溯 → 策略调整的闭环。</p>
+<p><strong>当前实现状态</strong>：完整实现。50+ 操作码审计日志、SHA-256 哈希链防篡改、P0-P3 分级字段分类均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：审计日志可考虑增加可视化仪表盘（如操作热力图、异常行为检测），提升审计效率。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="16-ml-ml-monitor">16. ML 服务监控中心（ML Monitor）<a class="headerlink" href="#16-ml-ml-monitor" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-ml-monitor.js</code>（4873 行，第二大页面文件）</p>
+<p><strong>模块定位</strong>：机器学习模型的全生命周期管理、监控与推理平台。</p>
+<p><strong>面向用户</strong>：数据科学家、ML 工程师、高级分析用户。</p>
+<p><strong>核心功能</strong>：
+- <strong>11+ 个标签页</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>标签页</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务状态（Service Status）</td>
+<td>ML 服务健康度监控，CPU/内存/响应时间等指标</td>
+</tr>
+<tr>
+<td>训练历史（Training History）</td>
+<td>模型训练历史记录与指标对比</td>
+</tr>
+<tr>
+<td>预测查询（Predict Query）</td>
+<td>在线预测查询界面，输入参数获取预测结果</td>
+</tr>
+<tr>
+<td>增益矩阵（Gain Matrix）</td>
+<td>模型预测增益分析矩阵</td>
+</tr>
+<tr>
+<td>分析工具（Analysis Tools）</td>
+<td>数据分析辅助工具集</td>
+</tr>
+<tr>
+<td>反向推理（Reverse Inference）</td>
+<td>由目标反推条件的逆向推理</td>
+</tr>
+<tr>
+<td>因果推断（Causal Inference）</td>
+<td>基于图的因果推断分析</td>
+</tr>
+<tr>
+<td>特征血缘（Feature Lineage）</td>
+<td>特征来源、变换与使用路径追溯</td>
+</tr>
+<tr>
+<td>RAG</td>
+<td>检索增强生成（Retrieval-Augmented Generation）接口</td>
+</tr>
+<tr>
+<td>实际对比（Actual Comparison）</td>
+<td>预测值与实际值的对比分析</td>
+</tr>
+<tr>
+<td>What-if</td>
+<td>机器学习层面的情景分析（与经济效益中心的 What-if 互补）</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>丰富的 ML API 表面</strong>：<code>window.api.ml.*</code>、<code>window.api.modelRegistry.*</code>、<code>window.api.training.*</code> 等共同覆盖推理、训练、版本和证据</li>
+<li><strong>ML 端点调用</strong>：</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>端点</th>
+<th>功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/predict</code></td>
+<td>模型预测</td>
+</tr>
+<tr>
+<td><code>/train</code></td>
+<td>模型训练</td>
+</tr>
+<tr>
+<td><code>/reverse_infer</code></td>
+<td>反向推理</td>
+</tr>
+<tr>
+<td><code>/dag_analysis</code></td>
+<td>DAG 因果分析</td>
+</tr>
+<tr>
+<td><code>/update_bbn</code></td>
+<td>BBN 更新</td>
+</tr>
+<tr>
+<td><code>/rag/*</code></td>
+<td>RAG 检索增强</td>
+</tr>
+</tbody>
+</table>
+<p><strong>页面/入口位置</strong>：左侧导航栏「ML 监控」</p>
+<p><strong>主要操作流程</strong>：
+查看服务状态 → 浏览训练历史 → 执行预测查询 → 查看增益矩阵 → 反向推理 → 因果推断 → 特征分析 → 模型管理</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.ml.*</code> 等</td>
+<td>ML 推理、训练、健康、反推、漂移、因果和数据池操作</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.setting.*</code></td>
+<td>系统设置</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.graph.*</code></td>
+<td>工艺数据</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>ml_prediction_results</code></td>
+<td>预测结果</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>task_similarity_cache</code></td>
+<td>任务相似度缓存</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>ml_model_registry</code></td>
+<td>模型注册表</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>ml_model_cards</code></td>
+<td>模型卡片</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>training_staging_items</code></td>
+<td>训练暂存项</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：模型参数、预测输入数据、训练配置</p>
+<p><strong>输出结果</strong>：预测结果、模型训练指标、推理分析报告、特征关系图</p>
+<p><strong>是否形成业务闭环</strong>：代码链已形成。实验/反馈候选经人工确认进入 <code>training_staging_items</code>，显式训练后生成模型版本、训练收据和模型卡；但运行闭环依赖 ML 服务在线、模型与 Python 依赖可用。</p>
+<p><strong>当前实现状态</strong>：条件性完整。页面、IPC、Python 引擎和持久化均存在；常规 <code>verify</code> 在 ML 离线时仍跳过 17 项在线测试，发布级可用性需结合独立在线 E2E 证据判断。</p>
+<p><strong>存在问题</strong>：PaddleOCR/CoolProp 未作为强制依赖；在线 ML 和 UI smoke 尚未并入同一个常规 <code>verify</code> 命令；页面文件体积较大。</p>
+<p><strong>优化建议</strong>：
+- 可考虑增加模型 A/B 测试功能，支持多模型版本的并行对比
+- 文件体积较大（4873 行），可考虑模块化拆分</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="17-process-simulation-">17. 工艺推演中心（Process Simulation）-- 分布式存在<a class="headerlink" href="#17-process-simulation-" title="Permanent link">&para;</a></h2>
+<p><strong>模块定位</strong>：工艺推演能力在系统中未以独立页面形式存在，而是分布式地嵌入在多个功能模块中。</p>
+<p><strong>面向用户</strong>：工艺工程师、研发工程师（按场景分流至不同中心）。</p>
+<p><strong>核心功能</strong>（分布在不同模块中）：</p>
+<table>
+<thead>
+<tr>
+<th>推演类型</th>
+<th>所在模块</th>
+<th>源码文件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What-if 情景分析（经济层面）</td>
+<td>经济效益推演中心</td>
+<td><code>page-economics-center.js</code></td>
+</tr>
+<tr>
+<td>What-if 情景分析（ML 层面）</td>
+<td>ML 服务监控中心</td>
+<td><code>page-ml-monitor.js</code></td>
+</tr>
+<tr>
+<td>反向推理（Reverse Inference）</td>
+<td>ML 服务监控中心</td>
+<td><code>page-ml-monitor.js</code></td>
+</tr>
+<tr>
+<td>放大推演（Scale-up Projection）</td>
+<td>研发放大推演中心</td>
+<td><code>page-scaleup-center.js</code></td>
+</tr>
+<tr>
+<td>DOE 实验优化（DOE Optimization）</td>
+<td>实验设计中心</td>
+<td><code>page-doe-center.js</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>当前实现状态</strong>：分布式实现。经济、ML、放大和 DOE 子链均有实现，但不能把它们描述为一个统一事务或统一项目对象；当前直接可见的推演页是“工艺推演（研发放大）”。</p>
+<p><strong>是否存在独立页面</strong>：否。源码中未发现任何名称为 <code>page-process-simulation.js</code> 或 <code>page-simulation.js</code> 的文件。</p>
+<p><strong>优化建议</strong>：若从用户体验角度需要一个统一入口，可考虑在导航栏增加「推演」级联菜单，将上述五个推演入口归入统一入口。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="18-training-center">18. 沙盘培训中心（Training Center）<a class="headerlink" href="#18-training-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-training-center.js</code>（304 行）</p>
+<p><strong>模块定位</strong>：基于沙盒模式的化工决策培训平台。</p>
+<p><strong>面向用户</strong>：培训学员、新员工。</p>
+<p><strong>条件性可用</strong>：需启用沙盒模式方能使用。</p>
+<p><strong>核心功能</strong>：
+- <strong>沙盒入口门控</strong>：仅在沙盒模式下显示功能入口
+- <strong>字段覆盖</strong>：允许学员在沙盒环境中覆盖工艺参数进行训练
+- <strong>场景化参数训练</strong>：基于预设场景的参数调整训练
+- <strong>评分系统</strong>：对学员的操作与决策进行自动评分</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「沙盘培训」（仅沙盒模式可见）</p>
+<p><strong>主要操作流程</strong>：
+进入沙盒模式 → 选择训练场景 → 调整工艺参数 → 查看模型预测 → 对比标准答案 → 查看评分</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>模拟任务数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.ml.*</code></td>
+<td>ML 预测服务</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.econ.*</code></td>
+<td>经济评估</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>training_sessions</code></td>
+<td>培训会话记录</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：训练场景定义、学员参数输入</p>
+<p><strong>输出结果</strong>：训练评分、学习记录</p>
+<p><strong>是否形成业务闭环</strong>：是。选择场景 → 操作训练 → 评分反馈 → 学习迭代的闭环。</p>
+<p><strong>当前实现状态</strong>：已实现（条件性：需沙盒模式）。</p>
+<p><strong>存在问题</strong>：无法在正常生产模式下使用，可能限制培训场景的覆盖范围。</p>
+<p><strong>优化建议</strong>：可考虑增加生产模式下的只读培训（不修改实际数据），扩大培训适用范围。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="19-prompt-center">19. 提示词中心（Prompt Center）<a class="headerlink" href="#19-prompt-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-prompt-center.js</code>（504 行）</p>
+<p><strong>模块定位</strong>：AI 提示词工程管理与版本控制平台。</p>
+<p><strong>面向用户</strong>：AI 管理员、高级用户。</p>
+<p><strong>核心功能</strong>：
+- <strong>模板列表</strong>：浏览与管理所有 AI 提示词模板
+- <strong>模板详情</strong>：查看模板内容、使用场景、关联模型
+- <strong>版本历史</strong>：完整的版本变更历史记录
+- <strong>差异对比（Diff Comparison）</strong>：不同版本之间的差异视图对比</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「提示词中心」</p>
+<p><strong>主要操作流程</strong>：
+浏览模板 → 创建/编辑模板 → 查看版本历史 → 差异对比 → 发布/启用</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.prompt.*</code></td>
+<td>提示词管理操作</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>prompt_templates</code></td>
+<td>提示词模板</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>prompt_template_versions</code></td>
+<td>模板版本</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td><code>prompt_template_usages</code></td>
+<td>模板使用记录</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：提示词文本、变量定义、模型配置</p>
+<p><strong>输出结果</strong>：结构化的提示词模板、版本历史记录</p>
+<p><strong>是否形成业务闭环</strong>：部分形成。创建 → 版本管理 → 使用 → 迭代的闭环，但提示词效果与业务结果的直接关联分析在源码中未发现明确实现。</p>
+<p><strong>当前实现状态</strong>：完整实现。版本历史、差异对比均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加提示词效果评估功能（如 A/B 测试、输出质量评分），辅助提示词优化。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="20-context-view">20. 上下文数据预览（Context View）<a class="headerlink" href="#20-context-view" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-context-view.js</code>（212 行）</p>
+<p><strong>模块定位</strong>：分析任务执行前 AI 上下文数据的预览与脱敏验证工具。</p>
+<p><strong>面向用户</strong>：所有需要查看 AI 输入数据的用户。</p>
+<p><strong>核心功能</strong>：
+- <strong>任务 ID 输入</strong>：通过输入任务 ID 查询对应任务的上下文数据
+- <strong>渐进式 6 层加载</strong>：分层加载不同类型的上下文数据，支持按需查看
+- <strong>脱敏预览</strong>：展示经脱敏策略处理后的实际上下文数据，验证脱敏规则的有效性</p>
+<p><strong>页面/入口位置</strong>：在导航或特定场景下可访问（源码中为独立页面）</p>
+<p><strong>主要操作流程</strong>：
+输入任务 ID → 触发上下文构建 → 逐层查看各类数据 → 关注脱敏后的数据是否符合预期</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.context.build</code></td>
+<td>构建上下文数据</td>
+</tr>
+<tr>
+<td>API</td>
+<td><code>window.api.desensitization.pipelineProcess</code></td>
+<td>脱敏流水线处理</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：任务 ID</p>
+<p><strong>输出结果</strong>：6 层上下文数据（含脱敏后的数据视图）</p>
+<p><strong>是否形成业务闭环</strong>：否。为纯数据预览工具，用于数据透明度与脱敏验证。</p>
+<p><strong>当前实现状态</strong>：完整实现。6 层渐进式加载与脱敏预览均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加上下文数据的导出功能（如 JSON 格式），便于离线分析。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="21-attention-center">21. 分析发现汇聚（Attention Center）<a class="headerlink" href="#21-attention-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-attention-center.js</code>（251 行）</p>
+<p><strong>模块定位</strong>：系统自动分析发现的异常与待办汇聚中心。</p>
+<p><strong>面向用户</strong>：所有用户（作为需要关注事项的统一入口）。</p>
+<p><strong>核心功能</strong>：
+- <strong>3 级严重程度分层</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>级别</th>
+<th>英文标识</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>物理阻断</td>
+<td>Physical Blocking</td>
+<td>最高严重度：物理/工艺约束直接阻断</td>
+</tr>
+<tr>
+<td>验证存疑</td>
+<td>Verification Doubt</td>
+<td>中度严重度：分析结果存在不确定性，需人工验证</td>
+</tr>
+<tr>
+<td>待决策</td>
+<td>Awaiting Decision</td>
+<td>一般级别：等待决策者审核的事项</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>确认/静音操作</strong>：对通知进行确认（Acknowledge）或静音（Mute）处理</li>
+</ul>
+<p><strong>页面/入口位置</strong>：左侧导航栏「分析发现」（或类似名称）</p>
+<p><strong>主要操作流程</strong>：
+查看通知列表 → 按严重程度筛选 → 查看详情 → 确认/静音 → 跳转至相关模块处理</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.attention.*</code></td>
+<td>通知管理操作</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：系统分析结果、自动化检测事件</p>
+<p><strong>输出结果</strong>：用户确认/静音操作记录</p>
+<p><strong>是否形成业务闭环</strong>：是。发现问题 → 通知汇集 → 用户确认/处理 → 跳转处理 → 状态更新。</p>
+<p><strong>当前实现状态</strong>：完整实现。3 级严重程度分类与确认/静音操作均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加通知推送功能（如桌面通知、邮件通知），确保用户及时获知高严重度事项。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="22-backup-center">22. 数据备份中心（Backup Center）<a class="headerlink" href="#22-backup-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-backup.js</code>（666 行）</p>
+<p><strong>模块定位</strong>：系统数据的安全备份与灾难恢复平台。</p>
+<p><strong>面向用户</strong>：系统管理员。</p>
+<p><strong>核心功能</strong>：
+- <strong>备份密码保护</strong>：备份文件采用密码加密保护
+- <strong>手动备份</strong>：随时触发完整数据备份
+- <strong>自动备份</strong>：可配置的定时自动备份策略
+- <strong>数据恢复（Restore）</strong>：从备份文件恢复系统数据
+- <strong>备份历史</strong>：查看历史备份记录与管理备份文件</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「数据备份」或在设置中访问</p>
+<p><strong>主要操作流程</strong>：
+设置备份密码 → 配置自动备份策略 → 手动/自动执行备份 → 查看备份历史 → 需要时执行恢复</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.backup.*</code></td>
+<td>备份与恢复操作</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：备份密码设置、备份策略配置</p>
+<p><strong>输出结果</strong>：加密备份文件、恢复后的系统状态</p>
+<p><strong>是否形成业务闭环</strong>：是。配置 → 备份 → 存储 → 恢复的完整数据安全闭环。</p>
+<p><strong>当前实现状态</strong>：完整实现。密码保护、手动/自动备份、恢复、历史管理均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加备份文件的完整性校验（如哈希校验值）和备份存储目标的多位置配置。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="23-settings">23. 系统设置（Settings）<a class="headerlink" href="#23-settings" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-settings.js</code>（1519 行）</p>
+<p><strong>模块定位</strong>：系统全局参数配置中心。</p>
+<p><strong>面向用户</strong>：所有用户（部分设置项限制管理员）。</p>
+<p><strong>核心功能</strong>：
+- <strong>左侧导航树</strong>：按分类组织的设置导航
+  | 分类 | 说明 |
+  |------|------|
+  | 外观与语言 | 界面主题、语言切换 |
+  | 安全与通知 | 安全策略、通知偏好 |
+  | 报表水印 | 报表输出水印配置 |
+  | AI 与计算 | AI 模型参数、计算资源配置 |
+  | 数据 | 数据存储、缓存策略 |
+  | 系统 | 系统级参数配置 |
+  | 管理员（Admin） | 仅管理员可见的高级配置 |</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「系统设置」或应用菜单</p>
+<p><strong>主要操作流程</strong>：
+展开设置分类 → 修改参数 → 保存 → 即时生效或重启生效</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.setting.*</code></td>
+<td>设置读写 + 广泛的其他 API 访问</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：用户配置参数</p>
+<p><strong>输出结果</strong>：更新后的系统配置</p>
+<p><strong>是否形成业务闭环</strong>：否。设置模块为系统配置层，本身不形成业务闭环，但支撑所有其他模块的运行。</p>
+<p><strong>当前实现状态</strong>：完整实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加配置的导入/导出功能，便于多环境配置的一致性和快速部署。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="24-license-center">24. 许可证管理（License Center）<a class="headerlink" href="#24-license-center" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-license-center.js</code>（423 行）</p>
+<p><strong>模块定位</strong>：系统软件许可证的全生命周期管理。</p>
+<p><strong>面向用户</strong>：系统管理员。</p>
+<p><strong>核心功能</strong>：
+- <strong>许可证状态显示</strong>：当前许可状态、有效期、功能授权的可视化展示
+- <strong>机器指纹</strong>：显示当前设备的唯一标识（机器指纹），用于许可证绑定
+- <strong>许可证导入</strong>：导入新的许可证文件
+- <strong>许可证吊销</strong>：撤销当前许可证
+- <strong>功能列表</strong>：展示当前许可证授权的功能清单（如 scaleup、doe 等功能的启用状态）</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「许可证」或在设置中访问</p>
+<p><strong>主要操作流程</strong>：
+查看当前许可证状态 → 导入新许可证 → 验证机器指纹匹配 → 查看功能授权列表</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.license.*</code></td>
+<td>许可证管理操作</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：许可证文件</p>
+<p><strong>输出结果</strong>：许可证状态、功能授权</p>
+<p><strong>关键实现细节</strong>：采用 Ed25519 非对称签名算法进行许可证校验。</p>
+<p><strong>是否形成业务闭环</strong>：是。申请 → 导入 → 验证 → 授权 → 吊销 → 更新的完整许可证管理闭环。</p>
+<p><strong>当前实现状态</strong>：完整实现。Ed25519 签名校验、机器指纹绑定、功能列表展示均已实现。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加许可证到期提醒功能和在线续期引导。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="25-recycle-bin">25. 任务回收站（Recycle Bin）<a class="headerlink" href="#25-recycle-bin" title="Permanent link">&para;</a></h2>
+<p><strong>源码文件</strong>：<code>src/renderer/pages/page-recycle-bin.js</code>（120 行）</p>
+<p><strong>模块定位</strong>：软删除任务的恢复与彻底删除管理。</p>
+<p><strong>面向用户</strong>：所有用户（仅可操作自己删除的任务）。</p>
+<p><strong>核心功能</strong>：
+- <strong>软删除任务恢复</strong>：将已删除的任务从回收站恢复到正常状态
+- <strong>彻底删除</strong>：永久删除回收站中的任务数据（不可逆操作）</p>
+<p><strong>页面/入口位置</strong>：左侧导航栏「回收站」</p>
+<p><strong>主要操作流程</strong>：
+查看回收站列表 → 选择任务 → 恢复 / 永久删除</p>
+<p><strong>涉及的数据表/接口/服务</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>名称</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API</td>
+<td><code>window.api.task.*</code></td>
+<td>任务恢复与永久删除操作</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输入数据</strong>：任务 ID</p>
+<p><strong>输出结果</strong>：恢复的任务 / 永久移除的任务</p>
+<p><strong>是否形成业务闭环</strong>：否（辅助工具功能）。</p>
+<p><strong>当前实现状态</strong>：完整实现。模块较小（120 行），功能简洁明确。</p>
+<p><strong>存在问题</strong>：源码中未发现明确问题。</p>
+<p><strong>优化建议</strong>：可考虑增加回收站自动清理策略（如 30 天后自动永久删除），避免数据冗余。</p>
+<hr />
+<h2 id="_5">模块间数据流关系<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>工艺组态中心 (Process Graph) ──→ 分析任务中心 (Task Center) ──→ 任务数据编辑器 (Data Editor)
+       │                                    │
+       │                            数据导入中心 (Data Gateway)
+       │                                    │
+       └──────────────────→ ML 服务监控中心 (ML Monitor) ←──────┘
+                                    │
+                           ┌────────┼────────┐
+                           │        │         │
+                    决策分析中心   反馈结果中心   沙盘培训中心
+                    (Decision)    (Feedback)   (Training)
+                           │        │
+                           ├────────┤
+                           │        │
+                    案例复盘中心   经济效益推演中心
+                    (Case Review) (Economics)
+                           │        │
+                    专家经验中心   研发放大推演中心
+                    (Experience)  (Scale-up)
+                           │        │
+                    规则约束中心   实验设计中心
+                    (Rules)       (DOE)
+                           │
+                    安全合规中心 (Safety)
+                           │
+                    保密审计中心 (Audit)
+</code></pre></div>
+
+<hr />
+<h2 id="_6">系统架构特征总结<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
+<h3 id="_7">技术栈<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>桌面与前端</strong>：Electron 28 + Vanilla JavaScript + HTML/CSS；源码中未使用 React/Vue/Angular，也不存在 JSX 组件体系</li>
+<li><strong>图形引擎</strong>：AntV X6（工艺组态图编辑器）</li>
+<li><strong>ML 服务</strong>：独立 ML 服务端点（/predict、/train、/reverse_infer、/dag_analysis、/update_bbn、/rag/*）</li>
+<li><strong>安全机制</strong>：Ed25519 许可证签名、SHA-256 审计日志哈希链、P0-P3 字段分级脱敏</li>
+<li><strong>数据存储</strong>：SQLite（<code>better-sqlite3</code>），主库 WAL + 独立归档库；这是源码确认事实而非推测</li>
+</ul>
+<h3 id="_8">业务特征<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>13 状态任务状态机</strong>：19 条允许迁移边贯穿分析任务、决策、反馈、复盘和归档生命周期</li>
+<li><strong>数据飞轮</strong>：决策 → 执行反馈 → 样本权重分层 → ML 重训练的正向循环</li>
+<li><strong>多层安全防护</strong>：许可证控制 + 字段分级脱敏 + 审计日志哈希链防篡改</li>
+<li><strong>专业化工知识集成</strong>：P&amp;ID 符号库、HAZOP 引导词分析、5×5 风险矩阵、Sobol 全局灵敏度、马尔可夫吸收链、贝叶斯优化</li>
+</ul>
+<h3 id="_9">代码规模<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>最大页面文件</td>
+<td>工艺组态中心（6287 行）</td>
+</tr>
+<tr>
+<td>第二大页面文件</td>
+<td>ML 服务监控中心（4873 行）</td>
+</tr>
+<tr>
+<td>第三大页面文件</td>
+<td>任务数据编辑器（4463 行）</td>
+</tr>
+<tr>
+<td>主要业务页面模块</td>
+<td>25 个（另有设计画廊等管理/内部页）</td>
+</tr>
+<tr>
+<td>主进程 IPC handler</td>
+<td>601 个</td>
+</tr>
+<tr>
+<td>preload IPC 调用入口</td>
+<td>604 个，70 个顶层命名空间</td>
+</tr>
+<tr>
+<td>ML HTTP 端点</td>
+<td>29 POST + 3 GET</td>
+</tr>
+<tr>
+<td>审计操作码</td>
+<td>50+</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="-">附录：模块-文件对照表<a class="headerlink" href="#-" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>模块名称</th>
+<th>源码文件</th>
+<th>行数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>驾驶舱</td>
+<td><code>src/renderer/pages/page-dashboard.js</code></td>
+<td>1038</td>
+</tr>
+<tr>
+<td>2</td>
+<td>分析任务中心</td>
+<td><code>src/renderer/pages/page-task-center.js</code></td>
+<td>2114</td>
+</tr>
+<tr>
+<td>3</td>
+<td>决策分析中心</td>
+<td><code>src/renderer/pages/page-decision-center.js</code></td>
+<td>2113</td>
+</tr>
+<tr>
+<td>4</td>
+<td>反馈结果中心</td>
+<td><code>src/renderer/pages/page-feedback-center.js</code></td>
+<td>287</td>
+</tr>
+<tr>
+<td>5</td>
+<td>经济效益推演中心</td>
+<td><code>src/renderer/pages/page-economics-center.js</code></td>
+<td>2031</td>
+</tr>
+<tr>
+<td>6</td>
+<td>研发放大推演中心</td>
+<td><code>src/renderer/pages/page-scaleup-center.js</code></td>
+<td>2342</td>
+</tr>
+<tr>
+<td>7</td>
+<td>实验设计中心</td>
+<td><code>src/renderer/pages/page-doe-center.js</code></td>
+<td>1049</td>
+</tr>
+<tr>
+<td>8</td>
+<td>安全合规中心</td>
+<td><code>src/renderer/pages/page-safety-center.js</code></td>
+<td>763</td>
+</tr>
+<tr>
+<td>9</td>
+<td>规则与约束中心</td>
+<td><code>src/renderer/pages/page-rules-center.js</code></td>
+<td>1473</td>
+</tr>
+<tr>
+<td>10</td>
+<td>专家经验中心</td>
+<td><code>src/renderer/pages/page-experience-center.js</code></td>
+<td>348</td>
+</tr>
+<tr>
+<td>11</td>
+<td>案例复盘中心</td>
+<td><code>src/renderer/pages/page-case-review.js</code></td>
+<td>691</td>
+</tr>
+<tr>
+<td>12</td>
+<td>工艺组态中心</td>
+<td><code>src/renderer/pages/page-process-graph.js</code></td>
+<td>6287</td>
+</tr>
+<tr>
+<td>13</td>
+<td>任务数据编辑器</td>
+<td><code>src/renderer/pages/page-task-data-editor.js</code></td>
+<td>4463</td>
+</tr>
+<tr>
+<td>14</td>
+<td>数据导入中心</td>
+<td><code>src/renderer/pages/page-data-gateway.js</code></td>
+<td>2431</td>
+</tr>
+<tr>
+<td>15</td>
+<td>保密与审计中心</td>
+<td><code>src/renderer/pages/page-audit-center.js</code></td>
+<td>2601</td>
+</tr>
+<tr>
+<td>16</td>
+<td>ML 服务监控中心</td>
+<td><code>src/renderer/pages/page-ml-monitor.js</code></td>
+<td>4873</td>
+</tr>
+<tr>
+<td>17</td>
+<td>工艺推演（分布式）</td>
+<td>多个页面（见上文详述）</td>
+<td>-</td>
+</tr>
+<tr>
+<td>18</td>
+<td>沙盘培训中心</td>
+<td><code>src/renderer/pages/page-training-center.js</code></td>
+<td>304</td>
+</tr>
+<tr>
+<td>19</td>
+<td>提示词中心</td>
+<td><code>src/renderer/pages/page-prompt-center.js</code></td>
+<td>504</td>
+</tr>
+<tr>
+<td>20</td>
+<td>上下文数据预览</td>
+<td><code>src/renderer/pages/page-context-view.js</code></td>
+<td>212</td>
+</tr>
+<tr>
+<td>21</td>
+<td>分析发现汇聚</td>
+<td><code>src/renderer/pages/page-attention-center.js</code></td>
+<td>251</td>
+</tr>
+<tr>
+<td>22</td>
+<td>数据备份中心</td>
+<td><code>src/renderer/pages/page-backup.js</code></td>
+<td>666</td>
+</tr>
+<tr>
+<td>23</td>
+<td>系统设置</td>
+<td><code>src/renderer/pages/page-settings.js</code></td>
+<td>1519</td>
+</tr>
+<tr>
+<td>24</td>
+<td>许可证管理</td>
+<td><code>src/renderer/pages/page-license-center.js</code></td>
+<td>423</td>
+</tr>
+<tr>
+<td>25</td>
+<td>任务回收站</td>
+<td><code>src/renderer/pages/page-recycle-bin.js</code></td>
+<td>120</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p><strong>文档版本</strong>：源码分析版（2026-07-15）<br>
+<strong>编制日期</strong>：2026 年 7 月 15 日<br>
+<strong>源码分析范围</strong>：项目主进程、服务、仓储、渲染进程、ML sidecar、CdpGateway、数据库迁移与测试；正文重点归纳 25 个用户可感知模块/能力入口<br>
+<strong>编制依据</strong>：源码静态审查、全新数据库运行时清单、IPC 契约扫描与当前版本状态源</p></div>
+</body>
+</html>

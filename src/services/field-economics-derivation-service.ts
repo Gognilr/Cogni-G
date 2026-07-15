@@ -152,6 +152,10 @@ export class FieldEconomicsDerivationService {
 
     // 5. 基线预测（1 次调用）——ML 离线在此优雅降级
     let calls = 0;
+    // GX-9：折收益用的经济核算若存在缺价/单位无法换算的产品条目，收入只反映"已定价部分"，
+    //   派生系数系统性低估。此前 calcWithOverrides 的 warnings/missing_inputs 被整包丢弃、note
+    //   只写 auto:ml@日期 无任何缺口痕迹。此处捕获部分定价信号，上抛 warning 且给系数 note 加后缀。
+    let partialPricingDetected = false;
     const predictRevenue = async (overrides: Record<string, number>): Promise<number | null> => {
       const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
       this.applyContextOverrides(ctx, overrides);
@@ -160,7 +164,9 @@ export class FieldEconomicsDerivationService {
       const predicted = this.parsePredictedProducts(out.prediction_json, productSet);
       if (Object.keys(predicted).length === 0) return null;
       // 复用经济核算的定价+单位换算：把预测的产品产出作为 override 折成产品收入（C 级仅本地）
-      return economicCalcService.calcWithOverrides(taskRow.id, predicted, book.id).product_revenue;
+      const calc = economicCalcService.calcWithOverrides(taskRow.id, predicted, book.id);
+      if (calc.missing_inputs.some((mi) => /^(price:|unit:)/.test(mi.code))) partialPricingDetected = true;
+      return calc.product_revenue;
     };
 
     try {
@@ -174,10 +180,14 @@ export class FieldEconomicsDerivationService {
       return { ...empty(), book_id: book.id, currency, product_fields: productFields, model_calls: calls };
     }
 
+    if (partialPricingDetected) {
+      warnings.push('部分产品条目缺价或单位无法换算：折算收入仅覆盖已定价部分，派生系数可能系统性低估（系数 note 已标 partial-pricing，建议补齐定价后重推）');
+    }
+
     // 6. 逐字段 ±5% 中心差分 → 系数 = Δ产品收入 / Δ字段
     const derived: DerivedCoefficient[] = [];
     const today = new Date().toISOString().slice(0, 10);
-    const note = `auto:ml@${today}`;
+    const note = partialPricingDetected ? `auto:ml@${today} partial-pricing` : `auto:ml@${today}`;
     const nameStmt = db.prepare('SELECT field_name FROM field_dictionary WHERE field_code = ?');
 
     for (const { field_code, value } of fields) {

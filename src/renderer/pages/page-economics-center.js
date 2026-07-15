@@ -1061,23 +1061,35 @@ function _econWhatIfResultHtml(data) {
   var ruleCheck = _econWhatIfRuleCheckHtml(data.ruleCheck);
 
   // 基线 vs 新方案对比（当 baseEcon 和 newEcon 都有时展示）
+  // GX-5 修复：EconCalcResult 无 gross_profit 字段（原代码大数字恒显示 —），且原实现把毛利
+  //   「绝对金额」当「毛利率百分比」渲染（如毛利 12345 元 → 显示 12345.7%）。此处大数字取
+  //   gross_margin（金额），毛利率按 gross_margin/product_revenue×100 计（与主面板同口径）。
   var compareHtml = '';
   if (data.baseEcon && data.newEcon) {
-    var bMargin = typeof data.baseEcon.gross_margin === 'number' ? data.baseEcon.gross_margin : null;
-    var nMargin = typeof data.newEcon.gross_margin === 'number' ? data.newEcon.gross_margin : null;
-    var bProfit = typeof data.baseEcon.gross_profit === 'number' ? data.baseEcon.gross_profit : null;
-    var nProfit = typeof data.newEcon.gross_profit === 'number' ? data.newEcon.gross_profit : null;
+    var _econMarginRate = function(ec) {
+      if (!ec || typeof ec.gross_margin !== 'number' || typeof ec.product_revenue !== 'number' || !ec.product_revenue) return null;
+      var r = ec.gross_margin / ec.product_revenue * 100;
+      return isFinite(r) ? r : null;
+    };
+    var bMarginAmt = typeof data.baseEcon.gross_margin === 'number' ? data.baseEcon.gross_margin : null;
+    var nMarginAmt = typeof data.newEcon.gross_margin === 'number' ? data.newEcon.gross_margin : null;
+    var bRate = _econMarginRate(data.baseEcon);
+    var nRate = _econMarginRate(data.newEcon);
+    // 草稿口径角标（GX-14 联动）：newEcon 不完整时明示不可判定
+    var _draftTag = (data.newEcon.status === 'draft_incomplete')
+      ? ' <span class="gw-tag tag-warning" style="font-size:.85em">' + escapeHtml(t('草稿估算')) + '</span>'
+      : '';
     compareHtml =
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">' +
         '<div style="border:1px solid var(--border);border-radius:6px;padding:10px;background:var(--bg-secondary)">' +
           '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + escapeHtml(t('基线')) + '</div>' +
-          '<div class="mono-num" style="font-size:calc(16px * var(--font-scale));font-weight:700">' + (bProfit != null ? _econMoney(bProfit, currency) : '—') + '</div>' +
-          (bMargin != null ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('毛利率') + ' ' + bMargin.toFixed(1) + '%') + '</div>' : '') +
+          '<div class="mono-num" style="font-size:calc(16px * var(--font-scale));font-weight:700">' + (bMarginAmt != null ? _econMoney(bMarginAmt, currency) : '—') + '</div>' +
+          (bRate != null ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('毛利率') + ' ' + bRate.toFixed(1) + '%') + '</div>' : '') +
         '</div>' +
         '<div style="border:1px solid var(--color-status-success);border-radius:6px;padding:10px;background:var(--bg-secondary)">' +
-          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + escapeHtml(t('调参后')) + '</div>' +
-          '<div class="mono-num" style="font-size:calc(16px * var(--font-scale));font-weight:700;color:' + (nProfit != null && bProfit != null && nProfit >= bProfit ? 'var(--color-status-success)' : 'var(--color-status-critical)') + '">' + (nProfit != null ? _econMoney(nProfit, currency) : '—') + '</div>' +
-          (nMargin != null ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('毛利率') + ' ' + nMargin.toFixed(1) + '%') + '</div>' : '') +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + escapeHtml(t('调参后')) + _draftTag + '</div>' +
+          '<div class="mono-num" style="font-size:calc(16px * var(--font-scale));font-weight:700;color:' + (nMarginAmt != null && bMarginAmt != null && nMarginAmt >= bMarginAmt ? 'var(--color-status-success)' : 'var(--color-status-critical)') + '">' + (nMarginAmt != null ? _econMoney(nMarginAmt, currency) : '—') + '</div>' +
+          (nRate != null ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('毛利率') + ' ' + nRate.toFixed(1) + '%') + '</div>' : '') +
         '</div>' +
       '</div>';
   }
@@ -1096,12 +1108,28 @@ function _econWhatIfResultHtml(data) {
       ? '<button class="gw-btn-outline" style="margin-top:8px" onclick="econReplayWhatIfRun()">' + icon('copy', { size: 12 }) + ' ' + escapeHtml(t('派生重放上次签封运行')) + '</button>'
       : '';
 
-  return ood + compareHtml +
+  // GX-7：降级路径（无工艺模型/ML 失败，系数估算）显式横幅——降级值不得与正式推演视觉等价。
+  var degradedBanner = data.degraded
+    ? '<div class="gw-card" style="padding:10px 14px;border:1px solid var(--warning);margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
+        icon('alert-triangle', { size: 14, color: 'var(--warning)' }) +
+        '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+          escapeHtml(t('本次为降级估算（无工艺模型或推演失败），仅按经济系数估算利润变化，能耗变化不可知，请勿作正式依据。')) +
+        '</span>' +
+      '</div>'
+    : '';
+  // GX-7：能耗差量为 null 表示"未知"（降级路径），不再显示 +0.00 的虚假"无变化"。
+  var energyCostCard = (data.deltaEnergyCost == null)
+    ? _econKpiCard(t('能耗成本变化'), escapeHtml(t('未知（降级估算）')), t('无工艺模型，不可推演'), '')
+    : _econKpiCard(t('能耗成本变化'), _econSignedMoney(data.deltaEnergyCost, currency), t('成本变化'), _econDeltaTag(data.deltaEnergyCost, false));
+  // GX-14：草稿口径利润变化加角标。
+  var profitDraftTag = (data.formal_status === 'draft_incomplete') ? 'tag-warning' : _econDeltaTag(data.deltaProfit, true);
+
+  return ood + degradedBanner + compareHtml +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">' +
       _econKpiCard(t('质量预测'), escapeHtml(String(predictedCount)), t('模型输出字段'), '') +
       _econKpiCard(t('收率/质量变化'), _econWhatIfDeltaSummary(data.deltaYield || {}), t('相对当前任务'), '') +
-      _econKpiCard(t('能耗成本变化'), _econSignedMoney(data.deltaEnergyCost, currency), t('成本变化'), _econDeltaTag(data.deltaEnergyCost, false)) +
-      _econKpiCard(t('利润变化'), _econSignedMoney(data.deltaProfit, currency), t('毛利变化'), _econDeltaTag(data.deltaProfit, true)) +
+      energyCostCard +
+      _econKpiCard(t('利润变化'), _econSignedMoney(data.deltaProfit, currency), (data.formal_status === 'draft_incomplete' ? t('草稿估算，不可判定') : t('毛利变化')), profitDraftTag) +
     '</div>' +
     '<div style="border:1px solid var(--border);border-radius:6px;padding:12px;background:var(--bg-secondary);margin-top:16px">' +
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">' +

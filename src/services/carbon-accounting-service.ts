@@ -34,6 +34,10 @@ export interface CarbonTaskResult {
   totalTonCo2: number;
   carbonCost: number | null;
   lines: CarbonLine[];
+  /** GX-11：complete=所有能耗行均计入；partial=存在缺因子/单位不可换算而按 0 计的能耗行，总量偏低。 */
+  status: 'complete' | 'partial';
+  /** GX-11：因缺碳因子或单位不可换算而未计入碳排的能耗行数（>0 即 partial）。 */
+  uncounted_lines: number;
   warnings: string[];
 }
 
@@ -85,10 +89,12 @@ export class CarbonAccountingService {
     const warnings = [...calc.warnings];
     const lines: CarbonLine[] = [];
     let total = 0;
+    let uncounted = 0;  // GX-11：缺因子/单位不可换算而按 0 计的能耗行
 
     for (const line of calc.energy_lines) {
       const factor = factors.get(line.item_code) || factors.get(line.name);
       if (!factor) {
+        uncounted++;
         warnings.push(`能源条目 ${line.name}(${line.item_code}) 未配置碳排因子`);
         lines.push({
           energy_type: line.item_code,
@@ -105,6 +111,7 @@ export class CarbonAccountingService {
       }
       const qty = this.convert(line.qty, line.unit, factor.unit);
       if (qty === null) {
+        uncounted++;
         warnings.push(`能源条目 ${line.name} 单位 ${line.unit} 与碳因子单位 ${factor.unit} 不可换算，碳排按 0 计`);
         lines.push({
           energy_type: factor.energy_type,
@@ -135,6 +142,9 @@ export class CarbonAccountingService {
     }
 
     total = this.roundQty(total);
+    if (uncounted > 0) {
+      warnings.push(`碳排总量偏低：${uncounted} 个能耗行因缺碳因子或单位不可换算按 0 计，非全口径，请勿作正式碳核算依据`);
+    }
     return {
       taskId: tid,
       book_id: calc.book_id,
@@ -142,6 +152,8 @@ export class CarbonAccountingService {
       totalTonCo2: this.roundQty(total / 1000),
       carbonCost: null,
       lines,
+      status: uncounted > 0 ? 'partial' : 'complete',
+      uncounted_lines: uncounted,
       warnings,
     };
   }
@@ -172,9 +184,15 @@ export class CarbonAccountingService {
   private convert(value: number, fromUnit: string, toUnit: string): number | null {
     if (!fromUnit || !toUnit || normUnit(fromUnit) === normUnit(toUnit)) return value;
     const db = getDatabase();
-    const from = db.prepare('SELECT base_unit, factor, offset FROM unit_conversions WHERE lower(from_unit) = ? LIMIT 1').get(normUnit(fromUnit)) as { base_unit: string; factor: number; offset: number } | undefined;
-    const to = db.prepare('SELECT base_unit, factor, offset FROM unit_conversions WHERE lower(from_unit) = ? LIMIT 1').get(normUnit(toUnit)) as { base_unit: string; factor: number; offset: number } | undefined;
-    if (!from || !to || from.base_unit !== to.base_unit) return null;
+    // GX-2 修复：unit_conversions 无 base_unit 列（原查询必抛 no such column），真实列为
+    //   dimension（同族判定）+ factor/offset（base=value×factor+offset）。与
+    //   economic-calc-service.convert 同口径：跨 dimension / 无换算行 → null，调用方降级不臆造。
+    const lookup = db.prepare(
+      `SELECT factor, offset, dimension FROM unit_conversions WHERE from_unit = ? ORDER BY (pack_id='builtin') DESC LIMIT 1`
+    );
+    const from = lookup.get(normUnit(fromUnit)) as { factor: number; offset: number; dimension: string } | undefined;
+    const to = lookup.get(normUnit(toUnit)) as { factor: number; offset: number; dimension: string } | undefined;
+    if (!from || !to || from.dimension !== to.dimension) return null;
     const base = value * from.factor + from.offset;
     return (base - to.offset) / to.factor;
   }

@@ -38,7 +38,7 @@ export interface TrainingAction {
   overrides: Record<string, number>;
   result: {
     deltaProfit: number;
-    deltaEnergyCost: number;
+    deltaEnergyCost: number | null;
     deltaYield: Record<string, number>;
     oodFlag: boolean;
     confidence: number | null;
@@ -185,7 +185,7 @@ export class TrainingService {
       : 0;
     const quality = this.clampScore(100 - avgYieldPenalty * 5);
     const economy = this.deltaScore(last ? last.deltaProfit : 0, 200);
-    const energy = this.deltaScore(last ? -last.deltaEnergyCost : 0, 100);
+    const energy = this.deltaScore((last && last.deltaEnergyCost !== null) ? -last.deltaEnergyCost : 0, 100);
     const total = this.round2(
       safety * weights.safety +
       quality * weights.quality +
@@ -219,7 +219,8 @@ export class TrainingService {
   private summarizeResult(result: WhatIfResult): TrainingAction['result'] {
     return {
       deltaProfit: this.round2(result.deltaProfit),
-      deltaEnergyCost: this.round2(result.deltaEnergyCost),
+      // GX-7：能耗差量可能为 null（降级路径"未知"），round2 只接受 number，null 透传保留语义。
+      deltaEnergyCost: result.deltaEnergyCost === null ? null : this.round2(result.deltaEnergyCost),
       deltaYield: result.deltaYield || {},
       oodFlag: !!result.oodFlag,
       confidence: typeof result.confidence === 'number' && isFinite(result.confidence) ? this.round4(result.confidence) : null,

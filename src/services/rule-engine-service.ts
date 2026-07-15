@@ -66,7 +66,13 @@ export class RuleEngineService {
         }
       }
       exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result);
-    } catch { /* 表达式规则评估异常不阻断第一道主拦截 */ }
+    } catch (exprErr) {
+      // GX-10：表达式（跨字段）约束整体评估异常此前被静默吞掉——其中可能含用户显式配置的
+      //   hard 安全约束。改为 determinate=false + loud 提示，落入 rule_check_logs 且对消费方可见，
+      //   不再"静默通过"。（沿用原设计不硬中断主管线，避免瞬时 DB 抖动 brick 分析。）
+      result.determinate = false;
+      exprWarnings.push(`表达式规则评估异常，无法确认跨字段 hard 约束是否满足：${(exprErr as Error).message}`);
+    }
 
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
@@ -121,13 +127,18 @@ export class RuleEngineService {
       }
     }
     // G1：通用「单次调整幅度」元规则——建议值相对当前值的调整幅度（占量程百分比）
+    const metaEvalErrors: string[] = [];
     try {
       const stepViolations = this.evaluateStepChange(taskId, restoredResult.recommendations);
       for (const sv of stepViolations) {
         violations.push(sv);
         if (sv.violation_level === 'HARD_VIOLATION') result.passed = false;
       }
-    } catch { /* G1 异常不影响第二道拦截主逻辑 */ }
+    } catch (g1Err) {
+      // GX-10：G1 步长元规则评估异常不再静默——置 determinate=false 并 loud 记录。
+      result.determinate = false;
+      metaEvalErrors.push(`调整幅度元规则(G1)评估异常，无法确认幅度约束是否满足：${(g1Err as Error).message}`);
+    }
 
     // E1 规则引擎 2.0：表达式（跨字段）约束——上下文 = 任务当前数值，叠加建议区间**中点**
     // ((min+max)/2，仅当两端均为有限值时覆盖同名字段；单端建议不足以定一个点，不覆盖）。
@@ -142,11 +153,16 @@ export class RuleEngineService {
         }
       }
       exprWarnings = this.foldExpressionRules(taskId, valuesMap, violations, result);
-    } catch { /* 表达式规则评估异常不阻断第二道主拦截 */ }
+    } catch (exprErr) {
+      // GX-10：同第一道——表达式约束整体评估异常不再静默通过。
+      result.determinate = false;
+      exprWarnings.push(`表达式规则评估异常，无法确认跨字段 hard 约束是否满足：${(exprErr as Error).message}`);
+    }
 
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
-    if (exprWarnings.length) result.summary += ` | ${exprWarnings.join('；')}`;
+    const _secondWarnings = metaEvalErrors.concat(exprWarnings);
+    if (_secondWarnings.length) result.summary += ` | ${_secondWarnings.join('；')}`;
     this.saveRuleCheckLog(taskId, 'second', result);
     return result;
   }

@@ -1993,6 +1993,30 @@ class TrainingEngine:
                 features.append(self._feature_medians.get(col, 0.0))
         return features
 
+    def compute_input_coverage(self, context: dict) -> dict:
+        """GX-6：如实统计预测输入中"真实命中训练特征"的比例。
+
+        缺失/非数值特征在 _extract_features_from_context 中会被训练中位数（无则 0.0）静默填充，
+        导致"看起来完成分析、实际只部分数据参与"。此处产出 covered/total/coverage 供下游对
+        低覆盖输入的预测及其经济衍生显式降级提示（不改变填充行为，只让填充可感知）。
+        """
+        if not self._feature_cols:
+            return {'covered': 0, 'total': 0, 'coverage': None, 'filled_cols': []}
+        import math
+        row = _extract_feature_row(context)
+        total = len(self._feature_cols)
+        covered = 0
+        filled_cols = []
+        for col in self._feature_cols:
+            val = row.get(col)
+            if isinstance(val, (int, float)) and not math.isnan(float(val)):
+                covered += 1
+            else:
+                filled_cols.append(col)
+        coverage = round(covered / total, 4) if total > 0 else None
+        return {'covered': covered, 'total': total, 'coverage': coverage,
+                'filled_cols': filled_cols[:50]}
+
     # ── 持久化辅助 ────────────────────────────
 
     def _load_persisted_state(self):

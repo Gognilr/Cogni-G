@@ -1,0 +1,2180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工智策 CogniPlant 系统架构书</title>
+<style>
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.highlight .hll { background-color: #49483e }
+.highlight { background: #272822; color: #F8F8F2 }
+.highlight .c { color: #959077 } /* Comment */
+.highlight .err { color: #ED007E; background-color: #1E0010 } /* Error */
+.highlight .esc { color: #F8F8F2 } /* Escape */
+.highlight .g { color: #F8F8F2 } /* Generic */
+.highlight .k { color: #66D9EF } /* Keyword */
+.highlight .l { color: #AE81FF } /* Literal */
+.highlight .n { color: #F8F8F2 } /* Name */
+.highlight .o { color: #FF4689 } /* Operator */
+.highlight .x { color: #F8F8F2 } /* Other */
+.highlight .p { color: #F8F8F2 } /* Punctuation */
+.highlight .ch { color: #959077 } /* Comment.Hashbang */
+.highlight .cm { color: #959077 } /* Comment.Multiline */
+.highlight .cp { color: #959077 } /* Comment.Preproc */
+.highlight .cpf { color: #959077 } /* Comment.PreprocFile */
+.highlight .c1 { color: #959077 } /* Comment.Single */
+.highlight .cs { color: #959077 } /* Comment.Special */
+.highlight .gd { color: #FF4689 } /* Generic.Deleted */
+.highlight .ge { color: #F8F8F2; font-style: italic } /* Generic.Emph */
+.highlight .ges { color: #F8F8F2; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.highlight .gr { color: #F8F8F2 } /* Generic.Error */
+.highlight .gh { color: #F8F8F2 } /* Generic.Heading */
+.highlight .gi { color: #A6E22E } /* Generic.Inserted */
+.highlight .go { color: #66D9EF } /* Generic.Output */
+.highlight .gp { color: #FF4689; font-weight: bold } /* Generic.Prompt */
+.highlight .gs { color: #F8F8F2; font-weight: bold } /* Generic.Strong */
+.highlight .gu { color: #959077 } /* Generic.Subheading */
+.highlight .gt { color: #F8F8F2 } /* Generic.Traceback */
+.highlight .kc { color: #66D9EF } /* Keyword.Constant */
+.highlight .kd { color: #66D9EF } /* Keyword.Declaration */
+.highlight .kn { color: #FF4689 } /* Keyword.Namespace */
+.highlight .kp { color: #66D9EF } /* Keyword.Pseudo */
+.highlight .kr { color: #66D9EF } /* Keyword.Reserved */
+.highlight .kt { color: #66D9EF } /* Keyword.Type */
+.highlight .ld { color: #E6DB74 } /* Literal.Date */
+.highlight .m { color: #AE81FF } /* Literal.Number */
+.highlight .s { color: #E6DB74 } /* Literal.String */
+.highlight .na { color: #A6E22E } /* Name.Attribute */
+.highlight .nb { color: #F8F8F2 } /* Name.Builtin */
+.highlight .nc { color: #A6E22E } /* Name.Class */
+.highlight .no { color: #66D9EF } /* Name.Constant */
+.highlight .nd { color: #A6E22E } /* Name.Decorator */
+.highlight .ni { color: #F8F8F2 } /* Name.Entity */
+.highlight .ne { color: #A6E22E } /* Name.Exception */
+.highlight .nf { color: #A6E22E } /* Name.Function */
+.highlight .nl { color: #F8F8F2 } /* Name.Label */
+.highlight .nn { color: #F8F8F2 } /* Name.Namespace */
+.highlight .nx { color: #A6E22E } /* Name.Other */
+.highlight .py { color: #F8F8F2 } /* Name.Property */
+.highlight .nt { color: #FF4689 } /* Name.Tag */
+.highlight .nv { color: #F8F8F2 } /* Name.Variable */
+.highlight .ow { color: #FF4689 } /* Operator.Word */
+.highlight .pm { color: #F8F8F2 } /* Punctuation.Marker */
+.highlight .w { color: #F8F8F2 } /* Text.Whitespace */
+.highlight .mb { color: #AE81FF } /* Literal.Number.Bin */
+.highlight .mf { color: #AE81FF } /* Literal.Number.Float */
+.highlight .mh { color: #AE81FF } /* Literal.Number.Hex */
+.highlight .mi { color: #AE81FF } /* Literal.Number.Integer */
+.highlight .mo { color: #AE81FF } /* Literal.Number.Oct */
+.highlight .sa { color: #E6DB74 } /* Literal.String.Affix */
+.highlight .sb { color: #E6DB74 } /* Literal.String.Backtick */
+.highlight .sc { color: #E6DB74 } /* Literal.String.Char */
+.highlight .dl { color: #E6DB74 } /* Literal.String.Delimiter */
+.highlight .sd { color: #E6DB74 } /* Literal.String.Doc */
+.highlight .s2 { color: #E6DB74 } /* Literal.String.Double */
+.highlight .se { color: #AE81FF } /* Literal.String.Escape */
+.highlight .sh { color: #E6DB74 } /* Literal.String.Heredoc */
+.highlight .si { color: #E6DB74 } /* Literal.String.Interpol */
+.highlight .sx { color: #E6DB74 } /* Literal.String.Other */
+.highlight .sr { color: #E6DB74 } /* Literal.String.Regex */
+.highlight .s1 { color: #E6DB74 } /* Literal.String.Single */
+.highlight .ss { color: #E6DB74 } /* Literal.String.Symbol */
+.highlight .bp { color: #F8F8F2 } /* Name.Builtin.Pseudo */
+.highlight .fm { color: #A6E22E } /* Name.Function.Magic */
+.highlight .vc { color: #F8F8F2 } /* Name.Variable.Class */
+.highlight .vg { color: #F8F8F2 } /* Name.Variable.Global */
+.highlight .vi { color: #F8F8F2 } /* Name.Variable.Instance */
+.highlight .vm { color: #F8F8F2 } /* Name.Variable.Magic */
+.highlight .il { color: #AE81FF } /* Literal.Number.Integer.Long */
+
+@page {
+    size: A4;
+    margin: 0;
+    @bottom-center {
+        content: "- " counter(page) " -";
+        font-family: "Microsoft YaHei", "SimHei", sans-serif;
+        font-size: 9pt;
+        color: #999;
+    }
+}
+@page:first { margin: 0; @bottom-center { content: none; } }
+html, body {
+    margin: 0;
+    padding: 0;
+}
+body {
+    font-family: "Microsoft YaHei", "SimHei", "SimSun", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.8;
+    color: #222;
+}
+.content {
+    padding: 79px 79px 71px 79px;
+}
+
+.cover {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    background: linear-gradient(160deg, #0a1628, #16213e 40%, #0f3460 100%);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: #fff;
+    position: relative;
+    overflow: hidden;
+}
+.cover::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 30% 50%, rgba(100,149,237,0.1), transparent 60%);
+}
+.cover-badge {
+    display: inline-block;
+    border: 1px solid rgba(255,255,255,0.3);
+    padding: 6px 28px;
+    font-size: 10pt;
+    letter-spacing: 8px;
+    color: rgba(255,255,255,0.5);
+    margin-bottom: 60px;
+    z-index: 1;
+}
+.cover-title {
+    font-size: 26pt;
+    font-weight: 700;
+    margin-bottom: 16px;
+    letter-spacing: 4px;
+    text-align: center;
+    z-index: 1;
+    padding: 0 1.5cm;
+}
+.cover-subtitle {
+    font-size: 13pt;
+    font-weight: 300;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 60px;
+    letter-spacing: 4px;
+    text-align: center;
+    z-index: 1;
+}
+.cover-divider {
+    width: 80px;
+    height: 2px;
+    background: rgba(255,255,255,0.35);
+    margin: 0 auto 48px auto;
+    z-index: 1;
+}
+.cover-meta {
+    font-size: 11pt;
+    color: rgba(255,255,255,0.6);
+    line-height: 2.6;
+    z-index: 1;
+    text-align: center;
+}
+.cover-meta strong {
+    color: rgba(255,255,255,0.85);
+    font-weight: 400;
+    display: inline-block;
+    width: 48px;
+    text-align: right;
+    margin-right: 12px;
+}
+.cover-footer {
+    position: absolute;
+    bottom: 50px;
+    font-size: 10pt;
+    color: rgba(255,255,255,0.25);
+    letter-spacing: 6px;
+    z-index: 1;
+}
+
+.toc-page {
+    page-break-before: always;
+}
+.toc-heading {
+    text-align: center;
+    font-size: 22pt;
+    font-weight: 700;
+    color: #0d1b2a;
+    margin-bottom: 30px;
+    letter-spacing: 10px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #1a1a2e;
+}
+.toc-list {
+    list-style: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+.toc-list li {
+    padding: 3px 0;
+    border-bottom: 1px dotted #ddd;
+    list-style: none !important;
+}
+.toc-list a {
+    color: #333;
+    text-decoration: none;
+    display: flex;
+    justify-content: space-between;
+}
+.toc-list a::after {
+    content: target-counter(attr(href), page);
+    flex-shrink: 0;
+    color: #0f3460;
+    font-weight: 600;
+}
+li.toc-h1 > a { font-weight: 700; font-size: 11pt; margin-top: 6px; padding-top: 5px; }
+li.toc-h2 > a { padding-left: 24px; font-size: 10.5pt; }
+li.toc-h3 > a { padding-left: 48px; font-size: 10pt; color: #666; }
+
+h1 {
+    font-size: 20pt; font-weight: 700; color: #0a1628;
+    margin-top: 12px; margin-bottom: 14px;
+    padding-bottom: 6px;
+    border-bottom: 3px solid #0f3460;
+    page-break-after: avoid;
+}
+h2 {
+    font-size: 15pt; font-weight: 700; color: #16213e;
+    margin-top: 20px; margin-bottom: 8px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #b0d0e0;
+    page-break-after: avoid;
+}
+h3 {
+    font-size: 12.5pt; font-weight: 700; color: #2c3e50;
+    margin-top: 14px; margin-bottom: 6px;
+    page-break-after: avoid;
+}
+h4 { font-size: 11pt; font-weight: 700; color: #34495e; page-break-after: avoid; }
+
+p { margin: 6px 0; text-align: justify; orphans: 2; widows: 2; }
+strong { color: #0a1628; }
+
+blockquote {
+    margin: 12px 0; padding: 8px 18px;
+    border-left: 4px solid #0f3460;
+    background: #f5f7fa;
+    color: #555;
+    font-size: 10pt;
+    page-break-inside: avoid;
+}
+blockquote p { margin: 4px 0; }
+
+pre {
+    margin: 12px 0; padding: 14px;
+    border-radius: 4px;
+    font-family: "Cascadia Code", "Consolas", "Courier New", monospace;
+    font-size: 8.5pt; line-height: 1.5;
+    overflow-x: auto;
+    white-space: pre-wrap; word-wrap: break-word;
+    page-break-inside: avoid;
+}
+code { font-family: "Cascadia Code", "Consolas", "Courier New", monospace; font-size: 9pt; }
+:not(pre) > code {
+    background: #f0f0f0; padding: 1px 5px; border-radius: 3px;
+    color: #c0392b; font-size: 9pt;
+}
+
+.mermaid-block {
+    margin: 12px 0; padding: 12px 16px;
+    background: #fafbfc;
+    border: 1px dashed #b0c4de;
+    border-radius: 4px;
+    overflow-x: auto;
+    font-size: 8pt; line-height: 1.35;
+    page-break-inside: avoid;
+}
+.mermaid-block pre {
+    background: transparent !important;
+    padding: 0 !important; margin: 0 !important;
+    font-size: 8pt;
+}
+.mermaid-block code { color: #2c3e50; background: transparent; font-size: 8pt; }
+
+table {
+    width: 100%; border-collapse: collapse;
+    margin: 12px 0; font-size: 9pt;
+    page-break-inside: avoid;
+}
+th {
+    background: #0f3460; color: #fff;
+    padding: 6px 8px; text-align: left;
+    font-weight: 600; border: 1px solid #0d2a50;
+}
+td {
+    padding: 5px 8px; border: 1px solid #ddd;
+    vertical-align: top;
+}
+tr:nth-child(even) td { background: #f5f8fc; }
+tr:nth-child(odd) td { background: #fff; }
+
+ul, ol { margin: 6px 0; padding-left: 24px; }
+li { margin: 3px 0; }
+
+.page-break { page-break-before: always; }
+hr { border: none; border-top: 1px solid #ddd; margin: 24px 0; }
+</style>
+</head>
+<body>
+<div class="cover">
+    <div class="cover-badge">ARCHITECTURE SPECIFICATION</div>
+    <div class="cover-title">工智策 CogniPlant 系统架构书</div>
+    <div class="cover-subtitle">化工工艺智能决策系统 · 系统架构说明书</div>
+    <div class="cover-divider"></div>
+    <div class="cover-meta">
+        <p><strong>版本</strong> 源码分析版 2026-07-15 · 产品 V1.1.5.6</p>
+        <p><strong>作者</strong> 恒源碳材料股份有限公司 · 信息网络管理部</p>
+        <p><strong>日期</strong> 2026年07月15日</p>
+        <p><strong>密级</strong> 内部资料</p>
+    </div>
+    <div class="cover-footer">恒源碳材料股份有限公司</div>
+</div>
+<div class="toc-page">
+    <div class="toc-heading">目 录</div>
+    <div class="toc">
+        <ul class="toc-list">
+<ul class="toc-list">
+<li class="toc-h1"><a href="#cogniplant">工智策 CogniPlant 系统架构书</a><ul>
+<li class="toc-h1"><a href="#_1">版本信息</a></li>
+<li class="toc-h1"><a href="#1">1. 项目概述</a><ul>
+<li class="toc-h1"><a href="#11">1.1 产品定位</a></li>
+<li class="toc-h1"><a href="#12">1.2 目标用户</a></li>
+<li class="toc-h1"><a href="#13">1.3 核心价值</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#2">2. 总体架构</a><ul>
+<li class="toc-h0"><a href="#21">2.1 架构总图</a></li>
+<li class="toc-h0"><a href="#22">2.2 核心业务流程：三轨闭环</a></li>
+<li class="toc-h0"><a href="#23">2.3 三模式路由机制</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#3">3. 技术栈说明</a><ul>
+<li class="toc-h0"><a href="#31">3.1 前端技术栈</a></li>
+<li class="toc-h0"><a href="#32">3.2 后端技术栈</a></li>
+<li class="toc-h0"><a href="#33-ml">3.3 ML 服务技术栈</a></li>
+<li class="toc-h0"><a href="#34">3.4 构建与交付</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#4">4. 目录结构说明</a><ul>
+<li class="toc-h0"><a href="#41">4.1 整体目录布局</a></li>
+<li class="toc-h0"><a href="#42">4.2 文件规模统计</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#5">5. 核心模块架构</a><ul>
+<li class="toc-h0"><a href="#51-task-center">5.1 分析任务中心（Task Center）</a></li>
+<li class="toc-h0"><a href="#52-decision-center">5.2 决策分析中心（Decision Center）</a></li>
+<li class="toc-h0"><a href="#53-economics-center">5.3 经济效益推演中心（Economics Center）</a></li>
+<li class="toc-h0"><a href="#54-scale-up-center">5.4 研发放大推演中心（Scale-up Center）</a></li>
+<li class="toc-h0"><a href="#55-doe-center">5.5 实验设计中心（DOE Center）</a></li>
+<li class="toc-h0"><a href="#56-safety-center">5.6 安全合规中心（Safety Center）</a></li>
+<li class="toc-h0"><a href="#57-cognigraph">5.7 工艺组态中心（CogniGraph）</a></li>
+<li class="toc-h0"><a href="#58-audit-center">5.8 保密与审计中心（Audit Center）</a></li>
+<li class="toc-h0"><a href="#59">5.9 其他核心模块</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#6">6. 数据架构</a><ul>
+<li class="toc-h0"><a href="#61">6.1 数据库概览</a></li>
+<li class="toc-h0"><a href="#62">6.2 核心表按业务域分类</a><ul>
+<li class="toc-h0"><a href="#_2">任务域</a></li>
+<li class="toc-h0"><a href="#_3">图谱域</a></li>
+<li class="toc-h0"><a href="#_4">规则域</a></li>
+<li class="toc-h0"><a href="#ml">ML 域</a></li>
+<li class="toc-h0"><a href="#_5">经济域</a></li>
+<li class="toc-h0"><a href="#_6">放大地域</a></li>
+<li class="toc-h0"><a href="#doe">DOE 域</a></li>
+<li class="toc-h0"><a href="#_7">安全域</a></li>
+<li class="toc-h0"><a href="#_8">审计域</a></li>
+<li class="toc-h0"><a href="#_9">知识域</a></li>
+<li class="toc-h0"><a href="#_10">系统域</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#63">6.3 数据流：六层上下文包</a></li>
+<li class="toc-h0"><a href="#64">6.4 脱敏管道数据流</a></li>
+<li class="toc-h0"><a href="#65">6.5 审计日志哈希链</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#7">7. 接口架构</a><ul>
+<li class="toc-h0"><a href="#71-contextbridge-api">7.1 contextBridge API 表面</a></li>
+<li class="toc-h0"><a href="#72">7.2 返回格式契约</a></li>
+<li class="toc-h0"><a href="#73-ml-http-api">7.3 ML 服务 HTTP API</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#8-aiml">8. AI/ML 能力架构</a><ul>
+<li class="toc-h0"><a href="#81">8.1 模型推理链路</a></li>
+<li class="toc-h0"><a href="#82">8.2 因果发现引擎</a></li>
+<li class="toc-h0"><a href="#83">8.3 概率推理引擎</a></li>
+<li class="toc-h0"><a href="#84">8.4 反向推理引擎</a></li>
+<li class="toc-h0"><a href="#85">8.5 知识增强引擎</a></li>
+<li class="toc-h0"><a href="#86">8.6 符号回归引擎</a></li>
+<li class="toc-h0"><a href="#87">8.7 漂移检测引擎</a></li>
+<li class="toc-h0"><a href="#88">8.8 灰箱混合建模</a></li>
+<li class="toc-h0"><a href="#89">8.9 模型训练飞轮</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#9">9. 安全与权限架构</a><ul>
+<li class="toc-h0"><a href="#91">9.1 四层纵深防御</a></li>
+<li class="toc-h0"><a href="#92-ipc">9.2 统一 IPC 策略入口</a></li>
+<li class="toc-h0"><a href="#93">9.3 数据脱敏安全</a></li>
+<li class="toc-h0"><a href="#94">9.4 审计追溯</a></li>
+<li class="toc-h0"><a href="#95">9.5 账户、角色与业务职责边界</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#10">10. 部署与运行架构</a><ul>
+<li class="toc-h0"><a href="#101">10.1 开发模式</a></li>
+<li class="toc-h0"><a href="#102">10.2 生产模式</a></li>
+<li class="toc-h0"><a href="#103">10.3 许可证管理</a></li>
+<li class="toc-h0"><a href="#104">10.4 数据备份</a></li>
+<li class="toc-h0"><a href="#105">10.5 离线外发网关</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#11_1">11. 当前架构优点与不足</a><ul>
+<li class="toc-h0"><a href="#111">11.1 架构优点</a></li>
+<li class="toc-h0"><a href="#112">11.2 架构不足与改进建议</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+        </ul>
+    </div>
+</div>
+<div class="content">
+<h1 id="cogniplant">工智策 CogniPlant 系统架构书<a class="headerlink" href="#cogniplant" title="Permanent link">&para;</a></h1>
+<h2 id="_1">版本信息<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文档版本</td>
+<td>v1.1（当前源码复核版）</td>
+</tr>
+<tr>
+<td>对应产品版本</td>
+<td>正式显示版本 <code>V1.1.5.6（5.6）</code>；npm/Electron 技术包版本 <code>1.1.5</code></td>
+</tr>
+<tr>
+<td>编制日期</td>
+<td>2026年7月15日</td>
+</tr>
+<tr>
+<td>源码基线</td>
+<td><code>main@6c849b1</code>，数据库迁移头 v41</td>
+</tr>
+<tr>
+<td>编制依据</td>
+<td>源码审查，覆盖 <code>src/main/</code>、<code>src/services/</code>、<code>src/repositories/</code>、<code>src/renderer/</code>、<code>ml/</code>、<code>CdpGateway/</code>、<code>test/</code> 等核心路径</td>
+</tr>
+<tr>
+<td>文档性质</td>
+<td>源码分析版——所有表述均经代码校验，未实现或校验未通过的功能标注 <strong>【未确认】</strong></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="1">1. 项目概述<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
+<h3 id="11">1.1 产品定位<a class="headerlink" href="#11" title="Permanent link">&para;</a></h3>
+<p>工智策 CogniPlant 是一款面向化工行业的<strong>本地优先、可控外发的智能决策桌面客户端</strong>。系统以 Electron 28 为基础框架，将工艺优化、经济分析、安全合规与知识积累封装为单机工作台；数据库、图谱、规则、审计和本地 ML 均可在本机运行，云端模型仅在路由策略允许且经过脱敏/证据门时调用。源码不支持把“配置了云模型”解释为“所有数据完全不出本机”。</p>
+<h3 id="12">1.2 目标用户<a class="headerlink" href="#12" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>工艺工程师</strong>：工艺参数优化、工况分析、放大推演</li>
+<li><strong>数据分析师</strong>：多维度数据探索、模型训练、特征分析</li>
+<li><strong>业务管理者</strong>：经济核算、毛利分析、决策审批</li>
+<li><strong>安全/审计人员</strong>：HAZOP 分析、变更管理、合规审计</li>
+<li><strong>工厂决策层</strong>：全局驾驶舱、风险待办、经营洞察</li>
+</ul>
+<h3 id="13">1.3 核心价值<a class="headerlink" href="#13" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>AI 驱动工艺优化</strong>：XGBoost 多目标预测 + SHAP 可解释性分析 + OOD 检测</li>
+<li><strong>经济分析引擎</strong>：原料成本、能耗成本、产品收入、毛利核算 + What-if 推演</li>
+<li><strong>安全合规保障</strong>：HAZOP 辅助分析、变更管理（MOC）、审计日志 SHA-256 哈希链</li>
+<li><strong>知识持续积累</strong>：BBN 概率推理、蒸馏语料库、CBR 案例检索、专家经验沉淀</li>
+<li><strong>数据本地保密</strong>：四层纵深防御 + 脱敏管道 + 外发审批流程，所有核心数据不出本地</li>
+</ol>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="2">2. 总体架构<a class="headerlink" href="#2" title="Permanent link">&para;</a></h2>
+<h3 id="21">2.1 架构总图<a class="headerlink" href="#21" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="err">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="err">│</span><span class="w">                     </span><span class="n">Electron</span><span class="w"> </span><span class="mi">28</span><span class="w"> </span><span class="err">主进程</span><span class="w"> </span><span class="p">(</span><span class="n">TypeScript</span><span class="p">,</span><span class="w"> </span><span class="n">strict</span><span class="w"> </span><span class="n">mode</span><span class="p">)</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                                                   </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌─────────┐</span><span class="w">  </span><span class="err">┌──────────────────┐</span><span class="w">  </span><span class="err">┌────────────────────────┐</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="n">index</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">IPC</span><span class="w"> </span><span class="n">Auth</span><span class="w"> </span><span class="n">Gate</span><span class="w">   </span><span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">IPC</span><span class="w"> </span><span class="n">Capabilities</span><span class="w">      </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="err">入口</span><span class="o">/</span><span class="w">   </span><span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="err">全局认证闸</span><span class="w">       </span><span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">Capability</span><span class="w"> </span><span class="n">Token管理</span><span class="w">   </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="err">窗口管理</span><span class="w"> </span><span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="p">(</span><span class="n">ipc</span><span class="o">-</span><span class="n">auth</span><span class="o">-</span><span class="n">gate</span><span class="p">)</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="p">(</span><span class="n">ipc</span><span class="o">-</span><span class="n">capabilities</span><span class="p">)</span><span class="w">    </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└────┬─────┘</span><span class="w">  </span><span class="err">└────────┬─────────┘</span><span class="w">  </span><span class="err">└───────────┬────────────┘</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">                 </span><span class="err">│</span><span class="w">                         </span><span class="err">│</span><span class="w">               </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌────┴─────────────────┴─────────────────────────┴────────────┐</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">              </span><span class="o">~</span><span class="mi">42</span><span class="w"> </span><span class="n">IPC</span><span class="w"> </span><span class="n">Handler</span><span class="w"> </span><span class="err">模块</span><span class="w"> </span><span class="p">(</span><span class="n">src</span><span class="o">/</span><span class="n">main</span><span class="o">/</span><span class="n">ipc</span><span class="o">/</span><span class="p">)</span><span class="w">             </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">task</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">process</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">ml</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">graph</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">rule</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">econ</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">scaleup</span><span class="w"> </span><span class="o">/</span><span class="w">      </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">doe</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">hazop</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">moc</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">audit</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">historian</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">prompt</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="o">...</span><span class="w">       </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└──────────────────────────────┬──────────────────────────────┘</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                 </span><span class="err">│</span><span class="w">                                 </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌──────────────────────────────┴──────────────────────────────┐</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">             </span><span class="o">~</span><span class="mi">85</span><span class="w"> </span><span class="n">Service</span><span class="w"> </span><span class="err">模块</span><span class="w"> </span><span class="p">(</span><span class="n">src</span><span class="o">/</span><span class="n">services</span><span class="o">/</span><span class="p">)</span><span class="w">                  </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">mlBridge</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">taskContextBuilder</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">ruleEngine</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">economicCalc</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">desensitizationPipeline</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">externalModelCall</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">scaleup</span><span class="w"> </span><span class="o">/</span><span class="w">    </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">hazop</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">moc</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">doe</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">experiment</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">industryPack</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="o">...</span><span class="w">         </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└──────────────────────────────┬──────────────────────────────┘</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                 </span><span class="err">│</span><span class="w">                                 </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌──────────────────────────────┴──────────────────────────────┐</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">          </span><span class="mi">21</span><span class="w"> </span><span class="n">Repository</span><span class="w"> </span><span class="err">模块</span><span class="w"> </span><span class="p">(</span><span class="n">src</span><span class="o">/</span><span class="n">repositories</span><span class="o">/</span><span class="p">)</span><span class="w">               </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">task</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">graph</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">rule</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">audit</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">recommendation</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">user</span><span class="w"> </span><span class="o">/</span><span class="w">      </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">settings</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">process</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">routing</span><span class="o">-</span><span class="n">policy</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">industrial</span><span class="o">-</span><span class="n">limits</span><span class="o">/</span><span class="w">    </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└──────────────────────────────┬──────────────────────────────┘</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                 </span><span class="err">│</span><span class="w">                                 </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌──────────────────────────────┴──────────────────────────────┐</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">better</span><span class="o">-</span><span class="n">sqlite3</span><span class="w"> </span><span class="p">(</span><span class="n">WAL</span><span class="p">,</span><span class="w"> </span><span class="n">busy_timeout</span><span class="o">=</span><span class="mi">5000</span><span class="p">,</span><span class="w"> </span><span class="mi">64</span><span class="n">MB</span><span class="w"> </span><span class="n">cache</span><span class="p">,</span><span class="w"> </span><span class="n">NORMAL</span><span class="p">)</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">chemical</span><span class="o">-</span><span class="n">decision</span><span class="o">.</span><span class="n">db</span><span class="err">（</span><span class="mi">132</span><span class="w"> </span><span class="err">业务表）</span><span class="o">+</span><span class="w"> </span><span class="n">archive</span><span class="o">.</span><span class="n">db</span><span class="err">（</span><span class="mi">2</span><span class="w"> </span><span class="err">业务表）</span><span class="w">    </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└──────────────────────────────────────────────────────────────┘</span><span class="w"> </span><span class="err">│</span>
+<span class="err">└─────────────────────────────────────────────────────────────────┘</span>
+<span class="w">                          </span><span class="err">│</span><span class="w">  </span><span class="n">localhost</span><span class="p">:</span><span class="mi">17765</span><span class="w"> </span><span class="p">(</span><span class="n">X</span><span class="o">-</span><span class="n">ML</span><span class="o">-</span><span class="n">Token</span><span class="w"> </span><span class="err">鉴权</span><span class="p">)</span>
+<span class="w">                          </span><span class="err">▼</span>
+<span class="err">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="err">│</span><span class="w">          </span><span class="n">Python</span><span class="w"> </span><span class="n">ML</span><span class="w"> </span><span class="n">Service</span><span class="w"> </span><span class="p">(</span><span class="n">ThreadingHTTPServer</span><span class="p">,</span><span class="w"> </span><span class="n">subprocess</span><span class="p">)</span><span class="w">      </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                                                   </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌──────────────┐</span><span class="w"> </span><span class="err">┌──────────┐</span><span class="w"> </span><span class="err">┌───────────┐</span><span class="w"> </span><span class="err">┌──────────────┐</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="n">predict</span><span class="o">.</span><span class="n">py</span><span class="w">   </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">ood</span><span class="o">.</span><span class="n">py</span><span class="w">   </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">reverse</span><span class="o">.</span><span class="n">py</span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">gpbo</span><span class="o">.</span><span class="n">py</span><span class="w">      </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="n">XGBoost推理</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">MSPC</span><span class="w">     </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">DE</span><span class="o">/</span><span class="n">Pareto</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">GP</span><span class="o">/</span><span class="n">EI</span><span class="w"> </span><span class="err">采样</span><span class="w">   </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">SHAP</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">OOD</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">T²</span><span class="o">/</span><span class="n">SPE</span><span class="w">   </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="err">反向推理</span><span class="w">   </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w">              </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└──────────────┘</span><span class="w"> </span><span class="err">└──────────┘</span><span class="w"> </span><span class="err">└───────────┘</span><span class="w"> </span><span class="err">└──────────────┘</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌──────────────┐</span><span class="w"> </span><span class="err">┌──────────┐</span><span class="w"> </span><span class="err">┌───────────┐</span><span class="w"> </span><span class="err">┌──────────────┐</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="n">dag</span><span class="o">.</span><span class="n">py</span><span class="w">      </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">bbn</span><span class="o">.</span><span class="n">py</span><span class="w">   </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">rag</span><span class="o">.</span><span class="n">py</span><span class="w">    </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">drift</span><span class="o">.</span><span class="n">py</span><span class="w">     </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="n">PC算法</span><span class="w">      </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">BBN</span><span class="w"> </span><span class="n">Laplace</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">bge</span><span class="o">-</span><span class="n">m3</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">ADWIN</span><span class="w"> </span><span class="err">漂移</span><span class="w">    </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">Fisher</span><span class="o">-</span><span class="n">Z</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="n">CPT更新</span><span class="w">   </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">TF</span><span class="o">-</span><span class="n">IDF</span><span class="w">  </span><span class="err">│</span><span class="w"> </span><span class="err">│</span><span class="w"> </span><span class="err">检测</span><span class="w">          </span><span class="err">│</span><span class="w">  </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└──────────────┘</span><span class="w"> </span><span class="err">└──────────┘</span><span class="w"> </span><span class="err">└───────────┘</span><span class="w"> </span><span class="err">└──────────────┘</span><span class="w">  </span><span class="err">│</span>
+<span class="err">└─────────────────────────────────────────────────────────────────┘</span>
+
+<span class="err">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="err">│</span><span class="w">              </span><span class="err">渲染进程</span><span class="w"> </span><span class="p">(</span><span class="n">Vanilla</span><span class="w"> </span><span class="n">JavaScript</span><span class="w"> </span><span class="n">SPA</span><span class="p">)</span><span class="w">                     </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                                                   </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="n">app</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="p">(</span><span class="err">路由</span><span class="o">/</span><span class="err">认证</span><span class="o">/</span><span class="err">主题</span><span class="p">,</span><span class="w"> </span><span class="mi">3053</span><span class="err">行</span><span class="p">)</span><span class="w">  </span><span class="o">+</span><span class="w">  </span><span class="n">styles</span><span class="o">.</span><span class="n">css</span><span class="w"> </span><span class="p">(</span><span class="mi">5585</span><span class="err">行</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="err">主题</span><span class="p">)</span><span class="w">   </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                                                   </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">┌─────────────────────────────────────────────────────────────┐</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="mi">24</span><span class="w"> </span><span class="err">功能页面</span><span class="w"> </span><span class="p">(</span><span class="n">src</span><span class="o">/</span><span class="n">renderer</span><span class="o">/</span><span class="n">pages</span><span class="o">/</span><span class="p">)</span><span class="w">                           </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">page</span><span class="o">-</span><span class="n">dashboard</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">task</span><span class="o">-</span><span class="n">center</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">decision</span><span class="o">-</span><span class="n">center</span><span class="w">    </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">page</span><span class="o">-</span><span class="n">economics</span><span class="o">-</span><span class="n">center</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">scaleup</span><span class="o">-</span><span class="n">center</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">doe</span><span class="o">-</span><span class="n">center</span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">page</span><span class="o">-</span><span class="n">safety</span><span class="o">-</span><span class="n">center</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">process</span><span class="o">-</span><span class="n">graph</span><span class="w"> </span><span class="p">(</span><span class="mi">6287</span><span class="err">行</span><span class="p">)</span><span class="w">            </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">page</span><span class="o">-</span><span class="n">ml</span><span class="o">-</span><span class="n">monitor</span><span class="w"> </span><span class="p">(</span><span class="mi">4873</span><span class="err">行</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">audit</span><span class="o">-</span><span class="n">center</span><span class="w"> </span><span class="p">(</span><span class="mi">2601</span><span class="err">行</span><span class="p">)</span><span class="w">       </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">│</span><span class="w">  </span><span class="n">page</span><span class="o">-</span><span class="n">task</span><span class="o">-</span><span class="n">data</span><span class="o">-</span><span class="n">editor</span><span class="w"> </span><span class="p">(</span><span class="mi">4463</span><span class="err">行</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">settings</span><span class="w"> </span><span class="o">...</span><span class="w">          </span><span class="err">│</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">└─────────────────────────────────────────────────────────────┘</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w">                                                                   </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="n">contextBridge</span><span class="w"> </span><span class="p">(</span><span class="nb">preload</span><span class="o">.</span><span class="n">ts</span><span class="p">)</span><span class="w"> </span><span class="err">→</span><span class="w"> </span><span class="n">window</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="p">{</span><span class="mi">70</span><span class="w"> </span><span class="n">namespaces</span><span class="p">}</span><span class="w">          </span><span class="err">│</span>
+<span class="err">│</span><span class="w">  </span><span class="err">安全配置</span><span class="p">:</span><span class="w"> </span><span class="n">contextIsolation</span><span class="o">=</span><span class="bp">true</span><span class="p">,</span><span class="w"> </span><span class="n">sandbox</span><span class="o">=</span><span class="bp">true</span><span class="p">,</span><span class="w"> </span><span class="n">nodeIntegration</span><span class="o">=</span><span class="bp">false</span><span class="w"> </span><span class="err">│</span>
+<span class="err">└─────────────────────────────────────────────────────────────────┘</span>
+</code></pre></div>
+
+<h3 id="22">2.2 核心业务流程：三轨闭环<a class="headerlink" href="#22" title="Permanent link">&para;</a></h3>
+<p>工智策的核心业务模型是一条<strong>三轨闭环</strong>流程，从原始生产数据到执行反馈形成持续改进循环：</p>
+<div class="highlight"><pre><span></span><code> 原始生产数据
+     │
+     ▼
+ TaskContextBuilder ──── 六层数据打包
+     │
+     ▼
+ DesensitizationPipeline ──── P0阻断/P1扰动/P2裁剪/P3放行
+     │
+     ├──────────────────────────┐
+     ▼                          ▼
+ MLBridgeService ── [Track 1]   RuleEngineService ── [Track 2]
+ XGBoost预测 + OOD +           第一阶段：预测值违规检查
+ 不确定性分解
+     │                          │
+     ▼                          │
+ ExternalModelCallService       │
+ 三模式路由(cloud/local/hybrid)  │
+     │                          │
+     ▼                          │
+ DesensitizationPipeline        │
+ .restore() ── 逆向还原         │
+     │                          │
+     ▼                          ▼
+ RuleEngineService              RecommendationRepository
+ 第二阶段：还原值违规检查        保存建议
+     │
+     ▼
+ 专家拒止（结构化标签 Drawer）
+     │
+     ▼
+ BBN CPT 增量更新
+     │
+     ▼
+ 执行反馈 → 样本权重分层(A/B/C)
+     │
+     ▼
+ ML 重新训练飞轮 ── [Track 3]
+</code></pre></div>
+
+<h3 id="23">2.3 三模式路由机制<a class="headerlink" href="#23" title="Permanent link">&para;</a></h3>
+<p>外发模型调用采用三模式路由策略（代码确认于 <code>src/services/external-model-call-service.ts</code>）：</p>
+<ul>
+<li><strong>cloud_only</strong>：仅通过云端大模型分析</li>
+<li><strong>local_only</strong>：仅使用本地 ML 服务（XGBoost + RAG）</li>
+<li><strong>hybrid</strong>（默认）：本地优先，当 TrustScore 低于阈值时自动升级到云端</li>
+</ul>
+<p>反馈飞轮路径：云端调用 → distillation_corpus（蒸馏语料）→ 人机验证 → SFT/DPO 导出 → 本地模型迭代</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="3">3. 技术栈说明<a class="headerlink" href="#3" title="Permanent link">&para;</a></h2>
+<h3 id="31">3.1 前端技术栈<a class="headerlink" href="#31" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>技术选型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>运行环境</td>
+<td>Electron 28.3.3</td>
+<td>桌面应用框架</td>
+</tr>
+<tr>
+<td>渲染方式</td>
+<td><strong>Vanilla JavaScript</strong></td>
+<td>纯 JS SPA，<strong>无 React/Vue/Angular</strong></td>
+</tr>
+<tr>
+<td>DOM 操作</td>
+<td>命令式 DOM API</td>
+<td>~55K 行渲染进程代码，直接操作 DOM</td>
+</tr>
+<tr>
+<td>样式方案</td>
+<td>CSS Variables</td>
+<td>三套主题（styles.css:5585 行），设计令牌驱动</td>
+</tr>
+<tr>
+<td>图表可视化</td>
+<td>AntV X6 (UMD)</td>
+<td>懒加载，含插件，用于工艺组态图谱</td>
+</tr>
+<tr>
+<td>路由方案</td>
+<td>自定义 Hash Router</td>
+<td>app.js 中实现的页面切换逻辑</td>
+</tr>
+<tr>
+<td>国际化</td>
+<td>gettext 模式</td>
+<td>中文 key → 英文翻译（locales/en.js:7837 行，5000+ 条目）</td>
+</tr>
+<tr>
+<td>组件体系</td>
+<td>工厂函数</td>
+<td>ui-components.js 提供 gwPanel/gwDataTable 等</td>
+</tr>
+<tr>
+<td>状态管理</td>
+<td>EventBus + 全局 Store</td>
+<td>eventBus.js（发布订阅）+ store.js（KV 存储）</td>
+</tr>
+<tr>
+<td>模块化</td>
+<td>IIFE 全局挂载</td>
+<td>window.GwFeatureModules 命名空间</td>
+</tr>
+</tbody>
+</table>
+<p><strong>【代码确认】</strong>渲染进程确实采用纯 Vanilla JS。<code>src/renderer/pages/</code> 当前共 49 个 JavaScript 文件，页面使用全局变量（<code>var _pgGraph</code> 等）管理部分状态，通过 <code>window.api.*</code> 调用主进程 IPC。<code>page-process-graph.js</code>（6287 行）是最复杂的单页面。</p>
+<h3 id="32">3.2 后端技术栈<a class="headerlink" href="#32" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>技术选型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>语言</td>
+<td>TypeScript 5.3</td>
+<td>strict mode 开启</td>
+</tr>
+<tr>
+<td>编译</td>
+<td>tsc</td>
+<td>tsconfig.json: target ES2020, module commonjs</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td>better-sqlite3</td>
+<td>同步 API，WAL 模式</td>
+</tr>
+<tr>
+<td>数据库参数</td>
+<td>busy_timeout=5000, cache_size=-64000 (64MB), synchronous=NORMAL</td>
+<td>见 <code>src/main/database.ts</code></td>
+</tr>
+<tr>
+<td>数据验证</td>
+<td>Zod</td>
+<td>用于 IPC 策略层的输入验证</td>
+</tr>
+<tr>
+<td>许可证</td>
+<td>Ed25519 签名</td>
+<td>三梯级（standard/enterprise/flagship），12+ 功能标志</td>
+</tr>
+<tr>
+<td>加密存储</td>
+<td>Electron safeStorage</td>
+<td>AES-256-GCM + Ed25519</td>
+</tr>
+<tr>
+<td>日志</td>
+<td>自研 logger</td>
+<td><code>src/main/logger.ts</code>，支持模块级日志</td>
+</tr>
+<tr>
+<td>告警看门狗</td>
+<td>内置 watchdog</td>
+<td>ML 进程守护、父进程存活检测、指数退避重启</td>
+</tr>
+</tbody>
+</table>
+<h3 id="33-ml">3.3 ML 服务技术栈<a class="headerlink" href="#33-ml" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>技术选型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>运行环境</td>
+<td>Python 3.x</td>
+<td>开发模式通过 <code>.venv</code>，生产模式打包为 exe</td>
+</tr>
+<tr>
+<td>HTTP 服务</td>
+<td>ThreadingHTTPServer</td>
+<td>端口 17765，仅监听 127.0.0.1</td>
+</tr>
+<tr>
+<td>核心模型</td>
+<td>XGBoost</td>
+<td>多目标回归训练器</td>
+</tr>
+<tr>
+<td>可解释性</td>
+<td>SHAP</td>
+<td>特征重要性分析</td>
+</tr>
+<tr>
+<td>异常检测</td>
+<td>IsolationForest + MSPC (T²/SPE)</td>
+<td>见 <code>ml/engines/ood.py</code></td>
+</tr>
+<tr>
+<td>因果分析</td>
+<td>PC 算法 + Fisher-Z</td>
+<td>见 <code>ml/engines/dag.py</code></td>
+</tr>
+<tr>
+<td>概率推理</td>
+<td>BBN（贝叶斯信念网络）</td>
+<td>Laplace 平滑 CPT 更新（<code>ml/engines/bbn.py</code>）</td>
+</tr>
+<tr>
+<td>优化算法</td>
+<td>DE（差分进化）+ Pareto 前沿</td>
+<td>反向推理（<code>ml/engines/reverse.py</code>）</td>
+</tr>
+<tr>
+<td>实验设计</td>
+<td>GPBO（高斯过程贝叶斯优化）</td>
+<td>LHS 初始化 + GP/EI 采集（<code>ml/engines/gpbo.py</code>）</td>
+</tr>
+<tr>
+<td>符号回归</td>
+<td>SINDy</td>
+<td>工艺机理方程稀疏辨识（<code>ml/engines/sindy.py</code>）</td>
+</tr>
+<tr>
+<td>知识检索</td>
+<td>bge-m3 + TF-IDF</td>
+<td>RAG 检索增强（<code>ml/engines/rag.py</code>）</td>
+</tr>
+<tr>
+<td>漂移检测</td>
+<td>ADWIN</td>
+<td>概念漂移自适应检测（<code>ml/engines/drift.py</code>）</td>
+</tr>
+<tr>
+<td>相似检索</td>
+<td>MASS + FFT</td>
+<td>序列相似度匹配（<code>ml/engines/mass.py</code>）</td>
+</tr>
+<tr>
+<td>鉴权方式</td>
+<td>X-ML-Token 环境变量注入</td>
+<td>本地鉴权，空字符串表示开发模式</td>
+</tr>
+</tbody>
+</table>
+<p><strong>【代码确认】</strong><code>ml/server.py</code> 当前有 29 个 POST 路由分支和 3 个 GET 路由分支（<code>/health</code>、<code>/train_status</code>、<code>/rag/status</code>；其中 <code>/health</code>、<code>/train_status</code> 同时提供 POST/GET 入口），覆盖 <code>/predict</code>、<code>/train</code>、<code>/train_from_excel</code>、<code>/reverse_infer</code>、<code>/reverse_infer_submit</code>、<code>/reverse_infer_status</code>、<code>/reverse_infer_cancel</code>、<code>/dag_analysis</code>、<code>/update_bbn</code>、<code>/rag/embed</code>、<code>/rag/retrieve</code>、<code>/rag/rebuild</code>、<code>/suggest_sampling</code>、<code>/discover_correlations</code>、<code>/drift_status</code>、<code>/similar_episodes</code>、<code>/prop_lookup</code>、<code>/ocr_extract</code>、<code>/parse_historian_xlsx</code>、<code>/parse_lab_xlsx</code>、<code>/validate_excel</code>、<code>/export_template</code>、<code>/set_schema</code>、<code>/training_versions</code>、<code>/get_version_snapshot</code>、<code>/clear_data</code>、<code>/cluster_info</code> 等能力。</p>
+<h3 id="34">3.4 构建与交付<a class="headerlink" href="#34" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>技术选型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>编译</td>
+<td><code>tsc</code></td>
+<td>TypeScript → <code>dist/</code></td>
+</tr>
+<tr>
+<td>打包</td>
+<td>electron-builder</td>
+<td>NSIS 安装器，仅 Windows x64</td>
+</tr>
+<tr>
+<td>asar</td>
+<td>true</td>
+<td>源码打包为 asar 归档</td>
+</tr>
+<tr>
+<td>extraResources</td>
+<td>ml_server/、ml_models/、industry-packs（.cgpack）、auto-config.json</td>
+<td>随包资源</td>
+</tr>
+<tr>
+<td>许可证工具</td>
+<td>pkg 打包为 node18-win-x64 exe</td>
+<td>离线许可证生成与校验</td>
+</tr>
+<tr>
+<td>测试框架</td>
+<td>自研 Electron Test Runner + Electron UI 冒烟</td>
+<td><code>test/</code> 当前 87 个 JavaScript 文件；V5.8 状态源记录主门禁 883/0/17，UI 冒烟 0 失败</td>
+</tr>
+</tbody>
+</table>
+<p><strong>【代码确认】</strong>electron-builder 配置见于 <code>package.json</code> 的 <code>"build"</code> 字段与 <code>release/builder-effective-config.yaml</code>。目标平台确认为 Windows x64 NSIS 安装器。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="4">4. 目录结构说明<a class="headerlink" href="#4" title="Permanent link">&para;</a></h2>
+<h3 id="41">4.1 整体目录布局<a class="headerlink" href="#41" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="n">CogniPlant</span><span class="o">/</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">src</span><span class="o">/</span><span class="w">                          </span><span class="c1"># 源代码（TypeScript + JavaScript）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">main</span><span class="o">/</span><span class="w">                     </span><span class="c1"># Electron 主进程（65 个 TypeScript 文件）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">index</span><span class="o">.</span><span class="n">ts</span><span class="w">              </span><span class="c1"># 应用入口：窗口创建、生命周期、单实例锁</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="nb">preload</span><span class="o">.</span><span class="n">ts</span><span class="w">            </span><span class="c1"># contextBridge API 暴露层（604 个方法入口、70 个顶层命名空间）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">bootstrap</span><span class="o">.</span><span class="n">ts</span><span class="w">          </span><span class="c1"># 启动流程：DB 初始化、ML 服务启动、看门狗、自动备份</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">database</span><span class="o">.</span><span class="n">ts</span><span class="w">           </span><span class="c1"># 数据库连接实例、WAL 配置、schema 创建调度</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">db</span><span class="o">-</span><span class="n">schema</span><span class="o">.</span><span class="n">ts</span><span class="w">          </span><span class="c1"># 核心 CREATE TABLE DDL 集合</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">db</span><span class="o">-</span><span class="n">migrations</span><span class="o">.</span><span class="n">ts</span><span class="w">      </span><span class="c1"># 版本化迁移注册表（当前 v1-v41）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">db</span><span class="o">-</span><span class="n">seeds</span><span class="o">-</span><span class="n">platform</span><span class="o">.</span><span class="n">ts</span><span class="w">  </span><span class="c1"># 平台基准数据种子（物质安全性质、单位转换等）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">db</span><span class="o">-</span><span class="n">seeds</span><span class="o">-</span><span class="n">mechanism</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># 机理关联种子数据</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">db</span><span class="o">-</span><span class="n">seeds</span><span class="o">-</span><span class="n">demo</span><span class="o">.</span><span class="n">ts</span><span class="w">      </span><span class="c1"># 演示数据种子（针状焦经济/工况）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ipc</span><span class="o">/</span><span class="w">                  </span><span class="c1"># IPC 处理器模块集（~42 模块）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ipc</span><span class="o">-</span><span class="n">context</span><span class="o">.</span><span class="n">ts</span><span class="w">        </span><span class="c1"># 共享 IPC 上下文（认证状态、主窗口引用）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ipc</span><span class="o">-</span><span class="n">auth</span><span class="o">-</span><span class="n">gate</span><span class="o">.</span><span class="n">ts</span><span class="w">      </span><span class="c1"># 全局认证闸门（纵深防御 P0）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ipc</span><span class="o">-</span><span class="n">capabilities</span><span class="o">.</span><span class="n">ts</span><span class="w">   </span><span class="c1"># Capability Token 管理器（44 高危操作）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ipc</span><span class="o">-</span><span class="n">policy</span><span class="o">.</span><span class="n">ts</span><span class="w">         </span><span class="c1"># 统一策略 + Zod 验证入口（executePolicy）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ipc</span><span class="o">-</span><span class="n">result</span><span class="o">.</span><span class="n">ts</span><span class="w">         </span><span class="c1"># IpcResult&lt;T&gt; 可辨识联合类型</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">sandbox</span><span class="o">-</span><span class="n">mode</span><span class="o">.</span><span class="n">ts</span><span class="w">       </span><span class="c1"># 训练沙箱模式（userData 级隔离）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">entity</span><span class="o">-</span><span class="n">access</span><span class="o">-</span><span class="n">guard</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># 实体级访问守卫（19 实体类型）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="n">logger</span><span class="o">.</span><span class="n">ts</span><span class="w">             </span><span class="c1"># 模块级日志工厂</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">services</span><span class="o">/</span><span class="w">                 </span><span class="c1"># 业务服务模块（~85 模块）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ml</span><span class="o">-</span><span class="n">bridge</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">        </span><span class="c1"># ML 桥接：predict / predictEphemeral / reverseInfer</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">task</span><span class="o">-</span><span class="n">context</span><span class="o">-</span><span class="n">builder</span><span class="o">.</span><span class="n">ts</span><span class="w">     </span><span class="c1"># 图驱动六层数据包构建器</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">desensitization</span><span class="o">-</span><span class="n">pipeline</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># P0-P3 四级脱敏 + restore()</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">external</span><span class="o">-</span><span class="n">model</span><span class="o">-</span><span class="n">call</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># 外发 LLM 调用 + 脱敏 + DP 预算</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">rule</span><span class="o">-</span><span class="n">engine</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">     </span><span class="c1"># 两阶段约束检查引擎</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">economic</span><span class="o">-</span><span class="n">calc</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">   </span><span class="c1"># 经济计算引擎（A1 绝对经济模型）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">scaleup</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">         </span><span class="c1"># 放大推演（TS 编排、零新 Python 端点）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">doe</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">             </span><span class="c1"># DOE 贝叶斯优化</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">hazop</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">           </span><span class="c1"># HAZOP 辅助分析（选装置区→节点×参数×引导词矩阵）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">moc</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">             </span><span class="c1"># 变更管理 MOC</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">experiment</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">      </span><span class="c1"># ELN 实验记录</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">training</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">        </span><span class="c1"># 沙箱训练</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">industry</span><span class="o">-</span><span class="n">pack</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">   </span><span class="c1"># .cgpack 序列化/SHA256 校验</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">workflow</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">        </span><span class="c1"># 通用工作流引擎</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">expression</span><span class="o">-</span><span class="n">rule</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># 表达式规则解析与评估</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">golden</span><span class="o">-</span><span class="n">batch</span><span class="o">-</span><span class="n">comparison</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># 黄金批次对照</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">graph</span><span class="o">-</span><span class="n">rag</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">       </span><span class="c1"># 图增强 RAG 检索</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">model</span><span class="o">-</span><span class="n">config</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">    </span><span class="c1"># 外部模型配置管理</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">backup</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">          </span><span class="c1"># 加密备份/恢复服务</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">license</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w">         </span><span class="c1"># Ed25519 许可证校验</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">historian</span><span class="o">-</span><span class="n">import</span><span class="o">-</span><span class="n">service</span><span class="o">.</span><span class="n">ts</span><span class="w"> </span><span class="c1"># 历史数据离线导入</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="o">...</span><span class="err">（</span><span class="o">~</span><span class="mi">70</span><span class="w"> </span><span class="err">余项）</span><span class="w">            </span><span class="c1"># 见下文完整列表</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">repositories</span><span class="o">/</span><span class="w">             </span><span class="c1"># 数据仓库模块（21 模块）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">task</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">graph</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">rule</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">audit</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">recommendation</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">user</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">settings</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">process</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">routing</span><span class="o">-</span><span class="n">policy</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">industrial</span><span class="o">-</span><span class="n">limits</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">cycle</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">event</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">prompt</span><span class="o">-</span><span class="n">template</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">local</span><span class="o">-</span><span class="n">knowledge</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">golden</span><span class="o">-</span><span class="n">batch</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">distillation</span><span class="o">-</span><span class="n">corpus</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">desens</span><span class="o">-</span><span class="n">uuid</span><span class="o">-</span><span class="n">map</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ai</span><span class="o">-</span><span class="n">inference</span><span class="o">-</span><span class="n">lineage</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">outbound</span><span class="o">-</span><span class="n">security</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">dimension</span><span class="o">-</span><span class="n">registry</span><span class="o">-</span><span class="n">repository</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="n">index</span><span class="o">.</span><span class="n">ts</span>
+<span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="n">renderer</span><span class="o">/</span><span class="w">                 </span><span class="c1"># 渲染进程（Vanilla JS SPA）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">index</span><span class="o">.</span><span class="n">html</span><span class="w">            </span><span class="c1"># 入口 HTML（侧边栏导航 + 认证遮罩）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">app</span><span class="o">.</span><span class="n">js</span><span class="w">                </span><span class="c1"># 核心路由/认证/主题/工具函数（3053 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">styles</span><span class="o">.</span><span class="n">css</span><span class="w">            </span><span class="c1"># 全局样式 + 设计令牌 + 3 主题（5585 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">i18n</span><span class="o">.</span><span class="n">js</span><span class="w">               </span><span class="c1"># 国际化运行时（gettext 模式）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">eventBus</span><span class="o">.</span><span class="n">js</span><span class="w">           </span><span class="c1"># 发布/订阅事件总线</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">store</span><span class="o">.</span><span class="n">js</span><span class="w">              </span><span class="c1"># 全局 KV 状态存储</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">ui</span><span class="o">-</span><span class="n">icons</span><span class="o">.</span><span class="n">js</span><span class="w">           </span><span class="c1"># 60+ SVG 图标</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">ui</span><span class="o">-</span><span class="n">components</span><span class="o">.</span><span class="n">js</span><span class="w">      </span><span class="c1"># UI 组件工厂（gwPanel、gwDataTable 等）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">feature</span><span class="o">-</span><span class="n">page</span><span class="o">-</span><span class="n">modules</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># API/State/View 三层分离模式入口</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">expr</span><span class="o">-</span><span class="n">free</span><span class="o">-</span><span class="n">text</span><span class="o">-</span><span class="n">parser</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 表达式规则自由文本解析器</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">locales</span><span class="o">/</span><span class="n">en</span><span class="o">.</span><span class="n">js</span><span class="w">         </span><span class="c1"># 英文词库（7837 行，5000+ 条目）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">├──</span><span class="w"> </span><span class="n">pages</span><span class="o">/</span><span class="w">                </span><span class="c1"># 功能页面（~73 文件）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">dashboard</span><span class="o">.</span><span class="n">js</span><span class="w">       </span><span class="c1"># 驾驶舱（1038 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">task</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">     </span><span class="c1"># 分析任务中心（2114 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">decision</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 决策分析中心（2113 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">feedback</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 反馈结果中心（287 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">economics</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 经济效益推演中心（2031 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">scaleup</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">  </span><span class="c1"># 研发放大推演中心（2342 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">doe</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">      </span><span class="c1"># 实验设计中心（1049 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">safety</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">   </span><span class="c1"># 安全合规中心（763 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">rules</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">    </span><span class="c1"># 规则与约束中心（1473 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">experience</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 专家经验中心（348 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">case</span><span class="o">-</span><span class="n">review</span><span class="o">.</span><span class="n">js</span><span class="w">     </span><span class="c1"># 案例复盘中心（691 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">process</span><span class="o">-</span><span class="n">graph</span><span class="o">.</span><span class="n">js</span><span class="w">   </span><span class="c1"># 工艺组态中心（6287 行，最大）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">task</span><span class="o">-</span><span class="n">data</span><span class="o">-</span><span class="n">editor</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 任务数据编辑（4463 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">ml</span><span class="o">-</span><span class="n">monitor</span><span class="o">.</span><span class="n">js</span><span class="w">      </span><span class="c1"># ML 服务监控中心（4873 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">audit</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">    </span><span class="c1"># 保密与审计中心（2601 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">data</span><span class="o">-</span><span class="n">gateway</span><span class="o">.</span><span class="n">js</span><span class="w">    </span><span class="c1"># 数据导入中心（2431 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">settings</span><span class="o">.</span><span class="n">js</span><span class="w">        </span><span class="c1"># 系统设置（1519 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">training</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 沙盘培训中心（304 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">prompt</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">   </span><span class="c1"># 提示词中心（504 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">backup</span><span class="o">.</span><span class="n">js</span><span class="w">          </span><span class="c1"># 数据备份中心（666 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">license</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w">  </span><span class="c1"># 许可证管理（423 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">attention</span><span class="o">-</span><span class="n">center</span><span class="o">.</span><span class="n">js</span><span class="w"> </span><span class="c1"># 分析发现汇聚（251 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">context</span><span class="o">-</span><span class="n">view</span><span class="o">.</span><span class="n">js</span><span class="w">    </span><span class="c1"># 上下文数据预览（212 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="n">page</span><span class="o">-</span><span class="n">recycle</span><span class="o">-</span><span class="n">bin</span><span class="o">.</span><span class="n">js</span><span class="w">     </span><span class="c1"># 任务回收站（120 行）</span>
+<span class="err">│</span><span class="w">       </span><span class="err">└──</span><span class="w"> </span><span class="n">assets</span><span class="o">/</span><span class="w">               </span><span class="c1"># 静态资源</span>
+<span class="err">│</span><span class="w">           </span><span class="err">└──</span><span class="w"> </span><span class="n">fonts</span><span class="o">/</span><span class="w">            </span><span class="c1"># Inter、JetBrainsMono 字体</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">ml</span><span class="o">/</span><span class="w">                           </span><span class="c1"># Python ML 服务</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">server</span><span class="o">.</span><span class="n">py</span><span class="w">                 </span><span class="c1"># HTTP 服务主入口（29 POST + 3 GET 路由分支）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">baselines</span><span class="o">.</span><span class="n">py</span><span class="w">              </span><span class="c1"># 灰箱物理基线（OLS）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">engines</span><span class="o">/</span><span class="w">                  </span><span class="c1"># ML 引擎集</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">training</span><span class="o">.</span><span class="n">py</span><span class="w">           </span><span class="c1"># XGBoost 多目标训练器（141K，最大）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">predict</span><span class="o">.</span><span class="n">py</span><span class="w">            </span><span class="c1"># 推理 + OOD + SHAP + MSPC</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">reverse</span><span class="o">.</span><span class="n">py</span><span class="w">            </span><span class="c1"># DE/Pareto 反向推理（异步）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">ood</span><span class="o">.</span><span class="n">py</span><span class="w">                </span><span class="c1"># MSPC T²/SPE 偏离度检测</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">gpbo</span><span class="o">.</span><span class="n">py</span><span class="w">               </span><span class="c1"># LHS + GP/EI 主动采样</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">sindy</span><span class="o">.</span><span class="n">py</span><span class="w">              </span><span class="c1"># SINDy 符号回归</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">mass</span><span class="o">.</span><span class="n">py</span><span class="w">               </span><span class="c1"># MASS 相似序列搜索（FFT）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">dag</span><span class="o">.</span><span class="n">py</span><span class="w">                </span><span class="c1"># PC 算法 + Fisher-Z 因果发现</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">bbn</span><span class="o">.</span><span class="n">py</span><span class="w">                </span><span class="c1"># BBN CPT Laplace 更新</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">rag</span><span class="o">.</span><span class="n">py</span><span class="w">                </span><span class="c1"># bge-m3 + TF-IDF 知识检索</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">drift</span><span class="o">.</span><span class="n">py</span><span class="w">              </span><span class="c1"># ADWIN 概念漂移检测</span>
+<span class="err">│</span><span class="w">   </span><span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="n">common</span><span class="o">.</span><span class="n">py</span><span class="w">             </span><span class="c1"># 共享工具函数</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">models</span><span class="o">/</span><span class="w">                   </span><span class="c1"># 按工艺存储的模型工件</span>
+<span class="err">│</span><span class="w">   </span><span class="err">├──</span><span class="w"> </span><span class="n">tests</span><span class="o">/</span><span class="w">                    </span><span class="c1"># Python 单元测试（3 文件）</span>
+<span class="err">│</span><span class="w">   </span><span class="err">└──</span><span class="w"> </span><span class="o">.</span><span class="n">venv</span><span class="o">/</span><span class="w">                    </span><span class="c1"># Python 虚拟环境（开发模式）</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">test</span><span class="o">/</span><span class="w">                         </span><span class="c1"># Electron 测试套件（当前 87 个 JS 文件）</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">docs</span><span class="o">/</span><span class="w">                         </span><span class="c1"># 项目文档</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">release</span><span class="o">/</span><span class="w">                      </span><span class="c1"># electron-builder 输出目录</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">resources</span><span class="o">/</span><span class="w">                    </span><span class="c1"># 自动配置 + 19 个预置 .cgpack 行业包</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">scripts</span><span class="o">/</span><span class="w">                      </span><span class="c1"># 构建/配置/工具脚本</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">CdpGateway</span><span class="o">/</span><span class="w">                   </span><span class="c1"># CDP 网关子项目</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">tools</span><span class="o">/</span><span class="w">                        </span><span class="c1"># Python 工具集</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">package</span><span class="o">.</span><span class="n">json</span><span class="w">                  </span><span class="c1"># npm 包定义（version: 1.1.5）</span>
+<span class="err">└──</span><span class="w"> </span><span class="n">tsconfig</span><span class="o">.</span><span class="n">json</span><span class="w">                 </span><span class="c1"># TypeScript 编译配置（strict: true）</span>
+</code></pre></div>
+
+<h3 id="42">4.2 文件规模统计<a class="headerlink" href="#42" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>文件数</th>
+<th>代码行数（约）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主进程（src/main/）</td>
+<td>65 个 TS</td>
+<td>~20,000 非空行</td>
+</tr>
+<tr>
+<td>服务层（src/services/）</td>
+<td>88 个 TS</td>
+<td>~33,600 非空行</td>
+</tr>
+<tr>
+<td>仓库层（src/repositories/）</td>
+<td>21 个 TS</td>
+<td>~6,400 非空行</td>
+</tr>
+<tr>
+<td>渲染进程（src/renderer/）</td>
+<td>54 个 JS</td>
+<td>~50,500 非空行</td>
+</tr>
+<tr>
+<td>ML 服务（ml/）</td>
+<td>18 个 Python</td>
+<td>~5,300 非空行（排除构建目录/虚拟环境）</td>
+</tr>
+<tr>
+<td>测试（test/）</td>
+<td>87 个 JS</td>
+<td>~19,800 非空行</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>行数只用于说明代码规模，不作为长期稳定契约；本书的稳定锚点为文件、函数、IPC 通道、表名和迁移版本。</p>
+</blockquote>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="5">5. 核心模块架构<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
+<h3 id="51-task-center">5.1 分析任务中心（Task Center）<a class="headerlink" href="#51-task-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：任务全生命周期管理（草稿 → 待审核 → 调用中 → 待离线结果 → 已生成 → 分析失败）</p>
+<p><strong>源码位置</strong>：
+- IPC 处理器：<code>src/main/ipc/task.ts</code>
+- 服务层：<code>src/services/task-state-machine.ts</code>
+- 仓库层：<code>src/repositories/task-repository.ts</code>
+- 渲染页：<code>src/renderer/pages/page-task-center.js</code>（2114 行）</p>
+<p><strong>任务类型</strong>（代码确认于 <code>src/renderer/app.js:64-73</code>）：
+- <code>target_achievement</code> 目标达成
+- <code>current_optimization</code> 当前优化
+- <code>raw_material_reverse</code> 原料反推
+- <code>process_reverse</code> 工艺反推
+- <code>review_diagnosis</code> 复盘诊断
+- <code>profit_max</code> 利润最大化
+- <code>energy_min</code> 能耗最小化
+- <code>cost_min</code> 成本最低化</p>
+<p><strong>状态机</strong>：由 <code>src/services/task-state-machine.ts</code> 实现，含幂等键（idempotency_key）保护与期望状态检查。</p>
+<h3 id="52-decision-center">5.2 决策分析中心（Decision Center）<a class="headerlink" href="#52-decision-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：AI 建议的人工二次审批、专家拒止与结构化反馈</p>
+<p><strong>源码位置</strong>：
+- 核心服务：<code>src/services/external-model-call-service.ts</code>（外发模型调用整理）
+- 决策工作流：<code>src/services/recommendation-decision-workflow-service.ts</code>
+- 建议验证：<code>src/services/recommendation-verifier.ts</code>
+- 渲染页：<code>src/renderer/pages/page-decision-center.js</code>（2113 行）</p>
+<p><strong>决策证据契约</strong>（代码确认于 <code>src/services/external-model-call-service.ts:53-61</code>）：</p>
+<div class="highlight"><pre><span></span><code><span class="kd">interface</span><span class="w"> </span><span class="nx">DecisionEvidenceStatus</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">state</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;complete&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;degraded&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;blocked&#39;</span><span class="p">;</span>
+<span class="w">  </span><span class="nx">source_mode</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;online_local&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;online_cloud&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;hybrid&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;offline_import&#39;</span><span class="p">;</span>
+<span class="w">  </span><span class="nx">ml_status</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;passed&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;failed&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;skipped&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;unavailable&#39;</span><span class="p">;</span>
+<span class="w">  </span><span class="nx">rule_status</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;passed&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;violated&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;failed&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;skipped&#39;</span><span class="p">;</span>
+<span class="w">  </span><span class="nx">verifier_status</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;passed&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;failed&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;skipped&#39;</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>专家拒止流程</strong>（代码确认于 <code>src/services/recommendation-decision-workflow-service.ts</code>）：结构化标签 Drawer → BBN CPT 增量更新（<code>ml/engines/bbn.py</code>）→ 反馈闭环。</p>
+<h3 id="53-economics-center">5.3 经济效益推演中心（Economics Center）<a class="headerlink" href="#53-economics-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：价格账套管理、成本/收入/毛利核算、What-if 推演</p>
+<p><strong>源码位置</strong>：
+- 核心引擎：<code>src/services/economic-calc-service.ts</code>
+- 经济优化：<code>src/services/econ-optimizer-service.ts</code>
+- 碳核算：<code>src/services/carbon-accounting-service.ts</code>
+- What-if 推演：<code>src/services/whatif-service.ts</code>
+- IPC 处理器：<code>src/main/ipc/economics.ts</code>、<code>src/main/ipc/econ.ts</code>
+- 渲染页：<code>src/renderer/pages/page-economics-center.js</code>（2031 行）</p>
+<p><strong>A1 绝对经济模型</strong>（代码确认于 <code>src/services/economic-calc-service.ts:40-54</code>）：</p>
+<div class="highlight"><pre><span></span><code><span class="kd">interface</span><span class="w"> </span><span class="nx">EconCalcResult</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s1">&#39;complete&#39;</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="s1">&#39;draft_incomplete&#39;</span><span class="p">;</span>
+<span class="w">  </span><span class="nx">raw_cost</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">;</span><span class="w">      </span><span class="c1">// 原料成本</span>
+<span class="w">  </span><span class="nx">energy_cost</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">;</span><span class="w">   </span><span class="c1">// 能耗成本</span>
+<span class="w">  </span><span class="nx">product_revenue</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">;</span><span class="w"> </span><span class="c1">// 产品收入</span>
+<span class="w">  </span><span class="nx">gross_margin</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">;</span><span class="w">   </span><span class="c1">// 毛利</span>
+<span class="w">  </span><span class="nx">raw_lines</span><span class="o">:</span><span class="w"> </span><span class="kt">CostLine</span><span class="p">[];</span>
+<span class="w">  </span><span class="nx">energy_lines</span><span class="o">:</span><span class="w"> </span><span class="kt">EnergyCostLine</span><span class="p">[];</span>
+<span class="w">  </span><span class="nx">product_lines</span><span class="o">:</span><span class="w"> </span><span class="kt">CostLine</span><span class="p">[];</span>
+<span class="w">  </span><span class="c1">// ...</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><strong>安全红线</strong>（代码确认于 <code>src/services/economic-calc-service.ts:8-9</code>）：<code>econ_prices.unit_price</code> 与一切派生成本/毛利属 C 级商业机密，永不出境——结果只通过 <code>econ:*</code> 只读 IPC 到前端本地展示，绝不写入六层包/外发链路。</p>
+<h3 id="54-scale-up-center">5.4 研发放大推演中心（Scale-up Center）<a class="headerlink" href="#54-scale-up-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：小试→中试→生产放大推演，不确定性量化</p>
+<p><strong>源码位置</strong>：
+- 核心引擎：<code>src/services/scaleup-service.ts</code>
+- IPC 处理器：<code>src/main/ipc/scaleup.ts</code>
+- 业务编码：<code>src/services/business-code-service.ts</code>
+- 渲染页：<code>src/renderer/pages/page-scaleup-center.js</code>（2342 行）</p>
+<p><strong>TS 编排路线</strong>（代码确认于 <code>src/services/scaleup-service.ts:1-3</code>）：零新 Python 端点，用 from_level 工艺已训模型做 predictEphemeral（不落库），不确定性放大在 TS 侧：<code>ci_width = base_width × (1 + k·ln(scale_ratio))</code>。</p>
+<p><strong>红线</strong>（代码确认于 <code>src/services/scaleup-service.ts:8-11</code>）：任何放大预测强制输出置信区间 + OOD 警示，禁止点估计当真值。</p>
+<h3 id="55-doe-center">5.5 实验设计中心（DOE Center）<a class="headerlink" href="#55-doe-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：贝叶斯优化驱动的实验设计，收敛跟踪</p>
+<p><strong>源码位置</strong>：
+- 核心引擎：<code>src/services/doe-service.ts</code>
+- GPBO 引擎：<code>ml/engines/gpbo.py</code>（LHS 初始化 + GP/EI 采集）
+- IPC 处理器：<code>src/main/ipc/doe.ts</code>
+- 渲染页：<code>src/renderer/pages/page-doe-center.js</code>（1049 行）</p>
+<p><strong>采集策略</strong>（代码确认于 <code>src/services/doe-service.ts:8</code>）：<code>ei</code>（期望改进）、<code>explore</code>（探索）、<code>auto</code>（自动——GPBO 引擎自主选择）。</p>
+<h3 id="56-safety-center">5.6 安全合规中心（Safety Center）<a class="headerlink" href="#56-safety-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：HAZOP 辅助分析、变更管理 MOC、合规底稿</p>
+<p><strong>源码位置</strong>：
+- HAZOP 服务：<code>src/services/hazop-service.ts</code>
+- MOC 服务：<code>src/services/moc-service.ts</code>
+- 合规报告：<code>src/services/compliance-report-service.ts</code>
+- IPC 处理器：<code>src/main/ipc/hazop.ts</code>、<code>src/main/ipc/moc.ts</code>
+- 渲染页：<code>src/renderer/pages/page-safety-center.js</code>（763 行）</p>
+<p><strong>HAZOP 分析流程</strong>（代码确认于 <code>src/services/hazop-service.ts:7-10</code>）：选装置区 → 按图谱/规则自动生成 HAZOP 底稿（节点×参数×引导词矩阵）→ 预填设计参数/介质危险/保护措施 → 专家补偏差后果与建议 → 导出报告。分析结论以专家评审会为准，本服务只做辅助生成。</p>
+<p><strong>引导词</strong>（代码确认于 <code>src/services/hazop-service.ts:60</code>）：<code>no</code>、<code>more</code>、<code>less</code>、<code>as well as</code>、<code>part of</code>、<code>reverse</code>、<code>other than</code>（7 个标准 HAZOP 引导词）。</p>
+<h3 id="57-cognigraph">5.7 工艺组态中心（CogniGraph）<a class="headerlink" href="#57-cognigraph" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：拓扑图谱编辑、P&amp;ID 可视化、GraphRAG 检索</p>
+<p><strong>源码位置</strong>：
+- 图仓库：<code>src/repositories/graph-repository.ts</code>
+- 图 RAG 服务：<code>src/services/graph-rag-service.ts</code>
+- IPC 处理器：<code>src/main/ipc/graph.ts</code>
+- 渲染页：<code>src/renderer/pages/page-process-graph.js</code>（6287 行，最大单文件）
+- 节点类型：<code>src/renderer/pages/pg-node-types.js</code>（200 行）
+- P&amp;ID 符号：<code>src/renderer/pages/pid-symbols.js</code>（501 行）</p>
+<p><strong>设计纪律</strong>：
+- <strong>field_code 全局唯一</strong>：代码确认于 <code>src/main/db-migrations.ts:48-59</code>（migration v3），一字段仅绑一节点，跨工艺同名由 <code>pc__</code> 命名空间前缀解决
+- <strong>字段元数据解耦</strong>：节点属性与字段字典分离
+- <strong>UI 一致性</strong>：通过 CSS 变量驱动
+- <strong>Capability Token</strong>：图谱高危写入需 <code>graph.edit</code> 会话 token（8 小时会话级）</p>
+<p><strong>可视化</strong>：使用 AntV X6 v2.x UMD，支持物料流边、能量边、信号边分类，流向动画通过 rAF 直接驱动 strokeDashoffset（不依赖 CSS keyframe，绕过 Windows 动画设置限制）。</p>
+<h3 id="58-audit-center">5.8 保密与审计中心（Audit Center）<a class="headerlink" href="#58-audit-center" title="Permanent link">&para;</a></h3>
+<p><strong>职责</strong>：脱敏策略管理、字段分级管控、审计日志查询</p>
+<p><strong>源码位置</strong>：
+- 脱敏管道：<code>src/services/desensitization-pipeline.ts</code>
+- 脱敏服务：<code>src/services/desensitization-service.ts</code>
+- 审计 PDF：<code>src/services/audit-pdf-service.ts</code>
+- IPC 处理器：<code>src/main/ipc/audit.ts</code>
+- 渲染页：<code>src/renderer/pages/page-audit-center.js</code>（2601 行）</p>
+<p><strong>四级脱敏策略</strong>（代码确认于 <code>src/services/desensitization-pipeline.ts:26-37</code>）：
+- <strong>P0 阻断</strong>：C 类（external_send_allowed=0）字段强制外发阻断
+- <strong>P1 扰动</strong>：仿射变换（Affine Transform），包含比例/偏移参数，可逆
+- <strong>P2 裁剪</strong>：HMAC 稳定伪名替换
+- <strong>P3 放行</strong>：不处理</p>
+<p><strong>层级匹配</strong>（代码确认）：5 级分层规则映射——fieldExact（category:fieldCode）→ standardType → sensitivity → categoryDefault → systemDefault。</p>
+<p><strong>HMAC 密钥管理</strong>（代码确认于 <code>desensitization-pipeline.ts:70-81</code>）：首次生成后持久化至 <code>app_settings.desens_hmac_key</code>（base64 编码），后续重启复用同一密钥，保证脱敏一致性。</p>
+<h3 id="59">5.9 其他核心模块<a class="headerlink" href="#59" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>核心服务</th>
+<th>IPC 命名空间</th>
+<th>渲染页面（行数）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>专家经验中心</td>
+<td>-</td>
+<td>-</td>
+<td>page-experience-center.js (348)</td>
+</tr>
+<tr>
+<td>案例复盘中心</td>
+<td>-</td>
+<td>-</td>
+<td>page-case-review.js (691)</td>
+</tr>
+<tr>
+<td>反馈结果中心</td>
+<td>execution-feedback-workflow-service.ts</td>
+<td>-</td>
+<td>page-feedback-center.js (287)</td>
+</tr>
+<tr>
+<td>提示词中心</td>
+<td>prompt-management-service.ts, prompt-rendering-service.ts</td>
+<td>prompt:*</td>
+<td>page-prompt-center.js (504)</td>
+</tr>
+<tr>
+<td>数据导入中心</td>
+<td>historian-import-service.ts, ocr-match-service.ts, llm-extract-service.ts</td>
+<td>historian:*</td>
+<td>page-data-gateway.js (2431)</td>
+</tr>
+<tr>
+<td>ML 监控中心</td>
+<td>ml-bridge-service.ts, trust-score-calibration-service.ts</td>
+<td>ml:*</td>
+<td>page-ml-monitor.js (4873)</td>
+</tr>
+<tr>
+<td>沙盘培训中心</td>
+<td>training-service.ts</td>
+<td>training:*</td>
+<td>page-training-center.js (304)</td>
+</tr>
+<tr>
+<td>任务回收站</td>
+<td>-</td>
+<td>task:*</td>
+<td>page-recycle-bin.js (120)</td>
+</tr>
+<tr>
+<td>系统设置</td>
+<td>-</td>
+<td>setting:*</td>
+<td>page-settings.js (1519)</td>
+</tr>
+<tr>
+<td>数据备份中心</td>
+<td>backup-service.ts</td>
+<td>backup:*</td>
+<td>page-backup.js (666)</td>
+</tr>
+<tr>
+<td>许可证管理</td>
+<td>license-service.ts</td>
+<td>license:*</td>
+<td>page-license-center.js (423)</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="6">6. 数据架构<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<h3 id="61">6.1 数据库概览<a class="headerlink" href="#61" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>属性</th>
+<th>配置</th>
+<th>源码位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎</td>
+<td>better-sqlite3（同步 API）</td>
+<td><code>src/main/database.ts</code></td>
+</tr>
+<tr>
+<td>主库路径</td>
+<td><code>&lt;userData&gt;/chemical-decision.db</code></td>
+<td><code>database.ts:34-37</code></td>
+</tr>
+<tr>
+<td>归档库路径</td>
+<td><code>&lt;userData&gt;/chemical-decision-archive.db</code></td>
+<td><code>database.ts:40-43</code></td>
+</tr>
+<tr>
+<td>日志模式</td>
+<td>WAL</td>
+<td><code>database.ts</code></td>
+</tr>
+<tr>
+<td>缓存</td>
+<td>cache_size=-64000 (64MB)</td>
+<td><code>database.ts</code></td>
+</tr>
+<tr>
+<td>同步模式</td>
+<td>NORMAL</td>
+<td><code>database.ts</code></td>
+</tr>
+<tr>
+<td>忙等超时</td>
+<td>busy_timeout=5000</td>
+<td><code>database.ts</code></td>
+</tr>
+<tr>
+<td>表数量</td>
+<td>主库 132 张业务表；归档库另 2 张业务表</td>
+<td>主库若计入 SQLite 内部 <code>sqlite_sequence</code>，<code>sqlite_master</code> 总数为 133</td>
+</tr>
+<tr>
+<td>迁移版本</td>
+<td>v1 基线 + v2-v41 版本化迁移</td>
+<td><code>db-migrations.ts</code></td>
+</tr>
+<tr>
+<td>外键约束</td>
+<td>启用（主库）；归档库不开启</td>
+<td><code>database.ts</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>【代码确认】</strong>WAL 模式配置见 <code>src/main/database.ts</code> 的 initDatabase 函数；归档库配置见 <code>getArchiveDatabase()</code> 函数（<code>database.ts:50-88</code>）。</p>
+<h3 id="62">6.2 核心表按业务域分类<a class="headerlink" href="#62" title="Permanent link">&para;</a></h3>
+<h4 id="_2">任务域<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>analysis_tasks</code> — 分析任务主表（task_code 唯一索引，含保密等级、外发权限、周期/过程关联）</li>
+<li><code>task_raw_materials</code> — 任务原料关联</li>
+<li><code>task_raw_material_metric_values</code> — 原料指标值（value_number/value_text）</li>
+<li><code>task_process_metric_values</code> — 过程指标值（actual_value 列）</li>
+<li><code>task_product_result_values</code> — 产品结果值（actual_value_number 列）</li>
+<li><code>task_process_events</code> — 任务关联工况事件</li>
+</ul>
+<p><strong>【重要注意】</strong>三张任务值表的取值列名各不相同（代码确认于 <code>src/services/economic-calc-service.ts:17-19</code>）：
+- <code>task_process_metric_values.actual_value</code>
+- <code>task_raw_material_metric_values.value_number</code>
+- <code>task_product_result_values.actual_value_number</code></p>
+<h4 id="_3">图谱域<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>cp_graph_nodes</code> — 工艺图谱节点</li>
+<li><code>cp_graph_edges</code> — 工艺图谱边（含 edge_type: material/energy/signal）</li>
+<li><code>cp_graph_node_metrics</code> — 节点指标（field_code 全局唯一约束，migration v3 添加唯一索引）</li>
+</ul>
+<h4 id="_4">规则域<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>constraint_rules</code> — 约束规则（硬约束/软约束，safe_range_min/max）</li>
+<li><code>expression_rules</code> — 跨字段表达式规则</li>
+<li><code>expert_experiences</code> — 专家经验知识条目</li>
+<li><code>industrial_limits</code> — 工业物理极值</li>
+</ul>
+<h4 id="ml">ML 域<a class="headerlink" href="#ml" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>ml_prediction_results</code> — ML 预测结果</li>
+<li><code>task_model_results</code> — 任务模型关联结果</li>
+<li><code>ml_model_registry</code> — 模型注册表（版本、状态、训练收据和性能指标）</li>
+<li><code>ml_model_cards</code> — 模型卡片（元数据、适用边界、验证证据）</li>
+</ul>
+<h4 id="_5">经济域<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>econ_calc_snapshots</code> — 经济核算快照（含 sha256 摘要）</li>
+<li><code>econ_items</code> — 经济核算项</li>
+<li><code>econ_price_books</code> — 价格账套</li>
+<li><code>econ_prices</code> — 单价数据（C 级机密）</li>
+<li><code>econ_field_links</code> — 字段-价格关联</li>
+</ul>
+<h4 id="_6">放大地域<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>scaleup_projects</code> — 放大项目</li>
+<li><code>scaleup_runs</code> — 放大推演运行（per-level）</li>
+<li><code>scaleup_levels</code> — 放大层级 (lab/pilot/prod)</li>
+</ul>
+<h4 id="doe">DOE 域<a class="headerlink" href="#doe" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>doe_campaigns</code> — DOE 战役</li>
+<li><code>doe_runs</code> — DOE 实验轮次</li>
+<li><code>doe_campaign_factors</code> — DOE 战役因子</li>
+<li><code>doe_campaign_constraints</code> — DOE 战役约束</li>
+</ul>
+<h4 id="_7">安全域<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>hazop_studies</code> — HAZOP 研究主表</li>
+<li><code>hazop_rows</code> — HAZOP 分析行（节点×参数×引导词）</li>
+<li><code>moc_requests</code> — 变更管理请求</li>
+<li><code>graph_snapshots</code> — 图谱快照（变更前后对比）</li>
+</ul>
+<h4 id="_8">审计域<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>audit_logs</code> — 审计日志（含 prev_hash / entry_hash SHA-256 链式哈希）</li>
+<li><code>desensitization_rules</code> — 脱敏规则</li>
+<li><code>field_classification</code> — 字段分类/分级</li>
+</ul>
+<h4 id="_9">知识域<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>distillation_corpus</code> — 蒸馏语料库（云端→本地知识迁移）</li>
+<li><code>local_knowledge_docs</code> — 本地知识文档</li>
+<li><code>prompt_templates</code> — 提示词模板</li>
+</ul>
+<h4 id="_10">系统域<a class="headerlink" href="#_10" title="Permanent link">&para;</a></h4>
+<ul>
+<li><code>users</code> — 系统用户</li>
+<li><code>app_settings</code> — 应用设置（KV 模式）</li>
+<li>许可证不存在独立 <code>license_*</code> 表；许可证 JSON 存于 <code>app_settings.license_file</code>，由 <code>license-service.ts</code> 完成 Ed25519 验签与机器指纹检查</li>
+</ul>
+<h3 id="63">6.3 数据流：六层上下文包<a class="headerlink" href="#63" title="Permanent link">&para;</a></h3>
+<p><strong>核心数据结构</strong>（代码确认于 <code>src/services/task-context-builder.ts</code>）：</p>
+<div class="highlight"><pre><span></span><code><span class="n">TaskContextPackage</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">task_summary</span><span class="w">           </span><span class="c1"># 任务概述（编号/名称/类型/目标/约束/保密等级）</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">layer1_static</span><span class="w">          </span><span class="c1"># 装置区（面积/约束/专家注记）</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">layer2_raw_material</span><span class="w">    </span><span class="c1"># 原料（类型/批次/供应商/进料约束 + 指标值）</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">layer3_process_dynamic</span><span class="w"> </span><span class="c1"># 过程动态数据（嵌套: areas→stages→units→metrics）</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">layer4_intermediate</span><span class="w">    </span><span class="c1"># 中间产物/工段产出</span>
+<span class="err">├──</span><span class="w"> </span><span class="n">layer5_product_quality</span><span class="w"> </span><span class="c1"># 产品产出（产量/质量指标/收率）</span>
+<span class="err">└──</span><span class="w"> </span><span class="n">layer6_constraint_boundary</span><span class="w"> </span><span class="c1"># 约束边界（工业极值/规则约束）</span>
+</code></pre></div>
+
+<p><strong>构建流程</strong>：图驱动——按 <code>cp_graph_nodes</code> / <code>cp_graph_edges</code> 的拓扑关系，用 WITH RECURSIVE CTE（BFS）遍历生成嵌套结构。</p>
+<h3 id="64">6.4 脱敏管道数据流<a class="headerlink" href="#64" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>原始六层包
+  → P0阻断检查（C类字段 → 直接阻塞外发）
+  → P1扰动（仿射变换 a·x + b，参数缓存可逆）
+  → P2裁剪（HMAC 稳定伪名替换 identity 字段）
+  → P3放行（pass-through）
+  → 输出脱敏上下文（可安全外发至 LLM 分析）
+  → 【LLM 处理完成】
+  → restore() 逆向还原（HMAC 逆查 + 仿射逆变换）
+  → 第二阶段规则检查（还原值违规检查）
+</code></pre></div>
+
+<p><strong>【代码确认】</strong>脱敏保真度评分（FidelityScore）计算 rank_score（Kendall τ）、ratio_score 和 trend_score 三个分量，见 <code>src/services/desensitization-pipeline.ts:46-57</code>。</p>
+<h3 id="65">6.5 审计日志哈希链<a class="headerlink" href="#65" title="Permanent link">&para;</a></h3>
+<p><strong>实现</strong>（代码确认于 <code>src/services/audit-pdf-service.ts</code> 与审计仓库）：
+- 每笔审计日志含 <code>prev_hash</code>（上一笔哈希）和 <code>entry_hash</code>（当前内容哈希）
+- <code>entry_hash = SHA-256(prev_hash + action_code + target_type + target_id + detail_json + timestamp)</code>
+- 形成不可篡改的单向哈希链
+- 归档库 <code>archived_audit_logs</code> 保留完整哈希链用于冷数据合规报告</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="7">7. 接口架构<a class="headerlink" href="#7" title="Permanent link">&para;</a></h2>
+<h3 id="71-contextbridge-api">7.1 contextBridge API 表面<a class="headerlink" href="#71-contextbridge-api" title="Permanent link">&para;</a></h3>
+<p><code>src/main/preload.ts</code> 通过 <code>contextBridge.exposeInMainWorld('api', {...})</code> 暴露 604 个 IPC 调用入口，分布在 70 个顶层命名空间下。<code>npm run ipc:contract</code> 同时确认主进程 601 个 handler、渲染端使用 501 个方法/845 处调用；103 个 preload 方法当前仅被报告为后端已暴露、渲染端未直接消费：</p>
+<table>
+<thead>
+<tr>
+<th>命名空间</th>
+<th>路由数量</th>
+<th>返回格式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>task:*</code></td>
+<td>~18</td>
+<td>原始对象/数组</td>
+<td>任务 CRUD + 状态流转 + 软归档/克隆</td>
+</tr>
+<tr>
+<td><code>process:*</code></td>
+<td>~35</td>
+<td>原始对象/数组</td>
+<td>原料/工段/装置/指标值/质检/目录</td>
+</tr>
+<tr>
+<td><code>ml:*</code></td>
+<td>~38</td>
+<td>原始对象/数组</td>
+<td>预测/训练/健康检查/反向推理/DAG/BBN/RAG/漂移/采样</td>
+</tr>
+<tr>
+<td><code>graph:*</code></td>
+<td>~47</td>
+<td>IpcResult</td>
+<td>节点/边/指标/工艺定义 CRUD + 绑定 + 区域/工段/产品</td>
+</tr>
+<tr>
+<td><code>rule:*</code></td>
+<td>~37</td>
+<td>IpcResult（部分）</td>
+<td>约束规则/表达式规则/专家经验/案例复盘 CRUD</td>
+</tr>
+<tr>
+<td><code>econ:*</code></td>
+<td>~37</td>
+<td>IpcResult</td>
+<td>核算快照/价格账套/经济关联/What-if/碳核算/物料替代</td>
+</tr>
+<tr>
+<td><code>scaleup:*</code></td>
+<td>~24</td>
+<td>IpcResult</td>
+<td>项目/层级/推演运行/风险/灵敏度/对比管理</td>
+</tr>
+<tr>
+<td><code>doe:*</code></td>
+<td>~10</td>
+<td>IpcResult</td>
+<td>战役/因子/轮次/收敛管理</td>
+</tr>
+<tr>
+<td><code>hazop:*</code></td>
+<td>~8</td>
+<td>IpcResult</td>
+<td>HAZOP 研究/行编辑/审批/报告</td>
+</tr>
+<tr>
+<td><code>moc:*</code></td>
+<td>~6</td>
+<td>IpcResult</td>
+<td>变更请求/评估/审批管理</td>
+</tr>
+<tr>
+<td><code>audit:*</code></td>
+<td>~22</td>
+<td>原始对象/数组</td>
+<td>审计日志查询/脱敏规则/k-匿名/模板激活</td>
+</tr>
+<tr>
+<td><code>historian:*</code></td>
+<td>~28</td>
+<td>IpcResult</td>
+<td>历史数据导入/映射/稳态窗口/违规回放/预览</td>
+</tr>
+<tr>
+<td><code>prompt:*</code></td>
+<td>~16</td>
+<td>IpcResult</td>
+<td>模板/版本/渲染/激活/对比</td>
+</tr>
+<tr>
+<td><code>auth:*</code></td>
+<td>~15</td>
+<td>混合</td>
+<td>登录/注销/用户CRUD/密码/Capability Token</td>
+</tr>
+<tr>
+<td><code>setting:*</code></td>
+<td>~10</td>
+<td>原始值</td>
+<td>读/写/批量设置/超管密码/清库</td>
+</tr>
+<tr>
+<td><code>backup:*</code></td>
+<td>~8</td>
+<td>IpcResult</td>
+<td>创建/恢复/校验/密码/自动配置</td>
+</tr>
+<tr>
+<td><code>license:*</code></td>
+<td>~4</td>
+<td>原始对象</td>
+<td>许可证状态/导入/注销/指纹</td>
+</tr>
+<tr>
+<td><code>system:*</code></td>
+<td>~4</td>
+<td>混合</td>
+<td>重载/版本/环境/健康</td>
+</tr>
+<tr>
+<td><code>training:*</code></td>
+<td>~4</td>
+<td>IpcResult</td>
+<td>训练会话/动作/评分</td>
+</tr>
+<tr>
+<td><code>experiment:*</code></td>
+<td>~20</td>
+<td>IpcResult</td>
+<td>ELN 记录/取样/测量/附件/指派/候选</td>
+</tr>
+<tr>
+<td><code>window:*</code></td>
+<td>~3</td>
+<td>原始值</td>
+<td>窗口控制（maximize/minimize/close）</td>
+</tr>
+<tr>
+<td><code>orchestrator:*</code></td>
+<td>~3</td>
+<td>IpcResult</td>
+<td>编排状态/预览/决策应用</td>
+</tr>
+<tr>
+<td><code>sandbox:*</code></td>
+<td>~3</td>
+<td>IpcResult</td>
+<td>沙箱状态/进入/退出</td>
+</tr>
+<tr>
+<td>（其他命名空间）</td>
+<td>~50</td>
+<td>混合</td>
+<td>cycle/health/industryPack/labReport/property/ocr/llmExtract/dashboard/unit/trace/sop/diag/collab/demo/integrity/modelRegistry/goldenBatch/attention/context/desensitization/cdp/report 等</td>
+</tr>
+</tbody>
+</table>
+<p><strong>【代码确认】</strong>所有 IPC handler 注册点见 <code>src/main/ipc/index.ts:55-85</code>，共 42 个 <code>register*Handlers(ctx)</code> 调用。</p>
+<h3 id="72">7.2 返回格式契约<a class="headerlink" href="#72" title="Permanent link">&para;</a></h3>
+<p><strong>双轨制</strong>（代码确认于 <code>src/main/preload.ts:3-16</code>）：</p>
+<ul>
+<li><strong>旧命名空间</strong>（task/process/setting/model/ml/audit/rule）：返回原始值（裸对象/数组/boolean/null）</li>
+<li><strong>新命名空间</strong>（graph/dict/econ/scaleup/doe/hazop/moc/training/experiment/historian 等）：返回 <code>IpcResult&lt;T&gt;</code> 可辨识联合类型</li>
+</ul>
+<p><strong>IpcResult 定义</strong>（代码确认于 <code>src/main/ipc-result.ts</code>）：</p>
+<div class="highlight"><pre><span></span><code><span class="kr">type</span><span class="w"> </span><span class="nx">IpcResult</span><span class="o">&lt;</span><span class="nx">T</span><span class="o">&gt;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>
+<span class="w">  </span><span class="o">|</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ok</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="p">;</span><span class="w"> </span><span class="nx">data</span><span class="o">:</span><span class="w"> </span><span class="kt">T</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="o">|</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ok</span><span class="o">:</span><span class="w"> </span><span class="kt">false</span><span class="p">;</span><span class="w"> </span><span class="nx">errorCode</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="p">;</span><span class="w"> </span><span class="nx">errorMsg</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="p">};</span>
+</code></pre></div>
+
+<p>约定：新增 IPC 一律使用 IpcResult 格式（<code>ipcOk</code>/<code>ipcErr</code>），旧命名空间维持现状。</p>
+<h3 id="73-ml-http-api">7.3 ML 服务 HTTP API<a class="headerlink" href="#73-ml-http-api" title="Permanent link">&para;</a></h3>
+<p><strong>服务地址</strong>：<code>http://127.0.0.1:17765</code>（<code>src/services/ml-bridge-service.ts</code>；测试环境可用 <code>COGNIPLANT_TEST_ML_SERVICE_URL</code> 覆盖）</p>
+<p><strong>鉴权</strong>：<code>X-ML-Token</code> 请求头（由 bootstrap.ts 启动时注入环境变量）</p>
+<p><strong>主要 POST 端点</strong>（代码确认于 <code>ml/server.py</code>）：
+- <code>/predict</code> — XGBoost 预测（含 OOD + SHAP + 不确定性分解）
+- <code>/train</code> — XGBoost 训练
+- <code>/train_from_excel</code> — 从 Excel 训练
+- <code>/reverse_infer</code> / <code>/reverse_infer_submit</code> / <code>/reverse_infer_status</code> / <code>/reverse_infer_cancel</code> — 反向推理（DE/Pareto）
+- <code>/dag_analysis</code> — PC 算法因果分析
+- <code>/update_bbn</code> — BBN CPT 更新
+- <code>/suggest_sampling</code> — GPBO 下一轮实验建议
+- <code>/rag/embed</code> / <code>/rag/retrieve</code> / <code>/rag/rebuild</code> — RAG 知识检索
+- <code>/drift_status</code> — ADWIN 漂移检测
+- <code>/similar_episodes</code> — MASS 相似批次检索
+- <code>/prop_lookup</code> — 物质性质查询
+- <code>/ocr_extract</code> — OCR 提取
+- <code>/parse_historian_xlsx</code> / <code>/parse_lab_xlsx</code> — 文件解析
+- <code>/cluster_info</code> — 聚类信息</p>
+<p><strong>特点</strong>：
+- 预测结果含 <code>ood_status</code>、<code>confidence_score</code>、<code>trust_score</code>（5 维加权几何平均）、<code>aleatoric_uncertainty</code>（偶然）、<code>epistemic_uncertainty</code>（认知）
+- <code>predictEphemeral</code> 模式不落库，用于放大推演等临时预测场景
+- 父进程存活看门狗：ML 服务每 10 秒检测 Electron 主进程 PID，主进程退出后自毁（代码确认于 <code>ml/server.py:72-84</code>）
+- <code>MLHandler</code> 当前包含 29 个 POST 路由分支和 3 个 GET 端点；<code>ml/server.py</code> 顶部“默认端口 7765”属于陈旧说明，实际默认及主进程注入端口均为 17765
+- PaddleOCR 与 CoolProp 是可选能力，当前 <code>ml/requirements.txt</code> 未强制安装；PaddleOCR 缺失时 OCR 返回 <code>available:false</code>，CoolProp 缺失时回退 <code>property_correlations</code>，不能把两者写成所有安装环境必然可用</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="8-aiml">8. AI/ML 能力架构<a class="headerlink" href="#8-aiml" title="Permanent link">&para;</a></h2>
+<h3 id="81">8.1 模型推理链路<a class="headerlink" href="#81" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>任务触发
+  │
+  ▼
+TaskContextBuilder（六层数据包）
+  │
+  ▼
+MLBridgeService.predict()
+  │
+  ▼
+POST http://localhost:17765/predict  ──── X-ML-Token 鉴权
+  │
+  ├── XGBoost 多目标推理（predict.py）
+  ├── OOD 检测（ood.py: MSPC T²/SPE）
+  ├── SHAP 特征贡献（predict.py）
+  └── 不确定性分解
+       ├── Aleatoric Uncertainty（数据噪声，分位数区间宽度估计）
+       └── Epistemic Uncertainty（模型知识缺口，OOD 偏离度估计）
+  │
+  ▼
+TrustScore 计算（TS 侧：trust-score-calibration-service.ts）
+  5 维加权几何平均：
+    d1_ood + d2_interval + d3_shap + d4_training_domain + d5_sample_support
+  │
+  ▼
+返回结构：{ prediction_json, shap_json, anomaly_flags_json, ood_status,
+            confidence_score, trust_score, trust_score_breakdown,
+            aleatoric_uncertainty, epistemic_uncertainty }
+</code></pre></div>
+
+<h3 id="82">8.2 因果发现引擎<a class="headerlink" href="#82" title="Permanent link">&para;</a></h3>
+<p><strong>PC 算法 + Fisher-Z 检验</strong>（代码确认于 <code>ml/engines/dag.py</code>）：
+- 从历史运行数据中自动发现变量间的因果关系
+- 输出 DAG（有向无环图）结构，辅助工艺建模
+- 端点：<code>POST /dag_analysis</code></p>
+<h3 id="83">8.3 概率推理引擎<a class="headerlink" href="#83" title="Permanent link">&para;</a></h3>
+<p><strong>BBN（贝叶斯信念网络）</strong>（代码确认于 <code>ml/engines/bbn.py</code>）：
+- CPT（条件概率表）通过 Laplace 平滑增量更新
+- 专家拒止反馈作为证据输入更新概率分布
+- 端点：<code>POST /update_bbn</code></p>
+<h3 id="84">8.4 反向推理引擎<a class="headerlink" href="#84" title="Permanent link">&para;</a></h3>
+<p><strong>DE（差分进化）+ Pareto 前沿</strong>（代码确认于 <code>ml/engines/reverse.py</code>）：
+- 给定目标产品指标，反向求解所需原料/工艺参数
+- 异步架构：submit → status 轮询 → cancel 支持
+- 端点：<code>/reverse_infer</code>、<code>/reverse_infer_submit</code>、<code>/reverse_infer_status</code>、<code>/reverse_infer_cancel</code></p>
+<h3 id="85">8.5 知识增强引擎<a class="headerlink" href="#85" title="Permanent link">&para;</a></h3>
+<p><strong>bge-m3 + TF-IDF RAG</strong>（代码确认于 <code>ml/engines/rag.py</code>）：
+- 本地知识库嵌入（bge-m3 向量化）
+- TF-IDF 关键词匹配补充
+- 混合检索策略：向量相似度 + 关键词匹配
+- 端点：<code>/rag/embed</code>、<code>/rag/retrieve</code>、<code>/rag/rebuild</code></p>
+<h3 id="86">8.6 符号回归引擎<a class="headerlink" href="#86" title="Permanent link">&para;</a></h3>
+<p><strong>SINDy（Sparse Identification of Nonlinear Dynamics）</strong>（代码确认于 <code>ml/engines/sindy.py</code>）：
+- 从数据中自动发现工艺机理方程
+- 稀疏辨识保证可解释性</p>
+<h3 id="87">8.7 漂移检测引擎<a class="headerlink" href="#87" title="Permanent link">&para;</a></h3>
+<p><strong>ADWIN（Adaptive Windowing）</strong>（代码确认于 <code>ml/engines/drift.py</code>）：
+- 在线检测数据分布漂移
+- 触发模型重训练建议</p>
+<h3 id="88">8.8 灰箱混合建模<a class="headerlink" href="#88" title="Permanent link">&para;</a></h3>
+<p><strong>物理基线</strong>（代码确认于 <code>ml/baselines.py</code> + <code>ml/server.py:31</code>）：
+- 同目录模块 <code>baselines.py</code> 提供 OLS 物理基线
+- 可选 CoolProp 依赖（<code>ml/server.py:34-38</code>）：缺失时降级为主进程关联式
+- 物理基线 + XGBoost 残差预测 = 灰箱混合预测</p>
+<h3 id="89">8.9 模型训练飞轮<a class="headerlink" href="#89" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="err">历史任务、导入批次与训练池数据（主库</span><span class="w"> </span><span class="mh">132</span><span class="w"> </span><span class="err">表中的相关业务表）</span>
+<span class="w">  </span><span class="err">│</span>
+<span class="w">  </span><span class="err">▼</span>
+<span class="err">历史数据导入（</span><span class="n">historian</span><span class="o">-</span><span class="n">import</span><span class="o">-</span><span class="n">service</span><span class="p">.</span><span class="n">ts</span><span class="err">）</span>
+<span class="w">  </span><span class="err">│</span>
+<span class="w">  </span><span class="err">▼</span>
+<span class="n">XGBoost</span><span class="w"> </span><span class="err">训练（</span><span class="n">POST</span><span class="w"> </span><span class="o">/</span><span class="n">train</span><span class="w"> </span><span class="err">或</span><span class="w"> </span><span class="o">/</span><span class="n">train_from_excel</span><span class="err">）</span>
+<span class="w">  </span><span class="err">│</span>
+<span class="w">  </span><span class="err">▼</span>
+<span class="err">模型注册表（</span><span class="n">ml_model_registry</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">ml_model_cards</span><span class="err">）</span>
+<span class="w">  </span><span class="err">│</span>
+<span class="w">  </span><span class="err">▼</span>
+<span class="err">部署到推理链路</span>
+<span class="w">  </span><span class="err">│</span>
+<span class="w">  </span><span class="err">▼</span>
+<span class="err">执行反馈</span><span class="w"> </span><span class="err">→</span><span class="w"> </span><span class="err">样本权重分层</span><span class="w"> </span><span class="n">A</span><span class="o">/</span><span class="n">B</span><span class="o">/</span><span class="n">C</span>
+<span class="w">  </span><span class="err">│</span>
+<span class="w">  </span><span class="err">▼</span>
+<span class="err">重新训练</span><span class="w"> </span><span class="err">→</span><span class="w"> </span><span class="err">飞轮迭代</span>
+</code></pre></div>
+
+<hr />
+<div class="page-break"></div>
+
+<h2 id="9">9. 安全与权限架构<a class="headerlink" href="#9" title="Permanent link">&para;</a></h2>
+<h3 id="91">9.1 四层纵深防御<a class="headerlink" href="#91" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="err">┌──────────────────────────────────────────────────────┐</span>
+<span class="err">│</span><span class="w"> </span><span class="n">Layer</span><span class="w"> </span><span class="mh">1</span><span class="o">:</span><span class="w"> </span><span class="n">IPC</span><span class="w"> </span><span class="n">Auth</span><span class="w"> </span><span class="n">Gate</span><span class="w"> </span><span class="p">(</span><span class="n">ipc</span><span class="o">-</span><span class="n">auth</span><span class="o">-</span><span class="n">gate</span><span class="p">.</span><span class="n">ts</span><span class="p">)</span><span class="w">             </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">所有</span><span class="w"> </span><span class="n">IPC</span><span class="w"> </span><span class="n">handler</span><span class="w"> </span><span class="err">包裹认证闸</span><span class="w">                          </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">白名单：</span><span class="nl">window:</span><span class="o">*</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nl">auth:</span><span class="o">*</span><span class="w"> </span><span class="err">初始化通道</span><span class="w">                 </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">未认证</span><span class="w"> </span><span class="err">→</span><span class="w"> </span><span class="err">返回</span><span class="w"> </span><span class="n">UNAUTHORIZED</span><span class="w">                           </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">修复模式：只读白名单</span><span class="w">                                 </span><span class="err">│</span>
+<span class="err">├──────────────────────────────────────────────────────┤</span>
+<span class="err">│</span><span class="w"> </span><span class="n">Layer</span><span class="w"> </span><span class="mh">2</span><span class="o">:</span><span class="w"> </span><span class="n">Capability</span><span class="w"> </span><span class="n">Token</span><span class="w"> </span><span class="p">(</span><span class="n">ipc</span><span class="o">-</span><span class="n">capabilities</span><span class="p">.</span><span class="n">ts</span><span class="p">)</span><span class="w">       </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mh">44</span><span class="w"> </span><span class="err">高危操作需密码二次验证</span><span class="w">                             </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">单次使用</span><span class="w"> </span><span class="n">token</span><span class="err">，</span><span class="mh">30</span><span class="n">s</span><span class="w"> </span><span class="n">TTL</span><span class="w">                             </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">graph</span><span class="p">.</span><span class="n">edit</span><span class="w"> </span><span class="err">等会话级</span><span class="w"> </span><span class="n">token</span><span class="err">：</span><span class="mh">8</span><span class="n">h</span><span class="w"> </span><span class="n">TTL</span><span class="w">                    </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">操作覆盖：</span><span class="nl">backup:</span><span class="n">restore</span><span class="err">、</span><span class="n">setting</span><span class="p">.</span><span class="n">setMultiple</span><span class="w"> </span><span class="err">等</span><span class="w">     </span><span class="err">│</span>
+<span class="err">├──────────────────────────────────────────────────────┤</span>
+<span class="err">│</span><span class="w"> </span><span class="n">Layer</span><span class="w"> </span><span class="mh">3</span><span class="o">:</span><span class="w"> </span><span class="n">Entity</span><span class="w"> </span><span class="n">Access</span><span class="w"> </span><span class="n">Guard</span><span class="w"> </span><span class="p">(</span><span class="n">entity</span><span class="o">-</span><span class="n">access</span><span class="o">-</span><span class="n">guard</span><span class="p">.</span><span class="n">ts</span><span class="p">)</span><span class="w"> </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mh">19</span><span class="w"> </span><span class="err">实体类型分治管理</span><span class="w">                                   </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">三级权限：</span><span class="n">admin</span><span class="err">（全权）</span><span class="o">/</span><span class="w"> </span><span class="n">owner</span><span class="err">（归属）</span><span class="o">/</span><span class="w"> </span><span class="n">assignment</span><span class="w">    </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="err">所有下级实体只信任数据库外键关系</span><span class="w">                       </span><span class="err">│</span>
+<span class="err">├──────────────────────────────────────────────────────┤</span>
+<span class="err">│</span><span class="w"> </span><span class="n">Layer</span><span class="w"> </span><span class="mh">4</span><span class="o">:</span><span class="w"> </span><span class="n">Renderer</span><span class="w"> </span><span class="n">Sandbox</span><span class="w">                              </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="nl">contextIsolation:</span><span class="w"> </span><span class="n">true</span><span class="w">                               </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="nl">sandbox:</span><span class="w"> </span><span class="n">true</span><span class="w">                                        </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="nl">nodeIntegration:</span><span class="w"> </span><span class="n">false</span><span class="w">                               </span><span class="err">│</span>
+<span class="err">│</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">sandbox</span><span class="o">-</span><span class="n">mode</span><span class="p">.</span><span class="nl">ts:</span><span class="w"> </span><span class="err">训练沙箱</span><span class="w"> </span><span class="n">userData</span><span class="w"> </span><span class="err">级隔离</span><span class="w">             </span><span class="err">│</span>
+<span class="err">└──────────────────────────────────────────────────────┘</span>
+</code></pre></div>
+
+<p><strong>【代码确认】</strong></p>
+<p>Layer 1 见 <code>src/main/ipc-auth-gate.ts</code>：
+- 白名单前缀：<code>window:</code>（第 24 行）
+- 精确白名单：<code>auth:hasUsers</code>、<code>auth:login</code> 等 7 个通道（第 27-31 行）
+- 修复模式白名单：<code>get</code>、<code>list</code>、<code>status</code> 等只读语义前缀（第 46-49 行）
+- <code>withAuthGate()</code> 函数临时替换 ipcMain.handle，注册完成后恢复原始实现（第 64-80 行）</p>
+<p>Layer 2 见 <code>src/main/ipc-capabilities.ts</code>：
+- 44 个高危操作策略定义（第 31-54 行）
+- 30s 默认 TTL（第 19 行）
+- 8h 会话级 TTL 覆盖（第 63-80 行）
+- <code>IPC_POLICIES</code> 声明式注册表，含 <code>auth</code>、<code>stepUp</code>、<code>capabilityOp</code>、<code>entity</code>、<code>audit</code> 字段</p>
+<p>Layer 3 见 <code>src/main/entity-access-guard.ts</code>：
+- 19 实体类型（第 5-24 行）：task、recommendation、decision_snapshot、external_call_audit、outbound_approval、project、scaleup_run、doe_campaign、doe_run、whatif_snapshot、run_manifest、golden_batch、process_event、training_session、experiment、measurement、experiment_candidate、training_staging_item、training_job
+- 五种授权理由：admin（全局）、owner（归属）、experiment_assignment（实验指派）、global_authenticated（已认证）</p>
+<p>Layer 4 见 Electron 安全配置（preload.ts contextBridge 调用）和 <code>src/main/sandbox-mode.ts</code>（沙箱标记文件机制）。</p>
+<h3 id="92-ipc">9.2 统一 IPC 策略入口<a class="headerlink" href="#92-ipc" title="Permanent link">&para;</a></h3>
+<p><code>executePolicy()</code> 函数（代码确认于 <code>src/main/ipc-policy.ts:14-30</code>）统一了认证、Zod 验证、许可证检查、Capability Token 验证的四合一流程：</p>
+<div class="highlight"><pre><span></span><code><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">executePolicy</span><span class="o">&lt;</span><span class="nx">TInput</span><span class="p">,</span><span class="w"> </span><span class="nx">TOutput</span><span class="o">&gt;</span><span class="p">(</span>
+<span class="w">  </span><span class="nx">ctx</span><span class="p">,</span><span class="w"> </span><span class="nx">channel</span><span class="p">,</span><span class="w"> </span><span class="nx">token</span><span class="p">,</span><span class="w"> </span><span class="nx">input</span><span class="p">,</span><span class="w"> </span><span class="nx">schema</span><span class="p">,</span><span class="w"> </span><span class="nx">handler</span><span class="p">,</span><span class="w"> </span><span class="nx">options</span><span class="o">?</span>
+<span class="p">)</span><span class="o">:</span><span class="w"> </span><span class="nb">Promise</span><span class="o">&lt;</span><span class="nx">IpcResult</span><span class="o">&lt;</span><span class="nx">TOutput</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// 1. 认证检查（login grade）</span>
+<span class="w">  </span><span class="c1">// 2. Zod schema 验证</span>
+<span class="w">  </span><span class="c1">// 3. 许可证守卫（可选）</span>
+<span class="w">  </span><span class="c1">// 4. 实体访问守卫（可选）</span>
+<span class="w">  </span><span class="c1">// 5. Capability Token 验证</span>
+<span class="w">  </span><span class="c1">// 6. 执行业务逻辑</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<h3 id="93">9.3 数据脱敏安全<a class="headerlink" href="#93" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>C 级商业机密保护</strong>：<code>econ_prices.unit_price</code> 永不出境</li>
+<li><strong>HMAC 密钥持久化</strong>：首次生成后存储至数据库，保证跨重启脱敏一致性</li>
+<li><strong>仿射变换可逆性</strong>：参数按 <code>taskId:fieldCode</code> 缓存，restore() 精确还原</li>
+<li><strong>保真度评分</strong>：三分量加权合成（rank_score + ratio_score + trend_score），监理脱敏质量</li>
+</ul>
+<h3 id="94">9.4 审计追溯<a class="headerlink" href="#94" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>SHA-256 哈希链</strong>：每条审计日志链式链接前一条哈希</li>
+<li><strong>不可篡改性</strong>：修改任意一条会导致后续所有 <code>entry_hash</code> 不匹配</li>
+<li><strong>冷热分离</strong>：90 天前的审计日志自动归档至 <code>archive.db</code>，保留完整哈希链</li>
+</ul>
+<h3 id="95">9.5 账户、角色与业务职责边界<a class="headerlink" href="#95" title="Permanent link">&para;</a></h3>
+<ul>
+<li>密码由 <code>src/main/ipc/auth.ts::hashPassword()</code> 使用 Argon2id 生成，登录对未知用户名执行等成本 dummy hash，并使用全局/账户有界限流器降低爆破和枚举风险。</li>
+<li>数据库实际只接受 <code>admin</code> 与 <code>operator</code> 两种 <code>UserRole</code>（<code>src/repositories/user-repository.ts</code>）。系统没有独立的 <code>viewer</code>、<code>auditor</code>、<code>process_engineer</code> 或 <code>data_analyst</code> 角色。</li>
+<li><code>operator</code> 的页面可见性由 <code>src/renderer/app.js::OPERATOR_VISIBLE_PAGES</code> 限定为驾驶舱、任务、决策、反馈、案例复盘、经济、任务编辑、上下文预览和回收站；图谱、规则、数据导入、ML、审计、安全等配置/治理页由 <code>admin</code> 使用。</li>
+<li>因此“工艺工程师、数据分析人员、业务负责人、审计人员、普通查看用户”在业务流程书中只能作为职责 persona；除 admin/operator 外，源码没有对应的细粒度 RBAC。自复核与独立复核由工作流语义和稳定用户主键区分，不等于存在完整的岗位角色体系。</li>
+</ul>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="10">10. 部署与运行架构<a class="headerlink" href="#10" title="Permanent link">&para;</a></h2>
+<h3 id="101">10.1 开发模式<a class="headerlink" href="#101" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>Windows x64 开发机
+├── Node.js (运行 Electron)
+├── Python 3.x (运行 ML 服务，使用 ml/.venv)
+│
+启动流程:
+  1. npm run dev (tsc &amp;&amp; electron .)
+  2. TypeScript 编译 src/ → dist/
+  3. Electron 启动主进程 (dist/main/index.js)
+  4. bootstrap.ts 初始化:
+     a. 创建/迁移 SQLite 数据库
+     b. 启动 Python ML 服务 (ml/.venv/Scripts/python ml/server.py)
+     c. 注入 ML_PORT=17765, ML_AUTH_TOKEN, ML_PARENT_PID
+     d. 启动父进程存活看门狗
+     e. 应用自动配置 (auto-config.json)
+     f. 调度定时自动备份
+  5. 加载渲染进程 (src/renderer/index.html)
+</code></pre></div>
+
+<h3 id="102">10.2 生产模式<a class="headerlink" href="#102" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>Windows x64 生产机
+├── 安装器: 工智策 Setup x64.exe (NSIS)
+├── 安装目录: C:\Program Files\工智策\
+│   ├── resources/
+│   │   ├── app.asar (Electron 应用包)
+│   │   ├── ml_server/ (Python 打包为 onedir exe)
+│   │   ├── ml_models/ (随包预置模型)
+│   │   ├── industry-packs/ (.cgpack 行业包)
+│   │   └── auto-config.json
+│   └── 工智策.exe (Electron 主可执行文件)
+├── 用户数据目录: %APPDATA%/工智策/
+│   ├── chemical-decision.db (主数据库)
+│   ├── chemical-decision-archive.db (归档库)
+│   ├── ml/models/ (用户训练的模型)
+│   ├── backups/ (加密备份文件)
+│   └── window-state.json (窗口状态持久化)
+</code></pre></div>
+
+<p><strong>ML 服务启动策略</strong>（代码确认于 <code>src/main/bootstrap.ts:83-83</code>）：
+- <code>mlForcePackaged</code> 跨模式兜底机制
+- 脚本模式（<code>python server.py</code>，开发优先）→ 启动失败后强制改用随包 exe
+- 最小稳定运行时间 10s（<code>ML_MIN_STABLE_MS</code>）
+- 最多重启 5 次，指数退避延迟 2s-30s</p>
+<h3 id="103">10.3 许可证管理<a class="headerlink" href="#103" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>算法</strong>：Ed25519 签名</li>
+<li><strong>梯级</strong>：standard / enterprise / flagship</li>
+<li><strong>功能标志</strong>：12+ 项（按许可证等级或企业版开放不同能力）</li>
+<li><strong>机器绑定</strong>：机器指纹（<code>auth:getMachineFingerprint</code>）</li>
+<li><strong>离线激活</strong>：支持离线许可证文件导入</li>
+</ul>
+<h3 id="104">10.4 数据备份<a class="headerlink" href="#104" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>加密备份</strong>：备份文件加密存储</li>
+<li><strong>密码保护</strong>：备份密码可设置</li>
+<li><strong>完整性校验</strong>：备份恢复前校验 SHA-256</li>
+<li><strong>自动备份</strong>：定时调度 + 退出前快照备份（<code>scheduleQuitBackup</code>）</li>
+<li><strong>恢复审批</strong>：备份恢复需 Capability Token 二次验证</li>
+</ul>
+<h3 id="105">10.5 离线外发网关<a class="headerlink" href="#105" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>CdpGateway/</code> 是独立 Electron 子项目，不是主程序内嵌页面。主程序通过 <code>cdp-export-service.ts</code> 生成带 SHA-256 完整性校验、但<strong>本身不加密</strong>的最小化 <code>.cdp</code> 包。</li>
+<li>网关校验 CDP 格式和来源指纹，调用配置的外部模型，生成 <code>schema_version=2</code>、<code>source=offline_gateway</code> 的 <code>.cdpr</code>/JSON 回包。</li>
+<li>主程序 <code>task:receiveOfflineResult</code> 仅在任务处于 <code>awaiting_offline_result</code> 时接收回包，并校验来源 Hash、Schema、规则、verifier 与 run manifest；全部通过后才原子写入建议并迁移到 <code>awaiting_expert_decision</code>。</li>
+<li>根项目已有回包接入和静态契约测试，但 <code>CdpGateway/package.json</code> 的自身 <code>test</code> 脚本仍是占位命令；真实供应商网络调用不属于根 <code>verify</code> 的自动化范围。</li>
+</ul>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="11_1">11. 当前架构优点与不足<a class="headerlink" href="#11_1" title="Permanent link">&para;</a></h2>
+<h3 id="111">11.1 架构优点<a class="headerlink" href="#111" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>纵深防御安全体系成熟</strong></li>
+<li>四层安全闸（认证→能力令牌→实体守卫→沙箱隔离）协同运作</li>
+<li>全局认证闸通过 <code>withAuthGate()</code> 一次性包裹所有 handler，杜绝漏网之鱼</li>
+<li>
+<p>Capability Token 对高危操作提供契约式保护，TTL 短但交互流畅</p>
+</li>
+<li>
+<p><strong>业务完整性高</strong></p>
+</li>
+<li>覆盖工艺优化、经济核算、安全合规、知识管理的完整闭环</li>
+<li>三轨闭环（ML 预测 + 规则校验 + 反馈飞轮）设计严谨</li>
+<li>
+<p>脱敏管道四级分层 + 可逆还原，兼顾安全与功能</p>
+</li>
+<li>
+<p><strong>数据结构设计合理</strong></p>
+</li>
+<li>field_code 全局唯一 + 命名空间隔离</li>
+<li>WITH RECURSIVE CTE 图遍历，适配化工层级拓扑</li>
+<li>
+<p>SHA-256 哈希链保障审计日志不可篡改</p>
+</li>
+<li>
+<p><strong>ML 能力矩阵丰富</strong></p>
+</li>
+<li>预测→因果→概率→反向→知识→符号→漂移，七引擎协同</li>
+<li>不确定性分解（aleatoric/epistemic）支撑可信度评估</li>
+<li>
+<p>GPBO 贝叶斯优化减少实验成本</p>
+</li>
+<li>
+<p><strong>构建与测试流程规范</strong></p>
+</li>
+<li>严格 TypeScript strict mode</li>
+<li>Zod 类型安全 + executePolicy 统一入口</li>
+<li>
+<p>Electron Test Runner 自定义框架，166 测试节覆盖核心路径</p>
+</li>
+<li>
+<p><strong>可扩展性设计</strong></p>
+</li>
+<li>行业包（.cgpack）序列化/导入/导出机制实现跨工艺适配</li>
+<li>版本化迁移（v1-v41）支持数据库平滑升级</li>
+<li>冷热分离归档库降低主库压力</li>
+</ol>
+<h3 id="112">11.2 架构不足与改进建议<a class="headerlink" href="#112" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>渲染进程架构债务</strong></li>
+<li><strong>现状</strong>：纯 Vanilla JS 命令式 DOM 操作，55K+ 行代码无框架约束</li>
+<li><strong>风险</strong>：状态管理分散在全局变量中（如 <code>var _pgGraph</code>、<code>var _pgSelectedNodeId</code>），难以维护和测试</li>
+<li>
+<p><strong>建议</strong>：保持既定 Vanilla JS 技术路线，继续把大型页面拆为 API/State/View 三层和可测试纯函数；不引入 React/Vue/Angular 类框架</p>
+</li>
+<li>
+<p><strong>IPC 返回格式双轨制</strong></p>
+</li>
+<li><strong>现状</strong>：旧命名空间返回原始值，新命名空间返回 <code>IpcResult&lt;T&gt;</code></li>
+<li><strong>风险</strong>：渲染进程需为不同命名空间编写不同的错误处理逻辑</li>
+<li>
+<p><strong>建议</strong>：制定迁移路线图，逐步统一为 IpcResult 格式</p>
+</li>
+<li>
+<p><strong>缺少正式的模块依赖图</strong></p>
+</li>
+<li><strong>现状</strong>：服务层 ~85 模块、仓库层 21 模块之间依赖关系未文档化</li>
+<li><strong>风险</strong>：循环依赖隐患（<code>industry-pack-service.ts</code> 注释中已明确提到"不 import database.ts，避免循环依赖"）</li>
+<li>
+<p><strong>建议</strong>：引入依赖注入容器或至少维护模块依赖拓扑图</p>
+</li>
+<li>
+<p><strong>ML 服务进程耦合度较高</strong></p>
+</li>
+<li><strong>现状</strong>：Python 进程通过 subprocess + 环境变量注入配置，ML 重启逻辑与 Electron 主进程强耦合</li>
+<li><strong>风险</strong>：ML 进程异常可能影响主进程稳定性（虽有看门狗和指数退避）</li>
+<li>
+<p><strong>建议</strong>：考虑将 ML 通信层抽象为独立 transport adapter</p>
+</li>
+<li>
+<p><strong>测试覆盖率不均衡</strong></p>
+</li>
+<li><strong>现状</strong>：核心业务流程有大量 Electron 回归、故障注入和 IPC 契约测试；但常规 <code>verify</code> 仍允许 ML 服务离线跳过 17 项，<code>test:ui</code> 也作为独立命令运行</li>
+<li><strong>优势</strong>：已有 UI smoke、在线 ML 隔离测试和合同测试机制</li>
+<li>
+<p><strong>建议</strong>：定义 release/full 门禁，把可用环境中的在线 ML E2E 和 UI smoke 纳入正式发布证据，同时保留离线开发门</p>
+</li>
+<li>
+<p><strong>无正式 API 文档生成</strong></p>
+</li>
+<li><strong>现状</strong>：604 个 preload IPC 调用入口无完整的自动 API 参考生成</li>
+<li>
+<p><strong>建议</strong>：可通过 preload.ts 导出为 OpenAPI 或 JSON Schema 格式自动生成 API 参考</p>
+</li>
+<li>
+<p><strong>渲染进程单文件过大</strong></p>
+</li>
+<li><strong>现状</strong>：<code>page-process-graph.js</code>（6287 行）、<code>page-ml-monitor.js</code>（4873 行）、<code>page-task-data-editor.js</code>（4463 行）等单文件极为庞大</li>
+<li><strong>风险</strong>：修改风险高，代码审查困难</li>
+<li>
+<p><strong>建议</strong>：拆分为功能子模块</p>
+</li>
+<li>
+<p><strong>角色模型只覆盖两级授权</strong></p>
+</li>
+<li><strong>现状</strong>：源码只实现 <code>admin/operator</code>；普通查看、审计、数据分析、工艺配置等岗位没有独立角色</li>
+<li><strong>风险</strong>：在单机专家版范围内可接受，但面向多岗位企业交付时难以落实最小权限和职责分离</li>
+<li>
+<p><strong>建议</strong>：先形成权限矩阵和只读策略，再决定是否增加角色；不得把业务 persona 直接写成已实现 RBAC</p>
+</li>
+<li>
+<p><strong>ML/OCR 的交付可用性具有条件</strong></p>
+</li>
+<li><strong>现状</strong>：常规门禁允许 ML 离线跳过，PaddleOCR/CoolProp 也不是强制依赖</li>
+<li><strong>风险</strong>：源码存在不等于目标安装包一定具备在线模型、OCR 或完整物性能力</li>
+<li>
+<p><strong>建议</strong>：发布时生成 capability manifest，记录模型、可选依赖和在线 E2E 结果；页面继续显式展示降级状态</p>
+</li>
+<li>
+<p><strong>渲染攻击面尚未完全收敛</strong></p>
+</li>
+<li><strong>现状</strong>：CSP 仍允许 <code>unsafe-inline</code>，部分页面仍将 <code>JSON.stringify(...)</code> 拼入内联 <code>onclick</code>；主窗口 <code>will-navigate</code> 仅按 <code>file://</code> 协议放行，而未限制到应用入口文件</li>
+<li><strong>风险</strong>：当前认证、沙箱和转义提供多层保护，但本地文件导航与动态内联事件扩大了被注入后的可利用面</li>
+<li>
+<p><strong>建议</strong>：按页面迁移到 <code>data-action</code> 事件委托，并将导航白名单收紧为规范化后的应用入口路径</p>
+</li>
+<li>
+<p><strong>源码事实与历史材料仍有漂移</strong></p>
+</li>
+<li><strong>现状</strong>：仍可见“12 状态”“迁移 v36”“MOC 后续实现”“ML 默认端口 7765”等旧口径</li>
+<li><strong>风险</strong>：交付、测试和维护人员会据此做出错误判断</li>
+<li><strong>建议</strong>：扩展 <code>docs-truth-check</code>，自动核对产品显示版本、迁移头、TaskStatus 数量、IPC/ML 端点及关键表名</li>
+</ol>
+<hr />
+<blockquote>
+<p><strong>附录A：源码校验记录</strong></p>
+<p>本文档所有表述均基于对以下核心源码文件的直接审查：</p>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>审查内容</th>
+<th>确认项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/main/index.ts</code></td>
+<td>入口/窗口管理/单实例锁</td>
+<td>窗口状态持久化、渲染崩溃自愈</td>
+</tr>
+<tr>
+<td><code>src/main/preload.ts</code></td>
+<td>contextBridge API 定义</td>
+<td>70 个顶层命名空间、604 个 IPC 调用入口、双轨返回格式</td>
+</tr>
+<tr>
+<td><code>src/main/bootstrap.ts</code></td>
+<td>ML 服务启动/看门狗/自动配置</td>
+<td>ML 重启策略、指数退避、父进程存活检测</td>
+</tr>
+<tr>
+<td><code>src/main/database.ts</code></td>
+<td>数据库连接配置</td>
+<td>WAL、64MB 缓存、5000ms busy_timeout</td>
+</tr>
+<tr>
+<td><code>src/main/db-schema.ts</code></td>
+<td>核心 DDL</td>
+<td>analysis_tasks 等基础表结构</td>
+</tr>
+<tr>
+<td><code>src/main/db-migrations.ts</code></td>
+<td>版本化迁移</td>
+<td>v1-v41 迁移注册表、field_code 唯一约束、规则不确定态、审计索引</td>
+</tr>
+<tr>
+<td><code>src/main/ipc-auth-gate.ts</code></td>
+<td>全局认证闸</td>
+<td>白名单机制、修复模式、活动监控</td>
+</tr>
+<tr>
+<td><code>src/main/ipc-capabilities.ts</code></td>
+<td>Capability Token</td>
+<td>44 高危操作、30s/8h TTL</td>
+</tr>
+<tr>
+<td><code>src/main/ipc-policy.ts</code></td>
+<td>统一策略入口</td>
+<td>executePolicy/Zod 验证</td>
+</tr>
+<tr>
+<td><code>src/main/entity-access-guard.ts</code></td>
+<td>实体访问守卫</td>
+<td>19 实体类型、3 级权限</td>
+</tr>
+<tr>
+<td><code>src/services/ml-bridge-service.ts</code></td>
+<td>ML 桥接</td>
+<td>端口 17765、健康检查缓存 30s</td>
+</tr>
+<tr>
+<td><code>src/services/task-context-builder.ts</code></td>
+<td>六层上下文包</td>
+<td>图驱动 BFS 构建、计量元数据</td>
+</tr>
+<tr>
+<td><code>src/services/desensitization-pipeline.ts</code></td>
+<td>脱敏管道</td>
+<td>P0-P3 四级、HMAC 持久化密钥、保真度评分</td>
+</tr>
+<tr>
+<td><code>src/services/rule-engine-service.ts</code></td>
+<td>规则引擎</td>
+<td>两阶段检查、硬约束/软约束分治</td>
+</tr>
+<tr>
+<td><code>src/services/economic-calc-service.ts</code></td>
+<td>经济核算</td>
+<td>A1 绝对经济模型、三表列名差异</td>
+</tr>
+<tr>
+<td><code>src/services/scaleup-service.ts</code></td>
+<td>放大推演</td>
+<td>TS 编排、CI 放大、红线约束</td>
+</tr>
+<tr>
+<td><code>src/services/hazop-service.ts</code></td>
+<td>HAZOP 分析</td>
+<td>7 引导词、节点×参数矩阵</td>
+</tr>
+<tr>
+<td><code>src/services/doe-service.ts</code></td>
+<td>实验设计</td>
+<td>3 种采集策略、GPBO 引擎</td>
+</tr>
+<tr>
+<td><code>src/services/industry-pack-service.ts</code></td>
+<td>行业包</td>
+<td>.cgpack 格式、单事务导入</td>
+</tr>
+<tr>
+<td><code>src/services/external-model-call-service.ts</code></td>
+<td>外发模型</td>
+<td>三模式路由、决策证据契约</td>
+</tr>
+<tr>
+<td><code>src/main/sandbox-mode.ts</code></td>
+<td>沙箱模式</td>
+<td>userData 级隔离、标记文件机制</td>
+</tr>
+<tr>
+<td><code>ml/server.py</code></td>
+<td>ML HTTP 服务</td>
+<td>29 POST + 3 GET 端点、看门狗、可选 OCR/物性依赖</td>
+</tr>
+<tr>
+<td><code>tsconfig.json</code></td>
+<td>编译配置</td>
+<td>strict: true, ES2020, commonjs</td>
+</tr>
+<tr>
+<td><code>package.json</code></td>
+<td>包定义</td>
+<td>v1.1.5, electron-builder 配置</td>
+</tr>
+<tr>
+<td><code>release/builder-effective-config.yaml</code></td>
+<td>打包配置</td>
+<td>NSIS x64, asar, extraResources</td>
+</tr>
+<tr>
+<td><code>src/renderer/app.js</code></td>
+<td>渲染进程核心</td>
+<td>3053 行，路由/认证/主题</td>
+</tr>
+<tr>
+<td><code>src/renderer/pages/page-process-graph.js</code></td>
+<td>工艺组态页面</td>
+<td>6287 行，X6 集成，rAF 动画</td>
+</tr>
+</tbody>
+</table>
+</blockquote>
+<hr />
+<blockquote>
+<p><strong>文档声明</strong></p>
+<p>本文档基于 <code>main@6c849b1</code> 出具，正式产品显示版本为 <code>V1.1.5.6（5.6）</code>，npm 技术包版本为 <code>1.1.5</code>。所有“代码确认于”标注均代表相应表述已通过源码审查验证；标注 <strong>【未确认】</strong> 的表述代表未能在源码中找到对应实现（可能属于规划中功能）。</p>
+<p>本文档用途为架构评审与技术交接，不构成任何形式的功能承诺。产品功能以实际运行的二进制版本为准。</p>
+</blockquote></div>
+</body>
+</html>

@@ -114,6 +114,10 @@ export interface MarginalImpactResult {
   deltaProfit: number | null;
   deltaCost: number | null;
   riskLevel: EconImpactRiskLevel;
+  /** GX-8：可量化字段数/调整字段总数（<1 表示收益仅覆盖部分字段，排序时须警惕低估）。 */
+  coverage: number | null;
+  /** GX-8：参与合并的字段经济系数币种是否一致；不一致时 deltaProfit 拒算为 null。 */
+  currencyConsistent: boolean;
   basis: string[];
   fieldImpacts: MarginalImpactField[];
 }
@@ -425,6 +429,11 @@ export class EconomicCalcService {
 
     result.gross_margin = this.roundMoney(result.product_revenue - result.raw_cost - result.energy_cost);
 
+    // GX-3 修复：覆盖过程新引入的计价缺口（非数量字段/单位无法换算/账套缺价）此前只 push 进
+    //   missing_inputs，却不下沉到 status，导致 What-if 签封门、放大经济评估、系数派生拿到基线的
+    //   旧 complete 标志（草稿穿透）。此处与 calcForTask 同式按 missing_inputs 重算正式性。
+    result.status = result.missing_inputs.length > 0 ? 'draft_incomplete' : 'complete';
+
     if (unlinkedFields.length > 0) {
       const shown = unlinkedFields.slice(0, 10);
       const rest = unlinkedFields.length - shown.length;
@@ -538,11 +547,23 @@ export class EconomicCalcService {
     }
 
     const measurable = fieldImpacts.filter(f => f.impact !== null);
+    // GX-8：覆盖率 = 可量化字段/调整字段总数；<1 说明收益只覆盖部分字段，收益条用于排序时须提示低估。
+    const coverage = fieldImpacts.length > 0
+      ? Math.round(measurable.length / fieldImpacts.length * 100) / 100
+      : null;
+    // GX-8：币种一致性——逐字段 field_economics.currency 可不同，混币直接相加无意义，拒算并提示。
+    const currencySet = new Set(measurable.map(f => f.currency || 'CNY'));
+    const currencyConsistent = currencySet.size <= 1;
     let deltaProfit: number | null = null;
     let deltaCost: number | null = null;
-    if (measurable.length > 0) {
+    if (measurable.length > 0 && currencyConsistent) {
       deltaProfit = this.roundMoney(measurable.reduce((sum, f) => sum + (f.impact || 0), 0));
       deltaCost = this.roundMoney(-deltaProfit);
+    } else if (measurable.length > 0 && !currencyConsistent) {
+      basis.push(`调整字段经济系数币种不一致（${Array.from(currencySet).join('/')}），拒绝合并为单一收益，请先统一币种`);
+    }
+    if (coverage !== null && coverage < 1) {
+      basis.push(`仅 ${measurable.length}/${fieldImpacts.length} 个调整字段已量化，预计收益为部分口径（可能低估）`);
     }
 
     return {
@@ -551,6 +572,8 @@ export class EconomicCalcService {
       deltaProfit,
       deltaCost,
       riskLevel: this.estimateImpactRisk(rec, basis),
+      coverage,
+      currencyConsistent,
       basis,
       fieldImpacts,
     };

@@ -33,27 +33,57 @@ if not EDGE:
 
 DOC_AUTHOR = "恒源碳材料股份有限公司 · 信息网络管理部"
 DOC_DATE = date.today().strftime("%Y年%m月%d日")
+NODE = shutil.which("node")
+REPO_ROOT = os.path.abspath(os.path.join(OUT_DIR, "..", ".."))
+
+PLAYWRIGHT_PDF_SCRIPT = r"""
+const { chromium } = require('playwright');
+const { pathToFileURL } = require('url');
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.argv[3],
+    headless: true,
+    args: ['--no-sandbox']
+  });
+  const page = await browser.newPage();
+  await page.goto(pathToFileURL(process.argv[1]).href, { waitUntil: 'networkidle' });
+  await page.pdf({
+    path: process.argv[2],
+    format: 'A4',
+    printBackground: true,
+    preferCSSPageSize: true,
+    displayHeaderFooter: true,
+    headerTemplate: '<span></span>',
+    footerTemplate: '<div style="font-size:8px;color:#888;width:100%;text-align:center;">- <span class="pageNumber"></span> / <span class="totalPages"></span> -</div>',
+    margin: { top: '0', right: '0', bottom: '0', left: '0' }
+  });
+  await browser.close();
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+"""
 
 # ---- 三份文档配置 ----
 DOCS = [
     {
         "md": "系统架构书-源码分析版.md",
         "title": "工智策 CogniPlant 系统架构书",
-        "version": "文档 v1.0 · 产品 v1.1.5",
+        "version": "源码分析版 2026-07-15 · 产品 V1.1.5.6",
         "subtitle": "化工工艺智能决策系统 · 系统架构说明书",
         "badge": "ARCHITECTURE SPECIFICATION",
     },
     {
         "md": "系统功能说明书-源码分析版.md",
         "title": "工智策 CogniPlant 系统功能说明书",
-        "version": "文档 v1.0 · 产品 v1.1.5",
+        "version": "源码分析版 2026-07-15 · 产品 V1.1.5.6",
         "subtitle": "化工工艺智能决策系统 · 系统功能说明书",
         "badge": "FUNCTIONAL SPECIFICATION",
     },
     {
         "md": "业务流程说明书-源码分析版.md",
         "title": "工智策 CogniPlant 业务流程说明书",
-        "version": "文档 V5.8 · 产品 v1.1.5",
+        "version": "源码分析版 2026-07-15 · 产品 V1.1.5.6",
         "subtitle": "化工工艺智能决策系统 · 业务流程说明书",
         "badge": "BUSINESS PROCESS MANUAL",
     },
@@ -70,7 +100,7 @@ TEMPLATE = """<!DOCTYPE html>
 
 @page {
     size: A4;
-    margin: 2cm 1.8cm 2.3cm 1.8cm;
+    margin: 0;
     @bottom-center {
         content: "- " counter(page) " -";
         font-family: "Microsoft YaHei", "SimHei", sans-serif;
@@ -78,28 +108,28 @@ TEMPLATE = """<!DOCTYPE html>
         color: #999;
     }
 }
-@page cover { margin: 0; @bottom-center { content: none; } }
-@page toc {
-    margin: 2cm 1.8cm 2.3cm 1.8cm;
-    @bottom-center {
-        content: "- " counter(page) " -";
-        font-family: "Microsoft YaHei", "SimHei", sans-serif;
-        font-size: 9pt;
-        color: #999;
-    }
+@page:first { margin: 0; @bottom-center { content: none; } }
+html, body {
+    margin: 0;
+    padding: 0;
 }
-
 body {
     font-family: "Microsoft YaHei", "SimHei", "SimSun", sans-serif;
     font-size: 10.5pt;
     line-height: 1.8;
     color: #222;
 }
+.content {
+    padding: 79px 79px 71px 79px;
+}
 
 .cover {
-    page: cover;
-    width: 21cm;
-    height: 29.7cm;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
     background: linear-gradient(160deg, #0a1628, #16213e 40%, #0f3460 100%);
     display: flex;
     flex-direction: column;
@@ -126,7 +156,7 @@ body {
     z-index: 1;
 }
 .cover-title {
-    font-size: 30pt;
+    font-size: 26pt;
     font-weight: 700;
     margin-bottom: 16px;
     letter-spacing: 4px;
@@ -175,7 +205,6 @@ body {
 }
 
 .toc-page {
-    page: toc;
     page-break-before: always;
 }
 .toc-heading {
@@ -427,14 +456,16 @@ def gen_pdf(cfg):
         .replace('{{PYGMENTS_CSS}}', pygments_css)
         .replace('{{COVER}}', build_cover(cfg))
         .replace('{{TOC}}', toc_html)
-        .replace('{{BODY}}', body_html))
+        .replace('{{BODY}}', '<div class="content">' + body_html + '</div>'))
 
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(final_html)
     print("[OK] HTML: {} ({:.1f} KB)".format(html_path, os.path.getsize(html_path) / 1024))
 
     html_url = "file:///" + html_path.replace("\\", "/")
-    cmd = [
+    playwright_cmd = ([NODE, "-e", PLAYWRIGHT_PDF_SCRIPT,
+                       html_path, pdf_path, EDGE] if NODE else None)
+    edge_cmd = [
         EDGE, "--headless=new", "--disable-gpu", "--no-sandbox",
         "--no-pdf-header-footer",
         "--run-all-compositor-stages-before-draw",
@@ -443,8 +474,18 @@ def gen_pdf(cfg):
         "--no-margins", html_url,
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, encoding="utf-8",
-                                 errors="replace", timeout=300)
+        result = None
+        if playwright_cmd:
+            result = subprocess.run(
+                playwright_cmd, cwd=REPO_ROOT, capture_output=True,
+                encoding="utf-8", errors="replace", timeout=300)
+        if result is None or result.returncode != 0:
+            if result is not None and result.stderr.strip():
+                print("[WARN] Playwright PDF failed, fallback to Edge:",
+                      result.stderr[:300])
+            result = subprocess.run(
+                edge_cmd, capture_output=True, encoding="utf-8",
+                errors="replace", timeout=300)
         if result.returncode == 0 and os.path.exists(pdf_path):
             size_mb = os.path.getsize(pdf_path) / (1024 * 1024)
             print("[SUCCESS] PDF: {} ({:.1f} MB)".format(pdf_path, size_mb))

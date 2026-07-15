@@ -111,6 +111,8 @@ class PredictionEngine:
                 }
                 for p in predictions
             ]
+        # GX-6：输入完整率——真实命中训练特征数/总特征数。中位数/0 填充的缺失特征在此如实计入。
+        input_coverage = self._training.compute_input_coverage(context)
         # P2-T2 综合可信度评分（3 维兼容）
         confidence_score = self._compute_confidence_score(ood_status, predictions, shap_values)
         # ADV-1: 5 维 TrustScore 几何平均
@@ -128,12 +130,14 @@ class PredictionEngine:
                  'aleatoric_uncertainty': aleatoric_uncertainty,   # G4: 偶然不确定性
                  'epistemic_uncertainty': epistemic_uncertainty,   # G4: 认知不确定性
                  'mspc': mspc,   # G1: MSPC 多变量监控（T²/SPE + 贡献图）
+                 'input_coverage': input_coverage,   # GX-6: 输入完整率（缺失特征已中位数填充）
                  'baseline_dominant': baseline_dominant},   # P6-5: OOD 越界灰箱退化标注
                 ensure_ascii=False),
             'shap_json': json.dumps(shap_values, ensure_ascii=False),
             'anomaly_flags_json': json.dumps(anomalies, ensure_ascii=False),
             'model_version': f'{self._training._model_type}-v2.0.0',
             # OOD 检测结果也在顶层暴露，便于下游直接读取（无需解析 prediction_json）
+            'input_coverage': input_coverage,   # GX-6: 顶层也暴露，便于下游免解析
             'ood_status': ood_status,
             'ood_score': ood_score,
             'confidence_score': confidence_score,

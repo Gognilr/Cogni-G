@@ -5479,7 +5479,7 @@ app.whenReady().then(async () => {
         assertEq(res.current_margin, null, '无现产对照时 current_margin=null');
         assertEq(res.vsCurrentMargin, null, '无现产对照时差额=null');
         assertEq(res.roi, null, '无投资/无差额时 ROI=null');
-        assert(res.warnings.some(w => /暂无启用黄金批次/.test(w)), '应提示缺少黄金批次对照');
+        assert(res.warnings.some(w => /暂无.*黄金批次/.test(w)), '应提示缺少黄金批次对照');
       });
     }
   }

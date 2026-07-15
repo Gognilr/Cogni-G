@@ -1627,9 +1627,14 @@ window.scaleupRenderEconResult = function(econ, fp, th) {
   var vsMargin = gwParseNum(econ.vsCurrentMargin);
   var deltaCls = (vsMargin !== null && vsMargin >= 0) ? 'success' : 'danger';
   var roi = gwParseNum(econ.roi);
+  // GX-4：放大级经济输入不完整（草稿口径）时，禁止渲染任何正式结论徽标——
+  //   草稿毛利/差额/ROI 不可判定，统一显示「草稿估算（不可判定）」黄标，避免误导投资决策。
+  var isDraftEcon = (econ.formal_status === 'draft_incomplete') || (calc.status === 'draft_incomplete');
   // 结论徽标
   var verdict = null;
-  if (roi !== null && fp !== null) {
+  if (isDraftEcon) {
+    verdict = { cls: 'warning', label: t('草稿估算（不可判定）') };
+  } else if (roi !== null && fp !== null) {
     var fpLevel = _scaleupFpLevel(fp, th);
     if (fpLevel === 'hold' || (vsMargin !== null && vsMargin < 0)) verdict = { cls: 'danger', label: t('建议暂缓') };
     else if (fpLevel === 'caution') verdict = { cls: 'warning', label: t('谨慎评估') };

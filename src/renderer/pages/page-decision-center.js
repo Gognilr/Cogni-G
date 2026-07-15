@@ -202,9 +202,13 @@ function _renderRecommendationEconImpact(impact) {
     low:  { label: t('低') }
   };
   var risk = riskMeta[impact.riskLevel] || riskMeta.mid;
+  // GX-8：收益仅覆盖部分调整字段时，标注覆盖率——避免专家把部分口径收益当全量用于排序。
+  var coverageNote = (impact.coverage != null && impact.coverage < 1 && Array.isArray(impact.fieldImpacts))
+    ? ' <span style="color:var(--warning);font-weight:600">' + escapeHtml(t('（{n} 项中 {m} 项已量化）', { n: impact.fieldImpacts.length, m: impact.fieldImpacts.filter(function(f){ return f && f.impact != null; }).length })) + '</span>'
+    : '';
   return '<div' + title + ' style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:color-mix(in srgb, var(--color-legacy-22c55e) 5%, transparent);font-size:calc(11px * var(--font-scale))">' +
     '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--text-secondary)">' + icon('trend', { size: 13 }) + t('预计收益') +
-      ' <span style="font-family:var(--font-mono,monospace);font-weight:700;color:' + profitColor + '">' + escapeHtml(_fmtEconMoneyDelta(profit)) + t('/批') + '</span></span>' +
+      ' <span style="font-family:var(--font-mono,monospace);font-weight:700;color:' + profitColor + '">' + escapeHtml(_fmtEconMoneyDelta(profit)) + t('/批') + '</span>' + coverageNote + '</span>' +
     '<span style="color:var(--text-muted)">·</span>' +
     '<span style="color:var(--text-secondary)">' + t('成本 Δ') + ' <span style="font-family:var(--font-mono,monospace);font-weight:700;color:' + costColor + '">' + escapeHtml(_fmtEconMoneyDelta(cost)) + '</span></span>' +
     '<span style="color:var(--text-muted)">·</span>' +

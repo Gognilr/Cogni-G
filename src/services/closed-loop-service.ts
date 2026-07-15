@@ -146,7 +146,37 @@ export class ClosedLoopService {
         `来源任务: ${task.task_code} - ${task.task_name}`,
       ];
 
-      if (status === 'accepted' || status === 'partially_accepted') {
+      // GX-13：被规则硬拦截（block_reason 非空）或物理校验未通过（physics_check_passed=0）的建议，
+      //   即便被专家采纳也不得沉淀为「positive 推荐经验」——否则不可信结论会被固化为正式知识、
+      //   反哺后续分析。此类转为「告诫型」草稿（polarity=negative），显著标注拦截历史。
+      const _blocked = !!((rec as { block_reason?: string | null }).block_reason && String((rec as { block_reason?: string | null }).block_reason).trim());
+      const _physicsFailed = (rec as { physics_check_passed?: number | string | null }).physics_check_passed === 0
+        || (rec as { physics_check_passed?: number | string | null }).physics_check_passed === '0';
+      const _flaggedButAccepted = _blocked || _physicsFailed;
+
+      if ((status === 'accepted' || status === 'partially_accepted') && _flaggedButAccepted) {
+        const flagText = _blocked
+          ? `规则拦截：${String((rec as { block_reason?: string | null }).block_reason).trim()}`
+          : '物理校验未通过';
+        drafts.push({
+          experience_code: `EXP-CAUTION-${codeBase}-${rec.recommendation_code}`,
+          experience_title: `慎用·${rec.goal_text.slice(0, 26)}`,
+          experience_type: 'abnormal',
+          recommended_action: `针对「${rec.goal_text.slice(0, 26)}」：该 AI 建议曾被系统拦截（${flagText}），即便本次被采纳也不得直接复用，须专家复核后方可参考`,
+          forbidden_action: `${rec.action_direction} ${rec.action_target_name}（建议范围 ${rangeStr(rec)}）——曾被系统拦截，勿无条件照搬`,
+          success_signal: null,
+          risk_signal: [flagText, rec.risk_notes, fbDeviation].filter(Boolean).join(' | ') || null,
+          experience_body: [
+            ...bodyCommon,
+            `⚠ 拦截历史: ${flagText}`,
+            `实际执行: ${rec.final_execution_value ?? '未记录'} ${rec.unit || ''}`,
+            `实际结果: ${fbResult || '未记录'}`,
+            `专家备注: ${rec.expert_feedback_note || '无'}`,
+          ].join('\n'),
+          source_task_id: taskId,
+          polarity: 'negative',
+        });
+      } else if (status === 'accepted' || status === 'partially_accepted') {
         drafts.push({
           experience_code: `EXP-POS-${codeBase}-${rec.recommendation_code}`,
           experience_title: `经验·${rec.goal_text.slice(0, 28)}`,

@@ -185,6 +185,8 @@ export interface ScaleupEconAssessment {
   annualized_margin_delta: number | null;
   roi: number | null;
   paybackHint: string;
+  /** GX-4：放大级经济核算正式性。draft_incomplete 时对照差额/ROI/回收期一律 null，不得作正式依据。 */
+  formal_status: 'complete' | 'draft_incomplete';
   warnings: string[];
 }
 
@@ -1689,9 +1691,17 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const calc = economicCalcService.calcWithOverrides(basisTask.id, overrides, bookId);
     const warnings = [...calc.warnings];
 
-    const current = this.findCurrentMargin(preferredProcess, bookId);
-    if (!current) warnings.push(`工艺 ${preferredProcess} 暂无启用黄金批次，无法计算现产对照差额`);
-    const vsCurrentMargin = current ? this.roundMoney(calc.gross_margin - current.gross_margin) : null;
+    // GX-4：放大级经济输入不完整（缺价/单位无法换算/缺必填数量）时，本次为草稿估算——
+    //   对照差额/年化增量/ROI/回收期一律不产出，避免草稿毛利推出绿色「经济性良好」+ROI 误导。
+    const formalEligible = calc.status === 'complete';
+    if (!formalEligible) {
+      warnings.push('放大级经济输入不完整：本次仅为草稿估算，不能作为正式毛利、对照差额、ROI 或回收期依据');
+    }
+
+    // 现产对照只取「正式核算完整」的黄金批次（与 C4 goldenEconRows 的正式性纪律一致）。
+    const current = formalEligible ? this.findCurrentMargin(preferredProcess, bookId) : null;
+    if (formalEligible && !current) warnings.push(`工艺 ${preferredProcess} 暂无「经济核算完整」的启用黄金批次，无法计算现产对照差额`);
+    const vsCurrentMargin = (formalEligible && current) ? this.roundMoney(calc.gross_margin - current.gross_margin) : null;
 
     const investment = params.investment_cny === undefined || params.investment_cny === null || params.investment_cny === ''
       ? null
@@ -1706,7 +1716,9 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const roi = investment && investment > 0 && annualizedDelta !== null
       ? this.roundRatio(annualizedDelta / investment)
       : null;
-    const paybackHint = this.paybackHint(annualizedDelta, investment, annualFactor);
+    const paybackHint = formalEligible
+      ? this.paybackHint(annualizedDelta, investment, annualFactor)
+      : '经济输入不完整，回收期不可计算（请先补齐价格/单位换算/必填数量）';
 
     const assessment: ScaleupEconAssessment = {
       run_id: run.id,
@@ -1724,6 +1736,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       annualized_margin_delta: annualizedDelta,
       roi,
       paybackHint,
+      formal_status: calc.status,
       warnings,
     };
     assertScaleupResultJson('econ_json', assessment);
@@ -1970,6 +1983,8 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     let best: { task_id: number; gross_margin: number } | null = null;
     for (const row of rows) {
       const calc = economicCalcService.calcForTask(row.task_id, bookId);
+      // GX-4：只有经济核算完整的黄金批次才可作现产对照基准，草稿毛利不得参与比较。
+      if (calc.status !== 'complete') continue;
       if (!best || calc.gross_margin > best.gross_margin) {
         best = { task_id: row.task_id, gross_margin: calc.gross_margin };
       }

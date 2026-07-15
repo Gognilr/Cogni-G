@@ -15,6 +15,7 @@ import path from 'path';
 import os from 'os';
 import { getDatabase } from '../main/database';
 import { taskRepository } from '../repositories/task-repository';
+import { economicCalcService } from './economic-calc-service';
 
 // pdfkit 使用 require 引入（类型通过 @types/pdfkit 获取）
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -62,12 +63,25 @@ export class AuditPdfService {
       'SELECT recommendation_code, action_target_name, action_direction, confidence_level, expert_decision_status, created_at FROM recommendations WHERE task_id = ? ORDER BY id'
     ).all(taskId) as Array<{ recommendation_code: string; action_target_name: string; action_direction: string; confidence_level: string; expert_decision_status: string; created_at: string }>;
 
-    const latestEconomic = db.prepare(
-      'SELECT calc_status FROM econ_calc_snapshots WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1'
-    ).get(taskId) as { calc_status: 'complete' | 'draft_incomplete' } | undefined;
-    const formalStatus: 'formal' | 'draft_incomplete' | 'not_available' = latestEconomic?.calc_status === 'complete'
-      ? 'formal'
-      : (latestEconomic?.calc_status === 'draft_incomplete' ? 'draft_incomplete' : 'not_available');
+    // 报告正式性判定（GX-1 修复）：
+    //   econ_calc_snapshots 表没有 calc_status 列（原查询必抛 no such column），且语义上
+    //   snapshot() 只在 status==='complete' 时才允许落库（economic-calc-service.ts），因此
+    //   「存在锁定快照」= 正式经济依据。无快照时用实时核算区分「草稿口径」与「根本无经济配置」。
+    const hasFormalSnapshot = !!db.prepare(
+      'SELECT id FROM econ_calc_snapshots WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1'
+    ).get(taskId);
+    let formalStatus: 'formal' | 'draft_incomplete' | 'not_available';
+    if (hasFormalSnapshot) {
+      formalStatus = 'formal';
+    } else {
+      try {
+        const liveEcon = economicCalcService.calcForTask(taskId);
+        const hasAnyEconLine = liveEcon.raw_lines.length + liveEcon.energy_lines.length + liveEcon.product_lines.length > 0;
+        formalStatus = hasAnyEconLine ? 'draft_incomplete' : 'not_available';
+      } catch {
+        formalStatus = 'not_available';
+      }
+    }
 
     const ruleChecks = db.prepare(
       'SELECT check_stage, passed, determinate, summary, checked_at FROM rule_check_logs WHERE task_id = ? ORDER BY checked_at ASC, id ASC'

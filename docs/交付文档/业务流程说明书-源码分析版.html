@@ -1,0 +1,1625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工智策 CogniPlant 业务流程说明书</title>
+<style>
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.highlight .hll { background-color: #49483e }
+.highlight { background: #272822; color: #F8F8F2 }
+.highlight .c { color: #959077 } /* Comment */
+.highlight .err { color: #ED007E; background-color: #1E0010 } /* Error */
+.highlight .esc { color: #F8F8F2 } /* Escape */
+.highlight .g { color: #F8F8F2 } /* Generic */
+.highlight .k { color: #66D9EF } /* Keyword */
+.highlight .l { color: #AE81FF } /* Literal */
+.highlight .n { color: #F8F8F2 } /* Name */
+.highlight .o { color: #FF4689 } /* Operator */
+.highlight .x { color: #F8F8F2 } /* Other */
+.highlight .p { color: #F8F8F2 } /* Punctuation */
+.highlight .ch { color: #959077 } /* Comment.Hashbang */
+.highlight .cm { color: #959077 } /* Comment.Multiline */
+.highlight .cp { color: #959077 } /* Comment.Preproc */
+.highlight .cpf { color: #959077 } /* Comment.PreprocFile */
+.highlight .c1 { color: #959077 } /* Comment.Single */
+.highlight .cs { color: #959077 } /* Comment.Special */
+.highlight .gd { color: #FF4689 } /* Generic.Deleted */
+.highlight .ge { color: #F8F8F2; font-style: italic } /* Generic.Emph */
+.highlight .ges { color: #F8F8F2; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.highlight .gr { color: #F8F8F2 } /* Generic.Error */
+.highlight .gh { color: #F8F8F2 } /* Generic.Heading */
+.highlight .gi { color: #A6E22E } /* Generic.Inserted */
+.highlight .go { color: #66D9EF } /* Generic.Output */
+.highlight .gp { color: #FF4689; font-weight: bold } /* Generic.Prompt */
+.highlight .gs { color: #F8F8F2; font-weight: bold } /* Generic.Strong */
+.highlight .gu { color: #959077 } /* Generic.Subheading */
+.highlight .gt { color: #F8F8F2 } /* Generic.Traceback */
+.highlight .kc { color: #66D9EF } /* Keyword.Constant */
+.highlight .kd { color: #66D9EF } /* Keyword.Declaration */
+.highlight .kn { color: #FF4689 } /* Keyword.Namespace */
+.highlight .kp { color: #66D9EF } /* Keyword.Pseudo */
+.highlight .kr { color: #66D9EF } /* Keyword.Reserved */
+.highlight .kt { color: #66D9EF } /* Keyword.Type */
+.highlight .ld { color: #E6DB74 } /* Literal.Date */
+.highlight .m { color: #AE81FF } /* Literal.Number */
+.highlight .s { color: #E6DB74 } /* Literal.String */
+.highlight .na { color: #A6E22E } /* Name.Attribute */
+.highlight .nb { color: #F8F8F2 } /* Name.Builtin */
+.highlight .nc { color: #A6E22E } /* Name.Class */
+.highlight .no { color: #66D9EF } /* Name.Constant */
+.highlight .nd { color: #A6E22E } /* Name.Decorator */
+.highlight .ni { color: #F8F8F2 } /* Name.Entity */
+.highlight .ne { color: #A6E22E } /* Name.Exception */
+.highlight .nf { color: #A6E22E } /* Name.Function */
+.highlight .nl { color: #F8F8F2 } /* Name.Label */
+.highlight .nn { color: #F8F8F2 } /* Name.Namespace */
+.highlight .nx { color: #A6E22E } /* Name.Other */
+.highlight .py { color: #F8F8F2 } /* Name.Property */
+.highlight .nt { color: #FF4689 } /* Name.Tag */
+.highlight .nv { color: #F8F8F2 } /* Name.Variable */
+.highlight .ow { color: #FF4689 } /* Operator.Word */
+.highlight .pm { color: #F8F8F2 } /* Punctuation.Marker */
+.highlight .w { color: #F8F8F2 } /* Text.Whitespace */
+.highlight .mb { color: #AE81FF } /* Literal.Number.Bin */
+.highlight .mf { color: #AE81FF } /* Literal.Number.Float */
+.highlight .mh { color: #AE81FF } /* Literal.Number.Hex */
+.highlight .mi { color: #AE81FF } /* Literal.Number.Integer */
+.highlight .mo { color: #AE81FF } /* Literal.Number.Oct */
+.highlight .sa { color: #E6DB74 } /* Literal.String.Affix */
+.highlight .sb { color: #E6DB74 } /* Literal.String.Backtick */
+.highlight .sc { color: #E6DB74 } /* Literal.String.Char */
+.highlight .dl { color: #E6DB74 } /* Literal.String.Delimiter */
+.highlight .sd { color: #E6DB74 } /* Literal.String.Doc */
+.highlight .s2 { color: #E6DB74 } /* Literal.String.Double */
+.highlight .se { color: #AE81FF } /* Literal.String.Escape */
+.highlight .sh { color: #E6DB74 } /* Literal.String.Heredoc */
+.highlight .si { color: #E6DB74 } /* Literal.String.Interpol */
+.highlight .sx { color: #E6DB74 } /* Literal.String.Other */
+.highlight .sr { color: #E6DB74 } /* Literal.String.Regex */
+.highlight .s1 { color: #E6DB74 } /* Literal.String.Single */
+.highlight .ss { color: #E6DB74 } /* Literal.String.Symbol */
+.highlight .bp { color: #F8F8F2 } /* Name.Builtin.Pseudo */
+.highlight .fm { color: #A6E22E } /* Name.Function.Magic */
+.highlight .vc { color: #F8F8F2 } /* Name.Variable.Class */
+.highlight .vg { color: #F8F8F2 } /* Name.Variable.Global */
+.highlight .vi { color: #F8F8F2 } /* Name.Variable.Instance */
+.highlight .vm { color: #F8F8F2 } /* Name.Variable.Magic */
+.highlight .il { color: #AE81FF } /* Literal.Number.Integer.Long */
+
+@page {
+    size: A4;
+    margin: 0;
+    @bottom-center {
+        content: "- " counter(page) " -";
+        font-family: "Microsoft YaHei", "SimHei", sans-serif;
+        font-size: 9pt;
+        color: #999;
+    }
+}
+@page:first { margin: 0; @bottom-center { content: none; } }
+html, body {
+    margin: 0;
+    padding: 0;
+}
+body {
+    font-family: "Microsoft YaHei", "SimHei", "SimSun", sans-serif;
+    font-size: 10.5pt;
+    line-height: 1.8;
+    color: #222;
+}
+.content {
+    padding: 79px 79px 71px 79px;
+}
+
+.cover {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    background: linear-gradient(160deg, #0a1628, #16213e 40%, #0f3460 100%);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: #fff;
+    position: relative;
+    overflow: hidden;
+}
+.cover::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 30% 50%, rgba(100,149,237,0.1), transparent 60%);
+}
+.cover-badge {
+    display: inline-block;
+    border: 1px solid rgba(255,255,255,0.3);
+    padding: 6px 28px;
+    font-size: 10pt;
+    letter-spacing: 8px;
+    color: rgba(255,255,255,0.5);
+    margin-bottom: 60px;
+    z-index: 1;
+}
+.cover-title {
+    font-size: 26pt;
+    font-weight: 700;
+    margin-bottom: 16px;
+    letter-spacing: 4px;
+    text-align: center;
+    z-index: 1;
+    padding: 0 1.5cm;
+}
+.cover-subtitle {
+    font-size: 13pt;
+    font-weight: 300;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 60px;
+    letter-spacing: 4px;
+    text-align: center;
+    z-index: 1;
+}
+.cover-divider {
+    width: 80px;
+    height: 2px;
+    background: rgba(255,255,255,0.35);
+    margin: 0 auto 48px auto;
+    z-index: 1;
+}
+.cover-meta {
+    font-size: 11pt;
+    color: rgba(255,255,255,0.6);
+    line-height: 2.6;
+    z-index: 1;
+    text-align: center;
+}
+.cover-meta strong {
+    color: rgba(255,255,255,0.85);
+    font-weight: 400;
+    display: inline-block;
+    width: 48px;
+    text-align: right;
+    margin-right: 12px;
+}
+.cover-footer {
+    position: absolute;
+    bottom: 50px;
+    font-size: 10pt;
+    color: rgba(255,255,255,0.25);
+    letter-spacing: 6px;
+    z-index: 1;
+}
+
+.toc-page {
+    page-break-before: always;
+}
+.toc-heading {
+    text-align: center;
+    font-size: 22pt;
+    font-weight: 700;
+    color: #0d1b2a;
+    margin-bottom: 30px;
+    letter-spacing: 10px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #1a1a2e;
+}
+.toc-list {
+    list-style: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+}
+.toc-list li {
+    padding: 3px 0;
+    border-bottom: 1px dotted #ddd;
+    list-style: none !important;
+}
+.toc-list a {
+    color: #333;
+    text-decoration: none;
+    display: flex;
+    justify-content: space-between;
+}
+.toc-list a::after {
+    content: target-counter(attr(href), page);
+    flex-shrink: 0;
+    color: #0f3460;
+    font-weight: 600;
+}
+li.toc-h1 > a { font-weight: 700; font-size: 11pt; margin-top: 6px; padding-top: 5px; }
+li.toc-h2 > a { padding-left: 24px; font-size: 10.5pt; }
+li.toc-h3 > a { padding-left: 48px; font-size: 10pt; color: #666; }
+
+h1 {
+    font-size: 20pt; font-weight: 700; color: #0a1628;
+    margin-top: 12px; margin-bottom: 14px;
+    padding-bottom: 6px;
+    border-bottom: 3px solid #0f3460;
+    page-break-after: avoid;
+}
+h2 {
+    font-size: 15pt; font-weight: 700; color: #16213e;
+    margin-top: 20px; margin-bottom: 8px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #b0d0e0;
+    page-break-after: avoid;
+}
+h3 {
+    font-size: 12.5pt; font-weight: 700; color: #2c3e50;
+    margin-top: 14px; margin-bottom: 6px;
+    page-break-after: avoid;
+}
+h4 { font-size: 11pt; font-weight: 700; color: #34495e; page-break-after: avoid; }
+
+p { margin: 6px 0; text-align: justify; orphans: 2; widows: 2; }
+strong { color: #0a1628; }
+
+blockquote {
+    margin: 12px 0; padding: 8px 18px;
+    border-left: 4px solid #0f3460;
+    background: #f5f7fa;
+    color: #555;
+    font-size: 10pt;
+    page-break-inside: avoid;
+}
+blockquote p { margin: 4px 0; }
+
+pre {
+    margin: 12px 0; padding: 14px;
+    border-radius: 4px;
+    font-family: "Cascadia Code", "Consolas", "Courier New", monospace;
+    font-size: 8.5pt; line-height: 1.5;
+    overflow-x: auto;
+    white-space: pre-wrap; word-wrap: break-word;
+    page-break-inside: avoid;
+}
+code { font-family: "Cascadia Code", "Consolas", "Courier New", monospace; font-size: 9pt; }
+:not(pre) > code {
+    background: #f0f0f0; padding: 1px 5px; border-radius: 3px;
+    color: #c0392b; font-size: 9pt;
+}
+
+.mermaid-block {
+    margin: 12px 0; padding: 12px 16px;
+    background: #fafbfc;
+    border: 1px dashed #b0c4de;
+    border-radius: 4px;
+    overflow-x: auto;
+    font-size: 8pt; line-height: 1.35;
+    page-break-inside: avoid;
+}
+.mermaid-block pre {
+    background: transparent !important;
+    padding: 0 !important; margin: 0 !important;
+    font-size: 8pt;
+}
+.mermaid-block code { color: #2c3e50; background: transparent; font-size: 8pt; }
+
+table {
+    width: 100%; border-collapse: collapse;
+    margin: 12px 0; font-size: 9pt;
+    page-break-inside: avoid;
+}
+th {
+    background: #0f3460; color: #fff;
+    padding: 6px 8px; text-align: left;
+    font-weight: 600; border: 1px solid #0d2a50;
+}
+td {
+    padding: 5px 8px; border: 1px solid #ddd;
+    vertical-align: top;
+}
+tr:nth-child(even) td { background: #f5f8fc; }
+tr:nth-child(odd) td { background: #fff; }
+
+ul, ol { margin: 6px 0; padding-left: 24px; }
+li { margin: 3px 0; }
+
+.page-break { page-break-before: always; }
+hr { border: none; border-top: 1px solid #ddd; margin: 24px 0; }
+</style>
+</head>
+<body>
+<div class="cover">
+    <div class="cover-badge">BUSINESS PROCESS MANUAL</div>
+    <div class="cover-title">工智策 CogniPlant 业务流程说明书</div>
+    <div class="cover-subtitle">化工工艺智能决策系统 · 业务流程说明书</div>
+    <div class="cover-divider"></div>
+    <div class="cover-meta">
+        <p><strong>版本</strong> 源码分析版 2026-07-15 · 产品 V1.1.5.6</p>
+        <p><strong>作者</strong> 恒源碳材料股份有限公司 · 信息网络管理部</p>
+        <p><strong>日期</strong> 2026年07月15日</p>
+        <p><strong>密级</strong> 内部资料</p>
+    </div>
+    <div class="cover-footer">恒源碳材料股份有限公司</div>
+</div>
+<div class="toc-page">
+    <div class="toc-heading">目 录</div>
+    <div class="toc">
+        <ul class="toc-list">
+<ul class="toc-list">
+<li class="toc-h1"><a href="#cogniplant">工智策 CogniPlant 业务流程说明书</a><ul>
+<li class="toc-h1"><a href="#_1">第一章：系统整体业务主线</a><ul>
+<li class="toc-h1"><a href="#11">1.1 工艺数据导入</a></li>
+<li class="toc-h1"><a href="#12">1.2 任务创建</a></li>
+<li class="toc-h1"><a href="#13">1.3 数据编辑（工艺参数录入）</a></li>
+<li class="toc-h1"><a href="#14">1.4 规则/模型分析（三轨闭环核心）</a></li>
+<li class="toc-h1"><a href="#15">1.5 工艺推演</a></li>
+<li class="toc-h1"><a href="#16">1.6 决策建议</a></li>
+<li class="toc-h1"><a href="#17">1.7 结果反馈</a></li>
+<li class="toc-h1"><a href="#18">1.8 知识沉淀</a></li>
+<li class="toc-h1"><a href="#19">1.9 审计追踪</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#_2">第二章：角色流程</a><ul>
+<li class="toc-h0"><a href="#21-admin">2.1 管理员（Admin）</a></li>
+<li class="toc-h0"><a href="#22-operator-process-engineer">2.2 工艺工程师（Operator — Process Engineer）</a></li>
+<li class="toc-h0"><a href="#23-persona-admin">2.3 数据分析人员（业务 persona；当前需 Admin）</a></li>
+<li class="toc-h0"><a href="#24-operator-business-manager">2.4 业务负责人（Operator — Business Manager）</a></li>
+<li class="toc-h0"><a href="#25-admin-auditor">2.5 审计/安全人员（Admin — Auditor）</a></li>
+<li class="toc-h0"><a href="#26-viewer">2.6 普通查看用户（Viewer）— 源码中未发现角色实现</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#_3">第三章：核心业务场景流程</a><ul>
+<li class="toc-h0"><a href="#1">场景 1：新建分析任务流程</a></li>
+<li class="toc-h0"><a href="#2">场景 2：工艺参数录入与编辑流程</a></li>
+<li class="toc-h0"><a href="#3">场景 3：数据导入与字段映射流程</a></li>
+<li class="toc-h0"><a href="#4">场景 4：决策分析流程</a></li>
+<li class="toc-h0"><a href="#5">场景 5：工艺推演流程（分布式）</a></li>
+<li class="toc-h0"><a href="#6">场景 6：规则配置与触发流程</a></li>
+<li class="toc-h0"><a href="#7ml">场景 7：ML 模型预测与解释流程</a></li>
+<li class="toc-h0"><a href="#8">场景 8：反馈结果沉淀流程</a></li>
+<li class="toc-h0"><a href="#9">场景 9：权限控制与审计流程</a></li>
+<li class="toc-h0"><a href="#10">场景 10：数据脱敏与安全流程</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#_4">第四章：业务闭环完整性分析</a><ul>
+<li class="toc-h0"><a href="#41">4.1 任务生命周期闭环</a></li>
+<li class="toc-h0"><a href="#42">4.2 数据录入闭环</a></li>
+<li class="toc-h0"><a href="#43">4.3 分析管线闭环</a></li>
+<li class="toc-h0"><a href="#44">4.4 决策闭环</a></li>
+<li class="toc-h0"><a href="#45">4.5 反馈飞轮闭环</a></li>
+<li class="toc-h0"><a href="#46">4.6 经济分析闭环</a></li>
+<li class="toc-h0"><a href="#47">4.7 放大推演闭环</a></li>
+<li class="toc-h0"><a href="#48">4.8 安全防御闭环</a></li>
+</ul>
+</li>
+<li class="toc-h0"><a href="#_5">附录</a><ul>
+<li class="toc-h0"><a href="#a">A. 任务状态机完整映射</a></li>
+<li class="toc-h0"><a href="#b">B. 关键源代码路径索引</a></li>
+<li class="toc-h0"><a href="#c-ml-29-post-3-get">C. ML 服务端点清单（29 POST + 3 GET）</a></li>
+<li class="toc-h0"><a href="#d">D. 核心数据库表一览</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+        </ul>
+    </div>
+</div>
+<div class="content">
+<h1 id="cogniplant">工智策 CogniPlant 业务流程说明书<a class="headerlink" href="#cogniplant" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p><strong>文档版本</strong>：v1.1（当前源码复核版）<br>
+<strong>编制日期</strong>：2026年07月15日<br />
+<strong>适用范围</strong>：工智策 CogniPlant（chemical-process-decision-client）Electron 桌面应用；源码基线 <code>main@6c849b1</code><br>
+<strong>产品版本口径</strong>：正式显示版本 <code>V1.1.5.6（5.6）</code>；npm/Electron 技术包版本 <code>1.1.5</code><br>
+<strong>技术基线</strong>：Electron 28 + TypeScript Strict Mode + Vanilla JS 前端 + Python ML 服务 (127.0.0.1:17765) + SQLite (better-sqlite3 WAL 模式)<br />
+<strong>核心理念</strong>：三轨闭环（ML 预测 → 规则检查 → 反馈飞轮）+ 四层纵深安全防御</p>
+</blockquote>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="_1">第一章：系统整体业务主线<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
+<p>工智策 CogniPlant 是一款面向化工工艺智能化决策的桌面应用，其端到端业务链路可概括为九个阶段，形成"数据进口 → 智能分析 → 人工决策 → 经验沉淀 → 模型进化"的完整闭环。</p>
+<h3 id="11">1.1 工艺数据导入<a class="headerlink" href="#11" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：用户在侧边栏选择"数据网关"（Data Gateway），点击"导入文件"按钮。<br />
+<strong>执行角色</strong>：数据分析或工艺数据治理人员；按当前页面权限实际需 <code>admin</code>。<br>
+<strong>前置数据</strong>：外部历史库导出的 CSV/Excel（<code>.csv/.xlsx/.xls</code>）或 Excel 化验报告（<code>.xlsx/.xls</code>）。源码中未发现 PDF 化验报告解析入口；图片 OCR 属另一条可选链路。<br></p>
+<p><strong>操作步骤</strong>：
+1. 进入数据导入中心（<code>src/renderer/pages/page-data-gateway.js</code>，6 个主要标签页并含时滞配对能力）。
+2. 选择 DCS 历史 CSV/Excel；化验报告使用独立 Excel 模板入口。
+3. 系统自动检测列名，调用 <code>window.api.historian.importFile</code> 执行文件解析。
+4. 进入位号映射标签页，将源列/位号映射到 <code>field_dictionary.field_code</code>，通过 <code>historian:upsertMapping</code> 保存并可复用映射模板。
+5. 执行导入，系统写入 <code>historian_import_batches</code>、<code>historian_samples</code>，未映射行进入 <code>historian_unmapped_rows</code>。
+6. 调用 <code>historian:detectWindows</code> 生成 <code>steady_state_windows</code> 候选窗口；用户可拒绝或通过 <code>historian:confirmWindows</code> 确认。
+7. 确认时选择写入训练池，或创建/绑定任务并将均值复制到三张任务值表；化验值可按时滞与稳态窗配对后进入训练样本。
+8. 可选执行 <code>historian:replayViolations</code>，按现行规则回放历史越限，并可创建违规任务。</p>
+<p><strong>系统逻辑</strong>：<code>historian-import-service.ts</code> 实现 CSV/Excel 解析、列名自动检测、稳态窗口识别算法。导入后数据进入 <code>task_process_metric_values</code> / <code>task_raw_material_metric_values</code> / <code>task_product_result_values</code> 三张核心数值表。<br />
+<strong>输出</strong>：导入批次记录及映射到系统字段的标准化样本数据。<br />
+<strong>下一流程</strong>：基于导入数据创建分析任务，或直接进入数据编辑器进行人工录入。<br />
+<strong>闭环节点</strong>：导入批次、来源 Hash、数据契约、映射、候选/确认窗口和目标任务均可追溯；只有“文件导入”不等于数据已经进入任务或训练池，必须完成窗口确认/化验配对。</p>
+<h3 id="12">1.2 任务创建<a class="headerlink" href="#12" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：用户在任务中心（Task Center）点击"新建任务"按钮。<br />
+<strong>执行角色</strong>：工艺工程师（operator 角色）。<br />
+<strong>前置数据</strong>：系统中已定义至少一个工艺流程图谱（<code>cp_graph_nodes</code> / <code>cp_graph_edges</code> 表中有记录）。  </p>
+<p><strong>操作步骤</strong>：
+1. 进入任务中心页面（<code>src/renderer/pages/page-task-center.js</code>）。
+2. 点击"新建任务"，弹出创建对话框。
+3. 选择任务类型（<code>target_achievement</code> 目标达产 / <code>current_optimization</code> 当期优化 / <code>raw_material_reverse</code> 原料反推 / <code>process_reverse</code> 工艺逆向 / <code>review_diagnosis</code> 回顾诊断 / <code>profit_max</code> 利润最大化 / <code>energy_min</code> 能耗最小化 / <code>cost_min</code> 成本最小化），见 <code>src/shared/enums/task.ts</code> 第 1-13 行 <code>TaskType</code> 枚举。
+4. 调用 <code>window.api.graph.listProcesses</code> 选择关联的工艺流程图谱。
+5. 调用 <code>window.api.graph.getProcessGraph</code> 获取图谱节点与边信息。
+6. 选择装置区域（设备区域，写入 <code>task_device_areas</code> 表）和工艺工段（工艺阶段，写入 <code>task_process_stages</code> 表）。
+7. 填写任务名称、目标摘要、约束摘要、保密级别（<code>normal</code> / <code>sensitive</code> / <code>core</code>）等信息。
+8. 调用 <code>window.api.task.create</code> 创建任务，系统自动生成唯一 <code>task_code</code>。</p>
+<p><strong>系统逻辑</strong>：任务创建时系统写入 <code>analysis_tasks</code> 表，初始状态为 <code>draft</code>。<code>task-repository.ts</code> 业务逻辑中生成设备区域记录和工艺阶段记录，后续数据录入阶段按此层次展开。<br />
+<strong>输出</strong>：一个状态为 <code>draft</code> 的分析任务记录。<br />
+<strong>下一流程</strong>：进入数据编辑器进行参数录入。<br />
+<strong>涉及模块</strong>：<code>src/main/ipc/task.ts</code>、<code>src/main/ipc/graph.ts</code>、<code>src/repositories/task-repository.ts</code>。
+<strong>闭环节点</strong>：任务创建即产生 <code>AuditActionCode.TASK_CREATED</code> 审计记录，13 状态/19 条迁移边保证生命周期可追踪。</p>
+<h3 id="13">1.3 数据编辑（工艺参数录入）<a class="headerlink" href="#13" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：用户在任务中心打开一个 <code>draft</code> 或 <code>ready_for_review</code> 状态的任务。<br />
+<strong>执行角色</strong>：工艺工程师（operator 角色）。<br />
+<strong>前置数据</strong>：任务已创建，关联了图谱及设备区域/工艺工段。  </p>
+<p><strong>操作步骤</strong>：
+1. 打开数据编辑器（<code>src/renderer/pages/page-task-data-editor.js</code>）。
+2. 编辑器以三步向导模式引导用户：
+   - <strong>第 1 步 "导入设备"</strong>：从流程图中导入设备节点和物料节点，生成数据录入表单的层级结构。
+   - <strong>第 2 步 "录入数据"</strong>：根据图谱自动生成待填字段（工艺参数 <code>task_process_metric_values</code>、原料指标 <code>task_raw_material_metric_values</code>、产品结果 <code>task_product_result_values</code>），按设备区域 → 工艺工段 → 工艺单元三层嵌套展示。
+   - <strong>第 3 步 "提交分析"</strong>：数据质量检查（MAD 罕见值拦截、数字换位检测），提交至分析管线。
+3. 用户可在编辑器中手动输入数值，或调用 <code>window.api.ml.predict</code> 预览 ML 预测值。
+4. 系统调用 <code>window.api.dict.listFields</code> 查询字段定义元数据（数据类型、单位、敏感等级）。
+5. 执行数据质量标记（<code>window.api.process.saveDataQualityFlag</code>）。
+6. 完成后调用 <code>window.api.task.transition</code> 将任务状态推进至 <code>ready_for_review</code>。</p>
+<p><strong>系统逻辑</strong>：数据编辑器通过 <code>window.api.process.saveMetricValues</code> 批量保存工艺参数值，通过 <code>process:saveTaskDataAtomic</code> 实现原子化写入。<code>MAD 罕见值拦截</code>（<code>process:valueSanityCheck</code>）在提交前检测统计异常值，数字换位检测防止录入错误。<br />
+<strong>输出</strong>：填写完整的工艺参数字段值，任务状态变为 <code>ready_for_review</code>。<br />
+<strong>下一流程</strong>：提交至分析管线（ML 预测 + 规则检查 + LLM 分析）。<br />
+<strong>涉及模块</strong>：<code>src/main/ipc/process.ts</code>、<code>src/main/ipc/dict.ts</code>、<code>src/main/ipc/ml.ts</code>。
+<strong>闭环节点</strong>：数据编辑完成即产生 <code>AuditActionCode.TASK_READY_FOR_REVIEW</code> 审计记录。</p>
+<h3 id="14">1.4 规则/模型分析（三轨闭环核心）<a class="headerlink" href="#14" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：任务状态从 <code>ready_for_review</code> 通过 <code>task:transition</code> 推进至 <code>calling_model</code>。<br />
+<strong>执行角色</strong>：系统自动（operator 提交后触发）。<br />
+<strong>前置数据</strong>：任务数据填写完整（通过 <code>TaskStateMachine.validateTaskForSubmission</code> 校验）。  </p>
+<p><strong>操作步骤</strong>（三轨并行的闭环分析管线）：</p>
+<p><strong>轨道 1 — ML 模型预测</strong>：
+1. <code>TaskContextBuilder.build()</code> 构建六层上下文包（<code>src/services/task-context-builder.ts</code>）：任务概述(task_summary) → 层1装置区(layer1_static) → 层2原料指标(layer2_raw_material) → 层3工艺动态(layer3_process_dynamic，含时序滞后值) → 层4中间产物(layer4_intermediate) → 层5产品质量(layer5_product_quality) → 层6约束边界(layer6_constraint_boundary)。
+2. <code>DesensitizationPipeline.desensitize()</code> 对上下文包中所有字段按 P0/P1/P2/P3 四级脱敏（<code>src/services/desensitization-pipeline.ts</code>）：P0 阻断外发，P1 仿射变换加噪，P2 精度修剪，P3 放行。
+3. 脱敏后包体发送至 <code>MLBridgeService.predict()</code> → Python ML 服务 <code>POST /predict</code>（<code>src/services/ml-bridge-service.ts</code>，ML 地址 <code>127.0.0.1:17765</code>）。
+4. ML 服务执行 XGBoost 推理 → IsolationForest OOD 检测 → MSPC T²/SPE 评分 → 不确定性分解（偶然不确定性 + 认知不确定性） → SHAP 特征归因。
+5. 返回预测值 + SHAP 值 + OOD 状态 + 置信度区间。</p>
+<p><strong>轨道 2 — 规则引擎双重检查</strong>：
+1. <strong>第一道检查</strong>（ML 预测值违规）：<code>RuleEngineService.checkMLOutput()</code> 将 ML 预测值对硬约束（<code>constraint_type = 'hard'</code>）和软约束（<code>constraint_type = 'soft'</code>）进行校验（<code>src/services/rule-engine-service.ts</code>），同时执行表达式规则（跨字段约束，使用表达式规则引擎将自由文本解析为 AST）。
+2. <strong>外发 LLM 分析</strong>：<code>ExternalModelCallService</code> 将脱敏后的上下文包发送至外部大模型（<code>src/services/external-model-call-service.ts</code>），采用三模式路由（在线推理 / 离线导出 CDP / 多模型聚合），受 DP 差分隐私预算控制。
+3. <strong>逆向还原</strong>：LLM 返回结果后，<code>DesensitizationPipeline.restore()</code> 通过 <code>desens_uuid_map</code> 和逆仿射变换还原真实值。
+4. <strong>第二道检查</strong>（还原值违规）：<code>RuleEngineService.checkRestored()</code> 对还原后的建议值再次执行约束检查，确保还原过程中未引入越界。
+5. 通过 <code>RecommendationRepository</code> 将建议落库至 <code>recommendations</code> 表（含 <code>confidence_score</code>、<code>rejection_tags_json</code> 等字段）。</p>
+<p><strong>轨道 3 — 反馈飞轮（异步积攒）</strong>：
+1. 专家拒绝建议的结构化标签通过 <code>Drawer</code> 组件捕获（5 大类 16 子原因）。
+2. 拒绝标签更新 BBN 贝叶斯网络 CPT 条件概率表（拉普拉斯平滑）。
+3. 执行反馈按样本分级（A = 优秀 / B = 正常 / C = 差），赋予权重。
+4. 累积样本达到阈值后触发 ML 重训练（<code>POST /train</code>），形成反馈飞轮。</p>
+<p><strong>系统逻辑</strong>：整个分析管线由 <code>closed-loop-service.ts</code> 统筹调度，通过 <code>extractExternalOnly</code> / <code>extractCoreOnly</code> 分离外发和本地数据，<code>MAX_RESPONSE_BYTES</code> 和 <code>estimateTokens</code> 控制外发文本量（<code>src/services/outbound/http-transport.ts</code>）。<br />
+<strong>输出</strong>：<code>recommendations</code> 表中的 AI 决策建议，<code>rule_check_logs</code> 表中的规则检查日志。<br />
+<strong>下一流程</strong>：任务状态推进至 <code>result_generated</code> / <code>awaiting_expert_decision</code>，进入决策中心。<br />
+<strong>涉及模块</strong>：<code>src/services/ml-bridge-service.ts</code>、<code>src/services/rule-engine-service.ts</code>、<code>src/services/external-model-call-service.ts</code>、<code>src/services/desensitization-pipeline.ts</code>、<code>src/services/desensitization-service.ts</code>、<code>src/services/task-context-builder.ts</code>、<code>src/services/closed-loop-service.ts</code>。<br />
+<strong>ML 端点</strong>：<code>POST /predict</code>（返回 predictions + SHAP + OOD + MSPC + 不确定性）、<code>POST /health</code>。<br />
+<strong>DB 表</strong>：<code>ml_prediction_results</code>、<code>recommendations</code>、<code>rule_check_logs</code>、<code>task_similarity_cache</code>、<code>desens_uuid_map</code>、<code>external_call_audits</code>。<br />
+<strong>闭环节点</strong>：三重轨道均在分析阶段完成。</p>
+<h3 id="15">1.5 工艺推演<a class="headerlink" href="#15" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：用户进入经济学中心、放大中心、DOE 中心或 ML 监控面板。<br />
+<strong>执行角色</strong>：数据分析/研发人员；经济页可由 operator 使用，放大、DOE、ML 监控页按当前可见性和许可证通常需要 admin。<br></p>
+<p><strong>推演子模式</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>子模式</th>
+<th>入口页面</th>
+<th>API 调用</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What-If 仿真</td>
+<td><code>page-economics-center.js</code></td>
+<td><code>window.api.econ.runWhatIf</code></td>
+<td>覆写参数 → 重新计算经济指标 → 对比多场景</td>
+</tr>
+<tr>
+<td>逆向推理</td>
+<td><code>page-ml-monitor.js</code></td>
+<td><code>window.api.ml.reverseInfer</code></td>
+<td>输入目标值 → DE/Pareto 优化 → 获取最优输入参数组合</td>
+</tr>
+<tr>
+<td>放大推演</td>
+<td><code>page-scaleup-center.js</code></td>
+<td><code>window.api.scaleup.*</code></td>
+<td>创建项目 → 设定层级（实验室/中试/生产） → 运行经济评估 → 运行风险评估 → 查看 Sobol 灵敏度分析</td>
+</tr>
+<tr>
+<td>DOE 优化</td>
+<td><code>page-doe-center.js</code></td>
+<td><code>window.api.doe.*</code></td>
+<td>创建实验计划 → 定义因素与范围 → 贝叶斯优化建议下一组 → 记录结果 → 检查收敛</td>
+</tr>
+<tr>
+<td>ML 监控</td>
+<td><code>page-ml-monitor.js</code></td>
+<td><code>window.api.ml.*</code> 等</td>
+<td>模型状态监控、训练历史、SHAP 可视化、DAG 分析、BBN 更新、RAG 检索</td>
+</tr>
+</tbody>
+</table>
+<p><strong>系统逻辑</strong>：
+- What-If 仿真：<code>economic-calc-service.ts</code> 基于任务数值执行经济计算，<code>econ-optimizer-service.ts</code> 提供物料替代分析（<code>runSubstitution</code>）和碳核算（<code>runCarbon</code>）。
+- 逆向推理：<code>POST /reverse_infer</code> → DE 差分进化算法 + Pareto 前沿优化 → 返回最优输入参数。
+- 放大推演：<code>scaleup-service.ts</code> 基于多层级工艺模型执行放大投影、经济性评估、风险评估和 Sobol 灵敏度计算。
+- DOE 优化：<code>doe-service.ts</code> 实现贝叶斯优化（<code>suggestNext</code>），通过 <code>getConvergence</code> 检查收敛状态。</p>
+<p><strong>输出</strong>：经济学报告、放大风险评估报告、DOE 实验建议序列。<br />
+<strong>下一流程</strong>：推演结果可回注到决策中心，辅助人工判断。<br />
+<strong>闭环节点</strong>：所有推演结果保存在对应表中（<code>econ_calc_snapshots</code>、<code>scaleup_runs</code>、<code>doe_campaigns</code>），与任务关联。</p>
+<h3 id="16">1.6 决策建议<a class="headerlink" href="#16" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：任务状态到达 <code>awaiting_expert_decision</code>。<br />
+<strong>执行角色</strong>：业务负责人（operator 角色）。  </p>
+<p><strong>操作步骤</strong>：
+1. 进入决策中心（<code>src/renderer/pages/page-decision-center.js</code>，2,113 行）。
+2. 查看待决策任务列表（<code>window.api.task.getRecommendations</code>）。
+3. 逐条审阅 AI 建议，每条附带置信度评分、SHAP 归因和证据链。
+4. 对每条建议做出决策：
+   - <strong>采纳 (accepted)</strong>：直接确认建议值。
+   - <strong>部分采纳 (partially_accepted)</strong>：修改执行值。
+   - <strong>驳回 (rejected)</strong>：填写结构化驳回标签（5 大类 16 子原因）。
+5. 确认最终执行值（<code>final_execution_value</code> 字段）。
+6. 提交决策（<code>window.api.task.submitDecision</code>）。</p>
+<p><strong>系统逻辑</strong>：
+- 通过 <code>recommendation-decision-workflow-service.ts</code> 管理决策工作流。
+- 双重规则检查保证建议安全性：第一道检查 ML 预测值，第二道检查脱敏还原后的建议值。
+- 驳回标签写入 <code>rejection_tags_json</code> 字段，供后续 BBN 更新使用。
+- 采纳率/驳回率实时计算（<code>closed-loop-service.ts</code> 的 <code>generateDeviationSummary</code> 方法）。</p>
+<p><strong>输出</strong>：决策结果（<code>expert_decision_status</code>、<code>final_execution_value</code>），BBN CPT 增量更新。<br />
+<strong>下一流程</strong>：任务状态推进至 <code>decision_finalized</code>，进入反馈中心。<br />
+<strong>涉及 DB 表</strong>：<code>recommendations</code>（<code>expert_decision_status</code>、<code>final_execution_value</code>、<code>expert_feedback_note</code>）、<code>rule_check_logs</code>、<code>causal_edges</code>（BBN 边）。<br />
+<strong>闭环节点</strong>：决策完成即产生 <code>AuditActionCode.EXECUTION_VALUE_CONFIRMED</code>。</p>
+<h3 id="17">1.7 结果反馈<a class="headerlink" href="#17" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：任务状态到达 <code>decision_finalized</code> → 自动推进至 <code>awaiting_feedback</code>。<br />
+<strong>执行角色</strong>：工艺工程师（operator 角色）。  </p>
+<p><strong>操作步骤</strong>：
+1. 进入反馈中心（<code>src/renderer/pages/page-feedback-center.js</code>，287 行）。
+2. 查看 13 状态下的任务列表（<code>window.api.task.list</code>，按状态过滤）。
+3. 记录执行反馈数据：
+   - 调用 <code>window.api.workflow.submitExecutionFeedback</code> 提交执行反馈。
+   - 样本按质量分类为 A（优秀）/ B（正常）/ C（差），并赋予相应权重（<code>sample_class</code>、<code>sample_weight</code> 字段，写入 <code>execution_feedbacks</code> 表）。
+4. 标记黄金批次（<code>window.api.goldenBatch.*</code>）：将表现优异的批次数值保存为标杆参考（写入 <code>golden_batches</code> 表）。
+5. 如有外部模型参与，其返回结果进入 <code>distillation_corpus</code> 表（知识蒸馏语料库）。经过人工验证后，可导出为 SFT/DPO 训练数据，用于本地模型迭代（<code>window.api.corpus.*</code>）。
+6. 专家驳回标签驱动 BBN CPT 更新（<code>window.api.ml.updateBbn</code> → <code>POST /update_bbn</code>）。
+7. 累积反馈达到阈值后，触发加权样本 ML 重训练（<code>POST /train</code>），完成飞轮闭环。</p>
+<p><strong>系统逻辑</strong>：<code>execution-feedback-workflow-service.ts</code> 管理反馈工作流状态流转。<code>closed-loop-service.ts</code> 的 <code>generateDeviationSummary</code> 方法计算采纳/偏差统计。<code>golden-batch-comparison-service.ts</code> 实现对标功能。<code>dpo-judge-service.ts</code> 评估知识蒸馏数据质量。<br />
+<strong>输出</strong>：执行反馈记录、样本分级与权重、黄金批次标杆、知识蒸馏语料、更新后的 BBN 结构和 CPT。<br />
+<strong>下一流程</strong>：任务状态推进至 <code>feedback_completed</code> → <code>reviewing</code>（可选案例复盘） → <code>review_completed</code> → <code>archived</code>。<br />
+<strong>涉及 DB 表</strong>：<code>execution_feedbacks</code>、<code>golden_batches</code>、<code>distillation_corpus</code>、<code>causal_edges</code>。<br />
+<strong>ML 端点</strong>：<code>POST /update_bbn</code>、<code>POST /train</code>（加权重训练）。<br />
+<strong>闭环节点</strong>：反馈飞轮三重轨道的第三轨在此完成。</p>
+<h3 id="18">1.8 知识沉淀<a class="headerlink" href="#18" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：任务完成反馈后进入案例复盘 (<code>reviewing</code>) 状态。<br />
+<strong>执行角色</strong>：业务负责人（operator 角色）。  </p>
+<p><strong>操作步骤</strong>：
+1. 进入案例复盘页面（<code>src/renderer/pages/page-case-review.js</code>）。
+2. 审查任务全链路数据（数据录入 → ML 预测 → 规则检查 → 建议决策 → 执行反馈）。
+3. 生成偏差总结（<code>closed-loop-service.ts.generateDeviationSummary</code>）：包含总建议数、采纳数、部分采纳数、驳回数、偏差描述。
+4. 生成经验沉淀草稿（<code>experience_drafts</code>，含正向和负向经验）：
+   - <code>ExperienceDraft.polarity = 'positive'</code>（采纳沉淀的推荐动作）
+   - <code>ExperienceDraft.polarity = 'negative'</code>（驳回沉淀的禁止动作/教训）
+5. 可选归档：调用 <code>window.api.task.softArchive</code> 将任务软归档（<code>pre_archive_status</code> 保留原始状态）。
+6. 归档任务可复活：从 <code>archived</code> 状态可转回 <code>draft</code> 重新编辑，保留全部历史快照和审计日志。</p>
+<p><strong>系统逻辑</strong>：任务归档写入 <code>analysis_tasks_archive</code> 快照，六层上下文可写入 <code>archived_context_snapshots</code>；审计/业务报告通过报告注册表记录内容 Hash。经验沉淀可进入经验中心供后续任务参考。<br>
+<strong>输出</strong>：案例复盘报告、经验草稿、已注册报告、任务/上下文归档快照。<br>
+<strong>闭环节点</strong>：知识沉淀完成闭环，形成"数据 → 分析 → 决策 → 反馈 → 知识 → 辅助后续决策"的正向飞轮。</p>
+<h3 id="19">1.9 审计追踪<a class="headerlink" href="#19" title="Permanent link">&para;</a></h3>
+<p><strong>触发条件</strong>：任何 IPC 调用自动触发，无人工干预。<br />
+<strong>执行角色</strong>：系统自动 + 审计人员（admin 角色）审查。  </p>
+<p><strong>系统逻辑</strong>：
+1. <strong>IPC 认证闸门</strong>（<code>src/main/ipc-auth-gate.ts</code>）：全局覆盖当前注册的 601 个 <code>ipcMain.handle</code> handler，非白名单通道在未认证状态下统一拒绝（<code>PRE_AUTH_EXACT</code> 白名单含 7 个登录前通道）。
+2. <strong>频率限制器</strong>（<code>src/main/utils/rate-limiter.ts</code>）：基于令牌桶算法（30 次/分钟），防暴力破解和恶意调用。
+3. <strong>能力令牌</strong>（<code>src/main/ipc-capabilities.ts</code>）：高风险操作（删除、提权）需二次验证 <code>capabilityToken</code>。
+4. <strong>实体访问守卫</strong>（<code>src/main/entity-access-guard.ts</code>）：确保操作者只能访问其有权访问的任务/数据（<code>ctx.assertTaskAccess</code>）。
+5. <strong>审计日志链</strong>（<code>audit_logs</code> 表）：每条日志含 SHA-256 哈希链（<code>tamper_evidence_hash</code>），支持链验证（<code>window.api.audit.verifyChain</code>），防止日志篡改。
+6. <strong>脱敏审计</strong>（<code>restore_audit_logs</code> 表）：每次脱敏还原操作记录字段级审计日志，包括原始值哈希、还原时间和操作者。
+7. <strong>修复模式</strong>（<code>REPAIR_MODE_EXACT</code>）：应用进入数据修复模式时仅开放只读和备份恢复通道，写操作全部拒绝。</p>
+<p><strong>输出</strong>：完整的审计日志链、合规统计报告（<code>complianceStats</code>）、合规性 HTML 报告（<code>complianceReportHtml</code>）。<br />
+<strong>涉及模块</strong>：<code>src/main/ipc-auth-gate.ts</code>、<code>src/main/ipc-capabilities.ts</code>、<code>src/main/entity-access-guard.ts</code>、<code>src/main/utils/rate-limiter.ts</code>、<code>src/main/ipc/audit.ts</code>。<br />
+<strong>前端页面</strong>：<code>src/renderer/pages/page-audit-center.js</code>（2,601 行）。<br />
+<strong>DB 表</strong>：<code>audit_logs</code>、<code>restore_audit_logs</code>、<code>external_call_audits</code>。<br />
+<strong>闭环节点</strong>：四层纵深防御覆盖全部 IPC 通道，审计链可验证完整性。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="_2">第二章：角色流程<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>权限事实先行</strong>：数据库和 IPC 只实现 <code>admin</code>、<code>operator</code> 两种角色。下列“工艺工程师、数据分析人员、业务负责人、审计人员”是岗位职责映射，不是四种独立 RBAC 角色；<code>viewer</code> 源码中未实现。<code>operator</code> 实际可见页面由 <code>src/renderer/app.js::OPERATOR_VISIBLE_PAGES</code> 限定，图谱、规则、数据导入、ML、安全和审计等治理中心需要 <code>admin</code>。</p>
+</blockquote>
+<h3 id="21-admin">2.1 管理员（Admin）<a class="headerlink" href="#21-admin" title="Permanent link">&para;</a></h3>
+<p><strong>核心职责</strong>：系统初始化、用户管理、许可证管理、系统配置、行业包导入/导出。</p>
+<p><strong>工作流程</strong>：
+1. <strong>系统初始化</strong>：首次启动时调用 <code>auth:hasUsers</code> 检查，若无用户则通过 <code>auth:createInitialAdmin</code> 创建初始管理员账户（<code>src/main/ipc/auth.ts</code>）。
+2. <strong>用户管理</strong>：创建/编辑/停用用户，分配 <code>admin/operator</code>；密码由 <code>src/main/ipc/auth.ts::hashPassword()</code> 使用 Argon2id 存储。登录具备全局/账户有界限流和未知用户名等成本校验。
+3. <strong>许可证管理</strong>：导入 Ed25519 签名的许可证文件（<code>license-service.ts</code>），验证机器指纹（<code>auth:getMachineFingerprint</code>），查看许可证有效期和功能模块授权。
+4. <strong>系统设置</strong>：进入设置页面（<code>page-settings.js</code>），配置数据目录、ML 服务端口、外部模型 API 端点、脱敏策略模板等。
+5. <strong>行业包管理</strong>：使用 <code>industry-pack-service.ts</code> 导入/导出 <code>.cgpack</code> 行业包，包含图谱模板、字段字典、脱敏规则、表达式规则模板等。
+6. <strong>数据备份</strong>：执行完整备份和增量备份（<code>backup-service.ts</code>），包含数据库和附属文件，支持密码保护和恢复验证。
+7. <strong>合规审查</strong>：查看审计日志（<code>audit:listAuditLogs</code>），验证审计链完整性（<code>audit:verifyChain</code>），生成合规报告。</p>
+<p><strong>涉及 API</strong>：<code>window.api.auth.*</code>、<code>window.api.setting.*</code>、<code>window.api.pack.*</code>、<code>window.api.backup.*</code>、<code>window.api.audit.*</code>。<br>
+<strong>密码门控</strong>：设置、许可证、设计画廊等管理员页在首次进入时有 <code>auth:verifyPassword</code> 前端二次验证；真正授权边界仍由 IPC Auth Gate、admin-only Capability 和实体守卫承担。</p>
+<h3 id="22-operator-process-engineer">2.2 工艺工程师（Operator — Process Engineer）<a class="headerlink" href="#22-operator-process-engineer" title="Permanent link">&para;</a></h3>
+<p><strong>核心职责</strong>：以 <code>operator</code> 完成任务创建、数据录入、建议决策、执行反馈和案例复盘；若同时承担图谱/规则配置，则需使用 <code>admin</code>，因为这些治理页不在 operator 可见范围内。</p>
+<p><strong>工作流程</strong>：
+1. <strong>任务创建</strong>：进入任务中心 → 新建任务 → 选择图谱 → 填写信息 → 创建。
+2. <strong>流程图谱编辑（admin）</strong>：进入工艺组态页面，由 CogniGraph 引擎支持节点/边的可视化增删改查并支持 DXF 导入；写操作需要 Capability Token。
+3. <strong>数据录入</strong>：进入数据编辑器 → 三步向导模式 → 手动输入或批量导入 → 质量检查 → 提交（MAD 罕见值拦截 + 数字换位检测）。
+4. <strong>规则配置（admin）</strong>：进入规则中心，创建约束规则和表达式规则。规则在分析管线的模型输出检查、全局约束和恢复后检查中触发；缺失证据或评估异常以“不确定/未形成结论”表示，不再等价为通过。
+5. <strong>任务状态管理</strong>：通过 Flow Guide Bar（5 步向导：创建任务 → 录入数据 → 提交分析 → 查看建议 → 执行反馈）追踪任务进度。</p>
+<p><strong>可见页面</strong>：dashboard、task、decision、feedback、case-review、economics、editor、context-view、recycle-bin（9 个页面）。<br />
+<strong>涉及 API</strong>：operator 主流程使用 <code>window.api.task.*</code>、<code>window.api.process.*</code>、<code>window.api.recommendation.*</code>、<code>window.api.workflow.*</code>；图谱/字典/规则配置另需 admin 与相应 Capability。</p>
+<h3 id="23-persona-admin">2.3 数据分析人员（业务 persona；当前需 Admin）<a class="headerlink" href="#23-persona-admin" title="Permanent link">&para;</a></h3>
+<p><strong>核心职责</strong>：ML 模型训练、预测分析、What-If、逆向推理、数据导入。当前 ML 监控和数据导入页不对 operator 展示，因此实际需要 admin；系统没有独立 <code>data_analyst</code> 权限集。</p>
+<p><strong>工作流程</strong>：
+1. <strong>ML 模型训练</strong>：进入 ML 监控面板 → 训练标签 → 调用 <code>window.api.ml.train</code> → <code>POST /train</code> → 监控训练状态（<code>POST /train_status</code>）。
+2. <strong>预测分析</strong>：在 ML 监控面板的预测标签中，选择任务或手动输入参数 → 调用 <code>window.api.ml.predict</code> → 查看 SHAP 特征重要性、OOD 检测结果、不确定性分解。
+3. <strong>What-If 仿真</strong>：进入经济学中心 → What-If 标签 → 覆写参数 → 调用 <code>window.api.econ.runWhatIf</code> → 查看经济指标变化 → 多场景对比。
+4. <strong>逆向推理</strong>：ML 监控面板 → 逆向推理标签 → 输入目标值 → 调用 <code>window.api.ml.reverseInfer</code> → <code>POST /reverse_infer</code> → 查看 DE 优化结果和 Pareto 前沿。
+5. <strong>数据导入</strong>：数据网关 → 导入文件 → 字段映射 → 运行导入 → 稳态样本浏览。
+6. <strong>相关性发现</strong>：调用 <code>POST /discover_correlations</code> 发现参数间隐含相关关系。
+7. <strong>相似案例检索</strong>：调用 <code>POST /similar_episodes</code> 在历史任务中检索相似案例。</p>
+<p><strong>涉及 API</strong>：<code>window.api.ml.*</code>、<code>window.api.modelRegistry.*</code>、<code>window.api.econ.*</code>、<code>window.api.historian.*</code>。<br>
+<strong>ML 端点</strong>：<code>POST /predict</code>、<code>POST /train</code>、<code>POST /train_status</code>、<code>POST /reverse_infer</code>、<code>POST /suggest_sampling</code>、<code>POST /discover_correlations</code>、<code>POST /dag_analysis</code>、<code>POST /update_bbn</code>、<code>POST /similar_episodes</code>、<code>POST /drift_status</code>、<code>POST /training_versions</code>、<code>POST /get_version_snapshot</code>、<code>POST /cluster_info</code>。</p>
+<h3 id="24-operator-business-manager">2.4 业务负责人（Operator — Business Manager）<a class="headerlink" href="#24-operator-business-manager" title="Permanent link">&para;</a></h3>
+<p><strong>核心职责</strong>：决策审核、经济分析、黄金批次选择、案例回顾。</p>
+<p><strong>工作流程</strong>：
+1. <strong>决策审核</strong>：进入决策中心 → 查看待决策任务 → 逐条审阅 AI 建议（置信度 + SHAP + 证据链） → 采纳/部分采纳/驳回 → 填写结构化驳回原因 → 确认执行值 → 提交。
+2. <strong>经济分析</strong>：进入经济学中心 → 查看任务经济报告（<code>window.api.econ.getTaskReport</code>） → 运行 What-If 仿真 → 执行物料替代分析（<code>window.api.econ.runSubstitution</code>） → 执行碳核算（<code>window.api.econ.runCarbon</code>）。
+3. <strong>黄金批次选择</strong>：进入反馈中心 → 标记表现优异的批次数值为黄金批次标杆 → 供后续任务对标参考（<code>golden-batch-comparison-service.ts</code> 计算偏差率）。
+4. <strong>案例回顾</strong>：进入案例复盘页面 → 审查任务全链路 → 生成偏差总结 → 沉淀经验教训 → 归档任务。
+5. <strong>行业包导入/导出（admin）</strong>：如同时承担系统治理职责，可通过 <code>window.api.pack.*</code> 导入/导出 <code>.cgpack</code>；普通 operator 不具备该治理权限。</p>
+<p><strong>涉及 API</strong>：<code>window.api.task.getRecommendations</code>、<code>window.api.task.submitDecision</code>、<code>window.api.econ.*</code>、<code>window.api.goldenBatch.*</code>、<code>window.api.corpus.*</code>。<br />
+<strong>DB 表</strong>：<code>recommendations</code>、<code>execution_feedbacks</code>、<code>golden_batches</code>、<code>distillation_corpus</code>、<code>econ_calc_snapshots</code>。</p>
+<h3 id="25-admin-auditor">2.5 审计/安全人员（Admin — Auditor）<a class="headerlink" href="#25-admin-auditor" title="Permanent link">&para;</a></h3>
+<p><strong>核心职责</strong>：审计日志审查、脱敏规则管理、字段分类、外发审批。</p>
+<p><strong>工作流程</strong>：
+1. <strong>审计日志审查</strong>：进入审计中心（<code>page-audit-center.js</code>，2,601 行） → 按时间范围、操作类型、用户筛选审计日志 → 查看外发调用审计明细 → 调用 <code>audit:verifyChain</code> 验证哈希链完整性 → 生成合规统计报告（<code>audit:complianceStats</code>）。
+2. <strong>脱敏规则管理</strong>：查看现有脱敏规则（<code>audit:listDesensitizationRules</code>） → 创建新规则（<code>audit:createDesensitizationRule</code>） → 编辑/删除规则 → 管理脱敏策略模板（<code>audit:listStrategyTemplates</code> / <code>audit:createStrategyTemplate</code>）。
+3. <strong>字段安全分级</strong>：对 <code>raw_material_metric_definitions</code> 中的字段设置 <code>sensitivity_level</code>（<code>low</code> / <code>medium</code> / <code>high</code> / <code>critical</code>）、<code>allow_external_send</code> 和 <code>masking_required</code> 属性，控制脱敏策略。
+4. <strong>外发审批</strong>：在高保密级别任务（<code>confidentiality_level = 'core'</code> 且 <code>outbound_permission = 0</code>）的外发调用时进行人工审批。
+5. <strong>源代码审查</strong>：通过 <code>page-safety-center.js</code> 进入安全中心，审查调用历史、脱敏还原审计（<code>restore_audit_logs</code>）。</p>
+<p><strong>涉及 API</strong>：<code>window.api.audit.*</code>、<code>window.api.desensitization.*</code>、<code>window.api.corpus.*</code>、<code>window.api.auth.*</code>。<br />
+<strong>DB 表</strong>：<code>audit_logs</code>（含 <code>tamper_evidence_hash</code>）、<code>restore_audit_logs</code>、<code>external_call_audits</code>、<code>desensitization_rules</code>、<code>desensitization_strategy_templates</code>、<code>field_classification</code>。</p>
+<h3 id="26-viewer">2.6 普通查看用户（Viewer）— 源码中未发现角色实现<a class="headerlink" href="#26-viewer" title="Permanent link">&para;</a></h3>
+<p>当前 <code>UserRole</code> 只有 <code>admin/operator</code>，没有 viewer，也没有把 operator 全面降级为只读的权限集合。operator 仍可创建/编辑任务、执行决策和提交反馈，因此不能把它描述为“普通查看用户”。如交付要求只读岗位，需要新增后端权限策略、页面/动作矩阵和回归测试；仅隐藏按钮不足以形成授权边界。</p>
+<p>现阶段可行的业务安排是由授权用户在驾驶舱、上下文或报告中进行查看，但这属于操作流程安排，不是源码强制的 viewer 权限。</p>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="_3">第三章：核心业务场景流程<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
+<h3 id="1">场景 1：新建分析任务流程<a class="headerlink" href="#1" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>用户在任务中心点击"新建任务"按钮</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>工艺工程师（operator）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>系统中存在至少一个工艺流程图谱</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 进入任务中心 → 2. 点击新建 → 3. 选择任务类型（8 种） → 4. 选择关联图谱 (<code>graph:listProcesses</code> / <code>graph:getProcessGraph</code>) → 5. 选择设备区域 (<code>task_device_areas</code>) → 6. 选择工艺工段 (<code>task_process_stages</code>) → 7. 填写任务信息（名称、目标摘要、约束、保密级别） → 8. 调用 <code>task:create</code> 创建</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.task.create</code>、<code>window.api.graph.listProcesses</code>、<code>window.api.graph.getProcessGraph</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>analysis_tasks</code>、<code>task_device_areas</code>、<code>task_process_stages</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/main/ipc/task.ts</code> create handler、<code>src/renderer/pages/page-task-center.js</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>任务创建时进入 13 状态机的 <code>draft</code> 初始态，审计日志生成 <code>TASK_CREATED</code> 事件</td>
+</tr>
+</tbody>
+</table>
+<h3 id="2">场景 2：工艺参数录入与编辑流程<a class="headerlink" href="#2" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>用户在任务中心打开 <code>draft</code> 状态任务</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>工艺工程师（operator）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>任务已创建、设备区域和工艺工段已选定</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 打开数据编辑器 → 2. 三步向导：导入设备、录入数据、提交分析 → 3. 按区域/工段/单元录入或复用数据 → 4. 可选 ML 预测预览（需服务/模型可用） → 5. 数据质量检查 → 6. 原子保存 (<code>process:saveTaskDataAtomic</code>) → 7. 提交前预览脱敏与证据条件</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.task.getDetail</code>、<code>window.api.graph.getProcessGraph</code>、<code>window.api.ml.predict</code>、<code>window.api.dict.listFields</code>、<code>window.api.process.saveMetricValues</code>、<code>window.api.process.saveTaskDataAtomic</code>、<code>window.api.process.valueSanityCheck</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>task_process_metric_values</code>（工艺参数，含 setpoint/actual/average/max/min/fluctuation/cpk 等时序值）、<code>task_raw_material_metric_values</code>（原料指标）、<code>task_product_result_values</code>（产品结果）</td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/renderer/pages/page-task-data-editor.js</code>、拆分的 editor API/state/view 模块、<code>src/main/ipc/process.ts</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>数据编辑完成后任务可流转至 <code>ready_for_review</code>，经 <code>validateTaskForSubmission</code> 校验通过</td>
+</tr>
+</tbody>
+</table>
+<h3 id="3">场景 3：数据导入与字段映射流程<a class="headerlink" href="#3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>用户在侧边栏选择"数据网关"</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>数据分析人员/工艺数据治理人员（当前页面权限需 admin）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>DCS 历史 CSV/Excel，或 Excel 化验报告模板；PDF 解析源码中未发现</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 进入数据导入中心 → 2. <code>historian:previewFile/importFile</code> → 3. <code>historian:upsertMapping</code> 建立位号映射 → 4. 写入批次和样本 → 5. <code>historian:detectWindows</code> 生成候选稳态窗 → 6. 复核候选 → 7. <code>historian:confirmWindows</code> 写入训练池或创建任务 → 8. 可选 <code>historian:replayViolations</code> / <code>createViolationTask</code>；化验报告可写入历史库或当前任务并参与时滞配对</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.historian.importFile</code>、<code>window.api.historian.listMappings</code>、<code>window.api.historian.createMapping</code>、<code>window.api.historian.listSteadySamples</code>、<code>window.api.historian.runViolationReplay</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>historian_import_batches</code>、<code>historian_samples</code>、<code>historian_tag_mappings</code>、<code>historian_unmapped_rows</code>、<code>steady_state_windows</code>、<code>label_pairings</code></td>
+</tr>
+<tr>
+<td><strong>ML 端点</strong></td>
+<td><code>POST /parse_historian_xlsx</code>、<code>POST /parse_lab_xlsx</code>、<code>POST /ocr_extract</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/renderer/pages/page-data-gateway.js</code>、<code>src/services/historian-import-service.ts</code>、<code>src/services/lab-report-service.ts</code>、<code>src/main/ipc/historian.ts</code>、<code>src/main/ipc/lab-report.ts</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>导入批次可追溯，原始文件哈希计入审计，稳态窗口支持违规回放验证</td>
+</tr>
+</tbody>
+</table>
+<h3 id="4">场景 4：决策分析流程<a class="headerlink" href="#4" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>任务状态到达 <code>awaiting_expert_decision</code></td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>业务负责人（operator）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>任务已完成 ML 预测和 LLM 分析，<code>recommendations</code> 表中有数据</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 进入决策中心 (<code>page-decision-center.js</code>, 2,113行) → 2. 查看待决策任务 → 3. 选择任务，获取推荐列表 (<code>task:getRecommendations</code>) → 4. 逐条审查：查看置信度评分、SHAP 归因、证据链 → 5. 决策：采纳 (accepted) / 部分采纳 (partially_accepted) / 驳回 (rejected) → 6. 驳回时填写结构化标签（5大类16子原因） → 7. 确认执行值 (final_execution_value) → 8. 提交决策 (<code>task:submitDecision</code>)</td>
+</tr>
+<tr>
+<td><strong>系统逻辑</strong></td>
+<td>涉及双重规则检查（预测值违规 + 还原值违规），规则校验写入 <code>rule_check_logs</code>；决策结果触发 BBN CPT 增量更新</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.task.getRecommendations</code>、<code>window.api.task.submitDecision</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>recommendations</code>（<code>confidence_score</code>, <code>suggested_range_min/max</code>, <code>expert_decision_status</code>, <code>final_execution_value</code>, <code>rejection_tags_json</code>, <code>expert_feedback_note</code>）、<code>rule_check_logs</code>、<code>causal_edges</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/renderer/pages/page-decision-center.js</code> (2,113行)、<code>src/services/recommendation-decision-workflow-service.ts</code>、<code>src/services/closed-loop-service.ts</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>决策完成即产生 <code>EXECUTION_VALUE_CONFIRMED</code> 审计记录，BBN CPT 更新进入反馈飞轮</td>
+</tr>
+</tbody>
+</table>
+<h3 id="5">场景 5：工艺推演流程（分布式）<a class="headerlink" href="#5" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>用户进入经济学中心 / 放大中心 / DOE 中心 / ML 监控面板</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>数据分析人员（业务 persona；当前 ML 页面需 admin）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>任务的工艺参数和产品结果已录入</td>
+</tr>
+<tr>
+<td><strong>What-If 仿真</strong></td>
+<td><code>page-economics-center.js</code> → What-If 标签 → 覆写参数 → <code>window.api.econ.runWhatIf</code> → 经济指标重算 → 多场景对比。源码：<code>economic-calc-service.ts</code> + <code>econ-optimizer-service.ts</code></td>
+</tr>
+<tr>
+<td><strong>逆向推理</strong></td>
+<td><code>page-ml-monitor.js</code> (4,873行) → 逆向推理标签 → 输入目标值 → <code>window.api.ml.reverseInfer</code> → <code>POST /reverse_infer</code> → DE 差分进化 + Pareto 前沿 → 最优输入参数。源码：<code>ml-bridge-service.ts</code> + <code>server.py</code></td>
+</tr>
+<tr>
+<td><strong>放大推演</strong></td>
+<td><code>page-scaleup-center.js</code> → 创建项目 → 定义层级（lab/pilot/prod） → <code>scaleup:runEconomic</code> → <code>scaleup:runRisk</code> → <code>scaleup:getSensitivity</code> (Sobol)。源码：<code>scaleup-service.ts</code></td>
+</tr>
+<tr>
+<td><strong>DOE 优化</strong></td>
+<td><code>page-doe-center.js</code> → 创建实验计划 → 定义因素和范围 → <code>doe:suggestNext</code> (贝叶斯优化) → <code>doe:recordResult</code> → <code>doe:getConvergence</code>。源码：<code>doe-service.ts</code></td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.econ.*</code>、<code>window.api.ml.*</code>、<code>window.api.scaleup.*</code>、<code>window.api.doe.*</code></td>
+</tr>
+<tr>
+<td><strong>ML 端点</strong></td>
+<td><code>POST /reverse_infer</code>、<code>POST /reverse_infer_submit</code>、<code>POST /reverse_infer_status</code>、<code>POST /reverse_infer_cancel</code>、<code>POST /suggest_sampling</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>econ_calc_snapshots</code>、<code>scaleup_runs</code>、<code>doe_campaigns</code>、<code>doe_runs</code>、<code>ml_prediction_results</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>所有推演结果与任务关联，可回溯查询。DOE 收敛后转向 What-If 确认或直接用于决策</td>
+</tr>
+</tbody>
+</table>
+<h3 id="6">场景 6：规则配置与触发流程<a class="headerlink" href="#6" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>管理员/工艺工程师进入规则中心编辑规则</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>工艺/规则管理员（当前规则页面需 admin）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td><code>raw_material_metric_definitions</code> 中有已启用的字段定义</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 进入规则中心 (<code>page-rules-center.js</code>, 1,468行) → 2. 创建约束规则：选择字段 → 设置硬/软约束类型 → 设定 min/max/warning/boundary → 3. 创建表达式规则：输入自由文本 → 解析为 AST（<code>expr-free-text-parser.js</code>）→ 4. 设定工业限值 → 5. 规则保存 (<code>rule:createConstraint</code> / <code>rule:createExpression</code>) → 6. 规则在分析管线两阶段自动触发</td>
+</tr>
+<tr>
+<td><strong>系统逻辑</strong></td>
+<td><code>rule-engine-service.ts</code> 的 <code>checkMLOutput()</code> 执行第一道检查（ML 预测值违规，硬约束 <code>constraint_type='hard'</code> 硬拦截，软约束 <code>constraint_type='soft'</code> 仅警告）；<code>checkRestored()</code> 执行第二道检查（还原值违规）；表达式规则引擎支持跨字段约束（如"反应温度+10°C时，压力必须 ≤ 2.5 MPa"）。考虑预测值叠加（预测覆盖同名字段）和时序滞后值（<code>value_t_minus_1</code>/<code>value_t_minus_2</code>）。</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.rule.*</code>、<code>window.api.rulecheck.checkMlOutput</code>、<code>window.api.rulecheck.checkRestored</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>constraint_rules</code>、<code>expression_rules</code>、<code>industrial_limits</code>、<code>rule_check_logs</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/renderer/pages/page-rules-center.js</code> (1,468行)、<code>src/services/rule-engine-service.ts</code>、<code>src/services/expression-rule-service.ts</code>、<code>src/renderer/pages/expr-free-text-parser.js</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>规则命中率/违例率可统计，规则变更计入审计日志</td>
+</tr>
+</tbody>
+</table>
+<h3 id="7ml">场景 7：ML 模型预测与解释流程<a class="headerlink" href="#7ml" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>任务提交分析 / 用户在 ML 监控面板主动触发预测</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>数据分析人员（业务 persona；当前 ML 页面需 admin）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>任务数据已填写完整，ML 服务已启动</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. <code>TaskContextBuilder.build()</code> 构建六层上下文包 → 2. <code>DesensitizationPipeline.desensitize()</code> 四级脱敏 → 3. <code>MLBridgeService.predict()</code> → <code>POST /predict</code> → 4. Python ML 服务执行：XGBoost 推理 → IsolationForest OOD 检测 → 5 维 TrustScore 加权几何平均（含 <code>d1_ood</code>/<code>d2_interval</code>/<code>d3_shap</code>/<code>d4_training_domain</code>/<code>d5_sample_support</code>） → 不确定性分解（<code>aleatoric_uncertainty</code> 数据噪声 + <code>epistemic_uncertainty</code> 知识缺口） → SHAP 特征归因 → 6. 返回预测值 + 置信区间</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.ml.predict</code>、<code>window.api.ml.getFeatureImportance</code>、<code>window.api.ml.status</code>、<code>window.api.ml.getHistory</code>、<code>window.api.ml.getSHAP</code>、<code>window.api.ml.getDAG</code>、<code>window.api.ml.getBBN</code>、<code>window.api.ml.getRAG</code></td>
+</tr>
+<tr>
+<td><strong>ML 端点</strong></td>
+<td><code>POST /predict</code> (返回 predictions + SHAP + OOD + MSPC + 不确定性 + TrustScore + 置信区间)</td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>ml_prediction_results</code>、<code>task_similarity_cache</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/services/ml-bridge-service.ts</code>、<code>src/services/task-context-builder.ts</code>、<code>src/renderer/pages/page-ml-monitor.js</code> (4,873行)、Python <code>server.py</code> + <code>engines/predict.py</code> + <code>engines/ood.py</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>预测结果进入后续规则检查和决策流程，SHAP 值增强决策可解释性</td>
+</tr>
+</tbody>
+</table>
+<h3 id="8">场景 8：反馈结果沉淀流程<a class="headerlink" href="#8" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>任务状态到达 <code>decision_finalized</code></td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>工艺工程师 / 业务负责人（operator）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>决策已完成，<code>recommendations.expert_decision_status</code> 有值</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 进入反馈中心 (<code>page-feedback-center.js</code>, 287行) → 2. 记录执行反馈 (<code>workflow:submitExecutionFeedback</code>) → 3. 样本分类：A(优秀)/B(正常)/C(差) 附权重 → 4. 标记黄金批次 (<code>goldenBatch:*</code>) → 5. 外部模型结果进入 <code>distillation_corpus</code> → 6. 人工验证后导出 SFT/DPO → 7. 驳回标签更新 BBN CPT (<code>ml:updateBbn</code> → <code>POST /update_bbn</code>, 拉普拉斯平滑) → 8. 累积样本触发 ML 重训练 (<code>POST /train</code>, 加权样本)</td>
+</tr>
+<tr>
+<td><strong>系统逻辑</strong></td>
+<td><code>closed-loop-service.ts</code> 生成偏差总结，<code>execution-feedback-workflow-service.ts</code> 管理反馈状态流转，<code>golden-batch-comparison-service.ts</code> 计算对标偏差率，<code>dpo-judge-service.ts</code> 评估蒸馏数据质量</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.workflow.submitExecutionFeedback</code>、<code>window.api.corpus.*</code>、<code>window.api.ml.updateBbn</code>、<code>window.api.goldenBatch.*</code>、<code>window.api.ml.train</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>execution_feedbacks</code>（<code>sample_class</code>, <code>sample_weight</code>）、<code>causal_edges</code>、<code>distillation_corpus</code>、<code>golden_batches</code></td>
+</tr>
+<tr>
+<td><strong>ML 端点</strong></td>
+<td><code>POST /update_bbn</code>、<code>POST /train</code>（加权重训练）</td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/renderer/pages/page-feedback-center.js</code> (287行)、<code>src/services/execution-feedback-workflow-service.ts</code>、<code>src/services/closed-loop-service.ts</code>、<code>src/services/golden-batch-comparison-service.ts</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>飞轮第三轨完成：BBN更新 → 加权重训练 → 模型进化</td>
+</tr>
+</tbody>
+</table>
+<h3 id="9">场景 9：权限控制与审计流程<a class="headerlink" href="#9" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>任何 IPC 调用</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>系统自动 + 审计人员（admin）</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td>用户已登录</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. IPC 认证闸门 (<code>ipc-auth-gate.ts</code>) → 校验全局登录态 → 未认证仅放行白名单通道（7个 pre-auth 通道 + <code>window:</code> 前缀通道） → 2. 频率限制器 (<code>rate-limiter.ts</code>) → 30次/分钟令牌桶 → 3. 能力令牌 (<code>ipc-capabilities.ts</code>) → 高风险操作需 <code>capabilityToken</code> 二次验证 → 4. 实体访问守卫 (<code>entity-access-guard.ts</code>) → <code>ctx.assertTaskAccess</code> 校验任务归属 → 5. 审计日志链 (<code>audit_logs</code>) → 每条日志含 <code>tamper_evidence_hash</code>（SHA-256 链） → 6. 脱敏还原审计 (<code>restore_audit_logs</code>) → 每次 restore 记录字段级审计 → 7. 修复模式 (<code>REPAIR_MODE_EXACT</code>) → 仅允许备份恢复和只读操作</td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.audit.listLogs</code>、<code>window.api.audit.verifyChain</code>、<code>window.api.audit.complianceStats</code>、<code>window.api.audit.complianceReportHtml</code>、<code>window.api.auth.*</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>audit_logs</code>（防篡改哈希链）、<code>restore_audit_logs</code>、<code>external_call_audits</code>、<code>users</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/main/ipc-auth-gate.ts</code>、<code>src/main/ipc-capabilities.ts</code>、<code>src/main/entity-access-guard.ts</code>、<code>src/main/utils/rate-limiter.ts</code>、<code>src/main/ipc/audit.ts</code>、<code>src/renderer/pages/page-audit-center.js</code> (2,601行)</td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>四层纵深防御（认证 → 速率限制 → 能力令牌 → 实体守卫） + 防篡改审计链 = 完整安全闭环</td>
+</tr>
+</tbody>
+</table>
+<h3 id="10">场景 10：数据脱敏与安全流程<a class="headerlink" href="#10" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>触发</strong></td>
+<td>任务提交 / 外部模型调用 / 数据导出</td>
+</tr>
+<tr>
+<td><strong>角色</strong></td>
+<td>系统自动 + 安全人员（admin）审批</td>
+</tr>
+<tr>
+<td><strong>前置数据</strong></td>
+<td><code>raw_material_metric_definitions</code> 中字段已分级</td>
+</tr>
+<tr>
+<td><strong>步骤</strong></td>
+<td>1. 构建六层上下文包 → 2. 字段安全分级：从 <code>field_classification</code> 读取 → 3. 五级规则映射：fieldExact（精确匹配）→ standardType（标准字段类型）→ sensitivity（敏感等级）→ categoryDefault（字段类别默认）→ systemDefault（系统兜底） → 4. 执行四级脱敏：P0 = 阻断外发（<code>outboundBlockCache</code>），P1 = 仿射变换加噪 + FPE 格式保持加密 + HMAC 稳定伪名，P2 = 数值精度修剪，P3 = 直接放行 → 5. 保真度评分（<code>FidelityScoreResult</code>）：rank_score（Kendall τ 排序相关）+ ratio_score（比值保持度）+ trend_score（趋势方向命中率） → 6. 组装外发包体 → 7. 外部模型返回后 → <code>DesensitizationPipeline.restore()</code> 通过 <code>desens_uuid_map</code> + 逆仿射变换 + <code>reverseFpe</code> 还原真实值 → 8. 每个字段的还原操作写入 <code>restore_audit_logs</code></td>
+</tr>
+<tr>
+<td><strong>API</strong></td>
+<td><code>window.api.desensitization.pipelineProcess</code>、<code>window.api.desensitization.restore</code></td>
+</tr>
+<tr>
+<td><strong>DB 表</strong></td>
+<td><code>desensitization_rules</code>、<code>desensitization_strategy_templates</code>、<code>field_classification</code>、<code>desens_uuid_map</code>、<code>restore_audit_logs</code>、<code>external_call_audits</code></td>
+</tr>
+<tr>
+<td><strong>源码</strong></td>
+<td><code>src/services/desensitization-pipeline.ts</code>（含 <code>AffineParams</code> 仿射参数缓存、<code>taskSaltCache</code> 盐缓存、<code>hmacKeyCache</code> HMAC 密钥缓存、<code>restore()</code> 还原）、<code>src/services/desensitization-service.ts</code>、<code>src/services/decryption-engine.ts</code>、<code>src/services/obfuscation-engine.ts</code></td>
+</tr>
+<tr>
+<td><strong>闭环节点</strong></td>
+<td>全生命周期审计：脱敏前分类 → 脱敏参数记录 → 外发包审计 → 还原操作审计 → 链验证</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="_4">第四章：业务闭环完整性分析<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
+<h3 id="41">4.1 任务生命周期闭环<a class="headerlink" href="#41" title="Permanent link">&para;</a></h3>
+<p><strong>状态机完整性</strong>：13 个状态（<code>draft</code>、<code>ready_for_review</code>、<code>calling_model</code>、<code>awaiting_offline_result</code>、<code>analysis_failed</code>、<code>result_generated</code>、<code>awaiting_expert_decision</code>、<code>decision_finalized</code>、<code>awaiting_feedback</code>、<code>feedback_completed</code>、<code>reviewing</code>、<code>review_completed</code>、<code>archived</code>）构成 19 条允许迁移边；<code>archived → draft</code> 支持保留证据后的复活。</p>
+<ul>
+<li>每个状态都有明确的出发和到达条件（<code>src/services/task-state-machine.ts</code> 第 10-27 行 <code>transitions</code> Map）。</li>
+<li>支持失败重试（<code>analysis_failed</code> → <code>calling_model</code>）。</li>
+<li>支持离线模式（<code>awaiting_offline_result</code> → <code>awaiting_expert_decision</code>）。</li>
+<li>支持复活（<code>archived</code> → <code>draft</code>，保留全部历史快照和审计日志）。</li>
+<li>支持跳过案例复盘直接归档（<code>feedback_completed</code> → <code>archived</code>）。</li>
+<li>状态流转触发桌面通知，关键流转设置未读标记。</li>
+<li>每个状态变更计入审计日志。</li>
+<li><strong>闭环判定</strong>：完整。所有状态的变迁路径均已实现并有源代码支撑。</li>
+</ul>
+<h3 id="42">4.2 数据录入闭环<a class="headerlink" href="#42" title="Permanent link">&para;</a></h3>
+<ul>
+<li>图谱驱动字段生成 → 手动/导入录入 → ML 即时预览 → MAD 罕见值拦截 → 数字换位检测 → 数据质量标记 → 原子化写入 → 提交校验。</li>
+<li>校验逻辑：<code>taskStateMachine.validateTaskForSubmission</code> 在状态推进到 <code>ready_for_review</code> 时执行完整性检查。</li>
+<li><strong>闭环判定</strong>：完整。数据来源可追溯（manual / historian / ocr / lab_report / llm_extract）、质量可验证、写入原子化。</li>
+</ul>
+<h3 id="43">4.3 分析管线闭环<a class="headerlink" href="#43" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>轨道 1 (ML 预测)</strong>：上下文构建 → 脱敏 → ML 推理 → OOD + MSPC + 不确定性 → SHAP 解释。</li>
+<li><strong>轨道 2 (规则检查)</strong>：第一道检查（预测值） → 外发 LLM（三模式路由 + DP 预算控制） → 还原 → 第二道检查（还原值） → 建议落库。</li>
+<li><strong>轨道 3 (反馈飞轮)</strong>：拒绝标签 → BBN CPT 更新（拉普拉斯平滑） → 样本加权 → 重训练 → 模型进化。</li>
+<li><strong>闭环判定</strong>：完整。三轨并行，轨间有交叉验证（双重规则检查保证建议安全性），形成"ML 预测 → 规则约束 → 人类决策 → 反馈回注 → 模型进化"的完整闭环。</li>
+</ul>
+<h3 id="44">4.4 决策闭环<a class="headerlink" href="#44" title="Permanent link">&para;</a></h3>
+<ul>
+<li>建议生成（含置信度 + SHAP + 证据链） → 人工审查 → 采纳/部采/驳回（结构化原因） → 执行值确认 → BBN 更新 → 偏差统计。</li>
+<li><code>closed-loop-service.ts.generateDeviationSummary</code> 提供采纳率/驳回率/偏差描述。</li>
+<li>经验沉淀（<code>ExperienceDraft</code>）区分正负极性（<code>positive</code>/<code>negative</code>），可供后续参考。</li>
+<li><strong>闭环判定</strong>：完整。决策可追溯、偏差可量化、经验可复用。</li>
+</ul>
+<h3 id="45">4.5 反馈飞轮闭环<a class="headerlink" href="#45" title="Permanent link">&para;</a></h3>
+<ul>
+<li>执行反馈 → 样本分级（A/B/C） + 权重 → 黄金批次标杆 → 知识蒸馏语料 → 人工验证 → SFT/DPO 导出 → BBN CPT 更新 → 加权重训练。</li>
+<li>累积阈值触发机制确保反馈量足够时才启动重训练。</li>
+<li><code>golden-batch-comparison-service.ts</code> 提供无量纲偏差率对标。</li>
+<li><code>dpo-judge-service.ts</code> 评估蒸馏质量。</li>
+<li><strong>闭环判定</strong>：完整。实现"在线分析 → 离线反馈 → 模型迭代 → 下次更准"的正向飞轮。</li>
+</ul>
+<h3 id="46">4.6 经济分析闭环<a class="headerlink" href="#46" title="Permanent link">&para;</a></h3>
+<ul>
+<li>经济标注 → 经济计算（<code>economic-calc-service.ts</code>）→ What-If 仿真 → 物料替代优化（<code>econ-optimizer-service.ts</code>）→ 碳核算（<code>carbon-accounting-service.ts</code>）。</li>
+<li><code>field-economics-derivation-service.ts</code> 支持字段级经济指标推导。</li>
+<li><strong>闭环判定</strong>：完整。从单点经济计算到多维优化（仿真 → 替代 → 碳排放），形成经济维度的决策支持闭环。</li>
+</ul>
+<h3 id="47">4.7 放大推演闭环<a class="headerlink" href="#47" title="Permanent link">&para;</a></h3>
+<ul>
+<li>项目创建 → 层级定义（lab/pilot/prod）→ 经济运行 → 风险运行 → 灵敏度（Sobol）→ 多层级对比 → DOE 交接。</li>
+<li><code>scaleup-service.ts</code> 支持多层级工艺模型的放大投影、经济性评估和风险评估。</li>
+<li>Sobol 灵敏度分析识别关键放大参数。</li>
+<li><strong>闭环判定</strong>：完整。放大结果可反馈到 DOE 实验设计，形成"放大 → 灵敏度 → DOE 优化"的连接。</li>
+</ul>
+<h3 id="48">4.8 安全防御闭环<a class="headerlink" href="#48" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>第一层</strong>：IPC 认证闸门（<code>ipc-auth-gate.ts</code>）→ 全局登录态校验 → <code>PRE_AUTH_EXACT</code> 白名单（7 个通道）。</li>
+<li><strong>第二层</strong>：频率限制器（<code>rate-limiter.ts</code>）→ 30 次/分钟令牌桶 → 防暴力破解。</li>
+<li><strong>第三层</strong>：能力令牌守卫（<code>ipc-capabilities.ts</code>）→ 高风险操作二次验证 <code>capabilityToken</code>。</li>
+<li><strong>第四层</strong>：实体访问守卫（<code>entity-access-guard.ts</code>）→ <code>ctx.assertTaskAccess</code> 校验归属权。</li>
+<li><strong>配套</strong>：修复模式（<code>REPAIR_MODE_EXACT</code>）→ 仅允许备份恢复和只读操作。</li>
+<li><strong>审计</strong>：SHA-256 哈希链（<code>tamper_evidence_hash</code>）→ <code>verifyChain</code> 链验证防篡改。</li>
+<li><strong>脱敏</strong>：五级规则映射 + P0/P1/P2/P3 四级脱敏 + 保真度评分 → <code>restore_audit_logs</code> 字段级还原审计。</li>
+<li><strong>闭环判定</strong>：完整。四层纵深防御覆盖当前 601 个 IPC handler，审计链可验证，脱敏全生命周期可审计。</li>
+</ul>
+<hr />
+<div class="page-break"></div>
+
+<h2 id="_5">附录<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<h3 id="a">A. 任务状态机完整映射<a class="headerlink" href="#a" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>当前状态</th>
+<th>可迁至</th>
+<th>审计动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>draft</code></td>
+<td><code>ready_for_review</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>ready_for_review</code></td>
+<td><code>calling_model</code>, <code>awaiting_offline_result</code>, <code>draft</code></td>
+<td><code>TASK_SUBMITTED</code></td>
+</tr>
+<tr>
+<td><code>calling_model</code></td>
+<td><code>result_generated</code>, <code>analysis_failed</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>awaiting_offline_result</code></td>
+<td><code>awaiting_expert_decision</code>, <code>ready_for_review</code></td>
+<td><code>OFFLINE_CDP_EXPORTED</code></td>
+</tr>
+<tr>
+<td><code>analysis_failed</code></td>
+<td><code>calling_model</code>, <code>ready_for_review</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>result_generated</code></td>
+<td><code>awaiting_expert_decision</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>awaiting_expert_decision</code></td>
+<td><code>decision_finalized</code></td>
+<td><code>EXECUTION_VALUE_CONFIRMED</code></td>
+</tr>
+<tr>
+<td><code>decision_finalized</code></td>
+<td><code>awaiting_feedback</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>awaiting_feedback</code></td>
+<td><code>feedback_completed</code></td>
+<td><code>FEEDBACK_COMPLETED</code></td>
+</tr>
+<tr>
+<td><code>feedback_completed</code></td>
+<td><code>reviewing</code>, <code>archived</code></td>
+<td><code>TASK_ARCHIVED</code> (如直接归档)</td>
+</tr>
+<tr>
+<td><code>reviewing</code></td>
+<td><code>review_completed</code></td>
+<td><code>REVIEW_STARTED</code></td>
+</tr>
+<tr>
+<td><code>review_completed</code></td>
+<td><code>archived</code></td>
+<td><code>REVIEW_COMPLETED</code></td>
+</tr>
+<tr>
+<td><code>archived</code></td>
+<td><code>draft</code>（复活）</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b">B. 关键源代码路径索引<a class="headerlink" href="#b" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>路径</th>
+<th>行数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>任务中心</td>
+<td><code>src/renderer/pages/page-task-center.js</code></td>
+<td>2,114</td>
+</tr>
+<tr>
+<td>数据编辑器</td>
+<td><code>src/renderer/pages/page-task-data-editor.js</code></td>
+<td>4,463</td>
+</tr>
+<tr>
+<td>决策中心</td>
+<td><code>src/renderer/pages/page-decision-center.js</code></td>
+<td>2,113</td>
+</tr>
+<tr>
+<td>反馈中心</td>
+<td><code>src/renderer/pages/page-feedback-center.js</code></td>
+<td>287</td>
+</tr>
+<tr>
+<td>数据网关</td>
+<td><code>src/renderer/pages/page-data-gateway.js</code></td>
+<td>2,431</td>
+</tr>
+<tr>
+<td>规则中心</td>
+<td><code>src/renderer/pages/page-rules-center.js</code></td>
+<td>1,468</td>
+</tr>
+<tr>
+<td>ML 监控</td>
+<td><code>src/renderer/pages/page-ml-monitor.js</code></td>
+<td>4,873</td>
+</tr>
+<tr>
+<td>审计中心</td>
+<td><code>src/renderer/pages/page-audit-center.js</code></td>
+<td>2,601</td>
+</tr>
+<tr>
+<td>任务状态机</td>
+<td><code>src/services/task-state-machine.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>上下文构建器</td>
+<td><code>src/services/task-context-builder.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>脱敏管线</td>
+<td><code>src/services/desensitization-pipeline.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>ML 桥接服务</td>
+<td><code>src/services/ml-bridge-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>规则引擎服务</td>
+<td><code>src/services/rule-engine-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>外发模型调用服务</td>
+<td><code>src/services/external-model-call-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>经济计算服务</td>
+<td><code>src/services/economic-calc-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>放大服务</td>
+<td><code>src/services/scaleup-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>DOE 服务</td>
+<td><code>src/services/doe-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>闭环管理服务</td>
+<td><code>src/services/closed-loop-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>反馈工作流服务</td>
+<td><code>src/services/execution-feedback-workflow-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>决策工作流服务</td>
+<td><code>src/services/recommendation-decision-workflow-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>行业包服务</td>
+<td><code>src/services/industry-pack-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>许可证服务</td>
+<td><code>src/services/license-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>审计 PDF 服务</td>
+<td><code>src/services/audit-pdf-service.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>IPC 认证闸门</td>
+<td><code>src/main/ipc-auth-gate.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>IPC 能力守卫</td>
+<td><code>src/main/ipc-capabilities.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>实体访问守卫</td>
+<td><code>src/main/entity-access-guard.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>频率限制器</td>
+<td><code>src/main/utils/rate-limiter.ts</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>数据库 Schema/迁移</td>
+<td><code>src/main/db-schema.ts</code>、<code>src/main/db-migrations.ts</code></td>
+<td>全新主库 132 张业务表（计入内部 <code>sqlite_sequence</code> 时为 133），归档库另 2 张业务表；<code>user_version=41</code></td>
+</tr>
+<tr>
+<td>Preload API 桥</td>
+<td><code>src/main/preload.ts</code></td>
+<td>604 个方法入口、70 个顶层命名空间；后端注册 601 个 handler</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c-ml-29-post-3-get">C. ML 服务端点清单（29 POST + 3 GET）<a class="headerlink" href="#c-ml-29-post-3-get" title="Permanent link">&para;</a></h3>
+<p><strong>POST 端点（29 个）</strong>：</p>
+<ul>
+<li>推理与健康：<code>/predict</code>、<code>/health</code></li>
+<li>训练与文件处理：<code>/train</code>、<code>/train_from_excel</code>、<code>/validate_excel</code>、<code>/parse_historian_xlsx</code>、<code>/parse_lab_xlsx</code>、<code>/ocr_extract</code></li>
+<li>物性与相似检索：<code>/prop_lookup</code>、<code>/similar_episodes</code>、<code>/export_template</code>、<code>/set_schema</code></li>
+<li>反向推理：<code>/reverse_infer</code>、<code>/reverse_infer_submit</code>、<code>/reverse_infer_status</code>、<code>/reverse_infer_cancel</code></li>
+<li>采样与漂移：<code>/suggest_sampling</code>、<code>/discover_correlations</code>、<code>/drift_status</code></li>
+<li>版本与状态：<code>/training_versions</code>、<code>/get_version_snapshot</code>、<code>/clear_data</code>、<code>/train_status</code>、<code>/cluster_info</code></li>
+<li>因果与 RAG：<code>/dag_analysis</code>、<code>/update_bbn</code>、<code>/rag/embed</code>、<code>/rag/retrieve</code>、<code>/rag/rebuild</code></li>
+</ul>
+<p><strong>GET 端点</strong>：<code>/health</code>、<code>/train_status</code>、<code>/rag/status</code></p>
+<h3 id="d">D. 核心数据库表一览<a class="headerlink" href="#d" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>表名</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>analysis_tasks</code></td>
+<td>分析任务主表（13 状态 + 保密级别 + 外发权限）</td>
+</tr>
+<tr>
+<td><code>task_device_areas</code></td>
+<td>任务-设备区域关联</td>
+</tr>
+<tr>
+<td><code>task_process_stages</code></td>
+<td>任务-工艺工段关联</td>
+</tr>
+<tr>
+<td><code>task_process_units</code></td>
+<td>任务-工艺单元关联</td>
+</tr>
+<tr>
+<td><code>task_process_metric_values</code></td>
+<td>工艺参数数值表（含时序滞后值）</td>
+</tr>
+<tr>
+<td><code>task_raw_material_metric_values</code></td>
+<td>原料指标数值表</td>
+</tr>
+<tr>
+<td><code>task_product_result_values</code></td>
+<td>产品结果数值表</td>
+</tr>
+<tr>
+<td><code>recommendations</code></td>
+<td>AI 决策建议表（含置信度/驳回标签/执行值）</td>
+</tr>
+<tr>
+<td><code>rule_check_logs</code></td>
+<td>规则检查日志</td>
+</tr>
+<tr>
+<td><code>constraint_rules</code></td>
+<td>约束规则定义</td>
+</tr>
+<tr>
+<td><code>expression_rules</code></td>
+<td>表达式规则定义</td>
+</tr>
+<tr>
+<td><code>industrial_limits</code></td>
+<td>工业限值定义</td>
+</tr>
+<tr>
+<td><code>ml_prediction_results</code></td>
+<td>ML 预测结果</td>
+</tr>
+<tr>
+<td><code>execution_feedbacks</code></td>
+<td>执行反馈（含样本分级与权重）</td>
+</tr>
+<tr>
+<td><code>golden_batches</code></td>
+<td>黄金批次标杆</td>
+</tr>
+<tr>
+<td><code>causal_edges</code></td>
+<td>BBN 因果边（含 CPT 条件概率）</td>
+</tr>
+<tr>
+<td><code>distillation_corpus</code></td>
+<td>知识蒸馏语料库</td>
+</tr>
+<tr>
+<td><code>audit_logs</code></td>
+<td>审计日志（含防篡改哈希链）</td>
+</tr>
+<tr>
+<td><code>restore_audit_logs</code></td>
+<td>脱敏还原审计日志</td>
+</tr>
+<tr>
+<td><code>external_call_audits</code></td>
+<td>外部模型调用审计</td>
+</tr>
+<tr>
+<td><code>desensitization_rules</code></td>
+<td>脱敏规则</td>
+</tr>
+<tr>
+<td><code>desensitization_strategy_templates</code></td>
+<td>脱敏策略模板</td>
+</tr>
+<tr>
+<td><code>field_classification</code></td>
+<td>字段安全分级</td>
+</tr>
+<tr>
+<td><code>desens_uuid_map</code></td>
+<td>脱敏 UUID 映射表</td>
+</tr>
+<tr>
+<td><code>historian_import_batches</code></td>
+<td>数据导入批次</td>
+</tr>
+<tr>
+<td><code>historian_tag_mappings</code></td>
+<td>位号到字段的映射</td>
+</tr>
+<tr>
+<td><code>historian_mapping_templates</code></td>
+<td>可复用映射模板</td>
+</tr>
+<tr>
+<td><code>steady_state_windows</code></td>
+<td>候选/确认/拒绝稳态窗口与任务绑定</td>
+</tr>
+<tr>
+<td><code>econ_calc_snapshots</code></td>
+<td>经济分析报告</td>
+</tr>
+<tr>
+<td><code>scaleup_runs</code></td>
+<td>放大推演运行记录</td>
+</tr>
+<tr>
+<td><code>doe_campaigns</code></td>
+<td>DOE 实验计划</td>
+</tr>
+<tr>
+<td><code>cp_graph_nodes</code> / <code>cp_graph_edges</code></td>
+<td>工艺流程图谱</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<blockquote>
+<p><strong>文档声明</strong>：本文档基于 <code>main@6c849b1</code> 编写。正式产品显示版本为 <code>V1.1.5.6（5.6）</code>，V5.8 是研发整改战线而不是产品版本号。所有 API、表名和角色结论以当前源码为准；运行可用性仍受许可证、模型、可选依赖和外部服务环境影响。</p>
+</blockquote></div>
+</body>
+</html>
