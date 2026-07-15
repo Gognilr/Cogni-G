@@ -3,7 +3,6 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import https from 'https';
-import http from 'http';
 
 // ── 加密配置存储（JSON + safeStorage 加密 API Key） ──────────────────────────
 const CONFIG_FILE = path.join(app.getPath('userData'), 'gateway-config.json');
@@ -11,20 +10,17 @@ const ENC_PREFIX = 'ENC:';
 
 // 最大并行模型数，防止 DoS
 const MAX_CONCURRENT_MODELS = 10;
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function encryptApiKey(plaintext: string): string {
   if (!plaintext) return '';
-  try {
-    if (safeStorage.isEncryptionAvailable()) {
-      return ENC_PREFIX + safeStorage.encryptString(plaintext).toString('base64');
-    }
-  } catch { /* 加密不可用时回退到明文 */ }
-  return plaintext;
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('系统安全存储不可用，拒绝保存 API Key');
+  return ENC_PREFIX + safeStorage.encryptString(plaintext).toString('base64');
 }
 
 function decryptApiKey(stored: string): string {
   if (!stored) return '';
-  if (!stored.startsWith(ENC_PREFIX)) return stored; // 兼容旧明文格式
+  if (!stored.startsWith(ENC_PREFIX)) return ''; // 旧明文配置禁止继续使用，要求用户重新保存。
   try {
     if (safeStorage.isEncryptionAvailable()) {
       return safeStorage.decryptString(Buffer.from(stored.slice(ENC_PREFIX.length), 'base64'));
@@ -71,7 +67,12 @@ function parseCdpFile(filePath: string): Record<string, unknown> {
   const jsonBuf = buf.subarray(36);
   const computed = crypto.createHash('sha256').update(jsonBuf).digest();
   if (!storedChecksum.equals(computed)) throw new Error('校验失败：文件可能已损坏或被篡改');
-  return JSON.parse(jsonBuf.toString('utf-8'));
+  const payload = JSON.parse(jsonBuf.toString('utf-8')) as Record<string, unknown>;
+  const header = payload.header as Record<string, unknown> | undefined;
+  if (!header || header.magic !== 'CDP1') throw new Error('文件头不正确');
+  // 该指纹来自通过校验的 CDP 内容，输出回包时用于主程序的来源绑定。
+  payload.__input_manifest_sha256 = storedChecksum.toString('hex');
+  return payload;
 }
 
 // ── 默认 Prompt 模板 ──────────────────────────────────────────────────────────
@@ -92,7 +93,7 @@ const DEFAULT_PROMPT_TEMPLATE = `你是一位专业的化工工艺智能决策�
 - 金属元素（Ni/V）主要影响灰分，间接影响煅烧质量
 
 【分析要求】
-1. 给出 3～6 条具体的优化建议，按优先级排序，覆盖不同维度
+  1. 给出 3～6 条具体的优化建议，按优先级排序，覆盖不同维度
 2. 优先关注实际值与目标值偏差最大的指标（偏差比绝对值最大的）
 3. 若有因果拓扑，沿物料流方向追溯：原料性质→焦化操作→分馏→煅烧→产品质量
 4. 每条建议须包含量化建议范围（有数据支撑时）和清晰的推理链
@@ -108,6 +109,7 @@ const DEFAULT_PROMPT_TEMPLATE = `你是一位专业的化工工艺智能决策�
       "recommendation_type": "parameter_adjustment",
       "goal_text": "优化目标的简要描述（例：降低热膨胀系数CTE至2.5以下）",
       "action_target_name": "操作对象名称（使用上下文中的参数名称或代号）",
+      "action_target_code": "必须从【允许回写字段】中原样选择，禁止编造",
       "action_direction": "increase / decrease / hold / replace / optimize_combination",
       "suggested_range_min": 数值或null,
       "suggested_range_max": 数值或null,
@@ -161,11 +163,15 @@ async function callOpenAICompatible(
   onProgress: (msg: string) => void,
   controllerRegistry?: AbortController[]   // 多模型并行时由调用方提供，用于外部 abort
 ): Promise<string> {
+  if (!config.apiKey) throw new Error('未配置 API Key');
+  const url = new URL(config.baseUrl);
+  if (url.protocol !== 'https:') throw new Error('仅允许 HTTPS 模型服务地址');
+  if (!url.hostname) throw new Error('模型服务地址缺少主机名');
   const localController = new AbortController();
   abortController = localController;   // 单模型 abort 兼容
   if (controllerRegistry) controllerRegistry.push(localController);
   const timeout = (config.timeout || 120) * 1000;
-  const timeoutId = setTimeout(() => abortController?.abort(), timeout);
+  const timeoutId = setTimeout(() => localController.abort(), timeout);
 
   const body = JSON.stringify({
     model: config.model,
@@ -180,9 +186,8 @@ async function callOpenAICompatible(
   onProgress('正在连接 AI 服务...');
 
   try {
-    const url = new URL(config.baseUrl);
-    const isHttps = url.protocol === 'https:';
-    const lib = isHttps ? https : http;
+    const isHttps = true;
+    const lib = https;
 
     return await new Promise<string>((resolve, reject) => {
       const req = lib.request(
@@ -200,7 +205,12 @@ async function callOpenAICompatible(
         (res) => {
           onProgress(`已连接，等待响应... (HTTP ${res.statusCode})`);
           let data = '';
-          res.on('data', (chunk: Buffer) => { data += chunk.toString(); });
+          let received = 0;
+          res.on('data', (chunk: Buffer) => {
+            received += chunk.length;
+            if (received > MAX_RESPONSE_BYTES) { req.destroy(new Error('模型响应超过 2 MiB 限制')); return; }
+            data += chunk.toString('utf8');
+          });
           res.on('end', () => {
             clearTimeout(timeoutId);
             try {
@@ -247,6 +257,10 @@ function buildUserPrompt(cdpPayload: Record<string, unknown>): string {
 
 `;
 
+  const targets = Array.isArray(cdpPayload.allowed_action_targets) ? cdpPayload.allowed_action_targets as Array<Record<string, unknown>> : [];
+  if (!targets.length) throw new Error('CDP 未携带允许回写字段，拒绝调用模型');
+  prompt += '【允许回写字段】\n' + targets.map(item => `  · ${String(item.field_code || '')}${item.unit ? `（${String(item.unit)}）` : ''}`).join('\n') + '\n\n';
+
   const metricValues = (cdpPayload.process_metric_values || []) as Array<Record<string, unknown>>;
   if (metricValues.length > 0) {
     prompt += '【工艺参数数据】\n';
@@ -288,7 +302,7 @@ function buildUserPrompt(cdpPayload: Record<string, unknown>): string {
 }
 
 // ── 结果解析 ──────────────────────────────────────────────────────────────────
-function parseAIResponse(rawText: string, cdpPayload: Record<string, unknown>, modelName: string): Record<string, unknown> {
+function parseAIResponse(rawText: string, cdpPayload: Record<string, unknown>, modelName: string, modelVersion: string): Record<string, unknown> {
   const task = (cdpPayload.task || {}) as Record<string, unknown>;
 
   // 使用 indexOf/lastIndexOf 替代 [\s\S]* 贪婪正则，避免 ReDoS
@@ -306,13 +320,25 @@ function parseAIResponse(rawText: string, cdpPayload: Record<string, unknown>, m
   if (!Array.isArray(parsed.recommendations)) {
     throw new Error('响应中未找到 recommendations 数组。原始响应：\n' + rawText.substring(0, 500));
   }
+  const allowedCodes = new Set((Array.isArray(cdpPayload.allowed_action_targets) ? cdpPayload.allowed_action_targets : [])
+    .map(item => String((item as Record<string, unknown>).field_code || '')).filter(Boolean));
+  for (const rec of parsed.recommendations as Array<Record<string, unknown>>) {
+    const code = typeof rec.action_target_code === 'string' ? rec.action_target_code.trim() : '';
+    if (!code || !allowedCodes.has(code)) throw new Error('建议包含未授权 action_target_code');
+  }
+  const inputHash = String(cdpPayload.__input_manifest_sha256 || '');
+  const processCode = String(task.process_code || '');
+  if (!inputHash || !processCode) throw new Error('CDP 缺少来源指纹或 process_code');
 
   return {
-    format: 'CDPR1',
+    schema_version: 2,
+    source: 'offline_gateway',
     task_code: task.task_code || '',
-    task_name: task.task_name || '',
-    analyzed_at: new Date().toISOString(),
+    process_code: processCode,
+    input_manifest_sha256: inputHash,
+    generated_at: new Date().toISOString(),
     model_name: modelName,
+    model_version: modelVersion,
     recommendations: parsed.recommendations,
   };
 }
@@ -439,7 +465,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
       onProgress
     );
     onProgress('正在解析模型响应...');
-    const parsed = parseAIResponse(rawResponse, cdpPayload, String(config.model));
+    const parsed = parseAIResponse(rawResponse, cdpPayload, String(config.model), String(config.model));
     return { ok: true, result: parsed, rawResponse };
   } catch (e: any) {
     return { ok: false, error: e.message };
@@ -479,7 +505,7 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
         activeMultiControllers   // 传入共享数组，函数内部 push 自己的 controller
       );
       sendProgress('解析响应...');
-      const parsed = parseAIResponse(raw, cdpPayload, label);
+      const parsed = parseAIResponse(raw, cdpPayload, label, String(cfg.model));
       return { ok: true as const, label, result: parsed, rawResponse: raw };
     } catch (e: any) {
       return { ok: false as const, label, error: (e as Error).message };

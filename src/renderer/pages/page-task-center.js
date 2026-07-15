@@ -1398,7 +1398,7 @@ window.confirmOutboundAndSend = async function(taskId) {
         '<input type="radio" name="sendMethod" id="chkExportCDP" value="offline"' + ((hasProviders || _sandboxOn) ? '' : ' checked') + (_sandboxOn ? ' disabled' : '') + ' onchange="toggleSendMethod()" style="width:16px;height:16px;flex-shrink:0">' +
         '<div>' +
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + t('方式二：导出 .cdp 离线文件') + (_sandboxOn ? ' <span style="color:var(--text-muted);font-weight:400;font-size:calc(11px * var(--font-scale))">' + t('（沙箱模式禁用）') + '</span>' : '') + '</div>' +
-          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('生成加密数据包，通过独立外发网关程序联网分析 → 任务进入「等待离线结果」，需稍后回到任务中心导入处理结果文件') + '</div>' +
+          '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('生成带完整性校验的最小化 CDP 数据包（不含原始测量值；文件本身不加密），通过独立外发网关联网分析 → 任务进入「等待离线结果」，需稍后回到任务中心导入处理结果文件') + '</div>' +
         '</div>' +
       '</label>' +
     '</div>' +
@@ -1449,7 +1449,7 @@ window.executeSubmitTask = async function(taskId) {
   closeModal();
 
   if (doExport) {
-    var cdpCapToken = await requestCapabilityToken('cdp:export', t('导出 CDP 数据包将包含脱敏后的任务完整数据'));
+    var cdpCapToken = await requestCapabilityToken('cdp:export', t('导出 CDP 数据包将发送最小化任务结构与允许回写字段；不含原始测量值，文件本身不加密'));
     if (!cdpCapToken) { doExport = false; }
     if (cdpCapToken) {
       try {
@@ -1707,7 +1707,7 @@ window.openExpertDecision = function(taskId) {
 window.showReceiveOfflineResultModal = function(taskId) {
   var body =
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:14px">' +
-      t('选择网关程序返回的结果文件（支持 <code>.cdp</code> / <code>.json</code>，<strong>可同时选择多个</strong>对应不同模型的返回文件）。') +
+      t('选择网关程序返回的结果文件（支持 <code>.cdpr</code> / <code>.json</code>，<strong>可同时选择多个</strong>对应不同模型的返回文件）。') +
       t('系统将合并全部推荐记录，每条建议自动标注来源模型。') +
     '</div>' +
     '<div id="offlineFilePickArea" ' +
@@ -1718,7 +1718,7 @@ window.showReceiveOfflineResultModal = function(taskId) {
       'onmouseout="this.style.background=\'\'">' +
       '<div style="margin-bottom:8px;color:var(--text-muted)">' + icon('folder',{size:30}) + '</div>' +
       '<div style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + t('点击选择结果文件（可多选）') + '</div>' +
-      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('支持 .cdp（离线数据包）和 .json（标准结果）· 按住 Ctrl/Shift 多选') + '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('支持 .cdpr（网关结果）和 .json（标准结果）· 按住 Ctrl/Shift 多选') + '</div>' +
     '</div>' +
     '<div id="offlineFileStatus" style="margin-top:10px;display:none"></div>';
 

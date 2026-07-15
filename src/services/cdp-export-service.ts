@@ -14,11 +14,13 @@ export class CdpExportService {
         version: CDP_VERSION,
         exported_at: new Date().toISOString(),
         exported_by: 'chemical-decision-system',
+        // CDP 是带完整性校验的可携文件，不是加密容器；调用方必须如实提示。
+        confidentiality: 'integrity_checked_not_encrypted',
       },
       task: {
         task_code: task.task_code,
-        task_name: task.task_name,
         task_type: task.task_type,
+        process_code: task.process_code,
         target_summary: task.target_summary,
         constraint_summary: task.constraint_summary,
         confidentiality_level: task.confidentiality_level,
@@ -31,8 +33,19 @@ export class CdpExportService {
       payload.device_areas = detail.device_areas || [];
       payload.process_stages = detail.process_stages || [];
       payload.process_units = detail.process_units || [];
+      // 网关只能使用本任务已登记的字段码生成可回写建议；不发送字段中文名或任何原始值。
+      // 这既避免网关猜测字段，也避免为了回写而泄露敏感测量数据。
+      const targets = [
+        ...(detail.process_metric_values || []),
+        ...(detail.raw_material_metrics || []),
+        ...(detail.product_result_values || []),
+      ] as Array<{ field_code?: string; unit?: string | null }>;
+      payload.allowed_action_targets = [...new Map(targets
+        .filter(item => typeof item.field_code === 'string' && item.field_code.length > 0)
+        .map(item => [item.field_code!, { field_code: item.field_code, unit: item.unit || null }]))
+        .values()];
       // process_metric_values / stage_result_values / product_result_values 含未脱敏的真实测量值，
-      // 不随 CDP 包导出，防止敏感数据外发。如需带值分析请在 CdpGateway 中手动填写脱敏后数据。
+      // 不随 CDP 包导出，防止敏感数据外发。CDP 是最小化外发包而非“完整数据包”。
     }
 
     // 附加 ML 预测摘要（最新一条，数据已在本机脱敏后生成，可随 CDP 包外发）

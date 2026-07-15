@@ -77,6 +77,7 @@
 | W4 | ✅ 2026-07-14 · Agent-W4 | 🔴 **离线结果可信接入网关**：来源 hash、有限数、规则/verifier、manifest/快照和可信证据状态均在单事务中校验 | task IPC / rule/verifier/manifest | P0 | 3.5 |
 | W5 | ✅ 2026-07-14 · Agent-W5 | ⚠ **工作流幂等与并发控制**：决策/反馈/迁移/归档具备 CAS、幂等键、冲突与部分成功语义 | workflow service / repositories / pages | P1 | 3 |
 | W6 | ✅ 2026-07-14 · Agent-W6 | 🔴 **外键孤儿隔离与修复模式**：检测孤儿后进入可备份的只读修复态，阻断新决策且不自动删除 | database / referential integrity / startup UI | P0 | 4 |
+| W7 | ✅ 2026-07-15 · Codex | 🔴 **离线外发网关协议与安全闭环**：CDP 输入指纹与 V2 回包、模型目标字段契约已统一；HTTPS/安全存储/响应上限/并行取消隔离完成；网关契约门与既有 W4 接收事务门通过 | `CdpGateway/` / CDP export / task IPC / tests | P0 | 2 |
 
 ### 波次 M · 实验、训练与模型生命周期真实闭环
 
@@ -198,6 +199,7 @@
 
 - 2026-07-15 · S2/S3/S4/S5 · Codex 协调验收 · 跨实体权限、全局安全写、审计最小披露与本地密钥退化均已收口；S5 整库静态保护仍依赖 OS/全盘加密 · `test:v57-s2f-access`、`test:v57-s3-admin`、`test:v57-s4-audit-disclosure`、`test:v57-s5-local-protection`、完整 verify 通过。
 - 2026-07-15 · W3/W4/W5/W6 · Codex 协调验收 · 反馈事务、离线可信网关、CAS/幂等与孤儿修复态完成 · `test:v57-w3-feedback-workflow`、`test:v57-w4-offline-gateway`、`test:v57-w5-workflow-concurrency`、`test:v57-w6-integrity-repair`、完整 verify 通过。
+- 2026-07-15 · W7 · Codex · 外发网关由旧 CDPR1 回包统一为带 CDP 内容指纹的 V2 回包；目标字段强制白名单、主程序可选 `.cdpr`；拒绝 HTTP、明文 API Key 回退与超限响应，并修复并行超时串扰；CDP 诚实标记为完整性校验但非加密的最小化包 · `npm run build`、`node test/v57-w7-offline-gateway-contract.js`、`CdpGateway: tsc`、`npm run i18n:check`、`git diff --check` 通过。
 - 2026-07-15 · M1/M2/M3/M4/M5/M6 · Codex 协调验收 · 数据集收据、真实训练、证据化注册、学习 UI、决策证据与模型卡完成；无独立/现场证据时 releaseGate blocked · `test:v57-m1-training-receipt`、`test:v57-m2-training-adapter`、`test:v57-m3-model-registry`、`test:v57-m4-learning-ui`、`test:v57-m5-decision-evidence`、`test:v57-m6-model-card`、完整 verify 通过。
 - 2026-07-15 · A1/A2/A3/A4 · Codex 协调验收 · 关键 DTO/actor 契约、审计合规切片、dormant 治理、工业数据质量契约完成 · `test:v57-a1-ipc-dto-contract`、`test:v57-a2-audit-slice`、平台表审计、`test:v57-a4-industrial-data-contract`、build/i18n 通过。
 - 2026-07-15 · T1/T2/T3/T4/T5 · Codex 协调验收 · 权限矩阵、核心 E2E、故障矩阵、No-Go 证据包与文档门完成；外部事实明确为“源码中未发现明确证据” · `test:v57-t1-permission-matrix`、`test:v57-t2-core-e2e`、`test:v57-t3-fault-injection`、`test:docs-truth`、`test:ui` 通过。

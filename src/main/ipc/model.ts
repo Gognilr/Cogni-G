@@ -232,7 +232,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
     try {
       const { canceled, filePaths } = await dialog.showOpenDialog({
         title: '选择离线分析结果文件（可多选）',
-        filters: [{ name: 'CDP 离线数据包 / JSON 结果', extensions: ['cdp', 'json'] }],
+        filters: [{ name: 'CDP 离线数据包 / 网关结果', extensions: ['cdp', 'cdpr', 'json'] }],
         properties: ['openFile', 'multiSelections'],
       });
       if (canceled || !filePaths || filePaths.length === 0) return { canceled: true };
