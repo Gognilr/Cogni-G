@@ -113,7 +113,7 @@ app.whenReady().then(async () => {
 
   // mlBridgeService.predict 成功后会调 processRepository.saveMLPrediction → 需要 DB
   // 用临时目录初始化隔离的测试 DB，不污染真实数据
-  const testDir = path.join(os.tmpdir(), 'gzt_mle2e_' + Date.now());
+  const testDir = process.env.COGNIPLANT_TEST_USER_DATA_DIR || path.join(os.tmpdir(), 'gzt_mle2e_' + Date.now());
   fs.mkdirSync(testDir, { recursive: true });
   try { app.setPath('userData', testDir); } catch (_) {}
   try {
@@ -225,12 +225,17 @@ app.whenReady().then(async () => {
   } catch (e) {
     ko('链路异常中断', e && e.message);
   } finally {
-    // 9. 结束不清理：保留训练好的针状焦模型
+    // 9. 常规人工真机验证保留模型；Q1 隔离运行器显式要求时清理临时 DB。
     try {
       const st = await mlBridge.getTrainStatus();
-      info(`保留模型：ml_server 现存 ${st.sample_count} 条样本，targets=[${(st.targets||[]).join(', ')}]，model_loaded=${st.model_loaded}`);
+      info(`${process.env.COGNIPLANT_TEST_CLEANUP === '1' ? '隔离模型' : '保留模型'}：ml_server 现存 ${st.sample_count} 条样本，targets=[${(st.targets||[]).join(', ')}]，model_loaded=${st.model_loaded}`);
     } catch (_) {}
-    info('结束未清理，针状焦模型已保留，可在 ML 监控页直接预测');
+    if (process.env.COGNIPLANT_TEST_CLEANUP === '1') {
+      try { require(path.join(R, 'dist/main/database')).closeDatabase(); } catch (_) {}
+      info('隔离测试 DB 已关闭；用户目录与 ML 模型目录由外层运行器在 Electron 退出后清理');
+    } else {
+      info('结束未清理，针状焦模型已保留，可在 ML 监控页直接预测');
+    }
   }
 
   console.log(`\n${C.bold}结果：${C.green}通过 ${pass}${C.reset}${C.bold} / ${C.red}失败 ${fail}${C.reset}\n`);

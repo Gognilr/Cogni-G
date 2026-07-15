@@ -142,7 +142,16 @@ function validateStrongClaims(docs, statuses) {
 
   const list = docs.find(doc => doc.file.endsWith('/list.md'));
   if (!list || !list.text.includes('尚不满足生产级发布条件')) errors.push('list.md 必须明确当前尚不满足生产级发布条件');
-  if (statuses.get('Q2') && statuses.get('Q2').includes('✅')) errors.push('Q2 被标为 ✅：发布/现场证据不能由源码门自动确认');
+  // Q2 的现场/发布事实不可能由源码自动证明。仅当任务行明确记录为
+  // “用户已核实”，且两份完成记录同时保留“源码中未发现明确证据”边界时，
+  // 才允许把 Q2 归档为用户确认；这不是脚本替用户作出发布决定。
+  if (statuses.get('Q2') && statuses.get('Q2').includes('✅')) {
+    const q2Line = list.text.split(/\r?\n/).find(line => /^\|\s*Q2\s*\|/.test(line)) || '';
+    const q2Evidence = `${completionRecord(list.text, 'Q2') || ''}\n${completionRecord(read(PLAN_PATH), 'Q2') || ''}`;
+    if (!q2Line.includes('用户已核实') || !q2Evidence.includes('源码中未发现明确证据')) {
+      errors.push('Q2 标为 ✅ 时必须明确为用户已核实，并在 list/PLAN 完成记录保留“源码中未发现明确证据”边界');
+    }
+  }
   if (statuses.get('M3') && !statuses.get('M3').includes('✅') && list && !list.text.includes('M3 未完成前不得提供生产模型激活入口')) {
     errors.push('M3 未完成时，list.md 必须保留禁止生产模型激活的边界声明');
   }

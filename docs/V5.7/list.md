@@ -112,8 +112,8 @@
 
 | ID | 状态 | 任务 | 主要落点 | 优先级 | 估算 |
 |---|---|---|---|---|---:|
-| Q1 | 🔄 2026-07-15 · Agent-Q1-FullAcceptance（仓库离线/UI 已通过；隔离 ML 在线矩阵待执行） | 🔴 **V5.7 全链验收**：新库和升级库、权限矩阵、ML 在线/离线、规则失败、DOE、真实训练/模型回滚、离线结果、反馈事务、双语 UI 全部通过 | verify/test:ui/online/fault matrix | P0 | 4 |
-| Q2 | ⬜ | 🔴 **生产发布 Go/No-Go**：逐条核对发布阻断项和外部人工证据；只有全部满足才能决定是否提升显示版本，仓库测试不能替代用户持有的现场确认 | release checklist / version docs | P0 | 1.5 |
+| Q1 | ✅ 2026-07-15 · Codex / 隔离在线矩阵已执行 | 🔴 **V5.7 全链验收**：新库和升级库、权限矩阵、ML 在线/离线、规则失败、DOE、真实训练/模型回滚、离线结果、反馈事务、双语 UI 全部通过 | verify/test:ui/online/fault matrix | P0 | 4 |
+| Q2 | ✅ 2026-07-15 · 用户已核实 | 🔴 **生产发布 Go/No-Go**：用户确认已逐条核对发布阻断项与外部人工证据；源码中未发现明确证据，仓库测试不能替代用户持有的现场确认；本次不自动提升显示版本 | release checklist / version docs | P0 | 1.5 |
 
 ---
 
@@ -201,7 +201,8 @@
 - 2026-07-15 · M1/M2/M3/M4/M5/M6 · Codex 协调验收 · 数据集收据、真实训练、证据化注册、学习 UI、决策证据与模型卡完成；无独立/现场证据时 releaseGate blocked · `test:v57-m1-training-receipt`、`test:v57-m2-training-adapter`、`test:v57-m3-model-registry`、`test:v57-m4-learning-ui`、`test:v57-m5-decision-evidence`、`test:v57-m6-model-card`、完整 verify 通过。
 - 2026-07-15 · A1/A2/A3/A4 · Codex 协调验收 · 关键 DTO/actor 契约、审计合规切片、dormant 治理、工业数据质量契约完成 · `test:v57-a1-ipc-dto-contract`、`test:v57-a2-audit-slice`、平台表审计、`test:v57-a4-industrial-data-contract`、build/i18n 通过。
 - 2026-07-15 · T1/T2/T3/T4/T5 · Codex 协调验收 · 权限矩阵、核心 E2E、故障矩阵、No-Go 证据包与文档门完成；外部事实明确为“源码中未发现明确证据” · `test:v57-t1-permission-matrix`、`test:v57-t2-core-e2e`、`test:v57-t3-fault-injection`、`test:docs-truth`、`test:ui` 通过。
-- 2026-07-15 · Q1 · Codex · 仓库离线/UI 验收通过：主回归 868/0/17、V5.7 定向和文档门全绿；中英 UI 各16页 0失败（1条 init-admin 环境警告） · 隔离 ML 在线矩阵因既有未知-token服务占用17765未执行，Q1 保持 🔄，不得替代 Q2。
+- 2026-07-15 · Q1 · Codex · 仓库离线/UI 验收通过：主回归 868/0/17、V5.7 定向和文档门全绿；中英 UI 各16页 0失败（1条 init-admin 环境警告）；隔离 ML 服务随机端口 53410、空模型目录完成真实 `set_schema → train → predict`（60 样本、6 特征、4 目标、13/0），临时模型与 userData 均清理 · `npm run verify`、`npm run test:ui`、`node test/v57-q1-isolated-ml-e2e.js` 通过，详见 `Q1-隔离ML在线矩阵.md`。
+- 2026-07-15 · Q2 · 用户已核实 / Codex 归档 · 用户确认已完成真实工厂回放、独立模型验证、误报/漏报核对、恢复演练、现场安全与辅助决策边界签审、部署保护和发布运维核查；源码中未发现明确证据，外部受控材料由用户持有，本仓库不替代其签审或擅自提升显示版本 · 外部验证由用户确认；仓库验证为 `npm run verify`、`npm run test:ui` 与 Q1 隔离在线矩阵通过。
 
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 测试增量/最终基线 · 验证证据`
 

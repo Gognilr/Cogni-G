@@ -6,6 +6,26 @@ import { processRepository } from '../repositories/process-repository';
 const ML_SERVICE_URL = 'http://localhost:17765';
 const ML_SERVICE_TIMEOUT = 120000;
 
+/**
+ * Q1 隔离在线矩阵仅允许在测试进程中改写 ML 服务地址。生产与常规开发进程
+ * 始终保持 17765，避免把测试训练或 clear_data 误发到常驻服务。
+ */
+function resolveMlServiceUrl(): string {
+  const testOverride = process.env.NODE_ENV === 'test'
+    ? process.env.COGNIPLANT_TEST_ML_SERVICE_URL?.trim()
+    : '';
+  if (!testOverride) return ML_SERVICE_URL;
+  try {
+    const parsed = new URL(testOverride);
+    if (parsed.protocol !== 'http:' || !['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname) || parsed.pathname !== '/') {
+      throw new Error('地址必须是本机 HTTP 根地址');
+    }
+    return parsed.toString().replace(/\/$/, '');
+  } catch (error) {
+    throw new Error(`无效的 COGNIPLANT_TEST_ML_SERVICE_URL：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 interface MLPredictionOutput {
   prediction_json: string;
   shap_json: string | null;
@@ -27,6 +47,7 @@ interface MLPredictionOutput {
 }
 
 export class MLBridgeService {
+  private readonly serviceUrl = resolveMlServiceUrl();
   private healthChecked = false;
   private healthAvailable = false;
   private healthCheckTime = 0;
@@ -572,7 +593,7 @@ export class MLBridgeService {
     const fullPath = `/rag/${endpoint}`;
     if (method === 'GET') {
       return new Promise((resolve, reject) => {
-        const request = net.request({ method: 'GET', url: ML_SERVICE_URL + fullPath });
+        const request = net.request({ method: 'GET', url: this.serviceUrl + fullPath });
         if (this.authToken) request.setHeader('X-ML-Token', this.authToken);
         const timer = setTimeout(() => { request.abort(); reject(new Error(`RAG GET timeout (${timeoutMs}ms)`)); }, timeoutMs);
         request.on('response', (response) => {
@@ -599,7 +620,7 @@ export class MLBridgeService {
     const attempt = (attemptNo: number): Promise<T> => new Promise((resolve, reject) => {
       const request = net.request({
         method: 'POST',
-        url: ML_SERVICE_URL + path,
+        url: this.serviceUrl + path,
       });
 
       request.setHeader('Content-Type', 'application/json');
