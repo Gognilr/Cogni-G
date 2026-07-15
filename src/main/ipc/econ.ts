@@ -613,8 +613,13 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const taskId = parseInt(String((input as { taskId?: unknown }).taskId), 10);
     if (!Number.isFinite(taskId) || taskId <= 0) return ipcErr('INVALID_PARAM', 'taskId 不合法');
     ctx.assertEntityAccess('task', taskId, 'execute');
+    const rawOverrides = (input as { overrides?: unknown }).overrides;
+    if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides) || Object.keys(rawOverrides).length > 100) return ipcErr('INVALID_PARAM', 'overrides 必须是不超过 100 项的对象');
+    if (!Object.values(rawOverrides as Record<string, unknown>).every(v => typeof v === 'number' && Number.isFinite(v))) return ipcErr('INVALID_PARAM', 'overrides 含非法数值');
     try {
-      return ipcOk(await whatIfService.run(input as { taskId: number; overrides: Record<string, number>; bookId?: number }));
+      const result = await whatIfService.run(input as { taskId: number; overrides: Record<string, number>; bookId?: number });
+      result.formal_status = result.newEcon.status;
+      return ipcOk(result);
     } catch (e) {
       return ipcErr('WHATIF_FAILED', (e as Error).message);
     }

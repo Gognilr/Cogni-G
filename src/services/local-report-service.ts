@@ -26,6 +26,8 @@ export interface LocalReportInput {
   local_context_pack: LocalContextPack | null;
   hazop_rules?: string[];               // 从规则库加载的相关安全约束
   task_objective?: string;              // 任务目标摘要
+  /** R12：报告语言必须由调用方显式传入，默认中文兼容旧调用。 */
+  language?: 'zh' | 'en';
 }
 
 export interface LocalReportResult {
@@ -47,6 +49,7 @@ const LOCAL_REPORT_SYSTEM_PROMPT = `你是工厂工艺安全专家助理。你�
 5. 输出格式：结构化 JSON，包含 final_recommendation / risk_level / compliance_check / local_adjustments
 
 输出严格为 JSON，不要有多余的解释文字。`;
+const LOCAL_REPORT_SYSTEM_PROMPT_EN = `You are a process-safety assistant. Validate the cloud analysis against local plant evidence and safety constraints. Return strict JSON with final_recommendation, risk_level, compliance_check, and local_adjustments. Use English only.`;
 
 class LocalReportService {
   /**
@@ -67,7 +70,7 @@ class LocalReportService {
       const responseText = await this._callLocalLLM(
         localProviderEndpoint,
         modelName,
-        LOCAL_REPORT_SYSTEM_PROMPT,
+        input.language === 'en' ? LOCAL_REPORT_SYSTEM_PROMPT_EN : LOCAL_REPORT_SYSTEM_PROMPT,
         userPrompt,
         120_000,
       );
@@ -80,7 +83,9 @@ class LocalReportService {
       };
     } catch (e) {
       // 降级：返回原始云端结果，附加降级标注
-      const fallbackText = `[本地融合失败，降级为原始云端结果]\n\n${input.cloud_analysis_text}`;
+      const fallbackText = input.language === 'en'
+        ? `[Local fusion failed; downgraded to the original cloud result]\n\n${input.cloud_analysis_text}`
+        : `[本地融合失败，降级为原始云端结果]\n\n${input.cloud_analysis_text}`;
       return {
         success: false,
         enhanced_report: fallbackText,
@@ -96,10 +101,10 @@ class LocalReportService {
     const parts: string[] = [];
 
     if (input.task_objective) {
-      parts.push(`【分析任务目标】\n${input.task_objective}`);
+      parts.push(input.language === 'en' ? `[Task objective]\n${input.task_objective}` : `【分析任务目标】\n${input.task_objective}`);
     }
 
-    parts.push(`【云端大模型分析结果（已还原真实字段名）】\n${input.cloud_analysis_text}`);
+    parts.push(input.language === 'en' ? `[Cloud analysis (restored field names)]\n${input.cloud_analysis_text}` : `【云端大模型分析结果（已还原真实字段名）】\n${input.cloud_analysis_text}`);
 
     if (input.local_context_pack) {
       const lcp = input.local_context_pack;
@@ -112,10 +117,10 @@ class LocalReportService {
     }
 
     if (input.hazop_rules && input.hazop_rules.length > 0) {
-      parts.push(`【本地安全约束（HAZOP/规则库）】\n${input.hazop_rules.slice(0, 10).map((r, i) => `${i + 1}. ${r}`).join('\n')}`);
+      parts.push((input.language === 'en' ? `[Local safety constraints]\n` : `【本地安全约束（HAZOP/规则库）】\n`) + input.hazop_rules.slice(0, 10).map((r, i) => `${i + 1}. ${r}`).join('\n'));
     }
 
-    parts.push('请基于以上信息，完成本地化二次校验并输出最终结构化报告（JSON 格式）：');
+    parts.push(input.language === 'en' ? 'Validate locally and return the final structured report as JSON:' : '请基于以上信息，完成本地化二次校验并输出最终结构化报告（JSON 格式）：');
     return parts.join('\n\n---\n\n');
   }
 

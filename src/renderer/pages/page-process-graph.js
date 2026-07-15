@@ -1433,9 +1433,9 @@ function _pgRenderStencil() {
         ' data-node-type="' + escapeHtml(cls.class_code) + '"' +
         ' ondragstart="pgStencilDragStart(event,\'' + gwOnArg(cls.class_code) + '\')"' +
         ' ondragend="pgStencilDragEnd(event)"' +
-        ' title="' + escapeHtml(cls.class_name) + '">' +
+        ' title="' + escapeHtml(t(cls.class_name)) + '">' +
         _pgStencilIconSvg(cls.class_code, '#94A1B5') +
-        '<span class="pg-stencil-label">' + escapeHtml(cls.class_name) + '</span>' +
+        '<span class="pg-stencil-label">' + escapeHtml(t(cls.class_name)) + '</span>' +
         '<span class="pg-stencil-type-dot" style="background:var(--color-legacy-5c6a7f)"></span>' +
       '</div>';
     });
@@ -3785,7 +3785,7 @@ function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, 
 
   if (!isEditing) {
     var classDef = _pgEquipClassList.find(function(c) { return c.class_code === currentClass; });
-    var label = classDef ? (classDef.class_name + ' (' + classDef.class_code + ')') : (currentClass || '—');
+    var label = classDef ? (t(classDef.class_name) + ' (' + classDef.class_code + ')') : (currentClass || '—');
     return '<div class="pg-inspector-field">' +
       '<span class="pg-inspector-field-label">' + t('设备类目') + '</span>' +
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(label) + '</span>' +
@@ -3796,7 +3796,7 @@ function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, 
   _pgEquipClassList.forEach(function(c) {
     opts += '<option value="' + escapeHtml(c.class_code) + '"' +
       (c.class_code === currentClass ? ' selected' : '') + '>' +
-      escapeHtml(c.class_name) + ' (' + escapeHtml(c.class_code) + ')</option>';
+      escapeHtml(t(c.class_name)) + ' (' + escapeHtml(c.class_code) + ')</option>';
   });
 
   // 已有类目但不在列表时（停用类目）保留选项

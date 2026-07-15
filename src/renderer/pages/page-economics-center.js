@@ -1659,8 +1659,8 @@ async function _econRenderPrices() {
       '<td class="mono-num" style="text-align:right">' + escapeHtml(String(p.unit_price)) + '</td>' +
       '<td>' + escapeHtml(p.unit || '—') + '</td>' +
       (canEdit ? '<td style="text-align:right">' +
-        '<button class="gw-btn" onclick="_econEditPrice(' + JSON.stringify(p.item_code) + ',' + escapeHtml(p.unit_price) + ',' + JSON.stringify(p.unit || '') + ')">' + t('编辑') + '</button> ' +
-        '<button class="gw-btn danger" onclick="_econDeletePrice(' + JSON.stringify(p.item_code) + ')">' + t('删除') + '</button>' +
+        '<button class="gw-btn" data-econ-action="edit-price" data-item-code="' + escapeHtml(p.item_code) + '" data-unit-price="' + escapeHtml(String(p.unit_price)) + '" data-unit="' + escapeHtml(p.unit || '') + '">' + t('编辑') + '</button> ' +
+        '<button class="gw-btn danger" data-econ-action="delete-price" data-item-code="' + escapeHtml(p.item_code) + '">' + t('删除') + '</button>' +
       '</td>' : '') +
       '</tr>';
   });
@@ -1669,6 +1669,14 @@ async function _econRenderPrices() {
       '<th>' + t('条目') + '</th><th>' + t('类型') + '</th><th style="text-align:right">' + t('单价') + '</th><th>' + t('单位') + '</th>' +
       (canEdit ? '<th style="text-align:right">' + t('操作') + '</th>' : '') +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  // R7：只对本面板委托固定动作；所有参数来自 text data 属性，不执行拼接脚本。
+  panel.onclick = function (event) {
+    var target = event.target && event.target.closest ? event.target.closest('[data-econ-action]') : null;
+    if (!target) return;
+    var code = target.getAttribute('data-item-code') || '';
+    if (target.getAttribute('data-econ-action') === 'edit-price') _econEditPrice(code, parseFloat(target.getAttribute('data-unit-price') || '0'), target.getAttribute('data-unit') || '');
+    if (target.getAttribute('data-econ-action') === 'delete-price') _econDeletePrice(code);
+  };
 }
 
 // ── 账套增改 ──

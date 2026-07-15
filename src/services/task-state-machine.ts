@@ -44,7 +44,11 @@ export class TaskStateMachine {
       }
     }
 
-    taskRepository.updateTaskStatus(taskId, toStatus);
+    // R6：以条件 UPDATE 原子提交。竞争者先完成迁移时，本次不得继续未读、通知或审计。
+    const updated = taskRepository.compareAndSetTaskStatus(taskId, task.task_status, toStatus);
+    if (!updated) {
+      throw new Error('任务状态已被其他操作更新，请刷新后重试');
+    }
 
     // #12/#22：任务流转到「新中心」的落点时置未读（用户点开对应中心的该任务即清零）。
     // 决策中心落点：RESULT_GENERATED / AWAITING_EXPERT_DECISION（在线/离线/多模型三链路）；

@@ -167,17 +167,19 @@ export class ProcessRepository {
 
   deleteTaskDeviceArea(id: number): void {
     const db = getDatabase();
-    const stages = db.prepare('SELECT id FROM task_process_stages WHERE task_device_area_id = ?').all(id) as { id: number }[];
-    for (const stage of stages) {
-      const units = db.prepare('SELECT id FROM task_process_units WHERE task_process_stage_id = ?').all(stage.id) as { id: number }[];
-      for (const unit of units) {
-        db.prepare('DELETE FROM task_process_metric_values WHERE task_process_unit_id = ?').run(unit.id);
+    db.transaction((areaId: number) => {
+      const stages = db.prepare('SELECT id FROM task_process_stages WHERE task_device_area_id = ?').all(areaId) as { id: number }[];
+      for (const stage of stages) {
+        const units = db.prepare('SELECT id FROM task_process_units WHERE task_process_stage_id = ?').all(stage.id) as { id: number }[];
+        for (const unit of units) {
+          db.prepare('DELETE FROM task_process_metric_values WHERE task_process_unit_id = ?').run(unit.id);
+        }
+        db.prepare('DELETE FROM task_process_units WHERE task_process_stage_id = ?').run(stage.id);
+        db.prepare('DELETE FROM task_stage_result_values WHERE task_process_stage_id = ?').run(stage.id);
       }
-      db.prepare('DELETE FROM task_process_units WHERE task_process_stage_id = ?').run(stage.id);
-      db.prepare('DELETE FROM task_stage_result_values WHERE task_process_stage_id = ?').run(stage.id);
-    }
-    db.prepare('DELETE FROM task_process_stages WHERE task_device_area_id = ?').run(id);
-    db.prepare('DELETE FROM task_device_areas WHERE id = ?').run(id);
+      db.prepare('DELETE FROM task_process_stages WHERE task_device_area_id = ?').run(areaId);
+      db.prepare('DELETE FROM task_device_areas WHERE id = ?').run(areaId);
+    })(id);
   }
 
   /**

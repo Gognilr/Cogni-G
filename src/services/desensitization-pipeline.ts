@@ -2003,7 +2003,15 @@ export class DesensitizationPipeline {
         const parsed = JSON.parse(json);
         if (Array.isArray(parsed)) return parsed;
       }
-    } catch (e) {}
+    } catch (e) {
+      // R4：词典损坏时安全失败。外发不能在不完整词典下静默继续。
+      const message = (e as Error).message;
+      log.error(`[DesensitizationPipeline] 敏感词词典解析失败，已阻断外发: ${message}`);
+      try {
+        auditRepository.writeAuditLog({ action_code: 'DESENSITIZATION_CONFIG_INVALID', action_target_type: 'settings', operator_name: 'system', detail_json: JSON.stringify({ key: 'desensitization_sensitive_terms', message }) });
+      } catch (auditError) { log.error(`[DesensitizationPipeline] 记录词典损坏审计失败: ${(auditError as Error).message}`); }
+      throw new Error('脱敏敏感词词典配置损坏，已为保护数据阻断外发');
+    }
     return [];
   }
 

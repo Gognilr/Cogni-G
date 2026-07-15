@@ -30,7 +30,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     try { ctx.requireAdmin(); return null; }
     catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
   };
-  ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, _operatorName: string) => {
+  ipcMain.handle('audit:exportPdf', async (_event, taskId: number, outputDir: string, _operatorName: string, language?: unknown) => {
     ctx.assertEntityAccess('task', taskId, 'export');
     // 让用户选择保存位置（与报告导出 report:exportPdf 一致），不再静默落到文档目录
     const task = taskRepository.getTaskById(taskId);
@@ -46,7 +46,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     if (canceled || !filePath) return { success: false, canceled: true };
     // showSaveDialog 期间可能发生登出或用户切换，写文件前必须以当前会话再次授权。
     ctx.assertEntityAccess('task', taskId, 'export');
-    return auditPdfService.exportTaskAuditPdf(taskId, outputDir || undefined, actorName(), filePath);
+    return auditPdfService.exportTaskAuditPdf(taskId, outputDir || undefined, actorName(), filePath, language === 'en' ? 'en' : 'zh');
   });
 
   ipcMain.handle('audit:listExternalCallAudits', (_event, params: any) => {

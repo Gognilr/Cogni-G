@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- G3：遗留内联处理器和样式尚未完全迁出，故暂保留 unsafe-inline；新增交互一律 data-action 委托。
+  <!-- R7：遗留处理器分批迁出；新增交互必须 data-action 委托。移除 script unsafe-inline 前须迁完全部页面内联 onclick，style 收敛另行评估。
        其余可独立收紧的源全部 fail-closed：禁止插件、base 注入、表单提交、被 frame 嵌入和 worker。 -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'">
   <title>工智策 - 离线质量预测与工艺智能决策系统</title>

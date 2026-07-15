@@ -4003,7 +4003,10 @@ window.showOcrPickModal = async function() {
   showToast(t('OCR 识别中，请稍候…首次使用需加载识别模型，可能耗时 1~2 分钟，请勿重复点击。'), 'info', 12000);
   var res;
   try {
-    res = await window.api.ocr.extractFromImage(filePath);
+    // R2：由主进程选择文件，避免 renderer 把任意绝对路径送入 OCR 外发链路。
+    var selected = await window.api.ocr.selectImage();
+    if (!selected || selected.ok === false || !selected.data || selected.data.canceled || !selected.data.imagePath) return;
+    res = await window.api.ocr.extractFromImage(selected.data.imagePath);
   } catch (e) {
     showToast(t('OCR 调用失败: ') + e.message, 'error');
     return;

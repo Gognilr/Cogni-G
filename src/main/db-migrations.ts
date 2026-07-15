@@ -985,6 +985,14 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       `UPDATE econ_field_links SET measurement_role = 'quantity', pricing_eligibility = 'direct' WHERE measurement_role = 'unreviewed'`,
     ],
   },
+  {
+    version: 39,
+    label: 'V5.8 R13 审计日志查询索引',
+    statements: [
+      `CREATE INDEX IF NOT EXISTS idx_audit_logs_target_time ON audit_logs(action_target_type, action_target_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_audit_logs_time ON audit_logs(created_at)`,
+    ],
+  },
 ];
 
 /**

@@ -17,10 +17,13 @@ export class RuleEngineService {
     const violations: RuleCheckResult['violations'] = [];
     const result: RuleCheckResult = {
       passed: true,
+      determinate: true,
       violations: [],
       summary: '',
     };
     if (!mlPrediction || !mlPrediction.predictions) {
+      result.passed = false;
+      result.determinate = false;
       result.summary = '无ML预测数据，跳过第一道规则拦截';
       return result;
     }
@@ -507,7 +510,7 @@ export class RuleEngineService {
       this.saveRuleCheckLog(taskId, 'global', result);
     } catch {
       // 任何异常退化为通过，绝不阻断主管线
-      return { passed: true, violations: [], summary: '通用规则评估异常，已跳过' };
+      return { passed: false, determinate: false, violations: [], summary: '通用规则评估异常，未形成通过结论' };
     }
     return result;
   }

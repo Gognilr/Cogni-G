@@ -252,7 +252,24 @@ export class ExternalModelCallService {
       try {
         const { graphRepository: _grc } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
         _gNodeCount = _grc.listAllNodes().length;
-      } catch { /* 查询异常视为图谱为空 */ }
+      } catch (e) {
+        const message = (e as Error).message;
+        log.error(`[GraphGate] 图谱节点查询失败，拒绝分析: ${message}`);
+        try {
+          auditRepository.writeAuditLog({
+            action_code: 'GRAPH_QUERY_FAILED', action_target_type: 'analysis_task', action_target_id: taskId,
+            operator_name: operatorName, detail_json: JSON.stringify({ message }),
+          });
+        } catch (auditError) {
+          // R9：审计存储故障不得掩盖真实的图谱依赖故障。
+          log.error(`[GraphGate] GRAPH_QUERY_FAILED 审计写入失败: ${(auditError as Error).message}`);
+        }
+        return {
+          success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0,
+          error_message: '工艺图谱查询失败，请检查数据库连接或联系管理员后重试。',
+          duration_ms: Date.now() - startTime,
+        };
+      }
       if (_gNodeCount === 0) {
         auditRepository.writeAuditLog({
           action_code: 'GRAPH_EMPTY_BLOCKED',

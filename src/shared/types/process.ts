@@ -236,6 +236,8 @@ export interface RuleCheckLog {
 
 export interface RuleCheckResult {
   passed: boolean;
+  /** true=规则已完整评估；false=缺输入或执行失败，不能被视为通过。 */
+  determinate?: boolean;
   violations: Array<{
     field_code: string;
     violation_level: 'HARD_VIOLATION' | 'SOFT_WARNING' | 'PASS';

@@ -86,7 +86,39 @@
 
 ---
 
-## 五、执行波次与共享文件纪律
+## 五、外部源码审查复核新增项（2026-07-15）
+
+> 复核对象：[问题清单与改进建议-源码分析版](问题清单与改进建议-源码分析版.md)（DeepSeek）和[业务可信度与页面语言一致性审查报告](业务可信度与页面语言一致性审查报告.md)（GLM-5.2）。以下仅登记在当前工作区仍可由源码证实、且未被 U1–U19 / B1–B3 / L1–L3 覆盖的事项；这是待实施清单，**不等于本次已修改产品代码**。
+
+| ID | 状态 | 任务 | 对应审查项与当前源码证据 | 优先级 |
+|---|---|---|---|---|
+| R1 | 🔄 | 🔴 **设备区域级联删除原子性**：以单一事务包裹查询与全部子表/父表删除；失败时完全回滚，并补中断删除回归。 | DeepSeek P0-1；`process-repository.ts:168-180` 当前逐条删除，未调用 `db.transaction()`。 | P0 |
+| R2 | 🔄 | 🔴 **OCR 文件入口收口**：只接受受控文件选择结果或已批准目录内的真实图片；校验扩展名、MIME/文件大小与符号链接，并保持 ML 外发边界可审计。 | DeepSeek P0-2；`ipc/ocr.ts:28-49` 对 renderer 传入路径直接 `existsSync/readFileSync`。 | P0 |
+| R3 | 🔄 | 🔴 **登录防爆破与抗枚举**：为登录增加账户/IP（或本机会话）限速、统一失败耗时，并记录不存在用户名的失败尝试；不得影响首次初始化。 | DeepSeek P0-3、P1-3；`ipc/auth.ts:83-90` 不存在用户直接返回，密码校验路径才执行 Argon2，且无 limiter。 | P0 |
+| R4 | 🔄 | 🔴 **脱敏配置损坏的安全失败与可观测性**：敏感词词典及策略 JSON 解析失败必须记录审计/告警；外发路径按安全默认值阻断或使用明确的保守策略，禁止静默回退。 | DeepSeek P0-4、P1-8；`desensitization-pipeline.ts:1997-2007` 返回空词典，`desensitization-service.ts:236-242` 吞掉策略解析错误。 | P0 |
+| R5 | 🔄 | 🔴 **规则评估“不确定/失败”状态**：扩展规则结果契约，使缺预测和评估异常不再表示 `passed: true`；决策、报告与审计须显式展示未评估原因。 | GLM BC-03；`rule-engine-service.ts:18-25,508-510` 分别以 `passed: true` 返回跳过与异常。 | P0 |
+| R6 | 🔄 | **任务状态迁移的条件更新**：将读-校验-写收敛为事务内比较并更新（`WHERE id = ? AND task_status = ?`），写入 0 行应返回冲突并保留审计语义。 | DeepSeek P1-1；`task-state-machine.ts:34-47` 先读后写，`task-repository.ts:278` 更新仅按 id。 | P1 |
+| R7 | 🔄 | **renderer 输出汇与 CSP 收敛**：移除由数据拼接的内联 `onclick`，改为安全事件委托/数据属性；据此制定移除 CSP `unsafe-inline` 的分段计划并加注入回归。 | DeepSeek P1-4、P2-11；`page-economics-center.js:1662-1663` 将 `JSON.stringify()` 直接拼入双引号属性。 | P1 |
+| R8 | 🔄 | **高风险/高成本 IPC 边界治理**：以动作分级定义 limiter 覆盖范围，并为 renderer 输入补齐运行时 schema 校验；不以“所有 IPC 同一限速”替代风险建模。 | DeepSeek P1-5、P2-3；当前 limiter 仅见少量高风险调用，多个 IPC handler 接收 `any/unknown` 后直接使用。 | P1 |
+| R9 | 🔄 | **关键依赖查询错误可诊断**：图谱查询失败必须保留真实错误分类、日志和用户可行动提示，不能伪装成“图谱未建立”；同步审计其他安全关键静默 catch。 | DeepSeek P1-9；`external-model-call-service.ts:249-271` 查询异常被视为节点数 0。 | P1 |
+| R10 | 🔄 | **正式性状态贯穿报告与本地融合降级**：审计 PDF、What-if 和本地融合结果须携带正式/草稿/降级状态；非正式经济结果不得被无标识导出或作为正式比较基线。 | GLM BC-05、BC-07、BC-10；`audit-pdf-service.ts:36-62` 未读取经济正式性，`local-report-service.ts:81-91` 仅以中文前缀标记降级。 | P1 |
+| R11 | 🔄 | **英文交付剩余可见文本**：图谱设备类/属性与线型枚举改用稳定 code 后翻译；补齐设置/种子数据/驳回标签的展示翻译，并保留持久化稳定 id。 | GLM I18N-04/05/08/11/12；`page-process-graph.js:320-327,3788-3800` 以中文线型和 `class_name` 直接显示。 | P1 |
+| R12 | 🔄 | **错误文案代码化收口与报告语言参数**：盘点所有仍直接显示 `errorMsg/error_message` 的页面，统一走 `gwApiErr()`；为审计 PDF 和本地报告传入语言并覆盖中英文输出。 | GLM I18N-01/02/06/07；`page-process-graph.js` 等仍直接拼接 `errorMsg`，`audit-pdf-service.ts:36-41` 无语言参数，`local-report-service.ts:40-49` 固定中文 prompt。 | P1 |
+| R13 | 🔄 | **审计与偏置校正查询可扩展性**：为实际筛选/排序补 audit_logs 索引，偏置校正改为批量读取预测；以 migration 和基准/回归验证升级库。 | DeepSeek P1-2、P1-7；`db-schema.ts:385-396` 无 audit_logs 二级索引，`bias-correction-service.ts:91-105` 循环逐任务查询。 | P2 |
+
+### 本次不重复登记或暂不立项的审查结论
+
+| 审查项 | 复核结论 | 处理 |
+|---|---|---|
+| GLM BC-01/02/06/09 | 旧结论已被 B1–B3 覆盖：正式必填缺失会进入 `draft_incomplete`，毛利改为“草稿估算/不可判定”，黄金批次异常行不参与评分。现有实现仍会保留明细 0 值，因此后续由 R10 补报告/基线语义，不重复立项。 | 不新增任务 |
+| DeepSeek P1-6 | 当前 Capability 发放已将 `setting.setSuperDevPassword`、`setting.clearDatabase` 列为 admin-only；直接 `requireAdmin()` 属纵深加固建议，不能表述为当前越权漏洞。 | 后续安全审计再评估 |
+| DeepSeek P1-10 | `onLockApp/onModel*` 当前仅在设置初始化路径注册一次；未找到页面切换重复注册的复现证据。 | 暂不立项 |
+| DeepSeek P2-2 | “全库外键均无 CASCADE”不成立；版本化迁移中已存在 `ON DELETE CASCADE`，且历史任务删除采用显式顺序以覆盖兼容表。 | 不登记 |
+| DeepSeek P2-5/6/7/8/9/10/12、GLM BC-04/08、I18N-09/10 | 报告提供的是扫描量、设计建议或单点代码片段，但尚不足以证明当前存在可交付缺陷（部分亦受既有离线 ML 跳过策略、单机 Electron 威胁模型影响）。 | 保留为后续专项审计线索，不写成事实问题 |
+
+---
+
+## 六、执行波次与共享文件纪律
 
 ```text
 体验基础件  U1 → U3/U4/U5/U6 → U7/U8/U9/U10/U19
@@ -102,7 +134,7 @@
 
 ---
 
-## 六、统一验收矩阵
+## 七、统一验收矩阵
 
 | 维度 | 必测内容 |
 |---|---|
@@ -116,7 +148,7 @@
 
 ---
 
-## 七、完成记录
+## 八、完成记录
 
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 验证证据`
 
@@ -125,3 +157,4 @@
 - 2026-07-15 · U1–U19 · Codex · 完成 V5.8 体验整改：二级 Drawer、确认当前筛选、失败说明可达、反馈 Enter、来源感知返回、长文本可读性、表达式稳定布局/模板、主题 Canvas 调色板、经济资格拦截与人语缺口、工具栏/说明层级/菜单/HAZOP/位号构建器；新增英文翻译 16 项。`npm run verify` 已通过（869/0/17）；`npm run test:ui` 在本机 124 秒无输出超时，未作为通过证据。
 - 2026-07-15 · B1 · Codex · 新增 v37 `econ_field_links.required_for_formal_calc`：新建绑定默认勾选、历史绑定默认非必填以避免无业务依据的误阻断；正式必填数量缺失进入结构化缺口并使任务为 `draft_incomplete`。黄金批次草稿行不评分、不参与排序、不显示正式毛利结论且禁用经济型 SOP；生成 SOP 前重新核验正式性。补充 v37 升级回归工件与 S85-3。 · `npm run build`、`npm test`（870/0/17）、`i18n:check`（7090 键/0 缺失）、`design:lint`、`secret-scan`、`test:docs-truth` 通过；完整 `npm run verify` 受宿主 60 秒单命令上限中断于最终文档核验之后。
 - 2026-07-15 · B2/B3/L1/L2/L3 · Codex · 草稿经济页替换正式健康结论并禁用正式快照/寻优；v38 增加计量角色与计价资格、绑定写入口强制审核选择；合规/SOP/通用 PDF/Word 输出按 `zh/en` 本地化；IPC 错误增加 `messageCode` 并由 `gwApiErr` 优先翻译；i18n 守卫采用存量基线、增量硬阻断。 · `npm run build`、`npm test`（870/0/17）、`i18n:check`（7107 key、0 缺失、未包裹 1007/基线1935）、`design:lint`、`secret-scan` 通过。
+- 2026-07-15 · AUDIT-RECHECK · Codex · 对 DeepSeek 源码问题单与 GLM-5.2 业务/语言审查逐项回查当前源码：新增 R1–R13（其中 R1–R5 为 P0），将已由 B1–B3 覆盖、当前权限链已保护或证据不足的结论明确列为不重复登记/待专项审计；本次仅更新任务与实施文档，未修改产品代码，未运行代码门禁。

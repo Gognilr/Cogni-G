@@ -238,7 +238,11 @@ export class DesensitizationService {
       if (rule.strategy_config_json) {
         try {
           strategyConfig = JSON.parse(rule.strategy_config_json);
-        } catch { }
+        } catch (e) {
+          // R4：规则配置不可解析时不能按“无配置”继续处理或允许外发。
+          try { auditRepository.writeAuditLog({ action_code: 'DESENSITIZATION_CONFIG_INVALID', action_target_type: 'desensitization_rule', action_target_id: rule.id, operator_name: 'system', detail_json: JSON.stringify({ message: (e as Error).message }) }); } catch { /* 原始配置错误优先 */ }
+          throw new Error('脱敏策略配置损坏，已为保护数据阻断处理');
+        }
       }
     } else {
       // 默认策略：对数值型使用统计扰动

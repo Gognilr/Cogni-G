@@ -84,6 +84,19 @@ class BiasCorrectionService {
     // 对每个 actual field_code 重新从头计算 EWMA
     // 按时间从旧到新（rows 是 DESC，反转为 ASC）
     const orderedRows = [...rows].reverse();
+    const taskIds = [...new Set(orderedRows.map(r => r.task_id))];
+    const predictionByTask = new Map<number, string | null>();
+    if (taskIds.length > 0) {
+      const placeholders = taskIds.map(() => '?').join(',');
+      const predictionRows = this.db.prepare(`
+        SELECT task_id, prediction_json FROM (
+          SELECT task_id, prediction_json,
+                 ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY computed_at DESC, id DESC) AS rn
+          FROM ml_prediction_results WHERE task_id IN (${placeholders})
+        ) WHERE rn = 1
+      `).all(...taskIds) as Array<{ task_id: number; prediction_json: string | null }>;
+      for (const row of predictionRows) predictionByTask.set(row.task_id, row.prediction_json);
+    }
 
     // 收集每条反馈涉及的目标字段
     const fieldUpdates: Map<string, { bias: number; count: number }> = new Map();
@@ -96,19 +109,12 @@ class BiasCorrectionService {
       } catch { continue; }
 
       // 获取该任务的 ML 预测值
-      const predRow = this.db.prepare<[number], { prediction_json: string | null }>(`
-        SELECT prediction_json
-        FROM ml_prediction_results
-        WHERE task_id = ?
-        ORDER BY computed_at DESC
-        LIMIT 1
-      `).get(row.task_id) as { prediction_json: string | null } | undefined;
-
-      if (!predRow?.prediction_json) continue;
+      const predictionJson = predictionByTask.get(row.task_id);
+      if (!predictionJson) continue;
 
       let predictions: Array<{ field_code: string; predicted_value: number }>;
       try {
-        const parsed = JSON.parse(predRow.prediction_json);
+        const parsed = JSON.parse(predictionJson);
         predictions = Array.isArray(parsed?.predictions) ? parsed.predictions : [];
       } catch { continue; }
 

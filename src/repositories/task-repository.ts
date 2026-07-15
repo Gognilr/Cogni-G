@@ -302,6 +302,23 @@ export class TaskRepository {
   }
 
   /**
+   * R6：状态机的唯一 CAS 写入口。调用者必须提供刚刚校验过的旧状态；
+   * 受影响行数为 0 表示另一条流程已改变状态，绝不能继续写审计或副作用。
+   */
+  compareAndSetTaskStatus(taskId: number, expectedStatus: TaskStatus, newStatus: TaskStatus): AnalysisTask | null {
+    const db = getDatabase();
+    const now = new Date().toISOString();
+    const extra = newStatus === TaskStatus.RESULT_GENERATED
+      ? ', analysis_completed_at = ?'
+      : newStatus === TaskStatus.AWAITING_EXPERT_DECISION
+        ? ', analysis_completed_at = COALESCE(analysis_completed_at, ?)'
+        : '';
+    const result = db.prepare(`UPDATE analysis_tasks SET task_status = ?, updated_at = ?${extra} WHERE id = ? AND task_status = ?`)
+      .run(newStatus, now, ...(extra ? [now] : []), taskId, expectedStatus);
+    return result.changes === 1 ? this.getTaskById(taskId) : null;
+  }
+
+  /**
    * 复活清理：删除归档表（analysis_tasks_archive）中某任务的残留行。
    * 用于 ARCHIVED → DRAFT「复活」时——复活仅改主表 task_status，不动 is_archived，
    * 旧逻辑下归档行仍残留，导致一个已复活、正在重做的任务仍以【旧快照】被 trainFromArchived

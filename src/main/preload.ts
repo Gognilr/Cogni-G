@@ -732,6 +732,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // P0-B2：OCR 录入（读操作免 token；图像文件路径由 dialog.showOpenDialog 在渲染进程选取）
   ocr: {
+    selectImage: () => ipcRenderer.invoke('ocr:selectImage'),
     extractFromImage: (imagePath: string) => ipcRenderer.invoke('ocr:extractFromImage', imagePath),
   },
   // P0-B5：LLM 文本抽取（读操作免 token；默认 local_only，allowCloud=true 需前端已弹确认）

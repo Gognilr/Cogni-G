@@ -41,6 +41,8 @@ export interface WhatIfResult {
   /** What-if 工况（覆盖值 + 预测值）经第一道规则拦截后的结果，供结果面板直接透出。 */
   ruleCheck: RuleCheckResult;
   stale?: boolean;
+  /** R10：What-if 继承经济核算正式性，草稿不得被当作正式比较基线。 */
+  formal_status?: 'complete' | 'draft_incomplete';
 }
 
 interface NormalizedInput {
@@ -98,10 +100,12 @@ export class WhatIfService {
     const normalized = this.normalizeInput(input);
     const result = await this.run(input);
     if (result.stale) throw new Error('What-if 结果已过期，不能签封');
+    result.formal_status = result.newEcon.status;
     const db = getDatabase();
     let runId = 0;
     let manifestId = 0;
     db.transaction(() => {
+      if (result.formal_status !== 'complete') throw new Error('经济输入不完整，草稿 What-if 不能签封为正式比较基线');
       const row = db.prepare(`INSERT INTO whatif_runs (task_id, overrides_json, result_json, book_id) VALUES (?, ?, ?, ?)`)
         .run(normalized.taskId, JSON.stringify(normalized.overrides), JSON.stringify(result), normalized.bookId == null ? null : normalized.bookId);
       runId = Number(row.lastInsertRowid);

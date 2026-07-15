@@ -9,8 +9,9 @@ const log = makeLogger('IPC/Ocr');
  *   - 图像数据从文件读 → base64 → ML 服务；ML 侧临时落磁盘后立即删除
  *   - 审计日志（OCR_EXTRACT）不含图像内容本身，仅记录操作元数据
  */
-import { ipcMain } from 'electron';
+import { ipcMain, dialog } from 'electron';
 import * as fs from 'fs';
+import path from 'path';
 import type { IpcContext } from '../ipc-context';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { matchOcrBlocks } from '../../services/ocr-match-service';
@@ -18,7 +19,17 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { auditRepository } from '../../repositories/audit-repository';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerOcrHandlers(_ctx: IpcContext): void {
+export function registerOcrHandlers(ctx: IpcContext): void {
+  // R2：路径只能由主进程文件选择器签发；renderer 不再提供任意本机路径。
+  ipcMain.handle('ocr:selectImage', async () => {
+    const win = ctx.getMainWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择待识别图片', properties: ['openFile'],
+      filters: [{ name: '图像', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'tif', 'tiff'] }],
+    };
+    const selected = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    return ipcOk({ canceled: selected.canceled, imagePath: selected.canceled ? null : (selected.filePaths[0] || null) });
+  });
 
   /**
    * ocr:extractFromImage
@@ -29,12 +40,20 @@ export function registerOcrHandlers(_ctx: IpcContext): void {
     if (!imagePath || typeof imagePath !== 'string') {
       return ipcErr('INVALID_PATH', '图像路径无效');
     }
+    const allowedExt = new Set(['.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff']);
+    if (!allowedExt.has(path.extname(imagePath).toLowerCase())) {
+      return ipcErr('INVALID_PATH', '仅支持 PNG、JPG、BMP、WEBP 或 TIFF 图像');
+    }
+    try { ctx.assertSafeFilePath(imagePath); } catch (e) { return ipcErr('INVALID_PATH', (e as Error).message); }
     if (!fs.existsSync(imagePath)) {
       return ipcErr('FILE_NOT_FOUND', '图像文件不存在');
     }
 
     let imageBase64: string;
     try {
+      const stat = fs.lstatSync(imagePath);
+      if (!stat.isFile() || stat.isSymbolicLink()) return ipcErr('INVALID_PATH', '图像路径必须是普通文件');
+      if (stat.size <= 0 || stat.size > 20 * 1024 * 1024) return ipcErr('INVALID_PATH', '图像文件大小必须在 1B 到 20MB 之间');
       const buf = fs.readFileSync(imagePath);
       imageBase64 = buf.toString('base64');
     } catch (e) {

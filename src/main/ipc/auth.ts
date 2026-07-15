@@ -13,6 +13,7 @@ import { isSandboxActive } from '../sandbox-mode';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { HIGH_RISK_OPS } from '../ipc-capabilities';
 import { userRepository } from '../../repositories/user-repository';
+import { RateLimiter } from '../utils/rate-limiter';
 
 // Argon2id 参数常量（OWASP 推荐）
 const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 } as const;
@@ -21,6 +22,15 @@ const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage',
   'setting.setSuperDevPassword', 'setting.clearDatabase',
 ]);
+// 登录属于独立攻击面：不与其它高风险操作共用令牌桶，避免正常维护操作影响认证。
+const loginLimiter = new RateLimiter({ tokensPerInterval: 10, intervalMs: 60_000 });
+const loginLimitersByUsername = new Map<string, RateLimiter>();
+function loginLimiterFor(username: string): RateLimiter {
+  const key = username.trim().toLowerCase().slice(0, 128);
+  let limiter = loginLimitersByUsername.get(key);
+  if (!limiter) { limiter = new RateLimiter({ tokensPerInterval: 5, intervalMs: 60_000 }); loginLimitersByUsername.set(key, limiter); }
+  return limiter;
+}
 
 // ── 辅助：对密码进行 Argon2id 哈希 ──────────────────────────────────────────
 async function hashPassword(password: string): Promise<string> {
@@ -82,9 +92,17 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   /** 用户名 + 密码登录 */
   ipcMain.handle('auth:login', async (_event, username: string, password: string) => {
     if (!username || !password) return ipcErr('INVALID_PARAM', '用户名和密码不能为空');
+    if (!loginLimiter.tryRemoveTokens() || !loginLimiterFor(username).tryRemoveTokens()) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '登录尝试过于频繁，请稍后再试');
     const user = userRepository.findByUsername(username);
-    if (!user) return ipcErr('UNAUTHORIZED', '用户名或密码错误');
-    const ok = await argon2Verify({ password, hash: user.password_hash });
+    // 不存在用户也执行同量级 Argon2id 工作，避免通过响应时差枚举用户名。
+    const ok = user
+      ? await argon2Verify({ password, hash: user.password_hash })
+      : false;
+    if (!user) {
+      await hashPassword(password);
+      auditRepository.writeAuditLog({ action_code: 'LOGIN_FAILED', action_target_type: 'user', operator_name: username, detail_json: JSON.stringify({ reason: 'unknown_username' }) });
+      return ipcErr('UNAUTHORIZED', '用户名或密码错误');
+    }
     if (!ok) {
       auditRepository.writeAuditLog({ action_code: 'LOGIN_FAILED', action_target_type: 'user', action_target_id: user.id, operator_name: username });
       return ipcErr('UNAUTHORIZED', '用户名或密码错误');
