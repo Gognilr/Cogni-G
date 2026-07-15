@@ -50,6 +50,20 @@ export const V2_RESPONSE_SCHEMA = {
     predicted_results: { type: 'array' },
     risk_analysis: { type: 'object', additionalProperties: true },
     explanations: { type: 'object', additionalProperties: true },
+    diagnostic_findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: true,
+        properties: {
+          finding: { type: 'string' },
+          related_fields: { type: 'array', items: { type: 'string' } },
+          evidence: { type: 'string' },
+          confidence: { type: 'string' },
+        },
+      },
+    },
+    self_check: { type: 'object', additionalProperties: true },
   },
 } as const;
 

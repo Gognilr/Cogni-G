@@ -42,8 +42,17 @@ export interface V2ResponsePayload {
   predicted_results: V2ResponsePredictedResult[];
   risk_analysis: V2RiskAnalysis;
   explanations: V2Explanations;
+  /** review_diagnosis 专用：不生成可执行建议时的结构化诊断发现。 */
+  diagnostic_findings: V2DiagnosticFinding[];
   // P3-2：模型自检结果（可缺失，缺失时视为 constraints_reviewed=false）
   self_check?: V2SelfCheck;
+}
+
+export interface V2DiagnosticFinding {
+  finding: string;
+  related_fields: string[];
+  evidence: string;
+  confidence: 'high' | 'medium' | 'low';
 }
 
 export interface V2ResponseRecommendation {
@@ -284,8 +293,31 @@ export class V2ProtocolAdapter {
       predicted_results: (raw.predicted_results as V2ResponsePredictedResult[]) || [],
       risk_analysis: (raw.risk_analysis as V2RiskAnalysis) || { overall_risk_level: 'medium', risk_items: [] },
       explanations: (raw.explanations as V2Explanations) || { key_factors: [], sensitivity_analysis: '', model_reasoning_summary: '' },
+      diagnostic_findings: this.parseDiagnosticFindings(raw.diagnostic_findings),
       self_check: selfCheck,
     };
+  }
+
+  private parseDiagnosticFindings(raw: unknown): V2DiagnosticFinding[] {
+    if (!Array.isArray(raw)) return [];
+    const out: V2DiagnosticFinding[] = [];
+    for (const item of raw.slice(0, 12)) {
+      if (!item || typeof item !== 'object') continue;
+      const r = item as Record<string, unknown>;
+      const finding = typeof r.finding === 'string' ? r.finding.trim() : '';
+      if (!finding) continue;
+      const relatedFields = Array.isArray(r.related_fields)
+        ? r.related_fields.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 8)
+        : [];
+      const confidence = r.confidence === 'high' || r.confidence === 'low' ? r.confidence : 'medium';
+      out.push({
+        finding: finding.slice(0, 1000),
+        related_fields: relatedFields,
+        evidence: typeof r.evidence === 'string' ? r.evidence.slice(0, 1000) : '',
+        confidence,
+      });
+    }
+    return out;
   }
 
   // G9：容错解析 citations 数组（缺失/格式错误 → null，不阻断主流程）

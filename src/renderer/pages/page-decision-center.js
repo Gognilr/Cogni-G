@@ -388,6 +388,34 @@ window.viewDecisionDetail = async function(taskId) {
           var _diag = null;
           try { _diag = JSON.parse(_diagSnap.diagnosis_json); } catch (_de) { _diag = null; }
           if (_diag) {
+            // F8：复盘诊断允许零条“参数建议”，其正式产物是快照中的结构化诊断发现。
+            if (_diag.review_diagnosis) {
+              var _findings = Array.isArray(_diag.diagnostic_findings) ? _diag.diagnostic_findings : [];
+              var _reviewRisk = _diag.risk_analysis && Array.isArray(_diag.risk_analysis.risk_items) ? _diag.risk_analysis.risk_items : [];
+              var _reviewHtml = '<div style="padding:10px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:6px;margin-bottom:12px">' +
+                '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:8px;display:flex;align-items:center;gap:6px">' + icon('search', { size: 14 }) + t('复盘诊断结论') +
+                '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);font-weight:400;margin-left:8px">' + t('本次仅生成诊断，不包含参数调整建议') + '</span></div>';
+              if (_diag.summary) _reviewHtml += '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-primary);margin-bottom:8px">' + escapeHtml(String(_diag.summary)) + '</div>';
+              if (_findings.length > 0) {
+                _reviewHtml += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + t('关键发现：') + '</div><ul style="margin:0 0 8px 18px;padding:0">';
+                _findings.slice(0, 8).forEach(function(f) {
+                  var _fields = Array.isArray(f.related_fields) && f.related_fields.length ? ' — ' + f.related_fields.join('、') : '';
+                  var _evidence = f.evidence ? '（' + f.evidence + '）' : '';
+                  _reviewHtml += '<li style="font-size:calc(11px * var(--font-scale));color:var(--text-primary);margin-bottom:3px">' + escapeHtml(String(f.finding || '')) +
+                    '<span style="color:var(--text-muted)">' + escapeHtml(_fields + _evidence) + '</span></li>';
+                });
+                _reviewHtml += '</ul>';
+              }
+              if (_reviewRisk.length > 0) {
+                _reviewHtml += '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + t('风险提示：') + '</div><ul style="margin:0 0 0 18px;padding:0">';
+                _reviewRisk.slice(0, 5).forEach(function(r) {
+                  _reviewHtml += '<li style="font-size:calc(11px * var(--font-scale));color:var(--text-primary);margin-bottom:3px">' + escapeHtml(String(r.risk_description || r.risk_type || '')) + '</li>';
+                });
+                _reviewHtml += '</ul>';
+              }
+              _reviewHtml += '</div>';
+              body += _reviewHtml;
+            } else {
             var _anoms = Array.isArray(_diag.anomalies) ? _diag.anomalies : [];
             var _rcr = Array.isArray(_diag.root_cause_ranking) ? _diag.root_cause_ranking : [];
             var _sevColor = { high: 'var(--danger)', medium: 'var(--warning)', low: 'var(--text-secondary)' };
@@ -416,6 +444,7 @@ window.viewDecisionDetail = async function(taskId) {
             }
             _diagHtml += '</div>';
             body += _diagHtml;
+            }
           }
         }
       }

@@ -46,7 +46,13 @@ const V2_OUTPUT_SCHEMA = `
         }
       },
       "priority_level": "high",
-      "confidence_level": "medium"
+      "confidence_level": "medium",
+      "evidence_fields": [
+        {"field_code": "字段编码", "direction": "high", "note": "支撑本建议的简短说明"}
+      ],
+      "citations": [
+        {"doc": "知识文档标题", "fragment": "实际引用片段，最多50字"}
+      ]
     }
   ],
   "predicted_results": [
@@ -73,6 +79,11 @@ const V2_OUTPUT_SCHEMA = `
     "key_factors": ["关键影响因素1", "关键影响因素2"],
     "sensitivity_analysis": "敏感性分析说明",
     "model_reasoning_summary": "整体推理过程摘要"
+  },
+  "self_check": {
+    "constraints_reviewed": true,
+    "violations": [],
+    "notes": "已逐条核对 hard_constraints；无越界时保持空数组"
   }
 }
 
@@ -81,7 +92,37 @@ const V2_OUTPUT_SCHEMA = `
 - action_target_type: process_metric | raw_material | equipment | stage
 - action_direction: increase | decrease | hold | replace | optimize_combination
 - risk_level / priority_level / confidence_level / severity: high | medium | low
+- 每条建议必须给出 1-6 个 evidence_fields；若确无可引用字段可填 [] 并在 reasoning 中说明。
+- citations 仅在实际使用本厂资料或行业参考知识时填写；未使用时填 []，不得虚构文档或片段。
+- self_check 必须存在，并逐条对照 hard_constraints；系统会拒绝或剔除硬约束越界建议，不会自动截断数值。
 `;
+
+/** 复盘诊断专用协议：诊断可成功落库/展示，但绝不伪装成可执行参数建议。 */
+const V2_DIAGNOSIS_OUTPUT_SCHEMA = `
+请严格以纯JSON格式输出，不要使用Markdown代码块（\`\`\`json），不要有任何多余解释文字。
+系统将直接机器解析你的输出，任何非JSON内容都会导致解析失败。
+
+输出结构如下（字段名称不可更改）：
+{
+  "schema_version": "v2",
+  "request_id": "",
+  "result_summary": "2-3句话的诊断结论",
+  "recommendations": [],
+  "diagnostic_findings": [
+    {
+      "finding": "可核查的偏差、根因或经验教训",
+      "related_fields": ["字段编码"],
+      "evidence": "来自已提供数据、规则、ML 或知识引用的简短依据",
+      "confidence": "high|medium|low"
+    }
+  ],
+  "predicted_results": [],
+  "risk_analysis": {"overall_risk_level": "medium", "risk_items": []},
+  "explanations": {"key_factors": [], "sensitivity_analysis": "", "model_reasoning_summary": ""},
+  "self_check": {"constraints_reviewed": true, "violations": [], "notes": "诊断任务不输出参数调整值"}
+}
+
+约束：recommendations 必须为 []；不得输出任何参数调整、设定值、建议区间或替代方案。只陈述已提供数据支持的诊断，不足以确定时明确不确定性。`;
 
 // data_prompt 公共模板：只使用系统实际注入的变量，避免 {{未填充}} 占位符残留
 const COMMON_DATA_PROMPT = `以下为本次任务的结构化工艺数据（已脱敏），请基于此进行分析：
@@ -258,7 +299,7 @@ SHAP贡献度高的原料指标应生成对应建议，贡献度低的可合并�
 - ML预测偏差较大的参数，需在explanations中说明可能原因`,
       data_prompt: COMMON_DATA_PROMPT,
       reasoning_prompt: '以ML异常检测和预测偏差为根因分析入口，结合SHAP重要性排序识别最关键的影响因素，将诊断结论写入result_summary，经验教训写入explanations，下次管控重点写入risk_analysis。',
-      output_prompt: V2_OUTPUT_SCHEMA,
+      output_prompt: V2_DIAGNOSIS_OUTPUT_SCHEMA,
     },
     // ── V4.0 C2 · 价值优化三类经济领域提示词 ─────────────────────────────────
     // 红线：提示词只指示 LLM 关注收率/能耗/成本权衡方向，绝不喂入任何价格/成本/毛利数值

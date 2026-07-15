@@ -56,6 +56,7 @@
 | F5 | ✅ 2026-07-13 · Codex | 🔴 **数据库启动 fail-closed**：主库损坏且无健康快照时停止业务启动；移除 cwd fallback；高于支持的 user_version 阻断；保留只读诊断与恢复入口 | `database.ts` / `db-migrations.ts` / 启动错误页 | P0 | 3 |
 | F6 | ✅ 2026-07-13 · Codex | 🔴 **整库备份恢复原子化**：主库、archive.db、ML 资产先全部校验和预恢复，统一 commit/swap；任一失败回滚并返回失败，禁止“主库成功但整体成功” | backup service/system IPC | P0 | 3 |
 | F7 | ✅ 2026-07-13 · Codex | 🔴 **不可变证据与删除治理**：有 run/manifest/实验/已签发报告的对象禁止物理删除；改为完成、归档或逻辑作废；清理现有孤儿 manifest | scaleup/DOE/experiment/manifest services + UI | P0 | 2.5 |
+| F8 | ✅ 2026-07-15 · Codex | 🔴 **外发提示词与响应契约收口**：修复复盘诊断“禁止建议”与零建议失败的冲突；将可信策略置入 system 消息、把任务/知识/历史数据标为不可信；统一 V2 输出 Schema（证据字段、知识引用、自检）并消除“自动截断”误述 | prompt rendering / external-model call / V2 adapter / decision UI / tests | P0 | 2 |
 
 ### 波次 P · 工艺推演、DOE 与实验真实闭环
 
@@ -154,6 +155,7 @@
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 验证证据`
 
 - 2026-07-13 · INIT · Codex · 基于全系统源码审计预立项 V5.6，目标正式产品版本 V1.1.5.6；创建唯一任务状态源与详细实现规格，明确单机专家单会话、自复核留痕、高风险二次确认、独立复核可选 · 文档规划项，不修改产品版本与业务代码。
+- 2026-07-15 · F8 · Codex · 外发调用改为受控 system（稳定安全策略、领域块、模板角色）与 user（任务及全部不可信业务数据）分层；通用 V2 输出 Schema 同步声明 `evidence_fields`、`citations`、`self_check`，复盘诊断改用零建议诊断协议并将结构化发现写入决策快照/决策中心诊断卡；候选槽位统一改为“拒绝或剔除硬违规”，不再承诺自动截断 · `npm run build`、`npm test` 869/0/17、`npm run verify` 全绿（含 F8 契约测试）。
 - 2026-07-13 · P1 · Codex · `getProjectSummary()` 固化 `lab/pilot/prod` 键控完整度 DTO（含 0/50/100 completion_pct），新增 renderer/Node 共用 `scaleup-dashboard-contract.js`；驾驶舱统一从 `latest_run.risk.failure_probability` 与 `latest_run.econ.roi` 消费数据，移除错误顶层取值；S115-2 升级为真实 service DTO → consumer adapter 跨层回归 · `npm run build`、`npm test`、`npm run verify` 全绿 852/0/17；`npm run test:ui` 中英文各 16 页，0 失败/0 警告。
 - 2026-07-13 · P4 · Codex · GPBO 对显式 DOE target 改为入口即 fail-closed（`TARGET_UNAVAILABLE` + available_targets），服务端再校验返回 target 与 campaign objective 完全一致；建议点按字段和值容差去重，零新点明确失败；新增取消 API/UI/工作流留痕，取消后禁止回录；EI 收敛提示从最新轮次保留，非 EI 轮次不再伪造收敛结论 · Python GPBO 定向回归通过；`npm run verify` 全绿 857/0/17；`npm run test:ui` 中英文各 16 页，0 失败/0 警告。
 - 2026-07-13 · F6 · Codex · 备份恢复改为三资产 staging 事务：主库、archive.db、ML bundle 均先解密、checksum/manifest/SQLite integrity 校验，再关闭连接统一改名交换；任一准备、交换或复开验证失败即恢复 rollback set，并返回逐资产状态。新备份即使无模型也写入空 ML manifest，旧缺件备份拒绝部分恢复；移除可绕开整套事务的 ML 直接恢复入口 · `npm run build`、`npm test` 864/0/17 通过。

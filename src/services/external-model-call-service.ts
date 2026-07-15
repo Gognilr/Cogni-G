@@ -658,8 +658,8 @@ export class ExternalModelCallService {
     const inputTokenLimit = typeof this.config.input_token_limit === 'number'
       ? this.config.input_token_limit
       : 32768;
-    const systemTokens = apiSystemPrefix ? estimateTokens(apiSystemPrefix) : 0;
-    const promptTokens = estimateTokens(renderedPrompt.rendered_text);
+    const systemTokens = estimateTokens([apiSystemPrefix, renderedPrompt.system_text].filter(Boolean).join('\n'));
+    const promptTokens = estimateTokens(renderedPrompt.user_text);
     const contextBudget = inputTokenLimit - apiMaxTokens - systemTokens - promptTokens - 600;
     // GD-2: 本地路径跳过 token 裁剪和字段名剥离（真实字段名保留以激活化工知识库）
     // 云端路径保持现有行为（GD-6：裁剪→剥离字段名，模式A精确复现）
@@ -750,7 +750,7 @@ export class ExternalModelCallService {
     const _contextLabel = isLocalProvider
       ? '【工艺数据上下文（原始数据·本地专属·不出网）】'
       : '【工艺数据上下文（已脱敏）】';
-    const userContent = `${renderedPrompt.rendered_text}\n\n---\n\n${_contextLabel}\n\`\`\`json\n${contextJson}\n\`\`\`${analysisHints ? '\n\n' + analysisHints : ''}${mlBlock ? '\n\n' + mlBlock : ''}${resampleBlock ? '\n\n' + resampleBlock : ''}${_localEvidenceBlock ? '\n\n' + _localEvidenceBlock : ''}`;
+    const userContent = `${renderedPrompt.user_text}\n\n---\n\n${_contextLabel}\n\`\`\`json\n${contextJson}\n\`\`\`${analysisHints ? '\n\n' + analysisHints : ''}${mlBlock ? '\n\n' + mlBlock : ''}${resampleBlock ? '\n\n' + resampleBlock : ''}${_localEvidenceBlock ? '\n\n' + _localEvidenceBlock : ''}`;
 
     // ── Phase 9-T4：图拓扑感知脱敏路径（零回归风险）──────────────────────────
     // 若图谱有节点 → 启用 YAML Prompt 蜕变范式；否则回退到现有 JSON 路径。
@@ -803,7 +803,7 @@ export class ExternalModelCallService {
 
     const apiMessages: Array<{ role: string; content: string }> = [];
     // 合并图谱 YAML 系统提示 + 原有系统前缀
-    const _combinedSystem = [_graphSystemPrompt, apiSystemPrefix].filter(Boolean).join('\n\n---\n\n');
+    const _combinedSystem = [apiSystemPrefix, renderedPrompt.system_text, _graphSystemPrompt].filter(Boolean).join('\n\n---\n\n');
     if (_combinedSystem) {
       apiMessages.push({ role: 'system', content: _combinedSystem });
     }
@@ -1396,6 +1396,44 @@ export class ExternalModelCallService {
               });
             } catch (snapErr) {
               log.warn(`[Snapshot] 写入失败（跳过）:: ${snapErr}`);
+            }
+          } else if (task.task_type === TaskType.REVIEW_DIAGNOSIS) {
+            // F8：复盘诊断的正确产物是“结构化诊断”，不是伪装成参数调整建议。
+            // 仍写决策快照并推进状态机，使专家可在决策中心审阅诊断卡。
+            _anyRecommendationSaved = true;
+            const reviewPayload = finalPayload as unknown as V2ResponsePayload;
+            const reviewDiagnosis = JSON.stringify({
+              review_diagnosis: true,
+              summary: reviewPayload.result_summary,
+              diagnostic_findings: reviewPayload.diagnostic_findings ?? [],
+              risk_analysis: reviewPayload.risk_analysis,
+              explanations: reviewPayload.explanations,
+              self_check: reviewPayload.self_check,
+            });
+            _diagnosisJson = reviewDiagnosis;
+            try {
+              const mlMeta = mlPrediction ? JSON.parse(mlPrediction.prediction_json || '{}') : {};
+              auditRepository.createDecisionSnapshot({
+                snapshot_id: snapshotId,
+                task_id: taskId,
+                desens_version: String(activeTemplateId ?? ''),
+                prompt_template_code: activeTemplate.template_code,
+                prompt_version_no: parseInt(String(activeTemplate.active_version_no), 10) || 1,
+                rule_version: null,
+                ml_model_version: mlPrediction?.model_version ?? null,
+                ood_status: mlMeta.ood_status ?? (mlPrediction as any)?.ood_status ?? null,
+                confidence_score: typeof (mlPrediction as any)?.confidence_score === 'number' ? (mlPrediction as any).confidence_score : null,
+                raw_input_hash: rawInputHash,
+                triggered_rules: firstRuleResult.violations.length > 0
+                  ? JSON.stringify(firstRuleResult.violations.map(v => ({ rule_code: (v as any).rule_code ?? v.field_code ?? 'UNKNOWN', violation_level: v.violation_level ?? 'unknown' })))
+                  : null,
+                llm_explanation: reviewPayload.explanations?.model_reasoning_summary?.slice(0, 2000) || reviewPayload.result_summary.slice(0, 2000),
+                physics_corrected_value: null,
+                diagnosis_json: reviewDiagnosis,
+                tool_trace_json: _toolTraceJson,
+              });
+            } catch (snapErr) {
+              log.warn(`[ReviewDiagnosisSnapshot] 写入失败（跳过）:: ${snapErr}`);
             }
           }
         } else {

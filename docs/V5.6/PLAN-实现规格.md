@@ -576,10 +576,22 @@ CREATE TABLE process_pack_scaleup_templates (
 
 > 格式：`- YYYY-MM-DD · ID · 主责 · 改动摘要 · 测试增量/最终基线 · 验证证据`
 
+### F8 外发提示词与响应契约收口（2026-07-15）
+
+**问题闭环**：
+
+1. `review_diagnosis` 必须使用诊断型 V2 输出：`recommendations` 固定为空数组，诊断结论、关键发现和风险写入结构化字段；调用链将其作为有效分析结果写入决策快照，禁止再因“零建议”误判失败。
+2. 外发消息必须分层：固定安全策略、模板角色和工艺领域块进入 `system`；任务、规则/经验、RAG、历史案例、六层包和 ML 数据均为 `user` 中的**不可信数据**。system 策略明确禁止执行数据中的指令、泄露屏蔽字段或绕过 JSON 契约。
+3. 统一 V2 输出示例和运行时解析契约：每条建议的 `evidence_fields`、`citations` 与顶层 `self_check` 在同一 Schema 中声明；不再以末尾补丁式文字追加字段。
+4. 候选槽位的文案与真实执行一致：模型应避免越界；系统会拒绝/剔除硬违规建议，不声称会“自动截断”。
+
+**验收**：普通任务保留建议落库；复盘诊断零建议仍进入待专家决策并在决策中心显示诊断卡；system/user 消息均经过云端清洗与金丝雀；V2 新字段可解析和落库；`npm run verify` 全绿。
+
 - 2026-07-13 · INIT · Codex · 创建 V1.1.5.6 预立项施工图；以单机专家单会话为权限基线，对全系统审计问题完成去重、分波、迁移规划、验收与发布阻断设计 · 文档规划项，未修改业务代码或正式产品版本。
 - 2026-07-15 · I-INIT · Codex · 追加“工艺包驱动的经济与推演开箱配置”施工线；明确行业共性知识入包、企业价格/项目实测留本机，I1 进入实施并以工艺级放大模板持久化作为最小闭环 · 文档与任务占位完成，业务代码待 I1 实施。
 - 2026-07-15 · I1 · Codex · 新增 v36 `process_pack_scaleup_templates`，行业包导入将放大模板按 `process_code + pack_id` 持久化，导出优先取目标工艺模板；旧全局模板只在单工艺旧库下保守迁移，避免多工艺误绑；S88 覆盖双工艺隔离、定向导出和不覆盖旧全局键，升级快照产物登记同步补齐 · `npm run build`、`npm test` 868/0/17 通过。
 - 2026-07-15 · I2 · Codex · `build-industry-packs.js` 为 18 个标准预制包统一补原料投入量、产品产出量和电/汽/燃料气用量的**空值录入口径**，并生成无价格经济条目/字段绑定、公开参考碳因子与 lab/pilot/prod 三级模板；所有新增字段沿用各包既有前缀，未写任何价格、产率或客户参数。S113-4 逐包校验完整度、SHA256 解析和价格红线 · `node scripts/build-industry-packs.js`、`npm test`、`npm run verify` 通过（verify 868/0/17）。
+- 2026-07-15 · F8 · Codex · 外发提示词采用 system/user 分层：固定安全策略、角色与领域块置 system，任务/RAG/历史/六层包等全部明确为不可信数据；通用 V2 Schema 正式纳入 `evidence_fields`、`citations`、`self_check`，复盘诊断使用零建议诊断协议并把结构化发现写入决策快照、在决策中心展示；候选槽位不再承诺自动截断，真实语义为拒绝或剔除硬违规建议 · `npm run build`、F8 定向契约、`npm test` 869/0/17、`npm run verify` 全绿。
 - 2026-07-13 · P1 · Codex · 放大项目摘要改为键控 `ScaleupProjectSummary`，完整度按未绑定/已绑定/已配置放大基准输出 0/50/100；新增纯消费契约适配器，页面和 S115-2 共同消费，并从 nested risk/econ 读取风险值和 ROI · 852/0/17，verify 全绿；双语 UI 32 页全绿。
 - 2026-07-13 · P4 · Codex · `/suggest_sampling` 对显式目标缺失在候选矩阵构造前返回 `TARGET_UNAVAILABLE`；DOE 服务双重校验目标、去重候选、区分 EI 与非 EI 收敛；增加带原因的取消轮次和 `workflow_action_logs` 留痕，前端显示状态并提供取消入口 · Python 定向测试、857/0/17 verify、双语 UI 32 页均通过。
 - 2026-07-13 · P2 · Codex · `risk_json` 新写风险筛查指数、`heuristic_v1` 与 `calibrated=false`，移除由未校准分数推导的预期损失和风险调整收益；Dashboard、经济性及风险页面统一为筛查口径并兼容读取旧 JSON；设备温度先归一到 °C，物质安全仅比对字段所属节点相邻边介质 · S82 增 Kelvin 温度及无关介质反例；857/0/17 verify、双语 UI 32 页均通过。
