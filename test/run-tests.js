@@ -11259,6 +11259,239 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ══ SGX 业务可信度审查修复回归（2026-07-16 GX-1~14 + 交付文档 P2-4）═══════════
+  section('SGX 业务可信度修复回归（P2-4 去 eval / GX-2 碳换算 / GX-3 覆盖降级 / GX-8 覆盖率 / GX-13 拦截沉淀）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let econCalcGX = null, carbonGX = null, closedLoopGX = null, propGX = null;
+    try { ({ economicCalcService: econCalcGX } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (e) { /* skip */ }
+    try { ({ carbonAccountingService: carbonGX } = require(path.join(R, 'dist/services/carbon-accounting-service'))); } catch (e) { /* skip */ }
+    try { ({ closedLoopService: closedLoopGX } = require(path.join(R, 'dist/services/closed-loop-service'))); } catch (e) { /* skip */ }
+    try { propGX = require(path.join(R, 'dist/services/prop-correlation-service')); } catch (e) { /* skip */ }
+
+    // ── SGX-1 P2-4：prop compute_expr 自研算术解析器（去 eval）等价性 + 注入拒绝 ──
+    if (!propGX || !propGX.evaluateComputeExpr) {
+      skip('SGX-1 prop-correlation 未加载');
+    } else {
+      await t('SGX-1 evaluateComputeExpr：四则/优先级/括号/科学计数/一元号与算术等价，注入与畸形返回 null', () => {
+        const ev = (e) => propGX.evaluateComputeExpr(e, {});
+        // 合法表达式（替换后为纯数字算术）——与标准算术等价
+        assert(Math.abs(ev('1+2*3') - 7) < 1e-9, '1+2*3=7');
+        assert(Math.abs(ev('(1+2)*3') - 9) < 1e-9, '(1+2)*3=9');
+        assert(Math.abs(ev('10/4') - 2.5) < 1e-9, '10/4=2.5');
+        assert(Math.abs(ev('-(2+3)*2') - (-10)) < 1e-9, '一元负号 -(2+3)*2=-10');
+        assert(Math.abs(ev('2.5e2 + 1') - 251) < 1e-9, '科学计数 2.5e2+1=251');
+        assert(Math.abs(ev('1.2e-3*1000') - 1.2) < 1e-9, '负指数 1.2e-3*1000=1.2');
+        // 除零 → 非有限 → null（不臆造）
+        assertEq(ev('2/0'), null, '除零返回 null');
+        // 注入 / 畸形 → null（解析器彻底拒绝，无动态执行面）
+        assertEq(ev('alert(1)'), null, '函数调用被拒');
+        assertEq(ev('1;2'), null, '语句分隔被拒');
+        assertEq(ev('1+'), null, '不完整表达式被拒');
+        assertEq(ev('2**3'), null, '幂运算符不在域内，拒绝而非静默求值');
+      });
+    }
+
+    // ── SGX-6 GX-10：规则引擎表达式子评估异常 → fail-closed（determinate=false，不静默通过）──
+    let ruleEngGX = null, exprSvcGX = null;
+    try { ({ ruleEngineService: ruleEngGX } = require(path.join(R, 'dist/services/rule-engine-service'))); } catch (e) { /* skip */ }
+    try { ({ expressionRuleService: exprSvcGX } = require(path.join(R, 'dist/services/expression-rule-service'))); } catch (e) { /* skip */ }
+    if (!ruleEngGX || !exprSvcGX || !taskRepo) {
+      skip('SGX-6 rule-engine/expression 依赖缺失');
+    } else {
+      await t('SGX-6 GX-10：表达式规则评估抛错 → checkMLOutput.determinate=false 且 loud 提示', () => {
+        const tk = taskRepo.createTask({ task_name: 'SGX6规则', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx10' });
+        const orig = exprSvcGX.checkExpressionRules;
+        exprSvcGX.checkExpressionRules = () => { throw new Error('SGX10 强制表达式评估异常'); };
+        try {
+          const res = ruleEngGX.checkMLOutput(tk.id, { predictions: [{ field_code: 'sgx10_x', predicted_value: 1 }] });
+          assertEq(res.determinate, false, 'GX-10：表达式约束整体评估异常必须置 determinate=false，不得静默通过');
+          assert(String(res.summary).indexOf('表达式规则评估异常') >= 0, 'summary 应 loud 载明异常');
+        } finally {
+          exprSvcGX.checkExpressionRules = orig;
+        }
+      });
+    }
+
+    // ── 公用：建激活账套 + 条目 + 价格 + 字段绑定 + 任务（GX-2/3 共用模式）──
+    if (!zdb || !econCalcGX || !taskRepo || !graphRepo) {
+      for (let _i = 0; _i < 3; _i++) skip('SGX-2..5 依赖缺失');
+    } else {
+      const gxStamp = Date.now();
+
+      // ── SGX-2 GX-3：calcWithOverrides 覆盖引入计价缺口时必须把 status 降级为 draft_incomplete ──
+      await t('SGX-2 GX-3：complete 基线 + What-if 覆盖温度字段（非数量）→ newEcon.status=draft_incomplete', () => {
+        const book = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES (?, 'CNY', 0) ").run('SGX3账套_' + gxStamp).lastInsertRowid;
+        zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run('sgx3_raw', 'raw', 'SGX3原料', 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run('sgx3_prod', 'product', 'SGX3产品', 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run('sgx3_extra', 'raw', 'SGX3温度绑定', 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, 'sgx3_raw', 3000, 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, 'sgx3_prod', 8000, 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, 'sgx3_extra', 100, 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run('sgx3_raw_qty', 'sgx3_raw', 'consume');
+        zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run('sgx3_prod_qty', 'sgx3_prod', 'output');
+        // 温度字段：单位 c → econMetricType 判为温度指标（非数量字段），基线无值故不计入
+        zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run('sgx3_temp_c', 'sgx3_extra', 'consume');
+        graphRepo.upsertField({ field_code: 'sgx3_raw_qty', field_name: 'SGX3原料量', field_category: 'raw_material', unit: 't' });
+        graphRepo.upsertField({ field_code: 'sgx3_prod_qty', field_name: 'SGX3产量', field_category: 'product', unit: 't' });
+        graphRepo.upsertField({ field_code: 'sgx3_temp_c', field_name: 'SGX3反应温度', field_category: 'process', unit: 'c' });
+
+        const tk = taskRepo.createTask({ task_name: 'SGX3核算', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx3' });
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tk.id, 'sgx3_rm', 'SGX3原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number) VALUES (?,?,?,?,?)').run(tk.id, rm.lastInsertRowid, 'sgx3_raw_qty', 'SGX3原料量', 2);
+        zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)').run(tk.id, 'sgx3_prod_qty', 'SGX3产量', 1.5);
+
+        const base = econCalcGX.calcForTask(tk.id, Number(book));
+        assertEq(base.status, 'complete', '基线：原料+产品齐全、无缺口 → complete');
+        const next = econCalcGX.calcWithOverrides(tk.id, { sgx3_temp_c: 300 }, Number(book));
+        assertEq(next.status, 'draft_incomplete', 'GX-3：覆盖温度字段（非数量不能计价）→ status 必须降级为 draft_incomplete');
+        assert(next.missing_inputs.some(m => String(m.code).indexOf('sgx3_temp_c') >= 0), 'missing_inputs 应含温度字段缺口');
+      });
+
+      // ── SGX-3 GX-8：marginalImpact 覆盖率 + 币种一致性 ──
+      if (!recommendRepo) {
+        skip('SGX-3 recommendRepo 缺失');
+      } else {
+        await t('SGX-3 GX-8：部分字段有系数 → coverage<1；混币 → deltaProfit=null', () => {
+          const f1 = 'sgx8_f1_' + gxStamp, f2 = 'sgx8_f2_' + gxStamp;
+          zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, updated_at) VALUES (?,?,?,?,datetime(\'now\'))').run(f1, f1, 'process', 'pct');
+          zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, field_category, unit, updated_at) VALUES (?,?,?,?,datetime(\'now\'))').run(f2, f2, 'process', 'pct');
+          const tk = taskRepo.createTask({ task_name: 'SGX8覆盖率', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx8' });
+          const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'SGX8A', 'SGX8区', 0);
+          const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'SGX8S', 'SGX8段', 0);
+          const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'SGX8U', 'SGX8单元', 'reactor', 0);
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, f1, f1, 10);
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, f2, f2, 20);
+          // 仅 f1 配系数 → coverage=1/2
+          zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES (?, 'per_unit_change', ?, 'CNY')").run(f1, 25);
+          recommendRepo.saveRecommendations(tk.id, [{
+            recommendation_code: 'SGX8-R1', recommendation_type: 'process_adjustment', goal_type: 'efficiency_target',
+            goal_text: 'SGX8双字段', action_target_type: 'metric', action_target_code: f1, action_target_name: f1,
+            action_direction: 'increase', suggested_range_min: 12, suggested_range_max: 14, unit: 'pct',
+            priority_level: 'high', risk_level: 'low', model_reasoning_summary: 'gx8', confidence_level: 'high',
+            physics_check_passed: 1, evidence_fields_json: JSON.stringify([{ field_code: f2, current_value: 20, suggested_value: 22 }])
+          }]);
+          const rec = recommendRepo.listRecommendationsByTask(tk.id).find(r => r.recommendation_code === 'SGX8-R1');
+          const impact = econCalcGX.marginalImpact(rec.id);
+          assertEq(impact.coverage, 0.5, 'GX-8：2 字段仅 1 个有系数 → coverage=0.5');
+          assertEq(impact.currencyConsistent, true, '单一币种 → currencyConsistent=true');
+          assert(impact.deltaProfit !== null, '有可量化字段 → deltaProfit 非空');
+
+          // 混币：f2 也配系数但 USD → 拒算
+          zdb.prepare("INSERT OR REPLACE INTO field_economics (field_code, coeff_type, value, currency) VALUES (?, 'per_unit_change', ?, 'USD')").run(f2, 10);
+          const impact2 = econCalcGX.marginalImpact(rec.id);
+          assertEq(impact2.currencyConsistent, false, 'GX-8：CNY/USD 混币 → currencyConsistent=false');
+          assertEq(impact2.deltaProfit, null, 'GX-8：混币拒绝合并为单一收益 → deltaProfit=null');
+        });
+      }
+
+      // ── SGX-4 GX-2 + GX-11：碳核算跨单位换算不抛 + partial 状态 ──
+      if (!carbonGX || !carbonGX.carbonForTask || !carbonGX.upsertFactor) {
+        skip('SGX-4 carbon 服务缺失');
+      } else {
+        await t('SGX-4 GX-2/11：能耗行 t × 碳因子 kg 换算成功不抛；kWh×kg 跨量纲→0计+partial', () => {
+          const book = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES (?, 'CNY', 0)").run('SGX4账套_' + gxStamp).lastInsertRowid;
+          zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run('sgxc_gas', 'energy', 'SGX4燃气', 't');
+          zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run('sgxc_elec', 'energy', 'SGX4电力', 'kWh');
+          zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, 'sgxc_gas', 500, 't');
+          zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, 'sgxc_elec', 0.6, 'kWh');
+          zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run('sgxc_gas_t', 'sgxc_gas', 'consume');
+          zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run('sgxc_elec_kwh', 'sgxc_elec', 'consume');
+          graphRepo.upsertField({ field_code: 'sgxc_gas_t', field_name: 'SGX4燃气量', field_category: 'process', unit: 't' });
+          graphRepo.upsertField({ field_code: 'sgxc_elec_kwh', field_name: 'SGX4电耗', field_category: 'process', unit: 'kWh' });
+          const tk = taskRepo.createTask({ task_name: 'SGX4碳核算', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx2' });
+          const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'SGX4A', 'SGX4区', 0);
+          const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'SGX4S', 'SGX4段', 0);
+          const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'SGX4U', 'SGX4单元', 'furnace', 0);
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, 'sgxc_gas_t', 'SGX4燃气量', 2);
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, 'sgxc_elec_kwh', 'SGX4电耗', 100);
+          carbonGX.upsertFactor({ energy_type: 'sgxc_gas', factor_kgco2_per_unit: 2.0, unit: 'kg' });
+          carbonGX.upsertFactor({ energy_type: 'sgxc_elec', factor_kgco2_per_unit: 0.5, unit: 'kg' });
+
+          const res = carbonGX.carbonForTask(tk.id, Number(book));  // GX-2：旧代码此处必抛 no such column: base_unit
+          const gas = res.lines.find(l => l.field_code === 'sgxc_gas_t');
+          assertNotNull(gas, '应有燃气碳排行');
+          assert(Math.abs(gas.kgCo2 - 4000) < 1e-6, `GX-2：2t=2000kg×2.0=4000，实 ${gas.kgCo2}`);
+          const elec = res.lines.find(l => l.field_code === 'sgxc_elec_kwh');
+          assertNotNull(elec, '跨量纲行仍应出现');
+          assertEq(elec.kgCo2, 0, 'kWh 与 kg 跨量纲不可换算 → 按 0 计');
+          assertEq(res.status, 'partial', 'GX-11：存在按 0 计能耗行 → status=partial');
+          assertEq(res.uncounted_lines, 1, 'GX-11：未计入行数=1');
+          assert(Math.abs(res.totalKgCo2 - 4000) < 1e-6, '总碳排=可计入行合计');
+        });
+      }
+
+      // ── SGX-5 GX-13：被规则拦截却被采纳的建议不得沉淀为 positive 经验，转告诫型 ──
+      if (!closedLoopGX || !closedLoopGX.generateExperienceDrafts || !recommendRepo) {
+        skip('SGX-5 closed-loop 依赖缺失');
+      } else {
+        await t('SGX-5 GX-13：block_reason 非空 + accepted → 生成 EXP-CAUTION（negative），不出 EXP-POS', () => {
+          const tk = taskRepo.createTask({ task_name: 'SGX5闭环', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx13' });
+          recommendRepo.saveRecommendations(tk.id, [{
+            recommendation_code: 'SGX13-R1', recommendation_type: 'process_adjustment', goal_type: 'efficiency_target',
+            goal_text: 'SGX13被拦截建议', action_target_type: 'metric', action_target_code: 'sgx13_f', action_target_name: 'SGX13字段',
+            action_direction: 'increase', suggested_range_min: 1, suggested_range_max: 2, unit: 'pct',
+            priority_level: 'high', risk_level: 'high', model_reasoning_summary: 'gx13', confidence_level: 'high',
+            physics_check_passed: 0
+          }]);
+          const rec = recommendRepo.listRecommendationsByTask(tk.id).find(r => r.recommendation_code === 'SGX13-R1');
+          // 标记为被硬规则拦截 + 专家仍采纳
+          zdb.prepare("UPDATE recommendations SET block_reason=?, expert_decision_status='accepted', final_execution_value=1.5 WHERE id=?").run('第二道规则硬拦截：越安全上限', rec.id);
+          const drafts = closedLoopGX.generateExperienceDrafts(tk.id);
+          const caution = drafts.find(d => d.experience_code.indexOf('EXP-CAUTION-') === 0);
+          assertNotNull(caution, 'GX-13：被拦截却采纳 → 应生成 EXP-CAUTION 告诫草稿');
+          assertEq(caution.polarity, 'negative', '告诫草稿极性应为 negative');
+          assert(caution.experience_body.indexOf('拦截历史') >= 0, '草稿正文应载明拦截历史');
+          assert(!drafts.some(d => d.experience_code.indexOf('EXP-POS-') === 0), 'GX-13：不得再出现 EXP-POS 正向经验');
+        });
+      }
+
+      // ── SGX-7 GX-4：放大经济评估——基准经济不完整（缺价）时不得输出正式 ROI/对照 ──
+      let scaleupGX = null;
+      try { ({ scaleupService: scaleupGX } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
+      if (!scaleupGX || !scaleupGX.assessEcon) {
+        skip('SGX-7 scaleup 服务缺失');
+      } else {
+        await t('SGX-7 GX-4：基准能耗条目缺价（draft）→ assessEcon.formal_status=draft_incomplete 且 roi/vsCurrentMargin=null', () => {
+          const pc = 'SGX4_PC_' + gxStamp;
+          const prodField = 'sgx4_prod_' + gxStamp;
+          const energyField = 'sgx4_energy_' + gxStamp;
+          const prodItem = 'sgx4_proditem_' + gxStamp;
+          const energyItem = 'sgx4_energyitem_' + gxStamp;
+          const book = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES (?, 'CNY', 0)").run('SGX7账套_' + gxStamp).lastInsertRowid;
+          zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'SGX7工艺');
+          zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run(prodItem, 'product', 'SGX7产品', 't');
+          zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run(energyItem, 'energy', 'SGX7能耗', 'kWh');
+          zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, prodItem, 50, 't');
+          // 故意不给能耗条目配价格 → calcForTask 产生 price 缺口 → draft_incomplete
+          zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run(prodField, prodItem, 'output');
+          zdb.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)').run(energyField, energyItem, 'consume');
+
+          const tk = taskRepo.createTask({ task_name: 'SGX7基准', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx4' });
+          zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(pc, tk.id);
+          const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'SGX7A', 'SGX7区', 0);
+          const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'SGX7S', 'SGX7段', 0);
+          const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'SGX7U', 'SGX7单元', 'unit', 0);
+          zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?,?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, energyField, 'SGX7能耗', 100, 'kWh');
+          zdb.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, unit) VALUES (?,?,?,?,?)').run(tk.id, prodField, 'SGX7产量', 10, 't');
+
+          const project = zdb.prepare("INSERT INTO scaleup_projects (name) VALUES (?)").run('SGX7放大项目').lastInsertRowid;
+          const insLevel = zdb.prepare('INSERT INTO scaleup_levels (project_id, level, process_code, scale_basis_json) VALUES (?,?,?,?)');
+          insLevel.run(project, 'lab', pc, JSON.stringify({ volume_m3: 1 }));
+          insLevel.run(project, 'prod', pc, JSON.stringify({ volume_m3: 10 }));
+          const predict = JSON.stringify({ [prodField]: { mean: 15, ci_low: 14, ci_high: 16 } });
+          const runId = zdb.prepare('INSERT INTO scaleup_runs (project_id, from_level, to_level, scale_ratio, predict_json, ood) VALUES (?,?,?,?,?,?)').run(project, 'lab', 'prod', 10, predict, 0).lastInsertRowid;
+
+          const res = scaleupGX.assessEcon({ run_id: Number(runId), book_id: Number(book), investment_cny: 1000, annual_factor: 10 });
+          assertEq(res.formal_status, 'draft_incomplete', 'GX-4：基准缺能耗价 → calc 草稿 → formal_status=draft_incomplete');
+          assertEq(res.roi, null, 'GX-4：草稿口径不得输出 ROI');
+          assertEq(res.vsCurrentMargin, null, 'GX-4：草稿口径不得输出现产对照差额');
+          assert(res.warnings.some(w => String(w).indexOf('草稿估算') >= 0 || String(w).indexOf('输入不完整') >= 0), 'GX-4：应载明草稿/不完整警示');
+        });
+      }
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="7680" height="5427" viewBox="0 0 7680 5427">
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#F5FAFF"/><stop offset="1" stop-color="#EAF7F5"/></linearGradient>
+    <linearGradient id="main" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#1768C5"/><stop offset="1" stop-color="#0E9E91"/></linearGradient>
+    <marker id="blueArrow" markerUnits="userSpaceOnUse" markerWidth="38" markerHeight="38" refX="32" refY="19" orient="auto"><path d="M0 0L38 19L0 38Z" fill="#1768C5"/></marker>
+    <marker id="tealArrow" markerUnits="userSpaceOnUse" markerWidth="38" markerHeight="38" refX="32" refY="19" orient="auto"><path d="M0 0L38 19L0 38Z" fill="#0E9E91"/></marker>
+    <style>
+      text{font-family:'Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;fill:#163F74}.h1{font-size:155px;font-weight:700;letter-spacing:2px}.h2{font-size:58px;font-weight:700}.h3{font-size:45px;font-weight:700}.h4{font-size:34px;font-weight:700}.body{font-size:30px}.small{font-size:25px;fill:#496985}.tiny{font-size:22px;fill:#59728D}.white{fill:#fff}.title{font-size:47px;font-weight:700}.label{font-size:30px;font-weight:700}.pill{font-size:29px;font-weight:700;fill:#fff}
+    </style>
+  </defs>
+  <rect width="7680" height="5427" fill="#fff"/>
+  <rect width="7680" height="710" fill="url(#header)"/><rect width="7680" height="20" fill="#1768C5"/>
+  <image x="90" y="120" width="265" height="265" xlink:href="cogniplant-logo.png" href="cogniplant-logo.png"/>
+  <text x="410" y="205" class="h1">工智策（CogniPlant）· 系统架构图</text>
+  <text x="415" y="315" class="h2" fill="#0E9E91">本地优先的工艺智能决策桌面架构：用户界面、受控 IPC、业务服务、数据与 AI/ML 能力</text>
+  <text x="420" y="398" class="body">依据《系统架构书-源码分析版》：Electron 28 + TypeScript 严格模式 + Vanilla JS + SQLite + Python ML Sidecar；以源码当前实现为准。</text>
+  <g transform="translate(5600 112)">
+    <rect width="1880" height="430" rx="28" fill="#fff" stroke="#BDD5F0" stroke-width="3"/>
+    <g transform="translate(35 35)"><rect width="400" height="350" rx="18" fill="#EEF6FF"/><text x="200" y="95" text-anchor="middle" class="h3">前端</text><text x="200" y="162" text-anchor="middle" class="body">24 个功能页面</text><text x="200" y="216" text-anchor="middle" class="body">Vanilla JS SPA</text><text x="200" y="290" text-anchor="middle" class="tiny">Electron 渲染进程</text></g>
+    <g transform="translate(460 35)"><rect width="400" height="350" rx="18" fill="#F0FBF8"/><text x="200" y="95" text-anchor="middle" class="h3">接口边界</text><text x="200" y="162" text-anchor="middle" class="body">604 API 入口</text><text x="200" y="216" text-anchor="middle" class="body">70 命名空间</text><text x="200" y="290" text-anchor="middle" class="tiny">contextBridge</text></g>
+    <g transform="translate(885 35)"><rect width="400" height="350" rx="18" fill="#FAF4FF"/><text x="200" y="95" text-anchor="middle" class="h3">业务后端</text><text x="200" y="162" text-anchor="middle" class="body">~42 IPC 模块</text><text x="200" y="216" text-anchor="middle" class="body">~85 服务模块</text><text x="200" y="290" text-anchor="middle" class="tiny">主进程 TypeScript</text></g>
+    <g transform="translate(1310 35)"><rect width="535" height="350" rx="18" fill="#FFF7EF"/><text x="267" y="95" text-anchor="middle" class="h3">数据与模型</text><text x="267" y="162" text-anchor="middle" class="body">主库 132 业务表 + 归档库 2 表</text><text x="267" y="216" text-anchor="middle" class="body">Python ML 服务 127.0.0.1:17765</text><text x="267" y="290" text-anchor="middle" class="tiny">运行条件与许可证决定可用范围</text></g>
+  </g>
+  <line x1="80" y1="710" x2="7600" y2="710" stroke="#BDD5F0" stroke-width="3"/>
+
+  <g transform="translate(60 790)">
+    <rect width="7560" height="3060" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="90" class="h2">一、总体运行架构：应用内主路径与受控外部连接</text>
+    <text x="65" y="148" class="small">主路径自上而下：用户与页面 → preload 安全桥 → IPC 鉴权与编排 → 服务/仓储 → SQLite；右侧为本地 ML Sidecar 与受控模型外发路径。</text>
+    <g transform="translate(70 220)">
+      <g transform="translate(0 0)">
+        <rect width="760" height="2400" rx="24" fill="#F4F9FF" stroke="#C8DDF0" stroke-width="3"/>
+        <text x="380" y="85" text-anchor="middle" class="title">使用主体与数据来源</text>
+        <rect x="55" y="135" width="650" height="210" rx="16" fill="#fff" stroke="#BDD5F0" stroke-width="2"/><text x="95" y="202" class="h3">用户与职责</text><text x="95" y="260" class="body">admin / operator（源码角色）</text><text x="95" y="310" class="tiny">工艺、数据、业务、安全为业务 persona</text>
+        <rect x="55" y="395" width="650" height="320" rx="16" fill="#fff" stroke="#BDD5F0" stroke-width="2"/><text x="95" y="462" class="h3">生产与业务数据</text><text x="95" y="520" class="body">DCS / PLC / Historian</text><text x="95" y="575" class="body">MES / LIMS / ERP</text><text x="95" y="630" class="body">CSV / Excel / 人工录入</text><text x="95" y="680" class="tiny">经数据网关、编辑器或图谱进入任务</text>
+        <rect x="55" y="765" width="650" height="320" rx="16" fill="#fff" stroke="#BDD5F0" stroke-width="2"/><text x="95" y="832" class="h3">本地运维输入</text><text x="95" y="890" class="body">工艺图谱 / 规则 / 字段字典</text><text x="95" y="945" class="body">价格账套 / 许可证 / 设置</text><text x="95" y="1000" class="body">备份恢复 / 行业包</text><text x="95" y="1050" class="tiny">高风险变更要求权限与令牌</text>
+        <rect x="55" y="1135" width="650" height="460" rx="16" fill="#EFFAF8" stroke="#A6DCCF" stroke-width="2"/><text x="95" y="1205" class="h3">本地优先原则</text><text x="95" y="1270" class="body">图谱、任务、规则、审计、数据库</text><text x="95" y="1325" class="body">以及本地 ML 均可在单机运行。</text><text x="95" y="1400" class="h4">外部模型不是默认数据通道</text><text x="95" y="1460" class="body">仅在路由策略允许、字段经脱敏、</text><text x="95" y="1515" class="body">证据门与预算控制后才可能外发。</text>
+        <text x="55" y="2305" class="tiny">输入不等于已形成有效任务；须经映射、数据质量/任务状态等流程确认。</text>
+      </g>
+      <path d="M790 385H965" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(1010 0)">
+        <rect width="4120" height="2400" rx="24" fill="#FBFDFF" stroke="#9BC6EF" stroke-width="4"/>
+        <rect width="4120" height="92" rx="24" fill="#1768C5"/><text x="2060" y="61" text-anchor="middle" class="white title">Electron 28 应用进程（本机桌面端）</text>
+        <g transform="translate(60 145)"><rect width="4000" height="390" rx="20" fill="#F4F9FF" stroke="#BDD5F0" stroke-width="3"/><text x="55" y="78" class="title">渲染进程 · Vanilla JavaScript SPA</text><text x="55" y="138" class="small">app.js：路由 / 认证 / 主题；styles.css：3 个主题；安全配置：contextIsolation=true、sandbox=true、nodeIntegration=false</text>
+          <g transform="translate(55 195)"><rect width="695" height="145" rx="14" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="348" y="57" text-anchor="middle" class="h4">任务与决策页</text><text x="348" y="105" text-anchor="middle" class="small">驾驶舱 / 任务 / 决策 / 反馈 / 编辑器</text></g>
+          <g transform="translate(790 195)"><rect width="695" height="145" rx="14" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="348" y="57" text-anchor="middle" class="h4">工艺与治理页</text><text x="348" y="105" text-anchor="middle" class="small">图谱 / 规则 / 导入 / 审计 / 设置</text></g>
+          <g transform="translate(1525 195)"><rect width="695" height="145" rx="14" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="348" y="57" text-anchor="middle" class="h4">推演与安全页</text><text x="348" y="105" text-anchor="middle" class="small">经济 / 放大 / DOE / HAZOP / MOC</text></g>
+          <g transform="translate(2260 195)"><rect width="695" height="145" rx="14" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="348" y="57" text-anchor="middle" class="h4">模型与知识页</text><text x="348" y="105" text-anchor="middle" class="small">ML 监控 / 经验 / 案例 / 提示词 / 上下文</text></g>
+          <g transform="translate(2995 195)"><rect width="950" height="145" rx="14" fill="#EEF8F6" stroke="#A6DCCF" stroke-width="2"/><text x="475" y="57" text-anchor="middle" class="h4">页面实现边界</text><text x="475" y="105" text-anchor="middle" class="small">24 个页面不等于 24 条完整闭环；部分功能依赖 ML / 许可证 / 沙盒</text></g>
+        </g>
+        <path d="M2060 570V700" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+        <g transform="translate(60 735)"><rect width="4000" height="260" rx="20" fill="#EAF7F5" stroke="#8FD4CA" stroke-width="3"/><text x="55" y="82" class="title">preload 安全桥 · contextBridge</text><text x="55" y="145" class="body">preload.ts 以 window.api 暴露 604 个方法入口、70 个顶层命名空间；渲染端不直接接触 Node / 数据库。</text><text x="55" y="205" class="tiny">主要命名空间：task / process / graph / rule / ml / econ / scaleup / doe / hazop / moc / audit / historian / report / setting 等。</text></g>
+        <path d="M2060 1030V1155" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+        <g transform="translate(60 1190)"><rect width="4000" height="340" rx="20" fill="#F7F4FF" stroke="#D7C4F3" stroke-width="3"/><text x="55" y="80" class="title">主进程安全入口与 IPC 编排 · TypeScript Strict Mode</text><text x="55" y="145" class="body">index.ts 注册窗口与 IPC；约 42 个 IPC 模块接收 task/process/graph/rule/ml/econ/scaleup/doe/hazop/moc/audit/historian 等业务请求。</text><g transform="translate(55 195)"><rect width="820" height="100" rx="13" fill="#fff" stroke="#D7C4F3" stroke-width="2"/><text x="410" y="62" text-anchor="middle" class="h4">IPC Auth Gate</text></g><g transform="translate(930 195)"><rect width="820" height="100" rx="13" fill="#fff" stroke="#D7C4F3" stroke-width="2"/><text x="410" y="62" text-anchor="middle" class="h4">Capability Token</text></g><g transform="translate(1805 195)"><rect width="820" height="100" rx="13" fill="#fff" stroke="#D7C4F3" stroke-width="2"/><text x="410" y="62" text-anchor="middle" class="h4">Entity Access Guard</text></g><g transform="translate(2680 195)"><rect width="1265" height="100" rx="13" fill="#fff" stroke="#D7C4F3" stroke-width="2"/><text x="632" y="62" text-anchor="middle" class="h4">Rate Limiter / Repair Mode</text></g></g>
+        <path d="M2060 1565V1685" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+        <g transform="translate(60 1720)"><rect width="4000" height="590" rx="20" fill="#F4F9FF" stroke="#BDD5F0" stroke-width="3"/><text x="55" y="78" class="title">领域服务与仓储层</text><text x="55" y="138" class="small">约 85 个服务模块编排跨域规则；21 个 Repository 模块封装数据库存取，避免页面直接拼接 SQL。</text>
+          <g transform="translate(55 185)"><rect width="890" height="290" rx="16" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="445" y="65" text-anchor="middle" class="h3">任务与工艺领域</text><text x="55" y="125" class="body">TaskContextBuilder</text><text x="55" y="175" class="body">Graph / Process / Task Repository</text><text x="55" y="225" class="small">任务、图谱、参数、字段与上下文</text></g>
+          <g transform="translate(990 185)"><rect width="890" height="290" rx="16" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="445" y="65" text-anchor="middle" class="h3">分析与决策领域</text><text x="55" y="125" class="body">MLBridge / RuleEngine</text><text x="55" y="175" class="body">Recommendation / Economics</text><text x="55" y="225" class="small">预测、约束、建议、经济与反馈</text></g>
+          <g transform="translate(1925 185)"><rect width="890" height="290" rx="16" fill="#fff" stroke="#C8DDF0" stroke-width="2"/><text x="445" y="65" text-anchor="middle" class="h3">推演与安全领域</text><text x="55" y="125" class="body">Scaleup / DOE / HAZOP / MOC</text><text x="55" y="175" class="body">Desensitization / Audit</text><text x="55" y="225" class="small">放大、实验、安全、脱敏、审计</text></g>
+          <g transform="translate(2860 185)"><rect width="1085" height="290" rx="16" fill="#EEF8F6" stroke="#A6DCCF" stroke-width="2"/><text x="542" y="65" text-anchor="middle" class="h3">外部模型与知识领域</text><text x="55" y="125" class="body">ExternalModelCall / IndustryPack</text><text x="55" y="175" class="body">Corpus / DPO / Knowledge / Prompt</text><text x="55" y="225" class="small">三模式路由、受控外发、蒸馏与本地知识</text></g>
+        </g>
+      </g>
+      <path d="M5160 1210H5330" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(5375 0)">
+        <rect width="2030" height="2400" rx="24" fill="#FBFDFF" stroke="#9BC6EF" stroke-width="4"/>
+        <rect width="2030" height="92" rx="24" fill="#0E9E91"/><text x="1015" y="61" text-anchor="middle" class="white title">本地 AI/ML Sidecar 与受控外发</text>
+        <g transform="translate(55 145)"><rect width="1920" height="900" rx="20" fill="#F0FBF8" stroke="#A6DCCF" stroke-width="3"/><text x="55" y="80" class="title">Python ML Service</text><text x="55" y="140" class="small">ThreadingHTTPServer / subprocess；127.0.0.1:17765；X-ML-Token 鉴权</text>
+          <g transform="translate(55 205)"><rect width="570" height="220" rx="15" fill="#fff" stroke="#A6DCCF" stroke-width="2"/><text x="285" y="62" text-anchor="middle" class="h4">预测与解释</text><text x="285" y="120" text-anchor="middle" class="small">XGBoost / SHAP / OOD</text><text x="285" y="170" text-anchor="middle" class="small">MSPC T² / SPE</text></g>
+          <g transform="translate(675 205)"><rect width="570" height="220" rx="15" fill="#fff" stroke="#A6DCCF" stroke-width="2"/><text x="285" y="62" text-anchor="middle" class="h4">优化与试验</text><text x="285" y="120" text-anchor="middle" class="small">DE / Pareto 反推</text><text x="285" y="170" text-anchor="middle" class="small">GP / EI 采样</text></g>
+          <g transform="translate(1295 205)"><rect width="570" height="220" rx="15" fill="#fff" stroke="#A6DCCF" stroke-width="2"/><text x="285" y="62" text-anchor="middle" class="h4">知识与因果</text><text x="285" y="120" text-anchor="middle" class="small">DAG / Fisher-Z</text><text x="285" y="170" text-anchor="middle" class="small">BBN / RAG / 漂移</text></g>
+          <text x="55" y="540" class="h4">主要 HTTP 能力</text><text x="55" y="600" class="body">/predict · /train · /reverse_infer · /dag_analysis · /update_bbn · /rag/* · /drift_status</text><text x="55" y="680" class="body">文档核验：29 POST + 3 GET；实际可用性受本地服务/模型/依赖条件影响。</text><text x="55" y="800" class="tiny">从主进程服务调用，而非渲染层直接访问；ML 预测、训练与 RAG 必须以当前健康检查和响应为准。</text></g>
+        <g transform="translate(55 1095)"><rect width="1920" height="540" rx="20" fill="#FFF8F2" stroke="#F4C695" stroke-width="3"/><text x="55" y="80" class="title">外部模型 / 离线 CDP（可选受控路径）</text><text x="55" y="145" class="body">ExternalModelCallService：cloud_only / local_only / hybrid（本地优先，低 TrustScore 可升级）。</text><text x="55" y="215" class="body">原始六层包 → 脱敏 → 受控调用或离线数据包 → restore() → 第二道规则检查。</text><text x="55" y="290" class="body">外发审计、差分隐私预算与响应大小控制共同约束；不代表所有数据均可出本机。</text><text x="55" y="425" class="tiny">调用结果可进入 distillation_corpus，经人工验证后支持 SFT/DPO 导出；属于条件性反哺路径。</text></g>
+        <path d="M1015 1680V1800" stroke="#0E9E91" stroke-width="12" marker-end="url(#tealArrow)"/>
+        <g transform="translate(55 1835)"><rect width="1920" height="450" rx="20" fill="#F7F4FF" stroke="#D7C4F3" stroke-width="3"/><text x="55" y="80" class="title">协同边界</text><text x="55" y="145" class="body">业务主库与本地模型服务运行在同一设备的不同进程；</text><text x="55" y="205" class="body">云端只允许接收脱敏/受控内容，离线环境可走 CDP 导出流程。</text><text x="55" y="320" class="tiny">联邦学习、同态加密和完整数字孪生不在当前实现范围内。</text></g>
+      </g>
+    </g>
+  </g>
+
+  <g transform="translate(60 3915)">
+    <rect width="4940" height="1100" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="88" class="h2">二、数据与知识架构：从图谱、任务到可归档的决策证据</text>
+    <g transform="translate(70 160)">
+      <g transform="translate(0 0)"><rect width="900" height="670" rx="20" fill="#F4F9FF" stroke="#C8DDF0" stroke-width="3"/><text x="55" y="78" class="title">工艺图谱与字段元数据</text><text x="55" y="150" class="body">cp_graph_nodes / edges / node_metrics</text><text x="55" y="210" class="body">field_dictionary / field_classification</text><text x="55" y="300" class="h4">图驱动构建</text><text x="55" y="360" class="body">递归 CTE（BFS）生成任务层级与字段上下文。</text><text x="55" y="570" class="tiny">field_code 全局唯一；节点约束、边关系作为图谱事实来源。</text></g>
+      <path d="M930 335H1080" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(1125 0)"><rect width="900" height="670" rx="20" fill="#F4F9FF" stroke="#C8DDF0" stroke-width="3"/><text x="55" y="78" class="title">任务与结构化业务数据</text><text x="55" y="150" class="body">analysis_tasks + 设备区域 / 工段</text><text x="55" y="210" class="body">原料 / 过程 / 产品三类任务值表</text><text x="55" y="300" class="h4">六层上下文包</text><text x="55" y="360" class="body">任务概述 → 装置区 → 原料 → 动态过程</text><text x="55" y="415" class="body">→ 中间产物 → 产品质量 → 约束边界</text><text x="55" y="570" class="tiny">三张值表列名不同，服务层按真实 schema 读取；不可混用。</text></g>
+      <path d="M2055 335H2205" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(2250 0)"><rect width="900" height="670" rx="20" fill="#F0FBF8" stroke="#A6DCCF" stroke-width="3"/><text x="55" y="78" class="title">分析、建议与反馈资产</text><text x="55" y="150" class="body">ml_prediction_results / recommendations</text><text x="55" y="210" class="body">rule_check_logs / execution_feedbacks</text><text x="55" y="300" class="h4">知识资产</text><text x="55" y="360" class="body">golden_batches / experience_drafts</text><text x="55" y="415" class="body">distillation_corpus / local_knowledge_docs</text><text x="55" y="570" class="tiny">反馈样本可按 A/B/C 分层；复盘与知识复用属于后续任务的证据来源。</text></g>
+      <path d="M3180 335H3330" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(3375 0)"><rect width="900" height="670" rx="20" fill="#FAF4FF" stroke="#D7C4F3" stroke-width="3"/><text x="55" y="78" class="title">主库与归档库</text><text x="55" y="150" class="body">better-sqlite3：WAL / busy_timeout=5000</text><text x="55" y="210" class="body">chemical-decision.db：132 业务表</text><text x="55" y="270" class="body">chemical-decision-archive.db：2 业务表</text><text x="55" y="360" class="h4">迁移与备份</text><text x="55" y="420" class="body">v1 基线 + v2-v41 迁移；主库启用外键。</text><text x="55" y="570" class="tiny">归档上下文和审计哈希链支持冷数据合规报告与任务复活追溯。</text></g>
+    </g>
+    <rect x="75" y="900" width="4785" height="125" rx="18" fill="url(#main)"/><text x="2467" y="950" text-anchor="middle" class="white h3">数据闭环要点：图谱与字段定义 → 任务值与上下文 → 建议/反馈/知识 → 快照、归档与可验证审计</text>
+  </g>
+
+  <g transform="translate(5060 3915)">
+    <rect width="2560" height="1100" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="88" class="h2">三、纵深安全与运行保障</text>
+    <g transform="translate(75 160)">
+      <rect width="2410" height="145" rx="16" fill="#EEF6FF"/><text x="48" y="62" class="h3">① 进程隔离</text><text x="48" y="112" class="body">contextIsolation + sandbox + 禁用 nodeIntegration</text>
+      <rect y="175" width="2410" height="145" rx="16" fill="#F0FBF8"/><text x="48" y="237" class="h3">② IPC 认证与授权</text><text x="48" y="287" class="body">认证闸门、实体访问守卫、速率限制与 Capability Token</text>
+      <rect y="350" width="2410" height="145" rx="16" fill="#FAF4FF"/><text x="48" y="412" class="h3">③ 数据安全</text><text x="48" y="462" class="body">P0-P3 脱敏、可逆恢复审计、外发路由与 DP 预算约束</text>
+      <rect y="525" width="2410" height="145" rx="16" fill="#FFF8F2"/><text x="48" y="587" class="h3">④ 可追溯运行</text><text x="48" y="637" class="body">audit_logs SHA-256 哈希链、备份恢复、修复模式只读收敛</text>
+      <rect y="720" width="2410" height="210" rx="16" fill="#F7FBFF" stroke="#C8DDF0" stroke-width="2"/><text x="48" y="785" class="h3">架构使用边界</text><text x="48" y="842" class="body">OCR、训练、ML/放大/DOE 及许可证能力受环境、模型与授权影响；</text><text x="48" y="895" class="body">架构图描述实现组件，不等同于所有部署环境均已启用全部能力。</text>
+    </g>
+  </g>
+  <rect x="0" y="5100" width="7680" height="327" fill="#F2F8FF"/><line x1="70" y1="5100" x2="7610" y2="5100" stroke="#B9D7F5" stroke-width="3"/>
+  <text x="90" y="5192" class="h3">工智策 CogniPlant · 系统架构图</text><text x="90" y="5265" class="body">架构主张：本地数据与业务链路优先，受控 IPC 统一封装，模型调用可解释、可审计、可降级。</text>
+  <text x="7580" y="5265" text-anchor="end" class="tiny">依据：docs/交付文档/系统架构书-源码分析版.md</text>
+</svg>
