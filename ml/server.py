@@ -2,7 +2,7 @@
 化工智能决策系统 - Python ML 服务
 提供预测、相似任务检索、异常检测、模型训练功能
 启动: python server.py
-默认端口: 7765
+默认端口: 17765（由环境变量 ML_PORT 覆盖；见下方 ML_PORT，主进程 bootstrap.ts 注入 17765）
 """
 import json
 import math
@@ -358,11 +358,28 @@ class MLHandler(BaseHTTPRequestHandler):
                 result = _pe.predict(payload.get('task_context', payload))
 
             elif self.path == '/health':
+                # P1-2：健康端点如实上报本进程实际可用能力清单，供主进程/页面/发布验收区分
+                #   「完整可用 / 已降级 / 不可用」，杜绝功能承诺与安装包实际能力偏差。
+                #   find_spec 只探测模块是否可导入（不触发 PaddleOCR 的重初始化）。
+                import importlib.util as _ilu
+                def _has_mod(mod):
+                    try:
+                        return _ilu.find_spec(mod) is not None
+                    except Exception:
+                        return False
                 result = {
                     'status': 'ok',
                     'version': 'v2.0.0',
                     'model_loaded': len(_te._models) > 0,
                     'sample_count': len(_te._data_pool),
+                    'capabilities': {
+                        'coolprop': COOLPROP_AVAILABLE,
+                        'paddleocr': _has_mod('paddleocr'),
+                        'xgboost': _has_mod('xgboost'),
+                        'sklearn': _has_mod('sklearn'),
+                        'model': len(_te._models) > 0,
+                        'rag_backend': getattr(_rag_engine, '_backend', 'none'),
+                    },
                 }
 
             elif self.path == '/train':

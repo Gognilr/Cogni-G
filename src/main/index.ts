@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, Tray, nativeImage, screen, nativeTheme, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 import { closeDatabase } from './database';
 import { mqInit } from './model-queue';
 import { bootstrapApp, stopMlService, scheduleQuitBackup } from './bootstrap';
@@ -221,12 +222,26 @@ function createWindow(): void {
   // 本应用是单窗口本地页面（file:// 加载 index.html），SPA 路由全在内存、从不真实跳转，
   // 也从不打开新窗口。若渲染层被注入（如某处漏 escapeHtml），下面两道闸阻止攻击者：
   //   ① setWindowOpenHandler → 一律 deny：杜绝 window.open / target=_blank 弹出无沙箱新窗；
-  //   ② will-navigate → 只放行 file:// 本地页面，拦截任何外部 URL 跳转（防数据外带/钓鱼）。
+  //   ② will-navigate → 只放行应用入口文件本身（P1-3：此前仅校验 file:// 协议，任意本地
+  //      HTML 都可跳转，扩大了 preload/会话 API 被滥用与浏览器外发的攻击面）；其余全部拦截 + 审计。
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const _appEntryHtml = path.join(__dirname, '..', '..', 'src', 'renderer', 'index.html');
+  const _normPath = (p: string): string => {
+    try { return fs.realpathSync.native(p).toLowerCase(); } catch { return path.resolve(p).toLowerCase(); }
+  };
+  const _entryNorm = _normPath(_appEntryHtml);
   mainWindow.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file://')) {
+    let allowed = false;
+    try {
+      if (url.startsWith('file://')) {
+        // fileURLToPath 只取文件路径，忽略 query/hash（内存路由的 #/... 不触发 will-navigate）。
+        const targetPath = fileURLToPath(url);
+        if (_normPath(targetPath) === _entryNorm) allowed = true;
+      }
+    } catch { allowed = false; }
+    if (!allowed) {
       e.preventDefault();
-      log.warn(`[Nav] 已拦截非本地导航: ${url.slice(0, 120)}`);
+      log.warn(`[Nav] 已拦截非入口导航: ${url.slice(0, 120)}`);
     }
   });
 

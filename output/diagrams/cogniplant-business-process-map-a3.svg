@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="7680" height="5427" viewBox="0 0 7680 5427">
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#F5FAFF"/><stop offset="1" stop-color="#EAF7F5"/></linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#1768C5"/><stop offset="1" stop-color="#0E9E91"/></linearGradient>
+    <marker id="blueArrow" markerUnits="userSpaceOnUse" markerWidth="38" markerHeight="38" refX="32" refY="19" orient="auto"><path d="M0 0L38 19L0 38Z" fill="#1768C5"/></marker>
+    <marker id="tealArrow" markerUnits="userSpaceOnUse" markerWidth="38" markerHeight="38" refX="32" refY="19" orient="auto"><path d="M0 0L38 19L0 38Z" fill="#0E9E91"/></marker>
+    <style>
+      text{font-family:'Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;fill:#163F74} .h1{font-size:155px;font-weight:700;letter-spacing:2px}.h2{font-size:58px;font-weight:700}.h3{font-size:45px;font-weight:700}.h4{font-size:34px;font-weight:700}.body{font-size:30px}.small{font-size:25px;fill:#496985}.tiny{font-size:22px;fill:#59728D}.white{fill:#fff}.muted{fill:#6D849B}.pill{font-size:28px;font-weight:700;fill:#fff}.stage{font-size:30px;font-weight:700}.title{font-size:48px;font-weight:700}.label{font-size:29px;font-weight:700}.num{font-size:38px;font-weight:700;fill:#fff}
+    </style>
+  </defs>
+  <rect width="7680" height="5427" fill="#fff"/>
+  <rect x="0" y="0" width="7680" height="720" fill="url(#header)"/>
+  <rect x="0" y="0" width="7680" height="20" fill="#1768C5"/>
+  <image x="90" y="124" width="265" height="265" xlink:href="cogniplant-logo.png" href="cogniplant-logo.png"/>
+  <text x="410" y="205" class="h1">工智策（CogniPlant）· 业务流程说明书</text>
+  <text x="415" y="315" class="h2" fill="#0E9E91">从工艺数据进入，到决策执行、反馈复盘与知识再利用的可追溯闭环</text>
+  <text x="420" y="395" class="body">业务口径：以《系统功能说明书-源码分析版》与《业务流程说明书-源码分析版》为依据；未将页面原型等同于完整业务闭环。</text>
+  <g transform="translate(5710 120)">
+    <rect width="1780" height="420" rx="28" fill="#fff" stroke="#BDD5F0" stroke-width="3"/>
+    <g transform="translate(38 36)"><rect width="400" height="340" rx="18" fill="#EEF6FF"/><text x="200" y="90" text-anchor="middle" class="h3">主业务链</text><text x="200" y="157" text-anchor="middle" class="body">数据 → 任务 → 分析</text><text x="200" y="211" text-anchor="middle" class="body">决策 → 反馈 → 复用</text><text x="200" y="285" text-anchor="middle" class="tiny">九阶段主线</text></g>
+    <g transform="translate(478 36)"><rect width="400" height="340" rx="18" fill="#F0FBF8"/><text x="200" y="90" text-anchor="middle" class="h3">任务状态</text><text x="200" y="157" text-anchor="middle" class="body">13 个状态</text><text x="200" y="211" text-anchor="middle" class="body">19 条允许迁移</text><text x="200" y="285" text-anchor="middle" class="tiny">状态机强制流转</text></g>
+    <g transform="translate(918 36)"><rect width="400" height="340" rx="18" fill="#FAF4FF"/><text x="200" y="90" text-anchor="middle" class="h3">安全贯穿</text><text x="200" y="157" text-anchor="middle" class="body">认证 · 权限 · 脱敏</text><text x="200" y="211" text-anchor="middle" class="body">审计 · 能力令牌</text><text x="200" y="285" text-anchor="middle" class="tiny">并非流程末端补充</text></g>
+    <g transform="translate(1358 36)"><rect width="384" height="340" rx="18" fill="#FFF7EF"/><text x="192" y="90" text-anchor="middle" class="h3">角色边界</text><text x="192" y="157" text-anchor="middle" class="body">admin</text><text x="192" y="211" text-anchor="middle" class="body">operator</text><text x="192" y="285" text-anchor="middle" class="tiny">viewer 未发现实现</text></g>
+  </g>
+  <line x1="80" y1="720" x2="7600" y2="720" stroke="#BDD5F0" stroke-width="3"/>
+
+  <g transform="translate(60 795)">
+    <rect width="7560" height="1650" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="88" class="h2">一、端到端业务主线：九阶段闭环</text>
+    <text x="65" y="145" class="small">蓝色箭头表示任务主状态链；绿色虚线表示反馈知识向下一轮任务的复用；橙色节点为需要人工确认或业务判断的关键关口。</text>
+    <g transform="translate(85 230)">
+      <g transform="translate(0 0)"><rect width="1390" height="490" rx="24" fill="#F3F9FF" stroke="#BFD9F5" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#1768C5"/><text x="50" y="52" class="num">01</text><text x="135" y="52" class="white title">工艺数据导入与字段映射</text><text x="55" y="145" class="label">触发 / 角色：导入 CSV、Excel；当前页面需 admin</text><text x="55" y="210" class="body">列名检测 → 映射 field_dictionary.field_code</text><text x="55" y="265" class="body">导入批次/样本 → 稳态窗口候选 → 人工确认</text><text x="55" y="330" class="body">可绑定任务、写入训练池或回放历史规则违规</text><text x="55" y="415" class="tiny">持久化：historian_import_batches / historian_samples / steady_state_windows</text></g>
+      <path d="M1415 245H1580" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(1625 0)"><rect width="1390" height="490" rx="24" fill="#F3F9FF" stroke="#BFD9F5" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#1768C5"/><text x="50" y="52" class="num">02</text><text x="135" y="52" class="white title">创建分析任务并绑定工艺图谱</text><text x="55" y="145" class="label">触发 / 角色：任务中心新建；operator 可操作</text><text x="55" y="210" class="body">选任务类型、流程图谱、设备区域与工艺工段</text><text x="55" y="265" class="body">填写目标、约束摘要和保密级别</text><text x="55" y="330" class="body">生成 task_code，任务初始状态为 draft</text><text x="55" y="415" class="tiny">持久化：analysis_tasks / task_device_areas / task_process_stages</text></g>
+      <path d="M3040 245H3205" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(3250 0)"><rect width="1390" height="490" rx="24" fill="#F3F9FF" stroke="#BFD9F5" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#1768C5"/><text x="50" y="52" class="num">03</text><text x="135" y="52" class="white title">任务数据编辑与提交校验</text><text x="55" y="145" class="label">触发 / 角色：打开 draft / ready_for_review 任务</text><text x="55" y="210" class="body">导入设备 → 录入工艺/原料/产品三类指标</text><text x="55" y="265" class="body">MAD 罕见值与数字换位检查；写数据质量标记</text><text x="55" y="330" class="body">原子保存后，推进为 ready_for_review</text><text x="55" y="415" class="tiny">持久化：三张任务数值表 / 数据质量标记 / 审计记录</text></g>
+      <path d="M4665 245H4830" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(4875 0)"><rect width="1390" height="490" rx="24" fill="#F3F9FF" stroke="#BFD9F5" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#1768C5"/><text x="50" y="52" class="num">04</text><text x="135" y="52" class="white title">提交智能分析与安全校验</text><text x="55" y="145" class="label">触发：ready_for_review → calling_model</text><text x="55" y="210" class="body">构建六层任务包，进行 P0/P1/P2/P3 脱敏</text><text x="55" y="265" class="body">ML 预测、规则双检、受控外发模型分析</text><text x="55" y="330" class="body">生成建议及证据，进入 awaiting_expert_decision</text><text x="55" y="415" class="tiny">持久化：ml_prediction_results / recommendations / rule_check_logs</text></g>
+
+      <path d="M6945 540V685H6220" stroke="#1768C5" stroke-width="14" fill="none" marker-end="url(#blueArrow)"/>
+      <g transform="translate(4875 770)"><rect width="1390" height="490" rx="24" fill="#FFF8F2" stroke="#F4C695" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#F07818"/><text x="50" y="52" class="num">05</text><text x="135" y="52" class="white title">工艺推演与多方案比较</text><text x="55" y="145" class="label">触发 / 角色：按入口进入；经济中心可 operator 使用</text><text x="55" y="210" class="body">What-if、ML 逆向推理、放大推演或 DOE 优化</text><text x="55" y="265" class="body">计算经济指标、风险或下一组实验建议</text><text x="55" y="330" class="body">结果回注决策中心，作为人工判断证据</text><text x="55" y="415" class="tiny">持久化：econ_calc_snapshots / scaleup_runs / doe_campaigns</text></g>
+      <path d="M4825 1015H4660" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(3250 770)"><rect width="1390" height="490" rx="24" fill="#FFF8F2" stroke="#F4C695" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#F07818"/><text x="50" y="52" class="num">06</text><text x="135" y="52" class="white title">专家审阅与最终执行决策</text><text x="55" y="145" class="label">触发 / 角色：awaiting_expert_decision；operator</text><text x="55" y="210" class="body">审阅建议、置信度、SHAP 归因与规则证据</text><text x="55" y="265" class="body">采纳 / 部分采纳（修改执行值）/ 驳回并填标签</text><text x="55" y="330" class="body">确认 final_execution_value，推进 decision_finalized</text><text x="55" y="415" class="tiny">持久化：recommendations.expert_decision_status / rejection_tags_json</text></g>
+      <path d="M3200 1015H3035" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(1625 770)"><rect width="1390" height="490" rx="24" fill="#FFF8F2" stroke="#F4C695" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#F07818"/><text x="50" y="52" class="num">07</text><text x="135" y="52" class="white title">执行反馈、样本分级与黄金批次</text><text x="55" y="145" class="label">触发 / 角色：awaiting_feedback；operator</text><text x="55" y="210" class="body">填写实际效果，按 A / B / C 分类并赋予样本权重</text><text x="55" y="265" class="body">可标记黄金批次；外部模型结果可进入蒸馏语料</text><text x="55" y="330" class="body">完成后反馈_completed，驱动 BBN / 训练积累</text><text x="55" y="415" class="tiny">持久化：execution_feedbacks / golden_batches / distillation_corpus</text></g>
+      <path d="M1575 1015H1410" stroke="#1768C5" stroke-width="14" marker-end="url(#blueArrow)"/>
+      <g transform="translate(0 770)"><rect width="1390" height="490" rx="24" fill="#F0FBF8" stroke="#A6DCCF" stroke-width="3"/><rect width="1390" height="76" rx="24" fill="#0E9E91"/><text x="50" y="52" class="num">08</text><text x="135" y="52" class="white title">案例复盘、经验沉淀与归档</text><text x="55" y="145" class="label">触发：feedback_completed → reviewing（可选）</text><text x="55" y="210" class="body">汇总录入、预测、规则、决策与反馈的偏差</text><text x="55" y="265" class="body">形成正向 / 负向经验草稿；注册业务报告内容 Hash</text><text x="55" y="330" class="body">review_completed 后 soft archive；可从 archived 复活</text><text x="55" y="415" class="tiny">持久化：experience_drafts / analysis_tasks_archive / 上下文快照</text></g>
+      <path d="M690 1270C690 1490 7040 1490 7040 1300" fill="none" stroke="#0E9E91" stroke-width="12" stroke-dasharray="26 20" marker-end="url(#tealArrow)"/>
+      <text x="3840" y="1515" text-anchor="middle" class="h3" fill="#0E9E91">09 知识与反馈复用于下一轮：经验、黄金批次、BBN 更新、加权训练与新任务输入</text>
+    </g>
+  </g>
+
+  <g transform="translate(60 2515)">
+    <rect width="4630" height="1550" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="88" class="h2">二、分析阶段的三轨协同：不是单一 AI 调用</text>
+    <text x="65" y="145" class="small">任务提交后，规则、模型与反馈分别承担安全拦截、预测解释和持续学习；其中外部模型调用受脱敏与路由条件约束。</text>
+    <g transform="translate(70 225)">
+      <rect width="1370" height="1030" rx="24" fill="#F3F9FF" stroke="#BFD9F5" stroke-width="3"/><rect width="1370" height="88" rx="24" fill="#1768C5"/><text x="58" y="59" class="white title">轨道 A · 本地 ML 预测与解释</text>
+      <circle cx="105" cy="187" r="35" fill="#1768C5"/><text x="105" y="201" text-anchor="middle" class="pill">1</text><text x="170" y="200" class="body">TaskContextBuilder 构建六层任务上下文</text>
+      <circle cx="105" cy="302" r="35" fill="#1768C5"/><text x="105" y="316" text-anchor="middle" class="pill">2</text><text x="170" y="315" class="body">MLBridgeService 调用本地 Python /predict</text>
+      <circle cx="105" cy="417" r="35" fill="#1768C5"/><text x="105" y="431" text-anchor="middle" class="pill">3</text><text x="170" y="430" class="body">XGBoost + OOD + MSPC + 不确定性分解</text>
+      <circle cx="105" cy="532" r="35" fill="#1768C5"/><text x="105" y="546" text-anchor="middle" class="pill">4</text><text x="170" y="545" class="body">输出预测、SHAP 归因、置信区间与状态</text>
+      <rect x="55" y="710" width="1260" height="220" rx="16" fill="#E8F3FF"/><text x="90" y="775" class="h4">边界</text><text x="90" y="835" class="body">ML 服务运行条件不足时，相关能力应降级或阻断，</text><text x="90" y="885" class="body">不能视作所有环境均实时可用。</text>
+      <text x="55" y="990" class="tiny">主要服务：task-context-builder.ts / ml-bridge-service.ts / ML 侧车 127.0.0.1:17765</text>
+    </g>
+    <g transform="translate(1625 225)">
+      <rect width="1370" height="1030" rx="24" fill="#F0FBF8" stroke="#A6DCCF" stroke-width="3"/><rect width="1370" height="88" rx="24" fill="#0E9E91"/><text x="58" y="59" class="white title">轨道 B · 规则与脱敏双重防线</text>
+      <circle cx="105" cy="187" r="35" fill="#0E9E91"/><text x="105" y="201" text-anchor="middle" class="pill">1</text><text x="170" y="200" class="body">P0 阻断 / P1 扰动 / P2 裁剪 / P3 放行</text>
+      <circle cx="105" cy="302" r="35" fill="#0E9E91"/><text x="105" y="316" text-anchor="middle" class="pill">2</text><text x="170" y="315" class="body">先检查 ML 预测：硬约束、软约束与表达式规则</text>
+      <circle cx="105" cy="417" r="35" fill="#0E9E91"/><text x="105" y="431" text-anchor="middle" class="pill">3</text><text x="170" y="430" class="body">外部模型仅接收脱敏后的受控上下文包</text>
+      <circle cx="105" cy="532" r="35" fill="#0E9E91"/><text x="105" y="546" text-anchor="middle" class="pill">4</text><text x="170" y="545" class="body">还原后再次校验，合格建议才可保存</text>
+      <rect x="55" y="710" width="1260" height="220" rx="16" fill="#E6F8F4"/><text x="90" y="775" class="h4">输出</text><text x="90" y="835" class="body">recommendations + rule_check_logs + 外发/还原审计，</text><text x="90" y="885" class="body">将模型结果限制在可解释、可审查的边界内。</text>
+      <text x="55" y="990" class="tiny">主要服务：rule-engine-service.ts / desensitization-pipeline.ts / external-model-call-service.ts</text>
+    </g>
+    <g transform="translate(3180 225)">
+      <rect width="1370" height="1030" rx="24" fill="#FAF4FF" stroke="#D7C4F3" stroke-width="3"/><rect width="1370" height="88" rx="24" fill="#6D45C5"/><text x="58" y="59" class="white title">轨道 C · 专家反馈与学习飞轮</text>
+      <circle cx="105" cy="187" r="35" fill="#6D45C5"/><text x="105" y="201" text-anchor="middle" class="pill">1</text><text x="170" y="200" class="body">专家采纳、部分采纳或按结构化原因驳回</text>
+      <circle cx="105" cy="302" r="35" fill="#6D45C5"/><text x="105" y="316" text-anchor="middle" class="pill">2</text><text x="170" y="315" class="body">驳回标签驱动 BBN CPT 条件概率增量更新</text>
+      <circle cx="105" cy="417" r="35" fill="#6D45C5"/><text x="105" y="431" text-anchor="middle" class="pill">3</text><text x="170" y="430" class="body">执行反馈分 A/B/C 类并赋予训练样本权重</text>
+      <circle cx="105" cy="532" r="35" fill="#6D45C5"/><text x="105" y="546" text-anchor="middle" class="pill">4</text><text x="170" y="545" class="body">达到条件后调用 /update_bbn、/train</text>
+      <rect x="55" y="710" width="1260" height="220" rx="16" fill="#F3EEFF"/><text x="90" y="775" class="h4">注意</text><text x="90" y="835" class="body">训练、BBN、知识蒸馏等均依赖样本积累、运行环境</text><text x="90" y="885" class="body">与人工验证；源码不表明它们在每次任务后必然完成。</text>
+      <text x="55" y="990" class="tiny">主要服务：closed-loop-service.ts / execution-feedback-workflow-service.ts</text>
+    </g>
+    <rect x="75" y="1335" width="4480" height="135" rx="18" fill="url(#core)"/><text x="2315" y="1388" text-anchor="middle" class="white h3">形成闭环的前提：任务数据真实入库 → 分析可用 → 人工确认执行 → 反馈可回写 → 经验可被下一任务检索/引用</text>
+  </g>
+
+  <g transform="translate(4745 2515)">
+    <rect width="2875" height="1550" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="88" class="h2">三、角色、状态与权限控制点</text>
+    <text x="65" y="145" class="small">业务 persona 不等于已实现的系统 RBAC 角色；当前源码只明确 admin / operator。</text>
+    <g transform="translate(75 220)">
+      <rect width="2725" height="170" rx="18" fill="#EEF6FF"/><text x="48" y="65" class="h3">管理员 admin</text><text x="48" y="124" class="body">维护图谱、字段字典、规则、数据导入、审计、ML / 放大 / DOE / 许可证等治理功能。</text>
+      <rect y="205" width="2725" height="170" rx="18" fill="#F0FBF8"/><text x="48" y="270" class="h3">操作员 operator</text><text x="48" y="329" class="body">驾驶舱、任务、决策、反馈、案例复盘、经济、任务编辑、上下文预览、回收站。</text>
+      <rect y="410" width="2725" height="170" rx="18" fill="#FFF8F2"/><text x="48" y="475" class="h3">业务 persona</text><text x="48" y="534" class="body">工艺工程师、数据分析、业务负责人、安全审计是职责视角，并非四种独立角色。</text>
+      <rect y="615" width="2725" height="170" rx="18" fill="#FAF4FF"/><text x="48" y="680" class="h3">普通查看用户 viewer</text><text x="48" y="739" class="body">源码中未发现明确 role 实现；不应在流程或权限承诺中默认存在。</text>
+    </g>
+    <g transform="translate(75 1050)"><rect width="2725" height="370" rx="20" fill="#F7FBFF" stroke="#C8DDF0" stroke-width="3"/><text x="48" y="62" class="h3">任务状态机（关键截面）</text><text x="48" y="130" class="body">draft → ready_for_review → calling_model → result_generated</text><text x="48" y="190" class="body">→ awaiting_expert_decision → decision_finalized → awaiting_feedback</text><text x="48" y="250" class="body">→ feedback_completed → reviewing（可选）→ review_completed → archived</text><text x="48" y="320" class="tiny">异常/离线分支：analysis_failed、awaiting_offline_result；archived 可复活至 draft。</text></g>
+  </g>
+
+  <g transform="translate(60 4140)">
+    <rect width="7560" height="900" rx="30" fill="#FCFEFF" stroke="#B9D7F5" stroke-width="4"/>
+    <text x="65" y="88" class="h2">四、贯穿全流程的安全、审计与复用机制</text>
+    <g transform="translate(70 160)">
+      <g transform="translate(0 0)"><rect width="1430" height="540" rx="22" fill="#F4F9FF" stroke="#C8DDF0" stroke-width="3"/><text x="58" y="78" class="title">认证与实体访问</text><text x="58" y="150" class="body">全局 IPC 认证闸门覆盖 handler；</text><text x="58" y="205" class="body">实体访问守卫限制任务/数据访问范围。</text><text x="58" y="305" class="h4">风险控制</text><text x="58" y="365" class="body">令牌桶限流；高风险写操作要求 Capability Token。</text><text x="58" y="470" class="tiny">ipc-auth-gate.ts / entity-access-guard.ts / ipc-capabilities.ts</text></g>
+      <g transform="translate(1515 0)"><rect width="1430" height="540" rx="22" fill="#F0FBF8" stroke="#A6DCCF" stroke-width="3"/><text x="58" y="78" class="title">数据脱敏与外发边界</text><text x="58" y="150" class="body">字段按 P0-P3 执行阻断、扰动、裁剪或放行；</text><text x="58" y="205" class="body">三模式路由控制在线、离线 CDP 或多模型聚合。</text><text x="58" y="305" class="h4">恢复可查</text><text x="58" y="365" class="body">还原记录字段级审计，外发调用留存审计证据。</text><text x="58" y="470" class="tiny">desensitization-pipeline.ts / external_call_audits / restore_audit_logs</text></g>
+      <g transform="translate(3030 0)"><rect width="1430" height="540" rx="22" fill="#FAF4FF" stroke="#D7C4F3" stroke-width="3"/><text x="58" y="78" class="title">可验证审计链</text><text x="58" y="150" class="body">任务创建、提交、决策、反馈、归档形成审计动作；</text><text x="58" y="205" class="body">audit_logs 通过 SHA-256 哈希链支持完整性验证。</text><text x="58" y="305" class="h4">修复模式</text><text x="58" y="365" class="body">仅开放只读与备份恢复，拒绝写操作。</text><text x="58" y="470" class="tiny">audit_logs / audit.verifyChain / REPAIR_MODE_EXACT</text></g>
+      <g transform="translate(4545 0)"><rect width="1430" height="540" rx="22" fill="#FFF8F2" stroke="#F4C695" stroke-width="3"/><text x="58" y="78" class="title">知识复用与任务再启动</text><text x="58" y="150" class="body">黄金批次、经验草稿、案例复盘和归档六层上下文</text><text x="58" y="205" class="body">构成下一任务的可检索/可参考的组织资产。</text><text x="58" y="305" class="h4">可复活而非丢失</text><text x="58" y="365" class="body">archived 任务可回到 draft，保留历史快照与审计痕迹。</text><text x="58" y="470" class="tiny">golden_batches / experience_drafts / archived_context_snapshots</text></g>
+      <g transform="translate(6060 0)"><rect width="1430" height="540" rx="22" fill="#F7FBFF" stroke="#C8DDF0" stroke-width="3"/><text x="58" y="78" class="title">实现边界声明</text><text x="58" y="150" class="body">OCR、训练、部分 ML/放大/DOE 能力依赖运行环境、</text><text x="58" y="205" class="body">许可证或数据条件，不能作为无条件交付承诺。</text><text x="58" y="305" class="h4">流程图使用原则</text><text x="58" y="365" class="body">“可选/条件性”节点均需以页面可用性和调用结果为准。</text><text x="58" y="470" class="tiny">详见业务流程说明书“实现状态/闭环完整性”章节</text></g>
+    </g>
+  </g>
+  <rect x="0" y="5120" width="7680" height="307" fill="#F2F8FF"/>
+  <line x1="70" y1="5120" x2="7610" y2="5120" stroke="#B9D7F5" stroke-width="3"/>
+  <text x="90" y="5210" class="h3">工智策 CogniPlant · 业务流程说明书图</text>
+  <text x="90" y="5280" class="body">核心原则：数据真实进入任务，分析受规则与安全约束，专家确认最终执行，反馈沉淀为下一轮决策证据。</text>
+  <text x="7590" y="5280" text-anchor="end" class="tiny">依据：docs/交付文档/系统功能说明书-源码分析版.md 与 业务流程说明书-源码分析版.md</text>
+</svg>

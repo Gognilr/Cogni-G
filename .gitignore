@@ -68,3 +68,6 @@ builder-effective-config.yaml
 # ===== 文档生成 =====
 *.pdf
 !docs/**/*.pdf
+
+# 环境相关的 ML 能力探测产物（由 npm run ml:capabilities 生成）
+ml-capabilities.json

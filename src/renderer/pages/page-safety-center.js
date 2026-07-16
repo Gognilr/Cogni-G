@@ -1,6 +1,6 @@
 // ============================================================
 // V5.0 · 安全合规中心（page-safety-center）
-// Tab-1「HAZOP」（V5-1，本文件实现）；Tab-2「变更管理」（V5-2 后续补，见 SAFETY_TAB_2 接入点）
+// Tab-1「HAZOP」（V5-1）；Tab-2「变更管理(MOC)」（V5-2 已实现，见 renderMocInto()）——两标签页均已落地
 // 依赖: app.js 全局工具（t / escapeHtml / icon / showToast / requestCapabilityToken / showModal / closeModal / gwEmpty / getPageContentEl）
 // ============================================================
 

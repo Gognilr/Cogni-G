@@ -2161,7 +2161,7 @@ function _renderRevConstraintList() {
     html += '<div style="display:flex;align-items:center;gap:10px;padding:5px 10px;background:var(--bg-secondary);border-radius:6px;font-size:calc(12px * var(--font-scale))">' +
       '<span style="color:var(--text-primary);flex:1">' + _mlFieldLabel(key) + '</span>' +
       '<span style="color:var(--text-secondary)">' + t('范围：') + c.min + ' ~ ' + c.max + '</span>' +
-      '<button onclick="window._mlRevConstrRemove(' + JSON.stringify(key) + ')" style="background:none;border:none;cursor:pointer;color:var(--text-muted);padding:0 4px">✕</button>' +
+      '<button onclick="window._mlRevConstrRemove(\'' + gwOnArg(key) + '\')" style="background:none;border:none;cursor:pointer;color:var(--text-muted);padding:0 4px">✕</button>' +
     '</div>';
   });
   el.innerHTML = html;

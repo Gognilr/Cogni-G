@@ -225,12 +225,88 @@ export function evaluateComputeExpr(
     // 若含 null，整体无法计算
     if (e.includes('null')) return null;
 
-    // 安全求值：只允许数字、运算符、括号、小数点
+    // 安全求值：只允许数字、运算符、括号、小数点（快速前置拒绝）
     if (!/^[\d\s+\-*/().e]+$/i.test(e)) return null;
 
-    // eslint-disable-next-line no-eval
-    const result = eval(e) as number;
-    return isFinite(result) ? result : null;
+    // P2-4：改用自研递归下降算术解析器替代 eval——仅支持数字/科学计数、四则、括号、
+    //   一元正负号。彻底移除动态执行面（无 eval/Function），消除安全审计红旗。
+    const tokens = tokenizeArithmetic(e);
+    if (!tokens) return null;
+    const result = evalArithmeticTokens(tokens);
+    return result !== null && isFinite(result) ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+/** P2-4：把已通过白名单的算术串切成 token（数字/科学计数 或 单字符运算符/括号）。非法字符 → null。 */
+function tokenizeArithmetic(e: string): string[] | null {
+  const tokens: string[] = [];
+  let i = 0;
+  const n = e.length;
+  while (i < n) {
+    const c = e[i];
+    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') { i++; continue; }
+    if (c === '(' || c === ')' || c === '+' || c === '-' || c === '*' || c === '/') {
+      tokens.push(c); i++; continue;
+    }
+    const m = /^[0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?/.exec(e.slice(i));
+    if (m && m[0]) { tokens.push(m[0]); i += m[0].length; continue; }
+    return null; // 未知字符
+  }
+  return tokens;
+}
+
+/**
+ * P2-4：递归下降求值。文法（标准优先级 + 一元号）：
+ *   expr   := term (('+'|'-') term)*
+ *   term   := factor (('*'|'/') factor)*
+ *   factor := ('+'|'-') factor | number | '(' expr ')'
+ * 括号不匹配 / 多余 token / 非有限值 → null（调用方降级，不臆造）。
+ */
+function evalArithmeticTokens(tokens: string[]): number | null {
+  let pos = 0;
+  const peek = (): string | undefined => tokens[pos];
+  const parseExpr = (): number => {
+    let v = parseTerm();
+    while (peek() === '+' || peek() === '-') {
+      const op = tokens[pos++];
+      const r = parseTerm();
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  };
+  const parseTerm = (): number => {
+    let v = parseFactor();
+    while (peek() === '*' || peek() === '/') {
+      const op = tokens[pos++];
+      const r = parseFactor();
+      v = op === '*' ? v * r : v / r;
+    }
+    return v;
+  };
+  const parseFactor = (): number => {
+    const t = peek();
+    if (t === '+' || t === '-') { pos++; const v = parseFactor(); return t === '-' ? -v : v; }
+    if (t === '(') {
+      pos++;
+      const v = parseExpr();
+      if (tokens[pos] !== ')') throw new Error('括号不匹配');
+      pos++;
+      return v;
+    }
+    if (t !== undefined && /^[0-9.]/.test(t)) {
+      pos++;
+      const num = Number(t);
+      if (!isFinite(num)) throw new Error('非法数字');
+      return num;
+    }
+    throw new Error('意外 token');
+  };
+  try {
+    const v = parseExpr();
+    if (pos !== tokens.length) return null; // 有多余未消费 token
+    return isFinite(v) ? v : null;
   } catch {
     return null;
   }
