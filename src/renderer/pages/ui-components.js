@@ -786,6 +786,111 @@
   }
   window.gwOnArg = gwOnArg;
 
+  /* ══════════════════════════════════════════════════════════════════════════
+   * P1-4 事件委托基建（data-action）
+   *
+   * 目标：让事件属性里**不再出现任何 JS**，只剩数据，从而可摘掉 CSP 的
+   * `script-src 'unsafe-inline'`。与 gwOnArg 的区别是根本性的：
+   *   gwOnArg  —— 把值安全地塞进内联 JS 字符串（路修得稳，但路本身要拆）
+   *   gwAction —— 属性里只有 handler 名 + JSON 参数，浏览器不把它当代码编译
+   * 因此 gwAction 不需要 gwOnArg 的双层转义：值只经 HTML 属性一层解码，再 JSON.parse。
+   *
+   * 用法：
+   *   渲染：'<button ' + gwAction('econ.openDrawer', row.id, row.code) + '>…</button>'
+   *   注册：gwRegisterActions({ 'econ.openDrawer': function (id, code, el, ev) { … } })
+   *   非 click 事件：gwAction.on('change', 'econ.switchScene', code)
+   * handler 形参 = 渲染时传入的参数，其后追加 (element, event)。
+   * ══════════════════════════════════════════════════════════════════════════ */
+
+  var _actionRegistry = Object.create(null);
+
+  /** 注册 action handler；重名直接抛错（静默覆盖会造成极难查的串页 bug）。 */
+  function gwRegisterActions(map) {
+    if (!map || typeof map !== 'object') throw new Error('gwRegisterActions：需要一个 {name: fn} 映射');
+    for (var name in map) {
+      if (!Object.prototype.hasOwnProperty.call(map, name)) continue;
+      if (typeof map[name] !== 'function') throw new Error('gwRegisterActions：' + name + ' 不是函数');
+      if (_actionRegistry[name]) throw new Error('gwRegisterActions：action 重名 ' + name + '（禁止静默覆盖）');
+      _actionRegistry[name] = map[name];
+    }
+  }
+
+  /** 仅用于 data-* 属性值：单层 HTML 属性转义即可（值不会被当 JS 编译）。 */
+  function _attr(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function _buildAction(eventType, name, args) {
+    _ensureListener(eventType);   // 惰性安装：只为真正用到的事件类型付出监听成本
+    var out = 'data-action="' + _attr(name) + '"';
+    if (eventType && eventType !== 'click') out += ' data-action-event="' + _attr(eventType) + '"';
+    if (args.length) out += ' data-action-args="' + _attr(JSON.stringify(args)) + '"';
+    return out;
+  }
+
+  /** gwAction(name, ...args) → 绑定到 click 的属性串。 */
+  function gwAction(name) {
+    return _buildAction('click', name, Array.prototype.slice.call(arguments, 1));
+  }
+  /** gwAction.on(eventType, name, ...args) → 绑定到指定事件的属性串。 */
+  gwAction.on = function (eventType, name) {
+    return _buildAction(eventType, name, Array.prototype.slice.call(arguments, 2));
+  };
+
+  /**
+   * 不冒泡的事件必须用**捕获阶段**委托（捕获阶段仍会从 document 向下经过目标，
+   * 故非冒泡事件也能在 document 上截到）。漏登记会导致该类 action 永不触发。
+   */
+  var _NON_BUBBLING = { blur: 1, focus: 1, mouseenter: 1, mouseleave: 1 };
+
+  /**
+   * 惰性安装监听：只为渲染时真正用到的事件类型付出代价。
+   * 若把 mouseover/mouseout 之类高频事件常驻监听，每次鼠标移动都要跑一次 closest()，
+   * 在大页面（如 process-graph）上是可观察的开销。gwAction 在**渲染期**调用，
+   * 早于节点插入与用户交互，故此时安装不会漏事件。
+   */
+  var _installed = Object.create(null);
+  function _ensureListener(type) {
+    if (!type || _installed[type] || typeof document === 'undefined') return;
+    _installed[type] = true;
+    document.addEventListener(type, function (ev) { _dispatch(type, ev); }, !!_NON_BUBBLING[type]);
+  }
+
+  function _dispatch(eventType, ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+    if (!el) return;
+    var bound = el.getAttribute('data-action-event') || 'click';
+    if (bound !== eventType) return;
+    var name = el.getAttribute('data-action');
+    var fn = _actionRegistry[name];
+    if (!fn) {
+      // 未注册即 loud 报错：静默失效会让按钮"点了没反应"，比抛错难查得多。
+      console.error('[gwAction] 未注册的 action：' + name + '（渲染处写了 data-action，但没 gwRegisterActions）');
+      return;
+    }
+    var args = [];
+    var raw = el.getAttribute('data-action-args');
+    if (raw) {
+      try {
+        args = JSON.parse(raw);
+        if (!Array.isArray(args)) args = [args];
+      } catch (e) {
+        console.error('[gwAction] ' + name + ' 的 data-action-args 不是合法 JSON：' + raw, e);
+        return;
+      }
+    }
+    fn.apply(el, args.concat([el, ev]));
+  }
+
+  _ensureListener('click');   // click 占渲染点九成以上，直接装上
+
+  window.gwAction = gwAction;
+  window.gwRegisterActions = gwRegisterActions;
+  window._gwActionRegistry = _actionRegistry;      // 仅供测试断言注册表状态
+  window._gwActionNonBubbling = _NON_BUBBLING;     // 仅供测试核对非冒泡事件登记
+
   /**
    * gwApiErr(res, fallback) → string
    * 从 IPC 返回体中提取错误消息；等价于 _doeErr / _hzErr / _scaleupErr。

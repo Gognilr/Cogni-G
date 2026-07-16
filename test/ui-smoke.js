@@ -112,6 +112,62 @@ async function handleAdminGate(win) {
   return true;
 }
 
+/**
+ * P1-4 事件委托基建：真实浏览器内的派发校验。
+ *
+ * 静态契约（test/v57-p14-action-delegation.js）只能证明「渲染的 action 都有注册」，
+ * 证明不了「点下去 handler 真的被调用、参数真的还原」。委托层是全渲染层迁移的地基，
+ * 地基必须在真 Chromium 里点一次。attention-center 不在侧栏、常规 sweep 扫不到，
+ * 故此处用注入节点直接验基建本身。
+ */
+async function runP14DelegationChecks(win) {
+  currentLabel = 'p14/delegation';
+  await forceCloseModals(win);
+
+  const ready = await win.evaluate(() =>
+    typeof window.gwAction === 'function' && typeof window.gwRegisterActions === 'function'
+  );
+  if (!ready) { await fail(win, 'p14-infra-missing', 'gwAction/gwRegisterActions 未暴露到 window'); return; }
+
+  // 注册一个只用于冒烟的 action，渲染 → 真实点击 → 断言参数还原。
+  const result = await win.evaluate(() => {
+    return new Promise((resolve) => {
+      try {
+        window.__p14Got = null;
+        window.gwRegisterActions({
+          '__smoke.probe': function (id, name, el, ev) {
+            window.__p14Got = { id: id, name: name, hasEl: !!el, hasEv: !!ev, idType: typeof id };
+          },
+        });
+        var host = document.createElement('div');
+        // 特意用含引号/尖括号的脏值，验证属性转义与 JSON 还原不被击穿
+        host.innerHTML = '<button id="__p14Btn" ' + window.gwAction('__smoke.probe', 42, 'a"b<c\'d&e') + '>probe</button>';
+        document.body.appendChild(host);
+        var btn = document.getElementById('__p14Btn');
+        var attr = btn.getAttribute('data-action');
+        btn.click();
+        setTimeout(function () {
+          var got = window.__p14Got;
+          host.remove();
+          resolve({ attr: attr, got: got });
+        }, 50);
+      } catch (e) { resolve({ error: String(e && e.message || e) }); }
+    });
+  });
+
+  if (result.error) { await fail(win, 'p14-probe-threw', '委托探针异常：' + result.error); return; }
+  if (result.attr !== '__smoke.probe') { await fail(win, 'p14-attr-wrong', 'data-action 属性未正确渲染：' + result.attr); return; }
+  if (!result.got) { await fail(win, 'p14-not-dispatched', '真实点击未触发委托 handler（基建在真实浏览器中不工作）'); return; }
+  if (result.got.id !== 42 || result.got.idType !== 'number') {
+    await fail(win, 'p14-arg-type', '数字参数未保真：' + JSON.stringify(result.got)); return;
+  }
+  if (result.got.name !== 'a"b<c\'d&e') {
+    await fail(win, 'p14-arg-escape', '含引号/尖括号的参数未原样还原：' + JSON.stringify(result.got)); return;
+  }
+  if (!result.got.hasEl || !result.got.hasEv) { await fail(win, 'p14-el-ev', 'handler 未收到 (element, event) 尾参'); return; }
+  logOk('P1-4 事件委托：真实点击派发 + 参数保真（数字/脏字符串）+ (el,ev) 尾参');
+}
+
 /** V5.1 发布级路径：G2 快速核算入口与 H3 许可证页/受限页守卫。 */
 async function runV51ReleaseChecks(win) {
   // 登录后的欢迎/引导弹窗可能仍在 top-layer，先沿用常规 sweep 的清场语义。
@@ -498,6 +554,7 @@ async function main() {
   }
 
   await runV51ReleaseChecks(win);
+  await runP14DelegationChecks(win);
   await runV52AuthorizationChecks(win);
   await runV52S2DomChecks(win);
   await runV52S1FirstInstallChecks(win);

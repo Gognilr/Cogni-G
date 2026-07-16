@@ -53,14 +53,14 @@ window.openAttentionPopup = async function(evt) {
     }
   }
   var footer =
-    '<button class="btn btn-outline" onclick="closeModal()">' + escapeHtml(t('关闭')) + '</button>' +
-    '<button class="btn btn-primary" onclick="closeModal();switchPage(\'page-attention-center\')">' + escapeHtml(t('打开汇聚中心')) + '</button>';
+    '<button class="btn btn-outline" ' + gwAction('attn.closeModal') + '>' + escapeHtml(t('关闭')) + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('attn.openCenter') + '>' + escapeHtml(t('打开汇聚中心')) + '</button>';
   showModal(t('分析发现汇聚'), body, footer, false);
 };
 
 function _attnPopupRowHtml(f) {
   var sev = _ATTN_SEV[f.severity] || _ATTN_SEV.medium;
-  return '<div class="attn-popup-row" onclick="closeModal();_attnGoto(' + parseInt(String(f.taskId), 10) + ')">' +
+  return '<div class="attn-popup-row" ' + gwAction('attn.popupGoto', parseInt(String(f.taskId), 10)) + '>' +
     '<span class="gw-tag ' + escapeHtml(sev.tag) + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
     '<div class="attn-popup-main">' +
       '<div class="attn-popup-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
@@ -101,7 +101,7 @@ async function _renderAttentionList() {
     function chip(val, label, n) {
       var on = _attnFilter.severity === val;
       return '<button class="btn ' + (on ? 'btn-primary' : 'btn-outline') + ' btn-sm" ' +
-        'onclick="_attnSetSeverity(\'' + gwOnArg(val) + '\')">' + escapeHtml(t(label)) +
+        gwAction('attn.setSeverity', val) + '>' + escapeHtml(t(label)) +
         (n != null ? ' <span class="num">' + n + '</span>' : '') + '</button>';
     }
     var filters = [
@@ -111,10 +111,10 @@ async function _renderAttentionList() {
       chip('medium', '待决策', counts.medium),
     ];
     var actions = [
-      '<button class="btn btn-primary btn-sm" onclick="_attnBulkHandleCurrent()">' + escapeHtml(t('一键确认当前筛选')) + '</button>',
+      '<button class="btn btn-primary btn-sm" ' + gwAction('attn.bulkHandle') + '>' + escapeHtml(t('一键确认当前筛选')) + '</button>',
       '<label class="attn-muted-toggle" title="' + escapeHtml(t('显示已静默的发现')) + '">' +
         '<input type="checkbox"' + (_attnFilter.showMuted ? ' checked' : '') +
-        ' onchange="_attnFilter.showMuted=this.checked;_renderAttentionList()"> ' +
+        ' ' + gwAction.on('change', 'attn.toggleMuted') + '> ' +
         escapeHtml(t('显示静默')) + (counts.muted ? ' (' + escapeHtml(String(counts.muted)) + ')' : '') + '</label>',
     ];
     host2.innerHTML = gwToolbar({
@@ -136,7 +136,7 @@ async function _renderAttentionList() {
       icon: 'check-circle',
       title: t('当前无待办发现'),
       desc: t('物理拦截、验证存疑与待决策建议都会汇聚到这里。跑一个分析任务后，发现会在此出现。'),
-      action: '<button class="btn btn-primary" onclick="switchPage(\'page-task-center\')">' + escapeHtml(t('前往任务中心')) + '</button>',
+      action: '<button class="btn btn-primary" ' + gwAction('attn.gotoTaskCenter') + '>' + escapeHtml(t('前往任务中心')) + '</button>',
     });
     return;
   }
@@ -150,7 +150,7 @@ function _attnRowHtml(f) {
   var muted = f.ackState === 'muted';
   var acked = f.ackState === 'acknowledged';
   var claimed = f.ackState === 'claimed';
-  var key = escapeHtml(f.findingKey);
+  var key = f.findingKey;
 
   // 状态标记（认领人 / 已确认 / 已静默）——多通道：文字 + 形
   var stateBadge = '';
@@ -160,18 +160,18 @@ function _attnRowHtml(f) {
 
   // 动作按钮（克制的色调按钮；一键前往为主操作）
   var btns = [];
-  btns.push('<button class="btn btn-outline btn-sm" onclick="_attnGoto(' + Number.parseInt(String(f.taskId), 10) + ')">' + escapeHtml(t('前往决策')) + '</button>');
+  btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.goto', Number.parseInt(String(f.taskId), 10)) + '>' + escapeHtml(t('前往决策')) + '</button>');
   if (muted || acked) {
-    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>');
+    btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.setAck', key, 'open') + '>' + escapeHtml(t('恢复')) + '</button>');
   } else {
-    if (!claimed) btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'claimed\')">' + escapeHtml(t('认领')) + '</button>');
-    btns.push('<button class="btn btn-success btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>');
-    btns.push('<button class="btn btn-outline btn-sm" onclick="_attnSetAck(\'' + gwOnArg(key) + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
+    if (!claimed) btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.setAck', key, 'claimed') + '>' + escapeHtml(t('认领')) + '</button>');
+    btns.push('<button class="btn btn-success btn-sm" ' + gwAction('attn.setAck', key, 'acknowledged') + '>' + escapeHtml(t('确认')) + '</button>');
+    btns.push('<button class="btn btn-outline btn-sm" ' + gwAction('attn.setAck', key, 'muted') + '>' + escapeHtml(t('静默')) + '</button>');
   }
 
   return '<div class="attn-row attn-sev-' + escapeHtml(f.severity) + (muted || acked ? ' is-resolved' : '') + '">' +
     '<span class="gw-tag ' + escapeHtml(sev.tag) + ' attn-sev-tag">' + icon(sev.icon, { size: 12 }) + escapeHtml(t(sev.label)) + '</span>' +
-    '<div class="attn-main" style="cursor:pointer" title="' + escapeHtml(t('查看详情')) + '" onclick="event.stopPropagation();_attnOpenDrawer(\'' + gwOnArg(key) + '\')">' +
+    '<div class="attn-main" style="cursor:pointer" title="' + escapeHtml(t('查看详情')) + '" ' + gwAction('attn.openDrawer', key) + '>' +
       '<div class="attn-title txt-1line">' + escapeHtml(t(f.title)) + '</div>' +
       '<div class="attn-sub txt-1line"><span class="mono">' + escapeHtml(f.taskCode || '') + '</span> · ' +
         escapeHtml(f.taskName || '') + (f.detail ? ' · ' + escapeHtml(f.detail) : '') + '</div>' +
@@ -197,11 +197,11 @@ function _attnOpenDrawer(findingKey) {
       (f.ackUserName ? '<dt>' + escapeHtml(t('认领人')) + '</dt><dd>' + escapeHtml(f.ackUserName) + '</dd>' : '') +
     '</dl>';
   var actions =
-    '<button class="btn btn-outline" onclick="_attnGoto(' + Number.parseInt(String(f.taskId), 10) + ')">' + escapeHtml(t('前往决策')) + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('attn.goto', Number.parseInt(String(f.taskId), 10)) + '>' + escapeHtml(t('前往决策')) + '</button>' +
     (f.ackState === 'muted' || f.ackState === 'acknowledged'
-      ? '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'open\')">' + escapeHtml(t('恢复')) + '</button>'
-      : '<button class="btn btn-success" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'acknowledged\')">' + escapeHtml(t('确认')) + '</button>' +
-        '<button class="btn btn-outline" onclick="_attnDrawerAck(\'' + gwOnArg(findingKey) + '\',\'muted\')">' + escapeHtml(t('静默')) + '</button>');
+      ? '<button class="btn btn-outline" ' + gwAction('attn.drawerAck', findingKey, 'open') + '>' + escapeHtml(t('恢复')) + '</button>'
+      : '<button class="btn btn-success" ' + gwAction('attn.drawerAck', findingKey, 'acknowledged') + '>' + escapeHtml(t('确认')) + '</button>' +
+        '<button class="btn btn-outline" ' + gwAction('attn.drawerAck', findingKey, 'muted') + '>' + escapeHtml(t('静默')) + '</button>');
   window._attnDrawerHandle = window.gwDrawer({ title: t('发现详情'), subtitle: t('任务派生 · 静态快照'), icon: sev.icon, body: body, actions: actions, width: '440px' });
 }
 
@@ -249,3 +249,18 @@ async function _attnSetAck(findingKey, state) {
   await _renderAttentionList();
   if (window.refreshAttentionBadge) window.refreshAttentionBadge();
 }
+
+// P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
+gwRegisterActions({
+  'attn.closeModal': function () { closeModal(); },
+  'attn.openCenter': function () { closeModal(); switchPage('page-attention-center'); },
+  'attn.popupGoto': function (taskId) { closeModal(); _attnGoto(taskId); },
+  'attn.setSeverity': function (val) { _attnSetSeverity(val); },
+  'attn.bulkHandle': function () { _attnBulkHandleCurrent(); },
+  'attn.toggleMuted': function (el) { _attnFilter.showMuted = el.checked; _renderAttentionList(); },
+  'attn.gotoTaskCenter': function () { switchPage('page-task-center'); },
+  'attn.goto': function (taskId) { _attnGoto(taskId); },
+  'attn.setAck': function (findingKey, state) { _attnSetAck(findingKey, state); },
+  'attn.openDrawer': function (findingKey, el, ev) { if (ev) ev.stopPropagation(); _attnOpenDrawer(findingKey); },
+  'attn.drawerAck': function (findingKey, state) { _attnDrawerAck(findingKey, state); },
+});
