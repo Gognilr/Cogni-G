@@ -1,0 +1,23 @@
+{
+  "description": "真正空 catch（无语句无注释）按文件基线，只降不升。清理存量后用 --update 重写。",
+  "total": 87,
+  "counts": {
+    "src\\main\\logger.ts": 3,
+    "src\\renderer\\app.js": 22,
+    "src\\renderer\\pages\\onboarding-wizard.js": 2,
+    "src\\renderer\\pages\\page-attention-center.js": 1,
+    "src\\renderer\\pages\\page-audit-center.js": 3,
+    "src\\renderer\\pages\\page-decision-center.js": 8,
+    "src\\renderer\\pages\\page-doe-center.js": 4,
+    "src\\renderer\\pages\\page-ml-monitor.js": 3,
+    "src\\renderer\\pages\\page-process-graph.js": 13,
+    "src\\renderer\\pages\\page-rules-center.js": 5,
+    "src\\renderer\\pages\\page-safety-center.js": 2,
+    "src\\renderer\\pages\\page-scaleup-center.js": 3,
+    "src\\renderer\\pages\\page-task-center.js": 6,
+    "src\\renderer\\pages\\page-task-data-editor.js": 5,
+    "src\\renderer\\pages\\ui-components.js": 2,
+    "src\\services\\rule-engine-service.ts": 1,
+    "src\\services\\v2-protocol-adapter.ts": 4
+  }
+}

@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-07-15T23:16:43.363Z
-- 命名空间：70　preload 方法：604　handler：601　ML 端点：30
+- 生成时间：2026-07-16T07:38:25.759Z
+- 命名空间：70　preload 方法：605　handler：602　ML 端点：30
 
 ## 一、IPC 通道（window.api）
 
@@ -240,6 +240,7 @@
 | `econ.listCarbonFactors` | `econ:listCarbonFactors` | — | ipc_result |
 | `econ.listFieldLinks` | `econ:listFieldLinks` | — | ipc_result |
 | `econ.listItems` | `econ:listItems` | `itemType?` | ipc_result |
+| `econ.listLegacyFieldLinks` | `econ:listLegacyFieldLinks` | — | ipc_result |
 | `econ.listPrices` | `econ:listPrices` | `bookId` | ipc_result |
 | `econ.listSnapshots` | `econ:listSnapshots` | `taskId`, `limit?` | ipc_result |
 | `econ.marginalImpact` | `econ:marginalImpact` | `recommendationId` | ipc_result |

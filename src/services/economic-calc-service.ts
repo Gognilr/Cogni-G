@@ -277,6 +277,12 @@ export class EconomicCalcService {
             unitPrice = 0;
           } else {
             qty = converted;
+            // GX-12：历史绑定（pricing_eligibility 非 direct/approved_conversion）绕过「已审核换算」
+            //   资格门自动跨单位计价——换算本身同族线性风险低，但绑定语义（该字段是否确为计价数量）
+            //   未经复核。此前静默通过，现每次实际折算时 loud 点名，令绕过可感知（详见 listLegacyFieldLinks）。
+            if (legacyBinding) {
+              warnings.push(`“${fieldLabel}”经历史绑定自动跨单位折算计价（${fieldUnit}→${priceUnit}），该绑定未标记「已审核换算」资格，请在工艺组态中心复核其确为计价数量`);
+            }
           }
         }
       }
@@ -442,6 +448,36 @@ export class EconomicCalcService {
     }
 
     return result;
+  }
+
+  /**
+   * GX-12：列出所有「历史绑定」经济字段绑定行——pricing_eligibility 非 direct/approved_conversion
+   * （多为旧工艺包直写、默认 'blocked'）。这些行在跨单位计价时会绕过「已审核换算」资格门自动折算，
+   * 供管理员在工艺组态中心批量复核其绑定语义是否成立。只读，不改任何数据。
+   */
+  listLegacyFieldLinks(): Array<{ field_code: string; field_name: string | null; item_code: string; item_name: string; link_role: string; pricing_eligibility: string; field_unit: string | null; price_unit: string | null }> {
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT l.field_code, l.item_code, l.link_role,
+             COALESCE(l.pricing_eligibility, 'blocked') AS pricing_eligibility,
+             i.name AS item_name, i.default_unit,
+             fd.field_name, fd.unit AS field_unit
+        FROM econ_field_links l
+        JOIN econ_items i ON i.item_code = l.item_code
+        LEFT JOIN field_dictionary fd ON fd.field_code = l.field_code
+       WHERE COALESCE(l.pricing_eligibility, 'blocked') NOT IN ('direct', 'approved_conversion')
+       ORDER BY l.field_code
+    `).all() as Array<{ field_code: string; item_code: string; link_role: string; pricing_eligibility: string; item_name: string; default_unit: string | null; field_name: string | null; field_unit: string | null }>;
+    return rows.map((r) => ({
+      field_code: r.field_code,
+      field_name: r.field_name,
+      item_code: r.item_code,
+      item_name: r.item_name,
+      link_role: r.link_role,
+      pricing_eligibility: r.pricing_eligibility,
+      field_unit: r.field_unit,
+      price_unit: r.default_unit,
+    }));
   }
 
   readTaskNumericValues(taskId: number): Record<string, number> {

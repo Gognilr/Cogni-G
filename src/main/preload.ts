@@ -546,6 +546,7 @@ contextBridge.exposeInMainWorld('api', {
     upsertItem:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertItem', params, token),
     deleteItem:      (itemCode: string, token?: string)         => ipcRenderer.invoke('econ:deleteItem', itemCode, token),
     listBooks:       ()                                         => ipcRenderer.invoke('econ:listBooks'),
+    listLegacyFieldLinks: ()                                    => ipcRenderer.invoke('econ:listLegacyFieldLinks'),
     upsertBook:      (params: unknown, token?: string)          => ipcRenderer.invoke('econ:upsertBook', params, token),
     activateBook:    (bookId: number, token?: string)           => ipcRenderer.invoke('econ:activateBook', bookId, token),
     deleteBook:      (bookId: number, token?: string)           => ipcRenderer.invoke('econ:deleteBook', bookId, token),

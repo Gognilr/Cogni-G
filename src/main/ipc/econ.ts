@@ -322,6 +322,15 @@ export function registerEconHandlers(ctx: IpcContext): void {
     }
   });
 
+  /** GX-12：列出绕过「已审核换算」资格门的历史绑定，供管理员批量复核（只读）。 */
+  ipcMain.handle('econ:listLegacyFieldLinks', () => {
+    try {
+      return ipcOk(economicCalcService.listLegacyFieldLinks());
+    } catch (e) {
+      return ipcErr('LIST_FAILED', (e as Error).message);
+    }
+  });
+
   /** A3：新建/更新账套（需 econ.edit）。is_active 由 activateBook 专管，此处不改。 */
   ipcMain.handle('econ:upsertBook', (_event, params: unknown, token?: string) => {
     const authErr = requireEconToken(token);

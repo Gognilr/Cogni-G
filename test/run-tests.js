@@ -11489,6 +11489,26 @@ app.whenReady().then(async () => {
           assert(res.warnings.some(w => String(w).indexOf('草稿估算') >= 0 || String(w).indexOf('输入不完整') >= 0), 'GX-4：应载明草稿/不完整警示');
         });
       }
+
+      // ── SGX-8 GX-12：历史绑定（pricing_eligibility=blocked）跨单位自动计价时 loud 点名 + 可列出 ──
+      await t('SGX-8 GX-12：legacy 绑定跨单位折算计价 → warnings 点名 + listLegacyFieldLinks 列出', () => {
+        const book = zdb.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES (?, 'CNY', 0)").run('SGX8L账套_' + gxStamp).lastInsertRowid;
+        zdb.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)').run('sgx12_raw', 'raw', 'SGX12原料', 't');
+        zdb.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)').run(book, 'sgx12_raw', 1000, 't');
+        // 历史直写绑定：显式 pricing_eligibility='blocked'（非 direct/approved_conversion）→ legacy
+        zdb.prepare("INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role, pricing_eligibility) VALUES (?,?,?,'blocked')").run('sgx12_raw_kg', 'sgx12_raw', 'consume');
+        graphRepo.upsertField({ field_code: 'sgx12_raw_kg', field_name: 'SGX12原料量', field_category: 'raw_material', unit: 'kg' });
+        const tk = taskRepo.createTask({ task_name: 'SGX12legacy', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX', target_summary: 'gx12' });
+        const rm = zdb.prepare('INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name) VALUES (?,?,?)').run(tk.id, 'sgx12_rm', 'SGX12原料');
+        zdb.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number) VALUES (?,?,?,?,?)').run(tk.id, rm.lastInsertRowid, 'sgx12_raw_kg', 'SGX12原料量', 500);
+        const res = econCalcGX.calcForTask(tk.id, Number(book));
+        const line = res.raw_lines.find(l => l.field_code === 'sgx12_raw_kg');
+        assertNotNull(line, '历史绑定行仍参与核算');
+        assert(Math.abs(line.cost - 500) < 1e-6, '500kg=0.5t×1000=500（跨单位自动折算）');
+        assert(res.warnings.some(w => String(w).indexOf('历史绑定') >= 0), 'GX-12：应 loud 点名历史绑定跨单位自动计价');
+        const legacy = econCalcGX.listLegacyFieldLinks();
+        assert(legacy.some(x => x.field_code === 'sgx12_raw_kg' && x.pricing_eligibility === 'blocked'), 'GX-12：listLegacyFieldLinks 应列出该 blocked 绑定供复核');
+      });
     }
   }
 
