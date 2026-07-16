@@ -107,14 +107,45 @@ it('P14-4 gwAction 参数禁止再套 gwOnArg（双重转义会把值改坏）',
   assert.strictEqual(bad.length, 0, 'gwAction 内误用 gwOnArg：' + bad.join('、') + '（gwAction 已自带属性转义）');
 });
 
-it('P14-5 gwAction.on 用到的事件类型，委托层必须已监听', () => {
+it('P14-5 用到的非冒泡事件必须登记进 _NON_BUBBLING（否则该 action 永不触发且静默）', () => {
+  // 委托层按需惰性安装监听，故不必预先列出全部类型；真正的陷阱是**非冒泡**事件
+  // 被当成冒泡装在 document 上 —— 永远收不到，且不报错。
+  const KNOWN_NON_BUBBLING = ['blur', 'focus', 'mouseenter', 'mouseleave', 'load', 'error', 'abort'];
   const ui = fs.readFileSync(path.join(RENDERER, 'pages', 'ui-components.js'), 'utf8');
-  const bubbling = (ui.match(/_BUBBLING\s*=\s*\[([^\]]*)\]/) || [, ''])[1];
-  const capturing = (ui.match(/_CAPTURING\s*=\s*\[([^\]]*)\]/) || [, ''])[1];
-  const listened = new Set((bubbling + ',' + capturing).match(/'([^']+)'/g)?.map(s => s.replace(/'/g, '')) || []);
-  const unlistened = [...usedEvents].filter(e => !listened.has(e));
-  assert.strictEqual(unlistened.length, 0,
-    '以下事件被 gwAction.on 使用但委托层未监听：' + unlistened.join('、'));
+  const block = (ui.match(/_NON_BUBBLING\s*=\s*\{([^}]*)\}/) || [, ''])[1];
+  const declared = new Set((block.match(/(\w+)\s*:/g) || []).map(s => s.replace(/\s*:/, '')));
+  const missing = [...usedEvents].filter(e => KNOWN_NON_BUBBLING.includes(e) && !declared.has(e));
+  assert.strictEqual(missing.length, 0,
+    '以下非冒泡事件被 gwAction.on 使用，但未登记进 _NON_BUBBLING（会静默失效）：' + missing.join('、'));
+});
+
+it('P14-7 用 on* 属性做选择器的地方，其目标必须仍是内联处理器（否则静默失效）', () => {
+  // 迁移地雷：`querySelector('[onclick="fn()"]')` 这类选择器与内联属性强耦合。
+  // 一旦把 fn 迁成 data-action，选择器匹配不到任何节点、静默返回 null——
+  // tsc / census / action 名核对全都抓不到，只有用户点了才发现按钮状态不更新。
+  const scanDirs = [RENDERER, path.join(ROOT, 'test')];
+  const targets = [];
+  for (const dir of scanDirs) {
+    for (const f of listJs(dir)) {
+      const src = fs.readFileSync(f, 'utf8');
+      const re = /querySelector(?:All)?\s*\(\s*['"]\[(on[a-z]+)[\^*$~|]?=\s*\\?["']([^"'\\(]+)/g;
+      let m;
+      while ((m = re.exec(src))) targets.push({ file: rel(f), event: m[1], name: m[2] });
+    }
+  }
+  // 目标函数名是否仍出现在某处**真实的**内联属性里。
+  // 关键：语料必须先剔掉 querySelector 调用本身——选择器字符串 '[onclick="fn()"]' 自己就长得
+  // 像内联属性，不剔会让本断言匹配到自己而恒绿（本守卫第一版就栽在这里，变异检验抓出）。
+  const allRenderer = listJs(RENDERER)
+    .map(f => fs.readFileSync(f, 'utf8').replace(/querySelector(?:All)?\s*\([^)]*\)/g, ''))
+    .join('\n');
+  const orphaned = targets.filter(t => {
+    const re = new RegExp(t.event + '\\s*=\\s*"[^"]*' + t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return !re.test(allRenderer);
+  });
+  assert.strictEqual(orphaned.length, 0,
+    '以下选择器指向已不存在的内联处理器（迁移遗留，会静默失效，应改为 [data-action="..."]）：\n'
+    + orphaned.map(t => `        · ${t.file}: [${t.event}=…${t.name}…]`).join('\n'));
 });
 
 it('P14-6 已迁移页面不得残留内联处理器（试点页 attention-center）', () => {

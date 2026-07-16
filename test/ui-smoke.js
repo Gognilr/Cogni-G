@@ -146,10 +146,24 @@ async function runP14DelegationChecks(win) {
         var btn = document.getElementById('__p14Btn');
         var attr = btn.getAttribute('data-action');
         btn.click();
+
+        // 非 click 事件走「惰性安装」分支：渲染期才装监听，这里验它真的装上了。
+        window.__p14Changed = null;
+        window.gwRegisterActions({
+          '__smoke.probeChange': function (tag, el) { window.__p14Changed = { tag: tag, checked: el.checked }; },
+        });
+        var host2 = document.createElement('div');
+        host2.innerHTML = '<input type="checkbox" id="__p14Chk" ' + window.gwAction.on('change', '__smoke.probeChange', 'muted') + '>';
+        document.body.appendChild(host2);
+        var chk = document.getElementById('__p14Chk');
+        chk.checked = true;
+        chk.dispatchEvent(new Event('change', { bubbles: true }));
+
         setTimeout(function () {
           var got = window.__p14Got;
-          host.remove();
-          resolve({ attr: attr, got: got });
+          var changed = window.__p14Changed;
+          host.remove(); host2.remove();
+          resolve({ attr: attr, got: got, changed: changed });
         }, 50);
       } catch (e) { resolve({ error: String(e && e.message || e) }); }
     });
@@ -165,7 +179,10 @@ async function runP14DelegationChecks(win) {
     await fail(win, 'p14-arg-escape', '含引号/尖括号的参数未原样还原：' + JSON.stringify(result.got)); return;
   }
   if (!result.got.hasEl || !result.got.hasEv) { await fail(win, 'p14-el-ev', 'handler 未收到 (element, event) 尾参'); return; }
-  logOk('P1-4 事件委托：真实点击派发 + 参数保真（数字/脏字符串）+ (el,ev) 尾参');
+  if (!result.changed || result.changed.tag !== 'muted' || result.changed.checked !== true) {
+    await fail(win, 'p14-lazy-listener', 'change 事件未派发：非 click 类型的惰性监听安装失效 — ' + JSON.stringify(result.changed)); return;
+  }
+  logOk('P1-4 事件委托：真实点击派发 + 参数保真（数字/脏字符串）+ (el,ev) 尾参 + change 惰性监听');
 }
 
 /** V5.1 发布级路径：G2 快速核算入口与 H3 许可证页/受限页守卫。 */
