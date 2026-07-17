@@ -37,7 +37,7 @@ function _dgProcessSelectorHtml() {
     }).join('');
   return '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-shrink:0">' +
     '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('工艺范围')) + '</span>' +
-    '<select class="form-input" style="height:28px;padding:2px 8px;font-size:calc(12px * var(--font-scale))" onchange="dgSetProcess(this.value)" title="' + escapeHtml(t('限定本中心各功能只处理所选工艺的字段（与任务中心图谱分工艺一致）')) + '">' + opts + '</select>' +
+    '<select class="form-input" style="height:28px;padding:2px 8px;font-size:calc(12px * var(--font-scale))" ' + gwAction.on('change', 'dg.setProcess') + ' title="' + escapeHtml(t('限定本中心各功能只处理所选工艺的字段（与任务中心图谱分工艺一致）')) + '">' + opts + '</select>' +
   '</span>';
 }
 window.dgSetProcess = function (pc) {
@@ -79,7 +79,7 @@ function _dgIntroCard(opts) {
     '</div>';
   };
   var btns = (opts.next || []).map(function(b) {
-    return '<button class="btn btn-outline btn-sm" data-dg-tab="' + escapeHtml(b.tab || '') + '" onclick="dgIntroGo(this)">' + escapeHtml(b.label) + '</button>';
+    return '<button class="btn btn-outline btn-sm" data-dg-tab="' + escapeHtml(b.tab || '') + '" ' + gwAction('dg.introGo') + '>' + escapeHtml(b.label) + '</button>';
   }).join(' ');
   return '<div class="data-panel" style="margin-bottom:12px;padding:12px 14px">' +
     row(t('这是什么'), opts.what) +
@@ -109,7 +109,7 @@ async function renderDataGateway() {
         _dgTabBtn('import', t('文件导入')) +
         _dgTabBtn('mapping', t('位号映射')) +
         _dgTabBtn('browse', t('数据浏览')) +
-        '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" onclick="dgToggleAdvanced()" title="' + t('展开/收起稳态样本、越限回放、化验报告、时滞配对等高级功能') + '">' + (_dgAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
+        '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('dg.toggleAdvanced') + ' title="' + t('展开/收起稳态样本、越限回放、化验报告、时滞配对等高级功能') + '">' + (_dgAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
         (_dgAdvancedMode ?
           _dgTabBtn('steady', t('稳态样本')) +
           _dgTabBtn('violation', t('越限回放')) +
@@ -126,7 +126,7 @@ async function renderDataGateway() {
 function _dgTabBtn(key, label) {
   var active = _dgActiveTab === key;
   // 与保密与审计中心一致：复用 .audit-tab / .active 样式（高亮 = var(--accent) 下划线 + 文字色）
-  return '<div class="audit-tab' + (active ? ' active' : '') + '" onclick="dgSwitchTab(\'' + gwOnArg(key) + '\')">' +
+  return '<div class="audit-tab' + (active ? ' active' : '') + '" ' + gwAction('dg.switchTab', key) + '>' +
     escapeHtml(label) + '</div>';
 }
 
@@ -213,7 +213,7 @@ async function _dgRenderImportTab() {
         escapeHtml(t('支持 CSV / Excel（.csv / .xlsx / .xls，DCS 历史站导出，单文件上限 50 万行）。下方为支持的两种表格结构，选择文件后系统会自动判断，导入前可手动改正。')) +
       '</div>' +
       _dgFormatHelpHtml() +
-      '<button class="gw-btn gw-btn-primary" onclick="dgPickFile()" style="padding:10px 28px;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('选择文件')) + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pickFile') + ' style="padding:10px 28px;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('选择文件')) + '</button>' +
     '</div>' +
     '<div id="dgPreviewArea"></div>' +
     '<div id="dgReportArea"></div>' +
@@ -275,7 +275,7 @@ function _dgRenderPreview() {
           '<select id="dgQualityCode" class="form-input" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select>' +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px"><input id="dgUnitsConfirmed" type="checkbox"> ' + escapeHtml(t('已核验源文件单位与受控映射一致')) + '</label>' +
-        '<button class="gw-btn gw-btn-primary" id="dgImportBtn" onclick="dgDoImport()">' + escapeHtml(t('开始导入')) + '</button>' +
+        '<button class="gw-btn gw-btn-primary" id="dgImportBtn" ' + gwAction('dg.doImport') + '>' + escapeHtml(t('开始导入')) + '</button>' +
       '</div>' +
       '<div class="table-wrapper" style="max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
         '<table class="gw-table w-full text-left"><thead class="sticky-head">' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table>' +
@@ -325,8 +325,8 @@ function _dgRenderReport(rep) {
         '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--warning,var(--color-legacy-d97706))">' +
           escapeHtml(t('未映射位号 {n} 个（行已暂存，不丢弃）', { n: rep.unmappedTags.length })) + '</div>' +
         '<div style="margin-top:4px">' + tags + (rep.unmappedTags.length > 30 ? ' …' : '') + '</div>' +
-        '<button class="gw-btn" style="margin-top:6px" onclick="dgSwitchTab(\'mapping\')">' + escapeHtml(t('去补录映射')) + '</button>' +
-        '<button class="gw-btn" style="margin-top:6px;margin-left:6px" onclick="dgReprocessUnmapped(' + escapeHtml(rep.batchId) + ')">' + escapeHtml(t('仅重跑映射（补录后）')) + '</button>' +
+        '<button class="gw-btn" style="margin-top:6px" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('去补录映射')) + '</button>' +
+        '<button class="gw-btn" style="margin-top:6px;margin-left:6px" ' + gwAction('dg.reprocessUnmapped', rep.batchId) + '>' + escapeHtml(t('仅重跑映射（补录后）')) + '</button>' +
       '</div>';
   }
   var badHtml = '';
@@ -388,9 +388,9 @@ async function _dgLoadBatches() {
       '<td class="mono" style="font-size:calc(11px * var(--font-scale))">' + escapeHtml((b.time_from || '-') + '<br>~ ' + (b.time_to || '-')).replace('&lt;br&gt;', '<br>') + '</td>' +
       '<td><span class="gw-tag ' + (b.status === 'processed' ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(b.status === 'processed' ? t('已识别稳态') : t('已导入')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
-        '<button class="gw-btn" onclick="dgGotoSteady(' + escapeHtml(b.batch_id) + ')">' + escapeHtml(t('识别稳态窗')) + '</button> ' +
-        (b.unmapped_count > 0 ? '<button class="gw-btn" onclick="dgReprocessUnmapped(' + escapeHtml(b.batch_id) + ')">' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
-        '<button class="gw-btn" onclick="dgDeleteBatch(' + escapeHtml(b.batch_id) + ')" style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn" ' + gwAction('dg.gotoSteady', b.batch_id) + '>' + escapeHtml(t('识别稳态窗')) + '</button> ' +
+        (b.unmapped_count > 0 ? '<button class="gw-btn" ' + gwAction('dg.reprocessUnmapped', b.batch_id) + '>' + escapeHtml(t('重跑映射')) + '</button> ' : '') +
+        '<button class="gw-btn" ' + gwAction('dg.deleteBatch', b.batch_id) + ' style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
@@ -457,15 +457,15 @@ async function _dgRenderMappingTab() {
       next: [{ label: t('去数据浏览'), tab: 'browse' }]
     }) +
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
-      '<input id="dgMapTag" class="gw-input" list="dgUnmappedTagList" placeholder="' + escapeHtml(unmappedTags.length ? t('选择/输入 DCS 位号（下拉为待映射位号）') : t('DCS 位号，如 TIC-1101.PV')) + '" style="width:240px" onfocus="this.select()" ' +
+      '<input id="dgMapTag" class="gw-input" list="dgUnmappedTagList" placeholder="' + escapeHtml(unmappedTags.length ? t('选择/输入 DCS 位号（下拉为待映射位号）') : t('DCS 位号，如 TIC-1101.PV')) + '" style="width:240px" ' + gwAction.on('focus', 'dg.selectText') + ' ' +
         'title="' + escapeHtml(t('与导入文件表头/位号列中的文字逐字一致（区分大小写与符号）；下拉列出已导入但未映射的位号')) + '">' + tagDataList +
-      '<select id="dgMapField" class="gw-select" style="width:280px" onchange="_dgLocateMappingRow(this.value)" title="' + escapeHtml(t('该位号入库后归属的字段字典编码')) + '">' + fieldOpts + '</select>' +
-      '<input id="dgMapScale" class="gw-input mono" placeholder="×1" style="width:80px" onfocus="this.select()" ' +
+      '<select id="dgMapField" class="gw-select" style="width:280px" ' + gwAction.on('change', 'dg.locateMappingRow') + ' title="' + escapeHtml(t('该位号入库后归属的字段字典编码')) + '">' + fieldOpts + '</select>' +
+      '<input id="dgMapScale" class="gw-input mono" placeholder="×1" style="width:80px" ' + gwAction.on('focus', 'dg.selectText') + ' ' +
         'title="' + escapeHtml(t('线性变换倍率：真实工程值 = 原始值 × 倍率 + 偏置。单位一致时填 1（默认）')) + '">' +
-      '<input id="dgMapOffset" class="gw-input mono" placeholder="+0" style="width:80px" onfocus="this.select()" ' +
+      '<input id="dgMapOffset" class="gw-input mono" placeholder="+0" style="width:80px" ' + gwAction.on('focus', 'dg.selectText') + ' ' +
         'title="' + escapeHtml(t('线性变换偏置：真实工程值 = 原始值 × 倍率 + 偏置。无需平移时填 0（默认）')) + '">' +
-      '<button class="gw-btn gw-btn-primary" onclick="dgSaveMapping()">' + escapeHtml(t('保存映射')) + '</button>' +
-      '<button class="gw-btn" onclick="dgImportMappingCsv()" title="' + escapeHtml(t('上传 CSV 一次性建立大量映射，免去逐条手填')) + '">' + escapeHtml(t('CSV 批量导入')) + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.saveMapping') + '>' + escapeHtml(t('保存映射')) + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.importMappingCsv') + ' title="' + escapeHtml(t('上传 CSV 一次性建立大量映射，免去逐条手填')) + '">' + escapeHtml(t('CSV 批量导入')) + '</button>' +
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px;line-height:1.6;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:8px 10px">' +
       '<div><strong>' + escapeHtml(t('倍率 / 偏置（scale / offset）')) + '</strong>：' +
@@ -485,8 +485,8 @@ function _dgMappingTemplatePanel() {
       '<div style="font-weight:700">' + escapeHtml(t('导入映射模板记忆')) + '</div>' +
       '<span class="gw-tag tag-calling">' + escapeHtml(t('按表头签名自动命中')) + '</span>' +
       '<span style="flex:1"></span>' +
-      '<button class="gw-btn" onclick="dgCheckMappingTemplate()">' + icon('search', { size: 13 }) + ' ' + escapeHtml(t('检查命中')) + '</button>' +
-      '<button class="gw-btn gw-btn-primary" onclick="dgSaveMappingTemplate()">' + icon('save', { size: 13 }) + ' ' + escapeHtml(t('保存为模板')) + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.checkMappingTemplate') + '>' + icon('search', { size: 13 }) + ' ' + escapeHtml(t('检查命中')) + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.saveMappingTemplate') + '>' + icon('save', { size: 13 }) + ' ' + escapeHtml(t('保存为模板')) + '</button>' +
     '</div>' +
     '<textarea id="dgTemplateHeaders" class="gw-input" style="width:100%;min-height:64px;font-family:monospace" placeholder="' + escapeHtml(t('粘贴 DCS 文件表头，逗号分隔或一行一个；系统会规范化后计算签名')) + '">' + escapeHtml(_dgTemplateHeaders) + '</textarea>' +
     '<div id="dgTemplateHit" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-top:8px"></div>' +
@@ -577,7 +577,7 @@ async function _dgLoadMappingTemplates() {
       return '<tr><td>' + escapeHtml(row.template_name) + '</td><td class="mono">' + escapeHtml(row.process_code || t('通用')) + '</td>' +
         '<td class="mono">' + escapeHtml(String(row.header_sig || '').slice(0, 12)) + '</td>' +
         '<td>' + (row.enabled ? '<span class="gw-tag tag-success">' + t('启用') + '</span>' : '<span class="gw-tag">' + t('停用') + '</span>') + '</td>' +
-        '<td>' + (row.enabled ? '<button class="gw-btn" onclick="dgDisableMappingTemplate(' + escapeHtml(row.template_id) + ')">' + t('停用') + '</button>' : '-') + '</td></tr>';
+        '<td>' + (row.enabled ? '<button class="gw-btn" ' + gwAction('dg.disableMappingTemplate', row.template_id) + '>' + t('停用') + '</button>' : '-') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
 }
 
@@ -621,16 +621,16 @@ window._dgRenderMappingList = function _dgRenderMappingList(el, maps) {
       '<td class="mono">' + escapeHtml(m.scale_factor) + ' / ' + escapeHtml(m.offset_value) + '</td>' +
       '<td><span class="gw-tag ' + (m.enabled ? 'tag-done' : 'tag-draft') + '">' + escapeHtml(m.enabled ? t('启用') : t('禁用')) + '</span></td>' +
       '<td style="white-space:nowrap">' +
-        '<button class="gw-btn" onclick="dgToggleMapping(' + m.id + ')">' + escapeHtml(m.enabled ? t('禁用') : t('启用')) + '</button> ' +
-        '<button class="gw-btn" onclick="dgDeleteMapping(' + m.id + ')" style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn" ' + gwAction('dg.toggleMapping', m.id) + '>' + escapeHtml(m.enabled ? t('禁用') : t('启用')) + '</button> ' +
+        '<button class="gw-btn" ' + gwAction('dg.deleteMapping', m.id) + ' style="color:var(--danger,var(--color-legacy-dc2626))">' + escapeHtml(t('删除')) + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
   var pagination = maps.length > _DG_MAP_PAGE_SIZE
     ? '<div class="pagination p-3 border-t" style="display:flex;justify-content:flex-end;align-items:center;gap:8px">' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _dgMapPage, n: totalPages, total: maps.length }) + '</span>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_dgMapPage <= 1 ? 'disabled' : 'onclick="_dgMapPage--;_dgRenderMappingList(null,null)"') + '>' + t('上一页') + '</button>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_dgMapPage >= totalPages ? 'disabled' : 'onclick="_dgMapPage++;_dgRenderMappingList(null,null)"') + '>' + t('下一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_dgMapPage <= 1 ? 'disabled' : gwAction('dg.mapPageDelta', -1)) + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_dgMapPage >= totalPages ? 'disabled' : gwAction('dg.mapPageDelta', 1)) + '>' + t('下一页') + '</button>' +
       '</div>'
     : '';
   el.innerHTML =
@@ -766,17 +766,17 @@ async function _dgRenderSteadyTab() {
       _dgParamInput('dgStepMins', t('步进(分钟)'), stepM) +
       _dgParamInput('dgSlopeTol', t('斜率容差(×MAD/h)'), slopeT) +
       _dgParamInput('dgStdTol', t('波动容差(×MAD)'), stdT) +
-      '<button class="gw-btn gw-btn-primary" id="dgDetectBtn" onclick="dgDetectWindows()">' + escapeHtml(t('识别稳态窗')) + '</button>' +
+      '<button class="gw-btn gw-btn-primary" id="dgDetectBtn" ' + gwAction('dg.detectWindows') + '>' + escapeHtml(t('识别稳态窗')) + '</button>' +
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
       escapeHtml(t('判据：所有关键字段（字典管理中勾选「参与稳态判定」）窗内 |斜率| ≤ 容差×MAD 且标准差 ≤ 容差×MAD（MAD=全批次中位绝对偏差，量纲无关）。相邻稳态窗自动合并。')) +
     '</div>' +
     // 二.4：未识别出稳态窗候选前，三个操作按钮 + 全选默认锁定（_dgLoadWindows 按候选数解锁）
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">' +
-      '<label style="font-size:calc(12px * var(--font-scale))"><input type="checkbox" id="dgSelectAllWin" onclick="dgToggleAllWindows(this.checked)" disabled> ' + escapeHtml(t('全选')) + '</label>' +
-      '<button class="gw-btn" id="dgConfirmMlBtn" onclick="dgConfirmSelected(\'ml_pool\')" disabled>' + escapeHtml(t('确认为训练样本')) + '</button>' +
-      '<button class="gw-btn" id="dgConfirmTaskBtn" onclick="dgConfirmSelected(\'task\')" disabled>' + escapeHtml(t('生成分析任务')) + '</button>' +
-      '<button class="gw-btn" id="dgRejectBtn" onclick="dgRejectSelected()" style="color:var(--danger,var(--color-legacy-dc2626))" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
+      '<label style="font-size:calc(12px * var(--font-scale))"><input type="checkbox" id="dgSelectAllWin" ' + gwAction('dg.toggleAllWindows') + ' disabled> ' + escapeHtml(t('全选')) + '</label>' +
+      '<button class="gw-btn" id="dgConfirmMlBtn" ' + gwAction('dg.confirmSelected', 'ml_pool') + ' disabled>' + escapeHtml(t('确认为训练样本')) + '</button>' +
+      '<button class="gw-btn" id="dgConfirmTaskBtn" ' + gwAction('dg.confirmSelected', 'task') + ' disabled>' + escapeHtml(t('生成分析任务')) + '</button>' +
+      '<button class="gw-btn" id="dgRejectBtn" ' + gwAction('dg.rejectSelected') + ' style="color:var(--danger,var(--color-legacy-dc2626))" disabled>' + escapeHtml(t('拒绝')) + '</button>' +
     '</div>' +
     '<div id="dgWindowList">' + escapeHtml(t('加载中…')) + '</div>';
   _dgLoadWindows();
@@ -784,7 +784,7 @@ async function _dgRenderSteadyTab() {
 
 function _dgParamInput(id, label, val) {
   return '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(label) + '</label>' +
-    '<input id="' + id + '" class="gw-input mono" value="' + escapeHtml(String(val)) + '" style="width:110px" onfocus="this.select()"></div>';
+    '<input id="' + id + '" class="gw-input mono" value="' + escapeHtml(String(val)) + '" style="width:110px" ' + gwAction.on('focus', 'dg.selectText') + '></div>';
 }
 
 window.dgDetectWindows = async function () {
@@ -1011,12 +1011,12 @@ async function _dgRenderBrowseTab() {
     '<div class="data-panel" style="padding:12px 14px;margin-bottom:14px">' +
       '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:8px;flex-wrap:wrap">' +
         '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('字段')) + '</label>' +
-          '<select id="dgBrowseField" class="gw-select" style="min-width:300px" onchange="dgBrowseResetWindow()">' + opts + '</select></div>' +
+          '<select id="dgBrowseField" class="gw-select" style="min-width:300px" ' + gwAction.on('change', 'dg.browseResetWindow') + '>' + opts + '</select></div>' +
         '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('起始')) + '</label>' +
           '<input id="dgBrowseFrom" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
         '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('结束')) + '</label>' +
           '<input id="dgBrowseTo" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
-        '<button class="gw-btn gw-btn-primary" onclick="dgBrowseQuery()">' + escapeHtml(t('查询')) + '</button>' +
+        '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.browseQuery') + '>' + escapeHtml(t('查询')) + '</button>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(t('默认显示近 30 天，可修改时段后点「查询」。')) + '</div>' +
       '<div id="dgBrowseStats" style="font-size:calc(12px * var(--font-scale));margin-bottom:8px"></div>' +
@@ -1026,7 +1026,7 @@ async function _dgRenderBrowseTab() {
     '<div class="data-panel" style="padding:12px 14px">' +
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">' +
         '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('相似工况片段')) + '</div>' +
-        '<button class="gw-btn" onclick="dgBrowseFindSimilar()" title="' + escapeHtml(t('以当前「起始~结束」为查询窗，在该字段全历史中检索最相似的历史片段（MASS z-规格化）')) + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('search', { size: 14 }) + escapeHtml(t('找相似工况')) + '</button>' +
+        '<button class="gw-btn" ' + gwAction('dg.browseFindSimilar') + ' title="' + escapeHtml(t('以当前「起始~结束」为查询窗，在该字段全历史中检索最相似的历史片段（MASS z-规格化）')) + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('search', { size: 14 }) + escapeHtml(t('找相似工况')) + '</button>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(t('粗线=查询窗；彩色线=历史相似片段。z-规格化消除了幅度/偏置差异，只比形状。以上方「起始~结束」为查询窗，点「找相似工况」检索。')) + '</div>' +
       '<div id="dgSimilarArea"></div>' +
@@ -1310,7 +1310,7 @@ async function _dgRenderViolationTab() {
         '<input id="dgVioTo" type="datetime-local" class="gw-input mono" style="width:185px"></div>' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('段间隔 (min)') + '</label>' +
         '<input id="dgVioGap" type="number" class="gw-input mono" value="60" min="1" max="1440" style="width:80px"></div>' +
-      '<button class="gw-btn gw-btn-primary" onclick="dgVioReplay()">' + t('回放越限') + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.vioReplay') + '>' + t('回放越限') + '</button>' +
     '</div>' +
     '<div id="dgVioSummary"></div>' +
     '<div id="dgVioTable"></div>' +
@@ -1380,7 +1380,7 @@ function _dgRenderViolationResults() {
     var hasHard = rep.segments.some(function (s) { return s.type === 'hard'; });
     var badgeColor = hasHard ? 'var(--error-color,var(--color-legacy-ef4444))' : 'var(--warning-color,var(--color-legacy-f59e0b))';
     var badge = hasHard ? t('硬越限') : t('软越限');
-    return '<tr style="cursor:pointer" onclick="dgVioShowDetail(\'' + gwOnArg(rep.field_code) + '\')">' +
+    return '<tr style="cursor:pointer" ' + gwAction('dg.vioShowDetail', rep.field_code) + '>' +
       '<td>' + escapeHtml(rep.field_name || rep.field_code) + '<br>' +
         '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(rep.field_code) + '</span></td>' +
       '<td><span class="gw-tag" style="background:' + badgeColor + ';color:var(--color-legacy-fff)">' + escapeHtml(badge) + '</span></td>' +
@@ -1396,7 +1396,7 @@ function _dgRenderViolationResults() {
       '<th>' + t('字段') + '</th><th>' + t('类型') + '</th><th>' + t('越限点数') + '</th><th>' + t('累计时长') + '</th><th>' + t('最大偏离') + '</th><th>' + t('段数') + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div style="margin-top:12px;display:flex;gap:8px">' +
-      '<button class="gw-btn gw-btn-primary" onclick="dgVioCreateTask()" style="display:inline-flex;align-items:center;gap:6px">' + icon('alert', { size: 14, color: 'currentColor' }) + t('生成复盘诊断任务') + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.vioCreateTask') + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('alert', { size: 14, color: 'currentColor' }) + t('生成复盘诊断任务') + '</button>' +
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);align-self:center">' + t('将越限摘要自动写入任务目标摘要') + '</span>' +
     '</div>';
 }
@@ -1636,8 +1636,8 @@ function _dgPairPagerHtml(which, page, total, totalPages) {
   if (total <= _DG_PAIR_PAGE_SIZE) return '';
   return '<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 2px;font-size:calc(12px * var(--font-scale))">' +
     '<span style="color:var(--text-muted)">' + t('第 {p} / {n} 页，共 {total} 条', { p: page, n: totalPages, total: total }) + '</span>' +
-    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page <= 1 ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + gwOnArg(which) + '\',-1)"') + '>' + t('上一页') + '</button>' +
-    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page >= totalPages ? 'disabled' : 'onclick="_dgPairTurnPage(\'' + gwOnArg(which) + '\',1)"') + '>' + t('下一页') + '</button>' +
+    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page <= 1 ? 'disabled' : gwAction('dg.pairTurnPage', which, -1)) + '>' + t('上一页') + '</button>' +
+    '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (page >= totalPages ? 'disabled' : gwAction('dg.pairTurnPage', which, 1)) + '>' + t('下一页') + '</button>' +
   '</div>';
 }
 
@@ -1655,8 +1655,8 @@ async function _dgRenderPairingTab() {
       t('把<strong>化验值（稀疏标签）</strong>与<strong>过程值（致密特征）</strong>按滞留时间错位配对：对每条带采样时间的化验值，取 <code>t_feat = 采样时间 − 时滞(lag)</code>，在<strong>已确认稳态窗</strong>中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。') +
     '</div>' +
     '<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">' +
-      '<button class="gw-btn gw-btn-primary" onclick="dgPairPreview()">' + t('预览配对') + '</button>' +
-      '<button class="gw-btn" onclick="dgPairCommit()" id="dgPairCommitBtn" disabled title="' + t('先预览，确认有可配对样本后再入池') + '">' + t('提交配对入池') + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pairPreview') + '>' + t('预览配对') + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.pairCommit') + ' id="dgPairCommitBtn" disabled title="' + t('先预览，确认有可配对样本后再入池') + '">' + t('提交配对入池') + '</button>' +
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('入池需 ML 服务在线（与稳态样本入池同口径）') + '</span>' +
     '</div>' +
     '<div id="dgPairArea">' + (_dgPairResult ? _dgPairResultHtml(_dgPairResult) : '<div style="color:var(--text-muted);padding:20px 0">' + t('点击「预览配对」查看可配对与未配对的化验值') + '</div>') + '</div>';
@@ -1679,7 +1679,7 @@ function _dgPairResultHtml(r) {
     var ck = _dgPairSel.has(key) ? ' checked' : '';
     var cbAttr = ' data-k="' + escapeHtml(key) + '"';
     return '<tr>' +
-      '<td><input type="checkbox" class="dg-pair-cb"' + cbAttr + ck + ' onclick="dgPairToggleOne(this.getAttribute(\'data-k\'), this.checked)"></td>' +
+      '<td><input type="checkbox" class="dg-pair-cb"' + cbAttr + ck + ' ' + gwAction('dg.pairToggleOne') + '></td>' +
       '<td class="mono">' + escapeHtml(p.field_code) + '</td><td>' + escapeHtml(p.field_name) + '</td>' +
       '<td class="mono">' + escapeHtml(String(p.label_value)) + '</td>' +
       '<td class="mono">' + escapeHtml((p.label_sampled_at || '').replace('T', ' ')) + '</td>' +
@@ -1707,7 +1707,7 @@ function _dgPairResultHtml(r) {
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('（勾选要入池的，未勾选的本次不入、下次仍可配对）') + '</span>' +
       '</div>' +
       '<div class="table-wrapper" style="border:1px solid var(--border);border-radius:8px;max-height:38vh;overflow:auto"><table class="gw-table"><thead class="sticky-head"><tr>' +
-      '<th style="width:34px"><input type="checkbox" id="dgPairSelAll"' + selAllCk + ' title="' + t('全选 / 全不选（对全部可配对生效）') + '" onclick="dgPairToggleAll(this.checked)"></th>' +
+      '<th style="width:34px"><input type="checkbox" id="dgPairSelAll"' + selAllCk + ' title="' + t('全选 / 全不选（对全部可配对生效）') + '" ' + gwAction('dg.pairToggleAll') + '></th>' +
       '<th>' + t('字段') + '</th><th>' + t('名称') + '</th><th>' + t('化验值') + '</th><th>' + t('采样时间') + '</th><th>' + t('时滞(min)') + '</th><th>' + t('命中稳态窗') + '</th></tr></thead><tbody>' + pairedRows + '</tbody></table></div>' +
       _dgPairPagerHtml('paired', _dgPairedPage, pairedAll.length, pairedTotalPages);
   }
@@ -1823,8 +1823,8 @@ function _labRenderTabContent(el) {
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);background:var(--bg-secondary);flex-shrink:0">' +
           '<span style="font-weight:600;font-size:calc(13px*var(--font-scale));color:var(--text-secondary);white-space:nowrap">' + escapeHtml(t('化验模板')) + '</span>' +
           '<div style="display:flex;gap:6px;flex-shrink:0">' +
-            '<button class="gw-btn gw-btn-sm" style="white-space:nowrap" onclick="_labOpenPresetMenu()" title="' + escapeHtml(t('从内置开箱模板复制一份再改')) + '">' + escapeHtml(t('从预制模板')) + '</button>' +
-            '<button class="gw-btn gw-btn-primary gw-btn-sm" style="white-space:nowrap" onclick="_labOpenCreateModal()">+ ' + escapeHtml(t('新建')) + '</button>' +
+            '<button class="gw-btn gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenPresetMenu') + ' title="' + escapeHtml(t('从内置开箱模板复制一份再改')) + '">' + escapeHtml(t('从预制模板')) + '</button>' +
+            '<button class="gw-btn gw-btn-primary gw-btn-sm" style="white-space:nowrap" ' + gwAction('dg.labOpenCreateModal') + '>+ ' + escapeHtml(t('新建')) + '</button>' +
           '</div>' +
         '</div>' +
         '<div style="padding:10px 12px;flex:1;overflow:auto;min-height:0">' + _labTemplateListHtml() + '</div>' +
@@ -1874,7 +1874,7 @@ async function _labLoadImportHistory(templateId) {
       tplCell +
       '<td class="mono" style="padding:4px 8px;text-align:right">' + n + '</td>' +
       '<td class="mono" style="padding:4px 8px;color:var(--text-secondary)">' + escapeHtml(when) + '</td>' +
-      '<td style="padding:4px 8px"><button class="gw-btn gw-btn-xs" onclick="labShowBatchDetail(' + (b.batch_id || 0) + ',\'' + gwOnArg(b.file_name || '') + '\')">' + window.t('明细') + '</button></td>' +
+      '<td style="padding:4px 8px"><button class="gw-btn gw-btn-xs" ' + gwAction('dg.labShowBatchDetail', b.batch_id || 0, b.file_name || '') + '>' + window.t('明细') + '</button></td>' +
     '</tr>';
   }).join('');
   var tplTh = showTplCol ? ('<th style="padding:4px 8px">' + t('模板') + '</th>') : '';
@@ -1944,7 +1944,7 @@ function _labTemplateListHtml() {
     var tpl = _labTemplates[i];
     var active = _labSelectedTemplateId === tpl.template_id;
     rows +=
-      '<div onclick="_labSelectTemplate(' + tpl.template_id + ')" style="padding:9px 10px;border-radius:6px;cursor:pointer;margin-bottom:6px;transition:background .12s;' +
+      '<div ' + gwAction('dg.labSelectTemplate', tpl.template_id) + ' style="padding:9px 10px;border-radius:6px;cursor:pointer;margin-bottom:6px;transition:background .12s;' +
         'background:' + (active ? 'var(--bg-active,var(--bg-secondary))' : 'transparent') + ';' +
         'border:1px solid ' + (active ? 'var(--accent-color,var(--border))' : 'var(--border)') + '">' +
         '<div style="font-size:calc(12px*var(--font-scale));font-weight:' + (active ? '600' : '500') + ';color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</div>' +
@@ -1981,9 +1981,9 @@ function _labDetailPanelHtml() {
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px">' +
       '<span style="font-weight:600;font-size:calc(14px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(tpl.template_name) + '</span>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<button class="gw-btn gw-btn-primary gw-btn-sm" onclick="_labPickAndApply(' + escapeHtml(tpl.template_id) + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" onclick="_labOpenEditModal(' + escapeHtml(tpl.template_id) + ')">✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
-        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" onclick="_labDeleteTemplate(' + escapeHtml(tpl.template_id) + ')">' + escapeHtml(t('删除')) + '</button>' +
+        '<button class="gw-btn gw-btn-primary gw-btn-sm" ' + gwAction('dg.labPickAndApply', tpl.template_id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + escapeHtml(t('选文件并导入')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" ' + gwAction('dg.labOpenEditModal', tpl.template_id) + '>✎ ' + escapeHtml(t('编辑模板')) + '</button>' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626))" ' + gwAction('dg.labDeleteTemplate', tpl.template_id) + '>' + escapeHtml(t('删除')) + '</button>' +
       '</div>' +
     '</div>' +
     anchorHtml +
@@ -2064,15 +2064,25 @@ var _LAB_PRESET_TEMPLATES = [
 window._labOpenPresetMenu = function() {
   var rows = _LAB_PRESET_TEMPLATES.map(function(p, i) {
     var n = 0; try { n = JSON.parse(p.mapping_json).length; } catch (e) { /* ignore */ }
-    return '<div onclick="_labCreateFromPreset(' + i + ')" style="padding:10px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;margin-bottom:8px" ' +
-      'onmouseenter="this.style.background=\'var(--bg-secondary)\'" onmouseleave="this.style.background=\'transparent\'">' +
+    return '<div class="dg-lab-preset-row" data-preset-idx="' + i + '" style="padding:10px 12px;border:1px solid var(--border);border-radius:6px;cursor:pointer;margin-bottom:8px">' +
       '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;color:var(--text-primary)">' + escapeHtml(t(p.template_name)) + '</div>' +
       '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:2px">' + escapeHtml(p.file_type) + ' · ' + t('{n} 个指标映射', { n: n }) + '</div>' +
     '</div>';
   }).join('');
   var body = '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' +
     escapeHtml(t('选择一个开箱模板复制为新模板，坐标为常见示例，请按实际化验单的单元格/表头调整后保存。')) + '</div>' + rows;
-  showModal(t('从预制模板创建'), body, '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>', true);
+  showModal(t('从预制模板创建'), body, '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>', true);
+  // 多事件元素（click 选中 + hover 高亮）：data-action 每元素只支持单一绑定，这里改用
+  // addEventListener（showModal 内部同步 appendChild，调用返回后 DOM 节点已就绪，不需等待）。
+  var rowEls = document.querySelectorAll('.dg-lab-preset-row');
+  for (var i = 0; i < rowEls.length; i++) {
+    (function (el) {
+      var idx = parseInt(el.getAttribute('data-preset-idx'), 10);
+      el.addEventListener('click', function () { window._labCreateFromPreset(idx); });
+      el.addEventListener('mouseenter', function () { el.style.background = 'var(--bg-secondary)'; });
+      el.addEventListener('mouseleave', function () { el.style.background = 'transparent'; });
+    })(rowEls[i]);
+  }
 };
 
 window._labCreateFromPreset = function(idx) {
@@ -2124,7 +2134,7 @@ async function _labOpenTemplateModal(tpl) {
           '<option value="header"' + ((m && m.mode === 'header') ? ' selected' : '') + '>' + escapeHtml(t('表头定位')) + '</option>' +
         '</select>' +
         '<input class="form-input" placeholder="' + escapeHtml(t('如 B5 或 表头文字')) + '" value="' + escapeHtml((m && (m.cell || m.header)) || '') + '" data-lab-ref style="flex:1;min-width:120px">' +
-        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626));padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
+        '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626));padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" ' + gwAction('dg.labRemoveRow') + '>✕</button>' +
       '</div>'
     );
   }
@@ -2154,7 +2164,7 @@ async function _labOpenTemplateModal(tpl) {
         '<span style="width:30px"></span>' +
       '</div>' +
       '<div id="labMappingRows">' + rowsHtml + '</div>' +
-      '<button class="gw-btn gw-btn-sm" style="margin-top:6px" onclick="_labAddMappingRow()">+ ' + escapeHtml(t('添加字段')) + '</button>' +
+      '<button class="gw-btn gw-btn-sm" style="margin-top:6px" ' + gwAction('dg.labAddMappingRow') + '>+ ' + escapeHtml(t('添加字段')) + '</button>' +
     '</div>' +
     '<div style="' + sectionStyle + ';margin-bottom:4px">' +
       '<label style="' + labelStyle + '">' + escapeHtml(t('锚点（可选）')) + '</label>' +
@@ -2174,8 +2184,8 @@ async function _labOpenTemplateModal(tpl) {
     '</div>';
 
   var footerHtml =
-    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" onclick="_labSaveTemplate(' + (isEdit ? tpl.template_id : 'null') + ')">' + (isEdit ? t('保存') : t('创建')) + '</button>';
+    '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.labSaveTemplate', isEdit ? tpl.template_id : null) + '>' + (isEdit ? t('保存') : t('创建')) + '</button>';
 
   showModal((isEdit ? t('编辑化验模板') : t('新建化验模板')), bodyHtml, footerHtml, true);
 }
@@ -2193,7 +2203,7 @@ window._labAddMappingRow = function() {
         '<option value="header">' + escapeHtml(t('表头定位')) + '</option>' +
       '</select>' +
       '<input class="form-input" placeholder="' + escapeHtml(t('如 B5 或 表头文字')) + '" data-lab-ref style="flex:1;min-width:120px">' +
-      '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626));padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" onclick="this.closest(\'[data-lab-row]\').remove()">✕</button>' +
+      '<button class="gw-btn gw-btn-sm" style="color:var(--danger,var(--color-legacy-dc2626));padding:2px 8px" title="' + escapeHtml(t('删除此行')) + '" ' + gwAction('dg.labRemoveRow') + '>✕</button>' +
     '</div>'
   );
   container.appendChild(div.firstChild);
@@ -2341,9 +2351,9 @@ function _labShowApplyPreviewModal(filePath, templateId, applied) {
 
   var tpl = _labTemplates.find(function(t) { return t.template_id === templateId; });
   var footerHtml =
-    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="gw-btn" onclick="_labDoWriteHistorian(\'' + gwOnArg(filePath) + '\',' + templateId + ')">' + t('写入历史库') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTaskModal(\'' + gwOnArg(filePath) + '\',' + templateId + ')">' + t('写入当前任务') + '</button>';
+    '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="gw-btn" ' + gwAction('dg.labDoWriteHistorian', filePath, templateId) + '>' + t('写入历史库') + '</button>' +
+    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.labDoWriteTaskModal', filePath, templateId) + '>' + t('写入当前任务') + '</button>';
 
   showModal(t('化验报告解析预览'), bodyHtml, footerHtml);
 }
@@ -2385,8 +2395,8 @@ window._labDoWriteTaskModal = function(filePath, templateId) {
       t('写入任务'),
       '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + t('选择要写入数据的任务（仅显示草稿任务）') + '</div>' +
       '<select id="labWriteTaskSel" class="form-input" style="width:100%">' + opts + '</select>',
-      '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="gw-btn gw-btn-primary" onclick="_labDoWriteTask(\'' + gwOnArg(filePath) + '\',' + templateId + ')">' + t('确认写入') + '</button>'
+      '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.labDoWriteTask', filePath, templateId) + '>' + t('确认写入') + '</button>'
     );
   }, 220);
 };
@@ -2429,3 +2439,58 @@ window['applyPageState_page-data-gateway'] = function(s) {
   if (!s) return;
   if (s.tab) { _dgActiveTab = s.tab; renderDataGateway(); }
 };
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P1-4 事件委托注册（CSP unsafe-inline 摘除）—— 全部转调本文件既有全局函数，
+// 不在此处重写业务逻辑。用到原内联 `this` 的一律改用 handler 的 el 参数。
+// ═══════════════════════════════════════════════════════════════════════════
+gwRegisterActions({
+  'dg.setProcess': function (el) { window.dgSetProcess(el.value); },
+  'dg.introGo': function (el) { window.dgIntroGo(el); },
+  'dg.toggleAdvanced': function () { window.dgToggleAdvanced(); },
+  'dg.switchTab': function (key) { window.dgSwitchTab(key); },
+  'dg.pickFile': function () { window.dgPickFile(); },
+  'dg.doImport': function () { window.dgDoImport(); },
+  'dg.reprocessUnmapped': function (batchId) { window.dgReprocessUnmapped(batchId); },
+  'dg.gotoSteady': function (batchId) { window.dgGotoSteady(batchId); },
+  'dg.deleteBatch': function (batchId) { window.dgDeleteBatch(batchId); },
+  'dg.locateMappingRow': function (el) { window._dgLocateMappingRow(el.value); },
+  'dg.saveMapping': function () { window.dgSaveMapping(); },
+  'dg.importMappingCsv': function () { window.dgImportMappingCsv(); },
+  'dg.checkMappingTemplate': function () { window.dgCheckMappingTemplate(); },
+  'dg.saveMappingTemplate': function () { window.dgSaveMappingTemplate(); },
+  'dg.disableMappingTemplate': function (id) { window.dgDisableMappingTemplate(id); },
+  'dg.toggleMapping': function (id) { window.dgToggleMapping(id); },
+  'dg.deleteMapping': function (id) { window.dgDeleteMapping(id); },
+  'dg.mapPageDelta': function (delta) { _dgMapPage += delta; window._dgRenderMappingList(null, null); },
+  'dg.detectWindows': function () { window.dgDetectWindows(); },
+  'dg.toggleAllWindows': function (el) { window.dgToggleAllWindows(el.checked); },
+  'dg.confirmSelected': function (mode) { window.dgConfirmSelected(mode); },
+  'dg.rejectSelected': function () { window.dgRejectSelected(); },
+  'dg.selectText': function (el) { el.select(); },
+  'dg.browseResetWindow': function () { window.dgBrowseResetWindow(); },
+  'dg.browseQuery': function () { window.dgBrowseQuery(); },
+  'dg.browseFindSimilar': function () { window.dgBrowseFindSimilar(); },
+  'dg.vioReplay': function () { window.dgVioReplay(); },
+  'dg.vioShowDetail': function (fieldCode) { window.dgVioShowDetail(fieldCode); },
+  'dg.vioCreateTask': function () { window.dgVioCreateTask(); },
+  'dg.pairTurnPage': function (which, delta) { window._dgPairTurnPage(which, delta); },
+  'dg.pairPreview': function () { window.dgPairPreview(); },
+  'dg.pairCommit': function () { window.dgPairCommit(); },
+  'dg.pairToggleOne': function (el) { window.dgPairToggleOne(el.getAttribute('data-k'), el.checked); },
+  'dg.pairToggleAll': function (el) { window.dgPairToggleAll(el.checked); },
+  'dg.labOpenPresetMenu': function () { window._labOpenPresetMenu(); },
+  'dg.labOpenCreateModal': function () { window._labOpenCreateModal(); },
+  'dg.labShowBatchDetail': function (batchId, fileName) { window.labShowBatchDetail(batchId, fileName); },
+  'dg.labSelectTemplate': function (templateId) { window._labSelectTemplate(templateId); },
+  'dg.labPickAndApply': function (templateId) { window._labPickAndApply(templateId); },
+  'dg.labOpenEditModal': function (templateId) { window._labOpenEditModal(templateId); },
+  'dg.labDeleteTemplate': function (templateId) { window._labDeleteTemplate(templateId); },
+  'dg.labRemoveRow': function (el) { el.closest('[data-lab-row]').remove(); },
+  'dg.labAddMappingRow': function () { window._labAddMappingRow(); },
+  'dg.closeModal': function () { closeModal(); },
+  'dg.labSaveTemplate': function (templateId) { window._labSaveTemplate(templateId); },
+  'dg.labDoWriteHistorian': function (filePath, templateId) { window._labDoWriteHistorian(filePath, templateId); },
+  'dg.labDoWriteTaskModal': function (filePath, templateId) { window._labDoWriteTaskModal(filePath, templateId); },
+  'dg.labDoWriteTask': function (filePath, templateId) { window._labDoWriteTask(filePath, templateId); },
+});

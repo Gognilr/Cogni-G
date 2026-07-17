@@ -10,14 +10,14 @@ async function renderContextView() {
   var html =
     '<div class="page-container flex-col overflow-y-auto">' +
     // 问题#21：本页无侧边栏导航入口（仅从任务/反馈菜单进入），补「返回」按钮避免无法回到主页面
-    '<div style="max-width:48rem;margin:0 auto;width:100%;padding-top:16px"><button class="gw-btn-outline" onclick="contextReturnToOrigin()">← ' + originLabel + '</button></div>' +
+    '<div style="max-width:48rem;margin:0 auto;width:100%;padding-top:16px"><button class="gw-btn-outline" ' + gwAction('ctx.returnToOrigin') + '>← ' + originLabel + '</button></div>' +
     '<div style="max-width:48rem;margin:0 auto;width:100%;padding-bottom:40px">' +
     '<div class="gw-card p-8 flex flex-col gap-6">' +
     '<div class="form-group-gw">' +
       '<label>' + t('任务 ID') + '</label>' +
       '<div style="display:flex;gap:8px">' +
         '<input class="gw-input" id="ctxTaskId" type="number" placeholder="' + escapeHtml(t('输入任务ID')) + '" style="max-width:200px">' +
-        '<button class="gw-btn primary" onclick="loadContextView()">' + t('加载') + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('ctx.load') + '>' + t('加载') + '</button>' +
       '</div>' +
     '</div>' +
     '<div id="ctxResult">' + gwEmpty({ icon: 'chart', title: t('输入任务ID并加载以预览上下文数据') }) + '</div>' +
@@ -176,7 +176,7 @@ async function _buildOutboundPreflight(taskId) {
   // ⑥ 放行按钮（仅外发模式显示；本地/沙箱隐藏）
   var confirmBtn = noOutbound ? '' :
     '<div class="preflight-actions">' +
-      '<button class="btn btn-primary" onclick="confirmOutboundPreflight(' + taskId + ')">' +
+      '<button class="btn btn-primary" ' + gwAction('ctx.confirmOutboundPreflight', taskId) + '>' +
         escapeHtml(t('我已核对，确认放行外发')) + '</button>' +
       '<span class="preflight-actions-hint">' + escapeHtml(t('放行 = 确认当前各字段的外发处置；屏蔽(P0)字段始终不出境。')) + '</span>' +
     '</div>';
@@ -210,3 +210,10 @@ window.confirmOutboundPreflight = async function (taskId) {
     showToast(t('放行确认失败') + (e && e.message ? '：' + e.message : ''), 'error');
   }
 };
+
+// P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
+gwRegisterActions({
+  'ctx.returnToOrigin': function () { contextReturnToOrigin(); },
+  'ctx.load': function () { loadContextView(); },   // 仍保留全局：page-ml-monitor.js 亦调用
+  'ctx.confirmOutboundPreflight': function (taskId) { confirmOutboundPreflight(taskId); },
+});

@@ -5,8 +5,13 @@
  * 维护纪律（横切纪律 3c/7 配套）：新增页面或新增 Modal/抽屉时，必须在此注册
  * 对应的打开动作——open 动作正是 t 遮蔽类运行时崩溃的触发点，不注册=冒烟盲区。
  *
- * 选择器约定：一律用 id 或 onclick 属性子串（语言无关），禁止用按钮文字
+ * 选择器约定：一律用 id 或 **[data-action="…"]**（语言无关），禁止用按钮文字
  * （切英文后文字选择器全部失效）。
+ *
+ * ⚠ 禁止再用 `[onclick*="fn"]` 选择器（P1-4 事件委托迁移中，内联处理器正被逐页迁走，
+ * 迁到哪页哪页的 onclick 选择器就失效）：`click` 失配会报失败尚可发现，但 **`clickIf`
+ * 失配是静默跳过**——冒烟照样报绿而该动作实为空转（audit-center 已真实发生过）。
+ * `test/v57-p14-action-delegation.js` 的 P14-7 会拦截此类残留选择器。
  *
  * 动作格式：{ '页面id': [ { desc, steps: [op, ...] } ] }
  *   op 类型：
@@ -21,7 +26,7 @@ module.exports = {
     {
       desc: '创建任务 Modal 开/关',
       steps: [
-        { click: '[onclick*="showCreateTaskModal"]' },
+        { click: '[data-action="task.showCreateModal"]' },
         { wait: 500 },
         { closeModal: true },
       ],
@@ -46,7 +51,7 @@ module.exports = {
     {
       desc: '创建规则 Modal 开/关',
       steps: [
-        { click: '[onclick*="showCreateRuleModal"]' },
+        { click: '[data-action="rules.showCreateModal"]' },
         { wait: 500 },
         { closeModal: true },
       ],
@@ -86,11 +91,12 @@ module.exports = {
       // 故 smoke 仅轮巡常显的基础 Tab，避免 false 失败）。
       desc: 'Tab 轮巡（基础：位号映射/数据浏览/文件导入）',
       steps: [
-        { click: '[onclick*="dgSwitchTab(\'mapping\')"]' },
+        // 带参 action 必须连 data-action-args 一起匹配，否则三个 tab 会选中同一颗按钮
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["mapping"]\']' },
         { wait: 500 },
-        { click: '[onclick*="dgSwitchTab(\'browse\')"]' },
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["browse"]\']' },
         { wait: 500 },
-        { click: '[onclick*="dgSwitchTab(\'import\')"]' },
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["import"]\']' },
         { wait: 500 },
       ],
     },
@@ -101,7 +107,7 @@ module.exports = {
     {
       desc: 'P4-1 创建脱敏规则 Modal（含无量纲化策略+基准来源联动）',
       steps: [
-        { clickIf: '[onclick*="showCreateDesenRuleModal"]' },
+        { clickIf: '[data-action="audit.showCreateDesenRuleModal"]' },
         { wait: 500 },
         { closeModal: true },
       ],
@@ -125,9 +131,9 @@ module.exports = {
     {
       desc: 'H6 训练沙箱 Tab 渲染（renderSandboxTab 异步状态读取）',
       steps: [
-        { clickIf: '[onclick*="switchSettingsTab(\'sandbox\')"]' },
+        { clickIf: '[data-action="settings.switchTab"][data-action-args=\'["sandbox"]\']' },
         { wait: 600 },
-        { clickIf: '[onclick*="switchSettingsTab(\'general\')"]' },
+        { clickIf: '[data-action="settings.switchTab"][data-action-args=\'["general"]\']' },
         { wait: 300 },
       ],
     },

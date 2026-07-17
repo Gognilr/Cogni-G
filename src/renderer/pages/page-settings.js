@@ -61,7 +61,7 @@ async function renderSettings() {
       g.items.map(function(it) {
         var active = currentSettingsTab === it.key;
         var cls = 'settings-nav-item' + (active ? ' active' : '') + (it.danger ? ' danger' : '');
-        return '<div class="' + cls + '" onclick="switchSettingsTab(\'' + gwOnArg(it.key) + '\')">' +
+        return '<div class="' + cls + '" ' + gwAction('settings.switchTab', it.key) + '>' +
           icon(it.icon, { size: 16, color: it.danger ? 'var(--danger)' : undefined }) +
           '<span>' + t(it.label) + '</span>' +
         '</div>';
@@ -87,8 +87,10 @@ function renderSettingsTabContent(allSettings, currentTheme) {
     tabEl.innerHTML = renderAppearanceSection(allSettings, currentTheme);
   } else if (currentSettingsTab === 'security') {
     tabEl.innerHTML = renderSecuritySection(allSettings);
+    _settingsBindSecurityMultiListeners();
   } else if (currentSettingsTab === 'watermark') {
     tabEl.innerHTML = renderWatermarkSection(allSettings);
+    _settingsBindWatermarkMultiListeners();
   } else if (currentSettingsTab === 'ai_routing') {
     tabEl.innerHTML = renderAiRoutingSection();
     _renderAiRoutingCard();         // Phase 8：异步渲染 AI 路由策略卡
@@ -165,7 +167,7 @@ async function renderLicenseSettingsTab(tabEl) {
       '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' + t('版本：') + escapeHtml(tierLabel) + t(' · 状态：') + escapeHtml(statusText) + escapeHtml(daysHtml) + '</div>' +
       (fingerprint ? '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-bottom:16px;font-family:var(--font-mono)">' + t('机器码：') + escapeHtml(fingerprint) + '</div>' : '') +
       '<div style="margin-top:12px;display:flex;gap:8px">' +
-        '<button class="gw-btn primary" onclick="showLicenseImportModal()">' + t('导入许可证') + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('settings.showLicenseImportModal') + '>' + t('导入许可证') + '</button>' +
       '</div>' +
     '</div>';
 }
@@ -198,7 +200,7 @@ async function renderHealthTab(tabEl) {
         '<td style="color:var(--text-secondary)">' + escapeHtml(item.detail) + '</td>' +
         '<td style="width:120px;text-align:right">' +
           (item.fixable
-            ? '<button class="gw-btn gw-btn-sm gw-btn-secondary" onclick="settingsFixHealthItem(\'' + gwOnArg(item.id) + '\',this)">' + escapeHtml(t(item.fix_label || '修复')) + '</button>'
+            ? '<button class="gw-btn gw-btn-sm gw-btn-secondary" ' + gwAction('settings.fixHealthItem', item.id) + '>' + escapeHtml(t(item.fix_label || '修复')) + '</button>'
             : '') +
         '</td>' +
       '</tr>';
@@ -209,7 +211,7 @@ async function renderHealthTab(tabEl) {
         '<div style="font-weight:600;font-size:calc(14px * var(--font-scale))">' + t('系统体检') + '</div>' +
         '<div style="display:flex;align-items:center;gap:10px">' +
           (checkedAt ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('上次检查：') + new Date(checkedAt).toLocaleTimeString() + '</span>' : '') +
-          '<button class="gw-btn gw-btn-sm" id="btnRunHealthCheck" onclick="settingsRunHealthCheck()" style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 13 }) + t('运行全面体检') + '</button>' +
+          '<button class="gw-btn gw-btn-sm" id="btnRunHealthCheck" ' + gwAction('settings.runHealthCheck') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 13 }) + t('运行全面体检') + '</button>' +
         '</div>' +
       '</div>' +
       summary +
@@ -294,7 +296,7 @@ async function renderSandboxTab(tabEl) {
           '<span>' + t('克隆当前生产数据进沙箱（文件级拷贝，进入后基于生产数据副本练手）') + '</span>' +
         '</label>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:12px;display:flex;align-items:center;gap:4px">' + icon('alert', { size: 13, color: 'var(--warning,#f59e0b)' }) + t('点击后应用将立即重启进入沙箱。') + '</div>' +
-        '<button class="gw-btn primary" onclick="sandboxEnter()">' + t('进入沙箱模式并重启') + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('settings.sandboxEnter') + '>' + t('进入沙箱模式并重启') + '</button>' +
       '</div>';
   } else {
     // 沙箱模式：提供退出入口
@@ -311,7 +313,7 @@ async function renderSandboxTab(tabEl) {
           '<span style="color:var(--danger)">' + t('退出时清空沙箱目录（删除全部沙箱数据，不可恢复）') + '</span>' +
         '</label>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:12px;display:flex;align-items:center;gap:4px">' + icon('alert', { size: 13, color: 'var(--warning,#f59e0b)' }) + t('点击后应用将立即重启回到生产模式。勾选清空时需二次验证密码。') + '</div>' +
-        '<button class="gw-btn" onclick="sandboxExit()">' + t('退出沙箱并重启') + '</button>' +
+        '<button class="gw-btn" ' + gwAction('settings.sandboxExit') + '>' + t('退出沙箱并重启') + '</button>' +
       '</div>';
   }
 
@@ -362,7 +364,7 @@ function _stSelOpt(val, cur, label) {
 }
 function _stToggleBtn(key, val, cur, label) {
   var active = cur === val;
-  return '<button class="btn ' + (active ? 'btn-primary' : 'btn-outline') + ' btn-sm" data-setting-key="' + escapeHtml(key) + '" data-setting-value="' + escapeHtml(val) + '" onclick="stSetToggle(this)">' + label + '</button>';
+  return '<button class="btn ' + (active ? 'btn-primary' : 'btn-outline') + ' btn-sm" data-setting-key="' + escapeHtml(key) + '" data-setting-value="' + escapeHtml(val) + '" ' + gwAction('settings.setToggle') + '>' + label + '</button>';
 }
 window.stSetToggle = async function(button) {
   var key = button && button.dataset ? button.dataset.settingKey : '';
@@ -394,11 +396,11 @@ function renderAppearanceSection(allSettings, currentTheme) {
         '<div class="settings-row">' +
           '<div class="settings-label"><span>' + t('界面主题') + '</span><span>' + t('或用顶栏「显示」菜单切换') + '</span></div>' +
           '<div class="theme-preview">' +
-            '<div class="theme-option' + (currentTheme === 'dark' ? ' selected' : '') + '" onclick="setTheme(\'dark\')" title="' + t('固定深色') + '">' +
+            '<div class="theme-option' + (currentTheme === 'dark' ? ' selected' : '') + '" ' + gwAction('settings.setTheme', 'dark') + ' title="' + t('固定深色') + '">' +
               '<div class="swatch swatch-dark"></div>' + t('深色') + '</div>' +
-            '<div class="theme-option' + (currentTheme === 'light' ? ' selected' : '') + '" onclick="setTheme(\'light\')" title="' + t('固定浅色') + '">' +
+            '<div class="theme-option' + (currentTheme === 'light' ? ' selected' : '') + '" ' + gwAction('settings.setTheme', 'light') + ' title="' + t('固定浅色') + '">' +
               '<div class="swatch swatch-light"></div>' + t('浅色') + '</div>' +
-            '<div class="theme-option' + (currentTheme === 'system' ? ' selected' : '') + '" onclick="setTheme(\'system\')" title="' + t('自动跟随操作系统深色/浅色设置') + '">' +
+            '<div class="theme-option' + (currentTheme === 'system' ? ' selected' : '') + '" ' + gwAction('settings.setTheme', 'system') + ' title="' + t('自动跟随操作系统深色/浅色设置') + '">' +
               '<div class="swatch swatch-system"></div>' + t('跟随系统') + '</div>' +
           '</div>' +
         '</div>' +
@@ -415,8 +417,8 @@ function renderAppearanceSection(allSettings, currentTheme) {
           '</div>') +
         _stRow(t('界面语言'), t('或用顶栏「显示」菜单切换'),
           '<div style="display:flex;gap:6px">' +
-            '<button class="btn btn-' + ((window.getLang && window.getLang() === 'zh') ? 'primary' : 'outline') + ' btn-sm" onclick="setLang(\'zh\')">' + t('简体中文') + '</button>' +
-            '<button class="btn btn-' + ((window.getLang && window.getLang() === 'en') ? 'primary' : 'outline') + ' btn-sm" onclick="setLang(\'en\')">English</button>' +
+            '<button class="btn btn-' + ((window.getLang && window.getLang() === 'zh') ? 'primary' : 'outline') + ' btn-sm" ' + gwAction('settings.setLang', 'zh') + '>' + t('简体中文') + '</button>' +
+            '<button class="btn btn-' + ((window.getLang && window.getLang() === 'en') ? 'primary' : 'outline') + ' btn-sm" ' + gwAction('settings.setLang', 'en') + '>English</button>' +
           '</div>') +
       '</div>' +
     '</div>' +
@@ -424,13 +426,13 @@ function renderAppearanceSection(allSettings, currentTheme) {
       '<div class="settings-card-header" style="display:flex;align-items:center;gap:6px">' + icon('list', { size: 15 }) + t('显示') + '</div>' +
       '<div class="settings-card-body">' +
         _stRow(t('每页条数'), t('任务/规则等列表'),
-          '<select class="setting-select" onchange="saveSetting(\'page_size\',this.value);applyPageSize(this.value)">' +
+          '<select class="setting-select" ' + gwAction.on('change', 'settings.pageSizeChange') + '>' +
             _stSelOpt('10', currentPageSize, t('10 条')) +
             _stSelOpt('20', currentPageSize, t('20 条')) +
             _stSelOpt('50', currentPageSize, t('50 条')) +
           '</select>') +
         _stRow(t('日期格式'), t('所有时间戳显示方式'),
-          '<select class="setting-select" onchange="saveSetting(\'date_format\',this.value);applyDateFormat(this.value)">' +
+          '<select class="setting-select" ' + gwAction.on('change', 'settings.dateFormatChange') + '>' +
             _stSelOpt('iso',   currentDateFmt, 'YYYY-MM-DD HH:mm') +
             _stSelOpt('cn',    currentDateFmt, t('MM月DD日 HH:mm')) +
             _stSelOpt('short', currentDateFmt, 'MM-DD HH:mm') +
@@ -450,7 +452,7 @@ function renderSecuritySection(allSettings) {
       '<div class="settings-card-header">' + t('安全与通知') + '</div>' +
       '<div class="settings-card-body">' +
         _stRow(t('修改密码'), t('修改当前登录用户的密码'),
-          '<button class="btn btn-outline btn-sm" onclick="showChangePasswordModal()">' + t('修改') + '</button>') +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改') + '</button>') +
         // 说明：操作人署名改由登录用户体系提供
         '<div style="padding:8px 0;font-size:calc(11px * var(--font-scale));color:var(--text-muted);border-bottom:1px solid var(--border-light);margin-bottom:4px">' +
           t('任务署名与操作审计已统一使用') + '<strong>' + t('当前登录用户') + '</strong>' + t('。账户的新建、停用、重置密码、角色调整请前往「用户管理」标签页。') +
@@ -471,14 +473,30 @@ function renderSecuritySection(allSettings) {
       '<div class="settings-card-header" style="display:flex;align-items:center;gap:6px">' + icon('settings', { size: 15 }) + t('通用') + '</div>' +
       '<div class="settings-card-body">' +
         _stRow(t('自动锁定（分钟）'), t('无操作后自动锁定'),
-          '<input class="setting-input" id="settingAutoLock" type="number" style="width:70px" value="' + escapeHtml(allSettings.auto_lock_minutes || '30') + '" oninput="this.classList.add(\'setting-modified\')" onchange="saveSetting(\'auto_lock_minutes\',this.value,this)">') +
+          '<input class="setting-input" id="settingAutoLock" type="number" style="width:70px" value="' + escapeHtml(allSettings.auto_lock_minutes || '30') + '">') +
         _stRow(t('数据保留（天）'), t('归档任务自动清理'),
-          '<input class="setting-input" id="settingRetention" type="number" style="width:70px" value="' + escapeHtml(allSettings.data_retention_days || '365') + '" onchange="saveSetting(\'data_retention_days\',this.value)">') +
+          '<input class="setting-input" id="settingRetention" type="number" style="width:70px" value="' + escapeHtml(allSettings.data_retention_days || '365') + '" ' + gwAction.on('change', 'settings.retentionChange') + '>') +
         _stRow(t('AI 超时（秒）'), t('模型调用队列超时'),
-          '<input class="setting-input" id="settingApiTimeout" type="number" style="width:70px" value="' + escapeHtml(defaultTimeout) + '" oninput="this.classList.add(\'setting-modified\')" onchange="saveSetting(\'default_api_timeout\',this.value,this)">') +
+          '<input class="setting-input" id="settingApiTimeout" type="number" style="width:70px" value="' + escapeHtml(defaultTimeout) + '">') +
       '</div>' +
     '</div>' +
   '</div>';
+}
+
+// settingAutoLock / settingApiTimeout 各需 input+change 两个事件（gwAction 每元素只支持单一
+// data-action 绑定），故走普通 addEventListener（渲染后 DOM 已插入），行为与原内联双处理器一致：
+// input 时打「已修改」高亮，change 时才实际调用 saveSetting 落库。
+function _settingsBindSecurityMultiListeners() {
+  var lockEl = document.getElementById('settingAutoLock');
+  if (lockEl) {
+    lockEl.addEventListener('input', function () { lockEl.classList.add('setting-modified'); });
+    lockEl.addEventListener('change', function () { saveSetting('auto_lock_minutes', lockEl.value, lockEl); });
+  }
+  var timeoutEl = document.getElementById('settingApiTimeout');
+  if (timeoutEl) {
+    timeoutEl.addEventListener('input', function () { timeoutEl.classList.add('setting-modified'); });
+    timeoutEl.addEventListener('change', function () { saveSetting('default_api_timeout', timeoutEl.value, timeoutEl); });
+  }
 }
 
 // ── 报告水印 ────────────────────────────────────────────────────────────────
@@ -495,11 +513,8 @@ function renderWatermarkSection(allSettings) {
           '</div>' +
           '<div style="display:flex;gap:6px;width:100%">' +
             '<input class="setting-input" id="settingWatermark" style="flex:1;font-size:calc(11px * var(--font-scale))" value="' + escapeHtml(watermarkText) + '" ' +
-              'placeholder="' + t('如：内部资料 {operator} {date}') + '" ' +
-              'oninput="this.classList.add(\'setting-modified\')" ' +
-              'onchange="saveSetting(\'watermark_text\',this.value,this);showToast(\'' + gwOnArg(t('水印已保存')) + '\',\'success\')" ' +
-              'onkeydown="if(event.key===\'Enter\'){this.blur();}">' +
-            '<button class="btn btn-outline btn-sm" onclick="var inp=document.getElementById(\'settingWatermark\');saveSetting(\'watermark_text\',inp.value,inp);showToast(t(\'已保存\'),\'success\')">' + t('保存') + '</button>' +
+              'placeholder="' + t('如：内部资料 {operator} {date}') + '">' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('settings.saveWatermarkBtn') + '>' + t('保存') + '</button>' +
           '</div>' +
         '</div>' +
         // F9：水印日期格式选择器
@@ -508,7 +523,7 @@ function renderWatermarkSection(allSettings) {
             '<span>' + t('{date} 格式') + '</span>' +
             '<span>' + t('控制水印中日期变量的显示样式') + '</span>' +
           '</div>' +
-          '<select class="setting-select" style="width:180px" onchange="saveSetting(\'watermark_date_format\',this.value);showToast(t(\'已保存\'),\'success\')">' +
+          '<select class="setting-select" style="width:180px" ' + gwAction.on('change', 'settings.watermarkDateFormatChange') + '>' +
             _stSelOpt('cn_short', watermarkDateFmt, t('MM月DD日（默认）')) +
             _stSelOpt('iso',      watermarkDateFmt, 'YYYY-MM-DD') +
             _stSelOpt('slash',    watermarkDateFmt, 'YYYY/MM/DD') +
@@ -518,6 +533,22 @@ function renderWatermarkSection(allSettings) {
         '</div>' +
       '</div>' +
     '</div>';
+}
+
+// settingWatermark 需要 input+change+keydown 三个事件（gwAction 每元素只支持单一 data-action
+// 绑定），故走普通 addEventListener（渲染后 DOM 已插入），三处理器行为与原内联版本逐条对应：
+// input 打「已修改」高亮；change 落库并 toast；keydown 回车即 blur（触发 change）。
+function _settingsBindWatermarkMultiListeners() {
+  var wmEl = document.getElementById('settingWatermark');
+  if (!wmEl) return;
+  wmEl.addEventListener('input', function () { wmEl.classList.add('setting-modified'); });
+  wmEl.addEventListener('change', function () {
+    saveSetting('watermark_text', wmEl.value, wmEl);
+    showToast(t('水印已保存'), 'success');
+  });
+  wmEl.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') { wmEl.blur(); }
+  });
 }
 
 // ── 演示数据（U2 / V5.1，复用 U1 首启向导的 demo:status/clear 接口） ────────────
@@ -532,12 +563,12 @@ function renderDemoDataSection() {
         '</div>' +
         '<div class="settings-row" style="margin-top:4px">' +
           '<div class="settings-label"><span>' + t('重新打开首启向导') + '</span><span>' + t('可重新走一遍演示数据载入与激活流程') + '</span></div>' +
-          '<button class="btn btn-outline btn-sm" onclick="window.onboardingOpen && window.onboardingOpen()">' + t('打开向导') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('settings.openOnboarding') + '>' + t('打开向导') + '</button>' +
         '</div>' +
         (isAdmin ?
         '<div class="settings-row" style="margin-top:4px">' +
           '<div class="settings-label"><span>' + t('清除演示数据') + '</span><span>' + t('按演示标记批量删除演示行，不影响你自建的任务与数据') + '</span></div>' +
-          '<button class="btn btn-outline btn-sm" id="settingClearDemoBtn" style="color:var(--danger)" onclick="settingsClearDemoData()">' + icon('trash', { size: 13 }) + t('清除') + '</button>' +
+          '<button class="btn btn-outline btn-sm" id="settingClearDemoBtn" style="color:var(--danger)" ' + gwAction('settings.clearDemoData') + '>' + icon('trash', { size: 13 }) + t('清除') + '</button>' +
         '</div>' : '') +
       '</div>' +
     '</div>';
@@ -587,16 +618,16 @@ function renderMlBundleSection(allSettings) {
             '<input class="setting-input" id="settingPythonPath" style="flex:1;min-width:200px;font-size:calc(12px * var(--font-scale))"' +
               ' value="' + escapeHtml(allSettings.ml_python_path || '') + '"' +
               ' placeholder="' + t('Python 可执行路径') + '"' +
-              ' oninput="this.classList.add(\'setting-modified\')">' +
-            '<button class="btn btn-outline btn-sm" onclick="settingsBrowsePythonPath()" style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + t('浏览…') + '</button>' +
-            '<button class="btn btn-outline btn-sm" id="settingAutoDetectPyBtn" onclick="settingsAutoDetectPython()" style="display:inline-flex;align-items:center;gap:4px">' + icon('search', { size: 13 }) + t('自动扫描') + '</button>' +
-            '<button class="btn btn-outline btn-sm" onclick="settingsSavePythonPath()">' + t('保存') + '</button>' +
+              ' ' + gwAction.on('input', 'settings.pythonPathInput') + '>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('settings.browsePythonPath') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('folder', { size: 13 }) + t('浏览…') + '</button>' +
+            '<button class="btn btn-outline btn-sm" id="settingAutoDetectPyBtn" ' + gwAction('settings.autoDetectPython') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('search', { size: 13 }) + t('自动扫描') + '</button>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('settings.savePythonPath') + '>' + t('保存') + '</button>' +
             '<div id="settingPyDetectResult" style="flex-basis:100%"></div>' +
           '</div>' +
         '</div>' +
         '<div class="settings-row" style="margin-top:4px">' +
           '<div class="settings-label"><span>' + t('执行打包') + '</span><span>' + t('首次约 5-10 分钟，完成后重启应用') + '</span></div>' +
-          '<button class="btn btn-outline btn-sm" id="btnBuildMlExe" onclick="settingsBuildMlExe()" style="display:inline-flex;align-items:center;gap:4px">' + icon('wrench', { size: 13 }) + t('立即打包') + '</button>' +
+          '<button class="btn btn-outline btn-sm" id="btnBuildMlExe" ' + gwAction('settings.buildMlExe') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('wrench', { size: 13 }) + t('立即打包') + '</button>' +
         '</div>' +
       '</div>' +
     '</div>';
@@ -637,7 +668,7 @@ async function renderModelConfigsTab() {
   var html = '<div class="data-panel">' +
     '<div class="data-panel-head">' +
       '<div><div class="data-panel-title">' + t('大模型接入配置') + '</div><div class="card-subtitle">' + t('管理多个大模型的连接参数，用于并行分发') + '</div></div>' +
-      '<button class="btn btn-primary btn-sm" onclick="showModelConfigModal()">' + t('+ 新增模型') + '</button>' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('settings.showModelConfigModal') + '>' + t('+ 新增模型') + '</button>' +
     '</div>';
   if (!configs || configs.length === 0) {
     html += '<div class="ui-empty"><div class="ui-empty-icon">' + icon('plug') + '</div><div class="ui-empty-title">' + t('暂无模型配置，点击上方新增') + '</div></div>';
@@ -655,8 +686,8 @@ async function renderModelConfigsTab() {
         '<td>' + (c.priority || 0) + '</td>' +
         '<td>' + (c.timeout_seconds || 60) + '</td>' +
         '<td>' +
-          '<button class="btn btn-outline btn-xs" onclick="showModelConfigModal(' + c.id + ')">' + t('编辑') + '</button>' +
-          '<button class="btn btn-danger btn-xs" onclick="deleteModelConfig(' + c.id + ',\'' + gwOnArg(c.model_name || '') + '\')" style="margin-left:4px">' + t('删除') + '</button>' +
+          '<button class="btn btn-outline btn-xs" ' + gwAction('settings.showModelConfigModal', c.id) + '>' + t('编辑') + '</button>' +
+          '<button class="btn btn-danger btn-xs" ' + gwAction('settings.deleteModelConfig', c.id, c.model_name || '') + ' style="margin-left:4px">' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
     });
@@ -690,8 +721,8 @@ window.showModelConfigModal = function(id) {
       '<input type="checkbox" id="mcEnabled" checked><label for="mcEnabled">' + t('启用此模型') + '</label>' +
     '</div>';
   showModal(title, body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="saveModelConfig()">' + t('保存') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('settings.saveModelConfig') + '>' + t('保存') + '</button>');
   if (isEdit) {
     loadModelConfigForEdit(id);
   }
@@ -772,7 +803,7 @@ async function renderStorageMaintenanceTab() {
   var html = '<div class="data-panel" style="margin-bottom:16px">' +
     '<div class="data-panel-head"><div><div class="data-panel-title">' + t('SQLite 冷热分离') + '</div>' +
       '<div class="card-subtitle">' + t('90 天前的审计日志自动归档至 archive.db，主库定期碎片整理（每 4 小时巡检）') + '</div></div>' +
-      '<button class="btn btn-outline btn-sm" onclick="renderStorageMaintenanceTab()">' + t('刷新') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('settings.refreshStorageMaintenance') + '>' + t('刷新') + '</button>' +
     '</div>' +
     '<div class="card-body" style="padding:16px">' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 24px">' +
@@ -815,7 +846,7 @@ async function renderUpdateTab() {
         '<div class="form-group" style="flex:1"><label class="form-label">' + t('升级包文件 (.cdupdate)') + '</label>' +
           '<div style="display:flex;gap:8px;align-items:center">' +
             '<input class="form-input" id="updateFilePath" placeholder="' + t('选择升级包文件...') + '" readonly style="flex:1">' +
-            '<button class="btn btn-outline btn-sm" onclick="selectUpdateFile()">' + t('选择文件') + '</button>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('settings.selectUpdateFile') + '>' + t('选择文件') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -823,9 +854,9 @@ async function renderUpdateTab() {
         '<div class="form-group"><label class="form-label">' + t('操作人') + '</label><input class="form-input" id="updateOperator" placeholder="' + t('输入操作人姓名') + '" style="width:200px"></div>' +
       '</div>' +
       '<div style="display:flex;gap:8px">' +
-        '<button class="btn btn-outline btn-sm" onclick="verifyUpdatePackage()">' + t('验证升级包') + '</button>' +
-        '<button class="btn btn-warning btn-sm" onclick="applyUpdate()">' + t('应用升级') + '</button>' +
-        '<button class="btn btn-danger btn-sm" onclick="rollbackUpdate()">' + t('回滚版本') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('settings.verifyUpdatePackage') + '>' + t('验证升级包') + '</button>' +
+        '<button class="btn btn-warning btn-sm" ' + gwAction('settings.applyUpdate') + '>' + t('应用升级') + '</button>' +
+        '<button class="btn btn-danger btn-sm" ' + gwAction('settings.rollbackUpdate') + '>' + t('回滚版本') + '</button>' +
       '</div>' +
       '<div id="updateStatus" style="margin-top:12px;font-size:calc(12px * var(--font-scale))"></div>' +
     '</div>' +
@@ -842,12 +873,14 @@ window.selectUpdateFile = function() {
   var input = document.createElement('input');
   input.type = 'file';
   input.accept = '.cdupdate,.zip';
-  input.onchange = function() {
+  // 此 input 从未插入 DOM（纯文件选择用途），data-action 委托无从依附；改用
+  // addEventListener 而非 .onchange 属性赋值，行为完全等价，且不落入内联处理器普查文本扫描。
+  input.addEventListener('change', function() {
     if (input.files && input.files.length > 0) {
       document.getElementById('updateFilePath').value = input.files[0].name;
       window._selectedUpdatePath = input.files[0].path || input.files[0].name;
     }
-  };
+  });
   input.click();
 };
 
@@ -970,7 +1003,7 @@ async function _renderAiRoutingCard() {
     // #23：用 .route-mode-card[.active][.disabled] 类承载选中高亮（CSS 变量驱动），
     //      选中项有明显边框高亮 var(--primary) + 背景微染 + 右上角 ✓ 角标，点击切换跟随。
     var cls = 'route-mode-card' + (active ? ' active' : '') + (disabled ? ' disabled' : '');
-    return '<div class="' + cls + '" onclick="' + (disabled ? '' : '_setRoutingMode(\'' + gwOnArg(mode) + '\')') + '">' +
+    return '<div class="' + cls + '" ' + (disabled ? '' : gwAction('settings.setRoutingMode', mode)) + '>' +
       (active ? '<span class="route-mode-check">✓</span>' : '') +
       '<div class="route-mode-icon">' + icon + '</div>' +
       '<div class="route-mode-label">' + label + '</div>' +
@@ -1008,14 +1041,14 @@ async function _renderAiRoutingCard() {
       '<div class="settings-row" style="margin-top:14px">' +
         '<div class="settings-label"><span>' + t('交互主力（14B）') + '</span><span>' + t('高频交互，速度优先') + '</span></div>' +
         // B8修复：空值传 null；统一入口负责 capability 与 IpcResult 错误提示。
-        '<select class="setting-select" id="aiRoutingInteractive" onchange="window._saveRoutingConfig({interactive_provider_id:this.value||null})">' +
+        '<select class="setting-select" id="aiRoutingInteractive" ' + gwAction.on('change', 'settings.routingInteractiveChange') + '>' +
           '<option value="">' + t('— 未配置 —') + '</option>' +
           localProviders.map(providerOpt).join('') +
         '</select>' +
       '</div>' +
       '<div class="settings-row">' +
         '<div class="settings-label"><span>' + t('离线深度（32B）') + '</span><span>' + t('批量报告，精度优先') + '</span></div>' +
-        '<select class="setting-select" id="aiRoutingDeep" onchange="window._saveRoutingConfig({deep_provider_id:this.value||null})">' +
+        '<select class="setting-select" id="aiRoutingDeep" ' + gwAction.on('change', 'settings.routingDeepChange') + '>' +
           '<option value="">' + t('— 与交互主力相同 —') + '</option>' +
           localProviders.map(providerOpt).join('') +
         '</select>' +
@@ -1028,14 +1061,14 @@ async function _renderAiRoutingCard() {
         '<div class="settings-label"><span>' + t('升级阈值 TrustScore') + '</span><span>' + t('低于此值自动升级到云端 (0-1)') + '</span></div>' +
         '<input class="setting-input" type="number" min="0" max="1" step="0.05" style="width:90px" ' +
           'value="' + (routingCfg.trust_escalation_threshold || 0.60) + '" ' +
-          'onchange="window._saveRoutingConfig({trust_escalation_threshold:parseFloat(this.value)})">' +
+          gwAction.on('change', 'settings.routingThresholdChange') + '>' +
       '</div>'
     ) : '') +
 
     // P3-1：调用模式（单段 / 两段式诊断+开方）
     '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
       '<div class="settings-label"><span>' + t('调用模式') + '</span><span>' + t('两段式=先诊断后开方，输出更短、根治截断（计 2 次外发）') + '</span></div>' +
-      '<select class="setting-select" id="aiRoutingCallMode" style="width:200px" onchange="window._saveRoutingConfig({call_mode:this.value})">' +
+      '<select class="setting-select" id="aiRoutingCallMode" style="width:200px" ' + gwAction.on('change', 'settings.routingCallModeChange') + '>' +
         '<option value="single"' + (routingCfg.call_mode !== 'two_stage' ? ' selected' : '') + '>' + t('单段调用（默认）') + '</option>' +
         '<option value="two_stage"' + (routingCfg.call_mode === 'two_stage' ? ' selected' : '') + '>' + t('两段式（诊断 + 开方）') + '</option>' +
       '</select>' +
@@ -1046,7 +1079,7 @@ async function _renderAiRoutingCard() {
       '<div class="settings-label"><span>' + t('工具调用回路') + '</span><span>' + t('开启后大模型可在作答前请求本地只读工具（衡算/历史统计/单位换算）核实数据，最多 2 轮；结果脱敏后回灌。默认关闭') + '</span></div>' +
       '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale))">' +
         '<input type="checkbox" id="aiRoutingToolLoop" style="width:auto;margin:0"' + (routingCfg.tool_loop_enabled ? ' checked' : '') +
-          ' onchange="window._saveRoutingConfig({tool_loop_enabled:this.checked})"> ' +
+          ' ' + gwAction.on('change', 'settings.routingToolLoopChange') + '> ' +
         t('启用') +
       '</label>' +
     '</div>' +
@@ -1055,7 +1088,7 @@ async function _renderAiRoutingCard() {
     // 这里只保留一个跳转入口，不再用左下角 toast 弹出残缺统计。
     '<div class="settings-row" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">' +
       '<div class="settings-label"><span>' + t('反哺语料库') + '</span><span>' + t('每次云端调用成功后自动积累') + '</span></div>' +
-      '<button class="btn btn-outline btn-sm" onclick="auditCenterTab=\'corpus\';switchPage(\'page-audit-center\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('chart', { size: 13 }) + t('查看语料统计') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('settings.goToCorpusStats') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('chart', { size: 13 }) + t('查看语料统计') + '</button>' +
     '</div>';
 
   bodyEl.innerHTML =
@@ -1177,7 +1210,7 @@ window.settingsAutoDetectPython = async function() {
         '<div class="mono" style="font-size:calc(11px * var(--font-scale));white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(c.path) + '">' + escapeHtml(c.path) + '</div>' +
         '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:2px;display:flex;align-items:center;gap:6px">' + escapeHtml(c.version || '') + _settingsPyDepsBadge(c.hasDeps) + (isRec ? '<span class="tag tag-done" style="font-size:calc(10px * var(--font-scale))">' + t('推荐') + '</span>' : '') + '</div>' +
       '</div>' +
-      '<button class="btn btn-outline btn-xs" style="flex-shrink:0" onclick="settingsPickDetectedPython(' + i + ')">' + t('选用') + '</button>' +
+      '<button class="btn btn-outline btn-xs" style="flex-shrink:0" ' + gwAction('settings.pickDetectedPython', i) + '>' + t('选用') + '</button>' +
     '</div>';
   }).join('');
   if (box) box.innerHTML = '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + t('探测到 {n} 个 Python：', { n: list.length }) + '</div>' + rows;
@@ -1225,14 +1258,14 @@ async function renderUserManagementTab(tabEl) {
       '<td style="padding:6px 10px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml((u.last_login_at || '').slice(0, 16) || '—') + '</td>' +
       '<td style="padding:6px 10px;white-space:nowrap">' +
         (isCurrentUser
-          ? '<button class="btn btn-outline btn-xs" onclick="showChangePasswordModal()">' + t('修改密码') + '</button>'
-          : '<button class="btn btn-outline btn-xs" onclick="settingsResetPassword(' + u.id + ',\'' + gwOnArg(u.username) + '\')" style="margin-right:4px">' + t('重置密码') + '</button>' +
+          ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改密码') + '</button>'
+          : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.resetPassword', u.id, u.username) + ' style="margin-right:4px">' + t('重置密码') + '</button>' +
           (u.role !== 'admin'
-            ? '<button class="btn btn-outline btn-xs" onclick="settingsPromoteToAdmin(' + u.id + ',\'' + gwOnArg(u.display_name) + '\')" style="margin-right:4px">' + t('升为管理员') + '</button>'
+            ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.promoteToAdmin', u.id, u.display_name) + ' style="margin-right:4px">' + t('升为管理员') + '</button>'
             : '') +
           (u.is_active
-            ? '<button class="btn btn-danger btn-xs" onclick="settingsDeactivateUser(' + u.id + ',\'' + gwOnArg(u.display_name) + '\')">' + t('停用') + '</button>'
-            : '<button class="btn btn-outline btn-xs" onclick="settingsActivateUser(' + u.id + ')">' + t('启用') + '</button>')
+            ? '<button class="btn btn-danger btn-xs" ' + gwAction('settings.deactivateUser', u.id, u.display_name) + '>' + t('停用') + '</button>'
+            : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.activateUser', u.id) + '>' + t('启用') + '</button>')
         ) +
       '</td>' +
     '</tr>';
@@ -1243,7 +1276,7 @@ async function renderUserManagementTab(tabEl) {
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">' +
         '<div><h3 style="margin:0;font-size:calc(14px * var(--font-scale))">' + t('用户管理') + '</h3>' +
         '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:4px 0 0">' + t('管理员可创建操作员账户、重置密码、停用账户') + '</p></div>' +
-        '<button class="btn btn-primary btn-sm" onclick="settingsCreateUser()">' + t('+ 新建用户') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('settings.createUser') + '>' + t('+ 新建用户') + '</button>' +
       '</div>' +
       '<table class="data-table"><thead><tr>' +
         '<th>' + t('姓名') + '</th><th>' + t('用户名') + '</th><th>' + t('角色') + '</th><th>' + t('状态') + '</th><th>' + t('最近登录') + '</th><th>' + t('操作') + '</th>' +
@@ -1258,10 +1291,10 @@ window.settingsCreateUser = function() {
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('用户名 *') + '</label><input class="form-input" id="newUserUsername" placeholder="' + t('如：zhangsan') + '" style="margin-top:3px"></div>' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('角色') + '</label>' +
         '<select class="form-select" id="newUserRole" style="margin-top:3px"><option value="operator">' + t('操作员') + '</option><option value="admin">' + t('管理员') + '</option></select></div>' +
-      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('初始密码 *（至少8位）') + '</label><div style="position:relative;margin-top:3px"><input class="form-input" type="password" id="newUserPassword" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'newUserPassword\')" title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('初始密码 *（至少8位）') + '</label><div style="position:relative;margin-top:3px"><input class="form-input" type="password" id="newUserPassword" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" ' + gwAction('settings.togglePwdVisibility', 'newUserPassword') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>' +
     '</div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" onclick="_doCreateUser()">' + t('创建') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.doCreateUser') + '>' + t('创建') + '</button>'
   );
 };
 
@@ -1278,9 +1311,9 @@ window._doCreateUser = async function() {
 
 window.settingsResetPassword = function(id, username) {
   showModal(t('重置密码 — ') + escapeHtml(username),
-    '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('新密码（至少8位）') + '</label><div style="position:relative;margin-top:4px"><input class="form-input" type="password" id="resetPwdInput" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'resetPwdInput\')" title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" onclick="_doResetPassword(' + id + ')">' + t('确认重置') + '</button>'
+    '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('新密码（至少8位）') + '</label><div style="position:relative;margin-top:4px"><input class="form-input" type="password" id="resetPwdInput" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" ' + gwAction('settings.togglePwdVisibility', 'resetPwdInput') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>',
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.doResetPassword', id) + '>' + t('确认重置') + '</button>'
   );
 };
 
@@ -1411,7 +1444,7 @@ async function renderDangerZoneTab(tabEl) {
                 : '<span style="color:var(--danger)">✗ ' + t('未设置 — 请先设置才能使用一键清库') + '</span>') +
             '</div>' +
           '</div>' +
-          '<button class="btn btn-outline btn-sm" onclick="openSetSuperDevPasswordModal()">' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('settings.openSetSuperDevPasswordModal') + '>' +
             (pwStatus.isSet ? t('更改超级密码') : t('设置超级密码')) +
           '</button>' +
         '</div>' +
@@ -1422,7 +1455,7 @@ async function renderDangerZoneTab(tabEl) {
         '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:12px;line-height:1.6">' +
           t('选择要清除的数据类别，输入超级密码并确认后执行。系统将在清除前自动创建备份。') +
         '</div>' +
-        '<button class="btn btn-danger btn-sm" onclick="openClearDatabaseModal()" ' + (!pwStatus.isSet ? 'disabled title="' + t('请先设置超级密码') + '"' : '') + '>' +
+        '<button class="btn btn-danger btn-sm" ' + gwAction('settings.openClearDatabaseModal') + ' ' + (!pwStatus.isSet ? 'disabled title="' + t('请先设置超级密码') + '"' : '') + '>' +
           t('打开一键清库') +
         '</button>' +
       '</div>' +
@@ -1480,7 +1513,7 @@ window.openClearDatabaseModal = async function() {
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--danger);padding:8px 12px;background:rgba(225,29,72,0.08);border-radius:6px;border-left:3px solid var(--danger)">' +
       icon('alert', { size: 13, color: 'var(--danger)' }) + ' ' + t('此操作将永久删除选定数据，系统将自动先创建备份。请谨慎操作！') + '</div>' +
     '<div><label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));font-weight:600;margin-bottom:6px;cursor:pointer">' +
-      '<input type="checkbox" id="clearSelectAll" onchange="document.querySelectorAll(\'.clear-section-cb\').forEach(function(c){c.checked=this.checked},this)" style="accent-color:var(--danger)"> ' +
+      '<input type="checkbox" id="clearSelectAll" ' + gwAction.on('change', 'settings.clearSelectAllChange') + ' style="accent-color:var(--danger)"> ' +
       t('全选') + '</label>' +
       '<div style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:8px 12px">' + sectionsHtml + '</div>' +
     '</div>' +
@@ -1517,3 +1550,109 @@ window['applyPageState_page-settings'] = function(s) {
   if (!s) return;
   if (s.tab) { currentSettingsTab = s.tab; renderSettings(); }
 };
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+gwRegisterActions({
+  // 左侧导航树切换（switchSettingsTab 内部会把旧 key 'models'→'model_config'、
+  // 'general'→'appearance' 归一化，行为原样保留；test/smoke-actions.js 的两处
+  // [onclick*="switchSettingsTab('sandbox'/'general')"] 选择器需改指 settings.switchTab）
+  'settings.switchTab': function (tab) { switchSettingsTab(tab); },
+
+  // 许可证 Tab 降级视图
+  'settings.showLicenseImportModal': function () { showLicenseImportModal(); },
+
+  // 系统体检
+  'settings.fixHealthItem': function (id, el) { settingsFixHealthItem(id, el); },
+  'settings.runHealthCheck': function () { settingsRunHealthCheck(); },
+
+  // 训练沙箱（高危：进入/退出均触发应用重启，原二次确认/密码验证链路在 sandboxEnter/
+  // sandboxExit 内部，本次仅转调，未改动其确认逻辑）
+  'settings.sandboxEnter': function () { sandboxEnter(); },
+  'settings.sandboxExit': function () { sandboxExit(); },
+
+  // 外观与语言（原 stSetToggle(this) → el；setTheme/setLang 原样传参）
+  'settings.setToggle': function (el) { stSetToggle(el); },
+  'settings.setTheme': function (mode) { setTheme(mode); },
+  'settings.setLang': function (lang) { setLang(lang); },
+  // 原多语句内联：先落库再应用（顺序保留）
+  'settings.pageSizeChange': function (el) { saveSetting('page_size', el.value); applyPageSize(el.value); },
+  'settings.dateFormatChange': function (el) { saveSetting('date_format', el.value); applyDateFormat(el.value); },
+
+  // 安全与通知
+  'settings.showChangePasswordModal': function () { showChangePasswordModal(); },
+  // settingAutoLock / settingApiTimeout 的 input+change 双事件已改走 addEventListener
+  // （见 _settingsBindSecurityMultiListeners），settingRetention 只有单一 change 事件，走委托：
+  'settings.retentionChange': function (el) { saveSetting('data_retention_days', el.value); },
+
+  // 报告水印：保存按钮原多语句内联（重取 input 元素 + 落库 + toast，逐句保留）
+  'settings.saveWatermarkBtn': function () {
+    var inp = document.getElementById('settingWatermark');
+    saveSetting('watermark_text', inp.value, inp);
+    showToast(t('已保存'), 'success');
+  },
+  'settings.watermarkDateFormatChange': function (el) {
+    saveSetting('watermark_date_format', el.value);
+    showToast(t('已保存'), 'success');
+  },
+
+  // 演示数据
+  'settings.openOnboarding': function () { if (window.onboardingOpen) window.onboardingOpen(); },
+  'settings.clearDemoData': function () { settingsClearDemoData(); },
+
+  // ML 智能引擎打包
+  'settings.pythonPathInput': function (el) { el.classList.add('setting-modified'); },
+  'settings.browsePythonPath': function () { settingsBrowsePythonPath(); },
+  'settings.autoDetectPython': function () { settingsAutoDetectPython(); },
+  'settings.savePythonPath': function () { settingsSavePythonPath(); },
+  'settings.buildMlExe': function () { settingsBuildMlExe(); },
+  'settings.pickDetectedPython': function (idx) { settingsPickDetectedPython(idx); },
+
+  // 大模型接入配置（renderModelConfigsTab 表格，当前无直达入口，按原样迁移保留行为）
+  // showModelConfigModal 原可无参调用（新增）或带 id（编辑），两处渲染点合用同一 action。
+  'settings.showModelConfigModal': function (id) { showModelConfigModal(id); },
+  'settings.deleteModelConfig': function (id, name) { deleteModelConfig(id, name); },
+  'settings.saveModelConfig': function () { saveModelConfig(); },
+
+  // 存储维护
+  'settings.refreshStorageMaintenance': function () { renderStorageMaintenanceTab(); },
+
+  // 系统升级
+  'settings.selectUpdateFile': function () { selectUpdateFile(); },
+  'settings.verifyUpdatePackage': function () { verifyUpdatePackage(); },
+  'settings.applyUpdate': function () { applyUpdate(); },
+  'settings.rollbackUpdate': function () { rollbackUpdate(); },
+
+  // AI 混合推理策略
+  'settings.setRoutingMode': function (mode) { _setRoutingMode(mode); },
+  'settings.routingInteractiveChange': function (el) { window._saveRoutingConfig({ interactive_provider_id: el.value || null }); },
+  'settings.routingDeepChange': function (el) { window._saveRoutingConfig({ deep_provider_id: el.value || null }); },
+  'settings.routingThresholdChange': function (el) { window._saveRoutingConfig({ trust_escalation_threshold: parseFloat(el.value) }); },
+  'settings.routingCallModeChange': function (el) { window._saveRoutingConfig({ call_mode: el.value }); },
+  'settings.routingToolLoopChange': function (el) { window._saveRoutingConfig({ tool_loop_enabled: el.checked }); },
+  // 原多语句内联：跳转前先设定语料 Tab
+  'settings.goToCorpusStats': function () { auditCenterTab = 'corpus'; switchPage('page-audit-center'); },
+
+  // 用户管理
+  'settings.createUser': function () { settingsCreateUser(); },
+  'settings.resetPassword': function (id, username) { settingsResetPassword(id, username); },
+  'settings.promoteToAdmin': function (id, displayName) { settingsPromoteToAdmin(id, displayName); },
+  'settings.deactivateUser': function (id, displayName) { settingsDeactivateUser(id, displayName); },
+  'settings.activateUser': function (id) { settingsActivateUser(id); },
+  'settings.togglePwdVisibility': function (fieldId) { togglePwdVisibility(fieldId); },
+  'settings.doCreateUser': function () { window._doCreateUser(); },
+  'settings.doResetPassword': function (id) { window._doResetPassword(id); },
+
+  // 危险操作区（高危：openSetSuperDevPasswordModal / openClearDatabaseModal 内部的
+  // capability token 申领 + 二次密码校验链路未改动，本次仅转调）
+  'settings.openSetSuperDevPasswordModal': function () { openSetSuperDevPasswordModal(); },
+  'settings.openClearDatabaseModal': function () { openClearDatabaseModal(); },
+  // 原多语句内联：querySelectorAll(...).forEach(fn, thisArg) 的 thisArg 原为触发的
+  // checkbox 本身（内联 this）→ 改用 el，其余原样保留
+  'settings.clearSelectAllChange': function (el) {
+    document.querySelectorAll('.clear-section-cb').forEach(function (c) { c.checked = this.checked; }, el);
+  },
+
+  // 通用
+  'settings.closeModal': function () { closeModal(); },
+});

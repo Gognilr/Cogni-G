@@ -53,7 +53,7 @@ function _resolveScopeName(scopeType, scopeCode) {
 
 function _rulesCenterTabBar() {
   function btn(key, label) {
-    return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" onclick="_rulesCenterTab=\'' + gwOnArg(key) + '\';renderRulesCenter()">' + label + '</div>';
+    return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" ' + gwAction('rules.switchTab', key) + '>' + label + '</div>';
   }
   var rulesLabel = t('约束规则') + (_rulesDraftCount > 0 ? ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));padding:1px 5px;vertical-align:middle">' + _rulesDraftCount + ' ' + t('待确认') + '</span>' : '');
   return '<div class="audit-tabs">' + btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) + '</div>';
@@ -112,34 +112,34 @@ async function _renderRulesListTab() {
   var rlFilters = [
     '<input class="gw-input" style="width:180px" placeholder="' + t('搜索编码/名称...') + '" ' +
       'id="rlKeyword" value="' + escapeHtml(_rulesFilter.keyword) + '" ' +
-      'oninput="clearTimeout(_rulesFilterTimer);_rulesFilterTimer=setTimeout(function(){_rulesFilter.keyword=document.getElementById(\'rlKeyword\').value;_rulesPage=1;Promise.resolve(renderRulesCenter()).then(function(){var e=document.getElementById(\'rlKeyword\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">',
+      gwAction.on('input', 'rules.filterKeywordInput') + '>',
     '<select class="gw-select" style="width:130px" ' +
-      'onchange="_rulesFilter.rule_type=this.value;_rulesPage=1;renderRulesCenter()">' +
+      gwAction.on('change', 'rules.filterTypeChange') + '>' +
       '<option value="">' + t('全部类型') + '</option>' +
       Object.keys(ruleTypeLabels).map(function(k) {
         return '<option value="' + k + '"' + (_rulesFilter.rule_type === k ? ' selected' : '') + '>' + t(ruleTypeLabels[k]) + '</option>';
       }).join('') +
     '</select>',
     '<select class="gw-select" style="width:130px" ' +
-      'onchange="_rulesFilter.priority_level=this.value;_rulesPage=1;renderRulesCenter()">' +
+      gwAction.on('change', 'rules.filterPriorityChange') + '>' +
       '<option value="">' + t('全部优先级') + '</option>' +
       '<option value="high"' + (_rulesFilter.priority_level === 'high' ? ' selected' : '') + '>' + t('高') + '</option>' +
       '<option value="medium"' + (_rulesFilter.priority_level === 'medium' ? ' selected' : '') + '>' + t('中') + '</option>' +
       '<option value="low"' + (_rulesFilter.priority_level === 'low' ? ' selected' : '') + '>' + t('低') + '</option>' +
     '</select>',
     '<select class="gw-select" style="width:120px" ' +
-      'onchange="_rulesFilter.enabled=this.value;_rulesPage=1;renderRulesCenter()">' +
+      gwAction.on('change', 'rules.filterEnabledChange') + '>' +
       '<option value="">' + t('全部状态') + '</option>' +
       '<option value="true"' + (_rulesFilter.enabled === 'true' ? ' selected' : '') + '>' + t('启用') + '</option>' +
       '<option value="false"' + (_rulesFilter.enabled === 'false' ? ' selected' : '') + '>' + t('禁用') + '</option>' +
     '</select>',
     '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" ' +
-      'onclick="_rulesFilter={keyword:\'\',rule_type:\'\',priority_level:\'\',enabled:\'\'};_rulesPage=1;renderRulesCenter()">' + t('重置') + '</button>'
+      gwAction('rules.resetFilter') + '>' + t('重置') + '</button>'
   ];
   var rlActions = [
-    '<button class="gw-btn-outline" onclick="exportConstraintRules()" title="' + t('导出全部规则为 Excel') + '">' + t('导出') + '</button>',
-    '<button class="gw-btn-outline" onclick="importConstraintRules()" title="' + t('从 Excel 批量导入规则') + '">' + t('导入') + '</button>',
-    '<button class="gw-btn primary" onclick="showCreateRuleModal()">+ ' + t('创建规则') + '</button>'
+    '<button class="gw-btn-outline" ' + gwAction('rules.exportRules') + ' title="' + t('导出全部规则为 Excel') + '">' + t('导出') + '</button>',
+    '<button class="gw-btn-outline" ' + gwAction('rules.importRules') + ' title="' + t('从 Excel 批量导入规则') + '">' + t('导入') + '</button>',
+    '<button class="gw-btn primary" ' + gwAction('rules.showCreateModal') + '>+ ' + t('创建规则') + '</button>'
   ];
   var toolbarHtml = gwToolbar({ filters: rlFilters, actions: rlActions, count: totalRules + ' / ' + allRules.length });
 
@@ -154,7 +154,7 @@ async function _renderRulesListTab() {
       icon: 'shield',
       title: allRules.length > 0 ? t('无匹配规则，请调整过滤条件') : t('暂无约束规则'),
       desc: allRules.length > 0 ? '' : t('点击右上角「创建规则」添加第一条触发条件→动作约束'),
-      action: allRules.length > 0 ? '' : '<button class="gw-btn primary" onclick="showCreateRuleModal()">+ ' + t('创建规则') + '</button>'
+      action: allRules.length > 0 ? '' : '<button class="gw-btn primary" ' + gwAction('rules.showCreateModal') + '>+ ' + t('创建规则') + '</button>'
     }) + '</div>';
   } else {
     // P1 母本：仪表表格（数字纪律：下限/上限右对齐 + tabular + 定 2 位小数对齐；优先级=告警纪律 gwTag）
@@ -186,11 +186,11 @@ async function _renderRulesListTab() {
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
           return _ruleIsDraft(r)
-            ? '<button class="btn btn-success btn-sm" onclick="confirmDraftRule(' + r.id + ')">' + t('确认启用') + '</button> ' +
-              '<button class="btn btn-outline btn-sm" onclick="ignoreDraftRule(' + r.id + ')">' + t('忽略') + '</button>'
-            : '<button class="btn btn-outline btn-sm" onclick="viewRuleDetail(' + r.id + ')">' + t('详情') + '</button> ' +
-              '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" onclick="toggleRuleEnabled(' + r.id + ',' + !!r.enabled + ')">' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
-              '<button class="btn btn-danger btn-sm" onclick="deleteConstraintRule(' + r.id + ',\'' + gwOnArg(String(r.rule_code || '')) + '\')">' + t('删除') + '</button>';
+            ? '<button class="btn btn-success btn-sm" ' + gwAction('rules.confirmDraft', r.id) + '>' + t('确认启用') + '</button> ' +
+              '<button class="btn btn-outline btn-sm" ' + gwAction('rules.ignoreDraft', r.id) + '>' + t('忽略') + '</button>'
+            : '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetail', r.id) + '>' + t('详情') + '</button> ' +
+              '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" ' + gwAction('rules.toggleEnabled', r.id, !!r.enabled) + '>' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
+              '<button class="btn btn-danger btn-sm" ' + gwAction('rules.deleteRule', r.id, String(r.rule_code || '')) + '>' + t('删除') + '</button>';
         } }
       ],
       rows: rulesDisplay,
@@ -208,8 +208,8 @@ async function _renderRulesListTab() {
     if (totalRulePages > 1) {
       html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
         '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页，共 {total} 条', { p: _rulesPage, n: totalRulePages, total: totalRules }) + '</span>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_rulesPage <= 1 ? 'disabled' : 'onclick="_rulesPage--;renderRulesCenter()"') + '>' + t('上一页') + '</button>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_rulesPage >= totalRulePages ? 'disabled' : 'onclick="_rulesPage++;renderRulesCenter()"') + '>' + t('下一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_rulesPage <= 1 ? 'disabled' : gwAction('rules.pagePrev')) + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_rulesPage >= totalRulePages ? 'disabled' : gwAction('rules.pageNext')) + '>' + t('下一页') + '</button>' +
       '</div>';
     }
   }
@@ -262,7 +262,7 @@ window.showCreateRuleModal = async function() {
     '<div class="form-group"><label class="form-label">' + t('规则编码') + '</label>' +
       '<div style="display:flex;gap:8px;align-items:center">' +
         '<input class="form-input" id="crCode" value="' + escapeHtml(autoCode) + '" readonly style="flex:1;background:var(--bg-secondary)">' +
-        '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);cursor:pointer"><input type="checkbox" id="crCodeCustom" onchange="document.getElementById(\'crCode\').readOnly=!this.checked;document.getElementById(\'crCode\').style.background=this.checked?\'\':\'var(--bg-secondary)\'">' + t('自定义') + '</label>' +
+        '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);cursor:pointer"><input type="checkbox" id="crCodeCustom" ' + gwAction.on('change', 'rules.toggleCodeCustom') + '>' + t('自定义') + '</label>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('默认按序自动生成，如需手填请勾选「自定义」') + '</div>' +
     '</div>' +
@@ -275,18 +275,18 @@ window.showCreateRuleModal = async function() {
     '</div>' +
     '<div class="form-row">' +
       '<div class="form-group"><label class="form-label">' + t('触发动作') + '</label><select class="form-select" id="crAction"><option value="block">' + t('阻断') + '</option><option value="warn">' + t('警告') + '</option><option value="notify">' + t('通知') + '</option></select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="crScope" onchange="_crUpdateScopeCodeOptions()"><option value="area">' + t('区域') + '</option><option value="stage">' + t('阶段') + '</option><option value="unit">' + t('单元') + '</option><option value="metric">' + t('指标') + '</option></select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="crScope" ' + gwAction.on('change', 'rules.scopeTypeChange') + '><option value="area">' + t('区域') + '</option><option value="stage">' + t('阶段') + '</option><option value="unit">' + t('单元') + '</option><option value="metric">' + t('指标') + '</option></select></div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="crScopeCode" onchange="_crSyncExprPreview()"></select></div>' +
+    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="crScopeCode" ' + gwAction.on('change', 'rules.scopeCodeChange') + '></select></div>' +
     '<div class="form-row">' +
-      '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="crLower" type="number" placeholder="' + t('可选') + '" oninput="(document.getElementById(\'crExprLo\')||{}).value=this.value;_crSyncExprPreview()"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="crUpper" type="number" placeholder="' + t('可选') + '" oninput="(document.getElementById(\'crExprHi\')||{}).value=this.value;_crSyncExprPreview()"></div>' +
+      '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="crLower" type="number" placeholder="' + t('可选') + '" ' + gwAction.on('input', 'rules.lowerBoundInput') + '></div>' +
+      '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="crUpper" type="number" placeholder="' + t('可选') + '" ' + gwAction.on('input', 'rules.upperBoundInput') + '></div>' +
     '</div>' +
     // 问题#11③：触发表达式可视化构建器（运算符 + 数值），自动合成可读表达式
     '<div class="form-group"><label class="form-label">' + t('触发条件（可视化构建）') + '</label>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
         '<span id="crExprField" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('（选择作用域）') + '</span>' +
-        '<select class="form-select" id="crExprOp" style="width:140px" onchange="_crToggleExprMode()">' +
+        '<select class="form-select" id="crExprOp" style="width:140px" ' + gwAction.on('change', 'rules.exprOpChange') + '>' +
           '<option value="gt">' + t('大于 >') + '</option>' +
           '<option value="lt">' + t('小于 <') + '</option>' +
           '<option value="gte">' + t('大于等于 ≥') + '</option>' +
@@ -294,19 +294,19 @@ window.showCreateRuleModal = async function() {
           '<option value="eq">' + t('等于 =') + '</option>' +
           '<option value="between" selected>' + t('在区间内 [下限, 上限]') + '</option>' +
         '</select>' +
-        '<input class="form-input" id="crExprValue" type="number" placeholder="' + t('阈值（非区间时）') + '" style="width:120px;display:none" oninput="_crSyncExprPreview()">' +
+        '<input class="form-input" id="crExprValue" type="number" placeholder="' + t('阈值（非区间时）') + '" style="width:120px;display:none" ' + gwAction.on('input', 'rules.exprValueInput') + '>' +
         // #5②：「在区间内」时就地显示两个独立框（下限/上限），与下方「下限/上限」字段双向同步
         '<span id="crBetweenBox" style="display:inline-flex;gap:6px;align-items:center">' +
-          '<input class="form-input" id="crExprLo" type="number" placeholder="' + t('下限') + '" style="width:96px" oninput="_crBetweenSync(\'lo\')">' +
+          '<input class="form-input" id="crExprLo" type="number" placeholder="' + t('下限') + '" style="width:96px" ' + gwAction.on('input', 'rules.betweenSync', 'lo') + '>' +
           '<span style="color:var(--text-secondary)">~</span>' +
-          '<input class="form-input" id="crExprHi" type="number" placeholder="' + t('上限') + '" style="width:96px" oninput="_crBetweenSync(\'hi\')">' +
+          '<input class="form-input" id="crExprHi" type="number" placeholder="' + t('上限') + '" style="width:96px" ' + gwAction.on('input', 'rules.betweenSync', 'hi') + '>' +
         '</span>' +
       '</div>' +
       '<div style="margin-top:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('表达式预览：') + '<code id="crExprPreview" style="color:var(--text-primary)">—</code></div>' +
       '<input type="hidden" id="crExpr">' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('规则描述（可选）') + '</label><textarea class="form-textarea" id="crDesc" placeholder="' + t('描述规则含义') + '"></textarea></div>';
-  showModal(t('创建约束规则'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button><button class="btn btn-primary" onclick="createRule()">' + t('创建') + '</button>', true);
+  showModal(t('创建约束规则'), body, '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('rules.createRule') + '>' + t('创建') + '</button>', true);
   _crUpdateScopeCodeOptions();
   _crToggleExprMode(); // #5②：按默认运算符（between）设置区间/单值框初始可见性
 };
@@ -421,8 +421,8 @@ window.viewRuleDetail = async function(ruleId) {
     if (rule.rule_description) {
       body += '<div style="margin-top:12px;padding:10px;background:var(--bg-tertiary);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + escapeHtml(rule.rule_description) + '</div>';
     }
-    var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
-      '<button class="btn btn-primary btn-sm" onclick="closeModal();showEditRuleModal(' + rule.id + ')">' + t('编辑') + '</button>';
+    var footer = '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('rules.viewDetailEdit', rule.id) + '>' + t('编辑') + '</button>';
     showModal(t('规则详情'), body, footer);
   } catch (e) { showToast(t('获取规则详情失败'), 'error'); }
 };
@@ -445,7 +445,7 @@ window.showEditRuleModal = async function(ruleId) {
       '<div class="form-group"><label class="form-label">' + t('触发动作') + '</label><select class="form-select" id="erAction">' +
         ['block','warn','notify'].map(function(v) { return '<option value="' + v + '"' + (rule.hit_action === v ? ' selected' : '') + '>' + (v === 'block' ? t('阻断') : v === 'warn' ? t('警告') : t('通知')) + '</option>'; }).join('') +
       '</select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="erScope" onchange="_populateScopeCodeSelect(\'erScope\',\'erScopeCode\')">' +
+      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="erScope" ' + gwAction.on('change', 'rules.editScopeTypeChange') + '>' +
         ['area','stage','unit','metric'].map(function(v) { return '<option value="' + v + '"' + (rule.target_scope_type === v ? ' selected' : '') + '>' + (v === 'area' ? t('区域') : v === 'stage' ? t('阶段') : v === 'unit' ? t('单元') : t('指标')) + '</option>'; }).join('') +
       '</select></div>' +
     '</div>' +
@@ -458,8 +458,8 @@ window.showEditRuleModal = async function(ruleId) {
     '<div class="form-group"><label class="form-label">' + t('规则描述') + '</label><textarea class="form-textarea" id="erDesc">' + escapeHtml(rule.rule_description || '') + '</textarea></div>' +
     '<div class="form-group"><label class="form-label">' + t('状态') + '</label><div class="form-check"><input type="checkbox" id="erEnabled" ' + (rule.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>';
   showModal(t('编辑规则 — ') + escapeHtml(rule.rule_name), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="saveEditRule(' + ruleId + ')">' + t('保存') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('rules.saveEdit', ruleId) + '>' + t('保存') + '</button>');
   // 按当前作用域类型填充「编码（名称）」下拉并预选当前值
   _populateScopeCodeSelect('erScope', 'erScopeCode', rule.target_scope_code || '');
 };
@@ -609,7 +609,7 @@ async function _renderExpressionRulesTab() {
   _exprRulesCache = rules;
 
   // 空态只保留中央主入口，避免与工具条“新建”重复；已有规则时再显示工具条入口。
-  var actions = rules.length ? ['<button class="gw-btn primary" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button>'] : [];
+  var actions = rules.length ? ['<button class="gw-btn primary" ' + gwAction('rules.exprShowModal', 0) + '>+ ' + t('新建表达式约束') + '</button>'] : [];
   var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: rules.length + ' ' + t('条') });
 
   var html = '<div class="page-container flex-col h-full">' +
@@ -624,7 +624,7 @@ async function _renderExpressionRulesTab() {
       icon: 'shield',
       title: t('暂无表达式约束规则'),
       desc: t('可从常用模板开始，也可以新建一条完全自定义的跨字段关系约束。'),
-      action: '<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="gw-btn primary" onclick="showExpressionRuleModal(0,\'compare\')">' + t('字段比较模板') + '</button><button class="gw-btn" onclick="showExpressionRuleModal(0,\'upper_limit\')">' + t('上限保护模板') + '</button><button class="gw-btn" onclick="showExpressionRuleModal(0)">+ ' + t('新建表达式约束') + '</button></div>'
+      action: '<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="gw-btn primary" ' + gwAction('rules.exprShowModal', 0, 'compare') + '>' + t('字段比较模板') + '</button><button class="gw-btn" ' + gwAction('rules.exprShowModal', 0, 'upper_limit') + '>' + t('上限保护模板') + '</button><button class="gw-btn" ' + gwAction('rules.exprShowModal', 0) + '>+ ' + t('新建表达式约束') + '</button></div>'
     });
   } else {
     html += gwDataTable({
@@ -645,9 +645,9 @@ async function _renderExpressionRulesTab() {
           return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : 'tag-draft') + '"><span class="dot"></span>' + (r.enabled ? t('启用') : t('禁用')) + '</span>';
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
-          return '<button class="btn btn-outline btn-sm" onclick="showExpressionRuleModal(' + r.id + ')">' + t('编辑') + '</button> ' +
-            '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" onclick="toggleExpressionRuleEnabled(' + r.id + ',' + (r.enabled ? 1 : 0) + ')">' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
-            '<button class="btn btn-danger btn-sm" onclick="deleteExpressionRule(' + r.id + ',\'' + gwOnArg(String(r.name || '')) + '\')">' + t('删除') + '</button>';
+          return '<button class="btn btn-outline btn-sm" ' + gwAction('rules.exprShowModal', r.id) + '>' + t('编辑') + '</button> ' +
+            '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" ' + gwAction('rules.exprToggleEnabled', r.id, (r.enabled ? 1 : 0)) + '>' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
+            '<button class="btn btn-danger btn-sm" ' + gwAction('rules.exprDeleteRule', r.id, String(r.name || '')) + '>' + t('删除') + '</button>';
         } }
       ],
       rows: rules,
@@ -763,20 +763,20 @@ window.showExpressionRuleModal = async function(ruleId, template) {
     '<div class="form-group"><label class="form-label">' + t('快捷输入（可选）') + '</label>' +
       '<div style="display:flex;gap:8px;align-items:flex-start">' +
         '<input class="gw-input" id="exprFreeText" style="flex:1" placeholder="' + escapeHtml(t('如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5')) + '">' +
-        '<button type="button" class="btn btn-outline" onclick="_exprFreeTextParse()">' + t('解析') + '</button>' +
+        '<button type="button" class="btn btn-outline" ' + gwAction('rules.exprFreeTextParse') + '>' + t('解析') + '</button>' +
       '</div>' +
       '<div id="exprFreeTextMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +
       '<div class="card-subtitle" style="margin-top:4px">' + t('解析结果会自动回填到下方结构化条件行，仍需确认后再点击底部保存；此框内容本身不会被直接存库。') + '</div>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('条件（结构化拼装，跨字段比较）') + '</label>' +
       '<div id="exprRowsContainer"></div>' +
-      '<button type="button" class="btn btn-outline btn-sm" onclick="_exprAddRow()">+ ' + t('添加条件行') + '</button>' +
+      '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('rules.exprAddRow') + '>+ ' + t('添加条件行') + '</button>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('人语预览') + '</label>' +
       '<div id="exprPreview" class="gw-card" style="padding:8px 10px;font-size:calc(11px * var(--font-scale));line-height:1.6;color:var(--text-secondary)">—</div>' +
     '</div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="saveExpressionRuleFromEditor(' + (editing ? editing.id : 0) + ')">' + t('保存') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('rules.exprSaveFromEditor', (editing ? editing.id : 0)) + '>' + t('保存') + '</button>';
   showModal(editing ? (t('编辑表达式约束 — ') + escapeHtml(editing.name)) : t('新建表达式约束'), body, footer, true);
   _exprRenderRows();
 };
@@ -798,7 +798,7 @@ function _exprRenderRows() {
   if (!container) return;
   var html = '';
   if (_exprEditorRows.length > 1) {
-    html += '<div class="form-group"><label class="form-label">' + t('多条件之间的关系') + '</label><select class="gw-select" id="exprConnector" onchange="_exprUpdatePreview()">' +
+    html += '<div class="form-group"><label class="form-label">' + t('多条件之间的关系') + '</label><select class="gw-select" id="exprConnector" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' +
       '<option value="and"' + (_exprEditorConnector === 'and' ? ' selected' : '') + '>' + t('且（AND）') + '</option>' +
       '<option value="or"' + (_exprEditorConnector === 'or' ? ' selected' : '') + '>' + t('或（OR）') + '</option>' +
     '</select></div>';
@@ -806,11 +806,11 @@ function _exprRenderRows() {
   _exprEditorRows.forEach(function(row, i) {
     html += '<div class="gw-card expr-condition-row" style="padding:8px;margin-bottom:6px">' +
       _exprOperandHtml(i, 'left', row) +
-      '<select class="gw-select" id="exprRow' + i + '_cmp" style="width:76px" onchange="_exprUpdatePreview()">' +
+      '<select class="gw-select" id="exprRow' + i + '_cmp" style="width:76px" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' +
         EXPR_CMP_OPS.map(function(op) { return '<option value="' + op + '"' + (row.cmp === op ? ' selected' : '') + '>' + escapeHtml(op) + '</option>'; }).join('') +
       '</select>' +
       _exprOperandHtml(i, 'right', row) +
-      (_exprEditorRows.length > 1 ? '<button type="button" class="btn btn-outline btn-xs" onclick="_exprRemoveRow(' + i + ')">' + t('删除') + '</button>' : '') +
+      (_exprEditorRows.length > 1 ? '<button type="button" class="btn btn-outline btn-xs" ' + gwAction('rules.exprRemoveRow', i) + '>' + t('删除') + '</button>' : '') +
     '</div>';
   });
   container.innerHTML = html;
@@ -826,13 +826,13 @@ function _exprOperandHtml(i, side, row) {
   var isArithField = (row[arithKey + 'Type'] || 'const') === 'field';
   var arithPre = 'exprRow' + i + '_' + arithKey;
   return '<span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">' +
-    '<select class="gw-select" id="' + pre + 'Type" style="width:64px" onchange="_exprOnOperandTypeChange(' + i + ',\'' + gwOnArg(side) + '\')">' +
+    '<select class="gw-select" id="' + pre + 'Type" style="width:64px" ' + gwAction.on('change', 'rules.exprOperandTypeChange', i, side) + '>' +
       '<option value="field"' + (isField ? ' selected' : '') + '>' + t('字段') + '</option>' +
       '<option value="const"' + (!isField ? ' selected' : '') + '>' + t('数值') + '</option>' +
     '</select>' +
-    '<select class="gw-select" id="' + pre + 'Field" style="width:150px;' + (isField ? '' : 'display:none') + '" onchange="_exprUpdatePreview()">' + _exprFieldSelectHtml(row[side + 'Field']) + '</select>' +
-    '<input class="gw-input" id="' + pre + 'Const" type="number" step="any" style="width:80px;' + (isField ? 'display:none' : '') + '" value="' + escapeHtml(row[side + 'Const'] !== '' && row[side + 'Const'] != null ? String(row[side + 'Const']) : '') + '" placeholder="' + t('数值') + '" oninput="_exprUpdatePreview()">' +
-    '<select class="gw-select" id="' + pre + 'ArithOp" style="width:52px" onchange="_exprOnArithOpChange(' + i + ',\'' + gwOnArg(side) + '\')">' +
+    '<select class="gw-select" id="' + pre + 'Field" style="width:150px;' + (isField ? '' : 'display:none') + '" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' + _exprFieldSelectHtml(row[side + 'Field']) + '</select>' +
+    '<input class="gw-input" id="' + pre + 'Const" type="number" step="any" style="width:80px;' + (isField ? 'display:none' : '') + '" value="' + escapeHtml(row[side + 'Const'] !== '' && row[side + 'Const'] != null ? String(row[side + 'Const']) : '') + '" placeholder="' + t('数值') + '" ' + gwAction.on('input', 'rules.exprUpdatePreview') + '>' +
+    '<select class="gw-select" id="' + pre + 'ArithOp" style="width:52px" ' + gwAction.on('change', 'rules.exprArithOpChange', i, side) + '>' +
       '<option value="">' + t('无') + '</option>' +
       '<option value="+"' + (arithOp === '+' ? ' selected' : '') + '>+</option>' +
       '<option value="-"' + (arithOp === '-' ? ' selected' : '') + '>-</option>' +
@@ -840,12 +840,12 @@ function _exprOperandHtml(i, side, row) {
       '<option value="/"' + (arithOp === '/' ? ' selected' : '') + '>÷</option>' +
     '</select>' +
     '<span id="' + pre + 'ArithWrap" style="display:' + (arithOp ? 'inline-flex' : 'none') + ';gap:4px;align-items:center">' +
-      '<select class="gw-select" id="' + arithPre + 'Type" style="width:64px" onchange="_exprOnOperandTypeChange(' + i + ',\'' + gwOnArg(arithKey) + '\')">' +
+      '<select class="gw-select" id="' + arithPre + 'Type" style="width:64px" ' + gwAction.on('change', 'rules.exprOperandTypeChange', i, arithKey) + '>' +
         '<option value="field"' + (isArithField ? ' selected' : '') + '>' + t('字段') + '</option>' +
         '<option value="const"' + (!isArithField ? ' selected' : '') + '>' + t('数值') + '</option>' +
       '</select>' +
-      '<select class="gw-select" id="' + arithPre + 'Field" style="width:140px;' + (isArithField ? '' : 'display:none') + '" onchange="_exprUpdatePreview()">' + _exprFieldSelectHtml(row[arithKey + 'Field']) + '</select>' +
-      '<input class="gw-input" id="' + arithPre + 'Const" type="number" step="any" style="width:70px;' + (isArithField ? 'display:none' : '') + '" value="' + escapeHtml(row[arithKey + 'Const'] !== '' && row[arithKey + 'Const'] != null ? String(row[arithKey + 'Const']) : '') + '" placeholder="' + t('数值') + '" oninput="_exprUpdatePreview()">' +
+      '<select class="gw-select" id="' + arithPre + 'Field" style="width:140px;' + (isArithField ? '' : 'display:none') + '" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' + _exprFieldSelectHtml(row[arithKey + 'Field']) + '</select>' +
+      '<input class="gw-input" id="' + arithPre + 'Const" type="number" step="any" style="width:70px;' + (isArithField ? 'display:none' : '') + '" value="' + escapeHtml(row[arithKey + 'Const'] !== '' && row[arithKey + 'Const'] != null ? String(row[arithKey + 'Const']) : '') + '" placeholder="' + t('数值') + '" ' + gwAction.on('input', 'rules.exprUpdatePreview') + '>' +
     '</span>' +
   '</span>';
 }
@@ -1005,7 +1005,7 @@ function _exprFreeTextShowAmbiguous(name, candidates) {
   var html = '<div style="color:var(--warning)">' + escapeHtml(t('字段名「{name}」匹配到多个字段，请选择：', { name: name })) + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' +
     candidates.map(function(c, idx) {
-      return '<button type="button" class="btn btn-outline btn-xs" onclick="_exprFreeTextChooseCandidate(' + idx + ')">' +
+      return '<button type="button" class="btn btn-outline btn-xs" ' + gwAction('rules.exprChooseCandidate', idx) + '>' +
         escapeHtml(c.name) + ' <span style="opacity:.6">(' + escapeHtml(c.code) + ')</span></button>';
     }).join('') + '</div>';
   _exprFreeTextShowMsg(html);
@@ -1160,9 +1160,9 @@ async function _renderIndustrialLimitsTab() {
     '<div class="p-3 border-b"><span class="card-subtitle" style="margin-top:0">' + t('定义各字段的绝对物理安全极限，用于 Double-Gatekeeper 拦截和标准化无量纲映射。与工艺设计值区别：此处为设备/物质的绝对上下界，不可逾越。') + '</span></div>' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:10px">' +
       '<input class="gw-input" id="ilKeywordInput" style="width:200px" placeholder="' + t('搜索字段名/编码…') + '" value="' + escapeHtml(_ilKeyword) + '" ' +
-        'oninput="clearTimeout(_ilFilterTimer);_ilFilterTimer=setTimeout(function(){_ilKeyword=document.getElementById(\'ilKeywordInput\').value;_ilPage=1;Promise.resolve(_loadIndustrialLimitsTable()).then(function(){var e=document.getElementById(\'ilKeywordInput\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">' +
+        gwAction.on('input', 'rules.ilFilterKeywordInput') + '>' +
       '<span style="flex:1"></span>' +
-      '<button class="gw-btn primary" style="flex-shrink:0" onclick="openIndustrialLimitForm()">+ ' + t('新增极值记录') + '</button>' +
+      '<button class="gw-btn primary" style="flex-shrink:0" ' + gwAction('rules.ilOpenForm') + '>+ ' + t('新增极值记录') + '</button>' +
     '</div>' +
     '<div id="industrialLimitsTable" class="table-wrapper flex-1 overflow-auto">' +
       '<div class="loading"><div class="spinner"></div><p>' + t('正在加载物理极值数据…') + '</p></div>' +
@@ -1195,9 +1195,9 @@ async function _loadIndustrialLimitsTable() {
     var ilTotalPages = Math.max(1, Math.ceil(ilTotal / _ilPageSize));
     if (_ilPage > ilTotalPages) _ilPage = 1;
     var ilPaged = limits.slice((_ilPage - 1) * _ilPageSize, _ilPage * _ilPageSize);
-    // 问题#10 修复：旧代码用 JSON.stringify(escapeHtml(...)) 把带双引号的值嵌入 onclick="..."
-    // 双引号属性，首个 " 会提前闭合属性 → 编辑/删除按钮 onclick 失效（点不动）。
-    // 改为缓存当前页行对象，onclick 仅传纯数字下标，彻底规避引号嵌套。
+    // 问题#10 修复：旧代码用 JSON.stringify(escapeHtml(...)) 把带双引号的值嵌入内联事件属性
+    // 的双引号属性，首个引号会提前闭合属性 → 编辑/删除按钮事件失效（点不动）。
+    // 改为缓存当前页行对象，触发动作仅传纯数字下标，彻底规避引号嵌套。
     window._ilRowCache = ilPaged;
     var rows = ilPaged.map(function(row, idx) {
       var halfRange = ((row.max_value - row.min_value) / 2).toFixed(4);
@@ -1213,9 +1213,9 @@ async function _loadIndustrialLimitsTable() {
         '<td>' + escapeHtml(row.unit || '—') + '</td>' +
         '<td><span class="tag ' + (row.enabled === 0 ? 'tag-draft' : 'tag-success') + '">' + (row.enabled === 0 ? t('禁用') : t('启用')) + '</span></td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn btn-outline btn-xs" style="margin-right:4px" onclick="editIndustrialLimitByIdx(' + idx + ')">' + t('编辑') + '</button>' +
-          '<button class="btn btn-xs btn-' + (row.enabled === 0 ? 'outline' : 'warning') + '" style="margin-right:4px" onclick="toggleIndustrialLimitByIdx(' + idx + ')">' + (row.enabled === 0 ? t('启用') : t('禁用')) + '</button>' +
-          '<button class="btn btn-xs btn-danger" onclick="deleteIndustrialLimitByIdx(' + idx + ')">' + t('删除') + '</button>' +
+          '<button class="btn btn-outline btn-xs" style="margin-right:4px" ' + gwAction('rules.ilEditByIdx', idx) + '>' + t('编辑') + '</button>' +
+          '<button class="btn btn-xs btn-' + (row.enabled === 0 ? 'outline' : 'warning') + '" style="margin-right:4px" ' + gwAction('rules.ilToggleByIdx', idx) + '>' + (row.enabled === 0 ? t('启用') : t('禁用')) + '</button>' +
+          '<button class="btn btn-xs btn-danger" ' + gwAction('rules.ilDeleteByIdx', idx) + '>' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
     }).join('');
@@ -1236,9 +1236,9 @@ async function _loadIndustrialLimitsTable() {
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
           var i = r._idx;
-          return '<button class="btn btn-outline btn-xs" style="margin-right:4px" onclick="editIndustrialLimitByIdx(' + i + ')">' + t('编辑') + '</button>' +
-            '<button class="btn btn-xs btn-' + (r.enabled === 0 ? 'outline' : 'warning') + '" style="margin-right:4px" onclick="toggleIndustrialLimitByIdx(' + i + ')">' + (r.enabled === 0 ? t('启用') : t('禁用')) + '</button>' +
-            '<button class="btn btn-xs btn-danger" onclick="deleteIndustrialLimitByIdx(' + i + ')">' + t('删除') + '</button>';
+          return '<button class="btn btn-outline btn-xs" style="margin-right:4px" ' + gwAction('rules.ilEditByIdx', i) + '>' + t('编辑') + '</button>' +
+            '<button class="btn btn-xs btn-' + (r.enabled === 0 ? 'outline' : 'warning') + '" style="margin-right:4px" ' + gwAction('rules.ilToggleByIdx', i) + '>' + (r.enabled === 0 ? t('启用') : t('禁用')) + '</button>' +
+            '<button class="btn btn-xs btn-danger" ' + gwAction('rules.ilDeleteByIdx', i) + '>' + t('删除') + '</button>';
         } }
       ],
       rows: ilPaged.map(function(r, i) { return Object.assign({}, r, { _idx: i }); }),
@@ -1252,8 +1252,8 @@ async function _loadIndustrialLimitsTable() {
     (ilTotal > _ilPageSize ?
       '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
       '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页，共 {total} 条', { p: _ilPage, n: ilTotalPages, total: ilTotal }) + '</span>' +
-      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage <= 1 ? 'disabled' : 'onclick="_ilPage--;_loadIndustrialLimitsTable()"') + '>' + t('上一页') + '</button>' +
-      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage >= ilTotalPages ? 'disabled' : 'onclick="_ilPage++;_loadIndustrialLimitsTable()"') + '>' + t('下一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage <= 1 ? 'disabled' : gwAction('rules.ilPagePrev')) + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_ilPage >= ilTotalPages ? 'disabled' : gwAction('rules.ilPageNext')) + '>' + t('下一页') + '</button>' +
       '</div>' : '') +
     '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('mean_v = (max+min)/2 · scale = (max-min)/2 — 标准化无量纲映射的归一化基准，由规范书公式自动推导，无需手动录入') + '</p>';
   } catch (e) {
@@ -1270,7 +1270,7 @@ window.openIndustrialLimitForm = function() {
   var body =
     '<div class="form-group">' +
       '<label class="form-label">' + t('参数编码（从字段字典选择）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
-      '<select class="form-select" id="ilParamCode" onchange="_ilOnParamCodeChange()">' + _ilFieldOpts + '</select>' +
+      '<select class="form-select" id="ilParamCode" ' + gwAction.on('change', 'rules.ilParamCodeChange') + '>' + _ilFieldOpts + '</select>' +
     '</div>' +
     '<div class="form-group">' +
       '<label class="form-label">' + t('可读名称') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
@@ -1283,17 +1283,17 @@ window.openIndustrialLimitForm = function() {
     '<div class="form-row">' +
       '<div class="form-group">' +
         '<label class="form-label">' + t('物理极限下界（绝对最低安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
-        '<input class="form-input" id="ilMinValue" type="number" step="any" placeholder="' + t('如 -50') + '" oninput="validateIndustrialLimitForm()">' +
+        '<input class="form-input" id="ilMinValue" type="number" step="any" placeholder="' + t('如 -50') + '" ' + gwAction.on('input', 'rules.ilValidateForm') + '>' +
       '</div>' +
       '<div class="form-group">' +
         '<label class="form-label">' + t('物理极限上界（绝对最高安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
-        '<input class="form-input" id="ilMaxValue" type="number" step="any" placeholder="' + t('如 500') + '" oninput="validateIndustrialLimitForm()">' +
+        '<input class="form-input" id="ilMaxValue" type="number" step="any" placeholder="' + t('如 500') + '" ' + gwAction.on('input', 'rules.ilValidateForm') + '>' +
       '</div>' +
     '</div>' +
     '<div id="ilFormError" style="color:var(--danger,#F43F5E);font-size:calc(12px * var(--font-scale));margin-bottom:4px;display:none"></div>';
   var footer =
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button id="ilSubmitBtn" class="btn btn-primary" onclick="submitIndustrialLimit()">' + t('保存') + '</button>';
+    '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
+    '<button id="ilSubmitBtn" class="btn btn-primary" ' + gwAction('rules.ilSubmit') + '>' + t('保存') + '</button>';
   showModal(t('新增极值记录'), body, footer, true);
 };
 
@@ -1365,17 +1365,17 @@ window.editIndustrialLimit = function(paramCode, paramName, minVal, maxVal, unit
     '<div class="form-row">' +
       '<div class="form-group">' +
         '<label class="form-label">' + t('物理极限下界（绝对最低安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
-        '<input class="form-input" id="ilMinValue" type="number" step="any" value="' + escapeHtml(String(minVal)) + '" oninput="validateIndustrialLimitForm()">' +
+        '<input class="form-input" id="ilMinValue" type="number" step="any" value="' + escapeHtml(String(minVal)) + '" ' + gwAction.on('input', 'rules.ilValidateForm') + '>' +
       '</div>' +
       '<div class="form-group">' +
         '<label class="form-label">' + t('物理极限上界（绝对最高安全值）') + '<span style="color:var(--danger,#F43F5E)">*</span></label>' +
-        '<input class="form-input" id="ilMaxValue" type="number" step="any" value="' + escapeHtml(String(maxVal)) + '" oninput="validateIndustrialLimitForm()">' +
+        '<input class="form-input" id="ilMaxValue" type="number" step="any" value="' + escapeHtml(String(maxVal)) + '" ' + gwAction.on('input', 'rules.ilValidateForm') + '>' +
       '</div>' +
     '</div>' +
     '<div id="ilFormError" style="color:var(--danger,#F43F5E);font-size:calc(12px * var(--font-scale));margin-bottom:4px;display:none"></div>';
   var footer =
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button id="ilSubmitBtn" class="btn btn-primary" onclick="submitIndustrialLimit()">' + t('保存') + '</button>';
+    '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
+    '<button id="ilSubmitBtn" class="btn btn-primary" ' + gwAction('rules.ilSubmit') + '>' + t('保存') + '</button>';
   showModal(t('编辑极值记录 — ') + escapeHtml(paramCode), body, footer, true);
   // 若单位在下拉中不存在则追加（自定义单位兼容）
   setTimeout(function() {
@@ -1471,3 +1471,114 @@ window['applyPageState_page-rules-center'] = function(s) {
   if (s.ilKeyword) _ilKeyword = s.ilKeyword;
   renderRulesCenter();
 };
+
+// 过滤栏关键词输入防抖 handler 独立成具名函数（与 page-task-center.js 同一纪律）：
+// 原内联 oninput 防抖闭包行为原样保留：300ms 防抖 + 回填 keyword + page 归零 + 重渲染 + 光标复位。
+function _rulesFilterKeywordInputHandler() {
+  clearTimeout(_rulesFilterTimer);
+  _rulesFilterTimer = setTimeout(function () {
+    _rulesFilter.keyword = document.getElementById('rlKeyword').value;
+    _rulesPage = 1;
+    Promise.resolve(renderRulesCenter()).then(function () {
+      var e = document.getElementById('rlKeyword');
+      if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+    });
+  }, 300);
+}
+
+// 物理极值检索关键词输入防抖 handler，同上原样保留行为。
+function _ilFilterKeywordInputHandler() {
+  clearTimeout(_ilFilterTimer);
+  _ilFilterTimer = setTimeout(function () {
+    _ilKeyword = document.getElementById('ilKeywordInput').value;
+    _ilPage = 1;
+    Promise.resolve(_loadIndustrialLimitsTable()).then(function () {
+      var e = document.getElementById('ilKeywordInput');
+      if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+    });
+  }, 300);
+}
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+gwRegisterActions({
+  // 规则列表 Tab 切换
+  'rules.switchTab': function (key) { _rulesCenterTab = key; renderRulesCenter(); },
+
+  // 过滤条
+  'rules.filterKeywordInput': _rulesFilterKeywordInputHandler,
+  'rules.filterTypeChange': function (el) { _rulesFilter.rule_type = el.value; _rulesPage = 1; renderRulesCenter(); },
+  'rules.filterPriorityChange': function (el) { _rulesFilter.priority_level = el.value; _rulesPage = 1; renderRulesCenter(); },
+  'rules.filterEnabledChange': function (el) { _rulesFilter.enabled = el.value; _rulesPage = 1; renderRulesCenter(); },
+  // 原多语句内联：整个 _rulesFilter 对象字面量原样重建
+  'rules.resetFilter': function () {
+    _rulesFilter = { keyword: '', rule_type: '', priority_level: '', enabled: '' };
+    _rulesPage = 1;
+    renderRulesCenter();
+  },
+
+  // 工具条
+  'rules.exportRules': function () { exportConstraintRules(); },
+  'rules.importRules': function () { importConstraintRules(); },
+  'rules.showCreateModal': function () { showCreateRuleModal(); },
+
+  // 规则列表行操作
+  'rules.confirmDraft': function (id) { confirmDraftRule(id); },
+  'rules.ignoreDraft': function (id) { ignoreDraftRule(id); },
+  'rules.viewDetail': function (id) { viewRuleDetail(id); },
+  'rules.toggleEnabled': function (id, enabled) { toggleRuleEnabled(id, enabled); },
+  'rules.deleteRule': function (id, code) { deleteConstraintRule(id, code); },
+
+  // 规则列表分页
+  'rules.pagePrev': function () { _rulesPage--; renderRulesCenter(); },
+  'rules.pageNext': function () { _rulesPage++; renderRulesCenter(); },
+
+  // 创建规则弹窗
+  'rules.toggleCodeCustom': function (el) {
+    document.getElementById('crCode').readOnly = !el.checked;
+    document.getElementById('crCode').style.background = el.checked ? '' : 'var(--bg-secondary)';
+  },
+  'rules.scopeTypeChange': function () { _crUpdateScopeCodeOptions(); },
+  'rules.scopeCodeChange': function () { _crSyncExprPreview(); },
+  'rules.lowerBoundInput': function (el) { (document.getElementById('crExprLo') || {}).value = el.value; _crSyncExprPreview(); },
+  'rules.upperBoundInput': function (el) { (document.getElementById('crExprHi') || {}).value = el.value; _crSyncExprPreview(); },
+  'rules.exprOpChange': function () { _crToggleExprMode(); },
+  'rules.exprValueInput': function () { _crSyncExprPreview(); },
+  'rules.betweenSync': function (which) { _crBetweenSync(which); },
+  'rules.createRule': function () { createRule(); },
+
+  // 规则详情弹窗
+  'rules.viewDetailEdit': function (id) { closeModal(); showEditRuleModal(id); },
+
+  // 编辑规则弹窗
+  'rules.editScopeTypeChange': function () { _populateScopeCodeSelect('erScope', 'erScopeCode'); },
+  'rules.saveEdit': function (id) { saveEditRule(id); },
+
+  // 表达式约束列表 + 弹窗
+  'rules.exprShowModal': function (id, template) { showExpressionRuleModal(id, template); },
+  'rules.exprToggleEnabled': function (id, enabled) { toggleExpressionRuleEnabled(id, enabled); },
+  'rules.exprDeleteRule': function (id, name) { deleteExpressionRule(id, name); },
+  'rules.exprFreeTextParse': function () { _exprFreeTextParse(); },
+  'rules.exprAddRow': function () { _exprAddRow(); },
+  'rules.exprSaveFromEditor': function (id) { saveExpressionRuleFromEditor(id); },
+  'rules.exprUpdatePreview': function () { _exprUpdatePreview(); },
+  'rules.exprRemoveRow': function (idx) { _exprRemoveRow(idx); },
+  'rules.exprOperandTypeChange': function (i, key) { _exprOnOperandTypeChange(i, key); },
+  'rules.exprArithOpChange': function (i, side) { _exprOnArithOpChange(i, side); },
+  'rules.exprChooseCandidate': function (idx) { _exprFreeTextChooseCandidate(idx); },
+
+  // 物理极值管理
+  'rules.ilFilterKeywordInput': _ilFilterKeywordInputHandler,
+  'rules.ilOpenForm': function () { openIndustrialLimitForm(); },
+  'rules.ilEditByIdx': function (idx) { editIndustrialLimitByIdx(idx); },
+  'rules.ilToggleByIdx': function (idx) { toggleIndustrialLimitByIdx(idx); },
+  'rules.ilDeleteByIdx': function (idx) { deleteIndustrialLimitByIdx(idx); },
+  'rules.ilPagePrev': function () { _ilPage--; _loadIndustrialLimitsTable(); },
+  'rules.ilPageNext': function () { _ilPage++; _loadIndustrialLimitsTable(); },
+  'rules.ilParamCodeChange': function () { _ilOnParamCodeChange(); },
+  'rules.ilValidateForm': function () { validateIndustrialLimitForm(); },
+  'rules.ilSubmit': function () { submitIndustrialLimit(); },
+
+  // 通用
+  'rules.closeModal': function () { closeModal(); },
+});

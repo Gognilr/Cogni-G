@@ -27,7 +27,10 @@ app.whenReady().then(async () => {
     );
     assert.match(appSource, /withCapability\(\s*'setting\.setMultiple'[\s\S]*?routing\.setConfig\(patch, token\)/);
     assert.doesNotMatch(appSource + settingsSource, /routing\.setConfig\([^\n]*currentOperatorName/);
-    assert.match(settingsSource, /window\._saveRoutingConfig\(\{interactive_provider_id:/);
+    // P1-4 事件委托迁移后该调用从内联 onchange 移入 gwRegisterActions 的 handler，
+    // 写法由 `{interactive_provider_id:` 变为 `{ interactive_provider_id:`（多一个空格）。
+    // 断言原意不变：交互模型选择仍必须走 window._saveRoutingConfig 包装（该包装贯通 capability token）。
+    assert.match(settingsSource, /window\._saveRoutingConfig\(\{\s*interactive_provider_id:/);
     assert.match(settingsSource, /var saved = await window\._saveRoutingConfig\(\{ policy: mode \}, true\)/);
 
     app.setPath('userData', dir);

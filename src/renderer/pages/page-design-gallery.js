@@ -78,7 +78,7 @@ function renderDesignGallery() {
 
   // ⑧ 空态 + 抽屉触发
   var empties = '<div class="dg-row">' +
-    '<button class="btn btn-outline" onclick="_dgOpenDrawer()">' + t('打开示例抽屉') + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('gallery.openDrawer') + '>' + t('打开示例抽屉') + '</button>' +
     '</div>' +
     gwEmpty({ icon: 'info', title: t('空态示例'), desc: t('引导动作而非裸「暂无数据」'), action: '<button class="btn btn-primary btn-sm">' + t('立即创建') + '</button>' });
 
@@ -101,6 +101,12 @@ function _dgOpenDrawer() {
     title: t('示例抽屉'), subtitle: t('右侧滑入 · focus-trap · Esc 关'),
     icon: 'info',
     body: '<p style="color:var(--text-secondary);line-height:1.6">' + escapeHtml(t('这是统一的右侧详情抽屉范式（gwDrawer）。Tab 在抽屉内循环、Esc 关闭、关闭后焦点返回触发按钮。')) + '</p>',
-    actions: '<button class="btn btn-outline" onclick="window._dgDrawer&&window._dgDrawer.close()">' + t('关闭') + '</button>',
+    actions: '<button class="btn btn-outline" ' + gwAction('gallery.closeDrawer') + '>' + t('关闭') + '</button>',
   });
 }
+
+// P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
+gwRegisterActions({
+  'gallery.openDrawer': function () { _dgOpenDrawer(); },
+  'gallery.closeDrawer': function () { if (window._dgDrawer) window._dgDrawer.close(); },
+});

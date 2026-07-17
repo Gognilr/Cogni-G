@@ -20,6 +20,7 @@ const inputs = {
   complianceTo: { value: '2026-07-15' }
 };
 let refreshes = 0;
+const registeredActions = {};   // 由沙箱内 gwRegisterActions 桩填充，供下方断言
 const sandbox = {
   console,
   Date,
@@ -48,7 +49,12 @@ const sandbox = {
   gwEmpty: () => '<empty>',
   showToast: () => {},
   renderAuditCenter: () => { refreshes += 1; },
-  auditActionLabels: { TASK_CREATED: '创建任务' }
+  auditActionLabels: { TASK_CREATED: '创建任务' },
+  // P1-4 事件委托基建（真实环境由 ui-components.js 提供，加载序在本模块之前）。
+  // 打桩而非在源码里做 typeof 兜底：兜底会让真实环境加载序出错时**静默不注册**，
+  // 按钮点了没反应且无人知晓。此处顺带记录注册内容供下方断言。
+  gwAction: (name) => 'data-action="' + name + '"',
+  gwRegisterActions: (map) => { Object.assign(registeredActions, map); },
 };
 sandbox.window.window = sandbox.window;
 vm.runInNewContext(source, sandbox, { filename: modulePath });
@@ -58,6 +64,10 @@ assert.strictEqual(typeof sandbox.window.AuditCompliance.renderPanel, 'function'
 assert.strictEqual(typeof sandbox.window.AuditCompliance.initDefaults, 'function');
 assert.strictEqual(typeof sandbox.window.loadComplianceStats, 'function', '旧内联加载入口不可丢失');
 assert.strictEqual(typeof sandbox.window.exportComplianceReport, 'function', '旧内联导出入口不可丢失');
+
+// P1-4：内联 onclick 已迁事件委托，注册必须在模块加载时发生（否则按钮点了没反应）
+assert.strictEqual(typeof registeredActions['compliance.loadStats'], 'function', 'compliance.loadStats 必须已注册');
+assert.strictEqual(typeof registeredActions['compliance.export'], 'function', 'compliance.export 必须已注册');
 assert.ok(sandbox.window.AuditCompliance.renderPanel().includes('complianceFrom'));
 
 (async () => {

@@ -69,9 +69,9 @@
       '<div class="gw-form-toolbar" style="margin-bottom:12px">' +
         '<div class="form-group"><label class="form-label">' + t('开始日期') + '</label><input id="complianceFrom" class="form-input" type="date" value="' + escapeHtml(from) + '"></div>' +
         '<div class="form-group"><label class="form-label">' + t('结束日期') + '</label><input id="complianceTo" class="form-input" type="date" value="' + escapeHtml(to) + '"></div>' +
-        '<button class="btn btn-primary" onclick="loadComplianceStats()">' + icon('bar-chart-3', { size: 14 }) + ' ' + t('生成预览') + '</button>' +
-        '<button class="btn btn-outline" onclick="exportComplianceReport(\'pdf\')" ' + (stats ? '' : 'disabled') + '>' + icon('file-down', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
-        '<button class="btn btn-outline" onclick="exportComplianceReport(\'doc\')" ' + (stats ? '' : 'disabled') + '>' + icon('file-text', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('compliance.loadStats') + '>' + icon('bar-chart-3', { size: 14 }) + ' ' + t('生成预览') + '</button>' +
+        '<button class="btn btn-outline" ' + gwAction('compliance.export', 'pdf') + ' ' + (stats ? '' : 'disabled') + '>' + icon('file-down', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
+        '<button class="btn btn-outline" ' + gwAction('compliance.export', 'doc') + ' ' + (stats ? '' : 'disabled') + '>' + icon('file-text', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
       '</div>' +
       '<div id="complianceStatsPanel">' + statsHtml + '</div>' +
     '</div>';
@@ -111,4 +111,10 @@
   // 页面内联 onclick 入口保持不变，避免路由和既有页面状态契约发生变化。
   window.loadComplianceStats = loadStats;
   window.exportComplianceReport = exportReport;
+
+  // P1-4 事件委托注册（IIFE 内、函数定义之后，只执行一次）
+  gwRegisterActions({
+    'compliance.loadStats': function () { loadStats(); },
+    'compliance.export': function (fmt) { exportReport(fmt); },
+  });
 })();

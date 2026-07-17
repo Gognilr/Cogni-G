@@ -47,9 +47,54 @@ function stripComments(src) {
 // 渲染点：gwAction('name'  /  gwAction.on('evt', 'name'
 const RE_ACTION = /\bgwAction\s*\(\s*['"]([^'"]+)['"]/g;
 const RE_ACTION_ON = /\bgwAction\.on\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]/g;
-// 注册点：gwRegisterActions({ 'name': fn, ... }) —— 取对象字面量里的键
-const RE_REGISTER_BLOCK = /gwRegisterActions\s*\(\s*\{([\s\S]*?)\}\s*\)\s*;/g;
 const RE_KEY = /['"]([\w.\-]+)['"]\s*:/g;
+
+/**
+ * 取出 gwRegisterActions({...}) 的对象字面量正文——必须做**花括号配对**，不能用非贪婪正则。
+ * 非贪婪 /\{([\s\S]*?)\}\s*\)\s*;/ 会在 handler 内第一个嵌套闭包的 `});` 处提前截断，
+ * 导致其后注册的 action 全部悄悄不被检查（P14-2 静默漏检）。此坑由 task-center 迁移
+ * 中的 300ms 防抖闭包暴露。
+ */
+function extractRegisterBlocks(src) {
+  const blocks = [];
+  const re = /gwRegisterActions\s*\(\s*\{/g;
+  let m;
+  while ((m = re.exec(src))) {
+    const start = m.index + m[0].length - 1;   // 指向 '{'
+    let depth = 0;
+    for (let i = start; i < src.length; i++) {
+      const c = src[i];
+      if (c === '{') depth++;
+      else if (c === '}') {
+        depth--;
+        if (depth === 0) { blocks.push(src.slice(start + 1, i)); re.lastIndex = i; break; }
+      }
+    }
+  }
+  return blocks;
+}
+
+/** 只取对象字面量**顶层**的键（深度 1），避免把 handler 内部对象的键误当 action 名。 */
+function topLevelKeys(body) {
+  const keys = [];
+  let depth = 0;
+  const lines = body.split('\n');
+  for (const line of lines) {
+    // 逐行统计：仅在深度 0 处出现的 'name': 才是 action 名
+    let idx = 0;
+    for (;;) {
+      RE_KEY.lastIndex = idx;
+      const km = RE_KEY.exec(line);
+      if (!km) break;
+      const before = line.slice(0, km.index);
+      const d = depth + (before.split('{').length - 1) - (before.split('}').length - 1);
+      if (d === 0) keys.push(km[1]);
+      idx = km.index + km[0].length;
+    }
+    depth += (line.split('{').length - 1) - (line.split('}').length - 1);
+  }
+  return keys;
+}
 
 const rendered = [];   // {name, file}
 const registered = []; // {name, file}
@@ -63,10 +108,8 @@ for (const f of files) {
   const withoutOn = src.replace(/\bgwAction\.on\s*\([^)]*\)/g, '');
   while ((m = RE_ACTION.exec(withoutOn))) rendered.push({ name: m[1], file: rel(f) });
   RE_ACTION.lastIndex = 0;
-  while ((m = RE_REGISTER_BLOCK.exec(src))) {
-    const body = m[1];
-    let k;
-    while ((k = RE_KEY.exec(body))) registered.push({ name: k[1], file: rel(f) });
+  for (const body of extractRegisterBlocks(src)) {
+    for (const key of topLevelKeys(body)) registered.push({ name: key, file: rel(f) });
   }
 }
 
@@ -119,16 +162,25 @@ it('P14-5 用到的非冒泡事件必须登记进 _NON_BUBBLING（否则该 acti
     '以下非冒泡事件被 gwAction.on 使用，但未登记进 _NON_BUBBLING（会静默失效）：' + missing.join('、'));
 });
 
-it('P14-7 用 on* 属性做选择器的地方，其目标必须仍是内联处理器（否则静默失效）', () => {
-  // 迁移地雷：`querySelector('[onclick="fn()"]')` 这类选择器与内联属性强耦合。
-  // 一旦把 fn 迁成 data-action，选择器匹配不到任何节点、静默返回 null——
-  // tsc / census / action 名核对全都抓不到，只有用户点了才发现按钮状态不更新。
+it('P14-7 任何 on* 属性选择器，其目标必须仍是内联处理器（否则静默失效）', () => {
+  // 迁移地雷：`[onclick="fn()"]` 这类**属性选择器**与内联属性强耦合。一旦把 fn 迁成
+  // data-action，选择器匹配不到任何节点、静默返回 null / 静默跳过——tsc、census、
+  // action 名核对全都抓不到，只有用户点了才发现按钮状态不更新。
+  //
+  // 扫的是**属性选择器语法本身**，不限于 querySelector 调用：`test/smoke-actions.js`
+  // 把 `{ clickIf: '[onclick*="showCreateDesenRuleModal"]' }` 写在对象字面量里，
+  // 第二批迁移 audit-center 后它静默跳过、冒烟仍报绿（"1 个动作"实为空转）——
+  // 只查 querySelector 的版本抓不到这一类。
+  // 两侧都必须剥注释：文档注释里的示例（本文件的 `[onclick="fn()"]`、ui-components 的
+  // gwOnArg 用法示例 `onclick="fn(…)"`）既会造出幻影目标、又会冒充"处理器还在"，
+  // 两个假象互相抵消让断言恒绿。
   const scanDirs = [RENDERER, path.join(ROOT, 'test')];
   const targets = [];
   for (const dir of scanDirs) {
     for (const f of listJs(dir)) {
-      const src = fs.readFileSync(f, 'utf8');
-      const re = /querySelector(?:All)?\s*\(\s*['"]\[(on[a-z]+)[\^*$~|]?=\s*\\?["']([^"'\\(]+)/g;
+      if (/v57-p14-action-delegation\.js$/.test(f)) continue;   // 本文件自身的示例不算目标
+      const src = stripComments(fs.readFileSync(f, 'utf8'));
+      const re = /\[(on[a-z]+)[\^*$~|]?=\s*\\?["']([^"'\\(\]]+)/g;
       let m;
       while ((m = re.exec(src))) targets.push({ file: rel(f), event: m[1], name: m[2] });
     }
@@ -137,7 +189,7 @@ it('P14-7 用 on* 属性做选择器的地方，其目标必须仍是内联处�
   // 关键：语料必须先剔掉 querySelector 调用本身——选择器字符串 '[onclick="fn()"]' 自己就长得
   // 像内联属性，不剔会让本断言匹配到自己而恒绿（本守卫第一版就栽在这里，变异检验抓出）。
   const allRenderer = listJs(RENDERER)
-    .map(f => fs.readFileSync(f, 'utf8').replace(/querySelector(?:All)?\s*\([^)]*\)/g, ''))
+    .map(f => stripComments(fs.readFileSync(f, 'utf8')).replace(/querySelector(?:All)?\s*\([^)]*\)/g, ''))
     .join('\n');
   const orphaned = targets.filter(t => {
     const re = new RegExp(t.event + '\\s*=\\s*"[^"]*' + t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));

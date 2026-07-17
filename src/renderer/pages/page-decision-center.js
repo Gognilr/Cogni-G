@@ -104,15 +104,15 @@ async function renderDecisionCenter() {
         '<td><span class="gw-tag ' + (taskStatusTags[t.task_status] || 'tag-draft') + '"><span class="dot"></span>' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '</span></td>' +
         '<td>' + (window.routingModeTagHtml ? window.routingModeTagHtml(t) : '—') + '</td>' +
         '<td class="mono-num text-xs">' + completedAt + '</td>' +
-        '<td><button class="gw-btn primary" style="padding:5px 12px;font-size:calc(12px * var(--font-scale))" onclick="viewDecisionDetail(' + t.id + ')">' + window.t('查看推荐') + '</button></td>' +
+        '<td><button class="gw-btn primary" style="padding:5px 12px;font-size:calc(12px * var(--font-scale))" ' + gwAction('dec.viewDetail', t.id) + '>' + window.t('查看推荐') + '</button></td>' +
       '</tr>';
     });
     html += '</tbody></table></div>';
     if (totalDecisionPages > 1) {
       html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
         '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页，共 {total} 条', { p: _decisionPage, n: totalDecisionPages, total: totalDecision }) + '</span>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_decisionPage <= 1 ? 'disabled' : 'onclick="_decisionPage--;renderDecisionCenter()"') + '>' + t('上一页') + '</button>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_decisionPage >= totalDecisionPages ? 'disabled' : 'onclick="_decisionPage++;renderDecisionCenter()"') + '>' + t('下一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_decisionPage <= 1 ? 'disabled' : gwAction('dec.pagePrev')) + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_decisionPage >= totalDecisionPages ? 'disabled' : gwAction('dec.pageNext')) + '>' + t('下一页') + '</button>' +
       '</div>';
     }
   }
@@ -507,7 +507,7 @@ window.viewDecisionDetail = async function(taskId) {
             '<span style="font-size:calc(10px * var(--font-scale));font-weight:400;color:var(--text-muted);margin-left:8px">' + t('每个模型各走完整安全链路独立分析') + '</span>' +
           '</div>' +
           (_bestModel && pendingCount > 0
-            ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));display:inline-flex;align-items:center;gap:4px" onclick="adoptBestRejectRest(' + taskId + ')" title="' + escapeHtml(t('采纳仲裁最佳模型的全部待决建议，并驳回其余模型的待决建议')) + '">' + icon('check', { size: 13 }) + t('采纳最佳模型，驳回其余') + '</button>'
+            ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));display:inline-flex;align-items:center;gap:4px" ' + gwAction('dec.adoptBestRejectRest', taskId) + ' title="' + escapeHtml(t('采纳仲裁最佳模型的全部待决建议，并驳回其余模型的待决建议')) + '">' + icon('check', { size: 13 }) + t('采纳最佳模型，驳回其余') + '</button>'
             : '') +
         '</div>' +
         '<div class="data-panel-body" style="overflow-x:auto">' +
@@ -535,7 +535,7 @@ window.viewDecisionDetail = async function(taskId) {
           '<td class="mono-num">' + (a.recommendation_count || 0) + '</td>' +
           '<td>' + (okFail
             ? '<span class="gw-tag tag-success"><span class="dot"></span>' + t('成功') + '</span>'
-            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <button type="button" class="gw-info-icon" aria-label="' + escapeHtml(t('查看失败原因')) + '" title="' + escapeHtml(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '" onclick="showToast(\'' + gwOnArg(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '\',\'error\')">' + icon('info',{size:13}) + '</button>' : '')) +
+            : '<span class="gw-tag tag-danger"><span class="dot"></span>' + t('失败') + '</span>' + (a.error_message ? ' <button type="button" class="gw-info-icon" aria-label="' + escapeHtml(t('查看失败原因')) + '" title="' + escapeHtml(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '" ' + gwAction('dec.showErrorToast', gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '>' + icon('info',{size:13}) + '</button>' : '')) +
           '</td></tr>';
       });
       _arbTbl += '</tbody></table>';
@@ -551,10 +551,10 @@ window.viewDecisionDetail = async function(taskId) {
       body += '<div style="display:flex;align-items:center;gap:8px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--border)">' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);flex:1">' + t('{n} 条待决策', { n: pendingCount }) + '</span>' +
         (recs && recs.length >= 2 && window.api.dpo
-          ? '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:4px" title="' + escapeHtml(t('DPO 偏好对比：由云端大模型作为裁判，对两条候选建议做优劣评判，结果用于沉淀人工偏好语料（DPO 微调用），不影响你的采纳/驳回决策')) + '" onclick="_launchDpoJudge(' + taskId + ')">' + icon('scale',{size:13}) + ' ' + t('方案优选对比') + '</button>'
+          ? '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:4px" title="' + escapeHtml(t('DPO 偏好对比：由云端大模型作为裁判，对两条候选建议做优劣评判，结果用于沉淀人工偏好语料（DPO 微调用），不影响你的采纳/驳回决策')) + '" ' + gwAction('dec.launchDpoJudge', taskId) + '>' + icon('scale',{size:13}) + ' ' + t('方案优选对比') + '</button>'
           : '') +
-        '<button class="btn btn-primary btn-sm" onclick="batchDecideAll(\'accepted\',' + taskId + ')">' + t('全部采纳') + '</button>' +
-        '<button class="btn btn-danger btn-sm" onclick="batchDecideAll(\'rejected\',' + taskId + ')">' + t('全部驳回') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('dec.batchDecideAll', 'accepted', taskId) + '>' + t('全部采纳') + '</button>' +
+        '<button class="btn btn-danger btn-sm" ' + gwAction('dec.batchDecideAll', 'rejected', taskId) + '>' + t('全部驳回') + '</button>' +
       '</div>';
     }
 
@@ -588,8 +588,8 @@ window.viewDecisionDetail = async function(taskId) {
             (_gArb ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('仲裁分 ') + _gArb + '</span>' : '') +
             '<span style="flex:1"></span>' +
             (_gPending > 0
-              ? '<button class="btn btn-primary btn-sm" style="padding:3px 9px" onclick="acceptModelGroup(' + taskId + ',\'' + gwOnArg(r.source_model_name) + '\')">' + t('采纳本模型') + '</button>' +
-                '<button class="btn btn-danger btn-sm" style="padding:3px 9px" onclick="rejectModelGroup(' + taskId + ',\'' + gwOnArg(r.source_model_name) + '\')">' + t('驳回本模型') + '</button>'
+              ? '<button class="btn btn-primary btn-sm" style="padding:3px 9px" ' + gwAction('dec.acceptModelGroup', taskId, r.source_model_name) + '>' + t('采纳本模型') + '</button>' +
+                '<button class="btn btn-danger btn-sm" style="padding:3px 9px" ' + gwAction('dec.rejectModelGroup', taskId, r.source_model_name) + '>' + t('驳回本模型') + '</button>'
               : '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('已全部决策') + '</span>') +
           '</div>';
         }
@@ -764,14 +764,14 @@ window.viewDecisionDetail = async function(taskId) {
           '</div>' +
           _p4Footnote +
           '<div style="padding:6px 12px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
-            '<button class="btn btn-outline btn-sm" onclick="window.openEconWhatif(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('经济推演')) + '</button>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('dec.openEconWhatif', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('trending-up', { size: 12 }) + ' ' + escapeHtml(t('经济推演')) + '</button>' +
           '</div>' +
           (r.expert_decision_status === 'pending' ?
             // 三按钮区（默认显示）
             '<div id="rec-actions-' + r.id + '" style="padding:8px 12px;border-top:1px solid var(--border)">' +
-              '<button class="btn btn-primary btn-sm" onclick="decideRec(' + r.id + ',\'accepted\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 13 }) + t('采纳') + '</button> ' +
-              '<button class="btn btn-outline btn-sm" onclick="showPartialInline(' + r.id + ')">' + t('部分采纳') + '</button> ' +
-              '<button class="btn btn-danger btn-sm" onclick="decideRec(' + r.id + ',\'rejected\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 13 }) + t('驳回') + '</button>' +
+              '<button class="btn btn-primary btn-sm" ' + gwAction('dec.decideRec', r.id, 'accepted') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 13 }) + t('采纳') + '</button> ' +
+              '<button class="btn btn-outline btn-sm" ' + gwAction('dec.showPartialInline', r.id) + '>' + t('部分采纳') + '</button> ' +
+              '<button class="btn btn-danger btn-sm" ' + gwAction('dec.decideRec', r.id, 'rejected') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 13 }) + t('驳回') + '</button>' +
             '</div>' +
             // 部分采纳内联表单（默认隐藏，点「部分采纳」后展开）
             '<div id="rec-partial-' + r.id + '" style="display:none;padding:10px 12px;border-top:1px solid var(--border);background:var(--bg-hover)">' +
@@ -779,8 +779,8 @@ window.viewDecisionDetail = async function(taskId) {
               '<div style="display:flex;align-items:center;gap:8px">' +
                 '<input type="number" id="partial-val-' + r.id + '" class="form-input" style="flex:1;height:30px;font-size:calc(12px * var(--font-scale))" step="any" ' +
                   (partialMidVal !== '' ? 'value="' + partialMidVal + '"' : 'placeholder="' + escapeHtml(t('实际执行值（留空=采纳建议值）')) + '"') + '>' +
-                '<button class="btn btn-primary btn-sm" onclick="confirmPartialInline(' + r.id + ')">' + t('确认') + '</button>' +
-                '<button class="btn btn-outline btn-sm" onclick="cancelPartialInline(' + r.id + ')">' + t('取消') + '</button>' +
+                '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmPartialInline', r.id) + '>' + t('确认') + '</button>' +
+                '<button class="btn btn-outline btn-sm" ' + gwAction('dec.cancelPartialInline', r.id) + '>' + t('取消') + '</button>' +
               '</div>' +
             '</div>'
             : '') +
@@ -793,7 +793,7 @@ window.viewDecisionDetail = async function(taskId) {
     body += '<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">' +
       (_feedbackDone
         ? '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(12px * var(--font-scale));color:var(--success);font-weight:500">' + icon('check', { size: 13, color: 'var(--success)' }) + t('执行反馈已完成') + '</span>'
-        : '<button class="btn btn-outline btn-sm" onclick="showFeedbackModal(' + taskId + ')">' + t('提交反馈') + '</button>') +
+        : '<button class="btn btn-outline btn-sm" ' + gwAction('dec.showFeedbackModal', taskId) + '>' + t('提交反馈') + '</button>') +
     '</div>';
     var _decisionDone = ['decision_finalized', 'awaiting_feedback', 'feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(taskStatus) >= 0;
 
@@ -808,7 +808,7 @@ window.viewDecisionDetail = async function(taskId) {
       // ── 沉浸式顶栏（sticky，含返回 + 任务信息 + 决策完成按钮）──
       '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px color-mix(in srgb, black 12%, transparent);flex-shrink:0">' +
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:0">' +
-          '<button class="btn btn-outline btn-sm" onclick="closeDecisionDetail()" style="flex-shrink:0;white-space:nowrap">← ' + t('返回决策列表') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('dec.closeDetail') + ' style="flex-shrink:0;white-space:nowrap">← ' + t('返回决策列表') + '</button>' +
           '<div style="width:1px;height:16px;background:var(--border);flex-shrink:0"></div>' +
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));white-space:nowrap;flex-shrink:0">' + t('专家决策') + '</div>' +
           '<div style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">' + taskName + '</div>' +
@@ -819,7 +819,7 @@ window.viewDecisionDetail = async function(taskId) {
               : (pendingCount > 0
                   // 问题#24：必须对每条建议（采纳/部分采纳/驳回）都做出决策后才激活按钮
                   ? '<button class="btn btn-primary btn-sm" disabled style="opacity:.5;cursor:not-allowed" title="' + escapeHtml(t('还有 {n} 条建议未处理，请先逐条采纳或驳回', { n: pendingCount })) + '">' + t('完成决策（还剩 {n} 条）', { n: pendingCount }) + '</button>'
-                  : '<button class="btn btn-primary btn-sm" onclick="confirmCompleteDecision(' + taskId + ',' + pendingCount + ')">' + t('完成决策 →') + '</button>')) +
+                  : '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmCompleteDecision', taskId, pendingCount) + '>' + t('完成决策 →') + '</button>')) +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -876,7 +876,7 @@ window.confirmCompleteDecision = function(taskId, pendingCount) {
           '<li><strong>' + t('驳回') + '</strong> — ' + t('不适用，需填写驳回原因') + '</li>' +
         '</ul>' +
       '</div>',
-      '<button class="btn btn-primary" onclick="closeModal()">' + t('返回继续决策') + '</button>'
+      '<button class="btn btn-primary" ' + gwAction('dec.closeModal') + '>' + t('返回继续决策') + '</button>'
     );
     return;
   }
@@ -1075,8 +1075,8 @@ window.decideRec = function(recId, decision) {
       '<div style="position:relative">' +
         '<input class="form-input" type="number" id="decideExecVal" placeholder="' + escapeHtml(t('留空表示采纳建议值')) + '" step="any"' +
           (hasRange
-            ? ' data-range-min="' + rangeMin + '" data-range-max="' + rangeMax + '"' +
-              ' oninput="_validateExecValRange(this)"'
+            ? ' data-range-min="' + rangeMin + '" data-range-max="' + rangeMax + '" ' +
+              gwAction.on('input', 'dec.validateExecValRange')
             : '') +
         '>' +
         '<span id="decideExecValFeedback" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:calc(12px * var(--font-scale))"></span>' +
@@ -1091,8 +1091,8 @@ window.decideRec = function(recId, decision) {
   window._pendingDecideDecision = decision;
   window._pendingDecideHasRange = hasRange;
   showModal(titleLabel, body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" id="confirmDecideBtn" onclick="confirmDecideRec()">' +
+    '<button class="btn btn-outline" ' + gwAction('dec.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" id="confirmDecideBtn" ' + gwAction('dec.confirmDecideRec') + '>' +
       (decision === 'accepted' ? t('确认采纳') : t('确认部分采纳')) + '</button>'
   );
 };
@@ -1239,8 +1239,8 @@ window.showFeedbackModal = async function(taskId) {
       '<input class="form-input" id="fbDeviation" placeholder="' + escapeHtml(t('例如：受设备限制，无法完全达到建议值…')) + '">' +
     '</div>';
   showModal(t('提交执行反馈'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" id="fbSubmitBtn" onclick="submitFeedback(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('提交反馈') + '</button>',
+    '<button class="btn btn-outline" ' + gwAction('dec.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" id="fbSubmitBtn" ' + gwAction('dec.submitFeedback', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('提交反馈') + '</button>',
     true
   );
   // #17：回车在 input 间跳转（不影响 textarea）
@@ -1263,7 +1263,9 @@ window.showFeedbackModal = async function(taskId) {
 
 window.submitFeedback = async function(taskId) {
   // B5修复：防止多次点击
-  var _submitBtn = document.querySelector('[onclick="submitFeedback(' + taskId + ')"]');
+  // 迁移后按钮已有稳定 id="fbSubmitBtn"（唯一一个反馈弹窗同时只会存在一个实例），
+  // 比拼接 onclick 内联属性选择器更不脆弱，直接用 getElementById 定位。
+  var _submitBtn = document.getElementById('fbSubmitBtn');
   if (_submitBtn && _submitBtn.disabled) return;
   // 必填校验：「实际执行情况」「实际结果摘要」为标 * 的必填项，空值阻断提交
   var _noteEl = document.getElementById('fbNote');
@@ -1360,8 +1362,9 @@ async function showExperienceHarvestCard(taskId, submittedDrafts) {
       t('系统已根据本任务的决策与反馈生成以下经验候选。勾选的将存入专家经验库，并在今后同类分析中自动提示给大模型。可就地编辑，不需要的取消勾选即可。') +
     '</div>' + rows;
   showModal(t('沉淀为专家经验'), body,
-    '<button class="btn btn-outline" onclick="skipExperienceHarvest()">' + t('跳过') + '</button>' +
-    '<button class="btn btn-primary" onclick="saveExperienceHarvest(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('保存并完成') + '</button>',
+    '<button class="btn btn-outline" ' + gwAction('dec.skipExperienceHarvest') + '>' + t('跳过') + '</button>' +
+    // 稳定 id="decSaveExpHarvest-<taskId>"，供 saveExperienceHarvest 内部按 taskId 精确定位置灰
+    '<button class="btn btn-primary" id="decSaveExpHarvest-' + taskId + '" ' + gwAction('dec.saveExperienceHarvest', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('保存并完成') + '</button>',
     true
   );
 }
@@ -1372,7 +1375,7 @@ window.skipExperienceHarvest = function() {
 };
 
 window.saveExperienceHarvest = async function(taskId) {
-  var _btn = document.querySelector('[onclick="saveExperienceHarvest(' + taskId + ')"]');
+  var _btn = document.getElementById('decSaveExpHarvest-' + taskId);
   if (_btn) { _btn.disabled = true; _btn.textContent = t('保存中…'); }
   var drafts = window._expHarvestDrafts || [];
   var saved = 0, failed = 0;
@@ -1722,8 +1725,8 @@ window._launchDpoJudge = function(taskId) {
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('将发送两方案的文本摘要（已脱敏）由裁判模型评判。') + '</div>' +
   '</div>';
   showModal(t('方案优选对比'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" onclick="_doDpoJudge(' + taskId + ')">' + t('发送对比') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('dec.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('dec.doDpoJudge', taskId) + '>' + t('发送对比') + '</button>');
 };
 
 window._doDpoJudge = async function(taskId) {
@@ -1752,7 +1755,7 @@ window._doDpoJudge = async function(taskId) {
         (data.preference_reason ? '<div><div class="form-label">' + t('裁判理由') + '</div><div style="padding:8px 10px;background:var(--bg-secondary);border-radius:6px;line-height:1.7;white-space:pre-wrap">' + escapeHtml(data.preference_reason) + '</div></div>' : '') +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('本次对比已存入「保密与审计中心 → 反哺语料」，可随时回看。') + '</div>' +
       '</div>';
-      showModal(t('方案优选对比结果'), resBody, '<button class="btn btn-primary" onclick="closeModal()">' + t('知道了') + '</button>');
+      showModal(t('方案优选对比结果'), resBody, '<button class="btn btn-primary" ' + gwAction('dec.closeModal') + '>' + t('知道了') + '</button>');
     } else {
       showToast(t('裁判失败：') + ((data && data.error) || ''), 'error');
     }
@@ -1958,7 +1961,7 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
       '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('完整工艺图谱：受影响设备按严重度着色，其余为上下文；点受影响设备定位到对应建议') + '</span>' +
       balNote +
       '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-left:auto">' + legendHtml + '</div>' +
-      '<button class="btn btn-outline btn-sm" onclick="_exportDecisionOverlay()" title="' + t('把结论叠加图导出为 PNG 图片（用于存档或嵌入报告）') + '" style="flex-shrink:0">' + t('导出结论图') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('dec.exportOverlay') + ' title="' + t('把结论叠加图导出为 PNG 图片（用于存档或嵌入报告）') + '" style="flex-shrink:0">' + t('导出结论图') + '</button>' +
     '</div>' +
     oodBanner +
     '<div id="decisionOverlayCanvasWrap" style="position:relative;height:300px;background:var(--bg-primary)">' +
@@ -2115,3 +2118,56 @@ window['applyPageState_page-decision-center'] = function(s) {
   if (s.pageSize) _decisionPageSize = s.pageSize;
   renderDecisionCenter();
 };
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+gwRegisterActions({
+  // 决策列表
+  'dec.viewDetail': function (taskId) { viewDecisionDetail(taskId); },
+  'dec.pagePrev': function () { _decisionPage--; renderDecisionCenter(); },
+  'dec.pageNext': function () { _decisionPage++; renderDecisionCenter(); },
+
+  // F 多模型仲裁排名总览
+  'dec.adoptBestRejectRest': function (taskId) { adoptBestRejectRest(taskId); },
+  // 原内联：仲裁失败角标点击弹 toast 展示错误详情（msg 由渲染期算好直接走 JSON 参数，无需 gwOnArg）
+  'dec.showErrorToast': function (msg) { showToast(msg, 'error'); },
+  'dec.acceptModelGroup': function (taskId, modelName) { acceptModelGroup(taskId, modelName); },
+  'dec.rejectModelGroup': function (taskId, modelName) { rejectModelGroup(taskId, modelName); },
+
+  // B18 批量决策 + B3 DPO 对比入口
+  'dec.launchDpoJudge': function (taskId) { _launchDpoJudge(taskId); },
+  'dec.batchDecideAll': function (decision, taskId) { batchDecideAll(decision, taskId); },
+
+  // 建议卡：经济推演 / 采纳 / 部分采纳 / 驳回
+  'dec.openEconWhatif': function (taskId) { window.openEconWhatif(taskId); },
+  'dec.decideRec': function (recId, decision) { decideRec(recId, decision); },
+  'dec.showPartialInline': function (recId) { showPartialInline(recId); },
+  'dec.confirmPartialInline': function (recId) { confirmPartialInline(recId); },
+  'dec.cancelPartialInline': function (recId) { cancelPartialInline(recId); },
+
+  // 反馈 / 返回列表 / 完成决策
+  'dec.showFeedbackModal': function (taskId) { showFeedbackModal(taskId); },
+  'dec.closeDetail': function () { closeDecisionDetail(); },
+  'dec.confirmCompleteDecision': function (taskId, pendingCount) { confirmCompleteDecision(taskId, pendingCount); },
+
+  // 通用弹窗关闭（原多处内联 click 处理器 closeModal()，行为完全相同，合并成一个 action）
+  'dec.closeModal': function () { closeModal(); },
+
+  // 采纳/部分采纳弹窗：实际执行值实时校验（原内联 input 处理器 _validateExecValRange(this)，
+  // this === 触发的 input 元素，gwAction.on 委托后由基建自动追加的 el 等价替代）
+  'dec.validateExecValRange': function (el) { _validateExecValRange(el); },
+  'dec.confirmDecideRec': function () { confirmDecideRec(); },
+
+  // 执行反馈弹窗
+  'dec.submitFeedback': function (taskId) { submitFeedback(taskId); },
+
+  // 经验沉淀闭环弹窗
+  'dec.skipExperienceHarvest': function () { skipExperienceHarvest(); },
+  'dec.saveExperienceHarvest': function (taskId) { saveExperienceHarvest(taskId); },
+
+  // 方案优选对比（DPO 裁判）
+  'dec.doDpoJudge': function (taskId) { _doDpoJudge(taskId); },
+
+  // 分析结论上图：导出 PNG
+  'dec.exportOverlay': function () { _exportDecisionOverlay(); },
+});

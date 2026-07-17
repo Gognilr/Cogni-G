@@ -27,9 +27,22 @@ const RENDERER = path.join(ROOT, 'src', 'renderer');
 const BASELINE_PATH = path.join(__dirname, 'inline-handler-baseline.json');
 const UPDATE = process.argv.includes('--update');
 
-// 内联事件属性：on<event>= 出现在标签属性位置。渲染层是字符串拼接 HTML，故直接文本扫描。
-// 只统计真正会被 CSP unsafe-inline 影响的 HTML 属性写法，不含 addEventListener。
-const RE_INLINE_HANDLER = /\bon(?:click|change|input|submit|keyup|keydown|keypress|blur|focus|dblclick|mouseover|mouseout|mouseenter|mouseleave|contextmenu|load|error|scroll|wheel|paste|cut|copy|drag|dragstart|dragover|drop)\s*=/gi;
+// 内联事件属性：on<event>= 出现在**标签属性位置**。渲染层是字符串拼接 HTML，故文本扫描。
+//
+// 只统计真正受 CSP `script-src 'unsafe-inline'` 影响的写法。两类必须排除，否则度量会驱动
+// 无意义的改动（实际发生过：子代理为了把计数做到 0，去改了 JS 属性赋值和注释措辞）：
+//   ① `el.onchange = fn` —— 对元素的 **JS 属性赋值**，是函数对象不是字符串，CSP 不管；
+//      故用 (?<![.\w$]) 排除前面是 `.` 或标识符的情况。
+//   ② 注释里的示例（如文档中的 `onclick="fn()"`）—— 扫描前统一剥注释。
+const RE_INLINE_HANDLER = /(?<![.\w$])\bon(?:click|change|input|submit|keyup|keydown|keypress|blur|focus|dblclick|mouseover|mouseout|mouseenter|mouseleave|contextmenu|load|error|scroll|wheel|paste|cut|copy|drag|dragstart|dragover|drop)\s*=/gi;
+
+/** 剥注释：块注释 + 整行行注释（含 HTML 注释），避免把文档示例计入。 */
+function stripComments(src) {
+  return src
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
 
 // index.html 的内联 <script>（无 src）——CSP 摘除后同样会失效，必须一并盯住。
 const RE_INLINE_SCRIPT = /<script(?![^>]*\ssrc=)[^>]*>/gi;
@@ -52,7 +65,7 @@ const counts = {};
 let inlineScripts = 0;
 for (const file of listFiles(RENDERER)) {
   const rel = path.relative(ROOT, file).split(path.sep).join('/');
-  const src = fs.readFileSync(file, 'utf8');
+  const src = stripComments(fs.readFileSync(file, 'utf8'));
   const m = src.match(RE_INLINE_HANDLER);
   if (m && m.length > 0) counts[rel] = m.length;
   if (/\.html$/.test(file)) {

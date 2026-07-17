@@ -109,7 +109,10 @@ app.whenReady().then(async () => {
     // 页面必须把 awaiting_feedback 导向真实反馈事务，不得仅将状态改成 feedback_completed。
     const taskPage = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-task-center.js'), 'utf8');
     const completeBlock = taskPage.slice(taskPage.indexOf('window.completeFeedback ='), taskPage.indexOf('// ── 归档', taskPage.indexOf('window.completeFeedback =')));
-    assert(taskPage.includes("st === 'awaiting_feedback') primary") && taskPage.includes("onclick=\"showFeedbackModal(' + tid + ')\""));
+    // P1-4 事件委托迁移后，行内联 onclick 已改为 gwAction('task.showFeedbackModal', tid) + 委托注册转调
+    // showFeedbackModal(tid)；断言随之改为核对委托渲染点 + 注册表转调，语义不变（仍是"真实反馈事务"）。
+    assert(taskPage.includes("st === 'awaiting_feedback') primary") && taskPage.includes("gwAction('task.showFeedbackModal', tid)"));
+    assert(taskPage.includes("'task.showFeedbackModal': function (tid) { showFeedbackModal(tid); }"));
     assert(!completeBlock.includes("task.transition(taskId, 'feedback_completed'"));
     assert(completeBlock.includes('showFeedbackModal'));
     const decisionPage = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');

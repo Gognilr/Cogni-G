@@ -52,9 +52,9 @@ async function renderTaskCenter() {
   var filterBar = '<div class="filters">' +
     '<input class="gw-input" style="width:180px" placeholder="' + t('搜索任务名/编码...') + '" ' +
       'id="tlKeyword" value="' + escapeHtml(taskListFilter.keyword) + '" ' +
-      'oninput="clearTimeout(_taskFilterTimer);_taskFilterTimer=setTimeout(function(){taskListFilter.keyword=document.getElementById(\'tlKeyword\').value;taskListFilter.page=1;Promise.resolve(renderTaskCenter()).then(function(){var e=document.getElementById(\'tlKeyword\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)" />' +
+      gwAction.on('input', 'task.filterKeywordInput') + ' />' +
     '<select class="gw-select" style="width:130px" id="tlType" ' +
-      'onchange="taskListFilter.task_type=this.value;taskListFilter.page=1;renderTaskCenter()">' +
+      gwAction.on('change', 'task.filterTypeChange') + '>' +
       '<option value="">' + t('全部类型') + '</option>' +
       // 任务类型选项由 app.js 权威 taskTypeLabels 生成（单一事实来源），不再本地硬编码，杜绝漂移
       Object.keys(taskTypeLabels).map(function(k){
@@ -62,7 +62,7 @@ async function renderTaskCenter() {
       }).join('') +
     '</select>' +
     '<select class="gw-select" style="width:150px" id="tlStatus" ' +
-      'onchange="taskListFilter.task_statuses=null;taskListFilter.stageLabel=\'\';taskListFilter.task_status=this.value;taskListFilter.page=1;renderTaskCenter()">' +
+      gwAction.on('change', 'task.filterStatusChange') + '>' +
       '<option value="">' + t('全部分析阶段') + '</option>' +
       '<option value="draft"' + (taskListFilter.task_status==='draft'?' selected':'') + '>' + t('草稿') + '</option>' +
       '<option value="ready_for_review"' + (taskListFilter.task_status==='ready_for_review'?' selected':'') + '>' + t('待审查') + '</option>' +
@@ -76,11 +76,11 @@ async function renderTaskCenter() {
       ? '<span class="gw-tag tag-draft" style="display:inline-flex;align-items:center;gap:6px">' +
           t('阶段：') + escapeHtml(taskListFilter.stageLabel) +
           '<span style="cursor:pointer;font-weight:700" title="' + t('清除阶段筛选') + '" ' +
-          'onclick="taskListFilter.task_statuses=null;taskListFilter.stageLabel=\'\';taskListFilter.page=1;renderTaskCenter()">✕</span>' +
+          gwAction('task.clearStageFilter') + '>✕</span>' +
         '</span>'
       : '') +
     '<span class="text-sm text-gray-400">' + t('共 {n} 条', { n: taskListFilter.total }) + '</span>' +
-    '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" onclick="taskListFilter={keyword:\'\',task_type:\'\',task_status:\'\',task_statuses:null,stageLabel:\'\',page:1,pageSize:currentPageSize||20,total:0};renderTaskCenter()">' + t('重置') + '</button>' +
+    '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" ' + gwAction('task.resetFilter') + '>' + t('重置') + '</button>' +
   '</div>';
 
   var html = '<div class="page-container flex-col h-full">' +
@@ -88,10 +88,10 @@ async function renderTaskCenter() {
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between">' +
     filterBar +
     '<div style="display:flex;align-items:center;gap:8px">' +
-    '<button class="gw-btn-outline" style="display:inline-flex;align-items:center;gap:6px" onclick="switchPage(\'page-recycle-bin\')">' +
+    '<button class="gw-btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.goRecycleBin') + '>' +
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>' +
     t('任务回收站') + '</button>' +
-    '<button class="gw-btn primary" onclick="showCreateTaskModal()">' + t('+ 创建任务') + '</button>' +
+    '<button class="gw-btn primary" ' + gwAction('task.showCreateModal') + '>' + t('+ 创建任务') + '</button>' +
     '</div>' +
   '</div>';
 
@@ -130,34 +130,34 @@ async function renderTaskCenter() {
         '<td style="white-space:nowrap">' + (function(){
           var tid = t.id; var st = t.task_status; var tcode = t.task_code;
           var primary = '';
-          if (st === 'draft') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openTaskDataEditor(' + tid + ')">' + window.t('录入数据') + '</button>';
+          if (st === 'draft') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openDataEditor', tid) + '>' + window.t('录入数据') + '</button>';
           else if (st === 'ready_for_review') {
             // GD-3：按当前路由策略分支动作（本地不脱敏、云端/混合走脱敏预览）
             var _pol = (typeof currentRoutingPolicy !== 'undefined') ? currentRoutingPolicy : 'cloud_only';
-            if (_pol === 'local_only') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="startLocalAnalysis(' + tid + ')" title="' + window.t('本地模型推理，原始数据不出本机') + '">' + icon('settings',{size:12}) + window.t('本地分析') + '</button>';
-            else if (_pol === 'hybrid') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="openDesensPreview(' + tid + ')" title="' + window.t('本地优先；若触发升级才脱敏外发') + '">' + icon('refresh',{size:12}) + window.t('分析预览') + '</button>';
-            else primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openDesensPreview(' + tid + ')">' + window.t('脱敏预览') + '</button>';
+            if (_pol === 'local_only') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.startLocalAnalysis', tid) + ' title="' + window.t('本地模型推理，原始数据不出本机') + '">' + icon('settings',{size:12}) + window.t('本地分析') + '</button>';
+            else if (_pol === 'hybrid') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.openDesensPreview', tid) + ' title="' + window.t('本地优先；若触发升级才脱敏外发') + '">' + icon('refresh',{size:12}) + window.t('分析预览') + '</button>';
+            else primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openDesensPreview', tid) + '>' + window.t('脱敏预览') + '</button>';
           }
           else if (st === 'calling_model') primary = '<span class="gw-tag tag-calling"><span class="dot"></span>' + window.t('调用中…') + '</span>';
-          else if (st === 'awaiting_offline_result') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showReceiveOfflineResultModal(' + tid + ')">' + window.t('导入结果') + '</button>';
-          else if (st === 'analysis_failed') primary = '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="retryCallModel(' + tid + ')">' + window.t('重试') + '</button>';
-          else if (st === 'result_generated' || st === 'awaiting_expert_decision') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openExpertDecision(' + tid + ')">' + window.t('专家决策') + '</button>';
-          else if (st === 'decision_finalized') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showFeedbackModal(' + tid + ')">' + window.t('填写反馈') + '</button>';
-          else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="showFeedbackModal(' + tid + ')">' + window.t('填写反馈') + '</button>';
-          else if (st === 'feedback_completed') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="archiveTask(' + tid + ')">' + icon('archive',{size:12}) + window.t('直接归档') + '</button>';
-          else if (st === 'reviewing') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" onclick="openReviewModal(' + tid + ')">' + window.t('生成复盘报告') + '</button>';
-          else if (st === 'review_completed') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" onclick="archiveTask(' + tid + ')">' + icon('archive',{size:12}) + window.t('归档') + '</button>';
-          var menuItems = '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
-            '<div class="task-dropdown-item" onclick="cloneTask(' + tid + ');closeTaskMenu()">' + window.t('克隆') + '</div>' +
-            '<div class="task-dropdown-item" onclick="openEconCalc(' + tid + ');closeTaskMenu()">' + window.t('经济核算') + '</div>' +
-            (st !== 'draft' ? '<div class="task-dropdown-item" onclick="openContextView(' + tid + ',\'page-task-center\');closeTaskMenu()">' + window.t('上下文预览') + '</div>' : '') +
-            (st === 'feedback_completed' ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();startReview(' + tid + ')" title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + icon('search',{size:12}) + window.t('发起复盘（可选）') + '</div>' : '') +
-            (['review_completed','archived'].indexOf(st) >= 0 ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" onclick="openTaskReport(' + tid + ');closeTaskMenu()">' + icon('chart',{size:12}) + window.t('查看报告') + '</div>' : '') +
-            (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
-            '<div class="task-dropdown-item danger" style="display:flex;align-items:center;gap:6px" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + gwOnArg(tcode) + '\',\'' + gwOnArg(t.task_name) + '\')">' + icon('trash',{size:12}) + window.t('彻底删除') + '</div>';
+          else if (st === 'awaiting_offline_result') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showReceiveOfflineResultModal', tid) + '>' + window.t('导入结果') + '</button>';
+          else if (st === 'analysis_failed') primary = '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.retryCallModel', tid) + '>' + window.t('重试') + '</button>';
+          else if (st === 'result_generated' || st === 'awaiting_expert_decision') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openExpertDecision', tid) + '>' + window.t('专家决策') + '</button>';
+          else if (st === 'decision_finalized') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
+          else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
+          else if (st === 'feedback_completed') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.archiveTask', tid) + '>' + icon('archive',{size:12}) + window.t('直接归档') + '</button>';
+          else if (st === 'reviewing') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openReviewModal', tid) + '>' + window.t('生成复盘报告') + '</button>';
+          else if (st === 'review_completed') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.archiveTask', tid) + '>' + icon('archive',{size:12}) + window.t('归档') + '</button>';
+          var menuItems = '<div class="task-dropdown-item" ' + gwAction('task.menuViewDetail', tid) + '>' + window.t('详情') + '</div>' +
+            '<div class="task-dropdown-item" ' + gwAction('task.menuCloneTask', tid) + '>' + window.t('克隆') + '</div>' +
+            '<div class="task-dropdown-item" ' + gwAction('task.menuOpenEconCalc', tid) + '>' + window.t('经济核算') + '</div>' +
+            (st !== 'draft' ? '<div class="task-dropdown-item" ' + gwAction('task.menuOpenContextView', tid) + '>' + window.t('上下文预览') + '</div>' : '') +
+            (st === 'feedback_completed' ? '<div class="task-dropdown-item" id="tsr-' + tid + '" style="display:flex;align-items:center;gap:6px" ' + gwAction('task.menuStartReview', tid) + ' title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + icon('search',{size:12}) + window.t('发起复盘（可选）') + '</div>' : '') +
+            (['review_completed','archived'].indexOf(st) >= 0 ? '<div class="task-dropdown-item" style="display:flex;align-items:center;gap:6px" ' + gwAction('task.menuOpenTaskReport', tid) + '>' + icon('chart',{size:12}) + window.t('查看报告') + '</div>' : '') +
+            (st !== 'archived' ? '<div class="task-dropdown-item" ' + gwAction('task.menuSoftArchive', tid, tcode) + ' title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
+            '<div class="task-dropdown-item danger" style="display:flex;align-items:center;gap:6px" ' + gwAction('task.menuConfirmDelete', tid, tcode, t.task_name) + '>' + icon('trash',{size:12}) + window.t('彻底删除') + '</div>';
           return (primary ? primary + ' ' : '') +
             '<div class="task-action-menu">' +
-              '<button class="btn-more" onclick="toggleTaskMenu(' + tid + ',event)" title="' + window.t('更多操作') + '">⋯</button>' +
+              '<button class="btn-more" ' + gwAction('task.toggleMenu', tid) + ' title="' + window.t('更多操作') + '">⋯</button>' +
               '<div class="task-dropdown" id="tm-' + tid + '" style="display:none">' + menuItems + '</div>' +
             '</div>';
         })() +
@@ -169,9 +169,9 @@ async function renderTaskCenter() {
     var totalPages = Math.max(1, Math.ceil(taskListFilter.total / taskListFilter.pageSize));
     var paginationHtml = '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('第 {p} / {n} 页', { p: taskListFilter.page, n: totalPages }) + '</span>' +
-      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (taskListFilter.page <= 1 ? 'disabled' : 'onclick="taskListFilter.page--;renderTaskCenter()"') + '>' + t('上一页') + '</button>' +
-      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (taskListFilter.page >= totalPages ? 'disabled' : 'onclick="taskListFilter.page++;renderTaskCenter()"') + '>' + t('下一页') + '</button>' +
-      '<select class="gw-select" style="width:auto;min-width:120px;height:34px;font-size:calc(11px * var(--font-scale))" onchange="taskListFilter.pageSize=parseInt(this.value);taskListFilter.page=1;renderTaskCenter()">' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (taskListFilter.page <= 1 ? 'disabled' : gwAction('task.pagePrev')) + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (taskListFilter.page >= totalPages ? 'disabled' : gwAction('task.pageNext')) + '>' + t('下一页') + '</button>' +
+      '<select class="gw-select" style="width:auto;min-width:120px;height:34px;font-size:calc(11px * var(--font-scale))" ' + gwAction.on('change', 'task.pageSizeChange') + '>' +
         [10, 20, 50].map(function(n) { return '<option value="' + n + '"' + (taskListFilter.pageSize===n?' selected':'') + '>' + t('{n} 条/页', { n: n }) + '</option>'; }).join('') +
       '</select>' +
     '</div>';
@@ -288,7 +288,7 @@ window.showCreateTaskModal = async function() {
         '<div class="form-row">' +
           '<div class="form-group">' +
             '<label class="form-label">' + t('关联周期（可选）') + '</label>' +
-            '<select class="form-select" id="ctCycle" onchange="updateCreateTaskCycleHours(this)">' +
+            '<select class="form-select" id="ctCycle" ' + gwAction.on('change', 'task.cycleSelectChange') + '>' +
               '<option value="">' + t('不关联') + '</option>' +
               cycleOptions +
             '</select>' +
@@ -307,7 +307,7 @@ window.showCreateTaskModal = async function() {
     '<div class="form-row">' +
       '<div class="form-group">' +
         '<label class="form-label">' + t('任务类型 ★') + '</label>' +
-        '<select class="form-select" id="ctType" onchange="updateCreateTaskTypeFields(this.value)">' +
+        '<select class="form-select" id="ctType" ' + gwAction.on('change', 'task.typeSelectChange') + '>' +
           '<option value="target_achievement">' + t('目标达成 — 已知现状，求操作方案') + '</option>' +
           '<option value="current_optimization">' + t('当前优化 — 满足约束前提下挖潜') + '</option>' +
           '<option value="raw_material_reverse">' + t('原料反推 — 已知工艺，求原料规格') + '</option>' +
@@ -341,8 +341,8 @@ window.showCreateTaskModal = async function() {
     '</div>' +
     cycleSectionHtml +
     '<div id="ctTypeFields">' + _buildTaskTypeFields(defaultType) + '</div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="createTask()">' + t('创建并进入录入') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('task.createTask') + '>' + t('创建并进入录入') + '</button>';
   // modal-form-compact：创建任务表单字号比全局表单小一档（用户反馈窄弹窗里偏大）
   // 问题#13：任务类型下拉项文案较长（如「目标达成 — 已知现状，求操作方案」），
   // 700px 窄弹窗里两列布局会把下拉文字截断，故用 wide=true（960px）让任务类型完整显示。
@@ -647,8 +647,8 @@ window.viewTaskDetail = async function(taskId) {
     } catch (snapErr) { /* 快照加载失败不影响整体详情展示 */ }
 
     // ── 审计报告导出按钮 ──
-    var footerBtns = '<button class="btn btn-outline" onclick="closeModal()">' + window.t('关闭') + '</button>' +
-      '<button class="btn btn-outline btn-sm" onclick="exportAuditPdf(' + taskId + ')" style="margin-left:8px;display:inline-flex;align-items:center;gap:6px">' + icon('list',{size:12}) + window.t('导出审计PDF') + '</button>';
+    var footerBtns = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + window.t('关闭') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('task.exportAuditPdf', taskId) + ' style="margin-left:8px;display:inline-flex;align-items:center;gap:6px">' + icon('list',{size:12}) + window.t('导出审计PDF') + '</button>';
 
     showModal(window.t('任务详情 - ') + escapeHtml(t.task_name), body, footerBtns);
   } catch (e) {
@@ -729,8 +729,8 @@ window.softArchiveTask = async function(taskId, taskCode) {
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('提示：回收站里的任务【不】参与 ML 模型训练。若任务已完成反馈、希望它继续用于模型训练，请勿移入回收站。彻底删除才不可恢复。') + '</div>' +
     '</div>';
   showModal(t('移入回收站'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="closeModal();_doSoftArchive(' + taskId + ')">' + t('确认移入回收站') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('task.doSoftArchive', taskId) + '>' + t('确认移入回收站') + '</button>'
   );
 };
 
@@ -779,14 +779,14 @@ window.confirmDeleteTask = function(taskId, taskCode, taskName) {
       '<div>' +
         '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);display:block;margin-bottom:4px">' + t('在此输入任务编码确认：') + '</label>' +
         '<input class="form-input" id="deleteConfirmCode" placeholder="' + escapeHtml(t('粘贴任务编码...')) + '" style="width:100%;font-family:var(--font-mono);font-size:calc(13px * var(--font-scale))" ' +
-          'oninput="var btn=document.getElementById(\'btnDoDelete\');if(btn)btn.disabled=(this.value!==\'' + gwOnArg(taskCode) + '\');" />' +
+          gwAction.on('input', 'task.deleteConfirmInput', taskCode) + ' />' +
       '</div>' +
     '</div>';
   showModal(t('彻底删除任务'),
     body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-outline btn-sm" onclick="closeModal();softArchiveTask(' + taskId + ',\'' + gwOnArg(taskCode) + '\')">' + t('改为移入回收站') + '</button>' +
-    '<button class="btn btn-danger" id="btnDoDelete" disabled onclick="closeModal();_doDeleteWithCascade(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('trash') + t('确认永久删除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('task.switchToSoftArchive', taskId, taskCode) + '>' + t('改为移入回收站') + '</button>' +
+    '<button class="btn btn-danger" id="btnDoDelete" disabled ' + gwAction('task.doDeleteCascade', taskId) + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('trash') + t('确认永久删除') + '</button>'
   );
 };
 
@@ -984,8 +984,8 @@ window.startLocalAnalysis = function(taskId) {
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('分析将加入后台队列，完成后自动通知。如需改用云端或混合模式，请点击顶栏路由切换。') + '</div>' +
   '</div>';
   showModal(icon('settings',{size:16}) + ' ' + t('本地分析确认'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="closeModal();callModel(' + taskId + ')">' + t('开始本地分析') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('task.startLocalAnalysisConfirm', taskId) + '>' + t('开始本地分析') + '</button>');
 };
 
 // ── 脱敏预览确认弹窗（大窗口，双Tab） ──
@@ -994,7 +994,9 @@ window.openDesensPreview = async function(taskId) {
   // #B3-5b：spinner 内容会让按钮略微变高、行高随之增大，致 .table-wrapper 纵向滚动条出现/消失，
   // 表现为任务列表「往左收缩晃一下」。根治在 CSS（.table-wrapper { scrollbar-gutter: stable }，
   // 预留滚动槽使内容宽度恒定）。此处仅锁按钮尺寸，进一步避免行高跳动。
-  var previewBtns = document.querySelectorAll('button[onclick^="openDesensPreview"]');
+  // 迁移纪律：迁移前用 onclick 前缀匹配所有"脱敏预览/分析预览"按钮；委托化后按 data-action 匹配，
+  // 覆盖面同原逻辑（cloud_only/hybrid 分支均落到同一 action 名）。
+  var previewBtns = document.querySelectorAll('[data-action="task.openDesensPreview"]');
   previewBtns.forEach(function(btn) {
     btn.style.minWidth = btn.offsetWidth + 'px';
     btn.style.height = btn.offsetHeight + 'px';
@@ -1053,7 +1055,7 @@ window.openDesensPreview = async function(taskId) {
     ((preview.dimless_count || 0) > 0 ? '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--color-legacy-7c5cbf)"><span class="status-light" style="background:var(--color-legacy-7c5cbf)"></span>' + t('无量纲化 {n}', { n: preview.dimless_count }) + '</span>' : '') +
     '<span style="color:var(--text-muted,#6c757d)">⚪ ' + t('直传 {n}', { n: (preview.p3_count || 0) }) + '</span>' +
     '<span style="margin-left:auto">' +
-      '<button onclick="showDesensStrategyExplain()" ' +
+      '<button ' + gwAction('task.showDesensStrategyExplain') + ' ' +
         'style="background:none;border:1px solid var(--border);color:var(--text-secondary);padding:2px 10px;border-radius:10px;cursor:pointer;font-size:calc(11px * var(--font-scale))">ⓘ ' + t('策略说明') + '</button>' +
     '</span>' +
   '</div>';
@@ -1064,11 +1066,9 @@ window.openDesensPreview = async function(taskId) {
     var bg  = levelBg[lv] || '#f5f5f5';
     var origStr = f.original_value != null ? String(f.original_value) : '—';
     var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
-    // 策略下拉选择器 — 用于交互修改字段脱敏级别
-    var cat = (f.category || '').replace(/'/g, "\\'");
-    var code = (f.field_code || '').replace(/'/g, "\\'");
+    // 策略下拉选择器 — 用于交互修改字段脱敏级别（gwAction 参数走 JSON 序列化，无需手动转义单引号）
     var selectHtml =
-      '<select onchange="changeFieldDesensLevel(\'' + gwOnArg(cat) + '\',\'' + gwOnArg(code) + '\',this.value,' + taskId + ')" ' +
+      '<select ' + gwAction.on('change', 'task.changeFieldDesensLevel', f.category || '', f.field_code || '', taskId) + ' ' +
         'style="font-size:calc(11px * var(--font-scale));padding:2px 6px;border-radius:4px;border:1px solid ' + clr + ';' +
                'background:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
         '<option value="P0"' + (lv === 'P0' ? ' selected' : '') + '>' + t('不外发 (P0)') + '</option>' +
@@ -1208,9 +1208,9 @@ window.openDesensPreview = async function(taskId) {
     '<div class="desens-preview-wrap">' +
     _twoStageNote +
     '<div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:12px">' +
-      '<div id="dpTab1Btn" onclick="switchDesensTab(1)" style="' + tabBtnActive + ';display:inline-flex;align-items:center;gap:5px">' + icon('chart') + t('字段脱敏明细') + '</div>' +
-      '<div id="dpTab2Btn" onclick="switchDesensTab(2)" style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('发送给AI的完整文本') + '</div>' +
-      '<div id="dpTab3Btn" onclick="switchDesensTab(3)" style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('eye',{size:13}) + ' ' + t('数据摘要（易读）') + '</div>' +
+      '<div id="dpTab1Btn" ' + gwAction('task.switchDesensTab', 1) + ' style="' + tabBtnActive + ';display:inline-flex;align-items:center;gap:5px">' + icon('chart') + t('字段脱敏明细') + '</div>' +
+      '<div id="dpTab2Btn" ' + gwAction('task.switchDesensTab', 2) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('发送给AI的完整文本') + '</div>' +
+      '<div id="dpTab3Btn" ' + gwAction('task.switchDesensTab', 3) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('eye',{size:13}) + ' ' + t('数据摘要（易读）') + '</div>' +
     '</div>' +
     '<div id="dpTab1Content">' + tab1Html + '</div>' +
     '<div id="dpTab2Content" style="display:none">' + tab2Html + '</div>' +
@@ -1218,9 +1218,9 @@ window.openDesensPreview = async function(taskId) {
     '</div>';
 
   var footer =
-    '<button class="btn btn-outline" onclick="desensGoBackToEdit(' + taskId + ')">← ' + t('返回修改') + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('task.desensGoBackToEdit', taskId) + '>← ' + t('返回修改') + '</button>' +
     '<div style="flex:1"></div>' +
-    '<button class="btn btn-primary" onclick="confirmOutboundAndSend(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('check',{size:14,color:'var(--success)'}) + t('确认无误，授权外发 →') + '</button>';
+    '<button class="btn btn-primary" ' + gwAction('task.confirmOutboundAndSend', taskId) + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('check',{size:14,color:'var(--success)'}) + t('确认无误，授权外发 →') + '</button>';
 
   showModal(t('脱敏预览 & 发送确认'), bodyHtml, footer, true);
 };
@@ -1292,7 +1292,7 @@ window.showDesensStrategyExplain = function() {
   if (window.gwDrawer) {
     window.gwDrawer({ title: t('脱敏策略说明'), icon: 'info', body: body, width: '760px', parent: document.getElementById('globalModal') || undefined });
   } else {
-    showModal(t('脱敏策略说明'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+    showModal(t('脱敏策略说明'), body, '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('关闭') + '</button>');
   }
 };
 
@@ -1354,7 +1354,7 @@ window.confirmOutboundAndSend = async function(taskId) {
     modelListHtml =
       '<div id="sendOnlineModelList" style="margin-top:8px;padding:10px 12px;background:var(--bg-secondary);border-radius:6px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);display:flex;align-items:center;gap:10px">' +
         '<span style="display:inline-flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--warning)' }) + t('暂无已启用的大模型') + '</span>' +
-        '<button class="btn btn-outline btn-sm" onclick="closeModal();switchPage(\'page-settings\');setTimeout(function(){ if (typeof switchSettingsTab===\'function\') switchSettingsTab(\'model_config\'); }, 80)">' + t('前往模型配置 →') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('task.goToModelConfig') + '>' + t('前往模型配置 →') + '</button>' +
       '</div>';
   }
 
@@ -1387,7 +1387,7 @@ window.confirmOutboundAndSend = async function(taskId) {
         // 问题#20：改为单选（radio），与方式二互斥——两者对应不同的状态机分支，不可同时选择
         '<input type="radio" name="sendMethod" id="chkDoOnline" value="online"' +
           (onlineDisabled ? ' disabled' : (hasProviders ? ' checked' : '')) +
-          ' onchange="toggleSendMethod()" style="width:16px;height:16px;flex-shrink:0">' +
+          ' ' + gwAction.on('change', 'task.toggleSendMethod') + ' style="width:16px;height:16px;flex-shrink:0">' +
         '<div style="flex:1">' +
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + t('方式一：在线直发') + '</div>' +
           '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('通过已配置的大模型 API 直接发送脱敏数据包 → 任务进入「调用中 → 已生成」，由大模型自动产出建议') + '</div>' +
@@ -1400,7 +1400,7 @@ window.confirmOutboundAndSend = async function(taskId) {
     // ── 方式二：离线导出（与方式一互斥；H6 沙箱模式下灰掉禁用）──
     '<div style="border:1px solid var(--border);border-radius:8px;padding:14px' + (_sandboxOn ? ';opacity:0.5' : '') + '">' +
       '<label style="display:flex;align-items:center;gap:10px;cursor:' + (_sandboxOn ? 'not-allowed' : 'pointer') + ';margin-bottom:4px">' +
-        '<input type="radio" name="sendMethod" id="chkExportCDP" value="offline"' + ((hasProviders || _sandboxOn) ? '' : ' checked') + (_sandboxOn ? ' disabled' : '') + ' onchange="toggleSendMethod()" style="width:16px;height:16px;flex-shrink:0">' +
+        '<input type="radio" name="sendMethod" id="chkExportCDP" value="offline"' + ((hasProviders || _sandboxOn) ? '' : ' checked') + (_sandboxOn ? ' disabled' : '') + ' ' + gwAction.on('change', 'task.toggleSendMethod') + ' style="width:16px;height:16px;flex-shrink:0">' +
         '<div>' +
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale))">' + t('方式二：导出 .cdp 离线文件') + (_sandboxOn ? ' <span style="color:var(--text-muted);font-weight:400;font-size:calc(11px * var(--font-scale))">' + t('（沙箱模式禁用）') + '</span>' : '') + '</div>' +
           '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:2px">' + t('生成带完整性校验的最小化 CDP 数据包（不含原始测量值；文件本身不加密），通过独立外发网关联网分析 → 任务进入「等待离线结果」，需稍后回到任务中心导入处理结果文件') + '</div>' +
@@ -1411,9 +1411,9 @@ window.confirmOutboundAndSend = async function(taskId) {
     '<div style="margin-top:10px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('两种外发方式二选一：分别对应「大模型自动处理」与「离线导入处理结果」两条状态机路径') + '</div>';
 
   var footer =
-    '<button class="btn btn-outline btn-sm" style="margin-right:auto" onclick="openDesensPreview(' + taskId + ')">← ' + t('返回脱敏预览') + '</button>' +
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="executeSubmitTask(' + taskId + ')">' + t('确认') + '</button>';
+    '<button class="btn btn-outline btn-sm" style="margin-right:auto" ' + gwAction('task.openDesensPreview', taskId) + '>← ' + t('返回脱敏预览') + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('task.executeSubmitTask', taskId) + '>' + t('确认') + '</button>';
 
   showModal(t('选择外发方式'), body, footer);
 };
@@ -1495,9 +1495,9 @@ window.retryCallModel = async function(taskId) {
       '<div style="margin-bottom:8px"><b style="color:var(--text-primary)">' + t('直接重调') + '</b>' + t('：保持现有数据不变，直接选择模型重新外发') + '</div>' +
       '<div><b style="color:var(--text-primary)">' + t('重新审核') + '</b>' + t('：将任务退回至脱敏预览阶段，可检查/修改数据后重新外发') + '</div>' +
     '</div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-warning" style="margin-left:8px" onclick="closeModal();retryCallModelDirect(' + taskId + ')">' + t('直接重调') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" onclick="closeModal();resetTaskToReview(' + taskId + ')">' + t('重新审核') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-warning" style="margin-left:8px" ' + gwAction('task.retryDirectConfirm', taskId) + '>' + t('直接重调') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('task.resetToReviewConfirm', taskId) + '>' + t('重新审核') + '</button>'
   );
 };
 
@@ -1532,9 +1532,11 @@ window.completeFeedback = async function(taskId) {
 // 仍保留 reviewing 中间态本身（审计日志 REVIEW_STARTED 照常写入），只是不再需要用户
 // 单独点开它——这样既消除了多余点击，又不破坏状态机/审计链路的完整性。
 window.startReview = async function(taskId) {
-  // 2026-06-09：触发入口已从主操作按钮移入"…"下拉菜单（onclick="closeTaskMenu();startReview(N)"），
-  // 用 *= 子串匹配替代精确匹配，使"处理中…"禁用反馈在新位置仍生效（找不到也不影响主流程）。
-  var _btn = document.querySelector('[onclick*="startReview(' + taskId + ')"]');
+  // 2026-06-09：触发入口已从主操作按钮移入"…"下拉菜单（task.menuStartReview 委托 action）。
+  // 委托化后 onclick 子串匹配已失效（属性变成 data-action + data-action-args），改用渲染时打上的
+  // 稳定 id="tsr-<taskId>" 精确定位同一行菜单项——比拼接 data-action-args 的 JSON 串更不脆弱
+  // （不依赖 JSON.stringify 的序列化细节，找不到也不影响主流程）。
+  var _btn = document.getElementById('tsr-' + taskId);
   var _btnOriginalText = _btn ? _btn.textContent : '';
   if (_btn) { _btn.style.pointerEvents = 'none'; _btn.style.opacity = '0.6'; _btn.textContent = t('处理中…'); }
   try {
@@ -1556,7 +1558,7 @@ window.startReview = async function(taskId) {
 window.openReviewModal = async function(taskId) {
   var body = '<div class="loading" style="padding:24px"><div class="spinner"></div></div>';
   showModal(t('任务 #{id} — 复盘报告', { id: taskId }), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('关闭') + '</button>');
   try {
     var summary = await window.api.loop.generateDeviationSummary(taskId);
     var drafts = await window.api.loop.generateExperienceDrafts(taskId);
@@ -1599,7 +1601,7 @@ window.openReviewModal = async function(taskId) {
         html += '<div style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px">' +
           '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
             '<span style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(d.experience_title) + '</span>' +
-            '<button class="btn btn-primary btn-xs" onclick="convertDraftToExp(' + idx + ',' + taskId + ')">' + t('转为专家经验') + '</button>' +
+            '<button class="btn btn-primary btn-xs" ' + gwAction('task.convertDraftToExp', idx, taskId) + '>' + t('转为专家经验') + '</button>' +
           '</div>' +
           '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' +
             '<b>' + t('推荐动作：') + '</b>' + escapeHtml(d.recommended_action || '-') + '<br>' +
@@ -1622,8 +1624,8 @@ window.openReviewModal = async function(taskId) {
     // 更新 footer
     var modalFooter = document.querySelector('.modal-footer');
     if (modalFooter) {
-      modalFooter.innerHTML = '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
-        '<button class="btn btn-primary" onclick="doCompleteReview(' + taskId + ')" style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('完成复盘（进入review_completed）') + '</button>';
+      modalFooter.innerHTML = '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('关闭') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('task.doCompleteReview', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('完成复盘（进入review_completed）') + '</button>';
     }
   } catch (e) {
     var modalBody2 = document.querySelector('.modal-body');
@@ -1718,9 +1720,9 @@ window.showReceiveOfflineResultModal = function(taskId) {
     '<div id="offlineFilePickArea" ' +
       'style="border:2px dashed var(--border-color,var(--border));border-radius:8px;padding:28px;' +
              'text-align:center;cursor:pointer;transition:border-color 0.2s,background 0.2s" ' +
-      'onclick="pickOfflineResultFile(' + taskId + ')" ' +
-      'onmouseover="this.style.background=\'var(--bg-secondary)\'" ' +
-      'onmouseout="this.style.background=\'\'">' +
+      gwAction('task.pickOfflineResultFile', taskId) + ' ' +
+      gwAction.on('mouseover', 'task.offlinePickAreaHoverIn') + ' ' +
+      gwAction.on('mouseout', 'task.offlinePickAreaHoverOut') + '>' +
       '<div style="margin-bottom:8px;color:var(--text-muted)">' + icon('folder',{size:30}) + '</div>' +
       '<div style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + t('点击选择结果文件（可多选）') + '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('支持 .cdpr（网关结果）和 .json（标准结果）· 按住 Ctrl/Shift 多选') + '</div>' +
@@ -1728,10 +1730,10 @@ window.showReceiveOfflineResultModal = function(taskId) {
     '<div id="offlineFileStatus" style="margin-top:10px;display:none"></div>';
 
   var footer =
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-warning" style="margin-left:8px" onclick="cancelOfflineExport(' + taskId + ')">' + t('撤销导出（退回审核）') + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('task.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-warning" style="margin-left:8px" ' + gwAction('task.cancelOfflineExport', taskId) + '>' + t('撤销导出（退回审核）') + '</button>' +
     '<button id="offlineSubmitBtn" class="btn btn-primary" style="margin-left:8px;display:none" ' +
-      'onclick="submitOfflineResult(' + taskId + ')">' + t('导入结果') + '</button>';
+      gwAction('task.submitOfflineResult', taskId) + '>' + t('导入结果') + '</button>';
 
   showModal(t('导入离线分析结果 — 任务 #{id}', { id: taskId }), body, footer);
   window._offlineResultFiles = []; // 存储 [{fileName, jsonText}, ...]
@@ -1788,9 +1790,7 @@ window.pickOfflineResultFile = async function(taskId) {
               'display:flex;justify-content:space-between;align-items:center">' +
               '<span>' + t('已选 {n} 个文件', { n: existing.length }) + '</span>' +
               '<span style="cursor:pointer;color:var(--accent);font-size:calc(11px * var(--font-scale))" ' +
-                'onclick="window._offlineResultFiles=[];document.getElementById(\'offlineFileStatus\').style.display=\'none\';' +
-                'document.getElementById(\'offlineSubmitBtn\').style.display=\'none\';' +
-                'document.getElementById(\'offlineFilePickArea\').style.borderColor=\'\'">' + t('清空重选') + '</span>' +
+                gwAction('task.clearOfflineFiles') + '>' + t('清空重选') + '</span>' +
             '</div>' +
             listHtml +
           '</div>' +
@@ -2038,10 +2038,10 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
          'border-bottom:1px solid var(--color-legacy-e0e0e0);padding:10px 24px;display:flex;align-items:center;gap:10px;' +
          'backdrop-filter:blur(4px);box-shadow:0 1px 4px rgba(0,0,0,0.08)">' +
       '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--color-legacy-333);flex:1;display:inline-flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + t('分析报告 — ') + escapeHtml(task.task_name || '') + '</span>' +
-      '<button onclick="printTaskReport()" style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
-      '<button id="reportPdfBtn" onclick="exportReportPdf(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid var(--color-legacy-3498db);border-radius:4px;background:var(--color-legacy-3498db);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
-      '<button id="reportDocBtn" onclick="exportReportDoc(\'' + gwOnArg(task.task_code || '') + '\')" style="padding:5px 12px;border:1px solid var(--color-legacy-27ae60);border-radius:4px;background:var(--color-legacy-27ae60);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
-      '<button onclick="closeTaskReport()" style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
+      '<button ' + gwAction('task.printReport') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
+      '<button id="reportPdfBtn" ' + gwAction('task.exportReportPdf', task.task_code || '') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-3498db);border-radius:4px;background:var(--color-legacy-3498db);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
+      '<button id="reportDocBtn" ' + gwAction('task.exportReportDoc', task.task_code || '') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-27ae60);border-radius:4px;background:var(--color-legacy-27ae60);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
+      '<button ' + gwAction('task.closeReport') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
     '</div>' +
     // 报告正文
     '<div class="report-content-wrap" style="position:relative;z-index:2;max-width:900px;margin:0 auto;padding:32px 40px 60px">' +
@@ -2112,3 +2112,146 @@ window['applyPageState_page-task-center'] = function(s) {
   if (s.pageSize) taskListFilter.pageSize = s.pageSize;
   renderTaskCenter();
 };
+
+// 过滤栏关键词输入防抖 handler 独立成具名函数（而非内联进 gwRegisterActions 的对象字面量）：
+// 其内部 Promise.resolve(...).then(function(){...}) 若直接写在注册表里，嵌套的 `});` 会被
+// test/v57-p14-action-delegation.js 的非贪婪正则误判为 gwRegisterActions({...}) 的提前收尾，
+// 导致其后所有 action 注册被"看丢"（静态契约误报）。抽成具名函数从根上避免这个嵌套收尾。
+// 原 oninput 防抖闭包行为原样保留：300ms 防抖 + 回填 keyword + page 归零 + 重渲染 + 光标复位。
+function _taskFilterKeywordInputHandler() {
+  clearTimeout(_taskFilterTimer);
+  _taskFilterTimer = setTimeout(function () {
+    taskListFilter.keyword = document.getElementById('tlKeyword').value;
+    taskListFilter.page = 1;
+    Promise.resolve(renderTaskCenter()).then(function () {
+      var e = document.getElementById('tlKeyword');
+      if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+    });
+  }, 300);
+}
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+gwRegisterActions({
+  'task.filterKeywordInput': _taskFilterKeywordInputHandler,
+  'task.filterTypeChange': function (el) {
+    taskListFilter.task_type = el.value; taskListFilter.page = 1; renderTaskCenter();
+  },
+  // 原多语句内联：切单状态筛选时同时清空「阶段多状态筛选」与其标签
+  'task.filterStatusChange': function (el) {
+    taskListFilter.task_statuses = null; taskListFilter.stageLabel = '';
+    taskListFilter.task_status = el.value; taskListFilter.page = 1; renderTaskCenter();
+  },
+  // 驾驶舱阶段标签「✕」清除：同上清空阶段筛选，但不改单状态下拉值
+  'task.clearStageFilter': function () {
+    taskListFilter.task_statuses = null; taskListFilter.stageLabel = ''; taskListFilter.page = 1; renderTaskCenter();
+  },
+  // 原多语句内联：整个 taskListFilter 对象字面量原样重建（含 currentPageSize||20 兜底）
+  'task.resetFilter': function () {
+    taskListFilter = { keyword: '', task_type: '', task_status: '', task_statuses: null, stageLabel: '', page: 1, pageSize: currentPageSize || 20, total: 0 };
+    renderTaskCenter();
+  },
+  'task.goRecycleBin': function () { switchPage('page-recycle-bin'); },
+  'task.showCreateModal': function () { showCreateTaskModal(); },
+
+  // 行内主操作按钮（按状态分支，逐一转调原全局函数）
+  'task.openDataEditor': function (tid) { openTaskDataEditor(tid); },
+  'task.startLocalAnalysis': function (tid) { startLocalAnalysis(tid); },
+  'task.openDesensPreview': function (tid) { openDesensPreview(tid); },
+  'task.showReceiveOfflineResultModal': function (tid) { showReceiveOfflineResultModal(tid); },
+  'task.retryCallModel': function (tid) { retryCallModel(tid); },
+  'task.openExpertDecision': function (tid) { openExpertDecision(tid); },
+  'task.showFeedbackModal': function (tid) { showFeedbackModal(tid); },
+  'task.archiveTask': function (tid) { archiveTask(tid); },
+  'task.openReviewModal': function (tid) { openReviewModal(tid); },
+
+  // "…"下拉菜单项（原多语句内联，注意原顺序：多数「动作在前，closeTaskMenu 在后」，
+  // 仅「发起复盘」「移入回收站」「彻底删除」三项原顺序相反——closeTaskMenu 在前）
+  'task.menuViewDetail': function (tid) { viewTaskDetail(tid); closeTaskMenu(); },
+  'task.menuCloneTask': function (tid) { cloneTask(tid); closeTaskMenu(); },
+  'task.menuOpenEconCalc': function (tid) { openEconCalc(tid); closeTaskMenu(); },
+  'task.menuOpenContextView': function (tid) { openContextView(tid, 'page-task-center'); closeTaskMenu(); },
+  'task.menuStartReview': function (tid) { closeTaskMenu(); startReview(tid); },
+  'task.menuOpenTaskReport': function (tid) { openTaskReport(tid); closeTaskMenu(); },
+  'task.menuSoftArchive': function (tid, tcode) { closeTaskMenu(); softArchiveTask(tid, tcode); },
+  'task.menuConfirmDelete': function (tid, tcode, tname) { closeTaskMenu(); confirmDeleteTask(tid, tcode, tname); },
+  // 原 toggleTaskMenu(tid, event) 依赖内联传入的裸 event 对象；gwAction 分发时 ev 由基建自动追加
+  'task.toggleMenu': function (tid, el, ev) { toggleTaskMenu(tid, ev); },
+
+  // 分页
+  'task.pagePrev': function () { taskListFilter.page--; renderTaskCenter(); },
+  'task.pageNext': function () { taskListFilter.page++; renderTaskCenter(); },
+  'task.pageSizeChange': function (el) { taskListFilter.pageSize = parseInt(el.value); taskListFilter.page = 1; renderTaskCenter(); },
+
+  // 创建任务弹窗
+  'task.cycleSelectChange': function (el) { updateCreateTaskCycleHours(el); },
+  'task.typeSelectChange': function (el) { updateCreateTaskTypeFields(el.value); },
+  'task.createTask': function () { createTask(); },
+
+  // 任务详情 / 审计导出
+  'task.exportAuditPdf': function (taskId) { exportAuditPdf(taskId); },
+
+  // 移入回收站
+  'task.doSoftArchive': function (taskId) { _doSoftArchive(taskId); },
+
+  // 彻底删除确认弹窗
+  'task.deleteConfirmInput': function (taskCode, el) {
+    var btn = document.getElementById('btnDoDelete');
+    if (btn) btn.disabled = (el.value !== taskCode);
+  },
+  'task.switchToSoftArchive': function (taskId, taskCode) { closeModal(); softArchiveTask(taskId, taskCode); },
+  'task.doDeleteCascade': function (taskId) { closeModal(); _doDeleteWithCascade(taskId); },
+
+  // 本地分析确认
+  'task.startLocalAnalysisConfirm': function (taskId) { closeModal(); callModel(taskId); },
+
+  // 脱敏预览弹窗
+  'task.showDesensStrategyExplain': function () { showDesensStrategyExplain(); },
+  'task.changeFieldDesensLevel': function (cat, code, taskId, el) { changeFieldDesensLevel(cat, code, el.value, taskId); },
+  'task.switchDesensTab': function (n) { switchDesensTab(n); },
+  'task.desensGoBackToEdit': function (taskId) { desensGoBackToEdit(taskId); },
+  'task.confirmOutboundAndSend': function (taskId) { confirmOutboundAndSend(taskId); },
+
+  // 外发方式选择弹窗
+  'task.goToModelConfig': function () {
+    closeModal();
+    switchPage('page-settings');
+    setTimeout(function () { if (typeof switchSettingsTab === 'function') switchSettingsTab('model_config'); }, 80);
+  },
+  'task.toggleSendMethod': function () { toggleSendMethod(); },
+  'task.executeSubmitTask': function (taskId) { executeSubmitTask(taskId); },
+
+  // 重试失败任务
+  'task.retryDirectConfirm': function (taskId) { closeModal(); retryCallModelDirect(taskId); },
+  'task.resetToReviewConfirm': function (taskId) { closeModal(); resetTaskToReview(taskId); },
+
+  // 复盘报告弹窗
+  'task.convertDraftToExp': function (idx, taskId) { convertDraftToExp(idx, taskId); },
+  'task.doCompleteReview': function (taskId) { doCompleteReview(taskId); },
+
+  // 离线结果接收弹窗
+  'task.pickOfflineResultFile': function (taskId) { pickOfflineResultFile(taskId); },
+  'task.offlinePickAreaHoverIn': function (el) { el.style.background = 'var(--bg-secondary)'; },
+  'task.offlinePickAreaHoverOut': function (el) { el.style.background = ''; },
+  'task.cancelOfflineExport': function (taskId) { cancelOfflineExport(taskId); },
+  'task.submitOfflineResult': function (taskId) { submitOfflineResult(taskId); },
+  // 原多语句内联：清空已选文件 + 隐藏状态区 + 隐藏提交按钮 + 重置拾取区边框色
+  'task.clearOfflineFiles': function () {
+    window._offlineResultFiles = [];
+    var statusEl = document.getElementById('offlineFileStatus');
+    if (statusEl) statusEl.style.display = 'none';
+    var submitBtn = document.getElementById('offlineSubmitBtn');
+    if (submitBtn) submitBtn.style.display = 'none';
+    var pickArea = document.getElementById('offlineFilePickArea');
+    if (pickArea) pickArea.style.borderColor = '';
+  },
+
+  // 分析报告工具栏
+  'task.printReport': function () { printTaskReport(); },
+  'task.exportReportPdf': function (taskCode) { exportReportPdf(taskCode); },
+  'task.exportReportDoc': function (taskCode) { exportReportDoc(taskCode); },
+  'task.closeReport': function () { closeTaskReport(); },
+
+  // 通用
+  'task.closeModal': function () { closeModal(); },
+});
