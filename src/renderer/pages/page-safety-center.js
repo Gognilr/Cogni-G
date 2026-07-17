@@ -82,9 +82,9 @@ function _hzUnwrap(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
   return res;
 }
-// _hzErr/_hzJs → 已下沉为 gwApiErr/gwJsEsc（ui-components.js R2）
+// _hzErr → 已下沉为 gwApiErr（ui-components.js R2）
+// （_hzJs/gwJsEsc 别名已随 P1-4 事件委托迁移移除：属性里不再有 JS，无需 JS 字符串转义）
 var _hzErr = gwApiErr;
-var _hzJs = gwJsEsc;
 
 async function ensureHazopToken() {
   // O4：复用 app.js 共享会话缓存；TTL 唯一真相源在后端
@@ -155,7 +155,7 @@ async function _hazopRenderInto(body) {
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
         '<div style="font-weight:700">' + escapeHtml(t('HAZOP 研究')) + '</div>' +
         '<span style="flex:1"></span>' +
-        (canManage ? '<button class="gw-btn primary" onclick="hazopShowGenerateModal()">' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('新建')) + '</button>' : '') +
+        (canManage ? '<button class="gw-btn primary" ' + gwAction('safety.hazopShowGenerateModal') + '>' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('新建')) + '</button>' : '') +
       '</div>' +
       '<div class="flex-1 overflow-auto">' + _hazopRenderStudyList(studies) + '</div>' +
     '</div>' +
@@ -176,7 +176,7 @@ function _hazopRenderStudyList(studies) {
   if (!studies.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无 HAZOP 研究') }) + '</div>';
   return studies.map(function(s) {
     var active = String(s.id) === String(_hazopStudyId);
-    return '<div onclick="hazopSelectStudy(' + s.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+    return '<div ' + gwAction('safety.hazopSelectStudy', s.id) + ' style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(s.title) + '</span>' +
         '<span class="gw-tag">' + escapeHtml(HAZOP_STATUS_LABEL[s.status] ? t(HAZOP_STATUS_LABEL[s.status]) : (s.status || '-')) + '</span>' +
@@ -193,13 +193,13 @@ function _hazopRenderDetail(detail, canManage) {
       '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
       (detail.area_code ? '<span class="gw-tag">' + escapeHtml(detail.area_code) + '</span>' : '') +
       '<span style="flex:1"></span>' +
-      '<button class="gw-btn-outline" onclick="hazopExportReport()">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出报告')) + '</button>' +
-      (canManage && detail.status === 'draft' ? '<button class="gw-btn-outline" onclick="hazopTransitionStudy(\'submit_review\')">' + icon('send', { size: 14 }) + ' ' + escapeHtml(t('提交评审')) + '</button>' : '') +
-      (canManage && detail.status === 'in_review' ? '<button class="gw-btn-outline" onclick="hazopTransitionStudy(\'complete_review\')">' + icon('check-square', { size: 14 }) + ' ' + escapeHtml(t('完成复核')) + '</button>' : '') +
-      (canManage && detail.status === 'reviewed' ? '<button class="gw-btn primary" onclick="hazopTransitionStudy(\'approve\')">' + icon('badge-check', { size: 14 }) + ' ' + escapeHtml(t('批准研究')) + '</button>' : '') +
-      (canManage && detail.status === 'approved' ? '<button class="gw-btn-outline" onclick="hazopCreateRevision()">' + icon('copy', { size: 14 }) + ' ' + escapeHtml(t('创建修订版本')) + '</button>' : '') +
-      (canManage && (detail.status === 'in_review' || detail.status === 'reviewed') ? '<button class="gw-btn-outline" onclick="hazopTransitionStudy(\'return_to_draft\')">' + icon('undo-2', { size: 14 }) + ' ' + escapeHtml(t('退回草稿')) + '</button>' : '') +
-      (canManage ? '<button class="gw-btn-outline" onclick="hazopDeleteStudy()">' + icon('trash-2', { size: 14 }) + ' ' + escapeHtml(t('删除')) + '</button>' : '') +
+      '<button class="gw-btn-outline" ' + gwAction('safety.hazopExportReport') + '>' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出报告')) + '</button>' +
+      (canManage && detail.status === 'draft' ? '<button class="gw-btn-outline" ' + gwAction('safety.hazopTransitionStudy', 'submit_review') + '>' + icon('send', { size: 14 }) + ' ' + escapeHtml(t('提交评审')) + '</button>' : '') +
+      (canManage && detail.status === 'in_review' ? '<button class="gw-btn-outline" ' + gwAction('safety.hazopTransitionStudy', 'complete_review') + '>' + icon('check-square', { size: 14 }) + ' ' + escapeHtml(t('完成复核')) + '</button>' : '') +
+      (canManage && detail.status === 'reviewed' ? '<button class="gw-btn primary" ' + gwAction('safety.hazopTransitionStudy', 'approve') + '>' + icon('badge-check', { size: 14 }) + ' ' + escapeHtml(t('批准研究')) + '</button>' : '') +
+      (canManage && detail.status === 'approved' ? '<button class="gw-btn-outline" ' + gwAction('safety.hazopCreateRevision') + '>' + icon('copy', { size: 14 }) + ' ' + escapeHtml(t('创建修订版本')) + '</button>' : '') +
+      (canManage && (detail.status === 'in_review' || detail.status === 'reviewed') ? '<button class="gw-btn-outline" ' + gwAction('safety.hazopTransitionStudy', 'return_to_draft') + '>' + icon('undo-2', { size: 14 }) + ' ' + escapeHtml(t('退回草稿')) + '</button>' : '') +
+      (canManage ? '<button class="gw-btn-outline" ' + gwAction('safety.hazopDeleteStudy') + '>' + icon('trash-2', { size: 14 }) + ' ' + escapeHtml(t('删除')) + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4" style="display:flex;flex-direction:column;gap:12px">' +
       '<div class="gw-card" style="padding:12px;border-left:3px solid var(--warning, #d97706)">' +
@@ -273,7 +273,7 @@ function _hazopRowTr(r, canManage) {
     '<td class="text-xs">' + escapeHtml(r.recommendation || '-') + '</td>' +
     '<td>' + riskLabel + '</td>' +
     '<td style="white-space:nowrap">' + badge +
-      (canManage ? ' <button class="gw-btn-icon" title="' + escapeHtml(t('编辑')) + '" onclick="hazopEditRow(' + r.id + ')">' + icon('pencil', { size: 13 }) + '</button>' : '') +
+      (canManage ? ' <button class="gw-btn-icon" title="' + escapeHtml(t('编辑')) + '" ' + gwAction('safety.hazopEditRow', r.id) + '>' + icon('pencil', { size: 13 }) + '</button>' : '') +
     '</td>' +
   '</tr>';
 }
@@ -342,13 +342,13 @@ async function hazopShowGenerateModal() {
     }).join('');
   var html = '<div style="display:grid;gap:10px">' +
     '<label>' + escapeHtml(t('研究标题')) + '<input id="hzTitle" class="gw-input" style="width:100%;margin-top:4px" placeholder="' + escapeHtml(t('例如：1#装置 HAZOP 初稿')) + '"></label>' +
-    '<label>' + escapeHtml(t('工艺')) + '<select id="hzProcess" class="gw-select" style="width:100%;margin-top:4px" onchange="hazopUpdateAreaOpts(this.value)">' + procOpts + '</select></label>' +
+    '<label>' + escapeHtml(t('工艺')) + '<select id="hzProcess" class="gw-select" style="width:100%;margin-top:4px" ' + gwAction.on('change', 'safety.hazopUpdateAreaOpts') + '>' + procOpts + '</select></label>' +
     '<label>' + escapeHtml(t('装置区（可空=整工艺）')) + '<select id="hzArea" class="gw-select" style="width:100%;margin-top:4px"><option value="">' + escapeHtml(t('全工艺（不限装置区）')) + '</option></select></label>' +
     '<div class="text-xs text-gray-500">' + escapeHtml(t('系统按节点绑定的温度/压力/流量/液位/组成测点与适用引导词生成分析行，并预填设计参数、介质危险性提示与既有保护措施。')) + '</div>' +
   '</div>';
   showModal(t('生成 HAZOP 底稿'), html,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="hazopGenerate()">' + t('生成') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('safety.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('safety.hazopGenerate') + '>' + t('生成') + '</button>');
 }
 
 function hazopUpdateAreaOpts(processCode) {
@@ -412,8 +412,8 @@ function hazopEditRow(rowId) {
       '<label>' + escapeHtml(t('风险等级')) + '<select id="hzRisk" class="gw-select" style="width:100%;margin-top:4px">' + riskOpts + '</select></label>' +
     '</div>';
     showModal(t('编辑 HAZOP 分析行'), html,
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="hazopSaveRow(' + rowId + ')">' + t('保存') + '</button>');
+      '<button class="btn btn-outline" ' + gwAction('safety.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('safety.hazopSaveRow', rowId) + '>' + t('保存') + '</button>');
   });
 }
 
@@ -496,7 +496,7 @@ async function renderMocInto(body) {
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
         '<div style="font-weight:700">' + escapeHtml(t('变更单')) + '</div>' +
         '<span style="flex:1"></span>' +
-        '<button class="gw-btn primary" onclick="mocShowCreateModal()">' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('发起变更')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('safety.mocShowCreateModal') + '>' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('发起变更')) + '</button>' +
       '</div>' +
       '<div class="flex-1 overflow-auto">' + _mocRenderList(list) + '</div>' +
     '</div>' +
@@ -517,7 +517,7 @@ function _mocRenderList(list) {
   if (!list.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无变更单') }) + '</div>';
   return list.map(function(m) {
     var active = String(m.id) === String(_mocSelectedId);
-    return '<div onclick="mocSelect(' + m.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+    return '<div ' + gwAction('safety.mocSelect', m.id) + ' style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(m.title) + '</span>' +
         _mocStatusBadge(m.status) +
@@ -533,8 +533,8 @@ function _mocRenderDetail(m, canApprove) {
   try { ruleCheck = m.rule_check_json ? JSON.parse(m.rule_check_json) : null; } catch (e) { ruleCheck = null; }
 
   var canAssess = m.status === 'draft' || m.status === 'assessed';
-  var actions = '<button class="gw-btn-outline" onclick="mocExportReport()">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出记录单')) + '</button>';
-  if (canAssess) actions += '<button class="gw-btn primary" onclick="mocAssess()">' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('影响分析')) + '</button>';
+  var actions = '<button class="gw-btn-outline" ' + gwAction('safety.mocExportReport') + '>' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('导出记录单')) + '</button>';
+  if (canAssess) actions += '<button class="gw-btn primary" ' + gwAction('safety.mocAssess') + '>' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('影响分析')) + '</button>';
 
   return '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
       '<div style="font-weight:800">' + escapeHtml(m.title) + '</div>' +
@@ -647,10 +647,10 @@ function _mocRenderApproval(m) {
     : '';
   var btns = '';
   if (canApprove) {
-    btns = '<button class="gw-btn primary" onclick="mocApprove(\'approve\')">' + escapeHtml(t('批准')) + '</button>' +
-           '<button class="gw-btn-outline" onclick="mocApprove(\'reject\')">' + escapeHtml(t('驳回')) + '</button>';
+    btns = '<button class="gw-btn primary" ' + gwAction('safety.mocApprove', 'approve') + '>' + escapeHtml(t('批准')) + '</button>' +
+           '<button class="gw-btn-outline" ' + gwAction('safety.mocApprove', 'reject') + '>' + escapeHtml(t('驳回')) + '</button>';
   } else if (canImplement) {
-    btns = '<button class="gw-btn primary" onclick="mocApprove(\'implement\')">' + escapeHtml(t('确认实施')) + '</button>';
+    btns = '<button class="gw-btn primary" ' + gwAction('safety.mocApprove', 'implement') + '>' + escapeHtml(t('确认实施')) + '</button>';
   }
   if (!btns && !already) return '';
   return '<div class="gw-card" style="padding:12px;border-left:3px solid var(--primary)">' +
@@ -697,8 +697,8 @@ async function mocShowCreateModal() {
     '<div class="text-xs text-gray-500">' + escapeHtml(t('发起时系统自动拍摄该工艺当前图谱作为改前快照（sha256 锚定）。')) + '</div>' +
   '</div>';
   showModal(t('发起变更单'), html,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="mocCreate()">' + t('发起') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('safety.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('safety.mocCreate') + '>' + t('发起') + '</button>');
 }
 
 async function mocCreate() {
@@ -735,8 +735,8 @@ function mocApprove(verdict) {
     '<label>' + escapeHtml(t('审批意见')) + '<textarea id="mocNote" class="gw-input" style="width:100%;height:64px;margin-top:4px" placeholder="' + escapeHtml(t('可选，留痕审批理由')) + '"></textarea></label>' +
   '</div>';
   showModal(titleMap[verdict] || t('审批'), html,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="mocDoApprove(' + _hzJs(verdict) + ')">' + t('确认') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('safety.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('safety.mocDoApprove', verdict) + '>' + t('确认') + '</button>');
 }
 
 async function mocDoApprove(verdict) {
@@ -761,3 +761,29 @@ async function mocExportReport() {
   if (out && out.ok === false) return showToast(_hzErr(out, t('导出失败')), 'error');
   showToast(t('变更记录单已导出'), 'success');
 }
+
+// ── P1-4 事件委托注册（薄转调，业务逻辑一律留在上方原函数里）─────────────────────
+gwRegisterActions({
+  // HAZOP
+  'safety.hazopShowGenerateModal': function () { hazopShowGenerateModal(); },
+  'safety.hazopSelectStudy': function (id) { hazopSelectStudy(id); },
+  'safety.hazopExportReport': function () { hazopExportReport(); },
+  'safety.hazopTransitionStudy': function (action) { hazopTransitionStudy(action); },
+  'safety.hazopCreateRevision': function () { hazopCreateRevision(); },
+  'safety.hazopDeleteStudy': function () { hazopDeleteStudy(); },
+  'safety.hazopEditRow': function (rowId) { hazopEditRow(rowId); },
+  // 原内联：onchange="hazopUpdateAreaOpts(this.value)" → this.value 改读 el.value
+  'safety.hazopUpdateAreaOpts': function (el) { hazopUpdateAreaOpts(el.value); },
+  'safety.hazopGenerate': function () { hazopGenerate(); },
+  'safety.hazopSaveRow': function (rowId) { hazopSaveRow(rowId); },
+  'safety.closeModal': function () { closeModal(); },
+
+  // MOC
+  'safety.mocShowCreateModal': function () { mocShowCreateModal(); },
+  'safety.mocSelect': function (id) { mocSelect(id); },
+  'safety.mocExportReport': function () { mocExportReport(); },
+  'safety.mocAssess': function () { mocAssess(); },
+  'safety.mocApprove': function (verdict) { mocApprove(verdict); },
+  'safety.mocCreate': function () { mocCreate(); },
+  'safety.mocDoApprove': function (verdict) { mocDoApprove(verdict); }
+});

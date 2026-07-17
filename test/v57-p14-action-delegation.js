@@ -207,5 +207,26 @@ it('P14-6 已迁移页面不得残留内联处理器（试点页 attention-cente
   assert.ok(!/gwOnArg/.test(src), '已迁移页面不应再需要 gwOnArg');
 });
 
+it('P14-8 index.html 中 app.js 必须先于 ui-components.js 加载（顺序反了 task-center 菜单永远打不开）', () => {
+  // app.js 顶层 `document.addEventListener('click', () => closeTaskMenu())` 与 ui-components.js
+  // 的 gwAction 委托分发器挂在 document 的同一冒泡阶段，按**注册顺序**触发：
+  //   app.js 先 → closeTaskMenu 先关旧菜单，分发器后跑 task.toggleMenu 开菜单 → 正常；
+  //   反过来 → 菜单开了立刻被 closeTaskMenu 关掉，且 toggleTaskMenu 里的 stopPropagation
+  //   拦不住同节点上的监听器（那要 stopImmediatePropagation）→ 「…」菜单永远打不开且静默。
+  // 该顺序也是 app.js 的委托注册走 DOMContentLoaded（而非模块顶层）的原因。
+  const html = fs.readFileSync(path.join(RENDERER, 'index.html'), 'utf8');
+  const appIdx = html.indexOf('src="app.js"');
+  const uiIdx = html.indexOf('src="pages/ui-components.js"');
+  assert.ok(appIdx !== -1, 'index.html 应加载 app.js');
+  assert.ok(uiIdx !== -1, 'index.html 应加载 pages/ui-components.js');
+  assert.ok(appIdx < uiIdx,
+    'app.js 必须在 ui-components.js 之前加载：顺序反了会让 gwAction 分发器先于 '
+    + 'app.js 的 closeTaskMenu 监听器触发，task-center 的「…」菜单将永远打不开（静默）。');
+  // app.js 既然在基建之前加载，其委托注册就不能在模块顶层裸调（会 ReferenceError 白屏）
+  const appSrc = fs.readFileSync(path.join(RENDERER, 'app.js'), 'utf8');
+  assert.ok(/DOMContentLoaded['"]?\s*,\s*_registerAppActions/.test(appSrc),
+    'app.js 的 gwRegisterActions 必须挂在 DOMContentLoaded（基建晚于 app.js 加载）');
+});
+
 console.log(`\n\x1b[1mP1-4 静态契约：\x1b[32m通过 ${passed}\x1b[0m \x1b[31m失败 ${failed}\x1b[0m`);
 process.exit(failed ? 1 : 0);

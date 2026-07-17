@@ -107,7 +107,7 @@ async function handleAdminGate(win) {
     return false; // 没弹门卫（已解锁或非管理员页）
   }
   await pwdInput.fill(ADMIN.password);
-  await win.click('[onclick*="_adminAuthSubmit"]');
+  await win.click('[data-action="app.adminAuthSubmit"]');
   await win.waitForTimeout(700);
   return true;
 }
@@ -183,6 +183,30 @@ async function runP14DelegationChecks(win) {
     await fail(win, 'p14-lazy-listener', 'change 事件未派发：非 click 类型的惰性监听安装失效 — ' + JSON.stringify(result.changed)); return;
   }
   logOk('P1-4 事件委托：真实点击派发 + 参数保真（数字/脏字符串）+ (el,ev) 尾参 + change 惰性监听');
+
+  // page-settings 迁移量最大（66 处，含沙箱/清库等高危项），但**不在侧栏、常规 sweep 扫不到**，
+  // 其 smoke-actions 注册项又是 clickIf（失配静默跳过）——等于零点击覆盖。此处实点左树切换验证。
+  currentLabel = 'p14/settings-tab';
+  await win.evaluate(() => window.switchPage('page-settings'));
+  await handleAdminGate(win);
+  await win.waitForTimeout(900);
+  const tabSel = '[data-action="settings.switchTab"][data-action-args=\'["security"]\']';
+  const hasTab = await win.evaluate((sel) => !!document.querySelector(sel), tabSel);
+  if (!hasTab) {
+    // 左树项存在但选择器不匹配 = 迁移后 action 名/参数与此处不一致，属真实回归
+    const names = await win.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-action^="settings.switchTab"]'))
+        .map((n) => n.getAttribute('data-action-args')).slice(0, 8));
+    await fail(win, 'p14-settings-tab-missing', '设置页左树未渲染 settings.switchTab（现有参数：' + JSON.stringify(names) + '）');
+  } else {
+    await win.click(tabSel, { timeout: 5000 });
+    await win.waitForTimeout(600);
+    const switched = await win.evaluate(() => window.currentSettingsTab);
+    if (switched !== 'security') await fail(win, 'p14-settings-tab-noop', '点击设置左树未切换 tab（currentSettingsTab=' + switched + '）');
+    else logOk('P1-4 设置页左树：data-action 带参选择器实点生效（→ security）');
+  }
+  await win.evaluate(() => window.switchPage('page-dashboard'));
+  await win.waitForTimeout(400);
 }
 
 /** V5.1 发布级路径：G2 快速核算入口与 H3 许可证页/受限页守卫。 */

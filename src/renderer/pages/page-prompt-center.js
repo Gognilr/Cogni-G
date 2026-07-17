@@ -44,8 +44,8 @@ async function renderPromptCenter() {
   el.innerHTML =
     '<div class="page-container flex-col h-full">' +
     '<div style="display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:16px">' +
-      '<button class="tab-btn' + (_pcActiveTab === 'templates' ? ' active' : '') + '" onclick="pcSwitchTab(\'templates\')" style="padding:8px 20px;border:none;background:none;cursor:pointer;border-bottom:2px solid ' + (_pcActiveTab === 'templates' ? 'var(--accent)' : 'transparent') + ';color:' + (_pcActiveTab === 'templates' ? 'var(--accent)' : 'var(--text-secondary)') + ';font-size:calc(13px * var(--font-scale))">' + t('骨架模板') + '</button>' +
-      '<button class="tab-btn' + (_pcActiveTab === 'domain' ? ' active' : '') + '" onclick="pcSwitchTab(\'domain\')" style="padding:8px 20px;border:none;background:none;cursor:pointer;border-bottom:2px solid ' + (_pcActiveTab === 'domain' ? 'var(--accent)' : 'transparent') + ';color:' + (_pcActiveTab === 'domain' ? 'var(--accent)' : 'var(--text-secondary)') + ';font-size:calc(13px * var(--font-scale))">' + t('工艺领域提示词') + '</button>' +
+      '<button class="tab-btn' + (_pcActiveTab === 'templates' ? ' active' : '') + '" ' + gwAction('prompt.switchTab', 'templates') + ' style="padding:8px 20px;border:none;background:none;cursor:pointer;border-bottom:2px solid ' + (_pcActiveTab === 'templates' ? 'var(--accent)' : 'transparent') + ';color:' + (_pcActiveTab === 'templates' ? 'var(--accent)' : 'var(--text-secondary)') + ';font-size:calc(13px * var(--font-scale))">' + t('骨架模板') + '</button>' +
+      '<button class="tab-btn' + (_pcActiveTab === 'domain' ? ' active' : '') + '" ' + gwAction('prompt.switchTab', 'domain') + ' style="padding:8px 20px;border:none;background:none;cursor:pointer;border-bottom:2px solid ' + (_pcActiveTab === 'domain' ? 'var(--accent)' : 'transparent') + ';color:' + (_pcActiveTab === 'domain' ? 'var(--accent)' : 'var(--text-secondary)') + ';font-size:calc(13px * var(--font-scale))">' + t('工艺领域提示词') + '</button>' +
     '</div>' +
     '<div id="pcTabContent" style="flex:1;overflow:hidden;display:flex;flex-direction:column">' +
       (_pcActiveTab === 'templates' ? _buildPromptTemplatesTab() : '') +
@@ -79,7 +79,7 @@ function renderPromptTemplateList() {
   } else {
     templates.forEach(function(t) {
       var isSelected = promptCenterState.selectedTemplate && promptCenterState.selectedTemplate.template_code === t.template_code;
-      html += '<div class="tree-item' + (isSelected ? ' selected' : '') + '" onclick="selectPromptTemplate(\'' + gwOnArg(t.template_code) + '\')">' +
+      html += '<div class="tree-item' + (isSelected ? ' selected' : '') + '" ' + gwAction('prompt.selectTemplate', t.template_code) + '>' +
         '<span class="tree-icon">' + window.icon('edit', { size: 14 }) + '</span>' +
         '<span>' + escapeHtml(window.t(t.template_name)) + '</span>' +
         (t.is_default ? '<span class="seed-badge">' + window.t('默认') + '</span>' : '') +
@@ -133,7 +133,7 @@ function renderPromptTemplateDetail() {
   var diffSel = promptCenterState.diffVersions || [];
   html += '<div class="section-title" style="display:flex;align-items:center;gap:8px">' + window.t('版本列表') +
     (diffSel.length === 2 ?
-      '<button class="btn btn-primary btn-xs" onclick="showPromptVersionDiff(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(diffSel[0]) + '\',\'' + gwOnArg(diffSel[1]) + '\')">' + window.t('对比') + ' v' + escapeHtml(diffSel[0]) + ' vs v' + escapeHtml(diffSel[1]) + '</button>' :
+      '<button class="btn btn-primary btn-xs" ' + gwAction('prompt.showVersionDiff', t.template_code, diffSel[0], diffSel[1]) + '>' + window.t('对比') + ' v' + escapeHtml(diffSel[0]) + ' vs v' + escapeHtml(diffSel[1]) + '</button>' :
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + window.t('勾选 2 个版本可对比差异') + '</span>') +
   '</div>';
   var versions = promptCenterState.versions;
@@ -164,7 +164,7 @@ function renderPromptTemplateDetail() {
       }
       html += '<div class="version-list-item' + (v.is_system_seed ? ' seed' : '') + '">' +
         '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-right:4px" title="' + window.t('勾选以对比') + '">' +
-          '<input type="checkbox"' + (checked ? ' checked' : '') + ' onchange="toggleDiffVersion(\'' + gwOnArg(v.version_no) + '\')" style="cursor:pointer">' +
+          '<input type="checkbox"' + (checked ? ' checked' : '') + ' ' + gwAction.on('change', 'prompt.toggleDiffVersion', v.version_no) + ' style="cursor:pointer">' +
         '</label>' +
         '<div class="version-info" style="flex:1;min-width:0">' +
           '<span class="version-no">v' + escapeHtml(v.version_no) + '</span>' +
@@ -173,20 +173,20 @@ function renderPromptTemplateDetail() {
           (winRateHtml ? '<div style="margin-top:2px">' + winRateHtml + '</div>' : '') +
         '</div>' +
         '<div class="version-actions">' +
-          (t.active_version_no !== v.version_no ? '<button class="btn btn-outline btn-xs" onclick="activatePromptVersion(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('激活') + '</button>' : '<span class="tag tag-success" style="font-size:calc(9px * var(--font-scale))">' + window.t('当前') + '</span>') +
-          '<button class="btn btn-outline btn-xs" onclick="viewPromptVersionDetail(\'' + gwOnArg(t.template_code) + '\',\'' + gwOnArg(v.version_no) + '\')">' + window.t('查看') + '</button>' +
+          (t.active_version_no !== v.version_no ? '<button class="btn btn-outline btn-xs" ' + gwAction('prompt.activateVersion', t.template_code, v.version_no) + '>' + window.t('激活') + '</button>' : '<span class="tag tag-success" style="font-size:calc(9px * var(--font-scale))">' + window.t('当前') + '</span>') +
+          '<button class="btn btn-outline btn-xs" ' + gwAction('prompt.viewVersionDetail', t.template_code, v.version_no) + '>' + window.t('查看') + '</button>' +
         '</div>' +
       '</div>';
     });
     if (pvTotal > _promptVersionPageSize) {
       html += '<div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:6px 0;font-size:calc(12px * var(--font-scale))">' +
         '<span style="color:var(--text-muted)">' + window.t('第 {p} / {n} 页，共 {total} 个版本', { p: _promptVersionPage, n: pvTotalPages, total: pvTotal }) + '</span>' +
-        (_promptVersionPage > 1 ? '<button class="btn btn-outline btn-xs" onclick="_promptVersionPage--;renderPromptCenter()">' + window.t('上一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + window.t('上一页') + '</button>') +
-        (_promptVersionPage < pvTotalPages ? '<button class="btn btn-outline btn-xs" onclick="_promptVersionPage++;renderPromptCenter()">' + window.t('下一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + window.t('下一页') + '</button>') +
+        (_promptVersionPage > 1 ? '<button class="btn btn-outline btn-xs" ' + gwAction('prompt.versionPagePrev') + '>' + window.t('上一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + window.t('上一页') + '</button>') +
+        (_promptVersionPage < pvTotalPages ? '<button class="btn btn-outline btn-xs" ' + gwAction('prompt.versionPageNext') + '>' + window.t('下一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + window.t('下一页') + '</button>') +
         '</div>';
     }
   }
-  html += '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" onclick="showCreateVersionModal(\'' + gwOnArg(t.template_code) + '\')">+ ' + window.t('新建版本') + '</button></div>';
+  html += '<div style="margin-top:12px"><button class="btn btn-primary btn-sm" ' + gwAction('prompt.showCreateVersionModal', t.template_code) + '>+ ' + window.t('新建版本') + '</button></div>';
   html += '</div>';
   return html;
 }
@@ -224,7 +224,7 @@ window.viewPromptVersionDetail = async function(templateCode, versionNo) {
     if (v.extra_prompt) {
       body += '<div class="five-part-section"><h4>' + t('附加提示词') + '</h4>' + codeBlockWithCopy(v.extra_prompt) + '</div>';
     }
-    showModal(t('版本详情 v') + escapeHtml(v.version_no), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+    showModal(t('版本详情 v') + escapeHtml(v.version_no), body, '<button class="btn btn-outline" ' + gwAction('prompt.closeModal') + '>' + t('关闭') + '</button>');
   } catch (e) { showToast(t('获取版本详情失败'), 'error'); }
 };
 
@@ -273,7 +273,7 @@ window.showPromptVersionDiff = async function(templateCode, vA, vB) {
       body += renderLineDiff(textA, textB);
     });
     if (!anyDiff) body += '<div class="empty-state"><p>' + t('两版本内容完全相同') + '</p></div>';
-    showDrawer(t('版本对比 v') + vA + ' vs v' + vB, body, '<button class="btn btn-outline" onclick="closeDrawer()">' + t('关闭') + '</button>');
+    showDrawer(t('版本对比 v') + vA + ' vs v' + vB, body, '<button class="btn btn-outline" ' + gwAction('prompt.closeDrawer') + '>' + t('关闭') + '</button>');
   } catch (e) { showToast(t('获取版本数据失败'), 'error'); }
 };
 
@@ -367,8 +367,8 @@ window.showCreateVersionModal = async function(templateCode) {
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('输出格式由系统固定（V2 JSON Schema），修改会导致响应解析失败，不可编辑。') + '</div>' +
       '<textarea class="form-textarea" id="cvOutput" readonly style="min-height:80px;resize:vertical;opacity:1;color:var(--text-secondary);cursor:not-allowed;background:var(--bg-hover)">' + escapeHtml(prefill.output_prompt) + '</textarea>' +
     '</div>';
-  var footer = '<button class="btn btn-outline" onclick="closeDrawer()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="createPromptVersion(\'' + gwOnArg(templateCode) + '\')">' + t('创建版本') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('prompt.closeDrawer') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('prompt.createVersion', templateCode) + '>' + t('创建版本') + '</button>';
   showDrawer(t('新建版本 — ') + escapeHtml(templateCode), body, footer);
 };
 
@@ -453,7 +453,7 @@ function _renderDomainBlockContent(wrap) {
       '<div class="form-row" style="margin-bottom:16px">' +
         '<div class="form-group" style="max-width:320px">' +
           '<label class="form-label">' + t('工艺') + '</label>' +
-          '<select class="form-select" id="domainProcessSelect" onchange="domainSelectProcess(this.value)">' +
+          '<select class="form-select" id="domainProcessSelect" ' + gwAction.on('change', 'prompt.domainSelectProcess') + '>' +
             selectOptions +
           '</select>' +
         '</div>' +
@@ -466,8 +466,8 @@ function _renderDomainBlockContent(wrap) {
         '<textarea class="form-textarea" id="domainBlockTextarea" style="min-height:360px;resize:vertical;font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(blockText) + '</textarea>' +
       '</div>' +
       '<div style="display:flex;gap:8px;margin-top:12px">' +
-        '<button class="btn btn-primary" onclick="domainBlockSave()">' + t('保存') + '</button>' +
-        '<button class="btn btn-outline" onclick="domainBlockClear()">' + t('清空领域块') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('prompt.domainBlockSave') + '>' + t('保存') + '</button>' +
+        '<button class="btn btn-outline" ' + gwAction('prompt.domainBlockClear') + '>' + t('清空领域块') + '</button>' +
       '</div>' +
     '</div>';
 }
@@ -502,3 +502,22 @@ window.domainBlockClear = async function() {
   if (!ta) return;
   ta.value = '';
 };
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次）───────────────────────────────
+gwRegisterActions({
+  'prompt.switchTab': function (tab) { pcSwitchTab(tab); },
+  'prompt.selectTemplate': function (templateCode) { selectPromptTemplate(templateCode); },
+  'prompt.showVersionDiff': function (templateCode, vA, vB) { showPromptVersionDiff(templateCode, vA, vB); },
+  'prompt.toggleDiffVersion': function (versionNo) { toggleDiffVersion(versionNo); },
+  'prompt.activateVersion': function (templateCode, versionNo) { activatePromptVersion(templateCode, versionNo); },
+  'prompt.viewVersionDetail': function (templateCode, versionNo) { viewPromptVersionDetail(templateCode, versionNo); },
+  'prompt.versionPagePrev': function () { _promptVersionPage--; renderPromptCenter(); },
+  'prompt.versionPageNext': function () { _promptVersionPage++; renderPromptCenter(); },
+  'prompt.showCreateVersionModal': function (templateCode) { showCreateVersionModal(templateCode); },
+  'prompt.closeModal': function () { closeModal(); },
+  'prompt.closeDrawer': function () { closeDrawer(); },
+  'prompt.createVersion': function (templateCode) { createPromptVersion(templateCode); },
+  'prompt.domainSelectProcess': function (el) { domainSelectProcess(el.value); },
+  'prompt.domainBlockSave': function () { domainBlockSave(); },
+  'prompt.domainBlockClear': function () { domainBlockClear(); },
+});

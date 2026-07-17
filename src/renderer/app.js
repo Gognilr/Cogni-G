@@ -276,7 +276,7 @@ function showDrawer(title, bodyHtml, footerHtml) {
   drawer.className = 'drawer';
   drawer.id = 'mainDrawer';
   drawer.innerHTML =
-    '<div class="drawer-header"><span class="drawer-title">' + escapeHtml(title) + '</span><button class="drawer-close" onclick="closeDrawer()">✕</button></div>' +
+    '<div class="drawer-header"><span class="drawer-title">' + escapeHtml(title) + '</span><button class="drawer-close" ' + gwAction('app.closeDrawer') + '>✕</button></div>' +
     '<div class="drawer-body">' + bodyHtml + '</div>' +
     '<div class="drawer-footer">' + footerHtml + '</div>';
   drawer.addEventListener('click', function(e) { e.stopPropagation(); });
@@ -494,7 +494,7 @@ function showModal(title, bodyHtml, footerHtml, wide) {
     '<div class="modal' + (wide ? ' modal-lg' : '') + '">' +
       '<div class="modal-header">' +
         '<h3>' + title + '</h3>' +
-        '<button class="modal-close" onclick="closeModal()" aria-label="' + t('关闭') + '">&times;</button>' +
+        '<button class="modal-close" ' + gwAction('app.closeModal') + ' aria-label="' + t('关闭') + '">&times;</button>' +
       '</div>' +
       '<div class="modal-body">' + bodyHtml + '</div>' +
       (footerHtml ? '<div class="modal-footer">' + footerHtml + '</div>' : '') +
@@ -548,8 +548,8 @@ function closeModal() {
 function showConfirmModal(message, onConfirm, isDanger) {
   _confirmCallback = onConfirm;
   var footerHtml =
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn ' + (isDanger ? 'btn-danger' : 'btn-primary') + '" onclick="_executeConfirm()">' + t('确认') + '</button>';
+    '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn ' + (isDanger ? 'btn-danger' : 'btn-primary') + '" ' + gwAction('app.executeConfirm') + '>' + t('确认') + '</button>';
   // 先 escapeHtml 防注入，再把换行符转成 <br>，保留多行确认文案（如「\n\n注意：…」）的可读性
   var safeBody = escapeHtml(message).replace(/\r?\n/g, '<br>');
   showModal(t('确认操作'), '<p style="margin:0;line-height:1.6">' + safeBody + '</p>', footerHtml);
@@ -568,8 +568,8 @@ function showPromptModal(message, placeholder, onConfirm, defaultValue) {
     '<input class="form-input" id="promptModalInput" placeholder="' + escapeHtml(placeholder || '') + '"' +
     (defaultValue != null && defaultValue !== '' ? ' value="' + escapeHtml(defaultValue) + '"' : '') + '>';
   var footer =
-    '<button class="btn btn-outline" onclick="_cancelPrompt()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="_executePrompt()">' + t('确认') + '</button>';
+    '<button class="btn btn-outline" ' + gwAction('app.cancelPrompt') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('app.executePrompt') + '>' + t('确认') + '</button>';
   showModal(t('输入'), body, footer);
   setTimeout(function() {
     var el = document.getElementById('promptModalInput');
@@ -895,7 +895,7 @@ function createVirtualList(opts) {
 function codeBlockWithCopy(text) {
   var id = 'cb_' + Math.random().toString(36).slice(2);
   return '<div class="code-block-wrapper">' +
-    '<button class="code-copy-btn" onclick="copyCodeBlock(\'' + gwOnArg(id) + '\',this)" title="' + t('复制') + '">' + t('复制') + '</button>' +
+    '<button class="code-copy-btn" ' + gwAction('app.copyCodeBlock', id) + ' title="' + t('复制') + '">' + t('复制') + '</button>' +
     '<div class="code-block" id="' + id + '" style="max-height:200px">' + escapeHtml(text) + '</div>' +
   '</div>';
 }
@@ -993,11 +993,11 @@ async function requestCapabilityToken(op, hint) {
       '<div style="position:relative">' +
         '<input type="password" id="capabilityPasswordInput" class="form-control" placeholder="' + t('请输入密码') + '" autocomplete="current-password" ' +
         'style="font-size:calc(12px * var(--font-scale));padding:8px 36px 8px 12px;border-radius:6px;border:1px solid var(--border);background:var(--color-bg-elevated);color:var(--text-primary);width:100%;box-sizing:border-box;" />' +
-        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'capabilityPasswordInput\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+        '<span class="auth-toggle-pwd" ' + gwAction('app.togglePwdVisibility', 'capabilityPasswordInput') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div>' +
       '<div id="capabilityError" style="color:var(--error-color,var(--color-legacy-f56565));font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
-    var footerHtml = '<button class="btn btn-secondary" onclick="closeModal();window._capResolve(null);">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" id="capabilitySubmitBtn" onclick="window._capabilitySubmit(\'' + gwOnArg(op) + '\');">' + t('验证') + '</button>';
+    var footerHtml = '<button class="btn btn-secondary" ' + gwAction('app.capabilityCancel') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" id="capabilitySubmitBtn" ' + gwAction('app.capabilitySubmit', op) + '>' + t('验证') + '</button>';
     window._capResolve = resolve;
     window._capabilitySubmit = async function(submittedOp) {
       var pw = document.getElementById('capabilityPasswordInput');
@@ -1098,9 +1098,9 @@ function chooseProcessConflictResolution(processCode, processName) {
         '<input class="form-input" id="pcRenameName" placeholder="' + t('例如 ') + pcLabel + t('（副本）') + '">' +
       '</div>';
     var footer =
-      '<button class="btn btn-outline" onclick="window._pcConflictResolve(null)">' + t('阻断（取消）') + '</button>' +
-      '<button class="btn btn-outline" onclick="window._pcConflictResolve({action:\'overwrite\'})">' + t('覆盖') + '</button>' +
-      '<button class="btn btn-primary" id="pcRenameBtn" onclick="window._pcConflictRename()">' + t('改名导入…') + '</button>';
+      '<button class="btn btn-outline" ' + gwAction('app.pcConflictBlock') + '>' + t('阻断（取消）') + '</button>' +
+      '<button class="btn btn-outline" ' + gwAction('app.pcConflictOverwrite') + '>' + t('覆盖') + '</button>' +
+      '<button class="btn btn-primary" id="pcRenameBtn" ' + gwAction('app.pcConflictRename') + '>' + t('改名导入…') + '</button>';
     window._pcConflictResolve = function(val) { closeModal(); var r = resolve; window._pcConflictResolve = null; window._pcConflictRename = null; r(val); };
     window._pcConflictRename = function() {
       var box = document.getElementById('pcRenameBox');
@@ -1369,7 +1369,7 @@ function switchPage(pageId) {
       t('需要管理员权限'),
       '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">「' + escapeHtml(nm) + '」' +
         t('属于系统配置功能，仅管理员可访问。如需调整请联系管理员。') + '</div>',
-      '<button class="btn btn-primary" onclick="closeModal()">' + t('我知道了') + '</button>', false);
+      '<button class="btn btn-primary" ' + gwAction('app.closeModal') + '>' + t('我知道了') + '</button>', false);
     return;
   }
   // H3：功能授权闸——整页挂许可证功能键的中心页未授权时友好阻断（显锁定说明而非空白页）
@@ -1380,8 +1380,8 @@ function switchPage(pageId) {
       t('功能未授权'),
       '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">「' + escapeHtml(fnm) + '」' +
         t('需要相应版本的许可证才能使用，请在许可证中心导入或升级许可证。') + '</div>',
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('我知道了') + '</button>' +
-      '<button class="btn btn-primary" style="margin-left:8px" onclick="closeModal();switchPage(\'page-license-center\')">' + t('前往许可证中心') + '</button>', false);
+      '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('我知道了') + '</button>' +
+      '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('app.gotoLicenseCenter') + '>' + t('前往许可证中心') + '</button>', false);
     return;
   }
   // 管理员页面门卫：未解锁时弹密码验证
@@ -1391,13 +1391,13 @@ function switchPage(pageId) {
       '<div style="position:relative">' +
         '<input type="password" id="adminAuthPwd" placeholder="' + t('输入登录密码') + '" class="form-input" autofocus' +
           ' style="padding:8px 36px 8px 12px;background:var(--color-bg-elevated);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);font-size:calc(12px * var(--font-scale));outline:none;width:100%;box-sizing:border-box"' +
-          ' onkeydown="if(event.key===\'Enter\')window._adminAuthSubmit(\'' + gwOnArg(pageId) + '\')">' +
-        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'adminAuthPwd\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+          ' ' + gwAction.on('keydown', 'app.adminAuthKeydown', pageId) + '>' +
+        '<span class="auth-toggle-pwd" ' + gwAction('app.togglePwdVisibility', 'adminAuthPwd') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div>' +
       '<div id="adminAuthErr" style="color:var(--danger,var(--color-legacy-e11d48));font-size:calc(12px * var(--font-scale));display:none">' + t('密码错误，请重试') + '</div>' +
     '</div>';
-    var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="window._adminAuthSubmit(\'' + gwOnArg(pageId) + '\')">' + t('验证') + '</button>';
+    var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('app.adminAuthSubmit', pageId) + '>' + t('验证') + '</button>';
     showModal(t('管理员验证'), body, footer, false);
     setTimeout(function() { var el=document.getElementById('adminAuthPwd'); if(el)el.focus(); }, 100);
     window._adminAuthSubmit = async function(target) {
@@ -1542,7 +1542,7 @@ window.renderFlowGuide = async function() {
     : '<span class="flow-ctx">' + t('还没有进行中的任务') + '</span>';
   var btn = waiting
     ? '<button class="btn btn-outline btn-sm" disabled>' + nextLabel + '</button>'
-    : '<button class="btn btn-primary btn-sm" onclick="flowGuideContinue(' + taskId + ',\'' + gwOnArg(act) + '\')">' + nextLabel + ' ›</button>';
+    : '<button class="btn btn-primary btn-sm" ' + gwAction('app.flowGuideContinue', taskId, act) + '>' + nextLabel + ' ›</button>';
 
   bar.innerHTML = '<div class="flow-guide-inner"><div class="flow-steps">' + steps + '</div><div class="flow-spacer"></div>' + ctx + btn + '</div>';
   bar.style.display = 'block';
@@ -2108,8 +2108,8 @@ window.submitAuth = async function() {
         var markdown = reportData && reportData.markdown ? reportData.markdown : t('完整性报告读取失败');
         var body = '<div style="color:var(--danger);font-weight:700;margin-bottom:10px">' + t('数据库已进入只读修复模式，新决策与高风险写入已阻断。') + '</div>' +
           '<pre style="max-height:52vh;overflow:auto;white-space:pre-wrap;padding:12px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px">' + escapeHtml(markdown) + '</pre>';
-        var footer = '<button class="btn btn-secondary" onclick="closeModal()">' + t('关闭') + '</button>' +
-          '<button class="btn btn-primary" onclick="closeModal();switchPage(\'page-settings\')">' + t('前往备份与恢复') + '</button>';
+        var footer = '<button class="btn btn-secondary" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>' +
+          '<button class="btn btn-primary" ' + gwAction('app.gotoSettings') + '>' + t('前往备份与恢复') + '</button>';
         showModal(t('数据库完整性修复模式'), body, footer, false);
       } catch (e) { showToast(t('完整性报告读取失败'), 'error'); }
     }, 300);
@@ -2189,7 +2189,7 @@ function _buildUserBarPopoverHtml() {
     row(t('姓名'), String(currentUserInfo.display_name || '')) +
     row(t('角色'), roleLabel) +
     '<hr class="dmp-divider">' +
-    '<button class="ubp-logout-btn" onclick="closeUserBarPopover();lockApp()">' +
+    '<button class="ubp-logout-btn" ' + gwAction('app.logout') + '>' +
       '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>' +
       t('退出登录') +
     '</button>';
@@ -2480,7 +2480,7 @@ window.unitSelectHtml = function(id, current, attrs) {
   }).join('');
   var noneSel = current === '' ? ' selected' : '';
   var customOpt = (!inList && current !== '') ? '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + t('（自定义）') + '</option>' : '';
-  return '<select id="' + id + '" class="form-select" onchange="window.unitSelectOnChange(this)" ' + (attrs || '') + '>' +
+  return '<select id="' + id + '" class="form-select" ' + gwAction.on('change', 'app.unitSelectChange') + ' ' + (attrs || '') + '>' +
     '<option value=""' + noneSel + '>' + t('— 无 / 请选择 —') + '</option>' +
     customOpt + groupsHtml +
     '<option value="__custom__">' + t('＋ 自定义…') + '</option>' +
@@ -2686,27 +2686,28 @@ function _buildDisplayMenuHtml() {
   var fontVal  = document.body.getAttribute('data-font-size') || 'normal';
   var langVal  = (typeof window.__lang !== 'undefined' ? window.__lang : 'zh') || 'zh';
 
-  function row(val, cur, label) {
+  // actionAttr：gwAction(...) 产出的属性串（P1-4 前此参是一段内联 JS 源码）
+  function row(val, cur, label, actionAttr) {
     var sel = val === cur;
-    return '<div class="dmp-row' + (sel ? ' selected' : '') + '" onclick="' +
-      (arguments[3] || '') + '">' +
+    return '<div class="dmp-row' + (sel ? ' selected' : '') + '" ' +
+      (actionAttr || '') + '>' +
       '<div class="dmp-dot' + (sel ? ' filled' : '') + '"></div>' +
       label + '</div>';
   }
 
   return '<div class="dmp-section">' + t('主题') + '</div>' +
-    row('dark',   themeVal, t('深色'),     "window.setTheme('dark');closeDisplayMenu()") +
-    row('light',  themeVal, t('浅色'),     "window.setTheme('light');closeDisplayMenu()") +
-    row('system', themeVal, t('跟随系统'), "window.setTheme('system');closeDisplayMenu()") +
+    row('dark',   themeVal, t('深色'),     gwAction('app.setTheme', 'dark')) +
+    row('light',  themeVal, t('浅色'),     gwAction('app.setTheme', 'light')) +
+    row('system', themeVal, t('跟随系统'), gwAction('app.setTheme', 'system')) +
     '<hr class="dmp-divider">' +
     '<div class="dmp-section">' + t('字号') + '</div>' +
-    row('small',  fontVal, t('小'),   "window.setFontSize('small');closeDisplayMenu()") +
-    row('normal', fontVal, t('标准'), "window.setFontSize('normal');closeDisplayMenu()") +
-    row('large',  fontVal, t('大'),   "window.setFontSize('large');closeDisplayMenu()") +
+    row('small',  fontVal, t('小'),   gwAction('app.setFontSize', 'small')) +
+    row('normal', fontVal, t('标准'), gwAction('app.setFontSize', 'normal')) +
+    row('large',  fontVal, t('大'),   gwAction('app.setFontSize', 'large')) +
     '<hr class="dmp-divider">' +
     '<div class="dmp-section">' + t('语言') + '</div>' +
-    row('zh', langVal, t('简体中文'), "window.setLang('zh');closeDisplayMenu()") +
-    row('en', langVal, 'English',  "window.setLang('en');closeDisplayMenu()");
+    row('zh', langVal, t('简体中文'), gwAction('app.setLang', 'zh')) +
+    row('en', langVal, 'English',  gwAction('app.setLang', 'en'));
 }
 
 window.toggleDisplayMenu = function(e) {
@@ -2835,13 +2836,13 @@ window.showChangePasswordModal = function() {
     return '<div class="form-group"><label class="form-label">' + label + '</label>' +
       '<div style="position:relative">' +
         '<input class="form-input" id="' + id + '" type="password" placeholder="' + placeholder + '" style="padding-right:36px">' +
-        '<span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'' + gwOnArg(id) + '\')" title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
+        '<span class="auth-toggle-pwd" ' + gwAction('app.togglePwdVisibility', id) + ' title="' + t('显示/隐藏密码') + '">' + icon('eye', { size: 16 }) + '</span>' +
       '</div></div>';
   };
   var body = pwField('cpOldPwd', t('当前密码'), t('输入当前密码')) +
     pwField('cpNewPwd', t('新密码'), t('输入新密码（至少 8 位）')) +
     pwField('cpConfirmPwd', t('确认新密码'), t('再次输入新密码'));
-  showModal(t('修改密码'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button><button class="btn btn-primary" onclick="changePassword()">' + t('确认修改') + '</button>');
+  showModal(t('修改密码'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('app.changePassword') + '>' + t('确认修改') + '</button>');
 };
 
 window.changePassword = async function() {
@@ -2921,8 +2922,8 @@ function onModelCallComplete(result) {
           t('④ 若提示"响应解析失败"，请检查提示词输出格式要求') +
         '</div>' +
       '</div>',
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>' +
-      '<button class="btn btn-primary" onclick="closeModal();retryCallModelDirect(' + taskId + ')" style="display:inline-flex;align-items:center;gap:6px">' + icon('refresh', { size: 14 }) + t('重新加入队列') + '</button>'
+      '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('app.retryCallModel', taskId) + ' style="display:inline-flex;align-items:center;gap:6px">' + icon('refresh', { size: 14 }) + t('重新加入队列') + '</button>'
     );
   }
 }
@@ -2968,7 +2969,7 @@ window.showQueueStatus = async function() {
         '</div>';
     }
     body += '</div>';
-    showModal(t('大模型调用队列'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>', true);
+    showModal(t('大模型调用队列'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', true);
   } catch (e) {
     showToast(t('获取队列状态失败'), 'error');
   }
@@ -3049,5 +3050,65 @@ window.showQueueStatus = async function() {
       if (typeof window.checkInputRange === 'function') window.checkInputRange(el);
     }
   }, true);
+})();
+
+// ── P1-4 事件委托注册（app.* 命名空间）────────────────────────────────────────
+// 每个 handler 只转调原全局函数，不含业务逻辑；原多语句内联的语句顺序原样保留。
+//
+// ⚠ 为何不像各 page-*.js 那样在模块顶层注册：gwRegisterActions 由 ui-components.js 定义，
+// 而 index.html 中 app.js 加载在它**之前**（这个顺序不能反——见 index.html 的时序契约注释：
+// 反了会让 task-center 的「…」菜单永远打不开）。DOMContentLoaded 一定晚于所有同步 <script>
+// 执行完毕，此时 gwRegisterActions 必然可用；且它早于任何用户交互，不会漏派发。
+// 这不是 typeof 兜底——两个分支都保证注册真实发生，加载序出错时会 loud 抛错而非静默跳过。
+(function () {
+  function _registerAppActions() {
+    gwRegisterActions({
+      // 抽屉 / 模态骨架
+      'app.closeDrawer': function () { closeDrawer(); },
+      'app.closeModal': function () { closeModal(); },
+      'app.executeConfirm': function () { window._executeConfirm(); },
+      'app.cancelPrompt': function () { window._cancelPrompt(); },
+      'app.executePrompt': function () { window._executePrompt(); },
+
+      // 代码块复制（原内联把 this 作第二参传入 → 委托后即 el）
+      'app.copyCodeBlock': function (id, el) { window.copyCodeBlock(id, el); },
+      'app.togglePwdVisibility': function (inputId) { togglePwdVisibility(inputId); },
+
+      // T4 Capability Token 二次验证（原内联：closeModal(); window._capResolve(null);）
+      'app.capabilityCancel': function () { closeModal(); window._capResolve(null); },
+      'app.capabilitySubmit': function (op) { window._capabilitySubmit(op); },
+
+      // G0 行业包导入冲突处置
+      'app.pcConflictBlock': function () { window._pcConflictResolve(null); },
+      'app.pcConflictOverwrite': function () { window._pcConflictResolve({ action: 'overwrite' }); },
+      'app.pcConflictRename': function () { window._pcConflictRename(); },
+
+      // 授权闸 / 管理员门卫（原内联：closeModal(); switchPage(...)）
+      'app.gotoLicenseCenter': function () { closeModal(); switchPage('page-license-center'); },
+      'app.gotoSettings': function () { closeModal(); switchPage('page-settings'); },
+      'app.adminAuthSubmit': function (pageId) { window._adminAuthSubmit(pageId); },
+      'app.adminAuthKeydown': function (pageId, el, ev) {
+        if (ev.key === 'Enter') window._adminAuthSubmit(pageId);
+      },
+
+      // 流程引导条 / 用户栏（原内联：closeUserBarPopover(); lockApp();）
+      'app.flowGuideContinue': function (taskId, act) { flowGuideContinue(taskId, act); },
+      'app.logout': function () { closeUserBarPopover(); lockApp(); },
+
+      // 单位选择器（原内联把 this 传入 → 委托后即 el）
+      'app.unitSelectChange': function (el) { window.unitSelectOnChange(el); },
+
+      // 顶栏显示偏好菜单（原内联：window.setX(v); closeDisplayMenu();）
+      'app.setTheme': function (v) { window.setTheme(v); closeDisplayMenu(); },
+      'app.setFontSize': function (v) { window.setFontSize(v); closeDisplayMenu(); },
+      'app.setLang': function (v) { window.setLang(v); closeDisplayMenu(); },
+
+      // 修改密码 / 大模型调用队列（原内联：closeModal(); retryCallModelDirect(taskId);）
+      'app.changePassword': function () { changePassword(); },
+      'app.retryCallModel': function (taskId) { closeModal(); retryCallModelDirect(taskId); },
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _registerAppActions);
+  else _registerAppActions();
 })();
 // ────────────────────────────────────────────────────────────────────────────

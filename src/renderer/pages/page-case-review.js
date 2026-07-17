@@ -89,15 +89,15 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
   var html = '<div class="gw-card" style="flex:0 0 auto;overflow:hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
       '<div style="font-weight:700">' + escapeHtml(t('黄金批次经济')) + '</div>' +
-      '<select class="gw-select" style="min-width:180px;flex:1" onchange="caseGoldenSetBook(this.value)">' + bookOptions + '</select>' +
-      '<select class="gw-select" style="min-width:190px;flex:1" onchange="caseGoldenSetSort(this.value)">' +
+      '<select class="gw-select" style="min-width:180px;flex:1" ' + gwAction.on('change', 'case.goldenSetBook') + '>' + bookOptions + '</select>' +
+      '<select class="gw-select" style="min-width:190px;flex:1" ' + gwAction.on('change', 'case.goldenSetSort') + '>' +
         '<option value="score_desc"' + (_caseGoldenSort === 'score_desc' ? ' selected' : '') + '>' + t('经济评分高到低') + '</option>' +
         '<option value="margin_desc"' + (_caseGoldenSort === 'margin_desc' ? ' selected' : '') + '>' + t('毛利高到低') + '</option>' +
         '<option value="unit_raw_asc"' + (_caseGoldenSort === 'unit_raw_asc' ? ' selected' : '') + '>' + t('单位原料成本低到高') + '</option>' +
         '<option value="unit_energy_asc"' + (_caseGoldenSort === 'unit_energy_asc' ? ' selected' : '') + '>' + t('单位能耗成本低到高') + '</option>' +
       '</select>' +
-      '<input class="gw-input" style="width:120px" type="number" step="0.01" placeholder="' + escapeHtml(t('最低评分')) + '" value="' + escapeHtml(_caseGoldenMinScore) + '" onchange="caseGoldenSetMinScore(this.value)">' +
-      '<button class="gw-btn-outline" onclick="caseGoldenRefresh()">' + icon('refresh-cw', { size: 14 }) + ' ' + t('刷新经济列') + '</button>' +
+      '<input class="gw-input" style="width:120px" type="number" step="0.01" placeholder="' + escapeHtml(t('最低评分')) + '" value="' + escapeHtml(_caseGoldenMinScore) + '" ' + gwAction.on('change', 'case.goldenSetMinScore') + '>' +
+      '<button class="gw-btn-outline" ' + gwAction('case.goldenRefresh') + '>' + icon('refresh-cw', { size: 14 }) + ' ' + t('刷新经济列') + '</button>' +
       '<span style="flex:1"></span>' +
       '<span class="gw-tag">' + escapeHtml(t('经济值动态计算，不写入黄金批次表')) + '</span>' +
     '</div>';
@@ -127,8 +127,8 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
         '<td class="mono-num">' + (row.book_id ? ('#' + parseInt(String(row.book_id), 10)) : '-') + '</td>' +
         '<td>' + (warnings.length ? '<span class="gw-tag tag-warning gw-overflow-cell" tabindex="0" title="' + escapeHtml(warnings.join('；')) + '">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(warnings.slice(0, 2).join('；')) + '</span>' : '<span class="text-gray-500">' + t('无') + '</span>') + '</td>' +
         '<td>' +
-          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))"' + (formalEligible ? '' : ' disabled title="' + escapeHtml(t('请先完善经济输入后再以该批次生成 SOP')) + '"') + ' onclick="caseGenerateSop(' + parseInt(String(row.task_id), 10) + ')">' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
-          (window._sandboxActive && row.task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="trainingStartFromCase(0,' + parseInt(String(row.task_id), 10) + ')">' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))"' + (formalEligible ? '' : ' disabled title="' + escapeHtml(t('请先完善经济输入后再以该批次生成 SOP')) + '"') + ' ' + gwAction('case.generateSop', parseInt(String(row.task_id), 10)) + '>' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
+          (window._sandboxActive && row.task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.trainingStart', 0, parseInt(String(row.task_id), 10)) + '>' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
         '</td>' +
       '</tr>';
     });
@@ -194,8 +194,8 @@ async function renderCaseReview() {
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
       '<input id="caseKeywordInput" class="gw-input" style="width:200px" placeholder="' + escapeHtml(t('搜索案例名称/编码…')) + '" value="' + escapeHtml(_caseKeyword) + '" ' +
-        'oninput="clearTimeout(_caseFilterTimer);_caseFilterTimer=setTimeout(function(){var el=document.getElementById(\'caseKeywordInput\');if(el){_caseKeyword=el.value;}  _casePage=1;Promise.resolve(renderCaseReview()).then(function(){var e=document.getElementById(\'caseKeywordInput\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">' +
-      '<button class="gw-btn primary" onclick="showCreateCaseFromTaskModal()">+ ' + t('从任务创建') + '</button>' +
+        gwAction.on('input', 'case.keywordInput') + '>' +
+      '<button class="gw-btn primary" ' + gwAction('case.showCreateCaseFromTaskModal') + '>+ ' + t('从任务创建') + '</button>' +
     '</div>';
   if (filteredCases.length === 0) {
     var emptyTitle = (cases.length > 0 && _caseKeyword) ? t('无匹配案例，请调整搜索关键字') : t('暂无案例复盘');
@@ -213,11 +213,11 @@ async function renderCaseReview() {
         '<td>' + (c.golden_flag ? '<span class="gw-tag tag-warning">' + t('黄金') + '</span>' : '<span class="text-gray-500">-</span>') + '</td>' +
         '<td><span class="tag ' + (disabled ? 'tag-draft' : 'tag-success') + '">' + (disabled ? t('禁用') : t('启用')) + '</span></td>' +
         '<td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.result_summary) + '</td>' +
-        '<td style="white-space:nowrap"><button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="viewCaseDetail(' + c.id + ')">' + t('详情') + '</button>' +
-          (!c.golden_flag ? ' <button class="gw-btn" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));background:rgba(245,158,11,0.15);color:var(--color-legacy-fbbf24);border:1px solid rgba(245,158,11,0.3)" onclick="markGolden(' + c.id + ')">' + t('标为黄金') + '</button>' : ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="cancelGolden(' + c.id + ')">' + t('取消黄金') + '</button>') +
-          ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="toggleCaseEnabled(' + c.id + ',' + (disabled ? 'true' : 'false') + ')">' + (disabled ? t('启用') : t('停用')) + '</button>' +
-          (window._sandboxActive && c.linked_task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="trainingStartFromCase(' + parseInt(String(c.id), 10) + ',' + parseInt(String(c.linked_task_id), 10) + ')">' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
-          ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" onclick="deleteCaseReview(' + c.id + ')">' + t('删除') + '</button>' +
+        '<td style="white-space:nowrap"><button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.viewCaseDetail', c.id) + '>' + t('详情') + '</button>' +
+          (!c.golden_flag ? ' <button class="gw-btn" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));background:rgba(245,158,11,0.15);color:var(--color-legacy-fbbf24);border:1px solid rgba(245,158,11,0.3)" ' + gwAction('case.markGolden', c.id) + '>' + t('标为黄金') + '</button>' : ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.cancelGolden', c.id) + '>' + t('取消黄金') + '</button>') +
+          ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.toggleCaseEnabled', c.id, disabled) + '>' + (disabled ? t('启用') : t('停用')) + '</button>' +
+          (window._sandboxActive && c.linked_task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.trainingStart', parseInt(String(c.id), 10), parseInt(String(c.linked_task_id), 10)) + '>' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
+          ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" ' + gwAction('case.deleteCaseReview', c.id) + '>' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
     });
@@ -226,8 +226,8 @@ async function renderCaseReview() {
     {
       html += '<div class="pagination p-4 border-t" style="display:flex;justify-content:flex-end;align-items:center;gap:8px">' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _casePage, n: caseTotalPages, total: cases.length }) + '</span>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_casePage <= 1 ? 'disabled' : 'onclick="_casePage--;renderCaseReview()"') + '>' + t('上一页') + '</button>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_casePage >= caseTotalPages ? 'disabled' : 'onclick="_casePage++;renderCaseReview()"') + '>' + t('下一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_casePage <= 1 ? 'disabled' : gwAction('case.pagePrev')) + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_casePage >= caseTotalPages ? 'disabled' : gwAction('case.pageNext')) + '>' + t('下一页') + '</button>' +
       '</div>';
     }
   }
@@ -242,15 +242,15 @@ function _renderV5CaseToolsPanel() {
       '<div>' +
         '<div style="font-weight:700;margin-bottom:8px">' + t('批次谱系') + '</div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
-          '<select class="gw-select" style="width:130px" onchange="_caseTraceKind=this.value">' +
+          '<select class="gw-select" style="width:130px" ' + gwAction.on('change', 'case.setTraceKind') + '>' +
             '<option value="production"' + (_caseTraceKind === 'production' ? ' selected' : '') + '>' + t('生产批次') + '</option>' +
             '<option value="material"' + (_caseTraceKind === 'material' ? ' selected' : '') + '>' + t('原料批次') + '</option>' +
             '<option value="product"' + (_caseTraceKind === 'product' ? ' selected' : '') + '>' + t('产品批次') + '</option>' +
           '</select>' +
           '<input id="caseTraceCode" class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('输入批次码')) + '" value="' + escapeHtml(_caseTraceCode) + '">' +
-          '<button class="gw-btn" onclick="caseTrace(\'down\')">' + t('向下追溯') + '</button>' +
-          '<button class="gw-btn" onclick="caseTrace(\'up\')">' + t('向上追溯') + '</button>' +
-          '<button class="gw-btn" onclick="caseSeedGenealogy()">' + t('回填任务批次边') + '</button>' +
+          '<button class="gw-btn" ' + gwAction('case.trace', 'down') + '>' + t('向下追溯') + '</button>' +
+          '<button class="gw-btn" ' + gwAction('case.trace', 'up') + '>' + t('向上追溯') + '</button>' +
+          '<button class="gw-btn" ' + gwAction('case.seedGenealogy') + '>' + t('回填任务批次边') + '</button>' +
         '</div>' +
         '<div id="caseTraceTree" style="font-size:calc(12px * var(--font-scale));max-height:180px;overflow:auto">' + (_caseTraceTree ? _renderTraceNode(_caseTraceTree) : '<span style="color:var(--text-muted)">' + t('输入批次码后查看上下游关系') + '</span>') + '</div>' +
       '</div>' +
@@ -461,8 +461,8 @@ window.showCreateCaseFromTaskModal = async function() {
   '</div>' +
   (tasks.length === 0 ? '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('所有已完成反馈的任务均已复盘，或暂无已完成反馈的任务。') + '</p>' : '');
   // 4.2：创建前增加「预览确认」一步，避免选完即建少了一层互动
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="previewCaseFromTask()"' + (tasks.length === 0 ? ' disabled' : '') + '>' + t('下一步：预览') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('case.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('case.previewCaseFromTask') + (tasks.length === 0 ? ' disabled' : '') + '>' + t('下一步：预览') + '</button>';
   showModal(t('从任务创建案例复盘'), body, footer);
 };
 
@@ -489,8 +489,8 @@ window.previewCaseFromTask = function() {
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:10px;line-height:1.6">' +
       t('结果摘要将取自任务的目标摘要；创建后可标记黄金案例、补充复盘摘要、或启用/停用/删除。') + '</div>';
-  var footer = '<button class="btn btn-outline" onclick="showCreateCaseFromTaskModal()">' + t('← 返回') + '</button>' +
-    '<button class="btn btn-primary" onclick="createCaseFromTask(' + taskId + ')">' + t('确认创建') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('case.showCreateCaseFromTaskModal') + '>' + t('← 返回') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('case.createCaseFromTask', taskId) + '>' + t('确认创建') + '</button>';
   showModal(t('确认创建案例复盘'), body, footer);
 };
 
@@ -529,7 +529,7 @@ window.viewCaseDetail = async function(caseId) {
         body += window._detailBodyBlock(t('设备健康经济损失'), '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('损失估算暂不可用') + '</p>');
       }
     }
-    showModal(t('案例复盘详情'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>', true);
+    showModal(t('案例复盘详情'), body, '<button class="btn btn-outline" ' + gwAction('case.closeModal') + '>' + t('关闭') + '</button>', true);
   } catch (e) { showToast(t('获取案例详情失败'), 'error'); }
 };
 
@@ -689,3 +689,50 @@ window['applyPageState_page-case-review'] = function(s) {
   if (s.goldenBookId) _caseGoldenBookId = s.goldenBookId;
   renderCaseReview();
 };
+
+// P1-4：原 oninput 防抖闭包行为原样保留：300ms 防抖 + 回填 keyword + page 归零 + 重渲染 + 光标复位。
+// 抽成具名函数是为了避开 test/v57-p14-action-delegation.js 非贪婪正则对嵌套 "});" 收尾的误判
+// （与 page-task-center.js 的 _taskFilterKeywordInputHandler 同理）。
+function _caseKeywordInputHandler() {
+  clearTimeout(_caseFilterTimer);
+  _caseFilterTimer = setTimeout(function () {
+    var el = document.getElementById('caseKeywordInput');
+    if (el) { _caseKeyword = el.value; }
+    _casePage = 1;
+    Promise.resolve(renderCaseReview()).then(function () {
+      var e = document.getElementById('caseKeywordInput');
+      if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+    });
+  }, 300);
+}
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+// 命名空间统一用 case.（不用 sop.，避免与既有 data-case-sop-action 委托机制混淆）。
+gwRegisterActions({
+  'case.goldenSetBook': function (el) { caseGoldenSetBook(el.value); },
+  'case.goldenSetSort': function (el) { caseGoldenSetSort(el.value); },
+  'case.goldenSetMinScore': function (el) { caseGoldenSetMinScore(el.value); },
+  'case.goldenRefresh': function () { caseGoldenRefresh(); },
+  'case.generateSop': function (taskId) { caseGenerateSop(taskId); },
+  // 原两处内联共用同一全局函数，仅参数不同（0/沙盘入口 vs c.id/行内入口），合并为一个 action
+  'case.trainingStart': function (caseId, taskId) { trainingStartFromCase(caseId, taskId); },
+  'case.keywordInput': _caseKeywordInputHandler,
+  // 原两处内联（工具栏 + 预览返回）共用同一全局函数
+  'case.showCreateCaseFromTaskModal': function () { showCreateCaseFromTaskModal(); },
+  'case.viewCaseDetail': function (id) { viewCaseDetail(id); },
+  'case.markGolden': function (id) { markGolden(id); },
+  'case.cancelGolden': function (id) { cancelGolden(id); },
+  'case.toggleCaseEnabled': function (id, disabled) { toggleCaseEnabled(id, disabled); },
+  'case.deleteCaseReview': function (id) { deleteCaseReview(id); },
+  // 原多语句内联：分页 +-1 紧跟重渲染
+  'case.pagePrev': function () { _casePage--; renderCaseReview(); },
+  'case.pageNext': function () { _casePage++; renderCaseReview(); },
+  'case.setTraceKind': function (el) { _caseTraceKind = el.value; },
+  'case.trace': function (direction) { caseTrace(direction); },
+  'case.seedGenealogy': function () { caseSeedGenealogy(); },
+  // 原两处内联（关联任务预览取消 + 详情弹窗关闭）共用同一全局函数
+  'case.closeModal': function () { closeModal(); },
+  'case.previewCaseFromTask': function () { previewCaseFromTask(); },
+  'case.createCaseFromTask': function (taskId) { createCaseFromTask(taskId); }
+});

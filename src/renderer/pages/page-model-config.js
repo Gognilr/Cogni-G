@@ -52,7 +52,7 @@ function renderProviderCard(p) {
   else { dot = 'var(--success)'; color = 'var(--success)'; label = t('已启用'); }
 
   return '<div class="mc-card' + (isSelected ? ' mc-card-active' : '') + (p.is_default ? ' mc-card-is-default' : (p.enabled ? ' mc-card-enabled' : '')) + (!p.enabled ? ' mc-card-disabled' : '') + '" ' +
-      'onclick="selectModelProvider(\'' + gwOnArg(p.id) + '\')">' +
+      gwAction('mc.selectProvider', p.id) + '>' +
     (p.is_default ? '<span class="mc-card-default">' + t('默认') + '</span>' : '') +
     '<span class="mc-card-badge" style="background:' + meta.color + '22;color:' + meta.color + '">' + escapeHtml(meta.label.slice(0, 2)) + '</span>' +
     '<div class="mc-card-name">' + escapeHtml(p.name || p.id) + '</div>' +
@@ -72,8 +72,8 @@ function renderModelConfigLayout(providers) {
       '<div class="mc-sub">' + t('共 {n} 个 · {m} 个启用', { n: (providers || []).length, m: enabledCount }) + '</div>' +
     '</div>' +
     '<div style="display:flex;gap:8px;flex-shrink:0">' +
-      '<button class="btn btn-outline btn-sm" onclick="resetModelProviders()">' + t('重置预设') + '</button>' +
-      '<button class="btn btn-primary btn-sm" onclick="showCreateProviderModal()">+ ' + t('新增模型') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('mc.resetProviders') + '>' + t('重置预设') + '</button>' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('mc.showCreateModal') + '>+ ' + t('新增模型') + '</button>' +
     '</div>' +
   '</div>';
 
@@ -85,7 +85,7 @@ function renderModelConfigLayout(providers) {
     return eb - ea;
   });
   var cards = sortedProviders.map(renderProviderCard).join('');
-  var addCard = '<div class="mc-card-add" onclick="showCreateProviderModal()">' +
+  var addCard = '<div class="mc-card-add" ' + gwAction('mc.showCreateModal') + '>' +
     '<span class="mc-card-add-plus">+</span>' +
     '<span>' + t('新增模型') + '</span>' +
   '</div>';
@@ -99,7 +99,7 @@ function renderModelConfigLayout(providers) {
     bodyInner = '<div class="mc-split">' +
       '<div class="mc-gallery-col">' + galleryHtml + '</div>' +
       '<div class="mc-drawer">' +
-        '<div class="mc-drawer-head"><button class="mc-drawer-close" onclick="closeProviderDrawer()" aria-label="' + t('关闭') + '" title="' + t('关闭') + '">×</button></div>' +
+        '<div class="mc-drawer-head"><button class="mc-drawer-close" ' + gwAction('mc.closeDrawer') + ' aria-label="' + t('关闭') + '" title="' + t('关闭') + '">×</button></div>' +
         renderProviderDetailPanel(selectedProvider) +
       '</div>' +
     '</div>';
@@ -132,7 +132,7 @@ function renderProviderDetailPanel(p) {
   var modelSuggestions = meta.models.length > 0
     ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
         meta.models.map(function(m) {
-          return '<span onclick="fillModelName(\'' + gwOnArg(m) + '\')" ' +
+          return '<span ' + gwAction('mc.fillModelName', m) + ' ' +
             'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;border:1px solid var(--border);border-radius:10px;cursor:pointer;background:var(--bg-tertiary);color:var(--text-secondary)">' +
             escapeHtml(m) + '</span>';
         }).join('') +
@@ -153,9 +153,9 @@ function renderProviderDetailPanel(p) {
       '<div style="display:flex;align-items:center;gap:10px;flex-shrink:0">' +
         (p.is_default
           ? '<span class="tag tag-success" style="font-size:calc(10px * var(--font-scale))">' + t('当前默认') + '</span>'
-          : '<button class="btn btn-outline btn-sm" onclick="setDefaultProvider(\'' + gwOnArg(p.id) + '\')">' + t('设为默认') + '</button>') +
+          : '<button class="btn btn-outline btn-sm" ' + gwAction('mc.setDefault', p.id) + '>' + t('设为默认') + '</button>') +
         '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
-          '<input type="checkbox" id="mpDetailEnabled"' + (p.enabled ? ' checked' : '') + ' onchange="toggleProviderEnabled(\'' + gwOnArg(p.id) + '\',this.checked)">' +
+          '<input type="checkbox" id="mpDetailEnabled"' + (p.enabled ? ' checked' : '') + ' ' + gwAction.on('change', 'mc.toggleEnabled', p.id) + '>' +
           '<span>' + (p.enabled ? t('已启用') : t('已禁用')) + '</span>' +
         '</label>' +
       '</div>' +
@@ -168,14 +168,14 @@ function renderProviderDetailPanel(p) {
       '<div style="grid-column:1/-1">' +
         '<label class="form-label">' + t('API 地址') + '</label>' +
         '<input class="form-input" id="mpDetailBaseUrl" value="' + escapeHtml(p.api_base_url || p.endpoint_url || '') + '" ' +
-          'onchange="markProviderDirty()" placeholder="https://api.example.com/v1/chat/completions">' +
+          gwAction.on('change', 'mc.markDirty') + ' placeholder="https://api.example.com/v1/chat/completions">' +
       '</div>' +
 
       // API Key（已改为安全模式：不显示明文，「显示」按钮已移除）
       '<div>' +
         '<label class="form-label">API Key &nbsp;' + keyStatus + '</label>' +
         '<div style="display:flex;gap:8px">' +
-          '<input class="form-input" id="mpDetailApiKey" type="password" value="" placeholder="' + escapeHtml(hasKey ? t('已配置，留空保留原有密钥') : t('请输入 API Key')) + '" style="flex:1" onchange="markProviderDirty()">' +
+          '<input class="form-input" id="mpDetailApiKey" type="password" value="" placeholder="' + escapeHtml(hasKey ? t('已配置，留空保留原有密钥') : t('请输入 API Key')) + '" style="flex:1" ' + gwAction.on('change', 'mc.markDirty') + '>' +
           /* 安全修复：API Key 不再显示明文，「显示」按钮已移除 */
         '</div>' +
       '</div>' +
@@ -184,7 +184,7 @@ function renderProviderDetailPanel(p) {
       '<div>' +
         '<label class="form-label">' + t('模型名称') + '</label>' +
         '<input class="form-input" id="mpDetailModel" value="' + escapeHtml(p.model_name || '') + '" ' +
-          'placeholder="' + escapeHtml(t('如 deepseek-chat')) + '" oninput="markProviderDirty();(function(){var c=document.getElementById(\'mc-card-model-' + escapeHtml(p.id) + '\');if(c)c.textContent=this.value||' + JSON.stringify(t('未设置模型')) + '}).call(this)">' +
+          'placeholder="' + escapeHtml(t('如 deepseek-chat')) + '" ' + gwAction.on('input', 'mc.onModelNameInput', p.id) + '>' +
         modelSuggestions +
       '</div>' +
 
@@ -192,38 +192,38 @@ function renderProviderDetailPanel(p) {
 
     // 高级参数（折叠）
     '<div style="border:1px solid var(--border);border-radius:6px;margin-bottom:20px;overflow:hidden">' +
-      '<div onclick="toggleAdvancedParams()" style="padding:10px 14px;cursor:pointer;background:var(--bg-tertiary);display:flex;justify-content:space-between;align-items:center;font-size:calc(13px * var(--font-scale));font-weight:600">' +
+      '<div ' + gwAction('mc.toggleAdvanced') + ' style="padding:10px 14px;cursor:pointer;background:var(--bg-tertiary);display:flex;justify-content:space-between;align-items:center;font-size:calc(13px * var(--font-scale));font-weight:600">' +
         '<span style="display:inline-flex;align-items:center;gap:6px">' + icon('settings', { size: 14 }) + t('高级参数') + '</span>' +
         '<span id="mpAdvancedArrow" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">▶</span>' +
       '</div>' +
       '<div id="mpAdvancedBody" style="display:none;padding:14px">' +
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;align-items:end">' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('采样温度') + ' Temperature</label><input class="form-input" id="mpDetailTemp" type="number" step="0.1" min="0" max="2" value="' + (p.temperature != null ? p.temperature : 0.7) + '" onchange="markProviderDirty()"></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('Max Tokens (输出)') + '</label><input class="form-input" id="mpDetailMaxTokens" type="number" value="' + (p.max_tokens || 4096) + '" onchange="markProviderDirty()"></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('模型上下文窗口大小，用于自动压缩过大的上下文')) + '">' + t('输入 Token 上限') + '</label><input class="form-input" id="mpDetailInputLimit" type="number" value="' + (p.input_token_limit || 32768) + '" onchange="markProviderDirty()"></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('超时(ms)') + '</label><input class="form-input" id="mpDetailTimeout" type="number" value="' + (p.timeout_ms || 30000) + '" onchange="markProviderDirty()"></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('采样温度') + ' Temperature</label><input class="form-input" id="mpDetailTemp" type="number" step="0.1" min="0" max="2" value="' + (p.temperature != null ? p.temperature : 0.7) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('Max Tokens (输出)') + '</label><input class="form-input" id="mpDetailMaxTokens" type="number" value="' + (p.max_tokens || 4096) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('模型上下文窗口大小，用于自动压缩过大的上下文')) + '">' + t('输入 Token 上限') + '</label><input class="form-input" id="mpDetailInputLimit" type="number" value="' + (p.input_token_limit || 32768) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('超时(ms)') + '</label><input class="form-input" id="mpDetailTimeout" type="number" value="' + (p.timeout_ms || 30000) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
         '</div>' +
       '</div>' +
     '</div>' +
 
     // 操作区
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
-      '<button class="btn btn-primary" id="mpSaveBtn" style="display:inline-flex;align-items:center;gap:6px" onclick="saveProviderDetail(\'' + gwOnArg(p.id) + '\')">' + icon('save', { size: 14 }) + t('保存修改') + '</button>' +
-      '<button class="btn btn-outline" id="mpTestBtn" style="display:inline-flex;align-items:center;gap:6px" onclick="testProviderFromDetail(\'' + gwOnArg(p.id) + '\')">' + icon('plug', { size: 14 }) + t('测试连接') + '</button>' +
+      '<button class="btn btn-primary" id="mpSaveBtn" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('mc.saveDetail', p.id) + '>' + icon('save', { size: 14 }) + t('保存修改') + '</button>' +
+      '<button class="btn btn-outline" id="mpTestBtn" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('mc.testConnection', p.id) + '>' + icon('plug', { size: 14 }) + t('测试连接') + '</button>' +
       // 本地模型健康检查按钮（Phase 8 · 8.2）
       (p.provider_type === 'local'
-        ? '<button class="btn btn-outline" id="mpHealthBtn" onclick="pingLocalProvider(\'' + gwOnArg(p.id) + '\',\'' + gwOnArg(p.endpoint_url || '') + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
+        ? '<button class="btn btn-outline" id="mpHealthBtn" ' + gwAction('mc.pingLocal', p.id, p.endpoint_url || '') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
           '<span id="mpHealthResult" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">—</span>'
         : '') +
       // 微调热插拔验证按钮（Phase 8 · B4，仅微调 provider）
       (p.is_finetuned
-        ? '<button class="btn btn-outline btn-sm" onclick="verifyFinetuneHotswap(\'' + gwOnArg(p.id) + '\')" style="display:inline-flex;align-items:center;gap:4px">' + icon('link', { size: 13 }) + t('热插拔验证') + '</button>'
+        ? '<button class="btn btn-outline btn-sm" ' + gwAction('mc.verifyHotswap', p.id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('link', { size: 13 }) + t('热插拔验证') + '</button>'
         : '') +
       '<div style="flex:1"></div>' +
       testResultHtml +
       '<div style="flex:1"></div>' +
       (p.vendor === 'custom'
-        ? '<button class="btn btn-danger btn-sm" onclick="deleteProvider(\'' + gwOnArg(p.id) + '\')">' + t('删除') + '</button>'
+        ? '<button class="btn btn-danger btn-sm" ' + gwAction('mc.deleteProvider', p.id) + '>' + t('删除') + '</button>'
         : '') +
     '</div>' +
   '</div>';
@@ -271,7 +271,7 @@ window.verifyFinetuneHotswap = async function(providerId) {
       '· ' + t('零代码改动：') + (gd7.zero_code_change_required ? t('是') : t('否')),
     ];
     showModal(t('微调热插拔验证报告'), '<pre style="font-size:calc(12px * var(--font-scale));font-family:var(--font-mono);white-space:pre-wrap">' + escapeHtml(lines.join('\n')) + '</pre>',
-      '<button class="btn btn-primary" onclick="closeModal()">' + t('关闭') + '</button>');
+      '<button class="btn btn-primary" ' + gwAction('mc.closeModal') + '>' + t('关闭') + '</button>');
   } catch (e) { showToast(t('验证异常：') + (e.message || ''), 'error'); }
 };
 
@@ -433,7 +433,7 @@ window.showCreateProviderModal = function() {
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
       '<div><label class="form-label">' + t('名称') + ' <span style="color:var(--danger)">*</span></label><input class="form-input" id="cpName" placeholder="' + escapeHtml(t('如 DeepSeek-V4-Pro')) + '"></div>' +
       '<div><label class="form-label">' + t('厂商') + '</label>' +
-        '<select class="form-select" id="cpVendor" onchange="onCreateVendorChange()">' + vendorOptions + '</select>' +
+        '<select class="form-select" id="cpVendor" ' + gwAction.on('change', 'mc.onVendorChange') + '>' + vendorOptions + '</select>' +
       '</div>' +
       '<div style="grid-column:1/-1"><label class="form-label">' + t('API 地址') + ' <span style="color:var(--danger)">*</span></label>' +
         '<input class="form-input" id="cpBaseUrl" placeholder="https://api.deepseek.com/v1/chat/completions"></div>' +
@@ -442,8 +442,8 @@ window.showCreateProviderModal = function() {
     '</div>';
 
   showModal(t('新增模型配置'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="createProvider()">' + t('创建') + '</button>');
+    '<button class="btn btn-outline" ' + gwAction('mc.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('mc.createProvider') + '>' + t('创建') + '</button>');
 };
 
 window.onCreateVendorChange = function() {
@@ -454,7 +454,7 @@ window.onCreateVendorChange = function() {
   if (sugEl) {
     sugEl.innerHTML = meta.models.length > 0
       ? '<div style="display:flex;gap:4px;flex-wrap:wrap">' + meta.models.map(function(m) {
-          return '<span onclick="document.getElementById(\'cpModel\').value=\'' + gwOnArg(m) + '\'" ' +
+          return '<span ' + gwAction('mc.fillCreateModel', m) + ' ' +
             'style="font-size:calc(11px * var(--font-scale));padding:2px 7px;border:1px solid var(--border);border-radius:10px;cursor:pointer;background:var(--bg-tertiary)">' + escapeHtml(m) + '</span>';
         }).join('') + '</div>' : '';
   }
@@ -486,3 +486,40 @@ window.createProvider = async function() {
 // 兼容旧代码调用（不再使用但保留接口）
 window.showEditProviderModal = function(id) { window.selectModelProvider(id); };
 window.testProviderConnection = window.testProviderFromDetail;
+
+// ============================================================
+// P1-4 事件委托迁移：data-action handler 注册（命名空间 mc.*）
+// handler 一律薄转调既有全局函数，不重写业务逻辑；本页涉密（API Key），
+// 密钥值一律在 handler 内现取 el.value，绝不经 gwAction 参数传递。
+// ============================================================
+gwRegisterActions({
+  'mc.selectProvider': function (id) { selectModelProvider(id); },
+  'mc.resetProviders': function () { resetModelProviders(); },
+  'mc.showCreateModal': function () { showCreateProviderModal(); },
+  'mc.closeDrawer': function () { closeProviderDrawer(); },
+  'mc.fillModelName': function (m) { fillModelName(m); },
+  'mc.setDefault': function (id) { setDefaultProvider(id); },
+  // 原内联：onchange="toggleProviderEnabled(id, this.checked)" —— this.checked → el.checked
+  'mc.toggleEnabled': function (id, el) { toggleProviderEnabled(id, el.checked); },
+  'mc.markDirty': function () { markProviderDirty(); },
+  // 原多语句内联：markProviderDirty() + 同步卡片模型名显示（this.value → el.value）
+  'mc.onModelNameInput': function (id, el) {
+    markProviderDirty();
+    var c = document.getElementById('mc-card-model-' + id);
+    if (c) c.textContent = el.value || t('未设置模型');
+  },
+  'mc.toggleAdvanced': function () { toggleAdvancedParams(); },
+  'mc.saveDetail': function (id) { saveProviderDetail(id); },
+  'mc.testConnection': function (id) { testProviderFromDetail(id); },
+  'mc.pingLocal': function (id, endpointUrl) { pingLocalProvider(id, endpointUrl); },
+  'mc.verifyHotswap': function (id) { verifyFinetuneHotswap(id); },
+  'mc.deleteProvider': function (id) { deleteProvider(id); },
+  'mc.closeModal': function () { closeModal(); },
+  'mc.onVendorChange': function () { onCreateVendorChange(); },
+  'mc.createProvider': function () { createProvider(); },
+  // 原内联：document.getElementById('cpModel').value = m
+  'mc.fillCreateModel': function (m) {
+    var el = document.getElementById('cpModel');
+    if (el) el.value = m;
+  },
+});

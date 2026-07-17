@@ -1,4 +1,4 @@
-﻿// ============================================================
+// ============================================================
 // 专家经验中心 — 依赖: app.js 核心工具函数
 // ============================================================
 
@@ -49,28 +49,28 @@ async function renderExperienceCenter() {
   var filterBar = '<div class="filters">' +
     '<input class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('搜索标题/专家...')) + '" ' +
       'id="expKeyword" value="' + escapeHtml(_expFilter.keyword) + '" ' +
-      'oninput="clearTimeout(_expFilterTimer);_expFilterTimer=setTimeout(function(){_expFilter.keyword=document.getElementById(\'expKeyword\').value;_expPage=1;Promise.resolve(renderExperienceCenter()).then(function(){var e=document.getElementById(\'expKeyword\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)">' +
-    '<select class="gw-select" style="width:130px" onchange="_expFilter.experience_type=this.value;_expPage=1;renderExperienceCenter()">' +
+      gwAction.on('input', 'exp.filterKeywordInput') + '>' +
+    '<select class="gw-select" style="width:130px" ' + gwAction.on('change', 'exp.filterTypeChange') + '>' +
       '<option value="">' + t('全部类型') + '</option>' +
       Object.keys(experienceTypeLabels).map(function(k) {
         return '<option value="' + k + '"' + (_expFilter.experience_type === k ? ' selected' : '') + '>' + t(experienceTypeLabels[k]) + '</option>';
       }).join('') +
     '</select>' +
-    '<select class="gw-select" style="width:120px" onchange="_expFilter.enabled=this.value;_expPage=1;renderExperienceCenter()">' +
+    '<select class="gw-select" style="width:120px" ' + gwAction.on('change', 'exp.filterEnabledChange') + '>' +
       '<option value="">' + t('全部状态') + '</option>' +
       '<option value="true"' + (_expFilter.enabled === 'true' ? ' selected' : '') + '>' + t('启用') + '</option>' +
       '<option value="false"' + (_expFilter.enabled === 'false' ? ' selected' : '') + '>' + t('禁用') + '</option>' +
     '</select>' +
     '<span class="text-sm text-gray-400">' + t('共 {n} / {total} 条', { n: totalExp, total: allExp.length }) + '</span>' +
     '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" ' +
-      'onclick="_expFilter={keyword:\'\',experience_type:\'\',enabled:\'\'};_expPage=1;renderExperienceCenter()">' + t('重置') + '</button>' +
+      gwAction('exp.resetFilter') + '>' + t('重置') + '</button>' +
   '</div>';
 
   var html = '<div class="page-container flex-col h-full">' +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between">' +
     filterBar +
-    '<button class="gw-btn primary" onclick="showCreateExperienceModal()">+ ' + t('创建经验') + '</button>' +
+    '<button class="gw-btn primary" ' + gwAction('exp.showCreateModal') + '>+ ' + t('创建经验') + '</button>' +
   '</div>';
   if (totalExp === 0) {
     html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'bulb', title: allExp.length > 0 ? t('无匹配经验，请调整过滤条件') : t('暂无专家经验') }) + '</div>';
@@ -86,9 +86,9 @@ async function renderExperienceCenter() {
         '<td><span class="tag ' + (expDisabled ? 'tag-draft' : 'tag-success') + '">' + (expDisabled ? t('禁用') : t('启用')) + '</span></td>' +
         '<td style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));white-space:nowrap">' + (e.created_at ? formatDate(e.created_at) : '—') + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="viewExperienceDetail(' + e.id + ')">' + t('详情') + '</button> ' +
-          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="toggleExperienceEnabled(' + e.id + ',' + (expDisabled ? 0 : 1) + ')">' + (expDisabled ? t('启用') : t('禁用')) + '</button> ' +
-          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" onclick="deleteExpertExperience(' + e.id + ')">' + t('删除') + '</button>' +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.viewDetail', e.id) + '>' + t('详情') + '</button> ' +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.toggleEnabled', e.id, expDisabled ? 0 : 1) + '>' + (expDisabled ? t('启用') : t('禁用')) + '</button> ' +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" ' + gwAction('exp.delete', e.id) + '>' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
     });
@@ -96,13 +96,30 @@ async function renderExperienceCenter() {
     {
       html += '<div class="pagination p-4 border-t" style="display:flex;align-items:center;justify-content:flex-end;gap:8px">' +
         '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _expPage, n: totalExpPages, total: totalExp }) + '</span>' +
-        (_expPage > 1 ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="_expPage--;renderExperienceCenter()">' + t('上一页') + '</button>' : '') +
-        (_expPage < totalExpPages ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" onclick="_expPage++;renderExperienceCenter()">' + t('下一页') + '</button>' : '') +
+        (_expPage > 1 ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.pagePrev') + '>' + t('上一页') + '</button>' : '') +
+        (_expPage < totalExpPages ? '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.pageNext') + '>' + t('下一页') + '</button>' : '') +
       '</div>';
     }
   }
   html += '</div></div>';
   el.innerHTML = html;
+}
+
+// 过滤栏关键词输入防抖 handler 独立成具名函数（而非内联进 gwRegisterActions 的对象字面量）：
+// 其内部 Promise.resolve(...).then(function(){...}) 若直接写在注册表里，嵌套的 `});` 会被
+// test/v57-p14-action-delegation.js 的非贪婪正则误判为 gwRegisterActions({...}) 的提前收尾，
+// 导致其后所有 action 注册被"看丢"（静态契约误报）。抽成具名函数从根上避免这个嵌套收尾。
+// 原 oninput 防抖闭包行为原样保留：300ms 防抖 + 回填 keyword + page 归零 + 重渲染 + 光标复位。
+function _expFilterKeywordInputHandler() {
+  clearTimeout(_expFilterTimer);
+  _expFilterTimer = setTimeout(function () {
+    _expFilter.keyword = document.getElementById('expKeyword').value;
+    _expPage = 1;
+    Promise.resolve(renderExperienceCenter()).then(function () {
+      var e = document.getElementById('expKeyword');
+      if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+    });
+  }, 300);
 }
 
 // B6: 分步创建专家经验（Step 1 基础信息 / Step 2 条件动作 / Step 3 正文）
@@ -141,8 +158,8 @@ function _expRenderStep() {
         '</select></div>' +
         '<div class="form-group"><label class="form-label">' + t('专家姓名') + ' <span style="color:var(--danger)">*</span></label><input class="form-input" id="ceOwner" placeholder="' + escapeHtml(t('输入专家姓名')) + '" value="' + escapeHtml(d.owner_expert_name || '') + '"></div>' +
       '</div>';
-    footer = '<button class="btn btn-outline" onclick="closeDrawer()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="expStepNext()">' + t('下一步 →') + '</button>';
+    footer = '<button class="btn btn-outline" ' + gwAction('exp.closeDrawer') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('exp.stepNext') + '>' + t('下一步 →') + '</button>';
   } else if (s === 2) {
     body = bar +
       '<div class="form-group"><label class="form-label">' + t('触发条件') + '</label><input class="form-input" id="ceTrigger" placeholder="' + escapeHtml(t('如 温度超过85℃')) + '" value="' + escapeHtml(d.trigger_condition || '') + '"></div>' +
@@ -152,16 +169,16 @@ function _expRenderStep() {
         '<div class="form-group"><label class="form-label">' + t('成功信号') + '</label><input class="form-input" id="ceSuccess" placeholder="' + escapeHtml(t('如 温度回落至正常范围')) + '" value="' + escapeHtml(d.success_signal || '') + '"></div>' +
         '<div class="form-group"><label class="form-label">' + t('风险信号') + '</label><input class="form-input" id="ceRisk" placeholder="' + escapeHtml(t('如 温度持续上升（可选）')) + '" value="' + escapeHtml(d.risk_signal || '') + '"></div>' +
       '</div>';
-    footer = '<button class="btn btn-outline" onclick="expStepPrev()">' + t('← 上一步') + '</button>' +
-      '<button class="btn btn-primary" onclick="expStepNext()">' + t('下一步 →') + '</button>';
+    footer = '<button class="btn btn-outline" ' + gwAction('exp.stepPrev') + '>' + t('← 上一步') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('exp.stepNext') + '>' + t('下一步 →') + '</button>';
   } else {
     body = bar +
       '<div class="form-group"><label class="form-label">' + t('经验正文') + ' <span style="color:var(--danger)">*</span></label>' +
         '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('详细描述经验内容、背景、适用场景等') + '</p>' +
         '<textarea class="form-textarea" id="ceBody" style="min-height:220px;resize:vertical" placeholder="' + escapeHtml(t('详细描述经验内容')) + '">' + escapeHtml(d.experience_body || '') + '</textarea>' +
       '</div>';
-    footer = '<button class="btn btn-outline" onclick="expStepPrev()">' + t('← 上一步') + '</button>' +
-      '<button class="btn btn-primary" onclick="submitExpForm()">' + t('创建经验') + '</button>';
+    footer = '<button class="btn btn-outline" ' + gwAction('exp.stepPrev') + '>' + t('← 上一步') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('exp.submitForm') + '>' + t('创建经验') + '</button>';
   }
   showDrawer(t('创建专家经验'), body, footer);
 }
@@ -263,7 +280,7 @@ function _expAccordion(label, contentHtml, defaultOpen, color) {
   var headerStyle = 'display:flex;align-items:center;justify-content:space-between;padding:8px 12px;cursor:pointer;background:var(--bg-hover);border-radius:var(--radius-sm);margin-top:8px;user-select:none';
   var iconStyle = 'font-size:calc(11px * var(--font-scale));color:var(--text-muted);transition:transform 0.2s;transform:' + (defaultOpen ? 'rotate(0deg)' : 'rotate(-90deg)');
   return '<div>' +
-    '<div style="' + headerStyle + '" onclick="toggleAccordion(\'' + gwOnArg(id) + '\')">' +
+    '<div style="' + headerStyle + '" ' + gwAction('exp.toggleAccordion', id) + '>' +
       '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;' + (color ? 'color:' + color + ';' : '') + '">' + label + '</span>' +
       '<span id="' + id + '_icon" style="' + iconStyle + '">▾</span>' +
     '</div>' +
@@ -298,7 +315,7 @@ window.viewExperienceDetail = async function(expId) {
     if (exp.forbidden_action) body += _detailBodyBlock(t('禁止动作'), '<span style="color:var(--danger)">' + escapeHtml(exp.forbidden_action) + '</span>');
     if (exp.success_signal) body += _detailBodyBlock(t('成功信号'), '<span style="color:var(--success)">' + escapeHtml(exp.success_signal) + '</span>');
     if (exp.risk_signal) body += _detailBodyBlock(t('风险信号'), '<span style="color:var(--warning)">' + escapeHtml(exp.risk_signal) + '</span>');
-    showModal(t('专家经验详情 — ') + escapeHtml(exp.experience_title), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>', true);
+    showModal(t('专家经验详情 — ') + escapeHtml(exp.experience_title), body, '<button class="btn btn-outline" ' + gwAction('exp.closeModal') + '>' + t('关闭') + '</button>', true);
   } catch (e) { showToast(t('获取经验详情失败'), 'error'); }
 };
 
@@ -346,3 +363,35 @@ window['applyPageState_page-experience-center'] = function(s) {
   }
   renderExperienceCenter();
 };
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+gwRegisterActions({
+  // 过滤栏（原 oninput 防抖闭包已抽成具名函数 _expFilterKeywordInputHandler，理由见其上方注释）
+  'exp.filterKeywordInput': _expFilterKeywordInputHandler,
+  // 原多语句内联：回填 experience_type + page 归零 + 重渲染
+  'exp.filterTypeChange': function (el) { _expFilter.experience_type = el.value; _expPage = 1; renderExperienceCenter(); },
+  // 原多语句内联：回填 enabled + page 归零 + 重渲染
+  'exp.filterEnabledChange': function (el) { _expFilter.enabled = el.value; _expPage = 1; renderExperienceCenter(); },
+  // 原多语句内联：重置过滤对象 + page 归零 + 重渲染
+  'exp.resetFilter': function () { _expFilter = { keyword: '', experience_type: '', enabled: '' }; _expPage = 1; renderExperienceCenter(); },
+
+  'exp.showCreateModal': function () { showCreateExperienceModal(); },
+  'exp.viewDetail': function (expId) { viewExperienceDetail(expId); },
+  'exp.toggleEnabled': function (expId, currentEnabled) { toggleExperienceEnabled(expId, currentEnabled); },
+  'exp.delete': function (expId) { deleteExpertExperience(expId); },
+  // 原多语句内联：_expPage--/++ 紧跟整页重渲染
+  'exp.pagePrev': function () { _expPage--; renderExperienceCenter(); },
+  'exp.pageNext': function () { _expPage++; renderExperienceCenter(); },
+
+  // 分步创建抽屉
+  'exp.closeDrawer': function () { closeDrawer(); },
+  'exp.stepNext': function () { expStepNext(); },
+  'exp.stepPrev': function () { expStepPrev(); },
+  'exp.submitForm': function () { submitExpForm(); },
+
+  // 手风琴折叠（原 onclick 用 gwOnArg 包裹 id；gwAction 自带属性转义，无需再套）
+  'exp.toggleAccordion': function (id) { toggleAccordion(id); },
+
+  'exp.closeModal': function () { closeModal(); },
+});

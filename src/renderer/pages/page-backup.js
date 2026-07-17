@@ -33,9 +33,9 @@ async function renderBackup() {
       '<div style="padding:0 16px 16px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">' +
         '<div style="flex:1;min-width:240px">' +
           '<label class="form-label">' + (hasBackupPwd ? t('修改备份密码') : t('设置备份密码')) + '</label>' +
-          '<div style="position:relative"><input class="form-input" id="unifiedBackupPwd" type="password" placeholder="' + escapeHtml(t('≥8位，含大小写字母和数字')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'unifiedBackupPwd\')" title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div>' +
+          '<div style="position:relative"><input class="form-input" id="unifiedBackupPwd" type="password" placeholder="' + escapeHtml(t('≥8位，含大小写字母和数字')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" ' + gwAction('bk.togglePwdVisibility', 'unifiedBackupPwd') + ' title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div>' +
         '</div>' +
-        '<button class="btn btn-primary" onclick="saveBackupPassword()">' + t('保存密码') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('bk.saveBackupPassword') + '>' + t('保存密码') + '</button>' +
       '</div>' +
       '<div class="backup-password-requirements" style="margin-top:10px">' +
         '<strong>' + t('备份密码要求') + '</strong>' +
@@ -48,7 +48,8 @@ async function renderBackup() {
     return '<div style="display:flex;gap:2px;padding:4px;background:var(--bg-tertiary);border-radius:var(--radius-sm,6px);margin-bottom:14px">' +
       tabs.map(function(tb) {
         var isActive = tb.id === activeId;
-        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" onclick="bkSwitchTab1(\'' + gwOnArg(tb.id) + '\')">' + escapeHtml(tb.label) + '</button>';
+        // data-bk-tab1 是 active 态定位锚点：bkSwitchTab1 靠它找同组按钮（原先靠解析 onclick 文本）
+        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" data-bk-tab1="' + escapeHtml(tb.id) + '" ' + gwAction('bk.switchTab1', tb.id) + '>' + escapeHtml(tb.label) + '</button>';
       }).join('') +
     '</div>';
   }
@@ -56,7 +57,8 @@ async function renderBackup() {
     return '<div style="display:flex;gap:2px;padding:4px;background:var(--bg-tertiary);border-radius:var(--radius-sm,6px);margin-bottom:14px">' +
       tabs.map(function(tb) {
         var isActive = tb.id === activeId;
-        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" onclick="bkSwitchTab2(\'' + gwOnArg(tb.id) + '\')">' + escapeHtml(tb.label) + '</button>';
+        // data-bk-tab2 是 active 态定位锚点：bkSwitchTab2 靠它找同组按钮（原先靠解析 onclick 文本）
+        return '<button class="pm-tab-btn' + (isActive ? ' pm-tab-active' : '') + '" data-bk-tab2="' + escapeHtml(tb.id) + '" ' + gwAction('bk.switchTab2', tb.id) + '>' + escapeHtml(tb.label) + '</button>';
       }).join('') +
     '</div>';
   }
@@ -74,17 +76,17 @@ async function renderBackup() {
         '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:14px">' + t('将当前数据库完整导出为加密备份文件，使用统一备份密码加密。') + '</p>' +
         '<div class="form-group"><label class="form-label">' + t('操作人') + '</label><input class="form-input" id="backupOp" placeholder="' + escapeHtml(t('输入操作人姓名')) + '" value="' + escapeHtml(currentOperatorName) + '"></div>' +
         (hasBackupPwd ? '' : '<div class="backup-warning" style="margin-bottom:12px"><strong>' + t('提示') + '</strong> ' + t('请先在「备份密码」页签设置备份密码。') + '</div>') +
-        '<button class="btn btn-primary" onclick="createBackup()" style="width:100%"' + (hasBackupPwd ? '' : ' disabled') + '>' + t('创建备份') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('bk.createBackup') + ' style="width:100%"' + (hasBackupPwd ? '' : ' disabled') + '>' + t('创建备份') + '</button>' +
       '</div>' +
       // 恢复备份 panel（初始隐藏）
       '<div id="bkPanel1_restore" style="display:none">' +
         '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:14px">' + t('从加密备份文件恢复数据，默认使用统一备份密码。恢复操作将覆盖当前数据库中的所有数据。') + '</p>' +
         '<div class="form-group"><label class="form-label">' + t('操作人') + '</label><input class="form-input" id="restoreOp" placeholder="' + escapeHtml(t('输入操作人姓名')) + '" value="' + escapeHtml(currentOperatorName) + '"></div>' +
         '<details style="margin-bottom:12px"><summary style="cursor:pointer;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('该备份使用了不同的密码？点此手动输入') + '</summary>' +
-          '<div class="form-group" style="margin-top:8px"><div style="position:relative"><input class="form-input" id="restorePwd" type="password" placeholder="' + escapeHtml(t('留空则使用统一备份密码')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'restorePwd\')" title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div></div>' +
+          '<div class="form-group" style="margin-top:8px"><div style="position:relative"><input class="form-input" id="restorePwd" type="password" placeholder="' + escapeHtml(t('留空则使用统一备份密码')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" ' + gwAction('bk.togglePwdVisibility', 'restorePwd') + ' title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div></div>' +
         '</details>' +
         '<div class="backup-warning" style="margin-bottom:16px"><strong>' + t('警告') + '</strong> ' + t('恢复操作将覆盖当前所有数据，此操作不可撤销！') + '</div>' +
-        '<button class="btn btn-danger" onclick="restoreBackup()" style="width:100%">' + t('恢复备份') + '</button>' +
+        '<button class="btn btn-danger" ' + gwAction('bk.restoreBackup') + ' style="width:100%">' + t('恢复备份') + '</button>' +
       '</div>' +
     '</div>' +
     // 框2：自动备份配置 / 备份密码（两页签）
@@ -95,20 +97,20 @@ async function renderBackup() {
         '<div class="card-subtitle" style="margin-bottom:10px">' + t('事件驱动快照：启用后在每日首次启动和退出应用时自动备份，无需轮询定时器（需先设置备份密码）') + '</div>' +
         '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border)">' +
           '<div class="settings-label"><span>' + t('自动备份') + '</span><span>' + t('启用后每日首启和退出时自动备份一次') + '</span></div>' +
-          '<select class="form-select" style="width:140px" onchange="saveSetting(\'auto_backup_hours\',this.value)">' +
+          '<select class="form-select" style="width:140px" ' + gwAction.on('change', 'bk.saveSetting', 'auto_backup_hours') + '>' +
             backupSelOpt('0',  autoBackupHours, t('不启用')) +
             backupSelOpt('1',  autoBackupHours, t('启用')) +
           '</select>' +
         '</div>' +
         '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border)">' +
           '<div class="settings-label"><span>' + t('保留备份数量') + '</span><span>' + t('超出后自动删除最旧的快照文件') + '</span></div>' +
-          '<input class="form-input" type="number" min="1" max="100" id="backupRetentionInput" value="' + escapeHtml(backupRetention) + '" style="width:90px" onchange="saveSetting(\'backup_retention_count\',this.value)">' +
+          '<input class="form-input" type="number" min="1" max="100" id="backupRetentionInput" value="' + escapeHtml(backupRetention) + '" style="width:90px" ' + gwAction.on('change', 'bk.saveSetting', 'backup_retention_count') + '>' +
         '</div>' +
         '<div class="settings-row" style="padding:10px 0">' +
           '<div class="settings-label"><span>' + t('备份目录') + '</span><span>' + t('自动备份文件的存放路径，留空则使用桌面') + '</span></div>' +
           '<div style="display:flex;gap:8px;align-items:center;flex:1;max-width:420px">' +
-            '<input class="form-input" id="backupAutoPathInput" value="' + escapeHtml(backupPath) + '" placeholder="' + escapeHtml(t('留空则使用桌面')) + '" style="flex:1" onchange="saveSetting(\'backup_path\',this.value)">' +
-            '<button class="btn btn-outline btn-sm" onclick="selectAutoBackupDir()">' + t('浏览') + '</button>' +
+            '<input class="form-input" id="backupAutoPathInput" value="' + escapeHtml(backupPath) + '" placeholder="' + escapeHtml(t('留空则使用桌面')) + '" style="flex:1" ' + gwAction.on('change', 'bk.saveSetting', 'backup_path') + '>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('bk.selectAutoBackupDir') + '>' + t('浏览') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -122,9 +124,9 @@ async function renderBackup() {
         '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px">' +
           '<div style="flex:1;min-width:240px">' +
             '<label class="form-label">' + (hasBackupPwd ? t('修改备份密码') : t('设置备份密码')) + '</label>' +
-            '<div style="position:relative"><input class="form-input" id="unifiedBackupPwd" type="password" placeholder="' + escapeHtml(t('≥8位，含大小写字母和数字')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" onclick="togglePwdVisibility(\'unifiedBackupPwd\')" title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div>' +
+            '<div style="position:relative"><input class="form-input" id="unifiedBackupPwd" type="password" placeholder="' + escapeHtml(t('≥8位，含大小写字母和数字')) + '" style="padding-right:36px"><span class="auth-toggle-pwd" ' + gwAction('bk.togglePwdVisibility', 'unifiedBackupPwd') + ' title="' + escapeHtml(t('显示/隐藏密码')) + '">' + icon('eye',{size:14}) + '</span></div>' +
           '</div>' +
-          '<button class="btn btn-primary" onclick="saveBackupPassword()">' + t('保存密码') + '</button>' +
+          '<button class="btn btn-primary" ' + gwAction('bk.saveBackupPassword') + '>' + t('保存密码') + '</button>' +
         '</div>' +
         '<div class="backup-password-requirements">' +
           '<strong>' + t('备份密码要求') + '</strong>' +
@@ -137,7 +139,7 @@ async function renderBackup() {
     // ── 备份历史
     gwPanel({
       title: t('备份历史'),
-      actions: '<button class="btn btn-outline btn-sm" onclick="loadBackupHistory()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('bk.loadBackupHistory') + '>' + t('刷新') + '</button>',
       body: '<div id="backupHistoryContainer"><div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div></div>'
     }) +
 
@@ -162,7 +164,7 @@ async function renderBackup() {
           '<div class="form-group"><label class="form-label">' + t('口令（可选，用于对端验证来源）') + '</label><input class="form-input" id="collabExportPwd" type="password" placeholder="' + escapeHtml(t('留空则不签名')) + '"></div>' +
         '</div>' +
         '<div class="card-subtitle" style="margin-bottom:10px">' + t('口令不落盘不入包，请通过独立渠道告知对端管理员。') + '</div>' +
-        '<button class="btn btn-primary" onclick="collabExport()" style="width:100%">' + t('导出协作包') + '</button>'
+        '<button class="btn btn-primary" ' + gwAction('bk.collabExport') + ' style="width:100%">' + t('导出协作包') + '</button>'
     }) +
     gwPanel({
       title: t('离线协作包 · 导入'),
@@ -171,7 +173,7 @@ async function renderBackup() {
         '<div class="card-subtitle" style="margin-bottom:10px">' + t('三步导入：选择文件并校验 → 逐条确认冲突处置 → 提交（单事务，中途出错不写入任何数据）。') + '</div>' +
         '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:12px">' +
           '<div class="form-group" style="flex:1;margin-bottom:0"><label class="form-label">' + t('口令（可选，验证包来源）') + '</label><input class="form-input" id="collabImportPwd" type="password" placeholder="' + escapeHtml(t('与导出方约定的口令')) + '"></div>' +
-          '<button class="btn btn-outline" onclick="collabParse()">' + window.icon('folder', { size: 14 }) + ' ' + t('选择文件并校验') + '</button>' +
+          '<button class="btn btn-outline" ' + gwAction('bk.collabParse') + '>' + window.icon('folder', { size: 14 }) + ' ' + t('选择文件并校验') + '</button>' +
         '</div>' +
         '<div id="collabVerifyBanner"></div>' +
         '<div id="collabPreviewBox"></div>'
@@ -179,7 +181,7 @@ async function renderBackup() {
     '</div>' +
     gwPanel({
       title: t('协作包交换台账'),
-      actions: '<button class="btn btn-outline btn-sm" onclick="collabLoadLog()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('bk.collabLoadLog') + '>' + t('刷新') + '</button>',
       body: '<div id="collabLogBox">' + gwEmpty({ icon: 'info', title: t('暂无交换记录') }) + '</div>'
     }) +
 
@@ -191,21 +193,21 @@ async function renderBackup() {
         '<div class="settings-row" style="padding:10px 0;border-bottom:1px solid var(--border);margin-bottom:14px">' +
           '<div class="settings-label"><span>' + t('目标目录') + '</span><span>' + t('异地路径：本地 NAS、映射网络驱动器或外置磁盘目录') + '</span></div>' +
           '<div style="display:flex;gap:8px;align-items:center;flex:1;max-width:480px">' +
-            '<input class="form-input" id="coldBackupDst" placeholder="' + escapeHtml(t('例：D:/ColdBackup 或网络路径')) + '" style="flex:1" oninput="refreshColdCmds()">' +
-            '<button class="btn btn-outline btn-sm" onclick="selectColdBackupDst()">' + t('浏览') + '</button>' +
+            '<input class="form-input" id="coldBackupDst" placeholder="' + escapeHtml(t('例：D:/ColdBackup 或网络路径')) + '" style="flex:1" ' + gwAction.on('input', 'bk.refreshColdCmds') + '>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('bk.selectColdBackupDst') + '>' + t('浏览') + '</button>' +
           '</div>' +
         '</div>' +
         '<div style="margin-bottom:12px">' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
             '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary)">' + t('Robocopy 同步命令') + '</span>' +
-            '<button class="btn btn-outline btn-sm" onclick="copyColdCmd(\'robocopy\')">' + window.icon('copy',{size:13}) + ' ' + t('复制') + '</button>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('bk.copyColdCmd', 'robocopy') + '>' + window.icon('copy',{size:13}) + ' ' + t('复制') + '</button>' +
           '</div>' +
           '<pre id="coldRobocopyCmd" style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:10px 14px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);white-space:pre-wrap;word-break:break-all;margin:0">' + escapeHtml(t('请先填写目标目录')) + '</pre>' +
         '</div>' +
         '<div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
             '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-secondary)">' + t('Windows 任务计划（每日 03:00 执行）') + '</span>' +
-            '<button class="btn btn-outline btn-sm" onclick="copyColdCmd(\'schtasks\')">' + window.icon('copy',{size:13}) + ' ' + t('复制') + '</button>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('bk.copyColdCmd', 'schtasks') + '>' + window.icon('copy',{size:13}) + ' ' + t('复制') + '</button>' +
           '</div>' +
           '<pre id="coldSchtasksCmd" style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:10px 14px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);white-space:pre-wrap;word-break:break-all;margin:0">' + escapeHtml(t('请先填写目标目录')) + '</pre>' +
         '</div>'
@@ -389,7 +391,7 @@ function _collabRenderPreview() {
       (p.golden.skipNoTask ? ' <span style="color:var(--text-muted)">' + t('（{n} 条因本机无对应任务跳过）', { n: p.golden.skipNoTask }) + '</span>' : '') + '</div>';
   }
 
-  html += '<button class="btn btn-primary" onclick="collabCommit()" style="width:100%;margin-top:14px">' + t('提交导入（单事务）') + '</button>';
+  html += '<button class="btn btn-primary" ' + gwAction('bk.collabCommit') + ' style="width:100%;margin-top:14px">' + t('提交导入（单事务）') + '</button>';
   box.innerHTML = html;
 }
 
@@ -529,9 +531,10 @@ window.bkSwitchTab1 = function(tabId) {
     var p = document.getElementById('bkPanel1_' + id);
     if (p) p.style.display = id === tabId ? '' : 'none';
   });
-  document.querySelectorAll('[onclick^="bkSwitchTab1"]').forEach(function(btn) {
-    var match = (btn.getAttribute('onclick') || '').match(/bkSwitchTab1\('(\w+)'\)/);
-    if (match) { btn.classList.toggle('pm-tab-active', match[1] === tabId); }
+  // P1-4：原先靠 [onclick^="bkSwitchTab1"] 选中同组按钮并从 onclick 文本正则解析 tabId；
+  // 内联迁走后该选择器会静默失配（active 高亮不再跟随）。改用稳定的 data-bk-tab1 锚点。
+  document.querySelectorAll('[data-bk-tab1]').forEach(function(btn) {
+    btn.classList.toggle('pm-tab-active', btn.getAttribute('data-bk-tab1') === tabId);
   });
 };
 window.bkSwitchTab2 = function(tabId) {
@@ -539,9 +542,9 @@ window.bkSwitchTab2 = function(tabId) {
     var p = document.getElementById('bkPanel2_' + id);
     if (p) p.style.display = id === tabId ? '' : 'none';
   });
-  document.querySelectorAll('[onclick^="bkSwitchTab2"]').forEach(function(btn) {
-    var match = (btn.getAttribute('onclick') || '').match(/bkSwitchTab2\('(\w+)'\)/);
-    if (match) { btn.classList.toggle('pm-tab-active', match[1] === tabId); }
+  // P1-4：同 bkSwitchTab1，改用稳定的 data-bk-tab2 锚点（原 [onclick^=…] 迁移后会静默失配）
+  document.querySelectorAll('[data-bk-tab2]').forEach(function(btn) {
+    btn.classList.toggle('pm-tab-active', btn.getAttribute('data-bk-tab2') === tabId);
   });
 };
 
@@ -576,8 +579,8 @@ async function loadBackupHistory() {
     if (bhTotal > _backupHistPageSize) {
       html += '<div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:6px 0;font-size:calc(12px * var(--font-scale))">' +
         '<span style="color:var(--text-muted)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _backupHistPage, n: bhTotalPages, total: bhTotal }) + '</span>' +
-        (_backupHistPage > 1 ? '<button class="btn btn-outline btn-xs" onclick="_backupHistPage--;loadBackupHistory()">' + t('上一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('上一页') + '</button>') +
-        (_backupHistPage < bhTotalPages ? '<button class="btn btn-outline btn-xs" onclick="_backupHistPage++;loadBackupHistory()">' + t('下一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('下一页') + '</button>') +
+        (_backupHistPage > 1 ? '<button class="btn btn-outline btn-xs" ' + gwAction('bk.histPagePrev') + '>' + t('上一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('上一页') + '</button>') +
+        (_backupHistPage < bhTotalPages ? '<button class="btn btn-outline btn-xs" ' + gwAction('bk.histPageNext') + '>' + t('下一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('下一页') + '</button>') +
         '</div>';
     }
     el.innerHTML = html;
@@ -664,3 +667,37 @@ window.selectAutoBackupDir = async function() {
     }
   } catch (e) { showToast(t('选择失败: ') + (e.message || ''), 'error'); }
 };
+
+// ── P1-4 事件委托注册（bk.* 命名空间）────────────────────────────────────────
+// 每个 handler 只转调原全局函数，不含业务逻辑；原多语句内联的语句顺序原样保留。
+gwRegisterActions({
+  // 框1/框2 页签切换（active 高亮由 bkSwitchTab1/2 经 data-bk-tab1/2 锚点维护）
+  'bk.switchTab1': function (tabId) { bkSwitchTab1(tabId); },
+  'bk.switchTab2': function (tabId) { bkSwitchTab2(tabId); },
+
+  // 备份密码 / 创建 / 恢复
+  'bk.togglePwdVisibility': function (inputId) { togglePwdVisibility(inputId); },
+  'bk.saveBackupPassword': function () { saveBackupPassword(); },
+  'bk.createBackup': function () { createBackup(); },
+  'bk.restoreBackup': function () { restoreBackup(); },
+
+  // 自动备份设置（原内联 saveSetting('key', this.value) → key 走渲染参数，值现取现读）
+  'bk.saveSetting': function (key, el) { saveSetting(key, el.value); },
+  'bk.selectAutoBackupDir': function () { selectAutoBackupDir(); },
+
+  // 备份历史（原多语句内联：_backupHistPage--/++ 紧跟 loadBackupHistory()）
+  'bk.loadBackupHistory': function () { loadBackupHistory(); },
+  'bk.histPagePrev': function () { _backupHistPage--; loadBackupHistory(); },
+  'bk.histPageNext': function () { _backupHistPage++; loadBackupHistory(); },
+
+  // 协作包导出/校验/提交/日志
+  'bk.collabExport': function () { collabExport(); },
+  'bk.collabParse': function () { collabParse(); },
+  'bk.collabCommit': function () { collabCommit(); },
+  'bk.collabLoadLog': function () { collabLoadLog(); },
+
+  // 冷备份命令区
+  'bk.refreshColdCmds': function () { refreshColdCmds(); },
+  'bk.selectColdBackupDst': function () { selectColdBackupDst(); },
+  'bk.copyColdCmd': function (kind) { copyColdCmd(kind); },
+});

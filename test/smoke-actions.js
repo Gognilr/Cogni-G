@@ -118,9 +118,9 @@ module.exports = {
     {
       desc: 'G3 增益矩阵 Tab 切换（gainmatrix tab 渲染）',
       steps: [
-        { click: '[onclick*="mlSwitchTab(\'gainmatrix\')"]' },
+        { click: '[data-action="ml.switchTab"][data-action-args=\'["gainmatrix"]\']' },
         { wait: 500 },
-        { click: '[onclick*="mlSwitchTab(\'status\')"]' },
+        { click: '[data-action="ml.switchTab"][data-action-args=\'["status"]\']' },
         { wait: 300 },
       ],
     },

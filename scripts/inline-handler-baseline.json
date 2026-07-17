@@ -1,28 +1,15 @@
 {
   "description": "渲染层内联事件处理器按文件基线，只降不升。迁移一批后用 --update 重写。清零后即可摘 CSP script-src unsafe-inline。",
-  "total": 843,
+  "total": 434,
   "inline_scripts": 2,
   "counts": {
-    "src/renderer/app.js": 32,
     "src/renderer/index.html": 28,
     "src/renderer/pages/ml-build-capsule.js": 7,
-    "src/renderer/pages/page-backup.js": 24,
-    "src/renderer/pages/page-case-review.js": 25,
     "src/renderer/pages/page-dashboard.js": 22,
     "src/renderer/pages/page-doe-center.js": 20,
-    "src/renderer/pages/page-economics-center.js": 69,
-    "src/renderer/pages/page-experience-center.js": 18,
     "src/renderer/pages/page-feedback-center.js": 29,
-    "src/renderer/pages/page-license-center.js": 11,
-    "src/renderer/pages/page-ml-monitor.js": 97,
-    "src/renderer/pages/page-model-config.js": 26,
     "src/renderer/pages/page-process-graph.js": 179,
-    "src/renderer/pages/page-prompt-center.js": 17,
-    "src/renderer/pages/page-recycle-bin.js": 9,
-    "src/renderer/pages/page-safety-center.js": 26,
-    "src/renderer/pages/page-scaleup-center.js": 45,
     "src/renderer/pages/page-task-data-editor.js": 147,
-    "src/renderer/pages/page-training-center.js": 10,
     "src/renderer/pages/ui-components.js": 2
   }
 }

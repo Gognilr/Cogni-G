@@ -139,7 +139,7 @@ async function renderScaleupCenter() {
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
         '<div style="font-weight:700">' + escapeHtml(t('放大项目')) + '</div>' +
         '<span style="flex:1"></span>' +
-        (canManage ? '<button class="gw-btn primary" onclick="scaleupShowProjectModal()">' + icon('plus', { size: 14 }) + ' ' + t('新建') + '</button>' : '') +
+        (canManage ? '<button class="gw-btn primary" ' + gwAction('scaleup.showProjectModal') + '>' + icon('plus', { size: 14 }) + ' ' + t('新建') + '</button>' : '') +
       '</div>' +
       '<div class="flex-1 overflow-auto">' + _scaleupRenderProjectList(projects) + '</div>' +
     '</div>' +
@@ -161,7 +161,7 @@ function _scaleupRenderProjectList(projects) {
   if (!projects.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无放大项目') }) + '</div>';
   return projects.map(function(p) {
     var active = String(p.id) === String(_scaleupProjectId);
-    return '<div onclick="scaleupSelectProject(' + p.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+    return '<div ' + gwAction('scaleup.selectProject', p.id) + ' style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(p.name) + '</span>' +
         '<span class="gw-tag">' + escapeHtml(String(p.level_count || 0)) + '/3</span>' +
@@ -438,7 +438,7 @@ function _scaleupRenderDetail(detail, canManage) {
       '<span class="gw-tag">' + escapeHtml(t('单机·非实时')) + '</span>' +
       '<span style="flex:1"></span>' +
       gwTabs({ tabs: tabs, active: _scaleupTab, onSelect: 'scaleupSwitchTab' }) +
-      (canManage ? '<button class="gw-btn-outline" onclick="scaleupDeleteProject(' + detail.id + ')">' + icon('archive', { size: 14 }) + ' ' + t('归档或删除草稿') + '</button>' : '') +
+      (canManage ? '<button class="gw-btn-outline" ' + gwAction('scaleup.deleteProject', detail.id) + '>' + icon('archive', { size: 14 }) + ' ' + t('归档或删除草稿') + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4">' +
       (_scaleupTab === 'dashboard' ? _scaleupRenderDashboard(detail)
@@ -475,7 +475,7 @@ function _scaleupRenderLevels(detail, canManage) {
         '<div style="font-weight:800">' + escapeHtml(t(lv.label)) + '</div>' +
         '<span class="gw-tag ' + (row && row.process_code ? 'tag-success' : '') + '">' + (row && row.process_code ? t('已绑定') : t('未绑定')) + '</span>' +
         '<span style="flex:1"></span>' +
-        (canManage ? '<button class="gw-btn-outline" onclick="scaleupShowLevelModal(\'' + gwOnArg(lv.key) + '\')">' + icon('edit-2', { size: 13 }) + ' ' + t('编辑') + '</button>' : '') +
+        (canManage ? '<button class="gw-btn-outline" ' + gwAction('scaleup.showLevelModal', lv.key) + '>' + icon('edit-2', { size: 13 }) + ' ' + t('编辑') + '</button>' : '') +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' +
         '<span>' + t('完整度') + '</span><span class="mono-num">' + pct + '%</span>' +
@@ -505,10 +505,10 @@ function _scaleupRenderRuns(detail, canManage) {
     '<div class="gw-card" style="padding:14px;border:1px solid var(--border);display:flex;flex-direction:column">' +
       '<div style="font-weight:700;margin-bottom:10px">' + t('放大推演向导') + '</div>' +
       '<div class="form-group"><label class="form-label">' + t('从级别') + '</label>' +
-        '<select id="suFrom" class="gw-select" style="width:100%" onchange="scaleupLoadTargetFields()">' + levelOptions + '</select>' +
+        '<select id="suFrom" class="gw-select" style="width:100%" ' + gwAction.on('change', 'scaleup.loadTargetFields') + '>' + levelOptions + '</select>' +
       '</div>' +
       '<div class="form-group"><label class="form-label">' + t('基准任务') + '</label>' +
-        '<select id="suBasisTask" class="gw-select" style="width:100%" onchange="scaleupOnBasisTaskChange()" disabled>' +
+        '<select id="suBasisTask" class="gw-select" style="width:100%" ' + gwAction.on('change', 'scaleup.onBasisTaskChange') + ' disabled>' +
           '<option value="">' + t('加载中…') + '</option>' +
         '</select>' +
       '</div>' +
@@ -517,13 +517,13 @@ function _scaleupRenderRuns(detail, canManage) {
       '</div>' +
       '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">' +
         '<label class="form-label" style="margin:0">' + t('目标工况') + '</label>' +
-        '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupFillCurrentValues()">' + icon('copy', { size: 12 }) + ' ' + t('使用当前值填充') + '</button>' +
+        '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('scaleup.fillCurrentValues') + '>' + icon('copy', { size: 12 }) + ' ' + t('使用当前值填充') + '</button>' +
       '</div>' +
       '<div id="suPointTable" style="flex:1;overflow-y:auto;max-height:240px;margin-bottom:10px;border:1px solid var(--border);border-radius:6px">' +
         '<div class="text-gray-500" style="padding:12px;font-size:calc(12px * var(--font-scale))">' + t('选择从级别后自动加载字段') + '</div>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('推演结果必须显示置信区间；超训练域会以 OOD 警示展示。') + '</div>' +
-      (canManage ? '<button id="suRunBtn" class="gw-btn primary" onclick="scaleupRun()">' + icon('play', { size: 14 }) + ' ' + t('开始推演') + '</button>' : '') +
+      (canManage ? '<button id="suRunBtn" class="gw-btn primary" ' + gwAction('scaleup.run') + '>' + icon('play', { size: 14 }) + ' ' + t('开始推演') + '</button>' : '') +
     '</div>' +
     '<div>' +
       '<div class="gw-card data-panel" style="padding:14px;border:1px solid var(--border);margin-bottom:12px">' +
@@ -711,7 +711,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
     // D1-UI：推演族标签展示 + 设置入口
     var familyTagTag = run.family_tag ? '<span class="gw-tag tag-success" title="' + escapeHtml(t('推演族标签')) + '">' + escapeHtml(t('族：')) + escapeHtml(String(run.family_tag)) + '</span>' : '';
     var familyTagBtn = canManage
-      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowFamilyTagModal(' + run.id + ')">' + icon('edit', { size: 12 }) + ' ' + t('设置族标签') + '</button>'
+      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('scaleup.showFamilyTagModal', run.id) + '>' + icon('edit', { size: 12 }) + ' ' + t('设置族标签') + '</button>'
       : '';
     var ciExtraParts = [];
     if (run.ci_k_used != null) ciExtraParts.push('k=' + escapeHtml(String(run.ci_k_used)));
@@ -720,10 +720,10 @@ window.scaleupRenderRunsBox = async function(projectId) {
       ? '<div class="mono-num text-gray-500" style="font-size:calc(11px * var(--font-scale));margin-top:4px">' + ciExtraParts.join(' · ') + '</div>'
       : '';
     var actualsBtn = (canManage && Object.keys(pred).length)
-      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowActualsModal(' + run.id + ')">' + icon('check', { size: 12 }) + ' ' + t('回录实测') + '</button>'
+      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('scaleup.showActualsModal', run.id) + '>' + icon('check', { size: 12 }) + ' ' + t('回录实测') + '</button>'
       : '';
     var exportReportBtn = Object.keys(pred).length
-      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" onclick="scaleupShowExportReportModal(' + run.id + ')">' + icon('download', { size: 12 }) + ' ' + t('导出报告') + '</button>'
+      ? '<button class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('scaleup.showExportReportModal', run.id) + '>' + icon('download', { size: 12 }) + ' ' + t('导出报告') + '</button>'
       : '';
     var experimentBtn = '<button type="button" class="gw-btn-outline" style="font-size:calc(11px * var(--font-scale))" data-scaleup-exp-action="open-records" data-scaleup-run-id="' + Number(run.id) + '">' + icon('flask', { size: 12 }) + ' ' + t('关联实验记录') + '</button>';
     return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);margin-bottom:10px">' +
@@ -872,15 +872,15 @@ window.scaleupShowFamilyTagModal = function(runId) {
   var current = run.family_tag || '';
   var options = window._scaleupFamilyTagOptions || [];
   var body = '<div class="form-group"><label class="form-label">' + t('选择已有标签') + '</label>' +
-      '<select class="gw-select" id="suFamilyTagSelect" style="width:100%" onchange="document.getElementById(\'suFamilyTagInput\').value=this.value">' +
+      '<select class="gw-select" id="suFamilyTagSelect" style="width:100%" ' + gwAction.on('change', 'scaleup.familyTagSelectChange') + '>' +
         '<option value="">' + t('（不选，下方手填新标签）') + '</option>' +
         options.map(function(tag) { return '<option value="' + escapeHtml(tag) + '"' + (tag === current ? ' selected' : '') + '>' + escapeHtml(tag) + '</option>'; }).join('') +
       '</select>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('族标签（可新建，留空则清除标签）') + '</label>' +
       '<input class="form-input" id="suFamilyTagInput" value="' + escapeHtml(current) + '" placeholder="' + t('如 批次甲') + '"></div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="scaleupSaveFamilyTag(' + runId + ')">' + t('保存') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('scaleup.saveFamilyTag', runId) + '>' + t('保存') + '</button>';
   showModal(t('设置推演族标签') + ' #' + runId, body, footer);
 };
 
@@ -950,15 +950,15 @@ window.scaleupShowActualsModal = function(runId) {
   }).join('');
   var body = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('填写实测值后保存，将与预测区间比对判定命中率') + '</div>' +
-      '<button class="gw-btn-outline" id="suActualsFillBtn" onclick="scaleupFillActualCandidates(' + runId + ')">' + icon('download', { size: 12 }) + ' ' + t('从任务带入') + '</button>' +
+      '<button class="gw-btn-outline" id="suActualsFillBtn" ' + gwAction('scaleup.fillActualCandidates', runId) + '>' + icon('download', { size: 12 }) + ' ' + t('从任务带入') + '</button>' +
     '</div>' +
     '<div class="gw-card" style="padding:0;border:1px solid var(--border);overflow:auto;max-height:360px">' +
       '<table class="data-table" style="width:100%"><thead><tr>' +
         '<th>' + t('目标字段') + '</th><th>' + t('预测均值±CI') + '</th><th>' + t('实测值') + '</th><th>' + t('测定日期') + '</th>' +
       '</tr></thead><tbody id="suActualsBody">' + rows + '</tbody></table>' +
     '</div><div class="form-group" style="margin-top:10px"><label class="form-label">' + t('回录来源') + '</label><select id="suActualSource" class="gw-select"><option value="manual_entry">' + t('手工录入') + '</option></select><textarea id="suActualReason" class="form-textarea" placeholder="' + escapeHtml(t('手工录入原因（必填）')) + '"></textarea></div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" id="suActualsSaveBtn" onclick="scaleupSaveActuals(' + runId + ')">' + t('保存') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" id="suActualsSaveBtn" ' + gwAction('scaleup.saveActuals', runId) + '>' + t('保存') + '</button>';
   showModal(t('回录实测值') + ' #' + runId, body, footer);
 };
 
@@ -1024,10 +1024,10 @@ window.scaleupShowExportReportModal = function(runId) {
       t('报告包含基本信息、预测结果、设备风险、经济性估算、π 相似性、实测对比与结论七个章节，选择导出格式') +
     '</div>' +
     '<div style="display:flex;gap:10px">' +
-      '<button class="btn btn-outline" id="suExportPdfBtn" onclick="scaleupExportFeasibilityReport(' + runId + ',\'pdf\')">' + icon('file', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
-      '<button class="btn btn-outline" id="suExportDocBtn" onclick="scaleupExportFeasibilityReport(' + runId + ',\'doc\')">' + icon('edit', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
+      '<button class="btn btn-outline" id="suExportPdfBtn" ' + gwAction('scaleup.exportFeasibilityReport', runId, 'pdf') + '>' + icon('file', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
+      '<button class="btn btn-outline" id="suExportDocBtn" ' + gwAction('scaleup.exportFeasibilityReport', runId, 'doc') + '>' + icon('edit', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
     '</div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>';
   showModal(t('导出放大可行性报告') + ' #' + runId, body, footer);
 };
 
@@ -1091,7 +1091,7 @@ function _scaleupRenderTopo(detail) {
       '<div class="form-group"><label class="form-label">' + t('基准级别') + '</label><select id="suDiffA" class="gw-select" style="width:100%">' + levelOpts(_scaleupDiffA) + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('对比级别') + '</label><select id="suDiffB" class="gw-select" style="width:100%">' + levelOpts(_scaleupDiffB) + '</select></div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('按位号（node_code）对比节点，按 起点→终点·介质 对比管线；新增绿 / 缺失红 / 变化黄。') + '</div>' +
-      '<button id="suDiffBtn" class="gw-btn primary" onclick="scaleupRunDiff()">' + icon('git-compare', { size: 14 }) + ' ' + t('对比拓扑') + '</button>' +
+      '<button id="suDiffBtn" class="gw-btn primary" ' + gwAction('scaleup.runDiff') + '>' + icon('git-compare', { size: 14 }) + ' ' + t('对比拓扑') + '</button>' +
     '</div>' +
     '<div id="scaleupTopoBox">' + result + '</div>' +
   '</div>';
@@ -1292,9 +1292,9 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
   box.innerHTML = '<div style="display:grid;grid-template-columns:380px 1fr;gap:12px">' +
     '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
       '<div style="font-weight:700;margin-bottom:10px">' + t('放大风险量化评估') + '</div>' +
-      '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suRiskRun" class="gw-select" style="width:100%" onchange="scaleupSelectRiskRun()">' + runOptions + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suRiskRun" class="gw-select" style="width:100%" ' + gwAction.on('change', 'scaleup.selectRiskRun') + '>' + runOptions + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('全局敏感度方法') + '</label>' +
-        '<select id="suSensMethod" class="gw-select" style="width:100%" onchange="scaleupUpdateSensHint()">' +
+        '<select id="suSensMethod" class="gw-select" style="width:100%" ' + gwAction.on('change', 'scaleup.updateSensHint') + '>' +
           '<option value="morris" selected>' + escapeHtml(t('Morris 基筛（≤20 字段）')) + '</option>' +
           '<option value="sobol">' + escapeHtml(t('Sobol 一阶（≤4 字段）')) + '</option>' +
         '</select></div>' +
@@ -1302,7 +1302,7 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
         '<div id="suSensFcBox" style="max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px">' + sensBox + '</div>' +
         '<div id="suSensHint" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + _scaleupSensHintText(0) + '</div></div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('风险筛查指数是未校准的启发式指标，不是失败概率；设备越限为筛查提示，均非确定判定；请结合物理复核。') + '</div>' +
-      (canManage ? '<button id="suAssessRiskBtn" class="gw-btn primary" onclick="scaleupAssessRisk()">' + icon('shield-alert', { size: 14 }) + ' ' + t('评估风险') + '</button>' : '') +
+      (canManage ? '<button id="suAssessRiskBtn" class="gw-btn primary" ' + gwAction('scaleup.assessRisk') + '>' + icon('shield-alert', { size: 14 }) + ' ' + t('评估风险') + '</button>' : '') +
     '</div>' +
     '<div>' + (risk ? scaleupRenderRiskResult(risk, morrisTop3, th, { canManage: canManage, fromLevel: selectedRun.from_level, objective: Object.keys(predForRelay)[0] || null }) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'activity', title: t('暂无风险评估'), desc: t('选择推演记录并点击评估风险') }) + '</div>') + '</div>' +
   '</div>';
@@ -1476,7 +1476,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
   if (opts.canManage && relayFactors.length && isFinite(runIdForRelay)) {
     _scaleupRiskRelayCtx[runIdForRelay] = { fromLevel: opts.fromLevel || null, objective: opts.objective || null, factors: relayFactors };
     relayHtml = '<div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border)">' +
-      '<button class="gw-btn-outline" onclick="scaleupTransferToDoe(' + runIdForRelay + ')">' +
+      '<button class="gw-btn-outline" ' + gwAction('scaleup.transferToDoe', runIdForRelay) + '>' +
         icon('flask-conical', { size: 14 }) + ' ' + t('转 DOE 战役') +
       '</button>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('携带绑定工艺 / 预测目标 / 敏感度 Top 因子跳转 DOE 新建战役') + '</div>' +
@@ -1605,12 +1605,12 @@ window.scaleupRenderEconomyBox = async function(projectId, canManage) {
   box.innerHTML = '<div style="display:grid;grid-template-columns:380px 1fr;gap:12px">' +
     '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
       '<div style="font-weight:700;margin-bottom:10px">' + t('放大经济性评估') + '</div>' +
-      '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suEconRun" class="gw-select" style="width:100%" onchange="scaleupSelectEconRun()">' + runOptions + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('推演记录') + '</label><select id="suEconRun" class="gw-select" style="width:100%" ' + gwAction.on('change', 'scaleup.selectEconRun') + '>' + runOptions + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('价格账套') + '</label><select id="suEconBook" class="gw-select" style="width:100%">' + bookOptions + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('改造投资（CNY，可空）') + '</label><input id="suInvestment" class="form-input" type="number" step="0.01" placeholder="1000000"></div>' +
       '<div class="form-group"><label class="form-label">' + t('年化系数') + '</label><input id="suAnnualFactor" class="form-input" type="number" step="0.0001" value="1"></div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6;margin-bottom:10px">' + t('边际估算，不替代财务核算；价格、成本和毛利仅本地留存。') + '</div>' +
-      (canManage ? '<button id="suAssessEconBtn" class="gw-btn primary" onclick="scaleupAssessEcon()">' + icon('calculator', { size: 14 }) + ' ' + t('评估经济性') + '</button>' : '') +
+      (canManage ? '<button id="suAssessEconBtn" class="gw-btn primary" ' + gwAction('scaleup.assessEcon') + '>' + icon('calculator', { size: 14 }) + ' ' + t('评估经济性') + '</button>' : '') +
     '</div>' +
     (function() {
       var risk = null;
@@ -1685,8 +1685,8 @@ window.scaleupSwitchTab = function(tab) {
 window.scaleupShowProjectModal = function() {
   var body = '<div class="form-group"><label class="form-label">' + t('项目名称') + '</label><input id="suName" class="form-input"></div>' +
     '<div class="form-group"><label class="form-label">' + t('描述') + '</label><textarea id="suDesc" class="form-textarea"></textarea></div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="scaleupCreateProject()">' + t('创建') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('scaleup.createProject') + '>' + t('创建') + '</button>';
   showModal(t('新建放大项目'), body, footer);
 };
 
@@ -1718,7 +1718,7 @@ window.scaleupShowLevelModal = async function(level) {
     return '<option value="' + escapeHtml(code) + '"' + (code === oldProcess ? ' selected' : '') + '>' + escapeHtml((p.process_name || code) + ' · ' + code) + '</option>';
   }).join('');
   var label = SCALEUP_LEVELS.find(function(x) { return x.key === level; });
-  var body = '<div class="form-group"><label class="form-label">' + t('工艺搜索') + '</label><input id="suProcessSearch" class="form-input" type="text" placeholder="' + escapeHtml(t('输入关键词过滤')) + '" oninput="scaleupFilterProcess(this.value)"></div>' +
+  var body = '<div class="form-group"><label class="form-label">' + t('工艺搜索') + '</label><input id="suProcessSearch" class="form-input" type="text" placeholder="' + escapeHtml(t('输入关键词过滤')) + '" ' + gwAction.on('input', 'scaleup.filterProcessInput') + '></div>' +
     '<div class="form-group"><label class="form-label">' + t('绑定工艺') + '</label><select id="suProcess" class="gw-select" style="width:100%">' + opts + '</select></div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
       '<div class="form-group"><label class="form-label">' + t('容积') + ' m3</label><input id="suVolume" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.volume_m3 == null ? '' : String(oldBasis.volume_m3)) + '"></div>' +
@@ -1727,8 +1727,8 @@ window.scaleupShowLevelModal = async function(level) {
       '<div class="form-group"><label class="form-label">' + t('批量') + ' kg</label><input id="suBatch" class="form-input" type="number" step="0.0001" value="' + escapeHtml(oldBasis.batch_size_kg == null ? '' : String(oldBasis.batch_size_kg)) + '"></div>' +
     '</div>' +
     '<div class="form-group"><label class="form-label">' + t('数据状态') + '</label><textarea id="suNote" class="form-textarea" placeholder="' + escapeHtml(t('例如：已导入 2026Q2 稳态样本')) + '">' + escapeHtml(oldNote) + '</textarea></div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="scaleupSaveLevel(\'' + gwOnArg(level) + '\')">' + t('保存') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('scaleup.saveLevel', level) + '>' + t('保存') + '</button>';
   showModal(t('维护') + ' ' + t(label ? label.label : level) + ' ' + t('档案'), body, footer);
 };
 
@@ -2020,8 +2020,8 @@ window.scaleupRenderMechanismBox = async function(detail) {
 
 function _mechRenderListHtml(rows, canManage) {
   var actions = canManage ? [
-    '<button class="gw-btn primary" onclick="scaleupShowMechanismModal(0)">+ ' + t('新建关联式') + '</button>',
-    '<button class="gw-btn-outline" onclick="scaleupResetMechanismBuiltins()">' + t('重置内置预设') + '</button>'
+    '<button class="gw-btn primary" ' + gwAction('scaleup.showMechanismModal', 0) + '>+ ' + t('新建关联式') + '</button>',
+    '<button class="gw-btn-outline" ' + gwAction('scaleup.resetMechanismBuiltins') + '>' + t('重置内置预设') + '</button>'
   ] : [];
   var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: rows.length + ' ' + t('条') });
   var html = '<div class="gw-card" style="padding:0;overflow:hidden">' +
@@ -2032,7 +2032,7 @@ function _mechRenderListHtml(rows, canManage) {
       icon: 'flask',
       title: t('暂无机理关联式'),
       desc: t('点击右上角「新建关联式」或「重置内置预设」开始'),
-      action: canManage ? '<button class="gw-btn primary" onclick="scaleupShowMechanismModal(0)">+ ' + t('新建关联式') + '</button>' : ''
+      action: canManage ? '<button class="gw-btn primary" ' + gwAction('scaleup.showMechanismModal', 0) + '>+ ' + t('新建关联式') + '</button>' : ''
     }) + '</div>';
   } else {
     html += gwDataTable({
@@ -2056,13 +2056,13 @@ function _mechRenderListHtml(rows, canManage) {
           if (!canManage) return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : 'tag-draft') + '">' + escapeHtml(r.enabled ? t('启用') : t('禁用')) + '</span>';
           var can = _mechCanEnable(r);
           if (!r.enabled) {
-            return '<button class="btn btn-outline btn-sm" ' + (can ? '' : ('disabled title="' + escapeHtml(t('占位符未绑齐，无法启用')) + '"')) + ' onclick="scaleupToggleMechanismEnabled(' + r.id + ',0)">' + escapeHtml(t('启用')) + '</button>';
+            return '<button class="btn btn-outline btn-sm" ' + (can ? '' : ('disabled title="' + escapeHtml(t('占位符未绑齐，无法启用')) + '"')) + ' ' + gwAction('scaleup.toggleMechanismEnabled', r.id, 0) + '>' + escapeHtml(t('启用')) + '</button>';
           }
-          return '<button class="btn btn-warning btn-sm" onclick="scaleupToggleMechanismEnabled(' + r.id + ',1)">' + escapeHtml(t('停用')) + '</button>';
+          return '<button class="btn btn-warning btn-sm" ' + gwAction('scaleup.toggleMechanismEnabled', r.id, 1) + '>' + escapeHtml(t('停用')) + '</button>';
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
-          return '<button class="btn btn-outline btn-sm" onclick="scaleupShowMechanismModal(' + r.id + ')">' + escapeHtml(t('编辑')) + '</button>' +
-            (canManage ? ' <button class="btn btn-danger btn-sm" onclick="scaleupDeleteMechanism(' + r.id + ',\'' + gwOnArg(String(r.name || '')) + '\')">' + escapeHtml(t('删除')) + '</button>' : '');
+          return '<button class="btn btn-outline btn-sm" ' + gwAction('scaleup.showMechanismModal', r.id) + '>' + escapeHtml(t('编辑')) + '</button>' +
+            (canManage ? ' <button class="btn btn-danger btn-sm" ' + gwAction('scaleup.deleteMechanism', r.id, String(r.name || '')) + '>' + escapeHtml(t('删除')) + '</button>' : '');
         } }
       ],
       rows: rows,
@@ -2100,7 +2100,7 @@ window.scaleupShowMechanismModal = async function(id) {
     var bindRows = Object.keys(labels).map(function(key) {
       return '<div class="form-row" style="align-items:center;gap:8px;margin-bottom:6px">' +
         '<div style="min-width:180px">' + escapeHtml(labels[key]) + '</div>' +
-        '<select class="gw-select" id="mechBind_' + _mechSanitizeKey(key) + '" style="flex:1" onchange="_mechUpdateEnabledState()">' + _mechFieldSelectHtml(binding[key]) + '</select>' +
+        '<select class="gw-select" id="mechBind_' + _mechSanitizeKey(key) + '" style="flex:1" ' + gwAction.on('change', 'scaleup.mechBindChange') + '>' + _mechFieldSelectHtml(binding[key]) + '</select>' +
       '</div>';
     }).join('');
     exprSectionHtml =
@@ -2115,7 +2115,7 @@ window.scaleupShowMechanismModal = async function(id) {
       '<div class="form-group"><label class="form-label">' + t('公式（自由文本录入，编辑时留空表示不修改）') + '</label>' +
         '<div style="display:flex;gap:8px;align-items:flex-start">' +
           '<input class="gw-input" id="mechExprText" style="flex:1" placeholder="' + escapeHtml(t('如：搅拌功率 / 有效体积；支持 + - * / ^ 与 pow/exp/ln/sqrt/abs/min/max')) + '">' +
-          '<button type="button" class="btn btn-outline" onclick="_mechFreeTextParse()">' + t('解析') + '</button>' +
+          '<button type="button" class="btn btn-outline" ' + gwAction('scaleup.mechFreeTextParse') + '>' + t('解析') + '</button>' +
         '</div>' +
         '<div id="mechExprMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +
         '<div class="card-subtitle" style="margin-top:4px">' + t('字段名需与字段字典一致，禁止手打编码；解析成功后下方会显示人语预览，确认无误再点击保存。') + '</div>' +
@@ -2135,7 +2135,7 @@ window.scaleupShowMechanismModal = async function(id) {
         '<option value="hard"' + (editing && editing.severity === 'hard' ? ' selected' : '') + '>' + t('硬约束（标红）') + '</option>' +
       '</select></div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('判据类型') + '</label><select class="gw-select" id="mechCriterion" onchange="_mechOnCriterionChange()">' +
+    '<div class="form-group"><label class="form-label">' + t('判据类型') + '</label><select class="gw-select" id="mechCriterion" ' + gwAction.on('change', 'scaleup.mechCriterionChange') + '>' +
       '<option value="ratio"' + (criterion === 'ratio' ? ' selected' : '') + '>' + t('偏差百分比（ratio）') + '</option>' +
       '<option value="range"' + (criterion === 'range' ? ' selected' : '') + '>' + t('数值区间（range）') + '</option>' +
       '<option value="boolean"' + (criterion === 'boolean' ? ' selected' : '') + '>' + t('布尔判真（boolean）') + '</option>' +
@@ -2150,8 +2150,8 @@ window.scaleupShowMechanismModal = async function(id) {
     '<div class="form-group"><div class="form-check"><input type="checkbox" id="mechEnabled" ' + (editing ? (editing.enabled ? 'checked' : '') : 'checked') + (bindingMissing ? ' disabled' : '') + '><label>' + t('启用') + '</label></div>' +
       '<div id="mechEnabledHint" class="card-subtitle" style="margin-top:2px">' + (bindingMissing ? escapeHtml(t('占位符未绑齐，绑定完成后可启用')) : '') + '</div>' +
     '</div>';
-  var footer = '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="saveMechanismFromEditor(' + (editing ? editing.id : 0) + ')">' + t('保存') + '</button>';
+  var footer = '<button class="btn btn-outline" ' + gwAction('scaleup.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('scaleup.saveMechanismFromEditor', editing ? editing.id : 0) + '>' + t('保存') + '</button>';
   showModal(editing ? (t('编辑机理关联式 — ') + escapeHtml(editing.name)) : t('新建机理关联式'), body, footer, true);
 };
 
@@ -2185,7 +2185,7 @@ function _mechFreeTextShowAmbiguous(name, candidates) {
   var html = '<div style="color:var(--warning)">' + escapeHtml(t('字段名「{name}」匹配到多个字段，请选择：', { name: name })) + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">' +
     candidates.map(function(c, idx) {
-      return '<button type="button" class="btn btn-outline btn-xs" onclick="_mechFreeTextChooseCandidate(' + idx + ')">' +
+      return '<button type="button" class="btn btn-outline btn-xs" ' + gwAction('scaleup.mechChooseCandidate', idx) + '>' +
         escapeHtml(c.name) + ' <span style="opacity:.6">(' + escapeHtml(c.code) + ')</span></button>';
     }).join('') + '</div>';
   _mechFreeTextShowMsg(html);
@@ -2345,3 +2345,48 @@ window.scaleupResetMechanismBuiltins = function() {
     window.scaleupRenderMechanismBox(_scaleupDetailCache);
   });
 };
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
+// 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
+gwRegisterActions({
+  'scaleup.showProjectModal': function () { scaleupShowProjectModal(); },
+  'scaleup.selectProject': function (id) { scaleupSelectProject(id); },
+  'scaleup.deleteProject': function (id) { scaleupDeleteProject(id); },
+  'scaleup.showLevelModal': function (level) { scaleupShowLevelModal(level); },
+  'scaleup.loadTargetFields': function () { scaleupLoadTargetFields(); },
+  'scaleup.onBasisTaskChange': function () { scaleupOnBasisTaskChange(); },
+  'scaleup.fillCurrentValues': function () { scaleupFillCurrentValues(); },
+  'scaleup.run': function () { scaleupRun(); },
+  'scaleup.showFamilyTagModal': function (runId) { scaleupShowFamilyTagModal(runId); },
+  'scaleup.showActualsModal': function (runId) { scaleupShowActualsModal(runId); },
+  'scaleup.showExportReportModal': function (runId) { scaleupShowExportReportModal(runId); },
+  // 原内联：document.getElementById('suFamilyTagInput').value = this.value
+  'scaleup.familyTagSelectChange': function (el) {
+    document.getElementById('suFamilyTagInput').value = el.value;
+  },
+  'scaleup.closeModal': function () { closeModal(); },
+  'scaleup.saveFamilyTag': function (runId) { scaleupSaveFamilyTag(runId); },
+  'scaleup.fillActualCandidates': function (runId) { scaleupFillActualCandidates(runId); },
+  'scaleup.saveActuals': function (runId) { scaleupSaveActuals(runId); },
+  'scaleup.exportFeasibilityReport': function (runId, kind) { scaleupExportFeasibilityReport(runId, kind); },
+  'scaleup.runDiff': function () { scaleupRunDiff(); },
+  'scaleup.selectRiskRun': function () { scaleupSelectRiskRun(); },
+  'scaleup.updateSensHint': function () { scaleupUpdateSensHint(); },
+  'scaleup.assessRisk': function () { scaleupAssessRisk(); },
+  'scaleup.transferToDoe': function (runId) { scaleupTransferToDoe(runId); },
+  'scaleup.selectEconRun': function () { scaleupSelectEconRun(); },
+  'scaleup.assessEcon': function () { scaleupAssessEcon(); },
+  'scaleup.createProject': function () { scaleupCreateProject(); },
+  // 原内联：oninput="scaleupFilterProcess(this.value)"
+  'scaleup.filterProcessInput': function (el) { scaleupFilterProcess(el.value); },
+  'scaleup.saveLevel': function (level) { scaleupSaveLevel(level); },
+  'scaleup.showMechanismModal': function (id) { scaleupShowMechanismModal(id); },
+  'scaleup.resetMechanismBuiltins': function () { scaleupResetMechanismBuiltins(); },
+  'scaleup.toggleMechanismEnabled': function (id, currentEnabled) { scaleupToggleMechanismEnabled(id, currentEnabled); },
+  'scaleup.deleteMechanism': function (id, name) { scaleupDeleteMechanism(id, name); },
+  'scaleup.mechBindChange': function () { window._mechUpdateEnabledState(); },
+  'scaleup.mechFreeTextParse': function () { window._mechFreeTextParse(); },
+  'scaleup.mechCriterionChange': function () { window._mechOnCriterionChange(); },
+  'scaleup.saveMechanismFromEditor': function (id) { saveMechanismFromEditor(id); },
+  'scaleup.mechChooseCandidate': function (idx) { window._mechFreeTextChooseCandidate(idx); },
+});

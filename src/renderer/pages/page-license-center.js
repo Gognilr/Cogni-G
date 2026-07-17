@@ -188,7 +188,7 @@
       '  <div class="data-panel-head"><span class="data-panel-title">' + t('机器指纹') + '</span></div>',
       '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">',
       '    <code id="machineFingerprint" style="font-family:monospace;font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary,var(--color-legacy-2a3340));padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' + escapeHtml(fingerprint) + '</code>',
-      '    <button class="btn btn-secondary btn-sm" onclick="copyMachineFingerprint()" style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
+      '    <button class="btn btn-secondary btn-sm" ' + gwAction('license.copyFingerprint') + ' style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
       '  </div>',
       '  <div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + t('提供给许可证颁发方以绑定机器授权') + '</div>',
       '</div>',
@@ -209,8 +209,8 @@
       '      background:var(--bg-tertiary,var(--color-legacy-2a3340));color:var(--text-primary);border:1px solid var(--border);',
       '      border-radius:6px;padding:8px;margin-bottom:8px"></textarea>',
       '  <div style="display:flex;gap:8px">',
-      '    <button class="btn btn-primary btn-sm" onclick="importLicense()">' + t('验证并导入') + '</button>',
-      '    <button class="btn btn-secondary btn-sm" onclick="loadLicenseFromFile()">' + t('从文件加载') + '</button>',
+      '    <button class="btn btn-primary btn-sm" ' + gwAction('license.import') + '>' + t('验证并导入') + '</button>',
+      '    <button class="btn btn-secondary btn-sm" ' + gwAction('license.loadFromFile') + '>' + t('从文件加载') + '</button>',
       '  </div>',
       '  <div id="licenseImportResult" style="margin-top:8px;font-size:calc(12px * var(--font-scale))"></div>',
       '</div>',
@@ -225,7 +225,7 @@
         (status.tier === 'standard' ? '      <option value="enterprise">' + t('升级至企业版') + '</option>' : ''),
         '      <option value="flagship">' + t('升级至旗舰版') + '</option>',
         '    </select>',
-        '    <button class="btn btn-outline btn-sm" onclick="generateUpgradeRequest()">' + t('生成请求') + '</button>',
+        '    <button class="btn btn-outline btn-sm" ' + gwAction('license.generateUpgradeRequest') + '>' + t('生成请求') + '</button>',
         '  </div>',
         '  <div id="upgradeRequestResult" style="margin-top:10px"></div>',
         '</div>',
@@ -237,7 +237,7 @@
         '  <div class="data-panel-head"><span class="data-panel-title" style="color:var(--danger,var(--color-legacy-d50000))">' + t('吊销许可证') + '</span></div>',
         '  <div class="data-panel-body">',   // #B3-3：套带 14px 内边距的正文容器，避免文字/按钮贴左框
         '    <div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' + t('吊销后立即失去许可证功能，已有数据不受影响。') + '</div>',
-        '    <button class="btn btn-sm" style="background:var(--danger,var(--color-legacy-d50000));color:var(--color-legacy-fff)" onclick="revokeLicense()">' + t('吊销当前许可证') + '</button>',
+        '    <button class="btn btn-sm" style="background:var(--danger,var(--color-legacy-d50000));color:var(--color-legacy-fff)" ' + gwAction('license.revoke') + '>' + t('吊销当前许可证') + '</button>',
         '  </div>',
         '</div>',
       ].join('') : ''),
@@ -341,8 +341,8 @@
     showModal(
       t('确认吊销许可证'),
       '<div style="font-size:calc(13px * var(--font-scale));line-height:1.7;color:var(--text-primary)">' + t('吊销后将<b>立即</b>失去所有许可证权限，已有数据不受影响。') + '<br>' + t('确定继续吊销？') + '</div>',
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn" style="background:var(--danger,var(--color-legacy-d50000));color:var(--color-legacy-fff);margin-left:8px" onclick="window._doRevokeLicense()">' + t('确认吊销') + '</button>'
+      '<button class="btn btn-outline" ' + gwAction('license.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn" style="background:var(--danger,var(--color-legacy-d50000));color:var(--color-legacy-fff);margin-left:8px" ' + gwAction('license.doRevokeConfirm') + '>' + t('确认吊销') + '</button>'
     );
     window._doRevokeLicense = async function() {
       closeModal();
@@ -383,7 +383,7 @@
         '<pre style="background:var(--bg-tertiary,var(--color-legacy-2a3340));border-radius:6px;padding:10px;font-size:calc(11px * var(--font-scale));' +
           'white-space:pre-wrap;word-break:break-all;max-height:160px;overflow-y:auto">' +
           escapeHtml(json) + '</pre>' +
-        '<button class="btn btn-secondary btn-sm" onclick="_copyUpgradeRequest()" style="margin-top:6px">' + t('复制报文') + '</button>';
+        '<button class="btn btn-secondary btn-sm" ' + gwAction('license.copyUpgradeRequest') + ' style="margin-top:6px">' + t('复制报文') + '</button>';
       window._upgradeRequestJson = json;
     } catch (e) {
       resultEl.innerHTML = '<span style="color:var(--danger)">' + t('生成失败：') + escapeHtml(String(e)) + '</span>';
@@ -412,12 +412,24 @@
         'background:var(--bg-tertiary,var(--color-legacy-2a3340));color:var(--text-primary);border:1px solid var(--border);' +
         'border-radius:6px;padding:8px"></textarea>' +
       '<div style="display:flex;gap:8px;margin-top:8px">' +
-        '<button class="btn btn-secondary btn-sm" onclick="loadLicenseFromFile()">' + t('从文件加载') + '</button>' +
+        '<button class="btn btn-secondary btn-sm" ' + gwAction('license.loadFromFile') + '>' + t('从文件加载') + '</button>' +
       '</div>' +
       '<div id="licenseImportResult" style="margin-top:8px;font-size:calc(12px * var(--font-scale))"></div>',
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" style="margin-left:8px" onclick="importLicense()">' + t('验证并导入') + '</button>'
+      '<button class="btn btn-outline" ' + gwAction('license.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('license.import') + '>' + t('验证并导入') + '</button>'
     );
   };
+
+  // ── P1-4 事件委托注册（只在模块加载时执行一次）───────────────────────────────
+  gwRegisterActions({
+    'license.copyFingerprint': function () { copyMachineFingerprint(); },
+    'license.import': function () { importLicense(); },
+    'license.loadFromFile': function () { loadLicenseFromFile(); },
+    'license.generateUpgradeRequest': function () { generateUpgradeRequest(); },
+    'license.revoke': function () { revokeLicense(); },
+    'license.closeModal': function () { closeModal(); },
+    'license.doRevokeConfirm': function () { window._doRevokeLicense(); },
+    'license.copyUpgradeRequest': function () { _copyUpgradeRequest(); },
+  });
 
 })();

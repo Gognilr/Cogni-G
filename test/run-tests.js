@@ -9434,7 +9434,11 @@ app.whenReady().then(async () => {
 
     await t('SMT1-UI-1 向导「从级别」后含基准任务下拉，onchange 走无参 handler', () => {
       assert(/id="suBasisTask"/.test(pscT1), '应存在 #suBasisTask 下拉');
-      assert(/onchange="scaleupOnBasisTaskChange\(\)"/.test(pscT1), '基准任务下拉应绑定无参 onchange（design-lint H4）');
+      // P1-4 事件委托迁移：内联 onchange → gwAction.on('change', …)。断言原意不变：
+      // 该下拉必须绑到 scaleupOnBasisTaskChange 且**无参**（design-lint H4）——
+      // gwAction.on 后不跟任何参数即"无参"，参数会被序列化进 data-action-args。
+      assert(/gwAction\.on\('change',\s*'scaleup\.onBasisTaskChange'\)/.test(pscT1), '基准任务下拉应绑定无参 change 委托（design-lint H4）');
+      assert(/'scaleup\.onBasisTaskChange':\s*function\s*\(\)\s*\{\s*scaleupOnBasisTaskChange\(\);/.test(pscT1), 'scaleup.onBasisTaskChange 必须注册且无参转调 scaleupOnBasisTaskChange');
       const fromIdx = pscT1.indexOf('id="suFrom"');
       const basisIdx = pscT1.indexOf('id="suBasisTask"');
       const toIdx = pscT1.indexOf('id="suTo"');
@@ -9626,7 +9630,8 @@ app.whenReady().then(async () => {
       assert(/window\.scaleupShowActualsModal\s*=\s*function\(runId\)/.test(pscT2ui), '应存在 window.scaleupShowActualsModal(runId) 定义');
       const btnMatch = pscT2ui.match(/var actualsBtn = \(canManage[\s\S]*?\);/);
       assertNotNull(btnMatch, '应能定位 actualsBtn 组装语句');
-      assert(/onclick="scaleupShowActualsModal\(' \+ run\.id \+ '\)"/.test(btnMatch[0]), '回录按钮应绑定 scaleupShowActualsModal(run.id)');
+      // P1-4 事件委托迁移：内联 onclick → gwAction。原意不变：回录按钮绑 run.id。
+      assert(/gwAction\('scaleup\.showActualsModal',\s*run\.id\)/.test(btnMatch[0]), '回录按钮应绑定 scaleup.showActualsModal 并携带 run.id');
       assert(/canManage/.test(btnMatch[0]), '回录按钮应受 canManage 门控');
     });
 
@@ -9672,7 +9677,9 @@ app.whenReady().then(async () => {
       const body = m[0];
       assert(/opts\.canManage/.test(body), '转 DOE 战役按钮应受 canManage 门控');
       assert(/_scaleupRiskRelayCtx\[runIdForRelay\]\s*=/.test(body), '应把接力上下文存入 _scaleupRiskRelayCtx（按 run_id 索引）');
-      assert(/onclick="scaleupTransferToDoe\(' \+ runIdForRelay \+ '\)"/.test(body), '按钮应绑定 scaleupTransferToDoe(runId)（数字参数，非字符串插值）');
+      // P1-4 事件委托迁移：内联 onclick → gwAction。原意不变：runId 必须以**数字**传递
+      // （gwAction 走 JSON 序列化，数字保真；旧写法靠字符串拼接，故原断言强调"非字符串插值"）。
+      assert(/gwAction\('scaleup\.transferToDoe',\s*runIdForRelay\)/.test(body), '按钮应绑定 scaleup.transferToDoe 并携带 runId 数字参数（JSON 保真，非字符串插值）');
       assert(/_scaleupRelayFactors\(top3, risk\)/.test(body), '因子应来自 Morris top3 优先、否则 risk.sensitivity 回退的公共排序函数');
     });
 
@@ -10472,7 +10479,8 @@ app.whenReady().then(async () => {
       const m = pecX3.match(/function _econWhatIfResultHtml\([\s\S]*?\n}/);
       assertNotNull(m, '应能定位 _econWhatIfResultHtml 函数体');
       const body = m[0];
-      assert(/onclick="_econTransferToScaleup\(\)"/.test(body), '结果面板应含转放大推演按钮，绑定 _econTransferToScaleup');
+      // P1-4 事件委托迁移：内联 onclick → gwAction。原意不变：按钮绑 _econTransferToScaleup。
+      assert(/gwAction\('econ\.transferToScaleup'\)/.test(body), '结果面板应含转放大推演按钮，绑定 econ.transferToScaleup');
       assert(/t\('转放大推演'\)/.test(body), '按钮文案应走 t() 国际化');
     });
 

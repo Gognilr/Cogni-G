@@ -105,10 +105,10 @@ async function renderMLMonitor() {
     '<div id="mlServiceBar">' +
     gwPanel({
       title: t('ML 服务状态'),
-      actions: '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlCheckHealth()" id="btnMlCheck">' + icon('search',{size:14}) + t('检测') + '</button>' +
-        '<button class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlStartService()" id="btnMlStart">' + icon('rocket',{size:14}) + t('启动服务') + '</button>' +
-        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRestartService()" id="btnMlRestart">' + icon('refresh',{size:14}) + t('重启服务') + '</button>' +
-        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlStopService()" id="btnMlStop" disabled title="' + t('停止 ML 服务后不自动拉起，需手动重启') + '">' + icon('square',{size:14}) + t('停止服务') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.checkHealth') + ' id="btnMlCheck">' + icon('search',{size:14}) + t('检测') + '</button>' +
+        '<button class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.startService') + ' id="btnMlStart">' + icon('rocket',{size:14}) + t('启动服务') + '</button>' +
+        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.restartService') + ' id="btnMlRestart">' + icon('refresh',{size:14}) + t('重启服务') + '</button>' +
+        '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.stopService') + ' id="btnMlStop" disabled title="' + t('停止 ML 服务后不自动拉起，需手动重启') + '">' + icon('square',{size:14}) + t('停止服务') + '</button>',
       body: '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
           '<span id="mlServiceDot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--text-muted);flex-shrink:0"></span>' +
           '<span id="mlServiceLabel" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('检测中…') + '</span>' +
@@ -119,22 +119,22 @@ async function renderMLMonitor() {
     }) + '</div>' +
     // Tab 导航栏（基础 4 个常显；研究级 7 个仅「高级分析」开启时显示）
     '<div class="pm-tab-bar" style="margin-bottom:16px;display:flex;align-items:center;flex-wrap:wrap;gap:2px">' +
-      '<button class="pm-tab-btn' + (mlMonitorTab === 'status'  ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'status\')">' + t('服务状态') + '</button>' +
-      '<button class="pm-tab-btn' + (mlMonitorTab === 'history' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'history\')">' + t('训练历史') + '</button>' +
-      '<button class="pm-tab-btn' + (mlMonitorTab === 'predict' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'predict\')">' + t('预测查询') + '</button>' +
-      '<button class="pm-tab-btn' + (mlMonitorTab === 'gainmatrix' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'gainmatrix\')">' + t('调整收益矩阵') + '</button>' +
-      '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" onclick="mlToggleAdvanced()" title="' + t('展开/收起因果推断、反推、机理发现等研究级分析功能') + '" data-research="true">' + (_mlAdvancedMode ? t('收起高级分析') : t('高级分析')) + '</button>' +
+      '<button class="pm-tab-btn' + (mlMonitorTab === 'status'  ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'status') + '>' + t('服务状态') + '</button>' +
+      '<button class="pm-tab-btn' + (mlMonitorTab === 'history' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'history') + '>' + t('训练历史') + '</button>' +
+      '<button class="pm-tab-btn' + (mlMonitorTab === 'predict' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'predict') + '>' + t('预测查询') + '</button>' +
+      '<button class="pm-tab-btn' + (mlMonitorTab === 'gainmatrix' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'gainmatrix') + '>' + t('调整收益矩阵') + '</button>' +
+      '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('ml.toggleAdvanced') + ' title="' + t('展开/收起因果推断、反推、机理发现等研究级分析功能') + '" data-research="true">' + (_mlAdvancedMode ? t('收起高级分析') : t('高级分析')) + '</button>' +
       (_mlAdvancedMode ?
         '<span style="width:1px;height:18px;background:var(--border);margin:0 6px;flex-shrink:0"></span>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'schema' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'schema\')">' + t('指标 Schema') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'analysis' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'analysis\')">' + t('分析工具') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'reverse' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'reverse\')">' + t('目标反算') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'dag'     ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'dag\')" title="' + t('因果关系分析（DAG/BBN）') + '">' + t('因果关系分析') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'lineage' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'lineage\')">' + t('数据来源链路') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'rag'        ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'rag\')">' + t('RAG 向量库') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'performance' ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'performance\')">' + t('实际效果对照') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'whatif'     ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'whatif\')" title="' + t('假设推演：拖动滑块改变某项参数，看模型预测如何响应（What-if）') + '">' + t('敏感性分析') + '</button>' +
-        '<button class="pm-tab-btn' + (mlMonitorTab === 'diagnosis'  ? ' pm-tab-active' : '') + '" onclick="mlSwitchTab(\'diagnosis\')" title="' + t('勾选异常症状，沿因果网反向排序可能根因') + '">' + t('异常诊断') + '</button>'
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'schema' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'schema') + '>' + t('指标 Schema') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'analysis' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'analysis') + '>' + t('分析工具') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'reverse' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'reverse') + '>' + t('目标反算') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'dag'     ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'dag') + ' title="' + t('因果关系分析（DAG/BBN）') + '">' + t('因果关系分析') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'lineage' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'lineage') + '>' + t('数据来源链路') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'rag'        ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'rag') + '>' + t('RAG 向量库') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'performance' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'performance') + '>' + t('实际效果对照') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'whatif'     ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'whatif') + ' title="' + t('假设推演：拖动滑块改变某项参数，看模型预测如何响应（What-if）') + '">' + t('敏感性分析') + '</button>' +
+        '<button class="pm-tab-btn' + (mlMonitorTab === 'diagnosis'  ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'diagnosis') + ' title="' + t('勾选异常症状，沿因果网反向排序可能根因') + '">' + t('异常诊断') + '</button>'
         : '') +
     '</div>' +
     // Tab 内容区
@@ -243,7 +243,7 @@ function _buildStatusTabHtml() {
     gwPanel({
       title: t('当前工艺'),
       body: '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
-        '<select id="mlProcessSelect" class="gw-select" onchange="mlOnProcessChange(this.value)" style="font-size:calc(12px * var(--font-scale));min-width:180px">' +
+        '<select id="mlProcessSelect" class="gw-select" ' + gwAction.on('change', 'ml.onProcessChange') + ' style="font-size:calc(12px * var(--font-scale));min-width:180px">' +
           '<option value="">' + t('默认（针状焦 needle_coke）') + '</option>' +
         '</select>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('训练状态 / 清空数据池 / 指标角色配置 按所选工艺隔离生效') + '</span>' +
@@ -255,10 +255,10 @@ function _buildStatusTabHtml() {
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('选择数据来源训练 XGBoost 多目标回归模型') + '</div>' +
         '<div style="margin-bottom:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted);letter-spacing:0.5px">' + t('训练数据来源') + '</div>' +
         '<div class="form-row" style="gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
-          '<button class="btn btn-primary" onclick="mlTrainFromArchived()" id="btnTrainArchived">' + t('从已完成任务训练') + '</button>' +
-          '<button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px" onclick="mlPickAndTrainExcel()" id="btnTrainExcel">' + icon('chart',{size:14}) + t('选择 Excel 文件训练') + '</button>' +
-          '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" onclick="mlExportTemplate()" id="btnExportTemplate">' + icon('download',{size:14}) + t('导出训练模板') + '</button>' +
-          '<button class="btn btn-danger" style="display:inline-flex;align-items:center;gap:6px" onclick="mlClearData()" id="btnClearData">' + icon('trash',{size:14}) + t('清空数据池') + '</button>' +
+          '<button class="btn btn-primary" ' + gwAction('ml.trainFromArchived') + ' id="btnTrainArchived">' + t('从已完成任务训练') + '</button>' +
+          '<button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.pickAndTrainExcel') + ' id="btnTrainExcel">' + icon('chart',{size:14}) + t('选择 Excel 文件训练') + '</button>' +
+          '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.exportTemplate') + ' id="btnExportTemplate">' + icon('download',{size:14}) + t('导出训练模板') + '</button>' +
+          '<button class="btn btn-danger" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.clearData') + ' id="btnClearData">' + icon('trash',{size:14}) + t('清空数据池') + '</button>' +
         '</div>' +
         '<div style="padding:10px 14px;background:var(--bg-tertiary);border-left:3px solid var(--accent);border-radius:var(--radius-sm);font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
           '<strong style="color:var(--accent)">' + t('训练流程：') + '</strong>' +
@@ -266,13 +266,13 @@ function _buildStatusTabHtml() {
         '</div>' +
         '<div style="margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
           '<span>' + t('有 DCS 历史 / 化验数据？先在「数据导入中心」导入历史库，再在任务录入时用「从历史库取时序」回填；任务走完闭环后才会进入「从已完成任务训练」。冷启动想直接训练，请用上方「导出训练模板 → 选择 Excel 文件训练」。') + '</span>' +
-          '<button class="btn btn-outline btn-sm" onclick="switchPage(\'page-data-gateway\')">' + t('前往数据导入中心') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('ml.switchPage', 'page-data-gateway') + '>' + t('前往数据导入中心') + '</button>' +
         '</div>'
     }) +
     // 训练状态面板
     gwPanel({
       title: t('训练状态'),
-      actions: '<button class="btn btn-outline btn-sm" onclick="mlRefreshTrainStatus()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.refreshTrainStatus') + '>' + t('刷新') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('当前模型训练进度与质量指标') + '</div>' +
         '<div id="mlTrainStatus">' +
           '<div class="loading"><div class="spinner"></div><p>' + t('正在获取训练状态…') + '</p></div>' +
@@ -280,7 +280,7 @@ function _buildStatusTabHtml() {
     }) +
     gwPanel({
       title: t('设备健康经济损失'),
-      actions: '<button class="btn btn-outline btn-sm" onclick="mlLoadEquipmentLossSummary()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.loadEquipmentLossSummary') + '>' + t('刷新') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('按任务汇总设备退化代理量折算的每日经济损失') + '</div>' +
         '<div id="mlEquipmentLossPanel">' +
           '<div class="loading"><div class="spinner"></div><p>' + t('正在加载损失估算…') + '</p></div>' +
@@ -326,7 +326,7 @@ async function mlLoadEquipmentLossSummary(taskIdRaw) {
         escapeHtml('[' + (task.task_code || ('#' + id)) + '] ' + (task.task_name || '')) + '</option>';
     }).join('');
     var html = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">' +
-      '<select class="gw-select" style="min-width:260px" onchange="mlLoadEquipmentLossSummary(this.value)">' + opts + '</select>' +
+      '<select class="gw-select" style="min-width:260px" ' + gwAction.on('change', 'ml.loadEquipmentLossSummarySelect') + '>' + opts + '</select>' +
       '<span class="gw-tag tag-warning">' + icon('alert-triangle', { size: 12 }) + ' ' + t('估算') + '</span>' +
       '<span class="mono-num" style="font-weight:700;color:var(--color-status-warning)">' + escapeHtml(_mlFmtLossMoney(total)) + ' / ' + t('天') + '</span>' +
     '</div>';
@@ -365,7 +365,7 @@ function _buildSchemaTabHtml() {
     gwPanel({
       title: t('当前工艺'),
       body: '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
-        '<select id="mlProcessSelect" class="gw-select" onchange="mlOnProcessChange(this.value)" style="font-size:calc(12px * var(--font-scale));min-width:180px">' +
+        '<select id="mlProcessSelect" class="gw-select" ' + gwAction.on('change', 'ml.onProcessChange') + ' style="font-size:calc(12px * var(--font-scale));min-width:180px">' +
           '<option value="">' + t('默认（针状焦 needle_coke）') + '</option>' +
         '</select>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('指标角色配置按所选工艺隔离生效') + '</span>' +
@@ -376,7 +376,7 @@ function _buildSchemaTabHtml() {
     // Schema 配置卡（可视化指标选择器）
     gwPanel({
       title: t('指标角色配置'),
-      actions: '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlLoadSchemaMetrics()" id="btnLoadMetrics">' + icon('list',{size:14}) + t('加载工艺指标') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.loadSchemaMetrics') + ' id="btnLoadMetrics">' + icon('list',{size:14}) + t('加载工艺指标') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('指定哪些指标作为模型输入（已知量），哪些作为预测目标（想知道的量）') + '</div>' +
         '<div style="padding:10px 14px;background:var(--bg-secondary);border-radius:6px;margin-bottom:14px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6;display:flex;align-items:flex-start;gap:6px">' +
           icon('bulb',{size:14}) + '<span>' + t('<b>输入指标</b>（特征）：操作时<b>已知</b>的参数，如原料用量、温度、压力；<b>预测目标</b>（标签）：想让模型<b>预测</b>的结果，如产品收率、质量指标。<br><b>使用步骤</b>：① 点「加载工艺指标」→ ② 在表格中为<b>每个指标</b>点选右侧三个单选钮之一（输入特征 / 预测目标 / 不参与）→ ③ 点「应用配置」，下次训练即按此 Schema 生效。') + '</span>' +
@@ -388,7 +388,7 @@ function _buildSchemaTabHtml() {
           '<div style="font-weight:700;margin-bottom:8px">' + escapeHtml(t('验证与泛化边界')) + '</div>' +
           '<div style="display:grid;grid-template-columns:minmax(180px,1fr) minmax(160px,1fr) minmax(110px,0.45fr);gap:10px;align-items:end">' +
             '<label style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('验证模式')) +
-              '<select id="mlValidationMode" class="gw-select" style="display:block;width:100%;margin-top:4px" onchange="mlUpdateValidationMode()">' +
+              '<select id="mlValidationMode" class="gw-select" style="display:block;width:100%;margin-top:4px" ' + gwAction.on('change', 'ml.updateValidationMode') + '>' +
                 '<option value="random_kfold">' + escapeHtml(t('随机 K 折')) + '</option><option value="group_batch">' + escapeHtml(t('按批次/组留出')) + '</option><option value="time_rolling">' + escapeHtml(t('按时间滚动')) + '</option>' +
               '</select></label>' +
             '<label id="mlValidationFieldWrap" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('分组/时间字段')) +
@@ -412,10 +412,10 @@ function _buildSchemaTabHtml() {
               'title="' + t('开启后：目标按缺失率升序链式训练，前序目标的折外（OOF）预测作为后续目标的附加特征。适合产品质量指标间强相关的场景（如真密度↔CTE）。默认关闭。') + '">' +
               '<input type="checkbox" id="mlChainedTargets" style="width:auto;margin:0"> ' + t('链式多目标') +
             '</label>' +
-            '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" onclick="mlConfigBaselines()" title="' + t('为预测目标配置物理基线（线性式）：ML 只学残差 y−基线，预测=基线+残差，OOD 越界时基线兜底') + '">' + icon('settings',{size:14}) + t('物理基线（灰箱）') + '</button>' +
+            '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.configBaselines') + ' title="' + t('为预测目标配置物理基线（线性式）：ML 只学残差 y−基线，预测=基线+残差，OOD 越界时基线兜底') + '">' + icon('settings',{size:14}) + t('物理基线（灰箱）') + '</button>' +
           '</span>' +
-          '<button class="btn btn-primary" onclick="mlApplySchemaFromPicker()" id="btnApplySchema">' + t('应用配置') + '</button>' +
-          '<button class="btn btn-outline" onclick="mlClearSchema()" title="' + t('清除手动 Schema，恢复由 ML 服务自动判定特征/标签列') + '">' + t('恢复自动检测') + '</button>' +
+          '<button class="btn btn-primary" ' + gwAction('ml.applySchemaFromPicker') + ' id="btnApplySchema">' + t('应用配置') + '</button>' +
+          '<button class="btn btn-outline" ' + gwAction('ml.clearSchema') + ' title="' + t('清除手动 Schema，恢复由 ML 服务自动判定特征/标签列') + '">' + t('恢复自动检测') + '</button>' +
           '<span id="mlSchemaStatus" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)"></span>' +
           '<span id="mlBaselineStatus" style="font-size:calc(11px * var(--font-scale));color:var(--primary,#3B82F6)"></span>' +
         '</div>' +
@@ -440,7 +440,7 @@ function _buildAnalysisToolsTabHtml() {
     gwPanel({
       title: t('工况分群信息'),
       icon: 'settings',
-      actions: '<button class="btn btn-outline btn-sm" onclick="mlLoadClusterInfo()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.loadClusterInfo') + '>' + t('刷新') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('自动将历史样本分群，每个工况簇独立训练子模型，提升局部预测精度') + '</div>' +
         '<div id="mlClusterInfoArea">' +
           gwEmpty({ icon: 'activity', title: t('样本不足 300 条时不启用分群'), desc: t('达到条件后训练自动生成分群子模型') }) +
@@ -455,7 +455,7 @@ function _buildAnalysisToolsTabHtml() {
             '<option value="ei">EI（' + t('朝质量目标进步') + '）</option>' +
             '<option value="explore">' + t('纯探索（最大不确定性）') + '</option>' +
           '</select>' +
-          '<button class="btn btn-primary btn-sm" onclick="mlSuggestSampling()">' + t('生成建议') + '</button>',
+          '<button class="btn btn-primary btn-sm" ' + gwAction('ml.suggestSampling') + '>' + t('生成建议') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('告诉你"下一批在哪个工况记录数据对模型最有价值"——数据贵，要有方向地积累') + '</div>' +
         '<div id="mlSamplingArea">' +
           gwEmpty({ icon: 'target', title: t('点「生成建议」获取采样建议'), desc: t('在可调参数（工艺类字段 safe_range）内拉丁超立方采样，按信息价值排序 Top-5；剔除越物理极限的组合') }) +
@@ -465,7 +465,7 @@ function _buildAnalysisToolsTabHtml() {
     gwPanel({
       title: t('机理发现'),
       icon: 'flask',
-      actions: '<button class="btn btn-outline btn-sm" onclick="mlDiscoverInit()">' + t('加载字段') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.discoverInit') + '>' + t('加载字段') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('从历史数据发现可读的经验关联式（如 y≈2·进料量+0.5·ln(温度)），工程师审核后可作灰箱基线/知识库条目') + '</div>' +
         '<div id="mlDiscoverArea">' +
           gwEmpty({ icon: 'flask', title: t('点「加载字段」开始机理发现'), desc: t('选目标与候选输入 → 运行 → 输出 1~3 个稀疏候选公式（LASSO/BIC，每式 ≤4 项，需 ML 在线、样本 ≥100）') }) +
@@ -479,7 +479,7 @@ function _buildHistoryTabHtml() {
   return (
     gwPanel({
       title: t('训练版本历史'),
-      actions: '<button class="btn btn-outline btn-sm" onclick="mlRefreshVersions()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.refreshVersions') + '>' + t('刷新') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('最近 20 次训练记录，含样本数和 CV-R² 均值') + '</div>' +
         '<div id="mlVersionList">' +
           '<div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div>' +
@@ -489,7 +489,7 @@ function _buildHistoryTabHtml() {
     gwPanel({
       title: t('反馈样本分层'),
       icon: 'chart',
-      actions: '<button class="btn btn-outline btn-sm" onclick="mlRefreshSampleClassStats()">' + t('刷新') + '</button>',
+      actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.refreshSampleClassStats') + '>' + t('刷新') + '</button>',
       body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('闭环反馈按采纳结果分为 A/B/C 三类，训练时按权重加权（C 类负样本权重最高）') + '</div>' +
         '<div id="mlSampleClassStats">' +
           '<div class="loading"><div class="spinner"></div><p>' + t('加载中…') + '</p></div>' +
@@ -516,7 +516,7 @@ function _buildReverseTabHtml() {
             '<label class="form-label">' + t('期望值') + '</label>' +
             '<input class="form-input" id="mlRevTargetValue" type="number" placeholder="' + t('如 93.5') + '">' +
           '</div>' +
-          '<button class="btn btn-outline btn-sm" style="flex-shrink:0;height:36px" onclick="mlAddReverseTarget()">' + t('+ 添加') + '</button>' +
+          '<button class="btn btn-outline btn-sm" style="flex-shrink:0;height:36px" ' + gwAction('ml.addReverseTarget') + '>' + t('+ 添加') + '</button>' +
         '</div>' +
         '<div id="mlRevTargetList" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px"></div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('可预测目标来自字段字典中的「产品质量 / 中间产物」类字段（从下拉中选择）') + '</div>' +
@@ -537,7 +537,7 @@ function _buildReverseTabHtml() {
             '<label class="form-label">' + t('最大值') + '</label>' +
             '<input class="form-input" id="mlRevConstrMax" type="number" placeholder="' + t('上限') + '">' +
           '</div>' +
-          '<button class="btn btn-outline btn-sm" style="flex-shrink:0;height:36px" onclick="mlAddReverseConstraint()">' + t('+ 添加') + '</button>' +
+          '<button class="btn btn-outline btn-sm" style="flex-shrink:0;height:36px" ' + gwAction('ml.addReverseConstraint') + '>' + t('+ 添加') + '</button>' +
         '</div>' +
         '<div id="mlRevConstraintList" style="display:flex;flex-direction:column;gap:4px;margin-bottom:4px"></div>' +
       '</div>' +
@@ -561,13 +561,13 @@ function _buildReverseTabHtml() {
             '<option value="3">' + t('Pareto 三方案（保守/均衡/激进）') + '</option>' +
           '</select>' +
         '</div>' +
-        '<button class="btn btn-primary" id="btnEconOptimize" style="flex-shrink:0;height:36px;display:inline-flex;align-items:center;gap:6px" onclick="mlRunEconOptimize()">' + icon('trend-up',{size:14}) + t('开始经济寻优') + '</button>' +
+        '<button class="btn btn-primary" id="btnEconOptimize" style="flex-shrink:0;height:36px;display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runEconOptimize') + '>' + icon('trend-up',{size:14}) + t('开始经济寻优') + '</button>' +
       '</div>' +
       '<div style="display:flex;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);flex-wrap:wrap">' +
-        '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRunReverseInferForm()" id="btnReverseInfer">' + icon('search',{size:14}) + t('开始反算（差分进化·精确）') + '</button>' +
-        '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRunReverseInferForm(\'minimize\')" id="btnReverseInfer2">' + icon('activity',{size:14}) + t('快速反算（L-BFGS-B）') + '</button>' +
-        '<button class="btn btn-success" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRunParetoInfer()" id="btnReverseInferPareto" title="' + t('运行三种策略权重，返回保守/平衡/激进多目标权衡方案') + '">' + icon('flask',{size:14}) + t('多目标权衡反算') + '</button>' +
-        '<button class="btn btn-outline" onclick="mlClearReverseForm()" style="margin-left:auto">' + t('清空') + '</button>' +
+        '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runReverseInferForm') + ' id="btnReverseInfer">' + icon('search',{size:14}) + t('开始反算（差分进化·精确）') + '</button>' +
+        '<button class="btn btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runReverseInferForm', 'minimize') + ' id="btnReverseInfer2">' + icon('activity',{size:14}) + t('快速反算（L-BFGS-B）') + '</button>' +
+        '<button class="btn btn-success" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.runParetoInfer') + ' id="btnReverseInferPareto" title="' + t('运行三种策略权重，返回保守/平衡/激进多目标权衡方案') + '">' + icon('flask',{size:14}) + t('多目标权衡反算') + '</button>' +
+        '<button class="btn btn-outline" ' + gwAction('ml.clearReverseForm') + ' style="margin-left:auto">' + t('清空') + '</button>' +
       '</div>';
   return (
     gwPanel({
@@ -589,7 +589,7 @@ function _buildPredictTabHtml() {
           '<div class="form-group" style="flex:2"><label class="form-label">' + t('选择任务') + '</label>' +
           '<select class="form-input" id="mlTaskId"><option value="">' + t('加载中…') + '</option></select></div>' +
           '<div class="form-group" style="align-self:flex-end">' +
-          '<button class="btn btn-primary" onclick="queryMLResult()">' + t('查询') + '</button></div>' +
+          '<button class="btn btn-primary" ' + gwAction('ml.queryMLResult') + '>' + t('查询') + '</button></div>' +
         '</div>' +
         '<div id="mlResult">' + gwEmpty({ icon: 'activity', title: t('选择任务后点击查询 ML 预测结果') }) + '</div>'
     })
@@ -873,14 +873,14 @@ window.mlSuggestSampling = async function() {
         '<td style="font-size:calc(11px * var(--font-scale))">' + comboHtml + '</td>' +
         '<td class="mono" style="text-align:right">' + escapeHtml(s.score) + '</td>' +
         '<td style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(why) + '</td>' +
-        '<td style="text-align:center"><button class="btn btn-outline btn-xs" onclick="mlSamplingCreateTask(\'' + gwOnArg(note) + '\')">' + t('按此创建任务') + '</button></td>' +
+        '<td style="text-align:center"><button class="btn btn-outline btn-xs" ' + gwAction('ml.samplingCreateTask', note) + '>' + t('按此创建任务') + '</button></td>' +
       '</tr>';
     }).join('');
     area.innerHTML =
       fallbackNote +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' +
         t('采集函数：') + escapeHtml(acqLabel) + ' · ' + t('候选 {n} 个 · 可调字段 {m} 个', { n: d.n_candidates, m: (d.adjustable || []).length }) +
-        '<button class="btn btn-outline btn-xs" style="margin-left:8px" onclick="mlSamplingExportPlan()">' + t('导出试验表 CSV') + '</button>' +
+        '<button class="btn btn-outline btn-xs" style="margin-left:8px" ' + gwAction('ml.samplingExportPlan') + '>' + t('导出试验表 CSV') + '</button>' +
       '</div>' +
       '<table class="gw-table w-full text-left"><thead><tr>' +
         '<th style="text-align:center">#</th><th>' + t('建议工况组合') + '</th><th style="text-align:right">' + t('信息价值') + '</th><th>' + t('为什么') + '</th><th></th>' +
@@ -953,7 +953,7 @@ window.mlDiscoverInit = async function() {
       '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:10px;flex-wrap:wrap">' +
         '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('目标（待发现机理）') + '</label>' +
           '<select id="mlDiscTarget" class="gw-select" style="min-width:200px">' + tOpts + '</select></div>' +
-        '<button class="btn btn-primary btn-sm" onclick="mlDiscoverRun()">' + t('运行机理发现') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('ml.discoverRun') + '>' + t('运行机理发现') + '</button>' +
       '</div>' +
       '<div style="margin-bottom:6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('候选输入（勾选参与项库）：') + '</div>' +
       '<div style="max-height:90px;overflow-y:auto;margin-bottom:10px">' + iOpts + '</div>' +
@@ -1006,9 +1006,9 @@ window.mlDiscoverRun = async function() {
           '[' + escapeHtml(c.criterion) + '] ' + t('训练 R²') + ' <b>' + escapeHtml(c.train_r2) + '</b> · ' + t('CV R²') + ' <b>' + (c.cv_r2 != null ? c.cv_r2 : '—') + '</b> · ' + t('项') + '：' + terms +
         '</div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-          '<button class="btn btn-outline btn-xs" onclick="mlDiscoverHandle(' + i + ', &quot;baseline&quot;)">' + t('采纳为灰箱基线') + '</button>' +
-          '<button class="btn btn-outline btn-xs" onclick="mlDiscoverHandle(' + i + ', &quot;knowledge&quot;)">' + t('存入知识库') + '</button>' +
-          '<button class="btn btn-ghost btn-xs" onclick="mlDiscoverHandle(' + i + ', &quot;discard&quot;)">' + t('丢弃') + '</button>' +
+          '<button class="btn btn-outline btn-xs" ' + gwAction('ml.discoverHandle', i, 'baseline') + '>' + t('采纳为灰箱基线') + '</button>' +
+          '<button class="btn btn-outline btn-xs" ' + gwAction('ml.discoverHandle', i, 'knowledge') + '>' + t('存入知识库') + '</button>' +
+          '<button class="btn btn-ghost btn-xs" ' + gwAction('ml.discoverHandle', i, 'discard') + '>' + t('丢弃') + '</button>' +
         '</div></div>';
     }).join('');
     // 公式为数学表达式（内嵌字段代号），不改写公式本身，改在下方给出「代号 → 中文名」对照图例
@@ -1138,7 +1138,7 @@ window.mlCheckBundleStatus = async function() {
       if (!pyPath) { try { pyPath = await window.api.ml.getPythonPath(); } catch (e) {} }
       modeEl.innerHTML = '<span class="tag tag-awaiting">' + t('Python 脚本模式') + '</span> ' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('路径: ') + escapeHtml(pyPath || t('(默认)')) + '</span> ' +
-        '<a href="#" style="font-size:calc(11px * var(--font-scale))" onclick="mlShowPythonPathConfig();return false">' + t('配置') + '</a>';
+        '<a href="#" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('ml.showPythonPathConfigLink') + '>' + t('配置') + '</a>';
     } else {
       // runMode === 'none'：尚未启动
       modeEl.innerHTML = '<span class="tag tag-awaiting">' + t('未启动') + '</span> <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('点击「启动服务」启动 ML 服务') + '</span>';
@@ -1148,7 +1148,7 @@ window.mlCheckBundleStatus = async function() {
     var modeEl2 = document.getElementById('mlStartupModeInfo');
     if (modeEl2) {
       modeEl2.innerHTML = '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);display:inline-flex;align-items:center;gap:4px">' + icon('alert',{size:13,color:'var(--warning)'}) + t('无法获取启动模式（重启应用后生效）— 当前使用默认 Python 模式') + '</span>' +
-        ' <a href="#" style="font-size:calc(11px * var(--font-scale))" onclick="mlShowPythonPathConfig();return false">' + t('配置 Python 路径') + '</a>';
+        ' <a href="#" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('ml.showPythonPathConfigLink') + '>' + t('配置 Python 路径') + '</a>';
     }
   }
 };
@@ -1179,14 +1179,14 @@ window.mlShowPythonPathConfig = async function() {
     '<label class="form-label">' + t('Python 可执行文件路径') + '</label>' +
     '<div style="display:flex;gap:8px;align-items:center">' +
       '<input class="form-input" id="mlPythonPathInput" style="flex:1" value="' + escapeHtml(curPath) + '" placeholder="' + t('留空则使用默认 python/python3') + '">' +
-      '<button class="btn btn-outline btn-sm" style="flex-shrink:0;display:inline-flex;align-items:center;gap:5px" onclick="mlBrowsePythonPath()">' + icon('folder',{size:14}) + t('浏览…') + '</button>' +
-      '<button class="btn btn-outline btn-sm" id="mlAutoDetectBtn" style="flex-shrink:0;display:inline-flex;align-items:center;gap:5px" onclick="mlAutoDetectPython()">' + icon('search',{size:14}) + t('自动探测') + '</button>' +
+      '<button class="btn btn-outline btn-sm" style="flex-shrink:0;display:inline-flex;align-items:center;gap:5px" ' + gwAction('ml.browsePythonPath') + '>' + icon('folder',{size:14}) + t('浏览…') + '</button>' +
+      '<button class="btn btn-outline btn-sm" id="mlAutoDetectBtn" style="flex-shrink:0;display:inline-flex;align-items:center;gap:5px" ' + gwAction('ml.autoDetectPython') + '>' + icon('search',{size:14}) + t('自动探测') + '</button>' +
     '</div>' +
     '<div id="mlPyDetectResult" style="margin-top:10px"></div>' +
   '</div>';
   showModal(t('配置 Python 路径'), body,
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="mlSavePythonPath()">' + t('保存并重启服务') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('ml.savePythonPath') + '>' + t('保存并重启服务') + '</button>'
   );
 };
 
@@ -1236,7 +1236,7 @@ window.mlAutoDetectPython = async function() {
         '<div class="mono" style="font-size:calc(11px * var(--font-scale));white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(c.path) + '">' + escapeHtml(c.path) + '</div>' +
         '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:2px;display:flex;align-items:center;gap:6px">' + escapeHtml(c.version || '') + _mlDepsBadge(c.hasDeps) + (isRec ? '<span class="tag tag-done" style="font-size:calc(10px * var(--font-scale))">' + t('推荐') + '</span>' : '') + '</div>' +
       '</div>' +
-      '<button class="btn btn-outline btn-xs" style="flex-shrink:0" onclick="mlPickDetectedPython(' + i + ')">' + t('选用') + '</button>' +
+      '<button class="btn btn-outline btn-xs" style="flex-shrink:0" ' + gwAction('ml.pickDetectedPython', i) + '>' + t('选用') + '</button>' +
     '</div>';
   }).join('');
   if (box) box.innerHTML = '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:2px">' + t('探测到 {n} 个 Python：', { n: list.length }) + '</div>' + rows;
@@ -1509,8 +1509,8 @@ window.mlTrainFromArchived = async function() {
     showModal(
       t('训练数据哨兵'),
       bodyHtml,
-      '<button class="btn btn-outline btn-sm" onclick="closeModal()">' + t('取消') + '</button>&nbsp;' +
-      '<button class="btn btn-primary btn-sm" onclick="_mlSentinelConfirm()">' + t('排除后训练') + '</button>'
+      '<button class="btn btn-outline btn-sm" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>&nbsp;' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('ml.sentinelConfirm') + '>' + t('排除后训练') + '</button>'
     );
     return;
   }
@@ -1582,9 +1582,9 @@ window.mlPickAndTrainExcel = async function() {
       warnHtml;
 
     var footer =
-      '<button class="btn btn-outline btn-sm" onclick="closeModal()">' + t('取消') + '</button>&nbsp;' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>&nbsp;' +
       (v.enough
-        ? '<button class="btn btn-primary btn-sm" onclick="closeModal();window._mlExecExcelTrain(window._mlPendingExcelPath)">' + t('确认并开始训练') + '</button>'
+        ? '<button class="btn btn-primary btn-sm" ' + gwAction('ml.confirmExcelTrain') + '>' + t('确认并开始训练') + '</button>'
         : '<button class="btn btn-primary btn-sm" disabled style="opacity:.5;cursor:not-allowed">' + t('确认并开始训练') + '</button>');
     showModal(icon('chart',{size:16}) + ' ' + t('训练数据预检'), body, footer);
   } catch (e) {
@@ -1835,8 +1835,8 @@ window.mlConfigBaselines = function() {
     '</div>';
   }).join('');
   showModal(t('物理基线配置（灰箱）'), body,
-    '<button class="btn btn-primary" onclick="mlSaveBaselineConfig()">' + t('保存') + '</button>' +
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>');
+    '<button class="btn btn-primary" ' + gwAction('ml.saveBaselineConfig') + '>' + t('保存') + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>');
 };
 
 window.mlSaveBaselineConfig = function() {
@@ -1982,15 +1982,15 @@ window.mlRefreshVersions = async function() {
         '<td class="mono">' + (v.chained_targets
           ? '<span style="color:var(--primary,#3B82F6);font-weight:600" title="' + escapeHtml(t('链序：') + (Array.isArray(v.chain_order) ? v.chain_order.join(' → ') : '')) + '">' + (Array.isArray(v.chain_order) ? v.chain_order.length : '✓') + '</span>'
           : '<span style="color:var(--text-muted)">—</span>') + '</td>' +
-        '<td><button class="btn btn-outline btn-xs" onclick="mlViewVersionSnapshot(' + v.version_id + ')">' + t('快照') + '</button></td>' +
+        '<td><button class="btn btn-outline btn-xs" ' + gwAction('ml.viewVersionSnapshot', v.version_id) + '>' + t('快照') + '</button></td>' +
       '</tr>';
     });
     html += '</tbody></table>';
     if (vTotal > _mlVersionPageSize) {
       html += '<div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:6px 0;font-size:calc(12px * var(--font-scale))">' +
         '<span style="color:var(--text-muted)">' + t('第 {p} / {n} 页，共 {total} 条', { p: _mlVersionPage, n: vTotalPages, total: vTotal }) + '</span>' +
-        (_mlVersionPage > 1 ? '<button class="btn btn-outline btn-xs" onclick="_mlVersionPage--;mlRefreshVersions()">' + t('上一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('上一页') + '</button>') +
-        (_mlVersionPage < vTotalPages ? '<button class="btn btn-outline btn-xs" onclick="_mlVersionPage++;mlRefreshVersions()">' + t('下一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('下一页') + '</button>') +
+        (_mlVersionPage > 1 ? '<button class="btn btn-outline btn-xs" ' + gwAction('ml.versionPagePrev') + '>' + t('上一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('上一页') + '</button>') +
+        (_mlVersionPage < vTotalPages ? '<button class="btn btn-outline btn-xs" ' + gwAction('ml.versionPageNext') + '>' + t('下一页') + '</button>' : '<button class="btn btn-outline btn-xs" disabled>' + t('下一页') + '</button>') +
         '</div>';
     }
     el.innerHTML = html;
@@ -2037,7 +2037,7 @@ window.mlViewVersionSnapshot = async function(versionId) {
       html += '<div style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('样本 ID 范围：') + escapeHtml(String(sids[0])) + ' ~ ' + escapeHtml(String(sids[sids.length - 1])) + t('（共 ') + sids.length + t(' 条）') + '</div>';
     }
     html += '</div>';
-    showModal('v' + versionId + t(' 训练集快照'), html, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+    showModal('v' + versionId + t(' 训练集快照'), html, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
   } catch (e) {
     showToast(t('快照加载失败：') + e.message, 'error');
   }
@@ -2116,8 +2116,8 @@ function _renderRevTargetList() {
     html += '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;background:var(--bg-secondary);border:1px solid var(--accent);border-radius:20px;font-size:calc(12px * var(--font-scale))">' +
       '<span style="color:var(--accent)">' + _mlFieldLabel(key) + '</span>' +
       '<span style="font-weight:700">= ' + _mlRevTargets[key] + '</span>' +
-      // 四.4：原 JSON.stringify(key) 产生的双引号会提前终止 onclick 双引号属性，删除按钮失效；改用 &quot; 转义
-      '<button onclick="window._mlRevTargetRemove(&quot;' + escapeHtml(key) + '&quot;)" style="background:none;border:none;cursor:pointer;color:var(--text-muted);padding:0;line-height:1">✕</button>' +
+      // P1-4：gwAction 属性自带 JSON 转义，无需再手工 &quot; 转义特殊字符
+      '<button ' + gwAction('ml.revTargetRemove', key) + ' style="background:none;border:none;cursor:pointer;color:var(--text-muted);padding:0;line-height:1">✕</button>' +
     '</span>';
   });
   el.innerHTML = html || '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('尚未添加目标（至少需要 1 个）') + '</span>';
@@ -2161,7 +2161,7 @@ function _renderRevConstraintList() {
     html += '<div style="display:flex;align-items:center;gap:10px;padding:5px 10px;background:var(--bg-secondary);border-radius:6px;font-size:calc(12px * var(--font-scale))">' +
       '<span style="color:var(--text-primary);flex:1">' + _mlFieldLabel(key) + '</span>' +
       '<span style="color:var(--text-secondary)">' + t('范围：') + c.min + ' ~ ' + c.max + '</span>' +
-      '<button onclick="window._mlRevConstrRemove(\'' + gwOnArg(key) + '\')" style="background:none;border:none;cursor:pointer;color:var(--text-muted);padding:0 4px">✕</button>' +
+      '<button ' + gwAction('ml.revConstrRemove', key) + ' style="background:none;border:none;cursor:pointer;color:var(--text-muted);padding:0 4px">✕</button>' +
     '</div>';
   });
   el.innerHTML = html;
@@ -2288,7 +2288,7 @@ function _mlRenderReverseProgress(s) {
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:12px">' +
       t('反算在后台运行，可离开本页稍后回来查看进度与结果。') + '</div>' +
-    '<button class="btn btn-outline btn-sm" onclick="window.mlCancelReverseJob()">' + icon('minus',{size:13}) + ' ' + t('中断反算') + '</button>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('ml.cancelReverseJob') + '>' + icon('minus',{size:13}) + ' ' + t('中断反算') + '</button>' +
   '</div>';
 }
 
@@ -2385,7 +2385,7 @@ function _mlBuildReverseErrorHtml(res) {
       (names.length ? ('<div style="font-size:calc(12px * var(--font-scale));margin-bottom:4px;color:var(--text-muted)">' + t('当前可反算目标：') + '</div><ul style="margin:0;padding-left:20px;font-size:calc(12px * var(--font-scale))">' + listHtml + '</ul>')
                     : ('<div style="color:var(--text-muted)">' + t('模型暂无已训练目标，请先训练模型。') + '</div>')) +
       // #四.4(b)：直接给跳转入口，免去用户手动找「高级分析 → 指标 Schema」
-      '<div style="margin-top:12px"><button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlJumpToSchemaConfig()">' + icon('settings',{size:13}) + t('前往指标角色配置') + '</button></div>' +
+      '<div style="margin-top:12px"><button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.jumpToSchemaConfig') + '>' + icon('settings',{size:13}) + t('前往指标角色配置') + '</button></div>' +
     '</div>';
   }
   // 兜底：替换 error 串中出现的字段代号为中文
@@ -3195,7 +3195,7 @@ window.mlDagLoadStatus = async function() {
       card.innerHTML =
         '<div class="data-panel-head">' +
           '<div class="data-panel-title">' + t('贝叶斯 DAG 因果推断引擎') + '</div>' +
-          '<div class="data-panel-actions"><button class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px" id="btnRunDag" onclick="mlRunDagAnalysis()">' + icon('activity',{size:13}) + t('开始因果分析') + '</button></div>' +
+          '<div class="data-panel-actions"><button class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px" id="btnRunDag" ' + gwAction('ml.runDagAnalysis') + '>' + icon('activity',{size:13}) + t('开始因果分析') + '</button></div>' +
         '</div>' +
         '<div class="data-panel-body">' +
         '<div style="display:flex;align-items:center;gap:8px;margin-top:4px">' +
@@ -3216,7 +3216,7 @@ window.mlDagLoadStatus = async function() {
             '</div>' +
             '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;flex-shrink:0;margin-top:2px">' +
               '<input type="checkbox" id="dagFusionToggle" ' + (fusionOn ? 'checked' : '') + ' ' +
-                'onchange="mlToggleDagFusion(this.checked)" style="width:16px;height:16px;cursor:pointer">' +
+                gwAction.on('change', 'ml.toggleDagFusion') + ' style="width:16px;height:16px;cursor:pointer">' +
               '<span style="font-size:calc(12px * var(--font-scale));color:' + (fusionOn ? 'var(--success,#00E676)' : 'var(--text-secondary)') + ';font-weight:600">' + (fusionOn ? t('已开启') : t('已关闭')) + '</span>' +
             '</label>' +
           '</div>' +
@@ -3537,7 +3537,7 @@ function _buildDagSvg(nodes, edges, bbnEdges) {
 function _buildLineageTabHtml() {
   return gwPanel({
     title: t('特征谱系'),
-    actions: '<button class="btn btn-outline btn-sm" onclick="mlLoadFeatureLineage()">' + t('刷新') + '</button>',
+    actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.loadFeatureLineage') + '>' + t('刷新') + '</button>',
     body: '<div class="card-subtitle" style="margin-bottom:10px">' + t('追踪每个输入/标签特征的来源、变换方式和模型版本覆盖，支持模型解释性审计') + '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:16px;padding:8px 12px;background:var(--bg-secondary);border-radius:var(--radius-sm)">' +
         icon('bulb',{size:13}) + ' ' + t('特征谱系记录在每次点击「应用配置」（设置 Schema）时自动更新。') +
@@ -3722,8 +3722,8 @@ window.mlLoadRagStatus = async function() {
 
   // 操作按钮
   html += '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
-    '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlRebuildRagIndex()">' + icon('refresh',{size:13}) + t('重建向量索引') + '</button>' +
-    '<button class="btn btn-outline btn-sm" onclick="mlLoadRagStatus()">' + t('刷新') + '</button>' +
+    '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.rebuildRagIndex') + '>' + icon('refresh',{size:13}) + t('重建向量索引') + '</button>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('ml.loadRagStatus') + '>' + t('刷新') + '</button>' +
   '</div>';
 
   html += '</div>';
@@ -3806,7 +3806,7 @@ function _buildWhatIfTabHtml() {
     '<div style="width:360px;flex-shrink:0;display:flex;flex-direction:column;gap:12px;overflow-y:auto">' +
       gwPanel({
         title: t('基准任务'),
-        body: '<select id="wiTaskSelect" class="gw-select" style="width:100%" onchange="mlWhatIfSelectTask(this.value)">' +
+        body: '<select id="wiTaskSelect" class="gw-select" style="width:100%" ' + gwAction.on('change', 'ml.whatIfSelectTask') + '>' +
             '<option value="">' + t('— 选择任务 —') + '</option>' +
           '</select>'
       }) +
@@ -3954,7 +3954,7 @@ function _renderWiSliders() {
   var modeHtml =
     '<div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:10px">' +
       '<label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);cursor:pointer">' +
-        '<input type="checkbox" id="wiMultiMode" onchange="mlWhatIfToggleMode(this.checked)" style="margin-right:4px">' +
+        '<input type="checkbox" id="wiMultiMode" ' + gwAction.on('change', 'ml.whatIfToggleMode') + ' style="margin-right:4px">' +
         t('多字段联动模式') +
       '</label>' +
     '</div>';
@@ -3964,7 +3964,7 @@ function _renderWiSliders() {
     var pct = (s.hi > s.lo) ? Math.round((s.cur - s.lo) / (s.hi - s.lo) * 100) : 50;
     return (
       '<div class="data-panel" style="padding:10px;margin-bottom:8px;cursor:pointer;border:1px solid ' + (isActive ? 'var(--primary)' : 'var(--border)') + '" ' +
-        'onclick="mlWhatIfActivateField(\'' + gwOnArg(s.fieldCode) + '\')" ' +
+        gwAction('ml.whatIfActivateField', s.fieldCode) + ' ' +
         'id="wiSlider_' + escapeHtml(s.fieldCode) + '">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
           '<span style="font-size:calc(11px * var(--font-scale));font-weight:500;color:var(--text-primary)" title="' + escapeHtml(s.fieldCode) + '">' +
@@ -3974,8 +3974,9 @@ function _renderWiSliders() {
         '</div>' +
         '<input type="range" min="0" max="1000" value="' + pct * 10 + '" ' +
           'style="width:100%;accent-color:var(--primary)" ' +
-          'oninput="mlWhatIfSliderInput(this, \'' + gwOnArg(s.fieldCode) + '\')" ' +
-          'onclick="event.stopPropagation()" ' +
+          gwAction.on('input', 'ml.whatIfSliderInput', s.fieldCode) + ' ' +
+          /* 无需再手动阻止冒泡：data-action 的 closest() 命中本元素后因事件类型不匹配('input'!=='click')而终止查找，
+             天然阻断了外层滑块卡片 data-action=ml.whatIfActivateField 的 click 触发，等价于原有的 stopPropagation。 */
           'id="wiRange_' + escapeHtml(s.fieldCode) + '">' +
         '<div style="display:flex;justify-content:space-between;margin-top:2px">' +
           '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + s.lo.toFixed(2) + '</span>' +
@@ -4276,7 +4277,7 @@ async function mlLoadPerformanceReport() {
         biasHtml = '<div style="margin-top:20px">' +
           '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">' +
             '<h4 style="margin:0;font-size:calc(13px * var(--font-scale))">' + t('G2 EWMA 偏差校正状态') + '</h4>' +
-            '<button class="btn btn-outline btn-sm" onclick="_mlG2ClearBias()" style="font-size:calc(11px * var(--font-scale))">' + t('手动清零') + '</button>' +
+            '<button class="btn btn-outline btn-sm" ' + gwAction('ml.g2ClearBias') + ' style="font-size:calc(11px * var(--font-scale))">' + t('手动清零') + '</button>' +
           '</div>' +
           guardBanner +
           '<p style="margin:0 0 8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('偏差由最近 5 条含实际值反馈 EWMA 估计（λ=0.3）；重训后自动清零重积累。') + '</p>' +
@@ -4354,9 +4355,9 @@ function _buildGainMatrixTabHtml() {
     // 控制栏
     gwPanel({
       title: t('基准任务'),
-      actions: '<button class="btn btn-primary btn-sm" id="gmComputeBtn" onclick="mlGainMatrixCompute()" disabled>' + t('计算增益矩阵') + '</button>' +
-        '<button class="btn btn-outline btn-sm" id="gmExportBtn" onclick="mlGainMatrixExportCsv()" style="display:none">' + t('导出 CSV') + '</button>',
-      body: '<select id="gmTaskSelect" class="gw-select" style="min-width:260px;width:100%" onchange="mlGainMatrixTaskChange(this.value)">' +
+      actions: '<button class="btn btn-primary btn-sm" id="gmComputeBtn" ' + gwAction('ml.gainMatrixCompute') + ' disabled>' + t('计算增益矩阵') + '</button>' +
+        '<button class="btn btn-outline btn-sm" id="gmExportBtn" ' + gwAction('ml.gainMatrixExportCsv') + ' style="display:none">' + t('导出 CSV') + '</button>',
+      body: '<select id="gmTaskSelect" class="gw-select" style="min-width:260px;width:100%" ' + gwAction.on('change', 'ml.gainMatrixTaskChange') + '>' +
           '<option value="">' + t('— 选择任务 —') + '</option>' +
         '</select>' +
         '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted);display:flex;align-items:center;gap:4px">' + icon('alert',{size:11,color:'var(--warning)'}) + t('模型推演，非工艺指令 · 中心差分法（±2% 量程，每个参数 2 次预测）') + '</div>'
@@ -4611,9 +4612,9 @@ function _buildDiagnosisTabHtml() {
         '</div>' +
         '<div id="diagSymptomPanel"><div class="loading"><div class="spinner"></div><p>' + t('加载症状清单…') + '</p></div></div>' +
         '<div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
-          '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" onclick="mlDiagRun()" id="btnDiagRun">' + icon('search', { size: 14 }) + t('开始诊断') + '</button>' +
-          '<button class="btn btn-outline btn-sm" onclick="mlDiagClearSelection()">' + t('清空勾选') + '</button>' +
-          '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" onclick="mlDiagShowAlignmentSuggestions()">' + icon('list', { size: 14 }) + t('历史标签对齐建议') + '</button>' +
+          '<button class="btn btn-primary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.diagRun') + ' id="btnDiagRun">' + icon('search', { size: 14 }) + t('开始诊断') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('ml.diagClearSelection') + '>' + t('清空勾选') + '</button>' +
+          '<button class="btn btn-outline btn-sm" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.diagShowAlignmentSuggestions') + '>' + icon('list', { size: 14 }) + t('历史标签对齐建议') + '</button>' +
           '<span id="diagSelCount" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)"></span>' +
         '</div>'
     }) +
@@ -4657,7 +4658,7 @@ function _renderDiagSymptomPanel() {
       var checked = _diagSelected[nm] ? ' checked' : '';
       var idSafe = 'diagCk_' + encodeURIComponent(nm).replace(/[^a-zA-Z0-9]/g, '_');
       html += '<label style="display:inline-flex;align-items:center;gap:5px;font-size:calc(12px * var(--font-scale));cursor:pointer;padding:3px 8px;border:1px solid var(--border-color);border-radius:4px">' +
-        '<input type="checkbox" id="' + idSafe + '" ' + checked + ' onchange="mlDiagToggle(\'' + gwOnArg(nm) + '\', this.checked)">' +
+        '<input type="checkbox" id="' + idSafe + '" ' + checked + ' ' + gwAction.on('change', 'ml.diagToggle', nm) + '>' +
         '<span>' + escapeHtml(nm) + '</span>' +
       '</label>';
     });
@@ -4675,7 +4676,7 @@ function _renderDiagSymptomPanel() {
 // 仅供人工参考，不做任何写操作/自动改写。
 window.mlDiagShowAlignmentSuggestions = async function() {
   var body = '<div class="loading"><div class="spinner"></div><p>' + t('加载对齐建议…') + '</p></div>';
-  showModal(t('历史标签对齐建议'), body, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+  showModal(t('历史标签对齐建议'), body, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
   try {
     var res = await window.api.diag.alignmentSuggestions();
     if (!res || !res.ok) throw new Error(gwApiErr(res, t('加载失败')));
@@ -4711,11 +4712,11 @@ window.mlDiagShowAlignmentSuggestions = async function() {
       '</div>';
     }
     html += '</div>';
-    showModal(t('历史标签对齐建议'), html, '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+    showModal(t('历史标签对齐建议'), html, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
   } catch (e) {
     showModal(t('历史标签对齐建议'),
       '<div style="color:var(--danger);padding:12px">' + escapeHtml(t('加载失败：') + (e.message || '')) + '</div>',
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('关闭') + '</button>');
+      '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
   }
 };
 
@@ -4798,7 +4799,7 @@ function _renderDiagResult(data) {
         '</div>' +
         '<div style="display:flex;gap:14px;align-items:center;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
           '<span>' + t('命中路径样本合计') + '：<span class="mono-num">' + (parseInt(r.sampleCount, 10) || 0) + '</span></span>' +
-          '<button class="btn btn-outline btn-sm" onclick="mlDiagToggleDetail(\'' + gwOnArg(detailId) + '\')">' + t('展开路径链') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('ml.diagToggleDetail', detailId) + '>' + t('展开路径链') + '</button>' +
         '</div>' +
         '<div id="' + detailId + '" style="display:none;margin-top:8px">' + _buildDiagPaths(r.paths) + '</div>' +
       '</div>';
@@ -4822,7 +4823,7 @@ function _renderDiagResult(data) {
         html += '<div style="display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--border-color)">' +
           '<span style="flex:1">' + escapeHtml(label) + '</span>' +
           '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('命中') + '：' + escapeHtml(c.matched_by || '') + '</span>' +
-          '<button class="btn btn-outline btn-sm" onclick="switchPage(\'page-case-review\')">' + t('去案例复盘') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('ml.switchPage', 'page-case-review') + '>' + t('去案例复盘') + '</button>' +
         '</div>';
       });
       html += '</div>';
@@ -4833,7 +4834,7 @@ function _renderDiagResult(data) {
 
   // ── 记入案例复盘快捷入口 ────────────────────────────────────────────────
   html += '<div style="margin-top:12px">' +
-    '<button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px" onclick="switchPage(\'page-case-review\')">' +
+    '<button class="btn btn-secondary" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('ml.switchPage', 'page-case-review') + '>' +
       icon('book', { size: 14 }) + t('记入案例复盘') +
     '</button>' +
   '</div>';
@@ -4871,3 +4872,123 @@ window.mlDiagToggleDetail = function(id) {
   var el = document.getElementById(id);
   if (el) el.style.display = (el.style.display === 'none') ? 'block' : 'none';
 };
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * P1-4 事件委托迁移：action 注册表（命名空间 ml.*，全部转调原有全局函数）
+ * 只在模块顶层执行一次；handler 形参 = 渲染时传的参数，其后自动追加 (el, ev)。
+ * ══════════════════════════════════════════════════════════════════════════ */
+gwRegisterActions({
+  // 服务状态栏
+  'ml.checkHealth': function () { mlCheckHealth(); },
+  'ml.startService': function () { mlStartService(); },
+  'ml.restartService': function () { mlRestartService(); },
+  'ml.stopService': function () { mlStopService(); },
+
+  // Tab 导航 / 高级模式
+  'ml.switchTab': function (tab) { mlSwitchTab(tab); },
+  'ml.toggleAdvanced': function () { mlToggleAdvanced(); },
+  'ml.switchPage': function (page) { switchPage(page); },
+
+  // 当前工艺选择（原 onchange="mlOnProcessChange(this.value)"，改用 el.value）
+  'ml.onProcessChange': function (el) { mlOnProcessChange(el.value); },
+
+  // 服务状态 Tab：启动训练
+  'ml.trainFromArchived': function () { mlTrainFromArchived(); },
+  'ml.pickAndTrainExcel': function () { mlPickAndTrainExcel(); },
+  'ml.exportTemplate': function () { mlExportTemplate(); },
+  'ml.clearData': function () { mlClearData(); },
+  'ml.refreshTrainStatus': function () { mlRefreshTrainStatus(); },
+  'ml.loadEquipmentLossSummary': function () { mlLoadEquipmentLossSummary(); },
+  // 设备健康经济损失卡的任务下拉（原 onchange="mlLoadEquipmentLossSummary(this.value)"）
+  'ml.loadEquipmentLossSummarySelect': function (el) { mlLoadEquipmentLossSummary(el.value); },
+
+  // 指标 Schema Tab
+  'ml.updateValidationMode': function () { mlUpdateValidationMode(); },
+  'ml.configBaselines': function () { mlConfigBaselines(); },
+  'ml.applySchemaFromPicker': function () { mlApplySchemaFromPicker(); },
+  'ml.clearSchema': function () { mlClearSchema(); },
+  'ml.loadSchemaMetrics': function () { mlLoadSchemaMetrics(); },
+  'ml.saveBaselineConfig': function () { mlSaveBaselineConfig(); },
+  'ml.jumpToSchemaConfig': function () { mlJumpToSchemaConfig(); },
+
+  // 分析工具 Tab（工况分群 / 主动采样 / 机理发现）
+  'ml.loadClusterInfo': function () { mlLoadClusterInfo(); },
+  'ml.suggestSampling': function () { mlSuggestSampling(); },
+  'ml.discoverInit': function () { mlDiscoverInit(); },
+  'ml.discoverRun': function () { mlDiscoverRun(); },
+  'ml.discoverHandle': function (index, action) { mlDiscoverHandle(index, action); },
+  'ml.samplingCreateTask': function (note) { mlSamplingCreateTask(note); },
+  'ml.samplingExportPlan': function () { mlSamplingExportPlan(); },
+
+  // 训练历史 Tab
+  'ml.refreshVersions': function () { mlRefreshVersions(); },
+  'ml.refreshSampleClassStats': function () { mlRefreshSampleClassStats(); },
+  'ml.viewVersionSnapshot': function (versionId) { mlViewVersionSnapshot(versionId); },
+  // 原多语句内联：_mlVersionPage--/++ 紧跟表格重渲染
+  'ml.versionPagePrev': function () { _mlVersionPage--; mlRefreshVersions(); },
+  'ml.versionPageNext': function () { _mlVersionPage++; mlRefreshVersions(); },
+
+  // 目标反算 Tab
+  'ml.addReverseTarget': function () { mlAddReverseTarget(); },
+  'ml.addReverseConstraint': function () { mlAddReverseConstraint(); },
+  'ml.runEconOptimize': function () { mlRunEconOptimize(); },
+  'ml.runReverseInferForm': function (mode) { mlRunReverseInferForm(mode); },
+  'ml.runParetoInfer': function () { mlRunParetoInfer(); },
+  'ml.clearReverseForm': function () { mlClearReverseForm(); },
+  'ml.cancelReverseJob': function () { mlCancelReverseJob(); },
+  'ml.revTargetRemove': function (key) { window._mlRevTargetRemove(key); },
+  'ml.revConstrRemove': function (key) { window._mlRevConstrRemove(key); },
+
+  // 预测查询 Tab
+  'ml.queryMLResult': function () { queryMLResult(); },
+
+  // Python 路径配置弹窗
+  'ml.showPythonPathConfigLink': function (el, ev) { if (ev && ev.preventDefault) ev.preventDefault(); mlShowPythonPathConfig(); },
+  'ml.browsePythonPath': function () { mlBrowsePythonPath(); },
+  'ml.autoDetectPython': function () { mlAutoDetectPython(); },
+  'ml.savePythonPath': function () { mlSavePythonPath(); },
+  'ml.pickDetectedPython': function (idx) { mlPickDetectedPython(idx); },
+
+  // 训练数据哨兵 / Excel 预检弹窗
+  'ml.sentinelConfirm': function () { _mlSentinelConfirm(); },
+  // 原多语句内联：closeModal() 再执行 Excel 训练
+  'ml.confirmExcelTrain': function () { closeModal(); window._mlExecExcelTrain(window._mlPendingExcelPath); },
+
+  // 因果关系分析（DAG/BBN）Tab
+  'ml.runDagAnalysis': function () { mlRunDagAnalysis(); },
+  // 因果拓扑融合开关（原 onchange="mlToggleDagFusion(this.checked)"，改用 el.checked）
+  'ml.toggleDagFusion': function (el) { mlToggleDagFusion(el.checked); },
+
+  // 特征谱系 Tab
+  'ml.loadFeatureLineage': function () { mlLoadFeatureLineage(); },
+
+  // RAG 向量库 Tab
+  'ml.rebuildRagIndex': function () { mlRebuildRagIndex(); },
+  'ml.loadRagStatus': function () { mlLoadRagStatus(); },
+
+  // 敏感性分析（What-if）Tab
+  'ml.whatIfSelectTask': function (el) { mlWhatIfSelectTask(el.value); },
+  'ml.whatIfToggleMode': function (el) { mlWhatIfToggleMode(el.checked); },
+  'ml.whatIfActivateField': function (fieldCode) { mlWhatIfActivateField(fieldCode); },
+  // 原 oninput="mlWhatIfSliderInput(this, fieldCode)"：形参顺序按 gwAction.on 追加约定改为 (fieldCode, el)
+  'ml.whatIfSliderInput': function (fieldCode, el) { mlWhatIfSliderInput(el, fieldCode); },
+
+  // 实际效果对照 Tab（G2 EWMA 偏差校正）
+  'ml.g2ClearBias': function () { _mlG2ClearBias(); },
+
+  // 调整收益矩阵 Tab
+  'ml.gainMatrixCompute': function () { mlGainMatrixCompute(); },
+  'ml.gainMatrixExportCsv': function () { mlGainMatrixExportCsv(); },
+  'ml.gainMatrixTaskChange': function (el) { mlGainMatrixTaskChange(el.value); },
+
+  // 异常诊断 Tab
+  'ml.diagRun': function () { mlDiagRun(); },
+  'ml.diagClearSelection': function () { mlDiagClearSelection(); },
+  'ml.diagShowAlignmentSuggestions': function () { mlDiagShowAlignmentSuggestions(); },
+  // 症状勾选框（原 onchange="mlDiagToggle('name', this.checked)"，改用 el.checked）
+  'ml.diagToggle': function (name, el) { mlDiagToggle(name, el.checked); },
+  'ml.diagToggleDetail': function (id) { mlDiagToggleDetail(id); },
+
+  // 通用：关闭弹窗（closeModal 为 app.js 全局函数，本页多处弹窗页脚复用）
+  'ml.closeModal': function () { closeModal(); },
+});

@@ -48,9 +48,9 @@ async function _renderRecycleBinList() {
   var _rbFilters = [
     '<input class="gw-input" style="width:200px;height:36px;box-sizing:border-box" placeholder="' + escapeHtml(t('搜索任务名/编码...')) + '" ' +
       'id="rbKw" value="' + escapeHtml(_recycleFilter.keyword) + '" ' +
-      'oninput="clearTimeout(_recycleFilterTimer);_recycleFilterTimer=setTimeout(function(){_recycleFilter.keyword=document.getElementById(\'rbKw\').value;_recycleFilter.page=1;Promise.resolve(_renderRecycleBinList()).then(function(){var e=document.getElementById(\'rbKw\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)" />',
+      gwAction.on('input', 'recycle.filterKeywordInput') + ' />',
     '<select class="gw-select" style="width:140px;height:36px;box-sizing:border-box" ' +
-      'onchange="_recycleFilter.task_type=this.value;_recycleFilter.page=1;_renderRecycleBinList()">' +
+      gwAction.on('change', 'recycle.filterTypeChange') + '>' +
       '<option value="">' + t('全部类型') + '</option>' +
       '<option value="target_achievement"' + (_recycleFilter.task_type==='target_achievement'?' selected':'') + '>' + t('目标达成') + '</option>' +
       '<option value="current_optimization"' + (_recycleFilter.task_type==='current_optimization'?' selected':'') + '>' + t('当前优化') + '</option>' +
@@ -58,7 +58,7 @@ async function _renderRecycleBinList() {
       '<option value="process_reverse"' + (_recycleFilter.task_type==='process_reverse'?' selected':'') + '>' + t('工艺反推') + '</option>' +
       '<option value="review_diagnosis"' + (_recycleFilter.task_type==='review_diagnosis'?' selected':'') + '>' + t('复盘诊断') + '</option>' +
     '</select>',
-    '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" onclick="_recycleFilter={keyword:\'\',task_type:\'\',page:1,pageSize:20,total:0};_renderRecycleBinList()">' + t('重置') + '</button>'
+    '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" ' + gwAction('recycle.resetFilter') + '>' + t('重置') + '</button>'
   ];
   var html = gwToolbar({ filters: _rbFilters, count: _recycleFilter.total });
 
@@ -81,10 +81,10 @@ async function _renderRecycleBinList() {
         '<td>' + escapeHtml(t.creator_name || '') + '</td>' +
         '<td class="mono-num text-xs">' + formatDate(t.archived_at || t.updated_at) + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn btn-outline btn-sm" onclick="restoreArchivedTask(' + t.id + ',\'' + gwOnArg(t.task_code) + '\')">' + window.t('恢复') + '</button> ' +
-          '<button class="btn btn-outline btn-sm" onclick="viewTaskDetail(' + t.id + ')" style="margin-left:4px">' + window.t('详情') + '</button> ' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('recycle.restore', t.id, t.task_code) + '>' + window.t('恢复') + '</button> ' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('recycle.viewDetail', t.id) + ' style="margin-left:4px">' + window.t('详情') + '</button> ' +
           '<button class="btn btn-danger btn-sm" style="margin-left:4px" ' +
-            'onclick="confirmDeleteTask(' + t.id + ',\'' + gwOnArg(t.task_code) + '\',\'' + gwOnArg(t.task_name) + '\')">' + window.t('删除') + '</button>' +
+            gwAction('recycle.confirmDelete', t.id, t.task_code, t.task_name) + '>' + window.t('删除') + '</button>' +
         '</td></tr>';
     });
     html += '</tbody></table>';
@@ -92,9 +92,9 @@ async function _renderRecycleBinList() {
     var totalPages = Math.max(1, Math.ceil(_recycleFilter.total / _recycleFilter.pageSize));
     html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
       '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页', { p: _recycleFilter.page, n: totalPages }) + '</span>' +
-      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_recycleFilter.page <= 1 ? 'disabled' : 'onclick="_recycleFilter.page--;_renderRecycleBinList()"') + '>' + t('上一页') + '</button>' +
-      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_recycleFilter.page >= totalPages ? 'disabled' : 'onclick="_recycleFilter.page++;_renderRecycleBinList()"') + '>' + t('下一页') + '</button>' +
-      '<select class="gw-select" style="width:96px;height:34px;font-size:calc(11px * var(--font-scale))" onchange="_recycleFilter.pageSize=parseInt(this.value);_recycleFilter._pageSizeManual=true;_recycleFilter.page=1;_renderRecycleBinList()">' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_recycleFilter.page <= 1 ? 'disabled' : gwAction('recycle.pagePrev')) + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_recycleFilter.page >= totalPages ? 'disabled' : gwAction('recycle.pageNext')) + '>' + t('下一页') + '</button>' +
+      '<select class="gw-select" style="width:96px;height:34px;font-size:calc(11px * var(--font-scale))" ' + gwAction.on('change', 'recycle.pageSizeChange') + '>' +
         [10, 20, 50].map(function(n) { return '<option value="' + n + '"' + (_recycleFilter.pageSize===n?' selected':'') + '>' + t('{n} 条/页', { n: n }) + '</option>'; }).join('') +
       '</select>' +
     '</div>';
@@ -118,3 +118,37 @@ window['applyPageState_page-recycle-bin'] = function(s) {
   if (s.pageSize) _recycleFilter.pageSize = s.pageSize;
   _renderRecycleBinList();
 };
+
+// 过滤栏关键词输入防抖 handler 独立成具名函数（原 oninput 内联行为原样保留：
+// 300ms 防抖 + 回填 keyword + page 归零 + 重渲染 + 光标复位）。
+function _recycleFilterKeywordInputHandler() {
+  clearTimeout(_recycleFilterTimer);
+  _recycleFilterTimer = setTimeout(function () {
+    _recycleFilter.keyword = document.getElementById('rbKw').value;
+    _recycleFilter.page = 1;
+    Promise.resolve(_renderRecycleBinList()).then(function () {
+      var e = document.getElementById('rbKw');
+      if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+    });
+  }, 300);
+}
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次）───────────────────────────────
+gwRegisterActions({
+  'recycle.filterKeywordInput': _recycleFilterKeywordInputHandler,
+  'recycle.filterTypeChange': function (el) {
+    _recycleFilter.task_type = el.value; _recycleFilter.page = 1; _renderRecycleBinList();
+  },
+  'recycle.resetFilter': function () {
+    _recycleFilter = { keyword: '', task_type: '', page: 1, pageSize: 20, total: 0 };
+    _renderRecycleBinList();
+  },
+  'recycle.restore': function (id, taskCode) { restoreArchivedTask(id, taskCode); },
+  'recycle.viewDetail': function (id) { viewTaskDetail(id); },
+  'recycle.confirmDelete': function (id, taskCode, taskName) { confirmDeleteTask(id, taskCode, taskName); },
+  'recycle.pagePrev': function () { _recycleFilter.page--; _renderRecycleBinList(); },
+  'recycle.pageNext': function () { _recycleFilter.page++; _renderRecycleBinList(); },
+  'recycle.pageSizeChange': function (el) {
+    _recycleFilter.pageSize = parseInt(el.value); _recycleFilter._pageSizeManual = true; _recycleFilter.page = 1; _renderRecycleBinList();
+  },
+});

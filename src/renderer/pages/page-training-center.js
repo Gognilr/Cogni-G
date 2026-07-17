@@ -65,8 +65,8 @@ function _trainingRenderLocked() {
           '<div style="font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-top:8px;display:flex;align-items:center;gap:4px">' + icon('alert', { size: 13, color: 'var(--warning,#f59e0b)' }) + escapeHtml(t('点击后应用将立即重启进入沙箱。')) + '</div>' +
         '</div>' +
         '<div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0">' +
-          '<button class="gw-btn primary" onclick="trainingEnterSandbox()">' + icon('flask-conical', { size: 14 }) + ' ' + escapeHtml(t('进入沙箱模式并重启')) + '</button>' +
-          '<button class="gw-btn-outline" onclick="trainingGoSandboxSettings()">' + icon('settings', { size: 14 }) + ' ' + escapeHtml(t('沙箱设置')) + '</button>' +
+          '<button class="gw-btn primary" ' + gwAction('training.enterSandbox') + '>' + icon('flask-conical', { size: 14 }) + ' ' + escapeHtml(t('进入沙箱模式并重启')) + '</button>' +
+          '<button class="gw-btn-outline" ' + gwAction('training.goSandboxSettings') + '>' + icon('settings', { size: 14 }) + ' ' + escapeHtml(t('沙箱设置')) + '</button>' +
         '</div>' +
       '</div>' +
     '</div>' +
@@ -93,10 +93,10 @@ function _trainingRenderStart(tasks) {
   });
   return '<div class="gw-card" style="padding:14px">' +
     '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
-      '<select class="gw-select" style="width:300px" onchange="_trainingTaskId=this.value">' + taskOptions + '</select>' +
-      '<input class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('学员标识')) + '" value="' + escapeHtml(_trainingTrainee) + '" onchange="_trainingTrainee=this.value">' +
-      '<button class="gw-btn primary" onclick="trainingStart()">' + icon('play', { size: 14 }) + ' ' + escapeHtml(t('开始沙盘演练')) + '</button>' +
-      '<button class="gw-btn-outline" onclick="trainingRefresh()">' + icon('refresh-cw', { size: 14 }) + ' ' + escapeHtml(t('刷新')) + '</button>' +
+      '<select class="gw-select" style="width:300px" ' + gwAction.on('change', 'training.taskSelectChange') + '>' + taskOptions + '</select>' +
+      '<input class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('学员标识')) + '" value="' + escapeHtml(_trainingTrainee) + '" ' + gwAction.on('change', 'training.traineeChange') + '>' +
+      '<button class="gw-btn primary" ' + gwAction('training.start') + '>' + icon('play', { size: 14 }) + ' ' + escapeHtml(t('开始沙盘演练')) + '</button>' +
+      '<button class="gw-btn-outline" ' + gwAction('training.refresh') + '>' + icon('refresh-cw', { size: 14 }) + ' ' + escapeHtml(t('刷新')) + '</button>' +
     '</div>' +
   '</div>';
 }
@@ -112,8 +112,8 @@ function _trainingRenderSession() {
       '<div style="font-weight:800">' + escapeHtml(scenario.task_code + ' · ' + scenario.task_name) + '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('会话')) + ' #' + escapeHtml(String(_trainingSession.id)) + ' · ' + escapeHtml(scenario.process_code || '-') + '</div>' +
     '</div>' +
-    '<button class="gw-btn-outline" onclick="trainingRunAction()">' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('刷新后果')) + '</button>' +
-    '<button class="gw-btn primary" onclick="trainingFinish()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成评分')) + '</button>' +
+    '<button class="gw-btn-outline" ' + gwAction('training.runAction') + '>' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('刷新后果')) + '</button>' +
+    '<button class="gw-btn primary" ' + gwAction('training.finish') + '>' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成评分')) + '</button>' +
   '</div>';
 
   html += '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
@@ -139,7 +139,7 @@ function _trainingRenderSession() {
           '<span class="gw-tag mono-num">' + escapeHtml(fc) + '</span>' +
         '</div>' +
         '<input type="range" min="' + escapeHtml(String(f.minValue)) + '" max="' + escapeHtml(String(f.maxValue)) + '" step="' + escapeHtml(String(f.step || 0.0001)) + '" value="' + escapeHtml(String(cur)) + '" ' +
-          'oninput="trainingSetOverride(' + _trainingJsArg(fc) + ', this.value)">' +
+          gwAction.on('input', 'training.setOverride', fc) + '>' +
         '<div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px" class="text-xs text-gray-500">' +
           '<span class="mono-num">' + escapeHtml(String(f.minValue)) + '</span>' +
           '<span class="mono-num" id="trainingVal_' + escapeHtml(fc) + '">' + escapeHtml(String(cur)) + ' ' + escapeHtml(f.unit || '') + '</span>' +
@@ -187,7 +187,7 @@ function _trainingRenderHistory() {
   rows.forEach(function(s) {
     var scenario = s.scenario || {};
     var score = s.score || {};
-    html += '<tr onclick="trainingLoadSession(' + parseInt(String(s.id), 10) + ')" style="cursor:pointer">' +
+    html += '<tr ' + gwAction('training.loadSession', parseInt(String(s.id), 10)) + ' style="cursor:pointer">' +
       '<td class="mono-num">#' + escapeHtml(String(s.id)) + '</td>' +
       '<td>' + escapeHtml((scenario.task_code || '-') + ' · ' + (scenario.task_name || '-')) + '</td>' +
       '<td>' + escapeHtml(s.trainee || '-') + '</td>' +
@@ -302,3 +302,17 @@ window.trainingLoadSession = function(id) {
   _trainingFields().forEach(function(f) { _trainingOverrides[f.fieldCode] = f.currentValue; });
   renderTrainingCenter();
 };
+
+// ── P1-4 事件委托注册（只在模块加载时执行一次）───────────────────────────────
+gwRegisterActions({
+  'training.enterSandbox': function () { trainingEnterSandbox(); },
+  'training.goSandboxSettings': function () { trainingGoSandboxSettings(); },
+  'training.taskSelectChange': function (el) { _trainingTaskId = el.value; },
+  'training.traineeChange': function (el) { _trainingTrainee = el.value; },
+  'training.start': function () { trainingStart(); },
+  'training.refresh': function () { trainingRefresh(); },
+  'training.runAction': function () { trainingRunAction(); },
+  'training.finish': function () { trainingFinish(); },
+  'training.setOverride': function (fieldCode, el) { trainingSetOverride(fieldCode, el.value); },
+  'training.loadSession': function (id) { trainingLoadSession(id); },
+});

@@ -492,6 +492,12 @@
   <script src="locales/en.js"></script>
   <script src="i18n.js"></script>
   <!-- 核心：工具函数、路由、认证、主题/字号助手 -->
+  <!-- ⚠ P1-4 时序契约：app.js 必须保持在 ui-components.js **之前**。
+       app.js 顶层 `document.addEventListener('click', closeTaskMenu)` 与 ui-components.js
+       的 gwAction 委托分发器挂在 document 同一冒泡阶段，按注册顺序触发。若把 ui-components.js
+       提前，分发器会先于 closeTaskMenu 跑 → task-center 的「…」菜单开了立刻被关（永远打不开）；
+       toggleTaskMenu 里的 stopPropagation 拦不住同节点监听器。app.js 的委托注册因此走
+       DOMContentLoaded（见 app.js 末尾），而非模块顶层。守卫：test/v57-p14-action-delegation.js P14-8。 -->
   <script src="app.js"></script>
   <!-- 统一线性图标系统 window.icon()（须在各 page-*.js 之前，全系统复用） -->
   <script src="pages/ui-icons.js"></script>
