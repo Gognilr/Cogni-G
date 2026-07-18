@@ -3,62 +3,27 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- R7：遗留处理器分批迁出；新增交互必须 data-action 委托。移除 script unsafe-inline 前须迁完全部页面内联 onclick，style 收敛另行评估。
-       其余可独立收紧的源全部 fail-closed：禁止插件、base 注入、表单提交、被 frame 嵌入和 worker。 -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'">
+  <!-- P1-4 收官（2026-07-18）：全渲染层内联事件处理器与内联 <script> 已 100% 迁出（data-action 委托 +
+       脚本外置），故 script-src 已摘除 'unsafe-inline'——内联 JS 一律不再被编译执行（新增交互必须 data-action）。
+       动态页面依赖走 createElement('script').src（'self'，非内联）不受影响；无 eval/new Function（未授 'unsafe-eval'）。
+       style-src 仍留 'unsafe-inline'（存量 style="" 属性众多，收敛另行评估）。其余源 fail-closed：禁插件/base 注入/表单提交/被 frame 嵌入/worker。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'">
   <title>工智策 - 离线质量预测与工艺智能决策系统</title>
   <link rel="stylesheet" href="styles.css">
-  <!-- 主题预判脚本：在 CSS 加载后、JS 初始化前同步应用主题类，消除 system 主题的冷启动闪烁 -->
-  <script>
-    (function() {
-      try {
-        // 只能用 localStorage 做同步预读（IPC 异步不可用）
-        // 注意：app_settings 存在 SQLite，这里只做最轻量的预判
-        var theme = null;
-        // Electron 渲染进程没有 localStorage 持久化问题，用它做一次性主题提示
-        try { theme = localStorage.getItem('__theme_hint'); } catch(_e) {}
-        if (theme === 'light') {
-          document.documentElement.classList.add('light-theme-pre');
-          document.body && document.body.classList.add('light-theme');
-        } else if (theme === 'system') {
-          if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-            document.documentElement.classList.add('light-theme-pre');
-            document.body && document.body.classList.add('light-theme');
-          }
-        }
-        // 若 body 尚未存在（脚本在 head 运行），用 MutationObserver 补一次
-        if (!document.body) {
-          document.addEventListener('DOMContentLoaded', function() {
-            try {
-              var t = localStorage.getItem('__theme_hint');
-              if (t === 'light' || (t === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches)) {
-                document.body.classList.add('light-theme');
-              }
-            } catch(_e) {}
-          }, { once: true });
-        }
-      } catch(_e) { /* 失败时静默降级为深色，不影响功能 */ }
-    })();
-  </script>
+  <!-- 主题预判脚本：在 CSS 加载后、JS 初始化前同步应用主题类，消除 system 主题的冷启动闪烁。
+       P1-4：已外置为 theme-preinit-head.js，仍以无 defer/async 的 <script src> 同步阻塞加载，行为不变。 -->
+  <script src="theme-preinit-head.js"></script>
 </head>
 <body>
-  <!-- 冷启动防闪：body 已存在，同步补加 light-theme 类，确保亮色在首帧前生效（head 脚本运行时 body 尚不存在） -->
-  <script>
-    (function() {
-      try {
-        var t = localStorage.getItem('__theme_hint');
-        var light = t === 'light' ||
-          (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
-        if (light) document.body.classList.add('light-theme');
-      } catch (_e) { /* 静默降级为深色 */ }
-    })();
-  </script>
+  <!-- 冷启动防闪：body 已存在，同步补加 light-theme 类，确保亮色在首帧前生效（head 脚本运行时 body 尚不存在）。
+       P1-4：已外置为 theme-preinit-body.js，仍以无 defer/async 的 <script src> 同步阻塞加载。 -->
+  <script src="theme-preinit-body.js"></script>
   <!-- H6：训练沙箱模式常驻警示横幅（默认隐藏；body.sandbox-active 时显示，覆盖全部页面，不可关闭）-->
   <div id="sandboxBanner" class="sandbox-banner">🧪 沙箱模式 — 所有改动不影响生产数据</div>
   <div id="app" class="layout-shell">
     <div class="sidebar sys-sidebar">
       <!-- 侧边栏品牌面板：点击任意区域折叠/展开 -->
-      <div class="sidebar-header brand-panel" id="brandPanel" onclick="toggleSidebar()" title="点击折叠/展开菜单">
+      <div class="sidebar-header brand-panel" id="brandPanel" data-action="idx.toggleSidebar" title="点击折叠/展开菜单">
         <div class="brand-logo-box">
           <svg class="brand-logo cogni-logo-container" id="logo-svg" viewBox="0 0 120 120" width="28" height="28" xmlns="http://www.w3.org/2000/svg" aria-label="工智策 Cogni-G" role="img" style="filter:drop-shadow(0 0 8px rgba(16,185,129,0.4))">
             <defs>
@@ -76,7 +41,7 @@
           <span class="sidebar-brand-text" data-i18n="工智策">工智策</span>
         </div>
         <!-- 精工折叠触发器：空间视窗 SVG 动效 -->
-        <button class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="折叠/展开侧边栏" onclick="event.stopPropagation();toggleSidebar()">
+        <button class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="折叠/展开侧边栏" data-action="idx.toggleSidebar">
           <svg class="collapse-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
             <!-- 外层视窗轮廓 -->
             <rect x="3" y="3" width="18" height="18" rx="2" ry="2" class="panel-box"></rect>
@@ -177,14 +142,14 @@
       </div>
       <!-- 侧边栏底部用户栏：头像 + 姓名 + 角色徽标 + 系统设置齿轮；点击用户名弹出账号 popover（未登录时隐藏） -->
       <div class="sidebar-footer sidebar-user-bar" id="sidebarUserBar" style="display:none">
-        <div class="user-bar-main" id="userBarTrigger" onclick="toggleUserBarPopover(event)">
+        <div class="user-bar-main" id="userBarTrigger" data-action="idx.toggleUserBar">
           <div class="user-bar-avatar" id="userBarAvatar"></div>
           <div class="user-bar-info">
             <span class="user-bar-name" id="userBarName"></span>
             <span class="user-bar-role-badge" id="userBarRoleBadge"></span>
           </div>
         </div>
-        <button class="user-bar-settings-btn" id="userBarSettingsBtn" onclick="event.stopPropagation();switchPage('page-settings')" title="系统设置" data-i18n-title="系统设置">
+        <button class="user-bar-settings-btn" id="userBarSettingsBtn" data-action="idx.gotoPage" data-action-args='["page-settings"]' title="系统设置" data-i18n-title="系统设置">
           <svg class="nav-icon" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>
         </button>
         <div class="user-bar-popover" id="userBarPopover" style="display:none"></div>
@@ -203,17 +168,17 @@
         <div class="topbar-spacer"></div>
         <div class="topbar-quick-actions">
           <!-- B1：分析发现汇聚徽标——计数为任务派生静态快照（非实时），点击进汇聚中心。常驻可见保证 0 时仍可达。 -->
-          <button id="attnBadge" class="attn-badge" onclick="openAttentionPopup(event)" title="分析发现待办" data-i18n-title="分析发现待办">
+          <button id="attnBadge" class="attn-badge" data-action="idx.openAttention" title="分析发现待办" data-i18n-title="分析发现待办">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
             <span id="attnBadgeCount" class="attn-badge-count">0</span>
           </button>
-          <div id="mqIndicator" class="mq-indicator" style="display:none" onclick="showQueueStatus()" title="点击查看队列详情">
+          <div id="mqIndicator" class="mq-indicator" style="display:none" data-action="idx.showQueueStatus" title="点击查看队列详情">
             <span class="mq-spinner"></span>
             <span id="mqIndicatorText">队列</span>
           </div>
           <!-- #3 顶栏切换器工业化：三按钮合并为「显示」下拉菜单 -->
           <div style="position:relative">
-            <button class="topbar-icon-btn" id="btnDisplayMenu" onclick="toggleDisplayMenu(event)" title="显示偏好">
+            <button class="topbar-icon-btn" id="btnDisplayMenu" data-action="idx.toggleDisplayMenu" title="显示偏好">
               <svg width="15" height="14" viewBox="0 0 15 14" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <line x1="1" y1="2.5" x2="14" y2="2.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
                 <circle cx="5" cy="2.5" r="1.7" fill="var(--bg-secondary,#1e2430)" stroke="currentColor" stroke-width="1.4"/>
@@ -230,13 +195,13 @@
         <!-- 窗口控制按钮（从侧边栏移至顶栏最右侧） -->
         <div class="topbar-window-controls">
           <!-- SVG 图标：不依赖字体渲染，三个按钮视觉重量统一 -->
-          <button class="topbar-wc-btn wc-min" onclick="window.api.window.minimize()" title="最小化">
+          <button class="topbar-wc-btn wc-min" data-action="idx.winMinimize" title="最小化">
             <svg width="12" height="2" viewBox="0 0 12 2" style="overflow:visible"><line x1="0" y1="1" x2="12" y2="1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
-          <button class="topbar-wc-btn wc-max" id="btnMaxRestore" onclick="window.api.window.maximize()" title="最大化/还原">
+          <button class="topbar-wc-btn wc-max" id="btnMaxRestore" data-action="idx.winMaximize" title="最大化/还原">
             <svg width="12" height="12" viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10" rx="0.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
           </button>
-          <button class="topbar-wc-btn close" onclick="window.api.window.close()" title="关闭">
+          <button class="topbar-wc-btn close" data-action="idx.winClose" title="关闭">
             <svg width="12" height="12" viewBox="0 0 12 12"><line x1="1.5" y1="1.5" x2="10.5" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><line x1="10.5" y1="1.5" x2="1.5" y2="10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
         </div>
@@ -352,7 +317,7 @@
            单机·非实时红线：均为服务/配置/许可证「就绪态」静态快照，刷新走登录/进页/既有心跳，无遥测、无活数。 -->
       <div class="status-bar">
         <!-- 运行模式（AI 路由策略）：本地优先 / 纯本地 / 纯云端 -->
-        <span id="statusMode" class="sb-item" style="cursor:pointer" onclick="switchPage('page-settings')" title="点击前往 AI 路由策略设置"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="模式: 加载中…">模式: 加载中…</span></span>
+        <span id="statusMode" class="sb-item" style="cursor:pointer" data-action="idx.gotoPage" data-action-args='["page-settings"]' title="点击前往 AI 路由策略设置"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="模式: 加载中…">模式: 加载中…</span></span>
         <span class="sb-sep"></span>
         <!-- 数据库：内嵌 SQLite WAL，单机常驻恒在线 -->
         <span class="sb-item"><i class="sb-dot sb-dot--ok"></i><span class="sb-txt" data-i18n="数据库: SQLite WAL">数据库: SQLite WAL</span></span>
@@ -365,7 +330,7 @@
         <span id="statusLocalModel" class="sb-item"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="本地模型: 检测中…">本地模型: 检测中…</span></span>
         <span id="statusPromptCount">提示词模板: 加载中…</span>
         <span class="sb-sep"></span>
-        <span id="statusLicense" style="cursor:pointer" onclick="switchPage('page-license-center')" title="点击查看许可证详情" data-i18n="未激活">未激活</span>
+        <span id="statusLicense" style="cursor:pointer" data-action="idx.gotoPage" data-action-args='["page-license-center"]' title="点击查看许可证详情" data-i18n="未激活">未激活</span>
         <span id="statusVersion">V1.1.5.6（5.6）</span>
       </div>
     </div>
@@ -390,12 +355,10 @@
       <!-- 登录表单（多用户模式） -->
       <div id="authLoginForm">
         <input type="text" class="auth-input" id="authUsername" placeholder="用户名" data-i18n-ph="用户名" autocomplete="username"
-          style="margin-bottom:10px" onkeydown="if(event.key==='Enter')document.getElementById('authPassword').focus()">
+          style="margin-bottom:10px">
         <div style="position:relative">
-          <input type="password" class="auth-input" id="authPassword" placeholder="密码" data-i18n-ph="密码" autocomplete="current-password"
-            oninput="this.value=this.value.replace(/[^\x20-\x7E]/g,'')"
-            onkeydown="if(event.key==='Enter')submitAuth()">
-          <span class="auth-toggle-pwd" onclick="toggleAuthPassword()" title="显示密码">👁️</span>
+          <input type="password" class="auth-input" id="authPassword" placeholder="密码" data-i18n-ph="密码" autocomplete="current-password">
+          <span class="auth-toggle-pwd" data-action="idx.toggleAuthPassword" title="显示密码">👁️</span>
         </div>
       </div>
       <!-- 初始化表单（首次安装，无用户时显示） -->
@@ -406,23 +369,23 @@
           style="margin-bottom:10px" autocomplete="username">
         <div style="position:relative;margin-bottom:10px">
           <input type="password" class="auth-input" id="initPassword" placeholder="密码（至少8位，含大小写+数字）" data-i18n-ph="密码（至少8位，含大小写+数字）"
-            autocomplete="new-password" oninput="this.value=this.value.replace(/[^\x20-\x7E]/g,'')" style="padding-right:36px">
-          <span class="auth-toggle-pwd" onclick="togglePwdVisibility('initPassword')" title="显示密码">👁</span>
+            autocomplete="new-password" style="padding-right:36px">
+          <span class="auth-toggle-pwd" data-action="idx.togglePwd" data-action-args='["initPassword"]' title="显示密码">👁</span>
         </div>
         <div style="position:relative">
           <input type="password" class="auth-input" id="initPasswordConfirm" placeholder="确认密码" data-i18n-ph="确认密码"
-            autocomplete="new-password" oninput="this.value=this.value.replace(/[^\x20-\x7E]/g,'')" onkeydown="if(event.key==='Enter')submitAuth()" style="padding-right:36px">
-          <span class="auth-toggle-pwd" onclick="togglePwdVisibility('initPasswordConfirm')" title="显示密码">👁</span>
+            autocomplete="new-password" style="padding-right:36px">
+          <span class="auth-toggle-pwd" data-action="idx.togglePwd" data-action-args='["initPasswordConfirm"]' title="显示密码">👁</span>
         </div>
       </div>
       <p id="authError" style="color:var(--danger);font-size:11px;margin-top:8px;display:none"></p>
       <div style="margin-top:10px">
-        <button class="btn btn-primary" id="authSubmitBtn" onclick="submitAuth()" style="width:100%">登录</button>
+        <button class="btn btn-primary" id="authSubmitBtn" data-action="idx.submitAuth" style="width:100%">登录</button>
       </div>
       <div style="margin-top:12px;text-align:center;display:flex;align-items:center;justify-content:center;gap:10px">
-        <button onclick="window.api.window.close()" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:4px 8px;border-radius:4px;transition:color 0.15s" onmouseover="this.style.color='var(--text-secondary)'" onmouseout="this.style.color='var(--text-muted)'" data-i18n="退出程序">退出程序</button>
+        <button class="auth-mini-btn auth-mini-btn--exit" data-action="idx.winClose" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:4px 8px;border-radius:4px;transition:color 0.15s" data-i18n="退出程序">退出程序</button>
         <span style="color:var(--border);font-size:11px">|</span>
-        <button onclick="setLang(getLang()==='en'?'zh':'en')" title="语言 / Language" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:4px 8px;border-radius:4px;transition:color 0.15s" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--text-muted)'">中文 / English</button>
+        <button class="auth-mini-btn auth-mini-btn--lang" data-action="idx.toggleLang" title="语言 / Language" style="background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:4px 8px;border-radius:4px;transition:color 0.15s">中文 / English</button>
       </div>
     </div>
   </div>
@@ -502,6 +465,8 @@
   <!-- 统一线性图标系统 window.icon()（须在各 page-*.js 之前，全系统复用） -->
   <script src="pages/ui-icons.js"></script>
   <script src="pages/ui-components.js"></script>
+  <!-- P1-4：index.html 静态外壳（侧栏/顶栏/状态栏/登录框）的 data-action 注册（须在 ui-components.js 之后） -->
+  <script src="pages/index-actions.js"></script>
   <!-- V5.3 W3：表达式自由文本语法糖 tokenizer/parser（纯函数、无 eval，供 page-rules-center.js 用） -->
   <script src="pages/expr-free-text-parser.js"></script>
   <!-- U1：首启向导（登录成功后按需自动弹出，亦供设置页/空状态手动重开） -->

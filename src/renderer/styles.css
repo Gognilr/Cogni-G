@@ -1604,6 +1604,10 @@ tr:hover td { background: var(--bg-hover); }
 
 .auth-toggle-pwd:hover { opacity: 1; }
 
+/* P1-4：登录页底部「退出程序 / 中文·English」小按钮悬停变色（原内联 onmouseover/onmouseout 迁出） */
+.auth-mini-btn--exit:hover { color: var(--text-secondary) !important; }
+.auth-mini-btn--lang:hover { color: var(--accent) !important; }
+
 .btn-lock {
   padding: 4px 12px;
   font-size: calc(12px * var(--font-scale));

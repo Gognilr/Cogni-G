@@ -118,6 +118,15 @@ if (regressions.length > 0) {
   process.exit(1);
 }
 
+// P1-4 收官（2026-07-18）：全渲染层内联事件处理器与内联 <script> 已 100% 清零，index.html 的 CSP
+// script-src 'unsafe-inline' 已摘除。此后**硬断言零容忍**——比"只降不升"更强：即便有人误把非零
+// 基线 --update 回去，这里也直接拦死。新增交互一律 data-action 委托、脚本一律外置 <script src>。
+if (total !== 0 || inlineScripts !== 0) {
+  console.error('✗ P1-4 已收官：渲染层不允许任何内联事件处理器或内联 <script>（当前 ' + total + ' 处处理器 / ' + inlineScripts + ' 个内联 script）。');
+  console.error('  script-src 已无 \'unsafe-inline\'，内联 JS 不再被执行。交互用 gwAction/gwRegisterActions 委托，脚本用 <script src> 外置。');
+  process.exit(1);
+}
+
 const shrunk = Object.entries(base).filter(([rel, n]) => (counts[rel] || 0) < n);
 if (shrunk.length > 0) {
   console.log(`  ℹ ${shrunk.length} 个文件已低于基线，迁移完成后请 --update 收紧基线：`);
