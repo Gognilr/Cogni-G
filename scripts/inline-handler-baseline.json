@@ -1,6 +1,6 @@
 {
   "description": "渲染层内联事件处理器按文件基线，只降不升。迁移一批后用 --update 重写。清零后即可摘 CSP script-src unsafe-inline。",
-  "total": 434,
+  "total": 255,
   "inline_scripts": 2,
   "counts": {
     "src/renderer/index.html": 28,
@@ -8,7 +8,6 @@
     "src/renderer/pages/page-dashboard.js": 22,
     "src/renderer/pages/page-doe-center.js": 20,
     "src/renderer/pages/page-feedback-center.js": 29,
-    "src/renderer/pages/page-process-graph.js": 179,
     "src/renderer/pages/page-task-data-editor.js": 147,
     "src/renderer/pages/ui-components.js": 2
   }

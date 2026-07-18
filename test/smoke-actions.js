@@ -37,11 +37,11 @@ module.exports = {
     {
       desc: '字典管理抽屉 开/关（含物性关联式 Tab）',
       steps: [
-        { click: '[onclick*="pgToggleDictDrawer"]' },
+        { click: '[data-action="pg.toggleDictDrawer"]' },
         { wait: 800 },
-        { click: '[onclick*="_pgDictSwitchTab(\'propCorr\')"]' },
+        { click: '[data-action="pg.dictSwitchTab"][data-action-args=\'["propCorr"]\']' },
         { wait: 600 },
-        { click: '[onclick*="pgToggleDictDrawer"]' },
+        { click: '[data-action="pg.toggleDictDrawer"]' },
         { wait: 300 },
       ],
     },
@@ -67,7 +67,7 @@ module.exports = {
       steps: [
         { wait: 300 },
         // showOcrPickModal 按钮仅在编辑器内有任务时可见，无任务则不存在，静默跳过
-        { clickIf: '[onclick*="showOcrPickModal"]' },
+        { clickIf: '[data-action="tde.showOcrPickModal"]' },
         { wait: 200 },
         { closeModal: true },
       ],
@@ -77,7 +77,7 @@ module.exports = {
       desc: 'P0-B5 LLM 文本抽取 Modal 开/关',
       steps: [
         { wait: 200 },
-        { clickIf: '[onclick*="showLlmExtractModal"]' },
+        { clickIf: '[data-action="tde.showLlmExtractModal"]' },
         { wait: 200 },
         { closeModal: true },
       ],

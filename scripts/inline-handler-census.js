@@ -34,7 +34,10 @@ const UPDATE = process.argv.includes('--update');
 //   ① `el.onchange = fn` —— 对元素的 **JS 属性赋值**，是函数对象不是字符串，CSP 不管；
 //      故用 (?<![.\w$]) 排除前面是 `.` 或标识符的情况。
 //   ② 注释里的示例（如文档中的 `onclick="fn()"`）—— 扫描前统一剥注释。
-const RE_INLINE_HANDLER = /(?<![.\w$])\bon(?:click|change|input|submit|keyup|keydown|keypress|blur|focus|dblclick|mouseover|mouseout|mouseenter|mouseleave|contextmenu|load|error|scroll|wheel|paste|cut|copy|drag|dragstart|dragover|drop)\s*=/gi;
+// 拖放事件名必须**全数列全**：`drag` 单独作分支时，`ondragleave=`/`ondragend=` 会因 `drag` 后接
+// 非 `=` 字符而失配，且清单里此前没有它们的独立分支 → 静默漏计（P1-4 process-graph 迁移时暴露：
+// 画布 ondragleave、stencil ondragend 未被计入，真数 182 被少报为 179）。同理补齐 mousedown/up/move。
+const RE_INLINE_HANDLER = /(?<![.\w$])\bon(?:click|change|input|submit|keyup|keydown|keypress|blur|focus|dblclick|mouseover|mouseout|mouseenter|mouseleave|mousedown|mouseup|mousemove|contextmenu|load|error|scroll|wheel|paste|cut|copy|dragstart|dragover|dragleave|dragend|drag|drop)\s*=/gi;
 
 /** 剥注释：块注释 + 整行行注释（含 HTML 注释），避免把文档示例计入。 */
 function stripComments(src) {

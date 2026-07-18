@@ -8953,10 +8953,13 @@ app.whenReady().then(async () => {
       assert(!auditPage.includes("onclick=\"' + fnName"), '不得拼接动态函数名');
     });
     await t('F1-3 图谱 inspector 事件参数使用原始 nodeId，HTML id 单独转义', () => {
+      // P1-4 迁移后本页改用 gwAction 事件委托（data-action，基建自带属性转义），不再需要
+      // gwOnArg 内联编码；断言改为核对 gwAction.on 调用传的是原始 nodeId 变量本身，而非
+      // 已 HTML 转义的 safeId（原 bug 正是把 safeId 误当业务参数传下去）。
       assert(graphPage.includes('function _pgInspectorAreaSelectHtml(currentVal, isEditing, nodeId)'), '区域 builder 应接收原始 nodeId');
-      assert(graphPage.includes("_pgOnAreaSelectChange(\\'' + gwOnArg(nodeId)"), '区域事件应编码原始 nodeId');
+      assert(graphPage.includes("gwAction.on('change', 'pg.onAreaSelectChange', nodeId)"), '区域事件应传原始 nodeId');
       assert(graphPage.includes('function _pgInspectorClassSelectHtml(currentClass, currentAttrsJson, isEditing, nodeId)'), '类目 builder 应接收原始 nodeId');
-      assert(!graphPage.includes('gwOnArg(safeId)'), '不得把已 HTML 转义的 safeId 再作为业务参数');
+      assert(!graphPage.includes("gwAction.on('change', 'pg.onAreaSelectChange', safeId)"), '不得把已 HTML 转义的 safeId 再作为业务参数');
     });
     await t('F1-4 design-lint 登记动态完整 handler 并纳入增量门', () => {
       assert(designLint.includes('RE_DYNAMIC_EVENT_HANDLER'), '门禁应扫描动态完整 handler');

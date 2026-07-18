@@ -101,7 +101,7 @@ function _graphNodeTag(fieldCode) {
   var meta = _editorNodeTypeMeta(node.node_type);
   var shown = node.node_code || node.display_name || '';
   var fullLabel = (node.node_code ? node.node_code + ' ' : '') + (node.display_name || '') + ' · ' + meta.label;
-  return ' <span onclick="showEditorGraphNode(' + JSON.stringify(fieldCode) + ')" ' +
+  return ' <span ' + gwAction('tde.showEditorGraphNode', fieldCode) + ' ' +
     'title="' + t('已绑定全厂工艺图谱节点：' + escapeHtml(fullLabel) + t('（点击查看上下游拓扑）')) + '" ' +
     'style="font-size:calc(9px * var(--font-scale));padding:0 6px;line-height:16px;border-radius:8px;vertical-align:middle;cursor:pointer;' +
     'background:rgba(0,180,216,0.14);color:var(--color-status-info,#00B4D8);white-space:nowrap;border:1px solid rgba(0,180,216,0.3)">' +
@@ -128,7 +128,7 @@ function _validateNumericInput(input) {
 }
 
 // 数值+单位合体输入控件：单位作为框内后缀，校验态（绿/红）由 checkInputRange 给框上色。
-// inputHtml 为已构造好的 <input>（其上的 oninput=checkInputRange 负责着色）。
+// inputHtml 为已构造好的 <input>（其 data-tde-* 委托的 input 事件经 checkInputRange 负责着色）。
 function _valueUnitBox(inputHtml, unit) {
   return '<div class="value-unit-box">' + inputHtml +
     (unit ? '<span class="vu-unit">' + escapeHtml(unit) + '</span>' : '') +
@@ -322,7 +322,7 @@ function _buildGraphBindingOverview(detail) {
   var chips = boundNodes.map(function(b) {
     var meta = _editorNodeTypeMeta(b.node.node_type);
     var shown = b.node.node_code || b.node.display_name || '';
-    return '<span onclick="showEditorGraphNode(' + JSON.stringify(b.fieldCode) + ')" ' +
+    return '<span ' + gwAction('tde.showEditorGraphNode', b.fieldCode) + ' ' +
       'title="' + t('点击查看「' + escapeHtml(b.node.display_name || '') + t('」的上下游拓扑')) + '" ' +
       'style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:12px;cursor:pointer;font-size:calc(12px * var(--font-scale));' +
       'background:rgba(0,180,216,0.12);color:var(--color-status-info,#00B4D8);border:1px solid rgba(0,180,216,0.3);white-space:nowrap">' +
@@ -335,7 +335,7 @@ function _buildGraphBindingOverview(detail) {
       '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary);display:inline-flex;align-items:center;gap:5px">' + icon('link',{size:13}) + ' ' + t('工艺图谱绑定概览') + '</span>' +
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-status-info,#00B4D8);font-weight:600">' + boundNodes.length + ' / ' + uniqueTotal + t(' 个指标已挂接全厂拓扑（') + pct + '%）</span>' +
       '<div style="flex:1"></div>' +
-      '<button class="btn btn-outline btn-sm" onclick="editorJumpToGraphNode(null)" style="white-space:nowrap;font-size:calc(12px * var(--font-scale))">' + t('打开工艺图谱 →') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.editorJumpToGraphNode') + ' style="white-space:nowrap;font-size:calc(12px * var(--font-scale))">' + t('打开工艺图谱 →') + '</button>' +
     '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap">' + chips + '</div>' +
     '<div style="margin-top:8px;font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('分析时这些节点的上下游子图将自动注入大模型上下文（{{process_graph}}）。点击任意节点查看其物流/能流连接。') + '</div>' +
@@ -363,8 +363,8 @@ function _buildCycleAssociationCard(detail) {
         (nodeLabel ? '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">@ ' + escapeHtml(nodeLabel) + '</span>' : '') +
         (parts.length ? '<span class="mono" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(parts.join(' · ')) + '</span>' : '') +
         '<div style="flex:1"></div>' +
-        '<button class="btn btn-outline btn-sm" onclick="editorOpenCycleAssocModal(' + task.id + ')" style="white-space:nowrap;font-size:calc(11px * var(--font-scale))">' + t('✎ 修改关联') + '</button>' +
-        '<button class="btn btn-outline btn-sm" onclick="editorClearCycleAssoc(' + task.id + ')" style="white-space:nowrap;font-size:calc(11px * var(--font-scale))">' + t('✕ 解除关联') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.editorOpenCycleAssocModal', task.id) + ' style="white-space:nowrap;font-size:calc(11px * var(--font-scale))">' + t('✎ 修改关联') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.editorClearCycleAssoc', task.id) + ' style="white-space:nowrap;font-size:calc(11px * var(--font-scale))">' + t('✕ 解除关联') + '</button>' +
       '</div>' +
     '</div>';
   }
@@ -372,7 +372,7 @@ function _buildCycleAssociationCard(detail) {
     return '<div id="editorCycleCard" style="margin-bottom:14px;padding:8px 16px;background:var(--bg-secondary);border:1px dashed var(--border);border-radius:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + t('当前有 {n} 个进行中操作周期，可选择关联以注入周期内时长/运行天数等上下文', { n: _editorCyclesInProgress.length }) + '</span>' +
       '<div style="flex:1"></div>' +
-      '<button class="btn btn-outline btn-sm" onclick="editorOpenCycleAssocModal(' + task.id + ')" style="white-space:nowrap;font-size:calc(11px * var(--font-scale))">' + t('+ 关联周期') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.editorOpenCycleAssocModal', task.id) + ' style="white-space:nowrap;font-size:calc(11px * var(--font-scale))">' + t('+ 关联周期') + '</button>' +
     '</div>';
   }
   return '<div id="editorCycleCard" style="display:none"></div>';
@@ -411,7 +411,7 @@ window.editorOpenCycleAssocModal = async function(taskId) {
 
   var html = '<div class="form-group">' +
       '<label class="form-label">' + t('关联周期') + '</label>' +
-      '<select class="form-select" id="editorCycleAssocSelect" onchange="editorUpdateCycleAssocHours(this)">' + options + '</select>' +
+      '<select class="form-select" id="editorCycleAssocSelect" ' + gwAction.on('change', 'tde.editorUpdateCycleAssocHours') + '>' + options + '</select>' +
     '</div>' +
     '<div class="form-group">' +
       '<label class="form-label">' + t('周期内时长 (h)') + '</label>' +
@@ -419,8 +419,8 @@ window.editorOpenCycleAssocModal = async function(taskId) {
     '</div>';
 
   var footerHtml =
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" onclick="_editorSaveCycleAssoc(' + task.id + ')">' + t('保存') + '</button>';
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" ' + gwAction('tde.editorSaveCycleAssoc', task.id) + '>' + t('保存') + '</button>';
 
   showModal(icon('clock',{size:16}) + ' ' + t('关联操作周期'), html, footerHtml);
 };
@@ -517,6 +517,8 @@ async function renderTaskDataEditor() {
     // P6-9：罕见值检测——blur 委托（capture 捕获 input 的 blur 冒泡至此）
     _scrollEl.removeEventListener('blur', window._editorSanityBlurHandler, true);
     _scrollEl.addEventListener('blur', window._editorSanityBlurHandler, true);
+    // P1-4：网格/表单多事件输入委托（input/change/keydown/blur），容器每次重建故用标志防重复挂
+    _tdeAttachGridDelegation(_scrollEl);
   }
 
   // P1：初始化 ScrollSpy（异步 microtask 后运行，确保 DOM 已稳定）
@@ -707,7 +709,7 @@ function renderEditorStepper(detail) {
   // 进度段生成（点击聚焦对应 pane；非聚焦态回退为滚动定位）
   function seg(label, pct, anchor) {
     var pctStr = pct > 0 ? pct + '%' : t('空');
-    return '<div class="ribbon-seg" onclick="editorRibbonNav(\'' + gwOnArg(anchor) + '\')" title="' + t('' + label + '：' + pct + t('% 已填写')) + '">' +
+    return '<div class="ribbon-seg" ' + gwAction('tde.editorRibbonNav', anchor) + ' title="' + t('' + label + '：' + pct + t('% 已填写')) + '">' +
       '<span class="ribbon-seg-label">' + label + '</span>' +
       '<div class="ribbon-seg-track"><div class="ribbon-seg-fill ' + fillCls(pct) + '" style="width:' + pct + '%"></div></div>' +
       '<span class="ribbon-seg-pct">' + pctStr + '</span>' +
@@ -723,7 +725,7 @@ function renderEditorStepper(detail) {
     '</div>';
   } else if (readyForReview) {
     submitSeg = '<div class="ribbon-submit">' +
-      '<button class="ribbon-submit-btn active" onclick="submitTaskForReview(' + taskId + ')" title="' + t('本任务类型所需的必填项均已录入，可提交审核') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交审核') + '</button>' +
+      '<button class="ribbon-submit-btn active" ' + gwAction('tde.submitTaskForReview', taskId) + ' title="' + t('本任务类型所需的必填项均已录入，可提交审核') + '" style="display:inline-flex;align-items:center;gap:5px">' + icon('rocket',{size:14}) + ' ' + t('提交审核') + '</button>' +
     '</div>';
   } else {
     var _missingTip = readiness.missing.length ? (t('尚缺：') + readiness.missing.join('、')) : t('数据尚未满足提交条件');
@@ -764,7 +766,7 @@ function renderEditorBanner(taskId, detail) {
         '<span class="tag ' + (taskStatusTags[detail.task.task_status] || '') + '" style="margin:0 8px">' + escapeHtml(taskStatusLabels[detail.task.task_status] || detail.task.task_status) + '</span>' +
         '<span style="color:var(--text-secondary)">' + hint + '</span>' +
       '</div>' +
-      '<button class="btn btn-outline btn-sm" onclick="switchPage(\'page-task-center\')" style="white-space:nowrap">' + t('返回任务中心 →') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.gotoTaskCenter') + ' style="white-space:nowrap">' + t('返回任务中心 →') + '</button>' +
     '</div>';
   }
   return '';
@@ -820,13 +822,13 @@ function renderEditorLayout(taskId, detail) {
       '<div id="editorRibbonInline" style="flex:1;min-width:0;display:contents">' + ribbonContent + '</div>' +
       // 右侧：操作按钮（不参与缩放）
       '<span class="ewz-expert-only" style="display:contents">' +
-        '<button class="btn btn-outline btn-sm" onclick="openImportDrawer()" style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px" title="' + t('从工艺图谱导入装置结构') + '">' + icon('maximize',{size:12}) + ' ' + t('图谱导入') + '</button>' +
-        '<button class="btn btn-outline btn-sm" onclick="exportTaskDataTemplate(' + taskId + ')" style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;justify-content:center" title="' + t('导出 Excel 模板') + '">' + icon('upload',{size:14}) + '</button>' +
-        '<button class="btn btn-outline btn-sm" onclick="importTaskDataTemplate(' + taskId + ')" style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;justify-content:center" title="' + t('从 Excel 模板导入') + '">' + icon('download',{size:14}) + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px" title="' + t('从工艺图谱导入装置结构') + '">' + icon('maximize',{size:12}) + ' ' + t('图谱导入') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.exportTaskDataTemplate', taskId) + ' style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;justify-content:center" title="' + t('导出 Excel 模板') + '">' + icon('upload',{size:14}) + '</button>' +
+        '<button class="btn btn-outline btn-sm" id="tdeImportTplBtn-' + taskId + '" ' + gwAction('tde.importTaskDataTemplate', taskId) + ' style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;justify-content:center" title="' + t('从 Excel 模板导入') + '">' + icon('download',{size:14}) + '</button>' +
       '</span>' +
-      '<button class="btn btn-outline btn-sm" id="editorSaveAllBtn" onclick="saveTaskDataEditor(' + taskId + ')" style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale))">' + t('保存') + '</button>' +
-      '<button class="btn btn-outline btn-sm" onclick="toggleEditorWizardMode()" style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale))" title="' + t('在向导模式与专家模式之间切换') + '">' + (wizard ? t('专家模式') : t('向导模式')) + '</button>' +
-      '<button class="btn btn-outline btn-sm" onclick="exitEditorFullscreen()" style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale))">' + t('← 返回') + '</button>' +
+      '<button class="btn btn-outline btn-sm" id="editorSaveAllBtn" ' + gwAction('tde.saveTaskDataEditor', taskId) + ' style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale))">' + t('保存') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.toggleEditorWizardMode') + ' style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale))" title="' + t('在向导模式与专家模式之间切换') + '">' + (wizard ? t('专家模式') : t('向导模式')) + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.exitEditorFullscreen') + ' style="white-space:nowrap;flex-shrink:0;font-size:calc(11px * var(--font-scale))">' + t('← 返回') + '</button>' +
     '</div>' +
   '</div>';
 
@@ -865,11 +867,11 @@ function renderEditorLayout(taskId, detail) {
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--success)">' + t('✓ 已导入') + '</span>' +
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + importSummary.join(' · ') + '</span>' +
       '<div style="flex:1"></div>' +
-      '<button class="btn btn-outline btn-sm" onclick="openImportDrawer()" style="font-size:calc(11px * var(--font-scale));padding:2px 10px;display:inline-flex;align-items:center;gap:4px">' + icon('maximize',{size:12}) + ' ' + t('补充/重新导入') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 10px;display:inline-flex;align-items:center;gap:4px">' + icon('maximize',{size:12}) + ' ' + t('补充/重新导入') + '</button>' +
     '</div>';
   } else {
     // 首次未导入：蓝色虚线提示块
-    html += '<div id="editorImportBar" style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:rgba(59,130,246,0.06);border:1px dashed var(--primary,#3B82F6);border-radius:8px;margin-bottom:12px;cursor:pointer" onclick="openImportDrawer()">' +
+    html += '<div id="editorImportBar" style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:rgba(59,130,246,0.06);border:1px dashed var(--primary,#3B82F6);border-radius:8px;margin-bottom:12px;cursor:pointer" ' + gwAction('tde.openImportDrawer') + '>' +
       icon('maximize',{size:20}) +
       '<div style="flex:1">' +
         '<div style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--primary,#3B82F6)">' + t('从工艺图谱导入装置结构') + '</div>' +
@@ -892,22 +894,22 @@ function renderEditorLayout(taskId, detail) {
     // 合并行：工具按钮（时序模式/只看未填）在前，字段标识图例放在其后（同一行，用户要求）
     '<div class="editor-data-toolbar">' +
       // 组① 录入辅助（帮你把数据填进来：拍照 / 文本 / 历史库）
-      '<button class="editor-tool-btn" onclick="showOcrPickModal()" title="' + t('从拍照/截图图像自动识别字段数值，候选列表供确认后批量填入') + '">' + t('拍照识别') + '</button>' +
-      '<button class="editor-tool-btn" onclick="showLlmExtractModal()" title="' + t('粘贴交接班/维修日志，AI 自动提取工况事件和数值，确认后写入系统') + '">' + t('从文本抽取') + '</button>' +
-      '<button class="editor-tool-btn" onclick="showHistorianBackfillModal()" title="' + t('从数据导入中心的历史库按锚点时刻自动回填 T-2/T-1/T₀ 三列（最近邻 ±15 分钟）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('download', { size: 13 }) + t('从历史库取时序') + '</button>' +
+      '<button class="editor-tool-btn" ' + gwAction('tde.showOcrPickModal') + ' title="' + t('从拍照/截图图像自动识别字段数值，候选列表供确认后批量填入') + '">' + t('拍照识别') + '</button>' +
+      '<button class="editor-tool-btn" ' + gwAction('tde.showLlmExtractModal') + ' title="' + t('粘贴交接班/维修日志，AI 自动提取工况事件和数值，确认后写入系统') + '">' + t('从文本抽取') + '</button>' +
+      '<button class="editor-tool-btn" ' + gwAction('tde.showHistorianBackfillModal') + ' title="' + t('从数据导入中心的历史库按锚点时刻自动回填 T-2/T-1/T₀ 三列（最近邻 ±15 分钟）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('download', { size: 13 }) + t('从历史库取时序') + '</button>' +
       '<span class="editor-tool-sep"></span>' +
       // 组② 视图开关（切换看法：时序展开 / 只看未填）
-      '<span class="ewz-expert-only" style="display:contents"><button id="temporalModeBtn" class="editor-tool-btn" onclick="toggleTemporalMode()" title="' + t('一键展开/收起全部时序历史（T-2/T-1/T₀）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('时序模式') + '</button></span>' +
+      '<span class="ewz-expert-only" style="display:contents"><button id="temporalModeBtn" class="editor-tool-btn" ' + gwAction('tde.toggleTemporalMode') + ' title="' + t('一键展开/收起全部时序历史（T-2/T-1/T₀）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('clock',{size:12}) + ' ' + t('时序模式') + '</button></span>' +
       (totalMetricCount === 0
         ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('暂无工艺字段') + '</span>'
         : unfilledCount > 0
-          ? '<button id="emptyFilterBtn" class="editor-tool-btn" onclick="toggleEmptyFilter()" title="' + t('只显示设定值和实际值均为空的行，快速找出遗漏项') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('search',{size:12}) + ' ' + t('只看未填') + '</button>' +
+          ? '<button id="emptyFilterBtn" class="editor-tool-btn" ' + gwAction('tde.toggleEmptyFilter') + ' title="' + t('只显示设定值和实际值均为空的行，快速找出遗漏项') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('search',{size:12}) + ' ' + t('只看未填') + '</button>' +
             '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + unfilledCount + ' / ' + totalMetricCount + t(' 项待填写') + '</span>'
           : '<span style="font-size:calc(11px * var(--font-scale));color:var(--success)">' + t('✓ 工艺参数已全部录入') + '</span>') +
       // 组③ 校验（填完才点：衡算检查）— 专家信息，向导模式隐藏
       '<span class="ewz-expert-only" style="display:contents">' +
         '<span class="editor-tool-sep"></span>' +
-        '<button class="editor-tool-btn" style="display:inline-flex;align-items:center;gap:4px" onclick="runTaskBalanceCheck(' + (detail.task && detail.task.id) + ', true)" title="' + t('按工艺图谱入/出边绑定的流量字段核算各节点物料平衡，残差超阈值则提示（仅警告不阻断；周期设备豁免）') + '">' + icon('scale',{size:13}) + ' ' + t('衡算检查') + '</button>' +
+        '<button class="editor-tool-btn" style="display:inline-flex;align-items:center;gap:4px" ' + gwAction('tde.runTaskBalanceCheck', (detail.task && detail.task.id)) + ' title="' + t('按工艺图谱入/出边绑定的流量字段核算各节点物料平衡，残差超阈值则提示（仅警告不阻断；周期设备豁免）') + '">' + icon('scale',{size:13}) + ' ' + t('衡算检查') + '</button>' +
       '</span>' +
       // 字段标识图例（专家信息，向导模式隐藏）
       '<span class="ewz-expert-only" style="display:contents">' +
@@ -951,7 +953,7 @@ function renderEditorLayout(taskId, detail) {
 function _renderWizardHeader() {
   var segs = _WIZARD_STEPS.map(function(s) {
     var state = s.key < _wizardStep ? 'done' : (s.key === _wizardStep ? 'active' : 'todo');
-    return '<div class="ewz-step ewz-' + state + '" onclick="editorWizardGoStep(' + s.key + ')">' +
+    return '<div class="ewz-step ewz-' + state + '" ' + gwAction('tde.editorWizardGoStep', s.key) + '>' +
       '<span class="ewz-step-no">' + (state === 'done' ? '✓' : s.key) + '</span>' +
       '<span class="ewz-step-label">' + t(s.label) + '</span>' +
     '</div>';
@@ -977,15 +979,15 @@ function _renderWizardStep3(taskId, detail) {
       t('② 分析完成后，到「分析任务中心」点开本任务即可看到红卡（拦截）/绿卡（通过）建议；') + '<br>' +
       t('③ 你只需照建议执行，并回填执行结果即可。') +
     '</div>' +
-    '<button class="btn btn-primary" style="font-size:calc(14px * var(--font-scale));padding:10px 28px" onclick="submitTaskForReview(' + taskId + ')">' + t('提交分析') + '</button>' +
+    '<button class="btn btn-primary" style="font-size:calc(14px * var(--font-scale));padding:10px 28px" ' + gwAction('tde.submitTaskForReview', taskId) + '>' + t('提交分析') + '</button>' +
   '</div>';
 }
 
 function _renderWizardFooter(taskId) {
   return '<div class="editor-wizard-foot">' +
-    '<button class="btn btn-outline" id="ewzBack" onclick="editorWizardBack()">← ' + t('上一步') + '</button>' +
+    '<button class="btn btn-outline" id="ewzBack" ' + gwAction('tde.editorWizardBack') + '>← ' + t('上一步') + '</button>' +
     '<div style="flex:1"></div>' +
-    '<button class="btn btn-primary" id="ewzNext" onclick="editorWizardNext(' + taskId + ')">' + t('下一步') + ' →</button>' +
+    '<button class="btn btn-primary" id="ewzNext" ' + gwAction('tde.editorWizardNext', taskId) + '>' + t('下一步') + ' →</button>' +
   '</div>';
 }
 
@@ -1049,7 +1051,7 @@ function _buildEditorTOC(detail) {
     var dot = warnEmpty
       ? '<span class="editor-toc-dot" title="' + t('尚未开始填写') + '"></span>'
       : '';
-    return '<div class="editor-toc-item' + (sub ? ' editor-toc-sub' : '') + '" data-anchor="' + anchor + '" onclick="editorTocNav(\'' + gwOnArg(anchor) + '\')">' +
+    return '<div class="editor-toc-item' + (sub ? ' editor-toc-sub' : '') + '" data-anchor="' + anchor + '" ' + gwAction('tde.editorTocNav', anchor) + '>' +
       '<span>' + icon + '</span>' +
       dot +
       '<span style="overflow:hidden;text-overflow:ellipsis;flex:1">' + label + '</span>' +
@@ -1160,7 +1162,7 @@ function _buildEditorAreaRail(detail) {
     else if (s.filled >= s.total) { state = 'done'; stat = s.filled + '/' + s.total + t(' 完成'); }
     else if (s.filled === 0) { state = 'todo'; stat = s.filled + '/' + s.total + t(' 未填'); }
     else { state = 'partial'; stat = s.filled + '/' + s.total + t(' 填写中'); }
-    return '<div class="ed-rail-card ed-rail-' + state + '" data-pane="' + s.key + '" onclick="editorFocusPane(\'' + gwOnArg(s.key) + '\')" title="' + escapeHtml(s.label) + '">' +
+    return '<div class="ed-rail-card ed-rail-' + state + '" data-pane="' + s.key + '" ' + gwAction('tde.editorFocusPane', s.key) + ' title="' + escapeHtml(s.label) + '">' +
       '<div class="ed-rail-label">' + escapeHtml(s.label) + (state === 'todo' ? ' <span class="ed-rail-dot"></span>' : '') + _editorRailReqBadge(s.req) + '</div>' +
       (stat ? '<div class="ed-rail-stat">' + stat + '</div>' : '<div class="ed-rail-stat ed-rail-muted">' + t('可选') + '</div>') +
     '</div>';
@@ -1486,7 +1488,7 @@ window.toggleEditorGraphView = function() {
 function _buildEditorGraphViewBar() {
   var on = !!window._editorGraphView;
   return '<div id="editorGraphViewBar" style="display:none;align-items:center;gap:8px;margin-bottom:8px">' +
-    '<button id="editorGraphViewToggle" class="btn btn-outline btn-sm" onclick="toggleEditorGraphView()" ' +
+    '<button id="editorGraphViewToggle" class="btn btn-outline btn-sm" ' + gwAction('tde.toggleEditorGraphView') + ' ' +
       'style="font-size:calc(11px * var(--font-scale));white-space:nowrap;display:inline-flex;align-items:center;gap:4px" title="' + t('在工艺图（点设备就地填）与进度轨/表格之间切换') + '">' +
       (on ? (icon('list',{size:12}) + ' ' + t('表格视图')) : (icon('maximize',{size:12}) + ' ' + t('工况图'))) + '</button>' +
     '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('点工艺图上的设备 → 跳到它的录入区') + '</span>' +
@@ -1519,7 +1521,7 @@ function _buildImportDrawer(taskId) {
       '<div style="padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;display:inline-flex;align-items:center;gap:6px">' + icon('maximize',{size:14}) + t('从工艺图谱导入') + '</span>' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + t('按节点类型自动归类到录入区') + '</span>' +
-        '<button onclick="closeImportDrawer()" style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('关闭') + '">✕</button>' +
+        '<button ' + gwAction('tde.closeImportDrawer') + ' style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('关闭') + '">✕</button>' +
       '</div>' +
       // 抽屉体（可滚动）
       '<div style="flex:1;overflow-y:auto;padding:12px 14px">' +
@@ -1527,12 +1529,12 @@ function _buildImportDrawer(taskId) {
       '</div>' +
       // 抽屉底部操作
       '<div style="padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:8px;flex-shrink:0">' +
-        '<button class="btn btn-primary" onclick="_onDrawerImport(' + taskId + ')" style="flex:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px">' + icon('download', { size: 13 }) + t('导入选中节点') + '</button>' +
-        '<button class="btn btn-outline btn-sm" onclick="selectAllGraphImportNodes(true)">' + t('全选') + '</button>' +
-        '<button class="btn btn-outline btn-sm" onclick="selectAllGraphImportNodes(false)">' + t('全不选') + '</button>' +
+        '<button class="btn btn-primary" ' + gwAction('tde.onDrawerImport', taskId) + ' style="flex:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px">' + icon('download', { size: 13 }) + t('导入选中节点') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.selectAllGraphImportNodes', true) + '>' + t('全选') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.selectAllGraphImportNodes', false) + '>' + t('全不选') + '</button>' +
       '</div>' +
     '</div>' +
-    '<div id="editorImportBackdrop" style="position:fixed;inset:0;z-index:299;background:rgba(0,0,0,0.28);opacity:0;pointer-events:none;transition:opacity 0.22s" onclick="closeImportDrawer()"></div>';
+    '<div id="editorImportBackdrop" style="position:fixed;inset:0;z-index:299;background:rgba(0,0,0,0.28);opacity:0;pointer-events:none;transition:opacity 0.22s" ' + gwAction('tde.closeImportDrawer') + '></div>';
 }
 
 window.openImportDrawer = function() {
@@ -1564,7 +1566,7 @@ window._onDrawerImport = async function(taskId) {
 function _buildSourcePanel(taskId) {
   return '' +
     // 收起时露在右缘的竖向重开标签（有来源时才显示）
-    '<div id="sourcePanelTab" onclick="openSourcePanel()" style="position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:248;' +
+    '<div id="sourcePanelTab" ' + gwAction('tde.openSourcePanel') + ' style="position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:248;' +
       'display:none;writing-mode:vertical-rl;background:var(--primary,#3B82F6);color:var(--color-legacy-fff);' +
       'padding:12px 6px;border-radius:6px 0 0 6px;cursor:pointer;font-size:calc(12px * var(--font-scale));' +
       'box-shadow:-2px 0 8px rgba(0,0,0,0.25);letter-spacing:0.1em" title="' + t('重新打开来源对照面板') + '">' + t('来源对照') + '</div>' +
@@ -1572,12 +1574,12 @@ function _buildSourcePanel(taskId) {
       '<div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600">' + t('来源对照') + '</span>' +
         '<span id="sourcePanelMeta" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + t('点识别值即填入对应字段') + '</span>' +
-        '<button onclick="closeSourcePanel()" style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('收起') + '">✕</button>' +
+        '<button ' + gwAction('tde.closeSourcePanel') + ' style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('收起') + '">✕</button>' +
       '</div>' +
       '<div id="sourcePanelBody" style="flex:1;overflow-y:auto;padding:10px 12px;font-size:calc(12px * var(--font-scale))"></div>' +
       '<div style="padding:10px 12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-shrink:0">' +
-        '<button class="btn btn-primary btn-sm" onclick="fillAllSourceItems()" style="flex:1;white-space:nowrap">' + t('全部填入') + '</button>' +
-        '<button class="btn btn-outline btn-sm" onclick="showOcrPickModal()" style="white-space:nowrap" title="' + t('再拍一张/换一张图') + '">' + t('重新识别') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('tde.fillAllSourceItems') + ' style="flex:1;white-space:nowrap">' + t('全部填入') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.showOcrPickModal') + ' style="white-space:nowrap" title="' + t('再拍一张/换一张图') + '">' + t('重新识别') + '</button>' +
       '</div>' +
     '</div>';
 }
@@ -1632,7 +1634,7 @@ function _renderSourcePanelBody() {
     var confPct = (it.confidence != null) ? Math.round(it.confidence * 100) + '%' : '';
     var confColor = it.low_confidence ? 'var(--warning)' : 'var(--text-muted)';
     var doneCls = it.filled ? ' source-item-done' : '';
-    var valChip = '<button class="source-val-chip" onclick="fillSourceItem(' + i + ')" title="' + t('点击填入对应字段') + '">' +
+    var valChip = '<button class="source-val-chip" ' + gwAction('tde.fillSourceItem', i) + ' title="' + t('点击填入对应字段') + '">' +
       escapeHtml(String(it.value)) + (it.unit ? ' <span style="color:var(--text-muted);font-size:0.85em">' + escapeHtml(it.unit) + '</span>' : '') +
       '</button>';
     return '<div class="source-item' + doneCls + '" id="sourceItem_' + i + '">' +
@@ -1761,7 +1763,7 @@ function renderEditorDataContent(detail) {
   // 原料条件（pane：单区聚焦容器，data-pane 与顶部进度轨「原料条件」卡片对应）
   html += '<div class="editor-pane" data-pane="raw">';
   html += '<div id="editorRawMaterials" class="five-part-card editor-section-card"><div class="five-part-header"><span>' + t('原料条件') + '</span>' +
-    ((detail.raw_materials || []).length > 0 ? '<button class="btn btn-outline btn-sm" style="float:right" onclick="clearTaskSection(' + _taskId + ',\'raw\')">' + t('删除') + '</button>' : '') +
+    ((detail.raw_materials || []).length > 0 ? '<button class="btn btn-outline btn-sm" style="float:right" ' + gwAction('tde.clearTaskSection', _taskId, 'raw') + '>' + t('删除') + '</button>' : '') +
     '</div><div class="five-part-body">';
   if (taskType === 'raw_material_reverse') {
     html += '<div style="margin-bottom:8px;padding:8px 12px;background:var(--bg-secondary);border-left:3px solid var(--accent);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
@@ -1785,7 +1787,7 @@ function renderEditorDataContent(detail) {
     html += renderEditorDeviceAreas(detail, taskType);
     if (!(detail.device_areas || []).length) {
       html += '<div class="editor-pane" data-pane="device"><div class="section-title" style="margin-top:8px;font-size:calc(14px * var(--font-scale));font-weight:600">' + t('装置区域与工艺数据') + '</div>' +
-        '<div style="margin-top:8px"><button class="btn btn-outline btn-sm" onclick="openImportDrawer()" style="display:inline-flex;align-items:center;gap:4px">' + icon('maximize',{size:12}) + ' ' + t('打开图谱导入面板') + '</button></div></div>';
+        '<div style="margin-top:8px"><button class="btn btn-outline btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('maximize',{size:12}) + ' ' + t('打开图谱导入面板') + '</button></div></div>';
     }
   } else {
     html += '<div id="editorDeviceAreas" style="display:none"></div>';
@@ -1798,7 +1800,7 @@ function renderEditorDataContent(detail) {
   if (taskType !== 'raw_material_reverse' && taskType !== 'process_reverse') {
     html += '<div class="editor-pane" data-pane="stage">';
     html += '<div id="editorStageResults" class="five-part-card editor-section-card"><div class="five-part-header"><span>' + t('中间产物结果') + '</span>' +
-      ((detail.stage_result_values || []).length > 0 ? '<button class="btn btn-outline btn-sm" style="float:right" onclick="clearTaskSection(' + _taskId + ',\'stage\')">' + t('删除') + '</button>' : '') +
+      ((detail.stage_result_values || []).length > 0 ? '<button class="btn btn-outline btn-sm" style="float:right" ' + gwAction('tde.clearTaskSection', _taskId, 'stage') + '>' + t('删除') + '</button>' : '') +
       '</div><div class="five-part-body">';
     html += '<div class="editor-section-body">' + renderEditorStageResults(detail, taskType) + '</div>';
     html += '</div></div>';
@@ -1808,7 +1810,7 @@ function renderEditorDataContent(detail) {
   // 产品质量（pane）
   html += '<div class="editor-pane" data-pane="product">';
   html += '<div id="editorProductResults" class="five-part-card editor-section-card"><div class="five-part-header"><span>' + t('产品质量结果') + '</span>' +
-    ((detail.product_result_values || []).length > 0 ? '<button class="btn btn-outline btn-sm" style="float:right" onclick="clearTaskSection(' + _taskId + ',\'product\')">' + t('删除') + '</button>' : '') +
+    ((detail.product_result_values || []).length > 0 ? '<button class="btn btn-outline btn-sm" style="float:right" ' + gwAction('tde.clearTaskSection', _taskId, 'product') + '>' + t('删除') + '</button>' : '') +
     '</div><div class="five-part-body">';
   html += '<div class="editor-section-body">' + renderEditorProductResults(detail, taskType) + '</div>';
   html += '</div></div>'; // end five-part-body, editor-section-card
@@ -1822,14 +1824,14 @@ function renderEditorDataContent(detail) {
   html += '<div id="editorEvents" style="border:1px solid var(--border);border-top:none;border-radius:0 0 var(--radius) var(--radius);padding:8px 12px;margin-bottom:12px"><div style="padding:8px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + t('加载中…') + '</div></div>';
 
   // 数据可信度标记（异步加载，默认折叠；专家项，向导态隐藏标题）
-  html += '<div class="five-part-header ewz-expert-only" style="margin-top:12px;border-radius:var(--radius) var(--radius) 0 0;border:1px solid var(--border);cursor:pointer;user-select:none" onclick="toggleDataQualitySection()">' +
+  html += '<div class="five-part-header ewz-expert-only" style="margin-top:12px;border-radius:var(--radius) var(--radius) 0 0;border:1px solid var(--border);cursor:pointer;user-select:none" ' + gwAction('tde.toggleDataQualitySection') + '>' +
     '<span>' + t('数据可信度标记 ') + '<span id="dqToggleArrow" style="font-size:calc(12px * var(--font-scale))">▶</span>' +
     ' <span style="font-weight:400;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('（可选 — 标记估算值/读数不稳/缺失数据，帮助AI降低该字段权重）') + '</span></span>' +
   '</div>';
   html += '<div id="editorDataQualityWrapper" style="display:none"><div id="editorDataQuality"><div style="padding:8px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + t('加载中…') + '</div></div></div>';
 
   // ── Q2：本地专属补充资料（仅本地大模型可见，不脱敏、不外发；专家项，向导态隐藏标题）──
-  html += '<div class="five-part-header ewz-expert-only" style="margin-top:12px;border-radius:var(--radius) var(--radius) 0 0;border:1px solid var(--border);cursor:pointer;user-select:none" onclick="toggleLocalDocsSection()">' +
+  html += '<div class="five-part-header ewz-expert-only" style="margin-top:12px;border-radius:var(--radius) var(--radius) 0 0;border:1px solid var(--border);cursor:pointer;user-select:none" ' + gwAction('tde.toggleLocalDocsSection') + '>' +
     '<span>' + t('本地专属补充资料 ') + '<span id="localDocsArrow" style="font-size:calc(12px * var(--font-scale))">▶</span>' +
     ' <span style="font-weight:400;font-size:calc(12px * var(--font-scale));color:var(--primary,#10B981)">' + t('（仅本地大模型可见 · 绝不外发云端）') + '</span></span>' +
   '</div>' +
@@ -1840,8 +1842,8 @@ function renderEditorDataContent(detail) {
       '</p>' +
       // Q3：模式切换 Tab：新建笔记 / 选用知识库
       '<div style="display:flex;border-bottom:1px solid rgba(16,185,129,0.25);margin-bottom:10px;gap:0">' +
-        '<button id="ldTabNew" class="btn btn-sm" style="border-radius:4px 4px 0 0;background:rgba(16,185,129,0.15);color:var(--primary);border:none;font-size:calc(12px * var(--font-scale));padding:5px 14px;display:inline-flex;align-items:center;gap:4px" onclick="ldSwitchTab(\'new\')">' + icon('edit',{size:13}) + ' ' + t('新建笔记') + '</button>' +
-        '<button id="ldTabExist" class="btn btn-sm" style="border-radius:4px 4px 0 0;background:transparent;color:var(--text-muted);border:none;font-size:calc(12px * var(--font-scale));padding:5px 14px;display:inline-flex;align-items:center;gap:4px" onclick="ldSwitchTab(\'exist\')">' + icon('folder',{size:13}) + ' ' + t('引用知识库') + '</button>' +
+        '<button id="ldTabNew" class="btn btn-sm" style="border-radius:4px 4px 0 0;background:rgba(16,185,129,0.15);color:var(--primary);border:none;font-size:calc(12px * var(--font-scale));padding:5px 14px;display:inline-flex;align-items:center;gap:4px" ' + gwAction('tde.ldSwitchTab', 'new') + '>' + icon('edit',{size:13}) + ' ' + t('新建笔记') + '</button>' +
+        '<button id="ldTabExist" class="btn btn-sm" style="border-radius:4px 4px 0 0;background:transparent;color:var(--text-muted);border:none;font-size:calc(12px * var(--font-scale));padding:5px 14px;display:inline-flex;align-items:center;gap:4px" ' + gwAction('tde.ldSwitchTab', 'exist') + '>' + icon('folder',{size:13}) + ' ' + t('引用知识库') + '</button>' +
       '</div>' +
       // 新建笔记面板
       '<div id="ldPanelNew">' +
@@ -1858,7 +1860,7 @@ function renderEditorDataContent(detail) {
             '<option value="maintenance_log">' + t('维修日志') + '</option>' +
             '<option value="other" selected>' + t('其他补充') + '</option>' +
           '</select>' +
-          '<button class="btn btn-outline btn-sm" onclick="saveLocalDocs(' + detail.task.id + ')">' + t('保存笔记') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('tde.saveLocalDocs', detail.task.id) + '>' + t('保存笔记') + '</button>' +
         '</div>' +
       '</div>' +
       // 引用知识库面板
@@ -2129,7 +2131,7 @@ function _renderGraphImportPanel() {
     });
     var procSelectorHtml = '<div style="margin-bottom:8px;display:flex;align-items:center;gap:8px;font-size:calc(11px * var(--font-scale))">' +
       '<span style="color:var(--text-secondary);white-space:nowrap">' + t('工艺范围') + '</span>' +
-      '<select id="graphImportProcessSelect" onchange="_onGraphImportProcessChange(this.value)"' + (_graphImportProcessLocked ? ' disabled' : '') +
+      '<select id="graphImportProcessSelect" ' + gwAction.on('change', 'tde.onGraphImportProcessChange') + (_graphImportProcessLocked ? ' disabled' : '') +
         ' style="flex:1;min-width:0;padding:3px 6px;border:1px solid var(--border);border-radius:5px;background:var(--bg-secondary);color:var(--text-primary);font-size:calc(11px * var(--font-scale))">' +
         procOptions + '</select>' +
       (_graphImportProcessLocked ? '<span style="color:var(--text-muted);white-space:nowrap;display:inline-flex;align-items:center" title="' + t('本任务已绑定工艺，一个任务只能导入单一工艺的子图') + '">' + icon('lock',{size:12}) + '</span>' : '') +
@@ -2150,7 +2152,7 @@ function _renderGraphImportPanel() {
     var toggleHtml = '<div style="margin-bottom:8px;padding:6px 10px;background:var(--bg-secondary);border-radius:6px;' +
       'display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:calc(11px * var(--font-scale))">' +
       '<label style="display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none">' +
-      '<input type="checkbox" id="graphImportRelevanceToggle" checked onchange="_applyGraphImportRelevanceFilter(this.checked)">' +
+      '<input type="checkbox" id="graphImportRelevanceToggle" checked ' + gwAction.on('change', 'tde.applyGraphImportRelevanceFilter') + '>' +
       '<span>' + t('只看「') + escapeHtml(taskTypeLabel) + t('」所需节点（') + escapeHtml(relevantLabels.join('、') || t('无')) + '）</span>' +
       '</label>' +
       '<span style="opacity:.55">' + t('关闭开关可查看并勾选其他类型节点（不影响本任务，但会写入多余数据）') + '</span>' +
@@ -2175,7 +2177,7 @@ function _renderGraphImportPanel() {
       var count = item.cat ? (catCountMap[item.cat] || 0) : _graphImportNodes.length;
       var isActive = _graphImportCatFilter === item.cat;
       var disabled = !item.cat ? false : count === 0;
-      catChipsHtml += '<button onclick="_onGraphImportCatFilterChange(\'' + gwOnArg(item.cat) + '\')"' +
+      catChipsHtml += '<button ' + gwAction('tde.onGraphImportCatFilterChange', item.cat) +
         (disabled ? ' disabled' : '') +
         ' style="padding:2px 10px;border-radius:10px;border:1px solid ' +
         (isActive ? 'var(--accent)' : 'var(--border)') +
@@ -2202,7 +2204,7 @@ function _renderGraphImportPanel() {
         '<div style="padding:6px 10px;background:var(--bg-secondary);font-weight:600;font-size:calc(12px * var(--font-scale));display:flex;align-items:center;justify-content:space-between;gap:8px">' +
         '<span>' + escapeHtml(_editorAreaLabel(ac)) + '</span>' +
         '<label style="display:flex;align-items:center;gap:4px;font-weight:400;font-size:calc(11px * var(--font-scale));cursor:pointer;user-select:none;white-space:nowrap">' +
-        '<input type="checkbox" class="graph-import-area-toggle" onchange="_toggleGraphImportAreaSelection(this)"> ' + t('全选本区域') +
+        '<input type="checkbox" class="graph-import-area-toggle" ' + gwAction.on('change', 'tde.toggleGraphImportAreaSelection') + '> ' + t('全选本区域') +
         '</label>' +
         '</div>';
       Object.keys(areaMap[ac].stages).forEach(function(sc) {
@@ -2390,7 +2392,7 @@ function renderEditorEventsList(taskId, events, nodes) {
         _evtNodeSelectHtml(nodes) +
       '</div>' +
       '<div class="form-group" style="margin:0;align-self:flex-end">' +
-        '<button class="btn btn-primary btn-sm" style="height:30px" onclick="addEditorEvent(' + taskId + ')">+ ' + t('添加') + '</button>' +
+        '<button class="btn btn-primary btn-sm" style="height:30px" ' + gwAction('tde.addEditorEvent', taskId) + '>+ ' + t('添加') + '</button>' +
       '</div>' +
     '</div>' +
   '</div>';
@@ -2424,7 +2426,7 @@ function renderEditorEventsList(taskId, events, nodes) {
       '<td class="mono">' + (ev.ended_at ? escapeHtml(ev.ended_at.slice(0, 16)) : '-') + '</td>' +
       '<td><span class="tag ' + (_EVT_SEV_CLS[ev.severity] || 'tag-draft') + '">' + t(_EVT_SEV[ev.severity] || ev.severity) + '</span></td>' +
       '<td style="font-size:calc(10px * var(--font-scale))">' + (affNodes || '-') + '</td>' +
-      '<td><button class="btn btn-danger btn-xs" onclick="deleteEditorEvent(' + ev.event_id + ',' + taskId + ')">' + t('删除') + '</button></td>' +
+      '<td><button class="btn btn-danger btn-xs" ' + gwAction('tde.deleteEditorEvent', ev.event_id, taskId) + '>' + t('删除') + '</button></td>' +
     '</tr>';
   });
   table += '</tbody></table>';
@@ -2475,8 +2477,8 @@ window.addEditorEvent = async function(taskId) {
 window.deleteEditorEvent = function(eventId, taskId) {
   showModal(t('确认删除事件'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认删除该工况事件记录？此操作不可恢复。') + '</div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doDeleteEditorEvent(' + eventId + ',' + taskId + ')">' + t('确认删除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmDeleteEditorEvent', eventId, taskId) + '>' + t('确认删除') + '</button>'
   );
 };
 
@@ -2554,7 +2556,7 @@ function renderEditorDataQualityList(taskId, flags, detail) {
     '</div>' +
     '<div class="form-group" style="margin:0">' +
       '<label class="form-label" style="font-size:calc(12px * var(--font-scale))">&nbsp;</label>' +
-      '<button class="btn btn-primary btn-sm" style="height:30px" onclick="addEditorDataQualityFlag(' + taskId + ')">' + t('+ 标记') + '</button>' +
+      '<button class="btn btn-primary btn-sm" style="height:30px" ' + gwAction('tde.addEditorDataQualityFlag', taskId) + '>' + t('+ 标记') + '</button>' +
     '</div>' +
   '</div>';
 
@@ -2659,13 +2661,13 @@ function _editorSectionEmptyState(section, taskType) {
         lead + t('，当前所选装置范围未包含「') + nodeLabel + t('」节点。') + '<br>' +
         t('如需补充可从图谱导入对应节点；不补充也可直接提交。') +
       '</p>' +
-      '<button class="btn btn-outline btn-sm" onclick="openImportDrawer()" style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize', { size: 13 }) + t('图谱导入') + '</button>' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize', { size: 13 }) + t('图谱导入') + '</button>' +
     '</div>';
   }
   return '<div class="empty-state" style="padding:12px 4px">' +
     '<p style="font-size:calc(12px * var(--font-scale));margin-bottom:8px">' + t('暂无') + dataLabel + t('数据（本任务类型为必填）。') + '<br>' +
     '<span style="color:var(--text-muted)">' + t('请通过右上角图谱导入按钮选入含「') + nodeLabel + t('」的装置范围；') + '<br>' + t('若已导入装置仍为空，说明所选范围未绑定该类测点，请到工艺图谱页为节点补绑测点后重新导入。') + '</span></p>' +
-    '<button class="btn btn-outline btn-sm" onclick="openImportDrawer()" style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize', { size: 13 }) + t('打开图谱导入') + '</button>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize', { size: 13 }) + t('打开图谱导入') + '</button>' +
   '</div>';
 }
 
@@ -2684,7 +2686,7 @@ function renderEditorRawMaterials(detail, taskType) {
         '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:10px">' +
           t('约束指标项由工艺图谱「进料口 (source)」节点的绑定测点提供。请从图谱导入进料口，导入后即可逐项填写约束边界。') +
         '</p>' +
-        '<button class="btn btn-primary btn-sm" onclick="openImportDrawer()" style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize', { size: 13 }) + t('导入进料口以设定约束') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize', { size: 13 }) + t('导入进料口以设定约束') + '</button>' +
       '</div>';
       return html;
     }
@@ -2698,20 +2700,20 @@ function renderEditorRawMaterials(detail, taskType) {
       escapeHtml(rm.material_type_name) + ' <span class="msr-code">（' + escapeHtml(rm.material_type_code) + '）</span>' +
       '<span class="dmc-head-right">' +
         '<span class="dmc-head-hint" title="' + t('检验指标由工艺图谱 source 节点测点定义，在工艺图谱页维护') + '">' + t('指标由图谱定义') + '</span>' +
-        '<button class="btn btn-danger btn-xs" onclick="deleteRawMaterial(' + rm.id + ')">' + t('删除') + '</button>' +
+        '<button class="btn btn-danger btn-xs" ' + gwAction('tde.deleteRawMaterial', rm.id) + '>' + t('删除') + '</button>' +
       '</span>' +
     '</div>';
     if (rmMetrics.length > 0) {
       html += '<div class="metric-grid">';
       rmMetrics.forEach(function(m) {
-        var rmInput = '<input class="form-input form-input-sm" inputmode="decimal" value="' + escapeHtml(m.value_number !== null ? String(m.value_number) : (m.value_text || '')) + '" data-metric-id="' + m.id + '" data-field-code="' + (m.field_code || '') + '" onfocus="this.select()" oninput="checkInputRange(this);_validateNumericInput(this)" onblur="_validateNumericInput(this)" onchange="updateMetricValue(' + m.id + ',this.value)" placeholder="' + t('' + (isReverse ? '可选，填约束边界' : '') + '') + '">';
+        var rmInput = '<input class="form-input form-input-sm" inputmode="decimal" value="' + escapeHtml(m.value_number !== null ? String(m.value_number) : (m.value_text || '')) + '" data-metric-id="' + m.id + '" data-field-code="' + (m.field_code || '') + '" data-tde-in="raw" data-tde-id="' + m.id + '" data-tde-focussel="1" placeholder="' + t('' + (isReverse ? '可选，填约束边界' : '') + '') + '">';
         var _srm = fieldSafeRange(m.field_code);
         var _srmSpan = (_srm.min != null || _srm.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srm.min != null ? _srm.min : '') + '–' + (_srm.max != null ? _srm.max : '') + ']</span>' : '';
         var nameHtml = escapeHtml(m.field_name);
         var metaHtml = _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + _srmSpan +
           '<span class="mfc-meta-right">' +
-            '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' onchange="updateRawMaterialMetricExternalSend(' + m.id + ',this.checked)">' + t('外发') + '</label>' +
-            '<button class="btn btn-danger btn-xs mfc-del" onclick="deleteRawMaterialMetric(' + m.id + ')" title="' + t('移除该指标') + '">×</button>' +
+            '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateRawMaterialMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +
+            '<button class="btn btn-danger btn-xs mfc-del" ' + gwAction('tde.deleteRawMaterialMetric', m.id) + ' title="' + t('移除该指标') + '">×</button>' +
           '</span>';
         var body = '<div class="mfc-body">' + _valueUnitBox(rmInput, m.unit) + '</div>';
         var needsFill = (m.value_number == null && !m.value_text);
@@ -2741,7 +2743,7 @@ function renderEditorDeviceAreas(detail, taskType) {
     html += '<div class="editor-pane device-pane" data-pane="area_' + area.id + '">' +
       '<div id="editorArea_' + area.id + '" class="five-part-card" style="margin-bottom:8px"><div class="five-part-header">' +
       escapeHtml(_editorAreaDisplayName(area)) + ' (' + escapeHtml(area.area_code) + ')' +
-      '<button class="btn btn-outline btn-sm" style="float:right" onclick="deleteDeviceArea(' + area.id + ')">' + t('删除') + '</button>' +
+      '<button class="btn btn-outline btn-sm" style="float:right" ' + gwAction('tde.deleteDeviceArea', area.id) + '>' + t('删除') + '</button>' +
     '</div><div class="five-part-body">';
     var areaStages = stages.filter(function(s) { return s.task_device_area_id === area.id; });
     // 装置区改字段卡网格（取代矩阵宽表）——彻底消除表格 sticky thead 在分组行上叠加漂移的
@@ -2794,30 +2796,30 @@ function renderEditorDeviceAreas(detail, taskType) {
                       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:3px">' + t('T-2（最早）') + escapeHtml(m.unit ? ' ' + m.unit : '') + '</div>' +
                       '<input class="form-input form-input-sm" style="width:80px" type="number"' +
                         ' value="' + (m.value_t_minus_2 != null ? m.value_t_minus_2 : '') + '"' +
-                        ' placeholder="—" onchange="updateTemporalMetric(' + m.id + ',\'value_t_minus_2\',this.value)">' +
+                        ' placeholder="—" data-tde-in="temporal" data-tde-id="' + m.id + '" data-tde-arg="value_t_minus_2">' +
                     '</div>' +
                     '<div>' +
                       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:3px">' + t('T-1（中间）') + escapeHtml(m.unit ? ' ' + m.unit : '') + '</div>' +
                       '<input class="form-input form-input-sm" style="width:80px" type="number"' +
                         ' value="' + (m.value_t_minus_1 != null ? m.value_t_minus_1 : '') + '"' +
-                        ' placeholder="—" onchange="updateTemporalMetric(' + m.id + ',\'value_t_minus_1\',this.value)">' +
+                        ' placeholder="—" data-tde-in="temporal" data-tde-id="' + m.id + '" data-tde-arg="value_t_minus_1">' +
                     '</div>' +
                     '<div>' +
                       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:3px">' + t('T₀（当前快照）') + escapeHtml(m.unit ? ' ' + m.unit : '') + '</div>' +
                       '<input class="form-input form-input-sm" style="width:80px" type="number"' +
                         ' value="' + (m.current_value != null ? m.current_value : '') + '"' +
-                        ' placeholder="—" onchange="updateTemporalMetric(' + m.id + ',\'current_value\',this.value)">' +
+                        ' placeholder="—" data-tde-in="temporal" data-tde-id="' + m.id + '" data-tde-arg="current_value">' +
                     '</div>' +
                     '<div>' +
                       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:3px">' + t('采样间隔（分钟）') + '</div>' +
                       '<input class="form-input form-input-sm" style="width:70px" type="number" min="1" max="1440"' +
                         ' value="' + intervalVal + '"' +
-                        ' onchange="updateTemporalMetric(' + m.id + ',\'sample_interval_mins\',this.value)">' +
+                        ' data-tde-in="temporal" data-tde-id="' + m.id + '" data-tde-arg="sample_interval_mins">' +
                     '</div>' +
                     '<div style="flex:1;min-width:130px">' +
                       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-bottom:3px">' + t('操作员趋势判断') + '</div>' +
                       '<select class="form-input form-input-sm" style="width:140px"' +
-                        ' onchange="updateTemporalMetric(' + m.id + ',\'operator_trend_tag\',this.value)">' +
+                        ' data-tde-in="temporal" data-tde-id="' + m.id + '" data-tde-arg="operator_trend_tag">' +
                         trendOpts +
                       '</select>' +
                     '</div>' +
@@ -2842,7 +2844,7 @@ function renderEditorDeviceAreas(detail, taskType) {
 
             // P2 同步按钮：有设定值但无实际值时默认显示
             var showSyncBtn = (m.setpoint_value != null && m.actual_value == null);
-            var syncBtn = '<button class="metric-sync-btn" onclick="syncSetpointToActual(' + m.id + ')" title="' + t('从设定值复制到实际值') + '" style="display:' + (showSyncBtn ? 'inline-flex' : 'none') + '">↹</button>';
+            var syncBtn = '<button class="metric-sync-btn" ' + gwAction('tde.syncSetpointToActual', m.id) + ' title="' + t('从设定值复制到实际值') + '" style="display:' + (showSyncBtn ? 'inline-flex' : 'none') + '">↹</button>';
 
             // 【#B3-6】拆三段：①名称行（设备标签+字段名，恒两行高省略）②元信息行（分级徽章/图谱标签/
             // 上下限 + 右侧 单位/外发/时序）③值行。各段定高 → 同网格内卡片值框严格对齐，杜绝错行。
@@ -2852,22 +2854,22 @@ function renderEditorDeviceAreas(detail, taskType) {
                 _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + rangeSpan +
                 '<span class="mfc-meta-right">' +
                   (m.unit ? '<span class="dmc-unit">' + escapeHtml(m.unit) + '</span>' : '') +
-                  '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' onchange="updateMetricExternalSend(' + m.id + ',this.checked)">' + t('外发') + '</label>' +
-                  '<button class="dmc-temporal-btn" onclick="toggleTemporalRow(' + m.id + ')" title="' + t('展开/收起时序历史') + '" style="display:inline-flex;align-items:center;gap:2px"><span style="' + temporalDotStyle + '"></span>' + icon('clock',{size:12}) + '</button>' +
+                  '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +
+                  '<button class="dmc-temporal-btn" id="tdeTemporalBtn-' + m.id + '" ' + gwAction('tde.toggleTemporalRow', m.id) + ' title="' + t('展开/收起时序历史') + '" style="display:inline-flex;align-items:center;gap:2px"><span style="' + temporalDotStyle + '"></span>' + icon('clock',{size:12}) + '</button>' +
                 '</span>' +
               '</div>' +
               '<div class="dmc-values">' +
                 // 设定值：oninput 加 checkDeviation（变动时重算偏差）
                 '<div class="dmc-field"><span class="mfc-cap">' + t('设定值') + '</span>' +
-                  '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="setpoint" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.setpoint_value != null ? m.setpoint_value : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this);checkDeviation(this)" onchange="updateMetricNumeric(' + m.id + ',\'setpoint\',this.value)"></div>' +
+                  '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="setpoint" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.setpoint_value != null ? m.setpoint_value : '') + '" data-tde-in="metric" data-tde-id="' + m.id + '" data-tde-arg="setpoint" data-tde-focussel="1"></div>' +
                 // 实际值：加同步按钮 + checkDeviation
                 '<div class="dmc-field dmc-field-actual"><span class="mfc-cap">' + t('实际值') + '</span>' +
                   '<div class="dmc-input-wrap">' +
-                    '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="actual" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.actual_value != null ? m.actual_value : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this);checkDeviation(this)" onchange="updateMetricNumeric(' + m.id + ',\'actual\',this.value)">' +
+                    '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="actual" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.actual_value != null ? m.actual_value : '') + '" data-tde-in="metric" data-tde-id="' + m.id + '" data-tde-arg="actual" data-tde-focussel="1">' +
                     syncBtn +
                   '</div></div>' +
                 '<div class="dmc-field"><span class="mfc-cap">' + t('均值') + '</span>' +
-                  '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="average" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.average_value != null ? m.average_value : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this)" onchange="updateMetricNumeric(' + m.id + ',\'average\',this.value)"></div>' +
+                  '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="average" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.average_value != null ? m.average_value : '') + '" data-tde-in="metric" data-tde-id="' + m.id + '" data-tde-arg="average" data-tde-focussel="1"></div>' +
               '</div>' +
               // 越界提示句（默认隐藏，checkInputRange 越界时填文案并显示）
               '<div class="mfc-range-msg" id="rangeMsgRow_' + m.id + '" style="display:none"><span class="mrm-text"></span></div>' +
@@ -2892,8 +2894,8 @@ function renderEditorStageResults(detail, taskType) {
   }
   html += '<div class="metric-grid">';
   results.forEach(function(r) {
-    var sc = '<input class="form-input form-input-sm grid-input" data-col="stage-current" data-field-code="' + (r.result_code || '') + '" value="' + (r.current_value_number != null ? r.current_value_number : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this)" onchange="updateResultNumeric(' + r.id + ',\'current\',this.value)">';
-    var stg = '<input class="form-input form-input-sm grid-input" data-col="stage-target" data-field-code="' + (r.result_code || '') + '" value="' + (r.target_value_number != null ? r.target_value_number : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this)" onchange="updateResultNumeric(' + r.id + ',\'target\',this.value)">';
+    var sc = '<input class="form-input form-input-sm grid-input" data-col="stage-current" data-field-code="' + (r.result_code || '') + '" value="' + (r.current_value_number != null ? r.current_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="current" data-tde-focussel="1">';
+    var stg = '<input class="form-input form-input-sm grid-input" data-col="stage-target" data-field-code="' + (r.result_code || '') + '" value="' + (r.target_value_number != null ? r.target_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="target" data-tde-focussel="1">';
     var nameHtml = escapeHtml(r.result_name);
     var metaHtml = _fieldClsBadge(r.result_code) + _graphNodeTag(r.result_code);
     var body = '<div class="mfc-dual">' +
@@ -2922,7 +2924,7 @@ function renderEditorProductResults(detail, taskType) {
         '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:10px">' +
           t('质量指标项由工艺图谱「产品口 (sink)」节点的绑定测点提供。请从图谱导入产品口，导入后即可逐项填写目标质量值。') +
         '</p>' +
-        '<button class="btn btn-primary btn-sm" onclick="openImportDrawer()" style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize',{size:12}) + ' ' + t('导入产品口以设定目标') + '</button>' +
+        '<button class="btn btn-primary btn-sm" ' + gwAction('tde.openImportDrawer') + ' style="font-size:calc(11px * var(--font-scale));display:inline-flex;align-items:center;gap:4px">' + icon('maximize',{size:12}) + ' ' + t('导入产品口以设定目标') + '</button>' +
       '</div>';
       return html;
     }
@@ -2930,14 +2932,14 @@ function renderEditorProductResults(detail, taskType) {
   }
   html += '<div class="metric-grid">';
   products.forEach(function(p) {
-    var pc = '<input class="form-input form-input-sm grid-input" data-col="prod-current" data-field-code="' + (p.field_code || '') + '" value="' + (p.current_value_number != null ? p.current_value_number : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this)" onchange="updateProductNumeric(' + p.id + ',\'current\',this.value)">';
-    var ptg = '<input class="form-input form-input-sm grid-input" data-col="prod-target" data-field-code="' + (p.field_code || '') + '" value="' + (p.target_value_number != null ? p.target_value_number : '') + '" onfocus="this.select()" onkeydown="gridKeyNav(event,this)" oninput="checkInputRange(this)" onchange="updateProductNumeric(' + p.id + ',\'target\',this.value)">';
+    var pc = '<input class="form-input form-input-sm grid-input" data-col="prod-current" data-field-code="' + (p.field_code || '') + '" value="' + (p.current_value_number != null ? p.current_value_number : '') + '" data-tde-in="prod" data-tde-id="' + p.id + '" data-tde-arg="current" data-tde-focussel="1">';
+    var ptg = '<input class="form-input form-input-sm grid-input" data-col="prod-target" data-field-code="' + (p.field_code || '') + '" value="' + (p.target_value_number != null ? p.target_value_number : '') + '" data-tde-in="prod" data-tde-id="' + p.id + '" data-tde-arg="target" data-tde-focussel="1">';
     var _srp = fieldSafeRange(p.field_code);
     var _srpSpan = (_srp.min != null || _srp.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srp.min != null ? _srp.min : '') + '–' + (_srp.max != null ? _srp.max : '') + ']</span>' : '';
     var nameHtml = escapeHtml(p.field_name);
     var metaHtml = _fieldClsBadge(p.field_code) + _graphNodeTag(p.field_code) + _srpSpan +
       '<span class="mfc-meta-right">' +
-        '<button class="btn btn-danger btn-xs mfc-del" onclick="removeProductResultField(' + p.id + ',\'' + gwOnArg(p.field_name || p.field_code || '') + '\')" title="' + t('从本任务移除该指标（不影响工艺图谱字段绑定）') + '">×</button>' +
+        '<button class="btn btn-danger btn-xs mfc-del" ' + gwAction('tde.removeProductResultField', p.id, (p.field_name || p.field_code || '')) + ' title="' + t('从本任务移除该指标（不影响工艺图谱字段绑定）') + '">×</button>' +
       '</span>';
     var body = '<div class="mfc-dual">' +
         '<div class="mfc-field"><span class="mfc-cap">' + t('当前值') + '</span>' + _valueUnitBox(pc, p.unit) + '</div>' +
@@ -2956,8 +2958,8 @@ window.removeProductResultField = function(id, fieldName) {
   showModal(t('从本任务移除指标'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认从本任务移除指标「') + escapeHtml(fieldName) + t('」？') + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('移除后本任务不再要求填写该指标、不纳入提交。此操作仅影响当前任务实例，不会删除或解绑工艺图谱中的字段绑定。') + '</span></div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doRemoveProductResultField(' + id + ')">' + t('确认移除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmRemoveProductResultField', id) + '>' + t('确认移除') + '</button>'
   );
 };
 
@@ -3111,8 +3113,8 @@ window.addNewRawMaterial = async function(taskId) {
         '<div style="font-size:calc(14px * var(--font-scale));font-weight:600;margin-bottom:8px">' + t('原料目录为空') + '</div>' +
         '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' + t('请先在原料目录中录入原料品种，之后即可在此处选取。') + '</div>' +
       '</div>',
-      '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" onclick="closeModal();showRawMaterialCatalogManager(' + taskId + ')">' + t('管理原料目录 →') + '</button>'
+      '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('tde.closeModalThenCatalogManager', taskId) + '>' + t('管理原料目录 →') + '</button>'
     );
     return;
   }
@@ -3138,9 +3140,9 @@ window.addNewRawMaterial = async function(taskId) {
     '</div>';
 
   showModal(t('从目录选择原料'), body,
-    '<button class="btn btn-outline btn-sm" onclick="closeModal();showRawMaterialCatalogManager(' + taskId + ')" style="margin-right:auto;display:inline-flex;align-items:center;gap:4px">' + icon('settings', { size: 13 }) + t('管理目录') + '</button>' +
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" style="margin-left:8px" onclick="createNewRawMaterial(' + taskId + ')">' + t('添加所选原料') + '</button>'
+    '<button class="btn btn-outline btn-sm" ' + gwAction('tde.closeModalThenCatalogManager', taskId) + ' style="margin-right:auto;display:inline-flex;align-items:center;gap:4px">' + icon('settings', { size: 13 }) + t('管理目录') + '</button>' +
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('tde.createNewRawMaterial', taskId) + '>' + t('添加所选原料') + '</button>'
   );
 };
 
@@ -3186,8 +3188,8 @@ window.deleteRawMaterial = function(id) {
   showModal(t('确认删除原料'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认删除该条原料及其所有检验指标数据？') + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复。') + '</span></div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doDeleteRawMaterial(' + id + ')">' + t('确认删除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmDeleteRawMaterial', id) + '>' + t('确认删除') + '</button>'
   );
 };
 
@@ -3213,8 +3215,8 @@ window.deleteDeviceArea = function(id) {
   showModal(t('确认删除装置区域'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认删除该装置区域及其下所有工段、操作单元和指标数据？') + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复。') + '</span></div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doDeleteDeviceArea(' + id + ')">' + t('确认删除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmDeleteDeviceArea', id) + '>' + t('确认删除') + '</button>'
   );
 };
 
@@ -3233,8 +3235,8 @@ window.clearTaskSection = function(taskId, section) {
   showModal(t('确认删除'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认清空本任务「{label}」区的全部数据？', { label: label }) + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复，如需重新录入可从「工艺图谱」重新导入。') + '</span></div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doClearTaskSection(' + taskId + ',\'' + gwOnArg(section) + '\')">' + t('确认删除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmClearTaskSection', taskId, section) + '>' + t('确认删除') + '</button>'
   );
 };
 
@@ -3268,10 +3270,10 @@ function _renderCatalogManagerModal(catalog) {
           (item.is_active ? t('启用') : t('停用')) + '</span>' +
       '</td>' +
       '<td style="padding:4px 8px;text-align:center;display:flex;gap:4px;justify-content:center">' +
-        '<button class="btn btn-outline btn-xs" onclick="_toggleCatalogItem(' + item.id + ',' + (item.is_active ? 0 : 1) + ')">' +
+        '<button class="btn btn-outline btn-xs" ' + gwAction('tde.toggleCatalogItem', item.id, (item.is_active ? 0 : 1)) + '>' +
           (item.is_active ? t('停用') : t('启用')) + '</button>' +
         '<button class="btn btn-outline btn-xs" style="color:var(--danger);border-color:var(--danger)" ' +
-          'onclick="_deleteCatalogItem(' + item.id + ',\'' + gwOnArg(item.material_name || '') + '\')">' + t('删除') + '</button>' +
+          gwAction('tde.deleteCatalogItem', item.id, (item.material_name || '')) + '>' + t('删除') + '</button>' +
       '</td>' +
     '</tr>';
   }).join('');
@@ -3299,13 +3301,13 @@ function _renderCatalogManagerModal(catalog) {
         '<div style="flex:1;min-width:100px"><label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('分类') + '</label>' +
           '<input class="form-input" id="catNewCategory" placeholder="' + t('如 减压渣油') + '" style="margin-top:2px;font-size:calc(11px * var(--font-scale))"></div>' +
         '<div style="display:flex;align-items:flex-end">' +
-          '<button class="btn btn-outline btn-sm" onclick="_addCatalogItem()">' + t('+ 添加') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('tde.addCatalogItem') + '>' + t('+ 添加') + '</button>' +
         '</div>' +
       '</div>' +
     '</div>';
 
   showModal(t('原料目录管理'), body,
-    '<button class="btn btn-primary" onclick="closeModal();if(_catalogMgrReturnTaskId){var t=_catalogMgrReturnTaskId;_catalogMgrReturnTaskId=null;addNewRawMaterial(t);}">' + t('完成') + '</button>',
+    '<button class="btn btn-primary" ' + gwAction('tde.catalogMgrDone') + '>' + t('完成') + '</button>',
     false
   );
 }
@@ -3335,8 +3337,8 @@ window._deleteCatalogItem = function(id, name) {
   showModal(window.t('确认删除原料'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认从目录中删除 ') + '<b>' + escapeHtml(name) + '</b>？<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('已关联到任务的原料数据不受影响。') + '</span></div>',
-    '<button class="btn btn-outline" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" onclick="closeModal();_doDeleteCatalogItem(' + id + ')">' + t('确认删除') + '</button>'
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmDeleteCatalogItem', id) + '>' + t('确认删除') + '</button>'
   );
 };
 
@@ -3398,7 +3400,7 @@ window.updateTemporalMetric = async function(id, field, val) {
     }
     await window.api.process.updateMetricValue(id, payload);
     // 更新时序指示灯颜色
-    var btn = document.querySelector('button[onclick="toggleTemporalRow(' + id + ')"]');
+    var btn = document.getElementById('tdeTemporalBtn-' + id);
     if (btn) {
       var dot = btn.querySelector('span');
       if (dot) dot.style.background = 'var(--color-status-info,#3B82F6)';
@@ -3432,10 +3434,10 @@ window.showHistorianBackfillModal = function() {
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('锚点时刻 T₀') + '</label>' +
         '<input id="histBackfillT0" type="datetime-local" class="gw-input mono" value="' + nowLocal + '" style="width:200px"></div>' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + t('采样间隔（分钟）') + '</label>' +
-        '<input id="histBackfillInterval" class="gw-input mono" value="120" style="width:100px" onfocus="this.select()"></div>' +
+        '<input id="histBackfillInterval" class="gw-input mono" value="120" style="width:100px" data-tde-focussel="1"></div>' +
     '</div>',
-    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>' +
-    '<button class="gw-btn gw-btn-primary" onclick="doHistorianBackfill()">' + t('回填') + '</button>'
+    '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="gw-btn gw-btn-primary" ' + gwAction('tde.doHistorianBackfill') + '>' + t('回填') + '</button>'
   );
 };
 
@@ -3872,7 +3874,7 @@ window.importTaskDataTemplate = async function(taskId) {
   showConfirmModal(
     t('导入模板将用 Excel 中的值覆盖当前任务数据，是否继续？'),
     async function() {
-      var btn = document.querySelector('[onclick="importTaskDataTemplate(' + taskId + ')"]');
+      var btn = document.getElementById('tdeImportTplBtn-' + taskId);
       if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
       try {
         var res = await window.api.template.importTaskData(taskId);
@@ -3940,8 +3942,8 @@ window._editorSanityBlurHandler = function(e) {
           t('相邻数字换位后的值 ') + '<strong class="mono">' + escapeHtml(String(cand)) + '</strong>' + t(' 处于正常区间（历史中位数 ') + escapeHtml(medStr) + '）。<br>' +
           '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('若记录的是真实异常工况，点"确认无误"即可；本次会话不再提示。') + '</span>' +
         '</p>',
-        '<button class="btn btn-primary btn-sm" onclick="_doSanityReplace(' + cand + ')">' + t('替换为 ') + escapeHtml(String(cand)) + '</button>&nbsp;' +
-        '<button class="btn btn-outline btn-sm" onclick="_doSanityConfirm()">' + t('确认 ') + val + t(' 无误') + '</button>'
+        '<button class="btn btn-primary btn-sm" ' + gwAction('tde.doSanityReplace', cand) + '>' + t('替换为 ') + escapeHtml(String(cand)) + '</button>&nbsp;' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.doSanityConfirm') + '>' + t('确认 ') + val + t(' 无误') + '</button>'
       );
     }
   }).catch(function() {});
@@ -4022,7 +4024,7 @@ window.showOcrPickModal = async function() {
         '<code style="display:block;background:var(--surface-2);padding:8px;border-radius:4px;font-size:calc(12px*var(--font-scale))">pip install paddlepaddle paddleocr</code>' +
         (res.data.error ? '<p style="color:var(--text-muted);margin-top:8px;font-size:calc(11px*var(--font-scale))">' + t('详情：') + escapeHtml(res.data.error) + '</p>' : '') +
       '</div>',
-      '<button class="gw-btn" onclick="closeModal()">' + t('知道了') + '</button>'
+      '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('知道了') + '</button>'
     );
     return;
   }
@@ -4081,8 +4083,8 @@ function _showOcrCandidateModal(candidates) {
   window._ocrCandidates = candidates;
 
   showModal(t('OCR 识别结果 · 确认填入'), body,
-    '<button class="gw-btn btn-primary" onclick="applyOcrCandidates()">' + t('填入已勾选项') + '</button>' +
-    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>'
+    '<button class="gw-btn btn-primary" ' + gwAction('tde.applyOcrCandidates') + '>' + t('填入已勾选项') + '</button>' +
+    '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
   );
 }
 
@@ -4149,8 +4151,8 @@ window.showLlmExtractModal = function() {
 
   showModal(t('LLM 文本抽取'),
     body,
-    '<button class="gw-btn btn-primary" onclick="window._llmExtractStart(false)">' + t('开始抽取') + '</button>' +
-    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>'
+    '<button class="gw-btn btn-primary" ' + gwAction('tde.llmExtractStart') + '>' + t('开始抽取') + '</button>' +
+    '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
   );
 };
 
@@ -4205,8 +4207,8 @@ window._llmExtractStart = async function(allowCloud) {
         '<p style="color:var(--text-primary)">' + t('如果继续，') + '<strong>' + t('原始文本将被发送至云端模型') + '</strong>' + t('进行处理。') + '</p>' +
         '<p style="color:var(--warning);display:flex;align-items:center;gap:4px">' + icon('alert', { size: 14, color: 'var(--warning)' }) + t('原始文本未经脱敏，请确认文本不含敏感生产数据，或已在「模型配置中心」配置本地模型。') + '</p>' +
       '</div>',
-      '<button class="gw-btn btn-primary" onclick="window._llmExtractCloudConfirmed()">' + t('确认使用云端模型') + '</button>' +
-      '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>'
+      '<button class="gw-btn btn-primary" ' + gwAction('tde.llmExtractCloudConfirmed') + '>' + t('确认使用云端模型') + '</button>' +
+      '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
     );
     window._llmExtractPendingText = text;
     window._llmExtractPendingTaskId = taskId;
@@ -4226,7 +4228,7 @@ window._llmExtractStart = async function(allowCloud) {
                'font-family:var(--font-mono);resize:vertical">' +
         escapeHtml(data.raw_text || '') +
       '</textarea>',
-      '<button class="gw-btn" onclick="closeModal()">' + t('关闭') + '</button>'
+      '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('关闭') + '</button>'
     );
     return;
   }
@@ -4263,7 +4265,7 @@ window._llmExtractCloudConfirmed = async function() {
 
   showModal(t('LLM 文本抽取（云端）'),
     body,
-    '<button class="gw-btn" onclick="closeModal()" disabled>' + t('取消') + '</button>'
+    '<button class="gw-btn" ' + gwAction('tde.closeModal') + ' disabled>' + t('取消') + '</button>'
   );
 
   window._currentEditorTaskId = taskId;
@@ -4369,8 +4371,8 @@ function _showLlmExtractResultModal(data, taskId) {
 
   showModal(t('LLM 抽取结果 · 确认写入'),
     body,
-    '<button class="gw-btn btn-primary" onclick="window.applyLlmExtractResult()">' + t('写入系统') + '</button>' +
-    '<button class="gw-btn" onclick="closeModal()">' + t('取消') + '</button>'
+    '<button class="gw-btn btn-primary" ' + gwAction('tde.applyLlmExtractResult') + '>' + t('写入系统') + '</button>' +
+    '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
   );
 }
 
@@ -4461,3 +4463,182 @@ window.applyLlmExtractResult = async function() {
     showToast(t('已写入 ') + eventsWritten + t(' 个工况事件；') + valuesFilled + t(' 个数值已钉入右侧「来源对照」，点击即填'), 'success');
   }
 };
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * P1-4 事件委托（本页 tde.* 命名空间）
+ *
+ * 单事件元素（纯 onclick 按钮、单个 onchange 下拉/复选）→ gwAction / gwAction.on 委托。
+ * 多事件网格/表单输入（同一 <input> 上原挤 onfocus+onkeydown+oninput+onchange+onblur，
+ * 每元素只能挂一个 data-action，装不下）→ 走 addEventListener 容器委托：
+ *   · input/keydown/change 冒泡 → 挂在 #editorScrollContainer 上（每次渲染重建，用标志防重复挂）
+ *   · focus（this.select()，非冒泡）→ 全文档一个捕获监听，命中 [data-tde-focussel] 即 select()
+ *   · blur（原料输入的 _validateNumericInput，非冒泡）→ 捕获挂在 #editorScrollContainer 上
+ * 各输入携带稳定属性 data-tde-in（kind）/ data-tde-id（行 id）/ data-tde-arg（列/字段名）派发到
+ * 原全局函数；既有的 data-col/data-rid/data-field-code 供导航/粘贴/偏差逻辑读取，一律未动。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+// 网格/表单输入的 input 事件：着色 + 偏差/合法性校验（按 kind/arg 分流，等价于原 oninline）
+function _tdeGridInput(ev) {
+  var el = ev.target;
+  if (!el || !el.getAttribute) return;
+  var kind = el.getAttribute('data-tde-in');
+  if (!kind || kind === 'temporal') return;   // 时序输入原无 oninput
+  checkInputRange(el);
+  if (kind === 'metric') {
+    var arg = el.getAttribute('data-tde-arg');
+    if (arg === 'setpoint' || arg === 'actual') checkDeviation(el);   // 均值无偏差
+  } else if (kind === 'raw') {
+    _validateNumericInput(el);
+  }
+}
+
+// 网格/表单输入的 change 事件：写回对应值表（三值表函数各异，逐 kind 精确派发）
+function _tdeGridChange(ev) {
+  var el = ev.target;
+  if (!el || !el.getAttribute) return;
+  var kind = el.getAttribute('data-tde-in');
+  if (!kind) return;
+  var id = parseInt(el.getAttribute('data-tde-id'), 10);
+  var arg = el.getAttribute('data-tde-arg');
+  var v = el.value;
+  if (kind === 'raw') updateMetricValue(id, v);
+  else if (kind === 'metric') updateMetricNumeric(id, arg, v);
+  else if (kind === 'stage') updateResultNumeric(id, arg, v);
+  else if (kind === 'prod') updateProductNumeric(id, arg, v);
+  else if (kind === 'temporal') updateTemporalMetric(id, arg, v);
+}
+
+// 网格输入键盘导航（仅 .grid-input 承载；原 onkeydown="gridKeyNav(event,this)"）
+function _tdeGridKeydown(ev) {
+  var el = ev.target;
+  if (el && el.getAttribute && el.getAttribute('data-tde-in') &&
+      el.classList && el.classList.contains('grid-input')) {
+    gridKeyNav(ev, el);
+  }
+}
+
+// 原料输入失焦校验（原 onblur="_validateNumericInput(this)"；blur 不冒泡，走捕获）
+function _tdeGridBlur(ev) {
+  var el = ev.target;
+  if (el && el.getAttribute && el.getAttribute('data-tde-in') === 'raw') {
+    _validateNumericInput(el);
+  }
+}
+
+// 每次编辑器渲染后调用：把网格/表单多事件委托挂到（重建的）滚动容器上
+function _tdeAttachGridDelegation(scrollEl) {
+  if (!scrollEl || scrollEl._tdeGridDelegated) return;
+  scrollEl._tdeGridDelegated = true;
+  scrollEl.addEventListener('input', _tdeGridInput);
+  scrollEl.addEventListener('change', _tdeGridChange);
+  scrollEl.addEventListener('keydown', _tdeGridKeydown);
+  scrollEl.addEventListener('blur', _tdeGridBlur, true);   // blur 非冒泡：捕获
+}
+
+// 全文档一次性：聚焦即全选（原 onfocus="this.select()"，覆盖网格输入与回填弹窗输入）
+if (!window._tdeFocusSelBound) {
+  window._tdeFocusSelBound = true;
+  document.addEventListener('focus', function (ev) {
+    var el = ev.target;
+    if (el && el.matches && el.matches('[data-tde-focussel]') && typeof el.select === 'function') {
+      el.select();
+    }
+  }, true);
+}
+
+gwRegisterActions({
+  // ── 图谱节点标签 / 周期关联 ──
+  'tde.showEditorGraphNode':       function (fieldCode) { showEditorGraphNode(fieldCode); },
+  'tde.editorJumpToGraphNode':     function () { editorJumpToGraphNode(null); },
+  'tde.editorOpenCycleAssocModal': function (taskId) { editorOpenCycleAssocModal(taskId); },
+  'tde.editorClearCycleAssoc':     function (taskId) { editorClearCycleAssoc(taskId); },
+  'tde.editorUpdateCycleAssocHours': function (el) { editorUpdateCycleAssocHours(el); },
+  'tde.editorSaveCycleAssoc':      function (taskId) { window._editorSaveCycleAssoc(taskId); },
+  // ── 通用 ──
+  'tde.closeModal':                function () { closeModal(); },
+  'tde.gotoTaskCenter':            function () { switchPage('page-task-center'); },
+  // ── 顶栏 / 工具栏 ──
+  'tde.editorRibbonNav':           function (anchor) { editorRibbonNav(anchor); },
+  'tde.submitTaskForReview':       function (taskId) { submitTaskForReview(taskId); },
+  'tde.openImportDrawer':          function () { openImportDrawer(); },
+  'tde.exportTaskDataTemplate':    function (taskId) { exportTaskDataTemplate(taskId); },
+  'tde.importTaskDataTemplate':    function (taskId) { importTaskDataTemplate(taskId); },
+  'tde.saveTaskDataEditor':        function (taskId) { saveTaskDataEditor(taskId); },
+  'tde.toggleEditorWizardMode':    function () { toggleEditorWizardMode(); },
+  'tde.exitEditorFullscreen':      function () { exitEditorFullscreen(); },
+  'tde.showOcrPickModal':          function () { showOcrPickModal(); },
+  'tde.showLlmExtractModal':       function () { showLlmExtractModal(); },
+  'tde.showHistorianBackfillModal': function () { showHistorianBackfillModal(); },
+  'tde.toggleTemporalMode':        function () { toggleTemporalMode(); },
+  'tde.toggleEmptyFilter':         function () { toggleEmptyFilter(); },
+  'tde.runTaskBalanceCheck':       function (taskId) { runTaskBalanceCheck(taskId, true); },
+  // ── 向导 ──
+  'tde.editorWizardGoStep':        function (n) { editorWizardGoStep(n); },
+  'tde.editorWizardBack':          function () { editorWizardBack(); },
+  'tde.editorWizardNext':          function (taskId) { editorWizardNext(taskId); },
+  // ── TOC / 区聚焦 / 工况图视图 ──
+  'tde.editorTocNav':              function (anchor) { editorTocNav(anchor); },
+  'tde.editorFocusPane':           function (key) { editorFocusPane(key); },
+  'tde.toggleEditorGraphView':     function () { toggleEditorGraphView(); },
+  // ── 图谱导入抽屉 ──
+  'tde.closeImportDrawer':         function () { closeImportDrawer(); },
+  'tde.onDrawerImport':            function (taskId) { window._onDrawerImport(taskId); },
+  'tde.selectAllGraphImportNodes': function (checked) { selectAllGraphImportNodes(checked); },
+  'tde.onGraphImportProcessChange':   function (el) { window._onGraphImportProcessChange(el.value); },
+  'tde.applyGraphImportRelevanceFilter': function (el) { window._applyGraphImportRelevanceFilter(el.checked); },
+  'tde.onGraphImportCatFilterChange': function (cat) { window._onGraphImportCatFilterChange(cat); },
+  'tde.toggleGraphImportAreaSelection': function (el) { window._toggleGraphImportAreaSelection(el); },
+  // ── 来源对照面板 ──
+  'tde.openSourcePanel':           function () { window.openSourcePanel(); },
+  'tde.closeSourcePanel':          function () { closeSourcePanel(); },
+  'tde.fillAllSourceItems':        function () { fillAllSourceItems(); },
+  'tde.fillSourceItem':            function (i) { fillSourceItem(i); },
+  // ── 区删除 / 折叠区 / 本地资料 ──
+  'tde.clearTaskSection':          function (taskId, section) { clearTaskSection(taskId, section); },
+  'tde.toggleDataQualitySection':  function () { toggleDataQualitySection(); },
+  'tde.toggleLocalDocsSection':    function () { toggleLocalDocsSection(); },
+  'tde.ldSwitchTab':               function (tab) { ldSwitchTab(tab); },
+  'tde.saveLocalDocs':             function (taskId) { saveLocalDocs(taskId); },
+  // ── 工况事件 ──
+  'tde.addEditorEvent':            function (taskId) { addEditorEvent(taskId); },
+  'tde.deleteEditorEvent':         function (eventId, taskId) { deleteEditorEvent(eventId, taskId); },
+  'tde.confirmDeleteEditorEvent':  function (eventId, taskId) { closeModal(); window._doDeleteEditorEvent(eventId, taskId); },
+  'tde.addEditorDataQualityFlag':  function (taskId) { addEditorDataQualityFlag(taskId); },
+  // ── 原料 / 指标 / 设备区 ──
+  'tde.deleteRawMaterial':         function (id) { deleteRawMaterial(id); },
+  'tde.updateRawMaterialMetricExternalSend': function (id, el) { updateRawMaterialMetricExternalSend(id, el.checked); },
+  'tde.deleteRawMaterialMetric':   function (id) { deleteRawMaterialMetric(id); },
+  'tde.deleteDeviceArea':          function (id) { deleteDeviceArea(id); },
+  'tde.syncSetpointToActual':      function (id) { syncSetpointToActual(id); },
+  'tde.updateMetricExternalSend':  function (id, el) { updateMetricExternalSend(id, el.checked); },
+  'tde.toggleTemporalRow':         function (id) { toggleTemporalRow(id); },
+  // ── 产品结果 ──
+  'tde.removeProductResultField':  function (id, fieldName) { removeProductResultField(id, fieldName); },
+  'tde.confirmRemoveProductResultField': function (id) { closeModal(); window._doRemoveProductResultField(id); },
+  // ── 原料目录管理 ──
+  'tde.closeModalThenCatalogManager': function (taskId) { closeModal(); showRawMaterialCatalogManager(taskId); },
+  'tde.createNewRawMaterial':      function (taskId) { createNewRawMaterial(taskId); },
+  'tde.confirmDeleteRawMaterial':  function (id) { closeModal(); window._doDeleteRawMaterial(id); },
+  'tde.confirmDeleteDeviceArea':   function (id) { closeModal(); window._doDeleteDeviceArea(id); },
+  'tde.confirmClearTaskSection':   function (taskId, section) { closeModal(); window._doClearTaskSection(taskId, section); },
+  'tde.toggleCatalogItem':         function (id, active) { window._toggleCatalogItem(id, active); },
+  'tde.deleteCatalogItem':         function (id, name) { window._deleteCatalogItem(id, name); },
+  'tde.addCatalogItem':            function () { window._addCatalogItem(); },
+  'tde.catalogMgrDone':            function () {
+    closeModal();
+    if (_catalogMgrReturnTaskId) {
+      var rid = _catalogMgrReturnTaskId;
+      _catalogMgrReturnTaskId = null;
+      addNewRawMaterial(rid);
+    }
+  },
+  'tde.confirmDeleteCatalogItem':  function (id) { closeModal(); window._doDeleteCatalogItem(id); },
+  // ── 历史回填 / 罕见值 / OCR / LLM ──
+  'tde.doHistorianBackfill':       function () { doHistorianBackfill(); },
+  'tde.doSanityReplace':           function (cand) { window._doSanityReplace(cand); },
+  'tde.doSanityConfirm':           function () { window._doSanityConfirm(); },
+  'tde.applyOcrCandidates':        function () { applyOcrCandidates(); },
+  'tde.llmExtractStart':           function () { window._llmExtractStart(false); },
+  'tde.llmExtractCloudConfirmed':  function () { window._llmExtractCloudConfirmed(); },
+  'tde.applyLlmExtractResult':     function () { window.applyLlmExtractResult(); },
+});
