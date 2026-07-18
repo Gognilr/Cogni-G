@@ -88,7 +88,7 @@ async function renderDoeCenter() {
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
         '<div style="font-weight:700">' + escapeHtml(t('DOE 战役')) + '</div>' +
         '<span style="flex:1"></span>' +
-        (canManage ? '<button class="gw-btn primary" onclick="doeShowCampaignModal()">' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('新建')) + '</button>' : '') +
+        (canManage ? '<button class="gw-btn primary" ' + gwAction('doe.showCampaignModal') + '>' + icon('plus', { size: 14 }) + ' ' + escapeHtml(t('新建')) + '</button>' : '') +
       '</div>' +
       '<div class="flex-1 overflow-auto">' + _doeRenderCampaignList(campaigns) + '</div>' +
     '</div>' +
@@ -117,7 +117,7 @@ function _doeRenderCampaignList(campaigns) {
   if (!campaigns.length) return '<div class="p-4">' + gwEmpty({ icon: 'folder', title: t('暂无 DOE 战役') }) + '</div>';
   return campaigns.map(function(c) {
     var active = String(c.id) === String(_doeCampaignId);
-    return '<div onclick="doeSelectCampaign(' + c.id + ')" style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
+    return '<div ' + gwAction('doe.selectCampaign', c.id) + ' style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;' + (active ? 'background:var(--surface-hover)' : '') + '">' +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(c.name) + '</span>' +
         '<span class="gw-tag">' + escapeHtml(DOE_STATUS_LABEL[c.status] ? t(DOE_STATUS_LABEL[c.status]) : (c.status || '-')) + '</span>' +
@@ -134,11 +134,11 @@ function _doeRenderDetail(detail, conv, canManage) {
       '<span class="gw-tag">' + escapeHtml(detail.process_code) + '</span>' +
       '<span class="gw-tag" title="' + escapeHtml(detail.objective) + '">' + escapeHtml(detail.sense === 'minimize' ? t('最小化') : t('最大化')) + ' · ' + escapeHtml(window.gwFieldLabel(detail.objective)) + '</span>' +
       '<span style="flex:1"></span>' +
-      '<button class="gw-btn-outline" onclick="doeOpenExperimentRecords(' + detail.id + ',null)">' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('实验记录')) + '</button>' +
-      (canManage && detail.status === 'active' ? '<button class="gw-btn-outline" onclick="doeShowFactorsModal()">' + icon('sliders-horizontal', { size: 14 }) + ' ' + escapeHtml(t('因子设计')) + '</button>' +
-        '<button class="gw-btn-outline" onclick="doeCompleteCampaign()">' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成战役')) + '</button>' +
-        '<button class="gw-btn primary" onclick="doeSuggestNext()">' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
-      (canManage && detail.status === 'completed' ? '<button class="gw-btn-outline" onclick="doeReopenCampaign()">' + icon('rotate-ccw', { size: 14 }) + ' ' + escapeHtml(t('重新打开')) + '</button>' : '') +
+      '<button class="gw-btn-outline" ' + gwAction('doe.openExperimentRecords', detail.id, null) + '>' + icon('file-text', { size: 14 }) + ' ' + escapeHtml(t('实验记录')) + '</button>' +
+      (canManage && detail.status === 'active' ? '<button class="gw-btn-outline" ' + gwAction('doe.showFactorsModal') + '>' + icon('sliders-horizontal', { size: 14 }) + ' ' + escapeHtml(t('因子设计')) + '</button>' +
+        '<button class="gw-btn-outline" ' + gwAction('doe.completeCampaign') + '>' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成战役')) + '</button>' +
+        '<button class="gw-btn primary" ' + gwAction('doe.suggestNext') + '>' + icon('sparkles', { size: 14 }) + ' ' + escapeHtml(t('推荐下一轮')) + '</button>' : '') +
+      (canManage && detail.status === 'completed' ? '<button class="gw-btn-outline" ' + gwAction('doe.reopenCampaign') + '>' + icon('rotate-ccw', { size: 14 }) + ' ' + escapeHtml(t('重新打开')) + '</button>' : '') +
     '</div>' +
     '<div class="flex-1 overflow-auto p-4" style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,0.8fr);gap:12px;align-items:start">' +
       '<div style="display:flex;flex-direction:column;gap:12px">' +
@@ -179,10 +179,10 @@ function _doeRenderRuns(detail, canManage) {
         : (r.status === 'cancelled'
           ? '<div class="text-xs text-gray-500">' + escapeHtml(t('已取消')) + (r.result_note ? '：' + escapeHtml(r.result_note) : '') + '</div>'
           : '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-              '<button class="gw-btn-outline" onclick="doeShowResultModal(' + r.id + ')">' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>' +
-              (canManage ? '<button class="gw-btn-outline" onclick="doeShowCancelRunModal(' + r.id + ')">' + icon('x-circle', { size: 14 }) + ' ' + escapeHtml(t('取消该建议')) + '</button>' : '') +
+              '<button class="gw-btn-outline" ' + gwAction('doe.showResultModal', r.id) + '>' + icon('clipboard-check', { size: 14 }) + ' ' + escapeHtml(t('回录结果')) + '</button>' +
+              (canManage ? '<button class="gw-btn-outline" ' + gwAction('doe.showCancelRunModal', r.id) + '>' + icon('x-circle', { size: 14 }) + ' ' + escapeHtml(t('取消该建议')) + '</button>' : '') +
             '</div>');
-      resultText += '<div style="margin-top:6px"><button class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" onclick="doeOpenExperimentRecords(' + detail.id + ',' + r.id + ')">' + icon('file-text', { size: 12 }) + ' ' + escapeHtml(t('实验记录')) + '</button></div>';
+      resultText += '<div style="margin-top:6px"><button class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" ' + gwAction('doe.openExperimentRecords', detail.id, r.id) + '>' + icon('file-text', { size: 12 }) + ' ' + escapeHtml(t('实验记录')) + '</button></div>';
       resultText += '<div style="margin-top:6px"><button type="button" class="gw-btn-outline" style="padding:3px 8px;font-size:calc(11px * var(--font-scale))" data-doe-action="show-manifest" data-doe-run-id="' + Number(r.id) + '">' + icon('shield-check', { size: 12 }) + ' ' + escapeHtml(t('运行清单')) + '</button></div>';
       return '<tr>' +
         '<td class="mono-num">#' + escapeHtml(String(r.id)) + '</td>' +
@@ -321,8 +321,8 @@ async function doeShowCampaignModal(prefill) {
     relayNote +
   '</div>';
   showModal(t('新建 DOE 战役'), html,
-    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
-    '<button class="gw-btn primary"' + (noFields ? ' disabled' : '') + ' onclick="doeCreateCampaign()">' + escapeHtml(t('创建')) + '</button>');
+    '<button class="gw-btn-outline" ' + gwAction('doe.closeModal') + '>' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn primary"' + (noFields ? ' disabled' : '') + ' ' + gwAction('doe.createCampaign') + '>' + escapeHtml(t('创建')) + '</button>');
 }
 
 async function doeCreateCampaign() {
@@ -370,7 +370,7 @@ async function doeShowFactorsModal() {
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input type="number" step="any" class="gw-input mono-num doe-factor-low" value="' + escapeHtml(factor.low == null ? '' : factor.low) + '" placeholder="' + escapeHtml(t('下限')) + '"><input type="number" step="any" class="gw-input mono-num doe-factor-high" value="' + escapeHtml(factor.high == null ? '' : factor.high) + '" placeholder="' + escapeHtml(t('上限')) + '"></div>' +
       '<input class="gw-input doe-factor-levels" value="' + escapeHtml(levels) + '" placeholder="' + escapeHtml(t('分类水平，逗号分隔')) + '"><label class="text-xs text-gray-500"><input type="checkbox" class="doe-factor-fixed"' + (Number(factor.fixed) ? ' checked' : '') + '> ' + escapeHtml(t('冻结为固定条件（不参与候选采样）')) + '</label></div>';
   }).join('');
-  showModal(t('DOE 因子设计'), '<div style="display:grid;gap:10px"><div class="text-xs text-gray-500">' + escapeHtml(t('因子范围、分类水平和冻结状态会固化在战役中；系统仅使用未冻结的数值因子生成 GPBO/LHS 候选。')) + '</div><div class="gw-card" style="padding:10px"><b>' + escapeHtml(t('初始设计附加点')) + '</b><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px"><label class="text-xs">' + escapeHtml(t('中心点数量')) + '<input id="doeDesignCenterPoints" class="gw-input mono-num" type="number" min="0" max="10" value="' + escapeHtml(String(existingDesign.center_points || 0)) + '"></label><label class="text-xs">' + escapeHtml(t('重复次数')) + '<input id="doeDesignReplicates" class="gw-input mono-num" type="number" min="0" max="10" value="' + escapeHtml(String(existingDesign.replicates || 0)) + '"></label></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('首次随机 LHS 后追加中心点和重复点；均会获得独立随机运行顺序，并在轮次记录中标注设计角色。')) + '</div></div>' + rows + '</div>', '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button><button class="gw-btn primary" onclick="doeSaveFactors()">' + escapeHtml(t('保存因子设计')) + '</button>');
+  showModal(t('DOE 因子设计'), '<div style="display:grid;gap:10px"><div class="text-xs text-gray-500">' + escapeHtml(t('因子范围、分类水平和冻结状态会固化在战役中；系统仅使用未冻结的数值因子生成 GPBO/LHS 候选。')) + '</div><div class="gw-card" style="padding:10px"><b>' + escapeHtml(t('初始设计附加点')) + '</b><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px"><label class="text-xs">' + escapeHtml(t('中心点数量')) + '<input id="doeDesignCenterPoints" class="gw-input mono-num" type="number" min="0" max="10" value="' + escapeHtml(String(existingDesign.center_points || 0)) + '"></label><label class="text-xs">' + escapeHtml(t('重复次数')) + '<input id="doeDesignReplicates" class="gw-input mono-num" type="number" min="0" max="10" value="' + escapeHtml(String(existingDesign.replicates || 0)) + '"></label></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('首次随机 LHS 后追加中心点和重复点；均会获得独立随机运行顺序，并在轮次记录中标注设计角色。')) + '</div></div>' + rows + '</div>', '<button class="gw-btn-outline" ' + gwAction('doe.closeModal') + '>' + escapeHtml(t('取消')) + '</button><button class="gw-btn primary" ' + gwAction('doe.saveFactors') + '>' + escapeHtml(t('保存因子设计')) + '</button>');
 }
 
 async function doeSaveFactors() {
@@ -404,8 +404,8 @@ async function doeSuggestNext() {
     '<div class="text-xs text-gray-500">' + escapeHtml(t('推荐点只写入 DOE 轮次表，不自动写入 ML 训练集。')) + '</div>' +
   '</div>';
   showModal(t('推荐下一轮实验点'), html,
-    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
-    '<button class="gw-btn primary" onclick="doeConfirmSuggest()">' + escapeHtml(t('生成')) + '</button>');
+    '<button class="gw-btn-outline" ' + gwAction('doe.closeModal') + '>' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn primary" ' + gwAction('doe.confirmSuggest') + '>' + escapeHtml(t('生成')) + '</button>');
 }
 
 async function doeConfirmSuggest() {
@@ -482,8 +482,8 @@ async function doeShowResultModal(runId) {
     (canSave ? '<label>' + escapeHtml(t('备注')) + '<textarea id="doeResultNote" class="gw-input" style="width:100%;height:56px;margin-top:4px"></textarea></label>' : '') +
   '</div>';
   showModal(t('回录实验结果'), html,
-    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('取消')) + '</button>' +
-    '<button class="gw-btn primary" ' + (canSave ? '' : 'disabled') + ' onclick="doeRecordResult(' + runId + ')">' + escapeHtml(t('保存')) + '</button>');
+    '<button class="gw-btn-outline" ' + gwAction('doe.closeModal') + '>' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn primary" ' + (canSave ? '' : 'disabled') + ' ' + gwAction('doe.recordResult', runId) + '>' + escapeHtml(t('保存')) + '</button>');
 }
 
 async function doeRecordResult(runId) {
@@ -517,8 +517,8 @@ function doeShowCancelRunModal(runId) {
   showModal(t('取消 DOE 建议'),
     '<div style="display:grid;gap:10px"><div class="text-sm text-gray-500">' + escapeHtml(t('取消后不会删除历史建议点，但该轮次不能再回录。')) + '</div>' +
       '<label>' + escapeHtml(t('取消原因')) + '<textarea id="doeCancelReason" class="gw-input" style="width:100%;height:72px;margin-top:4px"></textarea></label></div>',
-    '<button class="gw-btn-outline" onclick="closeModal()">' + escapeHtml(t('返回')) + '</button>' +
-    '<button class="gw-btn danger" onclick="doeCancelRun(' + Number(runId) + ')">' + escapeHtml(t('确认取消')) + '</button>');
+    '<button class="gw-btn-outline" ' + gwAction('doe.closeModal') + '>' + escapeHtml(t('返回')) + '</button>' +
+    '<button class="gw-btn danger" ' + gwAction('doe.cancelRun', Number(runId)) + '>' + escapeHtml(t('确认取消')) + '</button>');
 }
 
 async function doeCancelRun(runId) {
@@ -1047,3 +1047,26 @@ if (!window._doeManifestEventBound) {
     doeShowRunManifest(runId);
   });
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * P1-4 事件委托（doe.* 命名空间）——单事件按钮薄转调原全局函数。
+ * 本页另有两套自带委托 data-exp-action / data-doe-action（各有独立 addEventListener
+ * 派发器 + 类型校验），非内联处理器、census 不计，本次一行未动。
+ * ────────────────────────────────────────────────────────────────────────── */
+gwRegisterActions({
+  'doe.closeModal':            function () { closeModal(); },
+  'doe.showCampaignModal':     function () { doeShowCampaignModal(); },
+  'doe.selectCampaign':        function (id) { doeSelectCampaign(id); },
+  'doe.openExperimentRecords': function (campaignId, runId) { doeOpenExperimentRecords(campaignId, runId); },
+  'doe.showFactorsModal':      function () { doeShowFactorsModal(); },
+  'doe.completeCampaign':      function () { doeCompleteCampaign(); },
+  'doe.suggestNext':           function () { doeSuggestNext(); },
+  'doe.reopenCampaign':        function () { doeReopenCampaign(); },
+  'doe.showResultModal':       function (id) { doeShowResultModal(id); },
+  'doe.showCancelRunModal':    function (id) { doeShowCancelRunModal(id); },
+  'doe.createCampaign':        function () { doeCreateCampaign(); },
+  'doe.saveFactors':           function () { doeSaveFactors(); },
+  'doe.confirmSuggest':        function () { doeConfirmSuggest(); },
+  'doe.recordResult':          function (runId) { doeRecordResult(runId); },
+  'doe.cancelRun':             function (runId) { doeCancelRun(runId); },
+});

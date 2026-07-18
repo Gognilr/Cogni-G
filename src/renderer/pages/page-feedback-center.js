@@ -74,7 +74,7 @@ async function renderFeedbackCenter() {
     // ── Tab 切换头（反馈任务 / 已归档）──
     var _tabBtn = function(key, label) {
       var on = _feedbackCenterTab === key;
-      return '<button onclick="_feedbackCenterTab=\'' + gwOnArg(key) + '\';_feedbackFilter.task_status=\'\';_feedbackFilter.page=1;renderFeedbackCenter()" style="' +
+      return '<button ' + gwAction('fb.switchTab', key) + ' style="' +
         'height:36px;box-sizing:border-box;padding:0 20px;font-size:calc(12px * var(--font-scale));font-weight:' + (on ? '500' : '400') + ';cursor:pointer;border:none;background:none;' +
         'border-bottom:2px solid ' + (on ? 'var(--accent)' : 'transparent') + ';color:' + (on ? 'var(--accent)' : 'var(--text-secondary)') + ';transition:color 0.15s">' + label + '</button>';
     };
@@ -83,7 +83,7 @@ async function renderFeedbackCenter() {
     // 状态筛选下拉仅在「反馈任务」Tab 显示（已归档 Tab 状态固定，无需筛）
     var statusSelect = isArchivedTab ? '' :
       '<select class="gw-select" style="width:185px;height:36px;box-sizing:border-box" id="fbStatus" ' +
-        'onchange="_feedbackFilter.task_status=this.value;_feedbackFilter.page=1;renderFeedbackCenter()">' +
+        gwAction.on('change', 'fb.filterStatus') + '>' +
         '<option value="">' + t('全部反馈阶段') + '</option>' +
         '<option value="decision_finalized"' + (_feedbackFilter.task_status==='decision_finalized'?' selected':'') + '>' + t('决策完成') + '</option>' +
         '<option value="awaiting_feedback"' + (_feedbackFilter.task_status==='awaiting_feedback'?' selected':'') + '>' + t('待反馈') + '</option>' +
@@ -99,9 +99,9 @@ async function renderFeedbackCenter() {
     var filterBar = '<div class="filters" style="margin-left:16px">' +
       '<input class="gw-input" style="width:180px;height:36px;box-sizing:border-box" placeholder="' + t('搜索任务名/编码...') + '" ' +
         'id="fbKeyword" value="' + escapeHtml(_feedbackFilter.keyword) + '" ' +
-        'oninput="clearTimeout(_feedbackFilterTimer);_feedbackFilterTimer=setTimeout(function(){_feedbackFilter.keyword=document.getElementById(\'fbKeyword\').value;_feedbackFilter.page=1;Promise.resolve(renderFeedbackCenter()).then(function(){var e=document.getElementById(\'fbKeyword\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}});},300)" />' +
+        gwAction.on('input', 'fb.filterKeywordInput') + ' />' +
       '<select class="gw-select" style="width:150px;height:36px;box-sizing:border-box" id="fbType" ' +
-        'onchange="_feedbackFilter.task_type=this.value;_feedbackFilter.page=1;renderFeedbackCenter()">' +
+        gwAction.on('change', 'fb.filterType') + '>' +
         '<option value="">' + t('全部类型') + '</option>' +
         '<option value="target_achievement"' + (_feedbackFilter.task_type==='target_achievement'?' selected':'') + '>' + t('目标达成') + '</option>' +
         '<option value="current_optimization"' + (_feedbackFilter.task_type==='current_optimization'?' selected':'') + '>' + t('当前优化') + '</option>' +
@@ -110,12 +110,12 @@ async function renderFeedbackCenter() {
         '<option value="review_diagnosis"' + (_feedbackFilter.task_type==='review_diagnosis'?' selected':'') + '>' + t('复盘诊断') + '</option>' +
       '</select>' +
       '<select class="gw-select" style="width:140px;height:36px;box-sizing:border-box" id="fbProcess" ' +
-        'onchange="_feedbackFilter.process_code=this.value;_feedbackFilter.page=1;renderFeedbackCenter()">' +
+        gwAction.on('change', 'fb.filterProcess') + '>' +
         processSelectOpts +
       '</select>' +
       statusSelect +
       '<span class="text-sm text-gray-400">' + t('共 {n} 条', { n: _feedbackFilter.total }) + '</span>' +
-      '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" onclick="_feedbackFilter={keyword:\'\',task_type:\'\',task_status:\'\',process_code:\'\',page:1,pageSize:20,total:0};renderFeedbackCenter()">' + t('重置') + '</button>' +
+      '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" ' + gwAction('fb.resetFilter') + '>' + t('重置') + '</button>' +
     '</div>';
 
     var html = '<div class="page-container flex-col h-full">' +
@@ -147,43 +147,43 @@ async function renderFeedbackCenter() {
 
         var primary = '';
         if (st === 'decision_finalized') {
-          primary = '<button class="btn btn-primary btn-sm" onclick="showFeedbackModal(' + tid + ')">' + window.t('填写反馈') + '</button>';
+          primary = '<button class="btn btn-primary btn-sm" ' + gwAction('fb.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
         } else if (st === 'awaiting_feedback') {
-          primary = '<button class="btn btn-warning btn-sm" onclick="completeFeedback(' + tid + ')">' + window.t('完成反馈') + '</button>';
+          primary = '<button class="btn btn-warning btn-sm" ' + gwAction('fb.completeFeedback', tid) + '>' + window.t('完成反馈') + '</button>';
         } else if (st === 'feedback_completed') {
           // 2026-06-09 问题#2：反馈完成后主操作改为「查看报告」（高频诉求），
           // 「直接归档」降级移入"…"菜单（归档中心定位为误删缓冲，非高频操作）。
-          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')">' + window.t('查看报告') + '</button>';
+          primary = '<button class="btn btn-outline btn-sm" ' + gwAction('fb.openTaskReport', tid) + '>' + window.t('查看报告') + '</button>';
         } else if (st === 'reviewing') {
-          primary = '<button class="btn btn-warning btn-sm" onclick="openReviewModal(' + tid + ')">' + window.t('生成复盘报告') + '</button>';
+          primary = '<button class="btn btn-warning btn-sm" ' + gwAction('fb.openReviewModal', tid) + '>' + window.t('生成复盘报告') + '</button>';
         } else if (st === 'review_completed') {
-          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')">' + window.t('查看报告') + '</button>';
+          primary = '<button class="btn btn-outline btn-sm" ' + gwAction('fb.openTaskReport', tid) + '>' + window.t('查看报告') + '</button>';
         } else if (st === 'archived') {
-          primary = '<button class="btn btn-outline btn-sm" onclick="openTaskReport(' + tid + ')">' + window.t('查看报告') + '</button>';
+          primary = '<button class="btn btn-outline btn-sm" ' + gwAction('fb.openTaskReport', tid) + '>' + window.t('查看报告') + '</button>';
         }
 
         // P1-3：黄金批次对照——已固定的可取消，符合状态条件的可设为黄金批次
         var goldenId = goldenMap[tid];
         var goldenItem = '';
         if (goldenId) {
-          goldenItem = '<div class="task-dropdown-item" onclick="closeTaskMenu();goldenBatchUnpin(' + goldenId + ',\'' + gwOnArg(tcode) + '\')">' + window.t('取消黄金批次') + '</div>';
+          goldenItem = '<div class="task-dropdown-item" ' + gwAction('fb.goldenUnpin', goldenId, tcode) + '>' + window.t('取消黄金批次') + '</div>';
         } else if (['feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(st) !== -1) {
-          goldenItem = '<div class="task-dropdown-item" onclick="closeTaskMenu();goldenBatchPin(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('标记为标杆批次，供后续任务上下文做对照参考') + '">' + window.t('设为黄金批次') + '</div>';
+          goldenItem = '<div class="task-dropdown-item" ' + gwAction('fb.goldenPin', tid, tcode) + ' title="' + window.t('标记为标杆批次，供后续任务上下文做对照参考') + '">' + window.t('设为黄金批次') + '</div>';
         }
 
         var menuItems =
           goldenItem +
-          '<div class="task-dropdown-item" onclick="viewTaskDetail(' + tid + ');closeTaskMenu()">' + window.t('详情') + '</div>' +
-          '<div class="task-dropdown-item" onclick="openContextView(' + tid + ',\'page-feedback-center\');closeTaskMenu()">' + window.t('上下文预览') + '</div>' +
-          (t.process_code ? '<div class="task-dropdown-item" onclick="closeTaskMenu();window.openScaleupWithProcess(\'' + gwOnArg(t.process_code) + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
-          (st === 'archived' ? '<div class="task-dropdown-item" onclick="openTaskReport(' + tid + ');closeTaskMenu()" style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
-          (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" onclick="closeTaskMenu();showFeedbackModal(' + tid + ')" title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +
-          (st === 'feedback_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();archiveTask(' + tid + ')" title="' + window.t('直接归档：数据完整保留，进入归档缓冲区') + '">' + window.t('直接归档') + '</div>' : '') +
-          (st === 'feedback_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();startReview(' + tid + ')" title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + window.t('发起复盘（可选）') + '</div>' : '') +
-          (st === 'review_completed' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();archiveTask(' + tid + ')">' + window.t('归档') + '</div>' : '') +
-          '<div class="task-dropdown-item" onclick="cloneTask(' + tid + ');closeTaskMenu()">' + window.t('克隆任务') + '</div>' +
-          (st !== 'archived' ? '<div class="task-dropdown-item" onclick="closeTaskMenu();softArchiveTask(' + tid + ',\'' + gwOnArg(tcode) + '\')" title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
-          '<div class="task-dropdown-item danger" onclick="closeTaskMenu();confirmDeleteTask(' + tid + ',\'' + gwOnArg(tcode) + '\',\'' + gwOnArg(t.task_name) + '\')" style="display:flex;align-items:center;gap:6px">' + icon('trash', { size: 14 }) + window.t('彻底删除') + '</div>';
+          '<div class="task-dropdown-item" ' + gwAction('fb.viewDetail', tid) + '>' + window.t('详情') + '</div>' +
+          '<div class="task-dropdown-item" ' + gwAction('fb.openContext', tid) + '>' + window.t('上下文预览') + '</div>' +
+          (t.process_code ? '<div class="task-dropdown-item" ' + gwAction('fb.openScaleup', t.process_code) + ' style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
+          (st === 'archived' ? '<div class="task-dropdown-item" ' + gwAction('fb.openReportMenu', tid) + ' style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
+          (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" ' + gwAction('fb.reFeedback', tid) + ' title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +
+          (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + ' title="' + window.t('直接归档：数据完整保留，进入归档缓冲区') + '">' + window.t('直接归档') + '</div>' : '') +
+          (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.startReview', tid) + ' title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + window.t('发起复盘（可选）') + '</div>' : '') +
+          (st === 'review_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + '>' + window.t('归档') + '</div>' : '') +
+          '<div class="task-dropdown-item" ' + gwAction('fb.cloneTask', tid) + '>' + window.t('克隆任务') + '</div>' +
+          (st !== 'archived' ? '<div class="task-dropdown-item" ' + gwAction('fb.softArchive', tid, tcode) + ' title="' + window.t('移入回收站，数据完整保留，可随时恢复') + '">' + window.t('移入回收站') + '</div>' : '') +
+          '<div class="task-dropdown-item danger" ' + gwAction('fb.confirmDelete', tid, tcode, t.task_name) + ' style="display:flex;align-items:center;gap:6px">' + icon('trash', { size: 14 }) + window.t('彻底删除') + '</div>';
 
         html += '<tr>' +
           '<td class="mono-num text-xs">' + (window.unreadDotHtml ? window.unreadDotHtml(t) : '') + escapeHtml(t.task_code) + '</td>' +
@@ -197,7 +197,7 @@ async function renderFeedbackCenter() {
           '<td style="white-space:nowrap">' +
             (primary ? primary + ' ' : '') +
             '<div class="task-action-menu">' +
-              '<button class="btn-more" onclick="toggleTaskMenu(' + tid + ',event)" title="' + window.t('更多操作') + '">⋯</button>' +
+              '<button class="btn-more" ' + gwAction('fb.toggleMenu', tid) + ' title="' + window.t('更多操作') + '">⋯</button>' +
               '<div class="task-dropdown" id="tm-' + tid + '" style="display:none">' + menuItems + '</div>' +
             '</div>' +
           '</td></tr>';
@@ -208,9 +208,9 @@ async function renderFeedbackCenter() {
       var totalPages = Math.max(1, Math.ceil(_feedbackFilter.total / _feedbackFilter.pageSize));
       html += '<div class="pagination p-4 border-t" style="justify-content:flex-end">' +
         '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页', { p: _feedbackFilter.page, n: totalPages }) + '</span>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_feedbackFilter.page <= 1 ? 'disabled' : 'onclick="_feedbackFilter.page--;renderFeedbackCenter()"') + '>' + t('上一页') + '</button>' +
-        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_feedbackFilter.page >= totalPages ? 'disabled' : 'onclick="_feedbackFilter.page++;renderFeedbackCenter()"') + '>' + t('下一页') + '</button>' +
-        '<select class="gw-select" style="width:96px;height:34px;font-size:calc(11px * var(--font-scale))" onchange="_feedbackFilter.pageSize=parseInt(this.value);_feedbackFilter._pageSizeManual=true;_feedbackFilter.page=1;renderFeedbackCenter()">' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_feedbackFilter.page <= 1 ? 'disabled' : gwAction('fb.prevPage')) + '>' + t('上一页') + '</button>' +
+        '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_feedbackFilter.page >= totalPages ? 'disabled' : gwAction('fb.nextPage')) + '>' + t('下一页') + '</button>' +
+        '<select class="gw-select" style="width:96px;height:34px;font-size:calc(11px * var(--font-scale))" ' + gwAction.on('change', 'fb.pageSize') + '>' +
           [10, 20, 50].map(function(n) { return '<option value="' + n + '"' + (_feedbackFilter.pageSize===n?' selected':'') + '>' + t('{n} 条/页', { n: n }) + '</option>'; }).join('') +
         '</select>' +
       '</div>';
@@ -285,3 +285,65 @@ window['applyPageState_page-feedback-center'] = function(s) {
   if (s.tab) _feedbackCenterTab = s.tab;
   renderFeedbackCenter();
 };
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * P1-4 事件委托（fb.* 命名空间）
+ * 筛选/分页 handler 直接改本页模块变量 _feedbackFilter/_feedbackCenterTab 再重渲染
+ * （等价原多语句内联）；行操作薄转调跨页全局函数（showFeedbackModal/archiveTask 等，
+ * 各页脚本已全量加载，bare 调用解析到 window，同原内联口径）。菜单项严格保持
+ * 原 closeTaskMenu 与业务函数的先后顺序。
+ * ────────────────────────────────────────────────────────────────────────── */
+gwRegisterActions({
+  // 筛选 / 分页 / Tab（改模块变量后重渲染）
+  'fb.switchTab': function (key) {
+    _feedbackCenterTab = key; _feedbackFilter.task_status = ''; _feedbackFilter.page = 1; renderFeedbackCenter();
+  },
+  'fb.filterStatus': function (el) {
+    _feedbackFilter.task_status = el.value; _feedbackFilter.page = 1; renderFeedbackCenter();
+  },
+  'fb.filterType': function (el) {
+    _feedbackFilter.task_type = el.value; _feedbackFilter.page = 1; renderFeedbackCenter();
+  },
+  'fb.filterProcess': function (el) {
+    _feedbackFilter.process_code = el.value; _feedbackFilter.page = 1; renderFeedbackCenter();
+  },
+  'fb.filterKeywordInput': function () {
+    clearTimeout(_feedbackFilterTimer);
+    _feedbackFilterTimer = setTimeout(function () {
+      _feedbackFilter.keyword = document.getElementById('fbKeyword').value;
+      _feedbackFilter.page = 1;
+      Promise.resolve(renderFeedbackCenter()).then(function () {
+        var e = document.getElementById('fbKeyword');
+        if (e) { e.focus(); e.setSelectionRange(e.value.length, e.value.length); }
+      });
+    }, 300);
+  },
+  'fb.resetFilter': function () {
+    _feedbackFilter = { keyword: '', task_type: '', task_status: '', process_code: '', page: 1, pageSize: 20, total: 0 };
+    renderFeedbackCenter();
+  },
+  'fb.prevPage': function () { _feedbackFilter.page--; renderFeedbackCenter(); },
+  'fb.nextPage': function () { _feedbackFilter.page++; renderFeedbackCenter(); },
+  'fb.pageSize': function (el) {
+    _feedbackFilter.pageSize = parseInt(el.value, 10); _feedbackFilter._pageSizeManual = true; _feedbackFilter.page = 1; renderFeedbackCenter();
+  },
+  // 行主操作按钮
+  'fb.showFeedbackModal': function (tid) { showFeedbackModal(tid); },
+  'fb.completeFeedback':  function (tid) { completeFeedback(tid); },
+  'fb.openTaskReport':    function (tid) { openTaskReport(tid); },
+  'fb.openReviewModal':   function (tid) { openReviewModal(tid); },
+  // 「⋯」菜单项（严格保持原语句顺序）
+  'fb.goldenUnpin':   function (goldenId, tcode) { closeTaskMenu(); goldenBatchUnpin(goldenId, tcode); },
+  'fb.goldenPin':     function (tid, tcode) { closeTaskMenu(); goldenBatchPin(tid, tcode); },
+  'fb.viewDetail':    function (tid) { viewTaskDetail(tid); closeTaskMenu(); },
+  'fb.openContext':   function (tid) { openContextView(tid, 'page-feedback-center'); closeTaskMenu(); },
+  'fb.openScaleup':   function (processCode) { closeTaskMenu(); window.openScaleupWithProcess(processCode); },
+  'fb.openReportMenu': function (tid) { openTaskReport(tid); closeTaskMenu(); },
+  'fb.reFeedback':    function (tid) { closeTaskMenu(); showFeedbackModal(tid); },
+  'fb.archive':       function (tid) { closeTaskMenu(); archiveTask(tid); },
+  'fb.startReview':   function (tid) { closeTaskMenu(); startReview(tid); },
+  'fb.cloneTask':     function (tid) { cloneTask(tid); closeTaskMenu(); },
+  'fb.softArchive':   function (tid, tcode) { closeTaskMenu(); softArchiveTask(tid, tcode); },
+  'fb.confirmDelete': function (tid, tcode, taskName) { closeTaskMenu(); confirmDeleteTask(tid, tcode, taskName); },
+  'fb.toggleMenu':    function (tid, el, ev) { toggleTaskMenu(tid, ev); },
+});

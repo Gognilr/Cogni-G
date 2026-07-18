@@ -11163,7 +11163,7 @@ app.whenReady().then(async () => {
       const body = m[0];
       assert(/f\.run_count >= 2/.test(body), '族速览必须过滤 run_count≥2');
       assert(/\.slice\(0, 5\)/.test(body), '族速览最多展示 5 族');
-      assert(/onclick="openScaleupProject\(' \+ pid \+ '\)"/.test(body), '点击行应调用 openScaleupProject 携带项目 ID 跳转');
+      assert(/gwAction\('dash\.openScaleupProject', pid\)/.test(body), '点击行应通过 dash.openScaleupProject 委托携带项目 ID（pid）跳转');
       assert(/escapeHtml\(String\(f\.from_level/.test(body), '族名动态值必须 escapeHtml');
       const openM = pageScaleupSrc.match(/window\.openScaleupProject\s*=\s*function[\s\S]*?\n};/);
       assertNotNull(openM, '应能定位 openScaleupProject 函数体');

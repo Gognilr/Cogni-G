@@ -291,7 +291,7 @@ function _processGraphSvg(nodes, edges, lossMap) {
       (lossMap[code] ? ' | ' + t('损失') + ' ¥' + parseFloat(String(lossMap[code])).toFixed(0) + t('/天') : ''));
     return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + R + '"' +
       ' fill="' + lossColor(code) + '" opacity="' + lossOpacity(code) + '"' +
-      ' style="cursor:pointer" onclick="switchPage(\'page-process-graph\')">' +
+      ' style="cursor:pointer" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
       '<title>' + title + '</title>' +
     '</circle>';
   }).join('');
@@ -309,7 +309,7 @@ function _processGraphSvg(nodes, edges, lossMap) {
       '<div style="font-weight:600;font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺一张图')) + '</div>' +
       '<div style="display:flex;gap:5px;align-items:center">' +
         '<span class="gw-tag tag-draft" style="font-size:calc(10px*var(--font-scale))">' + escapeHtml(t('静态快照 · 非实时')) + '</span>' +
-        '<button class="gw-btn" onclick="switchPage(\'page-process-graph\')" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))">' + icon('maximize-2', { size: 11 }) + ' ' + t('完整图谱') + '</button>' +
+        '<button class="gw-btn" ' + gwAction('dash.switchPage', 'page-process-graph') + ' style="padding:2px 8px;font-size:calc(11px*var(--font-scale))">' + icon('maximize-2', { size: 11 }) + ' ' + t('完整图谱') + '</button>' +
       '</div>' +
     '</div>' +
     '<div style="flex:1;min-height:0;overflow:hidden">' +
@@ -350,10 +350,10 @@ function _kpiStrip(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
     budVal = (100 - usedPct) + '%';
   }
 
-  function _si(labelKey, valueHtml, subHtml, onclick) {
-    var page = onclick === "switchPage('page-task-center')" ? 'page-task-center'
-      : onclick === "switchPage('page-decision-center')" ? 'page-decision-center' : '';
-    return '<div class="dash-kpi-strip-item"' + (page ? ' data-dashboard-page="' + page + '" onclick="dashboardOpenKpi(this)"' : '') + '>' +
+  function _si(labelKey, valueHtml, subHtml, gotoExpr) {
+    var page = gotoExpr === "switchPage('page-task-center')" ? 'page-task-center'
+      : gotoExpr === "switchPage('page-decision-center')" ? 'page-decision-center' : '';
+    return '<div class="dash-kpi-strip-item"' + (page ? ' data-dashboard-page="' + page + '" ' + gwAction('dash.openKpi') : '') + '>' +
       '<div class="dash-kpi-strip-label">' + escapeHtml(t(labelKey)) + '</div>' +
       '<div class="dash-kpi-strip-value">' + valueHtml + '</div>' +
       (subHtml ? '<div class="dash-kpi-strip-sub">' + subHtml + '</div>' : '') +
@@ -448,7 +448,7 @@ function _kpiRow(tasks, pendingDec, pendingFb, mlHealth, driftSt, dpBudget) {
 
 function _kpiCard(title, valueHtml, variant, subHtml, gotoPage) {
   var cls = 'gw-card dash-kpi-card' + (variant === 'danger' ? ' is-danger' : '');
-  var click = gotoPage ? ' onclick="switchPage(\'' + gwOnArg(gotoPage) + '\')" style="cursor:pointer"' : '';
+  var click = gotoPage ? ' ' + gwAction('dash.switchPage', gotoPage) + ' style="cursor:pointer"' : '';
   return '<div class="' + cls + '"' + click + '>' +
     '<div class="dash-kpi-title">' + title + '</div>' +
     '<div class="dash-kpi-value">' + valueHtml + '</div>' +
@@ -476,7 +476,7 @@ function _pipelineCard(tasks) {
     var isClosed = (stage.id === 'closed');
     var numColor = congested ? 'var(--danger)' : (isClosed ? 'var(--success)' : 'var(--primary)');
     html += '<div class="dash-step' + (congested ? ' is-congested' : '') + '" ' +
-      'onclick="dashGotoStageByKey(\'' + gwOnArg(stage.id) + '\')" title="' + t('点击查看该阶段任务') + '">' +
+      gwAction('dash.gotoStageByKey', stage.id) + ' title="' + t('点击查看该阶段任务') + '">' +
       '<div class="dash-step-num" style="color:' + numColor + '">' + counts[idx] + '</div>' +
       '<div class="dash-step-label' + (congested ? ' is-congested' : '') + '">' + t(stage.key) +
         (congested ? ' · ' + t('拥堵') : '') + '</div>' +
@@ -536,7 +536,7 @@ function _sceneSummaryRow(scene) {
 
 function _sceneMiniCard(titleKey, valueHtml, subHtml, sceneKey, page) {
   if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
-  return '<div class="gw-card dash-kpi-card" style="cursor:pointer" onclick="dashSwitchScene(' + gwJsEsc(sceneKey) + ')">' +
+  return '<div class="gw-card dash-kpi-card" style="cursor:pointer" ' + gwAction('dash.switchScene', sceneKey) + '>' +
     '<div class="dash-kpi-title">' + escapeHtml(t(titleKey)) + ' ' + icon('chevron-right', { size: 11 }) + '</div>' +
     '<div class="dash-kpi-value">' + (valueHtml !== null && valueHtml !== undefined ? valueHtml : '<span style="color:var(--text-muted)">—</span>') + '</div>' +
     (subHtml ? '<div class="dash-kpi-sub">' + subHtml + '</div>' : '') +
@@ -560,7 +560,7 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
   function _domainMini(sceneKey, labelKey, available, valueHtml, subHtml) {
     if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
     var val = (available && valueHtml) ? valueHtml : '<span style="color:var(--text-muted)">—</span>';
-    return '<div class="gw-card dash-bottom-mini" onclick="dashSwitchScene(' + gwJsEsc(sceneKey) + ')">' +
+    return '<div class="gw-card dash-bottom-mini" ' + gwAction('dash.switchScene', sceneKey) + '>' +
       '<div class="dash-bottom-mini-title">' + escapeHtml(t(labelKey)) + ' ' + icon('chevron-right', { size: 10 }) + '</div>' +
       '<div class="dash-bottom-mini-value">' + val + '</div>' +
       (available && subHtml ? '<div class="dash-bottom-mini-sub">' + subHtml + '</div>' : '') +
@@ -599,7 +599,7 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
     var nodeCount = graphStats ? graphStats.nodeCount : null;
     var knowledgeVal = nodeCount != null ? escapeHtml(_fmt(nodeCount) + ' / ' + _fmt(dictCount || 0)) : '—';
     cards.push(
-      '<div class="gw-card dash-bottom-mini" onclick="switchPage(\'page-process-graph\')">' +
+      '<div class="gw-card dash-bottom-mini" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
         '<div class="dash-bottom-mini-title">' + escapeHtml(t('知识底座')) + '</div>' +
         '<div class="dash-bottom-mini-value">' + knowledgeVal + '</div>' +
         '<div class="dash-bottom-mini-sub">' + escapeHtml(t('节点 / 字段')) + '</div>' +
@@ -607,7 +607,7 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
     );
     // 能力进度迷你卡（异步填充）
     cards.push(
-      '<div id="dashCapMini" class="gw-card dash-bottom-mini" onclick="switchPage(\'page-ml-monitor\')">' +
+      '<div id="dashCapMini" class="gw-card dash-bottom-mini" ' + gwAction('dash.switchPage', 'page-ml-monitor') + '>' +
         '<div class="dash-bottom-mini-title">' + escapeHtml(t('能力进度')) + '</div>' +
         '<div class="skeleton h-3" style="width:55%;margin-top:6px"></div>' +
       '</div>'
@@ -620,7 +620,7 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
 // ── D2：域场景展开视图 ──────────────────────────────────────────────────────────
 function _sceneDomainView(scene, data) {
   var back = '<div style="margin-bottom:14px">' +
-    '<button class="gw-btn-outline" onclick="dashSwitchScene(\'global\')">' + icon('arrow-left', { size: 13 }) + ' ' + t('返回总览') + '</button>' +
+    '<button class="gw-btn-outline" ' + gwAction('dash.switchScene', 'global') + '>' + icon('arrow-left', { size: 13 }) + ' ' + t('返回总览') + '</button>' +
   '</div>';
   if (scene === 'economics') return back + _sceneDomainEconomics(data && data.economics);
   if (scene === 'scaleup')   return back + _sceneDomainScaleup(data && data.scaleup);
@@ -630,7 +630,7 @@ function _sceneDomainView(scene, data) {
 }
 
 function _sceneDomainEconomics(econ) {
-  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-economics-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入经济中心') + '</button>';
+  var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-economics-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入经济中心') + '</button>';
   if (!econ || !econ.available) {
     return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'dollar-sign', title: t('经济核算数据暂不可用'), reason: t('未安装演示数据或无价格账套，进入经济中心开始配置'), actions: [{ label: t('进入经济中心'), onclick: 'switchPage(\'page-economics-center\')', variant: 'primary' }] }) + '</div>';
   }
@@ -657,9 +657,9 @@ function _sceneDomainEconomics(econ) {
 }
 
 function _sceneDomainScaleup(scaleup) {
-  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-scaleup-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
+  var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-scaleup-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
   // X3：推演族互链——放大与实验设计同属推演族，补一条去实验中心的入口
-  var doeBtn = '<button class="gw-btn-outline" style="margin-left:8px" onclick="switchPage(\'page-doe-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
+  var doeBtn = '<button class="gw-btn-outline" style="margin-left:8px" ' + gwAction('dash.switchPage', 'page-doe-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
   if (!scaleup || !scaleup.available) {
     return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }, { label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'outline' }] }) + '</div>';
   }
@@ -722,7 +722,7 @@ function _dashFamilyRowsHtml(families) {
     var top1 = f.deviation_top3 && f.deviation_top3[0];
     var devText = top1 ? escapeHtml(String(top1.field_name)) + ' ' + (parseFloat(top1.deviation_rate) * 100).toFixed(1) + '%' : t('未回录');
     var pid = parseInt(String(f.project_id), 10) || 0;
-    return '<tr class="dash-family-row" style="cursor:pointer" onclick="openScaleupProject(' + pid + ')">' +
+    return '<tr class="dash-family-row" style="cursor:pointer" ' + gwAction('dash.openScaleupProject', pid) + '>' +
       '<td>' + nameLabel + '</td>' +
       '<td>' + sparkHtml + '</td>' +
       '<td class="mono-num">' + escapeHtml(ratioText) + '</td>' +
@@ -749,9 +749,9 @@ window._dashLoadFamilyBox = async function() {
 };
 
 function _sceneDomainExperiments(experiments) {
-  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-doe-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
+  var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-doe-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
   // X3：推演族互链——实验设计与放大同属推演族，补一条去放大中心的入口
-  var scaleupBtn = '<button class="gw-btn-outline" style="margin-left:8px" onclick="switchPage(\'page-scaleup-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
+  var scaleupBtn = '<button class="gw-btn-outline" style="margin-left:8px" ' + gwAction('dash.switchPage', 'page-scaleup-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
   if (!experiments || !experiments.available) {
     return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无 DOE 战役'), reason: t('在实验设计中心创建第一个战役'), actions: [{ label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'primary' }, { label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'outline' }] }) + '</div>';
   }
@@ -772,7 +772,7 @@ function _sceneDomainExperiments(experiments) {
 }
 
 function _sceneDomainSafety(safety) {
-  var enterBtn = '<button class="gw-btn primary" onclick="switchPage(\'page-safety-center\')">' + icon('external-link', { size: 13 }) + ' ' + t('进入安全中心') + '</button>';
+  var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-safety-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入安全中心') + '</button>';
   if (!safety || !safety.available) {
     return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'shield', title: t('安全合规数据暂不可用'), reason: t('在安全合规中心创建 HAZOP 研究开始分析'), actions: [{ label: t('进入安全中心'), onclick: 'switchPage(\'page-safety-center\')', variant: 'primary' }] }) + '</div>';
   }
@@ -829,7 +829,7 @@ function _riskCard(pendingDec, pendingFb, draftRules, driftSt, license, modeStat
   if (driftSt && driftSt.ok && driftSt.overall_novelty === 'high') {
     html += '<div class="dash-risk-row" style="border-left-color:var(--danger)">' +
       '<span class="dash-risk-label">' + t('数据质量告警：当前输入相对训练分布新颖度较高') + '</span>' +
-      '<span style="font-size:calc(12px * var(--font-scale));color:var(--danger);font-weight:600;cursor:pointer" onclick="switchPage(\'page-ml-monitor\')">' + t('建议复核近期数据') + '</span>' +
+      '<span style="font-size:calc(12px * var(--font-scale));color:var(--danger);font-weight:600;cursor:pointer" ' + gwAction('dash.switchPage', 'page-ml-monitor') + '>' + t('建议复核近期数据') + '</span>' +
     '</div>';
   }
 
@@ -872,7 +872,7 @@ function _actionBtn(sev, label, count, page) {
   if (!n) {
     return '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('无') + '</span>';
   }
-  return '<button class="dash-action-btn" style="background:' + bg + '" onclick="switchPage(\'' + gwOnArg(page) + '\')">' +
+  return '<button class="dash-action-btn" style="background:' + bg + '" ' + gwAction('dash.switchPage', page) + '>' +
     escapeHtml(label) + ' <span class="dash-action-badge">' + _fmt(n) + '</span></button>';
 }
 
@@ -1027,7 +1027,7 @@ function _capabilityCard(capData) {
               (mlBlocked ? t('ML 离线，进度暂不可用') : (escapeHtml(t('解锁后可：')) + escapeHtml(t(item.unlockedDesc)))) +
             '</span>' +
             (!unlocked
-              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" onclick="switchPage(\'' + gwOnArg(item.gotoPage) + '\')">' + t('去补数据') + ' →</button>'
+              ? '<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:calc(11px*var(--font-scale))" ' + gwAction('dash.switchPage', item.gotoPage) + '>' + t('去补数据') + ' →</button>'
               : '') +
           '</div>' +
         '</div>' +
@@ -1036,3 +1036,16 @@ function _capabilityCard(capData) {
   html += '</div>';   // .dash-cap-grid
   return html;
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * P1-4 事件委托（dash.* 命名空间）——单事件（页面跳转/场景切换/KPI 展开）薄转调。
+ * dash.switchPage 收敛所有 switchPage(常量/变量) 跳转；openScaleupProject 为跨页
+ * 全局函数（page-scaleup-center.js 定义），bare 调用解析到 window，同原内联口径。
+ * ────────────────────────────────────────────────────────────────────────── */
+gwRegisterActions({
+  'dash.switchPage':          function (page) { switchPage(page); },
+  'dash.switchScene':         function (sceneKey) { dashSwitchScene(sceneKey); },
+  'dash.gotoStageByKey':      function (id) { dashGotoStageByKey(id); },
+  'dash.openKpi':             function (el) { dashboardOpenKpi(el); },
+  'dash.openScaleupProject':  function (pid) { openScaleupProject(pid); },
+});

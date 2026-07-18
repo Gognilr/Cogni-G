@@ -199,13 +199,13 @@
         'word-break:break-all;line-height:1.5"></div>';
     var footer;
     if (S.running) {
-      footer = '<button class="btn btn-primary" onclick="closeModal()">' + window.t('转后台') + '</button>';
+      footer = '<button class="btn btn-primary" ' + window.gwAction('mlc.closeModal') + '>' + window.t('转后台') + '</button>';
     } else if (S.result && S.result.success) {
-      footer = '<button class="btn btn-outline" onclick="closeModal()">' + window.t('关闭') + '</button>' +
-        '<button class="btn btn-primary" onclick="MlBuildCapsule._doRestart()">' + window.t('立即重启应用') + '</button>';
+      footer = '<button class="btn btn-outline" ' + window.gwAction('mlc.closeModal') + '>' + window.t('关闭') + '</button>' +
+        '<button class="btn btn-primary" ' + window.gwAction('mlc.doRestart') + '>' + window.t('立即重启应用') + '</button>';
     } else {
-      footer = '<button class="btn btn-outline" onclick="closeModal()">' + window.t('关闭') + '</button>' +
-        '<button class="btn btn-primary" onclick="MlBuildCapsule.start()">' + window.t('重试打包') + '</button>';
+      footer = '<button class="btn btn-outline" ' + window.gwAction('mlc.closeModal') + '>' + window.t('关闭') + '</button>' +
+        '<button class="btn btn-primary" ' + window.gwAction('mlc.retryStart') + '>' + window.t('重试打包') + '</button>';
     }
     showModal(window.t('ML 引擎打包'), body, footer, true);
     // 回填已有日志缓冲
@@ -222,8 +222,8 @@
       '<div style="color:var(--text-secondary)">' + window.t('需要重启应用才能启用新打包的独立 ML 引擎。是否立即重启？') + '</div>' +
     '</div>';
     showModal(window.t('打包完成'), body,
-      '<button class="btn btn-outline" onclick="closeModal()">' + window.t('稍后手动重启') + '</button>' +
-      '<button class="btn btn-primary" onclick="MlBuildCapsule._doRestart()">' + window.t('立即重启应用') + '</button>'
+      '<button class="btn btn-outline" ' + window.gwAction('mlc.closeModal') + '>' + window.t('稍后手动重启') + '</button>' +
+      '<button class="btn btn-primary" ' + window.gwAction('mlc.doRestart') + '>' + window.t('立即重启应用') + '</button>'
     );
   }
 
@@ -288,4 +288,11 @@
       }
     },
   };
+
+  // P1-4：打包胶囊弹窗按钮（本文件加载于 ui-components.js 之后，gwRegisterActions 已就绪）。
+  window.gwRegisterActions({
+    'mlc.closeModal': function () { closeModal(); },
+    'mlc.doRestart':  function () { window.MlBuildCapsule._doRestart(); },
+    'mlc.retryStart': function () { window.MlBuildCapsule.start(); },
+  });
 })();

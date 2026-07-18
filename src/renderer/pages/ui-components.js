@@ -615,7 +615,7 @@
       var badge = (tb.badge != null && tb.badge !== '')
         ? '<span class="gw-tabs-badge">' + _esc(String(tb.badge)) + '</span>' : '';
       var handler = fn + '(' + JSON.stringify(String(tb.key)) + ')';
-      var action = (tb.disabled || !fn) ? '' : ' data-gw-action="' + encodeURIComponent(handler) + '" onclick="gwRunAction(this)"';
+      var action = (tb.disabled || !fn) ? '' : ' data-gw-action="' + encodeURIComponent(handler) + '" ' + gwAction('ui.runGwAction');
       return '<button type="button" role="tab" class="tab' + (isActive ? ' active' : '') + '"' +
         ' aria-selected="' + (isActive ? 'true' : 'false') + '"' +
         (tb.disabled ? ' disabled aria-disabled="true"' : '') + action + '>' +
@@ -667,7 +667,7 @@
       (o.id ? ' id="' + _esc(o.id) + '"' : '') +
       (o.title ? ' title="' + _esc(_t(o.title)) + '"' : '') +
       (o.disabled ? ' disabled' : '') +
-       (o.onclick ? ' data-gw-action="' + encodeURIComponent(String(o.onclick)) + '" onclick="gwRunAction(this)"' : '') +
+       (o.onclick ? ' data-gw-action="' + encodeURIComponent(String(o.onclick)) + '" ' + gwAction('ui.runGwAction') : '') +
       (o.attrs ? ' ' + o.attrs : '') + '>' +
       ic + _esc(_t(o.label)) + '</button>';
   }
@@ -890,6 +890,10 @@
   window.gwRegisterActions = gwRegisterActions;
   window._gwActionRegistry = _actionRegistry;      // 仅供测试断言注册表状态
   window._gwActionNonBubbling = _NON_BUBBLING;     // 仅供测试核对非冒泡事件登记
+
+  // P1-4：gwTabs / gwButton 的遗留触发 onclick="gwRunAction(this)" → data-action 委托。
+  // 派发器 gwRunAction 本体与 data-gw-action 属性一行未动（读 button.dataset.gwAction，白名单校验）。
+  gwRegisterActions({ 'ui.runGwAction': function (el) { window.gwRunAction(el); } });
 
   /**
    * gwApiErr(res, fallback) → string
