@@ -86,6 +86,7 @@ app.whenReady().then(() => {
   }
 }).then(() => app.quit()).catch(error => {
   console.error(error);
-  app.quit();
-  process.exitCode = 1;
+  // ⚠ 必须用 app.exit(1)：Electron 下 app.quit() 会吞掉 process.exitCode，
+  // 断言失败也会以 exit 0 收场，导致本测试段在 verify 链中形同虚设（2026-07-18 实测确认）。
+  app.exit(1);
 });
