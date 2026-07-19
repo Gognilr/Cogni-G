@@ -3400,7 +3400,11 @@ app.whenReady().then(async () => {
   if(!mlBridge){ skip('mlBridgeService 未加载'); }
   else if(!(await mlBridge.isHealthy().catch(()=>false))){ skip('ml_server 离线，跳过 P6 端到端'); }
   else {
-    const PA='p6iso_a', PB='p6iso_b';
+    // ⚠ 必须用带时间戳的隔离码：ml_server 的 clear_data() 不删 version_snapshots/ 子目录，
+    //   用固定码会让每次在线跑测试都改写仓库里**已提交**的 ml/models/<码>/version_snapshots/1.json，
+    //   工作区被刷脏、真实 diff 被淹没。时间戳码落在 .gitignore 的 `*_<13位>/ ` 规则内。
+    const STAMP6 = Date.now();
+    const PA='p6iso_a_'+STAMP6, PB='p6iso_b_'+STAMP6;
     const sleep = ms => new Promise(r=>setTimeout(r,ms));
     // 训练完成轮询：status ∈ {done, idle} 且 model_loaded
     const waitTrained = async (pc, timeoutMs=60000) => {
@@ -4147,9 +4151,15 @@ app.whenReady().then(async () => {
         return st;
       };
       const writeCsv64 = (name, text) => { const fp = path.join(testDir, name); fs.writeFileSync(fp, text, 'utf-8'); return fp; };
+      // ⚠ 隔离工艺码必须带时间戳：clear_data() 不删 version_snapshots/，固定码会改写已提交文件。
+      const STAMP64 = Date.now();
+      const S64_CLR_PC = 'S64_CLR_' + STAMP64;
+      const S64_FLOW_PC = 'S64_FLOW_' + STAMP64;
+      const S64_NL_PC = 'S64_NL_' + STAMP64;
+      const S64_NOMODEL_PC = 'S64_NOMODEL_' + STAMP64;
 
       await t('S64-1 P1-02：clearMLData(pc) 真清池——训练后 sample_count 归零、模型卸载', async () => {
-        const PC = 'S64_CLR';
+        const PC = S64_CLR_PC;
         await mlBridge.clearMLData(PC).catch(() => {});
         await mlBridge.setSchema(['s64c_x1', 's64c_x2'], ['s64c_y'], undefined, undefined, undefined, undefined, PC);
         const samples = [];
@@ -4166,7 +4176,7 @@ app.whenReady().then(async () => {
       });
 
       await t('S64-2 导入→稳态→ml_pool 训练贯通（含产品标签 → 无 warning，池增长）', async () => {
-        const PC = 'S64_FLOW';
+        const PC = S64_FLOW_PC;
         await mlBridge.clearMLData(PC).catch(() => {});
         graphRepo.upsertField({ field_code: 'S64F_TEMP', field_name: 'S64流温度', field_category: 'process', is_steady_key: 1, process_code: PC });
         graphRepo.upsertField({ field_code: 'S64F_YIELD', field_name: 'S64流收率', field_category: 'product', process_code: PC });
@@ -4192,7 +4202,7 @@ app.whenReady().then(async () => {
       });
 
       await t('S64-3 P2-03：ml_pool 无产品标签 → 返回 warning（仍入特征池）', async () => {
-        const PC = 'S64_NL';
+        const PC = S64_NL_PC;
         await mlBridge.clearMLData(PC).catch(() => {});
         graphRepo.upsertField({ field_code: 'S64NL_TEMP', field_name: 'S64无标签温度', field_category: 'process', is_steady_key: 1, process_code: PC });
         histSvc64.upsertMapping({ tag_name: 'S64NL-TI', field_code: 'S64NL_TEMP', scale_factor: 1, offset_value: 0, enabled: 1 });
@@ -4211,7 +4221,7 @@ app.whenReady().then(async () => {
       });
 
       await t('S64-4 P2-01：无模型工艺 predict 走公式回退——source=formula、trust_score=null、SHAP 无假归因', async () => {
-        const PC = 'S64_NOMODEL';
+        const PC = S64_NOMODEL_PC;
         await mlBridge.clearMLData(PC).catch(() => {});
         const tk = taskRepo.createTask({ task_name: 'S64_FORMULA', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'F' });
         zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk.id);
@@ -4225,7 +4235,7 @@ app.whenReady().then(async () => {
       });
 
       // 清理合成池
-      for (const pc of ['S64_CLR', 'S64_FLOW', 'S64_NL', 'S64_NOMODEL']) await mlBridge.clearMLData(pc).catch(() => {});
+      for (const pc of [S64_CLR_PC, S64_FLOW_PC, S64_NL_PC, S64_NOMODEL_PC]) await mlBridge.clearMLData(pc).catch(() => {});
     }
   }
 
@@ -5136,7 +5146,10 @@ app.whenReady().then(async () => {
         for (let _i = 0; _i < 2; _i++) skip('ml_server 离线，跳过 S78 economic 端到端');
       } else {
         const sleep78 = ms => new Promise(r => setTimeout(r, ms));
-        const PC = 'S78_PC';
+        // ⚠ 在线段用带时间戳的隔离码（clear_data() 不删 version_snapshots/，固定码会改写已提交文件）。
+        //   上面 S78-1 的离线 payload 组装仍用字面量 'S78_PC'——它只读 field_economics 组包，
+        //   不落任何模型目录，无需隔离。
+        const PC = 'S78_PC_' + Date.now();
         await mlBridge.clearMLData(PC).catch(() => {});
         await mlBridge.setSchema(['s78_x1', 's78_x2'], ['s78_y'], undefined, undefined, undefined, undefined, PC);
         const samples78 = [];
@@ -5311,7 +5324,8 @@ app.whenReady().then(async () => {
       for (let _i = 0; _i < 4; _i++) skip('ml_server 离线，跳过 S81 端到端');
     } else {
       const sleep81 = ms => new Promise(r => setTimeout(r, ms));
-      const PC = 'S81_PC';
+      // ⚠ 隔离工艺码必须带时间戳，理由同 S64/S78。
+      const PC = 'S81_PC_' + Date.now();
       await mlBridge.clearMLData(PC).catch(() => {});
       await mlBridge.setSchema(['s81_x1', 's81_x2'], ['s81_y'], undefined, undefined, undefined, undefined, PC);
       const samples81 = [];
