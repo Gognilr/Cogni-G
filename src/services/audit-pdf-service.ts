@@ -1,7 +1,9 @@
 /**
  * audit-pdf-service.ts
  * 将任务的审计日志和外部调用记录导出为 PDF 报告。
- * 使用 pdfkit 生成，支持中文内容（纯 ASCII/Unicode 文本路径）。
+ * 使用 pdfkit 生成。中文依赖 resources/fonts 或系统中文字体（见 pdf-font.ts）——
+ * pdfkit 内置 Helvetica 不含中文字形且写入时不报错，会静默产出乱码，故字体缺失时
+ * 本服务 loud 失败、拒绝导出。
  *
  * 报告结构：
  *   封面：任务基本信息
@@ -16,6 +18,7 @@ import os from 'os';
 import { getDatabase } from '../main/database';
 import { taskRepository } from '../repositories/task-repository';
 import { economicCalcService } from './economic-calc-service';
+import { resolveCjkFont, CJK_FONT_MISSING_ERROR } from './pdf-font';
 
 // pdfkit 使用 require 引入（类型通过 @types/pdfkit 获取）
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -111,7 +114,20 @@ export class AuditPdfService {
 
     return new Promise((resolve) => {
       try {
+        // 中文字体必须先解析：pdfkit 内置 Helvetica 不含中文字形，写入不报错但产出乱码。
+        // 解析不到 → 立即失败，不生成任何文件（审计 PDF 是对外交付物，乱码比缺失更糟）。
+        const cjk = resolveCjkFont();
+        if (!cjk) {
+          resolve({ success: false, error: CJK_FONT_MISSING_ERROR });
+          return;
+        }
         const doc = new PDFDocument({ margin: 50, size: 'A4' });
+        doc.registerFont('CJK', cjk.regular);
+        doc.registerFont('CJK-Bold', cjk.bold);
+        // ⚠ 必须立刻把默认字体切成 CJK：pdfkit 的默认字体是 Helvetica，
+        // 水印与封面在下方若干行就开始写中文，此时若未切换仍会走 Helvetica 出乱码
+        // （只替换后文那 6 处 doc.font() 是不够的——水印/封面正是最显眼的地方）。
+        doc.font('CJK');
         const stream = fs.createWriteStream(filePath);
         doc.pipe(stream);
 
@@ -172,14 +188,14 @@ export class AuditPdfService {
         } else {
           // 表头
           const col = [30, 160, 100, 90, 140];
-          doc.font('Helvetica-Bold')
+          doc.font('CJK-Bold')
             .text('#', col[0], doc.y, { continued: true, width: col[1] - col[0] })
             .text(en ? 'Action' : '操作代码', { continued: true, width: col[2] - col[1] })
             .text(en ? 'Operator' : '操作人', { continued: true, width: col[3] - col[2] })
             .text(en ? 'Time' : '时间', { continued: true, width: col[4] - col[3] })
             .text(en ? 'Summary' : '摘要');
           doc.moveTo(30, doc.y).lineTo(560, doc.y).stroke();
-          doc.font('Helvetica');
+          doc.font('CJK');
 
           for (let i = 0; i < auditLogs.length; i++) {
             const log = auditLogs[i];
@@ -208,8 +224,8 @@ export class AuditPdfService {
           doc.text(en ? 'No model call records.' : '暂无模型调用记录。');
         } else {
           for (const call of callAudits) {
-            doc.font('Helvetica-Bold').text(`${en ? 'Request ID' : '请求 ID'}: ${call.request_id}`);
-            doc.font('Helvetica')
+            doc.font('CJK-Bold').text(`${en ? 'Request ID' : '请求 ID'}: ${call.request_id}`);
+            doc.font('CJK')
               .text(`  ${en ? 'Endpoint' : '端点'}: ${truncate(call.endpoint_name, 60)}`)
               .text(`  ${en ? 'Status' : '状态'}: ${call.call_status}  HTTP: ${call.http_status ?? '-'}  ${en ? 'Duration' : '耗时'}: ${call.duration_ms != null ? call.duration_ms + 'ms' : '-'}`)
               .text(`  ${en ? 'Time' : '时间'}: ${call.created_at.slice(0, 19)}`);
@@ -231,14 +247,14 @@ export class AuditPdfService {
         if (recommendations.length === 0) {
           doc.text(en ? 'No recommendation records.' : '暂无建议记录。');
         } else {
-          doc.font('Helvetica-Bold')
+          doc.font('CJK-Bold')
             .text(en ? 'Code' : '编号', 30, doc.y, { continued: true, width: 130 })
             .text(en ? 'Target' : '对象', { continued: true, width: 100 })
             .text(en ? 'Direction' : '方向', { continued: true, width: 80 })
             .text(en ? 'Confidence' : '置信度', { continued: true, width: 70 })
             .text(en ? 'Decision' : '决策状态');
           doc.moveTo(30, doc.y).lineTo(560, doc.y).stroke();
-          doc.font('Helvetica');
+          doc.font('CJK');
 
           for (const rec of recommendations) {
             doc.text(rec.recommendation_code, 30, doc.y, { continued: true, width: 130 })

@@ -100,6 +100,14 @@
       {
         "from": "resources/auto-config.json",
         "to": "auto-config.json"
+      },
+      {
+        "from": "resources/fonts/",
+        "to": "fonts/",
+        "filter": [
+          "**/*.ttf",
+          "**/*.otf"
+        ]
       }
     ],
     "win": {

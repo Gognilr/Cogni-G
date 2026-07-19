@@ -144,6 +144,50 @@ app.whenReady().then(async () => {
       assert.ok(/draft_incomplete/.test(src) && /not_available/.test(src), '三态判定应齐备');
     });
 
+    // ── GX1-6 🔴 中文字体：PDF 必须内嵌真实中文字体，不得回落 Helvetica ─────────
+    // 背景：Helvetica 是单字节 WinAnsi 编码、不含中文字形，doc.text('草稿') **不抛异常**，
+    // 而是把 UTF-16 码元当原始字节写入（实测内容流 <83497a3f975e6b635f0f>），阅读器
+    // 渲染为 `Iz?^kc_` 乱码。审计 PDF 是对外交付物，此处必须钉死。
+    await step('GX1-6 导出的 PDF 内嵌中文字体（FontFile2 + ToUnicode），且不再引用 Helvetica', async () => {
+      const tk = mkTask('GX1字体');
+      giveEconLines(tk.id, 'gx1_font_t');
+      const res = await auditPdfService.exportTaskAuditPdf(tk.id, outDir, 'GX1测试员');
+      assert.strictEqual(res.success, true, '导出应成功；error=' + String(res.error));
+      const raw = fs.readFileSync(res.filePath, 'latin1');
+      assert.ok(raw.indexOf('FontFile2') >= 0 || raw.indexOf('FontFile3') >= 0,
+        '🔴 PDF 必须内嵌字体文件（FontFile2/3）——没有内嵌说明仍在用内置标准字体');
+      assert.ok(raw.indexOf('ToUnicode') >= 0, 'PDF 应有 ToUnicode 映射（中文可被复制/检索）');
+      assert.ok(raw.indexOf('/BaseFont /Helvetica') < 0 && raw.indexOf('/BaseFont/Helvetica') < 0,
+        '🔴 PDF 不得再引用 Helvetica 作为字体资源（水印/封面曾因默认字体未切换而漏网）');
+    });
+
+    // ── GX1-7 🔴 字体缺失必须 loud 失败，绝不静默产出乱码 ───────────────────────
+    await step('GX1-7 字体解析不到时：返回 success:false + 明确文案，且不生成任何文件', async () => {
+      const pdfFont = require(dist('services', 'pdf-font'));
+      // 注入空候选，确认解析器本身会如实返回 null（不偷偷兜底）
+      assert.strictEqual(pdfFont.resolveCjkFont({ bundledDirs: [], systemPaths: [] }), null,
+        '候选全空时 resolveCjkFont 应返回 null');
+      // 真实可用时应能解析出存在的字体文件
+      const real = pdfFont.resolveCjkFont();
+      assert.ok(real && fs.existsSync(real.regular), '本机应能解析出可用中文字体（随包或系统兜底）');
+      assert.ok(['bundled', 'system'].includes(real.source), 'source 应标明来源');
+
+      // 临时让服务解析不到字体，验证 loud 失败路径
+      const before = fs.readdirSync(outDir).length;
+      const orig = pdfFont.resolveCjkFont;
+      pdfFont.resolveCjkFont = () => null;
+      try {
+        const tk = mkTask('GX1无字体');
+        const res = await auditPdfService.exportTaskAuditPdf(tk.id, outDir, 'GX1测试员');
+        assert.strictEqual(res.success, false, '🔴 字体缺失必须导出失败，不得静默产出乱码 PDF');
+        assert.ok(/中文字体/.test(String(res.error)), '错误文案应说明是中文字体缺失；实际=' + String(res.error));
+        assert.ok(!res.filePath, '失败时不应返回文件路径');
+        assert.strictEqual(fs.readdirSync(outDir).length, before, '失败时不得留下任何半成品文件');
+      } finally {
+        pdfFont.resolveCjkFont = orig;
+      }
+    });
+
     console.log(`\nGX-1 审计 PDF 正式性测试通过：${passCount} 项断言段全部 PASS`);
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}
