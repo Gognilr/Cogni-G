@@ -9,6 +9,13 @@
  *
  * 用法：node scripts/docs-truth-check.js [--self-test]
  * 文档可用机器可读断言：<!-- docs-truth:table=name -->，另支持 source/test/method/ipc/migration。
+ *
+ * 2026-07-19 增补：架构书逐列核验（validateArchitectureColumns）。
+ * 起因——docs/V4.0/系统架构书-源码核验版.md 被 CLAUDE.md 定为"schema/契约权威事实底座"，
+ * 却从未被本门覆盖；抽查发现 11 条列断言失败，其中 `causal_edges.cpt_params_json`
+ * 全仓零命中（凭空虚构）、`historian_samples` 三列全错（长表被写成 JSON 宽表）。
+ * 这与该书 §10 自己记录的 BUG-1 完全同型：照错文档写 SQL → prepare 抛 no such column
+ * → 被上游防御式 try/catch 吞掉 → 功能静默失效。故此门必须常驻。
  */
 const fs = require('fs');
 const path = require('path');
@@ -72,6 +79,56 @@ function schemaTables(source) {
   return tables;
 }
 
+/**
+ * 从 DDL 源码解析 表 → 列集合。
+ * 事实源刻意选**源码**而非本地 userData 库：门禁不能依赖某台开发机的库状态
+ * （活动库 user_version 常落后于 VERSIONED_MIGRATIONS 最大版本）。
+ * 覆盖 CREATE TABLE 体（括号配平扫描 + 顶层逗号切分）与 ALTER TABLE … ADD COLUMN。
+ */
+const DDL_FILES = ['db-schema.ts', 'db-migrations.ts', 'database.ts'];
+const DDL_CONSTRAINT_KEYWORDS = new Set(['primary', 'foreign', 'unique', 'check', 'constraint', 'key']);
+
+function schemaColumns(source) {
+  const columns = new Map();
+  const add = (table, column) => {
+    if (!columns.has(table)) columns.set(table, new Set());
+    columns.get(table).add(column);
+  };
+  const ddl = source.filter(item => DDL_FILES.some(name => item.file.endsWith(`${path.sep}${name}`)));
+  for (const { text } of ddl) {
+    const create = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z][a-z0-9_]*)\s*\(/gi;
+    let match;
+    while ((match = create.exec(text))) {
+      const table = match[1];
+      let depth = 1;
+      let cursor = create.lastIndex;
+      while (cursor < text.length && depth > 0) {
+        if (text[cursor] === '(') depth++;
+        else if (text[cursor] === ')') depth--;
+        cursor++;
+      }
+      const body = text.slice(create.lastIndex, cursor - 1);
+      let nested = 0;
+      let current = '';
+      const parts = [];
+      for (const ch of body) {
+        if (ch === '(') nested++;
+        else if (ch === ')') nested--;
+        if (ch === ',' && nested === 0) { parts.push(current); current = ''; } else current += ch;
+      }
+      parts.push(current);
+      for (const part of parts) {
+        const cleaned = part.replace(/^\s*--.*$/gm, '').trim();
+        const name = cleaned.match(/^`?([a-z][a-z0-9_]*)`?\s/i);
+        if (name && !DDL_CONSTRAINT_KEYWORDS.has(name[1].toLowerCase())) add(table, name[1]);
+      }
+    }
+    const alter = /ALTER\s+TABLE\s+([a-z][a-z0-9_]*)\s+ADD\s+COLUMN\s+`?([a-z][a-z0-9_]*)`?/gi;
+    while ((match = alter.exec(text))) add(match[1], match[2]);
+  }
+  return columns;
+}
+
 function handlerChannels(source) {
   const channels = new Set();
   const expression = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g;
@@ -117,6 +174,88 @@ function validateDeclarations(items, source) {
       errors.push(`${prefix} 未在源码方法调用/声明中找到`);
     }
   }
+  return errors;
+}
+
+const ARCH_DOC = path.join(ROOT, 'docs', 'V4.0', '系统架构书-源码核验版.md');
+
+/**
+ * 架构书里出现的反引号标识符，属于**不是列**的合法词汇，不参与核验。
+ *
+ * ⚠ 本表刻意保持极小。初版曾预防性堆了 40 条（ML 契约键、.cgpack 段名、op 名…），
+ * 实测**只有 1 条真正需要**——其余全是死条目，因为那些词出现在未绑定到表的小节里，
+ * 本就不会被检查。更糟的是初版把 `sha256` 也列了进去，而 `decision_snapshots.sha256`
+ * 恰恰是本轮查出的四条真错误之一：**过宽的白名单精确地屏蔽掉了它本该拦住的东西**。
+ * 新增条目前先确认：它是否真的会触发误报？（把它删掉跑一次即可验证。）
+ */
+const ARCH_NON_COLUMN_TOKENS = new Set([
+  // 迁移降级标记的 settings key，出现在 §4.5 勘误里，形似列名但不是列
+  'migration_pending__unique_idx_node_metrics_field',
+]);
+
+/**
+ * 逐列核验架构书：把文中反引号标识符按其所属表，比对 DDL 真实列集合。
+ * 同时核验"负向勘误"（"无 X 列" / "X 列不存在"）——防止勘误本身写错、
+ * 或列后来被补上而勘误变成新的谎言。
+ */
+function validateArchitectureColumns(source) {
+  if (!fs.existsSync(ARCH_DOC)) return ['docs/V4.0/系统架构书-源码核验版.md 不存在（CLAUDE.md 将其列为 schema 权威事实底座）'];
+  const errors = [];
+  const columns = schemaColumns(source);
+  const tables = new Set(columns.keys());
+  const rel = 'docs/V4.0/系统架构书-源码核验版.md';
+  const lines = read(ARCH_DOC).split(/\r?\n/);
+
+  let bound = null;        // 当前小节绑定的表
+  let inFence = false;
+
+  lines.forEach((text, index) => {
+    const at = `${rel}:${index + 1}`;
+    if (/^\s*```/.test(text)) { inFence = !inFence; return; }
+    if (inFence) return;
+
+    // 小节标题绑定：### 3.1 `analysis_tasks`
+    const heading = text.match(/^#{2,4}\s.*?`([a-z][a-z0-9_]*)`/);
+    if (heading) { bound = tables.has(heading[1]) ? heading[1] : null; return; }
+    if (/^#{2,4}\s/.test(text)) { bound = null; return; }
+
+    // 表格行绑定：| `table_name` | … |（仅本行有效）
+    const rowTable = text.match(/^\|\s*`([a-z][a-z0-9_]*)`/);
+    const table = rowTable && tables.has(rowTable[1]) ? rowTable[1] : bound;
+
+    // 负向勘误核验：无 `x` 列 / `x` 列不存在 / 不是 `x` / `x` 不在本表
+    // 这类句子的列名本就是"不该存在"的举例，必须反向断言：若 DDL 里真有，说明勘误已过期。
+    const negatives = [
+      /(?:无|没有)\s*\**`([a-z][a-z0-9_]*)`\**\s*(?:列|枚举列)/g,
+      /\**`([a-z][a-z0-9_]*)`\**\s*(?:列|枚举列)?\s*\**(?:均)?不存在/g,
+      /不是\s*\**`([a-z][a-z0-9_]*)`\**/g,
+      /\**`([a-z][a-z0-9_]*)`\**\s*\**不在本表\**/g,
+    ];
+    for (const negative of negatives) {
+      let neg;
+      while ((neg = negative.exec(text))) {
+        const name = neg[1];
+        if (table && columns.get(table).has(name)) {
+          errors.push(`${at} 勘误称 ${table} 无 \`${name}\` 列，但 DDL 中该列确实存在（勘误已过期或写错）`);
+        }
+      }
+    }
+    // 负向行不再做正向核验
+    if (/勘误|不存在|不在本表|不是\s*\**`|(?:无|没有)\s*\**`/.test(text)) return;
+    if (!table) return;
+
+    const known = columns.get(table);
+    const token = /`([a-z][a-z0-9_]*)`/g;
+    let m;
+    while ((m = token.exec(text))) {
+      const name = m[1];
+      if (name === table || tables.has(name)) continue;          // 表名不是列名
+      if (ARCH_NON_COLUMN_TOKENS.has(name)) continue;
+      if (!name.includes('_') && name.length <= 2) continue;     // x/y/z 之类单字母另行判断
+      if (known.has(name)) continue;
+      errors.push(`${at} ${table} 无 \`${name}\` 列（架构书被 CLAUDE.md 定为 schema 权威，必须逐列属实）`);
+    }
+  });
   return errors;
 }
 
@@ -184,7 +323,27 @@ function runSelfTest() {
     { kind: 'migration', value: '33', file: 'fixture.md' },
   ], source);
   if (failures.length !== 4) throw new Error(`自检失败：预期 4 个不存在对象错误，实际 ${failures.length}`);
-  console.log('[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败。');
+
+  // 逐列核验自检：用 fixture DDL 验证列提取（CREATE TABLE 体 + ALTER ADD COLUMN），
+  // 并确认约束子句（PRIMARY KEY / UNIQUE(...)）不会被误当成列。
+  const ddlFixture = [{
+    file: `x${path.sep}db-schema.ts`,
+    text: `CREATE TABLE IF NOT EXISTS probe_tbl (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      real_col TEXT NOT NULL DEFAULT 'a',
+      json_col TEXT,
+      UNIQUE(id, real_col)
+    );
+    ALTER TABLE probe_tbl ADD COLUMN added_col REAL;`,
+  }];
+  const probe = schemaColumns(ddlFixture).get('probe_tbl');
+  const expected = ['id', 'real_col', 'json_col', 'added_col'];
+  for (const name of expected) {
+    if (!probe.has(name)) throw new Error(`自检失败：列提取漏掉 ${name}`);
+  }
+  if (probe.has('unique')) throw new Error('自检失败：UNIQUE 约束子句被误当成列');
+  if (probe.size !== expected.length) throw new Error(`自检失败：列提取多出 ${[...probe].filter(c => !expected.includes(c))}`);
+  console.log('[docs-truth-check] 自检通过：不存在的表、IPC、方法与迁移均会失败；列提取覆盖 CREATE/ALTER 且排除约束子句。');
 }
 
 function main() {
@@ -198,6 +357,7 @@ function main() {
     ...completion.errors,
     ...validateDeclarations(declarations(docs), source),
     ...validateStrongClaims(docs, completion.statuses),
+    ...validateArchitectureColumns(source),
   ];
   if (errors.length) {
     console.error('[docs-truth-check] 文档真实性门失败：');
@@ -205,7 +365,9 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(`[docs-truth-check] 通过：${completion.statuses.size} 项任务状态、${declarations(docs).length} 条源码断言、${docs.length} 份 V5.7 Markdown 已核验。`);
+  const columnTables = schemaColumns(source);
+  const columnCount = [...columnTables.values()].reduce((sum, set) => sum + set.size, 0);
+  console.log(`[docs-truth-check] 通过：${completion.statuses.size} 项任务状态、${declarations(docs).length} 条源码断言、${docs.length} 份 V5.7 Markdown、架构书逐列核验（DDL 事实源 ${columnTables.size} 表 / ${columnCount} 列）已核验。`);
 }
 
 main();
