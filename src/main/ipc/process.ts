@@ -70,11 +70,8 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  // 高优先级2.8：原子事务保存任务全部数据
-  ipcMain.handle('process:saveTaskDataAtomic', (_event, taskId: number, payload: any) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.saveTaskDataAtomic(taskId, payload);
-  });
+  // 2026-07-19 清理：process:saveTaskDataAtomic 已删除（渲染层三年零调用，且语义劣于
+  // process:importSubgraph 的幂等事务路径）。理由详见 process-repository.ts 同日注释。
 
   // Phase 5 clean-cut：四层模板 IPC handler 已删除
   // (process:listDeviceAreaTemplates / createDeviceAreaTemplate / list/createProcessStageTemplate /

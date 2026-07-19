@@ -18,7 +18,34 @@
 
 ---
 
-## 🔴 D 桶：`process:saveTaskDataAtomic` —— 事务保护被前端绕过
+## ✅ D 桶：`process:saveTaskDataAtomic` —— **原结论已推翻，接口已删除（2026-07-19）**
+
+> 🔴 **本节原判「事务保护被前端绕过、属没做完的修复、应把前端切过来」——经 2026-07-19 复核，该判断错误，且建议方向是反的。**
+> 复核结论：**事务保护并不缺失**，接口已删除。原文保留在下方折叠区留档，供追溯判断是怎么错的。
+>
+> ### 复核事实
+> 任务数据树（area→stage→unit→metric）在生产上只由两条路径物化，**两条都已在事务内**：
+> | 路径 | 位置 | 事务 | 幂等 |
+> |---|---|---|---|
+> | 图谱子图导入 `process:importSubgraph`（渲染层 `importFromGraphSubgraph` 调用） | `src/main/ipc/process.ts` | ✅ `db.transaction()` | ✅ 复用已存在 area/stage，`unit_code` 撞码整节点跳过 |
+> | 历史库稳态窗口回填 `fillTaskFromWindowStats` | `src/services/historian-import-service.ts` | ✅ `db.transaction()` | — |
+>
+> 编辑器的 `updateMetricValue(id, val)` 拿的是**已存在的行 id**，一次只改一行——**单行 UPDATE 本身即原子**，不存在「中途失败留半棵树」。原判把「建树」与「改值」混为一谈，才得出「缺事务保护」的结论。
+>
+> ### 为什么是删而不是接
+> 被删实现的语义**劣于**在用路径：纯 INSERT 累加（重复调用重复建树，无幂等），且靠 `SELECT id … ORDER BY id DESC LIMIT 1` 反查刚插入的行，而生产路径用的是 `lastInsertRowid`。**把前端切过去等于用非幂等路换掉幂等路，是净倒退。**
+>
+> ### 已执行的删除
+> `process-repository.ts` 方法（原址留说明注释）、`ipc/process.ts` handler、`preload.ts` 暴露、`scripts/ipc-handler-baseline.json` 条目、`test/p21-save-task-atomic.js` 整文件、`package.json` 的 `test:p21-save-task-atomic` 及 verify 链。三份 IPC 文档已 `npm run ipc:reference` 重生成（handler 602→601、preload 605→604、未消费入口 101→100）。
+>
+> ### 教训
+> 「后端有实现 + 前端零调用」**不等于**「修了一半」。也可能是**同一需求有两份实现，前端选了更好的那份**。判定前必须先找到功能的真实生产路径,而不是从「这个接口没人用」直接推出「所以该用它」。
+>
+> ⚠ 若将来确需「整树批量写入」API，**请扩展 `importSubgraph` 的幂等逻辑，不要复活本方法**。
+
+<details><summary>📁 原始结论留档（2026-07-18，已被推翻，勿据此行动）</summary>
+
+### 原标题：事务保护被前端绕过
 
 ### 事实
 
@@ -64,6 +91,8 @@ N 个字段 = N 次独立 IPC + N 个独立事务。中途失败不回滚已写�
 3. 回填循环区分「写库失败」与「历史库无数据」，前者不得静默计入 missed。
 
 ⚠ 切换前须确认 `saveTaskDataAtomic` 的 payload 结构与当前编辑器状态模型可对齐——它要的是整树 payload，编辑器现在是逐行状态，不是改个调用名那么简单。
+
+</details>
 
 其余 D 桶 17 条（`process.saveMetricValues` / `saveProcessStages` / `saveProcessUnits` / `saveProductResultValues` / `saveStageResultValues` / `saveDeviceAreas` / `listEvents` / `saveEvent` / `deleteEvent` / `listLagConfigs` / `saveLagConfig` / `updateLagConfig` / `deleteLagConfig` / `getHistoricalParamStats` / `listFieldTemplates` / `updateCatalogMetric` / `checkFieldDesensitization`）同属「批量写入/辅助查询已具备但前端未接」，性质同上，一并纳入该独立战线评估，**本轮不动**。
 
@@ -112,6 +141,7 @@ N 个字段 = N 次独立 IPC + N 个独立事务。中途失败不回滚已写�
 
 | 动作 | 归属 | 状态 |
 |---|---|---|
-| `saveTaskDataAtomic` 前端接入 + 补测 + 回填循环错误区分 | **建议独立立项**（数据写入正确性，非 P2-1） | ⬜ 待老板拍板 |
+| ~~`saveTaskDataAtomic` 前端接入~~ → **改为删除接口** | 复核推翻原判：事务保护本就不缺，实现劣于在用路径 | ✅ 2026-07-19 已删 |
+| 回填循环区分「写库失败」/「历史库无数据」 | 原 D 桶第 3 项，与本接口无关 | ✅ 2026-07-19 已修（SHB-1~7） |
 | preload 预留接口加 `// 预留：<战线>` 注释 | 可并入 P2-2 或随手做 | ⬜ |
 | 本文档随 IPC 表面变化复核 | 下次 `ipc:contract` 数字变动时 | — |

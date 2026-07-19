@@ -702,87 +702,22 @@ export class ProcessRepository {
     return (db.prepare('SELECT * FROM ml_prediction_results WHERE task_id = ?').get(taskId) as MLPredictionResult) || null;
   }
 
-  /**
-   * 高优先级2.8修复：原子保存任务全部数据
-   * 在单个事务中保存原料/工艺参数/阶段结果/产品质量，中途失败整体回滚
+  /*
+   * ⚠ 已于 2026-07-19 删除 saveTaskDataAtomic（连同 process:saveTaskDataAtomic IPC 与 preload 暴露）。
+   *
+   * 它是 V2.0「2.8 saveTaskData 缺事务保护」修复的产物，但**前端从未接续**，
+   * 三年间零调用。删除前核实：任务数据树（area→stage→unit→metric）在生产上
+   * 只由两条路径物化，且**两条都已在事务内**，事务保护并不缺失：
+   *   ① 图谱子图导入 process:importSubgraph（src/main/ipc/process.ts，db.transaction 包裹）
+   *   ② 历史库稳态窗口回填 historian-import-service.ts 的 fillTaskFromWindowStats（同样事务包裹）
+   * 编辑器的 updateMetricValue 只按行 id 改单值，单行 UPDATE 本身即原子，不存在半棵树。
+   *
+   * 而被删的实现语义**更差**：纯 INSERT 累加（重复调用重复建树，无幂等），
+   * 且靠 `SELECT id … ORDER BY id DESC LIMIT 1` 反查刚插入的行（生产路径用的是 lastInsertRowid）。
+   * 接它 = 用非幂等路换掉幂等路，属净倒退。
+   *
+   * 若将来确需「整树批量写入」API，**请扩展 importSubgraph 的幂等逻辑，不要复活本方法**。
    */
-  saveTaskDataAtomic(taskId: number, payload: {
-    raw_materials?: Array<{
-      material: Omit<RawMaterialCondition, 'id' | 'task_id'>;
-      metrics?: Omit<RawMaterialMetricValue, 'id' | 'task_id' | 'task_raw_material_id'>[];
-    }>;
-    device_areas?: Array<{
-      area: Omit<DeviceArea, 'id' | 'task_id'>;
-      stages?: Array<{
-        stage: Omit<ProcessStage, 'id' | 'task_id' | 'task_device_area_id'>;
-        units?: Array<{
-          unit: Omit<ProcessUnit, 'id' | 'task_id' | 'task_process_stage_id'>;
-          metrics?: Omit<ProcessMetricValue, 'id' | 'task_id' | 'task_process_stage_id' | 'task_process_unit_id'>[];
-          stage_results?: Omit<StageResultValue, 'id' | 'task_id' | 'task_process_stage_id'>[];
-        }>;
-      }>;
-    }>;
-    product_results?: Omit<ProductMetricValue, 'id' | 'task_id'>[];
-  }): { success: boolean; counts: { raw: number; areas: number; stages: number; units: number; metrics: number; stage_results: number; products: number } } {
-    const db = getDatabase();
-    const counts = { raw: 0, areas: 0, stages: 0, units: 0, metrics: 0, stage_results: 0, products: 0 };
-
-    const atomicSave = db.transaction(() => {
-      // 1. 原料及其指标
-      if (payload.raw_materials) {
-        for (const rm of payload.raw_materials) {
-          const saved = this.saveTaskRawMaterial(taskId, rm.material);
-          counts.raw++;
-          if (rm.metrics && rm.metrics.length > 0) {
-            this.saveTaskRawMaterialMetrics(taskId, saved.id, rm.metrics);
-          }
-        }
-      }
-      // 2. 装置区域 → 阶段 → 单元 → 参数/中间结果
-      if (payload.device_areas) {
-        for (const area of payload.device_areas) {
-          this.saveTaskDeviceAreas(taskId, [area.area]);
-          const saved = db.prepare('SELECT id FROM task_device_areas WHERE task_id=? ORDER BY id DESC LIMIT 1').get(taskId) as { id: number };
-          counts.areas++;
-          if (area.stages) {
-            for (const stage of area.stages) {
-              this.saveTaskProcessStages(taskId, saved.id, [stage.stage]);
-              const savedStage = db.prepare('SELECT id FROM task_process_stages WHERE task_id=? ORDER BY id DESC LIMIT 1').get(taskId) as { id: number };
-              counts.stages++;
-              if (stage.units) {
-                for (const unit of stage.units) {
-                  this.saveTaskProcessUnits(taskId, savedStage.id, [unit.unit]);
-                  const savedUnit = db.prepare('SELECT id FROM task_process_units WHERE task_id=? ORDER BY id DESC LIMIT 1').get(taskId) as { id: number };
-                  counts.units++;
-                  if (unit.metrics && unit.metrics.length > 0) {
-                    this.saveTaskProcessMetricValues(taskId, savedStage.id, savedUnit.id, unit.metrics);
-                    counts.metrics += unit.metrics.length;
-                  }
-                  if (unit.stage_results && unit.stage_results.length > 0) {
-                    this.saveTaskStageResultValues(taskId, savedStage.id, unit.stage_results);
-                    counts.stage_results += unit.stage_results.length;
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      // 3. 产品质量
-      if (payload.product_results && payload.product_results.length > 0) {
-        this.saveTaskProductResultValues(taskId, payload.product_results);
-        counts.products = payload.product_results.length;
-      }
-    });
-
-    try {
-      atomicSave();
-      return { success: true, counts };
-    } catch (err) {
-      console.error('[saveTaskDataAtomic] 事务失败已回滚:', err);
-      throw err;
-    }
-  }
 
   // ── 原料目录（全局原料库）CRUD ──────────────────────────────────────────
 

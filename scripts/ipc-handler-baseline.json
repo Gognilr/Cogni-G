@@ -448,7 +448,6 @@
     "process:saveRawMaterial",
     "process:saveRawMaterialMetrics",
     "process:saveStageResultValues",
-    "process:saveTaskDataAtomic",
     "process:updateCatalogMetric",
     "process:updateLagConfig",
     "process:updateMetricValue",

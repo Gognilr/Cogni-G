@@ -79,7 +79,6 @@ contextBridge.exposeInMainWorld('api', {
     deleteCatalogMetric: (id: number) => ipcRenderer.invoke('process:deleteCatalogMetric', id),
     // CogniGraph Phase 4：图谱子图导入任务实例
     importSubgraph: (taskId: number, nodeIds: string[]) => ipcRenderer.invoke('process:importSubgraph', taskId, nodeIds),
-    saveTaskDataAtomic: (taskId: number, payload: unknown) => ipcRenderer.invoke('process:saveTaskDataAtomic', taskId, payload),
     // P6-9：MAD 罕见值拦截 + 数字换位检测
     valueSanityCheck: (params: unknown) => ipcRenderer.invoke('process:valueSanityCheck', params),
   },

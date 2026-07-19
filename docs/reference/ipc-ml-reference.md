@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-07-18T11:13:54.663Z
-- 命名空间：70　preload 方法：605　handler：602　ML 端点：30
+- 生成时间：2026-07-19T07:33:58.022Z
+- 命名空间：70　preload 方法：604　handler：601　ML 端点：30
 
 ## 一、IPC 通道（window.api）
 
@@ -702,7 +702,6 @@
 | `process.saveRawMaterial` | `process:saveRawMaterial` | `taskId`, `material` | raw_or_unknown |
 | `process.saveRawMaterialMetrics` | `process:saveRawMaterialMetrics` | `taskId`, `rawMaterialId`, `metrics` | raw_or_unknown |
 | `process.saveStageResultValues` | `process:saveStageResultValues` | `taskId`, `stageId`, `results` | raw_or_unknown |
-| `process.saveTaskDataAtomic` | `process:saveTaskDataAtomic` | `taskId`, `payload` | raw_or_unknown |
 | `process.updateCatalogMetric` | `process:updateCatalogMetric` | `id`, `data` | raw_or_unknown |
 | `process.updateLagConfig` | `process:updateLagConfig` | `id`, `data` | raw_or_unknown |
 | `process.updateMetricValue` | `process:updateMetricValue` | `id`, `data` | raw_or_unknown |
