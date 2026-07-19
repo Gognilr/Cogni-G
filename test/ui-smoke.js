@@ -57,10 +57,15 @@ async function fail(win, kind, message) {
   logFail(`[${currentLabel}] ${kind}: ${String(message).slice(0, 200)}${shot ? `  → ${path.basename(shot)}` : ''}`);
 }
 
-/** 关闭全局 Modal + 兜底移除任何残留的原生 dialog（防 top-layer 卡死后续点击） */
+/** 关闭全局 Modal + 抽屉 + 兜底移除任何残留的原生 dialog（防 top-layer 卡死后续点击）
+ * 2026-07-19：新增 closeDrawer() 兜底——抽屉（#drawerOverlay/#mainDrawer，showDrawer/closeDrawer
+ * 体系，如专家经验中心创建向导）与全局 Modal 是两套独立机制，只清 Modal 留下抽屉遮罩会导致
+ * 后续所有点击被全屏 overlay 拦截、级联炸穿整套遍历（本文件曾因此真实发生过）。
+ */
 async function forceCloseModals(win) {
   await win.evaluate(() => {
     try { if (typeof closeModal === 'function') closeModal(); } catch (e) { /* ignore */ }
+    try { if (typeof closeDrawer === 'function') closeDrawer(); } catch (e) { /* ignore */ }
     setTimeout(() => {
       document.querySelectorAll('dialog[open]').forEach((d) => {
         try { d.close(); } catch (e) { /* ignore */ }
@@ -90,6 +95,33 @@ async function runAction(win, pageId, action) {
       }
     } else if (op.fill) {
       await win.fill(op.fill[0], op.fill[1], { timeout: 4000 }).catch(async (e) => fail(win, 'action-fill', `${action.desc} → ${e.message}`));
+    } else if (op.select) {
+      // { select: ['css选择器', '值'] } —— <select> 下拉选值并派发 change（找不到/选不中 = 失败）
+      const el = win.locator(op.select[0]).first();
+      try {
+        await el.waitFor({ state: 'visible', timeout: 4000 });
+      } catch (e) {
+        await fail(win, 'action-selector-missing', `${action.desc} → 选择器 "${op.select[0]}" 未找到（smoke-actions 注册表过期？按纪律须同步维护）`);
+        return;
+      }
+      await el.selectOption(op.select[1], { timeout: 4000 }).catch(async (e) => fail(win, 'action-select', `${action.desc} → ${e.message}`));
+    } else if (op.expectGone) {
+      // { expectGone: 'css选择器' } —— 断言元素**已从 DOM 消失**（超时仍在 = 失败）。
+      //
+      // ⚠ 这是唯一能抓「按钮点得到但点了没反应」的 op。click/select 只验证元素存在且可点，
+      // 不验证处理器是否真的跑了——P1-4 事件委托迁移后的抽屉死按钮 bug（showDrawer 无差别
+      // stopPropagation 截断 gwAction 的 document 委托，「创建专家经验」向导与提示词
+      // 「新建版本/版本对比」抽屉全部点不动）正是因此长期未被冒烟发现：内联=0、action
+      // 全注册、按钮可见可点，静态门禁与冒烟俱绿。**凡是"点了应该关闭/消失"的交互，
+      // 都应该配一条 expectGone，否则等于只测了按钮画得出来。**
+      const el = win.locator(op.expectGone).first();
+      try {
+        await el.waitFor({ state: 'detached', timeout: 4000 });
+      } catch (e) {
+        await fail(win, 'action-effect-missing',
+          `${action.desc} → 点击后 "${op.expectGone}" 仍在 DOM 中（按钮可点但处理器未生效——事件委托被截断？）`);
+        return;
+      }
     } else if (op.wait) {
       await win.waitForTimeout(op.wait);
     } else if (op.closeModal) {
@@ -496,6 +528,81 @@ async function runV52S1FirstInstallChecks(win) {
   await forceCloseModals(win);
 }
 
+/**
+ * page-backup / page-model-config：均不在侧栏（`.nav-item[data-page=...]` 里没有它们），
+ * 只能通过系统设置的 Tab 切换（`settings.switchTab('backup'|'model_config')`）到达，
+ * 常规 sweep 完全扫不到——此前是真正的 0 覆盖页。此处仿 runP14DelegationChecks 里
+ * settings 左树 tab 实点的范式，专项巡检这两页里"恒渲染、非破坏性"的交互：
+ *   - page-backup：创建/恢复 tab 切换 + 密码/自动配置 tab 切换 + 密码可见性切换
+ *     （**不点** bk.createBackup / bk.restoreBackup / bk.saveBackupPassword /
+ *     bk.saveSetting / bk.selectAutoBackupDir —— 前三个是破坏性写操作或需要已设密码
+ *     的前置状态，selectAutoBackupDir 会弹原生文件夹选择框，冒烟里点了会卡死）
+ *   - page-model-config：新增模型 Modal 开/关（mc.showCreateModal → mc.closeModal）
+ *     （**不点** mc.resetProviders / mc.selectProvider —— resetProviders 会重写
+ *     provider 配置，selectProvider 依赖厂商卡片是否存在，空库首启时可能一张都没有，
+ *     用硬 click 会在空库场景下产生假失败）
+ */
+async function runSettingsSubPageChecks(win) {
+  await forceCloseModals(win);
+
+  currentLabel = 'p14/settings-backup-tab';
+  await win.evaluate(() => window.switchPage('page-settings'));
+  await handleAdminGate(win);
+  await win.waitForTimeout(700);
+  await win.click('[data-action="settings.switchTab"][data-action-args=\'["backup"]\']', { timeout: 5000 })
+    .catch(async (e) => fail(win, 'action-selector-missing', `设置左树"数据备份"未找到 → ${e.message}`));
+  await win.waitForTimeout(700);
+
+  const backupReady = await win.evaluate(() => !!document.getElementById('settingsBackupBody'));
+  if (!backupReady) {
+    await fail(win, 'backup-tab-not-rendered', 'settingsBackupBody 容器未渲染（renderBackup 未挂载？）');
+  } else {
+    // 创建/恢复 tab 切换（bk.switchTab1）
+    await win.click('[data-action="bk.switchTab1"][data-action-args=\'["restore"]\']', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `bk.switchTab1[restore] → ${e.message}`));
+    await win.waitForTimeout(300);
+    await win.click('[data-action="bk.switchTab1"][data-action-args=\'["create"]\']', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `bk.switchTab1[create] → ${e.message}`));
+    await win.waitForTimeout(300);
+    // 自动备份配置/备份密码 tab 切换（bk.switchTab2）——密码显隐切换必须在「密码」tab 仍激活时点，
+    // 顺序写反会点到已 display:none 的 unifiedBackupPwd 输入框旁的图标，导致 actionability 超时。
+    await win.click('[data-action="bk.switchTab2"][data-action-args=\'["password"]\']', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `bk.switchTab2[password] → ${e.message}`));
+    await win.waitForTimeout(300);
+    // 密码显隐切换（非破坏性 UI 态）——趁「密码」panel 仍可见时点
+    await win.click('[data-action="bk.togglePwdVisibility"][data-action-args=\'["unifiedBackupPwd"]\']', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `bk.togglePwdVisibility → ${e.message}`));
+    await win.waitForTimeout(200);
+    await win.click('[data-action="bk.switchTab2"][data-action-args=\'["autoconfig"]\']', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `bk.switchTab2[autoconfig] → ${e.message}`));
+    await win.waitForTimeout(200);
+    logOk('page-backup：创建/恢复 tab + 密码/自动配置 tab + 密码显隐 实点覆盖');
+  }
+  await forceCloseModals(win);
+
+  currentLabel = 'p14/settings-model-config-tab';
+  await win.click('[data-action="settings.switchTab"][data-action-args=\'["model_config"]\']', { timeout: 5000 })
+    .catch(async (e) => fail(win, 'action-selector-missing', `设置左树"模型配置"未找到 → ${e.message}`));
+  await win.waitForTimeout(700);
+
+  const mcReady = await win.evaluate(() => !!document.getElementById('settingsModelConfigBody'));
+  if (!mcReady) {
+    await fail(win, 'model-config-tab-not-rendered', 'settingsModelConfigBody 容器未渲染（renderModelConfig 未挂载？）');
+  } else {
+    await win.click('[data-action="mc.showCreateModal"]', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `mc.showCreateModal → ${e.message}`));
+    await win.waitForTimeout(500);
+    await win.click('[data-action="mc.closeModal"]', { timeout: 4000 })
+      .catch(async (e) => fail(win, 'action-selector-missing', `mc.closeModal → ${e.message}`));
+    await win.waitForTimeout(300);
+    logOk('page-model-config：新增模型 Modal 开/关 实点覆盖');
+  }
+  await forceCloseModals(win);
+
+  await win.evaluate(() => window.switchPage('page-dashboard'));
+  await win.waitForTimeout(400);
+}
+
 /** 遍历全部导航页 + 执行注册动作 */
 async function sweep(win, lang) {
   const pageIds = await win.evaluate(() =>
@@ -596,6 +703,7 @@ async function main() {
 
   await runV51ReleaseChecks(win);
   await runP14DelegationChecks(win);
+  await runSettingsSubPageChecks(win);
   await runV52AuthorizationChecks(win);
   await runV52S2DomChecks(win);
   await runV52S1FirstInstallChecks(win);

@@ -11523,6 +11523,176 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ SHB 历史库回填：写库失败不得伪装成「历史库无数据」（静态断言）════════════
+  // 背景：原实现 `catch (e) { missed++ }` 把写库失败与「该时刻无数据」合并计数，
+  // 用户看到「已回填 X 个（Y 个无对应时刻数据）」时，Y 里可能混着写入失败。
+  section('SHB 历史库回填失败区分');
+  {
+    const hbSrc = fs.readFileSync(path.join(R, 'src/renderer/pages/page-task-data-editor.js'), 'utf8');
+    const hbFn = (hbSrc.match(/window\.doHistorianBackfill\s*=\s*async function[\s\S]*?\n};/) || [])[0];
+
+    await t('SHB-1 能定位 doHistorianBackfill 函数体', () => {
+      assertNotNull(hbFn, '应能定位 doHistorianBackfill 函数体');
+    });
+
+    await t('SHB-2 写库失败与「无数据」分别计数，catch 不再并入 missed', () => {
+      assert(/var filled = 0, noData = 0, failed = 0;/.test(hbFn), '应有 filled/noData/failed 三个独立计数');
+      assert(!/catch \(e\) \{ missed\+\+; \}/.test(hbFn), '不得再有把写库失败并入 missed 的 catch');
+      assert(/catch \(e\) \{[\s\S]*?failed\+\+;/.test(hbFn), '写库失败应计入 failed');
+    });
+
+    await t('SHB-3 写库失败必被诊断记录（field_code + 原始异常）', () => {
+      assert(/failedCodes\.push\(m\.field_code\)/.test(hbFn), '失败字段应记录 field_code 供诊断');
+      assert(/console\.error\('\[historianBackfill\] 字段写入失败'/.test(hbFn), '写库失败应 console.error 原始异常，不得静默吞掉');
+    });
+
+    await t('SHB-4 部分成功且有失败时，toast 必须显式报出失败数（不得只报成功）', () => {
+      assert(/已回填 \{n\} 个字段，但 \{f\} 个字段写入失败/.test(hbFn), '有失败时应走「但 {f} 个字段写入失败」文案');
+      const partial = (hbFn.match(/if \(failed > 0\) \{[\s\S]*?\} else \{/) || [])[0];
+      assertNotNull(partial, '应存在 failed > 0 的分支');
+      assert(/'error'/.test(partial), '部分失败应以 error 级别提示，不得报成 success');
+    });
+
+    await t('SHB-5 全失败时不得报成「历史库没数据」', () => {
+      assert(/\} else if \(failed > 0\) \{/.test(hbFn), '应有「一个都没写进去但有失败」的独立分支');
+      const allFail = (hbFn.match(/\} else if \(failed > 0\) \{[\s\S]*?\} else \{/) || [])[0];
+      assertNotNull(allFail, '应能定位全失败分支');
+      assert(/回填失败：\{f\} 个字段写入数据库时出错/.test(allFail), '全失败应走专属文案');
+      assert(!/历史库中没有任何字段/.test(allFail), '全失败分支不得复用「历史库没数据」文案');
+    });
+
+    await t('SHB-6 历史库整字段无返回（!hit）应计入 noData，此前漏计导致少报', () => {
+      assert(/if \(!hit\) \{ noData\+\+; continue; \}/.test(hbFn), '!hit 应计入 noData 而不是直接 continue');
+    });
+
+    await t('SHB-7 两条新文案已同步 en.js（i18n 规则 #9）', () => {
+      const en = fs.readFileSync(path.join(R, 'src/renderer/locales/en.js'), 'utf8');
+      assert(en.indexOf('已回填 {n} 个字段，但 {f} 个字段写入失败（{m} 个字段历史库无数据）') >= 0, '部分失败文案应有英文');
+      assert(en.indexOf('回填失败：{f} 个字段写入数据库时出错，请查看日志后重试') >= 0, '全失败文案应有英文');
+    });
+  }
+
+  // ══ SGX6 GX-6 ML 输入完整率（低覆盖 predict 透出 input_coverage / What-if 低覆盖告警 / 满覆盖对照不告警）══
+  // 待测试追踪表登记项，需 ml_server 在线；离线自动 skip（不 fail）。
+  section('SGX6 GX-6 ML 输入完整率（predict input_coverage / whatif 低覆盖告警 / 满覆盖不告警对照）');
+  {
+    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
+    let whatIfGX6 = null;
+    try { ({ whatIfService: whatIfGX6 } = require(path.join(R, 'dist/services/whatif-service'))); } catch (e) { /* skip */ }
+    const mlOnlineGX6 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
+    if (!mlBridge || !whatIfGX6 || !taskRepo || !graphRepo || !zdb) {
+      for (let _i = 0; _i < 4; _i++) skip('SGX6 依赖缺失');
+    } else if (!mlOnlineGX6) {
+      for (let _i = 0; _i < 4; _i++) skip('ml_server 离线，跳过 SGX6 端到端');
+    } else {
+      const stampGX6 = Date.now();
+      const PC = 'SGX6_' + stampGX6;
+      const sleepGX6 = ms => new Promise(r => setTimeout(r, ms));
+      const waitTrainedGX6 = async (pc, timeoutMs = 60000) => {
+        const t0 = Date.now(); let st = null;
+        while (Date.now() - t0 < timeoutMs) {
+          st = await mlBridge.getTrainStatus(pc);
+          if (st && st.status !== 'training' && st.model_loaded) return st;
+          if (st && st.status === 'failed') return st;
+          await sleepGX6(1000);
+        }
+        return st;
+      };
+
+      // 5 特征 schema：训练时全部齐全，predict 时刻意只喂 1 个 → 覆盖率 1/5=0.2 < 0.8
+      const FEATS = ['sgx6_f1', 'sgx6_f2', 'sgx6_f3', 'sgx6_f4', 'sgx6_f5'];
+      const TARGET = 'sgx6_y';
+      await mlBridge.clearMLData(PC).catch(() => {});
+      await mlBridge.setSchema(FEATS, [TARGET], undefined, undefined, undefined, undefined, PC);
+      const samplesGX6 = [];
+      for (let i = 0; i < 60; i++) {
+        samplesGX6.push({
+          sgx6_f1: i % 20, sgx6_f2: (i * 2) % 15, sgx6_f3: (i * 3) % 10,
+          sgx6_f4: (i * 5) % 8, sgx6_f5: (i * 7) % 6,
+          sgx6_y: 2 * (i % 20) + (i * 2) % 15,
+        });
+      }
+      await mlBridge.trainFromSamples(samplesGX6, PC);
+      const trainSt = await waitTrainedGX6(PC);
+      if (!trainSt || !trainSt.model_loaded) {
+        for (let _i = 0; _i < 4; _i++) skip('SGX6 训练未完成，跳过');
+      } else {
+        // 六层包最小骨架：仅 layer3_process_dynamic 携带工艺参数（predict 契约=原始六层包）
+        const mkCtx = (metrics) => ({
+          layer3_process_dynamic: [{
+            stages: [{
+              units: [{
+                metrics,
+              }],
+            }],
+          }],
+        });
+
+        let taskLowId = null, taskFullId = null;
+
+        await t('SGX6-1 低覆盖 predict：顶层 + prediction 内层 input_coverage.coverage < 1（仅 1/5 特征来自真实数据）', async () => {
+          const tk = taskRepo.createTask({ task_name: 'SGX6_LOW', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX6', target_summary: 'low coverage' });
+          taskLowId = tk.id;
+          zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk.id);
+          const ctx = mkCtx([{ field_code: 'sgx6_f1', actual_value: 5, current_value: 5 }]);
+          const out = await mlBridge.predict({ task_id: tk.id, context_json: ctx });
+          // 顶层
+          assertNotNull(out.input_coverage, 'predict 响应顶层应暴露 input_coverage');
+          assertEq(out.input_coverage.total, 5, '顶层 total=特征数 5');
+          assertEq(out.input_coverage.covered, 1, '顶层 covered=1（仅 sgx6_f1 命中）');
+          assert(out.input_coverage.coverage < 1, `顶层 coverage 应 < 1，实际 ${out.input_coverage.coverage}`);
+          assertEq(out.input_coverage.coverage, 0.2, `顶层 coverage 应=1/5=0.2，实际 ${out.input_coverage.coverage}`);
+          // prediction_json 内层（GX-6：内外层各暴露一次，不得混淆）
+          const pj = JSON.parse(out.prediction_json);
+          assertNotNull(pj.input_coverage, 'prediction_json 内层也应暴露 input_coverage');
+          assertEq(pj.input_coverage.coverage, 0.2, 'prediction 内层 coverage 应与顶层一致=0.2');
+          assert(Array.isArray(pj.input_coverage.filled_cols) && pj.input_coverage.filled_cols.length === 4, `filled_cols 应含 4 个被中位数填充的特征，实际 ${pj.input_coverage.filled_cols && pj.input_coverage.filled_cols.length}`);
+        });
+
+        await t('SGX6-2 满覆盖 predict 对照：5/5 全给齐 → coverage=1（不触发低覆盖路径）', async () => {
+          const tk = taskRepo.createTask({ task_name: 'SGX6_FULL', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX6', target_summary: 'full coverage' });
+          taskFullId = tk.id;
+          zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk.id);
+          const ctx = mkCtx(FEATS.map((fc, i) => ({ field_code: fc, actual_value: (i + 1) * 3, current_value: (i + 1) * 3 })));
+          const out = await mlBridge.predict({ task_id: tk.id, context_json: ctx });
+          assertEq(out.input_coverage.covered, 5, '满覆盖 covered=5');
+          assertEq(out.input_coverage.coverage, 1, '满覆盖 coverage=1');
+        });
+
+        // ── What-if 侧：whatif-service 消费 predictEphemeral 的 input_coverage，覆盖率<0.8 时追加告警 ──
+        // 任务需在 task_process_metric_values 中记录工艺指标，taskContextBuilder.build() 才能据此
+        // 拼出 layer3 六层包；覆盖不足体现为「任务只记录了部分 SGX6 特征」。
+        function mkWhatIfTask(name, fcList) {
+          const tk = taskRepo.createTask({ task_name: name, task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'SGX6', target_summary: 'whatif coverage' });
+          zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(PC, tk.id);
+          const da = zdb.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?,?,?,?)').run(tk.id, 'GX6A', 'SGX6装置区', 0);
+          const sg = zdb.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?,?,?,?,?)').run(tk.id, da.lastInsertRowid, 'GX6S', 'SGX6工段', 0);
+          const un = zdb.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, 'GX6U', 'SGX6单元', 'reactor', 0);
+          for (const fc of fcList) {
+            graphRepo.upsertField({ field_code: fc, field_name: fc, field_category: 'process', process_code: PC });
+            zdb.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value) VALUES (?,?,?,?,?,?)').run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, fc, fc, 4);
+          }
+          return tk.id;
+        }
+
+        await t('SGX6-3 What-if 低覆盖（任务仅记录 1/5 特征）→ warnings 含「仅 N/M 特征来自真实数据」', async () => {
+          const tid = mkWhatIfTask('SGX6_WHATIF_LOW', ['sgx6_f1']);
+          const res = await whatIfGX6.run({ taskId: tid, overrides: { sgx6_f1: 9 } });
+          assert(res.warnings.some(w => /仅 \d+\/\d+ 个特征来自真实数据/.test(w)), `warnings 应含低覆盖提示，实际=${JSON.stringify(res.warnings)}`);
+          assert(res.warnings.some(w => /仅 1\/5 个特征来自真实数据/.test(w)), `低覆盖文案应报 1/5，实际=${JSON.stringify(res.warnings)}`);
+        });
+
+        await t('SGX6-4 对照：What-if 满覆盖（任务记录全部 5 特征）→ 不应出现低覆盖 warning', async () => {
+          const tid = mkWhatIfTask('SGX6_WHATIF_FULL', FEATS);
+          const res = await whatIfGX6.run({ taskId: tid, overrides: { sgx6_f1: 9 } });
+          assert(!res.warnings.some(w => /个特征来自真实数据/.test(w)), `满覆盖不应出现低覆盖提示，实际=${JSON.stringify(res.warnings)}`);
+        });
+      }
+
+      await mlBridge.clearMLData(PC).catch(() => {});
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

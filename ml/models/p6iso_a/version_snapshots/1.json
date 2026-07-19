@@ -1,168 +1,168 @@
 {
   "version_id": 1,
-  "trained_at": "2026-07-10T05:12:20.097918+00:00",
+  "trained_at": "2026-07-19T02:37:55.490941+00:00",
   "source": "json_samples",
-  "pool_sha256": "69ec83c2d3efa575daca617f4d5b77206bfebaad478bc1ce190f23aee894ab45",
+  "pool_sha256": "3c26db75251cdc03046733770f116336d1de139c135ae5f4c204fe764bcd39bf",
   "sample_count": 40,
   "sample_ids": [
     {
-      "_sid": 41,
+      "_sid": 201,
       "_task_id": null
     },
     {
-      "_sid": 42,
+      "_sid": 202,
       "_task_id": null
     },
     {
-      "_sid": 43,
+      "_sid": 203,
       "_task_id": null
     },
     {
-      "_sid": 44,
+      "_sid": 204,
       "_task_id": null
     },
     {
-      "_sid": 45,
+      "_sid": 205,
       "_task_id": null
     },
     {
-      "_sid": 46,
+      "_sid": 206,
       "_task_id": null
     },
     {
-      "_sid": 47,
+      "_sid": 207,
       "_task_id": null
     },
     {
-      "_sid": 48,
+      "_sid": 208,
       "_task_id": null
     },
     {
-      "_sid": 49,
+      "_sid": 209,
       "_task_id": null
     },
     {
-      "_sid": 50,
+      "_sid": 210,
       "_task_id": null
     },
     {
-      "_sid": 51,
+      "_sid": 211,
       "_task_id": null
     },
     {
-      "_sid": 52,
+      "_sid": 212,
       "_task_id": null
     },
     {
-      "_sid": 53,
+      "_sid": 213,
       "_task_id": null
     },
     {
-      "_sid": 54,
+      "_sid": 214,
       "_task_id": null
     },
     {
-      "_sid": 55,
+      "_sid": 215,
       "_task_id": null
     },
     {
-      "_sid": 56,
+      "_sid": 216,
       "_task_id": null
     },
     {
-      "_sid": 57,
+      "_sid": 217,
       "_task_id": null
     },
     {
-      "_sid": 58,
+      "_sid": 218,
       "_task_id": null
     },
     {
-      "_sid": 59,
+      "_sid": 219,
       "_task_id": null
     },
     {
-      "_sid": 60,
+      "_sid": 220,
       "_task_id": null
     },
     {
-      "_sid": 61,
+      "_sid": 221,
       "_task_id": null
     },
     {
-      "_sid": 62,
+      "_sid": 222,
       "_task_id": null
     },
     {
-      "_sid": 63,
+      "_sid": 223,
       "_task_id": null
     },
     {
-      "_sid": 64,
+      "_sid": 224,
       "_task_id": null
     },
     {
-      "_sid": 65,
+      "_sid": 225,
       "_task_id": null
     },
     {
-      "_sid": 66,
+      "_sid": 226,
       "_task_id": null
     },
     {
-      "_sid": 67,
+      "_sid": 227,
       "_task_id": null
     },
     {
-      "_sid": 68,
+      "_sid": 228,
       "_task_id": null
     },
     {
-      "_sid": 69,
+      "_sid": 229,
       "_task_id": null
     },
     {
-      "_sid": 70,
+      "_sid": 230,
       "_task_id": null
     },
     {
-      "_sid": 71,
+      "_sid": 231,
       "_task_id": null
     },
     {
-      "_sid": 72,
+      "_sid": 232,
       "_task_id": null
     },
     {
-      "_sid": 73,
+      "_sid": 233,
       "_task_id": null
     },
     {
-      "_sid": 74,
+      "_sid": 234,
       "_task_id": null
     },
     {
-      "_sid": 75,
+      "_sid": 235,
       "_task_id": null
     },
     {
-      "_sid": 76,
+      "_sid": 236,
       "_task_id": null
     },
     {
-      "_sid": 77,
+      "_sid": 237,
       "_task_id": null
     },
     {
-      "_sid": 78,
+      "_sid": 238,
       "_task_id": null
     },
     {
-      "_sid": 79,
+      "_sid": 239,
       "_task_id": null
     },
     {
-      "_sid": 80,
+      "_sid": 240,
       "_task_id": null
     }
   ],
@@ -177,7 +177,11 @@
   "schema": {
     "model_type": "xgboost",
     "hyperparam_search": true,
-    "chained_targets": false
+    "chained_targets": false,
+    "validation_mode": "random_kfold",
+    "validation_group_field": null,
+    "validation_time_field": null,
+    "validation_folds": 5
   },
   "chain_order": []
 }

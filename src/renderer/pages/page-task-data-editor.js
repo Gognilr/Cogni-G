@@ -3457,26 +3457,41 @@ window.doHistorianBackfill = async function() {
   var r = await window.api.historian.queryTemporal(codes, t0 + ':00', interval);
   if (!r.ok) { showToast(gwApiErr(r, t('历史库查询失败')), 'error'); return; }
   var data = r.data || {};
-  var filled = 0, missed = 0;
+  // ⚠ 三个计数必须分开：写库失败与「历史库无数据」是两回事，合并计数会把写入失败
+  // 伪装成「历史库没这个时刻」上报给用户（2026-07-18 修复，勿再合并）。
+  var filled = 0, noData = 0, failed = 0;
+  var failedCodes = [];
   for (var i = 0; i < metrics.length; i++) {
     var m = metrics[i];
     var hit = data[m.field_code];
-    if (!hit) continue;
+    if (!hit) { noData++; continue; }   // 历史库整字段无返回，同样属「无数据」，此前漏计导致提示少报
     // 只写查到的列，查不到的保留原值（不覆盖为 null）
     var payload = {};
     if (hit.t0 != null) payload.current_value = hit.t0;
     if (hit.t_minus_1 != null) payload.value_t_minus_1 = hit.t_minus_1;
     if (hit.t_minus_2 != null) payload.value_t_minus_2 = hit.t_minus_2;
     payload.sample_interval_mins = Math.round(interval);
-    if (hit.t0 == null && hit.t_minus_1 == null && hit.t_minus_2 == null) { missed++; continue; }
+    if (hit.t0 == null && hit.t_minus_1 == null && hit.t_minus_2 == null) { noData++; continue; }
     try {
       await window.api.process.updateMetricValue(m.id, payload);
       filled++;
-    } catch (e) { missed++; }
+    } catch (e) {
+      failed++;
+      failedCodes.push(m.field_code);
+      console.error('[historianBackfill] 字段写入失败', m.field_code, e);
+    }
   }
   if (filled > 0) {
-    showToast(t('已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）', { n: filled, m: missed }), 'success');
     renderTaskDataEditor(); // 重新渲染显示回填值
+    if (failed > 0) {
+      // 有成功也有失败：必须显式告知失败数，不能只报成功
+      showToast(t('已回填 {n} 个字段，但 {f} 个字段写入失败（{m} 个字段历史库无数据）', { n: filled, f: failed, m: noData }), 'error');
+    } else {
+      showToast(t('已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）', { n: filled, m: noData }), 'success');
+    }
+  } else if (failed > 0) {
+    // 一个都没写进去且有写库失败——绝不能报成「历史库没数据」
+    showToast(t('回填失败：{f} 个字段写入数据库时出错，请查看日志后重试', { f: failed }), 'error');
   } else {
     showToast(t('历史库中没有任何字段在该时刻附近（±15 分钟）有数据，请确认已在「数据导入中心」导入对应时间段'), 'error');
   }

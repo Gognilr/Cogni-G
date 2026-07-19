@@ -279,7 +279,18 @@ function showDrawer(title, bodyHtml, footerHtml) {
     '<div class="drawer-header"><span class="drawer-title">' + escapeHtml(title) + '</span><button class="drawer-close" ' + gwAction('app.closeDrawer') + '>✕</button></div>' +
     '<div class="drawer-body">' + bodyHtml + '</div>' +
     '<div class="drawer-footer">' + footerHtml + '</div>';
-  drawer.addEventListener('click', function(e) { e.stopPropagation(); });
+  // ⚠ 抽屉内的 [data-action] 点击必须放行到 document —— gwAction 委托分发器挂在
+  // document 冒泡阶段（pages/ui-components.js `_ensureListener`），此处若无差别
+  // stopPropagation，抽屉内每一个 data-action 按钮都会静默失效（P1-4 事件委托迁移后
+  // 的真实回归：「创建专家经验」向导与提示词「新建版本/版本对比」抽屉全部点不动，
+  // 静态门禁却全绿——内联为 0、action 也都注册了，但注册 ≠ 点得到）。
+  // 遮罩 overlay 是抽屉的**兄弟节点**（各自 append 到 body），抽屉内点击本就不经过它，
+  // 故此处 stopPropagation 对"点遮罩关闭"无保护作用；保留非 action 分支只为不改动
+  // 其余既有行为。
+  drawer.addEventListener('click', function(e) {
+    if (e.target && e.target.closest && e.target.closest('[data-action]')) return;
+    e.stopPropagation();
+  });
   document.body.appendChild(overlay);
   document.body.appendChild(drawer);
 }

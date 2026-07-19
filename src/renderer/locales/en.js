@@ -3081,6 +3081,8 @@ window.__I18N_EN = {
   "将级联删除批次 #{id} 的全部样本点与未映射暂存行（已确认的稳态窗记录保留）。此操作不可恢复，确定删除？": "This will cascade-delete all sample points and unmapped staged rows of batch #{id} (confirmed steady-window records are kept). This cannot be undone. Delete?",
   "已取消稳态判定标记": "Steady-state key flag removed",
   "已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）": "Backfilled time series for {n} fields ({m} fields had no historian data at that time)",
+  "已回填 {n} 个字段，但 {f} 个字段写入失败（{m} 个字段历史库无数据）": "Backfilled {n} fields, but {f} fields failed to save ({m} fields had no historian data)",
+  "回填失败：{f} 个字段写入数据库时出错，请查看日志后重试": "Backfill failed: {f} fields errored while writing to the database. Check the logs and retry.",
   "已导入": "Imported",
   "已拒绝 {n} 个候选窗（记录保留可复核）": "Rejected {n} candidate windows (records kept for review)",
   "已标记为稳态判定关键字段": "Marked as steady-state key field",
