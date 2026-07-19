@@ -4,14 +4,19 @@
 pdfkit 内置的 `Helvetica` 是单字节 WinAnsi 编码、**不含中文字形**，写入时不报错，
 但会把 UTF-16 码元当原始字节塞进内容流，PDF 阅读器渲染出乱码（2026-07-19 实测坐实）。
 
-## 请放入本目录
+## 本目录已随包字体（无需再放）
 
-首选 **Noto Sans SC**（SIL OFL 1.1 许可，嵌入 PDF 与随安装包再分发均无争议）：
+**Noto Sans SC**（SIL OFL 1.1，许可全文见 `OFL.txt`），取自官方发布
+`notofonts/noto-cjk` release `Sans2.004` 的 `18_NotoSansSC.zip`：
 
-- `NotoSansSC-Regular.ttf`（必需）
-- `NotoSansSC-Bold.ttf`（可选；缺失时粗体回退为常规体，只失去加粗视觉，不产生乱码）
+- `NotoSansSC-Regular.otf`（8.3 MB）
+- `NotoSansSC-Bold.otf`（8.5 MB）
 
-获取：https://fonts.google.com/noto/specimen/Noto+Sans+SC （下载后取静态 TTF）
+⚠ **必须用静态字重，不要换成可变字体**。Google Fonts 仓库里的
+`NotoSansSC[wght].ttf` 是可变字体，其**默认实例是 Thin（wght=100）**
+（实测 `postscriptName=NotoSansSC-Thin`，字重轴 min/default/max = 100/100/900）。
+pdfkit 嵌入的是默认实例，用它会让整份审计报告渲染成发丝般的极细体——
+**字体嵌入、字形映射、自动化断言全部正常通过，但打印出来不可用**。
 
 ## 格式限制（勿踩）
 
