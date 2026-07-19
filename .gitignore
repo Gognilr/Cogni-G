@@ -71,3 +71,10 @@ builder-effective-config.yaml
 
 # 环境相关的 ML 能力探测产物（由 npm run ml:capabilities 生成）
 ml-capabilities.json
+
+# ===== ML 测试合成模型产物 =====
+# 在线跑 test/run-tests.js 的 ML 段（S76/S120/SMT1/SGX6 等）会按 `<前缀>_<13位时间戳>`
+# 建临时工艺目录训练合成模型。这些是一次性测试产物，不是交付资产，不入库。
+# ⚠ 只匹配「以 13 位 epoch 毫秒结尾」的目录，避免误伤 S64_CLR / S78_PC / p6iso_a
+# 这类固定工艺码的真实模型。
+ml/models/*_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/
