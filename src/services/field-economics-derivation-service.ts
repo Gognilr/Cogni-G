@@ -261,14 +261,21 @@ export class FieldEconomicsDerivationService {
    * 读取某工艺已训练模型的可消费 feature 集（model_meta.json 的 feature_cols）。
    * 数据源 = ml/models/<process_code>/model_meta.json（与 health.ts 模型对齐体检同源）。
    * 不引 electron/bootstrap（避免把主进程依赖图拉进服务、且测试为纯 node）：
-   *   直接用候选目录 —— 打包态 process.resourcesPath/ml/models，开发态 dist 上两级/ml/models。
+   *   首选 process.env.ML_MODEL_DIR —— 由 bootstrap 在启动时按 getMlModelsDir() 落定
+   *   （打包态 = userData/ml/models）。这是打包态唯一正确的来源。
+   * ⚠ 历史坑：此处曾只有 resourcesPath/ml/models 与 dist 上两级两个候选，打包后**都不存在**
+   *   （前者从未被投放，后者落在 asar 内），readModelFeatureCols 恒返回 null → 特征裁剪
+   *   被静默跳过。降级路径不报错，所以线上无从察觉，必须保留 env 首选项。
    * 任何读取失败（无目录/无文件/JSON 损坏）→ 返回 null，调用方降级为不裁剪。
    */
   static readModelFeatureCols(processCode: string): Set<string> | null {
     try {
       const candidates: string[] = [];
-      const rp = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-      if (rp) candidates.push(path.join(rp, 'ml', 'models'));
+      const envDir = (process.env.ML_MODEL_DIR || '').trim();
+      if (envDir) candidates.push(envDir);
+      // 仅保留开发/纯 node 兜底（= ml-paths 的开发态分支）。原先还有一条
+      // process.resourcesPath/ml/models —— 打包后从不存在，已删除：留着只会让人
+      // 误以为打包态被覆盖了，真正的打包态来源是上面的 ML_MODEL_DIR。
       candidates.push(path.join(__dirname, '..', '..', 'ml', 'models'));
       for (const dir of candidates) {
         const metaPath = path.join(dir, processCode, 'model_meta.json');

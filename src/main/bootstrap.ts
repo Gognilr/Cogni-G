@@ -14,6 +14,9 @@ import { getIsQuitting } from './ipc-context';
 import { isSandboxActive } from './sandbox-mode';
 import { makeLogger } from './logger';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
+import { getMlModelsDir } from './ml-paths';
+
+export { getMlModelsDir };
 
 const log         = makeLogger('App');
 const mlLog       = makeLogger('ML');
@@ -54,21 +57,47 @@ function applyAutoConfigIfNeeded(): void {
       autoLog.info(`已导入 ${cfg.model_providers.length} 个模型配置`);
     }
 
-    // 打包模式下将随包 ML 模型复制到 userData/ml/models/（供 ML Server 运行时加载）
-    if (app.isPackaged) {
-      const srcModels = path.join(process.resourcesPath, 'ml_models');
-      const dstModels = path.join(app.getPath('userData'), 'ml', 'models');
-      if (fs.existsSync(srcModels) && !fs.existsSync(dstModels)) {
-        fs.mkdirSync(path.dirname(dstModels), { recursive: true });
-        fs.cpSync(srcModels, dstModels, { recursive: true });
-        autoLog.info('ML 模型已复制到 userData');
-      }
-    }
-
     settingsRepository.set('auto_config_applied', '1');
     autoLog.info('首次自动配置完成');
   } catch (err) {
     autoLog.error(`自动配置失败（不阻断启动）: ${err}`);
+  }
+}
+
+// ── 随包 ML 模型植入 ──────────────────────────────────────────────────────────
+// ⚠ 必须独立于 applyAutoConfigIfNeeded：该函数在 auto_config_applied='1' 时整体早退，
+//   而"带着现有数据库部署"（恢复备份 / 直接投放已有库）时该标记天然已是 '1'，
+//   植入若寄生在其中就永远不会执行 → 现场得到一个业务数据齐全、ML 全空的系统。
+// 逐工艺目录判断，缺哪个补哪个：幂等、可重入，且不会覆盖用户已训练出的新模型。
+function seedBundledMlModels(): void {
+  // 把解析结果落到本进程 env：供不引 electron 的纯 node 服务（如
+  // field-economics-derivation-service.readModelFeatureCols）取到打包态的正确目录。
+  // 已由外部设置时不覆盖，保住 M5 在线回归的临时目录隔离。
+  if (!(process.env.ML_MODEL_DIR || '').trim()) {
+    process.env.ML_MODEL_DIR = getMlModelsDir();
+  }
+  if (!app.isPackaged) return;
+  try {
+    const srcModels = path.join(process.resourcesPath, 'ml_models');
+    if (!fs.existsSync(srcModels)) return;
+
+    const dstModels = getMlModelsDir();
+    fs.mkdirSync(dstModels, { recursive: true });
+
+    const seeded: string[] = [];
+    for (const entry of fs.readdirSync(srcModels, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dst = path.join(dstModels, entry.name);
+      if (fs.existsSync(dst)) continue; // 已存在（含用户自行训练的同名工艺）一律不覆盖
+      fs.cpSync(path.join(srcModels, entry.name), dst, { recursive: true });
+      seeded.push(entry.name);
+    }
+    if (seeded.length > 0) {
+      autoLog.info(`随包 ML 模型已植入 ${dstModels}：${seeded.join(', ')}`);
+    }
+  } catch (err) {
+    // 植入失败不阻断启动：ML 相关功能会退化为"无模型"，但业务数据仍可用。
+    autoLog.error(`随包 ML 模型植入失败（不阻断启动）: ${err}`);
   }
 }
 
@@ -181,14 +210,6 @@ export function resolvePythonExe(): string {
 /** H7：体检页可调用的公开版本（正常启动前也会调用此函数） */
 export function killOrphanMlProcessesByPath(bundledExePath: string): void {
   killOrphanMlProcesses(bundledExePath);
-}
-
-/** H7：获取 ML models 目录（开发模式 = ml/models，打包模式 = resources/ml/models） */
-export function getMlModelsDir(): string {
-  if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'ml', 'models');
-  }
-  return path.join(__dirname, '..', '..', 'ml', 'models');
 }
 
 function killOrphanMlProcesses(bundledExePath: string): void {
@@ -342,7 +363,17 @@ export function startMlService(isRestart = false): void {
       // 注入父进程 PID：ML 服务据此做存活看门狗，主进程被强杀时自毁，防僵尸进程
       // 注入 ML_PORT：统一钉死 17765，避开 Windows 动态/Hyper-V 保留端口段（旧默认 7765 落在
       // 6944–8380 保留区，bind 报 WinError 10013）。env 覆盖打包 exe 内的默认值，无需重新打包。
-      env: { ...process.env, ML_AUTH_TOKEN: mlToken, ML_PARENT_PID: String(process.pid), ML_PORT: '17765' },
+      // 注入 ML_MODEL_DIR：PyInstaller 冻结后 ml/engines/common.py 的 _DEFAULT_ML_MODEL_DIR
+      // 解析到包内 `_internal/models`——那里既没有随包模型，又位于安装目录（Program Files
+      // 下不可写）。必须显式钉到 getMlModelsDir()，否则随包模型加载不到、训练写盘失败。
+      // 已由外部设置时（M5 在线回归用临时目录隔离）不得覆盖，否则测试会污染生产模型。
+      env: {
+        ...process.env,
+        ML_AUTH_TOKEN: mlToken,
+        ML_PARENT_PID: String(process.pid),
+        ML_PORT: '17765',
+        ML_MODEL_DIR: (process.env.ML_MODEL_DIR || '').trim() || getMlModelsDir(),
+      },
     });
 
     // 稳定运行 30 秒后重置重启计数
@@ -508,6 +539,7 @@ export function bootstrapApp(): boolean {
     }
     initializeSeedData();
     applyAutoConfigIfNeeded();
+    seedBundledMlModels(); // 独立于上一行的一次性标记，见函数注释
     // 工艺隔离根治：回填存量稳态窗的 process_code（仅触 NULL 行，幂等，失败不阻断）
     try {
       const { historianImportService } = require('../services/historian-import-service') as typeof import('../services/historian-import-service');

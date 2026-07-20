@@ -10,14 +10,10 @@ import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { AuditActionCode } from '../shared/enums';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
-
-/** H7：ML models 目录路径（开发模式 dist/services/../../ml/models = ml/models） */
-function getMlModelsDirPath(): string {
-  if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'ml', 'models');
-  }
-  return path.join(__dirname, '..', '..', 'ml', 'models');
-}
+// H7：ML models 目录。本文件曾自带一份副本且与 bootstrap 的那份同样指向打包模式下
+// 并不存在的 resources/ml/models——.mlbak 会被恢复到安装目录（Program Files 不可写
+// → 三件套恢复整体回滚）。现统一走唯一入口，勿再在本文件内另写路径解析。
+import { getMlModelsDir as getMlModelsDirPath } from '../main/ml-paths';
 
 // 统一备份密码存储键（OS keystore 或本机 AES-GCM envelope 后存入 app_settings）
 const BACKUP_PASSWORD_SETTING_KEY = 'backup_password_enc';

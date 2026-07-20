@@ -11766,6 +11766,70 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ── SP102 ML 模型目录单一事实源 ────────────────────────────────────────────
+  // 背景：打包核查发现同一目录曾有四种解法——electron-builder 投放 resources/ml_models、
+  // bootstrap 拷到 userData/ml/models、bootstrap+backup-service 各自读 resources/ml/models
+  // （从不存在）、ml_server.exe 冻结后读 _internal/models。结果：随包模型永不加载、
+  // 训练写进安装目录、.mlbak 恢复必失败。全部症状都是静默的，所以必须由测试钉死。
+  section('SP102 ML 模型目录单一事实源（防四路发散复发）');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    let mlPaths = null;
+    try { mlPaths = require(pathx.join(repoRoot, 'dist/main/ml-paths')); } catch (_) {}
+
+    if (!mlPaths) {
+      for (let _i = 0; _i < 4; _i++) skip('SP102 dist/main/ml-paths 未构建');
+    } else {
+      await t('SP102-1 bootstrap 再导出与唯一入口同源（不得各持一份实现）', async () => {
+        const boot = require(pathx.join(repoRoot, 'dist/main/bootstrap'));
+        assert(typeof boot.getMlModelsDir === 'function', 'bootstrap 必须再导出 getMlModelsDir');
+        assert(boot.getMlModelsDir() === mlPaths.getMlModelsDir(),
+          `bootstrap=${boot.getMlModelsDir()} 与 ml-paths=${mlPaths.getMlModelsDir()} 不一致`);
+      });
+
+      await t('SP102-2 开发态解析 = 仓库 ml/models（须与 common.py 默认值一致）', async () => {
+        // 若此处漂了，TS 侧与 Python 侧就会一个写、一个读两个目录，且不报错。
+        assert(pathx.resolve(mlPaths.getMlModelsDir()) === pathx.resolve(repoRoot, 'ml/models'),
+          `开发态应解析到仓库 ml/models，实际 ${mlPaths.getMlModelsDir()}`);
+      });
+
+      await t('SP102-3 全 src 不得再出现 resourcesPath 系的 ml models 路径', async () => {
+        // 这是 bug 本体：resources/ml/models 打包后从不存在，读它永远静默落空。
+        const walk = (d, acc) => {
+          for (const e of fsx.readdirSync(d, { withFileTypes: true })) {
+            const p = pathx.join(d, e.name);
+            if (e.isDirectory()) walk(p, acc);
+            else if (e.name.endsWith('.ts')) acc.push(p);
+          }
+          return acc;
+        };
+        const bad = [];
+        for (const f of walk(pathx.join(repoRoot, 'src'), [])) {
+          if (f.endsWith('ml-paths.ts')) continue; // 唯一入口，其注释中会提到这些历史路径
+          const txt = fsx.readFileSync(f, 'utf8');
+          txt.split('\n').forEach((line, i) => {
+            if (/^\s*(\/\/|\*)/.test(line)) return; // 注释豁免仅限行首注释，不豁免代码
+            if (/resourcesPath[^\n]*['"]ml['"]\s*,\s*['"]models['"]/.test(line)
+              || /resourcesPath[^\n]*ml[\\/]models/.test(line)) {
+              bad.push(`${pathx.relative(repoRoot, f)}:${i + 1} ${line.trim().slice(0, 90)}`);
+            }
+          });
+        }
+        assert(bad.length === 0, `发现 resourcesPath 系 ml models 路径（打包后不存在）：\n  ${bad.join('\n  ')}`);
+      });
+
+      await t('SP102-4 ml_server 启动时必须注入 ML_MODEL_DIR，且尊重外部覆盖', async () => {
+        // 不注入 → 冻结包回退 _internal/models；硬覆盖 → M5 在线回归会污染生产模型。
+        const src = fsx.readFileSync(pathx.join(repoRoot, 'src/main/bootstrap.ts'), 'utf8');
+        assert(/ML_MODEL_DIR:/.test(src), 'spawn ml_server 的 env 必须注入 ML_MODEL_DIR');
+        assert(/process\.env\.ML_MODEL_DIR\s*\|\|\s*''\)\.trim\(\)\s*\|\|\s*getMlModelsDir\(\)/.test(src),
+          'ML_MODEL_DIR 必须写成「外部已设则沿用，否则取 getMlModelsDir()」');
+      });
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

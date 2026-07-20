@@ -86,7 +86,9 @@
         "from": "ml/models/",
         "to": "ml_models/",
         "filter": [
-          "**"
+          "needle_coke/**",
+          "fcc/**",
+          "alkylation/**"
         ]
       },
       {
