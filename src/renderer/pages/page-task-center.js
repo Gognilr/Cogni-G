@@ -1717,12 +1717,10 @@ window.showReceiveOfflineResultModal = function(taskId) {
       t('选择网关程序返回的结果文件（支持 <code>.cdpr</code> / <code>.json</code>，<strong>可同时选择多个</strong>对应不同模型的返回文件）。') +
       t('系统将合并全部推荐记录，每条建议自动标注来源模型。') +
     '</div>' +
-    '<div id="offlineFilePickArea" ' +
-      'style="border:2px dashed var(--border-color,var(--border));border-radius:8px;padding:28px;' +
-             'text-align:center;cursor:pointer;transition:border-color 0.2s,background 0.2s" ' +
-      gwAction('task.pickOfflineResultFile', taskId) + ' ' +
-      gwAction.on('mouseover', 'task.offlinePickAreaHoverIn') + ' ' +
-      gwAction.on('mouseout', 'task.offlinePickAreaHoverOut') + '>' +
+    // ⚠ 一个元素只能挂一个 data-action（委托层单属性设计，重复属性会被 HTML 静默丢弃）。
+    //   hover 高亮改由 CSS .gw-filepick-area:hover 承担，勿再往此标签加 gwAction.on。
+    '<div id="offlineFilePickArea" class="gw-filepick-area" ' +
+      gwAction('task.pickOfflineResultFile', taskId) + '>' +
       '<div style="margin-bottom:8px;color:var(--text-muted)">' + icon('folder',{size:30}) + '</div>' +
       '<div style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--text-primary)">' + t('点击选择结果文件（可多选）') + '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('支持 .cdpr（网关结果）和 .json（标准结果）· 按住 Ctrl/Shift 多选') + '</div>' +
@@ -2231,8 +2229,6 @@ gwRegisterActions({
 
   // 离线结果接收弹窗
   'task.pickOfflineResultFile': function (taskId) { pickOfflineResultFile(taskId); },
-  'task.offlinePickAreaHoverIn': function (el) { el.style.background = 'var(--bg-secondary)'; },
-  'task.offlinePickAreaHoverOut': function (el) { el.style.background = ''; },
   'task.cancelOfflineExport': function (taskId) { cancelOfflineExport(taskId); },
   'task.submitOfflineResult': function (taskId) { submitOfflineResult(taskId); },
   // 原多语句内联：清空已选文件 + 隐藏状态区 + 隐藏提交按钮 + 重置拾取区边框色

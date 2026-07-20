@@ -11942,6 +11942,160 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ── ACT01：一个元素只能挂一个 data-action ────────────────────────────────
+  // 背景（2026-07-20 实测 bug）：离线结果导入弹窗的拾取区同时写了
+  //   gwAction('task.pickOfflineResultFile') + gwAction.on('mouseover',…) + gwAction.on('mouseout',…)
+  // 三个调用各自产出一份 data-action / data-action-event，拼在同一个 <div> 上。
+  // HTML 规范对重复属性是「保留第一个、其余静默丢弃」，于是该元素实际变成
+  //   data-action="task.pickOfflineResultFile"（第 1 个）+ data-action-event="mouseover"（第 2 个）
+  // → 委托层判定 bound===eventType 成立 → **鼠标划过就弹文件选择框**，而点击反而永不触发。
+  // 这类缺陷无任何报错，纯靠肉眼撞见，故必须静态锁死。
+  section('ACT01 委托 action 唯一性（同一标签内禁止多个 gwAction）');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    const scanDirs = ['src/renderer/pages', 'src/renderer'];
+
+    // 已知安全的例外：三元互斥（运行时只会产出其中一个 action）。
+    // 形如 (isBound ? gwAction(A) : (clickable ? gwAction(B) : ''))
+    const ALLOW = new Set(['src/renderer/pages/page-process-graph.js']);
+
+    // 把 gwAction(...) / gwAction.on(...) 整体替换成标记（正确处理嵌套括号）
+    const stripCalls = (src) => {
+      let out = '', i = 0;
+      for (;;) {
+        const m = /gwAction(\.on)?\s*\(/.exec(src.slice(i));
+        if (!m) { out += src.slice(i); break; }
+        out += src.slice(i, i + m.index);
+        let j = i + m.index + m[0].length, depth = 1;
+        while (j < src.length && depth > 0) {
+          const c = src[j];
+          if (c === '(') depth++; else if (c === ')') depth--;
+          j++;
+        }
+        out += '@@ACT@@'; i = j;
+      }
+      return out;
+    };
+
+    const files = [];
+    for (const d of scanDirs) {
+      const abs = pathx.join(repoRoot, d);
+      if (!fsx.existsSync(abs)) continue;
+      for (const f of fsx.readdirSync(abs)) {
+        if (f.endsWith('.js')) files.push({ rel: `${d}/${f}`, abs: pathx.join(abs, f) });
+      }
+    }
+
+    let tagsScanned = 0;
+    const offenders = [];
+    for (const f of files) {
+      const flat = stripCalls(fsx.readFileSync(f.abs, 'utf8'))
+        .replace(/['"]\s*\+\s*\n?\s*/g, '')
+        .replace(/\n\s*\+\s*['"]/g, '')
+        .replace(/['"]/g, '');
+      for (const m of flat.matchAll(/<[a-zA-Z][^<>]*>/g)) {
+        tagsScanned++;
+        const n = (m[0].match(/@@ACT@@/g) || []).length;
+        if (n > 1 && !ALLOW.has(f.rel)) {
+          const line = (flat.slice(0, m.index).match(/\n/g) || []).length + 1;
+          offenders.push(`${f.rel} 约行${line}（${n} 个）: ${m[0].replace(/\s+/g, ' ').slice(0, 120)}`);
+        }
+      }
+    }
+
+    await t('ACT01-1 同一标签内不得出现多个 gwAction（重复 data-action 会被 HTML 静默丢弃）', async () => {
+      assert(files.length > 10, `只扫到 ${files.length} 个渲染层文件——扫描失效（防空集假绿）`);
+      assert(tagsScanned > 500, `只解析到 ${tagsScanned} 个标签——解析失效（防空集假绿）`);
+      assert(offenders.length === 0,
+        '以下标签挂了多个 data-action，浏览器只会保留第一个 name + 第一个 event，'
+        + '造成「hover 触发了 click 的动作」这类静默错乱；hover 高亮请改用 CSS：\n  '
+        + offenders.join('\n  '));
+    });
+
+    await t('ACT01-2 离线结果拾取区回归钉（hover 弹文件框）', async () => {
+      const p = pathx.join(repoRoot, 'src/renderer/pages/page-task-center.js');
+      const txt = fsx.readFileSync(p, 'utf8');
+      const idx = txt.indexOf('id="offlineFilePickArea"');
+      assert(idx > 0, '未找到 offlineFilePickArea——选择器漂移，测试失效');
+      const tag = txt.slice(idx, idx + 400);
+      assert(!/gwAction\.on\s*\(\s*['"]mouse/.test(tag),
+        '拾取区又挂上了 mouseover/mouseout 的 gwAction——鼠标划过即弹文件选择框的 bug 会复发');
+      const css = fsx.readFileSync(pathx.join(repoRoot, 'src/renderer/styles.css'), 'utf8');
+      assert(/\.gw-filepick-area:hover/.test(css), 'hover 高亮的 CSS 兜底 .gw-filepick-area:hover 丢失');
+    });
+  }
+
+  // ── MDL01：showModal 第三参必须是 footer HTML 字符串 ─────────────────────
+  // 背景（2026-07-20 实测 bug）：page-settings 的「设置超级密码」与「一键清库」、
+  // page-task-data-editor 的图谱节点弹窗，都把 footer 写成了 [{label, onClick}] 对象数组。
+  // showModal(app.js:498) 是 '<div class="modal-footer">' + footerHtml 的字符串拼接，
+  // 对象数组会被 toString 成 **[object Object]** 直接上屏，且按钮没有任何事件——
+  // 「设置超级密码」「一键清库」两个功能因此整个不可用，UI 上只看到一行 [object Object]。
+  section('MDL01 showModal footer 类型（必须为 HTML 字符串）');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    const scanDirs = ['src/renderer/pages', 'src/renderer'];
+
+    const files = [];
+    for (const d of scanDirs) {
+      const abs = pathx.join(repoRoot, d);
+      if (!fsx.existsSync(abs)) continue;
+      for (const f of fsx.readdirSync(abs)) {
+        if (f.endsWith('.js')) files.push({ rel: `${d}/${f}`, abs: pathx.join(abs, f) });
+      }
+    }
+
+    // 取 showModal( 调用的第三个顶层实参的首个字符：'[' 或 '{' 即为传错类型
+    const thirdArgStart = (src, from) => {
+      let depth = 0, commas = 0;
+      for (let k = src.indexOf('(', from); k < src.length && k < from + 4000; k++) {
+        const c = src[k];
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') { depth--; if (depth === 0) return null; }
+        else if (c === ',' && depth === 1) {
+          commas++;
+          if (commas === 2) return src.slice(k + 1, k + 40).trim();
+        }
+      }
+      return null;
+    };
+
+    let callsScanned = 0;
+    const offenders = [];
+    for (const f of files) {
+      const src = fsx.readFileSync(f.abs, 'utf8');
+      for (const m of src.matchAll(/\bshowModal\s*\(/g)) {
+        callsScanned++;
+        const third = thirdArgStart(src, m.index);
+        if (third && (third.startsWith('[') || third.startsWith('{'))) {
+          const line = (src.slice(0, m.index).match(/\n/g) || []).length + 1;
+          offenders.push(`${f.rel}:${line} → 第三参 ${third.replace(/\s+/g, ' ').slice(0, 60)}`);
+        }
+      }
+    }
+
+    await t('MDL01-1 showModal 第三参不得为数组/对象字面量', async () => {
+      assert(callsScanned > 30, `只扫到 ${callsScanned} 处 showModal 调用——扫描失效（防空集假绿）`);
+      assert(offenders.length === 0,
+        'showModal 的 footer 只接受 HTML 字符串，传数组/对象会渲染成 [object Object] 且按钮无事件：\n  '
+        + offenders.join('\n  ')
+        + '\n  正确写法：拼 \'<button … \' + gwAction(\'x.y\') + \'>文案</button>\' 并注册 handler');
+    });
+
+    await t('MDL01-2 危险区两个弹窗按钮可用性回归钉', async () => {
+      const p = pathx.join(repoRoot, 'src/renderer/pages/page-settings.js');
+      const txt = fsx.readFileSync(p, 'utf8');
+      for (const act of ['settings.submitSuperDevPassword', 'settings.submitClearDatabase']) {
+        assert(txt.includes(`gwAction('${act}')`), `${act} 的按钮未通过 gwAction 渲染`);
+        assert(new RegExp(`'${act.replace('.', '\\.')}':\\s*function`).test(txt), `${act} 未注册 handler——按钮点了没反应`);
+      }
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

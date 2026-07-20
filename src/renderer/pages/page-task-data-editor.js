@@ -280,10 +280,12 @@ window.showEditorGraphNode = function(fieldCode) {
       : (inEdges.map(function(e){ return edgeRow(e, 'in'); }).join('') + outEdges.map(function(e){ return edgeRow(e, 'out'); }).join(''))) +
   '</div>';
 
-  showModal(icon('git-network', {size:16}) + ' ' + t('工艺图谱节点：') + escapeHtml(node.display_name || node.node_id), html, [
-    { label: t('在工艺图谱中查看'), cls: 'btn-primary', onClick: function() { editorJumpToGraphNode(node.node_id); return true; } },
-    { label: t('关闭'), cls: 'btn-outline', action: 'close' },
-  ]);
+  // ⚠ showModal 第三参是 footer HTML 字符串（app.js:498），传对象数组会渲染成
+  //   "[object Object]" 且按钮无事件。按钮一律走 gwAction 委托。
+  var footer =
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('关闭') + '</button>' +
+    '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('tde.jumpToGraphNode', node.node_id) + '>' + t('在工艺图谱中查看') + '</button>';
+  showModal(icon('git-network', {size:16}) + ' ' + t('工艺图谱节点：') + escapeHtml(node.display_name || node.node_id), html, footer);
 };
 
 // 跳转到「工艺图谱」页并自动选中该节点（图谱页加载完成后消费 pending）
@@ -4571,6 +4573,8 @@ gwRegisterActions({
   'tde.editorSaveCycleAssoc':      function (taskId) { window._editorSaveCycleAssoc(taskId); },
   // ── 通用 ──
   'tde.closeModal':                function () { closeModal(); },
+  // 图谱节点弹窗跳转（原 showModal 对象数组内联 onClick，因 footer 只接受 HTML 字符串失效）
+  'tde.jumpToGraphNode':           function (nodeId) { editorJumpToGraphNode(nodeId); },
   'tde.gotoTaskCenter':            function () { switchPage('page-task-center'); },
   // ── 顶栏 / 工具栏 ──
   'tde.editorRibbonNav':           function (anchor) { editorRibbonNav(anchor); },

@@ -1478,25 +1478,33 @@ window.openSetSuperDevPasswordModal = async function() {
       '<input type="password" id="sdpConfirmPwd" class="form-input" placeholder="' + t('再次输入新超级密码') + '" style="width:100%"></div>' +
     '<div id="sdpErr" style="color:var(--danger);font-size:calc(12px * var(--font-scale));display:none"></div>' +
     '</div>';
-  showModal(t('设置/更改超级密码'), body, [
-    { label: t('确定'), className: 'btn-danger', onClick: async function() {
-        var cur = document.getElementById('sdpCurrentPwd').value;
-        var np  = document.getElementById('sdpNewPwd').value;
-        var cp  = document.getElementById('sdpConfirmPwd').value;
-        var errEl = document.getElementById('sdpErr');
-        if (!cur || !np || !cp) { errEl.textContent = t('请填写所有字段'); errEl.style.display = 'block'; return false; }
-        if (np !== cp) { errEl.textContent = t('两次输入的新密码不一致'); errEl.style.display = 'block'; return false; }
-        if (np.length < 8) { errEl.textContent = t('超级密码不得少于 8 位'); errEl.style.display = 'block'; return false; }
-        try {
-          var r = await window.api.setting.setSuperDevPassword({ newPassword: np, currentPassword: cur, capabilityToken: token });
-          if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('设置失败')); errEl.style.display = 'block'; return false; }
-          showToast(t('超级密码已设置'), 'success');
-          renderDangerZoneTab(document.getElementById('settingsTabContent'));
-          return true;
-        } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; return false; }
-      }
-    }
-  ]);
+  // ⚠ showModal 第三参是 **footer HTML 字符串**（见 app.js:498），传对象数组会被拼成
+  //   "[object Object]" 且按钮无任何事件——本处曾因此整个功能失效。按钮一律走 gwAction 委托。
+  window._sdpToken = token;
+  var footer =
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('settings.submitSuperDevPassword') + '>' + t('确定') + '</button>';
+  showModal(t('设置/更改超级密码'), body, footer);
+};
+
+// 提交超级密码（原内联 onClick，改为委托 handler；行为逐行保留）
+window.submitSuperDevPassword = async function() {
+  var token = window._sdpToken;
+  var cur = document.getElementById('sdpCurrentPwd').value;
+  var np  = document.getElementById('sdpNewPwd').value;
+  var cp  = document.getElementById('sdpConfirmPwd').value;
+  var errEl = document.getElementById('sdpErr');
+  if (!cur || !np || !cp) { errEl.textContent = t('请填写所有字段'); errEl.style.display = 'block'; return; }
+  if (np !== cp) { errEl.textContent = t('两次输入的新密码不一致'); errEl.style.display = 'block'; return; }
+  if (np.length < 8) { errEl.textContent = t('超级密码不得少于 8 位'); errEl.style.display = 'block'; return; }
+  try {
+    var r = await window.api.setting.setSuperDevPassword({ newPassword: np, currentPassword: cur, capabilityToken: token });
+    if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('设置失败')); errEl.style.display = 'block'; return; }
+    closeModal();
+    window._sdpToken = null;
+    showToast(t('超级密码已设置'), 'success');
+    renderDangerZoneTab(document.getElementById('settingsTabContent'));
+  } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
 };
 
 window.openClearDatabaseModal = async function() {
@@ -1522,24 +1530,31 @@ window.openClearDatabaseModal = async function() {
     '<div id="clearErr" style="color:var(--danger);font-size:calc(12px * var(--font-scale));display:none"></div>' +
     '</div>';
 
-  showModal(t('一键清库'), body, [
-    { label: t('确认清除（不可恢复）'), className: 'btn-danger', onClick: async function() {
-        var sections = Array.from(document.querySelectorAll('.clear-section-cb:checked')).map(function(c) { return c.value; });
-        var pwd = document.getElementById('clearSuperPwd').value;
-        var errEl = document.getElementById('clearErr');
-        if (sections.length === 0) { errEl.textContent = t('请至少勾选一个清除项'); errEl.style.display = 'block'; return false; }
-        if (!pwd) { errEl.textContent = t('请输入超级密码'); errEl.style.display = 'block'; return false; }
-        try {
-          var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: token });
-          if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('清除失败')); errEl.style.display = 'block'; return false; }
-          showToast(t('数据清除完成，已自动备份'), 'success');
-          // P1-02：ML 训练文件池清理为旁路（依赖 ML 服务在线），离线时单独告警提示用户重试
-          if (r.mlPoolWarning) { showToast(r.mlPoolWarning, 'warning'); }
-          return true;
-        } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; return false; }
-      }
-    }
-  ]);
+  // ⚠ footer 必须是 HTML 字符串（同 openSetSuperDevPasswordModal 的说明）
+  window._clearDbToken = token;
+  var footer =
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('settings.submitClearDatabase') + '>' + t('确认清除（不可恢复）') + '</button>';
+  showModal(t('一键清库'), body, footer);
+};
+
+// 执行清库（原内联 onClick，改为委托 handler；行为逐行保留）
+window.submitClearDatabase = async function() {
+  var token = window._clearDbToken;
+  var sections = Array.from(document.querySelectorAll('.clear-section-cb:checked')).map(function(c) { return c.value; });
+  var pwd = document.getElementById('clearSuperPwd').value;
+  var errEl = document.getElementById('clearErr');
+  if (sections.length === 0) { errEl.textContent = t('请至少勾选一个清除项'); errEl.style.display = 'block'; return; }
+  if (!pwd) { errEl.textContent = t('请输入超级密码'); errEl.style.display = 'block'; return; }
+  try {
+    var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: token });
+    if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('清除失败')); errEl.style.display = 'block'; return; }
+    closeModal();
+    window._clearDbToken = null;
+    showToast(t('数据清除完成，已自动备份'), 'success');
+    // P1-02：ML 训练文件池清理为旁路（依赖 ML 服务在线），离线时单独告警提示用户重试
+    if (r.mlPoolWarning) { showToast(r.mlPoolWarning, 'warning'); }
+  } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
 };
 
 // B4: 状态记忆
@@ -1655,4 +1670,9 @@ gwRegisterActions({
 
   // 通用
   'settings.closeModal': function () { closeModal(); },
+
+  // 危险区双弹窗的提交按钮（原为 showModal 第三参对象数组内联 onClick，
+  // 因 footer 只接受 HTML 字符串而渲染成 [object Object] 且完全无事件，已改委托）
+  'settings.submitSuperDevPassword': function () { submitSuperDevPassword(); },
+  'settings.submitClearDatabase': function () { submitClearDatabase(); },
 });

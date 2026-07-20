@@ -13,7 +13,7 @@ const pageTitles = {
   'page-decision-center': '决策分析中心',
   'page-feedback-center': '反馈结果中心',
   'page-economics-center': '经济效益推演中心',
-  'page-scaleup-center': '工艺推演中心',
+  'page-scaleup-center': '研发放大推演中心',
   'page-doe-center': '实验设计中心',
   'page-safety-center': '安全合规中心',
   'page-training-center': '沙盘培训中心',
@@ -1214,9 +1214,11 @@ async function runStartupAnimation() {
       await new Promise(function(r) { setTimeout(r, steps[i].delay); });
     }
 
-    // ③ Logo 爆发光晕（全部节点点亮后：绿色+橙色双色爆发）
+    // ③ Logo 爆发光晕（全部节点点亮后：绿色+橙色双色爆发 + 琥珀圆点闪光）
+    //   ⚠ 停留时长必须 ≥ 爆发动画时长，否则遮罩淡出会把爆发切掉——
+    //   原先只等 250ms，而 logo-burst 是 1.1s、cogni-dot-burst 0.95s，用户几乎看不到收尾。
     if (svgEl) svgEl.classList.add('burst');
-    await new Promise(function(r) { setTimeout(r, 250); });
+    await new Promise(function(r) { setTimeout(r, 1000); });
   } catch (e) {
     console.error('[startup] 动画异常，强制收尾:', e);
   } finally {

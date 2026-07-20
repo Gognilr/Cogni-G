@@ -7764,7 +7764,6 @@ window.__I18N_EN = {
   '返回反馈结果中心': 'Back to Feedback Center',
   '返回分析任务中心': 'Back to Analysis Task Center',
   '点击插入：': 'Click to insert:',
-  '工艺推演中心': 'Process Simulation Center',
   '数据不完整': 'Incomplete Data',
   '经济配置': 'Economic Configuration',
   '可从常用模板开始，也可以新建一条完全自定义的跨字段关系约束。': 'Start from a common template or create a fully custom cross-field constraint.',
