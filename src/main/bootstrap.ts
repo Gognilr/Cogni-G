@@ -372,7 +372,7 @@ export function startMlService(isRestart = false): void {
         ML_AUTH_TOKEN: mlToken,
         ML_PARENT_PID: String(process.pid),
         ML_PORT: '17765',
-        ML_MODEL_DIR: getMlModelsDir(),
+        ML_MODEL_DIR: (process.env.ML_MODEL_DIR || '').trim() || getMlModelsDir(),
       },
     });
 
