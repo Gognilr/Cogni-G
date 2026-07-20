@@ -665,7 +665,17 @@ export function registerMlHandlers(ctx: IpcContext): void {
       auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'ml:reverseInfer' }) });
       return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', error: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
     }
-    return mlBridgeService.reverseInfer(payload as Parameters<typeof mlBridgeService.reverseInfer>[0]);
+    // P1-01：process_code 缺失时不得下发——ML 端缺省会回退默认工艺（ml/server.py:117），
+    //   拿针状焦模型给别的工艺反算，结果看似正常实则整体错误。此前这里是一句盲 `as` 强转，
+    //   类型里也没有 process_code，等于两头都没人把关（2026-07-19 修）。
+    const revProcessCode = payload['process_code'];
+    if (typeof revProcessCode !== 'string' || !revProcessCode.trim()) {
+      return { ok: false, errorCode: 'ML_REVERSE_NO_PROCESS', error: '未指定所属工艺（process_code），拒绝反算以避免落入默认工艺模型' };
+    }
+    return mlBridgeService.reverseInfer({
+      ...payload,
+      process_code: revProcessCode.trim(),
+    } as Parameters<typeof mlBridgeService.reverseInfer>[0]);
   });
 
   // #24 异步反算：提交（受限流，发起一次后台优化）

@@ -85,6 +85,7 @@ export class MLBridgeService {
 
   async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
     // 中优先级3.2：先快速检查健康
+    this.assertProcessCodeForPredict(context.task_id, 'predict');
     const healthy = await this.isHealthy();
     if (!healthy) {
       throw new Error('ML 服务不可用（健康检查失败）');
@@ -116,6 +117,7 @@ export class MLBridgeService {
    * 健康检查失败时抛错，由调用方降级为 unverifiable（不阻断主管线）。
    */
   async predictEphemeral(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
+    this.assertProcessCodeForPredict(context.task_id, 'predictEphemeral');
     const healthy = await this.isHealthy();
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
     return this.callMLService<MLPredictionOutput>('/predict', {
@@ -126,8 +128,33 @@ export class MLBridgeService {
   }
 
   /**
+   * P1-01 安全门（2026-07-19 由调用方上收到本层）。
+   *
+   * 背景：`processCodeForTask` 查不到时返回 undefined → JSON 序列化省略该键 →
+   * `ml/server.py:117` **静默回退默认工艺 needle_coke**，即拿针状焦模型给别的工艺
+   * 做预测且无任何报错（审查红线：静默模型误用）。此前该门只由各调用方自行实现
+   * （external-model-call-service / econ-optimizer-service / scaleup-service /
+   * page-ml-monitor），bridge 本身不把关——任何新调用点忘记自查即静默跨工艺。
+   *
+   * 现在改为**在 bridge 层 fail-closed**：缺 process_code 直接抛错，调用方按需捕获降级。
+   * 各调用方原有的前置检查**保留不动**——它们能给出更好的用户提示与审计（如
+   * external-model-call-service 落 ML_PREDICT_SKIPPED_NO_PROCESS 审计并返回 degraded），
+   * 本层只是最后一道兜底，不是替代品。
+   *
+   * ⚠ 错误信息刻意包含方法名（predict / predictEphemeral），便于定位是哪条链路被拦。
+   */
+  private assertProcessCodeForPredict(taskId: number, method: 'predict' | 'predictEphemeral'): void {
+    if (this.processCodeForTask(taskId)) return;
+    throw new Error(
+      `[P1-01] ${method} 拒绝调用：任务 #${taskId} 未落定所属工艺（analysis_tasks.process_code 为空），`
+      + '继续调用会静默回退到默认工艺模型（needle_coke）并给出错误工艺的预测。请先为该任务落定工艺。',
+    );
+  }
+
+  /**
    * #18/#25 P4：查任务所属工艺（→ analysis_tasks.process_code），供 ML 按工艺路由模型。
-   * 查不到返回 undefined（JSON 序列化时自动省略 → ML 端缺省回退默认工艺 needle_coke，向后兼容）。
+   * 查不到返回 undefined。⚠ predict/predictEphemeral 已由 assertProcessCodeForPredict
+   * 前置拦截，故它们不会真的把 undefined 发出去；其余调用方仍按缺省语义处理。
    */
   private processCodeForTask(taskId: number): string | undefined {
     try {
@@ -135,7 +162,10 @@ export class MLBridgeService {
       const row = getDatabase()
         .prepare('SELECT process_code FROM analysis_tasks WHERE id = ?')
         .get(taskId) as { process_code?: string | null } | undefined;
-      return (row && row.process_code) ? row.process_code : undefined;
+      // ⚠ 必须 trim 后判空：`'   '` 是 JS 真值，原实现会当作有效工艺码放行，
+      //   发给 ML 后匹配不到任何引擎 → 仍旧回退默认工艺 needle_coke（SP101-3 实测抓到）。
+      const raw = row && typeof row.process_code === 'string' ? row.process_code.trim() : '';
+      return raw ? raw : undefined;
     } catch {
       return undefined;
     }
@@ -360,6 +390,15 @@ export class MLBridgeService {
     };
     /** P2-T6：Pareto 方案数量（>= 2 时启用多目标模式，返回 pareto_solutions） */
     num_pareto_solutions?: number;
+    /**
+     * P1-01：目标工艺码，**必带**。
+     * 2026-07-19 补声明——此前类型里没有它，运行期能通全靠 ipc/ml.ts 的
+     * `as Parameters<...>[0]` 把类型洗掉；照文档写 TS 字面量反而编译报错，
+     * 而删掉它迎合类型又会静默落默认工艺（ml/server.py:117）。两条路都是坑，故补上。
+     * 声明为可选是因为 ML 端签名允许缺省，但**业务上不允许**：调用方必须传，
+     * 渲染层 page-ml-monitor.js 已一直在传。
+     */
+    process_code?: string;
   }): Promise<{
     ok: boolean;
     /** 单目标模式字段 */
