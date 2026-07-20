@@ -8,7 +8,7 @@
     <marker id="arrowBlue" markerUnits="userSpaceOnUse" markerWidth="36" markerHeight="36" refX="30" refY="18" orient="auto"><path d="M0 0L36 18L0 36Z" fill="#1768C5"/></marker>
     <marker id="arrowTeal" markerUnits="userSpaceOnUse" markerWidth="36" markerHeight="36" refX="30" refY="18" orient="auto"><path d="M0 0L36 18L0 36Z" fill="#0E9E91"/></marker>
     <style>
-      .f{font-family:'Microsoft YaHei','Microsoft YaHei UI',SimHei,sans-serif}.h{font-weight:700}.x{font-size:24px;fill:#5D718B}.s{font-size:28px;fill:#4D6681}.p{font-size:33px;fill:#143D72}.t{font-size:42px;font-weight:700;fill:#123C78}.w{fill:#fff}.cardt{font-size:37px;font-weight:700;fill:#123C78}.cards{font-size:25px;fill:#42627F}.num{font-size:24px;font-weight:700;fill:#1768C5}.smallTitle{font-size:31px;font-weight:700;fill:#143D72}.small{font-size:23px;fill:#4B6782}.whiteSmall{font-size:24px;fill:#D9ECFF}.whiteTitle{font-size:40px;font-weight:700;fill:#fff}.badge{font-size:23px;font-weight:700;fill:#fff}.footer{font-size:25px;fill:#285073}
+      .f{font-family:'Microsoft YaHei','Microsoft YaHei UI',SimHei,sans-serif}.h{font-weight:700}.x{font-size:30px;fill:#5D718B}.s{font-size:35px;fill:#4D6681}.p{font-size:41px;fill:#143D72}.t{font-size:52px;font-weight:700;fill:#123C78}.w{fill:#fff}.cardt{font-size:46px;font-weight:700;fill:#123C78}.cards{font-size:31px;fill:#42627F}.num{font-size:30px;font-weight:700;fill:#1768C5}.smallTitle{font-size:39px;font-weight:700;fill:#143D72}.small{font-size:29px;fill:#4B6782}.whiteSmall{font-size:30px;fill:#D9ECFF}.whiteTitle{font-size:50px;font-weight:700;fill:#fff}.badge{font-size:29px;font-weight:700;fill:#fff}.footer{font-size:31px;fill:#285073}
     </style>
   </defs>
 

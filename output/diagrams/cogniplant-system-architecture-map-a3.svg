@@ -5,7 +5,7 @@
     <marker id="blueArrow" markerUnits="userSpaceOnUse" markerWidth="38" markerHeight="38" refX="32" refY="19" orient="auto"><path d="M0 0L38 19L0 38Z" fill="#1768C5"/></marker>
     <marker id="tealArrow" markerUnits="userSpaceOnUse" markerWidth="38" markerHeight="38" refX="32" refY="19" orient="auto"><path d="M0 0L38 19L0 38Z" fill="#0E9E91"/></marker>
     <style>
-      text{font-family:'Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;fill:#163F74}.h1{font-size:155px;font-weight:700;letter-spacing:2px}.h2{font-size:58px;font-weight:700}.h3{font-size:45px;font-weight:700}.h4{font-size:34px;font-weight:700}.body{font-size:30px}.small{font-size:25px;fill:#496985}.tiny{font-size:22px;fill:#59728D}.white{fill:#fff}.title{font-size:47px;font-weight:700}.label{font-size:30px;font-weight:700}.pill{font-size:29px;font-weight:700;fill:#fff}
+      text{font-family:'Microsoft YaHei','Noto Sans CJK SC',Arial,sans-serif;fill:#163F74}.h1{font-size:170px;font-weight:700;letter-spacing:2px}.h2{font-size:66px;font-weight:700}.h3{font-size:52px;font-weight:700}.h4{font-size:40px;font-weight:700}.body{font-size:37px}.small{font-size:31px;fill:#496985}.tiny{font-size:27px;fill:#59728D}.white{fill:#fff}.title{font-size:54px;font-weight:700}.label{font-size:37px;font-weight:700}.pill{font-size:35px;font-weight:700;fill:#fff}
     </style>
   </defs>
   <rect width="7680" height="5427" fill="#fff"/>
