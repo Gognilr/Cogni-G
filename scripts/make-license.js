@@ -22,10 +22,18 @@ const PUB_DER_FILE = path.join(KEY_DIR, 'license_public_b64.txt');
 const LICENSE_CONFIG = {
   tier:       'flagship',                                            // standard / enterprise / flagship
   licensee:   '工智策闭环测试授权',
-  features:   [                                                      // 旗舰版全功能
+  // 旗舰版全功能。
+  // ⚠ 这份清单是【手工维护】的，而渲染层的显隐语义是「有证 = 按 features 白名单」——
+  //   漏一个键 = 对应入口在旗舰版里静默消失，且不报任何错。历史上 V5.1 G1 新增的
+  //   econ.advanced / scaleup / doe 三键就曾漏登记，导致「工艺推演中心」「DOE 中心」
+  //   与经济中心进阶 Tab 在旗舰授权下全部不可见（反复复现，用户多次报"菜单又没了"）。
+  //   新增 LicenseFeature 时必须同步加到这里；FEAT01 测试段会做交叉核对并拦截。
+  features:   [
     'ml.train', 'offline.cdp', 'multi.model.dispatch',
     'causal.dag', 'cognigraph.edit', 'graphrag.inference',
     'dxf.import', 'active.sampling',
+    // V5.1 G1 模块分层显隐三键（补登记）：
+    'econ.advanced', 'scaleup', 'doe',
   ],
   expires_at: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString().slice(0, 10),  // 1年后
   grace_days: 30,

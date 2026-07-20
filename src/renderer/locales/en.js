@@ -7764,7 +7764,7 @@ window.__I18N_EN = {
   '返回反馈结果中心': 'Back to Feedback Center',
   '返回分析任务中心': 'Back to Analysis Task Center',
   '点击插入：': 'Click to insert:',
-  '工艺推演（研发放大）': 'Process Simulation (Scale-up)',
+  '工艺推演中心': 'Process Simulation Center',
   '数据不完整': 'Incomplete Data',
   '经济配置': 'Economic Configuration',
   '可从常用模板开始，也可以新建一条完全自定义的跨字段关系约束。': 'Start from a common template or create a fully custom cross-field constraint.',
@@ -7841,4 +7841,6 @@ window.__I18N_EN = {
   '物料停留时间': 'Material residence time',
   '分割粒径': 'Cut size',
   '设计压降': 'Design pressure drop',
+  '页面依赖加载失败，请重试或切换到其它页面': 'Failed to load page dependencies. Please retry or switch to another page.',
+  '首屏渲染失败，请切换页面重试': 'Initial page rendering failed. Please switch pages and retry.',
 };

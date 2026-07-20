@@ -13,7 +13,7 @@ const pageTitles = {
   'page-decision-center': '决策分析中心',
   'page-feedback-center': '反馈结果中心',
   'page-economics-center': '经济效益推演中心',
-  'page-scaleup-center': '工艺推演（研发放大）',
+  'page-scaleup-center': '工艺推演中心',
   'page-doe-center': '实验设计中心',
   'page-safety-center': '安全合规中心',
   'page-training-center': '沙盘培训中心',
@@ -1578,7 +1578,27 @@ window.refreshTopbarTitles = function () {
   if (sub && currentPage) sub.textContent = (typeof t === 'function' ? t(pageSubtitles[currentPage] || '') : (pageSubtitles[currentPage] || ''));
 };
 
+// 懒加载页（当前仅工艺组态中心：X6 运行时体积大，按需注入）必须先备齐依赖再渲染。
+// 🔴 历史事故：登录时的「恢复上次停留页面」直接改 currentPage 再调 renderCurrentPage()，
+//    绕过了 switchPage 里的 ensurePageRuntime → renderProcessGraph is not defined → 抛错
+//    → 被登录流程外层 catch 吞掉 → 启动遮罩永不消失。用户表现为「登录后卡在进度条」，
+//    且错误写进了已隐藏的 authError，界面上什么都看不到。
+//    修在 renderCurrentPage 内而非只补登录路径，是为了覆盖所有绕过 switchPage 的调用方。
 function renderCurrentPage() {
+  var _rt = _pageRuntimeScripts[currentPage];
+  if (_rt && _rt.length) {
+    ensurePageRuntime(currentPage)
+      .then(_renderCurrentPageInner)
+      .catch(function(err) {
+        console.error('[renderCurrentPage] 页面依赖加载失败:', err);
+        if (typeof showToast === 'function') showToast(t('页面依赖加载失败，请重试或切换到其它页面'), 'error');
+      });
+    return;
+  }
+  _renderCurrentPageInner();
+}
+
+function _renderCurrentPageInner() {
   switch (currentPage) {
     case 'page-dashboard': renderDashboard(); break;
     case 'page-task-center': renderTaskCenter(); break;
@@ -2149,17 +2169,39 @@ window.submitAuth = async function() {
         if (subEl) subEl.textContent = (typeof t === 'function' ? t(pageSubtitles[lastPage] || '') : (pageSubtitles[lastPage] || ''));
       }
     } catch (_e) { /* 恢复失败使用默认页 */ }
-    // 登录成功后必须用已登录身份重新渲染首屏
-    renderCurrentPage();
-    if (typeof window.restorePageState === 'function') window.restorePageState(currentPage);
+    // 登录成功后必须用已登录身份重新渲染首屏。
+    // 首屏渲染/状态恢复失败绝不能连累登录本身——此前二者裸调用，任一抛错都会跳到外层
+    // catch，而 authOverlay 早已隐藏、runStartupAnimation() 尚未执行 → 用户被永久困在
+    // 启动遮罩后面，且看不到任何错误信息（authError 元素随 authOverlay 一起隐藏）。
+    try {
+      renderCurrentPage();
+      if (typeof window.restorePageState === 'function') window.restorePageState(currentPage);
+    } catch (_re) {
+      console.error('[login] 首屏渲染失败（不阻断登录）:', _re);
+      if (typeof showToast === 'function') showToast(t('首屏渲染失败，请切换页面重试'), 'error');
+    }
     runStartupAnimation();
     // U1：首启向导（库内无用户任务的 admin 首次登录时自动弹出，静默失败不阻断登录）
     if (typeof window.onboardingMaybeAutoShow === 'function') {
       setTimeout(function () { window.onboardingMaybeAutoShow(); }, 900);
     }
   } catch (e) {
-    errEl.textContent = (e && e.message) || t('操作失败');
+    // 兜底：登录后段任何未预料的异常都必须先收掉启动遮罩，绝不留下无法操作的界面。
+    // authOverlay 此时可能已隐藏 → errEl 用户看不见，必须同时用 toast 兜住。
+    try {
+      var _so2 = document.getElementById('startupOverlay');
+      if (_so2 && getComputedStyle(_so2).display !== 'none') {
+        _so2.style.display = 'none';
+        _so2.classList.remove('startup-visible', 'startup-fadeout');
+      }
+    } catch (_ignored) { /* 收遮罩失败不应再抛 */ }
+    var _msg = (e && e.message) || t('操作失败');
+    errEl.textContent = _msg;
     errEl.style.display = 'block';
+    var _authOv = document.getElementById('authOverlay');
+    if (typeof showToast === 'function' && _authOv && getComputedStyle(_authOv).display === 'none') {
+      showToast(_msg, 'error');
+    }
   }
 };
 
