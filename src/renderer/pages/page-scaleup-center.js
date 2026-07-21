@@ -396,7 +396,11 @@ window.renderPiSimilarityCard = function(pi) {
           '<td class="mono-num">' + escapeHtml(String((e.ratio || 0).toFixed(3))) + '</td>' +
         '</tr>';
       }).join('') + '</tbody></table></details>' : '') +
-    (pi.warnings && pi.warnings.length ? '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + pi.warnings.map(function(w) { return escapeHtml(w); }).join('<br>') + '</div>' : '') +
+    // V5.9-U5：优先用服务层下发的结构化提示翻译（英文态），旧数据回退中文串
+    (function() {
+      var _piW = window.gwSvcMsgList(pi.warning_items, pi.warnings || []);
+      return _piW.length ? '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + _piW.map(function(w) { return escapeHtml(w); }).join('<br>') + '</div>' : '';
+    })() +
   '</div>';
 };
 
@@ -1099,7 +1103,7 @@ function _scaleupRenderTopo(detail) {
 
 window.scaleupRenderTopoResult = function(data) {
   var s = data.summary || {};
-  var warnings = (data.warnings || []).map(function(w) {
+  var warnings = window.gwSvcMsgList(data.warning_items, data.warnings || []).map(function(w) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
   }).join('');
 
@@ -1462,7 +1466,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
         : '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('未勾选敏感度字段或 ML 离线') + '</div>');
   }
 
-  var warnings = (risk.warnings || []).map(function(w) {
+  var warnings = window.gwSvcMsgList(risk.warning_items, risk.warnings || []).map(function(w) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
   }).join('');
   var evidence = risk.evidence || {};
@@ -1640,7 +1644,7 @@ window.scaleupRenderEconResult = function(econ, fp, th) {
     else if (fpLevel === 'caution') verdict = { cls: 'warning', label: t('谨慎评估') };
     else verdict = { cls: 'success', label: t('经济性良好') };
   }
-  var warnings = (econ.warnings || []).map(function(w) {
+  var warnings = window.gwSvcMsgList(econ.warning_items, econ.warnings || []).map(function(w) {
     return '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.6">' + escapeHtml(w) + '</div>';
   }).join('');
   return '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
@@ -1659,7 +1663,7 @@ window.scaleupRenderEconResult = function(econ, fp, th) {
       '<div class="detail-item"><div class="label">' + t('现产对照毛利') + '</div><div class="value mono-num">' + _scaleupFmtMoney(econ.current_margin, currency) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('对照差额') + '</div><div class="value mono-num"><span class="gw-tag ' + deltaCls + '">' + _scaleupFmtMoney(econ.vsCurrentMargin, currency) + '</span></div></div>' +
       '<div class="detail-item"><div class="label">ROI</div><div class="value mono-num">' + _scaleupFmtRatio(econ.roi) + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + t('回收期提示') + '</div><div class="value">' + escapeHtml(econ.paybackHint || '-') + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('回收期提示') + '</div><div class="value">' + escapeHtml(window.gwSvcMsg(econ.payback_hint_item, econ.paybackHint) || '-') + '</div></div>' +
     '</div>' +
     '<div style="margin-top:12px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('不替代正式财务核算与工程评估') + '</div>' +
     (warnings ? '<div style="margin-top:8px">' + warnings + '</div>' : '') +

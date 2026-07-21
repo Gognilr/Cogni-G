@@ -20,6 +20,7 @@
  */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { ServiceMessageItem, createWarnCollector } from './service-messages';
 import { goldenBatchRepository, GoldenBatch } from '../repositories/golden-batch-repository';
 
 export interface CostLine {
@@ -40,7 +41,12 @@ export interface EnergyCostLine extends CostLine {
 export interface EconCalcResult {
   /** A3：complete 才可作为正式毛利/快照/报告依据；draft_incomplete 仅供草稿估算。 */
   status: 'complete' | 'draft_incomplete';
-  missing_inputs: Array<{ code: string; reason: string; field_label?: string; metric_type?: string; field_unit?: string; price_unit?: string; suggested_action?: string }>;
+  /**
+   * V5.9-U5：`reason` / `suggested_action` 仍为中文成品串（逐字不变，兼容既有消费方）；
+   * 新增 `*_tpl` / `reason_params` 供渲染层 `t(tpl, params)` 出多语言文本。缺 tpl 时回退中文串。
+   */
+  missing_inputs: Array<{ code: string; reason: string; field_label?: string; metric_type?: string; field_unit?: string; price_unit?: string; suggested_action?: string;
+    reason_tpl?: string; reason_params?: Record<string, string | number>; action_tpl?: string }>;
   book_id: number | null;
   currency: string;
   raw_cost: number;
@@ -51,6 +57,8 @@ export interface EconCalcResult {
   energy_lines: EnergyCostLine[];
   product_lines: CostLine[];
   warnings: string[];
+  /** V5.9-U5：与 warnings 一一对应的结构化版本，渲染层优先消费（见 service-messages.ts）。 */
+  warning_items?: ServiceMessageItem[];
 }
 
 export interface EconCalcSnapshotRef {
@@ -138,6 +146,8 @@ export interface GoldenBatchEconRow extends GoldenBatch {
   gross_margin_per_output: number | null;
   economic_score: number | null;
   warnings: string[];
+  /** V5.9-U5：结构化提示（渲染层翻译用），与 warnings 一一对应。 */
+  warning_items?: ServiceMessageItem[];
 }
 
 interface PriceRow { item_code: string; unit_price: number; unit: string | null }
@@ -180,16 +190,19 @@ export class EconomicCalcService {
   calcForTask(taskId: number, bookId?: number): EconCalcResult {
     const db = getDatabase();
     const warnings: string[] = [];
+    // V5.9-U5：warn() 双写——中文串进 warnings（逐字不变），结构化项进 warningItems（渲染层翻译用）
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
     const missingInputs: EconCalcResult['missing_inputs'] = [];
 
     // 1. 账套
     let book: { id: number; currency: string } | undefined;
     if (bookId !== undefined && bookId !== null) {
       book = db.prepare('SELECT id, currency FROM econ_price_books WHERE id = ?').get(bookId) as typeof book;
-      if (!book) { warnings.push(`价格账套 #${bookId} 不存在，价格按 0 计`); missingInputs.push({ code: 'price_book', reason: '指定价格账套不存在' }); }
+      if (!book) { warn('价格账套 #{id} 不存在，价格按 0 计', { id: bookId }); missingInputs.push({ code: 'price_book', reason: '指定价格账套不存在', reason_tpl: '指定价格账套不存在' }); }
     } else {
       book = db.prepare('SELECT id, currency FROM econ_price_books WHERE is_active = 1 LIMIT 1').get() as typeof book;
-      if (!book) { warnings.push('未激活价格账套，全部价格按 0 计'); missingInputs.push({ code: 'price_book', reason: '未激活价格账套' }); }
+      if (!book) { warn('未激活价格账套，全部价格按 0 计'); missingInputs.push({ code: 'price_book', reason: '未激活价格账套', reason_tpl: '未激活价格账套' }); }
     }
 
     // 2. 价格映射（C 级，仅本地）
@@ -241,8 +254,9 @@ export class EconomicCalcService {
         if (Number(link.required_for_formal_calc) === 1) {
           const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
           const fieldLabel = (fieldUnitRow && fieldUnitRow.field_name) ? fieldUnitRow.field_name : link.field_code;
-          warnings.push(`“${fieldLabel}”是正式核算必填数量，但当前任务未录入有效数值；该项未计入正式成本/收入`);
-          missingInputs.push({ code: `input:${link.field_code}`, reason: '正式核算必填数量缺失', field_label: fieldLabel, field_unit: fieldUnitRow?.unit || '', suggested_action: '请在任务数据编辑器录入该数量，或将该绑定复核为非必填' });
+          warn('“{label}”是正式核算必填数量，但当前任务未录入有效数值；该项未计入正式成本/收入', { label: fieldLabel });
+          missingInputs.push({ code: `input:${link.field_code}`, reason: '正式核算必填数量缺失', field_label: fieldLabel, field_unit: fieldUnitRow?.unit || '', suggested_action: '请在任务数据编辑器录入该数量，或将该绑定复核为非必填',
+            reason_tpl: '正式核算必填数量缺失', action_tpl: '请在任务数据编辑器录入该数量，或将该绑定复核为非必填' });
         }
         continue;
       }
@@ -261,19 +275,22 @@ export class EconomicCalcService {
       let unitPrice = 0;
       let qty = qtyRaw;
       if (!price) {
-        if (book) { warnings.push(`条目「${link.name}」(${link.item_code}) 在当前账套无价格，按 0 计`); missingInputs.push({ code: `price:${link.item_code}`, reason: `条目 ${link.name} 缺少价格` }); }
+        if (book) { warn('条目「{name}」({code}) 在当前账套无价格，按 0 计', { name: link.name, code: link.item_code }); missingInputs.push({ code: `price:${link.item_code}`, reason: `条目 ${link.name} 缺少价格`, reason_tpl: '条目 {name} 缺少价格', reason_params: { name: link.name } }); }
       } else {
         unitPrice = price.unit_price;
         // 单位对齐：字段单位 ≠ 价格单位时经 unit_conversions 折到价格单位（base 域中转）
         if (metricType !== '数量字段') {
-          warnings.push(`“${fieldLabel}”属于${metricType}，不能直接作为${priceUnit || '计价'}数量；该项未计入正式成本/收入`);
-          missingInputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式' });
+          warn('“{label}”属于{metric}，不能直接作为{priceUnit}数量；该项未计入正式成本/收入', { label: fieldLabel, metric: metricType, priceUnit: priceUnit || '计价' });
+          missingInputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式',
+            reason_tpl: '{metric}不能直接计价', reason_params: { metric: metricType }, action_tpl: '请补充对应数量字段，或配置经审核的换算公式' });
           unitPrice = 0;
         } else if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
           const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
           if (converted === null || (!legacyBinding && link.pricing_eligibility !== 'approved_conversion')) {
-            warnings.push(`“${fieldLabel}”的数量单位 ${fieldUnit} 无法换算为计价单位 ${priceUnit}；该项未计入正式成本/收入`);
-            missingInputs.push({ code: `unit:${link.field_code}`, reason: (!legacyBinding && link.pricing_eligibility !== 'approved_conversion') ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算' });
+            warn('“{label}”的数量单位 {from} 无法换算为计价单位 {to}；该项未计入正式成本/收入', { label: fieldLabel, from: fieldUnit, to: priceUnit });
+            const _noApproval = !legacyBinding && link.pricing_eligibility !== 'approved_conversion';
+            missingInputs.push({ code: `unit:${link.field_code}`, reason: _noApproval ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算',
+              reason_tpl: _noApproval ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', action_tpl: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算' });
             unitPrice = 0;
           } else {
             qty = converted;
@@ -281,7 +298,7 @@ export class EconomicCalcService {
             //   资格门自动跨单位计价——换算本身同族线性风险低，但绑定语义（该字段是否确为计价数量）
             //   未经复核。此前静默通过，现每次实际折算时 loud 点名，令绕过可感知（详见 listLegacyFieldLinks）。
             if (legacyBinding) {
-              warnings.push(`“${fieldLabel}”经历史绑定自动跨单位折算计价（${fieldUnit}→${priceUnit}），该绑定未标记「已审核换算」资格，请在工艺组态中心复核其确为计价数量`);
+              warn('“{label}”经历史绑定自动跨单位折算计价（{from}→{to}），该绑定未标记「已审核换算」资格，请在工艺组态中心复核其确为计价数量', { label: fieldLabel, from: fieldUnit, to: priceUnit });
             }
           }
         }
@@ -315,7 +332,8 @@ export class EconomicCalcService {
     result.product_revenue = Math.round(result.product_revenue * 100) / 100;
     result.gross_margin = Math.round((result.product_revenue - result.raw_cost - result.energy_cost) * 100) / 100;
     result.status = missingInputs.length > 0 || !book?.currency ? 'draft_incomplete' : 'complete';
-    if (!book?.currency) missingInputs.push({ code: 'currency', reason: '账套货币缺失' });
+    if (!book?.currency) missingInputs.push({ code: 'currency', reason: '账套货币缺失', reason_tpl: '账套货币缺失' });
+    result.warning_items = warningItems;
     return result;
   }
 
@@ -332,7 +350,10 @@ export class EconomicCalcService {
       energy_lines: base.energy_lines.map((x) => ({ ...x })),
       product_lines: base.product_lines.map((x) => ({ ...x })),
       warnings: [...base.warnings],
+      // V5.9-U5：结构化提示同样要深拷贝，否则 What-if 的追加会污染 base（同一数组引用）
+      warning_items: [...(base.warning_items || [])],
     };
+    const warn = createWarnCollector(result.warnings, result.warning_items!);
 
     let book: { id: number; currency: string } | undefined;
     if (bookId !== undefined && bookId !== null) {
@@ -378,17 +399,19 @@ export class EconomicCalcService {
       let qty = qtyRaw;
       const metricType = econMetricType(link.field_code, fieldUnit);
       if (metricType !== '数量字段') {
-        result.warnings.push(`“${fieldName}”是${metricType}，不能直接按数量乘单价；本次 What-if 不计入经济结果。`);
-        result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式' });
+        warn('“{label}”是{metric}，不能直接按数量乘单价；本次 What-if 不计入经济结果。', { label: fieldName, metric: metricType });
+        result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式',
+          reason_tpl: '{metric}不能直接计价', reason_params: { metric: metricType }, action_tpl: '请补充对应数量字段，或配置经审核的换算公式' });
       } else if (!price) {
-        if (book) result.warnings.push(`条目「${link.name}」(${link.item_code}) 在当前账套无价格，按 0 计`);
+        if (book) warn('条目「{name}」({code}) 在当前账套无价格，按 0 计', { name: link.name, code: link.item_code });
       } else {
         unitPrice = price.unit_price;
         if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
           const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
           if (converted === null) {
-            result.warnings.push(`“${fieldName}”的单位“${fieldUnit}”不能换算为计价单位“${priceUnit}”，本次 What-if 不计入经济结果。`);
-            result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
+            warn('“{label}”的单位“{from}”不能换算为计价单位“{to}”，本次 What-if 不计入经济结果。', { label: fieldName, from: fieldUnit, to: priceUnit });
+            result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段',
+              reason_tpl: '数量单位缺少有效换算关系', action_tpl: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
             unitPrice = 0;
           } else {
             qty = converted;
@@ -444,7 +467,7 @@ export class EconomicCalcService {
       const shown = unlinkedFields.slice(0, 10);
       const rest = unlinkedFields.length - shown.length;
       const suffix = rest > 0 ? ` 等 ${rest} 项` : '';
-      result.warnings.push(`以下覆盖字段未配置经济条目绑定（econ_field_links），未参与经济核算：${shown.join(', ')}${suffix}`);
+      warn('以下覆盖字段未配置经济条目绑定（econ_field_links），未参与经济核算：{fields}{suffix}', { fields: shown.join(', '), suffix });
     }
 
     return result;
@@ -729,8 +752,10 @@ export class EconomicCalcService {
         const outputQty = this.roundQty(calc.product_lines.reduce((sum, line) => sum + line.qty, 0));
         const hasOutput = outputQty > 0;
         const warnings = [...calc.warnings];
-        if (!hasOutput) warnings.push('产品产出量缺失，单位成本与经济评分不可计算');
-        if (!formalEligible) warnings.push('经济输入不完整：该黄金批次不参与经济评分、排序或经济型 SOP 生成');
+        const warningItems: ServiceMessageItem[] = [...(calc.warning_items || [])];
+        const warn = createWarnCollector(warnings, warningItems);
+        if (!hasOutput) warn('产品产出量缺失，单位成本与经济评分不可计算');
+        if (!formalEligible) warn('经济输入不完整：该黄金批次不参与经济评分、排序或经济型 SOP 生成');
         const unitRaw = formalEligible && hasOutput ? this.roundMoney(calc.raw_cost / outputQty) : null;
         const unitEnergy = formalEligible && hasOutput ? this.roundMoney(calc.energy_cost / outputQty) : null;
         const marginPerOutput = formalEligible && hasOutput ? this.roundMoney(calc.gross_margin / outputQty) : null;
@@ -750,6 +775,7 @@ export class EconomicCalcService {
           gross_margin_per_output: marginPerOutput,
           economic_score: null,
           warnings,
+          warning_items: warningItems,
           _scoreBasis: marginPerOutput,
         };
       } catch (e) {

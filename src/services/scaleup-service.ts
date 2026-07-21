@@ -37,6 +37,7 @@ import { MechanismEvaluation, MechanismValue, mechanismCorrelationService } from
 import { runManifestService } from './run-manifest-service';
 import { workflowService, WorkflowActor } from './workflow-service';
 import { EvidenceEnvelope, heuristicEvidence, insufficientEvidence } from './evidence-contract';
+import { ServiceMessageItem, createWarnCollector, interpolateMessage } from './service-messages';
 
 export type ScaleupLevelName = 'lab' | 'pilot' | 'prod';
 export type ScaleupProjectStatus = 'active' | 'completed' | 'archived';
@@ -185,9 +186,13 @@ export interface ScaleupEconAssessment {
   annualized_margin_delta: number | null;
   roi: number | null;
   paybackHint: string;
+  /** V5.9-U5：paybackHint 的结构化版本（渲染层翻译用）；两者由同一 paybackHintItem() 产出，逐字等价。 */
+  payback_hint_item?: ServiceMessageItem;
   /** GX-4：放大级经济核算正式性。draft_incomplete 时对照差额/ROI/回收期一律 null，不得作正式依据。 */
   formal_status: 'complete' | 'draft_incomplete';
   warnings: string[];
+  /** V5.9-U5：结构化提示，渲染层优先消费以支持英文。 */
+  warning_items?: ServiceMessageItem[];
 }
 
 interface LevelRow { level: string; process_code: string | null; scale_basis_json: string | null }
@@ -325,6 +330,8 @@ export interface PiSimilarityReport {
   violated_count: number;
   conclusion: 'pass' | 'warn' | 'insufficient';
   warnings: string[];
+  /** V5.9-U5：结构化提示，渲染层优先消费以支持英文（见 service-messages.ts）。 */
+  warning_items?: ServiceMessageItem[];
 }
 
 // ── 纯函数 diff 核心（V5-2 抽取，B5 与 MOC 共用）─────────────────────────────
@@ -1611,6 +1618,8 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const b = this.parseScaleBasisObject(to.scale_basis_json);
     const entries: PiSimilarityEntry[] = [];
     const warnings: string[] = [];
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
     for (const key of Object.keys(a).sort()) {
       if (!Object.prototype.hasOwnProperty.call(b, key)) continue;
       const av = a[key];
@@ -1618,7 +1627,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       if (!isFinite(av) || !isFinite(bv) || av <= 0 || bv <= 0) continue;
       const dim = this.dimensionKeyForBasis(key);
       if (!dim) {
-        warnings.push(`字段 ${key} 未登记量纲，未参与 π 相似校核`);
+        warn('字段 {field} 未登记量纲，未参与 π 相似校核', { field: key });
         continue;
       }
       const ratio = this.roundRatio(bv / av);
@@ -1629,7 +1638,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       entries.push({ basis_key: key, dimension_key: dim, from_value: av, to_value: bv, ratio, conserved, judged });
     }
     if (entries.some(e => !e.judged)) {
-      warnings.push('有量纲规模基准仅展示放大比率，不参与 π 守恒判定');
+      warn('有量纲规模基准仅展示放大比率，不参与 π 守恒判定');
     }
     const judgedEntries = entries.filter(e => e.judged);
     const conservedCount = judgedEntries.filter(e => e.conserved).length;
@@ -1644,6 +1653,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       violated_count: violatedCount,
       conclusion: judgedEntries.length === 0 ? 'insufficient' : (violatedCount === 0 ? 'pass' : 'warn'),
       warnings,
+      warning_items: warningItems,
     };
   }
 
@@ -1690,17 +1700,19 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     if (bookId !== undefined && !isFinite(bookId)) throw new Error('book_id 不合法');
     const calc = economicCalcService.calcWithOverrides(basisTask.id, overrides, bookId);
     const warnings = [...calc.warnings];
+    const warningItems: ServiceMessageItem[] = [...(calc.warning_items || [])];
+    const warn = createWarnCollector(warnings, warningItems);
 
     // GX-4：放大级经济输入不完整（缺价/单位无法换算/缺必填数量）时，本次为草稿估算——
     //   对照差额/年化增量/ROI/回收期一律不产出，避免草稿毛利推出绿色「经济性良好」+ROI 误导。
     const formalEligible = calc.status === 'complete';
     if (!formalEligible) {
-      warnings.push('放大级经济输入不完整：本次仅为草稿估算，不能作为正式毛利、对照差额、ROI 或回收期依据');
+      warn('放大级经济输入不完整：本次仅为草稿估算，不能作为正式毛利、对照差额、ROI 或回收期依据');
     }
 
     // 现产对照只取「正式核算完整」的黄金批次（与 C4 goldenEconRows 的正式性纪律一致）。
     const current = formalEligible ? this.findCurrentMargin(preferredProcess, bookId) : null;
-    if (formalEligible && !current) warnings.push(`工艺 ${preferredProcess} 暂无「经济核算完整」的启用黄金批次，无法计算现产对照差额`);
+    if (formalEligible && !current) warn('工艺 {process} 暂无「经济核算完整」的启用黄金批次，无法计算现产对照差额', { process: preferredProcess });
     const vsCurrentMargin = (formalEligible && current) ? this.roundMoney(calc.gross_margin - current.gross_margin) : null;
 
     const investment = params.investment_cny === undefined || params.investment_cny === null || params.investment_cny === ''
@@ -1716,9 +1728,10 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const roi = investment && investment > 0 && annualizedDelta !== null
       ? this.roundRatio(annualizedDelta / investment)
       : null;
-    const paybackHint = formalEligible
-      ? this.paybackHint(annualizedDelta, investment, annualFactor)
-      : '经济输入不完整，回收期不可计算（请先补齐价格/单位换算/必填数量）';
+    const paybackHintItem: ServiceMessageItem = formalEligible
+      ? this.paybackHintItem(annualizedDelta, investment, annualFactor)
+      : { tpl: '经济输入不完整，回收期不可计算（请先补齐价格/单位换算/必填数量）', params: {} };
+    const paybackHint = interpolateMessage(paybackHintItem.tpl, paybackHintItem.params);
 
     const assessment: ScaleupEconAssessment = {
       run_id: run.id,
@@ -1736,8 +1749,10 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       annualized_margin_delta: annualizedDelta,
       roi,
       paybackHint,
+      payback_hint_item: paybackHintItem,
       formal_status: calc.status,
       warnings,
+      warning_items: warningItems,
     };
     assertScaleupResultJson('econ_json', assessment);
     db.prepare('UPDATE scaleup_runs SET econ_json = ? WHERE id = ?').run(JSON.stringify(assessment), run.id);
@@ -1992,12 +2007,13 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     return best;
   }
 
-  private paybackHint(annualizedDelta: number | null, investment: number | null, annualFactor: number): string {
-    if (annualizedDelta === null) return '缺少现产对照，无法计算回收期';
-    if (!investment || investment <= 0) return '未输入改造投资，ROI/回收期未计算';
-    if (annualizedDelta <= 0) return '年化毛利增量不为正，暂无可回收期';
+  /** V5.9-U5：回收期提示的结构化版本；paybackHint() 由它插值得到中文串，两者逐字等价。 */
+  private paybackHintItem(annualizedDelta: number | null, investment: number | null, annualFactor: number): ServiceMessageItem {
+    if (annualizedDelta === null) return { tpl: '缺少现产对照，无法计算回收期', params: {} };
+    if (!investment || investment <= 0) return { tpl: '未输入改造投资，ROI/回收期未计算', params: {} };
+    if (annualizedDelta <= 0) return { tpl: '年化毛利增量不为正，暂无可回收期', params: {} };
     const years = this.roundRatio(investment / annualizedDelta);
-    return `约 ${years} 年回收（按年化系数 ${annualFactor} 估算）`;
+    return { tpl: '约 {years} 年回收（按年化系数 {factor} 估算）', params: { years, factor: annualFactor } };
   }
 
   private roundMoney(v: number): number {

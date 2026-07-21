@@ -4961,6 +4961,13 @@ window.__I18N_EN = {
   "原料反推任务模板": "Raw Material Reverse Template",
   "工艺反推任务模板": "Process Reverse Template",
   "复盘诊断任务模板": "Review & Diagnosis Template",
+  // V5.9-U4：价值优化三模板此前漏登记，英文态回退中文（名称与描述同为 window.t(变量) 动态消费）
+  "利润最大化任务模板": "Profit Maximization Template",
+  "能耗最小化任务模板": "Energy Minimization Template",
+  "成本最低化任务模板": "Cost Minimization Template",
+  "系统默认利润最大化（价值优化）任务提示词模板": "System default prompt template for profit-maximization (value optimization) tasks",
+  "系统默认能耗最小化（价值优化）任务提示词模板": "System default prompt template for energy-minimization (value optimization) tasks",
+  "系统默认成本最低化（价值优化）任务提示词模板": "System default prompt template for cost-minimization (value optimization) tasks",
   "系统默认目标成品达成任务提示词模板": "System default prompt template for target-product achievement tasks",
   "系统默认当前生产优化任务提示词模板": "System default prompt template for current-production optimization tasks",
   "系统默认原料反推任务提示词模板": "System default prompt template for raw-material reverse-inference tasks",
@@ -7842,4 +7849,52 @@ window.__I18N_EN = {
   '设计压降': 'Design pressure drop',
   '页面依赖加载失败，请重试或切换到其它页面': 'Failed to load page dependencies. Please retry or switch to another page.',
   '首屏渲染失败，请切换页面重试': 'Initial page rendering failed. Please switch pages and retry.',
+
+  // ── V5.9-U5：服务层结构化提示（economic-calc-service / scaleup-service 经 warning_items 下发）──
+  //    中文模板即 key，{x} 为占位符，由 t(tpl, params) 填充。新增服务层提示请同步补此处。
+  '温度指标': 'temperature metric',
+  '物性指标': 'physical-property metric',
+  '热值指标': 'calorific-value metric',
+  '数量字段': 'quantity field',
+  // 价格账套
+  '价格账套 #{id} 不存在，价格按 0 计': 'Price book #{id} does not exist; prices counted as 0',
+  '指定价格账套不存在': 'The specified price book does not exist',
+  '未激活价格账套，全部价格按 0 计': 'No active price book; all prices counted as 0',
+  '未激活价格账套': 'No active price book',
+  '账套货币缺失': 'Price book currency is missing',
+  // 条目与价格
+  '条目「{name}」({code}) 在当前账套无价格，按 0 计': 'Item "{name}" ({code}) has no price in the current price book; counted as 0',
+  '条目 {name} 缺少价格': 'Item {name} has no price',
+  // 必填数量
+  '“{label}”是正式核算必填数量，但当前任务未录入有效数值；该项未计入正式成本/收入': '"{label}" is a required quantity for formal costing, but no valid value was entered for this task; it is excluded from formal cost/revenue',
+  '正式核算必填数量缺失': 'Required quantity for formal costing is missing',
+  '请在任务数据编辑器录入该数量，或将该绑定复核为非必填': 'Enter this quantity in the task data editor, or review the binding and mark it as not required',
+  // 计价语义闸门
+  '“{label}”属于{metric}，不能直接作为{priceUnit}数量；该项未计入正式成本/收入': '"{label}" is a {metric} and cannot be used directly as a {priceUnit} quantity; it is excluded from formal cost/revenue',
+  '“{label}”是{metric}，不能直接按数量乘单价；本次 What-if 不计入经济结果。': '"{label}" is a {metric} and cannot be multiplied by unit price directly; it is excluded from this What-if economic result.',
+  '{metric}不能直接计价': 'A {metric} cannot be priced directly',
+  '请补充对应数量字段，或配置经审核的换算公式': 'Add the corresponding quantity field, or configure an approved conversion formula',
+  // 单位换算
+  '“{label}”的数量单位 {from} 无法换算为计价单位 {to}；该项未计入正式成本/收入': 'The quantity unit {from} of "{label}" cannot be converted to the pricing unit {to}; it is excluded from formal cost/revenue',
+  '“{label}”的单位“{from}”不能换算为计价单位“{to}”，本次 What-if 不计入经济结果。': 'The unit "{from}" of "{label}" cannot be converted to the pricing unit "{to}"; it is excluded from this What-if economic result.',
+  '数量单位缺少有效换算关系': 'No valid conversion exists for the quantity unit',
+  '跨单位计价缺少已审核换算资格': 'Cross-unit pricing lacks approved-conversion eligibility',
+  '请补充同量纲单位换算规则，并在绑定中标记为已审核换算': 'Add a same-dimension unit conversion rule and mark the binding as approved conversion',
+  '请补充同量纲单位换算规则或选择正确的计价数量字段': 'Add a same-dimension unit conversion rule, or select the correct pricing quantity field',
+  '“{label}”经历史绑定自动跨单位折算计价（{from}→{to}），该绑定未标记「已审核换算」资格，请在工艺组态中心复核其确为计价数量': '"{label}" was auto-converted across units for pricing via a legacy binding ({from}->{to}). The binding is not marked as approved conversion; please verify in the Process Configuration Center that it is indeed a pricing quantity',
+  // 覆盖字段与黄金批次
+  '以下覆盖字段未配置经济条目绑定（econ_field_links），未参与经济核算：{fields}{suffix}': 'The following override fields have no economic item binding (econ_field_links) and are excluded from costing: {fields}{suffix}',
+  '产品产出量缺失，单位成本与经济评分不可计算': 'Product output quantity is missing; unit cost and economic score cannot be calculated',
+  '经济输入不完整：该黄金批次不参与经济评分、排序或经济型 SOP 生成': 'Economic inputs are incomplete: this golden batch is excluded from economic scoring, ranking and economic SOP generation',
+  // 放大推演 π 与经济
+  '字段 {field} 未登记量纲，未参与 π 相似校核': 'Field {field} has no registered dimension and is excluded from the Pi similarity check',
+  '有量纲规模基准仅展示放大比率，不参与 π 守恒判定': 'Dimensional scale bases only show the scale-up ratio and do not take part in the Pi conservation check',
+  '放大级经济输入不完整：本次仅为草稿估算，不能作为正式毛利、对照差额、ROI 或回收期依据': 'Scale-up economic inputs are incomplete: this is a draft estimate only and must not be used as formal gross margin, benchmark delta, ROI or payback basis',
+  '工艺 {process} 暂无「经济核算完整」的启用黄金批次，无法计算现产对照差额': 'Process {process} has no enabled golden batch with complete economic costing; the benchmark delta against current production cannot be calculated',
+  // 回收期提示
+  '缺少现产对照，无法计算回收期': 'No current-production benchmark; payback period cannot be calculated',
+  '未输入改造投资，ROI/回收期未计算': 'No revamp investment entered; ROI and payback period were not calculated',
+  '年化毛利增量不为正，暂无可回收期': 'Annualized gross-margin gain is not positive; there is no payback period',
+  '约 {years} 年回收（按年化系数 {factor} 估算）': 'About {years} years to pay back (estimated with an annualization factor of {factor})',
+  '经济输入不完整，回收期不可计算（请先补齐价格/单位换算/必填数量）': 'Economic inputs are incomplete; payback period cannot be calculated (first complete prices, unit conversions and required quantities)',
 };

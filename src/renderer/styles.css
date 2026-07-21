@@ -3923,6 +3923,16 @@ html[lang="en"] .sidebar-brand-text {
   scrollbar-gutter: stable;
 }
 
+/* .table-wrap —— 轻量表格横向滚动兜底（V5.9-U3）。
+   与上面的 .table-wrapper 是**两个类**：后者带 flex:1/min-height:0，专供撑满剩余高度的
+   列表页；本类只做横向兜底，供卡片内嵌小表格使用（DOE 轮次表、驾驶舱三处、上下文视图、
+   ML 监控、安全合规中心，共 7 处）。此前 `.table-wrap` 在 CSS 里**零定义**，中文标签短
+   看不出问题，英文长字段名直接撑破 gw-card——勿因"看着没人用"而删除。 */
+.table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
 .pagination {
   display: flex;
   align-items: center;
@@ -4311,82 +4321,6 @@ html[lang="en"] .sidebar-brand-text {
   flex-shrink: 0;
 }
 
-/* 侧边抽屉 */
-.gw-drawer-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 4000;
-  background: rgba(0,0,0,0.5);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  display: flex;
-  justify-content: flex-end;
-}
-.gw-drawer-overlay.hidden { display: none !important; }
-
-.gw-drawer {
-  width: 600px;
-  height: 100%;
-  background: #1A1E26;
-  border-left: 1px solid rgba(255,255,255,0.1);
-  box-shadow: -10px 0 30px rgba(0,0,0,0.5);
-  display: flex;
-  flex-direction: column;
-  transform: translateX(100%);
-  transition: transform 0.3s ease;
-}
-.gw-drawer.open { transform: translateX(0); }
-
-.gw-drawer .drawer-header {
-  padding: 20px 24px;
-  border-bottom: 1px solid rgba(255,255,255,0.1);
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-shrink: 0;
-}
-.gw-drawer .drawer-header h3 {
-  font-size: 18px;
-  font-weight: 700;
-  color: #DDE3EC;
-  margin: 0;
-}
-.gw-drawer .drawer-header .drawer-subtitle {
-  font-size: 11px;
-  color: #6B7B92;
-  font-family: var(--font-family-mono);
-  margin-top: 4px;
-}
-.gw-drawer .drawer-header .drawer-close-btn {
-  background: none;
-  border: none;
-  color: #6B7B92;
-  cursor: pointer;
-  font-size: 20px;
-  transition: color 0.15s;
-  padding: 0;
-  line-height: 1;
-}
-.gw-drawer .drawer-header .drawer-close-btn:hover { color: #DDE3EC; }
-
-.gw-drawer .drawer-body {
-  padding: 24px;
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.gw-drawer .drawer-footer {
-  padding: 16px 24px;
-  border-top: 1px solid rgba(255,255,255,0.1);
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  background: rgba(0,0,0,0.2);
-  flex-shrink: 0;
-}
 
 /* ── E. Toast 系统 ── */
 #toast-container {
@@ -4551,16 +4485,6 @@ html[lang="en"] .sidebar-brand-text {
   box-shadow: 0 0 18px rgba(59,130,246,0.5);
 }
 
-/* 危险按钮：实心红底 + 红色光晕 */
-.gw-btn.danger {
-  background: #E11D48;
-  color: #fff;
-  border-color: transparent;
-}
-.gw-btn.danger:hover {
-  background: #BE123C;
-  box-shadow: 0 0 18px rgba(225,29,72,0.5);
-}
 
 /* Ghost 按钮：透明底，蓝字 */
 .gw-btn.ghost {
@@ -4914,9 +4838,6 @@ html[lang="en"] .sidebar-brand-text {
   border-left-color: var(--color-border-base);
   box-shadow: -8px 0 24px rgba(0,0,0,0.12);
 }
-.light-theme .gw-drawer .drawer-header { border-bottom-color: var(--color-border-base); }
-.light-theme .gw-drawer .drawer-header h3 { color: var(--color-text-primary); }
-.light-theme .gw-drawer .drawer-footer { border-top-color: var(--color-border-base); background: var(--color-bg-elevated); }
 
 /* ── 表格 ── */
 .light-theme .gw-table thead.sticky-head th {
@@ -5060,8 +4981,6 @@ html[lang="en"] .sidebar-brand-text {
   background: var(--color-bg-surface);
   border-left-color: var(--color-border-base);
 }
-.eye-care-theme .gw-drawer .drawer-header { border-bottom-color: var(--color-border-base); }
-.eye-care-theme .gw-drawer .drawer-footer { border-top-color: var(--color-border-base); background: var(--color-bg-elevated); }
 
 /* ── 骨架屏（护眼绿调渐变）── */
 .eye-care-theme .skeleton {

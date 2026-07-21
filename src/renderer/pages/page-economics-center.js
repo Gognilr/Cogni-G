@@ -290,12 +290,17 @@ function _econTopNBars(lines, currency, topN) {
   '</div>';
 }
 
-function _econWarningsHtml(warnings) {
-  if (!warnings || !warnings.length) return '';
+/**
+ * @param {string[]} warnings 服务层中文成品串（旧字段，作回退）
+ * @param {Array<{tpl:string,params:object}>} [items] V5.9-U5 结构化版本，有则用它翻译
+ */
+function _econWarningsHtml(warnings, items) {
+  var texts = window.gwSvcMsgList(items, warnings || []);
+  if (!texts || !texts.length) return '';
   return '<div style="margin-top:12px;border:1px solid var(--warning);border-radius:6px;padding:10px;background:var(--bg-secondary)">' +
     '<div style="font-weight:600;margin-bottom:6px;color:var(--warning)">' + escapeHtml(t('核算降级提示')) + '</div>' +
     '<ul style="margin:0;padding-left:18px;color:var(--text-secondary);line-height:1.7">' +
-      warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('') +
+      texts.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('') +
     '</ul></div>';
 }
 
@@ -399,8 +404,12 @@ async function _econRenderOverview() {
   var incompleteNotice = calc.status === 'draft_incomplete'
     ? '<div class="gw-card" style="padding:12px;margin-bottom:12px;border-color:var(--warning);color:var(--warning)"><div style="font-weight:600">' + escapeHtml(t('经济输入不完整：以下仅为草稿估算，不能作为正式毛利。')) + '</div><ul class="text-xs" style="margin:6px 0 0 18px">' + (calc.missing_inputs || []).map(function(x) {
         var label = x.field_label || (x.code === 'price_book' ? t('价格账套') : t('经济配置'));
-        var detail = x.metric_type ? (label + '（' + x.metric_type + (x.field_unit ? '，' + x.field_unit : '') + '）') : label;
-        return '<li>' + escapeHtml(detail + '：' + (x.reason || t('数据不完整')) + (x.suggested_action ? '。' + x.suggested_action : '')) + '</li>';
+        // V5.9-U5：metric_type 等仍是服务层中文，逐个过 t() 翻译（中文态原样返回）
+        var detail = x.metric_type ? (label + '（' + t(x.metric_type) + (x.field_unit ? '，' + x.field_unit : '') + '）') : label;
+        // reason/suggested_action 优先用结构化 tpl+params 翻译，旧数据回退中文串
+        var reason = window.gwSvcMsg({ tpl: x.reason_tpl, params: x.reason_params }, x.reason) || t('数据不完整');
+        var action = window.gwSvcMsg({ tpl: x.action_tpl }, x.suggested_action);
+        return '<li>' + escapeHtml(detail + '：' + reason + (action ? '。' + action : '')) + '</li>';
       }).join('') + '</ul></div>'
     : '';
   var formalReady = calc.status === 'complete';
@@ -461,7 +470,7 @@ async function _econRenderOverview() {
         (_econTopNBars(calc.raw_lines, currency, 5) || '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('暂无原料分项') + '</div>') +
       '</div>' +
     '</div>' +
-    _econWarningsHtml(calc.warnings) +
+    _econWarningsHtml(calc.warnings, calc.warning_items) +
     '<div style="display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,0.8fr);gap:16px;margin-top:16px;align-items:start">' +
       '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' +
         _econCostTable(t('收入分项'), calc.product_lines, currency, false) +
@@ -708,7 +717,7 @@ async function _econRenderEnergy() {
           '<th>' + t('装置区') + '</th><th>' + t('占比') + '</th><th style="text-align:right">' + t('成本') + '</th>' +
         '</tr></thead><tbody>' + areaRows + '</tbody></table></div>' +
       '</div>' +
-      '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + _econCostTable(t('能耗分项明细'), calc.energy_lines, currency, true) + _econWarningsHtml(calc.warnings) + '</div>' +
+      '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + _econCostTable(t('能耗分项明细'), calc.energy_lines, currency, true) + _econWarningsHtml(calc.warnings, calc.warning_items) + '</div>' +
     '</div>';
 }
 
@@ -768,7 +777,7 @@ async function _econRenderCarbon() {
           '<th>' + t('能源') + '</th><th>' + t('字段编码') + '</th><th style="text-align:right">' + t('数量') + '</th><th>' + t('单位') + '</th>' +
           '<th style="text-align:right">' + t('因子') + '</th><th>' + t('占比') + '</th><th style="text-align:right">kg CO2e</th>' +
         '</tr></thead><tbody>' + lineRows + '</tbody></table></div>' +
-        _econWarningsHtml(carbon.warnings) +
+        _econWarningsHtml(carbon.warnings, carbon.warning_items) +
       '</div>' +
       _econCarbonFactorsHtml(factors, canManage) +
     '</div>';
@@ -1056,7 +1065,7 @@ function _econWhatIfPredRows(predicted, deltaYield) {
 function _econWhatIfResultHtml(data) {
   var currency = (data.newEcon && data.newEcon.currency) || (data.baseEcon && data.baseEcon.currency) || 'CNY';
   var predictedCount = Object.keys(data.predicted || {}).length;
-  var warn = _econWarningsHtml(data.warnings || []);
+  var warn = _econWarningsHtml(data.warnings || [], data.warning_items);
   var ood = data.oodFlag ? (window.renderOODBanner ? window.renderOODBanner('out_of_dist') : '') : '';
   var ruleCheck = _econWhatIfRuleCheckHtml(data.ruleCheck);
 
@@ -1336,7 +1345,7 @@ window._econEvaluateAlternative = async function (id) {
 
 function _econAlternativeResultHtml(data) {
   var currency = (data.alt && data.alt.currency) || (data.base && data.base.currency) || 'CNY';
-  var warn = _econWarningsHtml(data.warnings || []);
+  var warn = _econWarningsHtml(data.warnings || [], data.warning_items);
   var qualityEntries = Object.entries(data.predictedQualityDelta || {});
   var qRows = qualityEntries.length ? qualityEntries.slice(0, 8).map(function (entry) {
     var v = parseFloat(String(entry[1] || 0));

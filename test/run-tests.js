@@ -12096,6 +12096,49 @@ app.whenReady().then(async () => {
     });
   }
 
+  // ── I18N-SRV01：服务层中文提示只降不升（V5.9-U5）─────────────────────────
+  // 背景：economic-calc-service / scaleup-service 过去把中文拼成成品串塞进 warnings，
+  // 渲染层原样上屏，英文模式永远是中文（老板 2026-07-20 实测第 3、4 条）。U5 改为
+  // createWarnCollector 双写（warnings 中文串 + warning_items 结构化），渲染层用 t(tpl,params)
+  // 翻译。本段按文件基线锁 `warnings.push('中文…')` 数量**只降不升**，防止后续又直接塞成品中文。
+  section('I18N-SRV01 服务层中文提示基线（warnings.push 直传只降不升）');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    // 基线 = 2026-07-21 U5 收官时的残量。econ 已清零；scaleup 剩余多为非用户可见的
+    // 技术性提示（未命中/OOD/外推域等），本轮不强制迁移，但**不许再涨**。
+    const BASELINE = {
+      'src/services/economic-calc-service.ts': 0,
+      'src/services/scaleup-service.ts': 20,
+    };
+    // 只统计 push 字符串/模板字面量字面量（'…' 或 `…`）——不含变量拼接的另算，但模板串本身即回潮面
+    const RE = /warnings\.push\(\s*['`]/g;
+    await t('I18N-SRV01-1 服务层 warnings.push 中文直传数量不得超基线', async () => {
+      let checked = 0;
+      const over = [];
+      for (const [rel, base] of Object.entries(BASELINE)) {
+        const abs = pathx.join(repoRoot, rel);
+        assert(fsx.existsSync(abs), `${rel} 不存在——路径漂移，守卫失效`);
+        const src = fsx.readFileSync(abs, 'utf8');
+        const n = (src.match(RE) || []).length;
+        checked++;
+        if (n > base) over.push(`${rel}: ${n} > 基线 ${base}（新增了直接 push 中文的提示，请改用 createWarnCollector 双写）`);
+      }
+      assert(checked === Object.keys(BASELINE).length, '基线文件数不符——守卫空转');
+      assert(over.length === 0, over.join('\n  '));
+    });
+    await t('I18N-SRV01-2 结构化双写机制在位（createWarnCollector 被两服务使用）', async () => {
+      for (const rel of ['src/services/economic-calc-service.ts', 'src/services/scaleup-service.ts']) {
+        const src = fsx.readFileSync(pathx.join(repoRoot, rel), 'utf8');
+        assert(/createWarnCollector\(/.test(src), `${rel} 未使用 createWarnCollector——U5 双写机制被移除，英文态提示会回退中文`);
+      }
+      // 渲染层翻译助手在位
+      const uic = fsx.readFileSync(pathx.join(repoRoot, 'src/renderer/pages/ui-components.js'), 'utf8');
+      assert(/window\.gwSvcMsg\b/.test(uic) && /window\.gwSvcMsgList\b/.test(uic), 'ui-components 缺 gwSvcMsg/gwSvcMsgList 翻译助手');
+    });
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

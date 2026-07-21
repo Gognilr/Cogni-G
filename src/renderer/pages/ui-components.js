@@ -395,6 +395,34 @@
   window.gwEmpty = gwEmpty;
 
   /**
+   * gwSvcMsg — 翻译主进程下发的**结构化提示**（V5.9-U5）。
+   *
+   * 服务层（economic-calc-service / scaleup-service）过去把中文拼成成品串塞进 warnings，
+   * 渲染层原样上屏 → 英文模式永远是中文。现在服务层同时下发 `{ tpl, params }`：
+   * tpl 是中文模板（**即 i18n key**，`{x}` 为占位符），交给 t(tpl, params) 出当前语言文本。
+   *
+   * @param {{tpl?:string, params?:object}|null|undefined} item 结构化项
+   * @param {string} [fallbackText] 拿不到 item 时的回退（旧数据/旧快照里只有中文串）
+   * @returns {string} 未转义的纯文本；调用方自行 escapeHtml
+   */
+  function gwSvcMsg(item, fallbackText) {
+    if (item && item.tpl) return _t(item.tpl, item.params || {});
+    return fallbackText || '';
+  }
+  window.gwSvcMsg = gwSvcMsg;
+
+  /**
+   * gwSvcMsgList — 批量翻译；items 与 fallbackTexts 按下标一一对应。
+   * items 缺失或长度不匹配时整体回退 fallbackTexts，避免错位。
+   */
+  function gwSvcMsgList(items, fallbackTexts) {
+    var fb = fallbackTexts || [];
+    if (!items || !items.length || items.length !== fb.length) return fb.slice();
+    return items.map(function (it, i) { return gwSvcMsg(it, fb[i]); });
+  }
+  window.gwSvcMsgList = gwSvcMsgList;
+
+  /**
    * gwEmptyState — 强化版产品化空态（U3 / V5.1）：标题 + 「为什么空」原因 + 多个引导动作。
    * 用途：替代各页裸「暂无数据」，明确告诉用户「缺什么、去哪补、或一键载入演示」。
    * 与 gwEmpty 的关系：gwEmpty 只接单个已组装 action HTML 串；gwEmptyState 接**结构化**
