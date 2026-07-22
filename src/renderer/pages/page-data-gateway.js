@@ -973,7 +973,7 @@ window.dgConfirmSelected = async function (mode) {
   if (mode === 'ml_pool') {
     showToast(t('已确认 {n} 个窗为训练样本（数据池总量 {total}）。标签列待化验数据配对或在 ML 监控中心补录。', { n: r.data.confirmed, total: r.data.mlTotal != null ? r.data.mlTotal : '-' }), 'success');
     // P2-03：无标签时入池只有特征、训不出目标模型，醒目警示用户先做时滞配对
-    if (r.data.warning) { showToast(r.data.warning, 'warning'); }
+    if (r.data.warning) { showToast(window.gwSvcMsg(r.data.warning_item, r.data.warning), 'warning'); }
   } else {
     showToast(t('已生成 {n} 条草稿任务（任务中心可见）', { n: (r.data.taskIds || []).length }), 'success');
   }

@@ -15,6 +15,7 @@ import { getDatabase } from '../database';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
 import { doeService } from '../../services/doe-service';
+import { queryAttentionOutstanding } from '../../services/attention-query-service';
 
 // B1 分析发现汇聚：一条「待办发现」的归一化形状（任务派生静态快照，非实时遥测）
 export interface AttentionFinding {
@@ -33,7 +34,6 @@ export interface AttentionFinding {
 }
 
 const ATTENTION_ACK_STATES = new Set(['open', 'acknowledged', 'muted', 'claimed']);
-const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2 };
 
 export interface CapabilityProgress {
   key: string;
@@ -237,98 +237,7 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
   ipcMain.handle('attention:getOutstanding', async (_event, rawParams?: unknown) => {
     const db = getDatabase();
     const actor = ctx.currentUser();
-    const adminScope = actor.role === 'admin' ? 1 : 0;
-    const params = rawParams && typeof rawParams === 'object' ? rawParams as {
-      limit?: unknown; offset?: unknown; severity?: unknown; showMuted?: unknown;
-    } : {};
-    const requestedLimit = parseInt(String(params.limit == null ? 20 : params.limit), 10);
-    const requestedOffset = parseInt(String(params.offset == null ? 0 : params.offset), 10);
-    const limit = Number.isFinite(requestedLimit) ? Math.max(5, Math.min(requestedLimit, 100)) : 20;
-    const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
-    const severityFilter = ['critical', 'high', 'medium'].includes(String(params.severity)) ? String(params.severity) : '';
-    const showMuted = params.showMuted === true;
-    // 候选 = 未归档任务下「被物理拦截」或「仍待决策」的建议（去重：一条建议=一条发现）
-    const rows = db.prepare(
-      `SELECT r.id, r.task_id, r.goal_text, r.action_target_name, r.action_direction,
-              r.expert_decision_status, r.block_reason, r.physics_check_passed,
-              r.self_check_flag, r.verification_verdict, r.created_at,
-              t.task_code, t.task_name
-         FROM recommendations r
-         JOIN analysis_tasks t ON t.id = r.task_id
-        WHERE t.is_archived = 0
-          AND (? = 1 OR t.creator_user_id = ?)
-          AND ( r.physics_check_passed = 0
-                OR (r.block_reason IS NOT NULL AND r.block_reason != '')
-                OR r.expert_decision_status = 'pending' )
-        ORDER BY r.created_at DESC`
-    ).all(adminScope, actor.id) as Array<{
-      id: number; task_id: number; goal_text: string; action_target_name: string;
-      action_direction: string; expert_decision_status: string; block_reason: string | null;
-      physics_check_passed: number | null; self_check_flag: number | null;
-      verification_verdict: string | null; created_at: string;
-      task_code: string; task_name: string;
-    }>;
-
-    // 处置态映射（finding_key → ack 行）
-    const ackRows = db.prepare(
-      `SELECT a.finding_key, a.ack_state, a.ack_user_name
-         FROM attention_acks a
-         JOIN recommendations r ON a.finding_key = ('rec:' || r.id)
-         JOIN analysis_tasks t ON t.id = r.task_id
-        WHERE (? = 1 OR t.creator_user_id = ?)`
-    ).all(adminScope, actor.id) as Array<{ finding_key: string; ack_state: string; ack_user_name: string | null }>;
-    const ackMap = new Map(ackRows.map(a => [a.finding_key, a]));
-
-    const findings: AttentionFinding[] = rows.map(r => {
-      const isBlocked = r.physics_check_passed === 0 || (!!r.block_reason && r.block_reason !== '');
-      const isDoubt = r.self_check_flag === 1 || r.verification_verdict === 'contradicted';
-      let severity: AttentionFinding['severity']; let category: string; let title: string;
-      if (isBlocked) {
-        severity = 'critical'; category = 'physics_block';
-        title = '物理验证拦截：建议未通过安全/守恒校验';
-      } else if (isDoubt) {
-        severity = 'high';
-        category = r.verification_verdict === 'contradicted' ? 'contradicted' : 'self_check';
-        title = r.verification_verdict === 'contradicted'
-          ? 'ML 交叉验证存疑：本地裁判与建议相悖'
-          : '模型自检告警：建议可能触碰约束';
-      } else {
-        severity = 'medium'; category = 'pending';
-        title = '待专家决策：分析建议等待二次博弈审批';
-      }
-      const ack = ackMap.get(`rec:${r.id}`);
-      const ackState = (ack && ATTENTION_ACK_STATES.has(ack.ack_state) ? ack.ack_state : 'open') as AttentionFinding['ackState'];
-      return {
-        findingKey: `rec:${r.id}`,
-        severity, category, title,
-        detail: (r.goal_text || '') + (r.action_target_name ? ` · ${r.action_target_name}` : ''),
-        taskId: r.task_id, taskCode: r.task_code, taskName: r.task_name,
-        gotoPage: 'page-decision-center',
-        createdAt: r.created_at,
-        ackState,
-        ackUserName: ack ? (ack.ack_user_name || null) : null,
-      };
-    });
-
-    // 排序：严重度优先，同级按时间新→旧
-    findings.sort((a, b) => {
-      const s = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
-      return s !== 0 ? s : (a.createdAt < b.createdAt ? 1 : -1);
-    });
-
-    // 计数：徽标只数「仍需处理」的（静默/已确认不计入）；按严重度也给分桶
-    const active = findings.filter(f => f.ackState !== 'muted' && f.ackState !== 'acknowledged');
-    const counts = {
-      total: active.length,
-      critical: active.filter(f => f.severity === 'critical').length,
-      high: active.filter(f => f.severity === 'high').length,
-      medium: active.filter(f => f.severity === 'medium').length,
-      muted: findings.filter(f => f.ackState === 'muted').length,
-    };
-    const filtered = findings.filter(f =>
-      (!severityFilter || f.severity === severityFilter) && (showMuted || f.ackState !== 'muted')
-    );
-    return ipcOk({ findings: filtered.slice(offset, offset + limit), total: filtered.length, counts, limit, offset });
+    return ipcOk(queryAttentionOutstanding(db, actor, rawParams));
   });
 
   // 设置某条发现的处置态（确认/静默/认领/恢复）。低危用户操作，免 Capability Token，

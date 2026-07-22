@@ -43,6 +43,14 @@ export interface TrainingAction {
     oodFlag: boolean;
     confidence: number | null;
     warnings: string[];
+    ruleConsequences: Array<{
+      fieldCode: string;
+      level: 'HARD_VIOLATION' | 'SOFT_WARNING' | 'PASS';
+      description: string;
+      descriptionEn?: string;
+      actualValue: number;
+      limitValue: number;
+    }>;
   };
 }
 
@@ -225,6 +233,14 @@ export class TrainingService {
       oodFlag: !!result.oodFlag,
       confidence: typeof result.confidence === 'number' && isFinite(result.confidence) ? this.round4(result.confidence) : null,
       warnings: Array.isArray(result.warnings) ? result.warnings.slice(0, 8) : [],
+      ruleConsequences: Array.isArray(result.ruleCheck?.violations) ? result.ruleCheck.violations.slice(0, 12).map(item => ({
+        fieldCode: item.field_code,
+        level: item.violation_level,
+        description: item.rule_description,
+        descriptionEn: item.rule_description_en,
+        actualValue: item.actual_value,
+        limitValue: item.limit_value,
+      })) : [],
     };
   }
 

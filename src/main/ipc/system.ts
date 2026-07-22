@@ -35,6 +35,96 @@ function sanitizeReportHtml(raw: unknown): string {
     .replace(/\s(?:src|href|srcset)\s*=\s*(?:https?:|file:|javascript:)[^\s>]*/gi, '');
 }
 
+/**
+ * 报告导出窗口不会加载 renderer 的 styles.css。这里提供打印所需的最小、自包含样式，
+ * 避免任务报告中的 CSS 变量失效，以及长表格在页边界被裁断。
+ */
+const REPORT_PRINT_STYLE = `<style>
+  :root{
+    --font-scale:1;--color-legacy-1a1a1a:#1a1a1a;--color-legacy-333:#333;
+    --color-legacy-666:#666;--color-legacy-888:#888;--color-legacy-999:#999;
+    --color-legacy-ccc:#ccc;--color-legacy-ddd:#ddd;--color-legacy-e0e0e0:#e0e0e0;
+    --color-legacy-f5f5f5:#f5f5f5;--color-legacy-f8f8f8:#f8f8f8;
+    --color-legacy-f9f9f9:#f9f9f9;--color-legacy-3498db:#3498db;
+    --color-legacy-27ae60:#27ae60;--color-legacy-f39c12:#f39c12;
+    --color-legacy-e74c3c:#e74c3c;--color-legacy-8b5cf6:#8b5cf6;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#fff;color:#1a2332;
+    font-family:Arial,"Microsoft YaHei","Microsoft JhengHei",sans-serif;
+    font-size:12px;line-height:1.55;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .report-toolbar{display:none!important}
+  .report-content-wrap{position:relative!important;z-index:2!important;max-width:none!important;
+    width:100%!important;margin:0!important;padding:0!important}
+  .report-scroll{width:100%!important;max-width:none!important;overflow:visible!important}
+  table{width:100%!important;max-width:100%!important;border-collapse:collapse!important;
+    table-layout:auto;page-break-inside:auto;break-inside:auto}
+  thead{display:table-header-group}tfoot{display:table-footer-group}
+  tr{page-break-inside:avoid;break-inside:avoid}
+  th,td{padding:6px 8px;vertical-align:top;white-space:normal!important;
+    overflow:visible!important;overflow-wrap:anywhere;word-break:break-word}
+  h1,h2,h3{page-break-after:avoid;break-after:avoid-page}
+  .rec-card{page-break-inside:avoid;break-inside:avoid-page}
+  img,svg,canvas{max-width:100%;height:auto}
+  @page{size:A4}
+</style>`;
+
+export function buildControlledReportHtml(html: unknown): { html: string; safeHtml: string } {
+  const safeHtml = sanitizeReportHtml(html);
+  const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'; frame-src \'none\';">';
+  return {
+    safeHtml,
+    html: '<!doctype html><html><head><meta charset="utf-8">' + csp + REPORT_PRINT_STYLE +
+      '</head><body>' + safeHtml + '</body></html>',
+  };
+}
+
+export interface RenderReportPdfOptions {
+  safeName: string;
+  locale: 'zh' | 'en';
+  words: { brand: string; report: string; confidential: string; generated: string; page: string };
+}
+
+/** 生产 IPC 与真实渲染测试共用同一条 Chromium HTML→PDF 路径。 */
+export async function renderReportPdf(html: unknown, options: RenderReportPdfOptions): Promise<{ pdfData: Buffer; safeHtml: string }> {
+  let reportWindow: BrowserWindow | null = null;
+  try {
+    reportWindow = new BrowserWindow({
+      show: false,
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    });
+    const controlled = buildControlledReportHtml(html);
+    reportWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    reportWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+    // data: URL 在 Chromium 中有长度上限，大型任务/审计表会 ERR_FAILED。先加载空白页再
+    // 通过隔离 world 写入受控 HTML，既绕过 URL 限制，也避免保密报告正文落到临时磁盘。
+    await reportWindow.loadURL('about:blank');
+    await reportWindow.webContents.executeJavaScript(
+      `document.open();document.write(${JSON.stringify(controlled.html)});document.close();true`,
+    );
+    await reportWindow.webContents.executeJavaScript('document.fonts && document.fonts.ready ? document.fonts.ready.then(function(){return true}) : true');
+
+    const genDate = new Date().toLocaleDateString(options.locale === 'en' ? 'en-CA' : 'zh-CN');
+    const hdrFtrStyle = 'font-size:8px;width:100%;padding:0 14mm;color:#9aa3b2;display:flex;justify-content:space-between;align-items:center;';
+    const headerTemplate =
+      `<div style="${hdrFtrStyle}"><span>${options.words.brand} · ${options.words.report} · ${PRODUCT_VERSION_LABEL}</span><span>${options.safeName}</span></div>`;
+    const footerTemplate =
+      `<div style="${hdrFtrStyle}"><span>${options.words.confidential} · ${PRODUCT_VERSION_LABEL} · ${options.words.generated} ${genDate}</span>` +
+      `<span>${options.words.page} <span class="pageNumber"></span> / <span class="totalPages"></span>${options.locale === 'en' ? '' : ' 页'}</span></div>`;
+    const pdfData = await reportWindow.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+      displayHeaderFooter: true,
+      headerTemplate,
+      footerTemplate,
+      margins: { top: 0.65, bottom: 0.6, left: 0.5, right: 0.5 },
+    });
+    return { pdfData, safeHtml: controlled.safeHtml };
+  } finally {
+    if (reportWindow && !reportWindow.isDestroyed()) reportWindow.destroy();
+  }
+}
+
 export function registerSystemHandlers(ctx: IpcContext): void {
   type ReportAccessRoot = { rootKey: string; bindingKey: string };
   type CodedError = Error & { errorCode?: string };
@@ -428,7 +518,6 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     ctx.requireAuth();
     const locale = reportLang(html, lang); const words = reportText(locale);
     const validatedRegistration = validateReportRegistration(registration, taskCode);
-    let reportWindow: BrowserWindow | null = null;
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -437,44 +526,14 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         filters: [{ name: 'PDF', extensions: ['pdf'] }],
       });
       if (canceled || !filePath) return { canceled: true };
-      // 使用隐藏 BrowserWindow 渲染 HTML 并导出 PDF
-      reportWindow = new BrowserWindow({
-        show: false,
-        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
-      });
-      const safeHtml = sanitizeReportHtml(html);
-      const controlledHtml = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'; frame-src \'none\';">' + safeHtml;
-      reportWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      reportWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-      const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(controlledHtml);
-      await reportWindow.loadURL(dataUrl);
-      // S3 报告精装：统一页眉（公司/报告名）+ 页脚（保密标识 · 日期 · 页码 X/Y），对外门面一致。
-      const genDate = new Date().toLocaleDateString(locale === 'en' ? 'en-CA' : 'zh-CN');
-      const hdrFtrStyle = 'font-size:8px;width:100%;padding:0 14mm;color:#9aa3b2;display:flex;justify-content:space-between;align-items:center;';
-      const headerTemplate =
-        `<div style="${hdrFtrStyle}"><span>${words.brand} · ${words.report} · ${PRODUCT_VERSION_LABEL}</span><span>${safeName}</span></div>`;
-      const footerTemplate =
-        `<div style="${hdrFtrStyle}"><span>${words.confidential} · ${PRODUCT_VERSION_LABEL} · ${words.generated} ${genDate}</span>` +
-        `<span>${words.page} <span class="pageNumber"></span> / <span class="totalPages"></span>${locale === 'en' ? '' : ' 页'}</span></div>`;
-      const pdfData = await reportWindow.webContents.printToPDF({
-        printBackground: true,
-        pageSize: 'A4',
-        displayHeaderFooter: true,
-        headerTemplate,
-        footerTemplate,
-        // Electron 自定义 margins 的数值单位是英寸，不是毫米。
-        // 顶/底边距需为页眉页脚留空间，左右保持约 12.7 mm 的安全区。
-        margins: { top: 0.65, bottom: 0.6, left: 0.5, right: 0.5 },
-      });
-      fs.writeFileSync(filePath, pdfData);
+      const rendered = await renderReportPdf(html, { safeName, locale, words });
+      fs.writeFileSync(filePath, rendered.pdfData);
       const user = ctx.currentUser();
-      const reportId = reportRegistryService.register(safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
+      const reportId = reportRegistryService.register(rendered.safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
       return { ok: true, filePath, reportId };
     } catch (e: any) {
       log.error(`[report:exportPdf]: ${(e as Error).message}`);
       return { ok: false, errorCode: 'REPORT_EXPORT_PDF_FAILED', messageCode: 'REPORT_EXPORT_PDF_FAILED', error: words.pdfFail };
-    } finally {
-      if (reportWindow && !reportWindow.isDestroyed()) reportWindow.destroy();
     }
   });
 

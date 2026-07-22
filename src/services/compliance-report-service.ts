@@ -139,14 +139,14 @@ export class ComplianceReportService {
       <h1>${esc(title)}</h1>
       <p>${L('周期', 'Period')}: <span class="num">${esc(stats.period.from)}</span> ${L('至', 'to')} <span class="num">${esc(stats.period.to)}</span></p>
       <h2>${L('外发与脱敏', 'Outbound and desensitization')}</h2>
-      <table><tr><th>${L('外发次数', 'Outbound calls')}</th><th>${L('脱敏执行次数', 'Desensitization runs')}</th><th>${L('脱敏执行率', 'Desensitization rate')}</th><th>${L('C 类拦截字段数', 'Class-C fields blocked')}</th></tr>
-      <tr><td class="num">${stats.outbound.total}</td><td class="num">${stats.outbound.desensApplied}</td><td class="num">${pct}</td><td class="num">${stats.outbound.cBlockedFields}</td></tr></table>
-      <h2>${L('外发 Provider 分布', 'Provider distribution')}</h2><table><tr><th>${L('Provider 类型', 'Provider type')}</th><th>${L('次数', 'Count')}</th></tr>${providerRows}</table>
-      <h2>${L('恢复审计', 'Restore audit')}</h2><table><tr><th>${L('恢复操作次数', 'Restore operations')}</th><th>${L('涉及字段数', 'Fields involved')}</th></tr>
-      <tr><td class="num">${stats.restore.operations}</td><td class="num">${stats.restore.fields}</td></tr></table>
-      <h2>${L('高危操作', 'High-risk operations')}</h2><table><tr><th>${L('操作码', 'Operation code')}</th><th>${L('次数', 'Count')}</th></tr>${opRows}</table>
-      <h2>${L('金丝雀状态', 'Canary status')}</h2><table><tr><th>${L('机制状态', 'Mechanism')}</th><th>${L('种子规模', 'Seed count')}</th><th>${L('检出统计', 'Detection statistics')}</th></tr>
-      <tr><td>${stats.canary.mechanism === 'active' ? L('启用', 'Active') : L('未启用', 'Inactive')}</td><td class="num">${stats.canary.seedCount}</td><td>${stats.canary.detections === null ? L('机制启用（无检出统计）', 'Active (no detection statistics)') : stats.canary.detections}</td></tr></table>
+      <table><thead><tr><th>${L('外发次数', 'Outbound calls')}</th><th>${L('脱敏执行次数', 'Desensitization runs')}</th><th>${L('脱敏执行率', 'Desensitization rate')}</th><th>${L('C 类拦截字段数', 'Class-C fields blocked')}</th></tr></thead>
+      <tbody><tr><td class="num">${stats.outbound.total}</td><td class="num">${stats.outbound.desensApplied}</td><td class="num">${pct}</td><td class="num">${stats.outbound.cBlockedFields}</td></tr></tbody></table>
+      <h2>${L('外发 Provider 分布', 'Provider distribution')}</h2><table><thead><tr><th>${L('Provider 类型', 'Provider type')}</th><th>${L('次数', 'Count')}</th></tr></thead><tbody>${providerRows}</tbody></table>
+      <h2>${L('恢复审计', 'Restore audit')}</h2><table><thead><tr><th>${L('恢复操作次数', 'Restore operations')}</th><th>${L('涉及字段数', 'Fields involved')}</th></tr></thead>
+      <tbody><tr><td class="num">${stats.restore.operations}</td><td class="num">${stats.restore.fields}</td></tr></tbody></table>
+      <h2>${L('高危操作', 'High-risk operations')}</h2><table><thead><tr><th>${L('操作码', 'Operation code')}</th><th>${L('次数', 'Count')}</th></tr></thead><tbody>${opRows}</tbody></table>
+      <h2>${L('金丝雀状态', 'Canary status')}</h2><table><thead><tr><th>${L('机制状态', 'Mechanism')}</th><th>${L('种子规模', 'Seed count')}</th><th>${L('检出统计', 'Detection statistics')}</th></tr></thead>
+      <tbody><tr><td>${stats.canary.mechanism === 'active' ? L('启用', 'Active') : L('未启用', 'Inactive')}</td><td class="num">${stats.canary.seedCount}</td><td>${stats.canary.detections === null ? L('机制启用（无检出统计）', 'Active (no detection statistics)') : stats.canary.detections}</td></tr></tbody></table>
       <p class="note">${L('本报告由系统审计数据自动生成，供内部保密合规使用。', 'This report is generated from system audit data for internal confidentiality and compliance use.')}</p>
       </body></html>`;
   }

@@ -4225,6 +4225,7 @@ app.whenReady().then(async () => {
         const conf = await histSvc64.confirmWindows(det.windows.map(w => w.window_id), 'ml_pool', { operatorName: 'tester' });
         assert(!!conf.warning, '无产品标签 → 应返回 warning');
         assert(/标签/.test(conf.warning), 'warning 文案提示标签缺失');
+        assertEq(conf.warning_item && conf.warning_item.tpl, conf.warning, '无标签 warning 应同步返回可翻译模板且保持旧字段兼容');
       });
 
       await t('S64-4 P2-01：无模型工艺 predict 走公式回退——source=formula、trust_score=null、SHAP 无假归因', async () => {
@@ -5887,6 +5888,7 @@ app.whenReady().then(async () => {
       await t('S87-3 applyAction→finishSession：记录动作并生成评分报告', async () => {
         const action = await trainingSvc87.applyAction(session87.sessionId, { [fc87]: 90 });
         assertEq(action.action.overrides[fc87], 90, '动作应记录 override');
+        assert(Array.isArray(action.action.result.ruleConsequences), '动作必须持久化真实规则后果，供设备/工艺后果复盘');
         const done = trainingSvc87.finishSession(session87.sessionId);
         assert(done.score.total >= 0 && done.score.total <= 100, '总分应在 0-100');
         assertEq(done.report.action_count, 1, '报告应记录动作数');
@@ -9599,6 +9601,7 @@ app.whenReady().then(async () => {
         assertEq(sumA.hit_rate.samples, 2, '2 样本');
         assertEq(sumA.hit_rate.rate, null, 'samples<3 → rate=null');
         assertEq(sumA.hit_rate.ci_k_hint, null, 'rate=null 时 ci_k_hint=null');
+        assertEq(sumA.hit_rate.ci_k_hint_item, null, 'rate=null 时结构化 ci_k_hint_item=null');
         // 场景二：4 样本 2 命中 → rate=0.5<0.8 → 建议调大
         const projB = scaleSvcT2.createProject({ name: 'SMT2 low ' + stampT2 });
         createdProjT2.push(projB.id);
@@ -9611,6 +9614,8 @@ app.whenReady().then(async () => {
         assertEq(sumB.hit_rate.hits, 2, '2 命中');
         assertEq(sumB.hit_rate.rate, 0.5, 'rate=0.5');
         assert(/调大/.test(sumB.hit_rate.ci_k_hint || ''), 'ci_k_hint 应含「调大」建议');
+        assertEq(sumB.hit_rate.ci_k_hint_item && sumB.hit_rate.ci_k_hint_item.tpl, 'CI 名义覆盖≥80% 而实测命中率仅 {rate}%，区间偏窄，建议调大 scaleup_ci_k', 'ci_k_hint 应同步返回稳定 i18n 模板');
+        assertEq(sumB.hit_rate.ci_k_hint_item && sumB.hit_rate.ci_k_hint_item.params.rate, '50.0', 'ci_k_hint i18n 参数应与中文 fallback 一致');
       });
 
       await t('SMT2-5 getActualCandidates：只返回目标键交集；to 级未绑定 → 抛错', () => {
@@ -12186,11 +12191,25 @@ app.whenReady().then(async () => {
       const rule = read('src/services/rule-engine-service.ts');
       const econ = read('src/renderer/pages/page-economics-center.js');
       const scaleupPage = read('src/renderer/pages/page-scaleup-center.js');
+      const mlPage = read('src/renderer/pages/page-ml-monitor.js');
+      const gatewayPage = read('src/renderer/pages/page-data-gateway.js');
+      const scaleupService = read('src/services/scaleup-service.ts');
+      const historianService = read('src/services/historian-import-service.ts');
       const carbon = read('src/services/carbon-accounting-service.ts');
+      const en = read('src/renderer/locales/en.js');
       assert(expr.includes('describeExprAstEn') && expr.includes('description_en:'), '表达式规则缺英文人语描述');
       assert(rule.includes('rule_description_en:') && econ.includes('v.rule_description_en'), 'What-if 未透传/消费英文表达式约束');
       assert(scaleupPage.includes('f.note_en ? f.note_en : f.note'), '放大风险列表未消费英文表达式约束说明');
       assert(carbon.includes('warning_items') && /createWarnCollector\(warnings, warningItems\)/.test(carbon), '碳排核算降级提示未结构化双写');
+      assert(scaleupService.includes('ci_k_hint_item') && /gwSvcMsg\(hr\.ci_k_hint_item/.test(scaleupPage), 'CI 命中率建议仍以中文成品串直接上屏');
+      assert(historianService.includes('warning_item') && /gwSvcMsg\(r\.data\.warning_item/.test(gatewayPage), '历史样本无标签警告仍以中文成品串直接上屏');
+      assert(/scope:\s*evidence\.applicability\s*\?\s*t\(/.test(scaleupPage) && /scope:\s*diagEvidence\.applicability\s*\?\s*t\(/.test(mlPage), '证据适用范围仍绕过 i18n 渲染边界');
+      for (const key of [
+        'CI 名义覆盖≥80% 而实测命中率仅 {rate}%，区间偏窄，建议调大 scaleup_ci_k',
+        '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。',
+        '仅适用于本次放大 run 的预测、工况点、物理极值与图谱设计包络的风险筛查；不构成设备设计校核或放行结论。',
+        '仅适用于当前所选症状、因果边与最多四跳路径的相对排序；不可替代根因确认。',
+      ]) assert(en.includes(`'${key}':`), `en.js 缺服务外显消息翻译：${key}`);
     });
 
     await t('V59-UX02-5 危险按钮、许可证、图谱标签和局部滚动样式不回潮', async () => {
@@ -12210,11 +12229,12 @@ app.whenReady().then(async () => {
       const scaleup = read('src/renderer/pages/page-scaleup-center.js');
       const scaleupIpc = read('src/main/ipc/scaleup.ts');
       const dashboardIpc = read('src/main/ipc/dashboard.ts');
+      const attentionQuery = read('src/services/attention-query-service.ts');
       const attention = read('src/renderer/pages/page-attention-center.js');
       const graph = read('src/renderer/pages/page-process-graph.js');
       assert(scaleupIpc.includes("scaleup:getDeletionDisposition") && scaleup.includes('scaleupLifecycleAction'), '放大项目生命周期菜单未按事实证据选择删除/归档');
-      assert(/filtered\.slice\(offset, offset \+ limit\)/.test(dashboardIpc) && attention.includes('_attnFilter.pageSize'), '分析发现汇聚未形成服务端分页闭环');
-      assert(graph.includes('_PG_DICT_DRAWER_MAX_WIDTH') && graph.includes('min-width:900px'), '字典抽屉仍为单一窄固定宽度');
+      assert(/LIMIT \? OFFSET \?/.test(attentionQuery) && dashboardIpc.includes('queryAttentionOutstanding') && attention.includes('_attnFilter.pageSize'), '分析发现汇聚未形成数据库分页闭环');
+      assert(graph.includes('_PG_DICT_NAV_WIDTH') && graph.includes('_PG_DICT_VIEWPORT_GUTTER') && graph.includes('min-width:900px'), '字典抽屉未扣除导航与画布保留宽度');
       assert(scaleup.includes('_scaleupFamilyPageSize') && scaleup.includes('scaleup.familyNext'), '推演族速览缺分页状态或操作');
     });
 
@@ -12244,9 +12264,11 @@ app.whenReady().then(async () => {
     await t('V59-SAFE-2 登录恢复与沙箱落点不得绕过页面门卫', async () => {
       const src = read('src/renderer/app.js');
       assert(!/currentPage\s*=\s*lastPage/.test(src), '禁止登录恢复直接赋 currentPage=lastPage');
-      assert(/ADMIN_PAGES\.indexOf\(lastPage\)\s*===\s*-1/.test(src), '敏感页必须从恢复候选中排除');
-      assert(/restoreTarget\s*=\s*inSandbox\s*\?\s*'page-task-center'/.test(src), '沙箱启动必须固定安全落点');
+      assert(src.includes('window.gwSafePageRestore.resolve'), '登录恢复必须复用可故障注入的 fail-closed 解析器');
+      assert(src.includes("ADMIN_PAGES.indexOf(pageId) === -1") && src.includes("pageId !== 'page-training-center'"), '敏感页和非沙箱培训页必须从恢复候选中排除');
       assert(/page\s*!==\s*'page-training-center'\s*\|\|\s*!!window\._sandboxActive/.test(src), '培训中心左侧入口必须仅沙箱可见');
+      assert(src.includes("'page-recycle-bin', 'page-training-center'"), '操作员在沙箱中必须能看到培训入口');
+      assert(src.includes("pageId === 'page-training-center' && !window._sandboxActive"), '生产模式直达培训页必须 fail-closed');
     });
 
     await t('V59-SAFE-3 正式模型链路与共享主题基础设施在位', async () => {

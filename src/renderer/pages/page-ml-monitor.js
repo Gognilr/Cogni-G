@@ -4791,7 +4791,7 @@ function _renderDiagResult(data) {
   var html = '';
   var diagEvidence = data.evidence || {};
   html += '<div class="data-panel" style="padding:8px 10px;margin-bottom:10px;color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
-    escapeHtml(t('证据等级：{level}；样本：{n}。适用范围：{scope}。仅供人工排查排序，不可替代根因结论。', { level: diagEvidence.evidence_level || 'insufficient', n: diagEvidence.sample_count == null ? 0 : diagEvidence.sample_count, scope: diagEvidence.applicability || t('当前症状与因果路径') })) + '</div>';
+    escapeHtml(t('证据等级：{level}；样本：{n}。适用范围：{scope}。仅供人工排查排序，不可替代根因结论。', { level: diagEvidence.evidence_level || 'insufficient', n: diagEvidence.sample_count == null ? 0 : diagEvidence.sample_count, scope: diagEvidence.applicability ? t(String(diagEvidence.applicability)) : t('当前症状与因果路径') })) + '</div>';
 
   // ── 根因排序卡 ──────────────────────────────────────────────────────────
   if (!data.paths_found || !data.roots || !data.roots.length) {

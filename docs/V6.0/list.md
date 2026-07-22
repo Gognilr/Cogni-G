@@ -1,0 +1,196 @@
+# V6.0 · 生产级落地改造（CogniPlant Production-Grade）— 任务清单（唯一状态源）
+
+> 立项：2026-07-22（老板批准四份 V6.0 方案 + 可行性报告全部修订 + 跃迁建议书 A–G 全章节）
+> 图例：✅ 完成 | 🔄 进行中 | ⬜ 待开始 | ⏸ 暂缓 ｜ 模型标注：🔴=Fable 5 亲做/评审 ｜ ⚠=Opus 4.8 及以上 ｜ 无标=Sonnet 4.6 可承接
+> **本文件是 V6.0 唯一任务状态源**（Rule 11）：领到即占位（⬜→🔄），完工即更新（🔄→✅）并在文末追加完成记录。
+> 基线起点：tsc 零错误，测试 852/0/17，迁移 head **v41**（本清单迁移编号以此为准；**实施前必须重读 `VERSIONED_MIGRATIONS` 实际 head，若已变化整体顺延**）。
+> 完工门：每任务过 `npm run verify` 全绿；每 Wave 过对应 TC 验收组（见《生产级验收测试用例》）后才允许开下一 Wave。
+> 串行纪律（继承 V5.3/5.4）：`test/run-tests.js` 尾部 + `db-migrations.ts` VERSIONED_MIGRATIONS 同一时间只允许一条线改；新迁移必须在 LATEST_PACK_ARTIFACTS 登记 {drop, check}。
+
+## 规格来源（开工前按需精读，本清单只做分解与状态）
+
+| 文档 | 作用 |
+|---|---|
+| [工智策_CogniPlant_生产级落地改造方案_V6.0.md](工智策_CogniPlant_生产级落地改造方案_V6.0.md) | 总体架构与二十五章方案 |
+| [工智策_CogniPlant_开发任务清单_V6.0.md](工智策_CogniPlant_开发任务清单_V6.0.md) | 工作流 A–Q 原始任务定义（本清单的任务编号与其对应） |
+| [工智策_CogniPlant_数据库改造清单_V6.0.md](工智策_CogniPlant_数据库改造清单_V6.0.md) | 全部 DDL 规格（⚠ 其 v42–v54 编号已被本清单迁移阶梯取代，DDL 内容仍为权威） |
+| [工智策_CogniPlant_生产级验收测试用例_V6.0.md](工智策_CogniPlant_生产级验收测试用例_V6.0.md) | TC-* 验收组（各 Wave 阻断门） |
+| [V6.0方案可行性分析报告.md](V6.0方案可行性分析报告.md) | 五条修订裁定（已全部并入本清单） |
+| [V6.0技术跃迁建议书.md](V6.0技术跃迁建议书.md) | §A–G 全部已批准跃迁项的实现思路（本清单 T-* 任务的规格源） |
+| [试点数据需求清单.md](试点数据需求清单.md) + [交接模板包/](交接模板包/) | 现场落地工具（G7 的模板基线） |
+
+## 全局裁定（开发中不得违反，违反即返工）
+
+1. **开发环境永远不进真实数据**（永久制度）：真实数据只存在于现场隔离部署机；开发/测试/验收全部使用数据工厂产物。合成数据只能证"软件可靠"，不得宣称"模型/系统已验证"（工程账 ≠ 证据账）。
+2. **迁移纪律**：每 Wave 合包一个迁移（下表阶梯），独立事务；legacy 基线冻结；`PRAGMA foreign_key_check` 前后执行。
+3. **表达式红线**：`conversion_formulas.expression` 及一切新表达式求值必须复用 V5.3 表达式 AST 安全解析器（函数白名单），禁止新建求值路径。
+4. **血缘粒度**：时序数据血缘记到 `import_batch × field_code` 聚合级；仅人工修正值、化验值、经济输入值记逐值级。
+5. **不建平行真相源**：禁 `industrial_variables`/`industrial_units`；元数据只在 `field_dictionary`；注册生命周期只在 `ml_model_registry.status`。
+6. **CLAUDE.md 永久规则 #15（经济三层边界）/#16（三层披露）/#17（计量学数字）** 对本战线全部任务生效。
+7. **UI 归三模式**（跃迁书 §E7）：流水线 / 就绪度清单 / 例外队列，不得自造第四种工作流交互；UX 五公约（Rule 14）照常。
+8. **ML 契约**：B3 改造 TaskContextBuilder 不得破坏 predict 六层包契约（feature 键=真实 field_code、What-if 嵌套覆盖）。
+
+## 迁移阶梯（8 包，替代 DB 清单原 v42–v54 编号）
+
+| 迁移 | 内容 | 所属 |
+|---|---|---|
+| v42 | Q 解耦：`model_training_candidates`/`model_training_runs` 建表 + 迁移训练收据（逐行核对哈希/版本/工艺码）+ 重建 `ml_model_registry`（`training_job_id`→`training_run_evidence_id`）| Wave 0 |
+| v43 | Q 删表：16 张专属表及索引/外键（预检：备份 + 除已迁移证据外全空断言，非零行中止）| Wave 0 |
+| v44 | A 运行模式：`system_runtime_profiles`（唯一 active 部分索引）| Wave 0 |
+| v45 | Wave 1 合包：`field_dictionary` 9 列扩展 + `data_lineage_records`/`data_transformations`/`data_usage_links` + `data_quality_assessments`/`data_quality_events` | Wave 1 |
+| v46 | Wave 2 合包：`production_batches`/`material_lots`/`batch_material_links`/`batch_process_windows` + `analysis_tasks` 4 列 + `batch_lineage_events.batch_id` 关联列 + `golden_batches.production_batch_id` + `reconciliation_models`/`reconciliation_runs` + 工厂日历表 | Wave 2 |
+| v47 | Wave 3 合包：`conversion_formulas` + `economic_calculation_runs`/`economic_calculation_lines` + `batch_economic_results` | Wave 3 |
+| v48 | Wave 4 合包：`model_qualifications`/`model_validation_runs`/`model_deployment_history` + `production_evidence_snapshots` + 配置变更集表 | Wave 4 |
+| v49 | Wave 5 合包：`prediction_observations` + `recommendation_effectiveness` + 案例沉淀扩展列 | Wave 5 |
+
+> `batch_equipment_runs`/`batch_lab_results`/`batch_product_outputs`/`batch_energy_consumption` 维持 Deferred（DB 清单 §5.5–5.8），真实文件证明现有值表不够用前不建。
+
+---
+
+# Wave 0 · 边界收口 + 快赢（预估 14–17 人天）
+
+**目标**：退役非核心中心、清工业在线残留、运行模式就位、菜单重构一次到位、两项快赢落地。
+**验收组**：TC-RUNTIME-001/003/004、TC-SAFE-001/003/004/005（TC-RUNTIME-002 已裁定挪至 Wave 1）。
+
+| # | 状态 | 任务 | 负责 | 依赖 |
+|---|------|------|------|------|
+| Q1 🔴 | ⬜ | **v42 解耦迁移**：建通用训练候选/训练证据两表；迁移 `experiment_training_jobs` 中被 `ml_model_registry` 引用的收据（逐行核对 dataset_sha256/model_version/process_code）；重建 `ml_model_registry` 改 `training_run_evidence_id`（保留全部 UNIQUE 约束与每工艺唯一 active 部分索引）；前后 `PRAGMA foreign_key_check`=0。**Fable 出迁移设计并评审产物**，实现可交主力模型 | 🔴 Fable 设计/评审 + 主力实现 | 无 |
+| Q2 | ⬜ | **scaleup 解耦**：删 `scaleup-service.ts:680` 对 `experiment_records` 的 COUNT 查询（改任务上下文/放大基线口径）；`referential-integrity-service.ts` 摘除全部 experiment/doe 关系声明 | Sonnet | Q1 |
+| Q3 | ⬜ | **代码退役**：DOE/HAZOP/MOC/实验四中心的菜单、路由、页面、IPC（doe.ts/hazop.ts/moc.ts/experiment.ts）、preload 命名空间、许可证功能键、专属种子、报告入口、驾驶舱卡片；只摘 `hazop.edit/moc.edit/doe.edit/experiment.edit/experiment.train` 五个 Capability；SOP 留在案例复盘；en.js 退役词条清理。覆盖启动注册/Dashboard/Demo 服务/实体访问/运行清单/系统搜索/报告/迁移必备表检查（TC-SAFE-003 全清单） | 主力 + Sonnet 分文件 | Q1、Q2 |
+| Q4 | ⬜ | **v43 删表迁移**：16 张表按依赖序删除；预检（对象清单+行数+备份）；升级测试四路径（新库全量/ v41 升级/中途失败回滚/备份恢复）＝TC-SAFE-005 | 主力 + 🔴 Fable 评审 | Q3 |
+| Q5 | ⬜ | **测试清账**：run-tests.js 中 DOE/HAZOP/MOC/实验/训练相关测试段摘除或改写至通用训练证据口径；852 基线重整并记录新基线；待测试追踪表清理 | 主力 | Q3、Q4 |
+| Q6 | ⬜ | **单机离线守卫**：源码/依赖扫描脚本（禁工业系统网络客户端/在线 Adapter/订阅回写；白名单=用户配置的大模型 + 本机 ML）进 `npm run verify`（TC-RUNTIME-004/TC-SAFE-001 自动化） | Sonnet | 无（可先行） |
+| A1 | ⬜ | **v44 运行模式**：Runtime Mode Service（DEMO/DEVELOPMENT/PRODUCTION）+ PRODUCTION 禁 demo seed/禁测试模型激活/禁降级出正式建议（ASSUMED 拦截推迟到 Wave 1 B1 落地时接线） | 主力 | Q4 |
+| A2 | ⬜ | **顶部常驻状态条**：28px 细条全页面（模式徽标实色/琥珀斜纹双编码 + ML 服务状态 + 活动账套名）；A-02 落地形态 | Sonnet | A1 |
+| E4a | ⬜ | **侧栏信息架构重构**（跃迁书 §E4，与 Q3 同一次侧栏手术）：16→13 项 5 组、显示名去"中心"后缀（page id/路由/data-feature 键不动，纯 i18n 层）、菜单序=数据流、"反馈结果"→"反馈与验证"、"ML 服务监控"→"模型治理"、沙盘培训模式感知收敛 | Sonnet | Q3 同步、A1 |
+| QW1 | ⬜ | **快赢·哈希链审计**（跃迁书 §D3）：审计日志改仅追加哈希链（每条含前条哈希）+ 链校验命令 | 主力 | 无（可先行） |
+| QW2 | ⬜ | **快赢·formatQuantity**（§G1，规则 #17）：按 `precision_abs` 定有效位数的统一格式化工具 + design-lint 新规则（新代码禁硬编码 toFixed） | Sonnet | 无（可先行） |
+
+# Wave 1 · 可信数据底座 + 数据工厂（预估 22–27 人天）
+
+**目标**：每个数字知道自己是什么、从哪来、可不可信；数据工厂成为全战线测试基线。
+**验收组**：TC-DATA-001/002/004、TC-SEM-001/002/003/005、TC-DQ-001/002/003、TC-RUNTIME-002（自 Wave 0 挪入）。
+
+| # | 状态 | 任务 | 负责 | 依赖 |
+|---|------|------|------|------|
+| DF1 🔴 | ⬜ | **数据工厂·机理层**：图谱驱动生成器——输入任意图谱组态+机理关联式绑定，输出**标准离线文件**（DCS 样式 CSV + 交接模板包格式 xlsx + 化验/价格文件），从导入门喂入做全链黑盒测试；每批次带已知真值清单（端到端强断言用）。**禁写死针状焦拓扑** | 🔴 Fable 架构 + ⚠ 实现 | 无（**与 Wave 0 并行开跑**） |
+| DF2 ⚠ | ⬜ | **数据工厂·缺陷注入层**：病理清单逐项实现（传感器卡死/漂移、化验时滞抖动、批号断链与一对多、时钟偏差、导出断段、人工补录整数化、原料切换突变、非典型工况）+ 每病理对应一条质量门/例外队列测试断言 | ⚠ | DF1 |
+| DF3 | ⬜ | **数据工厂·版本化**：数据集版本号 + SHA-256 固定；各 Wave 验收数据集登记；拓扑变异测试工装（加减设备/改循环/换周期结构 → 全流程跑通断言，"任意合法组态跑通"=系统完善的定义） | Sonnet | DF1 |
+| V45 | ⬜ | **v45 合包迁移**：字典 9 列 + 血缘 3 表 + 质量 2 表（DDL=DB 清单 §4.1/§6/§7，含 FILE/MANUAL 来源 CHECK 约束） | 主力 | 无 |
+| B1 | ⬜ | **四正交维度贯穿**：IndustrialDataPoint 类型 + value_kind/acquisition_source/verification_status/quality_grade 落库与展示；PRODUCTION 下 ASSUMED/BLOCKED 拦截接线（补 A1 留口，TC-RUNTIME-002 在此验收） | 主力 | V45、A1 |
+| B3 ⚠ | ⬜ | **TaskContextBuilder 强制带来源**：六层包字段携带来源/性质/核验/等级/变换历史；生产模式缺源 Blocked、研发模式标 Unknown；**ML 六层包契约不得破**（全局裁定 8） | ⚠ | B1 |
+| C1 | ⬜ | **data-provenance-service**：recordOrigin/recordTransformation/recordConsumption/traceBack/traceForward；粒度按全局裁定 4 | 主力 | V45 |
+| C2 | ⬜ | **统一证据抽屉组件 + 血缘抽屉**（E7 组件首件）：点任意数据→右抽屉→原始来源/变换/时间/操作人/被谁消费；任务编辑器/决策/经济三处接入 | Sonnet | C1 |
+| D1 | ⬜ | **变量语义管理**：字典编辑器扩展（variable_type/variable_role/可操纵/ML 准入/经济准入/normal_range/max_step_change）；图谱节点指标编辑器只读摘要（不复制元数据）；MV 角色是 Wave 4 优化门前提 | Sonnet | V45 |
+| E1 🔴 | ⬜ | **量纲内核**：industrial-quantity-service（复用 units/unit_conversions/field_type_dimensions，禁平行表）+ **TS branded Quantity 类型**（跃迁书 §A1，编译期量纲安全）+ property-based 测试（fast-check：往返恒等/路径无关/跨量纲必抛） | 🔴 Fable 类型设计 + ⚠ 实现 | 无 |
+| E2 | ⬜ | **经济量纲门 + 删归零**：`t×元/t` 类合法、`℃×元/kWh` 类阻断；在既有 `draft_incomplete`/正式快照门基础上把"该行按 0"升级为 `ECON_CALC_BLOCKED` + 缺失字段/修复建议清单（E-03 是收紧不是重建，见可行性报告） | 主力 | E1 |
+| H1 ⚠ | ⬜ | **data-quality-gate-service**：完整性/时间一致/范围/变化率/仪表质量码/校准/单位/物料平衡八维 + **确定性探测器**（§D2：flatline/量化分辨率/MAD 突跳/缺失模式）→ 评级 A–D；用 DF2 病理数据逐项断言 | ⚠ | V45、DF2 |
+| H2 | ⬜ | **训练准入 + 质量看板**：A 放行/B 专家批准留痕/C 禁正式训练/D 全禁；看板（完整率/异常点/失效仪表/缺失化验/批次等级分布） | Sonnet | H1 |
+| G5c | ⬜ | **三层披露组件**（规则 #16）：L1 结论行 / L2 六格证据卡 / L3 抽屉的通用组件，先在决策中心一处落地立样板 | Sonnet | C2 |
+
+# Wave 2 · 离线批次事实链（预估 22–26 人天）
+
+**目标**：文件拖进来→例外处理→批次确认→一键建任务；原料—过程—产品可按批次复核。
+**验收组**：TC-BATCH-001/002/003、TC-TIME-001/002、TC-BAL-001/002/003、TC-PERF-003。
+
+| # | 状态 | 任务 | 负责 | 依赖 |
+|---|------|------|------|------|
+| G1 | ⬜ | **文件适配器统一**：parseLocalFile/validateSchema/mapFields/extractTimeRange/getImportedQuality 五签名收口 CSV/Excel/JSON 三适配器；一切导入走 `historian_import_batches` 回执（SHA-256/导入人/范围/行数/状态）；来源声明字段（source_declared_by/at）收取 | 主力 | 无 |
+| G2t | ⬜ | **工厂时间语义**（跃迁书 §G2）：工厂日历（生产日边界/班次/检修期）配置 + `operation_cycles` 升格为时间坐标系（周期相对时间轴）；对齐一律以生产日/周期时间为坐标 | ⚠ | v46 |
+| G2 | ⬜ | **LIMS 化验文件适配器**：样品号/采样时间/检测时间/审核状态/方法号保留 | 主力 | G1 |
+| G3 | ⬜ | **MES/ERP 导出适配器**：原料批次/采购价/产量/结算价四类文件 | 主力 | G1 |
+| G4 ⚠ | ⬜ | **batch-alignment-service**：过程时间窗×原料批×化验时滞×产品批对齐；输出带置信度的批次组装建议；歧义进例外队列（TC-TIME-002 拒绝强行匹配） | ⚠ | G2t、F1 |
+| G5p | ⬜ | **导入流水线 UI**（跃迁书 §E6）：`文件→识别→映射→质量检查→稳态/对齐→批次就绪`传送带 + 例外队列（承接 H1 输出，一队两用）+ 模板指纹自动识别（复用 V5-8 映射模板与 `historian_unmapped_rows` 补跑机制）；七 Tab 降专家工具 | 主力 + Sonnet | G1–G3、H1 |
+| G7 | ⬜ | **交接模板系统内生成**（G-06）：从 field_dictionary 动态生成 10 张模板 xlsx（以 docs/V6.0/交接模板包 v1 为基线）+ 表头签名识别零映射导入 | Sonnet | G1 |
+| F1 | ⬜ | **v46 合包迁移**：批次最小集 4 表 + analysis_tasks 4 列 + 既有对象归宿列 + 协调 2 表 + 工厂日历表（DDL=DB 清单 §5.1–5.4/§8 + 本清单裁定） | 主力 | 无 |
+| F2 ⚠ | ⬜ | **batch-lineage-service + 批次组装台**：对齐建议→批次卡（原料批+工艺窗+化验+产量+置信度）→确认成批；质量等级自动评（H1） | ⚠ | F1、G4 |
+| F3 | ⬜ | **任务绑定批次 + 一键建任务**：PRODUCTION 强制绑批次（TC-BATCH-002）；选批次→六层上下文自动生成（TC-BATCH-003）；任务数据编辑器转"核对+例外修正"角色（自动灌入值带来源徽标/等级，人工改动强制 MANUAL+核验+审计） | 主力 | F2、B3 |
+| F4 | ⬜ | **既有批次对象归宿**（可行性报告风险 5 裁定）：`batch_lineage_events` 补 batch_id 关联新主线作事件流水；`golden_batches` 绑 production_batch_id；两者不废弃、不双写 | Sonnet | F1 |
+| I1 🔴⚠ | ⬜ | **数据协调四件套**（跃迁书 §A2）：WLS 矩阵协调（Σ 从 precision_abs 构造）+ χ² 总体检验 + 测点级 Measurement Test/序贯剔除 + GUM 不确定度传播；Python 引擎（numpy，走 ml_server 新 engine）；**Fable 出数学规格并验算例** | 🔴 数学规格 + ⚠ 实现 | F1、E1 |
+| I2 | ⬜ | **装置平衡配置 + 训练前检查**：输入/输出/库存/损耗/允许偏差按装置配置；超限批次不得入 A 级训练池 | Sonnet | I1 |
+| A3s ⚠ | ⬜ | **稳态检测升级**（跃迁书 §A3）：detectSteadyWindows 内换 Cao–Rhinehart R 统计量（免调参）+ PELT 工况分段（供 Wave 4 Mondrian 分组）；表结构不动、stats_json 带方法标识；随导入自动跑、候选窗进例外队列 | ⚠ | 无 |
+| D1p ⚠ | ⬜ | **Parquet + DuckDB 时序底座**（跃迁书 §D1）：导入同步落 Parquet（按 import_batch 分文件、文件名含 SHA-256）；DuckDB 只读 attach 做聚合分析；uPlot + M4 降采样时序渲染 | ⚠ | G1 |
+| E5a | ⬜ | **图谱·数据叠加层**（跃迁书 §E5.3）：批次叠加（节点显实测均值、按偏离黄金批次/质量等级着色）+ 物料平衡 Sankey 叠加（边宽∝流量、边色=协调残差）+ MV/CV/QV 角色徽标 | Sonnet | F2、I1、D1（Wave 1） |
+
+# Wave 3 · 确定性经济闭环（预估 8–10 人天）
+
+**目标**：任意金额可反查数量、单价、单位、公式、来源；三账不混。
+**验收组**：TC-ECON-001/002/003/004。
+
+| # | 状态 | 任务 | 负责 | 依赖 |
+|---|------|------|------|------|
+| J1 | ⬜ | **v47 合包迁移**：conversion_formulas + 经济运行/明细/批次结果表（DDL=DB 清单 §4.3/§9） | 主力 | F1 |
+| J2 | ⬜ | **三账分离 + 批次核算（瘦身版）**：ACTUAL/ESTIMATED/SCENARIO 强制标记、UI 与库双区分；批次实际核算按**规则 #15 最小科目**（主原料成本+主要能耗+主产品收入，边际贡献可复算+缺项显式声明即验收，不追八项全算） | 主力 | J1、E2 |
+| J3 | ⬜ | **经济追溯 + 转换公式注册**：每行成本可下钻（数量血缘/单价来源/公式/账套快照 SHA-256）；conversion_formulas 走既有 AST 解析器（全局裁定 3）、生产模式只用 Approved 公式 | 主力 | J1、C1 |
+| J4 | ⬜ | **最高采购价反推**：Break-even Purchase Price + 目标利润率（可重复：TC-ECON-004） | Sonnet | J2 |
+| J5 | ⬜ | **经济 golden file 复算测试**（跃迁书 §E3）：快照回放复算一致性自动化 | Sonnet | J2 |
+
+# Wave 4 · 模型资格与正式证据门（预估 22–26 人天）
+
+**目标**：模型会拒绝、建议有证据；未经资格、超域、证据不足只能降级或阻断。
+**验收组**：TC-MODEL-001~006、TC-OOD-001~003、TC-REC-001~003、TC-EVID-001~004、TC-LLM-001~004、TC-AUDIT-001~003。
+
+| # | 状态 | 任务 | 负责 | 依赖 |
+|---|------|------|------|------|
+| K1 | ⬜ | **v48 合包迁移**：资格 3 表 + production_evidence_snapshots + 配置变更集表（DDL=DB 清单 §10/§13 + G3c 设计） | 主力 | 无 |
+| K2 ⚠ | ⬜ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过 | ⚠ | K1 |
+| K3 | ⬜ | **模型门 + 晋级流水线 UI**：approved/active 且 Qualified 才进正式链；模型治理页按 E7 流水线渲染 11 关卡（红门点开见缺失证据、可一键发起验证） | 主力 + Sonnet UI | K2 |
+| K4 ⚠ | ⬜ | **模型卡三联 + Williams 图**（跃迁书 §B5/§B2）：Skill Score（对朴素基线）/ 区间覆盖率校准图（逐工况）/ 误差比工艺允许偏差；Williams 图（杠杆 vs 标准化残差）进模型卡与推理结果页 | ⚠ ml 端 + Sonnet 图 | K2 |
+| L1 ⚠ | ⬜ | **OOD 三级 + AD 三重奏**（跃迁书 §B2）：IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN；SIMCA（已有）+ 杠杆 h>3p/n + kNN 距离三重判据；OUT 阻断正式建议、只出"线下 DOE/小试/专家复核"提示（无实验中心入口，TC-OOD-003） | ⚠ ml 端 | 无 |
+| B1c ⚠ | ⬜ | **CQR + Mondrian 分组校准**（跃迁书 §B1）：分位数模型与 conformal 合并为 CQR；按 A3s 工况分组各自保证覆盖率 | ⚠ ml 端 | A3s |
+| O1 | ⬜ | **LLM 权限收紧**：输出四分类（EXPLANATION/HYPOTHESIS/SUMMARY/REPORT）+ 自造数值检测标记（启发式+不入事实层，脱敏 restore 白名单为底座）+ AI Hypothesis 强制标记 + 未配置/断网/超时不阻断核心闭环复验（TC-LLM-004） | 主力 | 无 |
+| N1 🔴 | ⬜ | **production-evidence-gate-service**：数据等级/模型资格/OOD/规则/安全边界/MV/经济状态七项联判 → Qualified/Conditional/Experimental/Blocked 四态；Blocked 不出建议不可提审批、原因清单化；快照入 production_evidence_snapshots。**Fable 出联判规格**，实现交主力 | 🔴 规格 + 主力实现 | K2、L1、J2、H1、D1（角色） |
+| N2 | ⬜ | **证据链 UI + 管理层视图**：Why-This-Recommendation 六格证据卡（三层披露 L2）+ **分级可见性**（管理层角色只见等级/状态/误差%/覆盖率，无原始工艺值——老板本人是第一个用户）；MV 过滤（优化器返回非 MV 一律过滤，TC-REC-001）+ max_step_change 裁剪记录（TC-REC-003） | Sonnet | N1、G5c |
+| G3c 🔴⚠ | ⬜ | **配置变更集**（跃迁书 §G3）：规则/极值/分级/账套修改走 草稿→diff→影响面预览→版本化生效；极值与分级加双人复核（发起≠批准）；分析快照记录配置版本（与 decision_run_manifests 闭环）。**Fable 出变更集模型设计** | 🔴 设计 + ⚠ 实现 | K1 |
+| C2b ⚠ | ⬜ | **约束 BO + 区间校核**（跃迁书 §C2）：constrained EI 把硬极值/max_step_change/机理式编进采集函数；建议值过机理式区间算术校核后才放行 | ⚠ ml 端 | K2、N1 |
+
+# Wave 5 · 结果回录与价值证明（预估 16–19 人天）
+
+**目标**：预测—建议—系统外执行—回录—复盘全链可运转；试点就绪包交付。证据账保持"待完成"（制度性，非工程缺口）。
+**验收组**：TC-PA-001~003、TC-EFF-001~003、TC-TRAIN-001~003、TC-PILOT-001（工装就绪）。
+
+| # | 状态 | 任务 | 负责 | 依赖 |
+|---|------|------|------|------|
+| M1 | ⬜ | **v49 合包迁移 + prediction-observation-service**：预测绑定模型版本/批次，实际值回录后自动算 error/error_percent、区间覆盖统计 | 主力 | F1 |
+| M2 | ⬜ | **recommendation-effectiveness-service + 反馈与验证页**：Before/Recommended/Approved/Executed/Observed 五值分离（TC-EFF-001）、兑现率、副作用记录（不得只标"成功"）；反馈只进 model_training_candidates 不自动训练（TC-TRAIN-001/002） | 主力 + Sonnet UI | M1 |
+| C4s ⚠ | ⬜ | **相似批次升级**（跃迁书 §C4）：SHAP 重要性加权马氏距离 + DTW 轨迹形状；试点问题一的第一印象 | ⚠ ml 端 | 无 |
+| C3a ⚠ | ⬜ | **收益因果归因**（跃迁书 §C3）：actual_benefit 用配对相似批次对照（协变量平衡度报告），弃"执行后−执行前"朴素差分 | ⚠ | M2、C4s |
+| C1r ⚠ | ⬜ | **风险—收益前沿**（跃迁书 §C1）：CVaR 进优化目标；建议卡展示期望收益+最差 5% 情形；前沿图（E2 专业图） | ⚠ ml 端 + Sonnet 图 | B1c |
+| B3h ⚠ | ⬜ | **分层贝叶斯对照模型**（跃迁书 §B3）：批次随机效应，批间/批内方差分解；与主模型分歧→自动降级 Conditional | ⚠ ml 端 | K2 |
+| G4r | ⬜ | **报告即证据**（跃迁书 §G4）：正式报告尾页自动附证据页（文件 SHA-256 清单/模型版本资格/规则与配置版本/快照哈希）+ 系统内报告验证入口 | 主力 | N1 |
+| G6a | ⬜ | **案例自动沉淀**（跃迁书 §G6 试点期唯一回路）：走完闭环的批次自动生成结构化案例（工况指纹+决策+结果+偏差）入相似检索语料 | 主力 | M2 |
+| P1 🔴 | ⬜ | **试点就绪包**：历史盲测工装（隐藏结果→预测→解锁比对→自动出盲测报告，TC-PILOT-001）+ Offline Shadow 按序导入工装 + **《60 天上线手册》v1**（从第一份 DCS 文件到第一次闭环复盘的逐日剧本，对应就绪度卡与流水线）。**Fable 定手册骨架与盲测报告规格** | 🔴 规格 + 主力实现 | 全 Wave |
+
+# 横切任务（随波次穿插，不单独成 Wave）
+
+| # | 状态 | 任务 | 负责 | 节奏 |
+|---|------|------|------|------|
+| X1 | ⬜ | **渲染层 TS 化**（跃迁书 §E1 B 档先行）：新页面与被 V6.0 触碰的页面用 TS（Vite 编译）；**A 档（+标准 Web Components/Lit）待老板签字修订规则 #3 后升级**——本清单唯一待决策项 | 主力/Sonnet | 随各 Wave |
+| X2 | ⬜ | **性质与蜕变测试**（§E3）：fast-check 用于量纲/换算/协调（随 E1/I1）；ML 管线蜕变测试（单位缩放等比、单调一致，随 Wave 4）；训练环境指纹（requirements lock hash）入模型证据 | 随属主任务 | 随各 Wave |
+| X3 | ⬜ | **状态色 token 化**：Qualified/Conditional/Experimental/Blocked 四态唯一颜色+图形编码（design tokens + design-lint 防回潮） | Sonnet | Wave 4 前落地 |
+| X4 | ⬜ | **KPI 实测**：每 Wave 验收时在数据工厂标准场景实测"完成一次闭环所需分钟数 + 求助次数"，写进验收记录（老板裁定的核心 KPI） | 各 Wave 验收人 | 每 Wave |
+
+---
+
+## 执行顺序
+
+```
+并行开跑：Q1（Fable 设计→主力实现）｜ DF1（Fable 架构→⚠实现）｜ Q6 / QW1 / QW2（先行快赢）
+Wave 0：Q1 → Q2 → Q3(+E4a 同步) → Q4 → Q5 ｜ A1 → A2 ｜ 验收门 TC-RUNTIME/TC-SAFE
+Wave 1：V45 → B1 → B3 ｜ C1 → C2 → G5c ｜ D1 ｜ E1 → E2 ｜ DF2 → H1 → H2 ｜ DF3
+Wave 2：F1 → (G2t、F4) ｜ G1 → G2/G3/G7 → G5p ｜ G4 → F2 → F3 ｜ I1 → I2 ｜ A3s、D1p、E5a 穿插
+Wave 3：J1 → J2 → J3 → J4/J5
+Wave 4：K1 → K2 → K3/K4 ｜ L1、B1c、O1 并行 ｜ N1 → N2 ｜ G3c、C2b
+Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
+```
+
+**改码互斥**：凡动 run-tests.js 尾部或 VERSIONED_MIGRATIONS 的任务（各 Wave 的迁移任务 + 测试段落地）严格串行；只读设计/报告类随时并行。
+**预估总量**：104–125 人天（六 Wave + 横切）。数据工厂（DF1–DF3）最优先——它是所有后续 Wave 的验收基线。
+
+## Definition of Done（每任务）
+
+1. `npm run verify` 全绿；2. 新测试段落地（或登记待测试追踪表）；3. 生产模式异常路径有测试；4. 涉 UI 过 UX 五公约 + 三层披露 + 三模式归属；5. 涉迁移过四路径升级测试；6. i18n 即时翻译；7. 本文件状态更新 + 文末完成记录；8. 涉及"验证/证据"表述的，严守工程账/证据账两本账话术。
+
+## 完成记录
+
+（完工后逐条追加：日期 ｜ 任务号 ｜ 负责模型 ｜ 一句话结果 ｜ 测试基线变化）

@@ -1626,7 +1626,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     return widths.length ? widths.reduce((sum, width) => sum + width, 0) / widths.length : null;
   }
 
-  private computeHitRate(projectId: number): { samples: number; hits: number; rate: number | null; ci_k_hint: string | null } {
+  private computeHitRate(projectId: number): { samples: number; hits: number; rate: number | null; ci_k_hint: string | null; ci_k_hint_item: ServiceMessageItem | null } {
     const db = getDatabase();
     const runs = db.prepare(
       "SELECT predict_json, actual_json FROM scaleup_runs WHERE project_id = ? AND actual_json IS NOT NULL AND actual_json != ''"
@@ -1635,11 +1635,20 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     for (const run of runs) { const one = this.computeRunHitRate(run.predict_json, run.actual_json); samples += one.samples; hits += one.hits; }
     const rate = samples >= 3 ? Math.round((hits / samples) * 10000) / 10000 : null;
     let ci_k_hint: string | null = null;
+    let ci_k_hint_item: ServiceMessageItem | null = null;
     if (rate !== null) {
-      if (rate < 0.8) ci_k_hint = `CI 名义覆盖≥80% 而实测命中率仅 ${(rate * 100).toFixed(1)}%，区间偏窄，建议调大 scaleup_ci_k`;
-      else if (rate > 0.95) ci_k_hint = `实测命中率 ${(rate * 100).toFixed(1)}% 偏高，区间偏保守，可考虑调小 scaleup_ci_k`;
+      const ratePct = (rate * 100).toFixed(1);
+      if (rate < 0.8) {
+        const tpl = 'CI 名义覆盖≥80% 而实测命中率仅 {rate}%，区间偏窄，建议调大 scaleup_ci_k';
+        ci_k_hint_item = { tpl, params: { rate: ratePct } };
+        ci_k_hint = interpolateMessage(tpl, ci_k_hint_item.params);
+      } else if (rate > 0.95) {
+        const tpl = '实测命中率 {rate}% 偏高，区间偏保守，可考虑调小 scaleup_ci_k';
+        ci_k_hint_item = { tpl, params: { rate: ratePct } };
+        ci_k_hint = interpolateMessage(tpl, ci_k_hint_item.params);
+      }
     }
-    return { samples, hits, rate, ci_k_hint };
+    return { samples, hits, rate, ci_k_hint, ci_k_hint_item };
   }
 
   /**

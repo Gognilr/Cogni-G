@@ -2206,7 +2206,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
          'background-image:url(\'data:image/svg+xml,' + wmSvg + '\');' +
          'background-repeat:repeat;background-size:260px 180px"></div>' +
     // 工具栏
-    '<div style="position:sticky;top:0;z-index:10;background:rgba(255,255,255,0.95);' +
+    '<div class="report-toolbar" style="position:sticky;top:0;z-index:10;background:rgba(255,255,255,0.95);' +
          'border-bottom:1px solid var(--color-legacy-e0e0e0);padding:10px 24px;display:flex;align-items:center;gap:10px;' +
          'backdrop-filter:blur(4px);box-shadow:0 1px 4px rgba(0,0,0,0.08)">' +
       '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--color-legacy-333);flex:1;display:inline-flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + t('分析报告 — ') + escapeHtml(task.task_name || '') + '</span>' +

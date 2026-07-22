@@ -25,6 +25,7 @@ import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
 import { batchTraceService } from './batch-trace-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
+import type { ServiceMessageItem } from './service-messages';
 
 // ── 类型 ─────────────────────────────────────────────────────────────────────
 
@@ -1031,7 +1032,7 @@ export class HistorianImportService {
     windowIds: number[],
     mode: 'ml_pool' | 'task',
     extra?: { labels?: Record<number, Record<string, number>>; operatorName?: string; operatorUserId?: number | null }
-  ): Promise<{ confirmed: number; taskIds?: number[]; mlTotal?: number; warning?: string }> {
+  ): Promise<{ confirmed: number; taskIds?: number[]; mlTotal?: number; warning?: string; warning_item?: ServiceMessageItem }> {
     if (!Array.isArray(windowIds) || windowIds.length === 0) throw new Error('未选择任何稳态窗');
     const db = getDatabase();
     const windows = windowIds
@@ -1084,9 +1085,10 @@ export class HistorianImportService {
           db.prepare("UPDATE steady_state_windows SET status = 'confirmed' WHERE window_id = ?").run(w.window_id);
         }
       })();
-      const warning = anyLabel ? undefined
-        : '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
-      return { confirmed: windows.length, mlTotal, warning };
+      const warningTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
+      const warning = anyLabel ? undefined : warningTpl;
+      const warning_item = anyLabel ? undefined : { tpl: warningTpl, params: {} };
+      return { confirmed: windows.length, mlTotal, warning, warning_item };
     }
 
     // mode='task'

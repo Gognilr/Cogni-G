@@ -246,7 +246,7 @@ function _scaleupRenderHitRateCard(hr) {
           '<span class="mono-num" style="font-size:1.8em;font-weight:800;color:' + (rate >= 0.8 ? 'var(--success)' : 'var(--warning)') + '">' + escapeHtml((rate * 100).toFixed(1)) + '%</span>' +
           '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(hr.hits || 0)) + ' / ' + escapeHtml(String(samples)) + '</span>' +
         '</div>' +
-        (hr.ci_k_hint ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(hr.ci_k_hint)) + '</div>' : ''))) +
+        (hr.ci_k_hint ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(window.gwSvcMsg(hr.ci_k_hint_item, String(hr.ci_k_hint))) + '</div>' : ''))) +
   '</div>';
 }
 
@@ -1546,7 +1546,7 @@ window.scaleupRenderRiskResult = function(risk, morrisTop3, th, opts) {
   }).join('');
   var evidence = risk.evidence || {};
   var evidenceHtml = '<div style="margin-top:10px;padding:8px;border-left:3px solid var(--warning);background:var(--surface-hover);font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
-    escapeHtml(t('证据等级：{level}；样本：{n}。适用范围：{scope}。敏感度/风险/机理结果仅供筛查与排序，不可替代试验、设计校核或人工结论。', { level: evidence.evidence_level || 'heuristic', n: evidence.sample_count == null ? 0 : evidence.sample_count, scope: evidence.applicability || t('当前放大推演') })) + '</div>';
+    escapeHtml(t('证据等级：{level}；样本：{n}。适用范围：{scope}。敏感度/风险/机理结果仅供筛查与排序，不可替代试验、设计校核或人工结论。', { level: evidence.evidence_level || 'heuristic', n: evidence.sample_count == null ? 0 : evidence.sample_count, scope: evidence.applicability ? t(String(evidence.applicability)) : t('当前放大推演') })) + '</div>';
 
   // T5：scaleup → DOE 接力（有敏感度数据 + 可管理时才展示）
   var relayFactors = _scaleupRelayFactors(top3, risk);

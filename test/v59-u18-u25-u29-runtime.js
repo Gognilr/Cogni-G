@@ -176,11 +176,26 @@ app.whenReady().then(async () => {
     assert.strictEqual(result.ok, false);
     assert.match(result.thrownError.message, /Anthropic stream error: busy/);
 
-    // U26/U27/U28 static regression: no direct DOM restore; sensitive pages and sandbox landing are guarded.
+    // U26/U27：真实故障注入。沙箱状态未知、状态读取失败、last-page 读取失败均须 fail-closed。
+    const safeRestore = require(path.join(root, 'src', 'renderer', 'pages', 'safe-page-restore.js'));
+    const safeOptions = {
+      fallback: 'page-task-center',
+      getSandboxStatus: async () => ({ ok: true, data: { active: false } }),
+      restoreLastPage: async () => 'page-dashboard',
+      isSafe: page => !['page-settings', 'page-license-center', 'page-training-center'].includes(page),
+    };
+    assert.strictEqual(await safeRestore.resolve(safeOptions), 'page-dashboard');
+    assert.strictEqual(await safeRestore.resolve({ ...safeOptions, getSandboxStatus: async () => { throw new Error('ipc down'); } }), 'page-task-center');
+    assert.strictEqual(await safeRestore.resolve({ ...safeOptions, getSandboxStatus: async () => ({ ok: false }) }), 'page-task-center');
+    assert.strictEqual(await safeRestore.resolve({ ...safeOptions, getSandboxStatus: async () => ({ ok: true, data: { active: true } }) }), 'page-task-center');
+    assert.strictEqual(await safeRestore.resolve({ ...safeOptions, restoreLastPage: async () => { throw new Error('storage down'); } }), 'page-task-center');
+    assert.strictEqual(await safeRestore.resolve({ ...safeOptions, restoreLastPage: async () => 'page-settings' }), 'page-task-center');
+
+    // U28 static regression: operator+sandbox can see training, while normal direct access is guarded.
     const appSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'app.js'), 'utf8');
     assert(!/currentPage\s*=\s*lastPage/.test(appSrc));
-    assert(/ADMIN_PAGES\.indexOf\(lastPage\)\s*===\s*-1/.test(appSrc));
-    assert(/restoreTarget\s*=\s*inSandbox\s*\?\s*'page-task-center'/.test(appSrc));
+    assert(appSrc.includes("'page-recycle-bin', 'page-training-center'"));
+    assert(appSrc.includes("pageId === 'page-training-center' && !window._sandboxActive"));
     assert(/page\s*!==\s*'page-training-center'\s*\|\|\s*!!window\._sandboxActive/.test(appSrc));
 
     console.log('V5.9 U18/U25/U26/U27/U28/U29 runtime regression passed');

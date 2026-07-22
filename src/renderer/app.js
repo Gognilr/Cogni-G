@@ -1264,7 +1264,7 @@ var _adminUnlocked = false;  // 本次会话是否已验证（登出后重置，
 var OPERATOR_VISIBLE_PAGES = [
   'page-dashboard', 'page-task-center', 'page-decision-center', 'page-feedback-center',
   'page-case-review', 'page-economics-center', 'page-task-data-editor', 'page-context-view',
-  'page-recycle-bin'
+  'page-recycle-bin', 'page-training-center'
 ];
 function isOperatorRole() { return !!currentUserInfo && currentUserInfo.role !== 'admin'; }
 function isPageAllowedForCurrentRole(pageId) {
@@ -1394,6 +1394,15 @@ function ensurePageRuntime(pageId) {
 }
 
 function switchPage(pageId) {
+  // 培训页是沙箱专属工作台。菜单显隐只是 UX，直达同样必须 fail-closed。
+  if (pageId === 'page-training-center' && !window._sandboxActive) {
+    showModal(
+      t('沙箱未启用'),
+      '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        escapeHtml(t('沙盘培训仅在沙箱模式中开放，请从系统设置进入沙箱。')) + '</div>',
+      '<button class="btn btn-primary" ' + gwAction('app.closeModal') + '>' + t('我知道了') + '</button>', false);
+    return;
+  }
   // 角色分层闸：操作员直达配置页 → 友好阻断（不导航、不报错）
   if (!isPageAllowedForCurrentRole(pageId)) {
     var nm = (typeof t === 'function' ? t(pageTitles[pageId] || pageId) : (pageTitles[pageId] || pageId));
@@ -2178,15 +2187,17 @@ window.submitAuth = async function() {
     window.startMlTrainingWatch();       // 全局训练进度芯片：捕获已在跑/后续发起的训练
     // U26/U27：恢复页面必须统一经过 switchPage 鉴权；敏感页永不自动恢复，
     // 沙箱启动固定落任务中心，避免克隆的 ui_last_page 绕过管理员二次验证。
-    try {
-      var lastPage = await window._restoreLastPage();
-      var sandboxStatus = await window.api.sandbox.getStatus();
-      var inSandbox = !!(sandboxStatus && sandboxStatus.ok && sandboxStatus.data && sandboxStatus.data.active);
-      var safeLastPage = lastPage && ADMIN_PAGES.indexOf(lastPage) === -1 && isPageAllowedForCurrentRole(lastPage)
-        ? lastPage : 'page-task-center';
-      var restoreTarget = inSandbox ? 'page-task-center' : safeLastPage;
-      if (restoreTarget !== currentPage) switchPage(restoreTarget);
-    } catch (_e) { /* 恢复失败使用默认页 */ }
+    var restoreTarget = await window.gwSafePageRestore.resolve({
+      fallback: 'page-task-center',
+      getSandboxStatus: function() { return window.api.sandbox.getStatus(); },
+      restoreLastPage: function() { return window._restoreLastPage(); },
+      isSafe: function(pageId) {
+        return ADMIN_PAGES.indexOf(pageId) === -1 && pageId !== 'page-training-center' &&
+          isPageAllowedForCurrentRole(pageId);
+      },
+      onError: function(stage, error) { console.warn('[login] 安全页面恢复失败：' + stage, error); }
+    });
+    if (restoreTarget !== currentPage) switchPage(restoreTarget);
     // 登录成功后必须用已登录身份重新渲染首屏。
     // 首屏渲染/状态恢复失败绝不能连累登录本身——此前二者裸调用，任一抛错都会跳到外层
     // catch，而 authOverlay 早已隐藏、runStartupAnimation() 尚未执行 → 用户被永久困在

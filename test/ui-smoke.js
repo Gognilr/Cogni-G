@@ -708,6 +708,35 @@ async function main() {
   await runV52S2DomChecks(win);
   await runV52S1FirstInstallChecks(win);
 
+  // V5.9 U28：在真实 renderer 中验证角色与沙箱的组合显隐，不只做源码正则。
+  currentLabel = 'v59-sandbox-training-visibility';
+  try {
+    const visibility = await win.evaluate(() => {
+      const item = document.querySelector('.nav-item[data-page="page-training-center"]');
+      if (!item) return { error: 'training nav missing' };
+      const originalUser = window.currentUserInfo;
+      const originalSandbox = !!window._sandboxActive;
+      window._sandboxActive = false;
+      window.applyRoleVisibility();
+      const normalHidden = getComputedStyle(item).display === 'none';
+      window.currentUserInfo = { ...(originalUser || {}), role: 'operator' };
+      window._sandboxActive = true;
+      window.applyRoleVisibility();
+      const operatorSandboxVisible = getComputedStyle(item).display !== 'none' &&
+        window.isPageAllowedForCurrentRole('page-training-center');
+      window.currentUserInfo = originalUser;
+      window._sandboxActive = originalSandbox;
+      window.applyRoleVisibility();
+      return { normalHidden, operatorSandboxVisible };
+    });
+    if (visibility.error || !visibility.normalHidden || !visibility.operatorSandboxVisible) {
+      throw new Error(JSON.stringify(visibility));
+    }
+    logOk('V5.9 U28 正常模式隐藏、操作员沙箱模式显示培训入口');
+  } catch (e) {
+    await fail(win, 'v59-training-visibility', `培训入口角色/沙箱组合错误：${String(e.message || e)}`);
+  }
+
   // ── 中文遍历 ──
   await sweep(win, 'zh');
 

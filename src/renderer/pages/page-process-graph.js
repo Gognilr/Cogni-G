@@ -4307,12 +4307,17 @@ var _pgEquipClassList = [];  // P0-A1：设备类目列表缓存
 // H4：字段经济系数缓存（C 级商业机密，永不出境，仅本地展示用）
 var _pgDictEconomicsMap = {};  // field_code → { value, currency, note }
 var _PG_DICT_DRAWER_MAX_WIDTH = 1080;
+var _PG_DICT_DRAWER_MIN_WIDTH = 600;
+var _PG_DICT_NAV_WIDTH = 224;
 var _PG_DICT_DRAWER_MIN_CANVAS_WIDTH = 500;
+var _PG_DICT_VIEWPORT_GUTTER = 32;
 
 function _pgDictDrawerWidth() {
-  // 留出左侧导航、图谱画布和详情栏的最小可操作空间；宽屏再扩展到字段表所需的上限。
+  // drawer 为 fixed 元素，需显式扣除导航、画布最小可操作区和视口余量。
+  // 1366px 下约 610px 并让字段表内部滚动；1920px 下可扩展至 1080px。
   var viewport = Math.max(0, window.innerWidth || 0);
-  return Math.max(680, Math.min(_PG_DICT_DRAWER_MAX_WIDTH, viewport - _PG_DICT_DRAWER_MIN_CANVAS_WIDTH));
+  var available = viewport - _PG_DICT_NAV_WIDTH - _PG_DICT_DRAWER_MIN_CANVAS_WIDTH - _PG_DICT_VIEWPORT_GUTTER;
+  return Math.max(_PG_DICT_DRAWER_MIN_WIDTH, Math.min(_PG_DICT_DRAWER_MAX_WIDTH, available));
 }
 
 // ── 开关 ────────────────────────────────────────────────────────────────────

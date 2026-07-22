@@ -73,6 +73,30 @@ function _trainingYieldConsequencesHtml(result) {
     }).join('') + '</tbody></table></div>';
 }
 
+function _trainingRuleConsequencesHtml(result) {
+  var rows = result && result.ruleCheck && Array.isArray(result.ruleCheck.violations)
+    ? result.ruleCheck.violations.map(function(v) {
+        return {
+          fieldCode: v.field_code, level: v.violation_level, description: v.rule_description,
+          descriptionEn: v.rule_description_en, actualValue: v.actual_value, limitValue: v.limit_value
+        };
+      })
+    : (result && Array.isArray(result.ruleConsequences) ? result.ruleConsequences : []);
+  if (!rows.length) {
+    return '<div class="text-xs text-gray-500">' + escapeHtml(t('未触发设备或工艺约束后果')) + '</div>';
+  }
+  return '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr>' +
+    '<th>' + escapeHtml(t('设备/工艺字段')) + '</th><th>' + escapeHtml(t('后果等级')) + '</th>' +
+    '<th>' + escapeHtml(t('约束后果')) + '</th><th style="text-align:right">' + escapeHtml(t('推演值 / 限值')) + '</th>' +
+    '</tr></thead><tbody>' + rows.map(function(row) {
+      var description = window.getLang && window.getLang() === 'en' && row.descriptionEn ? row.descriptionEn : row.description;
+      return '<tr><td>' + escapeHtml(fieldText(row.fieldCode, { unit: false })) + '</td>' +
+        '<td><span class="gw-tag ' + (row.level === 'HARD_VIOLATION' ? 'tag-danger' : 'tag-warning') + '">' + escapeHtml(t(row.level === 'HARD_VIOLATION' ? '硬约束违规' : '软约束警告')) + '</span></td>' +
+        '<td>' + escapeHtml(description || '-') + '</td>' +
+        '<td class="mono-num" style="text-align:right">' + _trainingFmt(row.actualValue, 3) + ' / ' + _trainingFmt(row.limitValue, 3) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
 function _trainingRenderLocked() {
   return '<div class="page-container flex-col h-full" style="gap:12px">' +
     '<div class="gw-card" style="padding:18px">' +
@@ -178,6 +202,8 @@ function _trainingRenderSession() {
       _trainingMetricCard('训练域状态', r && r.oodFlag ? escapeHtml(t('外推')) : escapeHtml(t('域内')), 'OOD 检查') +
     '</div>' +
     _trainingYieldConsequencesHtml(r) +
+    '<div style="font-weight:700;margin:12px 0 8px">' + escapeHtml(t('设备与工艺约束后果')) + '</div>' +
+    _trainingRuleConsequencesHtml(r) +
   '</div>';
 
   if (warnings.length) {
