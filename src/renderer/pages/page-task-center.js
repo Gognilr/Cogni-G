@@ -615,7 +615,7 @@ window.viewTaskDetail = async function(taskId) {
           (kaRes.vulnerable_fields.length > 0
             ? '<div style="padding:7px 10px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(11px * var(--font-scale))">' +
               '<span style="font-weight:600;color:var(--danger);display:inline-flex;align-items:center;gap:4px">' + icon('alert',{color:'var(--danger)'}) + window.t('唯一可识别字段：') + '</span>' +
-              kaRes.vulnerable_fields.map(escapeHtml).join('、') +
+              kaRes.vulnerable_fields.map(function(fc) { return fieldText(fc, { unit: false }); }).map(escapeHtml).join('、') +
               '</div>'
             : '') +
           '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:6px">' + window.t('k ≥ 5 为推荐达标。该指标基于脱敏映射表自动计算。') + '</div>' +
@@ -1860,17 +1860,36 @@ window.cancelOfflineExport = async function(taskId) {
 };
 
 // ── 分析报告 ────────────────────────────────────────────────────────────────
+var _taskReportExportBusy = false;
+
 window.openTaskReport = async function(taskId) {
   // #12：查看报告即清未读
   try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
   // 显示加载提示
   showToast(t('正在生成报告…'), 'info');
   try {
-    var task = await window.api.task.getById(taskId);
+    await ensureFieldMeta();
+    var _reportData = await Promise.all([
+      window.api.task.getById(taskId),
+      window.api.task.getDetail(taskId),
+      window.api.recommendation.listByTask(taskId),
+      window.api.recommendation.getFeedbacks(taskId),
+      (window.api.ml && window.api.ml.getPrediction ? window.api.ml.getPrediction(taskId).catch(function(){ return null; }) : Promise.resolve(null)),
+      (window.api.audit && window.api.audit.computeKAnonymity ? window.api.audit.computeKAnonymity(taskId).catch(function(){ return null; }) : Promise.resolve(null)),
+      (window.api.audit && window.api.audit.listDecisionSnapshots ? window.api.audit.listDecisionSnapshots(taskId).catch(function(){ return []; }) : Promise.resolve([])),
+      (window.api.audit && window.api.audit.listAuditLogsByTask ? window.api.audit.listAuditLogsByTask(taskId).catch(function(){ return []; }) : Promise.resolve([]))
+    ]);
+    var task = _reportData[0];
     if (!task) { showToast(t('任务不存在'), 'error'); return; }
-    var detail = await window.api.task.getDetail(taskId);
-    var recs = await window.api.recommendation.listByTask(taskId);
-    var feedbacks = await window.api.recommendation.getFeedbacks(taskId);
+    var detail = _reportData[1] || {};
+    var recs = _reportData[2] || [];
+    var feedbacks = _reportData[3] || [];
+    var reportEvidence = {
+      ml: _reportData[4],
+      kAnonymity: _reportData[5],
+      snapshots: Array.isArray(_reportData[6]) ? _reportData[6] : [],
+      auditLogs: Array.isArray(_reportData[7]) ? _reportData[7] : []
+    };
     var wmSetting = await window.api.setting.get('watermark_text');
     var wmDateFmt  = await window.api.setting.get('watermark_date_format');
     var operatorName = currentOperatorName || '—';
@@ -1895,7 +1914,7 @@ window.openTaskReport = async function(taskId) {
     overlay.id = 'taskReportOverlay';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:white;overflow-y:auto;font-family:Microsoft YaHei,sans-serif';
     // 构建报告内容 HTML
-    overlay.innerHTML = _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today);
+    overlay.innerHTML = _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today, reportEvidence);
     document.body.appendChild(overlay);
   } catch (e) {
     showToast(t('报告生成失败：') + (e.message || ''), 'error');
@@ -1912,59 +1931,214 @@ window.printTaskReport = function() {
 };
 
 window.exportReportPdf = async function(taskCode) {
+  if (_taskReportExportBusy) return;
   var overlay = document.getElementById('taskReportOverlay');
   if (!overlay) return;
   // 提取报告内容区的纯 HTML（不含工具栏和遮罩）
   var contentDiv = overlay.querySelector('.report-content-wrap');
   var html = _buildPrintableHtml(contentDiv ? contentDiv.innerHTML : overlay.innerHTML, taskCode);
   var btn = document.getElementById('reportPdfBtn');
+  var otherBtn = document.getElementById('reportDocBtn');
+  _taskReportExportBusy = true;
   if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
+  if (otherBtn) otherBtn.disabled = true;
   try {
     var res = await window.api.report.exportPdf(html, taskCode);
     if (res && res.ok) {
       showToast(t('PDF 已保存至：') + res.filePath, 'success');
+    } else if (res && res.canceled) {
+      showToast(t('已取消导出'), 'info');
     } else if (res && !res.canceled) {
       showToast(t('PDF 导出失败：') + (res.error || ''), 'error');
     }
   } catch (e) { showToast(t('PDF 导出失败：') + (e.message || ''), 'error'); }
-  finally { if (btn) { btn.disabled = false; btn.innerHTML = icon('file',{size:13}) + ' ' + t('导出 PDF'); } }
+  finally {
+    _taskReportExportBusy = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = icon('file',{size:13}) + ' ' + t('导出 PDF'); }
+    if (otherBtn) otherBtn.disabled = false;
+  }
 };
 
 window.exportReportDoc = async function(taskCode) {
+  if (_taskReportExportBusy) return;
   var overlay = document.getElementById('taskReportOverlay');
   if (!overlay) return;
   var contentDiv = overlay.querySelector('.report-content-wrap');
   var html = _buildPrintableHtml(contentDiv ? contentDiv.innerHTML : overlay.innerHTML, taskCode);
   var btn = document.getElementById('reportDocBtn');
+  var otherBtn = document.getElementById('reportPdfBtn');
+  _taskReportExportBusy = true;
   if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
+  if (otherBtn) otherBtn.disabled = true;
   try {
     var res = await window.api.report.exportDoc(html, taskCode);
     if (res && res.ok) {
       showToast(t('Word 文档已保存至：') + res.filePath, 'success');
+    } else if (res && res.canceled) {
+      showToast(t('已取消导出'), 'info');
     } else if (res && !res.canceled) {
       showToast(t('Word 导出失败：') + (res.error || ''), 'error');
     }
   } catch (e) { showToast(t('Word 导出失败：') + (e.message || ''), 'error'); }
-  finally { if (btn) { btn.disabled = false; btn.innerHTML = icon('edit',{size:13}) + ' ' + t('导出 Word'); } }
+  finally {
+    _taskReportExportBusy = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = icon('edit',{size:13}) + ' ' + t('导出 Word'); }
+    if (otherBtn) otherBtn.disabled = false;
+  }
 };
 
 function _buildPrintableHtml(bodyHtml, taskCode) {
   return '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<title>' + t('分析报告 — ') + escapeHtml(taskCode || '') + '</title>' +
     '<style>' +
-      'body{font-family:"Microsoft YaHei","微软雅黑",SimSun,sans-serif;font-size:12pt;line-height:1.7;margin:0;padding:20px;color:var(--color-legacy-1a1a1a);}' +
-      'h1{font-size:18pt;margin:0 0 8px}h2{font-size:14pt;margin:20px 0 8px;border-bottom:1px solid var(--color-legacy-ccc);padding-bottom:4px}' +
+      '@page{size:A4;}' +
+      ':root{--font-scale:1;--color-legacy-1a1a1a:black;--color-legacy-27ae60:seagreen;--color-legacy-333:black;' +
+        '--color-legacy-3498db:royalblue;--color-legacy-666:dimgray;--color-legacy-888:gray;--color-legacy-8b5cf6:rebeccapurple;' +
+        '--color-legacy-999:gray;--color-legacy-ccc:silver;--color-legacy-ddd:gainsboro;--color-legacy-e0e0e0:gainsboro;' +
+        '--color-legacy-f5f5f5:whitesmoke;--color-legacy-f8f8f8:whitesmoke;--color-legacy-f9f9f9:whitesmoke;--text-muted:gray;}' +
+      '*{box-sizing:border-box;}html,body{width:100%;max-width:100%;}' +
+      'body{font-family:"Microsoft YaHei","微软雅黑",SimSun,sans-serif;font-size:10.5pt;line-height:1.55;margin:0;padding:0;color:black;background:white;overflow:visible;}' +
+      'h1{font-size:18pt;margin:0 0 8px}h2{font-size:14pt;margin:20px 0 8px;border-bottom:1px solid silver;padding-bottom:4px;break-after:avoid-page;page-break-after:avoid;}' +
       'h3{font-size:12pt;margin:12px 0 6px}' +
-      'table{border-collapse:collapse;width:100%;margin:8px 0;font-size:11pt;}' +
-      'td,th{border:1px solid var(--color-legacy-ccc);padding:5px 8px;}th{background:var(--color-legacy-f5f5f5);font-weight:600;}' +
-      '.rec-card{border:1px solid var(--color-legacy-ccc);border-radius:4px;padding:10px;margin:8px 0;}' +
+      'table{border-collapse:collapse;width:100%;max-width:100%;table-layout:fixed;margin:8px 0;font-size:9.5pt;}' +
+      'thead{display:table-header-group;}tfoot{display:table-footer-group;}tr,.rec-card,.report-block{break-inside:avoid;page-break-inside:avoid;}' +
+      'td,th{border:1px solid silver;padding:5px 7px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;}th{background:whitesmoke;font-weight:600;}' +
+      '.rec-card{border:1px solid silver;border-radius:4px;padding:10px;margin:8px 0;}' +
       '.tag{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10pt;}' +
-      '.meta-row{color:var(--color-legacy-555);font-size:10pt;margin-bottom:4px;}' +
+      '.meta-row{color:dimgray;font-size:9.5pt;margin-bottom:4px;overflow-wrap:anywhere;}' +
+      '.report-content-wrap{max-width:none!important;margin:0!important;padding:0!important;}' +
+      '.report-scroll{overflow:visible!important;max-width:100%;}' +
     '</style>' +
     '</head><body>' + bodyHtml + '</body></html>';
 }
 
-function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today) {
+function _reportText(value) {
+  return value === null || value === undefined || value === '' ? '—' : String(value);
+}
+
+function _reportFieldText(code, fallbackName) {
+  var raw = String(code || '');
+  var name = fallbackName || (raw ? fieldText(raw, { unit: false }) : '');
+  if (!raw) return name || '—';
+  return name && name !== raw ? name + ' (' + raw + ')' : raw;
+}
+
+function _reportTable(title, columns, rows) {
+  if (!rows || !rows.length) return '';
+  return '<div class="report-block"><h3>' + escapeHtml(title) + '</h3>' +
+    '<div class="report-scroll"><table><thead><tr>' + columns.map(function(col) {
+      return '<th>' + escapeHtml(col.label) + '</th>';
+    }).join('') + '</tr></thead><tbody>' + rows.map(function(row) {
+      return '<tr>' + columns.map(function(col) {
+        return '<td>' + escapeHtml(_reportText(col.value(row))) + '</td>';
+      }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div></div>';
+}
+
+function _buildReportDataHtml(detail) {
+  detail = detail || {};
+  var materials = detail.raw_materials || [];
+  var units = detail.process_units || [];
+  var stages = detail.process_stages || [];
+  var materialNames = {}, unitNames = {}, stageNames = {};
+  materials.forEach(function(row) { materialNames[row.id] = row.material_type_name || row.material_type_code; });
+  units.forEach(function(row) { unitNames[row.id] = row.unit_name || row.unit_code; });
+  stages.forEach(function(row) { stageNames[row.id] = row.stage_name || row.stage_code; });
+
+  var rawHtml = _reportTable(t('原料条件'), [
+    { label: t('原料'), value: function(r) { return materialNames[r.task_raw_material_id] || '—'; } },
+    { label: t('字段名称'), value: function(r) { return _reportFieldText(r.field_code, r.field_name); } },
+    { label: t('数值'), value: function(r) { return r.value_number != null ? r.value_number : r.value_text; } },
+    { label: t('单位'), value: function(r) { return r.unit; } }
+  ], detail.raw_material_metrics || []);
+
+  var processHtml = _reportTable(t('工艺参数'), [
+    { label: t('工艺段'), value: function(r) { return stageNames[r.task_process_stage_id] || '—'; } },
+    { label: t('操作单元'), value: function(r) { return unitNames[r.task_process_unit_id] || '—'; } },
+    { label: t('字段名称'), value: function(r) { return _reportFieldText(r.field_code, r.field_name); } },
+    { label: t('设定值'), value: function(r) { return r.setpoint_value; } },
+    { label: t('实际值'), value: function(r) { return r.actual_value; } },
+    { label: t('单位'), value: function(r) { return r.unit; } }
+  ], detail.process_metric_values || []);
+
+  var stageHtml = _reportTable(t('中间产出'), [
+    { label: t('工艺段'), value: function(r) { return stageNames[r.task_process_stage_id] || '—'; } },
+    { label: t('字段名称'), value: function(r) { return _reportFieldText(r.result_code, r.result_name); } },
+    { label: t('当前值'), value: function(r) { return r.current_value_number != null ? r.current_value_number : r.current_value_text; } },
+    { label: t('目标值'), value: function(r) { return r.target_value_number != null ? r.target_value_number : r.target_value_text; } },
+    { label: t('单位'), value: function(r) { return r.unit; } }
+  ], detail.stage_result_values || []);
+
+  var productHtml = _reportTable(t('产品质量'), [
+    { label: t('字段名称'), value: function(r) { return _reportFieldText(r.field_code, r.field_name); } },
+    { label: t('当前值'), value: function(r) { return r.current_value_number != null ? r.current_value_number : r.current_value_text; } },
+    { label: t('目标值'), value: function(r) { return r.target_value_number != null ? r.target_value_number : r.target_value_text; } },
+    { label: t('实际值'), value: function(r) { return r.actual_value_number != null ? r.actual_value_number : r.actual_value_text; } },
+    { label: t('单位'), value: function(r) { return r.unit; } }
+  ], detail.product_result_values || []);
+
+  return rawHtml + processHtml + stageHtml + productHtml ||
+    '<div class="meta-row">' + escapeHtml(t('暂无任务数据')) + '</div>';
+}
+
+function _buildReportEvidenceHtml(evidence) {
+  evidence = evidence || {};
+  var html = '';
+  var ml = evidence.ml;
+  if (ml) {
+    var parsed = {};
+    try { parsed = JSON.parse(ml.prediction_json || '{}') || {}; } catch (_e) { parsed = {}; }
+    var predictions = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.predictions) ? parsed.predictions : Object.keys(parsed.predictions || {}).map(function(code) {
+      var item = parsed.predictions[code];
+      return typeof item === 'object' ? Object.assign({ field_code: code }, item) : { field_code: code, predicted_value: item };
+    }));
+    var predictionHtml = _reportTable(t('ML 预测结果'), [
+      { label: t('字段名称'), value: function(r) { return _reportFieldText(r.field_code || r.target); } },
+      { label: t('预测值'), value: function(r) { return r.predicted_value != null ? r.predicted_value : r.value; } },
+      { label: t('当前值'), value: function(r) { return r.current_value; } },
+      { label: t('置信区间'), value: function(r) {
+        var low = r.confidence_interval_low != null ? r.confidence_interval_low : r.q10;
+        var high = r.confidence_interval_high != null ? r.confidence_interval_high : r.q90;
+        return low != null || high != null ? '[' + _reportText(low) + ', ' + _reportText(high) + ']' : '—';
+      } }
+    ], predictions);
+    html += predictionHtml || '<div class="meta-row">' + escapeHtml(t('该任务暂无 ML 预测结果')) + '</div>';
+  } else {
+    html += '<div class="meta-row">' + escapeHtml(t('该任务暂无 ML 预测结果')) + '</div>';
+  }
+
+  var ka = evidence.kAnonymity;
+  if (ka && ka.total_fields > 0) {
+    var vulnerable = Array.isArray(ka.vulnerable_fields) ? ka.vulnerable_fields : [];
+    html += '<div class="report-block"><h3>' + escapeHtml(t('脱敏隐私度量（k-匿名性）')) + '</h3>' +
+      '<table><tbody><tr><th>' + escapeHtml(t('k 值')) + '</th><td>' + escapeHtml(_reportText(ka.k)) + '</td>' +
+      '<th>' + escapeHtml(t('脱敏字段总数')) + '</th><td>' + escapeHtml(_reportText(ka.total_fields)) + '</td></tr>' +
+      '<tr><th>' + escapeHtml(t('唯一可识别字段')) + '</th><td colspan="3">' + escapeHtml(vulnerable.length ? vulnerable.map(function(code) { return _reportFieldText(code); }).join('、') : t('无')) + '</td></tr></tbody></table></div>';
+  }
+
+  var snapshots = evidence.snapshots || [];
+  if (snapshots.length) {
+    html += _reportTable(t('分析快照版本'), [
+      { label: t('生成时间'), value: function(r) { return r.created_at; } },
+      { label: t('脱敏版本'), value: function(r) { return r.desens_version; } },
+      { label: t('提示词模板'), value: function(r) { return (r.prompt_template_code || '—') + (r.prompt_version_no != null ? ' v' + r.prompt_version_no : ''); } },
+      { label: t('规则版本'), value: function(r) { return r.rule_version; } },
+      { label: t('ML 模型版本'), value: function(r) { return r.ml_model_version; } }
+    ], snapshots);
+  }
+
+  var auditLogs = (evidence.auditLogs || []).slice(0, 20);
+  if (auditLogs.length) {
+    html += _reportTable(t('关键审计摘要'), [
+      { label: t('操作时间'), value: function(r) { return r.created_at; } },
+      { label: t('审计动作'), value: function(r) { return r.action_code; } },
+      { label: t('操作人'), value: function(r) { return r.operator_name; } }
+    ], auditLogs);
+  }
+  return html;
+}
+
+function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, today, evidence) {
   var typeLabel = t(taskTypeLabels[task.task_type] || task.task_type);  // 复用权威 taskTypeLabels（单一事实来源）
   var confLabel = t({'core':'核心','sensitive':'敏感','normal':'普通'}[task.task_confidentiality_level || task.confidentiality_level] || t('普通'));
   var statusLabel = t({'archived':'已归档','review_completed':'复盘完成','reviewing':'复盘中','feedback_completed':'反馈完成','awaiting_feedback':'待反馈','decision_finalized':'决策完成'}[task.task_status] || task.task_status);
@@ -2069,12 +2243,18 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
         (task.constraint_summary ? '<tr><th style="background:var(--color-legacy-f5f5f5);border:1px solid var(--color-legacy-ddd);padding:6px 10px;text-align:left">' + t('约束条件') + '</th>' +
           '<td colspan="3" style="border:1px solid var(--color-legacy-ddd);padding:6px 10px">' + escapeHtml(task.constraint_summary) + '</td></tr>' : '') +
       '</table>' +
+      // 任务六层数据（完整报告必须覆盖原料/工艺/中间产出/产品质量）
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-3498db);padding-left:10px;margin:28px 0 10px">' + t('二、任务六层数据') + '</h2>' +
+      _buildReportDataHtml(detail) +
+      // ML、隐私、快照和审计证据
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-8b5cf6);padding-left:10px;margin:28px 0 10px">' + t('三、模型与可追溯证据') + '</h2>' +
+      _buildReportEvidenceHtml(evidence) +
       // 推荐建议
-      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-3498db);padding-left:10px;margin:28px 0 10px">' + t('二、AI 推荐建议') + '</h2>' +
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-3498db);padding-left:10px;margin:28px 0 10px">' + t('四、AI 推荐建议') + '</h2>' +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-legacy-888);margin-bottom:8px">' + t('共 {n} 条推荐', { n: (recs ? recs.length : 0) }) + '</div>' +
       recsHtml +
       // 执行反馈
-      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-27ae60);padding-left:10px;margin:28px 0 10px">' + t('三、执行反馈记录') + '</h2>' +
+      '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-27ae60);padding-left:10px;margin:28px 0 10px">' + t('五、执行反馈记录') + '</h2>' +
       fbHtml +
       // 声明
       '<div style="margin-top:40px;padding:12px 16px;background:var(--color-legacy-f9f9f9);border:1px solid var(--color-legacy-e0e0e0);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--color-legacy-999);text-align:center">' +

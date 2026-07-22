@@ -3,6 +3,8 @@ const log = makeLogger('Svc/service');
 import { settingsRepository } from '../repositories/settings-repository';
 import crypto from 'crypto';
 import os from 'os';
+import { executeHttpAttempt, TransportDiagnostic } from './outbound/http-transport';
+import { buildProviderHeaders, buildProviderRequestBody, isAnthropicNative } from './outbound/provider-protocol';
 
 export type ModelProviderType = 'local' | 'cloud';
 
@@ -41,6 +43,31 @@ export interface ModelProviderConfig {
   finetune_corpus_range?: string;
   /** 微调完成日期 ISO8601 */
   finetune_date?: string;
+}
+
+export type ModelConnectionDiagnosticResult = {
+  success: boolean;
+  message: string;
+  latency_ms: number;
+  diagnostic: TransportDiagnostic;
+  configured_timeout_ms: number;
+  recommended_timeout_ms: number;
+};
+
+export function recommendedProviderTimeoutMs(provider: Pick<ModelProviderConfig, 'provider_type' | 'vendor' | 'model_name'>): number {
+  const model = String(provider.model_name || '').toLowerCase();
+  const vendor = String(provider.vendor || '').toLowerCase();
+  if (/reason|\br1\b|(^|[-_])o[13](?:[-_]|$)/.test(model)) return 300000;
+  if (provider.provider_type === 'local') return 120000;
+  if (vendor === 'anthropic' || vendor === 'deepseek') return 180000;
+  return 90000;
+}
+
+export function normalizeProviderEndpoint(provider: Pick<ModelProviderConfig, 'provider_type' | 'endpoint_url'>): string {
+  const raw = String(provider.endpoint_url || '').trim();
+  if (provider.provider_type !== 'local' || /chat\/completions(?:[/?#]|$)/.test(raw)) return raw;
+  const base = raw.replace(/\/+$/, '');
+  return /\/v\d+$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
 }
 
 export const PRESET_PROVIDERS: Omit<ModelProviderConfig, 'id' | 'api_key' | 'created_at' | 'updated_at'>[] = [
@@ -571,42 +598,18 @@ export class ModelConfigService {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), testTimeoutMs);
 
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (provider.api_key) {
-        if (provider.vendor === 'anthropic') {
-          headers['x-api-key'] = provider.api_key;
-          headers['anthropic-version'] = '2023-06-01';
-        } else if (provider.vendor === 'baidu') {
-          headers['Authorization'] = `Bearer ${provider.api_key}`;
-        } else {
-          headers['Authorization'] = `Bearer ${provider.api_key}`;
-        }
-      }
-
-      let body: string;
-      if (provider.vendor === 'anthropic') {
-        body = JSON.stringify({
-          model: provider.model_name,
-          max_tokens: 10,
-          messages: [{ role: 'user', content: 'ping' }],
-        });
-      } else {
-        body = JSON.stringify({
-          model: provider.model_name,
-          max_tokens: 10,
-          messages: [{ role: 'user', content: 'ping' }],
-          temperature: provider.temperature,
-        });
-      }
+      const headers = buildProviderHeaders(provider);
+      const body = buildProviderRequestBody(provider, {
+        model: provider.model_name,
+        messages: [{ role: 'user', content: 'ping' }],
+        maxTokens: 10,
+        temperature: isAnthropicNative(provider) ? undefined : provider.temperature,
+      });
 
       // #27①：本地模型（Ollama 等）的 endpoint 常配成基址或 /v1（与「服务检测」探活同源），
       // 直接 POST chat 报文会命中非 chat 路径 → HTTP 405。这里把本地 endpoint 规整到 OpenAI
       // 兼容的 chat/completions 路径再发；已含该路径则原样用。云端不受影响。
-      let testUrl = provider.endpoint_url;
-      if (provider.provider_type === 'local' && !/chat\/completions/.test(testUrl)) {
-        const base = testUrl.replace(/\/+$/, '');
-        testUrl = /\/v\d+$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
-      }
+      const testUrl = normalizeProviderEndpoint(provider);
       const response = await fetch(testUrl, {
         method: 'POST',
         headers,
@@ -618,7 +621,7 @@ export class ModelConfigService {
       const latency = Date.now() - startTime;
 
       if (response.ok) {
-        return { success: true, message: `连接成功 (${response.status})`, latency_ms: latency };
+        return { success: true, message: `轻量连接成功 (${response.status})，不代表正式分析负载可用`, latency_ms: latency };
       }
 
       const errText = await response.text().catch(() => '');
@@ -631,6 +634,52 @@ export class ModelConfigService {
       }
       return { success: false, message: `连接失败: ${(err as Error).message}`, latency_ms: latency };
     }
+  }
+
+  /**
+   * 不携带任何任务/业务数据的正式负载诊断。使用流式协议、较长合成提示和 256 token
+   * 输出，以暴露轻量 ping 无法发现的首包、chunk 间隙及整体超时问题。
+   */
+  async diagnoseConnection(id: string): Promise<ModelConnectionDiagnosticResult> {
+    this.ensureInitialized();
+    const provider = this.providers.find(p => p.id === id);
+    if (!provider) throw new Error('供应商不存在');
+    if (!provider.endpoint_url) throw new Error('未配置端点 URL');
+
+    const headers = buildProviderHeaders(provider);
+    const syntheticPrompt = [
+      'This is a synthetic capacity diagnostic. It contains no user or business data.',
+      'Return a JSON object with keys status, checks, and summary.',
+      'For checks, provide exactly 12 short generic connectivity observations.',
+      'Do not use tools and do not mention any confidential information.',
+      'Padding for realistic request framing: ' + 'diagnostic '.repeat(160),
+    ].join('\n');
+    const body = buildProviderRequestBody(provider, {
+      model: provider.model_name,
+      messages: [{ role: 'user', content: syntheticPrompt }],
+      maxTokens: 256,
+      temperature: isAnthropicNative(provider) ? undefined : 0.1,
+      stream: true,
+    });
+    const configuredTimeout = Math.max(10000, provider.timeout_ms || 30000);
+    const result = await executeHttpAttempt(normalizeProviderEndpoint(provider), headers, body, configuredTimeout);
+    const recommended = recommendedProviderTimeoutMs(provider);
+    const timeoutLabel: Record<string, string> = {
+      first_byte: '首响应超时', chunk_gap: '流式分块间隙超时', overall: '整体请求超时',
+    };
+    const message = result.ok
+      ? `真实负载诊断通过；首响应 ${result.diag.ttfbMs ?? '-'}ms，${result.diag.chunkCount} 个分块，总耗时 ${result.diag.durationMs}ms`
+      : result.isTimeout
+        ? `${timeoutLabel[result.diag.timeoutStage || ''] || '请求超时'}；建议超时不少于 ${Math.round(recommended / 1000)} 秒`
+        : `真实负载诊断失败${result.httpStatus ? `（HTTP ${result.httpStatus}）` : ''}：${result.thrownError?.message || '模型未返回有效响应'}`;
+    return {
+      success: result.ok,
+      message,
+      latency_ms: result.diag.durationMs,
+      diagnostic: result.diag,
+      configured_timeout_ms: configuredTimeout,
+      recommended_timeout_ms: recommended,
+    };
   }
 
   /**
@@ -648,9 +697,11 @@ export class ModelConfigService {
     system_prompt_prefix?: string;
   } {
     return {
-      endpoint_url: provider.endpoint_url,
+      endpoint_url: normalizeProviderEndpoint(provider),
       api_key: provider.api_key || undefined,
-      timeout_ms: provider.timeout_ms,
+      // 正式分析负载远大于 10-token ping；已知供应商/推理模型采用安全下限，
+      // 用户配置更长时尊重用户值，避免短默认值导致稳定误超时。
+      timeout_ms: Math.max(provider.timeout_ms || 30000, recommendedProviderTimeoutMs(provider)),
       model_type: `${provider.vendor}:${provider.model_name}`,
       temperature: provider.temperature,
       max_tokens: provider.max_tokens,

@@ -339,6 +339,7 @@ contextBridge.exposeInMainWorld('api', {
     deleteProvider: (id: string) => ipcRenderer.invoke('model:deleteProvider', id),
     setDefaultProvider: (id: string) => ipcRenderer.invoke('model:setDefaultProvider', id),
     testConnection: (id: string) => ipcRenderer.invoke('model:testConnection', id),
+    diagnoseConnection: (id: string) => ipcRenderer.invoke('model:diagnoseConnection', id),
     getActiveConfig: () => ipcRenderer.invoke('model:getActiveConfig'),
     resetProviders: () => ipcRenderer.invoke('model:resetProviders'),
     listConfigs: () => ipcRenderer.invoke('model:listConfigs'),
@@ -509,7 +510,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // B1：分析发现汇聚中心（只读聚合 + 处置态写入；任务派生静态快照，非实时）
   attention: {
-    getOutstanding: () => ipcRenderer.invoke('attention:getOutstanding'),
+    getOutstanding: (params?: { limit?: number; offset?: number; severity?: string; showMuted?: boolean }) => ipcRenderer.invoke('attention:getOutstanding', params),
     setAck: (params: { findingKey: string; state: string; note?: string }) => ipcRenderer.invoke('attention:setAck', params),
   },
   // H4：经济性标注（系数属 C 级商业机密，永不出境，仅本地展示层使用）
@@ -570,6 +571,7 @@ contextBridge.exposeInMainWorld('api', {
     mechanismResetBuiltins: (token?: string) => ipcRenderer.invoke('mechanism:resetBuiltins', token),
     listProjects:  ()                                  => ipcRenderer.invoke('scaleup:listProjects'),
     getProject:    (projectId: number)                 => ipcRenderer.invoke('scaleup:getProject', projectId),
+    getDeletionDisposition: (projectId: number)        => ipcRenderer.invoke('scaleup:getDeletionDisposition', projectId),
     projectSummary: (projectId: number)                => ipcRenderer.invoke('scaleup:projectSummary', projectId),
     getLevelCurrentValues: (projectId: number, fromLevel: string, taskId?: number) => ipcRenderer.invoke('scaleup:getLevelCurrentValues', projectId, fromLevel, taskId),
     listBasisTasks: (projectId: number, fromLevel: string) => ipcRenderer.invoke('scaleup:listBasisTasks', projectId, fromLevel),

@@ -188,6 +188,7 @@ export class RuleEngineService {
         field_code: ev.fields[0] ?? 'expression',
         violation_level: ev.violation_level,
         rule_description: `[表达式约束] ${ev.rule_name}：${ev.description}${snap ? `（实际：${snap}）` : ''}`,
+        rule_description_en: `[Expression constraint] ${ev.rule_name}: ${ev.description_en}${snap ? ` (actual: ${snap.replace(/、/g, ', ')})` : ''}`,
         actual_value: 0,
         limit_value: 0,
       });

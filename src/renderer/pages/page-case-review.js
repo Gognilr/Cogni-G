@@ -543,7 +543,7 @@ function _renderCaseEquipmentLoss(rows) {
     var bv = parseFloat(String(b.dailyLossCny));
     return (isFinite(bv) ? bv : -1) - (isFinite(av) ? av : -1);
   });
-  var html = '<table class="data-table" style="margin-top:4px;font-size:calc(11px * var(--font-scale))"><thead><tr>' +
+  var html = '<div class="table-wrapper" style="margin-top:4px;max-width:100%;overflow-x:auto"><table class="data-table" style="min-width:680px;margin:0;font-size:calc(11px * var(--font-scale))"><thead><tr>' +
     '<th>' + t('设备') + '</th><th>' + t('退化代理') + '</th><th>' + t('估计损失/天') + '</th><th>' + t('依据') + '</th></tr></thead><tbody>';
   list.slice(0, 5).forEach(function(row) {
     var loss = parseFloat(String(row.dailyLossCny));
@@ -552,10 +552,10 @@ function _renderCaseEquipmentLoss(rows) {
       '<td style="font-family:var(--font-mono)">' + escapeHtml(row.node_code || '-') + '</td>' +
       '<td>' + escapeHtml(t(row.degradationKind || '健康偏移')) + '</td>' +
       '<td style="font-family:var(--font-mono)">' + (isFinite(loss) ? escapeHtml(_caseFmtMoney(loss, 'CNY')) : '<span class="text-gray-500">' + t('数据不足') + '</span>') + '</td>' +
-      '<td>' + escapeHtml(basis || '-') + '</td>' +
+      '<td style="min-width:260px;white-space:normal">' + escapeHtml(basis || '-') + '</td>' +
     '</tr>';
   });
-  html += '</tbody></table>' +
+  html += '</tbody></table></div>' +
     '<p style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:6px">' +
       t('本结果为设备退化代理量折算的本地估算，仅供复盘排序。') +
     '</p>';
@@ -593,7 +593,7 @@ function _renderReviewSummary(raw, fallbackText) {
     '</div>';
   }
   if (Array.isArray(s.deviations) && s.deviations.length > 0) {
-    html += '<table class="data-table" style="margin-top:4px;font-size:calc(11px * var(--font-scale))"><thead><tr>' +
+    html += '<div class="table-wrapper" style="margin-top:4px;max-width:100%;overflow-x:auto"><table class="data-table" style="min-width:680px;margin:0;font-size:calc(11px * var(--font-scale))"><thead><tr>' +
       '<th>' + t('推荐编码') + '</th><th>' + t('目标') + '</th><th>' + t('建议范围') + '</th><th>' + t('执行结果') + '</th></tr></thead><tbody>' +
       s.deviations.map(function(d) {
         return '<tr>' +
@@ -603,7 +603,7 @@ function _renderReviewSummary(raw, fallbackText) {
           '<td>' + escapeHtml(String(d.deviation_description || '').substring(0, 80)) + '</td>' +
         '</tr>';
       }).join('') +
-      '</tbody></table>';
+      '</tbody></table></div>';
   }
   return html || '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('（无摘要内容）') + '</p>';
 }

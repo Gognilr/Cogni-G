@@ -304,6 +304,16 @@ function _econWarningsHtml(warnings, items) {
     '</ul></div>';
 }
 
+// V5.9-U24：演示数据写入需要管理员能力；业务空态必须携带来源页，完成后原地刷新。
+function _econDemoActions() {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') return [];
+  return [{
+    label: t('一键载入演示'),
+    onclick: "onboardingOpenFromEmpty('page-economics-center','economics')",
+    variant: 'primary', icon: 'zap'
+  }];
+}
+
 function _econSnapshotsHtml(rows, currency) {
   if (!rows || !rows.length) {
     return gwEmpty({ icon: 'archive', title: t('暂无核算快照'), desc: t('保存快照后可回看当时账套、成本、收入和毛利') });
@@ -333,10 +343,9 @@ async function _econRenderOverview() {
       icon: 'bar-chart-3',
       title: t('暂无可核算任务'),
       reason: t('需要先在任务中心录入任务数据才能进行经济核算'),
-      actions: [
-        { label: t('一键载入演示'), onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
-        { label: t('去任务中心'), onclick: "switchPage('page-task-center')", variant: 'outline' },
-      ]
+      actions: _econDemoActions().concat([
+        { label: t('去任务中心'), onclick: "switchPage('page-task-center')", variant: 'outline' }
+      ])
     });
     return;
   }
@@ -370,9 +379,7 @@ async function _econRenderOverview() {
       icon: 'zap',
       title: t('演示账套未激活，经济核算结果全为 0'),
       reason: t('载入演示数据后系统将自动激活价格账套，毛利数字立即可用'),
-      actions: [
-        { label: t('一键载入演示'), onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' }
-      ]
+      actions: _econDemoActions()
     }) + '</div>';
   }
   if (sceneSummary) {
@@ -1191,9 +1198,11 @@ function _econWhatIfRuleCheckHtml(ruleCheck) {
   if (!ruleCheck || !Array.isArray(ruleCheck.violations) || !ruleCheck.violations.length) return '';
   var rows = ruleCheck.violations.map(function (v) {
     var hard = v.violation_level === 'HARD_VIOLATION';
+    var ruleDescription = window.getLang && window.getLang() === 'en' && v.rule_description_en
+      ? v.rule_description_en : v.rule_description;
     return '<div style="display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
       '<span class="gw-tag ' + (hard ? 'tag-danger' : 'tag-warning') + '">' + escapeHtml(hard ? t('硬约束') : t('软约束警告')) + '</span>' +
-      '<span style="font-size:calc(12px * var(--font-scale));line-height:1.5">' + escapeHtml(String(v.rule_description || '')) + '</span>' +
+      '<span style="font-size:calc(12px * var(--font-scale));line-height:1.5">' + escapeHtml(String(ruleDescription || '')) + '</span>' +
     '</div>';
   }).join('');
   return '<div style="border:1px solid var(--warning);border-radius:6px;padding:12px;background:var(--bg-secondary);margin-top:16px">' +
@@ -1632,9 +1641,7 @@ async function _econRenderBooks() {
       icon: 'chart',
       title: '暂无价格账套',
       reason: '创建账套后可维护原料/产品/能源单价',
-      actions: [
-        { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
-      ].concat(canEdit ? [{ label: '去新建账套', onclick: '_econEditBook(null)', variant: 'outline' }] : []),
+      actions: _econDemoActions().concat(canEdit ? [{ label: '去新建账套', onclick: '_econEditBook(null)', variant: 'outline' }] : []),
     });
   } else {
     left += '<div style="display:flex;flex-direction:column;gap:6px">';
@@ -1893,9 +1900,7 @@ async function _econRenderItems() {
       icon: 'info',
       title: '暂无字段绑定',
       reason: '把工艺字段（消耗量/产出量）绑定到条目，核算引擎据此取量',
-      actions: [
-        { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
-      ].concat(canEdit ? [{ label: '去新增绑定', onclick: '_econEditLink()', variant: 'outline' }] : []),
+      actions: _econDemoActions().concat(canEdit ? [{ label: '去新增绑定', onclick: '_econEditLink()', variant: 'outline' }] : []),
     });
   } else {
     var lrows = '';

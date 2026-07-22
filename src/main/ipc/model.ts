@@ -17,6 +17,8 @@ import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { mqEnqueue, mqGetStatus } from '../model-queue';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
 
 export function registerModelHandlers(ctx: IpcContext): void {
   // F3：审计操作者必须来自主进程会话，绝不采信 renderer 传入姓名。
@@ -132,6 +134,17 @@ export function registerModelHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('model:testConnection', async (_event, id: string) => {
     return modelConfigService.testConnection(id);
+  });
+
+  ipcMain.handle('model:diagnoseConnection', async (_event, id: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const parsed = parseIpcInput(z.string().trim().min(1).max(128), id);
+    if (!parsed.ok) return parsed.result;
+    try {
+      return await modelConfigService.diagnoseConnection(parsed.data);
+    } catch (e) {
+      return ipcErr('DIAGNOSE_FAILED', (e as Error).message);
+    }
   });
 
   ipcMain.handle('model:getActiveConfig', () => {

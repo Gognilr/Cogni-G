@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { getDatabase } from '../main/database';
 import { settingsRepository } from '../repositories/settings-repository';
 import { routingPolicyRepository } from '../repositories/routing-policy-repository';
+import { buildProviderHeaders, buildProviderRequestBody, normalizeProviderResponseText } from './outbound/provider-protocol';
 
 // ─── 内置提取 Prompt ─────────────────────────────────────────────────────────
 
@@ -277,21 +278,26 @@ async function callLlm(model: ModelConfig, text: string): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), model.timeout_ms);
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (model.api_key) headers['Authorization'] = `Bearer ${model.api_key}`;
+  const wireConfig = {
+    endpoint_url: model.endpoint_url,
+    api_key: model.api_key || undefined,
+    vendor: model.provider,
+    model_type: model.model_name,
+  };
+  const headers = buildProviderHeaders(wireConfig);
 
   // 从 endpoint_url 中推断 model_name 参数（OpenAI-compatible）
   const modelName = model.model_name.includes(':')
     ? model.model_name.split(':').slice(1).join(':')
     : model.model_name;
 
-  const body = JSON.stringify({
+  const body = buildProviderRequestBody(wireConfig, {
     model: modelName,
     messages: [
       { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
       { role: 'user', content: text },
     ],
-    max_tokens: model.max_tokens,
+    maxTokens: model.max_tokens,
     temperature: 0.0,
   });
 
@@ -307,7 +313,8 @@ async function callLlm(model: ModelConfig, text: string): Promise<string> {
       const errText = await resp.text().catch(() => '');
       throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 200)}`);
     }
-    const json = await resp.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const responseText = normalizeProviderResponseText(await resp.text());
+    const json = JSON.parse(responseText) as { choices?: Array<{ message?: { content?: string } }> };
     const content = json?.choices?.[0]?.message?.content ?? '';
     return content;
   } finally {

@@ -6,6 +6,7 @@
  */
 import { getDatabase } from '../main/database';
 import { economicCalcService } from './economic-calc-service';
+import { ServiceMessageItem, createWarnCollector } from './service-messages';
 
 export interface CarbonFactor {
   energy_type: string;
@@ -39,6 +40,8 @@ export interface CarbonTaskResult {
   /** GX-11：因缺碳因子或单位不可换算而未计入碳排的能耗行数（>0 即 partial）。 */
   uncounted_lines: number;
   warnings: string[];
+  /** V5.9-U9：渲染层优先消费的结构化提示；warnings 保留用于旧快照兼容。 */
+  warning_items?: ServiceMessageItem[];
 }
 
 function normUnit(u: string): string {
@@ -87,6 +90,8 @@ export class CarbonAccountingService {
     const calc = economicCalcService.calcForTask(tid, bookId);
     const factors = this.factorMap();
     const warnings = [...calc.warnings];
+    const warningItems: ServiceMessageItem[] = [...(calc.warning_items || [])];
+    const warn = createWarnCollector(warnings, warningItems);
     const lines: CarbonLine[] = [];
     let total = 0;
     let uncounted = 0;  // GX-11：缺因子/单位不可换算而按 0 计的能耗行
@@ -95,7 +100,7 @@ export class CarbonAccountingService {
       const factor = factors.get(line.item_code) || factors.get(line.name);
       if (!factor) {
         uncounted++;
-        warnings.push(`能源条目 ${line.name}(${line.item_code}) 未配置碳排因子`);
+        warn('能源条目 {name}({code}) 未配置碳排因子', { name: line.name, code: line.item_code });
         lines.push({
           energy_type: line.item_code,
           name: line.name,
@@ -112,7 +117,9 @@ export class CarbonAccountingService {
       const qty = this.convert(line.qty, line.unit, factor.unit);
       if (qty === null) {
         uncounted++;
-        warnings.push(`能源条目 ${line.name} 单位 ${line.unit} 与碳因子单位 ${factor.unit} 不可换算，碳排按 0 计`);
+        warn('能源条目 {name} 单位 {unit} 与碳因子单位 {factorUnit} 不可换算，碳排按 0 计', {
+          name: line.name, unit: line.unit, factorUnit: factor.unit,
+        });
         lines.push({
           energy_type: factor.energy_type,
           name: line.name,
@@ -143,7 +150,7 @@ export class CarbonAccountingService {
 
     total = this.roundQty(total);
     if (uncounted > 0) {
-      warnings.push(`碳排总量偏低：${uncounted} 个能耗行因缺碳因子或单位不可换算按 0 计，非全口径，请勿作正式碳核算依据`);
+      warn('碳排总量偏低：{count} 个能耗行因缺碳因子或单位不可换算按 0 计，非全口径，请勿作正式碳核算依据', { count: uncounted });
     }
     return {
       taskId: tid,
@@ -155,6 +162,7 @@ export class CarbonAccountingService {
       status: uncounted > 0 ? 'partial' : 'complete',
       uncounted_lines: uncounted,
       warnings,
+      warning_items: warningItems,
     };
   }
 

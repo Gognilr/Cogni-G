@@ -18,7 +18,7 @@ import { licenseService } from '../../services/license-service';
 import { scaleupService } from '../../services/scaleup-service';
 import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { ipcOk, ipcErr } from '../ipc-result';
-import { executePolicy } from '../ipc-policy';
+import { executePolicy, parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 
 export function registerScaleupHandlers(ctx: IpcContext): void {
@@ -129,6 +129,21 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
       return ipcOk(project);
     } catch (e) {
       return ipcErr('GET_FAILED', (e as Error).message);
+    }
+  });
+
+  /** U8：生命周期菜单预览。执行删除/归档时服务层仍会再次核验事实证据。 */
+  ipcMain.handle('scaleup:getDeletionDisposition', (_event, projectId: unknown) => {
+    const licErr = requireScaleupLicense();
+    if (licErr) return licErr;
+    const parsed = parseIpcInput(z.coerce.number().int().positive(), projectId);
+    if (!parsed.ok) return parsed.result;
+    const pid = parsed.data;
+    ctx.assertEntityAccess('project', pid, 'read');
+    try {
+      return ipcOk(scaleupService.getDeletionDisposition(pid));
+    } catch (e) {
+      return ipcErr('GET_DELETION_DISPOSITION_FAILED', (e as Error).message);
     }
   });
 

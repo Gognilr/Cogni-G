@@ -210,6 +210,7 @@ function renderProviderDetailPanel(p) {
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
       '<button class="btn btn-primary" id="mpSaveBtn" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('mc.saveDetail', p.id) + '>' + icon('save', { size: 14 }) + t('保存修改') + '</button>' +
       '<button class="btn btn-outline" id="mpTestBtn" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('mc.testConnection', p.id) + '>' + icon('plug', { size: 14 }) + t('测试连接') + '</button>' +
+      '<button class="btn btn-outline" id="mpDiagBtn" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('mc.diagnoseConnection', p.id) + '>' + icon('activity', { size: 14 }) + t('真实负载诊断') + '</button>' +
       // 本地模型健康检查按钮（Phase 8 · 8.2）
       (p.provider_type === 'local'
         ? '<button class="btn btn-outline" id="mpHealthBtn" ' + gwAction('mc.pingLocal', p.id, p.endpoint_url || '') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
@@ -220,6 +221,7 @@ function renderProviderDetailPanel(p) {
         ? '<button class="btn btn-outline btn-sm" ' + gwAction('mc.verifyHotswap', p.id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('link', { size: 13 }) + t('热插拔验证') + '</button>'
         : '') +
       '<div style="flex:1"></div>' +
+      '<div style="flex-basis:100%;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('轻量测试仅验证端点、密钥和短响应；正式分析请运行真实负载诊断。') + '</div>' +
       testResultHtml +
       '<div style="flex:1"></div>' +
       (p.vendor === 'custom'
@@ -370,8 +372,8 @@ window.testProviderFromDetail = async function(id) {
     var result = await window.api.model.testConnection(id);
     var elapsed = result && result.latency_ms ? result.latency_ms : (Date.now() - t0);
     if (result && result.success) {
-      if (resultEl) resultEl.innerHTML = '<span style="color:var(--success);font-size:calc(12px * var(--font-scale))">✓ ' + t('连接成功 · ') + elapsed + 'ms</span>';
-      showToast(t('连接成功（{ms}ms）', { ms: elapsed }), 'success');
+      if (resultEl) resultEl.innerHTML = '<span style="color:var(--success);font-size:calc(12px * var(--font-scale))">✓ ' + t('轻量连接成功 · ') + elapsed + 'ms</span>';
+      showToast(t('轻量连接成功（{ms}ms）；仅验证端点和密钥', { ms: elapsed }), 'success');
     } else {
       var errMsg = (result && result.message) ? result.message : t('未知错误');
       if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger);font-size:calc(12px * var(--font-scale))">✕ ' + escapeHtml(errMsg) + '</span>';
@@ -383,6 +385,43 @@ window.testProviderFromDetail = async function(id) {
     showToast(t('连接测试失败: ') + msg, 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = icon('plug', { size: 14 }) + ' ' + t('测试连接'); }
+  }
+};
+
+window.diagnoseProviderFromDetail = async function(id) {
+  var btn = document.getElementById('mpDiagBtn');
+  var resultEl = document.getElementById('mpDetailTestResult');
+  if (btn) { btn.disabled = true; btn.innerHTML = icon('activity', { size: 14 }) + ' ' + t('诊断中…'); }
+  if (resultEl) resultEl.innerHTML = '<span style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('真实负载诊断中…') + '</span>';
+  try {
+    var raw = await window.api.model.diagnoseConnection(id);
+    if (raw && raw.ok === false) throw new Error(gwApiErr(raw, t('诊断失败')));
+    var result = raw && raw.data ? raw.data : raw;
+    var diag = result && result.diagnostic || {};
+    if (result && result.success) {
+      var okText = t('真实负载诊断通过：首响应 {ttfb}ms，{chunks} 个分块，总耗时 {total}ms', {
+        ttfb: diag.ttfbMs == null ? '-' : diag.ttfbMs,
+        chunks: diag.chunkCount || 0,
+        total: diag.durationMs || result.latency_ms || 0,
+      });
+      if (resultEl) resultEl.innerHTML = '<span style="color:var(--success);font-size:calc(12px * var(--font-scale))">✓ ' + escapeHtml(okText) + '</span>';
+      showToast(t('真实负载诊断通过'), 'success');
+    } else {
+      var stageNames = { first_byte: t('首响应超时'), chunk_gap: t('流式分块间隙超时'), overall: t('整体请求超时') };
+      var stage = stageNames[diag.timeoutStage] || t('请求失败');
+      var failText = stage + '；' + t('当前 {current}s，建议不少于 {recommended}s', {
+        current: Math.round((result.configured_timeout_ms || 0) / 1000),
+        recommended: Math.round((result.recommended_timeout_ms || 0) / 1000),
+      });
+      if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger);font-size:calc(12px * var(--font-scale))">✕ ' + escapeHtml(failText) + '</span>';
+      showToast(t('真实负载诊断失败: ') + failText, 'error');
+    }
+  } catch (e) {
+    var msg = e && e.message || t('诊断失败');
+    if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger);font-size:calc(12px * var(--font-scale))">✕ ' + escapeHtml(msg) + '</span>';
+    showToast(t('真实负载诊断失败: ') + msg, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = icon('activity', { size: 14 }) + ' ' + t('真实负载诊断'); }
   }
 };
 
@@ -511,6 +550,7 @@ gwRegisterActions({
   'mc.toggleAdvanced': function () { toggleAdvancedParams(); },
   'mc.saveDetail': function (id) { saveProviderDetail(id); },
   'mc.testConnection': function (id) { testProviderFromDetail(id); },
+  'mc.diagnoseConnection': function (id) { diagnoseProviderFromDetail(id); },
   'mc.pingLocal': function (id, endpointUrl) { pingLocalProvider(id, endpointUrl); },
   'mc.verifyHotswap': function (id) { verifyFinetuneHotswap(id); },
   'mc.deleteProvider': function (id) { deleteProvider(id); },

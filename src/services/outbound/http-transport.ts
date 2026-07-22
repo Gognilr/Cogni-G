@@ -4,8 +4,20 @@
  * 大小防护）、token 预算估算与上下文裁剪、外发/核心包提取、sleep。
  */
 import { settingsRepository } from '../../repositories/settings-repository';
+import { normalizeProviderResponseText } from './provider-protocol';
 
 export const MAX_RESPONSE_BYTES = 50 * 1024 * 1024; // 50 MB — 防止超大响应 OOM
+
+export type TransportTimeoutStage = 'first_byte' | 'chunk_gap' | 'overall' | null;
+export type TransportDiagnostic = {
+  ttfbMs: number | null;
+  chunkCount: number;
+  totalResponseBytes: number;
+  durationMs: number;
+  failureStage: 'connecting' | 'first_byte' | 'streaming' | 'parsing' | null;
+  timeoutStage: TransportTimeoutStage;
+  timeouts: { firstByteMs: number; chunkGapMs: number; overallMs: number };
+};
 
   // ─────────────────────────────────────────────────────────────────────────
   // HTTP 重试辅助方法
@@ -49,7 +61,8 @@ export async function executeHttpAttempt(
     url: string,
     headers: Record<string, string>,
     body: string,
-    timeoutMs: number
+    timeoutMs: number,
+    timeoutOverrides?: Partial<{ firstByteMs: number; chunkGapMs: number; overallMs: number }>
   ): Promise<{
     ok: boolean;
     httpStatus: number | null;
@@ -57,21 +70,21 @@ export async function executeHttpAttempt(
     thrownError: Error | null;
     isTimeout: boolean;
     isRetryable: boolean;
-    diag: {
-      ttfbMs: number | null;
-      chunkCount: number;
-      totalResponseBytes: number;
-      durationMs: number;
-      failureStage: 'connecting' | 'first_byte' | 'streaming' | 'parsing' | null;
-    };
+    diag: TransportDiagnostic;
   }> {
     // 三层超时均与用户配置联动（同时保证最小值，避免配置过小导致误判）
     // - 首字节超时：连接建立后等首个 chunk 的上限（与配置值同长）
     // - Chunk 间隙超时：任意两个 chunk 之间的最大间隔（与配置值同长，避免长 prompt 推理中断）
     // - 整体超时：整个请求的硬上限（不小于配置值）
-    const FIRST_BYTE_TIMEOUT_MS = Math.max(timeoutMs, 30000);
-    const CHUNK_GAP_TIMEOUT_MS = Math.max(timeoutMs, 30000);
-    const overallTimeoutMs = Math.max(timeoutMs, 60000);
+    const configuredTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.round(timeoutMs) : 30000;
+    const FIRST_BYTE_TIMEOUT_MS = timeoutOverrides?.firstByteMs != null
+      ? Math.max(1, Math.round(timeoutOverrides.firstByteMs)) : Math.max(configuredTimeoutMs, 30000);
+    const CHUNK_GAP_TIMEOUT_MS = timeoutOverrides?.chunkGapMs != null
+      ? Math.max(1, Math.round(timeoutOverrides.chunkGapMs)) : Math.max(configuredTimeoutMs, 30000);
+    // 整体时限不能与首包/流间隙时限相同，否则推理模型刚开始输出就会被总计时器截断。
+    const overallTimeoutMs = timeoutOverrides?.overallMs != null
+      ? Math.max(1, Math.round(timeoutOverrides.overallMs))
+      : Math.min(30 * 60 * 1000, Math.max(configuredTimeoutMs * 3, 120000));
 
     const startMs = Date.now();
     const diag = {
@@ -80,6 +93,12 @@ export async function executeHttpAttempt(
       totalResponseBytes: 0,
       durationMs: 0,
       failureStage: null as 'connecting' | 'first_byte' | 'streaming' | 'parsing' | null,
+      timeoutStage: null as TransportTimeoutStage,
+      timeouts: {
+        firstByteMs: FIRST_BYTE_TIMEOUT_MS,
+        chunkGapMs: CHUNK_GAP_TIMEOUT_MS,
+        overallMs: overallTimeoutMs,
+      },
     };
 
     let didTimeout = false;
@@ -87,11 +106,13 @@ export async function executeHttpAttempt(
 
     const overallTimer = setTimeout(() => {
       didTimeout = true;
+      diag.timeoutStage = 'overall';
       controller.abort();
     }, overallTimeoutMs);
 
     let firstByteTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       didTimeout = true;
+      diag.timeoutStage = 'first_byte';
       controller.abort();
     }, FIRST_BYTE_TIMEOUT_MS);
 
@@ -100,6 +121,7 @@ export async function executeHttpAttempt(
       if (chunkGapTimer) clearTimeout(chunkGapTimer);
       chunkGapTimer = setTimeout(() => {
         didTimeout = true;
+        diag.timeoutStage = 'chunk_gap';
         controller.abort();
       }, CHUNK_GAP_TIMEOUT_MS);
     };
@@ -157,7 +179,32 @@ export async function executeHttpAttempt(
         return {
           ok: true,
           httpStatus: httpResponse.status,
-          responseText: text,
+          responseText: normalizeProviderResponseText(text),
+          thrownError: null,
+          isTimeout: false,
+          isRetryable: false,
+          diag,
+        };
+      }
+
+      // Some providers ignore stream:true and return one JSON document.  Do not
+      // feed that document to the SSE parser, which would otherwise yield an
+      // empty assistant message. Native Anthropic responses are normalized to
+      // the application's existing OpenAI-compatible internal envelope.
+      const responseContentType = String(httpResponse.headers.get('content-type') || '').toLowerCase();
+      if (responseContentType.includes('application/json') && !responseContentType.includes('text/event-stream')) {
+        const text = await httpResponse.text();
+        diag.totalResponseBytes = Buffer.byteLength(text, 'utf-8');
+        if (diag.totalResponseBytes > MAX_RESPONSE_BYTES) {
+          throw new Error(`响应体过大（超过 ${MAX_RESPONSE_BYTES / 1024 / 1024} MB），已拒绝`);
+        }
+        clearAllTimers();
+        diag.failureStage = null;
+        diag.durationMs = Date.now() - startMs;
+        return {
+          ok: true,
+          httpStatus: httpResponse.status,
+          responseText: normalizeProviderResponseText(text),
           thrownError: null,
           isTimeout: false,
           isRetryable: false,
@@ -171,6 +218,38 @@ export async function executeHttpAttempt(
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       const contentChunks: string[] = [];
+      const processSseLine = (line: string): void => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) return;
+        const dataStr = trimmed.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') return;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(dataStr) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        // OpenAI-compatible stream: choices[0].delta.content
+        const choices = parsed.choices as Array<{ delta?: { content?: string } }> | undefined;
+        if (Array.isArray(choices) && choices.length > 0) {
+          const delta = choices[0]?.delta?.content;
+          if (typeof delta === 'string') contentChunks.push(delta);
+        }
+
+        // Anthropic native /v1/messages stream:
+        // content_block_delta.delta = { type: 'text_delta', text: '...' }
+        if (parsed.type === 'content_block_delta') {
+          const delta = parsed.delta as { type?: string; text?: string } | undefined;
+          if (delta?.type === 'text_delta' && typeof delta.text === 'string') {
+            contentChunks.push(delta.text);
+          }
+        }
+        if (parsed.type === 'error') {
+          const apiError = parsed.error as { message?: string; type?: string } | undefined;
+          throw new Error(`Anthropic stream error: ${apiError?.message || apiError?.type || 'unknown error'}`);
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -192,21 +271,11 @@ export async function executeHttpAttempt(
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? ''; // 最后一行可能不完整，留待下次
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const dataStr = trimmed.slice(5).trim();
-          if (dataStr === '[DONE]') continue;
-          try {
-            const parsed = JSON.parse(dataStr) as Record<string, unknown>;
-            const choices = parsed.choices as Array<{ delta?: { content?: string } }> | undefined;
-            if (Array.isArray(choices) && choices.length > 0) {
-              const delta = choices[0]?.delta?.content;
-              if (typeof delta === 'string') contentChunks.push(delta);
-            }
-          } catch { /* 非 JSON 行，忽略 */ }
-        }
+        for (const line of lines) processSseLine(line);
       }
+
+      buffer += decoder.decode();
+      for (const line of buffer.split('\n')) processSseLine(line);
 
       clearAllTimers();
       diag.failureStage = 'parsing';
@@ -329,4 +398,3 @@ export function extractCoreOnly(pkg: Record<string, unknown>): Record<string, un
 export function sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
-

@@ -20,6 +20,11 @@ var _feedbackFilterTimer = null;
 // 注：回收站（is_archived=1，软删除）是独立左侧菜单 page-recycle-bin，与此处「已归档」(task_status='archived') 是两回事。
 var _feedbackCenterTab = 'active';
 
+window.fbResetFilter = function() {
+  _feedbackFilter = { keyword: '', task_type: '', task_status: '', process_code: '', page: 1, pageSize: 20, total: 0 };
+  renderFeedbackCenter();
+};
+
 async function renderFeedbackCenter() {
   // B6修复：如果全局模态框正在显示，跳过本次渲染（防止 debounce timer 在填写反馈时刷新页面内容）
   if (document.getElementById('globalModal')) return;
@@ -123,10 +128,10 @@ async function renderFeedbackCenter() {
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' + tabHtml + filterBar + '</div>';
 
     if (tasks.length === 0) {
-      var emptyActions = isArchivedTab ? [] : [
-        { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
-        { label: '去任务中心', onclick: "switchPage('page-task-center')", variant: 'outline' },
-      ];
+      var hasFilters = !!(_feedbackFilter.keyword || _feedbackFilter.task_type || _feedbackFilter.task_status || _feedbackFilter.process_code);
+      var emptyActions = isArchivedTab ? [] : (hasFilters
+        ? [{ label: '清除筛选', onclick: 'fbResetFilter()', variant: 'outline', icon: 'refresh-cw' }]
+        : [{ label: '去任务中心', onclick: "switchPage('page-task-center')", variant: 'outline', icon: 'list' }]);
       html += '<div class="table-wrapper flex-1 overflow-auto">' +
         gwEmptyState({
           icon: isArchivedTab ? 'archive' : 'list',
@@ -319,8 +324,7 @@ gwRegisterActions({
     }, 300);
   },
   'fb.resetFilter': function () {
-    _feedbackFilter = { keyword: '', task_type: '', task_status: '', process_code: '', page: 1, pageSize: 20, total: 0 };
-    renderFeedbackCenter();
+    window.fbResetFilter();
   },
   'fb.prevPage': function () { _feedbackFilter.page--; renderFeedbackCenter(); },
   'fb.nextPage': function () { _feedbackFilter.page++; renderFeedbackCenter(); },

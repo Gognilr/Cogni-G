@@ -49,6 +49,30 @@ function _trainingMetricCard(label, value, sub) {
   '</div>';
 }
 
+function _trainingWorkflowHtml() {
+  var steps = [
+    ['1', '选择工艺场景'], ['2', '调整设备与工艺参数'], ['3', '检查安全、质量与设备后果'], ['4', '对比方案并完成复盘']
+  ];
+  return '<div class="data-panel"><div class="data-panel-head"><span class="data-panel-title">' +
+    icon('route', { size: 14 }) + escapeHtml(t('核心推演流程')) + '</span></div>' +
+    '<div class="data-panel-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">' +
+      steps.map(function(s) {
+        return '<div style="display:flex;align-items:center;gap:8px"><span class="gw-tag tag-normal mono-num">' + escapeHtml(s[0]) + '</span><span style="font-size:calc(11px * var(--font-scale))">' + escapeHtml(t(s[1])) + '</span></div>';
+      }).join('') +
+    '</div></div>';
+}
+
+function _trainingYieldConsequencesHtml(result) {
+  var rows = Object.entries((result && result.deltaYield) || {});
+  if (!rows.length) return '<div class="text-xs text-gray-500">' + escapeHtml(t('本次没有可展示的质量或收率目标变化')) + '</div>';
+  return '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr><th>' + escapeHtml(t('质量/收率目标')) + '</th><th style="text-align:right">' + escapeHtml(t('相对基线变化')) + '</th></tr></thead><tbody>' +
+    rows.map(function(row) {
+      var n = _trainingNum(row[1]);
+      var display = n === null ? '-' : ((n > 0 ? '+' : '') + n.toLocaleString(undefined, { maximumFractionDigits: 3 }));
+      return '<tr><td>' + escapeHtml(fieldText(row[0], { unit: false })) + '</td><td class="mono-num" style="text-align:right">' + escapeHtml(display) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
 function _trainingRenderLocked() {
   return '<div class="page-container flex-col h-full" style="gap:12px">' +
     '<div class="gw-card" style="padding:18px">' +
@@ -112,19 +136,13 @@ function _trainingRenderSession() {
       '<div style="font-weight:800">' + escapeHtml(scenario.task_code + ' · ' + scenario.task_name) + '</div>' +
       '<div class="text-xs text-gray-500" style="margin-top:4px">' + escapeHtml(t('会话')) + ' #' + escapeHtml(String(_trainingSession.id)) + ' · ' + escapeHtml(scenario.process_code || '-') + '</div>' +
     '</div>' +
-    '<button class="gw-btn-outline" ' + gwAction('training.runAction') + '>' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('刷新后果')) + '</button>' +
+    '<button class="gw-btn-outline" ' + gwAction('training.runAction') + '>' + icon('activity', { size: 14 }) + ' ' + escapeHtml(t('推演工艺后果')) + '</button>' +
     '<button class="gw-btn primary" ' + gwAction('training.finish') + '>' + icon('check-circle', { size: 14 }) + ' ' + escapeHtml(t('完成评分')) + '</button>' +
   '</div>';
 
-  html += '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
-    _trainingMetricCard('利润变化', _trainingFmt(r && r.deltaProfit, 2), '边际测算') +
-    _trainingMetricCard('能耗成本变化', _trainingFmt(r && r.deltaEnergyCost, 2), '本地推演') +
-    _trainingMetricCard('置信度', r && r.confidence != null ? _trainingFmt(r.confidence * 100, 1) + '%' : '-', '模型信号') +
-    _trainingMetricCard('OOD 状态', r && r.oodFlag ? escapeHtml(t('外推')) : escapeHtml(t('域内')), '训练域') +
-  '</div>';
-
   html += '<div class="gw-card" style="padding:14px">' +
-    '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('参数演练')) + '</div>';
+    '<div style="font-weight:800;margin-bottom:4px">' + escapeHtml(t('第一步：调整设备与工艺参数')) + '</div>' +
+    '<div class="text-xs text-gray-500" style="margin-bottom:10px">' + escapeHtml(t('所有滑块都对应当前任务中的真实工艺字段；先调整参数，再运行工艺后果推演。')) + '</div>';
   if (fields.length === 0) {
     html += gwEmpty({ icon: 'sliders-horizontal', title: t('暂无可调整参数') });
   } else {
@@ -152,12 +170,29 @@ function _trainingRenderSession() {
   html += '</div>';
 
   var warnings = r && Array.isArray(r.warnings) ? r.warnings : [];
+  html += '<div class="gw-card" style="padding:14px">' +
+    '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('第二步：安全、质量与设备后果')) + '</div>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">' +
+      _trainingMetricCard('安全状态', warnings.length ? escapeHtml(t('{n} 条提示', { n: warnings.length })) : escapeHtml(t('未发现红线提示')), '规则与约束优先') +
+      _trainingMetricCard('模型可信度', r && r.confidence != null ? _trainingFmt(r.confidence * 100, 1) + '%' : '-', '置信度') +
+      _trainingMetricCard('训练域状态', r && r.oodFlag ? escapeHtml(t('外推')) : escapeHtml(t('域内')), 'OOD 检查') +
+    '</div>' +
+    _trainingYieldConsequencesHtml(r) +
+  '</div>';
+
   if (warnings.length) {
     html += '<div class="gw-card" style="padding:14px">' +
-      '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('推演提示')) + '</div>' +
+      '<div style="font-weight:800;margin-bottom:8px">' + escapeHtml(t('约束、越限与设备提示')) + '</div>' +
       warnings.map(function(w) { return '<span class="gw-tag tag-warning" style="margin:0 6px 6px 0">' + icon('alert-triangle', { size: 12 }) + ' ' + escapeHtml(w) + '</span>'; }).join('') +
     '</div>';
   }
+
+  html += '<details class="gw-card" style="padding:14px"><summary style="font-weight:700;cursor:pointer">' +
+    escapeHtml(t('辅助指标：经济与能耗影响')) + '</summary>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">' +
+      _trainingMetricCard('利润变化', _trainingFmt(r && r.deltaProfit, 2), '辅助参考') +
+      _trainingMetricCard('能耗成本变化', _trainingFmt(r && r.deltaEnergyCost, 2), '辅助参考') +
+    '</div></details>';
 
   if (_trainingSession.report) {
     var score = _trainingSession.report.score || _trainingSession.score;
@@ -204,6 +239,7 @@ async function renderTrainingCenter() {
   var el = getPageContentEl();
   if (!el) return;
   if (!el.querySelector('.gw-card')) showSkeleton(el, 4);
+  try { await ensureFieldMeta(); } catch (_e) { /* 字段名称失败时 fieldText 安全回退编码 */ }
   var sandbox = null;
   try { sandbox = _trainingUnwrap(await window.api.sandbox.getStatus()); } catch (e) { sandbox = null; }
   if (!sandbox || !sandbox.active) {
@@ -219,6 +255,7 @@ async function renderTrainingCenter() {
   try { _trainingSessions = _trainingUnwrap(await window.api.training.listSessions(30)) || []; } catch (e) { _trainingSessions = []; }
 
   el.innerHTML = '<div class="page-container flex-col h-full" style="gap:12px">' +
+    _trainingWorkflowHtml() +
     _trainingRenderStart(tasks) +
     (_trainingSession ? _trainingRenderSession() : '') +
     _trainingRenderHistory() +

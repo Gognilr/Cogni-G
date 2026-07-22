@@ -21,7 +21,8 @@ import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 import { stripRealFieldNames, stripStructuralIdentifiers, scrubOutboundText, scrubMessagesForOutbound, filterHardViolations } from './outbound/outbound-scrub';
 import { buildInputContext, buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './outbound/context-builders';
-import { MAX_RESPONSE_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep } from './outbound/http-transport';
+import { MAX_RESPONSE_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
+import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
 
 export interface ModelCallConfig {
   endpoint_url: string;
@@ -44,6 +45,8 @@ export interface ModelCallResult {
   response?: V2ResponsePayload;
   error_message?: string;
   duration_ms: number;
+  transport_diagnostic?: TransportDiagnostic;
+  attempt_count?: number;
   /** F 多模型：本次落库的建议条数（callMultiModel 聚合判据用） */
   recommendation_count?: number;
   /** V5.7 M5：本次结果是否具备进入专家决策的完整证据。 */
@@ -664,7 +667,7 @@ export class ExternalModelCallService {
     } catch { /* 摘要生成失败不阻断主流程 */ }
     const requestPayloadPreview = `[摘要] ${payloadSummaryParts.join(', ')} | hash:${requestPayloadHash}`;
 
-    // ── 构造 OpenAI 兼容格式请求体 ──
+    // ── 构造统一聊天消息；线协议由 provider adapter 决定 ──
     // main/index.ts 在调用前已通过 getActiveProviderConfig() → setConfig() 注入了
     // temperature / max_tokens / system_prompt_prefix，此处直接从 this.config 读取。
     // model_type 格式为 "vendor:model_name"，API 只需 model_name 部分。
@@ -911,10 +914,10 @@ export class ExternalModelCallService {
     // 位号被金丝雀误拦"。必须置于 apiBody 之前，否则 body 含原文而金丝雀扫到的是清洗后文本。
     scrubMessagesForOutbound(taskId, apiMessages, isLocalProvider);
 
-    const apiBody = JSON.stringify({
+    const apiBody = buildProviderRequestBody(this.config, {
       model: apiModelName,
       messages: apiMessages,
-      max_tokens: apiMaxTokens,
+      maxTokens: apiMaxTokens,
       temperature: apiTemperature,
       stream: true,
     });
@@ -983,12 +986,7 @@ export class ExternalModelCallService {
     // ──────────────────────────────────────────────────────────────────────────
 
     // 构建请求头（所有重试共用同一套 Headers）
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (this.config.api_key) {
-      headers['Authorization'] = `Bearer ${this.config.api_key}`;
-    }
+    const headers = buildProviderHeaders(this.config);
 
     // 读取重试配置（来自 app_settings 表）
     const retryConfig = loadRetryConfig();
@@ -1002,16 +1000,12 @@ export class ExternalModelCallService {
       thrownError: Error | null;
       isTimeout: boolean;
       isRetryable: boolean;
-      diag?: {
-        ttfbMs: number | null;
-        chunkCount: number;
-        totalResponseBytes: number;
-        durationMs: number;
-        failureStage: 'connecting' | 'first_byte' | 'streaming' | 'parsing' | null;
-      };
+      diag: TransportDiagnostic;
     } | null = null;
+    let attemptCount = 0;
 
     for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
+      attemptCount = attempt + 1;
       attemptResult = await executeHttpAttempt(
         this.config.endpoint_url,
         headers,
@@ -1047,6 +1041,7 @@ export class ExternalModelCallService {
             max_retries: retryConfig.maxRetries,
             error_reason: errorReason,
             next_retry_delay_ms: delayMs,
+            transport_diagnostic: attemptResult.diag,
           }),
         });
 
@@ -1062,8 +1057,12 @@ export class ExternalModelCallService {
     } else if (attemptResult.thrownError) {
       // 网络异常 或 超时
       callStatus = attemptResult.isTimeout ? CallStatus.TIMEOUT : CallStatus.FAILED;
+      const timeoutNames: Record<string, string> = {
+        first_byte: '首响应', chunk_gap: '流式分块间隙', overall: '整体请求',
+      };
+      const timeoutName = timeoutNames[attemptResult.diag.timeoutStage || ''] || '网络请求';
       errorMessage = attemptResult.isTimeout
-        ? `请求超时 (${this.config.timeout_ms}ms)`
+        ? `${timeoutName}超时（有效超时 ${Math.round(this.config.timeout_ms / 1000)} 秒，已尝试 ${attemptCount} 次；TTFB ${attemptResult.diag.ttfbMs ?? '-'}ms，已收 ${attemptResult.diag.chunkCount} 个分块）`
         : `网络请求异常: ${attemptResult.thrownError.message}`;
       httpStatus = null;
       responsePreview = null;
@@ -1109,7 +1108,13 @@ export class ExternalModelCallService {
                   { role: 'assistant' as const, content: _zodTexts[_zodTexts.length - 1] },
                   { role: 'user' as const, content: '你的上一次回复不是合法 JSON 对象。请仅返回符合要求的 JSON 对象（含 target_node、action_type、target_metric、reasoning_chain），不要包含任何额外文字或代码块标记。' },
                 ];
-                const _corrBody = JSON.stringify({ model: apiModelName, messages: _corrMsgs, max_tokens: Math.min(apiMaxTokens, 1024), temperature: 0.1, stream: true });
+                const _corrBody = buildProviderRequestBody(this.config, {
+                  model: apiModelName,
+                  messages: _corrMsgs,
+                  maxTokens: Math.min(apiMaxTokens, 1024),
+                  temperature: 0.1,
+                  stream: true,
+                });
                 const _ra = await executeHttpAttempt(this.config.endpoint_url, headers, _corrBody, this.config.timeout_ms);
                 if (_ra.ok && _ra.responseText) {
                   let _rc = _ra.responseText;
@@ -1581,6 +1586,7 @@ export class ExternalModelCallService {
           error_message: errorMessage,
           duration_ms: durationMs,
           last_attempt_diag: attemptResult?.diag ?? null,
+          attempt_count: attemptCount,
         }),
       });
 
@@ -1636,6 +1642,8 @@ export class ExternalModelCallService {
       response: responsePayload || undefined,
       error_message: errorMessage || undefined,
       duration_ms: durationMs,
+      transport_diagnostic: attemptResult?.diag,
+      attempt_count: attemptCount,
       recommendation_count: _recCountThisCall,
     };
   }
@@ -1927,12 +1935,11 @@ export class ExternalModelCallService {
   }): Promise<{ diagnosisBlock: string; diagnosisJson: string | null; degraded: boolean; degradeReason?: string }> {
     const FAIL = (reason: string) => ({ diagnosisBlock: '', diagnosisJson: null, degraded: true, degradeReason: reason });
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (this.config.api_key) headers['Authorization'] = `Bearer ${this.config.api_key}`;
-      const body = JSON.stringify({
+      const headers = buildProviderHeaders(this.config);
+      const body = buildProviderRequestBody(this.config, {
         model: args.apiModelName,
         messages: args.messages,
-        max_tokens: Math.min(args.apiMaxTokens, 2048), // 诊断段输出短，上限低，根治截断
+        maxTokens: Math.min(args.apiMaxTokens, 2048), // 诊断段输出短，上限低，根治截断
         temperature: 0.3,
         stream: true,
       });
@@ -2089,8 +2096,7 @@ export class ExternalModelCallService {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { executeTool } = require('./llm-tool-registry') as typeof import('./llm-tool-registry');
       const toolInstruction = this.buildToolInstruction();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (this.config.api_key) headers['Authorization'] = `Bearer ${this.config.api_key}`;
+      const headers = buildProviderHeaders(this.config);
       const retryConfig = loadRetryConfig();
 
       for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -2109,10 +2115,10 @@ export class ExternalModelCallService {
         if (g) return { toolBlock: accumulated.join('\n\n'), trace, cancelled: g };
 
         // HTTP 调用（工具请求体量小，max_tokens 上限低，根治截断）
-        const body = JSON.stringify({
+        const body = buildProviderRequestBody(this.config, {
           model: args.apiModelName,
           messages: roundMessages,
-          max_tokens: Math.min(args.apiMaxTokens, 1024),
+          maxTokens: Math.min(args.apiMaxTokens, 1024),
           temperature: 0.2,
           stream: true,
         });

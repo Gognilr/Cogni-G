@@ -294,9 +294,9 @@ function seedDemoScaleup(database: Database.Database): void {
     project = { id: Number(result.lastInsertRowid) };
   }
   const levels: Array<[string, unknown, string]> = [
-    ['lab', { reactor_volume_l: 5, batch_kg: 2, heat_flux_kw_m2: 18, residence_h: 4 }, '小试：管式炉/小批量评价'],
-    ['pilot', { reactor_volume_l: 500, batch_kg: 180, heat_flux_kw_m2: 16, residence_h: 5 }, '中试：连续进料评价'],
-    ['prod', { reactor_volume_l: 50000, batch_kg: 18000, heat_flux_kw_m2: 14, residence_h: 6 }, '生产：演示装置折算口径'],
+    ['lab', { volume_m3: 0.005, batch_size_kg: 2 }, '小试：管式炉/小批量评价'],
+    ['pilot', { volume_m3: 0.5, batch_size_kg: 180 }, '中试：连续进料评价'],
+    ['prod', { volume_m3: 50, batch_size_kg: 18000 }, '生产：演示装置折算口径'],
   ];
   const levelIns = database.prepare(`
     INSERT OR IGNORE INTO scaleup_levels (project_id, level, process_code, scale_basis_json, dataset_note)

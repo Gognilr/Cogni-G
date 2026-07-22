@@ -242,6 +242,8 @@ export interface RuleCheckResult {
     field_code: string;
     violation_level: 'HARD_VIOLATION' | 'SOFT_WARNING' | 'PASS';
     rule_description: string;
+    /** 英文界面的结构化描述，业务字段名保留原文。 */
+    rule_description_en?: string;
     actual_value: number;
     limit_value: number;
     /**

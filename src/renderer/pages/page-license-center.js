@@ -134,7 +134,7 @@
     // ── 激活状态大卡 ──
     var statusCard = status.tier ? [
       '<div class="data-panel" style="border:2px solid ' + statusColor + ';background:linear-gradient(135deg,rgba(0,230,118,0.06),transparent)">',
-      '  <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">',
+      '  <div class="data-panel-body" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">',
       '    <div style="font-size:calc(26px * var(--font-scale))">' + icon('check', { size: 26, color: 'var(--success,var(--color-legacy-00e676))' }) + '</div>',
       '    <div style="flex:1;min-width:0">',
       '      <div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:' + statusColor + '">' + escapeHtml(tierLabel) + ' · ' + t('已激活') + '</div>',
@@ -146,7 +146,7 @@
       '</div>',
     ].join('') : [
       '<div class="data-panel" style="border:2px solid var(--text-muted);background:var(--bg-tertiary,var(--color-legacy-2a3340))">',
-      '  <div style="display:flex;align-items:center;gap:16px">',
+      '  <div class="data-panel-body" style="display:flex;align-items:center;gap:16px">',
       '    <div style="font-size:calc(26px * var(--font-scale))">' + icon('lock', { size: 26 }) + '</div>',
       '    <div>',
       '      <div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:var(--text-muted)">' + t('未激活') + '</div>',

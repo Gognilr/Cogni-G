@@ -24,6 +24,7 @@ import https from 'https';
 import { URL } from 'url';
 import { distillationCorpusRepository } from '../repositories/distillation-corpus-repository';
 import { modelConfigService } from './model-config-service';
+import { buildProviderHeaders, buildProviderRequestBody, normalizeProviderResponseText } from './outbound/provider-protocol';
 
 export interface DPOJudgeInput {
   task_id: number;
@@ -137,19 +138,25 @@ class DPOJudgeService {
       .replace('{CANDIDATE_B}', input.candidate_b.slice(0, 800));
 
     const apiModelName = provider.model_name || 'gpt-3.5-turbo';
-    const body = JSON.stringify({
+    const messages = [
+      { role: 'system', content: '你是化工工艺专家评审，请给出客观的方案比较结论。' },
+      { role: 'user', content: prompt },
+    ];
+    const body = buildProviderRequestBody(provider, {
       model: apiModelName,
-      messages: [
-        { role: 'system', content: '你是化工工艺专家评审，请给出客观的方案比较结论。' },
-        { role: 'user', content: prompt },
-      ],
-      max_tokens: 300,
+      messages,
+      maxTokens: 300,
       temperature: 0.1,
       stream: false,
     });
 
     try {
-      const responseText = await this._httpPost(provider.endpoint_url, body, provider.api_key, 30_000);
+      const responseText = await this._httpPost(
+        provider.endpoint_url,
+        body,
+        buildProviderHeaders(provider),
+        Math.max(provider.timeout_ms || 30_000, 30_000)
+      );
       const rawJson = JSON.parse(responseText);
       const content = rawJson?.choices?.[0]?.message?.content ?? '';
       return this._parseJudgeResponse(content);
@@ -213,7 +220,7 @@ class DPOJudgeService {
     } catch { return 'unknown'; }
   }
 
-  private _httpPost(url: string, body: string, apiKey: string | undefined, timeoutMs: number): Promise<string> {
+  private _httpPost(url: string, body: string, headers: Record<string, string>, timeoutMs: number): Promise<string> {
     return new Promise((resolve, reject) => {
       const parsedUrl = new URL(url);
       const transport = parsedUrl.protocol === 'https:' ? https : http;
@@ -223,16 +230,15 @@ class DPOJudgeService {
         path: parsedUrl.pathname + parsedUrl.search,
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
+          ...headers,
           'Content-Length': Buffer.byteLength(body),
-          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         },
         timeout: timeoutMs,
       };
       const req = transport.request(options, (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
-        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        res.on('end', () => resolve(normalizeProviderResponseText(Buffer.concat(chunks).toString('utf8'))));
         res.on('error', reject);
       });
       req.on('error', reject);

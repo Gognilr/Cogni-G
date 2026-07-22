@@ -234,10 +234,19 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
   // 收口成一张按严重度排序的待办清单。**全部任务派生、非实时**——刷新时机=登录/进页，
   // 无轮询、无 ticking、无活数（守单机·非实时红线）。H3 越限回放 / DVR 衡算偏差为按需计算
   // （未持久化、可能耗时），不在此实时聚合，由各自页面入口触发，避免暗示在线遥测。
-  ipcMain.handle('attention:getOutstanding', async () => {
+  ipcMain.handle('attention:getOutstanding', async (_event, rawParams?: unknown) => {
     const db = getDatabase();
     const actor = ctx.currentUser();
     const adminScope = actor.role === 'admin' ? 1 : 0;
+    const params = rawParams && typeof rawParams === 'object' ? rawParams as {
+      limit?: unknown; offset?: unknown; severity?: unknown; showMuted?: unknown;
+    } : {};
+    const requestedLimit = parseInt(String(params.limit == null ? 20 : params.limit), 10);
+    const requestedOffset = parseInt(String(params.offset == null ? 0 : params.offset), 10);
+    const limit = Number.isFinite(requestedLimit) ? Math.max(5, Math.min(requestedLimit, 100)) : 20;
+    const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
+    const severityFilter = ['critical', 'high', 'medium'].includes(String(params.severity)) ? String(params.severity) : '';
+    const showMuted = params.showMuted === true;
     // 候选 = 未归档任务下「被物理拦截」或「仍待决策」的建议（去重：一条建议=一条发现）
     const rows = db.prepare(
       `SELECT r.id, r.task_id, r.goal_text, r.action_target_name, r.action_direction,
@@ -316,7 +325,10 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
       medium: active.filter(f => f.severity === 'medium').length,
       muted: findings.filter(f => f.ackState === 'muted').length,
     };
-    return ipcOk({ findings, counts });
+    const filtered = findings.filter(f =>
+      (!severityFilter || f.severity === severityFilter) && (showMuted || f.ackState !== 'muted')
+    );
+    return ipcOk({ findings: filtered.slice(offset, offset + limit), total: filtered.length, counts, limit, offset });
   });
 
   // 设置某条发现的处置态（确认/静默/认领/恢复）。低危用户操作，免 Capability Token，

@@ -4,8 +4,8 @@
  * 切换方式 = 重启进入：enter/exit 写/删标记后，延迟一拍重启进程（先让 IPC 回执刷出），
  * 由 sandbox-mode.applySandboxRedirectAtStartup() 在下次启动时按标记决定 userData 指向。
  *
- * 鉴权：进入沙箱、正常退出（不清空）为非破坏性（UI 已置于仅管理员可见的设置 Tab，
- * 以页面级 admin 守卫）；唯"退出并清空沙箱目录"为破坏性，额外要求 Capability Token。
+ * 鉴权：进入/退出都要求主进程管理员身份；"退出并清空沙箱目录"属于破坏性操作，
+ * 在管理员身份之外额外要求一次性 Capability Token。
  */
 import { ipcMain, app } from 'electron';
 import { IpcContext } from '../ipc-context';
@@ -15,7 +15,7 @@ import { capabilityManager } from '../ipc-capabilities';
 import { isSandboxActive, enterSandbox, exitSandbox, getSandboxDir } from '../sandbox-mode';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function registerSandboxHandlers(_ctx: IpcContext): void {
+export function registerSandboxHandlers(ctx: IpcContext): void {
 
   /** 延迟重启（先让本次 IPC 回执刷出，再走优雅退出钩子 stopMlService + closeDatabase） */
   function scheduleRelaunch(): void {
@@ -34,11 +34,12 @@ export function registerSandboxHandlers(_ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('sandbox:enter', (_event, params: unknown) => {
+  ipcMain.handle('sandbox:enter', async (_event, params: unknown) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (isSandboxActive()) return ipcErr('ALREADY_SANDBOX', '已在沙箱模式中');
     const p = (params || {}) as { cloneProduction?: boolean };
     try {
-      enterSandbox({ cloneProduction: !!p.cloneProduction });
+      await enterSandbox({ cloneProduction: !!p.cloneProduction });
       scheduleRelaunch();
       return ipcOk({ relaunching: true });
     } catch (e) {
@@ -47,6 +48,7 @@ export function registerSandboxHandlers(_ctx: IpcContext): void {
   });
 
   ipcMain.handle('sandbox:exit', (_event, params: unknown, token?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!isSandboxActive()) return ipcErr('NOT_SANDBOX', '当前不在沙箱模式');
     const p = (params || {}) as { wipeSandbox?: boolean };
     if (p.wipeSandbox) {

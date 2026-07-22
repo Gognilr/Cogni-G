@@ -20,6 +20,7 @@ import { getDatabase } from '../database';
 import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
 import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
+import { getSharedUiPreference, setSharedUiPreference } from '../sandbox-mode';
 
 /** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
 function sanitizeReportHtml(raw: unknown): string {
@@ -427,6 +428,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     ctx.requireAuth();
     const locale = reportLang(html, lang); const words = reportText(locale);
     const validatedRegistration = validateReportRegistration(registration, taskCode);
+    let reportWindow: BrowserWindow | null = null;
     try {
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -436,16 +438,16 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       });
       if (canceled || !filePath) return { canceled: true };
       // 使用隐藏 BrowserWindow 渲染 HTML 并导出 PDF
-      const win = new BrowserWindow({
+      reportWindow = new BrowserWindow({
         show: false,
         webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
       });
       const safeHtml = sanitizeReportHtml(html);
       const controlledHtml = '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'; frame-src \'none\';">' + safeHtml;
-      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      win.webContents.on('will-navigate', (event) => event.preventDefault());
+      reportWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      reportWindow.webContents.on('will-navigate', (event) => event.preventDefault());
       const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(controlledHtml);
-      await win.loadURL(dataUrl);
+      await reportWindow.loadURL(dataUrl);
       // S3 报告精装：统一页眉（公司/报告名）+ 页脚（保密标识 · 日期 · 页码 X/Y），对外门面一致。
       const genDate = new Date().toLocaleDateString(locale === 'en' ? 'en-CA' : 'zh-CN');
       const hdrFtrStyle = 'font-size:8px;width:100%;padding:0 14mm;color:#9aa3b2;display:flex;justify-content:space-between;align-items:center;';
@@ -454,15 +456,16 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       const footerTemplate =
         `<div style="${hdrFtrStyle}"><span>${words.confidential} · ${PRODUCT_VERSION_LABEL} · ${words.generated} ${genDate}</span>` +
         `<span>${words.page} <span class="pageNumber"></span> / <span class="totalPages"></span>${locale === 'en' ? '' : ' 页'}</span></div>`;
-      const pdfData = await win.webContents.printToPDF({
+      const pdfData = await reportWindow.webContents.printToPDF({
         printBackground: true,
         pageSize: 'A4',
         displayHeaderFooter: true,
         headerTemplate,
         footerTemplate,
-        margins: { top: 18, bottom: 16, left: 15, right: 15 },
+        // Electron 自定义 margins 的数值单位是英寸，不是毫米。
+        // 顶/底边距需为页眉页脚留空间，左右保持约 12.7 mm 的安全区。
+        margins: { top: 0.65, bottom: 0.6, left: 0.5, right: 0.5 },
       });
-      win.destroy();
       fs.writeFileSync(filePath, pdfData);
       const user = ctx.currentUser();
       const reportId = reportRegistryService.register(safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
@@ -470,6 +473,8 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     } catch (e: any) {
       log.error(`[report:exportPdf]: ${(e as Error).message}`);
       return { ok: false, errorCode: 'REPORT_EXPORT_PDF_FAILED', messageCode: 'REPORT_EXPORT_PDF_FAILED', error: words.pdfFail };
+    } finally {
+      if (reportWindow && !reportWindow.isDestroyed()) reportWindow.destroy();
     }
   });
 
@@ -544,11 +549,22 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
   // ── 设置 IPC ──────────────────────────────────────────────────────────────
 
   ipcMain.handle('setting:get', (_event, key: string) => {
+    if (key === 'theme') {
+      const shared = getSharedUiPreference('theme');
+      if (shared) return shared;
+      const legacy = settingsRepository.get(key);
+      if (legacy && ['dark', 'light', 'system'].includes(legacy)) setSharedUiPreference('theme', legacy);
+      return legacy;
+    }
     return settingsRepository.get(key);
   });
 
   ipcMain.handle('setting:getAll', () => {
-    return settingsRepository.getAll();
+    const settings = settingsRepository.getAll();
+    const sharedTheme = getSharedUiPreference('theme');
+    if (sharedTheme) settings.theme = sharedTheme;
+    else if (settings.theme && ['dark', 'light', 'system'].includes(settings.theme)) setSharedUiPreference('theme', settings.theme);
+    return settings;
   });
 
   ipcMain.handle('setting:set', (_event, key: string, value: string) => {
@@ -556,6 +572,7 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
     ctx.assertString(value, 'value');
     if (key.length > 128) throw new Error('设置键名过长');
     if (value.length > 65536) throw new Error('设置值过长');
+    if (key === 'theme') setSharedUiPreference('theme', value);
     settingsRepository.set(key, value);
     return true;
   });

@@ -18,7 +18,7 @@
 
   var LS_SHOWN_KEY = '__onboarding_shown_v1';
 
-  var _ow = { step: 1, packFile: null, packImported: false, bookId: null, bookActive: false, demoInstalled: false, detailCount: 0 };
+  var _ow = { step: 1, packFile: null, packImported: false, bookId: null, bookActive: false, demoInstalled: false, detailCount: 0, sourcePage: null, intent: null };
 
   // ── 首启自动触发：admin + 库内无用户任务 + 本机从未展示过一次 ──
   window.onboardingMaybeAutoShow = async function () {
@@ -35,14 +35,22 @@
   };
 
   // ── 手动重新打开（设置页 U2 重开入口 / U3 空状态引导按钮 均调此函数）──
-  window.onboardingOpen = async function () {
+  window.onboardingOpen = async function (opts) {
+    opts = opts && typeof opts === 'object' ? opts : {};
     try { localStorage.setItem(LS_SHOWN_KEY, '1'); } catch (e) {}
-    _ow = { step: 1, packFile: null, packImported: false, bookId: null, bookActive: false, demoInstalled: false, detailCount: 0 };
+    _ow = {
+      step: 1, packFile: null, packImported: false, bookId: null, bookActive: false,
+      demoInstalled: false, detailCount: 0,
+      sourcePage: typeof opts.sourcePage === 'string' ? opts.sourcePage : null,
+      intent: typeof opts.intent === 'string' ? opts.intent : null,
+    };
     if (!currentUserInfo || currentUserInfo.role !== 'admin') _ow.step = 3;
     await _owRefreshStatus();
     _owRender();
   };
-  window.onboardingOpenFromEmpty = window.onboardingOpen;
+  window.onboardingOpenFromEmpty = function (sourcePage, intent) {
+    return window.onboardingOpen({ sourcePage: sourcePage || null, intent: intent || null });
+  };
 
   async function _owRefreshStatus() {
     if (!currentUserInfo || currentUserInfo.role !== 'admin') return;
@@ -205,7 +213,13 @@
 
   window._owFinish = function () {
     closeModal();
-    switchPage('page-task-center');
+    var destination = _ow.sourcePage || 'page-task-center';
+    switchPage(destination);
+    // 业务页空态发起的安装完成后，导航本身会触发一次渲染；再延迟刷新可覆盖
+    // 同页未发生 page change 的场景，保证新账套/绑定立即可见。
+    if (destination === 'page-economics-center' && typeof renderEconomicsCenter === 'function') {
+      setTimeout(function () { renderEconomicsCenter(); }, 80);
+    }
   };
 
 })();

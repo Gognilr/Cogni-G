@@ -371,12 +371,12 @@ function animateNumber(el, from, to, decimals, suffix) {
   });
 })();
 
-function showToast(message, type) {
+function showToast(message, type, duration) {
   type = type || 'info';
   // i18n 阶段三：自动翻译 IPC 返回的中文错误消息（t() 查不到时原样返回中文，零回归）
   if (message && typeof message === 'string') message = t(message) || message;
-  // 优先使用施工图 toast-container；回退到旧 toastContainer（保持向后兼容）
-  var container = document.getElementById('toast-container') || document.getElementById('toastContainer');
+  // 全局只保留一个 Toast 宿主；普通覆盖层之上由统一顶层 z-index 保证可见。
+  var container = document.getElementById('toast-container');
   if (!container) {
     container = document.createElement('div');
     container.id = 'toast-container';
@@ -405,15 +405,23 @@ function showToast(message, type) {
   text.style.flex = '1';
   text.textContent = message;
 
+  var close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'gw-toast-close';
+  close.setAttribute('aria-label', t('关闭'));
+  close.textContent = '×';
+
   var toast = document.createElement('div');
   toast.className = 'gw-toast ' + type;
   toast.appendChild(dot);
   toast.appendChild(text);
+  toast.appendChild(close);
   container.appendChild(toast);
 
   // 3 秒后淡出销毁；悬停时暂停计时
   var dismissed = false;
-  var remaining = 3000;
+  var requestedDuration = parseInt(duration, 10);
+  var remaining = Number.isFinite(requestedDuration) && requestedDuration >= 800 ? requestedDuration : 3000;
   var startTime;
 
   function startTimer(ms) {
@@ -427,6 +435,14 @@ function showToast(message, type) {
   }
 
   var timer = startTimer(remaining);
+
+  close.addEventListener('click', function() {
+    clearTimeout(timer);
+    if (dismissed) return;
+    dismissed = true;
+    toast.style.opacity = '0';
+    setTimeout(function() { if (toast.parentNode) toast.remove(); }, 320);
+  });
 
   toast.addEventListener('mouseenter', function() {
     clearTimeout(timer);
@@ -1259,7 +1275,10 @@ function applyRoleVisibility() {
   var operator = isOperatorRole();
   document.querySelectorAll('.nav-item').forEach(function(item) {
     var page = item.getAttribute('data-page');
-    item.style.display = (!operator || OPERATOR_VISIBLE_PAGES.indexOf(page) !== -1) ? '' : 'none';
+    var roleVisible = !operator || OPERATOR_VISIBLE_PAGES.indexOf(page) !== -1;
+    // U28：培训中心是沙箱内工作台，生产模式仅保留系统设置里的进入入口。
+    var sandboxVisible = page !== 'page-training-center' || !!window._sandboxActive;
+    item.style.display = (roleVisible && sandboxVisible) ? '' : 'none';
   });
   document.querySelectorAll('.nav-section').forEach(function(sec) {
     var items = sec.querySelectorAll('.nav-item');
@@ -1942,6 +1961,8 @@ window.applySandboxBanner = async function() {
     window._sandboxActive = active;
     if (active) document.body.classList.add('sandbox-active');
     else document.body.classList.remove('sandbox-active');
+    // 沙盘培训左侧入口只在沙箱模式显示；同时重新计算分组标题可见性。
+    if (typeof applyRoleVisibility === 'function') applyRoleVisibility();
   } catch (_e) { /* 主进程未就绪或异常时按非沙箱处理，不影响主流程 */ }
 };
 
@@ -2155,21 +2176,16 @@ window.submitAuth = async function() {
     if (window.refreshAttentionBadge) window.refreshAttentionBadge(); // B1：登录后初次点亮发现徽标
     window.startRuntimeStatusPolling(); // 问题#3：启动 ML/外部模型状态轮询
     window.startMlTrainingWatch();       // 全局训练进度芯片：捕获已在跑/后续发起的训练
-    // B4: 恢复用户上次停留的页面
+    // U26/U27：恢复页面必须统一经过 switchPage 鉴权；敏感页永不自动恢复，
+    // 沙箱启动固定落任务中心，避免克隆的 ui_last_page 绕过管理员二次验证。
     try {
       var lastPage = await window._restoreLastPage();
-      if (lastPage && lastPage !== currentPage && isPageAllowedForCurrentRole(lastPage)) {
-        currentPage = lastPage;
-        document.querySelectorAll('.nav-item').forEach(function(item) {
-          item.classList.toggle('active', item.getAttribute('data-page') === lastPage);
-        });
-        document.querySelectorAll('.page').forEach(function(page) {
-          page.classList.toggle('active', page.id === lastPage);
-        });
-        document.getElementById('pageTitle').textContent = (typeof t === 'function' ? t(pageTitles[lastPage] || lastPage) : (pageTitles[lastPage] || lastPage));
-        var subEl = document.getElementById('pageSubtitle');
-        if (subEl) subEl.textContent = (typeof t === 'function' ? t(pageSubtitles[lastPage] || '') : (pageSubtitles[lastPage] || ''));
-      }
+      var sandboxStatus = await window.api.sandbox.getStatus();
+      var inSandbox = !!(sandboxStatus && sandboxStatus.ok && sandboxStatus.data && sandboxStatus.data.active);
+      var safeLastPage = lastPage && ADMIN_PAGES.indexOf(lastPage) === -1 && isPageAllowedForCurrentRole(lastPage)
+        ? lastPage : 'page-task-center';
+      var restoreTarget = inSandbox ? 'page-task-center' : safeLastPage;
+      if (restoreTarget !== currentPage) switchPage(restoreTarget);
     } catch (_e) { /* 恢复失败使用默认页 */ }
     // 登录成功后必须用已登录身份重新渲染首屏。
     // 首屏渲染/状态恢复失败绝不能连累登录本身——此前二者裸调用，任一抛错都会跳到外层
@@ -2421,7 +2437,7 @@ async function applyStoredSettings() {
       } catch (_e) { /* 未登录，忽略 */ }
       applyFontSize(s.font_size || 'normal');
       applyDensity(s.density || 'comfortable'); // S2：恢复密度偏好
-      if (typeof window.applySandboxBanner === 'function') window.applySandboxBanner(); // H6：常驻沙箱横幅
+      if (typeof window.applySandboxBanner === 'function') await window.applySandboxBanner(); // H6：横幅与沙箱专属导航须在首屏前就绪
       if (s.operator_name) currentOperatorName = s.operator_name;
       // Phase 8：立即以旧 network_mode 为初始值更新侧边栏（同步，不依赖 IPC）
       applyNetworkMode(s.network_mode || 'online');

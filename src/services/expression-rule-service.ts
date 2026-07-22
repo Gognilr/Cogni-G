@@ -252,6 +252,12 @@ const OP_CN: Record<BinOp, string> = {
   '==': '必须等于', '!=': '必须不等于',
   'and': '且', 'or': '或',
 };
+const OP_EN: Record<BinOp, string> = {
+  '+': 'plus', '-': 'minus', '*': 'times', '/': 'divided by',
+  '>': 'must be greater than', '>=': 'must be at least', '<': 'must be less than', '<=': 'must be at most',
+  '==': 'must equal', '!=': 'must not equal',
+  'and': 'and', 'or': 'or',
+};
 
 /** 收集 AST 中出现的全部字段 code（去重，保序）。 */
 export function collectFields(ast: ExprNode): string[] {
@@ -294,6 +300,35 @@ export function describeExprAst(ast: ExprNode, nameMap?: Record<string, string>)
           case 'abs': return `（${args[0]}）的绝对值`;
           case 'min': return `（${args[0]} 与 ${args[1]} 的较小值）`;
           case 'max': return `（${args[0]} 与 ${args[1]} 的较大值）`;
+        }
+      }
+    }
+  };
+  return render(ast);
+}
+
+/** 英文界面使用的人语描述；字段显示名是业务数据，不强行机翻。 */
+export function describeExprAstEn(ast: ExprNode, nameMap?: Record<string, string>): string {
+  const names = nameMap ?? loadFieldNames(collectFields(ast));
+  const render = (n: ExprNode): string => {
+    switch (n.t) {
+      case 'field': return names[n.code] || n.code;
+      case 'const': return String(n.v);
+      case 'not': return `not (${render(n.x)})`;
+      case 'bin': {
+        const body = `${render(n.l)} ${OP_EN[n.op]} ${render(n.r)}`;
+        return ARITH_OPS.has(n.op) ? `(${body})` : body;
+      }
+      case 'fn': {
+        const args = n.args.map(render);
+        switch (n.name) {
+          case 'pow': return `${args[0]} to the power of ${args[1]}`;
+          case 'exp': return `e to the power of ${args[0]}`;
+          case 'ln': return `the natural logarithm of ${args[0]}`;
+          case 'sqrt': return `the square root of ${args[0]}`;
+          case 'abs': return `the absolute value of ${args[0]}`;
+          case 'min': return `the smaller of ${args[0]} and ${args[1]}`;
+          case 'max': return `the larger of ${args[0]} and ${args[1]}`;
         }
       }
     }
@@ -467,6 +502,7 @@ export class ExpressionRuleService {
         severity,
         violation_level: severity === 'hard' ? 'HARD_VIOLATION' : 'SOFT_WARNING',
         description: describeExprAst(ast, nameMap),
+        description_en: describeExprAstEn(ast, nameMap),
         fields,
         field_values: snapshot,
       });
@@ -481,6 +517,7 @@ export interface ExpressionRuleViolation {
   severity: 'hard' | 'soft';
   violation_level: 'HARD_VIOLATION' | 'SOFT_WARNING';
   description: string;          // 人语描述
+  description_en: string;       // 英文界面人语描述
   fields: string[];            // 参与字段 code
   field_values: Record<string, number>; // 参与字段实际值快照
 }

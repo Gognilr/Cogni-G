@@ -9,6 +9,7 @@
   var stats = null;
   var from = '';
   var to = '';
+  var exportBusy = false;
 
   function unwrap(res) {
     if (res && typeof res === 'object' && 'ok' in res) return res.ok ? res.data : null;
@@ -70,8 +71,8 @@
         '<div class="form-group"><label class="form-label">' + t('开始日期') + '</label><input id="complianceFrom" class="form-input" type="date" value="' + escapeHtml(from) + '"></div>' +
         '<div class="form-group"><label class="form-label">' + t('结束日期') + '</label><input id="complianceTo" class="form-input" type="date" value="' + escapeHtml(to) + '"></div>' +
         '<button class="btn btn-primary" ' + gwAction('compliance.loadStats') + '>' + icon('bar-chart-3', { size: 14 }) + ' ' + t('生成预览') + '</button>' +
-        '<button class="btn btn-outline" ' + gwAction('compliance.export', 'pdf') + ' ' + (stats ? '' : 'disabled') + '>' + icon('file-down', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
-        '<button class="btn btn-outline" ' + gwAction('compliance.export', 'doc') + ' ' + (stats ? '' : 'disabled') + '>' + icon('file-text', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
+        '<button id="complianceExportPdfBtn" class="btn btn-outline" ' + gwAction('compliance.export', 'pdf') + ' ' + (stats ? '' : 'disabled') + '>' + icon('file-down', { size: 14 }) + ' ' + t('导出 PDF') + '</button>' +
+        '<button id="complianceExportDocBtn" class="btn btn-outline" ' + gwAction('compliance.export', 'doc') + ' ' + (stats ? '' : 'disabled') + '>' + icon('file-text', { size: 14 }) + ' ' + t('导出 Word') + '</button>' +
       '</div>' +
       '<div id="complianceStatsPanel">' + statsHtml + '</div>' +
     '</div>';
@@ -92,14 +93,37 @@
 
   async function exportReport(kind) {
     if (!stats) { showToast(t('请先生成预览'), 'error'); return; }
-    var htmlRes = await window.api.audit.complianceReportHtml(stats, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
-    var html = unwrap(htmlRes);
-    if (!html) { showToast(t('报告 HTML 生成失败'), 'error'); return; }
-    var code = 'Compliance_' + (from || '') + '_' + (to || '');
-    var reportLang = (typeof currentLang !== 'undefined' ? currentLang : 'zh');
-    var out = kind === 'doc' ? await window.api.report.exportDoc(html, code, reportLang) : await window.api.report.exportPdf(html, code, reportLang);
-    if (out && out.ok === false) showToast(gwApiErr(out, t('导出失败')), 'error');
-    else showToast(t('报告已导出'), 'success');
+    if (exportBusy) return;
+    var isDoc = kind === 'doc';
+    var btn = document.getElementById(isDoc ? 'complianceExportDocBtn' : 'complianceExportPdfBtn');
+    var otherBtn = document.getElementById(isDoc ? 'complianceExportPdfBtn' : 'complianceExportDocBtn');
+    exportBusy = true;
+    if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
+    if (otherBtn) otherBtn.disabled = true;
+    try {
+      var htmlRes = await window.api.audit.complianceReportHtml(stats, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
+      var html = unwrap(htmlRes);
+      if (!html) { showToast(t('报告 HTML 生成失败'), 'error'); return; }
+      var code = 'Compliance_' + (from || '') + '_' + (to || '');
+      var reportLang = (typeof currentLang !== 'undefined' ? currentLang : 'zh');
+      var out = isDoc ? await window.api.report.exportDoc(html, code, reportLang) : await window.api.report.exportPdf(html, code, reportLang);
+      if (out && out.ok) {
+        showToast((isDoc ? t('Word 文档已保存至：') : t('PDF 已保存至：')) + (out.filePath || ''), 'success');
+      } else if (out && out.canceled) {
+        showToast(t('已取消导出'), 'info');
+      } else {
+        showToast(gwApiErr(out, t('导出失败')), 'error');
+      }
+    } catch (e) {
+      showToast(t('导出失败：') + (e.message || ''), 'error');
+    } finally {
+      exportBusy = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = icon(isDoc ? 'file-text' : 'file-down', { size: 14 }) + ' ' + (isDoc ? t('导出 Word') : t('导出 PDF'));
+      }
+      if (otherBtn) otherBtn.disabled = false;
+    }
   }
 
   window.AuditCompliance = {

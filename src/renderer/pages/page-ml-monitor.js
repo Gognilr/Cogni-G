@@ -49,6 +49,22 @@ function _mlResolveField(code) { return resolveField(code); }
 function _mlFieldLabel(code, opts) { return fieldLabel(code, opts); }
 function _mlFieldText(code, opts) { return fieldText(code, opts); }
 
+// V5.9-U6：机理公式只在人机展示层替换字段编码；候选对象/落库公式仍保留原 field_code。
+// 最长编码优先，避免 `temp` 先替换后破坏 `temp_outlet`；未知字段安全回退原编码。
+function _mlHumanizeMechanismText(raw, fieldCodes) {
+  var out = String(raw == null ? '' : raw);
+  var codes = Array.from(new Set((fieldCodes || []).filter(Boolean).map(String)))
+    .sort(function(a, b) { return b.length - a.length; });
+  codes.forEach(function(code) {
+    var meta = _mlResolveField(code) || {};
+    var name = meta.name && String(meta.name).trim() ? String(meta.name).trim() : code;
+    out = out.split(code).join(name);
+  });
+  return out
+    .replace(/\^2\b/g, '²')
+    .replace(/\^3\b/g, '³');
+}
+
 // ── #19：已应用的「指标角色配置」本地回显 ──────────────────────────────────────
 // ML 服务侧的 _schema_override 仅驻内存、不随重启持久化，前端重进页面无从回读已应用配置。
 // 故在「应用配置」成功后把生效的 Schema 持久化到本地设置，重进页面 / 加载工艺指标时回显，
@@ -939,6 +955,7 @@ window.mlDiscoverInit = async function() {
   if (!area) return;
   area.innerHTML = '<div class="loading" style="padding:12px"><div class="spinner"></div><p>' + t('加载字段…') + '</p></div>';
   try {
+    await _mlEnsureFieldMeta();
     var r = await window.api.dict.listFields();
     var fields = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
     var targets = fields.filter(function(f) { return f.field_category === 'product' || f.field_category === 'intermediate'; });
@@ -998,10 +1015,13 @@ window.mlDiscoverRun = async function() {
       };
     });
     var warn = d.small_sample_warning ? '<div style="padding:6px 10px;background:color-mix(in srgb, var(--warning) 10%, transparent);border-radius:4px;font-size:calc(11px * var(--font-scale));color:var(--warning,#f59e0b);margin-bottom:8px;display:flex;align-items:flex-start;gap:6px">' + icon('alert',{size:13,color:'var(--warning)'}) + '<span>' + t('小样本拟合（n<200），建议仅作线索不作结论') + '</span></div>' : '';
+    var displayCodes = [tgt].concat(inputs);
     var cards = cands.map(function(c, i) {
-      var terms = (c.terms || []).map(function(tm) { return escapeHtml(tm.term) + '（' + tm.coef + '）'; }).join('，');
+      var terms = (c.terms || []).map(function(tm) {
+        return escapeHtml(_mlHumanizeMechanismText(tm.term, displayCodes)) + '（' + escapeHtml(tm.coef) + '）';
+      }).join('，');
       return '<div style="border:1px solid var(--border-color);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
-        '<div style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(c.formula) + '</div>' +
+        '<div style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(_mlHumanizeMechanismText(c.formula, displayCodes)) + '</div>' +
         '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:4px">' +
           '[' + escapeHtml(c.criterion) + '] ' + t('训练 R²') + ' <b>' + escapeHtml(c.train_r2) + '</b> · ' + t('CV R²') + ' <b>' + (c.cv_r2 != null ? c.cv_r2 : '—') + '</b> · ' + t('项') + '：' + terms +
         '</div>' +

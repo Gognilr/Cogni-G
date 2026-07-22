@@ -10,7 +10,7 @@
 // ============================================================
 
 // 过滤态（本地，单页）
-var _attnFilter = { severity: '', showMuted: false };
+var _attnFilter = { severity: '', showMuted: false, page: 1, pageSize: 20 };
 var _attnCache = null; // 最近一次聚合结果（findings + counts）
 
 // 严重度 → 标签类/语义词/图标（语义图标系统，一概念=一词=一图标）
@@ -24,7 +24,7 @@ window.openAttentionPopup = async function(evt) {
   if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
   var data = { findings: [], counts: { total: 0, critical: 0, high: 0, medium: 0 } };
   try {
-    var res = await window.api.attention.getOutstanding();
+    var res = await window.api.attention.getOutstanding({ limit: 6 });
     data = (res && res.ok !== false) ? (res.data || res) : data;
     _attnCache = data;
   } catch (e) { /* 弹窗保持可用，失败时展示空态 */ }
@@ -48,7 +48,7 @@ window.openAttentionPopup = async function(evt) {
     '</div>';
   } else {
     body += '<div class="attn-popup-list">' + active.map(_attnPopupRowHtml).join('') + '</div>';
-    if (findings.length > active.length) {
+    if ((data.total || findings.length) > active.length) {
       body += '<div class="attn-popup-more">' + escapeHtml(t('仅显示最近 {n} 条，更多请进入汇聚中心。', { n: active.length })) + '</div>';
     }
   }
@@ -87,13 +87,24 @@ async function _renderAttentionList() {
   var host = document.getElementById('attnContent');
   if (!host) return;
   try {
-    var res = await window.api.attention.getOutstanding();
+    var res = await window.api.attention.getOutstanding({
+      limit: _attnFilter.pageSize,
+      offset: (_attnFilter.page - 1) * _attnFilter.pageSize,
+      severity: _attnFilter.severity,
+      showMuted: _attnFilter.showMuted,
+    });
     _attnCache = (res && res.ok !== false) ? (res.data || res) : { findings: [], counts: {} };
   } catch (e) {
     _attnCache = { findings: [], counts: {} };
   }
   var findings = (_attnCache && _attnCache.findings) || [];
+  var filteredTotal = Number((_attnCache && _attnCache.total) || 0);
   var counts = (_attnCache && _attnCache.counts) || { total: 0, critical: 0, high: 0, medium: 0, muted: 0 };
+
+  if (!findings.length && _attnFilter.page > 1 && filteredTotal <= (_attnFilter.page - 1) * _attnFilter.pageSize) {
+    _attnFilter.page--;
+    return _renderAttentionList();
+  }
 
   // 工具条：标题 + 严重度筛选 chips + 显示静默开关 + 计数
   var host2 = document.getElementById('attnToolbarHost');
@@ -124,12 +135,8 @@ async function _renderAttentionList() {
     });
   }
 
-  // 过滤：严重度 + 是否显示静默
-  var list = findings.filter(function (f) {
-    if (!_attnFilter.showMuted && f.ackState === 'muted') return false;
-    if (_attnFilter.severity && f.severity !== _attnFilter.severity) return false;
-    return true;
-  });
+  // 严重度/静默筛选和分页均已在 IPC 完成，当前数组只是一页数据。
+  var list = findings;
 
   if (!list.length) {
     host.innerHTML = gwEmpty({
@@ -142,7 +149,16 @@ async function _renderAttentionList() {
   }
 
   var rows = list.map(_attnRowHtml).join('');
-  host.innerHTML = '<div class="attn-list">' + rows + '</div>';
+  var totalPages = Math.max(1, Math.ceil(filteredTotal / _attnFilter.pageSize));
+  host.innerHTML = '<div class="attn-list">' + rows + '</div>' +
+    '<div class="pagination p-4 border-t" style="display:flex;justify-content:flex-end;align-items:center;gap:8px">' +
+      '<span class="text-sm text-gray-400">' + t('第 {p} / {n} 页', { p: _attnFilter.page, n: totalPages }) + '</span>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_attnFilter.page <= 1 ? 'disabled' : gwAction('attn.prevPage')) + '>' + t('上一页') + '</button>' +
+      '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + (_attnFilter.page >= totalPages ? 'disabled' : gwAction('attn.nextPage')) + '>' + t('下一页') + '</button>' +
+      '<select class="gw-select" style="width:92px;height:30px;font-size:calc(11px * var(--font-scale))" ' + gwAction.on('change', 'attn.pageSize') + '>' +
+        [10, 20, 50].map(function(n) { return '<option value="' + n + '"' + (_attnFilter.pageSize === n ? ' selected' : '') + '>' + t('{n} 条/页', { n: n }) + '</option>'; }).join('') +
+      '</select>' +
+    '</div>';
 }
 
 function _attnRowHtml(f) {
@@ -213,6 +229,7 @@ async function _attnDrawerAck(findingKey, state) {
 // 严重度 chip 切换
 function _attnSetSeverity(val) {
   _attnFilter.severity = val;
+  _attnFilter.page = 1;
   _renderAttentionList();
 }
 
@@ -257,7 +274,10 @@ gwRegisterActions({
   'attn.popupGoto': function (taskId) { closeModal(); _attnGoto(taskId); },
   'attn.setSeverity': function (val) { _attnSetSeverity(val); },
   'attn.bulkHandle': function () { _attnBulkHandleCurrent(); },
-  'attn.toggleMuted': function (el) { _attnFilter.showMuted = el.checked; _renderAttentionList(); },
+  'attn.toggleMuted': function (el) { _attnFilter.showMuted = el.checked; _attnFilter.page = 1; _renderAttentionList(); },
+  'attn.prevPage': function () { _attnFilter.page = Math.max(1, _attnFilter.page - 1); _renderAttentionList(); },
+  'attn.nextPage': function () { _attnFilter.page++; _renderAttentionList(); },
+  'attn.pageSize': function (el) { _attnFilter.pageSize = parseInt(el.value, 10); _attnFilter.page = 1; _renderAttentionList(); },
   'attn.gotoTaskCenter': function () { switchPage('page-task-center'); },
   'attn.goto': function (taskId) { _attnGoto(taskId); },
   'attn.setAck': function (findingKey, state) { _attnSetAck(findingKey, state); },

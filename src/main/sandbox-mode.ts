@@ -21,12 +21,22 @@
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
+import Database from 'better-sqlite3';
 
-// 模块加载时捕获——此刻尚未发生任何重定向，故这是真实的生产 userData 根目录。
-const REAL_USERDATA = app.getPath('userData');
+// 模块加载时捕获——此刻尚未发生沙箱重定向。UI 冒烟显式 userData 隔离优先，
+// 避免测试进程读写真实用户的共享主题文件。
+const REAL_USERDATA = process.env.GZT_SMOKE_USERDATA
+  ? path.resolve(process.env.GZT_SMOKE_USERDATA)
+  : app.getPath('userData');
 const FLAG_FILE = path.join(REAL_USERDATA, '.sandbox-active');
 const WIPE_PENDING_FILE = path.join(REAL_USERDATA, '.sandbox-wipe-pending');
 const SANDBOX_DIR = path.join(REAL_USERDATA, 'sandbox');
+const SHARED_UI_PREFS_FILE = path.join(REAL_USERDATA, 'shared-ui-preferences.json');
+
+type SharedUiPreferences = {
+  theme?: 'dark' | 'light' | 'system';
+};
 
 let _sandboxActive = false;
 
@@ -36,6 +46,33 @@ export function getRealUserDataDir(): string { return REAL_USERDATA; }
 export function getSandboxDir(): string { return SANDBOX_DIR; }
 /** 当前进程是否运行在沙箱模式 */
 export function isSandboxActive(): boolean { return _sandboxActive; }
+
+/** 正常/沙箱共享的纯 UI 偏好；业务配置仍留在各自隔离的数据库中。 */
+export function getSharedUiPreference(key: keyof SharedUiPreferences): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SHARED_UI_PREFS_FILE, 'utf-8')) as SharedUiPreferences;
+    const value = parsed && parsed[key];
+    if (key === 'theme' && (value === 'dark' || value === 'light' || value === 'system')) return value;
+  } catch { /* 文件不存在或损坏时安全回退到当前模式旧设置 */ }
+  return null;
+}
+
+export function setSharedUiPreference(key: keyof SharedUiPreferences, value: string): void {
+  if (key !== 'theme' || !['dark', 'light', 'system'].includes(value)) {
+    throw new Error('不支持的共享界面偏好');
+  }
+  let current: SharedUiPreferences = {};
+  try { current = JSON.parse(fs.readFileSync(SHARED_UI_PREFS_FILE, 'utf-8')) as SharedUiPreferences; } catch { /* 首次写入 */ }
+  const next: SharedUiPreferences = { ...current, theme: value as SharedUiPreferences['theme'] };
+  const tmp = `${SHARED_UI_PREFS_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    // copyFileSync 在 Windows 上可覆盖既有目标；内容先完整落到临时文件，损坏时读取侧安全回退。
+    fs.copyFileSync(tmp, SHARED_UI_PREFS_FILE);
+  } finally {
+    try { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); } catch { /* 不覆盖原错误 */ }
+  }
+}
 
 /**
  * 必须在 index.ts 顶部、WINDOW_STATE_FILE 计算与 requestSingleInstanceLock 之前调用，
@@ -62,43 +99,106 @@ export function applySandboxRedirectAtStartup(): void {
   } catch { /* 忽略——重定向失败则保持生产模式，宁可不进沙箱也不静默串库 */ }
 }
 
-/** 对生产库做 WAL checkpoint，使主 .db 文件在文件级拷贝前为最新（懒加载 database 避免循环依赖） */
-function checkpointProductionDb(): void {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const dbmod = require('./database');
-    try { dbmod.getDatabase().pragma('wal_checkpoint(FULL)'); } catch { /* 忽略 */ }
-  } catch { /* 忽略 */ }
+function assertManagedSandboxPath(target: string): void {
+  const root = path.resolve(REAL_USERDATA);
+  const resolved = path.resolve(target);
+  if (resolved === root || path.dirname(resolved) !== root) {
+    throw new Error('沙箱暂存路径越界，已阻断操作');
+  }
 }
 
-/** 文件级把生产数据克隆进沙箱目录（先 checkpoint） */
-function cloneProductionToSandbox(): void {
-  checkpointProductionDb();
-  const dbFiles = [
-    'chemical-decision.db',
-    'chemical-decision-archive.db',
-  ];
-  for (const name of dbFiles) {
-    const src = path.join(REAL_USERDATA, name);
-    const dst = path.join(SANDBOX_DIR, name);
-    try { if (fs.existsSync(src)) fs.copyFileSync(src, dst); } catch { /* 忽略单文件失败 */ }
+const MAIN_COUNT_TABLES = ['analysis_tasks', 'recommendations', 'execution_feedbacks'];
+const ARCHIVE_COUNT_TABLES = ['archived_audit_logs', 'archived_context_snapshots'];
+
+function databaseCounts(db: Database.Database, tables: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+  for (const table of tables) {
+    if (exists.get(table)) {
+      counts[table] = Number((db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n);
+    }
   }
-  // ML 数据池目录（递归拷贝）
-  const mlSrc = path.join(REAL_USERDATA, 'ml');
-  const mlDst = path.join(SANDBOX_DIR, 'ml');
+  return counts;
+}
+
+function verifyDatabaseSnapshot(filePath: string, expected: Record<string, number>): void {
+  const snapshot = new Database(filePath, { readonly: true, fileMustExist: true });
   try {
-    if (fs.existsSync(mlSrc)) fs.cpSync(mlSrc, mlDst, { recursive: true });
-  } catch { /* 忽略——克隆 ML 数据池失败不阻断进入沙箱（沙箱可空池起步） */ }
+    const quickCheck = String(snapshot.pragma('quick_check', { simple: true }) || '');
+    if (quickCheck.toLowerCase() !== 'ok') throw new Error(`数据库完整性检查失败：${quickCheck || 'unknown'}`);
+    const actual = databaseCounts(snapshot, Object.keys(expected));
+    for (const [table, count] of Object.entries(expected)) {
+      if (actual[table] !== count) throw new Error(`${table} 行数核验失败（生产 ${count}，沙箱 ${actual[table] ?? 0}）`);
+    }
+  } finally {
+    snapshot.close();
+  }
+}
+
+/**
+ * 用 SQLite 在线备份取得 WAL 一致快照，在临时目录完成完整性与关键表计数核验后
+ * 才原子替换既有沙箱。任何关键步骤失败都会保留旧沙箱并向调用方抛错。
+ */
+export async function cloneProductionToSandbox(): Promise<void> {
+  // 懒加载避免启动重定向阶段形成 database 循环依赖。
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const dbmod = require('./database') as typeof import('./database');
+  const mainDb = dbmod.getDatabase();
+  const archiveDb = dbmod.getArchiveDatabase();
+  const mainExpected = databaseCounts(mainDb, MAIN_COUNT_TABLES);
+  const archiveExpected = databaseCounts(archiveDb, ARCHIVE_COUNT_TABLES);
+
+  const nonce = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const stageDir = path.join(REAL_USERDATA, `.sandbox-stage-${nonce}`);
+  const previousDir = path.join(REAL_USERDATA, `.sandbox-previous-${nonce}`);
+  assertManagedSandboxPath(stageDir);
+  assertManagedSandboxPath(previousDir);
+  assertManagedSandboxPath(SANDBOX_DIR);
+
+  let previousMoved = false;
+  fs.mkdirSync(stageDir, { recursive: false });
+  try {
+    const mainTarget = path.join(stageDir, 'chemical-decision.db');
+    const archiveTarget = path.join(stageDir, 'chemical-decision-archive.db');
+    await mainDb.backup(mainTarget);
+    await archiveDb.backup(archiveTarget);
+
+    const mlSrc = path.join(REAL_USERDATA, 'ml');
+    if (fs.existsSync(mlSrc)) fs.cpSync(mlSrc, path.join(stageDir, 'ml'), { recursive: true, errorOnExist: false });
+
+    verifyDatabaseSnapshot(mainTarget, mainExpected);
+    verifyDatabaseSnapshot(archiveTarget, archiveExpected);
+
+    if (fs.existsSync(SANDBOX_DIR)) {
+      fs.renameSync(SANDBOX_DIR, previousDir);
+      previousMoved = true;
+    }
+    try {
+      fs.renameSync(stageDir, SANDBOX_DIR);
+    } catch (swapError) {
+      if (previousMoved && !fs.existsSync(SANDBOX_DIR) && fs.existsSync(previousDir)) {
+        fs.renameSync(previousDir, SANDBOX_DIR);
+        previousMoved = false;
+      }
+      throw swapError;
+    }
+    if (previousMoved && fs.existsSync(previousDir)) {
+      try { fs.rmSync(previousDir, { recursive: true, force: true }); } catch { /* 新沙箱已核验并切换，旧副本稍后清理 */ }
+    }
+  } catch (error) {
+    try { if (fs.existsSync(stageDir)) fs.rmSync(stageDir, { recursive: true, force: true }); } catch { /* 保留原错误 */ }
+    throw new Error(`生产数据克隆失败，未进入沙箱：${(error as Error).message}`);
+  }
 }
 
 /**
  * 进入沙箱模式：写标记（可选先克隆生产数据）。仅生产模式可调用。
  * 调用方负责随后重启（app.relaunch + quit）。
  */
-export function enterSandbox(opts: { cloneProduction?: boolean }): void {
+export async function enterSandbox(opts: { cloneProduction?: boolean }): Promise<void> {
   if (_sandboxActive) throw new Error('已在沙箱模式中');
-  fs.mkdirSync(SANDBOX_DIR, { recursive: true });
-  if (opts.cloneProduction) cloneProductionToSandbox();
+  if (opts.cloneProduction) await cloneProductionToSandbox();
+  else fs.mkdirSync(SANDBOX_DIR, { recursive: true });
   fs.writeFileSync(FLAG_FILE, new Date().toISOString(), 'utf-8');
 }
 

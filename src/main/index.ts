@@ -12,7 +12,7 @@ import {
   setIsAuthenticated,
 } from './ipc-context';
 import { registerAllIpcHandlers } from './ipc/index';
-import { applySandboxRedirectAtStartup } from './sandbox-mode';
+import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPreference } from './sandbox-mode';
 import { makeLogger } from './logger';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
 
@@ -169,7 +169,11 @@ function createWindow(): void {
   let _startupBg = '#12151C';
   try {
     const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
-    const themePref = (settingsRepository.get('theme') as string | null) || 'dark';
+    const sharedTheme = getSharedUiPreference('theme');
+    const legacyTheme = (settingsRepository.get('theme') as string | null) || 'dark';
+    const themePref = sharedTheme || (['dark', 'light', 'system'].includes(legacyTheme) ? legacyTheme : 'dark');
+    // U29 存量迁移：首次运行新版本时把当前模式旧 DB 主题写入共享白名单文件。
+    if (!sharedTheme) setSharedUiPreference('theme', themePref);
     const useLight = themePref === 'light' || (themePref === 'system' && !nativeTheme.shouldUseDarkColors);
     _startupBg = useLight ? '#EFECE6' : '#12151C'; // 亮色暖灰基底 / 深色基底（与 styles.css --color-bg-base 对齐）
   } catch { /* DB 未就绪等情形：深色兜底，渲染层仍会异步应用真实主题 */ }

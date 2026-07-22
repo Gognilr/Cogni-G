@@ -759,6 +759,15 @@ async function _dgRenderSteadyTab() {
       output: t('稳态窗口 → 写入历史训练库 → ML 训练样本质量大幅提升'),
       next: [{ label: t('去文件导入'), tab: 'import' }]
     }) +
+    '<div class="data-panel" style="margin-bottom:12px">' +
+      '<div class="data-panel-head"><span class="data-panel-title">' + icon('shield', { size: 14 }) + escapeHtml(t('数据去向与保密边界')) + '</span></div>' +
+      '<div class="data-panel-body" style="display:grid;gap:8px;font-size:calc(11px * var(--font-scale));line-height:1.65;color:var(--text-secondary)">' +
+        '<div><strong style="color:var(--text-primary)">' + escapeHtml(t('确认为训练样本')) + '：</strong>' +
+          escapeHtml(t('原始样本行只写入本地 ML 数据池，不直接加入外部大模型提示；之后仅通过本地预测、SHAP、OOD 等摘要间接参与任务分析。')) + '</div>' +
+        '<div><strong style="color:var(--text-primary)">' + escapeHtml(t('生成分析任务')) + '：</strong>' +
+          escapeHtml(t('窗口统计值写入任务六层数据；提交分析时按当前路由和脱敏策略调用模型，本地模型可用原始字段，云端模型只接收允许外发的脱敏上下文。')) + '</div>' +
+      '</div>' +
+    '</div>' +
     '<div style="display:flex;gap:10px;align-items:flex-end;margin-bottom:12px;flex-wrap:wrap">' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('批次')) + '</label>' +
         '<select id="dgSteadyBatch" class="gw-select" style="min-width:260px">' + (batchOpts || '<option value="">' + escapeHtml(t('暂无批次')) + '</option>') + '</select></div>' +

@@ -74,6 +74,11 @@ export interface ScaleupProjectDetail extends ScaleupProject {
   levels: Record<ScaleupLevelName, ScaleupLevel | null>;
 }
 
+export interface ScaleupProjectDeletionDisposition {
+  action: 'delete' | 'archive' | 'none';
+  evidence: { runs: number; manifests: number; experiments: number; workflow_logs: number };
+}
+
 export interface ScaleupProjectSummaryLevel {
   level: ScaleupLevelName;
   bound: boolean;
@@ -135,6 +140,7 @@ export interface ScaleupRunResult {
   ood_status?: string;
   confidence?: number | null;
   warnings?: string[];
+  warning_items?: ServiceMessageItem[];
   error?: string;
 }
 
@@ -196,6 +202,14 @@ export interface ScaleupEconAssessment {
 }
 
 interface LevelRow { level: string; process_code: string | null; scale_basis_json: string | null }
+type ScaleupWarn = (tpl: string, params?: Record<string, string | number>) => void;
+type ScaleupWarnTarget = ScaleupWarn | string[];
+
+/** 兼容既有内部测试/扩展点仍传 string[] 的调用方式。 */
+function asScaleupWarn(target: ScaleupWarnTarget): ScaleupWarn {
+  if (typeof target === 'function') return target;
+  return (tpl, params) => target.push(interpolateMessage(tpl, params));
+}
 interface ScaleupRunRow {
   id: number;
   project_id: number;
@@ -259,6 +273,7 @@ export interface GlobalSensitivityReport {
   entries: GlobalSensitivityEntry[];
   available: boolean;        // ML 离线/无任务数据时 false（不崩）
   warnings: string[];
+  warning_items?: ServiceMessageItem[];
   sample_size?: number;      // V5.3 W2：Sobol Saltelli 基样本量 N（Morris 下省略）
   estimate_noise?: boolean;  // V5.3 W2：Sobol S1 出现负值（估计噪声）已归零展示的标记
   evidence: EvidenceEnvelope;
@@ -277,6 +292,8 @@ export interface EquipmentRiskFlag {
   /** T3：候选值与设计约定值已经 unit_conversions 归一到 base 单位。 */
   unit_normalized?: boolean;
   note: string;
+  /** 英文界面优先消费；字段名和规则名仍保留用户录入原文。 */
+  note_en?: string;
 }
 // ── B5 三级图谱拓扑差异对比类型 ────────────────────────────────────────────
 export interface TopoFieldChange { field: string; from: unknown; to: unknown }
@@ -308,6 +325,7 @@ export interface TopologyDiffResult {
     edge_added: number; edge_removed: number; edge_changed: number;
   };
   warnings: string[];
+  warning_items?: ServiceMessageItem[];
 }
 
 export interface PiSimilarityEntry {
@@ -446,6 +464,7 @@ export interface ScaleupRiskReport {
   equipment_risks: EquipmentRiskFlag[];
   trial_cost_cny: number | null;
   warnings: string[];
+  warning_items?: ServiceMessageItem[];
   evidence: EvidenceEnvelope;
 }
 interface SubstanceSafety { fluid: string; aliases: string[]; flash_point_c: number | null; autoignition_c: number | null }
@@ -511,9 +530,17 @@ function normalizeScaleBasis(input: unknown): string | null {
     throw new Error('scale_basis 必须是对象或 JSON 字符串');
   }
   if (!obj || Array.isArray(obj)) throw new Error('scale_basis 必须是 JSON 对象');
+  // V5.9-U10：历史演示档案使用 L / batch_kg 旧键；保存时统一迁移到当前契约。
+  if (obj.volume_m3 == null && obj.reactor_volume_l != null) {
+    const liters = parseFloat(String(obj.reactor_volume_l));
+    if (!isFinite(liters) || liters < 0) throw new Error('reactor_volume_l 必须是非负数字');
+    obj = { ...obj, volume_m3: liters / 1000 };
+  }
+  if (obj.batch_size_kg == null && obj.batch_kg != null) obj = { ...obj, batch_size_kg: obj.batch_kg };
   const out: Record<string, number | string> = {};
   for (const [key, value] of Object.entries(obj)) {
     if (value === undefined || value === null || value === '') continue;
+    if (key === 'reactor_volume_l' || key === 'batch_kg' || key === 'heat_flux_kw_m2' || key === 'residence_h') continue;
     if (key === 'volume_m3' || key === 'throughput_tph' || key === 'geom_ratio' || key === 'batch_size_kg') {
       const n = parseFloat(String(value));
       if (!isFinite(n) || n < 0) throw new Error(`${key} 必须是非负数字`);
@@ -534,6 +561,9 @@ function scaleBasis(json: string | null): number | null {
       const v = parseFloat(String(o[key]));
       if (isFinite(v) && v > 0) return v;
     }
+    // 历史只读兼容：旧库不要求用户先手工重存，L 明确换算为 m³。
+    const legacyLiters = parseFloat(String(o.reactor_volume_l));
+    if (isFinite(legacyLiters) && legacyLiters > 0) return legacyLiters / 1000;
   } catch { /* 降级 null */ }
   return null;
 }
@@ -637,8 +667,8 @@ export class ScaleupService {
     return db.prepare('SELECT * FROM scaleup_levels WHERE project_id = ? AND level = ?').get(projectId, level) as ScaleupLevel;
   }
 
-  /** F7：仅没有任何事实记录的 active 草稿可物理删除；其余删除请求转为不可逆归档留证。 */
-  deleteProject(id: number, actor?: WorkflowActor): { id: number; deleted: true } | { id: number; archived: true; evidence: Record<string, number> } {
+  /** 供 UI 预先显示准确的生命周期动作；执行时仍由 deleteProject 再次判定，防止并发窗口误删。 */
+  getDeletionDisposition(id: number): ScaleupProjectDeletionDisposition {
     const db = getDatabase();
     const pid = parseInt(String(id), 10);
     if (!Number.isFinite(pid) || pid <= 0) throw new Error('projectId 不合法');
@@ -650,6 +680,18 @@ export class ScaleupService {
       experiments: Number((db.prepare('SELECT COUNT(*) AS n FROM experiment_records WHERE linked_scaleup_run_id IN (SELECT id FROM scaleup_runs WHERE project_id = ?)').get(pid) as { n: number }).n),
       workflow_logs: Number((db.prepare("SELECT COUNT(*) AS n FROM workflow_action_logs WHERE entity_type = 'scaleup_project' AND entity_id = ?").get(pid) as { n: number }).n),
     };
+    const hasEvidence = Object.values(evidence).some((n) => n > 0);
+    return { action: project.status === 'archived' ? 'none' : (hasEvidence ? 'archive' : 'delete'), evidence };
+  }
+
+  /** F7：仅没有任何事实记录的 active 草稿可物理删除；其余删除请求转为不可逆归档留证。 */
+  deleteProject(id: number, actor?: WorkflowActor): { id: number; deleted: true } | { id: number; archived: true; evidence: Record<string, number> } {
+    const db = getDatabase();
+    const pid = parseInt(String(id), 10);
+    if (!Number.isFinite(pid) || pid <= 0) throw new Error('projectId 不合法');
+    const project = this.getProject(pid);
+    if (!project) throw new Error(`放大项目 ${pid} 不存在`);
+    const evidence = this.getDeletionDisposition(pid).evidence;
     const hasEvidence = Object.values(evidence).some((n) => n > 0);
     if (hasEvidence) {
       if (project.status === 'archived') return { id: pid, archived: true, evidence };
@@ -776,6 +818,8 @@ export class ScaleupService {
   ): Promise<ScaleupRunResult> {
     const db = getDatabase();
     const warnings: string[] = [];
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
     const project = db.prepare('SELECT id, status FROM scaleup_projects WHERE id = ?').get(projectId) as { id: number; status: string } | undefined;
     if (!project) return { ok: false, error: `放大项目 ${projectId} 不存在` };
     if (project.status !== 'active') {
@@ -800,7 +844,7 @@ export class ScaleupService {
     if (fromBasis !== null && toBasis !== null) {
       scaleRatio = toBasis / fromBasis;
     } else {
-      warnings.push('两级规模基准（volume_m3/throughput_tph）不全，放大倍数按 1 计，CI 未做尺度放大');
+      warn('两级规模基准（volume_m3/throughput_tph）不全，放大倍数按 1 计，CI 未做尺度放大');
     }
 
     // 3. 取特征载体任务：只允许同工艺、已达到可分析状态、且含有效关键层数值的任务。
@@ -837,7 +881,7 @@ export class ScaleupService {
     }
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
     const unmatched = this.applyOverrides(modCtx, operatingPoint);
-    for (const fc of unmatched) warnings.push(`工况点字段 ${fc} 未命中任务上下文，未生效`);
+    for (const fc of unmatched) warn('工况点字段 {field} 未命中任务上下文，未生效', { field: fc });
 
     // 5. 临时预测（不落库）
     let out;
@@ -872,7 +916,7 @@ export class ScaleupService {
         baseWidth = Math.abs(q90 - q10);
       } else {
         baseWidth = Math.abs(mean) * 0.2;   // 无分位模型时的保守缺省宽度
-        warnings.push(`目标 ${fc} 无模型分位区间，CI 按 ±10% 缺省宽度估计`);
+        warn('目标 {field} 无模型分位区间，CI 按 ±10% 缺省宽度估计', { field: fc });
       }
       const width = baseWidth * amplify;
       predictions[fc] = {
@@ -890,8 +934,8 @@ export class ScaleupService {
     const mlOod = out.ood_status !== 'in_dist';   // near_boundary/out_of_dist/unknown 均按 OOD 保守处理
     const maxRatio = settingNum('scaleup_extrapolation_ratio', 10);
     const extrapolated = scaleRatio !== null && scaleRatio > maxRatio;
-    if (extrapolated) warnings.push(`放大倍数 ${scaleRatio!.toFixed(1)}× 超出可信外推域（上限 ${maxRatio}×），结果仅供参考`);
-    if (mlOod) warnings.push('工况点超出模型训练域（OOD），推演结果仅供参考');
+    if (extrapolated) warn('放大倍数 {ratio}× 超出可信外推域（上限 {maxRatio}×），结果仅供参考', { ratio: scaleRatio!.toFixed(1), maxRatio });
+    if (mlOod) warn('工况点超出模型训练域（OOD），推演结果仅供参考');
     const ood = mlOod || extrapolated;
 
     // 8. M4 机理校核：基准任务实测值 vs 预测值 + 用户工况覆盖。只提示，不阻断推演。
@@ -949,6 +993,7 @@ export class ScaleupService {
       ood_status: out.ood_status || 'unknown',
       confidence: typeof out.confidence_score === 'number' ? out.confidence_score : null,
       warnings,
+      warning_items: warningItems,
     };
   }
 
@@ -1780,6 +1825,8 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     if (!run) throw new Error(`放大推演记录 ${runId} 不存在`);
 
     const warnings: string[] = [];
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
     const riskBasis: string[] = [];
 
     const predictions = this.parsePredictions(run.predict_json);
@@ -1815,7 +1862,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         limit_min: limMin, limit_max: limMax, tail_prob: Math.round(tail * 10000) / 10000, exceeded,
       });
     }
-    if (!anyLimit) warnings.push('目标字段均未配置 industrial_limits 物理极值，越界尾部指标按 0 计（风险筛查指数仅由 CI 宽度/OOD 估计）');
+    if (!anyLimit) warn('目标字段均未配置 industrial_limits 物理极值，越界尾部指标按 0 计（风险筛查指数仅由 CI 宽度/OOD 估计）');
 
     const avgRelWidth = relWidthN > 0 ? relWidthSum / relWidthN : 0;
     const ciComponent = Math.min(1, avgRelWidth);
@@ -1833,8 +1880,8 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const operatingPoint = this.parseOperatingPoint(run.operating_point_json);
     const targetProcess = this.riskTargetProcess(run);
     const equipmentRisks = [
-      ...this.assessEquipmentRisk(targetProcess, operatingPoint, predictions, warnings),
-      ...this.assessExpressionRisk(targetProcess, operatingPoint, predictions, warnings),
+      ...this.assessEquipmentRisk(targetProcess, operatingPoint, predictions, warn),
+      ...this.assessExpressionRisk(targetProcess, operatingPoint, predictions, warn),
     ];
 
     // ── 段② 参数敏感度（±5% 扰动，需 ML 在线 + 显式勾选子集限流）───────────
@@ -1845,20 +1892,20 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       if (reqFields.length > 20) throw new Error('敏感度字段过多（>20），请勾选 ≤20 个工况点字段以限流');
       estimatedCalls = reqFields.length * 2;
       try {
-        sensitivity = await this.runSensitivity(run, operatingPoint, reqFields, warnings);
+        sensitivity = await this.runSensitivity(run, operatingPoint, reqFields, warn);
         sensitivityAvailable = true;
       } catch (e) {
-        warnings.push(`参数敏感度未完成：${(e as Error).message}`);
+        warn('参数敏感度未完成：{message}', { message: (e as Error).message });
       }
     } else {
-      warnings.push('未勾选敏感度字段：参数敏感度需在 UI 勾选工况点字段子集后单独触发（避免打爆本地 ML）');
+      warn('未勾选敏感度字段：参数敏感度需在 UI 勾选工况点字段子集后单独触发（避免打爆本地 ML）');
     }
 
     // ── 段④ 单次试验成本：仅记录事实，不从未校准风险指数推导预期货币损失 ─────
     const trialCost = params.trial_cost_cny === undefined || params.trial_cost_cny === null || params.trial_cost_cny === ''
       ? null : parseFloat(String(params.trial_cost_cny));
     if (trialCost !== null && (!isFinite(trialCost) || trialCost < 0)) throw new Error('trial_cost_cny 必须是非负数字');
-    if (trialCost === null) warnings.push('未输入单次放大试验成本；风险筛查不会推导预期货币损失');
+    if (trialCost === null) warn('未输入单次放大试验成本；风险筛查不会推导预期货币损失');
 
     const report: ScaleupRiskReport = {
       run_id: run.id,
@@ -1878,6 +1925,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       equipment_risks: equipmentRisks,
       trial_cost_cny: trialCost,
       warnings,
+      warning_items: warningItems,
       evidence: heuristicEvidence('仅适用于本次放大 run 的预测、工况点、物理极值与图谱设计包络的风险筛查；不构成设备设计校核或放行结论。', Object.keys(predictions).length),
     };
     assertScaleupResultJson('risk_json', report);
@@ -1906,11 +1954,13 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const pcA = rows.find((r) => r.level === levelA)?.process_code || null;
     const pcB = rows.find((r) => r.level === levelB)?.process_code || null;
     const warnings: string[] = [];
-    if (!pcA) warnings.push(`${levelA} 级未绑定工艺，按空图谱对比`);
-    if (!pcB) warnings.push(`${levelB} 级未绑定工艺，按空图谱对比`);
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
+    if (!pcA) warn('{level} 级未绑定工艺，按空图谱对比', { level: levelA });
+    if (!pcB) warn('{level} 级未绑定工艺，按空图谱对比', { level: levelB });
 
-    const gA = this.loadGraphByCode(pcA, warnings, levelA);
-    const gB = this.loadGraphByCode(pcB, warnings, levelB);
+    const gA = this.loadGraphByCode(pcA, warn, levelA);
+    const gB = this.loadGraphByCode(pcB, warn, levelB);
 
     // 组装两份 diff 集合后调纯函数（V5-2：diff 核心已抽为 diffGraphSets 供 MOC 共用）
     const diff = diffGraphSets(
@@ -1928,6 +1978,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       edges: diff.edges,
       summary: diff.summary,
       warnings,
+      warning_items: warningItems,
     };
   }
 
@@ -2067,6 +2118,12 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         const n = parseFloat(String(v));
         if (k && isFinite(n)) out[k] = n;
       }
+      if (out.volume_m3 == null && isFinite(out.reactor_volume_l)) out.volume_m3 = out.reactor_volume_l / 1000;
+      if (out.batch_size_kg == null && isFinite(out.batch_kg)) out.batch_size_kg = out.batch_kg;
+      delete out.reactor_volume_l;
+      delete out.batch_kg;
+      delete out.heat_flux_kw_m2;
+      delete out.residence_h;
     } catch { /* 空 */ }
     return out;
   }
@@ -2185,8 +2242,9 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     processCode: string | null,
     operatingPoint: Record<string, number>,
     predictions: Record<string, { mean: number }>,
-    warnings: string[],
+    warnTarget: ScaleupWarnTarget,
   ): EquipmentRiskFlag[] {
+    const warn = asScaleupWarn(warnTarget);
     if (!processCode) return [];
     let nodes, edges;
     try {
@@ -2229,17 +2287,19 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       const rawUnit = (fieldUnitStmt.get(fieldCode) as { unit: string | null } | undefined)?.unit;
       const unit = rawUnit ? normUnit(rawUnit) : '';
       if (!unit) {
-        warnings.push(`设备越限字段「${fieldCode}」未登记单位，按设计口径直接比较，请人工复核`);
+        warn('设备越限字段「{field}」未登记单位，按设计口径直接比较，请人工复核', { field: fieldCode });
         return { value, unit: rawUnit || '', normalized: false };
       }
       const candidate = conversionStmt.get(unit) as { factor: number; offset: number; dimension: string } | undefined;
       const design = conversionStmt.get(kind === 'pressure' ? 'mpa' : 'c') as { factor: number; offset: number; dimension: string } | undefined;
       if (!candidate || !design) {
-        warnings.push(`设备越限字段「${fieldCode}」单位「${rawUnit}」未登记换算，按设计口径直接比较，请人工复核`);
+        warn('设备越限字段「{field}」单位「{unit}」未登记换算，按设计口径直接比较，请人工复核', { field: fieldCode, unit: rawUnit || '' });
         return { value, unit: rawUnit || '', normalized: false };
       }
       if (candidate.dimension !== design.dimension) {
-        warnings.push(`设备越限字段「${fieldCode}」单位「${rawUnit}」与${kind === 'pressure' ? '压力' : '温度'}量纲不一致，已跳过该字段`);
+        warn('设备越限字段「{field}」单位「{unit}」与{dimension}量纲不一致，已跳过该字段', {
+          field: fieldCode, unit: rawUnit || '', dimension: kind === 'pressure' ? '压力' : '温度',
+        });
         return null;
       }
       return { value: value * candidate.factor + candidate.offset, unit: rawUnit || '', normalized: true };
@@ -2310,19 +2370,21 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     processCode: string | null,
     operatingPoint: Record<string, number>,
     predictions: Record<string, { mean: number }>,
-    warnings: string[],
+    warnTarget: ScaleupWarnTarget,
   ): EquipmentRiskFlag[] {
+    const warn = asScaleupWarn(warnTarget);
     if (!processCode) return [];
     const valuesMap: Record<string, number> = { ...operatingPoint };
     for (const [fieldCode, prediction] of Object.entries(predictions)) {
       if (typeof prediction.mean === 'number' && Number.isFinite(prediction.mean)) valuesMap[fieldCode] = prediction.mean;
     }
     const checked = expressionRuleService.checkExpressionRules(valuesMap, processCode);
-    warnings.push(...checked.warnings);
+    checked.warnings.forEach((message) => warn('{message}', { message }));
     return checked.violations.map((violation) => {
       const firstField = violation.fields[0] ?? 'expression';
       const actual = violation.field_values[firstField] ?? 0;
       const snapshot = Object.entries(violation.field_values).map(([key, value]) => `${key}=${value}`).join('、');
+      const snapshotEn = Object.entries(violation.field_values).map(([key, value]) => `${key}=${value}`).join(', ');
       return {
         kind: 'expression_rule',
         field_code: firstField,
@@ -2332,6 +2394,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         medium: null,
         severity: violation.severity === 'hard' ? 'critical' : 'warn',
         note: `[表达式约束] ${violation.rule_name}：${violation.description}${snapshot ? `（实际：${snapshot}）` : ''}`,
+        note_en: `[Expression constraint] ${violation.rule_name}: ${violation.description_en}${snapshotEn ? ` (actual: ${snapshotEn})` : ''}`,
       };
     });
   }
@@ -2351,7 +2414,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
    * 段② 敏感度：from 级最近任务六层包 + 工况点基线 → 逐字段 ±5% 扰动复算，
    * 取目标均值最大相对摆幅排序。2N 次 predictEphemeral（N=勾选字段数，已限流 ≤20）。
    */
-  private async runSensitivity(run: ScaleupRunRow, operatingPoint: Record<string, number>, fields: string[], warnings?: string[]): Promise<SensitivityEntry[]> {
+  private async runSensitivity(run: ScaleupRunRow, operatingPoint: Record<string, number>, fields: string[], warn?: ScaleupWarn): Promise<SensitivityEntry[]> {
     const db = getDatabase();
     const fromLevel = db.prepare(
       'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
@@ -2359,7 +2422,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const processCode = fromLevel && fromLevel.process_code ? fromLevel.process_code.trim() : '';
     if (!processCode) throw new Error(`${run.from_level} 级未绑定工艺，无法做敏感度`);
     // V5.3 T1：优先复用推演落库的基准任务，回退最近任务（loud）。
-    const basisId = this.resolveBasisTaskId(db, run, processCode, warnings);
+    const basisId = this.resolveBasisTaskId(db, run, processCode, warn);
     const taskRow = { id: basisId };
     const taskDetail = processRepository.getTaskDetail(taskRow.id);
     if (!taskDetail) throw new Error(`任务 #${taskRow.id} 详情读取失败`);
@@ -2447,13 +2510,16 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const stepFrac = Math.max(0.02, Math.min(0.5, this.firstFiniteNum(params.step_fraction, 0.1)));
 
     const warnings: string[] = [];
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
     let predictMeans: (o: Record<string, number>) => Promise<Record<string, number>>;
     try {
-      predictMeans = await this.makePredictMeans(run, warnings);
+      predictMeans = await this.makePredictMeans(run, warn);
     } catch (e) {
+      warn('全局敏感度未完成：{message}', { message: (e as Error).message });
       return {
         run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac,
-        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message], evidence: insufficientEvidence('本次 Morris 筛查未取得可用 ML 预测，不能作参数影响结论。', 0),
+        model_calls: 0, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('本次 Morris 筛查未取得可用 ML 预测，不能作参数影响结论。', 0),
       };
     }
 
@@ -2464,8 +2530,8 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       const baseMeans = await predictMeans(operatingPoint); calls++;
       const targetKeys = Object.keys(baseMeans).filter(tk => isFinite(baseMeans[tk]) && Math.abs(baseMeans[tk]) > 1e-9);
       if (targetKeys.length === 0) {
-        warnings.push('无有效目标预测均值，无法归一化，全局敏感度不可用');
-        return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, evidence: insufficientEvidence('缺少有效预测目标，Morris 筛查不可用于参数结论。', calls) };
+        warn('无有效目标预测均值，无法归一化，全局敏感度不可用');
+        return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('缺少有效预测目标，Morris 筛查不可用于参数结论。', calls) };
       }
       const g = (means: Record<string, number>): number => {
         let acc = 0, n = 0;
@@ -2510,10 +2576,10 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       entries.sort((a, b) => b.mu_star - a.mu_star);
       entries.forEach((e, i) => { e.rank = i + 1; });
 
-      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, available: true, warnings, evidence: heuristicEvidence('仅适用于本次 run、选定字段及相对扰动邻域内的 Morris 全局筛查；结果用于排序，不可替代工艺试验或人工结论。', calls) };
+      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, available: true, warnings, warning_items: warningItems, evidence: heuristicEvidence('仅适用于本次 run、选定字段及相对扰动邻域内的 Morris 全局筛查；结果用于排序，不可替代工艺试验或人工结论。', calls) };
     } catch (e) {
-      warnings.push(`全局敏感度未完成：${(e as Error).message}`);
-      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, evidence: insufficientEvidence('Morris 筛查未完成，不能作参数影响结论。', calls) };
+      warn('全局敏感度未完成：{message}', { message: (e as Error).message });
+      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('Morris 筛查未完成，不能作参数影响结论。', calls) };
     }
   }
 
@@ -2535,14 +2601,17 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const { N } = deriveSobolSampleSize(k);
     const stepFrac = Math.max(0.02, Math.min(0.5, this.firstFiniteNum(params.step_fraction, 0.1)));
     const warnings: string[] = [];
+    const warningItems: ServiceMessageItem[] = [];
+    const warn = createWarnCollector(warnings, warningItems);
 
     let predictMeans: (o: Record<string, number>) => Promise<Record<string, number>>;
     try {
-      predictMeans = await this.makePredictMeans(run, warnings);
+      predictMeans = await this.makePredictMeans(run, warn);
     } catch (e) {
+      warn('Sobol 全局敏感度未完成：{message}', { message: (e as Error).message });
       return {
         run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
-        model_calls: 0, entries: [], available: false, warnings: [(e as Error).message], sample_size: N, evidence: insufficientEvidence('本次 Sobol 估计未取得可用 ML 预测，不能作主效应结论。', 0),
+        model_calls: 0, entries: [], available: false, warnings, warning_items: warningItems, sample_size: N, evidence: insufficientEvidence('本次 Sobol 估计未取得可用 ML 预测，不能作主效应结论。', 0),
       };
     }
 
@@ -2594,8 +2663,8 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         if (isFinite(mean) && Math.abs(mean) > 1e-9) { denom[tk] = mean; targetKeys.push(tk); }
       }
       if (targetKeys.length === 0) {
-        warnings.push('无有效目标预测均值，无法归一化，Sobol 全局敏感度不可用');
-        return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N, evidence: insufficientEvidence('缺少有效预测目标，Sobol 估计不可用于参数结论。', calls) };
+        warn('无有效目标预测均值，无法归一化，Sobol 全局敏感度不可用');
+        return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, sample_size: N, evidence: insufficientEvidence('缺少有效预测目标，Sobol 估计不可用于参数结论。', calls) };
       }
       const g = (means: Record<string, number>): number => {
         let acc = 0, n = 0;
@@ -2608,7 +2677,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       const yABi = rawABi.map(col => col.map(g));
 
       const est = estimateSobolS1(yA, yB, yABi);
-      if (est.noise) warnings.push('部分一阶指数 S1 估计为负（估计噪声），已归零展示；如需更稳可改用 Morris 或增大采样预算');
+      if (est.noise) warn('部分一阶指数 S1 估计为负（估计噪声），已归零展示；如需更稳可改用 Morris 或增大采样预算');
 
       const entries: GlobalSensitivityEntry[] = fields.map((fc, i) => ({
         field_code: fc,
@@ -2623,16 +2692,16 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
 
       return {
         run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
-        model_calls: calls, entries, available: true, warnings, sample_size: N, estimate_noise: est.noise, evidence: heuristicEvidence('仅适用于本次 run、最多四个字段及 Saltelli 相对扰动邻域的 Sobol 一阶估计；不含交互效应，不可替代试验与人工结论。', calls),
+        model_calls: calls, entries, available: true, warnings, warning_items: warningItems, sample_size: N, estimate_noise: est.noise, evidence: heuristicEvidence('仅适用于本次 run、最多四个字段及 Saltelli 相对扰动邻域的 Sobol 一阶估计；不含交互效应，不可替代试验与人工结论。', calls),
       };
     } catch (e) {
-      warnings.push(`Sobol 全局敏感度未完成：${(e as Error).message}`);
-      return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, sample_size: N, evidence: insufficientEvidence('Sobol 估计未完成，不能作主效应结论。', calls) };
+      warn('Sobol 全局敏感度未完成：{message}', { message: (e as Error).message });
+      return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, sample_size: N, evidence: insufficientEvidence('Sobol 估计未完成，不能作主效应结论。', calls) };
     }
   }
 
   /** 从 from 级最近任务构建 predictEphemeral 均值函数（B3 敏感度与 O3 全局敏感度共用）。 */
-  private async makePredictMeans(run: ScaleupRunRow, warnings?: string[]): Promise<(overrides: Record<string, number>) => Promise<Record<string, number>>> {
+  private async makePredictMeans(run: ScaleupRunRow, warn?: ScaleupWarn): Promise<(overrides: Record<string, number>) => Promise<Record<string, number>>> {
     const db = getDatabase();
     const fromLevel = db.prepare(
       'SELECT process_code FROM scaleup_levels WHERE project_id = ? AND level = ?'
@@ -2640,7 +2709,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     const processCode = fromLevel && fromLevel.process_code ? fromLevel.process_code.trim() : '';
     if (!processCode) throw new Error(`${run.from_level} 级未绑定工艺，无法做敏感度`);
     // V5.3 T1：优先复用推演落库的基准任务，回退最近任务（loud）。
-    const basisId = this.resolveBasisTaskId(db, run, processCode, warnings);
+    const basisId = this.resolveBasisTaskId(db, run, processCode, warn);
     const taskRow = { id: basisId };
     const taskDetail = processRepository.getTaskDetail(taskRow.id);
     if (!taskDetail) throw new Error(`任务 #${taskRow.id} 详情读取失败`);
@@ -2676,7 +2745,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
     db: ReturnType<typeof getDatabase>,
     run: ScaleupRunRow,
     processCode: string,
-    warnings?: string[],
+    warn?: ScaleupWarn,
   ): number {
     const raw = run.basis_task_id;
     if (raw != null && isFinite(Number(raw))) {
@@ -2684,9 +2753,9 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         'SELECT id, process_code FROM analysis_tasks WHERE id = ?'
       ).get(Number(raw)) as { id: number; process_code: string | null } | undefined;
       if (bt && (bt.process_code || '').trim() === processCode) return bt.id;
-      warnings?.push(
-        `推演记录登记的基准任务 #${raw} 已失效或工艺不符，改用工艺 ${processCode} 最近任务复算`
-      );
+      warn?.('推演记录登记的基准任务 #{taskId} 已失效或工艺不符，改用工艺 {process} 最近任务复算', {
+        taskId: Number(raw), process: processCode,
+      });
     }
     const taskRow = db.prepare(
       'SELECT id FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 1'
@@ -2716,7 +2785,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
   }
 
   // ── B5 拓扑差异私有助手 ──────────────────────────────────────────────────
-  private loadGraphByCode(pc: string | null, warnings: string[], levelLabel: string): {
+  private loadGraphByCode(pc: string | null, warn: ScaleupWarn, levelLabel: string): {
     nodesByCode: Map<string, GraphNode>;
     codeById: Map<string, string>;
     edges: GraphEdge[];
@@ -2734,7 +2803,7 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
       codeById.set(n.node_id, code);
       if (!nodesByCode.has(code)) nodesByCode.set(code, n);   // 同码取首个（铁律#8 位号本应唯一）
     }
-    if (noCode > 0) warnings.push(`${levelLabel} 级有 ${noCode} 个节点无位号（node_code），未参与拓扑对比`);
+    if (noCode > 0) warn('{level} 级有 {count} 个节点无位号（node_code），未参与拓扑对比', { level: levelLabel, count: noCode });
     const nodeIds = new Set(nodes.map((n) => n.node_id));
     try { edges = graphRepository.listAllEdges().filter((e) => nodeIds.has(e.from_node) || nodeIds.has(e.to_node)); } catch { edges = []; }
     return { nodesByCode, codeById, edges };

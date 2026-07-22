@@ -280,7 +280,7 @@ async function renderProcessGraph() {
         // 字典管理抽屉（默认收起）
         '<div id="pgDictDrawer" style="width:0;overflow:hidden;transition:width 0.25s ease;' +
              'background:var(--color-bg-surface,#1C1F2A);border-left:1px solid var(--color-border-base,rgba(255,255,255,0.08));flex-shrink:0">' +
-          '<div id="pgDictInner" style="width:820px;height:100%;display:flex;flex-direction:column;box-sizing:border-box">' +
+          '<div id="pgDictInner" style="width:100%;height:100%;display:flex;flex-direction:column;box-sizing:border-box">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;' +
                  'border-bottom:1px solid var(--color-border-base,rgba(255,255,255,0.08));flex-shrink:0">' +
               '<span style="font-weight:700;font-size:calc(13px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + t('字典管理') + '</span>' +
@@ -776,8 +776,9 @@ function _pgBuildEdgeConfig(ed) {
             text:               parts.join(' · '),
             fontSize:           10,
             fill:               'var(--color-legacy-4b5667)',
-            stroke:             'rgba(255,255,255,0.92)',
-            strokeWidth:        3,
+            // 细描边只在复杂交叉边上维持文字可读；不再用固定白色粗描边制造“白框”。
+            stroke:             'var(--color-bg-base, #12151C)',
+            strokeWidth:        1.1,
             paintOrder:         'stroke',
             textAnchor:         'middle',
             textVerticalAnchor: 'middle',
@@ -4305,15 +4306,22 @@ var _pgDictTabNames = ['area', 'stage', 'raw', 'product', 'field', 'equipclass',
 var _pgEquipClassList = [];  // P0-A1：设备类目列表缓存
 // H4：字段经济系数缓存（C 级商业机密，永不出境，仅本地展示用）
 var _pgDictEconomicsMap = {};  // field_code → { value, currency, note }
+var _PG_DICT_DRAWER_MAX_WIDTH = 1080;
+var _PG_DICT_DRAWER_MIN_CANVAS_WIDTH = 500;
+
+function _pgDictDrawerWidth() {
+  // 留出左侧导航、图谱画布和详情栏的最小可操作空间；宽屏再扩展到字段表所需的上限。
+  var viewport = Math.max(0, window.innerWidth || 0);
+  return Math.max(680, Math.min(_PG_DICT_DRAWER_MAX_WIDTH, viewport - _PG_DICT_DRAWER_MIN_CANVAS_WIDTH));
+}
 
 // ── 开关 ────────────────────────────────────────────────────────────────────
 
 window.pgToggleDictDrawer = function() {
   var el = document.getElementById('pgDictDrawer');
   if (!el) return;
-  // 加宽：380px → 640px → 820px（字段字典列较多，英文态更长，640 仍会换行挤压）
-  var opening = el.style.width !== '820px';
-  el.style.width    = opening ? '820px' : '0';
+  var opening = el.style.width === '0px' || el.style.width === '0';
+  el.style.width    = opening ? _pgDictDrawerWidth() + 'px' : '0';
   el.style.overflow = opening ? 'visible' : 'hidden';
   if (opening) { _pgDictSwitchTab(_pgDictActiveTab); }
 };
@@ -5179,8 +5187,8 @@ function _pgDictRenderFieldPanel() {
         (f.is_computed ? ' <span title="' + t('派生字段（值由计算表达式得出，不可手动录入）') + '" style="display:inline-block;padding:0 4px;border-radius:3px;font-size:calc(8px * var(--font-scale));color:var(--warning,#F59E0B);border:1px solid var(--warning,#F59E0B)">fx</span>' : '') +
         (aliasInline ? '<div style="font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escapeHtml(aliasInline) + '">' + t('别名：') + escapeHtml(aliasInline) + '</div>' : '') +
       '</td>' +
-      '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + escapeHtml(f.unit || '—') + '</td>' +
-      '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280)">' + escapeHtml(t(CAT_LABEL[f.field_category]) || f.field_category || '—') + '</td>' +
+      '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280);white-space:nowrap">' + escapeHtml(f.unit || '—') + '</td>' +
+      '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280);white-space:nowrap">' + escapeHtml(t(CAT_LABEL[f.field_category]) || f.field_category || '—') + '</td>' +
       '<td style="padding:4px 5px;font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' +
         (f.precision_abs != null ? '±' + f.precision_abs : '') +
         (f.test_method ? '<br>' + escapeHtml(f.test_method.slice(0, 12)) : '') + '</td>' +
@@ -5207,7 +5215,7 @@ function _pgDictRenderFieldPanel() {
       ? '<button class="btn btn-outline btn-sm" id="pgDictDeriveEconBtn" ' + gwAction('pg.dictDeriveEconomics') + ' style="margin-right:4px" title="' + escapeHtml(t('调用 ML 自动推导各字段边际经济系数，不覆盖专家修正行')) + '">' + icon('zap', { size: 12 }) + ' ' + t('一键推导') + '</button>'
       : '') + _pgDictAddBtn('openField', t('新增字段')),
     body:
-      '<table style="width:100%;border-collapse:collapse">' +
+      '<table style="min-width:900px;width:100%;border-collapse:collapse">' +
         '<thead style="' + _PG_DICT_THEAD_STICKY + '">' +
           '<tr style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' +
             '<th style="text-align:left;padding:6px 5px">' + t('编码') + '</th><th style="text-align:left;padding:6px 5px">' + t('名称') + '</th>' +

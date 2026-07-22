@@ -11,6 +11,13 @@ const path    = require('path');
 const fs      = require('fs');
 const crypto  = require('crypto');
 
+// 回归默认与已安装应用的常驻 ML 服务隔离，避免训练/clear_data 误写真实模型池。
+// 需要激活在线 ML 段时，由调用方显式传入 COGNIPLANT_TEST_ML_SERVICE_URL。
+process.env.NODE_ENV = 'test';
+if (!process.env.COGNIPLANT_TEST_ML_SERVICE_URL) {
+  process.env.COGNIPLANT_TEST_ML_SERVICE_URL = 'http://127.0.0.1:17766';
+}
+
 // 测试可能由 IDE、PowerShell 管道或 CI 日志采集器启动；它们提前关闭
 // stdout/stderr 时，Node 会以 EPIPE 触发流 error 事件。测试结果已无处可写，
 // 不应因此让 Electron 主进程报未捕获异常；其他流错误仍按原语义抛出。
@@ -12106,11 +12113,11 @@ app.whenReady().then(async () => {
     const fsx = require('fs');
     const pathx = require('path');
     const repoRoot = pathx.resolve(__dirname, '..');
-    // 基线 = 2026-07-21 U5 收官时的残量。econ 已清零；scaleup 剩余多为非用户可见的
-    // 技术性提示（未命中/OOD/外推域等），本轮不强制迁移，但**不许再涨**。
+    // V5.9-U9 已把碳排与放大全部分支收口；三服务裸 push 基线均为 0。
     const BASELINE = {
       'src/services/economic-calc-service.ts': 0,
-      'src/services/scaleup-service.ts': 20,
+      'src/services/carbon-accounting-service.ts': 0,
+      'src/services/scaleup-service.ts': 0,
     };
     // 只统计 push 字符串/模板字面量字面量（'…' 或 `…`）——不含变量拼接的另算，但模板串本身即回潮面
     const RE = /warnings\.push\(\s*['`]/g;
@@ -12129,13 +12136,135 @@ app.whenReady().then(async () => {
       assert(over.length === 0, over.join('\n  '));
     });
     await t('I18N-SRV01-2 结构化双写机制在位（createWarnCollector 被两服务使用）', async () => {
-      for (const rel of ['src/services/economic-calc-service.ts', 'src/services/scaleup-service.ts']) {
+      for (const rel of ['src/services/economic-calc-service.ts', 'src/services/carbon-accounting-service.ts', 'src/services/scaleup-service.ts']) {
         const src = fsx.readFileSync(pathx.join(repoRoot, rel), 'utf8');
         assert(/createWarnCollector\(/.test(src), `${rel} 未使用 createWarnCollector——U5 双写机制被移除，英文态提示会回退中文`);
       }
       // 渲染层翻译助手在位
       const uic = fsx.readFileSync(pathx.join(repoRoot, 'src/renderer/pages/ui-components.js'), 'utf8');
       assert(/window\.gwSvcMsg\b/.test(uic) && /window\.gwSvcMsgList\b/.test(uic), 'ui-components 缺 gwSvcMsg/gwSvcMsgList 翻译助手');
+    });
+  }
+
+  // ── V59-UX02：2026-07-22 字段/i18n/演示链路防回潮 ────────────────────────
+  section('V59-UX02 现场复测字段语义与业务入口守卫');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    const read = (rel) => fsx.readFileSync(pathx.join(repoRoot, rel), 'utf8');
+
+    await t('V59-UX02-1 机理公式和 K 匿名字段均走人语化显示', async () => {
+      const ml = read('src/renderer/pages/page-ml-monitor.js');
+      const task = read('src/renderer/pages/page-task-center.js');
+      assert(/function _mlHumanizeMechanismText\b/.test(ml), '机理公式人语化转换器缺失');
+      assert(/_mlHumanizeMechanismText\(c\.formula/.test(ml) && /_mlHumanizeMechanismText\(tm\.term/.test(ml), '机理公式或项列表仍直接展示 field_code');
+      assert(/vulnerable_fields\.map\(function\(fc\).*fieldText\(fc/.test(task), '任务详情 K 匿名风险字段未通过字段元数据转换');
+    });
+
+    await t('V59-UX02-2 放大演示规模基准只写现行契约并兼容旧 L 键', async () => {
+      const seed = read('src/main/db-seeds-demo.ts');
+      const svc = read('src/services/scaleup-service.ts');
+      assert(/volume_m3:\s*0\.005/.test(seed) && /batch_size_kg:\s*2/.test(seed), '演示三级档案未使用现行规模基准键');
+      assert(!/\{\s*reactor_volume_l:\s*5/.test(seed), '演示种子仍在写 reactor_volume_l 旧键');
+      assert(/legacyLiters\s*\/\s*1000/.test(svc), '历史 reactor_volume_l 未做 L→m³ 读取兼容');
+    });
+
+    await t('V59-UX02-3 导入数据去向、经济演示回跳与培训工艺后果说明在位', async () => {
+      const gateway = read('src/renderer/pages/page-data-gateway.js');
+      const onboarding = read('src/renderer/pages/onboarding-wizard.js');
+      const econ = read('src/renderer/pages/page-economics-center.js');
+      const training = read('src/renderer/pages/page-training-center.js');
+      assert(gateway.includes('数据去向与保密边界') && gateway.includes('不直接加入外部大模型提示'), '数据导入中心缺少模型参与/外发边界说明');
+      assert(/destination\s*=\s*_ow\.sourcePage/.test(onboarding), '首启向导仍固定跳任务中心');
+      assert(econ.includes("onboardingOpenFromEmpty('page-economics-center','economics')"), '经济中心演示入口未携带来源页');
+      assert(training.includes('安全、质量与设备后果') && training.includes('辅助指标：经济与能耗影响'), '沙盘培训仍以经济卡为核心，工艺后果流程缺失');
+    });
+
+    await t('V59-UX02-4 表达式约束和核算降级提示具备英文结构化契约', async () => {
+      const expr = read('src/services/expression-rule-service.ts');
+      const rule = read('src/services/rule-engine-service.ts');
+      const econ = read('src/renderer/pages/page-economics-center.js');
+      const scaleupPage = read('src/renderer/pages/page-scaleup-center.js');
+      const carbon = read('src/services/carbon-accounting-service.ts');
+      assert(expr.includes('describeExprAstEn') && expr.includes('description_en:'), '表达式规则缺英文人语描述');
+      assert(rule.includes('rule_description_en:') && econ.includes('v.rule_description_en'), 'What-if 未透传/消费英文表达式约束');
+      assert(scaleupPage.includes('f.note_en ? f.note_en : f.note'), '放大风险列表未消费英文表达式约束说明');
+      assert(carbon.includes('warning_items') && /createWarnCollector\(warnings, warningItems\)/.test(carbon), '碳排核算降级提示未结构化双写');
+    });
+
+    await t('V59-UX02-5 危险按钮、许可证、图谱标签和局部滚动样式不回潮', async () => {
+      const css = read('src/renderer/styles.css');
+      const license = read('src/renderer/pages/page-license-center.js');
+      const graph = read('src/renderer/pages/page-process-graph.js');
+      const review = read('src/renderer/pages/page-case-review.js');
+      const feedback = read('src/renderer/pages/page-feedback-center.js');
+      assert(/\.light-theme \.gw-btn\.danger[\s\S]*color-mix/.test(css) && /\.eye-care-theme \.gw-btn\.danger[\s\S]*color-mix/.test(css), '亮色/护眼危险按钮仍可能回潮为深红实心底');
+      assert(/data-panel-body[^\n]*display:flex;align-items:center/.test(license), '许可证顶部状态卡未使用标准内边距正文');
+      assert(/strokeWidth:\s*1\.1/.test(graph) && !/strokeWidth:\s*3[,.]/.test(graph), '图谱连线标签仍使用粗白描边');
+      assert(/设备健康经济损失[\s\S]*?_renderCaseEquipmentLoss/.test(review) && /table-wrapper[^\n]*overflow-x:auto/.test(review), '设备损失表缺局部横向滚动');
+      assert(!feedback.includes('onboardingOpenFromEmpty()'), '反馈中心空态仍暴露一键载入演示');
+    });
+
+    await t('V59-UX02-6 生命周期动作、汇聚分页、字典宽度和推演族分页在位', async () => {
+      const scaleup = read('src/renderer/pages/page-scaleup-center.js');
+      const scaleupIpc = read('src/main/ipc/scaleup.ts');
+      const dashboardIpc = read('src/main/ipc/dashboard.ts');
+      const attention = read('src/renderer/pages/page-attention-center.js');
+      const graph = read('src/renderer/pages/page-process-graph.js');
+      assert(scaleupIpc.includes("scaleup:getDeletionDisposition") && scaleup.includes('scaleupLifecycleAction'), '放大项目生命周期菜单未按事实证据选择删除/归档');
+      assert(/filtered\.slice\(offset, offset \+ limit\)/.test(dashboardIpc) && attention.includes('_attnFilter.pageSize'), '分析发现汇聚未形成服务端分页闭环');
+      assert(graph.includes('_PG_DICT_DRAWER_MAX_WIDTH') && graph.includes('min-width:900px'), '字典抽屉仍为单一窄固定宽度');
+      assert(scaleup.includes('_scaleupFamilyPageSize') && scaleup.includes('scaleup.familyNext'), '推演族速览缺分页状态或操作');
+    });
+
+    await t('V59-UX02-7 报告导出与 Toast 专项静态守卫', async () => {
+      require(pathx.join(repoRoot, 'test', 'v59-report-export-toast.js'));
+    });
+  }
+
+  // ── V5.9 U18/U25/U26/U27/U28/U29：模型/沙箱/恢复/主题安全守卫 ──────────────
+  section('V59-SAFE 模型诊断与沙箱安全边界');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    const read = rel => fsx.readFileSync(pathx.join(repoRoot, rel), 'utf8');
+
+    await t('V59-SAFE-1 沙箱克隆必须在线备份、核验后才写启动标记', async () => {
+      const src = read('src/main/sandbox-mode.ts');
+      assert(src.includes('await mainDb.backup(mainTarget)') && src.includes('await archiveDb.backup(archiveTarget)'), '主库/归档库必须使用 SQLite 在线备份');
+      assert(src.includes("pragma('quick_check'") && src.includes('verifyDatabaseSnapshot(mainTarget'), '临时快照必须做 quick_check 和关键表计数核验');
+      assert(src.indexOf('await cloneProductionToSandbox()') < src.indexOf('fs.writeFileSync(FLAG_FILE'), '克隆必须在写 active flag 前完成');
+      assert(!/copyFileSync\(src, dst\)/.test(src), '禁止恢复为直接复制活 DB 文件');
+      const ipcSrc = read('src/main/ipc/sandbox.ts');
+      assert((ipcSrc.match(/ctx\.requireAdmin\(\)/g) || []).length >= 2, '进入/退出沙箱 IPC 都必须由主进程校验管理员身份');
+    });
+
+    await t('V59-SAFE-2 登录恢复与沙箱落点不得绕过页面门卫', async () => {
+      const src = read('src/renderer/app.js');
+      assert(!/currentPage\s*=\s*lastPage/.test(src), '禁止登录恢复直接赋 currentPage=lastPage');
+      assert(/ADMIN_PAGES\.indexOf\(lastPage\)\s*===\s*-1/.test(src), '敏感页必须从恢复候选中排除');
+      assert(/restoreTarget\s*=\s*inSandbox\s*\?\s*'page-task-center'/.test(src), '沙箱启动必须固定安全落点');
+      assert(/page\s*!==\s*'page-training-center'\s*\|\|\s*!!window\._sandboxActive/.test(src), '培训中心左侧入口必须仅沙箱可见');
+    });
+
+    await t('V59-SAFE-3 正式模型链路与共享主题基础设施在位', async () => {
+      const cfg = read('src/services/model-config-service.ts');
+      const transport = read('src/services/outbound/http-transport.ts');
+      const protocol = read('src/services/outbound/provider-protocol.ts');
+      const external = read('src/services/external-model-call-service.ts');
+      const system = read('src/main/ipc/system.ts');
+      const runner = read('test/run-tests.js');
+      assert(cfg.includes('normalizeProviderEndpoint(provider)') && cfg.includes('recommendedProviderTimeoutMs(provider)'), '正式调用须复用端点归一化并采用负载超时下限');
+      for (const stage of ["'first_byte'", "'chunk_gap'", "'overall'"]) assert(transport.includes(`diag.timeoutStage = ${stage}`), `缺超时阶段 ${stage}`);
+      assert(protocol.includes("headers['x-api-key']") && protocol.includes("headers['anthropic-version']"), 'Anthropic native auth must use the shared provider protocol adapter');
+      assert(protocol.includes("message.role === 'system'") && protocol.includes('body.system = system'), 'Anthropic system messages must be separated from messages');
+      assert(transport.includes("parsed.type === 'content_block_delta'") && transport.includes("delta?.type === 'text_delta'"), 'Anthropic SSE text_delta must be parsed');
+      assert((external.match(/buildProviderRequestBody\(this\.config/g) || []).length === 4, 'main, correction, diagnosis and tool-round calls must share the provider body adapter');
+      assert(!/headers\['Authorization'\]\s*=\s*`Bearer/.test(external), 'formal calls must not bypass provider-specific auth');
+      assert(system.includes("getSharedUiPreference('theme')") && system.includes("setSharedUiPreference('theme', value)"), '主题必须读写真实 userData 共享白名单');
+      assert(runner.includes("COGNIPLANT_TEST_ML_SERVICE_URL = 'http://127.0.0.1:17766'"), '回归必须默认隔离已安装应用的常驻 ML 服务');
     });
   }
 
