@@ -1,4 +1,4 @@
-# 工智策 CogniPlant 生产级落地改造——数据库改造清单 V1.0
+# 工智策 CogniPlant 生产级落地改造——数据库改造清单 V6.0
 
 ## 一、目标
 
@@ -6,7 +6,7 @@
 
 1. **真实生产对象主线**：原料批次 → 装置运行 → 产品批次；
 2. **数据血缘主线**：原始值 → 转换值 → 模型输入 → 预测 → 建议；
-3. **模型资格主线**：训练 → 验证 → Shadow → Production；
+3. **模型资格主线**：训练证据 → 技术验证 → Offline Shadow Validation → Qualified → active；
 4. **执行效果主线**：预测 → 建议 → 批准 → 实际执行 → 最终结果。
 
 原则：
@@ -15,7 +15,9 @@
 - 新数据表优先使用外键和版本字段；
 - 所有生产事实必须可追溯；
 - 所有计算结果必须标记来源与版本；
-- 高频 Historian 数据不长期复制到 SQLite，只保存索引、窗口和快照。
+- 数据只来自用户主动选择的本地离线文件或授权人工录入；
+- 禁止保存工业系统网络端点、在线凭据、订阅游标或回写配置；
+- 过程历史数据按分析所需时间窗导入 SQLite，并保存源文件 SHA-256、文件内定位和导入回执。
 
 ---
 
@@ -28,21 +30,22 @@
 示例：
 
 ```text
-v42 production_runtime_mode
-v43 industrial_semantics
-v44 data_provenance
-v45 production_batch
-v46 batch_alignment
-v47 data_quality
-v48 reconciliation
-v49 economic_semantics
-v50 model_qualification
-v51 prediction_observation
-v52 recommendation_effectiveness
-v53 production_evidence
+v42 decouple_and_retire_non_core_centers
+v43 production_runtime_mode
+v44 industrial_semantics
+v45 data_provenance
+v46 production_batch
+v47 batch_alignment
+v48 data_quality
+v49 reconciliation
+v50 economic_semantics
+v51 model_qualification
+v52 prediction_observation
+v53 recommendation_effectiveness
+v54 production_evidence
 ```
 
-实际版本号以当前最新 migration head 为准。
+截至 2026-07-22，源码 `VERSIONED_MIGRATIONS` head 为 v41，因此本清单从 v42 起连续编号；实施前仍须再次读取源码 head，若已变化则整体顺延，不得复用版本号。
 
 ---
 
@@ -60,47 +63,46 @@ CREATE TABLE system_runtime_profiles (
   activated_at TEXT,
   activated_by TEXT
 );
+
+CREATE UNIQUE INDEX idx_runtime_profile_one_active
+  ON system_runtime_profiles(is_active) WHERE is_active = 1;
 ```
 
 约束：
 
 - 同一时间只能有一个 active；
 - PRODUCTION 模式下禁止自动执行 demo seed。
+- PRODUCTION 仅表示正式证据模式，不表示软件与生产系统联网。
 
 ---
 
 # 四、工业变量语义
 
-## 4.1 industrial_variables
+## 4.1 扩展既有 field_dictionary
+
+`field_dictionary.field_code` 已是全局唯一的字段元数据真相源。V6.0 禁止再建 `industrial_variables`，也禁止把元数据复制进 `cp_graph_node_metrics`。只在既有表上增加当前无法表达的字段：
 
 ```sql
-CREATE TABLE industrial_variables (
-  id TEXT PRIMARY KEY,
-  process_id TEXT,
-  equipment_id TEXT,
-  field_code TEXT NOT NULL,
-  display_name TEXT NOT NULL,
-  variable_type TEXT NOT NULL,
-  variable_role TEXT NOT NULL,
-  physical_dimension TEXT,
-  standard_unit TEXT,
-  source_system TEXT,
-  source_tag TEXT,
-  is_manipulable INTEGER NOT NULL DEFAULT 0,
-  can_ml_input INTEGER NOT NULL DEFAULT 1,
-  can_econ_input INTEGER NOT NULL DEFAULT 0,
-  hard_min REAL,
-  hard_max REAL,
-  normal_min REAL,
-  normal_max REAL,
-  max_step_change REAL,
-  metadata_json TEXT,
-  version INTEGER NOT NULL DEFAULT 1,
-  is_active INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+ALTER TABLE field_dictionary ADD COLUMN variable_type TEXT;
+ALTER TABLE field_dictionary ADD COLUMN variable_role TEXT;
+ALTER TABLE field_dictionary ADD COLUMN is_manipulable INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE field_dictionary ADD COLUMN can_ml_input INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE field_dictionary ADD COLUMN can_econ_input INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE field_dictionary ADD COLUMN normal_range_min REAL;
+ALTER TABLE field_dictionary ADD COLUMN normal_range_max REAL;
+ALTER TABLE field_dictionary ADD COLUMN max_step_change REAL;
+ALTER TABLE field_dictionary ADD COLUMN metadata_version INTEGER NOT NULL DEFAULT 1;
 ```
+
+复用关系：
+
+- 标准单位继续使用 `field_dictionary.unit`；
+- 字段类型继续使用 `standard_field_type`；
+- 量纲从 `field_type_dimensions` 推导；
+- 允许录入单位来自 `units`；
+- 线性换算复用 `unit_conversions`；
+- 硬极值继续使用 `industrial_limits` 及现有安全范围，不在字段字典重复维护；
+- `cp_graph_node_metrics` 只保存节点—字段绑定。
 
 ### 建议枚举
 
@@ -133,20 +135,9 @@ DERIVED
 
 ---
 
-## 4.2 industrial_units
+## 4.2 复用现有单位体系
 
-```sql
-CREATE TABLE industrial_units (
-  unit_code TEXT PRIMARY KEY,
-  dimension TEXT NOT NULL,
-  canonical_unit TEXT NOT NULL,
-  conversion_type TEXT NOT NULL,
-  factor REAL,
-  offset REAL,
-  formula_id TEXT,
-  is_active INTEGER NOT NULL DEFAULT 1
-);
-```
+不新增 `industrial_units`。`units`、`unit_conversions`、`field_type_dimensions` 是单位与量纲的唯一真相源。V6.0 只补齐缺失单位、索引和一致性校验：`convertible=1` 的单位必须存在有效换算路径；跨量纲换算直接阻断。
 
 ---
 
@@ -176,6 +167,8 @@ CREATE TABLE conversion_formulas (
 
 # 五、生产批次主线
 
+Wave 2 只实施最小批次模型：`material_lots`、`production_batches`、`batch_material_links`、`batch_process_windows`，并通过 `analysis_tasks.production_batch_id` 复用现有任务原料/工艺/产品值表。下列 `batch_equipment_runs`、`batch_lab_results`、`batch_product_outputs`、`batch_energy_consumption` 仅作为后续候选结构；在真实文件证明现有值表无法表达前，不进入 v46，避免一次性过度建模和双写。
+
 ## 5.1 material_lots
 
 ```sql
@@ -203,7 +196,7 @@ CREATE TABLE material_lots (
 ```sql
 CREATE TABLE production_batches (
   id TEXT PRIMARY KEY,
-  process_id TEXT NOT NULL,
+  process_code TEXT NOT NULL,
   batch_type TEXT NOT NULL,
   batch_no TEXT NOT NULL UNIQUE,
   parent_batch_id TEXT,
@@ -217,7 +210,8 @@ CREATE TABLE production_batches (
   locked_at TEXT,
   locked_by TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (parent_batch_id) REFERENCES production_batches(id)
 );
 ```
 
@@ -235,7 +229,9 @@ CREATE TABLE batch_material_links (
   unit TEXT,
   ratio REAL,
   source_type TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (material_lot_id) REFERENCES material_lots(id)
 );
 ```
 
@@ -257,21 +253,26 @@ BYPRODUCT
 CREATE TABLE batch_process_windows (
   id TEXT PRIMARY KEY,
   batch_id TEXT NOT NULL,
-  process_id TEXT NOT NULL,
-  equipment_id TEXT,
+  process_code TEXT NOT NULL,
+  equipment_node_id INTEGER,
   window_start TEXT NOT NULL,
   window_end TEXT NOT NULL,
   window_type TEXT NOT NULL,
-  steady_state_window_id TEXT,
+  steady_state_window_id INTEGER,
   confidence REAL,
   alignment_method TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (equipment_node_id) REFERENCES cp_graph_nodes(id),
+  FOREIGN KEY (steady_state_window_id) REFERENCES steady_state_windows(window_id)
 );
 ```
 
 ---
 
 ## 5.5 batch_equipment_runs
+
+**状态：Deferred，非 V6 首批迁移。**
 
 ```sql
 CREATE TABLE batch_equipment_runs (
@@ -290,12 +291,14 @@ CREATE TABLE batch_equipment_runs (
 
 ## 5.6 batch_lab_results
 
+**状态：Deferred，非 V6 首批迁移。**
+
 ```sql
 CREATE TABLE batch_lab_results (
   id TEXT PRIMARY KEY,
   batch_id TEXT NOT NULL,
   sample_id TEXT,
-  variable_id TEXT NOT NULL,
+  field_code TEXT NOT NULL,
   value REAL,
   unit TEXT,
   sampled_at TEXT,
@@ -306,13 +309,17 @@ CREATE TABLE batch_lab_results (
   source_system TEXT,
   source_record_id TEXT,
   data_quality_grade TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code)
 );
 ```
 
 ---
 
 ## 5.7 batch_product_outputs
+
+**状态：Deferred，非 V6 首批迁移。**
 
 ```sql
 CREATE TABLE batch_product_outputs (
@@ -330,6 +337,8 @@ CREATE TABLE batch_product_outputs (
 ---
 
 ## 5.8 batch_energy_consumption
+
+**状态：Deferred，非 V6 首批迁移。**
 
 ```sql
 CREATE TABLE batch_energy_consumption (
@@ -357,10 +366,21 @@ CREATE TABLE data_lineage_records (
   entity_type TEXT NOT NULL,
   entity_id TEXT NOT NULL,
   field_code TEXT,
-  data_class TEXT NOT NULL,
+  value_kind TEXT NOT NULL CHECK(value_kind IN ('OBSERVED','CALCULATED','PREDICTED','SIMULATED','RECOMMENDED','ASSUMED')),
+  acquisition_source TEXT NOT NULL CHECK(acquisition_source IN ('FILE','MANUAL','INTERNAL')),
+  verification_status TEXT NOT NULL CHECK(verification_status IN ('UNVERIFIED','VERIFIED','APPROVED')),
+  quality_grade TEXT NOT NULL CHECK(quality_grade IN ('A','B','C','BLOCKED')),
   source_system TEXT,
   source_tag TEXT,
   source_record_id TEXT,
+  source_file_sha256 TEXT,
+  source_locator TEXT,
+  import_batch_id INTEGER,
+  source_declared_by TEXT,
+  source_declared_at TEXT,
+  verified_by TEXT,
+  verified_at TEXT,
+  verification_note TEXT,
   original_value_json TEXT,
   current_value_json TEXT,
   unit TEXT,
@@ -368,9 +388,35 @@ CREATE TABLE data_lineage_records (
   quality_code TEXT,
   batch_id TEXT,
   version INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code),
+  FOREIGN KEY (import_batch_id) REFERENCES historian_import_batches(batch_id),
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  CHECK (
+    acquisition_source <> 'FILE'
+    OR (source_system IS NOT NULL AND source_file_sha256 IS NOT NULL
+        AND source_locator IS NOT NULL AND import_batch_id IS NOT NULL
+        AND source_declared_by IS NOT NULL AND source_declared_at IS NOT NULL)
+  ),
+  CHECK (
+    acquisition_source <> 'MANUAL'
+    OR (verified_by IS NOT NULL AND verified_at IS NOT NULL AND verification_note IS NOT NULL)
+  )
 );
+
+CREATE INDEX idx_data_lineage_entity
+  ON data_lineage_records(entity_type, entity_id);
+CREATE INDEX idx_data_lineage_import_batch
+  ON data_lineage_records(import_batch_id);
 ```
+
+离线来源约束：
+
+- `source_system` 记录原始业务系统类型，例如 `DCS_FILE_EXPORT`、`LIMS_FILE_EXPORT`、`ERP_FILE_EXPORT`，不得保存网络地址；
+- `source_file_sha256` 必须对应导入回执中的文件哈希；
+- `source_locator` 保存工作表/行号或 JSON 路径等可复核位置；PDF 默认仅作为证据附件，其中数值只有在人工复核后才能按 `MANUAL` 事实入库；
+- `import_batch_id` 优先关联既有 `historian_import_batches.batch_id`，禁止用在线查询指针代替来源证据。
+- 文件 SHA-256 证明文件一致性，不证明来源真实性；`source_declared_by/source_declared_at` 与业务复核记录共同承担来源声明。
 
 ---
 
@@ -447,7 +493,7 @@ CREATE TABLE data_quality_events (
   id TEXT PRIMARY KEY,
   assessment_id TEXT,
   batch_id TEXT,
-  variable_id TEXT,
+  field_code TEXT,
   event_type TEXT NOT NULL,
   severity TEXT NOT NULL,
   message TEXT NOT NULL,
@@ -455,7 +501,10 @@ CREATE TABLE data_quality_events (
   resolved INTEGER NOT NULL DEFAULT 0,
   resolved_by TEXT,
   resolved_at TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (assessment_id) REFERENCES data_quality_assessments(id),
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code)
 );
 ```
 
@@ -468,7 +517,7 @@ CREATE TABLE data_quality_events (
 ```sql
 CREATE TABLE reconciliation_models (
   id TEXT PRIMARY KEY,
-  process_id TEXT NOT NULL,
+  process_code TEXT NOT NULL,
   name TEXT NOT NULL,
   version INTEGER NOT NULL,
   input_definition_json TEXT NOT NULL,
@@ -511,10 +560,11 @@ CREATE TABLE reconciliation_runs (
 CREATE TABLE economic_calculation_runs (
   id TEXT PRIMARY KEY,
   batch_id TEXT,
-  task_id TEXT,
+  task_id INTEGER NOT NULL,
   calculation_type TEXT NOT NULL,
-  price_book_id TEXT,
-  price_book_version INTEGER,
+  price_book_id INTEGER,
+  price_book_updated_at TEXT,
+  price_snapshot_sha256 TEXT,
   status TEXT NOT NULL,
   raw_cost REAL,
   energy_cost REAL,
@@ -523,7 +573,10 @@ CREATE TABLE economic_calculation_runs (
   byproduct_revenue REAL,
   contribution_margin REAL,
   calculation_snapshot_json TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+  FOREIGN KEY (price_book_id) REFERENCES econ_price_books(id)
 );
 ```
 
@@ -555,7 +608,10 @@ CREATE TABLE economic_calculation_lines (
   formula_id TEXT,
   status TEXT NOT NULL,
   error_code TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (run_id) REFERENCES economic_calculation_runs(id),
+  FOREIGN KEY (quantity_lineage_id) REFERENCES data_lineage_records(id),
+  FOREIGN KEY (formula_id) REFERENCES conversion_formulas(id)
 );
 ```
 
@@ -564,6 +620,7 @@ CREATE TABLE economic_calculation_lines (
 - 错误量纲不得写 amount；
 - 失败行必须带 error_code；
 - 主 run 若存在关键失败行则 Blocked。
+- `calculation_snapshot_json` 必须固化当次账套与价格明细，`price_snapshot_sha256` 用于复算一致性；不能把不存在的账套版本号当作版本证据。
 
 ---
 
@@ -585,13 +642,58 @@ CREATE TABLE batch_economic_results (
 
 # 十、模型资格认证
 
+## 10.0 通用训练候选与训练证据
+
+实验设计中心退役后，反馈候选与模型训练证据必须成为 ML 核心基础设施，而不是继续依赖 `training_staging_items/experiment_training_jobs`。在退役迁移中先创建：
+
+```sql
+CREATE TABLE model_training_candidates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  process_code TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK(source_type IN ('FEEDBACK','IMPORTED_DATASET','MANUAL_SELECTION')),
+  source_reference TEXT,
+  dataset_snapshot_json TEXT NOT NULL,
+  dataset_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('ready','consumed','rejected')),
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT,
+  created_by_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(process_code, dataset_sha256)
+);
+
+CREATE TABLE model_training_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  candidate_id INTEGER,
+  process_code TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK(source_type IN ('LOCAL_TRAINING','IMPORTED_MODEL','LEGACY_MIGRATED')),
+  source_reference TEXT,
+  dataset_snapshot_json TEXT NOT NULL,
+  dataset_sha256 TEXT NOT NULL,
+  training_metrics_json TEXT NOT NULL,
+  validation_json TEXT NOT NULL,
+  artifact_paths_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('candidate','validated','failed','retired')),
+  created_by_user_id INTEGER,
+  created_by_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(process_code, dataset_sha256, created_at),
+  FOREIGN KEY (candidate_id) REFERENCES model_training_candidates(id)
+);
+```
+
+`ml_model_registry` 必须通过重建表的方式，把原有 `training_job_id` 外键替换为 `training_run_evidence_id INTEGER NOT NULL REFERENCES model_training_runs(id)`。不得使用 SQLite 关闭外键后直接删除父表的方式绕过迁移。
+
 ## 10.1 model_qualifications
 
 ```sql
 CREATE TABLE model_qualifications (
   id TEXT PRIMARY KEY,
-  model_version_id TEXT NOT NULL,
-  lifecycle_status TEXT NOT NULL,
+  model_registry_id INTEGER NOT NULL,
+  qualification_status TEXT NOT NULL CHECK(qualification_status IN ('DEVELOPMENT','VALIDATED','QUALIFIED','SUSPENDED','RETIRED')),
+  engineering_complete INTEGER NOT NULL DEFAULT 0,
+  evidence_complete INTEGER NOT NULL DEFAULT 0,
   training_batch_count INTEGER,
   validation_batch_count INTEGER,
   training_time_start TEXT,
@@ -607,7 +709,8 @@ CREATE TABLE model_qualifications (
   qualified_by TEXT,
   qualified_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (model_registry_id) REFERENCES ml_model_registry(id)
 );
 ```
 
@@ -618,13 +721,14 @@ CREATE TABLE model_qualifications (
 ```sql
 CREATE TABLE model_validation_runs (
   id TEXT PRIMARY KEY,
-  model_version_id TEXT NOT NULL,
+  model_registry_id INTEGER NOT NULL,
   validation_type TEXT NOT NULL,
   dataset_snapshot_id TEXT,
   metrics_json TEXT NOT NULL,
   pass INTEGER NOT NULL,
   executed_at TEXT NOT NULL,
-  executed_by TEXT
+  executed_by TEXT,
+  FOREIGN KEY (model_registry_id) REFERENCES ml_model_registry(id)
 );
 ```
 
@@ -645,12 +749,14 @@ SHADOW
 ```sql
 CREATE TABLE model_deployment_history (
   id TEXT PRIMARY KEY,
-  model_version_id TEXT NOT NULL,
-  previous_model_version_id TEXT,
+  model_registry_id INTEGER NOT NULL,
+  previous_model_registry_id INTEGER,
   action TEXT NOT NULL,
   reason TEXT,
   approved_by TEXT,
-  executed_at TEXT NOT NULL
+  executed_at TEXT NOT NULL,
+  FOREIGN KEY (model_registry_id) REFERENCES ml_model_registry(id),
+  FOREIGN KEY (previous_model_registry_id) REFERENCES ml_model_registry(id)
 );
 ```
 
@@ -663,10 +769,10 @@ CREATE TABLE model_deployment_history (
 ```sql
 CREATE TABLE prediction_observations (
   id TEXT PRIMARY KEY,
-  model_version_id TEXT NOT NULL,
-  task_id TEXT,
+  model_registry_id INTEGER NOT NULL,
+  task_id INTEGER,
   batch_id TEXT,
-  target_variable_id TEXT NOT NULL,
+  target_field_code TEXT NOT NULL,
   predicted_value REAL,
   predicted_lower REAL,
   predicted_upper REAL,
@@ -676,7 +782,12 @@ CREATE TABLE prediction_observations (
   error_value REAL,
   error_percent REAL,
   observed_at TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (model_registry_id) REFERENCES ml_model_registry(id),
+  FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (target_field_code) REFERENCES field_dictionary(field_code),
+  FOREIGN KEY (actual_lineage_id) REFERENCES data_lineage_records(id)
 );
 ```
 
@@ -689,10 +800,10 @@ CREATE TABLE prediction_observations (
 ```sql
 CREATE TABLE recommendation_effectiveness (
   id TEXT PRIMARY KEY,
-  recommendation_id TEXT NOT NULL,
-  task_id TEXT,
+  recommendation_id INTEGER NOT NULL,
+  task_id INTEGER,
   batch_id TEXT,
-  variable_id TEXT,
+  field_code TEXT,
   before_value REAL,
   recommended_value REAL,
   approved_value REAL,
@@ -704,7 +815,11 @@ CREATE TABLE recommendation_effectiveness (
   side_effect_json TEXT,
   effectiveness_status TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (recommendation_id) REFERENCES recommendations(id),
+  FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+  FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code)
 );
 ```
 
@@ -717,8 +832,8 @@ CREATE TABLE recommendation_effectiveness (
 ```sql
 CREATE TABLE production_evidence_snapshots (
   id TEXT PRIMARY KEY,
-  task_id TEXT,
-  recommendation_id TEXT,
+  task_id INTEGER NOT NULL,
+  recommendation_id INTEGER,
   batch_id TEXT,
   evidence_status TEXT NOT NULL,
   data_grade TEXT,
@@ -728,7 +843,10 @@ CREATE TABLE production_evidence_snapshots (
   safety_status TEXT,
   economic_status TEXT,
   evidence_json TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+  FOREIGN KEY (recommendation_id) REFERENCES recommendations(id),
+  FOREIGN KEY (batch_id) REFERENCES production_batches(id)
 );
 ```
 
@@ -736,13 +854,13 @@ CREATE TABLE production_evidence_snapshots (
 
 # 十四、任务表改造
 
-现有 task 表建议新增：
+现有 `analysis_tasks` 表建议新增：
 
 ```sql
-ALTER TABLE tasks ADD COLUMN production_batch_id TEXT;
-ALTER TABLE tasks ADD COLUMN runtime_mode TEXT;
-ALTER TABLE tasks ADD COLUMN evidence_status TEXT;
-ALTER TABLE tasks ADD COLUMN data_quality_grade TEXT;
+ALTER TABLE analysis_tasks ADD COLUMN production_batch_id TEXT;
+ALTER TABLE analysis_tasks ADD COLUMN runtime_mode TEXT;
+ALTER TABLE analysis_tasks ADD COLUMN evidence_status TEXT;
+ALTER TABLE analysis_tasks ADD COLUMN data_quality_grade TEXT;
 ```
 
 生产模式下：
@@ -753,30 +871,18 @@ ALTER TABLE tasks ADD COLUMN data_quality_grade TEXT;
 
 # 十五、模型表改造
 
-现有模型注册表建议新增：
+现有模型表是 `ml_model_registry`，其 `status` 与“每工艺仅一个 active”索引继续作为注册生命周期和 Champion 唯一真相源。不得新增 `lifecycle_status` 或 `champion_flag` 平行字段。
 
-```sql
-ALTER TABLE ml_models ADD COLUMN lifecycle_status TEXT;
-ALTER TABLE ml_models ADD COLUMN qualification_id TEXT;
-ALTER TABLE ml_models ADD COLUMN champion_flag INTEGER DEFAULT 0;
-```
+V6.0 只做两项结构调整：
 
-如实际表名不同，以当前 schema 为准。
+1. 在 v42 退役迁移中重建 `ml_model_registry`，把 `training_job_id` 替换为 `training_run_evidence_id` 并关联 `model_training_runs`；
+2. 资格状态、工程完成和证据完成写入 `model_qualifications`，不反向复制到注册表。
 
 ---
 
 # 十六、工艺指标表改造
 
-现有图谱指标表建议增加：
-
-```sql
-ALTER TABLE cp_graph_node_metrics ADD COLUMN variable_type TEXT;
-ALTER TABLE cp_graph_node_metrics ADD COLUMN variable_role TEXT;
-ALTER TABLE cp_graph_node_metrics ADD COLUMN physical_dimension TEXT;
-ALTER TABLE cp_graph_node_metrics ADD COLUMN standard_unit TEXT;
-ALTER TABLE cp_graph_node_metrics ADD COLUMN is_manipulable INTEGER DEFAULT 0;
-ALTER TABLE cp_graph_node_metrics ADD COLUMN can_econ_input INTEGER DEFAULT 0;
-```
+`cp_graph_node_metrics` 不增加工业语义字段，继续只承担节点—字段绑定。变量类型、角色、单位、量纲和经济/模型准入属性统一从 `field_dictionary` 及现有单位表读取，避免节点绑定和字段字典出现双写漂移。
 
 ---
 
@@ -786,7 +892,7 @@ ALTER TABLE cp_graph_node_metrics ADD COLUMN can_econ_input INTEGER DEFAULT 0;
 
 ```sql
 CREATE INDEX idx_batch_time ON production_batches(start_time, end_time);
-CREATE INDEX idx_batch_process ON production_batches(process_id);
+CREATE INDEX idx_batch_process ON production_batches(process_code);
 CREATE INDEX idx_lineage_batch ON data_lineage_records(batch_id);
 CREATE INDEX idx_lineage_source ON data_lineage_records(source_system, source_record_id);
 CREATE INDEX idx_quality_batch ON data_quality_assessments(batch_id);
@@ -803,7 +909,7 @@ CREATE INDEX idx_effectiveness_batch ON recommendation_effectiveness(batch_id);
 必须标记：
 
 ```text
-data_class = ASSUMED
+value_kind = ASSUMED
 runtime_mode = DEMO
 ```
 
@@ -815,7 +921,10 @@ runtime_mode = DEMO
 
 ```text
 source_system = FILE_IMPORT
-source_record_id = 文件名 + 行号
+source_record_id = 业务记录标识
+source_file_sha256 = 原文件 SHA-256
+source_locator = 文件名 + 工作表/行号
+import_batch_id = historian_import_batches.batch_id
 ```
 
 若无法识别真实生产批次：
@@ -840,7 +949,55 @@ LEGACY_UNVERIFIED
 
 ---
 
-# 十九、SQLite 使用边界
+# 十九、非核心模块退役迁移
+
+项目尚未进入生产环境，且不存在 DOE、HAZOP、MOC、实验记录等生产数据。V6.0 使用当前 migration head + 1 的独立事务迁移清理以下专属结构：
+
+```text
+doe_campaign_constraints
+doe_campaign_factors
+doe_runs
+doe_campaigns
+experiment_training_jobs
+training_staging_items
+experiment_sample_events
+experiment_feedback_candidates
+experiment_attachments
+experiment_measurements
+experiment_samples
+experiment_assignments
+experiment_records
+hazop_rows
+hazop_studies
+moc_requests
+```
+
+`sop_documents` 不在退役清单中：SOP 作为案例复盘的知识与证据资产保留，但不再属于独立安全合规中心。
+
+`experiment_training_jobs` 不能直接删除。现有 `ml_model_registry.training_job_id` 对其存在 `NOT NULL` 外键。v42 必须按以下顺序执行：
+
+1. 建立 `model_training_runs`；
+2. 将每个仍被 `ml_model_registry` 引用的训练收据迁移为通用训练证据，并逐行核对数据集哈希、模型版本和工艺编码；
+3. 重建 `ml_model_registry`，改用 `training_run_evidence_id`；
+4. 执行 `PRAGMA foreign_key_check`，结果必须为 0；
+5. 确认无未迁移引用后，才允许删除实验训练与实验生命周期表。
+
+研发放大主链也必须先解除 `scaleup-service → experiment_records` 依赖，改为任务上下文、放大项目基线或离线结果文件；数据库迁移不得通过保留无入口的实验表规避代码解耦。
+
+迁移规则：
+
+1. 迁移前生成待删除对象清单、各表记录数和当前数据库备份，不满足预检条件不得执行；
+2. 先通过受控 Demo 清理删除已知演示记录；除已完成核对的模型训练证据迁移外，所有待退役表必须为空，任一非零行都中止并输出表名和数量；
+3. 子表、索引、外键引用按依赖顺序清理，每个迁移包独立事务；
+4. `graph_snapshots`、`workflow_action_logs`、`report_registry`、`sop_documents` 等共享或保留表不得整体删除，只清理确定属于退役模块且无业务数据的专属引用；
+5. 不修改 v10/v12/v13/v23/v28/v29/v30 等历史迁移，确保迁移链连续可验证；
+6. 启动注册、Dashboard、研发放大、模型注册、Demo 服务、实体访问、引用完整性、运行清单、系统搜索、报告和迁移必备表检查必须同步移除退役依赖；
+7. 新装数据库执行完整迁移后不得残留退役表；升级测试必须验证 SQL 失败时整包事务回滚，结构删除成功后的恢复依赖迁移前备份；
+8. 事务提交前后均执行 `PRAGMA foreign_key_check`；升级后还必须完成模型注册、研发放大、系统启动、搜索、报告和完整性检查回归。
+
+---
+
+# 二十、SQLite 使用边界
 
 SQLite 保留：
 
@@ -853,20 +1010,22 @@ SQLite 保留：
 - 数据质量；
 - 血缘。
 
-不建议保存：
+按需保存：
 
-- 多年高频秒级 DCS 原始数据。
+- 用户选定时间窗内的离线过程历史数据；
+- 原始文件 SHA-256、导入回执和文件内定位；
+- 稳态窗口、数据摘要和必要分析快照；
+- 支撑结论复算所需的最小原始记录集。
 
-应保存：
+禁止保存：
 
-- Historian 查询指针；
-- 时间窗口；
-- 数据摘要；
-- 必要分析快照。
+- DCS/PLC/SCADA/Historian/LIMS/MES/ERP 网络地址或在线凭据；
+- 实时订阅游标、后台同步状态和控制写回配置；
+- 无明确分析用途的企业多年全量高频数据副本。
 
 ---
 
-# 二十、迁移验收标准
+# 二十一、迁移验收标准
 
 数据库改造完成必须满足：
 
@@ -877,7 +1036,13 @@ SQLite 保留：
 5. 任意建议能绑定证据快照；
 6. 任意经济结果能反查数量与单价；
 7. 错误量纲不能产生金额；
-8. Production 模型必须有 qualification；
+8. 正式建议使用的 `active` 模型必须有 `Qualified` 资格记录；
 9. 所有迁移脚本支持回滚或明确不可逆策略；
-10. 旧系统主链功能无数据丢失。
-
+10. 旧系统主链功能无数据丢失；
+11. 退役模块专属表、索引和外键引用全部清除；
+12. 数据库不存在工业系统在线端点、凭据、订阅或回写配置；
+13. 任意外部事实均能反查源文件 SHA-256、文件内定位和导入回执。
+14. 退役迁移执行前存在可验证备份；预检失败不会改变 schema 或数据；迁移中途失败可整包回滚。
+15. `PRAGMA foreign_key_check` 返回 0，模型注册记录全部关联通用训练证据，研发放大不再查询实验表；
+16. 不存在 `industrial_variables`、`industrial_units` 等平行真相源，字段语义只由 `field_dictionary` 和现有单位体系提供；
+17. 新库全量迁移、v41 升级迁移、失败回滚和备份恢复四种路径均通过。

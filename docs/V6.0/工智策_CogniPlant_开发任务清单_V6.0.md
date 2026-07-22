@@ -1,8 +1,10 @@
-# 工智策 CogniPlant 生产级落地改造——开发任务清单 V1.0
+# 工智策 CogniPlant 生产级落地改造——开发任务清单 V6.0
 
 ## 一、使用说明
 
-本文档用于将《工智策 CogniPlant 生产级落地改造方案 V1.0》拆解为可执行研发任务。
+本文档用于将《工智策 CogniPlant 生产级落地改造方案 V6.0》拆解为可执行研发任务。
+
+永久边界：本产品仅在单机本地处理人工导入的离线文件，禁止开发 DCS、PLC、SCADA、Historian、LIMS、MES、ERP 的网络连接、实时订阅、轮询、回写或控制接口。`PRODUCTION` 表示正式证据模式，不表示在线生产环境。核心业务必须断网可用；用户主动配置的大模型服务仅为可选非核心通道，不得成为正式数值结论或证据门的依赖。
 
 任务优先级定义：
 
@@ -46,8 +48,8 @@
 生产模式：
 
 - 禁止自动加载 Demo Seed；
-- 禁止 ASSUMED 数据进入正式分析；
-- 禁止测试模型被标记为 Production；
+- 禁止 `valueKind=ASSUMED` 数据进入正式分析；
+- 禁止测试模型被激活为 `active` 或获得 `Qualified` 资格；
 - 禁止未知来源数据参与正式经济核算；
 - 禁止降级后继续生成“正式建议”。
 
@@ -60,9 +62,9 @@
 
 所有页面顶部显示当前运行模式。
 
-生产模式显示：
+正式证据模式显示：
 
-`生产环境 / Production`
+`正式数据 / Production Evidence`
 
 演示模式显示：
 
@@ -88,27 +90,20 @@ interface IndustrialDataPoint {
   sourceRecordId?: string;
   batchId?: string;
   equipmentId?: string;
-  qualityCode: string;
-  dataClass: DataClass;
+  valueKind: 'OBSERVED' | 'CALCULATED' | 'PREDICTED' | 'SIMULATED' | 'RECOMMENDED' | 'ASSUMED';
+  acquisitionSource: 'FILE' | 'MANUAL' | 'INTERNAL';
+  verificationStatus: 'UNVERIFIED' | 'VERIFIED' | 'APPROVED';
+  qualityGrade: 'A' | 'B' | 'C' | 'BLOCKED';
+  qualityCode?: string;
   originalValue?: unknown;
   transformationHistory: TransformationStep[];
   version: number;
 }
 ```
 
-## B-02【P0】新增 DataClass 枚举
+## B-02【P0】建立正交数据语义
 
-```text
-ACTUAL
-LAB
-MANUAL_VERIFIED
-CALCULATED
-RECONCILED
-PREDICTED
-SIMULATED
-RECOMMENDED
-ASSUMED
-```
+不得把事实性质、采集来源、人工核验和质量等级混在单一 `DataClass` 中。分别使用 `valueKind`、`acquisitionSource`、`verificationStatus`、`qualityGrade`；正式化验由 `sourceSystem=LIMS_FILE_EXPORT` 表达，数据协调记录在 transformation history 中。
 
 ## B-03【P0】上下文构建器强制带来源
 
@@ -117,7 +112,7 @@ ASSUMED
 任何字段进入分析上下文时必须带：
 
 - 来源；
-- 数据类别；
+- 数值性质、采集来源和核验状态；
 - 时间；
 - 质量等级；
 - 变换历史。
@@ -202,7 +197,7 @@ DERIVED
 
 ## D-03【P0】变量元数据管理
 
-每个工艺变量必须维护：
+扩展现有 `field_dictionary` 作为字段元数据唯一真相源；`cp_graph_node_metrics` 只保存节点—字段绑定，不复制元数据。每个工艺变量必须维护：
 
 - 业务名称；
 - 技术代号；
@@ -211,7 +206,6 @@ DERIVED
 - 维度；
 - 标准单位；
 - 允许单位；
-- 来源系统；
 - 是否可操纵；
 - 是否可进入模型；
 - 是否可进入经济计算；
@@ -219,9 +213,11 @@ DERIVED
 - 设计上下限；
 - 默认质量规则。
 
+具体文件来源、源系统声明和源记录定位属于逐次导入血缘，不写入字段字典。
+
 ## D-04【P1】工艺组态中心升级
 
-节点指标编辑器增加上述字段。
+字段字典编辑器维护上述元数据；节点指标编辑器仅选择全局唯一 `field_code` 并只读展示摘要。
 
 只有 MV 可被优化器作为决策变量。
 
@@ -239,6 +235,8 @@ DERIVED
 - 单位转换；
 - 转换路径；
 - 非法运算阻断。
+
+实现必须复用现有 `units`、`unit_conversions`、`field_type_dimensions` 和 `field_dictionary.unit`，不得再建立平行单位主表。
 
 ## E-02【P0】经济计算量纲门
 
@@ -287,7 +285,9 @@ ECON_CALC_BLOCKED
 
 ## F-01【P0】新增 Production Batch Domain
 
-定义：
+首版只建设 `production_batches`、`material_lots`、`batch_material_links`、`batch_process_windows` 和任务关联，复用现有任务原料/工艺/产品值表；设备运行、化验、产品输出和能耗专表在真实数据证明必要前不得提前建设。
+
+业务定义：
 
 - 原料批次；
 - 掺混批次；
@@ -332,28 +332,31 @@ ECON_CALC_BLOCKED
 
 ---
 
-# 八、工作流 G：数据接入与时间对齐
+# 八、工作流 G：离线数据导入与时间对齐
 
-## G-01【P0】Historian Adapter 接口
+## G-01【P0】过程历史文件适配器
 
 统一：
 
 ```ts
-queryTags()
-queryRange()
-queryAggregate()
-getQuality()
+parseLocalFile()
+validateSchema()
+mapFields()
+extractTimeRange()
+getImportedQuality()
 ```
 
-第一阶段可以使用：
+只允许使用：
 
 - CSV Adapter；
 - Excel Adapter；
-- 企业 Historian API Adapter。
+- JSON Adapter（可选）。
 
-## G-02【P1】LIMS Adapter
+禁止提供企业 Historian API、网络地址、账号凭据、实时查询或后台轮询配置。每次导入必须复用 `historian_import_batches` 记录文件 SHA-256、导入人、时间范围、行数和处理状态。
 
-实现正式化验导入。
+## G-02【P1】LIMS 化验导出文件适配器
+
+实现正式化验报告的离线文件导入，不连接 LIMS API。
 
 必须保留：
 
@@ -363,7 +366,7 @@ getQuality()
 - 审核状态；
 - 检测方法。
 
-## G-03【P1】MES/ERP Adapter
+## G-03【P1】MES/ERP 导出文件适配器
 
 试点阶段至少支持：
 
@@ -372,11 +375,13 @@ getQuality()
 - 产品产量；
 - 产品结算价格。
 
+所有数据均由用户选择本地文件导入；禁止配置 MES/ERP 网络端点或自动同步任务。
+
 ## G-04【P0】开发 batch-alignment-service.ts
 
 解决：
 
-- DCS 时间窗；
+- 离线导入的过程历史时间窗；
 - 原料批次；
 - 化验时滞；
 - 产品批次
@@ -511,17 +516,17 @@ SCENARIO
 
 ## K-01【P0】模型生命周期
 
-新增：
+复用 `ml_model_registry.status`，不得建立第二套注册状态机：
 
 ```text
-Development
-Validated
-Shadow
-Qualified
-Production
-Suspended
-Retired
+candidate  → Development
+validated  → 技术验证完成
+approved   → 人工批准
+active     → 当前正式证据模式模型
+retired    → 已退役
 ```
+
+`Qualified/Suspended` 由资格记录表达，`Shadow` 作为验证类型表达。
 
 ## K-02【P0】开发 model-qualification-service.ts
 
@@ -534,15 +539,17 @@ Retired
 - 工程精度；
 - Shadow 结果。
 
+增加 Data Readiness Gate：真实独立批次、时间跨度、原料/工况覆盖和目标标签未达到预声明门槛时，只允许形成“工程完成”状态，模型不得获得正式资格。
+
 ## K-03【P0】生产建议模型门
 
-只有：
+只有注册表状态为 `approved` 或 `active`，且资格记录为：
 
-`Qualified` 或 `Production`
+`Qualified`
 
 模型允许进入正式建议链。
 
-## K-04【P1】Champion/Challenger
+## K-04【P2】Champion/Challenger
 
 正式模型：
 
@@ -552,7 +559,7 @@ Champion。
 
 Challenger。
 
-支持自动比较，但替换必须人工批准。
+仅在真实独立批次达到 Data Readiness Gate 后启用自动比较，替换必须人工批准；当前无生产数据阶段不作为 V6 工程完成条件。
 
 ## K-05【P1】模型卡升级
 
@@ -590,7 +597,7 @@ OUT_OF_DOMAIN
 允许：
 
 - 提示需要实验；
-- 推荐 DOE；
+- 建议在系统外开展 DOE 或小试；
 - 推荐专家复核。
 
 ---
@@ -702,7 +709,7 @@ REPORT
 至少整理：
 
 - 真实原料批次；
-- DCS；
+- DCS/Historian 历史导出文件及导入回执；
 - 中间化验；
 - 产品化验；
 - 能耗；
@@ -712,77 +719,120 @@ REPORT
 
 要求模型在不知道最终结果的前提下预测。
 
-## P-03【P1】Shadow Mode
+## P-03【P1】Offline Shadow Validation
 
-连续运行：
+按生产时间顺序连续导入并盲测：
 
 - ≥30 个独立批次；
 - 或 ≥3 个月。
 
-## P-04【P1】Advisory Mode
+不得实时连接生产系统；最终结果在预测完成后通过另一份离线文件导入并解锁比较。
 
-生产建议必须人工批准。
+## P-04【P1】Offline Advisory
 
-## P-05【P2】Controlled Trial
+系统只生成本地建议报告；建议必须人工批准，并由人员在系统外决定和执行。系统不得回写生产系统。
 
-仅允许低风险建议。
+## P-05【P2】External Controlled Trial 记录
+
+仅允许低风险建议。试验在系统外按企业现行制度执行，工智策不管理 DOE 战役、样品流转或实验室流程。
 
 必须完成：
 
 - 工艺审批；
 - 规则检查；
 - 安全评估；
-- 必要时 MOC。
+- 必要时由企业既有 MOC 流程线下审批；
+- 实际执行值和最终结果通过离线文件导入或授权人工录入。
 
 ---
 
-# 十八、研发优先顺序
+# 十八、工作流 Q：非核心模块退役与离线边界收口
 
-## 第一批必须完成
+## Q-01【P0】退役安全合规中心
+
+删除独立菜单、页面、路由、HAZOP/MOC 工作台、IPC、preload API、专属演示种子和报告入口。只移除 `hazop.edit`、`moc.edit` 能力及对应通道；保留 Capability Token 基础设施、`industrialLimits.edit`、规则/模型/设置/备份等高危门禁。SOP 作为案例复盘中的知识与证据资产继续保留，不再归属独立安全合规中心。
+
+## Q-02【P0】退役实验设计中心
+
+删除独立菜单、页面、DOE/实验记录/样品/训练工作台、IPC、preload API、许可证功能键、放大接力和驾驶舱卡片，并只移除 `doe.edit`、`experiment.edit`、`experiment.train`。OUT_OF_DOMAIN 仅输出“建议开展线下 DOE/小试/专家复核”，不在系统内管理实验生命周期。
+
+退役前必须完成两项核心解耦：
+
+1. 将实验专属 `training_staging_items/experiment_training_jobs` 解耦为通用 `model_training_candidates/model_training_runs`，并把 `ml_model_registry.training_job_id` 改为通用训练证据关系，迁移并核对现有模型注册记录；
+2. 删除 `scaleup-service` 对 `experiment_records` 的硬查询，研发放大只从任务上下文、放大项目基线或用户导入的线下试验结果读取数据。
+
+## Q-03【P0】数据库退役迁移
+
+项目尚未进入生产环境且无 DOE、HAZOP、MOC、实验记录生产数据。使用当前 migration head + 1 的独立事务迁移：先建立通用模型训练证据结构并重建模型注册外键，再删除专属表、索引和外键引用。不得修改已发布历史迁移，不得删除共享的规则、审计、SOP、模型、任务或图谱表。清理演示数据后，待删除表必须全部为空；任何非零行或外键核对不一致均阻断迁移。
+
+## Q-04【P0】单机离线架构守卫
+
+新增源码与依赖扫描：禁止生产代码出现工业系统网络客户端、DCS/PLC/SCADA 写入、Historian/LIMS/MES/ERP 在线 Adapter、实时订阅和后台同步任务。允许的“连接测试”仅限用户主动配置的大模型服务或本机 ML 服务，不得扩展为工业控制系统接入。
+
+退役依赖扫描必须覆盖启动注册、Dashboard、研发放大、模型注册、Demo 装载/清理、实体访问守卫、引用完整性、运行清单、系统搜索、报告、迁移必备表检查和自动化测试；不得只删菜单与页面。
+
+---
+
+# 十九、研发优先顺序
+
+不得把全部 P0 并行铺开。按以下波次依次施工；上一波次的验收门未通过，下一波次不得标记开工。
+
+## Wave 0：边界收口
 
 ```text
-A
-B
-C
-D
-E
-F
-H
+Q → A
+```
+
+先退役偏离核心的中心、清除工业在线能力，再完成 Demo/Test/Production Evidence 隔离。验收：退役残留为 0、核心安全门不减弱、断网核心流程可启动。
+
+## Wave 1：数据可信底座
+
+```text
+B → C → D → E → H
+```
+
+建立统一数据对象、来源血缘、工业语义、单位量纲和数据质量门。验收：关键事实 100% 可追溯，未知量纲和低质量数据不能形成正式结论。
+
+## Wave 2：离线批次事实链
+
+```text
+G → F → I
+```
+
+建立生产批次、离线文件导入/时间对齐和数据协调。验收：原料—过程—产品可按批次复核，文件导入可重放且不连接任何工业系统。
+
+## Wave 3：确定性经济闭环
+
+```text
 J
-K
-L
-N
 ```
 
-这是 Production-Grade 核心底座。
+先让 Actual/Estimated/Scenario 三账分离并可复算，再进入模型价值证明。验收：任意金额可反查数量、单价、单位、公式和数据来源。
 
-## 第二批
+## Wave 4：模型与正式证据门
 
 ```text
-G
-I
-M
-O
+K → L → O → N
 ```
 
-完成真实生产闭环。
+建立模型资格、OOD、LLM 权限边界和正式证据门。验收：未经资格认证、超适用域或证据不足的结果只能降级或阻断。
 
-## 第三批
+## Wave 5：结果回录与离线试点
 
 ```text
-P
+M → P
 ```
 
-进入现场验证。
+完成预测—建议—系统外执行—实际结果回录，并开展离线历史盲测、Offline Shadow Validation 和 Offline Advisory。验收：用可追溯真实结果证明建议有效性，不以页面完成度代替业务证据。
 
 ---
 
-# 十九、建议里程碑
+# 二十、建议里程碑
 
-## M1：系统能判断数据真假
+## M1：系统能判断数据身份和可信程度
 完成：
 
-- DataClass；
+- ValueKind / AcquisitionSource / VerificationStatus / QualityGrade；
 - Provenance；
 - Mode 隔离。
 
@@ -798,8 +848,8 @@ P
 完成：
 
 - Batch；
-- Historian；
-- LIMS；
+- 离线过程历史文件与导入回执；
+- 离线化验文件；
 - Alignment。
 
 ## M4：系统能判断模型能不能用
@@ -820,7 +870,7 @@ P
 
 ---
 
-# 二十、Definition of Done
+# 二十一、Definition of Done
 
 任何生产级功能在标记完成前必须满足：
 
@@ -833,5 +883,28 @@ P
 7. 降级和阻断逻辑完成；
 8. 文档完成；
 9. 不使用 Demo 数据进行正式验收；
-10. 工艺或业务负责人签字确认业务规则。
+10. 工艺或业务负责人签字确认业务规则；
+11. 不存在工业系统网络连接、实时订阅、回写或控制代码；
+12. 每个外部事实都能追溯到本地源文件 SHA-256、文件内记录和导入回执。
 
+对于依赖真实生产数据或企业执行的任务，必须分别记录两种状态：
+
+- **工程完成**：代码、迁移、自动化测试和断网流程通过；
+- **证据完成**：真实批次、业务签字、工况覆盖和实际结果达到验收门槛。
+
+当前没有历史生产数据，K 的正式资格结论以及 P/M 的试点价值结论只能保持“证据待完成”，不得因工程完成自动标记完成。
+
+---
+
+# 二十二、阶段追踪矩阵
+
+| 波次 | 工作流 | 主要数据库变化 | 主要验收组 | 阶段输出 |
+|---|---|---|---|---|
+| Wave 0 | Q、A | 通用训练证据解耦、退役专属表、运行模式 | TC-RUNTIME、TC-SAFE | 单机离线边界与模块退役闭环 |
+| Wave 1 | B、C、D、E、H | `field_dictionary` 扩展、血缘、质量 | TC-DATA、TC-UNIT、TC-DQ | 单个离线事实可识别、可追溯、可阻断 |
+| Wave 2 | G、F、I | 导入回执关联、最小批次主线、协调记录 | TC-BATCH、TC-ALIGN、TC-RECON | 单批次原料—过程—产品证据链 |
+| Wave 3 | J | 经济运行、明细和批次结果 | TC-ECON | Actual/Estimated/Scenario 可复算 |
+| Wave 4 | K、L、O、N | 资格、验证、证据快照 | TC-MODEL、TC-OOD、TC-EVIDENCE | 模型会拒绝、建议有证据 |
+| Wave 5 | M、P | 预测观察、建议效果 | TC-PILOT | 系统外执行结果可回录和复盘 |
+
+每个工作流开工前必须把任务项、实际 migration 版本、测试用例编号和源码改动记录到同一阶段验收记录中；未建立追踪关系不得关闭该工作流。
