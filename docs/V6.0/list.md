@@ -18,6 +18,7 @@
 | [V6.0方案可行性分析报告.md](V6.0方案可行性分析报告.md) | 五条修订裁定（已全部并入本清单） |
 | [V6.0技术跃迁建议书.md](V6.0技术跃迁建议书.md) | §A–G 全部已批准跃迁项的实现思路（本清单 T-* 任务的规格源） |
 | [试点数据需求清单.md](试点数据需求清单.md) + [交接模板包/](交接模板包/) | 现场落地工具（G7 的模板基线） |
+| [Q1_v42迁移设计.md](Q1_v42迁移设计.md) / [DF1_数据工厂架构.md](DF1_数据工厂架构.md) / [E1_量纲内核类型设计.md](E1_量纲内核类型设计.md) / [I1_数据协调数学规格.md](I1_数据协调数学规格.md) | Fable 🔴 设计产物（2026-07-22 已交付）——Q1/DF1/E1/I1 实现者的直接施工图 |
 
 ## 全局裁定（开发中不得违反，违反即返工）
 
@@ -54,17 +55,17 @@
 
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
-| Q1 🔴 | ⬜ | **v42 解耦迁移**：建通用训练候选/训练证据两表；迁移 `experiment_training_jobs` 中被 `ml_model_registry` 引用的收据（逐行核对 dataset_sha256/model_version/process_code）；重建 `ml_model_registry` 改 `training_run_evidence_id`（保留全部 UNIQUE 约束与每工艺唯一 active 部分索引）；前后 `PRAGMA foreign_key_check`=0。**Fable 出迁移设计并评审产物**，实现可交主力模型 | 🔴 Fable 设计/评审 + 主力实现 | 无 |
+| Q1 🔴 | 🔄 | （Fable 设计已交付 → [Q1_v42迁移设计.md](Q1_v42迁移设计.md)，待主力实现）**v42 解耦迁移**：建通用训练候选/训练证据两表；迁移 `experiment_training_jobs` 中被 `ml_model_registry` 引用的收据（逐行核对 dataset_sha256/model_version/process_code）；重建 `ml_model_registry` 改 `training_run_evidence_id`（保留全部 UNIQUE 约束与每工艺唯一 active 部分索引）；前后 `PRAGMA foreign_key_check`=0。**Fable 出迁移设计并评审产物**，实现可交主力模型 | 🔴 Fable 设计/评审 + 主力实现 | 无 |
 | Q2 | ⬜ | **scaleup 解耦**：删 `scaleup-service.ts:680` 对 `experiment_records` 的 COUNT 查询（改任务上下文/放大基线口径）；`referential-integrity-service.ts` 摘除全部 experiment/doe 关系声明 | Sonnet | Q1 |
 | Q3 | ⬜ | **代码退役**：DOE/HAZOP/MOC/实验四中心的菜单、路由、页面、IPC（doe.ts/hazop.ts/moc.ts/experiment.ts）、preload 命名空间、许可证功能键、专属种子、报告入口、驾驶舱卡片；只摘 `hazop.edit/moc.edit/doe.edit/experiment.edit/experiment.train` 五个 Capability；SOP 留在案例复盘；en.js 退役词条清理。覆盖启动注册/Dashboard/Demo 服务/实体访问/运行清单/系统搜索/报告/迁移必备表检查（TC-SAFE-003 全清单） | 主力 + Sonnet 分文件 | Q1、Q2 |
 | Q4 | ⬜ | **v43 删表迁移**：16 张表按依赖序删除；预检（对象清单+行数+备份）；升级测试四路径（新库全量/ v41 升级/中途失败回滚/备份恢复）＝TC-SAFE-005 | 主力 + 🔴 Fable 评审 | Q3 |
 | Q5 | ⬜ | **测试清账**：run-tests.js 中 DOE/HAZOP/MOC/实验/训练相关测试段摘除或改写至通用训练证据口径；852 基线重整并记录新基线；待测试追踪表清理 | 主力 | Q3、Q4 |
-| Q6 | ⬜ | **单机离线守卫**：源码/依赖扫描脚本（禁工业系统网络客户端/在线 Adapter/订阅回写；白名单=用户配置的大模型 + 本机 ML）进 `npm run verify`（TC-RUNTIME-004/TC-SAFE-001 自动化） | Sonnet | 无（可先行） |
+| Q6 | ✅ | **单机离线守卫**：源码/依赖扫描脚本（禁工业系统网络客户端/在线 Adapter/订阅回写；白名单=用户配置的大模型 + 本机 ML）进 `npm run verify`（TC-RUNTIME-004/TC-SAFE-001 自动化） | Sonnet | 无（可先行） |
 | A1 | ⬜ | **v44 运行模式**：Runtime Mode Service（DEMO/DEVELOPMENT/PRODUCTION）+ PRODUCTION 禁 demo seed/禁测试模型激活/禁降级出正式建议（ASSUMED 拦截推迟到 Wave 1 B1 落地时接线） | 主力 | Q4 |
 | A2 | ⬜ | **顶部常驻状态条**：28px 细条全页面（模式徽标实色/琥珀斜纹双编码 + ML 服务状态 + 活动账套名）；A-02 落地形态 | Sonnet | A1 |
 | E4a | ⬜ | **侧栏信息架构重构**（跃迁书 §E4，与 Q3 同一次侧栏手术）：16→13 项 5 组、显示名去"中心"后缀（page id/路由/data-feature 键不动，纯 i18n 层）、菜单序=数据流、"反馈结果"→"反馈与验证"、"ML 服务监控"→"模型治理"、沙盘培训模式感知收敛 | Sonnet | Q3 同步、A1 |
 | QW1 | ⬜ | **快赢·哈希链审计**（跃迁书 §D3）：审计日志改仅追加哈希链（每条含前条哈希）+ 链校验命令 | 主力 | 无（可先行） |
-| QW2 | ⬜ | **快赢·formatQuantity**（§G1，规则 #17）：按 `precision_abs` 定有效位数的统一格式化工具 + design-lint 新规则（新代码禁硬编码 toFixed） | Sonnet | 无（可先行） |
+| QW2 | ✅ | **快赢·formatQuantity**（§G1，规则 #17）：按 `precision_abs` 定有效位数的统一格式化工具 + design-lint 新规则（新代码禁硬编码 toFixed） | Sonnet | 无（可先行） |
 
 # Wave 1 · 可信数据底座 + 数据工厂（预估 22–27 人天）
 
@@ -73,7 +74,7 @@
 
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
-| DF1 🔴 | ⬜ | **数据工厂·机理层**：图谱驱动生成器——输入任意图谱组态+机理关联式绑定，输出**标准离线文件**（DCS 样式 CSV + 交接模板包格式 xlsx + 化验/价格文件），从导入门喂入做全链黑盒测试；每批次带已知真值清单（端到端强断言用）。**禁写死针状焦拓扑** | 🔴 Fable 架构 + ⚠ 实现 | 无（**与 Wave 0 并行开跑**） |
+| DF1 🔴 | ✅ | （Fable 架构已交付 → [DF1_数据工厂架构.md](DF1_数据工厂架构.md)；Opus 4.8 已实现，见文末完成记录）**数据工厂·机理层**：图谱驱动生成器——输入任意图谱组态+机理关联式绑定，输出**标准离线文件**（DCS 样式 CSV + 交接模板包格式 xlsx + 化验/价格文件），从导入门喂入做全链黑盒测试；每批次带已知真值清单（端到端强断言用）。**禁写死针状焦拓扑** | 🔴 Fable 架构 + ⚠ 实现 | 无（**与 Wave 0 并行开跑**） |
 | DF2 ⚠ | ⬜ | **数据工厂·缺陷注入层**：病理清单逐项实现（传感器卡死/漂移、化验时滞抖动、批号断链与一对多、时钟偏差、导出断段、人工补录整数化、原料切换突变、非典型工况）+ 每病理对应一条质量门/例外队列测试断言 | ⚠ | DF1 |
 | DF3 | ⬜ | **数据工厂·版本化**：数据集版本号 + SHA-256 固定；各 Wave 验收数据集登记；拓扑变异测试工装（加减设备/改循环/换周期结构 → 全流程跑通断言，"任意合法组态跑通"=系统完善的定义） | Sonnet | DF1 |
 | V45 | ⬜ | **v45 合包迁移**：字典 9 列 + 血缘 3 表 + 质量 2 表（DDL=DB 清单 §4.1/§6/§7，含 FILE/MANUAL 来源 CHECK 约束） | 主力 | 无 |
@@ -82,7 +83,7 @@
 | C1 | ⬜ | **data-provenance-service**：recordOrigin/recordTransformation/recordConsumption/traceBack/traceForward；粒度按全局裁定 4 | 主力 | V45 |
 | C2 | ⬜ | **统一证据抽屉组件 + 血缘抽屉**（E7 组件首件）：点任意数据→右抽屉→原始来源/变换/时间/操作人/被谁消费；任务编辑器/决策/经济三处接入 | Sonnet | C1 |
 | D1 | ⬜ | **变量语义管理**：字典编辑器扩展（variable_type/variable_role/可操纵/ML 准入/经济准入/normal_range/max_step_change）；图谱节点指标编辑器只读摘要（不复制元数据）；MV 角色是 Wave 4 优化门前提 | Sonnet | V45 |
-| E1 🔴 | ⬜ | **量纲内核**：industrial-quantity-service（复用 units/unit_conversions/field_type_dimensions，禁平行表）+ **TS branded Quantity 类型**（跃迁书 §A1，编译期量纲安全）+ property-based 测试（fast-check：往返恒等/路径无关/跨量纲必抛） | 🔴 Fable 类型设计 + ⚠ 实现 | 无 |
+| E1 🔴 | 🔄 | （Fable 类型设计已交付 → [E1_量纲内核类型设计.md](E1_量纲内核类型设计.md)，待 ⚠ 实现）**量纲内核**：industrial-quantity-service（复用 units/unit_conversions/field_type_dimensions，禁平行表）+ **TS branded Quantity 类型**（跃迁书 §A1，编译期量纲安全）+ property-based 测试（fast-check：往返恒等/路径无关/跨量纲必抛） | 🔴 Fable 类型设计 + ⚠ 实现 | 无 |
 | E2 | ⬜ | **经济量纲门 + 删归零**：`t×元/t` 类合法、`℃×元/kWh` 类阻断；在既有 `draft_incomplete`/正式快照门基础上把"该行按 0"升级为 `ECON_CALC_BLOCKED` + 缺失字段/修复建议清单（E-03 是收紧不是重建，见可行性报告） | 主力 | E1 |
 | H1 ⚠ | ⬜ | **data-quality-gate-service**：完整性/时间一致/范围/变化率/仪表质量码/校准/单位/物料平衡八维 + **确定性探测器**（§D2：flatline/量化分辨率/MAD 突跳/缺失模式）→ 评级 A–D；用 DF2 病理数据逐项断言 | ⚠ | V45、DF2 |
 | H2 | ⬜ | **训练准入 + 质量看板**：A 放行/B 专家批准留痕/C 禁正式训练/D 全禁；看板（完整率/异常点/失效仪表/缺失化验/批次等级分布） | Sonnet | H1 |
@@ -106,7 +107,7 @@
 | F2 ⚠ | ⬜ | **batch-lineage-service + 批次组装台**：对齐建议→批次卡（原料批+工艺窗+化验+产量+置信度）→确认成批；质量等级自动评（H1） | ⚠ | F1、G4 |
 | F3 | ⬜ | **任务绑定批次 + 一键建任务**：PRODUCTION 强制绑批次（TC-BATCH-002）；选批次→六层上下文自动生成（TC-BATCH-003）；任务数据编辑器转"核对+例外修正"角色（自动灌入值带来源徽标/等级，人工改动强制 MANUAL+核验+审计） | 主力 | F2、B3 |
 | F4 | ⬜ | **既有批次对象归宿**（可行性报告风险 5 裁定）：`batch_lineage_events` 补 batch_id 关联新主线作事件流水；`golden_batches` 绑 production_batch_id；两者不废弃、不双写 | Sonnet | F1 |
-| I1 🔴⚠ | ⬜ | **数据协调四件套**（跃迁书 §A2）：WLS 矩阵协调（Σ 从 precision_abs 构造）+ χ² 总体检验 + 测点级 Measurement Test/序贯剔除 + GUM 不确定度传播；Python 引擎（numpy，走 ml_server 新 engine）；**Fable 出数学规格并验算例** | 🔴 数学规格 + ⚠ 实现 | F1、E1 |
+| I1 🔴⚠ | 🔄 | （Fable 数学规格+验算例已交付 → [I1_数据协调数学规格.md](I1_数据协调数学规格.md)，待 ⚠ 实现，实现仍依赖 F1/E1）**数据协调四件套**（跃迁书 §A2）：WLS 矩阵协调（Σ 从 precision_abs 构造）+ χ² 总体检验 + 测点级 Measurement Test/序贯剔除 + GUM 不确定度传播；Python 引擎（numpy，走 ml_server 新 engine）；**Fable 出数学规格并验算例** | 🔴 数学规格 + ⚠ 实现 | F1、E1 |
 | I2 | ⬜ | **装置平衡配置 + 训练前检查**：输入/输出/库存/损耗/允许偏差按装置配置；超限批次不得入 A 级训练池 | Sonnet | I1 |
 | A3s ⚠ | ⬜ | **稳态检测升级**（跃迁书 §A3）：detectSteadyWindows 内换 Cao–Rhinehart R 统计量（免调参）+ PELT 工况分段（供 Wave 4 Mondrian 分组）；表结构不动、stats_json 带方法标识；随导入自动跑、候选窗进例外队列 | ⚠ | 无 |
 | D1p ⚠ | ⬜ | **Parquet + DuckDB 时序底座**（跃迁书 §D1）：导入同步落 Parquet（按 import_batch 分文件、文件名含 SHA-256）；DuckDB 只读 attach 做聚合分析；uPlot + M4 降采样时序渲染 | ⚠ | G1 |
@@ -194,3 +195,11 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 ## 完成记录
 
 （完工后逐条追加：日期 ｜ 任务号 ｜ 负责模型 ｜ 一句话结果 ｜ 测试基线变化）
+
+- 2026-07-22 ｜ Q1（设计部分）｜ Fable 5 ｜ v42 迁移设计定稿：对 DB 清单 §10.0 作三处裁定修正（model_training_runs 扩列保证据哈希可重算、registry 重建逐行保 id 护 ml_model_cards 外键、legacy_alter_table 改名法解决事务内 FK 重建）+ 同包代码改造清单 + 四路径/证据连续性测试要求 + 给 Q4 的两条前置裁定；实现待主力模型领取 ｜ 无代码改动
+- 2026-07-22 ｜ DF1（架构部分）｜ Fable 5 ｜ 数据工厂七级流水线架构定稿（tools/data-factory、黑盒正门喂入、确定性铁律、TruthLedger 真值账、DF2/DF3 扩展点预留、AST 白名单复用、极简三节点场景作防写死验收）；实现待 ⚠ 级模型领取 ｜ 无代码改动
+- 2026-07-22 ｜ E1（类型设计部分）｜ Fable 5 ｜ branded Quantity 类型设计定稿（unique symbol + phantom 量纲双 brand、构造即归一、Temperature/TemperatureDelta 分立、CUR 伪量纲、assertDim 唯一窄化口、fast-check 五组性质、design-lint 两条防回潮）；实现待 ⚠ 级模型领取 ｜ 无代码改动
+- 2026-07-22 ｜ I1（数学规格部分）｜ Fable 5 ｜ 数据协调四件套规格定稿（WLS 闭式解/χ² 总体检验/Measurement Test+Šidák 序贯剔除/GUM 传播；σ 唯一来源=precision_abs/√3；线性范围裁定；可观测性预检；单约束无定位力诚实性条款；三流股验算例已 numpy 复核）；实现待 ⚠ 级模型领取 ｜ 无代码改动
+- 2026-07-23 ｜ Q6 ｜ Sonnet 4.6 ｜ 新增 `scripts/offline-guard.js`（依赖名黑名单 + src/ 源码 import 黑名单 + 工业系统专名/网络语境共现检测，白名单=用户配置大模型 API + 127.0.0.1:17765 本机 ML），接入 `npm run verify`（secret-scan 之后）并暴露独立 `npm run offline:guard`；`test/run-tests.js` 新增 SQ6 三段（干净基线放行 / modbus-serial 变异注入必拦截 / verify 挂载断言）｜ 测试基线由（改动前）926/0/21 → **929/0/21**（+3 全通过，0 失败）
+- 2026-07-23 ｜ DF1 ｜ Opus 4.8 ｜ 数据工厂·机理层落地 `src/tools/data-factory/`（七级流水线：TopologyModel/CycleScheduler/BatchComposer/MechanismEngine/DefectInjector[pass-through]/Emitters/Manifest+TruthLedger）：图谱驱动生成器，从 `.cgpack`（needle-coke，真实针状焦包）或内联组态导出 JSON（极简三节点）产出标准离线文件（DCS 宽表 CSV + 交接模板包 10 张 xlsx + 化验/价格 xlsx），逐文件 SHA-256 + TruthLedger 真值账（收率/守恒残差/血缘树/质量真值）；确定性铁律（mulberry32 + UTC 墙钟，同 seed 逐字节一致，实测通过）；守恒层精确闭合（残差 0，闭合流股吸收余量）；机理式**复用 V5.3 AST 白名单求值器**——为此把纯核心抽出 `src/services/expression-ast.ts`（无 DB 依赖，expression-rule-service 原样 re-export，零调用点改动）；黑盒正门喂入历史导入网关映射覆盖率 100% 实测通过；`npm run df:gen` CLI + electron-builder 排除 `dist/tools`（不进安装包）。**待上级裁定 1 点**：为满足「随主工程 tsc + 不进安装包」的健壮性，落地路径取 `src/tools/data-factory/`（主 tsc 直接编译、门禁自动覆盖）而非顶层 `tools/`；DF2/DF3 扩展点（DefectInjector 接口 + 数据集版本化）已预留 ｜ 测试基线 937/0/21 → **945/0/21**（新增 SDF1 八段全通过：生成/确定性/守恒/任意组态/AST白盒/血缘/黑盒导入/DF1护栏）；tsc 零错误、i18n:check/design:lint/offline:guard/secret-scan/各 census/docs-truth 均绿
+- 2026-07-23 ｜ QW2 ｜ Sonnet 4.6 ｜ 交付 `formatQuantity(field_code, value)` 双实现——主进程/服务层 `src/services/quantity-format.ts`（同步查 `graphRepository.getField`，precision_abs→小数位=`ceil(-log10(a))`，缺失退化 fallbackDecimals=2，支持 `uncertainty` 附加 ±）+ 渲染层镜像 `src/renderer/format-quantity.js`（`window.formatQuantity`，懒加载 `dict.listFields()` 并缓存，未就位时先兜底位数不阻塞渲染），已挂入 `index.html`；design-lint 新增 `toFixedLiteralByFile` 规则（硬编码 `.toFixed(数字字面量)` census，按 pages/*.js+app.js 文件基线只降不升，登记当日存量 136 处不误伤，仅新增回潮才挡）；`test/run-tests.js` 新增 SQW2 八段（小数位换算/缺失退化/占位符/±不确定度/按 field_code 同步查字典/未登记兜底）｜ 测试基线由 929/0/21 → **937/0/21**（+8 全通过，0 失败）；`npx tsc`/design-lint/i18n:check 均绿

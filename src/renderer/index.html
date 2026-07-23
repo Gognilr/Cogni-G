@@ -464,6 +464,8 @@
   <script src="locales/en.js"></script>
   <script src="i18n.js"></script>
   <script src="pages/safe-page-restore.js"></script>
+  <!-- QW2：数字呈现计量学格式化工具 window.formatQuantity()（须在各 page-*.js 之前，规则 #17） -->
+  <script src="format-quantity.js"></script>
   <!-- 核心：工具函数、路由、认证、主题/字号助手 -->
   <!-- ⚠ P1-4 时序契约：app.js 必须保持在 ui-components.js **之前**。
        app.js 顶层 `document.addEventListener('click', closeTaskMenu)` 与 ui-components.js

@@ -37,7 +37,7 @@ function listJs(dir) {
     .map(f => path.join(dir, f));
 }
 
-const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {}, dynamicInlineHandler: [], gwTagShortClass: [], rgbaLiteralByFile: {} };
+const findings = { barePxFont: [], hardcodedColor: [], unescapedInterp: [], inlineEventInterp: [], inlineEventInterpByFile: {}, dynamicInlineHandler: [], gwTagShortClass: [], rgbaLiteralByFile: {}, toFixedLiteralByFile: {} };
 
 // ── H4 内联事件 XSS 阻断门：把动态值拼进内联事件处理器的 JS 字符串字面量参数
 //    （形如 onclick="fn(\'' + expr + '\')"）= 注入面——带单引号/HTML 的值可越出引号改写处理器语义。
@@ -239,6 +239,20 @@ function scanRgbaLiteral(rel, base, src) {
   if (count > 0) findings.rgbaLiteralByFile[rel] = count;
 }
 
+// QW2/G1·硬编码 toFixed(n) 冒充精度 census（CLAUDE.md 规则 #17）：数值上屏有效位数须由
+// field_dictionary.precision_abs 决定，不由裸 `.toFixed(<数字字面量>)` 决定——统一走
+// window.formatQuantity(field_code, value)（渲染层，src/renderer/format-quantity.js）。
+// 只命中字面量位数 `.toFixed(2)` 这类硬编码；`.toFixed(decimals)`（变量，如 formatQuantity
+// 内部实现本身）不计——那是"位数从别处算出"，不是"冒充精度"的反模式。
+// 按 pages/*.js + app.js 文件基线只降不升（存量已大，照 rgba() census 的实现方式）。
+const RE_TOFIXED_LITERAL = /\.toFixed\(\s*\d+\s*\)/g;
+function scanToFixedLiteral(rel, base, src) {
+  RE_TOFIXED_LITERAL.lastIndex = 0;
+  let count = 0;
+  while (RE_TOFIXED_LITERAL.exec(src)) count++;
+  if (count > 0) findings.toFixedLiteralByFile[rel] = count;
+}
+
 function scanJsFile(file) {
   const rel = path.relative(ROOT, file);
   const base = path.basename(file);
@@ -259,6 +273,7 @@ function scanJsFile(file) {
   scanInlineEvent(rel, base, lines); // H4：内联事件处理器 JS 字符串参数注入面（硬阻断）
   scanGwTagShortClass(rel, base, lines); // R4③：旧版 .gw-tag 短类名拼接零容忍
   if (path.dirname(file) === PAGES) scanRgbaLiteral(rel, base, src); // R4③：rgba() 字面量 census（仅 pages/*.js）
+  scanToFixedLiteral(rel, base, src); // QW2/G1：硬编码 toFixed(n) 冒充精度 census（pages/*.js + app.js）
   lines.forEach((line, i) => {
     if (RE_PX_FONT.test(line)) findings.barePxFont.push(`${rel}:${i + 1}  ${line.trim().slice(0, 90)}`);
     RE_PX_FONT.lastIndex = 0;
@@ -358,6 +373,19 @@ regressions.push(...rgbaFileRegressions);
 console.log('\nR4③·rgba() 颜色字面量按文件基线（pages/*.js，只降不升）');
 Object.entries(rgbaByFile).sort(([a], [b]) => a.localeCompare(b)).forEach(([file, count]) => {
   console.log(`  · ${file}: ${count} / 基线 ${rgbaFileBaseline[file] == null ? 0 : rgbaFileBaseline[file]}`);
+});
+
+// QW2/G1：硬编码 toFixed(n) 冒充精度——按 pages/*.js + app.js 文件基线只降不升。
+const toFixedByFile = findings.toFixedLiteralByFile;
+const toFixedFileBaseline = baseline.toFixedLiteralByFile || {};
+const toFixedFileRegressions = Object.entries(toFixedByFile)
+  .filter(([file, count]) => count > Number(toFixedFileBaseline[file] || 0))
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([file, count]) => `toFixedLiteralByFile ${file} ${count} > 基线 ${toFixedFileBaseline[file] || 0}`);
+regressions.push(...toFixedFileRegressions);
+console.log('\nQW2/G1·硬编码 toFixed(n) 冒充精度按文件基线（pages/*.js + app.js，只降不升；新代码走 formatQuantity()）');
+Object.entries(toFixedByFile).sort(([a], [b]) => a.localeCompare(b)).forEach(([file, count]) => {
+  console.log(`  · ${file}: ${count} / 基线 ${toFixedFileBaseline[file] == null ? 0 : toFixedFileBaseline[file]}`);
 });
 
 console.log(`\n增量基线：${path.relative(ROOT, baselinePath)}（${regressions.length ? '发现新增违例' : '各类别未上升'}）`);

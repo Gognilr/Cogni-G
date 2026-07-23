@@ -11842,6 +11842,47 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ── SQ6 单机离线守卫（TC-RUNTIME-004 / TC-SAFE-001 自动化） ──────────────
+  section('SQ6 单机离线守卫（工业系统网络能力零存在）');
+  {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const cp = require('child_process');
+    const repoRoot = pathx.resolve(__dirname, '..');
+    const guardPath = pathx.join(repoRoot, 'scripts', 'offline-guard.js');
+
+    function runGuard() {
+      const r = cp.spawnSync(process.execPath, [guardPath], { cwd: repoRoot, encoding: 'utf8' });
+      return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
+    }
+
+    await t('SQ6-1 干净基线放行（当前 src/ + 依赖不得命中违规）', async () => {
+      const r = runGuard();
+      assert(r.status === 0, `offline-guard 在干净基线上应 exit 0，实际 ${r.status}\n${r.stderr}${r.stdout}`);
+      assert(r.stdout.includes('通过'), 'offline-guard 通过时应输出"通过"提示');
+    });
+
+    await t('SQ6-2 变异注入：工业网络客户端 import 必须被拦截（防守卫本体失效/被绕过）', async () => {
+      const tmpFile = pathx.join(repoRoot, 'src', 'main', '__sq6_mutation_test.ts');
+      fsx.writeFileSync(tmpFile, "import { ModbusClient } from 'modbus-serial';\nconst x = 'connect to SCADA server';\n", 'utf8');
+      let r;
+      try {
+        r = runGuard();
+      } finally {
+        try { fsx.unlinkSync(tmpFile); } catch (_) {}
+      }
+      assert(r.status !== 0, '注入 modbus-serial 导入后 offline-guard 必须非零退出');
+      assert(/modbus-serial/.test(r.stderr), '违规报告必须点名命中的模块名');
+    });
+
+    await t('SQ6-3 npm run verify 必须挂了 offline-guard（防新增依赖绕过检测）', async () => {
+      const pkg = JSON.parse(fsx.readFileSync(pathx.join(repoRoot, 'package.json'), 'utf8'));
+      assert(pkg.scripts && typeof pkg.scripts.verify === 'string' && pkg.scripts.verify.includes('scripts/offline-guard.js'),
+        'package.json 的 verify 脚本必须包含 offline-guard.js 调用');
+      assert(pkg.scripts['offline:guard'] === 'node scripts/offline-guard.js', '应保留独立的 offline:guard 入口方便单跑');
+    });
+  }
+
   // ── FEAT01 旗舰版特性清单不得漏键 ──────────────────────────────────────────
   // 背景：渲染层门控语义是「无证=全显；有证=按 features 白名单」(app.js:featureVisible)。
   // 于是 make-license.js 里那份手工维护的"旗舰版全功能"清单只要漏一个键，对应入口就在
@@ -12288,6 +12329,183 @@ app.whenReady().then(async () => {
       assert(system.includes("getSharedUiPreference('theme')") && system.includes("setSharedUiPreference('theme', value)"), '主题必须读写真实 userData 共享白名单');
       assert(runner.includes("COGNIPLANT_TEST_ML_SERVICE_URL = 'http://127.0.0.1:17766'"), '回归必须默认隔离已安装应用的常驻 ML 服务');
     });
+  }
+
+  // ── QW2：formatQuantity 计量学格式化工具（规则 #17 / V6.0 §G1） ─────────────
+  section('SQW2 formatQuantity 计量学格式化（precision_abs 定位数，非浮点结果位数）');
+  {
+    const qf = require(path.join(R, 'dist/services/quantity-format'));
+
+    await t('SQW2-1 decimalsFromPrecisionAbs：常见精度换算', () => {
+      assertEq(qf.decimalsFromPrecisionAbs(0.5), 1);   // 仪表精度 ±0.5℃ → 1 位小数
+      assertEq(qf.decimalsFromPrecisionAbs(1), 0);      // ±1 → 整数
+      assertEq(qf.decimalsFromPrecisionAbs(0.01), 2);   // ±0.01 → 2 位小数
+      assertEq(qf.decimalsFromPrecisionAbs(0.05), 2);   // ±0.05 → 2 位小数
+    });
+
+    await t('SQW2-2 decimalsFromPrecisionAbs：缺失/非法值返回 null（未台账化）', () => {
+      assertEq(qf.decimalsFromPrecisionAbs(null), null);
+      assertEq(qf.decimalsFromPrecisionAbs(undefined), null);
+      assertEq(qf.decimalsFromPrecisionAbs(0), null);
+      assertEq(qf.decimalsFromPrecisionAbs(-0.5), null);
+      assertEq(qf.decimalsFromPrecisionAbs(NaN), null);
+    });
+
+    await t('SQW2-3 formatQuantityValue：按 precision_abs 定位数，不由浮点结果位数决定', () => {
+      assertEq(qf.formatQuantityValue(23.456789, 0.5), '23.5');
+      assertEq(qf.formatQuantityValue(23.456789, 1), '23');
+      assertEq(qf.formatQuantityValue(0.4273856, 0.01), '0.43');
+    });
+
+    await t('SQW2-4 formatQuantityValue：precision_abs 缺失退化 fallbackDecimals（默认 2）', () => {
+      assertEq(qf.formatQuantityValue(23.456789, null), '23.46');
+      assertEq(qf.formatQuantityValue(23.456789, null, { fallbackDecimals: 0 }), '23');
+    });
+
+    await t('SQW2-5 formatQuantityValue：缺失值走占位符，不抛错', () => {
+      assertEq(qf.formatQuantityValue(null, 0.5), '--');
+      assertEq(qf.formatQuantityValue(undefined, 0.5), '--');
+      assertEq(qf.formatQuantityValue(NaN, 0.5), '--');
+      assertEq(qf.formatQuantityValue(null, 0.5, { placeholder: 'N/A' }), 'N/A');
+    });
+
+    await t('SQW2-6 formatQuantityValue：协调/推算值带 ±不确定度', () => {
+      assertEq(qf.formatQuantityValue(100.2, 0.1, { uncertainty: 0.34 }), '100.2 ± 0.3');
+    });
+
+    await t('SQW2-7 formatQuantity：按 field_code 同步查 field_dictionary.precision_abs', () => {
+      graphRepo.upsertField({ field_code: 'SQW2_TEMP_PROBE', field_name: 'SQW2温度探针', unit: '℃', precision_abs: 0.5 });
+      assertEq(qf.formatQuantity('SQW2_TEMP_PROBE', 88.849), '88.8');
+      assertEq(qf.formatQuantity('SQW2_TEMP_PROBE', 88.849, { appendUnit: true }), '88.8 ℃');
+    });
+
+    await t('SQW2-8 formatQuantity：field_code 未在字典中登记 → 兜底位数，不抛错', () => {
+      const out = qf.formatQuantity('SQW2_NONEXISTENT_XYZ', 12.3456);
+      assertEq(out, '12.35');
+    });
+  }
+
+  section('SDF1 数据工厂·机理层（V6.0 DF1：确定性/守恒闭合/任意组态/AST白盒/黑盒导入）');
+  {
+    let dfGen = null;
+    try { dfGen = require(path.join(R, 'dist/tools/data-factory/generate')); } catch (e) { /* 未编译则下方 skip */ }
+    const SCEN_DIR = path.join(R, 'src/tools/data-factory/scenarios');
+    const needlePath = path.join(SCEN_DIR, 'needle-coke.json');
+    const minimalPath = path.join(SCEN_DIR, 'minimal-3node.json');
+
+    if (!dfGen || !fs.existsSync(needlePath)) { skip('数据工厂未编译或场景缺失（dist/tools/data-factory）'); }
+    else {
+      const dfOutA = path.join(testDir, 'df_a');
+      const dfOutB = path.join(testDir, 'df_b');
+      let needleA = null;
+
+      await t('SDF1-1 needle-coke 一键生成全套输出（manifest/ledger/dcs/handover×10/lab/price）', () => {
+        needleA = dfGen.generate({ scenarioPath: needlePath, outDir: dfOutA });
+        const root = needleA.outPath;
+        assert(fs.existsSync(path.join(root, 'manifest.json')), '缺 manifest.json');
+        assert(fs.existsSync(path.join(root, 'truth/ledger.json')), '缺 truth/ledger.json');
+        assert(fs.existsSync(path.join(root, 'dcs/DCS历史数据.csv')), '缺 DCS CSV');
+        for (let i = 1; i <= 10; i++) {
+          const found = fs.readdirSync(path.join(root, 'handover')).some(f => f.startsWith(String(i).padStart(2, '0') + '_'));
+          assert(found, `缺交接模板 ${i}`);
+        }
+        assert(fs.existsSync(path.join(root, 'price/10_价格表.xlsx')), '缺价格表');
+        assertGt(needleA.pipeline.cycles.length, 0, '应产生生产周期');
+      });
+
+      await t('SDF1-2 确定性铁律：同 seed 重跑两次 manifest 逐字节一致', () => {
+        dfGen.generate({ scenarioPath: needlePath, outDir: dfOutB });
+        const a = fs.readFileSync(path.join(dfOutA, 'needle-coke/manifest.json'));
+        const b = fs.readFileSync(path.join(dfOutB, 'needle-coke/manifest.json'));
+        assert(a.equals(b), 'manifest.json 两次生成不一致（违反确定性）');
+        const la = fs.readFileSync(path.join(dfOutA, 'needle-coke/truth/ledger.json'));
+        const lb = fs.readFileSync(path.join(dfOutB, 'needle-coke/truth/ledger.json'));
+        assert(la.equals(lb), 'ledger.json 两次生成不一致');
+      });
+
+      await t('SDF1-3 守恒层闭合：单周期残差 < 1e-9（噪声前）+ 全局进出料相等', () => {
+        const mb = needleA.ledger.mass_balance;
+        assert(mb.max_abs_cycle_residual < 1e-9, `单周期最大残差 ${mb.max_abs_cycle_residual} 应 < 1e-9`);
+        assert(Math.abs(mb.total_feed_t - mb.total_output_t) < 1e-6, '全局进料应等于产出');
+        // 每周期收率之和≈1（守恒层）
+        for (const c of needleA.ledger.cycles) {
+          const ySum = c.streams.reduce((s, st) => s + st.yield_fraction, 0);
+          assert(Math.abs(ySum - 1) < 1e-6, `周期 ${c.cycle_id} 收率和 ${ySum} 应≈1`);
+        }
+      });
+
+      await t('SDF1-4 极简三节点场景（源→转化→汇，5 字段）也全套跑通——证明未写死拓扑', () => {
+        const min = dfGen.generate({ scenarioPath: minimalPath, outDir: path.join(testDir, 'df_min') });
+        assertGt(min.ledger.cycle_count, 0, '极简场景应产周期');
+        assert(min.ledger.mass_balance.max_abs_cycle_residual < 1e-9, '极简场景守恒应闭合');
+        // 拓扑确由极简场景驱动（字段/流股与针状焦完全不同）
+        const prodStream = min.ledger.cycles[0].streams.find(s => s.is_product);
+        assertNotNull(prodStream, '极简场景应有产品流');
+        assert('mn_prod_purity' in prodStream.qualities, '极简场景质量字段应为 mn_prod_purity（非针状焦字段）');
+        assert(min.topology.fields.has('mn_feed_conc'), '极简拓扑应含内联字段 mn_feed_conc');
+      });
+
+      await t('SDF1-5 AST 白名单复用：工厂源码无 eval/new Function/自写 parser', () => {
+        const dir = path.join(R, 'src/tools/data-factory');
+        const files = [];
+        const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.ts')) files.push(p); } };
+        walk(dir);
+        for (const f of files) {
+          const src = fs.readFileSync(f, 'utf8');
+          assert(!/\beval\s*\(/.test(src), `${path.basename(f)} 含 eval(`);
+          assert(!/new\s+Function\s*\(/.test(src), `${path.basename(f)} 含 new Function`);
+        }
+        // 求值必须复用 expression-ast 受限求值器
+        const pipe = fs.readFileSync(path.join(dir, 'pipeline.ts'), 'utf8');
+        assert(/from '\.\.\/\.\.\/services\/expression-ast'/.test(pipe), 'pipeline 必须 import 复用 expression-ast');
+        assert(/evaluateExprNumeric/.test(pipe), 'pipeline 必须用 evaluateExprNumeric 求值机理式');
+      });
+
+      await t('SDF1-6 TruthLedger 血缘对应树完整：采购批→掺混批→进料批→周期→产品批', () => {
+        const lg = needleA.ledger;
+        assertGt(lg.lineage.lots.length, 0, '应有采购批');
+        assertGt(lg.lineage.blends.length, 0, '应有掺混批');
+        assertEq(lg.lineage.feeds.length, lg.cycle_count, '进料批数应等于周期数');
+        const blendIds = new Set(lg.lineage.blends.map(b => b.blend_id));
+        const lotIds = new Set(lg.lineage.lots.map(l => l.lot_id));
+        for (const b of lg.lineage.blends) for (const lid of b.component_lot_ids) assert(lotIds.has(lid), `掺混组分 ${lid} 应可溯到采购批`);
+        for (const f of lg.lineage.feeds) assert(blendIds.has(f.blend_id), `进料批 ${f.feed_id} 应可溯到掺混批`);
+        // 产品批号存在且质量真值有限
+        const prod = lg.cycles[0].streams.find(s => s.is_product);
+        assertNotNull(prod.product_batch_id, '产品流应有批号');
+        for (const k of Object.keys(prod.qualities)) assert(Number.isFinite(prod.qualities[k]), `质量真值 ${k} 应有限`);
+      });
+
+      await t('SDF1-7 黑盒正门喂入：生成的 DCS CSV 从历史导入网关导入，映射覆盖率 100%', async () => {
+        let histSvcDf = null;
+        try { ({ historianImportService: histSvcDf } = require(path.join(R, 'dist/services/historian-import-service'))); } catch (e) { /* skip below */ }
+        if (!histSvcDf || !graphRepo) { skip('historian-import-service 缺失，跳过黑盒导入'); return; }
+        const ddb = dbMod.getDatabase();
+        const tagMap = {
+          'TIC-1101': 'h101_outlet_temp', 'TIC-2201': 'calcination_temp',
+          'PIC-1301': 'dc101_top_pressure', 'TIC-1401': 'c101_top_temp',
+        };
+        for (const [tag, fc] of Object.entries(tagMap)) {
+          const exists = ddb.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(fc);
+          if (!exists) graphRepo.upsertField({ field_code: fc, field_name: fc, unit: '', field_category: 'process' });
+          histSvcDf.upsertMapping({ tag_name: tag, field_code: fc });
+        }
+        const csvPath = path.join(dfOutA, 'needle-coke/dcs/DCS历史数据.csv');
+        const rep = await histSvcDf.importFile({ filePath: csvPath, layout: 'wide', operatorName: '数据工厂黑盒' });
+        assertEq(rep.unmappedTags.length, 0, `全部位号应已映射（未映射：${JSON.stringify(rep.unmappedTags)}）`);
+        assertEq(rep.badRows, 0, '不应有坏行');
+        assertGt(rep.insertedSamples, 1000, '应入库大量样本点');
+        assert(Math.abs(rep.qualityBreakdown.mappingCoverage - 1) < 1e-9, `映射覆盖率应为 100%，实际 ${rep.qualityBreakdown.mappingCoverage}`);
+      });
+
+      await t('SDF1-8 DF1 期护栏：defects 非空 → validateScenario 阻断（缺陷注入留给 DF2）', () => {
+        const { scenario } = dfGen.loadScenario(minimalPath);
+        const tampered = { ...scenario, defects: [{ type: 'flatline' }] };
+        let threw = false;
+        try { dfGen.validateScenario(tampered); } catch (e) { threw = /defects 必须为空数组/.test(e.message); }
+        assert(threw, 'defects 非空应被 DF1 阻断');
+      });
+    }
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

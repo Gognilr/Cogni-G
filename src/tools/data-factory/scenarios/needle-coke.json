@@ -1,0 +1,123 @@
+{
+  "dataset_id": "needle-coke",
+  "seed": 76543210,
+  "epoch": "2025-03-01T00:00:00",
+  "span_days": 10,
+  "pack": "../../../../resources/industry-packs/needle-coke-demo.cgpack",
+  "roles": {
+    "nc-f01": "source",
+    "nc-t102": "buffer",
+    "nc-dc101": "transform",
+    "nc-s01": "sink",
+    "nc-s02": "sink"
+  },
+  "field_precision": {
+    "h101_outlet_temp": 0.5,
+    "h102_outlet_temp": 0.5,
+    "calcination_temp": 1.0,
+    "c101_top_temp": 0.5,
+    "dc101_top_pressure": 0.01,
+    "rm_fcc_slurry_ccr": 0.1,
+    "rm_fcc_slurry_sulfur": 0.01,
+    "rm_fcc_slurry_density_20": 0.001,
+    "rm_fcc_slurry_ash": 0.01,
+    "prod_needle_coke_cte": 0.05,
+    "prod_needle_coke_sulfur": 0.01,
+    "prod_needle_coke_true_density": 0.005
+  },
+  "regimes": [
+    {
+      "name": "常规工况",
+      "weight": 3,
+      "setpoints": {
+        "h101_outlet_temp": { "mean": 498, "sd": 2, "min": 485, "max": 510 },
+        "calcination_temp": { "mean": 1350, "sd": 8, "min": 1300, "max": 1400 },
+        "dc101_top_pressure": { "mean": 0.2, "sd": 0.01, "min": 0.1, "max": 0.35 }
+      }
+    },
+    {
+      "name": "高残炭工况",
+      "weight": 1,
+      "setpoints": {
+        "h101_outlet_temp": { "mean": 502, "sd": 2, "min": 490, "max": 512 },
+        "calcination_temp": { "mean": 1360, "sd": 8, "min": 1310, "max": 1400 },
+        "dc101_top_pressure": { "mean": 0.22, "sd": 0.01, "min": 0.12, "max": 0.35 }
+      }
+    }
+  ],
+  "transforms": [
+    {
+      "node_id": "nc-dc101",
+      "outputs": [
+        {
+          "name": "煅后针状焦",
+          "is_product": true,
+          "batch_type": "煅后焦",
+          "yield_expr": { "t": "bin", "op": "+", "l": { "t": "const", "v": 0.2 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.012 }, "r": { "t": "field", "code": "rm_fcc_slurry_ccr" } } }
+        },
+        {
+          "name": "焦化轻烃",
+          "is_product": true,
+          "batch_type": "轻烃",
+          "yield_expr": { "t": "bin", "op": "+", "l": { "t": "const", "v": 0.14 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.0005 }, "r": { "t": "bin", "op": "-", "l": { "t": "field", "code": "h101_outlet_temp" }, "r": { "t": "const", "v": 495 } } } }
+        },
+        {
+          "name": "循环油",
+          "is_product": false,
+          "yield_expr": { "t": "const", "v": 0.18 }
+        },
+        { "name": "气体与损耗", "closing": true }
+      ],
+      "qualities": [
+        { "field_code": "prod_needle_coke_cte", "expr": { "t": "bin", "op": "-", "l": { "t": "bin", "op": "+", "l": { "t": "const", "v": 0.9 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.05 }, "r": { "t": "field", "code": "rm_fcc_slurry_sulfur" } } }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.0002 }, "r": { "t": "bin", "op": "-", "l": { "t": "field", "code": "calcination_temp" }, "r": { "t": "const", "v": 1350 } } } } },
+        { "field_code": "prod_needle_coke_sulfur", "expr": { "t": "bin", "op": "+", "l": { "t": "const", "v": 0.3 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.4 }, "r": { "t": "field", "code": "rm_fcc_slurry_sulfur" } } } },
+        { "field_code": "prod_needle_coke_true_density", "expr": { "t": "bin", "op": "+", "l": { "t": "const", "v": 2.1 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.00005 }, "r": { "t": "bin", "op": "-", "l": { "t": "field", "code": "calcination_temp" }, "r": { "t": "const", "v": 1350 } } } } }
+      ]
+    }
+  ],
+  "calendar": { "cycle_hours": 24, "sample_interval_min": 30, "shifts": ["白班", "夜班"], "maintenance_windows": [{ "start_day": 6, "end_day": 6 }] },
+  "materials": {
+    "suppliers": ["S01", "S02", "S03"],
+    "grade": "NC-1级",
+    "material_name": "催化油浆",
+    "assay_fields": {
+      "rm_fcc_slurry_ccr": { "mean": 9, "sd": 0.8, "min": 6, "max": 13 },
+      "rm_fcc_slurry_sulfur": { "mean": 0.5, "sd": 0.08, "min": 0.2, "max": 0.9 },
+      "rm_fcc_slurry_density_20": { "mean": 1.08, "sd": 0.008, "min": 1.05, "max": 1.12 },
+      "rm_fcc_slurry_ash": { "mean": 0.05, "sd": 0.01, "min": 0.01, "max": 0.12 }
+    },
+    "arrival_every_days": 3,
+    "lot_size_t": 1800,
+    "feed_mass_per_cycle_t": { "mean": 520, "sd": 8 },
+    "blend": { "tank_node": "T-102", "lots_per_blend": 2 }
+  },
+  "dcs": {
+    "feed_mass_field": null,
+    "tags": [
+      { "field_code": "h101_outlet_temp", "tag": "TIC-1101", "source": { "kind": "setpoint" }, "tau_min": 25, "process_sd": 0.8 },
+      { "field_code": "calcination_temp", "tag": "TIC-2201", "source": { "kind": "setpoint" }, "tau_min": 40, "process_sd": 1.5 },
+      { "field_code": "dc101_top_pressure", "tag": "PIC-1301", "source": { "kind": "setpoint" }, "tau_min": 15, "process_sd": 0.008 },
+      { "field_code": "c101_top_temp", "tag": "TIC-1401", "source": { "kind": "constant", "mean": 145, "sd": 2 }, "tau_min": 30, "process_sd": 1.0 }
+    ]
+  },
+  "lab": {
+    "methods": {
+      "rm_fcc_slurry_ccr": { "method_no": "SH/T 0170", "precision": 0.1 },
+      "rm_fcc_slurry_sulfur": { "method_no": "GB/T 17040", "precision": 0.01 },
+      "rm_fcc_slurry_density_20": { "method_no": "GB/T 2540", "precision": 0.001 },
+      "rm_fcc_slurry_ash": { "method_no": "GB/T 508", "precision": 0.01 },
+      "prod_needle_coke_cte": { "method_no": "企业内控方法", "precision": 0.05 },
+      "prod_needle_coke_sulfur": { "method_no": "GB/T 387", "precision": 0.01 },
+      "prod_needle_coke_true_density": { "method_no": "GB/T 24528", "precision": 0.005 }
+    },
+    "sampling_lag_hours": { "mean": 12, "sd": 2 }
+  },
+  "economics": {
+    "prices": [
+      { "name": "催化油浆", "category": "原料", "unit": "元/t", "price": 3500, "kind": "采购价", "from_day": 0, "to_day": 60, "note": "合成价格快照" },
+      { "name": "煅后针状焦NC-1", "category": "产品", "unit": "元/t", "price": 8600, "kind": "销售结算价", "from_day": 0, "to_day": 60, "note": "合成价格快照" },
+      { "name": "焦化轻烃", "category": "产品", "unit": "元/t", "price": 4200, "kind": "销售结算价", "from_day": 0, "to_day": 60, "note": "合成价格快照" }
+    ]
+  },
+  "defects": []
+}

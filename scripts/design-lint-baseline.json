@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "description": "2026-07-12 R4 阶段三收尾：新增 gwTagShortClass（零容忍，绝对数门槛，不登记基线）与 rgbaLiteralByFile（pages/*.js 内联样式 rgba() census，只降不升）两条规则；ml-monitor/decision-center 已迁移至 color-mix() 语义令牌，故未登记（=0，任何回潮即挡）。其余 font-size/hardcoded-color/HTML 插值/H4 内联事件/动态 handler 残留仍为 0。任何新增均视为回潮，除非本文件经审慎评审后更新。",
+  "version": 4,
+  "description": "2026-07-12 R4 阶段三收尾：新增 gwTagShortClass（零容忍，绝对数门槛，不登记基线）与 rgbaLiteralByFile（pages/*.js 内联样式 rgba() census，只降不升）两条规则；ml-monitor/decision-center 已迁移至 color-mix() 语义令牌，故未登记（=0，任何回潮即挡）。其余 font-size/hardcoded-color/HTML 插值/H4 内联事件/动态 handler 残留仍为 0。2026-07-23 QW2：新增 toFixedLiteralByFile（pages/*.js + app.js 硬编码 `.toFixed(数字字面量)` census，规则 #17，只降不升）——登记值=当日存量扫描结果，新增 formatQuantity()/format-quantity.js 不计入（无字面量位数）。任何新增均视为回潮，除非本文件经审慎评审后更新。",
   "counts": {
     "barePxFont": 0,
     "hardcodedColor": 0,
@@ -37,6 +37,25 @@
     "src\\renderer\\pages\\page-settings.js": 6,
     "src\\renderer\\pages\\page-task-center.js": 19,
     "src\\renderer\\pages\\page-task-data-editor.js": 30,
+    "src\\renderer\\pages\\ui-components.js": 1
+  },
+  "toFixedLiteralByFile": {
+    "src\\renderer\\app.js": 2,
+    "src\\renderer\\pages\\audit-compliance.js": 1,
+    "src\\renderer\\pages\\page-audit-center.js": 4,
+    "src\\renderer\\pages\\page-case-review.js": 1,
+    "src\\renderer\\pages\\page-context-view.js": 2,
+    "src\\renderer\\pages\\page-dashboard.js": 10,
+    "src\\renderer\\pages\\page-data-gateway.js": 3,
+    "src\\renderer\\pages\\page-decision-center.js": 2,
+    "src\\renderer\\pages\\page-doe-center.js": 5,
+    "src\\renderer\\pages\\page-economics-center.js": 7,
+    "src\\renderer\\pages\\page-ml-monitor.js": 52,
+    "src\\renderer\\pages\\page-process-graph.js": 7,
+    "src\\renderer\\pages\\page-rules-center.js": 2,
+    "src\\renderer\\pages\\page-scaleup-center.js": 28,
+    "src\\renderer\\pages\\page-task-center.js": 7,
+    "src\\renderer\\pages\\page-task-data-editor.js": 2,
     "src\\renderer\\pages\\ui-components.js": 1
   }
 }
