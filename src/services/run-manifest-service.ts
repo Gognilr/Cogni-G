@@ -5,7 +5,7 @@ import { safeStorage } from 'electron';
 import { getDatabase } from '../main/database';
 import { stableContentSha256 } from './workflow-service';
 
-export type ManifestEntityType = 'doe_run' | 'scaleup_run' | 'whatif_snapshot' | 'offline_import';
+export type ManifestEntityType = 'scaleup_run' | 'whatif_snapshot' | 'offline_import';
 
 export interface RunManifestInput {
   entityType: ManifestEntityType;
@@ -131,7 +131,7 @@ export class RunManifestService {
 
   /** 供业务服务在自身事务中调用；返回 manifest id，失败会让外层事务完整回滚。 */
   createOn(db: Database.Database, input: RunManifestInput): number {
-    if (!['doe_run', 'scaleup_run', 'whatif_snapshot', 'offline_import'].includes(input.entityType)) throw new Error('manifest entity_type 不合法');
+    if (!['scaleup_run', 'whatif_snapshot', 'offline_import'].includes(input.entityType)) throw new Error('manifest entity_type 不合法');
     const entityId = positiveId(input.entityId, 'entityId');
     const taskId = input.taskId == null ? null : positiveId(input.taskId, 'taskId');
     const settings = input.settings && typeof input.settings === 'object' && !Array.isArray(input.settings) ? input.settings : {};

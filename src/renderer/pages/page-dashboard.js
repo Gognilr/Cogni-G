@@ -26,17 +26,15 @@ var _LICENSE_LABELS = { standard: '标准版', enterprise: '企业版', flagship
 var _ROUTING_LABELS = { cloud_only: '纯云端', local_only: '纯本地', hybrid: '混合' };
 
 // ── D2：场景切换状态 ──────────────────────────────────────────────────────────
-var _dashScene = 'global'; // 'global'|'economics'|'scaleup'|'experiments'|'safety'
+var _dashScene = 'global'; // 'global'|'economics'|'scaleup'
 var _DASH_SCENE_TABS = [
   { key: 'global',      label: '全局总览' },
   { key: 'economics',   label: '经营' },
-  { key: 'scaleup',     label: '研发放大' },
-  { key: 'experiments', label: '实验' },
-  { key: 'safety',      label: '安全合规' }
+  { key: 'scaleup',     label: '研发放大' }
 ];
 
 // H3：场景 → 许可证功能键映射（缺权场景整块隐藏；未列出的场景恒可见）
-var _DASH_SCENE_FEATURE = { scaleup: 'scaleup', experiments: 'doe' };
+var _DASH_SCENE_FEATURE = { scaleup: 'scaleup' };
 function _dashSceneLicensed(sceneKey) {
   var fk = _DASH_SCENE_FEATURE[sceneKey];
   if (!fk) return true;
@@ -510,25 +508,6 @@ function _sceneSummaryRow(scene) {
         return oodCnt > 0 ? '<span style="color:var(--warning)">' + t('{n} 项超训练域', { n: oodCnt }) + '</span>' : null;
       })() : null,
       'scaleup', 'page-scaleup-center'
-    ),
-    _sceneMiniCard('实验',
-      scene.experiments && scene.experiments.available
-        ? _fmt((scene.experiments.campaigns || []).length) + ' ' + t('个战役')
-        : null,
-      scene.experiments && scene.experiments.available ? (function() {
-        var stopped = (scene.experiments.campaigns || []).filter(function(c) { return c.convergence && c.convergence.should_stop; }).length;
-        return stopped > 0 ? '<span style="color:var(--success)">' + t('{n} 个已收官', { n: stopped }) + '</span>' : null;
-      })() : null,
-      'experiments', 'page-doe-center'
-    ),
-    _sceneMiniCard('安全合规',
-      scene.safety && scene.safety.available
-        ? (scene.safety.unreviewed_hazop_rows || 0) + ' ' + t('行待复核')
-        : null,
-      scene.safety && scene.safety.available && scene.safety.open_moc_requests > 0
-        ? '<span style="color:var(--warning)">' + t('MOC {n} 单未关', { n: scene.safety.open_moc_requests }) + '</span>'
-        : null,
-      'safety', 'page-safety-center'
     )
   ];
   return '<div class="dash-kpi-grid" style="margin-bottom:0">' + cards.join('') + '</div>';
@@ -554,8 +533,6 @@ function _numRoll(displayText) {
 function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCount, isOperator) {
   var econ = scene && scene.economics;
   var scaleup = scene && scene.scaleup;
-  var experiments = scene && scene.experiments;
-  var safety = scene && scene.safety;
 
   function _domainMini(sceneKey, labelKey, available, valueHtml, subHtml) {
     if (!_dashSceneLicensed(sceneKey)) return '';  // H3：未授权域不出卡
@@ -575,23 +552,9 @@ function _bottomMiniRow(scene, graphStats, corpusSt, sampleSt, dictCount, ruleCo
   var scaleupVal = (scaleup && scaleup.available)
     ? escapeHtml(_fmt((scaleup.projects || []).length) + ' ' + t('个项目')) : null;
 
-  var experimentsVal = (experiments && experiments.available)
-    ? escapeHtml(_fmt((experiments.campaigns || []).length) + ' ' + t('个战役')) : null;
-  var experimentsSub = (experiments && experiments.available) ? (function() {
-    var stopped = (experiments.campaigns || []).filter(function(c) { return c.convergence && c.convergence.should_stop; }).length;
-    return stopped > 0 ? '<span style="color:var(--success)">' + escapeHtml(t('{n} 个已收官', { n: stopped })) + '</span>' : null;
-  })() : null;
-
-  var safetyVal = (safety && safety.available)
-    ? escapeHtml(_fmt(safety.unreviewed_hazop_rows || 0) + ' ' + t('行待复核')) : null;
-  var safetySub = (safety && safety.available && safety.open_moc_requests > 0)
-    ? '<span style="color:var(--warning)">MOC ' + escapeHtml(_fmt(safety.open_moc_requests)) + ' ' + escapeHtml(t('单')) + '</span>' : null;
-
   var cards = [
     _domainMini('economics',   '经营',     econ && econ.available,         econVal,         econSub),
     _domainMini('scaleup',     '研发放大', scaleup && scaleup.available,    scaleupVal,      null),
-    _domainMini('experiments', '实验',     experiments && experiments.available, experimentsVal, experimentsSub),
-    _domainMini('safety',      '安全合规', safety && safety.available,     safetyVal,       safetySub),
   ];
 
   if (!isOperator) {
@@ -624,8 +587,6 @@ function _sceneDomainView(scene, data) {
   '</div>';
   if (scene === 'economics') return back + _sceneDomainEconomics(data && data.economics);
   if (scene === 'scaleup')   return back + _sceneDomainScaleup(data && data.scaleup);
-  if (scene === 'experiments') return back + _sceneDomainExperiments(data && data.experiments);
-  if (scene === 'safety')    return back + _sceneDomainSafety(data && data.safety);
   return back + '<div class="dash-na">' + t('暂不可用') + '</div>';
 }
 
@@ -658,10 +619,8 @@ function _sceneDomainEconomics(econ) {
 
 function _sceneDomainScaleup(scaleup) {
   var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-scaleup-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
-  // X3：推演族互链——放大与实验设计同属推演族，补一条去实验中心的入口
-  var doeBtn = '<button class="gw-btn-outline" style="margin-left:8px" ' + gwAction('dash.switchPage', 'page-doe-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
   if (!scaleup || !scaleup.available) {
-    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }, { label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'outline' }] }) + '</div>';
+    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }] }) + '</div>';
   }
   var rows = (scaleup.projects || []).map(function(p) {
     var run = p.latest_run;
@@ -679,7 +638,7 @@ function _sceneDomainScaleup(scaleup) {
     '<div style="font-weight:700;margin-bottom:10px">' + t('推演族速览') + '</div>' +
     '<div id="dashFamilyBox">' + t('加载中…') + '</div>' +
   '</div>' +
-  '<div style="margin-top:12px;text-align:right">' + enterBtn + doeBtn + '</div>';
+  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
 }
 
 // ── D1-UI：驾驶舱「推演族速览」——命中率趋势迷你折线 + CI 收窄 + 最近偏差 Top1 ──
@@ -747,51 +706,6 @@ window._dashLoadFamilyBox = async function() {
     if (canvas) _dashFamilySparkline(canvas, f.hit_rate_series);
   });
 };
-
-function _sceneDomainExperiments(experiments) {
-  var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-doe-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入实验中心') + '</button>';
-  // X3：推演族互链——实验设计与放大同属推演族，补一条去放大中心的入口
-  var scaleupBtn = '<button class="gw-btn-outline" style="margin-left:8px" ' + gwAction('dash.switchPage', 'page-scaleup-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
-  if (!experiments || !experiments.available) {
-    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无 DOE 战役'), reason: t('在实验设计中心创建第一个战役'), actions: [{ label: t('进入实验中心'), onclick: 'switchPage(\'page-doe-center\')', variant: 'primary' }, { label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'outline' }] }) + '</div>';
-  }
-  var rows = (experiments.campaigns || []).map(function(c) {
-    var conv = c.convergence;
-    var stopped = conv && conv.should_stop;
-    var rounds = conv && Array.isArray(conv.rounds) ? conv.rounds.length : '—';
-    return '<tr><td>' + escapeHtml(c.name || '') + '</td>' +
-      '<td><span class="gw-tag ' + (c.status === 'completed' ? 'tag-success' : '') + '">' + escapeHtml(t(c.status === 'completed' ? '已完成' : '进行中')) + '</span></td>' +
-      '<td class="mono-num">' + escapeHtml(String(rounds)) + '</td>' +
-      '<td>' + (stopped ? '<span class="gw-tag tag-success">' + t('已收官') + '</span>' : '<span class="gw-tag">' + t('推进中') + '</span>') + '</td></tr>';
-  }).join('');
-  return '<div class="gw-card" style="padding:14px">' +
-    '<div style="font-weight:700;margin-bottom:10px">' + t('战役列表') + '</div>' +
-    '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('战役') + '</th><th>' + t('状态') + '</th><th>' + t('轮次') + '</th><th>' + t('收官') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-  '</div>' +
-  '<div style="margin-top:12px;text-align:right">' + enterBtn + scaleupBtn + '</div>';
-}
-
-function _sceneDomainSafety(safety) {
-  var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-safety-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入安全中心') + '</button>';
-  if (!safety || !safety.available) {
-    return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'shield', title: t('安全合规数据暂不可用'), reason: t('在安全合规中心创建 HAZOP 研究开始分析'), actions: [{ label: t('进入安全中心'), onclick: 'switchPage(\'page-safety-center\')', variant: 'primary' }] }) + '</div>';
-  }
-  var hazopColor = safety.unreviewed_hazop_rows > 0 ? 'var(--warning)' : 'var(--success)';
-  var mocColor = safety.open_moc_requests > 0 ? 'var(--warning)' : 'var(--success)';
-  return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">' +
-    '<div class="gw-card" style="padding:14px">' +
-      '<div style="font-weight:700;margin-bottom:8px">' + t('HAZOP 分析行') + '</div>' +
-      '<div class="dash-kpi-value" style="font-size:2em;color:' + hazopColor + '">' + _numRoll(_fmt(safety.unreviewed_hazop_rows || 0)) + '</div>' +
-      '<div class="dash-kpi-sub">' + t('条 AI 预填待专家复核') + '</div>' +
-    '</div>' +
-    '<div class="gw-card" style="padding:14px">' +
-      '<div style="font-weight:700;margin-bottom:8px">' + t('MOC 变更单') + '</div>' +
-      '<div class="dash-kpi-value" style="font-size:2em;color:' + mocColor + '">' + _numRoll(_fmt(safety.open_moc_requests || 0)) + '</div>' +
-      '<div class="dash-kpi-sub">' + t('单未关闭') + '</div>' +
-    '</div>' +
-  '</div>' +
-  '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
-}
 
 // ── 下部三栏：风险与待办 / 知识与系统底座 / 能力解锁进度（各栏内部自滚，整页一屏不滚）─
 function _splitLayout(pendingDec, pendingFb, draftRules, driftSt, isOperator,

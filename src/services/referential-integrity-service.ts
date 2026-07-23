@@ -48,25 +48,13 @@ export class ReferentialIntegrityService {
   private repairModeActive = false;
   private lastReport: ReferentialIntegrityReport | null = null;
   private readonly relations: RelationSpec[] = [
-    { relation: 'doe_runs.campaign_id → doe_campaigns.id', child: 'doe_runs', parent: 'doe_campaigns', childColumn: 'campaign_id', suggestion: '核对 DOE 轮次所属战役；确认无误后应补建战役或将轮次迁回正确战役。' },
-    { relation: 'hazop_rows.study_id → hazop_studies.id', child: 'hazop_rows', parent: 'hazop_studies', childColumn: 'study_id', suggestion: '核对 HAZOP 行对应研究；不要直接删除风险记录，应恢复研究主单或人工归档该行。' },
+    // Q3（V6.0 退役）：hazop_rows → hazop_studies 关系声明已随 HAZOP 中心退役摘除
+    // （表将在 Q4/v43 删除，此处不得再声明将报错的关系）。
     { relation: 'scaleup_levels.project_id → scaleup_projects.id', child: 'scaleup_levels', parent: 'scaleup_projects', childColumn: 'project_id', suggestion: '核对三级档案归属；恢复项目主单或将档案迁移到正确项目后再继续推演。' },
     { relation: 'scaleup_runs.project_id → scaleup_projects.id', child: 'scaleup_runs', parent: 'scaleup_projects', childColumn: 'project_id', suggestion: '核对放大推演归属；保留 run 及其 manifest，补建项目或人工迁移后再处理。' },
-    { relation: 'experiment_records.linked_task_id → analysis_tasks.id', child: 'experiment_records', parent: 'analysis_tasks', childColumn: 'linked_task_id', suggestion: '核对实验关联任务；若任务已被错误清理，应从备份恢复或解除该错误关联并留审计说明。' },
-    { relation: 'experiment_records.linked_doe_campaign_id → doe_campaigns.id', child: 'experiment_records', parent: 'doe_campaigns', childColumn: 'linked_doe_campaign_id', suggestion: '核对实验关联 DOE 战役；先确认实验记录与轮次关系后再人工纠正。' },
-    { relation: 'experiment_records.linked_doe_run_id → doe_runs.id', child: 'experiment_records', parent: 'doe_runs', childColumn: 'linked_doe_run_id', suggestion: '核对实验关联 DOE 轮次；禁止删除实验事实，优先恢复或更正上游轮次。' },
-    { relation: 'experiment_records.linked_scaleup_run_id → scaleup_runs.id', child: 'experiment_records', parent: 'scaleup_runs', childColumn: 'linked_scaleup_run_id', suggestion: '核对实验关联放大推演；需保持实验和推演的可追溯关系后再更正。' },
-    { relation: 'experiment_samples.experiment_id → experiment_records.id', child: 'experiment_samples', parent: 'experiment_records', childColumn: 'experiment_id', suggestion: '核对样品所属实验；应恢复实验主记录或迁移样品，禁止直接删除样品谱系。' },
-    { relation: 'experiment_samples.parent_sample_id → experiment_samples.id', child: 'experiment_samples', parent: 'experiment_samples', childColumn: 'parent_sample_id', suggestion: '核对样品父子谱系；补回父样品或由实验负责人更正谱系关系。' },
-    { relation: 'experiment_measurements.experiment_id → experiment_records.id', child: 'experiment_measurements', parent: 'experiment_records', childColumn: 'experiment_id', suggestion: '核对测量所属实验；保留测量原始事实并恢复/迁移其所属实验。' },
-    { relation: 'experiment_measurements.sample_id → experiment_samples.id', child: 'experiment_measurements', parent: 'experiment_samples', childColumn: 'sample_id', suggestion: '核对测量样品；恢复样品或由实验负责人重新关联测量。' },
-    { relation: 'experiment_measurements.source_task_id → analysis_tasks.id', child: 'experiment_measurements', parent: 'analysis_tasks', childColumn: 'source_task_id', suggestion: '核对测量的任务来源；如为历史清理造成，优先恢复任务或明确断开错误来源。' },
-    { relation: 'experiment_measurements.source_measurement_id → experiment_measurements.id', child: 'experiment_measurements', parent: 'experiment_measurements', childColumn: 'source_measurement_id', condition: "c.source_measurement_type = 'experiment_measurement'", suggestion: '核对派生测量的来源测量；恢复源记录或改正来源标注，避免断裂的结果追溯。' },
-    { relation: 'experiment_attachments.experiment_id → experiment_records.id', child: 'experiment_attachments', parent: 'experiment_records', childColumn: 'experiment_id', suggestion: '核对附件所属实验；附件元数据与 hash 应保留，恢复实验主单或人工迁移。' },
-    { relation: 'experiment_attachments.sample_id → experiment_samples.id', child: 'experiment_attachments', parent: 'experiment_samples', childColumn: 'sample_id', suggestion: '核对附件样品关联；恢复样品或由实验负责人重新绑定。' },
-    { relation: 'experiment_assignments.experiment_id → experiment_records.id', child: 'experiment_assignments', parent: 'experiment_records', childColumn: 'experiment_id', suggestion: '核对实验分配记录；恢复实验主单或清理过期分配前先留审计。' },
-    { relation: 'experiment_feedback_candidates.experiment_id → experiment_records.id', child: 'experiment_feedback_candidates', parent: 'experiment_records', childColumn: 'experiment_id', suggestion: '核对回流候选所属实验；不得自动确认或删除候选，应恢复实验或人工关闭候选。' },
-    { relation: 'experiment_feedback_candidates.golden_batch_id → golden_batches.id', child: 'experiment_feedback_candidates', parent: 'golden_batches', childColumn: 'golden_batch_id', suggestion: '核对确认黄金候选的黄金批次；恢复黄金批次记录或重新进行受控确认。' },
+    // Q2（V6.0 解耦）：experiment_records/experiment_samples/experiment_measurements/experiment_attachments/
+    // experiment_assignments/experiment_feedback_candidates 及 doe_runs 相关关系声明已随实验/DOE 系表退役计划摘除
+    // （表将在 Q4/v43 删除，此处不得再声明将报错的关系；参见 docs/V6.0/list.md Q2/Q3/Q4）。
     { relation: 'decision_run_manifests.task_id → analysis_tasks.id', child: 'decision_run_manifests', parent: 'analysis_tasks', childColumn: 'task_id', suggestion: 'manifest 是复现证据；应恢复关联任务或保留证据并由管理员受控归档，禁止自动删除。' },
     { relation: 'decision_run_manifests.graph_snapshot_id → graph_snapshots.id', child: 'decision_run_manifests', parent: 'graph_snapshots', childColumn: 'graph_snapshot_id', suggestion: '核对图谱快照证据；优先从备份恢复快照，避免无法解释历史推演。' },
     { relation: 'decision_run_manifests.source_manifest_id → decision_run_manifests.id', child: 'decision_run_manifests', parent: 'decision_run_manifests', childColumn: 'source_manifest_id', suggestion: '核对复现来源 manifest；恢复来源证据或在受控流程中断开错误谱系。' },
@@ -95,8 +83,9 @@ export class ReferentialIntegrityService {
   }
 
   private scanManifests(limit: number): OrphanRelationResult[] {
+    // Q2（V6.0 解耦）：doe_run 映射已随 DOE 系表退役计划摘除（见上方声明区注释）。
     const maps: Array<{ type: string; table: string }> = [
-      { type: 'doe_run', table: 'doe_runs' }, { type: 'scaleup_run', table: 'scaleup_runs' },
+      { type: 'scaleup_run', table: 'scaleup_runs' },
       { type: 'whatif_snapshot', table: 'whatif_runs' },
       { type: 'offline_import', table: 'analysis_tasks' },
     ];

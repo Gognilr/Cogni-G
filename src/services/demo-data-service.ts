@@ -83,17 +83,7 @@ export class DemoDataService {
       del('corpus_entries', "DELETE FROM distillation_corpus WHERE corpus_uuid LIKE 'demo-corpus-needle-coke-%'");
       del('knowledge_docs', "DELETE FROM local_knowledge_docs WHERE title LIKE '针状焦演示%'");
 
-      // MOC 演示单 + 其改前/改后快照（按演示 reason 精确删，不误伤真实快照）
-      del('moc_requests', "DELETE FROM moc_requests WHERE title = '针状焦加热炉燃料气控制演示 MOC'");
-      del('moc_snapshots', "DELETE FROM graph_snapshots WHERE reason IN ('demo_moc_before','demo_moc_after')");
-
-      // HAZOP 演示底稿（先删行表再删主表）
-      del('hazop_rows', "DELETE FROM hazop_rows WHERE study_id IN (SELECT id FROM hazop_studies WHERE title = '针状焦加热炉演示 HAZOP 底稿')");
-      del('hazop_studies', "DELETE FROM hazop_studies WHERE title = '针状焦加热炉演示 HAZOP 底稿'");
-
-      // DOE 演示战役（先删轮次）
-      del('doe_runs', "DELETE FROM doe_runs WHERE campaign_id IN (SELECT id FROM doe_campaigns WHERE name = '针状焦 CTE 降低演示 DOE')");
-      del('doe_campaigns', "DELETE FROM doe_campaigns WHERE name = '针状焦 CTE 降低演示 DOE'");
+      // Q3（V6.0 退役）：DOE/HAZOP/MOC 演示数据已随四中心退役移除清理逻辑（表将在 Q4/v43 删除）。
 
       // 放大演示项目（先删运行点/档案）
       del('scaleup_runs', "DELETE FROM scaleup_runs WHERE project_id IN (SELECT id FROM scaleup_projects WHERE name = '针状焦三级放大演示项目')");
@@ -157,9 +147,6 @@ export class DemoDataService {
       price_books: count("SELECT COUNT(*) AS n FROM econ_price_books WHERE name='针状焦演示账套（虚构）'"),
       demo_tasks: count("SELECT COUNT(*) AS n FROM analysis_tasks WHERE task_source='system_demo_seed'"),
       scaleup_projects: count("SELECT COUNT(*) AS n FROM scaleup_projects WHERE name='针状焦三级放大演示项目'"),
-      doe_campaigns: count("SELECT COUNT(*) AS n FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE'"),
-      hazop_studies: count("SELECT COUNT(*) AS n FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿'"),
-      moc_requests: count("SELECT COUNT(*) AS n FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'"),
       sop_documents: count("SELECT COUNT(*) AS n FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'"),
       knowledge_docs: count("SELECT COUNT(*) AS n FROM local_knowledge_docs WHERE title LIKE '针状焦演示%'"),
       corpus_entries: count("SELECT COUNT(*) AS n FROM distillation_corpus WHERE corpus_uuid LIKE 'demo-corpus-needle-coke-%'"),

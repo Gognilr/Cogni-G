@@ -148,8 +148,6 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       task: 'task', analysis_task: 'task', recommendation: 'recommendation',
       decision_snapshot: 'decision_snapshot', external_call_audit: 'external_call_audit',
       project: 'project', scaleup_project: 'project', scaleup_run: 'scaleup_run',
-      doe_campaign: 'doe_campaign', doe_run: 'doe_run', experiment: 'experiment',
-      measurement: 'measurement', training_job: 'training_job',
     };
     const directKind = directKinds[entityType];
     if (directKind) {
@@ -170,14 +168,6 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       if (row.golden_task_id == null) throw reportError('EVIDENCE_INCOMPLETE', 'SOP 未关联可验证的来源任务，已阻断报告登记');
       const access = ctx.assertEntityAccess('task', Number(row.golden_task_id), 'export');
       return { rootKey: `${access.root_kind}:${access.root_id}`, bindingKey: `${entityType}:${entityId}` };
-    }
-    if (entityType === 'hazop_study' || entityType === 'moc_request') {
-      const table = entityType === 'hazop_study' ? 'hazop_studies' : 'moc_requests';
-      if (!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(entityId)) {
-        throw reportError('ENTITY_NOT_FOUND', '报告实体不存在');
-      }
-      // 当前两表都没有 task/project/experiment 根外键，不能把 process_code 或显示名猜成归属。
-      throw reportError('EVIDENCE_INCOMPLETE', '当前实体缺少可验证的访问根，已阻断报告登记');
     }
     throw reportError('EVIDENCE_INCOMPLETE', '不支持或无法证明的报告实体类型');
   };

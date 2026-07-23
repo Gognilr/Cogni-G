@@ -616,42 +616,6 @@ contextBridge.exposeInMainWorld('api', {
     finish:       (sessionId: number)                                => ipcRenderer.invoke('training:finish', sessionId),
     listSessions: (limit?: number)                                   => ipcRenderer.invoke('training:listSessions', limit),
   },
-  // V5.0 V5-4：DOE 实验设计工作台（写操作需 Capability Token op=doe.edit）
-  doe: {
-    listCampaigns:  ()                                                               => ipcRenderer.invoke('doe:listCampaigns'),
-    createCampaign: (params: unknown, token?: string)                                => ipcRenderer.invoke('doe:createCampaign', params, token),
-    getCampaign:    (id: number)                                                     => ipcRenderer.invoke('doe:getCampaign', id),
-    configureFactors: (campaignId: number, factors: unknown[], token?: string)        => ipcRenderer.invoke('doe:configureFactors', campaignId, factors, token),
-    suggestNext:    (campaignId: number, acq?: string, topK?: number, token?: string) => ipcRenderer.invoke('doe:suggestNext', campaignId, acq, topK, token),
-    recordResult:   (runId: number, result: unknown, note?: string, token?: string)   => ipcRenderer.invoke('doe:recordResult', runId, result, note, token),
-    cancelRun:      (runId: number, note: string, token?: string)                      => ipcRenderer.invoke('doe:cancelRun', runId, note, token),
-    convergence:    (campaignId: number)                                             => ipcRenderer.invoke('doe:convergence', campaignId),
-    completeCampaign: (campaignId: number, note?: string, token?: string)             => ipcRenderer.invoke('doe:completeCampaign', campaignId, note, token),
-    reopenCampaign: (campaignId: number, note?: string, token?: string)               => ipcRenderer.invoke('doe:reopenCampaign', campaignId, note, token),
-  },
-  experiment: {
-    list: () => ipcRenderer.invoke('experiment:list'),
-    get: (id: number) => ipcRenderer.invoke('experiment:get', id),
-    create: (params: unknown, token?: string) => ipcRenderer.invoke('experiment:create', params, token),
-    addSample: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addSample', experimentId, params, token),
-    assign: (experimentId: number, userId: number, userName: string, token?: string) => ipcRenderer.invoke('experiment:assign', experimentId, userId, userName, token),
-    addMeasurement: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addMeasurement', experimentId, params, token),
-    reviewMeasurement: (experimentId: number, measurementId: number, note?: string, token?: string) => ipcRenderer.invoke('experiment:reviewMeasurement', experimentId, measurementId, note, token),
-    addAttachment: (experimentId: number, params: unknown, token?: string) => ipcRenderer.invoke('experiment:addAttachment', experimentId, params, token),
-    transition: (experimentId: number, toStatus: string, note?: string, token?: string) => ipcRenderer.invoke('experiment:transition', experimentId, toStatus, note, token),
-    listFeedbackCandidates: (experimentId: number) => ipcRenderer.invoke('experiment:listFeedbackCandidates', experimentId),
-    createFeedbackCandidate: (experimentId: number, candidateType: string, reason: string, token?: string) => ipcRenderer.invoke('experiment:createFeedbackCandidate', experimentId, candidateType, reason, token),
-    decideFeedbackCandidate: (candidateId: number, decision: string, note?: string, token?: string) => ipcRenderer.invoke('experiment:decideFeedbackCandidate', candidateId, decision, note, token),
-    stageTrainingCandidate: (candidateId: number, token?: string) => ipcRenderer.invoke('experiment:stageTrainingCandidate', candidateId, token),
-    createTrainingJob: (stagingItemId: number, token?: string) => ipcRenderer.invoke('experiment:createTrainingJob', stagingItemId, token),
-    validateTrainingJob: (jobId: number, token?: string) => ipcRenderer.invoke('experiment:validateTrainingJob', jobId, token),
-    startTrainingJob: (jobId: number, config: { feature_field_codes: string[]; target_field_codes: string[]; model_type?: string }, token: string) => ipcRenderer.invoke('experiment:startTrainingJob', jobId, config, token),
-    syncTrainingJob: (jobId: number, token?: string) => ipcRenderer.invoke('experiment:syncTrainingJob', jobId, token),
-    trainingState: (experimentId: number) => ipcRenderer.invoke('experiment:trainingState', experimentId),
-    setControlledProtocol: (experimentId: number, input: unknown, token?: string) => ipcRenderer.invoke('experiment:setControlledProtocol', experimentId, input, token),
-    recordAcceptanceResult: (experimentId: number, result: unknown, deviations: unknown, token?: string) => ipcRenderer.invoke('experiment:recordAcceptanceResult', experimentId, result, deviations, token),
-    recordSampleEvent: (experimentId: number, input: unknown, token?: string) => ipcRenderer.invoke('experiment:recordSampleEvent', experimentId, input, token),
-  },
   modelRegistry: {
     list: (processCode?: string) => ipcRenderer.invoke('modelRegistry:list', processCode),
     registerCandidate: (trainingRunEvidenceId: number) => ipcRenderer.invoke('modelRegistry:registerCandidate', trainingRunEvidenceId),
@@ -665,7 +629,7 @@ contextBridge.exposeInMainWorld('api', {
     releaseGate: (modelId: number) => ipcRenderer.invoke('modelRegistry:releaseGate', modelId),
   },
   manifest: {
-    get: (entityType: 'doe_run' | 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
+    get: (entityType: 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
     compare: (manifestId: number, current: unknown) => ipcRenderer.invoke('manifest:compare', manifestId, current),
   },
   integrity: {
@@ -680,26 +644,6 @@ contextBridge.exposeInMainWorld('api', {
     run:      (symptoms: string[])      => ipcRenderer.invoke('diag:run', symptoms),
     sessions: ()                        => ipcRenderer.invoke('diag:sessions'),
     alignmentSuggestions: ()             => ipcRenderer.invoke('diag:alignmentSuggestions'),
-  },
-  // V5.0 V5-1：HAZOP 辅助分析（hazop:* 命名空间，写操作需 Capability Token op=hazop.edit）
-  hazop: {
-    listStudies: ()                                       => ipcRenderer.invoke('hazop:listStudies'),
-    generate:    (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:generate', params, token),
-    getStudy:    (id: number)                             => ipcRenderer.invoke('hazop:getStudy', id),
-    updateRow:   (params: unknown, token?: string)        => ipcRenderer.invoke('hazop:updateRow', params, token),
-    transitionStudy: (params: unknown, token?: string)    => ipcRenderer.invoke('hazop:transitionStudy', params, token),
-    createRevision: (id: number, token?: string)          => ipcRenderer.invoke('hazop:createRevision', id, token),
-    deleteStudy: (id: number, token?: string)             => ipcRenderer.invoke('hazop:deleteStudy', id, token),
-    reportHtml:  (id: number, lang?: string)              => ipcRenderer.invoke('hazop:reportHtml', id, lang),
-  },
-  // V5.0 V5-2：MOC 变更管理（moc:* 命名空间，写操作需 Capability Token op=moc.edit，approve 需 admin）
-  moc: {
-    list:       ()                                                        => ipcRenderer.invoke('moc:list'),
-    get:        (id: number)                                              => ipcRenderer.invoke('moc:get', id),
-    create:     (params: unknown, token?: string)                         => ipcRenderer.invoke('moc:create', params, token),
-    assess:     (id: number, token?: string)                              => ipcRenderer.invoke('moc:assess', id, token),
-    approve:    (id: number, verdict: string, note?: string, token?: string) => ipcRenderer.invoke('moc:approve', id, verdict, note, token),
-    reportHtml: (id: number, lang?: string)                               => ipcRenderer.invoke('moc:reportHtml', id, lang),
   },
   // V5.0 V5-9：离线协作包（collab:* 命名空间，导出/提交导入需 Capability Token op=collab.import，admin-only）
   collab: {

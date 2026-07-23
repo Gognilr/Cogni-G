@@ -47,10 +47,6 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleup:createProject': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_PROJECT_CREATED' },
   'scaleup:upsertLevel': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_LEVEL_UPSERTED' },
   'scaleup:run': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_RUN_CREATED' },
-  'doe:createCampaign': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_CAMPAIGN_CREATED' },
-  'doe:configureFactors': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_FACTORS_CONFIGURED' },
-  'doe:suggestNext': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_ROUND_SUGGESTED' },
-  'doe:recordResult': { auth: 'login', stepUp: 'session', capabilityOp: 'doe.edit', entity: 'experiment', audit: 'DOE_RESULT_RECORDED' },
 });
 
 /**
@@ -72,12 +68,8 @@ const OP_TTL_OVERRIDES: Record<string, number> = {
   // 各自在新页取得、停留期间复用、离页清缓存（复核方案 §5.0.2）。
   'econ.edit': 8 * 60 * 60 * 1000,
   'scaleup.edit': 8 * 60 * 60 * 1000,
-  'doe.edit': 8 * 60 * 60 * 1000,
   'trace.edit': 8 * 60 * 60 * 1000,
   'sop.edit': 8 * 60 * 60 * 1000,
-  'hazop.edit': 8 * 60 * 60 * 1000,
-  'moc.edit': 8 * 60 * 60 * 1000,
-  'experiment.edit': 8 * 60 * 60 * 1000,
   // V5.0 V5-9：协作包导出/导入（admin-only）。刻意不给 8h 会话级——外来文件导入=攻击面，
   // 10 分钟窗口 + 一次性消费（consume），每次导出/提交导入都需重新二次验证。
   'collab.import': 10 * 60 * 1000,
@@ -123,13 +115,8 @@ export const HIGH_RISK_OPS = new Set([
   'industrialLimits.edit',       // V5.6 F2：绝对物理极值会改变安全硬约束
   'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）
   'scaleup.edit',        // V4.0 B 模块：放大项目/推演写操作（会话级 reusable）
-  'doe.edit',            // V5.0：DOE 实验战役/轮次写操作（会话级 reusable）
   'trace.edit',          // V5.0：批次谱系手动补录/回填写操作（会话级 reusable）
   'sop.edit',            // V5.0：SOP 文档生成/编辑/签发写操作（会话级 reusable）
-  'hazop.edit',          // V5.0 V5-1：HAZOP 研究生成/行编辑/删除写操作（会话级 reusable）
-  'moc.edit',            // V5.0 V5-2：变更管理发起/影响分析/审批写操作（会话级 reusable）
-  'experiment.edit',     // V5.5：实验记录/样品/测量写操作（会话级 reusable）
-  'experiment.train',    // V5.7 M2：实验快照进入真实 ML 数据池并触发训练（一次性二次确认）
   'collab.import',       // V5.0 V5-9：协作包导出/导入（admin-only，10 分钟一次性消费）
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）
 ]);

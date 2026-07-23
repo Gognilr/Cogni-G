@@ -4,9 +4,8 @@ import { ipcErr, ipcOk } from '../ipc-result';
 import { runManifestService, ManifestEntityType } from '../../services/run-manifest-service';
 import type { EntityKind } from '../entity-access-guard';
 
-const TYPES: ManifestEntityType[] = ['doe_run', 'scaleup_run', 'whatif_snapshot', 'offline_import'];
+const TYPES: ManifestEntityType[] = ['scaleup_run', 'whatif_snapshot', 'offline_import'];
 const ENTITY_KINDS: Record<ManifestEntityType, EntityKind> = {
-  doe_run: 'doe_run',
   scaleup_run: 'scaleup_run',
   whatif_snapshot: 'whatif_snapshot',
   offline_import: 'task',

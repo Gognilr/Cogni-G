@@ -42,7 +42,6 @@ export type LicenseFeature =
   //   有效/宽限期许可证在场且未含该键 → 隐藏对应入口。
   | 'econ.advanced'          // 经济中心高级项（What-if / 原料替代 / 自动寻优 / 碳排联动）
   | 'scaleup'                // 放大中心整页（小试→中试→生产推演）
-  | 'doe'                    // DOE 实验设计中心整页
   | string;
 
 export interface LicensePayload {
@@ -184,7 +183,7 @@ export class LicenseService {
   /**
    * V5.2 C2：**分层页级功能**的服务层硬阻断——与 {@link requireFeature} 的唯一区别是「演示态放行」。
    *
-   * 适用对象：scaleup / doe 这类"整页级版本卖点"，V5.1 G1 已定其渲染层语义为
+   * 适用对象：scaleup 这类"整页级版本卖点"，V5.1 G1 已定其渲染层语义为
    * 「无证=全显可用（演示态不黑屏）、有证按 features[] 白名单显隐」。本方法把该语义**下沉为服务层硬边界**，
    * 令渲染层与服务层一致，堵住"持证低档位用户破解 UI/直调 IPC 白嫖高档位功能"（审计风险 #2）：
    *   - 无有效许可证（含未导入 / 硬过期，即开发/演示态）→ **放行**（保持全显可用，且删证跑演示会连带失去 ml.train 等硬功能，无套利空间）；

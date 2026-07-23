@@ -6345,9 +6345,7 @@ window.__I18N_EN = {
   "想降低哪部分成本？如：在保证质量前提下降低单位产品的原料+能耗成本": "Which cost to cut? e.g. reduce per-unit raw-material + energy cost while keeping quality",
   "不可突破的边界，如：产品指标须达标；关键原料替代须经审批": "Hard boundaries, e.g. product specs must be met; key raw-material substitution needs approval",
 
-  // ── 导航/页头补漏（2026-07-11 审查发现：V5.0 DOE 新页与两页副标题漏登词条）──
-  "实验设计中心": "DOE Center",
-  "DOE 战役 · 下一轮实验 · 收敛跟踪": "DOE Campaigns · Next-Round Experiments · Convergence Tracking",
+  // ── 导航/页头补漏（2026-07-11）；V6.0 Q3：实验设计中心页头词条已随退役移除 ──
   "软归档任务 · 随时恢复 · 彻底删除": "Soft-Archived Tasks · Restore Anytime · Permanent Deletion",
   "公共组件全状态 · 设计基准（管理工具）": "All Component States · Design Baseline (Admin Tool)",
 
@@ -7018,6 +7016,10 @@ window.__I18N_EN = {
   '未找到内置演示工艺包，可跳过本向导后在工艺图谱中心手动导入': 'No bundled demo process pack found; you can skip this wizard and import one manually in the Process Graph Center',
   '安装并激活演示数据': 'Install & Activate Demo Data',
   '生成针状焦黄金批次任务、放大档案、DOE 战役、HAZOP 底稿等演示业务数据，并激活配套的虚构价格账套（否则经济中心毛利全为 0）。': 'Generate demo business data such as needle coke golden-batch tasks, scale-up dossiers, DOE campaigns, and HAZOP drafts, and activate the matching fictional price book (otherwise the Economics Center margin stays at 0).',
+  // V6.0 Q3 退役新增文案
+  '该功能已下线，已返回驾驶舱': 'This feature has been retired; returned to the dashboard.',
+  '安装演示数据将写入演示任务/放大/SOP 等业务行，请输入密码确认': 'Installing demo data writes demo task/scale-up/SOP business rows; enter your password to confirm.',
+  '针状焦演示工艺包 + 演示任务/放大/SOP 数据 + 配套价格账套': 'Needle coke demo process pack + demo task/scale-up/SOP data + matching price book',
   '演示数据已安装并激活，共 ': 'Demo data installed and activated, ',
   '演示数据已安装，账套尚未激活，请重试本步骤': 'Demo data installed, but the price book is not yet active — please retry this step',
   '一切就绪': 'All Set',
@@ -7384,14 +7386,7 @@ window.__I18N_EN = {
   '请至少填写 1 个目标的实测值': 'Please fill in at least 1 target actual value',
   '实测回录失败': 'Failed to record actuals',
   '实测回录成功': 'Actuals recorded successfully',
-  // V5.3 T5：scaleup → DOE 接力
-  '转 DOE 战役': 'Transfer to DOE Campaign',
-  '携带绑定工艺 / 预测目标 / 敏感度 Top 因子跳转 DOE 新建战役': 'Carries bound process / prediction target / top sensitivity factors to the DOE new-campaign dialog',
-  '缺少推演上下文，请重新评估风险': 'Missing run context — please re-run the risk assessment',
-  '该级别尚未绑定工艺，请先在放大项目中绑定工艺后再转 DOE': 'This level is not bound to a process yet — bind one in the scaleup project before transferring to DOE',
-  '该推演记录暂无预测目标，无法转 DOE': 'This run has no prediction target — cannot transfer to DOE',
-  '已携带工艺/目标/敏感因子，正在跳转 DOE 新建战役…': 'Process / objective / sensitivity factors carried over — opening the DOE new-campaign dialog…',
-  '来自放大推演的敏感度因子（仅供参考，实际可调参数区间由字段字典 safe_range 自动生成）': 'Sensitivity factors from the scaleup run (for reference only — adjustable ranges are auto-derived from field dictionary safe_range)',
+  // V5.3 T5：scaleup → DOE 接力（V6.0 Q3 退役，相关词条已移除）
   // V5.3 E2：规则中心表达式约束（跨字段关系）结构化编辑器
   '表达式约束': 'Expression Constraints',
   '跨字段关系约束（如 反应温度 必须大于 夹套温度 加 5），条件命中失败即判违规；硬约束参与拦截，软约束仅告警。': 'Cross-field relationship constraints (e.g. Reaction Temperature must be greater than Jacket Temperature plus 5). A failed condition is a violation; hard constraints block, soft constraints only warn.',

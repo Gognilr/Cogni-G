@@ -10,8 +10,6 @@ export type EntityKind =
   | 'outbound_approval'
   | 'project'
   | 'scaleup_run'
-  | 'doe_campaign'
-  | 'doe_run'
   | 'whatif_snapshot'
   | 'run_manifest'
   | 'golden_batch'
@@ -113,20 +111,6 @@ const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | 
       WHERE r.id = ?`,
     id,
     'project',
-    'global_authenticated',
-  ),
-  doe_campaign: (id) => resolveOne(
-    'SELECT id AS root_id, NULL AS owner_user_id FROM doe_campaigns WHERE id = ?',
-    id,
-    'system',
-    'global_authenticated',
-  ),
-  doe_run: (id) => resolveOne(
-    `SELECT c.id AS root_id, NULL AS owner_user_id
-       FROM doe_runs r JOIN doe_campaigns c ON c.id = r.campaign_id
-      WHERE r.id = ?`,
-    id,
-    'system',
     'global_authenticated',
   ),
   whatif_snapshot: (id) => resolveOne(
@@ -265,17 +249,6 @@ function resolveRunManifest(id: EntityId): EntityResolution | null {
       [manifest.entity_id, manifest.task_id],
       'task',
       'owned',
-    );
-  }
-  if (manifest.entity_type === 'doe_run') {
-    if (manifest.task_id != null) return null;
-    return resolveOne(
-      `SELECT c.id AS root_id, NULL AS owner_user_id
-         FROM doe_runs r JOIN doe_campaigns c ON c.id = r.campaign_id
-        WHERE r.id = ?`,
-      manifest.entity_id,
-      'system',
-      'global_authenticated',
     );
   }
   if (manifest.entity_type === 'scaleup_run') {

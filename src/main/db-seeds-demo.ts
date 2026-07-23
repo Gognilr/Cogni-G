@@ -66,9 +66,7 @@ export function seedNeedleCokeOperationalDemo(database: Database.Database): void
       seedDemoBatchGenealogy(database, taskId);
       seedDemoSop(database, taskId);
       seedDemoScaleup(database);
-      seedDemoDoe(database);
-      seedDemoHazop(database);
-      seedDemoMoc(database);
+      // Q3（V6.0 退役）：DOE/HAZOP/MOC 演示种子已随四中心退役移除。
       seedDemoKnowledgeAndCorpus(database);
     });
     tx();
@@ -324,89 +322,6 @@ function seedDemoScaleup(database: Database.Database): void {
     args.push('2026-07-04T08:35:00.000Z');
     stmt.run(...args);
   }
-}
-
-function seedDemoDoe(database: Database.Database): void {
-  let campaign = database.prepare('SELECT id FROM doe_campaigns WHERE name=?').get('针状焦 CTE 降低演示 DOE') as { id: number } | undefined;
-  if (!campaign) {
-    const result = database.prepare(`
-      INSERT INTO doe_campaigns (name, process_code, objective, sense, status, note, created_at)
-      VALUES (?, ?, 'prod_needle_coke_cte', 'minimize', 'active', '演示战役：两轮已回录，用于收敛曲线展示', '2026-07-04T08:40:00.000Z')
-    `).run('针状焦 CTE 降低演示 DOE', DEMO_PROCESS_CODE);
-    campaign = { id: Number(result.lastInsertRowid) };
-  }
-  const count = database.prepare('SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=?').get(campaign.id) as { n: number };
-  if (count.n > 0) return;
-  const ins = database.prepare(`
-    INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, result_note, created_at, done_at)
-    VALUES (?, ?, ?, ?, 'done', ?, ?, ?, ?)
-  `);
-  ins.run(campaign.id, 1, json({ h101_outlet_temp: 480, t101_settling_temp: 420 }), 'demo_lhs', json({ prod_needle_coke_cte: 1.22, prod_needle_coke_true_density: 2.08 }), '第 1 轮演示回录', '2026-07-04T08:42:00.000Z', '2026-07-04T09:42:00.000Z');
-  ins.run(campaign.id, 2, json({ h101_outlet_temp: 486, t101_settling_temp: 428 }), 'demo_ei', json({ prod_needle_coke_cte: 1.08, prod_needle_coke_true_density: 2.13 }), '第 2 轮演示回录，目标改善', '2026-07-04T10:00:00.000Z', '2026-07-04T11:00:00.000Z');
-}
-
-function seedDemoHazop(database: Database.Database): void {
-  let study = database.prepare('SELECT id FROM hazop_studies WHERE title=?').get('针状焦加热炉演示 HAZOP 底稿') as { id: number } | undefined;
-  if (!study) {
-    const result = database.prepare(`
-      INSERT INTO hazop_studies (title, process_code, area_code, status, created_at)
-      VALUES (?, ?, 'NC-DEMO-AREA', 'reviewing', '2026-07-04T08:50:00.000Z')
-    `).run('针状焦加热炉演示 HAZOP 底稿', DEMO_PROCESS_CODE);
-    study = { id: Number(result.lastInsertRowid) };
-  }
-  const count = database.prepare('SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=?').get(study.id) as { n: number };
-  if (count.n > 0) return;
-  const ins = database.prepare(`
-    INSERT INTO hazop_rows
-      (study_id, node_code, parameter, guideword, deviation, causes, consequences, safeguards, recommendation, risk_rank, ai_prefilled, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-07-04T09:00:00.000Z')
-  `);
-  ins.run(study.id, 'nc-h101', '出口温度', '高', '出口温度高于控制上限', '燃料气阀门开度偏大；负荷切换滞后', '产品 CTE 上升，炉管结焦风险增加', 'DCS 高温报警；炉管壁温监测', '复核燃料气联锁与升温速率限制', 'medium', 0);
-  ins.run(study.id, 'nc-h101', '燃料气压力', '低', '燃料气压力低', '燃料气管网波动；调压阀卡涩', '炉温波动导致批次质量离散', '燃料气低压报警；备用燃料切换预案', '补充低压联锁演练记录', 'low', 1);
-  ins.run(study.id, 'nc-t101', '沉降温度', '低', '沉降温度低于工艺窗口', '换热不足；进料性质波动', '中间相形成不充分，真密度下降', '温度趋势监控；采样复核', '将沉降温度纳入班组巡检清单', 'medium', 0);
-}
-
-function seedDemoMoc(database: Database.Database): void {
-  const existing = database.prepare('SELECT id FROM moc_requests WHERE title=?').get('针状焦加热炉燃料气控制演示 MOC') as { id: number } | undefined;
-  if (existing) return;
-  const beforePayload = {
-    process_code: DEMO_PROCESS_CODE,
-    nodes: [{ node_code: 'nc-h101', node_name: 'H-101 加热炉', design_temp_c: 500 }],
-    edges: [{ fromCode: 'nc-h101', toCode: 'nc-t101', medium: 'hot oil' }],
-    metrics: { 'nc-h101': ['h101_outlet_temp'] },
-  };
-  const afterPayload = {
-    process_code: DEMO_PROCESS_CODE,
-    nodes: [{ node_code: 'nc-h101', node_name: 'H-101 加热炉', design_temp_c: 515 }],
-    edges: [{ fromCode: 'nc-h101', toCode: 'nc-t101', medium: 'hot oil' }],
-    metrics: { 'nc-h101': ['h101_outlet_temp', 'rm_fuel_gas_heat_value'] },
-  };
-  const beforeText = json(beforePayload);
-  const afterText = json(afterPayload);
-  const beforeId = Number(database.prepare(`
-    INSERT INTO graph_snapshots (process_code, snapshot_json, sha256, reason, created_at)
-    VALUES (?, ?, ?, 'demo_moc_before', '2026-07-04T09:10:00.000Z')
-  `).run(DEMO_PROCESS_CODE, beforeText, sha256(beforeText)).lastInsertRowid);
-  const afterId = Number(database.prepare(`
-    INSERT INTO graph_snapshots (process_code, snapshot_json, sha256, reason, created_at)
-    VALUES (?, ?, ?, 'demo_moc_after', '2026-07-04T09:20:00.000Z')
-  `).run(DEMO_PROCESS_CODE, afterText, sha256(afterText)).lastInsertRowid);
-  database.prepare(`
-    INSERT INTO moc_requests
-      (title, process_code, requester, reason, before_snapshot_id, after_snapshot_id,
-       diff_json, rule_check_json, econ_impact_json, status, approver, approved_at, approve_note, created_at)
-    VALUES (?, ?, '系统演示种子', ?, ?, ?, ?, ?, ?, 'implemented', 'demo-admin', '2026-07-04T09:30:00.000Z', ?, '2026-07-04T09:05:00.000Z')
-  `).run(
-    '针状焦加热炉燃料气控制演示 MOC',
-    DEMO_PROCESS_CODE,
-    '演示变更：调整燃料气热值监控点并复核加热炉出口温度风险',
-    beforeId,
-    afterId,
-    json({ nodes: [{ node_code: 'nc-h101', status: 'changed', changed: ['design_temp_c', 'metrics'] }], edges: [] }),
-    json({ hits: [{ level: 'yellow', detail: '出口温度硬限位需复核' }], red: 0, yellow: 1 }),
-    json({ gross_margin_delta_cny: 12000, note: '演示经济影响，价格为虚构口径' }),
-    '演示单据已走完 assessed→approved→implemented 状态机口径',
-  );
 }
 
 function seedDemoItems(database: Database.Database, withPackId: boolean): void {

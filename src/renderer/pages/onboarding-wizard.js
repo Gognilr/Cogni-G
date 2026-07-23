@@ -112,7 +112,7 @@
   function _owStep2Body() {
     var ready = _ow.demoInstalled && _ow.bookActive;
     return _owLead('zap', '安装并激活演示数据',
-      '生成针状焦黄金批次任务、放大档案、DOE 战役、HAZOP 底稿等演示业务数据，并激活配套的虚构价格账套（否则经济中心毛利全为 0）。') +
+      '生成针状焦黄金批次任务、放大档案、SOP/知识库等演示业务数据，并激活配套的虚构价格账套（否则经济中心毛利全为 0）。') +
       (ready
         ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('演示数据已安装并激活，共 ')) + fmtInt(_ow.detailCount) + '</div>'
         : (_ow.demoInstalled ? '<div style="color:var(--warning,#d97706);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('演示数据已安装，账套尚未激活，请重试本步骤')) + '</div>' : ''));
@@ -179,7 +179,7 @@
   };
 
   window._owDoInstallDemo = async function () {
-    var res = await window.withCapability('demo.manage', t('安装演示数据将写入演示任务/放大/DOE/HAZOP 等业务行，请输入密码确认'),
+    var res = await window.withCapability('demo.manage', t('安装演示数据将写入演示任务/放大/SOP 等业务行，请输入密码确认'),
       function (tok) { return window.api.demo.install(tok); });
     if (res === null) return; // 用户取消：停在当前步
     if (!res || !res.ok) {

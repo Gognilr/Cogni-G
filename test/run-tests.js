@@ -7518,30 +7518,8 @@ app.whenReady().then(async () => {
       assert(String(run.econ_json || '').indexOf('gross_margin_delta_cny') >= 0, '运行点应含经济性演示结果');
     });
 
-    await t('S103-2 DOE / HAZOP / MOC 演示数据安装态可见', () => {
-      const campaign = db.prepare("SELECT id, objective, sense FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE'").get();
-      assertNotNull(campaign, '应有 DOE 演示战役');
-      assertEq(campaign.objective, 'prod_needle_coke_cte');
-      assertEq(campaign.sense, 'minimize');
-      const doeDone = db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=? AND status='done'").get(campaign.id).n;
-      assertEq(doeDone, 2, 'DOE 演示战役应有两轮已回录');
-
-      const hazop = db.prepare("SELECT id, status FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿'").get();
-      assertNotNull(hazop, '应有 HAZOP 演示底稿');
-      const hazopRows = db.prepare('SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=?').get(hazop.id).n;
-      const reviewedRows = db.prepare('SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=? AND ai_prefilled=0').get(hazop.id).n;
-      assert(hazopRows >= 3, 'HAZOP 底稿应有多行');
-      assert(reviewedRows >= 1, 'HAZOP 底稿应有已复核行');
-
-      const moc = db.prepare("SELECT status, before_snapshot_id, after_snapshot_id, diff_json, rule_check_json FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'").get();
-      assertNotNull(moc, '应有 MOC 演示单');
-      assertEq(moc.status, 'implemented');
-      assert(moc.before_snapshot_id > 0 && moc.after_snapshot_id > 0, 'MOC 应有改前/改后快照');
-      assert(String(moc.diff_json || '').indexOf('nc-h101') >= 0, 'MOC 应有 diff 演示结果');
-      assert(String(moc.rule_check_json || '').indexOf('yellow') >= 0, 'MOC 应有规则复核演示结果');
-      const snapshots = db.prepare('SELECT COUNT(*) AS n FROM graph_snapshots WHERE id IN (?, ?)').get(moc.before_snapshot_id, moc.after_snapshot_id).n;
-      assertEq(snapshots, 2, 'MOC 快照应落库');
-    });
+    // V6.0 Q3：DOE/HAZOP/MOC 四中心退役，专属演示种子已移除（TC-SAFE-003）。清账见 Q5。
+    skip('S103-2 DOE/HAZOP/MOC 演示数据 —— 四中心 Q3 退役，专属种子已移除');
 
     await t('S103-3 黄金批次 / SOP / 谱系演示数据闭合', () => {
       const task = db.prepare("SELECT id, process_code, linked_batch_code FROM analysis_tasks WHERE task_code='DEMO-NC-GOLDEN-001'").get();
@@ -8587,12 +8565,7 @@ app.whenReady().then(async () => {
     }
 
     // 接线断言：编译产物里每个 handler 都过了 license 门（防日后被摘掉）
-    await t('ipc/doe.js 6 个 handler 全部接入 license 门', ()=>{
-      const src = fs.readFileSync(path.join(R,'dist/main/ipc/doe.js'),'utf8');
-      assert(src.includes("requireFeatureIfLicensed('doe')"), 'doe.js 应调用 requireFeatureIfLicensed(doe)');
-      const gateCalls = (src.match(/requireDoeLicense\(\)/g)||[]).length;
-      assert(gateCalls>=7, `期望 1 定义 + 6 handler 调用 ≥7，实得 ${gateCalls}`);
-    });
+    skip('ipc/doe.js license 门接线 —— 实验设计中心 Q3 退役（清账见 Q5）');
     await t('ipc/scaleup.js 13 个 handler 全部接入 license 门', ()=>{
       const src = fs.readFileSync(path.join(R,'dist/main/ipc/scaleup.js'),'utf8');
       assert(src.includes("requireFeatureIfLicensed('scaleup')"), 'scaleup.js 应调用 requireFeatureIfLicensed(scaleup)');
@@ -8608,9 +8581,10 @@ app.whenReady().then(async () => {
     const TIER_FEATURES = {
       standard: [],
       enterprise: ['econ.advanced'],
-      flagship: ['econ.advanced', 'scaleup', 'doe'],
+      flagship: ['econ.advanced', 'scaleup'],
     };
-    const PAGE_FEATURE_KEYS = { 'page-scaleup-center': 'scaleup', 'page-doe-center': 'doe' };
+    // V6.0 Q3：实验设计中心退役，PAGE_FEATURE_KEYS 只余 scaleup。
+    const PAGE_FEATURE_KEYS = { 'page-scaleup-center': 'scaleup' };
     const GUARDED_PAGES = Object.keys(PAGE_FEATURE_KEYS);
     const makeStatus = (tier)=>({ valid:true, in_grace_period:false, tier, features:TIER_FEATURES[tier].slice() });
     const hasCtx = (st)=>!!(st && (st.valid || st.in_grace_period));
@@ -8631,9 +8605,9 @@ app.whenReady().then(async () => {
     };
 
     await t('C3-1 标准/企业/旗舰菜单显隐矩阵稳定', ()=>{
-      assertEq(GUARDED_PAGES.map(p=>navDisplay(makeStatus('standard'),p)).join(','), 'none,none', '标准版隐藏 scaleup/doe 菜单');
-      assertEq(GUARDED_PAGES.map(p=>navDisplay(makeStatus('enterprise'),p)).join(','), 'none,none', '企业版隐藏 scaleup/doe 菜单');
-      assertEq(GUARDED_PAGES.map(p=>navDisplay(makeStatus('flagship'),p)).join(','), ',', '旗舰版显示 scaleup/doe 菜单');
+      assertEq(GUARDED_PAGES.map(p=>navDisplay(makeStatus('standard'),p)).join(','), 'none', '标准版隐藏 scaleup 菜单');
+      assertEq(GUARDED_PAGES.map(p=>navDisplay(makeStatus('enterprise'),p)).join(','), 'none', '企业版隐藏 scaleup 菜单');
+      assertEq(GUARDED_PAGES.map(p=>navDisplay(makeStatus('flagship'),p)).join(','), '', '旗舰版显示 scaleup 菜单');
       assertEq(featureVisible(makeStatus('enterprise'),'econ.advanced'), true, '企业版仍显示经济高级项');
     });
 
@@ -8655,9 +8629,8 @@ app.whenReady().then(async () => {
 
     await t('C3-3 刷新授权状态：降级离开受限页，升级恢复菜单', ()=>{
       assertEq(refreshOutcome(makeStatus('standard'),'page-scaleup-center'), 'page-dashboard', '从旗舰页降到标准后应回 dashboard');
-      assertEq(refreshOutcome(makeStatus('enterprise'),'page-doe-center'), 'page-dashboard', '从 DOE 页降到企业后应回 dashboard');
       assertEq(refreshOutcome(makeStatus('flagship'),'page-scaleup-center'), 'page-scaleup-center', '旗舰刷新仍停留受限页');
-      assertEq(navDisplay(makeStatus('flagship'),'page-doe-center'), '', '升级旗舰后菜单应恢复显示');
+      assertEq(navDisplay(makeStatus('flagship'),'page-scaleup-center'), '', '升级旗舰后菜单应恢复显示');
     });
 
     await t('C3-4 重启后一致：启动读取同一 status 与刷新后的显隐/路由一致', ()=>{
@@ -8699,12 +8672,7 @@ app.whenReady().then(async () => {
       assert(li < ti, `${channel} 必须先 license 后 token，避免未授权装机靠密码直调写 IPC`);
     }
 
-    await t('C3-5 IPC 写操作：DOE 写 handler 先 license 后 capability token', ()=>{
-      const src = fs.readFileSync(path.join(R,'dist/main/ipc/doe.js'),'utf8');
-      ['doe:createCampaign','doe:suggestNext','doe:recordResult'].forEach(ch=>{
-        assertLicenseBeforeToken(src,ch,'requireDoeLicense()','requireDoeToken(token)');
-      });
-    });
+    skip('C3-5 DOE 写 handler license/token —— 实验设计中心 Q3 退役（清账见 Q5）');
 
     await t('C3-6 IPC 写操作：scaleup 写 handler 先 license 后 capability token', ()=>{
       const src = fs.readFileSync(path.join(R,'dist/main/ipc/scaleup.js'),'utf8');
@@ -8717,11 +8685,10 @@ app.whenReady().then(async () => {
       const appSrc = fs.readFileSync(path.join(R,'src/renderer/app.js'),'utf8');
       const html = fs.readFileSync(path.join(R,'src/renderer/index.html'),'utf8');
       assert(appSrc.includes("'page-scaleup-center': 'scaleup'"), 'PAGE_FEATURE_KEYS 应含 scaleup');
-      assert(appSrc.includes("'page-doe-center': 'doe'"), 'PAGE_FEATURE_KEYS 应含 doe');
+      // V6.0 Q3：doe 页级功能键已随实验设计中心退役移除，不再断言。
       assert(html.includes('data-page="page-scaleup-center" data-feature="scaleup"'), 'scaleup nav 应有 data-feature');
       assert(html.includes('id="page-scaleup-center" class="page" data-feature="scaleup"'), 'scaleup page 应有 data-feature');
-      assert(html.includes('data-page="page-doe-center" data-feature="doe"'), 'doe nav 应有 data-feature');
-      assert(html.includes('id="page-doe-center" class="page" data-feature="doe"'), 'doe page 应有 data-feature');
+      // V6.0 Q3：doe nav/page 已退役移除，不再断言其 data-feature。
     });
   }
 
@@ -9015,10 +8982,9 @@ app.whenReady().then(async () => {
     } finally {
       licenseSvc.getLicenseStatus = origGetStatusS2; // 复原，防污染后续/缓存
     }
-    await t('S2-7 写 IPC 编译产物：doe/scaleup 写 handler 恒过 license 门（降级后不留写窗口）', () => {
-      const doeJs = fs.readFileSync(path.join(R, 'dist/main/ipc/doe.js'), 'utf8');
+    await t('S2-7 写 IPC 编译产物：scaleup 写 handler 恒过 license 门（降级后不留写窗口）', () => {
+      // V6.0 Q3：doe 写 handler 已随实验设计中心退役；仅保留 scaleup license 门断言。
       const scaleupJs = fs.readFileSync(path.join(R, 'dist/main/ipc/scaleup.js'), 'utf8');
-      assert((doeJs.match(/requireDoeLicense\(\)/g) || []).length >= 7, 'doe.js license 门调用应≥7（1 定义+6 handler）');
       const suHandlers = (scaleupJs.match(/ipcMain\.handle\('scaleup:/g) || []).length;
       assert((scaleupJs.match(/requireScaleupLicense\(\)/g) || []).length >= suHandlers, 'scaleup 每 handler 均过 license 门');
     });
@@ -9857,68 +9823,12 @@ app.whenReady().then(async () => {
     });
   }
 
-  // ══ SMT5 V5.3 T5：scaleup → DOE 接力（静态接线断言，纯前端不改算法）══
-  section('SMT5 scaleup→DOE 接力 (T5)');
+  // ══ SMT5 V5.3 T5：scaleup → DOE 接力 —— V6.0 Q3 已随实验设计中心退役整体移除 ══
+  // 退役后 page-doe-center.js / scaleupTransferToDoe / _scaleupRiskRelayCtx 均已删除，
+  // 本段 5 条静态接线断言已失效。Q3 仅做最小 skip 保套件全绿；正式清账见 Q5。
+  section('SMT5 scaleup→DOE 接力 (T5) — Q3 退役');
   {
-    const pscT5 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
-    const pdcT5 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-doe-center.js'), 'utf8');
-
-    await t('SMT5-1 scaleup 侧：风险 Tab 敏感度结果区存在「转 DOE 战役」按钮与接力上下文组装', () => {
-      const m = pscT5.match(/window\.scaleupRenderRiskResult\s*=\s*function[\s\S]*?\n};/);
-      assertNotNull(m, '应能定位 scaleupRenderRiskResult 函数体');
-      const body = m[0];
-      assert(/opts\.canManage/.test(body), '转 DOE 战役按钮应受 canManage 门控');
-      assert(/_scaleupRiskRelayCtx\[runIdForRelay\]\s*=/.test(body), '应把接力上下文存入 _scaleupRiskRelayCtx（按 run_id 索引）');
-      // P1-4 事件委托迁移：内联 onclick → gwAction。原意不变：runId 必须以**数字**传递
-      // （gwAction 走 JSON 序列化，数字保真；旧写法靠字符串拼接，故原断言强调"非字符串插值"）。
-      assert(/gwAction\('scaleup\.transferToDoe',\s*runIdForRelay\)/.test(body), '按钮应绑定 scaleup.transferToDoe 并携带 runId 数字参数（JSON 保真，非字符串插值）');
-      assert(/_scaleupRelayFactors\(top3, risk\)/.test(body), '因子应来自 Morris top3 优先、否则 risk.sensitivity 回退的公共排序函数');
-    });
-
-    await t('SMT5-2 scaleup 侧：_scaleupRelayFactors 按 mu_star 降序（Morris）/ rank 升序（1D）取 Top≤5 field_code', () => {
-      const m = pscT5.match(/function _scaleupRelayFactors\([\s\S]*?\n}/);
-      assertNotNull(m, '应能定位 _scaleupRelayFactors 函数体');
-      const body = m[0];
-      assert(/gwParseNum\(b\.mu_star\)[\s\S]*?gwParseNum\(a\.mu_star\)/.test(body), 'Morris 分支应按 mu_star 降序排序');
-      assert(/gwParseNum\(a\.rank\)[\s\S]*?gwParseNum\(b\.rank\)/.test(body), '1D sensitivity 分支应按 rank 升序排序');
-      assert(/codes\.slice\(0, 5\)/.test(body), '最终因子数应裁剪为 Top≤5');
-    });
-
-    await t('SMT5-3 scaleup 侧：scaleupTransferToDoe 组装 process_code/objective/factors 写入 window._doeRelayContext 后跳转，工艺未绑定/无目标时中止', () => {
-      const m = pscT5.match(/window\.scaleupTransferToDoe\s*=\s*function[\s\S]*?\n};/);
-      assertNotNull(m, '应能定位 scaleupTransferToDoe 函数体');
-      const body = m[0];
-      assert(/if \(!processCode\)[\s\S]*?return;/.test(body), '级别未绑定工艺时应 toast 并中止');
-      assert(/if \(!ctx\.objective\)[\s\S]*?return;/.test(body), '无预测目标时应 toast 并中止');
-      assert(/window\._doeRelayContext\s*=\s*\{/.test(body), '应组装 window._doeRelayContext');
-      assert(/process_code:\s*processCode/.test(body) && /objective:\s*ctx\.objective/.test(body) && /factors:\s*ctx\.factors/.test(body), '接力上下文应含 process_code/objective/factors');
-      assert(/source:\s*'scaleup'/.test(body), '接力上下文应标注来源 source: \'scaleup\'');
-      assert(/switchPage\('page-doe-center'\)/.test(body), '应跳转到 DOE 中心页');
-    });
-
-    await t('SMT5-4 DOE 侧：renderDoeCenter 消费 window._doeRelayContext 并立即清空，不自动提交创建', () => {
-      const startIdx = pdcT5.indexOf('async function renderDoeCenter');
-      assert(startIdx > -1, '应能定位 renderDoeCenter 函数起点');
-      const nextFnIdx = pdcT5.indexOf('function _doeRenderCampaignList', startIdx);
-      assert(nextFnIdx > startIdx, '应能定位下一函数边界以界定 renderDoeCenter 函数体');
-      const body = pdcT5.slice(startIdx, nextFnIdx);
-      assert(/window\._doeRelayContext && window\._doeRelayContext\.source === 'scaleup'/.test(body), '应检测接力上下文来源为 scaleup');
-      const relayIdx = body.indexOf('var _relayCtx = window._doeRelayContext');
-      const clearIdx = body.indexOf('window._doeRelayContext = null;');
-      assert(relayIdx > -1 && clearIdx > -1 && clearIdx > relayIdx, '消费后应立即清空 window._doeRelayContext（防刷新残留）');
-      assert(/doeShowCampaignModal\(_relayCtx\)/.test(body), '应打开新建战役弹窗并传入接力上下文预填');
-      assert(!/doeCreateCampaign\(\)/.test(body), 'renderDoeCenter 消费路径不应直接调用创建 API（只预填不自动提交）');
-    });
-
-    await t('SMT5-5 DOE 侧：doeShowCampaignModal 支持可选 prefill 参数预填 process/objective/factors 提示，不新增写接口', () => {
-      const m = pdcT5.match(/async function doeShowCampaignModal\(prefill\)[\s\S]*?\n}/);
-      assertNotNull(m, '应能定位 doeShowCampaignModal(prefill) 函数体');
-      const body = m[0];
-      assert(/prefill\.process_code/.test(body), '应用 prefill.process_code 预选工艺下拉');
-      assert(/prefill\.objective/.test(body), '应用 prefill.objective 预选目标字段下拉');
-      assert(/prefill\.factors/.test(body), '应展示 prefill.factors 因子提示');
-      assert(!/window\.api\.\w+\.\w+Range/.test(body), '不应为区间预填新造只读接口调用');
-    });
+    for (let _i = 0; _i < 5; _i++) skip('SMT5：scaleup→DOE 接力已随实验设计中心退役（Q3），测试清账见 Q5');
   }
 
   // ══ SMX2 V5.3 X2：经济全表聚合覆盖索引（口径不变）══════════════════════
@@ -10686,21 +10596,9 @@ app.whenReady().then(async () => {
       assert(!/switchPage\('page-scaleup-center'\)/.test(body), '不应绕过 openScaleupWithProcess 自行 switchPage');
     });
 
-    await t('SMX3-3 dashboard 侧：放大场景卡补齐「进入实验中心」互链入口', () => {
-      const m = pdbX3.match(/function _sceneDomainScaleup\([\s\S]*?\n}/);
-      assertNotNull(m, '应能定位 _sceneDomainScaleup 函数体');
-      const body = m[0];
-      assert(/switchPage\(\\'page-doe-center\\'\)/.test(body), '放大场景卡应补一条去实验中心的互链入口');
-      assert(/t\('进入实验中心'\)/.test(body), '互链按钮文案应走 t() 国际化');
-    });
-
-    await t('SMX3-4 dashboard 侧：实验场景卡补齐「进入放大中心」互链入口', () => {
-      const m = pdbX3.match(/function _sceneDomainExperiments\([\s\S]*?\n}/);
-      assertNotNull(m, '应能定位 _sceneDomainExperiments 函数体');
-      const body = m[0];
-      assert(/switchPage\(\\'page-scaleup-center\\'\)/.test(body), '实验场景卡应补一条去放大中心的互链入口');
-      assert(/t\('进入放大中心'\)/.test(body), '互链按钮文案应走 t() 国际化');
-    });
+    // V6.0 Q3：dashboard 放大↔实验互链已随实验设计中心退役移除，SMX3-3/4 skip（清账见 Q5）。
+    skip('SMX3-3 放大场景卡→实验中心互链 —— 实验设计中心 Q3 退役');
+    skip('SMX3-4 实验场景卡→放大中心互链 —— 实验设计中心 Q3 退役');
 
     await t('SMX3-5 新增文案已同步 en.js（转放大推演 / 未绑定工艺提示 / 携带上下文提示）', () => {
       assert(/'转放大推演':\s*'[^']+'/.test(enX3), 'en.js 应含「转放大推演」译文');

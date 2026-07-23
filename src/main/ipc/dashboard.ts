@@ -14,7 +14,6 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { getDatabase } from '../database';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
-import { doeService } from '../../services/doe-service';
 import { queryAttentionOutstanding } from '../../services/attention-query-service';
 
 // B1 分析发现汇聚：一条「待办发现」的归一化形状（任务派生静态快照，非实时遥测）
@@ -127,38 +126,7 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
       };
     } catch (e) { scaleup = unavailable((e as Error).message); }
 
-    let experiments: Record<string, unknown>;
-    try {
-      const campaigns = doeService.listCampaigns();
-      experiments = {
-        available: campaigns.length > 0,
-        campaigns: campaigns.map(campaign => {
-          try {
-            return { ...campaign, convergence: doeService.convergence(campaign.id) };
-          } catch (e) {
-            return { ...campaign, convergence: { available: false, reason: (e as Error).message } };
-          }
-        }),
-      };
-    } catch (e) { experiments = unavailable((e as Error).message); }
-
-    let safety: Record<string, unknown>;
-    try {
-      const unreviewedHazopRows = (db.prepare(
-        'SELECT COUNT(*) AS n FROM hazop_rows WHERE ai_prefilled = 1'
-      ).get() as { n: number }).n;
-      const openMocRequests = (db.prepare(`
-        SELECT COUNT(*) AS n FROM moc_requests
-         WHERE status NOT IN ('implemented', 'rejected')
-      `).get() as { n: number }).n;
-      safety = {
-        available: true,
-        unreviewed_hazop_rows: unreviewedHazopRows,
-        open_moc_requests: openMocRequests,
-      };
-    } catch (e) { safety = unavailable((e as Error).message); }
-
-    return ipcOk({ economics, scaleup, experiments, safety });
+    return ipcOk({ economics, scaleup });
   });
 
   // W3 §B：能力解锁进度聚合（只读，免 token）

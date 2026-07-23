@@ -76,7 +76,7 @@ export interface ScaleupProjectDetail extends ScaleupProject {
 
 export interface ScaleupProjectDeletionDisposition {
   action: 'delete' | 'archive' | 'none';
-  evidence: { runs: number; manifests: number; experiments: number; workflow_logs: number };
+  evidence: { runs: number; manifests: number; verified_runs: number; workflow_logs: number };
 }
 
 export interface ScaleupProjectSummaryLevel {
@@ -677,7 +677,10 @@ export class ScaleupService {
     const evidence = {
       runs: Number((db.prepare('SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id = ?').get(pid) as { n: number }).n),
       manifests: Number((db.prepare(`SELECT COUNT(*) AS n FROM decision_run_manifests WHERE entity_type = 'scaleup_run' AND entity_id IN (SELECT id FROM scaleup_runs WHERE project_id = ?)`).get(pid) as { n: number }).n),
-      experiments: Number((db.prepare('SELECT COUNT(*) AS n FROM experiment_records WHERE linked_scaleup_run_id IN (SELECT id FROM scaleup_runs WHERE project_id = ?)').get(pid) as { n: number }).n),
+      // Q2（V6.0 解耦）：原按 experiment_records（即将退役）计数是否存在关联实验，
+      // 改为放大自身的实测回录口径——scaleup_runs.actual_json 有值即代表该推演已获得真实世界验证，
+      // 与原「有事实证据不可物理删除」的语义等价（且不再依赖将被删除的实验系表）。
+      verified_runs: Number((db.prepare("SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id = ? AND actual_json IS NOT NULL AND TRIM(actual_json) != ''").get(pid) as { n: number }).n),
       workflow_logs: Number((db.prepare("SELECT COUNT(*) AS n FROM workflow_action_logs WHERE entity_type = 'scaleup_project' AND entity_id = ?").get(pid) as { n: number }).n),
     };
     const hasEvidence = Object.values(evidence).some((n) => n > 0);

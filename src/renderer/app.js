@@ -14,8 +14,6 @@ const pageTitles = {
   'page-feedback-center': '反馈结果中心',
   'page-economics-center': '经济效益推演中心',
   'page-scaleup-center': '研发放大推演中心',
-  'page-doe-center': '实验设计中心',
-  'page-safety-center': '安全合规中心',
   'page-training-center': '沙盘培训中心',
   'page-audit-center': '保密与审计中心',
   'page-prompt-center': '提示词中心',
@@ -40,8 +38,6 @@ const pageSubtitles = {
   'page-feedback-center':  '执行反馈 · 任务闭环确认',
   'page-economics-center': '价格账套 · 能耗核算 · 毛利总览 · What-if 推演',
   'page-scaleup-center':   '小试 · 中试 · 生产 · 放大推演',
-  'page-doe-center':       'DOE 战役 · 下一轮实验 · 收敛跟踪',
-  'page-safety-center':    'HAZOP 辅助分析 · 变更管理 · 合规底稿',
   'page-training-center':  '沙箱演练 · 参数推演 · 评分报告',
   'page-process-graph':    '拓扑图谱 · P&ID · 组态画布 · GraphRAG',
   'page-rules-center':     '约束规则 · 安全红线 · 规则引擎',
@@ -1307,7 +1303,7 @@ window.featureVisible = function(key) {
 };
 
 // H3：页面级功能键映射——整页挂键的中心页在此登记，switchPage 据此做功能守卫
-var PAGE_FEATURE_KEYS = { 'page-scaleup-center': 'scaleup', 'page-doe-center': 'doe' };
+var PAGE_FEATURE_KEYS = { 'page-scaleup-center': 'scaleup' };
 window.PAGE_FEATURE_KEYS = PAGE_FEATURE_KEYS;
 
 // H3：显隐可恢复——授权时主动恢复显示（不能只单向隐藏，否则导入/升级许可证后旧隐藏残留）。
@@ -1394,6 +1390,14 @@ function ensurePageRuntime(pageId) {
 }
 
 function switchPage(pageId) {
+  // 退役兜底（V6.0 Q3）：任何进入不存在页面容器的请求（含本地偏好残留的已下线页 id
+  // 如 page-doe-center / page-safety-center）一律安全回退到驾驶舱，绝不留白屏/无提示遮罩。
+  // 覆盖所有绕过菜单的调用方（登录恢复、互链、直达）。
+  if (!document.getElementById(pageId)) {
+    console.warn('[switchPage] 未知或已下线页面，回退驾驶舱: ' + pageId);
+    if (typeof showToast === 'function') showToast(t('该功能已下线，已返回驾驶舱'), 'info');
+    pageId = 'page-dashboard';
+  }
   // 培训页是沙箱专属工作台。菜单显隐只是 UX，直达同样必须 fail-closed。
   if (pageId === 'page-training-center' && !window._sandboxActive) {
     showModal(
@@ -1637,8 +1641,6 @@ function _renderCurrentPageInner() {
     case 'page-case-review': renderCaseReview(); break;
     case 'page-economics-center': renderEconomicsCenter(); break;
     case 'page-scaleup-center': renderScaleupCenter(); break;
-    case 'page-doe-center': renderDoeCenter(); break;
-    case 'page-safety-center': renderSafetyCenter(); break;
     case 'page-training-center': renderTrainingCenter(); break;
     case 'page-decision-center': renderDecisionCenter(); break;
     case 'page-feedback-center': renderFeedbackCenter(); break;
@@ -2192,7 +2194,9 @@ window.submitAuth = async function() {
       getSandboxStatus: function() { return window.api.sandbox.getStatus(); },
       restoreLastPage: function() { return window._restoreLastPage(); },
       isSafe: function(pageId) {
-        return ADMIN_PAGES.indexOf(pageId) === -1 && pageId !== 'page-training-center' &&
+        // 已下线页 id（本地偏好残留）容器已不存在 → 判定不安全，回退默认页，杜绝白屏。
+        return !!document.getElementById(pageId) &&
+          ADMIN_PAGES.indexOf(pageId) === -1 && pageId !== 'page-training-center' &&
           isPageAllowedForCurrentRole(pageId);
       },
       onError: function(stage, error) { console.warn('[login] 安全页面恢复失败：' + stage, error); }
