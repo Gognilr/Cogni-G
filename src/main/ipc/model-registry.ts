@@ -32,10 +32,10 @@ export function registerModelRegistryHandlers(ctx: IpcContext): void {
     try { return ipcOk(modelRegistryService.list(processCode)); }
     catch (e) { return ipcErr('MODEL_REGISTRY_LIST_FAILED', (e as Error).message); }
   });
-  ipcMain.handle('modelRegistry:registerCandidate', (_event, trainingJobId: unknown) => {
+  ipcMain.handle('modelRegistry:registerCandidate', (_event, trainingRunEvidenceId: unknown) => {
     const auth = requireAdmin(); if (auth) return auth;
-    if (positiveId(trainingJobId, 'trainingJobId') == null) return ipcErr('INVALID_PARAM', 'trainingJobId 不合法');
-    try { return ipcOk(modelRegistryService.registerCandidate(trainingJobId, actor())); }
+    if (positiveId(trainingRunEvidenceId, 'trainingRunEvidenceId') == null) return ipcErr('INVALID_PARAM', 'trainingRunEvidenceId 不合法');
+    try { return ipcOk(modelRegistryService.registerCandidate(trainingRunEvidenceId, actor())); }
     catch (e) { return ipcErr('MODEL_REGISTRY_REGISTER_FAILED', (e as Error).message); }
   });
   ipcMain.handle('modelRegistry:validate', (_event, modelId: unknown) => {

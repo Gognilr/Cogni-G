@@ -55,7 +55,7 @@
 
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
-| Q1 🔴 | 🔄 | （Fable 设计已交付 → [Q1_v42迁移设计.md](Q1_v42迁移设计.md)，待主力实现）**v42 解耦迁移**：建通用训练候选/训练证据两表；迁移 `experiment_training_jobs` 中被 `ml_model_registry` 引用的收据（逐行核对 dataset_sha256/model_version/process_code）；重建 `ml_model_registry` 改 `training_run_evidence_id`（保留全部 UNIQUE 约束与每工艺唯一 active 部分索引）；前后 `PRAGMA foreign_key_check`=0。**Fable 出迁移设计并评审产物**，实现可交主力模型 | 🔴 Fable 设计/评审 + 主力实现 | 无 |
+| Q1 🔴 | ✅ | （Fable 设计已交付 → [Q1_v42迁移设计.md](Q1_v42迁移设计.md)，Opus 4.8 已实现，见文末完成记录）**v42 解耦迁移**：建通用训练候选/训练证据两表；迁移 `experiment_training_jobs` 中被 `ml_model_registry` 引用的收据（逐行核对 dataset_sha256/model_version/process_code）；重建 `ml_model_registry` 改 `training_run_evidence_id`（保留全部 UNIQUE 约束与每工艺唯一 active 部分索引）；前后 `PRAGMA foreign_key_check`=0。**Fable 出迁移设计并评审产物**，实现可交主力模型 | 🔴 Fable 设计/评审 + 主力实现 | 无 |
 | Q2 | ⬜ | **scaleup 解耦**：删 `scaleup-service.ts:680` 对 `experiment_records` 的 COUNT 查询（改任务上下文/放大基线口径）；`referential-integrity-service.ts` 摘除全部 experiment/doe 关系声明 | Sonnet | Q1 |
 | Q3 | ⬜ | **代码退役**：DOE/HAZOP/MOC/实验四中心的菜单、路由、页面、IPC（doe.ts/hazop.ts/moc.ts/experiment.ts）、preload 命名空间、许可证功能键、专属种子、报告入口、驾驶舱卡片；只摘 `hazop.edit/moc.edit/doe.edit/experiment.edit/experiment.train` 五个 Capability；SOP 留在案例复盘；en.js 退役词条清理。覆盖启动注册/Dashboard/Demo 服务/实体访问/运行清单/系统搜索/报告/迁移必备表检查（TC-SAFE-003 全清单） | 主力 + Sonnet 分文件 | Q1、Q2 |
 | Q4 | ⬜ | **v43 删表迁移**：16 张表按依赖序删除；预检（对象清单+行数+备份）；升级测试四路径（新库全量/ v41 升级/中途失败回滚/备份恢复）＝TC-SAFE-005 | 主力 + 🔴 Fable 评审 | Q3 |
@@ -196,6 +196,7 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 
 （完工后逐条追加：日期 ｜ 任务号 ｜ 负责模型 ｜ 一句话结果 ｜ 测试基线变化）
 
+- 2026-07-23 ｜ Q1（实现）｜ Opus 4.8 ｜ v42 训练解耦迁移落地：新建 `model_training_candidates`/`model_training_runs` 两表 + 逐行核对（process_code/dataset_sha256/training_run_id/model_version 同侧/快照哈希重算/validated+succeeded 合一）迁移被 `ml_model_registry` 引用的收据 + 重建 `ml_model_registry`（`training_job_id`→`training_run_evidence_id`，保 id 护 `ml_model_cards` 外键，前后 `foreign_key_check` 均 0）；`model-registry-service` 改 `verifyRun` 读新表；experiment-service 训练完成物化训练候选/证据（薄壳，Q3 退役）；LATEST_PACK_ARTIFACTS 登记 v42 反向脚本 + 新增 SQ1 四路径段（反向/升级/中途失败回滚 + 证据连续性 + 孤儿 job 不迁）。**偏离设计 1 处**：Fable 裁定的 `legacy_alter_table 改名法`经实测不能阻止 SQLite RENAME 改写子表外键（该 PRAGMA 仅管 trigger/view），改为父+叶子子表 `ml_model_cards` 一并重建（保 id）以保外键干净锚定 ｜ 测试基线 945/0/21 → **955/0/21**（+10 全通过；tsc 0 + i18n/design-lint/offline-guard/secret-scan/inline-handler/empty-catch/ipc-gate 均绿）
 - 2026-07-22 ｜ Q1（设计部分）｜ Fable 5 ｜ v42 迁移设计定稿：对 DB 清单 §10.0 作三处裁定修正（model_training_runs 扩列保证据哈希可重算、registry 重建逐行保 id 护 ml_model_cards 外键、legacy_alter_table 改名法解决事务内 FK 重建）+ 同包代码改造清单 + 四路径/证据连续性测试要求 + 给 Q4 的两条前置裁定；实现待主力模型领取 ｜ 无代码改动
 - 2026-07-22 ｜ DF1（架构部分）｜ Fable 5 ｜ 数据工厂七级流水线架构定稿（tools/data-factory、黑盒正门喂入、确定性铁律、TruthLedger 真值账、DF2/DF3 扩展点预留、AST 白名单复用、极简三节点场景作防写死验收）；实现待 ⚠ 级模型领取 ｜ 无代码改动
 - 2026-07-22 ｜ E1（类型设计部分）｜ Fable 5 ｜ branded Quantity 类型设计定稿（unique symbol + phantom 量纲双 brand、构造即归一、Temperature/TemperatureDelta 分立、CUR 伪量纲、assertDim 唯一窄化口、fast-check 五组性质、design-lint 两条防回潮）；实现待 ⚠ 级模型领取 ｜ 无代码改动

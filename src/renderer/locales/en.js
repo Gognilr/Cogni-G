@@ -7727,6 +7727,7 @@ window.__I18N_EN = {
   '激活模型': 'Activate model',
   '回滚到该模型': 'Roll back to this model',
   '作业 #': 'Job #',
+  '训练证据 #': 'Training evidence #',
   '数据集 ': 'Dataset ',
   '尚无可登记的模型制品。': 'No model artifact is ready for registration.',
   '复核、回流与模型学习链': 'Review, feedback, and model learning chain',

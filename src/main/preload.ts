@@ -654,7 +654,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   modelRegistry: {
     list: (processCode?: string) => ipcRenderer.invoke('modelRegistry:list', processCode),
-    registerCandidate: (trainingJobId: number) => ipcRenderer.invoke('modelRegistry:registerCandidate', trainingJobId),
+    registerCandidate: (trainingRunEvidenceId: number) => ipcRenderer.invoke('modelRegistry:registerCandidate', trainingRunEvidenceId),
     validate: (modelId: number) => ipcRenderer.invoke('modelRegistry:validate', modelId),
     approve: (modelId: number, note: string, token: string) => ipcRenderer.invoke('modelRegistry:approve', modelId, note, token),
     activate: (modelId: number, note: string, token: string) => ipcRenderer.invoke('modelRegistry:activate', modelId, note, token),

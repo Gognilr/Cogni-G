@@ -14,7 +14,7 @@ export interface RegisteredModelVersion {
   id: number;
   model_version: string;
   process_code: string;
-  training_job_id: number;
+  training_run_evidence_id: number;
   training_run_id: string;
   dataset_sha256: string;
   evidence_sha256: string;
@@ -39,15 +39,17 @@ export interface RegisteredModelVersion {
   retired_reason: string | null;
 }
 
-interface TrainingJobReceipt {
-  id: number; process_code: string; status: string; execution_status: string;
+// V6.0 Q1：训练证据来源从 experiment_training_jobs 迁到通用 model_training_runs。
+// evidence.job 仍沿用 job 属性名（保持 model-card-service 等消费方零改动），其结构即训练证据行。
+interface TrainingRunReceipt {
+  id: number; process_code: string; status: string;
   dataset_snapshot_json: string; dataset_sha256: string; validation_json: string | null;
   training_config_json: string | null; training_run_id: string | null;
   training_metrics_json: string | null; artifact_paths_json: string | null;
 }
 
 export interface VerifiedModelEvidence {
-  job: TrainingJobReceipt;
+  job: TrainingRunReceipt;
   metrics: Record<string, unknown>;
   validation: Record<string, unknown>;
   artifacts: Record<string, unknown>;
@@ -106,13 +108,14 @@ function positiveId(value: unknown, name: string): number {
  * 版本标识是不可变证据哈希，而非训练作业号或 ML 服务临时字符串。
  */
 export class ModelRegistryService {
-  private verifyJob(jobIdRaw: unknown): VerifiedModelEvidence {
-    const jobId = positiveId(jobIdRaw, 'trainingJobId');
+  private verifyRun(runIdRaw: unknown): VerifiedModelEvidence {
+    const runId = positiveId(runIdRaw, 'trainingRunEvidenceId');
     const db = getDatabase();
-    const job = db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(jobId) as TrainingJobReceipt | undefined;
-    if (!job) throw new Error('训练作业不存在');
-    if (job.status !== 'validated' || job.execution_status !== 'succeeded') {
-      throw new Error('仅 M2 已成功完成且经数据集验证的训练作业可注册模型');
+    const job = db.prepare('SELECT * FROM model_training_runs WHERE id=?').get(runId) as TrainingRunReceipt | undefined;
+    if (!job) throw new Error('训练证据不存在');
+    // v42 起 model_training_runs.status='validated' 已合并旧表 status='validated' AND execution_status='succeeded' 两条件。
+    if (job.status !== 'validated') {
+      throw new Error('仅已通过数据集验证的训练证据可注册模型');
     }
     const snapshotHash = createHash('sha256').update(job.dataset_snapshot_json).digest('hex');
     if (!/^[a-f0-9]{64}$/i.test(job.dataset_sha256) || snapshotHash !== job.dataset_sha256) {
@@ -179,7 +182,7 @@ export class ModelRegistryService {
     const db = getDatabase();
     const registry = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion | undefined;
     if (!registry) throw new Error('模型注册记录不存在');
-    const evidence = this.verifyJob(registry.training_job_id);
+    const evidence = this.verifyRun(registry.training_run_evidence_id);
     if (registry.evidence_sha256 !== evidence.evidenceSha256
       || registry.model_version !== evidence.modelVersion
       || registry.dataset_sha256 !== evidence.job.dataset_sha256
@@ -189,25 +192,24 @@ export class ModelRegistryService {
     return { registry, evidence };
   }
 
-  registerCandidate(trainingJobId: unknown, actor: ModelRegistryActor): RegisteredModelVersion {
-    const evidence = this.verifyJob(trainingJobId); const db = getDatabase();
-    const existing = db.prepare('SELECT * FROM ml_model_registry WHERE training_job_id=?').get(evidence.job.id) as RegisteredModelVersion | undefined;
+  registerCandidate(trainingRunEvidenceId: unknown, actor: ModelRegistryActor): RegisteredModelVersion {
+    const evidence = this.verifyRun(trainingRunEvidenceId); const db = getDatabase();
+    const existing = db.prepare('SELECT * FROM ml_model_registry WHERE training_run_evidence_id=?').get(evidence.job.id) as RegisteredModelVersion | undefined;
     if (existing) return existing;
     const tx = db.transaction(() => {
       const inserted = db.prepare(`INSERT INTO ml_model_registry
-        (model_version,process_code,training_job_id,training_run_id,dataset_sha256,evidence_sha256,training_metrics_json,validation_json,artifact_paths_json,created_by_user_id,created_by_name)
+        (model_version,process_code,training_run_evidence_id,training_run_id,dataset_sha256,evidence_sha256,training_metrics_json,validation_json,artifact_paths_json,created_by_user_id,created_by_name)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
         evidence.modelVersion, evidence.job.process_code, evidence.job.id, evidence.job.training_run_id,
         evidence.job.dataset_sha256, evidence.evidenceSha256, JSON.stringify(evidence.metrics),
         JSON.stringify(evidence.validation), JSON.stringify(evidence.artifacts), actor.userId, actor.name,
       );
-      db.prepare('UPDATE experiment_training_jobs SET model_version=? WHERE id=? AND model_version IS NULL').run(evidence.modelVersion, evidence.job.id);
       return Number(inserted.lastInsertRowid);
     });
     const id = tx();
     const row = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion;
     auditRepository.writeAuditLog({ action_code: 'ML_MODEL_REGISTERED', action_target_type: 'ml_model_registry', action_target_id: id, operator_name: actor.name,
-      detail_json: JSON.stringify({ training_job_id: evidence.job.id, training_run_id: evidence.job.training_run_id, evidence_sha256: evidence.evidenceSha256 }) });
+      detail_json: JSON.stringify({ training_run_evidence_id: evidence.job.id, training_run_id: evidence.job.training_run_id, evidence_sha256: evidence.evidenceSha256 }) });
     return row;
   }
 
@@ -216,7 +218,7 @@ export class ModelRegistryService {
     const current = db.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(id) as RegisteredModelVersion | undefined;
     if (!current) throw new Error('模型注册记录不存在');
     if (current.status !== 'candidate') throw new Error('仅 candidate 模型可执行验证');
-    const evidence = this.verifyJob(current.training_job_id);
+    const evidence = this.verifyRun(current.training_run_evidence_id);
     if (current.evidence_sha256 !== evidence.evidenceSha256 || current.model_version !== evidence.modelVersion) throw new Error('模型注册证据已漂移，禁止验证');
     const changed = db.prepare(`UPDATE ml_model_registry SET status='validated',validated_by_user_id=?,validated_by_name=?,validated_at=datetime('now') WHERE id=? AND status='candidate'`)
       .run(actor.userId, actor.name, id);
@@ -247,7 +249,7 @@ export class ModelRegistryService {
     if (!current) throw new Error('模型注册记录不存在');
     const allowed = rollback ? ['approved', 'retired'] : ['approved'];
     if (!allowed.includes(current.status)) throw new Error(rollback ? '仅 approved 或 retired 模型可回滚' : '仅 approved 模型可激活');
-    const evidence = this.verifyJob(current.training_job_id);
+    const evidence = this.verifyRun(current.training_run_evidence_id);
     if (evidence.evidenceSha256 !== current.evidence_sha256) throw new Error('模型证据已漂移，激活/回滚已阻断');
     const tx = db.transaction(() => {
       db.prepare(`UPDATE ml_model_registry SET status='retired',retired_at=datetime('now'),retired_reason=?

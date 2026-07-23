@@ -152,6 +152,8 @@ export interface ExperimentTrainingJob {
   execution_status: 'not_started' | 'running' | 'succeeded' | 'failed';
   training_log_json: string | null; training_metrics_json: string | null; artifact_paths_json: string | null;
   failure_reason: string | null; started_at: string | null; finished_at: string | null; created_at: string;
+  /** V6.0 Q1：trainingState 附带的已物化训练证据行 id（model_training_runs.id），未物化为 null。 */
+  training_run_evidence_id?: number | null;
 }
 
 export interface ExperimentTrainingConfig {
@@ -685,18 +687,20 @@ export class ExperimentService {
         db.prepare(`UPDATE experiment_training_jobs SET status='failed', execution_status='failed', finished_at=datetime('now'), failure_reason=?,
           training_log_json=?, training_metrics_json=?, model_version=NULL WHERE id=? AND status='running'`).run(reason, JSON.stringify([...statusLog, { at: new Date().toISOString(), event: 'artifact_receipt_missing', reason }]), JSON.stringify(status.metrics || {}), job.id);
       } else {
+        const metricsJson = JSON.stringify({ status: status.metrics || {}, version });
+        const artifactsJson = JSON.stringify({ snapshot_path: version.snapshot_path, artifact_paths: version.artifact_paths });
+        const logJson = JSON.stringify([...statusLog, { at: new Date().toISOString(), event: 'completed', version_id: version.version_id }]);
         const tx = db.transaction(() => {
           const done = db.prepare(`UPDATE experiment_training_jobs SET status='validated', execution_status='succeeded', finished_at=datetime('now'), failure_reason=NULL,
             training_log_json=?, training_metrics_json=?, artifact_paths_json=?, model_version=NULL
-            WHERE id=? AND status='running'`).run(
-            JSON.stringify([...statusLog, { at: new Date().toISOString(), event: 'completed', version_id: version.version_id }]),
-            JSON.stringify({ status: status.metrics || {}, version }),
-            JSON.stringify({ snapshot_path: version.snapshot_path, artifact_paths: version.artifact_paths }), job.id,
-          );
+            WHERE id=? AND status='running'`).run(logJson, metricsJson, artifactsJson, job.id);
           if (done.changes !== 1) throw new Error('训练作业状态已被并发修改');
           const consumed = db.prepare(`UPDATE training_staging_items SET status='consumed', consumed_at=datetime('now')
             WHERE id=? AND status='ready'`).run(job.staging_item_id);
           if (consumed.changes !== 1) throw new Error('训练暂存项状态已被并发修改');
+          // V6.0 Q1（薄壳）：训练完成即物化通用训练证据（model_training_runs）+ 训练候选（model_training_candidates），
+          // 供 ml_model_registry.registerCandidate 消费；experiment_training_jobs 随 v43/Q4 退役。
+          this.materializeTrainingEvidence(db, job, metricsJson, artifactsJson, logJson);
         });
         tx();
       }
@@ -706,10 +710,54 @@ export class ExperimentService {
     return db.prepare('SELECT * FROM experiment_training_jobs WHERE id=?').get(job.id) as ExperimentTrainingJob;
   }
 
+  /**
+   * V6.0 Q1（薄壳）：把一份已完成的实验训练收据物化为通用训练候选/训练证据两行。
+   * source_reference 用 `local:experiment_training_jobs:<jobId>` 锚定，供 trainingState 反查证据 id 供注册。
+   * 幂等：training_run_id UNIQUE + candidate 的 UNIQUE(process_code,dataset_sha256) 冲突时复用。
+   */
+  private materializeTrainingEvidence(
+    db: ReturnType<typeof getDatabase>, job: ExperimentTrainingJob,
+    metricsJson: string, artifactsJson: string, logJson: string,
+  ): void {
+    const already = db.prepare('SELECT 1 FROM model_training_runs WHERE training_run_id=?').get(job.training_run_id);
+    if (already) return;
+    const staging = db.prepare(`SELECT id, experiment_id, process_code, status, dataset_snapshot_json, dataset_sha256, created_by_user_id, created_by_name
+      FROM training_staging_items WHERE id=?`).get(job.staging_item_id) as
+      { id: number; experiment_id: number; process_code: string; status: string; dataset_snapshot_json: string; dataset_sha256: string; created_by_user_id: number | null; created_by_name: string | null } | undefined;
+    const jobMeta = db.prepare('SELECT created_by_user_id, created_by_name FROM experiment_training_jobs WHERE id=?').get(job.id) as
+      { created_by_user_id: number | null; created_by_name: string | null } | undefined;
+    let candidateId: number | null = null;
+    if (staging) {
+      const existing = db.prepare('SELECT id FROM model_training_candidates WHERE process_code=? AND dataset_sha256=?')
+        .get(staging.process_code, staging.dataset_sha256) as { id: number } | undefined;
+      candidateId = existing ? existing.id : Number(db.prepare(`INSERT INTO model_training_candidates
+        (process_code, source_type, source_reference, dataset_snapshot_json, dataset_sha256, status, created_by_name)
+        VALUES (?,?,?,?,?,?,?)`).run(
+        staging.process_code, 'FEEDBACK', `feedback:experiment_records:${staging.experiment_id}`,
+        staging.dataset_snapshot_json, staging.dataset_sha256, 'consumed', staging.created_by_name || 'experiment-training',
+      ).lastInsertRowid);
+    }
+    db.prepare(`INSERT INTO model_training_runs
+      (candidate_id, process_code, source_type, source_reference, training_run_id, training_config_json,
+       dataset_snapshot_json, dataset_sha256, training_metrics_json, validation_json, artifact_paths_json,
+       training_log_json, failure_reason, status, created_by_user_id, created_by_name, started_at, finished_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))`).run(
+      candidateId, job.process_code, 'LOCAL_TRAINING', `local:experiment_training_jobs:${job.id}`,
+      job.training_run_id, job.training_config_json, job.dataset_snapshot_json, job.dataset_sha256,
+      metricsJson, job.validation_json, artifactsJson, logJson, null, 'validated',
+      jobMeta?.created_by_user_id ?? null, jobMeta?.created_by_name || 'experiment-training',
+    );
+  }
+
   trainingState(experimentIdRaw: unknown, actor: WorkflowActor): { staging: TrainingStagingItem[]; jobs: ExperimentTrainingJob[] } {
     const experiment = this.requireAccessible(experimentIdRaw, actor); const db = getDatabase();
     const staging = db.prepare('SELECT * FROM training_staging_items WHERE experiment_id=? ORDER BY id DESC').all(experiment.id) as TrainingStagingItem[];
-    const jobs = db.prepare('SELECT j.* FROM experiment_training_jobs j JOIN training_staging_items s ON s.id=j.staging_item_id WHERE s.experiment_id=? ORDER BY j.id DESC').all(experiment.id) as ExperimentTrainingJob[];
+    // V6.0 Q1：附带每个作业已物化的训练证据 id（training_run_evidence_id），供前端注册模型候选。
+    const jobs = db.prepare(`SELECT j.*, (
+        SELECT r.id FROM model_training_runs r WHERE r.source_reference = 'local:experiment_training_jobs:' || j.id
+      ) AS training_run_evidence_id
+      FROM experiment_training_jobs j JOIN training_staging_items s ON s.id=j.staging_item_id
+      WHERE s.experiment_id=? ORDER BY j.id DESC`).all(experiment.id) as ExperimentTrainingJob[];
     return { staging, jobs };
   }
 

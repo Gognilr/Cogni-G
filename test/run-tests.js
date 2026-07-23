@@ -8169,6 +8169,61 @@ app.whenReady().then(async () => {
     }
   }
 
+  // V6.0 Q1 · v42 反向脚本（SM2 场景1 与 SQ1 复用）：注册表重建不可逆，drop 需把 ml_model_registry
+  // 还原回 v34 结构（training_job_id 从 model_training_runs.source_reference 回填），并删两张新表 → 造出"待升级 v41"态。
+  // legacy_alter_table=ON 阻止 RENAME 自动改写 ml_model_cards 外键指向（保持 cards 锚定重建后的注册表）。
+  const V42_REVERSE_SQL = `
+      ALTER TABLE ml_model_cards RENAME TO _rev_v42_cards;
+      ALTER TABLE ml_model_registry RENAME TO _rev_v42_reg;
+      CREATE TABLE ml_model_registry (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        model_version TEXT NOT NULL UNIQUE,
+        process_code TEXT NOT NULL,
+        training_job_id INTEGER NOT NULL UNIQUE,
+        training_run_id TEXT NOT NULL UNIQUE,
+        dataset_sha256 TEXT NOT NULL,
+        evidence_sha256 TEXT NOT NULL UNIQUE,
+        training_metrics_json TEXT NOT NULL,
+        validation_json TEXT NOT NULL,
+        artifact_paths_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'candidate' CHECK(status IN ('candidate','validated','approved','active','retired')),
+        created_by_user_id INTEGER, created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        validated_by_user_id INTEGER, validated_by_name TEXT, validated_at TEXT,
+        approved_by_user_id INTEGER, approved_by_name TEXT, approved_at TEXT, approval_note TEXT,
+        activated_by_user_id INTEGER, activated_by_name TEXT, activated_at TEXT,
+        retired_at TEXT, retired_reason TEXT,
+        FOREIGN KEY(training_job_id) REFERENCES experiment_training_jobs(id)
+      );
+      INSERT INTO ml_model_registry (id, model_version, process_code, training_job_id, training_run_id, dataset_sha256, evidence_sha256, training_metrics_json, validation_json, artifact_paths_json, status, created_by_user_id, created_by_name, created_at, validated_by_user_id, validated_by_name, validated_at, approved_by_user_id, approved_by_name, approved_at, approval_note, activated_by_user_id, activated_by_name, activated_at, retired_at, retired_reason)
+        SELECT r.id, r.model_version, r.process_code,
+          CAST(replace(replace(run.source_reference,'legacy:experiment_training_jobs:',''),'local:experiment_training_jobs:','') AS INTEGER),
+          r.training_run_id, r.dataset_sha256, r.evidence_sha256, r.training_metrics_json, r.validation_json, r.artifact_paths_json, r.status, r.created_by_user_id, r.created_by_name, r.created_at, r.validated_by_user_id, r.validated_by_name, r.validated_at, r.approved_by_user_id, r.approved_by_name, r.approved_at, r.approval_note, r.activated_by_user_id, r.activated_by_name, r.activated_at, r.retired_at, r.retired_reason
+        FROM _rev_v42_reg r LEFT JOIN model_training_runs run ON run.id = r.training_run_evidence_id;
+      CREATE TABLE ml_model_cards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        model_registry_id INTEGER NOT NULL UNIQUE,
+        model_version TEXT NOT NULL,
+        process_code TEXT NOT NULL,
+        card_json TEXT NOT NULL,
+        card_sha256 TEXT NOT NULL,
+        industrial_validation_json TEXT NOT NULL DEFAULT '{}',
+        generated_by_user_id INTEGER,
+        generated_by_name TEXT NOT NULL,
+        generated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY(model_registry_id) REFERENCES ml_model_registry(id)
+      );
+      INSERT INTO ml_model_cards SELECT * FROM _rev_v42_cards;
+      DROP TABLE _rev_v42_cards;
+      DROP TABLE _rev_v42_reg;
+      CREATE INDEX IF NOT EXISTS idx_ml_model_registry_process_status ON ml_model_registry(process_code, status, created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_ml_model_registry_one_active_process ON ml_model_registry(process_code) WHERE status = 'active';
+      CREATE INDEX IF NOT EXISTS idx_ml_model_cards_process ON ml_model_cards(process_code, updated_at DESC);
+      DROP TABLE IF EXISTS model_training_runs;
+      DROP TABLE IF EXISTS model_training_candidates;
+    `;
+
   // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
   section('SM2 迁移升级可靠性 (M2)');
   {
@@ -8197,6 +8252,8 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      42: { drop: V42_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'" },
       18: { drop: 'DROP INDEX IF EXISTS idx_task_metric_values_field_value',
             check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_task_metric_values_field_value'" },
       19: { drop: 'DROP TABLE IF EXISTS expression_rules',
@@ -8382,6 +8439,112 @@ app.whenReady().then(async () => {
       assertEq(s.plan[0].version, 3, 'v2 后第一包应为 v3');
       assertEq(s.plan[s.plan.length-1].version, drill.latest, '预览末尾应到 LATEST');
     });
+  }
+
+  // ══ SQ1 v42 训练解耦迁移（V6.0 Q1：四路径 + 证据连续性 + 孤儿 job 不迁）══════════
+  section('SQ1 v42 训练解耦迁移 (Q1)');
+  {
+    const BetterSqlite = require('better-sqlite3');
+    const mig = require(path.join(R,'dist/main/db-migrations'));
+    const registry = require(path.join(R,'dist/services/model-registry-service')).modelRegistryService;
+    const cards = require(path.join(R,'dist/services/model-card-service')).modelCardService;
+    const fxDir = path.join(testDir,'sq1'); fs.mkdirSync(fxDir,{recursive:true});
+    const LATEST = mig.LATEST_MIGRATION_VERSION;
+
+    const snap = JSON.stringify({ schema_version:1, measurements:[{ sample_id:1, field_code:'feed_density', value_number:1.2 }, { sample_id:1, field_code:'quality', value_number:97.5 }] });
+    const sha = crypto.createHash('sha256').update(snap).digest('hex');
+    const trainRunId = 'sq1-run-1';
+    const paths = { snapshot_path:'/real/ml/version_snapshots/sq1.json', artifact_paths:{ model_meta:'/real/ml/model_meta.json', scaler:'/real/ml/scaler.pkl', models:['/real/ml/sq1.pkl'] } };
+    const metrics = { status:{ quality:{ r2:0.9 } }, version:{ version_id:501, training_run_id:trainRunId, sample_count:1, target_count:1, snapshot_path:paths.snapshot_path, artifact_paths:paths.artifact_paths } };
+    const validation = { receipt_type:'dataset_validation', passed:true, dataset_sha256:sha };
+    const cfg = { feature_field_codes:['feed_density'], target_field_codes:['quality'], model_type:'xgboost' };
+
+    // ── 先在 v42 建一份完整注册链（用服务算真实 evidence_sha256）──
+    const live = path.join(fxDir,'live.db');
+    dbMod.initDatabase(live);
+    let ldb = dbMod.getDatabase();
+    const adminId = Number(ldb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq1-admin','SQ1 Admin','x','admin')").run().lastInsertRowid);
+    const actor = { userId: adminId, name: 'SQ1 Admin' };
+    const expId = Number(ldb.prepare("INSERT INTO experiment_records (code,title,process_code,status,owner_user_id,owner_name) VALUES ('SQ1-EXP','SQ1','sq1_pc','completed',?,'SQ1 Admin')").run(adminId).lastInsertRowid);
+    const fbId = Number(ldb.prepare("INSERT INTO experiment_feedback_candidates (experiment_id,candidate_type,status,reason,created_by_name,training_eligible) VALUES (?,'model_calibration_candidate','confirmed','SQ1','SQ1 Admin',1)").run(expId).lastInsertRowid);
+    const stagingId = Number(ldb.prepare("INSERT INTO training_staging_items (candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (?,?,'sq1_pc','consumed',?,?, 'SQ1 Admin')").run(fbId, expId, snap, sha).lastInsertRowid);
+    const jobId = Number(ldb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,model_version,validation_json,created_by_name,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
+      VALUES (?,'sq1_pc','validated',?,?,NULL,?,'SQ1 Admin',?,?,'succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), trainRunId, JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
+    const candId = Number(ldb.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq1_pc','FEEDBACK','feedback:sq1',?,?,'consumed','SQ1 Admin')").run(snap, sha).lastInsertRowid);
+    // 训练证据 source_reference 指向 job（供反向脚本回填 training_job_id、再由 v42 重迁核对）
+    const runEvId = Number(ldb.prepare(`INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
+      VALUES (?,'sq1_pc','LEGACY_MIGRATED',?,?,?,?,?,?,?,?, 'validated','SQ1 Admin')`).run(candId, 'legacy:experiment_training_jobs:'+jobId, trainRunId, JSON.stringify(cfg), snap, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths)).lastInsertRowid);
+    const reg = registry.registerCandidate(runEvId, actor);
+    const regId = reg.id; const evidenceSha = reg.evidence_sha256;
+    // 真实 v41 数据里被注册的 job.model_version 由旧 registerCandidate 回写；fixture 同步以满足 v42 model_version 同侧核对
+    ldb.prepare('UPDATE experiment_training_jobs SET model_version=? WHERE id=?').run(reg.model_version, jobId);
+    registry.validate(regId, actor);
+    registry.approve(regId, 'SQ1 审批', actor);
+    cards.generate(regId, actor);
+    // 孤儿 job（未被 registry 引用）
+    const orphanJob = Number(ldb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name,validation_json,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
+      VALUES (?,'sq1_pc','validated',?,?,'SQ1 Admin',?,?, 'sq1-orphan','succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
+    dbMod.closeDatabase();
+
+    // ── 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id）──
+    { const d=new BetterSqlite(live); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
+    await t('SQ1 反向后 registry 恢复 training_job_id 结构 + 新表已删 + 回到 v41', ()=>{
+      const d=new BetterSqlite(live);
+      const hasJobCol = d.prepare("SELECT 1 FROM pragma_table_info('ml_model_registry') WHERE name='training_job_id'").get();
+      const noRuns = !d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'").get();
+      const backfill = d.prepare('SELECT training_job_id FROM ml_model_registry WHERE id=?').get(regId);
+      const ver = d.pragma('user_version',{simple:true}); d.close();
+      assertNotNull(hasJobCol,'应恢复 training_job_id 列'); assert(noRuns,'新表应删除'); assertEq(ver,41,'应回到 v41');
+      assertEq(backfill.training_job_id, jobId, 'training_job_id 应回填自 source_reference');
+    });
+
+    // ── 路径②：v41 升级到 v42（证据连续性）──
+    dbMod.initDatabase(live);
+    const ldb2 = dbMod.getDatabase();
+    await t('SQ1 路径② 升级至 v42（user_version=LATEST）', ()=>assertEq(ldb2.pragma('user_version',{simple:true}),LATEST));
+    await t('SQ1 registry.id 迁移后不变 + evidence_sha256 不变', ()=>{
+      const row = ldb2.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(regId);
+      assertNotNull(row,'注册行应存在'); assertEq(row.evidence_sha256, evidenceSha,'evidence_sha256 应不变');
+      assertNotNull(row.training_run_evidence_id,'应改指 training_run_evidence_id');
+    });
+    await t('SQ1 verifyRegisteredModel 复验通过（evidence 重算一致）', ()=>{
+      const v = registry.verifyRegisteredModel(regId); assertEq(v.registry.evidence_sha256, evidenceSha);
+    });
+    await t('SQ1 训练证据=LEGACY_MIGRATED 且与注册表 JOIN dataset_sha256 一致', ()=>{
+      const row = ldb2.prepare('SELECT run.source_type AS st, run.dataset_sha256 AS ds FROM ml_model_registry reg JOIN model_training_runs run ON run.id=reg.training_run_evidence_id WHERE reg.id=?').get(regId);
+      assertEq(row.st,'LEGACY_MIGRATED'); assertEq(row.ds, sha);
+    });
+    await t('SQ1 模型卡外键仍可 JOIN 重建后的 registry', ()=>{
+      const row = ldb2.prepare('SELECT c.id FROM ml_model_cards c JOIN ml_model_registry reg ON reg.id=c.model_registry_id WHERE c.model_registry_id=?').get(regId);
+      assertNotNull(row,'model_card 外键应可 JOIN');
+    });
+    await t('SQ1 孤儿 job 不迁（仅被引用 job 迁移为 1 条证据）', ()=>{
+      const row = ldb2.prepare('SELECT 1 FROM model_training_runs WHERE source_reference=?').get('legacy:experiment_training_jobs:'+orphanJob);
+      assert(!row,'孤儿 job 不应生成训练证据');
+      assertEq(ldb2.prepare('SELECT COUNT(*) AS n FROM model_training_runs').get().n, 1, '仅 1 条训练证据');
+    });
+    await t('SQ1 迁移后 foreign_key_check 无违规', ()=>assertEq(ldb2.pragma('foreign_key_check').length, 0, '外键零违规'));
+    await t('SQ1 激活流转正常', ()=>assertEq(registry.activate(regId,'SQ1 首发',actor).status,'active'));
+    dbMod.closeDatabase();
+
+    // ── 路径③：中途失败回滚（篡改 job.dataset_sha256 → v42 逐行核对抛错，整包回滚）──
+    const badFix = path.join(fxDir,'bad.db');
+    fs.copyFileSync(live, badFix);
+    { const d=new BetterSqlite(badFix); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41');
+      d.prepare("UPDATE experiment_training_jobs SET dataset_sha256='deadbeef' WHERE id=?").run(jobId); d.close(); }
+    let badErr=null;
+    try{ dbMod.initDatabase(badFix); }catch(e){ badErr=e; }
+    await t('SQ1 路径③ 中途失败整包回滚（MigrationError + user_version 停 41 + 原表原样）', ()=>{
+      assertNotNull(badErr,'应抛 MigrationError'); assertEq(badErr.name,'MigrationError');
+      const d=new BetterSqlite(badFix); const ver=d.pragma('user_version',{simple:true});
+      const stillJobCol = d.prepare("SELECT 1 FROM pragma_table_info('ml_model_registry') WHERE name='training_job_id'").get();
+      const noRuns = !d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'").get();
+      d.close();
+      assertEq(ver,41,'失败后应停在 v41'); assertNotNull(stillJobCol,'registry 结构应原样'); assert(noRuns,'不应残留新表');
+    });
+
+    // 复原主库单例
+    try{ db = dbMod.initDatabase(path.join(testDir,'gongzhice.db')); }catch(e){ console.log(`${C.yellow}⚠ SQ1 复原主库失败: ${e.message}${C.reset}`); }
   }
 
   // ══ SMC2 服务层授权首刀（V5.2 C2：DOE 版本档位硬阻断）══════════════════════

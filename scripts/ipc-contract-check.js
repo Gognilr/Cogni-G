@@ -84,7 +84,7 @@ const CRITICAL_RENDERER_CONTRACTS = Object.freeze([
   {
     api: 'modelRegistry.registerCandidate',
     channel: 'modelRegistry:registerCandidate',
-    params: ['trainingJobId'],
+    params: ['trainingRunEvidenceId'],
     returnMode: 'ipc_result',
   },
   {
