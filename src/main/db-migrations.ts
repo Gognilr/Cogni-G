@@ -1207,9 +1207,16 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
   {
     // V6.0 V45 合包（Wave 1 前置）：field_dictionary 9 列扩展 + 数据血缘 3 表 + 数据质量 2 表。
     // 规格源 = DB 改造清单 §4.1（字段字典扩展）/ §6（数据血缘）/ §7（数据质量）。纯新增，
-    // 零对既有表数据破坏；血缘/质量表的 FK 指向尚未建立的 production_batches /
-    // historian_import_batches（Wave 2 才建）——SQLite 允许 CREATE TABLE 前向引用不存在的
-    // 父表，且新建空表 foreign_key_check 零违规，故按规格原样保留这些 FK。
+    // 零对既有表数据破坏。historian_import_batches 是 legacy 基线已冻结的表
+    // （db-migrations.ts:2655，对所有库先建），v46 跑时它必然存在，其 FK 无需担心。
+    // production_batches 则要到 Wave 2 才建——协调裁定（2026-07-24）：SQLite 在
+    // foreign_keys=ON 下，父表压根不存在时会拒绝子表任何 INSERT（即便被引用列传 NULL
+    // 也不豁免），若原样保留该 FK 会导致 Wave 1 的 C1/H1 写不进 data_lineage_records /
+    // data_quality_events，故 v46 暂不建 batch_id→production_batches 这两处 FK
+    // （batch_id 列本身保留，降级为普通可空列）。
+    // TODO(v47/Wave2·F1)：production_batches 建表后，data_lineage_records/
+    // data_quality_events 的 batch_id→production_batches 关联在此补回（建表重建法或
+    // app 层约束），v46 暂缓此 FK 因父表未建会阻断插入。
     version: 46,
     label: 'V6.0 V45 合包：field_dictionary 9 列 + 血缘 3 表 + 质量 2 表',
     // DDL 放在 run 内（成例见 v44/v45）而非 statements：框架契约是「run 在 statements
@@ -1272,7 +1279,6 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         created_at TEXT NOT NULL,
         FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code),
         FOREIGN KEY (import_batch_id) REFERENCES historian_import_batches(batch_id),
-        FOREIGN KEY (batch_id) REFERENCES production_batches(id),
         CHECK (
           acquisition_source <> 'FILE'
           OR (source_system IS NOT NULL AND source_file_sha256 IS NOT NULL
@@ -1340,7 +1346,6 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         resolved_at TEXT,
         created_at TEXT NOT NULL,
         FOREIGN KEY (assessment_id) REFERENCES data_quality_assessments(id),
-        FOREIGN KEY (batch_id) REFERENCES production_batches(id),
         FOREIGN KEY (field_code) REFERENCES field_dictionary(field_code)
       )`);
 

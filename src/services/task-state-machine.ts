@@ -5,6 +5,7 @@ import { taskRepository } from '../repositories/task-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { AuditActionCode } from '../shared/enums';
 import { Notification, BrowserWindow } from 'electron';
+import { assertNoAssumedValues } from './runtime-mode-service';
 
 export class TaskStateMachine {
   private transitions: Map<TaskStatus, TaskStatus[]> = new Map([
@@ -42,6 +43,10 @@ export class TaskStateMachine {
       if (!validation.passed) {
         throw new Error(`数据不完整无法提交：${validation.errors.join('；')}`);
       }
+      // V6.0 A-01②/B1：任务在此刻数据已定型、即将进入分析管线（下一步 CALLING_MODEL），
+      // 是"任务转正式"的收口点。生产模式下若关联了 ASSUMED/BLOCKED 血缘数据则阻断提交
+      // （非生产模式原样放行，不影响既有回归行为）。
+      assertNoAssumedValues(taskId);
     }
 
     // R6：以条件 UPDATE 原子提交。竞争者先完成迁移时，本次不得继续未读、通知或审计。

@@ -19,8 +19,8 @@ const log = makeLogger('RuntimeMode');
  *
  * PRODUCTION 五条禁令（A-01）与本文件的落地状态：
  *   ① 禁自动加载 Demo Seed          —— 本文件 assertDemoSeedAllowed / isDemoSeedAllowed（已落地）
- *   ② 禁 valueKind=ASSUMED 进正式分析 —— **推迟到 Wave 1 B1**（value_kind 基础设施尚未建，
- *      见文末 assertNoAssumedValues 接线点 TODO）
+ *   ② 禁 valueKind=ASSUMED 进正式分析 —— 本文件 assertNoAssumedValues（Wave 1 B1 已落地，
+ *      接线在 task-state-machine.transition() 流转到 READY_FOR_REVIEW 时）
  *   ③ 禁测试模型被激活/获资格        —— 本文件 assertModelPromotionAllowed（已落地）
  *   ④ 禁未知来源数据进正式经济核算    —— **推迟到 Wave 1**（依赖 v45 数据血缘表，
  *      见文末 assertEconomicInputsTraceable 接线点 TODO）
@@ -321,10 +321,50 @@ export function assertFormalRecommendationAllowed(
     `分析管线已降级（${degradations.join('、')}），生产模式下不产出正式建议；请修复后重跑`);
 }
 
+// ── 禁令 ②：ASSUMED / BLOCKED 数据不得进正式分析 ────────────────────────────
+/**
+ * 判某任务是否存在「假设值」或「已判定不可信」的血缘数据（data_lineage_records，v46）。
+ * 判据：entity_type='task' AND entity_id=taskId 且 value_kind='ASSUMED' 或 quality_grade='BLOCKED'
+ * 的任一行命中即视为不合格——ASSUMED 是"编造的输入"，BLOCKED 是"已被判定不可信的输入"，
+ * 两者都不该成为正式分析的依据。非 PRODUCTION 模式：保持既有行为（放行，仅供开发/演示验证）。
+ */
+export function isNoAssumedValuesOk(taskId: number | string, database?: Database.Database): boolean {
+  const d = db(database);
+  if (getActiveMode(d) !== 'PRODUCTION') return true;
+  const hasTable = !!d.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_lineage_records'"
+  ).get();
+  if (!hasTable) return true; // 迁移未到位（异常态）：不 brick 既有流程
+  const hit = d.prepare(`
+    SELECT id, value_kind, quality_grade FROM data_lineage_records
+    WHERE entity_type = 'task' AND entity_id = ? AND (value_kind = 'ASSUMED' OR quality_grade = 'BLOCKED')
+    LIMIT 1
+  `).get(String(taskId)) as { id: string; value_kind: string; quality_grade: string } | undefined;
+  return !hit;
+}
+
+/**
+ * A-01②「禁 valueKind=ASSUMED 进正式分析」的抛出版（TC-RUNTIME-002）。
+ * 接线点：task-state-machine.transition() 流转到 READY_FOR_REVIEW（提交进入分析管线）时调用
+ * ——此刻任务数据已定型、即将进入 CALLING_MODEL，是"任务转正式"的唯一收口点；
+ * task:create 建壳时任务尚无关联数据，无法在此判定，故不在建壳处拦截。
+ */
+export function assertNoAssumedValues(taskId: number | string, database?: Database.Database): void {
+  const d = db(database);
+  if (isNoAssumedValuesOk(taskId, database)) return;
+  const rows = d.prepare(`
+    SELECT value_kind, quality_grade, field_code FROM data_lineage_records
+    WHERE entity_type = 'task' AND entity_id = ? AND (value_kind = 'ASSUMED' OR quality_grade = 'BLOCKED')
+  `).all(String(taskId)) as Array<{ value_kind: string; quality_grade: string; field_code: string | null }>;
+  writeBootstrapAudit(d, 'PRODUCTION_ASSUMED_VALUE_BLOCKED', {
+    task_id: taskId, rule: 'A-01②',
+    offending: rows.map(r => ({ value_kind: r.value_kind, quality_grade: r.quality_grade, field_code: r.field_code })),
+  });
+  throw new RuntimeModeViolationError('PRODUCTION', 'A-01②',
+    `任务 ${taskId} 存在假设值（ASSUMED）或已阻断（BLOCKED）的数据，生产模式下不得提交进入正式分析；请核实数据来源后重试`);
+}
+
 // ── 推迟接线点（不得静默遗忘）───────────────────────────────────────────────
-// ② A-01②「禁 valueKind=ASSUMED 进正式分析」：value_kind 基础设施属 Wave 1 B1，
-//    list.md 已明文把 TC-RUNTIME-002 挪到 Wave 1 验收组。B1 落地时在此新增
-//    assertNoAssumedValues(taskId)，并在 task-context-builder / 分析发起处调用。
 // ④ A-01④「禁未知来源数据进正式经济核算」：依赖 v45 data_lineage_records（Wave 1）。
 //    血缘表就位后在此新增 assertEconomicInputsTraceable(runId)，并在 economic-calc-service
 //    的正式核算入口调用（现无血缘表，硬造来源判定=伪证据，故不实现）。
