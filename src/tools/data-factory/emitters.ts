@@ -135,11 +135,13 @@ export function emitHandover(
   const prodHeader = ['化验单号*', '批号*', '批号类型*', '采样时间*', '化验完成时间', '化验项目*', '检测值*', '单位*', '检测方法标准号*', '审核状态*', '化验员', '备注'];
   const prodRows: (string | number)[][] = [];
   let plabSeq = 0;
-  const lagMs = Math.max(0, scenario.lab.sampling_lag_hours.mean) * 3600000;
+  const baseLagMs = Math.max(0, scenario.lab.sampling_lag_hours.mean) * 3600000;
+  const lagOverrides = pipeline.lab_lag_overrides; // DF2 时滞抖动覆盖；undefined 时退回常量（旧场景字节一致）
   for (const r of pipeline.results) {
     const cyc = pipeline.cycles.find((c) => c.cycle_id === r.cycle_id)!;
     for (const s of r.streams) {
       if (!s.is_product || !s.product_batch_id) continue;
+      const lagMs = lagOverrides && lagOverrides[s.product_batch_id] !== undefined ? lagOverrides[s.product_batch_id] : baseLagMs;
       for (const code of Object.keys(s.qualities).sort()) {
         plabSeq++;
         const f = topo.fields.get(code);

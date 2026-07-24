@@ -10,7 +10,7 @@
  */
 
 import { evaluateExprNumeric, ExprEvalSkip } from '../../services/expression-ast';
-import type { Scenario, TopologyModel } from './model';
+import type { Scenario, TopologyModel, DefectSpec, DefectTarget, DefectWindow, InjectedTruth } from './model';
 import { makeRng, sampleNormal, weightedPick, type Rng } from './prng';
 
 // ─── 时间工具（UTC 墙钟，跨机器确定性） ─────────────────────────────────────
@@ -114,6 +114,11 @@ export interface PipelineResult {
   results: CycleResult[];
   dcs: DcsSeries[];
   warnings: string[];
+  /**
+   * DF2 化验时滞抖动覆盖：product_batch_id → 完成时滞（ms）。
+   * 缺省（undefined）时 emitter 退回场景常量时滞——保证对 defects:[] 旧场景零行为变化（字节一致）。
+   */
+  lab_lag_overrides?: Record<string, number>;
 }
 
 // ─── stage ② CycleScheduler ─────────────────────────────────────────────────
@@ -412,18 +417,183 @@ function expandDcsSeries(
 
 export interface DefectInjectionResult {
   result: PipelineResult;
-  injectedTruth: unknown[]; // DF2：注入病理清单（类型/位置/参数）
+  injectedTruth: InjectedTruth[]; // DF2：注入病理清单（类型/位置/参数/预期签名）
+}
+
+/** 病理注入上下文（epoch 用于把 from_day/to_day 折算为 UTC ms；scenario 供化验基准时滞等）。 */
+export interface DefectContext { epochMs: number; scenario: Scenario; }
+
+interface ResolvedWindow { startMs: number; endMs: number; hasWindow: boolean; }
+
+/** 归一时间窗：绝对 ms 优先，其次 from_day/to_day×epoch，缺省全程 [-∞,+∞)。 */
+function resolveWindow(w: DefectWindow | undefined, epochMs: number): ResolvedWindow {
+  if (!w) return { startMs: -Infinity, endMs: Infinity, hasWindow: false };
+  const startMs = w.startMs !== undefined ? w.startMs
+    : (w.from_day !== undefined ? epochMs + w.from_day * DAY_MS : -Infinity);
+  const endMs = w.endMs !== undefined ? w.endMs
+    : (w.to_day !== undefined ? epochMs + w.to_day * DAY_MS : Infinity);
+  return { startMs, endMs, hasWindow: true };
+}
+
+function pnum(params: Record<string, number | string>, key: string, dflt: number): number {
+  const v = params[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : dflt;
+}
+
+function mustSeries(pipeline: PipelineResult, tag: string | undefined): DcsSeries {
+  const s = pipeline.dcs.find((x) => x.tag === tag);
+  if (!s) throw new Error(`缺陷注入：找不到 DCS 位号「${tag}」`);
+  return s;
 }
 
 /**
- * DF1 交付 pass-through 实现 + 稳定接口。DF2 将逐病理实现 inject。
- * 契约：inject(pipeline, defectCfg, rng) → {result', injectedTruth[]}。
+ * DF2 stage ⑤ 缺陷注入：在 pipeline 结构上就地、**确定性**地造出八类病理，逐处登记 injectedTruth。
+ * emitter 忠实渲染变异后的 pipeline，病理由此传导到离线文件。随机源仅来自派生子流 rng（确定性铁律）。
  */
-export function injectDefects(pipeline: PipelineResult, defects: unknown[], _rng: Rng): DefectInjectionResult {
-  if (Array.isArray(defects) && defects.length > 0) {
-    throw new Error('DF1 期 defects 必须为空数组；缺陷注入层由 DF2 实现');
+export function injectDefects(
+  pipeline: PipelineResult,
+  defects: DefectSpec[] | undefined,
+  rng: Rng,
+  ctx: DefectContext,
+): DefectInjectionResult {
+  const injectedTruth: InjectedTruth[] = [];
+  if (!Array.isArray(defects) || defects.length === 0) return { result: pipeline, injectedTruth };
+  const { epochMs, scenario } = ctx;
+
+  for (let i = 0; i < defects.length; i++) {
+    const spec = defects[i];
+    const target: DefectTarget = spec.target ?? {};
+    const params: Record<string, number | string> = spec.params ?? {};
+    const win = resolveWindow(spec.window, epochMs);
+    // 每条病理派生独立子流（下标+类型作标签），保证注入顺序无关的确定性
+    const dRng = rng.derive(`defect:${i}:${spec.type}`);
+    const truth = (sig: string): InjectedTruth => ({
+      type: spec.type, target, window: spec.window ?? null, params, expected_signature: sig,
+    });
+
+    switch (spec.type) {
+      case 'flatline': {
+        const s = mustSeries(pipeline, target.tag);
+        const pts = s.points.filter((p) => p.ts >= win.startMs && p.ts < win.endMs);
+        if (pts.length === 0) throw new Error(`flatline 窗内无数据点：${target.tag}`);
+        const anchor = pts[0].value;
+        for (const p of pts) p.value = anchor;
+        injectedTruth.push(truth(`位号 ${target.tag} 在窗内 ${pts.length} 点被锁定为常值 ${anchor}（窗内方差≈0，传感器卡死）`));
+        break;
+      }
+      case 'drift': {
+        const s = mustSeries(pipeline, target.tag);
+        const pts = s.points.filter((p) => p.ts >= win.startMs && p.ts < win.endMs);
+        if (pts.length === 0) throw new Error(`drift 窗内无数据点：${target.tag}`);
+        const slope = pnum(params, 'slope_per_hour', 1); // 工程量纲/小时
+        const t0 = pts[0].ts;
+        for (const p of pts) p.value = round6(p.value + slope * ((p.ts - t0) / HOUR_MS));
+        const totalHours = (pts[pts.length - 1].ts - t0) / HOUR_MS;
+        injectedTruth.push(truth(`位号 ${target.tag} 窗内叠加线性斜坡 ${slope}/h（累计漂移≈${round6(slope * totalHours)}，窗段均值单调偏移）`));
+        break;
+      }
+      case 'manual_integerization': {
+        const s = mustSeries(pipeline, target.tag);
+        const pts = s.points.filter((p) => p.ts >= win.startMs && p.ts < win.endMs);
+        if (pts.length === 0) throw new Error(`integerization 窗内无数据点：${target.tag}`);
+        for (const p of pts) p.value = Math.round(p.value);
+        injectedTruth.push(truth(`位号 ${target.tag} 窗内 ${pts.length} 点被整数化（人工誊抄丢精度，该列全为整数）`));
+        break;
+      }
+      case 'clock_skew': {
+        const s = mustSeries(pipeline, target.tag);
+        const skewMs = params.skew_ms !== undefined ? pnum(params, 'skew_ms', 0)
+          : pnum(params, 'skew_minutes', 5) * MIN_MS;
+        let n = 0;
+        for (const p of s.points) {
+          if (p.ts >= win.startMs && p.ts < win.endMs) { p.ts += skewMs; n++; }
+        }
+        injectedTruth.push(truth(`位号 ${target.tag} 有 ${n} 点时间戳整体平移 ${skewMs}ms（时钟偏差，与其它源不对齐）`));
+        break;
+      }
+      case 'export_gap': {
+        const s = mustSeries(pipeline, target.tag);
+        const before = s.points.length;
+        s.points = s.points.filter((p) => !(p.ts >= win.startMs && p.ts < win.endMs));
+        const removed = before - s.points.length;
+        if (removed === 0) throw new Error(`export_gap 窗内无点可删：${target.tag}`);
+        injectedTruth.push(truth(`位号 ${target.tag} 删除窗内 ${removed} 点（导出断段，该时段时间戳缺失）`));
+        break;
+      }
+      case 'material_step': {
+        const field = target.field_code;
+        if (!field) throw new Error('material_step 需 target.field_code');
+        const delta = pnum(params, 'delta', 0);
+        const afterIdxRaw = params.after_lot_index;
+        const afterIdx = typeof afterIdxRaw === 'number' ? afterIdxRaw : undefined;
+        let stepped = 0;
+        pipeline.lots.forEach((l, idx) => {
+          const isAfter = afterIdx !== undefined ? idx >= afterIdx : l.arrivalMs >= win.startMs;
+          if (isAfter && field in l.assay) { l.assay[field] = round6(l.assay[field] + delta); stepped++; }
+        });
+        // 传导到掺混批：受影响批次按组分重算该字段真值（等量混合=算术平均）
+        const lotById = new Map(pipeline.lots.map((l) => [l.lot_id, l]));
+        for (const b of pipeline.blends) {
+          if (!(field in b.assay)) continue;
+          const comp = b.component_lot_ids.map((id) => lotById.get(id)).filter((x): x is PurchaseLot => !!x);
+          if (comp.length) b.assay[field] = round6(comp.reduce((sm, l) => sm + l.assay[field], 0) / comp.length);
+        }
+        injectedTruth.push(truth(`原料 ${field} 自第 ${afterIdx ?? '按窗'} 批起 assay 均值突跳 ${delta}（${stepped} 批，供应商切换台阶，已传导至掺混批）`));
+        break;
+      }
+      case 'atypical_regime': {
+        const ci = target.cycle_index;
+        const field = target.field_code;
+        if (ci === undefined || !field) throw new Error('atypical_regime 需 target.cycle_index 与 target.field_code');
+        const cyc = pipeline.cycles.find((c) => c.index === ci);
+        if (!cyc) throw new Error(`atypical_regime 找不到周期序 ${ci}`);
+        const res = pipeline.results.find((r) => r.cycle_id === cyc.cycle_id);
+        if (!res) throw new Error(`atypical_regime 找不到周期结果 ${cyc.cycle_id}`);
+        const value = pnum(params, 'value', 0);
+        res.setpoints[field] = value;
+        injectedTruth.push(truth(`周期 ${cyc.cycle_id} 设定点 ${field}=${value} 远超正常范围（非典型工况 OOD 样本）`));
+        break;
+      }
+      case 'batch_break': {
+        const mode = typeof params.mode === 'string' ? params.mode : 'orphan';
+        const dangling = typeof params.dangling_id === 'string' ? params.dangling_id : 'BL-MISSING';
+        let feed = target.feed_id ? pipeline.feeds.find((f) => f.feed_id === target.feed_id) : undefined;
+        if (!feed && target.cycle_index !== undefined) {
+          const cyc = pipeline.cycles.find((c) => c.index === target.cycle_index);
+          feed = cyc ? pipeline.feeds.find((f) => f.cycle_id === cyc.cycle_id) : undefined;
+        }
+        if (!feed) throw new Error('batch_break 需 target.feed_id 或 target.cycle_index 命中进料批');
+        const orig = feed.blend_id;
+        feed.blend_id = dangling;
+        injectedTruth.push(truth(`进料批 ${feed.feed_id}（${mode}）blend_id 由 ${orig} 改指向不存在的 ${dangling}（血缘孤儿，批号断链）`));
+        break;
+      }
+      case 'lab_lag_jitter': {
+        const baseLagMs = Math.max(0, scenario.lab.sampling_lag_hours.mean) * HOUR_MS;
+        const jitterSdMs = pnum(params, 'jitter_sd_hours', 1) * HOUR_MS;
+        const overrides = pipeline.lab_lag_overrides ?? (pipeline.lab_lag_overrides = {});
+        let count = 0;
+        for (const r of pipeline.results) {
+          const cyc = pipeline.cycles.find((c) => c.cycle_id === r.cycle_id);
+          if (win.hasWindow && cyc && !(cyc.startMs >= win.startMs && cyc.startMs < win.endMs)) continue;
+          for (const s of r.streams) {
+            if (!s.is_product || !s.product_batch_id) continue;
+            let lag = baseLagMs + jitterSdMs * dRng.normal();
+            if (lag < 0) lag = 0;
+            overrides[s.product_batch_id] = Math.round(lag);
+            count++;
+          }
+        }
+        injectedTruth.push(truth(`${count} 个产品批化验完成时滞在基准 ${scenario.lab.sampling_lag_hours.mean}h 上加确定性抖动（时滞不再恒定）`));
+        break;
+      }
+      default: {
+        // 未知类型：validateScenario 应已拦截；此处兜底 loud
+        throw new Error(`未知缺陷类型：${(spec as { type?: string }).type}`);
+      }
+    }
   }
-  return { result: pipeline, injectedTruth: [] };
+  return { result: pipeline, injectedTruth };
 }
 
 // ─── 数值工具 ────────────────────────────────────────────────────────────────

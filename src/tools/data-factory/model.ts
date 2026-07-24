@@ -153,7 +153,65 @@ export interface Scenario {
   dcs: { tags: DcsTagCfg[]; feed_mass_field?: string };
   lab: LabCfg;
   economics: { prices: PriceCfg[] };
-  defects: unknown[];     // DF2 填充；DF1 期必须为空数组
+  defects: DefectSpec[];  // DF2 缺陷注入清单（八类病理）；无病理时为空数组
+}
+
+// ─── 缺陷注入契约（DF2 stage ⑤） ───────────────────────────────────────────
+//
+// 「工程账≠证据账」纪律：本层只**确定性地造出**病理并登记已知真值（injectedTruth），
+// 不断言"质量门能抓"（那是 H1 的活）。每类病理的 expected_signature 是给下游 H1 的
+// 已知真值锚点（如 flatline→"窗内方差≈0"）。
+
+export type DefectType =
+  | 'flatline'              // 传感器卡死：窗内锁定为常值（方差≈0）
+  | 'drift'                 // 传感器漂移：窗内叠加线性斜坡（单调偏移）
+  | 'lab_lag_jitter'        // 化验时滞抖动：per-batch 完成时滞加确定性抖动
+  | 'batch_break'           // 批号断链/一对多：进料批引用不存在的上游（血缘孤儿）
+  | 'clock_skew'            // 时钟偏差：某位号 ts 整体平移（与其它源不对齐）
+  | 'export_gap'            // 导出断段：删除某位号某连续时段的点
+  | 'manual_integerization' // 人工补录整数化：窗内数值全部取整（誊抄丢精度）
+  | 'material_step'         // 原料切换突变：某采购批之后 assay 均值突跳（供应商切换台阶）
+  | 'atypical_regime';      // 非典型工况：某周期设定点远超正常范围（OOD）
+
+export const DEFECT_TYPES: DefectType[] = [
+  'flatline', 'drift', 'lab_lag_jitter', 'batch_break', 'clock_skew',
+  'export_gap', 'manual_integerization', 'material_step', 'atypical_regime',
+];
+
+/** 时间窗：可用绝对 UTC ms（startMs/endMs）或相对 epoch 的生产日序（from_day/to_day）。缺省=全程。 */
+export interface DefectWindow {
+  startMs?: number;
+  endMs?: number;
+  from_day?: number;
+  to_day?: number;
+}
+
+/** 病理定位锚：按病理类型取用其中一个/几个。 */
+export interface DefectTarget {
+  tag?: string;          // DCS 位号（flatline/drift/clock_skew/export_gap/manual_integerization）
+  field_code?: string;   // 字段码（material_step 的化验项 / atypical_regime 的设定点）
+  lot_id?: string;       // 采购批
+  feed_id?: string;      // 进料批（batch_break）
+  cycle_index?: number;  // 周期序（atypical_regime / batch_break / lab_lag_jitter 定位）
+}
+
+/** 病理规格（判别联合的宽松承载：type 判别 + 定位 + 窗 + 类型专属参数）。 */
+export interface DefectSpec {
+  type: DefectType;
+  note?: string;
+  target?: DefectTarget;
+  window?: DefectWindow;
+  /** 类型专属参数（如 drift.slope_per_hour / clock_skew.skew_minutes / material_step.delta / atypical_regime.value）。 */
+  params?: Record<string, number | string>;
+}
+
+/** 单条注入真值账（给 H1 的已知病理锚点）。 */
+export interface InjectedTruth {
+  type: DefectType;
+  target: DefectTarget;
+  window: DefectWindow | null;
+  params: Record<string, number | string>;
+  expected_signature: string;
 }
 
 // ─── .cgpack / 内联 → TopologyModel ─────────────────────────────────────────

@@ -1,0 +1,101 @@
+{
+  "dataset_id": "defects-showcase",
+  "seed": 20260724,
+  "epoch": "2025-01-01T00:00:00",
+  "span_days": 6,
+  "inline": {
+    "fields": [
+      { "field_code": "mn_feed_conc", "field_name": "进料有效组分浓度", "unit": "%", "standard_field_type": "concentration", "field_category": "raw_material", "precision_abs": 0.1 },
+      { "field_code": "mn_reactor_temp", "field_name": "反应器温度", "unit": "℃", "standard_field_type": "temperature", "field_category": "process", "precision_abs": 0.5 },
+      { "field_code": "mn_reactor_press", "field_name": "反应器压力", "unit": "MPa", "standard_field_type": "pressure", "field_category": "process", "precision_abs": 0.01 },
+      { "field_code": "mn_prod_purity", "field_name": "产品纯度", "unit": "%", "standard_field_type": "concentration", "field_category": "product", "precision_abs": 0.1 },
+      { "field_code": "mn_prod_density", "field_name": "产品密度", "unit": "g/cm³", "standard_field_type": "density", "field_category": "product", "precision_abs": 0.001 }
+    ],
+    "nodes": [
+      { "node_id": "n_src", "node_code": "SRC-01", "display_name": "进料源" },
+      { "node_id": "n_rx", "node_code": "RX-01", "display_name": "反应器" },
+      { "node_id": "n_sink", "node_code": "SNK-01", "display_name": "产品出口" }
+    ],
+    "edges": [
+      { "edge_id": "e1", "from_node": "n_src", "to_node": "n_rx", "medium": "进料" },
+      { "edge_id": "e2", "from_node": "n_rx", "to_node": "n_sink", "medium": "产品" }
+    ],
+    "node_metrics": [
+      { "node_id": "n_src", "field_code": "mn_feed_conc" },
+      { "node_id": "n_rx", "field_code": "mn_reactor_temp" },
+      { "node_id": "n_rx", "field_code": "mn_reactor_press" },
+      { "node_id": "n_sink", "field_code": "mn_prod_purity" },
+      { "node_id": "n_sink", "field_code": "mn_prod_density" }
+    ]
+  },
+  "roles": { "n_src": "source", "n_rx": "transform", "n_sink": "sink" },
+  "regimes": [
+    { "name": "常规工况", "weight": 3, "setpoints": { "mn_reactor_temp": { "mean": 480, "sd": 3, "min": 460, "max": 500 }, "mn_reactor_press": { "mean": 1.2, "sd": 0.02 } } },
+    { "name": "高温工况", "weight": 1, "setpoints": { "mn_reactor_temp": { "mean": 495, "sd": 3, "min": 470, "max": 510 }, "mn_reactor_press": { "mean": 1.25, "sd": 0.02 } } }
+  ],
+  "transforms": [
+    {
+      "node_id": "n_rx",
+      "outputs": [
+        {
+          "name": "产品",
+          "is_product": true,
+          "batch_type": "产品",
+          "yield_expr": { "t": "bin", "op": "+", "l": { "t": "const", "v": 0.72 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.002 }, "r": { "t": "bin", "op": "-", "l": { "t": "field", "code": "mn_reactor_temp" }, "r": { "t": "const", "v": 480 } } } }
+        },
+        { "name": "损耗", "closing": true }
+      ],
+      "qualities": [
+        { "field_code": "mn_prod_purity", "expr": { "t": "bin", "op": "+", "l": { "t": "const", "v": 95 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.05 }, "r": { "t": "bin", "op": "-", "l": { "t": "field", "code": "mn_reactor_temp" }, "r": { "t": "const", "v": 480 } } } } },
+        { "field_code": "mn_prod_density", "expr": { "t": "bin", "op": "-", "l": { "t": "const", "v": 1.05 }, "r": { "t": "bin", "op": "*", "l": { "t": "const", "v": 0.0002 }, "r": { "t": "field", "code": "mn_feed_conc" } } } }
+      ]
+    }
+  ],
+  "calendar": { "cycle_hours": 24, "sample_interval_min": 30, "shifts": ["白班", "夜班"], "maintenance_windows": [] },
+  "materials": {
+    "suppliers": ["S01", "S02"],
+    "grade": "标准级",
+    "material_name": "合成进料",
+    "assay_fields": { "mn_feed_conc": { "mean": 42, "sd": 1.5, "min": 35, "max": 50 } },
+    "arrival_every_days": 2,
+    "lot_size_t": 500,
+    "feed_mass_per_cycle_t": { "mean": 200, "sd": 4 },
+    "blend": { "tank_node": "T-01", "lots_per_blend": 2 }
+  },
+  "dcs": {
+    "feed_mass_field": null,
+    "tags": [
+      { "field_code": "mn_reactor_temp", "tag": "TIC-0101", "source": { "kind": "setpoint" }, "tau_min": 20, "process_sd": 0.4 },
+      { "field_code": "mn_reactor_temp", "tag": "TIC-0111", "source": { "kind": "setpoint" }, "tau_min": 20, "process_sd": 0.4 },
+      { "field_code": "mn_reactor_temp", "tag": "TIC-0112", "source": { "kind": "setpoint" }, "tau_min": 20, "process_sd": 0.4 },
+      { "field_code": "mn_reactor_temp", "tag": "TIC-0113", "source": { "kind": "setpoint" }, "tau_min": 20, "process_sd": 0.4 },
+      { "field_code": "mn_reactor_press", "tag": "PIC-0121", "source": { "kind": "setpoint" }, "tau_min": 15, "process_sd": 0.005 },
+      { "field_code": "mn_reactor_press", "tag": "PIC-0122", "source": { "kind": "setpoint" }, "tau_min": 15, "process_sd": 0.005 }
+    ]
+  },
+  "lab": {
+    "methods": {
+      "mn_feed_conc": { "method_no": "GB/T-DEMO-1", "precision": 0.1 },
+      "mn_prod_purity": { "method_no": "GB/T-DEMO-2", "precision": 0.1 },
+      "mn_prod_density": { "method_no": "GB/T-DEMO-3", "precision": 0.001 }
+    },
+    "sampling_lag_hours": { "mean": 6, "sd": 1 }
+  },
+  "economics": {
+    "prices": [
+      { "name": "合成进料", "category": "原料", "unit": "元/t", "price": 3200, "kind": "采购价", "from_day": 0, "to_day": 30, "note": "合成" },
+      { "name": "标准级产品", "category": "产品", "unit": "元/t", "price": 6800, "kind": "销售结算价", "from_day": 0, "to_day": 30, "note": "合成" }
+    ]
+  },
+  "defects": [
+    { "type": "flatline", "note": "TIC-0111 卡死", "target": { "tag": "TIC-0111" }, "window": { "from_day": 1, "to_day": 2 } },
+    { "type": "drift", "note": "TIC-0112 漂移", "target": { "tag": "TIC-0112" }, "window": { "from_day": 2, "to_day": 4 }, "params": { "slope_per_hour": 0.5 } },
+    { "type": "manual_integerization", "note": "TIC-0113 人工整数化", "target": { "tag": "TIC-0113" } },
+    { "type": "clock_skew", "note": "PIC-0121 时钟偏差", "target": { "tag": "PIC-0121" }, "params": { "skew_minutes": 7 } },
+    { "type": "export_gap", "note": "PIC-0122 导出断段", "target": { "tag": "PIC-0122" }, "window": { "from_day": 2, "to_day": 3 } },
+    { "type": "material_step", "note": "进料浓度供应商切换台阶", "target": { "field_code": "mn_feed_conc" }, "params": { "after_lot_index": 3, "delta": 15 } },
+    { "type": "atypical_regime", "note": "CYC-0003 非典型工况", "target": { "cycle_index": 3, "field_code": "mn_reactor_temp" }, "params": { "value": 560 } },
+    { "type": "batch_break", "note": "FD-0005 血缘孤儿", "target": { "cycle_index": 5 }, "params": { "mode": "orphan", "dangling_id": "BL-MISSING" } },
+    { "type": "lab_lag_jitter", "note": "化验完成时滞抖动", "params": { "jitter_sd_hours": 2 } }
+  ]
+}
