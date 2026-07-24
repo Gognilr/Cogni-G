@@ -487,11 +487,8 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
         if (!Number.isFinite(sourceTaskId) || sourceTaskId <= 0) return ipcErr('INVALID_PARAM', 'source_task_id 不合法');
         ctx.assertEntityAccess('task', sourceTaskId, 'read');
       }
-      if (source.source_measurement_id !== undefined && source.source_measurement_id !== null && String(source.source_measurement_id).trim() !== '') {
-        const measurementId = parseInt(String(source.source_measurement_id), 10);
-        if (!Number.isFinite(measurementId) || measurementId <= 0) return ipcErr('INVALID_PARAM', 'source_measurement_id 不合法');
-        ctx.assertEntityAccess('measurement', measurementId, 'read');
-      }
+      // V6.0 Q4：实验中心退役，source_measurement_id / measurement 实体访问校验一并摘除；
+      // 回录来源仅保留手工录入与 task 产品结果口径（source_task_id 走 task 访问校验）。
     }
     const authErr = requireScaleupToken(token);
     if (authErr) return authErr;

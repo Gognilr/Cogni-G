@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from '../main/db-seeds-demo';
+import { assertDemoSeedAllowed } from './runtime-mode-service';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 const DEMO_BOOK_NAME = '针状焦演示账套（虚构）';
@@ -29,6 +30,8 @@ export interface DemoDataStatus {
 
 export class DemoDataService {
   installNeedleCokeDemoData(): DemoDataInstallResult {
+    // V6.0 A1（A-01①）：生产模式禁止载入演示数据——手动"一键载入"与启动自动种子同一道门。
+    assertDemoSeedAllowed('demo:install');
     const db = getDatabase();
     seedNeedleCokeEconomicDemo(db);
     seedNeedleCokeOperationalDemo(db);

@@ -17,6 +17,7 @@ import { desensitizationPipeline } from './desensitization-pipeline';
 import { ruleEngineService } from './rule-engine-service';
 import { mlBridgeService } from './ml-bridge-service';
 import { recommendationVerifier } from './recommendation-verifier';
+import { isFormalRecommendationAllowed } from './runtime-mode-service';
 import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 import { stripRealFieldNames, stripStructuralIdentifiers, scrubOutboundText, scrubMessagesForOutbound, filterHardViolations } from './outbound/outbound-scrub';
@@ -839,6 +840,8 @@ export class ExternalModelCallService {
     let _diagnosisJson: string | null = null;      // Stage 1 诊断 JSON（供快照 + 决策中心诊断卡）
     let _toolTraceJson: string | null = null;      // G7：工具调用轨迹 JSON（供快照 + 决策中心审查）
     let _solutionStage: 'single' | 'solution' = 'single'; // Stage 2 语料的 call_stage 标记
+    // V6.0 A1（A-01⑤）：本次调用累计的**管线降级**原因码。生产模式下一旦非空即不得产出正式建议。
+    const _degradations: string[] = [];
     if (_callMode === 'two_stage' && !_graphModeEnabled) {
       const _diagInstruction = this.buildDiagnosisInstruction();
       const _stage1User = `${_diagInstruction}\n\n---\n\n${_contextLabel}\n\`\`\`json\n${contextJson}\n\`\`\`${mlBlock ? '\n\n' + mlBlock : ''}`;
@@ -867,6 +870,7 @@ export class ExternalModelCallService {
 
       if (_s1.degraded) {
         // 失败降级：审计降级原因，回退单段（Stage 2 不注入诊断块，按现有协议执行一次）
+        _degradations.push(`TWO_STAGE_DEGRADED:${_s1.degradeReason ?? 'Stage1 失败'}`);
         auditRepository.writeAuditLog({
           action_code: 'TWO_STAGE_DEGRADED',
           action_target_type: 'analysis_task',
@@ -907,6 +911,27 @@ export class ExternalModelCallService {
       if (_tr.trace.length > 0) _toolTraceJson = JSON.stringify(_tr.trace);
     }
     // ──────────────────────────────────────────────────────────────────────────
+
+    // ── V6.0 A1（A-01⑤）：降级不得产出"正式建议" ────────────────────────────────
+    // 全部降级信号在此刻已确定（两段式回退等均发生在最终开方调用之前），因此在**发出最终调用之前**
+    // 就地阻断——生产模式下既不外发、也不落库，直接给出可复跑的失败态。非生产模式行为字节级不变。
+    if (!isFormalRecommendationAllowed(_degradations)) {
+      auditRepository.writeAuditLog({
+        action_code: 'PRODUCTION_DEGRADED_RECOMMENDATION_BLOCKED',
+        action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+        detail_json: JSON.stringify({ request_id: requestId, degradations: _degradations, rule: 'A-01⑤' }),
+      });
+      const _blocked = stopForMissingDecisionEvidence({
+        state: 'blocked',
+        reasonCode: 'PRODUCTION_PIPELINE_DEGRADED',
+        message: `分析管线已降级（${_degradations.join('、')}），生产模式下不产出正式建议；请修复后重跑`,
+        mlStatus: 'passed',
+        ruleStatus: 'passed',
+        missingEvidence: ['undegraded_pipeline'],
+      });
+      if (!opts?.suppressFinalTransition) taskRepository.updateTaskStatus(taskId, TaskStatus.ANALYSIS_FAILED);
+      return _blocked;
+    }
 
     // 出境前最终兜底清洗：在 apiBody 构造（实际发送内容）之前，对**全部 apiMessages**
     // （system + user + 两段式诊断块 + 工具结果块等所有拼接来源）做结构性标识符清洗，

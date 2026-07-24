@@ -23,7 +23,7 @@ export interface IpcPolicy {
   auth: 'login';
   stepUp?: 'session' | 'single_use';
   capabilityOp?: string;
-  entity?: 'task' | 'project' | 'experiment' | 'system';
+  entity?: 'task' | 'project' | 'system';
   audit?: string;
 }
 
@@ -118,6 +118,7 @@ export const HIGH_RISK_OPS = new Set([
   'trace.edit',          // V5.0：批次谱系手动补录/回填写操作（会话级 reusable）
   'sop.edit',            // V5.0：SOP 文档生成/编辑/签发写操作（会话级 reusable）
   'collab.import',       // V5.0 V5-9：协作包导出/导入（admin-only，10 分钟一次性消费）
+  'runtime.switchMode',  // V6.0 A1：切换运行模式（DEMO/DEVELOPMENT/PRODUCTION，改变全系统证据门严格度，admin-only 一次性消费）
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）
 ]);
 

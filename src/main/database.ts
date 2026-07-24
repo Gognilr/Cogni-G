@@ -18,6 +18,10 @@ import {
 } from './db-migrations';
 import { createCoreSchema } from './db-schema';
 import { seedNeedleCokeEconomicDemo, seedNeedleCokeOperationalDemo } from './db-seeds-demo';
+// V6.0 A1 运行模式：此处刻意只用两个纯读/幂等函数（ensureRuntimeProfile / isDemoSeedAllowed），
+// 二者都接受显式 Database 句柄，故不依赖本模块的 getDatabase() 单例（循环 import 在 CJS 下
+// 按调用期解析，安全）。
+import { ensureRuntimeProfile, isDemoSeedAllowed } from '../services/runtime-mode-service';
 import { makeLogger } from './logger';
 
 const log = makeLogger('DB');
@@ -279,18 +283,16 @@ function createAllTables(database: Database.Database): void {
   // 必须在主 schema CREATE 之后、种子/回填之前——种子与回填依赖基线 ALTER 补出的列。
   finalizeMigrationBaseline(database);
 
-  // ── G0 行业包机制：首次安装导入「内置针状焦行业包」───────────────────────────
-  // 原 seedProcessDictionaryData / seedConstraintRulesData / seedFieldGovernanceData /
-  // seedEquipmentClassDefs 四个种子函数的【数据】已全部迁入 industry-pack-service.ts 的
-  // BUILTIN_NEEDLE_COKE_PACK（单一事实来源）。此处按「仅空表插入」语义一次性导入——
-  // 覆盖：区域/工段/字段字典/字段分级/产品/原料/约束规则/物理极值/设备类目/周期类型/
-  // 领域提示词。各表非空则整段跳过（已播种库 / 用户删过的行不会复活，与原 seed 语义一致）。
-  importBuiltinNeedleCokePack(database);
-
-  // 内置针状焦包「后补」约束规则：importBuiltinNeedleCokePack 是 skip+onlyIfEmpty，
-  // 约束表非空（已播种的存量库）即整段跳过，故 1.0.0 之后新增的针状焦专属规则不会进存量库。
-  // 此处按 rule_code 幂等补写（仅当针状焦包仍在库时），让存量库与新装库规则集一致。
-  backfillNeedleCokeConstraintRules(database);
+  // ── V6.0 A1：运行模式档案就位（须在迁移之后、任何种子之前）────────────────────
+  // 新库按 COGNIG_RUNTIME_MODE 环境变量或默认 DEVELOPMENT 落一条 active 档案；
+  // PRODUCTION 下写「生产初始化」审计（TC-RUNTIME-001）并整段跳过下方演示种子。
+  const _runtimeMode = ensureRuntimeProfile(database);
+  const _demoSeedAllowed = isDemoSeedAllowed('bootstrap:builtin_needle_coke_demo', database);
+  if (_demoSeedAllowed) {
+    seedBuiltinNeedleCokeDemo(database);
+  } else {
+    log.info(`[DB] 运行模式=${_runtimeMode}：内置针状焦演示种子（行业包/图谱/工艺定义/演示价格/演示批次）已全部跳过`);
+  }
 
   // 通用元规则（global 作用域，跟具体工厂/图谱/参数无关，非行业包内容）：平台级始终幂等补齐
   seedUniversalConstraintRules(database);
@@ -322,6 +324,35 @@ function createAllTables(database: Database.Database): void {
   seedBuiltinCycleTypeDefs(database);
   seedBuiltinMechanismCorrelations(database);
 
+  // H2 审计哈希链：回填存量行（仅对 entry_hash IS NULL 的行，按 id 顺序建链）
+  backfillAuditChain(database);
+
+  // P0-#2 任务归属键迁移：按 display_name 唯一匹配回填 creator_user_id（须在 users 与
+  // analysis_tasks(_archive) 均已建表后调用，故置于 createAllTables 末尾）。
+  backfillTaskCreatorUserId(database);
+}
+
+/**
+ * V6.0 A1：内置针状焦「演示地基」整组种子（行业包 + 图谱拓扑 + 工艺定义 + 演示价格 + 演示批次）。
+ *
+ * 这些数据描述的是虚构的演示装置与虚构价格，**不是平台级恒真知识**（单位换算/分子量/量纲/
+ * 燃爆物性/通用规则/通用设备类目等仍在 createAllTables 主干无条件补齐）。
+ * PRODUCTION 模式下整组跳过（A-01① + TC-RUNTIME-001：生产库中不得出现来源为 demo 的正式生产批次）。
+ */
+function seedBuiltinNeedleCokeDemo(database: Database.Database): void {
+  // ── G0 行业包机制：首次安装导入「内置针状焦行业包」───────────────────────────
+  // 原 seedProcessDictionaryData / seedConstraintRulesData / seedFieldGovernanceData /
+  // seedEquipmentClassDefs 四个种子函数的【数据】已全部迁入 industry-pack-service.ts 的
+  // BUILTIN_NEEDLE_COKE_PACK（单一事实来源）。此处按「仅空表插入」语义一次性导入——
+  // 覆盖：区域/工段/字段字典/字段分级/产品/原料/约束规则/物理极值/设备类目/周期类型/
+  // 领域提示词。各表非空则整段跳过（已播种库 / 用户删过的行不会复活，与原 seed 语义一致）。
+  importBuiltinNeedleCokePack(database);
+
+  // 内置针状焦包「后补」约束规则：importBuiltinNeedleCokePack 是 skip+onlyIfEmpty，
+  // 约束表非空（已播种的存量库）即整段跳过，故 1.0.0 之后新增的针状焦专属规则不会进存量库。
+  // 此处按 rule_code 幂等补写（仅当针状焦包仍在库时），让存量库与新装库规则集一致。
+  backfillNeedleCokeConstraintRules(database);
+
   // 演示图谱拓扑（节点/边，实例数据非行业知识，不进行业包）：仅空库 + 锚点齐备时回填
   seedDemoGraphTopology(database);
 
@@ -336,15 +367,8 @@ function createAllTables(database: Database.Database): void {
   // L3 针状焦经济演示地基：虚构价格账套 + 条目/绑定/边际系数。只补缺，不覆盖用户数据。
   seedNeedleCokeEconomicDemo(database);
 
-  // L3 针状焦业务演示地基：放大/DOE/HAZOP/MOC/SOP/黄金批次/谱系小样本。
+  // L3 针状焦业务演示地基：放大/黄金批次/谱系小样本。
   seedNeedleCokeOperationalDemo(database);
-
-  // H2 审计哈希链：回填存量行（仅对 entry_hash IS NULL 的行，按 id 顺序建链）
-  backfillAuditChain(database);
-
-  // P0-#2 任务归属键迁移：按 display_name 唯一匹配回填 creator_user_id（须在 users 与
-  // analysis_tasks(_archive) 均已建表后调用，故置于 createAllTables 末尾）。
-  backfillTaskCreatorUserId(database);
 }
 
 /**

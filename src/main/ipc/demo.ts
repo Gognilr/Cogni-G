@@ -31,7 +31,12 @@ export function registerDemoHandlers(ctx: IpcContext): void {
     const authErr = requireDemoManage(token);
     if (authErr) return authErr;
     try { return ipcOk(demoDataService.installNeedleCokeDemoData()); }
-    catch (e) { return ipcErr('INSTALL_FAILED', (e as Error).message); }
+    catch (e) {
+      // V6.0 A1：生产模式拒绝给独立错误码，UI 可据此提示"请先切换运行模式"而非当作故障重试。
+      const code = (e as { errorCode?: string }).errorCode === 'RUNTIME_MODE_FORBIDDEN'
+        ? 'RUNTIME_MODE_FORBIDDEN' : 'INSTALL_FAILED';
+      return ipcErr(code, (e as Error).message);
+    }
   });
 
   // 高危：整体清除针状焦演示数据（admin + demo.manage token，按 pack_id / 演示标记批量删）。

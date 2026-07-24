@@ -56,8 +56,7 @@ app.whenReady().then(async () => {
       VALUES (?, NULL, 30, 40, 200, 130, '{}', 'other-sha', '2026-07-14T02:00:00Z')`).run(otherTask);
 
     const projectId = Number(db.prepare("INSERT INTO scaleup_projects (name, status) VALUES ('S2C Shared Project', 'active')").run().lastInsertRowid);
-    const campaignId = Number(db.prepare(`INSERT INTO doe_campaigns
-      (name, process_code, objective) VALUES ('S2C Shared DOE', 'S2C-PC', 'yield')`).run().lastInsertRowid);
+    // V6.0 Q3：DOE 退役，dashboard 场景概览不再返回 experiments.campaigns，相关夹具与断言 Q5 摘除。
 
     context.setCurrentUser(actor(ownerId, 's2c-owner', 'S2C Owner'));
     const ctx = context.createIpcContext();
@@ -81,7 +80,6 @@ app.whenReady().then(async () => {
     const ownerScene = await handlers.get('dashboard:sceneSummary')({});
     assert.strictEqual(ownerScene.data.economics.latest_snapshot.task_id, ownTask, 'operator 经济快照必须按 owner 过滤');
     assert(ownerScene.data.scaleup.projects.some(p => p.id === projectId), 'scaleup 保持 global_authenticated');
-    assert(ownerScene.data.experiments.campaigns.some(c => c.id === campaignId), 'DOE 保持 global_authenticated');
 
     const ackResult = await handlers.get('attention:setAck')({}, {
       findingKey: `rec:${ownRec}`, state: 'acknowledged', note: 'owner ack',
@@ -125,7 +123,6 @@ app.whenReady().then(async () => {
     const otherScene = await handlers.get('dashboard:sceneSummary')({});
     assert.strictEqual(otherScene.data.economics.latest_snapshot.task_id, otherTask);
     assert(otherScene.data.scaleup.projects.some(p => p.id === projectId));
-    assert(otherScene.data.experiments.campaigns.some(c => c.id === campaignId));
 
     context.setCurrentUser(actor(adminId, 's2c-admin', 'S2C Admin', 'admin'));
     const adminAttention = await handlers.get('attention:getOutstanding')({});

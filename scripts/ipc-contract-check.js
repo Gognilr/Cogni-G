@@ -50,65 +50,19 @@ const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
   },
 ]);
 
+// V6.0 Q3/Q5：DOE/实验设计中心退役，其承载的 renderer 关键流（doe.configureFactors、
+// experiment.startTrainingJob/syncTrainingJob 及 modelRegistry.* 模型发布闭环 UI）随 page-doe-center.js
+// 一并删除——doe/experiment 的 IPC 已删，modelRegistry.* 的 IPC/服务仍在（backend，由 M3/M6/T2 回归覆盖）
+// 但当前无 renderer 消费者。因此这些条目从"必须有 renderer 消费者"的关键契约清单中摘除；modelRegistry.*
+// 的 preload↔handler 形状一致性仍由下方通用 preload/handler 校验兜底，其"无静态消费者"降级为 report-only 警告。
+// 待模型发布 UI 迁入新家后，再把 modelRegistry.* 重新登记为关键 renderer 契约。
 const CRITICAL_RENDERER_CONTRACTS = Object.freeze([
-  {
-    api: 'doe.configureFactors',
-    channel: 'doe:configureFactors',
-    params: ['campaignId', 'factors', 'token'],
-    returnMode: 'ipc_result',
-  },
   // W3：反馈提交必须由主进程工作流一次性提交，页面必须显式处理 IpcResult，
   // 不能退回旧 recommendation:saveFeedback 的裸返回/页面补偿逻辑。
   {
     api: 'workflow.submitExecutionFeedback',
     channel: 'workflow:submitExecutionFeedback',
     params: ['params'],
-    returnMode: 'ipc_result',
-  },
-  // M2：真实训练只能经受控实验作业入口发起/同步，防止 preload 参数漂移导致
-  // token 或训练配置静默丢失。
-  {
-    api: 'experiment.startTrainingJob',
-    channel: 'experiment:startTrainingJob',
-    params: ['jobId', 'config', 'token'],
-    returnMode: 'ipc_result',
-  },
-  {
-    api: 'experiment.syncTrainingJob',
-    channel: 'experiment:syncTrainingJob',
-    params: ['jobId', 'token'],
-    returnMode: 'ipc_result',
-  },
-  // M3：候选登记、校验、审批、激活、回滚均是模型发布闭环的一部分；它们必须
-  // 使用同一 IpcResult 契约，且 UI 不得忽略失败结果。
-  {
-    api: 'modelRegistry.registerCandidate',
-    channel: 'modelRegistry:registerCandidate',
-    params: ['trainingRunEvidenceId'],
-    returnMode: 'ipc_result',
-  },
-  {
-    api: 'modelRegistry.validate',
-    channel: 'modelRegistry:validate',
-    params: ['modelId'],
-    returnMode: 'ipc_result',
-  },
-  {
-    api: 'modelRegistry.approve',
-    channel: 'modelRegistry:approve',
-    params: ['modelId', 'note', 'token'],
-    returnMode: 'ipc_result',
-  },
-  {
-    api: 'modelRegistry.activate',
-    channel: 'modelRegistry:activate',
-    params: ['modelId', 'note', 'token'],
-    returnMode: 'ipc_result',
-  },
-  {
-    api: 'modelRegistry.rollback',
-    channel: 'modelRegistry:rollback',
-    params: ['modelId', 'reason', 'token'],
     returnMode: 'ipc_result',
   },
 ]);

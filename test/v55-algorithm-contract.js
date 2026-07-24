@@ -9,12 +9,7 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 
-const doe = read('src', 'services', 'doe-service.ts');
-assert.match(doe, /sense:\s*campaign\.sense/, 'DOE 战役 sense 必须传入 ML 采样请求');
-assert.match(doe, /strategy:\s*suggestions\.length\s*>\s*1\s*\?\s*'ei_topk'/,
-  '多个独立 EI 候选必须命名为 ei_topk，不能伪称 qEI');
-assert(!doe.includes('qei_virtual_batch_decorrelated'), 'V5.5 后不得继续声称虚拟批量 qEI');
-
+// V6.0 Q3：DOE 实验设计中心已退役，doe-service 契约断言随之移除（清账 Q5）。
 const gpbo = read('ml', 'engines', 'gpbo.py');
 assert.match(gpbo, /sense='minimize'/, '独立采样入口缺省 sense 必须保持历史 minimize 兼容');
 assert.match(gpbo, /payload\.get\('sense'\)\s*==\s*'maximize'/, '显式 maximize 必须可穿透 GPBO');

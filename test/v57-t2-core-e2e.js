@@ -1,12 +1,12 @@
 'use strict';
 
 /*
- * V5.7 T2：核心闭环 E2E（隔离 SQLite + 真实 preload 契约 + IPC handler）。
+ * V5.7 T2（V6.0 Q5 外科手术）：核心闭环 E2E（隔离 SQLite + 真实 preload 契约 + IPC handler）。
  *
- * 业务写入均经 task/rule/doe/experiment/modelRegistry handler；测试仅以 SQL 建立
- * 推荐记录夹具，避免把 repository 直调伪装成端到端流程。ML HTTP 服务是进程外依赖，
- * 因而仅在 bridge 边界模拟其已验收的 HTTP 回执；M2 的真实 HTTP 在线矩阵由
- * ml/.venv/Scripts/python.exe ml/server.py 启动后执行 npm run test:ml-online 覆盖。
+ * 业务写入均经 task/rule/modelRegistry handler；推荐记录以 SQL 建立夹具，避免把 repository 直调
+ * 伪装成端到端流程。DOE/实验设计中心已 Q3 退役、其表 Q4 删除，原 T2 的 DOE 因子写入与实验→训练
+ * 作业链路整体移除；M3 模型发布链改由直接构造的通用训练证据（model_training_runs）驱动，仍完整跑通
+ * 注册→验证→审批→激活与审计闭环。
  */
 const assert = require('assert');
 const crypto = require('crypto');
@@ -26,25 +26,17 @@ app.whenReady().then(async () => {
   try {
     // preload 是 renderer 唯一的允许面；以下静态断言防止 E2E 通过隐藏 IPC 绕过它。
     const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
-    for (const channel of ['task:create', 'rule:checkMLOutput', 'recommendation:decide', 'workflow:submitExecutionFeedback', 'doe:configureFactors', 'experiment:startTrainingJob', 'modelRegistry:registerCandidate']) {
+    for (const channel of ['task:create', 'rule:checkMLOutput', 'recommendation:decide', 'workflow:submitExecutionFeedback', 'modelRegistry:registerCandidate']) {
       assert(preload.includes(`'${channel}'`), `preload 必须公开 ${channel}`);
     }
     assert(!/recommendationRepository\./.test(preload), 'preload 不得暴露 repository');
 
     app.setPath('userData', dir);
-    const artifactDir = path.join(dir, 'ml-artifacts');
-    fs.mkdirSync(artifactDir, { recursive: true });
-    const modelMetaPath = path.join(artifactDir, 'model_meta.json');
-    const scalerPath = path.join(artifactDir, 'scaler.pkl');
-    const modelPath = path.join(artifactDir, 't2.pkl');
-    const snapshotPath = path.join(artifactDir, 't2-snapshot.json');
-    [modelMetaPath, scalerPath, modelPath, snapshotPath].forEach(file => fs.writeFileSync(file, 'T2 isolated ML receipt'));
     database = require(dist('main', 'database'));
     database.initDatabase(path.join(dir, 'core-e2e.db'));
     const db = database.getDatabase();
     const context = require(dist('main', 'ipc-context'));
     const capability = require(dist('main', 'ipc-capabilities')).capabilityManager;
-    const bridge = require(dist('services', 'ml-bridge-service')).mlBridgeService;
     const addUser = db.prepare('INSERT INTO users (username,display_name,password_hash,role) VALUES (?,?,?,?)');
     const operatorId = Number(addUser.run('t2-owner', 'T2 Owner', 'x', 'operator').lastInsertRowid);
     const adminId = Number(addUser.run('t2-admin', 'T2 Admin', 'x', 'admin').lastInsertRowid);
@@ -58,14 +50,10 @@ app.whenReady().then(async () => {
     const ctx = context.createIpcContext();
     require(dist('main', 'ipc', 'task')).registerTaskHandlers(ctx);
     require(dist('main', 'ipc', 'rule')).registerRuleHandlers(ctx);
-    require(dist('main', 'ipc', 'doe')).registerDoeHandlers(ctx);
-    require(dist('main', 'ipc', 'experiment')).registerExperimentHandlers(ctx);
     require(dist('main', 'ipc', 'model-registry')).registerModelRegistryHandlers(ctx);
     const invoke = async (channel, ...args) => {
       const handler = handlers.get(channel); assert(handler, `缺失 handler: ${channel}`); return handler({}, ...args);
     };
-    const editToken = () => capability.issue('experiment.edit', operatorId);
-    const doeToken = () => capability.issue('doe.edit', operatorId);
 
     // 1) renderer/preload -> task IPC -> repository/service -> DB；创建者由会话而非载荷决定。
     const task = await invoke('task:create', {
@@ -93,75 +81,27 @@ app.whenReady().then(async () => {
     assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM execution_feedbacks WHERE task_id=?').get(taskId).n, 1);
     assert(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='execution_feedback_submitted'").get().n >= 1, '反馈必须有审计');
 
-    // 2) DOE 写操作经 capability + IPC，因子落库可读。
-    const campaign = await invoke('doe:createCampaign', { name: 'T2 DOE', process_code: 't2_pc', objective: 'quality', target_field_code: 't2_target' }, doeToken());
-    assert.strictEqual(campaign.ok, true, campaign.errorMsg);
-    const factors = [{ field_code: 't2_feature', factor_type: 'continuous', low: 0, high: 10, unit: 'u' }];
-    const configured = await invoke('doe:configureFactors', campaign.data.id, factors, doeToken());
-    assert.strictEqual(configured.ok, true, configured.errorMsg);
-    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM doe_campaign_factors WHERE campaign_id=?').get(campaign.data.id).n, 1);
-
-    // 3) 实验 -> 人工复核 -> 候选 -> 暂存 -> 数据集验证，全部真实实验 IPC。
-    const experiment = await invoke('experiment:create', { title: 'T2 实验', process_code: 't2_pc', linked_task_id: taskId }, editToken());
-    assert.strictEqual(experiment.ok, true, experiment.errorMsg);
-    const expId = experiment.data.id;
-    const protocol = await invoke('experiment:setControlledProtocol', expId, {
-      protocol_snapshot: { revision: 'T2-1', steps: ['measure'] }, acceptance_criteria: { prod_needle_coke_true_density: { min: 2.1, max: 2.2 } },
-      method_version: 'T2-M1', instrument_calibration_status: 'valid',
-    }, editToken());
-    assert.strictEqual(protocol.ok, true, JSON.stringify(protocol));
-    const sample = await invoke('experiment:addSample', expId, { sample_code: 'T2-S1' }, editToken());
-    assert.strictEqual((await invoke('experiment:transition', expId, 'in_progress', '开始', editToken())).ok, true);
-    const measurement1 = await invoke('experiment:addMeasurement', expId, { sample_id: sample.data.id, field_code: 'calcination_temp', value_number: 1300 }, editToken());
-    const measurement2 = await invoke('experiment:addMeasurement', expId, { sample_id: sample.data.id, field_code: 'prod_needle_coke_true_density', value_number: 2.16 }, editToken());
-    assert.strictEqual(measurement1.ok, true, JSON.stringify(measurement1));
-    assert.strictEqual(measurement2.ok, true, JSON.stringify(measurement2));
-    const review1 = await invoke('experiment:reviewMeasurement', expId, measurement1.data.id, '复核', editToken());
-    const review2 = await invoke('experiment:reviewMeasurement', expId, measurement2.data.id, '复核', editToken());
-    assert.strictEqual(review1.ok, true, JSON.stringify(review1));
-    assert.strictEqual(review2.ok, true, JSON.stringify(review2));
-    const acceptance = await invoke('experiment:recordAcceptanceResult', expId, { pass: true, prod_needle_coke_true_density: 2.16 }, [], editToken());
-    assert.strictEqual(acceptance.ok, true, JSON.stringify(acceptance));
-    const completed = await invoke('experiment:transition', expId, 'completed', '完成', editToken());
-    assert.strictEqual(completed.ok, true, JSON.stringify(completed));
-    const candidate = await invoke('experiment:createFeedbackCandidate', expId, 'model_calibration_candidate', 'T2 校准样本', editToken());
-    assert.strictEqual(candidate.ok, true, candidate.errorMsg);
-
-    // 候选确认与训练启动须切换到 admin，保留操作者/审批者边界。
+    // 2) M3 模型发布链：以直接构造的通用训练证据（model_training_runs，validated + 真收据）驱动，
+    //    注册候选 -> 验证 -> 审批 -> 激活，全部经真实 modelRegistry IPC + 一次性 capability。
     context.setCurrentUser(actor(adminId, 't2-admin', 'T2 Admin', 'admin'));
-    const adminEdit = () => capability.issue('experiment.edit', adminId);
-    const candidateDecision = await invoke('experiment:decideFeedbackCandidate', candidate.data.id, 'confirmed', '审批', adminEdit());
-    if (!candidateDecision.ok) throw new Error(`候选确认失败: ${JSON.stringify(candidateDecision)}`);
-    assert.strictEqual(candidateDecision.ok, true, JSON.stringify(candidateDecision));
-    const staging = await invoke('experiment:stageTrainingCandidate', candidate.data.id, adminEdit());
-    assert.strictEqual(staging.ok, true, staging.errorMsg);
-    const job = await invoke('experiment:createTrainingJob', staging.data.id, adminEdit());
-    if (!job.ok) throw new Error(`创建训练作业失败: ${JSON.stringify(job)}`);
-    assert.strictEqual(job.ok, true, JSON.stringify(job));
-    const validated = await invoke('experiment:validateTrainingJob', job.data.id, adminEdit());
-    assert.strictEqual(validated.ok, true, validated.errorMsg);
-    assert.strictEqual(validated.data.status, 'validated');
-    assert.strictEqual(validated.data.model_version, null, '数据集验证不能伪造模型版本');
+    const snapshot = JSON.stringify({ schema_version: 1, process_code: 't2_pc', measurements: [{ sample_id: 1, field_code: 'calcination_temp', value_number: 1300 }, { sample_id: 1, field_code: 'prod_needle_coke_true_density', value_number: 2.16 }] });
+    const sha = crypto.createHash('sha256').update(snapshot).digest('hex');
+    const runId = 'training-run-t2';
+    const paths = { snapshot_path: '/real/ml/version_snapshots/701.json', artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: ['/real/ml/xgb_model_t2.pkl'] } };
+    const metrics = { status: { prod_needle_coke_true_density: { r2: 0.9 } }, version: { version_id: 701, training_run_id: runId, sample_count: 1, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+    const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
+    const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('t2_pc','FEEDBACK','feedback:t2',?,?,'consumed','T2 Admin')").run(snapshot, sha).lastInsertRowid);
+    const evidenceId = Number(db.prepare(`INSERT INTO model_training_runs
+      (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
+      VALUES (?,'t2_pc','LOCAL_TRAINING',?,?,?,?,?,?,?,'validated','T2 Admin')`).run(
+      candidateId, runId, JSON.stringify({ feature_field_codes: ['calcination_temp'], target_field_codes: ['prod_needle_coke_true_density'], model_type: 'xgboost' }),
+      snapshot, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths),
+    ).lastInsertRowid);
 
-    // 外部 ML 是唯一 mock 边界：真实 M2 service 仍从 IPC 调用，并以同一 training_run_id 收据闭合。
-    let observedRunId = '';
-    replace(bridge, 'setSchema', async (features, targets, _m, type, _b, _c, processCode) => {
-      assert.deepStrictEqual(features, ['calcination_temp']); assert.deepStrictEqual(targets, ['prod_needle_coke_true_density']); assert.strictEqual(type, 'xgboost'); assert.strictEqual(processCode, 't2_pc'); return { ok: true };
-    });
-    replace(bridge, 'trainFromSamples', async (samples, processCode, trainingRunId) => { assert.strictEqual(processCode, 't2_pc'); assert.strictEqual(samples.length, 1); observedRunId = trainingRunId; return { ok: true, added: 1, total: 1 }; });
-    replace(bridge, 'getTrainStatus', async () => ({ status: 'done', progress: 100, message: 'done', sample_count: 1, model_loaded: true, targets: ['prod_needle_coke_true_density'], feature_count: 1, metrics: { prod_needle_coke_true_density: { r2: 0.9 } }, ml_available: true }));
-    replace(bridge, 'trainingVersions', async () => ({ ok: true, versions: [{ version_id: 701, trained_at: new Date().toISOString(), source: 'json_samples', sample_count: 1, target_count: 1, avg_r2: 0.9, training_run_id: observedRunId, snapshot_path: snapshotPath, artifact_paths: { model_meta: modelMetaPath, scaler: scalerPath, models: [modelPath] } }] }));
-    const trainToken = capability.issue('experiment.train', adminId);
-    const started = await invoke('experiment:startTrainingJob', job.data.id, { feature_field_codes: ['calcination_temp'], target_field_codes: ['prod_needle_coke_true_density'], model_type: 'xgboost' }, trainToken);
-    assert.strictEqual(started.ok, true, started.errorMsg);
-    const synced = await invoke('experiment:syncTrainingJob', job.data.id, adminEdit());
-    assert.strictEqual(synced.data.execution_status, 'succeeded');
-    assert.strictEqual(synced.data.model_version, null, 'M2 成功仍不能越权注册生产模型');
-
-    // 4) M3 仅消费 M2 真收据，注册候选并经 admin + 单次 capability 审批/激活。
-    const model = await invoke('modelRegistry:registerCandidate', job.data.id);
+    const model = await invoke('modelRegistry:registerCandidate', evidenceId);
     assert.strictEqual(model.ok, true, model.errorMsg);
     const modelId = model.data.id;
+    assert.match(model.data.model_version, /^m3-t2_pc-[a-f0-9]{16}$/, '模型版本必须是不可变证据哈希');
     assert.strictEqual((await invoke('modelRegistry:validate', modelId)).data.status, 'validated');
     const approve = await invoke('modelRegistry:approve', modelId, 'T2 审批通过', capability.issue('model.registry.approve', adminId));
     assert.strictEqual(approve.data.status, 'approved');

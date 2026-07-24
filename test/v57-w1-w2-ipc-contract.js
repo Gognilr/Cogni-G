@@ -15,27 +15,29 @@ function errorCodes(result) {
   return result.errors.map(error => error.code);
 }
 
-// 正例：当前 DOE 页面、preload 和 handler 完整，且页面消费 IpcResult。
+// 正例：当前 preload / handler / renderer 三层契约完整，关键流页面消费 IpcResult。
+// V6.0 Q3/Q5：DOE/实验设计中心退役后，以幸存的关键流 workflow.submitExecutionFeedback
+//（决策中心消费）作为契约样例，替代已删除的 doe.configureFactors。
 const current = analyzeProject({ root: ROOT, today: '2026-07-14' });
 assert.strictEqual(current.ok, true, current.errors.map(error => `${error.code}: ${error.message}`).join('\n'));
-const doePreload = current.contracts.preload.find(item => item.api === 'doe.configureFactors');
-const doeHandler = current.contracts.handlers.find(item => item.channel === 'doe:configureFactors');
-const doeConsumers = current.contracts.rendererCalls.filter(item => item.api === 'doe.configureFactors');
-assert.deepStrictEqual(doePreload.params.map(parameter => parameter.name), ['campaignId', 'factors', 'token']);
-assert.deepStrictEqual(doePreload.invokeArgs, ['campaignId', 'factors', 'token']);
-assert.strictEqual(doeHandler.returnMode, 'ipc_result');
-assert.ok(doeConsumers.some(consumer => consumer.resultMode === 'ipc_result'), 'DOE 页面必须检查或解包 IpcResult');
+const feedbackPreload = current.contracts.preload.find(item => item.api === 'workflow.submitExecutionFeedback');
+const feedbackHandler = current.contracts.handlers.find(item => item.channel === 'workflow:submitExecutionFeedback');
+const feedbackConsumers = current.contracts.rendererCalls.filter(item => item.api === 'workflow.submitExecutionFeedback');
+assert.deepStrictEqual(feedbackPreload.params.map(parameter => parameter.name), ['params']);
+assert.deepStrictEqual(feedbackPreload.invokeArgs, ['params']);
+assert.strictEqual(feedbackHandler.returnMode, 'ipc_result');
+assert.ok(feedbackConsumers.some(consumer => consumer.resultMode === 'ipc_result'), '决策中心必须检查或解包 IpcResult');
 
 // 反例：复现审查发现的 W1 缺口——页面和 handler 存在，但 preload 漏暴露。
-const brokenPreload = preloadSource.replace(/^\s*configureFactors:.*\r?\n/m, '');
-assert.notStrictEqual(brokenPreload, preloadSource, '测试夹具必须能移除 configureFactors');
-const missingDoe = analyzeProject({
+const brokenPreload = preloadSource.replace(/^\s*submitExecutionFeedback:.*\r?\n/m, '');
+assert.notStrictEqual(brokenPreload, preloadSource, '测试夹具必须能移除 submitExecutionFeedback');
+const missingFeedback = analyzeProject({
   root: ROOT,
   today: '2026-07-14',
   sourceOverrides: { 'src/main/preload.ts': brokenPreload },
 });
-assert.ok(errorCodes(missingDoe).includes('RENDERER_WITHOUT_PRELOAD'));
-assert.ok(errorCodes(missingDoe).includes('HANDLER_WITHOUT_PRELOAD'));
+assert.ok(errorCodes(missingFeedback).includes('RENDERER_WITHOUT_PRELOAD'));
+assert.ok(errorCodes(missingFeedback).includes('HANDLER_WITHOUT_PRELOAD'));
 
 // 正例：W6 修复态入口已暴露给受认证/修复态闸保护的 renderer，不得继续留在 backend-only allowlist。
 for (const channel of ['integrity:scanOrphans', 'integrity:orphanReport']) {

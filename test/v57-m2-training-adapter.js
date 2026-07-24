@@ -1,6 +1,14 @@
 'use strict';
 
-/* V5.7 M2：已复核实验样品 -> 显式 schema -> 真 ML 训练收据；不伪造 model_version。 */
+/*
+ * V5.7 M2（V6.0 Q5 改写）：模型注册必须以真实训练收据闭合，缺收据一律 fail-closed。
+ *
+ * 原用例走 experiment-service.startTrainingJob/syncTrainingJob，把已复核实验样品转成真 ML 训练收据。
+ * 实验设计中心 Q3 退役、experiment_training_jobs 表 Q4 删除后，训练收据统一落 model_training_runs，
+ * 由 model-registry-service.verifyRun（经 registerCandidate 入口）在注册时重核。本用例改在通用训练
+ * 证据上复核同一不变量：缺少 training_run_id/训练配置、缺少或不匹配的 M2 版本收据、样本量/目标数
+ * 不可验证时，注册必须硬阻断且不伪造 model_version；唯有收据齐备自洽才可铸造版本。
+ */
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -8,65 +16,83 @@ const os = require('os');
 const path = require('path');
 const { app } = require('electron');
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   const root = path.resolve(__dirname, '..');
   const dist = (...parts) => path.join(root, 'dist', ...parts);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v57-m2-'));
   let database;
-  const originals = [];
-  const replace = (object, key, value) => { originals.push([object, key, object[key]]); object[key] = value; };
   try {
     app.setPath('userData', dir);
     database = require(dist('main', 'database'));
     database.initDatabase(path.join(dir, 'm2.db'));
     const db = database.getDatabase();
-    const columns = db.prepare("SELECT name FROM pragma_table_info('experiment_training_jobs')").all().map(row => row.name);
-    ['training_config_json', 'training_run_id', 'execution_status', 'training_log_json', 'training_metrics_json', 'artifact_paths_json', 'failure_reason'].forEach(name => assert(columns.includes(name), `v33 must add ${name}`));
-    const service = require(dist('services', 'experiment-service')).experimentService;
-    const bridge = require(dist('services', 'ml-bridge-service')).mlBridgeService;
-    const actor = { userId: 1, name: 'M2 Admin', role: 'admin' };
-    const userId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m2-admin', 'M2 Admin', 'x', 'admin')").run().lastInsertRowid);
-    assert.strictEqual(userId, 1);
-    const experimentId = Number(db.prepare("INSERT INTO experiment_records (code, title, process_code, status, owner_user_id, owner_name) VALUES ('M2-EXP', 'M2', 'm2_pc', 'completed', 1, 'M2 Admin')").run().lastInsertRowid);
-    const candidateId = Number(db.prepare("INSERT INTO experiment_feedback_candidates (experiment_id, candidate_type, status, reason, created_by_name, training_eligible) VALUES (?, 'model_calibration_candidate', 'confirmed', 'M2', 'M2 Admin', 1)").run(experimentId).lastInsertRowid);
-    const measurements = [
-      { id: 1, sample_id: 101, field_code: 'feed_density', value_number: 1.01 }, { id: 2, sample_id: 101, field_code: 'product_quality', value_number: 96.1 },
-      { id: 3, sample_id: 102, field_code: 'feed_density', value_number: 1.04 }, { id: 4, sample_id: 102, field_code: 'product_quality', value_number: 97.0 },
-    ];
-    const snapshot = JSON.stringify({ schema_version: 1, experiment_id: experimentId, candidate_id: candidateId, process_code: 'm2_pc', measurements });
-    const sha = crypto.createHash('sha256').update(snapshot).digest('hex');
-    const stagingId = Number(db.prepare("INSERT INTO training_staging_items (candidate_id, experiment_id, process_code, dataset_snapshot_json, dataset_sha256, created_by_name) VALUES (?, ?, 'm2_pc', ?, ?, 'M2 Admin')").run(candidateId, experimentId, snapshot, sha).lastInsertRowid);
-    const jobId = Number(db.prepare("INSERT INTO experiment_training_jobs (staging_item_id, process_code, status, dataset_snapshot_json, dataset_sha256, created_by_name, validation_json) VALUES (?, 'm2_pc', 'validated', ?, ?, 'M2 Admin', '{\"passed\":true}')").run(stagingId, snapshot, sha).lastInsertRowid);
-    let runId = '';
-    replace(bridge, 'setSchema', async (features, targets, _monotonic, modelType, _baselines, _chained, processCode) => {
-      assert.deepStrictEqual(features, ['feed_density']); assert.deepStrictEqual(targets, ['product_quality']);
-      assert.strictEqual(modelType, 'xgboost'); assert.strictEqual(processCode, 'm2_pc'); return { ok: true };
-    });
-    replace(bridge, 'trainFromSamples', async (samples, processCode, trainingRunId) => {
-      assert.strictEqual(processCode, 'm2_pc'); assert.strictEqual(samples.length, 2, 'must group measurements by sample_id');
-      assert.strictEqual(samples[0].feed_density, 1.01); assert.strictEqual(samples[1].product_quality, 97.0);
-      runId = trainingRunId; return { ok: true, added: 2, total: 2 };
-    });
-    replace(bridge, 'getTrainStatus', async () => ({ status: 'done', progress: 100, message: 'completed', sample_count: 2, model_loaded: true, targets: ['product_quality'], feature_count: 1, metrics: { product_quality: { r2: 0.8 } }, ml_available: true }));
-    replace(bridge, 'trainingVersions', async () => ({ ok: true, versions: [{ version_id: 9, trained_at: new Date().toISOString(), source: 'json_samples', sample_count: 2, target_count: 1, avg_r2: 0.8, training_run_id: runId, snapshot_path: '/real/ml/version_snapshots/9.json', artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: ['/real/ml/xgb_model_product_quality.pkl'] } }] }));
-    const started = await service.startTrainingJob(jobId, { feature_field_codes: ['feed_density'], target_field_codes: ['product_quality'] }, actor);
-    assert.strictEqual(started.status, 'running'); assert(started.training_run_id, 'must persist correlation key');
-    const finished = await service.syncTrainingJob(jobId, actor);
-    assert.strictEqual(finished.status, 'validated', 'only real version receipt may close M2 job');
-    assert.strictEqual(finished.execution_status, 'succeeded', 'dataset validation and real training execution must have distinct semantics');
-    assert.strictEqual(finished.model_version, null, 'M2 must not forge model_version before M3 registration');
-    assert.strictEqual(JSON.parse(finished.artifact_paths_json).snapshot_path, '/real/ml/version_snapshots/9.json');
-    assert.strictEqual(db.prepare('SELECT status FROM training_staging_items WHERE id=?').get(stagingId).status, 'consumed');
+    const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
+    const adminId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m2-admin', 'M2 Admin', 'x', 'admin')").run().lastInsertRowid);
+    const actor = { userId: adminId, name: 'M2 Admin' };
 
-    const missingReceiptId = Number(db.prepare("INSERT INTO experiment_training_jobs (staging_item_id, process_code, status, dataset_snapshot_json, dataset_sha256, created_by_name, validation_json) VALUES (?, 'm2_pc', 'validated', ?, ?, 'M2 Admin', '{\"passed\":true}')").run(stagingId, snapshot, sha).lastInsertRowid);
-    await service.startTrainingJob(missingReceiptId, { feature_field_codes: ['feed_density'], target_field_codes: ['product_quality'] }, actor);
-    replace(bridge, 'trainingVersions', async () => ({ ok: true, versions: [] }));
-    const failed = await service.syncTrainingJob(missingReceiptId, actor);
-    assert.strictEqual(failed.status, 'failed'); assert.strictEqual(failed.execution_status, 'failed'); assert.match(failed.failure_reason, /training_run_id/);
-    assert.strictEqual(failed.model_version, null, 'receipt missing must fail closed without model version');
-    console.log('V5.7 M2 experiment-to-training adapter regression passed');
+    // 两个特征字段 + 一个目标，两条样品 —— 与旧用例同构，但收据落在通用训练证据表上。
+    const makeRun = (suffix, versionId, overrides = {}) => {
+      const measurements = [
+        { id: 1, sample_id: 101, field_code: 'feed_density', value_number: 1.01 }, { id: 2, sample_id: 101, field_code: 'product_quality', value_number: 96.1 },
+        { id: 3, sample_id: 102, field_code: 'feed_density', value_number: 1.04 }, { id: 4, sample_id: 102, field_code: 'product_quality', value_number: 97.0 },
+      ];
+      const snapshot = JSON.stringify({ schema_version: 1, suffix, process_code: 'm2_pc', measurements });
+      const sha = crypto.createHash('sha256').update(snapshot).digest('hex');
+      const candidateId = Number(db.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('m2_pc','FEEDBACK',?,?,?,'consumed','M2 Admin')").run(`feedback:${suffix}`, snapshot, sha).lastInsertRowid);
+      const runId = `training-run-${suffix}`;
+      const paths = { snapshot_path: `/real/ml/version_snapshots/${versionId}.json`, artifact_paths: { model_meta: '/real/ml/model_meta.json', scaler: '/real/ml/scaler.pkl', models: [`/real/ml/xgb_model_product_quality-${versionId}.pkl`] } };
+      const metrics = { status: { product_quality: { r2: 0.8 } }, version: { version_id: versionId, training_run_id: runId, sample_count: 2, target_count: 1, snapshot_path: paths.snapshot_path, artifact_paths: paths.artifact_paths } };
+      const validation = { receipt_type: 'dataset_validation', passed: true, dataset_sha256: sha };
+      const row = {
+        candidate_id: candidateId, process_code: 'm2_pc', source_type: 'LOCAL_TRAINING', training_run_id: runId,
+        training_config_json: JSON.stringify({ feature_field_codes: ['feed_density'], target_field_codes: ['product_quality'], model_type: 'xgboost' }),
+        dataset_snapshot_json: snapshot, dataset_sha256: sha,
+        training_metrics_json: JSON.stringify(metrics), validation_json: JSON.stringify(validation),
+        artifact_paths_json: JSON.stringify(paths), status: 'validated', created_by_name: 'M2 Admin', ...overrides,
+      };
+      return Number(db.prepare(`INSERT INTO model_training_runs
+        (candidate_id,process_code,source_type,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
+        VALUES (@candidate_id,@process_code,@source_type,@training_run_id,@training_config_json,@dataset_snapshot_json,@dataset_sha256,@training_metrics_json,@validation_json,@artifact_paths_json,@status,@created_by_name)`).run(row).lastInsertRowid);
+    };
+
+    // M2-1：缺少 training_run_id（训练从未真正启动）→ fail-closed，不铸造版本。
+    const missingRunId = makeRun('missing-runid', 301, { training_run_id: '' });
+    assert.throws(() => registry.registerCandidate(missingRunId, actor), /training_run_id|训练配置/, '缺 training_run_id 必须阻断');
+
+    // M2-2：训练指标缺少 M2 版本收据（只有 status 指标）→ fail-closed。
+    const noVersionReceipt = makeRun('no-version', 302, { training_metrics_json: JSON.stringify({ status: { product_quality: { r2: 0.8 } } }) });
+    assert.throws(() => registry.registerCandidate(noVersionReceipt, actor), /版本收据/, '缺 M2 版本收据必须阻断');
+
+    // M2-3：版本收据 training_run_id 与作业不一致（收据被张冠李戴）→ fail-closed。
+    const mismatchRun = (() => {
+      const id = makeRun('mismatch', 303);
+      const cur = db.prepare('SELECT training_run_id, training_metrics_json FROM model_training_runs WHERE id=?').get(id);
+      const m = JSON.parse(cur.training_metrics_json); m.version.training_run_id = 'someone-elses-run';
+      db.prepare('UPDATE model_training_runs SET training_metrics_json=? WHERE id=?').run(JSON.stringify(m), id);
+      return id;
+    })();
+    assert.throws(() => registry.registerCandidate(mismatchRun, actor), /版本收据与 training_run_id 不匹配|注册已阻断/, '版本收据错配必须阻断');
+
+    // M2-4：版本收据 target_count 与训练配置目标数不符（样本量/目标数不可验证）→ fail-closed。
+    const badCounts = (() => {
+      const id = makeRun('bad-counts', 304);
+      const cur = db.prepare('SELECT training_metrics_json FROM model_training_runs WHERE id=?').get(id);
+      const m = JSON.parse(cur.training_metrics_json); m.version.target_count = 5;
+      db.prepare('UPDATE model_training_runs SET training_metrics_json=? WHERE id=?').run(JSON.stringify(m), id);
+      return id;
+    })();
+    assert.throws(() => registry.registerCandidate(badCounts, actor), /样本量或目标数/, '样本量/目标数不可验证必须阻断');
+    assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM ml_model_registry").get().n, 0, '所有 fail-closed 场景都不得残留模型版本');
+
+    // M2-5：收据齐备自洽 → 注册成功，版本由证据哈希铸造。
+    const good = makeRun('good', 305);
+    const candidate = registry.registerCandidate(good, actor);
+    assert.match(candidate.model_version, /^m3-m2_pc-[a-f0-9]{16}$/, '完整训练收据才可铸造证据哈希版本');
+    assert.strictEqual(candidate.training_run_id, `training-run-good`, '注册必须以同一 training_run_id 收据闭合');
+    assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM ml_model_registry").get().n, 1);
+
+    console.log('V5.7 M2 training-evidence receipt-required regression passed');
   } finally {
-    while (originals.length) { const [object, key, value] = originals.pop(); object[key] = value; }
     try { database && database.closeDatabase(); } catch (_) {}
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
     app.quit();

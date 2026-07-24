@@ -475,8 +475,10 @@ export interface ScaleupActualEntry {
   value: number;
   measured_at: string | null;
   source_task_id: number | null;
-  source_type?: 'experiment_measurement' | 'manual_entry';
-  source_measurement_id?: number | null;
+  // V6.0 Q4（实验中心退役）：实测回录来源仅保留 manual_entry（手工录入，需原因）
+  // 与 task 产品结果口径（getActualCandidates 带出 → source_task_id 溯源）；
+  // 原 experiment_measurement + source_measurement_id 分支随 experiment_* 表退役一并摘除。
+  source_type?: 'manual_entry';
   source_reason?: string | null;
 }
 export interface ScaleupRecordActualsResult {
@@ -1443,13 +1445,13 @@ ${section(L('⑧ 机理校核', '8. Mechanism Check'), mechanismRows.length ? ta
         const n = parseInt(String(rawSrc), 10);
         source_task_id = isFinite(n) ? n : null;
       }
-      const source_type = String(o['source_type'] || '').trim();
-      const source_measurement_id = o['source_measurement_id'] == null || String(o['source_measurement_id']).trim() === '' ? null : parseInt(String(o['source_measurement_id']), 10);
+      // V6.0 Q4：实验中心退役后仅支持 manual_entry（手工录入，需原因）；
+      // task 产品结果候选（getActualCandidates）带出的值同样按 manual_entry 落库，source_task_id 保留溯源。
+      const source_type = String(o['source_type'] || 'manual_entry').trim();
       const source_reason = o['source_reason'] == null ? null : String(o['source_reason']).trim() || null;
-      if (!['experiment_measurement', 'manual_entry'].includes(source_type)) throw new Error(`字段 ${code} 必须选择已复核测量来源或标记为手工录入`);
-      if (source_type === 'manual_entry' && !source_reason) throw new Error(`字段 ${code} 手工录入必须填写原因`);
-      if (source_type === 'experiment_measurement' && (!Number.isFinite(source_measurement_id) || source_measurement_id! <= 0)) throw new Error(`字段 ${code} 必须关联已复核测量`);
-      normalized[code] = { value: Math.round(value * 10000) / 10000, measured_at, source_task_id, source_type: source_type as 'experiment_measurement' | 'manual_entry', source_measurement_id, source_reason };
+      if (source_type !== 'manual_entry') throw new Error(`字段 ${code} 回录来源仅支持手工录入（manual_entry）`);
+      if (!source_reason) throw new Error(`字段 ${code} 手工录入必须填写原因`);
+      normalized[code] = { value: Math.round(value * 10000) / 10000, measured_at, source_task_id, source_type: 'manual_entry', source_reason };
     }
 
     if (unknownKeys.length > 0) {

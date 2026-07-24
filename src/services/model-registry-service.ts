@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import path from 'path';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
+import { assertModelPromotionAllowed } from './runtime-mode-service';
 
 export type ModelRegistryStatus = 'candidate' | 'validated' | 'approved' | 'active' | 'retired';
 
@@ -43,6 +44,8 @@ export interface RegisteredModelVersion {
 // evidence.job 仍沿用 job 属性名（保持 model-card-service 等消费方零改动），其结构即训练证据行。
 interface TrainingRunReceipt {
   id: number; process_code: string; status: string;
+  /** v42 列，A1 生产模式晋级门据此判定证据来源（LOCAL_TRAINING / IMPORTED_MODEL / LEGACY_MIGRATED）*/
+  source_type?: string | null; source_reference?: string | null;
   dataset_snapshot_json: string; dataset_sha256: string; validation_json: string | null;
   training_config_json: string | null; training_run_id: string | null;
   training_metrics_json: string | null; artifact_paths_json: string | null;
@@ -229,9 +232,19 @@ export class ModelRegistryService {
     return row;
   }
 
+  /** V6.0 A1（A-01③）：取该注册记录背后的训练证据行，供生产模式晋级门判定"是否测试模型"。 */
+  private evidenceRowOf(modelId: number): TrainingRunReceipt | undefined {
+    const db = getDatabase();
+    const reg = db.prepare('SELECT training_run_evidence_id FROM ml_model_registry WHERE id=?').get(modelId) as { training_run_evidence_id: number } | undefined;
+    if (!reg) return undefined;
+    return db.prepare('SELECT * FROM model_training_runs WHERE id=?').get(reg.training_run_evidence_id) as TrainingRunReceipt | undefined;
+  }
+
   approve(modelIdRaw: unknown, note: unknown, actor: ModelRegistryActor): RegisteredModelVersion {
     const id = positiveId(modelIdRaw, 'modelId'); const memo = String(note ?? '').trim();
     if (!memo) throw new Error('模型审批必须填写审批意见');
+    // A-01③：生产模式下测试模型不得取得发布资格（Qualified）。非生产模式行为不变。
+    assertModelPromotionAllowed(this.evidenceRowOf(id), 'approve');
     const db = getDatabase();
     const changed = db.prepare(`UPDATE ml_model_registry SET status='approved',approved_by_user_id=?,approved_by_name=?,approved_at=datetime('now'),approval_note=? WHERE id=? AND status='validated'`)
       .run(actor.userId, actor.name, memo, id);
@@ -251,6 +264,8 @@ export class ModelRegistryService {
     if (!allowed.includes(current.status)) throw new Error(rollback ? '仅 approved 或 retired 模型可回滚' : '仅 approved 模型可激活');
     const evidence = this.verifyRun(current.training_run_evidence_id);
     if (evidence.evidenceSha256 !== current.evidence_sha256) throw new Error('模型证据已漂移，激活/回滚已阻断');
+    // A-01③：生产模式下测试模型（未验证证据 / 退役模块迁来的历史收据 / 演示合成数据集）不得被激活。
+    assertModelPromotionAllowed(evidence.job, 'activate');
     const tx = db.transaction(() => {
       db.prepare(`UPDATE ml_model_registry SET status='retired',retired_at=datetime('now'),retired_reason=?
         WHERE process_code=? AND status='active' AND id<>?`).run(rollback ? `rollback:${memo}` : `replaced:${memo}`, current.process_code, id);

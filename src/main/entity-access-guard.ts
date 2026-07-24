@@ -14,23 +14,22 @@ export type EntityKind =
   | 'run_manifest'
   | 'golden_batch'
   | 'process_event'
-  | 'training_session'
-  | 'experiment'
-  | 'measurement'
-  | 'experiment_candidate'
-  | 'training_staging_item'
-  | 'training_job';
+  | 'training_session';
+// V6.0 Q4：experiment/measurement/experiment_candidate/training_staging_item/training_job
+// 五个下级实体随 experiment_* 表退役（v43）一并摘除——其解析器只依赖已删表，且已无活跃调用点
+// （scaleup 的 measurement 校验已在 Q4 前置 A 摘除，实验中心 IPC 于 Q3 退役）。
+// 注意 training_session（操作员培训会话，training_sessions 表）与实验训练无关，保留。
 
 export type EntityAction = 'read' | 'write' | 'execute' | 'delete' | 'export';
 export type EntityId = number | string;
-export type EntityRootKind = 'task' | 'project' | 'experiment' | 'system';
+export type EntityRootKind = 'task' | 'project' | 'system';
 
 export interface EntityAccessResult {
   root_kind: EntityRootKind;
   root_id: number;
   owner_user_id: number | null;
   allowed: true;
-  reason: 'admin' | 'owner' | 'experiment_assignment' | 'global_authenticated';
+  reason: 'admin' | 'owner' | 'global_authenticated';
 }
 
 type EntityResolution = Omit<EntityAccessResult, 'allowed' | 'reason'> & {
@@ -54,10 +53,10 @@ type ResolvedRow = { root_id: number; owner_user_id: number | null };
 
 /**
  * S1 实体关系注册表。所有下级实体只信任数据库中的真实外键关系，不接受 renderer
- * 同时传入的 task/project/experiment ID 来证明归属。
+ * 同时传入的 task/project ID 来证明归属。
  *
- * scaleup_projects 与 doe_campaigns 当前 schema 没有 owner_user_id，且现有产品策略允许
- * 已登录专家使用（高风险写另由 capability/policy 把关）。因此它们明确标记为
+ * scaleup_projects 当前 schema 没有 owner_user_id，且现有产品策略允许
+ * 已登录专家使用（高风险写另由 capability/policy 把关）。因此它明确标记为
  * global_authenticated；不能把 owner_user_id=null 含混地解释为 admin-only。
  */
 const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | null> = {
@@ -132,48 +131,6 @@ const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | 
   ),
   process_event: (id) => resolveProcessEvent(id),
   training_session: (id) => resolveTrainingSession(id),
-  experiment: (id) => resolveOne(
-    'SELECT id AS root_id, owner_user_id FROM experiment_records WHERE id = ?',
-    id,
-    'experiment',
-    'owned',
-  ),
-  measurement: (id) => resolveOne(
-    `SELECT e.id AS root_id, e.owner_user_id
-       FROM experiment_measurements m JOIN experiment_records e ON e.id = m.experiment_id
-      WHERE m.id = ?`,
-    id,
-    'experiment',
-    'owned',
-  ),
-  experiment_candidate: (id) => resolveOne(
-    `SELECT e.id AS root_id, e.owner_user_id
-       FROM experiment_feedback_candidates c
-       JOIN experiment_records e ON e.id = c.experiment_id
-      WHERE c.id = ?`,
-    id,
-    'experiment',
-    'owned',
-  ),
-  training_staging_item: (id) => resolveOne(
-    `SELECT e.id AS root_id, e.owner_user_id
-       FROM training_staging_items s
-       JOIN experiment_records e ON e.id = s.experiment_id
-      WHERE s.id = ?`,
-    id,
-    'experiment',
-    'owned',
-  ),
-  training_job: (id) => resolveOne(
-    `SELECT e.id AS root_id, e.owner_user_id
-       FROM experiment_training_jobs j
-       JOIN training_staging_items s ON s.id = j.staging_item_id
-       JOIN experiment_records e ON e.id = s.experiment_id
-      WHERE j.id = ?`,
-    id,
-    'experiment',
-    'owned',
-  ),
 };
 
 function resolveProcessEvent(id: EntityId): EntityResolution | null {
@@ -282,12 +239,6 @@ function resolveOne(
   };
 }
 
-function hasExperimentAssignment(experimentId: number, userId: number): boolean {
-  return Boolean(getDatabase().prepare(
-    'SELECT 1 FROM experiment_assignments WHERE experiment_id = ? AND user_id = ?',
-  ).get(experimentId, userId));
-}
-
 function auditRefusal(
   actor: CurrentUser,
   kind: EntityKind,
@@ -344,10 +295,6 @@ export function assertEntityAccess(
   if (resolution.owner_user_id === actor.id) {
     const { access_scope: _, ...publicResolution } = resolution;
     return { ...publicResolution, allowed: true, reason: 'owner' };
-  }
-  if (resolution.root_kind === 'experiment' && hasExperimentAssignment(resolution.root_id, actor.id)) {
-    const { access_scope: _, ...publicResolution } = resolution;
-    return { ...publicResolution, allowed: true, reason: 'experiment_assignment' };
   }
   auditRefusal(actor, kind, id, action, 'owner_mismatch');
   throw new EntityAccessError('ENTITY_ACCESS_DENIED', '无权访问目标实体');

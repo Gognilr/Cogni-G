@@ -44,8 +44,7 @@ app.whenReady().then(async () => {
     const otherWhatif = Number(addWhatif.run(otherTask).lastInsertRowid);
     const inconsistentWhatif = Number(addWhatif.run(ownTask).lastInsertRowid);
 
-    const campaignId = Number(db.prepare("INSERT INTO doe_campaigns (name, process_code, objective) VALUES ('S2C DOE', 'S2C-PC', 'S2C-Y')").run().lastInsertRowid);
-    const doeRunId = Number(db.prepare("INSERT INTO doe_runs (campaign_id, round_no, suggested_json) VALUES (?, 1, '{}')").run(campaignId).lastInsertRowid);
+    // V6.0 Q3/Q4：DOE 退役、doe_* 表已删、entity-access-guard 不再解析 doe_run，相关清单实体 Q5 摘除。
     const projectId = Number(db.prepare("INSERT INTO scaleup_projects (name, status) VALUES ('S2C Project', 'active')").run().lastInsertRowid);
     const scaleupRunId = Number(db.prepare("INSERT INTO scaleup_runs (project_id, from_level, to_level, basis_task_id) VALUES (?, 'lab', 'pilot', ?)").run(projectId, ownTask).lastInsertRowid);
 
@@ -55,7 +54,6 @@ app.whenReady().then(async () => {
     const ownManifest = Number(addManifest.run('whatif_snapshot', ownWhatif, ownTask, 'own-input', 'own-manifest').lastInsertRowid);
     const otherManifest = Number(addManifest.run('whatif_snapshot', otherWhatif, otherTask, 'other-input', 'other-manifest').lastInsertRowid);
     const inconsistentManifest = Number(addManifest.run('whatif_snapshot', inconsistentWhatif, otherTask, 'bad-input', 'bad-manifest').lastInsertRowid);
-    const doeManifest = Number(addManifest.run('doe_run', doeRunId, null, 'doe-input', 'doe-manifest').lastInsertRowid);
     const scaleupManifest = Number(addManifest.run('scaleup_run', scaleupRunId, ownTask, 'scaleup-input', 'scaleup-manifest').lastInsertRowid);
     const unknownManifest = Number(addManifest.run('unknown_entity', 778899, null, 'unknown-input', 'unknown-manifest').lastInsertRowid);
 
@@ -80,14 +78,12 @@ app.whenReady().then(async () => {
       return handler({}, ...args);
     };
 
-    // owner 正例；DOE/scaleup 保持当前 S1 global_authenticated 产品语义。
+    // owner 正例；scaleup 保持当前 S1 global_authenticated 产品语义。
     assert.strictEqual((await invoke('manifest:get', 'whatif_snapshot', ownWhatif)).ok, true);
-    assert.strictEqual((await invoke('manifest:get', 'doe_run', doeRunId)).ok, true);
     assert.strictEqual((await invoke('manifest:get', 'scaleup_run', scaleupRunId)).ok, true);
     assert.strictEqual((await invoke('manifest:compare', ownManifest, { inputSnapshot: {} })).ok, true);
-    assert.strictEqual((await invoke('manifest:compare', doeManifest, { inputSnapshot: {} })).ok, true);
     assert.strictEqual((await invoke('manifest:compare', scaleupManifest, { inputSnapshot: {} })).ok, true);
-    assert.deepStrictEqual(calls, { get: 3, compare: 3 });
+    assert.deepStrictEqual(calls, { get: 2, compare: 2 });
 
     // 他人、孤儿、不一致、未知多态类型、伪 get 类型全部在 service/业务查询前拒绝。
     const beforeRefusal = { ...calls };
@@ -109,7 +105,7 @@ app.whenReady().then(async () => {
     context.setCurrentUser(actor(adminId, 's2c-admin', 'S2C Admin', 'admin'));
     assert.strictEqual((await invoke('manifest:get', 'whatif_snapshot', otherWhatif)).ok, true);
     assert.strictEqual((await invoke('manifest:compare', otherManifest, { inputSnapshot: {} })).ok, true);
-    assert.deepStrictEqual(calls, { get: 4, compare: 4 });
+    assert.deepStrictEqual(calls, { get: 3, compare: 3 });
 
     console.log('V5.7 S2-C manifest access regression passed');
   } finally {

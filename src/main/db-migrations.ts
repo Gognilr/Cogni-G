@@ -1093,6 +1093,58 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       migrateV42TrainingDecoupling(db);
     },
   },
+  {
+    // V6.0 Q4（Wave 0）：非核心模块退役——DROP 16 张 DOE/实验/HAZOP/MOC 专属表。
+    // 规格源 = DB 改造清单 §十九「非核心模块退役迁移」+ Q1_v42迁移设计 §6（给 Q4 的两条前置裁定）。
+    // 纯 DROP（无父表重建）。删除序严格子→父（作双保险）；预检保证除已迁移训练收据外全表 0 行，
+    // 故隐式 DELETE 不触发外键违例。前置代码解耦（scaleup↔experiment、entity-guard、哨兵表）
+    // 已随本波次同批提交。事务提交前后 foreign_key_check 均须为 0。
+    version: 43,
+    label: 'V6.0 Q4 非核心模块退役：DROP 16 张 DOE/实验/HAZOP/MOC 专属表',
+    statements: [],
+    run: (db) => {
+      migrateV43RetireNonCore(db);
+    },
+  },
+  {
+    // V6.0 A1（Wave 0）：运行模式档案表（DEMO / DEVELOPMENT / PRODUCTION）。
+    // 规格源 = DB 改造清单 §3.1（其 "v43 production_runtime_mode" 编号已作废，本战线迁移阶梯为 v44）。
+    // 纯建表 + 唯一 active 部分索引；**不塞数据**——默认 active 档案由
+    // runtime-mode-service.ensureRuntimeProfile 在启动时幂等补种（新库/升级库同一条路径）。
+    version: 44,
+    label: 'V6.0 A1 运行模式：system_runtime_profiles（唯一 active 部分索引）',
+    // DDL 放在 run 内（成例见 v3）而非 statements：框架契约是「run 在 statements **之后**执行」，
+    // 若把建表留在 statements，则 run 里的 "fkBefore" 实测于 DDL 之后，与 fkAfter 恒等——
+    // 全局裁定 2 要求的「前后 foreign_key_check」会退化成永不触发的装饰性断言。
+    statements: [],
+    run: (db) => {
+      // 全局裁定 2：包内前后各执行一次 foreign_key_check。前值仅记录（存量库可能自带历史孤儿，
+      // 不由本包负责），后值必须不劣于前值。本包为纯新增表（零外键），预期两值相等。
+      const fkBefore = (db.pragma('foreign_key_check') as unknown[]).length;
+
+      db.exec(`CREATE TABLE IF NOT EXISTS system_runtime_profiles (
+        id INTEGER PRIMARY KEY,
+        mode TEXT NOT NULL CHECK(mode IN ('DEMO','DEVELOPMENT','PRODUCTION')),
+        is_active INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        created_by TEXT,
+        activated_at TEXT,
+        activated_by TEXT
+      )`);
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_runtime_profile_one_active
+         ON system_runtime_profiles(is_active) WHERE is_active = 1`);
+
+      const fkAfter = (db.pragma('foreign_key_check') as unknown[]).length;
+      if (fkAfter > fkBefore) {
+        throw new MigrationError(`[v44] 建表后 foreign_key_check 由 ${fkBefore} 升至 ${fkAfter}，已中止`);
+      }
+      const ok = db.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_runtime_profile_one_active'"
+      ).get();
+      if (!ok) throw new MigrationError('[v44] 唯一 active 部分索引未建立');
+      log.info(`[v44] system_runtime_profiles 就位（foreign_key_check=${fkAfter}）`);
+    },
+  },
 ];
 
 /**
@@ -1308,6 +1360,113 @@ function migrateV42TrainingDecoupling(db: Database.Database): void {
 }
 
 /**
+ * v43 退役删表序（严格子→父）。DROP TABLE 会自动删除各表专属索引/触发器，无需显式 DROP INDEX。
+ * 删除序中 doe_* 先于 experiment_records（experiment_records 有指向 doe_* 的外键），
+ * 因预检保证 experiment_records 为 0 行，先删父不触发外键违例（隐式 DELETE 无子行）。
+ */
+const V43_RETIRE_TABLES: readonly string[] = [
+  'doe_campaign_constraints', 'doe_campaign_factors', 'doe_runs', 'doe_campaigns',
+  'experiment_training_jobs', 'training_staging_items', 'experiment_sample_events',
+  'experiment_feedback_candidates', 'experiment_attachments', 'experiment_measurements',
+  'experiment_samples', 'experiment_assignments', 'experiment_records',
+  'hazop_rows', 'hazop_studies', 'moc_requests',
+];
+
+/**
+ * 空表豁免面：experiment_training_jobs / training_staging_items 允许存在**已由 v42 迁移进
+ * model_training_runs**（source_reference='legacy:experiment_training_jobs:'+job.id）的行——
+ * v42 只复制不删除，本包才删除来源。其余 14 张表必须 0 行；任一豁免面之外的行 → 中止并报表名+行数。
+ */
+const V43_MIGRATED_EXEMPT_TABLES = new Set(['experiment_training_jobs', 'training_staging_items']);
+
+/**
+ * V6.0 Q4：非核心模块（DOE/实验/HAZOP/MOC）退役删表。
+ * 预检不满足任一 → 抛 MigrationError（框架整包回滚、user_version 停在 v42、原库结构与数据不变）。
+ */
+function migrateV43RetireNonCore(db: Database.Database): void {
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const rowCount = (name: string): number =>
+    Number((db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n);
+
+  // —— 预检 ①：生成待删除对象清单（表名 + 专属索引名），供审计留痕 ——
+  const dropManifest: Array<{ table: string; rows: number; indexes: string[] }> = [];
+  for (const tbl of V43_RETIRE_TABLES) {
+    if (!tableExists(tbl)) continue; // 防御：库若从未建过该表（异常态），跳过而非崩溃
+    const indexes = (db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? AND name NOT LIKE 'sqlite_autoindex_%'"
+    ).all(tbl) as Array<{ name: string }>).map(r => r.name);
+    dropManifest.push({ table: tbl, rows: rowCount(tbl), indexes });
+  }
+  log.info(`[v43] 退役删表待删清单：${JSON.stringify(dropManifest)}`);
+
+  // —— 预检 ②：记录提交前 foreign_key_check（仅记数，不阻断）——
+  // 不硬断言 fkBefore===0：Q1 设计的「空表豁免面」（experiment_training_jobs/training_staging_items
+  // 保留已迁移行、而其 FK 祖先 experiment_records 须为 0 行）本身就会产生指向空表的孤儿；
+  // 强行 fkBefore===0 会误杀正是要放行的已迁移场景。真正的安全保证由「删净后 fkAfter===0」承担
+  // （16 张表连同其相互外键一并删除，保留表对退役表零外键——已核验）。
+  const fkBefore = (db.pragma('foreign_key_check') as unknown[]).length;
+  log.info(`[v43] 迁移前 foreign_key_check 命中数=${fkBefore}（仅记录；退役表相互外键将随删表消失）`);
+
+  // —— 预检 ③：空表断言（豁免已迁移训练收据）——
+  const violations: Array<{ table: string; count: number }> = [];
+  for (const tbl of V43_RETIRE_TABLES) {
+    if (!tableExists(tbl)) continue;
+    if (!V43_MIGRATED_EXEMPT_TABLES.has(tbl)) {
+      const n = rowCount(tbl);
+      if (n > 0) violations.push({ table: tbl, count: n });
+    }
+  }
+  // experiment_training_jobs：非豁免行 = 未被 model_training_runs.source_reference 引用的 job
+  if (tableExists('experiment_training_jobs') && tableExists('model_training_runs')) {
+    const orphanJobs = Number((db.prepare(
+      `SELECT COUNT(*) AS n FROM experiment_training_jobs j
+        WHERE NOT EXISTS (
+          SELECT 1 FROM model_training_runs r
+           WHERE r.source_reference = 'legacy:experiment_training_jobs:' || j.id
+        )`
+    ).get() as { n: number }).n);
+    if (orphanJobs > 0) violations.push({ table: 'experiment_training_jobs', count: orphanJobs });
+  } else if (tableExists('experiment_training_jobs') && rowCount('experiment_training_jobs') > 0) {
+    // model_training_runs 不存在（异常态）却仍有 job 行 → 无从证明已迁移，一律中止
+    violations.push({ table: 'experiment_training_jobs', count: rowCount('experiment_training_jobs') });
+  }
+  // training_staging_items：非豁免行 = 其不是任何「已迁移 job」的 staging_item_id
+  if (tableExists('training_staging_items')) {
+    const migratedRunsExist = tableExists('model_training_runs');
+    const orphanStaging = migratedRunsExist ? Number((db.prepare(
+      `SELECT COUNT(*) AS n FROM training_staging_items s
+        WHERE NOT EXISTS (
+          SELECT 1 FROM experiment_training_jobs j
+            JOIN model_training_runs r
+              ON r.source_reference = 'legacy:experiment_training_jobs:' || j.id
+           WHERE j.staging_item_id = s.id
+        )`
+    ).get() as { n: number }).n) : rowCount('training_staging_items');
+    if (orphanStaging > 0) violations.push({ table: 'training_staging_items', count: orphanStaging });
+  }
+  if (violations.length > 0) {
+    const detail = violations.map(v => `${v.table}(${v.count} 行)`).join('、');
+    throw new MigrationError(`[v43] 退役删表预检失败：以下表存在豁免面之外的未迁移记录，已中止：${detail}`);
+  }
+
+  // —— 执行删表（子→父）——
+  for (const tbl of V43_RETIRE_TABLES) {
+    db.exec(`DROP TABLE IF EXISTS "${tbl}"`);
+  }
+
+  // —— 提交前收尾断言：全部退役表已删除 + foreign_key_check 仍为 0 ——
+  const residual = V43_RETIRE_TABLES.filter(tableExists);
+  if (residual.length > 0) {
+    throw new MigrationError(`[v43] 删表后仍残留退役表：${residual.join('、')}`);
+  }
+  const fkAfter = (db.pragma('foreign_key_check') as unknown[]).length;
+  if (fkAfter !== 0) {
+    throw new MigrationError(`[v43] 删表后 foreign_key_check 命中 ${fkAfter} 处外键孤儿（退役删表引入悬挂外键）`);
+  }
+}
+
+/**
  * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。
  * 供升级前快照（M2）判断「是否有待迁移包」与迁移后版本终检（M3）复用。
  */
@@ -1357,10 +1516,12 @@ function _setMigrationSetting(db: Database.Database, key: string, value: string 
 const POST_MIGRATION_SENTINEL_TABLES = [
   'analysis_tasks', 'recommendations', 'field_classification', 'app_settings', 'audit_logs',
   'cp_graph_nodes', 'cp_graph_node_metrics', 'decision_snapshots',
-  'moc_requests', 'doe_campaigns', // v13 / v10：证版本化迁移确已落地
-  'workflow_action_logs', 'experiment_records', 'decision_run_manifests', // v23：工作流/实验/复现底座
+  // V6.0 Q4（v43 退役）：moc_requests / doe_campaigns / experiment_records 三张哨兵随退役删表一并摘除
+  // （删了表却仍列为必备表会令 verifyPostMigration 硬停）。
+  'workflow_action_logs', 'decision_run_manifests', // v23：工作流/复现底座
   'whatif_runs',
   'model_training_runs', // v42：训练解耦通用训练证据表
+  'system_runtime_profiles', // v44：运行模式档案（PRODUCTION 证据门的开关所在）
 ];
 
 /**

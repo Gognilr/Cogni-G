@@ -232,8 +232,9 @@ function inspect(db, mig) {
     version: db.pragma('user_version', { simple: true }),
     latest: mig.LATEST_MIGRATION_VERSION,
     planRemaining: mig.getMigrationPlan(db.pragma('user_version', { simple: true })).map(p => p.version),
-    hasMocRequests: hasTable(db, 'moc_requests'),
-    hasDoeCampaigns: hasTable(db, 'doe_campaigns'),
+    // V6.0 Q4：moc_requests/doe_campaigns 随 v43 退役删表——升级到 LATEST 后应“不存在”。
+    retiredTablesGone: !hasTable(db, 'moc_requests') && !hasTable(db, 'doe_campaigns') && !hasTable(db, 'experiment_records'),
+    hasModelTrainingRuns: hasTable(db, 'model_training_runs'),
     graphSnapshotsPrevSha: hasColumn(db, 'graph_snapshots', 'prev_sha256'),
     nodeMetricsIndexExists: !!idx,
     nodeMetricsIndexUnique: !!idx && idx.unique,
@@ -274,8 +275,8 @@ function runMigrationDrill(options = {}) {
       && before.version === 1
       && before.planRemaining[0] === 2
       && after.version === mig.LATEST_MIGRATION_VERSION
-      && after.hasMocRequests
-      && after.hasDoeCampaigns
+      && after.retiredTablesGone
+      && after.hasModelTrainingRuns
       && after.graphSnapshotsPrevSha
       && after.nodeMetricsIndexUnique
       && !after.pendingUniqueIndex

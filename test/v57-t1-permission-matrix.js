@@ -33,12 +33,7 @@ const MATRIX = Object.freeze([
     evidence: 'test/v57-s2d2-training-access.js',
     detail: 'training session、caseRef、孤儿和畸形下级 ID 全部经真实 handler 拒绝或隔离。',
   },
-  {
-    id: 'P-04',
-    dimension: 'operator / 实验候选、暂存和训练作业',
-    evidence: 'test/v57-s2f-experiment-access.js',
-    detail: 'sample、measurement、candidate、staging、job 均反查 experiment 根；分配用户语义保留。',
-  },
+  // P-04（实验候选/暂存/训练作业）随实验设计中心 Q3 退役移除，evidence 文件已删（Q5 清账）。
   {
     id: 'P-05',
     dimension: 'admin / 跨任务读取与全局审计',

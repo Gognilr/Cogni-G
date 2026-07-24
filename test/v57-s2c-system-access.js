@@ -86,10 +86,7 @@ app.whenReady().then(async () => {
       (title, process_code, golden_task_id, content_json) VALUES ('own sop', 'PC', ?, '{}')`).run(ownTask).lastInsertRowid);
     const orphanSop = Number(db.prepare(`INSERT INTO sop_documents
       (title, process_code, golden_task_id, content_json) VALUES ('orphan sop', 'PC', NULL, '{}')`).run().lastInsertRowid);
-    const hazop = Number(db.prepare(`INSERT INTO hazop_studies
-      (title, process_code) VALUES ('hazop', 'PC')`).run().lastInsertRowid);
-    const moc = Number(db.prepare(`INSERT INTO moc_requests
-      (title, process_code, requester) VALUES ('moc', 'PC', 'S2C')`).run().lastInsertRowid);
+    // V6.0 Q3/Q4：HAZOP/MOC 退役、hazop_studies/moc_requests 表已删，相关报告实体夹具与断言 Q5 摘除。
 
     let openPath = '';
     let openDialogs = 0;
@@ -184,12 +181,6 @@ app.whenReady().then(async () => {
     })), 'ENTITY_NOT_FOUND');
     await expectCode(() => Promise.resolve(invoke('report:exportDoc', '<p>x</p>', 'X', {
       entity_type: 'sop_document', entity_id: orphanSop,
-    })), 'EVIDENCE_INCOMPLETE');
-    await expectCode(() => Promise.resolve(invoke('report:exportDoc', '<p>x</p>', 'X', {
-      entity_type: 'hazop_study', entity_id: hazop,
-    })), 'EVIDENCE_INCOMPLETE');
-    await expectCode(() => Promise.resolve(invoke('report:exportDoc', '<p>x</p>', 'X', {
-      entity_type: 'moc_request', entity_id: moc,
     })), 'EVIDENCE_INCOMPLETE');
     assert.strictEqual(saveDialogs, saveBeforeBadReports, '报告实体/manifest/supersedes 拒绝必须发生在 dialog/BrowserWindow/fs 前');
 

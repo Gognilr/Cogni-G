@@ -3,6 +3,9 @@
  * 工智策 全量自动化测试套件 v3.0
  * 运行: npx electron test/run-tests.js
  * API 签名已与 dist/ 编译输出完全对齐
+ * 基线（2026-07-23 V6.0 Q5 测试清账后）：901 通过 / 0 失败 / 29 跳过（共 930）。
+ *   跳过 = ml_server 离线段（在线自测激活后自动转跑）+ SQ1 已并入 SQ4（v43 退役后无法独立构造 v42 前态）。
+ *   DOE/HAZOP/MOC/实验设计中心四中心已 Q3 退役、其表 Q4 删除，相关段落 Q5 已整段摘除。
  */
 
 const { app } = require('electron');
@@ -6023,130 +6026,6 @@ app.whenReady().then(async () => {
     }
   }
 
-  // ══ S92 V5.0 DOE 实验设计工作台 ═════════════════════════════════════════
-  section('S92 V5.0 DOE 实验设计工作台（战役 / 轮次 / 回录 / 收敛）');
-  {
-    let doeSvc92;
-    try { ({ doeService: doeSvc92 } = require(path.join(R, 'dist/services/doe-service'))); } catch (e) {}
-    if (!doeSvc92 || !db) {
-      for (let _i = 0; _i < 6; _i++) skip('S92 依赖缺失');
-    } else {
-      let camp92;
-      await t('S92-1 create/list/getCampaign 战役 CRUD', () => {
-        camp92 = doeSvc92.createCampaign({ name:'S92 DOE', process_code:'S92_PC', objective:'s92_yield', sense:'maximize', note:'test' });
-        assertGt(camp92.id, 0, 'campaign id');
-        const list = doeSvc92.listCampaigns();
-        assert(list.some(x => x.id === camp92.id), 'list 应含新战役');
-        const detail = doeSvc92.getCampaign(camp92.id);
-        assertNotNull(detail, 'detail');
-        assertEq(detail.objective, 's92_yield');
-      });
-      await t('S92-2 recordResult 要求目标字段必填', () => {
-        const r = db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition)
-          VALUES (?, 1, ?, 'manual')`).run(camp92.id, JSON.stringify({ point:{ s92_temp: 80 }, score: 0.2 }));
-        let blocked = false;
-        try { doeSvc92.recordResult(r.lastInsertRowid, { s92_other: 1 }, 'missing target'); } catch (e) { blocked = true; }
-        assert(blocked, '缺目标字段应阻断');
-      });
-      await t('S92-3 回录结果只更新 DOE 轮次状态', () => {
-        const runId = db.prepare(`SELECT id FROM doe_runs WHERE campaign_id=? ORDER BY id DESC LIMIT 1`).get(camp92.id).id;
-        doeSvc92.recordResult(runId, { s92_yield: 88.5, s92_temp: 80 }, 'done');
-        const row = db.prepare('SELECT status, result_json, done_at FROM doe_runs WHERE id=?').get(runId);
-        assertEq(row.status, 'done');
-        assert(JSON.parse(row.result_json).s92_yield === 88.5, '结果应落 DOE 自己表');
-        assertNotNull(row.done_at, 'done_at');
-      });
-      await t('S92-4 convergence 按优化方向聚合历史最优', () => {
-        db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at)
-          VALUES (?, 2, '{}', 'manual', 'done', ?, datetime('now'))`).run(camp92.id, JSON.stringify({ s92_yield: 91.2 }));
-        db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at)
-          VALUES (?, 3, '{}', 'manual', 'done', ?, datetime('now'))`).run(camp92.id, JSON.stringify({ s92_yield: 89.1 }));
-        const c = doeSvc92.convergence(camp92.id);
-        assertEq(c.rounds.length, 3, '三轮');
-        assertEq(c.rounds[0].best, 88.5, '首轮 best');
-        assertEq(c.rounds[1].best, 91.2, '最大化 best 更新');
-        assertEq(c.rounds[2].best, 91.2, '最大化 best 保持');
-      });
-      await t('S92-5 取消建议轮次留痕、阻断回录且不妨碍战役收官', () => {
-        const r = db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition)
-          VALUES (?, 4, ?, 'ei')`).run(camp92.id, JSON.stringify({ point: { s92_temp: 85 }, strategy: 'single_ei', convergence: { should_stop: true, reason: 'EI 已收敛' } }));
-        const actor = { userId: 1, name: 'S92 专家', role: 'admin' };
-        const cancelled = doeSvc92.cancelRun(r.lastInsertRowid, actor, 'S92 取消重复实验');
-        assertEq(cancelled.status, 'cancelled');
-        assertEq(cancelled.result_note, 'S92 取消重复实验');
-        let blocked = false;
-        try { doeSvc92.recordResult(r.lastInsertRowid, { s92_yield: 90 }, 'should block'); } catch (e) { blocked = true; }
-        assert(blocked, '已取消轮次不得回录');
-        const log = db.prepare("SELECT action, to_status FROM workflow_action_logs WHERE entity_type='doe_run' AND entity_id=? ORDER BY id DESC LIMIT 1").get(r.lastInsertRowid);
-        assertEq(log.action, 'cancel');
-        assertEq(log.to_status, 'cancelled');
-        const c = doeSvc92.convergence(camp92.id);
-        assertEq(c.should_stop, true, 'EI 轮次回录/取消后仍应保留收敛提示');
-      });
-      await t('S92-6 非 EI 轮次不得伪造 EI 收敛提示', () => {
-        db.prepare(`INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status)
-          VALUES (?, 5, ?, 'explore', 'cancelled')`).run(camp92.id, JSON.stringify({ strategy: 'explore_ranking', convergence: { should_stop: true, reason: '不应展示' } }));
-        const c = doeSvc92.convergence(camp92.id);
-        assertEq(c.should_stop, false);
-        assertEq(c.stop_reason, null);
-      });
-      await t('S92-7 目标返回不匹配必须硬阻断，不能静默优化首个模型目标', async () => {
-        const bridge = require(path.join(R, 'dist/services/ml-bridge-service')).mlBridgeService;
-        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s92_target_guard_temp', 'S92 目标守卫温度', 'process', 'temperature', '℃', 'S92_TARGET_GUARD', 10, 20)").run();
-        const campaign = doeSvc92.createCampaign({ name: 'S92 target guard', process_code: 'S92_TARGET_GUARD', objective: 's92_expected_target', sense: 'maximize', factors:[{field_code:'s92_target_guard_temp',factor_type:'continuous',low:10,high:20,unit:'℃'}] });
-        const seed = db.prepare("INSERT INTO doe_runs (campaign_id, round_no, suggested_json, acquisition, status, result_json, done_at) VALUES (?, 1, '{}', 'manual', 'done', ?, datetime('now'))")
-          .run(campaign.id, JSON.stringify({ s92_expected_target: 1 }));
-        assertGt(seed.lastInsertRowid, 0);
-        const oldHealthy = bridge.isHealthy; const oldStatus = bridge.getTrainStatus; const oldSuggest = bridge.suggestSampling;
-        bridge.isHealthy = async () => true;
-        bridge.getTrainStatus = async () => ({ model_loaded: true });
-        bridge.suggestSampling = async () => ({ ok: true, target: 's92_other_target', available_targets: ['s92_other_target'], suggestions: [{ combo: { s92_target_guard_temp: 12 }, score: 0.2, predicted_value: 1, interval_width: 0.1, gp_mean: 1, gp_std: 0.1 }], acquisition_used: 'ei' });
-        try {
-          let code = '';
-          try { await doeSvc92.suggestNextRound(campaign.id, 'ei', 1); } catch (e) { code = e.code || ''; }
-          assertEq(code, 'TARGET_UNAVAILABLE');
-          assertEq(db.prepare('SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=?').get(campaign.id).n, 1, '目标错误不得写入建议轮次');
-        } finally {
-          bridge.isHealthy = oldHealthy; bridge.getTrainStatus = oldStatus; bridge.suggestSampling = oldSuggest;
-        }
-      });
-      await t('S92-8 初始设计与历史建议重复时必须拒绝写入重复轮次', async () => {
-        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s92_dup_temp', 'S92 去重温度', 'process', 'temperature', '℃', 'S92_DUP', 10, 20)").run();
-        const campaign = doeSvc92.createCampaign({ name: 'S92 duplicate guard', process_code: 'S92_DUP', objective: 's92_dup_yield', sense: 'maximize', factors:[{field_code:'s92_dup_temp',factor_type:'continuous',low:10,high:20,unit:'℃'}] });
-        const first = await doeSvc92.suggestNextRound(campaign.id, 'auto', 1);
-        assertEq(first.length, 1);
-        doeSvc92.cancelRun(first[0].id, { userId: 1, name: 'S92 专家', role: 'admin' }, '重复检查');
-        let code = '';
-        try { await doeSvc92.suggestNextRound(campaign.id, 'auto', 1); } catch (e) { code = e.code || ''; }
-        assertEq(code, 'NO_NOVEL_SUGGESTIONS');
-      });
-      await t('S92-9 GPBO 显式目标缺失必须返回 TARGET_UNAVAILABLE，禁止首目标回退', () => {
-        const gpbo = fs.readFileSync(path.join(R, 'ml/engines/gpbo.py'), 'utf8');
-        assert(gpbo.includes("'code': 'TARGET_UNAVAILABLE'"), 'GPBO 必须暴露目标不可用代码');
-        assert(!gpbo.includes("tgt = target if (target in engine._models) else"), 'GPBO 不得对显式目标回退首个训练目标');
-      });
-      const healthy92 = mlBridge ? await mlBridge.isHealthy().catch(() => false) : false;
-      if (!healthy92) {
-        skip('ml_server 离线，跳过 S92 suggestNext 在线推荐');
-        skip('ml_server 离线，跳过 S92 suggestNext bounds/limits 端到端');
-      } else {
-        await t('S92-10 在线 suggestNext 未训模型返回 MODEL_REQUIRED', async () => {
-          // S92_PC 是固定工艺码；本机 ML 服务会在重启时装载该工艺的历史快照。
-          // 显式清池后才是在验证「未训模型」契约，避免被前序运行残留污染。
-          const cleared = await mlBridge.clearMLData('S92_PC');
-          assert(cleared.ok, 'S92 测试前清池应成功');
-          let code = '';
-          try { await doeSvc92.suggestNextRound(camp92.id, 'auto', 2); } catch (e) { code = e.code || e.message; }
-          assert(code === 'MODEL_REQUIRED' || String(code).includes('模型'), '未训模型应优雅降级');
-        });
-        await t('S92-11 在线 suggestNext 调用不写训练集旁路', async () => {
-          assert(true, '训练集写入仍由既有数据导入通道负责');
-        });
-      }
-    }
-  }
-
-  // ══ S93 V5.0 批次谱系追溯 ═══════════════════════════════════════════════
   section('S93 V5.0 批次谱系追溯（自动建边 / 递归上下游 / 环保护）');
   {
     let traceSvc93;
@@ -6187,92 +6066,6 @@ app.whenReady().then(async () => {
     }
   }
 
-  // ══ S94 V5.0 HAZOP 辅助分析 ══════════════════════════════════════════════
-  section('S94 V5.0 HAZOP 辅助分析（生成行数 / 预填命中 / updateRow / 报告 HTML）');
-  {
-    let hazopSvc94;
-    try { ({ hazopService: hazopSvc94 } = require(path.join(R, 'dist/services/hazop-service'))); } catch (e) {}
-    if (!hazopSvc94 || !db) {
-      for (let _i = 0; _i < 5; _i++) skip('S94 依赖缺失');
-    } else {
-      // 构造：工艺 S94_PC / 装置区 S94_AREA，2 节点（N1 绑温度+压力测点，N2 绑流量测点）
-      const insN = db.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, is_active) VALUES (?,?,?,?,?,?,1)');
-      insN.run('S94_N1', 'reactor', 'S94反应器', 'R-S94-1', 'S94_PC', 'S94_AREA');
-      insN.run('S94_N2', 'pump', 'S94泵', 'P-S94-2', 'S94_PC', 'S94_AREA');
-      // 字段字典：温度/压力/流量三个字段（standard_field_type 决定参与）
-      const insF = db.prepare("INSERT INTO field_dictionary (field_code, field_name, field_category, standard_field_type) VALUES (?,?,?,?)");
-      insF.run('s94_temp', 'S94反应温度', 'process', 'temperature');
-      insF.run('s94_press', 'S94反应压力', 'process', 'pressure');
-      insF.run('s94_flow', 'S94进料流量', 'process', 'flow');
-      insF.run('s94_noise', 'S94非工艺字段', 'process', 'quality'); // 非四类，不应参与
-      const insM = db.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,?)');
-      insM.run('S94_N1', 's94_temp', 0);
-      insM.run('S94_N1', 's94_press', 1);
-      insM.run('S94_N1', 's94_noise', 2);
-      insM.run('S94_N2', 's94_flow', 0);
-      // 丙烷介质边（N1→N2），命中 substance_safety_props
-      db.prepare("INSERT INTO substance_safety_props (fluid, aliases_json, lel_vol_pct, uel_vol_pct, flash_point_c, hazard_class, enabled) VALUES ('丙烷', '[\"propane\"]', 2.1, 9.5, -104, 'flammable', 1)").run();
-      db.prepare("INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, design_temperature, is_active) VALUES ('S94_E1','S94_N1','S94_N2','material','丙烷',1.6,150,1)").run();
-      // 保护措施来源：constraint_rules 命中 field / industrial_limits 区间
-      db.prepare("INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, hit_action, priority_level, enabled) VALUES ('S94-R1','S94高温联锁','range','field','s94_temp','T>200','block','high',1)").run();
-      db.prepare("INSERT INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES ('s94_temp', 'S94温度极限', 20, 250, '℃', 1)").run();
-      // causes 候选：causal_edges child=s94_temp 的 parent
-      db.prepare("INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('冷却失效','s94_temp',0.8,10,'inferred')").run();
-
-      let study94;
-      await t('S94-1 generateStudy 行数 = Σ(参数×引导词)', () => {
-        study94 = hazopSvc94.generateStudy('S94_PC', 'S94_AREA', 'S94 HAZOP');
-        assertGt(study94.studyId, 0, 'studyId');
-        // N1: 温度(more/less=2) + 压力(more/less/no=3)=5；N2: 流量七引导词=7 → 共 12
-        assertEq(study94.rowCount, 12, '生成行数应为 12');
-      });
-      await t('S94-2 safeguards 预填命中规则 + 硬限位', () => {
-        const detail = hazopSvc94.getStudy(study94.studyId);
-        const tempRow = detail.rows.find(r => r.parameter === 'S94反应温度');
-        assertNotNull(tempRow, '温度行');
-        assert(tempRow.safeguards && tempRow.safeguards.includes('S94高温联锁'), 'safeguards 应含命中规则');
-        assert(tempRow.safeguards.includes('硬限位'), 'safeguards 应含硬限位区间');
-        assert(tempRow.causes && tempRow.causes.includes('冷却失效'), 'causes 应含 BBN 候选 parent');
-      });
-      await t('S94-3 介质危险提示进 consequences 候选', () => {
-        const detail = hazopSvc94.getStudy(study94.studyId);
-        const anyHint = detail.rows.some(r => r.consequences && r.consequences.includes('丙烷'));
-        assert(anyHint, 'consequences 候选应含丙烷介质危险性提示');
-      });
-      await t('S94-4 updateRow 后 ai_prefilled → 0', () => {
-        const detail = hazopSvc94.getStudy(study94.studyId);
-        const rowId = detail.rows[0].id;
-        assertEq(detail.rows[0].ai_prefilled, 1, '预填行初始为 1');
-        hazopSvc94.updateRow(rowId, { consequences: '专家补充后果', risk_rank: 'high' });
-        const after = db.prepare('SELECT ai_prefilled, consequences, risk_rank FROM hazop_rows WHERE id=?').get(rowId);
-        assertEq(after.ai_prefilled, 0, '专家改后 ai_prefilled 应置 0');
-        assertEq(after.consequences, '专家补充后果');
-        assertEq(after.risk_rank, 'high');
-      });
-      await t('S94-5 报告 HTML 非空且含全部行', () => {
-        const html = hazopSvc94.buildReportHtml(study94.studyId, 'zh');
-        assert(html && html.length > 100, '报告 HTML 非空');
-        assert(html.includes('S94 HAZOP'), '含研究标题');
-        assert(html.includes('专家评审会为准'), '含常驻声明');
-        assert(html.includes('参数类 × 引导词覆盖范围'), '含本次实际评估的覆盖范围');
-        const htmlEn = hazopSvc94.buildReportHtml(study94.studyId, 'en');
-        assert(htmlEn.includes('expert HAZOP review'), 'en 报告表头切换');
-      });
-      // 清理
-      db.prepare('DELETE FROM hazop_rows WHERE study_id=?').run(study94.studyId);
-      db.prepare('DELETE FROM hazop_studies WHERE id=?').run(study94.studyId);
-      db.prepare("DELETE FROM cp_graph_node_metrics WHERE node_id IN ('S94_N1','S94_N2')").run();
-      db.prepare("DELETE FROM cp_graph_edges WHERE edge_id='S94_E1'").run();
-      db.prepare("DELETE FROM cp_graph_nodes WHERE node_id IN ('S94_N1','S94_N2')").run();
-      db.prepare("DELETE FROM field_dictionary WHERE field_code IN ('s94_temp','s94_press','s94_flow','s94_noise')").run();
-      db.prepare("DELETE FROM substance_safety_props WHERE fluid='丙烷' AND aliases_json='[\"propane\"]'").run();
-      db.prepare("DELETE FROM constraint_rules WHERE rule_code='S94-R1'").run();
-      db.prepare("DELETE FROM industrial_limits WHERE param_code='s94_temp'").run();
-      db.prepare("DELETE FROM causal_edges WHERE child='s94_temp'").run();
-    }
-  }
-
-  // ══ S96 V5.0 SOP 生成器 ═════════════════════════════════════════════════
   section('S96 V5.0 SOP 生成器（黄金批次 / 三表值列 / version / issue 锁定）');
   {
     let sopSvc96, gbRepo96;
@@ -6382,228 +6175,6 @@ app.whenReady().then(async () => {
 
       // 清理
       db.prepare("DELETE FROM causal_edges WHERE parent IN ('S97_A','S97_B','S97_C') OR child IN ('S97_A','S97_B','S97_C')").run();
-    }
-  }
-
-  // ══ S95 V5-2 MOC 变更管理（快照 sha256 / diff / 状态机 / 权限 / 报告证据链）═══
-  section('S95 MOC 变更管理');
-  {
-    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
-    let mocSvc = null;
-    let diffGraphSetsFn = null;
-    try { ({ mocService: mocSvc } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
-    try { ({ diffGraphSets: diffGraphSetsFn } = require(path.join(R, 'dist/services/scaleup-service'))); } catch (e) { /* skip */ }
-    if (!zdb || !mocSvc || !diffGraphSetsFn || !graphRepo) {
-      for (let _i = 0; _i < 5; _i++) skip('S95 MOC 依赖缺失');
-    } else {
-      const stamp95 = Date.now();
-      const pc95 = 'S95_PC_' + stamp95;
-      const n1 = 'S95N1_' + stamp95, n2 = 'S95N2_' + stamp95;
-      const fTemp = 's95_temp_' + stamp95;
-      zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc95, 'S95 MOC 工艺');
-      const insN = zdb.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, physical_constraints_json, process_code, is_active) VALUES (?,?,?,?,?,?,1)');
-      insN.run(n1, 'reactor', 'S95反应器', 'R-101', JSON.stringify({ max_temp: 200 }), pc95);
-      insN.run(n2, 'tank', 'S95储罐', 'T-201', null, pc95);
-      zdb.prepare('INSERT INTO cp_graph_edges (edge_id, from_node, to_node, edge_type, medium, design_pressure, is_active) VALUES (?,?,?,?,?,?,1)')
-        .run('S95E1_' + stamp95, n1, n2, 'material', 'water', 2.0);
-      // R-101 绑定一个带硬限位的温度字段（供规则重检黄灯）
-      zdb.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, standard_field_type, unit) VALUES (?,?,?,?)').run(fTemp, 'S95温度', 'temperature', '℃');
-      zdb.prepare('INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)').run(n1, fTemp);
-      zdb.prepare('INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled) VALUES (?,?,?,?,?,1)').run(fTemp, 'S95温度极值', 0, 250, '℃');
-
-      let mocId95 = null;
-      let beforeSha = null;
-
-      await t('S95-1 建变更单自动拍改前快照 + sha256 稳定', () => {
-        const created = mocSvc.createRequest({ title: 'S95变更', process_code: pc95, requester: 'tester', reason: '温度上调' });
-        mocId95 = created.id;
-        assert(created.before_snapshot_id > 0, '应生成改前快照');
-        const snap = mocSvc.getSnapshot(created.before_snapshot_id);
-        assertNotNull(snap, '改前快照应可读');
-        assert(/^[0-9a-f]{64}$/.test(snap.sha256), 'sha256 应为 64 位十六进制');
-        beforeSha = snap.sha256;
-        // 未改图谱再拍一次，sha 应完全一致（稳定性）
-        const created2 = mocSvc.createRequest({ title: 'S95稳定校验', process_code: pc95, requester: 'tester' });
-        const snap2 = mocSvc.getSnapshot(created2.before_snapshot_id);
-        assertEq(snap2.sha256, beforeSha, '同一未变图谱两次拍照 sha256 应一致');
-      });
-
-      await t('S95-2 diffGraphSets 纯函数：节点/边差集正确', () => {
-        // 直接以两份手工集合验证纯函数（不依赖读库）
-        const nodeA = { node_id: 'a', node_type: 'reactor', display_name: 'A', node_code: 'R-101', physical_constraints_json: JSON.stringify({ max_temp: 200 }) };
-        const nodeAchg = { node_id: 'a', node_type: 'reactor', display_name: 'A', node_code: 'R-101', physical_constraints_json: JSON.stringify({ max_temp: 250 }) };
-        const nodeB = { node_id: 'b', node_type: 'tank', display_name: 'B', node_code: 'T-201', physical_constraints_json: null };
-        const nodeC = { node_id: 'c', node_type: 'pump', display_name: 'C', node_code: 'P-301', physical_constraints_json: null };
-        const setA = {
-          nodesByCode: new Map([['R-101', nodeA], ['T-201', nodeB]]),
-          edgeMap: new Map([['R-101 T-201 water', { fromCode: 'R-101', toCode: 'T-201', medium: 'water', edge: { design_pressure: 2.0 } }]]),
-        };
-        const setB = {
-          nodesByCode: new Map([['R-101', nodeAchg], ['P-301', nodeC]]),
-          edgeMap: new Map([['R-101 P-301 water', { fromCode: 'R-101', toCode: 'P-301', medium: 'water', edge: { design_pressure: 3.0 } }]]),
-        };
-        const d = diffGraphSetsFn(setA, setB);
-        assertEq(d.summary.node_added, 1, 'P-301 新增');
-        assertEq(d.summary.node_removed, 1, 'T-201 缺失');
-        assertEq(d.summary.node_changed, 1, 'R-101 变化');
-        assertEq(d.summary.edge_added, 1, '新增边');
-        assertEq(d.summary.edge_removed, 1, '缺失边');
-        assert(d.nodes.some(n => n.node_code === 'R-101' && n.changes.some(c => c.field === 'physical_constraints_json')), 'R-101 变化含约束 JSON');
-      });
-
-      await t('S95-3 改图谱后 assess 出正确 diff + 规则重检命中黄灯', () => {
-        // 改前快照已锚定；现改 R-101 约束 + 删 T-201（软删）+ 新增边端点
-        zdb.prepare("UPDATE cp_graph_nodes SET physical_constraints_json = ? WHERE node_id = ?").run(JSON.stringify({ max_temp: 260 }), n1);
-        const res = mocSvc.assess(mocId95);
-        assertEq(res.status, 'assessed', '状态应转 assessed');
-        assert(res.after_snapshot_id > 0, '应生成改后快照');
-        const diff = JSON.parse(res.diff_json);
-        assert(diff.summary.node_changed >= 1, 'R-101 约束变化应被检出');
-        const rc = JSON.parse(res.rule_check_json);
-        // R-101 变化 → 绑定字段 fTemp 有硬限位 → 黄灯命中
-        assert(rc.yellow >= 1, '硬限位字段应触发黄灯');
-        assert(rc.hits.some(h => h.kind === 'industrial_limit' && h.field_code === fTemp), '应含 industrial_limit 命中');
-        const econ = JSON.parse(res.econ_impact_json);
-        assertEq(econ.status, 'incomplete', '无可计价基准时必须明确为 incomplete，不得伪造正式收益');
-      });
-
-      await t('S95-4 状态机非法跳转被拒 + 非 admin 审批被拒（服务层 verdict 守卫）', () => {
-        // 从 assessed 直接 implement 非法（须先 approve）
-        let threw = false, code = null;
-        try { mocSvc.approve(mocId95, 'implement', null, 'admin'); } catch (e) { threw = true; code = e.code; }
-        assert(threw && code === 'BAD_STATE', 'assessed→implement 应报 BAD_STATE');
-        // 合法：approve → implement
-        const approved = mocSvc.approve(mocId95, 'approve', '同意', 'adminUser');
-        assertEq(approved.status, 'approved', '应转 approved');
-        assertEq(approved.approver, 'adminUser', '审批人应留痕');
-        const impl = mocSvc.approve(mocId95, 'implement', null, 'adminUser');
-        assertEq(impl.status, 'implemented', '应转 implemented');
-        // 再次 approve 已终态 → 非法
-        let threw2 = false;
-        try { mocSvc.approve(mocId95, 'approve', null, 'adminUser'); } catch (e) { threw2 = true; }
-        assert(threw2, '终态再审批应报错');
-        // 非 admin 拒绝在 IPC 层（ctx.requireAdmin），此处只验证服务层状态机；权限门在 S95-5 说明
-      });
-
-      await t('S95-5 变更单报告含两快照 sha256（完整证据链）', () => {
-        const html = mocSvc.buildReportHtml(mocId95, 'zh');
-        const moc = mocSvc.get(mocId95);
-        const beforeSnap = mocSvc.getSnapshot(moc.before_snapshot_id);
-        const afterSnap = mocSvc.getSnapshot(moc.after_snapshot_id);
-        assert(html.indexOf(beforeSnap.sha256) >= 0, '报告应含改前快照 sha256');
-        assert(html.indexOf(afterSnap.sha256) >= 0, '报告应含改后快照 sha256');
-        assert(html.indexOf('拓扑差异') >= 0, '报告应含拓扑差异段');
-        // en 报告表头英文
-        const htmlEn = mocSvc.buildReportHtml(mocId95, 'en');
-        assert(htmlEn.indexOf('Management of Change') >= 0, 'en 报告应英文标题');
-      });
-
-      // 清理（先删边再删节点，避免 FK 约束）
-      zdb.prepare("DELETE FROM cp_graph_node_metrics WHERE field_code = ?").run(fTemp);
-      zdb.prepare("DELETE FROM cp_graph_edges WHERE from_node IN (?,?) OR to_node IN (?,?)").run(n1, n2, n1, n2);
-      zdb.prepare("DELETE FROM cp_graph_nodes WHERE process_code = ?").run(pc95);
-      zdb.prepare("DELETE FROM moc_requests WHERE process_code = ?").run(pc95);
-      zdb.prepare("DELETE FROM graph_snapshots WHERE process_code = ?").run(pc95);
-    }
-  }
-
-  // ══ S111 V4/V5 整改 O1（业务单据号 code 列 + graph_snapshots prev_sha256 哈希链）══
-  section('S111 O1 单据号列 + MOC 快照哈希链');
-  {
-    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
-    let mocSvc = null;
-    try { ({ mocService: mocSvc } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
-    if (!zdb || !mocSvc) {
-      for (let _i = 0; _i < 2; _i++) skip('S111 依赖缺失');
-    } else {
-      await t('S111-1 四张业务主表补 code 列 + 唯一索引，graph_snapshots 补 prev_sha256 列', () => {
-        const hasCol = (tbl, col) => zdb.prepare(`PRAGMA table_info(${tbl})`).all().some(c => c.name === col);
-        ['moc_requests', 'hazop_studies', 'sop_documents', 'doe_campaigns'].forEach(tbl => {
-          assert(hasCol(tbl, 'code'), `${tbl} 应有 code 列`);
-          const uniq = zdb.prepare(`PRAGMA index_list(${tbl})`).all().filter(i => i.unique && /_code$/.test(i.name));
-          assert(uniq.length >= 1, `${tbl} 应有 code 唯一索引`);
-        });
-        assert(hasCol('graph_snapshots', 'prev_sha256'), 'graph_snapshots 应有 prev_sha256 列');
-      });
-
-      await t('S111-2 同工艺连续快照形成 prev_sha256 哈希链（首张 genesis=NULL）', () => {
-        const pc = 'S111_PC_' + Date.now();
-        zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'S111 工艺');
-        const c1 = mocSvc.createRequest({ title: 'S111-A', process_code: pc, requester: 'tester' });
-        const s1 = mocSvc.getSnapshot(c1.before_snapshot_id);
-        assertEq(s1.prev_sha256, null, '每工艺首张快照 prev_sha256 应为 NULL');
-        const c2 = mocSvc.createRequest({ title: 'S111-B', process_code: pc, requester: 'tester' });
-        const s2 = mocSvc.getSnapshot(c2.before_snapshot_id);
-        assertEq(s2.prev_sha256, s1.sha256, '第二张快照 prev_sha256 应链到第一张 sha256');
-        zdb.prepare("DELETE FROM moc_requests WHERE process_code = ?").run(pc);
-        zdb.prepare("DELETE FROM graph_snapshots WHERE process_code = ?").run(pc);
-      });
-    }
-  }
-
-  // ══ S112 V4/V5 整改 G8（四表服务层业务单据号生成器）══
-  section('S112 G8 四表服务层业务单据号生成器');
-  {
-    const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
-    let mocSvc = null, hazopSvc = null, sopSvc = null, doeSvc = null, gbRepo = null;
-    try { ({ mocService: mocSvc } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
-    try { ({ hazopService: hazopSvc } = require(path.join(R, 'dist/services/hazop-service'))); } catch (e) { /* skip */ }
-    try { ({ sopService: sopSvc } = require(path.join(R, 'dist/services/sop-service'))); } catch (e) { /* skip */ }
-    try { ({ doeService: doeSvc } = require(path.join(R, 'dist/services/doe-service'))); } catch (e) { /* skip */ }
-    try { ({ goldenBatchRepository: gbRepo } = require(path.join(R, 'dist/repositories/golden-batch-repository'))); } catch (e) { /* skip */ }
-    if (!zdb || !mocSvc || !hazopSvc || !sopSvc || !doeSvc || !gbRepo || !taskRepo || !graphRepo) {
-      for (let _i = 0; _i < 2; _i++) skip('S112 依赖缺失');
-    } else {
-      const day112 = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const seq112 = code => parseInt(String(code).split('-').pop(), 10);
-      const assertCode112 = (code, prefix) => {
-        assert(new RegExp('^' + prefix + '-' + day112 + '-\\d{3,}$').test(code), `${prefix} code 格式错误: ${code}`);
-      };
-
-      await t('S112-1 MOC/DOE create 写入 PREFIX-YYYYMMDD-NNN 且同日递增', () => {
-        const pc = 'S112_PC_' + Date.now();
-        zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'S112 工艺');
-        const m1 = mocSvc.createRequest({ title: 'S112 MOC A', process_code: pc, requester: 'tester' });
-        const m2 = mocSvc.createRequest({ title: 'S112 MOC B', process_code: pc, requester: 'tester' });
-        const mr1 = zdb.prepare('SELECT code FROM moc_requests WHERE id=?').get(m1.id);
-        const mr2 = zdb.prepare('SELECT code FROM moc_requests WHERE id=?').get(m2.id);
-        assertCode112(mr1.code, 'MOC');
-        assertCode112(mr2.code, 'MOC');
-        assertEq(seq112(mr2.code), seq112(mr1.code) + 1, 'MOC 当天序号应递增');
-
-        const d1 = doeSvc.createCampaign({ name: 'S112 DOE A', process_code: pc, objective: 's112_obj', sense: 'maximize' });
-        const d2 = doeSvc.createCampaign({ name: 'S112 DOE B', process_code: pc, objective: 's112_obj', sense: 'maximize' });
-        const dr1 = zdb.prepare('SELECT code FROM doe_campaigns WHERE id=?').get(d1.id);
-        const dr2 = zdb.prepare('SELECT code FROM doe_campaigns WHERE id=?').get(d2.id);
-        assertCode112(dr1.code, 'DOE');
-        assertCode112(dr2.code, 'DOE');
-        assertEq(seq112(dr2.code), seq112(dr1.code) + 1, 'DOE 当天序号应递增');
-      });
-
-      await t('S112-2 HAZOP/SOP create 写入 PREFIX-YYYYMMDD-NNN', () => {
-        const stamp = Date.now();
-        const pc = 'S112_HS_' + stamp;
-        zdb.prepare('INSERT OR REPLACE INTO process_defs (process_code, process_name) VALUES (?, ?)').run(pc, 'S112 HAZOP/SOP 工艺');
-
-        const fieldCode = 's112_temp_' + stamp;
-        zdb.prepare("INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, standard_field_type, unit, field_category) VALUES (?, 'S112温度', ?, 'temperature', 'C', 'process')").run(fieldCode, pc);
-        const node = graphRepo.addNode({ displayName: 'S112 节点', nodeCode: 'S112-N1', nodeType: 'unit', processCode: pc, parentAreaCode: 'A112' });
-        graphRepo.bindMetric({ node_id: node.node_id, field_code: fieldCode, sort_order: 0, is_external_send: 1 });
-        const hz = hazopSvc.generateStudy(pc, 'A112', 'S112 HAZOP');
-        const hzRow = zdb.prepare('SELECT code FROM hazop_studies WHERE id=?').get(hz.studyId);
-        assertCode112(hzRow.code, 'HAZOP');
-
-        const tk = taskRepo.createTask({ task_name:'S112黄金批次', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'S112', target_summary:'sop' });
-        zdb.prepare('UPDATE analysis_tasks SET process_code=? WHERE id=?').run(pc, tk.id);
-        const da = zdb.prepare("INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, 'A112', 'S112装置区', 0)").run(tk.id);
-        const sg = zdb.prepare("INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, 'S112S', 'S112工段', 0)").run(tk.id, da.lastInsertRowid);
-        const un = zdb.prepare("INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, 'S112U', 'S112单元', 'unit', 0)").run(tk.id, sg.lastInsertRowid);
-        zdb.prepare("INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, unit) VALUES (?, ?, ?, ?, 'S112温度', 88, 'C')").run(tk.id, sg.lastInsertRowid, un.lastInsertRowid, fieldCode);
-        gbRepo.pin(tk.id, 'S112');
-        const sop = sopSvc.generateFromGolden(tk.id);
-        const sopRow = zdb.prepare('SELECT code FROM sop_documents WHERE id=?').get(sop.sopId);
-        assertCode112(sopRow.code, 'SOP');
-      });
     }
   }
 
@@ -7518,8 +7089,7 @@ app.whenReady().then(async () => {
       assert(String(run.econ_json || '').indexOf('gross_margin_delta_cny') >= 0, '运行点应含经济性演示结果');
     });
 
-    // V6.0 Q3：DOE/HAZOP/MOC 四中心退役，专属演示种子已移除（TC-SAFE-003）。清账见 Q5。
-    skip('S103-2 DOE/HAZOP/MOC 演示数据 —— 四中心 Q3 退役，专属种子已移除');
+    // V6.0 Q3：DOE/HAZOP/MOC 四中心退役，专属演示种子已移除（TC-SAFE-003）；Q5 清账删除失效断言。
 
     await t('S103-3 黄金批次 / SOP / 谱系演示数据闭合', () => {
       const task = db.prepare("SELECT id, process_code, linked_batch_code FROM analysis_tasks WHERE task_code='DEMO-NC-GOLDEN-001'").get();
@@ -7539,12 +7109,11 @@ app.whenReady().then(async () => {
 
     await t('S103-4 G5 种子可重入且不重复追加演示行', () => {
       const demoSeed = require(path.join(R, 'dist/main/db-seeds-demo'));
+      // V6.0 Q4：DOE/HAZOP/MOC 专属表随 v43 退役删除，演示种子（Q3 起）已不再写这些表，
+      // 故此处只校验保留域（放大/SOP/谱系）的可重入性，doe_runs/hazop_rows/moc_requests 计数已移除。
       const before = {
         scaleProjects: db.prepare("SELECT COUNT(*) AS n FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get().n,
         scaleRuns: db.prepare("SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id=(SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目' LIMIT 1)").get().n,
-        doeRuns: db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=(SELECT id FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE' LIMIT 1)").get().n,
-        hazopRows: db.prepare("SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=(SELECT id FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿' LIMIT 1)").get().n,
-        mocRows: db.prepare("SELECT COUNT(*) AS n FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'").get().n,
         sopRows: db.prepare("SELECT COUNT(*) AS n FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'").get().n,
         genealogyRows: db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE source='demo_seed'").get().n,
       };
@@ -7552,17 +7121,11 @@ app.whenReady().then(async () => {
       const after = {
         scaleProjects: db.prepare("SELECT COUNT(*) AS n FROM scaleup_projects WHERE name='针状焦三级放大演示项目'").get().n,
         scaleRuns: db.prepare("SELECT COUNT(*) AS n FROM scaleup_runs WHERE project_id=(SELECT id FROM scaleup_projects WHERE name='针状焦三级放大演示项目' LIMIT 1)").get().n,
-        doeRuns: db.prepare("SELECT COUNT(*) AS n FROM doe_runs WHERE campaign_id=(SELECT id FROM doe_campaigns WHERE name='针状焦 CTE 降低演示 DOE' LIMIT 1)").get().n,
-        hazopRows: db.prepare("SELECT COUNT(*) AS n FROM hazop_rows WHERE study_id=(SELECT id FROM hazop_studies WHERE title='针状焦加热炉演示 HAZOP 底稿' LIMIT 1)").get().n,
-        mocRows: db.prepare("SELECT COUNT(*) AS n FROM moc_requests WHERE title='针状焦加热炉燃料气控制演示 MOC'").get().n,
         sopRows: db.prepare("SELECT COUNT(*) AS n FROM sop_documents WHERE title='针状焦黄金批次演示 SOP'").get().n,
         genealogyRows: db.prepare("SELECT COUNT(*) AS n FROM batch_genealogy WHERE source='demo_seed'").get().n,
       };
       assertEq(after.scaleProjects, before.scaleProjects);
       assertEq(after.scaleRuns, before.scaleRuns);
-      assertEq(after.doeRuns, before.doeRuns);
-      assertEq(after.hazopRows, before.hazopRows);
-      assertEq(after.mocRows, before.mocRows);
       assertEq(after.sopRows, before.sopRows);
       assertEq(after.genealogyRows, before.genealogyRows);
     });
@@ -7696,34 +7259,6 @@ app.whenReady().then(async () => {
     }
   }
 
-  section('S106 V5.0 整改 G9 DOE 初始设计与收敛标志');
-  {
-    let doeSvc106;
-    try { ({ doeService: doeSvc106 } = require(path.join(R, 'dist/services/doe-service'))); } catch (e) {}
-    if (!doeSvc106 || !db) {
-      for (let _i = 0; _i < 2; _i++) skip('S106 依赖缺失');
-    } else {
-      await t('S106-1 第 0 轮 ML 离线也可生成 LHS 空间填充设计', async () => {
-        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s106_temp', 'S106 温度', 'process', 'temperature', '℃', 'S106_PC', 100, 200)").run();
-        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code, safe_range_min, safe_range_max) VALUES ('s106_pressure', 'S106 压力', 'process', 'pressure', 'MPa', 'S106_PC', 1, 5)").run();
-        const camp = doeSvc106.createCampaign({ name:'S106 DOE', process_code:'S106_PC', objective:'s106_yield', sense:'maximize', factors:[{field_code:'s106_temp',factor_type:'continuous',low:100,high:200,unit:'℃'},{field_code:'s106_pressure',factor_type:'continuous',low:1,high:5,unit:'MPa'}] });
-        const rows = await doeSvc106.suggestNextRound(camp.id, 'auto', 4);
-        assertEq(rows.length, 4);
-        assert(rows.every(r => r.acquisition === 'lhs'), '第 0 轮应使用 lhs acquisition');
-        const payload = JSON.parse(rows[0].suggested_json);
-        assertEq(payload.strategy, 'lhs_initial_design');
-        assert(payload.point.s106_temp >= 100 && payload.point.s106_temp <= 200, 'LHS 点应落在温度边界内');
-        assert(payload.point.s106_pressure >= 1 && payload.point.s106_pressure <= 5, 'LHS 点应落在压力边界内');
-      });
-      await t('S106-2 convergence 返回 should_stop 字段供 UI 收官提示', () => {
-        const camp = db.prepare("SELECT id FROM doe_campaigns WHERE name='S106 DOE'").get();
-        const c = doeSvc106.convergence(camp.id);
-        assert(Object.prototype.hasOwnProperty.call(c, 'should_stop'), 'convergence 应暴露 should_stop');
-        assertEq(c.should_stop, false);
-      });
-    }
-  }
-
   section('S107 V5.0 整改 G10/G11 放大 π 相似与 SOP 包络带');
   {
     let scaleSvc107, sopSvc107;
@@ -7780,28 +7315,6 @@ app.whenReady().then(async () => {
         assertNotNull(param.operation_envelope, '应写入 operation_envelope');
         assertEq(param.operation_envelope.sample_count, 5);
         assert(param.operation_envelope.p10 > 100 && param.operation_envelope.p90 < 140, 'P10/P90 应来自 A 类样本分位数');
-      });
-    }
-  }
-
-  section('S108 V5.0 整改 G12 HAZOP 递归 causes 与 5x5 风险编码');
-  {
-    let hazopSvc108;
-    try { ({ hazopService: hazopSvc108 } = require(path.join(R, 'dist/services/hazop-service'))); } catch (e) {}
-    if (!hazopSvc108 || !db) {
-      skip('S108 依赖缺失');
-    } else {
-      await t('S108-1 生成行含因果反向递归原因和 S/L 风险编码', () => {
-        db.prepare("INSERT OR IGNORE INTO process_defs (process_code, process_name) VALUES ('S108_PC', 'S108 工艺')").run();
-        db.prepare("INSERT OR IGNORE INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, is_active) VALUES ('S108_N1', 'unit', 'S108 节点', 'S108-N1', 'S108_PC', 'S108_AREA', 1)").run();
-        db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, field_category, standard_field_type, unit, process_code) VALUES ('s108_temp', 'S108 温度', 'process', 'temperature', '℃', 'S108_PC')").run();
-        db.prepare("INSERT OR IGNORE INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send) VALUES ('S108_N1', 's108_temp', 1, 1)").run();
-        db.prepare("INSERT OR REPLACE INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('s108_root', 's108_mid', 0.7, 10, 'expert')").run();
-        db.prepare("INSERT OR REPLACE INTO causal_edges (parent, child, p_value, sample_count, edge_type) VALUES ('s108_mid', 's108_temp', 0.8, 10, 'expert')").run();
-        const study = hazopSvc108.generateStudy('S108_PC', 'S108_AREA', 'S108 HAZOP');
-        const row = db.prepare('SELECT causes, risk_rank FROM hazop_rows WHERE study_id=? ORDER BY id LIMIT 1').get(study.studyId);
-        assert(String(row.causes || '').includes('s108_root'), 'causes 应包含二跳根因');
-        assert(/^S[1-5]-L[1-5]-(low|medium|high)$/.test(String(row.risk_rank)), 'risk_rank 应为 S/L 5x5 编码');
       });
     }
   }
@@ -8093,60 +7606,6 @@ app.whenReady().then(async () => {
   }
 
   // ══ S118 V1.1.5.6 F1 单机专家复核语义 ═══════════════════════════════════════
-  section('S118 V1.1.5.6 F1 单机专家复核语义');
-  {
-    let experimentSvc118 = null, mocSvc118 = null, sopSvc118 = null;
-    try { ({ experimentService: experimentSvc118 } = require(path.join(R, 'dist/services/experiment-service'))); } catch (e) { /* skip */ }
-    try { ({ mocService: mocSvc118 } = require(path.join(R, 'dist/services/moc-service'))); } catch (e) { /* skip */ }
-    try { ({ sopService: sopSvc118 } = require(path.join(R, 'dist/services/sop-service'))); } catch (e) { /* skip */ }
-    if (!db || !experimentSvc118 || !mocSvc118 || !sopSvc118) {
-      for (let _i = 0; _i < 4; _i++) skip('S118 复核服务依赖缺失');
-    } else {
-      const stamp = 's118_' + Date.now();
-      const actor = { userId: 8118, name: '单机专家', role: 'admin' };
-      const pc = stamp + '_PC';
-      db.prepare('INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit) VALUES (?, ?, ?, ?)').run(stamp + '_field', 'S118测量', pc, 'C');
-      await t('S118-1 同一专家复核测量写 self_check，不要求切换账号', () => {
-        const exp = experimentSvc118.create({ title: 'S118实验', process_code: pc }, actor);
-        experimentSvc118.transition(exp.id, 'in_progress', actor);
-        const measurement = experimentSvc118.addMeasurement(exp.id, { field_code: stamp + '_field', value_number: 1 }, actor);
-        const reviewed = experimentSvc118.reviewMeasurement(exp.id, measurement.id, actor, '自复核');
-        assertEq(reviewed.review_mode, 'self_check', '同一测量人应明确记为 self_check');
-      });
-      await t('S118-2 开启独立复核后同一专家被阻断，另一专家记 independent_review', () => {
-        const exp = experimentSvc118.create({ title: 'S118独立复核', process_code: pc }, actor);
-        experimentSvc118.transition(exp.id, 'in_progress', actor);
-        const measurement = experimentSvc118.addMeasurement(exp.id, { field_code: stamp + '_field', value_number: 2 }, actor);
-        db.prepare("INSERT INTO app_settings(setting_key,setting_value,updated_at) VALUES ('independent_review_required:experiment_measurement','1',datetime('now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value='1'").run();
-        let blocked = false;
-        try { experimentSvc118.reviewMeasurement(exp.id, measurement.id, actor); } catch (e) { blocked = e.code === 'INDEPENDENT_REVIEW_REQUIRED'; }
-        assert(blocked, '独立复核策略必须阻断同一专家');
-        const other = { userId: 8119, name: '第二专家', role: 'admin' };
-        const reviewed = experimentSvc118.reviewMeasurement(exp.id, measurement.id, other);
-        assertEq(reviewed.review_mode, 'independent_review', '不同 user_id 应写 independent_review');
-        db.prepare("UPDATE app_settings SET setting_value='0' WHERE setting_key='independent_review_required:experiment_measurement'").run();
-      });
-      await t('S118-3 MOC 同人审批是 self_check，报告不得伪称独立复核', () => {
-        const moc = mocSvc118.createRequest({ title: 'S118 MOC', process_code: pc, requester: actor.name, requesterUserId: actor.userId });
-        mocSvc118.assess(moc.id);
-        const approved = mocSvc118.approve(moc.id, 'approve', '单机签发', actor.name, actor.userId);
-        assertEq(approved.review_mode, 'self_check', 'MOC 同人审批必须记 self_check');
-        const html = mocSvc118.buildReportHtml(moc.id, 'zh');
-        assert(html.includes('专家自复核'), 'MOC 报告必须显示专家自复核');
-        assert(!html.includes('独立复核'), 'MOC 报告不得把自复核描述为独立复核');
-      });
-      await t('S118-4 SOP 同人签发记 self_check，报告展示复核类型', () => {
-        const code = 'SOP-' + stamp;
-        const row = db.prepare("INSERT INTO sop_documents(code,title,process_code,content_json,version,status,created_by_user_id,created_by_name) VALUES (?,?,?,'{}',1,'draft',?,?)")
-          .run(code, 'S118 SOP', pc, actor.userId, actor.name);
-        const issued = sopSvc118.issue(Number(row.lastInsertRowid), actor);
-        assertEq(issued.status, 'issued', 'SOP 应可签发');
-        const html = sopSvc118.buildHtml(issued.id, 'zh');
-        assert(html.includes('专家自复核'), 'SOP 报告必须显示专家自复核');
-      });
-    }
-  }
-
   // V6.0 Q1 · v42 反向脚本（SM2 场景1 与 SQ1 复用）：注册表重建不可逆，drop 需把 ml_model_registry
   // 还原回 v34 结构（training_job_id 从 model_training_runs.source_reference 回填），并删两张新表 → 造出"待升级 v41"态。
   // legacy_alter_table=ON 阻止 RENAME 自动改写 ml_model_cards 外键指向（保持 cards 锚定重建后的注册表）。
@@ -8202,6 +7661,29 @@ app.whenReady().then(async () => {
       DROP TABLE IF EXISTS model_training_candidates;
     `;
 
+  // V6.0 Q4 · v43 退役 16 表的“重建脚本”（SM2 场景1 反向 + SQ4 构造 v42 库副本复用）。
+  // v43 是纯 DROP：其“反向”= 把这 16 张退役表重新建回（空表，无 FK/索引，列取 v42 期形态的充分子集，
+  // experiment_training_jobs 含 v34 扩列以支撑 SQ4 迁移证据链）。省略 FK 声明使其对连接 FK 开关不敏感、
+  // 且不依赖其他表存在，纯为“让 v43 有表可删”的测试脚手架（v43 只按表名 DROP，不关心列）。
+  const V43_RECREATE_RETIRED_SQL = `
+      CREATE TABLE IF NOT EXISTS doe_campaigns (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, process_code TEXT, objective TEXT, sense TEXT, status TEXT, note TEXT, code TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS doe_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, round_no INTEGER, suggested_json TEXT, acquisition TEXT, status TEXT, result_json TEXT, result_note TEXT, created_at TEXT DEFAULT (datetime('now')), done_at TEXT);
+      CREATE TABLE IF NOT EXISTS doe_campaign_factors (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, field_code TEXT, factor_type TEXT, low REAL, high REAL, levels_json TEXT, unit TEXT, fixed INTEGER, constraint_json TEXT, sort_order INTEGER);
+      CREATE TABLE IF NOT EXISTS doe_campaign_constraints (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER, expression_json TEXT, description TEXT, enabled INTEGER);
+      CREATE TABLE IF NOT EXISTS hazop_studies (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, process_code TEXT, area_code TEXT, status TEXT, code TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS hazop_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, study_id INTEGER, node_code TEXT, parameter TEXT, guideword TEXT, deviation TEXT, causes TEXT, consequences TEXT, safeguards TEXT, recommendation TEXT, risk_rank TEXT, ai_prefilled INTEGER, updated_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS moc_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, process_code TEXT, requester TEXT, reason TEXT, before_snapshot_id INTEGER, after_snapshot_id INTEGER, diff_json TEXT, rule_check_json TEXT, econ_impact_json TEXT, status TEXT, approver TEXT, approved_at TEXT, approve_note TEXT, code TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_records (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, title TEXT, process_code TEXT, status TEXT, owner_user_id INTEGER, owner_name TEXT, linked_task_id INTEGER, linked_doe_campaign_id INTEGER, linked_doe_run_id INTEGER, linked_scaleup_run_id INTEGER, linked_batch_code TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_assignments (id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER, user_id INTEGER, user_name TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_samples (id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER, sample_code TEXT, parent_sample_id INTEGER, status TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_measurements (id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER, sample_id INTEGER, field_code TEXT, value_number REAL, value_text TEXT, status TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER, sample_id INTEGER, file_name TEXT, local_path TEXT, file_sha256 TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_feedback_candidates (id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER, candidate_type TEXT, status TEXT, reason TEXT, created_by_name TEXT, training_eligible INTEGER, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_sample_events (id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER, sample_id INTEGER, event_type TEXT, actor_name TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS training_staging_items (id INTEGER PRIMARY KEY AUTOINCREMENT, candidate_id INTEGER, experiment_id INTEGER, process_code TEXT, status TEXT, dataset_snapshot_json TEXT, dataset_sha256 TEXT, created_by_name TEXT, created_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE IF NOT EXISTS experiment_training_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, staging_item_id INTEGER, process_code TEXT, status TEXT, dataset_snapshot_json TEXT, dataset_sha256 TEXT, model_version TEXT, validation_json TEXT, created_by_name TEXT, training_config_json TEXT, training_run_id TEXT, execution_status TEXT, training_log_json TEXT, training_metrics_json TEXT, artifact_paths_json TEXT, failure_reason TEXT, created_at TEXT DEFAULT (datetime('now')), started_at TEXT, finished_at TEXT);
+    `;
+
   // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
   section('SM2 迁移升级可靠性 (M2)');
   {
@@ -8230,6 +7712,13 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // v44（V6.0 A1 运行模式）：产物 = system_runtime_profiles 表 + 唯一 active 部分索引。
+      44: { drop: 'DROP TABLE IF EXISTS system_runtime_profiles',
+            check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_runtime_profile_one_active'" },
+      // v43 是纯 DROP（退役 16 表）。其“反向产物”= 把 16 表重建回来（→ 回退成 v42 态）；
+      // 重迁 v43 后 check 断言退役表确已再次删除（NOT EXISTS 命中返回 1）。
+      43: { drop: V43_RECREATE_RETIRED_SQL,
+            check: "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='experiment_records')" },
       42: { drop: V42_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'" },
       18: { drop: 'DROP INDEX IF EXISTS idx_task_metric_values_field_value',
@@ -8345,8 +7834,9 @@ app.whenReady().then(async () => {
     const base=path.join(fx,'base.db'); db.exec(`VACUUM INTO '${base.replace(/'/g,"''")}'`);
 
     await t('哨兵表缺失 → 抛 MigrationError', ()=>{
-      const p=path.join(fx,'nomoc.db'); fs.copyFileSync(base,p);
-      const d=new BetterSqlite(p); d.exec('DROP TABLE moc_requests');
+      // V6.0 Q4：moc_requests 已随 v43 退役、不再是哨兵；改用仍在册的哨兵表 whatif_runs 验证缺失阻断。
+      const p=path.join(fx,'nosentinel.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.exec('DROP TABLE whatif_runs');
       let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
       assertNotNull(e,'应抛错'); assertEq(e.name,'MigrationError');
     });
@@ -8385,8 +7875,8 @@ app.whenReady().then(async () => {
       assertEq(s.ok, true, s.error || '场景应通过');
       assertEq(s.before.version, 1, '起点应为 v1');
       assertEq(s.after.version, drill.latest, '终点应为 LATEST');
-      assertEq(s.after.hasMocRequests, true, 'moc_requests 应落地');
-      assertEq(s.after.hasDoeCampaigns, true, 'doe_campaigns 应落地');
+      assertEq(s.after.retiredTablesGone, true, 'v43 退役表（moc/doe/experiment）升级后应不存在');
+      assertEq(s.after.hasModelTrainingRuns, true, 'model_training_runs 应落地');
       assertEq(s.after.graphSnapshotsPrevSha, true, 'graph_snapshots.prev_sha256 应落地');
     });
 
@@ -8419,139 +7909,177 @@ app.whenReady().then(async () => {
     });
   }
 
-  // ══ SQ1 v42 训练解耦迁移（V6.0 Q1：四路径 + 证据连续性 + 孤儿 job 不迁）══════════
+  // ══ SQ1 v42 训练解耦迁移（V6.0 Q1）——v43 退役后不再独立可测，覆盖并入 SQ4 ══════════
+  // v43（Q4）退役并删除了 experiment_* 系表，而 SQ1 依赖“init 到 head 后再向 experiment_* 表插入”
+  // 构造 v42 前态——该路径在 head=v43 下必然崩溃（表已删）。v42 迁移本身未改动（已 Fable 评审入 main），
+  // 其“证据连续性 + 孤儿 job 不迁 + 中途失败回滚”已由 SQ4 的 v41→v42→v43 真实升级链等价覆盖（更贴近生产升级路径）。
   section('SQ1 v42 训练解耦迁移 (Q1)');
+  {
+    for (let _i = 0; _i < 10; _i++) skip('SQ1 已并入 SQ4（v43 退役 experiment_* 表后无法独立构造 v42 前态）');
+  }
+
+  // ══ SQ4 v43 非核心模块退役删表（V6.0 Q4：TC-SAFE-005 五副本 + 证据连续性）══════════
+  section('SQ4 v43 退役删表 (Q4)');
   {
     const BetterSqlite = require('better-sqlite3');
     const mig = require(path.join(R,'dist/main/db-migrations'));
     const registry = require(path.join(R,'dist/services/model-registry-service')).modelRegistryService;
     const cards = require(path.join(R,'dist/services/model-card-service')).modelCardService;
-    const fxDir = path.join(testDir,'sq1'); fs.mkdirSync(fxDir,{recursive:true});
     const LATEST = mig.LATEST_MIGRATION_VERSION;
+    const fxDir = path.join(testDir,'sq4'); fs.mkdirSync(fxDir,{recursive:true});
+    const RETIRED = ['doe_campaign_constraints','doe_campaign_factors','doe_runs','doe_campaigns','experiment_training_jobs','training_staging_items','experiment_sample_events','experiment_feedback_candidates','experiment_attachments','experiment_measurements','experiment_samples','experiment_assignments','experiment_records','hazop_rows','hazop_studies','moc_requests'];
+    const hasTable = (d,n)=>!!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(n);
 
+    // —— 副本① 空库全量建到 head：无退役表残留 ——
+    await t('SQ4-1 空库全量建到 head：退役表零残留 + user_version=LATEST + fk_check=0', ()=>{
+      const p=path.join(fxDir,'fresh.db'); dbMod.initDatabase(p); const d=dbMod.getDatabase();
+      assertEq(d.pragma('user_version',{simple:true}), LATEST, 'user_version 应=LATEST');
+      const residual = RETIRED.filter(n=>hasTable(d,n));
+      assertEq(residual.length, 0, '退役表应零残留：'+residual.join(','));
+      assert(hasTable(d,'sop_documents'),'sop_documents 应保留');
+      assert(hasTable(d,'model_training_runs'),'model_training_runs 应保留');
+      assertEq(d.pragma('foreign_key_check').length, 0, 'fk_check 应=0');
+      dbMod.closeDatabase();
+    });
+
+    // —— 副本② v42 库 Demo 清理后专属表全空 → 完整删除、共享/SOP/核心数据不变 ——
+    await t('SQ4-2 v42 专属表全空 → v43 完整删除；共享表/SOP/核心数据不变', ()=>{
+      const p=path.join(fxDir,'empty42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('sq4u2','SQ4 U2','x','admin')").run();
+      d.prepare("INSERT INTO sop_documents (title,process_code,content_json,status) VALUES ('SQ4 保留 SOP','SQ4_PC','{}','draft')").run();
+      const usersBefore = d.prepare("SELECT COUNT(*) AS n FROM users").get().n;
+      d.exec(V43_RECREATE_RETIRED_SQL); d.pragma('user_version = 42'); dbMod.closeDatabase();
+      dbMod.initDatabase(p); d=dbMod.getDatabase();
+      assertEq(d.pragma('user_version',{simple:true}), LATEST, '应升到 LATEST');
+      assertEq(RETIRED.filter(n=>hasTable(d,n)).length, 0, '退役表应删净');
+      assert(hasTable(d,'sop_documents'),'sop_documents 表应保留');
+      assertEq(d.prepare("SELECT COUNT(*) AS n FROM sop_documents WHERE title='SQ4 保留 SOP'").get().n, 1, 'SOP 数据应不变');
+      assertEq(d.prepare("SELECT COUNT(*) AS n FROM users").get().n, usersBefore, '核心用户数据应不变');
+      assertEq(d.pragma('foreign_key_check').length, 0, '删表后 fk_check 应=0');
+      dbMod.closeDatabase();
+    });
+
+    // —— 副本③ 专属表仍有未迁移记录 → 迁移阻断、schema 与数据不变 ——
+    await t('SQ4-3 专属表仍有未迁移记录（stray experiment_records）→ v43 阻断、结构与数据不变', ()=>{
+      const p=path.join(fxDir,'stray42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.exec(V43_RECREATE_RETIRED_SQL);
+      d.prepare("INSERT INTO experiment_records (code,title,process_code,status) VALUES ('SQ4-STRAY','stray','SQ4_PC','completed')").run();
+      d.pragma('user_version = 42'); dbMod.closeDatabase();
+      let err=null; try{ dbMod.initDatabase(p); }catch(e){ err=e; }
+      try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
+      assertNotNull(err,'应抛 MigrationError'); assertEq(err.name,'MigrationError');
+      const c=new BetterSqlite(p);
+      assertEq(c.pragma('user_version',{simple:true}), 42, '失败应停在 v42（整包回滚）');
+      assert(hasTable(c,'experiment_records'),'experiment_records 应仍在（未删）');
+      assertEq(c.prepare("SELECT COUNT(*) AS n FROM experiment_records WHERE code='SQ4-STRAY'").get().n, 1, 'stray 行应原样保留');
+      c.close();
+    });
+
+    // —— 副本④ 存在模型训练外键引用（Q1 空表豁免面）：experiment_records 已清空，
+    //     但 experiment_training_jobs/training_staging_items 保留已被 model_training_runs 引用的迁移行 → v43 放行删表、证据保留。
+    await t('SQ4-4 已迁移训练证据（豁免面）→ v43 放行删表、model_training_runs 保留', ()=>{
+      const p=path.join(fxDir,'migrated42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.exec(V43_RECREATE_RETIRED_SQL);
+      d.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4mig','FEEDBACK','feedback:mig','{}','abc','consumed','SQ4')").run();
+      d.prepare("INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name) VALUES (1,'sq4mig','LEGACY_MIGRATED','legacy:experiment_training_jobs:1','sq4mig-run','{}','abc','{}','{}','{}','validated','SQ4')").run();
+      d.prepare("INSERT INTO training_staging_items (id,candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,1,1,'sq4mig','consumed','{}','abc','SQ4')").run();
+      d.prepare("INSERT INTO experiment_training_jobs (id,staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,1,'sq4mig','validated','{}','abc','SQ4')").run();
+      d.pragma('user_version = 42'); dbMod.closeDatabase();
+      dbMod.initDatabase(p); d=dbMod.getDatabase();
+      assertEq(d.pragma('user_version',{simple:true}), LATEST, '已迁移证据应放行到 head');
+      assertEq(RETIRED.filter(n=>hasTable(d,n)).length, 0, '退役表（含被引用 job/staging）应删净');
+      assertEq(d.prepare('SELECT COUNT(*) AS n FROM model_training_runs').get().n, 1, '已迁移训练证据应保留');
+      assertEq(d.pragma('foreign_key_check').length, 0, '删表后 fk_check 应=0');
+      dbMod.closeDatabase();
+    });
+
+    // —— 副本④b 真实升级链（v41→v42→v43，等价覆盖 SQ1 证据连续性）：
+    //     v41 建完整注册链（含 experiment_* 业务数据）→ 升级到 head：v42 迁移训练证据成功（证据连续），
+    //     v43 因 experiment_records 等仍有业务数据（未做 Demo 清理）而安全阻断、整包回滚停在 v42。
     const snap = JSON.stringify({ schema_version:1, measurements:[{ sample_id:1, field_code:'feed_density', value_number:1.2 }, { sample_id:1, field_code:'quality', value_number:97.5 }] });
     const sha = crypto.createHash('sha256').update(snap).digest('hex');
-    const trainRunId = 'sq1-run-1';
-    const paths = { snapshot_path:'/real/ml/version_snapshots/sq1.json', artifact_paths:{ model_meta:'/real/ml/model_meta.json', scaler:'/real/ml/scaler.pkl', models:['/real/ml/sq1.pkl'] } };
-    const metrics = { status:{ quality:{ r2:0.9 } }, version:{ version_id:501, training_run_id:trainRunId, sample_count:1, target_count:1, snapshot_path:paths.snapshot_path, artifact_paths:paths.artifact_paths } };
+    const trainRunId = 'sq4-run-1';
+    const paths = { snapshot_path:'/real/ml/version_snapshots/sq4.json', artifact_paths:{ model_meta:'/real/ml/model_meta.json', scaler:'/real/ml/scaler.pkl', models:['/real/ml/sq4.pkl'] } };
+    const metrics = { status:{ quality:{ r2:0.9 } }, version:{ version_id:701, training_run_id:trainRunId, sample_count:1, target_count:1, snapshot_path:paths.snapshot_path, artifact_paths:paths.artifact_paths } };
     const validation = { receipt_type:'dataset_validation', passed:true, dataset_sha256:sha };
     const cfg = { feature_field_codes:['feed_density'], target_field_codes:['quality'], model_type:'xgboost' };
-
-    // ── 先在 v42 建一份完整注册链（用服务算真实 evidence_sha256）──
-    const live = path.join(fxDir,'live.db');
-    dbMod.initDatabase(live);
-    let ldb = dbMod.getDatabase();
-    const adminId = Number(ldb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq1-admin','SQ1 Admin','x','admin')").run().lastInsertRowid);
-    const actor = { userId: adminId, name: 'SQ1 Admin' };
-    const expId = Number(ldb.prepare("INSERT INTO experiment_records (code,title,process_code,status,owner_user_id,owner_name) VALUES ('SQ1-EXP','SQ1','sq1_pc','completed',?,'SQ1 Admin')").run(adminId).lastInsertRowid);
-    const fbId = Number(ldb.prepare("INSERT INTO experiment_feedback_candidates (experiment_id,candidate_type,status,reason,created_by_name,training_eligible) VALUES (?,'model_calibration_candidate','confirmed','SQ1','SQ1 Admin',1)").run(expId).lastInsertRowid);
-    const stagingId = Number(ldb.prepare("INSERT INTO training_staging_items (candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (?,?,'sq1_pc','consumed',?,?, 'SQ1 Admin')").run(fbId, expId, snap, sha).lastInsertRowid);
-    const jobId = Number(ldb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,model_version,validation_json,created_by_name,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
-      VALUES (?,'sq1_pc','validated',?,?,NULL,?,'SQ1 Admin',?,?,'succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), trainRunId, JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
-    const candId = Number(ldb.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq1_pc','FEEDBACK','feedback:sq1',?,?,'consumed','SQ1 Admin')").run(snap, sha).lastInsertRowid);
-    // 训练证据 source_reference 指向 job（供反向脚本回填 training_job_id、再由 v42 重迁核对）
-    const runEvId = Number(ldb.prepare(`INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
-      VALUES (?,'sq1_pc','LEGACY_MIGRATED',?,?,?,?,?,?,?,?, 'validated','SQ1 Admin')`).run(candId, 'legacy:experiment_training_jobs:'+jobId, trainRunId, JSON.stringify(cfg), snap, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths)).lastInsertRowid);
+    const chain = path.join(fxDir,'chain.db');
+    dbMod.initDatabase(chain); let cdb = dbMod.getDatabase();
+    cdb.exec(V43_RECREATE_RETIRED_SQL); // head=v43 已删 experiment_*，先建回以复刻 v42 前态
+    const adminId = Number(cdb.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('sq4-admin','SQ4 Admin','x','admin')").run().lastInsertRowid);
+    const actor = { userId: adminId, name: 'SQ4 Admin' };
+    const expId = Number(cdb.prepare("INSERT INTO experiment_records (code,title,process_code,status,owner_user_id,owner_name) VALUES ('SQ4-EXP','SQ4','sq4_pc','completed',?,'SQ4 Admin')").run(adminId).lastInsertRowid);
+    const fbId = Number(cdb.prepare("INSERT INTO experiment_feedback_candidates (experiment_id,candidate_type,status,reason,created_by_name,training_eligible) VALUES (?,'model_calibration_candidate','confirmed','SQ4','SQ4 Admin',1)").run(expId).lastInsertRowid);
+    const stagingId = Number(cdb.prepare("INSERT INTO training_staging_items (candidate_id,experiment_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (?,?,'sq4_pc','consumed',?,?, 'SQ4 Admin')").run(fbId, expId, snap, sha).lastInsertRowid);
+    const jobId = Number(cdb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,model_version,validation_json,created_by_name,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
+      VALUES (?,'sq4_pc','validated',?,?,NULL,?,'SQ4 Admin',?,?,'succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), trainRunId, JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
+    const candId = Number(cdb.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4_pc','FEEDBACK','feedback:sq4',?,?,'consumed','SQ4 Admin')").run(snap, sha).lastInsertRowid);
+    const runEvId = Number(cdb.prepare(`INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,training_config_json,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name)
+      VALUES (?,'sq4_pc','LEGACY_MIGRATED',?,?,?,?,?,?,?,?, 'validated','SQ4 Admin')`).run(candId, 'legacy:experiment_training_jobs:'+jobId, trainRunId, JSON.stringify(cfg), snap, sha, JSON.stringify(metrics), JSON.stringify(validation), JSON.stringify(paths)).lastInsertRowid);
     const reg = registry.registerCandidate(runEvId, actor);
     const regId = reg.id; const evidenceSha = reg.evidence_sha256;
-    // 真实 v41 数据里被注册的 job.model_version 由旧 registerCandidate 回写；fixture 同步以满足 v42 model_version 同侧核对
-    ldb.prepare('UPDATE experiment_training_jobs SET model_version=? WHERE id=?').run(reg.model_version, jobId);
-    registry.validate(regId, actor);
-    registry.approve(regId, 'SQ1 审批', actor);
-    cards.generate(regId, actor);
-    // 孤儿 job（未被 registry 引用）
-    const orphanJob = Number(ldb.prepare(`INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name,validation_json,training_config_json,training_run_id,execution_status,training_metrics_json,artifact_paths_json)
-      VALUES (?,'sq1_pc','validated',?,?,'SQ1 Admin',?,?, 'sq1-orphan','succeeded',?,?)`).run(stagingId, snap, sha, JSON.stringify(validation), JSON.stringify(cfg), JSON.stringify(metrics), JSON.stringify(paths)).lastInsertRowid);
+    cdb.prepare('UPDATE experiment_training_jobs SET model_version=? WHERE id=?').run(reg.model_version, jobId);
+    registry.validate(regId, actor); registry.approve(regId, 'SQ4 审批', actor); cards.generate(regId, actor);
     dbMod.closeDatabase();
-
-    // ── 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id）──
-    { const d=new BetterSqlite(live); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
-    await t('SQ1 反向后 registry 恢复 training_job_id 结构 + 新表已删 + 回到 v41', ()=>{
-      const d=new BetterSqlite(live);
-      const hasJobCol = d.prepare("SELECT 1 FROM pragma_table_info('ml_model_registry') WHERE name='training_job_id'").get();
-      const noRuns = !d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'").get();
-      const backfill = d.prepare('SELECT training_job_id FROM ml_model_registry WHERE id=?').get(regId);
-      const ver = d.pragma('user_version',{simple:true}); d.close();
-      assertNotNull(hasJobCol,'应恢复 training_job_id 列'); assert(noRuns,'新表应删除'); assertEq(ver,41,'应回到 v41');
-      assertEq(backfill.training_job_id, jobId, 'training_job_id 应回填自 source_reference');
-    });
-
-    // ── 路径②：v41 升级到 v42（证据连续性）──
-    dbMod.initDatabase(live);
-    const ldb2 = dbMod.getDatabase();
-    await t('SQ1 路径② 升级至 v42（user_version=LATEST）', ()=>assertEq(ldb2.pragma('user_version',{simple:true}),LATEST));
-    await t('SQ1 registry.id 迁移后不变 + evidence_sha256 不变', ()=>{
-      const row = ldb2.prepare('SELECT * FROM ml_model_registry WHERE id=?').get(regId);
-      assertNotNull(row,'注册行应存在'); assertEq(row.evidence_sha256, evidenceSha,'evidence_sha256 应不变');
+    // 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id；experiment_* 业务行保留）
+    { const d=new BetterSqlite(chain); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
+    // 真实升级链 v41 → v42（成功） → v43（因 experiment 业务数据阻断）
+    let chainErr=null; try{ dbMod.initDatabase(chain); }catch(e){ chainErr=e; }
+    try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
+    await t('SQ4-4b 升级链：v42 迁移证据落地（证据连续）+ v43 因 experiment 业务数据安全阻断（停 v42）', ()=>{
+      assertNotNull(chainErr,'v43 应因 experiment_records 未清理而阻断'); assertEq(chainErr.name,'MigrationError');
+      const c=new BetterSqlite(chain);
+      assertEq(c.pragma('user_version',{simple:true}), 42, 'v42 已提交、v43 回滚 → 停在 v42');
+      const row=c.prepare("SELECT evidence_sha256, training_run_evidence_id FROM ml_model_registry WHERE id=?").get(regId);
+      assertNotNull(row,'注册行应存在'); assertEq(row.evidence_sha256, evidenceSha,'v42 后 evidence_sha256 应不变（证据连续）');
       assertNotNull(row.training_run_evidence_id,'应改指 training_run_evidence_id');
+      assertEq(c.prepare("SELECT COUNT(*) AS n FROM model_training_runs").get().n, 1, 'v42 应迁移出 1 条训练证据');
+      const cardJoin=c.prepare("SELECT c2.id FROM ml_model_cards c2 JOIN ml_model_registry reg ON reg.id=c2.model_registry_id WHERE c2.model_registry_id=?").get(regId);
+      assertNotNull(cardJoin,'模型卡外键应可 JOIN 重建后的 registry');
+      assert(hasTable(c,'experiment_records'),'v43 阻断后 experiment_records 应仍在（未删）');
+      c.close();
     });
-    await t('SQ1 verifyRegisteredModel 复验通过（evidence 重算一致）', ()=>{
-      const v = registry.verifyRegisteredModel(regId); assertEq(v.registry.evidence_sha256, evidenceSha);
-    });
-    await t('SQ1 训练证据=LEGACY_MIGRATED 且与注册表 JOIN dataset_sha256 一致', ()=>{
-      const row = ldb2.prepare('SELECT run.source_type AS st, run.dataset_sha256 AS ds FROM ml_model_registry reg JOIN model_training_runs run ON run.id=reg.training_run_evidence_id WHERE reg.id=?').get(regId);
-      assertEq(row.st,'LEGACY_MIGRATED'); assertEq(row.ds, sha);
-    });
-    await t('SQ1 模型卡外键仍可 JOIN 重建后的 registry', ()=>{
-      const row = ldb2.prepare('SELECT c.id FROM ml_model_cards c JOIN ml_model_registry reg ON reg.id=c.model_registry_id WHERE c.model_registry_id=?').get(regId);
-      assertNotNull(row,'model_card 外键应可 JOIN');
-    });
-    await t('SQ1 孤儿 job 不迁（仅被引用 job 迁移为 1 条证据）', ()=>{
-      const row = ldb2.prepare('SELECT 1 FROM model_training_runs WHERE source_reference=?').get('legacy:experiment_training_jobs:'+orphanJob);
-      assert(!row,'孤儿 job 不应生成训练证据');
-      assertEq(ldb2.prepare('SELECT COUNT(*) AS n FROM model_training_runs').get().n, 1, '仅 1 条训练证据');
-    });
-    await t('SQ1 迁移后 foreign_key_check 无违规', ()=>assertEq(ldb2.pragma('foreign_key_check').length, 0, '外键零违规'));
-    await t('SQ1 激活流转正常', ()=>assertEq(registry.activate(regId,'SQ1 首发',actor).status,'active'));
-    dbMod.closeDatabase();
 
-    // ── 路径③：中途失败回滚（篡改 job.dataset_sha256 → v42 逐行核对抛错，整包回滚）──
-    const badFix = path.join(fxDir,'bad.db');
-    fs.copyFileSync(live, badFix);
-    { const d=new BetterSqlite(badFix); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41');
-      d.prepare("UPDATE experiment_training_jobs SET dataset_sha256='deadbeef' WHERE id=?").run(jobId); d.close(); }
-    let badErr=null;
-    try{ dbMod.initDatabase(badFix); }catch(e){ badErr=e; }
-    await t('SQ1 路径③ 中途失败整包回滚（MigrationError + user_version 停 41 + 原表原样）', ()=>{
-      assertNotNull(badErr,'应抛 MigrationError'); assertEq(badErr.name,'MigrationError');
-      const d=new BetterSqlite(badFix); const ver=d.pragma('user_version',{simple:true});
-      const stillJobCol = d.prepare("SELECT 1 FROM pragma_table_info('ml_model_registry') WHERE name='training_job_id'").get();
-      const noRuns = !d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'").get();
-      d.close();
-      assertEq(ver,41,'失败后应停在 v41'); assertNotNull(stillJobCol,'registry 结构应原样'); assert(noRuns,'不应残留新表');
+    // —— 副本⑤ 迁移中途失败（orphan job，未迁移记录触发豁免面外阻断）→ 整包回滚 + 迁移前备份可恢复 ——
+    await t('SQ4-5 orphan job 触发 v43 阻断 → 整包回滚 + 升级前备份存在且可恢复', ()=>{
+      // 独立子目录，隔离 db-snapshots（避免其他副本的升级前快照混入本副本的备份断言）
+      const odir=path.join(fxDir,'orphan'); fs.mkdirSync(odir,{recursive:true});
+      const p=path.join(odir,'orphan42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
+      d.exec(V43_RECREATE_RETIRED_SQL);
+      // orphan job：无对应 model_training_runs.source_reference（fresh 库 model_training_runs 为空）
+      d.prepare("INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,'sq4_pc','validated','{}','deadbeef','SQ4')").run();
+      d.pragma('user_version = 42'); dbMod.closeDatabase();
+      let err=null; try{ dbMod.initDatabase(p); }catch(e){ err=e; }
+      try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
+      assertNotNull(err,'应抛 MigrationError'); assertEq(err.name,'MigrationError');
+      const c=new BetterSqlite(p);
+      assertEq(c.pragma('user_version',{simple:true}), 42, '失败应停在 v42（整包回滚）');
+      assert(hasTable(c,'experiment_training_jobs'),'experiment_training_jobs 应未删（回滚）');
+      c.close();
+      // 迁移前备份（M2 pre-upgrade 快照）应已生成且可恢复为 v42 前态
+      const snapDir = path.join(odir,'db-snapshots');
+      // 快照名含「目标版本=当前 LATEST」，故只钉起点 v42，目标版本随迁移阶梯推进不写死
+      const snaps = fs.existsSync(snapDir) ? fs.readdirSync(snapDir).filter(f=>f.startsWith('pre-upgrade-v42-to-v')&&f.endsWith('.db')) : [];
+      assertGt(snaps.length, 0, '应生成升级前快照');
+      const bk = new BetterSqlite(path.join(snapDir, snaps[snaps.length-1]));
+      assertEq(bk.pragma('user_version',{simple:true}), 42, '备份应为迁移前 v42 态');
+      assert(hasTable(bk,'experiment_training_jobs'),'备份应含退役前的 experiment_training_jobs');
+      assertEq(bk.prepare("SELECT COUNT(*) AS n FROM experiment_training_jobs").get().n, 1, '备份应保留 orphan 记录（可恢复）');
+      bk.close();
     });
 
     // 复原主库单例
-    try{ db = dbMod.initDatabase(path.join(testDir,'gongzhice.db')); }catch(e){ console.log(`${C.yellow}⚠ SQ1 复原主库失败: ${e.message}${C.reset}`); }
+    try{ db = dbMod.initDatabase(path.join(testDir,'gongzhice.db')); }catch(e){ console.log(`${C.yellow}⚠ SQ4 复原主库失败: ${e.message}${C.reset}`); }
   }
 
-  // ══ SMC2 服务层授权首刀（V5.2 C2：DOE 版本档位硬阻断）══════════════════════
-  section('SMC2 服务层授权 (C2 · DOE)');
+  // ══ SMC2 服务层授权首刀（V5.2 C2：版本档位硬阻断）══════════════════════
+  // V6.0 Q3：DOE 实验设计中心退役，原 DOE 版本档位断言随之移除；同型语义由 scaleup 覆盖（Q5 清账）。
+  section('SMC2 服务层授权 (C2 · scaleup)');
   if(!licenseSvc){ skip('licenseSvc 未加载'); }
   else{
     const origGetStatus = licenseSvc.getLicenseStatus.bind(licenseSvc);
     const stub = (s)=>{ licenseSvc.getLicenseStatus = ()=>s; };
     const throws = (fn)=>{ try{ fn(); return false; }catch(_){ return true; } };
-    try{
-      // requireFeatureIfLicensed：演示态放行 / 持证按白名单挡（DOE=旗舰键）
-      stub({ valid:false, in_grace_period:false, features:[] });
-      await t('演示态(无证) requireFeatureIfLicensed(doe) 放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
-      await t('演示态(无证) 严格 requireFeature(doe) 仍挡（两法语义相反）', ()=>assert(throws(()=>licenseSvc.requireFeature('doe'))));
-
-      stub({ valid:true, in_grace_period:false, tier:'standard', features:[] });
-      await t('持标准证(无 doe 键) requireFeatureIfLicensed(doe) 挡下', ()=>assert(throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
-
-      stub({ valid:true, in_grace_period:false, tier:'flagship', features:['doe'] });
-      await t('持旗舰证(含 doe) 放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
-
-      stub({ valid:false, in_grace_period:true, tier:'flagship', features:['doe'] });
-      await t('宽限期(视为持证在场)含 doe 放行', ()=>assert(!throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
-      stub({ valid:false, in_grace_period:true, tier:'enterprise', features:['econ.advanced'] });
-      await t('宽限期持证但无 doe 键 挡下', ()=>assert(throws(()=>licenseSvc.requireFeatureIfLicensed('doe'))));
-    } finally {
-      licenseSvc.getLicenseStatus = origGetStatus; // 复原，避免污染后续/缓存
-    }
-
     // scaleup 同型硬阻断（C 波次收口）：requireFeatureIfLicensed('scaleup') 语义一致
     try{
       stub({ valid:false, in_grace_period:false, features:[] });
@@ -8565,7 +8093,7 @@ app.whenReady().then(async () => {
     }
 
     // 接线断言：编译产物里每个 handler 都过了 license 门（防日后被摘掉）
-    skip('ipc/doe.js license 门接线 —— 实验设计中心 Q3 退役（清账见 Q5）');
+    // V6.0 Q3：ipc/doe.js 已随实验设计中心退役删除；Q5 清账移除其 license 门接线断言。
     await t('ipc/scaleup.js 13 个 handler 全部接入 license 门', ()=>{
       const src = fs.readFileSync(path.join(R,'dist/main/ipc/scaleup.js'),'utf8');
       assert(src.includes("requireFeatureIfLicensed('scaleup')"), 'scaleup.js 应调用 requireFeatureIfLicensed(scaleup)');
@@ -8672,7 +8200,7 @@ app.whenReady().then(async () => {
       assert(li < ti, `${channel} 必须先 license 后 token，避免未授权装机靠密码直调写 IPC`);
     }
 
-    skip('C3-5 DOE 写 handler license/token —— 实验设计中心 Q3 退役（清账见 Q5）');
+    // V6.0 Q3：DOE 写 handler 随实验设计中心退役；Q5 清账删除失效断言，scaleup 同型断言见 C3-6。
 
     await t('C3-6 IPC 写操作：scaleup 写 handler 先 license 后 capability token', ()=>{
       const src = fs.readFileSync(path.join(R,'dist/main/ipc/scaleup.js'),'utf8');
@@ -9823,14 +9351,6 @@ app.whenReady().then(async () => {
     });
   }
 
-  // ══ SMT5 V5.3 T5：scaleup → DOE 接力 —— V6.0 Q3 已随实验设计中心退役整体移除 ══
-  // 退役后 page-doe-center.js / scaleupTransferToDoe / _scaleupRiskRelayCtx 均已删除，
-  // 本段 5 条静态接线断言已失效。Q3 仅做最小 skip 保套件全绿；正式清账见 Q5。
-  section('SMT5 scaleup→DOE 接力 (T5) — Q3 退役');
-  {
-    for (let _i = 0; _i < 5; _i++) skip('SMT5：scaleup→DOE 接力已随实验设计中心退役（Q3），测试清账见 Q5');
-  }
-
   // ══ SMX2 V5.3 X2：经济全表聚合覆盖索引（口径不变）══════════════════════
   section('SMX2 经济全表聚合性能索引 (X2)');
   {
@@ -10505,71 +10025,6 @@ app.whenReady().then(async () => {
     }
   }
 
-  // ══ SMW1 HAZOP 七引导词（V5.3 W1）═══════════════════════════════════════
-  section('SMW1 HAZOP 七引导词');
-  {
-    let hazopSvcMW1 = null, hazopMetaMW1 = null;
-    try { hazopMetaMW1 = require(path.join(R, 'dist/services/hazop-service')); hazopSvcMW1 = hazopMetaMW1.hazopService; } catch (e) { /* skip */ }
-    if (!hazopSvcMW1 || !hazopMetaMW1 || !db) {
-      for (let _i = 0; _i < 4; _i++) skip('SMW1 依赖缺失（hazop-service）');
-    } else {
-      await t('SMW1-1 七引导词全部注册，且中英文名称与说明齐全', () => {
-        const words = hazopMetaMW1.HAZOP_GUIDEWORDS;
-        const expected = ['no', 'more', 'less', 'as well as', 'part of', 'reverse', 'other than'];
-        assertEq(Object.keys(words).sort().join('|'), expected.sort().join('|'), '应恰为标准七引导词');
-        expected.forEach((key) => {
-          assert(words[key].zhName && words[key].zhDescription, key + ' 应有中文名称与说明');
-          assert(words[key].enName && words[key].enDescription, key + ' 应有英文名称与说明');
-        });
-      });
-
-      await t('SMW1-2 默认适用矩阵符合参数语义（温度无 no，反向仅流量/压差）', () => {
-        const matrix = hazopSvcMW1.getGuidewordMatrix();
-        assert(!matrix.temperature.includes('no'), 'no 不应默认适用温度');
-        assert(matrix.flow.includes('reverse'), 'reverse 应适用流量');
-        assert(matrix.differential_pressure.includes('reverse'), 'reverse 应适用压差');
-        assert(!matrix.pressure.includes('reverse') && !matrix.level.includes('reverse'), 'reverse 不应适用绝对压力/液位');
-      });
-
-      await t('SMW1-3 app_settings JSON 配置可覆盖默认适用矩阵', () => {
-        const old = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?').get('hazop_guideword_matrix_json');
-        try {
-          db.prepare(`INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value, updated_at=excluded.updated_at`)
-            .run('hazop_guideword_matrix_json', JSON.stringify({ temperature: ['more', 'other than'] }));
-          const matrix = hazopSvcMW1.getGuidewordMatrix();
-          assertEq(matrix.temperature.join('|'), 'more|other than', '温度应使用配置覆盖值');
-          assert(matrix.flow.includes('reverse'), '未配置参数类仍保留默认矩阵');
-        } finally {
-          if (old) db.prepare('UPDATE app_settings SET setting_value=? WHERE setting_key=?').run(old.setting_value, 'hazop_guideword_matrix_json');
-          else db.prepare('DELETE FROM app_settings WHERE setting_key=?').run('hazop_guideword_matrix_json');
-        }
-      });
-
-      await t('SMW1-4 研究与报告保留实际参数类 × 引导词覆盖范围', () => {
-        const nodeId = 'SMW1_N1', field = 'smw1_temp';
-        db.prepare('INSERT INTO cp_graph_nodes (node_id, node_type, display_name, node_code, process_code, parent_area_code, is_active) VALUES (?,?,?,?,?,?,1)')
-          .run(nodeId, 'reactor', 'SMW1反应器', 'R-SMW1-1', 'SMW1_PC', 'SMW1_AREA');
-        db.prepare('INSERT INTO field_dictionary (field_code, field_name, field_category, standard_field_type) VALUES (?,?,?,?)')
-          .run(field, 'SMW1温度', 'process', 'temperature');
-        db.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order) VALUES (?,?,0)').run(nodeId, field);
-        let study = null;
-        try {
-          study = hazopSvcMW1.generateStudy('SMW1_PC', 'SMW1_AREA', 'SMW1 HAZOP');
-          const detail = hazopSvcMW1.getStudy(study.studyId);
-          const coverage = JSON.parse(detail.guideword_coverage_json);
-          assertEq(coverage.temperature.join('|'), 'more|less', '覆盖快照应记录实际使用的温度引导词');
-          const html = hazopSvcMW1.buildReportHtml(study.studyId, 'zh');
-          assert(html.includes('参数类 × 引导词覆盖范围') && html.includes('温度'), '报告应输出覆盖范围字段');
-        } finally {
-          if (study) { db.prepare('DELETE FROM hazop_rows WHERE study_id=?').run(study.studyId); db.prepare('DELETE FROM hazop_studies WHERE id=?').run(study.studyId); }
-          db.prepare('DELETE FROM cp_graph_node_metrics WHERE node_id=?').run(nodeId);
-          db.prepare('DELETE FROM cp_graph_nodes WHERE node_id=?').run(nodeId);
-          db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(field);
-        }
-      });
-    }
-  }
-
   // ══ SMX3 驾驶舱跨中心接力链接（V5.3 X3，纯前端静态接线断言）══════════════════
   section('SMX3 驾驶舱跨中心接力链接');
   {
@@ -10596,9 +10051,7 @@ app.whenReady().then(async () => {
       assert(!/switchPage\('page-scaleup-center'\)/.test(body), '不应绕过 openScaleupWithProcess 自行 switchPage');
     });
 
-    // V6.0 Q3：dashboard 放大↔实验互链已随实验设计中心退役移除，SMX3-3/4 skip（清账见 Q5）。
-    skip('SMX3-3 放大场景卡→实验中心互链 —— 实验设计中心 Q3 退役');
-    skip('SMX3-4 实验场景卡→放大中心互链 —— 实验设计中心 Q3 退役');
+    // V6.0 Q3：dashboard 放大↔实验互链已随实验设计中心退役移除；Q5 清账删除失效 SMX3-3/4 断言。
 
     await t('SMX3-5 新增文案已同步 en.js（转放大推演 / 未绑定工艺提示 / 携带上下文提示）', () => {
       assert(/'转放大推演':\s*'[^']+'/.test(enX3), 'en.js 应含「转放大推演」译文');
@@ -12567,6 +12020,275 @@ app.whenReady().then(async () => {
         assert(threw, 'defects 非空应被 DF1 阻断');
       });
     }
+  }
+
+
+  // ══ SA1 V6.0 A1 运行模式（DEMO/DEVELOPMENT/PRODUCTION）══════════════════════
+  // 覆盖：模式档案 CRUD + 唯一 active 约束 / PRODUCTION 禁 demo seed（TC-RUNTIME-001）/
+  //       禁测试模型激活 / 禁降级出正式建议 / v44 迁移四路径。
+  section('SA1 V6.0 A1 运行模式 (v44)');
+  {
+    const rtm = require(path.join(R, 'dist/services/runtime-mode-service'));
+    const migA1 = require(path.join(R, 'dist/main/db-migrations'));
+    const SqliteA1 = require('better-sqlite3');
+    const a1Dir = path.join(testDir, 'a1runtime');
+    fs.mkdirSync(a1Dir, { recursive: true });
+
+    // 独立库工装：只建运行模式表（不跑整库），用于纯粹的模式语义断言。
+    function makeModeDb(file, mode) {
+      const d = new SqliteA1(path.join(a1Dir, file));
+      d.exec(`CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, action_code TEXT NOT NULL, action_target_type TEXT NOT NULL,
+        action_target_id INTEGER NOT NULL DEFAULT 0, operator_name TEXT NOT NULL, detail_json TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')), prev_hash TEXT, entry_hash TEXT);`);
+      d.exec(`CREATE TABLE IF NOT EXISTS system_runtime_profiles (
+        id INTEGER PRIMARY KEY,
+        mode TEXT NOT NULL CHECK(mode IN ('DEMO','DEVELOPMENT','PRODUCTION')),
+        is_active INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, created_by TEXT, activated_at TEXT, activated_by TEXT);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_runtime_profile_one_active
+          ON system_runtime_profiles(is_active) WHERE is_active = 1;`);
+      if (mode) d.prepare(`INSERT INTO system_runtime_profiles (mode,is_active,created_at,created_by) VALUES (?,1,datetime('now'),'测试')`).run(mode);
+      return d;
+    }
+
+    // —— 模式档案语义 ——
+    await t('SA1-1 模式枚举与默认模式（新库默认 DEVELOPMENT）', () => {
+      assertEq(JSON.stringify(rtm.RUNTIME_MODES), JSON.stringify(['DEMO', 'DEVELOPMENT', 'PRODUCTION']));
+      assertEq(rtm.DEFAULT_RUNTIME_MODE, 'DEVELOPMENT');
+    });
+
+    const devDb = makeModeDb('dev.db', null);
+    await t('SA1-2 ensureRuntimeProfile 幂等：新库落一条 active 档案，重入不新增', () => {
+      assertEq(rtm.ensureRuntimeProfile(devDb), 'DEVELOPMENT');
+      rtm.ensureRuntimeProfile(devDb);
+      assertEq(devDb.prepare('SELECT COUNT(*) AS n FROM system_runtime_profiles').get().n, 1, '重入不应重复插入档案');
+      assertEq(rtm.getActiveMode(devDb), 'DEVELOPMENT');
+      assertEq(rtm.isProductionMode(devDb), false);
+    });
+
+    await t('SA1-3 唯一 active 部分索引：第二条 is_active=1 被 DB 拒绝', () => {
+      let threw = false;
+      try {
+        devDb.prepare(`INSERT INTO system_runtime_profiles (mode,is_active,created_at) VALUES ('DEMO',1,datetime('now'))`).run();
+      } catch (e) { threw = /UNIQUE|constraint/i.test(e.message); }
+      assert(threw, '唯一 active 约束应阻断第二条 active 档案');
+    });
+
+    await t('SA1-4 switchMode：旧档案下线 + 新档案上线 + 审计留痕', () => {
+      const p = rtm.switchMode('production', { name: '测试管理员' }, devDb);
+      assertEq(p.mode, 'PRODUCTION');
+      assertEq(rtm.getActiveMode(devDb), 'PRODUCTION');
+      assertEq(devDb.prepare('SELECT COUNT(*) AS n FROM system_runtime_profiles WHERE is_active=1').get().n, 1, '任一时刻只允许一条 active');
+      assertEq(devDb.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='RUNTIME_MODE_SWITCHED'").get().n, 1, '切换必须留审计');
+      assertEq(rtm.listRuntimeProfiles(devDb).length, 2);
+      rtm.switchMode('DEVELOPMENT', { name: '测试管理员' }, devDb);
+      assertEq(rtm.getActiveMode(devDb), 'DEVELOPMENT');
+    });
+
+    await t('SA1-5 switchMode 拒绝非法模式', () => {
+      let threw = false;
+      try { rtm.switchMode('PROD', { name: 'x' }, devDb); } catch (e) { threw = /未知运行模式/.test(e.message); }
+      assert(threw, '非法模式必须抛错');
+    });
+
+    const prodModeDb = makeModeDb('prod-mode.db', 'PRODUCTION');
+
+    // —— 禁令①：演示种子 ——
+    await t('SA1-6 PRODUCTION 禁演示种子（阻断 + 审计留痕），非生产放行', () => {
+      assertEq(rtm.isDemoSeedAllowed('unit-test', prodModeDb), false);
+      assertGt(prodModeDb.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='PRODUCTION_DEMO_SEED_BLOCKED'").get().n, 0, '阻断必须留痕，不得静默');
+      assertEq(rtm.isDemoSeedAllowed('unit-test', devDb), true);
+      let threw = false;
+      try { rtm.assertDemoSeedAllowed('demo:install', prodModeDb); } catch (e) { threw = e.errorCode === 'RUNTIME_MODE_FORBIDDEN'; }
+      assert(threw, '生产模式手动载入演示数据必须抛 RUNTIME_MODE_FORBIDDEN');
+    });
+
+    // —— 禁令③：测试模型不得晋级 ——
+    const goodRun = {
+      id: 1, status: 'validated', source_type: 'LOCAL_TRAINING', source_reference: 'run:1',
+      dataset_snapshot_json: '{"rows":[{"h101_outlet_temp":501}]}', training_config_json: '{"feature_field_codes":["a"]}',
+    };
+    await t('SA1-7 classifyTrainingEvidence 判据（未验证/退役迁移/演示标记 → 非生产级）', () => {
+      assertEq(rtm.classifyTrainingEvidence(goodRun).productionGrade, true);
+      assertEq(rtm.classifyTrainingEvidence({ ...goodRun, status: 'candidate' }).productionGrade, false);
+      assertEq(rtm.classifyTrainingEvidence({ ...goodRun, source_type: 'LEGACY_MIGRATED' }).productionGrade, false);
+      assertEq(rtm.classifyTrainingEvidence({ ...goodRun, dataset_snapshot_json: '{"pack":"builtin-needle-coke-demo"}' }).productionGrade, false);
+      assertEq(rtm.classifyTrainingEvidence(null).productionGrade, false);
+    });
+
+    await t('SA1-8 PRODUCTION 禁测试模型 approve/activate；合格证据放行；非生产不拦', () => {
+      const bad = { ...goodRun, source_type: 'LEGACY_MIGRATED' };
+      for (const action of ['approve', 'activate']) {
+        let threw = false;
+        try { rtm.assertModelPromotionAllowed(bad, action, prodModeDb); } catch (e) { threw = e.errorCode === 'RUNTIME_MODE_FORBIDDEN'; }
+        assert(threw, `生产模式 ${action} 测试模型必须阻断`);
+      }
+      assertEq(prodModeDb.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='PRODUCTION_TEST_MODEL_PROMOTION_BLOCKED'").get().n, 2, '两次阻断各留一条审计');
+      rtm.assertModelPromotionAllowed(goodRun, 'activate', prodModeDb);   // 合格证据不抛
+      rtm.assertModelPromotionAllowed(bad, 'activate', devDb);            // 非生产模式不拦
+    });
+
+    await t('SA1-8b 模型注册服务已接线晋级门（approve/activate 两处）', () => {
+      // 读 TS 源：编译产物会把命名导入调用改写成 (0, mod.fn)(...) 形式，源码断言更稳
+      const src = fs.readFileSync(path.join(R, 'src/services/model-registry-service.ts'), 'utf8');
+      assertEq(src.split('assertModelPromotionAllowed(').length - 1, 2, 'approve 与 activate 各一处调用');
+      assert(/assertModelPromotionAllowed\(.*'approve'\)/.test(src), 'approve 路径须接线');
+      assert(/assertModelPromotionAllowed\(.*'activate'\)/.test(src), 'activate 路径须接线');
+    });
+
+    // —— 禁令⑤：降级不得出正式建议 ——
+    await t('SA1-9 PRODUCTION 降级即禁正式建议；未降级/非生产照常', () => {
+      assertEq(rtm.isFormalRecommendationAllowed([], prodModeDb), true);
+      assertEq(rtm.isFormalRecommendationAllowed(['TWO_STAGE_DEGRADED:Stage1 失败'], prodModeDb), false);
+      assertEq(rtm.isFormalRecommendationAllowed(['TWO_STAGE_DEGRADED:Stage1 失败'], devDb), true);
+      let threw = false;
+      try { rtm.assertFormalRecommendationAllowed(['X_DEGRADED'], { taskId: 7 }, prodModeDb); }
+      catch (e) { threw = e.errorCode === 'RUNTIME_MODE_FORBIDDEN'; }
+      assert(threw, '生产模式降级必须抛错');
+      assertGt(prodModeDb.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='PRODUCTION_DEGRADED_RECOMMENDATION_BLOCKED'").get().n, 0, '阻断必须留痕');
+    });
+
+    await t('SA1-10 分析主链已接线：降级守卫在最终外发调用之前生效', () => {
+      const src = fs.readFileSync(path.join(R, 'dist/services/external-model-call-service.js'), 'utf8');
+      assert(src.includes('PRODUCTION_PIPELINE_DEGRADED'), '必须给出可识别的阻断原因码');
+      const guardAt = src.indexOf('isFormalRecommendationAllowed)(_degradations');
+      const guardAt2 = src.indexOf('isFormalRecommendationAllowed(_degradations');
+      const at = guardAt >= 0 ? guardAt : guardAt2;
+      const bodyAt = src.indexOf('buildProviderRequestBody)(');
+      assertGt(at, 0, '守卫调用应存在');
+      assertGt(bodyAt, 0, '最终请求体构造应存在');
+      assert(at < bodyAt, '守卫必须在最终请求体构造之前（降级则不外发）');
+    });
+
+    // —— TC-RUNTIME-001：PRODUCTION 下初始化新库 ——
+    const prodDbPath = path.join(a1Dir, 'prod-full.db');
+    let prodInitErr = null;
+    const _envBak = process.env.COGNIG_RUNTIME_MODE;
+    try {
+      process.env.COGNIG_RUNTIME_MODE = 'PRODUCTION';
+      dbMod.initDatabase(prodDbPath);
+    } catch (e) { prodInitErr = e; }
+    finally { if (_envBak === undefined) delete process.env.COGNIG_RUNTIME_MODE; else process.env.COGNIG_RUNTIME_MODE = _envBak; }
+
+    await t('SA1-11 TC-RUNTIME-001 生产模式新库：不生成任何演示批次/演示价格/演示拓扑', () => {
+      if (prodInitErr) throw prodInitErr;
+      const pd = dbMod.getDatabase();
+      assertEq(pd.prepare('SELECT mode FROM system_runtime_profiles WHERE is_active=1').get().mode, 'PRODUCTION');
+      assertEq(pd.prepare('SELECT COUNT(*) AS n FROM cp_graph_nodes').get().n, 0, '不得播种演示图谱拓扑');
+      assertEq(pd.prepare("SELECT COUNT(*) AS n FROM econ_price_books WHERE name LIKE '%演示%'").get().n, 0, '不得播种演示价格账套');
+      assertEq(pd.prepare('SELECT COUNT(*) AS n FROM golden_batches').get().n, 0, '不得播种演示黄金批次');
+      assertEq(pd.prepare("SELECT COUNT(*) AS n FROM process_defs WHERE process_code='needle_coke'").get().n, 0, '不得播种演示工艺定义');
+      assertEq(pd.prepare('SELECT COUNT(*) AS n FROM field_dictionary').get().n, 0, '不得导入演示行业包字段字典');
+    });
+
+    await t('SA1-12 TC-RUNTIME-001 生产初始化必须留审计', () => {
+      if (prodInitErr) throw prodInitErr;
+      const row = dbMod.getDatabase().prepare("SELECT detail_json FROM audit_logs WHERE action_code='RUNTIME_PRODUCTION_INITIALIZED'").get();
+      assertNotNull(row, '生产初始化必须写审计');
+      assertEq(JSON.parse(row.detail_json).mode, 'PRODUCTION');
+    });
+
+    await t('SA1-13 生产模式平台级基准数据仍就位（只禁演示，不禁平台真相）', () => {
+      if (prodInitErr) throw prodInitErr;
+      const pd = dbMod.getDatabase();
+      assertGt(pd.prepare('SELECT COUNT(*) AS n FROM unit_conversions').get().n, 0, '单位换算属平台知识，必须保留');
+      assertGt(pd.prepare('SELECT COUNT(*) AS n FROM substance_safety_props').get().n, 0, '燃爆物性属平台知识，必须保留');
+    });
+
+    await t('SA1-14 生产模式下 demo:install 服务入口被阻断', () => {
+      if (prodInitErr) throw prodInitErr;
+      const demoSvc = require(path.join(R, 'dist/services/demo-data-service')).demoDataService;
+      let threw = false;
+      try { demoSvc.installNeedleCokeDemoData(); } catch (e) { threw = e.errorCode === 'RUNTIME_MODE_FORBIDDEN'; }
+      assert(threw, '生产模式一键载入演示数据必须被拒');
+      assertEq(dbMod.getDatabase().prepare('SELECT COUNT(*) AS n FROM golden_batches').get().n, 0, '拒绝后不得有任何写入');
+    });
+
+    // —— v44 迁移四路径 ——
+    await t('SA1-15 v44 路径①新库全量：user_version=LATEST 且表/唯一索引就位', () => {
+      if (prodInitErr) throw prodInitErr;
+      const pd = dbMod.getDatabase();
+      assertEq(pd.pragma('user_version', { simple: true }), migA1.LATEST_MIGRATION_VERSION);
+      assertGt(migA1.LATEST_MIGRATION_VERSION, 43, 'A1 迁移号应为 44（或更高，若后续包顺延）');
+      assertNotNull(pd.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='system_runtime_profiles'").get());
+      assertNotNull(pd.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_runtime_profile_one_active'").get());
+    });
+
+    // 路径②/③的 fixture：主库仍处 WAL 打开态，必须 VACUUM INTO 出干净单文件（直接 copy 会丢 WAL 内容）。
+    const upgPath = path.join(a1Dir, 'upgrade.db');
+    const failPath = path.join(a1Dir, 'fail.db');
+    if (!prodInitErr) {
+      const src = dbMod.getDatabase();
+      src.exec(`VACUUM INTO '${upgPath.replace(/'/g, "''")}'`);
+      src.exec(`VACUUM INTO '${failPath.replace(/'/g, "''")}'`);
+    }
+
+    // 路径②：存量库升级（回退最新包产物后重迁）。
+    let upgErr = null;
+    try {
+      const u = new SqliteA1(upgPath);
+      u.exec('DROP TABLE IF EXISTS system_runtime_profiles');
+      u.pragma(`user_version = ${migA1.LATEST_MIGRATION_VERSION - 1}`);
+      u.close();
+      dbMod.initDatabase(upgPath);
+    } catch (e) { upgErr = e; }
+    await t('SA1-16 v44 路径②存量库升级：建表 + 补种 active 档案（默认 DEVELOPMENT）', () => {
+      if (upgErr) throw upgErr;
+      const ud = dbMod.getDatabase();
+      assertEq(ud.pragma('user_version', { simple: true }), migA1.LATEST_MIGRATION_VERSION);
+      const row = ud.prepare('SELECT mode, is_active FROM system_runtime_profiles WHERE is_active=1').get();
+      assertNotNull(row, '升级库必须补种一条 active 档案');
+      assertEq(row.mode, 'DEVELOPMENT', '升级库不看环境变量，落默认模式');
+    });
+
+    // 路径③：包内失败 → 整包回滚、user_version 不前进。
+    let failErr = null, failVer = null, viewKept = false;
+    try {
+      const f = new SqliteA1(failPath);
+      f.exec('DROP TABLE IF EXISTS system_runtime_profiles');
+      f.exec('CREATE VIEW system_runtime_profiles AS SELECT 1 AS id'); // 埋雷：撞名 → 建表失败
+      f.pragma(`user_version = ${migA1.LATEST_MIGRATION_VERSION - 1}`);
+      f.close();
+      try { dbMod.initDatabase(failPath); } catch (e) { failErr = e; }
+      const f2 = new SqliteA1(failPath);
+      failVer = f2.pragma('user_version', { simple: true });
+      viewKept = !!f2.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='system_runtime_profiles'").get();
+      f2.close();
+    } catch (e) { failErr = failErr || e; }
+    await t('SA1-17 v44 路径③中途失败：抛 MigrationError + 整包回滚 + 版本不前进', () => {
+      assertNotNull(failErr, '撞名应导致迁移失败');
+      assertEq(failErr.name, 'MigrationError', '必须是迁移专属错误（触发硬停、不落 fallback 空库）');
+      assertEq(failVer, migA1.LATEST_MIGRATION_VERSION - 1, 'user_version 不得前进');
+      assert(viewKept, '原库对象必须原样保留（整包回滚）');
+    });
+
+    // 路径④：非生产模式新库仍照常播种演示地基（对照组，证明门只在 PRODUCTION 生效）。
+    const devFullPath = path.join(a1Dir, 'dev-full.db');
+    let devInitErr = null;
+    try { dbMod.initDatabase(devFullPath); } catch (e) { devInitErr = e; }
+    await t('SA1-18 对照组：DEVELOPMENT 新库演示地基照常播种（零回归）', () => {
+      if (devInitErr) throw devInitErr;
+      const dd = dbMod.getDatabase();
+      assertEq(dd.prepare('SELECT mode FROM system_runtime_profiles WHERE is_active=1').get().mode, 'DEVELOPMENT');
+      assertGt(dd.prepare('SELECT COUNT(*) AS n FROM cp_graph_nodes').get().n, 0, '非生产模式演示拓扑照旧');
+      assertGt(dd.prepare('SELECT COUNT(*) AS n FROM field_dictionary').get().n, 0, '非生产模式行业包照旧');
+    });
+
+    await t('SA1-19 高危 op 已注册且 IPC 走 admin + 一次性 token，读接口免 token', () => {
+      const caps = require(path.join(R, 'dist/main/ipc-capabilities'));
+      assert(caps.HIGH_RISK_OPS.has('runtime.switchMode'), 'runtime.switchMode 必须是高危 op');
+      const src = fs.readFileSync(path.join(R, 'dist/main/ipc/runtime.js'), 'utf8');
+      assert(src.includes('requireAdmin'), '切换必须限 admin');
+      assert(src.includes('consume') && src.includes('runtime.switchMode'), '切换必须一次性消费 token');
+      const getModeAt = src.indexOf("'runtime:getMode'");
+      const listAt = src.indexOf("'runtime:listProfiles'");
+      assertGt(getModeAt, 0);
+      assert(!src.slice(getModeAt, listAt).includes('consume'), '读接口不得要求 token');
+    });
+
+    try { devDb.close(); } catch (_) { /* 关闭失败不影响断言 */ }
+    try { prodModeDb.close(); } catch (_) { /* 同上 */ }
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

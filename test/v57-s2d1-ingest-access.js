@@ -1,6 +1,7 @@
 'use strict';
 
-/* V5.7 S2-D1：化验导入、LLM 抽取、SOP、MOC 实际 handler 权限顺序测试。 */
+/* V5.7 S2-D1：化验导入、LLM 抽取、SOP 实际 handler 权限顺序测试。
+ * V6.0 Q3：MOC 变更管理已退役，本段 MOC handler 断言随之移除（清账 Q5）。 */
 const assert = require('assert');
 const { app, ipcMain } = require('electron');
 const fs = require('fs');
@@ -30,13 +31,11 @@ app.whenReady().then(async () => {
     const labIpc = require(path.join(root, 'dist', 'main', 'ipc', 'lab-report'));
     const llmIpc = require(path.join(root, 'dist', 'main', 'ipc', 'llm-extract'));
     const sopIpc = require(path.join(root, 'dist', 'main', 'ipc', 'sop'));
-    const mocIpc = require(path.join(root, 'dist', 'main', 'ipc', 'moc'));
     const capabilities = require(path.join(root, 'dist', 'main', 'ipc-capabilities')).capabilityManager;
     const labService = require(path.join(root, 'dist', 'services', 'lab-report-service')).labReportService;
     const llmService = require(path.join(root, 'dist', 'services', 'llm-extract-service'));
     const auditRepository = require(path.join(root, 'dist', 'repositories', 'audit-repository')).auditRepository;
     const sopService = require(path.join(root, 'dist', 'services', 'sop-service')).sopService;
-    const mocService = require(path.join(root, 'dist', 'services', 'moc-service')).mocService;
 
     const addUser = db.prepare('INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, ?, ?)');
     const ownerId = Number(addUser.run('s2d1-owner', 'S2D1 Owner', 'x', 'operator').lastInsertRowid);
@@ -56,14 +55,13 @@ app.whenReady().then(async () => {
     labIpc.registerLabReportHandlers(ctx);
     llmIpc.registerLlmExtractHandlers(ctx);
     sopIpc.registerSopHandlers(ctx);
-    mocIpc.registerMocHandlers(ctx);
     ipcMain.handle = originalHandle;
-    for (const channel of ['labReport:writeToTask', 'llmExtract:fromText', 'sop:generate', 'moc:create']) {
+    for (const channel of ['labReport:writeToTask', 'llmExtract:fromText', 'sop:generate']) {
       assert.strictEqual(typeof handlers.get(channel), 'function', `${channel} 应注册真实 handler`);
     }
 
-    const effects = { token: 0, template: 0, file: 0, labWrite: 0, model: 0, audit: 0, sop: 0, moc: 0 };
-    const captures = { auditOperator: null, sopActor: null, mocInput: null };
+    const effects = { token: 0, template: 0, file: 0, labWrite: 0, model: 0, audit: 0, sop: 0 };
+    const captures = { auditOperator: null, sopActor: null };
     const replace = (object, key, replacement) => {
       const original = object[key];
       restores.push(() => { object[key] = original; });
@@ -94,39 +92,17 @@ app.whenReady().then(async () => {
       captures.sopActor = serviceActor;
       return { id: 1, golden_task_id: taskId };
     });
-    replace(mocService, 'createRequest', () => input => {
-      effects.moc++;
-      captures.mocInput = input;
-      return { id: 1, ...input };
-    });
 
     const labParams = taskId => ({ task_id: taskId, file_path: 'S2D1.xlsx', template_id: 1, capabilityToken: 'spoof-token' });
-    const mocParams = taskId => ({
-      title: 'S2D1 MOC', process_code: 'S2D1-PC', requester: 'renderer-spoof',
-      economic_basis: { task_id: taskId, after_overrides: { x: 1 } },
-    });
 
-    // owner 正例，并证明 renderer 伪造姓名不进入审计/SOP/MOC actor。
+    // owner 正例，并证明 renderer 伪造姓名不进入审计/SOP actor。
     assert.strictEqual((await handlers.get('labReport:writeToTask')({}, labParams(ownTask))).ok, true);
     assert.strictEqual((await handlers.get('llmExtract:fromText')({}, 'owner text', ownTask, false)).ok, true);
     assert.strictEqual(captures.auditOperator, 'S2D1 Owner');
     assert.strictEqual((await handlers.get('sop:generate')({}, ownTask, 'spoof-token')).ok, true);
     assert.strictEqual(captures.sopActor.name, 'S2D1 Owner');
-    assert.strictEqual((await handlers.get('moc:create')({}, mocParams(ownTask), 'spoof-token')).ok, true);
-    assert.strictEqual(captures.mocInput.requester, 'S2D1 Owner');
-    assert.strictEqual(captures.mocInput.requesterUserId, ownerId);
-
-    // 无 task economic_basis 的 MOC 保持原语义：不做实体解析，仍经 token 后进入 service。
-    const mocBeforeNoTask = effects.moc;
-    const noTaskMoc = await handlers.get('moc:create')({}, {
-      title: 'No task MOC', process_code: 'S2D1-PC', requester: 'renderer-spoof', reason: 'manual',
-    }, 'spoof-token');
-    assert.strictEqual(noTaskMoc.ok, true);
-    assert.strictEqual(effects.moc, mocBeforeNoTask + 1);
-    assert.strictEqual(captures.mocInput.economicBasis, null);
 
     const businessCounts = () => ({
-      moc: db.prepare('SELECT COUNT(*) AS n FROM moc_requests').get().n,
       sop: db.prepare('SELECT COUNT(*) AS n FROM sop_documents').get().n,
       raw: db.prepare('SELECT COUNT(*) AS n FROM task_raw_material_metric_values').get().n,
       process: db.prepare('SELECT COUNT(*) AS n FROM task_process_metric_values').get().n,
@@ -140,12 +116,11 @@ app.whenReady().then(async () => {
       ['labReport:writeToTask', [{}, labParams(otherTask)]],
       ['llmExtract:fromText', [{}, 'foreign text', otherTask, true]],
       ['sop:generate', [{}, otherTask, 'spoof-token']],
-      ['moc:create', [{}, mocParams(otherTask), 'spoof-token']],
     ];
     for (const [channel, args] of foreignCases) {
       await expectEntityError(() => handlers.get(channel)(...args), 'ENTITY_ACCESS_DENIED', channel);
     }
-    assert.deepStrictEqual(effects, { token: 0, template: 0, file: 0, labWrite: 0, model: 0, audit: 0, sop: 0, moc: 0 });
+    assert.deepStrictEqual(effects, { token: 0, template: 0, file: 0, labWrite: 0, model: 0, audit: 0, sop: 0 });
     assert.deepStrictEqual(businessCounts(), beforeForeign, '越权必须零业务 DB 写入');
 
     // 不存在实体同样在 token/业务副作用前返回稳定 NOT_FOUND。
@@ -153,12 +128,11 @@ app.whenReady().then(async () => {
       ['labReport:writeToTask', [{}, labParams(99999999)]],
       ['llmExtract:fromText', [{}, 'missing text', 99999999, false]],
       ['sop:generate', [{}, 99999999, 'spoof-token']],
-      ['moc:create', [{}, mocParams(99999999), 'spoof-token']],
     ];
     for (const [channel, args] of missingCases) {
       await expectEntityError(() => handlers.get(channel)(...args), 'ENTITY_NOT_FOUND', channel);
     }
-    assert.deepStrictEqual(effects, { token: 0, template: 0, file: 0, labWrite: 0, model: 0, audit: 0, sop: 0, moc: 0 });
+    assert.deepStrictEqual(effects, { token: 0, template: 0, file: 0, labWrite: 0, model: 0, audit: 0, sop: 0 });
     assert.deepStrictEqual(businessCounts(), beforeForeign);
 
     context.setCurrentUser(actor(adminId, 's2d1-admin', 'S2D1 Admin', 'admin'));
@@ -166,8 +140,6 @@ app.whenReady().then(async () => {
     assert.strictEqual((await handlers.get('llmExtract:fromText')({}, 'admin text', otherTask, false)).ok, true);
     assert.strictEqual(captures.auditOperator, 'S2D1 Admin');
     assert.strictEqual((await handlers.get('sop:generate')({}, otherTask, 'spoof-token')).ok, true);
-    assert.strictEqual((await handlers.get('moc:create')({}, mocParams(otherTask), 'spoof-token')).ok, true);
-    assert.strictEqual(captures.mocInput.requester, 'S2D1 Admin');
 
     console.log('V5.7 S2-D1 ingest access regression passed');
   } finally {

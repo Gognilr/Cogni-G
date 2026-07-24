@@ -653,6 +653,18 @@ contextBridge.exposeInMainWorld('api', {
     commitImport: (filePath: string, resolutions?: unknown, token?: string) => ipcRenderer.invoke('collab:commitImport', filePath, resolutions, token),
     log:          ()                                                        => ipcRenderer.invoke('collab:log'),
   },
+  // V6.0 A1：运行模式（DEMO/DEVELOPMENT/PRODUCTION）。getMode/listProfiles 只读免 token；
+  // switchMode 需 admin + Capability Token op=runtime.switchMode（一次性消费）。
+  // A2 顶部状态条：启动时 getMode() 取初值，再用 onRuntimeModeChanged() 订阅切换事件即可。
+  runtime: {
+    getMode:      ()                                    => ipcRenderer.invoke('runtime:getMode'),
+    listProfiles: ()                                    => ipcRenderer.invoke('runtime:listProfiles'),
+    switchMode:   (mode: string, token?: string)        => ipcRenderer.invoke('runtime:switchMode', mode, token),
+  },
+  onRuntimeModeChanged: (callback: (payload: { mode: string }) => void) => {
+    ipcRenderer.removeAllListeners('runtime:modeChanged');
+    ipcRenderer.on('runtime:modeChanged', (_event, payload) => callback(payload));
+  },
   // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 Capability Token op=demo.manage + admin，status 只读免 token）
   demo: {
     status:  ()                => ipcRenderer.invoke('demo:status'),

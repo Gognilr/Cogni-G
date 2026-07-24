@@ -50,14 +50,8 @@ app.whenReady().then(async () => {
       (task_id, field_code, field_name, actual_value_number) VALUES (?, 'y', 'Y', 1)`);
     [ownFrom, otherFrom, ownTo, otherTo].forEach((id) => addProduct.run(id));
 
-    const addExperiment = db.prepare(`INSERT INTO experiment_records
-      (code, title, process_code, owner_user_id, owner_name) VALUES (?, ?, 'PC-TO', ?, ?)`);
-    const ownExperiment = Number(addExperiment.run('SE-OWN', 'own exp', ownerId, 'Scale Owner').lastInsertRowid);
-    const otherExperiment = Number(addExperiment.run('SE-OTHER', 'other exp', otherId, 'Scale Other').lastInsertRowid);
-    const addMeasurement = db.prepare(`INSERT INTO experiment_measurements
-      (experiment_id, field_code, value_number) VALUES (?, 'y', 1)`);
-    const ownMeasurement = Number(addMeasurement.run(ownExperiment).lastInsertRowid);
-    const otherMeasurement = Number(addMeasurement.run(otherExperiment).lastInsertRowid);
+    // V6.0 Q3/Q4：experiment 退役、experiment_* 表已删、scaleup 回录来源仅剩 manual_entry，
+    // 原 experiment_measurement 回录来源的正/反例 Q5 摘除，跨任务拒绝由下方 manual_entry 反例覆盖。
 
     replace(ipcMain, 'handle', (channel, handler) => handlers.set(channel, handler));
     const capability = require(dist('main', 'ipc-capabilities')).capabilityManager;
@@ -123,7 +117,7 @@ app.whenReady().then(async () => {
     const candidates = await invoke('scaleup:getActualCandidates', runId);
     assert.strictEqual(candidates.data.task.id, ownTo, '自动实测候选不得选择更新的他人任务');
 
-    const actual = { y: { value: 1, source_type: 'experiment_measurement', source_task_id: ownTo, source_measurement_id: ownMeasurement } };
+    const actual = { y: { value: 1, source_type: 'manual_entry', source_reason: 'own actual', source_task_id: ownTo } };
     assert.strictEqual((await invoke('scaleup:recordActuals', { run_id: runId, actuals: actual }, 'token')).ok, true);
 
     const beforeDenied = { token: effects.token, service: effects.service, run: effects.run, record: effects.record };
@@ -137,13 +131,10 @@ app.whenReady().then(async () => {
         z: { value: 2, source_type: 'manual_entry', source_reason: 'other later', source_task_id: otherTo },
       },
     }, 'token')), 'ENTITY_ACCESS_DENIED');
-    await expectCode(() => Promise.resolve(invoke('scaleup:recordActuals', {
-      run_id: runId, actuals: { y: { value: 1, source_type: 'experiment_measurement', source_measurement_id: otherMeasurement } },
-    }, 'token')), 'ENTITY_ACCESS_DENIED');
     assert.deepStrictEqual(
       { token: effects.token, service: effects.service, run: effects.run, record: effects.record },
       beforeDenied,
-      '任务/测量拼接拒绝不得消费 token 或进入放大服务',
+      '跨任务拼接拒绝不得消费 token 或进入放大服务',
     );
 
     asUser(adminId, 'scale-admin', 'Scale Admin', 'admin');

@@ -32,6 +32,7 @@ import { registerSopHandlers } from './sop';
 import { registerDiagHandlers } from './diag';
 import { registerCollabHandlers } from './collab';
 import { registerDemoHandlers } from './demo';
+import { registerRuntimeHandlers } from './runtime';
 import { registerRunManifestHandlers } from './run-manifest';
 import { registerIntegrityHandlers } from './integrity';
 import { registerModelRegistryHandlers } from './model-registry';
@@ -110,4 +111,5 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerCollabHandlers(ctx);
   // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 demo.manage token + admin，status 只读免 token）
   registerDemoHandlers(ctx);
+  registerRuntimeHandlers(ctx); // V6.0 A1：运行模式读写（switchMode = admin + capability）
 }
