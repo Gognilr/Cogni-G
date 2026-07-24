@@ -7723,6 +7723,9 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // v46（V6.0 V45 合包）：产物 = field_dictionary 9 列 + 血缘 3 表 + 质量 2 表。
+      46: { drop: "ALTER TABLE field_dictionary DROP COLUMN variable_type; ALTER TABLE field_dictionary DROP COLUMN variable_role; ALTER TABLE field_dictionary DROP COLUMN is_manipulable; ALTER TABLE field_dictionary DROP COLUMN can_ml_input; ALTER TABLE field_dictionary DROP COLUMN can_econ_input; ALTER TABLE field_dictionary DROP COLUMN normal_range_min; ALTER TABLE field_dictionary DROP COLUMN normal_range_max; ALTER TABLE field_dictionary DROP COLUMN max_step_change; ALTER TABLE field_dictionary DROP COLUMN metadata_version; DROP TABLE IF EXISTS data_lineage_records; DROP TABLE IF EXISTS data_transformations; DROP TABLE IF EXISTS data_usage_links; DROP TABLE IF EXISTS data_quality_assessments; DROP TABLE IF EXISTS data_quality_events",
+            check: "SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='metadata_version'" },
       // v45（V6.0 QW1 审计仅追加）：产物 = audit_logs 上两只 BEFORE 守卫触发器。
       45: { drop: 'DROP TRIGGER IF EXISTS trg_audit_logs_append_only_update; DROP TRIGGER IF EXISTS trg_audit_logs_append_only_delete',
             check: "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_audit_logs_append_only_delete'" },
@@ -13100,6 +13103,91 @@ app.whenReady().then(async () => {
     });
 
     try { fx.close(); } catch (_) {}
+  }
+
+  section('SV45 · V45 合包迁移（field_dictionary 9 列 + 血缘 3 表 + 质量 2 表，v46）');
+  {
+    const v45Path = path.join(testDir, 'v45_migration_fixture.db');
+    try { fs.rmSync(v45Path, { force: true }); } catch (_) {}
+    let v45db;
+    try { v45db = dbMod.initDatabase(v45Path); }
+    catch (e) { console.log(`${C.yellow}⚠ SV45 建库失败: ${e.message}${C.reset}`); }
+
+    if (!v45db) { skip('SV45 依赖缺失'); }
+    else {
+      // data_lineage_records/data_quality_events 的 batch_id 外键指向 Wave 2 才建的
+      // production_batches（前向引用，建表阶段安全）——但 foreign_keys=ON 下，SQLite 对
+      // "父表压根不存在" 会在 INSERT/UPDATE 时报 no such table，即便被引用列传的是 NULL
+      // 也不豁免（不同于"父表存在但无匹配行"的 NULL 豁免语义）。测试段建桩表让父表可解析，
+      // 不代表生产已建 production_batches——Wave 2 落地前，任何真实写入路径都需自行避让
+      // 或等 Wave 2 建表，此处只为验证 data_lineage_records 自身列/CHECK 约束语义。
+      v45db.exec(`CREATE TABLE IF NOT EXISTS production_batches (id TEXT PRIMARY KEY)`);
+      v45db.exec(`CREATE TABLE IF NOT EXISTS historian_import_batches (batch_id INTEGER PRIMARY KEY)`);
+
+      await t('SV45-1 user_version 已推进到 v46 及以上', () => {
+        assertEq(v45db.pragma('user_version', { simple: true }) >= 46, true, 'user_version 应 ≥ 46');
+      });
+
+      await t('SV45-2 血缘/质量 5 张新表均已建立', () => {
+        const expected = [
+          'data_lineage_records',
+          'data_transformations',
+          'data_usage_links',
+          'data_quality_assessments',
+          'data_quality_events',
+        ];
+        for (const tbl of expected) {
+          const ok = v45db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(tbl);
+          assert(ok, `表 ${tbl} 应存在`);
+        }
+      });
+
+      await t('SV45-3 field_dictionary 9 个新列均已加上', () => {
+        const cols = v45db.prepare('PRAGMA table_info(field_dictionary)').all().map(c => c.name);
+        const expected = [
+          'variable_type', 'variable_role', 'is_manipulable', 'can_ml_input',
+          'can_econ_input', 'normal_range_min', 'normal_range_max',
+          'max_step_change', 'metadata_version',
+        ];
+        for (const col of expected) {
+          assert(cols.includes(col), `field_dictionary 应含列 ${col}`);
+        }
+      });
+
+      await t('SV45-4 CHECK 约束：acquisition_source=FILE 缺 source_file_sha256 应被拒', () => {
+        let err = null;
+        try {
+          v45db.prepare(`INSERT INTO data_lineage_records
+            (id, entity_type, entity_id, value_kind, acquisition_source, verification_status, quality_grade, created_at)
+            VALUES ('lin-file-bad','task','1','OBSERVED','FILE','UNVERIFIED','A',datetime('now'))`).run();
+        } catch (e) { err = e; }
+        assert(err, 'FILE 来源缺必填溯源字段应抛错');
+      });
+
+      await t('SV45-5 CHECK 约束：value_kind 非法枚举值应被拒', () => {
+        let err = null;
+        try {
+          v45db.prepare(`INSERT INTO data_lineage_records
+            (id, entity_type, entity_id, value_kind, acquisition_source, verification_status, quality_grade, created_at)
+            VALUES ('lin-badkind','task','1','NOT_A_KIND','INTERNAL','UNVERIFIED','A',datetime('now'))`).run();
+        } catch (e) { err = e; }
+        assert(err, 'value_kind 非法值应抛错');
+      });
+
+      await t('SV45-6 合法 INTERNAL 来源记录应插入成功', () => {
+        let err = null;
+        try {
+          v45db.prepare(`INSERT INTO data_lineage_records
+            (id, entity_type, entity_id, value_kind, acquisition_source, verification_status, quality_grade, created_at)
+            VALUES ('lin-ok-internal','task','1','OBSERVED','INTERNAL','UNVERIFIED','A',datetime('now'))`).run();
+        } catch (e) { err = e; }
+        assert(!err, `合法 INTERNAL 记录不应报错：${err && err.message}`);
+        const row = v45db.prepare("SELECT 1 FROM data_lineage_records WHERE id='lin-ok-internal'").get();
+        assert(row, '合法记录应已写入');
+      });
+
+      try { v45db.close(); } catch (_) {}
+    }
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

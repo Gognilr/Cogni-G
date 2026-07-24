@@ -186,6 +186,15 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       UNIQUE(field_code, item_code, link_role)
     );
 
+    -- v46（V6.0 V45 合包）起对 field_dictionary 做 ALTER ADD COLUMN，真实 v1 库经
+    -- legacy 基线已建此表（CogniGraph P0-1），此处补最小骨架保证 drill 场景不因
+    -- "no such table" 假失败——字段/约束不必与生产 DDL 完全一致，够 ALTER 落地即可。
+    CREATE TABLE field_dictionary (
+      field_code TEXT PRIMARY KEY,
+      field_name TEXT NOT NULL,
+      unit TEXT
+    );
+
     INSERT INTO cp_graph_nodes(node_id,node_name,node_type,process_code) VALUES
       ('N1','节点1','unit','P1'),
       ('N2','节点2','unit','P1');

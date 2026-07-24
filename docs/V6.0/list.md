@@ -78,7 +78,7 @@
 | DF1 🔴 | ✅ | （Fable 架构已交付 → [DF1_数据工厂架构.md](DF1_数据工厂架构.md)；Opus 4.8 已实现，见文末完成记录）**数据工厂·机理层**：图谱驱动生成器——输入任意图谱组态+机理关联式绑定，输出**标准离线文件**（DCS 样式 CSV + 交接模板包格式 xlsx + 化验/价格文件），从导入门喂入做全链黑盒测试；每批次带已知真值清单（端到端强断言用）。**禁写死针状焦拓扑** | 🔴 Fable 架构 + ⚠ 实现 | 无（**与 Wave 0 并行开跑**） |
 | DF2 ⚠ | ✅ | **数据工厂·缺陷注入层**：病理清单逐项实现（传感器卡死/漂移、化验时滞抖动、批号断链与一对多、时钟偏差、导出断段、人工补录整数化、原料切换突变、非典型工况）+ 每病理对应一条质量门/例外队列测试断言 | ⚠ | DF1 |
 | DF3 | ✅ | **数据工厂·版本化**：数据集版本号 + SHA-256 固定；各 Wave 验收数据集登记；拓扑变异测试工装（加减设备/改循环/换周期结构 → 全流程跑通断言，"任意合法组态跑通"=系统完善的定义） | Sonnet | DF1 |
-| V45 | ⬜ | **v45 合包迁移**：字典 9 列 + 血缘 3 表 + 质量 2 表（DDL=DB 清单 §4.1/§6/§7，含 FILE/MANUAL 来源 CHECK 约束） | 主力 | 无 |
+| V45 | 🔄 | **v45 合包迁移**：字典 9 列 + 血缘 3 表 + 质量 2 表（DDL=DB 清单 §4.1/§6/§7，含 FILE/MANUAL 来源 CHECK 约束） | 主力 | 无 |
 | B1 | ⬜ | **四正交维度贯穿**：IndustrialDataPoint 类型 + value_kind/acquisition_source/verification_status/quality_grade 落库与展示；PRODUCTION 下 ASSUMED/BLOCKED 拦截接线（补 A1 留口，TC-RUNTIME-002 在此验收） | 主力 | V45、A1 |
 | B3 ⚠ | ⬜ | **TaskContextBuilder 强制带来源**：六层包字段携带来源/性质/核验/等级/变换历史；生产模式缺源 Blocked、研发模式标 Unknown；**ML 六层包契约不得破**（全局裁定 8） | ⚠ | B1 |
 | C1 | ⬜ | **data-provenance-service**：recordOrigin/recordTransformation/recordConsumption/traceBack/traceForward；粒度按全局裁定 4 | 主力 | V45 |
