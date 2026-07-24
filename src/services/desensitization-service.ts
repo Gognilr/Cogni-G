@@ -428,17 +428,16 @@ export class DesensitizationService {
     operatorName: string,
     detail: any
   ): number {
-    const db = getDatabase();
-    const result = db.prepare(`
-      INSERT INTO audit_logs (
-        action_code, action_target_type, action_target_id, 
-        operator_name, detail_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      actionCode, targetType, targetId, operatorName,
-      JSON.stringify(detail), new Date().toISOString()
-    );
-    return Number(result.lastInsertRowid);
+    // QW1：必须走 audit-repository（它在事务内取 prev_hash 并回填 entry_hash）。
+    // 原实现直接 INSERT，写出的行不带链字段 → 运行期在链中留洞，verifyChain 报断裂。
+    const row = auditRepository.writeAuditLog({
+      action_code: actionCode,
+      action_target_type: targetType,
+      action_target_id: targetId,
+      operator_name: operatorName,
+      detail_json: JSON.stringify(detail),
+    });
+    return Number(row.id);
   }
 
   // ======================== 预览与辅助功能 ========================

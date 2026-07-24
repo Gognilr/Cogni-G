@@ -5965,8 +5965,19 @@ app.whenReady().then(async () => {
         VALUES (1, ?, 'sent', 's90_local', 'local', 1, 0, 0, 1, 2, 'h2', 'sig2', '2098-07-06T10:00:00')`).run('s90b');
       db.prepare(`INSERT INTO restore_audit_logs (task_id, field_code, restore_mode, operator_name, restored_at)
         VALUES (1, 's90_field', 'restore', 'S90', '2098-07-07T10:00:00')`).run();
-      db.prepare(`INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-        VALUES ('HISTORIAN_IMPORT', 'historian_batch', 1, 'S90', '{}', '2098-07-08T10:00:00')`).run();
+      // QW1：审计行必须在链上——直接裸 INSERT（缺 prev_hash/entry_hash）会在主库链中留洞，
+      // 后续 verifyChain（SQW1 段）报断裂，且 writeAuditLog 见 NULL entry_hash 会从创世锚重新分叉。
+      // 按合法链写法手工封链（created_at 保留 2098 以命中本段合规窗口）。
+      {
+        const s90cat = '2098-07-08T10:00:00';
+        const s90prev = db.prepare('SELECT entry_hash FROM audit_logs WHERE entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1').get();
+        const s90prevHash = s90prev ? s90prev.entry_hash : dbMod.AUDIT_CHAIN_GENESIS;
+        const s90ins = db.prepare(`INSERT INTO audit_logs (action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash)
+          VALUES ('HISTORIAN_IMPORT', 'historian_batch', 1, NULL, 'S90', '{}', ?, ?)`).run(s90cat, s90prevHash);
+        const s90id = Number(s90ins.lastInsertRowid);
+        const s90hash = dbMod.computeAuditEntryHash(s90prevHash, s90id, 'HISTORIAN_IMPORT', 'historian_batch', 1, null, 'S90', '{}', s90cat);
+        db.prepare('UPDATE audit_logs SET entry_hash = ? WHERE id = ?').run(s90hash, s90id);
+      }
 
       await t('S90-1 stats 聚合外发/脱敏/C 类/恢复/高危操作', () => {
         const s = complianceSvc.stats(from90, to90);
@@ -7712,6 +7723,9 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      // v45（V6.0 QW1 审计仅追加）：产物 = audit_logs 上两只 BEFORE 守卫触发器。
+      45: { drop: 'DROP TRIGGER IF EXISTS trg_audit_logs_append_only_update; DROP TRIGGER IF EXISTS trg_audit_logs_append_only_delete',
+            check: "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_audit_logs_append_only_delete'" },
       // v44（V6.0 A1 运行模式）：产物 = system_runtime_profiles 表 + 唯一 active 部分索引。
       44: { drop: 'DROP TABLE IF EXISTS system_runtime_profiles',
             check: "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_runtime_profile_one_active'" },
@@ -12224,12 +12238,15 @@ app.whenReady().then(async () => {
       src.exec(`VACUUM INTO '${failPath.replace(/'/g, "''")}'`);
     }
 
-    // 路径②：存量库升级（回退最新包产物后重迁）。
+    // 路径②：存量库升级（回退 v44 包产物后重迁）。
+    // ⚠ 必须钉死 v44 而非 LATEST-1：后续包（QW1 v45 起）顺延后，LATEST-1 会退到 v44 之后，
+    //   v44 产物被删却不会重建 → 迁移后结构漂移终检失败（本段本意是验 v44 四路径）。
+    const A1_PACK_VERSION = 44;
     let upgErr = null;
     try {
       const u = new SqliteA1(upgPath);
       u.exec('DROP TABLE IF EXISTS system_runtime_profiles');
-      u.pragma(`user_version = ${migA1.LATEST_MIGRATION_VERSION - 1}`);
+      u.pragma(`user_version = ${A1_PACK_VERSION - 1}`);
       u.close();
       dbMod.initDatabase(upgPath);
     } catch (e) { upgErr = e; }
@@ -12248,7 +12265,7 @@ app.whenReady().then(async () => {
       const f = new SqliteA1(failPath);
       f.exec('DROP TABLE IF EXISTS system_runtime_profiles');
       f.exec('CREATE VIEW system_runtime_profiles AS SELECT 1 AS id'); // 埋雷：撞名 → 建表失败
-      f.pragma(`user_version = ${migA1.LATEST_MIGRATION_VERSION - 1}`);
+      f.pragma(`user_version = ${A1_PACK_VERSION - 1}`);
       f.close();
       try { dbMod.initDatabase(failPath); } catch (e) { failErr = e; }
       const f2 = new SqliteA1(failPath);
@@ -12259,7 +12276,7 @@ app.whenReady().then(async () => {
     await t('SA1-17 v44 路径③中途失败：抛 MigrationError + 整包回滚 + 版本不前进', () => {
       assertNotNull(failErr, '撞名应导致迁移失败');
       assertEq(failErr.name, 'MigrationError', '必须是迁移专属错误（触发硬停、不落 fallback 空库）');
-      assertEq(failVer, migA1.LATEST_MIGRATION_VERSION - 1, 'user_version 不得前进');
+      assertEq(failVer, A1_PACK_VERSION - 1, 'user_version 不得前进');
       assert(viewKept, '原库对象必须原样保留（整包回滚）');
     });
 
@@ -12289,6 +12306,430 @@ app.whenReady().then(async () => {
 
     try { devDb.close(); } catch (_) { /* 关闭失败不影响断言 */ }
     try { prodModeDb.close(); } catch (_) { /* 同上 */ }
+  }
+
+  // ── V6.0 A2：顶部常驻状态条（全静态断言，不依赖 DB）────────────────────────
+  section('SA2 V6.0 A2 顶部常驻状态条');
+  {
+    const htmlSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'index.html'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'styles.css'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'app.js'), 'utf8');
+    const enSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'locales', 'en.js'), 'utf8');
+    const preloadSrcA2 = fs.readFileSync(path.join(R, 'src', 'main', 'preload.ts'), 'utf8');
+
+    await t('SA2-1 index.html 含状态条容器与三个数据锚点（模式徽标/ML/账套）', () => {
+      assert(/<div id="runtimeStatusBar" class="runtime-status-bar"/.test(htmlSrc), '状态条容器缺失');
+      assert(/id="rsbMode"/.test(htmlSrc), '模式徽标锚点缺失');
+      assert(/id="rsbMl"/.test(htmlSrc), 'ML 状态锚点缺失');
+      assert(/id="rsbLedger"/.test(htmlSrc), '账套锚点缺失');
+    });
+
+    await t('SA2-2 状态条无内联事件/内联脚本（CSP 硬红线，交互一律 data-action 委托）', () => {
+      const barBlock = htmlSrc.slice(htmlSrc.indexOf('id="runtimeStatusBar"') - 40, htmlSrc.indexOf('id="app" class="layout-shell"'));
+      assert(!/\son[a-z]+\s*=/i.test(barBlock), '状态条区块不得出现内联事件处理器（onXxx=）');
+      assert(!/<script/i.test(barBlock), '状态条区块不得出现内联 <script>');
+      assert(/data-action="idx\.gotoPage"/.test(barBlock), '账套项跳转必须走 data-action 委托而非内联 onclick');
+    });
+
+    await t('SA2-3 三态视觉双编码：实色 / 斜纹 / 虚框各自独立（不单靠颜色区分，无障碍要求）', () => {
+      assert(/\.rsb-mode-badge\.rsb-mode-production\s*\{[^}]*background:\s*var\(--success\)/.test(cssSrc), 'PRODUCTION 必须实色填充');
+      const demoBlock = cssSrc.slice(cssSrc.indexOf('.rsb-mode-badge.rsb-mode-demo'), cssSrc.indexOf('.rsb-mode-badge.rsb-mode-demo') + 400);
+      assert(/repeating-linear-gradient/.test(demoBlock), 'DEMO 必须用条纹纹理编码，不能只换底色');
+      const devBlock = cssSrc.slice(cssSrc.indexOf('.rsb-mode-badge.rsb-mode-development'), cssSrc.indexOf('.rsb-mode-badge.rsb-mode-development') + 300);
+      assert(/border:\s*1px dashed/.test(devBlock), 'DEVELOPMENT 必须用虚框区别于前两态');
+    });
+
+    await t('SA2-4 app.js：三态文案常量齐全 + PRODUCTION 文案不得暗示联网/已连生产系统', () => {
+      assert(/RSB_MODE_META\s*=\s*\{/.test(appSrc), '三态文案映射表缺失');
+      assert(/DEMO:\s*\{[^}]*text:\s*'演示环境 \/ Demo'/.test(appSrc), 'DEMO 文案缺失或不符规格');
+      assert(/DEVELOPMENT:\s*\{[^}]*text:\s*'开发环境 \/ Development'/.test(appSrc), 'DEVELOPMENT 文案缺失');
+      assert(/PRODUCTION:\s*\{[^}]*text:\s*'正式数据 \/ Production Evidence'/.test(appSrc), 'PRODUCTION 文案必须是「正式数据 / Production Evidence」（A-02 规格）');
+      const prodMeta = appSrc.slice(appSrc.indexOf("PRODUCTION:"), appSrc.indexOf("PRODUCTION:") + 120);
+      assert(!/联网|已连接|在线生产|实时同步/.test(prodMeta), 'PRODUCTION 文案不得暗示联网/已连生产系统（TC-RUNTIME-003）');
+    });
+
+    await t('SA2-5 运行模式：启动取一次 + 订阅 onRuntimeModeChanged，不新增轮询（禁 setInterval 拉 runtime.getMode）', () => {
+      assert(/window\.api\.runtime\.getMode\(\)/.test(appSrc), '必须调用 runtime.getMode 取初值');
+      assert(/window\.api\.onRuntimeModeChanged\(/.test(appSrc), '必须订阅 onRuntimeModeChanged 推送');
+      // 反面断言：不得把 runtime.getMode 放进既有 30s 定时器（window.startRuntimeStatusPolling 的 setInterval 体内）
+      const pollFnStart = appSrc.indexOf('window.startRuntimeStatusPolling = function');
+      const pollFnBody = appSrc.slice(pollFnStart, pollFnStart + 400);
+      assert(!/runtime\.getMode/.test(pollFnBody), '运行模式不得被塞进既有轮询定时器，必须走推送订阅');
+    });
+
+    await t('SA2-6 ML 服务状态：降级显示「未知」而非抛错阻塞，且复用既有心跳而非独立新轮询', () => {
+      const mlBlockStart = appSrc.indexOf("var rsbEl = document.getElementById('rsbMl')");
+      const mlBlock = appSrc.slice(mlBlockStart, mlBlockStart + 700);
+      assert(/catch\s*\(e\)\s*\{[\s\S]*rsbEl[\s\S]*'未知'/.test(mlBlock), 'ML 探测失败必须降级为「未知」');
+      assert(!/setInterval/.test(mlBlock), 'ML 状态刷新不得引入新的独立轮询回路（须复用既有心跳）');
+    });
+
+    await t('SA2-7 活动账套：来源 econ.listBooks 免 token只读，取名走 textContent（setSbItem）而非拼 innerHTML（天然防注入）', () => {
+      const ledgerBlockStart = appSrc.indexOf("var rsbEl = document.getElementById('rsbLedger')");
+      const ledgerBlock = appSrc.slice(ledgerBlockStart, ledgerBlockStart + 800);
+      assert(/window\.api\.econ\.listBooks\(\)/.test(ledgerBlock), '账套名必须来自 econ.listBooks');
+      assert(/window\.setSbItem\(rsbEl,\s*t\('活动账套'\)/.test(ledgerBlock), '必须通过 setSbItem（textContent 赋值）落地账套名');
+      assert(!/rsbEl\.innerHTML\s*=[\s\S]*active\.name/.test(ledgerBlock), '账套名不得拼接进 innerHTML 字符串（须走 textContent）');
+      assert(/catch\s*\(e\)\s*\{\s*window\.setSbItem\(rsbEl,\s*t\('未知'\)/.test(ledgerBlock), '账套取数失败必须降级为「未知」');
+    });
+
+    await t('SA2-8 preload 已暴露 runtime.getMode/onRuntimeModeChanged 只读接口', () => {
+      assert(/getMode:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('runtime:getMode'\)/.test(preloadSrcA2), 'preload 缺 runtime.getMode');
+      assert(/onRuntimeModeChanged:/.test(preloadSrcA2), 'preload 缺 onRuntimeModeChanged 订阅口');
+    });
+
+    await t('SA2-9 i18n 词条齐备：三态文案 + 账套/ML 提示词均已入 en.js（中文原文即 key）', () => {
+      const requiredKeys = [
+        '正式数据 / Production Evidence',
+        '演示环境 / Demo',
+        '开发环境 / Development',
+        '活动账套',
+        '未设置账套',
+        '账套: 加载中…',
+        '点击前往经济中心',
+      ];
+      for (const key of requiredKeys) {
+        const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`'${escaped}':\\s*'[^']+'`);
+        assert(re.test(enSrc), `en.js 缺失或空值 key：${key}`);
+      }
+    });
+
+    await t('SA2-10 状态条 CSS 使用变量令牌与 fixed 定位，且与训练沙箱横幅可叠加共存', () => {
+      assert(/\.runtime-status-bar\s*\{[^}]*position:\s*fixed/.test(cssSrc), '状态条必须 fixed 定位常驻');
+      assert(/background:\s*var\(--bg-secondary\)/.test(cssSrc.slice(cssSrc.indexOf('.runtime-status-bar {'), cssSrc.indexOf('.runtime-status-bar {') + 500)), '状态条背景须走 CSS 变量，不得写死颜色');
+      assert(/body\.sandbox-active \.runtime-status-bar\s*\{\s*top:\s*28px/.test(cssSrc), '沙箱激活时状态条须下移，避免与训练横幅重叠');
+      assert(/body\.sandbox-active #app\.layout-shell\s*\{\s*margin-top:\s*56px/.test(cssSrc), '沙箱+状态条叠加时 #app 须让出 56px');
+    });
+  }
+
+  // ── V6.0 E4a：侧栏信息架构重构（16→13 项 5 组、去"中心"后缀、菜单序=数据流、两处改名、模式感知收敛）──
+  section('SE4A 侧栏信息架构重构');
+  {
+    const htmlSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'index.html'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'app.js'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'styles.css'), 'utf8');
+    const enSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'locales', 'en.js'), 'utf8');
+
+    const navMenuStart = htmlSrc.indexOf('<div class="nav-menu">');
+    const navMenuEnd = htmlSrc.indexOf('sidebar-footer sidebar-user-bar');
+    const navMenuBlock = htmlSrc.slice(navMenuStart, navMenuEnd);
+
+    // 期望结构：置顶驾驶舱 + 5 组 13 项，序 = 数据流（数据进→分析→决策→验证 / 工艺资产 / 推演工具 / 治理与监控）
+    const EXPECTED_GROUPS = [
+      { title: '生产主线', pages: ['page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center'] },
+      { title: '工艺资产', pages: ['page-process-graph', 'page-rules-center', 'page-experience-center', 'page-case-review'] },
+      { title: '推演工具', pages: ['page-economics-center', 'page-scaleup-center'] },
+      { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-training-center'] },
+    ];
+    const EXPECTED_LABELS = {
+      'page-data-gateway': '数据接入', 'page-task-center': '分析任务', 'page-decision-center': '决策分析',
+      'page-feedback-center': '反馈与验证', 'page-process-graph': '工艺组态', 'page-rules-center': '规则与约束',
+      'page-experience-center': '专家经验', 'page-case-review': '案例复盘', 'page-economics-center': '经济推演',
+      'page-scaleup-center': '放大推演', 'page-ml-monitor': '模型治理', 'page-audit-center': '保密与审计',
+      'page-training-center': '沙盘培训',
+    };
+    // 重构前基线（Q3 收官后、E4a 开工前）：page id / data-feature 键的对照真值，防止本任务误改路由键
+    const PRE_E4A_PAGE_IDS = [
+      'page-task-center', 'page-decision-center', 'page-feedback-center', 'page-economics-center',
+      'page-scaleup-center', 'page-rules-center', 'page-process-graph', 'page-data-gateway',
+      'page-experience-center', 'page-case-review', 'page-training-center', 'page-audit-center', 'page-ml-monitor',
+    ];
+
+    await t('SE4A-1 侧栏共 13 个业务 nav-item（不含驾驶舱），page id 集合与 Q3 收官基线完全一致（防静默增删）', () => {
+      const ids = [...navMenuBlock.matchAll(/class="nav-item[^"]*"[^>]*data-page="([^"]+)"/g)].map(m => m[1])
+        .filter(id => id !== 'page-dashboard');
+      assert(ids.length === 13, `业务 nav-item 应为 13 个，实际 ${ids.length}`);
+      const sortedIds = [...ids].sort();
+      const sortedBaseline = [...PRE_E4A_PAGE_IDS].sort();
+      assert(JSON.stringify(sortedIds) === JSON.stringify(sortedBaseline), 'page id 集合与重构前基线不一致——本任务禁止增删业务入口');
+    });
+
+    await t('SE4A-2 page-scaleup-center 的 data-feature="scaleup" 键原样保留（许可证白名单联动，改键=菜单静默消失）', () => {
+      assert(/data-page="page-scaleup-center"\s+data-feature="scaleup"/.test(navMenuBlock), 'data-feature="scaleup" 键缺失或被移动');
+      // 其余 12 项不得被误挂 data-feature（本任务未涉及许可证白名单调整）
+      const otherIds = PRE_E4A_PAGE_IDS.filter(id => id !== 'page-scaleup-center');
+      for (const id of otherIds) {
+        const re = new RegExp(`data-page="${id}"[^>]*data-feature=`);
+        assert(!re.test(navMenuBlock), `${id} 不应被新增 data-feature 键`);
+      }
+    });
+
+    await t('SE4A-3 5 组视觉分组（分隔线/组标题），无下拉/折叠容器', () => {
+      const sectionTitles = [...navMenuBlock.matchAll(/nav-section-title" data-i18n="([^"]+)"/g)].map(m => m[1]);
+      assert(JSON.stringify(sectionTitles) === JSON.stringify(EXPECTED_GROUPS.map(g => g.title)), '5 组分组标题及顺序不符目标结构');
+      assert(!/<select/i.test(navMenuBlock), '侧栏禁下拉（V5.1 既定偏好）');
+      assert(!/<details/i.test(navMenuBlock), '侧栏禁 <details> 折叠容器');
+      assert(!/collapsible|nav-dropdown|nav-submenu/i.test(navMenuBlock), '侧栏禁可折叠子菜单容器/类名');
+    });
+
+    await t('SE4A-4 菜单序 = 业务数据流：每组内 page id 顺序与目标表完全一致', () => {
+      // 按 nav-section 切块，逐组核对组内 data-page 顺序
+      const sectionBlocks = navMenuBlock.split('<div class="nav-section">').slice(1); // 首块是驾驶舱前置内容
+      // 过滤出含 nav-section-title 的组（排除驾驶舱置顶块）
+      const groupBlocks = sectionBlocks.filter(b => /nav-section-title/.test(b));
+      assert(groupBlocks.length === EXPECTED_GROUPS.length, `分组数应为 ${EXPECTED_GROUPS.length}`);
+      groupBlocks.forEach((block, i) => {
+        const ids = [...block.matchAll(/data-page="([^"]+)"/g)].map(m => m[1]);
+        assert(JSON.stringify(ids) === JSON.stringify(EXPECTED_GROUPS[i].pages), `第 ${i + 1} 组（${EXPECTED_GROUPS[i].title}）内顺序不符`);
+      });
+    });
+
+    await t('SE4A-5 显示名统一去"中心"后缀（侧栏 span 与 app.js pageTitles 双处一致）', () => {
+      for (const [pageId, label] of Object.entries(EXPECTED_LABELS)) {
+        assert(!/中心$/.test(label), `${pageId} 目标显示名 ${label} 不应以"中心"结尾`);
+        const navRe = new RegExp(`data-page="${pageId}"[^]*?<span data-i18n="${label}">${label}</span>`);
+        assert(navRe.test(navMenuBlock), `侧栏 ${pageId} 显示名应为「${label}」`);
+        const titleRe = new RegExp(`'${pageId}':\\s*'${label}'`);
+        assert(titleRe.test(appSrc), `app.js pageTitles[${pageId}] 应为「${label}」（topbar 标题须与侧栏一致）`);
+      }
+    });
+
+    await t('SE4A-6 两处指定改名：反馈结果中心→反馈与验证、ML 服务监控中心→模型治理', () => {
+      assert(/data-page="page-feedback-center"[^]*?反馈与验证/.test(navMenuBlock), '"反馈结果"未改名为"反馈与验证"');
+      assert(/'page-feedback-center':\s*'反馈与验证'/.test(appSrc), 'pageTitles 中反馈结果中心未改名');
+      assert(/data-page="page-ml-monitor"[^]*?模型治理/.test(navMenuBlock), '"ML 服务监控"未改名为"模型治理"');
+      assert(/'page-ml-monitor':\s*'模型治理'/.test(appSrc), 'pageTitles 中 ML 服务监控中心未改名');
+    });
+
+    await t('SE4A-7 沙盘培训 PRODUCTION 模式感知收敛：置灰 + 悬停说明（不隐藏，避免"菜单又没了"），叠加于既有 H6 沙箱硬闸之上', () => {
+      assert(/id="navTrainingCenter"/.test(htmlSrc), '沙盘培训 nav-item 缺少可寻址锚点');
+      assert(/window\.applyTrainingCenterModeGate\s*=\s*function/.test(appSrc), '缺少模式感知收敛函数');
+      assert(/window\._runtimeMode === 'PRODUCTION'/.test(appSrc), '收敛函数必须读取 A1 运行模式（PRODUCTION 判定）');
+      assert(/classList\.toggle\('nav-item-mode-restricted',\s*restricted\)/.test(appSrc), '必须用置灰类而非 display:none 隐藏');
+      assert(/\.nav-item\.nav-item-mode-restricted\s*\{[^}]*opacity/.test(cssSrc), 'CSS 置灰样式缺失');
+      // switchPage 直达同样 fail-closed（不仅是菜单 UX）
+      assert(/pageId === 'page-training-center' && window\._runtimeMode === 'PRODUCTION'/.test(appSrc), 'switchPage 缺少 PRODUCTION 下的直达拦截');
+      // 既有 H6 硬闸原样保留，未被本任务替换（防越界改动）
+      assert(appSrc.includes("pageId === 'page-training-center' && !window._sandboxActive"), 'H6 训练沙箱硬闸不得被本任务修改');
+      assert(/page\s*!==\s*'page-training-center'\s*\|\|\s*!!window\._sandboxActive/.test(appSrc), 'H6 沙箱显隐逻辑不得被本任务修改');
+    });
+
+    await t('SE4A-8 applyRuntimeModeBadge 调用模式感知收敛（启动取值 + 订阅推送均覆盖，不新增轮询）', () => {
+      const fnStart = appSrc.indexOf('window.applyRuntimeModeBadge = function');
+      const fnBody = appSrc.slice(fnStart, fnStart + 900);
+      assert(/applyTrainingCenterModeGate/.test(fnBody), 'applyRuntimeModeBadge 内未调用侧栏收敛函数');
+      assert(!/setInterval/.test(fnBody), '不得为收敛引入新轮询');
+    });
+
+    await t('SE4A-9 i18n 词条齐备：5 组标题 + 13 项新显示名 + 收敛提示文案均已入 en.js（非空值）', () => {
+      const requiredKeys = [
+        '生产主线', '工艺资产', '推演工具', '治理与监控',
+        '数据接入', '分析任务', '决策分析', '反馈与验证', '工艺组态', '规则与约束',
+        '专家经验', '案例复盘', '经济推演', '放大推演', '模型治理', '保密与审计', '沙盘培训',
+        '正式数据模式下不可用',
+      ];
+      for (const key of requiredKeys) {
+        const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`'${escaped}':\\s*'[^']+'`);
+        assert(re.test(enSrc), `en.js 缺失或空值 key：${key}`);
+      }
+    });
+
+    await t('SE4A-10 旧词条未孤儿化：改名前的中文原文仍在页面内部/topbar 副标题等处被引用，未被误删', () => {
+      // 旧 nav 专属显示名（pageTitles 已改，但若源文件其他地方仍引用旧字符串字面量，则 en.js 旧 key 不算孤儿）
+      const stillReferenced = [
+        '数据导入中心', // 大量页面内部标题/提示文案仍在用
+        '经济效益推演中心',
+        '研发放大推演中心',
+        '沙盘培训中心',
+      ];
+      for (const oldText of stillReferenced) {
+        assert(enSrc.includes(`'${oldText}':`) || enSrc.includes(`"${oldText}":`), `en.js 不应删除仍被引用的旧 key：${oldText}`);
+      }
+    });
+  }
+
+  // ══ SQW1 审计仅追加强制 + 链校验命令行（V6.0 QW1）═══════════════════════════
+  section('SQW1 审计仅追加强制（v45 触发器）+ 哈希链校验命令行');
+  if (!db || !auditRepo || !dbMod) { skip('SQW1 依赖缺失'); }
+  else {
+    const cpQW = require('child_process');
+    const BetterSqliteQW = require('better-sqlite3');
+    const qwDir = path.join(testDir, 'qw1');
+    fs.mkdirSync(qwDir, { recursive: true });
+    const scriptQW = path.join(R, 'scripts', 'audit-chain-verify.js');
+    const sysSrcQW = fs.readFileSync(path.join(R, 'src/main/ipc/system.ts'), 'utf8');
+    // 前面若干段（SA1 v44 四路径等）会把 getDatabase() 单例指到 fixture 库；本段同时用
+    // db 句柄与 auditRepository（走单例），必须先复原主库，否则两者指向不同库、断言互相打架。
+    try { db = dbMod.initDatabase(path.join(testDir, 'gongzhice.db')); }
+    catch (e) { console.log(`${C.yellow}⚠ SQW1 复原主库失败: ${e.message}${C.reset}`); }
+
+    // 用独立 userData 跑校验脚本，避免污染开发机真实库/归档库
+    function runChainCli(dbFile) {
+      const env = Object.assign({}, process.env);
+      delete env.ELECTRON_RUN_AS_NODE;
+      const ud = path.join(qwDir, 'ud_' + path.basename(dbFile, '.db'));
+      const r = cpQW.spawnSync(process.execPath,
+        [scriptQW, '--user-data-dir=' + ud, '--db=' + dbFile, '--json'],
+        { cwd: R, encoding: 'utf8', env, timeout: 120000 });
+      return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
+    }
+    function snapshotDb(name) {
+      const p = path.join(qwDir, name);
+      try { fs.rmSync(p, { force: true }); } catch (_) {}
+      db.exec(`VACUUM INTO '${p.replace(/'/g, "''")}'`);
+      return p;
+    }
+
+    await t('SQW1-1 v45 两只仅追加守卫触发器已随迁移建立', () => {
+      const names = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_audit_logs_append_only_%' ORDER BY name").all().map(r => r.name);
+      assertEq(names.length, 2, '守卫触发器数量');
+      assert(names.includes('trg_audit_logs_append_only_update'), '缺 UPDATE 守卫');
+      assert(names.includes('trg_audit_logs_append_only_delete'), '缺 DELETE 守卫');
+      assertEq(db.pragma('user_version', { simple: true }) >= 45, true, 'user_version 应 ≥ 45');
+    });
+
+    // 自包含快照：在任何归档发生之前捕获——此时全链头尾都在主库内（archive.db 为空），
+    // CLI 用独立空 userData 打开它也能从创世锚走通全链。SQW1-9 会把前缀行搬进 archive.db，
+    // 之后的主库快照就不再自包含（链头在归档库里），故 CLI happy-path 必须用这份早期快照。
+    const selfContainedGood = path.join(qwDir, 'good.db');
+    await t('SQW1-2 起点：主库审计链完整（后续断言的基线）', () => {
+      auditRepo.writeAuditLog({ action_code: 'QW1_BASE', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: '{}' });
+      const r = auditRepo.verifyChain();
+      assert(r.ok, `链应完整，首个断裂点=${r.first_broken_id}（已验证 ${r.verified}/${r.total}）`);
+      try { fs.rmSync(selfContainedGood, { force: true }); } catch (_) {}
+      db.exec(`VACUUM INTO '${selfContainedGood.replace(/'/g, "''")}'`);
+    });
+
+    await t('SQW1-3 合法写入路径放行：writeAuditLog（INSERT + 回填 entry_hash）不被守卫误伤', () => {
+      const before = auditRepo.verifyChain().total;
+      const row = auditRepo.writeAuditLog({ action_code: 'QW1_APPEND', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: JSON.stringify({ k: 1 }) });
+      assert(row && row.id > 0 && row.entry_hash, '写入应返回已封链的行');
+      const r = auditRepo.verifyChain();
+      assert(r.ok, '追加后链仍应完整');
+      assertEq(r.total, before + 1, '总行数应 +1');
+    });
+
+    await t('SQW1-4 合法补链路径放行：entry_hash IS NULL 的行可被回填（等价 backfillAuditChain）', () => {
+      // 模拟低层 bootstrap 写入（不带链字段），再按 backfill 语义补链——补完链必须仍完整
+      const now = new Date().toISOString();
+      const ins = db.prepare(`INSERT INTO audit_logs (action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at) VALUES ('QW1_BOOTSTRAP','system',0,NULL,'系统','{}',?)`).run(now);
+      const id = Number(ins.lastInsertRowid);
+      const prev = db.prepare('SELECT entry_hash FROM audit_logs WHERE entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1').get().entry_hash;
+      const h = dbMod.computeAuditEntryHash(prev, id, 'QW1_BOOTSTRAP', 'system', 0, null, '系统', '{}', now);
+      db.prepare('UPDATE audit_logs SET prev_hash = ?, entry_hash = ? WHERE id = ?').run(prev, h, id);
+      assert(auditRepo.verifyChain().ok, '补链后链应完整');
+    });
+
+    await t('SQW1-5 非法 UPDATE 阻断：已封链行的任何列都改不动', () => {
+      const id = db.prepare('SELECT id FROM audit_logs WHERE entry_hash IS NOT NULL ORDER BY id DESC LIMIT 1').get().id;
+      let e1 = null, e2 = null;
+      try { db.prepare("UPDATE audit_logs SET detail_json = '{\"tampered\":1}' WHERE id = ?").run(id); } catch (e) { e1 = e; }
+      try { db.prepare("UPDATE audit_logs SET entry_hash = 'deadbeef' WHERE id = ?").run(id); } catch (e) { e2 = e; }
+      assert(e1 && /仅追加/.test(e1.message), 'detail_json 篡改应被阻断');
+      assert(e2 && /仅追加/.test(e2.message), 'entry_hash 覆写应被阻断');
+      assert(auditRepo.verifyChain().ok, '阻断后链仍完整');
+    });
+
+    await t('SQW1-6 非法 DELETE 阻断：无归档锚点的审计行删不掉（含旧 system.ts:764 原句）', () => {
+      // 先造两条备份事件（夹在普通事件之间），保证旧删法确有目标行可删——否则 0 行命中时
+      // 触发器根本不触发，"被阻断"会退化成假绿。
+      auditRepo.writeAuditLog({ action_code: 'BACKUP_CREATED', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: JSON.stringify({ event: 'database_backup', backup_file: 'qw1-a.db' }) });
+      auditRepo.writeAuditLog({ action_code: 'BACKUP_CREATED', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: JSON.stringify({ event: 'database_backup', backup_file: 'qw1-b.db' }) });
+      auditRepo.writeAuditLog({ action_code: 'QW1_TAIL', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: '{}' });
+      let e1 = null, e2 = null;
+      const id = db.prepare('SELECT id FROM audit_logs ORDER BY id DESC LIMIT 1').get().id;
+      try { db.prepare('DELETE FROM audit_logs WHERE id = ?').run(id); } catch (e) { e1 = e; }
+      // 缺陷原句（清除备份历史）逐字复刻
+      try { db.prepare("DELETE FROM audit_logs WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%'").run(); } catch (e) { e2 = e; }
+      assert(e1 && /仅追加/.test(e1.message), '单行删除应被阻断');
+      assert(e2 && /仅追加/.test(e2.message), '旧「清除备份历史」删除语句应被阻断');
+      assert(auditRepo.verifyChain().ok, '阻断后链仍完整');
+    });
+
+    await t('SQW1-7 缺陷复现：旧「清除备份历史」删法确实打断链（在副本上摘掉守卫后实测）', () => {
+      // 先在主库补两条备份事件（首尾各一条普通事件夹住它们，确保删的是链中间）
+      auditRepo.writeAuditLog({ action_code: 'BACKUP_CREATED', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: JSON.stringify({ event: 'database_backup', backup_file: 'qw1-a.db' }) });
+      auditRepo.writeAuditLog({ action_code: 'BACKUP_CREATED', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: JSON.stringify({ event: 'database_backup', backup_file: 'qw1-b.db' }) });
+      auditRepo.writeAuditLog({ action_code: 'QW1_TAIL', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: '{}' });
+      const copy = snapshotDb('broken.db');
+      const d = new BetterSqliteQW(copy);
+      d.exec('DROP TRIGGER IF EXISTS trg_audit_logs_append_only_delete');
+      const info = d.prepare("DELETE FROM audit_logs WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%'").run();
+      assert(info.changes >= 2, `应删掉备份事件行，实删 ${info.changes}`);
+      // 断链判据 = verifyChain 的第一道校验：某行 prev_hash ≠ 其前一存活行的 entry_hash
+      const brokenCount = d.prepare(`
+        SELECT COUNT(*) AS n FROM audit_logs a
+         WHERE a.prev_hash IS NOT NULL
+           AND a.prev_hash <> COALESCE((SELECT b.entry_hash FROM audit_logs b WHERE b.id < a.id ORDER BY b.id DESC LIMIT 1), a.prev_hash)
+      `).get().n;
+      d.close();
+      assert(brokenCount > 0, '旧删法必须能复现出链断裂（否则本缺陷断言失效）');
+    });
+
+    await t('SQW1-8 修复后：clearBackupHistory 为仅追加实现，历史清空且链完整', () => {
+      assert(auditRepo.listBackupHistory().length >= 2, '清除前应能看到备份历史');
+      const r = auditRepo.clearBackupHistory('qw1');
+      assert(r && r.cleared_before, '应返回清除时间点');
+      assertEq(auditRepo.listBackupHistory().length, 0, '清除后备份历史应为空');
+      assert(auditRepo.verifyChain().ok, '清除备份历史后链必须仍完整（本任务核心回归）');
+      // 清除标记本身入链可查，且不会被当成备份事件展示
+      const marker = db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code = 'BACKUP_HISTORY_CLEARED'").get().n;
+      assert(marker >= 1, '清除动作本身必须留痕');
+      // 标记之后的新备份事件照常展示
+      auditRepo.writeAuditLog({ action_code: 'BACKUP_CREATED', action_target_type: 'system', action_target_id: 0, operator_name: 'qw1', detail_json: JSON.stringify({ event: 'database_backup', backup_file: 'qw1-c.db' }) });
+      assertEq(auditRepo.listBackupHistory().length, 1, '清除标记之后的备份事件应可见');
+    });
+
+    await t('SQW1-9 归档路径放行：写锚点后删除前缀行，全链（archive.db + 主库）仍可验', () => {
+      const archDb = dbMod.getArchiveDatabase();
+      const rows = db.prepare('SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id ASC LIMIT 3').all();
+      assert(rows.length === 3, '主库应有足够审计行供归档');
+      const nowA = new Date().toISOString();
+      const insA = archDb.prepare(`INSERT OR IGNORE INTO archived_audit_logs (id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash, archived_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+      for (const r0 of rows) insA.run(r0.id, r0.action_code, r0.action_target_type, r0.action_target_id, r0.action_target_uuid, r0.operator_name, r0.detail_json, r0.created_at, r0.prev_hash, r0.entry_hash, nowA);
+      const first = rows[0], last = rows[rows.length - 1];
+      db.transaction(() => {
+        const next = db.prepare('SELECT id, prev_hash FROM audit_logs WHERE id > ? ORDER BY id ASC LIMIT 1').get(last.id);
+        db.prepare('INSERT INTO audit_archive_anchors (archive_first_id, archive_last_id, archive_last_hash, main_first_id, main_first_prev_hash) VALUES (?,?,?,?,?)')
+          .run(first.id, last.id, last.entry_hash, next ? next.id : null, next ? next.prev_hash : null);
+        db.prepare('DELETE FROM audit_logs WHERE id <= ?').run(last.id);
+      })();
+      assertEq(db.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE id <= ?').get(last.id).n, 0, '归档行应已从主库删除');
+      const v = auditRepo.verifyChain();
+      assert(v.ok, `归档续接后全链仍应可验（首个断裂点=${v.first_broken_id}）`);
+    });
+
+    await t('SQW1-10 校验命令行：链完整 → 退出码 0 且输出 ok=true', () => {
+      const good = selfContainedGood; // 早期自包含快照（归档发生前），CLI 空 userData 也能走通全链
+      const r = runChainCli(good);
+      assertEq(r.status, 0, `健康库应 exit 0，实际 ${r.status}\n${r.stderr}${r.stdout}`);
+      const jsonStart = r.stdout.indexOf('{');
+      assert(jsonStart >= 0, '应输出 JSON 报告：' + r.stdout);
+      const rep = JSON.parse(r.stdout.slice(jsonStart, r.stdout.lastIndexOf('}') + 1));
+      assertEq(rep.ok, true, 'ok 应为 true');
+      assert(rep.total > 0 && rep.verified === rep.total, '应全量验过');
+      assertEq(rep.first_broken_id, null, '不应有断裂点');
+    });
+
+    await t('SQW1-11 校验命令行：链断裂 → 退出码非零且报出首个断裂点', () => {
+      const bad = path.join(qwDir, 'tampered.db');
+      fs.copyFileSync(selfContainedGood, bad); // 复制自包含快照再篡改，隔离归档前缀干扰
+      { const d = new BetterSqliteQW(bad);
+        d.exec('DROP TRIGGER IF EXISTS trg_audit_logs_append_only_update');
+        const id = d.prepare('SELECT id FROM audit_logs ORDER BY id ASC LIMIT 1 OFFSET 1').get().id;
+        d.prepare("UPDATE audit_logs SET detail_json = '{\"tampered\":1}' WHERE id = ?").run(id);
+        d.close(); }
+      const r = runChainCli(bad);
+      assert(r.status !== 0, `被篡改库必须 exit 非零，实际 ${r.status}\n${r.stdout}`);
+      const jsonStart = r.stdout.indexOf('{');
+      assert(jsonStart >= 0, '应输出 JSON 报告：' + r.stdout);
+      const rep = JSON.parse(r.stdout.slice(jsonStart, r.stdout.lastIndexOf('}') + 1));
+      assertEq(rep.ok, false, 'ok 应为 false');
+      assert(rep.first_broken_id > 0, '应报出首个断裂点 id');
+    });
+
+    await t('SQW1-12 契约：清库不再删审计链行 + 命令行不复制哈希实现（单一真相源）', () => {
+      assert(!/DELETE\s+FROM\s+audit_logs/i.test(sysSrcQW), 'system.ts 不得再出现 DELETE FROM audit_logs');
+      assert(/clearBackupHistory/.test(sysSrcQW), '清除备份历史应改走仅追加实现');
+      assert(!/'audit_logs'\s*\]/.test(sysSrcQW.split('audit_logs:')[1].split('\n')[0] + ']'), 'audit_logs 清除项不得再包含主审计表');
+      const cli = fs.readFileSync(path.join(R, 'scripts/audit-chain-verify.js'), 'utf8');
+      assert(/verifyChain\(\)/.test(cli), '命令行必须复用 verifyChain()');
+      assert(!/createHash|sha256/i.test(cli), '命令行不得自带哈希实现（防两份实现漂移）');
+      const pkg = JSON.parse(fs.readFileSync(path.join(R, 'package.json'), 'utf8'));
+      assertEq(pkg.scripts['audit:verify-chain'], 'electron scripts/audit-chain-verify.js', 'package.json 未登记链校验命令');
+    });
   }
 
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────

@@ -745,12 +745,16 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
       expert_rules:     ['expert_experiences', 'constraint_rules'],
       case_reviews:     ['case_reviews'],
       feedback:         ['execution_feedbacks', 'recommendations'],
-      audit_logs:       ['external_call_audits', 'outbound_security_audits', 'restore_audit_logs', 'audit_logs'],
+      // QW1：主审计链表 audit_logs **不在清除列表内**——它是仅追加哈希链（v45 触发器 DB 层强制），
+      //   删任意一行都会让 verifyChain 永久报断裂。此处只清三张非链审计表；主链的体量治理走
+      //   归档路径（archive-maintenance-service：先写 audit_archive_anchors 锚点再删，链可续接）。
+      audit_logs:       ['external_call_audits', 'outbound_security_audits', 'restore_audit_logs'],
       // 备份历史实际存于 audit_logs.detail_json；不删除磁盘备份文件。
       backup_history:   [],
     };
 
     const cleared: string[] = [];
+    const auditChainNotices: string[] = [];
     const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?");
     const clearSelected = db.transaction(() => {
       for (const section of sections) {
@@ -760,13 +764,20 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
           db.prepare(`DELETE FROM ${tbl}`).run();
           cleared.push(tbl);
         }
-        if (section === 'backup_history') {
-          db.prepare("DELETE FROM audit_logs WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%'").run();
-          cleared.push('backup_history:audit_logs');
+        if (section === 'audit_logs') {
+          auditChainNotices.push('主审计日志为仅追加哈希链，未删除；已清除外发调用/外发安全/还原审计三类记录');
         }
       }
     });
     clearSelected();
+
+    // QW1：「清除备份历史」改为仅追加实现——追加一条清除标记（后续列表按标记时间过滤），
+    //   绝不再从 audit_logs 中间挖行（那会让 verifyChain 永久断裂）。故置于清除事务之外。
+    if (sections.includes('backup_history')) {
+      const { cleared_before } = auditRepository.clearBackupHistory(opName);
+      cleared.push('backup_history:marker@' + cleared_before);
+      auditChainNotices.push('备份历史已按仅追加方式清除（审计链未被删改，历史记录不再展示）');
+    }
 
     // P1-02 修复：勾选「清除 ML 训练数据」时，逐工艺清真实 Python 文件池（data_pool.json + 模型 + OOD/MSPC/快照）。
     //   ML 服务离线时非阻断（与自动备份同语义），cleared 标记 ml_pool:<pc> 便于审计与前端提示。
@@ -790,6 +801,6 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
     }
 
     auditRepository.writeAuditLog({ action_code: 'DATABASE_CLEARED', action_target_type: 'system', action_target_id: 0, operator_name: opName, detail_json: JSON.stringify({ sections, cleared, mlPoolWarning }) });
-    return { ok: true, sections, cleared, mlPoolWarning };
+    return { ok: true, sections, cleared, mlPoolWarning, auditChainNotice: auditChainNotices.join('；') || null };
   });
 }

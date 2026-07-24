@@ -398,6 +398,75 @@ body.sandbox-active .sandbox-banner {
 }
 body.sandbox-active #app.layout-shell { height: calc(100vh - 28px); margin-top: 28px; }
 
+/* V6.0 A2：顶部常驻状态条 —— 28px 细条，全页面恒显（不像沙箱横幅那样条件隐藏）。
+   与训练沙箱横幅可叠加共存：沙箱激活时本条下移一层，#app 再多让 28px。 */
+.runtime-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: 28px;
+  z-index: 99998;
+  padding: 0 14px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: calc(11px * var(--font-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  -webkit-app-region: drag;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body.sandbox-active .runtime-status-bar { top: 28px; }
+#app.layout-shell { margin-top: 28px; height: calc(100vh - 28px); }
+body.sandbox-active #app.layout-shell { margin-top: 56px; height: calc(100vh - 56px); }
+
+.runtime-status-bar .rsb-sep { width: 1px; height: 12px; background: var(--color-border-base); flex-shrink: 0; }
+.runtime-status-bar .rsb-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.runtime-status-bar .rsb-item .sb-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.runtime-status-bar .rsb-clickable { cursor: pointer; -webkit-app-region: no-drag; }
+.runtime-status-bar .rsb-clickable:hover .sb-txt { color: var(--text-primary); }
+
+/* 运行模式徽标——三态各自独立视觉语言（图标 + 文字 + 纹理/边框），不单靠颜色区分（无障碍双编码）。 */
+.rsb-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 10px;
+  border-radius: 3px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+.rsb-mode-badge svg { flex-shrink: 0; }
+/* PRODUCTION：实色填充（无障碍编码①=纯色块面 + 盾牌图标 + 文字）*/
+.rsb-mode-badge.rsb-mode-production {
+  background: var(--success);
+  border: 1px solid var(--success);
+  color: #fff;
+}
+/* DEMO：琥珀斜纹（无障碍编码②=对角条纹纹理 + 烧瓶图标 + 文字，绝不只靠琥珀色区分）*/
+.rsb-mode-badge.rsb-mode-demo {
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--warning) 0, var(--warning) 6px,
+    rgba(0,0,0,0.18) 6px, rgba(0,0,0,0.18) 12px
+  );
+  border: 1px solid var(--warning);
+  color: #1a1a2e;
+}
+/* DEVELOPMENT：中性虚框（无障碍编码③=虚线描边 + 扳手图标 + 文字，非实色非条纹一眼可辨）*/
+.rsb-mode-badge.rsb-mode-development {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--text-secondary);
+}
+
 /* ==========================================================================
    DR-5：抗疲劳防错觉工业 CSS 工具类（规范来源：全栈架构规范书 §3.3）
    ========================================================================== */
@@ -570,6 +639,10 @@ body.sandbox-active #app.layout-shell { height: calc(100vh - 28px); margin-top: 
 }
 .nav-item .icon { font-size: calc(15px * var(--font-scale)); width: 20px; text-align: center; }
 .nav-divider { height: 1px; background: var(--border); margin: 4px 12px; }
+/* E4a：沙盘培训 PRODUCTION 模式收敛——置灰而非隐藏，鼠标悬停 title 说明原因 */
+.nav-item.nav-item-mode-restricted { opacity: 0.45; cursor: not-allowed; }
+.nav-item.nav-item-mode-restricted:hover { background: transparent; color: var(--text-secondary); }
+.nav-item.nav-item-mode-restricted:hover .nav-icon { transform: none; }
 
 .sidebar-footer { padding: 12px 16px; border-top: 1px solid var(--border); font-size: calc(11px * var(--font-scale)); color: var(--text-muted); }
 .sidebar-footer div { margin-bottom: 2px; }

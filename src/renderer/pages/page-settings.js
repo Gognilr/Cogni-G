@@ -1419,8 +1419,9 @@ var _CLEAR_SECTIONS = [
   { key: 'expert_rules',    label: '专家经验、约束规则' },
   { key: 'case_reviews',    label: '案例复盘记录' },
   { key: 'feedback',        label: '执行反馈与建议' },
-  { key: 'audit_logs',      label: '外发调用日志、审计日志' },
-  { key: 'backup_history',  label: '备份历史记录（不删除备份文件，仅删除记录）' },
+  // QW1：主审计日志是仅追加哈希链，任何删除都会让链校验永久断裂，故不在清除范围内（标签如实说明）。
+  { key: 'audit_logs',      label: '外发调用日志、还原审计（主审计链仅追加，不可清除）' },
+  { key: 'backup_history',  label: '备份历史记录（不删除备份文件，按仅追加方式停止展示）' },
 ];
 
 async function renderDangerZoneTab(tabEl) {
@@ -1554,6 +1555,8 @@ window.submitClearDatabase = async function() {
     showToast(t('数据清除完成，已自动备份'), 'success');
     // P1-02：ML 训练文件池清理为旁路（依赖 ML 服务在线），离线时单独告警提示用户重试
     if (r.mlPoolWarning) { showToast(r.mlPoolWarning, 'warning'); }
+    // QW1：审计链仅追加，清除范围与用户勾选可能不完全一致，如实回告（主进程已给出中文说明）
+    if (r.auditChainNotice) { showToast(r.auditChainNotice, 'info'); }
   } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
 };
 

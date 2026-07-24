@@ -20,6 +20,21 @@
   <script src="theme-preinit-body.js"></script>
   <!-- H6：训练沙箱模式常驻警示横幅（默认隐藏；body.sandbox-active 时显示，覆盖全部页面，不可关闭）-->
   <div id="sandboxBanner" class="sandbox-banner">🧪 沙箱模式 — 所有改动不影响生产数据</div>
+  <!-- V6.0 A2：顶部常驻状态条（28px，全页面常驻，不可关闭）—— 运行模式徽标（PRODUCTION 实色 /
+       DEMO 琥珀斜纹 / DEVELOPMENT 虚框，色觉无障碍双编码：图标+文字+纹理，不单靠颜色）+ ML 服务状态 +
+       活动账套名。模式认知靠此条常驻显示，不靠弹窗（跃迁建议书 §「状态可见性」）。
+       数据来源：运行模式启动取一次 runtime:getMode + 订阅 onRuntimeModeChanged 推送，不轮询；
+       ML 服务/账套无对应推送事件，复用既有 30s 心跳（app.js window.refreshRuntimeStatus）一并刷新，
+       不新增独立轮询回路。任一项取数失败一律降级显示「未知」，绝不阻塞页面渲染。 -->
+  <div id="runtimeStatusBar" class="runtime-status-bar" role="status" aria-live="polite">
+    <span id="rsbMode" class="rsb-mode-badge rsb-mode-development">
+      <span class="rsb-mode-text" data-i18n="开发环境 / Development">开发环境 / Development</span>
+    </span>
+    <span class="rsb-sep"></span>
+    <span id="rsbMl" class="rsb-item"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="ML服务: 检测中…">ML服务: 检测中…</span></span>
+    <span class="rsb-sep"></span>
+    <span id="rsbLedger" class="rsb-item rsb-clickable" data-action="idx.gotoPage" data-action-args='["page-economics-center"]' data-i18n-title="点击前往经济中心" title="点击前往经济中心"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="账套: 加载中…">账套: 加载中…</span></span>
+  </div>
   <div id="app" class="layout-shell">
     <div class="sidebar sys-sidebar">
       <!-- 侧边栏品牌面板：点击任意区域折叠/展开 -->
@@ -61,74 +76,69 @@
             <span data-i18n="驾驶舱">驾驶舱</span>
           </div>
         </div>
+        <!-- E4a：菜单序 = 业务数据流（数据进 → 分析 → 决策 → 验证），5 组视觉分组（非折叠容器） -->
         <div class="nav-section">
-          <div class="nav-section-title" data-i18n="分析闭环">分析闭环</div>
+          <div class="nav-section-title" data-i18n="生产主线">生产主线</div>
+          <div class="nav-item" data-page="page-data-gateway">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <span data-i18n="数据接入">数据接入</span>
+          </div>
           <div class="nav-item" data-page="page-task-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m20 12 2 0"/><path d="m2 12 2 0"/></svg>
-            <span data-i18n="分析任务中心">分析任务中心</span>
+            <span data-i18n="分析任务">分析任务</span>
           </div>
           <div class="nav-item" data-page="page-decision-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9h-4.5M12 21v-4.5M3 12a9 9 0 0 1 9-9m-9 9h4.5M12 3v4.5"/></svg>
-            <span data-i18n="决策分析中心">决策分析中心</span>
+            <span data-i18n="决策分析">决策分析</span>
           </div>
           <div class="nav-item" data-page="page-feedback-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 0 0 4.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 0 1-15.357-2m15.357 2H15"/></svg>
-            <span data-i18n="反馈结果中心">反馈结果中心</span>
+            <span data-i18n="反馈与验证">反馈与验证</span>
           </div>
         </div>
         <div class="nav-section">
-          <div class="nav-section-title" data-i18n="研发与推演">研发与推演</div>
-          <div class="nav-item" data-page="page-economics-center">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-            <span data-i18n="经济效益推演中心">经济效益推演中心</span>
-          </div>
-          <div class="nav-item" data-page="page-scaleup-center" data-feature="scaleup">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15h4V7H5v8Z"/><path d="M10 15h4V4h-4v11Z"/><path d="M15 15h4V9h-4v6Z"/><path d="M7 7V5"/><path d="M12 4V2"/><path d="M17 9V7"/></svg>
-            <span data-i18n="研发放大推演中心">研发放大推演中心</span>
-          </div>
-        </div>
-        <div class="nav-section">
-          <div class="nav-section-title" data-i18n="安全与规则">安全与规则</div>
-          <div class="nav-item" data-page="page-rules-center">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4h8z"/></svg>
-            <span data-i18n="规则与约束中心">规则与约束中心</span>
-          </div>
-        </div>
-        <div class="nav-section">
-          <div class="nav-section-title" data-i18n="工艺与数据">工艺与数据</div>
+          <div class="nav-section-title" data-i18n="工艺资产">工艺资产</div>
           <div class="nav-item" data-page="page-process-graph">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 0 0-5.656 0l-4 4a4 4 0 1 0 5.656 5.656l1.102-1.101m-.758-4.899a4 4 0 0 0 5.656 0l4-4a4 4 0 0 0-5.656-5.656l-1.1 1.1"/></svg>
-            <span data-i18n="工艺组态中心">工艺组态中心</span>
+            <span data-i18n="工艺组态">工艺组态</span>
           </div>
-          <div class="nav-item" data-page="page-data-gateway">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-            <span data-i18n="数据导入中心">数据导入中心</span>
+          <div class="nav-item" data-page="page-rules-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2zm10-10V7a4 4 0 0 0-8 0v4h8z"/></svg>
+            <span data-i18n="规则与约束">规则与约束</span>
           </div>
-        </div>
-        <div class="nav-section">
-          <div class="nav-section-title" data-i18n="经验沉淀">经验沉淀</div>
           <div class="nav-item" data-page="page-experience-center">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16 2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>
-            <span data-i18n="专家经验中心">专家经验中心</span>
+            <span data-i18n="专家经验">专家经验</span>
           </div>
           <div class="nav-item" data-page="page-case-review">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></svg>
-            <span data-i18n="案例复盘中心">案例复盘中心</span>
-          </div>
-          <div class="nav-item" data-page="page-training-center">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M9 3h6l1 3h4l-3 15H7L4 6h4l1-3Z"/><path d="M9 10h6"/><path d="M10 14h4"/></svg>
-            <span data-i18n="沙盘培训中心">沙盘培训中心</span>
+            <span data-i18n="案例复盘">案例复盘</span>
           </div>
         </div>
         <div class="nav-section">
-          <div class="nav-section-title" data-i18n="AI 与数据安全">AI 与数据安全</div>
-          <div class="nav-item" data-page="page-audit-center">
-            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            <span data-i18n="保密与审计中心">保密与审计中心</span>
+          <div class="nav-section-title" data-i18n="推演工具">推演工具</div>
+          <div class="nav-item" data-page="page-economics-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <span data-i18n="经济推演">经济推演</span>
           </div>
+          <div class="nav-item" data-page="page-scaleup-center" data-feature="scaleup">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15h4V7H5v8Z"/><path d="M10 15h4V4h-4v11Z"/><path d="M15 15h4V9h-4v6Z"/><path d="M7 7V5"/><path d="M12 4V2"/><path d="M17 9V7"/></svg>
+            <span data-i18n="放大推演">放大推演</span>
+          </div>
+        </div>
+        <div class="nav-section">
+          <div class="nav-section-title" data-i18n="治理与监控">治理与监控</div>
           <div class="nav-item" data-page="page-ml-monitor">
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-            <span data-i18n="ML 服务监控中心">ML 服务监控中心</span>
+            <span data-i18n="模型治理">模型治理</span>
+          </div>
+          <div class="nav-item" data-page="page-audit-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span data-i18n="保密与审计">保密与审计</span>
+          </div>
+          <div class="nav-item" id="navTrainingCenter" data-page="page-training-center">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M9 3h6l1 3h4l-3 15H7L4 6h4l1-3Z"/><path d="M9 10h6"/><path d="M10 14h4"/></svg>
+            <span data-i18n="沙盘培训">沙盘培训</span>
           </div>
         </div>
       </div>

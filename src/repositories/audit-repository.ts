@@ -126,12 +126,52 @@ export class AuditRepository {
     return { logs: rows, total: countRow.count };
   }
 
+  /**
+   * QW1：「清除备份历史」的仅追加实现。
+   *
+   * 备份历史并非独立表，而是 audit_logs 里 detail_json 含 database_backup 的审计行。此前的实现直接
+   * `DELETE FROM audit_logs …`，会从哈希链中间挖掉若干行 → verifyChain 永久报断裂（用户清一次备份
+   * 历史就把自己的审计链"证伪"了）。改为**追加一条清除标记**并由 listBackupHistory 按标记时间过滤：
+   * 用户意图（历史不再展示）得到满足，链一字未动，且"谁在何时清了历史"本身进入审计。
+   */
+  clearBackupHistory(operatorName: string): { cleared_before: string } {
+    const cutoff = new Date().toISOString();
+    // 标记行的 detail_json 刻意不含 'database_backup' 字样，否则会被 listBackupHistory 当成备份事件展示。
+    this.writeAuditLog({
+      action_code: 'BACKUP_HISTORY_CLEARED',
+      action_target_type: 'system',
+      action_target_id: 0,
+      operator_name: operatorName,
+      detail_json: JSON.stringify({ event: 'backup_history_cleared', cleared_before: cutoff }),
+    });
+    return { cleared_before: cutoff };
+  }
+
+  /**
+   * QW1：最近一次「清除备份历史」标记的行 id（无标记则 null）。
+   * 刻意用 id 而非 created_at 作分界——created_at 走 `datetime('now')` 为**秒级**粒度，
+   * 同一秒内清除后立即产生的备份事件会与标记时间戳字符串相等，被 strict `>` 过滤误删而静默不可见。
+   * id 单调自增，插入晚于标记的行 id 必更大，边界稳健不受时钟粒度影响。
+   */
+  private getBackupHistoryCutoffId(): number | null {
+    const db = getDatabase();
+    const row = db.prepare(
+      "SELECT MAX(id) AS cutoff_id FROM audit_logs WHERE action_code = 'BACKUP_HISTORY_CLEARED'"
+    ).get() as { cutoff_id: number | null } | undefined;
+    return row?.cutoff_id ?? null;
+  }
+
   listBackupHistory(limit = 1000): Array<{ event: string; file: string; operator: string; created_at: string }> {
     const db = getDatabase();
     // 取全量备份事件（按时间倒序），再在内存里施加保留策略，避免 SQL LIMIT 过早截断手动备份。
+    // QW1：早于最近一次清除标记的事件不再展示（审计行本身仍在链上，仅不展示）。
+    const cutoffId = this.getBackupHistoryCutoffId();
     const rows = db.prepare(
-      "SELECT operator_name, detail_json, created_at FROM audit_logs WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%' ORDER BY created_at DESC LIMIT ?"
-    ).all(limit) as Array<{ operator_name: string; detail_json: string; created_at: string }>;
+      `SELECT operator_name, detail_json, created_at FROM audit_logs
+        WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%'
+          AND (? IS NULL OR id > ?)
+        ORDER BY id DESC LIMIT ?`
+    ).all(cutoffId, cutoffId, limit) as Array<{ operator_name: string; detail_json: string; created_at: string }>;
     const mapped = rows.map(r => {
       try {
         const d = JSON.parse(r.detail_json || '{}');

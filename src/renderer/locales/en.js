@@ -392,6 +392,25 @@ window.__I18N_EN = {
   '经验沉淀': 'Knowledge Base',
   'AI 与数据安全': 'AI & Data Security',
   '系统维护': 'System',
+  // ── E4a 侧栏信息架构重构（2026-07-24）：5 组分组标题 + 去"中心"后缀显示名 ──
+  '生产主线': 'Production Line',
+  '工艺资产': 'Process Assets',
+  '推演工具': 'Simulation Tools',
+  '治理与监控': 'Governance & Monitoring',
+  '数据接入': 'Data Ingestion',
+  '分析任务': 'Analysis Tasks',
+  '决策分析': 'Decision Analysis',
+  '反馈与验证': 'Feedback & Validation',
+  '工艺组态': 'Process Config',
+  '规则与约束': 'Rules & Constraints',
+  '专家经验': 'Expert Experience',
+  '放大推演': 'Scale-up Simulation',
+  '模型治理': 'Model Governance',
+  '保密与审计': 'Security & Audit',
+  '沙盘培训': 'Sandbox Training',
+  '正式数据模式下不可用': 'Not available in Production Evidence mode',
+  '沙盘培训使用虚构/演示数据，正式数据证据模式下为避免与真实生产数据混淆已收起，请切换至演示或开发模式后再进入。':
+    'Sandbox Training uses fictional/demo data. It is collapsed in Production Evidence mode to avoid confusion with real production data — switch to Demo or Development mode to use it.',
 
   // ── 导航条目 / 页面标题 ──
   '分析任务中心': 'Task Center',
@@ -459,6 +478,16 @@ window.__I18N_EN = {
   'ML服务: 在线': 'ML Service: Online',
   'ML服务: 离线': 'ML Service: Offline',
   'ML服务: 异常': 'ML Service: Error',
+
+  // ── V6.0 A2：顶部常驻状态条 ──
+  '正式数据 / Production Evidence': 'Production Evidence',
+  '演示环境 / Demo': 'Demo',
+  '开发环境 / Development': 'Development',
+  '活动账套': 'Active price book',
+  '未设置账套': 'No active price book',
+  '账套: 加载中…': 'Price book: Loading…',
+  '点击前往经济中心': 'Click to go to the Economics Center',
+
   '工智策': 'CogniPlant',
   '退出登录': 'Sign Out',
 
@@ -8005,4 +8034,9 @@ window.__I18N_EN = {
   '缺少有效预测目标，Sobol 估计不可用于参数结论。': 'No valid prediction target is available; the Sobol estimate cannot support a parameter conclusion.',
   '仅适用于本次 run、最多四个字段及 Saltelli 相对扰动邻域的 Sobol 一阶估计；不含交互效应，不可替代试验与人工结论。': 'Applies only to first-order Sobol estimation for this run, up to four fields, and the Saltelli relative-perturbation neighborhood. It excludes interactions and does not replace experiments or human conclusions.',
   'Sobol 估计未完成，不能作主效应结论。': 'The Sobol estimate was not completed, so no main-effect conclusion can be made.',
+  // V6.0 QW1 审计仅追加
+  '外发调用日志、还原审计（主审计链仅追加，不可清除）': 'Outbound call logs and restore audits (the main audit chain is append-only and cannot be cleared)',
+  '备份历史记录（不删除备份文件，按仅追加方式停止展示）': 'Backup history records (backup files are kept; history is hidden in an append-only way)',
+  '主审计日志为仅追加哈希链，未删除；已清除外发调用/外发安全/还原审计三类记录': 'The main audit log is an append-only hash chain and was not deleted; outbound call, outbound security, and restore audit records were cleared',
+  '备份历史已按仅追加方式清除（审计链未被删改，历史记录不再展示）': 'Backup history was cleared in an append-only way (the audit chain was neither deleted nor modified; history is no longer displayed)',
 };

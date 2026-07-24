@@ -6,25 +6,26 @@
 
 const pageTitles = {
   'page-dashboard': '驾驶舱',
-  'page-task-center': '分析任务中心',
-  'page-rules-center': '规则与约束中心',
-  'page-experience-center': '专家经验中心',
-  'page-case-review': '案例复盘中心',
-  'page-decision-center': '决策分析中心',
-  'page-feedback-center': '反馈结果中心',
-  'page-economics-center': '经济效益推演中心',
-  'page-scaleup-center': '研发放大推演中心',
-  'page-training-center': '沙盘培训中心',
-  'page-audit-center': '保密与审计中心',
+  // E4a：显示名去"中心"后缀（page id 不变，纯 i18n 显示层，与侧栏 data-i18n 保持一致）
+  'page-task-center': '分析任务',
+  'page-rules-center': '规则与约束',
+  'page-experience-center': '专家经验',
+  'page-case-review': '案例复盘',
+  'page-decision-center': '决策分析',
+  'page-feedback-center': '反馈与验证',
+  'page-economics-center': '经济推演',
+  'page-scaleup-center': '放大推演',
+  'page-training-center': '沙盘培训',
+  'page-audit-center': '保密与审计',
   'page-prompt-center': '提示词中心',
   'page-backup': '数据备份中心',
   'page-settings': '系统设置',
   'page-context-view': '上下文数据预览',
-  'page-ml-monitor': 'ML 服务监控中心',
+  'page-ml-monitor': '模型治理',
   'page-task-data-editor': '任务数据编辑',
   'page-license-center': '许可证管理',
-  'page-process-graph': '工艺组态中心',
-  'page-data-gateway': '数据导入中心',
+  'page-process-graph': '工艺组态',
+  'page-data-gateway': '数据接入',
   'page-recycle-bin': '任务回收站',
   'page-attention-center': '分析发现汇聚',
   'page-design-gallery': '组件画廊'
@@ -1398,6 +1399,15 @@ function switchPage(pageId) {
     if (typeof showToast === 'function') showToast(t('该功能已下线，已返回驾驶舱'), 'info');
     pageId = 'page-dashboard';
   }
+  // E4a：正式数据证据模式下沙盘培训收敛——菜单置灰只是 UX，直达同样必须 fail-closed。
+  if (pageId === 'page-training-center' && window._runtimeMode === 'PRODUCTION') {
+    showModal(
+      t('正式数据模式下不可用'),
+      '<div style="font-size:calc(13px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
+        escapeHtml(t('沙盘培训使用虚构/演示数据，正式数据证据模式下为避免与真实生产数据混淆已收起，请切换至演示或开发模式后再进入。')) + '</div>',
+      '<button class="btn btn-primary" ' + gwAction('app.closeModal') + '>' + t('我知道了') + '</button>', false);
+    return;
+  }
   // 培训页是沙箱专属工作台。菜单显隐只是 UX，直达同样必须 fail-closed。
   if (pageId === 'page-training-center' && !window._sandboxActive) {
     showModal(
@@ -1756,15 +1766,40 @@ window.refreshRuntimeStatus = function() {
   })();
   (async function() {
     var el = document.getElementById('statusMl');
-    if (!el) return;
+    // V6.0 A2：顶部常驻状态条的 ML 服务状态复用本次探测结果一并刷新，不新增独立轮询回路。
+    var rsbEl = document.getElementById('rsbMl');
+    if (!el && !rsbEl) return;
     try {
       var h = await window.api.ml.health();
       if (h && h.healthy) {
-        window.setSbItem(el, t('ML服务: 在线'), 'ok');
+        if (el) window.setSbItem(el, t('ML服务: 在线'), 'ok');
+        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 在线'), 'ok');
       } else {
-        window.setSbItem(el, t('ML服务: 离线'), 'bad');
+        if (el) window.setSbItem(el, t('ML服务: 离线'), 'bad');
+        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 离线'), 'bad');
       }
-    } catch (e) { window.setSbItem(el, t('ML服务: 异常'), 'bad'); }
+    } catch (e) {
+      if (el) window.setSbItem(el, t('ML服务: 异常'), 'bad');
+      // A2：状态条自身取数失败必须降级为「未知」，绝不抛错阻塞页面渲染。
+      if (rsbEl) window.setSbItem(rsbEl, t('未知'), 'idle');
+    }
+  })();
+  (async function() {
+    // V6.0 A2：活动账套名（econ:listBooks 免 token，激活档在前）；无对应推送事件，复用本心跳周期刷新。
+    var rsbEl = document.getElementById('rsbLedger');
+    if (!rsbEl) return;
+    try {
+      var res = await window.api.econ.listBooks();
+      var books = (typeof window.gwUnwrap === 'function') ? window.gwUnwrap(res) : res;
+      var active = Array.isArray(books) ? books.filter(function(b) { return b && b.is_active; })[0] : null;
+      if (active && active.name) {
+        // 账套名来自数据库、经用户配置写入：走 setSbItem→textContent 赋值（非 innerHTML 拼接），
+        // 天然免注入，无需再 escapeHtml（重复转义反而会让 & < > 等字符在屏上显示为转义实体）。
+        window.setSbItem(rsbEl, t('活动账套') + '：' + active.name, 'ok');
+      } else {
+        window.setSbItem(rsbEl, t('未设置账套'), 'idle');
+      }
+    } catch (e) { window.setSbItem(rsbEl, t('未知'), 'idle'); }
   })();
   // 本地 LLM Provider 状态：探测默认（或首个启用）本地 provider 的连通性
   (async function() {
@@ -1977,6 +2012,64 @@ window.applySandboxBanner = async function() {
   } catch (_e) { /* 主进程未就绪或异常时按非沙箱处理，不影响主流程 */ }
 };
 
+// V6.0 A2：顶部常驻状态条 —— 运行模式徽标。三态各自独立视觉语言（图标+文字+纹理/边框），
+// 不单靠颜色区分（无障碍双编码，见 styles.css .rsb-mode-*）。PRODUCTION 文案刻意不提"联网/已连
+// 生产系统"——该模式只表示"使用已核验真实数据并执行正式证据门"，与联网无关（永久单机离线守卫）。
+var RSB_MODE_META = {
+  DEMO:        { cls: 'rsb-mode-demo',        icon: 'flask',  text: '演示环境 / Demo' },
+  DEVELOPMENT: { cls: 'rsb-mode-development', icon: 'wrench', text: '开发环境 / Development' },
+  PRODUCTION:  { cls: 'rsb-mode-production',  icon: 'shield', text: '正式数据 / Production Evidence' },
+};
+window.applyRuntimeModeBadge = function(mode) {
+  window._runtimeMode = mode || 'DEVELOPMENT'; // E4a：侧栏模式感知收敛读此全局值
+  var el = document.getElementById('rsbMode');
+  if (el) {
+    var meta = RSB_MODE_META[mode] || RSB_MODE_META.DEVELOPMENT;
+    el.className = 'rsb-mode-badge ' + meta.cls;
+    var iconHtml = (typeof window.icon === 'function') ? window.icon(meta.icon, { size: 12 }) : '';
+    // meta.text 是内置枚举常量（非用户输入/DB 文本），走 t() 国际化即可，不涉及 escapeHtml 场景。
+    el.innerHTML = iconHtml + '<span class="rsb-mode-text">' + escapeHtml(t(meta.text)) + '</span>';
+    el.title = t(meta.text);
+  }
+  if (typeof window.applyTrainingCenterModeGate === 'function') window.applyTrainingCenterModeGate();
+};
+
+// E4a：沙盘培训侧栏项模式感知收敛——PRODUCTION（正式数据证据模式）下置灰 + 悬停说明，
+// 不做隐藏（隐藏会重现"菜单又没了"的历史困惑，见记忆 license-feature-list-must-cover-all-keys）。
+// 注：本闸叠加在既有 H6 训练沙箱硬闸（window._sandboxActive，见 applySandboxBanner/switchPage）之上，
+// 互不替代——H6 闸决定"能否进入"，本闸只是同一入口在 PRODUCTION 语境下的视觉/交互降级表达。
+window.applyTrainingCenterModeGate = function() {
+  var item = document.getElementById('navTrainingCenter');
+  if (!item) return;
+  var restricted = window._runtimeMode === 'PRODUCTION';
+  item.classList.toggle('nav-item-mode-restricted', restricted);
+  if (restricted) {
+    item.setAttribute('title', t('正式数据模式下不可用'));
+    item.setAttribute('data-i18n-title', '正式数据模式下不可用');
+  } else {
+    item.removeAttribute('title');
+    item.removeAttribute('data-i18n-title');
+  }
+};
+// 启动取一次 + 订阅 onRuntimeModeChanged 推送即可，禁止轮询（切换成功主进程即时广播）。
+window.initRuntimeStatusBar = async function() {
+  try {
+    var r = await window.api.runtime.getMode();
+    var data = (typeof window.gwUnwrap === 'function') ? window.gwUnwrap(r) : (r && r.data);
+    window.applyRuntimeModeBadge(data && data.mode);
+  } catch (e) {
+    // A2：取数失败必须降级显示，绝不阻塞页面渲染或抛出未捕获异常。
+    window.applyRuntimeModeBadge('DEVELOPMENT');
+  }
+  try {
+    if (window.api && typeof window.api.onRuntimeModeChanged === 'function') {
+      window.api.onRuntimeModeChanged(function(payload) {
+        window.applyRuntimeModeBadge(payload && payload.mode);
+      });
+    }
+  } catch (e) { /* 订阅失败不影响主流程，状态条保持启动时取到的静态徽标 */ }
+};
+
 async function initAuth() {
   try {
     var overlay = document.getElementById('authOverlay');
@@ -2184,6 +2277,7 @@ window.submitAuth = async function() {
     await _hydrateUnitOptions();
     refreshLicenseStatus();
     refreshStatusBar();
+    if (typeof window.initRuntimeStatusBar === 'function') window.initRuntimeStatusBar(); // V6.0 A2：登录后取真值 + 建立订阅（冷启动时登录门可能挡掉 getMode，登录后须补取一次）
     if (window.refreshAttentionBadge) window.refreshAttentionBadge(); // B1：登录后初次点亮发现徽标
     window.startRuntimeStatusPolling(); // 问题#3：启动 ML/外部模型状态轮询
     window.startMlTrainingWatch();       // 全局训练进度芯片：捕获已在跑/后续发起的训练
@@ -2453,6 +2547,7 @@ async function applyStoredSettings() {
       applyFontSize(s.font_size || 'normal');
       applyDensity(s.density || 'comfortable'); // S2：恢复密度偏好
       if (typeof window.applySandboxBanner === 'function') await window.applySandboxBanner(); // H6：横幅与沙箱专属导航须在首屏前就绪
+      if (typeof window.initRuntimeStatusBar === 'function') window.initRuntimeStatusBar(); // V6.0 A2：顶部状态条模式徽标（不阻塞：内部已 try/catch 降级）
       if (s.operator_name) currentOperatorName = s.operator_name;
       // Phase 8：立即以旧 network_mode 为初始值更新侧边栏（同步，不依赖 IPC）
       applyNetworkMode(s.network_mode || 'online');

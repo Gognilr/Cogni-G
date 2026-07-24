@@ -324,12 +324,16 @@ function createAllTables(database: Database.Database): void {
   seedBuiltinCycleTypeDefs(database);
   seedBuiltinMechanismCorrelations(database);
 
-  // H2 审计哈希链：回填存量行（仅对 entry_hash IS NULL 的行，按 id 顺序建链）
-  backfillAuditChain(database);
-
   // P0-#2 任务归属键迁移：按 display_name 唯一匹配回填 creator_user_id（须在 users 与
   // analysis_tasks(_archive) 均已建表后调用，故置于 createAllTables 末尾）。
   backfillTaskCreatorUserId(database);
+
+  // H2 审计哈希链：回填存量行（仅对 entry_hash IS NULL 的行，按 id 顺序建链）。
+  // QW1：必须是 createAllTables 的**最后一步**——本函数之前的低层审计写入（ensureRuntimeProfile 的
+  // 启动审计、backfillTaskCreatorUserId 的归属回填审计）绕过 audit-repository 直接 INSERT，不带链字段；
+  // 若回填先跑，这些行会带着 NULL 链字段留到下次启动，届时 lastFilled 取的是 id 更大的已封链行 →
+  // prevHash 取错 → 链永久断裂。放最后即可在同一次启动内把它们补进链尾。
+  backfillAuditChain(database);
 }
 
 /**
@@ -621,10 +625,18 @@ export function backfillTaskCreatorUserId(database: Database.Database): void {
         `SELECT COUNT(*) AS n FROM analysis_tasks WHERE creator_user_id IS NULL`
       ).get() as { n: number }).n;
       try {
+        // 先以 NULL entry_hash 落行，随后就地调用 backfillAuditChain 续接——见下方说明。
         database.prepare(`
           INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
-          VALUES ('OWNERSHIP_BACKFILL_DONE', 'system', NULL, '系统', ?, datetime('now'))
+          VALUES ('OWNERSHIP_BACKFILL_DONE', 'system', 0, '系统', ?, datetime('now'))
         `).run(JSON.stringify({ backfilled_tasks: n1, backfilled_archive: n2, remaining_unowned_tasks: nullMain }));
+        // QW1：本函数写的是绕过 audit-repository 的低层审计行（entry_hash 初始 NULL）。必须在此就地
+        // 续链，而不能只依赖 createAllTables 末尾那一次 backfillAuditChain——因为本函数是 export 的，
+        // 会被直接调用（如迁移后回填、测试 S48-6）；若那些调用点后面没有 backfillAuditChain，OWNERSHIP
+        // 行就以 NULL 留在链中间，随后任何 writeAuditLog 读到 NULL 会从创世锚重新分叉，链永久断裂。
+        // backfillAuditChain 幂等（只补 entry_hash IS NULL 的行、已填的跳过），故 createAllTables 末尾
+        // 再跑一次无副作用。全新库场景下，此刻 bootstrap 行也还是 NULL，一并按 id 顺序从创世锚建链。
+        backfillAuditChain(database);
       } catch { /* 审计表结构异常不阻断启动 */ }
       log.info(`[DB] P0-#2 归属回填：tasks=${n1} archive=${n2}，仍无主 tasks=${nullMain}`);
     }
