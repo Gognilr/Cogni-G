@@ -74,33 +74,49 @@ export interface GenerateResult {
   pipeline: PipelineResult;
   topology: TopologyModel;
   warnings: string[];
+  /** 数据集根摘要（DF3，等同 manifest.dataset_sha256，此处冗余暴露便于登记/断言） */
+  datasetSha256: string;
 }
 
 export interface Manifest {
   dataset_id: string;
+  /** 数据集版本号（DF3：来自场景 dataset_version） */
+  dataset_version: string;
   factory_version: string;
   seed: number;
   epoch: string;
   span_days: number;
   scenario_sha256: string;
+  /** 数据集根摘要（DF3）：= sha256(逐内容文件 [rel, sha256] 列表的稳定序列化)，不含 manifest.json 自身以免自引用 */
+  dataset_sha256: string;
   generated_files: Array<{ rel: string; sha256: string; bytes: number }>;
   warnings: string[];
 }
 
 function sha256(buf: Buffer): string { return crypto.createHash('sha256').update(buf).digest('hex'); }
 
-/** 稳定 JSON 序列化：key 排序，保证字节稳定（manifest/ledger 哈希前提）。 */
+/**
+ * 稳定 JSON 序列化：key 排序，保证字节稳定（manifest/ledger 哈希前提）。
+ *
+ * 环检测按「当前递归路径」而非全局已访问集合——同一对象被树中不同分支共享引用
+ * （如多转化节点场景下同一周期的 setpoints 对象被多个 CycleResult 引用）是合法的
+ * 非循环结构，不应误判为循环引用；只有对象出现在自己的祖先链上才是真正的环。
+ */
 export function stableStringify(value: unknown): string {
-  const seen = new WeakSet();
+  const path: unknown[] = [];
   const norm = (v: unknown): unknown => {
     if (v === null || typeof v !== 'object') return v;
-    if (seen.has(v as object)) throw new Error('stableStringify: 循环引用');
-    seen.add(v as object);
-    if (Array.isArray(v)) return v.map(norm);
-    const obj = v as Record<string, unknown>;
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(obj).sort()) out[k] = norm(obj[k]);
-    return out;
+    if (path.includes(v)) throw new Error('stableStringify: 循环引用');
+    path.push(v);
+    try {
+      if (Array.isArray(v)) return v.map(norm);
+      const obj = v as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(obj).sort()) out[k] = norm(obj[k]);
+      return out;
+    } finally {
+      path.pop();
+    }
   };
   return JSON.stringify(norm(value), null, 2);
 }
@@ -145,15 +161,21 @@ export function generate(opts: GenerateOptions): GenerateResult {
   const allFiles: EmittedFile[] = [...dcsFiles, ...lab, ...handover, ...price, ledgerFile]
     .sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 
+  // ── 数据集根摘要（DF3）：逐内容文件 [rel, sha256] 列表哈希；不含 manifest.json 自身以免自引用 ──
+  const generatedFiles = allFiles.map((f) => ({ rel: f.rel, sha256: sha256(f.content), bytes: f.content.length }));
+  const datasetSha256 = sha256(Buffer.from(stableStringify(generatedFiles.map((f) => [f.rel, f.sha256])), 'utf8'));
+
   // ── manifest（逐文件 SHA-256，key 已排序保证字节稳定） ──
   const manifest: Manifest = {
     dataset_id: scenario.dataset_id,
+    dataset_version: scenario.dataset_version,
     factory_version: FACTORY_VERSION,
     seed: scenario.seed,
     epoch: scenario.epoch,
     span_days: scenario.span_days,
     scenario_sha256: sha256(raw),
-    generated_files: allFiles.map((f) => ({ rel: f.rel, sha256: sha256(f.content), bytes: f.content.length })),
+    dataset_sha256: datasetSha256,
+    generated_files: generatedFiles,
     warnings: finalPipeline.warnings,
   };
   const manifestFile: EmittedFile = { rel: 'manifest.json', content: Buffer.from(stableStringify(manifest), 'utf8') };
@@ -178,6 +200,7 @@ export function generate(opts: GenerateOptions): GenerateResult {
     pipeline: finalPipeline,
     topology,
     warnings: finalPipeline.warnings,
+    datasetSha256: datasetSha256,
   };
 }
 
@@ -231,6 +254,7 @@ function buildLedger(scenario: Scenario, pipeline: PipelineResult, injectedDefec
 /** 场景静态校验（DF1 期硬约束）。 */
 export function validateScenario(scenario: Scenario): void {
   if (!scenario.dataset_id || typeof scenario.dataset_id !== 'string') throw new Error('场景缺少 dataset_id');
+  if (!scenario.dataset_version || typeof scenario.dataset_version !== 'string') throw new Error('场景缺少 dataset_version（数据集版本号，V6.0 DF3 版本化要求）');
   if (!Number.isInteger(scenario.seed)) throw new Error('场景 seed 必须为整数');
   if (!Number.isFinite(scenario.span_days) || scenario.span_days <= 0) throw new Error('场景 span_days 必须为正数');
   if (!Array.isArray(scenario.regimes) || scenario.regimes.length === 0) throw new Error('场景至少需要一个 regime');

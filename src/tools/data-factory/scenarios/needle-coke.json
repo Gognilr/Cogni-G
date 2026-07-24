@@ -1,5 +1,6 @@
 {
   "dataset_id": "needle-coke",
+  "dataset_version": "1.0.0",
   "seed": 76543210,
   "epoch": "2025-03-01T00:00:00",
   "span_days": 10,

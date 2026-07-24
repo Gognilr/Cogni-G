@@ -1,5 +1,6 @@
 {
   "dataset_id": "defects-showcase",
+  "dataset_version": "1.0.0",
   "seed": 20260724,
   "epoch": "2025-01-01T00:00:00",
   "span_days": 6,

@@ -137,6 +137,8 @@ export interface ScenarioTopologyInline {
 
 export interface Scenario {
   dataset_id: string;
+  /** 数据集版本号（语义版本串，如 "1.0.0"）；V6.0 DF3 数据工厂版本化——任何输出内容变动都应升版并重钉 dataset-registry.json 的 expected_dataset_sha256 */
+  dataset_version: string;
   seed: number;
   epoch: string;          // ISO；工厂内所有时间由此推导
   span_days: number;

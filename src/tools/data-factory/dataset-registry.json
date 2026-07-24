@@ -1,0 +1,29 @@
+[
+  {
+    "dataset_id": "needle-coke",
+    "scenario_file": "needle-coke.json",
+    "dataset_version": "1.0.0",
+    "waves": ["W3", "W4"],
+    "tc_groups": ["TC-NEEDLE-COKE"],
+    "expected_dataset_sha256": "c7ed0df323990cdfef5bb549327e0caf81f998db7efff4a445332c37f354d118",
+    "note": "针状焦全链路 .cgpack 场景：黑盒历史导入 + 完整机理/血缘验收数据集"
+  },
+  {
+    "dataset_id": "minimal-3node",
+    "scenario_file": "minimal-3node.json",
+    "dataset_version": "1.0.0",
+    "waves": ["W1", "W2"],
+    "tc_groups": ["TC-TOPOLOGY-INDEPENDENCE"],
+    "expected_dataset_sha256": "90457f870c3bc9d845b6f478a1c8f14c2586028812a375e5b536b6439a62beec",
+    "note": "极简三节点 inline 场景：拓扑无关性基线，亦为 DF3 拓扑变异工装的基座"
+  },
+  {
+    "dataset_id": "defects-showcase",
+    "scenario_file": "defects-showcase.json",
+    "dataset_version": "1.0.0",
+    "waves": ["H1"],
+    "tc_groups": ["TC-DEFECT-INJECTION"],
+    "expected_dataset_sha256": "bcf843fd18a4c0852a1b2c108d963e192edf435c39bdb2c3f96140d22da3e863",
+    "note": "DF2 八类病理注入夹具：质量门/H1 数据病理识别的已知真值锚点数据集"
+  }
+]

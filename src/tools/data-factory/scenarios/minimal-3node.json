@@ -1,5 +1,6 @@
 {
   "dataset_id": "minimal-3node",
+  "dataset_version": "1.0.0",
   "seed": 20260723,
   "epoch": "2025-01-01T00:00:00",
   "span_days": 4,
