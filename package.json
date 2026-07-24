@@ -60,6 +60,7 @@
     "gate:candidates": "node scripts/gate-candidates.js",
     "audit:platform-tables": "node scripts/platform-table-usage.js",
     "audit:verify-chain": "electron scripts/audit-chain-verify.js",
+    "db:retire-noncore": "electron scripts/db-retire-noncore.js",
     "perf:baseline": "node scripts/perf-baseline.js",
     "perf:seed": "electron scripts/seed-large-data.js",
     "perf:slowquery": "electron scripts/slow-query-sample.js",
