@@ -12,6 +12,7 @@ import { ipcMain, dialog } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { historianImportService } from '../../services/historian-import-service';
 import type { ImportOptions, SteadyWindowOptions } from '../../services/historian-import-service';
+import { supportedExtensions } from '../../services/file-adapters';
 import { taskRepository } from '../../repositories/task-repository';
 import { TaskType, TaskSource, ConfidentialityLevel } from '../../shared/enums';
 import { auditRepository } from '../../repositories/audit-repository';
@@ -40,8 +41,9 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   ipcMain.handle('historian:pickFile', async () => {
     const result = await dialog.showOpenDialog({
       title: '选择 DCS 历史导出文件',
+      // G1：文件类型清单以适配器注册表为唯一事实源（新增适配器自动出现在过滤器里）
       filters: [
-        { name: 'DCS 历史导出 (CSV / Excel)', extensions: ['csv', 'xlsx', 'xls'] },
+        { name: 'DCS 历史导出 (CSV / Excel / JSON)', extensions: supportedExtensions().map(e => e.replace(/^\./, '')) },
       ],
       properties: ['openFile'],
     });
@@ -59,10 +61,10 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     return ipcOk(result.filePaths[0]);
   });
 
-  ipcMain.handle('historian:previewFile', async (_event, filePath: string) => {
+  ipcMain.handle('historian:previewFile', async (_event, filePath: string, opts?: { adapterKind?: 'csv' | 'excel' | 'json'; sheet?: string | number }) => {
     if (!filePath || typeof filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
     try {
-      return ipcOk(await historianImportService.previewFile(filePath));
+      return ipcOk(await historianImportService.previewFile(filePath, opts));
     } catch (e) {
       return ipcErr('PREVIEW_FAILED', (e as Error).message);
     }
@@ -77,7 +79,14 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
     if (!opts.dataContract || typeof opts.dataContract !== 'object') return ipcErr('INVALID_PARAM', '缺少工业数据准入契约；来源、质量、时区和单位确认均为必填');
     try {
-      const report = await historianImportService.importFile({ ...opts, operatorName: actorName() });
+      // G1 来源声明：声明人一律服务端权威（当前登录用户），渲染进程传入不作数；
+      // 声明时间可由前端给（现场补录旧文件的场景），缺省为当前时间。
+      const report = await historianImportService.importFile({
+        ...opts,
+        operatorName: actorName(),
+        sourceDeclaredBy: actorName(),
+        sourceDeclaredAt: opts.sourceDeclaredAt ?? null,
+      });
       auditRepository.writeAuditLog({
         action_code: 'HISTORIAN_IMPORT',
         action_target_type: 'historian_batch',
@@ -86,10 +95,16 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
         detail_json: JSON.stringify({
           batch_id: report.batchId,
           file_name: opts.filePath.split(/[\\/]/).pop(),
+          file_sha256: report.fileSha256,
+          adapter_kind: report.adapterKind,
           total_rows: report.totalDataRows,
           inserted: report.insertedSamples,
           unmapped_tags: report.unmappedTags.length,
           bad_rows: report.badRows,
+          source_declared_by: report.sourceDeclaredBy,
+          source_declared_at: report.sourceDeclaredAt,
+          lineage_records: report.lineageRecords,
+          lineage_skipped: report.lineageSkipped,
           industrial_data_contract: report.dataContract,
         }),
       });
@@ -157,7 +172,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
         action_target_type: 'historian_batch',
         action_target_id: id,
         operator_name: '系统',
-        detail_json: JSON.stringify({ batch_id: id, deleted_samples: res.deletedSamples }),
+        detail_json: JSON.stringify({ batch_id: id, deleted_samples: res.deletedSamples, deleted_lineage: res.deletedLineage }),
       });
       return ipcOk(res);
     } catch (e) {

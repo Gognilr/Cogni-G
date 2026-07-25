@@ -26,6 +26,33 @@ import { graphRepository } from '../repositories/graph-repository';
 import { batchTraceService } from './batch-trace-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
 import type { ServiceMessageItem } from './service-messages';
+import {
+  isSteadySeries, peltChangePoints, segmentOperatingRegimes, regimeIndexAt,
+  CR_LAMBDA1, CR_LAMBDA2, CR_LAMBDA3, CR_R_CRITICAL,
+  STEADY_METHOD_ID, SEGMENT_METHOD_ID, LEGACY_METHOD_ID, STEADY_META_KEY,
+  type OperatingRegime, type SteadyWindowMeta,
+} from './steady-state-detector';
+// V6.0 G1：文件解析五签名唯一入口（CSV/Excel/JSON 三适配器），本服务不再自建解析路径
+import {
+  resolveAdapter,
+  type FileAdapterKind,
+  type MappedSample,
+  type ParsedFile,
+  type TagMappingEntry,
+  type UnmappedSampleRow,
+} from './file-adapters';
+import { normalizeTimestamp, parseCsvLine } from './file-adapters/shared';
+import {
+  findReceiptBySha,
+  lineageSourceSystem,
+  normalizeSourceDeclaration,
+  purgeBatchLineage,
+  recordAggregateFileLineage,
+  writeImportReceipt,
+} from './import-receipt-service';
+
+// 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
+export { normalizeTimestamp, parseCsvLine };
 
 // ── 类型 ─────────────────────────────────────────────────────────────────────
 
@@ -35,7 +62,13 @@ export interface PreviewResult {
   rows: (string | number | null)[][];     // 前 50 行原始数据（含表头）
   columnCount: number;
   inferredLayout: HistorianLayout;
-  totalRowsHint: number | null;           // xlsx 可知总行数；csv 为 null（不预读全文件）
+  totalRowsHint: number | null;           // xlsx/json 可知总行数；csv 截断读取时为 null
+  // ── V6.0 G1 追加（可选，旧调用方忽略即可）──
+  adapterKind?: FileAdapterKind;          // 命中的适配器：csv/excel/json
+  header?: string[];                      // 表头文本
+  headerRowIndex?: number;                // 表头行下标（Excel 交接模板有前置说明行）
+  sheetName?: string | null;              // Excel 实际读取的 sheet
+  fileSha256?: string;                    // 文件指纹（预览即可见，与导入回执同源）
 }
 
 export interface ImportOptions {
@@ -44,6 +77,14 @@ export interface ImportOptions {
   operatorName?: string;
   /** IPC 边界必须提供；服务直调的历史测试可使用受控适配器默认值。 */
   dataContract?: IndustrialDataContractInput;
+  /** V6.0 G1 来源声明：谁为这份文件的出处负责（缺省取导入操作人，两者皆空则阻断）。 */
+  sourceDeclaredBy?: string | null;
+  /** V6.0 G1 来源声明时间（ISO，缺省为当前时间）。 */
+  sourceDeclaredAt?: string | null;
+  /** 强制指定适配器（默认按扩展名解析）。 */
+  adapterKind?: FileAdapterKind;
+  /** Excel 专用：工作表名或序号。 */
+  sheet?: string | number;
 }
 
 export interface ImportReport {
@@ -61,6 +102,13 @@ export interface ImportReport {
   qualityScore: number;
   qualityBreakdown: { mappingCoverage: number; rowValidity: number };
   dataContract: IndustrialDataContract;
+  // ── V6.0 G1 追加 ──
+  adapterKind: FileAdapterKind;       // 本次使用的文件适配器
+  fileSha256: string;                 // 回执中的文件指纹
+  sourceDeclaredBy: string;           // 来源声明人
+  sourceDeclaredAt: string;           // 来源声明时间（ISO）
+  lineageRecords: number;             // 聚合级血缘行数（= 字段数，绝不逐点建行）
+  lineageSkipped: { fieldCode: string; reason: string }[]; // 未登记血缘的字段与原因（不静默）
 }
 
 export interface TagMapping {
@@ -168,6 +216,10 @@ export interface FieldWindowStats {
   std: number;
   slope: number;          // 单位/小时
   n: number;
+  /** A3s：Cao–Rhinehart R 统计量（判稳门字段才算，非门字段为 undefined；null=样本不足无法判） */
+  r_stat?: number | null;
+  /** A3s：该字段在本窗是否判稳（R 判据结论） */
+  r_steady?: boolean;
 }
 
 /** 单字段稳态诊断（解释「为什么 0 候选」：纯结构化数据，人话提示由前端 t() 组装） */
@@ -222,8 +274,9 @@ export interface LabelPairingResult {
   mlTotal?: number;         // 入池后数据池总样本数（仅 commit）
 }
 
-interface ParsedSample { fieldCode: string; sampledAt: string; value: number }
-interface UnmappedSample { tag: string; sampledAt: string; value: number }
+// 解析产物类型统一由文件适配器层给出（勿在本文件另立一份，避免口径漂移）
+type ParsedSample = MappedSample;
+type UnmappedSample = UnmappedSampleRow;
 
 const MAX_DATA_ROWS = 500_000;
 const TX_BATCH_SIZE = 10_000;
@@ -231,41 +284,6 @@ const MIN_WINDOW_POINTS = 5;          // 窗内最少样本点数（少于此判
 const TEMPORAL_TOLERANCE_MS = 15 * 60 * 1000; // queryTemporal 最近邻容差 ±15min
 
 // ── 工具函数 ─────────────────────────────────────────────────────────────────
-
-/** 时间戳规范化：接受 ISO / "YYYY-MM-DD HH:mm[:ss]" / "YYYY/M/D HH:mm[:ss]"，
- *  返回本地 ISO（YYYY-MM-DDTHH:mm:ss）；无法解析返回 null。 */
-export function normalizeTimestamp(raw: unknown): string | null {
-  if (raw == null) return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-  // 统一分隔符后交给 Date 解析（V8 对 "YYYY-MM-DD HH:mm:ss" 与 "YYYY/M/D" 均支持）
-  const d = new Date(s.replace('T', ' ').replace(/\//g, '-'));
-  if (isNaN(d.getTime())) return null;
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-
-/** CSV 单行解析（处理双引号包裹与 "" 转义；不处理跨行引号——DCS 导出无此场景） */
-export function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i++; }
-        else inQuotes = false;
-      } else cur += ch;
-    } else {
-      if (ch === '"') inQuotes = true;
-      else if (ch === ',') { out.push(cur); cur = ''; }
-      else cur += ch;
-    }
-  }
-  out.push(cur);
-  return out;
-}
 
 /** 中位数（输入会被排序副本处理） */
 function median(values: number[]): number {
@@ -304,57 +322,30 @@ function linregStats(points: { tMs: number; v: number }[]): FieldWindowStats {
 
 export class HistorianImportService {
 
-  // ════ 文件解析 ════════════════════════════════════════════════════════════
+  // ════ 文件解析（V6.0 G1：一律走文件适配器五签名，本服务不再自建解析路径）════
 
-  /** 读取文件为行数组。CSV 主进程直接解析；XLSX 经 ML 服务 openpyxl。 */
-  private async readFileRows(filePath: string, maxRows: number): Promise<(string | number | null)[][]> {
-    const ext = path.extname(filePath).toLowerCase();
-    if (ext === '.xlsx' || ext === '.xls') {
-      const res = await mlBridgeService.parseHistorianXlsx(filePath, maxRows);
-      if (!res.ok || !Array.isArray(res.rows)) {
-        throw new Error(res.error || 'XLSX 解析失败（请确认 ML 服务在线）');
-      }
-      return res.rows;
-    }
-    // CSV：整文件读入（50 万行 × ~50B ≈ 25MB，可接受），剥 BOM，按行 split
-    const buf = fs.readFileSync(filePath);
-    let text = buf.toString('utf8');
-    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-    const lines = text.split(/\r\n|\n|\r/);
-    const rows: (string | number | null)[][] = [];
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      rows.push(parseCsvLine(line));
-      if (maxRows > 0 && rows.length >= maxRows) break;
-    }
-    return rows;
+  /** 解析本地文件 → ParsedFile（CSV/Excel/JSON 由扩展名或显式 adapterKind 路由）。 */
+  private async parse(filePath: string, maxRows: number, opts?: { adapterKind?: FileAdapterKind; sheet?: string | number }): Promise<{ adapter: ReturnType<typeof resolveAdapter>; parsed: ParsedFile }> {
+    const adapter = resolveAdapter(filePath, opts?.adapterKind);
+    const parsed = await adapter.parseLocalFile(filePath, { maxRows, sheet: opts?.sheet });
+    return { adapter, parsed };
   }
 
-  /** 布局推断：恰好 3 列且第 2 列非数值 → 长表（time/tag/value）；否则宽表。 */
-  private inferLayout(rows: (string | number | null)[][]): HistorianLayout {
-    const data = rows.slice(1, 6); // 跳过表头看数据行
-    if (data.length === 0) return 'wide';
-    const threeCol = data.every(r => r.length === 3);
-    if (threeCol) {
-      const tagLike = data.every(r => {
-        const v = r[1];
-        return typeof v === 'string' && v.trim() !== '' && isNaN(parseFloat(v));
-      });
-      if (tagLike) return 'long';
-    }
-    return 'wide';
-  }
-
-  /** 导入向导第一步：预览前 50 行 + 布局推断。 */
-  async previewFile(filePath: string): Promise<PreviewResult> {
-    if (!fs.existsSync(filePath)) throw new Error(`文件不存在: ${filePath}`);
-    const rows = await this.readFileRows(filePath, 50);
-    if (rows.length === 0) throw new Error('文件为空或无法解析出任何行');
+  /** 导入向导第一步：预览前 50 行 + 布局推断（含文件指纹，便于导入前判重）。 */
+  async previewFile(filePath: string, opts?: { adapterKind?: FileAdapterKind; sheet?: string | number }): Promise<PreviewResult> {
+    const { adapter, parsed } = await this.parse(filePath, 50, opts);
+    if (parsed.rows.length === 0) throw new Error('文件为空或无法解析出任何行');
+    const validation = adapter.validateSchema(parsed);
     return {
-      rows,
-      columnCount: rows[0].length,
-      inferredLayout: this.inferLayout(rows),
-      totalRowsHint: null,
+      rows: parsed.rows,
+      columnCount: parsed.header.length || parsed.rows[0].length,
+      inferredLayout: validation.layout,
+      totalRowsHint: parsed.totalRowsHint,
+      adapterKind: parsed.kind,
+      header: parsed.header,
+      headerRowIndex: parsed.headerRowIndex,
+      sheetName: parsed.sheetName,
+      fileSha256: parsed.sha256,
     };
   }
 
@@ -426,102 +417,64 @@ export class HistorianImportService {
   // ════ 导入 ════════════════════════════════════════════════════════════════
 
   /** 加载启用的位号映射 Map<tag_name, mapping> */
-  private loadMappingMap(): Map<string, { field_code: string; scale: number; offset: number }> {
+  private loadMappingMap(): Map<string, TagMappingEntry> {
     const db = getDatabase();
     const rows = db.prepare('SELECT tag_name, field_code, scale_factor, offset_value FROM historian_tag_mappings WHERE enabled = 1').all() as
       { tag_name: string; field_code: string; scale_factor: number; offset_value: number }[];
-    const map = new Map<string, { field_code: string; scale: number; offset: number }>();
+    const map = new Map<string, TagMappingEntry>();
     for (const r of rows) map.set(r.tag_name.trim(), { field_code: r.field_code, scale: r.scale_factor, offset: r.offset_value });
     return map;
   }
 
-  /** 主导入流程。返回结果报告（含未映射位号汇总、失败行计数——不静默丢弃）。 */
+  /**
+   * 主导入流程（V6.0 G1 收口版）。返回结果报告（含未映射位号汇总、失败行计数——不静默丢弃）。
+   *
+   * 顺序固定为文件适配器五签名 + 回执 + 血缘：
+   *   parseLocalFile → validateSchema → mapFields → extractTimeRange → getImportedQuality
+   *   → 来源声明校验 → 契约准入 → SHA 判重 → 写回执 → 落样本 → 聚合级血缘
+   */
   async importFile(opts: ImportOptions): Promise<ImportReport> {
     const { filePath, layout } = opts;
-    if (!fs.existsSync(filePath)) throw new Error(`文件不存在: ${filePath}`);
-
-    // 1. SHA256 防重（同文件二次导入阻断式报错，提示已导入时间）
-    const fileBuf = fs.readFileSync(filePath);
-    const sha = crypto.createHash('sha256').update(fileBuf).digest('hex');
     const db = getDatabase();
 
-    // 受控 historian IPC 的来源默认是“离线历史库导出”，但 IPC 会要求调用方显式
-    // 传递契约。保留此处的默认值只为既有服务级离线回归测试，不对 IPC 暴露。
-    // 2. 解析全部行
-    const allRows = await this.readFileRows(filePath, MAX_DATA_ROWS + 2);
-    if (allRows.length < 2) throw new Error('文件不含任何数据行');
-    const dataRowCount = allRows.length - 1; // 减表头
+    // 1. 解析（SHA-256 在适配器内一次读取算出，回执与血缘共用同一指纹）
+    const { adapter, parsed } = await this.parse(filePath, MAX_DATA_ROWS + 2, {
+      adapterKind: opts.adapterKind, sheet: opts.sheet,
+    });
+    const sha = parsed.sha256;
+    const dataRowCount = parsed.dataRowCount;
+    if (dataRowCount < 1) throw new Error('文件不含任何数据行');
     if (dataRowCount > MAX_DATA_ROWS) {
       throw new Error(`数据行数超过单文件上限 ${MAX_DATA_ROWS.toLocaleString()} 行，请分多个文件导出后导入`);
     }
 
+    // 2. 结构校验（布局由调用方指定，缺列/无位号列等阻断式报错）
+    const validation = adapter.validateSchema(parsed, { layout });
+    if (!validation.ok) throw new Error(validation.errors.join('；'));
+
     // 3. 位号映射 + 行解析
     const mappings = this.loadMappingMap();
-    const samples: ParsedSample[] = [];
-    const unmapped: UnmappedSample[] = [];
-    const unmappedTagCounts = new Map<string, number>();
-    let badRows = 0;
-    const badRowExamples: string[] = [];
-    const noteBad = (rowIdx: number, reason: string) => {
-      badRows++;
-      if (badRowExamples.length < 20) badRowExamples.push(`第 ${rowIdx + 1} 行: ${reason}`);
-    };
+    const mapped = adapter.mapFields(parsed, mappings, { layout, validation });
+    const samples: ParsedSample[] = mapped.samples;
+    const unmapped: UnmappedSample[] = mapped.unmapped;
 
-    if (layout === 'wide') {
-      // 宽表：表头 = [时间列, tag1, tag2, ...]
-      const header = allRows[0].map(c => String(c ?? '').trim());
-      const tagCols: { col: number; tag: string }[] = [];
-      for (let c = 1; c < header.length; c++) {
-        if (header[c]) tagCols.push({ col: c, tag: header[c] });
-      }
-      if (tagCols.length === 0) throw new Error('宽表布局下未在表头找到任何位号列（第一列应为时间戳，其余列为位号）');
-      for (let r = 1; r < allRows.length; r++) {
-        const row = allRows[r];
-        const ts = normalizeTimestamp(row[0]);
-        if (!ts) { noteBad(r, `时间戳无法解析: "${String(row[0] ?? '').slice(0, 30)}"`); continue; }
-        for (const { col, tag } of tagCols) {
-          const rawVal = row[col];
-          if (rawVal == null || String(rawVal).trim() === '') continue; // 空单元格静默跳过（正常稀疏）
-          const num = parseFloat(String(rawVal));
-          if (isNaN(num)) { noteBad(r, `位号 ${tag} 数值无法解析: "${String(rawVal).slice(0, 20)}"`); continue; }
-          const m = mappings.get(tag);
-          if (m) samples.push({ fieldCode: m.field_code, sampledAt: ts, value: num * m.scale + m.offset });
-          else {
-            unmapped.push({ tag, sampledAt: ts, value: num });
-            unmappedTagCounts.set(tag, (unmappedTagCounts.get(tag) || 0) + 1);
-          }
-        }
-      }
-    } else {
-      // 长表：3 列 time/tag/value；首行若时间戳不可解析视为表头跳过
-      let startRow = 0;
-      if (normalizeTimestamp(allRows[0][0]) == null) startRow = 1;
-      for (let r = startRow; r < allRows.length; r++) {
-        const row = allRows[r];
-        const ts = normalizeTimestamp(row[0]);
-        if (!ts) { noteBad(r, `时间戳无法解析: "${String(row[0] ?? '').slice(0, 30)}"`); continue; }
-        const tag = String(row[1] ?? '').trim();
-        if (!tag) { noteBad(r, '位号列为空'); continue; }
-        const num = parseFloat(String(row[2] ?? ''));
-        if (isNaN(num)) { noteBad(r, `数值无法解析: "${String(row[2] ?? '').slice(0, 20)}"`); continue; }
-        const m = mappings.get(tag);
-        if (m) samples.push({ fieldCode: m.field_code, sampledAt: ts, value: num * m.scale + m.offset });
-        else {
-          unmapped.push({ tag, sampledAt: ts, value: num });
-          unmappedTagCounts.set(tag, (unmappedTagCounts.get(tag) || 0) + 1);
-        }
-      }
-    }
+    // 4. 时间范围 + 导入完整度评分（五签名后两项）
+    const timeRange = adapter.extractTimeRange(mapped);
+    const timeFrom = timeRange.from;
+    const timeTo = timeRange.to;
+    const quality = adapter.getImportedQuality(mapped);
 
-    // 4. 时间范围
-    let timeFrom: string | null = null;
-    let timeTo: string | null = null;
-    for (const s of samples) {
-      if (timeFrom === null || s.sampledAt < timeFrom) timeFrom = s.sampledAt;
-      if (timeTo === null || s.sampledAt > timeTo) timeTo = s.sampledAt;
-    }
+    // 5. 来源声明（G1）：缺声明人即阻断，避免落库后 C1 血缘因证据不全再报约束错
+    const declaration = normalizeSourceDeclaration({
+      sourceDeclaredBy: opts.sourceDeclaredBy,
+      sourceDeclaredAt: opts.sourceDeclaredAt,
+      operatorName: opts.operatorName,
+    });
+
+    // 受控 historian IPC 的来源默认是“离线历史库导出”，但 IPC 会要求调用方显式
+    // 传递契约。保留此处的默认值只为既有服务级离线回归测试，不对 IPC 暴露。
     const legacyContract: IndustrialDataContractInput = {
-      sourceSystem: 'historian_export', sourceRecord: path.basename(filePath),
+      sourceSystem: 'historian_export', sourceRecord: parsed.fileName,
       sourceTimezone: 'Asia/Shanghai', qualityCode: 'good', unitsConfirmed: true,
     };
     // 采样时间必须来自文件中实际可解析的首个样本，而不是文件修改时间。
@@ -530,25 +483,30 @@ export class HistorianImportService {
       'historian_export', timeFrom || '', sha,
     );
     // 先完成来源/质量/单位准入，再检查重复文件；不能让重复 Hash 掩盖来源不明的安全错误。
-    const dup = db.prepare('SELECT batch_id, imported_at FROM historian_import_batches WHERE file_sha256 = ?').get(sha) as
-      { batch_id: number; imported_at: string } | undefined;
+    const dup = findReceiptBySha(sha, db);
     if (dup) {
       throw new Error(`该文件已于 ${dup.imported_at} 导入（批次 #${dup.batch_id}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
     }
 
-    // 5. 建批次记录
+    // 6. 写导入回执（SHA-256 / 导入人 / 时间范围 / 行数 / 状态）
     //   P3-02：批次 process_code 不再是死列——据本批已映射样本字段所属工艺回填：
     //   全部样本字段唯一非空工艺 → 落定该工艺；跨工艺或全未分类 → NULL（不臆断）。
     const fpMap = this.fieldProcessMap();
     const batchProcs = new Set<string>();
     for (const s of samples) { const p = fpMap.get(s.fieldCode) ?? null; if (p) batchProcs.add(p); }
     const batchProcessCode: string | null = batchProcs.size === 1 ? [...batchProcs][0] : null;
-    const batchRow = db.prepare(
-      'INSERT INTO historian_import_batches (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(path.basename(filePath), sha, dataRowCount, timeFrom, timeTo, 'imported', opts.operatorName ?? null, batchProcessCode);
-    const batchId = batchRow.lastInsertRowid as number;
+    const batchId = writeImportReceipt({
+      fileName: parsed.fileName,
+      fileSha256: sha,
+      rowCount: dataRowCount,
+      timeFrom,
+      timeTo,
+      status: 'imported',
+      importedBy: opts.operatorName ?? declaration.declaredBy,
+      processCode: batchProcessCode,
+    }, db);
 
-    // 6. 分批事务写入（每 1 万行一批；INSERT OR IGNORE 借 UNIQUE(field_code, sampled_at) 幂等去重）
+    // 7. 分批事务写入（每 1 万行一批；INSERT OR IGNORE 借 UNIQUE(field_code, sampled_at) 幂等去重）
     let inserted = 0;
     const insertSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
     for (let i = 0; i < samples.length; i += TX_BATCH_SIZE) {
@@ -562,38 +520,63 @@ export class HistorianImportService {
     }
     const duplicates = samples.length - inserted;
 
-    // 7. 未映射行暂存（同样分批）
+    // 8. 未映射行暂存（同样分批）
     const insertUnmapped = db.prepare('INSERT INTO historian_unmapped_rows (batch_id, tag_name, sampled_at, value) VALUES (?, ?, ?, ?)');
     for (let i = 0; i < unmapped.length; i += TX_BATCH_SIZE) {
       const chunk = unmapped.slice(i, i + TX_BATCH_SIZE);
       db.transaction(() => { for (const u of chunk) insertUnmapped.run(batchId, u.tag, u.sampledAt, u.value); })();
     }
 
-    // P2-02：数据质量评分。mappingCoverage=已映射读数占比（位号映射完整度），
-    //   rowValidity=非坏行占比（时间戳/数值解析有效率）。两者乘积作综合质量分。
-    const totalTagReadings = samples.length + unmapped.length;
-    const mappingCoverage = totalTagReadings > 0 ? samples.length / totalTagReadings : 1;
-    const rowValidity = dataRowCount > 0 ? Math.max(0, 1 - badRows / dataRowCount) : 1;
-    const qualityScore = Math.round(mappingCoverage * rowValidity * 100) / 100;
+    // 9. 血缘接线（全局裁定 4）：时序数据按 import_batch × field_code **聚合级**登记，
+    //    每字段一行，绝不逐点建行。
+    const lineage = recordAggregateFileLineage({
+      batchId,
+      fileName: parsed.fileName,
+      fileSha256: sha,
+      sourceSystem: lineageSourceSystem(dataContract.sourceSystem),
+      declaredBy: declaration.declaredBy,
+      declaredAt: declaration.declaredAt,
+      fields: this.lineageFieldsOf(samples),
+    }, db);
 
     return {
       batchId,
       totalDataRows: dataRowCount,
       insertedSamples: inserted,
       duplicateSamples: duplicates,
-      unmappedTags: [...unmappedTagCounts.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count),
+      unmappedTags: mapped.unmappedTagCounts,
       unmappedRowsStored: unmapped.length,
-      badRows,
-      badRowExamples,
+      badRows: mapped.badRows,
+      badRowExamples: mapped.badRowExamples,
       timeFrom,
       timeTo,
-      qualityScore,
+      qualityScore: quality.qualityScore,
       qualityBreakdown: {
-        mappingCoverage: Math.round(mappingCoverage * 100) / 100,
-        rowValidity: Math.round(rowValidity * 100) / 100,
+        mappingCoverage: quality.mappingCoverage,
+        rowValidity: quality.rowValidity,
       },
       dataContract,
+      adapterKind: parsed.kind,
+      fileSha256: sha,
+      sourceDeclaredBy: declaration.declaredBy,
+      sourceDeclaredAt: declaration.declaredAt,
+      lineageRecords: lineage.records,
+      lineageSkipped: lineage.skipped,
     };
+  }
+
+  /** 聚合血缘的字段清单：每个 field_code 一项（首个位号 + 首个采样时间作定位证据）。 */
+  private lineageFieldsOf(samples: ParsedSample[]): { fieldCode: string; tag: string | null; firstTimestamp: string | null }[] {
+    const byField = new Map<string, { fieldCode: string; tag: string | null; firstTimestamp: string | null }>();
+    for (const s of samples) {
+      const hit = byField.get(s.fieldCode);
+      if (!hit) {
+        byField.set(s.fieldCode, { fieldCode: s.fieldCode, tag: s.tag ?? null, firstTimestamp: s.sampledAt });
+      } else if (hit.firstTimestamp === null || s.sampledAt < hit.firstTimestamp) {
+        hit.firstTimestamp = s.sampledAt;
+      }
+    }
+    return [...byField.values()];
   }
 
   /** 仅重跑映射：补录映射后对某批次（或全部批次）的未映射暂存行二次匹配入库。 */
@@ -641,16 +624,19 @@ export class HistorianImportService {
   }
 
   /** 级联删除批次（samples + unmapped + 该批次 candidate 状态稳态窗；confirmed/rejected 保留以保审计链） */
-  deleteBatch(batchId: number): { deletedSamples: number } {
+  deleteBatch(batchId: number): { deletedSamples: number; deletedLineage: number } {
     const db = getDatabase();
     let deletedSamples = 0;
+    let deletedLineage = 0;
     db.transaction(() => {
+      // G1：批次血缘随批次一并回收；已被下游消费过的批次由 purgeBatchLineage 阻断删除
+      deletedLineage = purgeBatchLineage(batchId, db);
       deletedSamples = db.prepare('DELETE FROM historian_samples WHERE batch_id = ?').run(batchId).changes;
       db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id = ?').run(batchId);
       db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status = 'candidate'").run(batchId);
       db.prepare('DELETE FROM historian_import_batches WHERE batch_id = ?').run(batchId);
     })();
-    return { deletedSamples };
+    return { deletedSamples, deletedLineage };
   }
 
   // ════ 位号映射 CRUD ═══════════════════════════════════════════════════════
@@ -728,17 +714,23 @@ export class HistorianImportService {
   // ════ 稳态窗识别 ═══════════════════════════════════════════════════════════
 
   /**
-   * MAD 尺度化滑窗稳态识别。
-   * 判据（量纲无关）：窗内 |slope| ≤ slopeTol × MAD_k（单位/小时）且 std ≤ stdTol × MAD_k；
+   * 滑窗稳态识别（V6.0 A3s：判据已由「MAD 尺度化 slope/std 双人工容差」升级为
+   * **Cao–Rhinehart R 统计量 + PELT 变点**，算法实现见 `steady-state-detector.ts`）。
+   *
+   * 判据（免调参、无量纲）：某关键字段在某窗判稳 ⟺
+   *   ① 窗内 R 统计量（自相关归一化后）中位数 ≤ 临界值 —— 方差比法，稳态时 ≈1；且
+   *   ② 窗内不含该字段的 PELT 变点 —— 兜住"窗中间一次台阶"这类中位数表决宽容的情形。
    * 所有 is_steady_key=1 字段同时满足 → 稳态窗；相邻/重叠稳态窗合并为最大连续段。
+   *
+   * 兼容性：窗长/步进仍来自 opts/app_settings（这是**扫描粒度**不是容差）；
+   *   `opts.slopeTol/stdTol` 保留在签名里但**不再参与判定**（旧调用方传值无害），
+   *   老窗记录（stats_json 无 `__meta`）按旧口径解读，不作错误处理——见 parseWindowStats。
    * 重跑幂等：先删除该批次既有 candidate 窗（confirmed/rejected 保留）。
    */
   detectSteadyWindows(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null): { windows: SteadyWindow[]; keyFields: string[]; diagnostics: SteadyDiagnostics } {
     const db = getDatabase();
     const windowHours = opts?.windowHours ?? parseFloat(this.getSetting('steady_window_hours') ?? '2');
     const stepMinutes = opts?.stepMinutes ?? parseFloat(this.getSetting('steady_step_minutes') ?? '30');
-    const slopeTol = opts?.slopeTol ?? parseFloat(this.getSetting('steady_slope_tol') ?? '0.5');
-    const stdTol = opts?.stdTol ?? parseFloat(this.getSetting('steady_std_tol') ?? '1.0');
     if (!(windowHours > 0) || !(stepMinutes > 0)) throw new Error('稳态窗参数无效（窗长/步进必须 > 0）');
 
     // #17：自动回灌——导入后才补录的位号映射，其暂存行（historian_unmapped_rows）需二次入库
@@ -789,14 +781,15 @@ export class HistorianImportService {
       throw new Error(`批次 #${batchId} 不含任何关键字段（${allKeyFields.join('、')}）的数据，无法做稳态判定`);
     }
 
-    // 3. 全批次每字段 MAD（稳健尺度；MAD=0 的恒值信号给极小 epsilon 使判据恒过）
-    const madByField = new Map<string, number>();
+    // 3. A3s：全批次逐关键字段跑 PELT 变点（工况切换点），变点时刻用于
+    //    ①窗判据的第二条（窗内含变点 → 非稳）②工况自动分段（供 Wave 4 Mondrian 分组）。
+    //    惩罚项由数据自估（见 peltChangePoints），无用户可调阈值。
+    const cpMsByField = new Map<string, number[]>();
     for (const k of allKeyFields) {
-      if (!byField.has(k)) continue;
-      const vals = byField.get(k)!.map(p => p.v);
-      let mad = medianAbsDeviation(vals);
-      if (mad === 0) mad = Math.max(Math.abs(median(vals)) * 1e-6, 1e-9);
-      madByField.set(k, mad);
+      const arr = byField.get(k);
+      if (!arr || arr.length < 2 * MIN_WINDOW_POINTS) { cpMsByField.set(k, []); continue; }
+      const idx = peltChangePoints(arr.map(p => p.v), { minSegment: MIN_WINDOW_POINTS });
+      cpMsByField.set(k, idx.map(i => arr[i].tMs));
     }
 
     const winMs = windowHours * 3_600_000;
@@ -824,8 +817,8 @@ export class HistorianImportService {
     } => {
       const steadyFlags: { startMs: number; endMs: number }[] = [];
       const cursors = new Map<string, number>(gateKeysPresent.map(k => [k, 0]));
-      const diag = new Map<string, { pass: number; insufficient: number; volatile: number }>(
-        gateKeysPresent.map(k => [k, { pass: 0, insufficient: 0, volatile: 0 }])
+      const diag = new Map<string, { pass: number; insufficient: number; volatile: number; changepoint: number }>(
+        gateKeysPresent.map(k => [k, { pass: 0, insufficient: 0, volatile: 0, changepoint: 0 }])
       );
       let windowsTotal = 0;
       for (let wStart = tMinMs; wStart + winMs <= tMaxMs + 1; wStart += stepMs) {
@@ -842,9 +835,12 @@ export class HistorianImportService {
           while (hi < arr.length && arr[hi].tMs <= wEnd) hi++;
           const pts = arr.slice(lo, hi);
           if (pts.length < MIN_WINDOW_POINTS) { d.insufficient++; allSteady = false; continue; }
-          const st = linregStats(pts);
-          const mad = madByField.get(k)!;
-          if (Math.abs(st.slope) > slopeTol * mad || st.std > stdTol * mad) { d.volatile++; allSteady = false; continue; }
+          // A3s 判据②：窗内（严格内部）含该字段的 PELT 变点 → 工况在窗中切换，非稳。
+          //   放在 R 之前：变点信息更强，且 R 的中位数表决对"单次台阶"本就宽容。
+          const cps = cpMsByField.get(k);
+          if (cps && cps.some(c => c > wStart && c < wEnd)) { d.changepoint++; allSteady = false; continue; }
+          // A3s 判据①：Cao–Rhinehart R 统计量（无量纲、免调参，见 steady-state-detector.ts）
+          if (!isSteadySeries(pts.map(p => p.v)).steady) { d.volatile++; allSteady = false; continue; }
           d.pass++;
         }
         if (allSteady) steadyFlags.push({ startMs: wStart, endMs: wEnd });
@@ -859,6 +855,7 @@ export class HistorianImportService {
           span_hours: Math.round((fSpanMs / 3_600_000) * 100) / 100,
           est_points_per_window: estPerWin, pass_windows: d.pass,
           fail_insufficient: d.insufficient, fail_volatile: d.volatile,
+          fail_changepoint: d.changepoint,
           is_blocker: windowsTotal > 0 && d.pass === 0,
         };
       });
@@ -882,6 +879,8 @@ export class HistorianImportService {
     let windowsTotalAgg = 0;
     const activeKeysUnion = new Set<string>();
 
+    const regimesByBucket = new Map<string | null, OperatingRegime[]>();
+
     db.transaction(() => {
       for (const P of targets) {
         // 本桶判稳门：本工艺关键字段 + 共享键（P=null 桶仅用共享键）
@@ -893,15 +892,40 @@ export class HistorianImportService {
         const { merged, diagFields, windowsTotal } = scanBucket(gatePresent);
         allDiagFields.push(...diagFields);
         if (windowsTotal > windowsTotalAgg) windowsTotalAgg = windowsTotal;
+        // A3s：本桶工况分段（多字段变点归并到同一时间轴），窗记录其所属工况序号，
+        //   供 Wave 4 Mondrian 分组 conformal 与模型资格门的"工况覆盖"证据取用。
+        const bucketSeries = new Map<string, { tMs: number; v: number }[]>();
+        for (const k of gatePresent) bucketSeries.set(k, byField.get(k)!);
+        const regimes = segmentOperatingRegimes(bucketSeries, { minSegment: MIN_WINDOW_POINTS });
+        regimesByBucket.set(P, regimes);
         for (const seg of merged) {
           // stats 仅纳入本工艺字段 + 共享字段（杜绝跨工艺字段串入同一窗）
-          const stats: Record<string, FieldWindowStats> = {};
+          const stats: Record<string, FieldWindowStats | SteadyWindowMeta> = {};
           for (const [field, arr] of byField) {
             const fp = procOf(field);
             if (P === null ? fp !== null : (fp !== P && fp !== null)) continue;
             const pts = arr.filter(p => p.tMs >= seg.startMs && p.tMs <= seg.endMs);
-            if (pts.length >= 2) stats[field] = linregStats(pts);
+            if (pts.length < 2) continue;
+            const st: FieldWindowStats = linregStats(pts);
+            if (gatePresent.includes(field)) {
+              // 判稳门字段附带 R 统计量证据（三层披露 L2 用；非门字段不重复算）
+              const v = isSteadySeries(pts.map(p => p.v));
+              st.r_stat = v.r_norm !== null ? Math.round(v.r_norm * 1000) / 1000 : null;
+              st.r_steady = v.steady;
+            }
+            stats[field] = st;
           }
+          // A3s 方法标识（向后兼容：老记录无 __meta，读取端按 legacy 口径解读，不报错）
+          stats[STEADY_META_KEY] = {
+            method: STEADY_METHOD_ID,
+            segmentation: SEGMENT_METHOD_ID,
+            r_critical: CR_R_CRITICAL,
+            lambda: [CR_LAMBDA1, CR_LAMBDA2, CR_LAMBDA3],
+            regime_index: regimeIndexAt(regimes, seg.startMs),
+            regime_total: regimes.length,
+            window_hours: windowHours,
+            detected_at: new Date().toISOString(),
+          };
           const winStart = toLocalIso(seg.startMs);
           const winEnd = toLocalIso(seg.endMs);
           const info = insert.run(batchId, winStart, winEnd, JSON.stringify(stats), 'candidate', P);

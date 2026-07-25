@@ -166,7 +166,9 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
       const parsed = await labReportService.parseLabFile(params.file_path);
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
-      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name, params.data_contract);
+      // G1：导入人写进回执（服务端权威，勿信渲染进程传入）
+      const importer = ctx.currentUser().display_name || ctx.currentUser().username;
+      const result = labReportService.writeToHistorian(params.file_path, applied.fieldValues, applied.sampledAt, tpl.template_id, tpl.template_name, params.data_contract, importer);
       auditRepository.writeAuditLog({
         action_code: 'LAB_REPORT_WRITE_HISTORIAN', action_target_type: 'historian_batch', action_target_id: result.batchId,
         operator_name: ctx.currentUser().display_name || ctx.currentUser().username,

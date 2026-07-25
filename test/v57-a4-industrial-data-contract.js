@@ -26,7 +26,8 @@ app.whenReady().then(async () => {
       sourceSystem: 'historian_export', sourceRecord: 'DCS-HIST-20260715-01',
       sourceTimezone: 'Asia/Shanghai', qualityCode: 'good', unitsConfirmed: true, sourceBatchOrCycle: 'B-20260715',
     };
-    const report = await historianImportService.importFile({ filePath: csv, layout: 'wide', dataContract: contract });
+    // V6.0 G1：文件导入必须带具名来源声明人（IPC 与数据网关页均传 operatorName）
+    const report = await historianImportService.importFile({ filePath: csv, layout: 'wide', operatorName: '契约测试', dataContract: contract });
     assert.strictEqual(report.insertedSamples, 2, '合法契约应写入真实 SQLite 样本');
     assert.strictEqual(report.dataContract.eventTime, '2026-07-15T08:00:00', '采样时间必须来自文件样本');
     assert.strictEqual(report.dataContract.idempotencyKey.length, 64, '文件 SHA 应成为幂等键');
@@ -34,7 +35,7 @@ app.whenReady().then(async () => {
     assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, 2);
 
     await assert.rejects(
-      () => historianImportService.importFile({ filePath: csv, layout: 'wide', dataContract: { ...contract, sourceSystem: 'unknown' } }),
+      () => historianImportService.importFile({ filePath: csv, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceSystem: 'unknown' } }),
       /不支持或不匹配的数据来源|来源/,
       '未知来源必须在写入前阻断',
     );
@@ -45,9 +46,9 @@ app.whenReady().then(async () => {
 
     const csvOverlap = path.join(dir, 'a4-overlap.csv');
     fs.writeFileSync(csvOverlap, 'time,A4-TI\n2026-07-15 08:05:00,101\n2026-07-15 08:10:00,102\n', 'utf8');
-    const resume = await historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } });
+    const resume = await historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } });
     assert.deepStrictEqual({ inserted: resume.insertedSamples, duplicate: resume.duplicateSamples }, { inserted: 1, duplicate: 1 }, '断点续传/重叠文件必须由样本唯一键幂等处理');
-    await assert.rejects(() => historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } }), /已于.*导入/, '同一来源文件 Hash 必须阻断重复导入');
+    await assert.rejects(() => historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } }), /已于.*导入/, '同一来源文件 Hash 必须阻断重复导入');
     console.log('V5.7 A4 industrial data contract regression passed');
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}

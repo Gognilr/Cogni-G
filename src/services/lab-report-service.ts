@@ -19,6 +19,7 @@ import * as path from 'path';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
+import { writeImportReceipt } from './import-receipt-service';
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
@@ -294,19 +295,30 @@ class LabReportService {
     templateId?: number,
     templateName?: string,
     dataContract?: IndustrialDataContractInput,
+    operatorName?: string | null,
   ): { batchId: number; count: number; dataContract: IndustrialDataContract } {
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${origFilePath}:${templateId || ''}:${sampledAt || ''}`);
-    const db = getDatabase();
     const now = sampledAt ?? new Date().toISOString().slice(0, 19);
-    // 伪 SHA256：lab_report 前缀 + 文件名 + 毫秒时间戳 → 永不与历史文件 SHA256 冲突
+    // 伪 SHA256：lab_report 前缀 + 文件名 + 毫秒时间戳 → 永不与历史文件 SHA256 冲突。
+    // （同一化验报告可合法地为多个任务重复取值，故不能用文件内容 SHA 做 UNIQUE 判重；
+    //   G2 LIMS 适配器会把真实文件 SHA 一并纳入回执。）
     const pseudoSha = crypto.createHash('sha256')
       .update(`lab_report:${origFilePath}:${Date.now()}`)
       .digest('hex');
 
-    const batchId = db.prepare(`
-      INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, imported_by, template_id, template_name)
-      VALUES (?, ?, ?, 'imported', '化验报告导入', ?, ?)
-    `).run(path.basename(origFilePath), pseudoSha, fieldValues.length, templateId ?? null, templateName ?? null).lastInsertRowid as number;
+    // G1：化验写历史库同样走统一回执入口，补齐既有缺项（时间范围/导入人）
+    const batchId = writeImportReceipt({
+      fileName: path.basename(origFilePath),
+      fileSha256: pseudoSha,
+      rowCount: fieldValues.length,
+      timeFrom: now,
+      timeTo: now,
+      status: 'imported',
+      importedBy: (operatorName && String(operatorName).trim()) || '化验报告导入',
+      templateId: templateId ?? null,
+      templateName: templateName ?? null,
+    });
+    const db = getDatabase();
 
     let count = 0;
     const stmt = db.prepare(`

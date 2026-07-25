@@ -1,0 +1,260 @@
+/**
+ * V6.0 G1 · 三适配器共享实现（纯函数，无数据库、无网络）
+ *
+ * 五签名中除 parseLocalFile 外的四项行为对三种文件完全一致（它们都已被
+ * parseLocalFile 归一成 AOA），故实现放这里，由各适配器显式调用——
+ * 适配器仍各自声明五个方法，接口面不靠继承隐藏。
+ */
+
+import * as fs from 'fs';
+import * as crypto from 'crypto';
+import {
+  FileAdapterError,
+  type CellValue,
+  type ImportedQuality,
+  type MapFieldsOptions,
+  type MappedResult,
+  type MappedSample,
+  type ParsedFile,
+  type SchemaSpec,
+  type SchemaValidation,
+  type TableLayout,
+  type TagMappingEntry,
+  type TimeRange,
+  type UnmappedSampleRow,
+} from './types';
+
+/** 时间戳规范化：接受 ISO / "YYYY-MM-DD HH:mm[:ss]" / "YYYY/M/D HH:mm[:ss]" / Date，
+ *  返回本地 ISO（YYYY-MM-DDTHH:mm:ss）；无法解析返回 null。 */
+export function normalizeTimestamp(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (raw instanceof Date) {
+    if (isNaN(raw.getTime())) return null;
+    return formatLocalIso(raw);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  // 统一分隔符后交给 Date 解析（V8 对 "YYYY-MM-DD HH:mm:ss" 与 "YYYY/M/D" 均支持）
+  const d = new Date(s.replace('T', ' ').replace(/\//g, '-'));
+  if (isNaN(d.getTime())) return null;
+  return formatLocalIso(d);
+}
+
+function formatLocalIso(d: Date): string {
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** CSV 单行解析（处理双引号包裹与 "" 转义；不处理跨行引号——DCS 导出无此场景） */
+export function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') { cur += '"'; i++; }
+        else inQuotes = false;
+      } else cur += ch;
+    } else {
+      if (ch === '"') inQuotes = true;
+      else if (ch === ',') { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+/** 读取本地文件并计算 SHA-256（唯一文件指纹入口，导入回执与血缘共用同一值）。 */
+export function readFileWithSha(filePath: string): { buffer: Buffer; sha256: string } {
+  if (!fs.existsSync(filePath)) {
+    throw new FileAdapterError('FILE_NOT_FOUND', `文件不存在: ${filePath}`);
+  }
+  const buffer = fs.readFileSync(filePath);
+  return { buffer, sha256: crypto.createHash('sha256').update(buffer).digest('hex') };
+}
+
+const cellText = (c: CellValue): string => String(c ?? '').trim();
+
+/**
+ * 表头行定位：交接模板包/化验导出常有"标题行 + 登记行 + 说明行"前缀。
+ * 判据一（强）：本行单元格全非空且下一行列数与之相等 → 本行是表头。
+ * 判据二（弱）：本行全非空且其后仍有行。
+ * 都不满足则回退第 0 行（普通机器导出）。
+ */
+export function detectHeaderRow(rows: CellValue[][], scanLimit = 10): number {
+  const limit = Math.min(scanLimit, rows.length);
+  const fullyFilled = (r: number): boolean =>
+    rows[r].length >= 2 && rows[r].every(c => cellText(c) !== '');
+  for (let r = 0; r < limit; r++) {
+    if (fullyFilled(r) && rows[r + 1] && rows[r + 1].length === rows[r].length) return r;
+  }
+  for (let r = 0; r < limit; r++) {
+    if (fullyFilled(r) && rows[r + 1]) return r;
+  }
+  return 0;
+}
+
+/** 以表头行下标组装 ParsedFile 的表头派生字段。 */
+export function buildHeaderMeta(rows: CellValue[][], headerRowIndex: number): { header: string[]; dataRowCount: number } {
+  const header = (rows[headerRowIndex] ?? []).map(cellText);
+  return { header, dataRowCount: Math.max(0, rows.length - headerRowIndex - 1) };
+}
+
+/** 布局推断：恰好 3 列且第 2 列非数值 → 长表（time/tag/value）；否则宽表。 */
+export function inferLayout(parsed: ParsedFile): TableLayout {
+  const start = parsed.headerRowIndex + 1;
+  const data = parsed.rows.slice(start, start + 5);
+  if (data.length === 0) return 'wide';
+  const threeCol = data.every(r => r.length === 3);
+  if (threeCol) {
+    const tagLike = data.every(r => {
+      const v = r[1];
+      return typeof v === 'string' && v.trim() !== '' && isNaN(parseFloat(v));
+    });
+    if (tagLike) return 'long';
+  }
+  return 'wide';
+}
+
+/** validateSchema 共享实现。 */
+export function validateTableSchema(parsed: ParsedFile, spec?: SchemaSpec): SchemaValidation {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const layout: TableLayout = spec?.layout ?? inferLayout(parsed);
+  const tagColumns: { col: number; tag: string }[] = [];
+
+  if (parsed.rows.length === 0) errors.push('文件为空或无法解析出任何行');
+  if (parsed.dataRowCount < 1) errors.push('文件不含任何数据行');
+
+  if (layout === 'wide') {
+    for (let c = 1; c < parsed.header.length; c++) {
+      if (parsed.header[c]) tagColumns.push({ col: c, tag: parsed.header[c] });
+    }
+    if (parsed.dataRowCount >= 1 && tagColumns.length === 0) {
+      errors.push('宽表布局下未在表头找到任何位号列（第一列应为时间戳，其余列为位号）');
+    }
+  } else {
+    const start = parsed.headerRowIndex + 1;
+    const sample = parsed.rows.slice(start, start + 5);
+    if (sample.some(r => r.length < 3)) {
+      errors.push('长表布局要求每行至少 3 列（时间戳 / 位号 / 数值）');
+    }
+  }
+
+  if (spec?.requiredHeaders?.length) {
+    const present = new Set(parsed.header.map(h => h.replace(/\*$/, '')));
+    for (const req of spec.requiredHeaders) {
+      const key = String(req).trim().replace(/\*$/, '');
+      if (!present.has(key)) errors.push(`缺少必需列：${req}`);
+    }
+  }
+
+  if (parsed.truncated) warnings.push('文件超过本次读取上限，仅解析了前若干行');
+
+  return { ok: errors.length === 0, layout, errors, warnings, timeColumn: 0, tagColumns };
+}
+
+/** mapFields 共享实现（位号 → field_code，含线性变换 value × scale + offset）。 */
+export function mapTableFields(
+  parsed: ParsedFile,
+  mappings: Map<string, TagMappingEntry>,
+  options: MapFieldsOptions,
+): MappedResult {
+  const samples: MappedSample[] = [];
+  const unmapped: UnmappedSampleRow[] = [];
+  const counts = new Map<string, number>();
+  let badRows = 0;
+  const badRowExamples: string[] = [];
+  const noteBad = (rowIdx: number, reason: string): void => {
+    badRows++;
+    if (badRowExamples.length < 20) badRowExamples.push(`第 ${rowIdx + 1} 行: ${reason}`);
+  };
+  const take = (tag: string, sampledAt: string, num: number): void => {
+    const m = mappings.get(tag.trim());
+    if (m) samples.push({ tag, fieldCode: m.field_code, sampledAt, value: num * m.scale + m.offset });
+    else {
+      unmapped.push({ tag, sampledAt, value: num });
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  };
+
+  const rows = parsed.rows;
+  if (options.layout === 'wide') {
+    const validation = options.validation ?? validateTableSchema(parsed, { layout: 'wide' });
+    const tagCols = validation.tagColumns;
+    if (tagCols.length === 0) {
+      throw new FileAdapterError('SCHEMA_INVALID', '宽表布局下未在表头找到任何位号列（第一列应为时间戳，其余列为位号）');
+    }
+    for (let r = parsed.headerRowIndex + 1; r < rows.length; r++) {
+      const row = rows[r];
+      const ts = normalizeTimestamp(row[0]);
+      if (!ts) { noteBad(r, `时间戳无法解析: "${cellText(row[0]).slice(0, 30)}"`); continue; }
+      for (const { col, tag } of tagCols) {
+        const rawVal = row[col];
+        if (rawVal == null || String(rawVal).trim() === '') continue; // 空单元格静默跳过（正常稀疏）
+        const num = parseFloat(String(rawVal));
+        if (isNaN(num)) { noteBad(r, `位号 ${tag} 数值无法解析: "${String(rawVal).slice(0, 20)}"`); continue; }
+        take(tag, ts, num);
+      }
+    }
+  } else {
+    // 长表：3 列 time/tag/value；表头行若时间戳不可解析则跳过
+    let startRow = parsed.headerRowIndex;
+    if (normalizeTimestamp(rows[startRow]?.[0]) == null) startRow += 1;
+    for (let r = startRow; r < rows.length; r++) {
+      const row = rows[r];
+      const ts = normalizeTimestamp(row[0]);
+      if (!ts) { noteBad(r, `时间戳无法解析: "${cellText(row[0]).slice(0, 30)}"`); continue; }
+      const tag = cellText(row[1]);
+      if (!tag) { noteBad(r, '位号列为空'); continue; }
+      const num = parseFloat(String(row[2] ?? ''));
+      if (isNaN(num)) { noteBad(r, `数值无法解析: "${String(row[2] ?? '').slice(0, 20)}"`); continue; }
+      take(tag, ts, num);
+    }
+  }
+
+  return {
+    samples,
+    unmapped,
+    unmappedTagCounts: [...counts.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count),
+    badRows,
+    badRowExamples,
+    dataRowCount: parsed.dataRowCount,
+  };
+}
+
+/** extractTimeRange 共享实现：取已映射样本的最早/最晚采样时间（本地 ISO 可字典序比较）。 */
+export function extractTimeRangeOf(mapped: MappedResult): TimeRange {
+  let from: string | null = null;
+  let to: string | null = null;
+  for (const s of mapped.samples) {
+    if (from === null || s.sampledAt < from) from = s.sampledAt;
+    if (to === null || s.sampledAt > to) to = s.sampledAt;
+  }
+  return { from, to };
+}
+
+/**
+ * getImportedQuality 共享实现。
+ * mappingCoverage = 已映射读数占比（位号映射完整度）；
+ * rowValidity     = 非坏行占比（时间戳/数值解析有效率）；两者乘积作综合质量分。
+ * 注：这是**导入完整度**评分，与 H1 数据质量门（八维 A–D 评级）不同层，不互相取代。
+ */
+export function computeImportedQuality(mapped: MappedResult): ImportedQuality {
+  const mappedReadings = mapped.samples.length;
+  const totalReadings = mappedReadings + mapped.unmapped.length;
+  const mappingCoverage = totalReadings > 0 ? mappedReadings / totalReadings : 1;
+  const rowValidity = mapped.dataRowCount > 0 ? Math.max(0, 1 - mapped.badRows / mapped.dataRowCount) : 1;
+  const r2 = (n: number): number => Math.round(n * 100) / 100;
+  return {
+    qualityScore: r2(mappingCoverage * rowValidity),
+    mappingCoverage: r2(mappingCoverage),
+    rowValidity: r2(rowValidity),
+    totalReadings,
+    mappedReadings,
+    badRows: mapped.badRows,
+  };
+}
