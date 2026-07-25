@@ -105,6 +105,21 @@ module.exports = {
         { wait: 500 },
       ],
     },
+    {
+      // V6.0 H2：数据质量看板 + 训练准入自查（空库下应显示引导空态，不得 pageerror）
+      desc: 'H2 数据质量 Tab 渲染 + 技术全文抽屉开/关',
+      steps: [
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["quality"]\']' },
+        { wait: 800 },
+        { click: '[data-action="dg.qOpenDetail"]' },
+        { wait: 400 },
+        // 抽屉必须真能关掉（expectGone 是唯一能抓"按钮可点但处理器未生效"的 op）
+        { click: '.gw-drawer-close' },
+        { expectGone: '.gw-drawer-overlay' },
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["import"]\']' },
+        { wait: 400 },
+      ],
+    },
   ],
 
   'page-audit-center': [

@@ -13323,6 +13323,578 @@ app.whenReady().then(async () => {
     }
   }
 
+  section('SH1 · V6.0 H1 数据质量门（八维检查 + §D2 四探测器 + 评级 A/D + 落库 + DF2 病理逐项断言）');
+  {
+    let dqg = null, dfGenH = null;
+    try { dqg = require(path.join(R, 'dist/services/data-quality-gate-service')); } catch (e) { /* skip below */ }
+    try { dfGenH = require(path.join(R, 'dist/tools/data-factory/generate')); } catch (e) { /* DF2 段单独 skip */ }
+
+    if (!dqg) { skip('SH1 依赖缺失（data-quality-gate-service 未编译）'); }
+    else {
+      // 构造规整时序输入：从 baseTs 起按 stepMin 分钟等间隔，values 逐点给定（null=缺失点）。
+      const baseTs = Date.UTC(2025, 0, 1, 0, 0, 0);
+      const mkSeries = (fieldCode, values, opts = {}) => {
+        const stepMs = (opts.stepMin ?? 30) * 60_000;
+        const start = opts.startMs ?? baseTs;
+        return {
+          fieldCode,
+          unit: opts.unit ?? '℃',
+          points: values.map((v, i) => ({ ts: new Date(start + i * stepMs).toISOString(), value: v, qualityCode: opts.codes ? opts.codes[i] : undefined })),
+        };
+      };
+      const hasEvt = (a, type) => a.events.some(e => e.eventType === type);
+      const wideMeta = (fc) => ({ fieldCode: fc, unit: '℃', calibrationStatus: 'ok' });
+
+      // ── 八维检查（H-01）逐维触发 ──────────────────────────────────────────
+      await t('SH1-1 完整性：50% 空值 → completeness_null(critical) + 完整性分显著下降', () => {
+        const vals = []; for (let i = 0; i < 20; i++) vals.push(i % 2 === 0 ? 480 + Math.sin(i) : null);
+        const a = dqg.assessQuality(mkSeries('sh1_c', vals), wideMeta('sh1_c'));
+        assert(hasEvt(a, 'completeness_null'), '应触发 completeness_null');
+        assert(a.dimensionScores.completeness < 0.7, `完整性分应下降，实为 ${a.dimensionScores.completeness}`);
+      });
+
+      await t('SH1-2 时间一致性：时间戳倒退 → timing_out_of_order(major)，timing 分下降', () => {
+        const s = mkSeries('sh1_t', [480, 481, 482, 483, 484]);
+        // 把第 3 点时间戳改到过去，制造乱序
+        s.points[3].ts = new Date(baseTs - 3600_000).toISOString();
+        const a = dqg.assessQuality(s, wideMeta('sh1_t'));
+        assert(hasEvt(a, 'timing_out_of_order'), '应触发 timing_out_of_order');
+        assert(a.dimensionScores.timing < 1, 'timing 分应 <1');
+      });
+
+      await t('SH1-3 数值范围：越绝对物理极值 → range_hard_violation(critical)', () => {
+        const a = dqg.assessQuality(mkSeries('sh1_r', [480, 481, 900, 482, 483]),
+          { fieldCode: 'sh1_r', unit: '℃', hardMin: 0, hardMax: 600, normalRangeMin: 400, normalRangeMax: 520, calibrationStatus: 'ok' });
+        assert(hasEvt(a, 'range_hard_violation'), '900 越硬极值应触发 range_hard_violation');
+      });
+
+      await t('SH1-4 变化率：相邻大跳变超 max_step_change → rate_step_exceeded(major)', () => {
+        const a = dqg.assessQuality(mkSeries('sh1_rate', [480, 481, 580, 481, 480]),
+          { fieldCode: 'sh1_rate', unit: '℃', maxStepChange: 5, calibrationStatus: 'ok' });
+        assert(hasEvt(a, 'rate_step_exceeded'), '跳变 99 超 max_step_change=5 应触发 rate_step_exceeded');
+      });
+
+      await t('SH1-5 仪表质量码：多 bad 码 → quality_code_bad', () => {
+        const codes = ['good', 'good', 'bad', 'bad', 'suspect', 'good'];
+        const a = dqg.assessQuality(mkSeries('sh1_qc', [480, 481, 482, 483, 484, 485], { codes }), wideMeta('sh1_qc'));
+        assert(hasEvt(a, 'quality_code_bad'), '应触发 quality_code_bad');
+      });
+
+      await t('SH1-6 校准：无校准信息 → calibration_unknown(info)，calibration 分为 null（不编造）', () => {
+        const a = dqg.assessQuality(mkSeries('sh1_cal', [480, 481, 482]), { fieldCode: 'sh1_cal', unit: '℃' });
+        assert(hasEvt(a, 'calibration_unknown'), '无校准应标 calibration_unknown');
+        assertEq(a.dimensionScores.calibration, null, 'calibration 分应为 null（N-A）');
+      });
+
+      await t('SH1-7 单位：序列与字典均无单位 → unit_missing；单位不一致 → unit_mismatch', () => {
+        const s1 = mkSeries('sh1_u', [480, 481, 482]); s1.unit = null;
+        const a1 = dqg.assessQuality(s1, { fieldCode: 'sh1_u' });
+        assert(hasEvt(a1, 'unit_missing'), '双缺单位应触发 unit_missing');
+        const s2 = mkSeries('sh1_u2', [480, 481, 482]); s2.unit = 'degF';
+        const a2 = dqg.assessQuality(s2, { fieldCode: 'sh1_u2', unit: '℃', calibrationStatus: 'ok' });
+        assert(hasEvt(a2, 'unit_mismatch'), '单位不一致应触发 unit_mismatch');
+      });
+
+      await t('SH1-8 物料平衡：H1 恒轻量占位 → balance 分为 null（N-A，全量协调属 I1）', () => {
+        const a = dqg.assessQuality(mkSeries('sh1_b', [480, 481, 482]), wideMeta('sh1_b'));
+        assertEq(a.dimensionScores.balance, null, 'balance 分应为 null（N-A）');
+        assertEq(a.scores.balance, null, '持久化 balance_score 应为 null');
+      });
+
+      // ── §D2 四探测器逐项触发 ──────────────────────────────────────────────
+      await t('SH1-9 探测器①flatline：连续等值(≥20) → detector_flatline', () => {
+        const vals = new Array(25).fill(480);
+        const a = dqg.assessQuality(mkSeries('sh1_flat', vals), wideMeta('sh1_flat'));
+        assert(hasEvt(a, 'detector_flatline'), '恒值序列应触发 detector_flatline');
+      });
+
+      await t('SH1-10 探测器②量化分辨率：全整数(精度含小数) → detector_quantization_integer', () => {
+        const vals = []; for (let i = 0; i < 15; i++) vals.push(480 + (i % 4));
+        const a = dqg.assessQuality(mkSeries('sh1_q', vals), { fieldCode: 'sh1_q', unit: '℃', precisionAbs: 0.5, calibrationStatus: 'ok' });
+        assert(hasEvt(a, 'detector_quantization_integer'), '全整数序列应触发 detector_quantization_integer');
+      });
+
+      await t('SH1-11 探测器③MAD突跳：稳健离群 → detector_mad_outlier(major)', () => {
+        const vals = []; for (let i = 0; i < 20; i++) vals.push(480 + (i % 3) * 0.3);
+        vals[10] = 4800; // 极端突跳
+        const a = dqg.assessQuality(mkSeries('sh1_mad', vals), wideMeta('sh1_mad'));
+        assert(hasEvt(a, 'detector_mad_outlier'), '极端离群应触发 detector_mad_outlier');
+        assert(a.events.some(e => e.eventType === 'detector_mad_outlier' && e.severity === 'major'), '大突跳应为 major');
+      });
+
+      await t('SH1-12 探测器④缺失模式：成段缺口 → detector_missing_segmented；零散 null → detector_missing_random', () => {
+        // 成段：制造一个大时间缺口（跳过 10 个采样间隔）
+        const s = mkSeries('sh1_seg', [480, 481, 482, 483, 484, 485]);
+        s.points[3].ts = new Date(baseTs + (3 + 12) * 30 * 60_000).toISOString();
+        for (let i = 4; i < s.points.length; i++) s.points[i].ts = new Date(baseTs + (i + 12) * 30 * 60_000).toISOString();
+        const aSeg = dqg.assessQuality(s, wideMeta('sh1_seg'));
+        assert(hasEvt(aSeg, 'detector_missing_segmented'), '大缺口应触发 detector_missing_segmented');
+        // 随机：零散 null，无大缺口
+        const aRnd = dqg.assessQuality(mkSeries('sh1_rnd', [480, null, 482, 483, null, 485, 486]), wideMeta('sh1_rnd'));
+        assert(hasEvt(aRnd, 'detector_missing_random'), '零散空值应触发 detector_missing_random');
+      });
+
+      // ── 评级阈值（H-02） ─────────────────────────────────────────────────
+      await t('SH1-13 评级：干净序列 → A/PASS；含 critical → D/BLOCKED；含 major → C', () => {
+        const clean = []; for (let i = 0; i < 30; i++) clean.push(480 + Math.sin(i) * 2);
+        const aClean = dqg.assessQuality(mkSeries('sh1_ok', clean), wideMeta('sh1_ok'));
+        assertEq(aClean.grade, 'A', `干净序列应 A，实为 ${aClean.grade}（${aClean.events.map(e=>e.eventType).join(',')}）`);
+        assertEq(aClean.gateStatus, 'PASS', '干净序列应 PASS');
+        // critical（硬越界）→ D
+        const aD = dqg.assessQuality(mkSeries('sh1_d', [480, 900, 482]),
+          { fieldCode: 'sh1_d', unit: '℃', hardMax: 600, calibrationStatus: 'ok' });
+        assertEq(aD.grade, 'D', 'critical 事件应定级 D');
+        assertEq(aD.gateStatus, 'BLOCKED', 'D 应 BLOCKED');
+      });
+
+      // ── 确定性 ────────────────────────────────────────────────────────────
+      await t('SH1-14 确定性：同输入两次 assessQuality → grade + 事件序列逐条一致', () => {
+        const vals = [480, 900, 481, null, 482, 483];
+        const meta = { fieldCode: 'sh1_det', unit: '℃', hardMax: 600, normalRangeMax: 520 };
+        const inp = () => mkSeries('sh1_det', vals);
+        const a1 = dqg.assessQuality(inp(), meta);
+        const a2 = dqg.assessQuality(inp(), meta);
+        assertEq(a1.grade, a2.grade, 'grade 应一致');
+        assertEq(a1.events.length, a2.events.length, '事件数应一致');
+        assertEq(JSON.stringify(a1.events.map(e => [e.eventType, e.severity, e.message])),
+                 JSON.stringify(a2.events.map(e => [e.eventType, e.severity, e.message])), '事件逐条应一致');
+      });
+
+      // ── 落库往返 + loadFieldMeta（用专属 fixture 库；SV45/SB1 已用 initDatabase 切换过单例，
+      //    主 db 句柄可能已关闭，故此处自建一库，与那两段同法） ─────────────────────────────
+      const sh1Path = path.join(testDir, 'sh1_quality_fixture.db');
+      try { fs.rmSync(sh1Path, { force: true }); } catch (_) {}
+      let sh1db = null;
+      try { sh1db = dbMod.initDatabase(sh1Path); } catch (e) { console.log(`${C.yellow}⚠ SH1 建库失败: ${e.message}${C.reset}`); }
+
+      if (!sh1db) { skip('SH1 落库段建库失败'); }
+      else {
+        await t('SH1-15 loadFieldMeta：复用 field_dictionary/industrial_limits/units 装配元数据', () => {
+          // upsertField 走 getDatabase()（现单例=sh1db）；其列集不含 v46 normal_range_*/max_step_change，直接补齐
+          graphRepo.upsertField({ field_code: 'SH1_META_T', field_name: 'SH1元数据温度', unit: '℃' });
+          sh1db.prepare(`UPDATE field_dictionary SET normal_range_min=460, normal_range_max=510, max_step_change=8, precision_abs=0.5 WHERE field_code='SH1_META_T'`).run();
+          sh1db.prepare(`INSERT OR REPLACE INTO industrial_limits (param_code, param_name, min_value, max_value, unit, enabled)
+            VALUES ('SH1_META_T','SH1温度极值', 400, 560, '℃', 1)`).run();
+          const meta = dqg.loadFieldMeta(sh1db, 'SH1_META_T');
+          assertEq(meta.normalRangeMin, 460, 'normal_range_min 读回');
+          assertEq(meta.normalRangeMax, 510, 'normal_range_max 读回');
+          assertEq(meta.maxStepChange, 8, 'max_step_change 读回');
+          assertEq(meta.hardMin, 400, 'industrial_limits.min_value 读回');
+          assertEq(meta.hardMax, 560, 'industrial_limits.max_value 读回');
+          assertEq(meta.precisionAbs, 0.5, 'precision_abs 读回');
+        });
+
+        await t('SH1-16 persistAssessment → getAssessment 往返：grade + 事件条数一致', () => {
+          const a = dqg.assessQuality(mkSeries('SH1_META_T', [480, 900, 481]),
+            dqg.loadFieldMeta(sh1db, 'SH1_META_T'));
+          const id = dqg.persistAssessment(sh1db, a, { entityType: 'task', entityId: 'sh1-task-1', assessedBy: 'sh1-test' });
+          assert(id, '应返回 assessment id');
+          const back = dqg.getAssessment(sh1db, id);
+          assertEq(back.grade, a.grade, 'grade 往返一致');
+          assertEq(back.eventCount, a.events.length, '事件条数往返一致');
+          const row = sh1db.prepare('SELECT completeness_score, consistency_score, range_score, timing_score, balance_score, overall_score, rule_version FROM data_quality_assessments WHERE id=?').get(id);
+          assert(row.balance_score === null, 'balance_score 应为 NULL（N-A）');
+          assert(typeof row.overall_score === 'number', 'overall_score 应为数值');
+          assertEq(row.rule_version, dqg.QUALITY_RULE_VERSION, 'rule_version 应落库');
+        });
+
+        await t('SH1-17 落库 FK 安全：field_code 未在字典 → 事件 field_code 落 NULL（不触 FK 阻断）', () => {
+          const a = dqg.assessQuality(mkSeries('SH1_NOT_IN_DICT', new Array(25).fill(480)), { fieldCode: 'SH1_NOT_IN_DICT', unit: '℃' });
+          let err = null; let id = null;
+          try { id = dqg.persistAssessment(sh1db, a, { entityType: 'task', entityId: 'sh1-task-2' }); } catch (e) { err = e; }
+          assert(!err, `未登记字段不应触发 FK 阻断：${err && err.message}`);
+          const evtField = sh1db.prepare('SELECT field_code FROM data_quality_events WHERE assessment_id=? LIMIT 1').get(id);
+          assertEq(evtField.field_code, null, '未登记字段的事件 field_code 应为 NULL');
+        });
+
+        try { sh1db.close(); } catch (_) {}
+      }
+
+      // ── DF2 病理逐项断言（核心验收）────────────────────────────────────────
+      // 说明（范围裁定）：
+      //  · batch_break（血缘孤儿/批号断链）明确判定出 H1 范围——那是血缘完整性/I 系的活，
+      //    非传感器数据质量，本段**不**造 H1 检查去抓它。
+      //  · lab_lag_jitter 仅改化验完成时滞（lab_lag_overrides），既不改 DCS 值也不改 DCS 时间戳，
+      //    是化验记录时序属性而非传感器数据质量，H1（传感器数据门）不覆盖——边界情形，此处文档说明。
+      //  · atypical_regime 是**周期设定点**级病理（不落 DCS 时序，注入发生在 dcs 展开之后），
+      //    故以“每周期设定点序列”喂门，由数值范围维度捕获 OOD。
+      //  · drift 与 atypical 都落在 mn_reactor_temp 上，H1 经数值范围维度捕获温度越界（两者共同贡献），
+      //    纯亚阈值缓漂的时序趋势判定留待 I 系时序建模。
+      //  · 合成数据只证“门的逻辑可靠”，不代表任何真实数据已被验证（工程账≠证据账）。
+      if (!dfGenH) { skip('SH1-DF2 依赖缺失（数据工厂未编译）'); }
+      else {
+        const SCEN = path.join(R, 'src/tools/data-factory/scenarios');
+        const dsPath = path.join(SCEN, 'defects-showcase.json');
+        const minPath = path.join(SCEN, 'minimal-3node.json');
+        let ds = null, minG = null;
+        try {
+          ds = dfGenH.generate({ scenarioPath: dsPath, outDir: '', dryRun: true });
+          minG = dfGenH.generate({ scenarioPath: minPath, outDir: '', dryRun: true });
+        } catch (e) { /* skip below */ }
+
+        if (!ds || !minG) { skip('SH1-DF2 数据集生成失败'); }
+        else {
+          const seriesOf = (pipe, tag, unit) => {
+            const s = pipe.dcs.find(x => x.tag === tag);
+            return { fieldCode: s.field_code, unit, points: s.points.map(p => ({ ts: new Date(p.ts).toISOString(), value: p.value })) };
+          };
+          const tempMeta = { fieldCode: 'mn_reactor_temp', unit: '℃', precisionAbs: 0.5, normalRangeMin: 460, normalRangeMax: 515, calibrationStatus: 'ok' };
+          const pressMeta = { fieldCode: 'mn_reactor_press', unit: 'MPa', precisionAbs: 0.01, normalRangeMin: 1.0, normalRangeMax: 1.5, calibrationStatus: 'ok' };
+          const has = (a, t2) => a.events.some(e => e.eventType === t2);
+
+          await t('SH1-DF2-1 flatline(TIC-0111) → detector_flatline', () => {
+            const a = dqg.assessQuality(seriesOf(ds.pipeline, 'TIC-0111', '℃'), tempMeta);
+            assert(has(a, 'detector_flatline'), `应捕获 flatline，实得 ${a.events.map(e=>e.eventType)}`);
+          });
+
+          await t('SH1-DF2-2 manual_integerization(TIC-0113) → detector_quantization_integer', () => {
+            const a = dqg.assessQuality(seriesOf(ds.pipeline, 'TIC-0113', '℃'), tempMeta);
+            assert(has(a, 'detector_quantization_integer'), `应捕获量化分辨率，实得 ${a.events.map(e=>e.eventType)}`);
+          });
+
+          await t('SH1-DF2-3 clock_skew(PIC-0121) → timing_clock_phase_offset', () => {
+            const a = dqg.assessQuality(seriesOf(ds.pipeline, 'PIC-0121', 'MPa'), pressMeta);
+            assert(has(a, 'timing_clock_phase_offset'), `应捕获时钟相位偏移，实得 ${a.events.map(e=>e.eventType)}`);
+          });
+
+          await t('SH1-DF2-4 export_gap(PIC-0122) → completeness_gap + detector_missing_segmented', () => {
+            const a = dqg.assessQuality(seriesOf(ds.pipeline, 'PIC-0122', 'MPa'), pressMeta);
+            assert(has(a, 'completeness_gap'), '应捕获时间轴断段 completeness_gap');
+            assert(has(a, 'detector_missing_segmented'), '应识别为成段缺失');
+          });
+
+          await t('SH1-DF2-5 drift(TIC-0112) → 数值范围维度捕获（漂移累积越界）', () => {
+            const a = dqg.assessQuality(seriesOf(ds.pipeline, 'TIC-0112', '℃'), tempMeta);
+            assert(has(a, 'range_soft_violation') || has(a, 'range_hard_violation'),
+              `drift 应经范围维度捕获，实得 ${a.events.map(e=>e.eventType)}`);
+          });
+
+          await t('SH1-DF2-6 material_step(mn_feed_conc) → MAD突跳/范围（供应商切换台阶）', () => {
+            const lots = [...ds.pipeline.lots].sort((x, y) => x.arrivalMs - y.arrivalMs);
+            const inp = { fieldCode: 'mn_feed_conc', unit: '%', points: lots.map(l => ({ ts: new Date(l.arrivalMs).toISOString(), value: l.assay['mn_feed_conc'] })) };
+            const a = dqg.assessQuality(inp, { fieldCode: 'mn_feed_conc', unit: '%', precisionAbs: 0.1, normalRangeMin: 35, normalRangeMax: 50, calibrationStatus: 'ok' });
+            assert(has(a, 'range_soft_violation') || has(a, 'detector_mad_outlier'),
+              `material_step 应经范围或 MAD 捕获，实得 ${a.events.map(e=>e.eventType)}`);
+          });
+
+          await t('SH1-DF2-7 atypical_regime(CYC-0003 温度设定点=560) → 每周期设定点序列经范围维度捕获 OOD', () => {
+            const sp = ds.pipeline.results.map((r, i) => ({ ts: new Date(baseTs + i * 24 * 3600_000).toISOString(), value: r.setpoints['mn_reactor_temp'] }));
+            const a = dqg.assessQuality({ fieldCode: 'mn_reactor_temp', unit: '℃', points: sp }, tempMeta);
+            assert(has(a, 'range_soft_violation') || has(a, 'range_hard_violation'),
+              `atypical 设定点 560 应越正常区间，实得 ${a.events.map(e=>e.eventType)}`);
+          });
+
+          await t('SH1-DF2-8 无假阳性：干净数据(minimal-3node, defects:[]) → 评级 A/B，无 major/critical', () => {
+            for (const [tag, unit, prec] of [['TIC-0101', '℃', 0.5], ['PIC-0102', 'MPa', 0.01]]) {
+              const a = dqg.assessQuality(seriesOf(minG.pipeline, tag, unit),
+                { fieldCode: tag[0] === 'T' ? 'mn_reactor_temp' : 'mn_reactor_press', unit, precisionAbs: prec, calibrationStatus: 'ok' });
+              assert(a.grade === 'A' || a.grade === 'B', `${tag} 干净数据应 A/B，实为 ${a.grade}（${a.events.map(e=>e.eventType)}）`);
+              assertEq(a.summary.counts.major, 0, `${tag} 干净数据不应有 major 事件`);
+              assertEq(a.summary.counts.critical, 0, `${tag} 干净数据不应有 critical 事件`);
+            }
+          });
+
+          await t('SH1-DF2-9 batch_break 显式判定出 H1 范围（血缘门/I 系职责，非传感器数据质量）', () => {
+            // 血缘孤儿由 batch_break 注入到 feed.blend_id 指向不存在批号，属血缘完整性问题，
+            // H1（传感器时序数据质量门）不承担该检查——此处以断言固化“边界归属”，防止后续误扩范围。
+            const orphan = ds.pipeline.feeds.some(f => f.blend_id === 'BL-MISSING');
+            assert(orphan, 'DF2 应注入了血缘孤儿（batch_break），但其归 I 系血缘门，H1 不检测');
+          });
+        }
+      }
+    }
+  }
+
+  section('SH2 · V6.0 H2 训练准入门（H-03 A/B/C/D）+ 数据质量看板（H-04）');
+  {
+    let dqg2 = null, tas = null;
+    try { dqg2 = require(path.join(R, 'dist/services/data-quality-gate-service')); } catch (e) { /* skip below */ }
+    try { tas = require(path.join(R, 'dist/services/training-admission-service')); } catch (e) { /* skip below */ }
+
+    if (!dqg2 || !tas) { skip('SH2 依赖缺失（training-admission-service 未编译）'); }
+    else {
+      // ── 纯判定规则表（不查库） ─────────────────────────────────────────────
+      await t('SH2-1 规则表（H-03）：A 放行 / B 需批准 / C 禁正式 / D 全禁，逐格对齐', () => {
+        const d = (g, p, ap) => tas.decideAdmission(g, p, !!ap).decision;
+        assertEq(d('A', 'FORMAL', false), 'ALLOWED', 'A+正式应放行');
+        assertEq(d('A', 'RESEARCH', false), 'ALLOWED', 'A+研发应放行');
+        assertEq(d('B', 'FORMAL', false), 'PENDING_APPROVAL', 'B+正式未批准应待批准');
+        assertEq(d('B', 'FORMAL', true), 'ALLOWED', 'B+正式已批准应放行');
+        assertEq(d('B', 'RESEARCH', false), 'ALLOWED', 'B+研发应放行');
+        assertEq(d('C', 'FORMAL', false), 'RESEARCH_ONLY', 'C+正式应禁止（仅研发）');
+        assertEq(d('C', 'FORMAL', true), 'RESEARCH_ONLY', 'C 不得靠批准放行正式训练');
+        assertEq(d('C', 'RESEARCH', false), 'ALLOWED', 'C+研发应放行');
+        assertEq(d('D', 'FORMAL', true), 'BLOCKED', 'D 全禁（批准也不放行）');
+        assertEq(d('D', 'RESEARCH', true), 'BLOCKED', 'D 研发同样全禁');
+        assert(!tas.decideAdmission('B', 'FORMAL', false).allowed, 'PENDING_APPROVAL 的 allowed 必须为 false');
+      });
+
+      await t('SH2-2 未评估不猜等级：UNASSESSED 正式训练被拦、研发放行；worstGrade 序 A<B<C<UNASSESSED<D', () => {
+        assertEq(tas.decideAdmission('UNASSESSED', 'FORMAL', true).decision, 'RESEARCH_ONLY', '未评估不得进正式训练');
+        assertEq(tas.decideAdmission('UNASSESSED', 'RESEARCH', false).decision, 'ALLOWED', '未评估可作研发训练');
+        assertEq(tas.worstGrade(['A', 'B']), 'B', '取最差=B');
+        assertEq(tas.worstGrade(['A', 'C', 'UNASSESSED']), 'UNASSESSED', '未评估不得优于 C');
+        assertEq(tas.worstGrade(['UNASSESSED', 'D']), 'D', 'D 最差');
+        assertEq(tas.worstGrade([]), 'UNASSESSED', '空集合=未评估');
+      });
+
+      // ── 库层：落评估 → 准入 / 批准 / 看板 ──────────────────────────────────
+      const sh2Path = path.join(testDir, 'sh2_admission_fixture.db');
+      try { fs.rmSync(sh2Path, { force: true }); } catch (_) {}
+      let sh2db = null;
+      try { sh2db = dbMod.initDatabase(sh2Path); } catch (e) { console.log(`${C.yellow}⚠ SH2 建库失败: ${e.message}${C.reset}`); }
+
+      if (!sh2db || !graphRepo) { skip('SH2 库层段建库/graphRepo 失败'); }
+      else {
+        const baseTs = Date.UTC(2025, 2, 1, 0, 0, 0);
+        const mk = (fieldCode, values, opts = {}) => ({
+          fieldCode, unit: opts.unit ?? '℃',
+          points: values.map((v, i) => ({
+            ts: new Date(baseTs + i * 30 * 60_000).toISOString(), value: v,
+            qualityCode: opts.codes ? opts.codes[i] : undefined,
+          })),
+        });
+        // 造字段（events.field_code 有 FK → field_dictionary）
+        const mkField = (code, name, opts = {}) => {
+          graphRepo.upsertField({ field_code: code, field_name: name, unit: opts.unit || '℃' });
+          sh2db.prepare('UPDATE field_dictionary SET process_code=?, test_method=?, precision_abs=? WHERE field_code=?')
+            .run(opts.processCode ?? 'SH2PC', opts.testMethod ?? null, opts.precisionAbs ?? 0.5, code);
+        };
+        // 落一次评估：返回 assessment id
+        const persist = (fieldCode, assessment, batchId) => tas && dqg2.persistAssessment(sh2db, assessment, {
+          entityType: 'field_series', entityId: fieldCode, batchId: batchId ?? null,
+          assessedBy: 'sh2', assessedAt: new Date(baseTs + 3600_000).toISOString(),
+        });
+        const metaOk = (fc) => ({ fieldCode: fc, unit: '℃', calibrationStatus: 'ok' });
+
+        // A 级：干净序列；B 级：只有 minor（校准临近到期）；C 级：major（越正常区间）；D 级：critical（越硬极值）
+        const cleanVals = []; for (let i = 0; i < 30; i++) cleanVals.push(480 + Math.sin(i) * 2);
+        mkField('SH2_A', 'SH2甲位温度');
+        mkField('SH2_B', 'SH2乙位温度');
+        mkField('SH2_C', 'SH2丙位温度');
+        mkField('SH2_D', 'SH2丁位温度');
+        const aA = dqg2.assessQuality(mk('SH2_A', cleanVals), metaOk('SH2_A'));
+        const aB = dqg2.assessQuality(mk('SH2_B', cleanVals), { fieldCode: 'SH2_B', unit: '℃', calibrationStatus: 'due' });
+        const aC = dqg2.assessQuality(mk('SH2_C', [480, 481, 999, 482, 483]),
+          { fieldCode: 'SH2_C', unit: '℃', normalRangeMin: 400, normalRangeMax: 520, calibrationStatus: 'ok' });
+        const aD = dqg2.assessQuality(mk('SH2_D', [480, 481, 1500, 482, 483]),
+          { fieldCode: 'SH2_D', unit: '℃', hardMin: 0, hardMax: 600, calibrationStatus: 'ok' });
+
+        await t('SH2-3 夹具等级就位：A/B/C/D 四条序列分别评为 A/B/C/D', () => {
+          assertEq(aA.grade, 'A', `SH2_A 应 A，实为 ${aA.grade}（${aA.events.map(e => e.eventType)}）`);
+          assertEq(aB.grade, 'B', `SH2_B 应 B，实为 ${aB.grade}（${aB.events.map(e => e.eventType)}）`);
+          assertEq(aC.grade, 'C', `SH2_C 应 C，实为 ${aC.grade}（${aC.events.map(e => e.eventType)}）`);
+          assertEq(aD.grade, 'D', `SH2_D 应 D，实为 ${aD.grade}（${aD.events.map(e => e.eventType)}）`);
+          persist('SH2_A', aA, 'SH2-BATCH-1');
+          persist('SH2_B', aB, 'SH2-BATCH-1');
+          persist('SH2_C', aC, 'SH2-BATCH-2');
+          persist('SH2_D', aD, null);
+        });
+
+        await t('SH2-4 准入（库层）：A 集合放行；C 集合正式训练被拦、研发放行', () => {
+          const rA = tas.evaluateTrainingAdmission(sh2db, { purpose: 'FORMAL', entities: [{ entityType: 'field_series', entityId: 'SH2_A' }] });
+          assertEq(rA.grade, 'A', 'A 集合等级');
+          assertEq(rA.decision, 'ALLOWED', 'A 集合应放行');
+          const rC = tas.evaluateTrainingAdmission(sh2db, { purpose: 'FORMAL', entities: [{ entityType: 'field_series', entityId: 'SH2_C' }] });
+          assertEq(rC.decision, 'RESEARCH_ONLY', 'C 集合正式训练应被拦');
+          assert(rC.blockers.length > 0, 'C 集合应给出阻断原因清单');
+          const rCr = tas.evaluateTrainingAdmission(sh2db, { purpose: 'RESEARCH', entities: [{ entityType: 'field_series', entityId: 'SH2_C' }] });
+          assertEq(rCr.decision, 'ALLOWED', 'C 集合研发训练应放行');
+        });
+
+        await t('SH2-5 混合集合取最差：A+D → D/BLOCKED，两用途皆禁', () => {
+          const ents = ['SH2_A', 'SH2_D'].map(x => ({ entityType: 'field_series', entityId: x }));
+          assertEq(tas.evaluateTrainingAdmission(sh2db, { purpose: 'FORMAL', entities: ents }).decision, 'BLOCKED', 'A+D 正式应 BLOCKED');
+          assertEq(tas.evaluateTrainingAdmission(sh2db, { purpose: 'RESEARCH', entities: ents }).decision, 'BLOCKED', 'A+D 研发应 BLOCKED');
+        });
+
+        await t('SH2-6 未评估实体：无评估记录 → UNASSESSED，正式训练被拦并计数', () => {
+          const r = tas.evaluateTrainingAdmission(sh2db, {
+            purpose: 'FORMAL',
+            entities: [{ entityType: 'field_series', entityId: 'SH2_A' }, { entityType: 'field_series', entityId: 'SH2_NO_ASSESS' }],
+          });
+          assertEq(r.grade, 'UNASSESSED', '含未评估实体应判 UNASSESSED');
+          assertEq(r.unassessedCount, 1, '未评估计数');
+          assertEq(r.decision, 'RESEARCH_ONLY', '未评估不得进正式训练');
+        });
+
+        // 训练候选（批准留痕对象）
+        // dataset_sha256 有 UNIQUE(process_code, dataset_sha256) 约束 → 逐个候选发唯一伪哈希
+        let _sh2CandSeq = 0;
+        const mkCandidate = (fieldCodes, status) => {
+          _sh2CandSeq += 1;
+          const info = sh2db.prepare(`INSERT INTO model_training_candidates
+            (process_code, source_type, source_reference, dataset_snapshot_json, dataset_sha256, status, created_by_name, created_at)
+            VALUES ('SH2PC','MANUAL_SELECTION','sh2-test',?,?,?,'sh2-tester',?)`)
+            .run(JSON.stringify({ entities: fieldCodes.map(fc => ({ entityType: 'field_series', entityId: fc })) }),
+              'sha-' + fieldCodes.join('-') + '-' + status + '-' + _sh2CandSeq, status, new Date(baseTs).toISOString());
+          return Number(info.lastInsertRowid);
+        };
+
+        await t('SH2-7 B 级正式训练：无批准 → PENDING_APPROVAL；批准后 → ALLOWED（reviewed_* 留痕落库）', () => {
+          const cid = mkCandidate(['SH2_B'], 'ready');
+          const before = tas.evaluateCandidateAdmission(sh2db, cid, 'FORMAL');
+          assertEq(before.grade, 'B', '候选等级应 B');
+          assertEq(before.decision, 'PENDING_APPROVAL', 'B 级未批准应待批准');
+          assert(!before.approval.approved, '未批准时 approval.approved 应为 false');
+          const res = tas.approveTrainingCandidate(sh2db, { candidateId: cid, approvedBy: '张工', note: '缺口在停车时段' });
+          assertEq(res.admission.decision, 'ALLOWED', '批准后应放行');
+          const row = sh2db.prepare('SELECT reviewed_by, reviewed_at, review_note FROM model_training_candidates WHERE id=?').get(cid);
+          assertEq(row.reviewed_by, '张工', '批准人应留痕');
+          assertNotNull(row.reviewed_at, '批准时间应留痕');
+          assertEq(row.review_note, '缺口在停车时段', '批准理由应留痕');
+          // 重算（不经服务缓存）仍为放行
+          assertEq(tas.evaluateCandidateAdmission(sh2db, cid, 'FORMAL').decision, 'ALLOWED', '重算应仍放行');
+        });
+
+        await t('SH2-8 批准硬规则：A 无需批准 / C 与 D 不可批准 / 理由必填 / 非 ready 不可批', () => {
+          const grab = (fn) => { try { fn(); return null; } catch (e) { return e.errorCode || e.message; } };
+          const cidA = mkCandidate(['SH2_A'], 'ready');
+          assertEq(grab(() => tas.approveTrainingCandidate(sh2db, { candidateId: cidA, approvedBy: 'x', note: 'n' })),
+            'APPROVAL_NOT_NEEDED', 'A 级应报无需批准');
+          const cidC = mkCandidate(['SH2_C'], 'ready');
+          assertEq(grab(() => tas.approveTrainingCandidate(sh2db, { candidateId: cidC, approvedBy: 'x', note: 'n' })),
+            'APPROVAL_NOT_ALLOWED', 'C 级不可批准放行');
+          const cidD = mkCandidate(['SH2_D'], 'ready');
+          assertEq(grab(() => tas.approveTrainingCandidate(sh2db, { candidateId: cidD, approvedBy: 'x', note: 'n' })),
+            'APPROVAL_NOT_ALLOWED', 'D 级不可批准放行');
+          const cidB2 = mkCandidate(['SH2_B'], 'ready');
+          assertEq(grab(() => tas.approveTrainingCandidate(sh2db, { candidateId: cidB2, approvedBy: 'x', note: '   ' })),
+            'APPROVAL_NOTE_REQUIRED', '空理由应被拒');
+          const cidConsumed = mkCandidate(['SH2_B'], 'consumed');
+          assertEq(grab(() => tas.approveTrainingCandidate(sh2db, { candidateId: cidConsumed, approvedBy: 'x', note: 'n' })),
+            'CANDIDATE_NOT_READY', '非 ready 候选不可批准');
+          assertEq(grab(() => tas.approveTrainingCandidate(sh2db, { candidateId: 999999, approvedBy: 'x', note: 'n' })),
+            'CANDIDATE_NOT_FOUND', '不存在候选应报 NOT_FOUND');
+        });
+
+        await t('SH2-9 已驳回候选不算批准：status=rejected 且有 reviewed_by → 仍 PENDING_APPROVAL', () => {
+          const cid = mkCandidate(['SH2_B'], 'ready');
+          tas.approveTrainingCandidate(sh2db, { candidateId: cid, approvedBy: '李工', note: '先放行' });
+          sh2db.prepare("UPDATE model_training_candidates SET status='rejected' WHERE id=?").run(cid);
+          const r = tas.evaluateCandidateAdmission(sh2db, cid, 'FORMAL');
+          assert(!r.approval.approved, '驳回后不得算已批准');
+          assertEq(r.decision, 'PENDING_APPROVAL', '驳回后应回到待批准');
+        });
+
+        await t('SH2-10 候选实体解析：dataset_snapshot_json 无 entities/field_codes → 空清单（不猜数据）', () => {
+          const info = sh2db.prepare(`INSERT INTO model_training_candidates
+            (process_code, source_type, dataset_snapshot_json, dataset_sha256, status, created_by_name, created_at)
+            VALUES ('SH2PC','IMPORTED_DATASET','{"rows":120}','sha-empty-1','ready','sh2-tester',?)`).run(new Date(baseTs).toISOString());
+          const cid = Number(info.lastInsertRowid);
+          const parsed = tas.resolveCandidateEntities(sh2db, cid);
+          assertEq(parsed.entities.length, 0, '无实体声明应解析为空清单');
+          assertEq(tas.evaluateCandidateAdmission(sh2db, cid, 'FORMAL').decision, 'RESEARCH_ONLY', '空清单=未评估 → 正式训练被拦');
+          // field_codes 兼容形态
+          const info2 = sh2db.prepare(`INSERT INTO model_training_candidates
+            (process_code, source_type, dataset_snapshot_json, dataset_sha256, status, created_by_name, created_at)
+            VALUES ('SH2PC','IMPORTED_DATASET','{"field_codes":["SH2_A"]}','sha-fc-1','ready','sh2-tester',?)`).run(new Date(baseTs).toISOString());
+          const r2 = tas.evaluateCandidateAdmission(sh2db, Number(info2.lastInsertRowid), 'FORMAL');
+          assertEq(r2.grade, 'A', 'field_codes 形态应展开为 field_series 实体');
+        });
+
+        await t('SH2-11 候选清单：默认只列 ready，按工艺过滤', () => {
+          const ready = tas.listTrainingCandidates(sh2db, { processCode: 'SH2PC' });
+          assert(ready.length > 0, '应有 ready 候选');
+          assert(ready.every(c => c.status === 'ready'), '默认只列 ready');
+          assertEq(tas.listTrainingCandidates(sh2db, { processCode: 'SH2PC_OTHER' }).length, 0, '异工艺应为空');
+          assert(tas.listTrainingCandidates(sh2db, { processCode: 'SH2PC', status: 'consumed' }).some(c => c.status === 'consumed'),
+            'status=consumed 应能列出');
+        });
+
+        // ── 看板（H-04） ─────────────────────────────────────────────────────
+        await t('SH2-12 看板：完整率/综合分/等级分布按"每实体最新一次评估"统计（不重复计数）', () => {
+          // 同一实体再落一次更新评估（更晚时间）：SH2_C 由 C 修好成 A
+          const fixed = dqg2.assessQuality(mk('SH2_C', cleanVals), metaOk('SH2_C'));
+          assertEq(fixed.grade, 'A', '修好的序列应 A');
+          dqg2.persistAssessment(sh2db, fixed, {
+            entityType: 'field_series', entityId: 'SH2_C', batchId: 'SH2-BATCH-2',
+            assessedBy: 'sh2', assessedAt: new Date(baseTs + 7200_000).toISOString(),
+          });
+          const d = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC' });
+          assertEq(d.assessedEntities, 4, `应统计 4 个实体（每实体只算最新一次），实为 ${d.assessedEntities}`);
+          const g = d.gradeDistribution;
+          assertEq(g.A + g.B + g.C + g.D, 4, '等级分布总数应等于实体数');
+          assertEq(g.C, 0, 'SH2_C 已修好，C 级应为 0');
+          assertEq(g.A, 2, 'A 级应为 2（SH2_A + 修好的 SH2_C）');
+          assertEq(g.B, 1, 'B 级应为 1');
+          assertEq(g.D, 1, 'D 级应为 1');
+          assert(d.completenessRate !== null && d.completenessRate > 0.5, `完整率应有值，实为 ${d.completenessRate}`);
+          assert(d.overallScore !== null, '综合分应有值');
+          assertEq(d.scopeEntities.length, 4, 'scopeEntities 应与统计口径一致');
+          assertEq(d.scopeEntitiesTruncated, false, '4 条不应触发截断');
+        });
+
+        await t('SH2-13 看板：异常点按严重度计数 + 高频类型排序（只算最新评估）', () => {
+          const d = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC' });
+          assertGt(d.anomalies.critical, 0, 'D 级序列应贡献阻断级异常');
+          assert(d.anomalies.topEventTypes.length > 0, '应给出高频异常类型');
+          assert(d.anomalies.topEventTypes.every(x => x.severity !== 'info'), 'info 级不进异常类型榜');
+          assert(d.anomalies.topEventTypes.some(x => x.eventType === 'range_hard_violation'), '应含越硬极值类型');
+        });
+
+        await t('SH2-14 看板：失效仪表按字段聚合（卡死/质量码/校准）并带人语原因', () => {
+          mkField('SH2_FLAT', 'SH2卡死位温度');
+          const flat = dqg2.assessQuality(mk('SH2_FLAT', new Array(25).fill(480)), metaOk('SH2_FLAT'));
+          assert(flat.events.some(e => e.eventType === 'detector_flatline'), '应触发 flatline');
+          persist('SH2_FLAT', flat, null);
+          const d = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC' });
+          const hit = d.failingInstruments.find(x => x.fieldCode === 'SH2_FLAT');
+          assertNotNull(hit, '失效仪表应含 SH2_FLAT');
+          assert(hit.reasons.some(r => r.indexOf('卡死') >= 0), `原因应含卡死人语，实为 ${JSON.stringify(hit.reasons)}`);
+          assertEq(hit.fieldName, 'SH2卡死位温度', '应带字段中文名（人语优先）');
+        });
+
+        await t('SH2-15 看板：缺失化验 = 化验类字段（有 test_method）中尚无评估的个数 + 有缺口的字段', () => {
+          mkField('SH2_LAB_NEVER', 'SH2化验未上传', { testMethod: 'GB/T 8929' });
+          mkField('SH2_LAB_GAP', 'SH2化验有缺口', { testMethod: 'GB/T 8929' });
+          const gappy = dqg2.assessQuality(mk('SH2_LAB_GAP', [480, null, null, 483, null, 485]), metaOk('SH2_LAB_GAP'));
+          assert(gappy.events.some(e => e.eventType.indexOf('completeness') === 0), '应触发完整性事件');
+          persist('SH2_LAB_GAP', gappy, null);
+          const d = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC' });
+          assertEq(d.missingLab.labFieldsTotal, 2, '化验类字段总数应为 2');
+          assertEq(d.missingLab.neverAssessed, 1, '从未评估的化验字段应为 1（SH2_LAB_NEVER）');
+          assert(d.missingLab.withGaps.some(x => x.fieldCode === 'SH2_LAB_GAP'), '有缺口的化验字段应上榜');
+        });
+
+        await t('SH2-16 看板：批次等级分布（含未绑定批次桶）+ 每批最差等级', () => {
+          const d = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC' });
+          const b1 = d.batchGradeDistribution.find(x => x.batchId === 'SH2-BATCH-1');
+          assertNotNull(b1, '应有 SH2-BATCH-1 分组');
+          assertEq(b1.worstGrade, 'B', `批次 1（A+B）最差等级应 B，实为 ${b1.worstGrade}`);
+          const nul = d.batchGradeDistribution.find(x => x.batchId === null);
+          assertNotNull(nul, '应有未绑定批次桶');
+          assertEq(nul.worstGrade, 'D', '未绑定批次桶含 D 级');
+          assertEq(d.batchGradeDistribution[d.batchGradeDistribution.length - 1].batchId, null, '未绑定批次应排在最后');
+        });
+
+        await t('SH2-17 看板：工艺过滤生效（异工艺字段不计入）', () => {
+          mkField('SH2_OTHER_PC', 'SH2他工艺位温度', { processCode: 'SH2PC_OTHER' });
+          persist('SH2_OTHER_PC', dqg2.assessQuality(mk('SH2_OTHER_PC', cleanVals), metaOk('SH2_OTHER_PC')), null);
+          const mine = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC' });
+          assert(!mine.scopeEntities.some(e => e.entityId === 'SH2_OTHER_PC'), '本工艺范围不应含他工艺字段');
+          const other = tas.getQualityDashboard(sh2db, { processCode: 'SH2PC_OTHER' });
+          assertEq(other.assessedEntities, 1, '他工艺应只 1 个实体');
+          assertEq(other.gradeDistribution.A, 1, '他工艺该实体应 A 级');
+        });
+
+        await t('SH2-18 看板：空库（无评估）→ 完整率 null 而非 0（不用 0 冒充"已评估"）', () => {
+          const emptyPath = path.join(testDir, 'sh2_empty_fixture.db');
+          try { fs.rmSync(emptyPath, { force: true }); } catch (_) {}
+          const edb = dbMod.initDatabase(emptyPath);
+          const d = tas.getQualityDashboard(edb, {});
+          assertEq(d.assessedEntities, 0, '空库应 0 实体');
+          assertEq(d.completenessRate, null, '空库完整率应为 null');
+          assertEq(d.overallScore, null, '空库综合分应为 null');
+          assertEq(d.scopeEntities.length, 0, '空库 scopeEntities 应为空');
+          try { edb.close(); } catch (_) {}
+        });
+
+        try { sh2db.close(); } catch (_) {}
+      }
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

@@ -665,6 +665,14 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.removeAllListeners('runtime:modeChanged');
     ipcRenderer.on('runtime:modeChanged', (_event, payload) => callback(payload));
   },
+  // V6.0 H2：数据质量看板 + 训练准入。dashboard/admission 只读免 token；
+  // approveTraining 需 admin + Capability Token op=training.admission.approve（一次性消费）+ 理由必填（审计入链）。
+  dataQuality: {
+    dashboard:       (opts?: unknown)                                  => ipcRenderer.invoke('dataQuality:dashboard', opts),
+    admission:       (params: unknown)                                 => ipcRenderer.invoke('dataQuality:admission', params),
+    candidates:      (opts?: unknown)                                  => ipcRenderer.invoke('dataQuality:candidates', opts),
+    approveTraining: (candidateId: number, note: string, token?: string) => ipcRenderer.invoke('dataQuality:approveTraining', { candidateId, note, capabilityToken: token }),
+  },
   // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 Capability Token op=demo.manage + admin，status 只读免 token）
   demo: {
     status:  ()                => ipcRenderer.invoke('demo:status'),

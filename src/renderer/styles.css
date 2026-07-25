@@ -811,8 +811,12 @@ body.sandbox-active #app.layout-shell { margin-top: 56px; height: calc(100vh - 5
 .cmdk-empty { padding: 20px; text-align: center; color: var(--text-muted); font-size: var(--text-sm); }
 
 /* ── B5 gwDrawer 统一右侧详情抽屉（保上下文不整页跳转；focus-trap + Esc + 右滑） ── */
-.gw-drawer-overlay { position: fixed; inset: 0; z-index: 1500; display: flex; justify-content: flex-end;
+/* 顶部让位 28px：A2 顶部常驻状态条是 position:fixed;top:0;z-index:99998 且 app-region:drag，
+   若抽屉仍 inset:0，抽屉头（含关闭按钮）会被状态条压住且点击被拖拽区吞掉 → 关闭按钮点不动
+   （只能 Esc/点遮罩）。与 #app.layout-shell 的 margin-top 同口径让位，沙箱横幅叠加时再多 28px。 */
+.gw-drawer-overlay { position: fixed; inset: 28px 0 0 0; z-index: 1500; display: flex; justify-content: flex-end;
   background: rgba(0,0,0,0.45); backdrop-filter: blur(2px) brightness(0.75); -webkit-app-region: no-drag; }
+body.sandbox-active .gw-drawer-overlay { inset: 56px 0 0 0; }
 .gw-drawer { height: 100%; display: flex; flex-direction: column; background: var(--color-bg-surface);
   border-left: 1px solid var(--color-border-base); box-shadow: var(--elev-3); outline: none;
   animation: gw-drawer-in var(--dur-base, 180ms) var(--ease-out, ease); }

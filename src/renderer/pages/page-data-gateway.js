@@ -9,7 +9,7 @@ var _dgActiveTab = 'import';        // import | mapping | steady | browse | viol
 var _dgCachedToken = null;
 // ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
 var _dgAdvancedMode = false;
-var DG_BASIC_TABS = ['import', 'mapping', 'browse'];
+var DG_BASIC_TABS = ['import', 'mapping', 'browse', 'quality'];
 window.dgToggleAdvanced = function() {
   _dgAdvancedMode = !_dgAdvancedMode;
   if (!_dgAdvancedMode && DG_BASIC_TABS.indexOf(_dgActiveTab) === -1) _dgActiveTab = 'import';
@@ -91,7 +91,7 @@ function _dgIntroCard(opts) {
 
 window.dgIntroGo = function(button) {
   var tab = button && button.dataset ? button.dataset.dgTab : '';
-  var allowedTabs = ['import', 'mapping', 'browse', 'steady', 'pairing', 'lab'];
+  var allowedTabs = ['import', 'mapping', 'browse', 'quality', 'steady', 'pairing', 'lab'];
   if (allowedTabs.indexOf(tab) !== -1) dgSwitchTab(tab);
 };
 
@@ -109,6 +109,7 @@ async function renderDataGateway() {
         _dgTabBtn('import', t('文件导入')) +
         _dgTabBtn('mapping', t('位号映射')) +
         _dgTabBtn('browse', t('数据浏览')) +
+        _dgTabBtn('quality', t('数据质量')) +
         '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('dg.toggleAdvanced') + ' title="' + t('展开/收起稳态样本、越限回放、化验报告、时滞配对等高级功能') + '">' + (_dgAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
         (_dgAdvancedMode ?
           _dgTabBtn('steady', t('稳态样本')) +
@@ -143,6 +144,7 @@ function _dgLoadTab(key) {
   else if (key === 'violation') _dgRenderViolationTab();
   else if (key === 'lab') _dgRenderLabTab();
   else if (key === 'pairing') _dgRenderPairingTab();
+  else if (key === 'quality') _dgRenderQualityTab();
 }
 
 function _dgContent() { return document.getElementById('dgTabContent'); }
@@ -2440,6 +2442,335 @@ function _labDataContract(filePath, sourceBatchOrCycle) {
   return { sourceSystem: 'lab_report', sourceRecord: filePath, sourceTimezone: tz ? tz.value : '', qualityCode: quality ? quality.value : '', unitsConfirmed: true, sourceBatchOrCycle: sourceBatchOrCycle };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// Tab 8：数据质量（V6.0 H2 —— H-04 质量看板 + H-03 训练准入门）
+//
+// 数据全部来自 H1 已落库的评估结果（data_quality_assessments/events），本 Tab
+// **不重算质量**、不造新指标。三层披露（规则 #16）：
+//   L1 = 准入结论一句话；L2 = 六格证据卡（完整率/综合分/异常点/失效仪表/缺失化验/等级分布）；
+//   L3 = 右侧抽屉「逐实体等级与阻断原因」（一次点击可达，不主动打扰）。
+// 人语优先（规则 #14①）：字段一律显中文名，field_code 作次要标注。
+// ═══════════════════════════════════════════════════════════════════════════
+
+var _dgQ = {
+  dash: null,          // 看板聚合结果
+  admission: null,     // 准入判定结果
+  purpose: 'FORMAL',   // FORMAL | RESEARCH
+  candidateId: '',     // '' = 不绑定训练候选（按当前范围自查）
+  candidates: [],      // ready 训练候选清单
+  loading: false,
+};
+
+var _DG_GRADE_TAGS = { A: 'tag-success', B: 'tag-calling', C: 'tag-warning', D: 'tag-danger', UNASSESSED: 'tag-draft' };
+var _DG_GRADE_LABELS = {
+  A: 'A（放行）', B: 'B（需专家批准）', C: 'C（禁正式训练）', D: 'D（全面禁止）', UNASSESSED: '未评估',
+};
+
+function _dgGradeTag(grade) {
+  var g = String(grade || 'UNASSESSED').toUpperCase();
+  var cls = _DG_GRADE_TAGS[g] || 'tag-draft';
+  return '<span class="gw-tag ' + cls + '"><span class="dot"></span>' + escapeHtml(t(_DG_GRADE_LABELS[g] || g)) + '</span>';
+}
+
+// 比率上屏：分数是 0..1 无量纲评分（非仪表读数），按整百分比显示；无数据显“—”不用 0 冒充。
+function _dgPct(x) {
+  if (x === null || x === undefined || !isFinite(x)) return '—';
+  return Math.round(parseFloat(x) * 100) + '%';
+}
+
+function _dgQStatCard(label, value, hint) {
+  return '<div class="data-panel" style="flex:1;min-width:150px;padding:10px 12px">' +
+    '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + escapeHtml(label) + '</div>' +
+    '<div style="font-size:calc(19px*var(--font-scale));font-weight:600;color:var(--text-primary)">' + value + '</div>' +
+    (hint ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-top:3px">' + escapeHtml(hint) + '</div>' : '') +
+  '</div>';
+}
+
+async function _dgRenderQualityTab() {
+  var el = _dgContent();
+  if (!el) return;
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('数据质量看板 + 训练准入门：看清这批数据好不好，以及它能不能进模型训练'),
+      input: t('数据质量门（H1）已评估落库的结果——完整性/时间一致性/范围/变化率/仪表质量码/校准/单位等'),
+      output: t('A 放行 · B 专家批准后放行 · C 禁正式训练 · D 全面禁止；批准动作留痕入审计哈希链'),
+      next: [{ tab: 'import', label: t('去导入数据') }]
+    }) +
+    '<div id="dgQBody">' + '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在汇总数据质量…')) + '</p></div>' + '</div>';
+  await _dgQualityReload();
+}
+
+async function _dgQualityReload() {
+  var body = document.getElementById('dgQBody');
+  if (!body) return;
+  _dgQ.loading = true;
+  try {
+    var dr = await window.api.dataQuality.dashboard({ processCode: _dgProcess || null });
+    if (!dr || !dr.ok) { body.innerHTML = gwEmpty({ icon: 'alert', title: t('读取数据质量失败'), desc: gwApiErr(dr, t('未知错误')) }); return; }
+    _dgQ.dash = dr.data;
+
+    var cr = await window.api.dataQuality.candidates({ processCode: _dgProcess || null, status: 'ready' });
+    _dgQ.candidates = (cr && cr.ok && cr.data) ? cr.data : [];
+    if (_dgQ.candidateId && !_dgQ.candidates.some(function (c) { return String(c.id) === String(_dgQ.candidateId); })) {
+      _dgQ.candidateId = ''; // 候选已被消费/驳回 → 回落到范围自查
+    }
+
+    var ar = await window.api.dataQuality.admission({
+      purpose: _dgQ.purpose,
+      processCode: _dgProcess || null,
+      candidateId: _dgQ.candidateId ? parseInt(_dgQ.candidateId, 10) : null,
+      entities: _dgQ.dash.scopeEntities || [],
+    });
+    _dgQ.admission = (ar && ar.ok) ? ar.data : null;
+    body.innerHTML = _dgQualityBodyHtml(ar && ar.ok ? null : gwApiErr(ar, t('准入判定失败')));
+  } finally {
+    _dgQ.loading = false;
+  }
+}
+
+function _dgQualityBodyHtml(admissionError) {
+  var d = _dgQ.dash;
+  if (!d) return gwEmpty({ icon: 'alert', title: t('暂无数据质量结果') });
+  if (d.assessedEntities === 0) {
+    return _dgQualityAdmissionCard(admissionError) +
+      gwEmpty({
+        icon: 'upload',
+        title: t('尚无数据质量评估记录'),
+        desc: t('导入 DCS / 化验文件后，数据质量门会对各位号时序做八维检查并评级 A–D，结果在此汇总。'),
+        action: '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.switchTab', 'import') + '>' + escapeHtml(t('去导入数据')) + '</button>'
+      });
+  }
+  return _dgQualityAdmissionCard(admissionError) + _dgQualityStatsHtml(d) + _dgQualityListsHtml(d);
+}
+
+// ── L1：准入结论卡（含用途 / 候选选择 + 专家批准入口）─────────────────────────
+function _dgQualityAdmissionCard(admissionError) {
+  var a = _dgQ.admission;
+  var purposeOpts =
+    '<option value="FORMAL"' + (_dgQ.purpose === 'FORMAL' ? ' selected' : '') + '>' + escapeHtml(t('正式训练（产出可晋级模型）')) + '</option>' +
+    '<option value="RESEARCH"' + (_dgQ.purpose === 'RESEARCH' ? ' selected' : '') + '>' + escapeHtml(t('研发训练（不得晋级）')) + '</option>';
+  var candOpts = '<option value="">' + escapeHtml(t('不绑定候选（按当前范围自查）')) + '</option>' +
+    _dgQ.candidates.map(function (c) {
+      var label = '#' + c.id + ' · ' + (c.processCode || t('未标工艺')) + ' · ' + (c.createdAt || '').slice(0, 16) +
+        (c.reviewedBy ? ' · ' + t('已批准') : '');
+      return '<option value="' + escapeHtml(String(c.id)) + '"' + (String(_dgQ.candidateId) === String(c.id) ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+    }).join('');
+
+  var l1 = admissionError
+    ? '<div style="color:var(--danger);font-size:calc(13px*var(--font-scale))">' + escapeHtml(admissionError) + '</div>'
+    : (a ? '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+        _dgGradeTag(a.grade) +
+        '<span style="font-size:calc(14px*var(--font-scale));font-weight:600;color:var(--text-primary)">' + escapeHtml(t(a.reason)) + '</span>' +
+      '</div>' +
+      '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
+        escapeHtml(t('判定依据：{n} 个实体的最新质量评估，取最差等级；未评估 {u} 个；规则版本 {v}', {
+          n: (a.entities || []).length, u: a.unassessedCount, v: a.ruleVersion })) +
+        ((_dgQ.dash && _dgQ.dash.scopeEntitiesTruncated) ? '　' + escapeHtml(t('（范围实体超过 500 条，仅取前 500 条判定）')) : '') +
+      '</div>'
+      : '');
+
+  var actions = '';
+  if (a && a.decision === 'PENDING_APPROVAL') {
+    actions = _dgQ.candidateId
+      ? '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.qApprove') + '>' + escapeHtml(t('专家批准进正式训练')) + '</button>'
+      : '<span style="font-size:calc(11px*var(--font-scale));color:var(--warning)">' + escapeHtml(t('批准须绑定训练候选（留痕对象），请在上方选择候选后再批准')) + '</span>';
+  } else if (a && a.approval && a.approval.approved) {
+    actions = '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
+      escapeHtml(t('已由 {who} 于 {when} 批准：{note}', {
+        who: a.approval.approvedBy || '—', when: (a.approval.approvedAt || '').slice(0, 19), note: a.approval.note || '—' })) + '</span>';
+  }
+
+  return '<div class="data-panel" style="padding:12px 14px;margin-bottom:12px">' +
+    '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px">' +
+      '<div><label style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('训练用途')) + '</label>' +
+        '<select class="gw-select" style="min-width:220px" ' + gwAction.on('change', 'dg.qSetPurpose') + '>' + purposeOpts + '</select></div>' +
+      '<div><label style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);display:block">' + escapeHtml(t('训练候选（留痕对象）')) + '</label>' +
+        '<select class="gw-select" style="min-width:280px" ' + gwAction.on('change', 'dg.qSetCandidate') + '>' + candOpts + '</select></div>' +
+      '<button class="gw-btn" ' + gwAction('dg.qOpenDetail') + '>' + escapeHtml(t('技术全文')) + '</button>' +
+    '</div>' +
+    l1 +
+    (actions ? '<div style="margin-top:10px">' + actions + '</div>' : '') +
+  '</div>';
+}
+
+// ── L2：六格证据卡 ───────────────────────────────────────────────────────────
+function _dgQualityStatsHtml(d) {
+  var g = d.gradeDistribution || { A: 0, B: 0, C: 0, D: 0 };
+  var gradeValue = ['A', 'B', 'C', 'D'].map(function (k) {
+    return '<span style="margin-right:8px;font-size:calc(13px*var(--font-scale))">' + escapeHtml(k) + ' ' + (g[k] || 0) + '</span>';
+  }).join('');
+  var lab = d.missingLab || { labFieldsTotal: 0, neverAssessed: 0, withGaps: [] };
+  return '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
+    _dgQStatCard(t('数据完整率'), escapeHtml(_dgPct(d.completenessRate)), t('{n} 个实体的最新评估均值', { n: d.assessedEntities })) +
+    _dgQStatCard(t('综合质量分'), escapeHtml(_dgPct(d.overallScore)), t('有效维度等权平均')) +
+    _dgQStatCard(t('异常点'), escapeHtml(String((d.anomalies.critical || 0) + (d.anomalies.major || 0))),
+      t('阻断级 {c} · 严重 {m} · 轻微 {n}', { c: d.anomalies.critical || 0, m: d.anomalies.major || 0, n: d.anomalies.minor || 0 })) +
+    _dgQStatCard(t('失效仪表'), escapeHtml(String((d.failingInstruments || []).length)), t('卡死 / 质量码 bad / 校准过期 / 分辨率不足')) +
+    _dgQStatCard(t('缺失化验'), escapeHtml(lab.neverAssessed + ' / ' + lab.labFieldsTotal),
+      t('化验字段中尚无质量评估的个数（{n} 个字段有缺失事件）', { n: (lab.withGaps || []).length })) +
+    _dgQStatCard(t('批次等级分布'), gradeValue, t('{n} 个批次分组（含未绑定批次）', { n: (d.batchGradeDistribution || []).length })) +
+  '</div>';
+}
+
+// ── 明细：失效仪表 / 异常类型 / 批次等级分布 ─────────────────────────────────
+function _dgQualityListsHtml(d) {
+  var cellStyle = 'padding:6px 8px;border-bottom:1px solid var(--border)';
+  var thStyle = cellStyle + ';color:var(--text-muted);font-size:calc(11px*var(--font-scale));text-align:left;font-weight:600';
+
+  var instRows = (d.failingInstruments || []).map(function (r) {
+    return '<tr>' +
+      '<td style="' + cellStyle + '">' + escapeHtml(r.fieldName || r.fieldCode) +
+        '<span style="color:var(--text-muted);margin-left:6px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(r.fieldCode) + '</span></td>' +
+      '<td style="' + cellStyle + '">' + escapeHtml((r.reasons || []).map(function (x) { return t(x); }).join('、')) + '</td>' +
+      '<td style="' + cellStyle + '">' + escapeHtml(String(r.events)) + '</td>' +
+      '<td style="' + cellStyle + '">' + escapeHtml((r.lastSeenAt || '').slice(0, 19)) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  var evtRows = ((d.anomalies && d.anomalies.topEventTypes) || []).map(function (r) {
+    return '<tr>' +
+      '<td style="' + cellStyle + '">' + escapeHtml(t(_dgQEventLabel(r.eventType))) + '</td>' +
+      '<td style="' + cellStyle + '">' + escapeHtml(t(r.severity === 'critical' ? '阻断' : r.severity === 'major' ? '严重' : '轻微')) + '</td>' +
+      '<td style="' + cellStyle + '">' + escapeHtml(String(r.count)) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  var batchRows = (d.batchGradeDistribution || []).map(function (r) {
+    return '<tr>' +
+      '<td style="' + cellStyle + '">' + escapeHtml(r.batchId || t('未绑定批次')) + '</td>' +
+      '<td style="' + cellStyle + '">' + _dgGradeTag(r.worstGrade) + '</td>' +
+      '<td style="' + cellStyle + '">' + escapeHtml('A ' + r.A + ' · B ' + r.B + ' · C ' + r.C + ' · D ' + r.D) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  var panel = function (title, subtitle, head, rows, emptyText) {
+    return '<div class="data-panel" style="padding:12px 14px;margin-bottom:12px">' +
+      '<div style="font-size:calc(13px*var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:2px">' + escapeHtml(title) + '</div>' +
+      '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + escapeHtml(subtitle) + '</div>' +
+      (rows
+        ? '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:calc(12px*var(--font-scale))">' +
+            '<thead><tr>' + head.map(function (h) { return '<th style="' + thStyle + '">' + escapeHtml(h) + '</th>'; }).join('') + '</tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div>'
+        : '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(emptyText) + '</div>') +
+    '</div>';
+  };
+
+  return panel(t('失效仪表'), t('按未解决的卡死/质量码/校准/分辨率事件聚合，指名到字段'),
+      [t('字段'), t('原因'), t('事件数'), t('最近发生')], instRows, t('本范围未检出失效仪表迹象')) +
+    panel(t('异常点类型分布'), t('最新评估下未解决的异常事件按类型排序'),
+      [t('异常类型'), t('严重度'), t('条数')], evtRows, t('本范围无未解决异常事件')) +
+    panel(t('批次等级分布'), t('按评估绑定的批次分组；生产批次主线在 Wave 2 落地后此处批号会开始有值'),
+      [t('批次'), t('最差等级'), t('等级构成')], batchRows, t('暂无批次分组'));
+}
+
+// 事件类型 → 人语（规则 #14①：编码不直接上屏当主信息）。
+var _DG_Q_EVENT_LABELS = {
+  completeness_null: '数据缺失（空值占比）',
+  completeness_gap: '时间轴断段缺失',
+  timing_out_of_order: '时间戳乱序',
+  timing_duplicate_ts: '重复时间戳',
+  timing_clock_phase_offset: '采样时刻偏离栅格（疑时钟偏差）',
+  range_hard_violation: '越绝对物理极值',
+  range_soft_violation: '越正常区间（疑漂移/非典型工况）',
+  rate_step_exceeded: '相邻点跳变超允许变化率',
+  quality_code_bad: '仪表质量码 bad',
+  quality_code_suspect: '仪表质量码 suspect',
+  calibration_expired: '仪表校准过期',
+  calibration_due: '仪表校准临近到期',
+  unit_missing: '单位缺失',
+  unit_mismatch: '单位不一致',
+  unit_unregistered: '单位未登记',
+  detector_flatline: '信号卡死（连续等值）',
+  detector_quantization_integer: '分辨率不足（整数化）',
+  detector_quantization_levels: '分辨率不足（档位过少）',
+  detector_mad_outlier: '稳健突跳（MAD）',
+  detector_missing_segmented: '成段缺失',
+  detector_missing_random: '随机缺失',
+};
+function _dgQEventLabel(type) { return _DG_Q_EVENT_LABELS[type] || String(type || ''); }
+
+// ── L3：技术全文抽屉（逐实体等级 + 阻断原因清单）──────────────────────────────
+window.dgQOpenDetail = function () {
+  var a = _dgQ.admission;
+  if (!a) { showToast(t('暂无准入判定结果'), 'error'); return; }
+  var cell = 'padding:5px 8px;border-bottom:1px solid var(--border)';
+  var entRows = (a.entities || []).map(function (e) {
+    return '<tr>' +
+      '<td style="' + cell + '">' + escapeHtml(e.entityId) +
+        '<span style="color:var(--text-muted);margin-left:6px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(e.entityType) + '</span></td>' +
+      '<td style="' + cell + '">' + _dgGradeTag(e.grade) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(_dgPct(e.overallScore)) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(String(e.blockingEvents)) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml((e.assessedAt || '').slice(0, 19)) + '</td>' +
+    '</tr>';
+  }).join('');
+  var blockRows = (a.blockers || []).map(function (b) {
+    return '<li style="margin-bottom:6px;line-height:1.6">' +
+      '<strong>' + escapeHtml(t(_dgQEventLabel(b.eventType))) + '</strong>' +
+      '<span style="color:var(--text-muted);margin-left:6px">' + escapeHtml(b.fieldCode || b.entityId) + '</span>' +
+      '<div style="color:var(--text-secondary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(b.message) + '</div>' +
+    '</li>';
+  }).join('');
+  gwDrawer({
+    title: t('训练准入技术全文'),
+    subtitle: t('规则版本 {v} · 用途 {p}', { v: a.ruleVersion, p: t(a.purpose === 'FORMAL' ? '正式训练' : '研发训练') }),
+    width: '620px',
+    body:
+      '<div style="margin-bottom:12px">' + _dgGradeTag(a.grade) +
+        '<span style="margin-left:8px;font-size:calc(13px*var(--font-scale))">' + escapeHtml(t(a.reason)) + '</span></div>' +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:6px">' + escapeHtml(t('逐实体等级')) + '</div>' +
+      (entRows
+        ? '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:calc(12px*var(--font-scale))"><tbody>' + entRows + '</tbody></table></div>'
+        : '<div style="color:var(--text-secondary);font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('本次判定没有实体（范围内无评估记录）')) + '</div>') +
+      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin:14px 0 6px">' + escapeHtml(t('阻断原因清单')) + '</div>' +
+      (blockRows ? '<ul style="padding-left:18px;margin:0">' + blockRows + '</ul>'
+        : '<div style="color:var(--text-secondary);font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('无未解决的严重/阻断级事件')) + '</div>')
+  });
+};
+
+window.dgQSetPurpose = function (value) {
+  _dgQ.purpose = value === 'RESEARCH' ? 'RESEARCH' : 'FORMAL';
+  _dgQualityReload();
+};
+
+window.dgQSetCandidate = function (value) {
+  _dgQ.candidateId = value || '';
+  _dgQualityReload();
+};
+
+// 专家批准：理由必填 + 二次验证（op=training.admission.approve，一次性消费）+ 审计入链。
+window.dgQApprove = function () {
+  if (!_dgQ.candidateId) { showToast(t('请先选择训练候选（批准需留痕对象）'), 'error'); return; }
+  showModal(
+    t('专家批准 B 级数据进正式训练'),
+    '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7;margin-bottom:10px">' +
+      escapeHtml(t('批准后该训练候选可用于正式训练。批准人、时间与理由会写入候选记录并入审计哈希链，事后不可篡改。仅 B 级数据可批准——C/D 级与未评估数据不能用批准放行。')) + '</div>' +
+    '<label style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary);display:block;margin-bottom:4px">' + escapeHtml(t('批准理由（必填）')) + '</label>' +
+    '<textarea id="dgQApproveNote" class="form-input" rows="3" style="width:100%" placeholder="' + escapeHtml(t('例如：缺口集中在停车时段，不影响稳态样本；已与工艺确认可用')) + '"></textarea>',
+    '<button class="gw-btn" ' + gwAction('dg.closeModal') + '>' + escapeHtml(t('取消')) + '</button>' +
+    '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.qApproveConfirm') + '>' + escapeHtml(t('确认批准')) + '</button>'
+  );
+};
+
+window.dgQApproveConfirm = async function () {
+  var box = document.getElementById('dgQApproveNote');
+  var note = box ? String(box.value || '').trim() : '';
+  if (!note) { showToast(t('请填写批准理由'), 'error'); return; }
+  var candidateId = parseInt(_dgQ.candidateId, 10);
+  if (!candidateId) { showToast(t('请先选择训练候选（批准需留痕对象）'), 'error'); return; }
+  var token = await requestCapabilityToken('training.admission.approve',
+    t('批准 B 级数据进正式训练会放行数据质量门，请输入密码确认'));
+  if (!token) return;
+  closeModal();
+  var r = await window.api.dataQuality.approveTraining(candidateId, note, token);
+  if (r && r.ok) {
+    showToast(t('已批准：候选 #{id} 可用于正式训练', { id: candidateId }), 'success');
+    _dgQualityReload();
+  } else {
+    showToast(gwApiErr(r, t('批准失败')), 'error');
+  }
+};
+
 // B4: 状态记忆
 window['getPageState_page-data-gateway'] = function() {
   return { tab: _dgActiveTab };
@@ -2502,4 +2833,10 @@ gwRegisterActions({
   'dg.labDoWriteHistorian': function (filePath, templateId) { window._labDoWriteHistorian(filePath, templateId); },
   'dg.labDoWriteTaskModal': function (filePath, templateId) { window._labDoWriteTaskModal(filePath, templateId); },
   'dg.labDoWriteTask': function (filePath, templateId) { window._labDoWriteTask(filePath, templateId); },
+  // V6.0 H2：数据质量看板 + 训练准入
+  'dg.qSetPurpose': function (el) { window.dgQSetPurpose(el.value); },
+  'dg.qSetCandidate': function (el) { window.dgQSetCandidate(el.value); },
+  'dg.qOpenDetail': function () { window.dgQOpenDetail(); },
+  'dg.qApprove': function () { window.dgQApprove(); },
+  'dg.qApproveConfirm': function () { window.dgQApproveConfirm(); },
 });
