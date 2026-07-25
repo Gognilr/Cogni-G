@@ -1364,7 +1364,11 @@ export class HistorianImportService {
    *             （actual_value=current_value=mean，fluctuation_value=std）
    * 未绑定任何节点的字段统一归入"历史导入"兜底装置区域。
    */
-  private fillTaskFromWindowStats(taskId: number, stats: Record<string, FieldWindowStats>, win: SteadyWindow): void {
+  /**
+   * 将已核验时间窗的统计值落入既有六层任务值表。
+   * F3 复用此唯一落表路径，避免为生产批次另建一套任务上下文写入逻辑。
+   */
+  fillTaskFromWindowStats(taskId: number, stats: Record<string, FieldWindowStats>, win: SteadyWindow): void {
     const db = getDatabase();
     interface BoundInfo { node_id: string; node_type: string; display_name: string; node_code: string | null; parent_area_code: string | null; parent_stage_code: string | null; field_name: string; unit: string | null; is_external_send: number }
     const bindStmt = db.prepare(`

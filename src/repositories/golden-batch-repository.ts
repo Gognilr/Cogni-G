@@ -3,6 +3,8 @@ import { getDatabase } from '../main/database';
 export interface GoldenBatch {
   id: number;
   task_id: number;
+  /** Wave 2 F4: 可空引用；历史任务不补造生产批次。 */
+  production_batch_id: string | null;
   label: string | null;
   pinned_at: string;
   is_active: number;
@@ -29,12 +31,23 @@ export class GoldenBatchRepository {
   pin(taskId: number, label?: string): GoldenBatch {
     const db = getDatabase();
     const now = new Date().toISOString();
+    const task = db.prepare('SELECT production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as
+      { production_batch_id: string | null } | undefined;
+    if (!task) throw new Error('关联任务不存在');
+    const productionBatchId = task.production_batch_id ?? null;
+    if (productionBatchId && !db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(productionBatchId)) {
+      throw new Error('任务关联的生产批次不存在');
+    }
     // 已存在则重新激活+更新标注
     db.prepare(`
-      INSERT INTO golden_batches (task_id, label, pinned_at, is_active)
-      VALUES (?, ?, ?, 1)
-      ON CONFLICT(task_id) DO UPDATE SET is_active=1, label=excluded.label, pinned_at=excluded.pinned_at
-    `).run(taskId, label ?? null, now);
+      INSERT INTO golden_batches (task_id, production_batch_id, label, pinned_at, is_active)
+      VALUES (?, ?, ?, ?, 1)
+      ON CONFLICT(task_id) DO UPDATE SET
+        production_batch_id=excluded.production_batch_id,
+        is_active=1,
+        label=excluded.label,
+        pinned_at=excluded.pinned_at
+    `).run(taskId, productionBatchId, label ?? null, now);
     return db.prepare('SELECT * FROM golden_batches WHERE task_id = ?').get(taskId) as GoldenBatch;
   }
 

@@ -41,6 +41,10 @@ import { registerIntegrityHandlers } from './integrity';
 import { registerHandoverTemplateHandlers } from './handover-templates';
 import { registerMesErpHandlers } from './mes-erp';
 import { registerModelRegistryHandlers } from './model-registry';
+import { registerReconciliationHandlers } from './reconciliation';
+import { registerBatchAlignmentHandlers } from './batch-alignment';
+import { registerBatchLineageHandlers } from './batch-lineage';
+import { registerLimsImportHandlers } from './lims-import';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -87,6 +91,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerSandboxHandlers(ctx);
   // P0-B3：化验报告（LIMS）模板解析（labReport:* 命名空间）
   registerLabReportHandlers(ctx);
+  // V6.0 G2：表格型 LIMS 本地文件预览/导入；严格复用 LimsFileAdapter 与 historian.import 门。
+  registerLimsImportHandlers(ctx);
   registerMesErpHandlers(ctx);
   // G6：物性计算库（prop:* 命名空间）
   registerPropertyHandlers(ctx);
@@ -126,4 +132,10 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerProvenanceHandlers(ctx);
   // V6.0 G7：系统内生成交接模板包，并为后续导入流水线提供表头零映射识别。
   registerHandoverTemplateHandlers(ctx);
+  // V6.0 I1：线性数据协调（模型配置、执行与可追溯运行记录）
+  registerReconciliationHandlers(ctx);
+  // V6.0 G4：只读批次组装建议；歧义返回例外而不写入批次事实。
+  registerBatchAlignmentHandlers(ctx);
+  // V6.0 F2：批次卡确认、产品链路与质量例外归属。
+  registerBatchLineageHandlers(ctx);
 }

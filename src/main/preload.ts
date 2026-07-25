@@ -445,6 +445,22 @@ contextBridge.exposeInMainWorld('api', {
     /** G2 EWMA 化验偏差滚动校正：清零偏差状态（重训后自动调用，也可手动触发） */
     clearBiasState: () => ipcRenderer.invoke('ml:clearBiasState'),
   },
+  reconciliation: {
+    listModels: (processCode?: string) => ipcRenderer.invoke('reconciliation:listModels', processCode),
+    getModel: (id: string) => ipcRenderer.invoke('reconciliation:getModel', id),
+    saveModel: (id: string | null, input: unknown, token: string) => ipcRenderer.invoke('reconciliation:saveModel', id, input, token),
+    run: (input: unknown) => ipcRenderer.invoke('reconciliation:run', input),
+    listRuns: (modelId?: string, batchId?: string) => ipcRenderer.invoke('reconciliation:listRuns', modelId, batchId),
+  },
+  batchAlignment: {
+    suggest: (input: unknown) => ipcRenderer.invoke('batchAlignment:suggest', input),
+  },
+  batchLineage: {
+    list: (processCode?: string) => ipcRenderer.invoke('batchLineage:list', processCode),
+    card: (batchId: string) => ipcRenderer.invoke('batchLineage:card', batchId),
+    confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchLineage:confirm', input, token),
+    bindQualityEvents: (batchId: string, eventIds: string[], token: string) => ipcRenderer.invoke('batchLineage:bindQualityEvents', batchId, eventIds, token),
+  },
   rulecheck: {
     checkMLOutput: (taskId: number, mlPrediction: unknown) => ipcRenderer.invoke('rule:checkMLOutput', taskId, mlPrediction),
     checkRestored: (taskId: number, restoredResult: unknown) => ipcRenderer.invoke('rule:checkRestored', taskId, restoredResult),
@@ -711,6 +727,13 @@ contextBridge.exposeInMainWorld('api', {
     applyAndPreview: (filePath: string, mapping: unknown, anchor?: unknown) => ipcRenderer.invoke('labReport:applyAndPreview', { file_path: filePath, mapping, anchor }),
     writeToTask:     (taskId: number, filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToTask', { task_id: taskId, file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
     writeToHistorian:(filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToHistorian', { file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
+  },
+  // V6.0 G2：结构化 LIMS 本地文件；导入写操作仍必须带 historian.import capability。
+  limsImport: {
+    pickFile: (input?: unknown) => ipcRenderer.invoke('limsImport:pickFile', input),
+    preview: (input: unknown) => ipcRenderer.invoke('limsImport:preview', input),
+    importFile: (input: unknown, token?: string) => ipcRenderer.invoke('limsImport:importFile', { ...input as object, capabilityToken: token }),
+    listForAlignment: (input?: unknown) => ipcRenderer.invoke('limsImport:listForAlignment', input),
   },
   // V6.0 G3：只读预览人工导出的 MES/ERP 文件；正式落库由后续批次/经济工作流负责。
   mesErp: {

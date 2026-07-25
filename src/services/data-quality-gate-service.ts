@@ -567,6 +567,13 @@ export function persistAssessment(
   const assessedAt = ctx.assessedAt ?? new Date().toISOString();
   const s = assessment.scores;
 
+  // F2：质量事件的 batch_id 只能是生产批次主键。v49 会把 events 升为硬 FK；
+  // 这里先在应用层给出可读错误，避免将任意导入批次号继续写成自由文本。
+  if (ctx.batchId != null) {
+    const productionBatch = database.prepare('SELECT 1 FROM production_batches WHERE id=?').get(ctx.batchId);
+    if (!productionBatch) throw new Error(`质量评估 batchId 必须引用 production_batches.id：${ctx.batchId}`);
+  }
+
   // field_code 是否可安全写入 events（FK 到 field_dictionary）
   const fieldCode = assessment.events.find((e) => e.fieldCode)?.fieldCode ?? null;
   let fkSafeField: string | null = null;

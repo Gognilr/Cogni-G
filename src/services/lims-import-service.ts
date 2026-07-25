@@ -1,0 +1,199 @@
+/**
+ * V6.0 G2：表格型 LIMS 本地文件的生产导入入口。
+ *
+ * 该服务只接受 LimsFileAdapter 已识别的真实文件记录；不读取网络 LIMS API，也不把
+ * 未映射项目、同字段同采样时刻的冲突或不完整的五项身份信息悄悄写成“成功”。
+ * 化验的五项原始语义保存在逐值级 LAB_RESULT 血缘中，historian_samples 继续只承担
+ * field_code × sampled_at × value 的既有时序契约。
+ */
+import * as path from 'path';
+import { getDatabase } from '../main/database';
+import {
+  limsFileAdapter,
+  readFileWithSha,
+  type LabItemMapping,
+  type LabRecord,
+  type LimsImportedQuality,
+  type LimsMappedResult,
+  type LimsSchemaValidation,
+} from './file-adapters';
+import { findReceiptBySha, normalizeSourceDeclaration, writeImportReceipt } from './import-receipt-service';
+import { recordOrigin } from './data-provenance-service';
+
+export class LimsImportError extends Error {
+  readonly errorCode: string;
+  constructor(errorCode: string, message: string) {
+    super(message);
+    this.name = 'LimsImportError';
+    this.errorCode = errorCode;
+  }
+}
+
+export interface LimsImportPreview {
+  fileName: string;
+  fileSha256: string;
+  validation: LimsSchemaValidation;
+  mapped: LimsMappedResult;
+  quality: LimsImportedQuality;
+  timeRange: { from: string | null; to: string | null };
+}
+
+export interface LimsImportInput {
+  filePath: string;
+  /** 化验项目原文到 field_code 的受控映射；不映射的项目只能留在预览中，不能静默入库。 */
+  mappings: Record<string, LabItemMapping>;
+  operatorName: string;
+  sourceDeclaredAt?: string | null;
+  processCode?: string | null;
+}
+
+export interface LimsImportResult {
+  batchId: number;
+  inserted: number;
+  lineageRecorded: number;
+  fileSha256: string;
+  timeRange: { from: string | null; to: string | null };
+  quality: LimsImportedQuality;
+}
+
+export interface LimsAlignmentRecord {
+  id: string;
+  sampled_at: string;
+  tested_at: string | null;
+  sample_no: string | null;
+  source_record_id: string | null;
+}
+
+const asMappings = (raw: Record<string, LabItemMapping>): Map<string, LabItemMapping> => {
+  const out = new Map<string, LabItemMapping>();
+  for (const [itemName, mapping] of Object.entries(raw ?? {})) {
+    const name = itemName.trim();
+    const fieldCode = String(mapping?.field_code ?? '').trim();
+    if (!name || !fieldCode) throw new LimsImportError('LIMS_MAPPING_INVALID', '化验项目映射必须同时提供项目名称和 field_code');
+    const scale = mapping.scale == null ? undefined : parseFloat(String(mapping.scale));
+    const offset = mapping.offset == null ? undefined : parseFloat(String(mapping.offset));
+    if ((scale != null && !Number.isFinite(scale)) || (offset != null && !Number.isFinite(offset))) {
+      throw new LimsImportError('LIMS_MAPPING_INVALID', `化验项目「${name}」的换算系数必须是有限数值`);
+    }
+    out.set(name, { field_code: fieldCode, scale, offset });
+  }
+  return out;
+};
+
+const metadataOf = (record: LabRecord): Record<string, unknown> => ({
+  sampleNo: record.sampleNo,
+  sampledAt: record.sampledAt,
+  testedAt: record.testedAt,
+  reviewStatus: record.reviewStatus,
+  reviewState: record.reviewState,
+  methodNo: record.methodNo,
+  itemName: record.itemName,
+  unit: record.unit,
+  analyst: record.analyst,
+  batchNo: record.batchNo,
+  sourceRow: record.sourceRow,
+  value: record.value,
+});
+
+export class LimsImportService {
+  async preview(filePath: string, mappings: Record<string, LabItemMapping>): Promise<LimsImportPreview> {
+    const parsed = await limsFileAdapter.parseLocalFile(filePath);
+    const validation = limsFileAdapter.validateSchema(parsed);
+    const mapped = limsFileAdapter.mapFields(parsed, asMappings(mappings), { validation });
+    const { sha256 } = readFileWithSha(filePath);
+    return {
+      fileName: path.basename(filePath), fileSha256: sha256, validation, mapped,
+      quality: limsFileAdapter.getImportedQuality(mapped), timeRange: limsFileAdapter.extractTimeRange(mapped),
+    };
+  }
+
+  async importFile(input: LimsImportInput): Promise<LimsImportResult> {
+    const filePath = String(input?.filePath ?? '').trim();
+    if (!filePath) throw new LimsImportError('LIMS_IMPORT_INVALID', 'filePath 不能为空');
+    const preview = await this.preview(filePath, input.mappings);
+    if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
+    if (preview.mapped.badRows > 0 || preview.mapped.incompleteRecords > 0) {
+      throw new LimsImportError('LIMS_RECORD_INCOMPLETE', `文件含 ${preview.mapped.badRows} 条无效记录、${preview.mapped.incompleteRecords} 条五项信息不完整记录，须修正后导入`);
+    }
+    if (preview.mapped.unmapped.length > 0) {
+      throw new LimsImportError('LIMS_UNMAPPED_ITEMS', `存在 ${preview.mapped.unmapped.length} 条未映射化验项目：${preview.mapped.unmappedItemCounts.map(x => x.itemName).join('、')}`);
+    }
+    if (preview.mapped.records.length === 0) throw new LimsImportError('LIMS_NO_RECORDS', '未得到可导入的化验记录');
+
+    const declaration = normalizeSourceDeclaration({ operatorName: input.operatorName, sourceDeclaredAt: input.sourceDeclaredAt });
+    const duplicate = findReceiptBySha(preview.fileSha256);
+    if (duplicate) throw new LimsImportError('LIMS_FILE_ALREADY_IMPORTED', `该 LIMS 文件已于 ${duplicate.imported_at} 导入（批次 ${duplicate.batch_id}）`);
+
+    const db = getDatabase();
+    const seen = new Set<string>();
+    const fieldExists = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?');
+    const sampleExists = db.prepare('SELECT id FROM historian_samples WHERE field_code = ? AND sampled_at = ?');
+    for (const record of preview.mapped.records) {
+      const key = `${record.fieldCode}\u0000${record.sampledAt}`;
+      if (seen.has(key)) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `文件内存在同一字段同一采样时刻的多条化验值：${record.fieldCode} @ ${record.sampledAt}`);
+      seen.add(key);
+      if (!fieldExists.get(record.fieldCode)) throw new LimsImportError('LIMS_FIELD_NOT_FOUND', `字段字典不存在 ${record.fieldCode}，不能接收化验值`);
+      if (sampleExists.get(record.fieldCode, record.sampledAt)) {
+        throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `历史库已存在 ${record.fieldCode} @ ${record.sampledAt}；为避免覆盖或吞值，需人工处置`);
+      }
+    }
+
+    const batchId = writeImportReceipt({
+      fileName: preview.fileName, fileSha256: preview.fileSha256, rowCount: preview.mapped.records.length,
+      timeFrom: preview.timeRange.from, timeTo: preview.timeRange.to, status: 'imported',
+      importedBy: declaration.declaredBy, processCode: input.processCode ?? null,
+      sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
+    }, db);
+    const insert = db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
+    const inserted: Array<{ id: number; record: LabRecord }> = [];
+    db.transaction(() => {
+      for (const record of preview.mapped.records) {
+        const result = insert.run(batchId, record.fieldCode, record.sampledAt, record.value);
+        if (result.changes !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
+        inserted.push({ id: Number(result.lastInsertRowid), record });
+      }
+    })();
+
+    let lineageRecorded = 0;
+    for (const row of inserted) {
+      // G2 全局裁定 4：化验值必须逐值建血缘；五项语义随原始值证据保存，供 G4 对齐读取。
+      recordOrigin({
+        dataClass: 'LAB_RESULT', entityType: 'historian_sample', entityId: String(row.id), fieldCode: row.record.fieldCode,
+        valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: row.record.reviewState,
+        qualityGrade: 'B', sourceSystem: 'LIMS_FILE_EXPORT', sourceRecordId: row.record.sampleNo,
+        sourceFileSha256: preview.fileSha256, sourceLocator: `${preview.fileName}#${row.record.sourceRow}`,
+        importBatchId: batchId, sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
+        timestamp: row.record.sampledAt, value: row.record.value, originalValue: metadataOf(row.record), unit: row.record.unit,
+      }, db);
+      lineageRecorded++;
+    }
+
+    return { batchId, inserted: inserted.length, lineageRecorded, fileSha256: preview.fileSha256, timeRange: preview.timeRange, quality: preview.quality };
+  }
+
+  /** G4 的生产数据入口：只返回来自 LIMS_FILE_EXPORT 的逐值记录，绝不把 DCS 时序误当化验值。 */
+  listForAlignment(processCode?: string | null, limit = 500): LimsAlignmentRecord[] {
+    const safeLimit = Math.min(Math.max(parseInt(String(limit), 10) || 500, 1), 500);
+    const db = getDatabase();
+    const rows = db.prepare(`
+      SELECT l.id, l.timestamp, l.source_record_id, l.original_value_json
+      FROM data_lineage_records l
+      LEFT JOIN field_dictionary f ON f.field_code = l.field_code
+      WHERE json_extract(l.original_value_json, '$.dataClass') = 'LAB_RESULT'
+        AND l.source_system = 'LIMS_FILE_EXPORT'
+        AND (? IS NULL OR f.process_code = ?)
+      ORDER BY l.timestamp DESC, l.id DESC LIMIT ?
+    `).all(processCode ?? null, processCode ?? null, safeLimit) as Array<{ id: string; timestamp: string | null; source_record_id: string | null; original_value_json: string | null }>;
+    return rows.flatMap(row => {
+      if (!row.timestamp) return [];
+      try {
+        const envelope = JSON.parse(row.original_value_json ?? '{}') as { originalValue?: { testedAt?: unknown; sampleNo?: unknown } };
+        const raw = envelope.originalValue ?? {};
+        return [{ id: row.id, sampled_at: row.timestamp, tested_at: typeof raw.testedAt === 'string' ? raw.testedAt : null,
+          sample_no: typeof raw.sampleNo === 'string' ? raw.sampleNo : null, source_record_id: row.source_record_id }];
+      } catch { return []; }
+    });
+  }
+}
+
+export const limsImportService = new LimsImportService();

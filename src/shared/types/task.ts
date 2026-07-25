@@ -41,6 +41,11 @@ export interface AnalysisTask {
   // 阶段 A/B4：任务所属工艺（→ process_defs.process_code）。importSubgraph 导入子图时落定。
   // 用于按工艺隔离领域提示词块 / CBR 相似案例 / Few-Shot 召回（1 任务 = 1 工艺）。NULL=未分类。
   process_code?: string | null;
+  /** V6.0 F1/F3：任务的权威生产批次锚点；PRODUCTION 下创建时必填。 */
+  production_batch_id?: string | null;
+  runtime_mode?: string | null;
+  evidence_status?: string | null;
+  data_quality_grade?: string | null;
   /** #12/#22：未读标志（1=流转到新中心未点开；0=已读）。 */
   unread?: number;
 }

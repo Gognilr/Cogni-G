@@ -5,14 +5,26 @@
 //       离开页面清除——与工艺组态中心 graph.edit 同语义）
 // ============================================================
 
-var _dgActiveTab = 'import';        // import | mapping | steady | browse | violation | lab
+var _dgActiveTab = 'pipeline';      // pipeline | exceptions | import | mapping | steady | browse | violation | lab | pairing | quality
 var _dgCachedToken = null;
 // ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
 var _dgAdvancedMode = false;
-var DG_BASIC_TABS = ['import', 'mapping', 'browse', 'quality'];
+var DG_BASIC_TABS = ['pipeline', 'exceptions'];
 window.dgToggleAdvanced = function() {
   _dgAdvancedMode = !_dgAdvancedMode;
-  if (!_dgAdvancedMode && DG_BASIC_TABS.indexOf(_dgActiveTab) === -1) _dgActiveTab = 'import';
+  if (!_dgAdvancedMode && DG_BASIC_TABS.indexOf(_dgActiveTab) === -1) _dgActiveTab = 'pipeline';
+  renderDataGateway();
+};
+// 供受控流程（如冒烟/深链）确保专家工具可见；不以“切换”误收起已有状态。
+window.dgShowAdvanced = function() {
+  if (_dgAdvancedMode) return;
+  _dgAdvancedMode = true;
+  renderDataGateway();
+};
+window.dgHideAdvanced = function() {
+  if (!_dgAdvancedMode) return;
+  _dgAdvancedMode = false;
+  if (DG_BASIC_TABS.indexOf(_dgActiveTab) === -1) _dgActiveTab = 'pipeline';
   renderDataGateway();
 };
 var _dgCachedTokenAt = 0;
@@ -53,6 +65,13 @@ var _dgBrowseChartData = null;
 var _dgMapPage = 1;
 var _DG_MAP_PAGE_SIZE = 20;
 var _dgTemplateHeaders = '';
+var _dgPipelineHandoverPlan = null;
+var _dgPipelineMesErpPreview = null;
+// G2 LIMS 预览是会话态：每次映射重跑均由后端重新解析本地文件，绝不在前端猜测字段或写库。
+var _dgPipelineLimsPreview = null;
+var _dgPipelineLimsCandidates = [];
+// G4 只读建议是会话结果：F2 尚未提供确认成批/持久化入口，不能假装已入批次事实链。
+var _dgPipelineAlignmentResult = null;
 
 // 离开页面：清 token 缓存（重入需重新验证，安全语义与工艺组态中心一致）
 window['leave_page-data-gateway'] = function () {
@@ -91,7 +110,7 @@ function _dgIntroCard(opts) {
 
 window.dgIntroGo = function(button) {
   var tab = button && button.dataset ? button.dataset.dgTab : '';
-  var allowedTabs = ['import', 'mapping', 'browse', 'quality', 'steady', 'pairing', 'lab'];
+  var allowedTabs = ['pipeline', 'exceptions', 'import', 'mapping', 'browse', 'quality', 'steady', 'pairing', 'lab'];
   if (allowedTabs.indexOf(tab) !== -1) dgSwitchTab(tab);
 };
 
@@ -106,12 +125,14 @@ async function renderDataGateway() {
   el.innerHTML =
     '<div class="data-panel" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden">' +
       '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap;flex-shrink:0">' +
-        _dgTabBtn('import', t('文件导入')) +
-        _dgTabBtn('mapping', t('位号映射')) +
-        _dgTabBtn('browse', t('数据浏览')) +
-        _dgTabBtn('quality', t('数据质量')) +
-        '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('dg.toggleAdvanced') + ' title="' + t('展开/收起稳态样本、越限回放、化验报告、时滞配对等高级功能') + '">' + (_dgAdvancedMode ? t('收起高级') : t('高级')) + '</button>' +
+        _dgTabBtn('pipeline', t('导入流水线')) +
+        _dgTabBtn('exceptions', t('例外队列')) +
+        '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction(_dgAdvancedMode ? 'dg.hideAdvanced' : 'dg.showAdvanced') + ' title="' + t('展开/收起文件导入、位号映射、数据质量、稳态样本等专家工具') + '">' + (_dgAdvancedMode ? t('收起专家工具') : t('专家工具')) + '</button>' +
         (_dgAdvancedMode ?
+          _dgTabBtn('import', t('文件导入')) +
+          _dgTabBtn('mapping', t('位号映射')) +
+          _dgTabBtn('browse', t('数据浏览')) +
+          _dgTabBtn('quality', t('数据质量')) +
           _dgTabBtn('steady', t('稳态样本')) +
           _dgTabBtn('violation', t('越限回放')) +
           _dgTabBtn('lab', t('化验报告')) +
@@ -137,7 +158,9 @@ window.dgSwitchTab = function (key) {
 };
 
 function _dgLoadTab(key) {
-  if (key === 'import') _dgRenderImportTab();
+  if (key === 'pipeline') _dgRenderPipelineTab();
+  else if (key === 'exceptions') _dgRenderExceptionsTab();
+  else if (key === 'import') _dgRenderImportTab();
   else if (key === 'mapping') _dgRenderMappingTab();
   else if (key === 'steady') _dgRenderSteadyTab();
   else if (key === 'browse') _dgRenderBrowseTab();
@@ -148,6 +171,268 @@ function _dgLoadTab(key) {
 }
 
 function _dgContent() { return document.getElementById('dgTabContent'); }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// V6.0 G5p：日常操作只面对一条传送带；原有七个 Tab 退为专家工具。
+// 每个状态均来自真实 IPC；G4 仅给只读建议，F2 确认仍要求已存在的批次事实，前端不伪造。
+// ═══════════════════════════════════════════════════════════════════════════
+function _dgPipelineStageHtml(index, title, desc, state, actionHtml) {
+  var palette = state === 'done' ? 'var(--success,var(--color-legacy-16a34a))' :
+    (state === 'attention' ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--text-muted)');
+  var label = state === 'done' ? t('已完成') : (state === 'attention' ? t('需处理') : t('待接入'));
+  return '<div style="flex:1;min-width:145px;position:relative;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-primary)">' +
+    '<div style="display:flex;align-items:center;gap:7px"><span class="mono" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:' + palette + ';color:var(--bg-primary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(String(index)) + '</span>' +
+      '<strong style="font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(title) + '</strong></div>' +
+    '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.45">' + escapeHtml(desc) + '</div>' +
+    '<div style="margin-top:7px;font-size:calc(11px*var(--font-scale));color:' + palette + '">' + escapeHtml(label) + '</div>' +
+    (actionHtml ? '<div style="margin-top:8px">' + actionHtml + '</div>' : '') +
+  '</div>';
+}
+
+function _dgPipelineNoticeHtml() {
+  if (!_dgPipelineHandoverPlan) return '';
+  var p = _dgPipelineHandoverPlan;
+  var text = p.recognized
+    ? t('已识别交接模板：{name}；表头指纹严格匹配，已生成 {n} 项零映射计划。', { name: p.templateId || '-', n: (p.zeroMappings || []).length })
+    : t('未识别为系统交接模板：{reason}', { reason: (p.errors || [t('未知原因')]).join(' ') });
+  return '<div class="data-panel" style="margin-top:12px;padding:10px 12px;border-left:3px solid ' + (p.recognized ? 'var(--success,var(--color-legacy-16a34a))' : 'var(--warning,var(--color-legacy-d97706))') + '">' +
+    '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(t('交接模板指纹识别')) + '</div>' +
+    '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(text) + '</div>' +
+  '</div>';
+}
+
+async function _dgRenderPipelineTab() {
+  var el = _dgContent();
+  if (!el) return;
+  el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取导入流水线状态…')) + '</p></div>';
+  var batches = [], unmapped = [], windows = [], quality = null;
+  try {
+    var results = await Promise.all([
+      window.api.historian.listBatches(), window.api.historian.listUnmappedTags(),
+      window.api.historian.listWindows(undefined, 'candidate', _dgProcess || undefined),
+      window.api.dataQuality.dashboard({ processCode: _dgProcess || null }),
+      window.api.limsImport.listForAlignment({ process_code: _dgProcess || null, limit: 100 })
+    ]);
+    batches = results[0] && results[0].ok ? (results[0].data || []) : [];
+    unmapped = results[1] && results[1].ok ? (results[1].data || []) : [];
+    windows = results[2] && results[2].ok ? (results[2].data || []) : [];
+    quality = results[3] && results[3].ok ? results[3].data : null;
+    _dgPipelineLimsCandidates = results[4] && results[4].ok ? (results[4].data || []) : [];
+  } catch (e) { /* 单项读取失败时仍保留可操作入口 */ }
+  var processed = batches.filter(function (b) { return b.status === 'processed'; }).length;
+  var qualityAttention = quality && quality.anomalies ? ((quality.anomalies.critical || 0) + (quality.anomalies.major || 0)) : 0;
+  var mappingState = unmapped.length ? 'attention' : (batches.length ? 'done' : 'attention');
+  var qualityState = qualityAttention ? 'attention' : (quality && quality.assessedEntities ? 'done' : 'attention');
+  var alignmentExceptions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.exceptions || []).length : 0;
+  var alignmentSuggestions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.suggestions || []).length : 0;
+  var steadyState = windows.length || alignmentExceptions ? 'attention' : ((processed || alignmentSuggestions) ? 'done' : 'attention');
+  var batchReadyState = alignmentSuggestions ? 'attention' : 'pending';
+  el.innerHTML =
+    _dgIntroCard({
+      what: t('按一次导入的实际进度推进：文件进入后自动识别、套用映射、汇总质量与稳态候选；只把机器不能确定的项送进例外队列。'),
+      input: t('DCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。'),
+      output: t('时序与已导入 LIMS 数据进入历史库和质量门；G4 只读对齐后仍须在 F2 批次组装台确认。'),
+      next: [{ tab: 'exceptions', label: t('查看例外队列') }]
+    }) +
+    '<div style="display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;padding:4px 0">' +
+      _dgPipelineStageHtml(1, t('文件'), t('{n} 个历史导入批次；时序或 LIMS 文件均须先预览再写入。', { n: batches.length }), batches.length ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>') +
+      _dgPipelineStageHtml(2, t('识别'), t('交接模板按表头指纹严格匹配；MES/ERP 文件仅做只读预览。'), _dgPipelineHandoverPlan && _dgPipelineHandoverPlan.recognized ? 'done' : 'attention', '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePreviewMesErp') + '>' + escapeHtml(t('预览 MES/ERP')) + '</button>') +
+      _dgPipelineStageHtml(3, t('映射'), unmapped.length ? t('有 {n} 个未映射位号，原始行已暂存，可补录后重跑。', { n: unmapped.length }) : t('未发现待补录位号。'), mappingState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('打开映射工具')) + '</button>') +
+      _dgPipelineStageHtml(4, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('质量门按 H1 八维规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
+      _dgPipelineStageHtml(5, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测和 G4 只读对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
+      _dgPipelineStageHtml(6, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须由 F2 以已有批次、过程窗和物料事实确认。', { n: alignmentSuggestions }) : t('等待 G4 对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
+    '</div>' + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml();
+}
+
+function _dgPipelineMesErpHtml() {
+  if (!_dgPipelineMesErpPreview) return '';
+  var p = _dgPipelineMesErpPreview;
+  if (!p.ok) return '<div class="data-panel" style="margin-top:12px;padding:10px 12px;color:var(--danger)">' + escapeHtml(p.error || t('MES/ERP 预览失败')) + '</div>';
+  var d = p.data || {};
+  var valid = d.validation && d.validation.ok;
+  var q = d.quality || {};
+  return '<div class="data-panel" style="margin-top:12px;padding:10px 12px">' +
+    '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(t('MES/ERP 只读预览')) + '</div>' +
+    '<div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(valid ? t('格式通过语义校验；当前仅预览，不写入价格账或批次事实。') : t('格式未通过语义校验：{reason}', { reason: ((d.validation && d.validation.errors) || []).join('；') || t('未知原因') })) + '</div>' +
+    (valid ? '<div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('有效记录 {n}；质量评分 {q}', { n: (d.mapped && d.mapped.rows ? d.mapped.rows.length : 0), q: q.score == null ? '-' : String(q.score) })) + '</div>' : '') +
+  '</div>';
+}
+
+window.dgPipelineStartImport = function () { _dgActiveTab = 'import'; _dgAdvancedMode = true; renderDataGateway(); };
+async function _dgEnsureLimsFields() {
+  if (_dgDictFields && _dgDictFields.length) return;
+  var r = await window.api.dict.listFields(undefined, _dgProcess || undefined);
+  _dgDictFields = r && r.ok && r.data ? r.data : [];
+}
+function _dgPipelineLimsMappingsFromForm() {
+  var mappings = {};
+  Array.prototype.forEach.call(document.querySelectorAll('[data-dg-lims-item]'), function (el) {
+    var item = String(el.getAttribute('data-dg-lims-item') || '').trim();
+    var fieldCode = String(el.value || '').trim();
+    if (item && fieldCode) mappings[item] = { field_code: fieldCode };
+  });
+  return mappings;
+}
+function _dgPipelineLimsHtml() {
+  if (!_dgPipelineLimsPreview) return '';
+  var session = _dgPipelineLimsPreview;
+  var p = session.data || {};
+  if (!session.ok) return '<div class="data-panel" style="margin-top:12px;padding:10px 12px;color:var(--danger)">' + escapeHtml(session.error || t('LIMS 预览失败')) + '</div>';
+  var validation = p.validation || {};
+  var mapped = p.mapped || {};
+  var quality = p.quality || {};
+  var selectedMappings = session.mappings || {};
+  var unmappedRows = (mapped.unmappedItemCounts || []).map(function (item) {
+    var selected = selectedMappings[item.itemName] && selectedMappings[item.itemName].field_code;
+    var options = '<option value="">' + escapeHtml(t('— 选择字段 —')) + '</option>' + (_dgDictFields || []).map(function (f) {
+      return '<option value="' + escapeHtml(f.field_code) + '"' + (selected === f.field_code ? ' selected' : '') + '>' + escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ')') + '</option>';
+    }).join('');
+    return '<tr><td>' + escapeHtml(item.itemName) + '</td><td class="mono">' + escapeHtml(String(item.count)) + '</td><td><select class="gw-select" data-dg-lims-item="' + escapeHtml(item.itemName) + '" style="min-width:220px">' + options + '</select></td></tr>';
+  }).join('');
+  var errors = (validation.errors || []).concat(mapped.badRowExamples || []).join('；');
+  var blocked = !validation.ok || (mapped.unmapped || []).length > 0 || (mapped.badRows || 0) > 0 || (mapped.incompleteRecords || 0) > 0 || !(mapped.records || []).length;
+  var blockReason = !validation.ok ? t('结构校验未通过') : ((mapped.unmapped || []).length ? t('仍有未映射化验项目') : ((mapped.badRows || 0) ? t('存在无效记录') : ((mapped.incompleteRecords || 0) ? t('五项身份信息不完整') : (!(mapped.records || []).length ? t('没有可导入记录') : ''))));
+  return '<div class="data-panel" style="margin-top:12px;padding:12px 14px">' +
+    '<div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('LIMS 化验文件预览')) + '</div>' +
+    '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('文件：{name}；SHA-256：{sha}。系统不会自动映射化验项目；未映射、无效或五项身份信息不完整时导入保持阻断。', { name: p.fileName || session.filePath || '-', sha: p.fileSha256 || '-' })) + '</div>' +
+    '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(validation.ok ? t('结构校验通过') : t('结构校验未通过：{reason}', { reason: errors || t('未知原因') })) + ' · ' + escapeHtml(t('可导入 {n} 条；未映射 {u} 条；无效 {b} 条；身份不完整 {i} 条；五项齐全度 {q}%', { n: (mapped.records || []).length, u: (mapped.unmapped || []).length, b: mapped.badRows || 0, i: mapped.incompleteRecords || 0, q: Math.round((quality.fiveFieldCompleteness || 0) * 100) })) + '</div>' +
+    (unmappedRows ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验项目原文')) + '</th><th>' + escapeHtml(t('待映射记录')) + '</th><th>' + escapeHtml(t('人工选择字段')) + '</th></tr></thead><tbody>' + unmappedRows + '</tbody></table></div><div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('选择字段后必须重新预览；映射仅在本次会话中用于重新解析，不会写入字段字典或生成隐式规则。')) + '</div>' : '') +
+    '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('来源声明时间')) + '<input id="dgLimsDeclaredAt" type="datetime-local" class="form-input" style="display:block;min-width:210px"></label>' +
+      '<button class="gw-btn" ' + gwAction('dg.pipelineRefreshLimsPreview') + '>' + escapeHtml(t('按所选字段重新预览')) + '</button>' +
+      '<button class="gw-btn gw-btn-primary"' + (blocked ? ' disabled title="' + escapeHtml(blockReason) + '"' : '') + ' ' + gwAction('dg.pipelineImportLims') + '>' + escapeHtml(t('确认导入 LIMS 化验')) + '</button>' +
+    '</div>' + (blocked ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('当前不可导入：{reason}。请修复后重新预览。', { reason: blockReason })) + '</div>' : '') +
+  '</div>';
+}
+window.dgPipelinePickLims = async function () {
+  await _dgEnsureLimsFields();
+  var picked = await window.api.limsImport.pickFile();
+  if (!picked || !picked.ok || !picked.data) return;
+  _dgPipelineLimsPreview = { filePath: picked.data, ok: true, data: null };
+  await window.dgPipelineRefreshLimsPreview();
+};
+window.dgPipelineRefreshLimsPreview = async function () {
+  if (!_dgPipelineLimsPreview || !_dgPipelineLimsPreview.filePath) return;
+  await _dgEnsureLimsFields();
+  var mappings = _dgPipelineLimsMappingsFromForm();
+  var r = await window.api.limsImport.preview({ file_path: _dgPipelineLimsPreview.filePath, mappings: mappings });
+  _dgPipelineLimsPreview = { filePath: _dgPipelineLimsPreview.filePath, mappings: mappings, ok: !!(r && r.ok), data: r && r.ok ? r.data : null, error: r ? gwApiErr(r, t('LIMS 预览失败')) : t('LIMS 预览失败') };
+  _dgRenderPipelineTab();
+};
+window.dgPipelineImportLims = async function () {
+  var session = _dgPipelineLimsPreview;
+  if (!session || !session.ok || !session.data) return;
+  var declaredAt = String((document.getElementById('dgLimsDeclaredAt') || {}).value || '').trim();
+  if (!declaredAt) { showToast(t('请填写来源声明时间后再导入'), 'error'); return; }
+  var token = await _dgRequestToken();
+  if (!token) return;
+  var r = await window.api.limsImport.importFile({ file_path: session.filePath, mappings: session.mappings || _dgPipelineLimsMappingsFromForm(), source_declared_at: new Date(declaredAt).toISOString(), process_code: _dgProcess || null }, token);
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('LIMS 导入失败')), 'error'); return; }
+  showToast(t('LIMS 导入完成：写入 {n} 条化验记录，血缘 {l} 条。', { n: r.data.inserted, l: r.data.lineageRecorded }), 'success');
+  _dgPipelineLimsPreview = null;
+  _dgPipelineLimsCandidates = [];
+  _dgRenderPipelineTab();
+};
+window.dgPipelineRecognizeHandover = async function () {
+  var picked = await window.api.historian.pickFile();
+  if (!picked || !picked.ok || !picked.data) return;
+  var r = await window.api.handoverTemplate.recognize(picked.data);
+  _dgPipelineHandoverPlan = r && r.ok ? r.data : { recognized: false, errors: [gwApiErr(r, t('识别失败'))] };
+  _dgRenderPipelineTab();
+};
+window.dgPipelinePreviewMesErp = async function () {
+  var kinds = ['material_lot', 'purchase_price', 'production_output', 'settlement_price'];
+  var labels = [t('原料批次'), t('采购价'), t('产量'), t('结算价')];
+  var selection = window.prompt(t('请输入文件类型序号：1 原料批次；2 采购价；3 产量；4 结算价'), '1');
+  var i = parseInt(selection || '', 10) - 1;
+  if (i < 0 || i >= kinds.length) return;
+  var picked = await window.api.mesErp.pickFile();
+  if (!picked || !picked.ok || !picked.data) return;
+  _dgPipelineMesErpPreview = await window.api.mesErp.previewFile(picked.data, kinds[i]);
+  _dgRenderPipelineTab();
+};
+
+function _dgPipelineAlignmentPanelHtml() {
+  var r = _dgPipelineAlignmentResult;
+  var limsCandidates = (_dgPipelineLimsCandidates || []).map(function (row, index) {
+    return '<tr><td class="mono">' + escapeHtml(row.id) + '</td><td class="mono">' + escapeHtml(row.sampled_at) + '</td><td class="mono">' + escapeHtml(row.tested_at || '-') + '</td><td class="mono">' + escapeHtml(row.sample_no || row.source_record_id || '-') + '</td><td><button class="gw-btn" ' + gwAction('dg.pipelineUseLimsCandidate', String(index)) + '>' + escapeHtml(t('填入对齐')) + '</button></td></tr>';
+  }).join('');
+  var resultHtml = '';
+  if (r) {
+    var suggestions = (r.suggestions || []).map(function (s) {
+      return '<tr><td class="mono">' + escapeHtml(s.lab_result_id) + '</td><td class="mono">' + escapeHtml(s.production_batch_id) + '</td><td class="mono">' + escapeHtml(s.process_window_id) + '</td><td class="mono">' + escapeHtml(String(Math.round((s.confidence || 0) * 100))) + '%</td></tr>';
+    }).join('');
+    var exceptions = (r.exceptions || []).map(function (e) {
+      return '<tr><td class="mono">' + escapeHtml(e.lab_result_id) + '</td><td>' + escapeHtml(e.message) + '</td><td class="mono">' + escapeHtml((e.candidate_batch_ids || []).join(', ') || '-') + '</td></tr>';
+    }).join('');
+    resultHtml = '<div style="margin-top:10px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('本次建议为只读会话结果；确认成批、质量等级绑定和审计由 F2 承担。')) + '</div>' +
+      (suggestions ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验结果')) + '</th><th>' + escapeHtml(t('建议生产批')) + '</th><th>' + escapeHtml(t('过程窗')) + '</th><th>' + escapeHtml(t('置信度')) + '</th></tr></thead><tbody>' + suggestions + '</tbody></table></div>' : '') +
+      (exceptions ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验结果')) + '</th><th>' + escapeHtml(t('对齐例外')) + '</th><th>' + escapeHtml(t('候选批次')) + '</th></tr></thead><tbody>' + exceptions + '</tbody></table></div>' : '');
+  }
+  return '<div class="data-panel" style="margin-top:12px;padding:12px 14px">' +
+    '<div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('G4 批次对齐建议')) + '</div>' +
+    '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('输入一条已审核化验的标识与采样时间，按当前工艺的过程窗、物料批、生产日和时滞计算只读建议；时间歧义与检修期重叠会拒绝强配。')) + '</div>' +
+    '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">' +
+      '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('化验结果标识')) + '<input id="dgAlignLabId" class="form-input" style="display:block;min-width:170px" placeholder="LAB-001"></label>' +
+      '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('采样 ISO 时间')) + '<input id="dgAlignSampledAt" class="form-input" style="display:block;min-width:210px" placeholder="2026-07-26T08:00:00"></label>' +
+      '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('检测 ISO 时间（可选）')) + '<input id="dgAlignTestedAt" class="form-input" style="display:block;min-width:210px" placeholder="2026-07-26T12:00:00"></label>' +
+      '<button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('生成只读建议')) + '</button>' +
+    '</div>' +
+    (limsCandidates ? '<div class="table-wrapper" style="margin-top:10px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('LIMS 化验记录')) + '</th><th>' + escapeHtml(t('采样时间')) + '</th><th>' + escapeHtml(t('检测时间')) + '</th><th>' + escapeHtml(t('样品号/来源记录')) + '</th><th></th></tr></thead><tbody>' + limsCandidates + '</tbody></table></div><div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('仅列出已从 LIMS_FILE_EXPORT 写入且带逐值血缘的记录；点击后只是回填表单，仍需人工触发 G4 只读对齐。')) + '</div>' : '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前工艺范围没有可用于对齐的已导入 LIMS 化验记录。')) + '</div>') +
+    (!_dgProcess ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('请先在页面顶部选择工艺范围；G4 不允许跨工艺猜测对齐。')) + '</div>' : '') + resultHtml +
+  '</div>';
+}
+
+window.dgPipelineRunAlignment = async function () {
+  if (!_dgProcess) { showToast(t('请先选择工艺范围'), 'error'); return; }
+  var idEl = document.getElementById('dgAlignLabId');
+  var sampledEl = document.getElementById('dgAlignSampledAt');
+  var testedEl = document.getElementById('dgAlignTestedAt');
+  var id = String(idEl ? idEl.value : '').trim();
+  var sampledAt = String(sampledEl ? sampledEl.value : '').trim();
+  var testedAt = String(testedEl ? testedEl.value : '').trim();
+  if (!id || !sampledAt) { showToast(t('请填写化验结果标识和采样 ISO 时间'), 'error'); return; }
+  var r = await window.api.batchAlignment.suggest({ process_code: _dgProcess, lab_results: [{ id: id, sampled_at: sampledAt, tested_at: testedAt || null }] });
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('批次对齐失败')), 'error'); return; }
+  _dgPipelineAlignmentResult = r.data;
+  _dgRenderPipelineTab();
+};
+window.dgPipelineUseLimsCandidate = function (index) {
+  var row = _dgPipelineLimsCandidates[parseInt(String(index), 10)];
+  if (!row) return;
+  var idEl = document.getElementById('dgAlignLabId');
+  var sampledEl = document.getElementById('dgAlignSampledAt');
+  var testedEl = document.getElementById('dgAlignTestedAt');
+  if (idEl) idEl.value = row.id || '';
+  if (sampledEl) sampledEl.value = row.sampled_at || '';
+  if (testedEl) testedEl.value = row.tested_at || '';
+};
+
+async function _dgRenderExceptionsTab() {
+  var el = _dgContent();
+  if (!el) return;
+  el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在汇总例外队列…')) + '</p></div>';
+  var unmapped = [], windows = [], dash = null;
+  try {
+    var results = await Promise.all([
+      window.api.historian.listUnmappedTags(), window.api.historian.listWindows(undefined, 'candidate', _dgProcess || undefined),
+      window.api.dataQuality.dashboard({ processCode: _dgProcess || null })
+    ]);
+    unmapped = results[0] && results[0].ok ? (results[0].data || []) : [];
+    windows = results[1] && results[1].ok ? (results[1].data || []) : [];
+    dash = results[2] && results[2].ok ? results[2].data : null;
+  } catch (e) { /* 保留空队列和工具入口 */ }
+  var qualityCount = dash && dash.anomalies ? ((dash.anomalies.critical || 0) + (dash.anomalies.major || 0)) : 0;
+  var alignmentExceptions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.exceptions || []) : [];
+  var row = function(title, count, desc, tab, button) {
+    return '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-weight:600;font-size:calc(13px*var(--font-scale))">' + escapeHtml(title) + ' <span class="mono" style="color:' + (count ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--success,var(--color-legacy-16a34a))') + '">' + escapeHtml(String(count)) + '</span></div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(desc) + '</div></div><button class="gw-btn" ' + gwAction('dg.switchTab', tab) + '>' + escapeHtml(button) + '</button></div>';
+  };
+  el.innerHTML = _dgIntroCard({ what: t('机器无法确定的数据统一在这里等待人工处理；处理后会回到导入流水线继续推进。'), input: t('未映射位号、待确认稳态窗，以及 H1 已评估出的阻断/严重质量事件。'), output: t('不在此处创建批次或绕过质量门；每项仍使用原有受控工具处理。'), next: [{ tab: 'pipeline', label: t('返回导入流水线') }] }) +
+    row(t('未映射位号'), unmapped.length, unmapped.length ? t('导入行已暂存，完成映射后可重跑，不会丢失。') : t('当前没有待补录位号。'), 'mapping', t('处理映射')) +
+    row(t('待确认稳态窗'), windows.length, windows.length ? t('稳态检测已给出候选，需要人工确认或拒绝。') : t('当前没有等待确认的稳态候选。'), 'steady', t('处理稳态窗')) +
+    row(t('质量事件'), qualityCount, qualityCount ? t('仅统计 H1 当前范围内阻断与严重事件；详情仍以质量看板为准。') : t('当前范围内没有阻断或严重质量事件。'), 'quality', t('查看质量事件')) +
+    row(t('批次对齐歧义'), alignmentExceptions.length, alignmentExceptions.length ? t('G4 本次只读对齐拒绝强配的化验结果，返回流水线可查看候选批次。') : t('尚未运行 G4 对齐，或本次对齐没有歧义。'), 'pipeline', t('查看对齐建议'));
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Tab 1：文件导入
@@ -929,7 +1214,9 @@ async function _dgLoadWindows() {
     _dgWindowCache[w.window_id] = w;
     var stats = {};
     try { stats = JSON.parse(w.stats_json) || {}; } catch (e) { /* 忽略坏 JSON */ }
-    var codes = Object.keys(stats);
+    // A3s 在 stats_json 内写入 __meta（算法/工况段等窗口元数据），它不是字段统计；
+    // 不过滤会在字段摘要里错误显示为“__meta=-”。
+    var codes = Object.keys(stats).filter(function (c) { return !c.startsWith('__'); });
     var _dgDictByCode = {};
     (_dgDictFields || []).forEach(function (f) { _dgDictByCode[f.field_code] = f; });
     var summary = codes.slice(0, 4).map(function (c) {
@@ -2788,6 +3075,16 @@ gwRegisterActions({
   'dg.setProcess': function (el) { window.dgSetProcess(el.value); },
   'dg.introGo': function (el) { window.dgIntroGo(el); },
   'dg.toggleAdvanced': function () { window.dgToggleAdvanced(); },
+  'dg.showAdvanced': function () { window.dgShowAdvanced(); },
+  'dg.hideAdvanced': function () { window.dgHideAdvanced(); },
+  'dg.pipelineStartImport': function () { window.dgPipelineStartImport(); },
+  'dg.pipelinePickLims': function () { window.dgPipelinePickLims(); },
+  'dg.pipelineRefreshLimsPreview': function () { window.dgPipelineRefreshLimsPreview(); },
+  'dg.pipelineImportLims': function () { window.dgPipelineImportLims(); },
+  'dg.pipelineRecognizeHandover': function () { window.dgPipelineRecognizeHandover(); },
+  'dg.pipelinePreviewMesErp': function () { window.dgPipelinePreviewMesErp(); },
+  'dg.pipelineRunAlignment': function () { window.dgPipelineRunAlignment(); },
+  'dg.pipelineUseLimsCandidate': function (index) { window.dgPipelineUseLimsCandidate(index); },
   'dg.switchTab': function (key) { window.dgSwitchTab(key); },
   'dg.pickFile': function () { window.dgPickFile(); },
   'dg.doImport': function () { window.dgDoImport(); },

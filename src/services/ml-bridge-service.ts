@@ -46,6 +46,28 @@ interface MLPredictionOutput {
   epistemic_uncertainty?: number | null;
 }
 
+export interface ReconciliationEnginePayload {
+  constraints: number[][];
+  c: number[];
+  y: number[];
+  sigma: number[];
+  measured_mask: boolean[];
+  alpha?: number;
+  labels: string[];
+}
+
+export interface ReconciliationEngineResult {
+  status: 'PASSED' | 'PASSED_AFTER_ELIMINATION' | 'FAILED' | 'UNOBSERVABLE' | 'ILL_CONDITIONED' | 'NO_REDUNDANCY';
+  reason?: string;
+  x_hat?: number[];
+  adjustments?: Array<number | null>;
+  z_scores?: Array<number | null>;
+  chi2?: { obs: number; critical: number; df: number; alpha: number } | null;
+  eliminated: Array<{ label: string; z: number; step: number }>;
+  u_hat?: number[];
+  localization_capable?: boolean;
+}
+
 export class MLBridgeService {
   private readonly serviceUrl = resolveMlServiceUrl();
   private healthChecked = false;
@@ -109,6 +131,13 @@ export class MLBridgeService {
     });
 
     return output;
+  }
+
+  /** V6 I1: local, stateless linear WLS reconciliation.  No task context or DB is sent to Python. */
+  async reconcile(payload: ReconciliationEnginePayload): Promise<ReconciliationEngineResult> {
+    const healthy = await this.isHealthy();
+    if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
+    return this.callMLService<ReconciliationEngineResult>('/reconcile', payload as unknown as Record<string, unknown>, 30000);
   }
 
   /**

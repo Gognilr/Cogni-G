@@ -100,6 +100,7 @@ from engines.reverse import ReverseInferenceEngine, _ReverseCancelled
 from engines.bbn import BayesianBeliefUpdater
 from engines.dag import DagAnalysisEngine
 from engines.rag import RagEngine
+from engines.reconciliation import reconcile
 # ─────────────────────────────────────────────
 # HTTP 处理器
 # ─────────────────────────────────────────────
@@ -356,6 +357,12 @@ class MLHandler(BaseHTTPRequestHandler):
         try:
             if self.path == '/predict':
                 result = _pe.predict(payload.get('task_context', payload))
+
+            elif self.path == '/reconcile':
+                # V6 I1: pure numpy data-reconciliation engine.  It is deliberately
+                # stateless; model construction and reconciliation_runs persistence
+                # remain in the TypeScript boundary.
+                result = reconcile(payload)
 
             elif self.path == '/health':
                 # P1-2：健康端点如实上报本进程实际可用能力清单，供主进程/页面/发布验收区分
@@ -728,7 +735,7 @@ def main():
     server.daemon_threads = True
     print(f'[ML Service] 启动成功，端口: {ML_PORT}'
           + (f'（父进程看门狗已启用，PID={ML_PARENT_PID}）' if ML_PARENT_PID > 0 else ''))
-    print(f'[ML Service] 端点: POST /predict /train /train_from_excel /clear_data /train_status /similar_episodes')
+    print(f'[ML Service] 端点: POST /predict /reconcile /train /train_from_excel /clear_data /train_status /similar_episodes')
     print(f'[ML Service] 端点: POST /set_schema /reverse_infer /drift_status /training_versions /export_template')
     print(f'[ML Service] 端点: POST /prop_lookup (G6, CoolProp={COOLPROP_AVAILABLE})')
     print(f'[ML Service] 端点: GET  /health /train_status')

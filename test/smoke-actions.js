@@ -91,11 +91,12 @@ module.exports = {
 
   'page-data-gateway': [
     {
-      // 基础默认显示 import/mapping/browse（稳态/越限/化验/时滞收在「高级」开关后，
-      // 其渲染代码未变；`_dgAdvancedMode` 跨 zh/en 两轮遍历会保留，靠 toggle 进高级非幂等，
-      // 故 smoke 仅轮巡常显的基础 Tab，避免 false 失败）。
-      desc: 'Tab 轮巡（基础：位号映射/数据浏览/文件导入）',
+      // V6.0 G5p：日常视图仅保留流水线/例外队列；原工具 Tab 必须先显式展开专家工具。
+      // 同一页面的下一动作复用已展开状态，zh/en 各自从默认状态开始。
+      desc: '专家工具展开后轮巡（位号映射/数据浏览/文件导入）',
       steps: [
+        { clickIf: '[data-action="dg.showAdvanced"]' },
+        { wait: 300 },
         // 带参 action 必须连 data-action-args 一起匹配，否则三个 tab 会选中同一颗按钮
         { click: '[data-action="dg.switchTab"][data-action-args=\'["mapping"]\']' },
         { wait: 500 },

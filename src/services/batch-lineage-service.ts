@@ -1,0 +1,96 @@
+/** V6.0 F2：已实体化生产批次的确认与可追溯批次卡。 */
+import { getDatabase } from '../main/database';
+
+export interface ConfirmBatchInput {
+  batch_id: string;
+  process_window_id: string;
+  material_lot_ids: string[];
+  /** data_lineage_records.id；化验专表在 V6 首批明确 Deferred。 */
+  lab_lineage_ids?: string[];
+  product_batch_id?: string | null;
+  confidence: number;
+  note?: string | null;
+}
+
+const GRADE_ORDER: Record<string, number> = { A: 0, B: 1, C: 2, BLOCKED: 3 };
+const id = (value: unknown, name: string): string => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > 128) throw new Error(`${name} 无效`);
+  return text;
+};
+
+class BatchLineageService {
+  list(processCode?: string): unknown[] {
+    const db = getDatabase();
+    return db.prepare(`SELECT b.*, (SELECT COUNT(*) FROM batch_material_links l WHERE l.batch_id=b.id) AS material_count,
+      (SELECT COUNT(*) FROM batch_process_windows w WHERE w.batch_id=b.id) AS window_count
+      FROM production_batches b ${processCode ? 'WHERE b.process_code=?' : ''}
+      ORDER BY b.start_time DESC, b.created_at DESC LIMIT 500`).all(...(processCode ? [processCode] : []));
+  }
+
+  card(batchId: string): Record<string, unknown> | null {
+    const db = getDatabase(); const batch = db.prepare('SELECT * FROM production_batches WHERE id=?').get(batchId) as Record<string, unknown> | undefined;
+    if (!batch) return null;
+    const materials = db.prepare(`SELECT l.*, x.relation_type,x.quantity,x.unit,x.ratio,x.source_type
+      FROM batch_material_links x JOIN material_lots l ON l.id=x.material_lot_id WHERE x.batch_id=? ORDER BY x.id`).all(batchId);
+    const windows = db.prepare('SELECT * FROM batch_process_windows WHERE batch_id=? ORDER BY window_start,id').all(batchId);
+    const products = db.prepare('SELECT * FROM production_batches WHERE parent_batch_id=? ORDER BY start_time,id').all(batchId);
+    const labs = db.prepare(`SELECT id,entity_type,entity_id,field_code,quality_grade,verification_status,source_system,source_record_id,timestamp,batch_id
+      FROM data_lineage_records WHERE batch_id=? ORDER BY timestamp,id LIMIT 500`).all(batchId);
+    const quality = db.prepare(`SELECT grade,gate_status,assessed_at FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`).get(batchId) || null;
+    const events = db.prepare(`SELECT id,event_type,severity,message,resolved,created_at FROM data_quality_events WHERE batch_id=? ORDER BY resolved,created_at DESC LIMIT 200`).all(batchId);
+    return { batch, materials, process_windows: windows, product_batches: products, lab_evidence: labs, quality, quality_events: events };
+  }
+
+  confirm(raw: ConfirmBatchInput, operator: string): Record<string, unknown> {
+    const batchId = id(raw.batch_id, 'batch_id'); const windowId = id(raw.process_window_id, 'process_window_id');
+    const lots = [...new Set((raw.material_lot_ids || []).map(x => id(x, 'material_lot_id')))];
+    if (!lots.length) throw new Error('确认批次至少需要一条原料批次');
+    if (!Number.isFinite(raw.confidence) || raw.confidence < 0 || raw.confidence > 1) throw new Error('confidence 必须在 0 到 1 之间');
+    const labIds = [...new Set((raw.lab_lineage_ids || []).map(x => id(x, 'lab_lineage_id')))];
+    const productId = raw.product_batch_id == null ? null : id(raw.product_batch_id, 'product_batch_id');
+    const db = getDatabase();
+    return db.transaction(() => {
+      const batch = db.prepare('SELECT id,process_code,locked_at FROM production_batches WHERE id=?').get(batchId) as { id: string; process_code: string; locked_at: string | null } | undefined;
+      if (!batch) throw new Error('生产批次不存在');
+      if (batch.locked_at) throw new Error('生产批次已确认锁定，不能重复组装');
+      const window = db.prepare('SELECT id,batch_id,process_code FROM batch_process_windows WHERE id=?').get(windowId) as { id: string; batch_id: string; process_code: string } | undefined;
+      if (!window || window.batch_id !== batchId || window.process_code !== batch.process_code) throw new Error('过程窗不属于该生产批次');
+      const linked = new Set((db.prepare('SELECT material_lot_id FROM batch_material_links WHERE batch_id=?').all(batchId) as Array<{ material_lot_id: string }>).map(x => x.material_lot_id));
+      if (lots.some(x => !linked.has(x))) throw new Error('原料批次必须已通过对齐建议关联到该生产批次');
+      if (productId) {
+        const product = db.prepare('SELECT id,process_code,batch_type,parent_batch_id FROM production_batches WHERE id=?').get(productId) as { id: string; process_code: string; batch_type: string; parent_batch_id: string | null } | undefined;
+        if (!product || product.process_code !== batch.process_code || !/^(product|output)$/i.test(product.batch_type)) throw new Error('产品批次不存在或不属于同一工艺');
+        if (product.parent_batch_id && product.parent_batch_id !== batchId) throw new Error('产品批次已关联到其他生产批次');
+        db.prepare('UPDATE production_batches SET parent_batch_id=?,updated_at=? WHERE id=?').run(batchId, new Date().toISOString(), productId);
+      }
+      if (labIds.length) {
+        const marks = labIds.map(() => '?').join(',');
+        const rows = db.prepare(`SELECT id,batch_id FROM data_lineage_records WHERE id IN (${marks})`).all(...labIds) as Array<{ id: string; batch_id: string | null }>;
+        if (rows.length !== labIds.length) throw new Error('存在未找到的化验血缘记录');
+        if (rows.some(r => r.batch_id && r.batch_id !== batchId)) throw new Error('化验血缘记录已绑定到其他生产批次');
+        db.prepare(`UPDATE data_lineage_records SET batch_id=? WHERE id IN (${marks})`).run(batchId, ...labIds);
+      }
+      const quality = db.prepare(`SELECT grade FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`).get(batchId) as { grade: string } | undefined;
+      const now = new Date().toISOString();
+      db.prepare(`UPDATE production_batches SET status='confirmed',data_quality_grade=?,locked_at=?,locked_by=?,updated_at=? WHERE id=?`)
+        .run(quality?.grade && GRADE_ORDER[quality.grade] !== undefined ? quality.grade : null, now, operator, now, batchId);
+      return this.card(batchId)!;
+    })();
+  }
+
+  bindQualityEvents(batchId: string, eventIds: string[]): { bound: number } {
+    const target = id(batchId, 'batch_id'); const ids = [...new Set(eventIds.map(x => id(x, 'event_id')))];
+    if (!ids.length) throw new Error('至少选择一条质量例外');
+    const db = getDatabase();
+    return db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(target)) throw new Error('生产批次不存在');
+      const marks = ids.map(() => '?').join(',');
+      const rows = db.prepare(`SELECT id,batch_id FROM data_quality_events WHERE id IN (${marks})`).all(...ids) as Array<{ id: string; batch_id: string | null }>;
+      if (rows.length !== ids.length) throw new Error('存在未找到的质量例外');
+      if (rows.some(r => r.batch_id && r.batch_id !== target)) throw new Error('质量例外已绑定到其他批次');
+      return { bound: db.prepare(`UPDATE data_quality_events SET batch_id=? WHERE id IN (${marks})`).run(target, ...ids).changes };
+    })();
+  }
+}
+export const batchLineageService = new BatchLineageService();

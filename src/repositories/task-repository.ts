@@ -3,6 +3,7 @@ import { AnalysisTask } from '../shared/types';
 import { TaskType, TaskStatus, TaskSource, ConfidentialityLevel } from '../shared/enums';
 import { v4 as uuidv4 } from 'uuid';
 import { batchTraceService } from '../services/batch-trace-service';
+import { getActiveMode } from '../services/runtime-mode-service';
 
 /** 仅接受有限实数（拒绝 NaN/±Infinity/null/非数值），否则返回 null。 */
 function _numFinite(x: unknown): number | null {
@@ -89,8 +90,26 @@ export class TaskRepository {
      */
     cycle_id?: number | null;
     cycle_phase_hours?: number | null;
+    /** V6.0 F3：生产任务的权威批次锚点；PRODUCTION 下不得为空。 */
+    production_batch_id?: string | null;
   }): AnalysisTask {
     const db = getDatabase();
+    const runtimeMode = getActiveMode(db);
+    const productionBatchId = typeof params.production_batch_id === 'string' && params.production_batch_id.trim()
+      ? params.production_batch_id.trim() : null;
+    if (runtimeMode === 'PRODUCTION' && !productionBatchId) {
+      throw new Error('PRODUCTION 模式创建任务必须绑定已确认的生产批次');
+    }
+    let batchGrade: string | null = null;
+    if (productionBatchId) {
+      const batch = db.prepare('SELECT process_code,status,data_quality_grade FROM production_batches WHERE id=?')
+        .get(productionBatchId) as { process_code: string; status: string; data_quality_grade: string | null } | undefined;
+      if (!batch) throw new Error('生产批次不存在，不能创建绑定任务');
+      if (runtimeMode === 'PRODUCTION' && batch.status !== 'confirmed') {
+        throw new Error('PRODUCTION 模式只能绑定已确认的生产批次');
+      }
+      batchGrade = batch.data_quality_grade;
+    }
     const taskCode = this.generateTaskCode();
     const now = new Date().toISOString();
 
@@ -115,15 +134,16 @@ export class TaskRepository {
         task_code, task_name, task_type, task_source, confidentiality_level,
         target_summary, constraint_summary, expert_note, creator_name, creator_user_id,
         task_status, outbound_permission, created_at, updated_at, forced_routing_policy,
-        cycle_id, cycle_phase_hours
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?)
+        cycle_id, cycle_phase_hours, production_batch_id, runtime_mode, data_quality_grade
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
       taskCode, params.task_name, params.task_type, params.task_source,
       params.confidentiality_level, params.target_summary,
       params.constraint_summary || null, params.expert_note || null,
-      params.creator_name, creatorUserId, now, now, forcedPolicy, cycleId, cyclePhase
+      params.creator_name, creatorUserId, now, now, forcedPolicy, cycleId, cyclePhase,
+      productionBatchId, runtimeMode, batchGrade
     );
 
     return this.getTaskById(result.lastInsertRowid as number)!;
