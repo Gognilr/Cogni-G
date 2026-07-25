@@ -14748,6 +14748,453 @@ app.whenReady().then(async () => {
     }
   }
 
+  section('SC2 · V6.0 C2 证据抽屉（统一血缘抽屉组件 + 三处接入 + 纯函数装配单测）');
+  {
+    const evDrawerPath = path.join(R, 'src/renderer/pages/evidence-drawer.js');
+    const evDrawerExists = fs.existsSync(evDrawerPath);
+    if (!evDrawerExists) {
+      for (let _i = 0; _i < 10; _i++) skip('SC2 依赖缺失（evidence-drawer.js 不存在）');
+    } else {
+      const evSrc = fs.readFileSync(evDrawerPath, 'utf8');
+
+      await t('SC2-1 组件文件挂载可复用 API：window.EvidenceDrawer.{open,renderBadge,buildEvidenceModel}', () => {
+        assert(/window\.EvidenceDrawer\s*=\s*\{/.test(evSrc), '应挂载 window.EvidenceDrawer');
+        assert(/open:\s*open/.test(evSrc), 'EvidenceDrawer 应暴露 open()');
+        assert(/renderBadge:\s*renderBadge/.test(evSrc), 'EvidenceDrawer 应暴露 renderBadge()');
+        assert(/buildEvidenceModel:\s*Model\.buildEvidenceModel/.test(evSrc), 'EvidenceDrawer 应暴露 buildEvidenceModel()');
+      });
+
+      await t('SC2-2 UMD 双端导出：Node 可 require 到纯装配函数模块', () => {
+        const mod = require(evDrawerPath);
+        assert(typeof mod.buildEvidenceModel === 'function', 'require 应得到 buildEvidenceModel 纯函数');
+        assert(typeof mod.describeTransformation === 'function', 'require 应得到 describeTransformation 纯函数');
+        assert(typeof mod.flattenParameters === 'function', 'require 应得到 flattenParameters 纯函数');
+      });
+
+      await t('SC2-3 index.html 已挂载脚本，且先于三个接入页面加载', () => {
+        const idx = fs.readFileSync(path.join(R, 'src/renderer/index.html'), 'utf8');
+        const evIdx = idx.indexOf('pages/evidence-drawer.js');
+        assert(evIdx >= 0, 'index.html 应引入 evidence-drawer.js');
+        for (const page of ['page-task-data-editor.js', 'page-decision-center.js', 'page-economics-center.js']) {
+          const pIdx = idx.indexOf('pages/' + page);
+          assert(pIdx >= 0 && evIdx < pIdx, `evidence-drawer.js 必须先于 ${page} 加载`);
+        }
+      });
+
+      await t('SC2-4 三处接入点确有调用 EvidenceDrawer.renderBadge', () => {
+        const tde = fs.readFileSync(path.join(R, 'src/renderer/pages/page-task-data-editor.js'), 'utf8');
+        const dec = fs.readFileSync(path.join(R, 'src/renderer/pages/page-decision-center.js'), 'utf8');
+        const econ = fs.readFileSync(path.join(R, 'src/renderer/pages/page-economics-center.js'), 'utf8');
+        assert(/EvidenceDrawer\.renderBadge/.test(tde), '任务数据编辑器应接入证据徽标');
+        assert(/EvidenceDrawer\.renderBadge/.test(dec), '决策中心应接入证据徽标');
+        assert(/EvidenceDrawer\.renderBadge/.test(econ), '经济推演页应接入证据徽标');
+      });
+
+      await t('SC2-5 CSP 红线：组件文件无内联事件处理器，交互走 gwAction 委托', () => {
+        assert(!/\bon(click|change|input)\s*=/.test(evSrc), '不得出现内联事件处理器属性');
+        assert(/gwAction\('evidence\.open'/.test(evSrc), '徽标点击应走 gwAction 委托');
+        assert(/gwRegisterActions\(\{/.test(evSrc), '应通过 gwRegisterActions 注册 evidence.open handler');
+      });
+
+      await t('SC2-6 禁止裸 JSON 展示：变换参数走结构化行，不出现 JSON.stringify 上屏', () => {
+        assert(!/[^/*]\bJSON\.stringify\(/.test(evSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')),
+          '证据抽屉正文不得出现 JSON.stringify（血缘/变换须结构化行展示）');
+      });
+
+      await t('SC2-7 i18n：组件内 _t() 用到的中文 key 均已收录 en.js（未新增缺口）', () => {
+        const en = fs.readFileSync(path.join(R, 'src/renderer/locales/en.js'), 'utf8');
+        const keys = new Set();
+        const re = /_t\(\s*(['"])((?:\\.|(?!\1).)*?)\1/g;
+        let m;
+        while ((m = re.exec(evSrc)) !== null) keys.add(m[2]);
+        assert(keys.size > 10, '应能从源码中提取到若干 _t() key（正则失配则本断言先失败提示）');
+        for (const k of keys) {
+          const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          assert(new RegExp("'" + escaped + "':").test(en), `en.js 缺失 key：${k}`);
+        }
+      });
+
+      // ── 纯函数装配单测（buildEvidenceModel / describeTransformation / flattenParameters）──
+      const evModel = require(evDrawerPath);
+
+      await t('SC2-8 buildEvidenceModel：空 rows → empty=true，各分区均为空容器', () => {
+        const model = evModel.buildEvidenceModel([], null, null);
+        assertEq(model.empty, true, '无血缘行应判空');
+        assertEq(model.roots.length, 0);
+        assertEq(model.transformationSteps.length, 0);
+        assertEq(model.consumers.length, 0);
+      });
+
+      await t('SC2-9 buildEvidenceModel：目标+溯源+前推合并组装，变换步骤带人语 from/to 标签', () => {
+        const target = { id: 'v-target', entityType: 'task_process_metric_value', entityId: 'x1', fieldCode: 'SC2_T', timestamp: '2026-07-25T10:00:00.000Z' };
+        const root = { id: 'v-root', entityType: 'task_process_metric_value', entityId: 'x0', fieldCode: 'SC2_R', timestamp: '2026-07-25T09:00:00.000Z' };
+        const traceBack = {
+          target, ancestors: [root], roots: [root],
+          transformations: [{ id: 'tr-1', inputLineageId: 'v-root', outputLineageId: 'v-target', transformationType: 'unit_convert', formulaId: null, parameters: { from: 'K', to: 'C' }, performedBy: '测试', performedAt: '2026-07-25T09:30:00.000Z' }],
+          depth: 1, truncated: false,
+        };
+        const traceForward = { target, descendants: [], transformations: [], consumers: [
+          { id: 1, lineageId: 'v-target', consumerType: 'task', consumerId: 'task-1', purpose: null, createdAt: '2026-07-25T10:05:00.000Z' },
+          { id: 2, lineageId: 'v-target', consumerType: 'task', consumerId: 'task-1', purpose: null, createdAt: '2026-07-25T10:05:00.000Z' },
+        ], depth: 0, truncated: false };
+
+        const model = evModel.buildEvidenceModel([root, target], traceBack, traceForward);
+        assertEq(model.empty, false);
+        assertEq(model.target.id, 'v-target');
+        assertEq(model.roots.length, 1);
+        assertEq(model.transformationSteps.length, 1, '应装配出 1 条变换步骤');
+        assertEq(model.transformationSteps[0].transformationType, 'unit_convert');
+        assert(model.transformationSteps[0].fromLabel.includes('SC2_R'), 'from 标签应可读出上游字段编码');
+        assert(model.transformationSteps[0].toLabel.includes('SC2_T'), 'to 标签应可读出目标字段编码');
+        assertEq(model.transformationSteps[0].parameterRows.length, 2, '参数应拆成结构化行而非裸 JSON');
+        assertEq(model.consumers.length, 1, '同一消费方重复记录应去重');
+      });
+
+      await t('SC2-10 flattenParameters/describeTransformation 纯函数：拒绝裸 [object Object]', () => {
+        const rows = evModel.flattenParameters({ a: 1, nested: { x: 1, y: 2 } });
+        assertEq(rows.length, 2);
+        const nestedRow = rows.find(r => r.key === 'nested');
+        assert(nestedRow && !/\[object Object\]/.test(nestedRow.value), '嵌套对象须展开为 k=v 文本，不得裸 [object Object]');
+      });
+    }
+  }
+
+  section('SE2 · V6.0 E2 经济量纲门 + 删归零（t×元/t 放行 · 跨量纲阻断 · ECON_CALC_BLOCKED）');
+  {
+    let econE2 = null, iqsE2 = null;
+    try { ({ economicCalcService: econE2 } = require(path.join(R, 'dist/services/economic-calc-service'))); } catch (_) {}
+    try { iqsE2 = require(path.join(R, 'dist/services/industrial-quantity-service')); } catch (_) {}
+
+    const se2Path = path.join(testDir, 'se2_econ_dimension_fixture.db');
+    try { fs.rmSync(se2Path, { force: true }); } catch (_) {}
+    let se2db = null;
+    if (econE2 && iqsE2 && taskRepo) {
+      // economicCalcService 内部走 getDatabase()，必须把全局库切到本段夹具库
+      try { se2db = dbMod.initDatabase(se2Path); }
+      catch (e) { console.log(`${C.yellow}⚠ SE2 建库失败: ${e.message}${C.reset}`); }
+    }
+
+    if (!se2db) { skip('SE2 依赖缺失（dist 未编译 / 建库失败）'); }
+    else {
+      const svcE2 = iqsE2.industrialQuantityService;
+      svcE2.clearCache();
+
+      // ── 字段字典（直写以控制 standard_field_type）──────────────────────────
+      const mkF2 = (code, name, unit, type) => {
+        se2db.prepare(
+          `INSERT OR REPLACE INTO field_dictionary (field_code, field_name, unit, data_type, standard_field_type)
+           VALUES (?, ?, ?, 'number', ?)`
+        ).run(code, name, unit, type);
+      };
+      mkF2('se2_raw_qty',  'SE2原料量',   't',   null);              // 量纲由单位族推断（mass→M1）
+      mkF2('se2_prod_qty', 'SE2产量',     't',   null);
+      mkF2('se2_np_qty',   'SE2无价物料量', 't',  null);
+      mkF2('se2_temp',     'SE2出口温度', '℃',  'temperature');      // TC-SEM-001：℃ × 元/kWh
+      mkF2('se2_vol',      'SE2溶剂体积', 'm³',  'solvent_volume');   // 体积 × 元/t（跨量纲）
+      svcE2.clearCache();
+
+      // ── 账套 / 条目 / 价格 / 绑定 ──────────────────────────────────────────
+      const insItem2 = se2db.prepare('INSERT OR REPLACE INTO econ_items (item_code, item_type, name, default_unit) VALUES (?,?,?,?)');
+      insItem2.run('se2_raw', 'raw', 'SE2原料', 't');
+      insItem2.run('se2_prod', 'product', 'SE2产品', 't');
+      insItem2.run('se2_elec', 'energy', 'SE2电力', 'kWh');
+      insItem2.run('se2_solvent', 'raw', 'SE2溶剂', 't');
+      insItem2.run('se2_noprice', 'raw', 'SE2未配价物料', 't');
+      const bookE2 = se2db.prepare("INSERT INTO econ_price_books (name, currency, is_active) VALUES ('SE2账套','CNY',1)").run().lastInsertRowid;
+      const insPrice2 = se2db.prepare('INSERT OR REPLACE INTO econ_prices (book_id, item_code, unit_price, unit) VALUES (?,?,?,?)');
+      insPrice2.run(bookE2, 'se2_raw', 3000, 't');
+      insPrice2.run(bookE2, 'se2_prod', 8000, 't');
+      insPrice2.run(bookE2, 'se2_elec', 0.6, 'kWh');
+      insPrice2.run(bookE2, 'se2_solvent', 500, 't');
+      // se2_noprice 故意不配价 → 历史「按 0 计」路径
+      const insLink2 = se2db.prepare('INSERT OR REPLACE INTO econ_field_links (field_code, item_code, link_role) VALUES (?,?,?)');
+      insLink2.run('se2_raw_qty', 'se2_raw', 'consume');
+      insLink2.run('se2_prod_qty', 'se2_prod', 'output');
+
+      const mkTask2 = (name) => taskRepo.createTask({
+        task_name: name, task_type: 'current_optimization', task_source: 'manual',
+        confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'E2 量纲门',
+      }).id;
+      const putVal2 = (tid, code, label, v) => se2db.prepare(
+        'INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number) VALUES (?,?,?,?)'
+      ).run(tid, code, label, v);
+
+      const tidOk = mkTask2('SE2合法核算');
+      putVal2(tidOk, 'se2_raw_qty', 'SE2原料量', 2);
+      putVal2(tidOk, 'se2_prod_qty', 'SE2产量', 1.5);
+
+      await t('SE2-1 合法组合放行：t × 元/t → CUR1，数值与量纲都对（mass 族已可解析）', () => {
+        assertEq(svcE2.dimensionOfUnit('t', se2db), 'M1', 't 应解析为质量量纲 M1');
+        assertEq(svcE2.dimensionOfUnit('kg', se2db), 'M1', 'kg 应与 t 同量纲');
+        assertEq(svcE2.dimensionOfUnit('m3', se2db), 'L3', 'm³ 应解析为体积量纲 L3');
+        assertEq(svcE2.dimensionOfUnit('%', se2db), null, '无换算族的纯录入单位应返回 null');
+        const res = econE2.calcForTask(tidOk, Number(bookE2));
+        assertEq(res.raw_cost, 6000, '2t × 3000 元/t = 6000');
+        assertEq(res.product_revenue, 12000, '1.5t × 8000 元/t = 12000');
+        assertEq(res.gross_margin, 6000, '毛利 = 12000 − 6000');
+        assertEq(res.status, 'complete', '合法组合不得被量纲门误伤');
+        assertEq(res.calc_state, 'complete', 'calc_state 应与 status 同为 complete');
+        assertEq((res.blocked_lines || []).length, 0, '合法组合不得产生阻断行');
+        for (const l of res.raw_lines.concat(res.product_lines)) {
+          assert(!l.blocked, `合法行不得带 blocked 标记：${l.field_code}`);
+        }
+      });
+
+      await t('SE2-2 跨量纲组合阻断：体积(m³) × 元/t 不成立 → ECON_CALC_BLOCKED 且原因是人话', () => {
+        insLink2.run('se2_vol', 'se2_solvent', 'consume');
+        const tid = mkTask2('SE2跨量纲');
+        putVal2(tid, 'se2_vol', 'SE2溶剂体积', 10);
+        const res = econE2.calcForTask(tid, Number(bookE2));
+        assertEq(res.calc_state, 'ECON_CALC_BLOCKED', '跨量纲组合必须落显式阻断态');
+        const b = (res.blocked_lines || []).find(x => x.field_code === 'se2_vol');
+        assertNotNull(b, '应有 se2_vol 的阻断行');
+        assertEq(b.status, 'ECON_CALC_BLOCKED', '阻断行 status 恒为 ECON_CALC_BLOCKED');
+        assertEq(b.reason_code, 'DIMENSION_MISMATCH', `量纲门应判 DIMENSION_MISMATCH，实为 ${b.reason_code}`);
+        assertEq(b.qty_dim, 'L3', '数量量纲应为体积 L3');
+        assertEq(b.price_dim, 'M1', '单价分母量纲应为质量 M1');
+        assert(b.product_dim && b.product_dim !== 'CUR1', `乘积量纲不应为货币，实为 ${b.product_dim}`);
+        // 人话中文：原因/建议非空、含中文、不把量纲编码糊到用户脸上
+        assert(/[一-龥]/.test(b.reason) && b.reason.length > 8, '阻断原因必须是中文人话');
+        assert(/[一-龥]/.test(b.suggested_action) && b.suggested_action.length > 8, '必须给出中文修复建议');
+        assert(b.reason.indexOf('CUR1') < 0 && b.reason.indexOf('L3') < 0, '人话原因不得暴露量纲编码');
+        assertEq(b.field_label, 'SE2溶剂体积', '阻断行必须显中文字段名（规则 #14①）');
+        const line = res.raw_lines.find(l => l.field_code === 'se2_vol');
+        assertNotNull(line, '被阻断行仍在分项中（契约冻结），但必须带 blocked 标记');
+        assertEq(line.blocked, true, '被阻断行必须带 blocked=true，禁止把 0 当真实金额');
+        assertEq(line.cost, 0, '被阻断行不得贡献金额');
+      });
+
+      await t('SE2-3 TC-SEM-001：温度(℃) × 元/kWh 阻断，不得按 0 元继续', () => {
+        insLink2.run('se2_temp', 'se2_elec', 'consume');
+        const tid = mkTask2('SE2温度计价');
+        putVal2(tid, 'se2_temp', 'SE2出口温度', 430);
+        const res = econE2.calcForTask(tid, Number(bookE2));
+        assertEq(res.calc_state, 'ECON_CALC_BLOCKED', '温度直接计价必须阻断');
+        const b = (res.blocked_lines || []).find(x => x.field_code === 'se2_temp');
+        assertNotNull(b, '应有温度字段的阻断行');
+        assertEq(b.reason_code, 'NON_QUANTITY_FIELD', '温度指标不是数量字段');
+        assert(b.reason.indexOf('温度指标') >= 0, `原因应点明它是温度指标，实为 ${b.reason}`);
+        assert(/[一-龥]/.test(b.suggested_action), '必须给出中文修复建议');
+        const line = res.energy_lines.find(l => l.field_code === 'se2_temp');
+        assertNotNull(line, '温度行仍在分项中但必须标 blocked');
+        assertEq(line.blocked, true, '温度行必须带 blocked 标记');
+        assertEq(line.cost, 0, '温度行金额不成立');
+      });
+
+      await t('SE2-4 原「缺价按 0 计」路径 → 现产出 ECON_CALC_BLOCKED + 缺失字段/修复建议清单', () => {
+        insLink2.run('se2_np_qty', 'se2_noprice', 'consume');
+        const tid = mkTask2('SE2缺价');
+        putVal2(tid, 'se2_raw_qty', 'SE2原料量', 2);
+        putVal2(tid, 'se2_np_qty', 'SE2无价物料量', 3);
+        const res = econE2.calcForTask(tid, Number(bookE2));
+        assertEq(res.calc_state, 'ECON_CALC_BLOCKED', '缺价不再静默按 0，必须显式阻断');
+        const b = (res.blocked_lines || []).find(x => x.field_code === 'se2_np_qty');
+        assertNotNull(b, '缺价行必须出现在阻断清单里');
+        assertEq(b.reason_code, 'MISSING_PRICE', `缺价应判 MISSING_PRICE，实为 ${b.reason_code}`);
+        assert(b.reason.indexOf('SE2未配价物料') >= 0, '原因须点名是哪个条目缺价');
+        assert(b.suggested_action.indexOf('价格') >= 0, '修复建议须指向补价格');
+        assertEq(b.qty, 3, '阻断行须带上算不出来的那个数量');
+        assertEq(res.raw_cost, 6000, '其余合法行不受影响（缺价行贡献 0 而非臆造）');
+        const line = res.raw_lines.find(l => l.field_code === 'se2_np_qty');
+        assertEq(line.blocked, true, '缺价行必须带 blocked 标记');
+        assertEq(line.blocked_reason_code, 'MISSING_PRICE', '行上应带阻断分类码');
+      });
+
+      await t('SE2-5 收紧不放宽：阻断只降级不升级，正式快照门未被放宽', () => {
+        // ① 有阻断 ⇒ status 必为 draft_incomplete（绝不可能是 complete）
+        const tidBad = mkTask2('SE2收紧证明');
+        putVal2(tidBad, 'se2_vol', 'SE2溶剂体积', 10);
+        const bad = econE2.calcForTask(tidBad, Number(bookE2));
+        assertEq(bad.calc_state, 'ECON_CALC_BLOCKED', '前置：该任务应被阻断');
+        assertEq(bad.status, 'draft_incomplete', '阻断结果的 status 必须是 draft_incomplete');
+        assert(bad.missing_inputs.length > 0, '阻断必须同步登记 missing_inputs（status 由此降级）');
+        // ② 正式快照门仍然拦截（阻断态不得签封）
+        let snapErr = null;
+        try { econE2.snapshot(tidBad, Number(bookE2)); } catch (e) { snapErr = e; }
+        assertNotNull(snapErr, '阻断态不得生成正式毛利快照');
+        // ③ 原来能出正式结果的用例，不因 E2 变成阻断（complete 不减不增）
+        const ok = econE2.calcForTask(tidOk, Number(bookE2));
+        assertEq(ok.status, 'complete', 'E2 不得把原本 complete 的核算打成草稿');
+        const snap = econE2.snapshot(tidOk, Number(bookE2));
+        assertNotNull(snap && snap.sha256, '合法核算仍可签封正式快照');
+        // ④ What-if 与正式路径同一把尺：覆盖温度字段同样阻断，且 status 语义不变
+        const wi = econE2.calcWithOverrides(tidOk, { se2_temp: 430 }, Number(bookE2));
+        assertEq(wi.calc_state, 'ECON_CALC_BLOCKED', 'What-if 不得比正式路径宽松');
+        assertEq(wi.status, 'draft_incomplete', 'What-if 的 status 语义保持二态不变');
+      });
+
+      await t('SE2-6 clearCache 钩子在位：字段字典写路径失效量纲缓存', () => {
+        const gsrc = fs.readFileSync(path.join(R, 'src/main/ipc/graph.ts'), 'utf8');
+        assert(/industrialQuantityService/.test(gsrc), 'graph.ts 必须引入 E1 量纲服务');
+        const upsertSeg = gsrc.slice(gsrc.indexOf("ipcMain.handle('dict:upsertField'"), gsrc.indexOf("ipcMain.handle('dict:getField'"));
+        assert(upsertSeg.length > 0 && /industrialQuantityService\.clearCache\(\)/.test(upsertSeg),
+          'dict:upsertField 写成功后必须调用 industrialQuantityService.clearCache()');
+        const delSeg = gsrc.slice(gsrc.indexOf("ipcMain.handle('dict:deleteField'"));
+        assert(/industrialQuantityService\.clearCache\(\)/.test(delSeg.slice(0, 800)),
+          'dict:deleteField 同样须失效量纲缓存');
+        // 运行期：改单位后 clearCache 必须让新量纲生效（否则量纲门读到陈旧缓存）
+        se2db.prepare("UPDATE field_dictionary SET unit='m³', standard_field_type='solvent_volume' WHERE field_code='se2_raw_qty'").run();
+        svcE2.clearCache();
+        assertEq(svcE2.dimensionOfField('se2_raw_qty', se2db), 'L3', 'clearCache 后应读到改后的量纲');
+        se2db.prepare("UPDATE field_dictionary SET unit='t', standard_field_type=NULL WHERE field_code='se2_raw_qty'").run();
+        svcE2.clearCache();
+        assertEq(svcE2.dimensionOfField('se2_raw_qty', se2db), null, '还原后应回到未登记标准类型');
+      });
+
+      await t('SE2-7 量纲门只消费 E1 内核（不另造量纲代数/单位族表）', () => {
+        const esrc = fs.readFileSync(path.join(R, 'src/services/economic-calc-service.ts'), 'utf8');
+        assert(/from '\.\/industrial-quantity'/.test(esrc), '必须复用 E1 纯函数区（mul/div/assertDim）');
+        assert(/from '\.\/industrial-quantity-service'/.test(esrc), '必须复用 E1 服务层（dimensionOfField/dimensionOfUnit）');
+        assert(/assertDim\(/.test(esrc) && /qMul\(/.test(esrc), '量纲门必须经 mul + assertDim 判定，而非字符串比对');
+        assert(!/dimensionKey\s*\(/.test(esrc), '不得在经济服务内自造量纲指数代数');
+        assert(!/CREATE TABLE/i.test(esrc), '不得为经济量纲另建平行表');
+        // 规则 #15：经济能力只到边际/最小科目，绝不做企业成本会计
+        assert(!/(摊销|折旧|库存计价|财务对账|多币种账务)/.test(esrc), '不得引入企业成本会计概念（规则 #15）');
+      });
+
+      try { se2db.close(); } catch (_) {}
+    }
+  }
+
+  section('SG5C · V6.0 G5c 三层披露组件（L1结论/L2六格证据卡/L3抽屉，规则#16 + 决策中心样板接入）');
+  {
+    const ttdPath = path.join(R, 'src/renderer/pages/three-tier-disclosure.js');
+    const ttdExists = fs.existsSync(ttdPath);
+    if (!ttdExists) {
+      for (let _i = 0; _i < 13; _i++) skip('SG5C 依赖缺失（three-tier-disclosure.js 不存在）');
+    } else {
+      const ttdSrc = fs.readFileSync(ttdPath, 'utf8');
+      const ttdModel = require(ttdPath);
+
+      await t('SG5C-1 组件文件挂载可复用 API：window.ThreeTierDisclosure.{buildDisclosureModel,render,CELL_KEYS,CELL_LABELS}', () => {
+        assert(/window\.ThreeTierDisclosure\s*=\s*\{/.test(ttdSrc), '应挂载 window.ThreeTierDisclosure');
+        assert(/buildDisclosureModel:\s*Model\.buildDisclosureModel/.test(ttdSrc), '应暴露 buildDisclosureModel()');
+        assert(/render:\s*render/.test(ttdSrc), '应暴露 render()');
+        assert(/CELL_KEYS:\s*Model\.CELL_KEYS/.test(ttdSrc), '应暴露 CELL_KEYS');
+      });
+
+      await t('SG5C-2 UMD 双端导出：Node 可 require 到纯装配函数模块', () => {
+        assert(typeof ttdModel.buildDisclosureModel === 'function', 'require 应得到 buildDisclosureModel 纯函数');
+        assert(typeof ttdModel.buildCell === 'function', 'require 应得到 buildCell 纯函数');
+        assert(Array.isArray(ttdModel.CELL_KEYS), 'require 应得到 CELL_KEYS 数组');
+      });
+
+      await t('SG5C-3 六格恒为六且语义键固定（规则 #16 钦定：数据等级/模型资格/OOD/规则/区间/风险）', () => {
+        assertEq(ttdModel.CELL_KEYS.length, 6, '六格数量不得改动');
+        assertEq(
+          ttdModel.CELL_KEYS.join(','),
+          'dataGrade,modelQualification,ood,rules,interval,risk',
+          '六格语义键与顺序不得改动'
+        );
+        const model = ttdModel.buildDisclosureModel({ modelQualification: '高', risk: '存在超压风险' });
+        assertEq(model.cells.length, 6, 'buildDisclosureModel 无论输入残缺与否，恒返回六格');
+        assertEq(model.cells.map((c) => c.key).join(','), ttdModel.CELL_KEYS.join(','), '返回格顺序须与 CELL_KEYS 一致');
+      });
+
+      await t('SG5C-4 缺数据显式"未知"不留空：全空输入 → 六格 tone 均为 unknown、value 为 null（渲染层再画"未知"文案）', () => {
+        const model = ttdModel.buildDisclosureModel({});
+        assert(model.cells.every((c) => c.tone === 'unknown' && c.value === null), '无输入时六格应全部标 unknown，且不得预填假值');
+        assertEq(model.conclusion, null, '无 conclusion 输入时应为 null（渲染层回退提示语，不留空白）');
+        // 渲染层必须显式处理 value==null 的情况，画出"未知"占位（静态断言，防止漏渲染留空白格）
+        assert(/_t\(['"]未知['"]\)/.test(ttdSrc), '渲染层必须对缺失格显式画出"未知"文案');
+        assert(/_t\(['"]不适用['"]\)/.test(ttdSrc), '渲染层必须支持"不适用"文案（notApplicable 分支）');
+      });
+
+      await t('SG5C-5 buildDisclosureModel 装配语义：字符串/数字简写、notApplicable、非法 tone 回退', () => {
+        const m1 = ttdModel.buildDisclosureModel({ dataGrade: 'A' });
+        assertEq(m1.cells[0].value, 'A');
+        assertEq(m1.cells[0].tone, 'muted', '字符串简写默认 tone=muted');
+
+        const m2 = ttdModel.buildDisclosureModel({ ood: { notApplicable: true } });
+        assert(m2.cells[2].notApplicable === true && m2.cells[2].value === null, 'notApplicable 格 value 应为 null（渲染层画"不适用"）');
+
+        const m3 = ttdModel.buildDisclosureModel({ rules: { value: '硬违规', tone: 'not-a-real-tone' } });
+        assertEq(m3.cells[3].tone, 'muted', '非法 tone 应静默回退 muted（有值时），不得抛异常或误判 unknown');
+
+        const m4 = ttdModel.buildDisclosureModel({ evidence: { entityType: 'task_field', entityId: 't1::fc1', fieldCode: 'fc1' } });
+        assert(m4.evidence && m4.evidence.entityType === 'task_field' && m4.evidence.entityId === 't1::fc1', 'evidence 三要素齐全时应生成可点击锚点');
+
+        const m5 = ttdModel.buildDisclosureModel({ evidence: { entityType: 'task_field' } });
+        assertEq(m5.evidence, null, 'entityId 缺失时不得伪造证据锚点');
+      });
+
+      await t('SG5C-6 L3 一律走 EvidenceDrawer，不自建抽屉（静态断言）', () => {
+        // 断言只针对可执行代码：先剥注释（组件文件头注释会正当地提到 EvidenceDrawer.open 作为设计说明）
+        const ttdCode = ttdSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+        assert(/gwAction\('evidence\.open'/.test(ttdCode), 'L3 触发点应复用 evidence.open 委托动作');
+        assert(!/window\.gwDrawer\(/.test(ttdCode), '不得在本组件内自建抽屉（gwDrawer 调用应留在 evidence-drawer.js）');
+        assert(!/EvidenceDrawer\.open\(/.test(ttdCode), '不得直接调用 EvidenceDrawer.open（应走 gwAction 委托，避免绕过用户点击）');
+      });
+
+      await t('SG5C-7 默认展示 L1+L2，L3 只是一次点击可达的入口（不自动展开/不自动调用）', () => {
+        assert(/render\(model, opts\)/.test(ttdSrc) || /function render\(/.test(ttdSrc), '应存在 render() 装配函数');
+        assert(!/setTimeout\(/.test(ttdSrc) && !/DOMContentLoaded/.test(ttdSrc), 'render 不得含自动触发逻辑');
+        assert(/证据链暂未接入/.test(ttdSrc), '无证据锚点时应显式说明而非假装可点击');
+      });
+
+      await t('SG5C-8 CSP 红线：组件文件无内联事件处理器', () => {
+        assert(!/\bon(click|change|input)\s*=/.test(ttdSrc), '不得出现内联事件处理器属性');
+      });
+
+      await t('SG5C-9 index.html 已挂载脚本，且先于决策中心加载，晚于证据抽屉加载', () => {
+        const idx = fs.readFileSync(path.join(R, 'src/renderer/index.html'), 'utf8');
+        const evIdx = idx.indexOf('pages/evidence-drawer.js');
+        const ttdIdx = idx.indexOf('pages/three-tier-disclosure.js');
+        const decIdx = idx.indexOf('pages/page-decision-center.js');
+        assert(ttdIdx >= 0, 'index.html 应引入 three-tier-disclosure.js');
+        assert(evIdx >= 0 && evIdx < ttdIdx, 'three-tier-disclosure.js 必须晚于 evidence-drawer.js 加载');
+        assert(ttdIdx < decIdx, 'three-tier-disclosure.js 必须先于 page-decision-center.js 加载');
+      });
+
+      await t('SG5C-10 决策中心接入点存在：建议卡内嵌三层披露样板', () => {
+        const dec = fs.readFileSync(path.join(R, 'src/renderer/pages/page-decision-center.js'), 'utf8');
+        assert(/window\.ThreeTierDisclosure/.test(dec), '决策中心应引用 window.ThreeTierDisclosure');
+        assert(/ThreeTierDisclosure\.buildDisclosureModel\(/.test(dec), '决策中心应调用 buildDisclosureModel 装配六格');
+        assert(/ThreeTierDisclosure\.render\(/.test(dec), '决策中心应调用 render() 生成披露卡');
+        const usageIdx = dec.indexOf('_disclosureBlock +');
+        assert(usageIdx > 0, '披露块应在建议卡模板拼接中被实际引用（而非只声明未使用）');
+        // 意图：披露块必须落在建议卡头部之后的同一段模板拼接里（默认可见，非藏在抽屉里）。
+        // 用「最近一个卡头」定位而非固定字符窗口，避免模板行数变化导致假失败。
+        const headerIdx = dec.lastIndexOf('five-part-header', usageIdx);
+        assert(headerIdx > 0 && usageIdx - headerIdx < 2000, '披露块应插入建议卡头部之后（默认可见，非藏在抽屉里）');
+        assert(!/gwDrawer\([^)]*_disclosureBlock/.test(dec), '披露块不得只在抽屉内渲染');
+      });
+
+      await t('SG5C-11 i18n：组件内 _t() 用到的中文 key 均已收录 en.js（未新增缺口）', () => {
+        const en = fs.readFileSync(path.join(R, 'src/renderer/locales/en.js'), 'utf8');
+        const keys = new Set();
+        const re = /_t\(\s*(['"])((?:\\.|(?!\1).)*?)\1/g;
+        let m;
+        while ((m = re.exec(ttdSrc)) !== null) keys.add(m[2]);
+        assert(keys.size > 5, '应能从源码中提取到若干 _t() key（正则失配则本断言先失败提示）');
+        for (const k of keys) {
+          const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          assert(new RegExp("'" + escaped + "':").test(en), `en.js 缺失 key：${k}`);
+        }
+      });
+
+      await t('SG5C-12 决策中心新增的 G5c 中文 key 也均已收录 en.js', () => {
+        const dec = fs.readFileSync(path.join(R, 'src/renderer/pages/page-decision-center.js'), 'utf8');
+        const en = fs.readFileSync(path.join(R, 'src/renderer/locales/en.js'), 'utf8');
+        const seg = dec.slice(dec.indexOf('V6.0 G5c'), dec.indexOf('G9 知识引用脚注'));
+        const keys = new Set();
+        const re = /\bt\(\s*(['"])((?:\\.|(?!\1).)*?)\1\s*\)/g;
+        let m;
+        while ((m = re.exec(seg)) !== null) keys.add(m[2]);
+        assert(keys.size > 0, '应能从 G5c 接入片段提取到若干 t() key（正则失配则本断言先失败提示）');
+        for (const k of keys) {
+          const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          assert(new RegExp("['\"]" + escaped + "['\"]:").test(en), `en.js 缺失 key：${k}`);
+        }
+      });
+
+      await t('SG5C-13 禁止裸 JSON 展示：装配/渲染均不出现 JSON.stringify 上屏', () => {
+        assert(!/[^/*]\bJSON\.stringify\(/.test(ttdSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')),
+          '三层披露组件正文不得出现 JSON.stringify（六格须结构化展示）');
+      });
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

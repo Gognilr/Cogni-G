@@ -127,6 +127,21 @@ export class IndustrialQuantityService {
     return this.dimensionOfStandardType(dict.standard_field_type, db);
   }
 
+  /**
+   * 单位 → DimensionKey：`unit_conversions.dimension`（族名，如 mass/flow/temperature）
+   * → `field_type_dimensions`（族名即 standard_field_type）。**零平行表**，两张既有表串起来。
+   *
+   * null = 该单位无换算行（%/ppm/pH 等纯录入单位）或族名未登记量纲——E2 经济门据此判定
+   * 「跨单位计价无法证明量纲齐性」。
+   */
+  dimensionOfUnit(unitCode: string | null | undefined, db?: DB): DimensionKey | null {
+    const code = normalizeUnitCode(unitCode);
+    if (!code) return null;
+    const conv = this.getConvRow(code, db);
+    if (!conv || !conv.dimension) return null;
+    return this.dimensionOfStandardType(conv.dimension, db);
+  }
+
   /** 该量纲是否已在 field_type_dimensions 登记（mul/div 派生量纲落库前的核验）。 */
   isRegisteredDim(dim: string, db?: DB): boolean {
     if (dim === DIM_DIMLESS || dim === DIM_CURRENCY) return true;

@@ -204,9 +204,14 @@ function _econLineRows(lines, currency, includeEnergyMeta) {
     return '<tr><td colspan="' + (includeEnergyMeta ? 8 : 6) + '" class="gw-table-empty">' + escapeHtml(t('暂无可核算分项')) + '</td></tr>';
   }
   return lines.map(function (line) {
+    // C2：来源徽标——经济页只有 task_id+field_code（拿不到逐值行 id），用复合键 task_field
+    // 约定查血缘（见 evidence-drawer.js 文件头说明）；无匹配记录时抽屉走空态，不阻断展示。
+    var _evidenceBadge = (window.EvidenceDrawer && line.field_code && _econTaskId)
+      ? window.EvidenceDrawer.renderBadge({ entityType: 'task_field', entityId: _econTaskId + '::' + line.field_code, fieldCode: line.field_code })
+      : '';
     return '<tr>' +
       '<td>' + escapeHtml(line.name || line.item_code || '—') + '</td>' +
-      '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '—') + '</td>' +
+      '<td class="mono-num text-xs">' + escapeHtml(line.field_code || '—') + ' ' + _evidenceBadge + '</td>' +
       (includeEnergyMeta ? '<td>' + escapeHtml(line.area_code || '—') + '</td><td>' + escapeHtml(line.node_code || '—') + '</td>' : '') +
       '<td class="mono-num" style="text-align:right">' + _econQty(line.qty) + '</td>' +
       '<td>' + escapeHtml(line.unit || '—') + '</td>' +

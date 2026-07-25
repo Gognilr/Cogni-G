@@ -151,8 +151,14 @@ function renderDecisionRuleCheckSection(ruleResult1, ruleResult2) {
       violations.forEach(function(v) {
         var vColor = v.violation_level === 'HARD_VIOLATION' ? 'var(--danger)' : 'var(--warning)';
         var vLabel = v.violation_level === 'HARD_VIOLATION' ? t('硬违规') : t('软警告');
+        // C2：来源徽标——决策页只有 task_id+field_code（拿不到逐值行 id），用复合键 task_field
+        // 约定查血缘（见 evidence-drawer.js 文件头说明）；无匹配记录时抽屉走空态，不阻断展示。
+        var _taskIdForEvidence = window._currentDecisionTaskId;
+        var _evidenceBadge = (window.EvidenceDrawer && v.field_code && _taskIdForEvidence)
+          ? window.EvidenceDrawer.renderBadge({ entityType: 'task_field', entityId: _taskIdForEvidence + '::' + v.field_code, fieldCode: v.field_code })
+          : '';
         out += '<tr style="border-bottom:1px solid var(--border)">' +
-          '<td style="padding:3px 8px">' + (v.field_code ? fieldLabel(v.field_code) : '-') + '</td>' +
+          '<td style="padding:3px 8px">' + (v.field_code ? fieldLabel(v.field_code) : '-') + ' ' + _evidenceBadge + '</td>' +
           '<td style="padding:3px 8px"><span style="color:' + vColor + ';font-weight:600">' + vLabel + '</span></td>' +
           '<td style="padding:3px 8px">' + escapeHtml(v.rule_description || '-') + '</td>' +
           '<td style="padding:3px 8px">' + (v.actual_value !== undefined && v.actual_value !== null ? escapeHtml(String(v.actual_value)) : '-') + '</td>' +
@@ -721,6 +727,45 @@ window.viewDecisionDetail = async function(taskId) {
           '</div>';
         }
         var _econImpactRow = _renderRecommendationEconImpact(_econImpactMap[r.id]);
+        // V6.0 G5c：三层披露组件样板接入（规则 #16）——L1 一句话结论 + L2 六格证据卡，L3 复用 EvidenceDrawer。
+        // 六格数据来源：数据等级=暂无逐建议数据等级字段，显式留"未知"（缺项声明不阻断，永久规则 #15②）；
+        // 模型资格=聚合置信度分级；OOD=本次 ML 预测的分布内/边界/外（任务级信号，逐条复用）；
+        // 规则=物理约束/自检两道检验结果；区间=建议范围；风险=risk_notes 或高优先级提示。
+        var _disclosureBlock = '';
+        if (window.ThreeTierDisclosure) {
+          var _ttdOodStatus = (typeof _mlPredData !== 'undefined' && _mlPredData) ? _mlPredData.ood_status : null;
+          var _ttdOodMap = {
+            in_dist: { value: t('域内'), tone: 'success' },
+            near_boundary: { value: t('边界区域'), tone: 'warning' },
+            out_of_dist: { value: t('域外'), tone: 'danger' },
+          };
+          var _ttdRules;
+          if (_p1Blocked) _ttdRules = { value: t('硬违规'), tone: 'danger', detail: r.block_reason || '' };
+          else if (r.self_check_flag === 1 || r.self_check_flag === '1') _ttdRules = { value: t('自检警告'), tone: 'warning', detail: r.self_check_violation || '' };
+          else if (_p4Passed) _ttdRules = { value: t('已通过'), tone: 'success' };
+          else _ttdRules = null;
+          var _ttdInterval = (r.suggested_range_min !== null || r.suggested_range_max !== null)
+            ? { value: (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + (r.unit || ''), tone: 'muted' }
+            : null;
+          var _ttdRisk = r.risk_notes
+            ? { value: r.risk_notes, tone: 'warning' }
+            : (r.priority_level === 'high' ? { value: t('高优先级'), tone: 'warning' } : null);
+          var _ttdModelQual = (_aggConf !== null)
+            ? { value: confLabel, tone: confPct >= 70 ? 'success' : (confPct >= 40 ? 'warning' : 'danger'), detail: _confTooltip }
+            : null;
+          var _ttdDirPlain = _dirMap[String(r.action_direction || '').toLowerCase()] || (r.action_direction || '-');
+          var _ttdModel = window.ThreeTierDisclosure.buildDisclosureModel({
+            conclusion: (r.action_target_name || r.recommendation_code || '') + ' ' + _ttdDirPlain + (_ttdInterval ? ' ' + _ttdInterval.value : ''),
+            dataGrade: null,
+            modelQualification: _ttdModelQual,
+            ood: _ttdOodStatus && _ttdOodMap[_ttdOodStatus] ? _ttdOodMap[_ttdOodStatus] : null,
+            rules: _ttdRules,
+            interval: _ttdInterval,
+            risk: _ttdRisk,
+            evidence: r.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + r.action_target_code, fieldCode: r.action_target_code } : null,
+          });
+          _disclosureBlock = window.ThreeTierDisclosure.render(_ttdModel);
+        }
         // G9 知识引用脚注
         var _citationsBlock = '';
         var _cits = null;
@@ -745,6 +790,7 @@ window.viewDecisionDetail = async function(taskId) {
             '<span>' + escapeHtml(r.action_target_name || r.recommendation_code) + '</span>' +
             '<span class="gw-tag ' + (r.priority_level === 'high' ? 'tag-danger' : r.priority_level === 'low' ? 'tag-success' : 'tag-warning') + '"><span class="dot"></span>' + (r.priority_level === 'high' ? t('高优先') : (r.priority_level === 'low' ? t('低优先') : t('中优先'))) + '</span>' +
           '</div>' +
+          _disclosureBlock +
           confBar +
           _selfCheckWarn +
           _evidenceRow +

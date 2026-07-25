@@ -241,6 +241,10 @@ export function seedFieldTypeDimensions(database: Database.Database): void {
       ['viscosity',          1, -1, -1, 0, 0],   // 动力粘度 M L⁻¹ T⁻¹
       ['reaction_time',      0,  0,  1, 0, 0],   // T
       ['catalyst_amount',    1,  0,  0, 0, 0],   // 质量 M
+      // E2（2026-07-25）：`unit_conversions.dimension` 的族名恒等于此表的 standard_field_type
+      // （pressure/flow/length/volume/temperature 早已齐备），唯独质量族名 'mass' 缺登记，
+      // 导致 kg/t 这类最常见计价单位解析不出量纲、经济量纲门无法证明 `t × 元/t → CUR1`。
+      ['mass',               1,  0,  0, 0, 0],   // 质量族 M（unit_conversions.dimension='mass'）
       ['solvent_volume',     0,  3,  0, 0, 0],   // 体积 L³
       ['energy_consumption', 1,  2, -2, 0, 0],   // 能量 M L² T⁻²
       // U1b（2026-07-11）：补齐 scaleup 规模基准键经 inferStandardTypeFromBasisKey 推断的

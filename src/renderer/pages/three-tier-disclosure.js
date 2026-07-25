@@ -1,0 +1,183 @@
+/**
+ * V6.0 Wave 1 · G5c「三层披露组件」（规则 #16 三层披露公约的通用实现，复用 C2 证据抽屉做 L3 载体）。
+ *
+ * 规则 #16 原文：系统内任何"结论"类展示只有三层——
+ *   L1 一句话结论；L2 六格证据卡（数据等级/模型资格/OOD/规则/区间/风险）；L3 技术全文（右侧抽屉，一次点击可达，绝不主动打扰）。
+ *   默认展示 L1+L2。禁止把 L3 细节糊在首屏，也禁止只给 L1 无证据锚点。
+ *
+ * 六格是规则钦定，格数与语义键（CELL_KEYS）不得改动、不得增减。
+ *
+ * 两段职责严格分离（同 evidence-drawer.js 的 UMD 手法，供 Node 回归直接 require 纯装配函数做单测）：
+ *   · buildDisclosureModel(input) —— 纯函数：把调用方给的散装字段（可能残缺）装配成恒为六格的
+ *     结构化模型；缺失的格显式标 tone='unknown'（渲染层再显式画"未知"，不留空白，不假装绿色）。
+ *   · render(model, opts)         —— DOM 渲染：L1 结论行 + L2 六格卡，L3 只出一个"查看技术全文"
+ *     触发点，点击后直接调用 window.EvidenceDrawer.open(...)（同一个 gwAction('evidence.open', ...)
+ *     委托，不另起炉灶自建抽屉）。没有证据锚点（model.evidence 为 null）时禁用触发点并显式说明，
+ *     而不是假装可点击——但 L2 六格本身已经是证据锚点，不因 L3 缺失而违反规则 #16。
+ *
+ * 挂载 API（渲染层全局，浏览器环境）：
+ *   window.ThreeTierDisclosure.buildDisclosureModel(input) → { conclusion, cells[6], evidence|null }
+ *   window.ThreeTierDisclosure.render(model, opts?) → string（HTML，插入既有 gw-card/data-panel 容器即可）
+ *   window.ThreeTierDisclosure.CELL_KEYS   —— 固定六键数组（顺序即渲染顺序）
+ *   window.ThreeTierDisclosure.CELL_LABELS —— 六键 → 中文标签
+ *
+ * 接入点（首个样板，见 docs/V6.0/list.md G5c 行）：
+ *   · src/renderer/pages/page-decision-center.js —— 建议卡内嵌一份三层披露摘要
+ *     （L1=一句话建议结论，L2 六格=模型资格/OOD/规则/区间/风险 由建议自身字段映射，数据等级暂缺显式标"未知"；
+ *      L3 复用既有 'task_field' 复合键约定 entityId=`${taskId}::${field_code}`）。
+ *
+ * input 六格字段（每格可选，缺省则记 unknown）：
+ *   { value: string|number, tone?: 'success'|'warning'|'danger'|'muted'|'unknown', detail?: string, notApplicable?: boolean }
+ *   或直接传字符串/数字（等价于 { value: x, tone: 'muted' }）。
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.ThreeTierDisclosureModel = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+
+  // 规则 #16 钦定六格，顺序即展示顺序。不得增删改键名。
+  var CELL_KEYS = ['dataGrade', 'modelQualification', 'ood', 'rules', 'interval', 'risk'];
+  var CELL_LABELS = {
+    dataGrade: '数据等级',
+    modelQualification: '模型资格',
+    ood: 'OOD',
+    rules: '规则',
+    interval: '区间',
+    risk: '风险',
+  };
+
+  var VALID_TONES = { success: 1, warning: 1, danger: 1, muted: 1, unknown: 1 };
+
+  /** 单格装配：raw 可以是 null/字符串/数字/{value,tone,detail,notApplicable}。恒返回结构化格，缺项 tone='unknown'。 */
+  function buildCell(key, raw) {
+    if (raw == null) {
+      return { key: key, value: null, tone: 'unknown', notApplicable: false, detail: null };
+    }
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      var sVal = String(raw);
+      return { key: key, value: sVal === '' ? null : sVal, tone: sVal === '' ? 'unknown' : 'muted', notApplicable: false, detail: null };
+    }
+    var notApplicable = !!raw.notApplicable;
+    var hasValue = !notApplicable && raw.value != null && raw.value !== '';
+    var tone = notApplicable ? 'muted' : (VALID_TONES[raw.tone] ? raw.tone : (hasValue ? 'muted' : 'unknown'));
+    return {
+      key: key,
+      value: notApplicable ? null : (hasValue ? String(raw.value) : null),
+      tone: tone,
+      notApplicable: notApplicable,
+      detail: raw.detail != null && raw.detail !== '' ? String(raw.detail) : null,
+    };
+  }
+
+  /**
+   * 纯函数：把调用方散装字段装配成三层披露模型。
+   * @param {Object} input { conclusion?, dataGrade?, modelQualification?, ood?, rules?, interval?, risk?, evidence? }
+   *   evidence?: { entityType, entityId, fieldCode?, fieldName? } —— 与 EvidenceDrawer 接入点约定一致；
+   *   给了 entityType+entityId 才会生成可点击的 L3 入口，否则该格仍在但 L3 触发点禁用并显式说明。
+   * @returns {{conclusion: string|null, cells: Array, evidence: Object|null}}
+   */
+  function buildDisclosureModel(input) {
+    input = input || {};
+    var cells = CELL_KEYS.map(function (key) { return buildCell(key, input[key]); });
+    var conclusion = (input.conclusion != null && String(input.conclusion) !== '') ? String(input.conclusion) : null;
+    var evidence = (input.evidence && input.evidence.entityType && input.evidence.entityId != null && String(input.evidence.entityId) !== '')
+      ? {
+          entityType: String(input.evidence.entityType),
+          entityId: String(input.evidence.entityId),
+          fieldCode: input.evidence.fieldCode ? String(input.evidence.fieldCode) : null,
+          fieldName: input.evidence.fieldName ? String(input.evidence.fieldName) : null,
+        }
+      : null;
+    return { conclusion: conclusion, cells: cells, evidence: evidence };
+  }
+
+  return {
+    CELL_KEYS: CELL_KEYS,
+    CELL_LABELS: CELL_LABELS,
+    buildCell: buildCell,
+    buildDisclosureModel: buildDisclosureModel,
+  };
+});
+
+// ── DOM 渲染层：仅在浏览器环境挂载（Node 回归只 require 上面的纯函数模块）──────
+(function () {
+  if (typeof window === 'undefined') return;
+
+  var Model = window.ThreeTierDisclosureModel;
+
+  function _t(key, params) { return (typeof window.t === 'function') ? window.t(key, params) : key; }
+  function _esc(s) { return (typeof window.escapeHtml === 'function') ? window.escapeHtml(String(s == null ? '' : s)) : String(s == null ? '' : s); }
+  function _icon(n, o) { return (typeof window.icon === 'function') ? window.icon(n, o) : ''; }
+
+  function _toneColor(tone) {
+    switch (tone) {
+      case 'success': return 'var(--success)';
+      case 'warning': return 'var(--warning)';
+      case 'danger': return 'var(--danger)';
+      case 'unknown': return 'var(--text-muted)';
+      default: return 'var(--text-secondary)';
+    }
+  }
+
+  /** 单格 → HTML（缺数据显式画"未知"/"不适用"，绝不留空白格） */
+  function _renderCell(cell) {
+    var label = Model.CELL_LABELS[cell.key] || cell.key;
+    var displayText = cell.notApplicable ? _t('不适用') : (cell.value != null ? cell.value : _t('未知'));
+    var color = _toneColor(cell.tone);
+    var titleAttr = cell.detail ? ' title="' + _esc(cell.detail) + '"' : '';
+    return '<div class="data-panel" style="padding:7px 9px;display:flex;flex-direction:column;gap:2px;min-width:0"' + titleAttr + '>' +
+      '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(label) + '</span>' +
+      '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:' + color + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + _esc(displayText) + '</span>' +
+    '</div>';
+  }
+
+  /**
+   * 渲染三层披露组件：L1 一句话结论 + L2 六格证据卡（默认展示），L3 只出一个一次点击可达的触发点
+   * （复用 EvidenceDrawer.open，不自建抽屉）。绝不在首屏自动展开 L3。
+   * @param {Object} model  buildDisclosureModel(...) 的返回
+   * @param {Object} [opts] { compact?: boolean }
+   * @returns {string} HTML
+   */
+  function render(model, opts) {
+    model = model || { conclusion: null, cells: [], evidence: null };
+    opts = opts || {};
+    var l1 = '<div style="display:flex;align-items:center;gap:6px;padding:6px 2px">' +
+      _icon('flag', { size: 13 }) +
+      '<span style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' +
+        _esc(model.conclusion || _t('暂无结论（等待模型/规则产出）')) +
+      '</span>' +
+    '</div>';
+
+    var l2 = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:5px">' +
+      (model.cells || []).map(_renderCell).join('') +
+    '</div>';
+
+    var l3;
+    if (model.evidence) {
+      l3 = '<div style="margin-top:5px;text-align:right">' +
+        '<span class="gw-badge" ' +
+          gwAction('evidence.open', model.evidence.entityType, model.evidence.entityId, model.evidence.fieldCode || '', model.evidence.fieldName || '') +
+          ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看技术全文与证据链')) + '">' +
+          _icon('file-text', { size: 10 }) + _esc(_t('查看技术全文')) +
+        '</span>' +
+      '</div>';
+    } else {
+      l3 = '<div style="margin-top:5px;text-align:right">' +
+        '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);opacity:.6">' + _esc(_t('证据链暂未接入')) + '</span>' +
+      '</div>';
+    }
+
+    return '<div class="gw-three-tier-disclosure" style="padding:6px 8px;border-top:1px dashed var(--border);border-bottom:1px dashed var(--border);margin:6px 0">' +
+      l1 + l2 + l3 +
+    '</div>';
+  }
+
+  window.ThreeTierDisclosure = {
+    CELL_KEYS: Model.CELL_KEYS,
+    CELL_LABELS: Model.CELL_LABELS,
+    buildDisclosureModel: Model.buildDisclosureModel,
+    render: render,
+  };
+})();

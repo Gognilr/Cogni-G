@@ -2854,6 +2854,7 @@ function renderEditorDeviceAreas(detail, taskType) {
               '<div class="mfc-name" title="' + escapeHtml(m.field_name) + '">' + unitTag + escapeHtml(m.field_name) + '</div>' +
               '<div class="mfc-meta">' +
                 _fieldClsBadge(m.field_code) + _graphNodeTag(m.field_code) + rangeSpan +
+                (window.EvidenceDrawer ? ' ' + window.EvidenceDrawer.renderBadge({ entityType: 'task_process_metric_value', entityId: m.id, fieldCode: m.field_code, fieldName: m.field_name }) : '') +
                 '<span class="mfc-meta-right">' +
                   (m.unit ? '<span class="dmc-unit">' + escapeHtml(m.unit) + '</span>' : '') +
                   '<label class="mfc-send" title="' + t('允许脱敏后发送给AI') + '"><input type="checkbox"' + (m.is_external_send ? ' checked' : '') + ' ' + gwAction.on('change', 'tde.updateMetricExternalSend', m.id) + '>' + t('外发') + '</label>' +

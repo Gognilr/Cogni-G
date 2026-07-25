@@ -22,6 +22,63 @@ import crypto from 'crypto';
 import { getDatabase } from '../main/database';
 import { ServiceMessageItem, createWarnCollector } from './service-messages';
 import { goldenBatchRepository, GoldenBatch } from '../repositories/golden-batch-repository';
+import {
+  DimensionError,
+  DIM_CURRENCY,
+  assertDim,
+  currency as makeCurrency,
+  div as qDiv,
+  makeQuantity,
+  mul as qMul,
+  type DimensionKey,
+} from './industrial-quantity';
+import { industrialQuantityService } from './industrial-quantity-service';
+
+/**
+ * V6.0 E2：显式阻断状态码。取代历史「算不出就按 0 计」的静默降级——
+ * 任一计价行不成立时，结果整体标 `calc_state = 'ECON_CALC_BLOCKED'`，并在
+ * `blocked_lines` 列出缺什么、怎么修（人话中文）。
+ */
+export const ECON_CALC_BLOCKED = 'ECON_CALC_BLOCKED';
+
+/** E2：计价行被阻断的原因分类（渲染层可据此分组，文案仍以 reason/suggested_action 为准）。 */
+export type EconBlockedReasonCode =
+  | 'MISSING_PRICE_BOOK'        // 无激活价格账套 / 指定账套不存在
+  | 'MISSING_PRICE'             // 账套内该条目无价格
+  | 'MISSING_QUANTITY'          // 正式核算必填数量字段无有效实测值
+  | 'NON_QUANTITY_FIELD'        // 温度/物性/热值/质量指标不是数量，不能直接乘单价
+  | 'DIMENSION_MISMATCH'        // E2 量纲门：数量 × 单价 ≠ 货币（CUR1）
+  | 'UNREGISTERED_DIMENSION'    // 数量或计价单位量纲未登记，跨单位计价无法证明量纲齐性
+  | 'NO_UNIT_CONVERSION'        // 同量纲但缺 unit_conversions 换算关系
+  | 'CONVERSION_NOT_APPROVED';  // 跨单位计价缺「已审核换算」资格
+
+/**
+ * E2：一条被阻断的计价行。**这不是财务凭证**（规则 #15）——只用于告诉用户
+ * 「这条边际经济证据为什么算不出来、去哪里补」。
+ */
+export interface EconCalcBlockedLine {
+  /** 恒为 'ECON_CALC_BLOCKED'，便于消费方无需理解分类码即可判定。 */
+  status: typeof ECON_CALC_BLOCKED;
+  reason_code: EconBlockedReasonCode;
+  field_code: string;
+  /** 人语优先（规则 #14①）：字段中文名，无名时回退编码。 */
+  field_label: string;
+  field_unit: string;
+  item_code: string;
+  item_name: string;
+  link_role: string;
+  price_unit: string;
+  qty: number | null;
+  unit_price: number | null;
+  /** 人话中文原因（不含编码术语）。 */
+  reason: string;
+  /** 人话中文修复建议（告诉用户去哪个页面补什么）。 */
+  suggested_action: string;
+  /** 量纲门细节（仅量纲相关阻断有值）：数量量纲 / 单价量纲 / 乘积量纲。 */
+  qty_dim?: string | null;
+  price_dim?: string | null;
+  product_dim?: string | null;
+}
 
 export interface CostLine {
   item_code: string;
@@ -31,6 +88,12 @@ export interface CostLine {
   unit: string;
   unit_price: number;
   cost: number;
+  /**
+   * E2：该行未通过计价门（金额不成立）。历史消费方仍能读到 cost=0（契约冻结不改列），
+   * 但**看到 blocked=true 就不得把 0 当作真实金额**——真实原因见 EconCalcResult.blocked_lines。
+   */
+  blocked?: true;
+  blocked_reason_code?: EconBlockedReasonCode;
 }
 
 export interface EnergyCostLine extends CostLine {
@@ -59,6 +122,14 @@ export interface EconCalcResult {
   warnings: string[];
   /** V5.9-U5：与 warnings 一一对应的结构化版本，渲染层优先消费（见 service-messages.ts）。 */
   warning_items?: ServiceMessageItem[];
+  /**
+   * V6.0 E2：真实三态。`status` 是冻结契约（二态，语义逐字不变），本字段在其上**只做收紧**：
+   * 凡 `calc_state === 'ECON_CALC_BLOCKED'` 者，`status` 必为 `draft_incomplete`（绝不会是
+   * `complete`）——即正式性判定没有被放宽，只是把「哪些行是按 0 糊过去的」显式说了出来。
+   */
+  calc_state?: 'complete' | 'draft_incomplete' | typeof ECON_CALC_BLOCKED;
+  /** E2：被阻断的计价行清单（缺失字段 + 修复建议）。空数组 = 无阻断。 */
+  blocked_lines?: EconCalcBlockedLine[];
 }
 
 export interface EconCalcSnapshotRef {
@@ -248,6 +319,9 @@ export class EconomicCalcService {
       warnings,
     };
 
+    // E2：本次核算被阻断的计价行（缺什么 + 怎么修）。
+    const blockedLines: EconCalcBlockedLine[] = [];
+
     for (const link of links) {
       const qtyRaw = values.get(link.field_code);
       if (qtyRaw === undefined || !isFinite(qtyRaw)) {
@@ -257,6 +331,12 @@ export class EconomicCalcService {
           warn('“{label}”是正式核算必填数量，但当前任务未录入有效数值；该项未计入正式成本/收入', { label: fieldLabel });
           missingInputs.push({ code: `input:${link.field_code}`, reason: '正式核算必填数量缺失', field_label: fieldLabel, field_unit: fieldUnitRow?.unit || '', suggested_action: '请在任务数据编辑器录入该数量，或将该绑定复核为非必填',
             reason_tpl: '正式核算必填数量缺失', action_tpl: '请在任务数据编辑器录入该数量，或将该绑定复核为非必填' });
+          blockedLines.push(this.blockedLine(
+            { reason_code: 'MISSING_QUANTITY', reason: '这是正式核算必填的数量，但当前任务没有录入有效数值', suggested_action: '请在任务数据编辑器录入该数量；若该项本就不参与正式核算，请把绑定改为非必填' },
+            { field_code: link.field_code, field_label: fieldLabel, field_unit: fieldUnitRow?.unit || '',
+              item_code: link.item_code, item_name: link.name, link_role: link.link_role,
+              price_unit: link.default_unit || '', qty: null, unit_price: null },
+          ));
         }
         continue;
       }
@@ -272,10 +352,30 @@ export class EconomicCalcService {
       const metricType = econMetricType(link.field_code, fieldUnit);
       const priceUnit = (price && price.unit) ? price.unit : (link.default_unit || fieldUnit);
 
+      const lineCtx = {
+        field_code: link.field_code, field_label: fieldLabel, field_unit: fieldUnit,
+        item_code: link.item_code, item_name: link.name, link_role: link.link_role,
+        price_unit: priceUnit, qty: qtyRaw, unit_price: price ? price.unit_price : null,
+      };
       let unitPrice = 0;
       let qty = qtyRaw;
+      // E2：本行的量纲门结论（放行时携带数量/单价量纲，供金额结算走 E1 mul）
+      let gateDims: { qtyDim: DimensionKey | null; priceDim: DimensionKey | null } = { qtyDim: null, priceDim: null };
+      let lineBlocked: EconBlockedReasonCode | null = null;
       if (!price) {
-        if (book) { warn('条目「{name}」({code}) 在当前账套无价格，按 0 计', { name: link.name, code: link.item_code }); missingInputs.push({ code: `price:${link.item_code}`, reason: `条目 ${link.name} 缺少价格`, reason_tpl: '条目 {name} 缺少价格', reason_params: { name: link.name } }); }
+        // E2：从「按 0 计」升级为显式阻断——数值仍为 0（契约冻结），但本行进 blocked_lines
+        lineBlocked = book ? 'MISSING_PRICE' : 'MISSING_PRICE_BOOK';
+        if (book) {
+          warn('条目「{name}」({code}) 在当前账套无价格，按 0 计', { name: link.name, code: link.item_code });
+          missingInputs.push({ code: `price:${link.item_code}`, reason: `条目 ${link.name} 缺少价格`, reason_tpl: '条目 {name} 缺少价格', reason_params: { name: link.name } });
+          blockedLines.push(this.blockedLine(
+            { reason_code: 'MISSING_PRICE', reason: `条目「${link.name}」在当前价格账套里没有单价，这一项的金额无法计算`, suggested_action: '请在经济中心为该条目补一条价格（或切换到已配价的账套）' },
+            lineCtx));
+        } else {
+          blockedLines.push(this.blockedLine(
+            { reason_code: 'MISSING_PRICE_BOOK', reason: '没有可用的价格账套，所有条目都取不到单价', suggested_action: '请在经济中心新建或激活一个价格账套' },
+            lineCtx));
+        }
       } else {
         unitPrice = price.unit_price;
         // 单位对齐：字段单位 ≠ 价格单位时经 unit_conversions 折到价格单位（base 域中转）
@@ -283,31 +383,62 @@ export class EconomicCalcService {
           warn('“{label}”属于{metric}，不能直接作为{priceUnit}数量；该项未计入正式成本/收入', { label: fieldLabel, metric: metricType, priceUnit: priceUnit || '计价' });
           missingInputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式',
             reason_tpl: '{metric}不能直接计价', reason_params: { metric: metricType }, action_tpl: '请补充对应数量字段，或配置经审核的换算公式' });
+          blockedLines.push(this.blockedLine(
+            { reason_code: 'NON_QUANTITY_FIELD', reason: `“${fieldLabel}”是${metricType}，不是可以直接乘单价的数量`, suggested_action: '请改用对应的数量字段（如产量/耗量）计价，或先配置经审核的换算公式把它折成数量' },
+            lineCtx));
+          lineBlocked = 'NON_QUANTITY_FIELD';
           unitPrice = 0;
-        } else if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
-          const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
-          if (converted === null || (!legacyBinding && link.pricing_eligibility !== 'approved_conversion')) {
-            warn('“{label}”的数量单位 {from} 无法换算为计价单位 {to}；该项未计入正式成本/收入', { label: fieldLabel, from: fieldUnit, to: priceUnit });
-            const _noApproval = !legacyBinding && link.pricing_eligibility !== 'approved_conversion';
-            missingInputs.push({ code: `unit:${link.field_code}`, reason: _noApproval ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算',
-              reason_tpl: _noApproval ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', action_tpl: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算' });
+        } else {
+          // ── E2 量纲门（在单位换算之前）：数量 × 单价 必须恰为货币量纲 ──
+          const gate = this.dimensionGate(link.field_code, fieldUnit, priceUnit);
+          if (!gate.ok) {
+            warn('“{label}”的数量单位 {from} 与计价单位 {to} 量纲不成立，该项金额无法计算（不再按 0 计）', { label: fieldLabel, from: fieldUnit || '（空）', to: priceUnit || '（空）' });
+            missingInputs.push({ code: `dimension:${link.field_code}`, reason: gate.reason, field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: gate.suggested_action,
+              reason_tpl: gate.reason, action_tpl: gate.suggested_action });
+            blockedLines.push(this.blockedLine(
+              { reason_code: gate.reason_code, reason: gate.reason, suggested_action: gate.suggested_action,
+                qty_dim: gate.qty_dim, price_dim: gate.price_dim, product_dim: gate.product_dim },
+              lineCtx));
+            lineBlocked = gate.reason_code;
             unitPrice = 0;
           } else {
-            qty = converted;
-            // GX-12：历史绑定（pricing_eligibility 非 direct/approved_conversion）绕过「已审核换算」
-            //   资格门自动跨单位计价——换算本身同族线性风险低，但绑定语义（该字段是否确为计价数量）
-            //   未经复核。此前静默通过，现每次实际折算时 loud 点名，令绕过可感知（详见 listLegacyFieldLinks）。
-            if (legacyBinding) {
-              warn('“{label}”经历史绑定自动跨单位折算计价（{from}→{to}），该绑定未标记「已审核换算」资格，请在工艺组态中心复核其确为计价数量', { label: fieldLabel, from: fieldUnit, to: priceUnit });
+            gateDims = { qtyDim: gate.qtyDim, priceDim: gate.priceDim };
+            if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
+              const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
+              if (converted === null || (!legacyBinding && link.pricing_eligibility !== 'approved_conversion')) {
+                warn('“{label}”的数量单位 {from} 无法换算为计价单位 {to}；该项未计入正式成本/收入', { label: fieldLabel, from: fieldUnit, to: priceUnit });
+                const _noApproval = !legacyBinding && link.pricing_eligibility !== 'approved_conversion';
+                missingInputs.push({ code: `unit:${link.field_code}`, reason: _noApproval ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', field_label: fieldLabel, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算',
+                  reason_tpl: _noApproval ? '跨单位计价缺少已审核换算资格' : '数量单位缺少有效换算关系', action_tpl: '请补充同量纲单位换算规则，并在绑定中标记为已审核换算' });
+                blockedLines.push(this.blockedLine(
+                  _noApproval
+                    ? { reason_code: 'CONVERSION_NOT_APPROVED', reason: `“${fieldLabel}”要从 ${fieldUnit} 折算到计价单位 ${priceUnit} 才能计价，但该绑定没有「已审核换算」资格`, suggested_action: '请在工艺组态中心复核该绑定确为计价数量，并标记为「已审核换算」' }
+                    : { reason_code: 'NO_UNIT_CONVERSION', reason: `“${fieldLabel}”的数量单位 ${fieldUnit} 没有到计价单位 ${priceUnit} 的换算关系`, suggested_action: '请在单位换算表补齐同量纲换算规则，或改用与计价单位一致的数量字段' },
+                  lineCtx));
+                lineBlocked = _noApproval ? 'CONVERSION_NOT_APPROVED' : 'NO_UNIT_CONVERSION';
+                unitPrice = 0;
+              } else {
+                qty = converted;
+                // GX-12：历史绑定（pricing_eligibility 非 direct/approved_conversion）绕过「已审核换算」
+                //   资格门自动跨单位计价——换算本身同族线性风险低，但绑定语义（该字段是否确为计价数量）
+                //   未经复核。此前静默通过，现每次实际折算时 loud 点名，令绕过可感知（详见 listLegacyFieldLinks）。
+                if (legacyBinding) {
+                  warn('“{label}”经历史绑定自动跨单位折算计价（{from}→{to}），该绑定未标记「已审核换算」资格，请在工艺组态中心复核其确为计价数量', { label: fieldLabel, from: fieldUnit, to: priceUnit });
+                }
+              }
             }
           }
         }
       }
 
-      const cost = Math.round(qty * unitPrice * 100) / 100;
+      // 金额结算：量纲门放行时走 E1 mul（量纲与数值同源）；被阻断行金额恒为 0 且带 blocked 标记
+      const cost = lineBlocked
+        ? 0
+        : this.settleCost(qty, unitPrice, normUnit(priceUnit || fieldUnit), gateDims.qtyDim, gateDims.priceDim, result.currency);
       const base: CostLine = {
         item_code: link.item_code, name: link.name, field_code: link.field_code,
         qty, unit: priceUnit || fieldUnit, unit_price: unitPrice, cost,
+        ...(lineBlocked ? { blocked: true as const, blocked_reason_code: lineBlocked } : {}),
       };
 
       if (link.link_role === 'output') {
@@ -334,6 +465,8 @@ export class EconomicCalcService {
     result.status = missingInputs.length > 0 || !book?.currency ? 'draft_incomplete' : 'complete';
     if (!book?.currency) missingInputs.push({ code: 'currency', reason: '账套货币缺失', reason_tpl: '账套货币缺失' });
     result.warning_items = warningItems;
+    // E2：把阻断清单下沉为显式状态（只可能把 draft_incomplete 进一步标成 ECON_CALC_BLOCKED）
+    this.applyBlockedState(result, blockedLines);
     return result;
   }
 
@@ -352,8 +485,11 @@ export class EconomicCalcService {
       warnings: [...base.warnings],
       // V5.9-U5：结构化提示同样要深拷贝，否则 What-if 的追加会污染 base（同一数组引用）
       warning_items: [...(base.warning_items || [])],
+      // E2：基线阻断行同样要深拷贝（覆盖过程会追加，不得污染 base）
+      blocked_lines: [...(base.blocked_lines || [])],
     };
     const warn = createWarnCollector(result.warnings, result.warning_items!);
+    const blockedLines = result.blocked_lines!;
 
     let book: { id: number; currency: string } | undefined;
     if (bookId !== undefined && bookId !== null) {
@@ -397,29 +533,75 @@ export class EconomicCalcService {
 
       let unitPrice = 0;
       let qty = qtyRaw;
+      let gateDims: { qtyDim: DimensionKey | null; priceDim: DimensionKey | null } = { qtyDim: null, priceDim: null };
+      let lineBlocked: EconBlockedReasonCode | null = null;
       const metricType = econMetricType(link.field_code, fieldUnit);
+      const lineCtx = {
+        field_code: link.field_code, field_label: fieldName, field_unit: fieldUnit,
+        item_code: link.item_code, item_name: link.name, link_role: link.link_role,
+        price_unit: priceUnit, qty: qtyRaw, unit_price: price ? price.unit_price : null,
+      };
+      // E2：同一 field 反复 What-if 时先摘掉该字段的旧阻断行，避免同因重复堆积
+      for (let i = blockedLines.length - 1; i >= 0; i--) {
+        if (blockedLines[i].field_code === link.field_code) blockedLines.splice(i, 1);
+      }
       if (metricType !== '数量字段') {
         warn('“{label}”是{metric}，不能直接按数量乘单价；本次 What-if 不计入经济结果。', { label: fieldName, metric: metricType });
         result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: `${metricType}不能直接计价`, field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充对应数量字段，或配置经审核的换算公式',
           reason_tpl: '{metric}不能直接计价', reason_params: { metric: metricType }, action_tpl: '请补充对应数量字段，或配置经审核的换算公式' });
+        blockedLines.push(this.blockedLine(
+          { reason_code: 'NON_QUANTITY_FIELD', reason: `“${fieldName}”是${metricType}，不是可以直接乘单价的数量`, suggested_action: '请改用对应的数量字段（如产量/耗量）计价，或先配置经审核的换算公式把它折成数量' },
+          lineCtx));
+        lineBlocked = 'NON_QUANTITY_FIELD';
       } else if (!price) {
-        if (book) warn('条目「{name}」({code}) 在当前账套无价格，按 0 计', { name: link.name, code: link.item_code });
+        lineBlocked = book ? 'MISSING_PRICE' : 'MISSING_PRICE_BOOK';
+        if (book) {
+          warn('条目「{name}」({code}) 在当前账套无价格，按 0 计', { name: link.name, code: link.item_code });
+          blockedLines.push(this.blockedLine(
+            { reason_code: 'MISSING_PRICE', reason: `条目「${link.name}」在当前价格账套里没有单价，这一项的金额无法计算`, suggested_action: '请在经济中心为该条目补一条价格（或切换到已配价的账套）' },
+            lineCtx));
+        } else {
+          blockedLines.push(this.blockedLine(
+            { reason_code: 'MISSING_PRICE_BOOK', reason: '没有可用的价格账套，所有条目都取不到单价', suggested_action: '请在经济中心新建或激活一个价格账套' },
+            lineCtx));
+        }
       } else {
         unitPrice = price.unit_price;
-        if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
-          const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
-          if (converted === null) {
-            warn('“{label}”的单位“{from}”不能换算为计价单位“{to}”，本次 What-if 不计入经济结果。', { label: fieldName, from: fieldUnit, to: priceUnit });
-            result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段',
-              reason_tpl: '数量单位缺少有效换算关系', action_tpl: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
-            unitPrice = 0;
-          } else {
-            qty = converted;
+        // ── E2 量纲门（与 calcForTask 同一实现，What-if 不得比正式路径宽松）──
+        const gate = this.dimensionGate(link.field_code, fieldUnit, priceUnit);
+        if (!gate.ok) {
+          warn('“{label}”的数量单位 {from} 与计价单位 {to} 量纲不成立，本次 What-if 不计入经济结果（不再按 0 计）。', { label: fieldName, from: fieldUnit || '（空）', to: priceUnit || '（空）' });
+          result.missing_inputs.push({ code: `dimension:${link.field_code}`, reason: gate.reason, field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: gate.suggested_action,
+            reason_tpl: gate.reason, action_tpl: gate.suggested_action });
+          blockedLines.push(this.blockedLine(
+            { reason_code: gate.reason_code, reason: gate.reason, suggested_action: gate.suggested_action,
+              qty_dim: gate.qty_dim, price_dim: gate.price_dim, product_dim: gate.product_dim },
+            lineCtx));
+          lineBlocked = gate.reason_code;
+          unitPrice = 0;
+        } else {
+          gateDims = { qtyDim: gate.qtyDim, priceDim: gate.priceDim };
+          if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
+            const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
+            if (converted === null) {
+              warn('“{label}”的单位“{from}”不能换算为计价单位“{to}”，本次 What-if 不计入经济结果。', { label: fieldName, from: fieldUnit, to: priceUnit });
+              result.missing_inputs.push({ code: `unit:${link.field_code}`, reason: '数量单位缺少有效换算关系', field_label: fieldName, metric_type: metricType, field_unit: fieldUnit, price_unit: priceUnit, suggested_action: '请补充同量纲单位换算规则或选择正确的计价数量字段',
+                reason_tpl: '数量单位缺少有效换算关系', action_tpl: '请补充同量纲单位换算规则或选择正确的计价数量字段' });
+              blockedLines.push(this.blockedLine(
+                { reason_code: 'NO_UNIT_CONVERSION', reason: `“${fieldName}”的数量单位 ${fieldUnit} 没有到计价单位 ${priceUnit} 的换算关系`, suggested_action: '请在单位换算表补齐同量纲换算规则，或改用与计价单位一致的数量字段' },
+                lineCtx));
+              lineBlocked = 'NO_UNIT_CONVERSION';
+              unitPrice = 0;
+            } else {
+              qty = converted;
+            }
           }
         }
       }
 
-      const cost = this.roundMoney(qty * unitPrice);
+      const cost = lineBlocked
+        ? 0
+        : this.settleCost(qty, unitPrice, normUnit(priceUnit || fieldUnit), gateDims.qtyDim, gateDims.priceDim, result.currency);
       const line: CostLine = {
         item_code: link.item_code,
         name: link.name,
@@ -428,6 +610,7 @@ export class EconomicCalcService {
         unit: priceUnit || fieldUnit,
         unit_price: unitPrice,
         cost,
+        ...(lineBlocked ? { blocked: true as const, blocked_reason_code: lineBlocked } : {}),
       };
 
       if (link.link_role === 'output') {
@@ -462,6 +645,8 @@ export class EconomicCalcService {
     //   missing_inputs，却不下沉到 status，导致 What-if 签封门、放大经济评估、系数派生拿到基线的
     //   旧 complete 标志（草稿穿透）。此处与 calcForTask 同式按 missing_inputs 重算正式性。
     result.status = result.missing_inputs.length > 0 ? 'draft_incomplete' : 'complete';
+    // E2：What-if 同样落显式阻断态（只可能收紧 draft_incomplete，不可能把 complete 放宽）
+    this.applyBlockedState(result, blockedLines);
 
     if (unlinkedFields.length > 0) {
       const shown = unlinkedFields.slice(0, 10);
@@ -968,6 +1153,157 @@ export class EconomicCalcService {
 
   private roundScore(value: number): number {
     return Math.round(value * 100) / 100;
+  }
+
+  // ══ V6.0 E2 · 经济量纲门 ══════════════════════════════════════════════════
+  //
+  // 规格：`t × 元/t → CUR1` 合法；`℃ × 元/kWh` / `g/cm3 × 元/t` / `MJ/Nm3 × 元/Nm3` 阻断。
+  // 实现纪律：**只消费 E1 内核**（industrial-quantity 的 mul/div/assertDim + 服务层
+  // dimensionOfField/dimensionOfUnit），本文件不自造任何量纲代数或单位族表。
+  //
+  // 量纲来源三取一（越靠前越权威）：
+  //   ① field_dictionary.standard_field_type → field_type_dimensions（字段登记量纲）
+  //   ② 字段录入单位所属 unit_conversions 族 → 同表（单位推断量纲）
+  //   ③ 同单位计价（字段单位 === 计价单位）：量纲恒等，无需登记即可证明齐性
+  // 两个来源都拿得到且互相矛盾 → 阻断（字典登记错了，比算错更该修）。
+
+  /** E2 量纲门判定结果。ok=false 即 ECON_CALC_BLOCKED（调用方按行落 blocked_lines）。 */
+  private dimensionGate(
+    fieldCode: string,
+    fieldUnit: string,
+    priceUnit: string,
+  ): { ok: true; qtyDim: DimensionKey | null; priceDim: DimensionKey | null }
+    | { ok: false; reason_code: EconBlockedReasonCode; reason: string; suggested_action: string;
+        qty_dim: string | null; price_dim: string | null; product_dim: string | null } {
+    const fu = normUnit(fieldUnit || '');
+    const pu = normUnit(priceUnit || '');
+    const svc = industrialQuantityService;
+
+    const typeDim = svc.dimensionOfField(fieldCode);
+    const unitDim = fu ? svc.dimensionOfUnit(fu) : null;
+
+    // ① 字段自身两个量纲来源打架：字典登记的标准类型与录入单位所属量纲族不一致
+    if (typeDim && unitDim && typeDim !== unitDim) {
+      return {
+        ok: false, reason_code: 'DIMENSION_MISMATCH',
+        reason: `字段的标准类型量纲与其录入单位「${fieldUnit}」所属量纲不一致，无法确定这是哪一种物理量`,
+        suggested_action: '请在字段字典核对该字段的标准字段类型与计量单位，二者必须描述同一种物理量',
+        qty_dim: typeDim, price_dim: unitDim, product_dim: null,
+      };
+    }
+
+    let qtyDim = typeDim || unitDim;
+    let priceDim = pu ? svc.dimensionOfUnit(pu) : null;
+
+    // 「量纲恒等」的两种情形——此时数量与单价分母描述同一种物理量，**不发生任何跨单位折算**，
+    // 无需登记即可证明齐性（收紧不等于把既有合法链路全盘阻断）：
+    //   ⓐ 同单位计价：字段单位 === 计价单位；
+    //   ⓑ 字段未声明计量单位（field_dictionary 无行或 unit 为空）——既有契约是「该数量已按
+    //     计价单位计量」（下方换算闸门以 `fieldUnit &&` 显式跳过折算），E2 不得把它改判为阻断，
+    //     否则大量未进字典的经济绑定字段会从「能算出钱」变成 0（这正是 E2 承诺不做的事）。
+    // 注意：恒等只补「缺失」的那一侧，绝不覆盖已知量纲——字段已登记标准类型时（如 temperature），
+    // 仍要与计价单位量纲相乘核验，跨量纲照样阻断。
+    const unitIdentity = (fu === pu) || fu === '';
+    if (unitIdentity) {
+      if (!priceDim) priceDim = qtyDim;
+      if (!qtyDim) qtyDim = priceDim;
+    }
+
+    if (!qtyDim || !priceDim) {
+      // 恒等情形下两侧量纲都查不到（如 kWh 未入换算表）：退回朴素乘法，与历史口径逐位一致
+      if (unitIdentity) return { ok: true, qtyDim: null, priceDim: null };
+      return {
+        ok: false, reason_code: 'UNREGISTERED_DIMENSION',
+        reason: !qtyDim
+          ? `数量单位「${fieldUnit || '（空）'}」未登记量纲，无法证明它可以按「${priceUnit || '（空）'}」计价`
+          : `计价单位「${priceUnit || '（空）'}」未登记量纲，无法证明数量单位「${fieldUnit || '（空）'}」可以折算过去`,
+        suggested_action: '请在字段字典为该字段登记标准字段类型，或在单位换算表补齐该单位所属的量纲族',
+        qty_dim: qtyDim, price_dim: priceDim, product_dim: null,
+      };
+    }
+
+    // ② 真正的量纲门：数量 × 单价 必须恰好落在货币量纲 CUR1 上（走 E1 的 mul/assertDim）
+    try {
+      const probe = this.priceProduct(1, 1, pu || fu, qtyDim, priceDim, 'CNY');
+      assertDim(probe, DIM_CURRENCY);
+    } catch (e) {
+      const de = e instanceof DimensionError ? e : null;
+      let productDim: string | null = null;
+      try { productDim = this.priceProduct(1, 1, pu || fu, qtyDim, priceDim, 'CNY').dim; } catch { /* 乘法本身就抛，无乘积量纲 */ }
+      return {
+        ok: false, reason_code: 'DIMENSION_MISMATCH',
+        reason: `数量单位「${fieldUnit || '（空）'}」乘以计价单位「每${priceUnit || '（空）'}」得不到金额，两者不是同一种物理量`,
+        suggested_action: '请改用与计价单位同量纲的数量字段，或先配置经审核的换算（如 体积×密度→质量）再计价',
+        qty_dim: qtyDim, price_dim: priceDim,
+        product_dim: productDim || (de ? de.code : null),
+      };
+    }
+    return { ok: true, qtyDim, priceDim };
+  }
+
+  /**
+   * E2：用 E1 的 div/mul 把「数量 × 单价」算成一个货币量值——
+   * 单价量纲 = CUR1 ÷ 数量量纲（元/t 即 CUR1M-1），乘回数量量纲后恰为 CUR1。
+   * 数值口径与历史 `qty * unitPrice` 逐位一致（qty 已折算到计价单位）。
+   */
+  private priceProduct(
+    qty: number, unitPrice: number, unitCode: string,
+    qtyDim: DimensionKey, priceDim: DimensionKey, currencyCode: string,
+  ) {
+    const qtyQ = makeQuantity(qty, unitCode, qtyDim);
+    const priceQ = qDiv(makeCurrency(unitPrice, currencyCode || 'CNY'), makeQuantity(1, unitCode, priceDim));
+    return qMul(qtyQ, priceQ);
+  }
+
+  /**
+   * E2：金额结算。量纲已知 → 走 E1 mul（量纲与数值同源）；量纲未知但同单位（门已放行）
+   * → 退回朴素乘法。任一异常都不吞：交由调用方落 ECON_CALC_BLOCKED。
+   */
+  private settleCost(
+    qty: number, unitPrice: number, unitCode: string,
+    qtyDim: DimensionKey | null, priceDim: DimensionKey | null, currencyCode: string,
+  ): number {
+    if (qtyDim && priceDim) {
+      const product = this.priceProduct(qty, unitPrice, unitCode, qtyDim, priceDim, currencyCode);
+      return this.roundMoney(assertDim(product, DIM_CURRENCY).value);
+    }
+    return this.roundMoney(qty * unitPrice);
+  }
+
+  /** E2：组装一条阻断行（人语中文，编码只作次要标注）。 */
+  private blockedLine(
+    part: Pick<EconCalcBlockedLine, 'reason_code' | 'reason' | 'suggested_action'> & Partial<EconCalcBlockedLine>,
+    ctx: { field_code: string; field_label: string; field_unit: string; item_code: string; item_name: string;
+           link_role: string; price_unit: string; qty: number | null; unit_price: number | null },
+  ): EconCalcBlockedLine {
+    return {
+      status: ECON_CALC_BLOCKED,
+      reason_code: part.reason_code,
+      field_code: ctx.field_code,
+      field_label: ctx.field_label,
+      field_unit: ctx.field_unit,
+      item_code: ctx.item_code,
+      item_name: ctx.item_name,
+      link_role: ctx.link_role,
+      price_unit: ctx.price_unit,
+      qty: ctx.qty,
+      unit_price: ctx.unit_price,
+      reason: part.reason,
+      suggested_action: part.suggested_action,
+      qty_dim: part.qty_dim ?? null,
+      price_dim: part.price_dim ?? null,
+      product_dim: part.product_dim ?? null,
+    };
+  }
+
+  /**
+   * E2：把阻断清单下沉为结果状态。**只收紧不放宽**——
+   * complete 永远不会因为本方法而变多：有阻断行必然同时有 missing_inputs（每处阻断都同步登记），
+   * 故 status 早已是 draft_incomplete，本方法只是把它进一步标成 ECON_CALC_BLOCKED。
+   */
+  private applyBlockedState(result: EconCalcResult, blocked: EconCalcBlockedLine[]): void {
+    result.blocked_lines = blocked;
+    result.calc_state = blocked.length > 0 ? ECON_CALC_BLOCKED : result.status;
   }
 
   /**

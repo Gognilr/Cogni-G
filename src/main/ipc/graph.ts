@@ -7,6 +7,8 @@ import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 // 【修复】导入 capabilityManager 用于写操作鉴权
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
+// V6.0 E2：字段字典写路径的量纲缓存失效钩子（E1 遗留接线，见 list.md E1 完成记录第 ⑥ 条）
+import { industrialQuantityService } from '../../services/industrial-quantity-service';
 
 export function registerGraphHandlers(ctx: IpcContext): void {
 
@@ -731,6 +733,9 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
     try {
       const entry = graphRepository.upsertField(params);
+      // V6.0 E2：字段字典写成功后失效量纲缓存（E1 服务把 unit/standard_field_type 三查合一缓存
+      // 在进程内；不失效会导致刚改过的字段仍按旧量纲过经济量纲门）。
+      industrialQuantityService.clearCache();
       return ipcOk(entry);
     } catch (e) {
       return ipcErr('DICT_UPSERT_FAILED', (e as Error).message);
@@ -764,6 +769,7 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     if (!fieldCode) return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
     try {
       graphRepository.deleteField(fieldCode);
+      industrialQuantityService.clearCache(); // 同 dict:upsertField：字典写路径统一失效量纲缓存
       return ipcOk(undefined);
     } catch (e) {
       return ipcErr('DICT_DELETE_FAILED', (e as Error).message);
