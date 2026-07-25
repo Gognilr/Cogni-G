@@ -192,6 +192,7 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '">－</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.reload') + '  title="' + t('刷新图谱') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('refresh', { size: 13 }) + t('刷新') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.runPhysicsValidation') + ' title="' + t('物理合理性检查：物料是否守恒、流向是否顺重力（不写审计日志）') + '">' + t('物理合理性检查') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openPlantCalendar') + ' title="' + t('配置生产日、班次与检修期') + '">' + t('工厂日历') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.exportDrawing') + ' title="' + t('把当前工艺图纸导出为 PNG 图片（用于打印或嵌入文档）') + '">' + t('导出图纸') + '</button>' +
           // #7：图谱重要操作（退役 / 重置 / 行业包导入导出）收进「⚙ 图谱管理 ▾」展开菜单，
           //     不再平铺占据工具栏；点按钮展开，菜单内按管理员权限分段显示。
@@ -3490,6 +3491,41 @@ function _pgClearEditTokenCache() {
 // 暴露给 app.js：离开工艺组态中心页面时清除会话 token（重入需重新验证）
 window._pgClearEditTokenCache = _pgClearEditTokenCache;
 
+// ── V6.0 G2t：工厂时间语义（结构化日历编辑，不向业务用户暴露 JSON）──────────
+window.pgOpenPlantCalendar = async function () {
+  var processCode = _pgCurrentProcessCode;
+  if (!processCode) { showToast(t('请先选择一个工艺后再配置工厂日历'), 'info'); return; }
+  var rows = [];
+  try { var res = await window.api.plantCalendar.list(processCode); rows = (res && res.data) || []; } catch (e) { showToast(t('读取工厂日历失败'), 'error'); return; }
+  var current = rows.find(function (x) { return x.status === 'active'; }) || rows[0] || {};
+  var shifts = current.shifts || [];
+  var maintenance = current.maintenance_windows || [];
+  function esc(v) { return escapeHtml(v || ''); }
+  function shiftRow(i) { var x = shifts[i] || {}; return '<div style="display:grid;grid-template-columns:1fr 110px;gap:8px"><input id="pgCalShiftName' + i + '" class="form-control" value="' + esc(x.name) + '" placeholder="' + t('班次名称') + '"><input id="pgCalShiftStart' + i + '" class="form-control" value="' + esc(x.start) + '" placeholder="HH:mm"></div>'; }
+  function maintRow(i) { var x = maintenance[i] || {}; return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="pgCalMaintStart' + i + '" class="form-control" value="' + esc(x.start) + '" placeholder="' + t('检修开始 ISO 时间') + '"><input id="pgCalMaintEnd' + i + '" class="form-control" value="' + esc(x.end) + '" placeholder="' + t('检修结束 ISO 时间') + '"></div>'; }
+  var body = '<div style="display:flex;flex-direction:column;gap:12px">' +
+    '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.65">' + t('所有导入与批次对齐均以此处生产日和周期时间坐标解释；历史原始时间戳不会被改写。') + '</div>' +
+    '<label>' + t('日历名称') + '<input id="pgCalName" class="form-control" value="' + esc(current.name || processCode + ' 日历') + '"></label>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label>' + t('生产日边界') + '<input id="pgCalDayStart" class="form-control" value="' + esc(current.production_day_start || '06:00') + '" placeholder="HH:mm"></label><label>' + t('时区') + '<input id="pgCalTimezone" class="form-control" value="' + esc(current.timezone || 'Asia/Shanghai') + '" placeholder="Asia/Shanghai"></label></div>' +
+    '<div><div style="font-weight:600;margin-bottom:6px">' + t('班次（按开始时间排序）') + '</div>' + shiftRow(0) + shiftRow(1) + shiftRow(2) + '</div>' +
+    '<div><div style="font-weight:600;margin-bottom:6px">' + t('检修期（开始与结束均为 ISO 时间）') + '</div>' + maintRow(0) + maintRow(1) + '</div>' +
+    '<label>' + t('周期坐标基准') + '<select id="pgCalBasis" class="form-control"><option value="cycle_start"' + ((current.cycle_basis || 'cycle_start') === 'cycle_start' ? ' selected' : '') + '>' + t('周期开始') + '</option><option value="production_day"' + (current.cycle_basis === 'production_day' ? ' selected' : '') + '>' + t('生产日开始') + '</option></select></label>' +
+    '</div>';
+  window._pgPlantCalendarId = current.id || null;
+  showModal(t('工厂日历'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" style="margin-left:8px" ' + gwAction('pg.savePlantCalendar', processCode) + '>' + t('保存') + '</button>');
+};
+window.pgSavePlantCalendar = async function (processCode) {
+  function val(id) { return ((document.getElementById(id) || {}).value || '').trim(); }
+  var shifts = [];
+  for (var i = 0; i < 3; i++) { var name = val('pgCalShiftName' + i); var start = val('pgCalShiftStart' + i); if (name || start) shifts.push({ name: name, start: start }); }
+  var maintenance = [];
+  for (var j = 0; j < 2; j++) { var startAt = val('pgCalMaintStart' + j); var endAt = val('pgCalMaintEnd' + j); if (startAt || endAt) maintenance.push({ start: startAt, end: endAt }); }
+  var token = await _pgRequestEditToken(); if (!token) return;
+  var res = await window.api.plantCalendar.upsert(window._pgPlantCalendarId, { process_code: processCode, name: val('pgCalName'), production_day_start: val('pgCalDayStart'), timezone: val('pgCalTimezone'), shifts: shifts, maintenance_windows: maintenance, cycle_basis: val('pgCalBasis'), status: 'active' }, token);
+  if (!res || res.ok === false) { showToast(t('保存工厂日历失败：') + ((res && res.error) || t('未知错误')), 'error'); return; }
+  closeModal(); showToast(t('工厂日历已保存'), 'success');
+};
+
 /** 缓存：供下拉渲染和自动编号使用，页面加载和管理 Modal 保存后刷新 */
 var _pgAreaDefs  = [];   // { area_code, area_name, area_segment, sort_order }
 var _pgStageDefs = [];   // { stage_code, stage_name, area_code, sort_order }
@@ -6589,5 +6625,7 @@ gwRegisterActions({
   'pg.propCorrTypeHint': function () { _pgPropCorrTypeHint(); },
   'pg.propCorrAdd': function () { window._pgPropCorrAdd(); },
   'pg.propCorrSaveEdit': function (id) { window._pgPropCorrSaveEdit(id); },
+  'pg.openPlantCalendar': function () { window.pgOpenPlantCalendar(); },
+  'pg.savePlantCalendar': function (processCode) { window.pgSavePlantCalendar(processCode); },
   'pg.confirmPropCorrDelete': function (id) { closeModal(); window._pgDoPropCorrDelete(id); },
 });

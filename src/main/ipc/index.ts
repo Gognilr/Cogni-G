@@ -12,6 +12,7 @@ import { registerSystemHandlers } from './system';
 import { registerPhase8Handlers } from './phase8';
 import { registerHistorianHandlers } from './historian';
 import { registerCycleHandlers } from './cycles';
+import { registerPlantCalendarHandlers } from './plant-calendar';
 import { registerHealthHandlers } from './health';
 import { registerEconomicsHandlers } from './economics';
 import { registerGoldenBatchHandlers } from './golden-batch';
@@ -37,6 +38,8 @@ import { registerDataQualityHandlers } from './data-quality';
 import { registerProvenanceHandlers } from './provenance';
 import { registerRunManifestHandlers } from './run-manifest';
 import { registerIntegrityHandlers } from './integrity';
+import { registerHandoverTemplateHandlers } from './handover-templates';
+import { registerMesErpHandlers } from './mes-erp';
 import { registerModelRegistryHandlers } from './model-registry';
 import { withAuthGate } from '../ipc-auth-gate';
 
@@ -68,6 +71,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerHistorianHandlers(ctx);
   // P0-A3：操作周期维度（cycle:* 命名空间）
   registerCycleHandlers(ctx);
+  // V6.0 G2t：工厂生产日/班次/检修期时间语义
+  registerPlantCalendarHandlers(ctx);
   // H7：系统体检页
   registerHealthHandlers(ctx);
   // H4：经济性标注（economics:* 命名空间，系数属 C 级商业机密，永不出境）
@@ -82,6 +87,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerSandboxHandlers(ctx);
   // P0-B3：化验报告（LIMS）模板解析（labReport:* 命名空间）
   registerLabReportHandlers(ctx);
+  registerMesErpHandlers(ctx);
   // G6：物性计算库（prop:* 命名空间）
   registerPropertyHandlers(ctx);
   // P0-B2：OCR 录入（ocr:* 命名空间，读操作免 token）
@@ -118,4 +124,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerDataQualityHandlers(ctx);
   // V6.0 C1：数据血缘（provenance:* 命名空间，读免 token，写走 provenance.edit 会话级 token）
   registerProvenanceHandlers(ctx);
+  // V6.0 G7：系统内生成交接模板包，并为后续导入流水线提供表头零映射识别。
+  registerHandoverTemplateHandlers(ctx);
 }

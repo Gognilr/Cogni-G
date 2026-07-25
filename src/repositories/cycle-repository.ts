@@ -14,6 +14,7 @@
  */
 import { getDatabase } from '../main/database';
 import { isValidCycleType, getRunLengthDays } from '../services/equipment-health';
+import { plantCalendarService } from '../services/plant-calendar-service';
 
 export interface OperationCycle {
   cycle_id: number;
@@ -61,6 +62,21 @@ class CycleRepository {
     return (getDatabase()
       .prepare('SELECT * FROM operation_cycles WHERE cycle_id = ?')
       .get(cycleId) as OperationCycle | undefined) ?? null;
+  }
+
+  /**
+   * G2t：用所属工艺的生效日历把绝对时间翻译成生产日/班次/检修与周期相对坐标。
+   * 该值只读派生，原始周期时间戳始终是审计事实来源。
+   */
+  getTimeCoordinate(cycleId: number, at?: string): Record<string, unknown> | null {
+    const cycle = this.getCycle(cycleId);
+    if (!cycle) return null;
+    const timestamp = at || new Date().toISOString();
+    const node = getDatabase().prepare('SELECT process_code FROM cp_graph_nodes WHERE node_id=?').get(cycle.node_id) as { process_code: string | null } | undefined;
+    if (!node?.process_code) {
+      return plantCalendarService.coordinate(null, timestamp, cycle);
+    }
+    return plantCalendarService.coordinate(plantCalendarService.resolve(node.process_code, timestamp), timestamp, cycle);
   }
 
   /**

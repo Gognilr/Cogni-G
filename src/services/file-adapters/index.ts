@@ -27,6 +27,10 @@ export {
 export { CsvFileAdapter, csvFileAdapter } from './csv-adapter';
 export { ExcelFileAdapter, excelFileAdapter } from './excel-adapter';
 export { JsonFileAdapter, jsonFileAdapter } from './json-adapter';
+export {
+  MesErpFileAdapter, mesErpFileAdapter, MES_ERP_ADAPTER_SIGNATURES,
+  type MesErpExportKind, type MesErpSchemaValidation, type MesErpMappedResult, type MesErpRecord,
+} from './mes-erp-adapter';
 // G2：LIMS 是**语义层**适配器（解析委托给上面三个格式适配器再做化验语义识别），
 // 故不进 FILE_ADAPTERS——那是按扩展名解析的格式注册表，放进去会与 Excel/CSV 抢 .xlsx/.csv。
 export {

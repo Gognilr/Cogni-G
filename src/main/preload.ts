@@ -149,11 +149,18 @@ contextBridge.exposeInMainWorld('api', {
     listInProgress: ()                                                    => ipcRenderer.invoke('cycle:listInProgress'),
     listTypes:      ()                                                    => ipcRenderer.invoke('cycle:listTypes'),
     getContext:     (cycleId: number | null, cyclePhaseHours?: number | null) => ipcRenderer.invoke('cycle:getContext', cycleId, cyclePhaseHours),
+    getTimeCoordinate: (cycleId: number, at?: string)                         => ipcRenderer.invoke('cycle:getTimeCoordinate', cycleId, at),
     start:          (params: unknown, token?: string)                     => ipcRenderer.invoke('cycle:start', params, token),
     end:            (cycleId: number, endedAt?: string, token?: string)   => ipcRenderer.invoke('cycle:end', cycleId, endedAt, token),
     update:         (cycleId: number, params: unknown, token?: string)    => ipcRenderer.invoke('cycle:update', cycleId, params, token),
     delete:         (cycleId: number, token?: string)                     => ipcRenderer.invoke('cycle:delete', cycleId, token),
     resetHealthBaseline: (params: unknown, token?: string)                => ipcRenderer.invoke('cycle:resetHealthBaseline', params, token),
+  },
+  plantCalendar: {
+    list:       (processCode?: string)                         => ipcRenderer.invoke('plantCalendar:list', processCode),
+    get:        (id: string)                                   => ipcRenderer.invoke('plantCalendar:get', id),
+    upsert:     (id: string | null, input: unknown, token?: string) => ipcRenderer.invoke('plantCalendar:upsert', id, input, token),
+    coordinate: (processCode: string, at: string, cycle?: unknown) => ipcRenderer.invoke('plantCalendar:coordinate', processCode, at, cycle),
   },
   graph: {
     // ── 节点操作 ──
@@ -362,6 +369,10 @@ contextBridge.exposeInMainWorld('api', {
   template: {
     exportTaskData: (taskId: number) => ipcRenderer.invoke('template:exportTaskData', taskId),
     importTaskData: (taskId: number) => ipcRenderer.invoke('template:importTaskData', taskId),
+  },
+  handoverTemplate: {
+    exportAll: () => ipcRenderer.invoke('handoverTemplate:exportAll'),
+    recognize: (filePath: string) => ipcRenderer.invoke('handoverTemplate:recognize', filePath),
   },
   loop: {
     generateDeviationSummary: (taskId: number) => ipcRenderer.invoke('loop:generateDeviationSummary', taskId),
@@ -700,6 +711,12 @@ contextBridge.exposeInMainWorld('api', {
     applyAndPreview: (filePath: string, mapping: unknown, anchor?: unknown) => ipcRenderer.invoke('labReport:applyAndPreview', { file_path: filePath, mapping, anchor }),
     writeToTask:     (taskId: number, filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToTask', { task_id: taskId, file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
     writeToHistorian:(filePath: string, templateId: number, dataContract: unknown, token?: string) => ipcRenderer.invoke('labReport:writeToHistorian', { file_path: filePath, template_id: templateId, data_contract: dataContract, capabilityToken: token }),
+  },
+  // V6.0 G3：只读预览人工导出的 MES/ERP 文件；正式落库由后续批次/经济工作流负责。
+  mesErp: {
+    pickFile: () => ipcRenderer.invoke('mesErp:pickFile'),
+    previewFile: (filePath: string, exportKind: 'material_lot' | 'purchase_price' | 'production_output' | 'settlement_price') =>
+      ipcRenderer.invoke('mesErp:previewFile', { filePath, exportKind }),
   },
   prop: {
     listCorrelations: ()                                                              => ipcRenderer.invoke('prop:listCorrelations'),

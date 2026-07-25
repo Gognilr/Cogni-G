@@ -19,6 +19,8 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
 
 export function registerCycleHandlers(ctx: IpcContext): void {
 
@@ -83,6 +85,18 @@ export function registerCycleHandlers(ctx: IpcContext): void {
       return ipcOk(cycleRepository.getCycleContext(cycleId, cyclePhaseHours));
     } catch (e) {
       return ipcErr('QUERY_FAILED', (e as Error).message);
+    }
+  });
+
+  // G2t：周期不再只是起止时间记录；按其节点工艺的日历派生生产日、班次、检修和相对轴。
+  ipcMain.handle('cycle:getTimeCoordinate', async (_e, cycleId: number, at?: string) => {
+    const parsedCycleId = parseIpcInput(z.number().int().positive(), cycleId); if (!parsedCycleId.ok) return parsedCycleId.result;
+    const parsedAt = parseIpcInput(z.string().trim().min(1).max(64).optional(), at); if (!parsedAt.ok) return parsedAt.result;
+    try {
+      const coordinate = cycleRepository.getTimeCoordinate(parsedCycleId.data, parsedAt.data);
+      return coordinate ? ipcOk(coordinate) : ipcErr('NOT_FOUND', '周期不存在');
+    } catch (e) {
+      return ipcErr('COORDINATE_FAILED', (e as Error).message);
     }
   });
 
