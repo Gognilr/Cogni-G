@@ -34,6 +34,7 @@ import { registerCollabHandlers } from './collab';
 import { registerDemoHandlers } from './demo';
 import { registerRuntimeHandlers } from './runtime';
 import { registerDataQualityHandlers } from './data-quality';
+import { registerProvenanceHandlers } from './provenance';
 import { registerRunManifestHandlers } from './run-manifest';
 import { registerIntegrityHandlers } from './integrity';
 import { registerModelRegistryHandlers } from './model-registry';
@@ -115,4 +116,6 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerRuntimeHandlers(ctx); // V6.0 A1：运行模式读写（switchMode = admin + capability）
   // V6.0 H2：数据质量看板 + 训练准入（dashboard/admission 只读；approveTraining = admin + capability + 审计入链）
   registerDataQualityHandlers(ctx);
+  // V6.0 C1：数据血缘（provenance:* 命名空间，读免 token，写走 provenance.edit 会话级 token）
+  registerProvenanceHandlers(ctx);
 }

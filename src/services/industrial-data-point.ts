@@ -61,6 +61,16 @@ export interface IndustrialDataPoint {
   originalValue?: unknown;
   transformationHistory: TransformationStep[];
   version: number;
+  /** acquisitionSource='FILE' 时必填（与 data_lineage_records 表级 CHECK 同口径，见 data-provenance-service.ts）。 */
+  sourceFileSha256?: string | null;
+  sourceLocator?: string | null;
+  importBatchId?: number | null;
+  sourceDeclaredBy?: string | null;
+  sourceDeclaredAt?: string | null;
+  /** acquisitionSource='MANUAL' 时必填。 */
+  verifiedBy?: string | null;
+  verifiedAt?: string | null;
+  verificationNote?: string | null;
 }
 
 export interface IndustrialDataPointValidation {
@@ -100,6 +110,25 @@ export function validateIndustrialDataPoint(point: unknown): IndustrialDataPoint
   }
   if (!Array.isArray(p.transformationHistory)) errors.push('transformationHistory 必须是数组（无变换传空数组）');
   if (typeof p.version !== 'number' || !Number.isFinite(p.version)) errors.push('version 必须是有限数字');
+
+  // 来源证据约束（与 data_lineage_records 表级 CHECK 同口径，先给人话错误——同 data-provenance-service.ts §recordOrigin）
+  if (p.acquisitionSource === 'FILE') {
+    const missing: string[] = [];
+    if (!p.sourceSystem) missing.push('sourceSystem');
+    if (!p.sourceFileSha256) missing.push('sourceFileSha256');
+    if (!p.sourceLocator) missing.push('sourceLocator');
+    if (!Number.isInteger(p.importBatchId) || Number(p.importBatchId) <= 0) missing.push('importBatchId');
+    if (!p.sourceDeclaredBy) missing.push('sourceDeclaredBy');
+    if (!p.sourceDeclaredAt) missing.push('sourceDeclaredAt');
+    if (missing.length) errors.push(`文件来源（FILE）证据不完整，缺：${missing.join('、')}`);
+  }
+  if (p.acquisitionSource === 'MANUAL') {
+    const missing: string[] = [];
+    if (!p.verifiedBy) missing.push('verifiedBy');
+    if (!p.verifiedAt) missing.push('verifiedAt');
+    if (!p.verificationNote) missing.push('verificationNote');
+    if (missing.length) errors.push(`人工来源（MANUAL）复核信息不完整，缺：${missing.join('、')}`);
+  }
 
   return { valid: errors.length === 0, errors };
 }

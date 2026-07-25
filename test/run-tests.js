@@ -13895,6 +13895,859 @@ app.whenReady().then(async () => {
     }
   }
 
+  section('SC1 · V6.0 C1 数据血缘服务（粒度裁定 4 / recordOrigin·Transformation·Consumption / traceBack·traceForward）');
+  {
+    let prov = null;
+    try { prov = require(path.join(R, 'dist/services/data-provenance-service')); } catch (e) { /* skip below */ }
+
+    const sc1Path = path.join(testDir, 'sc1_provenance_fixture.db');
+    try { fs.rmSync(sc1Path, { force: true }); } catch (_) {}
+    let sc1db = null;
+    if (prov) {
+      try { sc1db = dbMod.initDatabase(sc1Path); }
+      catch (e) { console.log(`${C.yellow}⚠ SC1 建库失败: ${e.message}${C.reset}`); }
+    }
+
+    if (!prov || !sc1db) { skip('SC1 依赖缺失（data-provenance-service 未编译或建库失败）'); }
+    else {
+      // 前置：字段字典（field_code 有 FK）+ 一个导入批次（FILE 来源与聚合级都要 import_batch_id）
+      const fdIns = sc1db.prepare('INSERT OR IGNORE INTO field_dictionary (field_code, field_name) VALUES (?, ?)');
+      ['sc1_temp', 'sc1_press', 'sc1_lab_ph', 'sc1_cost'].forEach(fc => fdIns.run(fc, `SC1 ${fc}`));
+      const batchInfo = sc1db.prepare(
+        "INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, imported_by, imported_at) VALUES ('sc1.csv', 'sha-sc1-0001', 1000, 'imported', '测试', '2026-07-25T00:00:00.000Z')"
+      ).run();
+      const SC1_BATCH = Number(batchInfo.lastInsertRowid);
+      const countRows = () => sc1db.prepare('SELECT COUNT(*) AS n FROM data_lineage_records').get().n;
+
+      await t('SC1-1 全局裁定 4 粒度映射：时序=聚合级，人工修正/化验/经济输入=逐值级', () => {
+        assertEq(prov.resolveGranularity('TIMESERIES'), 'AGGREGATE', '时序数据必须聚合级');
+        ['MANUAL_CORRECTION', 'LAB_RESULT', 'ECONOMIC_INPUT'].forEach(dc => {
+          assertEq(prov.resolveGranularity(dc), 'PER_VALUE', `${dc} 必须逐值级`);
+        });
+        assertEq(prov.GRANULARITY_BY_DATA_CLASS.TIMESERIES, 'AGGREGATE', '映射表即裁定，勿改');
+        let threw = false;
+        try { prov.resolveGranularity('WHATEVER'); }
+        catch (e) { threw = e.errorCode === 'PROVENANCE_INVALID_DATA_CLASS'; }
+        assert(threw, '非法数据类别必须抛错，不得默认兜底');
+      });
+
+      await t('SC1-2 聚合级：同 import_batch × field_code 多次登记只有一行（pointCount 累加），不同字段各一行', () => {
+        const before = countRows();
+        const mk = (fieldCode, ts) => prov.recordOrigin({
+          dataClass: 'TIMESERIES', fieldCode, importBatchId: SC1_BATCH,
+          valueKind: 'OBSERVED', acquisitionSource: 'FILE',
+          verificationStatus: 'UNVERIFIED', qualityGrade: 'B',
+          sourceSystem: 'DCS_FILE_EXPORT', sourceFileSha256: 'sha-sc1-0001',
+          sourceLocator: 'Sheet1!A2', sourceDeclaredBy: '张工', sourceDeclaredAt: '2026-07-25T00:00:00.000Z',
+          unit: '℃', timestamp: ts,
+        }, sc1db);
+        const a = mk('sc1_temp', '2026-07-25T01:00:00.000Z');
+        const b = mk('sc1_temp', '2026-07-25T01:00:30.000Z');
+        const c = mk('sc1_temp', '2026-07-25T01:01:00.000Z');
+        assertEq(b.id, a.id, '同批次同字段第二点必须复用同一行（禁逐点建行）');
+        assertEq(c.id, a.id, '同批次同字段第三点必须复用同一行');
+        assertEq(c.pointCount, 3, 'pointCount 应累加到 3');
+        assertEq(c.granularity, 'AGGREGATE');
+        assertEq(c.entityType, prov.AGGREGATE_ENTITY_TYPE, '聚合级实体类型固定为 import_batch');
+        assertEq(c.entityId, String(SC1_BATCH), '聚合级 entityId = importBatchId');
+        const d = mk('sc1_press', '2026-07-25T01:00:00.000Z');
+        assert(d.id !== a.id, '不同字段必须各占一行');
+        assertEq(countRows(), before + 2, '3 点 + 1 点两字段 → 只新增 2 行');
+      });
+
+      await t('SC1-3 聚合级缺聚合键（importBatchId / fieldCode）被阻断且不落库', () => {
+        const before = countRows();
+        const base = {
+          dataClass: 'TIMESERIES', valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL',
+          verificationStatus: 'UNVERIFIED', qualityGrade: 'B',
+        };
+        [{ ...base, fieldCode: 'sc1_temp' }, { ...base, importBatchId: SC1_BATCH }].forEach(bad => {
+          let threw = false;
+          try { prov.recordOrigin(bad, sc1db); }
+          catch (e) { threw = e.errorCode === 'PROVENANCE_INVALID_SOURCE' && /聚合级/.test(e.message); }
+          assert(threw, `缺聚合键应阻断：${JSON.stringify(bad)}`);
+        });
+        assertEq(countRows(), before, '被拒的来源不得落库');
+      });
+
+      await t('SC1-4 逐值级：人工修正/化验/经济输入每个值各一行（同实体重复登记不合并）', () => {
+        const before = countRows();
+        const manual1 = prov.recordOrigin({
+          dataClass: 'MANUAL_CORRECTION', entityType: 'task_process_metric_value', entityId: 'v-1001',
+          fieldCode: 'sc1_temp', valueKind: 'OBSERVED', acquisitionSource: 'MANUAL',
+          verificationStatus: 'VERIFIED', qualityGrade: 'A',
+          verifiedBy: '李工', verifiedAt: '2026-07-25T02:00:00.000Z', verificationNote: '现场表读数修正',
+          value: 502.1, unit: '℃',
+        }, sc1db);
+        const manual2 = prov.recordOrigin({
+          dataClass: 'MANUAL_CORRECTION', entityType: 'task_process_metric_value', entityId: 'v-1001',
+          fieldCode: 'sc1_temp', valueKind: 'OBSERVED', acquisitionSource: 'MANUAL',
+          verificationStatus: 'VERIFIED', qualityGrade: 'A',
+          verifiedBy: '李工', verifiedAt: '2026-07-25T03:00:00.000Z', verificationNote: '二次修正',
+          value: 503.4, unit: '℃', version: 2,
+        }, sc1db);
+        assert(manual1.id !== manual2.id, '逐值级同实体两次修正必须两行（可逐值追责）');
+        assertEq(manual2.granularity, 'PER_VALUE');
+        assertEq(manual2.pointCount, 1, '逐值级 pointCount 恒为 1');
+        const lab = prov.recordOrigin({
+          dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'lab-77', fieldCode: 'sc1_lab_ph',
+          valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL',
+          verificationStatus: 'VERIFIED', qualityGrade: 'A', value: 7.2,
+        }, sc1db);
+        const econ = prov.recordOrigin({
+          dataClass: 'ECONOMIC_INPUT', entityType: 'econ_price', entityId: 'price-9', fieldCode: 'sc1_cost',
+          valueKind: 'ASSUMED', acquisitionSource: 'MANUAL',
+          verificationStatus: 'UNVERIFIED', qualityGrade: 'C',
+          verifiedBy: '王工', verifiedAt: '2026-07-25T04:00:00.000Z', verificationNote: '账套报价快照',
+          value: 3800,
+        }, sc1db);
+        assertEq(lab.granularity, 'PER_VALUE');
+        assertEq(econ.granularity, 'PER_VALUE');
+        assertEq(countRows(), before + 4, '逐值级四次登记 → 四行');
+        assertEq(prov.listLineageByEntity('task_process_metric_value', 'v-1001', sc1db).length, 2, '按实体可读回两版修正');
+      });
+
+      await t('SC1-5 非法来源一律拒绝且不落库（枚举/FILE 证据不全/MANUAL 缺复核/来源含网络地址）', () => {
+        const before = countRows();
+        const bads = [
+          // 四正交维度枚举非法
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x1', valueKind: 'GUESSED', acquisitionSource: 'INTERNAL', verificationStatus: 'VERIFIED', qualityGrade: 'A' },
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x2', valueKind: 'OBSERVED', acquisitionSource: 'OPC_UA', verificationStatus: 'VERIFIED', qualityGrade: 'A' },
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x3', valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL', verificationStatus: 'TRUSTED', qualityGrade: 'A' },
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x4', valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL', verificationStatus: 'VERIFIED', qualityGrade: 'S' },
+          // FILE 来源证据不全（缺 sha256/locator/declaredBy）
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x5', valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: 'VERIFIED', qualityGrade: 'A', sourceSystem: 'LIMS_FILE_EXPORT', importBatchId: SC1_BATCH },
+          // MANUAL 缺复核信息
+          { dataClass: 'MANUAL_CORRECTION', entityType: 'task_process_metric_value', entityId: 'x6', valueKind: 'OBSERVED', acquisitionSource: 'MANUAL', verificationStatus: 'VERIFIED', qualityGrade: 'A' },
+          // 来源写成网络地址（离线取证红线）
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x7', valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL', verificationStatus: 'VERIFIED', qualityGrade: 'A', sourceSystem: 'opc.tcp://10.0.0.8:4840' },
+          { dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'x8', valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL', verificationStatus: 'VERIFIED', qualityGrade: 'A', sourceSystem: '192.168.1.20' },
+        ];
+        bads.forEach(bad => {
+          let threw = false;
+          try { prov.recordOrigin(bad, sc1db); }
+          catch (e) { threw = e.errorCode === 'PROVENANCE_INVALID_SOURCE'; }
+          assert(threw, `非法来源应被拒：${JSON.stringify(bad)}`);
+        });
+        assertEq(countRows(), before, '全部非法来源都不得落库');
+      });
+
+      // —— 构造完整链路：聚合原始（FILE）→ 单位换算 → 协调值 → 模型输入/建议 ——
+      const rawAgg = prov.recordOrigin({
+        dataClass: 'TIMESERIES', fieldCode: 'sc1_temp', importBatchId: SC1_BATCH,
+        valueKind: 'OBSERVED', acquisitionSource: 'FILE',
+        verificationStatus: 'UNVERIFIED', qualityGrade: 'B',
+        sourceSystem: 'DCS_FILE_EXPORT', sourceFileSha256: 'sha-sc1-0001',
+        sourceLocator: 'Sheet1!A2', sourceDeclaredBy: '张工', sourceDeclaredAt: '2026-07-25T00:00:00.000Z',
+      }, sc1db);
+      const converted = prov.recordOrigin({
+        dataClass: 'DERIVED', entityType: 'derived_value', entityId: 'conv-1', fieldCode: 'sc1_temp',
+        valueKind: 'CALCULATED', acquisitionSource: 'INTERNAL',
+        verificationStatus: 'UNVERIFIED', qualityGrade: 'B', value: 775.3, unit: 'K',
+      }, sc1db);
+      const reconciled = prov.recordOrigin({
+        dataClass: 'DERIVED', entityType: 'derived_value', entityId: 'recon-1', fieldCode: 'sc1_temp',
+        valueKind: 'CALCULATED', acquisitionSource: 'INTERNAL',
+        verificationStatus: 'VERIFIED', qualityGrade: 'A', value: 775.1, unit: 'K',
+      }, sc1db);
+
+      await t('SC1-6 recordTransformation：合法建边（多入一出各一行）；未知血缘/自环被拒', () => {
+        const e1 = prov.recordTransformation({
+          inputLineageIds: rawAgg.id, outputLineageId: converted.id,
+          transformationType: 'unit_convert', formulaId: 'degC2K', parameters: { offset: 273.15 },
+          performedBy: '系统',
+        }, sc1db);
+        assertEq(e1.length, 1, '一入一出 → 一条边');
+        const e2 = prov.recordTransformation({
+          inputLineageIds: [converted.id],
+          outputLineageId: reconciled.id, transformationType: 'reconcile', performedBy: '系统',
+        }, sc1db);
+        assertEq(e2.length, 1);
+        let threwUnknown = false;
+        try { prov.recordTransformation({ inputLineageIds: 'not-exist', outputLineageId: reconciled.id, transformationType: 'x' }, sc1db); }
+        catch (e) { threwUnknown = e.errorCode === 'PROVENANCE_UNKNOWN_LINEAGE'; }
+        assert(threwUnknown, '未知上游血缘必须阻断');
+        let threwSelf = false;
+        try { prov.recordTransformation({ inputLineageIds: reconciled.id, outputLineageId: reconciled.id, transformationType: 'x' }, sc1db); }
+        catch (e) { threwSelf = e.errorCode === 'PROVENANCE_INVALID_TRANSFORMATION'; }
+        assert(threwSelf, '自环必须阻断');
+      });
+
+      await t('SC1-7 recordConsumption：白名单外消费方被拒；同一消费重复登记幂等', () => {
+        const u1 = prov.recordConsumption({ lineageIds: reconciled.id, consumerType: 'model_run', consumerId: 'run-1', purpose: '模型输入' }, sc1db);
+        const u1b = prov.recordConsumption({ lineageIds: reconciled.id, consumerType: 'model_run', consumerId: 'run-1', purpose: '模型输入' }, sc1db);
+        assertEq(u1[0].id, u1b[0].id, '重复消费登记应幂等复用同一行');
+        const u2 = prov.recordConsumption({ lineageIds: [reconciled.id], consumerType: 'recommendation', consumerId: 'rec-9' }, sc1db);
+        assertEq(u2.length, 1);
+        let threw = false;
+        try { prov.recordConsumption({ lineageIds: reconciled.id, consumerType: 'chatbot', consumerId: 'c-1' }, sc1db); }
+        catch (e) { threw = e.errorCode === 'PROVENANCE_INVALID_CONSUMER'; }
+        assert(threw, `消费方类型必须在白名单内（${prov.CONSUMER_TYPES.join('/')}）`);
+        let threwUnknown = false;
+        try { prov.recordConsumption({ lineageIds: 'ghost', consumerType: 'task', consumerId: 't-1' }, sc1db); }
+        catch (e) { threwUnknown = e.errorCode === 'PROVENANCE_UNKNOWN_LINEAGE'; }
+        assert(threwUnknown, '消费不存在的血缘必须阻断');
+      });
+
+      await t('SC1-8 traceBack：从协调值回到 FILE 原始来源（两级祖先 + 源头证据齐全）', () => {
+        const back = prov.traceBack(reconciled.id, undefined, sc1db);
+        assertEq(back.target.id, reconciled.id);
+        assertEq(back.ancestors.length, 2, '应回溯出换算值 + 聚合原始两级');
+        assertEq(back.transformations.length, 2, '链路上应有两条变换边');
+        assertEq(back.roots.length, 1, '源头唯一');
+        assertEq(back.roots[0].id, rawAgg.id, '源头应是 import_batch 聚合行');
+        assertEq(back.roots[0].acquisitionSource, 'FILE');
+        assertEq(back.roots[0].sourceFileSha256, 'sha-sc1-0001', '源头必须带文件哈希证据');
+        assertEq(back.roots[0].granularity, 'AGGREGATE');
+        assertEq(back.truncated, false);
+        const types = back.transformations.map(x => x.transformationType).sort();
+        assertEq(types.join(','), 'reconcile,unit_convert');
+      });
+
+      await t('SC1-9 traceForward：从原始来源前推到下游派生值与消费方（模型运行/建议）', () => {
+        const fwd = prov.traceForward(rawAgg.id, undefined, sc1db);
+        assertEq(fwd.target.id, rawAgg.id);
+        assertEq(fwd.descendants.length, 2, '下游应含换算值与协调值');
+        assert(fwd.descendants.some(x => x.id === reconciled.id), '协调值应在下游集合内');
+        const consumerKeys = fwd.consumers.map(c => `${c.consumerType}:${c.consumerId}`).sort();
+        assertEq(consumerKeys.join(','), 'model_run:run-1,recommendation:rec-9', '应聚出全部下游消费方');
+        assertEq(fwd.truncated, false);
+        // 无下游的孤立行前推为空集
+        const lone = prov.recordOrigin({
+          dataClass: 'LAB_RESULT', entityType: 'lab_result', entityId: 'lab-lonely', fieldCode: 'sc1_lab_ph',
+          valueKind: 'OBSERVED', acquisitionSource: 'INTERNAL', verificationStatus: 'VERIFIED', qualityGrade: 'A',
+        }, sc1db);
+        const empty = prov.traceForward(lone.id, undefined, sc1db);
+        assertEq(empty.descendants.length, 0);
+        assertEq(empty.consumers.length, 0);
+      });
+
+      await t('SC1-10 环路与未知 id：traceBack 不死循环、maxDepth 截断、未知 id 抛错', () => {
+        const a = prov.recordOrigin({ dataClass: 'DERIVED', entityType: 'derived_value', entityId: 'cyc-a', valueKind: 'CALCULATED', acquisitionSource: 'INTERNAL', verificationStatus: 'UNVERIFIED', qualityGrade: 'C' }, sc1db);
+        const b = prov.recordOrigin({ dataClass: 'DERIVED', entityType: 'derived_value', entityId: 'cyc-b', valueKind: 'CALCULATED', acquisitionSource: 'INTERNAL', verificationStatus: 'UNVERIFIED', qualityGrade: 'C' }, sc1db);
+        prov.recordTransformation({ inputLineageIds: a.id, outputLineageId: b.id, transformationType: 'loop1' }, sc1db);
+        prov.recordTransformation({ inputLineageIds: b.id, outputLineageId: a.id, transformationType: 'loop2' }, sc1db);
+        const back = prov.traceBack(b.id, undefined, sc1db);
+        assertEq(back.ancestors.length, 1, '环路应被 visited 去重，只回溯一次');
+        const shallow = prov.traceBack(reconciled.id, { maxDepth: 1 }, sc1db);
+        assertEq(shallow.truncated, true, 'maxDepth 到顶应标 truncated 而非抛错');
+        let threw = false;
+        try { prov.traceBack('no-such-lineage', undefined, sc1db); }
+        catch (e) { threw = e.errorCode === 'PROVENANCE_UNKNOWN_LINEAGE'; }
+        assert(threw, '未知血缘 id 应抛 PROVENANCE_UNKNOWN_LINEAGE');
+      });
+
+      await t('SC1-11 IPC 契约：provenance:* 三个写口校验 Capability Token 且 op 已注册为高危', () => {
+        const ipcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/provenance.ts'), 'utf8');
+        const caps = require(path.join(R, 'dist/main/ipc-capabilities'));
+        assert(caps.HIGH_RISK_OPS.has('provenance.edit'), 'provenance.edit 必须在高危操作白名单内');
+        ['provenance:record', 'provenance:recordTransformation', 'provenance:recordConsumption'].forEach(ch => {
+          assert(ipcSrc.includes(`'${ch}'`), `应注册 ${ch}`);
+        });
+        assert(ipcSrc.includes("capabilityManager.verify(token, 'provenance.edit'"), '写口必须校验 provenance.edit token');
+        assert(ipcSrc.includes('ctx.actor().name'), '变换操作人必须取主进程会话，不接受渲染层传名');
+        const preloadSrc = fs.readFileSync(path.join(R, 'src/main/preload.ts'), 'utf8');
+        assert(/provenance:\s*\{/.test(preloadSrc), 'preload 应暴露 provenance 命名空间');
+      });
+
+      try { sc1db.close(); } catch (_) {}
+    }
+  }
+
+  // ══ SD1 · V6.0 D1 变量语义管理（field_dictionary 9 列 · 字典编辑器扩展 · 节点指标只读摘要）══
+  section('SD1 · V6.0 D1 变量语义管理（字典 9 列读写往返 · 非法枚举拒绝 · 节点指标只读摘要无第二写口）');
+  {
+    // 前面 SB1/SH1/SH2/SC1 等段各自把 getDatabase() 单例指向自己的 fixture 库并在段尾 close()，
+    // 未复原主库；本段走 graphRepo（内部用单例 getDatabase()）而非显式 db 句柄，必须先复原，
+    // 否则 upsertField/getField 会打到已关闭的连接上（同 SQW1 复原口径）。
+    try { db = dbMod.initDatabase(path.join(testDir, 'gongzhice.db')); }
+    catch (e) { console.log(`${C.yellow}⚠ SD1 复原主库失败: ${e.message}${C.reset}`); }
+
+    await t('SD1-1 upsertField 可写入变量语义 8 列并原样读回', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      const entry = graphRepo.upsertField({
+        field_code: 'TEST_D1_MV01', field_name: 'D1测试可操纵变量',
+        unit: '℃', field_category: 'process',
+        variable_type: 'Quantity', variable_role: 'MV',
+        is_manipulable: 1, can_ml_input: 1, can_econ_input: 0,
+        normal_range_min: 10, normal_range_max: 90, max_step_change: 5,
+      });
+      assertEq(entry.variable_type, 'Quantity', 'variable_type 应原样写入');
+      assertEq(entry.variable_role, 'MV', 'variable_role 应原样写入');
+      assertEq(entry.is_manipulable, 1, 'is_manipulable 应为 1');
+      assertEq(entry.can_ml_input, 1, 'can_ml_input 应为 1');
+      assertEq(entry.can_econ_input, 0, 'can_econ_input 应为 0');
+      assertEq(entry.normal_range_min, 10, 'normal_range_min 应原样写入');
+      assertEq(entry.normal_range_max, 90, 'normal_range_max 应原样写入');
+      assertEq(entry.max_step_change, 5, 'max_step_change 应原样写入');
+      const reread = graphRepo.getField('TEST_D1_MV01');
+      assertEq(reread.variable_role, 'MV', 'getField 重读应一致');
+    });
+
+    await t('SD1-2 不传 D1 语义列的再次 upsert 不清零既有值（隔离更新，同 monotonic_json/fluid 口径）', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      const updated = graphRepo.upsertField({ field_code: 'TEST_D1_MV01', field_name: 'D1测试可操纵变量（改名）' });
+      assertEq(updated.variable_type, 'Quantity', 'variable_type 不应被不带该参数的 upsert 清零');
+      assertEq(updated.variable_role, 'MV', 'variable_role 不应被清零');
+      assertEq(updated.is_manipulable, 1, 'is_manipulable 不应被清零');
+      assertEq(updated.normal_range_max, 90, 'normal_range_max 不应被清零');
+    });
+
+    await t('SD1-3 metadata_version 在语义列被显式编辑时递增', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      const before = graphRepo.getField('TEST_D1_MV01').metadata_version;
+      const after1 = graphRepo.upsertField({ field_code: 'TEST_D1_MV01', field_name: 'D1测试可操纵变量', max_step_change: 8 });
+      assertEq(after1.metadata_version, before + 1, '语义列被显式传入应使 metadata_version +1');
+      // 不带任何 D1 语义列的普通 upsert 不应推高版本号
+      const after2 = graphRepo.upsertField({ field_code: 'TEST_D1_MV01', field_name: 'D1测试可操纵变量2' });
+      assertEq(after2.metadata_version, after1.metadata_version, '不涉及语义列的编辑不应推高 metadata_version');
+    });
+
+    await t('SD1-4 variable_type 非法枚举值应被阻断式拒绝（不允许仅警告，同 field_code 唯一性口径）', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      let threw = false, msg = '';
+      try {
+        graphRepo.upsertField({ field_code: 'TEST_D1_BADTYPE', field_name: 'D1非法类型测试', variable_type: 'NotARealType' });
+      } catch (e) { threw = true; msg = e.message || ''; }
+      assert(threw, 'variable_type 非法枚举应抛错');
+      assert(/variable_type/.test(msg), '错误信息应指出 variable_type');
+      const leaked = graphRepo.getField('TEST_D1_BADTYPE');
+      assert(!leaked, '被拒绝的写入不应残留任何字段记录');
+    });
+
+    await t('SD1-5 variable_role 非法枚举值应被阻断式拒绝', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      let threw = false;
+      try {
+        graphRepo.upsertField({ field_code: 'TEST_D1_MV01', field_name: 'D1测试可操纵变量', variable_role: 'NOT_A_ROLE' });
+      } catch (e) { threw = true; }
+      assert(threw, 'variable_role 非法枚举应抛错');
+      // 拒绝后既有合法值不应被半写入污染
+      const stillOk = graphRepo.getField('TEST_D1_MV01');
+      assertEq(stillOk.variable_role, 'MV', '拒绝的写入不应污染既有 variable_role');
+    });
+
+    await t('SD1-6 合法空串/未设置 variable_type|variable_role 允许清空（非"不传"而是显式清空）', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      const cleared = graphRepo.upsertField({ field_code: 'TEST_D1_MV01', field_name: 'D1测试可操纵变量', variable_type: '', variable_role: '' });
+      assertEq(cleared.variable_type, null, '显式传空串应清空为 NULL');
+      assertEq(cleared.variable_role, null, '显式传空串应清空为 NULL');
+    });
+
+    await t('SD1-7 listNodeMetrics 只读摘要：D1 八列从 field_dictionary JOIN 读出，绑定表本身不存副本', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      graphRepo.upsertField({
+        field_code: 'TEST_D1_MV02', field_name: 'D1测试第二可操纵变量',
+        variable_type: 'Flow', variable_role: 'CV', is_manipulable: 0, can_econ_input: 1,
+        normal_range_min: 1, normal_range_max: 2, max_step_change: 0.5,
+      });
+      const node = graphRepo.addNode({ nodeType: 'reactor', displayName: 'D1测试节点', x: 0, y: 0 });
+      graphRepo.bindMetric({ node_id: node.node_id, field_code: 'TEST_D1_MV02' });
+      const metrics = graphRepo.listNodeMetrics(node.node_id);
+      const m = metrics.find(x => x.field_code === 'TEST_D1_MV02');
+      assertNotNull(m, '绑定的测点应出现在列表中');
+      assertEq(m.variable_type, 'Flow', '只读摘要应含 variable_type');
+      assertEq(m.variable_role, 'CV', '只读摘要应含 variable_role');
+      assertEq(m.can_econ_input, 1, '只读摘要应含 can_econ_input');
+      assertEq(m.normal_range_max, 2, '只读摘要应含 normal_range_max');
+      // 绑定表 cp_graph_node_metrics 本身不应新增任何 D1 语义列（全局裁定 5：不建平行真相源）
+      const bindCols = db.prepare("PRAGMA table_info(cp_graph_node_metrics)").all().map(c => c.name);
+      ['variable_type', 'variable_role', 'is_manipulable', 'can_ml_input', 'can_econ_input',
+        'normal_range_min', 'normal_range_max', 'max_step_change'].forEach(col => {
+        assert(!bindCols.includes(col), `cp_graph_node_metrics 不应有平行列 ${col}（元数据只在 field_dictionary）`);
+      });
+    });
+
+    await t('SD1-8 渲染层：节点指标只读摘要函数无第二处 dict 写调用（全局裁定 5：不建第二编辑入口）', () => {
+      const src = fs.readFileSync(path.join(R, 'src/renderer/pages/page-process-graph.js'), 'utf8');
+      // 节点指标检视区：从 _pgLoadInspectorMetrics 起，到下一段"操作周期维度"分隔注释止
+      const start = src.indexOf('async function _pgLoadInspectorMetrics');
+      const end = src.indexOf('P0-A3 — 操作周期维度', start);
+      assert(start > -1 && end > start, '应能定位节点指标检视区源码范围');
+      const region = src.slice(start, end);
+      assert(!/dict\.upsertField|dict\.deleteField/.test(region), '节点指标检视/只读摘要区不应出现字典写调用（唯一编辑入口=字段字典编辑器）');
+      // 全文只应有一处 upsertField / deleteField 调用点（统一字段编辑器 pgDictSaveFieldEditor / pgDictDeleteField）
+      const upsertCalls = (src.match(/window\.api\.dict\.upsertField\(/g) || []).length;
+      const deleteCalls = (src.match(/window\.api\.dict\.deleteField\(/g) || []).length;
+      assertEq(upsertCalls, 1, '全文应仅有一处 dict.upsertField 调用（字段字典编辑器）');
+      assertEq(deleteCalls, 1, '全文应仅有一处 dict.deleteField 调用（字段字典编辑器）');
+    });
+
+    await t('SD1-9 IPC dict:upsertField 写口仍走既有 graph.edit Capability Token 鉴权（未新开平行写口）', () => {
+      const ipcSrc = fs.readFileSync(path.join(R, 'src/main/ipc/graph.ts'), 'utf8');
+      const upsertBlock = ipcSrc.slice(ipcSrc.indexOf("'dict:upsertField'"), ipcSrc.indexOf("'dict:getField'"));
+      assert(/requireGraphEdit\(capabilityToken\)/.test(upsertBlock), 'dict:upsertField 应校验 graph.edit token');
+    });
+  }
+
+  section('SE1 · V6.0 E1 量纲内核（branded Quantity / 单位归一 / property-based 性质）');
+  {
+    let iq = null, iqs = null, fc = null;
+    try { iq = require(path.join(R, 'dist/services/industrial-quantity')); } catch (_) {}
+    try { iqs = require(path.join(R, 'dist/services/industrial-quantity-service')); } catch (_) {}
+    try { fc = require('fast-check'); } catch (_) {}
+
+    const se1Path = path.join(testDir, 'se1_quantity_fixture.db');
+    try { fs.rmSync(se1Path, { force: true }); } catch (_) {}
+    let se1db = null;
+    if (iq && iqs) {
+      try { se1db = dbMod.initDatabase(se1Path); }
+      catch (e) { console.log(`${C.yellow}⚠ SE1 建库失败: ${e.message}${C.reset}`); }
+    }
+
+    if (!iq || !iqs || !se1db) { skip('SE1 依赖缺失（dist/industrial-quantity* 或建库失败）'); }
+    else {
+      const svc = iqs.industrialQuantityService;
+      svc.clearCache();
+
+      // 测试字段：压力（无 offset 族）/ 温度（有 offset）/ 温差 / 流量 / 质量 / 无量纲 / 无量纲登记缺失
+      const mkF = (code, name, unit, type) => {
+        se1db.prepare(
+          `INSERT OR REPLACE INTO field_dictionary (field_code, field_name, unit, data_type, standard_field_type)
+           VALUES (?, ?, ?, 'number', ?)`
+        ).run(code, name, unit, type);
+      };
+      mkF('SE1_P_TOP', 'SE1塔顶压力', 'kPa', 'pressure');
+      mkF('SE1_T_TOP', 'SE1塔顶温度', '℃', 'temperature');
+      mkF('SE1_DT_TOP', 'SE1塔顶温差', '℃', 'temperature_delta');
+      mkF('SE1_F_FEED', 'SE1进料流量', 't/h', 'flow');
+      mkF('SE1_M_CAT', 'SE1催化剂用量', 't', 'catalyst_amount');
+      mkF('SE1_YIELD', 'SE1收率', '%', 'yield_rate');
+      mkF('SE1_NO_TYPE', 'SE1无标准类型字段', 'kPa', null);
+      svc.clearCache();
+
+      const relOk = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
+
+      await t('SE1-1 DimensionKey 序列化/解析往返（含 DIMLESS / Θ1Δ / CUR）', () => {
+        assertEq(iq.dimensionKey({ m: 1, l: -3 }), 'M1L-3', '密度量纲键');
+        assertEq(iq.dimensionKey({}), 'DIMLESS', '全零指数应为 DIMLESS');
+        assertEq(iq.dimensionKey({ theta: 1, delta: true }), 'Θ1Δ', '温差量纲键');
+        assertEq(iq.dimensionKey({ cur: 1, m: -1 }), 'CUR1M-1', '单价量纲键（元/kg）');
+        const e = iq.parseDimensionKey('M1L-1T-2');
+        assertNotNull(e, '压力量纲应可解析');
+        assertEq(`${e.m},${e.l},${e.t},${e.theta}`, '1,-1,-2,0', '压力指数');
+        assertEq(iq.parseDimensionKey('NOT_A_DIM'), null, '非法量纲键应返回 null');
+        assertEq(iq.isDeltaDim('Θ1Δ'), true, 'Θ1Δ 应被识别为温差量纲');
+      });
+
+      await t('SE1-2 fromField：构造即归一到 base 单位（kPa→Pa / t/h→kg/h / K→℃）', () => {
+        const p = svc.fromField('SE1_P_TOP', 120, null, se1db);
+        assertEq(p.dim, 'M1L-1T-2', '压力量纲');
+        assertEq(p.baseUnit, 'pa', '压力 base 单位');
+        assert(relOk(p.value, 120000, 1e-12), `120 kPa 应归一为 120000 Pa，实为 ${p.value}`);
+        const f = svc.fromField('SE1_F_FEED', 2, null, se1db);
+        assertEq(f.dim, 'M1T-1', '质量流量量纲');
+        assert(relOk(f.value, 2000, 1e-12), '2 t/h 应归一为 2000 kg/h');
+        const tk = svc.fromField('SE1_T_TOP', 373.15, 'K', se1db);
+        assertEq(tk.dim, 'Θ1', '绝对温度量纲');
+        assert(relOk(tk.value, 100, 1e-9), `373.15 K 应归一为 100 ℃，实为 ${tk.value}`);
+      });
+
+      await t('SE1-3 fromField：量纲未登记 → DimensionError(UNREGISTERED_DIMENSION)（不静默降级）', () => {
+        let err = null;
+        try { svc.fromField('SE1_NO_TYPE', 1, null, se1db); } catch (e) { err = e; }
+        assertNotNull(err, '无 standard_field_type 的字段应抛错');
+        assertEq(err.code, 'UNREGISTERED_DIMENSION', `错误码应为 UNREGISTERED_DIMENSION，实为 ${err.code}`);
+        let err2 = null;
+        try { svc.fromField('SE1_NOT_EXIST_AT_ALL', 1, null, se1db); } catch (e) { err2 = e; }
+        assertEq(err2 && err2.code, 'UNREGISTERED_DIMENSION', '字典无此字段同样应阻断');
+        assertEq(svc.dimensionOfField('SE1_NO_TYPE', se1db), null, 'dimensionOfField 未知量纲应返回 null');
+        assertEq(svc.dimensionOfField('SE1_YIELD', se1db), 'DIMLESS', '收率应为纯无量纲');
+      });
+
+      if (!fc) { skip('SE1-4~7 property-based（fast-check 未安装）'); }
+      else {
+        await t('SE1-4 性质①往返恒等：toDisplay(fromField(v,u),u) ≈ v（无 offset 族，相对误差<1e-12）', () => {
+          const units = ['pa', 'kpa', 'mpa', 'bar', 'psi', 'atm'];
+          fc.assert(fc.property(
+            fc.constantFrom.apply(fc, units),
+            fc.double({ min: -1e6, max: 1e6, noNaN: true, noDefaultInfinity: true }),
+            (u, v) => {
+              const q = svc.fromField('SE1_P_TOP', v, u, se1db);
+              const back = svc.toDisplay(q, u, se1db);
+              return relOk(back.value, v, 1e-12);
+            }
+          ), { numRuns: 200 });
+          // 带 offset 的温度族单独走绝对误差口径（℃/K/°F 往返含相消）
+          fc.assert(fc.property(
+            fc.constantFrom('c', 'k', 'f'),
+            fc.double({ min: -500, max: 2000, noNaN: true, noDefaultInfinity: true }),
+            (u, v) => {
+              const q = svc.fromField('SE1_T_TOP', v, u, se1db);
+              return relOk(svc.toDisplay(q, u, se1db).value, v, 1e-9);
+            }
+          ), { numRuns: 200 });
+        });
+
+        await t('SE1-5 性质②路径无关：u1→base→u2 与 u1→u3→u2 结果一致', () => {
+          const units = ['pa', 'kpa', 'mpa', 'bar', 'psi', 'atm'];
+          const pick = fc.constantFrom.apply(fc, units);
+          fc.assert(fc.property(
+            pick, pick, pick,
+            fc.double({ min: -1e5, max: 1e5, noNaN: true, noDefaultInfinity: true }),
+            (u1, u2, u3, v) => {
+              const direct = svc.toDisplay(svc.fromField('SE1_P_TOP', v, u1, se1db), u2, se1db).value;
+              const viaU3 = svc.toDisplay(svc.fromField('SE1_P_TOP', v, u1, se1db), u3, se1db).value;
+              const hop = svc.toDisplay(svc.fromField('SE1_P_TOP', viaU3, u3, se1db), u2, se1db).value;
+              return relOk(direct, hop, 1e-10);
+            }
+          ), { numRuns: 200 });
+        });
+
+        await t('SE1-6 性质③跨量纲必抛：add/sub/cmp 对不同 dim 恒抛 DimensionError（含伪造 dim 注入）', () => {
+          const dims = ['M1L-1T-2', 'M1T-1', 'Θ1', 'DIMLESS', 'CUR1', 'M1'];
+          const pick = fc.constantFrom.apply(fc, dims);
+          fc.assert(fc.property(
+            pick, pick,
+            fc.double({ min: -1e3, max: 1e3, noNaN: true, noDefaultInfinity: true }),
+            fc.double({ min: -1e3, max: 1e3, noNaN: true, noDefaultInfinity: true }),
+            (d1, d2, v1, v2) => {
+              if (d1 === d2) return true;
+              // 伪造 dim（模拟 as 强转注入）也必须被运行期拦下
+              const a = iq.makeQuantity(v1, 'u1', d1);
+              const b = iq.makeQuantity(v2, 'u2', d2);
+              for (const fn of [iq.add, iq.sub, iq.cmp]) {
+                let caught = null;
+                try { fn(a, b); } catch (e) { caught = e; }
+                if (!caught || caught.name !== 'DimensionError') return false;
+              }
+              return true;
+            }
+          ), { numRuns: 300 });
+        });
+
+        await t('SE1-7 性质⑤乘除指数代数：mul/div 量纲与手算一致，DIMLESS 是乘法单位元', () => {
+          const exp = () => fc.record({
+            m: fc.integer({ min: -3, max: 3 }),
+            l: fc.integer({ min: -3, max: 3 }),
+            t: fc.integer({ min: -3, max: 3 }),
+            theta: fc.integer({ min: -2, max: 2 }),
+          });
+          fc.assert(fc.property(exp(), exp(), (ea, eb) => {
+            const a = iq.makeQuantity(2, 'ua', iq.dimensionKey(ea));
+            const b = iq.makeQuantity(3, 'ub', iq.dimensionKey(eb));
+            const m = iq.mul(a, b), d = iq.div(a, b);
+            const expectM = iq.dimensionKey({ m: ea.m + eb.m, l: ea.l + eb.l, t: ea.t + eb.t, theta: ea.theta + eb.theta });
+            const expectD = iq.dimensionKey({ m: ea.m - eb.m, l: ea.l - eb.l, t: ea.t - eb.t, theta: ea.theta - eb.theta });
+            return m.dim === expectM && d.dim === expectD
+              && iq.mul(a, iq.dimensionless(1)).dim === a.dim
+              && iq.mul(a, iq.dimensionless(1)).value === a.value;
+          }), { numRuns: 300 });
+        });
+      }
+
+      await t('SE1-8 性质④温差铁律：sub(T1,T2)→Θ1Δ、add(T,ΔT)→Θ1，℃/K 下温差数值相等', () => {
+        const t1 = svc.fromField('SE1_T_TOP', 120, 'c', se1db);
+        const t2 = svc.fromField('SE1_T_TOP', 80, 'c', se1db);
+        const d = iq.sub(t1, t2);
+        assertEq(d.dim, 'Θ1Δ', 'sub(T1,T2) 应产出温差量纲');
+        assert(relOk(d.value, 40, 1e-9), `温差应为 40，实为 ${d.value}`);
+        const t3 = iq.add(t1, d);
+        assertEq(t3.dim, 'Θ1', 'add(T,ΔT) 应仍是绝对温度');
+        assert(relOk(t3.value, 160, 1e-9), 'T+ΔT 数值');
+        // offset 不参与温差换算：10 K 的温差 = 10 ℃ 的温差
+        const dK = svc.fromField('SE1_DT_TOP', 10, 'K', se1db);
+        const dC = svc.fromField('SE1_DT_TOP', 10, 'c', se1db);
+        assertEq(dK.dim, 'Θ1Δ', '温差字段量纲应为 Θ1Δ');
+        assert(relOk(dK.value, dC.value, 1e-12), `℃/K 温差应数值相等：${dK.value} vs ${dC.value}`);
+        assert(relOk(svc.toDisplay(dK, 'k', se1db).value, 10, 1e-12), '温差出口换算亦不套 offset');
+      });
+
+      await t('SE1-9 运行期兜底：add(T1,T2) / 裸 number / NaN 一律抛 DimensionError', () => {
+        const t1 = iq.temperature(120), t2 = iq.temperature(80);
+        let e1 = null; try { iq.add(t1, t2); } catch (e) { e1 = e; }
+        assertEq(e1 && e1.code, 'DIMENSION_MISMATCH', '两个绝对温度相加应运行期阻断');
+        let e2 = null; try { iq.add(t1, 5); } catch (e) { e2 = e; }
+        assertEq(e2 && e2.code, 'NOT_A_QUANTITY', '裸 number 禁入运算');
+        let e3 = null; try { iq.makeQuantity(NaN, 'kg', 'M1'); } catch (e) { e3 = e; }
+        assertEq(e3 && e3.code, 'NON_FINITE_VALUE', 'NaN 禁入构造器');
+        let e4 = null; try { iq.div(iq.dimensionless(1), iq.dimensionless(0)); } catch (e) { e4 = e; }
+        assertEq(e4 && e4.code, 'NON_FINITE_VALUE', '除零应阻断');
+      });
+
+      await t('SE1-10 跨量纲出口换算必抛 CROSS_DIMENSION_CONVERSION（复用 unit_conversions 语义）', () => {
+        const p = svc.fromField('SE1_P_TOP', 120, 'kpa', se1db);
+        let err = null;
+        try { svc.toDisplay(p, 'c', se1db); } catch (e) { err = e; }
+        assertEq(err && err.code, 'CROSS_DIMENSION_CONVERSION', '把压力显示成 ℃ 必须抛错');
+        let err2 = null;
+        try { svc.toDisplay(p, 'no_such_unit', se1db); } catch (e) { err2 = e; }
+        assertEq(err2 && err2.code, 'UNKNOWN_UNIT', '未登记单位应抛 UNKNOWN_UNIT');
+        assertEq(svc.toDisplay(p, 'bar', se1db).unit, 'bar', '同族目标单位应可换算');
+      });
+
+      await t('SE1-11 CUR 伪量纲：数量×单价=CUR1、CUR±CUR 合法、CUR×CUR 阻断', () => {
+        const m = svc.fromField('SE1_M_CAT', 2, 't', se1db);   // 2 t → 2000 kg（M1）
+        assertEq(m.dim, 'M1', '催化剂用量应为质量量纲');
+        const price = iq.makeQuantity(3, 'CNY/kg', 'CUR1M-1'); // 3 元/kg
+        const line = iq.mul(m, price);
+        assertEq(line.dim, 'CUR1', '数量×单价应得货币量纲');
+        assert(relOk(line.value, 6000, 1e-12), `2000kg × 3元/kg = 6000，实为 ${line.value}`);
+        assertEq(line.derived, true, 'mul 结果应标记 derived（落库前须 assertDim）');
+        const total = iq.add(iq.assertDim(line, 'CUR1'), iq.currency(400));
+        assert(relOk(total.value, 6400, 1e-12), 'CUR+CUR 应合法');
+        let err = null;
+        try { iq.mul(line, iq.currency(2)); } catch (e) { err = e; }
+        assertEq(err && err.code, 'CURRENCY_DEGREE', '货币二次幂应阻断');
+      });
+
+      await t('SE1-12 assertDim 是唯一窄化口：量纲不符抛错、通过后清除 derived 标记', () => {
+        const m = iq.makeQuantity(2, 'kg', 'M1');
+        const v = iq.makeQuantity(4, 'm3', 'L3');
+        const rho = iq.div(m, v);
+        assertEq(rho.dim, 'M1L-3', '质量/体积应得密度量纲');
+        assertEq(rho.derived, true, 'div 结果应标记 derived');
+        const checked = iq.assertDim(rho, 'M1L-3');
+        assertEq(checked.derived, undefined, 'assertDim 通过后应清除 derived');
+        let err = null;
+        try { iq.assertDim(rho, 'M1T-1'); } catch (e) { err = e; }
+        assertEq(err && err.code, 'DIMENSION_MISMATCH', 'assertDim 量纲不符必须抛错');
+        assertEq(svc.isRegisteredDim('M1L-3', se1db), true, '密度量纲已在 field_type_dimensions 登记');
+        assertEq(svc.isRegisteredDim('M1L-3T5', se1db), false, '臆造量纲不应被认为已登记');
+      });
+
+      await t('SE1-13 molarBridge：kg↔mol 双向桥（substance_molar_mass 单一事实源）', () => {
+        const water = iq.makeQuantity(1.8015, 'kg', 'M1');
+        const mol = svc.molarBridge(water, 'Water', se1db);
+        assertEq(mol.dim, 'N1', '质量桥接后应为物质的量量纲');
+        assertEq(mol.baseUnit, 'mol', 'base 单位应为 mol');
+        assert(relOk(mol.value, 100, 1e-9), `1.8015 kg 水应约 100 mol，实为 ${mol.value}`);
+        const back = svc.molarBridge(mol, 'Water', se1db);
+        assertEq(back.dim, 'M1', '反向桥接应回到质量量纲');
+        assert(relOk(back.value, 1.8015, 1e-9), '摩尔桥往返应恒等');
+        let err = null;
+        try { svc.molarBridge(water, 'SE1_NOT_A_SUBSTANCE', se1db); } catch (e) { err = e; }
+        assertEq(err && err.code, 'UNKNOWN_SUBSTANCE', '无分子量物质应抛 UNKNOWN_SUBSTANCE');
+      });
+
+      await t('SE1-14 禁平行表：量纲内核只读既有四表，未新建任何元数据表', () => {
+        const svcSrc = fs.readFileSync(path.join(R, 'src/services/industrial-quantity-service.ts'), 'utf8');
+        assert(!/CREATE\s+TABLE/i.test(svcSrc), '量纲服务不得建表（全局裁定 5：禁平行元数据表）');
+        assert(!/INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM/i.test(svcSrc), '量纲服务应为只读（无写库语句）');
+        for (const tbl of ['field_dictionary', 'field_type_dimensions', 'unit_conversions', 'substance_molar_mass']) {
+          assert(svcSrc.indexOf(tbl) > 0, `应复用既有表 ${tbl}`);
+        }
+        const pureSrc = fs.readFileSync(path.join(R, 'src/services/industrial-quantity.ts'), 'utf8');
+        assert(!/from '\.\.\/(main|repositories)\//.test(pureSrc), '纯函数区不得依赖 DB 层');
+      });
+
+      await t('SE1-15 编译期性质固化文件在位（@ts-expect-error 守 add(T1,T2) 等编译不过）', () => {
+        const capPath = path.join(R, 'src/services/industrial-quantity.compile-assertions.ts');
+        assert(fs.existsSync(capPath), 'compile-assertions 文件应存在（编译期回潮告警器）');
+        const cap = fs.readFileSync(capPath, 'utf8');
+        const n = (cap.match(/@ts-expect-error/g) || []).length;
+        assertGt(n, 6, `@ts-expect-error 条数应 >6，实为 ${n}`);
+        assert(/add\(t1, t2\)/.test(cap), '必须固化「两个绝对温度不可相加」');
+      });
+
+      try { se1db.close(); } catch (_) {}
+    }
+  }
+
+  section('SB3 · V6.0 B3 六层包来源贯穿（provenance 兄弟键 · 生产模式缺源阻断 · ML 契约键位不变）');
+  {
+    let dpRepoB3 = null, rtmB3 = null, ctxB3 = null;
+    try {
+      dpRepoB3 = require(path.join(R, 'dist/services/data-point-repository'));
+      rtmB3    = require(path.join(R, 'dist/services/runtime-mode-service'));
+      ({ taskContextBuilder: ctxB3 } = require(path.join(R, 'dist/services/task-context-builder')));
+    } catch (e) { /* skip below */ }
+
+    const sb3Path = path.join(testDir, 'sb3_b3_fixture.db');
+    try { fs.rmSync(sb3Path, { force: true }); } catch (_) {}
+    let sb3db = null;
+    if (dpRepoB3 && rtmB3 && ctxB3 && graphRepo) {
+      try { sb3db = dbMod.initDatabase(sb3Path); }
+      catch (e) { console.log(`${C.yellow}⚠ SB3 建库失败: ${e.message}${C.reset}`); }
+    }
+
+    if (!sb3db) { skip('SB3 依赖缺失（dist 未编译 / 建库失败）'); }
+    else {
+      // FILE 来源证据完备性（v46 CHECK：acquisition_source='FILE' 时 source_system/
+      // source_file_sha256/source_locator/import_batch_id/source_declared_by/source_declared_at
+      // 六项必须齐全）。先造一条真实 historian_import_batches 行供 import_batch_id 外键引用。
+      const sb3BatchId = sb3db.prepare(
+        "INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, imported_by) VALUES (?, ?, ?, 'imported', ?)"
+      ).run('sb3_fixture.csv', 'b3'.padEnd(64, '0'), 1, '测试').lastInsertRowid;
+      const sb3FileEvidence = {
+        sourceFileSha256: 'b3'.padEnd(64, '0'),
+        sourceLocator: 'sb3_fixture.csv#row1',
+        importBatchId: Number(sb3BatchId),
+        sourceDeclaredBy: '测试',
+        sourceDeclaredAt: '2026-07-25T08:00:00.000Z',
+      };
+      // ── 图谱骨架：source / 设备 / sample / sink 各一，测点均外发（B3_ 前缀防撞码）──
+      graphRepo.upsertField({ field_code:'B3_RAW_PURITY', field_name:'原料纯度', unit:'%',  field_category:'raw_material' });
+      graphRepo.upsertField({ field_code:'B3_REACT_TEMP', field_name:'反应温度', unit:'℃', field_category:'process', safe_range_min:50, safe_range_max:300, constraint_type:'hard' });
+      graphRepo.upsertField({ field_code:'B3_INTER_CONV', field_name:'中间转化率', unit:'%', field_category:'intermediate' });
+      graphRepo.upsertField({ field_code:'B3_PROD_GRADE', field_name:'产品纯度', unit:'%',  field_category:'product' });
+      const b3src   = graphRepo.addNode({ nodeType:'source',  displayName:'B3进料罐',   parentAreaCode:'B3-AREA', parentStageCode:'B3-FEED' });
+      const b3react = graphRepo.addNode({ nodeType:'reactor', displayName:'B3反应器',   parentAreaCode:'B3-AREA', parentStageCode:'B3-RXN' });
+      const b3smpl  = graphRepo.addNode({ nodeType:'sample',  displayName:'B3采样点',   parentAreaCode:'B3-AREA', parentStageCode:'B3-RXN' });
+      const b3sink  = graphRepo.addNode({ nodeType:'sink',    displayName:'B3产品出口', parentAreaCode:'B3-AREA', parentStageCode:'B3-PROD' });
+      graphRepo.bindMetric({ node_id:b3src.node_id,   field_code:'B3_RAW_PURITY', sort_order:1, is_external_send:1 });
+      graphRepo.bindMetric({ node_id:b3react.node_id, field_code:'B3_REACT_TEMP', sort_order:1, is_external_send:1 });
+      graphRepo.bindMetric({ node_id:b3smpl.node_id,  field_code:'B3_INTER_CONV', sort_order:1, is_external_send:1 });
+      graphRepo.bindMetric({ node_id:b3sink.node_id,  field_code:'B3_PROD_GRADE', sort_order:1, is_external_send:1 });
+
+      const findL2 = (p, fc) => (p.layer2_raw_material || []).flatMap(e => e.metrics || []).find(m => m.field_code === fc);
+      const findL3 = (p, fc) => (p.layer3_process_dynamic || [])
+        .flatMap(a => a.stages || []).flatMap(s => s.units || []).flatMap(u => u.metrics || [])
+        .find(m => m.field_code === fc);
+      const findL4 = (p, fc) => (p.layer4_intermediate || []).find(r => r.result_code === fc);
+      const findL5 = (p, fc) => (p.layer5_product_quality || []).find(x => x.field_code === fc);
+      const findL6 = (p, fc) => (p.layer6_constraint_boundary || []).find(c => c.field_code === fc);
+      const findUnit = (p) => (p.layer3_process_dynamic || [])
+        .flatMap(a => a.stages || []).flatMap(s => s.units || []).find(u => u.unit_name === 'B3反应器');
+
+      // ── ① 研发模式：缺来源不阻断，一律标 Unknown ────────────────────────────
+      rtmB3.switchMode('DEVELOPMENT', { name: '测试' }, sb3db);
+      let devPkg = null;
+      let b3UnknownFields = [];
+
+      await t('SB3-1 DEVELOPMENT 模式：全字段无血缘 → 不阻断，每个字段带 provenance 且标 Unknown', () => {
+        devPkg = ctxB3.buildSixLayerPack({ database: sb3db });
+        assertNotNull(devPkg, '研发模式应正常返回六层包');
+        for (const m of [findL2(devPkg,'B3_RAW_PURITY'), findL3(devPkg,'B3_REACT_TEMP'),
+                         findL4(devPkg,'B3_INTER_CONV'), findL5(devPkg,'B3_PROD_GRADE'),
+                         findL6(devPkg,'B3_REACT_TEMP')]) {
+          assertNotNull(m, '各层字段应存在');
+          assertNotNull(m.provenance, '每个字段值必须携带 provenance');
+          assertEq(m.provenance.is_unknown, true, '无血缘时应标 Unknown');
+          assertEq(m.provenance.source_system, 'UNKNOWN', '未知来源 source_system=UNKNOWN');
+          assertEq(m.provenance.value_kind, 'ASSUMED', '复用 B1 ValueKind 枚举，不得另造');
+          assertEq(m.provenance.quality_grade, 'C', '研发模式未知来源=C 级（不 BLOCKED）');
+          assert(Array.isArray(m.provenance.transformation_history), 'transformation_history 必须是数组');
+        }
+        assertNotNull(devPkg.provenance_summary, '应有顶层 provenance_summary 旁路块');
+        assertEq(devPkg.provenance_summary.runtime_mode, 'DEVELOPMENT');
+        assertEq(devPkg.provenance_summary.blocked, false, '研发模式不阻断');
+        b3UnknownFields = devPkg.provenance_summary.unknown_fields.slice();
+        for (const fc of ['B3_RAW_PURITY','B3_REACT_TEMP','B3_INTER_CONV','B3_PROD_GRADE']) {
+          assert(b3UnknownFields.includes(fc), `unknown_fields 应含 ${fc}`);
+        }
+      });
+
+      // ── ② 变换历史透传（B1 血缘 → 六层包）──────────────────────────────────
+      await t('SB3-2 变换历史 / 四正交维度从 data_lineage_records 透传到六层包', () => {
+        dpRepoB3.recordDataPoint(sb3db, 'task', 'sb3-task', {
+          value: 502.5, unit: '℃', timestamp: '2026-07-25T08:00:00.000Z',
+          sourceSystem: 'LIMS_FILE_EXPORT', sourceTag: 'TI-3011',
+          valueKind: 'OBSERVED', acquisitionSource: 'FILE',
+          verificationStatus: 'VERIFIED', qualityGrade: 'A',
+          originalValue: 775.65,
+          transformationHistory: [
+            { type: 'unit_convert', from: 'K', to: '℃', by: 'unit-service', at: '2026-07-25T08:00:01.000Z', note: 'K-273.15' },
+          ],
+          version: 2,
+          ...sb3FileEvidence,
+        }, 'B3_REACT_TEMP');
+
+        const pkg = ctxB3.buildSixLayerPack({ database: sb3db });
+        const m = findL3(pkg, 'B3_REACT_TEMP');
+        assertNotNull(m, 'layer3 应含 B3_REACT_TEMP');
+        assertEq(m.provenance.is_unknown, false, '有血缘行时不应再标 Unknown');
+        assertEq(m.provenance.source_system, 'LIMS_FILE_EXPORT', '来源系统应透传');
+        assertEq(m.provenance.source_tag, 'TI-3011', '来源位号应透传');
+        assertEq(m.provenance.value_kind, 'OBSERVED', '数值性质应透传');
+        assertEq(m.provenance.acquisition_source, 'FILE', '采集来源应透传');
+        assertEq(m.provenance.verification_status, 'VERIFIED', '核验状态应透传');
+        assertEq(m.provenance.quality_grade, 'A', '质量等级应透传');
+        assertEq(m.provenance.timestamp, '2026-07-25T08:00:00.000Z', '数据时间应透传');
+        assertEq(m.provenance.transformation_history.length, 1, '变换历史应透传');
+        assertEq(m.provenance.transformation_history[0].type, 'unit_convert', '变换步骤类型应原样透传');
+        assert(typeof m.provenance.lineage_id === 'string' && m.provenance.lineage_id.length > 0, '应带 lineage_id 供血缘下钻');
+        // layer6 同字段共享同一来源画像
+        assertEq(findL6(pkg, 'B3_REACT_TEMP').provenance.source_system, 'LIMS_FILE_EXPORT', 'layer6 约束项同样带来源');
+      });
+
+      // ── ③ ML 契约键位保真（全局裁定 8）────────────────────────────────────
+      await t('SB3-3 ML 契约：剥掉 provenance 后各层键集与改造前逐键一致（键名/顺序/嵌套形状均不变）', () => {
+        const pkg = ctxB3.buildSixLayerPack({ database: sb3db });
+        const keys = (o) => JSON.stringify(Object.keys(o).filter(k => k !== 'provenance'));
+        assertEq(keys(findL2(pkg,'B3_RAW_PURITY')),
+          JSON.stringify(['field_code','field_name','value','unit','is_external_send']),
+          'layer2 metric 键集不得变化');
+        assertEq(keys(findL3(pkg,'B3_REACT_TEMP')),
+          JSON.stringify(['field_code','field_name','setpoint_value','actual_value','average_value','max_value','min_value','fluctuation_value','setpoint_deviation_ratio','unit','is_external_send']),
+          'layer3 metric 键集不得变化（What-if 覆盖写 actual_value 的落点）');
+        assertEq(keys(findL4(pkg,'B3_INTER_CONV')),
+          JSON.stringify(['result_code','result_name','current_value','target_value','deviation_value','target_deviation_ratio','conclusion_flag','unit','node_id','node_name']),
+          'layer4 键集不得变化');
+        assertEq(keys(findL5(pkg,'B3_PROD_GRADE')),
+          JSON.stringify(['field_code','field_name','current_value','target_value','actual_value','deviation_value','target_deviation_ratio','grade_result','unit','node_id','node_name']),
+          'layer5 键集不得变化');
+        assertEq(keys(findL6(pkg,'B3_REACT_TEMP')),
+          JSON.stringify(['field_code','field_name','unit','actual_value','safe_range','constraint_type']),
+          'layer6 键集不得变化');
+        // 嵌套形状：area → stages → units → metrics 四级不变，且 unit 层无新增键
+        assertEq(keys(findUnit(pkg)),
+          JSON.stringify(['unit_code','unit_name','unit_type','equipment_class_desc','is_key_unit','node_id','metrics']),
+          'layer3 unit 键集不得变化');
+        // feature 键仍是真实 field_code（不得被伪名/包裹替换）
+        assertEq(findL3(pkg,'B3_REACT_TEMP').field_code, 'B3_REACT_TEMP', 'feature 键必须仍是真实 field_code');
+        // What-if 嵌套覆盖路径仍可写
+        const unit = findUnit(pkg);
+        unit.metrics.find(m => m.field_code === 'B3_REACT_TEMP').actual_value = 288;
+        assertEq(findL3(pkg,'B3_REACT_TEMP').actual_value, 288, 'What-if 覆盖仍走 layer3...metrics[].actual_value');
+      });
+
+      await t('SB3-4 ML 契约：顶层键集仅新增 provenance_summary 一个旁路块', () => {
+        const pkg = ctxB3.buildSixLayerPack({ database: sb3db });
+        assertEq(JSON.stringify(Object.keys(pkg)),
+          JSON.stringify(['task_summary','layer1_static','layer2_raw_material','layer3_process_dynamic',
+            'layer4_intermediate','layer5_product_quality','layer6_constraint_boundary','events',
+            'data_quality','lag_config','semantic_summary','causal_topology','provenance_summary']),
+          '顶层键集：既有 12 键顺序不变 + 末尾新增 provenance_summary');
+      });
+
+      // ── ④ 生产模式缺来源阻断 ───────────────────────────────────────────────
+      rtmB3.switchMode('PRODUCTION', { name: '测试' }, sb3db);
+
+      await t('SB3-5 PRODUCTION 模式：仍有字段查不到来源 → 阻断式抛错并留审计', () => {
+        let threw = false, msg = '';
+        try { ctxB3.buildSixLayerPack({ database: sb3db }); }
+        catch (e) { threw = e.errorCode === 'RUNTIME_MODE_FORBIDDEN' && e.rule === 'B-03'; msg = e.message; }
+        assert(threw, `生产模式缺来源必须抛 RUNTIME_MODE_FORBIDDEN(B-03)，实得：${msg}`);
+        assert(/来源|血缘/.test(msg), '错误消息应为可上屏的中文人话');
+        assertGt(
+          sb3db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='PRODUCTION_PROVENANCE_MISSING_BLOCKED'").get().n,
+          0, '阻断必须留审计痕迹');
+      });
+
+      await t('SB3-6 PRODUCTION 模式：全字段补齐来源后放行，provenance 全部非 Unknown', () => {
+        for (const fc of b3UnknownFields) {
+          if (fc === 'B3_REACT_TEMP') continue; // 已有血缘
+          dpRepoB3.recordDataPoint(sb3db, 'task', 'sb3-task', {
+            value: 1, unit: null, timestamp: '2026-07-25T09:00:00.000Z',
+            sourceSystem: 'HISTORIAN_EXPORT', valueKind: 'OBSERVED', acquisitionSource: 'FILE',
+            verificationStatus: 'VERIFIED', qualityGrade: 'A', transformationHistory: [], version: 1,
+            ...sb3FileEvidence,
+          }, fc);
+        }
+        const pkg = ctxB3.buildSixLayerPack({ database: sb3db });
+        assertNotNull(pkg, '来源补齐后生产模式应放行');
+        assertEq(pkg.provenance_summary.runtime_mode, 'PRODUCTION');
+        assertEq(pkg.provenance_summary.unknown_fields.length, 0, '不应再有未知来源字段');
+        assertEq(pkg.provenance_summary.with_provenance, pkg.provenance_summary.total_slots, '全部字段槽位均有来源');
+        for (const m of [findL2(pkg,'B3_RAW_PURITY'), findL3(pkg,'B3_REACT_TEMP'),
+                         findL4(pkg,'B3_INTER_CONV'), findL5(pkg,'B3_PROD_GRADE')]) {
+          assertEq(m.provenance.is_unknown, false, '生产模式放行时不得存在 Unknown 来源');
+          assert(m.provenance.quality_grade !== 'BLOCKED', '放行字段不得为 BLOCKED 等级');
+        }
+      });
+
+      await t('SB3-7 复用 B1 枚举与 A1 拦截口（不得另造一套枚举/错误类型）', () => {
+        const src = fs.readFileSync(path.join(R, 'src/services/task-context-builder.ts'), 'utf8');
+        assert(/from '\.\/industrial-data-point'/.test(src), '四正交维度类型必须来自 B1 industrial-data-point');
+        assert(/RuntimeModeViolationError/.test(src) && /getActiveMode/.test(src), '必须复用 A1 运行模式拦截口');
+        assert(!/VALUE_KINDS\s*=|QUALITY_GRADES\s*=/.test(src), '不得在构建器内另造枚举常量');
+      });
+
+      try { sb3db.close(); } catch (_) {}
+    }
+  }
+
   // ── 清理 & 汇总 ──────────────────────────────────────────────────────────
   try{ if(db) db.close(); }catch(_){}
   try{ if(dbMod?.getArchiveDatabase) dbMod.getArchiveDatabase().close(); }catch(_){}

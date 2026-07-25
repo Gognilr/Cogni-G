@@ -1,0 +1,277 @@
+/**
+ * industrial-quantity-service.ts · V6.0 E1 量纲内核（DB 接线层）
+ *
+ * 设计源：docs/V6.0/E1_量纲内核类型设计.md §4｜规格源：跃迁建议书 §A1。
+ *
+ * 底座复用（全局裁定 5：**禁建平行元数据表**）：
+ *   - `field_dictionary`（field_code → unit / standard_field_type）
+ *   - `field_type_dimensions`（standard_field_type → M/L/T/Θ 指数，经 dimension-registry-repository）
+ *   - `unit_conversions`（base = from × factor + offset，to_unit 恒为该 dimension 的 base 单位）
+ *   - `substance_molar_mass`（摩尔↔质量桥）
+ *
+ * 纯类型/纯运算在 industrial-quantity.ts（零 DB 依赖），本文件只负责「查库 → 归一 → 造 Quantity」
+ * 与「Quantity → 出口单位」两个边界，以及三查合一的进程内缓存。
+ */
+import type Database from 'better-sqlite3';
+import { getDatabase } from '../main/database';
+import {
+  DimensionError,
+  DIM_CURRENCY,
+  DIM_DIMLESS,
+  DIM_TEMPERATURE,
+  DIM_TEMPERATURE_DELTA,
+  dimensionKey,
+  isDeltaDim,
+  makeQuantity,
+  parseDimensionKey,
+  type DimensionKey,
+  type Quantity,
+} from './industrial-quantity';
+
+type DB = Database.Database;
+
+interface DictRow {
+  unit: string | null;
+  standard_field_type: string | null;
+}
+interface DimRow {
+  m_exp: number;
+  l_exp: number;
+  t_exp: number;
+  theta_exp: number;
+  dimensionless: number;
+}
+interface ConvRow {
+  to_unit: string;
+  factor: number;
+  offset: number;
+  dimension: string;
+}
+
+/** 单位归一（与 db-seeds-platform.ts:normUnitCode / llm-tool-registry.ts:normUnit 同口径）。 */
+export function normalizeUnitCode(u: string | null | undefined): string {
+  if (!u) return '';
+  return String(u).trim().toLowerCase()
+    .replace(/℃/g, 'c').replace(/℉/g, 'f').replace(/°/g, '')
+    .replace(/²/g, '2').replace(/³/g, '3');
+}
+
+export class IndustrialQuantityService {
+  // 三查合一缓存（字典/量纲/换算），字典写操作后由 clearCache() 失效
+  private dictCache = new Map<string, DictRow | null>();
+  private dimCache = new Map<string, DimensionKey | null>();
+  private convCache = new Map<string, ConvRow | null>();
+  private registeredDims: Set<string> | null = null;
+
+  /** 字典/量纲注册/单位换算发生写入后调用（dict.edit / pack.import 等写路径）。 */
+  clearCache(): void {
+    this.dictCache.clear();
+    this.dimCache.clear();
+    this.convCache.clear();
+    this.registeredDims = null;
+  }
+
+  private db(db?: DB): DB {
+    return db ?? getDatabase();
+  }
+
+  // ── 元数据查询 ────────────────────────────────────────────────────────────
+  private getDictRow(fieldCode: string, db?: DB): DictRow | null {
+    if (this.dictCache.has(fieldCode)) return this.dictCache.get(fieldCode) ?? null;
+    let row: DictRow | null = null;
+    try {
+      row = (this.db(db).prepare(
+        'SELECT unit, standard_field_type FROM field_dictionary WHERE field_code = ? LIMIT 1'
+      ).get(fieldCode) as DictRow | undefined) ?? null;
+    } catch {
+      row = null; // 表缺失/库未初始化：按「未登记」处理，由调用点拿到 UNREGISTERED_DIMENSION
+    }
+    this.dictCache.set(fieldCode, row);
+    return row;
+  }
+
+  /** standard_field_type → DimensionKey；未登记返回 null。 */
+  dimensionOfStandardType(standardFieldType: string | null | undefined, db?: DB): DimensionKey | null {
+    if (!standardFieldType) return null;
+    if (this.dimCache.has(standardFieldType)) return this.dimCache.get(standardFieldType) ?? null;
+    let key: DimensionKey | null = null;
+    try {
+      const row = this.db(db).prepare(
+        `SELECT m_exp, l_exp, t_exp, theta_exp, dimensionless
+           FROM field_type_dimensions WHERE standard_field_type = ?
+          ORDER BY (pack_id='builtin') DESC LIMIT 1`
+      ).get(standardFieldType) as DimRow | undefined;
+      if (row) {
+        key = row.dimensionless === 1
+          ? DIM_DIMLESS
+          : dimensionKey({
+              m: row.m_exp, l: row.l_exp, t: row.t_exp, theta: row.theta_exp,
+              // 温差类型在注册表里与温度同指数（Θ1），靠 standard_field_type 区分绝对/差值
+              delta: standardFieldType === 'temperature_delta',
+            });
+      }
+    } catch {
+      key = null;
+    }
+    this.dimCache.set(standardFieldType, key);
+    return key;
+  }
+
+  /**
+   * field_code → DimensionKey（经 field_dictionary.standard_field_type）。
+   * null = 量纲未知（E2 经济门按「未知即阻断」处理）。
+   */
+  dimensionOfField(fieldCode: string, db?: DB): DimensionKey | null {
+    const dict = this.getDictRow(fieldCode, db);
+    if (!dict) return null;
+    return this.dimensionOfStandardType(dict.standard_field_type, db);
+  }
+
+  /** 该量纲是否已在 field_type_dimensions 登记（mul/div 派生量纲落库前的核验）。 */
+  isRegisteredDim(dim: string, db?: DB): boolean {
+    if (dim === DIM_DIMLESS || dim === DIM_CURRENCY) return true;
+    if (!this.registeredDims) {
+      const set = new Set<string>();
+      try {
+        const rows = this.db(db).prepare(
+          'SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, dimensionless FROM field_type_dimensions'
+        ).all() as Array<DimRow & { standard_field_type: string }>;
+        for (const r of rows) {
+          set.add(r.dimensionless === 1
+            ? DIM_DIMLESS
+            : dimensionKey({
+                m: r.m_exp, l: r.l_exp, t: r.t_exp, theta: r.theta_exp,
+                delta: r.standard_field_type === 'temperature_delta',
+              }));
+        }
+      } catch { /* 表缺失 → 空集，全部按未登记处理 */ }
+      this.registeredDims = set;
+    }
+    return this.registeredDims.has(dim);
+  }
+
+  private getConvRow(unitCode: string, db?: DB): ConvRow | null {
+    const code = normalizeUnitCode(unitCode);
+    if (!code) return null;
+    if (this.convCache.has(code)) return this.convCache.get(code) ?? null;
+    let row: ConvRow | null = null;
+    try {
+      row = (this.db(db).prepare(
+        `SELECT to_unit, factor, offset, dimension FROM unit_conversions
+          WHERE from_unit = ? ORDER BY (pack_id='builtin') DESC LIMIT 1`
+      ).get(code) as ConvRow | undefined) ?? null;
+    } catch {
+      row = null;
+    }
+    this.convCache.set(code, row);
+    return row;
+  }
+
+  // ── 入口：原始值 → base 单位 Quantity ───────────────────────────────────────
+  /**
+   * 把某字段的一个原始录入值归一成 base 单位下的 Quantity。
+   *
+   * @param rawUnit 录入单位（缺省取 field_dictionary.unit）。
+   * @throws DimensionError('UNREGISTERED_DIMENSION') 字段无 standard_field_type 或未登记量纲。
+   * @throws DimensionError('NON_FINITE_VALUE') 值非有限数。
+   */
+  fromField(fieldCode: string, rawValue: number, rawUnit?: string | null, db?: DB): Quantity {
+    const dict = this.getDictRow(fieldCode, db);
+    const dim = this.dimensionOfStandardType(dict ? dict.standard_field_type : null, db);
+    if (!dim) {
+      throw new DimensionError(
+        'UNREGISTERED_DIMENSION',
+        `字段 ${fieldCode} 未登记量纲（standard_field_type=${dict ? String(dict.standard_field_type) : 'null'}）`
+      );
+    }
+    const unit = rawUnit != null && String(rawUnit) !== '' ? rawUnit : (dict ? dict.unit : null);
+    const { value, baseUnit } = this.convertToBase(rawValue, unit, dim, db);
+    return makeQuantity(value, baseUnit, dim);
+  }
+
+  /**
+   * 单位 → base 单位数值折算（base = value × factor + offset）。
+   * 无换算行的单位（%/ppm/pH 等纯录入单位）视为自身即 base，不做折算。
+   * 温差量纲（Θ1Δ）**不套 offset**（℃/K 下温差数值相等）。
+   */
+  convertToBase(
+    rawValue: number,
+    unit: string | null | undefined,
+    dim: DimensionKey,
+    db?: DB
+  ): { value: number; baseUnit: string } {
+    const code = normalizeUnitCode(unit);
+    const conv = code ? this.getConvRow(code, db) : null;
+    if (!conv) return { value: rawValue, baseUnit: code };
+    const offset = isDeltaDim(dim) ? 0 : conv.offset;
+    return { value: rawValue * conv.factor + offset, baseUnit: conv.to_unit };
+  }
+
+  // ── 出口：Quantity → 展示单位 ───────────────────────────────────────────────
+  /**
+   * 出口转换（展示/导出边界）。跨量纲目标单位直接抛错
+   * （复用 unit_conversions 既有「跨 dimension 不可换算」语义）。
+   */
+  toDisplay(q: Quantity, targetUnit: string, db?: DB): { value: number; unit: string } {
+    const target = normalizeUnitCode(targetUnit);
+    if (!target || target === normalizeUnitCode(q.baseUnit)) {
+      return { value: q.value, unit: q.baseUnit };
+    }
+    const targetConv = this.getConvRow(target, db);
+    if (!targetConv) {
+      throw new DimensionError('UNKNOWN_UNIT', `目标单位 ${targetUnit} 不在 unit_conversions`);
+    }
+    if (normalizeUnitCode(targetConv.to_unit) !== normalizeUnitCode(q.baseUnit)) {
+      throw new DimensionError(
+        'CROSS_DIMENSION_CONVERSION',
+        `目标单位 ${targetUnit}（族 base=${targetConv.to_unit}）与量值 base 单位 ${q.baseUnit} 不同族`
+      );
+    }
+    const offset = isDeltaDim(q.dim) ? 0 : targetConv.offset;
+    return { value: (q.value - offset) / targetConv.factor, unit: target };
+  }
+
+  // ── 摩尔桥（唯一允许改变量纲的「换算」）────────────────────────────────────────
+  /**
+   * 质量（M1，base=kg）↔ 物质的量（N1，base=mol）互桥，走 substance_molar_mass。
+   * @param q 质量量值（M1）或摩尔量值（N1）
+   * @param substance substance_molar_mass.fluid（大小写不敏感）
+   */
+  molarBridge(q: Quantity, substance: string, db?: DB): Quantity {
+    let molarMass: number | null = null;
+    try {
+      const row = this.db(db).prepare(
+        `SELECT molar_mass_g_mol FROM substance_molar_mass WHERE lower(fluid) = lower(?)
+          ORDER BY (pack_id='builtin') DESC LIMIT 1`
+      ).get(substance) as { molar_mass_g_mol: number } | undefined;
+      molarMass = row ? row.molar_mass_g_mol : null;
+    } catch {
+      molarMass = null;
+    }
+    if (molarMass == null || !Number.isFinite(molarMass) || molarMass <= 0) {
+      throw new DimensionError('UNKNOWN_SUBSTANCE', `substance_molar_mass 无 ${substance} 的分子量`);
+    }
+    const exp = parseDimensionKey(q.dim);
+    if (!exp) {
+      throw new DimensionError('DIMENSION_MISMATCH', `molarBridge: 无法解析量纲 ${q.dim}`);
+    }
+    if (exp.m === 1 && exp.n === 0) {
+      // kg → mol：kg × 1000 / (g/mol)
+      const dim = dimensionKey({ ...exp, m: 0, n: 1 });
+      return makeQuantity(q.value * 1000 / molarMass, 'mol', dim);
+    }
+    if (exp.n === 1 && exp.m === 0) {
+      const dim = dimensionKey({ ...exp, n: 0, m: 1 });
+      return makeQuantity(q.value * molarMass / 1000, 'kg', dim);
+    }
+    throw new DimensionError(
+      'DIMENSION_MISMATCH',
+      `molarBridge 只桥接质量(M1)↔物质的量(N1)，实为 ${q.dim}`
+    );
+  }
+}
+
+export const industrialQuantityService = new IndustrialQuantityService();
+
+/** 导出温度两个常量，便于调用点无需再 import 纯函数模块。 */
+export { DIM_TEMPERATURE, DIM_TEMPERATURE_DELTA };

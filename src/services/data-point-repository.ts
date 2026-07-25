@@ -57,12 +57,16 @@ export function recordDataPoint(
       id, entity_type, entity_id, field_code,
       value_kind, acquisition_source, verification_status, quality_grade,
       source_system, source_tag, source_record_id,
+      source_file_sha256, source_locator, import_batch_id, source_declared_by, source_declared_at,
+      verified_by, verified_at, verification_note,
       original_value_json, current_value_json,
       unit, timestamp, quality_code, batch_id, version, created_at
     ) VALUES (
       @id, @entity_type, @entity_id, @field_code,
       @value_kind, @acquisition_source, @verification_status, @quality_grade,
       @source_system, @source_tag, @source_record_id,
+      @source_file_sha256, @source_locator, @import_batch_id, @source_declared_by, @source_declared_at,
+      @verified_by, @verified_at, @verification_note,
       @original_value_json, @current_value_json,
       @unit, @timestamp, @quality_code, @batch_id, @version, @created_at
     )
@@ -78,6 +82,14 @@ export function recordDataPoint(
     source_system: point.sourceSystem,
     source_tag: point.sourceTag ?? null,
     source_record_id: point.sourceRecordId ?? null,
+    source_file_sha256: point.sourceFileSha256 ?? null,
+    source_locator: point.sourceLocator ?? null,
+    import_batch_id: point.importBatchId ?? null,
+    source_declared_by: point.sourceDeclaredBy ?? null,
+    source_declared_at: point.sourceDeclaredAt ?? null,
+    verified_by: point.verifiedBy ?? null,
+    verified_at: point.verifiedAt ?? null,
+    verification_note: point.verificationNote ?? null,
     original_value_json: JSON.stringify(envelope),
     current_value_json: JSON.stringify(point.value),
     unit: point.unit,
@@ -126,6 +138,14 @@ function rowToPoint(row: Record<string, unknown>): StoredDataPoint {
     originalValue: envelope.originalValue,
     transformationHistory: envelope.transformationHistory || [],
     version: Number(row.version ?? 1),
+    sourceFileSha256: (row.source_file_sha256 as string | null) ?? null,
+    sourceLocator: (row.source_locator as string | null) ?? null,
+    importBatchId: row.import_batch_id == null ? null : Number(row.import_batch_id),
+    sourceDeclaredBy: (row.source_declared_by as string | null) ?? null,
+    sourceDeclaredAt: (row.source_declared_at as string | null) ?? null,
+    verifiedBy: (row.verified_by as string | null) ?? null,
+    verifiedAt: (row.verified_at as string | null) ?? null,
+    verificationNote: (row.verification_note as string | null) ?? null,
   };
   return {
     id: String(row.id),

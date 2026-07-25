@@ -2781,6 +2781,43 @@ async function _pgLoadInspectorMetrics(nodeId) {
   }
 }
 
+// V6.0 D1：变量角色 → 中文人语标签（图谱节点指标处只读摘要用；元数据仍只读自 field_dictionary，
+// 本函数不落库、不提供任何写入口，编辑请去「字段字典」编辑器 —— 全局裁定 5：不建第二处编辑入口）。
+var _PG_VAR_ROLE_LABEL = {
+  MV: '可操纵 MV', CV: '被控 CV', DV: '扰动 DV', SV: '设定值 SV',
+  QV: '质量 QV', MVL: '限位 MVL', EV: '环境 EV', DERIVED: '派生',
+};
+
+/** V6.0 D1：节点指标只读语义摘要（角色徽标 + 可操纵/ML/经济准入 + 正常范围），纯展示、无写入口。 */
+function _pgVarSemanticSummaryHtml(m) {
+  var hasAny = m.variable_role || m.variable_type || m.is_manipulable ||
+    (m.normal_range_min != null) || (m.normal_range_max != null) || (m.max_step_change != null);
+  if (!hasAny) return '';
+  var chips = [];
+  if (m.variable_role) {
+    chips.push('<span class="gw-tag" style="font-size:calc(9px * var(--font-scale))" title="' + t('变量角色（只读，编辑请去字段字典）') + '">' +
+      escapeHtml(t(_PG_VAR_ROLE_LABEL[m.variable_role] || m.variable_role)) + '</span>');
+  }
+  if (m.is_manipulable) {
+    chips.push('<span class="gw-tag" style="font-size:calc(9px * var(--font-scale))" title="' + t('可操纵变量') + '">' + icon('zap', { size: 9 }) + ' ' + t('可操纵') + '</span>');
+  }
+  if (!m.can_ml_input) {
+    chips.push('<span class="gw-tag" style="font-size:calc(9px * var(--font-scale))" title="' + t('不允许作为 ML 模型输入特征') + '">' + t('ML 不可入') + '</span>');
+  }
+  if (m.can_econ_input) {
+    chips.push('<span class="gw-tag" style="font-size:calc(9px * var(--font-scale))" title="' + t('允许作为经济核算输入') + '">' + t('经济准入') + '</span>');
+  }
+  if (m.normal_range_min != null || m.normal_range_max != null) {
+    chips.push('<span style="font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)" title="' + t('正常操作范围') + '">' +
+      t('正常') + ' ' + (m.normal_range_min != null ? m.normal_range_min : '—') + '~' + (m.normal_range_max != null ? m.normal_range_max : '—') + '</span>');
+  }
+  if (m.max_step_change != null) {
+    chips.push('<span style="font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)" title="' + t('单步最大变化量')  + '">' + t('步限') + ' ' + (m.max_step_change) + '</span>');
+  }
+  if (!chips.length) return '';
+  return '<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px">' + chips.join('') + '</div>';
+}
+
 /** 生成单条测点徽章 HTML。 */
 function _pgMetricBadgeHtml(m, nodeId, isEditing) {
   var sensClass = 'pg-sens-' + (m.sensitivity_level || 'medium');
@@ -2809,6 +2846,7 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
         (m.unit ? '<span class="pg-metric-unit">' + escapeHtml(m.unit) + '</span>' : '') +
         rangeHtml + calHtml +
       '</div>' +
+      _pgVarSemanticSummaryHtml(m) +
     '</div>' +
     (isEditing
       ? calBtn +
@@ -5364,6 +5402,44 @@ function _pgDictFieldFormHtml(entry) {
         '</div>' +
         '<input class="form-input" id="pgEconNote" placeholder="' + t('备注（来源依据等，可选）') + '" value="' + escapeHtml(ec ? (ec.note || '') : '') + '" style="font-size:calc(11px * var(--font-scale));width:100%;box-sizing:border-box;margin-top:4px">' +
       '</div>' +
+    '</div></details>' +
+    // V6.0 D1：变量语义配置（元数据唯一真相源 field_dictionary；有值时默认展开）
+    '<details style="margin-bottom:6px"' + ((e.variable_type || e.variable_role || e.is_manipulable || (e.normal_range_min != null) || (e.normal_range_max != null) || (e.max_step_change != null)) ? ' open' : '') + '><summary style="display:inline-flex;align-items:center;gap:6px;' + sumStyle + '">' + icon('cpu',{size:12}) + ' ' + t('变量语义配置（可选）') + '</summary>' +
+    '<div style="padding:6px 0 2px">' +
+      '<div style="display:flex;gap:6px;margin-bottom:6px">' +
+        '<div style="flex:1">' + _pgDictLabel(t('变量类型')) +
+          '<select class="form-select" id="pgDictFldVarType" style="font-size:calc(11px * var(--font-scale))">' +
+            [['', t('——（不设置）')], ['Quantity', t('数量型 Quantity')], ['Flow', t('流量型 Flow')], ['Property', t('物性 Property')],
+             ['State', t('状态量 State')], ['Quality', t('质量指标 Quality')], ['Energy', t('能量/能耗 Energy')],
+             ['Price', t('价格 Price')], ['Economic', t('经济量 Economic')], ['Derived', t('派生量 Derived')]].map(function(p) {
+              return '<option value="' + p[0] + '"' + ((e.variable_type || '') === p[0] ? ' selected' : '') + '>' + t(p[1]) + '</option>';
+            }).join('') +
+          '</select></div>' +
+        '<div style="flex:1">' + _pgDictLabel(t('变量角色')) +
+          '<select class="form-select" id="pgDictFldVarRole" style="font-size:calc(11px * var(--font-scale))">' +
+            [['', t('——（不设置）')], ['MV', t('可操纵变量 MV')], ['CV', t('被控变量 CV')], ['DV', t('扰动变量 DV')],
+             ['SV', t('设定值 SV')], ['QV', t('质量变量 QV')], ['MVL', t('操纵限位变量 MVL')],
+             ['EV', t('环境变量 EV')], ['DERIVED', t('派生变量 DERIVED')]].map(function(p) {
+              return '<option value="' + p[0] + '"' + ((e.variable_role || '') === p[0] ? ' selected' : '') + '>' + t(p[1]) + '</option>';
+            }).join('') +
+          '</select></div>' +
+      '</div>' +
+      '<div style="margin-bottom:10px;display:flex;gap:14px;flex-wrap:wrap">' +
+        '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);cursor:pointer">' +
+          '<input type="checkbox" id="pgDictFldManipulable"' + (e.is_manipulable ? ' checked' : '') + '> ' + t('可操纵变量（人工/控制系统可主动改变）') + '</label>' +
+        '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);cursor:pointer">' +
+          '<input type="checkbox" id="pgDictFldMlInput"' + (e.can_ml_input !== 0 ? ' checked' : '') + '> ' + t('允许作为 ML 模型输入特征') + '</label>' +
+        '<label style="display:flex;align-items:center;gap:6px;font-size:calc(11px * var(--font-scale));color:var(--color-text-secondary,#6B7280);cursor:pointer">' +
+          '<input type="checkbox" id="pgDictFldEconInput"' + (e.can_econ_input ? ' checked' : '') + '> ' + t('允许作为经济核算输入') + '</label>' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;margin-bottom:6px">' +
+        '<div style="flex:1">' + _pgDictLabel(t('正常范围下界（可选，区别于安全下界）')) +
+          '<input class="form-input" id="pgDictFldNormMin" type="number" step="any" placeholder="—" value="' + (e.normal_range_min != null ? e.normal_range_min : '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
+        '<div style="flex:1">' + _pgDictLabel(t('正常范围上界（可选）')) +
+          '<input class="form-input" id="pgDictFldNormMax" type="number" step="any" placeholder="—" value="' + (e.normal_range_max != null ? e.normal_range_max : '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
+        '<div style="flex:1">' + _pgDictLabel(t('单步最大变化量（可选）')) +
+          '<input class="form-input" id="pgDictFldMaxStep" type="number" step="any" min="0" placeholder="—" value="' + (e.max_step_change != null ? e.max_step_change : '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
+      '</div>' +
     '</div></details>';
 }
 
@@ -5439,6 +5515,15 @@ window.pgDictSaveFieldEditor = async function() {
   var sMinRaw = parseFloat(((document.getElementById('pgDictFldSafeMin') || {}).value || '').trim());
   var sMaxRaw = parseFloat(((document.getElementById('pgDictFldSafeMax') || {}).value || '').trim());
   var sens = ((document.getElementById('pgDictFldSens') || {}).value || 'medium');
+  // V6.0 D1：变量语义（枚举下拉，禁手打编码；数值走 parseFloat，不隐式转换）
+  var varType = ((document.getElementById('pgDictFldVarType') || {}).value || '').trim() || null;
+  var varRole = ((document.getElementById('pgDictFldVarRole') || {}).value || '').trim() || null;
+  var isManipulable = !!(document.getElementById('pgDictFldManipulable') || {}).checked;
+  var canMlInput = !!(document.getElementById('pgDictFldMlInput') || {}).checked;
+  var canEconInput = !!(document.getElementById('pgDictFldEconInput') || {}).checked;
+  var normMinRaw = parseFloat(((document.getElementById('pgDictFldNormMin') || {}).value || '').trim());
+  var normMaxRaw = parseFloat(((document.getElementById('pgDictFldNormMax') || {}).value || '').trim());
+  var maxStepRaw = parseFloat(((document.getElementById('pgDictFldMaxStep') || {}).value || '').trim());
 
   var token = await _pgRequestEditToken();
   if (!token) return;
@@ -5455,6 +5540,14 @@ window.pgDictSaveFieldEditor = async function() {
     safe_range_min: isNaN(sMinRaw) ? null : sMinRaw,
     safe_range_max: isNaN(sMaxRaw) ? null : sMaxRaw,
     sensitivity_level: sens,
+    variable_type: varType,
+    variable_role: varRole,
+    is_manipulable: isManipulable ? 1 : 0,
+    can_ml_input: canMlInput ? 1 : 0,
+    can_econ_input: canEconInput ? 1 : 0,
+    normal_range_min: isNaN(normMinRaw) ? null : normMinRaw,
+    normal_range_max: isNaN(normMaxRaw) ? null : normMaxRaw,
+    max_step_change: isNaN(maxStepRaw) ? null : maxStepRaw,
   };
   // #38-A：仅新建时归属当前工艺（编辑不改 process_code，避免误改归属）
   if (!isEdit) params.process_code = _pgCurrentProcessCode || null;

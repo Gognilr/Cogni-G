@@ -201,6 +201,24 @@ export interface FieldDictionaryEntry {
   is_computed: number;
   /** G6：派生表达式，如 'Tsat(Water,{P_field_code})-{T_field_code}' */
   compute_expr: string | null;
+  /** V6.0 D1：工业变量类型（见 VARIABLE_TYPE_ENUM） */
+  variable_type: string | null;
+  /** V6.0 D1：变量角色（见 VARIABLE_ROLE_ENUM） */
+  variable_role: string | null;
+  /** V6.0 D1：1=可操纵变量 */
+  is_manipulable: number;
+  /** V6.0 D1：1=允许作为 ML 输入特征（默认 1） */
+  can_ml_input: number;
+  /** V6.0 D1：1=允许作为经济核算输入（默认 0） */
+  can_econ_input: number;
+  /** V6.0 D1：正常操作范围下界 */
+  normal_range_min: number | null;
+  /** V6.0 D1：正常操作范围上界 */
+  normal_range_max: number | null;
+  /** V6.0 D1：单步最大允许变化量 */
+  max_step_change: number | null;
+  /** V6.0 D1：语义元数据版本号（每次语义列变更 +1，供下游缓存失效判断） */
+  metadata_version: number;
   created_at: string;
   updated_at: string;
 }
@@ -240,7 +258,33 @@ export interface UpsertFieldParams {
   compute_expr?: string | null;
   /** #38-A：字段所属工艺（→ process_defs.process_code，NULL=未分类；隔离更新，不传不清零） */
   process_code?: string | null;
+  /** V6.0 D1：工业变量类型（Quantity/Flow/Property/State/Quality/Energy/Price/Economic/Derived，隔离更新） */
+  variable_type?: string | null;
+  /** V6.0 D1：变量角色（MV/CV/DV/SV/QV/MVL/EV/DERIVED，隔离更新；MV 是 Wave 4 优化门前提） */
+  variable_role?: string | null;
+  /** V6.0 D1：1=可操纵变量（人工/控制系统可主动改变，隔离更新） */
+  is_manipulable?: number;
+  /** V6.0 D1：1=允许作为 ML 模型输入特征（隔离更新，默认 1） */
+  can_ml_input?: number;
+  /** V6.0 D1：1=允许作为经济核算输入（隔离更新，默认 0） */
+  can_econ_input?: number;
+  /** V6.0 D1：正常操作范围下界（区别于 safe_range_min 的硬安全边界，隔离更新） */
+  normal_range_min?: number | null;
+  /** V6.0 D1：正常操作范围上界（隔离更新） */
+  normal_range_max?: number | null;
+  /** V6.0 D1：单步最大允许变化量（供约束优化 max_step_change 裁剪，隔离更新） */
+  max_step_change?: number | null;
 }
+
+/** V6.0 D1：variable_type 建议枚举（§4.1），非法值直接阻断（不仅警告）。 */
+export const VARIABLE_TYPE_ENUM = [
+  'Quantity', 'Flow', 'Property', 'State', 'Quality', 'Energy', 'Price', 'Economic', 'Derived',
+] as const;
+
+/** V6.0 D1：variable_role 建议枚举（§4.1）。 */
+export const VARIABLE_ROLE_ENUM = [
+  'MV', 'CV', 'DV', 'SV', 'QV', 'MVL', 'EV', 'DERIVED',
+] as const;
 
 // ── P0：节点-测点绑定类型 ────────────────────────────────────────────────────
 
@@ -261,6 +305,24 @@ export interface GraphNodeMetric {
   /** P0-C：上次标定/校验日期（ISO，可空） */
   calibration_date: string | null;
   created_at: string;
+  // V6.0 D1：变量语义只读摘要——全部从 field_dictionary JOIN 读出，节点绑定表本身不存一份
+  // （全局裁定 5：不建平行真相源），此处只是展示，无对应写路径。
+  /** D1：工业变量类型（只读摘要） */
+  variable_type: string | null;
+  /** D1：变量角色（只读摘要） */
+  variable_role: string | null;
+  /** D1：1=可操纵变量（只读摘要） */
+  is_manipulable: number;
+  /** D1：1=允许作为 ML 输入特征（只读摘要） */
+  can_ml_input: number;
+  /** D1：1=允许作为经济核算输入（只读摘要） */
+  can_econ_input: number;
+  /** D1：正常操作范围下界（只读摘要） */
+  normal_range_min: number | null;
+  /** D1：正常操作范围上界（只读摘要） */
+  normal_range_max: number | null;
+  /** D1：单步最大允许变化量（只读摘要） */
+  max_step_change: number | null;
 }
 
 export interface BindMetricParams {
@@ -745,6 +807,13 @@ export class GraphRepository {
   upsertField(params: UpsertFieldParams): FieldDictionaryEntry {
     const db = getDatabase();
     const now = new Date().toISOString();
+    // V6.0 D1：非法枚举阻断式报错（不允许仅警告，同 field_code 全局唯一性口径 §规则8）。
+    if (params.variable_type != null && params.variable_type !== '' && !(VARIABLE_TYPE_ENUM as readonly string[]).includes(params.variable_type)) {
+      throw new Error(`variable_type 非法枚举值：${params.variable_type}`);
+    }
+    if (params.variable_role != null && params.variable_role !== '' && !(VARIABLE_ROLE_ENUM as readonly string[]).includes(params.variable_role)) {
+      throw new Error(`variable_role 非法枚举值：${params.variable_role}`);
+    }
     // ── #38-A Layer 2（方案 B：命名空间前缀；field_code 仍全局唯一，规则 #8 不破）──────
     // 目标：允许两个工艺各有"同名"字段，又不打破 field_code 全局唯一这条全代码库铁律。
     // 做法：仅当 raw field_code 已被【另一具体工艺】占用时，把本次新建落为
@@ -869,6 +938,53 @@ export class GraphRepository {
       db.prepare('UPDATE field_dictionary SET constraint_type = ? WHERE field_code = ?')
         .run(params.constraint_type ?? 'soft', params.field_code);
     }
+    // V6.0 D1：变量语义 8 列同样隔离更新（不传不清零，与上方各高级属性同语义）；
+    // 任一列被显式传入即视为一次语义编辑，metadata_version + 1（供下游缓存/血缘判断新鲜度）。
+    let _d1Touched = false;
+    if (params.variable_type !== undefined) {
+      db.prepare('UPDATE field_dictionary SET variable_type = ? WHERE field_code = ?')
+        .run(params.variable_type || null, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.variable_role !== undefined) {
+      db.prepare('UPDATE field_dictionary SET variable_role = ? WHERE field_code = ?')
+        .run(params.variable_role || null, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.is_manipulable !== undefined) {
+      db.prepare('UPDATE field_dictionary SET is_manipulable = ? WHERE field_code = ?')
+        .run(params.is_manipulable ? 1 : 0, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.can_ml_input !== undefined) {
+      db.prepare('UPDATE field_dictionary SET can_ml_input = ? WHERE field_code = ?')
+        .run(params.can_ml_input ? 1 : 0, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.can_econ_input !== undefined) {
+      db.prepare('UPDATE field_dictionary SET can_econ_input = ? WHERE field_code = ?')
+        .run(params.can_econ_input ? 1 : 0, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.normal_range_min !== undefined) {
+      db.prepare('UPDATE field_dictionary SET normal_range_min = ? WHERE field_code = ?')
+        .run(params.normal_range_min ?? null, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.normal_range_max !== undefined) {
+      db.prepare('UPDATE field_dictionary SET normal_range_max = ? WHERE field_code = ?')
+        .run(params.normal_range_max ?? null, params.field_code);
+      _d1Touched = true;
+    }
+    if (params.max_step_change !== undefined) {
+      db.prepare('UPDATE field_dictionary SET max_step_change = ? WHERE field_code = ?')
+        .run(params.max_step_change ?? null, params.field_code);
+      _d1Touched = true;
+    }
+    if (_d1Touched) {
+      db.prepare('UPDATE field_dictionary SET metadata_version = metadata_version + 1 WHERE field_code = ?')
+        .run(params.field_code);
+    }
     return db.prepare(
       'SELECT * FROM field_dictionary WHERE field_code = ?'
     ).get(params.field_code) as FieldDictionaryEntry;
@@ -954,7 +1070,9 @@ export class GraphRepository {
       SELECT
         m.id, m.node_id, m.field_code, m.sort_order, m.is_external_send, m.calibration_date, m.created_at,
         d.field_name, d.unit, d.data_type, d.standard_field_type,
-        d.sensitivity_level, d.safe_range_min, d.safe_range_max
+        d.sensitivity_level, d.safe_range_min, d.safe_range_max,
+        d.variable_type, d.variable_role, d.is_manipulable, d.can_ml_input, d.can_econ_input,
+        d.normal_range_min, d.normal_range_max, d.max_step_change
       FROM cp_graph_node_metrics m
       JOIN field_dictionary d ON d.field_code = m.field_code
       WHERE m.node_id = ?

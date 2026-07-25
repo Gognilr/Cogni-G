@@ -1,8 +1,13 @@
+import type Database from 'better-sqlite3';
 import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/builder');
 import { TaskDetail, TaskContextPackage, ProcessMetricValue, StageResultValue, ProductMetricValue } from '../shared/types';
 import { TaskType } from '../shared/enums';
 import { getDatabase } from '../main/database';
+import { getActiveMode, RuntimeModeViolationError } from './runtime-mode-service';
+import type {
+  AcquisitionSource, QualityGrade, TransformationStep, ValueKind, VerificationStatus,
+} from './industrial-data-point';
 import { processRepository } from '../repositories/process-repository';
 import { cycleRepository } from '../repositories/cycle-repository';
 import { cycleTypeToLabel } from './equipment-health';
@@ -54,6 +59,134 @@ function buildMetrologyNote(
   if (precisionAbs != null) parts.push(`精度:±${precisionAbs}`);
   if (testMethod) parts.push(`方法:${testMethod}`);
   return parts.length > 0 ? `(${parts.join(', ')})` : null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// V6.0 Wave 1 · B3「上下文构建器强制带来源」（B-03）
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * 六层包内单个字段值的来源画像——**完全复用 B1 的四正交维度枚举**
+ * （`industrial-data-point.ts`，禁止另造一套枚举，全局裁定 5）。
+ *
+ * ⚠ ML 契约红线（全局裁定 8）：本结构以**兄弟键 `provenance`** 挂在既有 metric 对象旁，
+ *   既不改名、不移动、不包裹任何既有键（field_code / actual_value / setpoint_value …），
+ *   也不改变 layer3 area→stages→units→metrics 的嵌套形状。predict 入参仍是原始六层包、
+ *   feature 键仍是真实 field_code、What-if 覆盖仍写 `layer3...metrics[].actual_value`。
+ *   测试段 SB3 显式锁死"剥掉 provenance 后键集与改造前逐键一致"。
+ */
+export interface FieldProvenance {
+  /** 来源系统（无血缘记录时为 'UNKNOWN'）。 */
+  source_system: string;
+  source_tag: string | null;
+  /** 值的性质（B1 ValueKind）。 */
+  value_kind: ValueKind;
+  /** 采集来源（B1 AcquisitionSource）。 */
+  acquisition_source: AcquisitionSource;
+  /** 核验状态（B1 VerificationStatus）。 */
+  verification_status: VerificationStatus;
+  /** 质量等级（B1 QualityGrade；生产模式下缺来源=BLOCKED）。 */
+  quality_grade: QualityGrade;
+  /** 数据时间（血缘行的 timestamp；未知来源为 null）。 */
+  timestamp: string | null;
+  /** 变换历史（原值→现值的每一步；未知来源为空数组）。 */
+  transformation_history: TransformationStep[];
+  /** 对应 data_lineage_records.id，便于血缘抽屉下钻；未知来源为 null。 */
+  lineage_id: string | null;
+  /** 是否为"查不到来源"的占位画像（研发/演示模式下的 Unknown 标记）。 */
+  is_unknown: boolean;
+}
+
+export interface SixLayerPackOptions {
+  /** 血缘行的实体维度（默认不限定，取该 field_code 的最新一条血缘）。 */
+  entityType?: string;
+  entityId?: string;
+  /** 显式库句柄（测试/多库场景）；不传走单例。 */
+  database?: Database.Database;
+}
+
+/** 未知来源占位画像。生产模式下等级=BLOCKED（随后阻断），其余模式=C（可疑但放行）。 */
+function unknownProvenance(production: boolean): FieldProvenance {
+  return {
+    source_system: 'UNKNOWN',
+    source_tag: null,
+    // ASSUMED = "没有可核验来源的值"，与 B1 assertNoAssumedValues 的拦截语义同口径。
+    value_kind: 'ASSUMED',
+    acquisition_source: 'INTERNAL',
+    verification_status: 'UNVERIFIED',
+    quality_grade: production ? 'BLOCKED' : 'C',
+    timestamp: null,
+    transformation_history: [],
+    lineage_id: null,
+    is_unknown: true,
+  };
+}
+
+/**
+ * 读 `data_lineage_records`（B1/v46），按 field_code 取**最新一条**血缘行作该字段的来源画像。
+ * 表不存在（迁移未到位）或查询失败 → 返回空表，由调用方按运行模式决定阻断/标 Unknown。
+ */
+function loadLatestProvenanceByField(
+  d: Database.Database,
+  opts: SixLayerPackOptions,
+): Map<string, FieldProvenance> {
+  const out = new Map<string, FieldProvenance>();
+  try {
+    const hasTable = !!d.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_lineage_records'"
+    ).get();
+    if (!hasTable) return out;
+
+    const scoped = !!(opts.entityType && opts.entityId);
+    const where = `field_code IS NOT NULL${scoped ? ' AND entity_type = ? AND entity_id = ?' : ''}`;
+    const params = scoped ? [opts.entityType, opts.entityId] : [];
+    const rows = d.prepare(`
+      SELECT r.id, r.field_code, r.value_kind, r.acquisition_source, r.verification_status,
+             r.quality_grade, r.source_system, r.source_tag, r.timestamp, r.original_value_json,
+             r.created_at
+        FROM data_lineage_records r
+        JOIN (SELECT field_code AS fc, MAX(created_at) AS mx FROM data_lineage_records
+               WHERE ${where} GROUP BY field_code) g
+          ON r.field_code = g.fc AND r.created_at = g.mx
+       ORDER BY r.created_at ASC, r.id ASC
+    `).all(...params) as Array<Record<string, unknown>>;
+
+    for (const r of rows) {
+      let history: TransformationStep[] = [];
+      try {
+        if (r.original_value_json) {
+          const env = JSON.parse(String(r.original_value_json)) as { transformationHistory?: TransformationStep[] };
+          if (Array.isArray(env.transformationHistory)) history = env.transformationHistory;
+        }
+      } catch { /* 损坏的历史行不阻断，回退空变换历史 */ }
+      out.set(String(r.field_code), {
+        source_system: String(r.source_system ?? 'UNKNOWN'),
+        source_tag: (r.source_tag as string | null) ?? null,
+        value_kind: r.value_kind as ValueKind,
+        acquisition_source: r.acquisition_source as AcquisitionSource,
+        verification_status: r.verification_status as VerificationStatus,
+        quality_grade: r.quality_grade as QualityGrade,
+        timestamp: (r.timestamp as string | null) ?? null,
+        transformation_history: history,
+        lineage_id: String(r.id),
+        is_unknown: false,
+      });
+    }
+  } catch (e) {
+    log.warn(`[B3] 血缘来源读取失败（按未知来源处理）:: ${e}`);
+  }
+  return out;
+}
+
+/** 生产模式缺来源阻断时的审计留痕（失败不阻断抛错本身）。 */
+function auditProvenanceBlocked(d: Database.Database, missing: string[]): void {
+  try {
+    d.prepare(`
+      INSERT INTO audit_logs (action_code, action_target_type, action_target_id, operator_name, detail_json, created_at)
+      VALUES ('PRODUCTION_PROVENANCE_MISSING_BLOCKED', 'system', 0, '系统', ?, datetime('now'))
+    `).run(JSON.stringify({ rule: 'B-03', missing_fields: missing.slice(0, 100), missing_count: missing.length }));
+  } catch (e) {
+    log.warn(`[B3] 阻断审计写入失败:: ${e}`);
+  }
 }
 
 export class TaskContextBuilder {
@@ -907,13 +1040,31 @@ export class TaskContextBuilder {
    * - 二者结合：形成完整的上下文包
    * 
    * 图谱为空时返回各层为空数组的合法包，不抛错。
+   *
+   * 【V6.0 B3】每个字段值额外携带兄弟键 `provenance`（来源/性质/采集/核验/等级/时间/变换历史），
+   * 顶层附 `provenance_summary`。PRODUCTION 模式下任一字段查不到血缘来源 → 阻断式抛
+   * RuntimeModeViolationError(B-03)；DEVELOPMENT/DEMO 标 Unknown 放行（既有行为不变）。
    */
-  buildSixLayerPack(): TaskContextPackage {
+  buildSixLayerPack(options: SixLayerPackOptions = {}): TaskContextPackage {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { graphRepository } = require('../repositories/graph-repository') as typeof import('../repositories/graph-repository');
     type GNode = import('../repositories/graph-repository').GraphNode;
     type GMetric = import('../repositories/graph-repository').GraphNodeMetric;
 
+    // ── B3 来源解析器 ───────────────────────────────────────────────────────
+    const d = options.database ?? getDatabase();
+    const production = getActiveMode(d) === 'PRODUCTION';
+    const provByField = loadLatestProvenanceByField(d, options);
+    const missingFields = new Set<string>();
+    let knownSlots = 0;
+    let unknownSlots = 0;
+    const prov = (fieldCode: string): FieldProvenance => {
+      const hit = provByField.get(fieldCode);
+      if (hit) { knownSlots++; return hit; }
+      missingFields.add(fieldCode);
+      unknownSlots++;
+      return unknownProvenance(production);
+    };
 
     const nodes: GNode[] = graphRepository.listAllNodes();
     const metricsByNode = new Map<string, GMetric[]>();
@@ -966,6 +1117,7 @@ export class TaskContextBuilder {
         actual_value: null,
         safe_range: { min, max },
         constraint_type: def?.constraint_type || 'soft',
+        provenance: prov(m.field_code),
       });
     };
 
@@ -992,6 +1144,7 @@ export class TaskContextBuilder {
             value: null,
             unit: m.unit ?? null,
             is_external_send: m.is_external_send,
+            provenance: prov(m.field_code),
           })),
         });
       } else if (n.node_type === 'sink') {
@@ -1008,6 +1161,7 @@ export class TaskContextBuilder {
             unit: m.unit ?? null,
             node_id: n.node_id,
             node_name: n.display_name,
+            provenance: prov(m.field_code),
           });
         }
       } else if (n.node_type === 'sample') {
@@ -1023,6 +1177,7 @@ export class TaskContextBuilder {
             unit: m.unit ?? null,
             node_id: n.node_id,
             node_name: n.display_name,
+            provenance: prov(m.field_code),
           });
         }
       } else { // 非 source/sink/sample → 一律工艺设备/操作单元（含行业包自定义类型）
@@ -1067,6 +1222,7 @@ export class TaskContextBuilder {
             setpoint_deviation_ratio: null,
             unit: m.unit ?? null,
             is_external_send: m.is_external_send,
+            provenance: prov(m.field_code),
           })),
         });
       }
@@ -1090,7 +1246,16 @@ export class TaskContextBuilder {
       expert_note: null,
     }));
 
-    return {
+    // ── B3 来源门：生产模式缺来源 = 阻断式（研发/演示模式标 Unknown 放行）────────
+    const missingList = Array.from(missingFields).sort();
+    if (production && missingList.length > 0) {
+      auditProvenanceBlocked(d, missingList);
+      const preview = missingList.slice(0, 8).join('、');
+      throw new RuntimeModeViolationError('PRODUCTION', 'B-03',
+        `生产模式下六层上下文包禁止使用无来源数据：${missingList.length} 个字段查不到数据血缘（${preview}${missingList.length > 8 ? ' 等' : ''}）；请先补录来源或切换到开发模式`);
+    }
+
+    const pack: TaskContextPackage = {
       task_summary: {
         task_code: '',
         task_name: '',
@@ -1112,6 +1277,18 @@ export class TaskContextBuilder {
       semantic_summary: [],
       causal_topology: this.buildCausalTopology(null),
     };
+
+    // 顶层旁路块（不进任何 layer，ML 只读 layerN，故不影响 predict 载荷形状）
+    (pack as unknown as Record<string, unknown>).provenance_summary = {
+      runtime_mode: getActiveMode(d),
+      total_slots: knownSlots + unknownSlots,
+      with_provenance: knownSlots,
+      unknown_slots: unknownSlots,
+      unknown_fields: missingList,
+      blocked: false,
+    };
+
+    return pack;
   }
 }
 

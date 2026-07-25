@@ -70,6 +70,8 @@ const OP_TTL_OVERRIDES: Record<string, number> = {
   'scaleup.edit': 8 * 60 * 60 * 1000,
   'trace.edit': 8 * 60 * 60 * 1000,
   'sop.edit': 8 * 60 * 60 * 1000,
+  // V6.0 C1：血缘补录同属"停留页面内连续轻量写"，与 trace.edit 同口径给会话级 TTL。
+  'provenance.edit': 8 * 60 * 60 * 1000,
   // V5.0 V5-9：协作包导出/导入（admin-only）。刻意不给 8h 会话级——外来文件导入=攻击面，
   // 10 分钟窗口 + 一次性消费（consume），每次导出/提交导入都需重新二次验证。
   'collab.import': 10 * 60 * 1000,
@@ -120,6 +122,7 @@ export const HIGH_RISK_OPS = new Set([
   'collab.import',       // V5.0 V5-9：协作包导出/导入（admin-only，10 分钟一次性消费）
   'runtime.switchMode',  // V6.0 A1：切换运行模式（DEMO/DEVELOPMENT/PRODUCTION，改变全系统证据门严格度，admin-only 一次性消费）
   'training.admission.approve', // V6.0 H2：专家批准 B 级数据进正式训练（放行数据质量门，admin-only 一次性消费）
+  'provenance.edit',     // V6.0 C1：数据血缘补录（原始来源/变换/消费），会话级 reusable
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）
 ]);
 

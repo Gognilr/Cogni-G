@@ -673,6 +673,17 @@ contextBridge.exposeInMainWorld('api', {
     candidates:      (opts?: unknown)                                  => ipcRenderer.invoke('dataQuality:candidates', opts),
     approveTraining: (candidateId: number, note: string, token?: string) => ipcRenderer.invoke('dataQuality:approveTraining', { candidateId, note, capabilityToken: token }),
   },
+  // V6.0 C1：数据血缘（provenance:* 命名空间）。trace*/ofEntity/get 只读免 token；
+  // record* 三个写口需 Capability Token op=provenance.edit（会话级可复用）。
+  provenance: {
+    record:                (params: unknown, token?: string) => ipcRenderer.invoke('provenance:record', { ...(params as object), capabilityToken: token }),
+    recordTransformation:  (params: unknown, token?: string) => ipcRenderer.invoke('provenance:recordTransformation', { ...(params as object), capabilityToken: token }),
+    recordConsumption:     (params: unknown, token?: string) => ipcRenderer.invoke('provenance:recordConsumption', { ...(params as object), capabilityToken: token }),
+    traceBack:             (lineageId: string, maxDepth?: number) => ipcRenderer.invoke('provenance:traceBack', { lineageId, maxDepth }),
+    traceForward:          (lineageId: string, maxDepth?: number) => ipcRenderer.invoke('provenance:traceForward', { lineageId, maxDepth }),
+    ofEntity:              (entityType: string, entityId: string) => ipcRenderer.invoke('provenance:ofEntity', { entityType, entityId }),
+    get:                   (lineageId: string)               => ipcRenderer.invoke('provenance:get', { lineageId }),
+  },
   // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 Capability Token op=demo.manage + admin，status 只读免 token）
   demo: {
     status:  ()                => ipcRenderer.invoke('demo:status'),
