@@ -113,9 +113,15 @@ export function caoRhinehartRSeries(
   let xf = values[0];
 
   // 尺度参考：用于判定"δ² 是否为数值意义上的 0"（恒值/量化分辨率极粗的信号）。
+  // ⚠ δ²/ν² 的量纲是**值的平方**，故阈值必须用 absMax² 而非 absMax 定标。曾用
+  //   `max(absMax,1)·1e-12`（线性尺度）：对小量级字段（如 ppm 级 1e-6 的痕量组分，噪声
+  //   1e-8 → δ²≈1e-16 < 1e-12）会把正常噪声误判成"恒值退化" → 该字段任何窗恒判稳，
+  //   等于判据对小量级字段整体失效。改用平方相对阈值后，判定与量纲/量程严格无关
+  //   （与 R 本身的无量纲性一致）：恒值序列的浮点差分恒为精确 0，仍照常识别。
   let absMax = 0;
   for (let i = 0; i < n; i++) { const a = Math.abs(values[i]); if (a > absMax) absMax = a; }
-  const zeroEps = Math.max(absMax, 1) * 1e-12;
+  const scale = absMax > 0 ? absMax : 1;
+  const zeroEps = scale * scale * 1e-24;
   let anyNonDegenerate = false;
 
   for (let i = 1; i < n; i++) {
@@ -151,6 +157,13 @@ export function caoRhinehartRSeries(
  * AR(1) ρ=0.8 → ρ̂₁(Δ) = −0.1 → ρ̂ = 0.8 ✓。
  * 夹取到 [0, 0.95]：ρ̂ > 1（强周期/振荡结构，差分本身正相关）时按 0.95 保守封顶，
  * ρ̂ < 0（负相关，如量化抖动）不放宽判据。
+ *
+ * ⚠ 已知精度边界（勿当 bug"修"）：`ρ̂ = 1 + 2ρ̂₁(Δ)` 把样本自相关的抽样误差**放大一倍**，
+ * SE(ρ̂) ≈ 2/√n（n=300 约 ±0.12，n=24 约 ±0.4）。误差方向是**单侧安全**的：ρ̂ 偏高只会
+ * 抬高归一化基准 E[R|ρ̂]、把判据变松（宁可漏判非稳，不误判稳态数据为非稳——现场"一个候选
+ * 窗都出不来"的代价远高于多出几个候选窗，且候选窗后面还有 PELT 变点门与人工确认两道关）；
+ * 而漂移/台阶不会抬高 ρ̂（差分去趋势），所以放松不会放过真正的非稳。实测（合成信号，
+ * SA3S 段有断言）：24 点白噪声窗 200 次全判稳、0 误报，同长度 0.5σ/点漂移窗全判非稳。
  */
 export function estimateLag1Rho(values: number[]): number {
   const n = values.length;
@@ -297,7 +310,9 @@ export const PELT_MIN_SEGMENT = 5;
  *
  * 代价：C(a,b) = Σx² − (Σx)²/(b−a)（段内按均值的残差平方和，用前缀和 O(1) 求值）。
  * 惩罚：β = 2·σ̂²·ln(n)·(1+ρ̂)/(1−ρ̂)。
- *   - SIC/BIC 对"均值变点 + 已知方差"的标准罚是 σ̂²·ln n（每段 1 个自由参数），取 2 倍作保守值。
+ *   - 2σ̂²·ln n **就是标准 BIC**，不是"加倍的保守值"（勿据此下调到 1 倍）：高斯已知方差下
+ *     −2lnL = RSS/σ² + const，每增一个变点新增 2 个自由参数（新段均值 + 变点位置），
+ *     BIC 罚 = 2·ln n（−2lnL 尺度）→ 折回本函数用的 RSS 尺度即 2σ̂²·ln n。
  *   - **(1+ρ̂)/(1−ρ̂) 是有效样本量修正**：BIC 罚假设样本独立；自相关序列的段均值方差为
  *     σ²/n_eff（n_eff = n(1−ρ)/(1+ρ)），局部均值自己会游走，不修正则平稳 AR(1) 数据被切成
  *     一地碎段（实测 ρ=0.8、n=300 的平稳序列出 11 个假变点 → 每个窗都含变点 → 一个候选窗
@@ -316,13 +331,22 @@ export function peltChangePoints(
   const minSeg = Math.max(2, opts?.minSegment ?? PELT_MIN_SEGMENT);
   if (n < 2 * minSeg) return [];
 
+  // 数值噪声地板：σ̂ 必须显著大于信号量级的浮点舍入残差，否则惩罚项 β ∝ σ̂² 会塌到 0，
+  // PELT 退化为"每 minSeg 切一刀"。⚠ 这不是理论问题而是踩过的实测坑：恒值序列
+  // （flatline 卡死仪表）求整体方差时，Σ 的浮点残差给出 var≈1e-25 → σ̂≈3e-13 → 一条
+  // 120 点常值序列被切出 13 个假工况段，regime_total 被污染，且每个窗都"含变点"→ 全判非稳，
+  // 语义正好与"卡死=纹丝不动"相反。阈值取信号量级的 1e-12 相对量：远高于双精度舍入
+  // （~1e-16 相对），也远低于任何真实仪表的相对噪声（最差的 4 位量化也有 1e-4）。
+  const absMaxV = values.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const sigmaFloor = (absMaxV > 0 ? absMaxV : 1) * 1e-12;
+
   let sigma = opts?.sigma ?? robustSigmaFromDiffs(values);
-  if (!(sigma > 0)) {
-    // 恒值/量化极粗信号：差分 MAD = 0。退回到整体标准差；仍为 0 → 无变点可言。
+  if (!(sigma > sigmaFloor)) {
+    // 恒值/量化极粗信号：差分 MAD = 0。退回到整体标准差；仍在噪声地板下 → 无变点可言。
     const mean = values.reduce((a, b) => a + b, 0) / n;
     const varAll = values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / n;
     sigma = Math.sqrt(varAll);
-    if (!(sigma > 0)) return [];
+    if (!(sigma > sigmaFloor)) return [];
   }
   const rho = estimateLag1Rho(values);
   const effFactor = (1 + rho) / (1 - rho); // 有效样本量修正（ρ̂ 已夹取到 ≤0.95 → 因子 ≤ 39）

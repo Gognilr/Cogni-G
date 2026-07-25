@@ -222,6 +222,44 @@ export interface FieldWindowStats {
   r_steady?: boolean;
 }
 
+/** A3s：`stats_json` 解析结果（字段统计与方法学元数据分离，见 parseWindowStats）。 */
+export interface ParsedWindowStats {
+  /** 逐字段统计（**已剔除 `__meta` 等保留键**，可安全按 field_code 迭代） */
+  fields: Record<string, FieldWindowStats>;
+  /** 方法学元数据；`null` = 老记录（A3s 之前写入），**不是错误状态** */
+  meta: SteadyWindowMeta | null;
+  /** 判稳方法标识：新记录取 meta.method，老记录回填 LEGACY_METHOD_ID */
+  method: string;
+  /** true = 老口径记录（无 `__meta`）。调用方据此决定是否展示 R 统计量证据，**不得据此报错** */
+  legacy: boolean;
+}
+
+/**
+ * A3s：稳态窗 `stats_json` 的**唯一解析入口**（向后兼容）。
+ *
+ * 两条纪律：
+ * 1. **老记录不是坏记录**：A3s 之前写入的窗没有 `__meta` 键，一律按 legacy 口径解读
+ *    （`method = LEGACY_METHOD_ID`、`meta = null`），既不抛错也不标记异常状态。
+ * 2. **保留键不得混进字段空间**：新记录的 `__meta` 与 field_code 并列存放，任何"按
+ *    field_code 迭代 stats"的下游（入 ML 池 / 落任务测点 / 反推工艺归属）都必须走本函数
+ *    取 `fields`，否则会出现 `__meta` / `__meta__std` 这类幻影特征列与幻影测点。
+ *
+ * 坏 JSON / 空串 → 空 fields + legacy（读取端一律降级，不阻断）。
+ */
+export function parseWindowStats(statsJson: string | null | undefined): ParsedWindowStats {
+  let raw: Record<string, unknown> = {};
+  try { raw = (JSON.parse(statsJson || '{}') as Record<string, unknown>) || {}; } catch { raw = {}; }
+  const metaRaw = raw[STEADY_META_KEY];
+  const meta = (metaRaw && typeof metaRaw === 'object') ? metaRaw as SteadyWindowMeta : null;
+  const fields: Record<string, FieldWindowStats> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.startsWith('__')) continue;                    // 保留键空间（field_code 命名空间前缀是 `pc__`，不以 `__` 打头）
+    if (!v || typeof v !== 'object') continue;
+    fields[k] = v as FieldWindowStats;
+  }
+  return { fields, meta, method: meta?.method || LEGACY_METHOD_ID, legacy: meta === null };
+}
+
 /** 单字段稳态诊断（解释「为什么 0 候选」：纯结构化数据，人话提示由前端 t() 组装） */
 export interface SteadyFieldDiagnostic {
   field_code: string;
@@ -504,6 +542,9 @@ export class HistorianImportService {
       status: 'imported',
       importedBy: opts.operatorName ?? declaration.declaredBy,
       processCode: batchProcessCode,
+      // G1/v48：来源声明随回执落库（与 data_lineage_records 同一份声明，值必须一致）
+      sourceDeclaredBy: declaration.declaredBy,
+      sourceDeclaredAt: declaration.declaredAt,
     }, db);
 
     // 7. 分批事务写入（每 1 万行一批；INSERT OR IGNORE 借 UNIQUE(field_code, sampled_at) 幂等去重）
@@ -972,7 +1013,8 @@ export class HistorianImportService {
       const upd = db.prepare('UPDATE steady_state_windows SET process_code = ? WHERE window_id = ?');
       db.transaction(() => {
         for (const r of rows) {
-          let stats: Record<string, unknown>; try { stats = JSON.parse(r.stats_json) || {}; } catch { continue; }
+          // A3s：走统一解析（老窗无 __meta 照常回填；新窗的 __meta 不参与工艺反推）
+          const { fields: stats } = parseWindowStats(r.stats_json);
           const procs = new Set<string>();
           for (const f of Object.keys(stats)) { const p = fpMap.get(f) ?? null; if (p) procs.add(p); }
           if (procs.size === 1) { upd.run([...procs][0], r.window_id); n++; }
@@ -1076,7 +1118,7 @@ export class HistorianImportService {
       let anyLabel = false;
       const byProcess = new Map<string | undefined, Record<string, unknown>[]>();
       for (const w of windows) {
-        const stats = JSON.parse(w.stats_json) as Record<string, FieldWindowStats>;
+        const { fields: stats } = parseWindowStats(w.stats_json); // A3s：剔除 __meta，老窗按 legacy 口径正常读
         const sample: Record<string, unknown> = { _sample_weight: 1, _source: 'historian' };
         for (const [field, st] of Object.entries(stats)) {
           sample[field] = st.mean;
@@ -1121,7 +1163,7 @@ export class HistorianImportService {
     const fp = this.fieldProcessMap(); // #13：窗字段所属工艺 → 落定生成任务的 process_code
     const taskIds: number[] = [];
     for (const w of windows) {
-      const stats = JSON.parse(w.stats_json) as Record<string, FieldWindowStats>;
+      const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上，__meta 不得落成幻影测点
       const task = taskRepository.createTask({
         task_name: `历史稳态窗 ${w.win_start.replace('T', ' ')} ~ ${w.win_end.slice(11)}`,
         task_type: TaskType.CURRENT_OPTIMIZATION,
@@ -1223,7 +1265,7 @@ export class HistorianImportService {
       // 子集过滤：commit 且指定了 selected 时，仅入池入选者；未入选仍留在 paired 队列待下次。
       if (opts?.commit && (!selectedSet || selectedSet.has(s.field_code + '|' + s.sampled_at))) {
         const labelProc = fp.get(s.field_code) ?? null; // 标签字段工艺 → 样本归属
-        const stats = JSON.parse(w.stats_json) as Record<string, FieldWindowStats>;
+        const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上
         const sample: Record<string, unknown> = { _sample_weight: 1, _source: 'historian_paired' };
         for (const [field, st] of Object.entries(stats)) {
           // #13：仅纳入与标签同工艺（或未分类）的特征，杜绝跨工艺特征串入同一行

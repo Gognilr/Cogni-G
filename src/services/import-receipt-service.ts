@@ -10,9 +10,10 @@
  * 缺一不可，否则 C1 的 recordOrigin 与表级 CHECK 都会阻断落库——故在导入入口先行阻断，
  * 给出人话错误，而不是等写库时报约束冲突。
  *
- * ⚠ 现状（G1 交付时）：`historian_import_batches` **没有** source_declared_by/at 两列，
- * 声明值持久化在 `data_lineage_records` 的同名列上（C1 的口径）；回执侧只做校验与透传。
- * 若后续要在批次列表直接看声明人，需由迁移包补列（本任务不加迁移）。
+ * 声明值同时落两处（同一事实的两个视角，非平行真相源）：
+ *   · `data_lineage_records.source_declared_by/at`（C1 口径，逐字段血缘证据）
+ *   · `historian_import_batches.source_declared_by/at`（v48 迁移补的回执列，批次列表可直读）
+ * 回执列由 writeImportReceipt 落库；列缺席的老库（迁移未到位）自动退化为不写该两列，不报错。
  */
 
 import type Database from 'better-sqlite3';
@@ -95,6 +96,10 @@ export interface ImportReceiptInput {
   processCode?: string | null;
   templateId?: number | null;
   templateName?: string | null;
+  /** 来源声明人；缺省时由 importedBy 兜底（两者皆空即阻断，见 normalizeSourceDeclaration） */
+  sourceDeclaredBy?: string | null;
+  /** 来源声明时间（ISO）；缺省取当前时间 */
+  sourceDeclaredAt?: string | null;
 }
 
 export interface ImportReceiptRow {
@@ -107,6 +112,8 @@ export interface ImportReceiptRow {
   status: string;
   imported_by: string | null;
   imported_at: string;
+  source_declared_by?: string | null;
+  source_declared_at?: string | null;
 }
 
 /** 同文件 SHA-256 的既有回执（重复导入阻断依据）。 */
@@ -127,19 +134,46 @@ export function writeImportReceipt(input: ImportReceiptInput, database?: Databas
   if (!Number.isInteger(rowCount) || rowCount < 0) throw new ImportReceiptError('RECEIPT_INVALID', '导入回执行数非法');
   const importedBy = input.importedBy == null ? null : String(input.importedBy).trim() || null;
   if (!importedBy) throw new ImportReceiptError('RECEIPT_INVALID', '导入回执缺少导入人');
+  // 回执必带来源声明：调用方未显式声明时以导入人兜底，两者皆空则阻断（唯一裁决入口）
+  const declaration = normalizeSourceDeclaration({
+    sourceDeclaredBy: input.sourceDeclaredBy,
+    sourceDeclaredAt: input.sourceDeclaredAt,
+    operatorName: importedBy,
+  });
 
-  const info = db(database).prepare(`
-    INSERT INTO historian_import_batches
-      (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    fileName, sha, rowCount,
-    input.timeFrom ?? null, input.timeTo ?? null,
-    input.status ?? 'imported', importedBy,
-    input.processCode ?? null,
-    input.templateId ?? null,
-    input.templateName ?? null,
-  );
+  const d = db(database);
+  // v48 之前的老库没有声明两列：列缺席时退化为不写（迁移到位后新导入自然带上），
+  // 绝不因 schema 落后而让导入整条链路失败。
+  const hasDeclCols = (d.prepare('PRAGMA table_info(historian_import_batches)').all() as Array<{ name: string }>)
+    .some(c => c.name === 'source_declared_by');
+
+  const info = hasDeclCols
+    ? d.prepare(`
+        INSERT INTO historian_import_batches
+          (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name,
+           source_declared_by, source_declared_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+      fileName, sha, rowCount,
+      input.timeFrom ?? null, input.timeTo ?? null,
+      input.status ?? 'imported', importedBy,
+      input.processCode ?? null,
+      input.templateId ?? null,
+      input.templateName ?? null,
+      declaration.declaredBy, declaration.declaredAt,
+    )
+    : d.prepare(`
+        INSERT INTO historian_import_batches
+          (file_name, file_sha256, row_count, time_from, time_to, status, imported_by, process_code, template_id, template_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+      fileName, sha, rowCount,
+      input.timeFrom ?? null, input.timeTo ?? null,
+      input.status ?? 'imported', importedBy,
+      input.processCode ?? null,
+      input.templateId ?? null,
+      input.templateName ?? null,
+    );
   return Number(info.lastInsertRowid);
 }
 

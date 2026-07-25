@@ -19,7 +19,8 @@ import * as path from 'path';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
-import { writeImportReceipt } from './import-receipt-service';
+import { normalizeSourceDeclaration, writeImportReceipt } from './import-receipt-service';
+import { normalizeTimestamp } from './file-adapters';
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
@@ -287,6 +288,8 @@ class LabReportService {
   /**
    * 将化验值写入 historian_samples（field_code 维度，供 P0-D3 化验配对）。
    * 自动创建一条 lab_report 类型的批次记录（file_sha256 含时间戳保证不重复）。
+   * G1：回执与历史库导入同口径——时间范围（采样时刻）/ 导入人 / 来源声明四项齐全，
+   * `operatorName` 为必需（缺具名声明人抛 SOURCE_DECLARATION_REQUIRED）。
    */
   writeToHistorian(
     origFilePath: string,
@@ -298,7 +301,11 @@ class LabReportService {
     operatorName?: string | null,
   ): { batchId: number; count: number; dataContract: IndustrialDataContract } {
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${origFilePath}:${templateId || ''}:${sampledAt || ''}`);
-    const now = sampledAt ?? new Date().toISOString().slice(0, 19);
+    // G1：采样时间与历史库同口径归一（本地 ISO），使化验值可与 historian_samples 直接配对；
+    // 锚点文本无法解析时保留原文（宁可留下可追问的原始值，也不静默改写成"现在"）。
+    const now = normalizeTimestamp(sampledAt) ?? sampledAt ?? new Date().toISOString().slice(0, 19);
+    // G1：化验链路与历史库链路同一道来源声明门——缺具名声明人即阻断，绝不写"化验报告导入"占位
+    const declaration = normalizeSourceDeclaration({ sourceDeclaredBy: operatorName, operatorName });
     // 伪 SHA256：lab_report 前缀 + 文件名 + 毫秒时间戳 → 永不与历史文件 SHA256 冲突。
     // （同一化验报告可合法地为多个任务重复取值，故不能用文件内容 SHA 做 UNIQUE 判重；
     //   G2 LIMS 适配器会把真实文件 SHA 一并纳入回执。）
@@ -314,9 +321,11 @@ class LabReportService {
       timeFrom: now,
       timeTo: now,
       status: 'imported',
-      importedBy: (operatorName && String(operatorName).trim()) || '化验报告导入',
+      importedBy: declaration.declaredBy,
       templateId: templateId ?? null,
       templateName: templateName ?? null,
+      sourceDeclaredBy: declaration.declaredBy,
+      sourceDeclaredAt: declaration.declaredAt,
     });
     const db = getDatabase();
 
