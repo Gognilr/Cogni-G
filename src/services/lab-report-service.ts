@@ -19,8 +19,13 @@ import * as path from 'path';
 import { getDatabase } from '../main/database';
 import { mlBridgeService } from './ml-bridge-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
-import { normalizeSourceDeclaration, writeImportReceipt } from './import-receipt-service';
+import { normalizeSourceDeclaration, writeImportReceipt, findReceiptBySha } from './import-receipt-service';
 import { normalizeTimestamp } from './file-adapters';
+import { recordOrigin } from './data-provenance-service';
+import * as fs from 'fs';
+import { makeLogger } from '../main/logger';
+
+const log = makeLogger('Svc/LabReport');
 
 // ── 类型定义 ──────────────────────────────────────────────────────────────────
 
@@ -65,6 +70,19 @@ export interface ApplyResult {
 // ── 辅助函数 ──────────────────────────────────────────────────────────────────
 
 /** Excel 列字母转 1-based 数字索引 (A→1, Z→26, AA→27) */
+/**
+ * G2：读文件真实内容 SHA-256。文件不可读（已被移走/权限不足）时返回 null——
+ * 化验模板取值本就允许对已解析过的内容再次落库，此处不因取不到 SHA 而阻断业务，
+ * 但会在回执键与血缘里退化为路径派生值，并由调用方日志留痕。
+ */
+function readFileSha256(filePath: string): string | null {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
 function colLetterToIndex(col: string): number {
   let n = 0;
   for (const ch of col.toUpperCase()) {
@@ -299,24 +317,40 @@ class LabReportService {
     templateName?: string,
     dataContract?: IndustrialDataContractInput,
     operatorName?: string | null,
-  ): { batchId: number; count: number; dataContract: IndustrialDataContract } {
+  ): { batchId: number; count: number; lineageRecorded: number; dataContract: IndustrialDataContract } {
     const contract = validateIndustrialDataContract(dataContract as IndustrialDataContractInput, 'lab_report', sampledAt || '', `${origFilePath}:${templateId || ''}:${sampledAt || ''}`);
     // G1：采样时间与历史库同口径归一（本地 ISO），使化验值可与 historian_samples 直接配对；
     // 锚点文本无法解析时保留原文（宁可留下可追问的原始值，也不静默改写成"现在"）。
     const now = normalizeTimestamp(sampledAt) ?? sampledAt ?? new Date().toISOString().slice(0, 19);
     // G1：化验链路与历史库链路同一道来源声明门——缺具名声明人即阻断，绝不写"化验报告导入"占位
     const declaration = normalizeSourceDeclaration({ sourceDeclaredBy: operatorName, operatorName });
-    // 伪 SHA256：lab_report 前缀 + 文件名 + 毫秒时间戳 → 永不与历史文件 SHA256 冲突。
-    // （同一化验报告可合法地为多个任务重复取值，故不能用文件内容 SHA 做 UNIQUE 判重；
-    //   G2 LIMS 适配器会把真实文件 SHA 一并纳入回执。）
-    const pseudoSha = crypto.createHash('sha256')
-      .update(`lab_report:${origFilePath}:${Date.now()}`)
+    // ── G2：真实文件 SHA 与回执唯一键分离（清 G1 转来的「伪 SHA」欠账）──────────────
+    // 两件事必须分清，此前被混为一谈才不得不用时间戳伪 SHA：
+    //   · **文件级去重**——同一份文件按同一口径重复导入 = 重复，要拦；靠**真实内容 SHA**。
+    //   · **值级幂等**——同一份化验报告为不同任务/模板/采样时刻合法多次取值 = 正常业务，
+    //     不能拦；靠**业务键**（模板 + 采样时刻 + 本次取值字段集）区分。
+    // 因 `historian_import_batches.file_sha256` 是 UNIQUE 列，回执键取
+    // `SHA256(真实文件SHA | 业务键)`：既保住唯一约束，又让"同文件不同取值口径"各自成批次；
+    // **真实文件 SHA 原样进逐值血缘的 source_file_sha256**（证据层不失真）。
+    const realFileSha = readFileSha256(origFilePath);
+    const businessKey = [
+      templateId ?? '',
+      now,
+      [...new Set(fieldValues.map(fv => fv.field_code))].sort().join(','),
+    ].join('|');
+    const receiptSha = crypto.createHash('sha256')
+      .update(`lab_report:${realFileSha ?? `nofile:${origFilePath}`}|${businessKey}`)
       .digest('hex');
+    // 文件级去重：同文件 + 同业务键 = 真重复，拦（消息与历史库链路同口径，含已导入时间）
+    const dup = findReceiptBySha(receiptSha);
+    if (dup) {
+      throw new Error(`该化验报告已于 ${dup.imported_at} 以相同取值口径导入（批次 ${dup.batch_id}），如需重新取值请更换模板或采样时刻`);
+    }
 
     // G1：化验写历史库同样走统一回执入口，补齐既有缺项（时间范围/导入人）
     const batchId = writeImportReceipt({
       fileName: path.basename(origFilePath),
-      fileSha256: pseudoSha,
+      fileSha256: receiptSha,
       rowCount: fieldValues.length,
       timeFrom: now,
       timeTo: now,
@@ -334,14 +368,45 @@ class LabReportService {
       INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value)
       VALUES (?, ?, ?, ?)
     `);
+    const inserted: { rowId: number; fieldCode: string }[] = [];
     db.transaction(() => {
       for (const fv of fieldValues) {
-        stmt.run(batchId, fv.field_code, now, fv.value);
+        const r = stmt.run(batchId, fv.field_code, now, fv.value);
+        // INSERT OR IGNORE：重叠采样时刻被幂等吞掉时 changes=0，此行不算新值、也不建血缘
+        if (r.changes > 0) inserted.push({ rowId: Number(r.lastInsertRowid), fieldCode: fv.field_code });
         count++;
       }
     })();
 
-    return { batchId, count, dataContract: contract };
+    // ── G2：化验值逐值级血缘（全局裁定 4：LAB_RESULT → PER_VALUE，与时序的聚合级相对）──
+    // 血缘失败不得吞掉已落库的化验值（数据在、证据缺，比两者都无要好），故逐条 try 并计数。
+    let lineageRecorded = 0;
+    for (const row of inserted) {
+      try {
+        recordOrigin({
+          dataClass: 'LAB_RESULT',
+          entityType: 'historian_sample',
+          entityId: String(row.rowId),
+          fieldCode: row.fieldCode,
+          valueKind: 'OBSERVED',
+          acquisitionSource: 'FILE',
+          verificationStatus: 'UNVERIFIED',
+          qualityGrade: 'B',
+          sourceSystem: 'LIMS_FILE_EXPORT',
+          sourceFileSha256: realFileSha ?? receiptSha,  // 证据层记真实文件 SHA
+          sourceLocator: path.basename(origFilePath),
+          importBatchId: batchId,
+          sourceDeclaredBy: declaration.declaredBy,
+          sourceDeclaredAt: declaration.declaredAt,
+          timestamp: now,
+        }, db);
+        lineageRecorded++;
+      } catch (e) {
+        log.warn(`[G2] 化验值血缘写入失败（值已落库，证据缺失）field=${row.fieldCode}: ${(e as Error).message}`);
+      }
+    }
+
+    return { batchId, count, lineageRecorded, dataContract: contract };
   }
 }
 

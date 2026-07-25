@@ -27,6 +27,14 @@ export {
 export { CsvFileAdapter, csvFileAdapter } from './csv-adapter';
 export { ExcelFileAdapter, excelFileAdapter } from './excel-adapter';
 export { JsonFileAdapter, jsonFileAdapter } from './json-adapter';
+// G2：LIMS 是**语义层**适配器（解析委托给上面三个格式适配器再做化验语义识别），
+// 故不进 FILE_ADAPTERS——那是按扩展名解析的格式注册表，放进去会与 Excel/CSV 抢 .xlsx/.csv。
+export {
+  LimsFileAdapter, limsFileAdapter, LIMS_ADAPTER_SIGNATURES, LIMS_HEADER_ALIASES,
+  LIMS_REQUIRED_KEYS, LIMS_VALUE_KEYS, normalizeReviewStatus, CN_LABEL as LIMS_CN_LABEL,
+  type LimsColumnKey, type LimsReviewState, type LabRecord, type LabItemMapping,
+  type LimsMappedResult, type LimsSchemaValidation, type LimsImportedQuality,
+} from './lims-adapter';
 
 /** 全部已注册适配器（顺序即匹配优先级） */
 export const FILE_ADAPTERS: readonly FileAdapter[] = [csvFileAdapter, excelFileAdapter, jsonFileAdapter];

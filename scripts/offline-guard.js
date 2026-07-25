@@ -189,7 +189,15 @@ function scanSourceFile(filePath) {
     const importMatch = lineText.match(/(?:require\(\s*['"`]([^'"`]+)['"`]\s*\)|from\s+['"`]([^'"`]+)['"`]|import\s+['"`]([^'"`]+)['"`])/);
     if (importMatch) {
       const moduleName = importMatch[1] || importMatch[2] || importMatch[3];
-      for (const pattern of BANNED_IMPORT_PATTERNS) {
+      // 窄豁免（V6.0 G2）：`src/services/file-adapters/` 内部的**相对**导入。
+      // 该目录按构造只做本地文件解析（parseLocalFile 五签名），`lims-adapter` 这类命名
+      // 指的是"LIMS 导出**文件**的语义适配器"，不是在线 LIMS 客户端——黑名单本意拦的是后者。
+      // 豁免范围刻意收得极窄：①仅相对路径（不放行任何 npm 包名，在线客户端必然来自包）；
+      // ②仅本目录；③规则 C（工业专名 × 网络语境）对这些文件内容照常生效，真写了 connect/
+      // socket/订阅仍会被拦。**不得据此扩大到其他目录或放行裸包名。**
+      const isLocalFileAdapterImport =
+        rel.replace(/\\/g, '/').includes('src/services/file-adapters/') && moduleName.startsWith('.');
+      for (const pattern of isLocalFileAdapterImport ? [] : BANNED_IMPORT_PATTERNS) {
         if (pattern.test(moduleName)) {
           violations.push({
             file: rel,
