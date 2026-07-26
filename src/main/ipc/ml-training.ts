@@ -8,6 +8,9 @@ import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { getDatabase } from '../database';
+import { ipcErr, ipcOk } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
 
 /** 将字段后缀映射为真实来源/变换，供 schema 变更写入 feature_lineage。 */
 export function classifyFeatureLineage(code: string): { transformation: string; source_table: string } {
@@ -104,6 +107,11 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('ml:clearData', async (_event, processCode?: string) => mlBridgeService.clearMLData(processCode));
   ipcMain.handle('ml:trainStatus', async (_event, processCode?: string) => mlBridgeService.getTrainStatus(processCode));
+  ipcMain.handle('ml:modelCardEvidence', async (_event, processCode?: unknown) => {
+    const parsed = parseIpcInput(z.string().trim().min(1).max(64).optional(), processCode); if (!parsed.ok) return parsed.result;
+    try { return ipcOk(await mlBridgeService.getModelCardEvidence(parsed.data)); }
+    catch (error) { return ipcErr('ML_MODEL_CARD_EVIDENCE_FAILED', (error as Error).message); }
+  });
 
   ipcMain.handle('ml:setSchema', async (_event, featureCols: string[], labelCols: string[], modelType?: string,
     baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string,

@@ -13,6 +13,7 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
 from engines.ood import _mspc_fit, _mspc_score
 from engines.drift import detect_error_drift
 from engines.conformal import build_mondrian_calibration, select_margin
+from engines.model_card_evidence import build_evidence as build_model_card_evidence
 
 # ─────────────────────────────────────────────
 # 训练引擎
@@ -111,6 +112,7 @@ class TrainingEngine:
         self._interval_calibration = {}
         # B1c：仅当 OOF 分位数预测存在时才填充；旧模型保持空字典并走既有兼容路径。
         self._cqr_calibration = {}
+        self._model_card_evidence = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
         self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
@@ -187,6 +189,14 @@ class TrainingEngine:
                 'metrics': self._last_metrics,
                 'ml_available': self._ml_available if self._ml_available is not None else self.check_ml_available(),
             }
+
+    def get_model_card_evidence(self) -> dict:
+        """K4 只读工件；旧模型或无独立评估时明确不可用。"""
+        with self._lock:
+            if not self._model_card_evidence:
+                return {'ok': True, 'available': False,
+                        'reason': '当前模型没有 K4 独立评估工件；请重新训练，不能由历史聚合指标补造'}
+            return {'ok': True, 'available': True, 'targets': self._model_card_evidence}
 
     def add_samples(self, samples: list, training_run_id: str = None) -> dict:
         """追加 JSON 样本到数据池，异步触发训练"""
@@ -1083,6 +1093,7 @@ class TrainingEngine:
             conformal_method = {}    # target -> isolated_oof | unavailable
             interval_calibration = {}  # target -> M2 覆盖率与样本隔离证据
             cqr_calibration = {}
+            model_card_evidence = {}  # K4: 仅保存 OOF/独立评估的脱敏图证据
             error_drift = {}         # W3-6：target -> ADWIN 误差漂移结论（OOF 残差按行序）
             metrics = {}
             gp_feature_importances = {}  # P6-7：GPR permutation importance，{target: {importances_mean, feature_cols}}
@@ -1122,6 +1133,7 @@ class TrainingEngine:
                 # Conformal 校准（有效覆盖保证）与 ADWIN 误差漂移检测使用
                 _oof_this = np.full(n_valid, np.nan, dtype=np.float32)
                 _oof_fold_ids = np.full(n_valid, -1, dtype=np.int32)
+                _oof_baseline = np.full(n_valid, np.nan, dtype=np.float32)
                 # B1c：不能用全量分位数模型给本行校准（会泄漏）；只接受折外 q10/q90。
                 _oof_q10 = np.full(n_valid, np.nan, dtype=np.float32)
                 _oof_q90 = np.full(n_valid, np.nan, dtype=np.float32)
@@ -1203,6 +1215,8 @@ class TrainingEngine:
                             print(f'[ML] P6-3 超参搜索[{target}]失败（跳过，使用默认参数）: {_se}')
 
                     for _fold_id, (tr_idx, vl_idx) in enumerate(cv_splits):
+                        # 朴素基线固定为该折训练集历史均值，绝不读取验证折标签。
+                        _oof_baseline[vl_idx] = float(np.mean(_y_eval_t[tr_idx]))
                         if _model_type == 'xgboost':
                             _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx])
                             _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
@@ -1463,6 +1477,7 @@ class TrainingEngine:
                         interval_calibration[target] = {
                             **_base_interval,
                             'empirical_coverage': round(_empirical, 4),
+                            'margin': round(_margin, 8),
                             'calibrated': True,
                             'status': 'available',
                         }
@@ -1481,6 +1496,28 @@ class TrainingEngine:
                         f'最低各 {_min_calibration_n}），未生成 Conformal 区间'
                     )
                     interval_calibration[target] = _base_interval
+
+                # K4：模型卡仅消费独立评估折的真实 OOF 预测。点位无样本 ID、无原始特征。
+                _regime_values = (df['regime_index'].values[valid_mask]
+                                  if 'regime_index' in df.columns else np.array([None] * n_valid, dtype=object))
+                _card_lo = np.full(n_valid, np.nan, dtype=np.float32)
+                _card_hi = np.full(n_valid, np.nan, dtype=np.float32)
+                _interval = interval_calibration.get(target, {})
+                if _interval.get('status') == 'available':
+                    if conformal_method.get(target) == 'cqr_mondrian_oof':
+                        _cal = cqr_calibration.get(target, {})
+                        for _idx in np.flatnonzero(_evaluation_mask & np.isfinite(_oof_q10) & np.isfinite(_oof_q90)):
+                            _margin, _source = select_margin(_cal, _regime_values[_idx])
+                            if _margin is not None:
+                                _card_lo[_idx] = min(float(_oof_q10[_idx]), float(_oof_q90[_idx])) - _margin
+                                _card_hi[_idx] = max(float(_oof_q10[_idx]), float(_oof_q90[_idx])) + _margin
+                    elif isinstance(_interval.get('margin'), (int, float)):
+                        _margin = float(_interval['margin'])
+                        _card_lo[_evaluation_mask] = _oof_this[_evaluation_mask] - _margin
+                        _card_hi[_evaluation_mask] = _oof_this[_evaluation_mask] + _margin
+                model_card_evidence[target] = build_model_card_evidence(
+                    np, X_t, _y_eval_t, _oof_this, _oof_baseline, _evaluation_mask,
+                    interval_low=_card_lo, interval_high=_card_hi, regimes=_regime_values)
 
                 # ── P6-6 链式：固化本目标 OOF（完整空间）+ 登记链特征列，供后续目标使用 ──
                 if chained_targets_enabled:
@@ -1580,12 +1617,14 @@ class TrainingEngine:
                 'metrics': metrics,
                 'sample_count': len(df),
                 'trained_at': _now_iso(),
+                'training_run_id': training_run_id,
                 'feature_medians': feature_medians,
                 'psi_ref_stats': psi_ref_stats,
                 'calibration_residuals': calibration_residuals,
                 'conformal_method': conformal_method,
                 'interval_calibration': interval_calibration,  # V5.5 M2
                 'cqr_calibration': cqr_calibration,            # B1c：含 A3s regime_index 分组的 OOF CQR 证据
+                'model_card_evidence': model_card_evidence,    # K4：脱敏评估工件
                 'error_drift': error_drift,             # W3-6
                 'model_type': _model_type,
                 # ADV-4: 簇信息（可选，无分群时 null）
@@ -1640,6 +1679,7 @@ class TrainingEngine:
                 self._conformal_method = conformal_method
                 self._interval_calibration = interval_calibration
                 self._cqr_calibration = cqr_calibration
+                self._model_card_evidence = model_card_evidence
                 self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
                 if ood_detector is not None:
@@ -2154,6 +2194,7 @@ class TrainingEngine:
                 self._conformal_method = meta.get('conformal_method', {})   # W3-6
                 self._interval_calibration = meta.get('interval_calibration', {})
                 self._cqr_calibration = meta.get('cqr_calibration', {})
+                self._model_card_evidence = meta.get('model_card_evidence', {})
                 self._error_drift = meta.get('error_drift', {})             # W3-6
                 # Load quantile models
                 q10_models = {}

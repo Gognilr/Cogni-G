@@ -515,6 +515,10 @@ class MLHandler(BaseHTTPRequestHandler):
                     'current_sample_count': len(_te._data_pool),
                 }
 
+            elif self.path == '/model_card_evidence':
+                # K4：仅返回训练时已固化的脱敏 OOF 评估工件；绝不以当前数据临时重算。
+                result = _te.get_model_card_evidence()
+
             elif self.path == '/dag_analysis':
                 # 接收 {col_names: [...], data: [[...], ...]}
                 # 数据由主进程从 DB 聚合后传入；本端点只做纯数值计算

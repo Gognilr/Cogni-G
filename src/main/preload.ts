@@ -396,6 +396,7 @@ contextBridge.exposeInMainWorld('api', {
     exportTemplate: (processCode?: string) => ipcRenderer.invoke('ml:exportTemplate', processCode),
     clearData: (processCode?: string) => ipcRenderer.invoke('ml:clearData', processCode),
     trainStatus: (processCode?: string) => ipcRenderer.invoke('ml:trainStatus', processCode),
+    modelCardEvidence: (processCode?: string) => ipcRenderer.invoke('ml:modelCardEvidence', processCode),
     setSchema: (featureCols: string[], labelCols: string[], modelType?: string, baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string, validation?: { mode?: 'random_kfold' | 'group_batch' | 'time_rolling'; groupField?: string; timeField?: string; folds?: number }) => ipcRenderer.invoke('ml:setSchema', featureCols, labelCols, modelType, baselines, chainedTargets, processCode, validation),
     reverseInfer: (payload: unknown) => ipcRenderer.invoke('ml:reverseInfer', payload),
     // #24 异步反算：提交 / 轮询 / 取消
@@ -655,6 +656,11 @@ contextBridge.exposeInMainWorld('api', {
     getCard: (modelId: number) => ipcRenderer.invoke('modelRegistry:getCard', modelId),
     recordIndustrialValidation: (modelId: number, record: unknown, token: string) => ipcRenderer.invoke('modelRegistry:recordIndustrialValidation', modelId, record, token),
     releaseGate: (modelId: number) => ipcRenderer.invoke('modelRegistry:releaseGate', modelId),
+  },
+  modelQualification: {
+    latest: (modelId: number) => ipcRenderer.invoke('modelQualification:latest', { modelId }),
+    listLatest: (modelIds: number[]) => ipcRenderer.invoke('modelQualification:listLatest', { modelIds }),
+    assess: (input: unknown) => ipcRenderer.invoke('modelQualification:assess', input),
   },
   manifest: {
     get: (entityType: 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),

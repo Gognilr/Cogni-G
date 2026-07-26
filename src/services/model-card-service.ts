@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import fs from 'fs';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { ModelRegistryActor, modelRegistryService, RegisteredModelVersion } from './model-registry-service';
@@ -83,6 +84,36 @@ function metricSummary(metrics: JsonObject, targets: unknown): JsonObject {
   return result;
 }
 
+function modelCardEvidence(artifacts: JsonObject, trainingRunId: string, targets: unknown, modelId: number): JsonObject {
+  const metaPath = artifacts.artifact_paths && typeof artifacts.artifact_paths === 'object' && !Array.isArray(artifacts.artifact_paths)
+    ? (artifacts.artifact_paths as JsonObject).model_meta : null;
+  if (typeof metaPath !== 'string' || !fs.existsSync(metaPath)) return { status: 'unavailable', reason: '模型制品缺少可读取的训练元数据；不从聚合指标补造图证据' };
+  try {
+    const meta = parseObject(fs.readFileSync(metaPath, 'utf8'), 'model_meta');
+    if (meta.training_run_id !== trainingRunId) return { status: 'unavailable', reason: '当前模型制品已不属于该训练回执；拒绝混用图证据' };
+    const evidence = meta.model_card_evidence;
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return { status: 'unavailable', reason: '此训练版本未生成 K4 独立评估工件；请重新训练' };
+    const db = getDatabase();
+    const qualification = db.prepare('SELECT engineering_tolerance_json FROM model_qualifications WHERE model_registry_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 1').get(modelId) as { engineering_tolerance_json?: string } | undefined;
+    const tolerances = qualification?.engineering_tolerance_json ? parseObject(qualification.engineering_tolerance_json, 'engineering_tolerance_json') : {};
+    const perTarget: JsonObject = {};
+    for (const target of Array.isArray(targets) ? targets : []) {
+      const key = String(target); const item = (evidence as JsonObject)[key];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) { perTarget[key] = { status: 'unavailable', reason: '该目标没有独立评估证据' }; continue; }
+      const row = { ...(item as JsonObject) };
+      const skill = row.skill_score;
+      const tolerance = tolerances[key];
+      if (skill && typeof skill === 'object' && !Array.isArray(skill) && typeof (skill as JsonObject).model_mae === 'number') {
+        (row as JsonObject).error_allowable_ratio = typeof tolerance === 'number' && Number.isFinite(tolerance) && tolerance > 0
+          ? { available: true, model_mae: (skill as JsonObject).model_mae, allowable_deviation: tolerance, ratio: (skill as JsonObject).model_mae as number / tolerance }
+          : { available: false, reason: '未找到该模型最新资格快照中的工程允许偏差' };
+      }
+      perTarget[key] = row;
+    }
+    return { status: 'available', source: 'training_meta_oof_evaluation', targets: perTarget };
+  } catch (error) { return { status: 'unavailable', reason: `模型卡评估工件不可核验：${(error as Error).message}` }; }
+}
+
 function validationRecord(raw: unknown): JsonObject {
   const row = objectOf(raw, '工业验证记录');
   const reference = typeof row.evidence_reference === 'string' ? row.evidence_reference.trim() : '';
@@ -136,6 +167,7 @@ export class ModelCardService {
           training_metric_error: metricSummary(evidence.metrics, config.target_field_codes),
           independent_validation: hasIndustrialEvidence ? industrialValidation : { status: '源码中未发现明确证据' },
         },
+        model_card_evaluation: modelCardEvidence(evidence.artifacts, registry.training_run_id, config.target_field_codes, registry.id),
         ood_coverage: hasIndustrialEvidence ? industrialValidation.ood_coverage : { status: '源码中未发现明确证据：M3 训练回执未记录 OOD 覆盖统计' },
         known_limitations: limitations,
         approval: {

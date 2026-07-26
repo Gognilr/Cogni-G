@@ -13,7 +13,8 @@ var _mlRevJobRunning = false;
 // 其余 7 个研究级 Tab（分析工具/反推推理/因果推断/特征谱系/RAG/实绩对照/What-if）
 // 与训练高级旋钮（算法/链式多目标/物理基线）收进「高级分析」开关后面。
 var _mlAdvancedMode = false;
-var ML_BASIC_TABS = ['status', 'history', 'predict', 'gainmatrix'];
+var ML_BASIC_TABS = ['governance', 'status', 'history', 'predict', 'gainmatrix'];
+var _mlGovernanceRows = [];
 var _mlLastSamplingAdjustable = [];
 var _mlDiscoverCandidateStore = [];
 window.mlToggleAdvanced = function() {
@@ -135,6 +136,7 @@ async function renderMLMonitor() {
     }) + '</div>' +
     // Tab 导航栏（基础 4 个常显；研究级 7 个仅「高级分析」开启时显示）
     '<div class="pm-tab-bar" style="margin-bottom:16px;display:flex;align-items:center;flex-wrap:wrap;gap:2px">' +
+      '<button class="pm-tab-btn' + (mlMonitorTab === 'governance' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'governance') + '>' + t('模型门') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'status'  ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'status') + '>' + t('服务状态') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'history' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'history') + '>' + t('训练历史') + '</button>' +
       '<button class="pm-tab-btn' + (mlMonitorTab === 'predict' ? ' pm-tab-active' : '') + '" ' + gwAction('ml.switchTab', 'predict') + '>' + t('预测查询') + '</button>' +
@@ -162,7 +164,9 @@ async function renderMLMonitor() {
   _renderMlTabContent();
 
   // 初始化 tab 各自需要的数据
-  if (mlMonitorTab === 'status') {
+  if (mlMonitorTab === 'governance') {
+    await mlRefreshModelGovernance();
+  } else if (mlMonitorTab === 'status') {
     await mlRefreshTrainStatus();
     await mlLoadEquipmentLossSummary();
   } else if (mlMonitorTab === 'analysis') {
@@ -185,7 +189,9 @@ window.mlSwitchTab = async function(tab) {
     btn.className = 'pm-tab-btn' + (isActive ? ' pm-tab-active' : '');
   });
   _renderMlTabContent();
-  if (tab === 'status') {
+  if (tab === 'governance') {
+    await mlRefreshModelGovernance();
+  } else if (tab === 'status') {
     await mlRefreshTrainStatus();
     await mlLoadEquipmentLossSummary();
   } else if (tab === 'analysis') {
@@ -208,7 +214,9 @@ window.mlSwitchTab = async function(tab) {
 function _renderMlTabContent() {
   var el = document.getElementById('mlTabContent');
   if (!el) return;
-  if (mlMonitorTab === 'status') {
+  if (mlMonitorTab === 'governance') {
+    el.innerHTML = _buildModelGovernanceTabHtml();
+  } else if (mlMonitorTab === 'status') {
     el.innerHTML = _buildStatusTabHtml();
     _mlShowAppliedSchemaHint();
     mlPopulateProcessSelect(); // #18/#25 P4b：填充工艺选择器
@@ -3154,7 +3162,19 @@ window.queryMLResult = async function() {
       html += _mlResultPanel(t('异常检测'), anomBody, { icon: 'alert', accent: 'var(--danger)', subtitle: anomalyData.length + ' ' + t('个') });
     }
 
-    if (resultEl) resultEl.innerHTML = html;
+    if (resultEl) {
+      resultEl.innerHTML = html;
+      // K4：只补充训练期已固化的历史 OOF 图证据，不能据此替代当前输入的 OOD 门。
+      window.api.ml.modelCardEvidence(_mlCurrentProcessCode || undefined).then(function(response) {
+        var evidence = response && response.ok ? response.data : response;
+        if (!evidence || !evidence.available || !evidence.targets || !document.getElementById('mlResult')) return;
+        var first = Object.keys(evidence.targets).map(function(key) { return evidence.targets[key]; }).find(function(row) { return row && row.available && row.williams; });
+        if (!first) return;
+        var panel = document.createElement('div');
+        panel.innerHTML = _mlResultPanel(t('模型适用域证据（Williams 图）'), _mlWilliamsSvg(first.williams.points, first.williams.leverage_threshold, first.williams.standardized_residual_threshold) + '<div style="margin-top:6px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('图点来自训练期独立评估折，不含样本 ID 或原始特征；用于解释模型历史适用域，不代表当前单次输入已通过 OOD 门。')) + '</div>', { icon: 'activity', accent: 'var(--accent)' });
+        resultEl.appendChild(panel);
+      }).catch(function() { /* ML 离线或旧模型缺工件不影响预测结果 */ });
+    }
   } catch (e) {
     if (resultEl) resultEl.innerHTML = '<div class="empty-state" style="color:var(--danger)"><p>' + t('查询失败: ') + escapeHtml(e.message || '') + '</p></div>';
   }
@@ -4897,6 +4917,128 @@ window.mlDiagToggleDetail = function(id) {
  * P1-4 事件委托迁移：action 注册表（命名空间 ml.*，全部转调原有全局函数）
  * 只在模块顶层执行一次；handler 形参 = 渲染时传的参数，其后自动追加 (el, ev)。
  * ══════════════════════════════════════════════════════════════════════════ */
+// ── V6.0 K3：模型资格与晋级流水线 ─────────────────────────────────────────────
+function _mlGovernanceGate(label, passed, detail) {
+  var color = passed ? 'var(--success)' : 'var(--danger)';
+  return '<li style="display:flex;gap:7px;align-items:flex-start;padding:4px 0"><span style="color:' + color + '">' + icon(passed ? 'check' : 'alert', { size: 14, color: color }) + '</span><span><b>' + escapeHtml(t(label)) + '</b>' + (detail ? '<span style="color:var(--text-muted);margin-left:6px">' + escapeHtml(detail) + '</span>' : '') + '</span></li>';
+}
+
+function _buildModelGovernanceTabHtml() {
+  return gwPanel({
+    title: t('模型资格与晋级流水线'),
+    actions: '<button class="btn btn-outline btn-sm" ' + gwAction('ml.refreshModelGovernance') + '>' + icon('refresh', { size: 14 }) + ' ' + t('刷新') + '</button>',
+    body: '<div id="mlGovernanceList"><div class="loading"><div class="spinner"></div><p>' + t('加载模型注册表与资格事实…') + '</p></div></div>',
+  });
+}
+
+function _mlRegistryStatusOk(status) { return status === 'approved' || status === 'active'; }
+function _mlGovernanceStatusLabel(status) { return ({ candidate: t('候选'), validated: t('技术验证完成'), approved: t('已人工批准'), active: t('当前正式版本'), retired: t('已退役') })[status] || String(status || '-'); }
+
+window.mlRefreshModelGovernance = async function() {
+  var el = document.getElementById('mlGovernanceList');
+  if (!el) return;
+  el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  try {
+    var registryRes = await window.api.modelRegistry.list(_mlCurrentProcessCode || undefined);
+    if (!registryRes || !registryRes.ok) throw new Error((registryRes && registryRes.errorMsg) || t('读取模型注册表失败'));
+    var rows = Array.isArray(registryRes.data) ? registryRes.data : [];
+    var qualificationRes = rows.length ? await window.api.modelQualification.listLatest(rows.map(function(row) { return row.id; })) : { ok: true, data: {} };
+    if (!qualificationRes || !qualificationRes.ok) throw new Error((qualificationRes && qualificationRes.errorMsg) || t('读取资格记录失败'));
+    var qualifications = qualificationRes.data || {};
+    _mlGovernanceRows = rows;
+    if (!rows.length) { el.innerHTML = '<div class="empty-state" style="padding:24px"><p>' + t('当前工艺暂无已注册训练模型') + '</p><p style="color:var(--text-muted)">' + t('完成训练收据后，模型会在此处进入候选、验证、审批和激活流程。') + '</p></div>'; return; }
+    el.innerHTML = rows.map(function(row) {
+      var q = qualifications[row.id] || null;
+      var gates = q && q.gate_results ? q.gate_results : {};
+      var qualified = !!(q && q.qualification_status === 'QUALIFIED');
+      var registryOk = _mlRegistryStatusOk(row.status);
+      var formalOk = registryOk && qualified;
+      var gateRows = [
+        _mlGovernanceGate('注册候选存在', true, row.model_version),
+        _mlGovernanceGate('训练证据哈希', !!row.evidence_sha256, row.evidence_sha256 ? String(row.evidence_sha256).slice(0, 12) + '…' : t('缺失')),
+        _mlGovernanceGate('技术验证', ['validated', 'approved', 'active'].indexOf(row.status) >= 0, _mlGovernanceStatusLabel(row.status)),
+        _mlGovernanceGate('数据资格', !!gates.DATA), _mlGovernanceGate('时间外验证', !!gates.TIME_HOLDOUT),
+        _mlGovernanceGate('批次外验证', !!gates.BATCH_HOLDOUT), _mlGovernanceGate('OOD 覆盖', !!gates.OOD),
+        _mlGovernanceGate('工程精度', !!gates.ENGINEERING_TOLERANCE), _mlGovernanceGate('Shadow 结果', !!gates.SHADOW),
+        _mlGovernanceGate('正式资格 Qualified', qualified, q ? q.qualification_status : t('尚未评估')),
+        _mlGovernanceGate('注册表批准或激活', registryOk, _mlGovernanceStatusLabel(row.status)),
+      ].join('');
+      var actions = '<button class="btn btn-outline btn-xs" ' + gwAction('ml.startQualification', row.id) + '>' + t('发起资格评估') + '</button>';
+      if (row.status === 'candidate') actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.registryValidate', row.id) + '>' + t('标记技术验证') + '</button>';
+      if (row.status === 'validated') actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.registryApprove', row.id) + '>' + t('申请人工批准') + '</button>';
+      if (row.status === 'approved') actions += '<button class="btn btn-primary btn-xs" ' + gwAction('ml.registryActivate', row.id) + '>' + t('激活正式版本') + '</button>';
+      actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.showModelCard', row.id) + '>' + t('查看模型卡') + '</button>';
+      return '<section style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px">' +
+        '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div><span style="color:' + (formalOk ? 'var(--success)' : 'var(--danger)') + ';font-weight:600">' + (formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</span></div>' +
+        '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol><div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
+    }).join('');
+  } catch (e) { el.innerHTML = '<div class="empty-state" style="padding:20px"><p>' + escapeHtml(t('模型治理加载失败：') + (e.message || '')) + '</p></div>'; }
+};
+
+function _mlQualificationTemplate() {
+  var gate = { passed: false, evidence_reference: '' };
+  return JSON.stringify({ data_gate: gate, time_holdout: gate, batch_holdout: gate, ood: gate, engineering_tolerance: gate, shadow: gate,
+    readiness_criteria: { min_independent_batches: 1, min_time_span_days: 1, min_raw_material_domains: 1, min_operating_domains: 1, min_verified_labels_per_target: 1, engineering_tolerance_by_target: { target_field_code: 1 }, max_ood_rate: 0.1 },
+    readiness_evidence: { real_independent_production_data: false, independent_batch_count: 0, time_span_days: 0, raw_material_domain_count: 0, operating_domain_count: 0, verified_labels_by_target: { target_field_code: 0 }, observed_ood_rate: 1 } }, null, 2);
+}
+
+window.mlStartQualification = function(modelId) {
+  var body = '<p style="line-height:1.6;color:var(--text-secondary)">' + escapeHtml(t('逐项填写可复核证据索引与预声明门槛。未通过或缺少证据将保持工程验证/证据待完成，不能伪造 Qualified。')) + '</p>' +
+    '<textarea id="mlQualificationJson" class="form-input" style="width:100%;height:360px;font-family:monospace;font-size:calc(12px * var(--font-scale));white-space:pre" spellcheck="false">' + escapeHtml(_mlQualificationTemplate()) + '</textarea>';
+  showModal(t('发起模型资格评估'), body, '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('ml.submitQualification', modelId) + '>' + t('提交资格评估') + '</button>');
+};
+
+window.mlSubmitQualification = async function(modelId) {
+  var textarea = document.getElementById('mlQualificationJson');
+  if (!textarea) return;
+  var input;
+  try { input = JSON.parse(textarea.value); } catch (_) { showToast(t('资格评估 JSON 格式无效'), 'error'); return; }
+  var res = await withCapability('model.qualification.assess', t('资格评估会写入正式证据账并影响正式建议准入，请二次验证'), function(token) {
+    return window.api.modelQualification.assess(Object.assign({}, input, { modelId: parseInt(modelId, 10), capabilityToken: token }));
+  });
+  if (!res) return;
+  if (!res.ok) { showToast(res.errorMsg || t('资格评估失败'), 'error'); return; }
+  closeModal(); showToast(t('模型资格评估已记录'), 'success'); mlRefreshModelGovernance();
+};
+
+window.mlRegistryValidate = async function(modelId) {
+  var res = await window.api.modelRegistry.validate(parseInt(modelId, 10));
+  if (!res || !res.ok) showToast((res && res.errorMsg) || t('技术验证状态更新失败'), 'error'); else { showToast(t('模型已进入技术验证完成状态'), 'success'); mlRefreshModelGovernance(); }
+};
+window.mlRegistryApprove = function(modelId) { showPromptModal(t('请填写人工批准意见。资格门未通过时，批准不会使模型获得正式建议资格。'), t('批准意见'), async function(note) {
+  if (!String(note || '').trim()) return; var res = await withCapability('model.registry.approve', t('人工批准模型进入发布候选，请二次验证'), function(token) { return window.api.modelRegistry.approve(parseInt(modelId, 10), note, token); });
+  if (res && res.ok) { showToast(t('模型已获人工批准'), 'success'); mlRefreshModelGovernance(); } else if (res) showToast(res.errorMsg || t('模型批准失败'), 'error');
+}); };
+window.mlRegistryActivate = function(modelId) { showPromptModal(t('请填写激活说明。只有注册表已批准且资格为 Qualified 的模型才允许进入正式建议链。'), t('激活说明'), async function(note) {
+  if (!String(note || '').trim()) return; var res = await withCapability('model.registry.activate', t('激活会替换当前工艺正式模型，请二次验证'), function(token) { return window.api.modelRegistry.activate(parseInt(modelId, 10), note, token); });
+  if (res && res.ok) { showToast(t('模型已激活'), 'success'); mlRefreshModelGovernance(); } else if (res) showToast(res.errorMsg || t('模型激活失败'), 'error');
+}); };
+
+function _mlCardNum(value) { return typeof value === 'number' && isFinite(value) ? String(Math.round(value * 10000) / 10000) : '—'; }
+function _mlWilliamsSvg(points, leverageThreshold, residualThreshold) {
+  if (!Array.isArray(points) || !points.length) return '<p style="color:var(--text-muted)">' + escapeHtml(t('暂无独立评估点，未绘制 Williams 图')) + '</p>';
+  var w = 330, h = 180, pad = 30, maxH = Math.max(leverageThreshold || 0, 0.0001, ...points.map(function(p) { return Number(p.leverage) || 0; })) * 1.15;
+  var maxR = Math.max(residualThreshold || 3, 1, ...points.map(function(p) { return Math.abs(Number(p.standardized_residual) || 0); })) * 1.15;
+  function x(v) { return pad + (w - pad * 2) * Math.max(0, Math.min(1, v / maxH)); }
+  function y(v) { return h / 2 - (h / 2 - pad) * Math.max(-1, Math.min(1, v / maxR)); }
+  var circles = points.map(function(p) { return '<circle cx="' + x(Number(p.leverage) || 0) + '" cy="' + y(Number(p.standardized_residual) || 0) + '" r="3" fill="var(--accent)" opacity="0.75"><title>' + escapeHtml(t('杠杆')) + ': ' + _mlCardNum(p.leverage) + ' · ' + escapeHtml(t('标准化残差')) + ': ' + _mlCardNum(p.standardized_residual) + '</title></circle>'; }).join('');
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;max-width:330px;height:auto;border:1px solid var(--border);border-radius:var(--radius-sm)"><line x1="' + pad + '" y1="' + y(0) + '" x2="' + (w-pad) + '" y2="' + y(0) + '" stroke="var(--text-muted)"/><line x1="' + x(leverageThreshold) + '" y1="' + pad + '" x2="' + x(leverageThreshold) + '" y2="' + (h-pad) + '" stroke="var(--danger)" stroke-dasharray="4 3"/><line x1="' + pad + '" y1="' + y(residualThreshold) + '" x2="' + (w-pad) + '" y2="' + y(residualThreshold) + '" stroke="var(--danger)" stroke-dasharray="4 3"/><line x1="' + pad + '" y1="' + y(-residualThreshold) + '" x2="' + (w-pad) + '" y2="' + y(-residualThreshold) + '" stroke="var(--danger)" stroke-dasharray="4 3"/>' + circles + '</svg>';
+}
+window.mlShowModelCard = async function(modelId) {
+  var result = await window.api.modelRegistry.generateCard(parseInt(modelId, 10));
+  if (!result || !result.ok) { showToast((result && result.errorMsg) || t('生成模型卡失败'), 'error'); return; }
+  var card = result.data || {}; var payload;
+  try { payload = JSON.parse(card.card_json || '{}'); } catch (_) { showToast(t('模型卡内容不可解析'), 'error'); return; }
+  var evaluation = payload.model_card_evaluation || {}; var targets = evaluation.targets || {};
+  var body = Object.keys(targets).map(function(target) {
+    var row = targets[target] || {}; var skill = row.skill_score || {}; var coverage = row.interval_coverage || {}; var ratio = row.error_allowable_ratio || {}; var williams = row.williams || {};
+    if (row.status === 'unavailable') return '<section class="data-panel" style="margin-bottom:10px"><b>' + escapeHtml(target) + '</b><p style="color:var(--text-muted)">' + escapeHtml(row.reason || t('暂无可核验评估证据')) + '</p></section>';
+    var regimes = coverage.by_regime ? Object.keys(coverage.by_regime).map(function(k) { var g = coverage.by_regime[k]; return escapeHtml(k) + ': ' + _mlCardNum(g.coverage) + ' (n=' + _mlCardNum(g.n) + ')'; }).join(' · ') : t('不可用');
+    return '<section class="data-panel" style="margin-bottom:10px"><h4 style="margin-top:0">' + escapeHtml(target) + '</h4><div style="display:grid;grid-template-columns:repeat(3,minmax(130px,1fr));gap:8px"><div><b>' + escapeHtml(t('Skill Score')) + '</b><div class="mono-num">' + _mlCardNum(skill.value) + '</div><small>' + escapeHtml(t('模型 MAE / 基线 MAE')) + ': ' + _mlCardNum(skill.model_mae) + ' / ' + _mlCardNum(skill.baseline_mae) + '</small></div><div><b>' + escapeHtml(t('区间覆盖率')) + '</b><div class="mono-num">' + _mlCardNum(coverage.empirical_coverage) + '</div><small>' + regimes + '</small></div><div><b>' + escapeHtml(t('误差/允许偏差')) + '</b><div class="mono-num">' + _mlCardNum(ratio.ratio) + '</div><small>' + escapeHtml(ratio.reason || '') + '</small></div></div><div style="margin-top:10px"><b>' + escapeHtml(t('Williams 图（杠杆 vs 标准化残差）')) + '</b><div>' + _mlWilliamsSvg(williams.points, williams.leverage_threshold, williams.standardized_residual_threshold) + '</div></div></section>';
+  }).join('') || '<p style="color:var(--text-muted)">' + escapeHtml(evaluation.reason || t('当前模型没有可核验的 K4 评估工件')) + '</p>';
+  showModal(t('模型卡'), body, '<button class="btn btn-primary" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
+};
+
 gwRegisterActions({
   // 服务状态栏
   'ml.checkHealth': function () { mlCheckHealth(); },
@@ -4908,6 +5050,13 @@ gwRegisterActions({
   'ml.switchTab': function (tab) { mlSwitchTab(tab); },
   'ml.toggleAdvanced': function () { mlToggleAdvanced(); },
   'ml.switchPage': function (page) { switchPage(page); },
+  'ml.refreshModelGovernance': function () { mlRefreshModelGovernance(); },
+  'ml.startQualification': function (id) { mlStartQualification(id); },
+  'ml.submitQualification': function (id) { mlSubmitQualification(id); },
+  'ml.registryValidate': function (id) { mlRegistryValidate(id); },
+  'ml.registryApprove': function (id) { mlRegistryApprove(id); },
+  'ml.registryActivate': function (id) { mlRegistryActivate(id); },
+  'ml.showModelCard': function (id) { mlShowModelCard(id); },
 
   // 当前工艺选择（原 onchange="mlOnProcessChange(this.value)"，改用 el.value）
   'ml.onProcessChange': function (el) { mlOnProcessChange(el.value); },

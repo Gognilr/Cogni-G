@@ -41,6 +41,7 @@ import { registerIntegrityHandlers } from './integrity';
 import { registerHandoverTemplateHandlers } from './handover-templates';
 import { registerMesErpHandlers } from './mes-erp';
 import { registerModelRegistryHandlers } from './model-registry';
+import { registerModelQualificationHandlers } from './model-qualification';
 import { registerReconciliationHandlers } from './reconciliation';
 import { registerBatchAlignmentHandlers } from './batch-alignment';
 import { registerBatchLineageHandlers } from './batch-lineage';
@@ -112,6 +113,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerTrainingHandlers(ctx);
   // V5.7 M3：已验证训练制品的注册、审批、激活与回滚（全局 admin 发布边界）。
   registerModelRegistryHandlers(ctx);
+  registerModelQualificationHandlers(ctx);
   registerRunManifestHandlers(ctx);
   // V5.5 G1：只读引用完整性扫描（不提供自动删除/修复）。
   registerIntegrityHandlers(ctx);

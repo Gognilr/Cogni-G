@@ -135,8 +135,8 @@
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
 | K1 | ✅ | **v48 合包迁移**：资格 3 表 + production_evidence_snapshots + 配置变更集表（DDL=DB 清单 §10/§13 + G3c 设计） | GPT-5 Codex（中等推理；实际迁移 v50） | 无 |
-| K2 ⚠ | ⬜ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过 | ⚠ | K1 |
-| K3 | ⬜ | **模型门 + 晋级流水线 UI**：approved/active 且 Qualified 才进正式链；模型治理页按 E7 流水线渲染 11 关卡（红门点开见缺失证据、可一键发起验证）。**⚑ 绑定裁定（2026-07-24）**：`window.api.modelRegistry.*`（Q1 建的 `ml_model_registry`/`training_run_evidence` 后端）自 Q3 删 DOE 中心后**零渲染层消费者**——此页即其唯一归宿，K3 必须把它作为模型治理页数据源接入（模型注册表列表/active 版本/晋级发起），**不得另建 Wave 0 临时列表**（Rule 2）；接入前该后端非死代码（整个 ML 训练飞轮在写这张表），只是暂无视图 | 主力 + Sonnet UI | K2 |
+| K2 ⚠ | ✅ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过 | GPT-5 Codex（中等推理） | K1 |
+| K3 | ✅ | **模型门 + 晋级流水线 UI**：approved/active 且 Qualified 才进正式链；模型治理页按 E7 流水线渲染 11 关卡（红门点开见缺失证据、可一键发起验证）。**⚑ 绑定裁定（2026-07-24）**：`window.api.modelRegistry.*`（Q1 建的 `ml_model_registry`/`training_run_evidence` 后端）自 Q3 删 DOE 中心后**零渲染层消费者**——此页即其唯一归宿，K3 必须把它作为模型治理页数据源接入（模型注册表列表/active 版本/晋级发起），**不得另建 Wave 0 临时列表**（Rule 2）；接入前该后端非死代码（整个 ML 训练飞轮在写这张表），只是暂无视图 | GPT-5 Codex（中等推理） | K2 |
 | K4 ⚠ | ⬜ | **模型卡三联 + Williams 图**（跃迁书 §B5/§B2）：Skill Score（对朴素基线）/ 区间覆盖率校准图（逐工况）/ 误差比工艺允许偏差；Williams 图（杠杆 vs 标准化残差）进模型卡与推理结果页 | ⚠ ml 端 + Sonnet 图 | K2 |
 | L1 ⚠ | ⬜ | **OOD 三级 + AD 三重奏**（跃迁书 §B2）：IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN；SIMCA（已有）+ 杠杆 h>3p/n + kNN 距离三重判据；OUT 阻断正式建议、只出"线下 DOE/小试/专家复核"提示（无实验中心入口，TC-OOD-003） | ⚠ ml 端 | 无 |
 | B1c ⚠ | ✅ | **⚑ 协调者裁定（2026-07-25，采纳 A3s 建议）**：跃迁书 §A3 第 2 条「PCA T²/SPE 多变量稳态监控」**不挂在 A3s 名下**（A3s 交付的「逐字段各自稳 + 共享 PELT 工况分段」已足够供数给 Mondrian 分组，T²/SPE 属增强非必要条件），**并入本项作前置增强**，实施与否由本项领取人按 CQR 分组实际需要裁定。｜ **CQR + Mondrian 分组校准**（跃迁书 §B1）：分位数模型与 conformal 合并为 CQR；按 A3s 工况分组各自保证覆盖率 | GPT-5 Codex（中等推理） | A3s |

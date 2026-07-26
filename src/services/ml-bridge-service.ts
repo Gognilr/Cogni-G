@@ -648,6 +648,11 @@ export class MLBridgeService {
     return this.callMLService('/train_status', processCode ? { process_code: processCode } : {}, 5000);
   }
 
+  /** K4：训练期固化的模型卡评估证据（无样本 ID / 无原始特征）。 */
+  async getModelCardEvidence(processCode?: string): Promise<Record<string, unknown>> {
+    return this.callMLService('/model_card_evidence', processCode ? { process_code: processCode } : {}, 5000);
+  }
+
   /**
    * Phase 8 Stage 3 · 8.9 RAG 端点通用调用（支持 GET/POST）。
    * path 示例：'embed' → '/rag/embed'，'retrieve' → '/rag/retrieve'，'status' → '/rag/status'（GET）
