@@ -114,6 +114,9 @@ export const HIGH_RISK_OPS = new Set([
   'model.registry.approve',      // V5.7 M3：审批可追溯训练制品进入发布候选
   'model.registry.activate',     // V5.7 M3：激活/回滚工艺模型注册版本
   'model.qualification.assess', // V6.0 K3：写入正式资格评估记录，影响正式建议准入
+  'prediction.observation.edit', // V6.0 M1：预测—实绩事实回录，影响模型真实绩效口径
+  'recommendation.effectiveness.edit', // V6.0 M2：建议兑现事实回录，影响训练候选口径
+  'causal.attribution.run', // V6.0 C3a：写入配对批次因果归因证据
   'prompt.activate',             // V5.6 F2：激活/回滚提示词版本
   'industrialLimits.edit',       // V5.6 F2：绝对物理极值会改变安全硬约束
   'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）

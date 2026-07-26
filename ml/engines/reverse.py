@@ -15,6 +15,57 @@ class _ReverseCancelled(Exception):
     pass
 
 
+def compute_economic_cvar(np, predicted_by_target, q10_by_target, q90_by_target,
+                          target_coeffs, feature_value, calibration, sense='maximize'):
+    """C1r：从 OOF 标准化尾部残差与候选点 q10/q90 计算经济 CVaR(5%)。
+
+    返回 unavailable 而非臆造数值：每个进入经济目标的随机目标都必须有
+    独立 OOF 尾部校准和非退化分位预测。feature 项是确定项，直接进入期望和尾部值。
+    """
+    expected = float(feature_value)
+    tail = float(feature_value)
+    missing = []
+    if not target_coeffs:
+        return {
+            'status': 'unavailable', 'expected_return': expected,
+            'reason': '经济目标没有可量化的不确定性目标项，不能计算 CVaR',
+            'tail_probability': 0.05,
+        }
+    for target, coeff in target_coeffs:
+        point = predicted_by_target.get(target)
+        q10 = q10_by_target.get(target)
+        q90 = q90_by_target.get(target)
+        evidence = (calibration or {}).get(target) or {}
+        if (not isinstance(point, (int, float)) or not isinstance(q10, (int, float))
+                or not isinstance(q90, (int, float)) or evidence.get('status') != 'available'):
+            missing.append(target)
+            continue
+        half_width = abs(float(q90) - float(q10)) / 2.0
+        if half_width <= 1e-8:
+            missing.append(target)
+            continue
+        # maximize 取收益的下尾；minimize 取成本的上尾。系数符号决定目标值的坏方向。
+        use_lower = (coeff >= 0) == (sense == 'maximize')
+        factor_key = 'lower_tail_factor' if use_lower else 'upper_tail_factor'
+        factor = evidence.get(factor_key)
+        if not isinstance(factor, (int, float)) or not np.isfinite(float(factor)):
+            missing.append(target)
+            continue
+        expected += float(coeff) * float(point)
+        tail += float(coeff) * (float(point) + float(factor) * half_width)
+    if missing:
+        return {
+            'status': 'unavailable', 'expected_return': expected,
+            'reason': '缺少 OOF 尾部校准或有效 q10/q90：' + ', '.join(sorted(set(missing))),
+            'tail_probability': 0.05,
+        }
+    return {
+        'status': 'available', 'expected_return': expected, 'cvar_5': tail,
+        'tail_probability': 0.05,
+        'method': 'OOF standardized residual tail scaled by q10-q90 half-width',
+    }
+
+
 class ReverseInferenceEngine:
     """
     给定目标产品质量指标，通过全局优化反推原料配方和工艺参数。
@@ -236,7 +287,25 @@ class ReverseInferenceEngine:
         else:
             econ_scale = 1.0
 
-        def make_objective(deviation_penalty_weight: float):
+        def _economic_risk_return_at(x_unscaled):
+            """候选点的期望经济值与 CVaR；无 OOF 尾证据时保持显式 unavailable。"""
+            x = np.array([x_unscaled], dtype=np.float32)
+            x_sc = te._append_cluster_feature(te._scaler.transform(x))
+            dmat = xgb.DMatrix(x_sc)
+            deterministic = sum(coeff * float(x_unscaled[i]) for i, coeff in econ_feat_terms)
+            predicted, q10s, q90s = {}, {}, {}
+            for t_col, _coeff in econ_target_terms:
+                dm_t = (xgb.DMatrix(te._chain_augment_batch(x_sc, t_col, raw_unscaled=x))
+                        if te._chained_enabled else dmat)
+                predicted[t_col] = float(te._models[t_col].predict(dm_t)[0])
+                if t_col in te._q10_models and t_col in te._q90_models:
+                    q10s[t_col] = float(te._q10_models[t_col].predict(dm_t)[0])
+                    q90s[t_col] = float(te._q90_models[t_col].predict(dm_t)[0])
+            return compute_economic_cvar(
+                np, predicted, q10s, q90s, econ_target_terms, deterministic,
+                getattr(te, '_cvar_calibration', {}), sense=econ_sense)
+
+        def make_objective(deviation_penalty_weight: float, cvar_weight: float = 0.0):
             """生成带偏差惩罚权重的目标函数"""
             def objective(x_unscaled):
                 x = np.array([x_unscaled], dtype=np.float32)
@@ -254,6 +323,12 @@ class ReverseInferenceEngine:
                     for _fi, coeff in econ_feat_terms:
                         econ_value += coeff * float(x_unscaled[_fi])
                     # maximize（利润）→ 最小化 −value；minimize（能耗/成本，系数为正代价）→ 最小化 +value
+                    # C1r：只有 OOF 尾部证据齐全时 CVaR 才进入目标；否则退回既有点估计，
+                    # 并在结果中明示“不可用”，不能伪造一条风险前沿。
+                    risk_return = _economic_risk_return_at(x_unscaled)
+                    if risk_return.get('status') == 'available' and cvar_weight > 0:
+                        econ_value = ((1.0 - cvar_weight) * float(risk_return['expected_return'])
+                                      + cvar_weight * float(risk_return['cvar_5']))
                     target_loss = (-econ_value if econ_sense == 'maximize' else econ_value) / econ_scale
                 else:
                     for t_col, t_val in valid_targets.items():
@@ -409,18 +484,7 @@ class ReverseInferenceEngine:
 
             # V4.0 economic：最优点经济价值（CNY 原量纲，供前端展示"预期毛利/成本"）
             def _econ_value_at(x_list):
-                x = np.array([x_list], dtype=np.float32)
-                x_sc = te._scaler.transform(x)
-                x_sc = te._append_cluster_feature(x_sc)
-                dmat = xgb.DMatrix(x_sc)
-                val = 0.0
-                for t_col, coeff in econ_target_terms:
-                    _dm_t = (xgb.DMatrix(te._chain_augment_batch(x_sc, t_col, raw_unscaled=x))
-                             if te._chained_enabled else dmat)
-                    val += coeff * float(te._models[t_col].predict(_dm_t)[0])
-                for _fi, coeff in econ_feat_terms:
-                    val += coeff * float(x_list[_fi])
-                return val
+                return float(_economic_risk_return_at(x_list)['expected_return'])
 
             if num_pareto >= 2:
                 # ── P2-T6 Pareto 三方案模式 ──
@@ -433,14 +497,19 @@ class ReverseInferenceEngine:
                 pareto_solutions = []
                 # #24：三个方案各占进度 [8,70] 的三分之一段
                 for _i, (sol_type, w, seed) in enumerate(configs):
+                    # C1r：三档偏好同样映射到 CVaR 权重；无尾部证据时目标函数会显式退回点估计。
+                    cvar_weight = {'conservative': 1.0, 'balanced': 0.5, 'aggressive': 0.0}.get(sol_type, 0.0)
                     _band = (8 + _i * 62.0 / 3, 62.0 / 3)
                     _prog(_band[0], f'求解{_labels.get(sol_type, sol_type)}…')
-                    obj_fn = make_objective(w)
+                    obj_fn = make_objective(w, cvar_weight)
                     try:
                         x_opt_s, res_s, refined_s = _run_opt(obj_fn, seed=seed, prog_band=_band)
                         sol = _build_solution(x_opt_s, res_s, refined_s, sol_type, pure_loss_fn)
                         if objective_kind == 'economic':
-                            sol['econ_value_at_optimum'] = round(_econ_value_at(x_opt_s.tolist()), 2)
+                            _rr = _economic_risk_return_at(x_opt_s.tolist())
+                            sol['econ_value_at_optimum'] = round(float(_rr['expected_return']), 2)
+                            sol['risk_return'] = _rr
+                            sol['cvar_weight'] = cvar_weight
                             sol['econ_sense'] = econ_sense
                         pareto_solutions.append(sol)
                     except _ReverseCancelled:
@@ -463,7 +532,9 @@ class ReverseInferenceEngine:
                 _prog(92, '生成参数建议…')
                 sol = _build_solution(x_opt, result, refinement_converged, 'single', pure_loss_fn)
                 if objective_kind == 'economic':
-                    sol['econ_value_at_optimum'] = round(_econ_value_at(x_opt.tolist()), 2)
+                    _rr = _economic_risk_return_at(x_opt.tolist())
+                    sol['econ_value_at_optimum'] = round(float(_rr['expected_return']), 2)
+                    sol['risk_return'] = _rr
                     sol['econ_sense'] = econ_sense
                 return {
                     'ok': True,

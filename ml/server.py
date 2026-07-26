@@ -92,6 +92,7 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
     _search_xgb_hyperparams, _extract_feature_row)
 from engines.ood import _mspc_fit, _mspc_score
 from engines.mass import _mass_distance, _similar_episodes_handler
+from engines.similar_batches import find_similar_batches
 from engines.gpbo import _lhs_unit, _expected_improvement, _suggest_sampling_handler
 from engines.sindy import _build_feature_library, _discover_correlations_handler, _format_formula
 from engines.training import TrainingEngine
@@ -434,6 +435,9 @@ class MLHandler(BaseHTTPRequestHandler):
                 # 本端点只做 z-规格化距离计算 + top-k 排序（无 DB 访问）。
                 result = _similar_episodes_handler(payload)
 
+            elif self.path == '/similar_batches':
+                result = find_similar_batches(payload)
+
             elif self.path == '/export_template':
                 output_path = payload.get('output_path') or os.path.join(ML_MODEL_DIR, 'training_template.xlsx')
                 result = _te.export_template(output_path)
@@ -739,7 +743,7 @@ def main():
     server.daemon_threads = True
     print(f'[ML Service] 启动成功，端口: {ML_PORT}'
           + (f'（父进程看门狗已启用，PID={ML_PARENT_PID}）' if ML_PARENT_PID > 0 else ''))
-    print(f'[ML Service] 端点: POST /predict /reconcile /train /train_from_excel /clear_data /train_status /similar_episodes')
+    print(f'[ML Service] 端点: POST /predict /reconcile /train /train_from_excel /clear_data /train_status /similar_episodes /similar_batches')
     print(f'[ML Service] 端点: POST /set_schema /reverse_infer /drift_status /training_versions /export_template')
     print(f'[ML Service] 端点: POST /prop_lookup (G6, CoolProp={COOLPROP_AVAILABLE})')
     print(f'[ML Service] 端点: GET  /health /train_status')

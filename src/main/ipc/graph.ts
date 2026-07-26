@@ -9,6 +9,8 @@ import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
 // V6.0 E2：字段字典写路径的量纲缓存失效钩子（E1 遗留接线，见 list.md E1 完成记录第 ⑥ 条）
 import { industrialQuantityService } from '../../services/industrial-quantity-service';
+import { z } from 'zod';
+import { parseIpcInput } from '../ipc-policy';
 
 export function registerGraphHandlers(ctx: IpcContext): void {
 
@@ -594,6 +596,16 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     } catch (err) {
       return ipcErr('TASK_BALANCE_FAILED', `衡算校正失败: ${err}`);
     }
+  });
+
+  // E5a：图谱数据叠加只读事实包。批次未绑定实测任务时明确不可用，绝不回退设计流量。
+  ipcMain.handle('graph:getDataOverlay', (_event, batchId: unknown) => {
+    const parsed = parseIpcInput(z.string().trim().min(1), batchId);
+    if (!parsed.ok) return parsed.result;
+    try {
+      const { graphDataOverlayService } = require('../../services/graph-data-overlay-service') as typeof import('../../services/graph-data-overlay-service');
+      return ipcOk(graphDataOverlayService.get(parsed.data));
+    } catch (err) { return ipcErr('GRAPH_OVERLAY_FAILED', (err as Error).message); }
   });
 
   // ── Phase 5.5：旧表退役条件检查 + 执行 ──────────────────────────────────

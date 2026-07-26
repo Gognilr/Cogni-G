@@ -7781,6 +7781,29 @@ app.whenReady().then(async () => {
       DROP TABLE IF EXISTS model_qualifications;
     `;
 
+  // v51（V6.0 M1）反向脚本：本包仅新增预测—实绩事实表及其索引。
+  const V51_REVERSE_SQL = `
+      DROP TABLE IF EXISTS prediction_observations;
+    `;
+
+  // v52（V6.0 J1）反向脚本：本包全为新事实表，按明细→运行→公式的依赖顺序摘除。
+  // batch_economic_results 当前仅保存三类运行引用键（J2/J3 尚未落业务约束），先摘除以保证回退态纯净。
+  const V52_REVERSE_SQL = `
+      DROP TABLE IF EXISTS batch_economic_results;
+      DROP TABLE IF EXISTS economic_calculation_lines;
+      DROP TABLE IF EXISTS economic_calculation_runs;
+      DROP TABLE IF EXISTS conversion_formulas;
+  `;
+
+  const V53_REVERSE_SQL = `
+      DROP TABLE IF EXISTS recommendation_effectiveness;
+    `;
+
+  // v54（V6.0 C3a）反向脚本：本包仅新增配对相似批次因果归因证据表及索引。
+  const V54_REVERSE_SQL = `
+      DROP TABLE IF EXISTS causal_attribution_reports;
+    `;
+
   // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
   section('SM2 迁移升级可靠性 (M2)');
   {
@@ -7809,6 +7832,14 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      54: { drop: V54_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='causal_attribution_reports'" },
+      53: { drop: V53_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recommendation_effectiveness'" },
+      52: { drop: V52_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='economic_calculation_runs'" },
+      51: { drop: V51_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='prediction_observations'" },
       50: { drop: V50_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_qualifications'" },
       49: { drop: V49_REVERSE_SQL,
@@ -15588,6 +15619,86 @@ app.whenReady().then(async () => {
       // 复原主库单例（前面多次 initDatabase 已把全局 db 指向 fixture）
       try { db = dbMod.initDatabase(path.join(testDir, 'gongzhice.db')); }
       catch (e) { console.log(`${C.yellow}⚠ SF1 复原主库失败: ${e.message}${C.reset}`); }
+    }
+  }
+
+  // ══ SJ1 V6.0 J1 经济结构合包迁移 ═══════════════════════════════════════════════
+  section('SJ1 · V6.0 J1 v52 合包迁移（转换公式 + 经济运行/明细/批次结果）');
+  {
+    const BetterSqliteJ1 = require('better-sqlite3');
+    const migJ1 = require(path.join(R, 'dist/main/db-migrations'));
+    const j1Dir = path.join(testDir, 'sj1');
+    fs.mkdirSync(j1Dir, { recursive: true });
+    const j1Fresh = path.join(j1Dir, 'fresh.db');
+    try { fs.rmSync(j1Fresh, { force: true }); } catch (_) {}
+    let j1db = null;
+    try { j1db = dbMod.initDatabase(j1Fresh); } catch (e) { console.log(`${C.yellow}⚠ SJ1 建库失败: ${e.message}${C.reset}`); }
+    if (!j1db) { skip('SJ1 依赖缺失'); }
+    else {
+      const exists = (name) => !!j1db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+      const fkOf = (name) => j1db.prepare(`PRAGMA foreign_key_list(${name})`).all();
+      await t('SJ1-1 路径①新库全量建：四张经济表、三账枚举与六条运行/明细 FK 就位', () => {
+        assertEq(j1db.pragma('user_version', { simple: true }), migJ1.LATEST_MIGRATION_VERSION, '新库必须到最新迁移版本');
+        for (const name of ['conversion_formulas', 'economic_calculation_runs', 'economic_calculation_lines', 'batch_economic_results']) assert(exists(name), `${name} 应建立`);
+        const runFks = fkOf('economic_calculation_runs');
+        const lineFks = fkOf('economic_calculation_lines');
+        assert(runFks.some(f => f.table === 'production_batches' && f.from === 'batch_id'), '运行必须关联生产批次');
+        assert(runFks.some(f => f.table === 'analysis_tasks' && f.from === 'task_id'), '运行必须关联任务');
+        assert(runFks.some(f => f.table === 'econ_price_books' && f.from === 'price_book_id'), '运行必须关联账套');
+        assert(lineFks.some(f => f.table === 'economic_calculation_runs' && f.from === 'run_id'), '明细必须关联运行');
+        assert(lineFks.some(f => f.table === 'data_lineage_records' && f.from === 'quantity_lineage_id'), '明细必须关联数量血缘');
+        assert(lineFks.some(f => f.table === 'conversion_formulas' && f.from === 'formula_id'), '明细必须关联转换公式');
+        let badType = null;
+        try { j1db.prepare(`INSERT INTO economic_calculation_runs (id,task_id,calculation_type,status,calculation_snapshot_json,created_at) VALUES ('SJ1-BAD',-1,'MIXED','draft','{}',?)`).run(new Date().toISOString()); } catch (e) { badType = e; }
+        assertNotNull(badType, 'ACTUAL/ESTIMATED/SCENARIO 之外的账型必须被库约束拒绝');
+        assertEq(j1db.pragma('foreign_key_check').length, 0, '新库外键应完整');
+      });
+      const j1Base = path.join(j1Dir, 'base.db');
+      try { fs.rmSync(j1Base, { force: true }); } catch (_) {}
+      j1db.exec(`VACUUM INTO '${j1Base.replace(/'/g, "''")}'`);
+      try { j1db.close(); } catch (_) {}
+
+      const j1Upgrade = path.join(j1Dir, 'upgrade.db');
+      fs.copyFileSync(j1Base, j1Upgrade);
+      let reverseErr = null;
+      try { const d = new BetterSqliteJ1(j1Upgrade); d.exec(V52_REVERSE_SQL); d.pragma('user_version = 51'); d.close(); } catch (e) { reverseErr = e; }
+      await t('SJ1-2 路径④反向脚本：四表摘净并回到 v51', () => {
+        if (reverseErr) throw reverseErr;
+        const d = new BetterSqliteJ1(j1Upgrade);
+        assertEq(d.pragma('user_version', { simple: true }), 51, '反向后版本应为 51');
+        for (const name of ['conversion_formulas', 'economic_calculation_runs', 'economic_calculation_lines', 'batch_economic_results']) assert(!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name), `${name} 必须被摘除`);
+        d.close();
+      });
+      let upgradeErr = null, upgradeState = null;
+      try { const d = dbMod.initDatabase(j1Upgrade); upgradeState = { ver: d.pragma('user_version', { simple: true }), run: !!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='economic_calculation_runs'").get(), lineFk: d.prepare('PRAGMA foreign_key_list(economic_calculation_lines)').all().some(x => x.table === 'conversion_formulas' && x.from === 'formula_id'), fk: d.pragma('foreign_key_check').length }; } catch (e) { upgradeErr = e; }
+      await t('SJ1-3 路径②v51 升级：重迁 v52 回补结构且不产生 FK 孤儿', () => {
+        if (upgradeErr) throw upgradeErr;
+        assertEq(upgradeState.ver, migJ1.LATEST_MIGRATION_VERSION, '应升级至最新版本');
+        assert(upgradeState.run && upgradeState.lineFk, '运行表与公式引用 FK 应回补');
+        assertEq(upgradeState.fk, 0, '升级后不应有外键孤儿');
+      });
+      const j1Fail = path.join(j1Dir, 'fail.db');
+      fs.copyFileSync(j1Base, j1Fail);
+      let seedErr = null;
+      try { const d = new BetterSqliteJ1(j1Fail); d.exec(V52_REVERSE_SQL); d.exec('CREATE TABLE conversion_formulas (id TEXT PRIMARY KEY)'); d.pragma('user_version = 51'); d.close(); } catch (e) { seedErr = e; }
+      await t('SJ1-4 路径③失败夹具：v51 态预置畸形转换公式表', () => { if (seedErr) throw seedErr; });
+      let failedMigration = null, failState = null;
+      try { dbMod.initDatabase(j1Fail); } catch (e) { failedMigration = e; }
+      try { const d = new BetterSqliteJ1(j1Fail); failState = { ver: d.pragma('user_version', { simple: true }), run: !!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='economic_calculation_runs'").get(), formulaCols: d.prepare('PRAGMA table_info(conversion_formulas)').all().map(x => x.name) }; d.close(); } catch (_) {}
+      await t('SJ1-5 路径③中途失败整包回滚：停在 v51、不残留运行表且畸形表原样保留', () => {
+        assertNotNull(failedMigration, '畸形既有转换公式表必须让迁移硬停');
+        assertEq(failedMigration.name, 'MigrationError', '应抛 MigrationError');
+        assertNotNull(failState, '失败库应仍可打开');
+        assertEq(failState.ver, 51, '失败时 user_version 不得前进');
+        assertEq(failState.run, false, '整包回滚不得残留新运行表');
+        assertEq(failState.formulaCols.join(','), 'id', '迁移不得改写原畸形表');
+      });
+      await t('SJ1-6 LATEST_PACK_ARTIFACTS 已登记 v52 {drop, check}', () => {
+        const src = fs.readFileSync(path.join(R, 'test/run-tests.js'), 'utf8');
+        assert(/\n\s*52:\s*\{\s*drop:\s*V52_REVERSE_SQL/.test(src), 'SM2 必须登记 v52 反向产物');
+        assert(/V52_REVERSE_SQL\s*=\s*`/.test(src), 'V52_REVERSE_SQL 反向脚本必须存在');
+      });
+      try { db = dbMod.initDatabase(path.join(testDir, 'gongzhice.db')); } catch (e) { console.log(`${C.yellow}⚠ SJ1 复原主库失败: ${e.message}${C.reset}`); }
     }
   }
 

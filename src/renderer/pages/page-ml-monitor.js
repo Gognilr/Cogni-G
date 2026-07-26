@@ -2469,6 +2469,47 @@ function _paretoCfgT(cfg) {
   return { icon: cfg.icon, label: t(cfg.label), color: cfg.color, border: cfg.border, desc: t(cfg.desc) };
 }
 
+// C1r：只渲染 ML 端随方案返回的 OOF CVaR 证据；不得从普通收益值推测最差情形。
+function _riskReturnHtml(riskReturn) {
+  if (!riskReturn || riskReturn.status !== 'available' || typeof riskReturn.cvar_5 !== 'number') {
+    var reason = riskReturn && riskReturn.reason ? String(riskReturn.reason) : t('当前模型没有可用的 OOF 尾部校准证据');
+    return '<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' +
+      icon('info', { size: 12 }) + ' ' + escapeHtml(t('最差 5% 情形：证据不足')) + ' · ' + escapeHtml(reason) + '</div>';
+  }
+  var color = riskReturn.cvar_5 >= 0 ? 'var(--success,#00E676)' : 'var(--danger,#D50000)';
+  return '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:6px;border-top:1px dashed var(--border)">' +
+    '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('最差 5% 情形（CVaR）')) + '</span>' +
+    '<span style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));font-weight:700;color:' + color + '">' + fmtNum(riskReturn.cvar_5, { decimals: 2 }) + ' CNY</span>' +
+  '</div>';
+}
+
+function _riskReturnFrontierHtml(solutions) {
+  var pts = (solutions || []).filter(function(sol) {
+    return sol && sol.risk_return && sol.risk_return.status === 'available' &&
+      typeof sol.risk_return.expected_return === 'number' && typeof sol.risk_return.cvar_5 === 'number';
+  });
+  if (pts.length < 2) {
+    return '<div style="margin:8px 0 14px;padding:8px 10px;border:1px dashed var(--border);border-radius:6px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' +
+      icon('info', { size: 13 }) + ' ' + t('风险—收益前沿暂不可绘制：至少两组方案需要 OOF 尾部校准证据。') + '</div>';
+  }
+  var xs = pts.map(function(p) { return p.risk_return.cvar_5; });
+  var ys = pts.map(function(p) { return p.risk_return.expected_return; });
+  var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+  var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+  var xSpan = Math.max(maxX - minX, 1e-9), ySpan = Math.max(maxY - minY, 1e-9);
+  var dots = pts.map(function(p) {
+    var x = 8 + 84 * (p.risk_return.cvar_5 - minX) / xSpan;
+    var y = 88 - 78 * (p.risk_return.expected_return - minY) / ySpan;
+    var cfg = _paretoCfgT(_PARETO_CFG[p.solution_type] || { color: 'var(--accent)', icon: '', label: p.solution_type, border: '', desc: '' });
+    return '<circle cx="' + String(Math.round(x * 10) / 10) + '" cy="' + String(Math.round(y * 10) / 10) + '" r="4" fill="' + cfg.color + '"><title>' + escapeHtml(cfg.label + ' | CVaR ' + fmtNum(p.risk_return.cvar_5, { decimals: 2 }) + ' | ' + t('期望收益') + ' ' + fmtNum(p.risk_return.expected_return, { decimals: 2 })) + '</title></circle>';
+  }).join('');
+  return '<div style="margin:8px 0 14px;padding:10px;border:1px solid var(--border);border-radius:7px;background:var(--bg-secondary)">' +
+    '<div style="font-weight:600;font-size:calc(12px * var(--font-scale));margin-bottom:2px">' + icon('chart', { size: 14 }) + ' ' + t('风险—收益前沿') + '</div>' +
+    '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:5px">' + t('横轴为最差 5% 情形（CVaR），纵轴为期望收益；仅展示具备 OOF 尾部证据的方案。') + '</div>' +
+    '<svg viewBox="0 0 100 100" role="img" aria-label="' + escapeHtml(t('风险—收益前沿')) + '" style="width:100%;max-width:360px;height:160px;display:block"><path d="M8 8V88H94" fill="none" stroke="var(--border)" stroke-width="1"/>' + dots + '</svg>' +
+  '</div>';
+}
+
 function _buildParetoCardsHtml(solutions) {
   var html = '<div style="margin-bottom:8px">' +
     '<div style="font-weight:600;font-size:calc(14px * var(--font-scale));color:var(--text-primary);display:inline-flex;align-items:center;gap:6px" title="' + t('多目标权衡反算（Pareto 方案对比）') + '">' + icon('flask') + t('多目标权衡反算 — 方案对比') + '</div>' +
@@ -2550,6 +2591,7 @@ function _buildParetoCardsHtml(solutions) {
               '<span style="font-family:var(--font-mono);font-size:calc(13px * var(--font-scale));font-weight:700;color:' + (sol.econ_value_at_optimum >= 0 ? 'var(--success,#00E676)' : 'var(--danger,#D50000)') + '">' + fmtNum(sol.econ_value_at_optimum, { decimals: 2 }) + ' CNY</span>' +
             '</div>'
           : '') +
+        _riskReturnHtml(sol.risk_return) +
       '</div>' +
       // 推荐参数列表
       '<div style="padding:6px 14px 10px;border-top:1px solid var(--border);flex:1">' +
@@ -2560,6 +2602,7 @@ function _buildParetoCardsHtml(solutions) {
   });
 
   html += '</div>';
+  html += _riskReturnFrontierHtml(solutions);
   return html;
 }
 
@@ -4953,6 +4996,7 @@ window.mlRefreshModelGovernance = async function() {
       var qualified = !!(q && q.qualification_status === 'QUALIFIED');
       var registryOk = _mlRegistryStatusOk(row.status);
       var formalOk = registryOk && qualified;
+      var productionStatus = formalOk ? 'QUALIFIED' : row.status === 'retired' ? 'BLOCKED' : row.status === 'candidate' ? 'EXPERIMENTAL' : 'CONDITIONAL';
       var gateRows = [
         _mlGovernanceGate('注册候选存在', true, row.model_version),
         _mlGovernanceGate('训练证据哈希', !!row.evidence_sha256, row.evidence_sha256 ? String(row.evidence_sha256).slice(0, 12) + '…' : t('缺失')),
@@ -4969,7 +5013,7 @@ window.mlRefreshModelGovernance = async function() {
       if (row.status === 'approved') actions += '<button class="btn btn-primary btn-xs" ' + gwAction('ml.registryActivate', row.id) + '>' + t('激活正式版本') + '</button>';
       actions += '<button class="btn btn-outline btn-xs" ' + gwAction('ml.showModelCard', row.id) + '>' + t('查看模型卡') + '</button>';
       return '<section style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;margin-bottom:12px">' +
-        '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div><span style="color:' + (formalOk ? 'var(--success)' : 'var(--danger)') + ';font-weight:600">' + (formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</span></div>' +
+        '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap"><div><b class="mono">' + escapeHtml(row.model_version || ('#' + row.id)) + '</b><div style="margin-top:4px;color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('工艺：')) + escapeHtml(row.process_code || '-') + ' · ' + escapeHtml(t('注册状态：')) + escapeHtml(_mlGovernanceStatusLabel(row.status)) + '</div></div>' + productionStatusBadge(productionStatus, formalOk ? t('允许进入正式建议链') : t('尚未满足正式建议模型门')) + '</div>' +
         '<ol style="columns:2;min-width:280px;margin:12px 0;padding-left:18px;font-size:calc(12px * var(--font-scale))">' + gateRows + '</ol><div style="display:flex;gap:8px;flex-wrap:wrap">' + actions + '</div></section>';
     }).join('');
   } catch (e) { el.innerHTML = '<div class="empty-state" style="padding:20px"><p>' + escapeHtml(t('模型治理加载失败：') + (e.message || '')) + '</p></div>'; }

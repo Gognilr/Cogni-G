@@ -189,6 +189,7 @@ contextBridge.exposeInMainWorld('api', {
     validatePhysics: ()                                   => ipcRenderer.invoke('graph:validatePhysics'),
     // ── P0-D4 DVR 衡算校正（任务实际数据逐节点物料平衡）──
     validateTaskBalance: (taskId: number, writeFlags?: boolean) => ipcRenderer.invoke('graph:validateTaskBalance', taskId, writeFlags),
+    getDataOverlay: (batchId: string)                              => ipcRenderer.invoke('graph:getDataOverlay', batchId),
     extractSubgraph: (anchorNodeId: string, upDepth?: number, downDepth?: number) => ipcRenderer.invoke('graph:extractSubgraph', anchorNodeId, upDepth, downDepth),
     // ── Phase 5.5 旧表退役 ──
     getRetirementStatus: ()                               => ipcRenderer.invoke('graph:getRetirementStatus'),
@@ -557,6 +558,12 @@ contextBridge.exposeInMainWorld('api', {
     equipmentLossNode: (taskId: number, nodeId: string) => ipcRenderer.invoke('econ:equipmentLossNode', taskId, nodeId),
     snapshot:       (taskId: number, bookId?: number, token?: string) => ipcRenderer.invoke('econ:snapshot', taskId, bookId, token),
     listSnapshots:  (taskId: number, limit?: number) => ipcRenderer.invoke('econ:listSnapshots', taskId, limit),
+    createBatchRun: (input: unknown, token?: string) => ipcRenderer.invoke('econ:createBatchRun', input, token),
+    listBatchRuns:  (taskId: number) => ipcRenderer.invoke('econ:listBatchRuns', taskId),
+    getBatchRunTrace: (runId: string) => ipcRenderer.invoke('econ:getBatchRunTrace', runId),
+    registerConversionFormula: (input: unknown, token?: string) => ipcRenderer.invoke('econ:registerConversionFormula', input, token),
+    evaluateConversionFormula: (input: unknown) => ipcRenderer.invoke('econ:evaluateConversionFormula', input),
+    breakEvenPurchasePrice: (input: unknown) => ipcRenderer.invoke('econ:breakEvenPurchasePrice', input),
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
     marginalImpactDistribution: (recommendationId: number, opts?: { samples?: number; seed?: number }) => ipcRenderer.invoke('econ:marginalImpactDistribution', recommendationId, opts),
     whatif:         (params: unknown) => ipcRenderer.invoke('econ:whatif', params),
@@ -661,6 +668,20 @@ contextBridge.exposeInMainWorld('api', {
     latest: (modelId: number) => ipcRenderer.invoke('modelQualification:latest', { modelId }),
     listLatest: (modelIds: number[]) => ipcRenderer.invoke('modelQualification:listLatest', { modelIds }),
     assess: (input: unknown) => ipcRenderer.invoke('modelQualification:assess', input),
+  },
+  predictionObservation: {
+    recordPrediction: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordPrediction', input),
+    recordActual: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordActual', input),
+    get: (id: string) => ipcRenderer.invoke('predictionObservation:get', { id }),
+    coverage: (model_registry_id: number, target_field_code?: string) => ipcRenderer.invoke('predictionObservation:coverage', { model_registry_id, target_field_code }),
+  },
+  recommendationEffectiveness: {
+    upsert: (input: unknown) => ipcRenderer.invoke('recommendationEffectiveness:upsert', input),
+    list: (task_id: number) => ipcRenderer.invoke('recommendationEffectiveness:list', { task_id }),
+  },
+  causalAttribution: {
+    attribute: (input: unknown) => ipcRenderer.invoke('causalAttribution:attribute', input),
+    list: (task_id: number) => ipcRenderer.invoke('causalAttribution:list', { task_id }),
   },
   manifest: {
     get: (entityType: 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),

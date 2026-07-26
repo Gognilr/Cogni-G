@@ -65,6 +65,10 @@ class PredictionEngine:
         aleatoric_uncertainty = ml_result.get('aleatoric_uncertainty', None)  # G4
         epistemic_uncertainty = ml_result.get('epistemic_uncertainty', None)  # G4
         mspc = ml_result.get('mspc', None)  # G1: MSPC T²/SPE + 贡献图
+        applicability_domain = ml_result.get('applicability_domain', None)  # L1: 三重应用域证据
+        hierarchical_comparator = ml_result.get('hierarchical_comparator', None)  # B3h: 批次随机效应对照证据
+        hierarchical_disagreement = bool(ml_result.get('hierarchical_disagreement', False))
+        recommendation_status_hint = ml_result.get('recommendation_status_hint', 'UNCHANGED')
         baseline_dominant = bool(ml_result.get('baseline_dominant', False))  # P6-5
 
         predictions = []
@@ -130,6 +134,10 @@ class PredictionEngine:
                  'aleatoric_uncertainty': aleatoric_uncertainty,   # G4: 偶然不确定性
                  'epistemic_uncertainty': epistemic_uncertainty,   # G4: 认知不确定性
                  'mspc': mspc,   # G1: MSPC 多变量监控（T²/SPE + 贡献图）
+                 'applicability_domain': applicability_domain,  # L1: SIMCA/杠杆/kNN，绝不含参考坐标
+                 'hierarchical_comparator': hierarchical_comparator,
+                 'hierarchical_disagreement': hierarchical_disagreement,
+                 'recommendation_status_hint': recommendation_status_hint,
                  'input_coverage': input_coverage,   # GX-6: 输入完整率（缺失特征已中位数填充）
                  'baseline_dominant': baseline_dominant},   # P6-5: OOD 越界灰箱退化标注
                 ensure_ascii=False),
@@ -145,6 +153,9 @@ class PredictionEngine:
             'trust_score_breakdown': trust_result['breakdown'],      # ADV-1 顶层
             'aleatoric_uncertainty': aleatoric_uncertainty,  # G4: 偶然不确定性（顶层）
             'epistemic_uncertainty': epistemic_uncertainty,  # G4: 认知不确定性（顶层）
+            'hierarchical_comparator': hierarchical_comparator,
+            'hierarchical_disagreement': hierarchical_disagreement,
+            'recommendation_status_hint': recommendation_status_hint,
         }
 
     def _compute_confidence_score(

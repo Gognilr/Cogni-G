@@ -183,6 +183,7 @@ async function renderFeedbackCenter() {
           (t.process_code ? '<div class="task-dropdown-item" ' + gwAction('fb.openScaleup', t.process_code) + ' style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
           (st === 'archived' ? '<div class="task-dropdown-item" ' + gwAction('fb.openReportMenu', tid) + ' style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
           (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" ' + gwAction('fb.reFeedback', tid) + ' title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +
+          (['feedback_completed','reviewing','review_completed','archived'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" ' + gwAction('fb.recordEffectiveness', tid) + '>' + window.t('记录建议兑现') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + ' title="' + window.t('直接归档：数据完整保留，进入归档缓冲区') + '">' + window.t('直接归档') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.startReview', tid) + ' title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + window.t('发起复盘（可选）') + '</div>' : '') +
           (st === 'review_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + '>' + window.t('归档') + '</div>' : '') +
@@ -298,6 +299,20 @@ window['applyPageState_page-feedback-center'] = function(s) {
  * 各页脚本已全量加载，bare 调用解析到 window，同原内联口径）。菜单项严格保持
  * 原 closeTaskMenu 与业务函数的先后顺序。
  * ────────────────────────────────────────────────────────────────────────── */
+async function recordRecommendationEffectiveness(taskId) {
+  var recs = await window.api.recommendation.listByTask(taskId);
+  if (!Array.isArray(recs) || !recs.length) { showToast(t('该任务没有可核验的建议'), 'warning'); return; }
+  var toNumber = function(v) { if (v == null || String(v).trim() === '') return null; var n = parseFloat(v); if (!Number.isFinite(n)) throw new Error(t('请输入有效数值')); return n; };
+  try {
+    var token = await requestCapabilityToken('recommendation.effectiveness.edit', t('记录建议兑现会影响训练候选口径，请输入密码确认'));
+    if (!token) return;
+    var result = await window.api.recommendationEffectiveness.upsert({ recommendation_id: recs[0].id, executed_value: toNumber(window.prompt(t('实际执行值（可留空）'), '')), observed_value: toNumber(window.prompt(t('观察值（可留空）'), '')), side_effects: String(window.prompt(t('副作用（用分号分隔）'), '') || '').split(';').map(function(x) { return x.trim(); }).filter(Boolean), capabilityToken: token });
+    if (!result || result.ok !== true) throw new Error(gwApiErr(result, t('建议兑现记录失败')));
+    var missing = JSON.parse(result.data.missing_json || '[]');
+    showToast(missing.length ? t('已保存，尚缺：{fields}', { fields: missing.join('/') }) : t('已保存建议兑现并进入待审核训练候选'), missing.length ? 'warning' : 'success');
+  } catch (e) { showToast(e.message || t('建议兑现记录失败'), 'error'); }
+}
+
 gwRegisterActions({
   // 筛选 / 分页 / Tab（改模块变量后重渲染）
   'fb.switchTab': function (key) {
@@ -344,6 +359,7 @@ gwRegisterActions({
   'fb.openScaleup':   function (processCode) { closeTaskMenu(); window.openScaleupWithProcess(processCode); },
   'fb.openReportMenu': function (tid) { openTaskReport(tid); closeTaskMenu(); },
   'fb.reFeedback':    function (tid) { closeTaskMenu(); showFeedbackModal(tid); },
+  'fb.recordEffectiveness': function (tid) { closeTaskMenu(); recordRecommendationEffectiveness(tid); },
   'fb.archive':       function (tid) { closeTaskMenu(); archiveTask(tid); },
   'fb.startReview':   function (tid) { closeTaskMenu(); startReview(tid); },
   'fb.cloneTask':     function (tid) { cloneTask(tid); closeTaskMenu(); },

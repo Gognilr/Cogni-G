@@ -112,7 +112,7 @@
 | I2 | ✅ | **装置平衡配置 + 训练前检查**：输入/输出/库存/损耗/允许偏差按装置配置；超限批次不得入 A 级训练池 | GPT-5 Codex（中等推理） | I1 |
 | A3s ⚠ | ✅ | **稳态检测升级**（跃迁书 §A3）：detectSteadyWindows 内换 Cao–Rhinehart R 统计量（免调参）+ PELT 工况分段（供 Wave 4 Mondrian 分组）；表结构不动、stats_json 带方法标识；随导入自动跑、候选窗进例外队列 | ⚠ | 无 |
 | D1p ⚠ | 🔄 | **Parquet + DuckDB 时序底座**（跃迁书 §D1）：导入同步落 Parquet（按 import_batch 分文件、文件名含 SHA-256）；DuckDB 只读 attach 做聚合分析；uPlot + M4 降采样时序渲染 | GPT-5 Codex（中等推理；前置能力完成，真实依赖待批准） | G1 |
-| E5a | ⬜ | **图谱·数据叠加层**（跃迁书 §E5.3）：批次叠加（节点显实测均值、按偏离黄金批次/质量等级着色）+ 物料平衡 Sankey 叠加（边宽∝流量、边色=协调残差）+ MV/CV/QV 角色徽标 | Sonnet | F2、I1、D1（Wave 1） |
+| E5a | ✅ | **图谱·数据叠加层**（跃迁书 §E5.3）：批次叠加（节点显实测均值、按偏离黄金批次/质量等级着色）+ 物料平衡 Sankey 叠加（边宽∝流量、边色=协调残差）+ MV/CV/QV 角色徽标 | GPT-5 Codex（中等推理） | F2、I1、D1（Wave 1） |
 
 # Wave 3 · 确定性经济闭环（预估 8–10 人天）
 
@@ -121,11 +121,19 @@
 
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
-| J1 | ⬜ | **v47 合包迁移**：conversion_formulas + 经济运行/明细/批次结果表（DDL=DB 清单 §4.3/§9） | 主力 | F1 |
-| J2 | ⬜ | **三账分离 + 批次核算（瘦身版）**：ACTUAL/ESTIMATED/SCENARIO 强制标记、UI 与库双区分；批次实际核算按**规则 #15 最小科目**（主原料成本+主要能耗+主产品收入，边际贡献可复算+缺项显式声明即验收，不追八项全算） | 主力 | J1、E2 |
-| J3 | ⬜ | **经济追溯 + 转换公式注册**：每行成本可下钻（数量血缘/单价来源/公式/账套快照 SHA-256）；conversion_formulas 走既有 AST 解析器（全局裁定 3）、生产模式只用 Approved 公式 | 主力 | J1、C1 |
-| J4 | ⬜ | **最高采购价反推**：Break-even Purchase Price + 目标利润率（可重复：TC-ECON-004） | Sonnet | J2 |
-| J5 | ⬜ | **经济 golden file 复算测试**（跃迁书 §E3）：快照回放复算一致性自动化 | Sonnet | J2 |
+| J1 | ✅ | **v47 合包迁移**：conversion_formulas + 经济运行/明细/批次结果表（DDL=DB 清单 §4.3/§9） | GPT-5 Codex（中等推理；实际迁移 v52） | F1 |
+| J2 | ✅ | **三账分离 + 批次核算（瘦身版）**：ACTUAL/ESTIMATED/SCENARIO 强制标记、UI 与库双区分；批次实际核算按**规则 #15 最小科目**（主原料成本+主要能耗+主产品收入，边际贡献可复算+缺项显式声明即验收，不追八项全算） | GPT-5 Codex（中等推理） | J1、E2 |
+| J3 | ✅ | **经济追溯 + 转换公式注册**：每行成本可下钻（数量血缘/单价来源/公式/账套快照 SHA-256）；conversion_formulas 走既有 AST 解析器（全局裁定 3）、生产模式只用 Approved 公式 | GPT-5 Codex（中等推理） | J1、C1 |
+| J4 | ✅ | **最高采购价反推**：Break-even Purchase Price + 目标利润率（可重复：TC-ECON-004） | GPT-5 Codex（中等推理） | J2 |
+| J5 | ✅ | **经济 golden file 复算测试**（跃迁书 §E3）：快照回放复算一致性自动化 | GPT-5 Codex（中等推理） | J2 |
+
+> 完成记录（2026-07-26 ｜ J2 ｜ GPT-5 Codex（中等推理））：复用 J1 v52 三表，不新增迁移；ACTUAL/ESTIMATED/SCENARIO 在运行表强制枚举、UI 独立展示，已绑批次的三账分别锚定 `batch_economic_results` 三列。核算只取主原料、主要能耗、主产品收入，边际贡献可复算；缺项写入显式声明和 `DECLARED_MISSING` 明细，SCENARIO 强制至少一个字段覆盖。新增 `test:v60-j2-batch-accounting`，`npm run verify` 退出码 0（未重复运行 UI 冒烟）。
+
+> 完成记录（2026-07-26 ｜ J4 ｜ GPT-5 Codex（中等推理））：新增只读最高采购价反推服务，严格复用 J2 的真实任务经济账及既有量纲/计价门；以 `（产品收入－目标边际贡献－其他原料成本－能耗成本）÷指定原料数量` 计算，目标利润率定义为边际贡献/产品收入。核算未完成、缺价、缺量、被量纲门阻断、无产品收入或原料行不匹配均返回结构化 `INPUT_INSUFFICIENT` 声明，绝不按零或伪造上限；负上限显式标注目标不可达。经济中心批次页提供本地只读入口并完成中英 i18n。新增 `test:v60-j4-break-even` 覆盖 TC-ECON-004 重复一致性、目标利润率与缺价拒绝；`npm run verify` 退出码 0（未重复运行 UI 冒烟）。
+
+> 完成记录（2026-07-26 ｜ J5 ｜ GPT-5 Codex（中等推理））：新增 `test:v60-j5-economic-golden` 并纳入 `npm run verify`。以完整的主原料/主要能耗/主产品三科目建立固定 golden，校验实时重算、`econ_calc_snapshots.breakdown_json` 回放、SHA-256 封签与汇总列一致；账套改价后实时结果变化但已封签历史快照不漂移，篡改载荷不能通过哈希校验。`npm run verify` 退出码 0（未运行 UI 冒烟）。
+
+> 完成记录（2026-07-26 ｜ J3 ｜ GPT-5 Codex（中等推理））：新增经济追溯服务与 IPC/preload 入口；批次运行快照固化账套价格明细并计算 SHA-256，明细联接真实数量血缘、单价账套来源和公式版本。未找到真实血缘时明确标记 `CALCULATED_UNTRACED`/`QUANTITY_LINEAGE_UNAVAILABLE`，不以任务或字段编码伪造来源。转换公式注册、验证与执行统一复用 `expression-ast` 数值 AST 白名单；版本按同名递增，生产模式仅允许 `APPROVED` 公式。新增 `test:v60-j3-economic-traceability` 覆盖真实/缺失血缘、封签、非法 AST、版本及生产模式门。`npm run verify` 退出码 0（未运行 UI 冒烟）。
 
 # Wave 4 · 模型资格与正式证据门（预估 22–26 人天）
 
@@ -137,11 +145,11 @@
 | K1 | ✅ | **v48 合包迁移**：资格 3 表 + production_evidence_snapshots + 配置变更集表（DDL=DB 清单 §10/§13 + G3c 设计） | GPT-5 Codex（中等推理；实际迁移 v50） | 无 |
 | K2 ⚠ | ✅ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过 | GPT-5 Codex（中等推理） | K1 |
 | K3 | ✅ | **模型门 + 晋级流水线 UI**：approved/active 且 Qualified 才进正式链；模型治理页按 E7 流水线渲染 11 关卡（红门点开见缺失证据、可一键发起验证）。**⚑ 绑定裁定（2026-07-24）**：`window.api.modelRegistry.*`（Q1 建的 `ml_model_registry`/`training_run_evidence` 后端）自 Q3 删 DOE 中心后**零渲染层消费者**——此页即其唯一归宿，K3 必须把它作为模型治理页数据源接入（模型注册表列表/active 版本/晋级发起），**不得另建 Wave 0 临时列表**（Rule 2）；接入前该后端非死代码（整个 ML 训练飞轮在写这张表），只是暂无视图 | GPT-5 Codex（中等推理） | K2 |
-| K4 ⚠ | ⬜ | **模型卡三联 + Williams 图**（跃迁书 §B5/§B2）：Skill Score（对朴素基线）/ 区间覆盖率校准图（逐工况）/ 误差比工艺允许偏差；Williams 图（杠杆 vs 标准化残差）进模型卡与推理结果页 | ⚠ ml 端 + Sonnet 图 | K2 |
-| L1 ⚠ | ⬜ | **OOD 三级 + AD 三重奏**（跃迁书 §B2）：IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN；SIMCA（已有）+ 杠杆 h>3p/n + kNN 距离三重判据；OUT 阻断正式建议、只出"线下 DOE/小试/专家复核"提示（无实验中心入口，TC-OOD-003） | ⚠ ml 端 | 无 |
+| K4 ⚠ | ✅ | **模型卡三联 + Williams 图**（跃迁书 §B5/§B2）：Skill Score（对朴素基线）/ 区间覆盖率校准图（逐工况）/ 误差比工艺允许偏差；Williams 图（杠杆 vs 标准化残差）进模型卡与推理结果页 | GPT-5 Codex（中等推理） | K2 |
+| L1 ⚠ | ✅ | **OOD 三级 + AD 三重奏**（跃迁书 §B2）：IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN；SIMCA（已有）+ 杠杆 h>3p/n + kNN 距离三重判据；OUT 阻断正式建议、只出"线下 DOE/小试/专家复核"提示（无实验中心入口，TC-OOD-003） | GPT-5 Codex（中等推理） | 无 |
 | B1c ⚠ | ✅ | **⚑ 协调者裁定（2026-07-25，采纳 A3s 建议）**：跃迁书 §A3 第 2 条「PCA T²/SPE 多变量稳态监控」**不挂在 A3s 名下**（A3s 交付的「逐字段各自稳 + 共享 PELT 工况分段」已足够供数给 Mondrian 分组，T²/SPE 属增强非必要条件），**并入本项作前置增强**，实施与否由本项领取人按 CQR 分组实际需要裁定。｜ **CQR + Mondrian 分组校准**（跃迁书 §B1）：分位数模型与 conformal 合并为 CQR；按 A3s 工况分组各自保证覆盖率 | GPT-5 Codex（中等推理） | A3s |
 | O1b ⚠ | ⬜ | **外发路径带来源 + 脱敏白名单评审**（2026-07-25 老板裁定新立，B3 遗留）：B3 只给 `buildSixLayerPack` 挂了 provenance 旁路块，**真正外发给 LLM 的 `TaskContextBuilder.build(taskDetail)` 未接线**——因 `provenance.source_tag/source_system` 含真实位号与 LIMS 系统名，属新泄漏面。本项须：先过脱敏管线字段分级白名单评审（哪些来源字段可出境、以何粒度），再决定 build() 输出携带来源的形态（建议只带等级/性质/核验三维 + 脱敏后来源类别，禁带位号与系统名）；与 O1「自造数值检测」共用外发契约测试段 | ⚠ + 🔴 白名单评审 | B3、O1 |
-| O1 | ⬜ | **LLM 权限收紧**：输出四分类（EXPLANATION/HYPOTHESIS/SUMMARY/REPORT）+ 自造数值检测标记（启发式+不入事实层，脱敏 restore 白名单为底座）+ AI Hypothesis 强制标记 + 未配置/断网/超时不阻断核心闭环复验（TC-LLM-004） | 主力 | 无 |
+| O1 | ✅ | **LLM 权限收紧**：输出四分类（EXPLANATION/HYPOTHESIS/SUMMARY/REPORT）+ 自造数值检测标记（启发式+不入事实层，脱敏 restore 白名单为底座）+ AI Hypothesis 强制标记 + 未配置/断网/超时不阻断核心闭环复验（TC-LLM-004） | GPT-5 Codex（中等推理） | 无 |
 | N1 🔴 | ⬜ | **production-evidence-gate-service**：数据等级/模型资格/OOD/规则/安全边界/MV/经济状态七项联判 → Qualified/Conditional/Experimental/Blocked 四态；Blocked 不出建议不可提审批、原因清单化；快照入 production_evidence_snapshots。**Fable 出联判规格**，实现交主力 | 🔴 规格 + 主力实现 | K2、L1、J2、H1、D1（角色） |
 | N2 | ⬜ | **证据链 UI + 管理层视图**：Why-This-Recommendation 六格证据卡（三层披露 L2）+ **分级可见性**（管理层角色只见等级/状态/误差%/覆盖率，无原始工艺值——老板本人是第一个用户）；MV 过滤（优化器返回非 MV 一律过滤，TC-REC-001）+ max_step_change 裁剪记录（TC-REC-003） | Sonnet | N1、G5c |
 | G3c 🔴⚠ | ⬜ | **配置变更集**（跃迁书 §G3）：规则/极值/分级/账套修改走 草稿→diff→影响面预览→版本化生效；极值与分级加双人复核（发起≠批准）；分析快照记录配置版本（与 decision_run_manifests 闭环）。**Fable 出变更集模型设计** | 🔴 设计 + ⚠ 实现 | K1 |
@@ -154,23 +162,23 @@
 
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
-| M1 | ⬜ | **v49 合包迁移 + prediction-observation-service**：预测绑定模型版本/批次，实际值回录后自动算 error/error_percent、区间覆盖统计 | 主力 | F1 |
-| M2 | ⬜ | **recommendation-effectiveness-service + 反馈与验证页**：Before/Recommended/Approved/Executed/Observed 五值分离（TC-EFF-001）、兑现率、副作用记录（不得只标"成功"）；反馈只进 model_training_candidates 不自动训练（TC-TRAIN-001/002） | 主力 + Sonnet UI | M1 |
-| C4s ⚠ | ⬜ | **相似批次升级**（跃迁书 §C4）：SHAP 重要性加权马氏距离 + DTW 轨迹形状；试点问题一的第一印象 | ⚠ ml 端 | 无 |
-| C3a ⚠ | ⬜ | **收益因果归因**（跃迁书 §C3）：actual_benefit 用配对相似批次对照（协变量平衡度报告），弃"执行后−执行前"朴素差分 | ⚠ | M2、C4s |
-| C1r ⚠ | ⬜ | **风险—收益前沿**（跃迁书 §C1）：CVaR 进优化目标；建议卡展示期望收益+最差 5% 情形；前沿图（E2 专业图） | ⚠ ml 端 + Sonnet 图 | B1c |
-| B3h ⚠ | ⬜ | **分层贝叶斯对照模型**（跃迁书 §B3）：批次随机效应，批间/批内方差分解；与主模型分歧→自动降级 Conditional | ⚠ ml 端 | K2 |
+| M1 | ✅ | **v51 实际合包迁移 + prediction-observation-service**：预测绑定模型版本/批次，实际值回录后自动算 error/error_percent、区间覆盖统计 | GPT-5 Codex（中等推理） | F1 |
+| M2 | ✅ | **recommendation-effectiveness-service + 反馈与验证页**：Before/Recommended/Approved/Executed/Observed 五值分离（TC-EFF-001）、兑现率、副作用记录（不得只标"成功"）；反馈只进 model_training_candidates 不自动训练（TC-TRAIN-001/002） | GPT-5 Codex（中等推理） | M1 |
+| C4s ⚠ | ✅ | **相似批次升级**（跃迁书 §C4）：SHAP 重要性加权马氏距离 + DTW 轨迹形状；试点问题一的第一印象 | GPT-5 Codex（中等推理） | 无 |
+| C3a ⚠ | ✅ | **收益因果归因**（跃迁书 §C3）：actual_benefit 用配对相似批次对照（协变量平衡度报告），弃"执行后−执行前"朴素差分 | GPT-5 Codex（中等推理） | M2、C4s |
+| C1r ⚠ | ✅ | **风险—收益前沿**（跃迁书 §C1）：CVaR 进优化目标；建议卡展示期望收益+最差 5% 情形；前沿图（E2 专业图） | GPT-5 Codex（中等推理） | B1c |
+| B3h ⚠ | ✅ | **分层贝叶斯对照模型**（跃迁书 §B3）：批次随机效应，批间/批内方差分解；与主模型分歧→自动降级 Conditional | GPT-5 Codex（中等推理） | K2 |
 | G4r | ⬜ | **报告即证据**（跃迁书 §G4）：正式报告尾页自动附证据页（文件 SHA-256 清单/模型版本资格/规则与配置版本/快照哈希）+ 系统内报告验证入口 | 主力 | N1 |
-| G6a | ⬜ | **案例自动沉淀**（跃迁书 §G6 试点期唯一回路）：走完闭环的批次自动生成结构化案例（工况指纹+决策+结果+偏差）入相似检索语料 | 主力 | M2 |
+| G6a | ✅ | **案例自动沉淀**（跃迁书 §G6 试点期唯一回路）：走完闭环的批次自动生成结构化案例（工况指纹+决策+结果+偏差）入相似检索语料 | GPT-5 Codex（中等推理） | M2 |
 | P1 🔴 | ⬜ | **试点就绪包**：历史盲测工装（隐藏结果→预测→解锁比对→自动出盲测报告，TC-PILOT-001）+ Offline Shadow 按序导入工装 + **《60 天上线手册》v1**（从第一份 DCS 文件到第一次闭环复盘的逐日剧本，对应就绪度卡与流水线）。**Fable 定手册骨架与盲测报告规格** | 🔴 规格 + 主力实现 | 全 Wave |
 
 # 横切任务（随波次穿插，不单独成 Wave）
 
 | # | 状态 | 任务 | 负责 | 节奏 |
 |---|------|------|------|------|
-| X1 | ⬜ | **渲染层 TS 化**（跃迁书 §E1 B 档先行）：新页面与被 V6.0 触碰的页面用 TS（Vite 编译）；**A 档（+标准 Web Components/Lit）待老板签字修订规则 #3 后升级**——本清单唯一待决策项 | 主力/Sonnet | 随各 Wave |
-| X2 | ⬜ | **性质与蜕变测试**（§E3）：fast-check 用于量纲/换算/协调（随 E1/I1）；ML 管线蜕变测试（单位缩放等比、单调一致，随 Wave 4）；训练环境指纹（requirements lock hash）入模型证据 | 随属主任务 | 随各 Wave |
-| X3 | ⬜ | **状态色 token 化**：Qualified/Conditional/Experimental/Blocked 四态唯一颜色+图形编码（design tokens + design-lint 防回潮） | Sonnet | Wave 4 前落地 |
+| X1 | 🔄 | **渲染层 TS 化**（跃迁书 §E1 B 档先行）：新页面与被 V6.0 触碰的页面用 TS（Vite 编译）；**A 档（+标准 Web Components/Lit）待老板签字修订规则 #3 后升级**——本清单唯一待决策项 | GPT-5 Codex（中等推理） | 随各 Wave |
+| X2 | ✅ | **性质与蜕变测试**（§E3）：fast-check 用于量纲/换算/协调（随 E1/I1）；ML 管线蜕变测试（单位缩放等比、单调一致，随 Wave 4）；训练环境指纹（requirements lock hash）入模型证据 | GPT-5 Codex（中等推理） | 随各 Wave |
+| X3 | 🔄 | **状态色 token 化**：Qualified/Conditional/Experimental/Blocked 四态唯一颜色+图形编码（design tokens + design-lint 防回潮） | GPT-5 Codex（中等推理） | Wave 4 前落地 |
 | X4 | ⬜ | **KPI 实测**：每 Wave 验收时在数据工厂标准场景实测"完成一次闭环所需分钟数 + 求助次数"，写进验收记录（老板裁定的核心 KPI） | 各 Wave 验收人 | 每 Wave |
 
 ---
@@ -196,7 +204,15 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 
 ## 完成记录
 
+- 2026-07-26 ｜ E5a（图谱·数据叠加层）｜ GPT-5 Codex（中等推理）｜ 新增只读批次图谱事实包与 `graph:getDataOverlay` IPC：节点均值只聚合该批次关联任务的真实三类实测值；存在同工艺启用黄金批次时按相对偏离着色，否则才按批次质量等级着色；边宽只取 `linked_flow_field_code` 的真实批次流量，边色只取 I1 最新协调运行的测点调整残差。图谱页可输入确认批次 ID 叠加/清除，并把 MV/CV/QV 角色写入节点标签；缺任务、缺绑定字段、缺黄金或缺协调运行均显式声明不可用，绝不回退设计流量或伪造数据。新增 `test:v60-e5a-graph-data-overlay` 并纳入 verify；tsc、专项、全量回归、IPC/i18n/design 门禁通过，按阶段策略未重复运行 UI 冒烟。
+
+- 2026-07-26 ｜ C3a（收益因果归因）｜ GPT-5 Codex（中等推理）｜ 新增 v54 `causal_attribution_reports`、本地服务及 capability 受控 IPC/preload 入口。收益只以“具有完整 M2 反馈及 ACTUAL 经济账的处理批次”减去 C4s 排序的“同工艺、未暴露、完整 ACTUAL 经济账对照批次”计算；明确禁止执行后−执行前差分，且候选不足、缺协变量、匹配失败、对照结果缺失、协变量不可评估或失衡均返回结构化 unavailable。输出候选池标准化均值差平衡报告、匹配证据与 SHA-256 封签，不将失衡对照伪称因果结论。新增专项并纳入 `npm run verify`，tsc、专项、全量回归（含 v54 迁移四路径）及门禁组成脚本通过；按阶段策略未重复运行 UI 冒烟。
+
+- 2026-07-26 ｜ B3h（分层贝叶斯对照模型）｜ GPT-5 Codex（中等推理）｜ 新增仅本地 numpy 经验贝叶斯混合效应对照：固定工艺特征 + 批次随机截距收缩，持久化批间/批内方差分解；缺批次、覆盖不足或预测批次缺失均显式 unavailable，不猜测批次。主模型与对照预测显著分歧时输出 `recommendation_status_hint=Conditional`，供正式证据门直接降级而不替换主模型；Python 专项、py_compile、tsc、npm test、verify 组成门禁脚本及 docs-truth 均通过，按阶段策略未重复运行 UI 冒烟。
+
 （完工后逐条追加：日期 ｜ 任务号 ｜ 负责模型 ｜ 一句话结果 ｜ 测试基线变化）
+
+- 2026-07-26 ｜ C1r（风险—收益前沿）｜ GPT-5 Codex（中等推理）｜ 经济反算以独立 OOF 校准折的标准化残差固化 5% 双尾 CVaR 因子；候选点按 q10–q90 半宽传播尾部风险，保守/平衡/激进方案分别以 1.0/0.5/0.0 的 CVaR 权重进入优化目标。缺少 OOF 尾部证据、有效分位预测或不确定性目标项时一律显式 unavailable，不伪造最差情形或前沿。模型治理页建议卡展示期望经济价值与最差 5%（CVaR），仅对至少两组证据完整方案绘制风险—收益前沿；新增 i18n 与 `test/v60-c1r-risk-return.js` 覆盖可计算/缺证据/确定项降级。`npm run verify` 通过；按阶段规则未重复运行 UI 冒烟。
 
 - 2026-07-23 ｜ Q1（实现）｜ Opus 4.8 ｜ v42 训练解耦迁移落地：新建 `model_training_candidates`/`model_training_runs` 两表 + 逐行核对（process_code/dataset_sha256/training_run_id/model_version 同侧/快照哈希重算/validated+succeeded 合一）迁移被 `ml_model_registry` 引用的收据 + 重建 `ml_model_registry`（`training_job_id`→`training_run_evidence_id`，保 id 护 `ml_model_cards` 外键，前后 `foreign_key_check` 均 0）；`model-registry-service` 改 `verifyRun` 读新表；experiment-service 训练完成物化训练候选/证据（薄壳，Q3 退役）；LATEST_PACK_ARTIFACTS 登记 v42 反向脚本 + 新增 SQ1 四路径段（反向/升级/中途失败回滚 + 证据连续性 + 孤儿 job 不迁）。**偏离设计 1 处**：Fable 裁定的 `legacy_alter_table 改名法`经实测不能阻止 SQLite RENAME 改写子表外键（该 PRAGMA 仅管 trigger/view），改为父+叶子子表 `ml_model_cards` 一并重建（保 id）以保外键干净锚定 ｜ 测试基线 945/0/21 → **955/0/21**（+10 全通过；tsc 0 + i18n/design-lint/offline-guard/secret-scan/inline-handler/empty-catch/ipc-gate 均绿）
 - 2026-07-22 ｜ Q1（设计部分）｜ Fable 5 ｜ v42 迁移设计定稿：对 DB 清单 §10.0 作三处裁定修正（model_training_runs 扩列保证据哈希可重算、registry 重建逐行保 id 护 ml_model_cards 外键、legacy_alter_table 改名法解决事务内 FK 重建）+ 同包代码改造清单 + 四路径/证据连续性测试要求 + 给 Q4 的两条前置裁定；实现待主力模型领取 ｜ 无代码改动
@@ -262,3 +278,14 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 - 2026-07-26 ｜ F3（任务绑定批次与一键建任务）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ PRODUCTION 全创建入口强制绑定已确认批次；从批次卡一键创建任务时按最高置信度过程窗聚合本地历史样本写入既有六层值表，并登记血缘消费、批次质量等级和审计。已补受登录态保护、DTO 校验的 IPC/preload 与数据接入页真实入口；空过程窗、未确认/不存在批次均 fail-closed。专项测试覆盖 TC-BATCH-002/003 与 UI/IPC 静态契约，`npm run verify` 通过（**1177/0/29**）；UI 冒烟已在同阶段 G5p 收口执行，未重复运行。
 - 2026-07-26 ｜ I2（装置平衡训练门）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 在协调服务增加批次训练资格判定：按装置 active 模型读取批次最新协调运行，只有直接 PASSED 且无剔除项才保留 A 级；FAILED、未检查、剔除后通过均降为 B（权重 0.5），不篡改专家反馈事实；未绑批次保持既有语义，未配置显式声明。专项回归覆盖未检查/失败/剔除后通过/直接通过/未配置，`npm run verify` 通过（**1177/0/29**）；按阶段策略未重复运行 UI 冒烟。
 - 2026-07-26 ｜ D1p（Parquet/DuckDB 时序底座）｜ GPT-5 Codex（中等推理）前置能力实现与独立核验 ｜ 已完成 M4 min/max/first/last 降采样、SHA 命名列存工件/只读策略契约与专项测试（3/3），`npm run verify` 通过。经 Node、Python 与 ML venv 实测均无 DuckDB、Parquet/Arrow、uPlot 依赖，故真实 Parquet 副本与 DuckDB attach 不伪称完成，状态保持 🔄；需先批准并锁定可被 Electron 打包的依赖，实施证据与唯一接线路径见 `D1p_Parquet_DuckDB_实施证据与落地边界.md`。
+- 2026-07-26 ｜ K1（资格证据合包迁移）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 实际落地 v50：资格三表、生产证据快照与配置变更集表，包含反向迁移及四路径升级测试；`npm run verify` 通过（**1184/0/29**）。
+- 2026-07-26 ｜ K2（模型资格服务）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 数据准备度与六类资格门独立记账；缺真实生产证据时最高仅 `validated`，不越权改注册表状态；专项测试与 `npm run verify` 通过。
+- 2026-07-26 ｜ K3（模型门与晋级流水线 UI）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 模型治理页接入既有 `modelRegistry` 真数据与资格评估 IPC，11 关卡可见、正式链要求 approved/active 且 Qualified；专项测试与 `npm run verify` 通过，按阶段策略未重复跑 UI 冒烟。
+- 2026-07-26 ｜ K4（模型卡三联与 Williams 图）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 基于 OOF 证据输出 Skill、逐工况覆盖率、允许偏差误差比与 Williams 点位；无证据/旧模型明确不可用，专项测试与 `npm run verify` 通过。
+- 2026-07-26 ｜ L1（OOD 三级与 AD 三重奏）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 新增 SIMCA、杠杆和 kNN 三证据融合，结论为 IN/NEAR/OUT/UNKNOWN；生产模式仅明确 OUT 阻断正式建议并给出线下 DOE/小试/专家复核路径，旧 `ood_status` 兼容保留。Python 专项、`py_compile`、`git diff --check` 与 `npm run verify` 均通过，按阶段策略未重复跑 UI 冒烟。
+- 2026-07-26 ｜ C4s（相似批次升级）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 新增严格离线 `similar_batches` 引擎和 `/similar_batches` 路由：历史批次静态特征走绝对 SHAP 重要性加权 Mahalanobis 距离，动态轨迹走 z-normalized DTW 形状距离；两类异量纲距离按候选中位数归一后合成。缺 SHAP 时显式标记均匀权重降级，缺轨迹/静态证据时只给 PARTIAL，完全不可比不产出伪相似度；桥接层已提供 `similarBatches`。Python 专项 4/4、`py_compile`、`git diff --check` 与 `npm run verify` 通过；按阶段策略未重复跑 UI 冒烟。
+
+- 2026-07-26 ｜ M1（预测—实绩闭环）｜ GPT-5 Codex（中等推理）｜实际连续迁移 v51 新建 `prediction_observations`，预测强绑定注册模型/任务/生产批次/目标字段；实绩回录自动计算 `error_value`、`error_percent` 并按已观测且具备区间的记录统计覆盖率。写入 IPC 受 `prediction.observation.edit` capability 与审计保护；补齐 V51 反向脚本和 `LATEST_PACK_ARTIFACTS` 登记，专项覆盖正向、区间外、错配/重复回录拒绝与反向摘表。测试基线：`npm run verify` **通过**（含 M1 专项；未重复运行 UI 冒烟）。
+- 2026-07-26 ｜ O1（LLM 权限收紧）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 新增协议后置输出策略层：仅接受 `EXPLANATION/HYPOTHESIS/SUMMARY/REPORT` 四类，含建议或诊断却未声明类别时保守归为 `HYPOTHESIS`；所有模型候选及图谱模式候选的推理摘要强制加 `[AI Hypothesis]`，避免被误读为生产事实。自由叙述中的未知数值按任务本地事实包做启发式比对，命中后脱离原文展示并写入只读 `fabricated_value_flags`；策略元数据固定 `fact_layer_write_allowed=false`，候选仍受既有 restore 白名单、第二道规则和专家审批约束。未配置/断网/超时保持既有本地核心闭环降级语义，未新增外部依赖。`npm run test:v60-o1-llm-output-policy`、`npm run build`、`git diff --check` 与 `npm run verify` 均通过；按阶段策略未重复运行 UI 冒烟。
+- 2026-07-26 ｜ J1（经济结构合包迁移）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 实际连续迁移 v52 新建 `conversion_formulas`、`economic_calculation_runs`、`economic_calculation_lines` 与 `batch_economic_results`；运行表关联批次/任务/账套，明细表关联运行/数量血缘/转换公式，三账类型仅允许 `ACTUAL`/`ESTIMATED`/`SCENARIO`。未提前实现 J2/J3 的核算、公式执行或 UI；补齐 v52 反向脚本、`LATEST_PACK_ARTIFACTS` 登记及新库/存量升级/畸形表整包回滚/反向四路径测试。`npm run verify` 通过（1190/0/29）；按阶段策略未运行 UI 冒烟。
+- 2026-07-26 ｜ M2（建议效果与反馈验证）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 实际连续迁移 v53 新建五值效果证据表；Before/Recommended/Approved/Executed/Observed 独立保存，兑现率、副作用和缺项均显式呈现。五值与工艺码完整时仅幂等写入 `model_training_candidates` 的 `ready` 待人工准入状态，绝不自动训练；IPC/preload/反馈页均已接通。专项已正式纳入 `npm run verify`，全量门禁通过；按阶段策略未重复运行 UI 冒烟。

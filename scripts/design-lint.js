@@ -303,6 +303,12 @@ scanJsFile(path.join(RENDERER, 'app.js'));
 });
 
 const total = findings.barePxFont.length + findings.hardcodedColor.length;
+// X3：生产证据四态不得各页自定义颜色/图形。令牌、四个 CSS 类及唯一 JS 渲染入口缺任一即阻断。
+const statusCss = fs.readFileSync(path.join(RENDERER, 'styles.css'), 'utf8');
+const statusHelperPath = path.join(PAGES, 'production-status.js');
+const statusHelper = fs.existsSync(statusHelperPath) ? fs.readFileSync(statusHelperPath, 'utf8') : '';
+const statusTokenMissing = ['qualified','conditional','experimental','blocked'].filter(s => !statusCss.includes(`--status-${s}`) || !statusCss.includes(`.production-status-${s}`));
+const statusEncodingMissing = !statusHelper.includes('productionStatusBadge') || !statusCss.includes('production-status::before');
 let baseline = null;
 try {
   baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
@@ -394,6 +400,10 @@ let fail = false;
 if (STRICT && total > 0) fail = true;
 if (MAX != null && total > MAX) fail = true;
 if (regressions.length) fail = true;
+if (statusTokenMissing.length || statusEncodingMissing) {
+  fail = true;
+  console.error(`\n✗ X3 状态语义令牌缺失：${statusTokenMissing.join(',') || '图形编码或唯一渲染入口缺失'}`);
+}
 if (fail) {
   console.error(`\n✗ 设计 lint 未通过（strict=${STRICT}${MAX != null ? `, max=${MAX}` : ''}）`);
   regressions.forEach((item) => console.error(`  → ${item}`));

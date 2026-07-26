@@ -3,6 +3,7 @@ import path from 'path';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { assertModelPromotionAllowed } from './runtime-mode-service';
+import { trainingEnvironmentFingerprint, TrainingEnvironmentFingerprint } from './training-environment-fingerprint';
 
 export type ModelRegistryStatus = 'candidate' | 'validated' | 'approved' | 'active' | 'retired';
 
@@ -56,6 +57,7 @@ export interface VerifiedModelEvidence {
   metrics: Record<string, unknown>;
   validation: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  trainingEnvironment: TrainingEnvironmentFingerprint;
   evidenceSha256: string;
   modelVersion: string;
 }
@@ -160,11 +162,12 @@ export class ModelRegistryService {
     if (versionRow.snapshot_path !== artifacts.snapshot_path || canonical(versionRow.artifact_paths) !== canonical(artifacts.artifact_paths)) {
       throw new Error('M2 版本收据与持久化制品路径不一致，注册已阻断');
     }
+    const trainingEnvironment = trainingEnvironmentFingerprint();
     const evidenceSha256 = createHash('sha256').update(canonical({
       process_code: job.process_code, training_run_id: job.training_run_id, dataset_sha256: job.dataset_sha256,
-      training_config: config, validation, metrics, artifacts,
+      training_config: config, validation, metrics, artifacts, training_environment: trainingEnvironment,
     })).digest('hex');
-    return { job, metrics, validation, artifacts, evidenceSha256, modelVersion: `m3-${job.process_code}-${evidenceSha256.slice(0, 16)}` };
+    return { job, metrics, validation, artifacts, trainingEnvironment, evidenceSha256, modelVersion: `m3-${job.process_code}-${evidenceSha256.slice(0, 16)}` };
   }
 
   list(processCode?: unknown): RegisteredModelVersion[] {

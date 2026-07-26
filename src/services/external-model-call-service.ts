@@ -24,6 +24,7 @@ import { stripRealFieldNames, stripStructuralIdentifiers, scrubOutboundText, scr
 import { buildInputContext, buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './outbound/context-builders';
 import { MAX_RESPONSE_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
 import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
+import { applyLlmOutputPolicy, markAiHypothesis } from './llm-output-policy-service';
 
 export interface ModelCallConfig {
   endpoint_url: string;
@@ -412,9 +413,29 @@ export class ExternalModelCallService {
 
       let predictions: Array<{ field_code: string; predicted_value: number }>;
       try {
-        const parsed = JSON.parse(mlPrediction.prediction_json || '{}') as { predictions?: Array<{ field_code: string; predicted_value: number }> };
+        const parsed = JSON.parse(mlPrediction.prediction_json || '{}') as {
+          predictions?: Array<{ field_code: string; predicted_value: number }>;
+          applicability_domain?: { level?: string; reason_codes?: string[] };
+        };
         if (!Array.isArray(parsed.predictions)) throw new Error('prediction_json.predictions 不是数组');
         predictions = parsed.predictions;
+
+        // L1：只有明确 OUT_OF_DOMAIN 才在生产模式阻断正式建议；研发/离线探索
+        // 保持可用。UNKNOWN 作为证据不足透传，不得伪装为 IN_DOMAIN，也不在此越权
+        // 替代后续 N1 的七项联判。
+        if (parsed.applicability_domain?.level === 'OUT_OF_DOMAIN'
+          && !isFormalRecommendationAllowed(['OUT_OF_DOMAIN'])) {
+          auditRepository.writeAuditLog({
+            action_code: 'PRODUCTION_OOD_RECOMMENDATION_BLOCKED',
+            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+            detail_json: JSON.stringify({ request_id: requestId, applicability_domain: parsed.applicability_domain, rule: 'L1' }),
+          });
+          return stopForMissingDecisionEvidence({
+            state: 'blocked', reasonCode: 'OUT_OF_DOMAIN',
+            message: '当前工况超出模型应用域，生产模式不产出正式建议；请开展线下 DOE、小试或专家复核。',
+            mlStatus: 'passed', ruleStatus: 'skipped', missingEvidence: ['in_domain_applicability'],
+          });
+        }
       } catch (parseErr) {
         return stopForMissingDecisionEvidence({
           state: 'blocked',
@@ -1183,7 +1204,7 @@ export class ExternalModelCallService {
               evidence_rules_json: null,
               evidence_experiences_json: null,
               evidence_cases_json: null,
-              model_reasoning_summary: decryptedAction.reasoning_chain_restored,
+              model_reasoning_summary: markAiHypothesis(decryptedAction.reasoning_chain_restored),
               confidence_level: ConfidenceLevel.MEDIUM,
               expert_decision_status: ExpertDecisionStatus.PENDING,
               final_execution_value: null,
@@ -1277,6 +1298,14 @@ export class ExternalModelCallService {
 
         responsePayload = v2ProtocolAdapter.parseResponsePayload(contentToParse);
         if (responsePayload) {
+          // O1：模型输出先经用途分类与自造数值启发式处理；策略元数据仅随审计/展示流转，
+          // 不会把任何模型文本写入 task_* 事实表。正式候选仍须经过 restore 白名单和双规则门。
+          responsePayload = applyLlmOutputPolicy(
+            responsePayload as unknown as Record<string, unknown>,
+            contextPackage,
+          ).payload as unknown as V2ResponsePayload;
+        }
+        if (responsePayload) {
           callStatus = CallStatus.SUCCESS;
 
           let restoredResult: ReturnType<typeof desensitizationPipeline.restore>;
@@ -1334,7 +1363,15 @@ export class ExternalModelCallService {
             finalPayload as unknown as V2ResponsePayload
           );
           if (recommendations.length > 0) {
-            recommendationRepository.saveRecommendations(taskId, recommendations.map(r => ({ ...r, task_id: taskId, template_version_id: activeTemplate.active_version_no, source_provider_id: opts?.recommendationTag?.source_provider_id ?? null, source_model_name: opts?.recommendationTag?.source_model_name ?? null })));
+            recommendationRepository.saveRecommendations(taskId, recommendations.map(r => ({
+              ...r,
+              // O1：即使通过本地规则，模型文本仍是待专家确认的候选假设，绝不伪装成生产事实。
+              model_reasoning_summary: markAiHypothesis(r.model_reasoning_summary),
+              task_id: taskId,
+              template_version_id: activeTemplate.active_version_no,
+              source_provider_id: opts?.recommendationTag?.source_provider_id ?? null,
+              source_model_name: opts?.recommendationTag?.source_model_name ?? null,
+            })));
             _anyRecommendationSaved = true;
             _recCountThisCall += recommendations.length;
             // 置信度三维算法：保存建议后立即用本次调用上下文重新计算并回写

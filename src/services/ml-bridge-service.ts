@@ -217,6 +217,21 @@ export class MLBridgeService {
     });
   }
 
+  /** C4s：严格离线批次检索；缺 SHAP 或轨迹时 ML 端会显式降级，不生成伪完整证据。 */
+  async similarBatches(payload: {
+    query: { features: Record<string, number>; trajectory?: number[] };
+    candidates: Array<{ batch_id?: string | number; id?: string | number; features: Record<string, number | null>; trajectory?: number[] }>;
+    shap_importance?: Record<string, number>;
+    top_k?: number;
+  }): Promise<{
+    ok: boolean; available?: boolean; matches?: Array<{
+      batch_id: string | number; similarity: number; static_mahalanobis_distance: number | null;
+      trajectory_dtw_distance: number | null; evidence_status: 'COMPLETE' | 'PARTIAL'; evidence_reasons: string[];
+    }>; feature_count?: number; warnings?: string[]; reason?: string; error?: string;
+  }> {
+    return this.callMLService('/similar_batches', payload);
+  }
+
   /**
    * P5-4/G4：主动采样建议。主进程供 bounds(safe_range)/limits(industrial_limits)/采集函数，
    * ML 端做 LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤 + Top-K。

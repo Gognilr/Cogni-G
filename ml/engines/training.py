@@ -11,9 +11,11 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
     _compute_derivative_features, _spearman_rho, _select_pls_components,
     _search_xgb_hyperparams, _extract_feature_row)
 from engines.ood import _mspc_fit, _mspc_score
+from engines.applicability_domain import fit_applicability_domain, score_applicability_domain
 from engines.drift import detect_error_drift
 from engines.conformal import build_mondrian_calibration, select_margin
 from engines.model_card_evidence import build_evidence as build_model_card_evidence
+from engines.hierarchical_batch import fit_batch_comparator, compare_prediction as compare_batch_prediction
 
 # ─────────────────────────────────────────────
 # 训练引擎
@@ -112,6 +114,8 @@ class TrainingEngine:
         self._interval_calibration = {}
         # B1c：仅当 OOF 分位数预测存在时才填充；旧模型保持空字典并走既有兼容路径。
         self._cqr_calibration = {}
+        # C1r：仅使用折外残差构建的 5% 双尾 CVaR 校准工件；旧模型为空即不可用。
+        self._cvar_calibration = {}
         self._model_card_evidence = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
@@ -120,6 +124,9 @@ class TrainingEngine:
         self._version_log = []            # 训练版本历史（最近 20 条）
         self._ood_detector = None         # IsolationForest OOD 检测器（随主模型同时训练）
         self._mspc = None                 # G1：MSPC（PCA T²/SPE 控制限），随主模型同时训练，model_type 无关
+        self._applicability_domain = None # L1：SIMCA/杠杆/kNN 三重应用域工件（基础特征 scaled 空间）
+        self._hierarchical_batch_models = {}  # B3h：目标 -> 本地批次随机截距对照模型
+        self._hierarchical_batch_field = None
         self._baselines = {}              # P6-5：{target: baseline 字典}（灰箱物理基线，预测时 ŷ=baseline+残差）
         # ADV-4: K-Means 工况分群
         self._cluster_centers = None      # list of lists（K×F，scaled 空间，F=feature_cols 维度，不含 _cluster_id）
@@ -730,6 +737,22 @@ class TrainingEngine:
                 except Exception as _me:
                     print(f'[ML MSPC] 评分失败: {_me}')
 
+            # L1：维持既有 IsolationForest ood_status 的兼容契约；三级应用域另行输出。
+            # UNKNOWN 代表证据不足，绝不伪装成域内。
+            applicability_domain = score_applicability_domain(
+                np, self._applicability_domain, _mspc_input, self._mspc, _mspc_score)
+
+            # B3h：对照模型只提供证据，不替换主模型。当前批次未知或历史批次不够时
+            # 明确 unavailable；任何显著分歧都会由下游正式证据门降为 Conditional。
+            batch_id = next((context.get(k) for k in ('production_batch_id', 'batch_id', '_production_batch_id', '_batch_id')
+                             if context.get(k) is not None), None)
+            hierarchical_comparator = {
+                target: compare_batch_prediction(np, artifact, _mspc_input, batch_id, result['value'])
+                for target, result in results.items()
+                for artifact in [self._hierarchical_batch_models.get(target)]
+            }
+            hierarchical_disagreement = any(v.get('disagreement') for v in hierarchical_comparator.values())
+
             # ── G4: 认知 vs 偶然不确定性分解 ──────────────────────────
             # aleatoric = 数据自身不可消除的噪声，用分位数区间宽度估计
             # epistemic = 模型知识缺口，用 OOD 偏离程度估计
@@ -765,6 +788,10 @@ class TrainingEngine:
                 'cluster_id': cluster_id_used,                  # ADV-4: 所属工况簇（None=未分群）
                 'n_clusters': self._n_clusters,                 # ADV-4: 训练时的总簇数
                 'mspc': mspc_result,                            # G1: MSPC T²/SPE + 贡献图（None=未拟合）
+                'applicability_domain': applicability_domain,    # L1: SIMCA/杠杆/kNN 三重证据
+                'hierarchical_comparator': hierarchical_comparator,
+                'hierarchical_disagreement': hierarchical_disagreement,
+                'recommendation_status_hint': 'Conditional' if hierarchical_disagreement else 'UNCHANGED',
                 # P6-5: 灰箱退化语义——OOD 越界且有基线时，残差外推不可信，物理基线主导
                 'baseline_dominant': bool(_baseline_active and ood_status == 'out_of_dist'),
             }
@@ -1093,6 +1120,7 @@ class TrainingEngine:
             conformal_method = {}    # target -> isolated_oof | unavailable
             interval_calibration = {}  # target -> M2 覆盖率与样本隔离证据
             cqr_calibration = {}
+            cvar_calibration = {}
             model_card_evidence = {}  # K4: 仅保存 OOF/独立评估的脱敏图证据
             error_drift = {}         # W3-6：target -> ADWIN 误差漂移结论（OOF 残差按行序）
             metrics = {}
@@ -1515,6 +1543,34 @@ class TrainingEngine:
                         _margin = float(_interval['margin'])
                         _card_lo[_evaluation_mask] = _oof_this[_evaluation_mask] - _margin
                         _card_hi[_evaluation_mask] = _oof_this[_evaluation_mask] + _margin
+                # C1r：只用 OOF 校准折，把残差按 q10-q90 半宽标准化后取双尾 5% 均值。
+                # 缺分位预测、退化区间或样本不足时只登记不可用，绝不以训练内残差伪造 CVaR。
+                _cvar_mask = (_calibration_mask & np.isfinite(_oof_q10) & np.isfinite(_oof_q90)
+                              & np.isfinite(_oof_this))
+                _cvar_width = np.abs(_oof_q90 - _oof_q10) / 2.0
+                _cvar_mask &= _cvar_width > 1e-8
+                _cvar_n = int(_cvar_mask.sum())
+                if _cvar_n >= 20:
+                    _std_residuals = ((_y_eval_t[_cvar_mask] - _oof_this[_cvar_mask])
+                                      / _cvar_width[_cvar_mask])
+                    _std_residuals = np.sort(_std_residuals[np.isfinite(_std_residuals)])
+                    _tail_n = max(1, int(math.ceil(0.05 * len(_std_residuals))))
+                    if len(_std_residuals) >= 20:
+                        cvar_calibration[target] = {
+                            'status': 'available', 'tail_probability': 0.05,
+                            'calibration_n': int(len(_std_residuals)),
+                            'split_mode': validation_mode, 'calibration_fold': _calibration_fold,
+                            'lower_tail_factor': round(float(np.mean(_std_residuals[:_tail_n])), 8),
+                            'upper_tail_factor': round(float(np.mean(_std_residuals[-_tail_n:])), 8),
+                        }
+                    else:
+                        cvar_calibration[target] = {'status': 'unavailable', 'reason': '有效 OOF 尾部校准样本不足 20'}
+                else:
+                    cvar_calibration[target] = {
+                        'status': 'unavailable', 'calibration_n': _cvar_n,
+                        'reason': '缺少有效 OOF q10/q90 尾部校准证据（至少 20 条）',
+                    }
+
                 model_card_evidence[target] = build_model_card_evidence(
                     np, X_t, _y_eval_t, _oof_this, _oof_baseline, _evaluation_mask,
                     interval_low=_card_lo, interval_high=_card_hi, regimes=_regime_values)
@@ -1594,6 +1650,25 @@ class TrainingEngine:
                 print(f'[ML] G1 MSPC 已拟合：{mspc_model["n_components"]} 主成分'
                       f'（解释 {mspc_model["var_explained"]*100:.0f}% 方差）')
 
+            # L1：与 SIMCA 相同的基础特征空间，拟合 Williams 杠杆与 kNN 距离边界。
+            applicability_domain = fit_applicability_domain(np, _X_base_scaled, mspc_model)
+            if applicability_domain is not None:
+                print(f'[ML] L1 应用域已拟合：SIMCA + h>3p/n + kNN（n={applicability_domain["n_samples"]}）')
+
+            # B3h：批次字段必须随训练样本真实到达，绝不从行号或任务号猜测。
+            batch_field = next((c for c in ('production_batch_id', 'batch_id', '_production_batch_id', '_batch_id')
+                                if c in df.columns), None)
+            hierarchical_batch_models = {}
+            batch_values = df[batch_field].tolist() if batch_field else None
+            for target in models:
+                y_all = df[target].values.astype(np.float64)
+                valid = ~np.isnan(y_all)
+                artifact = fit_batch_comparator(
+                    np, _X_base_scaled[valid], y_all[valid],
+                    ([batch_values[i] for i, ok in enumerate(valid) if ok] if batch_values is not None else None))
+                artifact['batch_field'] = batch_field
+                hierarchical_batch_models[target] = artifact
+
             # ── 5. 持久化 ──
             self._set_progress(88, '保存模型文件…')
             for target, b in models.items():
@@ -1624,6 +1699,7 @@ class TrainingEngine:
                 'conformal_method': conformal_method,
                 'interval_calibration': interval_calibration,  # V5.5 M2
                 'cqr_calibration': cqr_calibration,            # B1c：含 A3s regime_index 分组的 OOF CQR 证据
+                'cvar_calibration': cvar_calibration,          # C1r：OOF 标准化尾部残差因子
                 'model_card_evidence': model_card_evidence,    # K4：脱敏评估工件
                 'error_drift': error_drift,             # W3-6
                 'model_type': _model_type,
@@ -1650,6 +1726,10 @@ class TrainingEngine:
                 'hyperparam_search_info': hyperparam_search_info,
                 # G1：MSPC 多变量控制限（载荷/特征值/T²/SPE 限，无则 null）
                 'mspc_info': mspc_model,
+                # L1：仅本地模型工件中的标准化参考坐标，不回传到推理响应。
+                'applicability_domain': applicability_domain,
+                'hierarchical_batch_models': hierarchical_batch_models,
+                'hierarchical_batch_field': batch_field,
                 # P6-5：灰箱物理基线（系数/形式可审计，无则空 dict）
                 'baselines': target_baselines,
                 # P6-7：GPR permutation importance（GPR 算法时各目标特征重要性，其余算法为空 dict）
@@ -1679,12 +1759,16 @@ class TrainingEngine:
                 self._conformal_method = conformal_method
                 self._interval_calibration = interval_calibration
                 self._cqr_calibration = cqr_calibration
+                self._cvar_calibration = cvar_calibration
                 self._model_card_evidence = model_card_evidence
                 self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
                 if ood_detector is not None:
                     self._ood_detector = ood_detector
                 self._mspc = mspc_model  # G1：MSPC 控制限（None=未拟合）
+                self._applicability_domain = applicability_domain
+                self._hierarchical_batch_models = hierarchical_batch_models
+                self._hierarchical_batch_field = batch_field
                 self._baselines = target_baselines  # P6-5：灰箱物理基线
                 # ADV-4: 更新簇状态
                 if cluster_centers_new is not None:
@@ -2194,6 +2278,7 @@ class TrainingEngine:
                 self._conformal_method = meta.get('conformal_method', {})   # W3-6
                 self._interval_calibration = meta.get('interval_calibration', {})
                 self._cqr_calibration = meta.get('cqr_calibration', {})
+                self._cvar_calibration = meta.get('cvar_calibration', {})
                 self._model_card_evidence = meta.get('model_card_evidence', {})
                 self._error_drift = meta.get('error_drift', {})             # W3-6
                 # Load quantile models
@@ -2213,6 +2298,11 @@ class TrainingEngine:
                 self._mspc = meta.get('mspc_info')
                 if self._mspc:
                     print(f'[ML] G1 已恢复 MSPC（{self._mspc.get("n_components")} 主成分）')
+                self._applicability_domain = meta.get('applicability_domain')
+                if self._applicability_domain:
+                    print('[ML] L1 已恢复应用域三重证据工件')
+                self._hierarchical_batch_models = meta.get('hierarchical_batch_models') or {}
+                self._hierarchical_batch_field = meta.get('hierarchical_batch_field')
                 # P6-5：恢复灰箱物理基线（系数随 meta 持久化）
                 self._baselines = meta.get('baselines') or {}
                 if self._baselines:

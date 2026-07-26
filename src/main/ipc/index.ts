@@ -46,6 +46,9 @@ import { registerReconciliationHandlers } from './reconciliation';
 import { registerBatchAlignmentHandlers } from './batch-alignment';
 import { registerBatchLineageHandlers } from './batch-lineage';
 import { registerLimsImportHandlers } from './lims-import';
+import { registerPredictionObservationHandlers } from './prediction-observation';
+import { registerRecommendationEffectivenessHandlers } from './recommendation-effectiveness';
+import { registerCausalBenefitAttributionHandlers } from './causal-benefit-attribution';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -140,4 +143,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerBatchAlignmentHandlers(ctx);
   // V6.0 F2：批次卡确认、产品链路与质量例外归属。
   registerBatchLineageHandlers(ctx);
+  registerPredictionObservationHandlers(ctx);
+  registerRecommendationEffectivenessHandlers(ctx);
+  registerCausalBenefitAttributionHandlers(ctx);
 }

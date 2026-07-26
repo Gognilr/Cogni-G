@@ -4,6 +4,7 @@ import { recommendationRepository } from '../repositories/recommendation-reposit
 import { ruleRepository } from '../repositories/rule-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { taskStateMachine } from './task-state-machine';
+import { caseAutoSedimentationService } from './case-auto-sedimentation-service';
 import { TaskStatus, AuditActionCode, CaseType, ConclusionFlag, ExperienceType } from '../shared/enums';
 
 export interface DeviationSummary {
@@ -281,6 +282,7 @@ export class ClosedLoopService {
     } catch {
       // Case review creation is best-effort
     }
+    try { caseAutoSedimentationService.sediment(taskId, caseReviewId); } catch { /* evidence sedimentation is best-effort */ }
 
     // P2-T9: 样本权重分层 — 根据偏差摘要自动分类并写入 execution_feedbacks
     try {

@@ -1,0 +1,27 @@
+import { ipcMain } from 'electron';
+import { z } from 'zod';
+import { IpcContext } from '../ipc-context';
+import { capabilityManager } from '../ipc-capabilities';
+import { ipcErr, ipcOk } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
+import { predictionObservationService } from '../../services/prediction-observation-service';
+
+const Id = z.string().trim().min(1).max(128);
+const Prediction = z.object({ model_registry_id: z.number().int().positive(), task_id: z.number().int().positive().nullable().optional(), batch_id: Id.nullable().optional(), target_field_code: Id, predicted_value: z.number().finite().nullable().optional(), predicted_lower: z.number().finite().nullable().optional(), predicted_upper: z.number().finite().nullable().optional(), capabilityToken: z.string().trim().min(1) });
+const Actual = z.object({ id: Id, actual_value: z.number().finite(), actual_unit: z.string().trim().min(1).max(64).nullable().optional(), actual_lineage_id: Id.nullable().optional(), observed_at: z.string().trim().min(1).max(64).optional(), capabilityToken: z.string().trim().min(1) });
+
+/** M1：写入预测/实绩均须可审计 capability，读覆盖率保持只读。 */
+export function registerPredictionObservationHandlers(ctx: IpcContext): void {
+  const actor = () => ctx.actor().name;
+  const write = (token: string): ReturnType<typeof ipcErr> | null => { try { capabilityManager.verify(token, 'prediction.observation.edit', { reusable: true }); return null; } catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); } };
+  ipcMain.handle('predictionObservation:recordPrediction', (_e, raw: unknown) => {
+    const parsed = parseIpcInput(Prediction, raw); if (!parsed.ok) return parsed.result; const auth = write(parsed.data.capabilityToken); if (auth) return auth;
+    try { const { capabilityToken: _token, ...input } = parsed.data; return ipcOk(predictionObservationService.recordPrediction(input, actor())); } catch (e) { return ipcErr('PREDICTION_RECORD_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('predictionObservation:recordActual', (_e, raw: unknown) => {
+    const parsed = parseIpcInput(Actual, raw); if (!parsed.ok) return parsed.result; const auth = write(parsed.data.capabilityToken); if (auth) return auth;
+    try { const { id, capabilityToken: _token, ...input } = parsed.data; return ipcOk(predictionObservationService.recordActual(id, input, actor())); } catch (e) { return ipcErr('ACTUAL_RECORD_FAILED', (e as Error).message); }
+  });
+  ipcMain.handle('predictionObservation:get', (_e, raw: unknown) => { const parsed = parseIpcInput(z.object({ id: Id }), raw); if (!parsed.ok) return parsed.result; try { return ipcOk(predictionObservationService.get(parsed.data.id)); } catch (e) { return ipcErr('PREDICTION_READ_FAILED', (e as Error).message); } });
+  ipcMain.handle('predictionObservation:coverage', (_e, raw: unknown) => { const parsed = parseIpcInput(z.object({ model_registry_id: z.number().int().positive(), target_field_code: Id.optional() }), raw); if (!parsed.ok) return parsed.result; try { return ipcOk(predictionObservationService.coverage(parsed.data.model_registry_id, parsed.data.target_field_code)); } catch (e) { return ipcErr('PREDICTION_COVERAGE_FAILED', (e as Error).message); } });
+}

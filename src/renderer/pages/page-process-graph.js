@@ -191,6 +191,8 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.zoomIn') + '  title="' + t('放大') + '">＋</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '">－</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.reload') + '  title="' + t('刷新图谱') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('refresh', { size: 13 }) + t('刷新') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.loadDataOverlay') + ' title="' + t('按真实批次实测、黄金对照与协调运行叠加图谱') + '">' + t('数据叠加') + '</button>' +
+          '<button class="btn btn-outline btn-sm" id="pgClearOverlayBtn" ' + gwAction('pg.clearDataOverlay') + ' style="display:none" title="' + t('清除批次数据叠加并恢复图谱样式') + '">' + t('清除叠加') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.runPhysicsValidation') + ' title="' + t('物理合理性检查：物料是否守恒、流向是否顺重力（不写审计日志）') + '">' + t('物理合理性检查') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openPlantCalendar') + ' title="' + t('配置生产日、班次与检修期') + '">' + t('工厂日历') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.exportDrawing') + ' title="' + t('把当前工艺图纸导出为 PNG 图片（用于打印或嵌入文档）') + '">' + t('导出图纸') + '</button>' +
@@ -568,6 +570,27 @@ window.pgZoomIn = function () { if (_pgGraph) { try { _pgGraph.zoom(0.15); } cat
 window.pgZoomOut = function () { if (_pgGraph) { try { _pgGraph.zoom(-0.15); } catch (e) {} } };
 window.pgZoomReset = function () { if (_pgGraph) { try { _pgGraph.zoomTo(1); } catch (e) {} } };
 window.pgZoomFit = function () { if (_pgGraph) { try { _pgGraph.zoomToFit({ padding: 40, maxScale: 1.5 }); } catch (e) {} } };
+
+// E5a：只把后端事实包映射为画布样式；无测点、黄金或协调运行时不使用设计值补造。
+function _pgOverlayColor(node, grade) {
+  if (node.relative_deviation != null) { var d = Math.abs(node.relative_deviation); return d <= .05 ? 'var(--color-success,#10B981)' : d <= .15 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
+  return ({ A:'var(--color-success,#10B981)', B:'var(--color-warning,#F59E0B)', C:'var(--color-warning,#F97316)', BLOCKED:'var(--color-danger,#EF4444)' })[grade] || 'var(--color-text-muted,#64748B)';
+}
+function _pgResidualColor(v) { if (v == null) return 'var(--color-text-muted,#64748B)'; return Math.abs(v) <= 1e-9 ? 'var(--color-success,#10B981)' : v > 0 ? 'var(--color-warning,#F59E0B)' : 'var(--color-danger,#EF4444)'; }
+window.pgLoadDataOverlay = async function () {
+  var batchId = window.prompt(t('输入要叠加的已确认生产批次 ID（仅使用其真实实测数据）：'));
+  if (!batchId || !batchId.trim()) return;
+  try {
+    var r = await window.api.graph.getDataOverlay(batchId.trim()); var data = r && r.data;
+    if (!r || !r.ok || !data || !data.available) { showToast((data && data.declaration) || gwApiErr(r, t('批次数据叠加不可用')), 'warning'); return; }
+    var maxFlow = Math.max.apply(null, data.edges.map(function(e){ return Number(e.flow_value) || 0; }).filter(function(v){ return v > 0; }).concat([1]));
+    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); if (!cell || n.measured_mean == null) return; var d = cell.getData() || {}; var roles = (n.roles || []).join('/'); var label = _pgNodeLabelText(d) + '\n' + t('均值') + ' ' + Number(n.measured_mean).toPrecision(5) + (roles ? '\n[' + roles + ']' : ''); cell.attr('body/fill', _pgOverlayColor(n, data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); cell.attr('label/text', label); });
+    data.edges.forEach(function(e) { var cell = _pgGraph && _pgGraph.getCellById(e.edge_id); if (!cell || e.flow_value == null) return; var width = 1.5 + 7 * Math.min(1, Math.abs(Number(e.flow_value)) / maxFlow); var color = _pgResidualColor(e.reconciliation_residual); cell.attr('line/stroke', color); cell.attr('line/strokeWidth', width); cell.attr('line/targetMarker/fill', color); });
+    var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = t('批次叠加：') + (data.batch.batch_no || data.batch.id) + ' · ' + t('节点均值') + ' / ' + t('流量宽度') + ' / ' + t('协调残差颜色') + (data.golden_available ? '' : ' · ' + t('无同工艺黄金对照，按质量等级着色')) + (data.reconciliation_available ? '' : ' · ' + t('无协调运行，边残差不可用'));
+    var clear = document.getElementById('pgClearOverlayBtn'); if (clear) clear.style.display = ''; _pgApplyFlowAnim();
+  } catch (e) { showToast(t('批次数据叠加加载失败：') + String(e), 'error'); }
+};
+window.pgClearDataOverlay = function () { var btn = document.getElementById('pgClearOverlayBtn'); if (btn) btn.style.display = 'none'; _pgLoadAndRender(); };
 
 // ── #4④：节点 hover 浮层 tooltip ─────────────────────────────────────────────
 var _pgTooltipEl = null;
@@ -6475,6 +6498,8 @@ gwRegisterActions({
   'pg.zoomFit': function () { pgZoomFit(); },
   'pg.zoomReset': function () { pgZoomReset(); },
   'pg.reload': function () { pgReload(); },
+  'pg.loadDataOverlay': function () { pgLoadDataOverlay(); },
+  'pg.clearDataOverlay': function () { pgClearDataOverlay(); },
   'pg.runPhysicsValidation': function () { pgRunPhysicsValidation(); },
   'pg.exportDrawing': function () { pgExportDrawing(); },
   'pg.toggleGraphMgmtMenu': function (el, ev) { pgToggleGraphMgmtMenu(ev); },

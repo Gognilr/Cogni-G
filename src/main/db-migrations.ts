@@ -1932,6 +1932,161 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       log.info(`[v50] 模型资格 3 表 + 生产证据快照 + 配置变更集就位（foreign_key_check=${fkAfter}）`);
     },
   },
+  {
+    // V6.0 M1：预测—实绩闭环。清单曾标 v49；实际 head 已被 Wave 4 使用，故连续落在 v51。
+    version: 51,
+    label: 'V6.0 M1：prediction_observations 预测—实绩闭环',
+    statements: [],
+    run: (db) => {
+      const exists = (name: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+      for (const table of ['ml_model_registry', 'analysis_tasks', 'production_batches', 'field_dictionary', 'data_lineage_records']) {
+        if (!exists(table)) throw new MigrationError(`[v51] 前置表 ${table} 缺失`);
+      }
+      const fkBefore = (db.pragma('foreign_key_check') as unknown[]).length;
+      db.exec(`CREATE TABLE IF NOT EXISTS prediction_observations (
+        id TEXT PRIMARY KEY,
+        model_registry_id INTEGER NOT NULL,
+        task_id INTEGER,
+        batch_id TEXT,
+        target_field_code TEXT NOT NULL,
+        predicted_value REAL,
+        predicted_lower REAL,
+        predicted_upper REAL,
+        actual_value REAL,
+        actual_unit TEXT,
+        actual_lineage_id TEXT,
+        error_value REAL,
+        error_percent REAL,
+        observed_at TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (model_registry_id) REFERENCES ml_model_registry(id),
+        FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+        FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+        FOREIGN KEY (target_field_code) REFERENCES field_dictionary(field_code),
+        FOREIGN KEY (actual_lineage_id) REFERENCES data_lineage_records(id),
+        CHECK (predicted_lower IS NULL OR predicted_upper IS NULL OR predicted_lower <= predicted_upper)
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_prediction_batch ON prediction_observations(batch_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_prediction_model_target ON prediction_observations(model_registry_id,target_field_code,observed_at)');
+      const fkAfter = (db.pragma('foreign_key_check') as unknown[]).length;
+      if (fkAfter > fkBefore) throw new MigrationError(`[v51] foreign_key_check 从 ${fkBefore} 升至 ${fkAfter}`);
+      const fk = (parent: string, from: string): boolean => (db.prepare('PRAGMA foreign_key_list(prediction_observations)').all() as Array<{ table: string; from: string }>).some(x => x.table === parent && x.from === from);
+      if (!exists('prediction_observations') || !fk('ml_model_registry', 'model_registry_id') || !fk('production_batches', 'batch_id') || !fk('data_lineage_records', 'actual_lineage_id')) {
+        throw new MigrationError('[v51] prediction_observations 结构或外键缺失');
+      }
+      log.info(`[v51] prediction_observations 已就位（foreign_key_check=${fkAfter}）`);
+    },
+  },
+  {
+    // V6.0 J1：经济运行、逐项明细与批次结果的结构底座。
+    // 清单原排 Wave 3 v49，但 v48/v49/v50/v51 已由 G1/F2/K1/M1 连续占用；
+    // 本包必须接在实际 head 后，落为 v52。这里只建事实结构，不提前实现 J2/J3 的核算、公式执行或 UI。
+    version: 52,
+    label: 'V6.0 J1 合包：转换公式 + 经济运行/明细/批次结果',
+    statements: [],
+    run: (db) => {
+      const exists = (name: string): boolean =>
+        !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+      // econ_price_books 是 legacy 主 schema 的表；M4 的最小历史 fixture 未带它，但本包只建立
+      // FK 声明、不会写运行行，且随后主 schema 初始化会补齐。不能因该裁剪夹具阻断全链升级。
+      for (const table of ['production_batches', 'analysis_tasks', 'data_lineage_records']) {
+        if (!exists(table)) throw new MigrationError(`[v52] 前置表 ${table} 缺失`);
+      }
+      const fkBefore = (db.pragma('foreign_key_check') as unknown[]).length;
+      db.exec(`CREATE TABLE IF NOT EXISTS conversion_formulas (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        input_schema_json TEXT NOT NULL,
+        output_dimension TEXT NOT NULL,
+        expression TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        validation_status TEXT NOT NULL,
+        approved_by TEXT,
+        approved_at TEXT,
+        created_at TEXT NOT NULL
+      )`);
+      db.exec(`CREATE TABLE IF NOT EXISTS economic_calculation_runs (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT,
+        task_id INTEGER NOT NULL,
+        calculation_type TEXT NOT NULL CHECK(calculation_type IN ('ACTUAL','ESTIMATED','SCENARIO')),
+        price_book_id INTEGER,
+        price_book_updated_at TEXT,
+        price_snapshot_sha256 TEXT,
+        status TEXT NOT NULL,
+        raw_cost REAL,
+        energy_cost REAL,
+        utility_cost REAL,
+        product_revenue REAL,
+        byproduct_revenue REAL,
+        contribution_margin REAL,
+        calculation_snapshot_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+        FOREIGN KEY (task_id) REFERENCES analysis_tasks(id),
+        FOREIGN KEY (price_book_id) REFERENCES econ_price_books(id)
+      )`);
+      db.exec(`CREATE TABLE IF NOT EXISTS economic_calculation_lines (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        line_type TEXT NOT NULL,
+        item_code TEXT NOT NULL,
+        quantity REAL,
+        quantity_unit TEXT,
+        unit_price REAL,
+        price_unit TEXT,
+        amount REAL,
+        quantity_lineage_id TEXT,
+        price_source TEXT,
+        formula_id TEXT,
+        status TEXT NOT NULL,
+        error_code TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (run_id) REFERENCES economic_calculation_runs(id),
+        FOREIGN KEY (quantity_lineage_id) REFERENCES data_lineage_records(id),
+        FOREIGN KEY (formula_id) REFERENCES conversion_formulas(id)
+      )`);
+      db.exec(`CREATE TABLE IF NOT EXISTS batch_economic_results (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        actual_run_id TEXT,
+        estimated_run_id TEXT,
+        scenario_run_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`);
+
+      const requireColumns = (table: string, expected: string[]): void => {
+        const actual = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(x => x.name);
+        if (actual.join('|') !== expected.join('|')) {
+          throw new MigrationError(`[v52] ${table} 既有结构不符合 J1 DDL（实际=${actual.join(',')}）`);
+        }
+      };
+      requireColumns('conversion_formulas', ['id', 'name', 'input_schema_json', 'output_dimension', 'expression', 'version', 'validation_status', 'approved_by', 'approved_at', 'created_at']);
+      requireColumns('economic_calculation_runs', ['id', 'batch_id', 'task_id', 'calculation_type', 'price_book_id', 'price_book_updated_at', 'price_snapshot_sha256', 'status', 'raw_cost', 'energy_cost', 'utility_cost', 'product_revenue', 'byproduct_revenue', 'contribution_margin', 'calculation_snapshot_json', 'created_at']);
+      requireColumns('economic_calculation_lines', ['id', 'run_id', 'line_type', 'item_code', 'quantity', 'quantity_unit', 'unit_price', 'price_unit', 'amount', 'quantity_lineage_id', 'price_source', 'formula_id', 'status', 'error_code', 'created_at']);
+      requireColumns('batch_economic_results', ['id', 'batch_id', 'actual_run_id', 'estimated_run_id', 'scenario_run_id', 'created_at', 'updated_at']);
+      const hasFk = (table: string, parent: string, from: string): boolean =>
+        (db.prepare(`PRAGMA foreign_key_list(${table})`).all() as Array<{ table: string; from: string }>)
+          .some(x => x.table === parent && x.from === from);
+      if (!hasFk('economic_calculation_runs', 'production_batches', 'batch_id') ||
+          !hasFk('economic_calculation_runs', 'analysis_tasks', 'task_id') ||
+          !hasFk('economic_calculation_runs', 'econ_price_books', 'price_book_id') ||
+          !hasFk('economic_calculation_lines', 'economic_calculation_runs', 'run_id') ||
+          !hasFk('economic_calculation_lines', 'data_lineage_records', 'quantity_lineage_id') ||
+          !hasFk('economic_calculation_lines', 'conversion_formulas', 'formula_id')) {
+        throw new MigrationError('[v52] J1 经济运行/明细外键缺失');
+      }
+      const fkAfter = (db.pragma('foreign_key_check') as unknown[]).length;
+      if (fkAfter > fkBefore) throw new MigrationError(`[v52] foreign_key_check 从 ${fkBefore} 升至 ${fkAfter}`);
+      log.info(`[v52] J1 经济结构已就位（foreign_key_check=${fkAfter}）`);
+    },
+  },
+  { version: 53, label: 'V6.0 M2 建议兑现五值与副作用证据', statements: [`CREATE TABLE IF NOT EXISTS recommendation_effectiveness (recommendation_id INTEGER PRIMARY KEY,task_id INTEGER NOT NULL,before_value REAL,recommended_value REAL,approved_value REAL,executed_value REAL,observed_value REAL,expected_benefit REAL,observed_benefit REAL,realization_rate REAL,side_effects_json TEXT NOT NULL DEFAULT '[]',training_candidate_id INTEGER,missing_json TEXT NOT NULL DEFAULT '[]',updated_at TEXT NOT NULL,FOREIGN KEY(recommendation_id) REFERENCES recommendations(id),FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),FOREIGN KEY(training_candidate_id) REFERENCES model_training_candidates(id))`, `CREATE INDEX IF NOT EXISTS idx_recommendation_effectiveness_task ON recommendation_effectiveness(task_id,updated_at DESC)`] },
+  { version: 54, label: 'V6.0 C3a 配对相似批次因果收益归因', statements: [
+    `CREATE TABLE IF NOT EXISTS causal_attribution_reports (id TEXT PRIMARY KEY,task_id INTEGER NOT NULL,recommendation_id INTEGER NOT NULL,treated_batch_id TEXT NOT NULL,control_batch_id TEXT NOT NULL,actual_benefit REAL NOT NULL,balance_json TEXT NOT NULL,evidence_json TEXT NOT NULL,evidence_sha256 TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('AVAILABLE','UNAVAILABLE')),created_at TEXT NOT NULL,FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),FOREIGN KEY(recommendation_id) REFERENCES recommendations(id),FOREIGN KEY(treated_batch_id) REFERENCES production_batches(id),FOREIGN KEY(control_batch_id) REFERENCES production_batches(id))`,
+    `CREATE INDEX IF NOT EXISTS idx_causal_attribution_task ON causal_attribution_reports(task_id,created_at DESC)`
+  ] },
 ];
 
 /**

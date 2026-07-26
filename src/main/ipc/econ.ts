@@ -16,6 +16,7 @@
  *   绝不写入六层包/外发链路。
  */
 import { ipcMain } from 'electron';
+import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
@@ -26,11 +27,29 @@ import { materialSubstitutionService } from '../../services/material-substitutio
 import { carbonAccountingService } from '../../services/carbon-accounting-service';
 import { equipmentLossService } from '../../services/equipment-loss-service';
 import { fieldEconomicsDerivationService } from '../../services/field-economics-derivation-service';
+import { batchEconomicAccountingService, EconomicCalculationType } from '../../services/batch-economic-accounting-service';
+import { economicTraceabilityService, FormulaStatus } from '../../services/economic-traceability-service';
+import { breakEvenPurchasePriceService } from '../../services/break-even-purchase-price-service';
 import { ipcOk, ipcErr } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
 import { RateLimiter } from '../utils/rate-limiter';
 
 // R8：计算型 IPC 独立额度，避免与敏感写操作共用桶并产生跨功能拒绝。
 const whatIfLimiter = new RateLimiter({ tokensPerInterval: 20, intervalMs: 60_000 });
+const BatchRunInputSchema = z.object({
+  task_id: z.number().int().positive(),
+  calculation_type: z.enum(['ACTUAL', 'ESTIMATED', 'SCENARIO']),
+  price_book_id: z.number().int().positive().optional(),
+  overrides: z.record(z.number().finite()).optional(),
+});
+const BatchRunListSchema = z.number().int().positive();
+const EconomicRunTraceSchema = z.string().uuid();
+const ConversionFormulaSchema = z.object({
+  name: z.string().trim().min(1), input_schema: z.record(z.unknown()), output_dimension: z.string().trim().min(1),
+  expression: z.any().refine(value => value !== undefined, '公式表达式必填'), validation_status: z.enum(['DRAFT', 'APPROVED', 'RETIRED']).optional(), approved_by: z.string().trim().min(1).optional(),
+});
+const EvaluateFormulaSchema = z.object({ formula_id: z.string().uuid(), values: z.record(z.number().finite()) });
+const BreakEvenPurchasePriceSchema = z.object({ task_id: z.number().int().positive(), raw_item_code: z.string().trim().min(1), target_margin_rate: z.number().finite().min(0).lt(1).optional(), price_book_id: z.number().int().positive().optional() });
 
 export type QuickSetupPriceSource =
   | 'five_price_product'
@@ -838,6 +857,55 @@ export function registerEconHandlers(ctx: IpcContext): void {
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
     }
+  });
+
+  /** V6.0 J2：三账分离的最小批次核算；写需 econ.edit，ACTUAL 只接受已绑批次任务。 */
+  ipcMain.handle('econ:createBatchRun', (_event, input: unknown, token?: string) => {
+    const parsed = parseIpcInput(BatchRunInputSchema, input); if (!parsed.ok) return parsed.result;
+    const authErr = requireEconToken(token);
+    if (authErr) return authErr;
+    ctx.assertEntityAccess('task', parsed.data.task_id, 'write');
+    try {
+      return ipcOk(batchEconomicAccountingService.create({ task_id: parsed.data.task_id, calculation_type: parsed.data.calculation_type as EconomicCalculationType, price_book_id: parsed.data.price_book_id, overrides: parsed.data.overrides }));
+    } catch (e) {
+      return ipcErr('BATCH_ECON_CREATE_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('econ:listBatchRuns', (_event, taskId: unknown) => {
+    const parsed = parseIpcInput(BatchRunListSchema, taskId); if (!parsed.ok) return parsed.result;
+    ctx.assertEntityAccess('task', parsed.data, 'read');
+    try { return ipcOk(batchEconomicAccountingService.listForTask(parsed.data)); }
+    catch (e) { return ipcErr('BATCH_ECON_LIST_FAILED', (e as Error).message); }
+  });
+
+  /** V6.0 J3：明细追溯为只读，不补造血缘；数量/价格/公式/封签均原样返回。 */
+  ipcMain.handle('econ:getBatchRunTrace', (_event, runId: unknown) => {
+    const parsed = parseIpcInput(EconomicRunTraceSchema, runId); if (!parsed.ok) return parsed.result;
+    try { return ipcOk(economicTraceabilityService.getRunTrace(parsed.data)); }
+    catch (e) { return ipcErr('BATCH_ECON_TRACE_FAILED', (e as Error).message); }
+  });
+
+  /** J3：公式注册是经济写操作；AST 在 service 内按唯一白名单验证。 */
+  ipcMain.handle('econ:registerConversionFormula', (_event, input: unknown, token?: string) => {
+    const parsed = parseIpcInput(ConversionFormulaSchema, input); if (!parsed.ok) return parsed.result;
+    const authErr = requireEconToken(token); if (authErr) return authErr;
+    try { return ipcOk(economicTraceabilityService.registerFormula({ ...parsed.data, expression: parsed.data.expression!, validation_status: parsed.data.validation_status as FormulaStatus | undefined })); }
+    catch (e) { return ipcErr('CONVERSION_FORMULA_REGISTER_FAILED', (e as Error).message); }
+  });
+
+  ipcMain.handle('econ:evaluateConversionFormula', (_event, input: unknown) => {
+    const parsed = parseIpcInput(EvaluateFormulaSchema, input); if (!parsed.ok) return parsed.result;
+    try { return ipcOk(economicTraceabilityService.evaluateFormula(parsed.data.formula_id, parsed.data.values)); }
+    catch (e) { return ipcErr('CONVERSION_FORMULA_EVALUATE_FAILED', (e as Error).message); }
+  });
+
+  /** V6.0 J4：只读反推；不写价格、不生成平行账，缺少真实且量纲有效的输入时显式返回声明。 */
+  ipcMain.handle('econ:breakEvenPurchasePrice', (_event, input: unknown) => {
+    const parsed = parseIpcInput(BreakEvenPurchasePriceSchema, input); if (!parsed.ok) return parsed.result;
+    ctx.assertEntityAccess('task', parsed.data.task_id, 'read');
+    try { return ipcOk(breakEvenPurchasePriceService.evaluate(parsed.data)); }
+    catch (e) { return ipcErr('BREAK_EVEN_CALC_FAILED', (e as Error).message); }
   });
 
   /**

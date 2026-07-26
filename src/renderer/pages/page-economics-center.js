@@ -14,7 +14,7 @@ async function ensureEconToken() {
 }
 
 // ── 页面状态 ──
-var _econTab = 'overview';     // overview / energy / carbon / whatif / substitution / books / items
+var _econTab = 'overview';     // overview / batch / energy / carbon / whatif / substitution / books / items
 var _econTaskId = null;        // 当前核算任务
 var _econActiveBookId = null;  // 当前选中的账套（价格明细面板）
 var _econWhatIfFields = [];
@@ -52,6 +52,7 @@ async function renderEconomicsCenter() {
   var _econAdvanced = !window.featureVisible || window.featureVisible('econ.advanced');
   var tabs = [
     { id: 'overview', label: t('核算总览') },
+    { id: 'batch', label: t('批次三账') },
     { id: 'energy', label: t('能耗成本') },
   ];
   if (_econAdvanced) {
@@ -82,6 +83,7 @@ async function renderEconomicsCenter() {
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' + tabBar + body + '</div></div>';
 
   if (_econTab === 'overview') await _econRenderOverview();
+  else if (_econTab === 'batch') await _econRenderBatchAccounting();
   else if (_econTab === 'energy') await _econRenderEnergy();
   else if (_econTab === 'carbon') await _econRenderCarbon();
   else if (_econTab === 'whatif') await _econRenderWhatIf();
@@ -636,7 +638,7 @@ window._econRefreshOptimStatus = async function (processCode) {
   var statusBox = panel.querySelector('[data-optim-status]');
   if (statusBox) statusBox.textContent = t('查询中…');
   var res = null;
-  try { res = await window.api.ml.reverseInferStatus(processCode); } catch (e) { res = null; }
+  try { res = await window.api.ml.reverseInferStatus(processCode); } catch (e) { /* 查询失败时维持空状态，不阻断面板 */ res = null; }
   var status = res && res.ok ? res.data : null;
   var jobIdEl = panel.querySelector('[data-optim-job]');
   var jobId = jobIdEl ? jobIdEl.getAttribute('data-optim-job') : null;
@@ -684,6 +686,68 @@ function _econOptimPanelHtml(jobId, processCode, status) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// Tab J2 · 批次三账（最小科目：主原料、主要能耗、主产品；不替代 ERP）
+async function _econRenderBatchAccounting() {
+  var host = document.getElementById('econTabBody');
+  if (!host) return;
+  var tasks = await _econLoadTasks();
+  var picker = _econTaskPickerHtml(tasks);
+  if (!_econTaskId) { host.innerHTML = gwEmptyState({ icon: 'box', title: t('暂无可核算任务'), reason: t('请先创建并录入任务数据'), actions: [] }); return; }
+  var runsRes = null;
+  try { runsRes = await window.api.econ.listBatchRuns(_econTaskId); } catch (e) { runsRes = null; }
+  var runs = _econUnwrap(runsRes) || [];
+  var rows = runs.map(function (r) {
+    var snap = {}; try { snap = JSON.parse(r.calculation_snapshot_json || '{}'); } catch (e) { /* 历史/损坏快照仅按空声明展示，绝不阻断账别区分。 */ }
+    var missing = (snap.missing_declarations || []).length;
+    return '<tr><td><span class="gw-tag ' + (r.calculation_type === 'ACTUAL' ? 'tag-success' : (r.calculation_type === 'SCENARIO' ? 'tag-warning' : 'tag-draft')) + '">' + escapeHtml(r.calculation_type) + '</span></td>' +
+      '<td>' + escapeHtml(r.status === 'COMPLETE' ? t('最小科目齐全') : t('缺项已声明')) + '</td>' +
+      '<td class="mono-num" style="text-align:right">' + _econMoney(r.raw_cost, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.energy_cost, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.product_revenue, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.contribution_margin, 'CNY') + '</td><td>' + escapeHtml(missing ? t('{n} 项缺项', { n: missing }) : t('无')) + '</td><td class="text-xs">' + escapeHtml(r.created_at || '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="gw-table-empty">' + escapeHtml(t('尚未生成批次三账')) + '</td></tr>';
+  host.innerHTML = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">' + picker +
+    '<button class="gw-btn primary" ' + gwAction('econ.createBatchRun', 'ACTUAL') + '>' + icon('receipt', { size: 13 }) + ' ' + escapeHtml(t('生成 ACTUAL 账')) + '</button>' +
+    '<button class="gw-btn" ' + gwAction('econ.createBatchRun', 'ESTIMATED') + '>' + escapeHtml(t('生成 ESTIMATED 账')) + '</button></div>' +
+    '<div class="gw-card" style="padding:12px;margin-bottom:12px"><div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('最高采购价反推')) + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="econBreakEvenItem" class="gw-input" placeholder="raw item_code"><input id="econBreakEvenRate" class="gw-input" type="number" min="0" max="99.99" step="0.01" value="0" placeholder="%"><button class="gw-btn" ' + gwAction('econ.breakEvenPurchasePrice') + '>' + escapeHtml(t('计算最高采购价')) + '</button></div><div id="econBreakEvenResult" class="text-xs" style="margin-top:8px;color:var(--text-secondary)">' + escapeHtml(t('只使用已完成且通过量纲门的真实核算行；输入不足会列出原因，不生成伪造上限。')) + '</div></div>' +
+    '<div class="gw-card" style="padding:12px;margin-bottom:12px"><div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('SCENARIO 情景账')) + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="econScenarioField" class="gw-input" placeholder="field_code"><input id="econScenarioValue" class="gw-input" type="number" step="any" placeholder="value"><button class="gw-btn" ' + gwAction('econ.createBatchRun', 'SCENARIO') + '>' + escapeHtml(t('生成 SCENARIO 账')) + '</button></div><div class="text-xs text-gray-500" style="margin-top:6px">' + escapeHtml(t('情景账必须明确覆盖一个工艺字段；三账在库中强制标记，不能互相冒充。')) + '</div></div>' +
+    '<div class="gw-card" style="padding:12px;margin-bottom:12px">' + escapeHtml(t('口径：仅主原料成本、主要能耗、主产品收入；边际贡献=主产品收入−主原料成本−主要能耗。缺项和未纳入科目将显式声明，本页不追八项全算，也不替代 ERP/财务正式利润核算。')) + '</div>' +
+    '<div class="table-wrapper overflow-auto"><table class="gw-table w-full"><thead><tr><th>' + t('账别') + '</th><th>' + t('状态') + '</th><th>' + t('主原料') + '</th><th>' + t('主要能耗') + '</th><th>' + t('主产品收入') + '</th><th>' + t('边际贡献') + '</th><th>' + t('缺项') + '</th><th>' + t('生成时间') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+window._econCreateBatchRun = async function (type) {
+  if (!_econTaskId) return;
+  var input = { task_id: _econTaskId, calculation_type: type };
+  if (type === 'SCENARIO') {
+    var field = ((document.getElementById('econScenarioField') || {}).value || '').trim();
+    var value = parseFloat((document.getElementById('econScenarioValue') || {}).value);
+    if (!field || !isFinite(value)) { showToast(t('请填写情景字段编码和数值'), 'warning'); return; }
+    input.overrides = {}; input.overrides[field] = value;
+  }
+  var token = await ensureEconToken();
+  if (!token) return;
+  var res = await window.api.econ.createBatchRun(input, token);
+  if (!_econUnwrap(res)) { showToast(_econErrMsg(res, t('批次核算保存失败')), 'error'); return; }
+  showToast(t('批次三账已生成，缺项已随账显式声明'), 'success');
+  _econRenderBatchAccounting();
+};
+
+window._econBreakEvenPurchasePrice = async function () {
+  if (!_econTaskId) return;
+  var itemCode = ((document.getElementById('econBreakEvenItem') || {}).value || '').trim();
+  var percent = parseFloat((document.getElementById('econBreakEvenRate') || {}).value);
+  var host = document.getElementById('econBreakEvenResult');
+  if (!itemCode || !isFinite(percent) || percent < 0 || percent >= 100) { showToast(t('请填写原料条目编码和 0–99.99 的目标利润率'), 'warning'); return; }
+  var response = await window.api.econ.breakEvenPurchasePrice({ task_id: _econTaskId, raw_item_code: itemCode, target_margin_rate: percent / 100 });
+  var result = _econUnwrap(response);
+  if (!result) { showToast(_econErrMsg(response, t('最高采购价反推失败')), 'error'); return; }
+  if (!host) return;
+  if (result.state !== 'CALCULATED') {
+    var reasons = (result.declarations || []).map(function (x) { return x.reason; }).join('；');
+    host.textContent = t('输入不足：') + reasons;
+    return;
+  }
+  host.textContent = t('最高采购单价：') + _econMoney(result.max_unit_price, result.currency) + ' / ' + (result.quantity_unit || '-') +
+    (result.feasible ? '' : ' · ' + t('在当前其他成本下该目标利润率不可达（上限为负）'));
+};
+
 // Tab 0b · 能耗成本（A2 UI 消费既有 IPC）
 // ════════════════════════════════════════════════════════════════════════════
 async function _econRenderEnergy() {
@@ -2089,6 +2153,8 @@ gwRegisterActions({
   'econ.saveSnapshot': function () { _econSaveSnapshot(); },
   'econ.showQuickSetup': function (processCode) { _econShowQuickSetup(processCode); },
   'econ.launchOptimize': function (processCode) { _econLaunchOptimize(processCode); },
+  'econ.createBatchRun': function (type) { _econCreateBatchRun(type); },
+  'econ.breakEvenPurchasePrice': function () { window._econBreakEvenPurchasePrice(); },
 
   // H2 快速核算向导
   'econ.hideQuickSetupPanel': function () {

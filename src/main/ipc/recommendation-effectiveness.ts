@@ -1,0 +1,13 @@
+import { ipcMain } from 'electron';
+import { z } from 'zod';
+import { IpcContext } from '../ipc-context';
+import { capabilityManager } from '../ipc-capabilities';
+import { ipcErr, ipcOk } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
+import { recommendationEffectivenessService } from '../../services/recommendation-effectiveness-service';
+const Write=z.object({recommendation_id:z.number().int().positive(),executed_value:z.number().finite().nullable().optional(),observed_value:z.number().finite().nullable().optional(),side_effects:z.array(z.string().trim().min(1).max(500)).max(20).optional(),capabilityToken:z.string().trim().min(1)});
+export function registerRecommendationEffectivenessHandlers(ctx:IpcContext){
+ const actor=()=>ctx.actor().name; const auth=(token:string)=>{try{capabilityManager.verify(token,'recommendation.effectiveness.edit',{reusable:true});return null;}catch(e){return ipcErr('CAPABILITY_REQUIRED',(e as Error).message);}};
+ ipcMain.handle('recommendationEffectiveness:upsert',(_e,raw:unknown)=>{const p=parseIpcInput(Write,raw);if(!p.ok)return p.result;const a=auth(p.data.capabilityToken);if(a)return a;try{const {capabilityToken:_,...v}=p.data;return ipcOk(recommendationEffectivenessService.upsert(v,actor()));}catch(e){return ipcErr('EFFECTIVENESS_RECORD_FAILED',(e as Error).message);}});
+ ipcMain.handle('recommendationEffectiveness:list',(_e,raw:unknown)=>{const p=parseIpcInput(z.object({task_id:z.number().int().positive()}),raw);if(!p.ok)return p.result;try{return ipcOk(recommendationEffectivenessService.list(p.data.task_id));}catch(e){return ipcErr('EFFECTIVENESS_READ_FAILED',(e as Error).message);}});
+}

@@ -5,6 +5,7 @@ import { Recommendation } from '../shared/types';
 import { v4 as uuidv4 } from 'uuid';
 import Ajv from 'ajv';
 import { V2_RESPONSE_SCHEMA, formatAjvErrors } from './schemas/v2-response.schema';
+import { LlmOutputClassification, LlmOutputPolicy } from './llm-output-policy-service';
 
 /** AJV 实例（单例，全局共享编译缓存）*/
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -46,6 +47,10 @@ export interface V2ResponsePayload {
   diagnostic_findings: V2DiagnosticFinding[];
   // P3-2：模型自检结果（可缺失，缺失时视为 constraints_reviewed=false）
   self_check?: V2SelfCheck;
+  /** O1：模型文本的受限用途类别；缺失时由输出策略层保守推断。 */
+  output_classification?: LlmOutputClassification;
+  /** O1：只读策略审计元数据，明确不得写入事实层。 */
+  output_policy?: LlmOutputPolicy;
 }
 
 export interface V2DiagnosticFinding {
@@ -295,6 +300,8 @@ export class V2ProtocolAdapter {
       explanations: (raw.explanations as V2Explanations) || { key_factors: [], sensitivity_analysis: '', model_reasoning_summary: '' },
       diagnostic_findings: this.parseDiagnosticFindings(raw.diagnostic_findings),
       self_check: selfCheck,
+      output_classification: typeof raw.output_classification === 'string'
+        ? raw.output_classification as LlmOutputClassification : undefined,
     };
   }
 
