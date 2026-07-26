@@ -8414,4 +8414,13 @@ window.__I18N_EN = {
   '当前工艺范围没有可用于对齐的已导入 LIMS 化验记录。': 'There are no imported LIMS lab records usable for alignment in the current process scope.',
   '已有 {n} 条只读组装建议；须由 F2 以已有批次、过程窗和物料事实确认。': '{n} read-only assembly suggestions exist; F2 must confirm them using existing batch, process-window, and material facts.',
   '等待 G4 对齐建议；不会生成、猜测或假定生产批次。': 'Waiting for G4 alignment suggestions; no production batch is generated, guessed, or assumed.',
+  '生产批号': 'Production batch number',
+  '工艺': 'Process',
+  '数据质量等级': 'Data quality grade',
+  '一键创建任务': 'Create task',
+  '当前工艺范围没有已确认的生产批次；请先在 F2 完成批次确认。': 'There are no confirmed production batches in the current process scope. Confirm a batch in F2 first.',
+  'F2 已确认批次': 'F2 confirmed batches',
+  '仅显示已确认批次。创建后自动聚合最高置信度过程窗内的历史样本并写入任务上下文。': 'Only confirmed batches are shown. Creating a task aggregates historian samples in the highest-confidence process window into its context.',
+  '从生产批次创建任务失败': 'Failed to create task from production batch',
+  '已从生产批次创建任务 #{taskId}，并自动载入 {count} 个字段。': 'Created task #{taskId} from the production batch and loaded {count} fields automatically.',
 };

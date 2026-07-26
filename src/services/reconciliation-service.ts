@@ -23,6 +23,17 @@ export interface ReconciliationRunInput {
   values: Record<string, number | null | undefined>;
 }
 
+/** I2 训练前物料平衡门的可审计结论。仅 `eligible_for_a=true` 的绑定批次可保留 A 类资格。 */
+export interface BatchTrainingEligibility {
+  eligible_for_a: boolean;
+  code: 'NOT_BATCH_BOUND' | 'NOT_CONFIGURED' | 'PASSED' | 'NOT_CHECKED' | 'OVER_LIMIT';
+  batch_id: string | null;
+  process_code: string;
+  model_ids: string[];
+  blocking_run_ids: string[];
+  reason: string;
+}
+
 function now(): string { return new Date().toISOString(); }
 function matrixRank(matrix: number[][], tolerance = 1e-10): number {
   const a = matrix.map(row => row.slice()); let rank = 0;
@@ -65,6 +76,40 @@ export class ReconciliationService {
 
   get(id: string): Record<string, unknown> | undefined {
     return this.db().prepare('SELECT * FROM reconciliation_models WHERE id=?').get(id) as Record<string, unknown> | undefined;
+  }
+
+  /**
+   * I2：训练前只接受“全部已启用装置平衡均直接通过”的批次。
+   * - 未绑定生产批次的历史/R&D 任务不伪装为已检查；保留既有训练语义。
+   * - 有配置却未跑协调，或 FAILED / PASSED_AFTER_ELIMINATION，均不得作为 A 类样本。
+   * - `tolerance` 是 I1 已定的 α（χ² 显著性水平），不另造平行的允许偏差口径。
+   */
+  assessBatchTrainingEligibility(processCode: string | null | undefined, batchId: string | null | undefined): BatchTrainingEligibility {
+    const code = typeof processCode === 'string' ? processCode.trim() : '';
+    const batch = typeof batchId === 'string' ? batchId.trim() : '';
+    if (!batch) return { eligible_for_a: true, code: 'NOT_BATCH_BOUND', batch_id: null, process_code: code, model_ids: [], blocking_run_ids: [], reason: '任务未绑定生产批次，不适用装置平衡门' };
+    if (!code) return { eligible_for_a: false, code: 'NOT_CHECKED', batch_id: batch, process_code: '', model_ids: [], blocking_run_ids: [], reason: '绑定批次的任务缺少 process_code，无法执行装置平衡检查' };
+    const db = this.db();
+    const models = db.prepare("SELECT id FROM reconciliation_models WHERE process_code=? AND status='active' ORDER BY id").all(code) as Array<{ id: string }>;
+    if (models.length === 0) return { eligible_for_a: true, code: 'NOT_CONFIGURED', batch_id: batch, process_code: code, model_ids: [], blocking_run_ids: [], reason: '该装置尚无启用的平衡配置' };
+    const latestRun = db.prepare('SELECT id,status,residuals_json FROM reconciliation_runs WHERE model_id=? AND batch_id=? ORDER BY created_at DESC, id DESC LIMIT 1');
+    const blocking: string[] = [];
+    for (const model of models) {
+      const run = latestRun.get(model.id, batch) as { id: string; status: string; residuals_json: string | null } | undefined;
+      if (!run) { blocking.push(`missing:${model.id}`); continue; }
+      let eliminated = 0;
+      try {
+        const parsed = run.residuals_json ? JSON.parse(run.residuals_json) as { eliminated?: unknown } : null;
+        eliminated = Array.isArray(parsed?.eliminated) ? parsed!.eliminated.length : 0;
+      } catch { eliminated = 1; }
+      if (run.status !== 'PASSED' || eliminated > 0) blocking.push(run.id);
+    }
+    if (blocking.length > 0) {
+      const unchecked = blocking.some(id => id.startsWith('missing:'));
+      return { eligible_for_a: false, code: unchecked ? 'NOT_CHECKED' : 'OVER_LIMIT', batch_id: batch, process_code: code, model_ids: models.map(m => m.id), blocking_run_ids: blocking,
+        reason: unchecked ? '存在启用的装置平衡配置但批次尚未完成协调' : '批次物料平衡超限或依赖剔除测点后才通过，不得进入 A 级训练池' };
+    }
+    return { eligible_for_a: true, code: 'PASSED', batch_id: batch, process_code: code, model_ids: models.map(m => m.id), blocking_run_ids: [], reason: '全部启用的装置平衡配置均直接通过' };
   }
 
   save(id: string | null, input: ReconciliationModelInput, approvedBy?: string): Record<string, unknown> {

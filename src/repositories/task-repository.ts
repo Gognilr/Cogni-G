@@ -718,14 +718,14 @@ export class TaskRepository {
    * 已归档任务（task_status='archived'）自然被排除（它们由归档快照供训练，二者不重叠）。
    * 软归档（is_archived=1）任务也排除，避免回收站里的任务参与训练。
    */
-  listTrainableLiveTasks(): Array<{ id: number; task_type: string; process_code: string | null; cycle_id: number | null; cycle_phase_hours: number | null }> {
+  listTrainableLiveTasks(): Array<{ id: number; task_type: string; process_code: string | null; production_batch_id: string | null; cycle_id: number | null; cycle_phase_hours: number | null }> {
     const db = getDatabase();
     return db.prepare(
-      `SELECT id, task_type, process_code, cycle_id, cycle_phase_hours
+      `SELECT id, task_type, process_code, production_batch_id, cycle_id, cycle_phase_hours
          FROM analysis_tasks
         WHERE task_status IN ('feedback_completed','review_completed')
           AND (is_archived IS NULL OR is_archived = 0)`
-    ).all() as Array<{ id: number; task_type: string; process_code: string | null; cycle_id: number | null; cycle_phase_hours: number | null }>;
+    ).all() as Array<{ id: number; task_type: string; process_code: string | null; production_batch_id: string | null; cycle_id: number | null; cycle_phase_hours: number | null }>;
   }
 
   /**

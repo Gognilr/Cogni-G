@@ -13,12 +13,15 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { ipcOk } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
 import crypto from 'crypto';
 import { ruleEngineService } from '../../services/rule-engine-service';
 import { recommendationVerifier } from '../../services/recommendation-verifier';
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { runManifestService } from '../../services/run-manifest-service';
 import { stableContentSha256, workflowService } from '../../services/workflow-service';
+import { productionBatchTaskService } from '../../services/production-batch-task-service';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -42,6 +45,33 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
     }
     return taskRepository.createTask(params);
+  });
+
+  // V6.0 F3：仅将已由 F2 确认的生产批次装配为任务；用户归属始终取服务端会话。
+  ipcMain.handle('task:createFromProductionBatch', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      batch_id: z.string().trim().min(1).max(128),
+      task_name: z.string().trim().min(1).max(200).optional(),
+      target_summary: z.string().trim().max(4000).optional(),
+    }), raw);
+    if (!parsed.ok) return parsed.result;
+    const currentUser = (() => { try { return ctx.currentUser(); } catch { return null; } })();
+    try {
+      const result = productionBatchTaskService.create({
+        ...parsed.data,
+        creator_name: currentUser?.display_name || opName(),
+        creator_user_id: currentUser?.id ?? null,
+      });
+      auditRepository.writeAuditLog({
+        action_code: 'PRODUCTION_BATCH_TASK_CREATED', action_target_type: 'analysis_task',
+        action_target_id: result.task_id, action_target_uuid: result.production_batch_id,
+        operator_name: opName(),
+        detail_json: JSON.stringify({ production_batch_id: result.production_batch_id, process_code: result.process_code, field_count: result.field_count }),
+      });
+      return ipcOk(result);
+    } catch (error) {
+      return ipcErr('PRODUCTION_BATCH_TASK_CREATE_FAILED', (error as Error).message);
+    }
   });
 
   ipcMain.handle('task:list', (_event, params) => {

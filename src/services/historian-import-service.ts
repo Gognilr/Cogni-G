@@ -1118,8 +1118,10 @@ export class HistorianImportService {
       let anyLabel = false;
       const byProcess = new Map<string | undefined, Record<string, unknown>[]>();
       for (const w of windows) {
-        const { fields: stats } = parseWindowStats(w.stats_json); // A3s：剔除 __meta，老窗按 legacy 口径正常读
+        const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：剔除 __meta，老窗按 legacy 口径正常读
         const sample: Record<string, unknown> = { _sample_weight: 1, _source: 'historian' };
+        // B1c：将 A3s 的 PELT 分段带入训练池，供 Mondrian CQR 逐工况校准。
+        if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
         for (const [field, st] of Object.entries(stats)) {
           sample[field] = st.mean;
           sample[`${field}__std`] = st.std;
@@ -1265,8 +1267,10 @@ export class HistorianImportService {
       // 子集过滤：commit 且指定了 selected 时，仅入池入选者；未入选仍留在 paired 队列待下次。
       if (opts?.commit && (!selectedSet || selectedSet.has(s.field_code + '|' + s.sampled_at))) {
         const labelProc = fp.get(s.field_code) ?? null; // 标签字段工艺 → 样本归属
-        const { fields: stats } = parseWindowStats(w.stats_json); // A3s：同上
+        const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：同上
         const sample: Record<string, unknown> = { _sample_weight: 1, _source: 'historian_paired' };
+        // B1c：A3s PELT 工况段只作 Mondrian 校准分层元数据，不计入特征列。
+        if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
         for (const [field, st] of Object.entries(stats)) {
           // #13：仅纳入与标签同工艺（或未分类）的特征，杜绝跨工艺特征串入同一行
           const fproc = fp.get(field) ?? null;

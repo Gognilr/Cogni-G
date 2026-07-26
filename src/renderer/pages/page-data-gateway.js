@@ -205,19 +205,21 @@ async function _dgRenderPipelineTab() {
   var el = _dgContent();
   if (!el) return;
   el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取导入流水线状态…')) + '</p></div>';
-  var batches = [], unmapped = [], windows = [], quality = null;
+  var batches = [], unmapped = [], windows = [], quality = null, productionBatches = [];
   try {
     var results = await Promise.all([
       window.api.historian.listBatches(), window.api.historian.listUnmappedTags(),
       window.api.historian.listWindows(undefined, 'candidate', _dgProcess || undefined),
       window.api.dataQuality.dashboard({ processCode: _dgProcess || null }),
-      window.api.limsImport.listForAlignment({ process_code: _dgProcess || null, limit: 100 })
+      window.api.limsImport.listForAlignment({ process_code: _dgProcess || null, limit: 100 }),
+      window.api.batchLineage.list(_dgProcess || undefined)
     ]);
     batches = results[0] && results[0].ok ? (results[0].data || []) : [];
     unmapped = results[1] && results[1].ok ? (results[1].data || []) : [];
     windows = results[2] && results[2].ok ? (results[2].data || []) : [];
     quality = results[3] && results[3].ok ? results[3].data : null;
     _dgPipelineLimsCandidates = results[4] && results[4].ok ? (results[4].data || []) : [];
+    productionBatches = results[5] && results[5].ok ? (results[5].data || []) : [];
   } catch (e) { /* 单项读取失败时仍保留可操作入口 */ }
   var processed = batches.filter(function (b) { return b.status === 'processed'; }).length;
   var qualityAttention = quality && quality.anomalies ? ((quality.anomalies.critical || 0) + (quality.anomalies.major || 0)) : 0;
@@ -241,8 +243,25 @@ async function _dgRenderPipelineTab() {
       _dgPipelineStageHtml(4, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('质量门按 H1 八维规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
       _dgPipelineStageHtml(5, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测和 G4 只读对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
       _dgPipelineStageHtml(6, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须由 F2 以已有批次、过程窗和物料事实确认。', { n: alignmentSuggestions }) : t('等待 G4 对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
-    '</div>' + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml();
+    '</div>' + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml() + _dgPipelineBatchTaskCardHtml(productionBatches);
 }
+
+// F3 只消费 F2 已确认的批次事实，不展示候选或未确认批次的建任务入口。
+function _dgPipelineBatchTaskCardHtml(batches) {
+  var confirmed = (batches || []).filter(function (batch) { return batch.status === 'confirmed'; });
+  var body = confirmed.length ? '<div class="table-wrapper" style="margin-top:10px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('生产批号')) + '</th><th>' + escapeHtml(t('工艺')) + '</th><th>' + escapeHtml(t('数据质量等级')) + '</th><th></th></tr></thead><tbody>' +
+    confirmed.map(function (batch) {
+      return '<tr><td class="mono">' + escapeHtml(batch.batch_no || batch.id) + '</td><td class="mono">' + escapeHtml(batch.process_code || '-') + '</td><td class="mono">' + escapeHtml(batch.data_quality_grade || '-') + '</td><td><button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineCreateTaskFromBatch', batch.id) + '>' + escapeHtml(t('一键创建任务')) + '</button></td></tr>';
+    }).join('') + '</tbody></table></div>' : '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前工艺范围没有已确认的生产批次；请先在 F2 完成批次确认。')) + '</div>';
+  return '<div class="data-panel" style="margin-top:12px;padding:12px 14px"><div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('F2 已确认批次')) + '</div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('仅显示已确认批次。创建后自动聚合最高置信度过程窗内的历史样本并写入任务上下文。')) + '</div>' + body + '</div>';
+}
+
+window.dgPipelineCreateTaskFromBatch = async function (batchId) {
+  var r = await window.api.task.createFromProductionBatch({ batch_id: batchId });
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('从生产批次创建任务失败')), 'error'); return; }
+  showToast(t('已从生产批次创建任务 #{taskId}，并自动载入 {count} 个字段。', { taskId: r.data.task_id, count: r.data.field_count }), 'success');
+  _dgRenderPipelineTab();
+};
 
 function _dgPipelineMesErpHtml() {
   if (!_dgPipelineMesErpPreview) return '';
@@ -3084,6 +3103,7 @@ gwRegisterActions({
   'dg.pipelineRecognizeHandover': function () { window.dgPipelineRecognizeHandover(); },
   'dg.pipelinePreviewMesErp': function () { window.dgPipelinePreviewMesErp(); },
   'dg.pipelineRunAlignment': function () { window.dgPipelineRunAlignment(); },
+  'dg.pipelineCreateTaskFromBatch': function (batchId) { window.dgPipelineCreateTaskFromBatch(batchId); },
   'dg.pipelineUseLimsCandidate': function (index) { window.dgPipelineUseLimsCandidate(index); },
   'dg.switchTab': function (key) { window.dgSwitchTab(key); },
   'dg.pickFile': function () { window.dgPickFile(); },

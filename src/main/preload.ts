@@ -21,6 +21,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('api', {
   task: {
     create: (params: unknown) => ipcRenderer.invoke('task:create', params),
+    createFromProductionBatch: (input: unknown) => ipcRenderer.invoke('task:createFromProductionBatch', input),
     list: (params: unknown) => ipcRenderer.invoke('task:list', params),
     getById: (taskId: number) => ipcRenderer.invoke('task:getById', taskId),
     getByCode: (taskCode: string) => ipcRenderer.invoke('task:getByCode', taskCode),

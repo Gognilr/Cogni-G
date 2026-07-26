@@ -106,12 +106,12 @@
 | G7 | ✅ | **交接模板系统内生成**（G-06）：从 field_dictionary 动态生成 10 张模板 xlsx（以 docs/V6.0/交接模板包 v1 为基线）+ 表头签名识别零映射导入 | GPT-5 Codex（中等推理） | G1 |
 | F1 | ✅ | **v46 合包迁移**：批次最小集 4 表 + analysis_tasks 4 列 + 既有对象归宿列 + 协调 2 表 + 工厂日历表（DDL=DB 清单 §5.1–5.4/§8 + 本清单裁定） | 主力 | 无 |
 | F2 ⚠ | ✅ | **⚑ 承接 F1 转来的欠账（2026-07-25）**：`data_quality_events.batch_id` 目前是**自由文本批次标识**（H1 质量看板按它分组、含「未绑定批次」桶），F1 已明确不加 FK（强上会阻断 H1 既有写入）。本任务把批次实体化后，须改写 `data-quality-gate-service` 引用 `production_batches.id`，并在后续迁移包用 F1 同款建表重建法升级为硬 FK。｜ **batch-lineage-service + 批次组装台**：对齐建议→批次卡（原料批+工艺窗+化验+产量+置信度）→确认成批；质量等级自动评（H1） | GPT-5 Codex（中等推理） | F1、G4 |
-| F3 | ⬜ | **任务绑定批次 + 一键建任务**：PRODUCTION 强制绑批次（TC-BATCH-002）；选批次→六层上下文自动生成（TC-BATCH-003）；任务数据编辑器转"核对+例外修正"角色（自动灌入值带来源徽标/等级，人工改动强制 MANUAL+核验+审计） | 主力 | F2、B3 |
+| F3 | ✅ | **任务绑定批次 + 一键建任务**：PRODUCTION 强制绑批次（TC-BATCH-002）；选批次→六层上下文自动生成（TC-BATCH-003）；任务数据编辑器转"核对+例外修正"角色（自动灌入值带来源徽标/等级，人工改动强制 MANUAL+核验+审计） | GPT-5 Codex（中等推理） | F2、B3 |
 | F4 | ✅ | **既有批次对象归宿**（可行性报告风险 5 裁定）：`batch_lineage_events` 补 batch_id 关联新主线作事件流水；`golden_batches` 绑 production_batch_id；两者不废弃、不双写 | GPT-5 Codex（中等推理） | F1 |
 | I1 🔴⚠ | ✅ | （Fable 数学规格+验算例已交付 → [I1_数据协调数学规格.md](I1_数据协调数学规格.md)，待 ⚠ 实现，实现仍依赖 F1/E1）**数据协调四件套**（WLS 矩阵协调（Σ 从 precision_abs 构造）+ χ² 总体检验 + 测点级 Measurement Test/序贯剔除 + GUM 不确定度传播；Python 引擎（numpy，走 ml_server 新 engine））；**Fable 出数学规格并验算例** | Fable 5 数学规格 + GPT-5 Codex（中等推理）实现 | F1、E1 |
-| I2 | ⬜ | **装置平衡配置 + 训练前检查**：输入/输出/库存/损耗/允许偏差按装置配置；超限批次不得入 A 级训练池 | Sonnet | I1 |
+| I2 | ✅ | **装置平衡配置 + 训练前检查**：输入/输出/库存/损耗/允许偏差按装置配置；超限批次不得入 A 级训练池 | GPT-5 Codex（中等推理） | I1 |
 | A3s ⚠ | ✅ | **稳态检测升级**（跃迁书 §A3）：detectSteadyWindows 内换 Cao–Rhinehart R 统计量（免调参）+ PELT 工况分段（供 Wave 4 Mondrian 分组）；表结构不动、stats_json 带方法标识；随导入自动跑、候选窗进例外队列 | ⚠ | 无 |
-| D1p ⚠ | ⬜ | **Parquet + DuckDB 时序底座**（跃迁书 §D1）：导入同步落 Parquet（按 import_batch 分文件、文件名含 SHA-256）；DuckDB 只读 attach 做聚合分析；uPlot + M4 降采样时序渲染 | ⚠ | G1 |
+| D1p ⚠ | 🔄 | **Parquet + DuckDB 时序底座**（跃迁书 §D1）：导入同步落 Parquet（按 import_batch 分文件、文件名含 SHA-256）；DuckDB 只读 attach 做聚合分析；uPlot + M4 降采样时序渲染 | GPT-5 Codex（中等推理；前置能力完成，真实依赖待批准） | G1 |
 | E5a | ⬜ | **图谱·数据叠加层**（跃迁书 §E5.3）：批次叠加（节点显实测均值、按偏离黄金批次/质量等级着色）+ 物料平衡 Sankey 叠加（边宽∝流量、边色=协调残差）+ MV/CV/QV 角色徽标 | Sonnet | F2、I1、D1（Wave 1） |
 
 # Wave 3 · 确定性经济闭环（预估 8–10 人天）
@@ -134,12 +134,12 @@
 
 | # | 状态 | 任务 | 负责 | 依赖 |
 |---|------|------|------|------|
-| K1 | ⬜ | **v48 合包迁移**：资格 3 表 + production_evidence_snapshots + 配置变更集表（DDL=DB 清单 §10/§13 + G3c 设计） | 主力 | 无 |
+| K1 | ✅ | **v48 合包迁移**：资格 3 表 + production_evidence_snapshots + 配置变更集表（DDL=DB 清单 §10/§13 + G3c 设计） | GPT-5 Codex（中等推理；实际迁移 v50） | 无 |
 | K2 ⚠ | ⬜ | **model-qualification-service**：数据资格/时间外/批次外/OOD/工程精度/Shadow 六门 + **Data Readiness Gate**（真实批次/时间跨度/原料工况覆盖/标签未达预声明门槛 → 最多 validated，engineering_complete 与 evidence_complete 分开记账）；TC-MODEL-006 三场景全过 | ⚠ | K1 |
 | K3 | ⬜ | **模型门 + 晋级流水线 UI**：approved/active 且 Qualified 才进正式链；模型治理页按 E7 流水线渲染 11 关卡（红门点开见缺失证据、可一键发起验证）。**⚑ 绑定裁定（2026-07-24）**：`window.api.modelRegistry.*`（Q1 建的 `ml_model_registry`/`training_run_evidence` 后端）自 Q3 删 DOE 中心后**零渲染层消费者**——此页即其唯一归宿，K3 必须把它作为模型治理页数据源接入（模型注册表列表/active 版本/晋级发起），**不得另建 Wave 0 临时列表**（Rule 2）；接入前该后端非死代码（整个 ML 训练飞轮在写这张表），只是暂无视图 | 主力 + Sonnet UI | K2 |
 | K4 ⚠ | ⬜ | **模型卡三联 + Williams 图**（跃迁书 §B5/§B2）：Skill Score（对朴素基线）/ 区间覆盖率校准图（逐工况）/ 误差比工艺允许偏差；Williams 图（杠杆 vs 标准化残差）进模型卡与推理结果页 | ⚠ ml 端 + Sonnet 图 | K2 |
 | L1 ⚠ | ⬜ | **OOD 三级 + AD 三重奏**（跃迁书 §B2）：IN_DOMAIN/NEAR_BOUNDARY/OUT_OF_DOMAIN；SIMCA（已有）+ 杠杆 h>3p/n + kNN 距离三重判据；OUT 阻断正式建议、只出"线下 DOE/小试/专家复核"提示（无实验中心入口，TC-OOD-003） | ⚠ ml 端 | 无 |
-| B1c ⚠ | ⬜ | **⚑ 协调者裁定（2026-07-25，采纳 A3s 建议）**：跃迁书 §A3 第 2 条「PCA T²/SPE 多变量稳态监控」**不挂在 A3s 名下**（A3s 交付的「逐字段各自稳 + 共享 PELT 工况分段」已足够供数给 Mondrian 分组，T²/SPE 属增强非必要条件），**并入本项作前置增强**，实施与否由本项领取人按 CQR 分组实际需要裁定。｜ **CQR + Mondrian 分组校准**（跃迁书 §B1）：分位数模型与 conformal 合并为 CQR；按 A3s 工况分组各自保证覆盖率 | ⚠ ml 端 | A3s |
+| B1c ⚠ | ✅ | **⚑ 协调者裁定（2026-07-25，采纳 A3s 建议）**：跃迁书 §A3 第 2 条「PCA T²/SPE 多变量稳态监控」**不挂在 A3s 名下**（A3s 交付的「逐字段各自稳 + 共享 PELT 工况分段」已足够供数给 Mondrian 分组，T²/SPE 属增强非必要条件），**并入本项作前置增强**，实施与否由本项领取人按 CQR 分组实际需要裁定。｜ **CQR + Mondrian 分组校准**（跃迁书 §B1）：分位数模型与 conformal 合并为 CQR；按 A3s 工况分组各自保证覆盖率 | GPT-5 Codex（中等推理） | A3s |
 | O1b ⚠ | ⬜ | **外发路径带来源 + 脱敏白名单评审**（2026-07-25 老板裁定新立，B3 遗留）：B3 只给 `buildSixLayerPack` 挂了 provenance 旁路块，**真正外发给 LLM 的 `TaskContextBuilder.build(taskDetail)` 未接线**——因 `provenance.source_tag/source_system` 含真实位号与 LIMS 系统名，属新泄漏面。本项须：先过脱敏管线字段分级白名单评审（哪些来源字段可出境、以何粒度），再决定 build() 输出携带来源的形态（建议只带等级/性质/核验三维 + 脱敏后来源类别，禁带位号与系统名）；与 O1「自造数值检测」共用外发契约测试段 | ⚠ + 🔴 白名单评审 | B3、O1 |
 | O1 | ⬜ | **LLM 权限收紧**：输出四分类（EXPLANATION/HYPOTHESIS/SUMMARY/REPORT）+ 自造数值检测标记（启发式+不入事实层，脱敏 restore 白名单为底座）+ AI Hypothesis 强制标记 + 未配置/断网/超时不阻断核心闭环复验（TC-LLM-004） | 主力 | 无 |
 | N1 🔴 | ⬜ | **production-evidence-gate-service**：数据等级/模型资格/OOD/规则/安全边界/MV/经济状态七项联判 → Qualified/Conditional/Experimental/Blocked 四态；Blocked 不出建议不可提审批、原因清单化；快照入 production_evidence_snapshots。**Fable 出联判规格**，实现交主力 | 🔴 规格 + 主力实现 | K2、L1、J2、H1、D1（角色） |
@@ -259,3 +259,6 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 - 2026-07-26 ｜ F4（既有批次对象归宿）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 谱系事件自动继承任务的 `production_batch_id`；显式冲突/不存在批次阻断且 canonical hash 纳入 batch_id。黄金批次钉定时记录既有生产批次锚点，历史任务保持 NULL、不补造批次。`test/v60-f4-batch-anchor.js` 与 `npm run verify` 通过（**1177/0/29**）。
 - 2026-07-26 ｜ G2（LIMS 生产可达性补齐）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 新增本地 `limsImport` 选择/预览/导入/对齐候选入口，严格复用 LIMS 语义适配器；真实文件 SHA、逐值血缘和样品/采样/检测/审核/方法信息完整保留，未映射、必检不全与同字段同采样时刻冲突均阻断。新增 IPC 经统一 DTO 与 capability 门，`test/v60-g2-lims-production.js`、IPC 合同及 `npm run verify` 通过（**1177/0/29**）。
 - 2026-07-26 ｜ G5p（导入流水线 UI）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 数据接入页默认呈现“文件→识别→映射→质量检查→稳态/对齐→批次就绪”与统一例外队列，专家工具按需展开；交接模板与 MES/ERP 保持真实只读语义。LIMS 文件走预览、人工映射、重预览、具名来源声明与 `historian.import` 授权后才导入，五项完整性/无效/冲突均显式阻断；导入后的逐值血缘候选可回填 G4 对齐，F2 仍负责确认成批。同步修复 `__meta` 摘要泄漏与烟测专家工具状态幂等。`npm run verify` 通过（**1177/0/29**），本流水线子阶段 `npm run test:ui` 0 失败（仅环境性 init-admin 警告）。
+- 2026-07-26 ｜ F3（任务绑定批次与一键建任务）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ PRODUCTION 全创建入口强制绑定已确认批次；从批次卡一键创建任务时按最高置信度过程窗聚合本地历史样本写入既有六层值表，并登记血缘消费、批次质量等级和审计。已补受登录态保护、DTO 校验的 IPC/preload 与数据接入页真实入口；空过程窗、未确认/不存在批次均 fail-closed。专项测试覆盖 TC-BATCH-002/003 与 UI/IPC 静态契约，`npm run verify` 通过（**1177/0/29**）；UI 冒烟已在同阶段 G5p 收口执行，未重复运行。
+- 2026-07-26 ｜ I2（装置平衡训练门）｜ GPT-5 Codex（中等推理）实现与独立复核 ｜ 在协调服务增加批次训练资格判定：按装置 active 模型读取批次最新协调运行，只有直接 PASSED 且无剔除项才保留 A 级；FAILED、未检查、剔除后通过均降为 B（权重 0.5），不篡改专家反馈事实；未绑批次保持既有语义，未配置显式声明。专项回归覆盖未检查/失败/剔除后通过/直接通过/未配置，`npm run verify` 通过（**1177/0/29**）；按阶段策略未重复运行 UI 冒烟。
+- 2026-07-26 ｜ D1p（Parquet/DuckDB 时序底座）｜ GPT-5 Codex（中等推理）前置能力实现与独立核验 ｜ 已完成 M4 min/max/first/last 降采样、SHA 命名列存工件/只读策略契约与专项测试（3/3），`npm run verify` 通过。经 Node、Python 与 ML venv 实测均无 DuckDB、Parquet/Arrow、uPlot 依赖，故真实 Parquet 副本与 DuckDB attach 不伪称完成，状态保持 🔄；需先批准并锁定可被 Electron 打包的依赖，实施证据与唯一接线路径见 `D1p_Parquet_DuckDB_实施证据与落地边界.md`。

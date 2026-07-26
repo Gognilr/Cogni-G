@@ -12,6 +12,7 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
     _search_xgb_hyperparams, _extract_feature_row)
 from engines.ood import _mspc_fit, _mspc_score
 from engines.drift import detect_error_drift
+from engines.conformal import build_mondrian_calibration, select_margin
 
 # ─────────────────────────────────────────────
 # 训练引擎
@@ -108,6 +109,8 @@ class TrainingEngine:
         # V5.5 M2：区间校准与覆盖率评估元数据。校准样本与评估样本必须互斥，
         # 不满足最低样本量时明确 unavailable，而不是用训练内残差伪装为已校准。
         self._interval_calibration = {}
+        # B1c：仅当 OOF 分位数预测存在时才填充；旧模型保持空字典并走既有兼容路径。
+        self._cqr_calibration = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
         self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
@@ -613,16 +616,29 @@ class TrainingEngine:
                         q90 = round(_residual + 1.645 * _gp_std_val + _baseline_val, 4)
                     except Exception:
                         pass  # 保留 q10/q90=None，由 conformal 兜底
-                # Conformal prediction 区间（margin 基于完整预测误差校准，pred 已含基线）
-                cal = self._calibration_residuals.get(target, [])
-                if cal:
-                    n_cal = len(cal)
-                    idx = min(int(__import__('math').ceil((n_cal + 1) * 0.9)), n_cal) - 1
-                    margin = cal[idx]
-                    conf_lo = round(pred - margin, 4)
-                    conf_hi = round(pred + margin, 4)
+                # B1c：优先使用 CQR。工况只能由 A3s 已标出的 regime_index 提供；
+                # 未提供或该组样本不足时，显式降为 global，不把它描述成分组覆盖保证。
+                cqr = self._cqr_calibration.get(target)
+                if cqr and q10 is not None and q90 is not None:
+                    _regime = context.get('regime_index')
+                    margin, cqr_source = select_margin(cqr, _regime)
+                    if margin is not None:
+                        conf_lo = round(min(q10, q90) - margin, 4)
+                        conf_hi = round(max(q10, q90) + margin, 4)
+                    else:
+                        conf_lo = conf_hi = None
                 else:
-                    conf_lo = conf_hi = None
+                    cqr_source = None
+                    # 旧模型/非分位数模型的向后兼容路径。
+                    cal = self._calibration_residuals.get(target, [])
+                    if cal:
+                        n_cal = len(cal)
+                        idx = min(int(__import__('math').ceil((n_cal + 1) * 0.9)), n_cal) - 1
+                        margin = cal[idx]
+                        conf_lo = round(pred - margin, 4)
+                        conf_hi = round(pred + margin, 4)
+                    else:
+                        conf_lo = conf_hi = None
                 results[target] = {
                     'value':   round(pred, 4),
                     'q10':     round(q10, 4) if q10 is not None else None,
@@ -633,6 +649,7 @@ class TrainingEngine:
                     # 表示当前不应展示 Conformal 区间。
                     'conf_method': self._conformal_method.get(target),
                     'interval_calibration': self._interval_calibration.get(target),
+                    'cqr_source': cqr_source,
                     # P6-5：灰箱分解（无基线时 null）
                     'baseline_value':      round(_baseline_val, 4) if _bl else None,
                     'residual_correction': round(_residual, 4) if _bl else None,
@@ -1065,6 +1082,7 @@ class TrainingEngine:
             calibration_residuals = {}
             conformal_method = {}    # target -> isolated_oof | unavailable
             interval_calibration = {}  # target -> M2 覆盖率与样本隔离证据
+            cqr_calibration = {}
             error_drift = {}         # W3-6：target -> ADWIN 误差漂移结论（OOF 残差按行序）
             metrics = {}
             gp_feature_importances = {}  # P6-7：GPR permutation importance，{target: {importances_mean, feature_cols}}
@@ -1104,6 +1122,9 @@ class TrainingEngine:
                 # Conformal 校准（有效覆盖保证）与 ADWIN 误差漂移检测使用
                 _oof_this = np.full(n_valid, np.nan, dtype=np.float32)
                 _oof_fold_ids = np.full(n_valid, -1, dtype=np.int32)
+                # B1c：不能用全量分位数模型给本行校准（会泄漏）；只接受折外 q10/q90。
+                _oof_q10 = np.full(n_valid, np.nan, dtype=np.float32)
+                _oof_q90 = np.full(n_valid, np.nan, dtype=np.float32)
                 if chained_targets_enabled:
                     _chain_cols_used = list(_chain_done)   # 前序已训练目标
                     if _chain_cols_used:
@@ -1190,6 +1211,23 @@ class TrainingEngine:
                                            evals=[(_dtr, 'tr'), (_dvl, 'vl')],
                                            early_stopping_rounds=20, verbose_eval=False)
                             _p = _b.predict(_dvl)
+                            # B1c：CQR 所需的折外分位数预测。只在 XGBoost 路径可用；
+                            # 其他模型继续使用既有绝对残差 conformal，绝不伪称 CQR。
+                            try:
+                                _q_lo = xgb.train({**_xgb_params_for(target),
+                                                    'objective': 'reg:quantileerror',
+                                                    'quantile_alpha': 0.1,
+                                                    'eval_metric': 'quantile'},
+                                                 _dtr, num_boost_round=200, verbose_eval=False).predict(_dvl)
+                                _q_hi = xgb.train({**_xgb_params_for(target),
+                                                    'objective': 'reg:quantileerror',
+                                                    'quantile_alpha': 0.9,
+                                                    'eval_metric': 'quantile'},
+                                                 _dtr, num_boost_round=200, verbose_eval=False).predict(_dvl)
+                                _oof_q10[vl_idx] = _q_lo + _base_t[vl_idx]
+                                _oof_q90[vl_idx] = _q_hi + _base_t[vl_idx]
+                            except Exception as _qerr:
+                                print(f'[ML] B1c OOF 分位数训练失败（{target}，回退既有 conformal）：{_qerr}')
                         elif _model_type == 'random_forest':
                             _b = RandomForestRegressor(n_estimators=100, max_depth=8, random_state=42, n_jobs=-1)
                             _b.fit(X_t[tr_idx], y_t[tr_idx])
@@ -1381,20 +1419,53 @@ class TrainingEngine:
                 }
                 if (_calibration_n >= _min_calibration_n and
                         _evaluation_n >= _min_evaluation_n):
-                    _cal_residuals = sorted(float(abs(a - b)) for a, b in zip(
-                        _y_eval_t[_calibration_mask], _oof_this[_calibration_mask]))
-                    _margin_idx = min(int(math.ceil((_calibration_n + 1) * _nominal)), _calibration_n) - 1
-                    _margin = float(_cal_residuals[_margin_idx])
-                    _eval_residuals = np.abs(_y_eval_t[_evaluation_mask] - _oof_this[_evaluation_mask])
-                    _empirical = float(np.mean(_eval_residuals <= _margin))
-                    calibration_residuals[target] = _cal_residuals
-                    conformal_method[target] = 'isolated_oof'
-                    interval_calibration[target] = {
-                        **_base_interval,
-                        'empirical_coverage': round(_empirical, 4),
-                        'calibrated': True,
-                        'status': 'available',
-                    }
+                    _cqr_cal_mask = _calibration_mask & np.isfinite(_oof_q10) & np.isfinite(_oof_q90)
+                    _cqr_eval_mask = _evaluation_mask & np.isfinite(_oof_q10) & np.isfinite(_oof_q90)
+                    if (_model_type == 'xgboost' and int(_cqr_cal_mask.sum()) >= _min_calibration_n
+                            and int(_cqr_eval_mask.sum()) >= _min_evaluation_n):
+                        # A3s 的窗级 regime_index 随训练样本进入数据池；缺失时仅声明全局保证。
+                        _regime_values = (df['regime_index'].values[valid_mask]
+                                          if 'regime_index' in df.columns else np.array([None] * n_valid, dtype=object))
+                        _cal = build_mondrian_calibration(
+                            _y_eval_t[_cqr_cal_mask], _oof_q10[_cqr_cal_mask], _oof_q90[_cqr_cal_mask],
+                            _regime_values[_cqr_cal_mask], coverage=_nominal,
+                            min_group_n=_min_calibration_n,
+                        )
+                        _covers = []
+                        for _y, _lo, _hi, _group in zip(
+                                _y_eval_t[_cqr_eval_mask], _oof_q10[_cqr_eval_mask],
+                                _oof_q90[_cqr_eval_mask], _regime_values[_cqr_eval_mask]):
+                            _margin, _source = select_margin(_cal, _group)
+                            if _margin is not None:
+                                _low, _high = min(float(_lo), float(_hi)) - _margin, max(float(_lo), float(_hi)) + _margin
+                                _covers.append(_low <= float(_y) <= _high)
+                        _empirical = float(np.mean(_covers)) if _covers else None
+                        _cal['empirical_coverage'] = round(_empirical, 4) if _empirical is not None else None
+                        _cal['calibration_n'] = int(_cqr_cal_mask.sum())
+                        _cal['evaluation_n'] = int(_cqr_eval_mask.sum())
+                        _cal['split_mode'] = validation_mode
+                        _cal['calibration_fold'] = _calibration_fold
+                        _cal['calibrated'] = _cal.get('global_margin') is not None
+                        _cal['status'] = 'available' if _cal['calibrated'] else 'unavailable'
+                        cqr_calibration[target] = _cal
+                        calibration_residuals[target] = []
+                        conformal_method[target] = 'cqr_mondrian_oof'
+                        interval_calibration[target] = _cal
+                    else:
+                        _cal_residuals = sorted(float(abs(a - b)) for a, b in zip(
+                            _y_eval_t[_calibration_mask], _oof_this[_calibration_mask]))
+                        _margin_idx = min(int(math.ceil((_calibration_n + 1) * _nominal)), _calibration_n) - 1
+                        _margin = float(_cal_residuals[_margin_idx])
+                        _eval_residuals = np.abs(_y_eval_t[_evaluation_mask] - _oof_this[_evaluation_mask])
+                        _empirical = float(np.mean(_eval_residuals <= _margin))
+                        calibration_residuals[target] = _cal_residuals
+                        conformal_method[target] = 'isolated_oof'
+                        interval_calibration[target] = {
+                            **_base_interval,
+                            'empirical_coverage': round(_empirical, 4),
+                            'calibrated': True,
+                            'status': 'available',
+                        }
                     # 误差漂移沿实际验证时间/行序检测；与区间评估集合分离，不能反过来
                     # 改变当前校准阈值。
                     try:
@@ -1514,6 +1585,7 @@ class TrainingEngine:
                 'calibration_residuals': calibration_residuals,
                 'conformal_method': conformal_method,
                 'interval_calibration': interval_calibration,  # V5.5 M2
+                'cqr_calibration': cqr_calibration,            # B1c：含 A3s regime_index 分组的 OOF CQR 证据
                 'error_drift': error_drift,             # W3-6
                 'model_type': _model_type,
                 # ADV-4: 簇信息（可选，无分群时 null）
@@ -1567,6 +1639,7 @@ class TrainingEngine:
                 self._calibration_residuals = calibration_residuals
                 self._conformal_method = conformal_method
                 self._interval_calibration = interval_calibration
+                self._cqr_calibration = cqr_calibration
                 self._error_drift = error_drift             # W3-6
                 self._model_type = _model_type
                 if ood_detector is not None:
@@ -2080,6 +2153,7 @@ class TrainingEngine:
                 self._calibration_residuals = meta.get('calibration_residuals', {})
                 self._conformal_method = meta.get('conformal_method', {})   # W3-6
                 self._interval_calibration = meta.get('interval_calibration', {})
+                self._cqr_calibration = meta.get('cqr_calibration', {})
                 self._error_drift = meta.get('error_drift', {})             # W3-6
                 # Load quantile models
                 q10_models = {}

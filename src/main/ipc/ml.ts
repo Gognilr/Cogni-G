@@ -21,6 +21,7 @@ import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
 import { buildTrustScoreCalibrationReport } from '../../services/trust-score-calibration-service';
+import { reconciliationService } from '../../services/reconciliation-service';
 import { buildMonotonicMap, registerMlTrainingHandlers } from './ml-training';
 
 type ExperimentPlanInput = {
@@ -427,6 +428,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
     const DEFAULT_PC = 'needle_coke';
     type BuiltSample = { sample: Record<string, unknown>; pc: string; featKeys: string[]; labelKeys: string[] };
     const built: BuiltSample[] = [];
+    let balanceDowngradedCount = 0;
 
     // 方案 A 解耦：归档路径与"活跃已完成任务"路径共用同一样本装配器，
     // 保证 features/labels/dq/周期相位/权重 特征契约逐字一致（杜绝两路径漂移）。
@@ -442,17 +444,31 @@ export function registerMlHandlers(ctx: IpcContext): void {
       if (Object.keys(features).length === 0 || Object.keys(labels).length === 0) return null;
       // P2-T9: 读取该任务的样本权重（由 completeReview 写入 execution_feedbacks；未复盘默认 1.0）
       let sampleWeight = 1.0;
+      let sampleClass: 'A' | 'B' | 'C' | null = null;
       try {
         const feedbacks = recommendationRepository.getExecutionFeedbacksByTask(taskId);
         const fb = feedbacks.length > 0 ? (feedbacks[0] as unknown as Record<string, unknown>) : null;
         if (fb && typeof fb['sample_weight'] === 'number') sampleWeight = fb['sample_weight'] as number;
+        if (fb && (fb['sample_class'] === 'A' || fb['sample_class'] === 'B' || fb['sample_class'] === 'C')) sampleClass = fb['sample_class'];
       } catch { /* 权重读取失败退化为 1.0 */ }
+      // V6.0 I2：A 类反馈还必须通过其绑定批次的所有启用装置平衡配置。
+      // 不改写专家反馈事实，而是在训练池入口将不合格 A 样本降为 B 权重，确保其绝不以 A 级入池。
+      if (sampleClass === 'A') {
+        const task = taskRepository.getTaskById(taskId);
+        const balance = reconciliationService.assessBatchTrainingEligibility(processCode, task?.production_batch_id);
+        if (!balance.eligible_for_a) {
+          sampleClass = 'B';
+          sampleWeight = 0.5;
+          balanceDowngradedCount++;
+        }
+      }
       const sample: Record<string, unknown> = {
         ...features,
         ...labels,
         _task_id: taskId,
         _task_type: taskType,
         _sample_weight: sampleWeight,
+        _sample_class: sampleClass,
       };
       const featKeys = [...Object.keys(features)];
       const labelKeys = [...Object.keys(labels)];
@@ -542,6 +558,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
     if (manualExcludeCount > 0 || dedupeCount > 0) {
       log.info(`[P6-10] 哨兵: 手动排除 ${manualExcludeCount} 条，去重 ${dedupeCount} 条近重复，剩余 ${dedupedBuilt.length} 条用于训练`);
     }
+    if (balanceDowngradedCount > 0) log.warn(`[I2] ${balanceDowngradedCount} 条 A 类样本因装置平衡未达要求降为 B 类训练权重`);
 
     if (dedupedBuilt.length === 0) {
       return { ok: false, error: '未找到含特征的训练数据。请确认已有"反馈完成/复盘完成/已归档"的任务且包含工艺参数与产品质量数据' };

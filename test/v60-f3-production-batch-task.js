@@ -42,6 +42,14 @@ app.whenReady().then(() => {
     const metric = db.prepare('SELECT actual_value,current_value,average_value,data_source,sampled_at FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(created.task_id, 'f3_temp');
     assert.deepStrictEqual(metric, { actual_value: 102, current_value: 102, average_value: 102, data_source: 'historian', sampled_at: '2026-07-20T00:00:00.000Z' }, 'TC-BATCH-003: 不重复手填，过程窗样本自动聚合入任务上下文并附来源');
     assert.throws(() => productionBatchTaskService.create({ batch_id: 'missing', creator_name: 'F3' }), /不存在/);
+    const taskIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'task.ts'), 'utf8');
+    const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
+    const gateway = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-data-gateway.js'), 'utf8');
+    assert.match(taskIpc, /task:createFromProductionBatch/, 'F3 IPC must be registered');
+    assert.match(taskIpc, /parseIpcInput\(z\.object/, 'F3 IPC must validate its DTO');
+    assert.match(preload, /createFromProductionBatch:\s*\(input/, 'F3 IPC must be exposed through preload');
+    assert.match(gateway, /pipelineCreateTaskFromBatch/, 'F2 confirmed batch card must expose the task action');
+    assert.match(gateway, /window\.api\.task\.createFromProductionBatch/, 'F2 batch card must call the F3 IPC');
     console.log('V6.0 F3 production batch task regression passed');
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}
