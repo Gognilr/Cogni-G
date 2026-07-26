@@ -669,6 +669,12 @@ contextBridge.exposeInMainWorld('api', {
     listLatest: (modelIds: number[]) => ipcRenderer.invoke('modelQualification:listLatest', { modelIds }),
     assess: (input: unknown) => ipcRenderer.invoke('modelQualification:assess', input),
   },
+  productionEvidence: {
+    assess: (dims: unknown) => ipcRenderer.invoke('productionEvidence:assess', { dims }),
+    snapshot: (input: unknown) => ipcRenderer.invoke('productionEvidence:snapshot', input),
+    get: (id: string) => ipcRenderer.invoke('productionEvidence:get', { id }),
+    listByTask: (task_id: number, limit?: number) => ipcRenderer.invoke('productionEvidence:listByTask', { task_id, limit }),
+  },
   predictionObservation: {
     recordPrediction: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordPrediction', input),
     recordActual: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordActual', input),
