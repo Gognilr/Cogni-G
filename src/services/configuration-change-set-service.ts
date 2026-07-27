@@ -30,8 +30,9 @@ const NON_TERMINAL: ReadonlyArray<ChangeSetStatus> = ['DRAFT', 'PENDING_REVIEW',
 export interface ChangeSetHead {
   id: string; title: string; status: ChangeSetStatus; requires_four_eyes: number;
   impact_preview_json: string | null; configuration_version: number | null;
-  requested_by: string; reviewed_by: string | null; reviewed_at: string | null;
-  applied_by: string | null; applied_at: string | null; review_note: string | null;
+  requested_by: string; requested_by_user_id: number | null;
+  reviewed_by: string | null; reviewed_by_user_id: number | null; reviewed_at: string | null;
+  applied_by: string | null; applied_by_user_id: number | null; applied_at: string | null; review_note: string | null;
   created_at: string; updated_at: string;
 }
 export interface ChangeSetItem {
@@ -57,6 +58,27 @@ export interface ImpactPreview {
   }>;
 }
 
+export interface ChangeSetActor {
+  userId: number;
+  name: string;
+  role: 'admin' | 'operator';
+}
+type ActorInput = ChangeSetActor | string;
+type NormalizedActor = { userId: number | null; name: string; role: 'admin' | 'operator'; trustedLegacyCall: boolean };
+
+function normalizeActor(input: ActorInput): NormalizedActor {
+  if (typeof input === 'string') {
+    return { userId: null, name: nonEmpty(input, 'actor', 128), role: 'operator', trustedLegacyCall: true };
+  }
+  if (!Number.isSafeInteger(input.userId) || input.userId <= 0) throw new Error('actor.userId 必须是正整数');
+  return {
+    userId: input.userId,
+    name: nonEmpty(input.name, 'actor.name', 128),
+    role: input.role,
+    trustedLegacyCall: false,
+  };
+}
+
 const nonEmpty = (v: unknown, label: string, max = 256): string => {
   if (typeof v !== 'string' || !v.trim() || v.trim().length > max) throw new Error(`${label}不能为空或过长`);
   return v.trim();
@@ -74,19 +96,22 @@ const bit = (v: unknown): number => (v === 1 || v === true || v === '1' ? 1 : 0)
 
 export class ConfigurationChangeSetService {
   // ── 生命周期：创建 / 明细编辑（仅 DRAFT 可写）────────────────────────────────
-  createDraft(title: unknown, actor: string): ChangeSetDetail {
+  createDraft(title: unknown, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase();
+    const actor = normalizeActor(actorInput);
     const id = randomUUID(); const now = new Date().toISOString();
-    db.prepare(`INSERT INTO configuration_change_sets (id,title,status,requires_four_eyes,requested_by,created_at,updated_at)
-      VALUES (?,?,'DRAFT',0,?,?,?)`).run(id, nonEmpty(title, '标题'), nonEmpty(actor, 'actor', 128), now, now);
-    this.audit('CONFIG_CHANGESET_CREATED', id, actor, { title });
+    db.prepare(`INSERT INTO configuration_change_sets
+      (id,title,status,requires_four_eyes,requested_by,requested_by_user_id,created_at,updated_at)
+      VALUES (?,?,'DRAFT',0,?,?,?,?)`).run(id, nonEmpty(title, '标题'), actor.name, actor.userId, now, now);
+    this.audit('CONFIG_CHANGESET_CREATED', id, actor.name, { title, requested_by_user_id: actor.userId });
     return this.getDetail(id)!;
   }
 
-  addItem(changeSetId: unknown, input: ItemInput, actor: string): ChangeSetDetail {
+  addItem(changeSetId: unknown, input: ItemInput, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (head.status !== 'DRAFT') throw new Error(`仅 DRAFT 态可编辑明细，当前 ${head.status}`);
+    this.assertDraftOwner(head, normalizeActor(actorInput));
     const domain = input.configuration_domain;
     if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
     const targetKey = nonEmpty(input.target_key, 'target_key');
@@ -101,10 +126,11 @@ export class ConfigurationChangeSetService {
     return this.getDetail(id)!;
   }
 
-  removeItem(changeSetId: unknown, itemId: unknown, _actor: string): ChangeSetDetail {
+  removeItem(changeSetId: unknown, itemId: unknown, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (head.status !== 'DRAFT') throw new Error(`仅 DRAFT 态可编辑明细，当前 ${head.status}`);
+    this.assertDraftOwner(head, normalizeActor(actorInput));
     db.prepare(`DELETE FROM configuration_change_items WHERE id=? AND change_set_id=?`).run(nonEmpty(itemId, 'itemId'), id);
     db.prepare(`UPDATE configuration_change_sets SET impact_preview_json=NULL, updated_at=? WHERE id=?`).run(new Date().toISOString(), id);
     return this.getDetail(id)!;
@@ -126,9 +152,10 @@ export class ConfigurationChangeSetService {
     return this.itemsOf(db, id);
   }
 
-  previewImpact(changeSetId: unknown): ImpactPreview {
+  previewImpact(changeSetId: unknown, actorInput?: ActorInput): ImpactPreview {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
+    if (actorInput !== undefined && head.status === 'DRAFT') this.assertDraftOwner(head, normalizeActor(actorInput));
     const items = head.status === 'DRAFT' ? this.computeDiff(id) : this.itemsOf(db, id);
     let flipped = 0; let securitySensitive = false;
     const byItem: ImpactPreview['by_item'] = [];
@@ -153,10 +180,12 @@ export class ConfigurationChangeSetService {
   }
 
   // ── 流转：提交 / 复核 / 生效 / 撤回 ─────────────────────────────────────────
-  submitForReview(changeSetId: unknown, actor: string): ChangeSetDetail {
+  submitForReview(changeSetId: unknown, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (head.status !== 'DRAFT') throw new Error(`仅 DRAFT 态可提交复核，当前 ${head.status}`);
+    const actor = normalizeActor(actorInput);
+    this.assertDraftOwner(head, actor);
     const items = this.itemsOf(db, id);
     if (items.length === 0) throw new Error('空明细不可提交复核');
     if (!head.impact_preview_json) throw new Error('提交前必须先计算影响面预览（previewImpact）');
@@ -166,54 +195,57 @@ export class ConfigurationChangeSetService {
     const fourEyes = items.some(it => FOUR_EYES_DOMAINS.has(it.configuration_domain)) ? 1 : 0;
     db.prepare(`UPDATE configuration_change_sets SET status='PENDING_REVIEW', requires_four_eyes=?, updated_at=? WHERE id=?`)
       .run(fourEyes, new Date().toISOString(), id);
-    this.audit('CONFIG_CHANGESET_SUBMITTED', id, actor, { items: items.length, requires_four_eyes: fourEyes });
+    this.audit('CONFIG_CHANGESET_SUBMITTED', id, actor.name, { items: items.length, requires_four_eyes: fourEyes });
     return this.getDetail(id)!;
   }
 
-  approve(changeSetId: unknown, actor: string, note?: unknown): ChangeSetDetail {
+  approve(changeSetId: unknown, actorInput: ActorInput, note?: unknown): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (head.status !== 'PENDING_REVIEW') throw new Error(`仅 PENDING_REVIEW 态可批准，当前 ${head.status}`);
-    const reviewer = nonEmpty(actor, 'actor', 128);
-    if (head.requires_four_eyes === 1 && reviewer === head.requested_by) {
+    const actor = normalizeActor(actorInput);
+    if (head.requires_four_eyes === 1 && this.isRequester(head, actor)) {
       throw new Error('双人复核：批准人不得与发起人相同（发起≠批准）');
     }
     const now = new Date().toISOString();
-    db.prepare(`UPDATE configuration_change_sets SET status='APPROVED', reviewed_by=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
-      .run(reviewer, now, note == null ? null : String(note).slice(0, 512), now, id);
-    this.audit('CONFIG_CHANGESET_APPROVED', id, actor, { requires_four_eyes: head.requires_four_eyes });
+    db.prepare(`UPDATE configuration_change_sets
+      SET status='APPROVED', reviewed_by=?, reviewed_by_user_id=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
+      .run(actor.name, actor.userId, now, note == null ? null : String(note).slice(0, 512), now, id);
+    this.audit('CONFIG_CHANGESET_APPROVED', id, actor.name, { requires_four_eyes: head.requires_four_eyes });
     return this.getDetail(id)!;
   }
 
-  reject(changeSetId: unknown, actor: string, note?: unknown): ChangeSetDetail {
+  reject(changeSetId: unknown, actorInput: ActorInput, note?: unknown): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (head.status !== 'PENDING_REVIEW' && head.status !== 'APPROVED') throw new Error(`仅 PENDING_REVIEW/APPROVED 态可否决，当前 ${head.status}`);
+    const actor = normalizeActor(actorInput);
+    if (actor.role !== 'admin' && this.isRequester(head, actor)) throw new Error('发起人不可否决自己的变更集，请使用撤回');
     const now = new Date().toISOString();
-    db.prepare(`UPDATE configuration_change_sets SET status='REJECTED', reviewed_by=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
-      .run(nonEmpty(actor, 'actor', 128), now, note == null ? null : String(note).slice(0, 512), now, id);
-    this.audit('CONFIG_CHANGESET_REJECTED', id, actor, {});
+    db.prepare(`UPDATE configuration_change_sets
+      SET status='REJECTED', reviewed_by=?, reviewed_by_user_id=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
+      .run(actor.name, actor.userId, now, note == null ? null : String(note).slice(0, 512), now, id);
+    this.audit('CONFIG_CHANGESET_REJECTED', id, actor.name, {});
     return this.getDetail(id)!;
   }
 
-  cancel(changeSetId: unknown, actor: string): ChangeSetDetail {
+  cancel(changeSetId: unknown, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (!NON_TERMINAL.includes(head.status)) throw new Error(`终态变更集不可撤回，当前 ${head.status}`);
-    if (head.status !== 'DRAFT' && nonEmpty(actor, 'actor', 128) !== head.requested_by) {
-      throw new Error('仅发起人可撤回已提交的变更集');
-    }
+    const actor = normalizeActor(actorInput);
+    this.assertDraftOwner(head, actor);
     db.prepare(`UPDATE configuration_change_sets SET status='CANCELLED', updated_at=? WHERE id=?`).run(new Date().toISOString(), id);
-    this.audit('CONFIG_CHANGESET_CANCELLED', id, actor, {});
+    this.audit('CONFIG_CHANGESET_CANCELLED', id, actor.name, {});
     return this.getDetail(id)!;
   }
 
   /** APPROVED → APPLIED：单事务原子写回真相表 + 基线漂移再校验 + 分配全局配置版本号。 */
-  apply(changeSetId: unknown, actor: string): ChangeSetDetail {
+  apply(changeSetId: unknown, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
     if (head.status !== 'APPROVED') throw new Error(`仅 APPROVED 态可生效，当前 ${head.status}`);
-    const applier = nonEmpty(actor, 'actor', 128);
+    const actor = normalizeActor(actorInput);
     const items = this.itemsOf(db, id);
     if (items.length === 0) throw new Error('空明细不可生效');
     const now = new Date().toISOString();
@@ -229,23 +261,26 @@ export class ConfigurationChangeSetService {
         }
         this.writeTruth(db, it.configuration_domain, it.target_key, after);
       }
-      db.prepare(`UPDATE configuration_change_sets SET status='APPLIED', configuration_version=?, applied_by=?, applied_at=?, updated_at=? WHERE id=?`)
-        .run(version, applier, now, now, id);
+      db.prepare(`UPDATE configuration_change_sets
+        SET status='APPLIED', configuration_version=?, applied_by=?, applied_by_user_id=?, applied_at=?, updated_at=? WHERE id=?`)
+        .run(version, actor.name, actor.userId, now, now, id);
       return version;
     });
     const version = tx();
-    this.audit('CONFIG_CHANGESET_APPLIED', id, actor, { configuration_version: version, items: items.length });
+    this.audit('CONFIG_CHANGESET_APPLIED', id, actor.name, { configuration_version: version, items: items.length });
     return this.getDetail(id)!;
   }
 
-  cloneAsDraft(changeSetId: unknown, actor: string): ChangeSetDetail {
+  cloneAsDraft(changeSetId: unknown, actorInput: ActorInput): ChangeSetDetail {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = this.mustHead(db, id);
+    const actor = normalizeActor(actorInput);
+    this.assertReadable(head, actor);
     const items = this.itemsOf(db, id);
-    const detail = this.createDraft(`${head.title}（副本）`, actor);
+    const detail = this.createDraft(`${head.title}（副本）`, actorInput);
     for (const it of items) {
       const after = JSON.parse(it.after_json);
-      this.addItem(detail.id, { configuration_domain: it.configuration_domain, target_key: it.target_key, after: after && after.__deleted__ ? null : after }, actor);
+      this.addItem(detail.id, { configuration_domain: it.configuration_domain, target_key: it.target_key, after: after && after.__deleted__ ? null : after }, actorInput);
     }
     return this.getDetail(detail.id)!;
   }
@@ -281,19 +316,31 @@ export class ConfigurationChangeSetService {
   }
 
   // ── 查询 ─────────────────────────────────────────────────────────────────────
-  listChangeSets(status?: unknown): ChangeSetHead[] {
+  listChangeSets(status?: unknown, actorInput?: ActorInput): ChangeSetHead[] {
     const db = getDatabase();
+    const actor = actorInput === undefined ? null : normalizeActor(actorInput);
+    const accessSql = actor && actor.role !== 'admin'
+      ? ` AND (status <> 'DRAFT' OR requested_by_user_id = @userId)`
+      : '';
     if (status != null) {
       const s = nonEmpty(status, 'status');
-      return db.prepare(`SELECT * FROM configuration_change_sets WHERE status=? ORDER BY updated_at DESC`).all(s) as ChangeSetHead[];
+      return db.prepare(`SELECT * FROM configuration_change_sets
+        WHERE status=@status${accessSql} ORDER BY updated_at DESC`).all({
+        status: s, ...(actor && actor.role !== 'admin' ? { userId: actor.userId } : {}),
+      }) as ChangeSetHead[];
+    }
+    if (actor && actor.role !== 'admin') {
+      return db.prepare(`SELECT * FROM configuration_change_sets
+        WHERE status <> 'DRAFT' OR requested_by_user_id = ? ORDER BY updated_at DESC`).all(actor.userId) as ChangeSetHead[];
     }
     return db.prepare(`SELECT * FROM configuration_change_sets ORDER BY updated_at DESC`).all() as ChangeSetHead[];
   }
 
-  getDetail(changeSetId: unknown): ChangeSetDetail | null {
+  getDetail(changeSetId: unknown, actorInput?: ActorInput): ChangeSetDetail | null {
     const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
     const head = db.prepare(`SELECT * FROM configuration_change_sets WHERE id=?`).get(id) as ChangeSetHead | undefined;
     if (!head) return null;
+    if (actorInput !== undefined) this.assertReadable(head, normalizeActor(actorInput));
     const items = this.itemsOf(db, id);
     const impact = head.impact_preview_json ? (JSON.parse(head.impact_preview_json) as ImpactPreview) : null;
     return { ...head, items, impact_preview: impact };
@@ -310,6 +357,21 @@ export class ConfigurationChangeSetService {
     const head = db.prepare(`SELECT * FROM configuration_change_sets WHERE id=?`).get(id) as ChangeSetHead | undefined;
     if (!head) throw new Error('变更集不存在');
     return head;
+  }
+  private isRequester(head: ChangeSetHead, actor: NormalizedActor): boolean {
+    if (head.requested_by_user_id != null && actor.userId != null) {
+      return Number(head.requested_by_user_id) === actor.userId;
+    }
+    return actor.trustedLegacyCall && head.requested_by === actor.name;
+  }
+  private assertDraftOwner(head: ChangeSetHead, actor: NormalizedActor): void {
+    if (actor.role === 'admin') return;
+    if (this.isRequester(head, actor)) return;
+    throw new Error('仅变更集发起人或管理员可执行此操作');
+  }
+  private assertReadable(head: ChangeSetHead, actor: NormalizedActor): void {
+    if (head.status !== 'DRAFT' || actor.role === 'admin' || this.isRequester(head, actor)) return;
+    throw new Error('无权读取他人的配置变更草稿');
   }
   private itemsOf(db: Database.Database, id: string): ChangeSetItem[] {
     return db.prepare(`SELECT * FROM configuration_change_items WHERE change_set_id=? ORDER BY created_at, id`).all(id) as ChangeSetItem[];

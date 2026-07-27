@@ -25,7 +25,7 @@ import {
   type ParsedFile,
   type TimeRange,
 } from './types';
-import { normalizeTimestamp } from './shared';
+import { normalizeTimestamp, parseStrictFiniteNumber } from './shared';
 import { resolveAdapter } from './index';
 
 // ── LIMS 专用类型 ────────────────────────────────────────────────────────────
@@ -280,8 +280,8 @@ export class LimsFileAdapter {
       if (!sampleNo) { noteBad(r, '样品号为空（化验值必须可回溯到具体样品）'); continue; }
       if (!itemName) { noteBad(r, '化验项目为空'); continue; }
       if (!sampledAt) { noteBad(r, `采样时间无法解析: "${at(row, 'sampledAt').slice(0, 30)}"`); continue; }
-      const num = parseFloat(rawValue);
-      if (rawValue === '' || isNaN(num)) { noteBad(r, `检测值无法解析: "${rawValue.slice(0, 20)}"`); continue; }
+      const num = parseStrictFiniteNumber(rawValue);
+      if (num === null) { noteBad(r, `检测值无法解析: "${rawValue.slice(0, 20)}"`); continue; }
 
       const testedAt = normalizeTimestamp(at(row, 'testedAt'));
       const reviewStatus = at(row, 'reviewStatus');
@@ -349,13 +349,15 @@ export class LimsFileAdapter {
   getImportedQuality(mapped: LimsMappedResult): LimsImportedQuality {
     const mappedReadings = mapped.records.length;
     const totalReadings = mappedReadings + mapped.unmapped.length;
-    const mappingCoverage = totalReadings > 0 ? mappedReadings / totalReadings : 1;
-    const rowValidity = mapped.dataRowCount > 0 ? Math.max(0, 1 - mapped.badRows / mapped.dataRowCount) : 1;
+    const assessable = totalReadings > 0;
+    const mappingCoverage = assessable ? mappedReadings / totalReadings : 0;
+    const rowValidity = mapped.dataRowCount > 0 ? Math.max(0, 1 - mapped.badRows / mapped.dataRowCount) : 0;
     const parsedRecords = mappedReadings + mapped.unmapped.length;
-    const completeness = parsedRecords > 0 ? Math.max(0, 1 - mapped.incompleteRecords / parsedRecords) : 1;
+    const completeness = parsedRecords > 0 ? Math.max(0, 1 - mapped.incompleteRecords / parsedRecords) : 0;
     const r2 = (n: number): number => Math.round(n * 100) / 100;
     return {
-      qualityScore: r2(mappingCoverage * rowValidity),
+      qualityScore: assessable ? r2(mappingCoverage * rowValidity) : null,
+      assessable,
       mappingCoverage: r2(mappingCoverage),
       rowValidity: r2(rowValidity),
       totalReadings,

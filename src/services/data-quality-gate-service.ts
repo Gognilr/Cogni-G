@@ -228,15 +228,31 @@ export function assessQuality(
     rawTs: p.ts,
     qc: p.qualityCode ? String(p.qualityCode).toLowerCase() : undefined,
   }));
-  const presentVals = parsed.filter((p) => p.value !== null).map((p) => p.value as number);
-  const nullCount = parsed.filter((p) => p.value === null).length;
+  const validTimePoints = parsed.filter((p) => Number.isFinite(p.ms));
+  const invalidTimeCount = parsed.length - validTimePoints.length;
+  const presentVals = validTimePoints.filter((p) => p.value !== null).map((p) => p.value as number);
+  const nullCount = validTimePoints.filter((p) => p.value === null).length;
+  if (parsed.length === 0) {
+    push({ eventType: 'quality_no_data', severity: 'critical', message: '序列没有任何数据点，无法评估质量', rawValue: { total: 0 } });
+  }
+  if (invalidTimeCount > 0) {
+    const severity: QualitySeverity = validTimePoints.length === 0 ? 'critical' : 'major';
+    push({ eventType: 'timing_invalid_timestamp', severity,
+      message: `${invalidTimeCount} 个时间戳无法解析，相关读数已从有效样本中剔除`,
+      rawValue: { invalidTimeCount, total: parsed.length } });
+  }
+  if (validTimePoints.length < 2) {
+    push({ eventType: 'quality_insufficient_timestamps', severity: 'critical',
+      message: `有效时间点仅 ${validTimePoints.length} 个，低于质量评估最小样本数 2`,
+      rawValue: { validTimeCount: validTimePoints.length, minimum: 2 } });
+  }
 
   // ── ② 时间一致性（先算主间隔，供缺口/相位复用） ───────────────────────────
-  const msSeq = parsed.map((p) => p.ms).filter((m) => Number.isFinite(m));
+  const msSeq = validTimePoints.map((p) => p.ms);
   const deltas: number[] = [];
   let outOfOrder = 0, duplicates = 0;
-  for (let i = 1; i < parsed.length; i++) {
-    const d = parsed[i].ms - parsed[i - 1].ms;
+  for (let i = 1; i < validTimePoints.length; i++) {
+    const d = validTimePoints[i].ms - validTimePoints[i - 1].ms;
     if (Number.isFinite(d)) deltas.push(d);
     if (Number.isFinite(d)) {
       if (d < 0) outOfOrder++;
@@ -246,7 +262,7 @@ export function assessQuality(
   const posDeltas = deltas.filter((d) => d > 0);
   const cadenceMs = posDeltas.length ? median([...posDeltas].sort((a, b) => a - b)) : 0;
 
-  let timingScore = 1;
+  let timingScore = validTimePoints.length >= 2 ? 1 : 0;
   if (outOfOrder > 0) {
     timingScore -= 0.5;
     push({ eventType: 'timing_out_of_order', severity: 'major',
@@ -296,8 +312,8 @@ export function assessQuality(
     }
   }
   const totalExpected = parsed.length + gapMissing;
-  const missing = nullCount + gapMissing;
-  const completeness = totalExpected > 0 ? clamp01(1 - missing / totalExpected) : 1;
+  const missing = nullCount + invalidTimeCount + gapMissing;
+  const completeness = totalExpected > 0 ? clamp01(1 - missing / totalExpected) : 0;
   if (nullCount > 0) {
     const r = nullCount / Math.max(1, parsed.length);
     const sev: QualitySeverity = r >= 0.5 ? 'critical' : r >= 0.2 ? 'major' : 'minor';
@@ -352,8 +368,8 @@ export function assessQuality(
   let rateScore: number | null = null;
   if (meta.maxStepChange != null && meta.maxStepChange > 0 && presentVals.length >= 2) {
     let viol = 0, maxJump = 0;
-    for (let i = 1; i < parsed.length; i++) {
-      const a = parsed[i - 1].value, b = parsed[i].value;
+    for (let i = 1; i < validTimePoints.length; i++) {
+      const a = validTimePoints[i - 1].value, b = validTimePoints[i].value;
       if (a === null || b === null) continue;
       const j = Math.abs(b - a);
       if (j > meta.maxStepChange) { viol++; if (j > maxJump) maxJump = j; }

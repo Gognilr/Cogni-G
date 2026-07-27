@@ -90,7 +90,10 @@
           fieldName: input.evidence.fieldName ? String(input.evidence.fieldName) : null,
         }
       : null;
-    return { conclusion: conclusion, cells: cells, evidence: evidence };
+    var technicalEvidence = input.technicalEvidence && typeof input.technicalEvidence === 'object'
+      ? input.technicalEvidence
+      : null;
+    return { conclusion: conclusion, cells: cells, evidence: evidence, technicalEvidence: technicalEvidence };
   }
 
   return {
@@ -106,6 +109,8 @@
   if (typeof window === 'undefined') return;
 
   var Model = window.ThreeTierDisclosureModel;
+  var _technicalModels = {};
+  var _technicalSeq = 0;
 
   function _t(key, params) { return (typeof window.t === 'function') ? window.t(key, params) : key; }
   function _esc(s) { return (typeof window.escapeHtml === 'function') ? window.escapeHtml(String(s == null ? '' : s)) : String(s == null ? '' : s); }
@@ -155,12 +160,20 @@
     '</div>';
 
     var l3;
-    if (model.evidence) {
+    if (model.technicalEvidence) {
+      var technicalKey = 'technical-' + (++_technicalSeq);
+      _technicalModels[technicalKey] = model;
+      l3 = '<div style="margin-top:5px;text-align:right">' +
+        '<span class="gw-badge" ' + gwAction('disclosure.openTechnical', technicalKey) +
+          ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看六格结论的技术依据')) + '">' +
+          _icon('file-text', { size: 10 }) + _esc(_t('查看技术全文')) +
+        '</span></div>';
+    } else if (model.evidence) {
       l3 = '<div style="margin-top:5px;text-align:right">' +
         '<span class="gw-badge" ' +
           gwAction('evidence.open', model.evidence.entityType, model.evidence.entityId, model.evidence.fieldCode || '', model.evidence.fieldName || '') +
-          ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看技术全文与证据链')) + '">' +
-          _icon('file-text', { size: 10 }) + _esc(_t('查看技术全文')) +
+          ' style="cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="' + _esc(_t('查看数据来源与血缘')) + '">' +
+          _icon('link', { size: 10 }) + _esc(_t('查看数据来源')) +
         '</span>' +
       '</div>';
     } else {
@@ -180,4 +193,16 @@
     buildDisclosureModel: Model.buildDisclosureModel,
     render: render,
   };
+
+  if (typeof window.gwRegisterActions === 'function') {
+    window.gwRegisterActions({
+      'disclosure.openTechnical': function (key) {
+        var model = _technicalModels[key];
+        if (!model) return;
+        if (window.EvidenceDrawer && typeof window.EvidenceDrawer.openConclusion === 'function') {
+          window.EvidenceDrawer.openConclusion(model);
+        }
+      },
+    });
+  }
 })();

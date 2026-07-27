@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { mlBridgeService, type ReconciliationEngineResult } from './ml-bridge-service';
+import { industrialQuantityService } from './industrial-quantity-service';
 
 type TermInput = string | { field_code?: string; fieldCode?: string; coefficient?: number };
 type Term = { fieldCode: string; coefficient: number };
@@ -20,13 +21,18 @@ export interface ReconciliationModelInput {
 export interface ReconciliationRunInput {
   model_id: string;
   batch_id: string;
-  values: Record<string, number | null | undefined>;
+  values: Record<string, {
+    value: number | null;
+    unit: string;
+    source: 'BATCH_FACT' | 'FILE_IMPORT' | 'MANUAL_VERIFIED';
+    source_record_id: string;
+  } | undefined>;
 }
 
 /** I2 训练前物料平衡门的可审计结论。仅 `eligible_for_a=true` 的绑定批次可保留 A 类资格。 */
 export interface BatchTrainingEligibility {
   eligible_for_a: boolean;
-  code: 'NOT_BATCH_BOUND' | 'NOT_CONFIGURED' | 'PASSED' | 'NOT_CHECKED' | 'OVER_LIMIT';
+  code: 'NOT_BATCH_BOUND' | 'BATCH_NOT_FOUND' | 'PROCESS_MISMATCH' | 'NOT_CONFIGURED' | 'PASSED' | 'NOT_CHECKED' | 'OVER_LIMIT';
   batch_id: string | null;
   process_code: string;
   model_ids: string[];
@@ -90,6 +96,13 @@ export class ReconciliationService {
     if (!batch) return { eligible_for_a: true, code: 'NOT_BATCH_BOUND', batch_id: null, process_code: code, model_ids: [], blocking_run_ids: [], reason: '任务未绑定生产批次，不适用装置平衡门' };
     if (!code) return { eligible_for_a: false, code: 'NOT_CHECKED', batch_id: batch, process_code: '', model_ids: [], blocking_run_ids: [], reason: '绑定批次的任务缺少 process_code，无法执行装置平衡检查' };
     const db = this.db();
+    const boundBatch = db.prepare('SELECT process_code FROM production_batches WHERE id=?').get(batch) as { process_code: string } | undefined;
+    if (!boundBatch) {
+      return { eligible_for_a: false, code: 'BATCH_NOT_FOUND', batch_id: batch, process_code: code, model_ids: [], blocking_run_ids: [], reason: '绑定的生产批次不存在' };
+    }
+    if (boundBatch.process_code !== code) {
+      return { eligible_for_a: false, code: 'PROCESS_MISMATCH', batch_id: batch, process_code: code, model_ids: [], blocking_run_ids: [], reason: '批次所属工艺与任务 process_code 不一致' };
+    }
     const models = db.prepare("SELECT id FROM reconciliation_models WHERE process_code=? AND status='active' ORDER BY id").all(code) as Array<{ id: string }>;
     if (models.length === 0) return { eligible_for_a: true, code: 'NOT_CONFIGURED', batch_id: batch, process_code: code, model_ids: [], blocking_run_ids: [], reason: '该装置尚无启用的平衡配置' };
     const latestRun = db.prepare('SELECT id,status,residuals_json FROM reconciliation_runs WHERE model_id=? AND batch_id=? ORDER BY created_at DESC, id DESC LIMIT 1');
@@ -146,6 +159,9 @@ export class ReconciliationService {
     const model = this.get(input.model_id);
     if (!model) throw new Error('协调模型不存在');
     if (model.status !== 'active') throw new Error('仅已启用的协调模型可执行');
+    const batch = db.prepare('SELECT process_code FROM production_batches WHERE id=?').get(input.batch_id) as { process_code: string } | undefined;
+    if (!batch) throw new Error('协调批次不存在');
+    if (batch.process_code !== model.process_code) throw new Error('协调批次与模型工艺不匹配');
     const seen = new Set<string>();
     const terms = [
       ...parseTerms(parseJson(model.input_definition_json as string), 1, seen),
@@ -153,19 +169,38 @@ export class ReconciliationService {
       ...parseTerms(parseJson(model.inventory_definition_json as string | null), -1, seen),
       ...parseTerms(parseJson(model.loss_definition_json as string | null), -1, seen),
     ];
-    const dict = db.prepare(`SELECT field_code, precision_abs FROM field_dictionary WHERE field_code=?`);
-    const y: number[] = [], sigma: number[] = [], measured: boolean[] = [], excluded: string[] = [];
+    const dict = db.prepare('SELECT field_code, unit, standard_field_type, precision_abs FROM field_dictionary WHERE field_code=?');
+    const y: number[] = [], rawValues: Array<number | null> = [], sigma: number[] = [], measured: boolean[] = [], excluded: string[] = [];
+    const evidenceLedger: Array<{ field_code: string; value: number | null; unit: string; source: string; source_record_id: string }> = [];
+    let expectedDimension: string | null = null;
+    let expectedBaseUnit: string | null = null;
     for (const term of terms) {
-      const val = input.values[term.fieldCode];
-      const number = typeof val === 'number' ? val : Number(val);
-      const field = dict.get(term.fieldCode) as { field_code: string; precision_abs: number | null } | undefined;
-      const precision = field?.precision_abs == null ? null : Number(field.precision_abs);
+      const evidence = input.values[term.fieldCode];
+      if (!evidence) throw new Error(`协调字段 ${term.fieldCode} 缺少值及证据`);
+      if (!evidence.unit.trim() || !evidence.source_record_id.trim()) throw new Error(`协调字段 ${term.fieldCode} 缺少单位或证据引用`);
+      const field = dict.get(term.fieldCode) as { field_code: string; unit: string | null; standard_field_type: string | null; precision_abs: number | null } | undefined;
+      if (!field) throw new Error(`协调字段 ${term.fieldCode} 不在字段字典`);
+      const rawNumber = evidence.value;
+      if (rawNumber != null && (typeof rawNumber !== 'number' || !Number.isFinite(rawNumber))) throw new Error(`协调字段 ${term.fieldCode} 的值必须为有限数或 null`);
+      const basis = industrialQuantityService.fromField(term.fieldCode, rawNumber ?? 0, evidence.unit, db);
+      if (expectedDimension == null) {
+        expectedDimension = basis.dim;
+        expectedBaseUnit = basis.baseUnit;
+      } else if (basis.dim !== expectedDimension || basis.baseUnit !== expectedBaseUnit) {
+        throw new Error(`协调模型含不同量纲或不同 base 单位：${term.fieldCode}`);
+      }
+      const precision = field.precision_abs == null ? null : Number(field.precision_abs);
+      const normalizedPrecision = precision != null && Number.isFinite(precision) && precision > 0
+        ? Math.abs(industrialQuantityService.fromField(term.fieldCode, (rawNumber ?? 0) + precision, evidence.unit, db).value - basis.value)
+        : null;
       // Missing precision is explicitly an unmeasured variable, never a guessed sigma.
-      const isMeasured = Number.isFinite(number) && precision != null && Number.isFinite(precision) && precision > 0;
-      if (Number.isFinite(number) && !isMeasured) excluded.push(term.fieldCode);
-      y.push(Number.isFinite(number) ? number : 0);
-      sigma.push(isMeasured ? precision! / Math.sqrt(3) : 1);
+      const isMeasured = rawNumber != null && normalizedPrecision != null && normalizedPrecision > 0;
+      if (rawNumber != null && !isMeasured) excluded.push(term.fieldCode);
+      y.push(rawNumber == null ? 0 : basis.value);
+      rawValues.push(rawNumber == null ? null : basis.value);
+      sigma.push(isMeasured ? normalizedPrecision! / Math.sqrt(3) : 1);
       measured.push(isMeasured);
+      evidenceLedger.push({ field_code: term.fieldCode, value: rawNumber, unit: evidence.unit, source: evidence.source, source_record_id: evidence.source_record_id });
     }
     const constraints = [terms.map(t => t.coefficient)];
     const unknownColumns = constraints.map(row => row.filter((_coefficient, i) => !measured[i]));
@@ -177,14 +212,24 @@ export class ReconciliationService {
     const result: ReconciliationEngineResult = observable
       ? await mlBridgeService.reconcile({ constraints, c: [0], y, sigma, measured_mask: measured, alpha, labels: terms.map(t => t.fieldCode) })
       : { status: 'UNOBSERVABLE', reason: '未测变量不可观测：请补充独立计量或拆分平衡模型', eliminated: [] };
-    const raw = terms.reduce((sum, term, i) => sum + term.coefficient * y[i], 0);
+    const raw = rawValues.every(value => value != null) ? terms.reduce((sum, term, i) => sum + term.coefficient * y[i], 0) : null;
     const reconciled = result.x_hat ? terms.reduce((sum, term, i) => sum + term.coefficient * result.x_hat![i], 0) : null;
     const runId = crypto.randomUUID();
     db.prepare(`INSERT INTO reconciliation_runs (id,model_id,batch_id,raw_balance_error,reconciled_balance_error,status,residuals_json,adjusted_values_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)`).run(
       runId, input.model_id, input.batch_id, raw, reconciled, result.status,
       JSON.stringify({ chi2: result.chi2 ?? null, z_scores: result.z_scores ?? null, eliminated: result.eliminated, u_hat: result.u_hat ?? null, excluded_missing_precision: excluded }),
-      JSON.stringify({ labels: terms.map(t => t.fieldCode), raw_values: y, reconciled_values: result.x_hat ?? null, adjustments: result.adjustments ?? null, model_version: model.version }), now());
-    return { ...result, run_id: runId, raw_balance_error: raw, reconciled_balance_error: reconciled ?? undefined, excluded_missing_precision: excluded };
+      JSON.stringify({
+        labels: terms.map(t => t.fieldCode),
+        raw_values: rawValues,
+        normalized_engine_values: y,
+        normalized_unit: expectedBaseUnit,
+        reconciled_values: result.x_hat ?? null,
+        adjustments: result.adjustments ?? null,
+        model_version: model.version,
+        evidence: evidenceLedger,
+        evidence_hash: crypto.createHash('sha256').update(JSON.stringify(evidenceLedger)).digest('hex'),
+      }), now());
+    return { ...result, run_id: runId, raw_balance_error: raw ?? undefined, reconciled_balance_error: reconciled ?? undefined, excluded_missing_precision: excluded };
   }
 
   listRuns(modelId?: string, batchId?: string): Array<Record<string, unknown>> {

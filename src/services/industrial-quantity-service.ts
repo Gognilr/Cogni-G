@@ -27,6 +27,7 @@ import {
   type DimensionKey,
   type Quantity,
 } from './industrial-quantity';
+import { currentQuantityMetadataEpoch } from './quantity-cache-epoch';
 
 type DB = Database.Database;
 
@@ -62,6 +63,8 @@ export class IndustrialQuantityService {
   private dimCache = new Map<string, DimensionKey | null>();
   private convCache = new Map<string, ConvRow | null>();
   private registeredDims: Set<string> | null = null;
+  private cacheDatabase: DB | null = null;
+  private cacheEpoch = -1;
 
   /** 字典/量纲注册/单位换算发生写入后调用（dict.edit / pack.import 等写路径）。 */
   clearCache(): void {
@@ -69,18 +72,35 @@ export class IndustrialQuantityService {
     this.dimCache.clear();
     this.convCache.clear();
     this.registeredDims = null;
+    this.cacheDatabase = null;
+    this.cacheEpoch = currentQuantityMetadataEpoch();
   }
 
   private db(db?: DB): DB {
     return db ?? getDatabase();
   }
 
+  private databaseForCache(db?: DB): DB {
+    const database = this.db(db);
+    const epoch = currentQuantityMetadataEpoch();
+    if (this.cacheDatabase !== database || this.cacheEpoch !== epoch) {
+      this.dictCache.clear();
+      this.dimCache.clear();
+      this.convCache.clear();
+      this.registeredDims = null;
+      this.cacheDatabase = database;
+      this.cacheEpoch = epoch;
+    }
+    return database;
+  }
+
   // ── 元数据查询 ────────────────────────────────────────────────────────────
   private getDictRow(fieldCode: string, db?: DB): DictRow | null {
+    const database = this.databaseForCache(db);
     if (this.dictCache.has(fieldCode)) return this.dictCache.get(fieldCode) ?? null;
     let row: DictRow | null = null;
     try {
-      row = (this.db(db).prepare(
+      row = (database.prepare(
         'SELECT unit, standard_field_type FROM field_dictionary WHERE field_code = ? LIMIT 1'
       ).get(fieldCode) as DictRow | undefined) ?? null;
     } catch {
@@ -93,10 +113,11 @@ export class IndustrialQuantityService {
   /** standard_field_type → DimensionKey；未登记返回 null。 */
   dimensionOfStandardType(standardFieldType: string | null | undefined, db?: DB): DimensionKey | null {
     if (!standardFieldType) return null;
+    const database = this.databaseForCache(db);
     if (this.dimCache.has(standardFieldType)) return this.dimCache.get(standardFieldType) ?? null;
     let key: DimensionKey | null = null;
     try {
-      const row = this.db(db).prepare(
+      const row = database.prepare(
         `SELECT m_exp, l_exp, t_exp, theta_exp, dimensionless
            FROM field_type_dimensions WHERE standard_field_type = ?
           ORDER BY (pack_id='builtin') DESC LIMIT 1`
@@ -145,10 +166,11 @@ export class IndustrialQuantityService {
   /** 该量纲是否已在 field_type_dimensions 登记（mul/div 派生量纲落库前的核验）。 */
   isRegisteredDim(dim: string, db?: DB): boolean {
     if (dim === DIM_DIMLESS || dim === DIM_CURRENCY) return true;
+    const database = this.databaseForCache(db);
     if (!this.registeredDims) {
       const set = new Set<string>();
       try {
-        const rows = this.db(db).prepare(
+        const rows = database.prepare(
           'SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, dimensionless FROM field_type_dimensions'
         ).all() as Array<DimRow & { standard_field_type: string }>;
         for (const r of rows) {
@@ -168,10 +190,11 @@ export class IndustrialQuantityService {
   private getConvRow(unitCode: string, db?: DB): ConvRow | null {
     const code = normalizeUnitCode(unitCode);
     if (!code) return null;
+    const database = this.databaseForCache(db);
     if (this.convCache.has(code)) return this.convCache.get(code) ?? null;
     let row: ConvRow | null = null;
     try {
-      row = (this.db(db).prepare(
+      row = (database.prepare(
         `SELECT to_unit, factor, offset, dimension FROM unit_conversions
           WHERE from_unit = ? ORDER BY (pack_id='builtin') DESC LIMIT 1`
       ).get(code) as ConvRow | undefined) ?? null;
@@ -180,6 +203,11 @@ export class IndustrialQuantityService {
     }
     this.convCache.set(code, row);
     return row;
+  }
+
+  private unitDimensionMatches(fieldDim: DimensionKey, unitDim: DimensionKey | null): boolean {
+    return unitDim === fieldDim
+      || (fieldDim === DIM_TEMPERATURE_DELTA && unitDim === DIM_TEMPERATURE);
   }
 
   // ── 入口：原始值 → base 单位 Quantity ───────────────────────────────────────
@@ -191,6 +219,7 @@ export class IndustrialQuantityService {
    * @throws DimensionError('NON_FINITE_VALUE') 值非有限数。
    */
   fromField(fieldCode: string, rawValue: number, rawUnit?: string | null, db?: DB): Quantity {
+    const database = this.databaseForCache(db);
     const dict = this.getDictRow(fieldCode, db);
     const dim = this.dimensionOfStandardType(dict ? dict.standard_field_type : null, db);
     if (!dim) {
@@ -200,7 +229,30 @@ export class IndustrialQuantityService {
       );
     }
     const unit = rawUnit != null && String(rawUnit) !== '' ? rawUnit : (dict ? dict.unit : null);
-    const { value, baseUnit } = this.convertToBase(rawValue, unit, dim, db);
+    const code = normalizeUnitCode(unit);
+    if (!code) throw new DimensionError('UNKNOWN_UNIT', `字段 ${fieldCode} 缺少录入单位`);
+    const conv = this.getConvRow(code, database);
+    if (conv) {
+      const unitDim = this.dimensionOfStandardType(conv.dimension, database);
+      if (!this.unitDimensionMatches(dim, unitDim)) {
+        throw new DimensionError('CROSS_DIMENSION_CONVERSION', `字段 ${fieldCode} 量纲 ${dim} 与单位 ${unit} 的单位族 ${conv.dimension} 不一致`);
+      }
+    } else {
+      const registered = database.prepare('SELECT dimension, convertible FROM units WHERE unit_code=? ORDER BY (pack_id=\'builtin\') DESC LIMIT 1')
+        .get(code) as { dimension: string | null; convertible: number } | undefined;
+      if (!registered || registered.convertible !== 0) {
+        throw new DimensionError('UNKNOWN_UNIT', `字段 ${fieldCode} 的单位 ${unit} 未登记为可用单位`);
+      }
+      if (registered.dimension) {
+        const unitDim = this.dimensionOfStandardType(registered.dimension, database);
+        if (!this.unitDimensionMatches(dim, unitDim)) {
+          throw new DimensionError('CROSS_DIMENSION_CONVERSION', `字段 ${fieldCode} 量纲 ${dim} 与单位 ${unit} 的单位族 ${registered.dimension} 不一致`);
+        }
+      } else if (dim !== DIM_DIMLESS) {
+        throw new DimensionError('UNKNOWN_UNIT', `单位 ${unit} 没有可证明的量纲，不能用于字段 ${fieldCode}`);
+      }
+    }
+    const { value, baseUnit } = this.convertToBase(rawValue, unit, dim, database);
     return makeQuantity(value, baseUnit, dim);
   }
 
@@ -218,6 +270,10 @@ export class IndustrialQuantityService {
     const code = normalizeUnitCode(unit);
     const conv = code ? this.getConvRow(code, db) : null;
     if (!conv) return { value: rawValue, baseUnit: code };
+    const unitDim = this.dimensionOfStandardType(conv.dimension, db);
+    if (!this.unitDimensionMatches(dim, unitDim)) {
+      throw new DimensionError('CROSS_DIMENSION_CONVERSION', `单位 ${unit} 的单位族 ${conv.dimension} 与目标量纲 ${dim} 不一致`);
+    }
     const offset = isDeltaDim(dim) ? 0 : conv.offset;
     return { value: rawValue * conv.factor + offset, baseUnit: conv.to_unit };
   }

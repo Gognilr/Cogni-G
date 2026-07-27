@@ -18,12 +18,11 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
-import { auditRepository } from '../../repositories/audit-repository';
 import {
   getQualityDashboard,
   evaluateTrainingAdmission,
   evaluateCandidateAdmission,
-  approveTrainingCandidate,
+  approveTrainingCandidateWithAudit,
   listTrainingCandidates,
 } from '../../services/training-admission-service';
 
@@ -113,30 +112,12 @@ export function registerDataQualityHandlers(ctx: IpcContext): void {
     catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
     try {
       const actor = ctx.actor();
-      const result = approveTrainingCandidate(getDatabase(), {
+      const approved = approveTrainingCandidateWithAudit(getDatabase(), {
         candidateId: parsed.data.candidateId,
         approvedBy: actor.name,
         note: parsed.data.note,
       });
-      let auditId: number | undefined;
-      try {
-        const log = auditRepository.writeAuditLog({
-          action_code: 'TRAINING_ADMISSION_APPROVED',
-          action_target_type: 'model_training_candidate',
-          action_target_id: result.candidateId,
-          operator_name: actor.name,
-          detail_json: JSON.stringify({
-            grade: result.grade,
-            decision: result.admission.decision,
-            rule_version: result.admission.ruleVersion,
-            note: result.note,
-            approved_at: result.approvedAt,
-            entities: result.admission.entities.map((x) => ({ type: x.entityType, id: x.entityId, grade: x.grade })),
-          }),
-        });
-        auditId = log.id;
-      } catch { /* 审计写失败不回滚批准（批准已落 reviewed_* 留痕），但如实不返回 auditId */ }
-      return ipcOk(result, auditId);
+      return ipcOk(approved.result, approved.auditId);
     } catch (e) {
       const err = e as Error & { errorCode?: string };
       return ipcErr(err.errorCode || 'TRAINING_APPROVAL_FAILED', err.message);

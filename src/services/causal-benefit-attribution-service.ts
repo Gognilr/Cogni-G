@@ -53,7 +53,9 @@ export class CausalBenefitAttributionService {
       FROM analysis_tasks t
       JOIN recommendation_effectiveness e ON e.task_id=t.id
       JOIN batch_economic_results ber ON ber.batch_id=t.production_batch_id
-      JOIN economic_calculation_runs er ON er.id=ber.actual_run_id AND er.status='COMPLETE'
+       JOIN economic_calculation_runs er ON er.id=ber.actual_run_id AND er.status='COMPLETE'
+         AND er.source_evidence_sha256 IS NOT NULL
+         AND json_extract(er.calculation_snapshot_json,'$.source_contract.kind')='CONFIRMED_BATCH_OBSERVATION'
       WHERE t.id=? ORDER BY e.updated_at DESC LIMIT 1`).get(taskId) as any;
     if (!treated || !treated.production_batch_id || treated.missing_json !== '[]' || num(treated.contribution_margin) == null) {
       return { available: false, reason: 'TREATED_EVIDENCE_INSUFFICIENT', declaration: '缺完整 M2 反馈、已确认批次或完整 ACTUAL 经济账；不计算因果收益。' };
@@ -66,7 +68,9 @@ export class CausalBenefitAttributionService {
       SELECT t.id,t.production_batch_id,er.contribution_margin
       FROM analysis_tasks t
       JOIN batch_economic_results ber ON ber.batch_id=t.production_batch_id
-      JOIN economic_calculation_runs er ON er.id=ber.actual_run_id AND er.status='COMPLETE'
+       JOIN economic_calculation_runs er ON er.id=ber.actual_run_id AND er.status='COMPLETE'
+         AND er.source_evidence_sha256 IS NOT NULL
+         AND json_extract(er.calculation_snapshot_json,'$.source_contract.kind')='CONFIRMED_BATCH_OBSERVATION'
       WHERE t.process_code=? AND t.id<>? AND t.production_batch_id IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM recommendation_effectiveness e WHERE e.task_id=t.id)
       ORDER BY er.created_at DESC LIMIT 100`).all(treated.process_code, taskId) as Array<any>;

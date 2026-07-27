@@ -17,7 +17,7 @@ export type FileAdapterKind = 'csv' | 'excel' | 'json';
 export type TableLayout = 'wide' | 'long';
 
 export interface ParseOptions {
-  /** 最大读取行数（含表头与表头前的说明行）；<=0 表示不限制 */
+  /** 最大读取行数（含表头与表头前的说明行）；<=0 使用适配器安全上限，不表示无限制 */
   maxRows?: number;
   /** Excel 专用：工作表名或序号（默认首个 sheet） */
   sheet?: string | number;
@@ -104,8 +104,10 @@ export interface TimeRange {
 }
 
 export interface ImportedQuality {
-  /** mappingCoverage × rowValidity，两位小数 */
-  qualityScore: number;
+  /** mappingCoverage × rowValidity，两位小数；没有任何有效读数时为 null */
+  qualityScore: number | null;
+  /** 是否存在足够的有效读数可供评分 */
+  assessable: boolean;
   mappingCoverage: number;
   rowValidity: number;
   totalReadings: number;

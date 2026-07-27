@@ -11,6 +11,9 @@
 
 import * as path from 'path';
 import * as XLSX from 'xlsx';
+const AdmZip = require('adm-zip') as new(buffer: Buffer) => {
+  getEntries(): Array<{ entryName: string; header: { size: number; compressedSize: number } }>;
+};
 import {
   FileAdapterError,
   type CellValue,
@@ -32,6 +35,9 @@ import {
   extractTimeRangeOf,
   mapTableFields,
   normalizeTimestamp,
+  DEFAULT_IMPORT_MAX_COLUMNS,
+  DEFAULT_IMPORT_MAX_CELL_CHARS,
+  DEFAULT_IMPORT_MAX_ROWS,
   readFileWithSha,
   validateTableSchema,
 } from './shared';
@@ -45,8 +51,10 @@ export class ExcelFileAdapter implements FileAdapter {
   }
 
   async parseLocalFile(filePath: string, options?: ParseOptions): Promise<ParsedFile> {
-    const maxRows = options?.maxRows ?? 0;
+    const requestedRows = parseInt(String(options?.maxRows ?? DEFAULT_IMPORT_MAX_ROWS), 10);
+    const maxRows = requestedRows > 0 ? Math.min(requestedRows, DEFAULT_IMPORT_MAX_ROWS) : DEFAULT_IMPORT_MAX_ROWS;
     const { buffer, sha256 } = readFileWithSha(filePath);
+    this.assertArchiveBudget(buffer);
     let book: XLSX.WorkBook;
     try {
       book = XLSX.read(buffer, { type: 'buffer', cellDates: true });
@@ -57,11 +65,25 @@ export class ExcelFileAdapter implements FileAdapter {
     const ws = book.Sheets[sheetName];
     if (!ws) throw new FileAdapterError('EXCEL_SHEET_NOT_FOUND', `工作表不存在：${String(options?.sheet ?? sheetName)}`);
 
-    const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: null, blankrows: false, raw: true });
+    const sheetRange = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
+    const hintedRows = sheetRange ? sheetRange.e.r - sheetRange.s.r + 1 : 0;
+    const hintedColumns = sheetRange ? sheetRange.e.c - sheetRange.s.c + 1 : 0;
+    if (hintedColumns > DEFAULT_IMPORT_MAX_COLUMNS) {
+      throw new FileAdapterError('EXCEL_TOO_MANY_COLUMNS', `Excel 工作表列数 ${hintedColumns} 超过安全上限 ${DEFAULT_IMPORT_MAX_COLUMNS}`);
+    }
+    if (hintedRows * Math.max(1, hintedColumns) > 2_000_000) {
+      throw new FileAdapterError('EXCEL_TOO_MANY_CELLS', 'Excel 工作表单元格范围超过 200 万安全上限');
+    }
+    const boundedRange = sheetRange
+      ? { s: sheetRange.s, e: { r: Math.min(sheetRange.e.r, sheetRange.s.r + maxRows - 1), c: sheetRange.e.c } }
+      : undefined;
+    const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+      header: 1, defval: null, blankrows: false, raw: true, ...(boundedRange ? { range: boundedRange } : {}),
+    });
     const all: CellValue[][] = raw.map(r => (Array.isArray(r) ? r.map(c => normalizeCell(c)) : []));
-    const totalRowsHint = all.length;
-    const truncated = maxRows > 0 && all.length > maxRows;
-    const rows = truncated ? all.slice(0, maxRows) : all;
+    const totalRowsHint = hintedRows || all.length;
+    const truncated = totalRowsHint > maxRows;
+    const rows = all;
 
     const headerRowIndex = detectHeaderRow(rows);
     const { header, dataRowCount } = buildHeaderMeta(rows, headerRowIndex);
@@ -113,13 +135,38 @@ export class ExcelFileAdapter implements FileAdapter {
     }
     return name;
   }
+
+  private assertArchiveBudget(buffer: Buffer): void {
+    if (buffer.subarray(0, 2).toString('binary') !== 'PK') return; // legacy .xls is not a ZIP container
+    let entries: Array<{ entryName: string; header: { size: number; compressedSize: number } }>;
+    try {
+      entries = new AdmZip(buffer).getEntries();
+    } catch (e) {
+      throw new FileAdapterError('EXCEL_ARCHIVE_INVALID', `Excel 压缩容器无法读取：${(e as Error).message}`);
+    }
+    if (entries.length > 2_000) throw new FileAdapterError('EXCEL_ARCHIVE_TOO_MANY_ENTRIES', 'Excel 压缩条目超过 2000 个安全上限');
+    let expanded = 0;
+    let compressed = 0;
+    for (const entry of entries) {
+      expanded += Number(entry.header.size) || 0;
+      compressed += Number(entry.header.compressedSize) || 0;
+      if (expanded > 100 * 1024 * 1024) throw new FileAdapterError('EXCEL_EXPANDED_TOO_LARGE', 'Excel 解压后体积超过 100MB 安全上限');
+    }
+    if (compressed > 0 && expanded / compressed > 100) {
+      throw new FileAdapterError('EXCEL_COMPRESSION_RATIO_EXCEEDED', 'Excel 压缩展开比超过 100 倍安全上限');
+    }
+  }
 }
 
 /** Excel 单元格归一：Date → 本地 ISO 文本；布尔 → 文本；其余保持 string|number|null。 */
 function normalizeCell(c: unknown): CellValue {
   if (c == null) return null;
   if (c instanceof Date) return normalizeTimestamp(c);
-  if (typeof c === 'number' || typeof c === 'string') return c;
+  if (typeof c === 'number') return c;
+  if (typeof c === 'string') {
+    if (c.length > DEFAULT_IMPORT_MAX_CELL_CHARS) throw new FileAdapterError('CELL_TOO_LARGE', 'Excel 单元格超过安全长度上限');
+    return c;
+  }
   if (typeof c === 'boolean') return c ? 'TRUE' : 'FALSE';
   return String(c);
 }

@@ -47,9 +47,10 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleup:createProject': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_PROJECT_CREATED' },
   'scaleup:upsertLevel': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_LEVEL_UPSERTED' },
   'scaleup:run': { auth: 'login', stepUp: 'session', capabilityOp: 'scaleup.edit', entity: 'project', audit: 'SCALEUP_RUN_CREATED' },
-  // V6.0 G3c：配置变更集三关口（submit/approve/apply 各消费独立一次性 token）。
+  // V6.0 G3c：配置变更集四关口（submit/approve/reject/apply 各消费独立一次性 token）。
   'configChangeSet:submit': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.submit', entity: 'system', audit: 'CONFIG_CHANGESET_SUBMITTED' },
   'configChangeSet:approve': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.approve', entity: 'system', audit: 'CONFIG_CHANGESET_APPROVED' },
+  'configChangeSet:reject': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.reject', entity: 'system', audit: 'CONFIG_CHANGESET_REJECTED' },
   'configChangeSet:apply': { auth: 'login', stepUp: 'single_use', capabilityOp: 'config.changeset.apply', entity: 'system', audit: 'CONFIG_CHANGESET_APPLIED' },
 });
 
@@ -71,6 +72,7 @@ const OP_TTL_OVERRIDES: Record<string, number> = {
   // V4.0：经济中心/放大中心的新表写操作——独立于 graph.edit（离开工艺组态中心即失效），
   // 各自在新页取得、停留期间复用、离页清缓存（复核方案 §5.0.2）。
   'econ.edit': 8 * 60 * 60 * 1000,
+  'econ.formula.approve': 10 * 60 * 1000,
   'scaleup.edit': 8 * 60 * 60 * 1000,
   'trace.edit': 8 * 60 * 60 * 1000,
   'sop.edit': 8 * 60 * 60 * 1000,
@@ -124,6 +126,7 @@ export const HIGH_RISK_OPS = new Set([
   'prompt.activate',             // V5.6 F2：激活/回滚提示词版本
   'industrialLimits.edit',       // V5.6 F2：绝对物理极值会改变安全硬约束
   'econ.edit',           // V4.0 A 模块：经济新表写操作（账套/条目/快照，会话级 reusable）
+  'econ.formula.approve', // V6.0 外部审查 B5：转换公式独立审批（admin-only，一次性）
   'scaleup.edit',        // V4.0 B 模块：放大项目/推演写操作（会话级 reusable）
   'trace.edit',          // V5.0：批次谱系手动补录/回填写操作（会话级 reusable）
   'sop.edit',            // V5.0：SOP 文档生成/编辑/签发写操作（会话级 reusable）
@@ -135,6 +138,7 @@ export const HIGH_RISK_OPS = new Set([
   'demo.manage',         // O2：演示数据一键载入/清除（admin-only，破坏性——清除按标记批量删演示行，默认 30s 一次性消费，不给会话级复用）
   'config.changeset.submit',  // V6.0 G3c：提交配置变更集进入复核
   'config.changeset.approve', // V6.0 G3c：批准配置变更集（双人复核门在服务层：批准≠发起）
+  'config.changeset.reject',  // V6.0 外部审查 B2：否决也必须由具备复核权限的二次认证用户执行
   'config.changeset.apply',   // V6.0 G3c：生效配置变更集（原子写回真相表 + 打配置版本号）
 ]);
 

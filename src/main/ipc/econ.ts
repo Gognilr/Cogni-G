@@ -28,7 +28,7 @@ import { carbonAccountingService } from '../../services/carbon-accounting-servic
 import { equipmentLossService } from '../../services/equipment-loss-service';
 import { fieldEconomicsDerivationService } from '../../services/field-economics-derivation-service';
 import { batchEconomicAccountingService, EconomicCalculationType } from '../../services/batch-economic-accounting-service';
-import { economicTraceabilityService, FormulaStatus } from '../../services/economic-traceability-service';
+import { economicTraceabilityService } from '../../services/economic-traceability-service';
 import { breakEvenPurchasePriceService } from '../../services/break-even-purchase-price-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
@@ -45,11 +45,15 @@ const BatchRunInputSchema = z.object({
 const BatchRunListSchema = z.number().int().positive();
 const EconomicRunTraceSchema = z.string().uuid();
 const ConversionFormulaSchema = z.object({
-  name: z.string().trim().min(1), input_schema: z.record(z.unknown()), output_dimension: z.string().trim().min(1),
-  expression: z.any().refine(value => value !== undefined, '公式表达式必填'), validation_status: z.enum(['DRAFT', 'APPROVED', 'RETIRED']).optional(), approved_by: z.string().trim().min(1).optional(),
-});
+  name: z.string().trim().min(1).max(128),
+  input_schema: z.record(z.object({ unit: z.string().trim().min(1).max(64), dimension: z.string().trim().min(1).max(64) }).strict()),
+  output_dimension: z.string().trim().min(1).max(64),
+  output_unit: z.string().trim().min(1).max(64),
+  expression: z.any().refine(value => value !== undefined, '公式表达式必填'),
+}).strict();
+const ApproveFormulaSchema = z.object({ formula_id: z.string().uuid(), reason: z.string().trim().min(1).max(1000) }).strict();
 const EvaluateFormulaSchema = z.object({ formula_id: z.string().uuid(), values: z.record(z.number().finite()) });
-const BreakEvenPurchasePriceSchema = z.object({ task_id: z.number().int().positive(), raw_item_code: z.string().trim().min(1), target_margin_rate: z.number().finite().min(0).lt(1).optional(), price_book_id: z.number().int().positive().optional() });
+const BreakEvenPurchasePriceSchema = z.object({ task_id: z.number().int().positive(), raw_item_code: z.string().trim().min(1), target_margin_rate: z.number().finite().min(0).lt(1).optional(), actual_run_id: z.string().uuid().optional() }).strict();
 
 export type QuickSetupPriceSource =
   | 'five_price_product'
@@ -551,7 +555,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     try {
       const db = getDatabase();
       const rows = db.prepare(`
-        SELECT efl.field_code, efl.item_code, efl.link_role, efl.required_for_formal_calc, efl.measurement_role, efl.pricing_eligibility, efl.updated_at,
+        SELECT efl.field_code, efl.item_code, efl.link_role, efl.required_for_formal_calc, efl.measurement_role, efl.pricing_eligibility, efl.formula_id, efl.updated_at,
                fd.field_name, fd.unit AS field_unit,
                ei.name AS item_name, ei.item_type
           FROM econ_field_links efl
@@ -570,7 +574,7 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const authErr = requireEconToken(token);
     if (authErr) return authErr;
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { field_code?: string; item_code?: string; link_role?: string; required_for_formal_calc?: unknown; measurement_role?: string; pricing_eligibility?: string };
+    const p = params as { field_code?: string; item_code?: string; link_role?: string; required_for_formal_calc?: unknown; measurement_role?: string; pricing_eligibility?: string; formula_id?: string | null };
     const fc = (typeof p.field_code === 'string') ? p.field_code.trim() : '';
     if (!fc) return ipcErr('INVALID_PARAM', 'field_code 不能为空');
     const code = (typeof p.item_code === 'string') ? p.item_code.trim() : '';
@@ -579,19 +583,28 @@ export function registerEconHandlers(ctx: IpcContext): void {
     const required = p.required_for_formal_calc === false || p.required_for_formal_calc === 0 || p.required_for_formal_calc === '0' ? 0 : 1;
     const measurementRole = p.measurement_role === 'quantity' ? 'quantity' : 'unreviewed';
     const eligibility = p.pricing_eligibility === 'approved_conversion' ? 'approved_conversion' : (p.pricing_eligibility === 'direct' ? 'direct' : 'blocked');
+    const formulaId = typeof p.formula_id === 'string' && p.formula_id.trim() ? p.formula_id.trim() : null;
     if (measurementRole !== 'quantity' || eligibility === 'blocked') return ipcErr('INVALID_PARAM', '正式计价绑定必须选择数量角色和已审核计价资格');
     try {
       const db = getDatabase();
       const itemOk = db.prepare('SELECT item_code FROM econ_items WHERE item_code = ?').get(code);
       if (!itemOk) return ipcErr('NOT_FOUND', `条目 ${code} 不存在`);
+      if (eligibility === 'approved_conversion') {
+        if (!formulaId) return ipcErr('INVALID_PARAM', '已审核换算绑定必须选择 Approved 转换公式');
+        const formula = db.prepare(`SELECT input_schema_json,validation_status FROM conversion_formulas WHERE id=?`).get(formulaId) as { input_schema_json: string; validation_status: string } | undefined;
+        if (!formula || formula.validation_status !== 'APPROVED') return ipcErr('INVALID_PARAM', '转换公式不存在或尚未 Approved');
+        const schema = JSON.parse(formula.input_schema_json) as Record<string, unknown>;
+        if (!Object.prototype.hasOwnProperty.call(schema, fc)) return ipcErr('INVALID_PARAM', '转换公式输入模式未声明当前 field_code');
+      }
       db.prepare(`
-        INSERT INTO econ_field_links (field_code, item_code, link_role, required_for_formal_calc, measurement_role, pricing_eligibility, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        INSERT INTO econ_field_links (field_code, item_code, link_role, required_for_formal_calc, measurement_role, pricing_eligibility, formula_id, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(field_code) DO UPDATE SET
              item_code = excluded.item_code, link_role = excluded.link_role,
              required_for_formal_calc = excluded.required_for_formal_calc, measurement_role = excluded.measurement_role, pricing_eligibility = excluded.pricing_eligibility,
+             formula_id = excluded.formula_id,
              updated_at = excluded.updated_at
-      `).run(fc, code, role, required, measurementRole, eligibility);
+      `).run(fc, code, role, required, measurementRole, eligibility, eligibility === 'approved_conversion' ? formulaId : null);
       return ipcOk({ field_code: fc });
     } catch (e) {
       return ipcErr('UPSERT_FAILED', (e as Error).message);
@@ -882,7 +895,12 @@ export function registerEconHandlers(ctx: IpcContext): void {
   /** V6.0 J3：明细追溯为只读，不补造血缘；数量/价格/公式/封签均原样返回。 */
   ipcMain.handle('econ:getBatchRunTrace', (_event, runId: unknown) => {
     const parsed = parseIpcInput(EconomicRunTraceSchema, runId); if (!parsed.ok) return parsed.result;
-    try { return ipcOk(economicTraceabilityService.getRunTrace(parsed.data)); }
+    try {
+      const taskId = economicTraceabilityService.taskIdForRun(parsed.data);
+      if (taskId == null) return ipcErr('NOT_FOUND', '经济运行不存在');
+      ctx.assertEntityAccess('task', taskId, 'read');
+      return ipcOk(economicTraceabilityService.getRunTrace(parsed.data, ctx.currentUser().role === 'admin'));
+    }
     catch (e) { return ipcErr('BATCH_ECON_TRACE_FAILED', (e as Error).message); }
   });
 
@@ -890,8 +908,21 @@ export function registerEconHandlers(ctx: IpcContext): void {
   ipcMain.handle('econ:registerConversionFormula', (_event, input: unknown, token?: string) => {
     const parsed = parseIpcInput(ConversionFormulaSchema, input); if (!parsed.ok) return parsed.result;
     const authErr = requireEconToken(token); if (authErr) return authErr;
-    try { return ipcOk(economicTraceabilityService.registerFormula({ ...parsed.data, expression: parsed.data.expression!, validation_status: parsed.data.validation_status as FormulaStatus | undefined })); }
+    try {
+      const actor = ctx.actor();
+      return ipcOk(economicTraceabilityService.registerFormula({ ...parsed.data, expression: parsed.data.expression! }, { userId: actor.userId, name: actor.name }));
+    }
     catch (e) { return ipcErr('CONVERSION_FORMULA_REGISTER_FAILED', (e as Error).message); }
+  });
+
+  ipcMain.handle('econ:approveConversionFormula', (_event, input: unknown, token?: string) => {
+    const parsed = parseIpcInput(ApproveFormulaSchema, input); if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      capabilityManager.verify(token || '', 'econ.formula.approve');
+      const actor = ctx.actor();
+      return ipcOk(economicTraceabilityService.approveFormula(parsed.data.formula_id, parsed.data.reason, { userId: actor.userId, name: actor.name }));
+    } catch (e) { return ipcErr('CONVERSION_FORMULA_APPROVE_FAILED', (e as Error).message); }
   });
 
   ipcMain.handle('econ:evaluateConversionFormula', (_event, input: unknown) => {

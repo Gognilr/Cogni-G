@@ -33,6 +33,7 @@ import {
   type DimensionKey,
 } from './industrial-quantity';
 import { industrialQuantityService } from './industrial-quantity-service';
+import { economicTraceabilityService } from './economic-traceability-service';
 
 /**
  * V6.0 E2：显式阻断状态码。取代历史「算不出就按 0 计」的静默降级——
@@ -94,6 +95,8 @@ export interface CostLine {
    */
   blocked?: true;
   blocked_reason_code?: EconBlockedReasonCode;
+  formula_id?: string | null;
+  formula_input_sha256?: string | null;
 }
 
 export interface EnergyCostLine extends CostLine {
@@ -122,6 +125,7 @@ export interface EconCalcResult {
   warnings: string[];
   /** V5.9-U5：与 warnings 一一对应的结构化版本，渲染层优先消费（见 service-messages.ts）。 */
   warning_items?: ServiceMessageItem[];
+  applied_overrides?: Array<{ field_code: string; base_value: number | null; override_value: number; changed: boolean }>;
   /**
    * V6.0 E2：真实三态。`status` 是冻结契约（二态，语义逐字不变），本字段在其上**只做收紧**：
    * 凡 `calc_state === 'ECON_CALC_BLOCKED'` 者，`status` 必为 `draft_incomplete`（绝不会是
@@ -225,7 +229,7 @@ interface PriceRow { item_code: string; unit_price: number; unit: string | null 
 interface LinkRow {
   field_code: string; item_code: string; link_role: string;
   item_type: string; name: string; default_unit: string | null; required_for_formal_calc?: number;
-  measurement_role?: string; pricing_eligibility?: string;
+  measurement_role?: string; pricing_eligibility?: string; formula_id?: string | null;
 }
 interface TaskValueRow { field_code: string; v: number | null }
 
@@ -296,7 +300,7 @@ export class EconomicCalcService {
 
     // 4. 遍历字段绑定
     const links = db.prepare(`
-      SELECT l.field_code, l.item_code, l.link_role, l.required_for_formal_calc, l.measurement_role, l.pricing_eligibility, i.item_type, i.name, i.default_unit
+      SELECT l.field_code, l.item_code, l.link_role, l.required_for_formal_calc, l.measurement_role, l.pricing_eligibility, l.formula_id, i.item_type, i.name, i.default_unit
         FROM econ_field_links l
         JOIN econ_items i ON i.item_code = l.item_code
     `).all() as LinkRow[];
@@ -359,6 +363,8 @@ export class EconomicCalcService {
       };
       let unitPrice = 0;
       let qty = qtyRaw;
+      let formulaId: string | null = null;
+      let formulaInputSha256: string | null = null;
       // E2：本行的量纲门结论（放行时携带数量/单价量纲，供金额结算走 E1 mul）
       let gateDims: { qtyDim: DimensionKey | null; priceDim: DimensionKey | null } = { qtyDim: null, priceDim: null };
       let lineBlocked: EconBlockedReasonCode | null = null;
@@ -403,7 +409,29 @@ export class EconomicCalcService {
             unitPrice = 0;
           } else {
             gateDims = { qtyDim: gate.qtyDim, priceDim: gate.priceDim };
-            if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
+            if (link.pricing_eligibility === 'approved_conversion') {
+              if (!link.formula_id) {
+                lineBlocked = 'CONVERSION_NOT_APPROVED';
+                missingInputs.push({ code: `formula:${link.field_code}`, reason: '已审核换算绑定缺少 Approved 公式', field_label: fieldLabel });
+                blockedLines.push(this.blockedLine(
+                  { reason_code: 'CONVERSION_NOT_APPROVED', reason: `“${fieldLabel}”未绑定 Approved 转换公式`, suggested_action: '请先注册并由另一名管理员审批转换公式，再绑定到该经济字段' },
+                  lineCtx));
+              } else {
+                try {
+                  const evaluated = economicTraceabilityService.evaluateFormula(link.formula_id, { [link.field_code]: qtyRaw });
+                  if (normUnit(evaluated.output_unit) !== normUnit(priceUnit)) throw new Error(`公式输出单位 ${evaluated.output_unit} 与计价单位 ${priceUnit} 不一致`);
+                  qty = evaluated.value;
+                  formulaId = evaluated.formula_id;
+                  formulaInputSha256 = evaluated.input_sha256;
+                } catch (e) {
+                  lineBlocked = 'CONVERSION_NOT_APPROVED';
+                  missingInputs.push({ code: `formula:${link.field_code}`, reason: (e as Error).message, field_label: fieldLabel });
+                  blockedLines.push(this.blockedLine(
+                    { reason_code: 'CONVERSION_NOT_APPROVED', reason: (e as Error).message, suggested_action: '请修复公式状态、输入模式或输出单位后重新核算' },
+                    lineCtx));
+                }
+              }
+            } else if (fieldUnit && priceUnit && normUnit(fieldUnit) !== normUnit(priceUnit)) {
               const converted = this.convert(qtyRaw, fieldUnit, priceUnit);
               if (converted === null || (!legacyBinding && link.pricing_eligibility !== 'approved_conversion')) {
                 warn('“{label}”的数量单位 {from} 无法换算为计价单位 {to}；该项未计入正式成本/收入', { label: fieldLabel, from: fieldUnit, to: priceUnit });
@@ -438,6 +466,8 @@ export class EconomicCalcService {
       const base: CostLine = {
         item_code: link.item_code, name: link.name, field_code: link.field_code,
         qty, unit: priceUnit || fieldUnit, unit_price: unitPrice, cost,
+        formula_id: formulaId,
+        formula_input_sha256: formulaInputSha256,
         ...(lineBlocked ? { blocked: true as const, blocked_reason_code: lineBlocked } : {}),
       };
 
@@ -487,6 +517,7 @@ export class EconomicCalcService {
       warning_items: [...(base.warning_items || [])],
       // E2：基线阻断行同样要深拷贝（覆盖过程会追加，不得污染 base）
       blocked_lines: [...(base.blocked_lines || [])],
+      applied_overrides: [],
     };
     const warn = createWarnCollector(result.warnings, result.warning_items!);
     const blockedLines = result.blocked_lines!;
@@ -516,6 +547,11 @@ export class EconomicCalcService {
     `);
 
     const unlinkedFields: string[] = [];
+    const baseValueStmt = db.prepare(`SELECT v FROM (
+      SELECT actual_value AS v FROM task_process_metric_values WHERE task_id=? AND field_code=?
+      UNION ALL SELECT value_number AS v FROM task_raw_material_metric_values WHERE task_id=? AND field_code=?
+      UNION ALL SELECT actual_value_number AS v FROM task_product_result_values WHERE task_id=? AND field_code=?
+    ) WHERE v IS NOT NULL LIMIT 1`);
     for (const [fieldCode, rawValue] of Object.entries(overrides || {})) {
       const qtyRaw = parseFloat(String(rawValue));
       if (!fieldCode || !isFinite(qtyRaw)) continue;
@@ -524,6 +560,7 @@ export class EconomicCalcService {
         unlinkedFields.push(fieldCode);
         continue;
       }
+      const baseValueRow = baseValueStmt.get(taskId, fieldCode, taskId, fieldCode, taskId, fieldCode) as { v: number } | undefined;
 
       const price = book ? (priceStmt.get(book.id, link.item_code) as PriceRow | undefined) : undefined;
       const fieldUnitRow = fieldUnitStmt.get(link.field_code) as { unit: string | null; field_name: string | null } | undefined;
@@ -612,6 +649,12 @@ export class EconomicCalcService {
         cost,
         ...(lineBlocked ? { blocked: true as const, blocked_reason_code: lineBlocked } : {}),
       };
+      result.applied_overrides!.push({
+        field_code: fieldCode,
+        base_value: baseValueRow && Number.isFinite(baseValueRow.v) ? Number(baseValueRow.v) : null,
+        override_value: qtyRaw,
+        changed: !baseValueRow || Number(baseValueRow.v) !== qtyRaw,
+      });
 
       if (link.link_role === 'output') {
         const idx = result.product_lines.findIndex((x) => x.field_code === fieldCode);

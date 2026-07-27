@@ -257,7 +257,11 @@ function _ccsCollectAfter(domain) {
       if (!tok) return;
       await guard(window.api.configChangeSet.approve(_ccsSelectedId, tok), t('已批准')); reload();
     },
-    'ccs.reject': async function () { await guard(window.api.configChangeSet.reject(_ccsSelectedId, t('复核否决')), t('已否决')); reload(); },
+    'ccs.reject': async function () {
+      var tok = await requestCapabilityToken('config.changeset.reject', t('否决配置变更集，请二次验证'));
+      if (!tok) return;
+      await guard(window.api.configChangeSet.reject(_ccsSelectedId, tok, t('复核否决')), t('已否决')); reload();
+    },
     'ccs.apply': async function () {
       var tok = await requestCapabilityToken('config.changeset.apply', t('生效配置变更集将原子写回真相表并分配配置版本号，请二次验证'));
       if (!tok) return;

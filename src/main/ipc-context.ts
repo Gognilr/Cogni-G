@@ -3,7 +3,7 @@ import path from 'path';
 import { RateLimiter } from './utils/rate-limiter';
 import { capabilityManager } from './ipc-capabilities';
 import { assertEntityAccess as assertEntityAccessForActor } from './entity-access-guard';
-import type { EntityAccessResult, EntityAction, EntityKind } from './entity-access-guard';
+import type { EntityAccessResult, EntityAction, EntityId, EntityKind } from './entity-access-guard';
 
 // ── 共享上下文接口 ────────────────────────────────────────────────────────────
 export interface IpcContext {
@@ -27,7 +27,7 @@ export interface IpcContext {
    */
   assertTaskAccess(taskId: number): void;
   /** V5.7 S1：由实体自身 ID 反查根实体并按当前主进程用户执行统一访问校验。 */
-  assertEntityAccess(kind: EntityKind, id: number, action: EntityAction): EntityAccessResult;
+  assertEntityAccess(kind: EntityKind, id: EntityId, action: EntityAction): EntityAccessResult;
   getMainWindow(): BrowserWindow | null;
   getIsQuitting(): boolean;
   setIsQuitting(v: boolean): void;

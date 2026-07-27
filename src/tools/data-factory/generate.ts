@@ -180,14 +180,28 @@ export function generate(opts: GenerateOptions): GenerateResult {
   };
   const manifestFile: EmittedFile = { rel: 'manifest.json', content: Buffer.from(stableStringify(manifest), 'utf8') };
 
-  const outPath = path.resolve(opts.outDir, scenario.dataset_id);
+  const outputRoot = path.resolve(opts.outDir);
+  const outPath = resolveDirectDatasetPath(outputRoot, scenario.dataset_id);
   const files = [manifestFile, ...allFiles];
   if (!opts.dryRun) {
-    fs.rmSync(outPath, { recursive: true, force: true });
-    for (const f of files) {
-      const abs = path.join(outPath, f.rel);
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, f.content);
+    fs.mkdirSync(outputRoot, { recursive: true });
+    const nonce = `${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
+    const tempPath = resolveDirectDatasetPath(outputRoot, `${scenario.dataset_id}.tmp-${nonce}`);
+    const backupPath = resolveDirectDatasetPath(outputRoot, `${scenario.dataset_id}.bak-${nonce}`);
+    try {
+      fs.mkdirSync(tempPath, { recursive: false });
+      for (const f of files) {
+        const abs = path.join(tempPath, f.rel);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, f.content);
+      }
+      if (fs.existsSync(outPath)) fs.renameSync(outPath, backupPath);
+      fs.renameSync(tempPath, outPath);
+      if (fs.existsSync(backupPath)) fs.rmSync(backupPath, { recursive: true, force: true });
+    } catch (error) {
+      if (fs.existsSync(tempPath)) fs.rmSync(tempPath, { recursive: true, force: true });
+      if (!fs.existsSync(outPath) && fs.existsSync(backupPath)) fs.renameSync(backupPath, outPath);
+      throw error;
     }
   }
 
@@ -254,6 +268,9 @@ function buildLedger(scenario: Scenario, pipeline: PipelineResult, injectedDefec
 /** 场景静态校验（DF1 期硬约束）。 */
 export function validateScenario(scenario: Scenario): void {
   if (!scenario.dataset_id || typeof scenario.dataset_id !== 'string') throw new Error('场景缺少 dataset_id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(scenario.dataset_id) || scenario.dataset_id === '.' || scenario.dataset_id === '..') {
+    throw new Error('场景 dataset_id 只能是 1-64 位安全目录名（字母、数字、点、下划线、连字符），且不能是 . 或 ..');
+  }
   if (!scenario.dataset_version || typeof scenario.dataset_version !== 'string') throw new Error('场景缺少 dataset_version（数据集版本号，V6.0 DF3 版本化要求）');
   if (!Number.isInteger(scenario.seed)) throw new Error('场景 seed 必须为整数');
   if (!Number.isFinite(scenario.span_days) || scenario.span_days <= 0) throw new Error('场景 span_days 必须为正数');
@@ -277,6 +294,16 @@ export function validateScenario(scenario: Scenario): void {
       if (!v.ok) throw new Error(`transform ${tr.node_id} 质量字段「${q.field_code}」表达式非法：${v.error}`);
     }
   }
+}
+
+function resolveDirectDatasetPath(outputRoot: string, datasetId: string): string {
+  const target = path.resolve(outputRoot, datasetId);
+  const relative = path.relative(outputRoot, target);
+  if (!relative || relative === '.' || relative === '..' || relative.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relative) || relative.includes(path.sep) || relative.includes(path.posix.sep)) {
+    throw new Error(`数据集输出路径不是输出根的直接子目录：${datasetId}`);
+  }
+  return target;
 }
 
 /** 单条缺陷规格静态校验（DF2）：type 合法 + 类型必需的 target/window/params 齐全，否则阻断式报错。 */

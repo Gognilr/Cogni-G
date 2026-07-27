@@ -660,6 +660,13 @@ export function backfillTaskCreatorUserId(database: Database.Database): void {
  * importBuiltinNeedleCokePack 在首次安装时按"仅空表插入"语义导入。
  * 本函数仅保留演示装置的图谱节点/边回填（锚点节点齐备且 seed-* 节点不存在时执行）。
  */
+const BUILTIN_NEEDLE_COKE_NODE_IDS = [
+  'nc-f01', 'nc-t101', 'nc-t102', 'nc-f02',
+  'nc-h101', 'nc-h102', 'nc-dc101', 'nc-dc102', 'nc-dc103', 'nc-sp02',
+  'nc-c101', 'nc-t103', 'nc-v101', 'nc-sp01', 'nc-s02',
+  'nc-k201', 'nc-t201', 'nc-s01',
+] as const;
+
 function seedDemoGraphTopology(database: Database.Database, force = false): void {
   // #10：内置针状焦延迟焦化装置「完整真实工艺图谱」种子（节点 + 边 + 测点绑定）。
   //
@@ -810,9 +817,11 @@ function seedProcessDefs(database: Database.Database): void {
       VALUES ('needle_coke', '针状焦延迟焦化', 'needle_coke_delayed_coking', 1, 'builtin-needle-coke', 0)
     `).run();
 
+    const placeholders = BUILTIN_NEEDLE_COKE_NODE_IDS.map(() => '?').join(',');
     database.prepare(
-      "UPDATE cp_graph_nodes SET process_code = 'needle_coke' WHERE node_id LIKE 'nc-%' AND process_code IS NULL"
-    ).run();
+      `UPDATE cp_graph_nodes SET process_code = 'needle_coke'
+       WHERE node_id IN (${placeholders}) AND process_code IS NULL`
+    ).run(...BUILTIN_NEEDLE_COKE_NODE_IDS);
     database.prepare(
       "UPDATE cp_graph_area_defs SET process_code = 'needle_coke' WHERE pack_id = 'builtin-needle-coke' AND process_code IS NULL"
     ).run();
@@ -861,24 +870,24 @@ export function resetBuiltinGraphTopology(database: Database.Database): { nodeCo
   database.pragma('foreign_keys = OFF');
   try {
     const txn = database.transaction(() => {
-      // #1：「重置为内置图谱」按工艺范围隔离——仅清除内置针状焦(process_code='needle_coke')
-      // 与未分类(NULL，本厂自建/历史遗留)节点及其依赖，**保留其它已导入工艺包**（FCC/乙烯等）。
-      // 此前为全库 DELETE，会连带摧毁所有导入工艺包 → 本修复改为范围内删除。
-      const SCOPE = "(process_code = 'needle_coke' OR process_code IS NULL)";
+      // 仅清除已归属 needle_coke 的节点，以及升级前尚未回填 process_code 的确定性内置节点。
+      // 未分类(NULL)不是“内置”的同义词：本厂自建/历史遗留节点必须保留。
+      const placeholders = BUILTIN_NEEDLE_COKE_NODE_IDS.map(() => '?').join(',');
+      const SCOPE = `(process_code = 'needle_coke' OR (process_code IS NULL AND node_id IN (${placeholders})))`;
       const inScope = `node_id IN (SELECT node_id FROM cp_graph_nodes WHERE ${SCOPE})`;
       // 测点绑定（按待删节点）
-      database.prepare(`DELETE FROM cp_graph_node_metrics WHERE ${inScope}`).run();
+      database.prepare(`DELETE FROM cp_graph_node_metrics WHERE ${inScope}`).run(...BUILTIN_NEEDLE_COKE_NODE_IDS);
       // 边（任一端落在待删节点；跨工艺边本不应存在，仍按 FK 安全清理）
       database.prepare(
         `DELETE FROM cp_graph_edges WHERE from_node IN (SELECT node_id FROM cp_graph_nodes WHERE ${SCOPE}) OR to_node IN (SELECT node_id FROM cp_graph_nodes WHERE ${SCOPE})`
-      ).run();
+      ).run(...BUILTIN_NEEDLE_COKE_NODE_IDS, ...BUILTIN_NEEDLE_COKE_NODE_IDS);
       // 周期实体绑定在待删节点上 → 随范围一并清除（含其特征），并解除任务对这些周期的关联
       const cyclesInScope = `cycle_id IN (SELECT cycle_id FROM operation_cycles WHERE ${inScope})`;
-      try { database.prepare(`DELETE FROM cycle_features WHERE ${cyclesInScope}`).run(); } catch { /* 表可能不存在，忽略 */ }
-      try { database.prepare(`UPDATE analysis_tasks SET cycle_id = NULL, cycle_phase_hours = NULL WHERE ${cyclesInScope}`).run(); } catch { /* 列可能不存在，忽略 */ }
-      database.prepare(`DELETE FROM operation_cycles WHERE ${inScope}`).run();
+      try { database.prepare(`DELETE FROM cycle_features WHERE ${cyclesInScope}`).run(...BUILTIN_NEEDLE_COKE_NODE_IDS); } catch { /* 表可能不存在，忽略 */ }
+      try { database.prepare(`UPDATE analysis_tasks SET cycle_id = NULL, cycle_phase_hours = NULL WHERE ${cyclesInScope}`).run(...BUILTIN_NEEDLE_COKE_NODE_IDS); } catch { /* 列可能不存在，忽略 */ }
+      database.prepare(`DELETE FROM operation_cycles WHERE ${inScope}`).run(...BUILTIN_NEEDLE_COKE_NODE_IDS);
       // 节点本体（范围内）
-      database.prepare(`DELETE FROM cp_graph_nodes WHERE ${SCOPE}`).run();
+      database.prepare(`DELETE FROM cp_graph_nodes WHERE ${SCOPE}`).run(...BUILTIN_NEEDLE_COKE_NODE_IDS);
     });
     txn();
   } finally {
@@ -888,9 +897,11 @@ export function resetBuiltinGraphTopology(database: Database.Database): { nodeCo
   // 阶段 A：重新播种的 nc-* 节点 process_code 为 NULL，须立即回填 needle_coke，
   // 否则「按工艺过滤」下针状焦图谱为空，须等下次启动 seedProcessDefs 才生效。
   try {
+    const placeholders = BUILTIN_NEEDLE_COKE_NODE_IDS.map(() => '?').join(',');
     database.prepare(
-      "UPDATE cp_graph_nodes SET process_code = 'needle_coke' WHERE node_id LIKE 'nc-%' AND process_code IS NULL"
-    ).run();
+      `UPDATE cp_graph_nodes SET process_code = 'needle_coke'
+       WHERE node_id IN (${placeholders}) AND process_code IS NULL`
+    ).run(...BUILTIN_NEEDLE_COKE_NODE_IDS);
   } catch { /* process_code 列缺失（旧库）时静默 */ }
   const nodeCount = (database.prepare('SELECT COUNT(*) AS n FROM cp_graph_nodes').get() as { n: number }).n;
   const edgeCount = (database.prepare('SELECT COUNT(*) AS n FROM cp_graph_edges').get() as { n: number }).n;

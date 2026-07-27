@@ -3379,9 +3379,14 @@ app.whenReady().then(async () => {
   if(!dbMod || !dbMod.resetBuiltinGraphTopology || !graphRepo){ skip('S53 依赖未加载'); }
   else {
     await t('S53-1 重置按工艺范围隔离：重播内置针状焦 + 保留其它已导入工艺包(FCC等)', () => {
-      // S52 已导入 fcc 等工艺包。#1：重置只清内置针状焦+未分类范围，FCC 节点须存活。
+      // S52 已导入 fcc 等工艺包。重置只清内置针状焦，FCC 与未分类用户节点均须存活。
       const fccBefore = db.prepare("SELECT COUNT(*) AS n FROM cp_graph_nodes WHERE process_code = 'fcc'").get().n;
       assertGt(fccBefore, 0, '重置前 fcc 工艺包已有节点（前置条件）');
+      db.prepare(`INSERT INTO cp_graph_nodes (node_id,node_type,display_name,x,y,process_code)
+        VALUES ('S53-user-null-a','unit','未分类用户节点A',0,0,NULL),
+               ('S53-user-null-b','unit','未分类用户节点B',1,1,NULL)`).run();
+      db.prepare(`INSERT INTO cp_graph_edges (edge_id,from_node,to_node,edge_type)
+        VALUES ('S53-user-null-edge','S53-user-null-a','S53-user-null-b','material')`).run();
       const r = dbMod.resetBuiltinGraphTopology(db);
       assertGt(r.nodeCount, 0, '重置后节点非空');
       const ncN = db.prepare("SELECT COUNT(*) AS n FROM cp_graph_nodes WHERE node_id LIKE 'nc-%'").get().n;
@@ -3389,6 +3394,10 @@ app.whenReady().then(async () => {
       // #1 核心不变量：其它已导入工艺包不被摧毁
       const fccAfter = db.prepare("SELECT COUNT(*) AS n FROM cp_graph_nodes WHERE process_code = 'fcc'").get().n;
       assertEq(fccAfter, fccBefore, '重置不影响已导入 fcc 工艺包节点（按工艺范围隔离）');
+      assertEq(db.prepare("SELECT COUNT(*) AS n FROM cp_graph_nodes WHERE node_id LIKE 'S53-user-null-%'").get().n, 2,
+        '重置不得把 process_code=NULL 的用户节点误判为内置节点');
+      assertNotNull(db.prepare("SELECT edge_id FROM cp_graph_edges WHERE edge_id='S53-user-null-edge'").get(),
+        '未分类用户节点之间的边必须保留');
     });
 
     await t('S53-2 重置后 nc-* 节点 process_code 立即回填 needle_coke（无需重启）', () => {
@@ -7810,6 +7819,45 @@ app.whenReady().then(async () => {
       DROP TABLE IF EXISTS causal_attribution_reports;
     `;
 
+  // v55（外部审查 B1）反向脚本：移除账型触发器，并把批次经济结果还原为 v54 无 FK 形态。
+  const V55_REVERSE_SQL = `
+      DROP TRIGGER IF EXISTS trg_batch_economic_results_run_type_insert;
+      DROP TRIGGER IF EXISTS trg_batch_economic_results_run_type_update;
+      CREATE TABLE _rev_v55_batch_economic_results (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        actual_run_id TEXT,
+        estimated_run_id TEXT,
+        scenario_run_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO _rev_v55_batch_economic_results
+        (id,batch_id,actual_run_id,estimated_run_id,scenario_run_id,created_at,updated_at)
+        SELECT id,batch_id,actual_run_id,estimated_run_id,scenario_run_id,created_at,updated_at
+        FROM batch_economic_results;
+      DROP TABLE batch_economic_results;
+      ALTER TABLE _rev_v55_batch_economic_results RENAME TO batch_economic_results;
+    `;
+
+  const V56_REVERSE_SQL = `
+      DROP INDEX IF EXISTS idx_config_change_sets_requester;
+      ALTER TABLE configuration_change_sets DROP COLUMN requested_by_user_id;
+      ALTER TABLE configuration_change_sets DROP COLUMN reviewed_by_user_id;
+      ALTER TABLE configuration_change_sets DROP COLUMN applied_by_user_id;
+    `;
+
+  const V57_REVERSE_SQL = `
+      ALTER TABLE conversion_formulas DROP COLUMN created_by_user_id;
+      ALTER TABLE conversion_formulas DROP COLUMN created_by_name;
+      ALTER TABLE conversion_formulas DROP COLUMN ast_sha256;
+      ALTER TABLE conversion_formulas DROP COLUMN output_unit;
+      ALTER TABLE conversion_formulas DROP COLUMN approval_reason;
+      ALTER TABLE econ_field_links DROP COLUMN formula_id;
+      ALTER TABLE economic_calculation_lines DROP COLUMN formula_input_sha256;
+      ALTER TABLE economic_calculation_runs DROP COLUMN source_evidence_sha256;
+    `;
+
   // ══ SM2 迁移升级可靠性（V5.2 M2：升级前快照 + R-1 硬停）══════════════════════
   section('SM2 迁移升级可靠性 (M2)');
   {
@@ -7838,6 +7886,12 @@ app.whenReady().then(async () => {
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      57: { drop: V57_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('conversion_formulas') WHERE name='created_by_user_id'" },
+      56: { drop: V56_REVERSE_SQL,
+            check: "SELECT 1 FROM pragma_table_info('configuration_change_sets') WHERE name='requested_by_user_id'" },
+      55: { drop: V55_REVERSE_SQL,
+            check: "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_batch_economic_results_run_type_insert'" },
       54: { drop: V54_REVERSE_SQL,
             check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='causal_attribution_reports'" },
       53: { drop: V53_REVERSE_SQL,
@@ -8005,13 +8059,92 @@ app.whenReady().then(async () => {
       let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
       assertNotNull(e,'高版本库必须阻断'); assertEq(e.name,'MigrationError');
     });
-    await t('foreign_key_check 孤儿数据仅告警不阻断（appliedAny=true）', ()=>{
-      // 造一条 decision_snapshots 引用不存在 task 的孤儿行 → FK 违规但 verify 不应抛
+    await t('foreign_key_check 具名历史豁免仅告警不阻断（decision_snapshots）', ()=>{
+      // decision_snapshots 是显式历史兼容白名单；其它表不得继承此豁免。
       const p=path.join(fx,'orphan.db'); fs.copyFileSync(base,p);
       const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
       d.prepare("INSERT INTO decision_snapshots(snapshot_id,task_id) VALUES('SM3-orphan',9999999)").run();
-      let e=null; try{ mig.verifyPostMigration(d,true); }catch(x){ e=x; } d.close();
-      assert(!e,'FK 孤儿应仅告警');
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assert(!e,'具名历史表孤儿应仅告警');
+    });
+    await t('foreign_key_check 正式事实表孤儿在无迁移启动也必须阻断', ()=>{
+      const p=path.join(fx,'formal-orphan.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.prepare(`INSERT INTO recommendation_effectiveness
+        (recommendation_id,task_id,updated_at) VALUES (-990001,-990002,?)`).run(new Date().toISOString());
+      let e=null; try{ mig.verifyPostMigration(d,false); }catch(x){ e=x; } d.close();
+      assertNotNull(e,'正式事实表 FK 孤儿必须阻断'); assertEq(e.name,'MigrationError');
+    });
+    await t('v3 遇跨节点重复 field_code 整包回滚且不推进版本', ()=>{
+      const p=path.join(fx,'v3-duplicate.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec('DROP INDEX idx_node_metrics_field');
+      const sample=d.prepare('SELECT field_code FROM cp_graph_node_metrics LIMIT 1').get();
+      d.prepare(`INSERT INTO cp_graph_nodes(node_id,node_type,display_name,x,y)
+        VALUES ('SM3-v3-duplicate-node','unit','v3 duplicate fixture',0,0)`).run();
+      d.prepare(`INSERT INTO cp_graph_node_metrics(node_id,field_code)
+        VALUES ('SM3-v3-duplicate-node',?)`).run(sample.field_code);
+      d.pragma('user_version = 2');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true}); d.close();
+      assertNotNull(e,'重复 field_code 必须阻断 v3'); assertEq(e.name,'MigrationError');
+      assertEq(ver,2,'v3 失败后 user_version 必须保持 v2');
+    });
+    await t('legacy 基线非幂等错误必须抛出且不得 stamp v1', ()=>{
+      const p=path.join(fx,'legacy-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec('DROP TABLE property_correlations; CREATE TABLE property_correlations(id INTEGER PRIMARY KEY)');
+      d.pragma('user_version = 0');
+      let e=null; try{ mig.migrateOldTables(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true}); d.close();
+      assertNotNull(e,'畸形存量表不得被 legacy 基线吞错'); assertEq(e.name,'MigrationError');
+      assertEq(ver,0,'legacy 基线失败不得推进版本');
+    });
+    await t('v53 同名畸形表必须回滚并停在 v52', ()=>{
+      const p=path.join(fx,'v53-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(V55_REVERSE_SQL);
+      d.exec(V54_REVERSE_SQL);
+      d.exec(V53_REVERSE_SQL);
+      d.exec(`CREATE TABLE recommendation_effectiveness(
+        recommendation_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, updated_at TEXT NOT NULL)`);
+      d.pragma('user_version = 52');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const cols=d.prepare('PRAGMA table_info(recommendation_effectiveness)').all().map(x=>x.name).join(',');
+      d.close();
+      assertNotNull(e,'v53 畸形表必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,52,'v53 失败后必须停在 v52'); assertEq(cols,'recommendation_id,task_id,updated_at');
+    });
+    await t('v54 同名畸形表必须回滚并停在 v53', ()=>{
+      const p=path.join(fx,'v54-malformed.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(V55_REVERSE_SQL);
+      d.exec(V54_REVERSE_SQL);
+      d.exec(`CREATE TABLE causal_attribution_reports(
+        id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, created_at TEXT NOT NULL)`);
+      d.pragma('user_version = 53');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const cols=d.prepare('PRAGMA table_info(causal_attribution_reports)').all().map(x=>x.name).join(',');
+      d.close();
+      assertNotNull(e,'v54 畸形表必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,53,'v54 失败后必须停在 v53'); assertEq(cols,'id,task_id,created_at');
+    });
+    await t('v55 迁移前发现批次经济孤儿必须回滚并保留原行', ()=>{
+      const p=path.join(fx,'v55-orphan.db'); fs.copyFileSync(base,p);
+      const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      d.exec(V55_REVERSE_SQL);
+      d.prepare(`INSERT INTO batch_economic_results
+        (id,batch_id,created_at,updated_at) VALUES ('SM3-v55-orphan','missing-batch',?,?)`)
+        .run(new Date().toISOString(),new Date().toISOString());
+      d.pragma('user_version = 54');
+      let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
+      const ver=d.pragma('user_version',{simple:true});
+      const kept=!!d.prepare("SELECT 1 FROM batch_economic_results WHERE id='SM3-v55-orphan'").get();
+      d.close();
+      assertNotNull(e,'v55 存量孤儿必须阻断'); assertEq(e.name,'MigrationError');
+      assertEq(ver,54,'v55 失败后必须停在 v54'); assertEq(kept,true,'失败不得删除原始孤儿行');
     });
   }
 
@@ -8042,13 +8175,14 @@ app.whenReady().then(async () => {
       assert(!s.after.pendingUniqueIndex, '干净数据不应留下 pending 标记');
     });
 
-    await t('M4 duplicate-field-code-v2：重复 field_code 优雅降级并写 pending 标记', ()=>{
+    await t('M4 duplicate-field-code-v2：重复 field_code 阻断 v3 且原库不推进', ()=>{
       const s = byName['duplicate-field-code-v2'];
       assertNotNull(s, '应有 duplicate-field-code-v2 场景');
       assertEq(s.ok, true, s.error || '场景应通过');
-      assertEq(s.after.version, drill.latest, '脏数据降级后仍应完成版本升级');
-      assertEq(s.after.nodeMetricsIndexUnique, false, '重复 field_code 不应强建唯一索引');
-      assert(String(s.after.pendingUniqueIndex || '').includes('dup_field'), 'pending 标记应包含重复字段');
+      assertEq(s.after.version, 2, '脏数据必须停在 v2，禁止假成功推进版本');
+      assertEq(s.after.nodeMetricsIndexUnique, false, '阻断后应保留原非唯一索引与原数据');
+      assert(!s.after.pendingUniqueIndex, '阻断式迁移不再用 pending 标记伪装约束已落地');
+      assert(/field_code/.test(s.error || ''), '错误应点名 field_code 唯一性冲突');
     });
 
     await t('M4 dry-run-plan：getMigrationPlan 只预览不推进 user_version', ()=>{
@@ -15782,17 +15916,24 @@ app.whenReady().then(async () => {
     else {
       const exists = (name) => !!j1db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
       const fkOf = (name) => j1db.prepare(`PRAGMA foreign_key_list(${name})`).all();
-      await t('SJ1-1 路径①新库全量建：四张经济表、三账枚举与六条运行/明细 FK 就位', () => {
+      await t('SJ1-1 路径①新库全量建：四张经济表、三账枚举、十条 FK 与账型触发器就位', () => {
         assertEq(j1db.pragma('user_version', { simple: true }), migJ1.LATEST_MIGRATION_VERSION, '新库必须到最新迁移版本');
         for (const name of ['conversion_formulas', 'economic_calculation_runs', 'economic_calculation_lines', 'batch_economic_results']) assert(exists(name), `${name} 应建立`);
         const runFks = fkOf('economic_calculation_runs');
         const lineFks = fkOf('economic_calculation_lines');
+        const resultFks = fkOf('batch_economic_results');
         assert(runFks.some(f => f.table === 'production_batches' && f.from === 'batch_id'), '运行必须关联生产批次');
         assert(runFks.some(f => f.table === 'analysis_tasks' && f.from === 'task_id'), '运行必须关联任务');
         assert(runFks.some(f => f.table === 'econ_price_books' && f.from === 'price_book_id'), '运行必须关联账套');
         assert(lineFks.some(f => f.table === 'economic_calculation_runs' && f.from === 'run_id'), '明细必须关联运行');
         assert(lineFks.some(f => f.table === 'data_lineage_records' && f.from === 'quantity_lineage_id'), '明细必须关联数量血缘');
         assert(lineFks.some(f => f.table === 'conversion_formulas' && f.from === 'formula_id'), '明细必须关联转换公式');
+        assert(resultFks.some(f => f.table === 'production_batches' && f.from === 'batch_id'), '批次结果必须关联生产批次');
+        for (const column of ['actual_run_id', 'estimated_run_id', 'scenario_run_id']) {
+          assert(resultFks.some(f => f.table === 'economic_calculation_runs' && f.from === column), `${column} 必须关联经济运行`);
+        }
+        assertNotNull(j1db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_batch_economic_results_run_type_insert'").get(),
+          '批次结果写入必须有账型一致性触发器');
         let badType = null;
         try { j1db.prepare(`INSERT INTO economic_calculation_runs (id,task_id,calculation_type,status,calculation_snapshot_json,created_at) VALUES ('SJ1-BAD',-1,'MIXED','draft','{}',?)`).run(new Date().toISOString()); } catch (e) { badType = e; }
         assertNotNull(badType, 'ACTUAL/ESTIMATED/SCENARIO 之外的账型必须被库约束拒绝');
@@ -16858,10 +16999,12 @@ app.whenReady().then(async () => {
       try { ({ reconciliationService: reconciliationSvc } = require(path.join(R, 'dist/services/reconciliation-service'))); } catch (e) { throw e; }
       const si1Id = `SI1-${Date.now()}`;
       const measuredCode = `${si1Id}-measured`, missingCode = `${si1Id}-missing`;
-      db.prepare('INSERT INTO field_dictionary (field_code,field_name,data_type,field_category,precision_abs) VALUES (?,?,?,?,?)')
-        .run(measuredCode, 'SI1 measured', 'number', 'process', 3);
-      db.prepare('INSERT INTO field_dictionary (field_code,field_name,data_type,field_category,precision_abs) VALUES (?,?,?,?,NULL)')
-        .run(missingCode, 'SI1 missing', 'number', 'process');
+      db.prepare('INSERT INTO field_dictionary (field_code,field_name,data_type,field_category,unit,standard_field_type,precision_abs) VALUES (?,?,?,?,?,?,?)')
+        .run(measuredCode, 'SI1 measured', 'number', 'process', 'kg/h', 'flow', 3);
+      db.prepare('INSERT INTO field_dictionary (field_code,field_name,data_type,field_category,unit,standard_field_type,precision_abs) VALUES (?,?,?,?,?,?,NULL)')
+        .run(missingCode, 'SI1 missing', 'number', 'process', 'kg/h', 'flow');
+      db.prepare('INSERT INTO production_batches (id,process_code,batch_type,batch_no,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+        .run(si1Id, 'SI1', 'process', si1Id, 'confirmed', new Date().toISOString(), new Date().toISOString());
       const model = reconciliationSvc.save(null, {
         process_code: 'SI1', name: si1Id, input_definition: [measuredCode], output_definition: [missingCode], status: 'active',
       }, 'SI1 tester');
@@ -16873,7 +17016,14 @@ app.whenReady().then(async () => {
           eliminated: [], u_hat: [1, 1], localization_capable: false };
       };
       try {
-        const result = await reconciliationSvc.run({ model_id: model.id, batch_id: si1Id, values: { [measuredCode]: 10, [missingCode]: 10 } });
+        const result = await reconciliationSvc.run({
+          model_id: model.id,
+          batch_id: si1Id,
+          values: {
+            [measuredCode]: { value: 10, unit: 'kg/h', source: 'MANUAL_VERIFIED', source_record_id: `${si1Id}:measured` },
+            [missingCode]: { value: 10, unit: 'kg/h', source: 'MANUAL_VERIFIED', source_record_id: `${si1Id}:missing` },
+          },
+        });
         closeToSI1(captured.sigma[0], Math.sqrt(3), 1e-12, 'precision_abs=3 的 σ');
         assertEq(captured.measured_mask[0], true, '有精度的数值是测量变量');
         assertEq(captured.measured_mask[1], false, '缺 precision_abs 的数值必须变为未测变量');

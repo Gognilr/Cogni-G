@@ -6,7 +6,7 @@
  * 本脚本不提交二进制 fixture，而是在运行时生成最小化 SQLite fixture：
  *   - clean-v1-to-current：v1 基线库升到当前版本；
  *   - missing-index-v2：v2 库缺 idx_node_metrics_field，v3 应补唯一索引；
- *   - duplicate-field-code-v2：v2 库存在跨节点重复 field_code，v3 应优雅降级并写 pending 标记；
+ *   - duplicate-field-code-v2：v2 库存在跨节点重复 field_code，v3 应阻断并停留在 v2；
  *   - dry-run-plan：getMigrationPlan 仅预览，不改库。
  *
  * 用法：
@@ -309,13 +309,12 @@ function runMigrationDrill(options = {}) {
     'duplicate-field-code-v2',
     path.join(baseDir, 'duplicate-field-code-v2.db'),
     (file) => { createMinimalV1Fixture(file, { withIndex: true, duplicateFieldCode: true }); promoteToV2(file); },
-    ({ before, after, error }) => !error
+    ({ before, after, error }) => !!error
       && before.version === 2
-      && after.version === mig.LATEST_MIGRATION_VERSION
+      && after.version === 2
       && after.nodeMetricsIndexExists
       && !after.nodeMetricsIndexUnique
-      && typeof after.pendingUniqueIndex === 'string'
-      && after.pendingUniqueIndex.includes('dup_field')
+      && !after.pendingUniqueIndex
       && after.integrity === 'ok'
   ));
 
@@ -387,7 +386,7 @@ function renderMarkdown(report) {
       : s.name === 'missing-index-v2'
         ? 'v2 缺 idx_node_metrics_field；v3 自动补唯一索引'
         : s.name === 'duplicate-field-code-v2'
-          ? '重复 field_code 不 brick；保留非唯一索引并写 pending 标记'
+          ? '重复 field_code 阻断 v3；保留原数据且 user_version 停在 v2'
           : 'getMigrationPlan 仅预览 v3→latest，不改 user_version';
     lines.push(`| \`${s.name}\` | ${s.ok ? '✅' : '❌'} | ${s.before.version} | ${s.after.version} | ${assertion} |`);
   }

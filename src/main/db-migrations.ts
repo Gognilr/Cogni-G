@@ -52,24 +52,18 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       // 非唯一 idx_node_metrics_field，全局唯一此前只靠应用层 graph:bindMetric 阻断式校验。
       // 本迁移把它固化为 DB 层唯一索引 backstop（替换同名非唯一索引，兼顾唯一约束 + field_code 查找）。
       //
-      // 稳健性（不 brick 启动）：存量库若存在历史跨节点重复（违反铁律#8的旧脏数据 / 早期 pack 导入
-      // 未去重），不抛错阻断——保留数据、跳过唯一索引、loud warn；应用层阻断仍生效。人工解绑重复后
-      // 重启不会重跑本包（已 stamp v3），如需补建索引可手动执行同名 CREATE UNIQUE INDEX。
+      // 存量库若存在历史跨节点重复，必须阻断且整包回滚；不能在唯一约束未成立时推进 user_version。
       const dups = db.prepare(
         `SELECT field_code, COUNT(DISTINCT node_id) AS nodes
          FROM cp_graph_node_metrics
          GROUP BY field_code HAVING COUNT(DISTINCT node_id) > 1`
       ).all() as Array<{ field_code: string; nodes: number }>;
       if (dups.length > 0) {
-        log.warn(
-          `[DB Migration v3] 检测到 ${dups.length} 个 field_code 跨节点重复（违反铁律#8的历史脏数据）：`
+        throw new MigrationError(
+          `[DB Migration v3] field_code 全局唯一性不成立，检测到 ${dups.length} 个跨节点重复：`
           + dups.map(d => `${d.field_code}(${d.nodes} 节点)`).join('、')
-          + ' —— 已跳过全局唯一索引创建以避免启动阻断；应用层阻断仍生效，'
-          + '请手动解绑重复绑定后执行 `CREATE UNIQUE INDEX idx_node_metrics_field ON cp_graph_node_metrics(field_code)` 启用 DB 层约束。'
+          + '。请先解绑重复绑定后重试迁移。'
         );
-        // V-2（M3）：把"因脏数据跳过唯一索引"从一次性 warn 升级为持久化标记，供迁移后 verify 与运维可见。
-        _setMigrationSetting(db, PENDING_UNIQUE_INDEX_SETTING, dups.map(d => `${d.field_code}(${d.nodes})`).join('、'));
-        return; // 保留原非唯一索引，优雅降级
       }
       db.exec('DROP INDEX IF EXISTS idx_node_metrics_field');
       db.exec('CREATE UNIQUE INDEX idx_node_metrics_field ON cp_graph_node_metrics(field_code)');
@@ -1891,9 +1885,12 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         impact_preview_json TEXT,
         configuration_version INTEGER,
         requested_by TEXT NOT NULL,
+        requested_by_user_id INTEGER,
         reviewed_by TEXT,
+        reviewed_by_user_id INTEGER,
         reviewed_at TEXT,
         applied_by TEXT,
+        applied_by_user_id INTEGER,
         applied_at TEXT,
         review_note TEXT,
         created_at TEXT NOT NULL,
@@ -2053,18 +2050,36 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
         estimated_run_id TEXT,
         scenario_run_id TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+        FOREIGN KEY (actual_run_id) REFERENCES economic_calculation_runs(id),
+        FOREIGN KEY (estimated_run_id) REFERENCES economic_calculation_runs(id),
+        FOREIGN KEY (scenario_run_id) REFERENCES economic_calculation_runs(id)
       )`);
 
-      const requireColumns = (table: string, expected: string[]): void => {
+      const requireColumns = (table: string, expected: string[], knownForwardColumns: string[] = []): void => {
         const actual = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(x => x.name);
-        if (actual.join('|') !== expected.join('|')) {
+        const missing = expected.filter(column => !actual.includes(column));
+        const unexpected = actual.filter(column => !expected.includes(column) && !knownForwardColumns.includes(column));
+        if (missing.length > 0 || unexpected.length > 0) {
           throw new MigrationError(`[v52] ${table} 既有结构不符合 J1 DDL（实际=${actual.join(',')}）`);
         }
       };
-      requireColumns('conversion_formulas', ['id', 'name', 'input_schema_json', 'output_dimension', 'expression', 'version', 'validation_status', 'approved_by', 'approved_at', 'created_at']);
-      requireColumns('economic_calculation_runs', ['id', 'batch_id', 'task_id', 'calculation_type', 'price_book_id', 'price_book_updated_at', 'price_snapshot_sha256', 'status', 'raw_cost', 'energy_cost', 'utility_cost', 'product_revenue', 'byproduct_revenue', 'contribution_margin', 'calculation_snapshot_json', 'created_at']);
-      requireColumns('economic_calculation_lines', ['id', 'run_id', 'line_type', 'item_code', 'quantity', 'quantity_unit', 'unit_price', 'price_unit', 'amount', 'quantity_lineage_id', 'price_source', 'formula_id', 'status', 'error_code', 'created_at']);
+      requireColumns(
+        'conversion_formulas',
+        ['id', 'name', 'input_schema_json', 'output_dimension', 'expression', 'version', 'validation_status', 'approved_by', 'approved_at', 'created_at'],
+        ['created_by_user_id', 'created_by_name', 'ast_sha256', 'output_unit', 'approval_reason']
+      );
+      requireColumns(
+        'economic_calculation_runs',
+        ['id', 'batch_id', 'task_id', 'calculation_type', 'price_book_id', 'price_book_updated_at', 'price_snapshot_sha256', 'status', 'raw_cost', 'energy_cost', 'utility_cost', 'product_revenue', 'byproduct_revenue', 'contribution_margin', 'calculation_snapshot_json', 'created_at'],
+        ['source_evidence_sha256']
+      );
+      requireColumns(
+        'economic_calculation_lines',
+        ['id', 'run_id', 'line_type', 'item_code', 'quantity', 'quantity_unit', 'unit_price', 'price_unit', 'amount', 'quantity_lineage_id', 'price_source', 'formula_id', 'status', 'error_code', 'created_at'],
+        ['formula_input_sha256']
+      );
       requireColumns('batch_economic_results', ['id', 'batch_id', 'actual_run_id', 'estimated_run_id', 'scenario_run_id', 'created_at', 'updated_at']);
       const hasFk = (table: string, parent: string, from: string): boolean =>
         (db.prepare(`PRAGMA foreign_key_list(${table})`).all() as Array<{ table: string; from: string }>)
@@ -2074,20 +2089,352 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
           !hasFk('economic_calculation_runs', 'econ_price_books', 'price_book_id') ||
           !hasFk('economic_calculation_lines', 'economic_calculation_runs', 'run_id') ||
           !hasFk('economic_calculation_lines', 'data_lineage_records', 'quantity_lineage_id') ||
-          !hasFk('economic_calculation_lines', 'conversion_formulas', 'formula_id')) {
-        throw new MigrationError('[v52] J1 经济运行/明细外键缺失');
+          !hasFk('economic_calculation_lines', 'conversion_formulas', 'formula_id') ||
+          !hasFk('batch_economic_results', 'production_batches', 'batch_id') ||
+          !hasFk('batch_economic_results', 'economic_calculation_runs', 'actual_run_id') ||
+          !hasFk('batch_economic_results', 'economic_calculation_runs', 'estimated_run_id') ||
+          !hasFk('batch_economic_results', 'economic_calculation_runs', 'scenario_run_id')) {
+        throw new MigrationError('[v52] J1 经济运行/明细/批次结果外键缺失');
       }
       const fkAfter = (db.pragma('foreign_key_check') as unknown[]).length;
       if (fkAfter > fkBefore) throw new MigrationError(`[v52] foreign_key_check 从 ${fkBefore} 升至 ${fkAfter}`);
       log.info(`[v52] J1 经济结构已就位（foreign_key_check=${fkAfter}）`);
     },
   },
-  { version: 53, label: 'V6.0 M2 建议兑现五值与副作用证据', statements: [`CREATE TABLE IF NOT EXISTS recommendation_effectiveness (recommendation_id INTEGER PRIMARY KEY,task_id INTEGER NOT NULL,before_value REAL,recommended_value REAL,approved_value REAL,executed_value REAL,observed_value REAL,expected_benefit REAL,observed_benefit REAL,realization_rate REAL,side_effects_json TEXT NOT NULL DEFAULT '[]',training_candidate_id INTEGER,missing_json TEXT NOT NULL DEFAULT '[]',updated_at TEXT NOT NULL,FOREIGN KEY(recommendation_id) REFERENCES recommendations(id),FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),FOREIGN KEY(training_candidate_id) REFERENCES model_training_candidates(id))`, `CREATE INDEX IF NOT EXISTS idx_recommendation_effectiveness_task ON recommendation_effectiveness(task_id,updated_at DESC)`] },
-  { version: 54, label: 'V6.0 C3a 配对相似批次因果收益归因', statements: [
-    `CREATE TABLE IF NOT EXISTS causal_attribution_reports (id TEXT PRIMARY KEY,task_id INTEGER NOT NULL,recommendation_id INTEGER NOT NULL,treated_batch_id TEXT NOT NULL,control_batch_id TEXT NOT NULL,actual_benefit REAL NOT NULL,balance_json TEXT NOT NULL,evidence_json TEXT NOT NULL,evidence_sha256 TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('AVAILABLE','UNAVAILABLE')),created_at TEXT NOT NULL,FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),FOREIGN KEY(recommendation_id) REFERENCES recommendations(id),FOREIGN KEY(treated_batch_id) REFERENCES production_batches(id),FOREIGN KEY(control_batch_id) REFERENCES production_batches(id))`,
-    `CREATE INDEX IF NOT EXISTS idx_causal_attribution_task ON causal_attribution_reports(task_id,created_at DESC)`
-  ] },
+  {
+    version: 53,
+    label: 'V6.0 M2 建议兑现五值与副作用证据',
+    statements: [],
+    run: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS recommendation_effectiveness (
+        recommendation_id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL,
+        before_value REAL,
+        recommended_value REAL,
+        approved_value REAL,
+        executed_value REAL,
+        observed_value REAL,
+        expected_benefit REAL,
+        observed_benefit REAL,
+        realization_rate REAL,
+        side_effects_json TEXT NOT NULL DEFAULT '[]',
+        training_candidate_id INTEGER,
+        missing_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY(recommendation_id) REFERENCES recommendations(id),
+        FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),
+        FOREIGN KEY(training_candidate_id) REFERENCES model_training_candidates(id)
+      )`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_recommendation_effectiveness_task
+        ON recommendation_effectiveness(task_id, updated_at DESC)`);
+      verifyV53Schema(db);
+    },
+  },
+  {
+    version: 54,
+    label: 'V6.0 C3a 配对相似批次因果收益归因',
+    statements: [],
+    run: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS causal_attribution_reports (
+        id TEXT PRIMARY KEY,
+        task_id INTEGER NOT NULL,
+        recommendation_id INTEGER NOT NULL,
+        treated_batch_id TEXT NOT NULL,
+        control_batch_id TEXT NOT NULL,
+        actual_benefit REAL NOT NULL,
+        balance_json TEXT NOT NULL,
+        evidence_json TEXT NOT NULL,
+        evidence_sha256 TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL CHECK(status IN ('AVAILABLE','UNAVAILABLE')),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(task_id) REFERENCES analysis_tasks(id),
+        FOREIGN KEY(recommendation_id) REFERENCES recommendations(id),
+        FOREIGN KEY(treated_batch_id) REFERENCES production_batches(id),
+        FOREIGN KEY(control_batch_id) REFERENCES production_batches(id)
+      )`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_causal_attribution_task
+        ON causal_attribution_reports(task_id, created_at DESC)`);
+      verifyV53Schema(db);
+      verifyV54Schema(db);
+    },
+  },
+  {
+    version: 55,
+    label: 'V6.0 外部审查 B1：批次经济结果引用/账型一致性与最新事实表结构收口',
+    statements: [],
+    run: migrateV55BatchEconomicIntegrity,
+  },
+  {
+    version: 56,
+    label: 'V6.0 外部审查 B2：配置变更集稳定用户归属',
+    statements: [],
+    run: migrateV56ConfigChangeOwnership,
+  },
+  {
+    version: 57,
+    label: 'V6.0 外部审查 B5：经济事实来源、公式审批与追溯证据',
+    statements: [],
+    run: migrateV57EconomicEvidence,
+  },
 ];
+
+function requireExactColumns(
+  db: Database.Database,
+  context: string,
+  table: string,
+  expected: string[]
+): void {
+  const actual = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(x => x.name);
+  if (actual.join('|') !== expected.join('|')) {
+    throw new MigrationError(
+      `${context} ${table} 结构漂移（实际=${actual.join(',') || '<missing>'}，期望=${expected.join(',')}）`
+    );
+  }
+}
+
+function requireForeignKeys(
+  db: Database.Database,
+  context: string,
+  table: string,
+  expected: Array<{ parent: string; from: string }>
+): void {
+  const actual = db.prepare(`PRAGMA foreign_key_list(${table})`).all() as Array<{ table: string; from: string }>;
+  const missing = expected.filter(item => !actual.some(row => row.table === item.parent && row.from === item.from));
+  if (missing.length > 0) {
+    throw new MigrationError(
+      `${context} ${table} 外键缺失：${missing.map(x => `${x.from}->${x.parent}`).join('、')}`
+    );
+  }
+}
+
+function requireIndex(db: Database.Database, context: string, table: string, index: string): void {
+  const indexes = db.prepare(`PRAGMA index_list(${table})`).all() as Array<{ name: string }>;
+  if (!indexes.some(row => row.name === index)) {
+    throw new MigrationError(`${context} ${table} 索引 ${index} 缺失`);
+  }
+}
+
+function verifyV53Schema(db: Database.Database): void {
+  const context = '[v53]';
+  requireExactColumns(db, context, 'recommendation_effectiveness', [
+    'recommendation_id', 'task_id', 'before_value', 'recommended_value', 'approved_value',
+    'executed_value', 'observed_value', 'expected_benefit', 'observed_benefit',
+    'realization_rate', 'side_effects_json', 'training_candidate_id', 'missing_json', 'updated_at',
+  ]);
+  requireForeignKeys(db, context, 'recommendation_effectiveness', [
+    { parent: 'recommendations', from: 'recommendation_id' },
+    { parent: 'analysis_tasks', from: 'task_id' },
+    { parent: 'model_training_candidates', from: 'training_candidate_id' },
+  ]);
+  requireIndex(db, context, 'recommendation_effectiveness', 'idx_recommendation_effectiveness_task');
+}
+
+function verifyV54Schema(db: Database.Database): void {
+  const context = '[v54]';
+  requireExactColumns(db, context, 'causal_attribution_reports', [
+    'id', 'task_id', 'recommendation_id', 'treated_batch_id', 'control_batch_id',
+    'actual_benefit', 'balance_json', 'evidence_json', 'evidence_sha256', 'status', 'created_at',
+  ]);
+  requireForeignKeys(db, context, 'causal_attribution_reports', [
+    { parent: 'analysis_tasks', from: 'task_id' },
+    { parent: 'recommendations', from: 'recommendation_id' },
+    { parent: 'production_batches', from: 'treated_batch_id' },
+    { parent: 'production_batches', from: 'control_batch_id' },
+  ]);
+  requireIndex(db, context, 'causal_attribution_reports', 'idx_causal_attribution_task');
+  const ddl = (db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='causal_attribution_reports'"
+  ).get() as { sql?: string } | undefined)?.sql ?? '';
+  const compact = ddl.replace(/\s+/g, '').toUpperCase();
+  if (!compact.includes("CHECK(STATUSIN('AVAILABLE','UNAVAILABLE'))")) {
+    throw new MigrationError(`${context} causal_attribution_reports.status CHECK 约束缺失`);
+  }
+}
+
+const BATCH_ECONOMIC_RESULT_TRIGGER_NAMES = [
+  'trg_batch_economic_results_run_type_insert',
+  'trg_batch_economic_results_run_type_update',
+] as const;
+
+function verifyBatchEconomicResultSchema(db: Database.Database, context = '[v55]'): void {
+  requireExactColumns(db, context, 'batch_economic_results', [
+    'id', 'batch_id', 'actual_run_id', 'estimated_run_id', 'scenario_run_id', 'created_at', 'updated_at',
+  ]);
+  requireForeignKeys(db, context, 'batch_economic_results', [
+    { parent: 'production_batches', from: 'batch_id' },
+    { parent: 'economic_calculation_runs', from: 'actual_run_id' },
+    { parent: 'economic_calculation_runs', from: 'estimated_run_id' },
+    { parent: 'economic_calculation_runs', from: 'scenario_run_id' },
+  ]);
+  const triggers = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='batch_economic_results'"
+  ).all() as Array<{ name: string }>;
+  for (const name of BATCH_ECONOMIC_RESULT_TRIGGER_NAMES) {
+    if (!triggers.some(row => row.name === name)) {
+      throw new MigrationError(`${context} batch_economic_results 账型触发器 ${name} 缺失`);
+    }
+  }
+}
+
+function migrateV55BatchEconomicIntegrity(db: Database.Database): void {
+  verifyV53Schema(db);
+  verifyV54Schema(db);
+  requireExactColumns(db, '[v55]', 'batch_economic_results', [
+    'id', 'batch_id', 'actual_run_id', 'estimated_run_id', 'scenario_run_id', 'created_at', 'updated_at',
+  ]);
+
+  const invalid = db.prepare(`
+    SELECT ber.id,
+      CASE
+        WHEN pb.id IS NULL THEN 'batch_id'
+        WHEN ber.actual_run_id IS NOT NULL
+          AND (ar.id IS NULL OR ar.batch_id <> ber.batch_id OR ar.calculation_type <> 'ACTUAL') THEN 'actual_run_id'
+        WHEN ber.estimated_run_id IS NOT NULL
+          AND (er.id IS NULL OR er.batch_id <> ber.batch_id OR er.calculation_type <> 'ESTIMATED') THEN 'estimated_run_id'
+        WHEN ber.scenario_run_id IS NOT NULL
+          AND (sr.id IS NULL OR sr.batch_id <> ber.batch_id OR sr.calculation_type <> 'SCENARIO') THEN 'scenario_run_id'
+      END AS bad_field
+    FROM batch_economic_results ber
+    LEFT JOIN production_batches pb ON pb.id = ber.batch_id
+    LEFT JOIN economic_calculation_runs ar ON ar.id = ber.actual_run_id
+    LEFT JOIN economic_calculation_runs er ON er.id = ber.estimated_run_id
+    LEFT JOIN economic_calculation_runs sr ON sr.id = ber.scenario_run_id
+    WHERE pb.id IS NULL
+       OR (ber.actual_run_id IS NOT NULL
+         AND (ar.id IS NULL OR ar.batch_id <> ber.batch_id OR ar.calculation_type <> 'ACTUAL'))
+       OR (ber.estimated_run_id IS NOT NULL
+         AND (er.id IS NULL OR er.batch_id <> ber.batch_id OR er.calculation_type <> 'ESTIMATED'))
+       OR (ber.scenario_run_id IS NOT NULL
+         AND (sr.id IS NULL OR sr.batch_id <> ber.batch_id OR sr.calculation_type <> 'SCENARIO'))
+    LIMIT 20
+  `).all() as Array<{ id: string; bad_field: string }>;
+  if (invalid.length > 0) {
+    throw new MigrationError(
+      `[v55] batch_economic_results 存在孤儿或串账，迁移已阻断：`
+      + invalid.map(row => `${row.id}.${row.bad_field}`).join('、')
+    );
+  }
+
+  const currentFks = db.prepare('PRAGMA foreign_key_list(batch_economic_results)').all() as Array<{
+    table: string; from: string;
+  }>;
+  const requiredFks = [
+    { table: 'production_batches', from: 'batch_id' },
+    { table: 'economic_calculation_runs', from: 'actual_run_id' },
+    { table: 'economic_calculation_runs', from: 'estimated_run_id' },
+    { table: 'economic_calculation_runs', from: 'scenario_run_id' },
+  ];
+  const needsRebuild = requiredFks.some(
+    expected => !currentFks.some(row => row.table === expected.table && row.from === expected.from)
+  );
+
+  if (needsRebuild) {
+    db.exec(`CREATE TABLE batch_economic_results__v55 (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT NOT NULL,
+      actual_run_id TEXT,
+      estimated_run_id TEXT,
+      scenario_run_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (batch_id) REFERENCES production_batches(id),
+      FOREIGN KEY (actual_run_id) REFERENCES economic_calculation_runs(id),
+      FOREIGN KEY (estimated_run_id) REFERENCES economic_calculation_runs(id),
+      FOREIGN KEY (scenario_run_id) REFERENCES economic_calculation_runs(id)
+    )`);
+    db.exec(`INSERT INTO batch_economic_results__v55
+      (id,batch_id,actual_run_id,estimated_run_id,scenario_run_id,created_at,updated_at)
+      SELECT id,batch_id,actual_run_id,estimated_run_id,scenario_run_id,created_at,updated_at
+      FROM batch_economic_results`);
+    db.exec('DROP TABLE batch_economic_results');
+    db.exec('ALTER TABLE batch_economic_results__v55 RENAME TO batch_economic_results');
+  }
+
+  const mismatchPredicate = `
+    (NEW.actual_run_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM economic_calculation_runs r
+      WHERE r.id=NEW.actual_run_id AND r.batch_id=NEW.batch_id AND r.calculation_type='ACTUAL'
+    ))
+    OR (NEW.estimated_run_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM economic_calculation_runs r
+      WHERE r.id=NEW.estimated_run_id AND r.batch_id=NEW.batch_id AND r.calculation_type='ESTIMATED'
+    ))
+    OR (NEW.scenario_run_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM economic_calculation_runs r
+      WHERE r.id=NEW.scenario_run_id AND r.batch_id=NEW.batch_id AND r.calculation_type='SCENARIO'
+    ))`;
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_batch_economic_results_run_type_insert
+    BEFORE INSERT ON batch_economic_results
+    FOR EACH ROW WHEN ${mismatchPredicate}
+    BEGIN
+      SELECT RAISE(ABORT, 'batch_economic_results run/batch/type mismatch');
+    END`);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS trg_batch_economic_results_run_type_update
+    BEFORE UPDATE OF batch_id,actual_run_id,estimated_run_id,scenario_run_id ON batch_economic_results
+    FOR EACH ROW WHEN ${mismatchPredicate}
+    BEGIN
+      SELECT RAISE(ABORT, 'batch_economic_results run/batch/type mismatch');
+    END`);
+  verifyBatchEconomicResultSchema(db);
+}
+
+function migrateV56ConfigChangeOwnership(db: Database.Database): void {
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(configuration_change_sets)').all() as Array<{ name: string }>).map(row => row.name)
+  );
+  for (const column of ['requested_by_user_id', 'reviewed_by_user_id', 'applied_by_user_id']) {
+    if (!columns.has(column)) db.exec(`ALTER TABLE configuration_change_sets ADD COLUMN ${column} INTEGER`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_config_change_sets_requester
+    ON configuration_change_sets(requested_by_user_id, status, updated_at DESC)`);
+  verifyConfigChangeOwnershipSchema(db, '[v56]');
+}
+
+function verifyConfigChangeOwnershipSchema(db: Database.Database, context: string): void {
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(configuration_change_sets)').all() as Array<{ name: string }>).map(row => row.name)
+  );
+  const missing = ['requested_by_user_id', 'reviewed_by_user_id', 'applied_by_user_id']
+    .filter(column => !columns.has(column));
+  if (missing.length > 0) {
+    throw new MigrationError(`${context} configuration_change_sets 稳定身份列缺失：${missing.join('、')}`);
+  }
+  requireIndex(db, context, 'configuration_change_sets', 'idx_config_change_sets_requester');
+}
+
+function migrateV57EconomicEvidence(db: Database.Database): void {
+  const addColumnIfMissing = (table: string, column: string, definition: string): void => {
+    const columns = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(row => row.name)
+    );
+    if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+
+  addColumnIfMissing('conversion_formulas', 'created_by_user_id', 'INTEGER');
+  addColumnIfMissing('conversion_formulas', 'created_by_name', 'TEXT');
+  addColumnIfMissing('conversion_formulas', 'ast_sha256', 'TEXT');
+  addColumnIfMissing('conversion_formulas', 'output_unit', 'TEXT');
+  addColumnIfMissing('conversion_formulas', 'approval_reason', 'TEXT');
+  addColumnIfMissing('econ_field_links', 'formula_id', 'TEXT');
+  addColumnIfMissing('economic_calculation_lines', 'formula_input_sha256', 'TEXT');
+  addColumnIfMissing('economic_calculation_runs', 'source_evidence_sha256', 'TEXT');
+
+  const required: Array<[string, string[]]> = [
+    ['conversion_formulas', ['created_by_user_id', 'created_by_name', 'ast_sha256', 'output_unit', 'approval_reason']],
+    ['econ_field_links', ['formula_id']],
+    ['economic_calculation_lines', ['formula_input_sha256']],
+    ['economic_calculation_runs', ['source_evidence_sha256']],
+  ];
+  for (const [table, expected] of required) {
+    const columns = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(row => row.name)
+    );
+    const missing = expected.filter(column => !columns.has(column));
+    if (missing.length > 0) {
+      throw new MigrationError(`[v57] ${table} 经济证据列缺失：${missing.join('、')}`);
+    }
+  }
+}
 
 /**
  * v47 ⚑ 欠账清偿：给 `data_lineage_records.batch_id` 补回 → `production_batches(id)` 外键。
@@ -2638,14 +2985,20 @@ const POST_MIGRATION_SENTINEL_TABLES = [
   'whatif_runs',
   'model_training_runs', // v42：训练解耦通用训练证据表
   'system_runtime_profiles', // v44：运行模式档案（PRODUCTION 证据门的开关所在）
+  'batch_economic_results', 'recommendation_effectiveness', 'causal_attribution_reports',
 ];
+
+// 已知历史兼容面：早期 decision_snapshots 未强制任务父行，现装机可能留有孤儿。
+// 只有这里显式列出的旧表可降级为告警；V6 正式事实表及其余表一律 fail-closed。
+const NON_BLOCKING_LEGACY_FK_TABLES = new Set(['decision_snapshots']);
 
 /**
  * M3 迁移后校验（审计 V-1/V-2/V-3）：所有迁移应用完毕后运行。
  * - **版本终检**：user_version 应 == LATEST（< 视为迁移未完成→硬停；> 视为降级→仅告警不阻断）。
  * - **哨兵表存在性**（总是跑，廉价）：缺失 → 硬停。
- * - **结构完整性**（仅当本次确有迁移应用 `appliedAny`，避免每次启动全库扫描）：
- *   `integrity_check != ok` → 硬停；`foreign_key_check` 命中 → **仅告警**（不阻断——避免存量孤儿数据 brick 现装机）。
+ * - **结构完整性**：V6 最新事实表结构与 `foreign_key_check` 每次启动都校验；
+ *   `integrity_check` 仅在本次确有迁移应用时运行。
+ * - 外键孤儿默认硬停；仅 `NON_BLOCKING_LEGACY_FK_TABLES` 中具名历史表可告警放行。
  * 任何硬停都抛 `MigrationError`，复用 M2 的 `initDatabase` 硬停链路（不落 fallback 空库、原库不动）。
  */
 export function verifyPostMigration(database: Database.Database, appliedAny: boolean): void {
@@ -2671,39 +3024,60 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
     );
   }
 
-  // V-2：若 v3 全局唯一索引仍处"因脏数据跳过"态，明确告警（不阻断）。
-  try {
-    const row = database.prepare(
-      'SELECT setting_value FROM app_settings WHERE setting_key = ?'
-    ).get(PENDING_UNIQUE_INDEX_SETTING) as { setting_value: string } | undefined;
-    if (row?.setting_value) {
-      log.warn(
-        `[DB Migration Verify] 全局唯一索引 idx_node_metrics_field 仍未建立（历史跨节点重复 field_code：${row.setting_value}）。`
-        + `应用层阻断仍生效；解绑重复后可手动 CREATE UNIQUE INDEX 补建以清除本标记。`
-      );
-    }
-  } catch { /* 标记查询失败不影响校验结论 */ }
-
-  if (!appliedAny) return; // 本次无迁移应用：跳过昂贵的全库扫描
-
-  const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;
-  if (integrity !== 'ok') {
+  const fieldIndexes = database.prepare('PRAGMA index_list(cp_graph_node_metrics)').all() as Array<{
+    name: string; unique: number;
+  }>;
+  const uniqueFieldIndex = fieldIndexes.some(
+    row => row.name === 'idx_node_metrics_field' && Number(row.unique) === 1
+  );
+  const pendingUnique = database.prepare(
+    'SELECT setting_value FROM app_settings WHERE setting_key = ?'
+  ).get(PENDING_UNIQUE_INDEX_SETTING) as { setting_value: string } | undefined;
+  if (!uniqueFieldIndex || pendingUnique?.setting_value) {
     throw new MigrationError(
-      `[DB Migration Verify] 迁移后 integrity_check 未通过：${String(integrity).slice(0, 200)}`
+      `[DB Migration Verify] field_code 全局唯一 DB 约束未成立`
+      + (pendingUnique?.setting_value ? `（历史重复：${pendingUnique.setting_value}）` : '')
     );
   }
 
+  verifyV53Schema(database);
+  verifyV54Schema(database);
+  verifyBatchEconomicResultSchema(database, '[DB Migration Verify]');
+  verifyConfigChangeOwnershipSchema(database, '[DB Migration Verify]');
+
+  if (appliedAny) {
+    const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;
+    if (integrity !== 'ok') {
+      throw new MigrationError(
+        `[DB Migration Verify] 迁移后 integrity_check 未通过：${String(integrity).slice(0, 200)}`
+      );
+    }
+  }
+
   try {
-    const fk = database.pragma('foreign_key_check') as Array<{ table?: string }>;
-    if (Array.isArray(fk) && fk.length > 0) {
-      const tables = Array.from(new Set(fk.map(v => v.table).filter(Boolean))).slice(0, 8).join('、');
+    const fk = database.pragma('foreign_key_check') as Array<{ table?: string; rowid?: number }>;
+    const blocking = fk.filter(row => !row.table || !NON_BLOCKING_LEGACY_FK_TABLES.has(row.table));
+    const tolerated = fk.filter(row => !!row.table && NON_BLOCKING_LEGACY_FK_TABLES.has(row.table));
+    if (blocking.length > 0) {
+      const details = blocking.slice(0, 12)
+        .map(row => `${row.table ?? '<unknown>'}#${row.rowid ?? '?'}`).join('、');
+      throw new MigrationError(
+        `[DB Migration Verify] foreign_key_check 命中 ${blocking.length} 处非豁免孤儿：${details}`
+      );
+    }
+    if (tolerated.length > 0) {
+      const tables = Array.from(new Set(tolerated.map(v => v.table))).join('、');
       log.warn(
-        `[DB Migration Verify] foreign_key_check 命中 ${fk.length} 处外键孤儿（表：${tables}）`
-        + `——多为存量历史数据，不阻断启动；建议后续数据清理。`
+        `[DB Migration Verify] foreign_key_check 命中 ${tolerated.length} 处具名历史豁免孤儿（表：${tables}），`
+        + `已按兼容白名单放行；建议后续数据清理。`
       );
     }
   } catch (e) {
-    log.warn(`[DB Migration Verify] foreign_key_check 执行异常（跳过，不阻断）：${(e as Error).message}`);
+    if (e instanceof MigrationError) throw e;
+    throw new MigrationError(
+      `[DB Migration Verify] foreign_key_check 执行失败：${(e as Error).message}`,
+      e
+    );
   }
 }
 
@@ -2792,8 +3166,8 @@ export function finalizeMigrationBaseline(database: Database.Database): void {
 /**
  * v0→v1 legacy 基线：历史累积的幂等迁移数组。已冻结，新迁移走 VERSIONED_MIGRATIONS。
  * 错误策略：duplicate column / already exists = 幂等预期，静默；
- * no such table = 全新库预期（ALTER 排在主 schema CREATE 之前）静默，存量库记录告警；
- * 其余 = 告警（带语句头，可审计）。
+ * no such table = 仅全新库第一/二遍预期（ALTER 排在主 schema CREATE 之前）静默；
+ * 存量库的缺表及其余非幂等错误一律抛出，整包回滚且不得 stamp v1。
  */
 function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): void {
   const tableExists = (tableName: string): boolean => {
@@ -4075,7 +4449,6 @@ function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): voi
     )`,
     `CREATE INDEX IF NOT EXISTS idx_scaleup_runs_project ON scaleup_runs(project_id, created_at)`,
   ];
-  const noSuchTableOnExisting: string[] = [];
   for (const sql of migrations) {
     try {
       database.exec(sql);
@@ -4088,20 +4461,14 @@ function runLegacyBaseline(database: Database.Database, isFreshDb: boolean): voi
         msg.includes('duplicate column name')
       ) continue;
       if (msg.includes('no such table')) {
-        // 全新库：ALTER/UPDATE 排在主 schema CREATE 之前，目标表尚不存在，属预期，静默；
-        // 存量库：目标表可能晚于该库版本引入（由主 CREATE 补齐列到位），可容忍但不再静默——
-        // 逐条记录并汇总告警，真实迁移失败不被掩盖。
-        if (!isFreshDb) {
-          noSuchTableOnExisting.push(`${msg.slice(0, 120)} ← ${sql.replace(/\s+/g, ' ').slice(0, 100)}`);
-        }
-        continue;
+        if (isFreshDb) continue;
       }
-      log.warn(`[DB Migration] 非预期迁移错误: ${msg.slice(0, 200)} ← ${sql.replace(/\s+/g, ' ').slice(0, 120)}`);
+      throw new MigrationError(
+        `[DB Migration legacy] 非幂等错误：${msg.slice(0, 200)}`
+        + ` ← ${sql.replace(/\s+/g, ' ').slice(0, 160)}`,
+        e
+      );
     }
-  }
-  if (noSuchTableOnExisting.length > 0) {
-    log.warn(`[DB Migration] 存量库基线迁移出现 ${noSuchTableOnExisting.length} 条 "no such table"（目标表由主 schema CREATE 补齐则无害，否则需排查）：`);
-    for (const line of noSuchTableOnExisting) log.warn(`  - ${line}`);
   }
 }
 

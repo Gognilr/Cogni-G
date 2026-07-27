@@ -19,6 +19,17 @@
   /** @type {Object<string, {precision_abs: number|null, unit: string|null, field_name: string|null}>|null} */
   var _dictCache = null;
   var _loadingPromise = null;
+  var _dictReady = false;
+  var _listeners = [];
+
+  function _notify(reason) {
+    _listeners.slice().forEach(function (listener) {
+      try { listener(reason); } catch (e) { /* 单个渲染监听器失败不得阻断其他监听器 */ }
+    });
+    if (typeof window.CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new window.CustomEvent('quantity-dictionary-changed', { detail: { reason: reason } }));
+    }
+  }
 
   /** 由绝对精度（半宽 a）推算显示小数位数；precision_abs 缺失/非正数/非有限数 → null。 */
   function decimalsFromPrecisionAbs(precisionAbs) {
@@ -58,23 +69,31 @@
         field_name: f.field_name != null ? f.field_name : null
       };
     });
+    _dictReady = true;
+    _loadingPromise = null;
+    _notify('primed');
   }
 
   /** 懒加载字典（去重并发请求）；无 window.api.dict 时静默留空（兜底位数生效）。 */
   function ensureQuantityDictLoaded() {
-    if (_dictCache) return Promise.resolve(_dictCache);
+    if (_dictReady && _dictCache) return Promise.resolve(_dictCache);
     if (_loadingPromise) return _loadingPromise;
     _loadingPromise = Promise.resolve().then(function () {
       if (!window.api || !window.api.dict || typeof window.api.dict.listFields !== 'function') {
         _dictCache = _dictCache || {};
+        _dictReady = true;
+        _notify('unavailable');
         return _dictCache;
       }
       return window.api.dict.listFields().then(function (res) {
         if (res && res.ok && Array.isArray(res.data)) primeQuantityDict(res.data);
         else _dictCache = _dictCache || {};
+        if (!_dictReady) { _dictReady = true; _notify('loaded-empty'); }
         return _dictCache;
       }).catch(function () {
         _dictCache = _dictCache || {};
+        _dictReady = true;
+        _notify('load-failed');
         return _dictCache;
       });
     });
@@ -89,7 +108,11 @@
    */
   function formatQuantity(fieldCode, value, opts) {
     opts = opts || {};
-    if (!_dictCache) { ensureQuantityDictLoaded(); } // 后台补齐，不阻塞本次渲染
+    if (!_dictReady) {
+      ensureQuantityDictLoaded();
+      if (value == null || value === '' || !isFinite(Number(value))) return opts.placeholder != null ? opts.placeholder : '--';
+      return opts.loadingPlaceholder != null ? opts.loadingPlaceholder : '…';
+    }
     var entry = _dictCache ? _dictCache[fieldCode] : null;
     var precisionAbs = entry ? entry.precision_abs : null;
     var text = formatQuantityValue(value, precisionAbs, opts);
@@ -97,8 +120,23 @@
     return text;
   }
 
+  function invalidateQuantityDict() {
+    _dictCache = null;
+    _loadingPromise = null;
+    _dictReady = false;
+    _notify('invalidated');
+  }
+
+  function onQuantityDictChange(listener) {
+    if (typeof listener !== 'function') return function () {};
+    _listeners.push(listener);
+    return function () { _listeners = _listeners.filter(function (item) { return item !== listener; }); };
+  }
+
   window.formatQuantity = formatQuantity;
   window.formatQuantityValue = formatQuantityValue;
   window.primeQuantityDict = primeQuantityDict;
   window.ensureQuantityDictLoaded = ensureQuantityDictLoaded;
+  window.invalidateQuantityDict = invalidateQuantityDict;
+  window.onQuantityDictChange = onQuantityDictChange;
 })();

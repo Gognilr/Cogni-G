@@ -35,6 +35,7 @@ import {
 // V6.0 G1：文件解析五签名唯一入口（CSV/Excel/JSON 三适配器），本服务不再自建解析路径
 import {
   resolveAdapter,
+  FileAdapterError,
   type FileAdapterKind,
   type MappedSample,
   type ParsedFile,
@@ -501,6 +502,9 @@ export class HistorianImportService {
     const timeFrom = timeRange.from;
     const timeTo = timeRange.to;
     const quality = adapter.getImportedQuality(mapped);
+    if (!quality.assessable || quality.qualityScore === null) {
+      throw new FileAdapterError('IMPORT_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效读数，已阻断正式导入');
+    }
 
     // 5. 来源声明（G1）：缺声明人即阻断，避免落库后 C1 血缘因证据不全再报约束错
     const declaration = normalizeSourceDeclaration({

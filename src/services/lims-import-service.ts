@@ -112,6 +112,9 @@ export class LimsImportService {
     if (!filePath) throw new LimsImportError('LIMS_IMPORT_INVALID', 'filePath 不能为空');
     const preview = await this.preview(filePath, input.mappings);
     if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
+    if (!preview.quality.assessable || preview.quality.qualityScore === null) {
+      throw new LimsImportError('LIMS_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效化验读数，已阻断正式导入');
+    }
     if (preview.mapped.badRows > 0 || preview.mapped.incompleteRecords > 0) {
       throw new LimsImportError('LIMS_RECORD_INCOMPLETE', `文件含 ${preview.mapped.badRows} 条无效记录、${preview.mapped.incompleteRecords} 条五项信息不完整记录，须修正后导入`);
     }

@@ -231,6 +231,12 @@ function sameDimOrThrow(a: Quantity, b: Quantity, op: string): void {
   if (a.dim !== b.dim) {
     throw new DimensionError('DIMENSION_MISMATCH', `${op}: ${a.dim} 与 ${b.dim} 量纲不同`);
   }
+  if (a.baseUnit.trim().toLowerCase() !== b.baseUnit.trim().toLowerCase()) {
+    throw new DimensionError(
+      'CROSS_DIMENSION_CONVERSION',
+      `${op}: 同量纲 Quantity 尚未归一到同一 baseUnit（${a.baseUnit} / ${b.baseUnit}）`,
+    );
+  }
 }
 
 /**
@@ -245,6 +251,9 @@ export function add(a: Quantity, b: Quantity): Quantity {
   const qa = requireQuantity(a, 'add 左操作数');
   const qb = requireQuantity(b, 'add 右操作数');
   if (qa.dim === DIM_TEMPERATURE && qb.dim === DIM_TEMPERATURE_DELTA) {
+    if (qa.baseUnit.trim().toLowerCase() !== qb.baseUnit.trim().toLowerCase()) {
+      throw new DimensionError('CROSS_DIMENSION_CONVERSION', `add: 温度与温差 baseUnit 不一致（${qa.baseUnit} / ${qb.baseUnit}）`);
+    }
     return makeQuantity(qa.value + qb.value, qa.baseUnit, qa.dim);
   }
   if (qa.dim === DIM_TEMPERATURE && qb.dim === DIM_TEMPERATURE) {
@@ -265,9 +274,13 @@ export function sub(a: Quantity, b: Quantity): Quantity {
   const qa = requireQuantity(a, 'sub 左操作数');
   const qb = requireQuantity(b, 'sub 右操作数');
   if (qa.dim === DIM_TEMPERATURE && qb.dim === DIM_TEMPERATURE) {
+    sameDimOrThrow(qa, qb, 'sub');
     return makeQuantity(qa.value - qb.value, qa.baseUnit, DIM_TEMPERATURE_DELTA);
   }
   if (qa.dim === DIM_TEMPERATURE && qb.dim === DIM_TEMPERATURE_DELTA) {
+    if (qa.baseUnit.trim().toLowerCase() !== qb.baseUnit.trim().toLowerCase()) {
+      throw new DimensionError('CROSS_DIMENSION_CONVERSION', `sub: 温度与温差 baseUnit 不一致（${qa.baseUnit} / ${qb.baseUnit}）`);
+    }
     return makeQuantity(qa.value - qb.value, qa.baseUnit, DIM_TEMPERATURE);
   }
   sameDimOrThrow(qa, qb, 'sub');
@@ -302,6 +315,12 @@ function joinUnit(a: string, b: string, sep: '·' | '/'): string {
   return `${a}${sep}${b}`;
 }
 
+function derivedBaseUnit(dim: DimensionKey, a: string, b: string, fallback: string): string {
+  if (dim !== DIM_CURRENCY) return fallback;
+  const currencyCode = `${a} ${b}`.match(/\b[A-Z]{3}\b/);
+  return currencyCode ? currencyCode[0] : fallback;
+}
+
 /**
  * 乘法：量纲指数相加，返回泛型宽化的 Quantity（新量纲运行期算）。
  * 结果标记 `derived=true`——若结果量纲未在 field_type_dimensions 登记仍允许存在，
@@ -311,7 +330,8 @@ export function mul(a: Quantity, b: Quantity): Quantity {
   const qa = requireQuantity(a, 'mul 左操作数');
   const qb = requireQuantity(b, 'mul 右操作数');
   const dim = combineExponents(qa, qb, 1, 'mul');
-  return makeQuantity(qa.value * qb.value, joinUnit(qa.baseUnit, qb.baseUnit, '·'), dim, { derived: true });
+  const joined = joinUnit(qa.baseUnit, qb.baseUnit, '·');
+  return makeQuantity(qa.value * qb.value, derivedBaseUnit(dim, qa.baseUnit, qb.baseUnit, joined), dim, { derived: true });
 }
 
 /** 除法：量纲指数相减（除数为 0 → NON_FINITE_VALUE）。 */
@@ -322,7 +342,8 @@ export function div(a: Quantity, b: Quantity): Quantity {
   if (qb.value === 0) {
     throw new DimensionError('NON_FINITE_VALUE', 'div: 除数为 0');
   }
-  return makeQuantity(qa.value / qb.value, joinUnit(qa.baseUnit, qb.baseUnit, '/'), dim, { derived: true });
+  const joined = joinUnit(qa.baseUnit, qb.baseUnit, '/');
+  return makeQuantity(qa.value / qb.value, derivedBaseUnit(dim, qa.baseUnit, qb.baseUnit, joined), dim, { derived: true });
 }
 
 /** 无量纲纯数缩放（量纲不变）。 */

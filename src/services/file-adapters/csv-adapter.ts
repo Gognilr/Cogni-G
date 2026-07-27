@@ -7,7 +7,6 @@
 
 import * as path from 'path';
 import {
-  type CellValue,
   type FileAdapter,
   type ImportedQuality,
   type MapFieldsOptions,
@@ -24,7 +23,8 @@ import {
   computeImportedQuality,
   extractTimeRangeOf,
   mapTableFields,
-  parseCsvLine,
+  DEFAULT_IMPORT_MAX_ROWS,
+  parseCsvText,
   readFileWithSha,
   validateTableSchema,
 } from './shared';
@@ -38,18 +38,12 @@ export class CsvFileAdapter implements FileAdapter {
   }
 
   async parseLocalFile(filePath: string, options?: ParseOptions): Promise<ParsedFile> {
-    const maxRows = options?.maxRows ?? 0;
+    const requestedRows = parseInt(String(options?.maxRows ?? DEFAULT_IMPORT_MAX_ROWS), 10);
+    const maxRows = requestedRows > 0 ? Math.min(requestedRows, DEFAULT_IMPORT_MAX_ROWS) : DEFAULT_IMPORT_MAX_ROWS;
     const { buffer, sha256 } = readFileWithSha(filePath);
     let text = buffer.toString('utf8');
     if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-    const lines = text.split(/\r\n|\n|\r/);
-    const rows: CellValue[][] = [];
-    let truncated = false;
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      if (maxRows > 0 && rows.length >= maxRows) { truncated = true; break; }
-      rows.push(parseCsvLine(line));
-    }
+    const { rows, truncated } = parseCsvText(text, maxRows);
     const headerRowIndex = 0;
     const { header, dataRowCount } = buildHeaderMeta(rows, headerRowIndex);
     return {

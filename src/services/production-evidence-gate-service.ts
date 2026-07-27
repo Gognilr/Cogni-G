@@ -264,15 +264,31 @@ export class ProductionEvidenceGateService {
     };
 
     const db = getDatabase();
-    db.prepare(`INSERT INTO production_evidence_snapshots
-      (id, task_id, recommendation_id, batch_id, evidence_status, data_grade, model_status, ood_status,
-       rule_status, safety_status, economic_status, evidence_json, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      id, taskId, recommendationId, batchId, verdict.status,
-      dims.dataGrade, dims.modelStatus, dims.ood, // §0-2：ood 列存大写 L1 枚举（或 null）
-      dims.ruleVerdict, dims.safety, dims.economic,
-      JSON.stringify(evidenceJson), now,
-    );
+    db.transaction(() => {
+      const task = db.prepare(
+        'SELECT id, production_batch_id FROM analysis_tasks WHERE id=?'
+      ).get(taskId) as { id: number; production_batch_id: string | null } | undefined;
+      if (!task) throw new Error('分析任务不存在');
+      if (recommendationId != null) {
+        const recommendation = db.prepare(
+          'SELECT task_id FROM recommendations WHERE id=?'
+        ).get(recommendationId) as { task_id: number } | undefined;
+        if (!recommendation) throw new Error('建议不存在');
+        if (Number(recommendation.task_id) !== taskId) throw new Error('建议必须属于快照任务');
+      }
+      if (batchId != null && task.production_batch_id !== batchId) {
+        throw new Error('批次必须等于任务绑定的生产批次');
+      }
+      db.prepare(`INSERT INTO production_evidence_snapshots
+        (id, task_id, recommendation_id, batch_id, evidence_status, data_grade, model_status, ood_status,
+         rule_status, safety_status, economic_status, evidence_json, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        id, taskId, recommendationId, batchId, verdict.status,
+        dims.dataGrade, dims.modelStatus, dims.ood, // §0-2：ood 列存大写 L1 枚举（或 null）
+        dims.ruleVerdict, dims.safety, dims.economic,
+        JSON.stringify(evidenceJson), now,
+      );
+    })();
 
     return {
       ...verdict,

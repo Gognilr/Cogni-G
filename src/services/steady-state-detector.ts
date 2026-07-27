@@ -231,8 +231,8 @@ export function verdictFromR(rSlice: number[], rCritical = CR_R_CRITICAL, expect
   const usable = rSlice.filter(v => Number.isFinite(v));
   const infCount = rSlice.filter(v => v === Number.POSITIVE_INFINITY).length;
   if (usable.length === 0) {
-    // 全为 Inf（ν²>0 而 δ²=0，理论上不出现）→ 非稳；全为 NaN（预热）→ 判不了，交由调用方按点数不足处理
-    return { steady: infCount === 0, r_median: null, r_max: null, r_norm: null, rho, steady_ratio: 0, n_used: 0, degenerate: infCount === 0 };
+    // 没有可用统计量就是“判不了”，必须 fail-closed，不能编码为稳态。
+    return { steady: false, r_median: null, r_max: null, r_norm: null, rho, steady_ratio: 0, n_used: 0, degenerate: infCount === 0 };
   }
   const base = expectedR > 0 ? expectedR : 1;
   const sorted = [...usable].sort((a, b) => a - b);
@@ -262,12 +262,15 @@ export function isSteadySeries(
   opts?: { lambda1?: number; lambda2?: number; lambda3?: number; warmup?: number; rCritical?: number },
 ): SteadyVerdict {
   const n = values.length;
+  if (n < 3 || values.some(value => !Number.isFinite(value))) {
+    return { steady: false, r_median: null, r_max: null, r_norm: null, rho: 0, steady_ratio: 0, n_used: 0, degenerate: false };
+  }
   // 短窗按比例缩短预热（中性初始化下无需完整 1/λ 收敛期），保证窗内仍有可判定点
   const warmupOpt = opts?.warmup ?? Math.min(CR_WARMUP, Math.max(2, Math.floor(n / 3)));
   const { r, warmup, degenerate } = caoRhinehartRSeries(values, { ...opts, warmup: warmupOpt });
   const rho = estimateLag1Rho(values);
   if (degenerate) {
-    // 恒值序列：δ² 恒为 0，视作稳态（见 caoRhinehartRSeries 内注释）
+    // 只有样本充足且全部为有限常数才可判为退化稳态。
     return { steady: true, r_median: 1, r_max: 1, r_norm: 1, rho, steady_ratio: 1, n_used: Math.max(0, n - warmup), degenerate: true };
   }
   const expected = expectedRStationary(rho, opts?.lambda1 ?? CR_LAMBDA1);

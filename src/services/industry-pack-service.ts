@@ -16,6 +16,7 @@
  */
 import crypto from 'crypto';
 import type Database from 'better-sqlite3';
+import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
 
 // ── 行业包格式类型 ──────────────────────────────────────────────────────────
 export interface PackManifest {
@@ -831,6 +832,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
 
   try {
     tx();
+    invalidateQuantityMetadataCaches();
     return { ok: true, sections };
   } catch (e) {
     return { ok: false, sections, error: (e as Error).message };

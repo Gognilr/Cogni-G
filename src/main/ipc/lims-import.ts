@@ -7,6 +7,7 @@ import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { limsImportService } from '../../services/lims-import-service';
 import { auditRepository } from '../../repositories/audit-repository';
+import { assertSelectedFileAccess, grantSelectedFile } from '../selected-file-access';
 
 const Mapping = z.object({ field_code: z.string().trim().min(1).max(128), scale: z.number().finite().optional(), offset: z.number().finite().optional() });
 const PickInput = z.undefined();
@@ -27,32 +28,42 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
   };
 
-  ipcMain.handle('limsImport:pickFile', async (_event, raw: unknown) => {
+  ipcMain.handle('limsImport:pickFile', async (event, raw: unknown) => {
     const parsed = parseIpcInput(PickInput, raw); if (!parsed.ok) return parsed.result;
     const result = await dialog.showOpenDialog({
       title: '选择 LIMS 化验导出文件',
       filters: [{ name: 'LIMS 导出（Excel / CSV / JSON）', extensions: ['xlsx', 'xlsm', 'xls', 'csv', 'json'] }],
       properties: ['openFile'],
     });
-    return ipcOk(result.canceled || !result.filePaths.length ? null : result.filePaths[0]);
+    if (result.canceled || !result.filePaths.length) return ipcOk(null);
+    grantSelectedFile(event.sender.id, result.filePaths[0]);
+    return ipcOk(result.filePaths[0]);
   });
 
-  ipcMain.handle('limsImport:preview', async (_event, raw: unknown) => {
+  ipcMain.handle('limsImport:preview', async (event, raw: unknown) => {
     const parsed = parseIpcInput(PreviewInput, raw); if (!parsed.ok) return parsed.result;
     const data = parsed.data as PreviewData;
     if (Object.keys(data.mappings).length > 1000) return ipcErr('INVALID_PARAM', '单次最多 1000 条化验项目映射');
-    try { return ipcOk(await limsImportService.preview(data.file_path, data.mappings)); }
+    try {
+      const filePath = assertSelectedFileAccess(
+        event.sender.id, data.file_path, ['xlsx', 'xlsm', 'xls', 'csv', 'json'], 25 * 1024 * 1024,
+      );
+      return ipcOk(await limsImportService.preview(filePath, data.mappings));
+    }
     catch (e) { return ipcErr('LIMS_PREVIEW_FAILED', (e as Error).message); }
   });
 
-  ipcMain.handle('limsImport:importFile', async (_event, raw: unknown) => {
+  ipcMain.handle('limsImport:importFile', async (event, raw: unknown) => {
     const parsed = parseIpcInput(ImportInput, raw); if (!parsed.ok) return parsed.result;
     const data = parsed.data as ImportData;
     if (Object.keys(data.mappings).length > 1000) return ipcErr('INVALID_PARAM', '单次最多 1000 条化验项目映射');
     const auth = requireImportToken(data.capabilityToken); if (auth) return auth;
     try {
+      const filePath = assertSelectedFileAccess(
+        event.sender.id, data.file_path, ['xlsx', 'xlsm', 'xls', 'csv', 'json'], 25 * 1024 * 1024,
+      );
       const result = await limsImportService.importFile({
-        filePath: data.file_path, mappings: data.mappings, operatorName: actor(),
+        filePath, mappings: data.mappings, operatorName: actor(),
         sourceDeclaredAt: data.source_declared_at, processCode: data.process_code,
       });
       auditRepository.writeAuditLog({

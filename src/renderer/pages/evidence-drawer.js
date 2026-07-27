@@ -347,8 +347,55 @@
       '</span>';
   }
 
+  /**
+   * 三层披露 L3 的统一抽屉载体。调用方只传结构化模型，本模块独占抽屉渲染职责。
+   */
+  function openConclusion(model) {
+    model = model || {};
+    var disclosure = window.ThreeTierDisclosureModel || {};
+    var labels = disclosure.CELL_LABELS || {};
+    var technical = model.technicalEvidence || {};
+    var cellRows = (model.cells || []).map(function (cell) {
+      var label = labels[cell.key] || cell.key;
+      return '<div class="data-panel" style="padding:9px;margin-bottom:6px"><div style="font-weight:600">' +
+        _esc(label) + '：' + _esc(cell.value == null ? _t('未知') : cell.value) + '</div>' +
+        '<div class="text-xs" style="color:var(--text-secondary);margin-top:3px">' +
+        _esc(cell.detail || _t('该格未提供补充说明')) + '</div></div>';
+    }).join('');
+    var reasonRows = (technical.reasons || []).concat(technical.conditions || []).map(function (item) {
+      var text = item && (item.message || item.reason || item.code)
+        ? (item.message || item.reason || item.code)
+        : String(item);
+      return '<li>' + _esc(text) + '</li>';
+    }).join('');
+    var sourceButton = model.evidence
+      ? '<button class="gw-btn" ' + gwAction(
+          'evidence.open',
+          model.evidence.entityType,
+          model.evidence.entityId,
+          model.evidence.fieldCode || '',
+          model.evidence.fieldName || ''
+        ) + '>' + _esc(_t('查看数据来源与血缘')) + '</button>'
+      : '';
+    window.gwDrawer({
+      title: _t('结论技术全文'),
+      subtitle: _esc(String(technical.snapshotId || technical.status || '')),
+      icon: 'file-text',
+      width: '620px',
+      body: '<div class="gw-card" style="padding:10px;margin-bottom:8px"><strong>' +
+        _esc(model.conclusion || _t('暂无结论')) + '</strong></div>' +
+        cellRows +
+        (reasonRows
+          ? '<div class="gw-card" style="padding:10px"><div style="font-weight:600;margin-bottom:4px">' +
+            _esc(_t('判定理由与条件')) + '</div><ul>' + reasonRows + '</ul></div>'
+          : '') +
+        (sourceButton ? '<div style="margin-top:8px;text-align:right">' + sourceButton + '</div>' : ''),
+    });
+  }
+
   window.EvidenceDrawer = {
     open: open,
+    openConclusion: openConclusion,
     renderBadge: renderBadge,
     buildEvidenceModel: Model.buildEvidenceModel,
   };

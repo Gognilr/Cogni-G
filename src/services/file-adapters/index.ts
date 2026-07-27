@@ -15,7 +15,9 @@ import { jsonFileAdapter } from './json-adapter';
 export * from './types';
 export {
   normalizeTimestamp,
+  parseStrictFiniteNumber,
   parseCsvLine,
+  parseCsvText,
   readFileWithSha,
   detectHeaderRow,
   inferLayout,

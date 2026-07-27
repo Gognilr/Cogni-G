@@ -23,6 +23,7 @@
  *  Wave 2 批次主线落地后本聚合无需改造，只是 batch_id 会开始有值。
  */
 import type Database from 'better-sqlite3';
+import { auditRepository } from '../repositories/audit-repository';
 
 // ─── 准入判定（H-03） ─────────────────────────────────────────────────────────
 
@@ -406,8 +407,8 @@ export interface ApproveResult {
  *  · 重算等级必须恰为 **B**——A 无需批准、C/D/未评估**不可**用批准放行；
  *  · note 必填，写 `model_training_candidates.reviewed_*` 留痕。
  *
- * 审计落链由调用方（IPC 层）负责写 `audit_logs`——服务层不直接依赖审计仓库，
- * 保持纯数据边界（与 H1 同一分层口径）。
+ * 单独调用本函数只更新批准事实；正式 IPC 必须走下方
+ * `approveTrainingCandidateWithAudit`，把批准与审计哈希链置于同一事务。
  */
 export function approveTrainingCandidate(
   database: Database.Database,
@@ -442,6 +443,33 @@ export function approveTrainingCandidate(
 
   const after = evaluateCandidateAdmission(database, input.candidateId, 'FORMAL');
   return { candidateId: input.candidateId, grade: after.grade, approvedBy, approvedAt, note, admission: after };
+}
+
+/** B2-04：批准事实与哈希链审计同一事务提交；审计失败时 reviewed_* 必须回滚。 */
+export function approveTrainingCandidateWithAudit(
+  database: Database.Database,
+  input: ApproveInput,
+): { result: ApproveResult; auditId: number } {
+  return database.transaction(() => {
+    const result = approveTrainingCandidate(database, input);
+    const log = auditRepository.writeAuditLog({
+      action_code: 'TRAINING_ADMISSION_APPROVED',
+      action_target_type: 'model_training_candidate',
+      action_target_id: result.candidateId,
+      operator_name: result.approvedBy,
+      detail_json: JSON.stringify({
+        grade: result.grade,
+        decision: result.admission.decision,
+        rule_version: result.admission.ruleVersion,
+        note: result.note,
+        approved_at: result.approvedAt,
+        entities: result.admission.entities.map((x) => ({
+          type: x.entityType, id: x.entityId, grade: x.grade,
+        })),
+      }),
+    });
+    return { result, auditId: log.id };
+  })();
 }
 
 // ─── H-04 数据质量看板聚合 ────────────────────────────────────────────────────
@@ -634,7 +662,7 @@ export function getQualityDashboard(
     .all(params) as Array<{ batchId: string | null; grade: string; c: number }>;
   const batchMap = new Map<string, { batchId: string | null; A: number; B: number; C: number; D: number }>();
   for (const r of batchRows) {
-    const key = r.batchId ?? ' null';
+    const key = r.batchId ?? '\u0000null';
     let row = batchMap.get(key);
     if (!row) { row = { batchId: r.batchId ?? null, A: 0, B: 0, C: 0, D: 0 }; batchMap.set(key, row); }
     const g = normalizeGrade(r.grade);

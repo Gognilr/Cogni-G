@@ -40,7 +40,7 @@ function _buildN2Disclosure(snapshot, rec, taskId) {
     rules: { value: snapshot.rule_status || dims.ruleVerdict || t('未知'), tone: _n2Tone(snapshot.rule_status || dims.ruleVerdict) },
     interval: interval,
     risk: { value: snapshot.safety_status || dims.safety || t('未知'), tone: _n2Tone(snapshot.safety_status || dims.safety), detail: conditions.join('、') },
-    // L3 继续复用统一证据抽屉；N1 快照的全量 JSON 由管理层摘要下方的合规状态承载，不泄露工艺值。
+    technicalEvidence: { snapshotId: snapshot.id || snapshot.snapshot_id || null, status: status, dims: dims, reasons: reasons, conditions: conditions },
     evidence: rec && rec.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + rec.action_target_code, fieldCode: rec.action_target_code } : null,
   });
 }

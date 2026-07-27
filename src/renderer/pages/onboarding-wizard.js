@@ -171,6 +171,7 @@
       showToast(t('载入失败：') + gwApiErr(res, t('未知')), 'error');
       return;
     }
+    if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
     showToast(t('演示工艺包已装配'), 'success');
     _ow.packImported = true;
     _ow.step = 2;

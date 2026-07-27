@@ -7,6 +7,7 @@
  */
 
 import * as fs from 'fs';
+import * as path from 'path';
 import * as crypto from 'crypto';
 import {
   FileAdapterError,
@@ -24,28 +25,61 @@ import {
   type UnmappedSampleRow,
 } from './types';
 
-/** 时间戳规范化：接受 ISO / "YYYY-MM-DD HH:mm[:ss]" / "YYYY/M/D HH:mm[:ss]" / Date，
- *  返回本地 ISO（YYYY-MM-DDTHH:mm:ss）；无法解析返回 null。 */
+export const DEFAULT_IMPORT_MAX_BYTES = 25 * 1024 * 1024;
+/** 50 万数据行 + 1 个表头；与 Historian 既有公开上限一致。 */
+export const DEFAULT_IMPORT_MAX_ROWS = 500_001;
+export const DEFAULT_IMPORT_MAX_COLUMNS = 2_048;
+export const DEFAULT_IMPORT_MAX_CELL_CHARS = 65_536;
+
+/** 时间戳规范化：仅接受列明格式，不调用宿主机的宽松日期解析。
+ *  无时区日期按工厂壁钟保存；带 Z/偏移的 ISO 统一为 UTC。 */
 export function normalizeTimestamp(raw: unknown): string | null {
   if (raw == null) return null;
   if (raw instanceof Date) {
     if (isNaN(raw.getTime())) return null;
-    return formatLocalIso(raw);
+    return formatUtcIso(raw);
   }
   const s = String(raw).trim();
   if (!s) return null;
-  // 统一分隔符后交给 Date 解析（V8 对 "YYYY-MM-DD HH:mm:ss" 与 "YYYY/M/D" 均支持）
-  const d = new Date(s.replace('T', ' ').replace(/\//g, '-'));
-  if (isNaN(d.getTime())) return null;
-  return formatLocalIso(d);
+  const wall = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (wall) {
+    const [, ys, ms, ds, hs = '0', mins = '0', ss = '0'] = wall;
+    const y = parseInt(ys, 10), m = parseInt(ms, 10), d = parseInt(ds, 10);
+    const h = parseInt(hs, 10), min = parseInt(mins, 10), sec = parseInt(ss, 10);
+    if (!isRealCalendarTime(y, m, d, h, min, sec)) return null;
+    return formatParts(y, m, d, h, min, sec);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(s)) return null;
+  const parsed = new Date(s);
+  return Number.isFinite(parsed.getTime()) ? formatUtcIso(parsed) : null;
 }
 
-function formatLocalIso(d: Date): string {
+function isRealCalendarTime(y: number, m: number, d: number, h: number, min: number, sec: number): boolean {
+  if (y < 1 || m < 1 || m > 12 || d < 1 || h < 0 || h > 23 || min < 0 || min > 59 || sec < 0 || sec > 59) return false;
+  const probe = new Date(Date.UTC(y, m - 1, d, h, min, sec));
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d
+    && probe.getUTCHours() === h && probe.getUTCMinutes() === min && probe.getUTCSeconds() === sec;
+}
+
+function formatParts(y: number, m: number, d: number, h: number, min: number, sec: number): string {
   const p = (n: number): string => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return `${String(y).padStart(4, '0')}-${p(m)}-${p(d)}T${p(h)}:${p(min)}:${p(sec)}`;
 }
 
-/** CSV 单行解析（处理双引号包裹与 "" 转义；不处理跨行引号——DCS 导出无此场景） */
+function formatUtcIso(d: Date): string {
+  return `${formatParts(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds())}Z`;
+}
+
+/** 严格有限数值解析：仍使用 parseFloat，但必须先消费完整数值词法。 */
+export function parseStrictFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  const s = String(raw ?? '').trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return null;
+  const value = parseFloat(s);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** CSV 单条记录解析；未闭合引号会阻断，避免物理行错位。 */
 export function parseCsvLine(line: string): string[] {
   const out: string[] = [];
   let cur = '';
@@ -63,17 +97,70 @@ export function parseCsvLine(line: string): string[] {
       else cur += ch;
     }
   }
+  if (inQuotes) throw new FileAdapterError('CSV_UNCLOSED_QUOTE', 'CSV 记录存在未闭合双引号');
   out.push(cur);
   return out;
 }
 
+/** RFC 风格 CSV 状态机：支持引号内 CR/LF，并对行/列/单元格长度实施硬上限。 */
+export function parseCsvText(text: string, maxRows = DEFAULT_IMPORT_MAX_ROWS): { rows: CellValue[][]; truncated: boolean } {
+  const rows: CellValue[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  let truncated = false;
+  const pushCell = (): void => {
+    if (cell.length > DEFAULT_IMPORT_MAX_CELL_CHARS) throw new FileAdapterError('CELL_TOO_LARGE', 'CSV 单元格超过安全长度上限');
+    row.push(cell);
+    cell = '';
+    if (row.length > DEFAULT_IMPORT_MAX_COLUMNS) throw new FileAdapterError('TOO_MANY_COLUMNS', 'CSV 列数超过安全上限');
+  };
+  const pushRow = (): boolean => {
+    pushCell();
+    if (row.some(v => v.trim() !== '')) rows.push(row);
+    row = [];
+    if (rows.length >= maxRows) { truncated = true; return false; }
+    return true;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++; }
+        else inQuotes = false;
+      } else cell += ch;
+    } else if (ch === '"') {
+      if (cell.length !== 0) throw new FileAdapterError('CSV_QUOTE_INVALID', 'CSV 双引号必须位于字段起始处');
+      inQuotes = true;
+    } else if (ch === ',') {
+      pushCell();
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      if (!pushRow()) break;
+    } else {
+      cell += ch;
+    }
+    if (cell.length > DEFAULT_IMPORT_MAX_CELL_CHARS) throw new FileAdapterError('CELL_TOO_LARGE', 'CSV 单元格超过安全长度上限');
+  }
+  if (inQuotes) throw new FileAdapterError('CSV_UNCLOSED_QUOTE', 'CSV 文件存在未闭合双引号');
+  if (!truncated && (cell.length > 0 || row.length > 0)) pushRow();
+  return { rows, truncated };
+}
+
 /** 读取本地文件并计算 SHA-256（唯一文件指纹入口，导入回执与血缘共用同一值）。 */
-export function readFileWithSha(filePath: string): { buffer: Buffer; sha256: string } {
+export function readFileWithSha(filePath: string, maxBytes = DEFAULT_IMPORT_MAX_BYTES): { buffer: Buffer; sha256: string; realPath: string } {
   if (!fs.existsSync(filePath)) {
     throw new FileAdapterError('FILE_NOT_FOUND', `文件不存在: ${filePath}`);
   }
-  const buffer = fs.readFileSync(filePath);
-  return { buffer, sha256: crypto.createHash('sha256').update(buffer).digest('hex') };
+  const resolved = path.resolve(filePath);
+  const lst = fs.lstatSync(resolved);
+  if (lst.isSymbolicLink()) throw new FileAdapterError('FILE_SYMLINK_FORBIDDEN', '不允许通过符号链接导入文件');
+  const realPath = fs.realpathSync(resolved);
+  const stat = fs.statSync(realPath);
+  if (!stat.isFile()) throw new FileAdapterError('FILE_TYPE_INVALID', '只允许导入普通文件');
+  if (stat.size > maxBytes) throw new FileAdapterError('FILE_TOO_LARGE', `文件超过 ${maxBytes} 字节安全上限`);
+  const buffer = fs.readFileSync(realPath);
+  return { buffer, sha256: crypto.createHash('sha256').update(buffer).digest('hex'), realPath };
 }
 
 const cellText = (c: CellValue): string => String(c ?? '').trim();
@@ -86,6 +173,13 @@ const cellText = (c: CellValue): string => String(c ?? '').trim();
  */
 export function detectHeaderRow(rows: CellValue[][], scanLimit = 10): number {
   const limit = Math.min(scanLimit, rows.length);
+  // 交接模板的必填列表头带 *；先识别这一强语义，避免把“整理人/覆盖期”登记行误作表头。
+  for (let r = 0; r < limit; r++) {
+    const cells = rows[r].map(cellText);
+    const nonEmpty = cells.filter(Boolean);
+    const requiredMarks = nonEmpty.filter(c => /\*$/.test(c)).length;
+    if (nonEmpty.length >= 2 && requiredMarks >= 2 && rows[r + 1]) return r;
+  }
   const fullyFilled = (r: number): boolean =>
     rows[r].length >= 2 && rows[r].every(c => cellText(c) !== '');
   for (let r = 0; r < limit; r++) {
@@ -195,8 +289,8 @@ export function mapTableFields(
       for (const { col, tag } of tagCols) {
         const rawVal = row[col];
         if (rawVal == null || String(rawVal).trim() === '') continue; // 空单元格静默跳过（正常稀疏）
-        const num = parseFloat(String(rawVal));
-        if (isNaN(num)) { noteBad(r, `位号 ${tag} 数值无法解析: "${String(rawVal).slice(0, 20)}"`); continue; }
+        const num = parseStrictFiniteNumber(rawVal);
+        if (num === null) { noteBad(r, `位号 ${tag} 数值无法解析: "${String(rawVal).slice(0, 20)}"`); continue; }
         take(tag, ts, num);
       }
     }
@@ -210,8 +304,8 @@ export function mapTableFields(
       if (!ts) { noteBad(r, `时间戳无法解析: "${cellText(row[0]).slice(0, 30)}"`); continue; }
       const tag = cellText(row[1]);
       if (!tag) { noteBad(r, '位号列为空'); continue; }
-      const num = parseFloat(String(row[2] ?? ''));
-      if (isNaN(num)) { noteBad(r, `数值无法解析: "${String(row[2] ?? '').slice(0, 20)}"`); continue; }
+      const num = parseStrictFiniteNumber(row[2]);
+      if (num === null) { noteBad(r, `数值无法解析: "${String(row[2] ?? '').slice(0, 20)}"`); continue; }
       take(tag, ts, num);
     }
   }
@@ -246,11 +340,13 @@ export function extractTimeRangeOf(mapped: MappedResult): TimeRange {
 export function computeImportedQuality(mapped: MappedResult): ImportedQuality {
   const mappedReadings = mapped.samples.length;
   const totalReadings = mappedReadings + mapped.unmapped.length;
-  const mappingCoverage = totalReadings > 0 ? mappedReadings / totalReadings : 1;
-  const rowValidity = mapped.dataRowCount > 0 ? Math.max(0, 1 - mapped.badRows / mapped.dataRowCount) : 1;
+  const assessable = totalReadings > 0;
+  const mappingCoverage = assessable ? mappedReadings / totalReadings : 0;
+  const rowValidity = mapped.dataRowCount > 0 ? Math.max(0, 1 - mapped.badRows / mapped.dataRowCount) : 0;
   const r2 = (n: number): number => Math.round(n * 100) / 100;
   return {
-    qualityScore: r2(mappingCoverage * rowValidity),
+    qualityScore: assessable ? r2(mappingCoverage * rowValidity) : null,
+    assessable,
     mappingCoverage: r2(mappingCoverage),
     rowValidity: r2(rowValidity),
     totalReadings,

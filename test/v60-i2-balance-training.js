@@ -21,8 +21,8 @@ app.whenReady().then(() => {
     const processCode = 'I2-PC';
     const batchId = 'batch-i2';
     const fieldCodes = ['i2-feed', 'i2-product', 'i2-inventory', 'i2-loss'];
-    const field = db.prepare('INSERT INTO field_dictionary (field_code, field_name, unit, precision_abs) VALUES (?,?,?,?)');
-    fieldCodes.forEach(code => field.run(code, code, 't', 0.3));
+    const field = db.prepare('INSERT INTO field_dictionary (field_code, field_name, unit, standard_field_type, precision_abs) VALUES (?,?,?,?,?)');
+    fieldCodes.forEach(code => field.run(code, code, 'kg/h', 'flow', 0.3));
     db.prepare('INSERT INTO production_batches (id,process_code,batch_type,batch_no,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
       .run(batchId, processCode, 'process', 'I2-BATCH-001', 'confirmed', now, now);
 
@@ -54,7 +54,7 @@ app.whenReady().then(() => {
     assert.strictEqual(gate.eligible_for_a, true);
     assert.strictEqual(gate.code, 'PASSED', '只有直接通过的平衡批次可保留 A 类资格');
     assert.strictEqual(reconciliationService.assessBatchTrainingEligibility(processCode, null).code, 'NOT_BATCH_BOUND', '历史未绑批次任务不应被误报为已平衡');
-    assert.strictEqual(reconciliationService.assessBatchTrainingEligibility('I2-NO-CONFIG', batchId).code, 'NOT_CONFIGURED', '未配置装置应显式返回未配置而非伪造通过');
+    assert.strictEqual(reconciliationService.assessBatchTrainingEligibility('I2-NO-CONFIG', batchId).code, 'PROCESS_MISMATCH', '批次工艺与请求工艺不同时必须阻断');
     console.log('V6.0 I2 balance training gate regression passed');
   } finally {
     try { database && database.closeDatabase(); } catch (_) {}

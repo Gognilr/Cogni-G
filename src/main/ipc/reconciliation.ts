@@ -14,7 +14,18 @@ const ModelInput = z.object({
   inventory_definition: z.array(Term).max(200).nullable().optional(), loss_definition: z.array(Term).max(200).nullable().optional(),
   tolerance: z.number().finite().gt(0).lt(1).nullable().optional(), status: z.enum(['draft', 'active', 'inactive']).optional(),
 });
-const RunInput = z.object({ model_id: z.string().trim().min(1).max(128), batch_id: z.string().trim().min(1).max(128), values: z.record(z.string().trim().min(1).max(128), z.number().finite().nullable()).refine(v => Object.keys(v).length <= 500, 'values 超出上限') });
+const ReconciliationValue = z.object({
+  value: z.number().finite().nullable(),
+  unit: z.string().trim().min(1).max(64),
+  source: z.enum(['BATCH_FACT', 'FILE_IMPORT', 'MANUAL_VERIFIED']),
+  source_record_id: z.string().trim().min(1).max(256),
+}).strict();
+const RunInput = z.object({
+  model_id: z.string().trim().min(1).max(128),
+  batch_id: z.string().trim().min(1).max(128),
+  values: z.record(z.string().trim().min(1).max(128), ReconciliationValue)
+    .refine(v => Object.keys(v).length <= 500, 'values 超出上限'),
+}).strict();
 
 export function registerReconciliationHandlers(ctx: IpcContext): void {
   const operator = () => { try { return ctx.currentUser().username; } catch { return '系统'; } };

@@ -3660,6 +3660,7 @@ window.pgDoImportPack = async function(text, processExists, processCode, packNam
     var r = await window.api.pack.import(text, opts, tok);
     if (r && r.ok && r.data && r.data.blocked) { showToast(t('已取消导入'), 'info'); return; }
     if (!r || !r.ok) { showToast(t('导入行业包失败：') + gwApiErr(r, t('未知错误')), 'error'); return; }
+    if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
     showToast(t('行业包导入成功，正在刷新图谱…'), 'success');
     // 刷新工艺下拉 + 图谱
     await _pgLoadProcessFilter();
@@ -3733,6 +3734,7 @@ window.pgDoImportBundled = async function(fileName, imported, processCode) {
     var r = await window.api.pack.importBundled(fileName, opts, token);
     if (r && r.ok && r.data && r.data.blocked) { showToast(t('已取消导入'), 'info'); return; }
     if (r && r.ok) {
+      if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
       var secs = (r.data && r.data.sections) || {};
       var ins = Object.keys(secs).reduce(function(a, k) { return a + (secs[k].inserted || 0); }, 0);
       var ovr = Object.keys(secs).reduce(function(a, k) { return a + (secs[k].overwritten || 0); }, 0);
@@ -4109,6 +4111,7 @@ window._pgAddAreaDef = async function() {
   if (!token) return;
   var res = await window.api.graph.upsertAreaDef({ area_code: code, area_name: name, area_segment: isNaN(seg) ? 1 : seg }, token);
   if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+  if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
   showToast(t('区域已保存'), 'success');
   await _pgLoadAreaStageDefs();
   _pgRenderAreaStageModal();
@@ -4737,6 +4740,7 @@ window.pgDictDeleteArea = function(code) {
     if (!token) return;
     var res = await window.api.graph.deleteAreaDef(code, token);
     if (!res || res.ok === false) { showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
     showToast(t('已删除'), 'success');
     await _pgLoadAreaStageDefs();
     _pgDictRenderAreaPanel();

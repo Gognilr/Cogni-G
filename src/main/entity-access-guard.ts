@@ -14,6 +14,7 @@ export type EntityKind =
   | 'run_manifest'
   | 'golden_batch'
   | 'process_event'
+  | 'prediction_observation'
   | 'training_session';
 // V6.0 Q4：experiment/measurement/experiment_candidate/training_staging_item/training_job
 // 五个下级实体随 experiment_* 表退役（v43）一并摘除——其解析器只依赖已删表，且已无活跃调用点
@@ -130,8 +131,31 @@ const ENTITY_RESOLVERS: Record<EntityKind, (id: EntityId) => EntityResolution | 
     'owned',
   ),
   process_event: (id) => resolveProcessEvent(id),
+  prediction_observation: (id) => resolvePredictionObservation(id),
   training_session: (id) => resolveTrainingSession(id),
 };
+
+function resolvePredictionObservation(id: EntityId): EntityResolution | null {
+  const row = getDatabase().prepare(
+    'SELECT id, task_id, model_registry_id FROM prediction_observations WHERE id = ?',
+  ).get(id) as { id: string; task_id: number | null; model_registry_id: number } | undefined;
+  if (!row) return null;
+  if (row.task_id != null) {
+    return resolveOne(
+      'SELECT id AS root_id, creator_user_id AS owner_user_id FROM analysis_tasks WHERE id = ?',
+      row.task_id,
+      'task',
+      'owned',
+    );
+  }
+  // 无任务归属的全局模型观察无法证明 operator 所有权，仅 admin 可访问。
+  return {
+    root_kind: 'system',
+    root_id: Number(row.model_registry_id),
+    owner_user_id: null,
+    access_scope: 'owned',
+  };
+}
 
 function resolveProcessEvent(id: EntityId): EntityResolution | null {
   const event = getDatabase().prepare(
@@ -272,7 +296,7 @@ export function assertEntityAccess(
   id: EntityId,
   action: EntityAction,
 ): EntityAccessResult {
-  const validId = kind === 'outbound_approval'
+  const validId = kind === 'outbound_approval' || kind === 'prediction_observation'
     ? typeof id === 'string' && id.trim().length > 0
     : typeof id === 'number' && Number.isInteger(id) && id > 0;
   if (!validId) {

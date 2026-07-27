@@ -5,6 +5,7 @@ import { capabilityManager } from '../ipc-capabilities';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { productionEvidenceGateService } from '../../services/production-evidence-gate-service';
+import { boundedJsonRecord } from '../ipc-json-limits';
 
 const Id = z.string().trim().min(1).max(128);
 
@@ -29,7 +30,7 @@ const SnapshotSchema = z.object({
   recommendation_id: z.number().int().positive().nullable().optional(),
   batch_id: Id.nullable().optional(),
   dims: RawDims,
-  refs: z.record(z.unknown()).optional(),
+  refs: boundedJsonRecord({ maxBytes: 64 * 1024, maxDepth: 8, maxKeys: 512, maxArrayItems: 1000 }).optional(),
   capabilityToken: z.string().trim().min(1),
 });
 
@@ -45,6 +46,10 @@ export function registerProductionEvidenceGateHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('productionEvidence:snapshot', (_e, raw: unknown) => {
     const parsed = parseIpcInput(SnapshotSchema, raw); if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      ctx.assertEntityAccess('task', parsed.data.task_id, 'write');
+    } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     try { capabilityManager.verify(parsed.data.capabilityToken, 'production.evidence.snapshot', { reusable: true }); }
     catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
     try {

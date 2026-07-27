@@ -7,7 +7,7 @@
  */
 import {
   resolveAdapter, normalizeTimestamp, type ParseOptions, type ParsedFile, type TimeRange,
-  type ImportedQuality, FileAdapterError,
+  type ImportedQuality, FileAdapterError, parseStrictFiniteNumber,
 } from './index';
 
 export type MesErpExportKind = 'material_lot' | 'purchase_price' | 'production_output' | 'settlement_price';
@@ -67,8 +67,8 @@ export class MesErpFileAdapter {
     for (let r = parsed.headerRowIndex + 1; r < parsed.rows.length; r++) {
       const row = parsed.rows[r]; const c = validation.columns; const quantityRaw = text(row, c.quantity); const priceRaw = text(row, c.price);
       const numKey = validation.exportKind === 'purchase_price' || validation.exportKind === 'settlement_price' ? 'price' : 'quantity';
-      const raw = numKey === 'price' ? priceRaw : quantityRaw; const n = parseFloat(raw);
-      if (!raw || !Number.isFinite(n)) { badRows++; if (badRowExamples.length < 20) badRowExamples.push(`第 ${r + 1} 行: ${numKey === 'price' ? '单价' : '数量'}不是合法数值`); continue; }
+      const raw = numKey === 'price' ? priceRaw : quantityRaw; const n = parseStrictFiniteNumber(raw);
+      if (n === null) { badRows++; if (badRowExamples.length < 20) badRowExamples.push(`第 ${r + 1} 行: ${numKey === 'price' ? '单价' : '数量'}不是合法数值`); continue; }
       const id = text(row, c.lotNo) || text(row, c.batchNo) || text(row, c.productCode);
       if (!id) { badRows++; if (badRowExamples.length < 20) badRowExamples.push(`第 ${r + 1} 行: 缺少批次或产品标识`); continue; }
       const values: Record<string, string | number | null> = { record_id: id, quantity: numKey === 'quantity' ? n : null, price: numKey === 'price' ? n : null };
@@ -79,7 +79,7 @@ export class MesErpFileAdapter {
     return { exportKind: validation.exportKind, records, badRows, badRowExamples, dataRowCount: parsed.dataRowCount };
   }
   extractTimeRange(mapped: MesErpMappedResult): TimeRange { const times = mapped.records.map(r => r.timestamp).filter((x): x is string => !!x).sort(); return { from: times[0] ?? null, to: times[times.length - 1] ?? null }; }
-  getImportedQuality(mapped: MesErpMappedResult): ImportedQuality { const valid = mapped.records.length; const total = valid + mapped.badRows; const score = total ? Math.round(valid / total * 100) / 100 : 1; return { qualityScore: score, mappingCoverage: 1, rowValidity: score, totalReadings: total, mappedReadings: valid, badRows: mapped.badRows }; }
+  getImportedQuality(mapped: MesErpMappedResult): ImportedQuality { const valid = mapped.records.length; const total = valid + mapped.badRows; const assessable = valid > 0; const score = total ? Math.round(valid / total * 100) / 100 : 0; return { qualityScore: assessable ? score : null, assessable, mappingCoverage: assessable ? 1 : 0, rowValidity: score, totalReadings: total, mappedReadings: valid, badRows: mapped.badRows }; }
 }
 const label = (key: ColumnKey): string => ({ lotNo: '原料批次号', materialCode: '原料编码', materialName: '原料名称', supplier: '供应商', receivedAt: '到货日期', quantity: '数量', unit: '单位', batchNo: '生产批次号', processCode: '工艺编码', productCode: '产品编码', producedAt: '生产日期', price: '单价', currency: '币种', effectiveAt: '价格日期' }[key]);
 export const MES_ERP_ADAPTER_SIGNATURES = ['parseLocalFile', 'validateSchema', 'mapFields', 'extractTimeRange', 'getImportedQuality'] as const;
