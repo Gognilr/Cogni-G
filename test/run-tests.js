@@ -17006,13 +17006,18 @@ app.whenReady().then(async () => {
 
       await t('SG3c-3 影响面：极值收紧翻转批次计数正确', () => {
         db.prepare(`INSERT OR REPLACE INTO industrial_limits (param_code,param_name,min_value,max_value,unit,enabled) VALUES ('sg3c_temp_02','测试温度2',0,120,'℃',1)`).run();
+        // 建 task→device_area→stage→unit 四层 FK 父行，供 metric_value 挂载（原直插 task_id=999001/stage=1/unit=1 触发 FOREIGN KEY constraint failed）
+        const tk3 = db.prepare("INSERT INTO analysis_tasks (task_code,task_name,task_type,task_source,confidentiality_level,target_summary,creator_name,task_status,created_at,updated_at) VALUES ('SG3C-T3','SG3c任务3','target_achievement','manual','normal','','自动测试','draft',datetime('now'),datetime('now'))").run().lastInsertRowid;
+        const ar3 = db.prepare("INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, 'SG3CA', 'SG3c区', 0)").run(tk3).lastInsertRowid;
+        const sg3 = db.prepare("INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, 'SG3CS', 'SG3c工段', 0)").run(tk3, ar3).lastInsertRowid;
+        const un3 = db.prepare("INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, 'SG3CU', 'SG3c单元', 'reactor', 0)").run(tk3, sg3).lastInsertRowid;
         const ins = db.prepare(`INSERT INTO task_process_metric_values (task_id,task_process_stage_id,task_process_unit_id,field_code,field_name,actual_value) VALUES (?,?,?,?,?,?)`);
-        [50, 90, 110].forEach(v => ins.run(999001, 1, 1, 'sg3c_temp_02', '测试温度2', v));
+        [50, 90, 110].forEach(v => ins.run(tk3, sg3, un3, 'sg3c_temp_02', '测试温度2', v));
         const d = ccs.createDraft('SG3c 收紧 02', 'alice');
         ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 100, unit: '℃' } }, 'alice');
         const imp = ccs.previewImpact(d.id);
         assertEq(imp.summary.flipped_batches, 1, '110 应由合规翻转为越界（1 条）');
-        global.__sg3c_d2 = d.id;
+        ccs.cancel(d.id, 'alice'); // 本用例只验影响面计数；撤回释放对 sg3c_temp_02 的持有，避免与 SG3c-6（复用同目标）撞未终结冲突
       });
 
       await t('SG3c-4 影响面：字段分级松绑标记 security_sensitive', () => {
