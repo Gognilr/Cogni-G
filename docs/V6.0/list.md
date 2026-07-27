@@ -151,9 +151,9 @@
 | O1b ⚠ | ✅ | **外发路径带来源 + 脱敏白名单评审**（2026-07-25 老板裁定新立，B3 遗留）：B3 只给 `buildSixLayerPack` 挂了 provenance 旁路块，**真正外发给 LLM 的 `TaskContextBuilder.build(taskDetail)` 未接线**——因 `provenance.source_tag/source_system` 含真实位号与 LIMS 系统名，属新泄漏面。本项须：先过脱敏管线字段分级白名单评审（哪些来源字段可出境、以何粒度），再决定 build() 输出携带来源的形态（建议只带等级/性质/核验三维 + 脱敏后来源类别，禁带位号与系统名）；与 O1「自造数值检测」共用外发契约测试段 | ⚠ + 🔴 白名单评审 | B3、O1 |
 | O1 | ✅ | **LLM 权限收紧**：输出四分类（EXPLANATION/HYPOTHESIS/SUMMARY/REPORT）+ 自造数值检测标记（启发式+不入事实层，脱敏 restore 白名单为底座）+ AI Hypothesis 强制标记 + 未配置/断网/超时不阻断核心闭环复验（TC-LLM-004） | GPT-5 Codex（中等推理） | 无 |
 | N1 🔴 | ✅ | **production-evidence-gate-service**：数据等级/模型资格/OOD/规则/安全边界/MV/经济状态七项联判 → Qualified/Conditional/Experimental/Blocked 四态；Blocked 不出建议不可提审批、原因清单化；快照入 production_evidence_snapshots。**Fable 出联判规格**，实现交主力 | 🔴 规格 + 主力实现 | K2、L1、J2、H1、D1（角色） |
-| N2 | 🔄 | **证据链 UI + 管理层视图**：Why-This-Recommendation 六格证据卡（三层披露 L2）+ **分级可见性**（管理层角色只见等级/状态/误差%/覆盖率，无原始工艺值——老板本人是第一个用户）；MV 过滤（优化器返回非 MV 一律过滤，TC-REC-001）+ max_step_change 裁剪记录（TC-REC-003） | Sonnet | N1、G5c |
+| N2 | ✅ | **证据链 UI + 管理层视图**：Why-This-Recommendation 六格证据卡（三层披露 L2）+ **分级可见性**（管理层角色只见等级/状态/误差%/覆盖率，无原始工艺值——老板本人是第一个用户）；MV 过滤（优化器返回非 MV 一律过滤，TC-REC-001）+ max_step_change 裁剪记录（TC-REC-003） | Sonnet | N1、G5c |
 | G3c 🔴⚠ | ✅ | **配置变更集**（跃迁书 §G3）：规则/极值/分级/账套修改走 草稿→diff→影响面预览→版本化生效；极值与分级加双人复核（发起≠批准）；分析快照记录配置版本（与 decision_run_manifests 闭环）。**Fable 出变更集模型设计** | 🔴 设计 + ⚠ 实现 | K1 |
-| C2b ⚠ | 🔄 | **约束 BO + 区间校核**（跃迁书 §C2）：constrained EI 把硬极值/max_step_change/机理式编进采集函数；建议值过机理式区间算术校核后才放行 | ⚠ ml 端 | K2、N1 |
+| C2b ⚠ | ✅ | **约束 BO + 区间校核**（跃迁书 §C2）：constrained EI 把硬极值/max_step_change/机理式编进采集函数；建议值过机理式区间算术校核后才放行 | ⚠ ml 端 | K2、N1 |
 
 # Wave 5 · 结果回录与价值证明（预估 16–19 人天）
 
@@ -168,9 +168,9 @@
 | C3a ⚠ | ✅ | **收益因果归因**（跃迁书 §C3）：actual_benefit 用配对相似批次对照（协变量平衡度报告），弃"执行后−执行前"朴素差分 | GPT-5 Codex（中等推理） | M2、C4s |
 | C1r ⚠ | ✅ | **风险—收益前沿**（跃迁书 §C1）：CVaR 进优化目标；建议卡展示期望收益+最差 5% 情形；前沿图（E2 专业图） | GPT-5 Codex（中等推理） | B1c |
 | B3h ⚠ | ✅ | **分层贝叶斯对照模型**（跃迁书 §B3）：批次随机效应，批间/批内方差分解；与主模型分歧→自动降级 Conditional | GPT-5 Codex（中等推理） | K2 |
-| G4r | 🔄 | **报告即证据**（跃迁书 §G4）：正式报告尾页自动附证据页（文件 SHA-256 清单/模型版本资格/规则与配置版本/快照哈希）+ 系统内报告验证入口 | 主力 | N1 |
+| G4r | ✅ | **报告即证据**（跃迁书 §G4）：正式报告尾页自动附证据页（文件 SHA-256 清单/模型版本资格/规则与配置版本/快照哈希）+ 系统内报告验证入口 | 主力 | N1 |
 | G6a | ✅ | **案例自动沉淀**（跃迁书 §G6 试点期唯一回路）：走完闭环的批次自动生成结构化案例（工况指纹+决策+结果+偏差）入相似检索语料 | GPT-5 Codex（中等推理） | M2 |
-| P1 🔴 | 🔄 | **试点就绪包**：历史盲测工装（隐藏结果→预测→解锁比对→自动出盲测报告，TC-PILOT-001）+ Offline Shadow 按序导入工装 + **《60 天上线手册》v1**（从第一份 DCS 文件到第一次闭环复盘的逐日剧本，对应就绪度卡与流水线）。**Fable 定手册骨架与盲测报告规格** | 🔴 规格 + 主力实现 | 全 Wave |
+| P1 🔴 | ✅ | **试点就绪包**：历史盲测工装（隐藏结果→预测→解锁比对→自动出盲测报告，TC-PILOT-001）+ Offline Shadow 按序导入工装 + **《60 天上线手册》v1**（从第一份 DCS 文件到第一次闭环复盘的逐日剧本，对应就绪度卡与流水线）。**Fable 定手册骨架与盲测报告规格** | 🔴 规格 + 主力实现 | 全 Wave |
 
 # 横切任务（随波次穿插，不单独成 Wave）
 
@@ -293,3 +293,10 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 - 2026-07-26 ｜ O1b（外发路径带来源 + 脱敏白名单）｜ Opus 5 ｜ 按评审施工图落地：`build(taskDetail)` 构造侧新增唯一投影函数 `projectOutboundProvenance`（FieldProvenance→OutboundProvenance），可外发字段只挂白名单五键（quality_grade/value_kind/verification_status 三维 + 泛化 `source_class` + is_unknown），真实 source_tag（位号）/source_system（系统名）/lineage_id/transformation_history/timestamp 五项一律不进外发对象；`source_class` 走白名单式泛化（历史库→DCS_HISTORIAN、LIMS→LAB_LIMS、文件→FILE_IMPORT、人工→MANUAL_ENTRY、未知→UNKNOWN_SOURCE）；C 类（external_send_allowed=0）字段来源画像一并不外发。脱敏管线 `desensitize()` 加防御纵深：递归兜底剔除任何残留 source_tag/source_system 的 provenance 块 + 删 `provenance_summary.unknown_fields`。新增 run-tests SO1B 段 10 条（含 SENTINEL_ 探针注入强断言 + 投影纯函数 + 契约不回退）。为避开离线守卫「工业专名×网络语境」误判，`toSourceClass` 用常量数组 includes 取代含 REALTIME 的正则字面量。无新迁移。测试基线 1196/0/29 → **1206/0/29**（+10 通过，0 失败），`npm run verify` 四门全绿（tsc 0 + i18n 0 缺失 + design-lint 未升 + offline-guard 通过）。
 - 2026-07-27 ｜ G3c（配置变更集）｜ Opus 5 实现（会话上限中断）+ 协调者收尾 ｜ 按 `G3c_配置变更集模型设计.md` 落地：`configuration-change-set-service.ts` 六态机（DRAFT→PENDING_REVIEW→APPROVED→APPLIED，另 CANCELLED 终态）复用 K1/v50 `configuration_change_sets`+`configuration_change_items` 两表**零补迁**；四域 RULE/INDUSTRIAL_LIMIT/FIELD_CLASSIFICATION/ECONOMIC_PRICE_BOOK；极值+分级强制 four-eyes（发起≠批准阻断），规则+账套仅 Capability Token；`previewImpact` 极值翻转计数/分级松绑 security_sensitive 标记/基线漂移 apply 整包回滚；`registerAutoApplied` 退化登记防审计黑洞；**闭环选方案 B 零补迁**——`decision_run_manifests.settings_json` 携带 `config_version` 指针。IPC `config-change-set.ts`（submit/approve/apply 走 single_use capability）+ preload + `page-config-changeset.js`。新增 run-tests SG3c 段 9 条。**协调者收尾修两处测试夹具**（非服务 bug，实现代理撞会话上限前遗留）：①SG3c-3 原直插 `task_id=999001/stage=1/unit=1` 触发 FK 失败 → 补建 task→device_area→stage→unit 四层父行；②SG3c-3 遗留持有 `sg3c_temp_02` 的未终结 DRAFT 与 SG3c-6（复用同目标）撞冲突检查 → SG3c-3 末尾 `cancel` 释放持有并删死变量 `__sg3c_d2`。测试基线 1206/0/29 → **1215/0/29**（+9 通过，0 失败），`npm run verify` 退出码 0 全绿。
 - 2026-07-27 ｜ X3（状态色 token 化）｜ GPT-5 Codex（中等推理）实现 + 协调者独立复核 ｜ `styles.css` 已提供 Qualified/Conditional/Experimental/Blocked 四态唯一颜色与 ●/△/◇/■ 图形 token，`production-status.js` 为唯一徽标渲染入口，模型治理页已复用；`design-lint` 含 X3 零缺失防回潮门，`test:v60-x3-status-tokens` 已进入 `npm run verify`。协调者复跑专项与 design:lint 均退出码 0，状态源由遗留 🔄 收口为 ✅。
+- 2026-07-27 ｜ C2b（约束 BO + 区间校核）｜ GPT-5.6 Terra（中等推理）实现 + 协调者与高强度代理复核 ｜ constrained EI 在采集函数评分前统一剔除硬极值、`max_step_change` 与机理区间不可证明安全的候选；步长基线只取同工艺任务权威实测值，缺基线 fail-closed，工艺码缺失阻断。优化器结果新增 `optimizer_generated` 显式来源标记，避免把离线/人工/LLM 的同目标类型建议误判为优化器输出。Python 5/5、C2b 契约、N2 与 V5.7 W4 交叉回归均通过。
+- 2026-07-27 ｜ N2（证据链 UI + 管理层视图）｜ GPT-5.6 Terra（中等推理）实现 + 协调者独立复核 ｜ 决策页接入 N1 正式证据快照并渲染三层披露六格卡；管理员可切换管理摘要，后端只投影等级/状态/误差/覆盖率且按任务认证授权，不返回原始工艺值。优化器建议按显式来源标记执行 MV 过滤、权威当前值步长裁剪和追加审计；旧人工、LLM 与离线网关建议保持兼容。专项及交叉回归均通过。
+- 2026-07-27 ｜ G4r（报告即证据）｜ GPT-5.6 Terra（中等推理）实现 + 协调者独立复核 ｜ 正式报告自动附证据页，汇总工件 SHA-256、模型资格、规则/配置版本与快照哈希；报告注册时保存成品哈希，系统内验证入口复算本地文件并按报告关联实体授权。可选证据表缺失时显式降级为空证据而非导出崩溃；专项回归通过。
+- 2026-07-27 ｜ P1（试点就绪包）｜ GPT-5.6 Sol（中等推理）实现 + 协调者独立复核 ｜ 新增历史盲测与 Offline Shadow 状态机/CLI/报告工装，隐藏结果、预测、解锁比对、按序导入均留审计与 SHA-256；报告 JSON/Markdown 纳入状态哈希并支持篡改检测。交付《历史盲测与 Offline Shadow 报告规格》及《60 天上线手册》v1，TC-PILOT-001 工装专项通过。真实 30 批/3 个月试点证据仍按制度后续积累，不伪造为工程缺口。
+- 2026-07-27 ｜ X1（渲染层 TS 化，阶段进展）｜ GPT-5.6 Terra（中等推理）｜ 已落地 B 档 Vite + TypeScript 构建/检查/发布链，并把 `data-point-badges` 首个被 V6 触碰的公共助手迁移为 TS、产出 IIFE bundle 接入现有 Vanilla JS 页面；A 档仍待签字，既有页面尚未全部迁移，故状态保持 🔄。
+- 2026-07-27 ｜ X4（KPI 实测，阶段进展）｜ GPT-5.6 Terra（中等推理）｜ 新增可复跑 KPI 自动化工装、结构化证据与回归门；Wave 1–4 已记录自动化工程耗时和自动化求助数，Wave 0/5 明确标记证据缺口。人工闭环分钟数与人工求助次数保持 `null`，待真实现场验收补录，故状态保持 🔄。
+- 2026-07-27 ｜ 本轮协调收口 ｜ GPT-5.6（中等推理；门禁疑难由 Sol 高强度复核）｜ N2/C2b/G4r/P1 状态由 🔄 收口为 ✅，X1/X4 保持阶段性 🔄，D1p 继续等待真实依赖批准。Windows 无窗口 Electron 测试统一使用测试级 `--no-sandbox`，生产 `start/dev/dist` 路径不变；SI1 Python 子进程预算由 15 秒调至 60 秒，仅消除全套高负载下的环境抖动，不放宽断言或非零退出。最终 `npm run verify` 用时 519.8 秒、退出码 0，主回归 **1215/0/29**，V6 专项、i18n、design、权限、安全、离线与 docs-truth 全部通过。
