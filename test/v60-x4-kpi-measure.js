@@ -6,10 +6,18 @@ const os = require('os');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const { run, validateReport } = require(path.join(root, 'scripts', 'v60-x4-kpi-measure'));
+const { run, validateReport, resolveOutputDir } = require(path.join(root, 'scripts', 'v60-x4-kpi-measure'));
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v60-x4-'));
 
 try {
+  assert.throws(() => resolveOutputDir(root), /必须严格位于/, '仓库根目录必须在任何删除前被阻断');
+  assert.throws(() => resolveOutputDir('.'), /必须严格位于/, '相对当前仓库目录不得成为输出目录');
+  assert.throws(
+    () => resolveOutputDir(path.join(root, 'docs', 'V6.0', 'evidence')),
+    /必须严格位于/,
+    '证据根目录本身不得成为递归删除目标',
+  );
+  assert.strictEqual(resolveOutputDir(outDir), path.resolve(outDir), '系统临时目录下的专用子目录应放行');
   const { report, reportPath } = run(outDir);
   assert.strictEqual(validateReport(report), true);
   assert(fs.existsSync(reportPath), '必须生成可审计 JSON 记录');

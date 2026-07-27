@@ -23,16 +23,45 @@ export const DUCKDB_READONLY_POLICY = Object.freeze({
 
 export type ColumnarRuntimeStatus =
   | { available: true; driver: 'duckdb'; parquetWriter: 'parquetjs-lite' | 'apache-arrow' }
-  | { available: false; reason: 'DEPENDENCY_NOT_INSTALLED' };
+  | { available: false; reason: 'DEPENDENCY_NOT_INSTALLED' | 'DEPENDENCY_LOAD_FAILED' };
 
-/** 仅探测已随应用打包的模块；绝不联网下载扩展或执行外部命令。 */
-export function inspectColumnarRuntime(): ColumnarRuntimeStatus {
+type ModuleLoader = (moduleId: string) => unknown;
+
+function isMissingModuleError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && 'code' in error
+    && (error as { code?: unknown }).code === 'MODULE_NOT_FOUND';
+}
+
+/**
+ * 实际加载随应用打包的模块，以便在 Electron ABI 不匹配时 fail-closed。
+ * 绝不联网下载扩展、执行外部命令或创建 DuckDB 数据库。
+ */
+export function inspectColumnarRuntime(loadModule: ModuleLoader = require): ColumnarRuntimeStatus {
   try {
-    require.resolve('duckdb');
-    try { require.resolve('parquetjs-lite'); return { available: true, driver: 'duckdb', parquetWriter: 'parquetjs-lite' }; }
-    catch (_) { require.resolve('apache-arrow'); return { available: true, driver: 'duckdb', parquetWriter: 'apache-arrow' }; }
-  } catch (_) {
-    return { available: false, reason: 'DEPENDENCY_NOT_INSTALLED' };
+    loadModule('duckdb');
+  } catch (error) {
+    return {
+      available: false,
+      reason: isMissingModuleError(error) ? 'DEPENDENCY_NOT_INSTALLED' : 'DEPENDENCY_LOAD_FAILED',
+    };
+  }
+
+  let parquetFailure: unknown;
+  try {
+    loadModule('parquetjs-lite');
+    return { available: true, driver: 'duckdb', parquetWriter: 'parquetjs-lite' };
+  } catch (error) {
+    parquetFailure = error;
+  }
+  try {
+    loadModule('apache-arrow');
+    return { available: true, driver: 'duckdb', parquetWriter: 'apache-arrow' };
+  } catch (arrowFailure) {
+    const bothMissing = isMissingModuleError(parquetFailure) && isMissingModuleError(arrowFailure);
+    return {
+      available: false,
+      reason: bothMissing ? 'DEPENDENCY_NOT_INSTALLED' : 'DEPENDENCY_LOAD_FAILED',
+    };
   }
 }
 
@@ -41,8 +70,8 @@ export function inspectColumnarRuntime(): ColumnarRuntimeStatus {
  * 必须在 userData 专属目录内，禁止 caller 指定任意 parquet 路径。
  */
 export function buildColumnarArtifactRef(userDataPath: string, batchId: number, sha256: string): ColumnarArtifactRef {
-  const id = Math.trunc(batchId);
-  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('import_batch id 必须为正整数');
+  if (!Number.isSafeInteger(batchId) || batchId <= 0) throw new Error('import_batch id 必须为正整数');
+  const id = batchId;
   const hash = String(sha256).toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('导入文件 SHA-256 必须为 64 位十六进制值');
   const root = path.resolve(userDataPath, 'timeseries-parquet');

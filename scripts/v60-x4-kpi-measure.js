@@ -15,7 +15,39 @@ const path = require('path');
 const { performance } = require('perf_hooks');
 
 const ROOT = path.resolve(__dirname, '..');
-const DEFAULT_OUT_DIR = path.join(ROOT, 'docs', 'V6.0', 'evidence', 'x4-kpi-latest');
+const EVIDENCE_ROOT = path.join(ROOT, 'docs', 'V6.0', 'evidence');
+const TEMP_ROOT = path.resolve(os.tmpdir());
+const DEFAULT_OUT_DIR = path.join(EVIDENCE_ROOT, 'x4-kpi-latest');
+
+function isStrictDescendant(parent, candidate) {
+  const relative = path.relative(parent, candidate);
+  return relative !== '' && relative !== '..'
+    && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function assertNoSymlinkOnExistingPath(target, allowedRoot) {
+  let current = target;
+  while (isStrictDescendant(allowedRoot, current)) {
+    if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) {
+      throw new Error(`X4 输出目录不得经过符号链接或目录联接：${current}`);
+    }
+    current = path.dirname(current);
+  }
+}
+
+function resolveOutputDir(outDir) {
+  const absoluteOut = path.resolve(ROOT, outDir || DEFAULT_OUT_DIR);
+  const allowedRoot = isStrictDescendant(EVIDENCE_ROOT, absoluteOut)
+    ? EVIDENCE_ROOT
+    : isStrictDescendant(TEMP_ROOT, absoluteOut)
+      ? TEMP_ROOT
+      : null;
+  if (!allowedRoot) {
+    throw new Error('X4 输出目录必须严格位于 docs/V6.0/evidence 或系统临时目录的子目录内');
+  }
+  assertNoSymlinkOnExistingPath(absoluteOut, allowedRoot);
+  return absoluteOut;
+}
 
 function parseArgs(argv) {
   const args = {};
@@ -136,7 +168,7 @@ function validateReport(report) {
 }
 
 function run(outDir) {
-  const absoluteOut = path.resolve(ROOT, outDir || DEFAULT_OUT_DIR);
+  const absoluteOut = resolveOutputDir(outDir);
   fs.rmSync(absoluteOut, { recursive: true, force: true });
   fs.mkdirSync(absoluteOut, { recursive: true });
   const report = makeReport(absoluteOut);
@@ -148,7 +180,7 @@ function run(outDir) {
   return { report, reportPath };
 }
 
-module.exports = { makeReport, validateReport, run };
+module.exports = { makeReport, validateReport, resolveOutputDir, run };
 
 if (require.main === module) {
   try { run(parseArgs(process.argv.slice(2)).outDir); } catch (error) { console.error('[v60-x4-kpi-measure] failed:', error); process.exit(1); }
