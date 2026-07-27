@@ -19,12 +19,18 @@ import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { v2ProtocolAdapter, V2SchemaValidationError } from '../../services/v2-protocol-adapter';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { complianceReportService } from '../../services/compliance-report-service';
+import { configurationChangeSetService, ConfigurationDomain } from '../../services/configuration-change-set-service';
 
 export function registerAuditHandlers(ctx: IpcContext): void {
   // F3：单机版的操作者身份以主进程认证会话为准，renderer 仅能传业务数据。
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
+  };
+  // G3c §3.3①：受管四域的直接编辑 IPC 落库后补记一条 auto-applied 变更集，
+  // 保证任何配置改动都有版本 + 前后快照留痕（防审计黑洞）。失败绝不阻断主写入。
+  const autoRegister = (domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown): void => {
+    try { configurationChangeSetService.registerAutoApplied(domain, targetKey, before, after, actorName()); } catch { /* 登记失败不阻断直接编辑 */ }
   };
   const requireAuditAdmin = () => {
     try { ctx.requireAdmin(); return null; }
@@ -374,7 +380,10 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     if (!params.field_code) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'field_code 不能为空');
     if (!['A', 'B', 'C'].includes(params.classification)) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'classification 必须为 A、B 或 C');
     try {
+      const before = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(params.field_code) ?? null;
       auditRepository.upsertFieldClassification(params);
+      const after = getDatabase().prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(params.field_code) ?? null;
+      autoRegister('FIELD_CLASSIFICATION', params.field_code, before, after);
       return ipcOk({ field_code: params.field_code, classification: params.classification });
     } catch (e: any) {
       return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级设置失败');
@@ -609,10 +618,13 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, `min_value(${params.min_value}) 必须小于 max_value(${params.max_value})`);
     }
     try {
+      const before = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(params.param_code) ?? null;
       const result = industrialLimitsRepository.upsertLimit(
         params.param_code, params.param_name,
         params.min_value, params.max_value, params.unit
       );
+      const after = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(params.param_code) ?? null;
+      autoRegister('INDUSTRIAL_LIMIT', params.param_code, before, after);
       auditRepository.writeAuditLog({
         action_code: 'INDUSTRIAL_LIMIT_UPSERT',
         action_target_type: 'industrial_limits',
@@ -631,10 +643,12 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     if (!paramCode || typeof paramCode !== 'string') {
       return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
     }
+    const beforeDel = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(paramCode) ?? null;
     const deleted = industrialLimitsRepository.deleteLimit(paramCode);
     if (!deleted) {
       return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${paramCode} 的记录`);
     }
+    autoRegister('INDUSTRIAL_LIMIT', paramCode, beforeDel, null);
     auditRepository.writeAuditLog({
       action_code: 'INDUSTRIAL_LIMIT_DELETE',
       action_target_type: 'industrial_limits',
@@ -651,10 +665,13 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     if (!paramCode || typeof paramCode !== 'string') {
       return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
     }
+    const beforeEn = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(paramCode) ?? null;
     const ok = industrialLimitsRepository.setEnabled(paramCode, !!enabled);
     if (!ok) {
       return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${paramCode} 的记录`);
     }
+    const afterEn = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(paramCode) ?? null;
+    autoRegister('INDUSTRIAL_LIMIT', paramCode, beforeEn, afterEn);
     auditRepository.writeAuditLog({
       action_code: 'INDUSTRIAL_LIMIT_UPSERT',
       action_target_type: 'industrial_limits',

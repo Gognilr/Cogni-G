@@ -478,7 +478,35 @@ export class DesensitizationPipeline {
     // （须在各层处理完、task_field_mappings 已写入之后执行）
     this.processGoldenDeltas(result, taskId);
 
+    // O1b 防御纵深：脱敏深拷贝会把 provenance 作为未知兄弟键原样直穿（评审 §3.1）。
+    // 构造侧（build）已只产出白名单形态，此处兜底——凡 provenance 内残留真实位号/系统名即整块剔除。
+    this.scrubLeakedProvenance(result as unknown);
+    const ps = (result as unknown as Record<string, unknown>).provenance_summary;
+    if (ps && typeof ps === 'object' && 'unknown_fields' in (ps as Record<string, unknown>)) {
+      delete (ps as Record<string, unknown>).unknown_fields; // 真实 field_code 清单属内部治理信息，禁出
+    }
+
     return result;
+  }
+
+  /**
+   * O1b 防御纵深（第二道防线）：递归遍历外发包，凡 `provenance` 块内出现
+   * `source_tag`（真实位号）或 `source_system`（真实系统名）即**整块剔除并告警**
+   * （保守：宁丢证据不漏标识）。构造侧 build() 已只产白名单形态，此为防止未来误接线的兜底。
+   */
+  private scrubLeakedProvenance(node: unknown): void {
+    if (Array.isArray(node)) { for (const el of node) this.scrubLeakedProvenance(el); return; }
+    if (!node || typeof node !== 'object') return;
+    const obj = node as Record<string, unknown>;
+    const prov = obj.provenance;
+    if (prov && typeof prov === 'object' && ('source_tag' in (prov as object) || 'source_system' in (prov as object))) {
+      delete obj.provenance;
+      log.warn('[O1b] 外发包内检测到含位号/系统名的 provenance 块，已整块剔除（防御纵深）');
+    }
+    for (const k of Object.keys(obj)) {
+      if (k === 'provenance') continue;
+      this.scrubLeakedProvenance(obj[k]);
+    }
   }
 
   /**

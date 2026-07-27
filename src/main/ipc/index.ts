@@ -50,6 +50,7 @@ import { registerLimsImportHandlers } from './lims-import';
 import { registerPredictionObservationHandlers } from './prediction-observation';
 import { registerRecommendationEffectivenessHandlers } from './recommendation-effectiveness';
 import { registerCausalBenefitAttributionHandlers } from './causal-benefit-attribution';
+import { registerConfigChangeSetHandlers } from './config-change-set';
 import { withAuthGate } from '../ipc-auth-gate';
 
 /**
@@ -148,4 +149,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerPredictionObservationHandlers(ctx);
   registerRecommendationEffectivenessHandlers(ctx);
   registerCausalBenefitAttributionHandlers(ctx);
+  // V6.0 G3c：配置变更集（configChangeSet:* 命名空间，submit/approve/apply 走一次性 token；
+  // 极值/分级修改在服务层强制双人复核，发起≠批准阻断式）
+  registerConfigChangeSetHandlers(ctx);
 }

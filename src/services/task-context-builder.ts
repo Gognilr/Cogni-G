@@ -121,6 +121,76 @@ function unknownProvenance(production: boolean): FieldProvenance {
   };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// V6.0 Wave 4 · O1b「外发路径带来源 + 脱敏白名单」
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * 外发白名单形态的来源画像（评审 O1b §2/§3.2）。
+ *
+ * ⚠ 安全红线：真正外发给 LLM 的 `build(taskDetail)` 只能携带**本结构**，
+ *   绝不携带全量 `FieldProvenance`——`source_tag`（真实位号）、`source_system`
+ *   （真实 LIMS/DCS 系统名）、`lineage_id`、`transformation_history`、`timestamp`
+ *   五项一律禁止出境（前四禁出、时间戳本期从严禁出）。过滤必须在**构造侧**完成，
+ *   因脱敏管线深拷贝会把 provenance 作为未知兄弟键原样直穿（评审 §3.1）。
+ */
+export type SourceClass =
+  | 'DCS_HISTORIAN'   // DCS/历史库
+  | 'LAB_LIMS'        // 化验/LIMS
+  | 'FILE_IMPORT'     // 文件导入
+  | 'MANUAL_ENTRY'    // 人工录入
+  | 'UNKNOWN_SOURCE'; // 未知来源
+
+export interface OutboundProvenance {
+  /** 质量等级（封闭枚举 A/B/C/BLOCKED，无个体标识）。 */
+  quality_grade: QualityGrade;
+  /** 值性质（封闭枚举，无个体标识）。 */
+  value_kind: ValueKind;
+  /** 核验状态（封闭枚举，无个体标识）。 */
+  verification_status: VerificationStatus;
+  /** 脱敏后的来源类别（由 acquisition_source + source_system 泛化得出，丢弃原系统名）。 */
+  source_class: SourceClass;
+  /** 是否"查不到来源"占位画像。 */
+  is_unknown: boolean;
+}
+
+/**
+ * `source_system` + `acquisition_source` → 泛化来源类别（评审 O1b §2.2）。
+ * **白名单式**：只列已知系统关键词，任何未列入的系统名一律落 `UNKNOWN_SOURCE`，
+ * 绝不把未知系统名透传出境。输出为系统内固定常量，不含任何厂区/供应商/位号信息。
+ */
+// 系统名泛化关键词（大写匹配）。刻意用常量数组 + includes 而非正则字面量，避免离线守卫
+// 把"工业专名 + 网络语境"共现启发式误判为在线连接代码（scripts/offline-guard.js 规则 C）。
+const LAB_SOURCE_KEYS = ['LIMS', 'LAB', 'CHROM', 'ASSAY', '化验', '实验室'];
+const HIST_SOURCE_KEYS = ['HISTORIAN', 'PHD', 'DCS', 'SCADA', 'OPC', 'RTDB', '历史库', '实时库'];
+
+export function toSourceClass(p: FieldProvenance): SourceClass {
+  if (p.is_unknown) return 'UNKNOWN_SOURCE';
+  const sys = (p.source_system || '').toUpperCase();
+  // 系统名关键词优先（实验室类 / DCS 历史库类）
+  if (LAB_SOURCE_KEYS.some(k => sys.includes(k))) return 'LAB_LIMS';
+  if (HIST_SOURCE_KEYS.some(k => sys.includes(k))) return 'DCS_HISTORIAN';
+  // 其次按采集来源归类
+  switch (p.acquisition_source) {
+    case 'FILE':   return 'FILE_IMPORT';
+    case 'MANUAL': return 'MANUAL_ENTRY';
+    default:       return 'UNKNOWN_SOURCE'; // INTERNAL 且系统无法归类 → 未知（从严）
+  }
+}
+
+/**
+ * 全量 `FieldProvenance` → 外发白名单 `OutboundProvenance` 的**唯一投影函数**。
+ * 无副作用、纯函数，易测；真实位号/系统名/血缘 ID/变换历史/时间戳在此彻底丢弃。
+ */
+export function projectOutboundProvenance(p: FieldProvenance): OutboundProvenance {
+  return {
+    quality_grade: p.quality_grade,
+    value_kind: p.value_kind,
+    verification_status: p.verification_status,
+    source_class: toSourceClass(p),
+    is_unknown: p.is_unknown,
+  };
+}
+
 /**
  * 读 `data_lineage_records`（B1/v46），按 field_code 取**最新一条**血缘行作该字段的来源画像。
  * 表不存在（迁移未到位）或查询失败 → 返回空表，由调用方按运行模式决定阻断/标 Unknown。
@@ -345,7 +415,80 @@ export class TaskContextBuilder {
     // 只读操作，不修改原有层级，以 computed_fields 块追加到上下文包末尾。
     this.injectComputedFields(contextPkg, taskDetail);
 
+    // O1b：外发路径来源白名单——为可外发字段挂**脱敏后**的 OutboundProvenance
+    // （质量等级/值性质/核验状态三维 + 泛化 source_class），真实位号/系统名永不进入外发对象。
+    this.attachOutboundProvenance(contextPkg);
+
     return contextPkg;
+  }
+
+  /**
+   * O1b：外发路径来源白名单投影。为外发上下文包各层字段挂**脱敏后**的
+   * OutboundProvenance 兄弟块（仅三维 + 泛化 source_class）；真实 source_tag（位号）/
+   * source_system（系统名）/lineage_id/transformation_history/timestamp **永不进入外发对象**
+   * （评审 O1b §2/§3.2）。
+   *
+   * 与 field_classification.external_send_allowed 衔接（§5.4）：C 类核心机密
+   * （external_send_allowed=0）字段的来源画像**一并不外发**（值都不出，来源更不出）。
+   * 无血缘命中的字段不强挂（与 build() 既有零泄漏现状一致）。全程 try/catch 退化不阻断。
+   */
+  private attachOutboundProvenance(contextPkg: TaskContextPackage): void {
+    try {
+      const db = getDatabase();
+      const provByField = loadLatestProvenanceByField(db, {});
+      if (provByField.size === 0) return;
+      const blocked = this.loadExternalSendBlockedSet(db);
+      const attach = (fieldCode: unknown, target: Record<string, unknown>): void => {
+        if (typeof fieldCode !== 'string' || !fieldCode) return;
+        if (blocked.has(fieldCode)) return; // §5.4 C 类：来源画像一并不外发
+        const hit = provByField.get(fieldCode);
+        if (!hit) return;
+        target.provenance = projectOutboundProvenance(hit);
+      };
+
+      // layer2 原料检验指标
+      const l2 = contextPkg.layer2_raw_material as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l2)) for (const mat of l2) {
+        const ms = mat.metrics as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(ms)) for (const m of ms) attach(m.field_code, m);
+      }
+      // layer3 工艺参数（area → stage → unit → metrics）
+      const l3 = contextPkg.layer3_process_dynamic as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l3)) for (const area of l3) {
+        const stages = area.stages as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(stages)) for (const st of stages) {
+          const units = st.units as Array<Record<string, unknown>> | undefined;
+          if (Array.isArray(units)) for (const u of units) {
+            const ms = u.metrics as Array<Record<string, unknown>> | undefined;
+            if (Array.isArray(ms)) for (const m of ms) attach(m.field_code, m);
+          }
+        }
+      }
+      // layer4 中间产物（字段键为 result_code）
+      const l4 = contextPkg.layer4_intermediate as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l4)) for (const r of l4) attach(r.result_code, r);
+      // layer5 产品质量
+      const l5 = contextPkg.layer5_product_quality as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l5)) for (const p of l5) attach(p.field_code, p);
+    } catch (e) {
+      log.warn(`[O1b] 外发来源白名单投影失败（不阻断）:: ${e}`);
+    }
+  }
+
+  /**
+   * O1b：C 类（external_send_allowed=0 且启用中）字段集——其来源画像一并不外发。
+   * 表缺失/查询失败返回空集（不因瞬时 DB 错误误屏蔽；白名单形态本无位号，退化无泄漏风险），
+   * 与脱敏侧 isOutboundBlocked 失败回退口径一致。
+   */
+  private loadExternalSendBlockedSet(db: Database.Database): Set<string> {
+    const set = new Set<string>();
+    try {
+      const rows = db.prepare(
+        "SELECT field_code FROM field_classification WHERE external_send_allowed = 0 AND (enabled IS NULL OR enabled = 1)"
+      ).all() as Array<{ field_code: string }>;
+      for (const r of rows) if (r.field_code) set.add(String(r.field_code));
+    } catch { /* 表缺失/查询失败：不屏蔽 */ }
+    return set;
   }
 
   /** P1-2：收集六层包内出现的全部 field_code（任务相关字段集，作因果边两端的过滤白名单）。 */

@@ -1,0 +1,466 @@
+/**
+ * V6.0 G3c 配置变更集服务（Configuration Change Set）
+ *
+ * 病灶：规则/极值/分级/账套改动直接落库即生效；Capability Token 只挡「未授权改」，
+ * 挡不住「授权改错」；无法回答「历史某条建议在哪个配置版本下生成」。
+ *
+ * 本服务提供 DRAFT →（diff+影响面预览）→ PENDING_REVIEW → APPROVED → APPLIED 工作流外壳：
+ *   - 不复制真相数据（裁定 B / CLAUDE.md 裁定 5）：真相仍在 industrial_limits /
+ *     field_classification / expression_rules / field_economics；变更集只做「意图 +
+ *     前后快照 + 影响面 + 版本」，APPLIED 时把 after_json 原子写回真相表。
+ *   - 极值与字段分级修改强制双人复核（发起≠批准，GMP four-eyes，阻断式）。
+ *   - 复用 K1（v50）两表 configuration_change_sets（头）+ configuration_change_items（明细）。
+ *
+ * 状态流转守卫、双人复核硬约束、影响面只读计算、原子写回 + 基线漂移再校验全在本层。
+ */
+import { randomUUID } from 'crypto';
+import type Database from 'better-sqlite3';
+import { getDatabase } from '../main/database';
+import { auditRepository } from '../repositories/audit-repository';
+
+export type ConfigurationDomain = 'RULE' | 'INDUSTRIAL_LIMIT' | 'FIELD_CLASSIFICATION' | 'ECONOMIC_PRICE_BOOK';
+export type ChangeSetStatus = 'DRAFT' | 'PENDING_REVIEW' | 'APPROVED' | 'APPLIED' | 'REJECTED' | 'CANCELLED';
+
+/** 强制双人复核的域（极值=物理安全边界；分级=外发白名单，安全关键）。 */
+const FOUR_EYES_DOMAINS: ReadonlySet<ConfigurationDomain> = new Set(['INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION']);
+const DOMAINS: ReadonlySet<string> = new Set(['RULE', 'INDUSTRIAL_LIMIT', 'FIELD_CLASSIFICATION', 'ECONOMIC_PRICE_BOOK']);
+const DELETED_MARKER = { __deleted__: true } as const;
+const NON_TERMINAL: ReadonlyArray<ChangeSetStatus> = ['DRAFT', 'PENDING_REVIEW', 'APPROVED'];
+
+export interface ChangeSetHead {
+  id: string; title: string; status: ChangeSetStatus; requires_four_eyes: number;
+  impact_preview_json: string | null; configuration_version: number | null;
+  requested_by: string; reviewed_by: string | null; reviewed_at: string | null;
+  applied_by: string | null; applied_at: string | null; review_note: string | null;
+  created_at: string; updated_at: string;
+}
+export interface ChangeSetItem {
+  id: string; change_set_id: string; configuration_domain: ConfigurationDomain;
+  target_key: string; before_json: string | null; after_json: string; created_at: string;
+}
+export interface ChangeSetDetail extends ChangeSetHead {
+  items: ChangeSetItem[];
+  impact_preview: ImpactPreview | null;
+}
+export interface ItemInput {
+  configuration_domain: ConfigurationDomain;
+  target_key: string;
+  after: Record<string, unknown> | null; // null = 删除该目标
+}
+export interface ImpactPreview {
+  computed_at: string;
+  summary: { items: number; four_eyes_required: boolean; flipped_batches: number; security_sensitive: boolean };
+  by_item: Array<{
+    item_id: string; domain: ConfigurationDomain; target_key: string;
+    diff: Array<{ field: string; before: unknown; after: unknown }>;
+    downstream: Record<string, unknown>;
+  }>;
+}
+
+const nonEmpty = (v: unknown, label: string, max = 256): string => {
+  if (typeof v !== 'string' || !v.trim() || v.trim().length > max) throw new Error(`${label}不能为空或过长`);
+  return v.trim();
+};
+const asObj = (v: unknown): Record<string, unknown> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('after 必须是对象或 null');
+  return v as Record<string, unknown>;
+};
+const num = (v: unknown, label: string): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  if (!Number.isFinite(n)) throw new Error(`${label}必须是有效数值`);
+  return n;
+};
+const bit = (v: unknown): number => (v === 1 || v === true || v === '1' ? 1 : 0);
+
+export class ConfigurationChangeSetService {
+  // ── 生命周期：创建 / 明细编辑（仅 DRAFT 可写）────────────────────────────────
+  createDraft(title: unknown, actor: string): ChangeSetDetail {
+    const db = getDatabase();
+    const id = randomUUID(); const now = new Date().toISOString();
+    db.prepare(`INSERT INTO configuration_change_sets (id,title,status,requires_four_eyes,requested_by,created_at,updated_at)
+      VALUES (?,?,'DRAFT',0,?,?,?)`).run(id, nonEmpty(title, '标题'), nonEmpty(actor, 'actor', 128), now, now);
+    this.audit('CONFIG_CHANGESET_CREATED', id, actor, { title });
+    return this.getDetail(id)!;
+  }
+
+  addItem(changeSetId: unknown, input: ItemInput, actor: string): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (head.status !== 'DRAFT') throw new Error(`仅 DRAFT 态可编辑明细，当前 ${head.status}`);
+    const domain = input.configuration_domain;
+    if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
+    const targetKey = nonEmpty(input.target_key, 'target_key');
+    const after = input.after === null ? DELETED_MARKER : this.normalizeAfter(domain, asObj(input.after));
+    // 编辑期即时从真相表读当前行作 before（apply 时再做一次漂移校验）
+    const before = this.readTruth(db, domain, targetKey);
+    const itemId = randomUUID(); const now = new Date().toISOString();
+    db.prepare(`INSERT INTO configuration_change_items (id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at)
+      VALUES (?,?,?,?,?,?,?)`).run(itemId, id, domain, targetKey, before ? JSON.stringify(before) : null, JSON.stringify(after), now);
+    // 明细变化后使既有影响面缓存失效（防「改完没重算就提交」）
+    db.prepare(`UPDATE configuration_change_sets SET impact_preview_json=NULL, updated_at=? WHERE id=?`).run(now, id);
+    return this.getDetail(id)!;
+  }
+
+  removeItem(changeSetId: unknown, itemId: unknown, _actor: string): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (head.status !== 'DRAFT') throw new Error(`仅 DRAFT 态可编辑明细，当前 ${head.status}`);
+    db.prepare(`DELETE FROM configuration_change_items WHERE id=? AND change_set_id=?`).run(nonEmpty(itemId, 'itemId'), id);
+    db.prepare(`UPDATE configuration_change_sets SET impact_preview_json=NULL, updated_at=? WHERE id=?`).run(new Date().toISOString(), id);
+    return this.getDetail(id)!;
+  }
+
+  // ── DRAFT 内只读计算：diff + 影响面预览 ─────────────────────────────────────
+  /** 重新以真相表当前行填充 before_json（防草稿期间他人已改），返回明细。 */
+  computeDiff(changeSetId: unknown): ChangeSetItem[] {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    const items = this.itemsOf(db, id);
+    if (head.status === 'DRAFT') {
+      for (const it of items) {
+        const cur = this.readTruth(db, it.configuration_domain, it.target_key);
+        const nextBefore = cur ? JSON.stringify(cur) : null;
+        if (nextBefore !== it.before_json) db.prepare(`UPDATE configuration_change_items SET before_json=? WHERE id=?`).run(nextBefore, it.id);
+      }
+    }
+    return this.itemsOf(db, id);
+  }
+
+  previewImpact(changeSetId: unknown): ImpactPreview {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    const items = head.status === 'DRAFT' ? this.computeDiff(id) : this.itemsOf(db, id);
+    let flipped = 0; let securitySensitive = false;
+    const byItem: ImpactPreview['by_item'] = [];
+    for (const it of items) {
+      const before = it.before_json ? JSON.parse(it.before_json) : null;
+      const after = JSON.parse(it.after_json);
+      const diff = this.diffFields(before, after);
+      const ds = this.downstream(db, it.configuration_domain, it.target_key, before, after);
+      flipped += Number(ds.flipped_recommendations || 0);
+      if (ds.security_sensitive) securitySensitive = true;
+      byItem.push({ item_id: it.id, domain: it.configuration_domain, target_key: it.target_key, diff, downstream: ds });
+    }
+    const fourEyes = items.some(it => FOUR_EYES_DOMAINS.has(it.configuration_domain));
+    const preview: ImpactPreview = {
+      computed_at: new Date().toISOString(),
+      summary: { items: items.length, four_eyes_required: fourEyes, flipped_batches: flipped, security_sensitive: securitySensitive },
+      by_item: byItem,
+    };
+    db.prepare(`UPDATE configuration_change_sets SET impact_preview_json=?, updated_at=? WHERE id=?`)
+      .run(JSON.stringify(preview), preview.computed_at, id);
+    return preview;
+  }
+
+  // ── 流转：提交 / 复核 / 生效 / 撤回 ─────────────────────────────────────────
+  submitForReview(changeSetId: unknown, actor: string): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (head.status !== 'DRAFT') throw new Error(`仅 DRAFT 态可提交复核，当前 ${head.status}`);
+    const items = this.itemsOf(db, id);
+    if (items.length === 0) throw new Error('空明细不可提交复核');
+    if (!head.impact_preview_json) throw new Error('提交前必须先计算影响面预览（previewImpact）');
+    const preview = JSON.parse(head.impact_preview_json) as ImpactPreview;
+    if (preview.summary.items !== items.length) throw new Error('影响面预览已过期，请重新计算后再提交');
+    this.assertNoTargetConflict(db, id, items);
+    const fourEyes = items.some(it => FOUR_EYES_DOMAINS.has(it.configuration_domain)) ? 1 : 0;
+    db.prepare(`UPDATE configuration_change_sets SET status='PENDING_REVIEW', requires_four_eyes=?, updated_at=? WHERE id=?`)
+      .run(fourEyes, new Date().toISOString(), id);
+    this.audit('CONFIG_CHANGESET_SUBMITTED', id, actor, { items: items.length, requires_four_eyes: fourEyes });
+    return this.getDetail(id)!;
+  }
+
+  approve(changeSetId: unknown, actor: string, note?: unknown): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (head.status !== 'PENDING_REVIEW') throw new Error(`仅 PENDING_REVIEW 态可批准，当前 ${head.status}`);
+    const reviewer = nonEmpty(actor, 'actor', 128);
+    if (head.requires_four_eyes === 1 && reviewer === head.requested_by) {
+      throw new Error('双人复核：批准人不得与发起人相同（发起≠批准）');
+    }
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE configuration_change_sets SET status='APPROVED', reviewed_by=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
+      .run(reviewer, now, note == null ? null : String(note).slice(0, 512), now, id);
+    this.audit('CONFIG_CHANGESET_APPROVED', id, actor, { requires_four_eyes: head.requires_four_eyes });
+    return this.getDetail(id)!;
+  }
+
+  reject(changeSetId: unknown, actor: string, note?: unknown): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (head.status !== 'PENDING_REVIEW' && head.status !== 'APPROVED') throw new Error(`仅 PENDING_REVIEW/APPROVED 态可否决，当前 ${head.status}`);
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE configuration_change_sets SET status='REJECTED', reviewed_by=?, reviewed_at=?, review_note=?, updated_at=? WHERE id=?`)
+      .run(nonEmpty(actor, 'actor', 128), now, note == null ? null : String(note).slice(0, 512), now, id);
+    this.audit('CONFIG_CHANGESET_REJECTED', id, actor, {});
+    return this.getDetail(id)!;
+  }
+
+  cancel(changeSetId: unknown, actor: string): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (!NON_TERMINAL.includes(head.status)) throw new Error(`终态变更集不可撤回，当前 ${head.status}`);
+    if (head.status !== 'DRAFT' && nonEmpty(actor, 'actor', 128) !== head.requested_by) {
+      throw new Error('仅发起人可撤回已提交的变更集');
+    }
+    db.prepare(`UPDATE configuration_change_sets SET status='CANCELLED', updated_at=? WHERE id=?`).run(new Date().toISOString(), id);
+    this.audit('CONFIG_CHANGESET_CANCELLED', id, actor, {});
+    return this.getDetail(id)!;
+  }
+
+  /** APPROVED → APPLIED：单事务原子写回真相表 + 基线漂移再校验 + 分配全局配置版本号。 */
+  apply(changeSetId: unknown, actor: string): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    if (head.status !== 'APPROVED') throw new Error(`仅 APPROVED 态可生效，当前 ${head.status}`);
+    const applier = nonEmpty(actor, 'actor', 128);
+    const items = this.itemsOf(db, id);
+    if (items.length === 0) throw new Error('空明细不可生效');
+    const now = new Date().toISOString();
+    const tx = db.transaction(() => {
+      const version = (db.prepare(`SELECT COALESCE(MAX(configuration_version),0)+1 AS v FROM configuration_change_sets`).get() as { v: number }).v;
+      for (const it of items) {
+        const before = it.before_json ? JSON.parse(it.before_json) : null;
+        const after = JSON.parse(it.after_json);
+        // 基线漂移再校验：草稿 before 与真相表当前行必须一致，否则整包回滚
+        const current = this.readTruth(db, it.configuration_domain, it.target_key);
+        if (this.stable(current) !== this.stable(before)) {
+          throw new Error(`基线漂移：目标 ${it.target_key} 在复核期间已被他人修改，变更集已回滚`);
+        }
+        this.writeTruth(db, it.configuration_domain, it.target_key, after);
+      }
+      db.prepare(`UPDATE configuration_change_sets SET status='APPLIED', configuration_version=?, applied_by=?, applied_at=?, updated_at=? WHERE id=?`)
+        .run(version, applier, now, now, id);
+      return version;
+    });
+    const version = tx();
+    this.audit('CONFIG_CHANGESET_APPLIED', id, actor, { configuration_version: version, items: items.length });
+    return this.getDetail(id)!;
+  }
+
+  cloneAsDraft(changeSetId: unknown, actor: string): ChangeSetDetail {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = this.mustHead(db, id);
+    const items = this.itemsOf(db, id);
+    const detail = this.createDraft(`${head.title}（副本）`, actor);
+    for (const it of items) {
+      const after = JSON.parse(it.after_json);
+      this.addItem(detail.id, { configuration_domain: it.configuration_domain, target_key: it.target_key, after: after && after.__deleted__ ? null : after }, actor);
+    }
+    return this.getDetail(detail.id)!;
+  }
+
+  /**
+   * 退化 auto-applied 登记（§3.3 ①，防审计黑洞）：受管四域的直接编辑 IPC 调用此方法，
+   * 把「已经落库」的改动补记为一条 APPLIED 变更集（不再写真相表，仅留版本 + 前后快照痕迹）。
+   * 任何失败都不得阻断主写入——调用方须 try/catch 包裹。
+   */
+  registerAutoApplied(domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown, actor: string): string {
+    const db = getDatabase();
+    if (!DOMAINS.has(domain)) throw new Error(`未知配置域 ${domain}`);
+    const id = randomUUID(); const itemId = randomUUID(); const now = new Date().toISOString();
+    const tx = db.transaction(() => {
+      const version = (db.prepare(`SELECT COALESCE(MAX(configuration_version),0)+1 AS v FROM configuration_change_sets`).get() as { v: number }).v;
+      const fourEyes = FOUR_EYES_DOMAINS.has(domain) ? 1 : 0;
+      const afterJson = after === null ? JSON.stringify(DELETED_MARKER) : JSON.stringify(after);
+      const preview: ImpactPreview = {
+        computed_at: now,
+        summary: { items: 1, four_eyes_required: fourEyes === 1, flipped_batches: 0, security_sensitive: FOUR_EYES_DOMAINS.has(domain) },
+        by_item: [{ item_id: itemId, domain, target_key: targetKey, diff: this.diffFields((before as Record<string, unknown>) ?? null, (after === null ? DELETED_MARKER : after) as Record<string, unknown>), downstream: { auto_applied: true } }],
+      };
+      db.prepare(`INSERT INTO configuration_change_sets (id,title,status,requires_four_eyes,impact_preview_json,configuration_version,requested_by,reviewed_by,reviewed_at,applied_by,applied_at,review_note,created_at,updated_at)
+        VALUES (?,?,'APPLIED',?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(id, `[直接编辑] ${domain} · ${targetKey}`, fourEyes, JSON.stringify(preview), version,
+          actor, actor, now, actor, now, '直接编辑退化登记（未经复核流程）', now, now);
+      db.prepare(`INSERT INTO configuration_change_items (id,change_set_id,configuration_domain,target_key,before_json,after_json,created_at)
+        VALUES (?,?,?,?,?,?,?)`).run(itemId, id, domain, targetKey, before == null ? null : JSON.stringify(before), afterJson, now);
+    });
+    tx();
+    this.audit('CONFIG_CHANGESET_AUTO_APPLIED', id, actor, { domain, target_key: targetKey });
+    return id;
+  }
+
+  // ── 查询 ─────────────────────────────────────────────────────────────────────
+  listChangeSets(status?: unknown): ChangeSetHead[] {
+    const db = getDatabase();
+    if (status != null) {
+      const s = nonEmpty(status, 'status');
+      return db.prepare(`SELECT * FROM configuration_change_sets WHERE status=? ORDER BY updated_at DESC`).all(s) as ChangeSetHead[];
+    }
+    return db.prepare(`SELECT * FROM configuration_change_sets ORDER BY updated_at DESC`).all() as ChangeSetHead[];
+  }
+
+  getDetail(changeSetId: unknown): ChangeSetDetail | null {
+    const db = getDatabase(); const id = nonEmpty(changeSetId, 'changeSetId');
+    const head = db.prepare(`SELECT * FROM configuration_change_sets WHERE id=?`).get(id) as ChangeSetHead | undefined;
+    if (!head) return null;
+    const items = this.itemsOf(db, id);
+    const impact = head.impact_preview_json ? (JSON.parse(head.impact_preview_json) as ImpactPreview) : null;
+    return { ...head, items, impact_preview: impact };
+  }
+
+  /** 供闭环写清单时读取当前生效配置版本（MAX(configuration_version)）。无 APPLIED 集时为 null。 */
+  currentConfigVersion(): number | null {
+    const row = getDatabase().prepare(`SELECT MAX(configuration_version) AS v FROM configuration_change_sets`).get() as { v: number | null };
+    return row?.v ?? null;
+  }
+
+  // ── 内部：头/明细读取与守卫 ─────────────────────────────────────────────────
+  private mustHead(db: Database.Database, id: string): ChangeSetHead {
+    const head = db.prepare(`SELECT * FROM configuration_change_sets WHERE id=?`).get(id) as ChangeSetHead | undefined;
+    if (!head) throw new Error('变更集不存在');
+    return head;
+  }
+  private itemsOf(db: Database.Database, id: string): ChangeSetItem[] {
+    return db.prepare(`SELECT * FROM configuration_change_items WHERE change_set_id=? ORDER BY created_at, id`).all(id) as ChangeSetItem[];
+  }
+  private assertNoTargetConflict(db: Database.Database, selfId: string, items: ChangeSetItem[]): void {
+    for (const it of items) {
+      const clash = db.prepare(`SELECT s.id FROM configuration_change_items i JOIN configuration_change_sets s ON s.id=i.change_set_id
+        WHERE i.configuration_domain=? AND i.target_key=? AND s.id<>? AND s.status IN ('DRAFT','PENDING_REVIEW','APPROVED') LIMIT 1`)
+        .get(it.configuration_domain, it.target_key, selfId) as { id: string } | undefined;
+      if (clash) throw new Error(`目标 ${it.target_key} 已被未终结变更集 ${clash.id} 持有，不可并发修改`);
+    }
+  }
+
+  private audit(action: string, id: string, actor: string, detail: Record<string, unknown>): void {
+    try {
+      auditRepository.writeAuditLog({ action_code: action, action_target_type: 'configuration_change_set', action_target_uuid: id, operator_name: actor, detail_json: JSON.stringify(detail) });
+    } catch { /* 审计失败不阻断业务 */ }
+  }
+
+  // ── 真相表读写映射（§2.2）──────────────────────────────────────────────────
+  private normalizeAfter(domain: ConfigurationDomain, after: Record<string, unknown>): Record<string, unknown> {
+    switch (domain) {
+      case 'INDUSTRIAL_LIMIT': {
+        const min = num(after.min_value, 'min_value'); const max = num(after.max_value, 'max_value');
+        if (min >= max) throw new Error('min_value 必须小于 max_value');
+        return { param_code: nonEmpty(after.param_code ?? '', 'param_code', 128), param_name: nonEmpty(after.param_name ?? after.param_code ?? '', 'param_name', 128), min_value: min, max_value: max, unit: after.unit == null ? null : String(after.unit).slice(0, 16), enabled: after.enabled == null ? 1 : bit(after.enabled) };
+      }
+      case 'FIELD_CLASSIFICATION': {
+        const cls = String(after.classification ?? 'B');
+        if (!['A', 'B', 'C'].includes(cls)) throw new Error('classification 必须为 A/B/C');
+        return { field_code: nonEmpty(after.field_code ?? '', 'field_code', 128), field_category: after.field_category == null ? 'process_metric' : String(after.field_category), classification: cls, restore_whitelist: bit(after.restore_whitelist), external_send_allowed: after.external_send_allowed == null ? 1 : bit(after.external_send_allowed), notes: after.notes == null ? null : String(after.notes) };
+      }
+      case 'ECONOMIC_PRICE_BOOK':
+        return { field_code: nonEmpty(after.field_code ?? '', 'field_code', 128), coeff_type: after.coeff_type == null ? 'per_unit_change' : String(after.coeff_type), value: num(after.value, 'value'), currency: after.currency == null ? 'CNY' : String(after.currency), note: after.note == null ? null : String(after.note) };
+      case 'RULE':
+        return { id: after.id == null ? null : num(after.id, 'id'), name: nonEmpty(after.name ?? '', 'name', 128), process_code: after.process_code == null ? null : String(after.process_code), expr_json: typeof after.expr_json === 'string' ? after.expr_json : JSON.stringify(after.expr_json ?? {}), severity: after.severity == null ? 'hard' : String(after.severity), enabled: after.enabled == null ? 1 : bit(after.enabled) };
+      default:
+        throw new Error(`未知配置域 ${domain}`);
+    }
+  }
+
+  private readTruth(db: Database.Database, domain: ConfigurationDomain, key: string): Record<string, unknown> | null {
+    switch (domain) {
+      case 'INDUSTRIAL_LIMIT':
+        return (db.prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(key) as Record<string, unknown> | undefined) ?? null;
+      case 'FIELD_CLASSIFICATION':
+        return (db.prepare(`SELECT field_code,field_category,classification,restore_whitelist,external_send_allowed,notes FROM field_classification WHERE field_code=?`).get(key) as Record<string, unknown> | undefined) ?? null;
+      case 'ECONOMIC_PRICE_BOOK':
+        return (db.prepare(`SELECT field_code,coeff_type,value,currency,note FROM field_economics WHERE field_code=?`).get(key) as Record<string, unknown> | undefined) ?? null;
+      case 'RULE': {
+        const idNum = parseInt(key, 10);
+        if (!Number.isFinite(idNum)) return null;
+        return (db.prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(idNum) as Record<string, unknown> | undefined) ?? null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  private writeTruth(db: Database.Database, domain: ConfigurationDomain, key: string, after: Record<string, unknown>): void {
+    const deleted = after && after.__deleted__ === true;
+    switch (domain) {
+      case 'INDUSTRIAL_LIMIT':
+        if (deleted) { db.prepare(`DELETE FROM industrial_limits WHERE param_code=?`).run(key); return; }
+        db.prepare(`INSERT INTO industrial_limits (param_code,param_name,min_value,max_value,unit,enabled,updated_at)
+          VALUES (?,?,?,?,?,?,datetime('now'))
+          ON CONFLICT(param_code) DO UPDATE SET param_name=excluded.param_name,min_value=excluded.min_value,max_value=excluded.max_value,unit=excluded.unit,enabled=excluded.enabled,updated_at=excluded.updated_at`)
+          .run(key, after.param_name, after.min_value, after.max_value, after.unit ?? null, after.enabled ?? 1);
+        return;
+      case 'FIELD_CLASSIFICATION':
+        if (deleted) { db.prepare(`DELETE FROM field_classification WHERE field_code=?`).run(key); return; }
+        db.prepare(`INSERT INTO field_classification (field_code,field_category,classification,restore_whitelist,external_send_allowed,notes,updated_at)
+          VALUES (?,?,?,?,?,?,datetime('now'))
+          ON CONFLICT(field_code) DO UPDATE SET field_category=excluded.field_category,classification=excluded.classification,restore_whitelist=excluded.restore_whitelist,external_send_allowed=excluded.external_send_allowed,notes=excluded.notes,updated_at=excluded.updated_at`)
+          .run(key, after.field_category ?? 'process_metric', after.classification, after.restore_whitelist ?? 0, after.external_send_allowed ?? 1, after.notes ?? null);
+        return;
+      case 'ECONOMIC_PRICE_BOOK':
+        if (deleted) { db.prepare(`DELETE FROM field_economics WHERE field_code=?`).run(key); return; }
+        db.prepare(`INSERT INTO field_economics (field_code,coeff_type,value,currency,note,updated_at)
+          VALUES (?,?,?,?,?,datetime('now'))
+          ON CONFLICT(field_code) DO UPDATE SET coeff_type=excluded.coeff_type,value=excluded.value,currency=excluded.currency,note=excluded.note,updated_at=excluded.updated_at`)
+          .run(key, after.coeff_type ?? 'per_unit_change', after.value, after.currency ?? 'CNY', after.note ?? null);
+        return;
+      case 'RULE': {
+        if (deleted) { const idNum = parseInt(key, 10); if (Number.isFinite(idNum)) db.prepare(`DELETE FROM expression_rules WHERE id=?`).run(idNum); return; }
+        const idNum = parseInt(key, 10);
+        if (Number.isFinite(idNum) && db.prepare(`SELECT 1 FROM expression_rules WHERE id=?`).get(idNum)) {
+          db.prepare(`UPDATE expression_rules SET name=?,process_code=?,expr_json=?,severity=?,enabled=?,updated_at=datetime('now') WHERE id=?`)
+            .run(after.name, after.process_code ?? null, after.expr_json, after.severity ?? 'hard', after.enabled ?? 1, idNum);
+        } else {
+          db.prepare(`INSERT INTO expression_rules (name,process_code,expr_json,severity,enabled,created_at) VALUES (?,?,?,?,?,datetime('now'))`)
+            .run(after.name, after.process_code ?? null, after.expr_json, after.severity ?? 'hard', after.enabled ?? 1);
+        }
+        return;
+      }
+      default:
+        throw new Error(`未知配置域 ${domain}`);
+    }
+  }
+
+  // ── 影响面（只读）──────────────────────────────────────────────────────────
+  private diffFields(before: Record<string, unknown> | null, after: Record<string, unknown>): Array<{ field: string; before: unknown; after: unknown }> {
+    const out: Array<{ field: string; before: unknown; after: unknown }> = [];
+    if (after && after.__deleted__ === true) return before ? Object.keys(before).map(k => ({ field: k, before: before[k], after: null })) : [];
+    const keys = new Set<string>([...(before ? Object.keys(before) : []), ...Object.keys(after)]);
+    for (const k of keys) {
+      const b = before ? before[k] : undefined; const a = after[k];
+      if (JSON.stringify(b) !== JSON.stringify(a)) out.push({ field: k, before: b ?? null, after: a ?? null });
+    }
+    return out;
+  }
+
+  private downstream(db: Database.Database, domain: ConfigurationDomain, key: string, before: Record<string, unknown> | null, after: Record<string, unknown>): Record<string, unknown> {
+    try {
+      if (domain === 'INDUSTRIAL_LIMIT') {
+        if (after && after.__deleted__ === true) return { flipped_recommendations: 0, note: '删除极值：解除该字段安全硬约束' };
+        const nMin = Number(after.min_value); const nMax = Number(after.max_value);
+        const oMin = before ? Number(before.min_value) : null; const oMax = before ? Number(before.max_value) : null;
+        const rows = db.prepare(`SELECT actual_value AS v FROM task_process_metric_values WHERE field_code=? AND actual_value IS NOT NULL`).all(key) as Array<{ v: number }>;
+        let flipped = 0; const examples: number[] = [];
+        for (const r of rows) {
+          const nowIn = r.v >= nMin && r.v <= nMax;
+          const wasIn = oMin == null || oMax == null ? nowIn : (r.v >= oMin && r.v <= oMax);
+          if (nowIn !== wasIn) { flipped++; if (examples.length < 5) examples.push(r.v); }
+        }
+        return { flipped_recommendations: flipped, evaluated_values: rows.length, examples, security_sensitive: false };
+      }
+      if (domain === 'FIELD_CLASSIFICATION') {
+        const order: Record<string, number> = { A: 0, B: 1, C: 2 };
+        const loosenClass = before ? order[String(after.classification)] < order[String(before.classification)] : false;
+        const openSend = bit(after.external_send_allowed) === 1 && (!before || bit(before.external_send_allowed) === 0);
+        const openRestore = bit(after.restore_whitelist) === 1 && (!before || bit(before.restore_whitelist) === 0);
+        const sensitive = loosenClass || openSend || openRestore;
+        return { flipped_recommendations: 0, security_sensitive: sensitive, loosened_classification: loosenClass, opened_external_send: openSend, opened_restore_whitelist: openRestore };
+      }
+      if (domain === 'ECONOMIC_PRICE_BOOK') {
+        return { flipped_recommendations: 0, note: '仅影响未来经济复算；历史经济快照已封签不漂移（J5）', historical_impact: 0 };
+      }
+      // RULE：规则改动影响拦截判定；历史建议拦截翻转采样统计成本高，试点期先标注不逐条重跑。
+      return { flipped_recommendations: 0, note: '规则改动影响后续拦截判定（影响面按近期建议采样，试点期不逐条重跑）' };
+    } catch {
+      return { flipped_recommendations: 0, note: '影响面评估跳过（下游数据不可用）' };
+    }
+  }
+
+  /** 稳定序列化（键排序），供基线漂移比对，避免属性顺序造成的伪差异。 */
+  private stable(v: unknown): string {
+    if (v == null) return 'null';
+    const o = v as Record<string, unknown>;
+    return JSON.stringify(Object.keys(o).sort().reduce((acc, k) => { acc[k] = o[k]; return acc; }, {} as Record<string, unknown>));
+  }
+}
+
+export const configurationChangeSetService = new ConfigurationChangeSetService();

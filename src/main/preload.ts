@@ -689,6 +689,21 @@ contextBridge.exposeInMainWorld('api', {
     attribute: (input: unknown) => ipcRenderer.invoke('causalAttribution:attribute', input),
     list: (task_id: number) => ipcRenderer.invoke('causalAttribution:list', { task_id }),
   },
+  // V6.0 G3c：配置变更集（草稿→影响面预览→双人复核→版本化生效）
+  configChangeSet: {
+    list: (status?: string) => ipcRenderer.invoke('configChangeSet:list', status == null ? undefined : { status }),
+    get: (id: string) => ipcRenderer.invoke('configChangeSet:get', { id }),
+    createDraft: (title: string) => ipcRenderer.invoke('configChangeSet:createDraft', { title }),
+    addItem: (input: unknown) => ipcRenderer.invoke('configChangeSet:addItem', input),
+    removeItem: (changeSetId: string, itemId: string) => ipcRenderer.invoke('configChangeSet:removeItem', { changeSetId, itemId }),
+    previewImpact: (id: string) => ipcRenderer.invoke('configChangeSet:previewImpact', { id }),
+    submit: (id: string, capabilityToken: string) => ipcRenderer.invoke('configChangeSet:submit', { id, capabilityToken }),
+    approve: (id: string, capabilityToken: string, note?: string) => ipcRenderer.invoke('configChangeSet:approve', { id, note, capabilityToken }),
+    reject: (id: string, note?: string) => ipcRenderer.invoke('configChangeSet:reject', { id, note }),
+    apply: (id: string, capabilityToken: string) => ipcRenderer.invoke('configChangeSet:apply', { id, capabilityToken }),
+    cancel: (id: string) => ipcRenderer.invoke('configChangeSet:cancel', { id }),
+    cloneAsDraft: (id: string) => ipcRenderer.invoke('configChangeSet:cloneAsDraft', { id }),
+  },
   manifest: {
     get: (entityType: 'scaleup_run' | 'whatif_snapshot' | 'offline_import', entityId: number) => ipcRenderer.invoke('manifest:get', entityType, entityId),
     compare: (manifestId: number, current: unknown) => ipcRenderer.invoke('manifest:compare', manifestId, current),

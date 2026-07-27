@@ -12855,26 +12855,28 @@ app.whenReady().then(async () => {
       { title: '生产主线', pages: ['page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center'] },
       { title: '工艺资产', pages: ['page-process-graph', 'page-rules-center', 'page-experience-center', 'page-case-review'] },
       { title: '推演工具', pages: ['page-economics-center', 'page-scaleup-center'] },
-      { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-training-center'] },
+      // V6.0 G3c：治理与监控组新增「配置变更集」入口（规则/极值/分级/账套变更工作流），基线 13→14。
+      { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-config-changeset', 'page-training-center'] },
     ];
     const EXPECTED_LABELS = {
       'page-data-gateway': '数据接入', 'page-task-center': '分析任务', 'page-decision-center': '决策分析',
       'page-feedback-center': '反馈与验证', 'page-process-graph': '工艺组态', 'page-rules-center': '规则与约束',
       'page-experience-center': '专家经验', 'page-case-review': '案例复盘', 'page-economics-center': '经济推演',
       'page-scaleup-center': '放大推演', 'page-ml-monitor': '模型治理', 'page-audit-center': '保密与审计',
-      'page-training-center': '沙盘培训',
+      'page-config-changeset': '配置变更集', 'page-training-center': '沙盘培训',
     };
-    // 重构前基线（Q3 收官后、E4a 开工前）：page id / data-feature 键的对照真值，防止本任务误改路由键
+    // 基线：page id / data-feature 键的对照真值（V6.0 G3c 起纳入 page-config-changeset）
     const PRE_E4A_PAGE_IDS = [
       'page-task-center', 'page-decision-center', 'page-feedback-center', 'page-economics-center',
       'page-scaleup-center', 'page-rules-center', 'page-process-graph', 'page-data-gateway',
       'page-experience-center', 'page-case-review', 'page-training-center', 'page-audit-center', 'page-ml-monitor',
+      'page-config-changeset',
     ];
 
-    await t('SE4A-1 侧栏共 13 个业务 nav-item（不含驾驶舱），page id 集合与 Q3 收官基线完全一致（防静默增删）', () => {
+    await t('SE4A-1 侧栏共 14 个业务 nav-item（不含驾驶舱），page id 集合与基线完全一致（防静默增删）', () => {
       const ids = [...navMenuBlock.matchAll(/class="nav-item[^"]*"[^>]*data-page="([^"]+)"/g)].map(m => m[1])
         .filter(id => id !== 'page-dashboard');
-      assert(ids.length === 13, `业务 nav-item 应为 13 个，实际 ${ids.length}`);
+      assert(ids.length === 14, `业务 nav-item 应为 14 个，实际 ${ids.length}`);
       const sortedIds = [...ids].sort();
       const sortedBaseline = [...PRE_E4A_PAGE_IDS].sort();
       assert(JSON.stringify(sortedIds) === JSON.stringify(sortedBaseline), 'page id 集合与重构前基线不一致——本任务禁止增删业务入口');
@@ -14884,6 +14886,143 @@ app.whenReady().then(async () => {
     }
   }
 
+  // ══ SO1B · V6.0 O1b 外发路径来源白名单（与 O1 共用外发契约段）═══════════════
+  section('SO1B · V6.0 O1b 外发来源白名单（build() 只出三维+source_class · 位号/系统名禁出 · 脱敏兜底剔除）');
+  {
+    let ctxO1b = null, desensO1b = null, projFn = null, tscFn = null, o1bTid = null, o1bDetail = null;
+    try {
+      ({ taskContextBuilder: ctxO1b, projectOutboundProvenance: projFn, toSourceClass: tscFn } = require(path.join(R, 'dist/services/task-context-builder')));
+      ({ desensitizationPipeline: desensO1b } = require(path.join(R, 'dist/services/desensitization-pipeline')));
+    } catch (e) { /* skip below */ }
+
+    // SB3 用 initDatabase 把单例 db 指向了随后关闭的 fixture 库；复位到主测试库，
+    // 使 getDatabase()（仓库/构建器内部用）与直插用的 db 句柄一致且开启。
+    try { db = dbMod.initDatabase(path.join(testDir, 'gongzhice.db')); } catch (e) { /* keep old handle */ }
+
+    if (!ctxO1b || !desensO1b || !projFn || !processRepo || !taskRepo || !graphRepo || !db) { skip('SO1B 依赖缺失（dist 未编译）'); }
+    else {
+      // 字段字典（data_lineage_records.field_code → field_dictionary FK）
+      for (const [fc, nm, cat] of [
+        ['O1B_TEMP', '反应温度', 'process'], ['O1B_LAB', '化验纯度', 'process'],
+        ['O1B_SENT', '敏感温度', 'process'], ['O1B_NOPROV', '无源温度', 'process'],
+        ['O1B_BLOCKED', '机密产品纯度', 'product'],
+      ]) { graphRepo.upsertField({ field_code: fc, field_name: nm, unit: '', field_category: cat }); }
+
+      // 血缘行直插（INTERNAL 无 FILE/MANUAL 证据完备性 CHECK）；O1B_NOPROV 故意无血缘
+      const insLin = db.prepare(`INSERT INTO data_lineage_records
+        (id, entity_type, entity_id, field_code, value_kind, acquisition_source, verification_status, quality_grade, source_system, source_tag, timestamp, created_at)
+        VALUES (?, 'task', 'o1b', ?, ?, 'INTERNAL', ?, ?, ?, ?, ?, datetime('now'))`);
+      insLin.run('o1b-lin-temp', 'O1B_TEMP', 'OBSERVED', 'VERIFIED', 'A', 'PHD_HISTORIAN_QD', 'TI-9001', '2026-07-26T00:00:00Z');
+      insLin.run('o1b-lin-lab', 'O1B_LAB', 'CALCULATED', 'APPROVED', 'B', 'LIMS_SINOPEC_QD', 'AI-2201', '2026-07-26T00:00:00Z');
+      insLin.run('o1b-lin-sent', 'O1B_SENT', 'OBSERVED', 'VERIFIED', 'A', 'SENTINEL_SYS_9F', 'SENTINEL_TAG_9F', '2026-07-26T00:00:00Z');
+      insLin.run('o1b-lin-blk', 'O1B_BLOCKED', 'OBSERVED', 'VERIFIED', 'A', 'LIMS_SECRET', 'FIC-SECRET-01', '2026-07-26T00:00:00Z');
+      // C 类：O1B_BLOCKED external_send_allowed=0 → 来源画像一并不外发
+      db.prepare("INSERT OR REPLACE INTO field_classification (field_code, classification, restore_whitelist, external_send_allowed) VALUES ('O1B_BLOCKED','C',0,0)").run();
+
+      const findL3 = (p, fc) => (p.layer3_process_dynamic || [])
+        .flatMap(a => a.stages || []).flatMap(s => s.units || []).flatMap(u => u.metrics || []).find(m => m.field_code === fc);
+      const findL5 = (p, fc) => (p.layer5_product_quality || []).find(x => x.field_code === fc);
+      const FORBIDDEN_PROV_KEYS = ['source_tag', 'source_system', 'lineage_id', 'transformation_history', 'timestamp', 'acquisition_source'];
+
+      await t('SO1B-0 构造带外发字段的任务', () => {
+        const tr = taskRepo.createTask({ task_name: 'O1b外发来源测试', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'O1b', target_summary: '验证来源白名单' });
+        o1bTid = tr.id;
+        processRepo.saveTaskDeviceAreas(o1bTid, [{ area_code: 'OA', area_name: '区', area_index: 0, constraint_summary: null, expert_note: null }]);
+        const areaId = processRepo.getTaskDetail(o1bTid).device_areas[0].id;
+        processRepo.saveTaskProcessStages(o1bTid, areaId, [{ stage_code: 'OS', stage_name: '段', stage_index: 0, stage_goal: null, stage_constraint: null, stage_note: null }]);
+        const stageId = processRepo.getTaskDetail(o1bTid).process_stages[0].id;
+        processRepo.saveTaskProcessUnits(o1bTid, stageId, [{ unit_code: 'OU', unit_name: '单元', unit_type: 'reactor', unit_index: 0, is_key_unit: true, constraint_summary: null }]);
+        const unitId = processRepo.getTaskDetail(o1bTid).process_units[0].id;
+        processRepo.saveTaskProcessMetricValues(o1bTid, stageId, unitId, [
+          { field_code: 'O1B_TEMP', field_name: '反应温度', setpoint_value: 80, actual_value: 82, average_value: 81, max_value: 83, min_value: 79, fluctuation_value: 1, unit: '℃', is_external_send: true, expert_comment: null },
+          { field_code: 'O1B_LAB', field_name: '化验纯度', setpoint_value: 99, actual_value: 98, average_value: 98, max_value: 99, min_value: 97, fluctuation_value: 1, unit: '%', is_external_send: true, expert_comment: null },
+          { field_code: 'O1B_SENT', field_name: '敏感温度', setpoint_value: 200, actual_value: 205, average_value: 202, max_value: 210, min_value: 198, fluctuation_value: 3, unit: '℃', is_external_send: true, expert_comment: null },
+          { field_code: 'O1B_NOPROV', field_name: '无源温度', setpoint_value: 60, actual_value: 61, average_value: 60, max_value: 62, min_value: 59, fluctuation_value: 1, unit: '℃', is_external_send: true, expert_comment: null },
+        ]);
+        processRepo.saveTaskProductResultValues(o1bTid, [{ field_code: 'O1B_BLOCKED', field_name: '机密产品纯度', current_value_number: 0.9, target_value_number: 0.95, actual_value_number: 0.92, current_value_text: null, target_value_text: null, actual_value_text: null, deviation_value: null, grade_result: null, conclusion_flag: null, unit: '' }]);
+        o1bDetail = processRepo.getTaskDetail(o1bTid);
+        assertNotNull(o1bDetail);
+      });
+
+      let pkg = null;
+      await t('SO1B-1 build() 为可外发字段挂 provenance，且只含白名单五键（三维+source_class+is_unknown）', () => {
+        pkg = ctxO1b.build(o1bDetail);
+        const m = findL3(pkg, 'O1B_TEMP');
+        assertNotNull(m && m.provenance, 'O1B_TEMP 应带 provenance');
+        assertEq(JSON.stringify(Object.keys(m.provenance).sort()),
+          JSON.stringify(['is_unknown', 'quality_grade', 'source_class', 'value_kind', 'verification_status']),
+          'provenance 只能有白名单五键');
+        // 正向：三维取值属封闭枚举
+        assert(['A', 'B', 'C', 'BLOCKED'].includes(m.provenance.quality_grade), 'quality_grade 属封闭枚举');
+        assert(['OBSERVED', 'CALCULATED', 'PREDICTED', 'SIMULATED', 'RECOMMENDED', 'ASSUMED'].includes(m.provenance.value_kind), 'value_kind 属封闭枚举');
+        assert(['UNVERIFIED', 'VERIFIED', 'APPROVED'].includes(m.provenance.verification_status), 'verification_status 属封闭枚举');
+        assertEq(m.provenance.quality_grade, 'A', 'O1B_TEMP 质量等级透传');
+      });
+
+      await t('SO1B-2 强断言：provenance 禁出五键（位号/系统名/血缘ID/变换史/时间戳）不得出现', () => {
+        for (const fc of ['O1B_TEMP', 'O1B_LAB', 'O1B_SENT']) {
+          const prov = findL3(pkg, fc).provenance;
+          for (const k of FORBIDDEN_PROV_KEYS) assert(!(k in prov), `${fc}.provenance 不得含 ${k}`);
+        }
+      });
+
+      await t('SO1B-3 source_class 泛化：历史库→DCS_HISTORIAN，LIMS→LAB_LIMS，未知系统→UNKNOWN_SOURCE', () => {
+        assertEq(findL3(pkg, 'O1B_TEMP').provenance.source_class, 'DCS_HISTORIAN', 'PHD_HISTORIAN → DCS_HISTORIAN');
+        assertEq(findL3(pkg, 'O1B_LAB').provenance.source_class, 'LAB_LIMS', 'LIMS → LAB_LIMS');
+        assertEq(findL3(pkg, 'O1B_SENT').provenance.source_class, 'UNKNOWN_SOURCE', '未知系统名 → UNKNOWN_SOURCE');
+      });
+
+      await t('SO1B-4 哨兵注入强断言：build() 全文不得含真实位号/系统名探针串', () => {
+        const json = JSON.stringify(pkg);
+        assert(!json.includes('SENTINEL_'), 'build() 外发全文不得含 SENTINEL_ 探针');
+        assert(!json.includes('PHD_HISTORIAN_QD') && !json.includes('LIMS_SINOPEC_QD'), '不得含真实系统名');
+        assert(!json.includes('TI-9001') && !json.includes('AI-2201'), '不得含真实位号');
+      });
+
+      await t('SO1B-5 field_classification.external_send_allowed=0（C类）字段来源一并不外发', () => {
+        const b = findL5(pkg, 'O1B_BLOCKED');
+        assertNotNull(b, 'layer5 应含 O1B_BLOCKED');
+        assert(!('provenance' in b), 'C 类字段（external_send_allowed=0）不得挂 provenance');
+      });
+
+      await t('SO1B-6 无血缘命中字段不强挂 provenance（零泄漏现状不变）', () => {
+        const n = findL3(pkg, 'O1B_NOPROV');
+        assert(!('provenance' in n), '无血缘命中的字段不应携带 provenance');
+      });
+
+      await t('SO1B-7 契约不回退：剥掉 provenance 后 metric 键集与无源字段逐键一致', () => {
+        const withProv = Object.keys(findL3(pkg, 'O1B_TEMP')).filter(k => k !== 'provenance').sort();
+        const noProv = Object.keys(findL3(pkg, 'O1B_NOPROV')).sort();
+        assertEq(JSON.stringify(withProv), JSON.stringify(noProv), '剥掉 provenance 后键集不变（ML predict 载荷形状不变）');
+      });
+
+      await t('SO1B-8 投影函数纯函数：FILE→FILE_IMPORT / MANUAL→MANUAL_ENTRY / is_unknown→UNKNOWN_SOURCE', () => {
+        const base = { quality_grade: 'A', value_kind: 'OBSERVED', verification_status: 'VERIFIED', is_unknown: false, source_tag: 'SENTINEL_TAG_9F', source_system: 'SENTINEL_SYS_9F', lineage_id: 'x', transformation_history: [{ type: 't' }], timestamp: '2026-07-26T00:00:00Z' };
+        assertEq(projFn({ ...base, acquisition_source: 'FILE', source_system: 'whatever.csv' }).source_class, 'FILE_IMPORT');
+        assertEq(projFn({ ...base, acquisition_source: 'MANUAL', source_system: 'someone' }).source_class, 'MANUAL_ENTRY');
+        assertEq(projFn({ ...base, acquisition_source: 'INTERNAL', is_unknown: true }).source_class, 'UNKNOWN_SOURCE');
+        const proj = projFn({ ...base, acquisition_source: 'INTERNAL' });
+        assert(!JSON.stringify(proj).includes('SENTINEL_'), '投影结果绝不含位号/系统名探针');
+        assertEq(JSON.stringify(Object.keys(proj).sort()), JSON.stringify(['is_unknown', 'quality_grade', 'source_class', 'value_kind', 'verification_status']), '投影只产白名单五键');
+      });
+
+      await t('SO1B-9 脱敏兜底：残留含位号/系统名的 provenance 块被整块剔除（防御纵深）', () => {
+        const leaky = {
+          task_summary: { task_code: 'x', task_name: 'x', task_type: 'current_optimization', target_summary: '', constraint_summary: null, confidentiality_level: 'normal', plant_code: null },
+          layer2_raw_material: [], layer4_intermediate: [], layer5_product_quality: [], layer6_constraint_boundary: [],
+          layer1_static: [],
+          layer3_process_dynamic: [{ area_code: 'A', area_name: 'A', stages: [{ stage_code: 'S', stage_name: 'S', units: [{ unit_code: 'U', unit_name: 'U', unit_type: 'reactor', is_key_unit: false, metrics: [{ field_code: 'O1B_TEMP', field_name: 't', actual_value: 1, unit: '℃', is_external_send: true, provenance: { source_tag: 'SENTINEL_TAG_9F', source_system: 'SENTINEL_SYS_9F', quality_grade: 'A' } }] }] }] }],
+          provenance_summary: { runtime_mode: 'DEVELOPMENT', unknown_fields: ['O1B_SECRET_FIELD'] },
+        };
+        const out = desensO1b.desensitize(o1bTid, leaky);
+        const m = (out.layer3_process_dynamic[0].stages[0].units[0].metrics || [])[0];
+        assert(!('provenance' in m), '含位号/系统名的 provenance 块必须被兜底剔除');
+        assert(!('unknown_fields' in (out.provenance_summary || {})), 'provenance_summary.unknown_fields 禁出');
+        assert(!JSON.stringify(out).includes('SENTINEL_'), '脱敏产物全文不得含 SENTINEL_ 探针');
+      });
+    }
+  }
+
   section('SC2 · V6.0 C2 证据抽屉（统一血缘抽屉组件 + 三处接入 + 纯函数装配单测）');
   {
     const evDrawerPath = path.join(R, 'src/renderer/pages/evidence-drawer.js');
@@ -16832,6 +16971,106 @@ app.whenReady().then(async () => {
         assertEq(b.status, 'BLOCKED'); assertEq(b.ood_status, 'OUT_OF_DOMAIN');
         assertEq(gateSvc.evaluate(gateSvc.normalizeDims({ ...green(), ood: 'OUT_OF_DOMAIN' })).status, 'BLOCKED', 'evaluate 纯函数导出可用');
       });
+    }
+  }
+
+  // ══ SG3c V6.0 G3c 配置变更集 ═══════════════════════════════════════════════
+  section('SG3c · V6.0 G3c 配置变更集（状态机/双人复核/影响面/版本化生效/闭环/退化登记）');
+  {
+    let ccs = null, runManifest = null;
+    try { ccs = require(path.join(R, 'dist/services/configuration-change-set-service')).configurationChangeSetService; } catch (e) { console.log(`${C.yellow}⚠ SG3c 服务加载失败: ${e.message}${C.reset}`); }
+    try { runManifest = require(path.join(R, 'dist/services/run-manifest-service')).runManifestService; } catch (_) {}
+    if (!ccs || !db) { skip('SG3c 依赖缺失'); }
+    else {
+      const throws = (fn, re) => { let e = null; try { fn(); } catch (x) { e = x; } assertNotNull(e, '应抛错'); if (re) assert(re.test(e.message), `错误信息应含 ${re}，实为 ${e && e.message}`); };
+
+      await t('SG3c-1 生命周期非法流转阻断（空明细/未算影响面/DRAFT 直接生效）', () => {
+        const d = ccs.createDraft('SG3c 极值收紧', 'alice');
+        assertEq(d.status, 'DRAFT');
+        throws(() => ccs.apply(d.id, 'alice'), /仅 APPROVED/);
+        throws(() => ccs.submitForReview(d.id, 'alice'), /空明细/);
+        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_01', after: { param_code: 'sg3c_temp_01', param_name: '测试温度', min_value: 0, max_value: 100, unit: '℃' } }, 'alice');
+        throws(() => ccs.submitForReview(d.id, 'alice'), /影响面/);
+        ccs.previewImpact(d.id);
+        const s = ccs.submitForReview(d.id, 'alice');
+        assertEq(s.status, 'PENDING_REVIEW'); assertEq(s.requires_four_eyes, 1, '含极值项必须强制双人复核');
+        global.__sg3c_d1 = d.id;
+      });
+
+      await t('SG3c-2 双人复核：批准人=发起人被阻断，异人放行', () => {
+        const id = global.__sg3c_d1;
+        throws(() => ccs.approve(id, 'alice'), /发起/);
+        const a = ccs.approve(id, 'bob');
+        assertEq(a.status, 'APPROVED'); assertEq(a.reviewed_by, 'bob');
+      });
+
+      await t('SG3c-3 影响面：极值收紧翻转批次计数正确', () => {
+        db.prepare(`INSERT OR REPLACE INTO industrial_limits (param_code,param_name,min_value,max_value,unit,enabled) VALUES ('sg3c_temp_02','测试温度2',0,120,'℃',1)`).run();
+        const ins = db.prepare(`INSERT INTO task_process_metric_values (task_id,task_process_stage_id,task_process_unit_id,field_code,field_name,actual_value) VALUES (?,?,?,?,?,?)`);
+        [50, 90, 110].forEach(v => ins.run(999001, 1, 1, 'sg3c_temp_02', '测试温度2', v));
+        const d = ccs.createDraft('SG3c 收紧 02', 'alice');
+        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 100, unit: '℃' } }, 'alice');
+        const imp = ccs.previewImpact(d.id);
+        assertEq(imp.summary.flipped_batches, 1, '110 应由合规翻转为越界（1 条）');
+        global.__sg3c_d2 = d.id;
+      });
+
+      await t('SG3c-4 影响面：字段分级松绑标记 security_sensitive', () => {
+        db.prepare(`INSERT OR REPLACE INTO field_classification (field_code,field_category,classification,restore_whitelist,external_send_allowed,notes) VALUES ('sg3c_cls_01','process_metric','C',0,0,NULL)`).run();
+        const d = ccs.createDraft('SG3c 分级松绑', 'alice');
+        ccs.addItem(d.id, { configuration_domain: 'FIELD_CLASSIFICATION', target_key: 'sg3c_cls_01', after: { field_code: 'sg3c_cls_01', classification: 'C', external_send_allowed: 1, restore_whitelist: 0 } }, 'alice');
+        const imp = ccs.previewImpact(d.id);
+        assert(imp.summary.security_sensitive === true, '开启外发白名单必须标记安全敏感');
+      });
+
+      await t('SG3c-5 原子生效：写回真相表 + 版本 MAX+1 + 状态 APPLIED', () => {
+        const id = global.__sg3c_d1;
+        const applied = ccs.apply(id, 'carol');
+        assertEq(applied.status, 'APPLIED'); assertNotNull(applied.configuration_version, '应分配配置版本');
+        const row = db.prepare(`SELECT min_value,max_value FROM industrial_limits WHERE param_code='sg3c_temp_01'`).get();
+        assertEq(row.max_value, 100, '真相表已按 after 写回');
+        assertEq(ccs.currentConfigVersion(), applied.configuration_version, 'currentConfigVersion 反映最新版本');
+      });
+
+      await t('SG3c-6 基线漂移：复核后真相被他人改动 → apply 整包回滚、状态停 APPROVED', () => {
+        const d = ccs.createDraft('SG3c 漂移', 'alice');
+        ccs.addItem(d.id, { configuration_domain: 'INDUSTRIAL_LIMIT', target_key: 'sg3c_temp_02', after: { param_code: 'sg3c_temp_02', param_name: '测试温度2', min_value: 0, max_value: 80, unit: '℃' } }, 'alice');
+        ccs.previewImpact(d.id); ccs.submitForReview(d.id, 'alice'); ccs.approve(d.id, 'bob');
+        db.prepare(`UPDATE industrial_limits SET max_value=999 WHERE param_code='sg3c_temp_02'`).run();
+        throws(() => ccs.apply(d.id, 'bob'), /漂移/);
+        assertEq(ccs.getDetail(d.id).status, 'APPROVED', '漂移回滚后状态停在 APPROVED');
+        assertEq(db.prepare(`SELECT max_value FROM industrial_limits WHERE param_code='sg3c_temp_02'`).get().max_value, 999, '真相表未被半包写回污染');
+      });
+
+      await t('SG3c-7 账套/规则单人流程：不强制双人，发起人可自审', () => {
+        const d = ccs.createDraft('SG3c 账套改价', 'alice');
+        ccs.addItem(d.id, { configuration_domain: 'ECONOMIC_PRICE_BOOK', target_key: 'sg3c_price_01', after: { field_code: 'sg3c_price_01', value: 3.5, currency: 'CNY' } }, 'alice');
+        ccs.previewImpact(d.id);
+        const s = ccs.submitForReview(d.id, 'alice');
+        assertEq(s.requires_four_eyes, 0, '纯账套集不强制双人');
+        ccs.approve(d.id, 'alice'); // 发起人自审：非四眼域允许
+        const a = ccs.apply(d.id, 'alice');
+        assertEq(a.status, 'APPLIED');
+        assertEq(db.prepare(`SELECT value FROM field_economics WHERE field_code='sg3c_price_01'`).get().value, 3.5, '账套价格已写回');
+      });
+
+      await t('SG3c-8 退化登记防审计黑洞：auto-applied 变更集有版本与前后快照', () => {
+        const before = ccs.currentConfigVersion();
+        const id = ccs.registerAutoApplied('INDUSTRIAL_LIMIT', 'sg3c_auto_01', null, { param_code: 'sg3c_auto_01', min_value: 1, max_value: 2 }, 'alice');
+        const detail = ccs.getDetail(id);
+        assertEq(detail.status, 'APPLIED'); assert(detail.configuration_version > before, '退化登记必须分配递增版本');
+        assertEq(detail.requires_four_eyes, 1, '极值域退化登记标记双人属性');
+        assertEq(detail.items.length, 1, '退化登记含单条前后快照明细');
+      });
+
+      if (runManifest) {
+        await t('SG3c-9 闭环（方案 B 零补迁）：运行清单 settings_json 携带 config_version 指针', () => {
+          const cur = ccs.currentConfigVersion();
+          const m = runManifest.create({ entityType: 'whatif_snapshot', entityId: 987654, inputSnapshot: { a: 1 }, settings: { note: 'sg3c' } });
+          const settings = JSON.parse(db.prepare(`SELECT settings_json FROM decision_run_manifests WHERE id=?`).get(m.id).settings_json);
+          assertEq(settings.config_version, cur, '清单固化当时最新配置版本，供人类可读追溯');
+        });
+      } else { skip('SG3c-9 run-manifest-service 不可用'); }
     }
   }
 

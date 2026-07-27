@@ -16,6 +16,7 @@ import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { EntityAccessError } from '../entity-access-guard';
 import { executionFeedbackWorkflowService, FeedbackWorkflowError } from '../../services/execution-feedback-workflow-service';
 import { recommendationDecisionWorkflowService, DecisionWorkflowError } from '../../services/recommendation-decision-workflow-service';
+import { configurationChangeSetService } from '../../services/configuration-change-set-service';
 
 export function registerRuleHandlers(ctx: IpcContext): void {
   const RULE_EDIT_CAPABILITY = 'rule.expression.edit';
@@ -264,8 +265,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       ctx.requireAuth();
       const capErr = consumeCapabilityOrErr(capabilityToken, 'rule.expression.edit', { targetType: 'expression_rule', targetId: typeof input?.id === 'number' ? input.id : 0 });
       if (capErr) return capErr;
+      const before = typeof input?.id === 'number' ? (getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(input.id) ?? null) : null;
       const view = expressionRuleService.save(input);
       auditRepository.writeAuditLog({ action_code: input?.id ? 'EXPRESSION_RULE_UPDATED' : 'EXPRESSION_RULE_CREATED', action_target_type: 'expression_rule', action_target_id: view.id, operator_name: actorName(), detail_json: JSON.stringify({ id: view.id, name: view.name, severity: view.severity, process_code: view.process_code }) });
+      // G3c §3.3①：规则直接编辑落库后补记 auto-applied 变更集（防审计黑洞）。
+      try { const after = getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(view.id) ?? null; configurationChangeSetService.registerAutoApplied('RULE', String(view.id), before, after, actorName()); } catch { /* 登记失败不阻断 */ }
       return ipcOk(view);
     } catch (e) {
       return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, (e as Error).message);
@@ -275,9 +279,11 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   ipcMain.handle('rule:deleteExpressionRule', (_event, ruleId: number, capabilityToken?: string) => {
     const capErr = consumeCapabilityOrErr(capabilityToken, 'rule:deleteExpressionRule', { targetType: 'expression_rule', targetId: ruleId });
     if (capErr) return capErr;
+    const beforeRule = getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(ruleId) ?? null;
     const ok = expressionRuleService.delete(ruleId);
     if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的表达式约束规则`);
     auditRepository.writeAuditLog({ action_code: 'EXPRESSION_RULE_DELETED', action_target_type: 'expression_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId }) });
+    try { configurationChangeSetService.registerAutoApplied('RULE', String(ruleId), beforeRule, null, actorName()); } catch { /* 登记失败不阻断 */ }
     return ipcOk({ deleted: true });
   });
 

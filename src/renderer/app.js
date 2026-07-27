@@ -17,6 +17,7 @@ const pageTitles = {
   'page-scaleup-center': '放大推演',
   'page-training-center': '沙盘培训',
   'page-audit-center': '保密与审计',
+  'page-config-changeset': '配置变更集',
   'page-prompt-center': '提示词中心',
   'page-backup': '数据备份中心',
   'page-settings': '系统设置',
@@ -46,6 +47,7 @@ const pageSubtitles = {
   'page-case-review':      '历史复盘 · 经验提炼 · CBR 检索',
   'page-prompt-center':    '提示词模板 · 版本管理 · Diff 对比',
   'page-audit-center':     '脱敏策略 · 字段分级 · 审计日志',
+  'page-config-changeset': '草稿 · 影响面预览 · 双人复核 · 版本化生效',
   'page-ml-monitor':       'XGBoost · SHAP · OOD · 特征谱系',
   'page-backup':           '加密备份 · 数据恢复 · 完整性校验',
   'page-settings':         '模型配置 · AI 路由策略 · 界面偏好 · 系统参数',
@@ -1655,6 +1657,7 @@ function _renderCurrentPageInner() {
     case 'page-decision-center': renderDecisionCenter(); break;
     case 'page-feedback-center': renderFeedbackCenter(); break;
     case 'page-audit-center': renderAuditCenter(); break;
+    case 'page-config-changeset': renderConfigChangeSet(); break;
     case 'page-prompt-center': renderPromptCenter(); break;
     case 'page-backup': renderBackup(); break;
     case 'page-settings': renderSettings(); break;

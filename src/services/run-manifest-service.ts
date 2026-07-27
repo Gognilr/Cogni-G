@@ -134,7 +134,13 @@ export class RunManifestService {
     if (!['scaleup_run', 'whatif_snapshot', 'offline_import'].includes(input.entityType)) throw new Error('manifest entity_type 不合法');
     const entityId = positiveId(input.entityId, 'entityId');
     const taskId = input.taskId == null ? null : positiveId(input.taskId, 'taskId');
-    const settings = input.settings && typeof input.settings === 'object' && !Array.isArray(input.settings) ? input.settings : {};
+    const baseSettings = input.settings && typeof input.settings === 'object' && !Array.isArray(input.settings) ? input.settings : {};
+    // V6.0 G3c 闭环（方案 B，零补迁）：把当时最新的配置版本号（MAX(configuration_version)）
+    // 塞进已固化的 settings_json，作为「历史某条建议在哪个配置版本下生成」的人类可读追溯锚。
+    // 内容级真相仍是 rule_set_sha256/unit_set_sha256（防篡改）；此列仅供人读与 JOIN 替代。
+    const settings: Record<string, unknown> = 'config_version' in (baseSettings as Record<string, unknown>)
+      ? { ...(baseSettings as Record<string, unknown>) }
+      : { ...(baseSettings as Record<string, unknown>), config_version: this.readCurrentConfigVersion(db) };
     const payload = {
       entity_type: input.entityType, entity_id: entityId, task_id: taskId,
       input_snapshot_sha256: stableContentSha256(input.inputSnapshot),
@@ -178,6 +184,14 @@ export class RunManifestService {
       VALUES (?, 1, ?, ?, ?)`)
       .run(manifestId, snapshotJson, snapshotSha, encryptionMode);
     return manifestId;
+  }
+
+  /** G3c 闭环：读当前生效配置版本号（MAX(configuration_version)）；表缺失或无 APPLIED 集时返回 null。 */
+  private readCurrentConfigVersion(db: Database.Database): number | null {
+    try {
+      const row = db.prepare(`SELECT MAX(configuration_version) AS v FROM configuration_change_sets`).get() as { v: number | null } | undefined;
+      return row?.v ?? null;
+    } catch { return null; }
   }
 
   get(entityType: ManifestEntityType, entityIdRaw: unknown): DecisionRunManifest | null {
