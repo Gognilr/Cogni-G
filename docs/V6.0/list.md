@@ -151,9 +151,9 @@
 | O1b ⚠ | ✅ | **外发路径带来源 + 脱敏白名单评审**（2026-07-25 老板裁定新立，B3 遗留）：B3 只给 `buildSixLayerPack` 挂了 provenance 旁路块，**真正外发给 LLM 的 `TaskContextBuilder.build(taskDetail)` 未接线**——因 `provenance.source_tag/source_system` 含真实位号与 LIMS 系统名，属新泄漏面。本项须：先过脱敏管线字段分级白名单评审（哪些来源字段可出境、以何粒度），再决定 build() 输出携带来源的形态（建议只带等级/性质/核验三维 + 脱敏后来源类别，禁带位号与系统名）；与 O1「自造数值检测」共用外发契约测试段 | ⚠ + 🔴 白名单评审 | B3、O1 |
 | O1 | ✅ | **LLM 权限收紧**：输出四分类（EXPLANATION/HYPOTHESIS/SUMMARY/REPORT）+ 自造数值检测标记（启发式+不入事实层，脱敏 restore 白名单为底座）+ AI Hypothesis 强制标记 + 未配置/断网/超时不阻断核心闭环复验（TC-LLM-004） | GPT-5 Codex（中等推理） | 无 |
 | N1 🔴 | ✅ | **production-evidence-gate-service**：数据等级/模型资格/OOD/规则/安全边界/MV/经济状态七项联判 → Qualified/Conditional/Experimental/Blocked 四态；Blocked 不出建议不可提审批、原因清单化；快照入 production_evidence_snapshots。**Fable 出联判规格**，实现交主力 | 🔴 规格 + 主力实现 | K2、L1、J2、H1、D1（角色） |
-| N2 | ⬜ | **证据链 UI + 管理层视图**：Why-This-Recommendation 六格证据卡（三层披露 L2）+ **分级可见性**（管理层角色只见等级/状态/误差%/覆盖率，无原始工艺值——老板本人是第一个用户）；MV 过滤（优化器返回非 MV 一律过滤，TC-REC-001）+ max_step_change 裁剪记录（TC-REC-003） | Sonnet | N1、G5c |
+| N2 | 🔄 | **证据链 UI + 管理层视图**：Why-This-Recommendation 六格证据卡（三层披露 L2）+ **分级可见性**（管理层角色只见等级/状态/误差%/覆盖率，无原始工艺值——老板本人是第一个用户）；MV 过滤（优化器返回非 MV 一律过滤，TC-REC-001）+ max_step_change 裁剪记录（TC-REC-003） | Sonnet | N1、G5c |
 | G3c 🔴⚠ | ✅ | **配置变更集**（跃迁书 §G3）：规则/极值/分级/账套修改走 草稿→diff→影响面预览→版本化生效；极值与分级加双人复核（发起≠批准）；分析快照记录配置版本（与 decision_run_manifests 闭环）。**Fable 出变更集模型设计** | 🔴 设计 + ⚠ 实现 | K1 |
-| C2b ⚠ | ⬜ | **约束 BO + 区间校核**（跃迁书 §C2）：constrained EI 把硬极值/max_step_change/机理式编进采集函数；建议值过机理式区间算术校核后才放行 | ⚠ ml 端 | K2、N1 |
+| C2b ⚠ | 🔄 | **约束 BO + 区间校核**（跃迁书 §C2）：constrained EI 把硬极值/max_step_change/机理式编进采集函数；建议值过机理式区间算术校核后才放行 | ⚠ ml 端 | K2、N1 |
 
 # Wave 5 · 结果回录与价值证明（预估 16–19 人天）
 
@@ -168,9 +168,9 @@
 | C3a ⚠ | ✅ | **收益因果归因**（跃迁书 §C3）：actual_benefit 用配对相似批次对照（协变量平衡度报告），弃"执行后−执行前"朴素差分 | GPT-5 Codex（中等推理） | M2、C4s |
 | C1r ⚠ | ✅ | **风险—收益前沿**（跃迁书 §C1）：CVaR 进优化目标；建议卡展示期望收益+最差 5% 情形；前沿图（E2 专业图） | GPT-5 Codex（中等推理） | B1c |
 | B3h ⚠ | ✅ | **分层贝叶斯对照模型**（跃迁书 §B3）：批次随机效应，批间/批内方差分解；与主模型分歧→自动降级 Conditional | GPT-5 Codex（中等推理） | K2 |
-| G4r | ⬜ | **报告即证据**（跃迁书 §G4）：正式报告尾页自动附证据页（文件 SHA-256 清单/模型版本资格/规则与配置版本/快照哈希）+ 系统内报告验证入口 | 主力 | N1 |
+| G4r | 🔄 | **报告即证据**（跃迁书 §G4）：正式报告尾页自动附证据页（文件 SHA-256 清单/模型版本资格/规则与配置版本/快照哈希）+ 系统内报告验证入口 | 主力 | N1 |
 | G6a | ✅ | **案例自动沉淀**（跃迁书 §G6 试点期唯一回路）：走完闭环的批次自动生成结构化案例（工况指纹+决策+结果+偏差）入相似检索语料 | GPT-5 Codex（中等推理） | M2 |
-| P1 🔴 | ⬜ | **试点就绪包**：历史盲测工装（隐藏结果→预测→解锁比对→自动出盲测报告，TC-PILOT-001）+ Offline Shadow 按序导入工装 + **《60 天上线手册》v1**（从第一份 DCS 文件到第一次闭环复盘的逐日剧本，对应就绪度卡与流水线）。**Fable 定手册骨架与盲测报告规格** | 🔴 规格 + 主力实现 | 全 Wave |
+| P1 🔴 | 🔄 | **试点就绪包**：历史盲测工装（隐藏结果→预测→解锁比对→自动出盲测报告，TC-PILOT-001）+ Offline Shadow 按序导入工装 + **《60 天上线手册》v1**（从第一份 DCS 文件到第一次闭环复盘的逐日剧本，对应就绪度卡与流水线）。**Fable 定手册骨架与盲测报告规格** | 🔴 规格 + 主力实现 | 全 Wave |
 
 # 横切任务（随波次穿插，不单独成 Wave）
 
@@ -178,8 +178,8 @@
 |---|------|------|------|------|
 | X1 | 🔄 | **渲染层 TS 化**（跃迁书 §E1 B 档先行）：新页面与被 V6.0 触碰的页面用 TS（Vite 编译）；**A 档（+标准 Web Components/Lit）待老板签字修订规则 #3 后升级**——本清单唯一待决策项 | GPT-5 Codex（中等推理） | 随各 Wave |
 | X2 | ✅ | **性质与蜕变测试**（§E3）：fast-check 用于量纲/换算/协调（随 E1/I1）；ML 管线蜕变测试（单位缩放等比、单调一致，随 Wave 4）；训练环境指纹（requirements lock hash）入模型证据 | GPT-5 Codex（中等推理） | 随各 Wave |
-| X3 | 🔄 | **状态色 token 化**：Qualified/Conditional/Experimental/Blocked 四态唯一颜色+图形编码（design tokens + design-lint 防回潮） | GPT-5 Codex（中等推理） | Wave 4 前落地 |
-| X4 | ⬜ | **KPI 实测**：每 Wave 验收时在数据工厂标准场景实测"完成一次闭环所需分钟数 + 求助次数"，写进验收记录（老板裁定的核心 KPI） | 各 Wave 验收人 | 每 Wave |
+| X3 | ✅ | **状态色 token 化**：Qualified/Conditional/Experimental/Blocked 四态唯一颜色+图形编码（design tokens + design-lint 防回潮） | GPT-5 Codex（中等推理） | Wave 4 前落地 |
+| X4 | 🔄 | **KPI 实测**：每 Wave 验收时在数据工厂标准场景实测"完成一次闭环所需分钟数 + 求助次数"，写进验收记录（老板裁定的核心 KPI） | 各 Wave 验收人 | 每 Wave |
 
 ---
 
@@ -292,3 +292,4 @@ Wave 5：M1 → M2 → C3a/G6a ｜ C4s、C1r、B3h、G4r 并行 ｜ P1 收官
 - 2026-07-26 ｜ N1（生产证据门联判）｜ Opus 4.8 实现 ｜ 新建 `production-evidence-gate-service.ts`：纯确定性 `evaluate()` 联判七维（数据等级/模型资格/OOD/规则/安全/MV/经济）→ Qualified/Conditional/Experimental/Blocked，优先级 Blocked>Experimental>Conditional>Qualified；Blocked 一票否决 + reasons 全量首因清单化（每条带 fix，MODEL 维透传 K2 missing_evidence）。落实三条源码裁定：0-1 复用 v50 `production_evidence_snapshots` 六列索引投影 + MV 维只落 `evidence_json`（**不加列**）；0-2 OOD legacy 小写归一化后以大写 L1 枚举判定/落库；0-3 SUSPENDED/RETIRED 短路 Blocked。严守两本账：VALIDATED（证据账未完成）恒落 Experimental，经济维永不触发 Blocked（Rule #15）。新增 IPC `production-evidence-gate.ts`（assess 只读 / snapshot 走 `production.evidence.snapshot` capability）+ preload `productionEvidence` 命名空间。新增 run-tests SN1 段 6 条覆盖 TC-EVID-001~004 + 归一化 + 快照落库一致性。无新迁移。测试基线 1190/0/29 → **1196/0/29**（+6 通过，0 失败），`npm run verify` 四门全绿。
 - 2026-07-26 ｜ O1b（外发路径带来源 + 脱敏白名单）｜ Opus 5 ｜ 按评审施工图落地：`build(taskDetail)` 构造侧新增唯一投影函数 `projectOutboundProvenance`（FieldProvenance→OutboundProvenance），可外发字段只挂白名单五键（quality_grade/value_kind/verification_status 三维 + 泛化 `source_class` + is_unknown），真实 source_tag（位号）/source_system（系统名）/lineage_id/transformation_history/timestamp 五项一律不进外发对象；`source_class` 走白名单式泛化（历史库→DCS_HISTORIAN、LIMS→LAB_LIMS、文件→FILE_IMPORT、人工→MANUAL_ENTRY、未知→UNKNOWN_SOURCE）；C 类（external_send_allowed=0）字段来源画像一并不外发。脱敏管线 `desensitize()` 加防御纵深：递归兜底剔除任何残留 source_tag/source_system 的 provenance 块 + 删 `provenance_summary.unknown_fields`。新增 run-tests SO1B 段 10 条（含 SENTINEL_ 探针注入强断言 + 投影纯函数 + 契约不回退）。为避开离线守卫「工业专名×网络语境」误判，`toSourceClass` 用常量数组 includes 取代含 REALTIME 的正则字面量。无新迁移。测试基线 1196/0/29 → **1206/0/29**（+10 通过，0 失败），`npm run verify` 四门全绿（tsc 0 + i18n 0 缺失 + design-lint 未升 + offline-guard 通过）。
 - 2026-07-27 ｜ G3c（配置变更集）｜ Opus 5 实现（会话上限中断）+ 协调者收尾 ｜ 按 `G3c_配置变更集模型设计.md` 落地：`configuration-change-set-service.ts` 六态机（DRAFT→PENDING_REVIEW→APPROVED→APPLIED，另 CANCELLED 终态）复用 K1/v50 `configuration_change_sets`+`configuration_change_items` 两表**零补迁**；四域 RULE/INDUSTRIAL_LIMIT/FIELD_CLASSIFICATION/ECONOMIC_PRICE_BOOK；极值+分级强制 four-eyes（发起≠批准阻断），规则+账套仅 Capability Token；`previewImpact` 极值翻转计数/分级松绑 security_sensitive 标记/基线漂移 apply 整包回滚；`registerAutoApplied` 退化登记防审计黑洞；**闭环选方案 B 零补迁**——`decision_run_manifests.settings_json` 携带 `config_version` 指针。IPC `config-change-set.ts`（submit/approve/apply 走 single_use capability）+ preload + `page-config-changeset.js`。新增 run-tests SG3c 段 9 条。**协调者收尾修两处测试夹具**（非服务 bug，实现代理撞会话上限前遗留）：①SG3c-3 原直插 `task_id=999001/stage=1/unit=1` 触发 FK 失败 → 补建 task→device_area→stage→unit 四层父行；②SG3c-3 遗留持有 `sg3c_temp_02` 的未终结 DRAFT 与 SG3c-6（复用同目标）撞冲突检查 → SG3c-3 末尾 `cancel` 释放持有并删死变量 `__sg3c_d2`。测试基线 1206/0/29 → **1215/0/29**（+9 通过，0 失败），`npm run verify` 退出码 0 全绿。
+- 2026-07-27 ｜ X3（状态色 token 化）｜ GPT-5 Codex（中等推理）实现 + 协调者独立复核 ｜ `styles.css` 已提供 Qualified/Conditional/Experimental/Blocked 四态唯一颜色与 ●/△/◇/■ 图形 token，`production-status.js` 为唯一徽标渲染入口，模型治理页已复用；`design-lint` 含 X3 零缺失防回潮门，`test:v60-x3-status-tokens` 已进入 `npm run verify`。协调者复跑专项与 design:lint 均退出码 0，状态源由遗留 🔄 收口为 ✅。

@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "task": "V6.0 X4 KPI 实测",
+  "generated_at": "2026-07-27T05:32:44.823Z",
+  "measurement_kind": "AUTOMATION_ENGINEERING_CLOSURE",
+  "environment": {
+    "platform": "win32 10.0.19045 x64",
+    "node": "v24.14.1",
+    "cpu": "4 x Intel(R) Core(TM) i5-7400 CPU @ 3.00GHz",
+    "total_memory_gb": 16
+  },
+  "accounting_boundary": {
+    "automation_elapsed": "从调用数据工厂 generate() 到 manifest/TruthLedger/守恒断言完成的墙钟时间。",
+    "automation_assistance_events": "脚本运行期间请求人工输入、人工确认或人工介入的次数；本工装为 0。",
+    "human_kpi": "人工完成一次闭环的分钟数和人工求助次数必须在受控人工验收中单独计时/记录；本报告一律为 null，不能由自动化结果推导。"
+  },
+  "waves": [
+    {
+      "wave": "Wave 0",
+      "status": "EVIDENCE_GAP",
+      "engineering_closure": null,
+      "scenario_file": null,
+      "dataset_id": null,
+      "dataset_sha256": null,
+      "elapsed_ms": null,
+      "elapsed_minutes": null,
+      "automation_assistance_events": null,
+      "human_completion_minutes": null,
+      "human_assistance_count": null,
+      "verification": null,
+      "limitation": "本 Wave 是运行边界/退役迁移验收，当前没有与其同义的数据工厂标准场景；不得编造分钟数。"
+    },
+    {
+      "wave": "Wave 1",
+      "status": "MEASURED_AUTOMATION_ONLY",
+      "engineering_closure": "标准场景生成 → manifest/TruthLedger/守恒闭合校验",
+      "scenario_file": "src/tools/data-factory/scenarios/minimal-3node.json",
+      "dataset_id": "minimal-3node",
+      "dataset_sha256": "90457f870c3bc9d845b6f478a1c8f14c2586028812a375e5b536b6439a62beec",
+      "elapsed_ms": 176,
+      "elapsed_minutes": 0.0029,
+      "automation_assistance_events": 0,
+      "human_completion_minutes": null,
+      "human_assistance_count": null,
+      "verification": {
+        "manifest_exists": true,
+        "truth_ledger_exists": true,
+        "max_abs_mass_balance_residual": 0,
+        "cycle_count": 4
+      },
+      "limitation": "仅为数据工厂生成、真值账和守恒校验的自动化工程耗时；未覆盖人工导入、例外处置、审批、系统外执行或现场复盘。"
+    },
+    {
+      "wave": "Wave 2",
+      "status": "MEASURED_AUTOMATION_ONLY",
+      "engineering_closure": "标准离线文件全套生成 → TruthLedger 批次血缘/守恒工程闭合",
+      "scenario_file": "src/tools/data-factory/scenarios/needle-coke.json",
+      "dataset_id": "needle-coke",
+      "dataset_sha256": "c7ed0df323990cdfef5bb549327e0caf81f998db7efff4a445332c37f354d118",
+      "elapsed_ms": 287,
+      "elapsed_minutes": 0.0048,
+      "automation_assistance_events": 0,
+      "human_completion_minutes": null,
+      "human_assistance_count": null,
+      "verification": {
+        "manifest_exists": true,
+        "truth_ledger_exists": true,
+        "max_abs_mass_balance_residual": 0,
+        "cycle_count": 9
+      },
+      "limitation": "仅为数据工厂生成、真值账和守恒校验的自动化工程耗时；未覆盖人工导入、例外处置、审批、系统外执行或现场复盘。"
+    },
+    {
+      "wave": "Wave 3",
+      "status": "MEASURED_AUTOMATION_ONLY",
+      "engineering_closure": "可复算输入数据集生成 → 文件指纹与真值账工程闭合",
+      "scenario_file": "src/tools/data-factory/scenarios/needle-coke.json",
+      "dataset_id": "needle-coke",
+      "dataset_sha256": "c7ed0df323990cdfef5bb549327e0caf81f998db7efff4a445332c37f354d118",
+      "elapsed_ms": 661,
+      "elapsed_minutes": 0.011,
+      "automation_assistance_events": 0,
+      "human_completion_minutes": null,
+      "human_assistance_count": null,
+      "verification": {
+        "manifest_exists": true,
+        "truth_ledger_exists": true,
+        "max_abs_mass_balance_residual": 0,
+        "cycle_count": 9
+      },
+      "limitation": "仅为数据工厂生成、真值账和守恒校验的自动化工程耗时；未覆盖人工导入、例外处置、审批、系统外执行或现场复盘。"
+    },
+    {
+      "wave": "Wave 4",
+      "status": "MEASURED_AUTOMATION_ONLY",
+      "engineering_closure": "病理标准场景生成 → 注入真值账/守恒闭合工程校验",
+      "scenario_file": "src/tools/data-factory/scenarios/defects-showcase.json",
+      "dataset_id": "defects-showcase",
+      "dataset_sha256": "bcf843fd18a4c0852a1b2c108d963e192edf435c39bdb2c3f96140d22da3e863",
+      "elapsed_ms": 484,
+      "elapsed_minutes": 0.0081,
+      "automation_assistance_events": 0,
+      "human_completion_minutes": null,
+      "human_assistance_count": null,
+      "verification": {
+        "manifest_exists": true,
+        "truth_ledger_exists": true,
+        "max_abs_mass_balance_residual": 0,
+        "cycle_count": 6
+      },
+      "limitation": "仅为数据工厂生成、真值账和守恒校验的自动化工程耗时；未覆盖人工导入、例外处置、审批、系统外执行或现场复盘。"
+    },
+    {
+      "wave": "Wave 5",
+      "status": "EVIDENCE_GAP",
+      "engineering_closure": null,
+      "scenario_file": null,
+      "dataset_id": null,
+      "dataset_sha256": null,
+      "elapsed_ms": null,
+      "elapsed_minutes": null,
+      "automation_assistance_events": null,
+      "human_completion_minutes": null,
+      "human_assistance_count": null,
+      "verification": null,
+      "limitation": "Wave 5 的人工审批、系统外执行和真实结果回录必须由现场人员完成；P1 工装虽可回归，但并非数据工厂标准场景，也不能替代人工 KPI。"
+    }
+  ],
+  "final_evidence_boundary": "合成数据仅证明软件可靠性。它不满足 V6.0 最终正式证据/外部试点门槛，尤其不能补足真实批次、时间跨度、原料/工况与目标标签的 Data Readiness Gate。"
+}

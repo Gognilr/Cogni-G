@@ -866,7 +866,11 @@ window.mlSuggestSampling = async function() {
   var acq = (document.getElementById('mlSamplingAcq') || {}).value || 'auto';
   area.innerHTML = '<div class="loading" style="padding:16px"><div class="spinner"></div><p>' + t('生成采样建议中…（需 ML 服务在线、已训练模型）') + '</p></div>';
   try {
-    var r = await window.api.ml.suggestSampling({ acquisition: acq, topK: 5 });
+    var r = await window.api.ml.suggestSampling({
+      acquisition: acq,
+      topK: 5,
+      processCode: _mlCurrentProcessCode || 'needle_coke'
+    });
     if (r && r.ok === false && r.errorCode === 'FEATURE_NOT_LICENSED') {
       area.innerHTML = '<div style="padding:16px;background:color-mix(in srgb, var(--warning) 10%, transparent);border:1px solid var(--warning,#f59e0b);border-radius:6px;font-size:calc(12px * var(--font-scale));display:flex;align-items:flex-start;gap:6px">' +
         icon('lock',{size:14}) + '<span>' + t('「主动采样建议」为高级功能，当前许可证未授权。请在「系统设置 → 许可证」升级后使用。') + '</span></div>';

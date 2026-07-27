@@ -4,11 +4,13 @@
   "description": "本地保密的化工工艺智能决策客户端",
   "main": "dist/main/index.js",
   "scripts": {
-    "build": "tsc",
+    "renderer:build": "vite build --config vite.renderer.config.ts",
+    "renderer:check": "npm run renderer:build && tsc -p tsconfig.renderer.json --pretty false && node test/v60-x1-renderer-build.js",
+    "build": "npm run renderer:build && tsc",
     "df:gen": "tsc && node dist/tools/data-factory/cli.js",
     "start": "electron .",
-    "dev": "tsc && electron .",
-    "dist": "tsc && electron-builder",
+    "dev": "npm run build && electron .",
+    "dist": "npm run build && electron-builder",
     "build:icon": "electron scripts/generate-icons.js",
     "build:license-tool": "pkg scripts/license-tool.js --targets node18-win-x64 --output scripts/license-tool.exe",
     "i18n:extract": "node scripts/i18n-extract.js",
@@ -61,9 +63,14 @@
     "test:v60-m2-effectiveness": "electron test/v60-m2-effectiveness.js",
     "test:v60-c3a-causal-attribution": "electron test/v60-c3a-causal-attribution.js",
     "test:v60-e5a-graph-data-overlay": "electron test/v60-e5a-graph-data-overlay.js",
+    "test:v60-c2b-constrained-bo": "node test/v60-c2b-constrained-bo.js",
+    "test:v60-n2-recommendation-evidence": "electron test/v60-n2-recommendation-evidence.js",
+    "test:v60-g4r-report-evidence": "electron test/v60-g4r-report-evidence.js",
+    "test:v60-p1-pilot-workbench": "node test/v60-p1-pilot-workbench.js",
     "test:v60-x3-status-tokens": "node test/v60-x3-status-tokens.js",
+    "test:v60-x4-kpi": "node test/v60-x4-kpi-measure.js",
     "test:v60-g6a-case-sedimentation": "electron test/v60-g6a-case-sedimentation.js",
-    "verify": "tsc && electron test/run-tests.js && npm run test:v60-m1-prediction-observation && npm run test:v60-j2-batch-accounting && npm run test:v60-j3-economic-traceability && npm run test:v60-j4-break-even && npm run test:v60-j5-economic-golden && npm run test:v60-m2-effectiveness && npm run test:v60-c3a-causal-attribution && npm run test:v60-e5a-graph-data-overlay && npm run test:v60-x3-status-tokens && npm run test:v60-x2-properties && node scripts/i18n-check.js && node scripts/design-lint.js && node scripts/empty-catch-census.js && node scripts/inline-handler-census.js && node scripts/ipc-new-handler-gate.js && node scripts/test-exit-code-census.js && npm run test:v57-p14-action-delegation && node scripts/secret-scan.js && node scripts/offline-guard.js && node test/v56-f8-outbound-prompt-contract.js && node test/v57-w1-w2-ipc-contract.js && npm run test:v57-s2a-access && npm run test:v57-s2b-access && npm run test:v57-s2c-access && npm run test:v57-s2d1-access && npm run test:v57-s2d2-access && npm run test:v57-s2e-access && npm run test:v57-s3-admin && npm run test:v57-s4-audit-disclosure && npm run test:v57-s5-local-protection && npm run test:v57-w3-feedback-workflow && npm run test:v57-w4-offline-gateway && npm run test:v57-p16-gateway-e2e && npm run test:v57-w5-workflow-concurrency && npm run test:v57-w6-integrity-repair && npm run test:gx1-audit-pdf && npm run test:v57-m1-training-receipt && npm run test:v57-m2-training-adapter && npm run test:v57-m3-model-registry && npm run test:v57-m5-decision-evidence && npm run test:v57-m6-model-card && npm run test:v57-a1-ipc-dto-contract && npm run test:v57-a2-audit-slice && npm run test:v57-a4-industrial-data-contract && npm run test:v57-t1-permission-matrix && npm run test:v57-t2-core-e2e && npm run test:v57-t3-fault-injection && npm run test:v59-runtime && npm run test:docs-truth",
+    "verify": "npm run renderer:build && npm run renderer:check && tsc && electron test/run-tests.js && npm run test:v60-m1-prediction-observation && npm run test:v60-j2-batch-accounting && npm run test:v60-j3-economic-traceability && npm run test:v60-j4-break-even && npm run test:v60-j5-economic-golden && npm run test:v60-m2-effectiveness && npm run test:v60-c3a-causal-attribution && npm run test:v60-e5a-graph-data-overlay && npm run test:v60-c2b-constrained-bo && npm run test:v60-n2-recommendation-evidence && npm run test:v60-g4r-report-evidence && npm run test:v60-p1-pilot-workbench && npm run test:v60-x3-status-tokens && npm run test:v60-x4-kpi && npm run test:v60-x2-properties && node scripts/i18n-check.js && node scripts/design-lint.js && node scripts/empty-catch-census.js && node scripts/inline-handler-census.js && node scripts/ipc-new-handler-gate.js && node scripts/test-exit-code-census.js && npm run test:v57-p14-action-delegation && node scripts/secret-scan.js && node scripts/offline-guard.js && node test/v56-f8-outbound-prompt-contract.js && node test/v57-w1-w2-ipc-contract.js && npm run test:v57-s2a-access && npm run test:v57-s2b-access && npm run test:v57-s2c-access && npm run test:v57-s2d1-access && npm run test:v57-s2d2-access && npm run test:v57-s2e-access && npm run test:v57-s3-admin && npm run test:v57-s4-audit-disclosure && npm run test:v57-s5-local-protection && npm run test:v57-w3-feedback-workflow && npm run test:v57-w4-offline-gateway && npm run test:v57-w5-workflow-concurrency && npm run test:v57-w6-integrity-repair && npm run test:gx1-audit-pdf && npm run test:v57-m1-training-receipt && npm run test:v57-m2-training-adapter && npm run test:v57-m3-model-registry && npm run test:v57-m5-decision-evidence && npm run test:v57-m6-model-card && npm run test:v57-a1-ipc-dto-contract && npm run test:v57-a2-audit-slice && npm run test:v57-a4-industrial-data-contract && npm run test:v57-t1-permission-matrix && npm run test:v57-t2-core-e2e && npm run test:v59-runtime && npm run test:docs-truth",
     "security:secrets": "node scripts/secret-scan.js",
     "offline:guard": "node scripts/offline-guard.js",
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
@@ -177,6 +184,7 @@
     "electron-rebuild": "^3.2.9",
     "fast-check": "^3.23.2",
     "playwright": "^1.60.0",
-    "typescript": "^5.3.0"
+    "typescript": "^5.3.0",
+    "vite": "^5.4.21"
   }
 }

@@ -24,4 +24,11 @@ export function registerPredictionObservationHandlers(ctx: IpcContext): void {
   });
   ipcMain.handle('predictionObservation:get', (_e, raw: unknown) => { const parsed = parseIpcInput(z.object({ id: Id }), raw); if (!parsed.ok) return parsed.result; try { return ipcOk(predictionObservationService.get(parsed.data.id)); } catch (e) { return ipcErr('PREDICTION_READ_FAILED', (e as Error).message); } });
   ipcMain.handle('predictionObservation:coverage', (_e, raw: unknown) => { const parsed = parseIpcInput(z.object({ model_registry_id: z.number().int().positive(), target_field_code: Id.optional() }), raw); if (!parsed.ok) return parsed.result; try { return ipcOk(predictionObservationService.coverage(parsed.data.model_registry_id, parsed.data.target_field_code)); } catch (e) { return ipcErr('PREDICTION_COVERAGE_FAILED', (e as Error).message); } });
+  ipcMain.handle('predictionObservation:summaryForTask', (_e, raw: unknown) => {
+    const parsed = parseIpcInput(z.object({ task_id: z.number().int().positive() }), raw); if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); ctx.assertEntityAccess('task', parsed.data.task_id, 'read'); }
+    catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    try { return ipcOk(predictionObservationService.summaryForTask(parsed.data.task_id)); }
+    catch (e) { return ipcErr('PREDICTION_SUMMARY_FAILED', (e as Error).message); }
+  });
 }

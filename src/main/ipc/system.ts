@@ -16,10 +16,14 @@ import { processRepository } from '../../repositories/process-repository';
 import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+import { ipcOk } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
+import { z } from 'zod';
 import { getDatabase } from '../database';
 import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
 import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
+import { reportEvidenceService } from '../../services/report-evidence-service';
 import { getSharedUiPreference, setSharedUiPreference } from '../sandbox-mode';
 
 /** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
@@ -504,6 +508,29 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     ? { brand: 'Cogni-G', report: 'Intelligent Analysis Report', confidential: 'Local Confidential', generated: 'Generated', page: 'Page', pdfFail: 'PDF export failed. Check disk space or file permissions.', docFail: 'Word export failed. Check disk space or file permissions.' }
     : { brand: '工智策', report: '智能分析报告', confidential: '本地保密', generated: '生成于', page: '第', pdfFail: 'PDF 导出失败，请检查磁盘空间或文件权限', docFail: 'Word 导出失败，请检查磁盘空间或文件权限' };
 
+  const appendFormalEvidence = (html: string, registration: ReportRegistration | undefined, locale: 'zh' | 'en'): { html: string; metadata: Record<string, unknown> } => {
+    if (!registration || registration.entity_type !== 'task' || registration.entity_id == null) return { html, metadata: {} };
+    const appendix = reportEvidenceService.buildTaskAppendix(Number(registration.entity_id), locale);
+    return { html: html + appendix.html, metadata: { report_evidence_sha256: appendix.evidence_sha256, evidence_schema: 'gongzhice-report-evidence-v1' } };
+  };
+
+  ipcMain.handle('report:pickAndVerify', async (_event, raw: unknown) => {
+    ctx.requireAuth();
+    const parsed = parseIpcInput(z.object({ lang: z.enum(['zh', 'en']).optional() }).strict(), raw ?? {}); if (!parsed.ok) return parsed.result;
+    try {
+      const selected = await dialog.showOpenDialog({ title: parsed.data.lang === 'en' ? 'Select a report file to verify' : '选择要验证的报告文件', properties: ['openFile'], filters: [{ name: 'Reports', extensions: ['pdf', 'doc'] }] });
+      if (selected.canceled || !selected.filePaths[0]) return ipcOk({ canceled: true });
+      const filePath = selected.filePaths[0];
+      const verification = reportRegistryService.verifyArtifact(fs.readFileSync(filePath));
+      const matched = verification.report as { entity_type?: unknown; entity_id?: unknown } | null;
+      if (verification.registered && matched && String(matched.entity_type || '') !== 'system_report') {
+        try { resolveReportEntity(matched.entity_type, matched.entity_id); }
+        catch { return ipcErr('REPORT_VERIFY_FORBIDDEN', '无权验证该报告登记'); }
+      }
+      return ipcOk({ filePath, ...verification });
+    } catch (e) { return ipcErr('REPORT_VERIFY_FAILED', (e as Error).message); }
+  });
+
   ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRegistration, lang?: unknown) => {
     ctx.requireAuth();
     const locale = reportLang(html, lang); const words = reportText(locale);
@@ -516,11 +543,13 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         filters: [{ name: 'PDF', extensions: ['pdf'] }],
       });
       if (canceled || !filePath) return { canceled: true };
-      const rendered = await renderReportPdf(html, { safeName, locale, words });
+      const formal = appendFormalEvidence(html, validatedRegistration, locale);
+      const rendered = await renderReportPdf(formal.html, { safeName, locale, words });
       fs.writeFileSync(filePath, rendered.pdfData);
       const user = ctx.currentUser();
-      const reportId = reportRegistryService.register(rendered.safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
-      return { ok: true, filePath, reportId };
+      const reportId = reportRegistryService.register(rendered.safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration ? { ...validatedRegistration, metadata: { ...(validatedRegistration.metadata || {}), ...formal.metadata } } : undefined);
+      const artifactSha256 = reportRegistryService.recordArtifact(reportId, rendered.pdfData);
+      return { ok: true, filePath, reportId, artifactSha256 };
     } catch (e: any) {
       log.error(`[report:exportPdf]: ${(e as Error).message}`);
       return { ok: false, errorCode: 'REPORT_EXPORT_PDF_FAILED', messageCode: 'REPORT_EXPORT_PDF_FAILED', error: words.pdfFail };
@@ -542,7 +571,8 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       // S3 报告精装：HTML-in-Word（Word/WPS 直接打开）。@page 设页边距 + 页眉页脚（mso 域），
       // 表格发丝线（0.5pt 淡灰）、字体统一（正文宋体 / 标题黑体 / 数字等宽）、表头浅底，对外门面专业一致。
       const genDate = new Date().toLocaleDateString(locale === 'en' ? 'en-CA' : 'zh-CN');
-      const safeHtml = sanitizeReportHtml(html);
+      const formal = appendFormalEvidence(html, validatedRegistration, locale);
+      const safeHtml = sanitizeReportHtml(formal.html);
       const docHtml = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">
 <style>
 @page{size:A4;margin:2cm 2cm 2cm 2cm;mso-header-margin:1cm;mso-footer-margin:1cm;
@@ -559,10 +589,12 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
 <div style="mso-element:header" id="h1"><p style="font-size:8pt;color:#9aa3b2">${words.brand} · ${words.report} · ${PRODUCT_VERSION_LABEL}</p></div>
 <div style="mso-element:footer" id="f1"><p style="font-size:8pt;color:#9aa3b2">${words.confidential} · ${PRODUCT_VERSION_LABEL} · ${words.generated} ${genDate} · ${words.page} <span style="mso-field-code:PAGE"></span>${locale === 'en' ? '' : ' 页'}</p></div>
 </div></body></html>`;
-      fs.writeFileSync(filePath, docHtml, 'utf-8');
+      const docBytes = Buffer.from(docHtml, 'utf8');
+      fs.writeFileSync(filePath, docBytes);
       const user = ctx.currentUser();
-      const reportId = reportRegistryService.register(safeHtml, 'doc', { userId: user.id, name: user.display_name || user.username }, validatedRegistration);
-      return { ok: true, filePath, reportId };
+      const reportId = reportRegistryService.register(safeHtml, 'doc', { userId: user.id, name: user.display_name || user.username }, validatedRegistration ? { ...validatedRegistration, metadata: { ...(validatedRegistration.metadata || {}), ...formal.metadata } } : undefined);
+      const artifactSha256 = reportRegistryService.recordArtifact(reportId, docBytes);
+      return { ok: true, filePath, reportId, artifactSha256 };
     } catch (e: any) {
       log.error(`[report:exportDoc]: ${(e as Error).message}`);
       return { ok: false, errorCode: 'REPORT_EXPORT_DOC_FAILED', messageCode: 'REPORT_EXPORT_DOC_FAILED', error: words.docFail };

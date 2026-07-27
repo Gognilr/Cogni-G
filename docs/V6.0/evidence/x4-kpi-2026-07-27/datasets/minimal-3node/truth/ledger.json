@@ -1,0 +1,266 @@
+{
+  "cycle_count": 4,
+  "cycles": [
+    {
+      "M_in": 201.522869,
+      "balance_residual": 0,
+      "blend_id": "BL-0001",
+      "cycle_id": "CYC-0001",
+      "feed_id": "FD-0001",
+      "regime": "高温工况",
+      "setpoints": {
+        "mn_reactor_press": 1.239544,
+        "mn_reactor_temp": 492.201523
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 150.014238,
+          "name": "产品",
+          "product_batch_id": "PB-0001",
+          "qualities": {
+            "mn_prod_density": 1.041803,
+            "mn_prod_purity": 95.610076
+          },
+          "yield_fraction": 0.744403
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 51.50863099999998,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.255597
+        }
+      ]
+    },
+    {
+      "M_in": 196.910911,
+      "balance_residual": 0,
+      "blend_id": "BL-0002",
+      "cycle_id": "CYC-0002",
+      "feed_id": "FD-0002",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.201779,
+        "mn_reactor_temp": 482.458105
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 142.743911,
+          "name": "产品",
+          "product_batch_id": "PB-0002",
+          "qualities": {
+            "mn_prod_density": 1.041606,
+            "mn_prod_purity": 95.122905
+          },
+          "yield_fraction": 0.724916
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 54.167,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.275084
+        }
+      ]
+    },
+    {
+      "M_in": 197.293291,
+      "balance_residual": 0,
+      "blend_id": "BL-0003",
+      "cycle_id": "CYC-0003",
+      "feed_id": "FD-0003",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.172633,
+        "mn_reactor_temp": 487.099769
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 144.852643,
+          "name": "产品",
+          "product_batch_id": "PB-0003",
+          "qualities": {
+            "mn_prod_density": 1.041733,
+            "mn_prod_purity": 95.354988
+          },
+          "yield_fraction": 0.7342
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 52.44064800000001,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.2658
+        }
+      ]
+    },
+    {
+      "M_in": 199.480546,
+      "balance_residual": 0,
+      "blend_id": "BL-0003",
+      "cycle_id": "CYC-0004",
+      "feed_id": "FD-0004",
+      "regime": "高温工况",
+      "setpoints": {
+        "mn_reactor_press": 1.252913,
+        "mn_reactor_temp": 499.943648
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 151.582733,
+          "name": "产品",
+          "product_batch_id": "PB-0004",
+          "qualities": {
+            "mn_prod_density": 1.041733,
+            "mn_prod_purity": 95.997182
+          },
+          "yield_fraction": 0.759887
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 47.89781300000001,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.240113
+        }
+      ]
+    }
+  ],
+  "dataset_id": "minimal-3node",
+  "economics": {
+    "note": "规则#15 最小科目：主产品收入 − 主原料成本 − 主要能耗；此处仅登记所用价格快照，边际核算由系统侧完成",
+    "prices_used": [
+      {
+        "name": "合成进料",
+        "price": 3200,
+        "unit": "元/t"
+      },
+      {
+        "name": "标准级产品",
+        "price": 6800,
+        "unit": "元/t"
+      }
+    ]
+  },
+  "epoch": "2025-01-01T00:00:00",
+  "factory_version": "df-1.0.0",
+  "injected_defects": [],
+  "lineage": {
+    "blends": [
+      {
+        "assay": {
+          "mn_feed_conc": 40.983818
+        },
+        "blend_id": "BL-0001",
+        "component_lot_ids": [
+          "RM-0001",
+          "RM-0002"
+        ]
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 41.970015
+        },
+        "blend_id": "BL-0002",
+        "component_lot_ids": [
+          "RM-0002",
+          "RM-0003"
+        ]
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 41.334354
+        },
+        "blend_id": "BL-0003",
+        "component_lot_ids": [
+          "RM-0003",
+          "RM-0004"
+        ]
+      }
+    ],
+    "feeds": [
+      {
+        "blend_id": "BL-0001",
+        "cycle_id": "CYC-0001",
+        "feed_id": "FD-0001",
+        "mass_t": 201.522869
+      },
+      {
+        "blend_id": "BL-0002",
+        "cycle_id": "CYC-0002",
+        "feed_id": "FD-0002",
+        "mass_t": 196.910911
+      },
+      {
+        "blend_id": "BL-0003",
+        "cycle_id": "CYC-0003",
+        "feed_id": "FD-0003",
+        "mass_t": 197.293291
+      },
+      {
+        "blend_id": "BL-0003",
+        "cycle_id": "CYC-0004",
+        "feed_id": "FD-0004",
+        "mass_t": 199.480546
+      }
+    ],
+    "lots": [
+      {
+        "assay": {
+          "mn_feed_conc": 41.09734
+        },
+        "lot_id": "RM-0001",
+        "size_t": 494.649454,
+        "supplier": "S01"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 40.870296
+        },
+        "lot_id": "RM-0002",
+        "size_t": 504.305766,
+        "supplier": "S02"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 43.069734
+        },
+        "lot_id": "RM-0003",
+        "size_t": 501.233434,
+        "supplier": "S01"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 39.598973
+        },
+        "lot_id": "RM-0004",
+        "size_t": 497.968388,
+        "supplier": "S02"
+      }
+    ]
+  },
+  "mass_balance": {
+    "max_abs_cycle_residual": 0,
+    "total_feed_t": 795.207617,
+    "total_output_t": 795.207617,
+    "total_residual": 0
+  },
+  "seed": 20260723,
+  "span_days": 4
+}

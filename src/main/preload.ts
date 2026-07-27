@@ -411,7 +411,7 @@ contextBridge.exposeInMainWorld('api', {
     getPerformanceReport: () => ipcRenderer.invoke('ml:getPerformanceReport'),
     getTrustScoreCalibrationReport: () => ipcRenderer.invoke('ml:getTrustScoreCalibrationReport'),
     // P5-4/G4：主动采样建议（GP EI / 纯探索 / 区间+OOD）
-    suggestSampling: (opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string }) => ipcRenderer.invoke('ml:suggestSampling', opts),
+    suggestSampling: (opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string; processCode?: string; currentValues?: Record<string, number> }) => ipcRenderer.invoke('ml:suggestSampling', opts),
     exportExperimentPlanCsv: (input: unknown) => ipcRenderer.invoke('ml:exportExperimentPlanCsv', input),
     // G5：符号回归机理发现（SINDy）
     discoverCorrelations: (target: string, inputs: string[]) => ipcRenderer.invoke('ml:discoverCorrelations', target, inputs),
@@ -482,6 +482,7 @@ contextBridge.exposeInMainWorld('api', {
     exportDoc: (html: string, taskCode: string, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportDoc', html, taskCode, undefined, lang),
     exportPdfRegistered: (html: string, taskCode: string, registration: unknown, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportPdf', html, taskCode, registration, lang),
     exportDocRegistered: (html: string, taskCode: string, registration: unknown, lang?: 'zh' | 'en') => ipcRenderer.invoke('report:exportDoc', html, taskCode, registration, lang),
+    pickAndVerify: (lang?: 'zh' | 'en') => ipcRenderer.invoke('report:pickAndVerify', { lang }),
   },
   update: {
     getVersion: () => ipcRenderer.invoke('update:getVersion'),
@@ -680,6 +681,7 @@ contextBridge.exposeInMainWorld('api', {
     recordActual: (input: unknown) => ipcRenderer.invoke('predictionObservation:recordActual', input),
     get: (id: string) => ipcRenderer.invoke('predictionObservation:get', { id }),
     coverage: (model_registry_id: number, target_field_code?: string) => ipcRenderer.invoke('predictionObservation:coverage', { model_registry_id, target_field_code }),
+    summaryForTask: (task_id: number) => ipcRenderer.invoke('predictionObservation:summaryForTask', { task_id }),
   },
   recommendationEffectiveness: {
     upsert: (input: unknown) => ipcRenderer.invoke('recommendationEffectiveness:upsert', input),

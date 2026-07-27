@@ -1,0 +1,470 @@
+{
+  "cycle_count": 6,
+  "cycles": [
+    {
+      "M_in": 205.332249,
+      "balance_residual": 0,
+      "blend_id": "BL-0001",
+      "cycle_id": "CYC-0001",
+      "feed_id": "FD-0001",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.214608,
+        "mn_reactor_temp": 478.255688
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 147.122892,
+          "name": "产品",
+          "product_batch_id": "PB-0001",
+          "qualities": {
+            "mn_prod_density": 1.041884,
+            "mn_prod_purity": 94.912784
+          },
+          "yield_fraction": 0.716511
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 58.20935699999998,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.283489
+        }
+      ]
+    },
+    {
+      "M_in": 203.162312,
+      "balance_residual": 0,
+      "blend_id": "BL-0002",
+      "cycle_id": "CYC-0002",
+      "feed_id": "FD-0002",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.195289,
+        "mn_reactor_temp": 477.12426
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 145.108381,
+          "name": "产品",
+          "product_batch_id": "PB-0002",
+          "qualities": {
+            "mn_prod_density": 1.041934,
+            "mn_prod_purity": 94.856213
+          },
+          "yield_fraction": 0.714249
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 58.05393099999998,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.285751
+        }
+      ]
+    },
+    {
+      "M_in": 199.041935,
+      "balance_residual": 0,
+      "blend_id": "BL-0003",
+      "cycle_id": "CYC-0003",
+      "feed_id": "FD-0003",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.211405,
+        "mn_reactor_temp": 560
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 142.211785,
+          "name": "产品",
+          "product_batch_id": "PB-0003",
+          "qualities": {
+            "mn_prod_density": 1.041784,
+            "mn_prod_purity": 94.862038
+          },
+          "yield_fraction": 0.714482
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 56.83015,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.285518
+        }
+      ]
+    },
+    {
+      "M_in": 200.630545,
+      "balance_residual": 0,
+      "blend_id": "BL-0004",
+      "cycle_id": "CYC-0004",
+      "feed_id": "FD-0004",
+      "regime": "高温工况",
+      "setpoints": {
+        "mn_reactor_press": 1.227308,
+        "mn_reactor_temp": 497.725247
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 151.566444,
+          "name": "产品",
+          "product_batch_id": "PB-0004",
+          "qualities": {
+            "mn_prod_density": 1.041706,
+            "mn_prod_purity": 95.886262
+          },
+          "yield_fraction": 0.75545
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 49.06410100000002,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.24455
+        }
+      ]
+    },
+    {
+      "M_in": 201.24509,
+      "balance_residual": 0,
+      "blend_id": "BL-0004",
+      "cycle_id": "CYC-0005",
+      "feed_id": "FD-0005",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.166395,
+        "mn_reactor_temp": 481.278123
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 145.410897,
+          "name": "产品",
+          "product_batch_id": "PB-0005",
+          "qualities": {
+            "mn_prod_density": 1.041706,
+            "mn_prod_purity": 95.063906
+          },
+          "yield_fraction": 0.722556
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 55.834193,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.277444
+        }
+      ]
+    },
+    {
+      "M_in": 200.414492,
+      "balance_residual": 0,
+      "blend_id": "BL-0004",
+      "cycle_id": "CYC-0006",
+      "feed_id": "FD-0006",
+      "regime": "常规工况",
+      "setpoints": {
+        "mn_reactor_press": 1.173588,
+        "mn_reactor_temp": 487.519196
+      },
+      "streams": [
+        {
+          "batch_type": "产品",
+          "is_product": true,
+          "mass_t": 147.312346,
+          "name": "产品",
+          "product_batch_id": "PB-0006",
+          "qualities": {
+            "mn_prod_density": 1.041706,
+            "mn_prod_purity": 95.37596
+          },
+          "yield_fraction": 0.735038
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 53.102146000000005,
+          "name": "损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.264962
+        }
+      ]
+    }
+  ],
+  "dataset_id": "defects-showcase",
+  "economics": {
+    "note": "规则#15 最小科目：主产品收入 − 主原料成本 − 主要能耗；此处仅登记所用价格快照，边际核算由系统侧完成",
+    "prices_used": [
+      {
+        "name": "合成进料",
+        "price": 3200,
+        "unit": "元/t"
+      },
+      {
+        "name": "标准级产品",
+        "price": 6800,
+        "unit": "元/t"
+      }
+    ]
+  },
+  "epoch": "2025-01-01T00:00:00",
+  "factory_version": "df-1.0.0",
+  "injected_defects": [
+    {
+      "expected_signature": "位号 TIC-0111 在窗内 48 点被锁定为常值 477.9（窗内方差≈0，传感器卡死）",
+      "params": {},
+      "target": {
+        "tag": "TIC-0111"
+      },
+      "type": "flatline",
+      "window": {
+        "from_day": 1,
+        "to_day": 2
+      }
+    },
+    {
+      "expected_signature": "位号 TIC-0112 窗内叠加线性斜坡 0.5/h（累计漂移≈23.75，窗段均值单调偏移）",
+      "params": {
+        "slope_per_hour": 0.5
+      },
+      "target": {
+        "tag": "TIC-0112"
+      },
+      "type": "drift",
+      "window": {
+        "from_day": 2,
+        "to_day": 4
+      }
+    },
+    {
+      "expected_signature": "位号 TIC-0113 窗内 288 点被整数化（人工誊抄丢精度，该列全为整数）",
+      "params": {},
+      "target": {
+        "tag": "TIC-0113"
+      },
+      "type": "manual_integerization",
+      "window": null
+    },
+    {
+      "expected_signature": "位号 PIC-0121 有 288 点时间戳整体平移 420000ms（时钟偏差，与其它源不对齐）",
+      "params": {
+        "skew_minutes": 7
+      },
+      "target": {
+        "tag": "PIC-0121"
+      },
+      "type": "clock_skew",
+      "window": null
+    },
+    {
+      "expected_signature": "位号 PIC-0122 删除窗内 48 点（导出断段，该时段时间戳缺失）",
+      "params": {},
+      "target": {
+        "tag": "PIC-0122"
+      },
+      "type": "export_gap",
+      "window": {
+        "from_day": 2,
+        "to_day": 3
+      }
+    },
+    {
+      "expected_signature": "原料 mn_feed_conc 自第 3 批起 assay 均值突跳 15（2 批，供应商切换台阶，已传导至掺混批）",
+      "params": {
+        "after_lot_index": 3,
+        "delta": 15
+      },
+      "target": {
+        "field_code": "mn_feed_conc"
+      },
+      "type": "material_step",
+      "window": null
+    },
+    {
+      "expected_signature": "周期 CYC-0003 设定点 mn_reactor_temp=560 远超正常范围（非典型工况 OOD 样本）",
+      "params": {
+        "value": 560
+      },
+      "target": {
+        "cycle_index": 3,
+        "field_code": "mn_reactor_temp"
+      },
+      "type": "atypical_regime",
+      "window": null
+    },
+    {
+      "expected_signature": "进料批 FD-0005（orphan）blend_id 由 BL-0004 改指向不存在的 BL-MISSING（血缘孤儿，批号断链）",
+      "params": {
+        "dangling_id": "BL-MISSING",
+        "mode": "orphan"
+      },
+      "target": {
+        "cycle_index": 5
+      },
+      "type": "batch_break",
+      "window": null
+    },
+    {
+      "expected_signature": "6 个产品批化验完成时滞在基准 6h 上加确定性抖动（时滞不再恒定）",
+      "params": {
+        "jitter_sd_hours": 2
+      },
+      "target": {},
+      "type": "lab_lag_jitter",
+      "window": null
+    }
+  ],
+  "lineage": {
+    "blends": [
+      {
+        "assay": {
+          "mn_feed_conc": 40.58154
+        },
+        "blend_id": "BL-0001",
+        "component_lot_ids": [
+          "RM-0001",
+          "RM-0002"
+        ]
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 40.330094
+        },
+        "blend_id": "BL-0002",
+        "component_lot_ids": [
+          "RM-0002",
+          "RM-0003"
+        ]
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 48.582416
+        },
+        "blend_id": "BL-0003",
+        "component_lot_ids": [
+          "RM-0003",
+          "RM-0004"
+        ]
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 56.468086
+        },
+        "blend_id": "BL-0004",
+        "component_lot_ids": [
+          "RM-0004",
+          "RM-0005"
+        ]
+      }
+    ],
+    "feeds": [
+      {
+        "blend_id": "BL-0001",
+        "cycle_id": "CYC-0001",
+        "feed_id": "FD-0001",
+        "mass_t": 205.332249
+      },
+      {
+        "blend_id": "BL-0002",
+        "cycle_id": "CYC-0002",
+        "feed_id": "FD-0002",
+        "mass_t": 203.162312
+      },
+      {
+        "blend_id": "BL-0003",
+        "cycle_id": "CYC-0003",
+        "feed_id": "FD-0003",
+        "mass_t": 199.041935
+      },
+      {
+        "blend_id": "BL-0004",
+        "cycle_id": "CYC-0004",
+        "feed_id": "FD-0004",
+        "mass_t": 200.630545
+      },
+      {
+        "blend_id": "BL-MISSING",
+        "cycle_id": "CYC-0005",
+        "feed_id": "FD-0005",
+        "mass_t": 201.24509
+      },
+      {
+        "blend_id": "BL-0004",
+        "cycle_id": "CYC-0006",
+        "feed_id": "FD-0006",
+        "mass_t": 200.414492
+      }
+    ],
+    "lots": [
+      {
+        "assay": {
+          "mn_feed_conc": 41.623097
+        },
+        "lot_id": "RM-0001",
+        "size_t": 490.260329,
+        "supplier": "S01"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 39.539982
+        },
+        "lot_id": "RM-0002",
+        "size_t": 490.609383,
+        "supplier": "S02"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 41.120206
+        },
+        "lot_id": "RM-0003",
+        "size_t": 498.177914,
+        "supplier": "S01"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 56.044626
+        },
+        "lot_id": "RM-0004",
+        "size_t": 478.354276,
+        "supplier": "S02"
+      },
+      {
+        "assay": {
+          "mn_feed_conc": 56.891545
+        },
+        "lot_id": "RM-0005",
+        "size_t": 514.637886,
+        "supplier": "S01"
+      }
+    ]
+  },
+  "mass_balance": {
+    "max_abs_cycle_residual": 0,
+    "total_feed_t": 1209.826623,
+    "total_output_t": 1209.826623,
+    "total_residual": 0
+  },
+  "seed": 20260724,
+  "span_days": 6
+}

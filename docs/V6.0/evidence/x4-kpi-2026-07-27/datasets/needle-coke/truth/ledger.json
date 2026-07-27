@@ -1,0 +1,725 @@
+{
+  "cycle_count": 9,
+  "cycles": [
+    {
+      "M_in": 517.345058,
+      "balance_residual": 0,
+      "blend_id": "BL-0001",
+      "cycle_id": "CYC-0001",
+      "feed_id": "FD-0001",
+      "regime": "高残炭工况",
+      "setpoints": {
+        "calcination_temp": 1360.212498,
+        "dc101_top_pressure": 0.217826,
+        "h101_outlet_temp": 507.475325
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 160.771361,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0001",
+          "qualities": {
+            "prod_needle_coke_cte": 0.927693,
+            "prod_needle_coke_sulfur": 0.537884,
+            "prod_needle_coke_true_density": 2.100511
+          },
+          "yield_fraction": 0.310762
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 75.655332,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0001-2",
+          "qualities": {},
+          "yield_fraction": 0.146238
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 93.12211,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 187.79625499999997,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.363
+        }
+      ]
+    },
+    {
+      "M_in": 532.209883,
+      "balance_residual": 0,
+      "blend_id": "BL-0002",
+      "cycle_id": "CYC-0002",
+      "feed_id": "FD-0002",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1351.039774,
+        "dc101_top_pressure": 0.216375,
+        "h101_outlet_temp": 498.360274
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 166.845171,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0002",
+          "qualities": {
+            "prod_needle_coke_cte": 0.92861,
+            "prod_needle_coke_sulfur": 0.530547,
+            "prod_needle_coke_true_density": 2.100052
+          },
+          "yield_fraction": 0.313495
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 75.403569,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0002-2",
+          "qualities": {},
+          "yield_fraction": 0.14168
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 95.797779,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 194.163364,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.364825
+        }
+      ]
+    },
+    {
+      "M_in": 511.168896,
+      "balance_residual": 0,
+      "blend_id": "BL-0003",
+      "cycle_id": "CYC-0003",
+      "feed_id": "FD-0003",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1351.252445,
+        "dc101_top_pressure": 0.203562,
+        "h101_outlet_temp": 497.623965
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 157.138508,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0003",
+          "qualities": {
+            "prod_needle_coke_cte": 0.925767,
+            "prod_needle_coke_sulfur": 0.508139,
+            "prod_needle_coke_true_density": 2.100063
+          },
+          "yield_fraction": 0.30741
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 72.23429,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0003-2",
+          "qualities": {},
+          "yield_fraction": 0.141312
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 92.010401,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 189.78569700000003,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.371278
+        }
+      ]
+    },
+    {
+      "M_in": 522.82011,
+      "balance_residual": 0,
+      "blend_id": "BL-0004",
+      "cycle_id": "CYC-0004",
+      "feed_id": "FD-0004",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1349.672743,
+        "dc101_top_pressure": 0.201948,
+        "h101_outlet_temp": 497.351164
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 157.083515,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0004",
+          "qualities": {
+            "prod_needle_coke_cte": 0.924232,
+            "prod_needle_coke_sulfur": 0.493334,
+            "prod_needle_coke_true_density": 2.099984
+          },
+          "yield_fraction": 0.300454
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 73.809433,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0004-2",
+          "qualities": {},
+          "yield_fraction": 0.141176
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 94.10762,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 197.819542,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.37837
+        }
+      ]
+    },
+    {
+      "M_in": 502.522257,
+      "balance_residual": 0,
+      "blend_id": "BL-0005",
+      "cycle_id": "CYC-0005",
+      "feed_id": "FD-0005",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1343.583568,
+        "dc101_top_pressure": 0.195744,
+        "h101_outlet_temp": 498.227584
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 154.149285,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0005",
+          "qualities": {
+            "prod_needle_coke_cte": 0.923612,
+            "prod_needle_coke_sulfur": 0.47863,
+            "prod_needle_coke_true_density": 2.099679
+          },
+          "yield_fraction": 0.306751
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 71.164082,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0005-2",
+          "qualities": {},
+          "yield_fraction": 0.141614
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 90.454006,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 186.75488400000006,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.371635
+        }
+      ]
+    },
+    {
+      "M_in": 522.043507,
+      "balance_residual": 0,
+      "blend_id": "BL-0005",
+      "cycle_id": "CYC-0006",
+      "feed_id": "FD-0006",
+      "regime": "高残炭工况",
+      "setpoints": {
+        "calcination_temp": 1356.856208,
+        "dc101_top_pressure": 0.198981,
+        "h101_outlet_temp": 500.939129
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 160.137451,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0006",
+          "qualities": {
+            "prod_needle_coke_cte": 0.920958,
+            "prod_needle_coke_sulfur": 0.47863,
+            "prod_needle_coke_true_density": 2.100343
+          },
+          "yield_fraction": 0.306751
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 74.636333,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0006-2",
+          "qualities": {},
+          "yield_fraction": 0.14297
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 93.967831,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 193.301892,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.370279
+        }
+      ]
+    },
+    {
+      "M_in": 526.15234,
+      "balance_residual": 0,
+      "blend_id": "BL-0005",
+      "cycle_id": "CYC-0007",
+      "feed_id": "FD-0007",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1345.604822,
+        "dc101_top_pressure": 0.198191,
+        "h101_outlet_temp": 497.270187
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 161.397841,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0007",
+          "qualities": {
+            "prod_needle_coke_cte": 0.923208,
+            "prod_needle_coke_sulfur": 0.47863,
+            "prod_needle_coke_true_density": 2.09978
+          },
+          "yield_fraction": 0.306751
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 74.25856,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0007-2",
+          "qualities": {},
+          "yield_fraction": 0.141135
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 94.707421,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 195.78851799999995,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.372114
+        }
+      ]
+    },
+    {
+      "M_in": 524.623543,
+      "balance_residual": 0,
+      "blend_id": "BL-0005",
+      "cycle_id": "CYC-0008",
+      "feed_id": "FD-0008",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1337.753536,
+        "dc101_top_pressure": 0.198452,
+        "h101_outlet_temp": 500.333746
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 160.92888,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0008",
+          "qualities": {
+            "prod_needle_coke_cte": 0.924778,
+            "prod_needle_coke_sulfur": 0.47863,
+            "prod_needle_coke_true_density": 2.099388
+          },
+          "yield_fraction": 0.306751
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 74.8464,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0008-2",
+          "qualities": {},
+          "yield_fraction": 0.142667
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 94.432238,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 194.41602500000005,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.370582
+        }
+      ]
+    },
+    {
+      "M_in": 532.192808,
+      "balance_residual": 0,
+      "blend_id": "BL-0005",
+      "cycle_id": "CYC-0009",
+      "feed_id": "FD-0009",
+      "regime": "常规工况",
+      "setpoints": {
+        "calcination_temp": 1346.995306,
+        "dc101_top_pressure": 0.201577,
+        "h101_outlet_temp": 497.241667
+      },
+      "streams": [
+        {
+          "batch_type": "煅后焦",
+          "is_product": true,
+          "mass_t": 163.250761,
+          "name": "煅后针状焦",
+          "product_batch_id": "DS-0009",
+          "qualities": {
+            "prod_needle_coke_cte": 0.92293,
+            "prod_needle_coke_sulfur": 0.47863,
+            "prod_needle_coke_true_density": 2.09985
+          },
+          "yield_fraction": 0.306751
+        },
+        {
+          "batch_type": "轻烃",
+          "is_product": true,
+          "mass_t": 75.103493,
+          "name": "焦化轻烃",
+          "product_batch_id": "PB-0009-2",
+          "qualities": {},
+          "yield_fraction": 0.141121
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 95.794705,
+          "name": "循环油",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.18
+        },
+        {
+          "batch_type": null,
+          "is_product": false,
+          "mass_t": 198.04384900000002,
+          "name": "气体与损耗",
+          "product_batch_id": null,
+          "qualities": {},
+          "yield_fraction": 0.372128
+        }
+      ]
+    }
+  ],
+  "dataset_id": "needle-coke",
+  "economics": {
+    "note": "规则#15 最小科目：主产品收入 − 主原料成本 − 主要能耗；此处仅登记所用价格快照，边际核算由系统侧完成",
+    "prices_used": [
+      {
+        "name": "催化油浆",
+        "price": 3500,
+        "unit": "元/t"
+      },
+      {
+        "name": "煅后针状焦NC-1",
+        "price": 8600,
+        "unit": "元/t"
+      },
+      {
+        "name": "焦化轻烃",
+        "price": 4200,
+        "unit": "元/t"
+      }
+    ]
+  },
+  "epoch": "2025-03-01T00:00:00",
+  "factory_version": "df-1.0.0",
+  "injected_defects": [],
+  "lineage": {
+    "blends": [
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.068615,
+          "rm_fcc_slurry_ccr": 9.230195,
+          "rm_fcc_slurry_density_20": 1.076052,
+          "rm_fcc_slurry_sulfur": 0.594709
+        },
+        "blend_id": "BL-0001",
+        "component_lot_ids": [
+          "RM-0001",
+          "RM-0002"
+        ]
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.047125,
+          "rm_fcc_slurry_ccr": 9.457922,
+          "rm_fcc_slurry_density_20": 1.07929,
+          "rm_fcc_slurry_sulfur": 0.576367
+        },
+        "blend_id": "BL-0002",
+        "component_lot_ids": [
+          "RM-0002",
+          "RM-0003"
+        ]
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.04167,
+          "rm_fcc_slurry_ccr": 8.950846,
+          "rm_fcc_slurry_density_20": 1.075421,
+          "rm_fcc_slurry_sulfur": 0.520347
+        },
+        "blend_id": "BL-0003",
+        "component_lot_ids": [
+          "RM-0003",
+          "RM-0004"
+        ]
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.053242,
+          "rm_fcc_slurry_ccr": 8.371186,
+          "rm_fcc_slurry_density_20": 1.077972,
+          "rm_fcc_slurry_sulfur": 0.483336
+        },
+        "blend_id": "BL-0004",
+        "component_lot_ids": [
+          "RM-0004",
+          "RM-0005"
+        ]
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.043276,
+          "rm_fcc_slurry_ccr": 8.89593,
+          "rm_fcc_slurry_density_20": 1.081693,
+          "rm_fcc_slurry_sulfur": 0.446576
+        },
+        "blend_id": "BL-0005",
+        "component_lot_ids": [
+          "RM-0005",
+          "RM-0006"
+        ]
+      }
+    ],
+    "feeds": [
+      {
+        "blend_id": "BL-0001",
+        "cycle_id": "CYC-0001",
+        "feed_id": "FD-0001",
+        "mass_t": 517.345058
+      },
+      {
+        "blend_id": "BL-0002",
+        "cycle_id": "CYC-0002",
+        "feed_id": "FD-0002",
+        "mass_t": 532.209883
+      },
+      {
+        "blend_id": "BL-0003",
+        "cycle_id": "CYC-0003",
+        "feed_id": "FD-0003",
+        "mass_t": 511.168896
+      },
+      {
+        "blend_id": "BL-0004",
+        "cycle_id": "CYC-0004",
+        "feed_id": "FD-0004",
+        "mass_t": 522.82011
+      },
+      {
+        "blend_id": "BL-0005",
+        "cycle_id": "CYC-0005",
+        "feed_id": "FD-0005",
+        "mass_t": 502.522257
+      },
+      {
+        "blend_id": "BL-0005",
+        "cycle_id": "CYC-0006",
+        "feed_id": "FD-0006",
+        "mass_t": 522.043507
+      },
+      {
+        "blend_id": "BL-0005",
+        "cycle_id": "CYC-0007",
+        "feed_id": "FD-0007",
+        "mass_t": 526.15234
+      },
+      {
+        "blend_id": "BL-0005",
+        "cycle_id": "CYC-0008",
+        "feed_id": "FD-0008",
+        "mass_t": 524.623543
+      },
+      {
+        "blend_id": "BL-0005",
+        "cycle_id": "CYC-0009",
+        "feed_id": "FD-0009",
+        "mass_t": 532.192808
+      }
+    ],
+    "lots": [
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.06638,
+          "rm_fcc_slurry_ccr": 9.256482,
+          "rm_fcc_slurry_density_20": 1.07276,
+          "rm_fcc_slurry_sulfur": 0.597823
+        },
+        "lot_id": "RM-0001",
+        "size_t": 1780.504549,
+        "supplier": "S01"
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.070849,
+          "rm_fcc_slurry_ccr": 9.203908,
+          "rm_fcc_slurry_density_20": 1.079344,
+          "rm_fcc_slurry_sulfur": 0.591595
+        },
+        "lot_id": "RM-0002",
+        "size_t": 1788.778048,
+        "supplier": "S02"
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.023401,
+          "rm_fcc_slurry_ccr": 9.711936,
+          "rm_fcc_slurry_density_20": 1.079236,
+          "rm_fcc_slurry_sulfur": 0.561138
+        },
+        "lot_id": "RM-0003",
+        "size_t": 1841.791578,
+        "supplier": "S03"
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.059939,
+          "rm_fcc_slurry_ccr": 8.189755,
+          "rm_fcc_slurry_density_20": 1.071606,
+          "rm_fcc_slurry_sulfur": 0.479556
+        },
+        "lot_id": "RM-0004",
+        "size_t": 1813.858081,
+        "supplier": "S01"
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.046545,
+          "rm_fcc_slurry_ccr": 8.552617,
+          "rm_fcc_slurry_density_20": 1.084337,
+          "rm_fcc_slurry_sulfur": 0.487116
+        },
+        "lot_id": "RM-0005",
+        "size_t": 1843.505921,
+        "supplier": "S02"
+      },
+      {
+        "assay": {
+          "rm_fcc_slurry_ash": 0.040006,
+          "rm_fcc_slurry_ccr": 9.239242,
+          "rm_fcc_slurry_density_20": 1.079048,
+          "rm_fcc_slurry_sulfur": 0.406035
+        },
+        "lot_id": "RM-0006",
+        "size_t": 1748.861841,
+        "supplier": "S03"
+      }
+    ]
+  },
+  "mass_balance": {
+    "max_abs_cycle_residual": 0,
+    "total_feed_t": 4691.078402,
+    "total_output_t": 4691.078402,
+    "total_residual": 0
+  },
+  "seed": 76543210,
+  "span_days": 10
+}

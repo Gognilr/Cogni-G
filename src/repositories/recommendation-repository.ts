@@ -1,6 +1,93 @@
 import { getDatabase } from '../main/database';
 import { Recommendation, ExecutionFeedback } from '../shared/types';
 import { ExpertDecisionStatus, FeedbackStatus } from '../shared/enums';
+import { auditRepository } from './audit-repository';
+
+type PendingRecommendation = Omit<Recommendation, 'id' | 'created_at' | 'updated_at'> & {
+  /** V6 优化器输出来源标记；仅此类建议启用 MV/max_step_change 安全门。 */
+  optimizer_generated?: boolean;
+};
+
+/**
+ * N2 推荐动作安全收口。
+ *
+ * 优化器产出的受控变量建议（optimizer_generated=true）必须经过这里，
+ * 而不是只在某一个优化器页面做展示级过滤。目标类型不能用于推断来源：
+ * 离线导入、人工或 LLM 建议也可能使用 process_metric，不能因缺少 V6 优化器
+ * 元数据而被误删：
+ * - 只有 field_dictionary 明确标为 MV 或 is_manipulable=1 的字段可以成为动作目标；
+ * - 有 max_step_change 且能取得任务当前值时，建议区间逐端裁剪到允许步长内；
+ * - 过滤/裁剪一律写仅追加审计链，避免“看起来合规”却无法回放原始输出。
+ */
+function enforceRecommendationActionSafety(taskId: number, items: PendingRecommendation[]): PendingRecommendation[] {
+  const db = getDatabase();
+  const hasTable = (name: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  // 兼容历史最小夹具：没有 V6 字典表时维持旧路径，完整生产库必有该表并 fail-closed 执行 MV 门。
+  if (!hasTable('field_dictionary')) return items;
+
+  const metaStmt = db.prepare(`SELECT variable_role, is_manipulable, max_step_change
+    FROM field_dictionary WHERE field_code=?`);
+  const processStmt = hasTable('task_process_metric_values')
+    // task_process_metric_values 的生产权威值列是 actual_value；不得引用仅历史迁移中出现过的 current_value。
+    ? db.prepare(`SELECT actual_value AS value FROM task_process_metric_values
+      WHERE task_id=? AND field_code=? ORDER BY id DESC LIMIT 1`) : null;
+  const rawStmt = hasTable('task_raw_material_metric_values')
+    ? db.prepare(`SELECT value_number AS value FROM task_raw_material_metric_values
+      WHERE task_id=? AND field_code=? ORDER BY id DESC LIMIT 1`) : null;
+  const productStmt = hasTable('task_product_result_values')
+    ? db.prepare(`SELECT actual_value_number AS value FROM task_product_result_values
+      WHERE task_id=? AND field_code=? ORDER BY id DESC LIMIT 1`) : null;
+
+  const kept: PendingRecommendation[] = [];
+  for (const item of items) {
+    if (item.optimizer_generated !== true) {
+      kept.push(item);
+      continue;
+    }
+    const fieldCode = typeof item.action_target_code === 'string' ? item.action_target_code.trim() : '';
+    const meta = fieldCode ? metaStmt.get(fieldCode) as { variable_role?: string | null; is_manipulable?: number | null; max_step_change?: number | null } | undefined : undefined;
+    const actionable = meta?.variable_role === 'MV' || meta?.is_manipulable === 1;
+    if (!actionable) {
+      auditRepository.writeAuditLog({
+        action_code: 'RECOMMENDATION_NON_MV_FILTERED', action_target_type: 'analysis_task', action_target_id: taskId,
+        operator_name: 'system', detail_json: JSON.stringify({ field_code: fieldCode || null, recommendation_code: item.recommendation_code, variable_role: meta?.variable_role ?? null }),
+      });
+      continue;
+    }
+
+    const maxStep = typeof meta?.max_step_change === 'number' && Number.isFinite(meta.max_step_change) && meta.max_step_change > 0
+      ? meta.max_step_change : null;
+    if (maxStep == null) { kept.push(item); continue; }
+    const currentRow = (processStmt?.get(taskId, fieldCode) || rawStmt?.get(taskId, fieldCode) || productStmt?.get(taskId, fieldCode)) as { value?: number | null } | undefined;
+    const current = typeof currentRow?.value === 'number' && Number.isFinite(currentRow.value) ? currentRow.value : null;
+    // 有步限却无权威当前值时无法计算变化量：fail-closed，绝不原样放行。
+    if (current == null) {
+      auditRepository.writeAuditLog({
+        action_code: 'RECOMMENDATION_MAX_STEP_BASELINE_MISSING', action_target_type: 'analysis_task', action_target_id: taskId,
+        operator_name: 'system', detail_json: JSON.stringify({ field_code: fieldCode, recommendation_code: item.recommendation_code, max_step_change: maxStep, reason: '任务无可用当前实测值，无法验证单次调整幅度' }),
+      });
+      continue;
+    }
+
+    const floor = current - maxStep, ceiling = current + maxStep;
+    const clamp = (value: number | null | undefined): number | null | undefined =>
+      typeof value === 'number' && Number.isFinite(value) ? Math.max(floor, Math.min(ceiling, value)) : value;
+    const min = clamp(item.suggested_range_min);
+    const max = clamp(item.suggested_range_max);
+    if (min !== item.suggested_range_min || max !== item.suggested_range_max) {
+      auditRepository.writeAuditLog({
+        action_code: 'RECOMMENDATION_MAX_STEP_CLIPPED', action_target_type: 'analysis_task', action_target_id: taskId,
+        operator_name: 'system', detail_json: JSON.stringify({
+          field_code: fieldCode, recommendation_code: item.recommendation_code, current_value: current,
+          max_step_change: maxStep, original_range: [item.suggested_range_min ?? null, item.suggested_range_max ?? null],
+          clipped_range: [min ?? null, max ?? null],
+        }),
+      });
+      kept.push({ ...item, suggested_range_min: min ?? null, suggested_range_max: max ?? null });
+    } else kept.push(item);
+  }
+  return kept;
+}
 
 export class RecommendationRepository {
   listRecommendationsByTask(taskId: number): Recommendation[] {
@@ -15,9 +102,10 @@ export class RecommendationRepository {
     return (db.prepare('SELECT * FROM recommendations WHERE id = ?').get(recommendationId) as Recommendation) || null;
   }
 
-  saveRecommendations(taskId: number, recommendations: Omit<Recommendation, 'id' | 'created_at' | 'updated_at'>[]): void {
+  saveRecommendations(taskId: number, recommendations: PendingRecommendation[]): void {
     const db = getDatabase();
     const now = new Date().toISOString();
+    const safeRecommendations = enforceRecommendationActionSafety(taskId, recommendations);
     const stmt = db.prepare(`
       INSERT INTO recommendations (task_id, recommendation_code, recommendation_type, goal_type, goal_text,
         action_target_type, action_target_code, action_target_name, action_direction,
@@ -32,7 +120,7 @@ export class RecommendationRepository {
         created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const insertMany = db.transaction((items: typeof recommendations) => {
+    const insertMany = db.transaction((items: typeof safeRecommendations) => {
       for (const r of items) {
         stmt.run(
           taskId, r.recommendation_code, r.recommendation_type, r.goal_type, r.goal_text,
@@ -62,7 +150,7 @@ export class RecommendationRepository {
         );
       }
     });
-    insertMany(recommendations);
+    insertMany(safeRecommendations);
   }
 
   /**

@@ -233,12 +233,16 @@ export class MLBridgeService {
   }
 
   /**
-   * P5-4/G4：主动采样建议。主进程供 bounds(safe_range)/limits(industrial_limits)/采集函数，
-   * ML 端做 LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤 + Top-K。
+   * P5-4/G4/C2b：主进程提供安全边界；ML 端先以硬极值、步限、机制区间约束
+   * 收缩候选域，再计算 EI/探索评分。新增字段均可选，保持既有调用方兼容。
    */
   async suggestSampling(payload: {
     bounds: Record<string, [number, number]>;
     limits: Record<string, [number, number]>;
+    max_step_change?: Record<string, number>;
+    current_values?: Record<string, number>;
+    uncertainty?: Record<string, number>;
+    mechanism_constraints?: Array<{ id: number; name: string; expr: unknown; criterion_type: 'ratio' | 'range' | 'boolean'; deviation_pct?: number | null; range_lo?: number | null; range_hi?: number | null; invalid_reason?: string }>;
     acquisition?: 'ei' | 'explore' | 'auto';
     top_k?: number;
     target?: string;
@@ -250,8 +254,8 @@ export class MLBridgeService {
     sense?: 'maximize' | 'minimize';
   }): Promise<{
     ok: boolean;
-    suggestions?: Array<{ combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null }>;
-    acquisition_used?: string; fallback_reason?: string | null; target?: string | null; available_targets?: string[]; n_candidates?: number; adjustable?: string[]; note?: string; error?: string; code?: string;
+    suggestions?: Array<{ optimizer_generated: true; combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null; interval_validation?: { passed: boolean; checks: Array<Record<string, unknown>> } }>;
+    acquisition_used?: string; fallback_reason?: string | null; target?: string | null; available_targets?: string[]; n_candidates?: number; adjustable?: string[]; note?: string; error?: string; code?: string; constraint_blocked?: boolean; constraint_reason?: string;
   }> {
     return this.callMLService('/suggest_sampling', payload);
   }

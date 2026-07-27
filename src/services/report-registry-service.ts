@@ -1,5 +1,6 @@
 import { getDatabase } from '../main/database';
 import { stableContentSha256 } from './workflow-service';
+import crypto from 'crypto';
 
 export type ReportFormat = 'pdf' | 'doc';
 
@@ -49,6 +50,22 @@ export class ReportRegistryService {
     const db = getDatabase();
     if (entityType && entityId != null) return db.prepare('SELECT * FROM report_registry WHERE entity_type=? AND entity_id=? ORDER BY id DESC').all(entityType, entityId);
     return db.prepare('SELECT * FROM report_registry ORDER BY id DESC LIMIT 200').all();
+  }
+
+  recordArtifact(reportId: number, bytes: Buffer): string {
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const db = getDatabase(); const row = db.prepare('SELECT metadata_json FROM report_registry WHERE id=?').get(reportId) as { metadata_json: string } | undefined;
+    if (!row) throw new Error('报告登记不存在，无法绑定文件工件');
+    let metadata: Record<string, unknown> = {}; try { metadata = JSON.parse(row.metadata_json) as Record<string, unknown>; } catch { /* keep a safe new envelope */ }
+    db.prepare('UPDATE report_registry SET metadata_json=? WHERE id=?').run(JSON.stringify({ ...metadata, artifact_sha256: sha256, artifact_bytes: bytes.length }), reportId);
+    return sha256;
+  }
+
+  verifyArtifact(bytes: Buffer): Record<string, unknown> {
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const rows = getDatabase().prepare('SELECT id, entity_type, entity_id, report_type, content_sha256, generated_at, metadata_json FROM report_registry ORDER BY id DESC').all() as Array<Record<string, unknown>>;
+    const match = rows.find(row => { try { return (JSON.parse(String(row.metadata_json || '{}')) as Record<string, unknown>).artifact_sha256 === sha256; } catch { return false; } });
+    return { sha256, registered: !!match, report: match ? { ...match, metadata_json: undefined } : null };
   }
 }
 

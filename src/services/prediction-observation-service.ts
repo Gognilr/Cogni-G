@@ -13,6 +13,7 @@ export interface PredictionObservation {
   actual_unit: string | null; actual_lineage_id: string | null; error_value: number | null; error_percent: number | null; observed_at: string | null; created_at: string;
 }
 export interface IntervalCoverage { total: number; with_interval: number; covered: number; coverage: number | null; }
+export interface TaskPredictionSummary { observations: number; error_percent: number | null; coverage: number | null; with_interval: number; }
 
 const finiteOrNull = (value: unknown, label: string): number | null => {
   if (value == null) return null;
@@ -81,6 +82,18 @@ export class PredictionObservationService {
       FROM prediction_observations WHERE model_registry_id=? AND (? IS NULL OR target_field_code=?)`).get(modelId, target, target) as { total: number; with_interval: number | null; covered: number | null };
     const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
     return { total: Number(row.total || 0), with_interval: withInterval, covered, coverage: withInterval ? covered / withInterval : null };
+  }
+
+  /** N2 管理摘要的最小只读投影：只返回聚合误差百分比与区间覆盖率，绝不返回预测/实绩原始值。 */
+  summaryForTask(taskIdRaw: unknown): TaskPredictionSummary {
+    const taskId = positiveInt(taskIdRaw, 'task_id'); const db = getDatabase();
+    const row = db.prepare(`SELECT COUNT(*) AS observations,
+      AVG(CASE WHEN error_percent IS NOT NULL THEN ABS(error_percent) END) AS error_percent,
+      SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL THEN 1 ELSE 0 END) AS with_interval,
+      SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL AND actual_value BETWEEN predicted_lower AND predicted_upper THEN 1 ELSE 0 END) AS covered
+      FROM prediction_observations WHERE task_id=?`).get(taskId) as { observations: number; error_percent: number | null; with_interval: number | null; covered: number | null };
+    const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
+    return { observations: Number(row.observations || 0), error_percent: row.error_percent == null ? null : Number(row.error_percent), with_interval: withInterval, coverage: withInterval ? covered / withInterval : null };
   }
 
   get(idRaw: unknown): PredictionObservation | null {

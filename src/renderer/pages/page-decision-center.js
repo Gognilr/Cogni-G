@@ -4,6 +4,46 @@
 
 var _decisionPage = 1;
 var _decisionPageSize = 20;
+var _decisionManagementSummary = false;
+
+// N2：管理层仅消费等级/状态/误差与覆盖率，不在渲染层拼接任何原始工艺值。
+// 现有 RBAC 没有 manager，故由管理员在本页显式切换；数据来自最小聚合 IPC 投影，
+// 不能把前端隐藏当授权边界。
+function _isManagementEvidenceView() {
+  var role = (typeof currentUserInfo !== 'undefined' && currentUserInfo) ? String(currentUserInfo.role || '').toLowerCase() : '';
+  return role === 'admin' && _decisionManagementSummary;
+}
+
+function _n2Tone(value) {
+  var v = String(value || '').toUpperCase();
+  if (['A', 'QUALIFIED', 'IN_DOMAIN', 'CORROBORATED', 'WITHIN', 'ACTUAL_COMPLETE'].indexOf(v) >= 0) return 'success';
+  if (['D', 'BLOCKED', 'OUT_OF_DOMAIN', 'EXCEEDED', 'CONTRADICTED'].indexOf(v) >= 0) return 'danger';
+  if (['B', 'C', 'VALIDATED', 'NEAR_BOUNDARY', 'MAGNITUDE_DOUBT', 'UNVERIFIABLE', 'NO_LIMIT_DEFINED', 'ESTIMATED', 'SCENARIO', 'DECLARED_MISSING'].indexOf(v) >= 0) return 'warning';
+  return 'unknown';
+}
+
+function _buildN2Disclosure(snapshot, rec, taskId) {
+  if (!window.ThreeTierDisclosure || !snapshot) return null;
+  var evidence = snapshot.evidence || {};
+  var dims = evidence.dims || {};
+  var status = String(snapshot.evidence_status || evidence.status || '').toUpperCase();
+  var reasons = Array.isArray(evidence.reasons) ? evidence.reasons : [];
+  var conditions = Array.isArray(evidence.conditions) ? evidence.conditions : [];
+  var conclusion = status ? t('证据门状态：') + status + (reasons[0] && reasons[0].message ? ' — ' + reasons[0].message : '') : t('证据快照尚未生成');
+  var interval = (rec && (rec.suggested_range_min != null || rec.suggested_range_max != null))
+    ? { value: t('建议区间已核验'), tone: _n2Tone(status), detail: t('具体设定值仅向工艺操作角色展示') } : null;
+  return window.ThreeTierDisclosure.buildDisclosureModel({
+    conclusion: conclusion,
+    dataGrade: { value: snapshot.data_grade || dims.dataGrade || t('未知'), tone: _n2Tone(snapshot.data_grade || dims.dataGrade) },
+    modelQualification: { value: snapshot.model_status || dims.modelStatus || t('未知'), tone: _n2Tone(snapshot.model_status || dims.modelStatus) },
+    ood: { value: snapshot.ood_status || dims.ood || t('未知'), tone: _n2Tone(snapshot.ood_status || dims.ood) },
+    rules: { value: snapshot.rule_status || dims.ruleVerdict || t('未知'), tone: _n2Tone(snapshot.rule_status || dims.ruleVerdict) },
+    interval: interval,
+    risk: { value: snapshot.safety_status || dims.safety || t('未知'), tone: _n2Tone(snapshot.safety_status || dims.safety), detail: conditions.join('、') },
+    // L3 继续复用统一证据抽屉；N1 快照的全量 JSON 由管理层摘要下方的合规状态承载，不泄露工艺值。
+    evidence: rec && rec.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + rec.action_target_code, fieldCode: rec.action_target_code } : null,
+  });
+}
 
 // P2-T7: 驳回原因树形结构常量（顶层分类 + 3-4 个子项）
 var REJECTION_REASON_TREE = [
@@ -236,13 +276,28 @@ window.viewDecisionDetail = async function(taskId) {
       // H4：加载经济系数（C 级商业机密，仅本地展示，静默失败）
       (window.api.economics ? window.api.economics.list().catch(function() { return null; }) : Promise.resolve(null)),
       // P3-1：加载分析快照（取两段式诊断结论 diagnosis_json，静默失败）
-      window.api.audit.listDecisionSnapshots(taskId).catch(function() { return null; })
+      window.api.audit.listDecisionSnapshots(taskId).catch(function() { return null; }),
+      // N2：N1 快照是六格的权威事实源，读取失败时显式降级为“未生成”，绝不沿用置信度伪装资格。
+      (window.api.productionEvidence ? window.api.productionEvidence.listByTask(taskId, 10).catch(function() { return null; }) : Promise.resolve(null)),
+      // 管理摘要仅取任务级聚合误差/覆盖率，不请求预测值或实绩原文。
+      (window.api.predictionObservation ? window.api.predictionObservation.summaryForTask(taskId).catch(function() { return null; }) : Promise.resolve(null))
     ]);
     var recs = _fetched[0];
     var taskObj = _fetched[1];
     var mlPredRaw = _fetched[2];
     var _econRaw = _fetched[3];
     var _snapshots = _fetched[4];
+    var _n2PerformanceResp = _fetched[6];
+    var _n2Performance = _n2PerformanceResp && (_n2PerformanceResp.data || _n2PerformanceResp);
+    var _n2Snapshot = null;
+    try {
+      var _n2RowsResp = _fetched[5];
+      var _n2Rows = _n2RowsResp && (_n2RowsResp.data || _n2RowsResp);
+      if (Array.isArray(_n2Rows) && _n2Rows.length > 0 && window.api.productionEvidence) {
+        var _n2Get = await window.api.productionEvidence.get(_n2Rows[0].id);
+        _n2Snapshot = _n2Get && (_n2Get.data || _n2Get);
+      }
+    } catch (_n2EvidenceErr) { _n2Snapshot = null; }
     // 构建 field_code → economics 映射（本地展示用，绝不进任何外发路径）
     var _econMap = {};
     if (_econRaw) {
@@ -733,6 +788,12 @@ window.viewDecisionDetail = async function(taskId) {
         // 规则=物理约束/自检两道检验结果；区间=建议范围；风险=risk_notes 或高优先级提示。
         var _disclosureBlock = '';
         if (window.ThreeTierDisclosure) {
+          // N2：优先消费 N1 已落库的正式证据快照；旧记录无快照时才保留 G5c 的兼容展示，
+          // 并明确显示“未知”，不得用置信度替代模型资格或数据等级。
+          var _n2Model = _buildN2Disclosure(_n2Snapshot, r, taskId);
+          if (_n2Model) {
+            _disclosureBlock = window.ThreeTierDisclosure.render(_n2Model);
+          } else {
           var _ttdOodStatus = (typeof _mlPredData !== 'undefined' && _mlPredData) ? _mlPredData.ood_status : null;
           var _ttdOodMap = {
             in_dist: { value: t('域内'), tone: 'success' },
@@ -765,6 +826,7 @@ window.viewDecisionDetail = async function(taskId) {
             evidence: r.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + r.action_target_code, fieldCode: r.action_target_code } : null,
           });
           _disclosureBlock = window.ThreeTierDisclosure.render(_ttdModel);
+          }
         }
         // G9 知识引用脚注
         var _citationsBlock = '';
@@ -846,6 +908,25 @@ window.viewDecisionDetail = async function(taskId) {
     // ── UI-2：全页沉浸式决策视图（替代 showModal）──
     var el = getPageContentEl();
     if (!el) return;
+    var _managementView = _isManagementEvidenceView();
+    if (_managementView) {
+      var _managementDisclosure = _buildN2Disclosure(_n2Snapshot, null, taskId);
+      var _errorText = _n2Performance && typeof _n2Performance.error_percent === 'number'
+        ? String(Math.round(Math.abs(_n2Performance.error_percent) * 100) / 100) + '%' : t('未知');
+      var _coverageText = _n2Performance && typeof _n2Performance.coverage === 'number'
+        ? String(Math.round(_n2Performance.coverage * 1000) / 10) + '%' : t('未知');
+      // 管理层页刻意覆盖普通建议正文：不渲染目标设定值、当前值、区间、规则入参或操作按钮。
+      // 可见信息限定为等级/状态及模型质量摘要；缺覆盖或误差证据时如实显示未知。
+      body = '<div class="data-panel" style="max-width:760px;margin:0 auto">' +
+        '<div class="data-panel-head"><div class="data-panel-title">' + icon('shield', { size: 15, cls: 'data-panel-title-icon' }) + t('管理层建议证据摘要') + '</div></div>' +
+        '<div class="data-panel-body">' +
+          (_managementDisclosure ? window.ThreeTierDisclosure.render(_managementDisclosure) : '<div style="padding:12px;color:var(--text-muted)">' + escapeHtml(t('证据快照尚未生成')) + '</div>') +
+          '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px">' +
+            '<div class="data-panel"><span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('预测误差')) + '</span><strong class="mono-num" style="display:block;margin-top:3px">' + escapeHtml(_errorText) + '</strong></div>' +
+            '<div class="data-panel"><span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('区间覆盖率')) + '</span><strong class="mono-num" style="display:block;margin-top:3px">' + escapeHtml(_coverageText) + '</strong></div>' +
+          '</div>' +
+        '</div></div>';
+    }
     var taskName = taskObj ? escapeHtml(taskObj.task_name || taskObj.task_code || '') : '';
     var taskStatusTag = taskObj ? '<span class="tag ' + (taskStatusTags[taskObj.task_status] || '') + '" style="flex-shrink:0">' + escapeHtml(t(taskStatusLabels[taskObj.task_status] || taskObj.task_status)) + '</span>' : '';
 
@@ -859,13 +940,17 @@ window.viewDecisionDetail = async function(taskId) {
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));white-space:nowrap;flex-shrink:0">' + t('专家决策') + '</div>' +
           '<div style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">' + taskName + '</div>' +
           taskStatusTag +
+          ((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin')
+            ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.toggleManagementSummary') + ' style="flex-shrink:0">' + (_managementView ? t('返回操作视图') : t('管理摘要')) + '</button>' : '') +
           '<div style="flex-shrink:0;margin-left:auto">' +
             (_decisionDone
               ? '<span style="display:inline-flex;align-items:center;gap:4px;font-size:calc(11px * var(--font-scale));color:var(--success);font-weight:500">' + icon('check', { size: 13, color: 'var(--success)' }) + t('决策已完成') + '</span>'
-              : (pendingCount > 0
+              : (_managementView
+                  ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('管理层视图仅供审阅') + '</span>'
+                  : (pendingCount > 0
                   // 问题#24：必须对每条建议（采纳/部分采纳/驳回）都做出决策后才激活按钮
                   ? '<button class="btn btn-primary btn-sm" disabled style="opacity:.5;cursor:not-allowed" title="' + escapeHtml(t('还有 {n} 条建议未处理，请先逐条采纳或驳回', { n: pendingCount })) + '">' + t('完成决策（还剩 {n} 条）', { n: pendingCount }) + '</button>'
-                  : '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmCompleteDecision', taskId, pendingCount) + '>' + t('完成决策 →') + '</button>')) +
+                  : '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmCompleteDecision', taskId, pendingCount) + '>' + t('完成决策 →') + '</button>'))) +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -2170,6 +2255,7 @@ window['applyPageState_page-decision-center'] = function(s) {
 gwRegisterActions({
   // 决策列表
   'dec.viewDetail': function (taskId) { viewDecisionDetail(taskId); },
+  'dec.toggleManagementSummary': function () { _decisionManagementSummary = !_decisionManagementSummary; if (window._currentDecisionTaskId) viewDecisionDetail(window._currentDecisionTaskId); },
   'dec.pagePrev': function () { _decisionPage--; renderDecisionCenter(); },
   'dec.pageNext': function () { _decisionPage++; renderDecisionCenter(); },
 

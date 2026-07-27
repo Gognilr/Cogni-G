@@ -1,0 +1,88 @@
+{
+  "dataset_id": "defects-showcase",
+  "dataset_sha256": "bcf843fd18a4c0852a1b2c108d963e192edf435c39bdb2c3f96140d22da3e863",
+  "dataset_version": "1.0.0",
+  "epoch": "2025-01-01T00:00:00",
+  "factory_version": "df-1.0.0",
+  "generated_files": [
+    {
+      "bytes": 12966,
+      "rel": "dcs/DCS历史数据.csv",
+      "sha256": "7c219f485e0aa242fff9f1410d4508b2ebd44d1b9aaeebdb4a49095dd71260f2"
+    },
+    {
+      "bytes": 19032,
+      "rel": "handover/01_位号台账.xlsx",
+      "sha256": "abeff9c0fd4d0e500e41a148ff6cde80c891826bb5b397e51d415f08a043c395"
+    },
+    {
+      "bytes": 18478,
+      "rel": "handover/02_原料采购批次台账.xlsx",
+      "sha256": "86fbae454acaa13cd7a962ddde41e91126d6b253363dab9f8391ec362b419966"
+    },
+    {
+      "bytes": 19296,
+      "rel": "handover/03_原料化验记录.xlsx",
+      "sha256": "2e22638242e901981b94e1ebd8347d95efa3028b35cb32f304fb6eaf88d6e98b"
+    },
+    {
+      "bytes": 19016,
+      "rel": "handover/04_掺混记录.xlsx",
+      "sha256": "29a8ee3652f2ff52d24700e7bda15ce652ed19061bb202601baa38f2e3627979"
+    },
+    {
+      "bytes": 18395,
+      "rel": "handover/05_生产周期时间表.xlsx",
+      "sha256": "9d60c2b91f70c5a0eaf41a21089e35212c5f88649ad25a9a3c9b4ad79e3db45a"
+    },
+    {
+      "bytes": 19099,
+      "rel": "handover/06_批号对应表.xlsx",
+      "sha256": "f957a4fa42e96de588ec51df8aaca82abd5550d9e1f3d96f5c08720f8d76fdff"
+    },
+    {
+      "bytes": 22772,
+      "rel": "handover/07_产品化验记录.xlsx",
+      "sha256": "ad06721dc8b7150e544bd32eca847bd8b5e3e6093b012547499ceac6349fbca9"
+    },
+    {
+      "bytes": 21042,
+      "rel": "handover/08_产量与收率记录.xlsx",
+      "sha256": "ee9f27050b4f5897a8f5df3cb8cda512b5b476f8f3f9bb2282722a802b358c4e"
+    },
+    {
+      "bytes": 19109,
+      "rel": "handover/09_能源消耗记录.xlsx",
+      "sha256": "51b1d4f85a039023e13da048ad607ab7f408c7421e41fe636a79797e3b81c176"
+    },
+    {
+      "bytes": 17420,
+      "rel": "handover/10_价格表.xlsx",
+      "sha256": "05fc98e9df466d7aa0e54eff3c265ae93c839ce96448b11ebdd3b6d74667ee1f"
+    },
+    {
+      "bytes": 19296,
+      "rel": "lab/03_原料化验记录.xlsx",
+      "sha256": "2e22638242e901981b94e1ebd8347d95efa3028b35cb32f304fb6eaf88d6e98b"
+    },
+    {
+      "bytes": 22772,
+      "rel": "lab/07_产品化验记录.xlsx",
+      "sha256": "ad06721dc8b7150e544bd32eca847bd8b5e3e6093b012547499ceac6349fbca9"
+    },
+    {
+      "bytes": 17420,
+      "rel": "price/10_价格表.xlsx",
+      "sha256": "05fc98e9df466d7aa0e54eff3c265ae93c839ce96448b11ebdd3b6d74667ee1f"
+    },
+    {
+      "bytes": 11559,
+      "rel": "truth/ledger.json",
+      "sha256": "42a9f500824ad176c0995342fec965fde6b6fea1f0a8c0a610fdf572003ece09"
+    }
+  ],
+  "scenario_sha256": "a06442fa9d65951191f800b7fe861a9ce86d5ca11878a000e1b416e56b60c57a",
+  "seed": 20260724,
+  "span_days": 6,
+  "warnings": []
+}

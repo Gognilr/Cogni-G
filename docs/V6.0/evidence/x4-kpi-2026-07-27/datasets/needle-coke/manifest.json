@@ -1,0 +1,90 @@
+{
+  "dataset_id": "needle-coke",
+  "dataset_sha256": "c7ed0df323990cdfef5bb549327e0caf81f998db7efff4a445332c37f354d118",
+  "dataset_version": "1.0.0",
+  "epoch": "2025-03-01T00:00:00",
+  "factory_version": "df-1.0.0",
+  "generated_files": [
+    {
+      "bytes": 17048,
+      "rel": "dcs/DCS历史数据.csv",
+      "sha256": "354bc0cd0d6dd15d949e59a7264924e064f4247aab29d3f7d9410b0bfed85328"
+    },
+    {
+      "bytes": 18354,
+      "rel": "handover/01_位号台账.xlsx",
+      "sha256": "2bce79f8fa53ef457adc87911e60ddc171c7c6391b6fd7677eff01d8d6a85aa8"
+    },
+    {
+      "bytes": 18829,
+      "rel": "handover/02_原料采购批次台账.xlsx",
+      "sha256": "67edb064b6324cc3120637a8708d0c2be2679afe591249423c77d21f20933e54"
+    },
+    {
+      "bytes": 28276,
+      "rel": "handover/03_原料化验记录.xlsx",
+      "sha256": "5305fb214b4b423185099576404bf3b95e36fb334b52f585f06e1f3a50cada58"
+    },
+    {
+      "bytes": 19596,
+      "rel": "handover/04_掺混记录.xlsx",
+      "sha256": "b7658eddb211f63065c27a54dee8b8bf943085ddd34fbe61b1c1ae3c8ba9cf18"
+    },
+    {
+      "bytes": 19220,
+      "rel": "handover/05_生产周期时间表.xlsx",
+      "sha256": "7fced36515546ec7fe5808c92794b940a7f51f5e7b3b4bdf2c6b6fcc3d4350a7"
+    },
+    {
+      "bytes": 20581,
+      "rel": "handover/06_批号对应表.xlsx",
+      "sha256": "a0386cda601781352b2dbc1664c1489e7bda8ed5472e3f04ac7e24d13ba6047c"
+    },
+    {
+      "bytes": 30882,
+      "rel": "handover/07_产品化验记录.xlsx",
+      "sha256": "dda6dbc01b7dfcad622ec5a7e69969876343199726203dc95f3f71b18bb58cbb"
+    },
+    {
+      "bytes": 26532,
+      "rel": "handover/08_产量与收率记录.xlsx",
+      "sha256": "1ca4797fc4b3242aa3bf2f023bacd74e76176dafdfdf7f06373bb1fa08e698ba"
+    },
+    {
+      "bytes": 20256,
+      "rel": "handover/09_能源消耗记录.xlsx",
+      "sha256": "9c5b798c2388aefe128addd25ed0ad7492c02e4d59199408247a89cf43f1350f"
+    },
+    {
+      "bytes": 17769,
+      "rel": "handover/10_价格表.xlsx",
+      "sha256": "9e253c851238cc7f706236765f27fae83bc2847f87943023f4f77a86cefe3e2d"
+    },
+    {
+      "bytes": 28276,
+      "rel": "lab/03_原料化验记录.xlsx",
+      "sha256": "5305fb214b4b423185099576404bf3b95e36fb334b52f585f06e1f3a50cada58"
+    },
+    {
+      "bytes": 30882,
+      "rel": "lab/07_产品化验记录.xlsx",
+      "sha256": "dda6dbc01b7dfcad622ec5a7e69969876343199726203dc95f3f71b18bb58cbb"
+    },
+    {
+      "bytes": 17769,
+      "rel": "price/10_价格表.xlsx",
+      "sha256": "9e253c851238cc7f706236765f27fae83bc2847f87943023f4f77a86cefe3e2d"
+    },
+    {
+      "bytes": 19511,
+      "rel": "truth/ledger.json",
+      "sha256": "58e3e53aebf46ecc0a7eaccf292c1685a141f3aef109bbf3ec08e8c20a02970c"
+    }
+  ],
+  "scenario_sha256": "d086cec4e52bc242834413058daeddf11bd7f5aae90a58b2fa5e981709ee5974",
+  "seed": 76543210,
+  "span_days": 10,
+  "warnings": [
+    "拓扑存在环或反馈回路，10 个节点未进入严格拓扑序，回退声明序"
+  ]
+}

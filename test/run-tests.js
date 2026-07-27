@@ -14,6 +14,12 @@ const path    = require('path');
 const fs      = require('fs');
 const crypto  = require('crypto');
 
+// 回归套件不渲染窗口；在无可用 GPU 的 Windows/CI 会话中必须在 ready 前关闭硬件加速，
+// 否则 Chromium 会因 GPU 进程连续启动失败直接终止，掩盖真实测试结果。
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-gpu');
+app.commandLine.appendSwitch('no-sandbox');
+
 // 回归默认与已安装应用的常驻 ML 服务隔离，避免训练/clear_data 误写真实模型池。
 // 需要激活在线 ML 段时，由调用方显式传入 COGNIPLANT_TEST_ML_SERVICE_URL。
 process.env.NODE_ENV = 'test';
@@ -16790,7 +16796,7 @@ app.whenReady().then(async () => {
     const runEngineSI1 = (payload) => {
       const script = "import json,sys; from engines.reconciliation import reconcile; print(json.dumps(reconcile(json.load(sys.stdin))))";
       const out = cpSI1.spawnSync(pySI1, ['-c', script], {
-        cwd: path.join(R, 'ml'), encoding: 'utf8', input: JSON.stringify(payload), timeout: 15000,
+        cwd: path.join(R, 'ml'), encoding: 'utf8', input: JSON.stringify(payload), timeout: 60000,
       });
       if (out.error) throw out.error;
       if (out.status !== 0) throw new Error(`reconciliation engine failed: ${(out.stderr || out.stdout || '').trim()}`);

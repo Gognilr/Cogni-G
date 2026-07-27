@@ -22,6 +22,7 @@ import { biasCorrectionService } from '../../services/bias-correction-service';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
 import { buildTrustScoreCalibrationReport } from '../../services/trust-score-calibration-service';
 import { reconciliationService } from '../../services/reconciliation-service';
+import { mechanismCorrelationService } from '../../services/mechanism-correlation-service';
 import { buildMonotonicMap, registerMlTrainingHandlers } from './ml-training';
 
 type ExperimentPlanInput = {
@@ -718,21 +719,34 @@ export function registerMlHandlers(ctx: IpcContext): void {
     return mlBridgeService.driftStatus(context, processCode);
   });
 
-  // P5-4/G4：主动采样建议。许可证 feature active.sampling 门禁；主进程装配 bounds(safe_range)
-  // 与 limits(industrial_limits)，调 ML 端 /suggest_sampling 做 LHS+GP(EI/explore)/区间+OOD 评分。
-  ipcMain.handle('ml:suggestSampling', async (_event, opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string }) => {
+  // P5-4/G4/C2b：主动采样建议。必须明确工艺；步限基准优先使用调用方显式值，
+  // 缺省时只从该工艺最新任务的权威 actual_value 补齐，绝不以训练中位数冒充当前工况。
+  ipcMain.handle('ml:suggestSampling', async (_event, opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string; currentValues?: Record<string, unknown>; processCode?: string }) => {
     try { licenseService.requireFeature('active.sampling'); } catch (e) {
       return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
     }
     try {
       const db = getDatabase();
+      const processCode = typeof opts?.processCode === 'string' && opts.processCode.trim() ? opts.processCode.trim() : '';
+      if (!processCode) return ipcErr('PROCESS_CODE_REQUIRED', '主动采样必须先选择所属工艺，拒绝回退默认模型');
       // bounds：工艺类特征字段的 safe_range（可调参数空间）
       const bounds: Record<string, [number, number]> = {};
       const frows = db.prepare(
-        "SELECT field_code, safe_range_min AS lo, safe_range_max AS hi FROM field_dictionary " +
-        "WHERE field_category = 'process' AND safe_range_min IS NOT NULL AND safe_range_max IS NOT NULL AND safe_range_max > safe_range_min"
-      ).all() as Array<{ field_code: string; lo: number; hi: number }>;
+        "SELECT field_code, safe_range_min AS lo, safe_range_max AS hi, max_step_change, precision_abs FROM field_dictionary " +
+        "WHERE (process_code = ? OR process_code IS NULL) AND field_category = 'process' " +
+        "AND safe_range_min IS NOT NULL AND safe_range_max IS NOT NULL AND safe_range_max > safe_range_min"
+      ).all(processCode) as Array<{ field_code: string; lo: number; hi: number; max_step_change: number | null; precision_abs: number | null }>;
       for (const r of frows) bounds[r.field_code] = [r.lo, r.hi];
+      const maxStepChange: Record<string, number> = {};
+      const uncertainty: Record<string, number> = {};
+      for (const r of frows) {
+        if (r.max_step_change !== null && Number.isFinite(r.max_step_change) && r.max_step_change >= 0) maxStepChange[r.field_code] = r.max_step_change;
+        if (r.precision_abs !== null && Number.isFinite(r.precision_abs) && r.precision_abs >= 0) uncertainty[r.field_code] = r.precision_abs;
+      }
+      const precisionRows = db.prepare(
+        "SELECT field_code, precision_abs FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) AND precision_abs IS NOT NULL"
+      ).all(processCode) as Array<{ field_code: string; precision_abs: number }>;
+      for (const row of precisionRows) if (Number.isFinite(row.precision_abs) && row.precision_abs >= 0) uncertainty[row.field_code] = row.precision_abs;
       // limits：物理极值（启用项；越界候选剔除）
       const limits: Record<string, [number, number]> = {};
       const lrows = db.prepare(
@@ -742,12 +756,44 @@ export function registerMlHandlers(ctx: IpcContext): void {
       if (Object.keys(bounds).length === 0) {
         return ipcErr('NO_ADJUSTABLE_FIELDS', '无可调参数字段：请在字段字典为工艺类字段配置 safe_range（安全操作区间）');
       }
+      // 只允许已启用 hard 关联式进入约束；解析失败也下发“无效约束”标志，ML 端会 fail-closed，
+      // 不能因为一条坏配置而悄悄绕开安全外壳。
+      const mechanismRows = mechanismCorrelationService.list(processCode);
+      const mechanismConstraints = mechanismRows
+        .filter((row) => row.enabled === 1 && row.severity === 'hard')
+        .map((row) => {
+          try {
+            return { id: row.id, name: row.name, expr: mechanismCorrelationService.resolveAst(row), criterion_type: row.criterion_type,
+              deviation_pct: row.deviation_pct, range_lo: row.range_lo, range_hi: row.range_hi };
+          } catch (e) {
+            return { id: row.id, name: row.name, expr: null, criterion_type: row.criterion_type,
+              invalid_reason: (e as Error).message };
+          }
+        });
+      const currentValues: Record<string, number> = {};
+      for (const [key, value] of Object.entries(opts?.currentValues || {})) {
+        const numeric = typeof value === 'number' ? value : parseFloat(String(value));
+        if (Number.isFinite(numeric)) currentValues[key] = numeric;
+      }
+      const latestRows = db.prepare(`SELECT v.field_code, v.actual_value
+        FROM task_process_metric_values v
+        JOIN analysis_tasks t ON t.id = v.task_id
+        WHERE t.process_code = ? AND v.actual_value IS NOT NULL
+        ORDER BY CASE WHEN v.sampled_at IS NULL THEN 1 ELSE 0 END, v.sampled_at DESC, t.updated_at DESC, v.id DESC`
+      ).all(processCode) as Array<{ field_code: string; actual_value: number }>;
+      for (const row of latestRows) {
+        if (currentValues[row.field_code] === undefined && Number.isFinite(row.actual_value)) currentValues[row.field_code] = row.actual_value;
+      }
       const res = await mlBridgeService.suggestSampling({
-        bounds, limits,
+        bounds, limits, max_step_change: maxStepChange, uncertainty, mechanism_constraints: mechanismConstraints, current_values: currentValues,
         acquisition: opts?.acquisition || 'auto',
         top_k: Math.min(Math.max(parseInt(String(opts?.topK ?? 5), 10) || 5, 1), 10),
-        ...(opts?.target ? { target: opts.target } : {}),
+        ...(opts?.target ? { target: opts.target } : {}), process_code: processCode,
       });
+      // 主进程最终放行闸：即便 ML 服务发生契约回退，也绝不将没有通过区间校核的建议交给 UI。
+      if (res.ok && Array.isArray(res.suggestions) && res.suggestions.some((item) => item.interval_validation?.passed !== true)) {
+        return ipcOk({ ...res, suggestions: [], constraint_blocked: true, constraint_reason: 'MECHANISM_INTERVAL_VALIDATION_MISSING' });
+      }
       return ipcOk(res);
     } catch (e) {
       return ipcErr('SUGGEST_SAMPLING_FAILED', (e as Error).message);

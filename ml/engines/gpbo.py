@@ -35,6 +35,164 @@ def _expected_improvement(np, mu, sigma, y_best, sp_stats=None, xi=0.01, sense='
     return ei
 
 
+# C2b：受限 BO 的机理关联式区间校核。这里刻意不复用字符串表达式或 eval：
+# 只消费 TS 端已经校验/解析过的受限 AST，且任一无法证明安全的 hard 约束都会拒绝候选。
+def _interval_ast(node, values):
+    """计算受限 AST 的保守区间；数值为 (lo, hi)，布尔为 True/False/None（未能证明）。"""
+    if not isinstance(node, dict):
+        raise ValueError('关联式 AST 节点无效')
+    typ = node.get('t')
+    if typ == 'const':
+        v = float(node.get('v'))
+        if not math.isfinite(v):
+            raise ValueError('关联式常量非有限数')
+        return (v, v)
+    if typ == 'field':
+        code = str(node.get('code') or '')
+        value = values.get(code)
+        if not (isinstance(value, (list, tuple)) and len(value) == 2):
+            raise ValueError('缺少字段区间: ' + code)
+        lo, hi = float(value[0]), float(value[1])
+        if not (math.isfinite(lo) and math.isfinite(hi) and lo <= hi):
+            raise ValueError('字段区间无效: ' + code)
+        return (lo, hi)
+    if typ == 'not':
+        result = _interval_ast(node.get('x'), values)
+        return None if result is None else not result
+    if typ == 'fn':
+        name = node.get('name'); args = [_interval_ast(x, values) for x in (node.get('args') or [])]
+        if any(not isinstance(x, tuple) for x in args):
+            raise ValueError('数值函数包含未证明的布尔表达式')
+        a = args[0]
+        if name == 'abs':
+            return (0.0, max(abs(a[0]), abs(a[1]))) if a[0] <= 0 <= a[1] else (min(abs(a[0]), abs(a[1])), max(abs(a[0]), abs(a[1])))
+        if name == 'sqrt':
+            if a[0] < 0: raise ValueError('sqrt 区间跨越负数')
+            return (math.sqrt(a[0]), math.sqrt(a[1]))
+        if name == 'exp': return (math.exp(a[0]), math.exp(a[1]))
+        if name == 'ln':
+            if a[0] <= 0: raise ValueError('ln 区间包含非正数')
+            return (math.log(a[0]), math.log(a[1]))
+        if name in ('min', 'max'):
+            b = args[1]
+            return (min(a[0], b[0]), min(a[1], b[1])) if name == 'min' else (max(a[0], b[0]), max(a[1], b[1]))
+        if name == 'pow':
+            b = args[1]
+            if b[0] != b[1]: raise ValueError('pow 指数必须是确定常量')
+            p = b[0]
+            if a[0] < 0 and abs(p - round(p)) > 1e-12: raise ValueError('负数区间不能作非整数幂')
+            points = [a[0] ** p, a[1] ** p]
+            if a[0] <= 0 <= a[1] and p > 0: points.append(0.0)
+            return (min(points), max(points))
+        raise ValueError('不支持的函数: ' + str(name))
+    if typ != 'bin': raise ValueError('未知关联式 AST 节点')
+    op = node.get('op'); l = _interval_ast(node.get('l'), values); r = _interval_ast(node.get('r'), values)
+    if op in ('and', 'or'):
+        if not isinstance(l, (bool, type(None))) or not isinstance(r, (bool, type(None))): raise ValueError('逻辑表达式操作数无效')
+        if op == 'and': return False if l is False or r is False else (True if l is True and r is True else None)
+        return True if l is True or r is True else (False if l is False and r is False else None)
+    if not isinstance(l, tuple) or not isinstance(r, tuple): raise ValueError('算术表达式操作数无效')
+    if op == '+': return (l[0] + r[0], l[1] + r[1])
+    if op == '-': return (l[0] - r[1], l[1] - r[0])
+    if op == '*':
+        xs = (l[0]*r[0], l[0]*r[1], l[1]*r[0], l[1]*r[1]); return (min(xs), max(xs))
+    if op == '/':
+        if r[0] <= 0 <= r[1]: raise ValueError('除数区间跨越零')
+        xs = (l[0]/r[0], l[0]/r[1], l[1]/r[0], l[1]/r[1]); return (min(xs), max(xs))
+    if op == '>': return True if l[0] > r[1] else (False if l[1] <= r[0] else None)
+    if op == '>=': return True if l[0] >= r[1] else (False if l[1] < r[0] else None)
+    if op == '<': return True if l[1] < r[0] else (False if l[0] >= r[1] else None)
+    if op == '<=': return True if l[1] <= r[0] else (False if l[0] > r[1] else None)
+    if op == '==': return True if l == r and l[0] == l[1] else (False if l[1] < r[0] or r[1] < l[0] else None)
+    if op == '!=': return True if l[1] < r[0] or r[1] < l[0] else (False if l == r and l[0] == l[1] else None)
+    raise ValueError('不支持的运算符: ' + str(op))
+
+
+def _mechanism_interval_check(mechanisms, intervals, basis_intervals):
+    """所有 hard 关联式都必须被区间算术证明成立；返回可审计的失败首因。"""
+    evidence = []
+    for rule in mechanisms or []:
+        name = str(rule.get('name') or ('机制关联式#' + str(rule.get('id', '?'))))
+        try:
+            output = _interval_ast(rule.get('expr'), intervals)
+            criterion = rule.get('criterion_type')
+            if criterion == 'boolean': passed = output is True; detail = {'result': output}
+            elif not isinstance(output, tuple): raise ValueError('数值关联式返回了布尔值')
+            elif criterion == 'range':
+                lo, hi = rule.get('range_lo'), rule.get('range_hi')
+                passed = (lo is None or output[0] >= float(lo)) and (hi is None or output[1] <= float(hi))
+                detail = {'interval': [output[0], output[1]], 'range': [lo, hi]}
+            elif criterion == 'ratio':
+                basis = _interval_ast(rule.get('expr'), basis_intervals)
+                if not isinstance(basis, tuple): raise ValueError('机理基准表达式不是数值')
+                blo, bhi = float(basis[0]), float(basis[1])
+                if blo <= 0 <= bhi: raise ValueError('机理基准区间跨越零')
+                values = (output[0]/blo, output[0]/bhi, output[1]/blo, output[1]/bhi)
+                rlo, rhi = min(values), max(values); limit = abs(float(rule.get('deviation_pct') or 0)) / 100.0
+                passed = rlo >= 1.0 - limit and rhi <= 1.0 + limit
+                detail = {'target_interval': [output[0], output[1]], 'basis_interval': [blo, bhi], 'ratio_interval': [rlo, rhi], 'limit_pct': limit * 100.0}
+            else: raise ValueError('未知机制判据')
+            evidence.append({'id': rule.get('id'), 'name': name, 'passed': passed, **detail})
+            if not passed: return False, evidence, 'MECHANISM_INTERVAL_UNPROVEN: ' + name
+        except Exception as exc:
+            evidence.append({'id': rule.get('id'), 'name': name, 'passed': False, 'error': str(exc)})
+            return False, evidence, 'MECHANISM_INTERVAL_UNAVAILABLE: ' + name + ' (' + str(exc) + ')'
+    return True, evidence, None
+
+
+def _constrained_candidate_mask(np, cand, adj, medians, limits, step_limits, current_values, uncertainty, mechanisms):
+    """在采集函数评分前应用硬极值、步限与 hard 机理区间约束。"""
+    keep = np.ones(cand.shape[0], dtype=bool)
+    reasons = {}
+    baseline = dict(medians or {})
+    supplied_current = {
+        k: v for k, v in (current_values or {}).items()
+        if isinstance(v, (int, float)) and math.isfinite(v)
+    }
+    baseline.update(supplied_current)
+    for j, field in enumerate(adj):
+        if field in limits:
+            lo, hi = float(limits[field][0]), float(limits[field][1])
+            bad = (cand[:, j] < lo) | (cand[:, j] > hi)
+            for i in np.where(bad)[0]: reasons[int(i)] = 'HARD_LIMIT_EXCEEDED: ' + field
+            keep &= ~bad
+        if field in step_limits:
+            # max_step_change 的基准必须来自本次明确传入的当前值。训练中位数仅可用于
+            # 填充非可调特征，不能冒充设备当前工况，否则会放行超步长建议。
+            base = supplied_current.get(field); maximum = step_limits[field]
+            if not isinstance(base, (int, float)) or not math.isfinite(base):
+                keep[:] = False
+                return keep, reasons, 'MAX_STEP_BASELINE_UNAVAILABLE: ' + field, []
+            bad = np.abs(cand[:, j] - float(base)) > float(maximum)
+            for i in np.where(bad)[0]: reasons[int(i)] = 'MAX_STEP_EXCEEDED: ' + field
+            keep &= ~bad
+    interval_evidence = []
+    if mechanisms:
+        for i in np.where(keep)[0]:
+            target_intervals = {}; basis_intervals = {}
+            for field, base in baseline.items():
+                if not isinstance(base, (int, float)) or not math.isfinite(base): continue
+                radius = uncertainty.get(field)
+                if not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius < 0:
+                    reasons[int(i)] = 'MECHANISM_INTERVAL_UNAVAILABLE: 缺少精度区间 ' + field
+                    keep[i] = False; break
+                basis_intervals[field] = (float(base) - float(radius), float(base) + float(radius))
+                target_intervals[field] = basis_intervals[field]
+            if not keep[i]: continue
+            for j, field in enumerate(adj):
+                radius = uncertainty.get(field)
+                if not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius < 0:
+                    reasons[int(i)] = 'MECHANISM_INTERVAL_UNAVAILABLE: 缺少精度区间 ' + field
+                    keep[i] = False; break
+                value = float(cand[i, j]); target_intervals[field] = (value - float(radius), value + float(radius))
+            if not keep[i]: continue
+            passed, evidence, reason = _mechanism_interval_check(mechanisms, target_intervals, basis_intervals)
+            interval_evidence.append((int(i), evidence))
+            if not passed:
+                keep[i] = False; reasons[int(i)] = reason
+    return keep, reasons, None, interval_evidence
+
+
 def _suggest_sampling_handler(engine, payload):
     """P5-4/G4：主动采样建议。主进程供 bounds(safe_range) / limits(industrial_limits) /
     可调字段，本端点做 LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤 + Top-K。"""
@@ -47,6 +205,10 @@ def _suggest_sampling_handler(engine, payload):
         return {'ok': False, 'error': '模型未训练，无法生成采样建议'}
     bounds = payload.get('bounds') or {}      # {field:[lo,hi]} 安全操作区间
     limits = payload.get('limits') or {}      # {field:[lo,hi]} 物理极值（越界剔除）
+    step_limits = payload.get('max_step_change') or {}  # {field: max delta}，缺当前值时回退训练中位数
+    current_values = payload.get('current_values') or {} # 可选实时基准，保持旧 API 兼容
+    uncertainty = payload.get('uncertainty') or {}       # {field: precision_abs}，hard 机理约束缺失即 fail-closed
+    mechanisms = payload.get('mechanism_constraints') or []  # TS 端仅下发 enabled=1 且 severity=hard 的已解析 AST
     acquisition = payload.get('acquisition', 'auto')  # ei | explore | auto
     # 独立主动采样入口延续旧版固定最小化语义；DOE 战役显式透传 maximize/minimize。
     sense = 'maximize' if payload.get('sense') == 'maximize' else 'minimize'
@@ -81,15 +243,17 @@ def _suggest_sampling_handler(engine, payload):
     for j, f in enumerate(adj):
         lo, hi = float(bounds[f][0]), float(bounds[f][1])
         cand[:, j] = lo + lhs[:, j] * (hi - lo)
-    # 物理极限过滤
-    keep = np.ones(n_cand, dtype=bool)
-    for j, f in enumerate(adj):
-        if f in limits:
-            lo, hi = float(limits[f][0]), float(limits[f][1])
-            keep &= (cand[:, j] >= lo) & (cand[:, j] <= hi)
+    # C2b：硬极值 / max_step_change / 机理式区间约束在采集函数评分之前过滤，
+    # 违规区域不会参与 EI、探索或回退评分；硬机制无法证明安全时同样 fail-closed。
+    keep, reject_reasons, constraint_error, interval_evidence = _constrained_candidate_mask(
+        np, cand, adj, engine._feature_medians or {}, limits, step_limits, current_values,
+        uncertainty, mechanisms,
+    )
     cand = cand[keep]
     if cand.shape[0] == 0:
-        return {'ok': True, 'suggestions': [], 'note': '所有候选均越物理极限，已全部剔除', 'acquisition_used': 'none'}
+        reason = constraint_error or next(iter(reject_reasons.values()), '所有候选均未通过约束校核')
+        return {'ok': True, 'suggestions': [], 'note': '所有候选均未通过约束校核，已全部剔除',
+                'acquisition_used': 'none', 'constraint_blocked': True, 'constraint_reason': reason}
 
     # 构造完整特征行（非可调列用训练期中位数填充）→ 标准化 + 簇特征
     medians = engine._feature_medians or {}
@@ -198,16 +362,21 @@ def _suggest_sampling_handler(engine, payload):
         pass
 
     order = list(np.argsort(-np.asarray(scores))[:max(1, top_k)])
+    kept_original_indices = list(np.where(keep)[0])
+    evidence_by_original = {idx: evidence for idx, evidence in interval_evidence}
     suggestions = []
     for idx in order:
         combo = {adj[j]: round(float(cand[idx, j]), 4) for j in range(len(adj))}
         suggestions.append({
+            'optimizer_generated': True,
             'combo': combo,
             'score': round(float(scores[idx]), 6),
             'predicted_value': (round(float(pred_vals[idx]), 4) if pred_vals is not None else None),
             'interval_width': (round(float(pred_width[idx]), 4) if pred_width is not None else None),
             'gp_mean': (round(float(gp_mu[idx]), 4) if gp_mu is not None else None),
             'gp_std': (round(float(gp_sigma[idx]), 4) if gp_sigma is not None else None),
+            # 每条建议都有硬机制的区间证据（无 hard 机制时为空数组，仍是显式证据）。
+            'interval_validation': {'passed': True, 'checks': evidence_by_original.get(kept_original_indices[idx], [])},
         })
     return {'ok': True, 'suggestions': suggestions, 'acquisition_used': acq_used,
             'fallback_reason': fallback_reason,

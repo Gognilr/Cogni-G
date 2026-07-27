@@ -1861,6 +1861,7 @@ window.cancelOfflineExport = async function(taskId) {
 
 // ── 分析报告 ────────────────────────────────────────────────────────────────
 var _taskReportExportBusy = false;
+var _taskReportTaskId = null;
 
 window.openTaskReport = async function(taskId) {
   // #12：查看报告即清未读
@@ -1868,6 +1869,7 @@ window.openTaskReport = async function(taskId) {
   // 显示加载提示
   showToast(t('正在生成报告…'), 'info');
   try {
+    _taskReportTaskId = parseInt(String(taskId), 10);
     await ensureFieldMeta();
     var _reportData = await Promise.all([
       window.api.task.getById(taskId),
@@ -1924,6 +1926,19 @@ window.openTaskReport = async function(taskId) {
 window.closeTaskReport = function() {
   var overlay = document.getElementById('taskReportOverlay');
   if (overlay) overlay.remove();
+  _taskReportTaskId = null;
+};
+
+window.verifyExportedReport = async function() {
+  try {
+    var result = await window.api.report.pickAndVerify(typeof currentLang !== 'undefined' ? currentLang : 'zh');
+    if (!result || !result.ok) throw new Error((result && result.errorMsg) || t('报告验证失败：'));
+    var verification = result.data || {};
+    if (verification.canceled) return;
+    showToast(verification.registered
+      ? t('报告文件校验通过：已匹配本机登记的文件 SHA-256。')
+      : t('报告文件未匹配本机登记的文件 SHA-256；不能据此确认其为系统导出件。'), verification.registered ? 'success' : 'warning');
+  } catch (e) { showToast(t('报告验证失败：') + (e.message || ''), 'error'); }
 };
 
 window.printTaskReport = function() {
@@ -1943,7 +1958,7 @@ window.exportReportPdf = async function(taskCode) {
   if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
   if (otherBtn) otherBtn.disabled = true;
   try {
-    var res = await window.api.report.exportPdf(html, taskCode);
+    var res = await window.api.report.exportPdfRegistered(html, taskCode, { entity_type: 'task', entity_id: _taskReportTaskId, report_type: 'formal_task_analysis' });
     if (res && res.ok) {
       showToast(t('PDF 已保存至：') + res.filePath, 'success');
     } else if (res && res.canceled) {
@@ -1971,7 +1986,7 @@ window.exportReportDoc = async function(taskCode) {
   if (btn) { btn.disabled = true; btn.textContent = t('导出中…'); }
   if (otherBtn) otherBtn.disabled = true;
   try {
-    var res = await window.api.report.exportDoc(html, taskCode);
+    var res = await window.api.report.exportDocRegistered(html, taskCode, { entity_type: 'task', entity_id: _taskReportTaskId, report_type: 'formal_task_analysis' });
     if (res && res.ok) {
       showToast(t('Word 文档已保存至：') + res.filePath, 'success');
     } else if (res && res.canceled) {
@@ -2213,6 +2228,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
       '<button ' + gwAction('task.printReport') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('打印') + '</button>' +
       '<button id="reportPdfBtn" ' + gwAction('task.exportReportPdf', task.task_code || '') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-3498db);border-radius:4px;background:var(--color-legacy-3498db);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 PDF') + '</button>' +
       '<button id="reportDocBtn" ' + gwAction('task.exportReportDoc', task.task_code || '') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-27ae60);border-radius:4px;background:var(--color-legacy-27ae60);color:white;cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('导出 Word') + '</button>' +
+      '<button ' + gwAction('task.verifyExportedReport') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">' + t('验证报告') + '</button>' +
       '<button ' + gwAction('task.closeReport') + ' style="padding:5px 12px;border:1px solid var(--color-legacy-ccc);border-radius:4px;background:var(--color-legacy-f8f8f8);cursor:pointer;font-size:calc(12px * var(--font-scale))">✕ ' + t('关闭') + '</button>' +
     '</div>' +
     // 报告正文
@@ -2426,6 +2442,7 @@ gwRegisterActions({
   'task.printReport': function () { printTaskReport(); },
   'task.exportReportPdf': function (taskCode) { exportReportPdf(taskCode); },
   'task.exportReportDoc': function (taskCode) { exportReportDoc(taskCode); },
+  'task.verifyExportedReport': function () { verifyExportedReport(); },
   'task.closeReport': function () { closeTaskReport(); },
 
   // 通用

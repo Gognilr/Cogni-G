@@ -36,7 +36,7 @@ const SnapshotSchema = z.object({
 /**
  * N1：生产证据门联判 IPC。assess 纯判定只读；snapshot 落库须 capability（影响正式建议准入）。
  */
-export function registerProductionEvidenceGateHandlers(_ctx: IpcContext): void {
+export function registerProductionEvidenceGateHandlers(ctx: IpcContext): void {
   ipcMain.handle('productionEvidence:assess', (_e, raw: unknown) => {
     const parsed = parseIpcInput(AssessSchema, raw); if (!parsed.ok) return parsed.result;
     try { return ipcOk(productionEvidenceGateService.assess(parsed.data.dims)); }
@@ -55,14 +55,23 @@ export function registerProductionEvidenceGateHandlers(_ctx: IpcContext): void {
 
   ipcMain.handle('productionEvidence:get', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ id: Id }), raw); if (!parsed.ok) return parsed.result;
-    try { return ipcOk(productionEvidenceGateService.get(parsed.data.id)); }
+    try {
+      ctx.requireAuth();
+      const snapshot = productionEvidenceGateService.get(parsed.data.id);
+      if (snapshot) ctx.assertEntityAccess('task', Number(snapshot.task_id), 'read');
+      return ipcOk(snapshot);
+    }
     catch (e) { return ipcErr('PRODUCTION_EVIDENCE_READ_FAILED', (e as Error).message); }
   });
 
   ipcMain.handle('productionEvidence:listByTask', (_e, raw: unknown) => {
     const parsed = parseIpcInput(z.object({ task_id: z.number().int().positive(), limit: z.number().int().positive().max(500).optional() }), raw);
     if (!parsed.ok) return parsed.result;
-    try { return ipcOk(productionEvidenceGateService.listByTask(parsed.data.task_id, parsed.data.limit)); }
+    try {
+      ctx.requireAuth();
+      ctx.assertEntityAccess('task', parsed.data.task_id, 'read');
+      return ipcOk(productionEvidenceGateService.listByTask(parsed.data.task_id, parsed.data.limit));
+    }
     catch (e) { return ipcErr('PRODUCTION_EVIDENCE_LIST_FAILED', (e as Error).message); }
   });
 }
