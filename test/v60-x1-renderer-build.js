@@ -13,6 +13,7 @@ const legacyPath = path.join(root, 'src/renderer/pages/data-point-badges.js');
 const outputPath = path.join(root, 'src/renderer/assets/v6-renderer.js');
 const configPath = path.join(root, 'vite.renderer.config.ts');
 const packagePath = path.join(root, 'package.json');
+const releaseBuildPath = path.join(root, 'scripts/ml-release-build.js');
 
 function read(file) { return fs.readFileSync(file, 'utf8'); }
 
@@ -24,7 +25,9 @@ const pkg = JSON.parse(read(packagePath));
 assert.strictEqual(typeof pkg.scripts['renderer:build'], 'string', '必须提供 renderer:build');
 assert.strictEqual(typeof pkg.scripts['renderer:check'], 'string', '必须提供 renderer:check');
 assert(pkg.scripts.build.includes('renderer:build'), '常规 build 必须先编译渲染层');
-assert(pkg.scripts.dist.includes('npm run build'), '打包必须消费含渲染产物的 build');
+const distBuildsRenderer = pkg.scripts.dist.includes('npm run build')
+  || (pkg.scripts.dist.includes('ml-release-build.js') && /run\(npm,\s*\['run',\s*'build'\]\)/.test(read(releaseBuildPath)));
+assert(distBuildsRenderer, '打包必须直接或通过受控发布器消费含渲染产物的 build');
 assert(pkg.scripts.dev.includes('npm run build'), 'dev 必须先刷新编译产物，不能加载陈旧 bundle');
 assert(`${pkg.scripts.verify || ''} ${pkg.scripts['verify:body'] || ''}`.includes('renderer:check'), 'verify 必须覆盖渲染构建与专项守卫');
 assert(pkg.devDependencies && pkg.devDependencies.vite, 'Vite 必须是开发依赖，不能进入运行时依赖');

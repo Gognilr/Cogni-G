@@ -1,11 +1,81 @@
 param(
-  [Parameter(Mandatory = $true)]
   [string]$IdentityBase64,
-  [switch]$SingleProcess
+  [switch]$SingleProcess,
+  [switch]$RegistryFromStdin
 )
 
 $ErrorActionPreference = 'Stop'
+if ($RegistryFromStdin) {
+  try {
+    $registered = @(([Console]::In.ReadToEnd() | ConvertFrom-Json))
+    if ($registered.Count -eq 0) { exit 0 }
+  } catch {
+    Write-Error 'VERIFY_PROCESS_REGISTRY_INVALID'
+    exit 2
+  }
+
+  function Test-RegisteredIdentity {
+    param(
+      [object]$Current,
+      [object]$Expected
+    )
+    if ($null -eq $Current) { return $true }
+    $creation = $Current.CreationDate.ToUniversalTime().ToString('o')
+    if ($creation -ne [string]$Expected.creationKey) { return $false }
+    if ([string]$Current.CommandLine -cne [string]$Expected.exactCommandLine) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Expected.exactExecutablePath) -and
+        ([string]$Current.ExecutablePath).ToLowerInvariant() -ne
+          ([string]$Expected.exactExecutablePath).ToLowerInvariant()) { return $false }
+    return $true
+  }
+
+  # Fail closed before changing process state. This guarantees a forged/stale
+  # registry cannot partially kill an unrelated process tree.
+  foreach ($expected in $registered) {
+    $targetId = [int]$expected.pid
+    if ($targetId -le 0 -or [string]::IsNullOrWhiteSpace([string]$expected.creationKey)) {
+      Write-Error 'VERIFY_PROCESS_REGISTRY_INVALID'
+      exit 2
+    }
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $targetId" -ErrorAction SilentlyContinue
+    if (-not (Test-RegisteredIdentity -Current $current -Expected $expected)) {
+      Write-Error "VERIFY_PROCESS_IDENTITY_MISMATCH pid=$targetId"
+      exit 4
+    }
+  }
+
+  $ordered = @($registered | Sort-Object @{ Expression = { [int]$_.depth }; Descending = $true })
+  foreach ($expected in $ordered) {
+    $targetId = [int]$expected.pid
+    # Revalidate immediately before Stop-Process to close the gap between the
+    # all-or-nothing preflight and leaf-first termination.
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $targetId" -ErrorAction SilentlyContinue
+    if ($null -eq $current) { continue }
+    if (-not (Test-RegisteredIdentity -Current $current -Expected $expected)) {
+      Write-Error "VERIFY_PROCESS_IDENTITY_MISMATCH pid=$targetId"
+      exit 4
+    }
+    Stop-Process -Id $targetId -Force -ErrorAction Stop
+    try {
+      Wait-Process -Id $targetId -Timeout 2 -ErrorAction SilentlyContinue
+    } catch {
+      # Identity is checked again below; timeout never authorizes lock cleanup.
+    }
+    $remaining = Get-CimInstance Win32_Process -Filter "ProcessId = $targetId" -ErrorAction SilentlyContinue
+    if ($null -ne $remaining) {
+      if (-not (Test-RegisteredIdentity -Current $remaining -Expected $expected)) {
+        Write-Error "VERIFY_PROCESS_IDENTITY_MISMATCH pid=$targetId"
+        exit 4
+      }
+      Write-Error "VERIFY_PROCESS_STILL_RUNNING pid=$targetId"
+      exit 6
+    }
+  }
+  exit 0
+}
+
 try {
+  if ([string]::IsNullOrWhiteSpace($IdentityBase64)) { throw 'missing identity' }
   $identityJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($IdentityBase64))
   $identity = $identityJson | ConvertFrom-Json
   $rootId = [int]$identity.pid

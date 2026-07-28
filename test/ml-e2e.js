@@ -130,7 +130,10 @@ app.whenReady().then(async () => {
     ({ taskRepository: taskRepo } = require(path.join(R, 'dist/repositories/task-repository')));
     const t = taskRepo.createTask({ task_name:'针状焦e2e测试', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'e2e', target_summary:'真机验证' });
     testTaskId = t.id;
-    info(`已创建测试任务 id=${testTaskId}，用于 saveMLPrediction 外键`);
+    // P1-01 后 predict fail-closed 要求任务先落定真实工艺，避免静默回退默认模型。
+    const { getDatabase } = require(path.join(R, 'dist/main/database'));
+    getDatabase().prepare('UPDATE analysis_tasks SET process_code = ? WHERE id = ?').run('needle_coke', testTaskId);
+    info(`已创建测试任务 id=${testTaskId}，工艺=needle_coke，用于 saveMLPrediction 外键`);
   } catch (e) { info('taskRepo 初始化失败（非致命）: ' + e.message); }
 
   // 0. 健康检查

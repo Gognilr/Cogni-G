@@ -199,7 +199,13 @@ async function main() {
       COGNIPLANT_TEST_USER_DATA_DIR: userDataDir,
     };
     const result = await new Promise((resolve, reject) => {
-      const child = spawn(electron, ['test/ml-e2e.js'], { cwd: repoRoot, env: e2eEnvironment, stdio: 'inherit' });
+      // Windows 远程/无头会话可能无法创建 Chromium GPU 进程；这些参数仅用于
+      // 测试子进程，不改变生产启动路径。
+      const child = spawn(electron, ['--disable-gpu', '--no-sandbox', 'test/ml-e2e.js'], {
+        cwd: repoRoot,
+        env: e2eEnvironment,
+        stdio: 'inherit'
+      });
       child.once('error', reject);
       child.once('exit', code => resolve(code));
     });

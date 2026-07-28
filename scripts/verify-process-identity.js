@@ -198,17 +198,47 @@ function terminateOwnedProcessTree(expected, evidence = process.stderr) {
 
 function terminateRegisteredProcesses(entries, evidence = process.stderr) {
   if (!Array.isArray(entries)) return false;
-  let ok = true;
   const unique = new Map();
   for (const entry of entries) {
     if (!entry || !Number.isInteger(entry.pid) || !entry.creationKey) {
-      ok = false;
-      continue;
+      return false;
     }
     unique.set(`${entry.pid}:${entry.creationKey}`, entry);
   }
   const ordered = [...unique.values()].sort((a, b) =>
     Number(b.depth || 0) - Number(a.depth || 0));
+
+  if (process.platform === 'win32') {
+    const payload = ordered.map(entry => ({
+      pid: entry.pid,
+      depth: Number(entry.depth || 0),
+      creationKey: String(entry.creationKey),
+      exactCommandLine: String(entry.commandLine || ''),
+      exactExecutablePath: String(entry.executablePath || ''),
+    }));
+    const result = spawnSync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      path.join(__dirname, 'kill-process-tree.ps1'),
+      '-RegistryFromStdin',
+    ], {
+      windowsHide: true,
+      encoding: 'utf8',
+      input: JSON.stringify(payload),
+      timeout: 15000,
+    });
+    if (result.status !== 0) {
+      const detail = String(result.stderr || result.stdout || '').trim();
+      evidence.write(`[verify-runner] VERIFY_PROCESS_CLEANUP_REFUSED：registered-processes${detail ? ` ${detail}` : ''}\n`);
+      return false;
+    }
+    return ordered.every(entry => !isPidAlive(entry.pid));
+  }
+
+  let ok = true;
   for (const entry of ordered) {
     const expected = {
       pid: entry.pid,
@@ -223,14 +253,10 @@ function terminateRegisteredProcesses(entries, evidence = process.stderr) {
       ok = false;
       continue;
     }
-    if (process.platform === 'win32') {
-      ok = terminateWindowsProcess(expected, true, evidence) && ok;
-    } else {
-      try {
-        process.kill(expected.pid, 'SIGKILL');
-      } catch {
-        ok = !isPidAlive(expected.pid) && ok;
-      }
+    try {
+      process.kill(expected.pid, 'SIGKILL');
+    } catch {
+      ok = !isPidAlive(expected.pid) && ok;
     }
   }
   return ok && ordered.every(entry => !isPidAlive(entry.pid));

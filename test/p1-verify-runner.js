@@ -103,6 +103,7 @@ async function main() {
   const childPidRecord = path.join(controlDir, 'child-pid.txt');
   const grandchildPidRecord = path.join(controlDir, 'grandchild-pid.txt');
   const lockPath = lockPathFor(repo);
+  let registeredForCleanup = [];
 
   try {
     fs.mkdirSync(path.join(repo, 'src', 'main'), { recursive: true });
@@ -268,6 +269,9 @@ async function main() {
     const childPid = Number(fs.readFileSync(childPidRecord, 'utf8'));
     const grandchildPid = Number(fs.readFileSync(grandchildPidRecord, 'utf8'));
     const forcedMetadata = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    registeredForCleanup = JSON.parse(
+      fs.readFileSync(forcedMetadata.processRegistryPath, 'utf8'),
+    ).processes;
     assert(isPidAlive(bodyPid), '强杀前 verify body 必须存活');
     assert(isPidAlive(childPid), '强杀前 verify body 子进程必须存活');
     assert(isPidAlive(grandchildPid), '强杀前 verify body 孙进程必须存活');
@@ -293,17 +297,36 @@ async function main() {
 
     console.log('P1-02 verify runner：并发拒绝、唯一 temp、故障透传、源码只报不删、强杀回收与未跟踪文件保留全部通过');
   } finally {
+    // On assertion failure, clean only identities captured from this test's
+    // token-bound registry. PID reuse or command-line drift is still fail-closed.
+    if (registeredForCleanup.length > 0) {
+      terminateRegisteredProcesses(registeredForCleanup);
+    }
+    let cleanupLock = null;
     try {
-      const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-      if (lock && lock.pid && isPidAlive(lock.pid)) {
+      cleanupLock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      if (cleanupLock && cleanupLock.pid && isPidAlive(cleanupLock.pid)) {
         if (process.platform === 'win32') {
-          spawnSync('taskkill.exe', ['/PID', String(lock.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+          // This deliberate test-only force-kill triggers the watchdog path.
+          spawnSync('taskkill.exe', ['/PID', String(cleanupLock.pid), '/F'], { windowsHide: true, stdio: 'ignore' });
         } else {
-          process.kill(lock.pid, 'SIGKILL');
+          process.kill(cleanupLock.pid, 'SIGKILL');
         }
       }
     } catch {
       // No active test runner remains.
+    }
+    if (cleanupLock && cleanupLock.tempDir) {
+      try {
+        await waitFor(
+          () => !fs.existsSync(lockPath) && !fs.existsSync(cleanupLock.tempDir),
+          15000,
+          '测试 finally 等待 watchdog 回收超时',
+        );
+      } catch {
+        // The exact registry cleanup above has already run. Directory cleanup
+        // below retries without touching repository files outside this sandbox.
+      }
     }
     try {
       fs.rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

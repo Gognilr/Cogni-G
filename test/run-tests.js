@@ -6295,6 +6295,9 @@ app.whenReady().then(async () => {
       for (let _i = 0; _i < 4; _i++) skip('S116 依赖缺失');
     } else {
       const cm = caps115.capabilityManager;
+      const ipcContext115 = require(path.join(R, 'dist/main/ipc-context'));
+      const previousUser115 = ipcContext115.getCurrentUser();
+      ipcContext115.setCurrentUser({ id: 1, username: 's116_admin', display_name: 'S116 Admin', role: 'admin' });
       await t('S116-1 demo.manage / pack.import 均在 HIGH_RISK_OPS', () => {
         assert(caps115.HIGH_RISK_OPS.has('demo.manage'), 'demo.manage 应为高危 op');
         assert(caps115.HIGH_RISK_OPS.has('pack.import'), 'pack.import 应为高危 op');
@@ -6318,6 +6321,7 @@ app.whenReady().then(async () => {
         assert(cm.isValid(t1, 'pack.import') === false, '旧 token 应已作废');
         cm.consume(t2, 'pack.import');           // 清理
       });
+      ipcContext115.setCurrentUser(previousUser115);
     }
   }
 
@@ -7463,13 +7467,16 @@ app.whenReady().then(async () => {
   section('S117 V5.1 G2 econ:quickSetup 快速账套建立');
   {
     // 用 demo 数据种子提供 econ_items + econ_field_links 测试素材
-    let demoSvc117, econIpc117, capabilityManager117, quickSetupHandler117;
+    let demoSvc117, econIpc117, capabilityManager117, quickSetupHandler117, ipcContext117;
     try { ({ demoDataService: demoSvc117 } = require(path.join(R, 'dist/services/demo-data-service'))); } catch (e) {}
     try { econIpc117 = require(path.join(R, 'dist/main/ipc/econ')); } catch (e) {}
     try { ({ capabilityManager: capabilityManager117 } = require(path.join(R, 'dist/main/ipc-capabilities'))); } catch (e) {}
-    if (!db || !demoSvc117 || !econIpc117) {
+    try { ipcContext117 = require(path.join(R, 'dist/main/ipc-context')); } catch (e) {}
+    if (!db || !demoSvc117 || !econIpc117 || !capabilityManager117 || !ipcContext117) {
       for (let _i = 0; _i < 7; _i++) skip('S117 依赖缺失（db / demo-data-service / econ ipc）');
     } else {
+      const previousUser117 = ipcContext117.getCurrentUser();
+      ipcContext117.setCurrentUser({ id: 1, username: 's117_admin', display_name: 'S117 Admin', role: 'admin' });
       // 安装演示数据以确保 econ_items + econ_field_links 有数据
       demoSvc117.installNeedleCokeDemoData();
 
@@ -7632,6 +7639,7 @@ app.whenReady().then(async () => {
         const price = db.prepare('SELECT unit_price FROM econ_prices WHERE book_id=? AND item_code=?').get(second.book_id, item);
         assertEq(price.unit_price, 22, '重复调用应刷新目标条目价格');
       });
+      ipcContext117.setCurrentUser(previousUser117);
     }
   }
 
@@ -9078,7 +9086,7 @@ app.whenReady().then(async () => {
       assert(updateSrc.includes('staged: true'), '调用方应能识别仅暂存');
       assert(updateSrc.includes('当前版本不具备自动安装能力'), '不得把解压报告为升级完成');
       assert(updateSrc.includes("updateLogStatus(log.id, 'manual_required')"), '回滚应标记人工处理');
-      assertEq(pkg.dependencies['adm-zip'], '^0.5.16', 'zip 解压依赖必须显式声明');
+      assertEq(pkg.dependencies['adm-zip'], '0.6.0', 'zip 解压依赖必须精确锁定已审计版本');
     });
     await t('F5-1 preload 与 IPC 不再保留已知悬空/废弃通道', () => {
       assert(!preloadSrc.includes('cdp:hasExportLog'), 'preload 不得调用无 handler 的 cdp:hasExportLog');
@@ -9110,7 +9118,7 @@ app.whenReady().then(async () => {
     await t('F6-2 发布凭据扫描必须接入 verify', () => {
       assert(secretScanSrc.includes("config.license !== undefined"), '扫描应阻止许可证载荷');
       assert(secretScanSrc.includes("provider.api_key.trim() !== ''"), '扫描应阻止非空 API Key');
-      assert(pkg.scripts.verify.includes('scripts/secret-scan.js'), 'verify 必须执行发布凭据扫描');
+      assert(`${pkg.scripts.verify || ''} ${pkg.scripts['verify:body'] || ''}`.includes('scripts/secret-scan.js'), 'verify 调用链必须执行发布凭据扫描');
     });
   }
 
