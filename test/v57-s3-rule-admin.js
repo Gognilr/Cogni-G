@@ -9,15 +9,21 @@ const path = require('path');
 
 async function expectThrown(fn, messagePattern) {
   let caught = null;
-  try { await fn(); } catch (error) { caught = error; }
-  assert(caught, 'expected authorization error');
-  assert(messagePattern.test(String(caught.message)), `unexpected authorization error: ${caught.message}`);
+  let result = null;
+  try { result = await fn(); } catch (error) { caught = error; }
+  const message = caught && caught.message
+    ? caught.message
+    : result && result.ok === false
+      ? result.errorMsg
+      : '';
+  assert(caught || (result && result.ok === false), 'expected authorization error');
+  assert(messagePattern.test(String(message)), `unexpected authorization error: ${message}`);
 }
 
-async function expectResultCode(fn, code) {
+async function expectResultCode(fn, code, label = '') {
   const result = await fn();
-  assert.strictEqual(result.ok, false);
-  assert.strictEqual(result.errorCode, code);
+  assert.strictEqual(result.ok, false, label);
+  assert.strictEqual(result.errorCode, code, label);
 }
 
 app.whenReady().then(async () => {
@@ -85,8 +91,8 @@ app.whenReady().then(async () => {
     const constraintInput = code => ({
       rule_code: code,
       rule_name: code,
-      rule_type: 'range_check',
-      target_scope_type: 'field',
+      rule_type: 'safety_boundary',
+      target_scope_type: 'metric',
       target_scope_code: 'TEMP_S3',
       trigger_expression: 'value > 100',
       lower_bound: null,
@@ -183,7 +189,8 @@ app.whenReady().then(async () => {
       const beforeUnauth = { ...counters };
       await expectThrown(() => invoke(operation.channel, ...operation.args(unauthToken)), /未认证|登录/);
       assert.deepStrictEqual(counters, beforeUnauth);
-      assert.strictEqual(capabilityManager.isValid(unauthToken, operation.op), true, 'unauthenticated rejection must not consume token');
+      assert.strictEqual(capabilityManager.isValid(unauthToken, operation.op), false,
+        '未登录状态不得把显式 userId 签发的 token 视为当前会话可用');
 
       context.setCurrentUser(actor(operatorId, 's3-rule-op', 'S3 Rule Operator', 'operator'));
       const operatorToken = capabilityManager.issue(operation.op, operatorId);
@@ -198,7 +205,11 @@ app.whenReady().then(async () => {
     for (const operation of operations) {
       capabilityManager.clearAll();
       const beforeNoToken = { ...counters };
-      await expectResultCode(() => invoke(operation.channel, ...operation.args(undefined)), 'CAPABILITY_REQUIRED');
+      await expectResultCode(
+        () => invoke(operation.channel, ...operation.args(undefined)),
+        'CAPABILITY_REQUIRED',
+        operation.channel,
+      );
       assert.deepStrictEqual(counters, beforeNoToken);
     }
 

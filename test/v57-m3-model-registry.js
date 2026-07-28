@@ -20,6 +20,7 @@ app.whenReady().then(() => {
     const db = database.getDatabase();
     const registry = require(dist('services', 'model-registry-service')).modelRegistryService;
     const capabilities = require(dist('main', 'ipc-capabilities'));
+    const ipcContext = require(dist('main', 'ipc-context'));
     assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_model_registry'").get(), 'v34 must create model registry');
     // V6.0 Q1：注册证据来源已从 experiment_training_jobs 解耦到通用 model_training_runs。
     assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_training_runs'").get(), 'v42 must create training-run evidence table');
@@ -28,6 +29,7 @@ app.whenReady().then(() => {
     assert(capabilities.HIGH_RISK_OPS.has('model.registry.activate'));
     const adminId = Number(db.prepare("INSERT INTO users (username, display_name, password_hash, role) VALUES ('m3-admin', 'M3 Admin', 'x', 'admin')").run().lastInsertRowid);
     const actor = { userId: adminId, name: 'M3 Admin' };
+    ipcContext.setCurrentUser({ id: adminId, username: 'm3-admin', display_name: 'M3 Admin', role: 'admin' });
 
     // V6.0 Q1：直接构造通用训练证据（model_training_runs）+ 训练候选，注册以证据 id 为入参。
     const addReceiptRun = (suffix, versionId) => {

@@ -218,6 +218,8 @@ export function registerRuleHandlers(ctx: IpcContext): void {
 
   // P0-A：解析 → 全量校验 → 服务端预览快照。此阶段只读，但仍限管理员。
   ipcMain.handle('rule:previewConstraintRulesImport', async () => {
+    const parsedInput = parseIpcInput(z.undefined(), undefined);
+    if (!parsedInput.ok) return parsedInput.result;
     const adminErr = requireAdminOrErr();
     if (adminErr) return adminErr;
     const win = BrowserWindow.getFocusedWindow();
