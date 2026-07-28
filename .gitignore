@@ -16,8 +16,10 @@ ml/venv/
 
 # ===== 构建产物 =====
 dist/
+dist-build/
 out/
 release/
+*.asar
 *.tsbuildinfo
 
 # ===== Python =====

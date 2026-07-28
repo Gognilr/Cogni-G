@@ -1,0 +1,7 @@
+{
+  "minimumScale": 100000,
+  "minimumQueryCount": 10,
+  "maximumMedianMs": 250,
+  "maximumSampleMs": 750,
+  "maximumScanMedianMs": 50
+}

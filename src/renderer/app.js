@@ -1242,11 +1242,25 @@ async function runStartupAnimation() {
 }
 
 function initNavigation() {
+  var navMenu = document.querySelector('.nav-menu');
+  if (navMenu) {
+    navMenu.setAttribute('role', 'navigation');
+    navMenu.setAttribute('aria-label', t('主要功能'));
+  }
   var navItems = document.querySelectorAll('.nav-item');
   navItems.forEach(function(item) {
-    item.addEventListener('click', function() {
+    item.setAttribute('role', 'link');
+    if (!item.hasAttribute('tabindex')) item.setAttribute('tabindex', '0');
+    function activateNavigationItem() {
+      if (item.hidden || item.getAttribute('aria-hidden') === 'true') return;
       var page = this.getAttribute('data-page');
       if (page) switchPage(page);
+    }
+    item.addEventListener('click', activateNavigationItem);
+    item.addEventListener('keydown', function(event) {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      activateNavigationItem.call(this);
     });
   });
 }
@@ -1269,6 +1283,12 @@ function isOperatorRole() { return !!currentUserInfo && currentUserInfo.role !==
 function isPageAllowedForCurrentRole(pageId) {
   return !isOperatorRole() || OPERATOR_VISIBLE_PAGES.indexOf(pageId) !== -1;
 }
+function setNavItemVisibility(item, visible) {
+  item.hidden = !visible;
+  item.style.display = visible ? '' : 'none';
+  item.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  item.setAttribute('tabindex', visible ? '0' : '-1');
+}
 // 按当前角色显隐导航项；整组都不可见时连分组标题一并隐藏；操作员隐藏底部「设置」快捷入口。
 function applyRoleVisibility() {
   var operator = isOperatorRole();
@@ -1277,12 +1297,12 @@ function applyRoleVisibility() {
     var roleVisible = !operator || OPERATOR_VISIBLE_PAGES.indexOf(page) !== -1;
     // U28：培训中心是沙箱内工作台，生产模式仅保留系统设置里的进入入口。
     var sandboxVisible = page !== 'page-training-center' || !!window._sandboxActive;
-    item.style.display = (roleVisible && sandboxVisible) ? '' : 'none';
+    setNavItemVisibility(item, roleVisible && sandboxVisible);
   });
   document.querySelectorAll('.nav-section').forEach(function(sec) {
     var items = sec.querySelectorAll('.nav-item');
     if (!items.length) return;
-    var anyVisible = Array.prototype.some.call(items, function(it) { return it.style.display !== 'none'; });
+    var anyVisible = Array.prototype.some.call(items, function(it) { return !it.hidden; });
     sec.style.display = anyVisible ? '' : 'none';
   });
   // 操作员隐藏用户栏的系统设置齿轮（switchPage 的管理员门卫仍是硬闸，此处仅 UX 收敛）
@@ -1315,11 +1335,15 @@ function applyFeatureVisibility() {
   document.querySelectorAll('[data-feature]').forEach(function(el) {
     var key = el.getAttribute('data-feature');
     var licensed = window.featureVisible(key);
-    if (!licensed) { el.style.display = 'none'; return; }
+    if (!licensed) {
+      if (el.classList.contains('nav-item')) setNavItemVisibility(el, false);
+      else el.style.display = 'none';
+      return;
+    }
     // 已授权 → 恢复显示；nav-item 仍受角色可见性约束
     if (el.classList.contains('nav-item')) {
       var page = el.getAttribute('data-page');
-      el.style.display = isPageAllowedForCurrentRole(page) ? '' : 'none';
+      setNavItemVisibility(el, isPageAllowedForCurrentRole(page));
     } else {
       el.style.display = '';
     }
@@ -1328,7 +1352,7 @@ function applyFeatureVisibility() {
   document.querySelectorAll('.nav-section').forEach(function(sec) {
     var items = sec.querySelectorAll('.nav-item');
     if (!items.length) return;
-    var anyVisible = Array.prototype.some.call(items, function(it) { return it.style.display !== 'none'; });
+    var anyVisible = Array.prototype.some.call(items, function(it) { return !it.hidden; });
     sec.style.display = anyVisible ? '' : 'none';
   });
 }
@@ -1488,7 +1512,10 @@ function switchPage(pageId) {
   }
   currentPage = pageId;
   document.querySelectorAll('.nav-item').forEach(function(item) {
-    item.classList.toggle('active', item.getAttribute('data-page') === pageId);
+    var isCurrent = item.getAttribute('data-page') === pageId;
+    item.classList.toggle('active', isCurrent);
+    if (isCurrent) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
   });
   document.querySelectorAll('.page').forEach(function(page) {
     page.classList.toggle('active', page.id === pageId);
@@ -3030,7 +3057,7 @@ window.showChangePasswordModal = function() {
       '</div></div>';
   };
   var body = pwField('cpOldPwd', t('当前密码'), t('输入当前密码')) +
-    pwField('cpNewPwd', t('新密码'), t('输入新密码（至少 8 位）')) +
+    pwField('cpNewPwd', t('新密码'), t('密码至少8位，且必须包含大写字母、小写字母和数字')) +
     pwField('cpConfirmPwd', t('确认新密码'), t('再次输入新密码'));
   showModal(t('修改密码'), body, '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('app.changePassword') + '>' + t('确认修改') + '</button>');
 };
@@ -3041,7 +3068,6 @@ window.changePassword = async function() {
   var confirmPwd = document.getElementById('cpConfirmPwd').value;
   if (!oldPwd || !newPwd) { showToast(t('请填写密码'), 'error'); return; }
   if (newPwd !== confirmPwd) { showToast(t('两次输入的新密码不一致'), 'error'); return; }
-  if (newPwd.length < 8) { showToast(t('新密码至少 8 位'), 'error'); return; }
   try {
     var result = await window.api.auth.changeOwnPassword(oldPwd, newPwd);
     if (result && result.ok) {

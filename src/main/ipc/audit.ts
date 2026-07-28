@@ -9,6 +9,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { auditPdfService } from '../../services/audit-pdf-service';
 import { desensitizationService } from '../../services/desensitization-service';
 import { desensitizationPipeline } from '../../services/desensitization-pipeline';
+import { dbReadWorkerService, resolveWorkerDatabasePath } from '../db-read-worker-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { processRepository } from '../../repositories/process-repository';
 import { promptTemplateRepository } from '../../repositories/prompt-template-repository';
@@ -219,8 +220,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('audit:computeKAnonymity', (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'execute');
-    // computeKAnonymity 复用主连接与当前事务语义，暂不能安全迁入 worker；仅延后执行。
-    return ctx.deferSync(() => desensitizationPipeline.computeKAnonymity(taskId));
+    return dbReadWorkerService.computeKAnonymity(resolveWorkerDatabasePath(getDatabase()), taskId);
   });
 
   // G6: DP 预算查询与管理

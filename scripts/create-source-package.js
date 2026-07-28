@@ -124,6 +124,31 @@ function readTree(root, treeId) {
   return entries.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
 }
 
+const FORBIDDEN_BINARY_EXTENSIONS = new Set(['.asar', '.exe', '.msi', '.msix', '.pkg', '.pyz', '.zip']);
+const FORBIDDEN_BUILD_DIRECTORIES = new Set(['build', 'dist', 'dist-build', 'node_modules', 'out', 'release']);
+
+function forbiddenSourceReason(filePath) {
+  const normalized = filePath.replace(/\\/g, '/');
+  const segments = normalized.split('/');
+  const buildDirectory = segments.slice(0, -1).find(segment => FORBIDDEN_BUILD_DIRECTORIES.has(segment.toLowerCase()));
+  if (buildDirectory) return `构建或依赖目录 ${buildDirectory}`;
+  const extension = path.posix.extname(normalized).toLowerCase();
+  if (FORBIDDEN_BINARY_EXTENSIONS.has(extension)) return `二进制构建产物 ${extension}`;
+  if (/(?:^|\/)[^/]*source\.zip$/i.test(normalized)) return '历史源码 ZIP';
+  return null;
+}
+
+function assertSourceEntriesAllowed(entries) {
+  const forbidden = entries
+    .map(entry => ({ path: entry.path, reason: forbiddenSourceReason(entry.path) }))
+    .filter(entry => entry.reason);
+  if (forbidden.length > 0) {
+    const sample = forbidden.slice(0, 12).map(entry => `${entry.path}（${entry.reason}）`).join('、');
+    const suffix = forbidden.length > 12 ? `，另有 ${forbidden.length - 12} 项` : '';
+    fail(`Git 源码树含禁止交付的构建/依赖产物：${sample}${suffix}`);
+  }
+}
+
 function readIndexBlobs(root, entries) {
   const result = childProcess.spawnSync('git', ['cat-file', '--batch'], {
     cwd: root,
@@ -227,14 +252,21 @@ function createSourcePackage(options = {}) {
   // 首先冻结 index tree；之后所有路径和 blob 都只从这个不可变 tree 读取，
   // 因而并发 git add 无法令 manifest 的 source_tree 与 ZIP 内容漂移。
   const headCommit = String(runGit(['rev-parse', 'HEAD'], { cwd: root })).trim();
+  const headTree = String(runGit(['rev-parse', 'HEAD^{tree}'], { cwd: root })).trim();
   const sourceTree = String(runGit(['write-tree'], { cwd: root })).trim();
   const entries = readTree(root, sourceTree);
   if (entries.length === 0) fail('Git 索引为空，拒绝生成空源码包。');
+  assertSourceEntriesAllowed(entries);
+  if (sourceTree !== headTree) {
+    fail(`Git 索引 tree（${sourceTree}）与 HEAD tree（${headTree}）不一致；正式源码包只允许从已提交的 HEAD 生成`);
+  }
   const files = readIndexBlobs(root, entries);
   const manifest = {
     schema_version: 1,
     archive_format: 'zip-store-utf8',
+    source_ref: 'HEAD',
     source_tree: sourceTree,
+    head_tree: headTree,
     head_commit: headCommit,
     generated_at: ZIP_EPOCH.toISOString(),
     files: files.map(({ content, ...file }) => file)
@@ -264,4 +296,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { createSourcePackage, crc32 };
+module.exports = { assertSourceEntriesAllowed, createSourcePackage, crc32, forbiddenSourceReason };

@@ -4,6 +4,37 @@ const os = require('os');
 const path = require('path');
 const { CdpFileTokenStore, MAX_CDP_FILE_BYTES, assertPublicHttpsDestination, validateCdpFile } = require('../dist/main/security-boundaries.js');
 
+function assertSymlinkRejected(tokens, target, link) {
+  try {
+    fs.symlinkSync(target, link, 'file');
+    assert.throws(() => tokens.issue(link), /符号链接/);
+    return;
+  } catch (error) {
+    if (!error || !['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+  }
+
+  // 普通 Windows 账户可能没有 SeCreateSymbolicLinkPrivilege。此时只替换
+  // lstat 的返回值，仍然执行产品的真实 validateCdpFile/issue 分支，而不是
+  // 把安全负例跳过或降级成静态源码断言。
+  fs.writeFileSync(link, 'CDP1');
+  const originalLstatSync = fs.lstatSync;
+  fs.lstatSync = function patchedLstatSync(candidate, ...args) {
+    const stat = originalLstatSync.call(fs, candidate, ...args);
+    if (path.resolve(String(candidate)) !== path.resolve(link)) return stat;
+    return new Proxy(stat, {
+      get(subject, property, receiver) {
+        if (property === 'isSymbolicLink') return () => true;
+        return Reflect.get(subject, property, receiver);
+      }
+    });
+  };
+  try {
+    assert.throws(() => tokens.issue(link), /符号链接/);
+  } finally {
+    fs.lstatSync = originalLstatSync;
+  }
+}
+
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cdp-gateway-test-'));
   try {
@@ -28,14 +59,18 @@ async function main() {
     const target = path.join(dir, 'target.cdp');
     const link = path.join(dir, 'linked.cdp');
     fs.writeFileSync(target, 'CDP1');
-    fs.symlinkSync(target, link, 'file');
-    assert.throws(() => tokens.issue(link), /符号链接/);
+    assertSymlinkRejected(tokens, target, link);
 
     const originalForLinkSwap = path.join(dir, 'link-swap.cdp');
     fs.writeFileSync(originalForLinkSwap, 'CDP1-stable');
     const linkSwapToken = tokens.issue(originalForLinkSwap);
     fs.unlinkSync(originalForLinkSwap);
-    fs.symlinkSync(target, originalForLinkSwap, 'file');
+    try {
+      fs.symlinkSync(target, originalForLinkSwap, 'file');
+    } catch (error) {
+      if (!error || !['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+      fs.writeFileSync(originalForLinkSwap, 'CDP1-replaced');
+    }
     assert.deepStrictEqual(tokens.consume(linkSwapToken).content, Buffer.from('CDP1-stable'), '签发后替换为符号链接不得改变 token 快照');
 
     const tokenBudget = new CdpFileTokenStore();

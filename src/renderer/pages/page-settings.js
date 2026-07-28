@@ -1291,7 +1291,7 @@ window.settingsCreateUser = function() {
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('用户名 *') + '</label><input class="form-input" id="newUserUsername" placeholder="' + t('如：zhangsan') + '" style="margin-top:3px"></div>' +
       '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('角色') + '</label>' +
         '<select class="form-select" id="newUserRole" style="margin-top:3px"><option value="operator">' + t('操作员') + '</option><option value="admin">' + t('管理员') + '</option></select></div>' +
-      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('初始密码 *（至少8位）') + '</label><div style="position:relative;margin-top:3px"><input class="form-input" type="password" id="newUserPassword" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" ' + gwAction('settings.togglePwdVisibility', 'newUserPassword') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>' +
+      '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('密码至少8位，且必须包含大写字母、小写字母和数字') + '</label><div style="position:relative;margin-top:3px"><input class="form-input" type="password" id="newUserPassword" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" ' + gwAction('settings.togglePwdVisibility', 'newUserPassword') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>' +
     '</div>',
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.doCreateUser') + '>' + t('创建') + '</button>'
@@ -1311,7 +1311,7 @@ window._doCreateUser = async function() {
 
 window.settingsResetPassword = function(id, username) {
   showModal(t('重置密码 — ') + escapeHtml(username),
-    '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('新密码（至少8位）') + '</label><div style="position:relative;margin-top:4px"><input class="form-input" type="password" id="resetPwdInput" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" ' + gwAction('settings.togglePwdVisibility', 'resetPwdInput') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>',
+    '<div><label style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('密码至少8位，且必须包含大写字母、小写字母和数字') + '</label><div style="position:relative;margin-top:4px"><input class="form-input" type="password" id="resetPwdInput" style="padding-right:36px;width:100%;box-sizing:border-box"><span class="auth-toggle-pwd" ' + gwAction('settings.togglePwdVisibility', 'resetPwdInput') + ' title="' + t('显示/隐藏密码') + '">' + icon('eye',{size:14}) + '</span></div></div>',
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.doResetPassword', id) + '>' + t('确认重置') + '</button>'
   );

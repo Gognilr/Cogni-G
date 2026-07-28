@@ -159,7 +159,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   plantCalendar: {
     list:       (processCode?: string)                         => ipcRenderer.invoke('plantCalendar:list', processCode),
-    get:        (id: string)                                   => ipcRenderer.invoke('plantCalendar:get', id),
     upsert:     (id: string | null, input: unknown, token?: string) => ipcRenderer.invoke('plantCalendar:upsert', id, input, token),
     coordinate: (processCode: string, at: string, cycle?: unknown) => ipcRenderer.invoke('plantCalendar:coordinate', processCode, at, cycle),
   },
@@ -451,7 +450,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   reconciliation: {
     listModels: (processCode?: string) => ipcRenderer.invoke('reconciliation:listModels', processCode),
-    getModel: (id: string) => ipcRenderer.invoke('reconciliation:getModel', id),
     saveModel: (id: string | null, input: unknown, token: string) => ipcRenderer.invoke('reconciliation:saveModel', id, input, token),
     run: (input: unknown) => ipcRenderer.invoke('reconciliation:run', input),
     listRuns: (modelId?: string, batchId?: string) => ipcRenderer.invoke('reconciliation:listRuns', modelId, batchId),
@@ -461,7 +459,6 @@ contextBridge.exposeInMainWorld('api', {
   },
   batchLineage: {
     list: (processCode?: string) => ipcRenderer.invoke('batchLineage:list', processCode),
-    card: (batchId: string) => ipcRenderer.invoke('batchLineage:card', batchId),
     confirm: (input: unknown, token: string) => ipcRenderer.invoke('batchLineage:confirm', input, token),
     bindQualityEvents: (batchId: string, eventIds: string[], token: string) => ipcRenderer.invoke('batchLineage:bindQualityEvents', batchId, eventIds, token),
   },
@@ -563,9 +560,6 @@ contextBridge.exposeInMainWorld('api', {
     createBatchRun: (input: unknown, token?: string) => ipcRenderer.invoke('econ:createBatchRun', input, token),
     listBatchRuns:  (taskId: number) => ipcRenderer.invoke('econ:listBatchRuns', taskId),
     getBatchRunTrace: (runId: string) => ipcRenderer.invoke('econ:getBatchRunTrace', runId),
-    registerConversionFormula: (input: unknown, token?: string) => ipcRenderer.invoke('econ:registerConversionFormula', input, token),
-    approveConversionFormula: (input: unknown, token?: string) => ipcRenderer.invoke('econ:approveConversionFormula', input, token),
-    evaluateConversionFormula: (input: unknown) => ipcRenderer.invoke('econ:evaluateConversionFormula', input),
     breakEvenPurchasePrice: (input: unknown) => ipcRenderer.invoke('econ:breakEvenPurchasePrice', input),
     marginalImpact: (recommendationId: number) => ipcRenderer.invoke('econ:marginalImpact', recommendationId),
     marginalImpactDistribution: (recommendationId: number, opts?: { samples?: number; seed?: number }) => ipcRenderer.invoke('econ:marginalImpactDistribution', recommendationId, opts),
@@ -762,7 +756,6 @@ contextBridge.exposeInMainWorld('api', {
     traceBack:             (lineageId: string, maxDepth?: number) => ipcRenderer.invoke('provenance:traceBack', { lineageId, maxDepth }),
     traceForward:          (lineageId: string, maxDepth?: number) => ipcRenderer.invoke('provenance:traceForward', { lineageId, maxDepth }),
     ofEntity:              (entityType: string, entityId: string) => ipcRenderer.invoke('provenance:ofEntity', { entityType, entityId }),
-    get:                   (lineageId: string)               => ipcRenderer.invoke('provenance:get', { lineageId }),
   },
   // O2：演示数据一键载入/清除（demo:* 命名空间，install/clear 需 Capability Token op=demo.manage + admin，status 只读免 token）
   demo: {

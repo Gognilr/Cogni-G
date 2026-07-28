@@ -16,6 +16,7 @@ import { userRepository } from '../../repositories/user-repository';
 import { RateLimiter } from '../utils/rate-limiter';
 import { BoundedKeyedRateLimiter } from '../utils/bounded-keyed-rate-limiter';
 import { getDatabase } from '../database';
+import { validateAccountPassword } from '../utils/account-password-policy';
 
 // Argon2id 参数常量（OWASP 推荐）
 const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 } as const;
@@ -67,6 +68,11 @@ async function hashPassword(password: string): Promise<string> {
   return argon2id({ password, salt, ...ARGON2_PARAMS, outputType: 'encoded' });
 }
 
+function passwordPolicyError(password: unknown) {
+  const validation = validateAccountPassword(password);
+  return validation.valid ? null : ipcErr('WEAK_PASSWORD', validation.message);
+}
+
 // ── 辅助：迁移旧版单密码到 admin 用户 ────────────────────────────────────────
 async function migrateOldPasswordToAdmin(): Promise<void> {
   if (userRepository.countAll() > 0) return; // 已有用户，无需迁移
@@ -107,7 +113,8 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:createInitialAdmin', async (_event, params: { username: string; displayName: string; password: string }) => {
     if (userRepository.countAll() > 0) return ipcErr('ALREADY_EXISTS', '系统已有用户，不能重复初始化');
     if (!params?.username || !params?.displayName || !params?.password) return ipcErr('INVALID_PARAM', '参数不完整');
-    if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码长度至少 8 位');
+    const passwordError = passwordPolicyError(params.password);
+    if (passwordError) return passwordError;
     const hash = await hashPassword(params.password);
     let user: ReturnType<typeof userRepository.create>;
     try {
@@ -202,7 +209,8 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!user) return ipcErr('NOT_FOUND', '用户不存在');
     const ok = await argon2Verify({ password: oldPassword, hash: user.password_hash });
     if (!ok) return ipcErr('UNAUTHORIZED', '旧密码错误');
-    if (newPassword.length < 8) return ipcErr('WEAK_PASSWORD', '新密码至少 8 位');
+    const passwordError = passwordPolicyError(newPassword);
+    if (passwordError) return passwordError;
     const newHash = await hashPassword(newPassword);
     try {
       getDatabase().transaction(() => {
@@ -235,7 +243,8 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:createUser', async (_event, params: { username: string; displayName: string; password: string; role: 'admin' | 'operator' }) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!params?.username || !params?.displayName || !params?.password) return ipcErr('INVALID_PARAM', '参数不完整');
-    if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码至少 8 位');
+    const passwordError = passwordPolicyError(params.password);
+    if (passwordError) return passwordError;
     if (params.role !== 'admin' && params.role !== 'operator') return ipcErr('INVALID_PARAM', '用户角色无效');
     if (userRepository.findByUsername(params.username)) return ipcErr('ALREADY_EXISTS', '用户名已存在');
     const hash = await hashPassword(params.password);
@@ -311,7 +320,8 @@ export function registerAuthHandlers(ctx: IpcContext): void {
   ipcMain.handle('auth:resetPassword', async (_event, id: number, newPassword: string) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!id || !newPassword) return ipcErr('INVALID_PARAM', '参数不完整');
-    if (newPassword.length < 8) return ipcErr('WEAK_PASSWORD', '密码至少 8 位');
+    const passwordError = passwordPolicyError(newPassword);
+    if (passwordError) return passwordError;
     const hash = await hashPassword(newPassword);
     try {
       const ok = getDatabase().transaction(() => {

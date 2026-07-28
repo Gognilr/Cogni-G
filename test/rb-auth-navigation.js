@@ -1,0 +1,145 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { app } = require('electron');
+
+const root = path.join(__dirname, '..');
+const migration = require(path.join(root, 'dist', 'main', 'db-migrations'));
+const databaseModule = require(path.join(root, 'dist', 'main', 'database'));
+const passwordPolicy = require(path.join(root, 'dist', 'main', 'utils', 'account-password-policy'));
+
+function read(...parts) {
+  return fs.readFileSync(path.join(root, ...parts), 'utf8');
+}
+
+function createV57UsersDb(file, role = 'admin') {
+  databaseModule.initDatabase(file);
+  const db = databaseModule.getDatabase();
+  db.exec(migration.V58_REVERSE_SQL);
+  db.pragma('user_version = 57');
+  db.prepare(
+    'INSERT INTO users(username,display_name,password_hash,role,is_active) VALUES(?,?,?,?,?)'
+  ).run('rb-user', 'R-B User', 'hash', role, 1);
+  return db;
+}
+
+function testPasswordPolicy() {
+  const validate = passwordPolicy.validateAccountPassword;
+  for (const weak of [null, '', 'Abc1234', 'abcdefgh', 'ABCDEFGH1', 'Abcdefgh']) {
+    const result = validate(weak);
+    assert.strictEqual(result.valid, false, `应拒绝弱密码 ${String(weak)}`);
+    assert.strictEqual(result.message, passwordPolicy.ACCOUNT_PASSWORD_POLICY_MESSAGE);
+  }
+  for (const strong of ['Abc12345', 'Aa000000', 'Safe-密码9']) {
+    assert.deepStrictEqual(validate(strong), { valid: true });
+  }
+
+  const auth = read('src', 'main', 'ipc', 'auth.ts');
+  assert.strictEqual((auth.match(/passwordPolicyError\(/g) || []).length, 5,
+    '应为一个定义 + 四个账户写入口统一调用 passwordPolicyError');
+  assert(!/params\.password\.length\s*<|newPassword\.length\s*</.test(auth),
+    'auth.ts 不得残留各入口自建长度规则');
+
+  const html = read('src', 'renderer', 'index.html');
+  const app = read('src', 'renderer', 'app.js');
+  const settings = read('src', 'renderer', 'pages', 'page-settings.js');
+  const policyText = '密码至少8位，且必须包含大写字母、小写字母和数字';
+  assert(html.includes(`data-i18n-ph="${policyText}"`));
+  assert(app.includes(`t('${policyText}')`));
+  assert.strictEqual((settings.match(new RegExp(policyText, 'g')) || []).length, 2);
+}
+
+function testRoleMigration(workspace) {
+  const happyFile = path.join(workspace, 'happy.db');
+  const happy = createV57UsersDb(happyFile);
+  migration.finalizeMigrationBaseline(happy);
+  assert.strictEqual(happy.pragma('user_version', { simple: true }), 58);
+  assert.match(
+    happy.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql,
+    /CHECK\s*\(\s*role\s+IN\s*\(\s*'admin'\s*,\s*'operator'\s*\)\s*\)/i
+  );
+  assert.strictEqual(happy.prepare("SELECT username FROM users WHERE id=1").get().username, 'rb-user');
+  assert.throws(
+    () => happy.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('bad','Bad','x','auditor')").run(),
+    /CHECK constraint failed/
+  );
+  assert.throws(() => happy.prepare("UPDATE users SET role='auditor' WHERE id=1").run(), /CHECK constraint failed/);
+
+  happy.exec(migration.V58_REVERSE_SQL);
+  happy.pragma('user_version = 57');
+  assert.doesNotMatch(
+    happy.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql,
+    /CHECK\s*\(\s*role\s+IN/i
+  );
+  assert.strictEqual(happy.prepare("SELECT username FROM users WHERE id=1").get().username, 'rb-user');
+  happy.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('legacy','Legacy','x','auditor')").run();
+  databaseModule.closeDatabase();
+
+  const invalidFile = path.join(workspace, 'invalid.db');
+  const invalid = createV57UsersDb(invalidFile, 'auditor');
+  assert.throws(() => migration.finalizeMigrationBaseline(invalid), /非法存量值/);
+  assert.strictEqual(invalid.pragma('user_version', { simple: true }), 57, '失败时版本不得前进');
+  assert.strictEqual(invalid.prepare("SELECT role FROM users WHERE username='rb-user'").get().role, 'auditor');
+  assert.doesNotMatch(
+    invalid.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql,
+    /CHECK\s*\(\s*role\s+IN/i,
+    '失败包必须完整回滚原 schema'
+  );
+  databaseModule.closeDatabase();
+}
+
+function testNavigationAndViewport() {
+  const html = read('src', 'renderer', 'index.html');
+  const app = read('src', 'renderer', 'app.js');
+  const css = read('src', 'renderer', 'styles.css');
+  const main = read('src', 'main', 'index.ts');
+  const i18n = read('src', 'renderer', 'i18n.js');
+
+  const navItems = html.match(/<div class="nav-item[^>]+>/g) || [];
+  assert(navItems.length >= 15);
+  for (const item of navItems) {
+    assert(/\srole="link"/.test(item), `导航缺 role=link: ${item}`);
+    assert(/\stabindex="0"/.test(item), `导航缺 tabindex=0: ${item}`);
+  }
+  assert(/event\.key !== 'Enter' && event\.key !== ' '/.test(app), '导航必须支持 Enter/Space');
+  assert(/setNavItemVisibility\(item,\s*roleVisible && sandboxVisible\)/.test(app));
+  assert(/setNavItemVisibility\(el,\s*isPageAllowedForCurrentRole\(page\)\)/.test(app));
+  assert(/item\.setAttribute\('tabindex', visible \? '0' : '-1'\)/.test(app));
+  assert(/item\.setAttribute\('aria-current', 'page'\)/.test(app));
+  assert(/\.nav-item:focus-visible/.test(css), '导航应有键盘焦点可视样式');
+  assert(/data-i18n-aria-label/.test(i18n), 'ARIA 标签必须随中英文切换');
+
+  const minWidth = Number(main.match(/minWidth:\s*(\d+)/)[1]);
+  const minHeight = Number(main.match(/minHeight:\s*(\d+)/)[1]);
+  assert(minWidth <= 900 && minHeight <= 500,
+    `1366×768/150% 的约 911×512 DIP 工作区应可容纳窗口下限，实际 ${minWidth}×${minHeight}`);
+}
+
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-gpu');
+app.commandLine.appendSwitch('no-sandbox');
+
+app.whenReady().then(() => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-rb-'));
+  try {
+    testPasswordPolicy();
+    testRoleMigration(workspace);
+    testNavigationAndViewport();
+    console.log('R-B auth, role constraint, navigation and viewport tests passed');
+  } finally {
+    try {
+      fs.rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch (error) {
+      // Windows 上 Electron 退出前偶发仍持有 SQLite 目录句柄；目录只含本专项临时库，
+      // 由系统临时目录回收，不能让清理时序覆盖测试结论。
+      console.warn(`[R-B] 临时目录将在进程退出后由系统回收：${error.message}`);
+    }
+    app.quit();
+  }
+}).catch(error => {
+  console.error(error);
+  app.exit(1);
+});

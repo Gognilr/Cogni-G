@@ -21,6 +21,48 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     owner: 'W5-workflow-concurrency',
     reviewDate: '2026-10-15',
   },
+  {
+    channel: 'plantCalendar:get',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
+  {
+    channel: 'reconciliation:getModel',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
+  {
+    channel: 'batchLineage:card',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
+  {
+    channel: 'econ:registerConversionFormula',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
+  {
+    channel: 'econ:approveConversionFormula',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
+  {
+    channel: 'econ:evaluateConversionFormula',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
+  {
+    channel: 'provenance:get',
+    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
+    owner: 'R-C-preload-governance',
+    reviewDate: '2026-10-28',
+  },
 ]);
 
 const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
@@ -290,6 +332,28 @@ function analyzeProject(options = {}) {
     const relativePath = rel(root, file);
     return parseRendererCalls(readProjectFile(root, relativePath, overrides), relativePath);
   });
+  // 对没有 renderer 静态调用的 preload 面继续做源码调用图分类。测试、文档和
+  // 工具链引用都属于可核验契约；完全没有任何引用的暴露必须删除，不能长期报告后忽略。
+  const referenceGroups = [
+    { classification: 'test_contract', root: path.join(root, 'test') },
+    { classification: 'documented_contract', root: path.join(root, 'docs') },
+    { classification: 'tooling_contract', root: path.join(root, 'scripts') },
+    { classification: 'source_contract', root: path.join(root, 'src') },
+  ];
+  const referenceSources = referenceGroups.flatMap(group =>
+    listFiles(group.root, file => /\.(?:js|ts|md|json|html|css|ya?ml)$/i.test(file))
+      .filter(file => {
+        const relative = rel(root, file);
+        return relative !== 'src/main/preload.ts'
+          && !relative.startsWith('src/main/ipc/')
+          && relative !== 'scripts/ipc-contract-check.js';
+      })
+      .map(file => ({
+        classification: group.classification,
+        file: rel(root, file),
+        source: fs.readFileSync(file, 'utf8'),
+      }))
+  );
 
   const errors = [];
   const warnings = [];
@@ -399,7 +463,24 @@ function analyzeProject(options = {}) {
   }
 
   for (const exposed of preload) {
-    if (!rendererByApi.has(exposed.api)) warnings.push(issue('EXPOSED_API_WITHOUT_RENDERER', `${exposed.api} (${exposed.channel}) has no static window.api consumer`, { api: exposed.api, channel: exposed.channel }));
+    if (rendererByApi.has(exposed.api)) continue;
+    const references = referenceSources
+      .filter(ref => ref.source.includes(exposed.api) || ref.source.includes(exposed.channel))
+      .map(ref => ({ classification: ref.classification, file: ref.file }));
+    if (references.length === 0) {
+      errors.push(issue(
+        'UNCLASSIFIED_PRELOAD_EXPOSURE',
+        `${exposed.api} (${exposed.channel}) has no renderer, test, documentation, tooling, or source consumer`,
+        { api: exposed.api, channel: exposed.channel },
+      ));
+      continue;
+    }
+    const classifications = [...new Set(references.map(ref => ref.classification))];
+    warnings.push(issue(
+      'EXPOSED_API_WITHOUT_RENDERER',
+      `${exposed.api} (${exposed.channel}) retained as ${classifications.join('+')}`,
+      { api: exposed.api, channel: exposed.channel, classifications, references },
+    ));
   }
 
   return {
@@ -412,6 +493,7 @@ function analyzeProject(options = {}) {
       backendOnlyExceptions: backendOnlyAllowlist.length,
       channelAliasExceptions: channelAliasAllowlist.length,
       exposedWithoutRenderer: warnings.length,
+      classifiedPreloadOnly: warnings.length,
       errors: errors.length,
     },
     errors,
@@ -423,7 +505,7 @@ function analyzeProject(options = {}) {
 function printResult(result, options = {}) {
   const summary = result.summary;
   console.log(`[ipc-contract] renderer ${summary.rendererMethods} methods/${summary.rendererCalls} calls; preload ${summary.preloadMethods}; handlers ${summary.handlers}`);
-  console.log(`[ipc-contract] backend-only exceptions ${summary.backendOnlyExceptions}; exposed without renderer ${summary.exposedWithoutRenderer} (report-only)`);
+  console.log(`[ipc-contract] backend-only exceptions ${summary.backendOnlyExceptions}; preload-only classified ${summary.classifiedPreloadOnly}`);
   for (const error of result.errors) console.error(`[ipc-contract][ERROR][${error.code}] ${error.message}`);
   if (options.verbose) {
     for (const warning of result.warnings) console.warn(`[ipc-contract][INFO][${warning.code}] ${warning.message}`);

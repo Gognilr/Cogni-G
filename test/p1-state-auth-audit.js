@@ -500,7 +500,7 @@ app.whenReady().then(async () => {
     const missingId = 987654321;
     const auditCountBeforeMissing = Number(db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n);
     assert.strictEqual((await invoke('auth:updateUser', missingId, { display_name: 'Ghost' })).errorCode, 'NOT_FOUND');
-    assert.strictEqual((await invoke('auth:resetPassword', missingId, 'Ghost-Password!')).errorCode, 'NOT_FOUND');
+    assert.strictEqual((await invoke('auth:resetPassword', missingId, 'Ghost-Password1!')).errorCode, 'NOT_FOUND');
     assert.strictEqual((await invoke('auth:setUserActive', missingId, false)).errorCode, 'NOT_FOUND');
     assert.strictEqual(Number(db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n), auditCountBeforeMissing);
 
@@ -512,10 +512,10 @@ app.whenReady().then(async () => {
       username: 'p1-create-rollback', displayName: 'Rollback', password, role: 'operator',
     });
     const updateAuditFault = await invoke('auth:updateUser', managedId, { display_name: 'Must Roll Back' });
-    const resetAuditFault = await invoke('auth:resetPassword', managedId, 'Must-Rollback-Password!');
+    const resetAuditFault = await invoke('auth:resetPassword', managedId, 'Must-Rollback-Password1!');
     const activeAuditFault = await invoke('auth:setUserActive', managedId, false);
     const ownPasswordAuditFault = await invoke(
-      'auth:changeOwnPassword', changedAdminPassword, 'Must-Rollback-Admin-Password!',
+      'auth:changeOwnPassword', changedAdminPassword, 'Must-Rollback-Admin-Password1!',
     );
     for (const result of [
       createAuditFault, updateAuditFault, resetAuditFault, activeAuditFault, ownPasswordAuditFault,

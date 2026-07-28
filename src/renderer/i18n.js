@@ -40,6 +40,7 @@
    *  - [data-i18n]        → textContent
    *  - [data-i18n-ph]     → placeholder
    *  - [data-i18n-title]  → title
+   *  - [data-i18n-aria-label] → aria-label
    */
   window.applyStaticI18n = function (root) {
     document.documentElement.lang = window.__lang || 'zh';
@@ -57,6 +58,12 @@
         var key = el.getAttribute('data-i18n-title');
         if (key) el.setAttribute('title', window.t(key));
       });
+      scope.querySelectorAll('[data-i18n-aria-label]').forEach(function (el) {
+        var key = el.getAttribute('data-i18n-aria-label');
+        if (key) el.setAttribute('aria-label', window.t(key));
+      });
+      var primaryNav = scope.querySelector('.nav-menu');
+      if (primaryNav) primaryNav.setAttribute('aria-label', window.t('主要功能'));
     } catch (e) { /* ignore */ }
   };
 

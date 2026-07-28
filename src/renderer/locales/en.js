@@ -526,6 +526,8 @@ window.__I18N_EN = {
   '姓名（如：张工）': 'Name (e.g., John)',
   '用户名（如：admin）': 'Username (e.g., admin)',
   '密码（至少8位，含大小写+数字）': 'Password (8+ chars, upper/lower + digits)',
+  '密码至少8位，且必须包含大写字母、小写字母和数字': 'Password must be at least 8 characters and include uppercase and lowercase letters and a digit',
+  '主要功能': 'Primary navigation',
   '确认密码': 'Confirm Password',
   '退出程序': 'Exit',
   '首次使用 · 创建管理员': 'First Run · Create Admin',

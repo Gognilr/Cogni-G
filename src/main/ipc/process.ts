@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { processRepository } from '../../repositories/process-repository';
+import { dbReadWorkerService, resolveWorkerDatabasePath } from '../db-read-worker-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { settingsRepository } from '../../repositories/settings-repository';
 import { getDatabase } from '../../main/database';
@@ -164,8 +165,7 @@ export function registerProcessHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('process:getHistoricalParamStats', (_event, fieldCode: string) => {
     ctx.assertNonEmptyString(fieldCode, 'fieldCode');
-    // better-sqlite3 事务/连接不可跨 worker 传递；此处仅让出一个 tick，仍是同步查询。
-    return ctx.deferSync(() => processRepository.getHistoricalParamStats(fieldCode));
+    return dbReadWorkerService.getHistoricalParamStats(resolveWorkerDatabasePath(getDatabase()), fieldCode);
   });
 
   ipcMain.handle('process:deleteRawMaterialMetricValue', (_event, id: number) => {

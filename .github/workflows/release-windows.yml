@@ -88,30 +88,38 @@ jobs:
         shell: pwsh
         run: npm run verify:release
 
-      - name: Verify Authenticode signatures
+      - name: Build signed CdpGateway installer
+        shell: pwsh
+        run: npm --prefix CdpGateway run build
+
+      - name: Verify Authenticode signatures for client and gateway
         shell: pwsh
         run: |
-          $installers = @(Get-ChildItem release -Recurse -File | Where-Object {
-            $_.Extension -in @(".exe", ".msi") -and $_.FullName -notmatch "\\win-unpacked\\"
-          })
-          if ($installers.Count -eq 0) {
-            Write-Error "No-Go: release 目录没有 Windows 安装产物。"
-            exit 1
-          }
-          foreach ($installer in $installers) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
-            if ($signature.Status -ne "Valid") {
-              Write-Error "No-Go: 签名无效 $($installer.FullName) status=$($signature.Status)"
+          $artifactRoots = @("release", "CdpGateway\dist-build")
+          foreach ($artifactRoot in $artifactRoots) {
+            $installers = @(Get-ChildItem $artifactRoot -Recurse -File | Where-Object {
+              $_.Extension -in @(".exe", ".msi", ".msix") -and $_.FullName -notmatch "\\win-unpacked\\"
+            })
+            if ($installers.Count -eq 0) {
+              Write-Error "No-Go: $artifactRoot 没有 Windows 安装产物。"
               exit 1
+            }
+            foreach ($installer in $installers) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+              if ($signature.Status -ne "Valid") {
+                Write-Error "No-Go: 签名无效 $($installer.FullName) status=$($signature.Status)"
+                exit 1
+              }
             }
           }
 
-      - name: Upload signed release and evidence
+      - name: Upload signed client, gateway and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cognig-windows-${{ github.sha }}
           if-no-files-found: error
           path: |
             release/**
+            CdpGateway/dist-build/**
             ${{ runner.temp }}\cognig-ml-staging\ml-artifact.manifest.json
             ${{ runner.temp }}\cognig-ml-staging\release-evidence/**

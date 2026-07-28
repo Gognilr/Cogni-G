@@ -1,0 +1,9 @@
+{
+  "overallFunctionPercent": 50,
+  "files": {
+    "dist/main/ipc/auth.js": 55,
+    "dist/repositories/user-repository.js": 75,
+    "dist/services/task-state-machine.js": 70,
+    "dist/services/external-model-call-service.js": 30
+  }
+}

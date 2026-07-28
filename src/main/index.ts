@@ -182,8 +182,10 @@ function createWindow(): void {
     width:  ws.width,
     height: ws.height,
     ...(ws.x !== undefined && ws.y !== undefined ? { x: ws.x, y: ws.y } : {}),
-    minWidth: 1200,
-    minHeight: 720,
+    // 1366×768 / 150% 缩放时 workArea 约为 911×512 DIP；固定 1200×720 会令
+    // 窗口超出工作区且无法缩回。下限保留可操作空间，同时允许该标准工控终端完整落窗。
+    minWidth: 800,
+    minHeight: 480,
     title: '工智策 - 化工工艺智能决策客户端',
     icon: path.join(__dirname, '..', '..', 'img', 'gongzhice_windows_icon.ico'),
     autoHideMenuBar: true,
