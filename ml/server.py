@@ -114,6 +114,7 @@ from engines.reconciliation import reconcile
 _DEFAULT_PROCESS = TrainingEngine.DEFAULT_PROCESS_CODE
 _engine_bundles = {}                   # process_code -> {'training','prediction','reverse'}
 _engine_registry_lock = threading.Lock()
+_service_accepting_requests = False    # HTTP 监听建立后才允许启动后台预热
 
 def _bundle_for(process_code: str = None):
     """按工艺返回（惰性创建并缓存）引擎束。process_code 缺省/空 → 默认工艺（needle_coke）。"""
@@ -124,6 +125,10 @@ def _bundle_for(process_code: str = None):
             t = TrainingEngine(pc)
             b = {'training': t, 'prediction': PredictionEngine(t), 'reverse': ReverseInferenceEngine(t)}
             _engine_bundles[pc] = b
+            # 默认引擎在模块导入期创建，此时尚未监听端口；其它工艺在服务运行期
+            # 惰性创建后立即异步预热，避免其首次 train_status 再做重型 import。
+            if _service_accepting_requests:
+                t.prewarm_dependencies_async()
         return b
 
 def _engine_for(process_code: str = None):
@@ -142,6 +147,22 @@ _training_engine = _default_bundle['training']
 _prediction_engine = _default_bundle['prediction']
 _reverse_engine = _default_bundle['reverse']
 _rag_engine = RagEngine()              # Phase 8 Stage 3 · 8.9
+
+
+def _health_payload(training_engine: TrainingEngine) -> dict:
+    """只读服务生命周期快照；不得触发依赖导入或模型加载。"""
+    training_status = training_engine.get_status()
+    return {
+        'status': 'ok',                 # 兼容既有存活探针
+        'version': 'v2.0.0',
+        'service_state': training_status['service_state'],
+        'readiness_code': training_status['readiness_code'],
+        'readiness_message': training_status['readiness_message'],
+        'retryable': training_status['retryable'],
+        'ml_available': training_status['ml_available'],
+        'model_loaded': training_status['model_loaded'],
+        'sample_count': training_status['sample_count'],
+    }
 
 
 def _parse_historian_xlsx(file_path: str, max_rows: int = 0) -> dict:
@@ -376,10 +397,7 @@ class MLHandler(BaseHTTPRequestHandler):
                     except Exception:
                         return False
                 result = {
-                    'status': 'ok',
-                    'version': 'v2.0.0',
-                    'model_loaded': len(_te._models) > 0,
-                    'sample_count': len(_te._data_pool),
+                    **_health_payload(_te),
                     'capabilities': {
                         'coolprop': COOLPROP_AVAILABLE,
                         'paddleocr': _has_mod('paddleocr'),
@@ -620,11 +638,7 @@ class MLHandler(BaseHTTPRequestHandler):
                 return
 
         if self.path == '/health':
-            self._send_json({
-                'status': 'ok',
-                'version': 'v2.0.0',
-                'model_loaded': len(_training_engine._models) > 0,
-            })
+            self._send_json(_health_payload(_training_engine))
         elif self.path == '/train_status':
             self._send_json(_training_engine.get_status())
         elif self.path == '/rag/status':
@@ -651,7 +665,15 @@ class MLHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         path = getattr(self, 'path', '<no-path>')
+        if path in ('/health', '/train_status'):
+            return
         print(f'[ML] {path} {args[0]}')
+
+
+class MLThreadingHTTPServer(ThreadingHTTPServer):
+    # P0-C：默认 TCPServer backlog 仅 5，冷启动时 UI/bridge/发布门并发探测可能在
+    # handler 创建前就被内核拒绝。扩大本机监听队列，实际并发仍由按请求短线程处理。
+    request_queue_size = 64
 
 
 # ─────────────────────────────────────────────
@@ -732,6 +754,7 @@ def _prop_lookup_handler(payload: dict) -> dict:
 
 
 def main():
+    global _service_accepting_requests
     _start_parent_watchdog()  # 父进程被强杀后自毁，防僵尸进程残留
     # ThreadingHTTPServer：每个连接独立线程处理。
     # 旧版用单线程 HTTPServer 存在致命缺陷——任一慢请求（/train、/dag_analysis、
@@ -739,8 +762,12 @@ def main():
     # 导致 /health 健康检查超时 → Electron 误判服务"离线"→ kill + 重启 → 反复重启死循环。
     # 改为多线程后，健康检查与长任务互不阻塞，从根本上消除"假死触发重启"问题。
     # daemon_threads=True：主进程退出时工作线程随之结束，不残留僵尸线程。
-    server = ThreadingHTTPServer(('127.0.0.1', ML_PORT), MLHandler)
+    server = MLThreadingHTTPServer(('127.0.0.1', ML_PORT), MLHandler)
     server.daemon_threads = True
+    # 先 bind/listen，再异步加载 numpy/pandas/xgboost/shap 及持久化模型。
+    # 因此 /health 与 /train_status 能稳定返回 alive/warming，而不会被冷导入堵死。
+    _service_accepting_requests = True
+    _training_engine.prewarm_dependencies_async()
     print(f'[ML Service] 启动成功，端口: {ML_PORT}'
           + (f'（父进程看门狗已启用，PID={ML_PARENT_PID}）' if ML_PARENT_PID > 0 else ''))
     print(f'[ML Service] 端点: POST /predict /reconcile /train /train_from_excel /clear_data /train_status /similar_episodes /similar_batches')

@@ -1,7 +1,6 @@
 # 工智策 · Claude Code 工作交接文档
 
-> **最后瘦身**：2026-07-02（第二轮；历史段落见文末「归档索引」，按需再读，勿默认加载）
-> **当前基线**：git `main`，tsc 零错误，测试 **852/0/17**（2026-07-12 V5.4 全线收官后；跳过均为 ml_server 离线），门禁已配（`npm run verify` + pre-push 钩子）；DB 迁移已用至 **v22**（新迁移从 v23 起）
+> **动态基线**：[docs/CURRENT_BASELINE.md](docs/CURRENT_BASELINE.md)（测试数、迁移 head、ML 端口、Electron 版本只在该文件维护并由 docs-truth 校验）
 > **当前活跃战线**：**V6.0「生产级落地改造」已立项（2026-07-22）**——唯一任务状态源 [docs/V6.0/list.md](docs/V6.0/list.md)（六 Wave + 横切，~110 人天；规格源=同目录四份 V6.0 方案文档 + 跃迁建议书；开工必读 list.md 头部「全局裁定」八条）。**已收官战线**：V5.4（2026-07-12 当日收官，[docs/V5.4/list.md](docs/V5.4/list.md)）。**已收官战线**：V3.0 全量（含「七」「八」）、V4.0 功能 20 项、技术债 W0-W4、V5.0 功能池 9 项、V5.1 产品化、V5.2 架构治理、V5.3 推演闭环 16 项（各 list.md 为准）。新增能力速查（V5.3+V5.4）：表达式规则 2.0（expression_rules + expr-free-text-parser，函数白名单 pow/exp/ln/sqrt/abs/min/max + `^`）、**机理关联式库**（mechanism_correlations，$占位符绑定 + 7 条内置预设 + 推演双上下文校核 + 可行性报告第八章，写走 scaleup.edit）、放大推演闭环（实测回录/命中率/报告导出/**族聚合 family_tag + 驾驶舱族速览卡**）、**语料质量评分**（corpus_quality_weights 可配权重 + SFT/DPO 导出 minScore 过滤 + 飞轮健康四卡）、Sobol 受限敏感度、HAZOP 七引导词、诊断字段对齐（causal_edges.field_code）；design-lint 新增 gw-tag 短类名零容忍 + rgba() 文件基线两条防回潮规则
 
 ---
@@ -16,7 +15,7 @@
 4. 所有数值输入使用 `parseFloat` / `parseInt`，不隐式转换。
 5. 所有用户输入展示到 HTML 前必须经过 `escapeHtml()`。
 6. AntV X6（无 React 依赖）已批准引入；联邦学习/同态加密/完整数字孪生**永久禁止**。
-7. **开始新功能前必做**：读此文件 + 对应任务清单确认状态；完工后在对应 PLAN 追加完成记录（V4.0 功能 → [docs/V4.0/PLAN.md](docs/V4.0/PLAN.md)；技术债 → 治理计划文末；V3.0 遗留 → [docs/V3.0/PLAN.md](docs/V3.0/PLAN.md)）。
+7. **开始新功能前必做**：读此文件 + [当前动态基线](docs/CURRENT_BASELINE.md) + 对应任务清单确认状态；完工后在该战线 PLAN/状态源追加完成记录。
 8. **field_code 全局唯一性**：`cp_graph_node_metrics.field_code` 全系统全局唯一，绑定冲突必须**阻断式报错**（不允许仅警告）。跨工艺同名字段由**命名空间前缀**解决：`graph-repository.ts:upsertField` 在撞码时自动落 `${process_code}__${raw}`（`pc__` 双下划线约定）——库里看到 `fcc__xxx` 是命名空间化字段，**不是规则被破坏**，勿"修复"。
 9. **i18n 即时翻译（2026-06-22 起）**：新增 UI 文案当场做完——`t('中文')` 包裹 + 同步「中文 key → 英文值」入 [en.js](src/renderer/locales/en.js)（中文原文即 key）。三条铁律：①查不到 key 时 en 模式回退中文原文，绝不暴露 key；②`forEach(function(t))`/`var t=` 等 **t 遮蔽作用域**内必须用 `window.t()`；③**禁用 `\n` 作 key**（运行期不匹配→回退中文），多行拆句。
 10. **完工门（2026-07-02 起由门禁强制）**：每次完工前必过 `npm run verify`（= tsc 零错误 + `npm test` 回归全绿 + i18n:check 0 缺失 + design:lint），pre-push 钩子会自动拦截（重克隆后 `npm run hooks:install` 恢复钩子）。新功能专属测试段可延迟，登记到 [docs/V3.0/待测试追踪表.md](docs/V3.0/待测试追踪表.md)；`test:ui` 冒烟可选。
@@ -171,7 +170,7 @@ window.api.econ.* / scaleup.* / training.* / doe.* / hazop.* / moc.* / diag.* / 
 ## 测试与完工
 
 - **命令**：`npm test`（回归套件，~2 分钟）/ `npm run verify`（完工门四连）。
-- **当前基线**：468/0/13（2026-07-02；跳过均为 ml_server 离线，ML 在线段离线自动 skip 不 fail）。
+- **当前基线与最近实测计数**：只读 [docs/CURRENT_BASELINE.md](docs/CURRENT_BASELINE.md)，不得在交接文档复制。
 - **补测流程**：读 [docs/V3.0/待测试追踪表.md](docs/V3.0/待测试追踪表.md) → 在 `test/run-tests.js` 末尾追加 `section('S...')`（V4.0 新段建议拆独立文件 require 进来）→ 完工后从归档表划掉。
 
 ## 开发建议
@@ -191,17 +190,11 @@ window.api.econ.* / scaleup.* / training.* / doe.* / hazop.* / moc.* / diag.* / 
 
 | 文档 | 用途 |
 |------|------|
+| [docs/CURRENT_BASELINE.md](docs/CURRENT_BASELINE.md) | **当前动态事实单一来源**（迁移、端口、Electron、门禁实测） |
 | [docs/V6.0/list.md](docs/V6.0/list.md) | **V6.0 唯一任务状态源**（六 Wave 分解 + 模型分工 + 迁移阶梯 v42-v49 + 全局裁定八条；领项占位于此） |
 | [docs/V6.0/V6.0技术跃迁建议书.md](docs/V6.0/V6.0技术跃迁建议书.md) | V6.0 跃迁项实现思路（§A-G，list.md 中 T 系任务的规格源） |
-| [docs/V4.0/list.md](docs/V4.0/list.md) | V4.0 功能 20 项状态源（已收官，含模型分工标注） |
-| [docs/V4.0/PLAN.md](docs/V4.0/PLAN.md) | V4.0 战略规划（可行性核查 + 四阶段波次 + 完成记录追加处） |
-| [docs/V4.0/PLAN-实现规格.md](docs/V4.0/PLAN-实现规格.md) | **V4.0 施工图**（逐功能 DDL/签名/前端/算法/验收/测试段，拿到即可写代码） |
-| [docs/V4.0/V4.0升级合理性评审与详细实施方案-源码复核版.md](docs/V4.0/V4.0升级合理性评审与详细实施方案-源码复核版.md) | 2026-07-02 源码复核 + **勘误**（与其他文档冲突以其 §三为准）+ 冷启动接手指南 |
-| [docs/V4.0/系统架构书-源码核验版.md](docs/V4.0/系统架构书-源码核验版.md) | **schema/契约权威事实底座**（逐表逐列源码核验） |
-| [docs/V4.0/工程健康度审查与技术债治理计划.md](docs/V4.0/工程健康度审查与技术债治理计划.md) | 技术债状态源（W0–W4 波次 + 模型分工 + 完成记录） |
-| [docs/V3.0/待测试追踪表.md](docs/V3.0/待测试追踪表.md) | 待补测试段登记表（补测/新登记都在此） |
-| [docs/V3.0/list.md](docs/V3.0/list.md) | V3.0 遗留可领项（视觉精装修「七」+ 行业标杆「八」，守"单机·非实时"红线） |
-| [docs/V5.0/list.md](docs/V5.0/list.md) + [docs/V5.0/PLAN-实现规格.md](docs/V5.0/PLAN-实现规格.md) | **V5.0 功能池状态源 + 施工图**（HAZOP/MOC/DOE/谱系/SOP/诊断/合规报告/映射模板/协作包 9 项，2026-07-02 立项，ML 端零改动） |
+| [docs/交付文档/工智策全栈审核报告-源码复核版-2026-07-28.md](docs/交付文档/工智策全栈审核报告-源码复核版-2026-07-28.md) | 当前全栈审核事实与问题证据 |
+| [docs/交付文档/工智策分阶段整改计划-2026-07-28.md](docs/交付文档/工智策分阶段整改计划-2026-07-28.md) | 当前审核整改占位、模型分工、验收与完成状态 |
 
 ### 历史参考（按需读，勿默认加载）
 

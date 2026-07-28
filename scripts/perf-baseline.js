@@ -6,10 +6,16 @@ const { _electron } = require('playwright');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { resolveDiagnosticOutput } = require('./diagnostic-output');
 
 const ROOT = path.resolve(__dirname, '..');
-const OUT_MD = path.join(ROOT, 'docs', 'V5.2', 'perf-baseline.md');
-const OUT_JSON = path.join(ROOT, 'docs', 'V5.2', 'metrics', 'perf-baseline-2026-07-10.json');
+const BASELINE_DIR = path.join(ROOT, 'docs', 'V5.2');
+const OUTPUT = resolveDiagnosticOutput(process.argv.slice(2), {
+  name: 'perf-baseline',
+  baselineDir: BASELINE_DIR,
+});
+const OUT_MD = path.join(OUTPUT.outputDir, 'perf-baseline.md');
+const OUT_JSON = path.join(OUTPUT.outputDir, 'metrics', 'perf-baseline-2026-07-10.json');
 const ADMIN = { displayName: '性能基线管理员', username: 'perfadmin', password: 'Perf@12345' };
 
 function rel(file) {

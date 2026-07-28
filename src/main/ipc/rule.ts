@@ -1,6 +1,7 @@
 ﻿import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Rule');
 import { ipcMain, BrowserWindow, dialog } from 'electron';
+import { z, type ZodType } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { ruleRepository } from '../../repositories/rule-repository';
 import { recommendationRepository } from '../../repositories/recommendation-repository';
@@ -10,71 +11,160 @@ import { expressionRuleService } from '../../services/expression-rule-service';
 import { closedLoopService } from '../../services/closed-loop-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
-import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
+import { IPC_POLICIES } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
-import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
+import { ipcOk, ipcErr, IPC_ERROR_CODES, type IpcResult } from '../ipc-result';
+import { parseIpcInput } from '../ipc-policy';
 import { EntityAccessError } from '../entity-access-guard';
 import { executionFeedbackWorkflowService, FeedbackWorkflowError } from '../../services/execution-feedback-workflow-service';
 import { recommendationDecisionWorkflowService, DecisionWorkflowError } from '../../services/recommendation-decision-workflow-service';
 import { configurationChangeSetService } from '../../services/configuration-change-set-service';
+import {
+  constraintRuleGovernanceService,
+  ConstraintRuleMutationSchema,
+  ConstraintRulePatchSchema,
+  RuleGovernanceError,
+} from '../../services/constraint-rule-governance-service';
+import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
 
 export function registerRuleHandlers(ctx: IpcContext): void {
-  const RULE_EDIT_CAPABILITY = 'rule.expression.edit';
+  const MAX_RULE_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
   const KNOWLEDGE_EDIT_CAPABILITY = 'rule:deleteExpertExperience';
+  const positiveRuleIdSchema = z.object({ ruleId: z.number().int().positive() }).strict();
+  const positiveExperienceIdSchema = z.object({ expId: z.number().int().positive() }).strict();
+  const positiveCaseIdSchema = z.object({ caseId: z.number().int().positive() }).strict();
+  const importPreviewIdSchema = z.object({ previewId: z.string().uuid() }).strict();
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
+  };
+  const requireAdminOrErr = () => {
+    try {
+      ctx.requireAdmin();
+      return null;
+    } catch (error) {
+      return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (error as Error).message);
+    }
+  };
+  const authorizeConstraintMutation = <T>(
+    channel: string,
+    schema: ZodType<T>,
+    input: unknown,
+    capabilityToken: string | undefined,
+    targetId = 0,
+  ): { ok: true; data: T } | { ok: false; result: IpcResult<never> } => {
+    const adminErr = requireAdminOrErr();
+    if (adminErr) return { ok: false, result: adminErr };
+    const parsed = parseIpcInput(schema, input);
+    if (!parsed.ok) return { ok: false, result: parsed.result };
+    const policy = IPC_POLICIES[channel];
+    if (!policy || policy.auth !== 'admin' || !policy.capabilityOp) {
+      return {
+        ok: false,
+        result: ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, `IPC policy 未登记: ${channel}`),
+      };
+    }
+    const capErr = consumeCapabilityOrErr(capabilityToken, policy.capabilityOp, {
+      targetType: 'constraint_rule',
+      targetId,
+      operatorName: actorName(),
+    });
+    if (capErr) return { ok: false, result: capErr };
+    return { ok: true, data: parsed.data };
+  };
+  const governanceFailure = (error: unknown, fallbackCode: string) => {
+    const typed = error as RuleGovernanceError | (Error & { errorCode?: string });
+    return ipcErr(typed.errorCode || fallbackCode, typed.message || '规则治理操作失败');
   };
   ipcMain.handle('rule:listConstraintRules', (_event, params: any) => {
     return ruleRepository.listConstraintRules(params);
   });
 
-  ipcMain.handle('rule:createConstraintRule', (_event, data: any, capabilityToken?: string) => {
-    ctx.requireAdmin();
-    const capErr = consumeCapabilityOrErr(capabilityToken, RULE_EDIT_CAPABILITY, { targetType: 'constraint_rule' });
-    if (capErr) return capErr;
-    return ruleRepository.createConstraintRule(data);
+  ipcMain.handle('rule:createConstraintRule', (_event, data: unknown, capabilityToken?: string) => {
+    const auth = authorizeConstraintMutation(
+      'rule:createConstraintRule', ConstraintRuleMutationSchema, data, capabilityToken,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      return ipcOk(constraintRuleGovernanceService.createConstraintRule(auth.data, ctx.actor()));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_MUTATION_FAILED');
+    }
   });
 
   ipcMain.handle('rule:getConstraintRuleDetail', (_event, ruleId: number) => {
     return ruleRepository.getConstraintRuleDetail(ruleId);
   });
 
-  ipcMain.handle('rule:updateConstraintRule', (_event, ruleId: number, data: any, capabilityToken?: string) => {
-    ctx.requireAdmin();
-    ctx.assertPositiveInt(ruleId, 'ruleId');
-    const capErr = consumeCapabilityOrErr(capabilityToken, RULE_EDIT_CAPABILITY, { targetType: 'constraint_rule', targetId: ruleId });
-    if (capErr) return capErr;
-    return ruleRepository.updateConstraintRule(ruleId, data);
-  });
-
-  // 问题#9：删除约束规则（需 Capability Token 二次确认，与脱敏规则/任务删除一致）
-  ipcMain.handle('rule:deleteConstraintRule', (_event, ruleId: number, capabilityToken?: string) => {
-    const capErr = consumeCapabilityOrErr(capabilityToken, 'rule:deleteConstraintRule', { targetType: 'constraint_rule', targetId: ruleId });
-    if (capErr) return capErr;
-    const ok = ruleRepository.deleteConstraintRule(ruleId);
-    if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的约束规则`);
-    auditRepository.writeAuditLog({ action_code: 'CONSTRAINT_RULE_DELETED', action_target_type: 'constraint_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId }) });
-    return ipcOk({ deleted: true });
-  });
-
-  // P5-3 驳回沉淀：确认激活草稿规则（需 Capability Token）
-  ipcMain.handle('rule:confirmDraftRule', (_event, ruleId: number, capabilityToken?: string) => {
-    try { capabilityManager.consume(capabilityToken || '', 'rule:confirmDraftRule'); } catch (e) {
-      const err = e as CapabilityError | CapabilityExpiredError;
-      return ipcErr(err.errorCode || IPC_ERROR_CODES.CAPABILITY_REQUIRED, err.message);
+  ipcMain.handle('rule:updateConstraintRule', (_event, ruleId: number, data: unknown, capabilityToken?: string) => {
+    const adminErr = requireAdminOrErr();
+    if (adminErr) return adminErr;
+    const structural = parseIpcInput(
+      z.object({ ruleId: z.number().int().positive(), patch: ConstraintRulePatchSchema }).strict(),
+      { ruleId, patch: data },
+    );
+    if (!structural.ok) return structural.result;
+    try {
+      constraintRuleGovernanceService.validateUpdateInput(structural.data.ruleId, structural.data.patch);
+    } catch (error) {
+      return governanceFailure(error, 'RULE_MUTATION_FAILED');
     }
-    const rule = ruleRepository.confirmDraftRule(ruleId);
-    if (!rule) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的草稿规则`);
-    auditRepository.writeAuditLog({ action_code: 'CONSTRAINT_RULE_DRAFT_CONFIRMED', action_target_type: 'constraint_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId, rule_code: rule.rule_code }) });
-    return ipcOk(rule);
+    const auth = authorizeConstraintMutation(
+      'rule:updateConstraintRule',
+      z.object({ ruleId: z.number().int().positive(), patch: ConstraintRulePatchSchema }).strict(),
+      structural.data,
+      capabilityToken,
+      ruleId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      return ipcOk(constraintRuleGovernanceService.updateConstraintRule(
+        auth.data.ruleId,
+        auth.data.patch,
+        ctx.actor(),
+      ));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_MUTATION_FAILED');
+    }
   });
 
-  // P5-3 驳回沉淀：忽略草稿规则（指纹入忽略表，不再重复生成）
-  ipcMain.handle('rule:ignoreDraftRule', (_event, ruleId: number) => {
-    const ok = ruleRepository.ignoreDraftRule(ruleId);
-    if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的草稿规则`);
-    return ipcOk({ ignored: true });
+  // P0-A：全局约束规则 mutation 统一走 admin + Zod + 声明式 capability policy。
+  ipcMain.handle('rule:deleteConstraintRule', (_event, ruleId: number, capabilityToken?: string) => {
+    const auth = authorizeConstraintMutation(
+      'rule:deleteConstraintRule', positiveRuleIdSchema, { ruleId }, capabilityToken, ruleId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      return ipcOk(constraintRuleGovernanceService.deleteConstraintRule(auth.data.ruleId, ctx.actor()));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_MUTATION_FAILED');
+    }
+  });
+
+  // P0-A / P5-3：确认激活草稿规则。
+  ipcMain.handle('rule:confirmDraftRule', (_event, ruleId: number, capabilityToken?: string) => {
+    const auth = authorizeConstraintMutation(
+      'rule:confirmDraftRule', positiveRuleIdSchema, { ruleId }, capabilityToken, ruleId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      return ipcOk(constraintRuleGovernanceService.confirmDraftRule(auth.data.ruleId, ctx.actor()));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_MUTATION_FAILED');
+    }
+  });
+
+  // P0-A / P5-3：忽略草稿规则（指纹入忽略表，不再重复生成）。
+  ipcMain.handle('rule:ignoreDraftRule', (_event, ruleId: number, capabilityToken?: string) => {
+    const auth = authorizeConstraintMutation(
+      'rule:ignoreDraftRule', positiveRuleIdSchema, { ruleId }, capabilityToken, ruleId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      return ipcOk(constraintRuleGovernanceService.ignoreDraftRule(auth.data.ruleId, ctx.actor()));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_MUTATION_FAILED');
+    }
   });
 
   // P5-3 驳回沉淀：统计待确认草稿数量（Tab 徽标用）
@@ -126,59 +216,57 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     }
   });
 
-  // 从 Excel 批量导入约束规则（规则中心"📥 导入"按钮；rule_code 已存在则跳过）
-  ipcMain.handle('rule:importConstraintRules', async () => {
+  // P0-A：解析 → 全量校验 → 服务端预览快照。此阶段只读，但仍限管理员。
+  ipcMain.handle('rule:previewConstraintRulesImport', async () => {
+    const adminErr = requireAdminOrErr();
+    if (adminErr) return adminErr;
     const win = BrowserWindow.getFocusedWindow();
-    if (!win) return { ok: false, error: '无法获取活动窗口' };
+    if (!win) return ipcErr('RULE_IMPORT_WINDOW_UNAVAILABLE', '无法获取活动窗口');
     try {
       const dlg = await dialog.showOpenDialog(win, {
         title: '导入约束规则',
-        filters: [{ name: 'Excel 文件', extensions: ['xlsx', 'xls'] }],
+        filters: [{ name: 'Excel 文件', extensions: ['xlsx'] }],
         properties: ['openFile'],
       });
-      if (dlg.canceled || dlg.filePaths.length === 0) return { ok: false, canceled: true };
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const XLSX = require('xlsx');
-      const wb = XLSX.readFile(dlg.filePaths[0]);
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws) as Array<Record<string, unknown>>;
-      const existing = new Set(ruleRepository.listConstraintRules().map((r: any) => r.rule_code));
-      let imported = 0, skipped = 0;
-      const parseBound = (v: unknown): number | null => {
-        if (v === '' || v === null || v === undefined) return null;
-        const n = parseFloat(String(v));
-        return isNaN(n) ? null : n;
-      };
-      for (const row of rows) {
-        const code = String(row.rule_code ?? '').trim();
-        if (!code || existing.has(code)) { skipped++; continue; }
-        try {
-          ruleRepository.createConstraintRule({
-            rule_code: code,
-            rule_name: String(row.rule_name ?? code),
-            rule_type: String(row.rule_type ?? 'hard_constraint') as any,
-            target_scope_type: String(row.target_scope_type ?? 'field') as any,
-            target_scope_code: String(row.target_scope_code ?? ''),
-            trigger_expression: String(row.trigger_expression ?? ''),
-            lower_bound: parseBound(row.lower_bound),
-            upper_bound: parseBound(row.upper_bound),
-            priority_level: String(row.priority_level ?? 'medium') as any,
-            hit_action: String(row.hit_action ?? 'block') as any,
-            rule_description: row.rule_description ? String(row.rule_description) : null,
-            enabled: String(row.enabled ?? '1') === '1' || String(row.enabled).toLowerCase() === 'true',
-          } as any);
-          existing.add(code);
-          imported++;
-        } catch { skipped++; }
-      }
-      auditRepository.writeAuditLog({
-        action_code: 'CONSTRAINT_RULES_IMPORTED',
-        action_target_type: 'system', action_target_id: 0, operator_name: actorName(),
-        detail_json: JSON.stringify({ imported, skipped, file: dlg.filePaths[0] }),
+      if (dlg.canceled || dlg.filePaths.length === 0) return ipcOk({ canceled: true });
+      const filePath = dlg.filePaths[0];
+      ctx.assertSafeFilePath(filePath);
+      const parsed = await safeXlsxIngestionService.parseFile(filePath, {
+        maxFileBytes: MAX_RULE_IMPORT_FILE_BYTES,
+        maxRows: 1_001,
+        maxColumns: 32,
+        maxCells: 32_032,
+        maxCellChars: 4_096,
+        maxTotalStringChars: 2 * 1024 * 1024,
+        timeoutMs: 8_000,
       });
-      return { ok: true, imported, skipped };
-    } catch (e) {
-      return { ok: false, error: (e as Error).message };
+      const sheet = parsed.sheets[0];
+      if (!sheet) return ipcErr('RULE_IMPORT_INVALID_FILE', '工作簿没有工作表');
+      const rows = xlsxRowsToRecords(sheet.rows);
+      return ipcOk(constraintRuleGovernanceService.previewRows(
+        rows,
+        { name: parsed.fileName, sha256: parsed.sha256 },
+        ctx.actor(),
+      ));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_IMPORT_PREVIEW_FAILED');
+    }
+  });
+
+  // P0-A：一次性确认后单事务提交；业务写与哈希链审计同成同败。
+  ipcMain.handle('rule:importConstraintRules', (
+    _event,
+    previewId: string,
+    capabilityToken?: string,
+  ) => {
+    const auth = authorizeConstraintMutation(
+      'rule:importConstraintRules', importPreviewIdSchema, { previewId }, capabilityToken,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      return ipcOk(constraintRuleGovernanceService.commitPreview(auth.data.previewId, ctx.actor()));
+    } catch (error) {
+      return governanceFailure(error, 'RULE_IMPORT_FAILED');
     }
   });
 
@@ -207,12 +295,29 @@ export function registerRuleHandlers(ctx: IpcContext): void {
 
   // 问题#12：删除专家经验（需 Capability Token 二次确认，与约束规则/脱敏规则删除一致）
   ipcMain.handle('rule:deleteExpertExperience', (_event, expId: number, capabilityToken?: string) => {
-    const capErr = consumeCapabilityOrErr(capabilityToken, 'rule:deleteExpertExperience', { targetType: 'expert_experience', targetId: expId });
-    if (capErr) return capErr;
-    const ok = ruleRepository.deleteExpertExperience(expId);
-    if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${expId} 的专家经验`);
-    auditRepository.writeAuditLog({ action_code: 'EXPERT_EXPERIENCE_DELETED', action_target_type: 'expert_experience', action_target_id: expId, operator_name: actorName(), detail_json: JSON.stringify({ expId }) });
-    return ipcOk({ deleted: true });
+    const auth = authorizeConstraintMutation(
+      'rule:deleteExpertExperience', positiveExperienceIdSchema, { expId }, capabilityToken, expId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      const deleted = getDatabase().transaction(() => {
+        const ok = ruleRepository.deleteExpertExperience(auth.data.expId);
+        if (!ok) return false;
+        auditRepository.writeAuditLog({
+          action_code: 'EXPERT_EXPERIENCE_DELETED',
+          action_target_type: 'expert_experience',
+          action_target_id: auth.data.expId,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ expId: auth.data.expId }),
+        });
+        return true;
+      })();
+      return deleted
+        ? ipcOk({ deleted: true })
+        : ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${auth.data.expId} 的专家经验`);
+    } catch (error) {
+      return ipcErr('RULE_MUTATION_FAILED', `删除专家经验失败，已回滚：${(error as Error).message}`);
+    }
   });
 
   ipcMain.handle('rule:listCaseReviews', (_event, params: any) => {
@@ -237,8 +342,30 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return ruleRepository.getCaseReviewDetail(caseId);
   });
 
-  ipcMain.handle('rule:markCaseAsGoldenTask', (_event, caseId: number) => {
-    return ruleRepository.markCaseAsGoldenTask(caseId);
+  ipcMain.handle('rule:markCaseAsGoldenTask', (_event, caseId: number, capabilityToken?: string) => {
+    const auth = authorizeConstraintMutation(
+      'rule:markCaseAsGoldenTask', positiveCaseIdSchema, { caseId }, capabilityToken, caseId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      const marked = getDatabase().transaction(() => {
+        const result = ruleRepository.markCaseAsGoldenTask(auth.data.caseId);
+        if (!result) return null;
+        auditRepository.writeAuditLog({
+          action_code: 'CASE_REVIEW_MARKED_GOLDEN',
+          action_target_type: 'case_review',
+          action_target_id: auth.data.caseId,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ caseId: auth.data.caseId }),
+        });
+        return result;
+      })();
+      return marked
+        ? ipcOk(marked)
+        : ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${auth.data.caseId} 的案例复盘`);
+    } catch (error) {
+      return ipcErr('RULE_MUTATION_FAILED', `标记黄金案例失败，已回滚：${(error as Error).message}`);
+    }
   });
 
   ipcMain.handle('rule:deleteCaseReview', (_event, caseId: number, capabilityToken?: string) => {
@@ -277,14 +404,35 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('rule:deleteExpressionRule', (_event, ruleId: number, capabilityToken?: string) => {
-    const capErr = consumeCapabilityOrErr(capabilityToken, 'rule:deleteExpressionRule', { targetType: 'expression_rule', targetId: ruleId });
-    if (capErr) return capErr;
-    const beforeRule = getDatabase().prepare(`SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?`).get(ruleId) ?? null;
-    const ok = expressionRuleService.delete(ruleId);
-    if (!ok) return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${ruleId} 的表达式约束规则`);
-    auditRepository.writeAuditLog({ action_code: 'EXPRESSION_RULE_DELETED', action_target_type: 'expression_rule', action_target_id: ruleId, operator_name: actorName(), detail_json: JSON.stringify({ ruleId }) });
-    try { configurationChangeSetService.registerAutoApplied('RULE', String(ruleId), beforeRule, null, actorName()); } catch { /* 登记失败不阻断 */ }
-    return ipcOk({ deleted: true });
+    const auth = authorizeConstraintMutation(
+      'rule:deleteExpressionRule', positiveRuleIdSchema, { ruleId }, capabilityToken, ruleId,
+    );
+    if (!auth.ok) return auth.result;
+    try {
+      const deleted = getDatabase().transaction(() => {
+        const beforeRule = getDatabase().prepare(
+          'SELECT id,name,process_code,expr_json,severity,enabled FROM expression_rules WHERE id=?'
+        ).get(auth.data.ruleId) ?? null;
+        const ok = expressionRuleService.delete(auth.data.ruleId);
+        if (!ok) return false;
+        auditRepository.writeAuditLog({
+          action_code: 'EXPRESSION_RULE_DELETED',
+          action_target_type: 'expression_rule',
+          action_target_id: auth.data.ruleId,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ ruleId: auth.data.ruleId }),
+        });
+        configurationChangeSetService.registerAutoApplied(
+          'RULE', String(auth.data.ruleId), beforeRule, null, actorName(),
+        );
+        return true;
+      })();
+      return deleted
+        ? ipcOk({ deleted: true })
+        : ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 id=${auth.data.ruleId} 的表达式约束规则`);
+    } catch (error) {
+      return ipcErr('RULE_MUTATION_FAILED', `删除表达式约束规则失败，已回滚：${(error as Error).message}`);
+    }
   });
 
   ipcMain.handle('rule:checkMLOutput', (_event, taskId: number, mlPrediction: any) => {

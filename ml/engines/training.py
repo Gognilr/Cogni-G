@@ -104,6 +104,17 @@ class TrainingEngine:
         self._next_sid = 1          # P6-8：数据池样本稳定自增 ID（_sid），入池时分配
         self._ml_available = None   # None=未检测, True/False
         self._ml_modules = {}
+        # P0-C：ML 依赖/模型恢复必须在服务监听后异步预热。状态查询只读取这些
+        # 已有字段，绝不在训练锁内触发 numpy/pandas/xgboost/shap 等重型导入。
+        self._prewarm_lock = threading.Lock()
+        self._prewarm_done = threading.Event()
+        self._prewarm_thread = None
+        self._dependency_state = 'alive'
+        self._readiness_code = 'SERVICE_ALIVE'
+        self._readiness_message = 'ML 服务进程已存活，等待依赖预热'
+        self._prewarm_started_at = None
+        self._prewarm_finished_at = None
+        self._model_restore_pending = False
         self._q10_models = {}             # target -> q10 booster（预测区间下界）
         self._q90_models = {}             # target -> q90 booster（预测区间上界）
         self._feature_medians = {}        # feature -> median（缺失值中位数填充）
@@ -176,16 +187,134 @@ class TrainingEngine:
 
     # ── 公开接口 ──────────────────────────────
 
-    def check_ml_available(self) -> bool:
-        if self._ml_available is None:
+    def _readiness_snapshot(self) -> dict:
+        with self._prewarm_lock:
+            dependency_state = self._dependency_state
+            readiness_code = self._readiness_code
+            readiness_message = self._readiness_message
+            ml_available = self._ml_available
+            started_at = self._prewarm_started_at
+            finished_at = self._prewarm_finished_at
+        # 依赖已就绪但尚无模型时，服务仍可训练和走公式降级，不能冒充正式模型 ready。
+        model_loaded = len(self._models) > 0
+        if dependency_state == 'ready' and not model_loaded:
+            return {
+                'service_state': 'degraded',
+                'readiness_code': 'MODEL_NOT_LOADED',
+                'readiness_message': 'ML 依赖已就绪，但当前工艺尚未加载训练模型',
+                'retryable': False,
+                'ml_available': True,
+                'prewarm_started_at': started_at,
+                'prewarm_finished_at': finished_at,
+            }
+        return {
+            'service_state': dependency_state,
+            'readiness_code': readiness_code,
+            'readiness_message': readiness_message,
+            'retryable': dependency_state in ('alive', 'warming'),
+            'ml_available': ml_available,
+            'prewarm_started_at': started_at,
+            'prewarm_finished_at': finished_at,
+        }
+
+    def prewarm_dependencies(self) -> dict:
+        """锁外导入 ML 依赖并恢复模型；并发调用只允许一个预热线程执行重活。"""
+        with self._prewarm_lock:
+            if self._dependency_state in ('ready', 'degraded', 'failed'):
+                return self._readiness_snapshot_unlocked()
+            if self._dependency_state == 'warming':
+                return self._readiness_snapshot_unlocked()
+            self._dependency_state = 'warming'
+            self._readiness_code = 'ML_WARMING'
+            self._readiness_message = '正在初始化 ML 依赖与模型'
+            self._prewarm_started_at = _now_iso()
+            self._prewarm_finished_at = None
+            self._prewarm_done.clear()
+
+        try:
+            # 关键纪律：重型 import 与模型反序列化全部发生在 _prewarm_lock/self._lock 之外。
             ok, modules = _try_import_ml()
-            self._ml_available = ok
-            self._ml_modules = modules
-        return self._ml_available
+            if not ok:
+                error = str(modules.get('error', 'unknown'))
+                with self._prewarm_lock:
+                    self._ml_available = False
+                    self._ml_modules = modules
+                    self._dependency_state = 'degraded'
+                    self._readiness_code = 'ML_DEPENDENCY_UNAVAILABLE'
+                    self._readiness_message = f'ML 依赖不可用: {error}'
+                    self._prewarm_finished_at = _now_iso()
+                return self._readiness_snapshot()
+
+            # 每个工艺有独立模型目录；依赖导入成功后再恢复该工艺模型。
+            self._restore_persisted_model(modules)
+            with self._prewarm_lock:
+                self._ml_available = True
+                self._ml_modules = modules
+                self._dependency_state = 'ready'
+                self._readiness_code = 'ML_READY'
+                self._readiness_message = 'ML 依赖与模型恢复流程已完成'
+                self._prewarm_finished_at = _now_iso()
+            return self._readiness_snapshot()
+        except Exception as e:
+            with self._prewarm_lock:
+                self._ml_available = False
+                self._ml_modules = {'error': str(e)}
+                self._dependency_state = 'failed'
+                self._readiness_code = 'ML_PREWARM_FAILED'
+                self._readiness_message = f'ML 预热失败: {e}'
+                self._prewarm_finished_at = _now_iso()
+            print(f'[ML] 预热失败: {e}')
+            traceback.print_exc()
+            return self._readiness_snapshot()
+        finally:
+            self._prewarm_done.set()
+
+    def _readiness_snapshot_unlocked(self) -> dict:
+        """调用方已持有 _prewarm_lock 时使用，避免不可重入 Lock 自锁。"""
+        return {
+            'service_state': self._dependency_state,
+            'readiness_code': self._readiness_code,
+            'readiness_message': self._readiness_message,
+            'retryable': self._dependency_state in ('alive', 'warming'),
+            'ml_available': self._ml_available,
+            'prewarm_started_at': self._prewarm_started_at,
+            'prewarm_finished_at': self._prewarm_finished_at,
+        }
+
+    def prewarm_dependencies_async(self):
+        """幂等启动后台预热；返回线程供测试/关停观察，不等待重型导入。"""
+        with self._prewarm_lock:
+            if self._dependency_state in ('warming', 'ready', 'degraded', 'failed'):
+                return self._prewarm_thread
+            if self._prewarm_thread is not None and self._prewarm_thread.is_alive():
+                return self._prewarm_thread
+            thread = threading.Thread(
+                target=self.prewarm_dependencies,
+                name=f'ml-prewarm-{self._process_code}',
+                daemon=True,
+            )
+            self._prewarm_thread = thread
+        thread.start()
+        return thread
+
+    def check_ml_available(self) -> bool:
+        """业务路径按需等待既有预热；状态查询不得调用本方法。"""
+        with self._prewarm_lock:
+            state = self._dependency_state
+            available = self._ml_available
+        if state == 'alive':
+            self.prewarm_dependencies()
+        elif state == 'warming':
+            # 业务调用维持既有严格超时，由 bridge 负责中止请求；这里只等待唯一预热线程，
+            # 不重复导入、不持有训练锁。正常预热完成后立即返回。
+            self._prewarm_done.wait()
+        with self._prewarm_lock:
+            return bool(self._ml_available if self._ml_available is not None else available)
 
     def get_status(self) -> dict:
+        readiness = self._readiness_snapshot()
         with self._lock:
-            return {
+            status = {
                 'status': self._status,
                 'progress': self._progress,
                 'message': self._message,
@@ -194,8 +323,14 @@ class TrainingEngine:
                 'targets': self._target_cols,
                 'feature_count': len(self._feature_cols),
                 'metrics': self._last_metrics,
-                'ml_available': self._ml_available if self._ml_available is not None else self.check_ml_available(),
+                'training_code': (
+                    'TRAINING_IN_PROGRESS' if self._status == self.STATUS_TRAINING
+                    else 'TRAINING_FAILED' if self._status == self.STATUS_FAILED
+                    else 'TRAINING_IDLE'
+                ),
             }
+        status.update(readiness)
+        return status
 
     def get_model_card_evidence(self) -> dict:
         """K4 只读工件；旧模型或无独立评估时明确不可用。"""
@@ -2217,7 +2352,7 @@ class TrainingEngine:
     # ── 持久化辅助 ────────────────────────────
 
     def _load_persisted_state(self):
-        """启动时恢复已训练的模型（如果存在）"""
+        """启动时仅恢复轻量数据；模型反序列化交给监听后的异步预热。"""
         # 【修复 #23】数据池加载必须独立于模型存在性：机理发现 / 采样建议 / DAG 等只需数据池、
         #   不需已训练模型。此前数据池加载放在本方法末尾，而方法开头「无 META_FILE / 无 SCALER_FILE」
         #   会 return 整个方法 → 有 data_pool.json 但尚未训练模型的工艺，其 324 条样本永不入内存，
@@ -2243,17 +2378,15 @@ class TrainingEngine:
                     print(f'[ML] 已恢复训练版本历史: {len(self._version_log)} 条')
         except Exception as e:
             print(f'[ML] 恢复训练版本历史失败（跳过）: {e}')
+        self._model_restore_pending = os.path.exists(self.META_FILE)
+
+    def _restore_persisted_model(self, modules: dict):
+        """预热线程中恢复模型工件；调用时不得持有状态锁或训练锁。"""
+        if not self._model_restore_pending:
+            return
         try:
-            if not os.path.exists(self.META_FILE):
-                return
             with open(self.META_FILE, 'r', encoding='utf-8') as f:
                 meta = json.load(f)
-
-            ok, modules = _try_import_ml()
-            if not ok:
-                return
-            self._ml_available = True
-            self._ml_modules = modules
             joblib = modules['joblib']
 
             if not os.path.exists(self.SCALER_FILE):
@@ -2357,10 +2490,11 @@ class TrainingEngine:
                     self._chain_cols_for = {}
                 self._status = self.STATUS_DONE
                 self._message = f'已恢复 [{self._model_type}] 模型（训练于 {meta.get("trained_at", "未知")}）'
+                self._model_restore_pending = False
                 print(f'[ML] 已恢复 {len(models)} 个 {self._model_type} 模型: {list(models.keys())}')
         except Exception as e:
-            print(f'[ML] 恢复模型失败（跳过）: {e}')
-        # 数据池已在方法开头无条件加载（修复 #23），此处不再重复加载。
+            # 模型工件损坏属于预热失败，不能静默伪装成“无模型”。
+            raise RuntimeError(f'恢复模型失败: {e}') from e
 
     def _save_data_pool(self):
         try:

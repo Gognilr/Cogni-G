@@ -183,7 +183,7 @@ const ALIAS_INDEX: Map<string, LimsColumnKey> = (() => {
 export class LimsFileAdapter {
   readonly kind = 'lims' as const;
   /** 借道 G1 三适配器承载的全部落盘形态（LIMS 导出常见 xlsx，也有 csv/json） */
-  readonly extensions = ['.xlsx', '.xlsm', '.xls', '.csv', '.json'] as const;
+  readonly extensions = ['.xlsx', '.csv', '.json'] as const;
 
   supports(filePath: string): boolean {
     const lower = String(filePath).toLowerCase();

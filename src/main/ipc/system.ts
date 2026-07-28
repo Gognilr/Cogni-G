@@ -25,6 +25,7 @@ import crypto from 'crypto';
 import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
 import { reportEvidenceService } from '../../services/report-evidence-service';
 import { getSharedUiPreference, setSharedUiPreference } from '../sandbox-mode';
+import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe-xlsx-ingestion-service';
 
 /** R3：报告只接受本地静态标记；移除可执行/远程资源，隐藏窗口再由 CSP 与导航拦截双重约束。 */
 function sanitizeReportHtml(raw: unknown): string {
@@ -99,7 +100,9 @@ export async function renderReportPdf(html: unknown, options: RenderReportPdfOpt
     });
     const controlled = buildControlledReportHtml(html);
     reportWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    reportWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+    const denyReportNavigation = (event: Electron.Event): void => event.preventDefault();
+    reportWindow.webContents.on('will-navigate', denyReportNavigation);
+    reportWindow.webContents.on('will-redirect', denyReportNavigation);
     // data: URL 在 Chromium 中有长度上限，大型任务/审计表会 ERR_FAILED。先加载空白页再
     // 通过隔离 world 写入受控 HTML，既绕过 URL 限制，也避免保密报告正文落到临时磁盘。
     await reportWindow.loadURL('about:blank');
@@ -379,19 +382,26 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     ctx.assertEntityAccess('task', taskId, 'write');
     ctx.requireAuth();
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const XLSX = require('xlsx') as typeof import('xlsx');
       if (!taskRepository.getTaskById(taskId)) return { ok: false, error: '任务不存在' };
 
       const { canceled, filePaths } = await dialog.showOpenDialog({
         title: '选择任务数据模板文件',
-        filters: [{ name: 'Excel 工作簿', extensions: ['xlsx', 'xls'] }],
+        filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
         properties: ['openFile'],
       });
       if (canceled || !filePaths.length) return { canceled: true };
       ctx.assertSafeFilePath(filePaths[0]);
 
-      const wb = XLSX.readFile(filePaths[0]);
+      const workbook = await safeXlsxIngestionService.parseFile(filePaths[0], {
+        sheetNames: ['工艺参数', '中间检测', '产品指标', '原料参数'],
+        maxRows: 50_001,
+        maxColumns: 64,
+        maxCells: 500_000,
+        maxCellChars: 4_096,
+        maxTotalStringChars: 8 * 1024 * 1024,
+        timeoutMs: 10_000,
+      });
+      const sheets = new Map(workbook.sheets.map(sheet => [sheet.name, sheet.rows] as const));
       const db = getDatabase();
       type ImportTable = 'task_process_metric_values' | 'task_stage_result_values' | 'task_product_result_values' | 'task_raw_material_metric_values';
       type PendingUpdate = { table: ImportTable; id: number; values: Record<string, number | null> };
@@ -419,9 +429,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       };
 
       // Sheet 1: 工艺参数 → setpoint_value / actual_value
-      const ws1 = wb.Sheets['工艺参数'];
+      const ws1 = sheets.get('工艺参数');
       if (ws1) {
-        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws1, { defval: '' });
+        const rows = xlsxRowsToRecords(ws1);
         for (const row of rows) {
           const id = rowId(row['id'], '工艺参数');
           if (id == null) continue;
@@ -433,9 +443,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       }
 
       // Sheet 2: 中间检测 → current_value_number / target_value_number
-      const ws2 = wb.Sheets['中间检测'];
+      const ws2 = sheets.get('中间检测');
       if (ws2) {
-        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws2, { defval: '' });
+        const rows = xlsxRowsToRecords(ws2);
         for (const row of rows) {
           const id = rowId(row['id'], '中间检测');
           if (id == null) continue;
@@ -447,9 +457,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       }
 
       // Sheet 3: 产品指标 → current/target/actual _value_number
-      const ws3 = wb.Sheets['产品指标'];
+      const ws3 = sheets.get('产品指标');
       if (ws3) {
-        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws3, { defval: '' });
+        const rows = xlsxRowsToRecords(ws3);
         for (const row of rows) {
           const id = rowId(row['id'], '产品指标');
           if (id == null) continue;
@@ -462,9 +472,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       }
 
       // Sheet 4: 原料参数 → value_number
-      const ws4 = wb.Sheets['原料参数'];
+      const ws4 = sheets.get('原料参数');
       if (ws4) {
-        const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws4, { defval: '' });
+        const rows = xlsxRowsToRecords(ws4);
         for (const row of rows) {
           const id = rowId(row['id'], '原料参数');
           if (id == null) continue;

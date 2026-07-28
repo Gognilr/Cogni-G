@@ -4,7 +4,7 @@ contextBridge.exposeInMainWorld('api', {
   // CDP 文件操作
   cdp: {
     openFile: () => ipcRenderer.invoke('cdp:openFile'),
-    parseFile: (filePath: string) => ipcRenderer.invoke('cdp:parseFile', filePath),
+    loadSelectedFile: (token: string) => ipcRenderer.invoke('cdp:loadSelectedFile', token),
     exportResult: (result: unknown) => ipcRenderer.invoke('cdp:exportResult', result),
     exportMultiResults: (results: unknown[]) => ipcRenderer.invoke('cdp:exportMultiResults', results),
   },

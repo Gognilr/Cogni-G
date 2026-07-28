@@ -67,9 +67,9 @@ export class UserRepository {
     return this.findById(result.lastInsertRowid as number)!;
   }
 
-  updatePasswordHash(id: number, passwordHash: string): void {
+  updatePasswordHash(id: number, passwordHash: string): boolean {
     const db = getDatabase();
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id);
+    return db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id).changes > 0;
   }
 
   updateProfile(id: number, data: { display_name?: string; role?: UserRole }): boolean {

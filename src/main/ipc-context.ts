@@ -4,6 +4,9 @@ import { RateLimiter } from './utils/rate-limiter';
 import { capabilityManager } from './ipc-capabilities';
 import { assertEntityAccess as assertEntityAccessForActor } from './entity-access-guard';
 import type { EntityAccessResult, EntityAction, EntityId, EntityKind } from './entity-access-guard';
+import { deferSync } from './defer-sync';
+
+export { deferSync } from './defer-sync';
 
 // ── 共享上下文接口 ────────────────────────────────────────────────────────────
 export interface IpcContext {
@@ -38,7 +41,8 @@ export interface IpcContext {
   assertString(v: unknown, name?: string): asserts v is string;
   assertNonEmptyString(v: unknown, name?: string): asserts v is string;
   validateShape<T>(v: unknown, schema: Record<string, (x: unknown) => boolean>, name: string): T;
-  runBackground<T>(fn: () => T): Promise<T>;
+  /** 延后同步回调一个 event-loop turn；不迁移 better-sqlite3 工作线程。 */
+  deferSync<T>(fn: () => T): Promise<T>;
 }
 
 // ── 模块级可变状态 ────────────────────────────────────────────────────────────
@@ -67,6 +71,7 @@ export interface IpcActor {
   role: 'admin' | 'operator';
 }
 let _currentUser: CurrentUser | null = null;
+capabilityManager.bindActorUserIdResolver(() => _currentUser?.id ?? null);
 
 // DR-4：敏感 IPC 令牌桶限流器（30 次/分钟，整窗口共享）
 export const sensitiveIpcLimiter = new RateLimiter({ tokensPerInterval: 30 });
@@ -159,18 +164,7 @@ export function validateShape<T>(val: unknown, schema: Record<string, (v: unknow
   return val as T;
 }
 
-/**
- * 将同步的重型数据库查询包裹在 setImmediate 中，使主线程 IPC 消息循环有机会在查询前处理
- * 其他待处理的渲染进程消息，减少 UI 卡顿感。
- */
-export function runBackground<T>(fn: () => T): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    setImmediate(() => {
-      try { resolve(fn()); } catch (e) { reject(e); }
-    });
-  });
-}
-
+// deferSync 的实现在 defer-sync.ts；名称刻意不暗示后台线程或非阻塞数据库 I/O。
 // ── 工厂函数 ──────────────────────────────────────────────────────────────────
 
 /** 创建 IpcContext 的具体实例（绑定到模块级状态） */
@@ -234,6 +228,6 @@ export function createIpcContext(): IpcContext {
     assertString,
     assertNonEmptyString,
     validateShape,
-    runBackground,
+    deferSync,
   };
 }

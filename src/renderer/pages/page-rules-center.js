@@ -9,13 +9,15 @@ var _ilPage = 1, _ilPageSize = 20;
 var _ilKeyword = ''; // #5① 物理极值检索关键词
 var _rulesDraftCount = 0; // P5-3：待确认草稿规则数量（Tab 徽标）
 var _rulesScopeMap = null; // scope_type+scope_code → display_name 缓存
+var _rulesImportPreviewId = null; // P0-A：服务端预览快照 ID，确认后一次性消费
 
-async function _rulesRequestAdminWriteToken(reason) {
+async function _rulesRequestAdminWriteToken(reason, operation) {
   if (!currentUserInfo || currentUserInfo.role !== 'admin') {
     showToast(t('此操作仅限管理员'), 'error');
     return null;
   }
-  return requestCapabilityToken('rule.expression.edit', reason);
+  if (!operation) return requestCapabilityToken('rule.expression.edit', reason);
+  return requestCapabilityToken(operation, reason);
 }
 
 function _rulesWriteFailed(res, prefix) {
@@ -518,7 +520,7 @@ window.deleteConstraintRule = async function(ruleId, ruleCode) {
 // P5-3 驳回沉淀：确认激活草稿规则（需 Capability Token）
 window.confirmDraftRule = async function(ruleId) {
   showConfirmModal(t('确认启用此草稿规则？\n\n该规则由驳回沉淀机制自动生成，启用后将参与规则引擎的违规拦截，请确认工艺知识正确后再启用。'), async function() {
-    var token = await requestCapabilityToken('rule:confirmDraftRule', t('启用草稿约束规则会影响规则引擎拦截，请二次验证'));
+    var token = await _rulesRequestAdminWriteToken(t('启用草稿约束规则会影响规则引擎拦截，请二次验证'), 'rule:confirmDraftRule');
     if (!token) return;
     try {
       var res = await window.api.rule.confirmDraftRule(ruleId, token);
@@ -532,8 +534,14 @@ window.confirmDraftRule = async function(ruleId) {
 // P5-3 驳回沉淀：忽略草稿规则（指纹入忽略表，不再重复生成）
 window.ignoreDraftRule = async function(ruleId) {
   showConfirmModal(t('忽略此草稿规则？\n\n忽略后该驳回模式不会再自动生成规则草稿，你可以稍后在「创建规则」中手动添加。'), async function() {
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+      showToast(t('此操作仅限管理员'), 'error');
+      return;
+    }
+    var token = await requestCapabilityToken('rule:ignoreDraftRule', t('忽略草稿约束规则会永久记录该模式，请二次验证'));
+    if (!token) return;
     try {
-      var res = await window.api.rule.ignoreDraftRule(ruleId);
+      var res = await window.api.rule.ignoreDraftRule(ruleId, token);
       if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
       showToast(t('已忽略该草稿规则'), 'success');
       renderRulesCenter();
@@ -553,16 +561,71 @@ window.exportConstraintRules = async function() {
 };
 
 window.importConstraintRules = async function() {
+  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+    showToast(t('此操作仅限管理员'), 'error');
+    return;
+  }
   try {
-    var result = await window.api.rule.importConstraintRules();
-    if (result && result.ok) {
-      showToast(t('导入完成：成功 {imported} 条，跳过 {skipped} 条', { imported: result.imported, skipped: result.skipped }), 'success');
-      _rulesPage = 1;
-      renderRulesCenter();
-    } else if (result && !result.canceled) {
-      showToast(t('导入失败: ') + (result.error || t('未知错误')), 'error');
+    var result = await window.api.rule.previewConstraintRulesImport();
+    if (!result || result.ok === false) {
+      showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error');
+      return;
     }
+    var preview = result.data || {};
+    if (preview.canceled) return;
+    var summary = '<div class="detail-grid">' +
+      '<div class="detail-item"><div class="label">' + t('文件') + '</div><div class="value">' + escapeHtml(preview.file_name || '—') + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('数据行') + '</div><div class="value mono-num">' + escapeHtml(String(preview.total_rows || 0)) + '</div></div>' +
+      '<div class="detail-item" style="grid-column:1/-1"><div class="label">' + t('文件 SHA-256') + '</div><div class="value mono-num" style="word-break:break-all">' + escapeHtml(preview.file_sha256 || '—') + '</div></div>' +
+      '</div>';
+    if (!preview.valid) {
+      var errors = Array.isArray(preview.errors) ? preview.errors : [];
+      var errorRows = errors.slice(0, 30).map(function(item) {
+        return '<tr><td class="mono-num">' + escapeHtml(String(item.row || '—')) + '</td><td>' +
+          escapeHtml(item.code || '—') + '</td><td>' + escapeHtml(item.message || item.errorCode || t('未知错误')) + '</td></tr>';
+      }).join('');
+      var errorBody = summary +
+        '<div class="alert alert-error" style="margin-top:12px">' +
+          escapeHtml(t('共 {total} 行，发现 {errors} 个错误，未写入任何规则。', { total: preview.total_rows || 0, errors: errors.length })) +
+        '</div>' +
+        '<div class="table-scroll" style="max-height:320px"><table class="data-table"><thead><tr><th>' + t('行号') +
+        '</th><th>' + t('规则编码') + '</th><th>' + t('错误原因') + '</th></tr></thead><tbody>' + errorRows + '</tbody></table></div>';
+      showModal(t('导入校验未通过'), errorBody,
+        '<button class="btn btn-primary" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>');
+      return;
+    }
+    _rulesImportPreviewId = preview.preview_id;
+    showModal(t('确认导入约束规则'), summary +
+      '<div class="alert alert-warning" style="margin-top:12px">' +
+      escapeHtml(t('已通过全量校验，将原子写入 {count} 条规则。', { count: preview.valid_rows || 0 })) +
+      '</div>',
+      '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
+      '<button class="btn btn-primary" ' + gwAction('rules.confirmImport') + '>' + t('确认导入') + '</button>');
   } catch (e) { showToast(t('导入失败: ') + (e.message || ''), 'error'); }
+};
+
+window.confirmConstraintRulesImport = async function() {
+  if (!_rulesImportPreviewId) {
+    showToast(t('导入预览已失效，请重新选择文件'), 'error');
+    return;
+  }
+  var token = await requestCapabilityToken('rule:importConstraintRules', t('导入全局约束规则会影响规则引擎拦截，请二次验证'));
+  if (!token) return;
+  try {
+    var result = await window.api.rule.importConstraintRules(_rulesImportPreviewId, token);
+    if (!result || result.ok === false) {
+      showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error');
+      return;
+    }
+    var imported = result.data ? result.data.imported : 0;
+    _rulesImportPreviewId = null;
+    closeModal();
+    showToast(t('导入完成：成功 {imported} 条', { imported: imported }), 'success');
+    _rulesPage = 1;
+    renderRulesCenter();
+  } catch (e) {
+    showToast(t('导入失败: ') + (e.message || ''), 'error');
+  }
 };
 
 // ============================================================
@@ -1331,8 +1394,10 @@ window.toggleIndustrialLimitByIdx = async function(idx) {
   var row = (window._ilRowCache || [])[idx];
   if (!row) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
   var next = row.enabled === 0; // 当前禁用→启用；当前启用→禁用
+  var token = await _rulesRequestAdminWriteToken(t('修改物理极值会改变安全硬约束，请二次验证'), 'industrialLimits.edit');
+  if (!token) return;
   try {
-    var res = await window.api.industrialLimits.setEnabled(row.param_code, next);
+    var res = await window.api.industrialLimits.setEnabled(row.param_code, next, token);
     if (res && res.ok === false) { showToast(t('操作失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast((next ? t('已启用：') : t('已禁用：')) + row.param_code, 'success');
     _loadIndustrialLimitsTable();
@@ -1419,11 +1484,13 @@ window.submitIndustrialLimit = async function() {
     errEl.textContent = t('极限下界必须小于极限上界'); errEl.style.display = 'block'; return;
   }
   try {
+    var token = await _rulesRequestAdminWriteToken(t('修改物理极值会改变安全硬约束，请二次验证'), 'industrialLimits.edit');
+    if (!token) return;
     var res = await window.api.industrialLimits.upsert({
       param_code: paramCode, param_name: paramName,
       min_value: minV, max_value: maxV,
       unit: unit || undefined
-    });
+    }, token);
     if (res && res.ok === false) {
       errEl.textContent = gwApiErr(res, t('保存失败')); errEl.style.display = 'block'; return;
     }
@@ -1437,8 +1504,10 @@ window.submitIndustrialLimit = async function() {
 
 window.deleteIndustrialLimit = function(paramCode) {
   showConfirmModal(t('确定删除参数编码为 "{code}" 的物理极值记录？', { code: paramCode }) + '\n\n' + t('注意：删除后，依赖此记录的标准化无量纲映射将回退为历史统计模式。'), async function() {
+    var token = await _rulesRequestAdminWriteToken(t('修改物理极值会改变安全硬约束，请二次验证'), 'industrialLimits.edit');
+    if (!token) return;
     try {
-      var res = await window.api.industrialLimits.delete(paramCode);
+      var res = await window.api.industrialLimits.delete(paramCode, token);
       if (res && res.ok === false) {
         showToast(t('删除失败：') + gwApiErr(res, t('未知错误')), 'error'); return;
       }
@@ -1520,6 +1589,7 @@ gwRegisterActions({
   // 工具条
   'rules.exportRules': function () { exportConstraintRules(); },
   'rules.importRules': function () { importConstraintRules(); },
+  'rules.confirmImport': function () { confirmConstraintRulesImport(); },
   'rules.showCreateModal': function () { showCreateRuleModal(); },
 
   // 规则列表行操作

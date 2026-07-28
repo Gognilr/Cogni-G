@@ -28,6 +28,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -100,6 +101,32 @@ const SCAN_DIRS = [
 ];
 const SKIP_DIR_NAMES = new Set(['node_modules', '.git', 'dist', 'build', 'out']);
 const SOURCE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx']);
+
+function isStrictChild(parentPath, childPath) {
+  const rel = path.relative(path.resolve(parentPath), path.resolve(childPath));
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function resolveExtraScanDir() {
+  const requested = process.env.COGNIG_OFFLINE_GUARD_EXTRA_SCAN_DIR;
+  if (!requested) return null;
+
+  const resolved = fs.realpathSync(requested);
+  const stat = fs.lstatSync(resolved);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error('COGNIG_OFFLINE_GUARD_EXTRA_SCAN_DIR 必须是真实目录，不能是符号链接或联接。');
+  }
+
+  const verifyTemp = process.env.COGNIG_VERIFY_TEMP_DIR;
+  const allowedRoot = verifyTemp ? fs.realpathSync(verifyTemp) : fs.realpathSync(os.tmpdir());
+  if (!isStrictChild(allowedRoot, resolved)) {
+    throw new Error('COGNIG_OFFLINE_GUARD_EXTRA_SCAN_DIR 必须位于本次 verify 隔离目录或系统临时目录内。');
+  }
+  return resolved;
+}
+
+const extraScanDir = resolveExtraScanDir();
+if (extraScanDir) SCAN_DIRS.push(extraScanDir);
 
 function walk(dir, onFile) {
   let entries;

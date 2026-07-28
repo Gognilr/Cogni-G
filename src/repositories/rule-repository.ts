@@ -232,7 +232,11 @@ export class RuleRepository {
   /** P5-3：确认草稿规则（将 enabled=0 的草稿激活，source 改为 manual 表明专家已确认）。 */
   confirmDraftRule(ruleId: number): ConstraintRule | null {
     const db = getDatabase();
-    db.prepare(`UPDATE constraint_rules SET enabled = 1, source = 'manual' WHERE id = ? AND source = 'auto_from_rejection'`).run(ruleId);
+    const result = db.prepare(
+      `UPDATE constraint_rules SET enabled = 1, source = 'manual'
+       WHERE id = ? AND source = 'auto_from_rejection' AND enabled = 0`
+    ).run(ruleId);
+    if (result.changes !== 1) return null;
     return this.getConstraintRuleDetail(ruleId);
   }
 

@@ -31,7 +31,7 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
     const result = await dialog.showOpenDialog({
       title: '选择化验报告文件（Excel）',
       filters: [
-        { name: 'Excel 化验报告', extensions: ['xlsx', 'xls'] },
+        { name: 'Excel 化验报告', extensions: ['xlsx'] },
       ],
       properties: ['openFile'],
     });

@@ -72,25 +72,18 @@ window.loadCdpFile = async function() {
     if (!res.canceled) showToast(res.error || '加载失败', 'error');
     return;
   }
-  applyLoadedPayload(res.filePath, res.payload);
+  var loaded = await window.api.cdp.loadSelectedFile(res.token);
+  if (!loaded.ok) {
+    showToast(loaded.error || '解析失败', 'error');
+    return;
+  }
+  applyLoadedPayload(res.fileName, loaded.payload);
 };
 
 window.handleDrop = async function(event) {
   event.preventDefault();
   document.getElementById('dropZone').classList.remove('drag-over');
-  var files = event.dataTransfer.files;
-  if (!files || !files.length) return;
-  var file = files[0];
-  if (!file.name.endsWith('.cdp')) {
-    showToast('仅支持 .cdp 格式文件', 'error');
-    return;
-  }
-  var res = await window.api.cdp.parseFile(file.path);
-  if (!res.ok) {
-    showToast(res.error || '解析失败', 'error');
-    return;
-  }
-  applyLoadedPayload(file.path, res.payload);
+  showToast('为保护本地文件边界，请点击此处通过系统文件选择器加载 .cdp 文件', 'warning');
 };
 
 function applyLoadedPayload(filePath, payload) {

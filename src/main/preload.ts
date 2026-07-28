@@ -132,9 +132,9 @@ contextBridge.exposeInMainWorld('api', {
   // DR-2: 绝对物理极值表（industrial_limits）
   industrialLimits: {
     list: () => ipcRenderer.invoke('industrialLimits:list'),
-    upsert: (params: unknown) => ipcRenderer.invoke('industrialLimits:upsert', params),
-    delete: (paramCode: string) => ipcRenderer.invoke('industrialLimits:delete', paramCode),
-    setEnabled: (paramCode: string, enabled: boolean) => ipcRenderer.invoke('industrialLimits:setEnabled', paramCode, enabled),
+    upsert: (params: unknown, capabilityToken?: string) => ipcRenderer.invoke('industrialLimits:upsert', params, capabilityToken),
+    delete: (paramCode: string, capabilityToken?: string) => ipcRenderer.invoke('industrialLimits:delete', paramCode, capabilityToken),
+    setEnabled: (paramCode: string, enabled: boolean, capabilityToken?: string) => ipcRenderer.invoke('industrialLimits:setEnabled', paramCode, enabled, capabilityToken),
   },
   // 方案B：单位录入主表（录入下拉单一事实源）
   unit: {
@@ -301,10 +301,11 @@ contextBridge.exposeInMainWorld('api', {
     saveExpressionRule: (input: unknown) => ipcRenderer.invoke('rule:saveExpressionRule', input),
     deleteExpressionRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteExpressionRule', ruleId, capabilityToken),
     confirmDraftRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:confirmDraftRule', ruleId, capabilityToken),
-    ignoreDraftRule: (ruleId: number) => ipcRenderer.invoke('rule:ignoreDraftRule', ruleId),
+    ignoreDraftRule: (ruleId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:ignoreDraftRule', ruleId, capabilityToken),
     countDraftRules: () => ipcRenderer.invoke('rule:countDraftRules'),
     exportConstraintRules: () => ipcRenderer.invoke('rule:exportConstraintRules'),
-    importConstraintRules: () => ipcRenderer.invoke('rule:importConstraintRules'),
+    previewConstraintRulesImport: () => ipcRenderer.invoke('rule:previewConstraintRulesImport'),
+    importConstraintRules: (previewId: string, capabilityToken?: string) => ipcRenderer.invoke('rule:importConstraintRules', previewId, capabilityToken),
     listExpertExperiences: (params?: unknown) => ipcRenderer.invoke('rule:listExpertExperiences', params),
     createExpertExperience: (data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:createExpertExperience', data, capabilityToken),
     getExpertExperienceDetail: (expId: number) => ipcRenderer.invoke('rule:getExpertExperienceDetail', expId),
@@ -314,7 +315,7 @@ contextBridge.exposeInMainWorld('api', {
     createCaseReviewFromTask: (taskId: number) => ipcRenderer.invoke('rule:createCaseReviewFromTask', taskId),
     updateCaseReview: (caseId: number, data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:updateCaseReview', caseId, data, capabilityToken),
     getCaseReviewDetail: (caseId: number) => ipcRenderer.invoke('rule:getCaseReviewDetail', caseId),
-    markCaseAsGoldenTask: (caseId: number) => ipcRenderer.invoke('rule:markCaseAsGoldenTask', caseId),
+    markCaseAsGoldenTask: (caseId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:markCaseAsGoldenTask', caseId, capabilityToken),
     deleteCaseReview: (caseId: number, capabilityToken?: string) => ipcRenderer.invoke('rule:deleteCaseReview', caseId, capabilityToken),
   },
   prompt: {

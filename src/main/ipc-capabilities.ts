@@ -20,7 +20,7 @@ const TOKEN_TTL_MS = 30 * 1000; // 默认 30 秒
 
 /** V5.6 F2：单机专家同会话二次确认的声明式 IPC 策略。 */
 export interface IpcPolicy {
-  auth: 'login';
+  auth: 'login' | 'admin';
   stepUp?: 'session' | 'single_use';
   capabilityOp?: string;
   entity?: 'task' | 'project' | 'system';
@@ -32,15 +32,24 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'backup:restore': { auth: 'login', stepUp: 'single_use', capabilityOp: 'backup:restore', entity: 'system', audit: 'BACKUP_RESTORE' },
   'setting:setMultiple': { auth: 'login', stepUp: 'single_use', capabilityOp: 'setting.setMultiple', entity: 'system', audit: 'GLOBAL_SETTINGS_BATCH_UPDATED' },
   'rule:saveExpressionRule': { auth: 'login', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'EXPRESSION_RULE_SAVED' },
+  'rule:createConstraintRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'CONSTRAINT_RULE_CREATED' },
+  'rule:updateConstraintRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'CONSTRAINT_RULE_UPDATED' },
+  'rule:deleteExpertExperience': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:deleteExpertExperience', entity: 'system', audit: 'EXPERT_EXPERIENCE_DELETED' },
+  'rule:deleteExpressionRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:deleteExpressionRule', entity: 'system', audit: 'EXPRESSION_RULE_DELETED' },
+  'rule:markCaseAsGoldenTask': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:markCaseAsGoldenTask', entity: 'system', audit: 'CASE_REVIEW_MARKED_GOLDEN' },
+  'rule:deleteConstraintRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:deleteConstraintRule', entity: 'system', audit: 'CONSTRAINT_RULE_DELETED' },
+  'rule:confirmDraftRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:confirmDraftRule', entity: 'system', audit: 'CONSTRAINT_RULE_DRAFT_CONFIRMED' },
+  'rule:ignoreDraftRule': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:ignoreDraftRule', entity: 'system', audit: 'CONSTRAINT_RULE_DRAFT_IGNORED' },
+  'rule:importConstraintRules': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule:importConstraintRules', entity: 'system', audit: 'CONSTRAINT_RULES_IMPORTED' },
   'model:setDefaultProvider': { auth: 'login', stepUp: 'single_use', capabilityOp: 'model.activate', entity: 'system', audit: 'MODEL_PROVIDER_ACTIVATED' },
   'prompt:activateVersion': { auth: 'login', stepUp: 'single_use', capabilityOp: 'prompt.activate', entity: 'system', audit: 'PROMPT_VERSION_ACTIVATED' },
   'prompt:rollbackVersion': { auth: 'login', stepUp: 'single_use', capabilityOp: 'prompt.activate', entity: 'system', audit: 'PROMPT_VERSION_ROLLED_BACK' },
   // 单位维护沿用已有 graph.edit 会话 token，避免同一组态工作中重复弹窗。
   'unit:add': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'UNIT_ADDED' },
   'unit:delete': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'UNIT_DELETED' },
-  'industrialLimits:upsert': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPSERT' },
-  'industrialLimits:delete': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_DELETE' },
-  'industrialLimits:setEnabled': { auth: 'login', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPDATED' },
+  'industrialLimits:upsert': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPSERT' },
+  'industrialLimits:delete': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_DELETE' },
+  'industrialLimits:setEnabled': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'industrialLimits.edit', entity: 'system', audit: 'INDUSTRIAL_LIMIT_UPDATED' },
   'pack:import': { auth: 'login', stepUp: 'single_use', capabilityOp: 'pack.import', entity: 'system', audit: 'INDUSTRY_PACK_IMPORTED' },
   'pack:importBundled': { auth: 'login', stepUp: 'single_use', capabilityOp: 'pack.import', entity: 'system', audit: 'INDUSTRY_PACK_IMPORTED' },
   // G1：核心实体写入统一经 executePolicy（认证、Zod、许可证与会话 token）。
@@ -106,8 +115,11 @@ export const HIGH_RISK_OPS = new Set([
   'event.edit',          // #11：工况事件记录写操作（轻量，独立于 graph.edit，会话级 reusable）
   'rule:deleteConstraintRule', // 问题#9：删除约束规则（影响规则引擎拦截，需二次确认）
   'rule:confirmDraftRule',     // P5-3：确认激活驳回沉淀草稿规则（激活后影响规则拦截）
+  'rule:ignoreDraftRule',      // P0-A：忽略草稿会永久写入指纹并删除候选规则
+  'rule:importConstraintRules', // P0-A：原子导入全局约束规则
   'rule:deleteExpertExperience', // 问题#12：删除专家经验（影响经验复用与建议生成，需二次确认）
   'rule:deleteExpressionRule',   // V5.3 E1：删除表达式约束规则（影响规则引擎双道拦截，需二次确认）
+  'rule:markCaseAsGoldenTask',   // P0-A：黄金案例会进入知识复用，需管理员二次确认
   'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
   'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
   'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）
@@ -158,9 +170,23 @@ export class CapabilityExpiredError extends Error {
   }
 }
 
+export class CapabilityActorMismatchError extends Error {
+  readonly errorCode = 'CAPABILITY_ACTOR_MISMATCH';
+  constructor(op: string) {
+    super(`操作 "${op}" 的 capability token 不属于当前登录用户，请重新验证`);
+    this.name = 'CapabilityActorMismatchError';
+  }
+}
+
 class CapabilityManager {
   /** key = op，value = token 条目（同一 op 同时只有一个有效 token）*/
   private store = new Map<string, CapabilityEntry>();
+  private actorUserIdResolver: () => number | null = () => null;
+
+  /** 由 ipc-context 注入主进程会话解析器，避免 capability 层反向导入形成循环依赖。 */
+  bindActorUserIdResolver(resolver: () => number | null): void {
+    this.actorUserIdResolver = resolver;
+  }
 
   /**
    * 签发一次性 capability token（签发新 token 时旧 token 自动作废）
@@ -172,12 +198,13 @@ class CapabilityManager {
       throw new Error(`未知的高危操作: ${op}`);
     }
     const token = uuidv4();
+    const boundUserId = userId ?? this.actorUserIdResolver();
     const ttl = OP_TTL_OVERRIDES[op] ?? TOKEN_TTL_MS;
     this.store.set(op, {
       token,
       op,
       expiresAt: Date.now() + ttl,
-      userId,
+      userId: boundUserId,
     });
     return token;
   }
@@ -226,6 +253,10 @@ class CapabilityManager {
       this.store.delete(op);
       throw new CapabilityExpiredError(op);
     }
+    const actorUserId = this.actorUserIdResolver();
+    if (entry.userId == null || actorUserId == null || entry.userId !== actorUserId) {
+      throw new CapabilityActorMismatchError(op);
+    }
     if (!opts?.reusable) {
       this.store.delete(op); // 一次性操作：验证通过后立即删除，防重放
     }
@@ -236,7 +267,9 @@ class CapabilityManager {
    */
   isValid(token: string, op: string): boolean {
     const entry = this.store.get(op);
-    return !!(entry && entry.token === token && Date.now() <= entry.expiresAt);
+    const actorUserId = this.actorUserIdResolver();
+    return !!(entry && entry.token === token && Date.now() <= entry.expiresAt &&
+      entry.userId != null && actorUserId != null && entry.userId === actorUserId);
   }
 
   /**

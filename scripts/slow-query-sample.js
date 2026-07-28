@@ -22,6 +22,7 @@ const os = require('os');
 const fs = require('fs');
 const { app } = require('electron');
 const { seedLargeData } = require('./seed-large-data');
+const { resolveDiagnosticOutput } = require('./diagnostic-output');
 
 const ROOT = path.resolve(__dirname, '..');
 const PROGRESS = path.join(os.tmpdir(), 'cogni-slowquery-progress.log');
@@ -116,9 +117,9 @@ function runSampling(db, k) {
   return results;
 }
 
-function writeReport(scale, counts, results, machineInfo) {
+function writeReport(scale, counts, results, machineInfo, outputDir) {
   const date = new Date().toISOString().slice(0, 10);
-  const metricsDir = path.join(ROOT, 'docs', 'V5.2', 'metrics');
+  const metricsDir = outputDir;
   fs.mkdirSync(metricsDir, { recursive: true });
   const json = { date, scale, rowCounts: counts, machine: machineInfo, results };
   fs.writeFileSync(path.join(metricsDir, `perf-slowquery-${date}.json`), JSON.stringify(json, null, 2));
@@ -173,6 +174,10 @@ function isCliInvocation() {
 
 if (isCliInvocation()) {
   const args = parseArgs(process.argv.slice(2));
+  const output = resolveDiagnosticOutput(process.argv.slice(2), {
+    name: 'slow-query-sample',
+    baselineDir: path.join(ROOT, 'docs', 'V5.2', 'metrics'),
+  });
   const userData = path.join(os.tmpdir(), 'cogni-slowq-' + Date.now());
   app.setPath('userData', userData);
   app.commandLine.appendSwitch('disable-gpu');
@@ -205,7 +210,7 @@ if (isCliInvocation()) {
     const results = runSampling(db, args.k);
     const cpus = os.cpus();
     const machineInfo = { cpu: (cpus[0] && cpus[0].model || 'unknown').trim(), cores: cpus.length, memGb: Math.round(os.totalmem() / 1073741824), node: process.version, platform: `${os.platform()} ${os.release()}` };
-    const { date, mdPath } = writeReport(scaleActual, counts, results, machineInfo);
+    const { date, mdPath } = writeReport(scaleActual, counts, results, machineInfo, output.outputDir);
     mark('报告已写入：' + mdPath);
     mark('TOP3 慢查询：');
     results.slice(0, 3).forEach(r => mark(`  ${r.medianMs}ms  ${r.flag}  ${r.name}`));

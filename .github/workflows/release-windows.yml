@@ -1,0 +1,117 @@
+name: release-windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      COGNIG_ML_WHEELHOUSE: ${{ runner.temp }}\cognig-wheelhouse
+      COGNIG_ML_STAGING: ${{ runner.temp }}\cognig-ml-staging
+
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node 24.14.1
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.14.1
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            CdpGateway/package-lock.json
+
+      - name: Set up Python 3.11.9
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: 3.11.9
+          architecture: x64
+
+      - name: Pin release interpreter
+        shell: pwsh
+        run: |
+          $python = (python -c "import os,sys; print(os.path.abspath(sys.executable))").Trim()
+          "COGNIG_PYTHON_EXE=$python" >> $env:GITHUB_ENV
+
+      - name: Clean locked Node install
+        shell: pwsh
+        run: |
+          npm ci
+          npm --prefix CdpGateway ci
+
+      - name: Runtime audits must have no high findings
+        shell: pwsh
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm --prefix CdpGateway audit --omit=dev --audit-level=high
+
+      - name: Prepare hash-verified wheelhouse
+        shell: pwsh
+        run: |
+          npm run ml:wheelhouse:prepare -- --python "$env:COGNIG_PYTHON_EXE" --wheelhouse "$env:COGNIG_ML_WHEELHOUSE"
+          & "$env:COGNIG_PYTHON_EXE" -m venv ml\.venv
+          & "ml\.venv\Scripts\python.exe" -m pip install --no-index --find-links "$env:COGNIG_ML_WHEELHOUSE" --require-hashes --only-binary=:all: --no-cache-dir -r ml\requirements.lock
+
+      - name: Repository verify
+        shell: pwsh
+        run: npm run verify
+
+      - name: Build manifest-sealed ML artifact
+        shell: pwsh
+        run: npm run ml:artifact -- --python "$env:COGNIG_PYTHON_EXE" --wheelhouse "$env:COGNIG_ML_WHEELHOUSE" --staging "$env:COGNIG_ML_STAGING"
+
+      - name: Require real Windows signing secret
+        shell: pwsh
+        env:
+          WINDOWS_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          WINDOWS_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CSC_LINK) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_CSC_KEY_PASSWORD)) {
+            Write-Error "No-Go: WINDOWS_CSC_LINK / WINDOWS_CSC_KEY_PASSWORD 未配置；禁止生成假证书或未签名正式包。"
+            exit 1
+          }
+          "CSC_LINK=$env:WINDOWS_CSC_LINK" >> $env:GITHUB_ENV
+          "CSC_KEY_PASSWORD=$env:WINDOWS_CSC_KEY_PASSWORD" >> $env:GITHUB_ENV
+
+      - name: Full release gate and package verified staging
+        shell: pwsh
+        run: npm run verify:release
+
+      - name: Verify Authenticode signatures
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem release -Recurse -File | Where-Object {
+            $_.Extension -in @(".exe", ".msi") -and $_.FullName -notmatch "\\win-unpacked\\"
+          })
+          if ($installers.Count -eq 0) {
+            Write-Error "No-Go: release 目录没有 Windows 安装产物。"
+            exit 1
+          }
+          foreach ($installer in $installers) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+            if ($signature.Status -ne "Valid") {
+              Write-Error "No-Go: 签名无效 $($installer.FullName) status=$($signature.Status)"
+              exit 1
+            }
+          }
+
+      - name: Upload signed release and evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cognig-windows-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            release/**
+            ${{ runner.temp }}\cognig-ml-staging\ml-artifact.manifest.json
+            ${{ runner.temp }}\cognig-ml-staging\release-evidence/**

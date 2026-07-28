@@ -2,9 +2,11 @@ import { app, BrowserWindow, ipcMain, dialog, safeStorage } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
+import { fileURLToPath } from 'url';
+import { CdpFileTokenStore, publicOnlyLookup, assertPublicHttpsDestination } from './security-boundaries';
 import {
   DEFAULT_PROMPT_TEMPLATE,
-  parseCdpFile,
+  parseCdpBuffer,
   buildUserPrompt,
   runGatewayPipeline,
 } from './cdp-core';
@@ -93,9 +95,7 @@ async function callOpenAICompatible(
   controllerRegistry?: AbortController[]   // 多模型并行时由调用方提供，用于外部 abort
 ): Promise<string> {
   if (!config.apiKey) throw new Error('未配置 API Key');
-  const url = new URL(config.baseUrl);
-  if (url.protocol !== 'https:') throw new Error('仅允许 HTTPS 模型服务地址');
-  if (!url.hostname) throw new Error('模型服务地址缺少主机名');
+  const url = await assertPublicHttpsDestination(config.baseUrl);
   const localController = new AbortController();
   abortController = localController;   // 单模型 abort 兼容
   if (controllerRegistry) controllerRegistry.push(localController);
@@ -122,9 +122,10 @@ async function callOpenAICompatible(
       const req = lib.request(
         {
           hostname: url.hostname,
-          port: url.port || (isHttps ? 443 : 80),
+          port: url.port || String(isHttps ? 443 : 80),
           path: url.pathname + url.search,
           method: 'POST',
+          lookup: publicOnlyLookup as any,
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${config.apiKey}`,
@@ -133,6 +134,12 @@ async function callOpenAICompatible(
         },
         (res) => {
           onProgress(`已连接，等待响应... (HTTP ${res.statusCode})`);
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            res.resume();
+            clearTimeout(timeoutId);
+            reject(new Error(`模型服务返回 HTTP ${res.statusCode}；已拒绝重定向和非成功响应`));
+            return;
+          }
           let data = '';
           let received = 0;
           res.on('data', (chunk: Buffer) => {
@@ -172,6 +179,20 @@ async function callOpenAICompatible(
 // ── Electron 主进程 ───────────────────────────────────────────────────────────
 let mainWindow: BrowserWindow | null = null;
 
+function isGatewayEntryUrl(rawUrl: string, entryPath: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'file:') return false;
+    const candidate = path.resolve(fileURLToPath(parsed));
+    const expected = path.resolve(entryPath);
+    return process.platform === 'win32'
+      ? candidate.toLowerCase() === expected.toLowerCase()
+      : candidate === expected;
+  } catch {
+    return false;
+  }
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 960,
@@ -189,7 +210,16 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, '../../src/renderer/index.html'));
+  const entryPath = path.join(__dirname, '../../src/renderer/index.html');
+  // 网关不需要新窗口或页面跳转。即便渲染层被注入，也不得借 file:// 或外部 URL
+  // 取得另一个拥有 preload 的文档上下文。
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const denyUnexpectedNavigation = (event: Electron.Event, url: string): void => {
+    if (!isGatewayEntryUrl(url, entryPath)) event.preventDefault();
+  };
+  mainWindow.webContents.on('will-navigate', denyUnexpectedNavigation);
+  mainWindow.webContents.on('will-redirect', denyUnexpectedNavigation);
+  mainWindow.loadFile(entryPath);
   mainWindow.setMenuBarVisibility(false);
 }
 
@@ -197,6 +227,8 @@ app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 // ── IPC 注册 ──────────────────────────────────────────────────────────────────
+
+const cdpFileTokens = new CdpFileTokenStore();
 
 ipcMain.handle('cdp:openFile', async () => {
   if (!mainWindow) return { ok: false };
@@ -207,16 +239,17 @@ ipcMain.handle('cdp:openFile', async () => {
   });
   if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
   try {
-    const payload = parseCdpFile(result.filePaths[0]);
-    return { ok: true, filePath: result.filePaths[0], payload };
+    const filePath = result.filePaths[0];
+    return { ok: true, token: cdpFileTokens.issue(filePath), fileName: path.basename(filePath) };
   } catch (e: any) {
     return { ok: false, error: e.message };
   }
 });
 
-ipcMain.handle('cdp:parseFile', (_ev, filePath: string) => {
+ipcMain.handle('cdp:loadSelectedFile', (_ev, token: unknown) => {
   try {
-    return { ok: true, payload: parseCdpFile(filePath) };
+    const snapshot = cdpFileTokens.consume(token);
+    return { ok: true, fileName: snapshot.fileName, payload: parseCdpBuffer(snapshot.content) };
   } catch (e: any) {
     return { ok: false, error: e.message };
   }

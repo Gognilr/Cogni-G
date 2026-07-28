@@ -24,6 +24,7 @@ const ROOT = path.resolve(__dirname, '..');
 const DOC_ROOT = path.join(ROOT, 'docs', 'V5.7');
 const LIST_PATH = path.join(DOC_ROOT, 'list.md');
 const PLAN_PATH = path.join(DOC_ROOT, 'PLAN-整改实施方案.md');
+const CURRENT_BASELINE_PATH = path.join(ROOT, 'docs', 'CURRENT_BASELINE.md');
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git', 'release', '.venv', '__pycache__']);
 
 function read(file) { return fs.readFileSync(file, 'utf8'); }
@@ -314,6 +315,52 @@ function validateStrongClaims(docs, statuses) {
   return errors;
 }
 
+function validateCurrentBaseline(source) {
+  const errors = [];
+  if (!fs.existsSync(CURRENT_BASELINE_PATH)) return ['docs/CURRENT_BASELINE.md 不存在'];
+  const baseline = read(CURRENT_BASELINE_PATH);
+  const marker = name => {
+    const match = baseline.match(new RegExp(`<!--\\s*current-baseline:${escapeRegExp(name)}=([^>]+?)\\s*-->`));
+    return match ? match[1].trim() : null;
+  };
+  const requireMarker = name => {
+    const value = marker(name);
+    if (!value) errors.push(`CURRENT_BASELINE 缺少 current-baseline:${name} 标记`);
+    return value;
+  };
+  const activeStatus = requireMarker('active-status');
+  const migrationHead = requireMarker('migration-head');
+  const mlPort = requireMarker('ml-port');
+  const rootElectron = requireMarker('root-electron');
+  const gatewayElectron = requireMarker('gateway-electron');
+
+  if (activeStatus && !exists(activeStatus)) errors.push(`CURRENT_BASELINE 活跃状态源不存在：${activeStatus}`);
+  const versions = [...migrationVersions(source)].map(Number);
+  const actualHead = versions.length ? String(Math.max(...versions)) : null;
+  if (migrationHead && migrationHead !== actualHead) {
+    errors.push(`CURRENT_BASELINE 迁移 head=${migrationHead}，源码实际=${actualHead}`);
+  }
+  const bootstrap = read(path.join(ROOT, 'src', 'main', 'bootstrap.ts'));
+  const server = read(path.join(ROOT, 'ml', 'server.py'));
+  if (mlPort && (!bootstrap.includes(`ML_PORT: '${mlPort}'`) || !server.includes(`ML_PORT = int(os.environ.get('ML_PORT', '${mlPort}'))`))) {
+    errors.push(`CURRENT_BASELINE ML 端口=${mlPort}，bootstrap.ts/server.py 未同时匹配`);
+  }
+  const rootPackage = JSON.parse(read(path.join(ROOT, 'package.json')));
+  const gatewayPackage = JSON.parse(read(path.join(ROOT, 'CdpGateway', 'package.json')));
+  if (rootElectron && rootPackage.devDependencies?.electron !== rootElectron) {
+    errors.push(`CURRENT_BASELINE 主 Electron=${rootElectron}，package.json 实际=${rootPackage.devDependencies?.electron}`);
+  }
+  if (gatewayElectron && gatewayPackage.devDependencies?.electron !== gatewayElectron) {
+    errors.push(`CURRENT_BASELINE 网关 Electron=${gatewayElectron}，CdpGateway/package.json 实际=${gatewayPackage.devDependencies?.electron}`);
+  }
+  for (const handoff of ['AGENTS.md', 'CLAUDE.md']) {
+    const text = read(path.join(ROOT, handoff));
+    if (!text.includes('docs/CURRENT_BASELINE.md')) errors.push(`${handoff} 未引用 docs/CURRENT_BASELINE.md`);
+    if (/\*\*当前基线\*\*：\s*(?:git|[0-9])/.test(text)) errors.push(`${handoff} 仍复制动态基线事实`);
+  }
+  return errors;
+}
+
 function runSelfTest() {
   const source = [{ file: 'fixture.ts', text: "CREATE TABLE present_table (id INTEGER); ipcMain.handle('present:channel', () => {}); function presentMethod() {} const m = { version: 32 };" }];
   const failures = validateDeclarations([
@@ -358,6 +405,7 @@ function main() {
     ...validateDeclarations(declarations(docs), source),
     ...validateStrongClaims(docs, completion.statuses),
     ...validateArchitectureColumns(source),
+    ...validateCurrentBaseline(source),
   ];
   if (errors.length) {
     console.error('[docs-truth-check] 文档真实性门失败：');
@@ -367,7 +415,7 @@ function main() {
   }
   const columnTables = schemaColumns(source);
   const columnCount = [...columnTables.values()].reduce((sum, set) => sum + set.size, 0);
-  console.log(`[docs-truth-check] 通过：${completion.statuses.size} 项任务状态、${declarations(docs).length} 条源码断言、${docs.length} 份 V5.7 Markdown、架构书逐列核验（DDL 事实源 ${columnTables.size} 表 / ${columnCount} 列）已核验。`);
+  console.log(`[docs-truth-check] 通过：${completion.statuses.size} 项任务状态、${declarations(docs).length} 条源码断言、${docs.length} 份 V5.7 Markdown、动态基线、架构书逐列核验（DDL 事实源 ${columnTables.size} 表 / ${columnCount} 列）已核验。`);
 }
 
 main();

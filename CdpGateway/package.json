@@ -4,10 +4,12 @@
   "description": "工智策·外发网关 — CDP 离线分析外发程序",
   "main": "dist/main/index.js",
   "scripts": {
+    "postinstall": "node ../scripts/ensure-electron-binary.js .",
     "dev": "concurrently \"tsc -w -p tsconfig.main.json\" \"electron .\"",
     "build": "tsc -p tsconfig.main.json && electron-builder",
     "start": "electron .",
-    "test": "echo \"No tests configured\" && exit 0",
+    "test": "tsc -p tsconfig.main.json && node test/security-boundaries.test.js",
+    "test:p0d-electron-policy": "node ../test/p0d-electron-policy.js",
     "build:icon": "electron-icon-builder --input=./logo.png --output=./assets --flatten && copy assets\\icons\\1024x1024.png assets\\icons\\icon.png"
   },
   "build": {
@@ -37,11 +39,16 @@
       "assets/icons/**/*"
     ]
   },
+  "engines": {
+    "node": "24.14.1",
+    "npm": "11.11.0"
+  },
+  "packageManager": "npm@11.11.0",
   "devDependencies": {
     "@types/node": "^20.0.0",
     "concurrently": "^8.0.0",
-    "electron": "^28.0.0",
-    "electron-builder": "^24.0.0",
+    "electron": "43.2.0",
+    "electron-builder": "26.15.3",
     "electron-icon-builder": "^2.0.1",
     "typescript": "^5.0.0"
   },

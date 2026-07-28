@@ -1,27 +1,29 @@
-﻿# 化工智能决策系统 - Python ML 服务依赖
-# 安装命令: pip install -r requirements.txt
-# 版本约束使用 ~= (compatible release)，只允许补丁级更新，防止主/次版本更新引入不兼容变更
+# 化工智能决策系统 - Python ML 发布输入
+# 本文件只声明直接依赖；生产安装必须使用由 Python 3.11.9 生成的
+# requirements.lock，并同时启用 --require-hashes / --only-binary / --no-index。
 
 # 核心科学计算
-numpy~=1.24.0
-pandas~=2.0.0
-scikit-learn~=1.3.0
+numpy==1.24.4
+pandas==2.0.3
+scikit-learn==1.3.2
 
 # XGBoost 梯度提升树（预测核心）
-xgboost~=2.0.0
+xgboost==2.0.3
 
 # SHAP 可解释性
-shap~=0.44.0
+shap==0.44.1
 
 # Excel 数据读取
-openpyxl~=3.1.0
+openpyxl==3.1.5
 
-# 模型序列化（Python 标准库 pickle 已内置，joblib 更高效）
-joblib~=1.3.0
+# 模型序列化
+joblib==1.3.2
 
 # 科学优化（反推推理）
-scipy~=1.11.0
+scipy==1.11.4
 
-# LightGBM（可选，作为 XGBoost 的替代算法；不安装时退回 XGBoost）
-# 安装命令: pip install lightgbm~=4.3.0
-# lightgbm~=4.3.0
+# 发布构建工具（与 ml/release-toolchain.json 保持一致）
+pyinstaller==6.21.0
+
+# 可选：LightGBM（不进入生产锁，未安装时回退 XGBoost）
+# lightgbm==4.3.0

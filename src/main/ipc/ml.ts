@@ -626,10 +626,28 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // ML 服务健康检查（强制刷新，不用缓存）
   ipcMain.handle('ml:health', async () => {
     try {
-      const healthy = await mlBridgeService.isHealthy();
-      return { healthy, pid: null };
-    } catch {
-      return { healthy: false, pid: null };
+      const health = await mlBridgeService.getHealthStatus(true);
+      return {
+        healthy: health.service_state !== 'failed',
+        pid: null,
+        state: health.service_state,
+        readiness_code: health.readiness_code,
+        readiness_message: health.readiness_message,
+        retryable: health.retryable,
+        ml_available: health.ml_available,
+        model_loaded: health.model_loaded,
+      };
+    } catch (error) {
+      return {
+        healthy: false,
+        pid: null,
+        state: 'failed',
+        readiness_code: 'ML_SERVICE_UNREACHABLE',
+        readiness_message: error instanceof Error ? error.message : String(error),
+        retryable: true,
+        ml_available: null,
+        model_loaded: false,
+      };
     }
   });
 

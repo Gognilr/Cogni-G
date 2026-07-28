@@ -29,7 +29,7 @@ async function waitIdle(mlBridge, maxMs) {
   const deadline = Date.now() + maxMs;
   let st = null;
   while (Date.now() < deadline) {
-    st = await mlBridge.getTrainStatus();
+    st = await mlBridge.waitForTrainStatusReady();
     if (st.status !== 'training') return st;
     await sleep(2000);
   }

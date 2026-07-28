@@ -1318,7 +1318,20 @@ window.mlCheckHealth = async function() {
     // W4-1：同时拉取进程状态（用户停止锁 / 最大重启已达 / 重启计数）
     var st = null;
     try { st = await window.api.ml.getStatus(); } catch (_e) { /* 旧版本降级 */ }
-    if (res && res.healthy) {
+    if (res && (res.state === 'alive' || res.state === 'warming')) {
+      if (dot) dot.style.background = 'var(--warning)';
+      if (label) { label.style.color = 'var(--warning)'; label.textContent = t('服务初始化中，请稍候'); }
+      if (startBtn) { startBtn.disabled = true; startBtn.title = t('服务初始化中，请稍候'); }
+      if (stopBtn) { stopBtn.disabled = false; }
+    } else if (res && res.state === 'degraded') {
+      if (dot) dot.style.background = 'var(--warning)';
+      if (label) {
+        label.style.color = 'var(--warning)';
+        label.textContent = t('服务降级：') + (res.readiness_message || res.readiness_code || t('未知'));
+      }
+      if (startBtn) { startBtn.disabled = true; startBtn.title = t('服务已在线，无需启动'); }
+      if (stopBtn) { stopBtn.disabled = false; }
+    } else if (res && res.healthy) {
       if (dot) dot.style.background = 'var(--success)';
       if (label) { label.style.color = 'var(--success)'; label.textContent = t('服务在线，运行正常'); }
       // 服务在线时仅锁定「启动服务」（无需重复启动）；「重启服务」保持可用

@@ -71,7 +71,10 @@ function main() {
   const arch = readJson(`docs/V5.2/metrics/${DATE}.json`);
   const dim = (key) => maintain.dimensions.find((item) => item.key === key);
 
-  const verify = pkg.scripts && pkg.scripts.verify ? pkg.scripts.verify : '';
+  const verify = [
+    pkg.scripts && pkg.scripts.verify ? pkg.scripts.verify : '',
+    pkg.scripts && pkg.scripts['verify:body'] ? pkg.scripts['verify:body'] : '',
+  ].join(' ');
   const data = {
     generated_at: new Date().toISOString(),
     inputs: {

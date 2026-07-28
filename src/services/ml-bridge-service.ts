@@ -5,6 +5,41 @@ import { processRepository } from '../repositories/process-repository';
 // 落在 8381–41702 的空闲区间。与 bootstrap.ts 注入的 ML_PORT、server.py 默认值保持一致。
 const ML_SERVICE_URL = 'http://localhost:17765';
 const ML_SERVICE_TIMEOUT = 120000;
+const ML_STATUS_REQUEST_TIMEOUT_MS = 5000;
+// 完整预热会导入 pandas/xgboost/shap/sklearn；当前 Windows 共享盘全冷实测约 149 秒。
+// 仅状态探测使用 240 秒总预算以覆盖低速磁盘/高 CPU，业务调用的既有严格超时不随之放宽。
+const ML_COLD_START_BUDGET_MS = 240000;
+
+export type MLServiceState = 'alive' | 'warming' | 'ready' | 'degraded' | 'failed';
+
+export interface MLHealthStatus {
+  status: 'ok';
+  version?: string;
+  service_state: MLServiceState;
+  readiness_code: string;
+  readiness_message: string;
+  retryable: boolean;
+  ml_available: boolean | null;
+  model_loaded: boolean;
+  sample_count?: number;
+}
+
+export interface MLTrainStatus {
+  status: string;
+  progress: number;
+  message: string;
+  sample_count: number;
+  model_loaded: boolean;
+  targets: string[];
+  feature_count: number;
+  metrics: Record<string, unknown>;
+  ml_available: boolean | null;
+  service_state: MLServiceState;
+  readiness_code: string;
+  readiness_message: string;
+  retryable: boolean;
+  training_code: string;
+}
 
 /**
  * Q1 隔离在线矩阵仅允许在测试进程中改写 ML 服务地址。生产与常规开发进程
@@ -72,6 +107,7 @@ export class MLBridgeService {
   private readonly serviceUrl = resolveMlServiceUrl();
   private healthChecked = false;
   private healthAvailable = false;
+  private healthStatus: MLHealthStatus | null = null;
   private healthCheckTime = 0;
   private readonly HEALTH_CACHE_MS = 30000; // 30秒缓存
   private authToken = ''; // ML 服务本地鉴权 token（由主进程注入）
@@ -83,26 +119,43 @@ export class MLBridgeService {
   setAuthToken(token: string): void {
     this.authToken = token;
     this.healthChecked = false;
+    this.healthStatus = null;
   }
 
   /**
    * 中优先级3.2：快速健康检查（带缓存）
    * 避免每次调用都重复检查
    */
-  async isHealthy(): Promise<boolean> {
+  async getHealthStatus(forceRefresh = false): Promise<MLHealthStatus> {
     const now = Date.now();
-    if (this.healthChecked && (now - this.healthCheckTime) < this.HEALTH_CACHE_MS) {
-      return this.healthAvailable;
+    if (!forceRefresh && this.healthChecked && this.healthStatus && (now - this.healthCheckTime) < this.HEALTH_CACHE_MS) {
+      return this.healthStatus;
     }
     try {
-      await this.callMLService<{ status: string }>('/health', {}, 3000);
-      this.healthAvailable = true;
-    } catch {
+      const status = await this.callMLService<MLHealthStatus>('/health', {}, 3000);
+      // alive/warming 只代表进程可查询，尚不能承接预测等业务调用；业务路径 fail-fast，
+      // UI 则通过 getHealthStatus()/IPC 的 state 明确展示“初始化中”。
+      this.healthAvailable = status.status === 'ok'
+        && (!status.service_state || status.service_state === 'ready' || status.service_state === 'degraded');
+      this.healthStatus = status;
+      return status;
+    } catch (error) {
       this.healthAvailable = false;
+      this.healthStatus = null;
+      throw error;
+    } finally {
+      this.healthChecked = true;
+      this.healthCheckTime = now;
     }
-    this.healthChecked = true;
-    this.healthCheckTime = now;
-    return this.healthAvailable;
+  }
+
+  async isHealthy(): Promise<boolean> {
+    try {
+      await this.getHealthStatus();
+      return this.healthAvailable;
+    } catch {
+      return false;
+    }
   }
 
   async predict(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
@@ -652,19 +705,50 @@ export class MLBridgeService {
   /**
    * 查询训练状态（轮询用）
    */
-  async getTrainStatus(processCode?: string): Promise<{
-    status: string;
-    progress: number;
-    message: string;
-    sample_count: number;
-    model_loaded: boolean;
-    targets: string[];
-    feature_count: number;
-    metrics: Record<string, unknown>;
-    ml_available: boolean;
-  }> {
+  async getTrainStatus(processCode?: string): Promise<MLTrainStatus> {
     // #18/#25 P4b：按工艺查训练状态（缺省 → Python 端默认 needle_coke）
-    return this.callMLService('/train_status', processCode ? { process_code: processCode } : {}, 5000);
+    // P0-C：单次状态查询必须立即返回 alive/warming，绝不把 Dashboard/IPC 阻塞数分钟。
+    return this.callMLService<MLTrainStatus>(
+      '/train_status',
+      processCode ? { process_code: processCode } : {},
+      ML_STATUS_REQUEST_TIMEOUT_MS,
+    );
+  }
+
+  /**
+   * 发布门/显式启动流程专用：在独立冷启动总预算内等待状态脱离 alive/warming。
+   * 常规状态展示只调用 getTrainStatus()，因此仍能即时显示“初始化中”。
+   */
+  async waitForTrainStatusReady(processCode?: string): Promise<MLTrainStatus> {
+    const payload = processCode ? { process_code: processCode } : {};
+    const startedAt = Date.now();
+    let delayMs = 200;
+    let lastError: unknown = null;
+    while (Date.now() - startedAt < ML_COLD_START_BUDGET_MS) {
+      const remainingMs = ML_COLD_START_BUDGET_MS - (Date.now() - startedAt);
+      try {
+        const status = await this.callMLService<MLTrainStatus>(
+          '/train_status',
+          payload,
+          Math.max(250, Math.min(ML_STATUS_REQUEST_TIMEOUT_MS, remainingMs)),
+        );
+        if (status.service_state !== 'alive' && status.service_state !== 'warming') {
+          return status;
+        }
+        lastError = new Error(`[${status.readiness_code}] ${status.readiness_message}`);
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/timeout|ECONNRESET|ECONNREFUSED|ERR_EMPTY_RESPONSE|socket hang up/i.test(message)) {
+          throw error;
+        }
+      }
+      const sleepMs = Math.min(delayMs, Math.max(0, ML_COLD_START_BUDGET_MS - (Date.now() - startedAt)));
+      if (sleepMs > 0) await new Promise(resolve => setTimeout(resolve, sleepMs));
+      delayMs = Math.min(delayMs * 2, 2000);
+    }
+    const detail = lastError instanceof Error ? lastError.message : String(lastError || 'unknown');
+    throw new Error(`[ML_COLD_START_TIMEOUT] ML 服务预热超过 ${ML_COLD_START_BUDGET_MS}ms：${detail}`);
   }
 
   /** K4：训练期固化的模型卡评估证据（无样本 ID / 无原始特征）。 */

@@ -78,7 +78,7 @@ function seedBundledMlModels(): void {
   }
   if (!app.isPackaged) return;
   try {
-    const srcModels = path.join(process.resourcesPath, 'ml_models');
+    const srcModels = path.join(process.resourcesPath, 'cognig-ml-release', 'ml_models');
     if (!fs.existsSync(srcModels)) return;
 
     const dstModels = getMlModelsDir();
@@ -171,9 +171,8 @@ export function getMlRunMode(): { mode: MlRunMode; command: string } {
 export function getMlBundlePath(): string {
   const exeName = process.platform === 'win32' ? 'ml_server.exe' : 'ml_server';
   if (app.isPackaged) {
-    // onedir：electron-builder 将 dist/ml_server/ 内容复制到 resources/ml_server/，
-    // exe 与依赖并排，入口即 resources/ml_server/ml_server.exe
-    return path.join(process.resourcesPath, 'ml_server', exeName);
+    // P0-E：正式包只消费经 manifest 验证的统一 staging。
+    return path.join(process.resourcesPath, 'cognig-ml-release', 'ml_server', exeName);
   }
   // 开发模式：onedir 打包输出到 ml/dist/ml_server/ml_server.exe（exe 与 _internal 依赖同目录）
   return path.join(__dirname, '..', '..', 'ml', 'dist', 'ml_server', exeName);

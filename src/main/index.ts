@@ -234,7 +234,7 @@ function createWindow(): void {
     try { return fs.realpathSync.native(p).toLowerCase(); } catch { return path.resolve(p).toLowerCase(); }
   };
   const _entryNorm = _normPath(_appEntryHtml);
-  mainWindow.webContents.on('will-navigate', (e, url) => {
+  const denyUnexpectedNavigation = (e: Electron.Event, url: string): void => {
     let allowed = false;
     try {
       if (url.startsWith('file://')) {
@@ -247,7 +247,9 @@ function createWindow(): void {
       e.preventDefault();
       log.warn(`[Nav] 已拦截非入口导航: ${url.slice(0, 120)}`);
     }
-  });
+  };
+  mainWindow.webContents.on('will-navigate', denyUnexpectedNavigation);
+  mainWindow.webContents.on('will-redirect', denyUnexpectedNavigation);
 
   // ── 渲染进程崩溃自愈 ────────────────────────────────────────────────────────
   // 此前渲染进程崩溃只会白屏、需用户手动重启。现落盘留证 + 自动重载首页；

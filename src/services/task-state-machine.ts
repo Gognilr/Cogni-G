@@ -6,6 +6,27 @@ import { auditRepository } from '../repositories/audit-repository';
 import { AuditActionCode } from '../shared/enums';
 import { Notification, BrowserWindow } from 'electron';
 import { assertNoAssumedValues } from './runtime-mode-service';
+import { getDatabase } from '../main/database';
+
+export class TaskStateConflictError extends Error {
+  readonly errorCode = 'STATE_CONFLICT';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'TaskStateConflictError';
+  }
+}
+
+export class TaskStateAuditError extends Error {
+  readonly errorCode = 'AUDIT_WRITE_FAILED';
+
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'TaskStateAuditError';
+  }
+}
+
+export type ModelCallTerminalOutcome = 'succeeded' | 'failed';
 
 export class TaskStateMachine {
   private transitions: Map<TaskStatus, TaskStatus[]> = new Map([
@@ -33,70 +54,145 @@ export class TaskStateMachine {
   }
 
   transition(taskId: number, toStatus: TaskStatus, operatorName: string): boolean {
-    const task = taskRepository.getTaskById(taskId);
-    if (!task) return false;
-    if (!this.canTransition(task.task_status, toStatus)) return false;
+    const db = getDatabase();
+    let taskName = `任务#${taskId}`;
+    let shouldNotify = false;
+    const commit = db.transaction(() => {
+      const task = taskRepository.getTaskById(taskId);
+      if (!task) return false;
+      if (!this.canTransition(task.task_status, toStatus)) return false;
+      taskName = task.task_name || task.task_code || taskName;
 
-    // 高优先级2.7：转到 ready_for_review 时做数据完整性校验
-    if (toStatus === TaskStatus.READY_FOR_REVIEW) {
-      const validation = this.validateTaskForSubmission(taskId, task.task_type);
-      if (!validation.passed) {
-        throw new Error(`数据不完整无法提交：${validation.errors.join('；')}`);
+      // 高优先级2.7：转到 ready_for_review 时做数据完整性校验
+      if (toStatus === TaskStatus.READY_FOR_REVIEW) {
+        const validation = this.validateTaskForSubmission(taskId, task.task_type);
+        if (!validation.passed) {
+          throw new Error(`数据不完整无法提交：${validation.errors.join('；')}`);
+        }
+        // V6.0 A-01②/B1：任务在此刻数据已定型、即将进入分析管线（下一步 CALLING_MODEL），
+        // 是"任务转正式"的收口点。生产模式下若关联了 ASSUMED/BLOCKED 血缘数据则阻断提交
+        // （非生产模式原样放行，不影响既有回归行为）。
+        assertNoAssumedValues(taskId);
       }
-      // V6.0 A-01②/B1：任务在此刻数据已定型、即将进入分析管线（下一步 CALLING_MODEL），
-      // 是"任务转正式"的收口点。生产模式下若关联了 ASSUMED/BLOCKED 血缘数据则阻断提交
-      // （非生产模式原样放行，不影响既有回归行为）。
-      assertNoAssumedValues(taskId);
-    }
 
-    // R6：以条件 UPDATE 原子提交。竞争者先完成迁移时，本次不得继续未读、通知或审计。
-    const updated = taskRepository.compareAndSetTaskStatus(taskId, task.task_status, toStatus);
-    if (!updated) {
-      throw new Error('任务状态已被其他操作更新，请刷新后重试');
-    }
-
-    // #12/#22：任务流转到「新中心」的落点时置未读（用户点开对应中心的该任务即清零）。
-    // 决策中心落点：RESULT_GENERATED / AWAITING_EXPERT_DECISION（在线/离线/多模型三链路）；
-    // 反馈中心落点：DECISION_FINALIZED。其余流转不影响未读。替代旧「队列完成强制跳转」打扰式交互。
-    if (toStatus === TaskStatus.RESULT_GENERATED ||
-        toStatus === TaskStatus.AWAITING_EXPERT_DECISION ||
-        toStatus === TaskStatus.DECISION_FINALIZED) {
-      try { taskRepository.setUnread(taskId, true); } catch { /* 未读标记失败不阻断流转 */ }
-    }
-
-    // 复活（archived → draft）：清理归档表残留行，避免被复活、正在重做的任务
-    // 仍以旧快照被 trainFromArchived 计入 ML 训练。重新走完流程归档时会重新落最新行。
-    if (task.task_status === TaskStatus.ARCHIVED && toStatus === TaskStatus.DRAFT) {
-      try { taskRepository.removeArchivedRecord(taskId); } catch (err) {
-        log.warn(`[TaskStateMachine] 复活清理归档行失败（忽略）: ${(err as Error).message}`);
+      // R6：以条件 UPDATE 原子提交。竞争者先完成迁移时，本次不得继续未读、通知或审计。
+      const updated = taskRepository.compareAndSetTaskStatus(taskId, task.task_status, toStatus);
+      if (!updated) {
+        throw new TaskStateConflictError('任务状态已被其他操作更新，请刷新后重试');
       }
-    }
 
-    // 关键状态变更发送桌面通知
-    this.sendStateNotification(task.task_name || task.task_code || `任务#${taskId}`, toStatus);
+      // #12/#22：任务流转到「新中心」的落点时置未读（用户点开对应中心的该任务即清零）。
+      // 决策中心落点：RESULT_GENERATED / AWAITING_EXPERT_DECISION（在线/离线/多模型三链路）；
+      // 反馈中心落点：DECISION_FINALIZED。其余流转不影响未读。替代旧「队列完成强制跳转」打扰式交互。
+      if (toStatus === TaskStatus.RESULT_GENERATED ||
+          toStatus === TaskStatus.AWAITING_EXPERT_DECISION ||
+          toStatus === TaskStatus.DECISION_FINALIZED) {
+        try { taskRepository.setUnread(taskId, true); } catch { /* 未读标记失败不阻断流转 */ }
+      }
 
-    const actionMap: Record<string, AuditActionCode> = {
-      [TaskStatus.CALLING_MODEL]: AuditActionCode.TASK_SUBMITTED,
-      [TaskStatus.AWAITING_OFFLINE_RESULT]: AuditActionCode.OFFLINE_CDP_EXPORTED,
-      [TaskStatus.DECISION_FINALIZED]: AuditActionCode.EXECUTION_VALUE_CONFIRMED,
-      [TaskStatus.FEEDBACK_COMPLETED]: AuditActionCode.FEEDBACK_COMPLETED,
-      [TaskStatus.REVIEWING]: AuditActionCode.REVIEW_STARTED,
-      [TaskStatus.REVIEW_COMPLETED]: AuditActionCode.REVIEW_COMPLETED,
-      [TaskStatus.ARCHIVED]: AuditActionCode.TASK_ARCHIVED,
-    };
+      // 复活（archived → draft）：清理归档表残留行，避免被复活、正在重做的任务
+      // 仍以旧快照被 trainFromArchived 计入 ML 训练。重新走完流程归档时会重新落最新行。
+      if (task.task_status === TaskStatus.ARCHIVED && toStatus === TaskStatus.DRAFT) {
+        try { taskRepository.removeArchivedRecord(taskId); } catch (err) {
+          log.warn(`[TaskStateMachine] 复活清理归档行失败（忽略）: ${(err as Error).message}`);
+        }
+      }
 
-    const actionCode = actionMap[toStatus];
-    if (actionCode) {
-      auditRepository.writeAuditLog({
-        action_code: actionCode,
-        action_target_type: 'analysis_task',
-        action_target_id: taskId,
-        operator_name: operatorName,
-        detail_json: JSON.stringify({ from: task.task_status, to: toStatus }),
-      });
-    }
+      const actionMap: Record<string, AuditActionCode> = {
+        [TaskStatus.CALLING_MODEL]: AuditActionCode.TASK_SUBMITTED,
+        [TaskStatus.AWAITING_OFFLINE_RESULT]: AuditActionCode.OFFLINE_CDP_EXPORTED,
+        [TaskStatus.DECISION_FINALIZED]: AuditActionCode.EXECUTION_VALUE_CONFIRMED,
+        [TaskStatus.FEEDBACK_COMPLETED]: AuditActionCode.FEEDBACK_COMPLETED,
+        [TaskStatus.REVIEWING]: AuditActionCode.REVIEW_STARTED,
+        [TaskStatus.REVIEW_COMPLETED]: AuditActionCode.REVIEW_COMPLETED,
+        [TaskStatus.ARCHIVED]: AuditActionCode.TASK_ARCHIVED,
+      };
 
-    return true;
+      // P1-01：每次合法状态迁移都必须有同事务审计。原 actionMap 保持既有业务语义，
+      // 其余状态（尤其模型成功/失败终态）统一写 TASK_STATUS_CHANGED，禁止出现“有状态无证据”。
+      const actionCode = actionMap[toStatus] || 'TASK_STATUS_CHANGED';
+      try {
+        auditRepository.writeAuditLog({
+          action_code: actionCode,
+          action_target_type: 'analysis_task',
+          action_target_id: taskId,
+          operator_name: operatorName,
+          detail_json: JSON.stringify({ from: task.task_status, to: toStatus }),
+        });
+      } catch (error) {
+        throw new TaskStateAuditError('任务状态审计写入失败，状态迁移已回滚', { cause: error });
+      }
+
+      shouldNotify = true;
+      return true;
+    });
+
+    const transitioned = commit();
+    // 桌面通知属于提交后副作用。transition 可能嵌套在 task.ts/workflowService 的外层事务中，
+    // 因此延后一轮并重读持久状态：最外层回滚时不发送“幽灵成功/失败”通知。
+    if (transitioned && shouldNotify) this.scheduleStateNotification(taskId, taskName, toStatus);
+    return transitioned;
+  }
+
+  /**
+   * P1-01：模型调用终态的唯一工作流。
+   * 成功两跳与失败一跳均位于同一事务；重复回调幂等，并发改态则稳定返回 STATE_CONFLICT。
+   */
+  finalizeModelCall(taskId: number, outcome: ModelCallTerminalOutcome, operatorName: string): {
+    changed: boolean;
+    status: TaskStatus;
+  } {
+    const db = getDatabase();
+    const finalize = db.transaction(() => {
+      const current = taskRepository.getTaskById(taskId);
+      if (!current) throw new TaskStateConflictError('任务不存在或已被删除');
+
+      if (outcome === 'succeeded') {
+        if (current.task_status === TaskStatus.AWAITING_EXPERT_DECISION) {
+          return { changed: false, status: TaskStatus.AWAITING_EXPERT_DECISION };
+        }
+        if (current.task_status === TaskStatus.RESULT_GENERATED) {
+          if (!this.transition(taskId, TaskStatus.AWAITING_EXPERT_DECISION, operatorName)) {
+            throw new TaskStateConflictError('模型成功收尾状态冲突');
+          }
+          return { changed: true, status: TaskStatus.AWAITING_EXPERT_DECISION };
+        }
+        if (current.task_status !== TaskStatus.CALLING_MODEL) {
+          throw new TaskStateConflictError(`模型成功收尾要求 calling_model，当前为 ${current.task_status}`);
+        }
+        if (!this.transition(taskId, TaskStatus.RESULT_GENERATED, operatorName) ||
+            !this.transition(taskId, TaskStatus.AWAITING_EXPERT_DECISION, operatorName)) {
+          throw new TaskStateConflictError('模型成功收尾状态冲突');
+        }
+        return { changed: true, status: TaskStatus.AWAITING_EXPERT_DECISION };
+      }
+
+      if (current.task_status === TaskStatus.ANALYSIS_FAILED) {
+        return { changed: false, status: TaskStatus.ANALYSIS_FAILED };
+      }
+      if (current.task_status !== TaskStatus.CALLING_MODEL) {
+        throw new TaskStateConflictError(`模型失败收尾要求 calling_model，当前为 ${current.task_status}`);
+      }
+      if (!this.transition(taskId, TaskStatus.ANALYSIS_FAILED, operatorName)) {
+        throw new TaskStateConflictError('模型失败收尾状态冲突');
+      }
+      return { changed: true, status: TaskStatus.ANALYSIS_FAILED };
+    });
+    return finalize();
+  }
+
+  private scheduleStateNotification(taskId: number, taskName: string, toStatus: TaskStatus): void {
+    queueMicrotask(() => {
+      try {
+        const persisted = taskRepository.getTaskById(taskId);
+        const committed = persisted?.task_status === toStatus ||
+          (toStatus === TaskStatus.RESULT_GENERATED &&
+           persisted?.task_status === TaskStatus.AWAITING_EXPERT_DECISION);
+        if (committed) this.sendStateNotification(taskName, toStatus);
+      } catch (error) {
+        log.warn(`[TaskStateMachine] 提交通知确认失败: ${(error as Error).message}`);
+      }
+    });
   }
 
   /**

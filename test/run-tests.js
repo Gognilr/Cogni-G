@@ -4322,6 +4322,9 @@ app.whenReady().then(async () => {
 
       await t('S65-2 #1 NULL 工艺任务 callExternalModel → 跳过 ML 预测（不落预测）+ 写审计', async () => {
         const tk = taskRepo.createTask({ task_name: 'S65_NULLPC', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: '验证 NULL 工艺守门' });
+        // P1-01：真实模型入口已由队列预推进到 calling_model；夹具也必须遵守状态机前置态，
+        // 不再依赖模型服务直接覆写 draft 的历史旁路。
+        taskRepo.updateTaskStatus(tk.id, TaskStatus.CALLING_MODEL);
         // process_code 保持 NULL（不设置）
         const auditBefore = zdb.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='ML_PREDICT_SKIPPED_NO_PROCESS' AND action_target_id=?").get(tk.id).n;
         await emcSvc65.callExternalModel(tk.id, '自动测试', { forceProviderId: prov.id });
@@ -4336,6 +4339,7 @@ app.whenReady().then(async () => {
       await t('S65-3 对照：桩按 SSE 图谱模式返回，callExternalModel 链路联通（建议落库）', async () => {
         // 设了 process_code 的任务（非 NULL）→ 不被守门拦，链路应走完并落一条图谱建议
         const tk = taskRepo.createTask({ task_name: 'S65_OK', task_type: 'target_achievement', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: '链路联通' });
+        taskRepo.updateTaskStatus(tk.id, TaskStatus.CALLING_MODEL);
         zdb.prepare("UPDATE analysis_tasks SET process_code='S65_FB' WHERE id=?").run(tk.id);
         // M5 已把“ML 不可用”升级为 fail-closed；本测试的目标是隔离验证 SSE/建议落库，
         // 因而仅模拟进程外 ML HTTP 成功响应，绝不把产品降级为 ML 离线仍可外发。
@@ -11647,13 +11651,20 @@ app.whenReady().then(async () => {
   section('SQ6 单机离线守卫（工业系统网络能力零存在）');
   {
     const fsx = require('fs');
+    const osx = require('os');
     const pathx = require('path');
     const cp = require('child_process');
     const repoRoot = pathx.resolve(__dirname, '..');
     const guardPath = pathx.join(repoRoot, 'scripts', 'offline-guard.js');
 
-    function runGuard() {
-      const r = cp.spawnSync(process.execPath, [guardPath], { cwd: repoRoot, encoding: 'utf8' });
+    function runGuard(extraScanDir) {
+      const env = { ...process.env };
+      if (extraScanDir) env.COGNIG_OFFLINE_GUARD_EXTRA_SCAN_DIR = extraScanDir;
+      const r = cp.spawnSync(process.execPath, [guardPath], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env,
+      });
       return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
     }
 
@@ -11664,13 +11675,15 @@ app.whenReady().then(async () => {
     });
 
     await t('SQ6-2 变异注入：工业网络客户端 import 必须被拦截（防守卫本体失效/被绕过）', async () => {
-      const tmpFile = pathx.join(repoRoot, 'src', 'main', '__sq6_mutation_test.ts');
+      const mutationRoot = process.env.COGNIG_VERIFY_TEMP_DIR || osx.tmpdir();
+      const mutationDir = fsx.mkdtempSync(pathx.join(mutationRoot, 'sq6-mutation-'));
+      const tmpFile = pathx.join(mutationDir, '__sq6_mutation_test.ts');
       fsx.writeFileSync(tmpFile, "import { ModbusClient } from 'modbus-serial';\nconst x = 'connect to SCADA server';\n", 'utf8');
       let r;
       try {
-        r = runGuard();
+        r = runGuard(mutationDir);
       } finally {
-        try { fsx.unlinkSync(tmpFile); } catch (_) {}
+        try { fsx.rmSync(mutationDir, { recursive: true, force: true }); } catch (_) {}
       }
       assert(r.status !== 0, '注入 modbus-serial 导入后 offline-guard 必须非零退出');
       assert(/modbus-serial/.test(r.stderr), '违规报告必须点名命中的模块名');
@@ -11678,7 +11691,8 @@ app.whenReady().then(async () => {
 
     await t('SQ6-3 npm run verify 必须挂了 offline-guard（防新增依赖绕过检测）', async () => {
       const pkg = JSON.parse(fsx.readFileSync(pathx.join(repoRoot, 'package.json'), 'utf8'));
-      assert(pkg.scripts && typeof pkg.scripts.verify === 'string' && pkg.scripts.verify.includes('scripts/offline-guard.js'),
+      const verifyChain = `${pkg.scripts && pkg.scripts.verify || ''} ${pkg.scripts && pkg.scripts['verify:body'] || ''}`;
+      assert(verifyChain.includes('scripts/offline-guard.js'),
         'package.json 的 verify 脚本必须包含 offline-guard.js 调用');
       assert(pkg.scripts['offline:guard'] === 'node scripts/offline-guard.js', '应保留独立的 offline:guard 入口方便单跑');
     });
@@ -12934,7 +12948,7 @@ app.whenReady().then(async () => {
 
     await t('SA2-6 ML 服务状态：降级显示「未知」而非抛错阻塞，且复用既有心跳而非独立新轮询', () => {
       const mlBlockStart = appSrc.indexOf("var rsbEl = document.getElementById('rsbMl')");
-      const mlBlock = appSrc.slice(mlBlockStart, mlBlockStart + 700);
+      const mlBlock = appSrc.slice(mlBlockStart, mlBlockStart + 1200);
       assert(/catch\s*\(e\)\s*\{[\s\S]*rsbEl[\s\S]*'未知'/.test(mlBlock), 'ML 探测失败必须降级为「未知」');
       assert(!/setInterval/.test(mlBlock), 'ML 状态刷新不得引入新的独立轮询回路（须复用既有心跳）');
     });

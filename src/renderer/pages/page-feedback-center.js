@@ -299,18 +299,136 @@ window['applyPageState_page-feedback-center'] = function(s) {
  * 各页脚本已全量加载，bare 调用解析到 window，同原内联口径）。菜单项严格保持
  * 原 closeTaskMenu 与业务函数的先后顺序。
  * ────────────────────────────────────────────────────────────────────────── */
-async function recordRecommendationEffectiveness(taskId) {
-  var recs = await window.api.recommendation.listByTask(taskId);
-  if (!Array.isArray(recs) || !recs.length) { showToast(t('该任务没有可核验的建议'), 'warning'); return; }
-  var toNumber = function(v) { if (v == null || String(v).trim() === '') return null; var n = parseFloat(v); if (!Number.isFinite(n)) throw new Error(t('请输入有效数值')); return n; };
+var _effectivenessTaskId = null;
+var _effectivenessRecommendations = [];
+var _effectivenessByRecommendation = {};
+
+function effectivenessRecommendedValue(rec) {
+  var min = rec.suggested_range_min;
+  var max = rec.suggested_range_max;
+  if (min != null && max != null) return (parseFloat(min) + parseFloat(max)) / 2;
+  if (min != null) return parseFloat(min);
+  if (max != null) return parseFloat(max);
+  return null;
+}
+
+function effectivenessNumber(value) {
+  if (value == null || String(value).trim() === '') return null;
+  var parsed = parseFloat(value);
+  if (!Number.isFinite(parsed)) throw new Error(t('请输入有效数值'));
+  return parsed;
+}
+
+function effectivenessJsonArray(value) {
+  if (Array.isArray(value)) return value;
   try {
+    var parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_e) {
+    return [];
+  }
+}
+
+function effectivenessDisplayValue(value, unit) {
+  if (value == null || !Number.isFinite(parseFloat(value))) return '<span class="text-gray-400">' + t('待记录') + '</span>';
+  return '<span class="mono-num">' + escapeHtml(String(value)) + (unit ? ' ' + escapeHtml(unit) : '') + '</span>';
+}
+
+function effectivenessMissingLabels(missing) {
+  var labels = {
+    Before: t('执行前值'),
+    Recommended: t('建议值'),
+    Approved: t('批准值'),
+    Executed: t('实际执行值'),
+    Observed: t('观察值')
+  };
+  return effectivenessJsonArray(missing).map(function(key) { return labels[key] || String(key); });
+}
+
+function renderRecommendationEffectivenessCards() {
+  return _effectivenessRecommendations.map(function(rec) {
+    var effect = _effectivenessByRecommendation[String(rec.id)] || null;
+    var recommended = effect && effect.recommended_value != null ? effect.recommended_value : effectivenessRecommendedValue(rec);
+    var approved = effect && effect.approved_value != null ? effect.approved_value : rec.final_execution_value;
+    var before = effect ? effect.before_value : null;
+    var executed = effect && effect.executed_value != null ? String(effect.executed_value) : '';
+    var observed = effect && effect.observed_value != null ? String(effect.observed_value) : '';
+    var sideEffects = effect ? effectivenessJsonArray(effect.side_effects_json).join('; ') : '';
+    var missing = effect ? effectivenessMissingLabels(effect.missing_json) : [];
+    var statusHtml = effect
+      ? (missing.length
+          ? '<span class="tag tag-warning">' + escapeHtml(t('待补录：{fields}', { fields: missing.join('/') })) + '</span>'
+          : '<span class="tag tag-success">' + t('证据完整') + '</span>')
+      : '<span class="tag">' + t('尚未记录') + '</span>';
+    var unit = rec.unit || '';
+    return '<section class="card" style="padding:var(--space-4);margin-bottom:var(--space-3)">' +
+      '<div style="display:flex;justify-content:space-between;gap:var(--space-3);align-items:flex-start">' +
+        '<div><div style="font-weight:600">' + escapeHtml(rec.action_target_name || rec.action_target_code || t('未命名建议')) + '</div>' +
+        '<div class="text-xs text-gray-400">' + escapeHtml(rec.recommendation_code || ('#' + rec.id)) + ' · ' + escapeHtml(t(rec.expert_decision_status || 'pending')) + '</div></div>' +
+        statusHtml +
+      '</div>' +
+      '<div class="form-grid" style="margin-top:var(--space-3)">' +
+        '<div><label>' + t('执行前值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(before, unit) + '</div></div>' +
+        '<div><label>' + t('建议值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(recommended, unit) + '</div></div>' +
+        '<div><label>' + t('批准值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(approved, unit) + '</div></div>' +
+        '<div><label for="effectExecuted-' + rec.id + '">' + t('实际执行值') + '</label><input class="form-input mono-num" id="effectExecuted-' + rec.id + '" inputmode="decimal" value="' + escapeHtml(executed) + '" placeholder="' + escapeHtml(t('可留空，后续补录')) + '"></div>' +
+        '<div><label for="effectObserved-' + rec.id + '">' + t('观察值') + '</label><input class="form-input mono-num" id="effectObserved-' + rec.id + '" inputmode="decimal" value="' + escapeHtml(observed) + '" placeholder="' + escapeHtml(t('可留空，后续补录')) + '"></div>' +
+      '</div>' +
+      '<div style="margin-top:var(--space-3)"><label for="effectSideEffects-' + rec.id + '">' + t('副作用（用分号分隔）') + '</label>' +
+        '<input class="form-input" id="effectSideEffects-' + rec.id + '" value="' + escapeHtml(sideEffects) + '" maxlength="4000" placeholder="' + escapeHtml(t('无副作用可留空')) + '"></div>' +
+      '<div style="display:flex;justify-content:flex-end;margin-top:var(--space-3)">' +
+        '<button class="btn btn-primary" ' + gwAction('fb.saveEffectiveness', rec.id) + '>' + (effect ? t('保存补录') : t('保存此建议')) + '</button>' +
+      '</div>' +
+    '</section>';
+  }).join('');
+}
+
+async function recordRecommendationEffectiveness(taskId) {
+  try {
+    var recs = await window.api.recommendation.listByTask(taskId);
+    if (!Array.isArray(recs) || !recs.length) { showToast(t('该任务没有可核验的建议'), 'warning'); return; }
+    var listed = await window.api.recommendationEffectiveness.list(taskId);
+    var effects = listed && listed.ok === true && Array.isArray(listed.data) ? listed.data : [];
+    _effectivenessTaskId = taskId;
+    _effectivenessRecommendations = recs;
+    _effectivenessByRecommendation = {};
+    effects.forEach(function(effect) {
+      _effectivenessByRecommendation[String(effect.recommendation_id)] = effect;
+    });
+    var body = '<p class="text-sm text-gray-400" style="margin-top:0">' + t('逐条记录建议的执行与观察结果；未填项可保存并在后续补录。只有五值证据完整的建议才进入训练候选。') + '</p>' +
+      '<div id="effectivenessCards">' + renderRecommendationEffectivenessCards() + '</div>';
+    var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
+    showModal(t('建议兑现与效果证据'), body, footer, true);
+  } catch (e) {
+    showToast(e.message || t('建议兑现记录失败'), 'error');
+  }
+}
+
+async function saveRecommendationEffectiveness(recommendationId) {
+  var rec = _effectivenessRecommendations.find(function(item) { return item.id === recommendationId; });
+  if (!rec || !_effectivenessTaskId) return;
+  try {
+    var executedEl = document.getElementById('effectExecuted-' + recommendationId);
+    var observedEl = document.getElementById('effectObserved-' + recommendationId);
+    var sideEffectsEl = document.getElementById('effectSideEffects-' + recommendationId);
     var token = await requestCapabilityToken('recommendation.effectiveness.edit', t('记录建议兑现会影响训练候选口径，请输入密码确认'));
     if (!token) return;
-    var result = await window.api.recommendationEffectiveness.upsert({ recommendation_id: recs[0].id, executed_value: toNumber(window.prompt(t('实际执行值（可留空）'), '')), observed_value: toNumber(window.prompt(t('观察值（可留空）'), '')), side_effects: String(window.prompt(t('副作用（用分号分隔）'), '') || '').split(';').map(function(x) { return x.trim(); }).filter(Boolean), capabilityToken: token });
+    var result = await window.api.recommendationEffectiveness.upsert({
+      recommendation_id: recommendationId,
+      executed_value: effectivenessNumber(executedEl ? executedEl.value : ''),
+      observed_value: effectivenessNumber(observedEl ? observedEl.value : ''),
+      side_effects: String(sideEffectsEl ? sideEffectsEl.value : '').split(';').map(function(value) { return value.trim(); }).filter(Boolean),
+      capabilityToken: token
+    });
     if (!result || result.ok !== true) throw new Error(gwApiErr(result, t('建议兑现记录失败')));
-    var missing = JSON.parse(result.data.missing_json || '[]');
+    _effectivenessByRecommendation[String(recommendationId)] = result.data;
+    var cards = document.getElementById('effectivenessCards');
+    if (cards) cards.innerHTML = renderRecommendationEffectivenessCards();
+    var missing = effectivenessMissingLabels(result.data.missing_json);
     showToast(missing.length ? t('已保存，尚缺：{fields}', { fields: missing.join('/') }) : t('已保存建议兑现并进入待审核训练候选'), missing.length ? 'warning' : 'success');
-  } catch (e) { showToast(e.message || t('建议兑现记录失败'), 'error'); }
+  } catch (e) {
+    showToast(e.message || t('建议兑现记录失败'), 'error');
+  }
 }
 
 gwRegisterActions({
@@ -360,6 +478,7 @@ gwRegisterActions({
   'fb.openReportMenu': function (tid) { openTaskReport(tid); closeTaskMenu(); },
   'fb.reFeedback':    function (tid) { closeTaskMenu(); showFeedbackModal(tid); },
   'fb.recordEffectiveness': function (tid) { closeTaskMenu(); recordRecommendationEffectiveness(tid); },
+  'fb.saveEffectiveness': function (recommendationId) { saveRecommendationEffectiveness(recommendationId); },
   'fb.archive':       function (tid) { closeTaskMenu(); archiveTask(tid); },
   'fb.startReview':   function (tid) { closeTaskMenu(); startReview(tid); },
   'fb.cloneTask':     function (tid) { cloneTask(tid); closeTaskMenu(); },

@@ -57,6 +57,25 @@ async function waitForHealth(child, url) {
   throw new Error(`隔离 ML 服务 45 秒内未就绪：${lastError}`);
 }
 
+async function waitForSettledReadiness(child, url) {
+  const deadline = Date.now() + 240000;
+  let last = null;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`隔离 ML 服务提前退出，exit=${child.exitCode}`);
+    try {
+      const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) });
+      last = await response.json();
+      if (response.ok && (last.service_state === 'ready' || last.service_state === 'degraded' || last.service_state === 'failed')) {
+        return last;
+      }
+    } catch (error) {
+      last = { error: error instanceof Error ? error.message : String(error) };
+    }
+    await sleep(1000);
+  }
+  throw new Error(`隔离 ML 服务 240 秒内未完成预热：${JSON.stringify(last)}`);
+}
+
 function waitForExit(child, timeoutMs) {
   return new Promise(resolve => {
     if (child.exitCode !== null) return resolve(child.exitCode);
@@ -74,10 +93,70 @@ async function stopOwnedProcess(child) {
   }
 }
 
+async function runColdStartProbe(attempt) {
+  const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), `cogni-g-q1-cold-${attempt}-`));
+  const modelDir = path.join(temporaryDir, 'models');
+  const port = await getFreePort();
+  const url = `http://127.0.0.1:${port}`;
+  const environment = {
+    ...process.env,
+    ML_MODEL_DIR: modelDir,
+    ML_PORT: String(port),
+    ML_AUTH_TOKEN: '',
+  };
+  delete environment.ML_PARENT_PID;
+
+  let child;
+  try {
+    child = spawn(python, ['server.py'], { cwd: mlRoot, env: environment, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', chunk => process.stdout.write(`[Q1 cold ${attempt}] ${chunk}`));
+    child.stderr.on('data', chunk => process.stderr.write(`[Q1 cold ${attempt}] ${chunk}`));
+    await waitForHealth(child, url);
+
+    // warming 查询并发门：即使预热恰好已经完成，24 个状态查询也必须快速返回，
+    // 不得排队等待某个持锁重型 import。
+    const queryStarted = Date.now();
+    const responses = await Promise.all(Array.from({ length: 24 }, () => fetch(`${url}/train_status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(2000),
+    }).then(response => response.json())));
+    const queryElapsed = Date.now() - queryStarted;
+    if (queryElapsed >= 2000) throw new Error(`并发 train_status 查询耗时过长：${queryElapsed}ms`);
+    for (const response of responses) {
+      if (!['alive', 'warming', 'ready', 'degraded'].includes(response.service_state)) {
+        throw new Error(`非法冷启动状态：${JSON.stringify(response)}`);
+      }
+    }
+
+    const settled = await waitForSettledReadiness(child, url);
+    if (settled.service_state === 'failed') {
+      throw new Error(`冷启动预热失败：${settled.readiness_code} ${settled.readiness_message}`);
+    }
+    if (settled.ml_available !== true) {
+      throw new Error(`冷启动依赖未就绪：${JSON.stringify(settled)}`);
+    }
+    if (settled.model_loaded !== false || settled.readiness_code !== 'MODEL_NOT_LOADED') {
+      throw new Error(`空模型目录应稳定降级为 MODEL_NOT_LOADED：${JSON.stringify(settled)}`);
+    }
+    console.log(`[Q1] 冷启动 ${attempt}/3 通过（并发状态查询 ${queryElapsed}ms，state=${settled.service_state}）`);
+  } finally {
+    await stopOwnedProcess(child);
+    fs.rmSync(temporaryDir, { recursive: true, force: true });
+    if (fs.existsSync(temporaryDir)) throw new Error(`冷启动临时目录清理失败：${temporaryDir}`);
+  }
+}
+
 async function main() {
   requireFile(python, 'Python 虚拟环境');
   requireFile(electron, 'Electron 测试运行器');
   requireFile(path.join(repoRoot, 'dist', 'services', 'ml-bridge-service.js'), '构建产物（请先 npm run build）');
+
+  // 发布门固定做三次全新 Python 进程/空模型目录冷启动；前两次只验预热与清理，
+  // 第三次继续执行完整 train → predict 在线矩阵，避免把训练成本无意义放大三倍。
+  await runColdStartProbe(1);
+  await runColdStartProbe(2);
 
   const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-g-q1-online-'));
   const modelDir = path.join(temporaryDir, 'models');
@@ -103,7 +182,14 @@ async function main() {
     const health = await waitForHealth(mlProcess, url);
     if (health.model_loaded !== false) throw new Error('空隔离目录意外加载了既有模型');
     if (!fs.existsSync(modelDir)) throw new Error('隔离服务未初始化 ML_MODEL_DIR');
-    console.log(`[Q1] 隔离服务健康检查通过（port=${port}，model_loaded=false）`);
+    const settled = await waitForSettledReadiness(mlProcess, url);
+    if (settled.service_state === 'failed' || settled.ml_available !== true) {
+      throw new Error(`第三次冷启动预热失败：${JSON.stringify(settled)}`);
+    }
+    if (settled.readiness_code !== 'MODEL_NOT_LOADED') {
+      throw new Error(`第三次空模型冷启动状态异常：${JSON.stringify(settled)}`);
+    }
+    console.log(`[Q1] 冷启动 3/3 通过（port=${port}，state=${settled.service_state}）`);
 
     const e2eEnvironment = {
       ...process.env,

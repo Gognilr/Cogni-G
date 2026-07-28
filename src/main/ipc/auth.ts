@@ -15,6 +15,7 @@ import { HIGH_RISK_OPS } from '../ipc-capabilities';
 import { userRepository } from '../../repositories/user-repository';
 import { RateLimiter } from '../utils/rate-limiter';
 import { BoundedKeyedRateLimiter } from '../utils/bounded-keyed-rate-limiter';
+import { getDatabase } from '../database';
 
 // Argon2id 参数常量（OWASP 推荐）
 const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLength: 32 } as const;
@@ -22,13 +23,42 @@ const ARGON2_PARAMS = { parallelism: 1, iterations: 3, memorySize: 65536, hashLe
 const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
   'setting.setSuperDevPassword', 'setting.clearDatabase',
+  'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',
+  'rule:ignoreDraftRule', 'rule:importConstraintRules',
+  'rule:deleteExpertExperience', 'rule:deleteExpressionRule', 'rule:markCaseAsGoldenTask',
+  'industrialLimits.edit',
 ]);
 // 登录属于独立攻击面：不与其它高风险操作共用令牌桶，避免正常维护操作影响认证。
 const loginLimiter = new RateLimiter({ tokensPerInterval: 10, intervalMs: 60_000 });
 const loginLimitersByUsername = new BoundedKeyedRateLimiter(1_000, 10 * 60_000, 5, 60_000);
-function writeAuthAudit(entry: Parameters<typeof auditRepository.writeAuditLog>[0]): void {
-  try { auditRepository.writeAuditLog(entry); }
-  catch (e) { log.error(`[Auth] 登录审计写入失败: ${(e as Error).message}`); }
+const AUDIT_UNAVAILABLE_MESSAGE = '审计服务不可用，认证或高危授权已阻断';
+
+export class AuthAuditUnavailableError extends Error {
+  readonly errorCode = 'AUDIT_UNAVAILABLE';
+
+  constructor(cause: unknown) {
+    super(AUDIT_UNAVAILABLE_MESSAGE);
+    this.name = 'AuthAuditUnavailableError';
+    (this as Error & { cause?: unknown }).cause = cause;
+  }
+}
+
+export function writeAuthAudit(entry: Parameters<typeof auditRepository.writeAuditLog>[0]): ReturnType<typeof auditRepository.writeAuditLog> {
+  try {
+    return auditRepository.writeAuditLog(entry);
+  } catch (error) {
+    log.error(`[Auth] 认证审计写入失败，操作已阻断: ${(error as Error).message}`);
+    throw new AuthAuditUnavailableError(error);
+  }
+}
+
+function authCommitError(error: unknown) {
+  if (error instanceof AuthAuditUnavailableError ||
+      (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'AUDIT_UNAVAILABLE')) {
+    return ipcErr(IPC_ERROR_CODES.AUDIT_UNAVAILABLE, AUDIT_UNAVAILABLE_MESSAGE);
+  }
+  log.error(`[Auth] 认证事务提交失败: ${(error as Error).message}`);
+  return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, '认证记录提交失败，操作已阻断');
 }
 
 // ── 辅助：对密码进行 Argon2id 哈希 ──────────────────────────────────────────
@@ -79,11 +109,29 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!params?.username || !params?.displayName || !params?.password) return ipcErr('INVALID_PARAM', '参数不完整');
     if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码长度至少 8 位');
     const hash = await hashPassword(params.password);
-    const user = userRepository.create({ username: params.username, display_name: params.displayName, password_hash: hash, role: 'admin' });
-    settingsRepository.delete('password_hash_v2');
-    settingsRepository.delete('password_hash');
-    settingsRepository.delete('password_salt');
-    settingsRepository.delete('legacy_password_reset_required');
+    let user: ReturnType<typeof userRepository.create>;
+    try {
+      user = getDatabase().transaction(() => {
+        if (userRepository.countAll() > 0) throw Object.assign(new Error('系统已有用户，不能重复初始化'), { errorCode: 'ALREADY_EXISTS' });
+        const created = userRepository.create({ username: params.username, display_name: params.displayName, password_hash: hash, role: 'admin' });
+        settingsRepository.delete('password_hash_v2');
+        settingsRepository.delete('password_hash');
+        settingsRepository.delete('password_salt');
+        settingsRepository.delete('legacy_password_reset_required');
+        writeAuthAudit({
+          action_code: 'INITIAL_ADMIN_CREATED',
+          action_target_type: 'user',
+          action_target_id: created.id,
+          operator_name: created.display_name,
+        });
+        return created;
+      })();
+    } catch (error) {
+      if (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'ALREADY_EXISTS') {
+        return ipcErr('ALREADY_EXISTS', '系统已有用户，不能重复初始化');
+      }
+      return authCommitError(error);
+    }
     setCurrentUser({ id: user.id, username: user.username, display_name: user.display_name, role: 'admin' });
     return ipcOk({ id: user.id, username: user.username, display_name: user.display_name, role: user.role });
   });
@@ -99,17 +147,32 @@ export function registerAuthHandlers(ctx: IpcContext): void {
       : false;
     if (!user) {
       await hashPassword(password);
-      writeAuthAudit({ action_code: 'LOGIN_FAILED', action_target_type: 'user', operator_name: username, detail_json: JSON.stringify({ reason: 'unknown_username' }) });
+      try {
+        writeAuthAudit({ action_code: 'LOGIN_FAILED', action_target_type: 'user', operator_name: username, detail_json: JSON.stringify({ reason: 'unknown_username' }) });
+      } catch (error) {
+        return authCommitError(error);
+      }
       return ipcErr('UNAUTHORIZED', '用户名或密码错误');
     }
     if (!ok) {
-      writeAuthAudit({ action_code: 'LOGIN_FAILED', action_target_type: 'user', action_target_id: user.id, operator_name: username });
+      try {
+        writeAuthAudit({ action_code: 'LOGIN_FAILED', action_target_type: 'user', action_target_id: user.id, operator_name: username });
+      } catch (error) {
+        return authCommitError(error);
+      }
       return ipcErr('UNAUTHORIZED', '用户名或密码错误');
     }
-    userRepository.touchLastLogin(user.id);
     const currentUser = { id: user.id, username: user.username, display_name: user.display_name, role: user.role };
+    try {
+      // P1-06：最后登录时间与正式审计同事务；只有持久化成功后才建立内存会话。
+      getDatabase().transaction(() => {
+        userRepository.touchLastLogin(user.id);
+        writeAuthAudit({ action_code: 'LOGIN_SUCCESS', action_target_type: 'user', action_target_id: user.id, operator_name: user.display_name });
+      })();
+    } catch (error) {
+      return authCommitError(error);
+    }
     setCurrentUser(currentUser);
-    writeAuthAudit({ action_code: 'LOGIN_SUCCESS', action_target_type: 'user', action_target_id: user.id, operator_name: user.display_name });
     return ipcOk(currentUser);
   });
 
@@ -141,7 +204,24 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!ok) return ipcErr('UNAUTHORIZED', '旧密码错误');
     if (newPassword.length < 8) return ipcErr('WEAK_PASSWORD', '新密码至少 8 位');
     const newHash = await hashPassword(newPassword);
-    userRepository.updatePasswordHash(cu.id, newHash);
+    try {
+      getDatabase().transaction(() => {
+        if (!userRepository.updatePasswordHash(cu.id, newHash)) {
+          throw Object.assign(new Error('用户不存在'), { errorCode: 'NOT_FOUND' });
+        }
+        writeAuthAudit({
+          action_code: 'OWN_PASSWORD_CHANGED',
+          action_target_type: 'user',
+          action_target_id: cu.id,
+          operator_name: cu.display_name,
+        });
+      })();
+    } catch (error) {
+      if (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'NOT_FOUND') {
+        return ipcErr('NOT_FOUND', '用户不存在');
+      }
+      return authCommitError(error);
+    }
     return ipcOk(true);
   });
 
@@ -156,22 +236,76 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!params?.username || !params?.displayName || !params?.password) return ipcErr('INVALID_PARAM', '参数不完整');
     if (params.password.length < 8) return ipcErr('WEAK_PASSWORD', '密码至少 8 位');
+    if (params.role !== 'admin' && params.role !== 'operator') return ipcErr('INVALID_PARAM', '用户角色无效');
     if (userRepository.findByUsername(params.username)) return ipcErr('ALREADY_EXISTS', '用户名已存在');
     const hash = await hashPassword(params.password);
-    const user = userRepository.create({ username: params.username, display_name: params.displayName, password_hash: hash, role: params.role ?? 'operator' });
+    let user: ReturnType<typeof userRepository.create>;
+    try {
+      user = getDatabase().transaction(() => {
+        if (userRepository.findByUsername(params.username)) {
+          throw Object.assign(new Error('用户名已存在'), { errorCode: 'ALREADY_EXISTS' });
+        }
+        const created = userRepository.create({
+          username: params.username,
+          display_name: params.displayName,
+          password_hash: hash,
+          role: params.role,
+        });
+        const actor = getCurrentUser()!;
+        writeAuthAudit({
+          action_code: 'USER_CREATED',
+          action_target_type: 'user',
+          action_target_id: created.id,
+          operator_name: actor.display_name,
+          detail_json: JSON.stringify({ role: created.role }),
+        });
+        return created;
+      })();
+    } catch (error) {
+      if (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'ALREADY_EXISTS') {
+        return ipcErr('ALREADY_EXISTS', '用户名已存在');
+      }
+      return authCommitError(error);
+    }
     return ipcOk({ id: user.id, username: user.username, display_name: user.display_name, role: user.role });
   });
 
   ipcMain.handle('auth:updateUser', (_event, id: number, data: { display_name?: string; role?: 'admin' | 'operator' }) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!id) return ipcErr('INVALID_PARAM', 'id 不能为空');
-    // 不允许降级最后一个 admin
-    if (data.role === 'operator' && userRepository.countAdmins() <= 1) {
-      const u = userRepository.findById(id);
-      if (u?.role === 'admin') return ipcErr('FORBIDDEN', '系统至少需要保留一个管理员');
+    if (data.role !== undefined && data.role !== 'admin' && data.role !== 'operator') {
+      return ipcErr('INVALID_PARAM', '用户角色无效');
     }
-    const ok = userRepository.updateProfile(id, data);
-    return ok ? ipcOk({ id }) : ipcErr('NOT_FOUND', '用户不存在');
+    try {
+      const ok = getDatabase().transaction(() => {
+        const target = userRepository.findById(id);
+        if (!target) return false;
+        // 检查与写入在同一写事务中，避免并发降级最后一个 admin 的 TOCTOU。
+        if (data.role === 'operator' && target.role === 'admin' && userRepository.countAdmins() <= 1) {
+          throw Object.assign(new Error('系统至少需要保留一个管理员'), { errorCode: 'LAST_ADMIN' });
+        }
+        const changed = userRepository.updateProfile(id, data);
+        if (!changed) return false;
+        const actor = getCurrentUser()!;
+        writeAuthAudit({
+          action_code: 'USER_UPDATED',
+          action_target_type: 'user',
+          action_target_id: id,
+          operator_name: actor.display_name,
+          detail_json: JSON.stringify({
+            display_name_changed: data.display_name !== undefined,
+            role: data.role ?? target.role,
+          }),
+        });
+        return true;
+      })();
+      return ok ? ipcOk({ id }) : ipcErr('NOT_FOUND', '用户不存在');
+    } catch (error) {
+      if (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'LAST_ADMIN') {
+        return ipcErr('FORBIDDEN', '系统至少需要保留一个管理员');
+      }
+      return authCommitError(error);
+    }
   });
 
   ipcMain.handle('auth:resetPassword', async (_event, id: number, newPassword: string) => {
@@ -179,20 +313,53 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     if (!id || !newPassword) return ipcErr('INVALID_PARAM', '参数不完整');
     if (newPassword.length < 8) return ipcErr('WEAK_PASSWORD', '密码至少 8 位');
     const hash = await hashPassword(newPassword);
-    userRepository.updatePasswordHash(id, hash);
+    try {
+      const ok = getDatabase().transaction(() => {
+        if (!userRepository.updatePasswordHash(id, hash)) return false;
+        const actor = getCurrentUser()!;
+        writeAuthAudit({
+          action_code: 'USER_PASSWORD_RESET',
+          action_target_type: 'user',
+          action_target_id: id,
+          operator_name: actor.display_name,
+        });
+        return true;
+      })();
+      if (!ok) return ipcErr('NOT_FOUND', '用户不存在');
+    } catch (error) {
+      return authCommitError(error);
+    }
     return ipcOk(true);
   });
 
   ipcMain.handle('auth:setUserActive', (_event, id: number, active: boolean) => {
     try { ctx.requireAdmin(); } catch(e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     if (!id) return ipcErr('INVALID_PARAM', 'id 不能为空');
-    // 不允许停用最后一个 admin
-    if (!active && userRepository.countAdmins() <= 1) {
-      const u = userRepository.findById(id);
-      if (u?.role === 'admin') return ipcErr('FORBIDDEN', '系统至少需要保留一个活跃管理员');
+    try {
+      const ok = getDatabase().transaction(() => {
+        const target = userRepository.findById(id);
+        if (!target) return false;
+        if (!active && target.role === 'admin' && userRepository.countAdmins() <= 1) {
+          throw Object.assign(new Error('系统至少需要保留一个活跃管理员'), { errorCode: 'LAST_ADMIN' });
+        }
+        const changed = userRepository.setActive(id, active);
+        if (!changed) return false;
+        const actor = getCurrentUser()!;
+        writeAuthAudit({
+          action_code: active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+          action_target_type: 'user',
+          action_target_id: id,
+          operator_name: actor.display_name,
+        });
+        return true;
+      })();
+      return ok ? ipcOk({ id, active }) : ipcErr('NOT_FOUND', '用户不存在');
+    } catch (error) {
+      if (error && typeof error === 'object' && (error as { errorCode?: string }).errorCode === 'LAST_ADMIN') {
+        return ipcErr('FORBIDDEN', '系统至少需要保留一个活跃管理员');
+      }
+      return authCommitError(error);
     }
-    const ok = userRepository.setActive(id, active);
-    return ok ? ipcOk({ id, active }) : ipcErr('NOT_FOUND', '用户不存在');
   });
 
   // ── 向后兼容：仅保留仍有调用方的密码验证接口 ─────────────────────────────
@@ -247,20 +414,46 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     const cu = getCurrentUser();
     if (!cu) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '未登录，无法申请 capability token');
     if (ADMIN_ONLY_CAPABILITY_OPS.has(op) && cu.role !== 'admin') {
+      try {
+        writeAuthAudit({
+          action_code: 'capability_request_failed',
+          action_target_type: 'user',
+          action_target_id: cu.id,
+          operator_name: cu.display_name,
+          detail_json: JSON.stringify({ op, reason: 'admin_required' }),
+        });
+      } catch (error) {
+        return authCommitError(error);
+      }
       return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, `操作 ${op} 仅限管理员申请 capability token`);
     }
     const user = userRepository.findById(cu.id);
     if (!user) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '用户不存在');
     const passwordOk = await argon2Verify({ password, hash: user.password_hash });
     if (!passwordOk) {
-      auditRepository.writeAuditLog({
-        action_code: 'capability_request_failed',
+      try {
+        writeAuthAudit({
+          action_code: 'capability_request_failed',
+          action_target_type: 'user',
+          action_target_id: cu.id,
+          operator_name: cu.display_name,
+          detail_json: JSON.stringify({ op, reason: 'wrong_password' }),
+        });
+      } catch (error) {
+        return authCommitError(error);
+      }
+      return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '密码错误，capability token 签发失败');
+    }
+    try {
+      writeAuthAudit({
+        action_code: 'capability_request_approved',
         action_target_type: 'user',
         action_target_id: cu.id,
         operator_name: cu.display_name,
-        detail_json: JSON.stringify({ op, reason: 'wrong_password' }),
+        detail_json: JSON.stringify({ op }),
       });
-      return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '密码错误，capability token 签发失败');
+    } catch (error) {
+      return authCommitError(error);
     }
     // P0-#5：token 绑定签发用户（会话切换/登出时整体作废），并如实回报该 op 的真实 TTL
     const token = capabilityManager.issue(op, cu.id);

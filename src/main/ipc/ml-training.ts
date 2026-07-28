@@ -68,7 +68,7 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
     if (!win) return { ok: false, error: '无法获取活动窗口' };
     const result = await dialog.showOpenDialog(win, {
       title: '选择训练数据 Excel 文件',
-      filters: [{ name: 'Excel 文件', extensions: ['xlsx', 'xls'] }, { name: '所有文件', extensions: ['*'] }],
+      filters: [{ name: 'Excel 文件', extensions: ['xlsx'] }],
       properties: ['openFile'],
     });
     return result.canceled || result.filePaths.length === 0

@@ -16,11 +16,22 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
+const { resolveDiagnosticOutput } = require('./diagnostic-output');
 const STDOUT_ONLY = argv.includes('--stdout');
 const dateArg = argv.find(a => a.startsWith('--date='));
 const SNAP_DATE = dateArg ? dateArg.slice('--date='.length) : new Date().toISOString().slice(0, 10);
 const DOC_PATH = path.join(ROOT, 'docs', 'V5.2', '可维护性评分规则.md');
 const JSON_PATH = path.join(ROOT, 'docs', 'V5.2', 'metrics', `maintainability-score-${SNAP_DATE}.json`);
+const OUTPUT = resolveDiagnosticOutput(argv, {
+  name: 'maintainability-score',
+  baselineDir: path.join(ROOT, 'docs', 'V5.2'),
+});
+const OUTPUT_DOC_PATH = OUTPUT.updateBaseline
+  ? DOC_PATH
+  : path.join(OUTPUT.outputDir, path.basename(DOC_PATH));
+const OUTPUT_JSON_PATH = OUTPUT.updateBaseline
+  ? JSON_PATH
+  : path.join(OUTPUT.outputDir, path.basename(JSON_PATH));
 
 const rel = f => path.relative(ROOT, f).replace(/\\/g, '/');
 const exists = f => fs.existsSync(f);
@@ -420,11 +431,11 @@ const markdown = render(snapshot);
 if (STDOUT_ONLY) {
   process.stdout.write(markdown);
 } else {
-  fs.mkdirSync(path.dirname(DOC_PATH), { recursive: true });
-  fs.mkdirSync(path.dirname(JSON_PATH), { recursive: true });
-  fs.writeFileSync(DOC_PATH, markdown, 'utf8');
-  fs.writeFileSync(JSON_PATH, JSON.stringify(snapshot, null, 2), 'utf8');
-  console.log(`Wrote ${rel(DOC_PATH)}`);
-  console.log(`Wrote ${rel(JSON_PATH)}`);
+  fs.mkdirSync(path.dirname(OUTPUT_DOC_PATH), { recursive: true });
+  fs.mkdirSync(path.dirname(OUTPUT_JSON_PATH), { recursive: true });
+  fs.writeFileSync(OUTPUT_DOC_PATH, markdown, 'utf8');
+  fs.writeFileSync(OUTPUT_JSON_PATH, JSON.stringify(snapshot, null, 2), 'utf8');
+  console.log(`Wrote ${rel(OUTPUT_DOC_PATH)}`);
+  console.log(`Wrote ${rel(OUTPUT_JSON_PATH)}`);
   console.log(JSON.stringify({ score: snapshot.score, level: snapshot.level }, null, 2));
 }

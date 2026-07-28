@@ -609,8 +609,11 @@ function _renderReviewSummary(raw, fallbackText) {
 }
 
 window.markGolden = async function(caseId) {
+  var token = await requestCapabilityToken('rule:markCaseAsGoldenTask', t('标记黄金案例会影响知识复用，请二次验证'));
+  if (!token) return;
   try {
-    await window.api.rule.markCaseAsGoldenTask(caseId);
+    var res = await window.api.rule.markCaseAsGoldenTask(caseId, token);
+    if (_caseKnowledgeWriteFailed(res, t('标记失败: '))) return;
     showToast(t('已标记为黄金案例'), 'success');
     renderCaseReview();
   } catch (e) { showToast(t('标记失败: ') + (e.message || ''), 'error'); }

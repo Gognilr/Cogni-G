@@ -507,7 +507,7 @@ async function _dgRenderImportTab() {
   el.innerHTML =
     _dgIntroCard({
       what: t('批量导入 DCS/PLC 历史时序数据，积累训练样本'),
-      input: t('CSV / Excel（.csv / .xlsx / .xls），DCS 历史站导出，单文件上限 50 万行'),
+      input: t('CSV / Excel（.csv / .xlsx），DCS 历史站导出，单文件上限 50 万行'),
       output: t('写入历史训练库 → 供 ML 模型训练、相似工况检索'),
       next: [{ label: t('去位号映射'), tab: 'mapping' }]
     }) +
@@ -516,7 +516,7 @@ async function _dgRenderImportTab() {
       '<div style="font-size:calc(38px * var(--font-scale));line-height:1;margin-bottom:10px">' + icon('download', { size: 38 }) + '</div>' +
       '<div style="font-size:calc(15px * var(--font-scale));font-weight:600;color:var(--text-primary);margin-bottom:6px">' + escapeHtml(t('导入 DCS 历史数据')) + '</div>' +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);max-width:560px;margin:0 auto 14px;line-height:1.6">' +
-        escapeHtml(t('支持 CSV / Excel（.csv / .xlsx / .xls，DCS 历史站导出，单文件上限 50 万行）。下方为支持的两种表格结构，选择文件后系统会自动判断，导入前可手动改正。')) +
+        escapeHtml(t('支持 CSV / Excel（.csv / .xlsx，DCS 历史站导出，单文件上限 50 万行）。下方为支持的两种表格结构，选择文件后系统会自动判断，导入前可手动改正。')) +
       '</div>' +
       _dgFormatHelpHtml() +
       '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pickFile') + ' style="padding:10px 28px;font-size:calc(13px * var(--font-scale))">' + escapeHtml(t('选择文件')) + '</button>' +
@@ -2125,7 +2125,7 @@ function _labRenderTabContent(el) {
     '<div style="flex-shrink:0">' +
     _dgIntroCard({
       what: t('导入 Excel 化验分析报告，将指标值写入历史库或当前任务实测值'),
-      input: t('Excel 化验报告（.xlsx/.xls）+ 预先配置的解析模板（声明指标与单元格对应关系）'),
+      input: t('Excel 化验报告（.xlsx）+ 预先配置的解析模板（声明指标与单元格对应关系）'),
       output: t('写入历史训练库（ML 飞轮）或当前任务实测值（决策中心对照）'),
       next: [{ label: t('去时滞配对'), tab: 'pairing' }]
     }) +

@@ -2,6 +2,7 @@ import { ipcMain, dialog } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { getDatabase } from '../database';
 import { auditRepository } from '../../repositories/audit-repository';
@@ -22,6 +23,22 @@ import { complianceReportService } from '../../services/compliance-report-servic
 import { configurationChangeSetService, ConfigurationDomain } from '../../services/configuration-change-set-service';
 
 export function registerAuditHandlers(ctx: IpcContext): void {
+  const industrialCode = z.string().trim().min(1).max(200).regex(/^[^\u0000-\u001f\u007f]+$/);
+  const industrialLimitUpsertSchema = z.object({
+    param_code: industrialCode,
+    param_name: z.string().trim().min(1).max(200),
+    min_value: z.number().finite(),
+    max_value: z.number().finite(),
+    unit: z.string().trim().max(50).optional(),
+  }).strict().refine(value => value.min_value < value.max_value, {
+    message: 'min_value 必须小于 max_value',
+    path: ['min_value'],
+  });
+  const industrialLimitDeleteSchema = z.object({ paramCode: industrialCode }).strict();
+  const industrialLimitEnabledSchema = z.object({
+    paramCode: industrialCode,
+    enabled: z.boolean(),
+  }).strict();
   // F3：单机版的操作者身份以主进程认证会话为准，renderer 仅能传业务数据。
   const actorName = (): string => {
     const user = ctx.currentUser();
@@ -202,7 +219,8 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('audit:computeKAnonymity', (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'execute');
-    return ctx.runBackground(() => desensitizationPipeline.computeKAnonymity(taskId));
+    // computeKAnonymity 复用主连接与当前事务语义，暂不能安全迁入 worker；仅延后执行。
+    return ctx.deferSync(() => desensitizationPipeline.computeKAnonymity(taskId));
   });
 
   // G6: DP 预算查询与管理
@@ -599,86 +617,107 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return industrialLimitsRepository.listAllLimits();
   });
 
-  ipcMain.handle('industrialLimits:upsert', (_event, params: {
-    param_code: string;
-    param_name: string;
-    min_value: number;
-    max_value: number;
-    unit?: string;
-  }) => {
+  ipcMain.handle('industrialLimits:upsert', (_event, input: unknown, capabilityToken?: string) => {
     // I3：物理极值=规则引擎拦截阈值（安全约束），仅管理员可改。
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    if (!params.param_code || typeof params.param_code !== 'string') {
-      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'param_code 必须为非空字符串');
-    }
-    if (typeof params.min_value !== 'number' || typeof params.max_value !== 'number') {
-      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'min_value 和 max_value 必须为数值');
-    }
-    if (params.min_value >= params.max_value) {
-      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, `min_value(${params.min_value}) 必须小于 max_value(${params.max_value})`);
-    }
+    const parsed = industrialLimitUpsertSchema.safeParse(input);
+    if (!parsed.success) return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, parsed.error.issues[0]?.message || '参数校验失败');
+    const params = parsed.data;
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'industrialLimits.edit', {
+      targetType: 'industrial_limits',
+      operatorName: actorName(),
+    });
+    if (capErr) return capErr;
     try {
-      const before = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(params.param_code) ?? null;
-      const result = industrialLimitsRepository.upsertLimit(
-        params.param_code, params.param_name,
-        params.min_value, params.max_value, params.unit
-      );
-      const after = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(params.param_code) ?? null;
-      autoRegister('INDUSTRIAL_LIMIT', params.param_code, before, after);
-      auditRepository.writeAuditLog({
-        action_code: 'INDUSTRIAL_LIMIT_UPSERT',
-        action_target_type: 'industrial_limits',
-        action_target_id: 0,
-        operator_name: actorName(),
-        detail_json: JSON.stringify({ param_code: params.param_code, min: params.min_value, max: params.max_value }),
-      });
+      const result = getDatabase().transaction(() => {
+        const before = getDatabase().prepare('SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?').get(params.param_code) ?? null;
+        const saved = industrialLimitsRepository.upsertLimit(
+          params.param_code, params.param_name, params.min_value, params.max_value, params.unit,
+        );
+        const after = getDatabase().prepare('SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?').get(params.param_code) ?? null;
+        configurationChangeSetService.registerAutoApplied(
+          'INDUSTRIAL_LIMIT', params.param_code, before, after, actorName(),
+        );
+        auditRepository.writeAuditLog({
+          action_code: 'INDUSTRIAL_LIMIT_UPSERT',
+          action_target_type: 'industrial_limits',
+          action_target_id: 0,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ param_code: params.param_code, min: params.min_value, max: params.max_value }),
+        });
+        return saved;
+      })();
       return ipcOk(result);
     } catch (e) {
-      return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, (e as Error).message);
+      return ipcErr('INDUSTRIAL_LIMIT_MUTATION_FAILED', `物理极值保存失败，已回滚：${(e as Error).message}`);
     }
   });
 
-  ipcMain.handle('industrialLimits:delete', (_event, paramCode: string) => {
+  ipcMain.handle('industrialLimits:delete', (_event, paramCode: unknown, capabilityToken?: string) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    if (!paramCode || typeof paramCode !== 'string') {
-      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
-    }
-    const beforeDel = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(paramCode) ?? null;
-    const deleted = industrialLimitsRepository.deleteLimit(paramCode);
-    if (!deleted) {
-      return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${paramCode} 的记录`);
-    }
-    autoRegister('INDUSTRIAL_LIMIT', paramCode, beforeDel, null);
-    auditRepository.writeAuditLog({
-      action_code: 'INDUSTRIAL_LIMIT_DELETE',
-      action_target_type: 'industrial_limits',
-      action_target_id: 0,
-      operator_name: actorName(),
-      detail_json: JSON.stringify({ param_code: paramCode }),
+    const parsed = industrialLimitDeleteSchema.safeParse({ paramCode });
+    if (!parsed.success) return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, parsed.error.issues[0]?.message || '参数校验失败');
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'industrialLimits.edit', {
+      targetType: 'industrial_limits', operatorName: actorName(),
     });
-    return ipcOk({ deleted: true });
+    if (capErr) return capErr;
+    try {
+      const deleted = getDatabase().transaction(() => {
+        const before = getDatabase().prepare('SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?').get(parsed.data.paramCode) ?? null;
+        const ok = industrialLimitsRepository.deleteLimit(parsed.data.paramCode);
+        if (!ok) return false;
+        configurationChangeSetService.registerAutoApplied(
+          'INDUSTRIAL_LIMIT', parsed.data.paramCode, before, null, actorName(),
+        );
+        auditRepository.writeAuditLog({
+          action_code: 'INDUSTRIAL_LIMIT_DELETE',
+          action_target_type: 'industrial_limits',
+          action_target_id: 0,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ param_code: parsed.data.paramCode }),
+        });
+        return true;
+      })();
+      return deleted
+        ? ipcOk({ deleted: true })
+        : ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${parsed.data.paramCode} 的记录`);
+    } catch (error) {
+      return ipcErr('INDUSTRIAL_LIMIT_MUTATION_FAILED', `物理极值删除失败，已回滚：${(error as Error).message}`);
+    }
   });
 
   // 问题#9：物理极值启用/禁用（软删除语义，与约束规则页操作对齐）
-  ipcMain.handle('industrialLimits:setEnabled', (_event, paramCode: string, enabled: boolean) => {
+  ipcMain.handle('industrialLimits:setEnabled', (_event, paramCode: unknown, enabled: unknown, capabilityToken?: string) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    if (!paramCode || typeof paramCode !== 'string') {
-      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, 'paramCode 必须为非空字符串');
-    }
-    const beforeEn = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(paramCode) ?? null;
-    const ok = industrialLimitsRepository.setEnabled(paramCode, !!enabled);
-    if (!ok) {
-      return ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${paramCode} 的记录`);
-    }
-    const afterEn = getDatabase().prepare(`SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?`).get(paramCode) ?? null;
-    autoRegister('INDUSTRIAL_LIMIT', paramCode, beforeEn, afterEn);
-    auditRepository.writeAuditLog({
-      action_code: 'INDUSTRIAL_LIMIT_UPSERT',
-      action_target_type: 'industrial_limits',
-      action_target_id: 0,
-      operator_name: actorName(),
-      detail_json: JSON.stringify({ param_code: paramCode, enabled: !!enabled }),
+    const parsed = industrialLimitEnabledSchema.safeParse({ paramCode, enabled });
+    if (!parsed.success) return ipcErr(IPC_ERROR_CODES.SCHEMA_VALIDATION_FAILED, parsed.error.issues[0]?.message || '参数校验失败');
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'industrialLimits.edit', {
+      targetType: 'industrial_limits', operatorName: actorName(),
     });
-    return ipcOk({ enabled: !!enabled });
+    if (capErr) return capErr;
+    try {
+      const ok = getDatabase().transaction(() => {
+        const before = getDatabase().prepare('SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?').get(parsed.data.paramCode) ?? null;
+        const changed = industrialLimitsRepository.setEnabled(parsed.data.paramCode, parsed.data.enabled);
+        if (!changed) return false;
+        const after = getDatabase().prepare('SELECT param_code,param_name,min_value,max_value,unit,enabled FROM industrial_limits WHERE param_code=?').get(parsed.data.paramCode) ?? null;
+        configurationChangeSetService.registerAutoApplied(
+          'INDUSTRIAL_LIMIT', parsed.data.paramCode, before, after, actorName(),
+        );
+        auditRepository.writeAuditLog({
+          action_code: 'INDUSTRIAL_LIMIT_UPDATED',
+          action_target_type: 'industrial_limits',
+          action_target_id: 0,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ param_code: parsed.data.paramCode, enabled: parsed.data.enabled }),
+        });
+        return true;
+      })();
+      return ok
+        ? ipcOk({ enabled: parsed.data.enabled })
+        : ipcErr(IPC_ERROR_CODES.NOT_FOUND, `未找到 param_code=${parsed.data.paramCode} 的记录`);
+    } catch (error) {
+      return ipcErr('INDUSTRIAL_LIMIT_MUTATION_FAILED', `物理极值状态更新失败，已回滚：${(error as Error).message}`);
+    }
   });
 }

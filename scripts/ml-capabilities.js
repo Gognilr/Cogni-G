@@ -5,8 +5,8 @@
  * 查询本地 ML 服务 /health 的能力清单（coolprop / paddleocr / xgboost / sklearn / model /
  * rag_backend），写入项目根 `ml-capabilities.json` 并打印。用于：
  *   ① 交付验收区分「完整能力版 / 降级版」，杜绝功能承诺与安装包实际能力偏差；
- *   ② 作为 `verify:release` 的一环——ML 不在线（无法确认能力）时 exit 1，令发布门失败，
- *      避免把「另一次命令曾通过」当成完整发布证据。
+ *   ② 开发态人工探针。正式 `verify:release` 不读取开发机在线服务，而是由
+ *      probe-ml-artifact.py 启动 staging 内 exe 并把结果封入 artifact manifest。
  *
  * 用法：node scripts/ml-capabilities.js [--allow-offline]
  *   --allow-offline：ML 离线时写入 {reachable:false} 并 exit 0（开发态生成占位，不阻断）。

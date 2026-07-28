@@ -1774,7 +1774,13 @@ window.refreshRuntimeStatus = function() {
     if (!el && !rsbEl) return;
     try {
       var h = await window.api.ml.health();
-      if (h && h.healthy) {
+      if (h && (h.state === 'alive' || h.state === 'warming')) {
+        if (el) window.setSbItem(el, t('ML服务: 初始化中'), 'warn');
+        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 初始化中'), 'warn');
+      } else if (h && h.state === 'degraded') {
+        if (el) window.setSbItem(el, t('ML服务: 降级'), 'warn');
+        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 降级'), 'warn');
+      } else if (h && h.healthy) {
         if (el) window.setSbItem(el, t('ML服务: 在线'), 'ok');
         if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 在线'), 'ok');
       } else {

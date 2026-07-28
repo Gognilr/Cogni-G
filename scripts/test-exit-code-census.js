@@ -40,14 +40,26 @@ function stripComments(src) {
     .replace(/^[ \t]*\/\/.*$/gm, '');
 }
 
-const verifyScript = require(path.join(ROOT, 'package.json')).scripts.verify || '';
+const packageScripts = require(path.join(ROOT, 'package.json')).scripts || {};
+
+function expandScript(name, seen = new Set()) {
+  if (seen.has(name)) return '';
+  seen.add(name);
+  const body = packageScripts[name] || '';
+  const nested = [];
+  const re = /\bnpm run ([\w:-]+)/g;
+  let match;
+  while ((match = re.exec(body)) !== null) nested.push(expandScript(match[1], seen));
+  return `${body} ${nested.join(' ')}`;
+}
+
+const verifyScript = expandScript('verify');
 
 /** 该测试文件是否被 verify 链直接或经 npm script 间接执行。 */
 function inVerifyChain(basename) {
   const stem = basename.replace(/\.js$/, '');
   if (verifyScript.includes(basename)) return true;
-  const scripts = require(path.join(ROOT, 'package.json')).scripts;
-  return Object.entries(scripts).some(([name, body]) =>
+  return Object.entries(packageScripts).some(([name, body]) =>
     body.includes(basename) && new RegExp(`\\b(?:npm run |)${name}\\b`).test(verifyScript) && name !== 'verify'
   ) || verifyScript.includes(`test:${stem}`);
 }

@@ -32,7 +32,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     const parsed = parseIpcInput(PickInput, raw); if (!parsed.ok) return parsed.result;
     const result = await dialog.showOpenDialog({
       title: '选择 LIMS 化验导出文件',
-      filters: [{ name: 'LIMS 导出（Excel / CSV / JSON）', extensions: ['xlsx', 'xlsm', 'xls', 'csv', 'json'] }],
+      filters: [{ name: 'LIMS 导出（Excel / CSV / JSON）', extensions: ['xlsx', 'csv', 'json'] }],
       properties: ['openFile'],
     });
     if (result.canceled || !result.filePaths.length) return ipcOk(null);
@@ -46,7 +46,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     if (Object.keys(data.mappings).length > 1000) return ipcErr('INVALID_PARAM', '单次最多 1000 条化验项目映射');
     try {
       const filePath = assertSelectedFileAccess(
-        event.sender.id, data.file_path, ['xlsx', 'xlsm', 'xls', 'csv', 'json'], 25 * 1024 * 1024,
+        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024,
       );
       return ipcOk(await limsImportService.preview(filePath, data.mappings));
     }
@@ -60,7 +60,7 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
     const auth = requireImportToken(data.capabilityToken); if (auth) return auth;
     try {
       const filePath = assertSelectedFileAccess(
-        event.sender.id, data.file_path, ['xlsx', 'xlsm', 'xls', 'csv', 'json'], 25 * 1024 * 1024,
+        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], 25 * 1024 * 1024,
       );
       const result = await limsImportService.importFile({
         filePath, mappings: data.mappings, operatorName: actor(),

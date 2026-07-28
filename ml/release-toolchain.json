@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "python_version": "3.11.9",
+  "python_arch": "AMD64",
+  "pyinstaller_version": "6.21.0",
+  "pip_version": "24.0",
+  "node_version": "24.14.1",
+  "npm_version": "11.11.0"
+}

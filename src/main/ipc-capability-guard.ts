@@ -14,7 +14,12 @@
  * 返回 null = 消费成功（一次性，已删除 token）放行；返回 IpcResult = 失败。
  */
 
-import { capabilityManager, CapabilityError, CapabilityExpiredError } from './ipc-capabilities';
+import {
+  capabilityManager,
+  CapabilityActorMismatchError,
+  CapabilityError,
+  CapabilityExpiredError,
+} from './ipc-capabilities';
 import { auditRepository } from '../repositories/audit-repository';
 import { ipcErr, IPC_ERROR_CODES, type IpcResult } from './ipc-result';
 
@@ -27,7 +32,7 @@ export function consumeCapabilityOrErr(
     capabilityManager.consume(token || '', op);
     return null;
   } catch (e) {
-    const err = e as CapabilityError | CapabilityExpiredError;
+    const err = e as CapabilityError | CapabilityExpiredError | CapabilityActorMismatchError;
     auditRepository.writeAuditLog({
       action_code: 'capability_rejected',
       action_target_type: audit.targetType,

@@ -26,7 +26,7 @@ assert.strictEqual(typeof pkg.scripts['renderer:check'], 'string', '必须提供
 assert(pkg.scripts.build.includes('renderer:build'), '常规 build 必须先编译渲染层');
 assert(pkg.scripts.dist.includes('npm run build'), '打包必须消费含渲染产物的 build');
 assert(pkg.scripts.dev.includes('npm run build'), 'dev 必须先刷新编译产物，不能加载陈旧 bundle');
-assert(pkg.scripts.verify.includes('renderer:check'), 'verify 必须覆盖渲染构建与专项守卫');
+assert(`${pkg.scripts.verify || ''} ${pkg.scripts['verify:body'] || ''}`.includes('renderer:check'), 'verify 必须覆盖渲染构建与专项守卫');
 assert(pkg.devDependencies && pkg.devDependencies.vite, 'Vite 必须是开发依赖，不能进入运行时依赖');
 assert(Array.isArray(pkg.build.files) && pkg.build.files.includes('src/renderer/**/*'), 'electron-builder 必须随包携带本地渲染产物');
 
