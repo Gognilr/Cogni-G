@@ -92,7 +92,7 @@ function modelCardEvidence(artifacts: JsonObject, trainingRunId: string, targets
     const meta = parseObject(fs.readFileSync(metaPath, 'utf8'), 'model_meta');
     if (meta.training_run_id !== trainingRunId) return { status: 'unavailable', reason: '当前模型制品已不属于该训练回执；拒绝混用图证据' };
     const evidence = meta.model_card_evidence;
-    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return { status: 'unavailable', reason: '此训练版本未生成 K4 独立评估工件；请重新训练' };
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return { status: 'unavailable', reason: '此训练版本未生成独立评估证据；请重新训练' };
     const db = getDatabase();
     const qualification = db.prepare('SELECT engineering_tolerance_json FROM model_qualifications WHERE model_registry_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 1').get(modelId) as { engineering_tolerance_json?: string } | undefined;
     const tolerances = qualification?.engineering_tolerance_json ? parseObject(qualification.engineering_tolerance_json, 'engineering_tolerance_json') : {};
@@ -139,12 +139,12 @@ export class ModelCardService {
     const limitations = [
       '功能测试、训练收据或本地回归测试不能替代独立验证集或现场工况回放。',
       '模型仅适用于登记的 process_code 和训练数据范围；超出范围必须按 OOD/人工复核流程处理。',
-      ...(hasIndustrialEvidence ? ['工业验证记录由本地用户录入，发布前仍须由 Q2 人工核验原始证据与辅助决策边界签审。'] : ['源码中未发现明确证据：该模型的独立验证集、现场回放、误报漏报统计及恢复演练。']),
+      ...(hasIndustrialEvidence ? ['工业验证记录由本地用户录入，发布前仍须由具备权限的人员核验原始证据并签审辅助决策边界。'] : ['源码中未发现明确证据：该模型的独立验证集、现场回放、误报漏报统计及恢复演练。']),
     ];
     const readinessBlockers = [
       ...(registry.status === 'approved' || registry.status === 'active' ? [] : [`模型注册状态为 ${registry.status}，尚未完成审批。`]),
       ...(hasIndustrialEvidence ? [] : ['源码中未发现明确证据：现场工业验证；生产就绪与发布结论已阻断。']),
-      'Q2 需要用户持有的现场确认；仓库内测试不可自动生成生产发布结论。',
+      '生产发布需要用户持有的现场确认；仓库内测试不可自动生成生产发布结论。',
     ];
     return {
       registry,
@@ -168,7 +168,7 @@ export class ModelCardService {
           independent_validation: hasIndustrialEvidence ? industrialValidation : { status: '源码中未发现明确证据' },
         },
         model_card_evaluation: modelCardEvidence(evidence.artifacts, registry.training_run_id, config.target_field_codes, registry.id),
-        ood_coverage: hasIndustrialEvidence ? industrialValidation.ood_coverage : { status: '源码中未发现明确证据：M3 训练回执未记录 OOD 覆盖统计' },
+        ood_coverage: hasIndustrialEvidence ? industrialValidation.ood_coverage : { status: '源码中未发现明确证据：训练收据未记录 OOD 覆盖统计' },
         known_limitations: limitations,
         approval: {
           status: registry.status,

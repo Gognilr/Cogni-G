@@ -90,7 +90,7 @@ export function evaluate(dims: SevenDims): EvidenceVerdict {
     reasons.push(mk('DATA', 'DATA_GRADE_D', '数据等级 D 或缺评估，任何结论无锚', '补采/清洗使该批数据达 C 级以上'));
   if (!(dims.modelStatus === 'VALIDATED' || dims.modelStatus === 'QUALIFIED'))
     reasons.push(mk('MODEL', 'MODEL_NOT_VALIDATED', '模型工程验证未完成或已吊销/退役',
-      dims.missingEvidence && dims.missingEvidence.length > 0 ? dims.missingEvidence : '完成 K2 六门工程验证后重评资格'));
+      dims.missingEvidence && dims.missingEvidence.length > 0 ? dims.missingEvidence : '完成六门工程验证后重新评估模型资格'));
   if (dims.ood === 'OUT_OF_DOMAIN')
     reasons.push(mk('OOD', 'OOD_OUT', '当前工况超应用域，模型不背书', '线下 DOE/小试扩域后重训，或专家复核'));
   if (dims.ruleVerdict === 'contradicted' || dims.ruleBlocked || dims.physicsCheckPassed === false)

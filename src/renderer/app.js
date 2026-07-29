@@ -1796,46 +1796,21 @@ window.refreshRuntimeStatus = function() {
   })();
   (async function() {
     var el = document.getElementById('statusMl');
-    // V6.0 A2：顶部常驻状态条的 ML 服务状态复用本次探测结果一并刷新，不新增独立轮询回路。
-    var rsbEl = document.getElementById('rsbMl');
-    if (!el && !rsbEl) return;
+    if (!el) return;
     try {
       var h = await window.api.ml.health();
       if (h && (h.state === 'alive' || h.state === 'warming')) {
-        if (el) window.setSbItem(el, t('ML服务: 初始化中'), 'warn');
-        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 初始化中'), 'warn');
+        window.setSbItem(el, t('ML服务: 初始化中'), 'warn');
       } else if (h && h.state === 'degraded') {
-        if (el) window.setSbItem(el, t('ML服务: 降级'), 'warn');
-        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 降级'), 'warn');
+        window.setSbItem(el, t('ML服务: 降级'), 'warn');
       } else if (h && h.healthy) {
-        if (el) window.setSbItem(el, t('ML服务: 在线'), 'ok');
-        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 在线'), 'ok');
+        window.setSbItem(el, t('ML服务: 在线'), 'ok');
       } else {
-        if (el) window.setSbItem(el, t('ML服务: 离线'), 'bad');
-        if (rsbEl) window.setSbItem(rsbEl, t('ML服务: 离线'), 'bad');
+        window.setSbItem(el, t('ML服务: 离线'), 'bad');
       }
     } catch (e) {
-      if (el) window.setSbItem(el, t('ML服务: 异常'), 'bad');
-      // A2：状态条自身取数失败必须降级为「未知」，绝不抛错阻塞页面渲染。
-      if (rsbEl) window.setSbItem(rsbEl, t('未知'), 'idle');
+      window.setSbItem(el, t('ML服务: 异常'), 'bad');
     }
-  })();
-  (async function() {
-    // V6.0 A2：活动账套名（econ:listBooks 免 token，激活档在前）；无对应推送事件，复用本心跳周期刷新。
-    var rsbEl = document.getElementById('rsbLedger');
-    if (!rsbEl) return;
-    try {
-      var res = await window.api.econ.listBooks();
-      var books = (typeof window.gwUnwrap === 'function') ? window.gwUnwrap(res) : res;
-      var active = Array.isArray(books) ? books.filter(function(b) { return b && b.is_active; })[0] : null;
-      if (active && active.name) {
-        // 账套名来自数据库、经用户配置写入：走 setSbItem→textContent 赋值（非 innerHTML 拼接），
-        // 天然免注入，无需再 escapeHtml（重复转义反而会让 & < > 等字符在屏上显示为转义实体）。
-        window.setSbItem(rsbEl, t('活动账套') + '：' + active.name, 'ok');
-      } else {
-        window.setSbItem(rsbEl, t('未设置账套'), 'idle');
-      }
-    } catch (e) { window.setSbItem(rsbEl, t('未知'), 'idle'); }
   })();
   // 本地 LLM Provider 状态：探测默认（或首个启用）本地 provider 的连通性
   (async function() {
@@ -2048,25 +2023,10 @@ window.applySandboxBanner = async function() {
   } catch (_e) { /* 主进程未就绪或异常时按非沙箱处理，不影响主流程 */ }
 };
 
-// V6.0 A2：顶部常驻状态条 —— 运行模式徽标。三态各自独立视觉语言（图标+文字+纹理/边框），
-// 不单靠颜色区分（无障碍双编码，见 styles.css .rsb-mode-*）。PRODUCTION 文案刻意不提"联网/已连
-// 生产系统"——该模式只表示"使用已核验真实数据并执行正式证据门"，与联网无关（永久单机离线守卫）。
-var RSB_MODE_META = {
-  DEMO:        { cls: 'rsb-mode-demo',        icon: 'flask',  text: '演示环境 / Demo' },
-  DEVELOPMENT: { cls: 'rsb-mode-development', icon: 'wrench', text: '开发环境 / Development' },
-  PRODUCTION:  { cls: 'rsb-mode-production',  icon: 'shield', text: '正式数据 / Production Evidence' },
-};
+// 运行模式仍由主进程启动取值 + 推送订阅维护，用于侧栏模式门。
+// 函数名保留以兼容既有调用；顶部运行状态条已移除，不再渲染重复徽标。
 window.applyRuntimeModeBadge = function(mode) {
   window._runtimeMode = mode || 'DEVELOPMENT'; // E4a：侧栏模式感知收敛读此全局值
-  var el = document.getElementById('rsbMode');
-  if (el) {
-    var meta = RSB_MODE_META[mode] || RSB_MODE_META.DEVELOPMENT;
-    el.className = 'rsb-mode-badge ' + meta.cls;
-    var iconHtml = (typeof window.icon === 'function') ? window.icon(meta.icon, { size: 12 }) : '';
-    // meta.text 是内置枚举常量（非用户输入/DB 文本），走 t() 国际化即可，不涉及 escapeHtml 场景。
-    el.innerHTML = iconHtml + '<span class="rsb-mode-text">' + escapeHtml(t(meta.text)) + '</span>';
-    el.title = t(meta.text);
-  }
   if (typeof window.applyTrainingCenterModeGate === 'function') window.applyTrainingCenterModeGate();
 };
 

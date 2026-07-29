@@ -12932,98 +12932,128 @@ app.whenReady().then(async () => {
     try { prodModeDb.close(); } catch (_) { /* 同上 */ }
   }
 
-  // ── V6.0 A2：顶部常驻状态条（全静态断言，不依赖 DB）────────────────────────
-  section('SA2 V6.0 A2 顶部常驻状态条');
+  // ── V6.1 UX1：顶部状态栏去重（全静态断言，不依赖 DB）──────────────────────
+  section('SA2 V6.1 UX1 顶部状态栏去重');
   {
     const htmlSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'index.html'), 'utf8');
     const cssSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'styles.css'), 'utf8');
     const appSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'app.js'), 'utf8');
-    const enSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'locales', 'en.js'), 'utf8');
     const preloadSrcA2 = fs.readFileSync(path.join(R, 'src', 'main', 'preload.ts'), 'utf8');
 
-    await t('SA2-1 index.html 含状态条容器与三个数据锚点（模式徽标/ML/账套）', () => {
-      assert(/<div id="runtimeStatusBar" class="runtime-status-bar"/.test(htmlSrc), '状态条容器缺失');
-      assert(/id="rsbMode"/.test(htmlSrc), '模式徽标锚点缺失');
-      assert(/id="rsbMl"/.test(htmlSrc), 'ML 状态锚点缺失');
-      assert(/id="rsbLedger"/.test(htmlSrc), '账套锚点缺失');
+    await t('SA2-1 顶部重复状态条及模式/ML/账套锚点已移除', () => {
+      assert(!/id="runtimeStatusBar"/.test(htmlSrc), '顶部重复状态条不得保留');
+      assert(!/id="rsbMode"/.test(htmlSrc), '顶部模式徽标锚点不得保留');
+      assert(!/id="rsbMl"/.test(htmlSrc), '顶部 ML 状态锚点不得保留');
+      assert(!/id="rsbLedger"/.test(htmlSrc), '顶部活动账套锚点不得保留');
     });
 
-    await t('SA2-2 状态条无内联事件/内联脚本（CSP 硬红线，交互一律 data-action 委托）', () => {
-      const barBlock = htmlSrc.slice(htmlSrc.indexOf('id="runtimeStatusBar"') - 40, htmlSrc.indexOf('id="app" class="layout-shell"'));
-      assert(!/\son[a-z]+\s*=/i.test(barBlock), '状态条区块不得出现内联事件处理器（onXxx=）');
-      assert(!/<script/i.test(barBlock), '状态条区块不得出现内联 <script>');
-      assert(/data-action="idx\.gotoPage"/.test(barBlock), '账套项跳转必须走 data-action 委托而非内联 onclick');
+    await t('SA2-2 顶部状态条 CSS 与常驻 28px 布局占位已移除', () => {
+      assert(!/\.runtime-status-bar\s*\{/.test(cssSrc), '顶部状态条 CSS 不得保留');
+      assert(!/\.rsb-mode-badge/.test(cssSrc), '已删除的顶部模式徽标 CSS 不得保留');
+      assert(!/#app\.layout-shell\s*\{\s*margin-top:\s*28px/.test(cssSrc), '普通布局不得再为顶部状态条让出 28px');
     });
 
-    await t('SA2-3 三态视觉双编码：实色 / 斜纹 / 虚框各自独立（不单靠颜色区分，无障碍要求）', () => {
-      assert(/\.rsb-mode-badge\.rsb-mode-production\s*\{[^}]*background:\s*var\(--success\)/.test(cssSrc), 'PRODUCTION 必须实色填充');
-      const demoBlock = cssSrc.slice(cssSrc.indexOf('.rsb-mode-badge.rsb-mode-demo'), cssSrc.indexOf('.rsb-mode-badge.rsb-mode-demo') + 400);
-      assert(/repeating-linear-gradient/.test(demoBlock), 'DEMO 必须用条纹纹理编码，不能只换底色');
-      const devBlock = cssSrc.slice(cssSrc.indexOf('.rsb-mode-badge.rsb-mode-development'), cssSrc.indexOf('.rsb-mode-badge.rsb-mode-development') + 300);
-      assert(/border:\s*1px dashed/.test(devBlock), 'DEVELOPMENT 必须用虚框区别于前两态');
+    await t('SA2-3 沙箱警示横幅仍独立占位 28px，不受顶部栏删除影响', () => {
+      assert(/body\.sandbox-active \.sandbox-banner\s*\{[^}]*display:\s*flex/.test(cssSrc), '沙箱警示横幅仍须可见');
+      assert(/body\.sandbox-active #app\.layout-shell\s*\{[^}]*height:\s*calc\(100vh - 28px\)[^}]*margin-top:\s*28px/.test(cssSrc), '沙箱激活时应用仍须为警示横幅让出 28px');
+      assert(!/margin-top:\s*56px/.test(cssSrc), '移除顶部栏后不得再保留 56px 双层占位');
     });
 
-    await t('SA2-4 app.js：三态文案常量齐全 + PRODUCTION 文案不得暗示联网/已连生产系统', () => {
-      assert(/RSB_MODE_META\s*=\s*\{/.test(appSrc), '三态文案映射表缺失');
-      assert(/DEMO:\s*\{[^}]*text:\s*'演示环境 \/ Demo'/.test(appSrc), 'DEMO 文案缺失或不符规格');
-      assert(/DEVELOPMENT:\s*\{[^}]*text:\s*'开发环境 \/ Development'/.test(appSrc), 'DEVELOPMENT 文案缺失');
-      assert(/PRODUCTION:\s*\{[^}]*text:\s*'正式数据 \/ Production Evidence'/.test(appSrc), 'PRODUCTION 文案必须是「正式数据 / Production Evidence」（A-02 规格）');
-      const prodMeta = appSrc.slice(appSrc.indexOf("PRODUCTION:"), appSrc.indexOf("PRODUCTION:") + 120);
-      assert(!/联网|已连接|在线生产|实时同步/.test(prodMeta), 'PRODUCTION 文案不得暗示联网/已连生产系统（TC-RUNTIME-003）');
-    });
-
-    await t('SA2-5 运行模式：启动取一次 + 订阅 onRuntimeModeChanged，不新增轮询（禁 setInterval 拉 runtime.getMode）', () => {
+    await t('SA2-4 运行模式订阅仍驱动侧栏模式门，且不新增轮询', () => {
       assert(/window\.api\.runtime\.getMode\(\)/.test(appSrc), '必须调用 runtime.getMode 取初值');
       assert(/window\.api\.onRuntimeModeChanged\(/.test(appSrc), '必须订阅 onRuntimeModeChanged 推送');
+      const modeFnStart = appSrc.indexOf('window.applyRuntimeModeBadge = function');
+      const modeFnBody = appSrc.slice(modeFnStart, modeFnStart + 500);
+      assert(/window\._runtimeMode\s*=\s*mode\s*\|\|\s*'DEVELOPMENT'/.test(modeFnBody), '运行模式仍须写入全局状态');
+      assert(/applyTrainingCenterModeGate/.test(modeFnBody), '运行模式仍须驱动侧栏模式门');
+      assert(!/getElementById\('rsbMode'\)/.test(appSrc), '不得再渲染已删除的顶部模式徽标');
       // 反面断言：不得把 runtime.getMode 放进既有 30s 定时器（window.startRuntimeStatusPolling 的 setInterval 体内）
       const pollFnStart = appSrc.indexOf('window.startRuntimeStatusPolling = function');
       const pollFnBody = appSrc.slice(pollFnStart, pollFnStart + 400);
       assert(!/runtime\.getMode/.test(pollFnBody), '运行模式不得被塞进既有轮询定时器，必须走推送订阅');
     });
 
-    await t('SA2-6 ML 服务状态：降级显示「未知」而非抛错阻塞，且复用既有心跳而非独立新轮询', () => {
-      const mlBlockStart = appSrc.indexOf("var rsbEl = document.getElementById('rsbMl')");
-      const mlBlock = appSrc.slice(mlBlockStart, mlBlockStart + 1200);
-      assert(/catch\s*\(e\)\s*\{[\s\S]*rsbEl[\s\S]*'未知'/.test(mlBlock), 'ML 探测失败必须降级为「未知」');
-      assert(!/setInterval/.test(mlBlock), 'ML 状态刷新不得引入新的独立轮询回路（须复用既有心跳）');
+    await t('SA2-5 ML 健康检测继续刷新底部状态栏，不再查询顶部锚点', () => {
+      const mlBlockStart = appSrc.indexOf("var el = document.getElementById('statusMl')");
+      const mlBlock = appSrc.slice(mlBlockStart, mlBlockStart + 1000);
+      assert(/window\.api\.ml\.health\(\)/.test(mlBlock), '底部 ML 状态仍须调用健康检查');
+      assert(/catch\s*\(e\)\s*\{[\s\S]*t\('ML服务: 异常'\)/.test(mlBlock), 'ML 探测失败仍须降级显示异常');
+      assert(!/rsbMl|rsbEl/.test(mlBlock), 'ML 刷新不得再访问顶部状态条');
     });
 
-    await t('SA2-7 活动账套：来源 econ.listBooks 免 token只读，取名走 textContent（setSbItem）而非拼 innerHTML（天然防注入）', () => {
-      const ledgerBlockStart = appSrc.indexOf("var rsbEl = document.getElementById('rsbLedger')");
-      const ledgerBlock = appSrc.slice(ledgerBlockStart, ledgerBlockStart + 800);
-      assert(/window\.api\.econ\.listBooks\(\)/.test(ledgerBlock), '账套名必须来自 econ.listBooks');
-      assert(/window\.setSbItem\(rsbEl,\s*t\('活动账套'\)/.test(ledgerBlock), '必须通过 setSbItem（textContent 赋值）落地账套名');
-      assert(!/rsbEl\.innerHTML\s*=[\s\S]*active\.name/.test(ledgerBlock), '账套名不得拼接进 innerHTML 字符串（须走 textContent）');
-      assert(/catch\s*\(e\)\s*\{\s*window\.setSbItem\(rsbEl,\s*t\('未知'\)/.test(ledgerBlock), '账套取数失败必须降级为「未知」');
+    await t('SA2-6 删除顶部账套展示后不再把 econ.listBooks 塞进运行状态心跳', () => {
+      const refreshStart = appSrc.indexOf('window.refreshRuntimeStatus = function');
+      const refreshEnd = appSrc.indexOf('// 定时轮询 ML/外部模型状态', refreshStart);
+      const refreshBody = appSrc.slice(refreshStart, refreshEnd);
+      assert(!/econ\.listBooks/.test(refreshBody), '运行状态心跳不应再为已删除的顶部账套展示查库');
+      assert(!/rsbLedger/.test(appSrc), '不得再访问顶部活动账套锚点');
     });
 
-    await t('SA2-8 preload 已暴露 runtime.getMode/onRuntimeModeChanged 只读接口', () => {
+    await t('SA2-7 preload 继续暴露 runtime.getMode/onRuntimeModeChanged 只读接口', () => {
       assert(/getMode:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('runtime:getMode'\)/.test(preloadSrcA2), 'preload 缺 runtime.getMode');
       assert(/onRuntimeModeChanged:/.test(preloadSrcA2), 'preload 缺 onRuntimeModeChanged 订阅口');
     });
 
-    await t('SA2-9 i18n 词条齐备：三态文案 + 账套/ML 提示词均已入 en.js（中文原文即 key）', () => {
-      const requiredKeys = [
-        '正式数据 / Production Evidence',
-        '演示环境 / Demo',
-        '开发环境 / Development',
-        '活动账套',
-        '未设置账套',
-        '账套: 加载中…',
-        '点击前往经济中心',
-      ];
-      for (const key of requiredKeys) {
-        const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`'${escaped}':\\s*'[^']+'`);
-        assert(re.test(enSrc), `en.js 缺失或空值 key：${key}`);
-      }
+    await t('SA2-8 底部状态栏仍保留，运行健康信息没有被整体删除', () => {
+      assert(/<div class="status-bar">/.test(htmlSrc), '底部状态栏必须保留');
+      assert(/id="statusMl"/.test(htmlSrc), '底部 ML 状态锚点必须保留');
+      assert(/id="statusMode"/.test(htmlSrc), '底部路由模式状态锚点必须保留');
     });
 
-    await t('SA2-10 状态条 CSS 使用变量令牌与 fixed 定位，且与训练沙箱横幅可叠加共存', () => {
-      assert(/\.runtime-status-bar\s*\{[^}]*position:\s*fixed/.test(cssSrc), '状态条必须 fixed 定位常驻');
-      assert(/background:\s*var\(--bg-secondary\)/.test(cssSrc.slice(cssSrc.indexOf('.runtime-status-bar {'), cssSrc.indexOf('.runtime-status-bar {') + 500)), '状态条背景须走 CSS 变量，不得写死颜色');
-      assert(/body\.sandbox-active \.runtime-status-bar\s*\{\s*top:\s*28px/.test(cssSrc), '沙箱激活时状态条须下移，避免与训练横幅重叠');
-      assert(/body\.sandbox-active #app\.layout-shell\s*\{\s*margin-top:\s*56px/.test(cssSrc), '沙箱+状态条叠加时 #app 须让出 56px');
+    await t('SA2-9 应用壳紧跟沙箱横幅，不留下顶部空容器', () => {
+      assert(/id="sandboxBanner"[\s\S]*?<\/div>\s*<div id="app" class="layout-shell">/.test(htmlSrc), '沙箱横幅后应直接进入应用壳');
+    });
+
+    await t('SA2-10 渲染源码不存在已删除顶部栏的孤儿标识或三态徽标元数据', () => {
+      const rendererShellSrc = htmlSrc + '\n' + cssSrc + '\n' + appSrc;
+      assert(!/runtimeStatusBar|runtime-status-bar|rsbMode|rsbMl|rsbLedger|RSB_MODE_META/.test(rendererShellSrc), '顶部栏删除后不得残留孤儿标识或元数据');
+    });
+  }
+
+  // ── V6.1 R2：面向用户的阶段任务代号清理与防回归 ──────────────────────────
+  section('SA3 V6.1 R2 用户术语去阶段代号');
+  {
+    const enSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'locales', 'en.js'), 'utf8');
+    const dgSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-data-gateway.js'), 'utf8');
+    const processGraphSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-process-graph.js'), 'utf8');
+    const mlMonitorSrcA3 = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-ml-monitor.js'), 'utf8');
+    const packageSrcA3 = fs.readFileSync(path.join(R, 'package.json'), 'utf8');
+    const gateSrcA3 = fs.readFileSync(path.join(R, 'scripts', 'user-facing-task-code-check.js'), 'utf8');
+
+    await t('SA3-1 数据接入主流程使用稳定业务术语，不展示 H1/G4/F2', () => {
+      assert(/已按八项数据质量规则汇总现有评估/.test(dgSrcA3), '质量门应使用八项数据质量规则的业务表述');
+      assert(/等待批次对齐建议/.test(dgSrcA3), '对齐空状态应直接说明所等待的业务结果');
+      assert(/已确认生产批次/.test(dgSrcA3), '批次标题应使用生产批次业务名称');
+      assert(!/t\([^\r\n]*(?:H1|G4|F2)/.test(dgSrcA3), '数据接入用户文案不得展示阶段任务代号');
+    });
+
+    await t('SA3-2 模型、图谱、审计和变更详情去除已知阶段任务代号', () => {
+      const userText = enSrcA3 + '\n' + processGraphSrcA3 + '\n' + mlMonitorSrcA3;
+      const translatedCalls = (processGraphSrcA3 + '\n' + mlMonitorSrcA3).split(/\r?\n/).filter(line => /\bt\(/.test(line)).join('\n');
+      assert(!/t\([^\r\n]*(?:G2 EWMA|G6 物性配置|P0-D3|P0-D4|P6-2|P6-6|P6-8|A3\/H4)/.test(translatedCalls), '跨页面 t() 用户文案不得残留已知阶段任务代号');
+      assert(!/['"](?:当前模型没有可核验的 K4|G2 EWMA|G6 物性配置|实际流量字段（P0-D4|快照文件不存在（该版本可能在 P6-8)/.test(enSrcA3), 'i18n 用户键不得残留已知阶段任务代号');
+      assert(/当前模型没有可核验的独立评估证据/.test(userText), '模型空状态应说明缺少独立评估证据');
+      assert(/物性计算配置（可选）/.test(userText), '物性配置应使用稳定业务名称');
+    });
+
+    await t('SA3-3 可能透传的服务错误使用业务对象名称', () => {
+      const serviceFiles = [
+        'src/services/causal-benefit-attribution-service.ts',
+        'src/services/model-card-service.ts',
+        'src/services/model-registry-service.ts',
+        'src/services/production-evidence-gate-service.ts'
+      ];
+      const serviceText = serviceFiles.map(file => fs.readFileSync(path.join(R, file), 'utf8')).join('\n');
+      assert(!/['"`][^'"`\r\n]*(?:缺完整 M2|K4 独立评估|Q2 需要|M3 训练回执|M2 版本收据|完成 K2 六门)[^'"`\r\n]*['"`]/.test(serviceText), '服务消息不得把阶段任务代号透传给用户');
+      assert(/训练版本收据/.test(serviceText), '模型注册错误应指向训练版本收据');
+      assert(/完成六门工程验证后重新评估模型资格/.test(serviceText), '资格修复建议应使用业务含义');
+    });
+
+    await t('SA3-4 阶段代号门禁接入 verify，并对白名单业务代码保持兼容', () => {
+      assert(/user-facing-task-code-check\.js/.test(packageSrcA3), 'verify 链必须接入阶段任务代号门禁');
+      assert(/UI_ALLOWLIST[\s\S]*L3-工艺动态/.test(gateSrcA3), '六层上下文正式结构应显式列入白名单');
+      assert(!/H101|P10|P50|P90/.test(gateSrcA3.match(/FORBIDDEN_CODE_RE\s*=\s*\/[^\n]+/)?.[0] || ''), '设备位号和统计分位数不得被误列为开发代号');
+      assert(/P0-D3/.test(gateSrcA3) && /P6-8/.test(gateSrcA3), '门禁须覆盖已发现的复合阶段任务代号');
     });
   }
 

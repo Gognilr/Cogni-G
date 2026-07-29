@@ -3830,7 +3830,7 @@ function _pgFlowFieldSelectHtml(selectId, currentCode, flowFields) {
     var lbl = (f.field_name || f.field_code) + (f.unit ? ' (' + f.unit + ')' : '') + ' · ' + f.field_code;
     opts += '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === currentCode ? ' selected' : '') + '>' + escapeHtml(lbl) + '</option>';
   });
-  return '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('实际流量字段（P0-D4 衡算用·可选）') + '</label>' +
+  return '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('实际流量字段（物料衡算用·可选）') + '</label>' +
     '<select id="' + selectId + '" class="form-control" style="margin-top:4px">' + opts + '</select>' +
     '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted,#6c757d);margin-top:2px">' + t('绑定后，任务中该字段的实际值即作为本条边的实际流量参与节点物料平衡校验') + '</div></div>';
 }
@@ -5299,8 +5299,8 @@ function _pgDictRenderFieldPanel() {
         (f.precision_abs != null ? '±' + f.precision_abs : '') +
         (f.test_method ? '<br>' + escapeHtml(f.test_method.slice(0, 12)) : '') + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' + badge(f.is_steady_key ? '✓' : '—', !!f.is_steady_key, t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）')) + '</td>' +
-      '<td style="padding:4px 5px;text-align:center">' + badge(monoCount ? t('单调·{n}', { n: monoCount }) : '—', !!monoCount, t('单调影响：本特征对预测目标的单调方向约束（P6-2）')) + '</td>' +
-      '<td style="padding:4px 5px;text-align:center">' + (isLabelCat ? badge(lagVal > 0 ? lagVal + 'min' : '—', lagVal > 0, t('时滞（P0-D3）：该质量指标对应多少分钟前的工艺状态')) : '<span style="color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale))">—</span>') + '</td>' +
+      '<td style="padding:4px 5px;text-align:center">' + badge(monoCount ? t('单调·{n}', { n: monoCount }) : '—', !!monoCount, t('单调影响：本特征对预测目标的单调方向约束')) + '</td>' +
+      '<td style="padding:4px 5px;text-align:center">' + (isLabelCat ? badge(lagVal > 0 ? lagVal + 'min' : '—', lagVal > 0, t('时滞：该质量指标对应多少分钟前的工艺状态')) : '<span style="color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale))">—</span>') + '</td>' +
       '<td style="padding:4px 5px;text-align:center">' +
         badge(ecRow ? ('¥' + (ecRow.value >= 0 ? '+' : '') + ecRow.value) : '¥—', !!ecRow, ecRow ? (t('经济系数：') + ecRow.value + ' ' + (ecRow.currency || 'CNY')) : t('尚未配置经济系数（仅本地可见，不出境）')) +
         (ecRow ? ('<div style="font-size:calc(8px * var(--font-scale));margin-top:2px;color:var(--color-text-muted,#5C6A7F)">' +
@@ -5328,9 +5328,9 @@ function _pgDictRenderFieldPanel() {
             '<th style="text-align:left;padding:6px 5px">' + t('单位') + '</th><th style="text-align:left;padding:6px 5px">' + t('分类') + '</th>' +
             '<th style="text-align:left;padding:6px 5px" title="' + t('精度/检测方法') + '">' + t('精度/方法') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）') + '">' + t('稳态') + '</th>' +
-            '<th style="text-align:center;padding:6px 5px" title="' + t('单调影响：本特征对预测目标的单调方向约束（P6-2）') + '">' + t('单调') + '</th>' +
-            '<th style="text-align:center;padding:6px 5px" title="' + t('时滞（P0-D3）：该质量指标对应多少分钟前的工艺状态，仅产品/中间产物可配') + '">' + t('滞时') + '</th>' +
-            '<th style="text-align:center;padding:6px 5px" title="' + t('经济系数（H4）：每单位变化的经济影响，C 级商业机密，永不出境') + '">' + t('¥系数') + '</th><th></th>' +
+            '<th style="text-align:center;padding:6px 5px" title="' + t('单调影响：本特征对预测目标的单调方向约束') + '">' + t('单调') + '</th>' +
+            '<th style="text-align:center;padding:6px 5px" title="' + t('时滞：该质量指标对应多少分钟前的工艺状态，仅产品/中间产物可配') + '">' + t('滞时') + '</th>' +
+            '<th style="text-align:center;padding:6px 5px" title="' + t('经济系数：每单位变化的经济影响，C 级商业机密，永不出境') + '">' + t('¥系数') + '</th><th></th>' +
           '</tr>' +
         '</thead>' +
         '<tbody>' + rows + '</tbody>' +
@@ -5414,7 +5414,7 @@ function _pgDictFieldFormHtml(entry) {
         '</select></div>' +
     '</div>' +
     // G6 物性配置（有值时默认展开）
-    '<details style="margin-bottom:6px"' + ((e.fluid || e.is_computed || e.compute_expr) ? ' open' : '') + '><summary style="' + sumStyle + '">' + t('G6 物性配置（可选）') + '</summary>' +
+    '<details style="margin-bottom:6px"' + ((e.fluid || e.is_computed || e.compute_expr) ? ' open' : '') + '><summary style="' + sumStyle + '">' + t('物性计算配置（可选）') + '</summary>' +
     '<div style="padding:6px 0 2px">' +
       '<div style="display:flex;gap:6px;margin-bottom:6px">' +
         '<div style="flex:1">' + _pgDictLabel(t('流体名（CoolProp，可下拉选或输入）')) +
@@ -6344,7 +6344,7 @@ function _pgDictRenderPropCorrPanel() {
       '</table>'
   }) +
     '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px;line-height:1.6;flex-shrink:0">' +
-      t('物性查询优先使用 CoolProp（ML 服务 /prop_lookup）；CoolProp 不可用时回退此处配置的 Antoine 方程或多项式关联式。用于：相态合理性校验 Tsat 计算 / compute_expr 派生字段 / G7 工具调用 prop_lookup 工具。') +
+      t('物性查询优先使用 CoolProp（ML 服务 /prop_lookup）；CoolProp 不可用时回退此处配置的 Antoine 方程或多项式关联式。用于：相态合理性校验 Tsat 计算、compute_expr 派生字段和 prop_lookup 工具调用。') +
     '</div>';
 }
 

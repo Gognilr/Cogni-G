@@ -1999,7 +1999,7 @@ window.mlRefreshVersions = async function() {
     var vTotalPages = Math.max(1, Math.ceil(vTotal / _mlVersionPageSize));
     if (_mlVersionPage > vTotalPages) _mlVersionPage = 1;
     var vPaged = vAll.slice((_mlVersionPage - 1) * _mlVersionPageSize, _mlVersionPage * _mlVersionPageSize);
-    var html = '<table class="data-table"><thead><tr><th>#</th><th>' + t('训练时间') + '</th><th>' + t('数据来源') + '</th><th>' + t('样本数') + '</th><th>' + t('目标数') + '</th><th>avg CV-R²</th><th title="' + t('P6-2 单调约束：本次训练生效的单调方向约束项数（冲突时以警告标注）') + '">' + t('单调约束') + '</th><th title="' + t('P6-6 链式多目标：前序目标的折外预测作为后续目标特征，按缺失率升序链式训练') + '">' + t('链式') + '</th><th>' + t('快照') + '</th></tr></thead><tbody>';
+    var html = '<table class="data-table"><thead><tr><th>#</th><th>' + t('训练时间') + '</th><th>' + t('数据来源') + '</th><th>' + t('样本数') + '</th><th>' + t('目标数') + '</th><th>avg CV-R²</th><th title="' + t('单调约束：本次训练生效的单调方向约束项数（冲突时以警告标注）') + '">' + t('单调约束') + '</th><th title="' + t('链式多目标：前序目标的折外预测作为后续目标特征，按缺失率升序链式训练') + '">' + t('链式') + '</th><th>' + t('快照') + '</th></tr></thead><tbody>';
     vPaged.forEach(function(v) {
       var r2 = parseFloat(v.avg_r2);
       var r2Color = r2 >= 0.9 ? 'var(--success)' : (r2 >= 0.7 ? 'var(--warning)' : 'var(--danger)');
@@ -2049,7 +2049,7 @@ window.mlViewVersionSnapshot = async function(versionId) {
   try {
     var res = await window.api.ml.getVersionSnapshot(versionId, _mlCurrentProcessCode || undefined);
     if (!res || !res.ok) {
-      showToast((res && res.error) || t('快照文件不存在（该版本可能在 P6-8 部署前训练）'), 'warning');
+      showToast((res && res.error) || t('快照文件不存在（该版本可能在训练快照功能启用前完成训练）'), 'warning');
       return;
     }
     var s = res.snapshot;
@@ -4376,7 +4376,7 @@ async function mlLoadPerformanceReport() {
         }
         biasHtml = '<div style="margin-top:20px">' +
           '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">' +
-            '<h4 style="margin:0;font-size:calc(13px * var(--font-scale))">' + t('G2 EWMA 偏差校正状态') + '</h4>' +
+            '<h4 style="margin:0;font-size:calc(13px * var(--font-scale))">' + t('EWMA 偏差校正状态') + '</h4>' +
             '<button class="btn btn-outline btn-sm" ' + gwAction('ml.g2ClearBias') + ' style="font-size:calc(11px * var(--font-scale))">' + t('手动清零') + '</button>' +
           '</div>' +
           guardBanner +
@@ -5096,7 +5096,7 @@ window.mlShowModelCard = async function(modelId) {
     if (row.status === 'unavailable') return '<section class="data-panel" style="margin-bottom:10px"><b>' + escapeHtml(target) + '</b><p style="color:var(--text-muted)">' + escapeHtml(row.reason || t('暂无可核验评估证据')) + '</p></section>';
     var regimes = coverage.by_regime ? Object.keys(coverage.by_regime).map(function(k) { var g = coverage.by_regime[k]; return escapeHtml(k) + ': ' + _mlCardNum(g.coverage) + ' (n=' + _mlCardNum(g.n) + ')'; }).join(' · ') : t('不可用');
     return '<section class="data-panel" style="margin-bottom:10px"><h4 style="margin-top:0">' + escapeHtml(target) + '</h4><div style="display:grid;grid-template-columns:repeat(3,minmax(130px,1fr));gap:8px"><div><b>' + escapeHtml(t('Skill Score')) + '</b><div class="mono-num">' + _mlCardNum(skill.value) + '</div><small>' + escapeHtml(t('模型 MAE / 基线 MAE')) + ': ' + _mlCardNum(skill.model_mae) + ' / ' + _mlCardNum(skill.baseline_mae) + '</small></div><div><b>' + escapeHtml(t('区间覆盖率')) + '</b><div class="mono-num">' + _mlCardNum(coverage.empirical_coverage) + '</div><small>' + regimes + '</small></div><div><b>' + escapeHtml(t('误差/允许偏差')) + '</b><div class="mono-num">' + _mlCardNum(ratio.ratio) + '</div><small>' + escapeHtml(ratio.reason || '') + '</small></div></div><div style="margin-top:10px"><b>' + escapeHtml(t('Williams 图（杠杆 vs 标准化残差）')) + '</b><div>' + _mlWilliamsSvg(williams.points, williams.leverage_threshold, williams.standardized_residual_threshold) + '</div></div></section>';
-  }).join('') || '<p style="color:var(--text-muted)">' + escapeHtml(evaluation.reason || t('当前模型没有可核验的 K4 评估工件')) + '</p>';
+  }).join('') || '<p style="color:var(--text-muted)">' + escapeHtml(evaluation.reason || t('当前模型没有可核验的独立评估证据')) + '</p>';
   showModal(t('模型卡'), body, '<button class="btn btn-primary" ' + gwAction('ml.closeModal') + '>' + t('关闭') + '</button>');
 };
 

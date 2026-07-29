@@ -62,8 +62,8 @@ app.whenReady().then(() => {
     }, actor);
     const recordedPayload = JSON.parse(recorded.card_json);
     assert.strictEqual(recordedPayload.validation.independent_validation.evidence_reference, 'SITE-VALID-2026-001');
-    assert.strictEqual(recordedPayload.production_readiness.allowed, false, 'recorded local index still cannot bypass Q2 human release decision');
-    assert(recordedPayload.production_readiness.blockers.some(item => String(item).includes('Q2')));
+    assert.strictEqual(recordedPayload.production_readiness.allowed, false, 'recorded local index still cannot bypass the human release decision');
+    assert(recordedPayload.production_readiness.blockers.some(item => String(item).includes('现场确认')));
     assert.throws(() => cards.recordIndustrialValidation(model.id, { validation_type: 'site', evidence_reference: 'X', sample_count: Infinity, result: {}, ood_coverage: {} }, actor), /有限数值/, 'NaN/Infinity evidence must be rejected');
 
     db.prepare("UPDATE model_training_runs SET artifact_paths_json='{}' WHERE id=?").run(jobId);

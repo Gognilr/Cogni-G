@@ -148,19 +148,19 @@ export class ModelRegistryService {
       }
     }
     const version = metrics.version;
-    if (!version || typeof version !== 'object' || Array.isArray(version)) throw new Error('训练指标缺少 M2 版本收据');
+    if (!version || typeof version !== 'object' || Array.isArray(version)) throw new Error('训练指标缺少训练版本收据');
     const versionRow = version as Record<string, unknown>;
     if (versionRow.training_run_id !== job.training_run_id || !Number.isInteger(versionRow.version_id) || Number(versionRow.version_id) <= 0) {
-      throw new Error('M2 版本收据与 training_run_id 不匹配，注册已阻断');
+      throw new Error('训练版本收据与 training_run_id 不匹配，注册已阻断');
     }
     if (!Number.isInteger(versionRow.sample_count) || Number(versionRow.sample_count) <= 0
       || !Number.isInteger(versionRow.target_count) || Number(versionRow.target_count) !== config.target_field_codes.length) {
-      throw new Error('M2 版本收据缺少可验证的样本量或目标数');
+      throw new Error('训练版本收据缺少可验证的样本量或目标数');
     }
     const artifacts = parseObject(job.artifact_paths_json, 'artifact_paths_json');
     assertArtifacts(artifacts);
     if (versionRow.snapshot_path !== artifacts.snapshot_path || canonical(versionRow.artifact_paths) !== canonical(artifacts.artifact_paths)) {
-      throw new Error('M2 版本收据与持久化制品路径不一致，注册已阻断');
+      throw new Error('训练版本收据与持久化制品路径不一致，注册已阻断');
     }
     const trainingEnvironment = trainingEnvironmentFingerprint();
     const evidenceSha256 = createHash('sha256').update(canonical({

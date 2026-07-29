@@ -58,7 +58,7 @@ export class CausalBenefitAttributionService {
          AND json_extract(er.calculation_snapshot_json,'$.source_contract.kind')='CONFIRMED_BATCH_OBSERVATION'
       WHERE t.id=? ORDER BY e.updated_at DESC LIMIT 1`).get(taskId) as any;
     if (!treated || !treated.production_batch_id || treated.missing_json !== '[]' || num(treated.contribution_margin) == null) {
-      return { available: false, reason: 'TREATED_EVIDENCE_INSUFFICIENT', declaration: '缺完整 M2 反馈、已确认批次或完整 ACTUAL 经济账；不计算因果收益。' };
+      return { available: false, reason: 'TREATED_EVIDENCE_INSUFFICIENT', declaration: '缺完整建议执行反馈、已确认批次或完整 ACTUAL 经济账；不计算因果收益。' };
     }
     const treatedFeatures = features(taskId);
     if (Object.keys(treatedFeatures).length === 0) return { available: false, reason: 'TREATED_COVARIATES_MISSING' };

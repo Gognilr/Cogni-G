@@ -20,21 +20,6 @@
   <script src="theme-preinit-body.js"></script>
   <!-- H6：训练沙箱模式常驻警示横幅（默认隐藏；body.sandbox-active 时显示，覆盖全部页面，不可关闭）-->
   <div id="sandboxBanner" class="sandbox-banner">🧪 沙箱模式 — 所有改动不影响生产数据</div>
-  <!-- V6.0 A2：顶部常驻状态条（28px，全页面常驻，不可关闭）—— 运行模式徽标（PRODUCTION 实色 /
-       DEMO 琥珀斜纹 / DEVELOPMENT 虚框，色觉无障碍双编码：图标+文字+纹理，不单靠颜色）+ ML 服务状态 +
-       活动账套名。模式认知靠此条常驻显示，不靠弹窗（跃迁建议书 §「状态可见性」）。
-       数据来源：运行模式启动取一次 runtime:getMode + 订阅 onRuntimeModeChanged 推送，不轮询；
-       ML 服务/账套无对应推送事件，复用既有 30s 心跳（app.js window.refreshRuntimeStatus）一并刷新，
-       不新增独立轮询回路。任一项取数失败一律降级显示「未知」，绝不阻塞页面渲染。 -->
-  <div id="runtimeStatusBar" class="runtime-status-bar" role="status" aria-live="polite">
-    <span id="rsbMode" class="rsb-mode-badge rsb-mode-development">
-      <span class="rsb-mode-text" data-i18n="开发环境 / Development">开发环境 / Development</span>
-    </span>
-    <span class="rsb-sep"></span>
-    <span id="rsbMl" class="rsb-item"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="ML服务: 检测中…">ML服务: 检测中…</span></span>
-    <span class="rsb-sep"></span>
-    <span id="rsbLedger" class="rsb-item rsb-clickable" data-action="idx.gotoPage" data-action-args='["page-economics-center"]' data-i18n-title="点击前往经济中心" title="点击前往经济中心"><i class="sb-dot sb-dot--idle"></i><span class="sb-txt" data-i18n="账套: 加载中…">账套: 加载中…</span></span>
-  </div>
   <div id="app" class="layout-shell">
     <div class="sidebar sys-sidebar">
       <!-- 侧边栏品牌面板：点击任意区域折叠/展开 -->

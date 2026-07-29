@@ -1459,7 +1459,7 @@ window.checkReidentRisk = async function() {
     var riskLabel = res.risk_level === 'low' ? t('低风险') : (res.risk_level === 'medium' ? t('中风险') : t('高风险'));
     el.innerHTML =
       '<div style="padding:12px 0;border-top:1px solid var(--border);margin-top:8px">' +
-        '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;margin-bottom:10px;color:var(--text-secondary)">' + t('【G7 组合重识别风险评估】') + '</div>' +
+        '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;margin-bottom:10px;color:var(--text-secondary)">' + t('组合重识别风险评估') + '</div>' +
         '<div class="detail-grid" style="margin-bottom:10px">' +
           '<div class="detail-item"><div class="label">' + t('风险等级') + '</div>' +
             '<div class="value"><span style="font-weight:700;color:' + riskColor + '">' + riskLabel + '</span></div></div>' +

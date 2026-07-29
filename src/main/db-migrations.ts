@@ -1747,7 +1747,7 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
       const invalid = db.prepare(`SELECT batch_id,COUNT(*) AS n FROM data_quality_events
         WHERE batch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM production_batches b WHERE b.id=data_quality_events.batch_id)
         GROUP BY batch_id ORDER BY n DESC, batch_id LIMIT 8`).all() as Array<{ batch_id: string; n: number }>;
-      if (invalid.length) throw new MigrationError(`[v49] data_quality_events 存在未实体化的自由文本批次标识：${invalid.map(x => `${x.batch_id}(${x.n})`).join('、')}；请先在 F2 批次组装台绑定，迁移不会静默清空或猜测映射。`);
+      if (invalid.length) throw new MigrationError(`[v49] data_quality_events 存在未实体化的自由文本批次标识：${invalid.map(x => `${x.batch_id}(${x.n})`).join('、')}；请先在批次组装中完成绑定，迁移不会静默清空或猜测映射。`);
       const before = (db.prepare('SELECT COUNT(*) AS n FROM data_quality_events').get() as { n: number }).n;
       // SQLite 每次 schema 变更会重解析所有触发器。M4 的最小旧库可带 audit_logs 的
       // 早期缺列形态，v45 守卫触发器虽已存在却会在重解析时以 OLD 报错，阻断完全无关的

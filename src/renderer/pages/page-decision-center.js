@@ -231,7 +231,7 @@ function _renderRecommendationEconImpact(impact) {
   var title = basis ? ' title="' + escapeHtml(basis) + '"' : '';
   if (impact.deltaProfit === null || impact.deltaProfit === undefined) {
     var missingCoeff = basis.indexOf('经济系数') >= 0 || basis.indexOf('未配置') >= 0;
-    var pendingText = missingCoeff ? t('待标注经济系数（去 A3/H4 补）') : t('经济影响待量化');
+    var pendingText = missingCoeff ? t('经济系数待配置') : t('经济影响待量化');
     return '<div' + title + ' style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:7px;background:var(--bg-hover);color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
       icon('info', { size: 13 }) +
       '<span style="font-weight:600">' + escapeHtml(pendingText) + '</span>' +

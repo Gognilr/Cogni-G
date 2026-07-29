@@ -122,7 +122,7 @@ async function _ccsRenderDetail(el) {
   if (isDraft) { html += _ccsAddItemForm(); }
 
   // L3 全文 diff 抽屉入口
-  if (impact) { html += '<div class="ccs-actions-row"><button class="btn btn-outline" ' + gwAction('ccs.showL3') + '>' + t('查看全文影响面（L3）') + '</button></div>'; }
+  if (impact) { html += '<div class="ccs-actions-row"><button class="btn btn-outline" ' + gwAction('ccs.showL3') + '>' + t('查看完整影响详情') + '</button></div>'; }
 
   // 流转动作
   html += '<div class="ccs-actions-row">';
@@ -283,8 +283,8 @@ function _ccsCollectAfter(domain) {
         body += '<div class="ccs-l3-ds">' + escapeHtml(JSON.stringify(bi.downstream)) + '</div></div>';
       });
       body += '</div>';
-      if (typeof showDrawer === 'function') { showDrawer(t('影响面全文（L3）'), body, ''); }
-      else { showModal(t('影响面全文（L3）'), body, '<button class="btn btn-primary" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', false); }
+      if (typeof showDrawer === 'function') { showDrawer(t('完整影响详情'), body, ''); }
+      else { showModal(t('完整影响详情'), body, '<button class="btn btn-primary" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>', false); }
     },
   });
 }());

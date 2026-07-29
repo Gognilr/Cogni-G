@@ -260,7 +260,7 @@ async function _dgRenderPipelineTab() {
     _dgIntroCard({
       what: t('按一次导入的实际进度推进：文件进入后自动识别、套用映射、汇总质量与稳态候选；只把机器不能确定的项送进例外队列。'),
       input: t('DCS/PLC 历史导出、LIMS 化验文件、MES/ERP 人工导出，全部仅接受本地文件。'),
-      output: t('时序与已导入 LIMS 数据进入历史库和质量门；G4 只读对齐后仍须在 F2 批次组装台确认。'),
+      output: t('时序与已导入 LIMS 数据进入历史库和质量门；批次对齐建议仍须在批次组装中人工确认。'),
       next: [{ tab: 'exceptions', label: t('查看例外队列') }]
     }) +
     '<div style="display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;padding:4px 0">' +
@@ -268,9 +268,9 @@ async function _dgRenderPipelineTab() {
       _dgPipelineStageHtml(2, t('文件'), t('{n} 个历史导入批次；时序或 LIMS 文件均须先预览再写入。', { n: batches.length }), batches.length ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>') +
       _dgPipelineStageHtml(3, t('识别'), t('交接模板按表头指纹严格匹配；MES/ERP 文件仅做只读预览。'), _dgPipelineHandoverPlan && _dgPipelineHandoverPlan.recognized ? 'done' : 'attention', '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePreviewMesErp') + '>' + escapeHtml(t('预览 MES/ERP')) + '</button>') +
       _dgPipelineStageHtml(4, t('映射'), unmapped.length ? t('有 {n} 个未映射位号，原始行已暂存，可补录后重跑。', { n: unmapped.length }) : t('未发现待补录位号。'), mappingState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('打开映射工具')) + '</button>') +
-      _dgPipelineStageHtml(5, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('质量门按 H1 八维规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
-      _dgPipelineStageHtml(6, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测和 G4 只读对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
-      _dgPipelineStageHtml(7, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须由 F2 以已有批次、过程窗和物料事实确认。', { n: alignmentSuggestions }) : t('等待 G4 对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
+      _dgPipelineStageHtml(5, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('已按八项数据质量规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
+      _dgPipelineStageHtml(6, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测并生成只读批次对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
+      _dgPipelineStageHtml(7, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须基于已有批次、过程窗和物料事实人工确认。', { n: alignmentSuggestions }) : t('等待批次对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
     '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml() + _dgPipelineBatchTaskCardHtml(productionBatches);
 }
 
@@ -280,8 +280,8 @@ function _dgPipelineBatchTaskCardHtml(batches) {
   var body = confirmed.length ? '<div class="table-wrapper" style="margin-top:10px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('生产批号')) + '</th><th>' + escapeHtml(t('工艺')) + '</th><th>' + escapeHtml(t('数据质量等级')) + '</th><th></th></tr></thead><tbody>' +
     confirmed.map(function (batch) {
       return '<tr><td class="mono">' + escapeHtml(batch.batch_no || batch.id) + '</td><td class="mono">' + escapeHtml(batch.process_code || '-') + '</td><td class="mono">' + escapeHtml(batch.data_quality_grade || '-') + '</td><td><button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineCreateTaskFromBatch', batch.id) + '>' + escapeHtml(t('一键创建任务')) + '</button></td></tr>';
-    }).join('') + '</tbody></table></div>' : '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前工艺范围没有已确认的生产批次；请先在 F2 完成批次确认。')) + '</div>';
-  return '<div class="data-panel" style="margin-top:12px;padding:12px 14px"><div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('F2 已确认批次')) + '</div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('仅显示已确认批次。创建后自动聚合最高置信度过程窗内的历史样本并写入任务上下文。')) + '</div>' + body + '</div>';
+    }).join('') + '</tbody></table></div>' : '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前工艺范围没有已确认的生产批次；请先在批次组装中完成生产批次确认。')) + '</div>';
+  return '<div class="data-panel" style="margin-top:12px;padding:12px 14px"><div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('已确认生产批次')) + '</div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('仅显示已确认批次。创建后自动聚合最高置信度过程窗内的历史样本并写入任务上下文。')) + '</div>' + body + '</div>';
 }
 
 window.dgPipelineCreateTaskFromBatch = async function (batchId) {
@@ -437,12 +437,12 @@ function _dgPipelineAlignmentPanelHtml() {
     var exceptions = (r.exceptions || []).map(function (e) {
       return '<tr><td class="mono">' + escapeHtml(e.lab_result_id) + '</td><td>' + escapeHtml(e.message) + '</td><td class="mono">' + escapeHtml((e.candidate_batch_ids || []).join(', ') || '-') + '</td></tr>';
     }).join('');
-    resultHtml = '<div style="margin-top:10px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('本次建议为只读会话结果；确认成批、质量等级绑定和审计由 F2 承担。')) + '</div>' +
+    resultHtml = '<div style="margin-top:10px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('本次建议为只读会话结果；确认成批、质量等级绑定和审计仍须在批次组装中完成。')) + '</div>' +
       (suggestions ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验结果')) + '</th><th>' + escapeHtml(t('建议生产批')) + '</th><th>' + escapeHtml(t('过程窗')) + '</th><th>' + escapeHtml(t('置信度')) + '</th></tr></thead><tbody>' + suggestions + '</tbody></table></div>' : '') +
       (exceptions ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验结果')) + '</th><th>' + escapeHtml(t('对齐例外')) + '</th><th>' + escapeHtml(t('候选批次')) + '</th></tr></thead><tbody>' + exceptions + '</tbody></table></div>' : '');
   }
   return '<div class="data-panel" style="margin-top:12px;padding:12px 14px">' +
-    '<div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('G4 批次对齐建议')) + '</div>' +
+    '<div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('批次对齐建议')) + '</div>' +
     '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('输入一条已审核化验的标识与采样时间，按当前工艺的过程窗、物料批、生产日和时滞计算只读建议；时间歧义与检修期重叠会拒绝强配。')) + '</div>' +
     '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">' +
       '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('化验结果标识')) + '<input id="dgAlignLabId" class="form-input" style="display:block;min-width:170px" placeholder="LAB-001"></label>' +
@@ -450,8 +450,8 @@ function _dgPipelineAlignmentPanelHtml() {
       '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('检测 ISO 时间（可选）')) + '<input id="dgAlignTestedAt" class="form-input" style="display:block;min-width:210px" placeholder="2026-07-26T12:00:00"></label>' +
       '<button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('生成只读建议')) + '</button>' +
     '</div>' +
-    (limsCandidates ? '<div class="table-wrapper" style="margin-top:10px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('LIMS 化验记录')) + '</th><th>' + escapeHtml(t('采样时间')) + '</th><th>' + escapeHtml(t('检测时间')) + '</th><th>' + escapeHtml(t('样品号/来源记录')) + '</th><th></th></tr></thead><tbody>' + limsCandidates + '</tbody></table></div><div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('仅列出已从 LIMS_FILE_EXPORT 写入且带逐值血缘的记录；点击后只是回填表单，仍需人工触发 G4 只读对齐。')) + '</div>' : '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前工艺范围没有可用于对齐的已导入 LIMS 化验记录。')) + '</div>') +
-    (!_dgProcess ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('请先在页面顶部选择工艺范围；G4 不允许跨工艺猜测对齐。')) + '</div>' : '') + resultHtml +
+    (limsCandidates ? '<div class="table-wrapper" style="margin-top:10px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('LIMS 化验记录')) + '</th><th>' + escapeHtml(t('采样时间')) + '</th><th>' + escapeHtml(t('检测时间')) + '</th><th>' + escapeHtml(t('样品号/来源记录')) + '</th><th></th></tr></thead><tbody>' + limsCandidates + '</tbody></table></div><div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('仅列出已从 LIMS_FILE_EXPORT 写入且带逐值血缘的记录；点击后只是回填表单，仍需人工触发只读批次对齐。')) + '</div>' : '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('当前工艺范围没有可用于对齐的已导入 LIMS 化验记录。')) + '</div>') +
+    (!_dgProcess ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('请先在页面顶部选择工艺范围；批次对齐不允许跨工艺猜测。')) + '</div>' : '') + resultHtml +
   '</div>';
 }
 
@@ -499,11 +499,11 @@ async function _dgRenderExceptionsTab() {
   var row = function(title, count, desc, tab, button) {
     return '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-weight:600;font-size:calc(13px*var(--font-scale))">' + escapeHtml(title) + ' <span class="mono" style="color:' + (count ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--success,var(--color-legacy-16a34a))') + '">' + escapeHtml(String(count)) + '</span></div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(desc) + '</div></div><button class="gw-btn" ' + gwAction('dg.switchTab', tab) + '>' + escapeHtml(button) + '</button></div>';
   };
-  el.innerHTML = _dgIntroCard({ what: t('机器无法确定的数据统一在这里等待人工处理；处理后会回到导入流水线继续推进。'), input: t('未映射位号、待确认稳态窗，以及 H1 已评估出的阻断/严重质量事件。'), output: t('不在此处创建批次或绕过质量门；每项仍使用原有受控工具处理。'), next: [{ tab: 'pipeline', label: t('返回导入流水线') }] }) +
+  el.innerHTML = _dgIntroCard({ what: t('机器无法确定的数据统一在这里等待人工处理；处理后会回到导入流水线继续推进。'), input: t('未映射位号、待确认稳态窗，以及数据质量门已识别的阻断/严重质量事件。'), output: t('不在此处创建批次或绕过质量门；每项仍使用原有受控工具处理。'), next: [{ tab: 'pipeline', label: t('返回导入流水线') }] }) +
     row(t('未映射位号'), unmapped.length, unmapped.length ? t('导入行已暂存，完成映射后可重跑，不会丢失。') : t('当前没有待补录位号。'), 'mapping', t('处理映射')) +
     row(t('待确认稳态窗'), windows.length, windows.length ? t('稳态检测已给出候选，需要人工确认或拒绝。') : t('当前没有等待确认的稳态候选。'), 'steady', t('处理稳态窗')) +
-    row(t('质量事件'), qualityCount, qualityCount ? t('仅统计 H1 当前范围内阻断与严重事件；详情仍以质量看板为准。') : t('当前范围内没有阻断或严重质量事件。'), 'quality', t('查看质量事件')) +
-    row(t('批次对齐歧义'), alignmentExceptions.length, alignmentExceptions.length ? t('G4 本次只读对齐拒绝强配的化验结果，返回流水线可查看候选批次。') : t('尚未运行 G4 对齐，或本次对齐没有歧义。'), 'pipeline', t('查看对齐建议'));
+    row(t('质量事件'), qualityCount, qualityCount ? t('仅统计当前范围内的阻断与严重质量事件；详情仍以质量看板为准。') : t('当前范围内没有阻断或严重质量事件。'), 'quality', t('查看质量事件')) +
+    row(t('批次对齐歧义'), alignmentExceptions.length, alignmentExceptions.length ? t('本次只读批次对齐拒绝强配的化验结果，返回流水线可查看候选批次。') : t('尚未运行批次对齐，或本次对齐没有歧义。'), 'pipeline', t('查看对齐建议'));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2851,7 +2851,7 @@ async function _dgRenderQualityTab() {
   el.innerHTML =
     _dgIntroCard({
       what: t('数据质量看板 + 训练准入门：看清这批数据好不好，以及它能不能进模型训练'),
-      input: t('数据质量门（H1）已评估落库的结果——完整性/时间一致性/范围/变化率/仪表质量码/校准/单位等'),
+      input: t('数据质量门已评估落库的结果——完整性、时间一致性、数值范围、变化率、仪表质量码、校准状态、单位一致性和物料平衡'),
       output: t('A 放行 · B 专家批准后放行 · C 禁正式训练 · D 全面禁止；批准动作留痕入审计哈希链'),
       next: [{ tab: 'import', label: t('去导入数据') }]
     }) +
