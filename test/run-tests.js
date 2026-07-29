@@ -13341,11 +13341,22 @@ app.whenReady().then(async () => {
     try { fs.rmSync(dbrPath, { force: true }); } catch (_) {}
     const fx = new SqliteDBR(dbrPath);
     fx.pragma('foreign_keys = ON');
-    // doe_runs→doe_campaigns 建真实外键，验证 purge 的子→父序在 foreign_keys ON 下不违例；
+    // 同时建立 DOE 内部子→父、experiment_records→DOE 的跨组反向依赖：
+    // 它们不存在一个可由旧静态清单同时满足的即时删除顺序，验证 purge 会延迟约束到事务提交；
     // analysis_tasks 是保留表（不在 V43_RETIRE_TABLES），必须全程零影响。
     fx.exec(`
       CREATE TABLE doe_campaigns (id INTEGER PRIMARY KEY, name TEXT);
       CREATE TABLE doe_runs (id INTEGER PRIMARY KEY, campaign_id INTEGER REFERENCES doe_campaigns(id), payload TEXT);
+      CREATE TABLE experiment_records (
+        id INTEGER PRIMARY KEY,
+        linked_doe_run_id INTEGER REFERENCES doe_runs(id),
+        linked_doe_campaign_id INTEGER REFERENCES doe_campaigns(id)
+      );
+      CREATE TABLE experiment_samples (
+        id INTEGER PRIMARY KEY,
+        experiment_id INTEGER REFERENCES experiment_records(id),
+        parent_sample_id INTEGER REFERENCES experiment_samples(id)
+      );
       CREATE TABLE hazop_rows (id INTEGER PRIMARY KEY, node_code TEXT);
       CREATE TABLE moc_requests (id INTEGER PRIMARY KEY, code TEXT);
       CREATE TABLE analysis_tasks (id INTEGER PRIMARY KEY, name TEXT);
@@ -13353,6 +13364,8 @@ app.whenReady().then(async () => {
     fx.prepare('INSERT INTO doe_campaigns (id, name) VALUES (1, ?)').run('c1');
     fx.prepare('INSERT INTO doe_runs (id, campaign_id, payload) VALUES (1, 1, ?)').run('{}');
     fx.prepare('INSERT INTO doe_runs (id, campaign_id, payload) VALUES (2, 1, ?)').run('{}');
+    fx.prepare('INSERT INTO experiment_records (id, linked_doe_run_id, linked_doe_campaign_id) VALUES (1, 1, 1)').run();
+    fx.prepare('INSERT INTO experiment_samples (id, experiment_id, parent_sample_id) VALUES (1, 1, NULL)').run();
     for (const n of ['N1', 'N2', 'N3']) fx.prepare('INSERT INTO hazop_rows (id, node_code) VALUES (NULL, ?)').run(n);
     fx.prepare('INSERT INTO moc_requests (id, code) VALUES (1, ?)').run('M1');
     fx.prepare('INSERT INTO analysis_tasks (id, name) VALUES (1, ?)').run('keep-me');
@@ -13363,6 +13376,8 @@ app.whenReady().then(async () => {
       assertEq(map['hazop_rows'], 3, 'hazop_rows 行数');
       assertEq(map['moc_requests'], 1, 'moc_requests 行数');
       assertEq(map['doe_campaigns'], 1, 'doe_campaigns 行数');
+      assertEq(map['experiment_records'], 1, 'experiment_records 行数');
+      assertEq(map['experiment_samples'], 1, 'experiment_samples 行数');
       assert(!('analysis_tasks' in map), 'analysis_tasks 是保留表，不得出现');
     });
 
@@ -13374,10 +13389,11 @@ app.whenReady().then(async () => {
       assert(!('analysis_tasks' in dump), 'dump 不含保留表');
     });
 
-    await t('SDBR-3 purge 子→父序清空退役表行（foreign_keys ON 下不违例）+ 保留表/表结构零影响', () => {
+    await t('SDBR-3 purge 延迟约束后清空交叉依赖退役表（foreign_keys ON）+ 保留表/表结构零影响', () => {
       const purged = migDBR.purgeRetiredNonCoreRows(fx);
-      assertEq(purged, 2 + 3 + 1 + 1, '被删总行数 = 各退役表之和');
+      assertEq(purged, 2 + 3 + 1 + 1 + 1 + 1, '被删总行数 = 各退役表之和');
       assertEq(migDBR.collectRetiredNonCoreRows(fx).length, 0, '清空后应无非空退役表');
+      assertEq(fx.pragma('foreign_key_check').length, 0, '清空后不得残留外键孤儿');
       const still = fx.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='doe_runs'").get().n;
       assertEq(still, 1, 'doe_runs 表本身应保留（只清行不删表——删表留给 v43）');
       assertEq(fx.prepare('SELECT COUNT(*) AS n FROM analysis_tasks').get().n, 1, '保留表 analysis_tasks 行数不受影响');

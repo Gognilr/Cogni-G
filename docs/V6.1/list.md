@@ -1,0 +1,192 @@
+# V6.1 · 数据接入连续流水线与生产批次闭环 — 任务清单（唯一状态源）
+
+> 立项日期：2026-07-29。  
+> 立项原因：现场使用复核确认“导入批次”和“生产批次”概念混用；当前“导入流水线”主要承担页签跳转，普通用户无法在同一工作面连续完成映射、质量、稳态、批次组装和任务创建；生产批次事实链存在后端能力与前端入口不闭合。  
+> 状态图例：⬜ 待开始｜🔄 进行中｜✅ 完成｜⏸ 外部条件暂缓。  
+> **本文件是 V6.1 唯一任务状态源**：实施任务开工时必须先将对应项由 ⬜ 改为 🔄，写明实际执行模型；只有代码、测试、文档和指定门禁全部通过后才能改为 ✅。  
+> 实现规格：[PLAN-导入流水线与生产批次闭环.md](PLAN-导入流水线与生产批次闭环.md)。  
+> 当前源码基线：迁移 head v58；`npm run verify` 最近实测通过，主回归 `1221/0/29`。实施前必须重新核对实时 head、测试基线和工作区状态。
+
+---
+
+## 一、版本目标
+
+把当前“跳转式导入导航页”改造成普通用户可从头做到尾的连续工作台：
+
+```text
+选择文件
+→ 预览与来源声明
+→ 位号映射
+→ 质量检查
+→ 稳态确认与批次对齐
+→ 生产批次草稿组装
+→ 人工确认成批
+→ 一键创建分析任务
+```
+
+普通用户完成整个流程期间不离开“导入流水线”；例外处理使用右侧抽屉，关闭后回到原批次、原步骤。专家能力保留，但只对管理员显示为“高级数据工具”，不再作为主流程必经入口。
+
+## 二、已核实问题与源码证据
+
+| ID | 结论 | 证据 |
+|---|---|---|
+| F-01 | “导入批次”实际是文件导入回执，不是生产批次；相同“批次”称谓造成对象混淆。 | `page-data-gateway.js:_dgLoadBatches()`；`historian_import_batches` |
+| F-02 | 当前导入流水线的映射、质量、稳态等按钮主要调用 `dg.switchTab(...)`，属于跳转导航，不是原地工作流。 | `page-data-gateway.js:_dgRenderPipelineTab()`、`dgSwitchTab()` |
+| F-03 | 页签切换会替换 `#dgTabContent`；只存在于 DOM 的输入/选择无法保证保留，用户必须手动返回并重新定位。 | `page-data-gateway.js:_dgLoadTab()` |
+| F-04 | G4 对齐建议是会话态只读结果；页面明确不生成、不猜测生产批次。 | `page-data-gateway.js:_dgPipelineAlignmentResult`；`batch-alignment-service.ts` |
+| F-05 | 后端有 `batchLineage:list/card/confirm`，但渲染进程没有调用 `batchLineage.confirm()` 的批次组装台。 | `main/ipc/batch-lineage.ts`；`services/batch-lineage-service.ts` |
+| F-06 | 非测试源码没有建立 `production_batches/material_lots/batch_process_windows/batch_material_links` 主事实的正式写入入口；现有确认服务要求这些事实已预先存在。 | 全源码 `INSERT INTO` 核查；正式写入仅见测试夹具 |
+| F-07 | “F2 已确认批次”列表和“一键创建任务”已存在，但只消费 `status='confirmed'` 的生产批次；没有上游事实时列表永久为空。 | `page-data-gateway.js:_dgPipelineBatchTaskCardHtml()` |
+| F-08 | 任务中心普通“新建任务”弹窗没有生产批次选择器，也不传 `production_batch_id`；PRODUCTION 模式服务端会阻断未绑批次任务。 | `page-task-center.js:createTask()`；`task-repository.ts:createTask()` |
+| F-09 | 10 张交接模板及后端 `handoverTemplate:exportAll` 已实现，但前端没有导出按钮；流水线只有模板识别入口。 | `handover-template-service.ts`；`main/ipc/handover-templates.ts`；`preload.ts` |
+| F-10 | 专家工具虽然默认折叠，但普通用户仍可展开并被主流程强制跳入，信息架构没有真正分层。 | `DG_BASIC_TABS`；`renderDataGateway()` |
+| F-11 | 当前现场库快照有 7 个文件导入回执、0 个生产批次、0 个批次过程窗、0 个批次物料关联、0 个绑定生产批次的任务。 | 2026-07-29 对用户库只读核验；这是现场快照，不作为通用测试数据 |
+| F-12 | 驾驶舱的 ML 训练、SINDy、K-Means 三项能力共用 ML 数据池 `sample_count` 和固定阈值；它既不等于任务数，也没有展示有效样本、独立生产批次、标签、时间跨度和工况覆盖，可能被同批重复样本提前解锁。 | `main/ipc/dashboard.ts:dashboard:getCapabilityProgress`；`ml/engines/training.py` |
+| F-13 | 任务训练路径仍按“一任务一训练行”装配，样本只带 `_task_id/_task_type`，没有 `_production_batch_id`；同一生产批次多次建任务会重复加权，已实现的 `group_batch` 验证也拿不到真实分组字段。 | `main/ipc/ml.ts:buildSampleFromContext()/ml:trainFromArchived`；`ml/engines/training.py:_build_validation_splits()` |
+| F-14 | 从生产批次创建任务没有“同批次+任务用途”幂等键或服务端重复保护；页面按钮也没有请求中锁。同一已确认批次可被重复建成多个训练任务。 | `production-batch-task-service.ts:create()`；`page-data-gateway.js:dgPipelineCreateTaskFromBatch()`；`analysis_tasks.production_batch_id` 仅普通索引 |
+| F-15 | 批次建任务按过程窗时间范围扫描全库 `historian_samples`，没有按来源回执、稳态窗或工艺范围限定；每字段又只取 `MIN(batch_id)` 记录来源，重叠时间文件可能混入，且多来源血缘会漏记。 | `production-batch-task-service.ts:create()` |
+| F-16 | “化验标签→稳态特征”配对在所有已确认稳态窗中用首个时间命中项，未按生产批次/导入回执限定；写入 ML 池的样本也不带生产批次、窗口和样本时间元数据。 | `historian-import-service.ts:pairLabelsWithFeatures()` |
+| F-17 | 训练哨兵把“同一秒创建 ≥10 个任务”称为可疑批次并让用户排除任务 ID；引入正式生产批次后，该启发式不能替代生产批次身份、来源声明或去重证据。 | `main/ipc/ml.ts:ml:trainSentinelCheck`；`page-ml-monitor.js` |
+| F-18 | 已确认样本写入 ML `data_pool.json` 后只登记 `label_pairings`，没有记录可反查的生产批次/导入回执消费关系；删除或失效上游数据时不能定向撤回、重算或证明当前模型池来源。 | `historian-import-service.ts:pairLabelsWithFeatures()`；`ml/engines/training.py` 数据池持久化 |
+| F-19 | 重识别风险用“已归档任务数”近似数据集大小；同一生产批次拆成多个任务会虚增估算 k 值并低估风险。 | `desensitization-pipeline.ts:computeReidentificationRisk()` |
+| F-20 | SOP 工艺包络按 A 类反馈任务值计数，TrustScore 充分性按闭环任务数判定，DAG 按结构化驳回建议条数解锁；这些证据本来就不应改成原始点数，但都缺少独立生产批次去重/覆盖维度。 | `sop-service.ts:operationEnvelope()`；`trust-score-calibration-service.ts:buildTrustScoreCalibrationReport()`；`main/ipc/ml.ts:ml:dagStatus` |
+| F-21 | 模型正式资格模块已经定义独立批次数、时间跨度、原料域、工况域和目标标签门槛，这是正确方向；但当前资格证据由界面/API 填报，尚未由批次事实和不可变数据快照自动派生核验。 | `model-qualification-service.ts:readinessFailures()`；`main/ipc/model-qualification.ts:modelQualification:assess`；`page-ml-monitor.js` |
+| F-22 | DXF 导入按钮位于只读工具栏，入口不要求进入编辑模式；`blueprint:commitDxfImport` 没有 `graph.edit` Capability Token、管理员鉴权或真实操作者审计。 | `page-process-graph.js:renderProcessGraph()/pgImportDxf()`；`main/ipc/graph.ts:blueprint:commitDxfImport`；`preload.ts:blueprint` |
+| F-23 | DXF 前端分两次提交“先节点、后边”，破坏后端宣称的节点+边单事务；第二次返回结果未检查，边写入失败时可能留下孤立节点仍提示成功。 | `page-process-graph.js:pgDxfConfirmImport()`；`graph-repository.ts:batchCommitDxf()` |
+| F-24 | PRODUCTION 下 operator 存在确定性角色闭锁：可见页面不含数据网关，任务中心又不能选择生产批次；admin 代建时任务归 admin，operator 的任务列表仍看不到。 | `app.js:OPERATOR_VISIBLE_PAGES`；`page-task-center.js:createTask()`；`main/ipc/task.ts:task:createFromProductionBatch/task:list` |
+| F-25 | 生产批次不是统一访问控制实体；`batchLineage:list/card` 和 `task:createFromProductionBatch` 没有厂区/装置/工艺范围校验，已登录用户可枚举全量批次并把任意已确认批次复制成自己任务。 | `entity-access-guard.ts:EntityKind`；`main/ipc/batch-lineage.ts`；`batch-lineage-service.ts:list()`；`main/ipc/task.ts` |
+| F-26 | 图谱批次数据叠加没有批次 ACL，且用“该批次最新更新任务+同工艺全局黄金任务”猜测数据源；同批多任务时结果会随更新时间漂移并可能越权读取。 | `main/ipc/graph.ts:graph:getDataOverlay`；`graph-data-overlay-service.ts:getOverlay()` |
+| F-27 | 批次绑定化验血缘和质量事件时只检查当前 `batch_id`，没有从字段、回执、assessment/entity 证明与目标批次同工艺，未绑定记录可能被跨工艺绑定。 | `batch-lineage-service.ts:bindLabLineage()/bindQualityEvents()` |
+| F-28 | 批次确认、质量事件绑定、批次建任务和 DXF 提交均先提交业务事务、后单独写审计；审计失败会返回失败但业务已成功，用户重试可造成重复事实。 | `main/ipc/batch-lineage.ts`；`main/ipc/task.ts`；`main/ipc/graph.ts` |
+| F-29 | 正式训练准入目前是旁路：归档/活跃任务、Excel、稳态窗和标签配对可直接进入 ML 池，没有统一消费 `model_training_candidates`、调用 `evaluateCandidateAdmission(FORMAL)` 或生成 `model_training_runs` 收据。 | `main/ipc/ml.ts:ml:trainFromArchived`；`main/ipc/ml-training.ts`；`historian-import-service.ts`；`training-admission-service.ts` |
+| F-30 | H1 八维质量门未接入真实 historian 导入主链；导入只计算映射覆盖率/行有效率，批次确认却读取 `data_quality_assessments`，导致真实导入通常无正式质量等级。 | `historian-import-service.ts:importFile()`；`data-quality-gate-service.ts`；`batch-lineage-service.ts:confirm()` |
+| F-31 | `historian_samples` 以 `(field_code,sampled_at)` 全局唯一并 `INSERT OR IGNORE`；后导入文件的同键修订值会被静默忽略且观测仍归首个回执，回执来源与真实观测版本混为一体。 | `db-migrations.ts` historian DDL；`historian-import-service.ts:importFile()` |
+| F-32 | 稳态检测只有“全部关键字段都缺失”才阻断；缺少部分必需键时仍可用剩余字段判稳并形成候选，进而污染批次与训练样本。 | `historian-import-service.ts:detectSteadyWindows()` |
+| F-33 | 因果收益归因的对照池仍按任务计数和取样，没有按 `production_batch_id` 去重；同一物理批次多个任务可满足“至少 3 条”并扩大标准差参考池。 | `causal-benefit-attribution-service.ts` |
+| F-34 | ML 监控选择当前工艺，但 `ml:trainFromArchived` 不接收工艺并训练全部工艺；页面只监视当前工艺，其他工艺的失败/部分启动可能被隐藏。 | `page-ml-monitor.js:_mlDoTrain()`；`main/ipc/ml.ts:ml:trainFromArchived` |
+| F-35 | 批次详情/确认后端虽存在，但 preload 未暴露 `batchLineage.card`，renderer 也未调用 confirm/bind；契约检查把 `card` 作为 backend-only 例外，不能证明功能可达。 | `main/ipc/batch-lineage.ts`；`preload.ts:batchLineage`；`scripts/ipc-contract-check.js` |
+| F-36 | DXF 新节点未写当前 `process_code`，在某工艺视图导入后刷新可能消失到未分类范围；DTO 也缺运行时 schema、数量/坐标上限、文件哈希和工艺归属。 | `main/ipc/graph.ts:blueprint:commitDxfImport`；`graph-repository.ts:AddNodeParams` |
+| F-37 | 生产批次缺少独立的作废/替代、报告实体、导出与字符串实体 ID 访问语义；这是已确认的能力缺口，但“已确认批次是否允许作废”的业务规则仍待验证。 | `main/ipc/system.ts` 报告实体解析；全源码 production batch void/supersede/export IPC 核查 |
+| F-38 | 云端调用虽按 `input_token_limit` 执行 full→external-only→core-only 三级裁剪，但返回 core-only 后不再验证最终 Token 数，也没有请求体字节硬上限；字段/物料/结果很多时仍可能超过供应商上下文或产生不可控费用。 | `external-model-call-service.ts` Token 预算段；`outbound/http-transport.ts:pruneContextForTokenBudget()/executeHttpAttempt()` |
+| F-39 | 外发审批表已有 `payload_token_estimate/payload_cost_estimate`，但正式调用创建审批时没有填入；两段式诊断和工具轮复用同一上下文，当前只能按调用次数控制 DP 预算，不能按实际输入 Token/成本预警或阻断。 | `outbound-security-repository.ts:createApproval()`；`external-model-call-service.ts:createApproval()/checkDpBudget()` |
+| F-40 | 批次建任务按 `sampled_at` 单列范围聚合全字段，但 historian 现有主要索引以 `(field_code,sampled_at)` 为序；大库下该查询可能扫描大量无关记录，且当前没有固定百万级批次性能门。 | `production-batch-task-service.ts:create()`；`db-migrations.ts:idx_hist_field_time` |
+| F-41 | historian 虽按每 1 万样本分事务写入，但解析和字段映射先在内存形成完整 `mapped.samples/unmapped`；单文件允许 50 万数据行、XLSX 最多 200 万单元格，大宽表存在内存峰值和主进程停顿风险。 | `historian-import-service.ts:importFile()`；`file-adapters/shared.ts`；`safe-xlsx-ingestion-service.ts` |
+
+## 三、全局裁定
+
+1. **两个对象必须改名分层**：
+   - `historian_import_batches` 对用户显示为“文件导入回执”；
+   - `production_batches` 对用户显示为“生产批次”。
+2. **普通用户只有一个主入口**：“数据接入 → 导入流水线”。不得要求其跳转到专家页签才能完成主流程。
+3. **例外原地处理**：未映射位号、质量异常、稳态候选和批次歧义统一进入右侧抽屉；关闭抽屉后恢复原工作上下文。
+4. **专家能力不删除**：普通用户隐藏；管理员通过“高级数据工具”进入跨批次映射、数据浏览、质量诊断、稳态管理、越限回放、化验/时滞工具。
+5. **不猜批次、不伪造证据**：批次号、物料批、时间窗、化验和产品对应关系来自本地文件事实或人工明确确认；歧义必须阻断确认。
+6. **优先复用现有真相表**：`historian_import_batches`、`material_lots`、`production_batches`、`batch_material_links`、`batch_process_windows`、血缘/质量表和 `analysis_tasks.production_batch_id`。无充分理由不新增平行表。
+7. **流水线进度由事实派生**：从导入回执、未映射行、质量评估、稳态窗、批次草稿/确认状态实时计算；不得只保存在前端变量中冒充可恢复状态。
+8. **生产模式从严**：PRODUCTION 下只能从已确认生产批次创建任务；DEVELOPMENT 可保留手工任务，但界面必须明确标记“未绑定生产批次/非生产证据”。
+9. **模板只负责事实采集**：模板识别不能直接绕过预览、来源声明、字段校验、幂等、质量门和人工确认。
+10. **沿用现有技术边界**：Electron + TypeScript 严格模式 + Vanilla JS；新增文案同步 i18n；所有动态 HTML 经 `escapeHtml()`；数值显式解析并校验有限值。
+11. **ML 不使用单一“任务数”或“原始点数”总闸**：按能力分别定义有效样本、独立生产批次、已核验标签、时间跨度、原料域/工况域、质量等级和 OOD 覆盖；原始高频点必须先经去重、对齐、稳态窗口聚合和质量准入，不能用十万条同批时序冒充十万个独立样本。
+12. **一批一身份、跨批分组验证**：所有进入 ML 池的行必须携带 `production_batch_id`、来源回执/血缘、窗口/样本时间和质量等级；训练/验证按生产批次分组，禁止同一批次同时落入训练集与验证集。
+13. **能力门按证据语义保留分工**：DAG 仍看结构化驳回事件，TrustScore 仍看闭环预测与实绩，SOP 仍看 A 类反馈；这些门增加独立批次与覆盖约束，而不是粗暴改成历史测点总数。
+14. **上游失效必须可传播**：文件回执、生产批次、质量评估或标签被删除/撤销/降级时，必须能定位受影响的训练样本、模型、资格记录和派生产物，执行阻断、重算或显式作废。
+15. **DXF 属于图谱编辑事务**：只在编辑模式显示/启用；解析可预览，确认入库必须使用 `graph.edit` token、服务端管理员鉴权、节点+边单事务、真实操作者审计，并纳入未保存变更/取消/撤销语义。
+16. **生产批次是第一等访问控制实体**：按厂区/装置/工艺范围授权，不以“谁创建了某个任务”代替批次 ACL；list/card/create-task/overlay/export/report 使用同一服务端守卫。
+17. **operator 主流程可达、管理能力不可达**：operator 必须能在授权范围完成连续流水线和接手任务；跨批次管理、DXF、字典与高危写继续只对 admin + Capability Token 开放。
+18. **正式训练只有一条准入入口**：所有来源先冻结候选和证据快照，再通过质量准入、生成训练运行收据并调用 ML；Excel/任务/historian 不得存在绕过候选账的生产训练旁路。
+19. **观测与回执解耦**：同字段同时间同值可复用 canonical observation 并追加来源；同键异值进入冲突队列，禁止 `INSERT OR IGNORE` 静默吞掉修订。
+20. **业务写与审计同一提交语义**：优先同库同事务；确需异步时使用事务内 outbox，接口响应不得出现“业务成功但返回失败”。
+21. **原始批次永不直接外发**：historian 原始点只留本地；外发必须来自批次对齐后的有效窗口/任务聚合、字段白名单、脱敏和最小必要上下文。
+22. **外发实行双硬门**：最终序列化请求同时满足 Token 预算和 UTF-8 字节预算；裁剪后仍超限必须阻断并提示拆分/选择字段，不得继续发送或静默丢弃核心证据。
+
+## 四、任务总表
+
+### Phase 0 · 契约与事实写入闭环（P0）
+
+| ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
+|---|---|---|---|---|---|
+| D0 | ✅ | **V6.1 立项与施工图**：形成唯一状态源、源码证据、目标流程、接口/数据复用方案和验收矩阵。 | GPT-5.6 Sol，高推理 | 无 | 本文件与实现规格落库；`git diff --check` |
+| B1 | ⬜ | **交接模板出口接线**：流水线首步增加“下载数据模板包”；直接调用既有 `handoverTemplate.exportAll()`，展示10张模板、保存位置和字段参考数量。 | GPT-5.6 Terra，中等推理 | D0 | TC61-TPL-001/002 |
+| B2 | ⬜ | **受控事实导入服务**：为已识别的 02/05/06 等批次类模板增加预览、逐行校验、来源声明、SHA 幂等和事务写入；落现有物料批/生产批次草稿/时间窗/对应关系表。 | GPT-5.6 Sol，高推理 | B1 | TC61-FACT-001～006 |
+| B3 | ⬜ | **批次草稿与幂等契约**：业务批号唯一；同文件重复导入阻断；失败整包回滚；草稿可补正、已确认批次锁定不可静默覆盖。 | GPT-5.6 Sol，高推理 | B2 | TC61-IDEM-001～004 |
+| B4 | ⬜ | **批次组装服务补齐**：对齐建议可显式生成/更新生产批次草稿；原料批、过程窗、化验血缘、产品批和质量事件校验后调用既有确认能力。 | GPT-5.6 Sol，高推理 | B2、B3 | TC61-BATCH-001～007 |
+| B5 | ⬜ | **大批次流式摄入与查询性能门**：适配器→映射→质量→写库采用有界流/分块，避免完整样本常驻主进程；按批次/回执/时间窗设计覆盖索引与查询计划，建立 50 万行/200 万单元格/多回执百万测点基线。 | GPT-5.6 Sol，超高推理 | B2、B3 | TC61-SCALE-001～010 |
+
+### Phase 1 · 连续流水线工作台（P0）
+
+| ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
+|---|---|---|---|---|---|
+| P1 | ⬜ | **流水线状态聚合器**：按选中的文件导入回执聚合识别、映射、质量、稳态、对齐、批次草稿/确认状态；刷新后从数据库事实恢复。 | GPT-5.6 Sol，高推理 | B2、B4 | TC61-STATE-001～005 |
+| P2 | ⬜ | **原地步骤面板**：六步均在流水线内展开；去除普通流程对 `dg.switchTab(...)` 的依赖；完成一步自动刷新并推进下一步。 | GPT-5.6 Terra，中等推理 | P1 | TC61-PIPE-001～006 |
+| P3 | ⬜ | **例外抽屉**：未映射、质量异常、稳态候选、对齐歧义原地处理；关闭后恢复原导入回执、原步骤和滚动位置。 | GPT-5.6 Terra，中等推理 | P1、P2 | TC61-EXC-001～005 |
+| P4 | ⬜ | **生产批次组装面板**：展示草稿批次卡、来源证据、置信度和阻断项；允许受控修正并人工确认，禁止缺事实强制通过。 | GPT-5.6 Sol，高推理 + Terra UI | B4、P2 | TC61-UIBATCH-001～006 |
+| P5 | ⬜ | **批次列表内嵌**：流水线末步显示“草稿/待确认/已确认”生产批次，支持筛选、详情和继续处理；不再只有“已确认空列表”。 | GPT-5.6 Terra，中等推理 | P4 | TC61-LIST-001～004 |
+
+### Phase 2 · 任务创建与权限分层（P0/P1）
+
+| ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
+|---|---|---|---|---|---|
+| T1 | ⬜ | **流水线原地一键建任务**：确认批次后直接创建并显示结果；自动绑定 `production_batch_id`、选择最高置信度过程窗、灌入任务上下文并记录血缘。 | GPT-5.6 Sol，高推理 | P4、P5 | TC61-TASK-001～005 |
+| T2 | ⬜ | **普通新建任务分流**：DEVELOPMENT 可建未绑批次任务并明确降级标识；PRODUCTION 弹窗必须选择已确认批次，或引导回流水线，不再提交后才报错。 | GPT-5.6 Terra，中等推理 | T1 | TC61-TASK-006～009 |
+| R1 | ⬜ | **隐藏普通用户专家菜单**：operator 不显示“专家工具”按钮；admin 显示“高级数据工具”，其中保留跨批次诊断功能。服务端鉴权不因隐藏按钮而放松。 | GPT-5.6 Terra，中等推理 | P2、P3 | TC61-RBAC-001～004 |
+| R2 | ⬜ | **术语与空状态统一**：全 UI 将文件回执与生产批次区分；空状态给出下一动作，不再出现“请去 F2”等开发代号。 | GPT-5.6 Terra，中等推理 | P5、R1 | TC61-WORD-001～004 |
+| R3 | ⬜ | **生产批次 ACL 与责任人模型**：把 production batch 纳入统一实体访问；按厂区/装置/工艺范围限制 list/card/create-task/overlay/bind/export；批次建任务显式分配责任人/执行人，不再固定“调用者=所有者”。 | GPT-5.6 Sol，高推理 | B4、T1 | TC61-BACL-001～009 |
+| R4 | ⬜ | **角色闭锁解除**：operator 可进入授权范围的连续流水线并看到/继续自己的批次任务；管理页签与高危写仍隐藏/阻断；补 admin 代建后分派给 operator 的闭环。 | GPT-5.6 Terra，中等推理 + Sol 复核 | R3、P2、T2 | TC61-ROLE-001～006 |
+| R5 | ⬜ | **批次纠错与交付语义**：确认“已确认批次可否作废”的业务规则；实现 void/supersede 或明确永久锁定，补批次报告实体、独立导出、字符串 ID 和审计。 | GPT-5.6 Sol，高推理 | R3 | TC61-BLIFE-001～007 |
+
+### Phase 3 · 批次感知的 ML 与证据口径（P0/P1）
+
+| ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
+|---|---|---|---|---|---|
+| M1 | ⬜ | **能力门槛契约与影响矩阵**：逐项登记 ML 训练、SINDy、聚类、DAG、TrustScore、SOP、模型资格和反哺语料的统计单位、独立性要求、阈值来源、降级行为与 UI 文案；禁止继续共用一个 `sample_count`。 | GPT-5.6 Sol，高推理 | B4 | TC61-MLGATE-001～006 |
+| M2 | ⬜ | **批次感知训练样本身份**：任务样本与稳态/化验配对样本统一携带 `production_batch_id`、window/time、来源血缘和质量等级；同批任务去重/权重归一，`group_batch` 强制按真实批次切分并阻断批次泄漏。 | GPT-5.6 Sol，高推理 | B4、T1 | TC61-MLDATA-001～008 |
+| M3 | ⬜ | **有效样本与能力解锁聚合器**：服务端派生“有效窗口/样本、独立批次、每目标标签、时间/原料/工况覆盖、质量阻断、OOD”多维就绪度；驾驶舱和 ML 监控展示缺口及下一动作。 | GPT-5.6 Sol，高推理 + Terra UI | M1、M2 | TC61-MLREADY-001～007 |
+| M4 | ⬜ | **衍生统计口径修正**：训练哨兵改用真实来源与批次异常；SOP、TrustScore、DAG、匿名性风险按各自证据事件计数并增加独立批次去重，不得统一替换为原始点数。 | GPT-5.6 Sol，高推理 | M1、M2 | TC61-METRIC-001～008 |
+| M5 | ⬜ | **样本血缘与失效传播**：建立上游回执/批次/窗口/标签到 ML 池、训练运行、模型资格和派生产物的可追踪消费关系；删除、撤销、降级时阻断或作废并可重建。 | GPT-5.6 Sol，高推理 | M2、M3 | TC61-MLLINEAGE-001～007 |
+| M6 | ⬜ | **统一正式训练准入**：任务、Excel、稳态窗、标签配对全部先形成冻结 candidate；正式入口强制 `evaluateCandidateAdmission(FORMAL)`、原子消费 candidate、写 `model_training_runs` 和审计，再调用 ML；实验训练明确隔离。 | GPT-5.6 Sol，超高推理 | M2、M5 | TC61-MLADMIT-001～010 |
+| M7 | ⬜ | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4 | TC61-DQOBS-001～010 |
+| M8 | ⬜ | **批次外发上下文信封**：只允许聚合证据进入云端上下文；最终请求执行 Token+字节双硬门、按证据优先级确定性裁剪、裁剪清单/哈希/Token/成本审计，两段式和工具轮计入总会话预算。 | GPT-5.6 Sol，高推理 | M2、M3 | TC61-OUTBOUND-001～009 |
+
+### Phase 4 · DXF 编辑模式与原子写入（P0/P1）
+
+| ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
+|---|---|---|---|---|---|
+| X1 | ⬜ | **DXF 入口归位**：从只读工具栏移入编辑模式；入口和确认动作双重校验 `_pgEditMode`、管理员角色、许可证与 `graph.edit` token；存在未保存图谱变更时要求先保存或取消。 | GPT-5.6 Terra，中等推理 + Sol 复核 | D0 | TC61-DXF-001～004 |
+| X2 | ⬜ | **DXF 单事务提交**：前端一次提交候选节点、边和临时 ID 映射；后端解析映射并在一个 SQLite 事务内写入，任一节点/边失败整体回滚，审计记录真实操作者、文件哈希和数量。 | GPT-5.6 Sol，高推理 | X1 | TC61-DXF-005～009 |
+| X3 | ⬜ | **DXF 工艺归属与输入边界**：提交绑定当前 `process_code` 并校验编辑范围；增加 strict schema、节点/边数量、有限坐标、名称长度、枚举、文件句柄/哈希和端点完整性校验。 | GPT-5.6 Sol，高推理 | X2、R3 | TC61-DXF-010～015 |
+| X4 | ⬜ | **DXF 稳定性与交互验收**：同步解析移出 Electron 主线程或采用工作线程；覆盖取消、失败恢复、重复提交、超大/恶意文件、键盘与双语，保证候选预览不破坏原画布。 | GPT-5.6 Sol，高推理 + Terra UI | X3 | TC61-DXF-016～021 |
+
+### Phase 5 · 稳定性、可访问性与交付门（P1）
+
+| ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
+|---|---|---|---|---|---|
+| Q1 | ⬜ | **中断恢复与重复点击防护**：刷新、切页、关闭应用后可从事实恢复；导入/确认/建任务防重复提交；超时后可安全重试。 | GPT-5.6 Sol，高推理 | P1～T2 | TC61-RECOVER-001～006 |
+| Q2 | ⬜ | **键盘、响应式与双语验收**：步骤、抽屉、表格和批次卡支持键盘；中英文、亮暗主题、100%/125% 字号和窄窗通过。 | GPT-5.6 Terra，中等推理 | R1、R2 | TC61-A11Y-001～006 |
+| Q3 | ⬜ | **全链 E2E 与数据工厂验收**：以离线模板+DCS+LIMS 文件跑通“回执→生产批次→任务→批次分组训练”，注入歧义、重复、坏行、同批重复任务、批次泄漏、DXF 边提交失败和事务失败反例。 | GPT-5.6 Sol，高推理 | 全部实现项 | `npm run verify`、`npm run test:ui`、V6.1 E2E |
+| Q4 | ⬜ | **文档与操作手册收口**：更新用户流程、对象词汇表、模板说明、管理员工具说明和故障恢复步骤。 | GPT-5.6 Terra，中等推理 | Q3 | docs-truth + 文档链接检查 |
+
+## 五、优先级与阻断关系
+
+- **P0 阻断项**：B2～B5、P1、P2、P4、P5、T1、T2、R3、R4、M1～M3、M5～M8、X1～X3。未完成前不得宣称“文件导入后可形成生产批次并一键建任务”，也不得用现有通用样本数宣称批次感知 ML 已就绪。
+- **P1 必做项**：B1、P3、R1、R2、R5、M4、X4、Q1～Q4。未完成前只能视为内部可用，不满足普通操作员交付标准。
+- B2/B3/B4 是事实链底座，必须先于“隐藏专家菜单”；否则会把现有唯一操作入口隐藏掉。
+- P2/P3/P4 完成且经过独立复验后，R1 才允许把 operator 的专家入口隐藏。
+- M2 是 M3/M4/M5 的身份底座；未携带真实 `production_batch_id` 前不得启用 `group_batch` 资格声明。
+- X1/X2 是 DXF 写安全阻断项；完成前 DXF 不应作为只读模式下的正式图谱写入口对外宣称可用。
+- R3/R4 是角色可达性与数据隔离共同底座；不能靠开放页面解决闭锁，也不能靠隐藏页面代替批次 ACL。
+- M6/M7 完成前，现有 ML 池只能视为研发/历史兼容数据池，不得作为生产训练准入已闭环的证据。
+- 任何需要新增迁移的实现必须重新读取 `VERSIONED_MIGRATIONS` 实际 head，从 head+1 连续登记，并补 `LATEST_PACK_ARTIFACTS {drop,check}`；本规划不预占迁移号。
+
+## 六、每任务统一完成标准
+
+1. 开工前本文件占位并写明实际模型、推理强度、范围和共享文件所有权。
+2. 源码、IPC、preload、页面和数据库事实一致；不得用只读建议、测试夹具或前端假数据冒充生产批次。
+3. 新写操作具备服务端鉴权、输入 schema、事务、审计、幂等/重复点击保护和人语错误。
+4. 新文案同步 `en.js`，动态内容 `escapeHtml()`，数值显式解析并拒绝非有限值。
+5. 专项测试通过后，协调者独立执行 `npm run verify`；涉及 UI 的任务同时执行 `npm run test:ui`。
+6. 完成记录必须追加：实际修改文件、门禁结果、数据迁移/兼容性结论、仍待人工确认项。
+7. 协调者不 commit/push；由项目负责人手动处理 Git。
+
+## 七、当前结论
+
+V6.1 当前处于“规划完成、尚未实施”。D0 为文档交付项，业务代码任务全部保持 ⬜。在 B2～T2 完成前，现有系统仍然只能稳定形成“文件导入回执”，不能通过普通用户界面完整形成生产批次事实并用于生产任务创建。

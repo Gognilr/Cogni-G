@@ -3012,12 +3012,15 @@ export function dumpRetiredNonCoreRows(db: Database.Database): Record<string, un
 }
 
 /**
- * 清空退役表行（不删表）。按 V43_RETIRE_TABLES 的子→父序删除、单事务，
- * 即便调用方开启了 foreign_keys 也不会因相互外键违例。返回被删总行数。
+ * 清空退役表行（不删表）。退役表之间既有 DOE 内部子→父依赖，也有
+ * experiment_records → doe_* 的跨组反向依赖，无法靠 V43_RETIRE_TABLES 的单一静态顺序
+ * 同时满足所有即时外键检查。事务内开启 defer_foreign_keys，把约束校验推迟到所有退役行
+ * 都清空后的提交点；若仍有保留表引用退役行，提交仍会失败并整体回滚。返回被删总行数。
  */
 export function purgeRetiredNonCoreRows(db: Database.Database): number {
   let total = 0;
   const tx = db.transaction(() => {
+    db.pragma('defer_foreign_keys = ON');
     for (const tbl of V43_RETIRE_TABLES) {
       if (!_v43TableExists(db, tbl)) continue;
       const n = _v43RowCount(db, tbl);
