@@ -376,6 +376,17 @@ contextBridge.exposeInMainWorld('api', {
     exportAll: () => ipcRenderer.invoke('handoverTemplate:exportAll'),
     recognize: (filePath: string) => ipcRenderer.invoke('handoverTemplate:recognize', filePath),
   },
+  sourceProfile: {
+    list: (filter?: unknown) => ipcRenderer.invoke('sourceProfile:list', filter),
+    saveDraft: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:saveDraft', input, capabilityToken),
+    publish: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:publish', input, capabilityToken),
+    disable: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('sourceProfile:disable', input, capabilityToken),
+    listLegacyExactMappings: () => ipcRenderer.invoke('sourceProfile:listLegacyExactMappings'),
+  },
+  fieldMapping: {
+    publishRevision: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('fieldMapping:publishRevision', input, capabilityToken),
+    resolveExact: (input: unknown) => ipcRenderer.invoke('fieldMapping:resolveExact', input),
+  },
   loop: {
     generateDeviationSummary: (taskId: number) => ipcRenderer.invoke('loop:generateDeviationSummary', taskId),
     generateExperienceDrafts: (taskId: number) => ipcRenderer.invoke('loop:generateExperienceDrafts', taskId),

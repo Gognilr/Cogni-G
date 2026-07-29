@@ -19,7 +19,7 @@ const removed = new Map([
 
 const current = analyzeProject({ root: ROOT, today: '2026-07-28' });
 assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
-assert.strictEqual(current.summary.exposedWithoutRenderer, 122);
+assert.strictEqual(current.summary.exposedWithoutRenderer, 128);
 for (const warning of current.warnings) {
   assert(Array.isArray(warning.classifications) && warning.classifications.length > 0);
   assert(Array.isArray(warning.references) && warning.references.length > 0);

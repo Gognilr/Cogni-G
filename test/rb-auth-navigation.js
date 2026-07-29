@@ -18,7 +18,7 @@ function read(...parts) {
 function createV57UsersDb(file, role = 'admin') {
   databaseModule.initDatabase(file);
   const db = databaseModule.getDatabase();
-  db.exec(migration.V58_REVERSE_SQL);
+  db.exec(migration.V59_REVERSE_SQL + migration.V58_REVERSE_SQL);
   db.pragma('user_version = 57');
   db.prepare(
     'INSERT INTO users(username,display_name,password_hash,role,is_active) VALUES(?,?,?,?,?)'
@@ -56,7 +56,7 @@ function testRoleMigration(workspace) {
   const happyFile = path.join(workspace, 'happy.db');
   const happy = createV57UsersDb(happyFile);
   migration.finalizeMigrationBaseline(happy);
-  assert.strictEqual(happy.pragma('user_version', { simple: true }), 58);
+  assert.strictEqual(happy.pragma('user_version', { simple: true }), migration.LATEST_MIGRATION_VERSION);
   assert.match(
     happy.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql,
     /CHECK\s*\(\s*role\s+IN\s*\(\s*'admin'\s*,\s*'operator'\s*\)\s*\)/i
@@ -68,7 +68,7 @@ function testRoleMigration(workspace) {
   );
   assert.throws(() => happy.prepare("UPDATE users SET role='auditor' WHERE id=1").run(), /CHECK constraint failed/);
 
-  happy.exec(migration.V58_REVERSE_SQL);
+  happy.exec(migration.V59_REVERSE_SQL + migration.V58_REVERSE_SQL);
   happy.pragma('user_version = 57');
   assert.doesNotMatch(
     happy.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql,

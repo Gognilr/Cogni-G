@@ -11,6 +11,7 @@ import { registerAuthHandlers } from './auth';
 import { registerSystemHandlers } from './system';
 import { registerPhase8Handlers } from './phase8';
 import { registerHistorianHandlers } from './historian';
+import { registerSourceProfileHandlers } from './source-profile';
 import { registerCycleHandlers } from './cycles';
 import { registerPlantCalendarHandlers } from './plant-calendar';
 import { registerHealthHandlers } from './health';
@@ -79,6 +80,8 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerPhase8Handlers(ctx);
   // P0-B1：历史数据离线文件导入网关（historian:* 命名空间）
   registerHistorianHandlers(ctx);
+  // V6.1 B6：版本化来源档案与 profile+process+raw-tag 作用域映射。
+  registerSourceProfileHandlers(ctx);
   // P0-A3：操作周期维度（cycle:* 命名空间）
   registerCycleHandlers(ctx);
   // V6.0 G2t：工厂生产日/班次/检修期时间语义

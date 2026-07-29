@@ -39,7 +39,9 @@ function binaryIsReady() {
   const resolvedBinary = path.resolve(electronDir, 'dist', relativeBinary);
   if (resolvedBinary !== path.resolve(expectedBinary)) return false;
   const version = spawnSync(expectedBinary, ['--version'], {
-    encoding: 'utf8', windowsHide: true, timeout: 30_000,
+    // Windows 首次启动刚落盘的签名二进制时，Defender/磁盘扫描可能超过 30 秒；
+    // 这里只放宽探测预算，版本、路径与固定 checksum 断言保持不变。
+    encoding: 'utf8', windowsHide: true, timeout: 60_000,
   });
   return version.status === 0 && version.stdout.trim().replace(/^v/, '') === expectedVersion;
 }

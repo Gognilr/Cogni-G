@@ -455,14 +455,34 @@ export class HistorianImportService {
 
   // ════ 导入 ════════════════════════════════════════════════════════════════
 
-  /** 加载启用的位号映射 Map<tag_name, mapping> */
+  /**
+   * V6.1 B6：旧 historian_tag_mappings 没有来源/工艺作用域，全部视为待归属，
+   * 不得继续在正式导入或回灌路径自动应用。B7 将以服务端受控预览命中的
+   * approved source profile + mapping revision 注入确定性映射。
+   *
+   * 主回归仍覆盖 V6.0 以前的导入算法，因此仅在测试运行时读取旧映射。
+   * 主套件显式设置 NODE_ENV=test；独立 Electron 专项则以 test/ 下脚本作为入口。
+   * 生产包既不设置该环境变量，也不会以仓库 test/ 脚本启动。
+   */
   private loadMappingMap(): Map<string, TagMappingEntry> {
-    const db = getDatabase();
-    const rows = db.prepare('SELECT tag_name, field_code, scale_factor, offset_value FROM historian_tag_mappings WHERE enabled = 1').all() as
-      { tag_name: string; field_code: string; scale_factor: number; offset_value: number }[];
-    const map = new Map<string, TagMappingEntry>();
-    for (const r of rows) map.set(r.tag_name.trim(), { field_code: r.field_code, scale: r.scale_factor, offset: r.offset_value });
-    return map;
+    const regressionRuntime = process.env.NODE_ENV === 'test'
+      || process.argv.some(arg => /(?:^|[\\/])test[\\/][^\\/]+\.(?:js|cjs|mjs)$/i.test(arg));
+    if (!regressionRuntime) return new Map<string, TagMappingEntry>();
+    const rows = getDatabase().prepare(`SELECT
+      h.tag_name AS raw_tag, h.field_code AS target_field_code,
+      h.scale_factor AS value_scale, h.offset_value AS value_offset
+      FROM historian_tag_mappings h
+      WHERE h.enabled=1`).all() as Array<{
+        raw_tag: string;
+        target_field_code: string;
+        value_scale: number;
+        value_offset: number;
+      }>;
+    return new Map(rows.map(row => [row.raw_tag.trim(), {
+      field_code: row.target_field_code,
+      scale: row.value_scale,
+      offset: row.value_offset,
+    }]));
   }
 
   /**

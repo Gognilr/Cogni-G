@@ -66,6 +66,8 @@ var _dgMapPage = 1;
 var _DG_MAP_PAGE_SIZE = 20;
 var _dgTemplateHeaders = '';
 var _dgPipelineHandoverPlan = null;
+var _dgPipelineTemplateExport = null;
+var _dgPipelineTemplateExporting = false;
 var _dgPipelineMesErpPreview = null;
 // G2 LIMS 预览是会话态：每次映射重跑均由后端重新解析本地文件，绝不在前端猜测字段或写库。
 var _dgPipelineLimsPreview = null;
@@ -201,6 +203,31 @@ function _dgPipelineNoticeHtml() {
   '</div>';
 }
 
+function _dgPipelineTemplateExportDirectory(files) {
+  var first = files && files.length ? String(files[0] || '') : '';
+  var separator = Math.max(first.lastIndexOf('/'), first.lastIndexOf('\\'));
+  return separator >= 0 ? first.slice(0, separator) : '';
+}
+
+function _dgPipelineTemplateExportNoticeHtml() {
+  if (!_dgPipelineTemplateExport) return '';
+  var result = _dgPipelineTemplateExport;
+  var data = result.data || {};
+  var files = Array.isArray(data.files) ? data.files : [];
+  var directory = _dgPipelineTemplateExportDirectory(files);
+  var message = result.ok
+    ? t('交接模板包已导出：{count} 张 Excel，保存至 {directory}，动态字段参考 {fields} 项。', {
+      count: files.length,
+      directory: directory || t('所选目录'),
+      fields: Number.isFinite(data.fieldReferenceCount) ? data.fieldReferenceCount : 0
+    })
+    : result.message;
+  return '<div class="data-panel" style="margin-top:12px;padding:10px 12px;border-left:3px solid ' + (result.ok ? 'var(--success,var(--color-legacy-16a34a))' : 'var(--danger)') + '">' +
+    '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(t('交接模板包')) + '</div>' +
+    '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(message) + '</div>' +
+  '</div>';
+}
+
 async function _dgRenderPipelineTab() {
   var el = _dgContent();
   if (!el) return;
@@ -237,13 +264,14 @@ async function _dgRenderPipelineTab() {
       next: [{ tab: 'exceptions', label: t('查看例外队列') }]
     }) +
     '<div style="display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;padding:4px 0">' +
-      _dgPipelineStageHtml(1, t('文件'), t('{n} 个历史导入批次；时序或 LIMS 文件均须先预览再写入。', { n: batches.length }), batches.length ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>') +
-      _dgPipelineStageHtml(2, t('识别'), t('交接模板按表头指纹严格匹配；MES/ERP 文件仅做只读预览。'), _dgPipelineHandoverPlan && _dgPipelineHandoverPlan.recognized ? 'done' : 'attention', '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePreviewMesErp') + '>' + escapeHtml(t('预览 MES/ERP')) + '</button>') +
-      _dgPipelineStageHtml(3, t('映射'), unmapped.length ? t('有 {n} 个未映射位号，原始行已暂存，可补录后重跑。', { n: unmapped.length }) : t('未发现待补录位号。'), mappingState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('打开映射工具')) + '</button>') +
-      _dgPipelineStageHtml(4, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('质量门按 H1 八维规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
-      _dgPipelineStageHtml(5, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测和 G4 只读对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
-      _dgPipelineStageHtml(6, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须由 F2 以已有批次、过程窗和物料事实确认。', { n: alignmentSuggestions }) : t('等待 G4 对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
-    '</div>' + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml() + _dgPipelineBatchTaskCardHtml(productionBatches);
+      _dgPipelineStageHtml(1, t('准备模板'), t('先下载 10 张 Excel 模板；模板内含随字段字典更新的只读字段参考。'), _dgPipelineTemplateExport && _dgPipelineTemplateExport.ok ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>') +
+      _dgPipelineStageHtml(2, t('文件'), t('{n} 个历史导入批次；时序或 LIMS 文件均须先预览再写入。', { n: batches.length }), batches.length ? 'done' : 'attention', '<button class="gw-btn gw-btn-primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>') +
+      _dgPipelineStageHtml(3, t('识别'), t('交接模板按表头指纹严格匹配；MES/ERP 文件仅做只读预览。'), _dgPipelineHandoverPlan && _dgPipelineHandoverPlan.recognized ? 'done' : 'attention', '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelinePreviewMesErp') + '>' + escapeHtml(t('预览 MES/ERP')) + '</button>') +
+      _dgPipelineStageHtml(4, t('映射'), unmapped.length ? t('有 {n} 个未映射位号，原始行已暂存，可补录后重跑。', { n: unmapped.length }) : t('未发现待补录位号。'), mappingState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'mapping') + '>' + escapeHtml(t('打开映射工具')) + '</button>') +
+      _dgPipelineStageHtml(5, t('质量检查'), qualityAttention ? t('{n} 条阻断/严重质量事件需要核查。', { n: qualityAttention }) : t('质量门按 H1 八维规则汇总现有评估。'), qualityState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'quality') + '>' + escapeHtml(t('查看质量详情')) + '</button>') +
+      _dgPipelineStageHtml(6, t('稳态/对齐'), alignmentExceptions ? t('{n} 条对齐歧义已进入例外队列。', { n: alignmentExceptions }) : (windows.length ? t('{n} 个稳态候选等待人工确认。', { n: windows.length }) : t('可运行稳态检测和 G4 只读对齐建议。')), steadyState, '<button class="gw-btn" ' + gwAction('dg.switchTab', 'steady') + '>' + escapeHtml(t('确认稳态窗')) + '</button> <button class="gw-btn" ' + gwAction('dg.pipelineRunAlignment') + '>' + escapeHtml(t('运行批次对齐')) + '</button>') +
+      _dgPipelineStageHtml(7, t('批次就绪'), alignmentSuggestions ? t('已有 {n} 条只读组装建议；须由 F2 以已有批次、过程窗和物料事实确认。', { n: alignmentSuggestions }) : t('等待 G4 对齐建议；不会生成、猜测或假定生产批次。'), batchReadyState, '') +
+    '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineNoticeHtml() + _dgPipelineMesErpHtml() + _dgPipelineLimsHtml() + _dgPipelineAlignmentPanelHtml() + _dgPipelineBatchTaskCardHtml(productionBatches);
 }
 
 // F3 只消费 F2 已确认的批次事实，不展示候选或未确认批次的建任务入口。
@@ -261,6 +289,31 @@ window.dgPipelineCreateTaskFromBatch = async function (batchId) {
   if (!r || !r.ok) { showToast(gwApiErr(r, t('从生产批次创建任务失败')), 'error'); return; }
   showToast(t('已从生产批次创建任务 #{taskId}，并自动载入 {count} 个字段。', { taskId: r.data.task_id, count: r.data.field_count }), 'success');
   _dgRenderPipelineTab();
+};
+
+window.dgPipelineExportTemplates = async function () {
+  if (_dgPipelineTemplateExporting) return;
+  _dgPipelineTemplateExporting = true;
+  _dgRenderPipelineTab();
+  try {
+    var r = await window.api.handoverTemplate.exportAll();
+    var succeeded = !!(r && (r.ok || r.success));
+    if (!succeeded) {
+      _dgPipelineTemplateExport = { ok: false, message: gwApiErr(r, t('导出交接模板包失败')) };
+      showToast(_dgPipelineTemplateExport.message, 'error');
+    } else if (!r.data || !Array.isArray(r.data.files)) {
+      showToast(t('未选择保存位置，未导出模板包。'), 'info');
+    } else {
+      _dgPipelineTemplateExport = { ok: true, data: r.data };
+      showToast(t('已导出 {count} 张数据模板。', { count: r.data.files.length }), 'success');
+    }
+  } catch (e) {
+    _dgPipelineTemplateExport = { ok: false, message: t('导出交接模板包失败，请检查保存位置后重试。') };
+    showToast(_dgPipelineTemplateExport.message, 'error');
+  } finally {
+    _dgPipelineTemplateExporting = false;
+    _dgRenderPipelineTab();
+  }
 };
 
 function _dgPipelineMesErpHtml() {
@@ -3097,6 +3150,7 @@ gwRegisterActions({
   'dg.showAdvanced': function () { window.dgShowAdvanced(); },
   'dg.hideAdvanced': function () { window.dgHideAdvanced(); },
   'dg.pipelineStartImport': function () { window.dgPipelineStartImport(); },
+  'dg.pipelineExportTemplates': function () { window.dgPipelineExportTemplates(); },
   'dg.pipelinePickLims': function () { window.dgPipelinePickLims(); },
   'dg.pipelineRefreshLimsPreview': function () { window.dgPipelineRefreshLimsPreview(); },
   'dg.pipelineImportLims': function () { window.dgPipelineImportLims(); },
