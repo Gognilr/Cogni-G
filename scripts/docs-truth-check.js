@@ -25,6 +25,8 @@ const DOC_ROOT = path.join(ROOT, 'docs', 'V5.7');
 const LIST_PATH = path.join(DOC_ROOT, 'list.md');
 const PLAN_PATH = path.join(DOC_ROOT, 'PLAN-整改实施方案.md');
 const CURRENT_BASELINE_PATH = path.join(ROOT, 'docs', 'CURRENT_BASELINE.md');
+const SHARED_CONTRACT_PATH = path.join(ROOT, 'docs', 'AI_ENGINEERING_CONTRACT.md');
+const REPO_GUIDE_PATH = path.join(ROOT, 'docs', 'reference', 'AGENT_REPO_GUIDE.md');
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.git', 'release', '.venv', '__pycache__']);
 
 function read(file) { return fs.readFileSync(file, 'utf8'); }
@@ -353,10 +355,41 @@ function validateCurrentBaseline(source) {
   if (gatewayElectron && gatewayPackage.devDependencies?.electron !== gatewayElectron) {
     errors.push(`CURRENT_BASELINE 网关 Electron=${gatewayElectron}，CdpGateway/package.json 实际=${gatewayPackage.devDependencies?.electron}`);
   }
+  if (!fs.existsSync(SHARED_CONTRACT_PATH)) errors.push('docs/AI_ENGINEERING_CONTRACT.md 不存在');
+  if (!fs.existsSync(REPO_GUIDE_PATH)) errors.push('docs/reference/AGENT_REPO_GUIDE.md 不存在');
+  const contract = fs.existsSync(SHARED_CONTRACT_PATH) ? read(SHARED_CONTRACT_PATH) : '';
+  const requiredContractAnchors = [
+    'field_code 全局唯一',
+    'i18n 当场完成',
+    '经济能力边界',
+    '三层披露',
+    '计量学显示',
+    '迁移唯一入口',
+    '写 IPC 必鉴权',
+    '分级验证规则',
+    '用户自行处理 Git commit/push',
+  ];
+  for (const anchor of requiredContractAnchors) {
+    if (!contract.includes(anchor)) errors.push(`AI 共同工程契约缺少关键规则：${anchor}`);
+  }
+  if (contract && !contract.includes('CURRENT_BASELINE.md')) {
+    errors.push('AI 共同工程契约未引用 docs/CURRENT_BASELINE.md');
+  }
   for (const handoff of ['AGENTS.md', 'CLAUDE.md']) {
-    const text = read(path.join(ROOT, handoff));
+    const handoffPath = path.join(ROOT, handoff);
+    const text = read(handoffPath);
     if (!text.includes('docs/CURRENT_BASELINE.md')) errors.push(`${handoff} 未引用 docs/CURRENT_BASELINE.md`);
+    if (!text.includes('docs/AI_ENGINEERING_CONTRACT.md')) errors.push(`${handoff} 未引用共同工程契约`);
+    if (!text.includes('docs/reference/AGENT_REPO_GUIDE.md')) errors.push(`${handoff} 未引用按需仓库导览`);
+    if (activeStatus && !text.includes(activeStatus)) errors.push(`${handoff} 的活跃状态源未与 CURRENT_BASELINE 对齐：${activeStatus}`);
     if (/\*\*当前基线\*\*：\s*(?:git|[0-9])/.test(text)) errors.push(`${handoff} 仍复制动态基线事实`);
+    if (Buffer.byteLength(text, 'utf8') > 8192) errors.push(`${handoff} 超过 8 KiB；共同规则/仓库知识应移入共享文档`);
+    if (/^## (?:三轨闭环|数据库表清单|window\.api 命名空间速查|🌐 i18n 状态)/m.test(text)) {
+      errors.push(`${handoff} 重新复制了应按需读取的仓库知识`);
+    }
+    if (/(?:IPC|ipc).{0,20}\d+\s*(?:个\s*)?(?:handle|模块)|(?:database\.ts|server\.py).{0,20}\d+\s*行/i.test(text)) {
+      errors.push(`${handoff} 写死了易漂移的源码计数`);
+    }
   }
   return errors;
 }
