@@ -71,6 +71,26 @@
 | F-39 | 外发审批表已有 `payload_token_estimate/payload_cost_estimate`，但正式调用创建审批时没有填入；两段式诊断和工具轮复用同一上下文，当前只能按调用次数控制 DP 预算，不能按实际输入 Token/成本预警或阻断。 | `outbound-security-repository.ts:createApproval()`；`external-model-call-service.ts:createApproval()/checkDpBudget()` |
 | F-40 | 批次建任务按 `sampled_at` 单列范围聚合全字段，但 historian 现有主要索引以 `(field_code,sampled_at)` 为序；大库下该查询可能扫描大量无关记录，且当前没有固定百万级批次性能门。 | `production-batch-task-service.ts:create()`；`db-migrations.ts:idx_hist_field_time` |
 | F-41 | historian 虽按每 1 万样本分事务写入，但解析和字段映射先在内存形成完整 `mapped.samples/unmapped`；单文件允许 50 万数据行、XLSX 最多 200 万单元格，大宽表存在内存峰值和主进程停顿风险。 | `historian-import-service.ts:importFile()`；`file-adapters/shared.ts`；`safe-xlsx-ingestion-service.ts` |
+| F-42 | 现有 DCS 位号映射只按 `tag_name.trim()` 精确匹配；大小写、空格、连字符、字段中文名和 `field_dictionary.aliases_json` 均不参与自动识别。只有“来源和位号原文完全相同”的文件能低干预复用。 | `file-adapters/shared.ts:mapTableFields()`；`historian-import-service.ts:loadMappingMap()`；`field_dictionary.aliases_json` |
+| F-43 | `historian_tag_mappings.tag_name` 是全局唯一键，没有来源系统、厂区/装置、工艺、模板版本或单位作用域；不同来源出现相同位号但含义/换算不同，当前只能相互覆盖或被迫共用。 | `db-migrations.ts` historian DDL；`historian-import-service.ts:upsertMapping()` |
+| F-44 | 页面声称映射模板可“按表头签名自动命中/已套用”，但正式导入从不调用 `findTemplateBySig()`；命中操作只显示提示，不会把模板映射注入导入或建立位号映射，属于界面存在但闭环未完成。 | `page-data-gateway.js:_dgMappingTemplatePanel()/dgCheckMappingTemplate()`；`historian-import-service.ts:importFile()/findTemplateBySig()` |
+| F-45 | 文件预览后端已返回 header、sheet、adapter 和 SHA，但前端 `_dgPreview` 没有完整保留/利用这些信息；operator 仍需进入高级面板手工粘贴表头，再点击“检查命中”。 | `historian-import-service.ts:previewFile()`；`page-data-gateway.js:dgPickFile()/_dgTemplateHeadersArray()` |
+| F-46 | 映射模板只保存 `source_header/field_code/unit`，不保存 scale/offset、布局、sheet、时区、来源档案和审批版本；相同表头/工艺可重复插入且没有“唯一已发布版本”约束，轻微表头漂移则完全失配。 | `db-migrations.ts:historian_mapping_templates`；`historian-import-service.ts:computeHeaderSig()/saveMappingTemplate()/findTemplateBySig()` |
+| F-47 | 普通映射页要求用户理解 DCS 位号、`field_code`、倍率/偏置和单位核验；新字段还会阻断并要求转到字段字典创建，当前不满足无经验操作员“只处理少数例外”的目标。 | `page-data-gateway.js:_dgRenderMappingTab()/dgSaveMapping()/dgDoImport()`；`historian-import-service.ts:upsertMapping()` |
+| F-48 | LIMS 未映射化验项目只能在本次预览会话人工选择，页面明确不会沉淀规则；同一来源后续文件会重复要求人工映射。 | `page-data-gateway.js:_dgPipelineLimsHtml()/dgPipelineRefreshLimsPreview()`；`lims-adapter.ts` |
+| F-49 | 位号映射只验证目标字段存在，不校验当前工艺、单位/量纲或图节点绑定；图谱绑定是独立操作，未绑定字段后续会进入“历史导入/未绑定测点”兜底，可能让普通用户误以为已经正确接入。 | `historian-import-service.ts:upsertMapping()/fillTaskFromWindowStats()`；`graph-repository.ts:bindMetric()` |
+| F-50 | 映射覆盖采用 `ON CONFLICT` 直接改写、删除采用硬删，没有 revision、审批人、适用来源、使用批次和影响预览；映射/模板写 IPC 也未写变更审计，无法证明某次导入使用了哪版规则。 | `historian-import-service.ts:upsertMapping()/deleteMapping()/saveMappingTemplate()`；`main/ipc/historian.ts` mapping handlers |
+| F-51 | 现有未映射区只聚合原始位号，不区分歧义匹配、单位冲突、跨工艺冲突、未绑图谱、模板漂移和观测冲突，也没有 Top-N 候选、负责人、批量确认和处理状态。 | `historian-import-service.ts:listUnmappedTags()`；`page-data-gateway.js:_dgRenderMappingTab()` |
+| F-52 | 未映射回灌使用 `INSERT OR IGNORE`，即使因 `(field_code,sampled_at)` 冲突未插入也会删除暂存行；接口只返回 matched/inserted/remaining，无法向用户解释丢弃原因。 | `historian-import-service.ts:reprocessUnmapped()` |
+| F-53 | 交接模板识别按排序后的表头签名判断，列重排仍会命中，但 `zeroMappings.sourceIndex` 按模板定义顺序生成；未来若消费者按下标接线会错列。当前识别结果只展示，属于待接线前必须修正的潜在契约缺陷。 | `handover-template-service.ts:computeHandoverHeaderSignature()/recognizeFile()` |
+| F-54 | 历史稳态窗生成任务时不会复制完整时序；每个有效字段只把 mean 写为 actual/current/average，并把 std 写入过程字段 fluctuation，min/max、真实 slope、n、T-1/T-2、采样间隔和趋势标签不进入任务值表。 | `historian-import-service.ts:confirmWindows()/fillTaskFromWindowStats()`；`task-context-builder.ts:formatMetricValue()` |
+| F-55 | 2026-07-29 现场最新任务 #353 由稳态窗 #10 的 9 个字段×22 点（198 点）生成，最终只有 9 条过程参数、其他三类值 0；9 字段均允许外发，但任务未绑定生产批次、质量等级和证据状态。这是现场快照，不代表通用上限。 | 用户库只读核验；`analysis_tasks`、`steady_state_windows`、四类 task value 表、`field_classification` |
+| F-56 | 本地 ML 预测只提取 actual/value，并在 T-2/T-1/current/setpoint 存在时生成 rate/accel/dev；稳态窗任务未填这些动态列，已写入的 fluctuation/std 也没有被预测特征提取。historian 配对训练却可能产生 `field__std`，存在训练/预测特征错位。 | `ml/engines/common.py:_extract_feature_row()/_compute_derivative_features()`；`historian-import-service.ts:pairLabelsWithFeatures()/fillTaskFromWindowStats()` |
+| F-57 | 六层包的事件时间轴以任务创建时间为中心，而历史稳态窗可能发生在数月前；窗口范围只写在 `expert_note`，没有作为事件、质量、化验和维护记录的统一证据时间轴。 | `task-context-builder.ts:build()/buildEventTimeline()`；`historian-import-service.ts:fillTaskFromWindowStats()` |
+| F-58 | Layer 3 脱敏没有完整覆盖 `current_value/t_minus_1/t_minus_2`；当前稳态窗任务恰好未填 T-1/T-2，但手工或后续自动回填时，真实时序绝对值可能进入云端最终消息。 | `desensitization-pipeline.ts` Layer 3 数值变换分支；`task-context-builder.ts:formatMetricValue()` |
+| F-59 | 图谱 YAML 时序快照从原始任务值计算 rate/acceleration，并命名为 dimensionless；缺少统一无量纲坐标和脱敏公式证明，可能把带物理量纲的动态差分作为“无量纲”外发。 | `external-model-call-service.ts` graph temporal path；`llm-gateway.ts:buildTemporalSnapshots()` |
+| F-60 | Token 三级裁剪仍按顶层 `is_external_send` 和旧扁平键 `raw_materials/process_metrics/product_results` 处理；当前六层包的标记位在嵌套 metrics 中，超限时可能把工艺层静默裁空，core-only 甚至只剩 task summary。 | `outbound/http-transport.ts:extractExternalOnly()/extractCoreOnly()`；`task-context-builder.ts:build()` |
+| F-61 | 当前没有按真实生产批次分组的受控对照试验证明“自动稳态窗任务比手工任务更准”；更多原始点或字段只有在相关、对齐、质量合格且与训练特征契约一致时才可能提高准确率，不能以数量直接下结论。 | 全仓稳态任务 vs 手工任务准确性 A/B、group-batch 留出和模型指标核查 |
 
 ## 三、全局裁定
 
@@ -98,6 +118,19 @@
 20. **业务写与审计同一提交语义**：优先同库同事务；确需异步时使用事务内 outbox，接口响应不得出现“业务成功但返回失败”。
 21. **原始批次永不直接外发**：historian 原始点只留本地；外发必须来自批次对齐后的有效窗口/任务聚合、字段白名单、脱敏和最小必要上下文。
 22. **外发实行双硬门**：最终序列化请求同时满足 Token 预算和 UTF-8 字节预算；裁剪后仍超限必须阻断并提示拆分/选择字段，不得继续发送或静默丢弃核心证据。
+23. **前台简单、后台复杂**：普通操作员目标流程固定为“选文件→看系统识别摘要→只处理少数例外→确认生成任务”；不得要求其理解或手输 `field_code`、图节点 ID、scale/offset、稳态算法参数和内部阶段代号。
+24. **新来源一次配置、后续自动复用**：完全未知来源允许由管理员首配一次；经审批发布后，同一来源档案和受控模板的后续导入必须自动识别、自动映射和自动带出单位/时区/工艺。
+25. **映射必须有来源作用域**：不再以全局 `tag_name` 单键代表所有系统；至少以来源档案、工艺和原始位号共同确定适用规则，跨来源同名位号不得互相覆盖。
+26. **只自动应用确定性规则**：已审批的来源档案精确映射/受控模板可自动应用；别名、近似名称、单位、量纲、工艺和图谱上下文只用于生成可解释候选，歧义或冲突必须人工确认。
+27. **普通操作员不创建系统真相**：未知字段、单位换算规则、跨工艺映射和图谱绑定交由管理员配置台；前台只允许“选择建议/提交管理员处理”，不得静默创建 `field_dictionary` 或自动绑图。
+28. **DCS 与 LIMS 共用规则沉淀**：人工确认过的位号/化验项目映射必须版本化复用，不能让 LIMS 每次导入都重复选择。
+29. **映射版本进入回执血缘**：每次导入记录来源档案版本、模板版本和映射 revision；改规则前显示影响，改后只安全回灌明确选择的回执，冲突进入例外队列而不是静默忽略。
+30. **敏感字段识别只在本地执行**：位号、字段别名、工艺和图谱上下文不得为了自动映射直接外发大模型；优先采用确定性规则和本地候选评分。
+31. **原始时序不等于任务字段**：任务默认保存可解释的窗特征，不复制百万级逐点序列；必须明确展示“原始点数→有效字段数→任务特征数→外发字段数”的压缩漏斗。
+32. **训练与预测特征同契约**：mean/std/min/max/slope/T-2/T-1/T0/设定偏差等特征是否启用必须版本化；训练侧有的字段，预测侧不得静默缺失后靠中位数补齐。
+33. **更多数据不直接等于更高准确率**：解锁和准确性验收看独立批次、相关字段、时间对齐、标签、质量、覆盖与 OOD，不看原始点总数；冗余、错批、错工艺或超出模型 schema 的字段不能作为增益。
+34. **历史上下文以证据窗对齐**：事件、质量、化验、维护和趋势摘要以生产/稳态证据窗口为基准，不得用任务创建时间代替历史发生时间。
+35. **时序外发先安全变换**：完整原始序列默认不外发；只外发经过同坐标脱敏或验证的无量纲轨迹特征，current/T-1/T-2/rate/accel 与 actual 使用同一安全策略。
 
 ## 四、任务总表
 
@@ -111,6 +144,9 @@
 | B3 | ⬜ | **批次草稿与幂等契约**：业务批号唯一；同文件重复导入阻断；失败整包回滚；草稿可补正、已确认批次锁定不可静默覆盖。 | GPT-5.6 Sol，高推理 | B2 | TC61-IDEM-001～004 |
 | B4 | ⬜ | **批次组装服务补齐**：对齐建议可显式生成/更新生产批次草稿；原料批、过程窗、化验血缘、产品批和质量事件校验后调用既有确认能力。 | GPT-5.6 Sol，高推理 | B2、B3 | TC61-BATCH-001～007 |
 | B5 | ⬜ | **大批次流式摄入与查询性能门**：适配器→映射→质量→写库采用有界流/分块，避免完整样本常驻主进程；按批次/回执/时间窗设计覆盖索引与查询计划，建立 50 万行/200 万单元格/多回执百万测点基线。 | GPT-5.6 Sol，超高推理 | B2、B3 | TC61-SCALE-001～010 |
+| B6 | ⬜ | **来源档案与作用域映射底座**：建立版本化 source profile，登记来源系统、厂区/装置、工艺、文件名规则、sheet/layout、时区、质量码和单位约定；映射按 profile+process+raw tag 作用域发布，兼容迁移现有全局 exact 映射。 | GPT-5.6 Sol，高推理 | D0 | TC61-SOURCE-001～008 |
+| B7 | ⬜ | **可解释自动映射决策引擎**：按“已审批精确映射→受控模板→规范化位号/字段名/别名+单位量纲+工艺图谱候选”级联；返回 method、reason、evidence、候选和处置级别，只自动应用确定性规则。 | GPT-5.6 Sol，高推理 | B6 | TC61-AUTOMAP-001～010 |
+| B8 | ⬜ | **映射版本、审计与安全回灌**：规则变更保留 revision/审批/影响范围，导入回执冻结使用版本；回灌按选定回执执行，同键异值/重复/单位冲突进入例外事实，不再 `INSERT OR IGNORE` 后删除证据。 | GPT-5.6 Sol，超高推理 | B6、B7 | TC61-MAPREV-001～009 |
 
 ### Phase 1 · 连续流水线工作台（P0）
 
@@ -121,6 +157,9 @@
 | P3 | ⬜ | **例外抽屉**：未映射、质量异常、稳态候选、对齐歧义原地处理；关闭后恢复原导入回执、原步骤和滚动位置。 | GPT-5.6 Terra，中等推理 | P1、P2 | TC61-EXC-001～005 |
 | P4 | ⬜ | **生产批次组装面板**：展示草稿批次卡、来源证据、置信度和阻断项；允许受控修正并人工确认，禁止缺事实强制通过。 | GPT-5.6 Sol，高推理 + Terra UI | B4、P2 | TC61-UIBATCH-001～006 |
 | P5 | ⬜ | **批次列表内嵌**：流水线末步显示“草稿/待确认/已确认”生产批次，支持筛选、详情和继续处理；不再只有“已确认空列表”。 | GPT-5.6 Terra，中等推理 | P4 | TC61-LIST-001～004 |
+| P6 | ⬜ | **普通操作员三步导入面板**：选文件后自动识别来源/模板/工艺/布局并显示“自动处理、需确认、已阻断”摘要；operator 不显示 field_code、scale/offset 和手工表头签名，只处理例外后确认。 | GPT-5.6 Terra，中等推理 | B6、B7、P1、P3 | TC61-EASY-001～009 |
+| P7 | ⬜ | **管理员数据源接入配置台**：首次未知来源由 admin 批量复核候选、配置单位换算/图谱绑定、发布 source profile 与映射版本；后续同来源自动复用，支持停用、影响预览和回滚。 | GPT-5.6 Terra，中等推理 + Sol 复核 | B6～B8 | TC61-ONBOARD-001～008 |
+| P8 | ⬜ | **DCS/LIMS 统一例外与规则沉淀**：将 UNMAPPED/AMBIGUOUS/UNIT_CONFLICT/PROCESS_CONFLICT/UNBOUND_FIELD/TEMPLATE_DRIFT/DUPLICATE_CONFLICT 统一进入可恢复队列；DCS 与 LIMS 人工确认均可受控沉淀复用。 | GPT-5.6 Sol，高推理 + Terra UI | B7、B8、P3 | TC61-MAPEXC-001～010 |
 
 ### Phase 2 · 任务创建与权限分层（P0/P1）
 
@@ -144,8 +183,11 @@
 | M4 | ⬜ | **衍生统计口径修正**：训练哨兵改用真实来源与批次异常；SOP、TrustScore、DAG、匿名性风险按各自证据事件计数并增加独立批次去重，不得统一替换为原始点数。 | GPT-5.6 Sol，高推理 | M1、M2 | TC61-METRIC-001～008 |
 | M5 | ⬜ | **样本血缘与失效传播**：建立上游回执/批次/窗口/标签到 ML 池、训练运行、模型资格和派生产物的可追踪消费关系；删除、撤销、降级时阻断或作废并可重建。 | GPT-5.6 Sol，高推理 | M2、M3 | TC61-MLLINEAGE-001～007 |
 | M6 | ⬜ | **统一正式训练准入**：任务、Excel、稳态窗、标签配对全部先形成冻结 candidate；正式入口强制 `evaluateCandidateAdmission(FORMAL)`、原子消费 candidate、写 `model_training_runs` 和审计，再调用 ML；实验训练明确隔离。 | GPT-5.6 Sol，超高推理 | M2、M5 | TC61-MLADMIT-001～010 |
-| M7 | ⬜ | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4 | TC61-DQOBS-001～010 |
-| M8 | ⬜ | **批次外发上下文信封**：只允许聚合证据进入云端上下文；最终请求执行 Token+字节双硬门、按证据优先级确定性裁剪、裁剪清单/哈希/Token/成本审计，两段式和工具轮计入总会话预算。 | GPT-5.6 Sol，高推理 | M2、M3 | TC61-OUTBOUND-001～009 |
+| M7 | ⬜ | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4、B8 | TC61-DQOBS-001～010 |
+| M8 | ⬜ | **批次外发上下文信封**：只允许聚合证据进入云端上下文；按当前六层嵌套 DTO 递归执行字段白名单和 Token+字节双硬门，current/T-1/T-2/rate/accel 与 actual 同策略脱敏；记录裁剪清单/哈希/Token/成本，两段式和工具轮计入总会话预算。 | GPT-5.6 Sol，超高推理 | M2、M3 | TC61-OUTBOUND-001～012 |
+| M9 | ⬜ | **稳态窗任务特征契约对齐**：定义并版本化 mean/std/min/max/slope/n、T-2/T-1/T0、setpoint deviation 和周期特征；任务落表、六层包、ML 训练/预测使用同一 schema，缺特征显式说明，不再训练有 `__std` 而预测静默缺失。 | GPT-5.6 Sol，超高推理 | M2、M7 | TC61-WINFEAT-001～012 |
+| M10 | ⬜ | **历史证据时间轴对齐**：任务保存标准 evidence_window_start/end；事件、质量、化验、维护、趋势和血缘按该窗口查询，禁止以任务创建时间替代历史发生时间。 | GPT-5.6 Sol，高推理 | B4、M2 | TC61-EVTIME-001～007 |
+| M11 | ⬜ | **自动任务准确性对照验收**：按真实生产批次分组留出，对比手工快照、当前 mean、mean+std/min/max/slope 和安全轨迹特征；固定 MAE/RMSE、区间覆盖、OOD、规则命中及字段缺失率，只有统计显著改善才能宣称准确率提升。 | GPT-5.6 Sol，超高推理 | M3、M7、M9、M10 | TC61-ACCURACY-001～010 |
 
 ### Phase 4 · DXF 编辑模式与原子写入（P0/P1）
 
@@ -167,11 +209,13 @@
 
 ## 五、优先级与阻断关系
 
-- **P0 阻断项**：B2～B5、P1、P2、P4、P5、T1、T2、R3、R4、M1～M3、M5～M8、X1～X3。未完成前不得宣称“文件导入后可形成生产批次并一键建任务”，也不得用现有通用样本数宣称批次感知 ML 已就绪。
-- **P1 必做项**：B1、P3、R1、R2、R5、M4、X4、Q1～Q4。未完成前只能视为内部可用，不满足普通操作员交付标准。
+- **P0 阻断项**：B2～B8、P1、P2、P4～P6、P8、T1、T2、R3、R4、M1～M3、M5～M10、X1～X3。未完成前不得宣称“文件导入后可形成生产批次并一键建任务”，也不得宣称“无经验操作员可低干预导入”或用现有通用样本数宣称批次感知 ML 已就绪。
+- **P1 必做项**：B1、P3、P7、R1、R2、R5、M4、M11、X4、Q1～Q4。未完成前只能视为内部可用，不满足普通操作员交付标准，也不得宣称自动任务已提高准确率。
 - B2/B3/B4 是事实链底座，必须先于“隐藏专家菜单”；否则会把现有唯一操作入口隐藏掉。
+- B6/B7 是低干预入口底座；P6 不得在前端伪造“自动识别”，必须消费服务端来源档案和映射决策。B8/P8 完成前，映射变更和异常回灌不得作为生产可追溯闭环宣称完成。
 - P2/P3/P4 完成且经过独立复验后，R1 才允许把 operator 的专家入口隐藏。
 - M2 是 M3/M4/M5 的身份底座；未携带真实 `production_batch_id` 前不得启用 `group_batch` 资格声明。
+- M9 完成前，稳态窗任务只能称“均值/波动统计快照”，不得称“完整历史时序任务”；M11 通过真实批次留出前不得对外宣称比手工任务更准。
 - X1/X2 是 DXF 写安全阻断项；完成前 DXF 不应作为只读模式下的正式图谱写入口对外宣称可用。
 - R3/R4 是角色可达性与数据隔离共同底座；不能靠开放页面解决闭锁，也不能靠隐藏页面代替批次 ACL。
 - M6/M7 完成前，现有 ML 池只能视为研发/历史兼容数据池，不得作为生产训练准入已闭环的证据。

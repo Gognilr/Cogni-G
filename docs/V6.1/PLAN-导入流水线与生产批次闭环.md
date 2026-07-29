@@ -21,6 +21,8 @@ V6.1 不应继续把“导入流水线”做成多个专家页签的导航器。
 
 当前问题不是单纯页面体验，而是“导入回执→生产批次→任务”业务链缺少正式事实写入和组装入口。因此实施顺序必须先补事实链，再隐藏专家菜单。
 
+对普通操作员的最终产品承诺应是：**后台保留完整的数据治理复杂度，前台收敛为“选文件→查看系统处理摘要并只解决例外→确认生产批次并生成任务”**。完全未知的新来源不能在无证据条件下盲猜，但只应由管理员首配一次；同一来源发布配置后，操作员后续导入不再逐字段绑定。
+
 ## 二、现状对象模型
 
 ### 2.1 文件导入回执
@@ -66,22 +68,40 @@ UI 统一显示为“生产批次”，优先显示 `batch_no`，内部 `id` 只
 
 PRODUCTION 模式必须绑定已确认生产批次；DEVELOPMENT 模式允许未绑定任务，但必须显示降级徽标。
 
+### 2.4 当前字段映射能力边界
+
+当前代码不是“完全没有自动化”，而是已有能力未接成普通用户闭环：
+
+| 已有能力 | 当前真实行为 | 仍缺什么 |
+|---|---|---|
+| `historian_tag_mappings` | 完全一致的 `tag_name` 后续会自动复用 field/scale/offset | 来源/工艺作用域、版本和跨来源同名保护 |
+| `field_dictionary.aliases_json` | 字段字典可保存别名 | historian 导入没有使用别名生成候选 |
+| `historian_mapping_templates` | 可保存表头签名和映射 JSON | 正式导入不调用模板命中；命中后只显示文字 |
+| 交接模板包 | 10 张模板可生成，严格表头可识别 | 识别结果没有驱动领域导入；列下标契约需修正 |
+| 未映射暂存/回灌 | 新建 exact 映射后可把暂存行二次入库 | 冲突会被 `INSERT OR IGNORE` 静默处理；缺异常分类 |
+| DCS 映射 CSV | 管理员可一次批量导入 | 仍需人工准备 field_code/scale/offset，不是操作员自动识别 |
+| LIMS 会话映射 | 本次预览可人工选择字段 | 不沉淀，后续相同来源仍重复处理 |
+
+因此当前只能认定：“已经见过且位号原文完全相同的 DCS 来源可低干预复用”；不能认定“无经验人员已能轻松导入任意现场数据”。
+
 ## 三、目标信息架构
 
 ```text
 数据接入
 └─ 导入流水线
-   ├─ 回执选择器
-   ├─ 1 文件与来源
-   ├─ 2 识别与模板
-   ├─ 3 位号映射
-   ├─ 4 质量检查
-   ├─ 5 稳态与批次对齐
-   ├─ 6 生产批次组装与任务创建
+   ├─ 1 选择文件
+   ├─ 2 系统处理摘要
+   │  ├─ 已自动处理
+   │  ├─ 需要确认
+   │  └─ 已阻断/提交管理员
+   ├─ 3 确认生产批次并生成任务
+   ├─ 回执/批次继续处理
    └─ 例外抽屉
 
 管理员附加入口
 └─ 高级数据工具
+   ├─ 数据源首次接入配置
+   ├─ 映射候选批量审批与版本发布
    ├─ 跨回执位号映射管理
    ├─ 历史数据浏览
    ├─ 质量诊断看板
@@ -91,6 +111,8 @@ PRODUCTION 模式必须绑定已确认生产批次；DEVELOPMENT 模式允许未
 ```
 
 普通用户不显示“专家工具”按钮，也不显示 import/mapping/browse/quality/steady/violation/lab/pairing 页签。
+
+前端只显示三步，但后台仍依次执行“来源识别→模板/布局→字段映射→质量→稳态/对齐→批次组装”。复杂阶段以摘要和阻断原因呈现，不把内部算法步骤直接变成操作员必须理解的菜单。
 
 ## 四、流水线交互规格
 
@@ -148,6 +170,25 @@ PRODUCTION 模式必须绑定已确认生产批次；DEVELOPMENT 模式允许未
 - 应用重启：从回执和批次草稿恢复；
 - 会话态对齐建议丢失：允许确定性重算，不得假装已确认；
 - 已生成的批次草稿保留，用户可继续补正。
+
+### 4.5 操作员与管理员双层模式
+
+普通操作员看到：
+
+- 系统识别出的来源、工艺、文件类型和时间范围；
+- “自动处理 N 项、需确认 N 项、已阻断 N 项”；
+- 人语字段名称、单位、样例值和推荐原因；
+- 最多三个候选的单选确认，或“交给管理员”；
+- 生产批次事实摘要和“生成任务”。
+
+普通操作员不看到：
+
+- `field_code`、source profile ID、图节点 ID；
+- scale/offset 数字编辑器和表头 SHA；
+- 稳态算法阈值、内部质量阶段码；
+- 新建字段字典、发布单位换算、跨工艺绑定和映射版本覆盖。
+
+管理员配置台负责首次未知来源接入、字段真相创建、单位/量纲核验、图谱绑定、映射审批发布、影响预览和版本回滚。这样把“每次导入都要懂系统”改成“管理员一次配置，操作员长期复用”。
 
 ## 五、模板与受控事实导入
 
@@ -212,6 +253,82 @@ PRODUCTION 模式必须绑定已确认生产批次；DEVELOPMENT 模式允许未
 - 用 `EXPLAIN QUERY PLAN` 固化“不得全表扫描无关回执”的测试；
 - 固定运行 50 万行、200 万单元格和多个回执合计百万测点的导入、聚合、重启恢复与内存基线；
 - UI 展示处理进度、已处理/总行数、坏行数、重复/冲突数和可取消状态，不让用户把长耗时误认为卡死。
+
+### 5.6 来源档案（Source Profile）
+
+新增的来源档案是自动化入口，不是第二套字段真相源。它只描述“这类文件从哪里来、如何解释”，字段含义仍以 `field_dictionary` 和图谱为准。
+
+建议最小契约：
+
+- 来源系统、厂区/装置、工艺、设备或导出报表标识；
+- 文件名/工作表识别规则、adapter、layout、header row；
+- 默认时区、质量码、单位行/单位约定；
+- 当前已发布模板版本和映射 revision；
+- 状态 `draft/approved/disabled`、创建/审批人和时间；
+- 适用范围、首次/最近使用、命中次数和失败原因。
+
+选择文件后系统先依据受控文件元数据、表头强指纹和当前工艺匹配来源档案。唯一确定时自动带出所有默认值；多候选或无候选时只要求选择来源/提交管理员，不允许用文件名相似就静默决定。
+
+现有全局 `historian_tag_mappings` 迁移为兼容规则：只有能证明适用来源和工艺的记录才能发布到 profile 作用域；无法证明的旧记录标记为“待归属”，不得覆盖不同来源的同名位号。
+
+### 5.7 自动映射决策级联
+
+服务端一次返回整份文件的映射计划，不让 renderer 自行猜测：
+
+```text
+已审批 profile 精确映射
+→ 已审批受控模板
+→ 规范化位号精确匹配
+→ field_name / aliases_json 候选
+→ 单位与量纲校验
+→ process_code 与图节点上下文校验
+→ 形成自动应用 / 需确认 / 阻断三类结果
+```
+
+决策原则：
+
+1. 只有“来源作用域内已审批精确映射”或“已审批模板精确命中”可以自动应用；
+2. 名称/别名近似只是候选证据，不能单独自动落库；
+3. 单位不兼容、量纲不一致、跨工艺、目标字段未绑图或一对多时直接阻断；
+4. 每个候选返回字段人语名称、单位、所属设备/工艺、样例值、推荐原因和冲突原因；
+5. 敏感位号和图谱上下文只在本地计算，不调用外部大模型；
+6. 不在导入路径自动创建 `field_dictionary` 或 `cp_graph_node_metrics`；未知系统真相提交管理员配置。
+
+不用把不稳定的相似度分数直接显示给操作员。UI 只显示“系统已确认”“请确认”“管理员处理”；原始评分和规则证据保留在审计/高级工具中。
+
+### 5.8 模板命中必须真正接入导入
+
+修复当前“页面提示已套用、正式导入实际未使用”的断点：
+
+- `previewFile()` 返回的 header/adapter/sheet/layout/SHA 必须完整保留；
+- 预览后自动计算强指纹并调用服务端匹配，不再要求人工粘贴表头；
+- 模板需保存来源档案、scale/offset 或受控单位换算引用、工艺和版本；
+- 相同 profile+process+强指纹只能有一个已发布版本；
+- 列顺序变化时按实际 `parsed.header` 重新计算 source index，不能使用模板定义顺序；
+- 轻微表头漂移只生成 `TEMPLATE_DRIFT` 例外，未经审批不得沿用旧模板；
+- DCS 与 LIMS 的人工确认都能形成待审批规则；审批发布后同来源后续自动复用。
+
+### 5.9 映射版本、例外与安全回灌
+
+每次导入回执冻结：
+
+- source profile/version；
+- template/version；
+- mapping revision 集合或映射快照 hash；
+- 自动应用、人工确认、阻断数量；
+- 规则审批人和本次操作员。
+
+统一例外类型至少包括：
+
+- `UNMAPPED_TAG`
+- `AMBIGUOUS_MATCH`
+- `UNIT_CONFLICT`
+- `PROCESS_CONFLICT`
+- `UNBOUND_FIELD`
+- `TEMPLATE_DRIFT`
+- `DUPLICATE_CONFLICT`
+
+例外有状态、负责人、处理意见、候选和审计。规则发布后只回灌用户明确选择的回执；插入冲突必须保留冲突事实并返回逐类计数，禁止命中后无条件删除 `historian_unmapped_rows`。
 
 ## 六、生产批次草稿与组装
 
@@ -424,12 +541,103 @@ mlReadiness:get({
 
 当前 `pruneContextForTokenBudget()` 的 full→external-only→core-only 三级策略保留，但必须补齐：
 
-1. `core_only` 结果再次估算；仍超预算即 fail-closed，不能继续发送；
-2. 最终 `apiBody` 同时检查 provider `input_token_limit` 和本地 `max_request_bytes`；
-3. 预算按整个会话累计，包含两段式诊断、工具轮和最终开方，而不是只看单次消息；
-4. 裁剪顺序确定且可解释：先移除空值/非外发字段，再压缩低优先级证据，核心约束、目标、单位、质量警告和血缘引用不得静默丢失；
-5. 外发审批写入 `payload_token_estimate`、`payload_cost_estimate`、裁剪前后字段数、裁剪原因、最终字节数和 payload hash；
-6. UI 在调用前显示估算 Token、费用等级、将发送字段数和被裁剪证据；超限时引导缩小批次窗口、目标或字段，而不是让供应商返回 400/413。
+1. 按六层嵌套 DTO 递归到 `metrics[]` 过滤 `is_external_send`；不得继续使用只过滤顶层数组成员的实现；
+2. `core_only` 使用当前真实键 `layer2_raw_material/layer3_process_dynamic/layer5_product_quality`，结果再次估算；仍超预算即 fail-closed，不能继续发送；
+3. 最终 `apiBody` 同时检查 provider `input_token_limit` 和本地 `max_request_bytes`；
+4. 预算按整个会话累计，包含两段式诊断、工具轮和最终开方，而不是只看单次消息；
+5. 裁剪顺序确定且可解释：先移除空值/非外发字段，再压缩低优先级证据，核心约束、目标、单位、质量警告和血缘引用不得静默丢失；
+6. 外发审批写入 `payload_token_estimate`、`payload_cost_estimate`、裁剪前后字段数、裁剪原因、最终字节数和 payload hash；
+7. UI 在调用前显示估算 Token、费用等级、将发送字段数和被裁剪证据；超限时引导缩小批次窗口、目标或字段，而不是让供应商返回 400/413。
+
+### 8.7 稳态窗生成任务的数据压缩契约
+
+当前“历史稳态窗→任务”是统计压缩，不是把原始时序完整复制进任务：
+
+```text
+窗内原始点
+→ 按 field_code 分组
+→ 至少 2 个有效点的字段
+→ mean/std/slope/n 窗统计
+→ 任务中每字段 1 条值
+```
+
+`fillTaskFromWindowStats()` 当前只把：
+
+- `mean` 写到 process 的 actual/current/average，或原料/中间/产品当前值；
+- `std` 只写到普通过程字段 `fluctuation_value`；
+- `slope/n/r_stat/r_steady` 留在 `steady_state_windows.stats_json`；
+- 不写原始逐点序列、T-1/T-2、采样间隔、趋势标签和 setpoint；
+- source/sink/sample 路由时连 std 也没有进入相应任务值表。
+
+2026-07-29 现场只读快照：
+
+- 任务 `#353 / AT-20260729-26C5F6F1`；
+- 稳态窗 `#10`，2026-06-27 08:30～12:00；
+- 9 个字段，每字段 22 点，原始合计 198 点；
+- 任务落库为 9 条过程参数，原料/中间/产品均为 0；
+- 9 条过程参数都为 `is_external_send=1`，字段分级均为启用 A 类且允许外发；
+- 任务仍为 DEVELOPMENT，`production_batch_id/evidence_status/data_quality_grade` 为空。
+
+因此这次任务若继续发起模型分析，**最多是 9 个字段的统计快照具备外发资格，不是 198 个原始点外发**；是否实际发送还取决于用户是否发起调用、模型路由、脱敏、审批和最终预算门。
+
+流水线 UI 必须展示数据漏斗：
+
+```text
+原始 198 点
+→ 9 个有效字段
+→ 9 个任务特征
+→ 9 个具备外发资格
+→ 实际发送 N 个（调用后以审计为准）
+```
+
+不得用“导入了 198 点”让用户误认为任务或大模型得到了 198 个独立训练样本。
+
+### 8.8 训练、预测和六层包特征必须一致
+
+现状：
+
+- 本地 ML 预测从 layer2/3 读取 value/actual；
+- 只有任务存在 T-2/T-1/current/sample interval/setpoint 时才派生 rate/accel/dev；
+- 稳态窗任务没有填这些列；
+- `fluctuation_value=std` 虽进入六层包，但预测特征提取没有消费；
+- historian 标签配对训练可生成 `field__std`，预测侧却缺该列。
+
+整改后建立版本化 `window_feature_schema`，逐项声明：
+
+- 是否采用 mean/std/min/max/slope/n；
+- 是否采用 T-2/T-1/T0 和采样间隔；
+- setpoint deviation 与周期特征算法；
+- 缺失条件、单位、变换和模型 schema；
+- task values、训练 candidate、预测 payload 和模型注册时的 schema hash。
+
+模型要求某特征但任务缺失时必须返回结构化 blocker 或明确的缺失率，不能静默用中位数补齐后仍把结果称作等价预测。
+
+### 8.9 “自动导入是否更准”的验证方法
+
+正确结论不是“数据越多越准”，而是：
+
+- 对静态稳态预测，质量合格的窗口 mean 往往比人工单点更抗偶然噪声；
+- 对动态异常、趋势和偏差演化，当前自动任务丢失 T-2/T-1、真实 slope、min/max 和事件对齐，可能反而不如录入完整的手工任务；
+- 错工艺、错批次、重复点、无标签或模型 schema 未使用的字段，增加数量不会提高准确率；
+- 字段过多还可能触发 Token 裁剪；当前裁剪 DTO 漂移甚至可能静默丢掉整个工艺层。
+
+必须按真实 `production_batch_id` 分组留出，至少对比：
+
+1. 手工单点快照；
+2. 当前稳态窗 mean；
+3. mean + std/min/max/slope；
+4. T-2/T-1/T0 或经过验证的无量纲轨迹特征。
+
+统一记录 MAE/RMSE、预测区间覆盖率、OOD、规则命中、字段缺失率、跨批稳定性和最终决策接受率。只有同一批次、同一标签、同一模型版本下的对照结果显著改善，产品才允许显示“自动数据提升了准确性”。
+
+历史证据时间轴同时改为 `evidence_window_start/end`：事件、质量、LIMS、维护和趋势均围绕真实生产窗查询，不再围绕任务创建时间查询。
+
+时序外发安全要求：
+
+- actual/current/T-1/T-2/setpoint/average/min/max/fluctuation 使用同一字段坐标和同一分级策略；
+- C 类、delete 和 `is_external_send=false` 分支必须清理全部时序兄弟字段；
+- rate/accel 只能从安全变换后的无量纲坐标计算，禁止把原始量纲差分标成 dimensionless；
+- 最终 HTTP body 增加原始时序值不可出现的断言测试。
 
 ## 九、DXF 导入必须属于编辑模式
 
@@ -532,8 +740,11 @@ ML readiness/evidence snapshot
 src/renderer/pages/data-gateway/
 ├─ pipeline-state.js
 ├─ pipeline-shell.js
+├─ pipeline-source-summary.js
+├─ pipeline-mapping-exceptions.js
 ├─ pipeline-exception-drawer.js
 ├─ pipeline-batch-assembly.js
+├─ source-onboarding-studio.js
 └─ advanced-data-tools.js
 ```
 
@@ -548,6 +759,9 @@ src/renderer/pages/data-gateway/
 
 ```text
 src/services/handover-batch-ingestion-service.ts
+src/services/source-profile-service.ts
+src/services/field-mapping-decision-service.ts
+src/services/mapping-exception-service.ts
 src/services/batch-lineage-service.ts        # 扩展 create/update draft 与确认校验
 src/services/pipeline-state-service.ts       # 只读聚合，不建第二真相源
 src/main/ipc/batch-lineage.ts
@@ -569,6 +783,20 @@ src/main/preload.ts
 
 ```ts
 pipeline:getState({ import_batch_id })
+sourceProfile:matchPreview({ file_handle, expected_sha256, process_code? })
+sourceProfile:list({ process_code?, status? })
+sourceProfile:saveDraft({ profile, idempotency_key }, token)
+sourceProfile:publish({ profile_id, expected_revision }, token)
+fieldMapping:plan({ file_handle, expected_sha256, profile_id, process_code? })
+fieldMapping:confirmExceptions({ import_batch_id, decisions, expected_plan_hash }, token)
+fieldMapping:publishRevision({ profile_id, decisions, impact_ack }, token)
+fieldMapping:reprocessReceipts({ revision_id, import_batch_ids, expected_hash }, token)
+mappingException:list({ import_batch_id, status?, type? })
+mappingException:assignOrResolve({ exception_id, action, expected_revision }, token)
+taskContext:getDataFunnel({ task_id })
+taskContext:previewEgress({ task_id, provider_id, mode })
+windowFeature:getSchema({ process_code, model_schema_version? })
+modelAccuracy:compareFeatureSets({ process_code, batch_ids, target_fields, feature_schema_ids })
 handoverTemplate:previewFacts({ file_path })
 handoverTemplate:commitFacts({ file_path, expected_sha256, accepted_rows }, token)
 batchLineage:createDraft({ import_batch_id, suggestion, batch_no }, token)
@@ -599,6 +827,11 @@ trainingRun:start({ candidate_id, mode: 'FORMAL' | 'EXPERIMENT' }, token)
 | TC61-E2E-008 | candidate→质量准入→原子消费→training run→ML→模型注册/资格证据可按同一 run ID 追溯 |
 | TC61-E2E-009 | 50 万行批次只生成受控聚合上下文，外发审计可看到最终 Token、字节、费用估算和裁剪清单 |
 | TC61-E2E-010 | 多回执合计百万测点可分块导入并恢复，批次聚合查询命中限定范围和覆盖索引 |
+| TC61-E2E-011 | 已发布来源档案的标准文件选中后自动套用来源/模板/映射，operator 不做逐字段绑定即可进入批次确认 |
+| TC61-E2E-012 | 未知来源由 admin 首次接入并发布版本；同来源第二次导入自动复用，DCS 与 LIMS 的已审批规则均有效 |
+| TC61-E2E-013 | 稳态窗任务展示“原始点→有效字段→任务特征→具备外发资格→实际发送”漏斗，审计数量与最终 HTTP body 一致 |
+| TC61-E2E-014 | mean/std/min/max/slope/T-2/T-1/T0 由同一 feature schema 驱动任务、训练和预测，schema hash 可追溯 |
+| TC61-E2E-015 | 真实生产批次分组留出可对比手工快照与三类窗特征，输出 MAE/RMSE/覆盖/OOD/缺失率，不把原始点数当准确率 |
 
 ### 13.2 反例
 
@@ -629,6 +862,16 @@ trainingRun:start({ candidate_id, mode: 'FORMAL' | 'EXPERIMENT' }, token)
 | TC61-NEG-023 | 两段式/工具轮累计预算超限时阻断后续轮次，已发生外发按真实 Token/次数记审计 |
 | TC61-NEG-024 | 大宽表解析/映射期间内存超过预算或 Worker 超时会安全取消，不留下半回执 |
 | TC61-NEG-025 | 批次聚合查询计划不得扫描不属于目标回执/窗口的 historian 全表数据 |
+| TC61-NEG-026 | 两个来源出现相同 tag 但对应不同字段/换算时必须按 profile 隔离，不能覆盖或错用全局映射 |
+| TC61-NEG-027 | 别名近似但单位/工艺冲突时不得自动应用，必须进入带原因和候选的例外队列 |
+| TC61-NEG-028 | 未知字段、未知单位换算和未绑图谱字段不能由 operator 导入路径自动创建或静默放行 |
+| TC61-NEG-029 | 映射 revision 变更后不得隐式重算历史回执；选定回灌的重复/异值冲突不得被 `INSERT OR IGNORE` 吞掉 |
+| TC61-NEG-030 | 表头重排或轻微漂移时不得按模板定义下标错列；漂移未审批不能显示为已套用并正式导入 |
+| TC61-NEG-031 | 198 个同窗原始点只能形成 9 个字段特征时，解锁/训练就绪度不得显示为 198 个独立样本 |
+| TC61-NEG-032 | 训练 schema 含 `field__std` 而预测 payload 缺该列时必须阻断或明确降级，不能静默中位数补齐后宣称等价 |
+| TC61-NEG-033 | 历史稳态窗任务的事件/化验/维护查询不得落到任务创建时间附近，必须以 evidence window 对齐 |
+| TC61-NEG-034 | 云端最终 HTTP body 不得出现 current/T-1/T-2 原始绝对值或由原始量纲直接计算却标为 dimensionless 的差分 |
+| TC61-NEG-035 | 六层 full 超预算后 external/core 裁剪仍须保留最高优先级工艺 metrics；旧扁平键导致空包时测试必须失败 |
 
 ### 13.3 连续性与体验
 
@@ -641,6 +884,13 @@ trainingRun:start({ candidate_id, mode: 'FORMAL' | 'EXPERIMENT' }, token)
 - 能力卡区分“算法可运行/生产证据就绪”，逐项显示独立批次、标签、覆盖和阻断原因；
 - 多工艺下选择工艺、训练范围、状态监视和结果展示一致；
 - DXF 候选取消后恢复原画布，解析过程不冻结主窗口。
+- 已知来源正常文件不显示 field_code、scale/offset、表头 SHA 或算法参数，且不要求跳转字段字典/图谱页面；
+- operator 只在存在例外时进入处理抽屉；无例外时从选文件直接进入批次事实确认；
+- 例外候选以字段名称、单位、设备/工艺、样例值和原因展示；用户可提交管理员并在恢复后继续；
+- 同一已审批来源重复导入不产生新的逐字段人工动作，映射计划和实际入库 revision 一致。
+- 任务页在模型调用前显示可核对的数据漏斗和将发送字段，不把“原始点数”混称为“模型样本数”；
+- 历史任务固定显示 evidence window，并能从任务返回原回执、稳态窗和逐点证据；
+- 准确性比较页面明确“当前无结论/有显著提升/无显著提升/退化”，不以字段多、Token 多替代模型指标。
 
 ### 13.4 完工门
 
@@ -706,4 +956,10 @@ V6.1 只有在以下条件全部满足时才能宣布完成：
 15. canonical observation 能保留多来源和冲突修订，不再由首个文件回执垄断观测身份；
 16. 原始批次点不直接外发，最终云端请求具备 Token/字节双硬门和可复核成本/裁剪审计；
 17. 50 万行/200 万单元格/百万测点基线满足导入、内存、查询计划和恢复性能门；
-18. `list.md` 每项状态与真实门禁证据一致。
+18. 已发布来源档案的重复导入不要求 operator 手输 field_code、scale/offset 或粘贴表头，只有真实例外需要处理；
+19. 自动映射具有来源/工艺作用域、可解释决策、版本审计和安全回灌，DCS/LIMS 规则均可复用；
+20. 未知字段、单位/量纲冲突和未绑图谱字段由管理员治理，普通导入路径不自动创造系统真相；
+21. 稳态窗任务、训练 candidate、本地预测和外发六层包使用同一版本化 feature schema，原始点/字段/特征/外发数量可解释；
+22. current/T-1/T-2/rate/accel 具备完整脱敏与最终消息测试，历史事件按 evidence window 对齐；
+23. 只有真实生产批次分组对照通过后才允许宣称自动任务提高准确率；
+24. `list.md` 每项状态与真实门禁证据一致。
