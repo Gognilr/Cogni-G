@@ -1,0 +1,960 @@
+import crypto from 'crypto';
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import type {
+  ApprovedControlledMappingTemplate,
+  ApprovedControlledTemplateResolver,
+  AutomaticAppliedMapping,
+  AutomaticMappingCandidate,
+  AutomaticMappingConflict,
+  AutomaticMappingDecision,
+  AutomaticMappingDisposition,
+  AutomaticMappingEvidence,
+  AutomaticMappingMethod,
+  AutomaticMappingPlan,
+  AutomaticMappingReasonCode,
+  AutomaticMappingSourceProfileRef,
+} from '../shared/types/automatic-mapping';
+
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const MAX_COLUMNS = 5_000;
+const MAX_SAMPLE_VALUES = 8;
+
+const PreviewColumnSchema = z.object({
+  raw_tag: z.string().trim().min(1).max(256),
+  source_unit: z.string().trim().min(1).max(64).nullable().optional(),
+  sample_values: z.array(z.union([
+    z.string().max(512),
+    z.number().finite(),
+    z.boolean(),
+    z.null(),
+  ])).max(MAX_SAMPLE_VALUES).default([]),
+}).strict();
+
+export const AutomaticMappingPreviewSchema = z.object({
+  file_name: z.string().trim().min(1).max(512),
+  process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
+  adapter_kind: z.enum(['csv', 'excel', 'json', 'lims']),
+  layout: z.enum(['wide', 'long', 'table']),
+  sheet_name: z.string().trim().min(1).max(128).nullable().optional(),
+  header_row: z.number().int().min(1).max(10_000),
+  source_system_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).optional(),
+  plant_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).nullable().optional(),
+  unit_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).nullable().optional(),
+  headers: z.array(z.string().trim().min(1).max(256)).min(1).max(MAX_COLUMNS),
+  columns: z.array(PreviewColumnSchema).min(1).max(MAX_COLUMNS),
+}).strict().superRefine((value, ctx) => {
+  const headers = new Set(value.headers.map(normalizeProfileExact));
+  value.columns.forEach((column, index) => {
+    if (!headers.has(normalizeProfileExact(column.raw_tag))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['columns', index, 'raw_tag'],
+        message: '待映射列必须来自同一次服务端解析得到的完整 header',
+      });
+    }
+  });
+});
+
+export type AutomaticMappingPreview = z.infer<typeof AutomaticMappingPreviewSchema>;
+
+interface SourceProfileRow {
+  profile_id: string;
+  version: number;
+  process_code: string;
+  source_system_code: string;
+  source_system_name: string;
+  plant_code: string | null;
+  unit_code: string | null;
+  file_name_regex: string;
+  sheet_name: string | null;
+  adapter_kind: 'csv' | 'excel' | 'json' | 'lims';
+  layout: 'wide' | 'long' | 'table';
+  header_row: number;
+  header_fingerprint_sha256: string | null;
+  current_mapping_revision: number;
+}
+
+interface MappingRow {
+  profile_id: string;
+  profile_version: number;
+  mapping_revision: number;
+  process_code: string;
+  raw_tag: string;
+  raw_tag_normalized: string;
+  field_code: string;
+  scale_factor: number;
+  offset_value: number;
+  source_unit: string | null;
+  target_unit: string | null;
+}
+
+interface FieldRow {
+  field_code: string;
+  field_name: string;
+  unit: string | null;
+  standard_field_type: string | null;
+  process_code: string | null;
+  aliases_json: string | null;
+}
+
+interface GraphNodeRow {
+  node_id: string;
+  display_name: string;
+  node_code: string | null;
+  process_code: string | null;
+}
+
+interface CandidateIndexEntry {
+  field: FieldRow;
+  method: 'NORMALIZED_TAG' | 'FIELD_NAME' | 'FIELD_ALIAS';
+  matchedValue: string;
+}
+
+interface UnitMetadata {
+  normalized: string;
+  dimension: string | null;
+  dimensionKey: string | null;
+  registered: boolean;
+}
+
+interface DeterministicRule {
+  method: 'APPROVED_PROFILE_EXACT' | 'APPROVED_TEMPLATE_EXACT';
+  field_code: string;
+  scale_factor: number;
+  offset_value: number;
+  source_unit: string | null;
+  target_unit: string | null;
+  template_id: string | null;
+  template_version: number | null;
+}
+
+const REQUIRED_TABLES = [
+  'source_profiles',
+  'source_profile_mapping_revisions',
+  'source_profile_mappings',
+  'field_dictionary',
+  'field_type_dimensions',
+  'unit_conversions',
+  'units',
+  'cp_graph_nodes',
+  'cp_graph_node_metrics',
+] as const;
+
+export class AutomaticMappingError extends Error {
+  constructor(public readonly errorCode: string, message: string) {
+    super(message);
+    this.name = 'AutomaticMappingError';
+  }
+}
+
+function issueMessage(error: z.ZodError): string {
+  return error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('；');
+}
+
+function normalizeProfileExact(value: string): string {
+  return value.normalize('NFKC').trim().toUpperCase();
+}
+
+/** 与 industrial-quantity-service 的单位录入口径一致，但保持本服务无 Electron/database 全局初始化依赖。 */
+function normalizeUnitCode(value: string | null | undefined): string {
+  if (!value) return '';
+  return String(value).trim().toLowerCase()
+    .replace(/℃/g, 'c').replace(/℉/g, 'f').replace(/°/g, '')
+    .replace(/²/g, '2').replace(/³/g, '3');
+}
+
+/**
+ * 仅用于生成候选，不用于自动应用。吸收大小写、空白和常见位号分隔符漂移。
+ */
+export function normalizeMappingCandidateToken(value: string): string {
+  return value.normalize('NFKC').trim().toUpperCase().replace(/[\s\-_.:/\\]+/gu, '');
+}
+
+/**
+ * 强指纹保留列顺序和重复列；仅执行 NFKC/trim，避免旧的排序签名把列重排视为同一模板。
+ */
+export function computeAutomaticMappingHeaderFingerprint(headers: string[]): string {
+  const normalized = headers.map(header => String(header).normalize('NFKC').trim());
+  return crypto.createHash('sha256').update(JSON.stringify(normalized), 'utf8').digest('hex');
+}
+
+function isSafeFileNameRegex(pattern: string): boolean {
+  if (!pattern || pattern.length > 256) return false;
+  if (/\(\?/.test(pattern) || /\\[1-9]/.test(pattern) || /\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) return false;
+  try {
+    new RegExp(pattern, 'u');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function aliasesOf(row: FieldRow): string[] {
+  if (!row.aliases_json) return [];
+  try {
+    const parsed: unknown = JSON.parse(row.aliases_json);
+    if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) return [];
+    return parsed.map(item => item.trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function dispositionRank(disposition: AutomaticMappingDisposition): number {
+  return disposition === 'BLOCKED' ? 2 : disposition === 'NEEDS_CONFIRMATION' ? 1 : 0;
+}
+
+function overallDisposition(decisions: AutomaticMappingDecision[]): AutomaticMappingDisposition {
+  return decisions.reduce<AutomaticMappingDisposition>(
+    (worst, decision) => dispositionRank(decision.disposition) > dispositionRank(worst)
+      ? decision.disposition
+      : worst,
+    'AUTO_APPLY',
+  );
+}
+
+function reasonMessage(code: AutomaticMappingReasonCode): string {
+  const messages: Record<AutomaticMappingReasonCode, string> = {
+    APPROVED_PROFILE_EXACT: '命中已审批来源档案的当前精确映射，可自动应用',
+    APPROVED_TEMPLATE_EXACT: '命中已审批受控模板的精确映射，可自动应用',
+    NAME_OR_ALIAS_CANDIDATE: '名称、位号或别名只构成候选，需要人工确认',
+    SOURCE_PROFILE_NOT_MATCHED: '没有命中已审批来源档案，不能自动决定来源作用域',
+    SOURCE_PROFILE_AMBIGUOUS: '命中多个已审批来源档案，必须先确认来源',
+    SOURCE_PROFILE_STRONG_FINGERPRINT_REQUIRED: '来源档案缺少与当前表头一致的强指纹，不能自动应用',
+    DETERMINISTIC_RULE_CONFLICT: '来源档案精确映射与受控模板精确映射冲突',
+    DUPLICATE_RAW_TAG: '文件中存在重复位号或重复列，不能确定唯一来源列',
+    AMBIGUOUS_MATCH: '同一来源列对应多个候选字段，必须阻断后人工处理',
+    UNMAPPED_TAG: '没有找到可解释候选，需要管理员配置系统真相',
+    TARGET_FIELD_NOT_FOUND: '确定性规则指向不存在的字段',
+    UNIT_CONFLICT: '来源单位与受控规则或目标字段单位不兼容',
+    DIMENSION_CONFLICT: '来源单位量纲与目标字段量纲不一致',
+    PROCESS_CONFLICT: '候选字段属于其他工艺',
+    UNBOUND_FIELD: '候选字段尚未绑定当前工艺图谱',
+  };
+  return messages[code];
+}
+
+function evidence(
+  kind: AutomaticMappingEvidence['kind'],
+  summary: string,
+  value?: AutomaticMappingEvidence['value'],
+  reference?: string | null,
+): AutomaticMappingEvidence {
+  return { kind, summary, ...(value !== undefined ? { value } : {}), ...(reference !== undefined ? { reference } : {}) };
+}
+
+export class AutomaticMappingDecisionService {
+  constructor(
+    private readonly database: Database.Database,
+    private readonly templateResolver?: ApprovedControlledTemplateResolver,
+  ) {
+    if (!database) throw new AutomaticMappingError('AUTOMAP_SCHEMA_NOT_READY', '未提供数据库连接');
+  }
+
+  buildPlan(raw: unknown): AutomaticMappingPlan {
+    this.assertSchema();
+    const parsed = AutomaticMappingPreviewSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new AutomaticMappingError('AUTOMAP_INPUT_INVALID', issueMessage(parsed.error));
+    }
+    const input = parsed.data;
+    const headers = input.headers;
+    const headerFingerprint = computeAutomaticMappingHeaderFingerprint(headers);
+    const profileMatch = this.matchSourceProfile(input, headerFingerprint);
+    const fields = this.readFields();
+    const fieldCandidateIndex = this.buildFieldCandidateIndex(fields);
+    const graphNodesByField = this.readGraphNodes();
+    const selectedProfile = profileMatch.selected;
+    const mappings = selectedProfile ? this.readCurrentMappings(selectedProfile) : [];
+    const exactByTag = new Map(mappings.map(mapping => [mapping.raw_tag_normalized, mapping]));
+    const template = selectedProfile
+      ? this.resolveControlledTemplate(selectedProfile, input, headerFingerprint)
+      : null;
+    const templateByHeader = this.indexTemplate(template);
+    const duplicateTags = this.duplicateRawTags(headers);
+
+    const decisions = input.columns.map(column => this.decideColumn({
+      input,
+      column,
+      selectedProfile,
+      profileReason: profileMatch.reason,
+      exactRule: exactByTag.get(normalizeProfileExact(column.raw_tag)) ?? null,
+      controlledTemplate: template,
+      templateRule: templateByHeader.get(column.raw_tag.normalize('NFKC').trim()) ?? null,
+      duplicate: duplicateTags.has(normalizeProfileExact(column.raw_tag)),
+      fields,
+      fieldCandidateIndex,
+      graphNodesByField,
+    }));
+
+    const autoApply = decisions.filter(decision => decision.disposition === 'AUTO_APPLY').length;
+    const needsConfirmation = decisions.filter(decision => decision.disposition === 'NEEDS_CONFIRMATION').length;
+    const blocked = decisions.filter(decision => decision.disposition === 'BLOCKED').length;
+    return {
+      local_only: true,
+      header_fingerprint_sha256: headerFingerprint,
+      source_profile: selectedProfile ? this.profileRef(selectedProfile) : null,
+      source_profile_candidates: profileMatch.candidates.map(candidate => ({
+        profile_id: candidate.profile_id,
+        version: candidate.version,
+        source_system_code: candidate.source_system_code,
+        source_system_name: candidate.source_system_name,
+      })),
+      controlled_template: template
+        ? { template_id: template.template_id, template_version: template.template_version }
+        : null,
+      decisions,
+      summary: {
+        total: decisions.length,
+        auto_apply: autoApply,
+        needs_confirmation: needsConfirmation,
+        blocked,
+        disposition: overallDisposition(decisions),
+      },
+    };
+  }
+
+  private assertSchema(): void {
+    const missing = REQUIRED_TABLES.filter(table =>
+      !this.database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
+    if (missing.length > 0) {
+      throw new AutomaticMappingError('AUTOMAP_SCHEMA_NOT_READY', `自动映射 schema 未就绪：${missing.join(', ')}`);
+    }
+  }
+
+  private profileRef(row: SourceProfileRow): AutomaticMappingSourceProfileRef {
+    return {
+      profile_id: row.profile_id,
+      version: row.version,
+      process_code: row.process_code,
+      source_system_code: row.source_system_code,
+      source_system_name: row.source_system_name,
+      current_mapping_revision: row.current_mapping_revision,
+      header_fingerprint_sha256: row.header_fingerprint_sha256,
+    };
+  }
+
+  private matchSourceProfile(
+    input: AutomaticMappingPreview,
+    headerFingerprint: string,
+  ): {
+    selected: SourceProfileRow | null;
+    candidates: SourceProfileRow[];
+    reason: 'MATCHED' | 'NO_MATCH' | 'AMBIGUOUS' | 'FINGERPRINT_REQUIRED';
+  } {
+    const rows = this.database.prepare(`SELECT profile_id, version, process_code, source_system_code,
+      source_system_name, plant_code, unit_code, file_name_regex, sheet_name, adapter_kind, layout,
+      header_row, header_fingerprint_sha256, current_mapping_revision
+      FROM source_profiles
+      WHERE status='approved' AND process_code=? AND adapter_kind=? AND layout=?
+      ORDER BY profile_id, version DESC`).all(
+      input.process_code, input.adapter_kind, input.layout,
+    ) as SourceProfileRow[];
+    const metadataMatches = rows.filter(row => {
+      if (!isSafeFileNameRegex(row.file_name_regex)) {
+        throw new AutomaticMappingError(
+          'AUTOMAP_PROFILE_CORRUPT',
+          `来源档案 ${row.profile_id}@${row.version} 含不安全文件名规则`,
+        );
+      }
+      if (!new RegExp(row.file_name_regex, 'u').test(input.file_name)) return false;
+      if (row.sheet_name !== null && row.sheet_name !== (input.sheet_name ?? null)) return false;
+      if (row.header_row !== input.header_row) return false;
+      if (input.source_system_code && row.source_system_code !== input.source_system_code) return false;
+      if (input.plant_code !== undefined && row.plant_code !== (input.plant_code ?? null)) return false;
+      if (input.unit_code !== undefined && row.unit_code !== (input.unit_code ?? null)) return false;
+      return true;
+    });
+    if (metadataMatches.length === 0) {
+      return { selected: null, candidates: [], reason: 'NO_MATCH' };
+    }
+    const strongMatches = metadataMatches.filter(row =>
+      row.header_fingerprint_sha256 !== null
+      && row.header_fingerprint_sha256.toLowerCase() === headerFingerprint);
+    if (strongMatches.length === 1) {
+      return { selected: strongMatches[0], candidates: strongMatches, reason: 'MATCHED' };
+    }
+    if (strongMatches.length > 1) {
+      return { selected: null, candidates: strongMatches, reason: 'AMBIGUOUS' };
+    }
+    return { selected: null, candidates: metadataMatches, reason: 'FINGERPRINT_REQUIRED' };
+  }
+
+  private readCurrentMappings(profile: SourceProfileRow): MappingRow[] {
+    if (profile.current_mapping_revision <= 0) return [];
+    const revision = this.database.prepare(`SELECT status
+      FROM source_profile_mapping_revisions
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).get(
+      profile.profile_id, profile.version, profile.current_mapping_revision,
+    ) as { status: string } | undefined;
+    if (!revision || revision.status !== 'approved') {
+      throw new AutomaticMappingError(
+        'AUTOMAP_PROFILE_CORRUPT',
+        `来源档案 ${profile.profile_id}@${profile.version} 的当前映射 revision 未审批或不存在`,
+      );
+    }
+    return this.database.prepare(`SELECT profile_id, profile_version, mapping_revision, process_code,
+      raw_tag, raw_tag_normalized, field_code, scale_factor, offset_value, source_unit, target_unit
+      FROM source_profile_mappings
+      WHERE profile_id=? AND profile_version=? AND mapping_revision=?
+      ORDER BY raw_tag_normalized`).all(
+      profile.profile_id, profile.version, profile.current_mapping_revision,
+    ) as MappingRow[];
+  }
+
+  private resolveControlledTemplate(
+    profile: SourceProfileRow,
+    input: AutomaticMappingPreview,
+    headerFingerprint: string,
+  ): ApprovedControlledMappingTemplate | null {
+    if (!this.templateResolver) return null;
+    const template = this.templateResolver.resolve({
+      profile_id: profile.profile_id,
+      profile_version: profile.version,
+      process_code: input.process_code,
+      header_fingerprint_sha256: headerFingerprint,
+      headers: input.headers,
+    });
+    if (!template) return null;
+    if (template.status !== 'approved'
+      || template.profile_id !== profile.profile_id
+      || template.profile_version !== profile.version
+      || template.process_code !== input.process_code
+      || template.header_fingerprint_sha256.toLowerCase() !== headerFingerprint) {
+      throw new AutomaticMappingError(
+        'AUTOMAP_TEMPLATE_NOT_CONTROLLED',
+        '模板缺少已审批状态，或来源档案、工艺、强指纹与当前预览不一致',
+      );
+    }
+    if (!Number.isInteger(template.template_version) || template.template_version <= 0) {
+      throw new AutomaticMappingError('AUTOMAP_TEMPLATE_NOT_CONTROLLED', '模板版本无效');
+    }
+    for (const mapping of template.mappings) {
+      if (!mapping.source_header.trim()
+        || !mapping.field_code.trim()
+        || !Number.isFinite(mapping.scale_factor)
+        || !Number.isFinite(mapping.offset_value)) {
+        throw new AutomaticMappingError('AUTOMAP_TEMPLATE_NOT_CONTROLLED', '模板包含无效映射');
+      }
+    }
+    return template;
+  }
+
+  private indexTemplate(
+    template: ApprovedControlledMappingTemplate | null,
+  ): Map<string, ApprovedControlledMappingTemplate['mappings'][number]> {
+    const indexed = new Map<string, ApprovedControlledMappingTemplate['mappings'][number]>();
+    if (!template) return indexed;
+    for (const mapping of template.mappings) {
+      const key = mapping.source_header.normalize('NFKC').trim();
+      if (indexed.has(key)) {
+        throw new AutomaticMappingError(
+          'AUTOMAP_TEMPLATE_NOT_CONTROLLED',
+          `受控模板对来源列 ${mapping.source_header} 定义了一对多映射`,
+        );
+      }
+      indexed.set(key, mapping);
+    }
+    return indexed;
+  }
+
+  private duplicateRawTags(headers: string[]): Set<string> {
+    const seen = new Set<string>();
+    const duplicate = new Set<string>();
+    for (const header of headers) {
+      const normalized = normalizeProfileExact(header);
+      if (seen.has(normalized)) duplicate.add(normalized);
+      seen.add(normalized);
+    }
+    return duplicate;
+  }
+
+  private readFields(): FieldRow[] {
+    return this.database.prepare(`SELECT field_code, field_name, unit, standard_field_type,
+      process_code, aliases_json
+      FROM field_dictionary
+      ORDER BY field_code`).all() as FieldRow[];
+  }
+
+  private decideColumn(context: {
+    input: AutomaticMappingPreview;
+    column: AutomaticMappingPreview['columns'][number];
+    selectedProfile: SourceProfileRow | null;
+    profileReason: 'MATCHED' | 'NO_MATCH' | 'AMBIGUOUS' | 'FINGERPRINT_REQUIRED';
+    exactRule: MappingRow | null;
+    controlledTemplate: ApprovedControlledMappingTemplate | null;
+    templateRule: ApprovedControlledMappingTemplate['mappings'][number] | null;
+    duplicate: boolean;
+    fields: FieldRow[];
+    fieldCandidateIndex: Map<string, CandidateIndexEntry[]>;
+    graphNodesByField: Map<string, GraphNodeRow[]>;
+  }): AutomaticMappingDecision {
+    const { input, column, selectedProfile, exactRule, templateRule, fields } = context;
+    const suggestions = this.candidateFields(
+      column,
+      input.process_code,
+      context.fieldCandidateIndex,
+      context.graphNodesByField,
+    );
+    if (!selectedProfile) {
+      const code: AutomaticMappingReasonCode = context.profileReason === 'AMBIGUOUS'
+        ? 'SOURCE_PROFILE_AMBIGUOUS'
+        : context.profileReason === 'FINGERPRINT_REQUIRED'
+          ? 'SOURCE_PROFILE_STRONG_FINGERPRINT_REQUIRED'
+          : 'SOURCE_PROFILE_NOT_MATCHED';
+      return this.blockedDecision(column, suggestions, code, [
+        evidence('SOURCE_PROFILE', reasonMessage(code)),
+      ]);
+    }
+    if (context.duplicate) {
+      return this.blockedDecision(column, suggestions, 'DUPLICATE_RAW_TAG', [
+        evidence('RAW_TAG', '规范化后存在重复来源列', normalizeProfileExact(column.raw_tag)),
+      ]);
+    }
+
+    const profileRule = exactRule ? this.ruleFromProfile(exactRule) : null;
+    const controlledTemplateRule = templateRule && context.controlledTemplate
+      ? this.ruleFromTemplate(templateRule, context.controlledTemplate)
+      : null;
+    if (profileRule && controlledTemplateRule && !this.sameRule(profileRule, controlledTemplateRule)) {
+      const candidates = this.uniqueCandidates([
+        this.candidateForRule(
+          profileRule,
+          column,
+          input.process_code,
+          fields,
+          context.graphNodesByField,
+        ),
+        this.candidateForRule(
+          controlledTemplateRule,
+          column,
+          input.process_code,
+          fields,
+          context.graphNodesByField,
+        ),
+      ]);
+      return this.blockedDecision(column, candidates, 'DETERMINISTIC_RULE_CONFLICT', [
+        evidence('MAPPING_REVISION', '来源档案精确映射目标', profileRule.field_code),
+        evidence('CONTROLLED_TEMPLATE', '受控模板精确映射目标', controlledTemplateRule.field_code),
+      ]);
+    }
+
+    const deterministicRule = profileRule ?? controlledTemplateRule;
+    if (deterministicRule) {
+      const candidate = this.candidateForRule(
+        deterministicRule,
+        column,
+        input.process_code,
+        fields,
+        context.graphNodesByField,
+      );
+      if (candidate.conflicts.length > 0) {
+        const conflict = candidate.conflicts[0];
+        return this.blockedDecision(
+          column,
+          [candidate],
+          conflict.code,
+          candidate.evidence,
+          deterministicRule.method,
+        );
+      }
+      const applied: AutomaticAppliedMapping = {
+        field_code: deterministicRule.field_code,
+        scale_factor: deterministicRule.scale_factor,
+        offset_value: deterministicRule.offset_value,
+        source_unit: deterministicRule.source_unit,
+        target_unit: deterministicRule.target_unit,
+        profile_id: selectedProfile.profile_id,
+        profile_version: selectedProfile.version,
+        mapping_revision: selectedProfile.current_mapping_revision,
+        template_id: deterministicRule.template_id,
+        template_version: deterministicRule.template_version,
+      };
+      const code: AutomaticMappingReasonCode = deterministicRule.method;
+      return {
+        raw_tag: column.raw_tag,
+        source_unit: column.source_unit ?? null,
+        method: deterministicRule.method,
+        reason: { code, message: reasonMessage(code) },
+        evidence: [
+          evidence('SOURCE_PROFILE', '已审批来源档案', `${selectedProfile.profile_id}@${selectedProfile.version}`),
+          ...(deterministicRule.method === 'APPROVED_PROFILE_EXACT'
+            ? [evidence(
+              'MAPPING_REVISION',
+              '已审批当前映射 revision',
+              selectedProfile.current_mapping_revision,
+              `${selectedProfile.profile_id}@${selectedProfile.version}#${selectedProfile.current_mapping_revision}`,
+            )]
+            : [evidence(
+              'CONTROLLED_TEMPLATE',
+              '已审批受控模板精确命中',
+              deterministicRule.template_version,
+              deterministicRule.template_id,
+            )]),
+          ...candidate.evidence,
+        ],
+        candidates: [candidate],
+        disposition: 'AUTO_APPLY',
+        applied_mapping: applied,
+      };
+    }
+
+    if (suggestions.length === 0) {
+      return this.blockedDecision(column, [], 'UNMAPPED_TAG', [
+        evidence('RAW_TAG', '规范化位号、字段名称和别名均未命中', column.raw_tag),
+      ]);
+    }
+    if (suggestions.length > 1) {
+      return this.blockedDecision(column, suggestions, 'AMBIGUOUS_MATCH', [
+        evidence('RAW_TAG', '一个来源列命中多个字段候选', column.raw_tag),
+      ]);
+    }
+    const only = suggestions[0];
+    if (only.conflicts.length > 0) {
+      const conflict = only.conflicts[0];
+      return this.blockedDecision(column, [only], conflict.code, only.evidence, only.method);
+    }
+    return {
+      raw_tag: column.raw_tag,
+      source_unit: column.source_unit ?? null,
+      method: only.method,
+      reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
+      evidence: only.evidence,
+      candidates: [only],
+      disposition: 'NEEDS_CONFIRMATION',
+      applied_mapping: null,
+    };
+  }
+
+  private ruleFromProfile(mapping: MappingRow): DeterministicRule {
+    return {
+      method: 'APPROVED_PROFILE_EXACT',
+      field_code: mapping.field_code,
+      scale_factor: mapping.scale_factor,
+      offset_value: mapping.offset_value,
+      source_unit: mapping.source_unit,
+      target_unit: mapping.target_unit,
+      template_id: null,
+      template_version: null,
+    };
+  }
+
+  private ruleFromTemplate(
+    mapping: ApprovedControlledMappingTemplate['mappings'][number],
+    template: ApprovedControlledMappingTemplate,
+  ): DeterministicRule {
+    return {
+      method: 'APPROVED_TEMPLATE_EXACT',
+      field_code: mapping.field_code,
+      scale_factor: mapping.scale_factor,
+      offset_value: mapping.offset_value,
+      source_unit: mapping.source_unit,
+      target_unit: mapping.target_unit,
+      template_id: template.template_id,
+      template_version: template.template_version,
+    };
+  }
+
+  private sameRule(a: DeterministicRule, b: DeterministicRule): boolean {
+    return a.field_code === b.field_code
+      && a.scale_factor === b.scale_factor
+      && a.offset_value === b.offset_value
+      && normalizeUnitCode(a.source_unit) === normalizeUnitCode(b.source_unit)
+      && normalizeUnitCode(a.target_unit) === normalizeUnitCode(b.target_unit);
+  }
+
+  private candidateFields(
+    column: AutomaticMappingPreview['columns'][number],
+    processCode: string,
+    index: Map<string, CandidateIndexEntry[]>,
+    graphNodesByField: Map<string, GraphNodeRow[]>,
+  ): AutomaticMappingCandidate[] {
+    const token = normalizeMappingCandidateToken(column.raw_tag);
+    if (!token) return [];
+    const matched = (index.get(token) ?? []).map(entry =>
+      this.buildCandidate(
+        entry.field,
+        entry.method,
+        entry.matchedValue,
+        column,
+        processCode,
+        graphNodesByField,
+      ));
+    return matched.sort((a, b) => a.field_code.localeCompare(b.field_code));
+  }
+
+  private buildFieldCandidateIndex(fields: FieldRow[]): Map<string, CandidateIndexEntry[]> {
+    const index = new Map<string, CandidateIndexEntry[]>();
+    for (const field of fields) {
+      const seen = new Set<string>();
+      const values: CandidateIndexEntry[] = [
+        { field, method: 'NORMALIZED_TAG', matchedValue: field.field_code },
+        { field, method: 'FIELD_NAME', matchedValue: field.field_name },
+        ...aliasesOf(field).map(alias => ({ field, method: 'FIELD_ALIAS' as const, matchedValue: alias })),
+      ];
+      for (const entry of values) {
+        const token = normalizeMappingCandidateToken(entry.matchedValue);
+        if (!token || seen.has(token)) continue;
+        seen.add(token);
+        const rows = index.get(token) ?? [];
+        rows.push(entry);
+        index.set(token, rows);
+      }
+    }
+    return index;
+  }
+
+  private candidateForRule(
+    rule: DeterministicRule,
+    column: AutomaticMappingPreview['columns'][number],
+    processCode: string,
+    fields: FieldRow[],
+    graphNodesByField: Map<string, GraphNodeRow[]>,
+  ): AutomaticMappingCandidate {
+    const field = fields.find(item => item.field_code === rule.field_code);
+    if (!field) {
+      return {
+        field_code: rule.field_code,
+        field_name: rule.field_code,
+        field_unit: rule.target_unit,
+        field_process_code: null,
+        method: rule.method,
+        matched_value: column.raw_tag,
+        graph_nodes: [],
+        sample_values: [...column.sample_values],
+        recommended_reason: rule.method === 'APPROVED_PROFILE_EXACT'
+          ? '已审批来源档案精确映射'
+          : '已审批受控模板精确映射',
+        conflicts: [{ code: 'TARGET_FIELD_NOT_FOUND', message: `目标字段不存在：${rule.field_code}` }],
+        evidence: [evidence('FIELD_CODE', '规则目标字段不存在', rule.field_code)],
+      };
+    }
+    return this.buildCandidate(
+      field,
+      rule.method,
+      column.raw_tag,
+      column,
+      processCode,
+      graphNodesByField,
+      rule,
+    );
+  }
+
+  private buildCandidate(
+    field: FieldRow,
+    method: Exclude<AutomaticMappingMethod, 'NONE'>,
+    matchedValue: string,
+    column: AutomaticMappingPreview['columns'][number],
+    processCode: string,
+    graphNodesByField: Map<string, GraphNodeRow[]>,
+    rule?: DeterministicRule,
+  ): AutomaticMappingCandidate {
+    const graphNodes = graphNodesByField.get(field.field_code) ?? [];
+    const conflicts: AutomaticMappingConflict[] = [];
+    if (field.process_code !== null && field.process_code !== processCode) {
+      conflicts.push({
+        code: 'PROCESS_CONFLICT',
+        message: `字段 ${field.field_code} 属于工艺 ${field.process_code}，当前工艺为 ${processCode}`,
+      });
+    }
+    const currentProcessNodes = graphNodes.filter(node => node.process_code === processCode);
+    if (currentProcessNodes.length === 0) {
+      conflicts.push({
+        code: 'UNBOUND_FIELD',
+        message: `字段 ${field.field_code} 尚未绑定当前工艺图谱`,
+      });
+    }
+    const sourceUnit = column.source_unit ?? rule?.source_unit ?? null;
+    const targetUnit = rule?.target_unit ?? field.unit;
+    if (rule?.source_unit && column.source_unit
+      && normalizeUnitCode(rule.source_unit) !== normalizeUnitCode(column.source_unit)) {
+      conflicts.push({
+        code: 'UNIT_CONFLICT',
+        message: `来源列单位 ${column.source_unit} 与已审批规则单位 ${rule.source_unit} 不一致`,
+      });
+    } else {
+      const unitConflict = this.checkUnitCompatibility(sourceUnit, targetUnit, field.standard_field_type);
+      if (unitConflict) conflicts.push(unitConflict);
+    }
+    const evidenceList: AutomaticMappingEvidence[] = [
+      evidence('RAW_TAG', `来源列以 ${method} 命中`, column.raw_tag),
+      evidence('FIELD_CODE', '候选字段编码', field.field_code),
+      evidence('FIELD_NAME', '候选字段名称', field.field_name),
+      evidence('PROCESS', '当前工艺与字段工艺', `${processCode} / ${field.process_code ?? 'shared'}`),
+      evidence(
+        'GRAPH_BINDING',
+        currentProcessNodes.length > 0 ? '已绑定当前工艺图谱' : '未绑定当前工艺图谱',
+        currentProcessNodes.length,
+      ),
+    ];
+    if (sourceUnit || targetUnit) {
+      evidenceList.push(evidence('UNIT', '来源单位与目标单位', `${sourceUnit ?? '未提供'} → ${targetUnit ?? '未登记'}`));
+    }
+    for (const value of column.sample_values) {
+      evidenceList.push(evidence('SAMPLE_VALUE', '来源样例值', value));
+    }
+    return {
+      field_code: field.field_code,
+      field_name: field.field_name,
+      field_unit: field.unit,
+      field_process_code: field.process_code,
+      method,
+      matched_value: matchedValue,
+      graph_nodes: graphNodes,
+      sample_values: [...column.sample_values],
+      recommended_reason: method === 'APPROVED_PROFILE_EXACT'
+        ? '已审批来源档案精确映射'
+        : method === 'APPROVED_TEMPLATE_EXACT'
+          ? '已审批受控模板精确映射'
+          : method === 'NORMALIZED_TAG'
+            ? '规范化位号与字段编码一致，仅作为候选'
+            : method === 'FIELD_NAME'
+              ? '来源名称与字段名称一致，仅作为候选'
+              : '来源名称与字段别名一致，仅作为候选',
+      conflicts,
+      evidence: evidenceList,
+    };
+  }
+
+  private readGraphNodes(): Map<string, GraphNodeRow[]> {
+    const rows = this.database.prepare(`SELECT nm.field_code, n.node_id, n.display_name, n.node_code, n.process_code
+      FROM cp_graph_node_metrics nm
+      JOIN cp_graph_nodes n ON n.node_id=nm.node_id
+      WHERE n.is_active=1
+      ORDER BY nm.field_code, n.process_code, n.node_id`).all() as Array<GraphNodeRow & { field_code: string }>;
+    const byField = new Map<string, GraphNodeRow[]>();
+    for (const row of rows) {
+      const { field_code: fieldCode, ...node } = row;
+      const nodes = byField.get(fieldCode) ?? [];
+      nodes.push(node);
+      byField.set(fieldCode, nodes);
+    }
+    return byField;
+  }
+
+  private checkUnitCompatibility(
+    sourceUnit: string | null,
+    targetUnit: string | null,
+    standardFieldType: string | null,
+  ): AutomaticMappingConflict | null {
+    if (!sourceUnit) {
+      return targetUnit || standardFieldType
+        ? { code: 'UNIT_CONFLICT', message: '来源列缺少单位，无法证明与目标字段兼容' }
+        : null;
+    }
+    if (!targetUnit) {
+      const sourceOnly = this.unitMetadata(sourceUnit);
+      const fieldOnlyDimensionKey = this.dimensionKeyForStandardType(standardFieldType);
+      if (sourceOnly.dimensionKey && fieldOnlyDimensionKey) {
+        return sourceOnly.dimensionKey === fieldOnlyDimensionKey
+          ? null
+          : {
+            code: 'DIMENSION_CONFLICT',
+            message: `来源单位 ${sourceUnit} 与字段量纲 ${standardFieldType ?? '未登记'} 不一致`,
+          };
+      }
+      return {
+        code: 'UNIT_CONFLICT',
+        message: `目标字段缺少单位，无法验证来源单位 ${sourceUnit}`,
+      };
+    }
+    const source = this.unitMetadata(sourceUnit);
+    const target = this.unitMetadata(targetUnit);
+    const fieldDimensionKey = this.dimensionKeyForStandardType(standardFieldType);
+    if (fieldDimensionKey && source.dimensionKey && fieldDimensionKey !== source.dimensionKey) {
+      return {
+        code: 'DIMENSION_CONFLICT',
+        message: `来源单位 ${sourceUnit} 与字段量纲 ${standardFieldType ?? '未登记'} 不一致`,
+      };
+    }
+    if (fieldDimensionKey && target.dimensionKey && fieldDimensionKey !== target.dimensionKey) {
+      return {
+        code: 'DIMENSION_CONFLICT',
+        message: `目标单位 ${targetUnit} 与字段量纲 ${standardFieldType ?? '未登记'} 不一致`,
+      };
+    }
+    if (source.normalized === target.normalized) return null;
+    if (source.dimensionKey && target.dimensionKey && source.dimensionKey !== target.dimensionKey) {
+      return {
+        code: 'DIMENSION_CONFLICT',
+        message: `来源单位 ${sourceUnit} 与目标单位 ${targetUnit} 量纲不一致`,
+      };
+    }
+    if (!source.registered || !target.registered || !source.dimension || !target.dimension) {
+      return {
+        code: 'UNIT_CONFLICT',
+        message: `无法证明来源单位 ${sourceUnit} 与目标单位 ${targetUnit} 可兼容`,
+      };
+    }
+    if (source.dimension !== target.dimension) {
+      return {
+        code: 'DIMENSION_CONFLICT',
+        message: `来源单位 ${sourceUnit} 与目标单位 ${targetUnit} 属于不同单位族`,
+      };
+    }
+    return null;
+  }
+
+  private unitMetadata(unit: string): UnitMetadata {
+    const normalized = normalizeUnitCode(unit);
+    const conversion = this.database.prepare(`SELECT dimension
+      FROM unit_conversions
+      WHERE lower(from_unit)=?
+      ORDER BY (pack_id='builtin') DESC LIMIT 1`).get(normalized) as { dimension: string } | undefined;
+    const registered = this.database.prepare(`SELECT dimension
+      FROM units
+      WHERE lower(unit_code)=?
+      ORDER BY (pack_id='builtin') DESC LIMIT 1`).get(normalized) as { dimension: string | null } | undefined;
+    const dimension = conversion?.dimension ?? registered?.dimension ?? null;
+    return {
+      normalized,
+      dimension,
+      dimensionKey: this.dimensionKeyForStandardType(dimension),
+      registered: Boolean(conversion || registered),
+    };
+  }
+
+  private dimensionKeyForStandardType(standardFieldType: string | null): string | null {
+    if (!standardFieldType) return null;
+    const row = this.database.prepare(`SELECT m_exp, l_exp, t_exp, theta_exp, dimensionless
+      FROM field_type_dimensions
+      WHERE standard_field_type=?
+      ORDER BY (pack_id='builtin') DESC LIMIT 1`).get(standardFieldType) as {
+        m_exp: number;
+        l_exp: number;
+        t_exp: number;
+        theta_exp: number;
+        dimensionless: number;
+      } | undefined;
+    if (!row) return null;
+    return row.dimensionless === 1
+      ? 'dimensionless'
+      : `${row.m_exp}:${row.l_exp}:${row.t_exp}:${row.theta_exp}:${standardFieldType === 'temperature_delta' ? 'delta' : 'absolute'}`;
+  }
+
+  private blockedDecision(
+    column: AutomaticMappingPreview['columns'][number],
+    candidates: AutomaticMappingCandidate[],
+    code: AutomaticMappingReasonCode,
+    evidenceList: AutomaticMappingEvidence[],
+    method: AutomaticMappingMethod = 'NONE',
+  ): AutomaticMappingDecision {
+    return {
+      raw_tag: column.raw_tag,
+      source_unit: column.source_unit ?? null,
+      method,
+      reason: { code, message: reasonMessage(code) },
+      evidence: evidenceList,
+      candidates,
+      disposition: 'BLOCKED',
+      applied_mapping: null,
+    };
+  }
+
+  private uniqueCandidates(candidates: AutomaticMappingCandidate[]): AutomaticMappingCandidate[] {
+    const byField = new Map<string, AutomaticMappingCandidate>();
+    for (const candidate of candidates) byField.set(candidate.field_code, candidate);
+    return [...byField.values()].sort((a, b) => a.field_code.localeCompare(b.field_code));
+  }
+}

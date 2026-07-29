@@ -11,6 +11,10 @@ import { getDatabase } from '../database';
 import { industrialQuantityService } from '../../services/industrial-quantity-service';
 import { z } from 'zod';
 import { parseIpcInput } from '../ipc-policy';
+import {
+  dxfImportCommitService,
+  DxfImportCommitError,
+} from '../../services/dxf-import-commit-service';
 
 export function registerGraphHandlers(ctx: IpcContext): void {
 
@@ -491,8 +495,16 @@ export function registerGraphHandlers(ctx: IpcContext): void {
         return ipcErr('DXF_TOO_LARGE', `DXF 文件过大（${sizeMB.toFixed(1)}MB，上限 ${MAX_DXF_MB}MB）。超大图纸会阻塞界面，请拆分或精简后再导入。`);
       }
       const { parseDxf } = require('../../services/dxf-parser') as typeof import('../../services/dxf-parser');
+      const crypto = require('crypto') as typeof import('crypto');
+      const fileBytesBefore = fs.readFileSync(filePath);
+      const expectedFileSha256 = crypto.createHash('sha256').update(fileBytesBefore).digest('hex');
       const result = parseDxf(filePath);
-      return ipcOk(result);
+      const fileBytesAfter = fs.readFileSync(filePath);
+      const actualFileSha256 = crypto.createHash('sha256').update(fileBytesAfter).digest('hex');
+      if (actualFileSha256 !== expectedFileSha256) {
+        return ipcErr('DXF_FILE_CHANGED', 'DXF 文件在解析期间发生变化，请重新选择文件');
+      }
+      return ipcOk({ ...result, expected_file_sha256: expectedFileSha256 });
     } catch (e) {
       return ipcErr('DXF_PARSE_FAILED', (e as Error).message);
     }
@@ -505,62 +517,22 @@ export function registerGraphHandlers(ctx: IpcContext): void {
    * 前端在人工确认画布上微调后调用，传入最终确定的节点和边参数列表。
    * 节点先批量插入（取得真实 node_id），再按 temp_id → node_id 映射插入边。
    */
-  ipcMain.handle('blueprint:commitDxfImport', async (_event, payload: {
-    nodes: Array<{
-      display_name: string; node_type?: string;
-      x: number; y: number; z?: number;
-      node_code?: string; parent_area_code?: string;
-    }>;
-    edges: Array<{
-      from_temp_id: string; to_temp_id: string;
-      edge_type?: string; from_node?: string; to_node?: string;
-    }>;
-    /** temp_id → 最终 display_name 映射（前端微调后的名称） */
-    tempIdToNodeId?: Record<string, string>;
-  }) => {
-    if (!payload || !Array.isArray(payload.nodes)) {
-      return ipcErr('INVALID_PARAM', 'payload.nodes 不能为空');
-    }
+  ipcMain.handle('blueprint:commitDxfImport', async (
+    _event,
+    payload: unknown,
+    capabilityToken?: string,
+  ) => {
     try {
-      // 单事务原子提交：节点 + 边在同一 SQLite 事务中写入，任一失败整体回滚
-      const nodeParams = payload.nodes.map(n => ({
-        displayName:     n.display_name,
-        nodeType:        (n.node_type as 'unit' | 'reactor' | 'tank' | 'heat-exchanger' | 'pump' | 'valve' | 'sensor') ?? 'unit',
-        x:               n.x,
-        y:               n.y,
-        z:               n.z ?? 0,
-        nodeCode:        n.node_code ?? null,
-        parentAreaCode:  n.parent_area_code ?? null,
-        linkedFieldCode: null,
-      }));
-      const edgeParams = (payload.edges || [])
-        .filter(e => e.from_node && e.to_node)
-        .map(e => ({
-          fromNode: e.from_node!,
-          toNode:   e.to_node!,
-          edgeType: (e.edge_type as 'material' | 'energy' | 'signal') ?? 'material',
-        }));
-
-      const { nodes: insertedNodes, edges: insertedEdges } =
-        graphRepository.batchCommitDxf(nodeParams, edgeParams);
-
-      auditRepository.writeAuditLog({
-        action_code: 'DXF_IMPORT_COMMITTED',
-        action_target_type: 'graph_node',
-        action_target_id: 0,
-        operator_name: '系统',
-        detail_json: JSON.stringify({
-          node_count: insertedNodes.length,
-          edge_count: insertedEdges.length,
-        }),
-      });
-
-      return ipcOk({
-        inserted_nodes: insertedNodes.length,
-        inserted_edges: insertedEdges.length,
-        node_ids:       insertedNodes.map(n => n.node_id),
-      });
+      ctx.requireAdmin();
+      const { licenseService } = require('../../services/license-service') as typeof import('../../services/license-service');
+      licenseService.requireFeature('dxf.import');
+      const authErr = requireGraphEdit(capabilityToken);
+      if (authErr) return authErr;
+      return ipcOk(dxfImportCommitService.commit(payload, ctx.actor()));
     } catch (e) {
+      if (e instanceof DxfImportCommitError) {
+        return ipcErr(e.errorCode, e.message);
+      }
       return ipcErr('DB_ERROR', (e as Error).message);
     }
   });

@@ -214,7 +214,6 @@ async function renderProcessGraph() {
                 : '') +
             '</div>' +
           '</div>' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.importDxf') + ' title="' + t('从 DXF/P&ID 图纸自动提取拓扑候选（需人工校对）') + '">' + t('导入 DXF') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleDictDrawer') + ' title="' + t('管理区域/工段/原料/产品/字段字典') + '">' + t('字典管理') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openDeviceEventPanel') + ' title="' + t('装置级工况事件记录（与任务无关的设备事件）') + '">' + t('事件记录') + '</button>' +
           // Q10：介质流向动画开关（就地实时切换，持久化 graph_flow_animation；状态由 _pgUpdateFlowAnimBtn 回显）
@@ -229,6 +228,7 @@ async function renderProcessGraph() {
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openCodeRuleEditor') + ' title="' + t('配置位号自动生成规则') + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('settings',{size:12}) + ' ' + t('编号规则') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleDictDrawer') + ' title="' + t('管理区域/工段/原料/产品/字段字典') + '">' + t('字典管理') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openDeviceEventPanel') + ' title="' + t('装置级工况事件记录') + '">' + t('事件记录') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.importDxf') + ' title="' + t('从 DXF/P&ID 图纸自动提取拓扑候选（需人工校对）') + '">' + t('导入 DXF') + '</button>' +
           '<button class="btn btn-danger btn-sm"  ' + gwAction('pg.saveChanges') + ' id="pgSaveBtn" style="display:none">' + t('保存变更') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.exitEditMode') + ' title="' + t('退出编辑模式') + '">' + t('✕ 退出编辑') + '</button>' +
         '</div>' +
@@ -2412,7 +2412,40 @@ async function _pgRetireOldTablesConfirmed() {
  * 主入口：用户点击「📐 导入 DXF」按钮后调用。
  * 流程：pickDxfFile → parseDxf → 渲染候选节点/边到画布 → 显示确认提示条
  */
+async function _pgEnsureDxfEditAccess() {
+  if (!_pgEditMode) {
+    showToast(t('DXF 导入仅可在编辑模式中使用'), 'error');
+    return null;
+  }
+  if (typeof currentUserInfo === 'undefined' || !currentUserInfo || currentUserInfo.role !== 'admin') {
+    showToast(t('需要管理员权限'), 'error');
+    return null;
+  }
+  if (typeof window.featureVisible === 'function' && !window.featureVisible('dxf.import')) {
+    showToast(t('当前许可证未授权 DXF 导入'), 'error');
+    return null;
+  }
+  var token = await _pgRequestEditToken();
+  if (!token) {
+    showToast(t('DXF 导入需要图谱编辑权限'), 'error');
+    return null;
+  }
+  return token;
+}
+
 window.pgImportDxf = async function () {
+  // DXF 候选会覆盖当前画布，因此入口必须与图谱编辑会话共享同一组前置门。
+  if (!await _pgEnsureDxfEditAccess()) return;
+
+  // 当前编辑变更必须先落库；取消确认则原地保留当前画布，绝不清空。
+  if (Object.keys(_pgPendingChanges).length > 0) {
+    showConfirmModal(t('检测到未保存的图谱变更。请先保存，保存成功后继续导入 DXF；或取消导入。'), async function () {
+      await window.pgSaveChanges();
+      if (Object.keys(_pgPendingChanges).length === 0) window.pgImportDxf();
+    }, false);
+    return;
+  }
+
   // 1. 文件选择
   var pickResult;
   try {
@@ -2448,14 +2481,14 @@ window.pgImportDxf = async function () {
   }
 
   // 3. 将候选节点/边渲染到 AntV X6 画布（预览模式，不写库）
-  _pgRenderDxfCandidates(nodes, edges, filePath);
+  _pgRenderDxfCandidates(nodes, edges, filePath, dxfData.expected_file_sha256);
 };
 
 /**
  * 将 DXF 候选节点/边渲染到 AntV X6 画布（覆盖当前图谱视图）。
  * 同时在画布顶部添加黄色提示条（含「确认入库」和「取消」按钮）。
  */
-function _pgRenderDxfCandidates(nodes, edges, filePath) {
+function _pgRenderDxfCandidates(nodes, edges, filePath, expectedFileSha256) {
   if (!_pgGraph) return;
 
   // 清空当前画布
@@ -2466,6 +2499,7 @@ function _pgRenderDxfCandidates(nodes, edges, filePath) {
   _pgDxfCandidateNodes = nodes;
   _pgDxfCandidateEdges = edges;
   _pgDxfFilePath = filePath;
+  _pgDxfFileSha256 = expectedFileSha256 || '';
 
   // 添加候选节点（黄色虚线样式，与正式节点区分）
   nodes.forEach(function (n) {
@@ -2526,6 +2560,7 @@ function _pgRenderDxfCandidates(nodes, edges, filePath) {
 var _pgDxfCandidateNodes = [];
 var _pgDxfCandidateEdges = [];
 var _pgDxfFilePath = '';
+var _pgDxfFileSha256 = '';
 
 /**
  * 在画布容器内顶部显示黄色确认提示条。
@@ -2566,6 +2601,7 @@ window.pgDxfCancelImport = async function () {
   _pgDxfCandidateNodes = [];
   _pgDxfCandidateEdges = [];
   _pgDxfFilePath = '';
+  _pgDxfFileSha256 = '';
   var banner = document.getElementById('pgDxfBanner');
   if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
   // 重新加载真实图谱
@@ -2582,6 +2618,9 @@ window.pgDxfConfirmImport = async function () {
     showToast(t('没有待确认的 DXF 候选数据'), 'error');
     return;
   }
+  // 确认动作必须重新核对编辑模式、角色、许可证和 graph.edit 会话令牌。
+  var dxfEditToken = await _pgEnsureDxfEditAccess();
+  if (!dxfEditToken) return;
 
   // 从 X6 画布读取最新节点位置（用户可能已拖动）
   var nodePayload = [];
@@ -2589,6 +2628,7 @@ window.pgDxfConfirmImport = async function () {
     var cell = _pgGraph.getCellById(n.temp_id);
     var pos = cell ? cell.getPosition() : { x: n.x, y: n.y };
     nodePayload.push({
+      temp_id:        n.temp_id,
       display_name:    n.display_name,
       node_type:       n.node_type,
       x:               Math.round(pos.x),
@@ -2599,49 +2639,26 @@ window.pgDxfConfirmImport = async function () {
     });
   });
 
-  // 边：前端已通过 temp_id 引用（commitDxfImport 后端按 index 序对应）
-  // 由于批量插入后 temp_id 不可用，改为传原始边参数（前端无法提供 node_id）
-  // 实际方案：后端 blueprint:commitDxfImport 按 nodePayload 顺序返回 node_ids，
-  // 前端按 temp_id 位置索引重建 from_node/to_node
-  var tempIdToIndex = {};
-  _pgDxfCandidateNodes.forEach(function (n, idx) { tempIdToIndex[n.temp_id] = idx; });
+  var edgePayload = _pgDxfCandidateEdges.map(function (e) {
+    return {
+      from_temp_id: e.from_node_temp_id,
+      to_temp_id:   e.to_node_temp_id,
+      edge_type:    e.edge_type,
+    };
+  });
 
   var btn = document.getElementById('pgDxfConfirmBtn');
   if (btn) { btn.disabled = true; btn.textContent = t('写入中…'); }
 
   try {
-    // 第一步：插入节点，获取真实 node_id 列表
     var commitResult = await window.api.blueprint.commitDxfImport({
+      expected_file_sha256: _pgDxfFileSha256,
       nodes: nodePayload,
-      edges: [], // 先不插入边，等获取到 node_id 后再插入
-      tempIdToNodeId: {},
-    });
+      edges: edgePayload,
+    }, dxfEditToken);
 
     if (!commitResult || !commitResult.ok) {
       throw new Error(gwApiErr(commitResult, t('批量插入失败')));
-    }
-
-    var nodeIds = commitResult.data.node_ids || [];
-
-    // 第二步：插入边（用真实 node_id 替换 temp_id）
-    if (_pgDxfCandidateEdges.length > 0 && nodeIds.length > 0) {
-      var edgePayload = _pgDxfCandidateEdges.map(function (e) {
-        var fromIdx = tempIdToIndex[e.from_node_temp_id];
-        var toIdx   = tempIdToIndex[e.to_node_temp_id];
-        return {
-          from_temp_id: e.from_node_temp_id,
-          to_temp_id:   e.to_node_temp_id,
-          edge_type:    e.edge_type,
-          from_node:    nodeIds[fromIdx] || null,
-          to_node:      nodeIds[toIdx]   || null,
-        };
-      }).filter(function (e) { return e.from_node && e.to_node; });
-
-      await window.api.blueprint.commitDxfImport({
-        nodes: [],
-        edges: edgePayload,
-        tempIdToNodeId: {},
-      });
     }
 
     // 移除提示条，刷新真实图谱
@@ -2650,10 +2667,12 @@ window.pgDxfConfirmImport = async function () {
     _pgDxfCandidateNodes = [];
     _pgDxfCandidateEdges = [];
     _pgDxfFilePath = '';
+    _pgDxfFileSha256 = '';
 
     await _pgLoadAndRender();
     showToast(
-      t('DXF 导入成功：') + commitResult.data.inserted_nodes + t(' 个节点已写入图谱'),
+      t('DXF 导入成功：') + commitResult.data.inserted_nodes + t(' 个节点、') +
+        commitResult.data.inserted_edges + t(' 条连接已写入图谱'),
       'success'
     );
   } catch (e) {

@@ -230,7 +230,7 @@ contextBridge.exposeInMainWorld('api', {
   blueprint: {
     pickDxfFile:     ()                                   => ipcRenderer.invoke('blueprint:pickDxfFile'),
     parseDxf:        (filePath: string)                   => ipcRenderer.invoke('blueprint:parseDxf', filePath),
-    commitDxfImport: (payload: unknown)                   => ipcRenderer.invoke('blueprint:commitDxfImport', payload),
+    commitDxfImport: (payload: unknown, capabilityToken?: string) => ipcRenderer.invoke('blueprint:commitDxfImport', payload, capabilityToken),
   },
   // ── P0-B1：历史数据离线文件导入网关 ─────────────────────────────────────
   historian: {
@@ -375,6 +375,9 @@ contextBridge.exposeInMainWorld('api', {
   handoverTemplate: {
     exportAll: () => ipcRenderer.invoke('handoverTemplate:exportAll'),
     recognize: (filePath: string) => ipcRenderer.invoke('handoverTemplate:recognize', filePath),
+    previewFacts: (input: unknown) => ipcRenderer.invoke('handoverTemplate:previewFacts', input),
+    commitFacts: (input: unknown, capabilityToken: string) =>
+      ipcRenderer.invoke('handoverTemplate:commitFacts', input, capabilityToken),
   },
   sourceProfile: {
     list: (filter?: unknown) => ipcRenderer.invoke('sourceProfile:list', filter),

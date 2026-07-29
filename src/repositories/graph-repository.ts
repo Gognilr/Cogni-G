@@ -362,6 +362,30 @@ export interface AddEdgeParams {
   linkedFlowFieldCode?: string | null;
 }
 
+/** V6.1 X2：DXF 候选节点。tempId 仅用于本次提交内解析，不写入数据库。 */
+export interface DxfCommitNodeParams extends AddNodeParams {
+  tempId: string;
+}
+
+/** V6.1 X2：DXF 候选边。端点只能引用同一 payload 中的节点 tempId。 */
+export interface DxfCommitEdgeParams extends Omit<AddEdgeParams, 'fromNode' | 'toNode'> {
+  fromTempId: string;
+  toTempId: string;
+}
+
+export interface DxfBatchCommitResult {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  tempIdToNodeId: Record<string, string>;
+  auditId?: number;
+}
+
+/**
+ * 在 DXF 业务写入尚未提交时执行的同步回调。
+ * 回调抛错会让节点、边和回调中的同库写入全部回滚。
+ */
+export type DxfTransactionalAuditWriter = (result: DxfBatchCommitResult) => number | void;
+
 export interface UpdateEdgeParams {
   edgeType?: EdgeType;
   /** Phase 8-T1：管线介质名称 */
@@ -750,31 +774,81 @@ export class GraphRepository {
 
   /**
    * DXF 单事务原子提交：节点和边在同一 SQLite 事务中写入，任一失败整体回滚，
-   * 防止节点已提交而边写入失败导致孤立节点的问题。
+   * 防止节点已提交而边写入失败导致孤立节点的问题。V6.1 X2 的候选边只接收
+   * tempId 引用并在事务内解析；writeAudit 同步回调也属于同一提交语义。
    *
-   * @param nodeParams 节点参数数组
-   * @param edgeParams 边参数数组（from_node/to_node 为已解析的真实 node_id）
+   * @param nodeParams 节点参数数组；X2 调用携带唯一 tempId
+   * @param edgeParams X2 候选边携带 fromTempId/toTempId；旧调用的真实 ID 形式暂兼容
+   * @param writeAudit 事务内审计回调，抛错即整体回滚
    */
   batchCommitDxf(
-    nodeParams: AddNodeParams[],
-    edgeParams: AddEdgeParams[]
-  ): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    nodeParams: Array<AddNodeParams | DxfCommitNodeParams>,
+    edgeParams: Array<AddEdgeParams | DxfCommitEdgeParams>,
+    writeAudit?: DxfTransactionalAuditWriter,
+  ): DxfBatchCommitResult {
     const db = getDatabase();
-    const insertedNodes: GraphNode[] = [];
-    const insertedEdges: GraphEdge[] = [];
-    db.transaction(() => {
+    return db.transaction((): DxfBatchCommitResult => {
+      const insertedNodes: GraphNode[] = [];
+      const insertedEdges: GraphEdge[] = [];
+      const tempIdToNodeId: Record<string, string> = Object.create(null) as Record<string, string>;
+
+      // 映射先做唯一性校验，避免重复 tempId 在插入一半后才被覆盖。
+      const seenTempIds = new Set<string>();
       for (const p of nodeParams) {
-        insertedNodes.push(this.addNode(p));
+        if (!('tempId' in p)) continue; // 旧调用兼容；X2 服务始终提供 tempId
+        if (seenTempIds.has(p.tempId)) {
+          throw new Error(`DXF 节点临时 ID 重复：${p.tempId}`);
+        }
+        seenTempIds.add(p.tempId);
       }
-      for (const p of edgeParams) {
-        const fromExists = this.getNode(p.fromNode);
-        const toExists   = this.getNode(p.toNode);
-        if (fromExists && toExists) {
-          insertedEdges.push(this.addEdge(p));
+
+      for (const p of nodeParams) {
+        const node = this.addNode(p);
+        insertedNodes.push(node);
+        if ('tempId' in p) {
+          tempIdToNodeId[p.tempId] = node.node_id;
         }
       }
+
+      for (const p of edgeParams) {
+        let resolved: AddEdgeParams;
+        if ('fromTempId' in p) {
+          const fromNode = tempIdToNodeId[p.fromTempId];
+          const toNode = tempIdToNodeId[p.toTempId];
+          if (!fromNode || !toNode) {
+            throw new Error(
+              `DXF 边端点无法解析：${p.fromTempId} -> ${p.toTempId}`,
+            );
+          }
+          const {
+            fromTempId: _fromTempId,
+            toTempId: _toTempId,
+            ...edgeFields
+          } = p;
+          resolved = { ...edgeFields, fromNode, toNode };
+        } else {
+          resolved = p;
+        }
+
+        const fromExists = this.getNode(resolved.fromNode);
+        const toExists = this.getNode(resolved.toNode);
+        if (!fromExists || fromExists.is_active !== 1 || !toExists || toExists.is_active !== 1) {
+          throw new Error(
+            `DXF 边端点不存在或未启用：${resolved.fromNode} -> ${resolved.toNode}`,
+          );
+        }
+        insertedEdges.push(this.addEdge(resolved));
+      }
+
+      const result: DxfBatchCommitResult = {
+        nodes: insertedNodes,
+        edges: insertedEdges,
+        tempIdToNodeId,
+      };
+      const auditId = writeAudit?.(result);
+      if (typeof auditId === 'number') result.auditId = auditId;
+      return result;
     })();
-    return { nodes: insertedNodes, edges: insertedEdges };
   }
 
   // ── 统计信息 ────────────────────────────────────────────────────────────────

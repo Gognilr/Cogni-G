@@ -51,6 +51,11 @@ import {
   recordAggregateFileLineage,
   writeImportReceipt,
 } from './import-receipt-service';
+import {
+  AutomaticMappingDecisionService,
+  AutomaticMappingError,
+} from './automatic-mapping-decision-service';
+import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
 export { normalizeTimestamp, parseCsvLine };
@@ -58,6 +63,33 @@ export { normalizeTimestamp, parseCsvLine };
 // ── 类型 ─────────────────────────────────────────────────────────────────────
 
 export type HistorianLayout = 'wide' | 'long';
+export type HistorianAutomaticMappingLayout = HistorianLayout | 'table';
+
+/**
+ * 自动映射只接受用于收窄已审批来源档案的上下文。
+ * 文件指纹、表头、待映射列、样例值和 profile 身份均不属于调用方输入。
+ */
+export interface HistorianAutomaticMappingPreviewOptions {
+  processCode: string;
+  layout?: HistorianAutomaticMappingLayout;
+  sourceSystemCode?: string;
+  plantCode?: string | null;
+  unitCode?: string | null;
+}
+
+export interface HistorianPreviewOptions {
+  adapterKind?: FileAdapterKind;
+  sheet?: string | number;
+  automaticMapping?: HistorianAutomaticMappingPreviewOptions;
+}
+
+export interface HistorianAutomaticMappingPreviewResult {
+  status: 'READY' | 'BLOCKED';
+  layout: HistorianAutomaticMappingLayout;
+  plan: AutomaticMappingPlan | null;
+  blockReason: string | null;
+  errorCode: string | null;
+}
 
 export interface PreviewResult {
   rows: (string | number | null)[][];     // 前 50 行原始数据（含表头）
@@ -70,6 +102,8 @@ export interface PreviewResult {
   headerRowIndex?: number;                // 表头行下标（Excel 交接模板有前置说明行）
   sheetName?: string | null;              // Excel 实际读取的 sheet
   fileSha256?: string;                    // 文件指纹（预览即可见，与导入回执同源）
+  /** V6.1 B7：仅在调用方提供受控 process/source 选择上下文时返回。 */
+  automaticMapping?: HistorianAutomaticMappingPreviewResult;
 }
 
 export interface ImportOptions {
@@ -360,22 +394,25 @@ function linregStats(points: { tMs: number; v: number }[]): FieldWindowStats {
 // ── 服务 ─────────────────────────────────────────────────────────────────────
 
 export class HistorianImportService {
+  constructor(
+    private readonly databaseProvider: () => ReturnType<typeof getDatabase> = getDatabase,
+  ) {}
 
   // ════ 文件解析（V6.0 G1：一律走文件适配器五签名，本服务不再自建解析路径）════
 
   /** 解析本地文件 → ParsedFile（CSV/Excel/JSON 由扩展名或显式 adapterKind 路由）。 */
-  private async parse(filePath: string, maxRows: number, opts?: { adapterKind?: FileAdapterKind; sheet?: string | number }): Promise<{ adapter: ReturnType<typeof resolveAdapter>; parsed: ParsedFile }> {
+  private async parse(filePath: string, maxRows: number, opts?: HistorianPreviewOptions): Promise<{ adapter: ReturnType<typeof resolveAdapter>; parsed: ParsedFile }> {
     const adapter = resolveAdapter(filePath, opts?.adapterKind);
     const parsed = await adapter.parseLocalFile(filePath, { maxRows, sheet: opts?.sheet });
     return { adapter, parsed };
   }
 
   /** 导入向导第一步：预览前 50 行 + 布局推断（含文件指纹，便于导入前判重）。 */
-  async previewFile(filePath: string, opts?: { adapterKind?: FileAdapterKind; sheet?: string | number }): Promise<PreviewResult> {
+  async previewFile(filePath: string, opts?: HistorianPreviewOptions): Promise<PreviewResult> {
     const { adapter, parsed } = await this.parse(filePath, 50, opts);
     if (parsed.rows.length === 0) throw new Error('文件为空或无法解析出任何行');
     const validation = adapter.validateSchema(parsed);
-    return {
+    const result: PreviewResult = {
       rows: parsed.rows,
       columnCount: parsed.header.length || parsed.rows[0].length,
       inferredLayout: validation.layout,
@@ -386,6 +423,119 @@ export class HistorianImportService {
       sheetName: parsed.sheetName,
       fileSha256: parsed.sha256,
     };
+    if (opts?.automaticMapping) {
+      result.automaticMapping = this.buildAutomaticMappingPreview(
+        adapter,
+        parsed,
+        validation.layout,
+        opts.automaticMapping,
+      );
+    }
+    return result;
+  }
+
+  /**
+   * B7 运行时安全边界：AutomaticMappingDecisionService 的所有文件证据均从同一个
+   * ParsedFile 派生。调用方只能提供工艺/来源选择上下文，不能注入 fingerprint、
+   * headers、columns、sample values 或 profile id。
+   */
+  private buildAutomaticMappingPreview(
+    adapter: ReturnType<typeof resolveAdapter>,
+    parsed: ParsedFile,
+    inferredLayout: HistorianLayout,
+    context: HistorianAutomaticMappingPreviewOptions,
+  ): HistorianAutomaticMappingPreviewResult {
+    const layout = context.layout ?? inferredLayout;
+    const block = (reason: string, errorCode = 'AUTOMAP_PREVIEW_UNSAFE'): HistorianAutomaticMappingPreviewResult => ({
+      status: 'BLOCKED',
+      layout,
+      plan: null,
+      blockReason: `无法安全生成自动映射计划：${reason}`,
+      errorCode,
+    });
+
+    const processCode = typeof context.processCode === 'string' ? context.processCode.trim() : '';
+    if (!processCode) return block('请选择本次文件所属工艺');
+    if (parsed.header.length === 0) return block('服务端解析未得到表头');
+    const emptyHeaderIndex = parsed.header.findIndex(header => !String(header).trim());
+    if (emptyHeaderIndex >= 0) {
+      return block(`第 ${emptyHeaderIndex + 1} 列表头为空，请先修正源文件`);
+    }
+    if (parsed.dataRowCount < 1) return block('文件不含可用于取样的数据行');
+
+    if (layout === 'long') {
+      const validation = adapter.validateSchema(parsed, { layout: 'long' });
+      if (!validation.ok) return block(validation.errors.join('；'));
+      return block(
+        '长表位号来自数据行而不是表头；当前决策引擎要求待映射列属于完整表头，不能把行内位号伪装成表头。请先使用受控长表解析器形成列证据',
+        'AUTOMAP_LONG_LAYOUT_UNSUPPORTED',
+      );
+    }
+
+    let columnIndexes: Array<{ col: number; rawTag: string }>;
+    if (layout === 'wide') {
+      const validation = adapter.validateSchema(parsed, { layout: 'wide' });
+      if (!validation.ok) return block(validation.errors.join('；'));
+      columnIndexes = validation.tagColumns.map(column => ({
+        col: column.col,
+        rawTag: column.tag,
+      }));
+      if (columnIndexes.length === 0) return block('宽表未解析出任何位号列');
+    } else if (layout === 'table') {
+      columnIndexes = parsed.header.map((rawTag, col) => ({ col, rawTag }));
+    } else {
+      return block('布局必须是 wide、long 或 table');
+    }
+
+    const columns = columnIndexes.map(column => {
+      const sampleValues: Array<string | number | null> = [];
+      for (let rowIndex = parsed.headerRowIndex + 1;
+        rowIndex < parsed.rows.length && sampleValues.length < 8;
+        rowIndex++) {
+        const value = parsed.rows[rowIndex]?.[column.col];
+        if (value === undefined || value === null) continue;
+        if (typeof value === 'string' && value.trim() === '') continue;
+        sampleValues.push(value);
+      }
+      return {
+        raw_tag: column.rawTag,
+        source_unit: null,
+        sample_values: sampleValues,
+      };
+    });
+
+    try {
+      // 此处故意不注入旧 historian_mapping_templates resolver：
+      // enabled 旧模板没有 approved/profile/version/强指纹治理证据，不能冒充受控模板。
+      const service = new AutomaticMappingDecisionService(this.databaseProvider());
+      const plan = service.buildPlan({
+        file_name: parsed.fileName,
+        process_code: processCode,
+        adapter_kind: parsed.kind,
+        layout,
+        sheet_name: parsed.sheetName,
+        header_row: parsed.headerRowIndex + 1,
+        ...(typeof context.sourceSystemCode === 'string' && context.sourceSystemCode.trim()
+          ? { source_system_code: context.sourceSystemCode.trim() }
+          : {}),
+        ...(context.plantCode !== undefined ? { plant_code: context.plantCode } : {}),
+        ...(context.unitCode !== undefined ? { unit_code: context.unitCode } : {}),
+        headers: [...parsed.header],
+        columns,
+      });
+      return {
+        status: 'READY',
+        layout,
+        plan,
+        blockReason: null,
+        errorCode: null,
+      };
+    } catch (error) {
+      if (error instanceof AutomaticMappingError) {
+        return block(error.message, error.errorCode);
+      }
+      return block((error as Error).message || '自动映射服务不可用', 'AUTOMAP_PREVIEW_FAILED');
+    }
   }
 
   // ════ V5-8：导入映射模板记忆 ═════════════════════════════════════════════

@@ -1,6 +1,10 @@
 import crypto from 'crypto';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import type {
+  MappingRevisionGovernanceInput,
+  SourceMappingRevisionGovernanceSink,
+} from '../shared/types/mapping-revision';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/;
@@ -128,6 +132,11 @@ export const PublishSourceMappingRevisionSchema = z.object({
   process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
   expected_mapping_revision: z.number().int().nonnegative(),
   mappings: z.array(SourceMappingEntrySchema).min(1).max(MAX_MAPPINGS_PER_REVISION),
+  governance: z.object({
+    change_summary: z.string().trim().min(1).max(1_000),
+    approval_reason: z.string().trim().min(1).max(2_000),
+    expected_impact_scope_sha256: z.string().trim().regex(SHA256).toLowerCase(),
+  }).strict().optional(),
 }).strict();
 
 export const ResolveExactMappingsSchema = z.object({
@@ -361,6 +370,7 @@ export class SourceProfileService {
   constructor(
     private readonly database: Database.Database,
     private readonly auditSink: SourceProfileAuditSink,
+    private readonly mappingRevisionGovernanceSink?: SourceMappingRevisionGovernanceSink,
   ) {
     if (!database) throw new SourceProfileError('SOURCE_SCHEMA_NOT_READY', '未提供数据库连接');
     if (!auditSink || typeof auditSink.write !== 'function') {
@@ -713,6 +723,18 @@ export class SourceProfileService {
     this.assertSchema();
     const input = parseInput(PublishSourceMappingRevisionSchema, raw);
     const actor = this.actor(rawActor);
+    if (this.mappingRevisionGovernanceSink && !input.governance) {
+      throw new SourceProfileError(
+        'SOURCE_MAPPING_GOVERNANCE_REQUIRED',
+        '映射 revision 发布必须携带审批理由和最新影响范围 hash',
+      );
+    }
+    if (!this.mappingRevisionGovernanceSink && input.governance) {
+      throw new SourceProfileError(
+        'SOURCE_MAPPING_GOVERNANCE_NOT_READY',
+        '映射治理存储未接线，拒绝接受无法持久化的审批事实',
+      );
+    }
     const requestHash = sha256({ operation: 'PUBLISH_MAPPING', input });
     const replay = this.replayOperation<PublishedMappingRevision>(
       input.idempotency_key, 'PUBLISH_MAPPING', requestHash, actor,
@@ -720,6 +742,8 @@ export class SourceProfileService {
     if (replay) return { ...replay, idempotent: true };
     const normalized = input.mappings.map(mapping => ({
       ...mapping,
+      scale_factor: mapping.scale_factor ?? 1,
+      offset_value: mapping.offset_value ?? 0,
       raw_tag_normalized: normalizeRawTag(mapping.raw_tag),
       source_unit: mapping.source_unit ?? null,
       target_unit: mapping.target_unit ?? null,
@@ -862,6 +886,20 @@ export class SourceProfileService {
           mapping.scale_factor, mapping.offset_value, mapping.source_unit, mapping.target_unit,
           mapping.legacy_mapping_id, now,
         );
+      }
+      if (this.mappingRevisionGovernanceSink) {
+        this.mappingRevisionGovernanceSink.write({
+          profile_id: input.profile_id,
+          profile_version: input.profile_version,
+          process_code: input.process_code,
+          base_mapping_revision: input.expected_mapping_revision,
+          mapping_revision: nextRevision,
+          mapping_snapshot_sha256: snapshotHash,
+          mappings: snapshotMappings,
+          governance: input.governance as MappingRevisionGovernanceInput,
+          actor,
+          created_at: now,
+        });
       }
       const updated = this.database.prepare(`UPDATE source_profiles
         SET current_mapping_revision=?, revision=revision+1, updated_at=?
