@@ -6735,6 +6735,8 @@ window.__I18N_EN = {
   "损失估算加载失败：": "Failed to load loss estimate: ",
   "损失估算暂不可用": "Loss estimate is temporarily unavailable",
   "数据不足": "Insufficient Data",
+  "缺必需稳态键：{keys}": "Missing required steady-state keys: {keys}",
+  "数据不足，未生成候选窗": "Insufficient data; no candidate window generated",
   "无估算结果": "No estimate result",
   "暂无任务可估算": "No task available for estimation",
   "暂无可用于估算的任务": "No task available for estimation",

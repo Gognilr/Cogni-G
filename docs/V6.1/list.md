@@ -6,7 +6,7 @@
 > **本文件是 V6.1 唯一任务状态源**：实施任务开工时必须先将对应项由 ⬜ 改为 🔄，写明实际执行模型；只有代码、测试、文档和指定门禁全部通过后才能改为 ✅。  
 > 实现规格：[PLAN-导入流水线与生产批次闭环.md](PLAN-导入流水线与生产批次闭环.md)。  
 > 跨账号协调接手：[接手提示词-跨账号协调实施.md](接手提示词-跨账号协调实施.md)。
-> 当前源码基线：迁移 head 与主回归计数只认 [docs/CURRENT_BASELINE.md](../CURRENT_BASELINE.md)（2026-07-30 为 v63）。实施前必须重新核对实时 head、测试基线和工作区状态。
+> 当前源码基线：迁移 head 与主回归计数只认 [docs/CURRENT_BASELINE.md](../CURRENT_BASELINE.md)（2026-07-31 实时核对为 v66）。实施前必须重新核对实时 head、测试基线和工作区状态。
 
 ---
 
@@ -184,7 +184,7 @@
 | M4 | ✅ GPT-5.6 Sol（协调者实现并与 M3 聚合器交叉复核，2026-07-30） | **衍生统计口径修正**：训练哨兵改用真实来源与批次异常；SOP、TrustScore、DAG、匿名性风险按各自证据事件计数并增加独立批次去重，不得统一替换为原始点数。 | GPT-5.6 Sol，高推理 | M1、M2 | TC61-METRIC-001～008 |
 | M5 | ✅ GPT-5.6 Sol（子代理并行实现；Claude Opus 5 协调者修正连坐失效、补专项并完成全门禁，2026-07-30） | **样本血缘与失效传播**：建立上游回执/批次/窗口/标签到 ML 池、训练运行、模型资格和派生产物的可追踪消费关系；删除、撤销、降级时阻断或作废并可重建。 | GPT-5.6 Sol，高推理 | M2、M3 | TC61-MLLINEAGE-001～007 |
 | M6 | ⬜ | **统一正式训练准入**：任务、Excel、稳态窗、标签配对全部先形成冻结 candidate；正式入口强制 `evaluateCandidateAdmission(FORMAL)`、原子消费 candidate、写 `model_training_runs` 和审计，再调用 ML；实验训练明确隔离。 | GPT-5.6 Sol，超高推理 | M2、M5 | TC61-MLADMIT-001～010 |
-| M7 | ⬜ | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4、B8 | TC61-DQOBS-001～010 |
+| M7 | 🔄 Kimi-K3 / Codex 首轮实现 → Claude Opus 5 协调者复核**退回重做**（2026-07-31：审出 3 项 P0、3 项 P1，其中「删回执后重导致观测投影永久丢失」已实测复现；正在整改） | **质量门与观测版本接线**：historian 导入后执行 H1 正式评估；缺必需稳态键不得成窗；canonical observation 与多回执来源/冲突修订分离，批次质量取受控范围最差等级。 | GPT-5.6 Sol，超高推理 | B2、B4、B8 | TC61-DQOBS-001～010 |
 | M8 | ⬜ | **批次外发上下文信封**：只允许聚合证据进入云端上下文；按当前六层嵌套 DTO 递归执行字段白名单和 Token+字节双硬门，current/T-1/T-2/rate/accel 与 actual 同策略脱敏；记录裁剪清单/哈希/Token/成本，两段式和工具轮计入总会话预算。 | GPT-5.6 Sol，超高推理 | M2、M3 | TC61-OUTBOUND-001～012 |
 | M9 | ⬜ | **稳态窗任务特征契约对齐**：定义并版本化 mean/std/min/max/slope/n、T-2/T-1/T0、setpoint deviation 和周期特征；任务落表、六层包、ML 训练/预测使用同一 schema，缺特征显式说明，不再训练有 `__std` 而预测静默缺失。 | GPT-5.6 Sol，超高推理 | M2、M7 | TC61-WINFEAT-001～012 |
 | M10 | ⬜ | **历史证据时间轴对齐**：任务保存标准 evidence_window_start/end；事件、质量、化验、维护、趋势和血缘按该窗口查询，禁止以任务创建时间替代历史发生时间。 | GPT-5.6 Sol，高推理 | B4、M2 | TC61-EVTIME-001～007 |
@@ -204,7 +204,7 @@
 | ID | 状态 | 任务 | 负责模型建议 | 依赖 | 完成门 |
 |---|---|---|---|---|---|
 | UX1 | ✅ GPT-5.6 Sol（布局复核、抽屉偏移修正与 UI 全门禁，2026-07-30） | **顶部状态栏去重**：移除与底部状态栏重复的开发环境、ML 状态、活动账套常驻横栏及 28px 布局占位；保留运行模式订阅、侧栏模式门、ML 健康检测和沙箱警示横幅。 | GPT-5.6 Sol，中等推理（Codex） | 无 | SA2 静态契约 + renderer 门禁 + UI 冒烟 |
-| Q1 | ⬜ | **中断恢复与重复点击防护**：刷新、切页、关闭应用后可从事实恢复；导入/确认/建任务防重复提交；超时后可安全重试。 | GPT-5.6 Sol，高推理 | P1～T2 | TC61-RECOVER-001～006 |
+| Q1 | 🔄 GLM-5.2（2026-07-31 开工；文件所有权：`pipeline-shell.js`、`ipc/historian.ts`、`ipc/batch-lineage.ts`、`preload.ts`、专项测试；不碰 Claude 整改中的服务层文件；开工契约含三条防退化清单） | **中断恢复与重复点击防护**：刷新、切页、关闭应用后可从事实恢复；导入/确认/建任务防重复提交；超时后可安全重试。 | GPT-5.6 Sol，高推理 | P1～T2 | TC61-RECOVER-001～006 |
 | Q2 | ⬜ | **键盘、响应式与双语验收**：步骤、抽屉、表格和批次卡支持键盘；中英文、亮暗主题、100%/125% 字号和窄窗通过。 | GPT-5.6 Terra，中等推理 | R1、R2 | TC61-A11Y-001～006 |
 | Q3 | ⬜ | **全链 E2E 与数据工厂验收**：以离线模板+DCS+LIMS 文件跑通“回执→生产批次→任务→批次分组训练”，注入歧义、重复、坏行、同批重复任务、批次泄漏、DXF 边提交失败和事务失败反例。 | GPT-5.6 Sol，高推理 | 全部实现项 | `npm run verify`、`npm run test:ui`、V6.1 E2E |
 | Q4 | ⬜ | **文档与操作手册收口**：更新用户流程、对象词汇表、模板说明、管理员工具说明和故障恢复步骤。 | GPT-5.6 Terra，中等推理 | Q3 | docs-truth + 文档链接检查 |
@@ -234,6 +234,32 @@
 7. 协调者不 commit/push；由项目负责人手动处理 Git。
 
 ## 七、完成记录
+
+### 2026-07-31 · M7 质量门与观测版本接线（Kimi-K3 首轮实现 → Claude Opus 5 协调者复核整改）
+
+**首轮交付（Kimi-K3 / Codex）**
+
+- **观测与回执解耦**（裁定 19 / PLAN §8.3-13）：新增 v66 迁移，建 `historian_observations`（canonical observation，`(field_code, sampled_at)` 唯一）、`historian_observation_sources`（多来源关系）、`historian_observation_conflicts`（同键异值冲突队列）。新建 `observation-ingestion-service.ts` 作为观测写入口：同键同值复用 canonical 并追加来源，同键异值进冲突队列不静默吞。`importFile` 主链与 `reprocessUnmapped` 回灌均从 `INSERT OR IGNORE` 改为经 `ingestObservations` 写入。存量 `historian_samples` 回填为 canonical + 单来源。
+- **H1 质量门接入导入主链**（PLAN §8.3-11）：`importFile` 事务提交后逐字段 `assessQuality` → `persistAssessment`，评估失败不阻断导入但如实标记 `qualityAssessmentError`。
+- **按工艺必需稳态键**（PLAN §8.3-12）：`field_dictionary.is_steady_required` 列（复用既有真相表）。`detectSteadyWindows` 缺任一必需键时生成 `insufficient_data` 状态窗（带缺失键元数据），不再用剩余字段判稳形成 candidate。
+- **批次质量取受控范围最差等级**（PLAN §8.3-14）：确认门与质量抄录从"读单条最新评估"改为取最差等级。不建视图——视图依赖的表在反向演练时会被摘除变孤儿。该判断经复核确认正确，予以保留。
+
+**协调者复核结论：退回重做。** 首轮专项 10/10 全绿、`verify` 声称整链 exit 0，但复核审出 3 项 P0、3 项 P1，其中一项已实测复现数据丢失。根因不在设计（方向正确）而在收口：跨模块接线未验证、既有不变式被破坏、测试无判别力。
+
+**整改（Claude Opus 5，逐条实测验证）**
+
+- **🔴 P0-1 删回执后重导致观测永久丢失（已实测复现）**：`deleteBatch` 删投影行却保留 canonical 观测，重导同一文件时 `ingestObservations` 命中残留 canonical 走"同值复用"分支、只补来源不补投影，`historian_samples` 从此永久为空——而稳态检测、质量评估、批次组装读的都是这张投影表。探针实测：删回执→重导后 `samples=0 / observations=5`。已改为回收"已无任何来源"的孤儿观测（下游消费的回执在 `purgeBatchLineage` 处即被阻断，到不了这里）。
+- **🔴 P0-2 H1 评估与批次质量聚合完全不连通**：导入侧 `persistAssessment` 不传 `batchId`（导入时尚不存在生产批次），写入 `batch_id=NULL`；而聚合 SQL 查 `WHERE batch_id=<生产批次字符串id>`。两者是不同 ID 空间且一边恒为 NULL，导入链产出的评估**一条也读不到**，批次因此永远表现为"未评估"而无法确认。已新建 `src/services/batch-quality-summary.ts` 作为"受控范围最差等级"的唯一实现：受控范围 = 该生产批次自身的评估 ∪ 经「生产批次→工艺窗→稳态窗→导入回执」血缘溯源到的回执逐字段评估。
+- **🟠 P0-3（复核后降级为 P1）导入提交阶段内存无界**：首轮对整张暂存样本表 `.all()` 再 `.map()`，内存随文件线性增长，而 B5 的设计属性是 O(1)。已改为按 rowid 分页（`STAGE_PAGE_ROWS=5000`）。**注：初判"击穿 B5 320 MiB 门限"经实测不成立**——50 万行下 `.all()+.map()` 常驻 65.9 MiB、分页版 31.5 MiB（后者多为未回收垃圾，活跃集为一页），按 ~135 字节/行外推约 240 万行才触门。属真实的无界增长缺陷，非当下即破的 P0。（另：`.iterate()` 不可用——better-sqlite3 在游标未读完时禁止同一连接执行其它语句，边读边写会抛 `database connection is busy`。）
+- **🟠 P1-4 质量评估只增不改 + 取全历史最差 = 整改无法解除阻断**：全仓无任何 `DELETE/UPDATE data_quality_assessments`，一次 D 级评估会永久留在聚合里，整改后重评为 A 也解不开确认门。已改为"每实体（entity_type, entity_id）只取最新一条评估，再在这些当前评估之间取最差"。配套把导入侧评估身份改为 `entity_type='import_receipt_field'` + `entity_id='<回执ID>#<字段码>'`——首轮整个回执共用一个 `entity_id`，"每实体取最新"会让同回执各字段互相覆盖、最差字段被抹掉。
+- **🟠 P1-5 `insufficient_data` 窗在界面上被标成「候选」**：`_dgLoadWindows` 不带 status 过滤，`statusTag()` 无该分支、兜底渲染成"候选"。数据库层语义正确而界面说谎，恰好否定 M7 的核心承诺。已补状态分支（"数据不足"）并在摘要列改显缺失的必需键（该窗无字段统计，原本是空白格）。
+- **🟠 P1-6 专项无判别力**：006/007/008 把聚合 SQL 抄一份到测试里对手工插入的行执行，服务层删光也照样通过；"H1 接入导入主链"整条主线唯一证据是一句源码正则（P0-2 因此得以蒙混过关）；010 的夹具直接 `INSERT historian_samples`，违反本服务自己定的不变式，测试库从头两表不同步而无人察觉。已重写为 TC61-DQOBS-001～015：聚合一律经 `batch-quality-summary` 真模块，导入侧一律经真实 `importFile()`，观测一律经 `ingestObservations()`；未评估/D 级阻断改为断言 `batchAssemblyService.preflightConfirm` 的真实结果。
+- **🟡 其余**：`resolveObservationConflict` 补审计（裁定 20，新增 `OBSERVATION_CONFLICT_RESOLVED`）、拒绝空裁决人、REPLACE 时摘除只提供过旧值的来源（留着等于让该回执为从未上报过的值背书）；文档注释承诺的"把原值记为新冲突"首轮并未实现，已按实际行为改写注释；冲突入队去重（回灌重跑不再把裁决队列刷成同一件事的成百上千条）；v66 重建守卫与 `V66_REVERSE_SQL` 补上"多来源观测"判据（首轮理由"多来源必然落冲突表"不成立——同值复用不产生冲突行，而 `historian_samples` 的全局 UNIQUE 决定多来源无法从投影重建）；反向守卫从只挡 OPEN 冲突改为挡全部冲突记录；`deleteBatch` 补 `insufficient_data` 窗清理，冲突证据按责任归属处理（本回执为"新值来源"的随之回收，仅为"原值来源"的留证并摘外键）；`GRADE_ORDER` 不含 'D' 导致最差为 D 时抄录成 NULL（等于把最坏情况记成"无评估"）已修；批次卡与确认门统一到同一聚合口径（此前卡片显示"最新单条"、确认按"受控范围最差"，同一批次两处显示矛盾）。
+- **判别力自证**：三处 P0/P1 修复逐个改坏 → 确认 exit 1（分别命中 011/012/013 的断言）→ 还原 → exit 0。
+- **门禁**：`npm run build`、`tsc --noEmit`、`i18n-check`、`design-lint`、`ipc-contract-check`、`docs-truth-check` 均 exit 0；`npm run verify` 整链 exit 0（详见本条末尾）。
+- **迁移**：head v65→v66（本轮未新增版本，只修 v66 自身的守卫与注释）。`V66_REVERSE_SQL` 已登记 `LATEST_PACK_ARTIFACTS`。
+- **修改文件**：`src/services/batch-quality-summary.ts`（新建，聚合口径唯一实现）、`src/main/db-migrations.ts`（v66 守卫/反向/注释）、`src/services/observation-ingestion-service.ts`（流式入参、投影 upsert、冲突去重、裁决审计与来源摘除）、`src/services/historian-import-service.ts`（分页读暂存、评估身份与序列来源、孤儿观测回收、冲突归属、窗清理）、`src/services/batch-assembly-service.ts`、`src/services/batch-lineage-service.ts`（改用统一聚合）、`src/shared/enums/audit.ts`（新增审计码）、`src/renderer/pages/page-data-gateway.js` + `src/renderer/locales/en.js`（状态标签与缺键摘要）、`test/v61-m7-dqobs.js`（重写为 001～015）。
+- **仍待人工确认**：`is_steady_required` 列已建但现场尚未配置具体必需键（需工艺管理员在字段字典中勾选）；**冲突裁决无 IPC/preload 出口**（服务层能力已具备并有审计，界面属 P8 例外抽屉或独立裁决面板范围；为此造后端专用例外正是 F-35 批评的欠账，故不加）——未落地前不得宣称"冲突可由操作员裁决"；M5 失效传播的 `QUALITY_DOWNGRADE` 触发链未接（等 M9），观测值经 REPLACE 改写后不会自动作废已消费该观测的训练快照；内存与吞吐基线均为本机合成数据，不替代现场真实大文件验收。
 
 ### 2026-07-29 · R2 阶段开发代号用户文案清理
 

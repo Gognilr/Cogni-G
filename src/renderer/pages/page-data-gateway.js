@@ -1397,6 +1397,9 @@ function _dgSetSteadyActionsEnabled(hasCandidates) {
   if (sa) { sa.disabled = !hasCandidates; if (!hasCandidates) sa.checked = false; }
 }
 
+// 稳态窗 stats_json 里算法元数据的键（与 src/services/steady-state-detector.ts 的 STEADY_META_KEY 同值）。
+var STEADY_META_KEY_UI = '__meta';
+
 async function _dgLoadWindows() {
   var el = document.getElementById('dgWindowList');
   if (!el) return;
@@ -1420,6 +1423,9 @@ async function _dgLoadWindows() {
   var statusTag = function (s) {
     if (s === 'confirmed') return '<span class="gw-tag tag-done">' + escapeHtml(t('已确认')) + '</span>';
     if (s === 'rejected') return '<span class="gw-tag" style="opacity:.6">' + escapeHtml(t('已拒绝')) + '</span>';
+    // M7：缺必需稳态键时探测会落 insufficient_data 状态窗（横跨整批时间、无字段统计）。
+    // 没有这一分支它会掉进兜底被标成「候选」，把「这段数据不够判稳」显示成「可确认的候选窗」。
+    if (s === 'insufficient_data') return '<span class="gw-tag tag-warning">' + escapeHtml(t('数据不足')) + '</span>';
     return '<span class="gw-tag tag-draft">' + escapeHtml(t('候选')) + '</span>';
   };
   var rows = wins.map(function (w) {
@@ -1437,6 +1443,17 @@ async function _dgLoadWindows() {
       return label + '=' + (stats[c].mean != null ? Number(stats[c].mean).toPrecision(5) : '-');
     }).join('  ');
     if (codes.length > 4) summary += '  …(' + codes.length + ')';
+    // M7：数据不足窗没有字段统计，摘要列会是空白。把「缺哪些必需稳态键」摆出来，
+    // 那才是操作员据以行动的信息（去补这些位号的数据或调整字典勾选）。
+    if (w.status === 'insufficient_data') {
+      var missing = (stats[STEADY_META_KEY_UI] && stats[STEADY_META_KEY_UI].missing_required_keys) || [];
+      summary = missing.length
+        ? t('缺必需稳态键：{keys}', { keys: missing.map(function (c) {
+            var fd = _dgDictByCode[c];
+            return (fd && fd.field_name && fd.field_name !== c) ? fd.field_name : c;
+          }).join('、') })
+        : t('数据不足，未生成候选窗');
+    }
     return '<tr>' +
       '<td>' + (w.status === 'candidate' ? '<input type="checkbox" class="dg-win-cb" value="' + escapeHtml(w.window_id) + '">' : '') + '</td>' +
       '<td class="mono">#' + escapeHtml(w.window_id) + '</td>' +

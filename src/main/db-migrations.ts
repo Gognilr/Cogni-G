@@ -2224,6 +2224,12 @@ const VERSIONED_MIGRATIONS: VersionedMigration[] = [
     statements: [],
     run: migrateV65HistorianScaleIndexes,
   },
+  {
+    version: 66,
+    label: 'V6.1 M7：观测与回执解耦（canonical observation + 多来源 + 冲突版本）、按工艺必需稳态键、批次质量聚合',
+    statements: [],
+    run: migrateV66ObservationDecoupling,
+  },
 ];
 
 function requireExactColumns(
@@ -3878,6 +3884,192 @@ function verifyV65HistorianScaleIndexes(db: Database.Database): void {
 export const V65_REVERSE_SQL = `
   DROP INDEX IF EXISTS idx_hist_time;
   DROP INDEX IF EXISTS idx_hist_batch_time;
+`;
+
+// ─── v66：观测与回执解耦 + 按工艺必需稳态键 + 批次质量聚合 ────────────────────
+//
+// 设计（对应 PLAN §8.3-13 与裁定 19）：
+//   historian_samples 从「回执拥有观测」改为「canonical observation + 多来源关系 + 冲突版本」。
+//   - historian_observations：(field_code, sampled_at) 唯一，承载 canonical 值（首达观测）。
+//   - historian_observation_sources：observation_id ↔ batch_id 多来源；同键同值复用并追加来源。
+//   - historian_observation_conflicts：同键异值进入冲突队列，人工裁决，禁止 INSERT OR IGNORE 静默吞修订。
+//   - field_dictionary.is_steady_required：按工艺必需稳态键（复用既有真相表，不建平行表）。
+//
+// 批次质量的「受控范围最差等级」**不建视图**：视图依赖的表在反向演练里会被摘除，视图随即变孤儿
+//   把迁移链顶掉。该口径的唯一实现在 src/services/batch-quality-summary.ts，服务层与专项共用。
+//
+// 存量回填：historian_samples 现有行按 (field_code, sampled_at) 去重为 canonical observation，
+//   每行生成一条来源关系（batch_id 即原回执）。historian_samples 继续作为「canonical 值 × 首个回执」
+//   的兼容投影表（不是视图）由 observation-ingestion-service 同步维护。
+
+function migrateV66ObservationDecoupling(db: Database.Database): void {
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const columnExists = (table: string, column: string): boolean =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(r => r.name === column);
+
+  // 存量夹具会把 user_version 回拨后重迁，此时 v66 产物可能仍在。
+  // 允许重建的条件：观测事实**能够从 historian_samples 无损重建**。
+  // 两类事实重建不出来，遇到就 loud 失败，绝不静默丢弃可追溯证据：
+  //   ① 冲突记录（含已裁决的）——samples 里根本没有这一维度；
+  //   ② 多来源观测——historian_samples 带全局 UNIQUE(field_code, sampled_at)，
+  //      一个键只能存一个 batch_id，回填必然把「N 个回执共同上报同一观测」压成 1 条。
+  // 首轮的判据是「无冲突即可重建」，理由写的是「多来源必然落冲突表」——不成立：
+  //   同键同值走的是复用分支，压根不产生冲突行。按那个判据放行会静默抹掉多来源血缘。
+  if (tableExists('historian_observations')) {
+    const obsRows = (db.prepare('SELECT COUNT(*) AS n FROM historian_observations').get() as { n: number }).n;
+    if (obsRows > 0) {
+      const conflictRows = tableExists('historian_observation_conflicts')
+        ? (db.prepare('SELECT COUNT(*) AS n FROM historian_observation_conflicts').get() as { n: number }).n : 0;
+      if (conflictRows > 0) {
+        throw new MigrationError(
+          `[v66] 观测表已有 ${obsRows} 行事实且存在 ${conflictRows} 条冲突记录，拒绝重建`
+        );
+      }
+      const multiSourceRows = tableExists('historian_observation_sources')
+        ? (db.prepare(`SELECT COUNT(*) AS n FROM (
+             SELECT observation_id FROM historian_observation_sources
+              GROUP BY observation_id HAVING COUNT(*) > 1)`).get() as { n: number }).n
+        : 0;
+      if (multiSourceRows > 0) {
+        throw new MigrationError(
+          `[v66] 观测表已有 ${obsRows} 行事实且存在 ${multiSourceRows} 条多来源观测（无法从兼容投影重建），拒绝重建`
+        );
+      }
+    }
+    db.exec('DROP TABLE IF EXISTS historian_observation_conflicts');
+    db.exec('DROP TABLE IF EXISTS historian_observation_sources');
+    db.exec('DROP TABLE IF EXISTS historian_observations');
+  }
+  // 首轮曾计划建 production_batch_quality_summary 视图并留下这句 DROP，最终改为不建视图。
+  // 保留这一句只为清理「在改主意之前跑过 v66」的开发库残留，正常链路上它是 no-op。
+  db.exec('DROP VIEW IF EXISTS production_batch_quality_summary');
+
+  // 1) canonical observation 表
+  db.exec(`
+    CREATE TABLE historian_observations (
+      observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      field_code     TEXT NOT NULL,
+      sampled_at     TEXT NOT NULL,
+      value          REAL NOT NULL,
+      created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(field_code, sampled_at)
+    );
+    CREATE INDEX idx_obs_field_time ON historian_observations(field_code, sampled_at);
+    CREATE INDEX idx_obs_time       ON historian_observations(sampled_at);
+
+    CREATE TABLE historian_observation_sources (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      observation_id INTEGER NOT NULL,
+      batch_id       INTEGER NOT NULL,
+      created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(observation_id, batch_id),
+      FOREIGN KEY (observation_id) REFERENCES historian_observations(observation_id),
+      FOREIGN KEY (batch_id)       REFERENCES historian_import_batches(batch_id)
+    );
+    CREATE INDEX idx_obs_src_batch ON historian_observation_sources(batch_id);
+    CREATE INDEX idx_obs_src_obs   ON historian_observation_sources(observation_id);
+
+    CREATE TABLE historian_observation_conflicts (
+      conflict_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+      field_code     TEXT NOT NULL,
+      sampled_at     TEXT NOT NULL,
+      existing_value REAL NOT NULL,
+      incoming_value REAL NOT NULL,
+      existing_batch INTEGER,
+      incoming_batch INTEGER NOT NULL,
+      status         TEXT NOT NULL DEFAULT 'OPEN' CHECK(status IN ('OPEN','RESOLVED_KEEP','RESOLVED_REPLACE','REJECTED')),
+      resolved_by    TEXT,
+      resolved_at    TEXT,
+      resolution_note TEXT,
+      created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (existing_batch) REFERENCES historian_import_batches(batch_id),
+      FOREIGN KEY (incoming_batch) REFERENCES historian_import_batches(batch_id)
+    );
+    CREATE INDEX idx_obs_conflict_key ON historian_observation_conflicts(field_code, sampled_at, status);
+  `);
+
+  // 2) 按工艺必需稳态键：复用 field_dictionary（既有真相表），不建平行表。
+  if (!columnExists('field_dictionary', 'is_steady_required')) {
+    db.exec(`ALTER TABLE field_dictionary ADD COLUMN is_steady_required INTEGER NOT NULL DEFAULT 0`);
+  }
+
+  // 3) 批次质量聚合：不建视图（视图依赖的表在反向演练时会被摘除，视图变孤儿导致迁移链断裂）。
+  //   口径的唯一实现是 src/services/batch-quality-summary.ts，本迁移不产出任何数据库对象。
+
+  // 4) 存量回填：historian_samples → canonical observation + 单来源。
+  //   同 (field_code, sampled_at) 多行时取最小 batch_id 的值为 canonical（与旧 INSERT OR IGNORE 语义一致：
+  //   首达观测胜出），其余行生成来源关系。异值冲突在旧库不可能存在（UNIQUE 约束保证），故无需回填冲突。
+  if (tableExists('historian_samples')) {
+    // 回填观测：同 (field_code, sampled_at) 取最小 id 的值为 canonical（首达观测语义）。
+    db.exec(`
+      INSERT OR IGNORE INTO historian_observations (field_code, sampled_at, value)
+        SELECT field_code, sampled_at, value FROM historian_samples
+        WHERE id IN (SELECT MIN(id) FROM historian_samples GROUP BY field_code, sampled_at);
+    `);
+    // 回填来源：只回填 batch_id 在 historian_import_batches 中真实存在的行（过滤孤儿，
+    // 夹具库可能构造了指向不存在回执的 samples）。孤儿样本的 canonical 观测仍保留，
+    // 但来源关系不建行——服务层写入时会逐条校验回执存在性。
+    db.exec(`
+      INSERT OR IGNORE INTO historian_observation_sources (observation_id, batch_id)
+        SELECT o.observation_id, s.batch_id
+        FROM historian_samples s
+        JOIN historian_observations o ON o.field_code = s.field_code AND o.sampled_at = s.sampled_at
+        WHERE EXISTS (SELECT 1 FROM historian_import_batches b WHERE b.batch_id = s.batch_id);
+    `);
+  }
+
+  verifyV66ObservationDecoupling(db);
+}
+
+function verifyV66ObservationDecoupling(db: Database.Database): void {
+  const context = '[v66]';
+  requireExactColumns(db, context, 'historian_observations', [
+    'observation_id', 'field_code', 'sampled_at', 'value', 'created_at',
+  ]);
+  requireExactColumns(db, context, 'historian_observation_sources', [
+    'id', 'observation_id', 'batch_id', 'created_at',
+  ]);
+  requireExactColumns(db, context, 'historian_observation_conflicts', [
+    'conflict_id', 'field_code', 'sampled_at', 'existing_value', 'incoming_value',
+    'existing_batch', 'incoming_batch', 'status', 'resolved_by', 'resolved_at', 'resolution_note', 'created_at',
+  ]);
+  requireIndex(db, context, 'historian_observations', 'idx_obs_field_time');
+  requireIndex(db, context, 'historian_observation_sources', 'idx_obs_src_batch');
+  requireIndex(db, context, 'historian_observation_conflicts', 'idx_obs_conflict_key');
+  // is_steady_required 列
+  const col = (db.prepare(`PRAGMA table_info(field_dictionary)`).all() as Array<{ name: string }>)
+    .some(r => r.name === 'is_steady_required');
+  if (!col) throw new MigrationError(`${context} field_dictionary.is_steady_required 缺失`);
+}
+
+/**
+ * v66 反向：只摘除观测三表。
+ *
+ * 守卫阻断**任何**冲突记录（不止 OPEN）与多来源观测：已裁决的冲突是人工改写测量事实的
+ * 唯一证据，多来源关系无法从 historian_samples 的兼容投影重建（该表 (field_code, sampled_at)
+ * 全局唯一，一个键只存得下一个回执）。首轮只挡 OPEN，等于允许静默丢弃这两类事实。
+ *
+ * `field_dictionary.is_steady_required` **保留不摘**：SQLite 的 DROP COLUMN 在本项目的
+ * 存量库上不可靠，重建 field_dictionary 会波及大量外键引用；该列默认 0，留着对 v65 及以下
+ * 的代码完全无副作用，重迁 v66 时由 columnExists 判据跳过。（首轮注释写"反向用重建法"，
+ * 而 SQL 里根本没有这段——注释与代码不符本身就是缺陷，此处按实际行为如实描述。）
+ */
+export const V66_REVERSE_SQL = `
+  CREATE TEMP TABLE _v66_reverse_guard (id INTEGER);
+  CREATE TEMP TRIGGER _v66_reverse_guard_check BEFORE INSERT ON _v66_reverse_guard
+  WHEN EXISTS (SELECT 1 FROM historian_observation_conflicts)
+    OR EXISTS (SELECT 1 FROM historian_observation_sources
+                GROUP BY observation_id HAVING COUNT(*) > 1)
+  BEGIN
+    SELECT RAISE(ABORT, 'v66 反向阻断：存在冲突记录或多来源观测，这两类事实无法从兼容投影重建');
+  END;
+  INSERT INTO _v66_reverse_guard DEFAULT VALUES;
+  DROP TRIGGER _v66_reverse_guard_check;
+  DROP TABLE _v66_reverse_guard;
+  DROP TABLE IF EXISTS historian_observation_conflicts;
+  DROP TABLE IF EXISTS historian_observation_sources;
+  DROP TABLE IF EXISTS historian_observations;
 `;
 
 /**

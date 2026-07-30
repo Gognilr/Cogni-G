@@ -3,7 +3,7 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V6.1/list.md -->
-<!-- current-baseline:migration-head=65 -->
+<!-- current-baseline:migration-head=66 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
@@ -15,7 +15,7 @@
 | 事实 | 当前值 | 权威来源 |
 |---|---|---|
 | 唯一活跃任务状态源 | `docs/V6.1/list.md` | 任务领项、完成状态与完成记录 |
-| 数据库迁移 head | `v65` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` |
+| 数据库迁移 head | `v66` | `src/main/db-migrations.ts` 的 `VERSIONED_MIGRATIONS` |
 | ML 服务端口 | `17765` | `src/main/bootstrap.ts` 与 `ml/server.py` |
 | 主应用 Electron 版本 | `43.2.0`（精确锁定） | 根 `package.json` 与 `package-lock.json` |
 | CdpGateway Electron 版本 | `43.2.0`（精确锁定） | `CdpGateway/package.json` 与 `CdpGateway/package-lock.json` |

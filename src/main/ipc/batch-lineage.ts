@@ -53,6 +53,14 @@ export function registerBatchLineageHandlers(ctx: IpcContext): void {
     try {
       const actor = ctx.currentUser();
       productionBatchAccessService.assert(actor, parsed.data.batch_id, 'write');
+      // Q1：幂等回放——已确认的批次重复点击确认时返回已确认状态，而非抛"已确认锁定"错误。
+      // 这不替代服务层事务内的 locked_at 检查（那是并发安全保证），只是让重复点击的 UX 更诚实。
+      const existing = getDatabase().prepare(
+        'SELECT locked_at, data_quality_grade FROM production_batches WHERE id = ?'
+      ).get(parsed.data.batch_id) as { locked_at: string | null; data_quality_grade: string | null } | undefined;
+      if (existing?.locked_at) {
+        return ipcOk({ already_confirmed: true, batch_id: parsed.data.batch_id, grade: existing.data_quality_grade });
+      }
       const auth = editable(token);
       if (auth) return auth;
       const card = getDatabase().transaction(() => {

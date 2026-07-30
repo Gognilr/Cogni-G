@@ -142,11 +142,14 @@
       var id = _receipts[i].batch_id;
       var data = await _fetchState(id);
       if (data && data.steps.some(function (s) { return s.status !== 'COMPLETED'; })) {
-        _batchId = id; _state = data; return;
+        _batchId = id; _state = data;
+        _expandedStep = _nextIncompleteStep();
+        return;
       }
     }
     _batchId = _receipts[0].batch_id;
     _state = await _fetchState(_batchId);
+    _expandedStep = _nextIncompleteStep();
   }
 
   async function _fetchState(batchId) {
@@ -161,6 +164,10 @@
     var data = await _fetchState(_batchId);
     if (!data) { showToast(t('读取流水线状态失败'), 'error'); }
     _state = data;
+    // Q1：刷新/重启后 _expandedStep 丢失时，从 DB 事实自动恢复到第一个未完成步骤。
+    if (!_expandedStep && _state) {
+      _expandedStep = _nextIncompleteStep();
+    }
   }
 
   // 供既有 dg.pipelineXxx 系列动作（识别交接模板、导入 LIMS、运行批次对齐、从批次创建任务……）

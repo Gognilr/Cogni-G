@@ -1,5 +1,6 @@
 /** V6.0 F2：已实体化生产批次的确认与可追溯批次卡。 */
 import { getDatabase } from '../main/database';
+import { computeBatchQualitySummary, persistableGrade } from './batch-quality-summary';
 
 export interface ConfirmBatchInput {
   batch_id: string;
@@ -12,7 +13,6 @@ export interface ConfirmBatchInput {
   note?: string | null;
 }
 
-const GRADE_ORDER: Record<string, number> = { A: 0, B: 1, C: 2, BLOCKED: 3 };
 const id = (value: unknown, name: string): string => {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text || text.length > 128) throw new Error(`${name} 无效`);
@@ -37,7 +37,17 @@ class BatchLineageService {
     const products = db.prepare('SELECT * FROM production_batches WHERE parent_batch_id=? ORDER BY start_time,id').all(batchId);
     const labs = db.prepare(`SELECT id,entity_type,entity_id,field_code,quality_grade,verification_status,source_system,source_record_id,timestamp,batch_id
       FROM data_lineage_records WHERE batch_id=? ORDER BY timestamp,id LIMIT 500`).all(batchId);
-    const quality = db.prepare(`SELECT grade,gate_status,assessed_at FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`).get(batchId) || null;
+    // M7：批次卡与确认门必须同口径——此前卡片显示「最新单条」、确认按「受控范围最差」，
+    // 同一批次在两处显示不同等级，操作员据卡片判断会与实际阻断结果矛盾。
+    const summary = computeBatchQualitySummary(db, batchId);
+    const quality = summary.assessmentCount > 0
+      ? {
+          grade: summary.worstGrade,
+          gate_status: summary.hasBlockedGate ? 'BLOCKED' : summary.worstGateStatus,
+          scope_receipt_ids: summary.scopeReceiptIds,
+          assessment_count: summary.assessmentCount,
+        }
+      : null;
     const events = db.prepare(`SELECT id,event_type,severity,message,resolved,created_at FROM data_quality_events WHERE batch_id=? ORDER BY resolved,created_at DESC LIMIT 200`).all(batchId);
     return { batch, materials, process_windows: windows, product_batches: products, lab_evidence: labs, quality, quality_events: events };
   }
@@ -112,10 +122,12 @@ class BatchLineageService {
         }
         db.prepare(`UPDATE data_lineage_records SET batch_id=? WHERE id IN (${marks})`).run(batchId, ...labIds);
       }
-      const quality = db.prepare(`SELECT grade FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`).get(batchId) as { grade: string } | undefined;
+      // M7：批次质量取受控范围最差等级（口径唯一实现在 batch-quality-summary），不再只抄最新单条。
+      // 抄录 D 级：旧 GRADE_ORDER 不含 'D'，最差为 D 时会被写成 NULL，等于把最坏情况记成「无评估」。
+      const grade = persistableGrade(computeBatchQualitySummary(db, batchId).worstGrade);
       const now = new Date().toISOString();
       db.prepare(`UPDATE production_batches SET status='confirmed',data_quality_grade=?,locked_at=?,locked_by=?,updated_at=? WHERE id=?`)
-        .run(quality?.grade && GRADE_ORDER[quality.grade] !== undefined ? quality.grade : null, now, operator, now, batchId);
+        .run(grade, now, operator, now, batchId);
       return this.card(batchId)!;
     })();
   }

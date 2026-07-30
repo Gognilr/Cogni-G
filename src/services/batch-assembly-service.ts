@@ -17,6 +17,7 @@ import crypto from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { batchLineageService } from './batch-lineage-service';
+import { computeBatchQualitySummary, isBlockingGrade, UNASSESSED } from './batch-quality-summary';
 import type {
   BatchAssemblyDraftFacts,
   BatchAssemblyMaterialLink,
@@ -322,16 +323,16 @@ function computeMissing(db: Db, batchId: string): MissingComputation {
   if (evidenceWindow && (evidenceWindow.confidence == null || !evidenceWindow.alignment_method)) {
     missing.push({ field: 'alignment_evidence', reason: '缺少对齐置信度或方法', action: '返回步骤5确认对齐建议的置信度与方法' });
   }
-  const assessment = db.prepare(`SELECT grade,gate_status FROM data_quality_assessments WHERE batch_id=? ORDER BY assessed_at DESC,id DESC LIMIT 1`)
-    .get(batchId) as { grade: string; gate_status: string } | undefined;
-  if (!assessment) {
+  // M7：批次质量取受控范围最差等级。口径唯一实现在 batch-quality-summary，
+  //   本处不再内联 SQL——首轮把同一段 SQL 复制到两个服务加一份测试，测试因此无法证伪服务层。
+  //   无评估（UNASSESSED）或最差等级达阻断级或存在 BLOCKED 门或未解决 critical 事件 → 阻断确认。
+  const summary = computeBatchQualitySummary(db, batchId);
+  if (summary.assessmentCount === 0 || summary.worstGrade === UNASSESSED) {
     missing.push({ field: 'quality_gate', reason: '缺少质量门评估结论', action: '返回步骤4执行质量评估' });
-  } else if (assessment.gate_status === 'BLOCKED') {
-    missing.push({ field: 'quality_exceptions', reason: '质量门结论为阻断，存在未处理的阻断级例外', action: '返回步骤4处理阻断级例外' });
+  } else if (isBlockingGrade(summary.worstGrade) || summary.hasBlockedGate) {
+    missing.push({ field: 'quality_exceptions', reason: `受控范围最差质量等级为 ${summary.worstGrade}，存在阻断级质量例外`, action: '返回步骤4处理阻断级例外' });
   }
-  const unresolvedCritical = (db.prepare(`SELECT COUNT(*) n FROM data_quality_events WHERE batch_id=? AND resolved=0 AND severity='critical'`)
-    .get(batchId) as { n: number }).n;
-  if (unresolvedCritical > 0 && !missing.some(m => m.field === 'quality_exceptions')) {
+  if (summary.unresolvedCriticalEvents > 0 && !missing.some(m => m.field === 'quality_exceptions')) {
     missing.push({ field: 'quality_exceptions', reason: '存在未处理的阻断级质量例外', action: '返回步骤4处理阻断级例外' });
   }
   return { batch, missing };

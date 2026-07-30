@@ -57,6 +57,8 @@ import {
   AutomaticMappingDecisionService,
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
+import { ingestObservations } from './observation-ingestion-service';
+import { assessQuality, loadFieldMeta, persistAssessment } from './data-quality-gate-service';
 import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 // V6.1 B8：正式导入路径的映射版本冻结（接线；服务本身不在本文件重写）
 import { MappingRevisionRepository } from '../repositories/mapping-revision-repository';
@@ -165,8 +167,9 @@ export interface HistorianImportProgress {
 export interface ImportReport {
   batchId: number;
   totalDataRows: number;     // 文件中的数据行数（不含表头）
-  insertedSamples: number;   // 实际入库的样本点数
-  duplicateSamples: number;  // 因 UNIQUE(field_code, sampled_at) 去重跳过的样本点数
+  insertedSamples: number;   // 新建 canonical observation 的样本点数
+  duplicateSamples: number;  // 同键同值复用（追加来源）的样本点数
+  conflictSamples: number;   // M7：同键异值进入冲突队列的样本点数（人工裁决，不静默吞）
   unmappedTags: { tag: string; count: number }[];
   unmappedRowsStored: number;
   badRows: number;           // 时间戳/数值解析失败的行（计数不静默丢弃）
@@ -195,6 +198,8 @@ export interface ImportReport {
     /** 保留字段以兼容既有调用方结构；v60 后冻结失败即抛错，故恒为 null。 */
     reason: null;
   };
+  /** M7：H1 质量评估失败时的错误信息（评估失败不阻断导入，但如实标记）。 */
+  qualityAssessmentError?: string;
 }
 
 export interface TagMapping {
@@ -404,6 +409,11 @@ type UnmappedSample = UnmappedSampleRow;
 
 const MAX_DATA_ROWS = 500_000;
 const TX_BATCH_SIZE = 10_000;
+/**
+ * 导入提交阶段从暂存库分页读样本的页大小（B5 有界内存门）。
+ * 与流式解析 worker 的 chunkReadings 同量级：主进程任一时刻只驻留一页。
+ */
+const STAGE_PAGE_ROWS = 5_000;
 const MIN_WINDOW_POINTS = 5;          // 窗内最少样本点数（少于此判定数据不足，非稳态）
 const TEMPORAL_TOLERANCE_MS = 15 * 60 * 1000; // queryTemporal 最近邻容差 ±15min
 
@@ -834,9 +844,10 @@ export class HistorianImportService {
       const batchProcessCode = batchProcesses.size === 1 ? [...batchProcesses][0] : null;
       const attachment = `hist_stage_${crypto.randomBytes(6).toString('hex')}`;
       db.prepare(`ATTACH DATABASE ? AS ${attachment}`).run(stagePath);
+      let report: ImportReport;
       try {
         reportProgress('committing', facts.dataRowCount, facts.dataRowCount);
-        return db.transaction((): ImportReport => {
+        report = db.transaction((): ImportReport => {
           const batchId = writeImportReceipt({
             fileName: facts.fileName,
             fileSha256: facts.sha256,
@@ -898,9 +909,31 @@ export class HistorianImportService {
               ? new Error(`映射版本冻结失败（${error.errorCode}）：${error.message}`)
               : error;
           }
-          const inserted = db.prepare(`INSERT OR IGNORE INTO historian_samples
-            (batch_id,field_code,sampled_at,value)
-            SELECT ?,field_code,sampled_at,value FROM ${attachment}.samples`).run(batchId).changes;
+          // M7：观测与回执解耦——不再 INSERT OR IGNORE 静默吞冲突。
+          // 从暂存库**流式**读出，经 ingestObservations 写入 canonical 层：
+          //   同键同值复用并追加来源；同键异值进入冲突队列人工裁决。
+          // 按 rowid 分页读，常驻行数封顶 STAGE_PAGE_ROWS。
+          //   不能对整张暂存表 .all()：B5 的有界内存门要求主进程不得驻留整份样本，
+          //     50 万行 / 200 万单元格下会一次物化整张表（还要再 .map() 出第二份）。
+          //   也不能用 .iterate()：better-sqlite3 在游标未读完时禁止同一连接执行其它语句，
+          //     而本循环边读边写，会直接抛 "database connection is busy executing a query"。
+          const pageStmt = db.prepare(
+            `SELECT rowid AS rid, field_code, sampled_at, value FROM ${attachment}.samples
+              WHERE rowid > ? ORDER BY rowid LIMIT ${STAGE_PAGE_ROWS}`
+          );
+          const ingest = ingestObservations(db, batchId, (function* () {
+            let cursor = 0;
+            for (;;) {
+              const page = pageStmt.all(cursor) as Array<
+                { rid: number; field_code: string; sampled_at: string; value: number }>;
+              if (page.length === 0) return;
+              for (const s of page) {
+                yield { fieldCode: s.field_code, sampledAt: s.sampled_at, value: s.value };
+              }
+              cursor = page[page.length - 1].rid;
+            }
+          })());
+          const inserted = ingest.created;
           db.prepare(`INSERT INTO historian_unmapped_rows(batch_id,tag_name,sampled_at,value)
             SELECT ?,tag,sampled_at,value FROM ${attachment}.unmapped`).run(batchId);
           const lineage = recordAggregateFileLineage({
@@ -916,7 +949,8 @@ export class HistorianImportService {
             batchId,
             totalDataRows: facts.dataRowCount,
             insertedSamples: inserted,
-            duplicateSamples: result.mappedReadings - inserted,
+            duplicateSamples: ingest.reused,
+            conflictSamples: ingest.conflicts,
             unmappedTags: result.unmappedTagCounts,
             unmappedRowsStored: result.unmappedReadings,
             badRows: result.badRows,
@@ -941,11 +975,65 @@ export class HistorianImportService {
       } finally {
         db.exec(`DETACH DATABASE ${attachment}`);
       }
+      // M7：导入事务提交后接 H1 八维质量评估（PLAN §8.3-11）。
+      // 对该回执的每个已映射字段序列执行 assessQuality 并持久化到 data_quality_assessments；
+      // 适配器的「映射覆盖率/行有效率」仅称解析质量，正式质量等级由本步产生。
+      // 评估失败不阻断导入（数据已入库），但会在报告中标记 qualityAssessmentError。
+      try {
+        this.runImportQualityAssessment(report.batchId, opts.operatorName ?? declaration.declaredBy);
+      } catch (qErr) {
+        report.qualityAssessmentError = qErr instanceof Error ? qErr.message : String(qErr);
+      }
+      return report;
     } finally {
       if (!stageClosed) {
         try { stage.close(); } catch { /* cleanup below is best effort after authoritative rollback */ }
       }
       try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch { /* startup temp cleanup handles crash residue */ }
+    }
+  }
+
+  /**
+   * M7：导入后 H1 质量评估。逐字段 assessQuality → persistAssessment。
+   *
+   * 序列来源必须是 canonical 观测层（经 historian_observation_sources 关联本回执），
+   * 不能读 historian_samples：samples 是「canonical 值 × 首个回执」的兼容投影，
+   * 一个与既有数据完全重叠的回执在投影里一行都没有，按投影取序列会让它评不出任何质量，
+   * 进而在批次聚合里表现为「未评估 → 永久阻断确认」。
+   *
+   * 身份取 `entity_type='import_receipt_field'` + `entity_id='<回执ID>#<字段码>'`：
+   * 评估是逐字段做的，若整个回执共用一个 entity_id，同回执各字段会互相覆盖，
+   * 批次聚合的「每实体取最新一条」也就只剩最后一个字段，最差字段被抹掉。
+   * 导入时尚不存在生产批次，故 batch_id 只能留空，由 batch-quality-summary 经
+   * 生产批次→工艺窗→回执的血缘把这些评估纳入受控范围。
+   */
+  private runImportQualityAssessment(batchId: number, assessedBy: string): void {
+    const db = getDatabase();
+    const fields = db.prepare(
+      `SELECT DISTINCT o.field_code AS field_code
+         FROM historian_observation_sources s
+         JOIN historian_observations o ON o.observation_id = s.observation_id
+        WHERE s.batch_id = ?`
+    ).all(batchId) as Array<{ field_code: string }>;
+    for (const { field_code } of fields) {
+      const points = db.prepare(
+        `SELECT o.sampled_at AS ts, o.value AS value
+           FROM historian_observation_sources s
+           JOIN historian_observations o ON o.observation_id = s.observation_id
+          WHERE s.batch_id = ? AND o.field_code = ?
+          ORDER BY o.sampled_at`
+      ).all(batchId, field_code) as Array<{ ts: string; value: number }>;
+      if (points.length === 0) continue;
+      const meta = loadFieldMeta(db, field_code);
+      const assessment = assessQuality(
+        { fieldCode: field_code, points: points.map(p => ({ ts: p.ts, value: p.value })) },
+        meta,
+      );
+      persistAssessment(db, assessment, {
+        entityType: 'import_receipt_field',
+        entityId: `${batchId}#${field_code}`,
+        assessedBy,
+      });
     }
   }
 
@@ -964,7 +1052,7 @@ export class HistorianImportService {
   }
 
   /** 仅重跑映射：补录映射后对某批次（或全部批次）的未映射暂存行二次匹配入库。 */
-  reprocessUnmapped(batchId?: number): { matched: number; inserted: number; remaining: number } {
+  reprocessUnmapped(batchId?: number): { matched: number; inserted: number; remaining: number; conflicts: number } {
     const db = getDatabase();
     const mappings = this.loadMappingMap();
     const rows = (batchId
@@ -972,10 +1060,10 @@ export class HistorianImportService {
       : db.prepare('SELECT id, batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows').all()
     ) as { id: number; batch_id: number; tag_name: string; sampled_at: string; value: number }[];
 
-    const insertSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
     const deleteRow = db.prepare('DELETE FROM historian_unmapped_rows WHERE id = ?');
     let matched = 0;
     let inserted = 0;
+    let conflicts = 0;
     for (let i = 0; i < rows.length; i += TX_BATCH_SIZE) {
       const chunk = rows.slice(i, i + TX_BATCH_SIZE);
       db.transaction(() => {
@@ -983,16 +1071,24 @@ export class HistorianImportService {
           const m = mappings.get(r.tag_name.trim());
           if (!m) continue;
           matched++;
-          const info = insertSample.run(r.batch_id, m.field_code, r.sampled_at, r.value * m.scale + m.offset);
-          inserted += info.changes;
-          deleteRow.run(r.id);
+          // M7：回灌也走观测解耦——同键异值进冲突队列，不再 INSERT OR IGNORE 后删证据（F-52）。
+          const ingest = ingestObservations(db, r.batch_id, [{
+            fieldCode: m.field_code,
+            sampledAt: r.sampled_at,
+            value: r.value * m.scale + m.offset,
+          }]);
+          inserted += ingest.created;
+          conflicts += ingest.conflicts;
+          // 只有真正入库（新建或复用）才删暂存行。冲突行保留暂存供裁决后重放；
+          // 非有限值被拒的行同样保留——删掉等于把「这行坏在哪」的证据一起清了。
+          if (ingest.conflicts === 0 && ingest.rejected === 0) deleteRow.run(r.id);
         }
       })();
     }
     const remaining = (db.prepare(
       batchId ? 'SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?' : 'SELECT COUNT(*) AS n FROM historian_unmapped_rows'
     ).get(...(batchId ? [batchId] : [])) as { n: number }).n;
-    return { matched, inserted, remaining };
+    return { matched, inserted, remaining, conflicts };
   }
 
   // ════ 批次管理 ═══════════════════════════════════════════════════════════
@@ -1017,12 +1113,30 @@ export class HistorianImportService {
       deletedLineage = purgeBatchLineage(batchId, db);
       deletedSamples = db.prepare('DELETE FROM historian_samples WHERE batch_id = ?').run(batchId).changes;
       db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id = ?').run(batchId);
-      db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status = 'candidate'").run(batchId);
+      // insufficient_data 与 candidate 同属「本次探测的产物」，一并回收；
+      // 漏掉它会在回执删除后留下指向死回执的孤儿窗（该表 batch_id 无外键，不会报错）。
+      db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status IN ('candidate','insufficient_data')").run(batchId);
       // V6.1 B8：冻结回执以外键指向本回执，且导入现在一律冻结，
       // 因此必须在删父行之前回收，否则 deleteBatch 必然撞 FOREIGN KEY constraint。
       // 注：historian_mapping_exceptions.import_batch_id 刻意无外键（例外事实需在
       // 回执撤销后仍可追溯），故不在此清理。
       db.prepare('DELETE FROM historian_import_mapping_receipts WHERE batch_id = ?').run(batchId);
+      // M7：观测来源/冲突以外键指向本回执，删父行前必须回收。
+      db.prepare('DELETE FROM historian_observation_sources WHERE batch_id = ?').run(batchId);
+      // 回收「已无任何来源」的孤儿 canonical 观测。
+      //   观测身份独立于回执（裁定 19）指的是「不随任一来源消失而消失」，
+      //   不是「最后一个来源也没了还要留着」。留着会造成实测过的数据丢失：
+      //   删回执时投影行同删，重导同一文件时 ingestObservations 命中残留 canonical
+      //   走「同值复用」分支、只补来源不补投影，historian_samples 从此永久为空，
+      //   而稳态检测、质量评估、批次组装读的都是这张投影表。
+      //   （已被下游消费的回执在上面的 purgeBatchLineage 处即被阻断，到不了这里。）
+      db.prepare(`DELETE FROM historian_observations
+        WHERE NOT EXISTS (SELECT 1 FROM historian_observation_sources s
+                          WHERE s.observation_id = historian_observations.observation_id)`).run();
+      // 冲突证据按责任归属处理：以本回执为「新值来源」的冲突随回执回收；
+      // 本回执只是「原值来源」的冲突要留证（责任在对方回执），仅摘除外键引用。
+      db.prepare('UPDATE historian_observation_conflicts SET existing_batch = NULL WHERE existing_batch = ?').run(batchId);
+      db.prepare('DELETE FROM historian_observation_conflicts WHERE incoming_batch = ?').run(batchId);
       db.prepare('DELETE FROM historian_import_batches WHERE batch_id = ?').run(batchId);
     })();
     return { deletedSamples, deletedLineage };
@@ -1138,6 +1252,10 @@ export class HistorianImportService {
     if (allKeyFields.length === 0) {
       throw new Error('尚未指定任何稳态判定关键字段。请先在「工艺组态中心 → 字典管理 → 字段字典」中勾选参与稳态判定的关键字段（is_steady_key）');
     }
+    // M7：按工艺必需稳态键（is_steady_required=1）。缺任一必需键 → 该工艺桶状态为
+    //   INSUFFICIENT_DATA，不得生成 candidate 稳态窗（PLAN §8.3-12）。
+    const requiredKeyFields = (db.prepare('SELECT field_code FROM field_dictionary WHERE is_steady_required = 1').all() as { field_code: string }[])
+      .map(r => r.field_code);
 
     // 2. 加载该批次全部样本（按字段分组，时间升序）
     const allSamples = db.prepare(
@@ -1257,9 +1375,9 @@ export class HistorianImportService {
       return { merged, diagFields, windowsTotal };
     };
 
-    // 5. 重跑幂等：删除目标工艺的既有 candidate（指定工艺时同时清理历史遗留的 NULL candidate）
-    if (scope) db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status = 'candidate' AND (process_code = ? OR process_code IS NULL)").run(batchId, scope);
-    else db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status = 'candidate'").run(batchId);
+    // 5. 重跑幂等：删除目标工艺的既有 candidate 与 insufficient_data（指定工艺时同时清理历史遗留的 NULL）
+    if (scope) db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status IN ('candidate','insufficient_data') AND (process_code = ? OR process_code IS NULL)").run(batchId, scope);
+    else db.prepare("DELETE FROM steady_state_windows WHERE batch_id = ? AND status IN ('candidate','insufficient_data')").run(batchId);
 
     const insert = db.prepare('INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code) VALUES (?, ?, ?, ?, ?, ?)');
     const out: SteadyWindow[] = [];
@@ -1278,6 +1396,27 @@ export class HistorianImportService {
         for (const k of gatePresent) activeKeysUnion.add(k);
         for (const k of gateKeys) if (!byField.has(k)) missingUnion.add(k);
         if (gatePresent.length === 0) continue; // 本桶无任何关键字段数据 → 跳过
+        // M7：本桶必需键（is_steady_required=1 且属于本工艺或共享）缺任一条 →
+        //   生成 INSUFFICIENT_DATA 状态窗，不继续用剩余字段判稳形成候选（F-32）。
+        const bucketRequired = requiredKeyFields.filter(k => {
+          const p = procOf(k);
+          return P === null ? p === null : (p === P || p === null);
+        });
+        const missingRequired = bucketRequired.filter(k => !byField.has(k));
+        if (missingRequired.length > 0) {
+          const insStats: Record<string, unknown> = {
+            [STEADY_META_KEY]: {
+              method: STEADY_METHOD_ID,
+              status_reason: 'INSUFFICIENT_DATA',
+              missing_required_keys: missingRequired,
+              required_keys: bucketRequired,
+              window_hours: windowHours,
+              detected_at: new Date().toISOString(),
+            },
+          };
+          insert.run(batchId, toLocalIso(tMinMs), toLocalIso(tMaxMs), JSON.stringify(insStats), 'insufficient_data', P);
+          continue; // 不生成 candidate 窗
+        }
         const { merged, diagFields, windowsTotal } = scanBucket(gatePresent);
         allDiagFields.push(...diagFields);
         if (windowsTotal > windowsTotalAgg) windowsTotalAgg = windowsTotal;

@@ -114,12 +114,21 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
 
   // ── 导入（写操作，token）──────────────────────────────────────────────────
 
+  // Q1：导入在途防重——同一文件路径的并发导入只执行一次，后续调用收到 IMPORT_IN_FLIGHT。
+  // 这不替代服务层的 SHA256 去重（那是真正的幂等保证），只是避免重复解析大文件的开销。
+  const _inflightImports = new Set<string>();
+
   ipcMain.handle('historian:importFile', async (_event, opts: ImportOptions, capabilityToken?: string) => {
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     if (!opts?.filePath || typeof opts.filePath !== 'string') return ipcErr('INVALID_PARAM', 'filePath 不能为空');
     if (opts.layout !== 'wide' && opts.layout !== 'long') return ipcErr('INVALID_PARAM', 'layout 必须是 wide 或 long');
     if (!opts.dataContract || typeof opts.dataContract !== 'object') return ipcErr('INVALID_PARAM', '缺少工业数据准入契约；来源、质量、时区和单位确认均为必填');
+    // Q1：在途防重
+    if (_inflightImports.has(opts.filePath)) {
+      return ipcErr('IMPORT_IN_FLIGHT', '该文件正在导入中，请等待当前导入完成');
+    }
+    _inflightImports.add(opts.filePath);
     try {
       productionBatchAccessService.assertProcessScope(_ctx.currentUser(), opts.processCode);
       // G1 来源声明：声明人一律服务端权威（当前登录用户），渲染进程传入不作数；
@@ -158,6 +167,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       return ipcOk(report);
     } catch (e) {
       return ipcErr('IMPORT_FAILED', (e as Error).message);
+    } finally {
+      _inflightImports.delete(opts.filePath);
     }
   });
 
