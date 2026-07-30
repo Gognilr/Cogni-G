@@ -1329,7 +1329,8 @@ window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, ta
 // ── 授权外发 + 发送方式选择弹窗 ──
 window.confirmOutboundAndSend = async function(taskId) {
   closeModal();
-  try { await window.api.task.update(taskId, { outbound_permission: true }); } catch(e) {}
+  try { await window.api.task.update(taskId, { outbound_permission: true }); }
+  catch(e) { showToast(t('外发授权记录失败，请重试: ') + (e.message || ''), 'error'); return; }
   var providers = [];
   try { providers = await window.api.model.listProviders(); } catch(e) {}
   var enabledProviders = (providers || []).filter(function(p) { return p.enabled; });
@@ -1469,7 +1470,8 @@ window.executeSubmitTask = async function(taskId) {
           showToast(t('.cdp 文件已导出：') + exportResult.filePath, 'success');
           if (!doOnline) {
             // 仅离线导出：将任务推进到"等待离线结果"状态
-            try { await window.api.task.transition(taskId, 'awaiting_offline_result', currentOperatorName); } catch (_e) {}
+            try { await window.api.task.transition(taskId, 'awaiting_offline_result', currentOperatorName); }
+            catch (_e) { showToast(t('任务状态推进失败，请在任务详情中手动处理'), 'error'); }
             renderTaskCenter();
           }
         } else {

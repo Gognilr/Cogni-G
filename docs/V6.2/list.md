@@ -255,6 +255,35 @@ V6.1 事实/ACL/特征/外发闭环
 
 第 1～3 项可立即修；第 4 项须先有数据裁定，已写入 I1 任务描述。
 
+### 九-A、2026-07-30 独立源码审查追加（N 系列，已修复）
+
+2026-07-30 对已完成源码（V6.0 及以前收官能力）做独立审查，刻意不依赖本文档与审核报告的已登记项，新发现 1 中危 + 3 低危缺陷，**已于当日修复并随附反向测试**；另有 1 项复核后确认不可达、1 项待产品裁定。本小节只登记事实，不占任务状态。
+
+| # | 缺陷 | 源码位置（修复前） | 现象 | 状态 |
+|---|---|---|---|---|
+| 5 | N-01：恢复物理沙箱对图谱别名字段失效 | `src/services/desensitization-pipeline.ts` restore V2 magnitude 路径 | 逆变换使用别名反查后的真实 field_code，但物理边界沙箱查询仍用 `F_xxxx` 别名，`getFieldSafeRange` 全链路 miss → LLM 越界建议值不被 clamp 且无审计；扁平路径正常，两条恢复路径防御强度不一致 | ✅ 已修复（沙箱改用真实 field_code；反向测试 S122：别名 + 越界 → clamp + `CRITICAL_RECOVERY_OVERFLOW` 审计） |
+| 6 | N-02：capability 清理定时器未 unref | `src/main/ipc-capabilities.ts` 模块顶层 | `setInterval` 未 `unref`，import 该模块的 Node 进程无法自然退出；测试进程残留的可疑根源之一 | ✅ 已修复（unref） |
+| 7 | N-03：外发授权与状态推进静默失败 | `src/renderer/pages/page-task-center.js` | `outbound_permission` 写入失败、离线导出后状态推进失败均空 catch，用户无任何提示；渲染层未被 `lint:empty-catch` 覆盖 | ✅ 已修复（授权失败提示并中止；状态推进失败提示手动处理） |
+| 8 | N-04：审计链核验全量加载 | `src/repositories/audit-repository.ts` `verifyChain` | 归档库 + 主库 `.all()` 物化全部审计行，内存峰值随历史线性增长 | ✅ 已修复（改流式 `iterate`，total 改 `COUNT(*)`，返回契约不变） |
+
+已核查项（登记结论，非缺陷）：
+
+- **N-05** `batch-economic-accounting-service.ts` `persist()` 的 `calculation_type` 三元兜底：**不可达**。`persist()` 唯一调用点为 `create()`，其入口已做 `TYPES.includes` 运行时校验并显式抛错，TS 类型与运行时双重保护，无需修复。
+- **N-06** `audit-repository.ts` `isExternalSendAllowed` 未分级字段返回 true（fail-open）：**待产品裁定**。这是"本地保密"定位下的根本默认取舍，恢复侧已有 `RESTORE_UNCLASSIFIED_FIELDS` 治理审计补偿；裁定前不改代码。可选动作：统计未分级字段覆盖率作为治理指标。
+
+### 九-B、纵深防御路径一致性专项核验清单
+
+N-01 揭示的系统性模式：**同一防御机制在不同代码路径上强度不一致**。按"防御机制 × 代码路径"逐对核验，核验一项标记一项；不占任务状态。
+
+| # | 防御机制 | 需对照的路径 | 状态 |
+|---|---|---|---|
+| 1 | 恢复物理边界沙箱 | V2 magnitude 路径 vs 扁平路径 | ✅ 已核验（N-01，不一致，已修复） |
+| 2 | 空 catch 门禁（`lint:empty-catch`） | 主进程/服务层（已覆盖） vs 渲染层页面 | ✅ 已核验（N-03，渲染层漏网，已修复） |
+| 3 | `getFieldSafeRange` 调用点参数 | 全部 4 个调用点是否均传真实 field_code | ✅ 已核验（N-01 为唯一不一致点；`prompt-rendering-service.ts:219,350` 与扁平路径均传本地真实 field_code） |
+| 4 | 审计写入失败策略 | 登录（fail-closed）vs capability 拒绝（异常穿透）vs restore 审计（吞掉） | ⬜ 待裁定口径后核验 |
+| 5 | 实体权限守卫覆盖 | `entity-access-guard.ts` 声明的实体 vs 全部 IPC 通道注册表，建议机器校验"每个写通道至少一道守卫" | ⬜ 待核验 |
+| 6 | 认证总闸 vs 单点鉴权 | `ipc-auth-gate` 全局拦截 vs handler 内 `requireAdmin` 的分布合理性 | ⬜ 待核验 |
+
 ## 十、门追溯与编号纪律
 
 ### 10.1 编号纪律（规划阶段禁止预写用例编号）

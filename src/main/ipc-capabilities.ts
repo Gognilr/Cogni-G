@@ -286,4 +286,6 @@ class CapabilityManager {
 export const capabilityManager = new CapabilityManager();
 
 // 每 60 秒清理一次过期 token（防内存泄漏）
-setInterval(() => capabilityManager.purgeExpired(), 60 * 1000);
+// N-02：unref 防止本模块被测试/工具脚本 import 后，定时器阻止进程自然退出
+const capabilityPurgeTimer = setInterval(() => capabilityManager.purgeExpired(), 60 * 1000);
+if (typeof capabilityPurgeTimer.unref === 'function') capabilityPurgeTimer.unref();

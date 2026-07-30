@@ -888,9 +888,11 @@ export class DesensitizationPipeline {
             if (r != null) { magnitude[key] = r; restoredAny = true; }
           }
           // 物理边界沙箱：还原后的 min/max 必须落在 safe_range 内
+          // N-01：必须用 realV2Code（FIELD_ALIAS 反查后的真实 field_code）；
+          // 传 F_xxxx 别名时 getFieldSafeRange 全链路 miss，clamp 静默失效且无审计。
           if (restoredAny) {
             try {
-              const sr = processRepository.getFieldSafeRange(v2Code);
+              const sr = processRepository.getFieldSafeRange(realV2Code);
               for (const key of ['suggested_range_min', 'suggested_range_max']) {
                 const val = magnitude[key];
                 if (typeof val !== 'number' || !isFinite(val)) continue;

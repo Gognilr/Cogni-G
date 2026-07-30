@@ -61,40 +61,41 @@ export class AuditRepository {
     return writeWithHash();
   }
 
-  /** H2：全链校验，返回首个断裂点（正常则 first_broken_id = null） */
+  /** H2：全链校验，返回首个断裂点（正常则 first_broken_id = null）
+   *  N-04：流式 iterate 替代全量 .all() 物化——审计行仅追加，长期可达数十万行，
+   *  内存模型从 O(n) 物化改为 O(1) 逐行处理；total 由 COUNT(*) 单独获取。 */
   verifyChain(): { ok: boolean; first_broken_id: number | null; total: number; verified: number; legacy_unverifiable?: number } {
     const db = getDatabase();
-    const archiveRows = getArchiveDatabase().prepare(
-      'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM archived_audit_logs ORDER BY id ASC'
-    ).all() as AuditLog[];
-    const rows = db.prepare(
-      'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM audit_logs ORDER BY id ASC'
-    ).all() as AuditLog[];
+    const archiveDb = getArchiveDatabase();
+    const SELECT_COLS = 'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM';
+    const archiveTotal = (archiveDb.prepare('SELECT COUNT(*) AS c FROM archived_audit_logs').get() as { c: number }).c;
+    const mainTotal = (db.prepare('SELECT COUNT(*) AS c FROM audit_logs').get() as { c: number }).c;
+    const total = archiveTotal + mainTotal;
     let prevHash = AUDIT_CHAIN_GENESIS;
     let verified = 0;
-    for (const row of archiveRows) {
-      if (!row.prev_hash || !row.entry_hash) return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified, legacy_unverifiable: archiveRows.length - verified };
-      if (row.prev_hash !== prevHash) return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
+    for (const row of archiveDb.prepare(`${SELECT_COLS} archived_audit_logs ORDER BY id ASC`).iterate() as unknown as Iterable<AuditLog>) {
+      if (!row.prev_hash || !row.entry_hash) return { ok: false, first_broken_id: row.id, total, verified, legacy_unverifiable: archiveTotal - verified };
+      if (row.prev_hash !== prevHash) return { ok: false, first_broken_id: row.id, total, verified };
       const expected = computeAuditEntryHash(prevHash, row.id, row.action_code, row.action_target_type, row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at);
-      if (row.entry_hash !== expected) return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
+      if (row.entry_hash !== expected) return { ok: false, first_broken_id: row.id, total, verified };
       prevHash = row.entry_hash; verified++;
     }
-    for (const row of rows) {
+    for (const row of db.prepare(`${SELECT_COLS} audit_logs ORDER BY id ASC`).iterate() as unknown as Iterable<AuditLog>) {
       // prev_hash 字段本身也需要一致
       if (row.prev_hash !== prevHash) {
-        return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
+        return { ok: false, first_broken_id: row.id, total, verified };
       }
       const expected = computeAuditEntryHash(
         prevHash, row.id, row.action_code, row.action_target_type,
         row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, row.created_at,
       );
       if (row.entry_hash !== expected) {
-        return { ok: false, first_broken_id: row.id, total: archiveRows.length + rows.length, verified };
+        return { ok: false, first_broken_id: row.id, total, verified };
       }
       prevHash = row.entry_hash as string;
       verified++;
     }
-    return { ok: true, first_broken_id: null, total: archiveRows.length + rows.length, verified };
+    return { ok: true, first_broken_id: null, total, verified };
   }
 
   listAuditLogsByTask(taskId: number): AuditLog[] {
